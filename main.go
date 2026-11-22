@@ -1,11 +1,25 @@
+// Command ahto is the entry point: it hands the arguments to package cli.
 package main
 
-import "fmt"
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
 
-func hello() string {
-	return "hello from ahto"
-}
+	"github.com/0x19/ahto/cli"
+)
+
+// version is set at build time with -ldflags "-X main.version=...".
+var version = "dev"
 
 func main() {
-	fmt.Println(hello())
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := cli.Run(ctx, os.Args, version)
+	stop()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ahto:", err)
+		os.Exit(1)
+	}
 }
