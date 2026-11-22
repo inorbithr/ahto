@@ -2,7 +2,7 @@
 
 A new project, made with `iohr project init`.
 
-It is written in Go 1.26 or newer (`--lang go`).
+It is written in Go 1.27 or newer (`--lang go`).
 
 ## What is here
 
