@@ -6,6 +6,10 @@ status: proposed
 date: 2026-11-22
 public: false
 summary: "Where the project's PRDs, RFCs, ADRs and studies live: in the repo, under atlas/. Stub."
+remote_id: ldoc_01M81TZA3Y89ZJR9NQ64CZKNCS
+remote_version: 2
+remote_number: 1
+remote_sha: 1b721228ad4f9ee60b1585d2db8e2fe8d17df99e0c91c72487d5e3f561a9d024
 ---
 
 Stub: a starter written by `iohr project init`. Replace it with your own text.
