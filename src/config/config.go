@@ -1,10 +1,25 @@
-// Package config holds ahto's settings and loads them from layered sources.
+// Package config holds settings and loads them from layered YAML sources.
 //
-// A Config is a plain value. Load builds it in a fixed order: the defaults of
-// the chosen Environment, then each Source in the order given, then Validate.
-// A later source wins over an earlier one. New places to read settings from
-// (a secret store, a remote service) are added by implementing Source; the
-// rest of the program only ever sees the finished Config.
+// Load builds a settings value in a fixed order: the defaults of the chosen
+// Environment, then every Layer of every Source in the order given, then
+// Validate. A later layer wins over an earlier one, key by key.
+//
+// Config is the base every program shares. A service extends it by embedding
+// it inline and adding its own sections:
+//
+//	type Settings struct {
+//		config.Config `yaml:",inline"`
+//		HTTP          HTTP `yaml:"http"`
+//	}
+//
+//	cfg, err := config.Load[Settings](ctx, env,
+//		config.Dir("configs"),            // base.yaml, <env>.yaml, local.yaml
+//		config.Dir("services/a/configs"), // the same three names, service A only
+//		config.Env("AHTO_", nil),         // AHTO_HTTP_ADDR, AHTO_LOG_LEVEL, ...
+//	)
+//
+// The service gives its own defaults and rules by declaring SetDefaults and
+// Validate on its type and calling the embedded Config's methods first.
 //
 // Secrets do not belong in config files: read them from the environment or a
 // secret store through a Source.
@@ -52,19 +67,25 @@ func ParseEnvironment(s string) (Environment, error) {
 // IsProduction reports whether e is the production environment.
 func (e Environment) IsProduction() bool { return e == Production }
 
-// Config is the full set of settings. Add a section as a new struct field
-// with its defaults in Default and its rules in Validate.
+// Config is the base set of settings every program shares. Add a shared
+// section as a new field with its defaults in SetDefaults and its rules in
+// Validate. A service adds its own sections by embedding Config inline.
 type Config struct {
-	Env Environment `json:"env"`
-	Log Log         `json:"log"`
+	Env Environment `yaml:"env"`
+	Log Log         `yaml:"log"`
 }
+
+// Base returns the base settings. A type that embeds Config gets this method
+// too, which is how shared code (the command line, the logger setup) reaches
+// the base sections of any service's settings.
+func (c *Config) Base() *Config { return c }
 
 // Log configures the logger.
 type Log struct {
 	// Level is one of LogLevels.
-	Level string `json:"level"`
+	Level string `yaml:"level"`
 	// Format is one of LogFormats.
-	Format string `json:"format"`
+	Format string `yaml:"format"`
 }
 
 // LogLevels and LogFormats are the accepted values of the Log section.
@@ -73,15 +94,23 @@ var (
 	LogFormats = []string{"console", "json"}
 )
 
-// Default returns the settings an environment starts from.
-func Default(env Environment) Config {
-	cfg := Config{Env: env, Log: Log{Level: "info", Format: "json"}}
+// SetDefaults fills c with the settings env starts from. Load calls it before
+// any source is read.
+func (c *Config) SetDefaults(env Environment) {
+	c.Env = env
+	c.Log = Log{Level: "info", Format: "json"}
 	switch env {
 	case Development:
-		cfg.Log = Log{Level: "debug", Format: "console"}
+		c.Log = Log{Level: "debug", Format: "console"}
 	case Test:
-		cfg.Log = Log{Level: "warn", Format: "console"}
+		c.Log = Log{Level: "warn", Format: "console"}
 	}
+}
+
+// Default returns the base settings an environment starts from.
+func Default(env Environment) Config {
+	var cfg Config
+	cfg.SetDefaults(env)
 	return cfg
 }
 
@@ -103,15 +132,16 @@ func (c Config) Validate() error {
 	return fmt.Errorf("config: invalid: %w", errors.Join(errs...))
 }
 
-type contextKey struct{}
+type contextKey[T any] struct{}
 
-// WithContext returns a context that carries cfg.
-func WithContext(ctx context.Context, cfg Config) context.Context {
-	return context.WithValue(ctx, contextKey{}, cfg)
+// WithContext returns a context that carries cfg. Each settings type has its
+// own slot, so a service's settings and the base Config can both be stored.
+func WithContext[T any](ctx context.Context, cfg T) context.Context {
+	return context.WithValue(ctx, contextKey[T]{}, cfg)
 }
 
-// FromContext returns the Config stored by WithContext.
-func FromContext(ctx context.Context) (Config, bool) {
-	cfg, ok := ctx.Value(contextKey{}).(Config)
+// FromContext returns the settings of type T stored by WithContext.
+func FromContext[T any](ctx context.Context) (T, bool) {
+	cfg, ok := ctx.Value(contextKey[T]{}).(T)
 	return cfg, ok
 }

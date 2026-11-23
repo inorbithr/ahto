@@ -2,10 +2,13 @@ package config
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func lookup(m map[string]string) func(string) (string, bool) {
@@ -34,15 +37,29 @@ func TestEnvironments(t *testing.T) {
 	}
 }
 
-func TestLoadLayers(t *testing.T) {
-	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "staging.json")
-	if err := os.WriteFile(path, []byte(`{"log":{"level":"warn"}}`), 0o600); err != nil {
+func writeFiles(t *testing.T, dir string, files map[string]string) string {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	env := Env("AHTO_", lookup(map[string]string{"AHTO_LOG_FORMAT": "console"}))
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
 
-	cfg, err := Load(ctx, Staging, File(path), env)
+func TestLoadLayers(t *testing.T) {
+	ctx := context.Background()
+	dir := writeFiles(t, t.TempDir(), map[string]string{
+		"staging.yaml": "# staging\nlog:\n  level: warn\n",
+		"empty.yaml":   "# nothing set\n",
+		"old.json":     `{"log": {"level": "error"}}`,
+	})
+	env := Env("AHTO_", lookup(map[string]string{"AHTO_LOG_FORMAT": "console", "AHTO_ENV": "production"}))
+
+	cfg, err := Load[Config](ctx, Staging, File(filepath.Join(dir, "staging.yaml")), File(filepath.Join(dir, "empty.yaml")), env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,41 +67,124 @@ func TestLoadLayers(t *testing.T) {
 		t.Errorf("got %+v, want %+v", cfg, want)
 	}
 
-	// A later source wins.
-	cfg, err = Load(ctx, Staging, File(path), Func("flags", func(_ context.Context, c *Config) error {
-		c.Log.Level = "error"
-		return nil
-	}))
-	if err != nil || cfg.Log.Level != "error" {
+	// A later source wins; JSON is read by the same parser.
+	cfg, err = Load[Config](ctx, Staging, Path(filepath.Join(dir, "old.json")), Values("flags", map[string]any{"log.level": "info"}))
+	if err != nil || cfg.Log.Level != "info" {
 		t.Errorf("override: %+v, %v", cfg, err)
 	}
+	cfg, err = Load[Config](ctx, Staging, Path(filepath.Join(dir, "old.json")))
+	if err != nil || cfg.Log.Level != "error" {
+		t.Errorf("json: %+v, %v", cfg, err)
+	}
 
-	if got, ok := FromContext(WithContext(ctx, cfg)); !ok || got != cfg {
+	if got, ok := FromContext[Config](WithContext(ctx, cfg)); !ok || got != cfg {
 		t.Errorf("context round trip: %+v, %v", got, ok)
+	}
+}
+
+// serviceA is how a service extends the base: embed Config inline, add
+// sections, and chain SetDefaults and Validate.
+type serviceA struct {
+	Config `yaml:",inline"`
+	HTTP   serviceHTTP `yaml:"http"`
+	Peers  []string    `yaml:"peers"`
+}
+
+type serviceHTTP struct {
+	Addr        string        `yaml:"addr"`
+	ReadTimeout time.Duration `yaml:"read_timeout"`
+	MaxConns    int           `yaml:"max_conns"`
+	TLS         bool          `yaml:"tls"`
+}
+
+func (c *serviceA) SetDefaults(env Environment) {
+	c.Config.SetDefaults(env)
+	c.HTTP = serviceHTTP{Addr: "127.0.0.1:8080", ReadTimeout: 5 * time.Second, MaxConns: 100}
+	if env.IsProduction() {
+		c.HTTP.TLS = true
+	}
+}
+
+func (c serviceA) Validate() error {
+	var err error
+	if c.HTTP.MaxConns < 1 {
+		err = fmt.Errorf("http.max_conns: %d is below 1", c.HTTP.MaxConns)
+	}
+	return errors.Join(c.Config.Validate(), err)
+}
+
+func TestServiceExtendsBase(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	shared := writeFiles(t, filepath.Join(root, "configs"), map[string]string{
+		"base.yaml":       "log:\n  format: json\n",
+		"production.yaml": "env: production\nlog:\n  level: warn\n",
+		"local.yaml":      "log:\n  level: trace\n",
+	})
+	own := writeFiles(t, filepath.Join(root, "services", "a"), map[string]string{
+		"base.yaml":       "http:\n  addr: 0.0.0.0:9000\npeers: [a, b]\n",
+		"production.yaml": "log:\n  level: error\nhttp:\n  max_conns: 5000\npeers: [c]\n",
+	})
+	vars := Env("AHTO_", lookup(map[string]string{"AHTO_HTTP_READ_TIMEOUT": "30s", "AHTO_HTTP_MAX_CONNS": "7000", "AHTO_HTTP_TLS": "false"}))
+
+	// Production: shared base, shared production, shared local, service base,
+	// service production, variables. Each later layer wins key by key.
+	got, err := Load[serviceA](ctx, Production, Dir(shared), Dir(own), vars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := serviceA{
+		Config: Config{Env: Production, Log: Log{Level: "error", Format: "json"}},
+		HTTP:   serviceHTTP{Addr: "0.0.0.0:9000", ReadTimeout: 30 * time.Second, MaxConns: 7000, TLS: false},
+		Peers:  []string{"c"},
+	}
+	if fmt.Sprintf("%+v", got) != fmt.Sprintf("%+v", want) {
+		t.Errorf("production:\n got %+v\nwant %+v", got, want)
+	}
+
+	// Test: no production file, no local file; the service's defaults hold.
+	got, err = Load[serviceA](ctx, Test, Dir(shared), Dir(own))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Log != (Log{Level: "warn", Format: "json"}) || got.HTTP.MaxConns != 100 || got.HTTP.Addr != "0.0.0.0:9000" || len(got.Peers) != 2 {
+		t.Errorf("test: %+v", got)
+	}
+
+	// The base rules and the service rules both run; the base is reachable.
+	_, err = Load[serviceA](ctx, Test, Values("bad", map[string]any{"http.max_conns": 0, "log.level": "loud"}))
+	if err == nil || !strings.Contains(err.Error(), "http.max_conns") || !strings.Contains(err.Error(), "log.level") {
+		t.Errorf("validate: %v", err)
+	}
+	if got.Base().Log != got.Log {
+		t.Error("Base does not return the embedded settings")
 	}
 }
 
 func TestLoadRefuses(t *testing.T) {
 	ctx := context.Background()
 	write := func(body string) Source {
-		p := filepath.Join(t.TempDir(), "c.json")
-		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return File(p)
+		return File(filepath.Join(writeFiles(t, t.TempDir(), map[string]string{"c.yaml": body}), "c.yaml"))
 	}
 	for name, tc := range map[string]struct {
 		src  Source
 		want string
 	}{
-		"missing file":      {File(filepath.Join(t.TempDir(), "none.json")), "no such file"},
-		"unknown field":     {write(`{"logg":{}}`), "unknown field"},
-		"other environment": {write(`{"env":"production"}`), `is for environment "production"`},
-		"bad level":         {write(`{"log":{"level":"loud"}}`), "log.level"},
+		"missing file":      {File(filepath.Join(t.TempDir(), "none.yaml")), "no such file"},
+		"missing directory": {Dir(filepath.Join(t.TempDir(), "none")), "no such file"},
+		"unknown key":       {write("logg: {}\n"), "logg"},
+		"service key":       {write("http:\n  addr: x\n"), "http"},
+		"other environment": {write("env: production\n"), `is for environment "production"`},
+		"short environment": {write("env: dev\n"), `is for environment "dev"`},
+		"not a mapping":     {write("- a\n- b\n"), "c.yaml"},
+		"bad level":         {write("log:\n  level: loud\n"), "log.level"},
 		"bad format":        {Env("X_", lookup(map[string]string{"X_LOG_FORMAT": "xml"})), "log.format"},
 	} {
-		if _, err := Load(ctx, Development, tc.src); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if _, err := Load[Config](ctx, Development, tc.src); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want it to contain %q", name, err, tc.want)
 		}
+	}
+	if _, err := Load[serviceA](ctx, Development, Env("X_", lookup(map[string]string{"X_HTTP_MAX_CONNS": "many"}))); err == nil {
+		t.Error("text accepted for a number")
 	}
 }

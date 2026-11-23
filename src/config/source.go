@@ -3,36 +3,101 @@ package config
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+
+	"go.yaml.in/yaml/v4"
 )
 
-// Source is one place settings come from. Apply changes only the fields the
-// source has a value for and leaves the rest as it found them.
-type Source interface {
-	Name() string
-	Apply(ctx context.Context, cfg *Config) error
+// Layer is one YAML document of settings and the name it is reported under.
+// It holds only the keys it wants to set; everything else keeps its value.
+type Layer struct {
+	Name string
+	Data []byte
 }
 
-// Load builds the Config for env: defaults, then each source in order, then
-// validation. A source may not change the environment: a file written for one
-// environment is refused in another.
-func Load(ctx context.Context, env Environment, sources ...Source) (Config, error) {
-	cfg := Default(env)
+// Request tells a Source what is being loaded.
+type Request struct {
+	// Env is the selected environment.
+	Env Environment
+	// Keys is the path of every setting of the type being loaded, for
+	// example ["log", "level"].
+	Keys [][]string
+}
+
+// Source is one place settings come from: a file, a directory, environment
+// variables, flags, a secret store. It returns its layers in the order they
+// apply.
+type Source interface {
+	Layers(ctx context.Context, req Request) ([]Layer, error)
+}
+
+// Func makes a Source from a function.
+type Func func(ctx context.Context, req Request) ([]Layer, error)
+
+// Layers calls f.
+func (f Func) Layers(ctx context.Context, req Request) ([]Layer, error) { return f(ctx, req) }
+
+// Load builds the settings of type T for env: T's SetDefaults(Environment) if
+// it has one, then each layer in order, then T's Validate() error if it has
+// one.
+//
+// A key that T does not have is an error, so a misspelt key is not ignored.
+// A layer that names an environment in its "env" key is refused when another
+// environment is selected.
+func Load[T any](ctx context.Context, env Environment, sources ...Source) (T, error) {
+	var zero, cfg T
+	if d, ok := any(&cfg).(interface{ SetDefaults(Environment) }); ok {
+		d.SetDefaults(env)
+	}
+	req := Request{Env: env, Keys: keys(reflect.TypeFor[T](), nil, 0)}
 	for _, s := range sources {
-		if err := s.Apply(ctx, &cfg); err != nil {
-			return Config{}, fmt.Errorf("config: source %s: %w", s.Name(), err)
+		layers, err := s.Layers(ctx, req)
+		if err != nil {
+			return zero, fmt.Errorf("config: %w", err)
 		}
-		if cfg.Env != env {
-			return Config{}, fmt.Errorf("config: source %s is for environment %q, but %q is selected", s.Name(), cfg.Env, env)
+		for _, l := range layers {
+			if err := apply(&cfg, env, l.Data); err != nil {
+				return zero, fmt.Errorf("config: %s: %w", l.Name, err)
+			}
 		}
 	}
-	if err := cfg.Validate(); err != nil {
-		return Config{}, err
+	if v, ok := any(&cfg).(interface{ Validate() error }); ok {
+		if err := v.Validate(); err != nil {
+			return zero, err
+		}
 	}
 	return cfg, nil
 }
+
+func apply(cfg any, env Environment, data []byte) error {
+	var head struct {
+		Env *Environment `yaml:"env"`
+	}
+	loader, err := yaml.NewLoader(bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	if err := loader.Load(&head); errors.Is(err, io.EOF) {
+		return nil // an empty file or only comments: nothing to set
+	} else if err != nil {
+		return err
+	}
+	if head.Env != nil && *head.Env != env {
+		return fmt.Errorf("is for environment %q, but %q is selected", *head.Env, env)
+	}
+	return yaml.Load(data, cfg, yaml.WithKnownFields())
+}
+
+// Marshal renders settings as YAML, with the same keys the sources use.
+func Marshal(cfg any) ([]byte, error) { return yaml.Dump(cfg) }
 
 // EnvironmentFrom reads the environment name from the variable prefix+"ENV".
 // It returns Development when the variable is unset or empty. A nil lookup
@@ -47,49 +112,158 @@ func EnvironmentFrom(prefix string, lookup func(string) (string, bool)) (Environ
 	return Development, nil
 }
 
-type sourceFunc struct {
-	name  string
-	apply func(context.Context, *Config) error
-}
-
-func (s sourceFunc) Name() string                                 { return s.name }
-func (s sourceFunc) Apply(ctx context.Context, cfg *Config) error { return s.apply(ctx, cfg) }
-
-// Func makes a Source from a function, for flags, tests and one-off overrides.
-func Func(name string, apply func(context.Context, *Config) error) Source {
-	return sourceFunc{name: name, apply: apply}
-}
-
-// File reads a JSON file shaped like Config. Fields the file leaves out keep
-// their value. An unknown field is an error, so a misspelt key is not ignored.
+// File reads one YAML file. JSON is read too, since YAML covers it.
 func File(path string) Source {
-	return Func("file "+path, func(_ context.Context, cfg *Config) error {
+	return Func(func(context.Context, Request) ([]Layer, error) {
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		dec := json.NewDecoder(bytes.NewReader(data))
-		dec.DisallowUnknownFields()
-		return dec.Decode(cfg)
+		return []Layer{{Name: path, Data: data}}, nil
 	})
 }
 
-// Env reads environment variables named prefix+KEY, for example with the
-// prefix "AHTO_": AHTO_LOG_LEVEL and AHTO_LOG_FORMAT. An unset or empty
-// variable changes nothing. A nil lookup means os.LookupEnv.
+// Dir reads a directory of settings: base.yaml for every environment, then
+// <environment>.yaml (for example production.yaml), then local.yaml for one
+// machine's own overrides (keep it out of git; it is not read in the test
+// environment, so tests give the same result on every machine). A file that
+// is absent is skipped; a directory that is absent is an error.
+func Dir(dir string) Source {
+	return Func(func(_ context.Context, req Request) ([]Layer, error) {
+		if info, err := os.Stat(dir); err != nil {
+			return nil, err
+		} else if !info.IsDir() {
+			return nil, fmt.Errorf("%s: not a directory", dir)
+		}
+		names := []string{"base", string(req.Env)}
+		if req.Env != Test {
+			names = append(names, "local")
+		}
+		var layers []Layer
+		for _, name := range names {
+			path := filepath.Join(dir, name+".yaml")
+			data, err := os.ReadFile(path)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			layers = append(layers, Layer{Name: path, Data: data})
+		}
+		return layers, nil
+	})
+}
+
+// Path is Dir when path is a directory and File otherwise.
+func Path(path string) Source {
+	return Func(func(ctx context.Context, req Request) ([]Layer, error) {
+		if info, err := os.Stat(path); err == nil && info.IsDir() {
+			return Dir(path).Layers(ctx, req)
+		}
+		return File(path).Layers(ctx, req)
+	})
+}
+
+// Raw is a value given as text, read the way YAML reads an unquoted value:
+// Raw("8080") fills an int or a string, Raw("true") a bool or a string,
+// Raw("5s") a time.Duration. Use it in Values for text that comes from an
+// environment variable or a similar untyped place.
+type Raw string
+
+// MarshalYAML renders r as a plain scalar.
+func (r Raw) MarshalYAML() (any, error) {
+	return &yaml.Node{Kind: yaml.ScalarNode, Value: string(r)}, nil
+}
+
+// Values makes a Source from keys and values, for flags, tests and one-off
+// overrides. A key is a path joined with dots: "log.level".
+func Values(name string, values map[string]any) Source {
+	return Func(func(context.Context, Request) ([]Layer, error) {
+		if len(values) == 0 {
+			return nil, nil
+		}
+		tree := map[string]any{}
+		for key, v := range values {
+			set(tree, strings.Split(key, "."), v)
+		}
+		data, err := yaml.Dump(tree)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		return []Layer{{Name: name, Data: data}}, nil
+	})
+}
+
+func set(tree map[string]any, path []string, v any) {
+	for _, k := range path[:len(path)-1] {
+		next, ok := tree[k].(map[string]any)
+		if !ok {
+			next = map[string]any{}
+			tree[k] = next
+		}
+		tree = next
+	}
+	tree[path[len(path)-1]] = v
+}
+
+// Env reads one environment variable per setting of the type being loaded:
+// the prefix, then the key path in capitals joined with "_". With the prefix
+// "AHTO_", log.level is AHTO_LOG_LEVEL and a service's http.addr is
+// AHTO_HTTP_ADDR. An unset or empty variable changes nothing. The "env" key is
+// left out: the environment is chosen before loading (see EnvironmentFrom).
+// A nil lookup means os.LookupEnv.
 func Env(prefix string, lookup func(string) (string, bool)) Source {
 	if lookup == nil {
 		lookup = os.LookupEnv
 	}
-	return Func("environment "+prefix+"*", func(_ context.Context, cfg *Config) error {
-		for key, dst := range map[string]*string{
-			"LOG_LEVEL":  &cfg.Log.Level,
-			"LOG_FORMAT": &cfg.Log.Format,
-		} {
-			if v, ok := lookup(prefix + key); ok && v != "" {
-				*dst = v
+	return Func(func(ctx context.Context, req Request) ([]Layer, error) {
+		values := map[string]any{}
+		for _, path := range req.Keys {
+			key := strings.Join(path, ".")
+			if key == "env" {
+				continue
+			}
+			name := prefix + strings.ToUpper(strings.NewReplacer(".", "_", "-", "_").Replace(key))
+			if v, ok := lookup(name); ok && v != "" {
+				values[key] = Raw(v)
 			}
 		}
-		return nil
+		return Values("environment "+prefix+"*", values).Layers(ctx, req)
 	})
+}
+
+var textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
+
+// keys lists the path of every setting of t, following the yaml tags the
+// decoder follows.
+func keys(t reflect.Type, prefix []string, depth int) [][]string {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Kind() != reflect.Struct || reflect.PointerTo(t).Implements(textUnmarshaler) || depth > 16 {
+		if len(prefix) == 0 {
+			return nil
+		}
+		return [][]string{prefix}
+	}
+	var out [][]string
+	for f := range t.Fields() {
+		if !f.IsExported() {
+			continue
+		}
+		name, opts, _ := strings.Cut(f.Tag.Get("yaml"), ",")
+		if name == "-" {
+			continue
+		}
+		path := prefix
+		if !strings.Contains(","+opts+",", ",inline,") {
+			if name == "" {
+				name = strings.ToLower(f.Name)
+			}
+			path = append(append([]string{}, prefix...), name)
+		}
+		out = append(out, keys(f.Type, path, depth+1)...)
+	}
+	return out
 }

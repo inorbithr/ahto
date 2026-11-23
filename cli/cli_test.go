@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +9,8 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+	ucli "github.com/urfave/cli/v3"
+	"go.yaml.in/yaml/v4"
 
 	"github.com/0x19/ahto/src/config"
 )
@@ -27,7 +28,7 @@ func run(t *testing.T, args ...string) (config.Config, string, error) {
 	err := cmd.Run(t.Context(), append([]string{"ahto"}, args...))
 	var cfg config.Config
 	if err == nil && out.Len() > 0 {
-		if jerr := json.Unmarshal(out.Bytes(), &cfg); jerr != nil {
+		if yerr := yaml.Load(out.Bytes(), &cfg, yaml.WithKnownFields()); yerr != nil {
 			t.Fatalf("output is not a config: %q", out.String())
 		}
 	}
@@ -45,8 +46,8 @@ func TestSettingsOrder(t *testing.T) {
 	}
 
 	// File < environment variable < flag.
-	path := filepath.Join(t.TempDir(), "prod.json")
-	if err := os.WriteFile(path, []byte(`{"log":{"level":"warn","format":"console"}}`), 0o600); err != nil {
+	path := filepath.Join(t.TempDir(), "prod.yaml")
+	if err := os.WriteFile(path, []byte("log:\n  level: warn\n  format: console\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv(EnvPrefix+"ENV", "production")
@@ -73,10 +74,85 @@ func TestBadSettingsStopTheCommand(t *testing.T) {
 	for _, args := range [][]string{
 		{"--env", "moon", "config"},
 		{"--log-level", "loud", "config"},
-		{"--config", filepath.Join(t.TempDir(), "none.json"), "config"},
+		{"--config", filepath.Join(t.TempDir(), "none.yaml"), "config"},
 	} {
 		if cfg, _, err := run(t, args...); err == nil {
 			t.Errorf("%v: accepted, printed %+v", args, cfg)
 		}
+	}
+}
+
+// settingsA is a service's settings: the base plus its own section.
+type settingsA struct {
+	config.Config `yaml:",inline"`
+	HTTP          struct {
+		Addr string `yaml:"addr"`
+	} `yaml:"http"`
+}
+
+func (c *settingsA) SetDefaults(env config.Environment) {
+	c.Config.SetDefaults(env)
+	c.HTTP.Addr = "127.0.0.1:8080"
+}
+
+// A service reuses Flags, Before and ConfigCommand with its own type, its own
+// config directory and its own flag.
+func TestServiceCommandLine(t *testing.T) {
+	for _, k := range []string{"ENV", "CONFIG", "LOG_LEVEL", "LOG_FORMAT", "HTTP_ADDR"} {
+		t.Setenv(EnvPrefix+k, "")
+	}
+	oldLog, oldCtx := log.Logger, zerolog.DefaultContextLogger
+	t.Cleanup(func() { log.Logger, zerolog.DefaultContextLogger = oldLog, oldCtx })
+
+	shared, own := t.TempDir(), t.TempDir()
+	for path, body := range map[string]string{
+		filepath.Join(shared, "base.yaml"):    "log:\n  level: warn\n",
+		filepath.Join(own, "base.yaml"):       "http:\n  addr: 0.0.0.0:9000\n",
+		filepath.Join(own, "staging.yaml"):    "log:\n  format: console\nhttp:\n  addr: 0.0.0.0:9001\n",
+		filepath.Join(own, "production.yaml"): "http:\n  addr: 0.0.0.0:443\n",
+	} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	o := Options{EnvPrefix: EnvPrefix, Paths: []string{shared, own}, Sources: func(cmd *ucli.Command) []config.Source {
+		values := map[string]any{}
+		if cmd.IsSet("addr") {
+			values["http.addr"] = cmd.String("addr")
+		}
+		return []config.Source{config.Values("service flags", values)}
+	}}
+	run := func(args ...string) settingsA {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		cmd := &ucli.Command{
+			Name:     "service-a",
+			Flags:    append(Flags(o), &ucli.StringFlag{Name: "addr"}),
+			Before:   Before[settingsA](o),
+			Commands: []*ucli.Command{ConfigCommand[settingsA]()},
+			Writer:   &out, ErrWriter: &errOut,
+		}
+		if err := cmd.Run(t.Context(), append([]string{"service-a"}, args...)); err != nil {
+			t.Fatal(err)
+		}
+		var cfg settingsA
+		if err := yaml.Load(out.Bytes(), &cfg, yaml.WithKnownFields()); err != nil {
+			t.Fatalf("output is not the service settings: %q", out.String())
+		}
+		return cfg
+	}
+
+	if got := run("--env", "staging", "config"); got.HTTP.Addr != "0.0.0.0:9001" || got.Log != (config.Log{Level: "warn", Format: "console"}) {
+		t.Errorf("staging: %+v", got)
+	}
+	if got := run("--env", "production", "config"); got.HTTP.Addr != "0.0.0.0:443" || got.Log != (config.Log{Level: "warn", Format: "json"}) {
+		t.Errorf("production: %+v", got)
+	}
+	t.Setenv(EnvPrefix+"HTTP_ADDR", "0.0.0.0:7000")
+	if got := run("config"); got.HTTP.Addr != "0.0.0.0:7000" {
+		t.Errorf("variable: %+v", got)
+	}
+	if got := run("--addr", ":1", "config"); got.HTTP.Addr != ":1" {
+		t.Errorf("flag: %+v", got)
 	}
 }

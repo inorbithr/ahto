@@ -1,12 +1,16 @@
 // Package cli is ahto's command line: the root command, its global flags and
-// the wiring that loads the config and sets up the logger before any command
+// the wiring that loads the settings and sets up the logger before any command
 // runs. Add a command by appending to Commands in New.
+//
+// A service with its own settings type builds its command line from the same
+// parts: Flags, Before and ConfigCommand.
 package cli
 
 import (
 	"context"
-	"encoding/json"
+	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
@@ -24,72 +28,111 @@ func Run(ctx context.Context, args []string, version string) error {
 }
 
 // New returns the root command.
-//
-// Settings are resolved in this order, later wins: the defaults of the
-// environment, the --config file, AHTO_* variables, then flags.
 func New(version string) *ucli.Command {
+	o := Options{EnvPrefix: EnvPrefix}
 	return &ucli.Command{
-		Name:    "ahto",
-		Usage:   "the ahto command line",
-		Version: version,
-		Flags: []ucli.Flag{
-			&ucli.StringFlag{Name: "env", Aliases: []string{"e"}, Usage: "environment: development, test, staging or production (or " + EnvPrefix + "ENV; default development)"},
-			&ucli.StringFlag{Name: "config", Aliases: []string{"c"}, Usage: "path of a JSON config file (or " + EnvPrefix + "CONFIG)"},
-			&ucli.StringFlag{Name: "log-level", Usage: "trace, debug, info, warn, error, fatal, panic or disabled (or " + EnvPrefix + "LOG_LEVEL)"},
-			&ucli.StringFlag{Name: "log-format", Usage: "console or json (or " + EnvPrefix + "LOG_FORMAT)"},
-		},
-		Before: setup,
-		Commands: []*ucli.Command{
-			{
-				Name:  "config",
-				Usage: "print the settings in effect as JSON",
-				Action: func(ctx context.Context, cmd *ucli.Command) error {
-					cfg, _ := config.FromContext(ctx)
-					enc := json.NewEncoder(cmd.Root().Writer)
-					enc.SetIndent("", "  ")
-					return enc.Encode(cfg)
-				},
-			},
-		},
+		Name:     "ahto",
+		Usage:    "the ahto command line",
+		Version:  version,
+		Flags:    Flags(o),
+		Before:   Before[config.Config](o),
+		Commands: []*ucli.Command{ConfigCommand[config.Config]()},
 	}
 }
 
-// setup runs before every command: it loads the config, installs the logger
-// and puts the config into the context for the commands.
-func setup(ctx context.Context, cmd *ucli.Command) (context.Context, error) {
-	env, err := config.EnvironmentFrom(EnvPrefix, nil)
-	if cmd.IsSet("env") {
-		env, err = config.ParseEnvironment(cmd.String("env"))
-	}
-	if err != nil {
-		return ctx, err
-	}
+// Options describes how a program loads its settings.
+type Options struct {
+	// EnvPrefix starts every environment variable read, for example "AHTO_".
+	EnvPrefix string
+	// Paths are config files or directories read on every run, in order,
+	// before the ones given with --config. A directory is read as
+	// config.Dir: base.yaml, <environment>.yaml, local.yaml.
+	Paths []string
+	// Sources, when set, returns sources applied last, after the global
+	// flags: a service's own flags, a secret store.
+	Sources func(cmd *ucli.Command) []config.Source
+}
 
-	var sources []config.Source
-	path := cmd.String("config")
-	if path == "" {
-		path = os.Getenv(EnvPrefix + "CONFIG")
+// Flags returns the global flags Before reads.
+func Flags(o Options) []ucli.Flag {
+	p := o.EnvPrefix
+	return []ucli.Flag{
+		&ucli.StringFlag{Name: "env", Aliases: []string{"e"}, Usage: "environment: development, test, staging or production (or " + p + "ENV; default development)"},
+		&ucli.StringSliceFlag{Name: "config", Aliases: []string{"c"}, Usage: "YAML config file, or directory with base.yaml and <environment>.yaml; repeat to layer, later wins (or " + p + "CONFIG, a path list)"},
+		&ucli.StringFlag{Name: "log-level", Usage: "trace, debug, info, warn, error, fatal, panic or disabled (or " + p + "LOG_LEVEL)"},
+		&ucli.StringFlag{Name: "log-format", Usage: "console or json (or " + p + "LOG_FORMAT)"},
 	}
-	if path != "" {
-		sources = append(sources, config.File(path))
-	}
-	sources = append(sources, config.Env(EnvPrefix, nil), config.Func("flags", func(_ context.Context, c *config.Config) error {
-		if cmd.IsSet("log-level") {
-			c.Log.Level = cmd.String("log-level")
-		}
-		if cmd.IsSet("log-format") {
-			c.Log.Format = cmd.String("log-format")
-		}
-		return nil
-	}))
+}
 
-	cfg, err := config.Load(ctx, env, sources...)
-	if err != nil {
-		return ctx, err
+// Before returns the hook that runs before every command: it loads the
+// settings of type T, installs the logger and puts the settings into the
+// context (as T and as the base config.Config). T is config.Config or a
+// struct that embeds it inline.
+//
+// Settings are resolved in this order, later wins: T's defaults for the
+// environment, o.Paths, --config paths, variables, global flags, o.Sources.
+func Before[T any](o Options) ucli.BeforeFunc {
+	return func(ctx context.Context, cmd *ucli.Command) (context.Context, error) {
+		env, err := config.EnvironmentFrom(o.EnvPrefix, nil)
+		if cmd.IsSet("env") {
+			env, err = config.ParseEnvironment(cmd.String("env"))
+		}
+		if err != nil {
+			return ctx, err
+		}
+
+		paths := append([]string{}, o.Paths...)
+		if given := cmd.StringSlice("config"); len(given) > 0 {
+			paths = append(paths, given...)
+		} else {
+			paths = append(paths, filepath.SplitList(os.Getenv(o.EnvPrefix+"CONFIG"))...)
+		}
+		var sources []config.Source
+		for _, p := range paths {
+			sources = append(sources, config.Path(p))
+		}
+		flags := map[string]any{}
+		for flag, key := range map[string]string{"log-level": "log.level", "log-format": "log.format"} {
+			if cmd.IsSet(flag) {
+				flags[key] = cmd.String(flag)
+			}
+		}
+		sources = append(sources, config.Env(o.EnvPrefix, nil), config.Values("flags", flags))
+		if o.Sources != nil {
+			sources = append(sources, o.Sources(cmd)...)
+		}
+
+		cfg, err := config.Load[T](ctx, env, sources...)
+		if err != nil {
+			return ctx, err
+		}
+		b, ok := any(&cfg).(interface{ Base() *config.Config })
+		if !ok {
+			return ctx, fmt.Errorf("cli: settings type %T does not embed config.Config", cfg)
+		}
+		base := *b.Base()
+		if err := logger.Setup(logger.Options{Level: base.Log.Level, Format: base.Log.Format, Output: cmd.Root().ErrWriter}); err != nil {
+			return ctx, err
+		}
+		log.Debug().Str("env", string(base.Env)).Strs("config_paths", paths).Msg("config loaded")
+		return config.WithContext(config.WithContext(ctx, base), cfg), nil
 	}
-	if err := logger.Setup(logger.Options{Level: cfg.Log.Level, Format: cfg.Log.Format, Output: cmd.Root().ErrWriter}); err != nil {
-		return ctx, err
+}
+
+// ConfigCommand returns the "config" command, which prints the settings of
+// type T in effect as YAML.
+func ConfigCommand[T any]() *ucli.Command {
+	return &ucli.Command{
+		Name:  "config",
+		Usage: "print the settings in effect as YAML",
+		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			cfg, _ := config.FromContext[T](ctx)
+			out, err := config.Marshal(cfg)
+			if err != nil {
+				return err
+			}
+			_, err = cmd.Root().Writer.Write(out)
+			return err
+		},
 	}
-	log.Debug().Str("env", string(cfg.Env)).Str("config_file", path).Msg("config loaded")
-	return config.WithContext(ctx, cfg), nil
 }
