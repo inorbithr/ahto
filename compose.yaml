@@ -1,0 +1,52 @@
+# The servers the adapters in src/adapters/ talk to, for work on this machine. DuckDB
+# and Parquet are files and need no server.
+#
+#   mise run compose:up      make .env when it is missing, start both, wait until healthy
+#   mise run test:adapters   run the adapter tests against them
+#   mise run compose:down    stop them (compose:reset also deletes their data)
+#
+# Passwords come from .env, which is not in git; scripts/compose-env.sh makes it with
+# random ones. Every port is bound to 127.0.0.1 only. Not for production.
+name: ahto
+
+services:
+  postgres:
+    image: postgres:19.0-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ahto
+      POSTGRES_DB: ahto
+      POSTGRES_PASSWORD: ${AHTO_POSTGRES_PASSWORD:?run mise run compose:up, or scripts/compose-env.sh, to make .env}
+    ports:
+      - "127.0.0.1:${AHTO_POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ahto -d ahto"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.9.36.3-alpine
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_USER: ahto
+      CLICKHOUSE_DB: ahto
+      CLICKHOUSE_PASSWORD: ${AHTO_CLICKHOUSE_PASSWORD:?run mise run compose:up, or scripts/compose-env.sh, to make .env}
+    ports:
+      - "127.0.0.1:${AHTO_CLICKHOUSE_NATIVE_PORT:-9000}:9000"
+      - "127.0.0.1:${AHTO_CLICKHOUSE_HTTP_PORT:-8123}:8123"
+    volumes:
+      - clickhouse:/var/lib/clickhouse
+    ulimits:
+      nofile: {soft: 262144, hard: 262144}
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse-client --user ahto --password \"$$CLICKHOUSE_PASSWORD\" --query 'SELECT 1'"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  postgres:
+  clickhouse:

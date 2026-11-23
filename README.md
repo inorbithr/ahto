@@ -16,6 +16,7 @@ Status: a prototype. Names, paths and settings can change.
 - [Surfaces](#surfaces)
 - [Calling an rpc](#calling-an-rpc)
 - [Configuration](#configuration)
+- [Adapters](#adapters)
 - [Use ahto as a Go module](#use-ahto-as-a-go-module)
 - [Security](#security)
 - [Development](#development)
@@ -220,6 +221,103 @@ protocol:
 
 Keep the TLS key outside the repository; the config holds only its path.
 
+## Adapters
+
+`src/adapters/` holds the storage adapters a service built on ahto can use. The `ahto`
+command itself does not open any of them yet.
+
+| Kind | Package | What it opens | Library |
+|---|---|---|---|
+| `postgres` | `src/adapters/postgres` | a PostgreSQL server | pgx v5 |
+| `clickhouse` | `src/adapters/clickhouse` | a ClickHouse server, native or HTTP protocol | clickhouse-go v2 |
+| `duckdb` | `src/adapters/duckdb` | a DuckDB file, or a database in memory (needs cgo) | duckdb-go v2 |
+| `parquet` | `src/adapters/parquet` | a directory of Parquet files | parquet-go |
+
+The three databases give a `*sql.DB` with the same pool settings. The Parquet store has
+typed `parquet.Write` and `parquet.Read`, and DuckDB can query the files it writes with
+`read_parquet`.
+
+A service uses them in one of two ways. With a fixed field per store:
+
+```go
+type Settings struct {
+    config.Config `yaml:",inline"`
+    Postgres postgres.Settings `yaml:"postgres"`
+}
+
+db, err := postgres.Open(ctx, cfg.Postgres)
+```
+
+Or with a named set, so the config decides how many there are and of which kind:
+
+```go
+import (
+    "github.com/0x19/ahto/src/adapters"
+    _ "github.com/0x19/ahto/src/adapters/clickhouse" // an import registers the kind
+    "github.com/0x19/ahto/src/adapters/postgres"
+)
+
+type Settings struct {
+    config.Config `yaml:",inline"`
+    Adapters adapters.Settings `yaml:"adapters"`
+}
+
+set, err := cfg.Adapters.Open(ctx)        // opens and pings every one; closes all on a failure
+defer set.Close()
+db, err := adapters.As[*postgres.DB](set, "main")
+```
+
+```yaml
+adapters:
+  main:
+    kind: postgres
+    host: 127.0.0.1
+    port: 5432
+    database: ahto
+    user: ahto
+    password: {env: AHTO_POSTGRES_PASSWORD}   # or {file: /run/secrets/pg}
+    sslmode: disable
+    pool: {max_open: 20, max_idle: 5}
+  events:
+    kind: clickhouse
+    addresses: ["127.0.0.1:9000"]
+    protocol: native                          # or http
+    database: ahto
+    user: ahto
+    password: {env: AHTO_CLICKHOUSE_PASSWORD}
+    compression: lz4
+  local:
+    kind: duckdb
+    path: data/ahto.duckdb                    # empty: in memory
+    threads: 4
+    memory_limit: 2GB
+  lake:
+    kind: parquet
+    dir: data/lake
+    compression: zstd
+```
+
+- A later config layer merges into an entry by name and key, so `production.yaml` can change
+  only `host`. A different `kind` under the same name replaces the entry.
+- An unknown key or an unknown kind fails the load.
+- A password is never written in the config: it names an environment variable or a file.
+- Entries of the `adapters` section have no `AHTO_*` variables of their own; use a layer file.
+- A new kind is one call, `adapters.Register("mykind", open)`, from your own package. Its
+  settings type has `SetDefaults()` and `Validate()`.
+
+### Local servers
+
+`compose.yaml` starts PostgreSQL 19.0 and ClickHouse 26.9 for work on this machine, both on
+127.0.0.1 only. DuckDB and Parquet are files and need no server.
+
+```sh
+mise run compose:up        # makes .env with random passwords when missing, waits until healthy
+mise run test:adapters     # the adapter tests against both servers
+mise run compose:down      # stop; compose:reset also deletes the data
+```
+
+Ports and passwords are in `.env` (not in git; `.env.example` lists the keys).
+
 ## Use ahto as a Go module
 
 The repository root holds no `main` package, so `github.com/0x19/ahto` can be imported. A
@@ -265,6 +363,8 @@ mise run test         # tests with the race detector
 mise run check        # format, tidy, protos, vet, lint, tests, vulnerabilities, secrets
 mise run ci           # check, then the build; the same thing the CI workflow runs
 mise run proto        # regenerate src/pb/ from proto/
+mise run compose:up   # local PostgreSQL and ClickHouse (see Adapters)
+mise run test:adapters  # adapter tests against them
 mise run build        # dist/ahto
 mise run release      # dist/ahto-<os>-<arch> for linux and darwin, with SHA256SUMS
 ```
@@ -280,12 +380,15 @@ Protos live in `proto/` (buf). To add a package, add a file under `proto/` and r
 | `cli/` | The command line (urfave/cli v3): flags, config and logger wiring, commands |
 | `src/protocol/` | The gateway: catalog, surfaces, transcoding |
 | `src/base/` | The built-in `base` service |
+| `src/adapters/` | Storage adapters: PostgreSQL, ClickHouse, DuckDB, Parquet |
 | `src/config/` | Settings per environment, loaded in layers |
 | `src/logger/` | zerolog setup |
 | `src/pb/` | Generated Go code and the embedded descriptor set |
 | `proto/` | Proto sources and buf configuration |
 | `scripts/`, `mise.toml` | Build script, pinned tools and tasks |
+| `compose.yaml` | Local PostgreSQL and ClickHouse |
 | `atlas/` | Design documents: what was asked, found, decided and built |
 
-The design of the gateway is in `atlas/rfc/0002-protocol-gateway-and-base-protos.md`; how the
-project is built is in `atlas/rfc/0001-how-ahto-is-built.md`.
+The design of the gateway is in `atlas/rfc/0002-protocol-gateway-and-base-protos.md`, the
+adapters are in `atlas/rfc/0003-storage-adapters.md`, and how the project is built is in
+`atlas/rfc/0001-how-ahto-is-built.md`.

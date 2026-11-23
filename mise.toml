@@ -131,6 +131,29 @@ run = [
   "go tool cover -func=coverage.out | tail -n 1",
 ]
 
+[tasks."test:adapters"]
+description = "Adapter tests against the Postgres and ClickHouse of compose.yaml (starts them first)"
+depends = ["compose:up"]
+run = "set -a && . ./.env && set +a && AHTO_TEST_ADAPTERS=1 go test -race -count=1 -v -run 'TestAgainstAServer' ./src/adapters/postgres ./src/adapters/clickhouse"
+
+# ---- local servers (compose.yaml) ----
+
+[tasks."compose:up"]
+description = "Start Postgres and ClickHouse on 127.0.0.1 and wait until both are healthy; makes .env when missing"
+run = ["scripts/compose-env.sh", "docker compose up --detach --wait"]
+
+[tasks."compose:down"]
+description = "Stop Postgres and ClickHouse; their data stays in the volumes"
+run = "docker compose down"
+
+[tasks."compose:reset"]
+description = "Stop Postgres and ClickHouse and delete their data"
+run = "docker compose down --volumes"
+
+[tasks."compose:logs"]
+description = "Follow the logs of Postgres and ClickHouse"
+run = "docker compose logs --follow --tail 100"
+
 [tasks.bench]
 description = "Benchmarks with allocation counts"
 run = "go test -run '^$' -bench . -benchmem ./..."

@@ -1,0 +1,10 @@
+# gitleaks settings of `mise run secrets`. The default rules stay on.
+[extend]
+useDefault = true
+
+# .env holds the random passwords of the local compose.yaml servers, made by
+# scripts/compose-env.sh. It is in .gitignore, so it cannot be committed; the scan of
+# the git history still covers it if that ever changes.
+[[allowlists]]
+description = "the gitignored .env of the local compose servers"
+paths = ['''^\.env$''']
