@@ -7,7 +7,6 @@
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Download, FileText, FolderGit2, Link2, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { useLoad } from "../api.ts";
 import { codeLang, codeLines } from "../code-highlight.ts";
 import { formatCode, parentsOf, pickLines, type Lines } from "../code-route.ts";
 import { Pieces, useLanguage } from "../code.tsx";
@@ -15,7 +14,7 @@ import { bytesText, textLines } from "../format.ts";
 import { Markdown } from "../markdown.tsx";
 import { Card, Facts, Note, outlineButton, Pill } from "../parts.tsx";
 import { commitOf, getFile, getText, rawHref, type GetFileResponse } from "../source.ts";
-import { CodeHead, linesText, useReload } from "./code.tsx";
+import { CodeHead, linesText, useCodeReload, useSourceLoad } from "./code.tsx";
 
 /** Above this the text is not fetched into the tab: download it instead. */
 const READ_MAX = 4 << 20;
@@ -28,14 +27,14 @@ type Loaded = { commit: string; file: GetFileResponse; text: string | null };
 
 export function FileView({ repo, rev, path, lines }: { repo: string; rev: string; path: string; lines?: Lines }) {
   const at = rev || "HEAD";
-  const load = useLoad(async (): Promise<Loaded> => {
+  const load = useSourceLoad(async (): Promise<Loaded> => {
     const commit = await commitOf(repo, at);
     const file = await getFile(repo, commit, path);
     const e = file.entry;
     const readable = !!file.rawUrl && !e?.binary && e?.kind !== "gitlink" && Number(e?.size ?? 0) <= READ_MAX;
     return { commit, file, text: readable ? await getText(file.rawUrl) : null };
   }, `${repo}\u0000${at}\u0000${path}`);
-  useReload(load.reload, repo);
+  useCodeReload(repo);
   const d = load.data;
   const md = /\.(md|markdown|mdown)$/i.test(path);
   const [rendered, setRendered] = useState(true);
@@ -199,7 +198,12 @@ function Side({ repo, at, path, d }: { repo: string; at: string; path: string; d
   if (e) rows.push(["Mode", <span className="font-mono">{e.mode}</span>]);
   if (e) rows.push(["Object", <span className="font-mono break-all">{e.oid}</span>]);
   if (e?.language) rows.push(["Language", e.language]);
-  rows.push(["Commit", <span className="font-mono break-all">{d.commit}</span>]);
+  rows.push([
+    "Commit",
+    <a className="font-mono break-all hover:underline underline-offset-2" href={formatCode({ view: "commit", repo, id: d.commit })} title="Open the commit">
+      {d.commit}
+    </a>,
+  ]);
   const folder = parentsOf(path).at(-1) ?? "";
   return (
     <div className="flex flex-col gap-4">

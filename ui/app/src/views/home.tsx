@@ -1,25 +1,13 @@
 // Home and Services: the gateway as the app last read it (notifications.tsx polls it every 10 s through
 // /api). Written for ahto on 2026-11-23 from eye's page pieces (PageHead, Card, Pill, Note); no eye page
 // was copied. The shapes are GET /healthz, GET /v1/base/info and GET /v1/base/services.
-import { RefreshCw } from "lucide-react";
 import type { Backend } from "../api.ts";
 import { agoText } from "../format.ts";
 import { useNotifications } from "../notifications.tsx";
-import { useActions, useNow } from "../pages.tsx";
-import { Card, EYEBROW, headerButton, Note, PageHead, Pill } from "../parts.tsx";
+import { useNow, useReload } from "../pages.tsx";
+import { Card, EYEBROW, Note, PageHead, Pill } from "../parts.tsx";
+import { refreshSource } from "../source.ts";
 import { LakeCard } from "./code.tsx";
-
-/** The reload button in the frame's actions slot, shared by both pages. */
-function useReload() {
-  const { gateway } = useNotifications();
-  useActions(
-    <button type="button" className={headerButton} onClick={gateway.reload} title="Read the gateway again">
-      <RefreshCw />
-      Reload
-    </button>,
-    [gateway.reload],
-  );
-}
 
 function Unreachable({ error }: { error: string }) {
   return (
@@ -69,7 +57,10 @@ export function BackendsTable({ backends }: { backends: Backend[] }) {
 export function HomePage() {
   const { gateway } = useNotifications();
   const now = useNow();
-  useReload();
+  useReload(() => {
+    gateway.reload();
+    refreshSource();
+  }, "Read the gateway and the lake again");
   const g = gateway.data;
   const backends = g?.services.backends ?? [];
   const ready = backends.filter((b) => b.ready).length;
@@ -127,7 +118,7 @@ export function HomePage() {
 
 export function ServicesPage() {
   const { gateway } = useNotifications();
-  useReload();
+  useReload(gateway.reload, "Read the gateway again");
   const g = gateway.data;
   return (
     <div className="flex flex-col gap-5">

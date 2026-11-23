@@ -3,7 +3,22 @@
 // Written for ahto on 2026-11-23.
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import { clearSourceCache, commitOf, forgetRefs, getFile, getText, getTree, listRepositories, rawHref, readmeOf, sortEntries, type TreeEntry } from "../src/source.ts";
+import {
+  addHistoryPage,
+  clearSourceCache,
+  commitOf,
+  forgetRefs,
+  getFile,
+  getText,
+  getTree,
+  historyPath,
+  listHistory,
+  listRepositories,
+  rawHref,
+  readmeOf,
+  sortEntries,
+  type TreeEntry,
+} from "../src/source.ts";
 
 const REPO = "github.com/golang/example";
 const C = "7f05d217867b2af52b0a28c6d1c91df97e1b5b39";
@@ -57,6 +72,14 @@ const BODIES: Record<string, unknown> = {
   },
 };
 
+const sum = (n: number) => ({ commit: `${n}`.padStart(40, "c"), author_time: "2026-11-20T10:00:00Z", author: "Gopher", subject: `change ${n}` });
+/** ListHistory: two pages of two at hello/hello.go, the second overlapping the first by one; nothing elsewhere. */
+function history(url: string) {
+  const q = new URL(url, "http://x").searchParams;
+  if (q.get("path") !== "hello/hello.go") return { commits: [], next_page_token: "" };
+  return q.get("page_token") === "p2" ? { commits: [sum(2), sum(3)], next_page_token: "" } : { commits: [sum(1), sum(2)], next_page_token: "p2" };
+}
+
 let asked: string[] = [];
 beforeEach(() => {
   asked = [];
@@ -65,7 +88,7 @@ beforeEach(() => {
     const url = String(input);
     asked.push(url);
     if (url.startsWith("/api/raw/")) return new Response("package main\n", { status: 200 });
-    const body = url.includes("path=missing") ? undefined : BODIES[url.split("?")[0]];
+    const body = url.includes("path=missing") ? undefined : url.startsWith("/api/v1/source/history?") ? history(url) : BODIES[url.split("?")[0]];
     if (!body) return new Response(JSON.stringify({ code: "not_found", message: `no ${url}` }), { status: 404 });
     return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
   }) as typeof fetch;
@@ -138,4 +161,27 @@ test("sortEntries puts folders first, then names ignoring case; readmeOf prefers
   assert.equal(readmeOf([e("README"), e("readme.md"), e("docs", "tree")])?.name, "readme.md");
   assert.equal(readmeOf([e("README.txt")])?.name, "README.txt");
   assert.equal(readmeOf([e("README.md", "tree"), e("READMEX")]), undefined);
+});
+
+test("history: the root is asked as '.', a page by its token, a page with commits is kept, an empty one is not", async () => {
+  assert.equal(historyPath(""), ".");
+  assert.equal(historyPath("/hello/"), "hello");
+  const first = await listHistory(REPO, C, "hello/hello.go");
+  assert.equal(first.nextPageToken, "p2");
+  assert.equal(asked[0], `/api/v1/source/history?repo=${encodeURIComponent(REPO)}&commit=${C}&path=hello%2Fhello.go&limit=50`);
+  const second = await listHistory(REPO, C, "hello/hello.go", first.nextPageToken);
+  assert.match(asked[1], /page_token=p2/);
+  await listHistory(REPO, C, "hello/hello.go");
+  assert.equal(asked.length, 2, "a page with commits is kept");
+  await listHistory(REPO, C, "");
+  await listHistory(REPO, C, "");
+  assert.match(asked[2], /path=\.&/);
+  assert.equal(asked.length, 4, "an empty page is asked again: the lake may fill it later");
+  const pages = addHistoryPage(addHistoryPage(null, first), second);
+  assert.deepEqual(
+    pages.commits.map((c) => c.subject),
+    ["change 1", "change 2", "change 3"],
+    "a commit on both pages is shown once",
+  );
+  assert.equal(pages.next, "");
 });

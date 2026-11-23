@@ -10,7 +10,6 @@ import { parseFrame, type SidebarFrame } from "@inorbithr/ui/frame/sidebar-frame
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Activity, Code, Columns3, FolderGit2, House, Info, LifeBuoy, Maximize2, PanelTop, Server, ServerOff, Settings } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { useLoad } from "./api.ts";
 import { AhtoLogo } from "./brand.tsx";
 import { formatCode, parseCode } from "./code-route.ts";
 import { setDevMode, useDevMode } from "./devmode.ts";
@@ -23,7 +22,7 @@ import { ContextCard, Filter, FooterButtons, moveFocus, Row, SectionHeader, Stat
 import { AboutPage } from "./views/about.tsx";
 import { FullPage } from "./views/full.tsx";
 import { HelpPage } from "./views/help.tsx";
-import { CodePage } from "./views/code.tsx";
+import { CodePage, LakeLive, useSourceLoad } from "./views/code.tsx";
 import { HomePage, ServicesPage } from "./views/home.tsx";
 import { SelfPage } from "./views/self.tsx";
 import { SettingsPage } from "./views/settings.tsx";
@@ -146,7 +145,7 @@ export function App() {
   const page = PAGES[route.page] ? route.page : "home";
   const params = route.params;
   // The Code section lists the repositories under its page row; the list is shared with the code pages.
-  const repos = useLoad(listRepositories, "repos");
+  const repos = useSourceLoad(listRepositories, "repos");
   const codeRoute = page === "code" ? parseCode(route.rest) : null;
   const atRepo = codeRoute && codeRoute.view !== "repos" ? codeRoute.repo : "";
   const { gateway } = useNotifications();
@@ -306,6 +305,7 @@ export function App() {
             </div>
             <div className="ml-auto flex items-center gap-1.5 justify-self-end sm:gap-2">
               {actions}
+              <LakeLive />
               {status}
               <NotifyBell />
               <a
@@ -356,6 +356,7 @@ export function App() {
         actions={
           <div className="flex items-center gap-2">
             {actions}
+            <LakeLive />
             <DevSwitch on />
           </div>
         }

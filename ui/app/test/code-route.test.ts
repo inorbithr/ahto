@@ -16,6 +16,16 @@ test("parseCode: the repositories, a repository, a folder, a file, history, a co
   assert.deepEqual(parseCode(`${R}/commit/7f05d217`), { view: "commit", repo: REPO, id: "7f05d217" });
 });
 
+test("history at the root and at a ref with a slash, and a commit, as History and commit links make them", () => {
+  assert.equal(formatCode({ view: "commits", repo: REPO, ref: "HEAD", path: "" }), `#/code/${R}/commits/HEAD`);
+  assert.deepEqual(parseCode(`${R}/commits/HEAD`), { view: "commits", repo: REPO, ref: "HEAD", path: "" });
+  const deep = { view: "commits", repo: REPO, ref: "feature/x", path: "hello/hello.go" } as const;
+  assert.equal(formatCode(deep), `#/code/${R}/commits/feature%2Fx/hello/hello.go`);
+  assert.deepEqual(parseCode(formatCode(deep).slice("#/code/".length)), deep);
+  assert.deepEqual(parseCode(`${R}/commits/master/hello/#L3`), { view: "commits", repo: REPO, ref: "master", path: "hello" }, "no line anchor on history");
+  assert.deepEqual(parseCode(`${R}/commit/7f05d217867b2af52b0a28c6d1c91df97e1b5b39/`), { view: "commit", repo: REPO, id: "7f05d217867b2af52b0a28c6d1c91df97e1b5b39" });
+});
+
 test("parseCode: line anchors on a file only", () => {
   assert.deepEqual(parseCode(`${R}/blob/master/a.go#L10`), { view: "blob", repo: REPO, ref: "master", path: "a.go", lines: { from: 10, to: 10 } });
   assert.deepEqual(parseCode(`${R}/blob/master/a.go#L20-L10`), { view: "blob", repo: REPO, ref: "master", path: "a.go", lines: { from: 10, to: 20 } });

@@ -3,20 +3,37 @@
 // 2026-11-23 from the shell's pieces (PageHead, Card, Pill, Note, Facts) and eye's Markdown and highlighter.
 //
 // The API has no list of refs, so the ref is typed (HEAD, a branch, a tag or a full commit id) and
-// Resolve says whether it exists. Reload forgets the resolved refs and the repositories; a folder or a
-// file at a commit never changes, so it is not asked again.
+// Resolve says whether it exists. Reload, and a new snapshot from WatchSnapshots (`LakeLive`), forget the
+// resolved refs and the repositories; a folder or a file at a commit never changes, so it is not asked
+// again. History and a commit (views/code-history.tsx) are loaded on first visit, to keep the main chunk small.
 import { timestampMs } from "@bufbuild/protobuf/wkt";
-import { BookOpen, CornerLeftUp, File, FileCode, Folder, FolderGit2, GitBranch, Link2, RefreshCw, SquareTerminal } from "lucide-react";
-import { useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { BookOpen, CornerLeftUp, File, FileCode, Folder, FolderGit2, GitBranch, History, Link2, SquareTerminal } from "lucide-react";
+import { lazy, Suspense, useEffect, useMemo, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { useLoad } from "../api.ts";
 import { formatCode, parentsOf, parseCode, shortRef } from "../code-route.ts";
 import { bytesText, whenText } from "../format.ts";
 import { Markdown } from "../markdown.tsx";
 import { cn } from "@inorbithr/ui/frame/cn";
-import { useActions, useNow } from "../pages.tsx";
-import { Card, EYEBROW, FIELD, headerButton, Note, outlineButton, PageHead, Pill } from "../parts.tsx";
-import { commitOf, forgetRefs, getFile, getText, getTree, listRepositories, readmeOf, sortEntries, type TreeEntry } from "../source.ts";
+import { useNow, useReload } from "../pages.tsx";
+import { Card, EYEBROW, FIELD, Note, outlineButton, PageHead, Pill } from "../parts.tsx";
+import {
+  commitOf,
+  followLake,
+  getFile,
+  getText,
+  getTree,
+  listRepositories,
+  readmeOf,
+  refreshSource,
+  sortEntries,
+  sourceGeneration,
+  subscribeSource,
+  type TreeEntry,
+} from "../source.ts";
 import { FileView } from "./code-file.tsx";
+
+const HistoryView = lazy(() => import("./code-history.tsx").then((m) => ({ default: m.HistoryView })));
+const CommitView = lazy(() => import("./code-history.tsx").then((m) => ({ default: m.CommitView })));
 
 /** `#/code/...`: what follows `#/code/` picks the view. Each address mounts its view afresh, except that a
  *  file keeps its view while only the selected lines change. */
@@ -35,29 +52,57 @@ export function CodePage({ rest }: { rest: string }) {
       return <FolderView key={formatCode(route)} repo={route.repo} rev={route.ref} path={route.path} />;
     case "blob":
       return <FileView key={formatCode({ ...route, lines: undefined })} repo={route.repo} rev={route.ref} path={route.path} lines={route.lines} />;
-    default:
-      return <Note>History and commits are not built yet (atlas/prd/0002-ahto-ui-code-browser.md).</Note>;
+    case "commits":
+      return (
+        <Suspense fallback={<Note>Loading the history page…</Note>}>
+          <HistoryView key={formatCode(route)} repo={route.repo} rev={route.ref} path={route.path} />
+        </Suspense>
+      );
+    case "commit":
+      return (
+        <Suspense fallback={<Note>Loading the commit page…</Note>}>
+          <CommitView key={formatCode(route)} repo={route.repo} id={route.id} />
+        </Suspense>
+      );
   }
 }
 
-/** Reload in the frame's actions: forget the refs (of `repo`, or all) and the repositories, then read again. */
-export function useReload(reload: () => void, repo?: string) {
-  const again = useRef(reload);
-  again.current = reload;
-  useActions(
-    <button
-      type="button"
-      className={headerButton}
-      onClick={() => {
-        forgetRefs(repo);
-        again.current();
-      }}
-      title="Ask the lake again: a branch may have moved; a commit never changes"
-    >
-      <RefreshCw />
-      Reload
-    </button>,
-    [repo],
+/** useLoad for a read that resolves a ref or lists the repositories: it reads again after every
+ *  `refreshSource` (Reload, or the lake moved). Kept answers make the second read of an immutable part free. */
+export function useSourceLoad<T>(load: (signal: AbortSignal) => Promise<T>, key: string) {
+  const gen = useSyncExternalStore(subscribeSource, sourceGeneration);
+  return useLoad(load, `${key}\u0000${gen}`);
+}
+
+/** Reload on a code page: forget the refs (of `repo`, or all) and the repositories, then read again. */
+export const useCodeReload = (repo?: string) => useReload(() => refreshSource(repo), "Ask the lake again: a branch may have moved; a commit never changes");
+
+/** How long "updated" shows after the lake moved. */
+const UPDATED_MS = 6000;
+
+/** Follows WatchSnapshots while mounted (the app's top bar): when the lake moves, the mutable lookups
+ *  are read again (`followLake`) and a small "updated" shows for a few seconds. A dropped stream is
+ *  opened again with backoff. */
+export function LakeLive() {
+  const [moved, setMoved] = useState<{ at: number; seq: bigint } | null>(null);
+  useEffect(() => followLake((w) => setMoved({ at: Date.now(), seq: w.manifestSeq })), []);
+  useEffect(() => {
+    if (!moved) return;
+    const t = setTimeout(() => setMoved(null), UPDATED_MS);
+    return () => clearTimeout(t);
+  }, [moved]);
+  return (
+    <span role="status" aria-live="polite" className="contents">
+      {moved ? (
+        <span
+          title={`The lake published manifest ${moved.seq} at ${new Date(moved.at).toLocaleTimeString()}; branches and the repositories were read again`}
+          className="text-muted-foreground flex h-7 items-center gap-1.5 rounded-full border border-[color-mix(in_oklab,var(--brand-amber)_40%,transparent)] px-2.5 font-mono text-[10.5px] tracking-[0.12em] uppercase motion-safe:animate-in motion-safe:fade-in"
+        >
+          <span className="size-1.5 rounded-full bg-[var(--brand-amber)]" />
+          updated
+        </span>
+      ) : null}
+    </span>
   );
 }
 
@@ -66,8 +111,8 @@ const link = "hover:underline underline-offset-2";
 // ── Repositories ────────────────────────────────────────────────────────────
 
 function Repositories() {
-  const repos = useLoad(listRepositories, "repos");
-  useReload(repos.reload);
+  const repos = useSourceLoad(listRepositories, "repos");
+  useCodeReload();
   const list = repos.data;
   return (
     <div className="flex flex-col gap-5">
@@ -122,7 +167,7 @@ function Repositories() {
 
 /** Home's summary of the lake: how many repositories, the first few, and the way into the browser. */
 export function LakeCard() {
-  const repos = useLoad(listRepositories, "repos");
+  const repos = useSourceLoad(listRepositories, "repos");
   const list = repos.data;
   return (
     <Card
@@ -163,14 +208,16 @@ export function LakeCard() {
 
 // ── The head of a folder or a file ──────────────────────────────────────────
 
-/** The path as links, the repository first; the last part is where you are. */
-function Crumbs({ repo, rev, path }: { repo: string; rev: string; path: string }) {
+/** The path as links, the repository first; the last part is where you are. On a history page the
+ *  folders above link to their history. */
+function Crumbs({ repo, rev, path, view }: { repo: string; rev: string; path: string; view: CodeView }) {
   const here = path.split("/").filter(Boolean).pop();
+  const to = view === "commits" ? "commits" : "tree";
   return (
     <nav aria-label="Path" className="flex min-w-0 flex-wrap items-baseline gap-x-1 text-[20px] leading-tight font-semibold tracking-[-0.01em]">
       {(here ? parentsOf(path) : []).map((p) => (
         <span key={p} className="flex items-baseline gap-x-1">
-          <a href={formatCode({ view: "tree", repo, ref: p ? rev || "HEAD" : rev, path: p })} className={p ? link : `${link} text-muted-foreground`}>
+          <a href={formatCode({ view: to, repo, ref: p || to === "commits" ? rev || "HEAD" : rev, path: p })} className={p ? link : `${link} text-muted-foreground`}>
             {p ? p.split("/").pop() : repo}
           </a>
           <span className="text-muted-foreground/60 font-normal">/</span>
@@ -185,9 +232,9 @@ function Crumbs({ repo, rev, path }: { repo: string; rev: string; path: string }
 
 /** The typed ref: Enter goes to the same path at that ref. There is no list of refs, so HEAD and the
  *  default branch are offered and anything else is typed. */
-function RefForm({ repo, rev, path, view }: { repo: string; rev: string; path: string; view: "tree" | "blob" }) {
+function RefForm({ repo, rev, path, view }: { repo: string; rev: string; path: string; view: CodeView }) {
   const [value, setValue] = useState(rev || "HEAD");
-  const repos = useLoad(listRepositories, "repos");
+  const repos = useSourceLoad(listRepositories, "repos");
   const branch = repos.data?.find((r) => r.name === repo)?.defaultBranch;
   const offered = ["HEAD", ...(branch ? [shortRef(branch)] : [])];
   const go = (e: FormEvent) => {
@@ -219,8 +266,12 @@ function RefForm({ repo, rev, path, view }: { repo: string; rev: string; path: s
   );
 }
 
-/** Where you are: the path, the ref box and the commit it names. */
-export function CodeHead({ repo, rev, path, view, commit }: { repo: string; rev: string; path: string; view: "tree" | "blob"; commit?: string }) {
+/** The views with a ref and a path. */
+type CodeView = "tree" | "blob" | "commits";
+
+/** Where you are: the path, the ref box, the way to the path's history, and the commit the ref names
+ *  (a link to that commit's page). */
+export function CodeHead({ repo, rev, path, view, commit }: { repo: string; rev: string; path: string; view: CodeView; commit?: string }) {
   return (
     <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
       <div className="min-w-[min(100%,14rem)] flex-1">
@@ -229,17 +280,26 @@ export function CodeHead({ repo, rev, path, view, commit }: { repo: string; rev:
             Code
           </a>{" "}
           / {repo}
+          {view === "commits" ? " / History" : ""}
         </p>
         <div className="mt-1">
-          <Crumbs repo={repo} rev={rev} path={path} />
+          <Crumbs repo={repo} rev={rev} path={path} view={view} />
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <RefForm repo={repo} rev={rev} path={path} view={view} />
+        {view !== "commits" ? (
+          <a href={formatCode({ view: "commits", repo, ref: rev || "HEAD", path })} className={outlineButton} title={`The commits that changed ${path || "the repository"}`}>
+            <History />
+            History
+          </a>
+        ) : null}
         {commit ? (
-          <Pill title={`Commit ${commit}`}>
-            <span className="font-mono">{commit.slice(0, 12)}</span>
-          </Pill>
+          <a href={formatCode({ view: "commit", repo, id: commit })} className="hover:opacity-80" title={`Commit ${commit}: open it`}>
+            <Pill>
+              <span className="font-mono">{commit.slice(0, 12)}</span>
+            </Pill>
+          </a>
         ) : null}
       </div>
     </div>
@@ -260,14 +320,14 @@ export const linesText = (n: bigint | undefined) => (n === undefined ? "" : `${N
 
 function FolderView({ repo, rev, path }: { repo: string; rev: string; path: string }) {
   const at = rev || "HEAD";
-  const load = useLoad(
+  const load = useSourceLoad(
     async () => {
       const commit = await commitOf(repo, at);
       return { commit, tree: await getTree(repo, commit, path) };
     },
     `${repo}\u0000${at}\u0000${path}`,
   );
-  useReload(load.reload, repo);
+  useCodeReload(repo);
   const d = load.data;
   const entries = useMemo(() => (d ? sortEntries(d.tree.entries) : []), [d]);
   const readme = readmeOf(entries);

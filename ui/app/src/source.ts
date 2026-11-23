@@ -6,7 +6,9 @@
 // Resolve and WatchSnapshots takes a full commit id, so its answer never changes: it is kept in memory
 // for the tab's life by its address, and a second visit, or a second caller while the first is in
 // flight, costs no request. A ref is resolved once, and the repositories are listed once, until
-// `forgetRefs` (Reload, or a new snapshot from WatchSnapshots).
+// `refreshSource` (Reload, or a new snapshot from WatchSnapshots) forgets them and bumps the generation
+// the pages key their loads on. The immutable answers are never dropped (2026-11-23, chunk 4); an empty
+// history page is the one exception that is not kept, since the lake indexes history after the commit.
 import { fromJson, type DescMessage, type JsonValue, type MessageShape } from "@bufbuild/protobuf";
 import { API, call, callText } from "./api.ts";
 import { isCommitId } from "./code-route.ts";
@@ -24,6 +26,7 @@ import {
   type ListHistoryResponse,
   type Repository,
   type ResolveResponse,
+  type CommitSummary,
   type TreeEntry,
   type WatchSnapshotsResponse,
 } from "./gen/ahto/source/v1/source_pb.ts";
@@ -66,6 +69,7 @@ export const keptCount = () => kept.size + refs.size + (repositories ? 1 : 0);
 
 /** Forget everything, as a reload of the tab would. */
 export function clearSourceCache() {
+  generation = 0;
   kept.clear();
   refs.clear();
   repositories = null;
@@ -82,12 +86,13 @@ export function listRepositories(): Promise<Repository[]> {
   return p;
 }
 
-/** A branch, tag, HEAD ("" is HEAD) or full commit id, resolved once per tab. */
-export function resolve(repo: string, rev: string): Promise<ResolveResponse> {
-  const key = `${repo}\u0000${rev}`;
+/** A branch, tag, HEAD ("" is HEAD) or full commit id, and a path in its tree ("" is the root),
+ *  resolved once per tab until `forgetRefs`. */
+export function resolve(repo: string, rev: string, path = ""): Promise<ResolveResponse> {
+  const key = `${repo}\u0000${rev}\u0000${path}`;
   const had = refs.get(key);
   if (had) return had;
-  const p = call<JsonValue>(address("resolve", { repo, rev })).then((j) => parse(ResolveResponseSchema, j));
+  const p = call<JsonValue>(address("resolve", { repo, rev, path })).then((j) => parse(ResolveResponseSchema, j));
   refs.set(key, p);
   p.catch(() => refs.delete(key));
   return p;
@@ -111,8 +116,33 @@ export const getTree = (repo: string, commit: string, path: string): Promise<Get
 export const getFile = (repo: string, commit: string, path: string): Promise<GetFileResponse> =>
   immutable(GetFileResponseSchema, address("file", { repo, commit, path }));
 
-export const listHistory = (repo: string, commit: string, path: string, pageToken = "", limit = 50): Promise<ListHistoryResponse> =>
-  immutable(ListHistoryResponseSchema, address("history", { repo, commit, path, page_token: pageToken, limit }));
+/** How many commits a history page asks for. */
+export const HISTORY_PAGE = 50;
+
+/** ListHistory takes one path; the repository's root is ".". */
+export const historyPath = (path: string) => path.replace(/^\/+|\/+$/g, "") || ".";
+
+/** One page of a path's history from `commit`, newest first. A page with commits is kept like any
+ *  immutable answer; an empty one is not, because the lake may index that history later (the
+ *  `changes` table arrives after the commit), and a new snapshot should be able to fill it. */
+export function listHistory(repo: string, commit: string, path: string, pageToken = "", limit = HISTORY_PAGE): Promise<ListHistoryResponse> {
+  const key = address("history", { repo, commit, path: historyPath(path), page_token: pageToken, limit });
+  const p = immutable(ListHistoryResponseSchema, key);
+  void p.then((h) => !h.commits.length && kept.get(key) === p && kept.delete(key), () => {});
+  return p;
+}
+
+
+/** The history shown so far: every page's commits in order, and the token for the next page ("" when
+ *  the last page is in). */
+export type HistoryPages = { commits: CommitSummary[]; next: string };
+
+/** `prev` with one more page after it; a commit already shown is not shown twice (a page boundary that
+ *  moved under a newer snapshot). `null` starts afresh. */
+export function addHistoryPage(prev: HistoryPages | null, page: ListHistoryResponse): HistoryPages {
+  const seen = new Set(prev?.commits.map((c) => c.commit));
+  return { commits: [...(prev?.commits ?? []), ...page.commits.filter((c) => !seen.has(c.commit))], next: page.nextPageToken };
+}
 
 export const getCommit = (repo: string, commit: string): Promise<GetCommitResponse> =>
   immutable(GetCommitResponseSchema, address("commit", { repo, commit }));
@@ -123,9 +153,44 @@ export const rawHref = (rawUrl: string) => `${API}${rawUrl}`;
 /** A file's text from /raw, kept by its address (which holds the blob id, so it never changes). */
 export const getText = (rawUrl: string): Promise<string> => once(`raw ${rawUrl}`, () => callText(rawUrl));
 
-/** WatchSnapshots as server-sent events: `on` gets each manifest; returns the stop function. */
-export function watchSnapshots(on: (w: WatchSnapshotsResponse) => void, onError?: () => void): () => void {
+// ── Live: Reload and WatchSnapshots ─────────────────────────────────────────
+
+let generation = 0;
+const listeners = new Set<() => void>();
+
+/** Bumped by every `refreshSource`; pages that resolve a ref or list the repositories key their loads
+ *  on it, so they read again, and a page at a full commit id reads its kept answers again for free. */
+export const sourceGeneration = () => generation;
+export function subscribeSource(on: () => void): () => void {
+  listeners.add(on);
+  return () => listeners.delete(on);
+}
+
+/** Forget the mutable lookups (of `repo`, or all) and tell every page to read again. The immutable
+ *  answers stay. */
+export function refreshSource(repo?: string) {
+  forgetRefs(repo);
+  generation++;
+  for (const on of [...listeners]) on();
+}
+
+/** Whether `next` shows the lake moved since `prev`: a newer manifest, or a repository whose last
+ *  snapshot differs. The first manifest seen (`prev` undefined) is where the tab starts, not a move. */
+export function lakeMoved(prev: WatchSnapshotsResponse | undefined, next: WatchSnapshotsResponse): boolean {
+  if (!prev) return false;
+  if (prev.manifestSeq !== next.manifestSeq) return true;
+  const before = new Map(prev.repositories.map((r) => [r.repo, r.snapshot]));
+  return next.repositories.length !== before.size || next.repositories.some((r) => before.get(r.repo) !== r.snapshot);
+}
+
+/** Opens one stream: `on` gets each manifest, `fail` is called once when it drops; returns its close. */
+export type Connect = (on: (w: WatchSnapshotsResponse) => void, fail: () => void) => () => void;
+
+/** WatchSnapshots as server-sent events through /api. EventSource retries by itself without backoff,
+ *  so any error closes it and `watchSnapshots` decides when to try again. */
+export const connectSnapshots: Connect = (on, fail) => {
   const es = new EventSource(`${API}${address("snapshots/watch", {})}`);
+  let done = false;
   es.onmessage = (e) => {
     try {
       on(parse(WatchSnapshotsResponseSchema, JSON.parse(e.data) as JsonValue));
@@ -133,8 +198,74 @@ export function watchSnapshots(on: (w: WatchSnapshotsResponse) => void, onError?
       /* one bad event is skipped */
     }
   };
-  if (onError) es.onerror = onError;
-  return () => es.close();
+  es.onerror = () => {
+    es.close();
+    if (!done) {
+      done = true;
+      fail();
+    }
+  };
+  return () => {
+    done = true;
+    es.close();
+  };
+};
+
+/** The wait before reconnect number `attempt` (0 first): 1 s, 2 s, 4 s … up to 30 s. */
+export const backoffMs = (attempt: number) => Math.min(30_000, 1000 * 2 ** Math.min(attempt, 15));
+
+export type WatchOptions = {
+  connect?: Connect;
+  /** "live" once a manifest arrives, "retrying" while it waits to reconnect. */
+  onState?: (s: "live" | "retrying") => void;
+  wait?: (ms: number, then: () => void) => () => void;
+};
+
+/** WatchSnapshots, kept open: `on` gets each manifest. A dropped stream is opened again after
+ *  `backoffMs`, which starts over once a manifest arrives. Returns the stop function. */
+export function watchSnapshots(on: (w: WatchSnapshotsResponse) => void, opts: WatchOptions = {}): () => void {
+  const connect = opts.connect ?? connectSnapshots;
+  const wait =
+    opts.wait ??
+    ((ms, then) => {
+      const t = setTimeout(then, ms);
+      return () => clearTimeout(t);
+    });
+  let attempt = 0;
+  let stopped = false;
+  let close: () => void = () => {};
+  const open = () => {
+    if (stopped) return;
+    close = connect(
+      (w) => {
+        attempt = 0;
+        opts.onState?.("live");
+        on(w);
+      },
+      () => {
+        if (stopped) return;
+        opts.onState?.("retrying");
+        close = wait(backoffMs(attempt++), open);
+      },
+    );
+  };
+  open();
+  return () => {
+    stopped = true;
+    close();
+  };
+}
+
+/** Watch the lake and `refreshSource` when it moves; `moved` hears each move. Returns the stop function. */
+export function followLake(moved?: (w: WatchSnapshotsResponse) => void, opts: WatchOptions = {}): () => void {
+  let last: WatchSnapshotsResponse | undefined;
+  return watchSnapshots((w) => {
+    const did = lakeMoved(last, w);
+    last = w;
+    if (!did) return;
+    refreshSource();
+    moved?.(w);
+  }, opts);
 }
 
 /** A folder's entries as a forge lists them: folders first, then by name, ignoring case. */

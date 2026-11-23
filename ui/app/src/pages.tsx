@@ -1,6 +1,9 @@
 // The frame's actions slot and a ticking clock. Copied from eye (ui/app/src/pages.tsx, 2026-11-23);
-// the rest of that file is eye's own pages and was left out.
-import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
+// the rest of that file is eye's own pages and was left out. `useReload` is ahto's: the one Reload
+// button for every page (Home, Services and the code pages had their own until 2026-11-23).
+import { RefreshCw } from "lucide-react";
+import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { headerButton } from "./parts.tsx";
 
 /** Pages put their header buttons in the frame through this. */
 export const ActionsSlot = createContext<(n: ReactNode) => void>(() => {});
@@ -18,4 +21,18 @@ export function useNow() {
     return () => clearInterval(t);
   }, []);
   return now;
+}
+
+/** Reload in the frame's actions: `reload` runs on a click. It is kept in a ref, so a new function each
+ *  render (useLoad's reload is one) does not put the button in again. */
+export function useReload(reload: () => void, title = "Read again") {
+  const again = useRef(reload);
+  again.current = reload;
+  useActions(
+    <button type="button" className={headerButton} onClick={() => again.current()} title={title}>
+      <RefreshCw />
+      Reload
+    </button>,
+    [title],
+  );
 }
