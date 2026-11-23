@@ -31,12 +31,15 @@ func Run(ctx context.Context, args []string, version string) error {
 func New(version string) *ucli.Command {
 	o := Options{EnvPrefix: EnvPrefix}
 	return &ucli.Command{
-		Name:     "ahto",
-		Usage:    "the ahto command line",
-		Version:  version,
-		Flags:    Flags(o),
-		Before:   Before[Settings](o),
-		Commands: []*ucli.Command{ConfigCommand[Settings](), ServeCommand(), MCPToolsCommand(), MigrateCommand()},
+		Name:    "ahto",
+		Usage:   "the ahto command line",
+		Version: version,
+		Flags:   Flags(o),
+		Before:  Before[Settings](o),
+		Commands: []*ucli.Command{
+			CrawlCommand(), DoctorCommand(), VersionCommand(),
+			ConfigCommand[Settings](), ServeCommand(), MCPToolsCommand(), MigrateCommand(),
+		},
 	}
 }
 
@@ -61,6 +64,7 @@ func Flags(o Options) []ucli.Flag {
 		&ucli.StringSliceFlag{Name: "config", Aliases: []string{"c"}, Usage: "YAML config file, or directory with base.yaml and <environment>.yaml; repeat to layer, later wins (or " + p + "CONFIG, a path list)"},
 		&ucli.StringFlag{Name: "log-level", Usage: "trace, debug, info, warn, error, fatal, panic or disabled (or " + p + "LOG_LEVEL)"},
 		&ucli.StringFlag{Name: "log-format", Usage: "console or json (or " + p + "LOG_FORMAT)"},
+		&ucli.StringFlag{Name: "lake", Usage: "the lake directory, lake.dir (or " + p + "LAKE_DIR)"},
 	}
 }
 
@@ -92,7 +96,7 @@ func Before[T any](o Options) ucli.BeforeFunc {
 			sources = append(sources, config.Path(p))
 		}
 		flags := map[string]any{}
-		for flag, key := range map[string]string{"log-level": "log.level", "log-format": "log.format"} {
+		for flag, key := range map[string]string{"log-level": "log.level", "log-format": "log.format", "lake": "lake.dir"} {
 			if cmd.IsSet(flag) {
 				flags[key] = cmd.String(flag)
 			}

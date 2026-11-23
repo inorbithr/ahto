@@ -1906,9 +1906,71 @@ Done: Phase 1 acceptance above; B1 and B2 written into this RFC.
 
 ## What was built
 
-Nothing yet: this is a plan. The only change is this document.
+### Phase 1, slice A (tasks 1 and 2), 2026-11-23
+
+- `src/git`: the Git runner. It starts the real `git` binary (owner decision of 2026-11-23, not
+  go-git) with an environment built from nothing but `PATH`, `HOME`, `SSH_AUTH_SOCK`, `TMPDIR`,
+  the proxy variables and `SYSTEMROOT`, plus `LC_ALL=C`, no system or global config, no
+  terminal prompt, `GIT_ALLOW_PROTOCOL` per target, `GIT_NO_LAZY_FETCH=1` and a batch-mode
+  `GIT_SSH_COMMAND`. Every call gets the `-c` settings of the Git hardening table (hooks off,
+  `protocol.allow=never` with an allowlist, `ext` never, fsck on, `safe.bareRepository=explicit`,
+  no gc, no maintenance, no submodule recursion, no credential helper). Each process runs in
+  its own process group from `/`; cancelling sends SIGTERM to the group and kills it 10 s later.
+  Errors carry the redacted arguments and at most 64 KiB of redacted stderr.
+- `src/git`: `ParseVersion` (Apple, Windows and other vendor suffixes), `CheckVersion` and
+  `RequireVersion`: below 2.42.0 is an error; 2.56.1 and the patched lines 2.50.2 and 2.55.1
+  are ok; anything else is a warning about CVE-2026-111760.
+- `src/git`: `Redact` (userinfo to `***`, query strings dropped), `NormalizeURL` (URL, scp-like
+  and local forms; default ports dropped; `.`, `..`, escapes and case normalized; remote
+  helpers such as `ext::` refused; the password and token kept out of `FetchURL`; the ssh
+  user name kept), object ids and formats, and `ls-remote --symref` parsing into the four
+  HEAD states (normal, detached, empty, dangling) with peeled tags and SHA-256.
+- `src/git/gittest`: fixtures built with the real git and a fixed environment, a fake git
+  script helper, and the `AHTO_TEST_NETWORK=1` gate (`gittest.Network`). No such gate
+  existed before; it follows `adapterstest.Live`.
+- `src/crawl`: `Selection` and the pure `selectRefs` with the selection rules of this RFC
+  (globs per flag with `path.Match`, a glob matching nothing is an error, the implicit
+  baseline per HEAD state, `--baseline` by full or short name, commit ids checked against
+  the remote's format), and `Discover`, which normalizes, checks Git, runs `ls-remote`
+  (with extra patterns for refs outside heads and tags), applies `lake.limits.max_refs` and
+  selects. It writes nothing.
+- `src/lake`: `lake.Settings` (`dir`, `git`, `limits`) with defaults (`$XDG_DATA_HOME/ahto/lake`,
+  16 MiB blob scan, 100000 refs, 4096-byte paths, 1000000 tree entries) and
+  `SchemaVersion = 1`, added to the CLI settings as `lake:`; the global `--lake` flag and
+  `AHTO_LAKE_DIR` set `lake.dir`.
+- `cli`: `ahto doctor` (git, lake directory, linked DuckDB; exits 1 on an error, not on a
+  warning), `ahto version` (ahto, Go, Git, DuckDB, lake schema, platform, cgo) and
+  `ahto crawl --dry-run` with `--branch`, `--tag`, `--ref`, `--commit`, `--all-branches` and
+  `--baseline`. `cli/output.go` gives every record command `-o text|json|jsonl|csv`.
+  `ahto crawl` without `--dry-run` refuses until task 7.
+- Tests: 19 new test functions in `src/git`, `src/crawl` and `cli`, hermetic on local
+  `git init` fixtures, plus one network test behind `AHTO_TEST_NETWORK=1`.
 
 ## Proof (2026-11-23)
+
+Slice A, measured on darwin/arm64 with Git 2.55.0, Go 1.27.4 and DuckDB v2.0.0:
+
+- `go test ./src/git/... ./src/crawl/... ./cli/...` passes, and `mise run ci` exits 0.
+  `AHTO_TEST_NETWORK=1 go test -run Network ./cli/` passes against github.com/golang/example.
+- The HEAD-state fixtures ran against real repositories: a bare mirror with `main`, `dev`, an
+  annotated tag (peeled id checked) and a lightweight tag; the same mirror with a detached
+  HEAD (`update-ref --no-deref`) and with HEAD at a missing branch (`symbolic-ref`), which
+  `ls-remote` reports with no HEAD id, so it is dangling; an empty bare repository; and a
+  `--object-format=sha256` repository. This also verifies `ls-remote` pattern filtering
+  locally: `refs/notes/*` lists the notes ref and an unrequested `refs/pull/1/head` stays out.
+- `TestEnvDropsGit` sets `GIT_DIR`, `GIT_CONFIG_PARAMETERS`, `GIT_ASKPASS`, `GIT_SSH` and a
+  secret-looking variable in the parent and checks none reaches a fake git that prints its
+  environment. `TestRunTimeoutKillsGroup` checks a 200 ms timeout ends a fake git and the
+  child it started.
+- `ahto doctor` on this machine: git warn (2.55.0 may lack the CVE-2026-111760 fix), lake ok
+  (not created yet), duckdb ok. It exits 0.
+- `ahto crawl --dry-run https://github.com/golang/example`: 1 ref advertised, HEAD normal at
+  `refs/heads/master`, baseline `refs/heads/master`.
+  `ahto crawl --dry-run --tag 'go1.23.*' https://github.com/golang/go`: 567 refs advertised,
+  14 selected (master and 13 lightweight tags, checked with plain `git ls-remote`).
+- A URL with `user:secret@` and `?token=` printed no secret in any output format.
+
+Planning, before the build:
 
 - Read `cli/cli.go`, `cli/settings.go`, `src/config/source.go`, `src/adapters/adapters.go`,
   `src/adapters/secret.go`, `src/adapters/parquet/parquet.go`,
@@ -1929,7 +1991,16 @@ Nothing yet: this is a plan. The only change is this document.
 
 ## Not built
 
-- All of Phases 1 to 5.
+- Phase 1 tasks 3 to 8 (slices B and C), and Phases 2 to 5.
+- Slice A leaves for slice C: the askpass helper and `lake.git.credentials` at run time;
+  the crawl flags `--depth`, `--object-format`, `--no-fsck`, `--as`, `--lock-timeout` and `-j`;
+  exit code 75.
+- The CVE-2026-111760 check knows the patched lines 2.50.2, 2.55.1 and 2.56.1 only; other
+  distribution backports were not copied from the advisory, so such a Git gets a warning.
+- `ahto version` does not print the C compiler DuckDB was built with.
+- The process group handling on Windows (`proc_other.go`) is not verified.
+- `cli/migrate.go` prints its tables with its own tabwriter; folding it into
+  `cli/output.go` is left to the owner of that command.
 - Out of scope: checkouts and working trees, push, blame, LFS object download, cross-repository
   name resolution, a verified call graph, a web UI, Windows, object storage for the lake.
 - The allow and deny validation duplicated in `src/protocol` is left for a separate change.

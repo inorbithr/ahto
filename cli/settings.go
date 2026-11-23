@@ -10,6 +10,7 @@ import (
 
 	"github.com/0x19/ahto/src/adapters"
 	"github.com/0x19/ahto/src/config"
+	"github.com/0x19/ahto/src/lake"
 	"github.com/0x19/ahto/src/protocol"
 )
 
@@ -24,17 +25,21 @@ type Settings struct {
 	// Adapters are the databases and files ahto reads and writes, by name; see
 	// package adapters. `ahto migrate` runs their schema migrations.
 	Adapters adapters.Settings `yaml:"adapters"`
+
+	// Lake is where crawled repositories are kept; see package lake.
+	Lake lake.Settings `yaml:"lake"`
 }
 
 // SetDefaults fills the settings env starts from.
 func (s *Settings) SetDefaults(env config.Environment) {
 	s.Config.SetDefaults(env)
 	s.Protocol.SetDefaults()
+	s.Lake.SetDefaults()
 }
 
 // Validate reports every problem of the settings.
 func (s Settings) Validate() error {
-	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate())
+	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate())
 }
 
 // gateway builds the gateway from the settings in the context.
