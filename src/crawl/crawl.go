@@ -127,7 +127,7 @@ func Crawl(ctx context.Context, l *lake.Lake, in Input, o Options) (res Result, 
 	// Step 4: the same refs as last time, all complete, is an unchanged crawl.
 	pre := makeSnapshot(c.plan.Advertised, c.format, c.plan.Selected, nil)
 	tips := c.tips(nil)
-	if o.Depth == 0 && pre.id == c.state.LastSnapshot && subset(tips, c.state.CompleteTips) && !git.IsShallow(c.mirror) {
+	if o.Depth == 0 && pre.id == c.state.LastSnapshot && subset(tips, c.state.CompleteTips) && c.state.Diffed && !git.IsShallow(c.mirror) {
 		res.SnapshotID, res.Status = pre.id, StatusUnchanged
 		if err := c.writeRun(res, &counts{}); err != nil {
 			return res, err
@@ -172,9 +172,11 @@ func Crawl(ctx context.Context, l *lake.Lake, in Input, o Options) (res Result, 
 	if err := seen.merge(c.run, change.Seen); err != nil {
 		return res, err
 	}
-	st := lake.RepoState{LastSnapshot: snap.id, CompleteTips: c.state.CompleteTips}
+	st := lake.RepoState{LastSnapshot: snap.id, CompleteTips: c.state.CompleteTips, Diffed: c.state.Diffed}
 	if o.Depth == 0 {
-		st.CompleteTips = union(c.state.CompleteTips, tips)
+		// A whole-history run diffed every commit it listed, and ingest lists them all when
+		// the lake was not diffed yet.
+		st.CompleteTips, st.Diffed = union(c.state.CompleteTips, tips), true
 	}
 	change.Repos = map[string]lake.RepoState{c.id.repo.RepoID: st}
 	return res, c.publish(ctx, change)

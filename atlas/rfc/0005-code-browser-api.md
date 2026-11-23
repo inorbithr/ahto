@@ -738,3 +738,45 @@ The sixth ask is written down, not built:
   "govulncheck is not installed; go install golang.org/x/vuln/cmd/govulncheck@latest").
   `ListVulnerabilities(repo, commit)` reads the table and never runs the tool itself.
 - Before adding `golang.org/x/mod`, check its latest version on the Go proxy.
+
+## Fixed: empty folder history on a lake crawled before the diff step (2026-11-23)
+
+### Reported
+
+The workbench (ahto-ui) found that `GetActivity` and `ListHistory` answered empty for
+every path of `github.com/golang/example` at `7f05d21` (`gotypes`, `gotypes/`, `go.mod`,
+`hello/hello.go`), while the whole repository (`path` empty) gave 76 commits.
+
+### Found
+
+- The path filter was not the cause: `pathFilter` in `src/query/browse.go` trims a
+  trailing slash and matches the path itself or anything under it.
+- The lake had 76 commits, 225 trees and 220 blobs, but 0 rows in `changes`,
+  `file_versions` and `path_changes` (`ahto query tables`).
+- `crawl_runs` showed why: the one published run was ahto `5ad13e4`, before the diff step
+  (`src/crawl/changes.go`) existed. Every later run was `unchanged`: the refs had not
+  moved, so step 4 of `src/crawl/crawl.go` returned before listing, and step 6 would only
+  have listed objects outside the complete tips anyway. Nothing ever diffed that history.
+
+### Decided
+
+- `lake.RepoState` gets `Diffed`: every commit under `CompleteTips` has its changes rows.
+  A manifest from an older ahto reads as `false`.
+- A crawl is `unchanged` only when the repository is also `Diffed`. When it is not, step
+  6 lists the whole mirror as a first crawl does; the commits the lake already has are
+  read again for their parents only and diffed (the existing `again` path), so no commit,
+  tree or blob is written twice. A whole-history run publishes `Diffed: true`; a `--depth`
+  run keeps the old value.
+- No new command: the next `ahto crawl` of such a repository fills the diffs by itself.
+
+### Built and proved
+
+- `src/lake/manifest.go`, `src/crawl/crawl.go`, `src/crawl/ingest.go`.
+- `src/crawl/backfill_test.go` `TestCrawlDiffsAnOldLake`: crawl, then make the lake look
+  like an old one (no changes or file versions, empty diffed and fileversion seen
+  indexes, `Diffed` false), crawl again: the run is `published` with no new commits and
+  the same changes and file versions as the first crawl; the next crawl is `unchanged`.
+  It fails without the crawl change (the second run is `unchanged` with 0 changes).
+- The local lake: `ahto crawl https://github.com/golang/example` wrote 230 changes;
+  `ahto history gotypes`, `hello/hello.go` and `go.mod` list their commits. A running
+  `ahto serve` keeps the lake state it opened, so it needs a restart to see them.

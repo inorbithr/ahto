@@ -33,6 +33,10 @@ type RepoState struct {
 	// CompleteTips are the published tips whose whole history is in the lake; a later
 	// crawl lists only the objects not reachable from them.
 	CompleteTips []string `json:"complete_tips,omitempty"`
+	// Diffed is whether every commit under CompleteTips has its changes rows. It is false
+	// on a repository an ahto without the diff step crawled; the next crawl then lists the
+	// whole history again and diffs the commits the lake has not diffed.
+	Diffed bool `json:"diffed,omitempty"`
 	// Removed marks a repository that repo rm took out; views hide it.
 	Removed bool `json:"removed,omitempty"`
 }

@@ -186,13 +186,14 @@ func (c *crawler) ingest(ctx context.Context, tips []git.OID) (*counts, *seenSet
 		return nil, nil, err
 	}
 
-	// Step 6: list. The first complete crawl lists the whole mirror; a later one only
-	// what the new tips reach and the complete tips do not.
+	// Step 6: list. The first complete crawl lists the whole mirror, as does one of a
+	// repository crawled before the diff step (its commits are seen but not diffed); a later
+	// one only what the new tips reach and the complete tips do not.
 	var listed []git.OID
 	collect := func(o git.OID) error { listed = append(listed, o); return nil }
 	switch {
 	case len(tips) == 0:
-	case len(c.state.CompleteTips) == 0:
+	case len(c.state.CompleteTips) == 0 || !c.state.Diffed:
 		err = c.git.AllObjects(ctx, c.mirror, func(i git.ObjectInfo) error { return collect(i.OID) })
 	default:
 		exclude := make([]git.OID, 0, len(c.state.CompleteTips))
