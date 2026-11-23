@@ -1,0 +1,101 @@
+syntax = "proto3";
+
+// The base service every ahto gateway serves about itself. It needs no backend, so a
+// gateway started with an empty config still answers these calls on every surface.
+package ahto.base.v1;
+
+import "google/api/annotations.proto";
+
+option go_package = "github.com/0x19/ahto/src/pb/ahto/base/v1;basev1";
+
+// BaseService answers questions about the running gateway.
+service BaseService {
+  // Checks that the gateway is up. Returns the message it was given and the server time.
+  rpc Ping(PingRequest) returns (PingResponse) {
+    option (google.api.http) = {get: "/v1/base/ping"};
+  }
+
+  // Returns the version and the environment of the running gateway.
+  rpc GetInfo(GetInfoRequest) returns (GetInfoResponse) {
+    option (google.api.http) = {get: "/v1/base/info"};
+  }
+
+  // Lists the backends the gateway forwards to, with the services each one serves and
+  // whether its descriptors are loaded.
+  rpc ListServices(ListServicesRequest) returns (ListServicesResponse) {
+    option (google.api.http) = {get: "/v1/base/services"};
+  }
+
+  // Streams one tick per interval until the count is reached. Use it to check that
+  // streaming works end to end.
+  rpc Watch(WatchRequest) returns (stream WatchResponse) {
+    option (google.api.http) = {
+      post: "/v1/base/watch"
+      body: "*"
+    };
+  }
+}
+
+// PingRequest is the input of Ping.
+message PingRequest {
+  // Text to return unchanged. Optional.
+  string message = 1;
+}
+
+// PingResponse is the output of Ping.
+message PingResponse {
+  // The text from the request.
+  string message = 1;
+  // Server time, RFC 3339 in UTC.
+  string time = 2;
+}
+
+// GetInfoRequest is the input of GetInfo.
+message GetInfoRequest {}
+
+// GetInfoResponse is the output of GetInfo.
+message GetInfoResponse {
+  // The build version of the gateway.
+  string version = 1;
+  // The environment it runs in: development, test, staging or production.
+  string environment = 2;
+}
+
+// ListServicesRequest is the input of ListServices.
+message ListServicesRequest {}
+
+// ListServicesResponse is the output of ListServices.
+message ListServicesResponse {
+  // One entry per backend, ordered by name.
+  repeated Backend backends = 1;
+}
+
+// Backend is one gRPC server the gateway forwards to.
+message Backend {
+  // The name from the config. It is the prefix of the backend's tool names.
+  string name = 1;
+  // The address the gateway dials. Empty for the built-in base backend.
+  string address = 2;
+  // Full names of the gRPC services the backend serves.
+  repeated string services = 3;
+  // True when the descriptors are loaded and calls can be forwarded.
+  bool ready = 4;
+  // Why the backend is not ready. Empty when ready.
+  string error = 5;
+}
+
+// WatchRequest is the input of Watch.
+message WatchRequest {
+  // How many ticks to send. 0 means 3. The most is 100.
+  int32 count = 1;
+  // Milliseconds between ticks. 0 means 100. The most is 10000.
+  int32 interval_ms = 2;
+}
+
+// WatchResponse is one tick of Watch.
+message WatchResponse {
+  // The tick number, starting at 1.
+  int32 sequence = 1;
+  // Server time of the tick, RFC 3339 in UTC.
+  string time = 2;
+}

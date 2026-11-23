@@ -13,10 +13,18 @@ linters:
     - nilerr
     - noctx
     - unconvert
+  exclusions:
+    # Generated from proto/ by `mise run proto`.
+    generated: strict
+    paths:
+      - src/pb/ahto
 
 formatters:
   enable:
     - gofmt
+  exclusions:
+    paths:
+      - src/pb/ahto
 
 run:
   timeout: 5m

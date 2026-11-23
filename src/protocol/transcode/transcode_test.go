@@ -1,0 +1,125 @@
+package transcode
+
+import (
+	"net/url"
+	"reflect"
+	"testing"
+
+	"google.golang.org/protobuf/reflect/protoreflect"
+
+	"github.com/0x19/ahto/src/pb"
+)
+
+func TestTemplate(t *testing.T) {
+	for _, tc := range []struct {
+		template, path string
+		vars           map[string]string
+		ok             bool
+	}{
+		{"/v1/base/ping", "/v1/base/ping", map[string]string{}, true},
+		{"/v1/base/ping", "/v1/base/pong", nil, false},
+		{"/v1/base/ping", "/v1/base/ping/more", nil, false},
+		{"/v1/items/{id}", "/v1/items/42", map[string]string{"id": "42"}, true},
+		{"/v1/items/{id}", "/v1/items/a%2Fb", map[string]string{"id": "a/b"}, true},
+		{"/v1/items/{id}", "/v1/items", nil, false},
+		{"/v1/{name=shelves/*}/books", "/v1/shelves/7/books", map[string]string{"name": "shelves/7"}, true},
+		{"/v1/{name=shelves/*}/books", "/v1/boxes/7/books", nil, false},
+		{"/v1/files/{path=**}", "/v1/files/a/b/c", map[string]string{"path": "a/b/c"}, true},
+	} {
+		tpl, err := ParseTemplate(tc.template)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.template, err)
+		}
+		vars, ok := tpl.Match(tc.path)
+		if ok != tc.ok || (ok && !reflect.DeepEqual(vars, tc.vars)) {
+			t.Errorf("%s on %s: %v, %v; want %v, %v", tc.template, tc.path, vars, ok, tc.vars, tc.ok)
+		}
+	}
+	for _, bad := range []string{"", "v1/x", "/v1/{", "/v1/{=x}", "/v1/{a}b"} {
+		if _, err := ParseTemplate(bad); err == nil {
+			t.Errorf("ParseTemplate(%q) passed", bad)
+		}
+	}
+}
+
+func TestSnake(t *testing.T) {
+	for in, want := range map[string]string{"Ping": "ping", "GetInfo": "get_info", "ListHTTPRoutes": "list_http_routes", "InvalidArgument": "invalid_argument"} {
+		if got := Snake(in); got != want {
+			t.Errorf("Snake(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func baseRpcs(t *testing.T) map[string]Rpc {
+	t.Helper()
+	files, err := pb.Files()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := files.FindDescriptorByName("ahto.base.v1.BaseService")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rpcs, err := Rpcs("base", []protoreflect.ServiceDescriptor{d.(protoreflect.ServiceDescriptor)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]Rpc{}
+	for _, r := range rpcs {
+		out[r.Tool] = r
+	}
+	return out
+}
+
+func TestRpcsBindAndSchema(t *testing.T) {
+	rpcs := baseRpcs(t)
+	if len(rpcs) != 4 {
+		t.Fatalf("rpcs: %d, want 4", len(rpcs))
+	}
+	ping, watch := rpcs["base_ping"], rpcs["base_watch"]
+	if ping.FullMethod() != "/ahto.base.v1.BaseService/Ping" || ping.Streaming() || ping.Comment == "" {
+		t.Errorf("ping: %s streaming=%v comment=%q", ping.FullMethod(), ping.Streaming(), ping.Comment)
+	}
+	if b := ping.Bindings[0]; b.Verb != "GET" || b.Template.String() != "/v1/base/ping" || b.Body != "" {
+		t.Errorf("ping binding: %+v", b)
+	}
+	if b := watch.Bindings[0]; !watch.Streaming() || b.Verb != "POST" || b.Body != "*" {
+		t.Errorf("watch binding: %+v streaming=%v", b, watch.Streaming())
+	}
+
+	// Query on a GET; body on a POST; the body of "*" leaves no room for the query.
+	msg, err := Bind(ping.Method.Input(), ping.Bindings[0], nil, url.Values{"message": {"hi"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := ToJSON(msg); string(out) != `{"message":"hi"}` {
+		t.Errorf("bind query: %s", out)
+	}
+	msg, err = Bind(watch.Method.Input(), watch.Bindings[0], nil, nil, []byte(`{"count":2}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := ToJSON(msg); string(out) != `{"count":2,"interval_ms":0}` {
+		t.Errorf("bind body: %s", out)
+	}
+	if _, err := Bind(ping.Method.Input(), ping.Bindings[0], nil, url.Values{"nope": {"1"}}, nil); err == nil {
+		t.Error("an unknown query field passed")
+	}
+	if _, err := Bind(watch.Method.Input(), watch.Bindings[0], nil, nil, []byte(`{"count":"x"}`)); err == nil {
+		t.Error("a wrong body type passed")
+	}
+
+	if _, err := FromJSON(ping.Method.Input(), nil); err != nil {
+		t.Errorf("empty arguments: %v", err)
+	}
+	if _, err := FromJSON(ping.Method.Input(), []byte(`{"nope":1}`)); err == nil {
+		t.Error("an unknown argument passed")
+	}
+
+	schema := Schema(watch.Method.Input())
+	props, _ := schema["properties"].(map[string]any)
+	count, _ := props["count"].(map[string]any)
+	if schema["type"] != "object" || count["type"] != "integer" || len(props) != 2 {
+		t.Errorf("schema: %v", schema)
+	}
+}

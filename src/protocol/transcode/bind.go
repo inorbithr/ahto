@@ -1,0 +1,171 @@
+package transcode
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/dynamicpb"
+)
+
+// FromJSON builds a request message from a JSON object. Empty input is the empty
+// message. A field the message does not have is an error, so a caller learns about a
+// misspelt argument instead of having it dropped.
+func FromJSON(md protoreflect.MessageDescriptor, raw []byte) (*dynamicpb.Message, error) {
+	msg := dynamicpb.NewMessage(md)
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		return msg, nil
+	}
+	if err := protojson.Unmarshal(raw, msg); err != nil {
+		return nil, fmt.Errorf("transcode: %s: %w", md.FullName(), err)
+	}
+	return msg, nil
+}
+
+// ToJSON writes a message as JSON with the field names of the .proto file. Fields at
+// their zero value are written too, so the shape of an answer does not depend on its
+// values.
+func ToJSON(m proto.Message) ([]byte, error) {
+	raw, err := protojson.MarshalOptions{UseProtoNames: true, EmitUnpopulated: true}.Marshal(m)
+	if err != nil {
+		return nil, err
+	}
+	// protojson varies its whitespace on purpose; compact makes the output stable.
+	var out bytes.Buffer
+	if err := json.Compact(&out, raw); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+// Bind builds the request message of a REST call: the body first, then the query
+// string, then the path variables, so the path always wins.
+func Bind(md protoreflect.MessageDescriptor, b Binding, vars map[string]string, query url.Values, body []byte) (*dynamicpb.Message, error) {
+	msg := dynamicpb.NewMessage(md)
+	hasBody := len(strings.TrimSpace(string(body))) > 0
+	switch {
+	case b.Body == "*":
+		if hasBody {
+			if err := protojson.Unmarshal(body, msg); err != nil {
+				return nil, fmt.Errorf("transcode: body: %w", err)
+			}
+		}
+	case b.Body != "" && hasBody:
+		fd := md.Fields().ByName(protoreflect.Name(b.Body))
+		if fd == nil || fd.Message() == nil || fd.IsList() || fd.IsMap() {
+			return nil, fmt.Errorf("transcode: body field %q of %s must be a message", b.Body, md.FullName())
+		}
+		if err := protojson.Unmarshal(body, msg.Mutable(fd).Message().Interface()); err != nil {
+			return nil, fmt.Errorf("transcode: body: %w", err)
+		}
+	}
+	if b.Body != "*" {
+		for key, values := range query {
+			if err := setField(msg, key, values); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for field, value := range vars {
+		if err := setField(msg, field, []string{value}); err != nil {
+			return nil, err
+		}
+	}
+	return msg, nil
+}
+
+// setField sets the field at a dotted path ("page_size", "filter.owner") from text.
+func setField(msg protoreflect.Message, path string, values []string) error {
+	parts := strings.Split(path, ".")
+	for i, name := range parts {
+		fields := msg.Descriptor().Fields()
+		fd := fields.ByName(protoreflect.Name(name))
+		if fd == nil {
+			fd = fields.ByJSONName(name)
+		}
+		if fd == nil {
+			return fmt.Errorf("transcode: %s has no field %q", msg.Descriptor().FullName(), path)
+		}
+		if i < len(parts)-1 {
+			if fd.Message() == nil || fd.IsList() || fd.IsMap() {
+				return fmt.Errorf("transcode: field %q is not a message", strings.Join(parts[:i+1], "."))
+			}
+			msg = msg.Mutable(fd).Message()
+			continue
+		}
+		if fd.IsMap() || fd.Message() != nil {
+			return fmt.Errorf("transcode: field %q cannot be set from a path or a query", path)
+		}
+		if fd.IsList() {
+			list := msg.Mutable(fd).List()
+			for _, v := range values {
+				pv, err := parseScalar(fd, v)
+				if err != nil {
+					return fmt.Errorf("transcode: field %q: %w", path, err)
+				}
+				list.Append(pv)
+			}
+			return nil
+		}
+		if len(values) == 0 {
+			return nil
+		}
+		pv, err := parseScalar(fd, values[len(values)-1])
+		if err != nil {
+			return fmt.Errorf("transcode: field %q: %w", path, err)
+		}
+		msg.Set(fd, pv)
+	}
+	return nil
+}
+
+func parseScalar(fd protoreflect.FieldDescriptor, s string) (protoreflect.Value, error) {
+	switch fd.Kind() {
+	case protoreflect.StringKind:
+		return protoreflect.ValueOfString(s), nil
+	case protoreflect.BoolKind:
+		v, err := strconv.ParseBool(s)
+		return protoreflect.ValueOfBool(v), err
+	case protoreflect.Int32Kind, protoreflect.Sint32Kind, protoreflect.Sfixed32Kind:
+		v, err := strconv.ParseInt(s, 10, 32)
+		return protoreflect.ValueOfInt32(int32(v)), err
+	case protoreflect.Int64Kind, protoreflect.Sint64Kind, protoreflect.Sfixed64Kind:
+		v, err := strconv.ParseInt(s, 10, 64)
+		return protoreflect.ValueOfInt64(v), err
+	case protoreflect.Uint32Kind, protoreflect.Fixed32Kind:
+		v, err := strconv.ParseUint(s, 10, 32)
+		return protoreflect.ValueOfUint32(uint32(v)), err
+	case protoreflect.Uint64Kind, protoreflect.Fixed64Kind:
+		v, err := strconv.ParseUint(s, 10, 64)
+		return protoreflect.ValueOfUint64(v), err
+	case protoreflect.FloatKind:
+		v, err := strconv.ParseFloat(s, 32)
+		return protoreflect.ValueOfFloat32(float32(v)), err
+	case protoreflect.DoubleKind:
+		v, err := strconv.ParseFloat(s, 64)
+		return protoreflect.ValueOfFloat64(v), err
+	case protoreflect.BytesKind:
+		v, err := base64.StdEncoding.DecodeString(s)
+		if err != nil {
+			v, err = base64.URLEncoding.DecodeString(s)
+		}
+		return protoreflect.ValueOfBytes(v), err
+	case protoreflect.EnumKind:
+		if ev := fd.Enum().Values().ByName(protoreflect.Name(s)); ev != nil {
+			return protoreflect.ValueOfEnum(ev.Number()), nil
+		}
+		n, err := strconv.ParseInt(s, 10, 32)
+		if err != nil {
+			return protoreflect.Value{}, fmt.Errorf("%q is not a value of %s", s, fd.Enum().FullName())
+		}
+		return protoreflect.ValueOfEnum(protoreflect.EnumNumber(n)), nil
+	}
+	return protoreflect.Value{}, fmt.Errorf("kind %s is not supported here", fd.Kind())
+}

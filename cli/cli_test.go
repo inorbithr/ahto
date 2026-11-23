@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,13 +27,13 @@ func run(t *testing.T, args ...string) (config.Config, string, error) {
 	cmd := New("test")
 	cmd.Writer, cmd.ErrWriter = &out, &errOut
 	err := cmd.Run(t.Context(), append([]string{"ahto"}, args...))
-	var cfg config.Config
+	var cfg Settings
 	if err == nil && out.Len() > 0 {
 		if yerr := yaml.Load(out.Bytes(), &cfg, yaml.WithKnownFields()); yerr != nil {
 			t.Fatalf("output is not a config: %q", out.String())
 		}
 	}
-	return cfg, errOut.String(), err
+	return cfg.Config, errOut.String(), err
 }
 
 func TestSettingsOrder(t *testing.T) {
@@ -154,5 +155,50 @@ func TestServiceCommandLine(t *testing.T) {
 	}
 	if got := run("--addr", ":1", "config"); got.HTTP.Addr != ":1" {
 		t.Errorf("flag: %+v", got)
+	}
+}
+
+func TestProtocolSection(t *testing.T) {
+	for _, k := range []string{"ENV", "CONFIG", "LOG_LEVEL", "LOG_FORMAT"} {
+		t.Setenv(EnvPrefix+k, "")
+	}
+	write := func(body string) string {
+		path := filepath.Join(t.TempDir(), "ahto.yaml")
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	// mcp-tools prints the tool table without serving it; a denied tool is not in it.
+	var out bytes.Buffer
+	cmd := New("test")
+	cmd.Writer, cmd.ErrWriter = &out, &bytes.Buffer{}
+	path := write("protocol:\n  listen: 127.0.0.1:9\n  mcp:\n    deny: [base_watch]\n    tools:\n      base_ping:\n        title: Ping\n")
+	if err := cmd.Run(t.Context(), []string{"ahto", "--config", path, "--log-level", "error", "mcp-tools"}); err != nil {
+		t.Fatal(err)
+	}
+	var table struct {
+		Server struct{ Name, Version string }
+		Tools  []struct{ Name, Title string }
+	}
+	if err := json.Unmarshal(out.Bytes(), &table); err != nil {
+		t.Fatalf("%v: %s", err, out.String())
+	}
+	var names []string
+	for _, tool := range table.Tools {
+		names = append(names, tool.Name+":"+tool.Title)
+	}
+	if got := strings.Join(names, ","); table.Server.Name != "ahto" || table.Server.Version != "test" || got != "base_get_info:,base_list_services:,base_ping:Ping" {
+		t.Errorf("table: %+v, tools %s", table.Server, got)
+	}
+
+	// A gateway that would listen beyond this machine does not start.
+	_, _, err := run(t, "--config", write("protocol:\n  listen: 0.0.0.0:8080\n"), "serve")
+	if err == nil || !strings.Contains(err.Error(), "allow_remote") {
+		t.Errorf("remote listen: %v", err)
+	}
+	if _, _, err := run(t, "--config", write("protocol:\n  nope: 1\n"), "config"); err == nil {
+		t.Error("an unknown protocol key passed")
 	}
 }

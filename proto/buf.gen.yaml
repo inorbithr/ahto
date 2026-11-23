@@ -1,0 +1,16 @@
+# Go code for the ahto packages. google/api is not generated: its Go code comes from
+# google.golang.org/genproto/googleapis/api.
+version: v2
+inputs:
+  - directory: .
+    paths:
+      - ahto
+plugins:
+  - local: protoc-gen-go
+    out: ../src/pb
+    opt:
+      - module=github.com/0x19/ahto/src/pb
+  - local: protoc-gen-go-grpc
+    out: ../src/pb
+    opt:
+      - module=github.com/0x19/ahto/src/pb

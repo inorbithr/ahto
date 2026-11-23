@@ -1,0 +1,126 @@
+package protocol
+
+import (
+	"context"
+	"errors"
+	"io"
+	"sync"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/dynamicpb"
+
+	"github.com/0x19/ahto/src/protocol/transcode"
+)
+
+// Stream is one forwarded call. A unary call is a stream of one message.
+type Stream struct {
+	gateway *Gateway
+	surface string
+	rpc     *transcode.Rpc
+	call    grpc.ClientStream
+	cancel  context.CancelFunc
+	start   time.Time
+	items   int
+	done    bool
+	err     error
+	once    sync.Once
+}
+
+// Invoke forwards one call to the backend of the rpc. Every surface goes through here.
+// The caller reads the answers with Recv and must call Close. A unary call is bounded by
+// the backend's timeout; a stream lives until ctx ends.
+func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc, req proto.Message) (*Stream, error) {
+	var b *backend
+	for _, c := range g.backends {
+		if c.name == rpc.Backend {
+			b = c
+		}
+	}
+	if b == nil {
+		return nil, status.Errorf(codes.Unavailable, "backend %q is not registered", rpc.Backend)
+	}
+	s := &Stream{gateway: g, surface: surface, rpc: rpc, start: time.Now()}
+	if rpc.Streaming() {
+		ctx, s.cancel = context.WithCancel(ctx)
+	} else {
+		ctx, s.cancel = context.WithTimeout(ctx, b.timeout)
+	}
+	call, err := b.conn.NewStream(ctx, &grpc.StreamDesc{ServerStreams: true}, rpc.FullMethod())
+	if err == nil {
+		// io.EOF from SendMsg means the call already ended: Recv has the reason.
+		if err = call.SendMsg(req); errors.Is(err, io.EOF) {
+			err = nil
+		}
+	}
+	if err == nil {
+		err = call.CloseSend()
+	}
+	if err != nil {
+		s.err = err
+		s.Close()
+		return nil, err
+	}
+	s.call = call
+	return s, nil
+}
+
+// Recv returns the next answer, or io.EOF when the call ended well. Any other error is
+// the status of the call.
+func (s *Stream) Recv() (proto.Message, error) {
+	if s.done {
+		if s.err != nil {
+			return nil, s.err
+		}
+		return nil, io.EOF
+	}
+	out := dynamicpb.NewMessage(s.rpc.Method.Output())
+	err := s.call.RecvMsg(out)
+	if err == nil {
+		s.items++
+		if s.rpc.Streaming() {
+			return out, nil
+		}
+		// A unary call: read the status that follows the one answer.
+		err = s.call.RecvMsg(dynamicpb.NewMessage(s.rpc.Method.Output()))
+		if err == nil {
+			err = status.Error(codes.Internal, "the backend sent two answers to a unary call")
+		}
+		if errors.Is(err, io.EOF) {
+			s.done = true
+			return out, nil
+		}
+	} else if errors.Is(err, io.EOF) && !s.rpc.Streaming() {
+		err = status.Error(codes.Internal, "the backend ended the call without an answer")
+	}
+	s.done = true
+	if errors.Is(err, io.EOF) {
+		return nil, io.EOF
+	}
+	s.err = err
+	return nil, err
+}
+
+// Close ends the call and writes its log line: what was called and how it went, never
+// the arguments or the answers.
+func (s *Stream) Close() {
+	s.once.Do(func() {
+		s.cancel()
+		code := status.Code(s.err)
+		ev := s.gateway.opts.Logger.Info()
+		if code != codes.OK {
+			ev = s.gateway.opts.Logger.Warn()
+		}
+		ev.Str("surface", s.surface).
+			Str("backend", s.rpc.Backend).
+			Str("rpc", s.rpc.FullMethod()).
+			Str("tool", s.rpc.Tool).
+			Str("code", transcode.Snake(code.String())).
+			Int("items", s.items).
+			Dur("duration", time.Since(s.start)).
+			Msg("call")
+	})
+}

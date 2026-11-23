@@ -1,0 +1,174 @@
+package protocol
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	basev1 "github.com/0x19/ahto/src/pb/ahto/base/v1"
+	"github.com/0x19/ahto/src/protocol/transcode"
+)
+
+// MaxBodyBytes is the largest request body the REST surface reads.
+const MaxBodyBytes = 4 << 20
+
+// Router returns the HTTP handler of the gateway:
+//
+//	GET /healthz   the process is up
+//	GET /readyz    200 when every backend is ready, else 503; the body lists them
+//	    /mcp       MCP over streamable HTTP
+//	    /...       the google.api.http routes of the backends
+func (g *Gateway) Router() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, []byte(`{"status":"ok"}`))
+	})
+	mux.HandleFunc("GET /readyz", g.ready)
+	mux.Handle("/mcp", g.mcpHandler())
+	mux.HandleFunc("/", g.rest)
+	return g.guard(mux)
+}
+
+// guard refuses requests that did not start on this machine, unless allow_remote is
+// set. A page on another site can make the browser call a loopback address (DNS
+// rebinding, cross-site requests); the Host and Origin headers give that away. This is
+// not authentication.
+func (g *Gateway) guard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !g.settings.AllowRemote {
+			origin := r.Header.Get("Origin")
+			if !loopbackHost(r.Host) || (origin != "" && !loopbackOrigin(origin)) {
+				writeProblem(w, FromError(status.Error(codes.PermissionDenied, "the request did not come from this machine; set protocol.allow_remote to accept it")))
+				return
+			}
+		}
+		g.refreshSoon()
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (g *Gateway) ready(w http.ResponseWriter, _ *http.Request) {
+	backends := g.Backends()
+	code := http.StatusOK
+	for _, b := range backends {
+		if !b.GetReady() {
+			code = http.StatusServiceUnavailable
+		}
+	}
+	body, err := transcode.ToJSON(&basev1.ListServicesResponse{Backends: backends})
+	if err != nil {
+		writeProblem(w, FromError(err))
+		return
+	}
+	writeJSON(w, code, body)
+}
+
+// rest serves the route that matches the path and the verb.
+func (g *Gateway) rest(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.EscapedPath()
+	found := false
+	for _, rpc := range g.table.Load().rpcs {
+		for _, b := range rpc.Bindings {
+			vars, ok := b.Template.Match(path)
+			if !ok {
+				continue
+			}
+			found = true
+			if b.Verb == r.Method {
+				g.serve(w, r, rpc, b, vars)
+				return
+			}
+		}
+	}
+	if found {
+		writeProblem(w, Problem{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed", Message: "the route does not take " + r.Method})
+		return
+	}
+	writeProblem(w, FromError(status.Error(codes.NotFound, "no route matches the path")))
+}
+
+func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rpc *transcode.Rpc, b transcode.Binding, vars map[string]string) {
+	var body []byte
+	if b.Body != "" {
+		var err error
+		body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, MaxBodyBytes))
+		if err != nil {
+			p := FromError(invalid(err))
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				p.Status, p.Message = http.StatusRequestEntityTooLarge, fmt.Sprintf("the body is larger than %d bytes", MaxBodyBytes)
+			}
+			writeProblem(w, p)
+			return
+		}
+	}
+	req, err := transcode.Bind(rpc.Method.Input(), b, vars, r.URL.Query(), body)
+	if err != nil {
+		writeProblem(w, FromError(invalid(err)))
+		return
+	}
+	call, err := g.Invoke(r.Context(), "rest", rpc, req)
+	if err != nil {
+		writeProblem(w, FromError(err))
+		return
+	}
+	defer call.Close()
+
+	// The first answer is read before any header goes out, so a call that fails at once
+	// gets a plain error response on both kinds of route.
+	first, err := call.Recv()
+	if err != nil && !errors.Is(err, io.EOF) {
+		writeProblem(w, FromError(err))
+		return
+	}
+	if !rpc.Streaming() {
+		out, err := transcode.ToJSON(first)
+		if err != nil {
+			writeProblem(w, FromError(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	flush := http.NewResponseController(w)
+	send := func(event string, data []byte) bool {
+		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data); err != nil {
+			return false
+		}
+		return flush.Flush() == nil
+	}
+	for msg := first; err == nil; msg, err = call.Recv() {
+		out, jerr := transcode.ToJSON(msg)
+		if jerr != nil {
+			err = jerr
+			break
+		}
+		if !send("message", out) {
+			return
+		}
+	}
+	if !errors.Is(err, io.EOF) {
+		send("error", FromError(err).JSON())
+		return
+	}
+	send("end", []byte("{}"))
+}
+
+func writeJSON(w http.ResponseWriter, code int, body []byte) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(code)
+	_, _ = w.Write(body) //nolint:gosec // G705: the body is JSON, served as JSON with nosniff
+}
+
+func writeProblem(w http.ResponseWriter, p Problem) {
+	writeJSON(w, p.Status, p.JSON())
+}

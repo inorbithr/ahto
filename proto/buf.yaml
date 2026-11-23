@@ -1,0 +1,14 @@
+# buf module: the .proto sources of ahto. Run through `mise run proto`.
+# google/api is vendored from github.com/googleapis/googleapis (Apache-2.0); it is not
+# linted and not checked for breaking changes.
+version: v2
+lint:
+  use:
+    - STANDARD
+  ignore:
+    - google
+breaking:
+  use:
+    - FILE
+  ignore:
+    - google

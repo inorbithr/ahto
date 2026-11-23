@@ -32,6 +32,45 @@ variables (`log.level` is `AHTO_LOG_LEVEL`), flags.
 Environments: development (default), test, staging, production. The design is in
 `atlas/rfc/0001-how-ahto-is-built.md`.
 
+## Gateway: MCP and REST, no authentication
+
+```sh
+go run ./entrypoint serve                 # 127.0.0.1:8080
+go run ./entrypoint mcp-tools             # print the tool table as JSON, serve nothing
+claude mcp add --transport http ahto http://127.0.0.1:8080/mcp
+```
+
+`serve` turns every rpc of every registered gRPC backend into an MCP tool named
+`<backend>_<method>` at `/mcp` (streamable HTTP), and serves the `google.api.http` routes of
+the same rpcs as REST; a server stream is server-sent events. `/healthz` says the process is
+up, `/readyz` lists the backends. With no config there is one backend, `base`, which runs in
+the process (`proto/ahto/base/v1/base.proto`: `Ping`, `GetInfo`, `ListServices`, `Watch`).
+
+```yaml
+protocol:
+  listen: 127.0.0.1:8080
+  services:
+    orders:
+      address: 127.0.0.1:50051
+      descriptors: reflection   # default; or "embedded", or a path to a descriptor set
+      timeout: 30s
+  mcp:
+    deny: ["orders_delete_*"]
+    max_stream_items: 100
+    stream_timeout: 30s
+    tools:
+      orders_get_order: {title: Get an order, read_only: true}
+```
+
+There is no authentication: no token is read and none is sent to a backend. The gateway is
+for one person's machine. It refuses to start on a non-loopback address, and it answers 403
+to a request whose `Host` or `Origin` is not loopback, unless `protocol.allow_remote` is
+true. That check stops a web page from reaching the gateway through the browser; it is not
+access control. Do not set `allow_remote` on a network you do not trust.
+
+Protos live in `proto/` (buf). `mise run proto` writes `src/pb/`; add a package by adding a
+file under `proto/`. The design is in `atlas/rfc/0002-protocol-gateway-and-base-protos.md`.
+
 ## Tools and tasks
 
 [mise](https://mise.jdx.dev) installs the tools at the versions in `mise.toml` and runs the tasks.

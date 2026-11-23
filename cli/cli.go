@@ -35,8 +35,8 @@ func New(version string) *ucli.Command {
 		Usage:    "the ahto command line",
 		Version:  version,
 		Flags:    Flags(o),
-		Before:   Before[config.Config](o),
-		Commands: []*ucli.Command{ConfigCommand[config.Config]()},
+		Before:   Before[Settings](o),
+		Commands: []*ucli.Command{ConfigCommand[Settings](), ServeCommand(), MCPToolsCommand()},
 	}
 }
 
