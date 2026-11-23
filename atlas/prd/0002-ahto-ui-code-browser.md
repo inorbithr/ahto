@@ -2,7 +2,7 @@
 kind: prd
 number: 2
 title: ahto UI code browser
-status: draft
+status: accepted
 date: 2026-11-23
 public: false
 summary: "A read-only code browser in the ahto UI (ui/app) over SourceService: repositories, trees, files with highlighting, history and commits, each immutable answer fetched once."
@@ -100,6 +100,44 @@ slashes. The functions that read and write these routes are pure and unit tested
   Resolve, not three (proved by a test that counts requests).
 - `mise run ui:check` and `mise run ui:build` pass; every page loads against the live gateway.
 
+## Built
+
+Chunks 1 to 3, on 2026-11-23, in `ui/app`, committed on `main` (not pushed):
+
+- **Foundations** (8b9b66c): `src/gen/ahto/source/v1/source_pb.ts` from the proto (`mise run ui:proto`),
+  the client and cache in `src/source.ts`, the routes in `src/code-route.ts`.
+- **Repositories and tree** (e3ebb65): `src/views/code.tsx`. The repositories page lists each one with
+  its default branch and last snapshot. Each repository is a row under "Code" in the sidebar (last
+  two name segments, hidden in the rail). Home shows a lake card. A folder page has breadcrumbs, a
+  typed ref box, the commit it names, folders first with kind icons, generated and vendored pills,
+  the last change, size and lines, and the README under it (Markdown first; skipped over 512 KB or
+  when binary).
+- **File** (2842c03): `src/views/code-file.tsx`. The text is highlighted by file extension with eye's
+  highlighter, in the theme's colours. Each line has a number that links to `#L<n>`. A click selects
+  that line and a shift-click extends the selection from its first line. A selection that comes in
+  with the address scrolls to the middle of the screen. The page shows the first 2000 lines and a
+  "Show all" button, and always reaches far enough to show the selected lines. Text over 1 MB is not
+  coloured, and a file over 4 MB is not fetched. A binary file shows its size and a download link. A
+  submodule shows its commit, and a symlink shows its target. A Markdown file is rendered, with a
+  button to show the source instead. The side panel shows size, lines, mode, object id, language, the
+  commit and the folder link, then the owners (with commit counts) and the co-changes (each linking
+  to that file at the same ref). The ref box offers HEAD and the default branch.
+
+What the defaults are: the ref is typed (no list-refs rpc). Reload forgets only the refs and the
+repositories list; answers by commit id are kept for the tab's life. A code address is its own page
+boundary, but a file keeps its view while only the selected lines change.
+
+Proof on 2026-11-23: `mise run ui:check` (tsc and 28 tests) and `mise run ui:build` pass. Against the
+live gateway through a Vite on port 18081: the page, `resolve`, `tree`, `file` for `hello/hello.go`
+(1425 bytes, 72 lines) and its raw bytes (1425) all answered 200. The cache test opens a folder, a
+file and its text, then all three again: 4 requests, not 7. There was no visual check in a browser.
+
+Not done: chunk 4 (paged history, the commit page, live updates from `snapshots/watch`). On
+2026-11-23 the live lake answered every `history` call with no commits and every `file` call with no
+owners or co-changes, so the side panel reads "None recorded" there; the panel was checked against
+the test fixture only.
+
 ## Status log
 
 - 2026-11-23: opened with `iohr atlas new`; plan, decisions and URL scheme written.
+- 2026-11-23: chunks 1 to 3 built (see Built); chunk 4 left for later.
