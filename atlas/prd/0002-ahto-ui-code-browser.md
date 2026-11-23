@@ -394,6 +394,77 @@ Known gaps:
 - GetUpkeep is not used in the pills yet. They still count months from GetActivity.
 - The City does not color by age or commits yet.
 
+### Chunk 7: design precision pass, and the bell in Developer mode (2026-11-23, 27433bd and 86580ab)
+
+What was asked (2026-11-23):
+- The owner sent a screenshot of the built pages. The verdict: "design on the pages is a bit
+  horrifying really", not as precise as the approved canvas (v19).
+- A second ask: the bell and the notifications, top right in Simple mode, were gone in Developer
+  mode.
+
+What was found:
+- The lenses drew their own loose cards (`Card` with a shadow and wide padding), page titles in
+  the body, and tables in ad hoc styles. None of it used the canvas's numbers.
+- The canvas's tokens, read from v19:
+
+  | Part | Value |
+  |---|---|
+  | Card | `#171717` on `#262626`, 12px radius, no shadow; title and a muted 12px line on one baseline |
+  | Table | heads 30px, 11px small caps, `.06em` tracking; rows 34px with a rule above |
+  | KPIs | six columns, the value in 22px mono |
+  | Breadcrumb | `px-5 py-2.5`, 12.5px, badge after the lens, the meta pushed right |
+  | Body | `px-5 py-4`, 14px gaps; the split grid `1.35fr / 1fr` |
+  | Upkeep bars | rows on `150px 1fr 120px`, an 8px bar |
+  | Inspector section | `14px 16px`; head 10.5px small caps, `.09em`; labels and values on `96px 1fr`, 7px apart |
+  | Time bar | 78px; a 150px label block, 38px bars 1px apart, empty months a 2px stub, year segments, an amber marker, a Now chip |
+  | Status bar | 28px, 18px gaps, 11px mono, the lake's state first |
+
+- The bell: Developer mode never had it. The Frame's actions, copied from eye
+  (`git show 1031cce`), carried only the page's actions, LakeLive and the switch. The gateway's
+  state, NotifyBell and Help were only in the Simple header.
+
+What was built:
+- `parts.tsx`:
+  - `Panel` is the canvas's card: no shadow, a header on one baseline, and a body that runs flush
+    so tables reach the edges. `pad` restores the padding for other content.
+  - `Planned` is the canvas's "designed, not built" mark.
+  - `GRID` holds the table classes.
+  - `Pill square` is the canvas's 20px badge.
+  - `Card` is unchanged; it stays for the pages copied from eye.
+- `lenses.tsx`:
+  - Every lens is in a `Frame`: the breadcrumb bar, then the body.
+  - Overview, Security, Query and Canvas use KPI rows, the split grid, `Panel` and `GRID` tables.
+  - The City fills the space.
+  - Security reads every folder's upkeep in one batched load (`useFolderUpkeep`), not one hook per
+    row. When the lake has no history for a folder, the Last commit and Idle columns and the
+    upkeep bars are hidden, with a `Planned` mark that says why.
+  - The SQL results are a `GRID` table with a sticky head.
+- `workbench.tsx`:
+  - The lenses are full-bleed. Only Code and History keep the centred 6xl column.
+  - The inspector is a stack of `Sec` sections, with labels and values in `Kv`. This replaces
+    `Fact`.
+  - `Bars` draws div bars 1px apart, with the 2px stub for empty months. It is shared by the
+    inspector and the time bar; the time bar shows the hovered month in its label block.
+  - The time bar and the status bar follow the canvas's tokens.
+  - The status bar says "lake" and the snapshot id rather than the canvas's "lake in sync". The
+    lake does not report a sync time, so "in sync" would be invented.
+- `app.tsx`: `status`, `NotifyBell` and `help` are in the Frame actions in both modes.
+
+Found on the way (reported to the backend session, 64c5d108, 2026-11-23, no answer yet):
+GetActivity and ListHistory answer empty for every path but the root. The root has 76 commits on
+golang/example. Until that is fixed, the per-path pills say "unknown", and Recent commits and the
+folder history columns show their empty states.
+
+Proof (2026-11-23):
+- `mise run ui:check`: tsc, lint and 37 tests pass.
+- `mise run ui:build` is green.
+- :8081 answers 200.
+
+Known gaps:
+- No browser check. The Chrome extension was not connected, so the owner's eye is the check.
+- The duplicate found was a local `shortRef` in `lenses.tsx`, a copy of the one in
+  `code-route.ts`. It was removed in this pass.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -632,3 +703,7 @@ client and two reach it through the genkit and langchaingo plugins. Counts now m
 - 2026-11-23: Canvas board relaid out after the owner's screenshots (v19): no overlap, one-line header.
 - 2026-11-23: owner approved the canvas (v19); chunk 5 built the workbench shell and five lenses (6fd5654).
 - 2026-11-23: chunk 6: go to file and lens keys (15178b6); the backend's four new RPCs wired with fallbacks (0d2decc).
+- 2026-11-23: chunk 7: the owner found the pages imprecise next to the canvas. The lenses,
+  inspector, time bar and status bar were redone to the v19 tokens (86580ab). The bell, the
+  gateway's state and Help were restored in Developer mode (27433bd). Per-path history is empty
+  in the lake (reported to the backend).
