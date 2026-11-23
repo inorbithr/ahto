@@ -218,6 +218,16 @@ heavily compressed Parquet, for DuckDB to query fast. Decided:
      Arrow; `layout/`: the Go treemap that moves into `src/query/views/` in this chunk). Colour by
      language, height by lines, click a box to open the file; later height or colour by churn
      and age once the per-path churn table exists (RFC 0005 chunk 2).
+   - **City v2, a living city (owner, 2026-11-23: "lets do it show it to me what you had in
+     mind").** Static code cities exist already (Git City, ViewGit, CodeCity, GoCity,
+     RepoVerse, searched 2026-11-23); a city that grows over the full history and looks like
+     a real place was not found. v2 of the spike: one stable layout over every path that ever
+     existed, a weekly time-lapse of golang/go from 2008 to 2026 driven by `changes`, roads
+     from the gaps between directories, lit windows for recent change, material by age, parks
+     for tests, an industrial zone for vendored and generated code, cranes on changing files,
+     smoke on fix hotspots, day and night, "find your building" by author, and video export.
+     The local `ahto city <url>` command and a possible hosted gallery come after the
+     owner has seen it.
 2. **G2, more views and motion.** `ownership`, `refs`; worker re-layout; level of detail;
    flights and tours.
 3. **D1, generated diagrams, read-only.** Generator for architecture, ownership and refs;
@@ -365,3 +375,19 @@ repository with hundreds of thousands of real files (16x is copies of golang/go)
 - No derived per-path churn or last change: computed here from `changes` and `commits` in
   the same query, cheap next to `files_at`. A `tree` view (decision 1) carries them.
 - No treemap in Go yet (expected in G1); the throwaway one is about 100 lines.
+
+### City v2 measured (2026-11-23)
+
+The time-lapse city is in [`atlas/spikes/0006-code-city/`](../spikes/0006-code-city/README.md)
+(`history.sql`, `layout -history`, `city2.html`); the README has the full numbers and how to
+rerun it. In short, on the same Apple M4 Pro:
+
+- **Size:** 27,329 boxes ever exist (16,518 buildings at head, not the 18k assumed). The
+  layout and events streams are 2.3 MB and 3.3 MB raw, 0.53 MB and 0.96 MB gzipped. The
+  history export takes 0.65 s and the layout 0.57 s.
+- **Speed:** every frame draws all of the boxes in one instanced mesh, and the whole history
+  plays at 60 fps (p95 16.7 ms, 4.7 ms per frame unthrottled). The first frame comes after
+  0.22 s with warm shader caches.
+- **Video:** in-browser MediaRecorder writes 32 s clips at 1920x1080 and 1080x1920.
+- **Pitfall for G1:** three r187 caches programs by the text of `onBeforeCompile`, so each
+  patched material needs its own `customProgramCacheKey`.

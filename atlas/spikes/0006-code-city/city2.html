@@ -1,0 +1,960 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code city time-lapse</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #07090d; color: #e8eaf0; font: 13px system-ui, sans-serif; overflow: hidden; }
+  canvas { display: block; }
+  #hud { position: fixed; left: 18px; top: 14px; pointer-events: none; text-shadow: 0 1px 3px #000c; }
+  #hud .date { font-size: 30px; font-weight: 650; letter-spacing: .5px; }
+  #hud .repo { font-size: 13px; opacity: .75; margin-bottom: 2px; }
+  #hud .stats { margin-top: 4px; line-height: 1.55; font-variant-numeric: tabular-nums; }
+  #hud .stats b { font-weight: 600; }
+  #find { position: fixed; right: 16px; top: 14px; display: flex; gap: 6px; align-items: center; }
+  #find input { width: 220px; }
+  #found { position: fixed; right: 16px; top: 46px; max-width: 360px; text-align: right; text-shadow: 0 1px 3px #000c; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 16px 14px; background: linear-gradient(#0000, #000b 45%); display: flex; flex-direction: column; gap: 6px; }
+  #row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  #scrub { position: relative; height: 34px; }
+  #scrub input { width: 100%; margin: 0; }
+  #years { position: absolute; left: 0; right: 0; top: 20px; height: 14px; font-size: 10px; opacity: .7; }
+  #years span { position: absolute; transform: translateX(-50%); }
+  #years span::before { content: ''; position: absolute; left: 50%; top: -6px; height: 5px; border-left: 1px solid #fff8; }
+  button, select, input { font: inherit; color: inherit; background: #1c2230e0; border: 1px solid #ffffff2a; border-radius: 6px; padding: 4px 9px; }
+  button:hover { background: #2a3245; }
+  label { display: flex; gap: 6px; align-items: center; opacity: .9; }
+  #tip { position: fixed; padding: 4px 8px; background: #000d; border-radius: 5px; pointer-events: none; display: none; white-space: pre; }
+  #rec { color: #ff6b6b; display: none; }
+</style>
+<script src="web/node_modules/apache-arrow/Arrow.es2015.min.js"></script>
+<script type="importmap">
+{ "imports": {
+  "three": "./web/node_modules/three/build/three.module.js",
+  "three/addons/": "./web/node_modules/three/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="hud"><div class="repo">golang/go, one building per file</div><div class="date" id="date"></div><div class="stats" id="stats"></div></div>
+<div id="find"><input id="who" list="authors" placeholder="Find your building: author name"><datalist id="authors"></datalist><button id="go">Find</button></div>
+<div id="found"></div>
+<div id="tip"></div>
+<div id="bar">
+  <div id="scrub"><input id="week" type="range" min="0" max="1" value="0"><div id="years"></div></div>
+  <div id="row">
+    <button id="play">Play</button>
+    <label>Speed <select id="speed"><option value="4">1 month/s</option><option value="13">3 months/s</option><option value="26" selected>6 months/s</option><option value="52">1 year/s</option><option value="104">2 years/s</option></select></label>
+    <label>Time of day <input id="tod" type="range" min="0" max="1" step="0.001" value="0.62"></label>
+    <label><input id="cycle" type="checkbox"> day and night</label>
+    <button id="cam">Fly</button>
+    <button id="rec169">Record 16:9</button>
+    <button id="rec916">Record 9:16</button>
+    <span id="rec">recording</span>
+  </div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { Sky } from 'three/addons/objects/Sky.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+const params = new URLSearchParams(location.search);
+const num = (k, d) => (params.has(k) ? Number(params.get(k)) : d);
+const opt = { ao: num('ao', 1), bloom: num('bloom', 1), shadows: num('shadows', 1), pr: num('pr', Math.min(devicePixelRatio, 1.5)), recent: num('recent', 12) };
+const marks = {};
+const mark = (k) => { marks[k] = performance.now(); };
+
+// ---- data ------------------------------------------------------------------------------
+const [layoutBuf, eventsBuf, meta] = await Promise.all([
+  fetch('city2.arrow').then((r) => r.arrayBuffer()),
+  fetch('city2-events.arrow').then((r) => r.arrayBuffer()),
+  fetch('city2-meta.json').then((r) => r.json()),
+]);
+mark('fetch');
+const LT = Arrow.tableFromIPC(new Uint8Array(layoutBuf));
+const ET = Arrow.tableFromIPC(new Uint8Array(eventsBuf));
+// One batch per stream from the Go writer, so columns come out as typed arrays.
+const vals = (t, n) => { const c = t.getChild(n); return c.data.length === 1 ? c.data[0].values : c.toArray(); };
+const X = vals(LT, 'x'), Y = vals(LT, 'y'), Z = vals(LT, 'z'), W = vals(LT, 'w'), D = vals(LT, 'd');
+const kind = vals(LT, 'kind'), depth = vals(LT, 'depth'), cat = vals(LT, 'category'), born = vals(LT, 'born'), gone = vals(LT, 'gone');
+const langCol = LT.getChild('language'), langIdx = langCol.data[0].values;
+const paths = LT.getChild('path');
+const EB = vals(ET, 'box'), EW = vals(ET, 'week'), EL = vals(ET, 'lines'), EA = vals(ET, 'author'), EF = vals(ET, 'flags');
+const rows = LT.numRows, nev = ET.numRows, weeks = meta.weeks;
+const weekStart = new Int32Array(weeks + 1);
+for (let i = 0; i < nev; i++) weekStart[EW[i] + 1]++;
+for (let w = 0; w < weeks; w++) weekStart[w + 1] += weekStart[w];
+const commitsUpTo = new Int32Array(weeks);
+meta.commits.reduce((s, c, w) => (commitsUpTo[w] = s + c), 0);
+const week0 = Date.UTC(2008, 0, 7);
+const dateOf = (w) => new Date(week0 + w * 7 * 864e5);
+
+// Rows split into buildings (files) and plates (directories).
+const bRow = [], pRow = [];
+const rowB = new Int32Array(rows).fill(-1);
+for (let i = 0; i < rows; i++) { if (kind[i] === 0) { rowB[i] = bRow.length; bRow.push(i); } else pRow.push(i); }
+const nb = bRow.length, np = pRow.length;
+mark('decode');
+
+// ---- renderer, scene, sky ------------------------------------------------------------------
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+renderer.setPixelRatio(opt.pr);
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.shadowMap.enabled = !!opt.shadows;
+renderer.shadowMap.type = THREE.PCFShadowMap; // r187 dropped PCFSoft
+document.body.prepend(renderer.domElement);
+const gl = renderer.getContext();
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.5, 40000);
+camera.position.set(-160, 560, 1240);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(500, 0, 470);
+controls.maxPolarAngle = Math.PI * 0.48;
+controls.enableDamping = true;
+controls.update();
+
+const U = { uWeek: { value: weeks - 1 }, uNight: { value: 0 }, uRecent: { value: opt.recent }, uTime: { value: 0 } };
+
+const sky = new Sky();
+sky.scale.setScalar(20000);
+Object.assign(sky.material.uniforms, { turbidity: { value: 5 }, rayleigh: { value: 1.6 }, mieCoefficient: { value: 0.004 }, mieDirectionalG: { value: 0.8 } });
+sky.material.uniforms.cloudCoverage.value = 0.35;
+scene.add(sky);
+const skyScene = new THREE.Scene();
+const skyEnv = new Sky(); skyEnv.scale.setScalar(1000); skyEnv.material = sky.material; skyScene.add(skyEnv);
+const pmrem = new THREE.PMREMGenerator(renderer);
+let envRT = null, envTod = -1;
+
+scene.fog = new THREE.FogExp2(0x9fb0c4, 0.00024);
+const hemi = new THREE.HemisphereLight(0xbfd8ff, 0x3a3328, 1);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xffffff, 3);
+sun.castShadow = !!opt.shadows;
+sun.shadow.mapSize.set(4096, 4096);
+Object.assign(sun.shadow.camera, { left: -760, right: 760, top: 760, bottom: -760, near: 50, far: 3200 });
+sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.6;
+sun.target.position.set(500, 0, 500);
+scene.add(sun, sun.target);
+
+// Stars for the night.
+{
+  const n = 2500, p = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const u = Math.random() * 2 * Math.PI, v = Math.acos(Math.random() * 0.95);
+    p.set([500 + 15000 * Math.sin(v) * Math.cos(u), 15000 * Math.cos(v), 500 + 15000 * Math.sin(v) * Math.sin(u)], i * 3);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+  const m = new THREE.ShaderMaterial({ uniforms: U, transparent: true, depthWrite: false, fog: false,
+    vertexShader: 'void main(){ gl_PointSize = 1.6; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
+    fragmentShader: 'uniform float uNight; void main(){ gl_FragColor = vec4(vec3(1.4), uNight * 0.9); }' });
+  scene.add(new THREE.Points(g, m));
+}
+
+// ---- shader helpers ----------------------------------------------------------------------
+const GLSL_COMMON = /* glsl */`
+uniform float uWeek, uNight, uRecent, uTime;
+float h12(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+vec3 hue(float h) { return clamp(abs(mod(h * 6. + vec3(0., 4., 2.), 6.) - 3.) - 1., 0., 1.); }
+float vnoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  return mix(mix(h12(i), h12(i + vec2(1, 0)), f.x), mix(h12(i + vec2(0, 1)), h12(i + vec2(1, 1)), f.x), f.y); }
+`;
+// patch adds per-instance attributes and the shared uniforms to a built-in material.
+// three caches programs by onBeforeCompile.toString(), the same text for every patch, so each
+// patched material needs its own cache key or it silently gets another material's shader.
+let patchN = 0;
+function patch(mat, { attrs = '', vert = '', frag = '', color = '' }) {
+  const key = 'patch' + patchN++;
+  mat.customProgramCacheKey = () => key;
+  mat.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, U);
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', `#include <common>\n${GLSL_COMMON}\n${attrs}\nvarying vec3 vRel; varying vec3 vObjN; varying vec3 vSize; varying vec3 vWorld;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+#ifdef USE_INSTANCING
+vSize = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+vWorld = (modelMatrix * instanceMatrix * vec4(position, 1.)).xyz;
+#else
+vSize = vec3(1.); vWorld = (modelMatrix * vec4(position, 1.)).xyz;
+#endif
+vRel = position * vSize; vObjN = normal;
+${vert}`);
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', `#include <common>\n${GLSL_COMMON}\n${frag}\nvarying vec3 vRel; varying vec3 vObjN; varying vec3 vSize; varying vec3 vWorld;`)
+      .replace('#include <color_fragment>', `#include <color_fragment>\nfloat fRough = roughness, fMetal = metalness; vec3 fEmit = vec3(0.);\n${color}`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = fRough;')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = fMetal;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += fEmit;');
+  };
+  return mat;
+}
+// A life span (born week, gone week) collapses an instance outside it, with no buffer update.
+const LIFE = { attrs: 'attribute vec3 aLife; varying float vDepth;', vert: 'if (uWeek < aLife.x || uWeek >= aLife.y) transformed = vec3(0.); vDepth = aLife.z;' };
+
+// ---- ground ------------------------------------------------------------------------------
+{
+  const g = new THREE.PlaneGeometry(12000, 12000).rotateX(-Math.PI / 2).translate(500, 0, 500);
+  const m = patch(new THREE.MeshStandardMaterial({ roughness: 0.95 }), { color: /* glsl */`
+    float n = vnoise(vWorld.xz * 0.9) * 0.5 + vnoise(vWorld.xz * 7.) * 0.5;
+    diffuseColor.rgb = vec3(0.060, 0.063, 0.070) * (0.85 + 0.3 * n);
+    fRough = 0.9 - 0.25 * uNight;` });
+  const ground = new THREE.Mesh(g, m); ground.receiveShadow = true; scene.add(ground);
+}
+
+// ---- plates: blocks with sidewalks; the gaps between them read as roads --------------------
+const PLATE_H = 0.12;
+const plates = (() => {
+  const g = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+  const life = new Float32Array(np * 3), mtx = new Float32Array(np * 16);
+  pRow.forEach((r, i) => {
+    life.set([born[r], gone[r], depth[r]], i * 3);
+    const o = i * 16; mtx[o] = W[r]; mtx[o + 5] = PLATE_H; mtx[o + 10] = D[r]; mtx[o + 12] = X[r]; mtx[o + 13] = Y[r]; mtx[o + 14] = Z[r]; mtx[o + 15] = 1;
+  });
+  g.setAttribute('aLife', new THREE.InstancedBufferAttribute(life, 3));
+  const m = patch(new THREE.MeshStandardMaterial({ roughness: 0.9 }), { ...LIFE, frag: 'varying float vDepth;', color: /* glsl */`
+    vec3 c;
+    if (vObjN.y > 0.5) {
+      vec2 hw = vSize.xz * 0.5, q = vRel.xz;
+      float e = min(hw.x - abs(q.x), hw.y - abs(q.y));
+      float sw = clamp(min(vSize.x, vSize.z) * 0.035, 0.35, 1.5);
+      float n = vnoise(vWorld.xz * 1.7);
+      c = mix(vec3(0.12, 0.125, 0.13), vec3(0.19, 0.19, 0.185), clamp((vDepth - 1.) / 4., 0., 1.)) * (0.9 + 0.2 * n);
+      if (e < sw) {
+        vec2 t = fract(vWorld.xz * 0.9);
+        float joint = step(0.93, max(t.x, t.y));
+        c = vec3(0.36, 0.355, 0.34) * (0.92 + 0.12 * n) * (1. - 0.18 * joint);
+      }
+      if (e < 0.14) c = vec3(0.48, 0.47, 0.45);
+    } else c = vec3(0.42, 0.41, 0.40);
+    diffuseColor.rgb = c;` });
+  const mesh = new THREE.InstancedMesh(g, m, np);
+  mesh.instanceMatrix = new THREE.InstancedBufferAttribute(mtx, 16);
+  mesh.receiveShadow = true; mesh.frustumCulled = false;
+  scene.add(mesh);
+  return mesh;
+})();
+
+// ---- street lights along the blocks --------------------------------------------------------
+{
+  const pos = [], life = [];
+  for (const r of pRow) {
+    if (depth[r] > 3 || Math.min(W[r], D[r]) < 10) continue;
+    const step = depth[r] <= 1 ? 18 : 15, off = depth[r] <= 1 ? 1.6 : 0.9;
+    const x0 = X[r] - W[r] / 2 - off, x1 = X[r] + W[r] / 2 + off, z0 = Z[r] - D[r] / 2 - off, z1 = Z[r] + D[r] / 2 + off;
+    const add = (x, z) => { pos.push(x, z); life.push(born[r], gone[r], depth[r]); };
+    for (let x = x0 + step / 2; x < x1; x += step) { add(x, z0); add(x, z1); }
+    for (let z = z0 + step / 2; z < z1; z += step) { add(x0, z); add(x1, z); }
+  }
+  const n = pos.length / 2;
+  const lifeA = new THREE.InstancedBufferAttribute(new Float32Array(life), 3);
+  const mk = (geo, mat, f) => {
+    geo.setAttribute('aLife', lifeA);
+    const mesh = new THREE.InstancedMesh(geo, mat, n), m = new THREE.Matrix4();
+    for (let i = 0; i < n; i++) mesh.setMatrixAt(i, f(m, pos[i * 2], pos[i * 2 + 1]));
+    mesh.frustumCulled = false; scene.add(mesh); return mesh;
+  };
+  mk(new THREE.BoxGeometry(0.14, 4.2, 0.14).translate(0, 2.1, 0), patch(new THREE.MeshStandardMaterial({ color: 0x23262b, roughness: 0.6, metalness: 0.4 }), LIFE),
+    (m, x, z) => m.makeTranslation(x, 0, z));
+  mk(new THREE.BoxGeometry(0.55, 0.16, 0.55).translate(0, 4.25, 0), patch(new THREE.MeshStandardMaterial({ color: 0x111111 }), { ...LIFE, color: 'fEmit = vec3(1.0, 0.72, 0.42) * (0.15 + 7. * uNight);' }),
+    (m, x, z) => m.makeTranslation(x, 0, z));
+  // light pools on the road, additive, only at night
+  const poolMat = new THREE.ShaderMaterial({ uniforms: U, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: /* glsl */`uniform float uWeek; attribute vec3 aLife; varying vec2 vUv;
+      void main() { vUv = uv; vec3 p = position; if (uWeek < aLife.x || uWeek >= aLife.y) p = vec3(0.);
+        gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(p, 1.); }`,
+    fragmentShader: /* glsl */`uniform float uNight; varying vec2 vUv;
+      void main() { float r = length(vUv - 0.5) * 2.; float a = pow(max(1. - r, 0.), 1.8) * uNight * 0.55;
+        gl_FragColor = vec4(vec3(1.0, 0.70, 0.40) * a, a); }` });
+  mk(new THREE.PlaneGeometry(11, 11).rotateX(-Math.PI / 2).translate(0, 0.03, 0), poolMat, (m, x, z) => m.makeTranslation(x, 0, z));
+  marks.lights = n;
+}
+
+// ---- buildings -----------------------------------------------------------------------------
+const bm = new Float32Array(nb * 16);          // instance matrices
+const info = new Float32Array(nb * 4);         // born, last change, category, language
+const info2 = new Float32Array(nb * 4);        // last fix, highlight, seed, 0
+for (let b = 0; b < nb; b++) {
+  const r = bRow[b];
+  info.set([born[r], -1e4, cat[r], langCol.isValid(r) ? langIdx[r] + 1 : 0], b * 4);
+  info2.set([-1e4, 0, Math.random() * 1000, 0], b * 4);
+}
+const BUILD_FRAG = /* glsl */`varying vec4 vInfo; varying vec4 vInfo2;
+// window grid of one facade: returns pane mask, cell id; n columns and floors fit the face
+vec4 grid(float u, float v, float width, float H, float cw, float fh, float side, float fx0, float fx1, float fy0, float fy1) {
+  float nc = max(1., floor(width / cw)), nf = max(1., floor(H / fh));
+  vec2 g = vec2(u / width * nc, v / H * nf);
+  vec2 f = fract(g), c = floor(g);
+  vec2 aa = fwidth(g);
+  float mx = smoothstep(fx0 - aa.x, fx0 + aa.x, f.x) * (1. - smoothstep(fx1 - aa.x, fx1 + aa.x, f.x));
+  float my = smoothstep(fy0 - aa.y, fy0 + aa.y, f.y) * (1. - smoothstep(fy1 - aa.y, fy1 + aa.y, f.y));
+  float fade = clamp(1.6 - max(aa.x, aa.y) * 2.2, 0., 1.);       // far away: average out
+  float m = mix((fx1 - fx0) * (fy1 - fy0), mx * my, fade);
+  return vec4(m, c + vec2(side * 131.), fade);
+}`;
+const BUILD_COLOR = /* glsl */`
+{
+  float bornW = vInfo.x, last = vInfo.y, kat = vInfo.z, lang = vInfo.w;
+  float lastFix = vInfo2.x, hi = vInfo2.y, seed = vInfo2.z;
+  float H = vSize.y, v = vRel.y;
+  bool roof = vObjN.y > 0.5;
+  bool xFace = abs(vObjN.x) > 0.5;
+  float width = xFace ? vSize.z : vSize.x;
+  float u = (xFace ? vRel.z : vRel.x) + width * 0.5;
+  float side = xFace ? (vObjN.x > 0. ? 0. : 1.) : (vObjN.z > 0. ? 2. : 3.);
+  float recent = 1. - smoothstep(0., uRecent, uWeek - last);
+  float age = max(uWeek - bornW, 0.) + (h12(vec2(seed, 1.)) - 0.5) * 60.;
+  vec3 tint = lang > 0. ? hue(fract(lang * 0.618034)) : vec3(0.5);
+  float rnd = h12(vec2(seed, 2.));
+  vec3 c = vec3(0.5); fRough = 0.85; fMetal = 0.; vec3 lit = vec3(0.);
+  float litP = mix(0.14, 0.75, recent);
+  vec3 warm = mix(vec3(1.0, 0.72, 0.42), vec3(0.85, 0.92, 1.0), step(0.6, rnd)) * 1.25;
+  if (kat < 0.5) {                                  // code: glass when new, concrete, then brick or old concrete
+    float era = age < 104. ? 0. : (age < 312. ? 1. : 2.);
+    if (roof) { c = era < 0.5 ? vec3(0.30, 0.32, 0.34) : vec3(0.21, 0.21, 0.22); c *= 0.9 + 0.2 * vnoise(vRel.xz * 3.); }
+    else if (era < 0.5) {
+      vec4 gr = grid(u, v, width, H, 1.15, 1.25, side, 0.06, 0.94, 0.08, 0.94);
+      vec3 glass = mix(vec3(0.07, 0.12, 0.17), vec3(0.10, 0.17, 0.16), rnd);
+      c = mix(vec3(0.55, 0.58, 0.60), glass, gr.x); fRough = mix(0.4, 0.06, gr.x); fMetal = mix(0.6, 0.95, gr.x);
+      lit = step(h12(gr.yz + seed), litP) * gr.x * mix(vec3(0.8, 0.9, 1.0) * 1.1, warm, 0.3);
+    } else {
+      vec3 wall = era < 1.5 ? mix(vec3(0.62, 0.61, 0.58), vec3(0.50, 0.50, 0.48), rnd)
+                            : (rnd < 0.55 ? mix(vec3(0.44, 0.20, 0.13), vec3(0.56, 0.31, 0.21), h12(vec2(seed, 4.))) : vec3(0.47, 0.46, 0.44));
+      if (era > 1.5 && rnd < 0.55) { vec2 bq = vec2(u * 4., v * 8.); bq.x += step(1., mod(floor(bq.y), 2.)) * 0.5;
+        float mortar = step(0.9, fract(bq.y)) + step(0.94, fract(bq.x)); wall *= 1. - 0.25 * clamp(mortar, 0., 1.) * clamp(1. - fwidth(bq.y), 0., 1.); }
+      vec4 gr = grid(u, v, width, H, 1.6, 1.5, side, 0.28, 0.72, 0.3, 0.82);
+      c = mix(wall, vec3(0.05, 0.06, 0.07), gr.x); fRough = mix(0.9, 0.2, gr.x); fMetal = mix(0., 0.5, gr.x);
+      lit = step(h12(gr.yz + seed), litP) * gr.x * warm;
+      if (v < 1.3) { float shop = step(0.2, fract(u / 2.2)) * step(0.2, v); c = mix(c, vec3(0.04), shop * 0.8); lit = shop * step(rnd, 0.7) * warm * 0.8; }
+      if (v > H - 0.35) { c = wall * 0.8; lit = vec3(0.); }
+    }
+    c = mix(c, c * (0.6 + 0.8 * tint), 0.14);
+  } else if (kat < 1.5) {                           // tests: a park
+    c = roof ? mix(vec3(0.17, 0.30, 0.10), vec3(0.24, 0.38, 0.13), vnoise(vWorld.xz * 2.3)) : vec3(0.12, 0.22, 0.09);
+    fRough = 1.;
+  } else if (kat < 2.5) {                           // docs: a library with columns and a copper roof
+    if (roof) { c = vec3(0.30, 0.47, 0.41) * (0.9 + 0.2 * vnoise(vRel.xz * 2.)); fMetal = 0.3; fRough = 0.6; }
+    else {
+      vec3 stone = vec3(0.80, 0.74, 0.60);
+      float f = fract(u / 1.3), col = smoothstep(0.0, 0.05, f) * (1. - smoothstep(0.30, 0.35, f));
+      float body = step(0.6, v) * step(v, H - 0.9);
+      c = mix(stone, mix(vec3(0.30, 0.26, 0.21), stone * 0.95, col), body);
+      if (v < 0.6) c = stone * 0.78;
+      float pane = body * (1. - col) * step(0.9, v) * step(v, H - 1.3);
+      lit = pane * step(h12(vec2(floor(u / 1.3) + side * 131., seed)), litP + 0.2) * vec3(1.0, 0.78, 0.5) * 1.2;
+      fRough = 0.75;
+    }
+  } else {                                          // vendored, generated, testdata: industrial
+    vec3 metal = rnd < 0.3 ? vec3(0.45, 0.36, 0.29) : vec3(0.50, 0.52, 0.55);
+    float rib = 0.5 + 0.5 * sin(u * 18.);
+    c = metal * (0.85 + 0.15 * rib * clamp(1. - fwidth(u * 3.), 0., 1.));
+    if (roof) c = metal * 0.75 * (0.85 + 0.3 * step(0.5, fract(vRel.x * 0.6)));
+    float band = step(H - 1.4, v) * step(v, H - 0.6) * (1. - float(roof));
+    c = mix(c, vec3(0.32, 0.36, 0.38), band);
+    lit = band * step(h12(vec2(floor(u / 2.), seed)), litP * 0.6) * vec3(0.7, 0.85, 1.0) * 1.4;
+    fRough = 0.5; fMetal = 0.55;
+  }
+  diffuseColor.rgb = c;
+  fEmit = lit * uNight;
+  float heat = 1. - smoothstep(0., 4., uWeek - lastFix);
+  fEmit += vec3(1.0, 0.32, 0.06) * heat * (roof ? 0.35 : smoothstep(H * 0.8, H, v) * 0.25) * (0.4 + uNight);
+  fEmit += vec3(0.25, 0.95, 1.0) * hi * (0.7 + 0.3 * sin(uTime * 5.)) * 1.6;
+}`;
+const bGeom = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+const aInfo = new THREE.InstancedBufferAttribute(info, 4), aInfo2 = new THREE.InstancedBufferAttribute(info2, 4);
+bGeom.setAttribute('aInfo', aInfo); bGeom.setAttribute('aInfo2', aInfo2);
+const bMat = patch(new THREE.MeshStandardMaterial({ envMapIntensity: 1 }), {
+  attrs: 'attribute vec4 aInfo; attribute vec4 aInfo2; varying vec4 vInfo; varying vec4 vInfo2;',
+  vert: 'vInfo = aInfo; vInfo2 = aInfo2;', frag: BUILD_FRAG, color: BUILD_COLOR,
+});
+const buildings = new THREE.InstancedMesh(bGeom, bMat, nb);
+buildings.instanceMatrix = new THREE.InstancedBufferAttribute(bm, 16);
+buildings.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+buildings.castShadow = buildings.receiveShadow = true;
+buildings.frustumCulled = false;
+buildings.boundingSphere = new THREE.Sphere(new THREE.Vector3(500, 40, 500), 760);
+scene.add(buildings);
+
+// Size of a building for its line count: height grows with lines^0.45, footprints are capped
+// so the biggest files become towers on a plaza instead of stadiums.
+const bw = new Float32Array(nb), bd = new Float32Array(nb), bh = new Float32Array(nb);
+function shape(b, lines) {
+  const r = bRow[b], k = cat[r];
+  let h = Math.max(2, 1.6 * Math.pow(Math.max(lines, 1), 0.45)), w = Math.min(W[r], 30), d = Math.min(D[r], 30);
+  if (k === 1) { h = 0.3; w = W[r] * 1.08; d = D[r] * 1.08; }
+  else if (k === 2) { h = Math.min(Math.max(h * 0.7, 3), 30); }
+  else if (k === 3) { h = Math.max(2, h * 0.45); w = Math.min(W[r], 40); d = Math.min(D[r], 40); }
+  bw[b] = w; bd[b] = d; bh[b] = h;
+}
+function writeMatrix(b, alive) {
+  const r = bRow[b], o = b * 16;
+  bm[o] = alive ? bw[b] : 0; bm[o + 5] = alive ? bh[b] : 0; bm[o + 10] = alive ? bd[b] : 0;
+  bm[o + 12] = X[r]; bm[o + 13] = Y[r]; bm[o + 14] = Z[r]; bm[o + 15] = 1;
+}
+
+// ---- trees in the parks --------------------------------------------------------------------
+const treeFirst = new Int32Array(nb).fill(-1), treeCount = new Uint8Array(nb);
+const treeAt = [];
+for (let b = 0; b < nb; b++) {
+  const r = bRow[b]; if (cat[r] !== 1) continue;
+  const w = W[r], d = D[r], k = Math.max(1, Math.min(6, Math.round((w * d) / 14)));
+  treeFirst[b] = treeAt.length / 4; treeCount[b] = k;
+  const cols = Math.ceil(Math.sqrt(k)), rws = Math.ceil(k / cols);
+  for (let i = 0; i < k; i++) {
+    const cx = ((i % cols) + 0.5) / cols - 0.5, cz = (Math.floor(i / cols) + 0.5) / rws - 0.5;
+    const s = Math.min(Math.max(Math.min(w / cols, d / rws) * 0.75, 0.9), 3.2) * (0.8 + 0.4 * Math.random());
+    treeAt.push(X[r] + cx * w * 0.8, Y[r] + 0.3, Z[r] + cz * d * 0.8, s);
+  }
+}
+const nt = treeAt.length / 4;
+const tm = new Float32Array(nt * 16);
+const trees = (() => {
+  const trunk = new THREE.CylinderGeometry(0.07, 0.1, 0.6, 5).translate(0, 0.3, 0).toNonIndexed();
+  const crown = new THREE.IcosahedronGeometry(0.48, 0).translate(0, 0.95, 0);
+  const paint = (g, c) => { const a = new Float32Array(g.attributes.position.count * 3); for (let i = 0; i < a.length; i += 3) a.set(c, i); g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g; };
+  const g = mergeGeometries([paint(trunk, [0.35, 0.24, 0.16]), paint(crown, [1, 1, 1])]);
+  const mesh = new THREE.InstancedMesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true }), nt);
+  mesh.instanceMatrix = new THREE.InstancedBufferAttribute(tm, 16);
+  const c = new THREE.Color();
+  for (let i = 0; i < nt; i++) { c.setHSL(0.24 + Math.random() * 0.1, 0.5, 0.18 + Math.random() * 0.12); mesh.setColorAt(i, c); }
+  mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false;
+  scene.add(mesh); return mesh;
+})();
+function writeTrees(b, alive) {
+  const f = treeFirst[b]; if (f < 0) return;
+  for (let i = f; i < f + treeCount[b]; i++) {
+    const s = alive ? treeAt[i * 4 + 3] : 0, o = i * 16;
+    tm[o] = s; tm[o + 5] = s; tm[o + 10] = s; tm[o + 12] = treeAt[i * 4]; tm[o + 13] = treeAt[i * 4 + 1]; tm[o + 14] = treeAt[i * 4 + 2]; tm[o + 15] = 1;
+  }
+}
+
+// ---- cranes ------------------------------------------------------------------------------
+const CRANES = 48;
+const crane = (() => {
+  const yellow = new THREE.MeshStandardMaterial({ color: 0xf2b519, roughness: 0.55, metalness: 0.3 });
+  const mast = new THREE.InstancedMesh(new THREE.BoxGeometry(0.55, 1, 0.55).translate(0, 0.5, 0), yellow, CRANES);
+  const jib = new THREE.InstancedMesh(mergeGeometries([
+    new THREE.BoxGeometry(1.3, 0.42, 0.42).translate(0.35, 0, 0),
+    new THREE.BoxGeometry(0.1, 0.9, 0.9).translate(-0.25, -0.35, 0),
+    new THREE.BoxGeometry(0.06, 0.7, 0.7).translate(0.03, -0.45, 0.55),
+    new THREE.BoxGeometry(0.03, 2.4, 0.22).translate(0, 1.2, 0),
+  ]), yellow, CRANES);
+  const cable = new THREE.InstancedMesh(new THREE.BoxGeometry(0.06, 1, 0.06).translate(0, -0.5, 0), new THREE.MeshStandardMaterial({ color: 0x222222 }), CRANES);
+  const beacon = new THREE.InstancedMesh(new THREE.BoxGeometry(0.4, 0.4, 0.4), new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 0.4, 0.2) }), CRANES * 2);
+  for (const m of [mast, jib, cable, beacon]) { m.castShadow = m !== beacon; m.frustumCulled = false; m.count = 0; scene.add(m); }
+  return { mast, jib, cable, beacon, slots: [] };
+})();
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
+function addCrane(b, week) {
+  const slots = crane.slots;
+  const i = slots.findIndex((s) => s.b === b);
+  if (i >= 0) { slots[i].week = week; return; }
+  if (slots.length >= CRANES) { let o = 0; for (let k = 1; k < slots.length; k++) if (slots[k].week < slots[o].week) o = k; slots.splice(o, 1); }
+  const r = bRow[b];
+  slots.push({ b, week, x: X[r] + bw[b] / 2 + 0.9, z: Z[r] + bd[b] / 2 + 0.9, y: Y[r], top: bh[b] + 5 + Math.random() * 5,
+    len: Math.min(Math.max(Math.max(bw[b], bd[b]) * 0.9, 7), 20), a0: Math.random() * 6.28, sp: (Math.random() < 0.5 ? -1 : 1) * (0.15 + Math.random() * 0.25) });
+}
+function drawCranes(t) {
+  const s = crane.slots;
+  crane.mast.count = crane.jib.count = crane.cable.count = s.length; crane.beacon.count = s.length * 2;
+  const blink = (Math.sin(t * 4) > 0) ? 1 : 0.0001;
+  s.forEach((c, i) => {
+    const top = c.y + c.top, a = c.a0 + t * c.sp;
+    crane.mast.setMatrixAt(i, _m.compose(_p.set(c.x, c.y, c.z), _q.identity(), _s.set(1, c.top, 1)));
+    _q.setFromAxisAngle(_up, a);
+    crane.jib.setMatrixAt(i, _m.compose(_p.set(c.x, top, c.z), _q, _s.set(c.len, 1, 1)));
+    const ca = Math.cos(a), sa = -Math.sin(a), hx = c.x + ca * c.len * 0.72, hz = c.z + sa * c.len * 0.72;
+    crane.cable.setMatrixAt(i, _m.compose(_p.set(hx, top, hz), _q.identity(), _s.set(1, c.top * (0.35 + 0.25 * Math.sin(t * 0.7 + c.a0)), 1)));
+    crane.beacon.setMatrixAt(i * 2, _m.compose(_p.set(c.x + ca * c.len, top + 0.3, c.z + sa * c.len), _q.identity(), _s.setScalar(blink)));
+    crane.beacon.setMatrixAt(i * 2 + 1, _m.compose(_p.set(c.x, top + 2.6, c.z), _q.identity(), _s.setScalar(blink)));
+  });
+  for (const m of [crane.mast, crane.jib, crane.cable, crane.beacon]) m.instanceMatrix.needsUpdate = true;
+}
+
+// ---- particles: demolition dust, smoke and fire on fix hot spots ----------------------------
+function particles(n, additive) {
+  const g = new THREE.BufferGeometry();
+  const start = new Float32Array(n * 3), vel = new Float32Array(n * 3), pm = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) pm[i * 4] = -1e9;
+  g.setAttribute('position', new THREE.BufferAttribute(start, 3));
+  g.setAttribute('aVel', new THREE.BufferAttribute(vel, 3));
+  g.setAttribute('aMeta', new THREE.BufferAttribute(pm, 4)); // birth, life, size, kind (0 dust, 1 smoke, 2 fire)
+  const m = new THREE.ShaderMaterial({
+    uniforms: { ...U, uScale: { value: 600 } }, transparent: true, depthWrite: false,
+    blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+    vertexShader: /* glsl */`uniform float uTime, uScale; attribute vec3 aVel; attribute vec4 aMeta; varying float vAge; varying float vKind;
+      void main() {
+        float t = uTime - aMeta.x, age = t / aMeta.y; vKind = aMeta.w; vAge = age;
+        if (age < 0. || age > 1.) { gl_Position = vec4(2., 2., 2., 1.); gl_PointSize = 0.; return; }
+        float g = aMeta.w < 0.5 ? -1.2 : (aMeta.w < 1.5 ? 0.6 : 1.5);
+        vec3 p = position + aVel * t + vec3(0., 0.5 * g * t * t, 0.);
+        vec4 mv = modelViewMatrix * vec4(p, 1.);
+        gl_PointSize = aMeta.z * (aMeta.w > 1.5 ? 1.0 - 0.6 * age : 0.5 + 1.3 * sqrt(age)) * uScale / -mv.z;
+        gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: /* glsl */`uniform float uNight; varying float vAge; varying float vKind;
+      void main() {
+        float r = length(gl_PointCoord - 0.5) * 2.; if (r > 1.) discard;
+        float soft = pow(1. - r, 1.5);
+        if (vKind > 1.5) { vec3 c = mix(vec3(1.0, 0.85, 0.35), vec3(1.0, 0.25, 0.04), vAge) * 1.2; gl_FragColor = vec4(c * soft * (1. - vAge), 1.); return; }
+        vec3 c = vKind < 0.5 ? vec3(0.62, 0.57, 0.50) : vec3(0.16, 0.16, 0.17);
+        c *= mix(1., 0.35, uNight);
+        gl_FragColor = vec4(c, soft * (1. - vAge) * (vKind < 0.5 ? 0.75 : 0.55)); }`,
+  });
+  const pts = new THREE.Points(g, m); pts.frustumCulled = false; scene.add(pts);
+  let head = 0, lo = n, hi = -1;
+  return {
+    mat: m,
+    emit(x, y, z, vx, vy, vz, life, size, k, t) {
+      const i = head; head = (head + 1) % n;
+      start[i * 3] = x; start[i * 3 + 1] = y; start[i * 3 + 2] = z; vel[i * 3] = vx; vel[i * 3 + 1] = vy; vel[i * 3 + 2] = vz;
+      pm[i * 4] = t; pm[i * 4 + 1] = life; pm[i * 4 + 2] = size; pm[i * 4 + 3] = k;
+      lo = Math.min(lo, i); hi = Math.max(hi, i);
+    },
+    flush() {
+      if (hi < lo) return;
+      for (const [a, s] of [[g.attributes.position, 3], [g.attributes.aVel, 3], [g.attributes.aMeta, 4]]) { a.clearUpdateRanges(); a.addUpdateRange(lo * s, (hi - lo + 1) * s); a.needsUpdate = true; }
+      lo = n; hi = -1;
+    },
+  };
+}
+const smoke = particles(12000, false), fire = particles(5000, true);
+
+// ---- highlight beam for "find your building" -----------------------------------------------
+const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.2, 400, 16, 1, true).translate(0, 200, 0),
+  new THREE.MeshBasicMaterial({ color: new THREE.Color(0.4, 2.2, 2.6), transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+beam.visible = false; scene.add(beam);
+
+// ---- post-processing -----------------------------------------------------------------------
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 }));
+composer.addPass(new RenderPass(scene, camera));
+let gtao = null;
+if (opt.ao) {
+  gtao = new GTAOPass(scene, camera, innerWidth, innerHeight);
+  gtao.updateGtaoMaterial({ radius: 2.5, distanceExponent: 1.5, thickness: 2, scale: 1.2, samples: 12, distanceFallOff: 1 });
+  gtao.blendIntensity = 0.85;
+  composer.addPass(gtao);
+}
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.5, 0.55, 0.9);
+if (opt.bloom) composer.addPass(bloom);
+composer.addPass(new OutputPass());
+function setSize(w, h, pr) {
+  renderer.setPixelRatio(pr); renderer.setSize(w, h, false);
+  renderer.domElement.style.width = '100%'; renderer.domElement.style.height = '100%'; renderer.domElement.style.objectFit = 'contain';
+  composer.setPixelRatio(pr); composer.setSize(w, h);
+  camera.aspect = w / h; camera.updateProjectionMatrix();
+  for (const p of [smoke, fire]) p.mat.uniforms.uScale.value = (h * pr) / (2 * Math.tan((camera.fov * Math.PI) / 360));
+}
+setSize(innerWidth, innerHeight, opt.pr);
+addEventListener('resize', () => { if (!recording) setSize(innerWidth, innerHeight, opt.pr); });
+
+// ---- time of day ---------------------------------------------------------------------------
+const sunDir = new THREE.Vector3(), cDay = new THREE.Color(0xa9bdd3), cDusk = new THREE.Color(0xc89a7a), cNight = new THREE.Color(0x05070c), tmpC = new THREE.Color();
+const smooth = (a, b, x) => { const t = Math.min(Math.max((x - a) / (b - a), 0), 1); return t * t * (3 - 2 * t); };
+let tod = Number(params.get('tod') ?? 0.62);
+function setTod(t) {
+  tod = ((t % 1) + 1) % 1;
+  const elev = Math.sin((tod - 0.25) * 2 * Math.PI), az = tod * 2 * Math.PI + 0.6;
+  const alt = elev * 1.05;
+  sunDir.set(Math.cos(alt) * Math.cos(az), Math.sin(alt), Math.cos(alt) * Math.sin(az));
+  sky.material.uniforms.sunPosition.value.copy(sunDir);
+  const day = smooth(-0.06, 0.22, elev), night = 1 - smooth(-0.16, 0.06, elev), dusk = (1 - Math.abs(elev) / 0.3) > 0 ? 1 - Math.abs(elev) / 0.3 : 0;
+  U.uNight.value = night;
+  if (elev > -0.04) { sun.position.copy(sunDir).multiplyScalar(1500).add(sun.target.position); sun.color.setRGB(1, 0.62 + 0.36 * smooth(0, 0.4, elev), 0.38 + 0.56 * smooth(0, 0.45, elev)); sun.intensity = 3.8 * day; }
+  else { sun.position.copy(sunDir).multiplyScalar(-1500).add(sun.target.position); sun.position.y = Math.abs(sun.position.y) + 300; sun.color.set(0x8fa6ff); sun.intensity = 0.45 * night; }
+  hemi.intensity = 0.16 + 0.55 * day; hemi.color.set(0xbfd8ff).lerp(new THREE.Color(0x30406a), night);
+  tmpC.copy(cDay).lerp(cDusk, dusk * 0.6).lerp(cNight, night); scene.fog.color.copy(tmpC);
+  renderer.toneMappingExposure = 0.6 + 0.15 * night;
+  bloom.strength = 0.12 + 0.43 * night; bloom.threshold = 1.3 - 0.45 * night;
+  if (Math.abs(tod - envTod) > 0.015) { envTod = tod; if (envRT) envRT.dispose(); envRT = pmrem.fromScene(skyScene, 0, 1, 2000); scene.environment = envRT.texture; scene.environmentIntensity = 0.04 + 0.16 * day; }
+  renderer.shadowMap.needsUpdate = true;
+}
+
+// ---- history state -------------------------------------------------------------------------
+const lines = new Int32Array(nb), alive = new Uint8Array(nb);
+const heat = new Float32Array(nb), heatWeek = new Int32Array(nb);
+const hot = new Set();
+let cur = -1, totalLines = 0, standing = 0;
+const stamp = new Int32Array(nb).fill(-1); let stampN = 0;
+const changed = [];
+let focus = new THREE.Vector3(500, 0, 500);
+
+function uploadRanges(attr, idx, size) {
+  attr.clearUpdateRanges();
+  if (idx === null || idx.length > 4000) { attr.needsUpdate = true; return; }
+  idx.sort((a, b) => a - b);
+  let s = idx[0], e = idx[0], n = 0;
+  const flush = () => { attr.addUpdateRange(s * size, (e - s + 1) * size); n++; };
+  for (let k = 1; k < idx.length; k++) { if (idx[k] - e <= 48) e = idx[k]; else { flush(); s = e = idx[k]; } }
+  if (idx.length) flush();
+  if (n > 96) attr.clearUpdateRanges();
+  attr.needsUpdate = true;
+}
+
+// apply moves the city to week w: forward replays events, backward rebuilds from week 0.
+function apply(w, effects) {
+  w = Math.max(0, Math.min(weeks - 1, Math.round(w)));
+  if (w === cur) return 0;
+  const t0 = performance.now();
+  let full = false;
+  if (w < cur) { lines.fill(0); alive.fill(0); heat.fill(0); hot.clear(); totalLines = 0; standing = 0; cur = -1; full = true; crane.slots.length = 0;
+    for (let b = 0; b < nb; b++) { info[b * 4 + 1] = -1e4; info2[b * 4] = -1e4; } }
+  if (w - cur > 6) { full = true; effects = false; crane.slots.length = 0; }
+  stampN++; changed.length = 0;
+  const now = U.uTime.value, top = [];
+  let fx = 0, fz = 0, fn = 0;
+  for (let i = weekStart[cur + 1]; i < weekStart[w + 1]; i++) {
+    const b = rowB[EB[i]], l = EL[i], ew = EW[i];
+    if (stamp[b] !== stampN) { stamp[b] = stampN; changed.push(b); }
+    if (l < 0) {
+      if (alive[b]) { totalLines -= lines[b]; standing--; }
+      if (effects && alive[b] && cat[bRow[b]] !== 1) { const r = bRow[b], s = Math.max(bw[b], bd[b]);
+        for (let k = 0; k < 22; k++) smoke.emit(X[r] + (Math.random() - 0.5) * bw[b], Y[r] + Math.random() * bh[b] * 0.5, Z[r] + (Math.random() - 0.5) * bd[b],
+          (Math.random() - 0.5) * s * 1.2, 1 + Math.random() * 3, (Math.random() - 0.5) * s * 1.2, 1.6 + Math.random(), 1.2 + s * 0.35, 0, now); }
+      lines[b] = 0; alive[b] = 0;
+    } else {
+      if (!alive[b]) standing++;
+      totalLines += l - (alive[b] ? lines[b] : 0);
+      const delta = Math.abs(l - (alive[b] ? lines[b] : 0)) + ((EF[i] & 2) ? 400 : 0);
+      if (ew === w) top.push(delta, b);
+      lines[b] = l; alive[b] = 1;
+      info[b * 4 + 1] = ew;
+      if (EF[i] & 1) { heat[b] = heat[b] * Math.pow(0.8, ew - heatWeek[b]) + 1; heatWeek[b] = ew; info2[b * 4] = ew; hot.add(b); }
+      if (ew === w) { const r = bRow[b]; fx += X[r]; fz += Z[r]; fn++; }
+    }
+  }
+  for (const b of changed) { if (alive[b]) shape(b, lines[b]); writeMatrix(b, alive[b]); writeTrees(b, alive[b]); }
+  // cranes on the buildings that changed most in the newest week
+  const order = []; for (let k = 0; k < top.length; k += 2) order.push(k);
+  order.sort((a, b) => top[b] - top[a]);
+  for (const k of order.slice(0, full ? 36 : 5)) { const b = top[k + 1]; if (alive[b] && cat[bRow[b]] !== 1) addCrane(b, w); }
+  const keep = full ? 0 : Math.max(2, Math.round(speed * 1.3));
+  crane.slots = crane.slots.filter((s) => alive[s.b] && (full || w - s.week <= keep));
+  for (const s of crane.slots) { const t = bh[s.b] + 5; if (s.top < t) s.top = t; }
+  for (const b of hot) if (heat[b] * Math.pow(0.8, w - heatWeek[b]) < 0.6 || !alive[b]) hot.delete(b);
+  if (fn) focus.lerp(new THREE.Vector3(fx / fn, 0, fz / fn), 0.08);
+  uploadRanges(buildings.instanceMatrix, full ? null : changed.slice(), 16);
+  uploadRanges(aInfo, full ? null : changed.slice(), 4);
+  uploadRanges(aInfo2, full ? null : changed.slice(), 4);
+  trees.instanceMatrix.needsUpdate = true; trees.instanceMatrix.clearUpdateRanges();
+  if (!full) { const tchg = []; for (const b of changed) if (treeFirst[b] >= 0) for (let i = 0; i < treeCount[b]; i++) tchg.push(treeFirst[b] + i); uploadRanges(trees.instanceMatrix, tchg, 16); }
+  cur = w; U.uWeek.value = w;
+  renderer.shadowMap.needsUpdate = true;
+  hud();
+  return performance.now() - t0;
+}
+
+// smoke and fire from the hottest fix spots, every frame
+function hotspots(dt) {
+  const now = U.uTime.value, list = [];
+  for (const b of hot) list.push([heat[b] * Math.pow(0.8, cur - heatWeek[b]), b]);
+  list.sort((a, b) => b[0] - a[0]);
+  for (const [hv, b] of list.slice(0, 12)) {
+    if (hv < 2) break;
+    const r = bRow[b], x = X[r], z = Z[r], y = Y[r] + bh[b], s = Math.min(Math.max(bw[b], bd[b]), 14);
+    const rate = Math.min(hv, 6) * 5 * dt;
+    for (let k = 0; k < rate || Math.random() < rate - k; k++) smoke.emit(x + (Math.random() - 0.5) * s * 0.4, y, z + (Math.random() - 0.5) * s * 0.4, 1.2 + Math.random(), 3 + Math.random() * 3, 0.6 * Math.random(), 3 + Math.random() * 1.5, 1.2 + s * 0.12, 1, now);
+    if (hv > 4) for (let k = 0; k < rate * 1.5; k++) fire.emit(x + (Math.random() - 0.5) * s * 0.35, y + 0.2, z + (Math.random() - 0.5) * s * 0.35, (Math.random() - 0.5) * 0.6, 1.5 + Math.random() * 2.5, (Math.random() - 0.5) * 0.6, 0.4 + Math.random() * 0.4, 0.7 + s * 0.06, 2, now);
+  }
+}
+
+// ---- HUD and controls ----------------------------------------------------------------------
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => n.toLocaleString('en-US');
+const authors = meta.authors;
+function hudState() {
+  const d = dateOf(cur);
+  const top = meta.top[cur];
+  return { date: d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }),
+    commits: commitsUpTo[cur], lines: totalLines, standing, author: top >= 0 ? authors[top] : '', weekCommits: meta.commits[cur] };
+}
+function hud() {
+  const s = hudState();
+  $('date').textContent = s.date;
+  $('stats').innerHTML = `<b>${fmt(s.commits)}</b> commits &nbsp; <b>${fmt(s.lines)}</b> lines &nbsp; <b>${fmt(s.standing)}</b> buildings<br>` +
+    (s.author ? `most active this week: <b>${s.author.replace(/[<&]/g, '')}</b> (${s.weekCommits} commits that week)` : '');
+  $('week').value = cur;
+}
+$('week').max = weeks - 1;
+for (let y = 2008; y <= 2026; y++) {
+  const w = Math.ceil((Date.UTC(y, 0, 1) - week0) / (7 * 864e5));
+  if (w < 0 || w >= weeks) continue;
+  const s = document.createElement('span'); s.style.left = `calc(${(w / (weeks - 1)) * 100}% + ${(0.5 - w / (weeks - 1)) * 14}px)`; s.textContent = y % 2 === 0 || y === 2026 ? y : '';
+  $('years').append(s);
+}
+let playing = false, speed = 26, acc = 0, cycle = false, mode = 'orbit', flyT = 0;
+$('week').oninput = (e) => { apply(Number(e.target.value), false); };
+$('play').onclick = () => { playing = !playing; if (playing && cur >= weeks - 1) apply(0, false); $('play').textContent = playing ? 'Pause' : 'Play'; };
+$('speed').onchange = (e) => { speed = Number(e.target.value); };
+$('tod').oninput = (e) => setTod(Number(e.target.value));
+$('cycle').onchange = (e) => { cycle = e.target.checked; };
+$('cam').onclick = () => setMode(mode === 'orbit' ? 'fly' : 'orbit');
+function setMode(m) { mode = m; controls.enabled = m === 'orbit'; $('cam').textContent = m === 'orbit' ? 'Fly' : 'Orbit'; }
+{
+  const dl = $('authors'); const frag = document.createDocumentFragment();
+  for (const a of authors) { const o = document.createElement('option'); o.value = a; frag.append(o); }
+  dl.append(frag);
+}
+let found = null;
+function find(name) {
+  const q = name.trim().toLowerCase(); if (!q) return null;
+  let id = authors.findIndex((a) => a.toLowerCase() === q);
+  if (id < 0) id = authors.findIndex((a) => a.toLowerCase().includes(q));
+  for (let b = 0; b < nb; b++) info2[b * 4 + 1] = 0;
+  beam.visible = false; found = null;
+  if (id < 0) { $('found').textContent = 'no author matches'; aInfo2.needsUpdate = true; aInfo2.clearUpdateRanges(); return null; }
+  const count = new Map(); let first = -1, n = 0;
+  for (let i = 0; i < nev; i++) if (EA[i] === id) { const b = rowB[EB[i]]; count.set(b, (count.get(b) || 0) + 1); if (first < 0) first = EW[i]; n++; }
+  let best = -1, bc = 0;
+  for (const [b, c] of count) { info2[b * 4 + 1] = 1; if (c > bc) { bc = c; best = b; } }
+  aInfo2.clearUpdateRanges(); aInfo2.needsUpdate = true;
+  const r = bRow[best];
+  found = { author: authors[id], buildings: count.size, changes: n, since: dateOf(first).getUTCFullYear(), top: paths.get(r), box: best };
+  $('found').textContent = `${found.author}: ${fmt(n)} changes to ${fmt(count.size)} buildings since ${found.since}. Their tower: ${found.top}`;
+  beam.position.set(X[r], Y[r], Z[r]); beam.visible = true;
+  setMode('orbit');
+  controls.target.set(X[r], Y[r] + 4, Z[r]);
+  camera.position.set(X[r] + 70, Y[r] + 60, Z[r] + 90);
+  controls.update();
+  return found;
+}
+$('go').onclick = () => find($('who').value);
+$('who').onkeydown = (e) => { if (e.key === 'Enter') find($('who').value); };
+
+// hover
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), tip = $('tip');
+const CAT = ['code', 'tests (park)', 'docs (library)', 'vendored or generated (industrial)'];
+function pick(px, py) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  ndc.set(((px - rect.left) / rect.width) * 2 - 1, -((py - rect.top) / rect.height) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+  const hit = ray.intersectObject(buildings, false)[0];
+  return hit ? hit.instanceId : -1;
+}
+let lastPick = 0;
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (performance.now() - lastPick < 60) return; lastPick = performance.now();
+  const b = pick(e.clientX, e.clientY);
+  if (b < 0) { tip.style.display = 'none'; return; }
+  const r = bRow[b];
+  tip.style.display = 'block'; tip.style.left = e.clientX + 14 + 'px'; tip.style.top = e.clientY + 10 + 'px';
+  tip.textContent = `${paths.get(r)}\n${fmt(lines[b])} lines, ${CAT[cat[r]]}\nsince ${dateOf(born[r]).getUTCFullYear()}, last change ${dateOf(Math.max(0, info[b * 4 + 1])).toISOString().slice(0, 10)}`;
+});
+
+// ---- camera: cinematic fly-around --------------------------------------------------------------
+const bbox = { x0: 0, x1: 1000, z0: 0, z1: 1000, top: 20 };
+function updateBBox() {
+  let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9, top = 20;
+  for (let b = 0; b < nb; b++) if (alive[b]) {
+    const r = bRow[b]; if (X[r] < x0) x0 = X[r]; if (X[r] > x1) x1 = X[r]; if (Z[r] < z0) z0 = Z[r]; if (Z[r] > z1) z1 = Z[r];
+    if (Y[r] + bh[b] > top) top = Y[r] + bh[b];
+  }
+  if (x1 > x0) Object.assign(bbox, { x0, x1, z0, z1, top });
+}
+const flyC = new THREE.Vector3(500, 0, 500), flyR = { v: 900 };
+function fly(dt, aspect) {
+  flyT += dt;
+  const cx = (bbox.x0 + bbox.x1) / 2, cz = (bbox.z0 + bbox.z1) / 2, size = Math.max(bbox.x1 - bbox.x0, bbox.z1 - bbox.z0, 200);
+  const k = 1 - Math.exp(-dt * 0.6);
+  flyC.lerp(_p.set(cx * 0.7 + focus.x * 0.3, 0, cz * 0.7 + focus.z * 0.3), k);
+  const want = size * (aspect < 1 ? 1.25 : 0.85) * (0.86 + 0.14 * Math.sin(flyT * 0.21));
+  flyR.v += (want - flyR.v) * k;
+  // stay above the tallest standing tower so the orbit never cuts through one
+  const a = flyT * 0.085 + 2.2, h = Math.max(flyR.v * (0.33 + 0.17 * Math.sin(flyT * 0.13 + 1)), bbox.top * 1.3);
+  camera.position.set(flyC.x + Math.cos(a) * flyR.v, h, flyC.z + Math.sin(a) * flyR.v);
+  camera.lookAt(flyC.x, flyR.v * 0.03, flyC.z);
+}
+
+// ---- main loop -----------------------------------------------------------------------------
+const frameHooks = new Set();
+let last = performance.now(), recording = null;
+function render() { composer.render(); }
+function frame(dt, t) {
+  U.uTime.value = t;
+  if (playing) {
+    acc += dt * speed;
+    if (acc >= 1) { const step = Math.floor(acc); acc -= step; apply(Math.min(cur + step, weeks - 1), true); if (cur >= weeks - 1) { playing = false; $('play').textContent = 'Play'; } }
+  }
+  if (cycle) { setTod(tod + dt / 24); $('tod').value = tod; }
+  hotspots(dt);
+  smoke.flush(); fire.flush();
+  drawCranes(t);
+  if (mode === 'fly') { if (playing || recording) updateBBoxLazy(); fly(dt, camera.aspect); } else controls.update();
+  render();
+}
+let bboxAt = 0;
+function updateBBoxLazy() { if (cur !== bboxAt) { bboxAt = cur; updateBBox(); } }
+function loop(now) {
+  const dt = Math.min((now - last) / 1000, 0.1); last = now;
+  for (const h of frameHooks) h(now, dt);
+  frame(dt, now / 1000);
+  for (const h of [...frameHooks]) h.after?.(now);
+  requestAnimationFrame(loop);
+}
+
+// ---- recording -----------------------------------------------------------------------------
+function pickMime() {
+  for (const m of ['video/mp4;codecs=avc1.640028', 'video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'])
+    if (window.MediaRecorder && MediaRecorder.isTypeSupported(m)) return m;
+  return '';
+}
+// record plays the whole history in `seconds`, flying the camera and cycling day and night,
+// and composites the date and counters into the video.
+async function record({ w = 1920, h = 1080, seconds = 30, from = 0, to = weeks - 1, days = 2.2, fps = 30, download = true, mime = pickMime() } = {}) {
+  const out = document.createElement('canvas'); out.width = w; out.height = h;
+  const ctx = out.getContext('2d');
+  recording = { w, h };
+  $('rec').style.display = 'inline';
+  setSize(w, h, 1);
+  const wasMode = mode, wasCycle = cycle, wasPlaying = playing; playing = false; cycle = false; setMode('fly'); flyT = 0;
+  apply(from, false); updateBBox(); flyR.v = Math.max(bbox.x1 - bbox.x0, bbox.z1 - bbox.z0, 200);
+  const stream = out.captureStream(fps);
+  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: w * h * 4 });
+  const chunks = []; rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+  const stopped = new Promise((r) => (rec.onstop = r));
+  const tod0 = 0.58, hold = 2.5, run = seconds - hold;
+  const scale = Math.min(w, h) / 1080;
+  const deltas = [];
+  rec.start(500);
+  await new Promise((done) => {
+    const t0 = performance.now(); let prev = t0;
+    const hook = (now) => {
+      deltas.push(now - prev); prev = now;
+      const p = (now - t0) / 1000;
+      apply(from + (to - from) * Math.min(p / run, 1), true);
+      setTod(tod0 + (days * Math.min(p, seconds)) / seconds);
+    };
+    hook.after = (now) => {
+      ctx.drawImage(renderer.domElement, 0, 0, w, h);
+      const s = hudState(), pad = 40 * scale;
+      ctx.fillStyle = '#0008'; ctx.fillRect(0, 0, w, 150 * scale);
+      ctx.shadowColor = '#000'; ctx.shadowBlur = 8 * scale;
+      ctx.fillStyle = '#fff'; ctx.font = `600 ${22 * scale}px system-ui, sans-serif`; ctx.fillText('golang/go, one building per file', pad, pad + 4 * scale);
+      ctx.font = `700 ${50 * scale}px system-ui, sans-serif`; ctx.fillText(s.date, pad, pad + 58 * scale);
+      ctx.font = `500 ${22 * scale}px system-ui, sans-serif`;
+      ctx.fillText(`${fmt(s.commits)} commits   ${fmt(s.lines)} lines   ${fmt(s.standing)} buildings`, pad, pad + 92 * scale);
+      ctx.shadowBlur = 0;
+      if ((now - t0) / 1000 >= seconds) { frameHooks.delete(hook); done(); }
+    };
+    frameHooks.add(hook);
+  });
+  rec.stop(); await stopped;
+  const blob = new Blob(chunks, { type: mime.split(';')[0] });
+  setSize(innerWidth, innerHeight, opt.pr); setMode(wasMode); cycle = wasCycle; playing = wasPlaying;
+  recording = null; $('rec').style.display = 'none';
+  window.city.lastRecording = blob;
+  if (download) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `go-timelapse-${w}x${h}.${mime.includes('mp4') ? 'mp4' : 'webm'}`; a.click(); }
+  const d = deltas.slice(2);
+  return { mime, bytes: blob.size, frames: d.length, fps: d.length / (d.reduce((a, b) => a + b, 0) / 1000) };
+}
+$('rec169').onclick = () => record({ w: 1920, h: 1080 });
+$('rec916').onclick = () => record({ w: 1080, h: 1920 });
+
+// ---- start -----------------------------------------------------------------------------------
+mark('buffers');
+setTod(tod);
+apply(num('week', weeks - 1), false);
+updateBBox();
+if (params.get('fly') === '1') setMode('fly');
+mark('mesh');
+render(); gl.finish();
+mark('render');
+await new Promise((r) => requestAnimationFrame(() => r()));
+mark('frame');
+if (params.get('play') === '1') { apply(0, false); playing = true; $('play').textContent = 'Pause'; }
+requestAnimationFrame((t) => { last = t; loop(t); });
+
+// ---- hooks for the headless benchmark ---------------------------------------------------------
+const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+const frames = (ms, each) => new Promise((done) => {
+  const deltas = []; let prev = 0, end = 0;
+  const hook = (now, dt) => { if (!end) { end = now + ms; prev = now; return; } deltas.push(now - prev); prev = now; each?.(now, dt); };
+  hook.after = (now) => { if (end && now >= end) { frameHooks.delete(hook); done(deltas); } };
+  frameHooks.add(hook);
+});
+const stats = (d) => ({ frames: d.length, fps: Math.round((10000 * d.length) / d.reduce((a, b) => a + b, 0)) / 10, deltas: d });
+window.city = {
+  n: nb, plates: np, rows, events: nev, weeks, marks, bytes: layoutBuf.byteLength + eventsBuf.byteLength, lights: marks.lights, trees: nt,
+  gpu: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+  three: { THREE, scene, camera, renderer, buildings, composer },
+  state: () => ({ week: cur, tod, standing, totalLines, mode, cranes: crane.slots.length, hot: hot.size, ...hudState() }),
+  // set jumps to a week, time of day, camera; returns the state after the next frame
+  async set({ week, tod: t, mode: m, cam, target, play, cycle: cy, speed: sp } = {}) {
+    if (week !== undefined) apply(week, false);
+    if (t !== undefined) { setTod(t); $('tod').value = tod; }
+    if (m) setMode(m); // a fixed camera below stops the fly-around unless a mode is given
+    if (cam) { if (!m) setMode('orbit'); camera.position.set(...cam); if (target) controls.target.set(...target); controls.update(); }
+    if (play !== undefined) playing = play;
+    if (cy !== undefined) cycle = cy;
+    if (sp !== undefined) speed = sp;
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    return this.state();
+  },
+  // a view that shows cranes and windows: the building with a crane nearest the city's middle
+  closeUp() {
+    // prefer a mid-height code building with a crane: towers fill the frame, sheds hide the windows
+    const score = (s) => (cat[bRow[s.b]] === 0 ? 0 : 1e3) + Math.abs(bh[s.b] - 40);
+    const s = crane.slots.slice().sort((a, b) => score(a) - score(b))[0]; if (!s) return null;
+    // look down on it from above the neighbours, so the crane and the facades both show
+    const r = bRow[s.b], h = bh[s.b]; setMode('orbit');
+    controls.target.set(X[r], Y[r] + h * 0.6, Z[r]);
+    camera.position.set(X[r] + 52 + h * 0.3, Y[r] + h + 38, Z[r] + 66 + h * 0.35); controls.update();
+    return paths.get(r);
+  },
+  find: (name) => find(name),
+  // inspect one layout row, and look at the first row whose path starts with a prefix
+  inspect(i) {
+    const b = rowB[i];
+    return { path: paths.get(i), kind: kind[i], depth: depth[i], cat: cat[i], x: X[i], y: Y[i], z: Z[i], w: W[i], d: D[i], born: born[i], gone: gone[i],
+      ...(b >= 0 ? { b, alive: alive[b], lines: lines[b], m: Array.from(bm.subarray(b * 16, b * 16 + 16)) } : {}) };
+  },
+  look(prefix, dist = 120) {
+    let i = 0; while (i < rows && !String(paths.get(i)).startsWith(prefix)) i++;
+    if (i >= rows) return null;
+    setMode('orbit'); controls.target.set(X[i], Y[i], Z[i]);
+    camera.position.set(X[i] - dist * 0.6, Y[i] + dist * 0.55, Z[i] + dist * 0.8); controls.update();
+    return this.inspect(i);
+  },
+  // orbit for ms milliseconds, one rotation step per frame
+  async orbit(ms) {
+    setMode('orbit');
+    const d = await frames(ms, () => { const p = camera.position.clone().sub(controls.target); p.applyAxisAngle(_up, 0.01); camera.position.copy(controls.target).add(p); });
+    return stats(d);
+  },
+  // play from week `from` at `sp` weeks per second for ms; returns frame times and apply costs
+  async play(ms, { from = 0, speed: sp = 26, fly: f = true } = {}) {
+    apply(from, false); speed = sp; if (f) setMode('fly'); playing = true; acc = 0;
+    const d = await frames(ms);
+    playing = false;
+    return { ...stats(d), week: cur };
+  },
+  throughput(k) {
+    const px = new Uint8Array(4); const t0 = performance.now();
+    for (let i = 0; i < k; i++) { camera.position.x += 1e-3; render(); }
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    return (performance.now() - t0) / k;
+  },
+  picks(k) {
+    const out = []; let hits = 0;
+    for (let i = 0; i < k; i++) {
+      const x = innerWidth * (0.2 + 0.6 * Math.random()), y = innerHeight * (0.25 + 0.6 * Math.random());
+      const t0 = performance.now(); const id = pick(x, y); out.push(performance.now() - t0); if (id >= 0) hits++;
+    }
+    return { times: out, hits };
+  },
+  record,
+  async chunk(i, size) {
+    const b = this.lastRecording.slice(i * size, (i + 1) * size);
+    const u = new Uint8Array(await b.arrayBuffer()); let s = '';
+    for (let k = 0; k < u.length; k += 0x8000) s += String.fromCharCode.apply(null, u.subarray(k, k + 0x8000));
+    return btoa(s);
+  },
+};
+</script>
+</body>
+</html>
