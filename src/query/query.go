@@ -136,6 +136,7 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 		}
 		stmts = append(stmts, stmt)
 	}
+	stmts = append(stmts, parseViews(dir, e.m)...)
 	for _, stmt := range append(stmts, macros...) {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
 			_ = db.Close()

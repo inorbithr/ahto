@@ -68,6 +68,7 @@ var immutableRoutes = map[string]bool{
 	"/v1/source/commit":     true,
 	"/v1/source/files/find": true,
 	"/v1/source/activity":   true,
+	"/v1/source/syntax":     true,
 }
 
 // restSurface is the gateway's REST surface with the immutable cache headers and an

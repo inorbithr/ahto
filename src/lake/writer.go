@@ -1,0 +1,101 @@
+package lake
+
+import (
+	"fmt"
+	"strconv"
+
+	"github.com/0x19/ahto/src/adapters/parquet"
+)
+
+// TableWriter writes one table of a run. A file is created on the first row, so a run
+// that writes no rows of a table stages no file for it, and the writer rolls to a new
+// file once one has lake.parquet.max_file_rows rows.
+type TableWriter[T any] struct {
+	lake  *Lake
+	run   *Run
+	table string
+	w     *parquet.Writer[T]
+	done  bool
+}
+
+// NewTableWriter returns a writer of table for run r.
+func NewTableWriter[T any](l *Lake, r *Run, table string) *TableWriter[T] {
+	return &TableWriter[T]{lake: l, run: r, table: table}
+}
+
+// Write appends rows, splitting them across files at lake.parquet.max_file_rows.
+func (t *TableWriter[T]) Write(rows ...T) (int, error) {
+	limit := t.lake.Settings().Parquet.MaxFileRows
+	n := 0
+	for len(rows) > 0 {
+		if err := t.roll(limit); err != nil {
+			return n, err
+		}
+		k := len(rows)
+		if limit > 0 {
+			k = int(min(int64(k), limit-t.w.Rows()))
+		}
+		m, err := t.w.Write(rows[:k]...)
+		n += m
+		if err != nil {
+			return n, err
+		}
+		rows = rows[k:]
+	}
+	return n, nil
+}
+
+// WriteGroup appends rows that must stay together in one file and in this order, such as
+// the syntax nodes of one blob. A full file rolls before the group, never inside it, so a
+// file may pass max_file_rows by less than one group.
+func (t *TableWriter[T]) WriteGroup(rows ...T) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	if err := t.roll(t.lake.Settings().Parquet.MaxFileRows); err != nil {
+		return err
+	}
+	_, err := t.w.Write(rows...)
+	return err
+}
+
+// roll closes a file that has limit rows and opens a new one when none is open.
+func (t *TableWriter[T]) roll(limit int64) error {
+	if t.w != nil && limit > 0 && t.w.Rows() >= limit {
+		if err := t.w.Close(); err != nil {
+			return fmt.Errorf("lake: %s: %w", t.table, err)
+		}
+		t.w = nil
+	}
+	if t.w != nil {
+		return nil
+	}
+	name, err := t.run.Table(t.table)
+	if err != nil {
+		return err
+	}
+	t.w, err = parquet.Create[T](t.lake.Store(), name,
+		parquet.KeyValue("ahto.table", t.table),
+		parquet.KeyValue("ahto.schema_version", strconv.Itoa(SchemaVersion)),
+		parquet.KeyValue("ahto.run_id", t.run.ID()))
+	if err != nil {
+		return fmt.Errorf("lake: %s: %w", t.table, err)
+	}
+	return nil
+}
+
+// Close finishes the open file, if any.
+func (t *TableWriter[T]) Close() error {
+	if t.w == nil || t.done {
+		return nil
+	}
+	t.done = true
+	return t.w.Close()
+}
+
+// Abort drops the open file, if any.
+func (t *TableWriter[T]) Abort() {
+	if t.w != nil {
+		_ = t.w.Abort()
+	}
+}

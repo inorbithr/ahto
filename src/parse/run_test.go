@@ -1,0 +1,183 @@
+package parse_test
+
+import (
+	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/0x19/ahto/src/crawl"
+	"github.com/0x19/ahto/src/git/gittest"
+	"github.com/0x19/ahto/src/lake"
+	"github.com/0x19/ahto/src/parse"
+	"github.com/0x19/ahto/src/query"
+)
+
+const mainGo = `// Package main says hi.
+package main
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Greeting is said.
+const Greeting = "hi"
+
+// Shout says it loud.
+func Shout(s string) string { return strings.ToUpper(s) }
+
+func main() {
+	fmt.Println(Shout(Greeting)) //nolint
+}
+`
+
+// newLake is a lake with src crawled into it, open for writing.
+func newLake(t *testing.T, src string, edit func(*lake.Settings)) (*lake.Lake, lake.Settings) {
+	t.Helper()
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	if edit != nil {
+		edit(&s)
+	}
+	l, err := lake.Open(t.Context(), s, lake.Write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	crawlInto(t, l, s, src)
+	return l, s
+}
+
+func crawlInto(t *testing.T, l *lake.Lake, s lake.Settings, src string) {
+	t.Helper()
+	in, err := crawl.ResolveInputs(s, []string{src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := crawl.Crawl(t.Context(), l, in[0], crawl.Options{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func rows(t *testing.T, l *lake.Lake, q string) [][]any {
+	t.Helper()
+	e, err := query.Open(t.Context(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = e.Close() }()
+	res, err := e.SQL(t.Context(), q)
+	if err != nil {
+		t.Fatalf("%s: %v", q, err)
+	}
+	return res.Rows
+}
+
+func TestRun(t *testing.T) {
+	src := gittest.Init(t)
+	gittest.Commit(t, src, "main.go", mainGo, "main")
+	gittest.Commit(t, src, "bad.go", "package main\n\nfunc broken( {\n", "bad")
+	gittest.Commit(t, src, "big.go", "package main\n\n// "+strings.Repeat("x", 600)+"\n", "big")
+	gittest.Commit(t, src, "copy/main.go", mainGo, "the same blob at a second path")
+	gittest.Commit(t, src, "README.md", "# not Go\n", "readme")
+	l, _ := newLake(t, src, func(s *lake.Settings) { s.Parse.MaxBytes = 500 })
+
+	st, err := parse.Run(t.Context(), l, parse.RunOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Blobs != 3 || st.Parsed != 2 || st.SyntaxErrors != 1 || st.Skipped != 1 || !st.SyntaxNodes {
+		t.Fatalf("stats %+v", st)
+	}
+	got := map[string]int64{}
+	for _, r := range rows(t, l, `SELECT status, count(*) FROM parse_status GROUP BY 1`) {
+		got[r[0].(string)] = r[1].(int64)
+	}
+	if got[lake.ParseOK] != 1 || got[lake.ParseSyntaxError] != 1 || got[lake.ParseSkippedSize] != 1 {
+		t.Errorf("parse_status %v", got)
+	}
+	for _, tb := range lake.ParseTables {
+		n := rows(t, l, "SELECT count(*) FROM "+tb)[0][0].(int64)
+		if n == 0 || n != st.Rows[tb] {
+			t.Errorf("%s: %d rows, stats say %d", tb, n, st.Rows[tb])
+		}
+	}
+	// The symbols of main.go, reached from a path.
+	syms := rows(t, l, `SELECT s.kind || ' ' || s.name FROM symbols s
+JOIN file_versions v ON v.blob_oid = s.blob_oid WHERE v.path = 'main.go' ORDER BY s.idx`)
+	if len(syms) != 3 || syms[0][0] != "constant Greeting" || syms[1][0] != "function Shout" || syms[2][0] != "function main" {
+		t.Errorf("symbols %v", syms)
+	}
+	calls := rows(t, l, `SELECT callee, resolution, import_path FROM calls ORDER BY start_byte`)
+	if len(calls) != 3 || calls[0][0] != "ToUpper" || calls[1][0] != "Println" || calls[2][1] != "same_file" {
+		t.Errorf("calls %v", calls)
+	}
+	if n := rows(t, l, `SELECT count(*) FROM comments WHERE text = '//nolint'`)[0][0]; n != int64(1) {
+		t.Errorf("nolint comments %v", n)
+	}
+	// syntax_tree rebuilds offsets and parents: the root File spans the blob, and every
+	// Ident's text is its name.
+	bad := rows(t, l, `WITH b AS (SELECT blob_oid, size FROM blobs WHERE blob_oid IN (SELECT blob_oid FROM parse_status WHERE status = 'ok'))
+SELECT count(*) FILTER (WHERE t.parent_idx IS NULL AND (t.node_idx <> 0 OR t.start_byte <> 0 OR t.kind <> 'File')),
+  count(*) FILTER (WHERE t.parent_idx >= t.node_idx), count(*) FILTER (WHERE t.end_byte > b.size), count(*)
+FROM syntax_tree t JOIN b USING (blob_oid)`)
+	if bad[0][0] != int64(0) || bad[0][1] != int64(0) || bad[0][2] != int64(0) || bad[0][3] != st.Rows[lake.TableSyntaxNodes]-rows(t, l, `SELECT nodes FROM parse_status WHERE status = 'syntax_error'`)[0][0].(int64) {
+		t.Errorf("syntax_tree %v", bad)
+	}
+	// Load gives back the stored tree, node for node, without reading the blob.
+	mainBlob := rows(t, l, `SELECT blob_oid FROM file_versions WHERE path = 'main.go'`)[0][0].(string)
+	syn := load(t, l, mainBlob, nil)
+	if want := parse.Go([]byte(mainGo), parse.Options{Nodes: true}).Nodes; !syn.Stored || !slices.Equal(syn.Nodes, want) {
+		t.Errorf("stored tree: stored %v, %d nodes, want %d", syn.Stored, len(syn.Nodes), len(want))
+	}
+
+	// Nothing new: the next run reads nothing.
+	st, err = parse.Run(t.Context(), l, parse.RunOptions{})
+	if err != nil || st.Blobs != 0 {
+		t.Fatalf("second run %+v %v", st, err)
+	}
+
+	// One new blob: the next crawl and run parse only it, without syntax_nodes.
+	gittest.Commit(t, src, "main.go", mainGo+"\nfunc extra() {}\n", "extra")
+	crawlInto(t, l, l.Settings(), src)
+	st, err = parse.Run(t.Context(), l, parse.RunOptions{NoSyntaxNodes: true})
+	if err != nil || st.Blobs != 1 || st.Parsed != 1 || st.Rows[lake.TableSyntaxNodes] != 0 {
+		t.Fatalf("third run %+v %v", st, err)
+	}
+	if n := rows(t, l, `SELECT count(*) FROM symbols WHERE name = 'extra'`)[0][0]; n != int64(1) {
+		t.Errorf("extra symbols %v", n)
+	}
+	// A blob parsed without syntax_nodes is parsed again on demand.
+	extra := mainGo + "\nfunc extra() {}\n"
+	blob := rows(t, l, `SELECT p.blob_oid FROM parse_status p JOIN symbols s USING (blob_oid) WHERE s.name = 'extra'`)[0][0].(string)
+	if syn := load(t, l, blob, []byte(extra)); syn.Stored || syn.Status != lake.ParseOK || len(syn.Nodes) == 0 {
+		t.Errorf("tree on demand: stored %v, status %s, %d nodes", syn.Stored, syn.Status, len(syn.Nodes))
+	}
+	problems, err := query.VerifySeen(t.Context(), l)
+	if err != nil || len(problems) > 0 {
+		t.Errorf("verify seen: %v %v", problems, err)
+	}
+}
+
+// load is parse.Load of blob; src nil means the blob must not be read.
+func load(t *testing.T, l *lake.Lake, blob string, src []byte) *parse.Syntax {
+	t.Helper()
+	e, err := query.Open(t.Context(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = e.Close() }()
+	syn, err := parse.Load(t.Context(), e, blob, func() ([]byte, error) {
+		if src == nil {
+			return nil, errors.New("read")
+		}
+		return src, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return syn
+}

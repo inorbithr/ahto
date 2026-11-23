@@ -33,6 +33,7 @@ const (
 	SourceService_Resolve_FullMethodName          = "/ahto.source.v1.SourceService/Resolve"
 	SourceService_GetTree_FullMethodName          = "/ahto.source.v1.SourceService/GetTree"
 	SourceService_GetFile_FullMethodName          = "/ahto.source.v1.SourceService/GetFile"
+	SourceService_GetSyntax_FullMethodName        = "/ahto.source.v1.SourceService/GetSyntax"
 	SourceService_ListHistory_FullMethodName      = "/ahto.source.v1.SourceService/ListHistory"
 	SourceService_GetCommit_FullMethodName        = "/ahto.source.v1.SourceService/GetCommit"
 	SourceService_FindFiles_FullMethodName        = "/ahto.source.v1.SourceService/FindFiles"
@@ -60,6 +61,10 @@ type SourceServiceClient interface {
 	// Returns one file at a commit: the fields of its tree entry, the authors who changed
 	// it most and the files most often changed with it. The bytes are at raw_url.
 	GetFile(ctx context.Context, in *GetFileRequest, opts ...grpc.CallOption) (*GetFileResponse, error)
+	// Returns the syntax tree of a Go file at a commit, every go/ast node in preorder with
+	// its byte span: from the syntax_nodes table when `ahto parse` stored the blob's nodes,
+	// else parsed for this call. A path that is not a .go file is FailedPrecondition.
+	GetSyntax(ctx context.Context, in *GetSyntaxRequest, opts ...grpc.CallOption) (*GetSyntaxResponse, error)
 	// Lists the commits that change a file or a directory along the first-parent history
 	// of a commit, newest first, as `git log --no-renames --first-parent <commit> -- <path>`,
 	// one page at a time.
@@ -122,6 +127,16 @@ func (c *sourceServiceClient) GetFile(ctx context.Context, in *GetFileRequest, o
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetFileResponse)
 	err := c.cc.Invoke(ctx, SourceService_GetFile_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *sourceServiceClient) GetSyntax(ctx context.Context, in *GetSyntaxRequest, opts ...grpc.CallOption) (*GetSyntaxResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetSyntaxResponse)
+	err := c.cc.Invoke(ctx, SourceService_GetSyntax_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -207,6 +222,10 @@ type SourceServiceServer interface {
 	// Returns one file at a commit: the fields of its tree entry, the authors who changed
 	// it most and the files most often changed with it. The bytes are at raw_url.
 	GetFile(context.Context, *GetFileRequest) (*GetFileResponse, error)
+	// Returns the syntax tree of a Go file at a commit, every go/ast node in preorder with
+	// its byte span: from the syntax_nodes table when `ahto parse` stored the blob's nodes,
+	// else parsed for this call. A path that is not a .go file is FailedPrecondition.
+	GetSyntax(context.Context, *GetSyntaxRequest) (*GetSyntaxResponse, error)
 	// Lists the commits that change a file or a directory along the first-parent history
 	// of a commit, newest first, as `git log --no-renames --first-parent <commit> -- <path>`,
 	// one page at a time.
@@ -246,6 +265,9 @@ func (UnimplementedSourceServiceServer) GetTree(context.Context, *GetTreeRequest
 }
 func (UnimplementedSourceServiceServer) GetFile(context.Context, *GetFileRequest) (*GetFileResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetFile not implemented")
+}
+func (UnimplementedSourceServiceServer) GetSyntax(context.Context, *GetSyntaxRequest) (*GetSyntaxResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetSyntax not implemented")
 }
 func (UnimplementedSourceServiceServer) ListHistory(context.Context, *ListHistoryRequest) (*ListHistoryResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListHistory not implemented")
@@ -355,6 +377,24 @@ func _SourceService_GetFile_Handler(srv interface{}, ctx context.Context, dec fu
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SourceService_GetSyntax_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetSyntaxRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SourceServiceServer).GetSyntax(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SourceService_GetSyntax_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SourceServiceServer).GetSyntax(ctx, req.(*GetSyntaxRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _SourceService_ListHistory_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListHistoryRequest)
 	if err := dec(in); err != nil {
@@ -460,6 +500,10 @@ var SourceService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetFile",
 			Handler:    _SourceService_GetFile_Handler,
+		},
+		{
+			MethodName: "GetSyntax",
+			Handler:    _SourceService_GetSyntax_Handler,
 		},
 		{
 			MethodName: "ListHistory",

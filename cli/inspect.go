@@ -19,9 +19,11 @@ func InspectCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:      "inspect",
 		Usage:     "one commit, tree, blob or tag: by full object id, HEAD or a ref of the last snapshot",
-		ArgsUsage: "<object id or ref>",
-		Flags:     []ucli.Flag{repoFlag(), outputFlag()},
-		Action:    inspect,
+		ArgsUsage: "<object id or ref> | --ast <ref>:<path>",
+		Flags: []ucli.Flag{repoFlag(), outputFlag(), &ucli.StringFlag{
+			Name: "ast", Usage: "the syntax tree of a Go file, <ref>:<path>, such as HEAD:main.go",
+		}},
+		Action: inspect,
 	}
 }
 
@@ -52,6 +54,12 @@ type objectDoc struct {
 }
 
 func inspect(ctx context.Context, cmd *ucli.Command) error {
+	if a := cmd.String("ast"); a != "" {
+		if cmd.Args().Len() != 0 {
+			return errors.New("inspect --ast takes no other argument")
+		}
+		return inspectAST(ctx, cmd, a)
+	}
 	if cmd.Args().Len() != 1 {
 		return errors.New("inspect takes one object id or ref")
 	}

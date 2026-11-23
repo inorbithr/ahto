@@ -7,11 +7,9 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/0x19/ahto/src/adapters/parquet"
 	"github.com/0x19/ahto/src/git"
 	"github.com/0x19/ahto/src/lake"
 )
@@ -22,97 +20,35 @@ const binaryProbe = 8000
 // counts are the new objects and rows of a run.
 type counts struct{ commits, trees, blobs, tags, changes, fileVersions int64 }
 
-// tableWriter writes one table of a run. A file is created on the first row, so a run
-// that writes no rows of a table stages no file for it, and the writer rolls to a new
-// file once one has lake.parquet.max_file_rows rows.
-type tableWriter[T any] struct {
-	lake  *lake.Lake
-	run   *lake.Run
-	table string
-	w     *parquet.Writer[T]
-	done  bool
-}
-
-func (t *tableWriter[T]) Write(rows ...T) (int, error) {
-	limit := t.lake.Settings().Parquet.MaxFileRows
-	n := 0
-	for len(rows) > 0 {
-		if t.w != nil && limit > 0 && t.w.Rows() >= limit {
-			if err := t.w.Close(); err != nil {
-				return n, fmt.Errorf("crawl: %s: %w", t.table, err)
-			}
-			t.w = nil
-		}
-		if t.w == nil {
-			name, err := t.run.Table(t.table)
-			if err != nil {
-				return n, err
-			}
-			t.w, err = parquet.Create[T](t.lake.Store(), name,
-				parquet.KeyValue("ahto.table", t.table),
-				parquet.KeyValue("ahto.schema_version", strconv.Itoa(lake.SchemaVersion)),
-				parquet.KeyValue("ahto.run_id", t.run.ID()))
-			if err != nil {
-				return n, fmt.Errorf("crawl: %s: %w", t.table, err)
-			}
-		}
-		k := len(rows)
-		if limit > 0 {
-			k = int(min(int64(k), limit-t.w.Rows()))
-		}
-		m, err := t.w.Write(rows[:k]...)
-		n += m
-		if err != nil {
-			return n, err
-		}
-		rows = rows[k:]
-	}
-	return n, nil
-}
-
-func (t *tableWriter[T]) close() error {
-	if t.w == nil || t.done {
-		return nil
-	}
-	t.done = true
-	return t.w.Close()
-}
-
-func (t *tableWriter[T]) abort() {
-	if t.w != nil {
-		_ = t.w.Abort()
-	}
-}
-
 // writers are the table writers of one run.
 type writers struct {
-	repositories *tableWriter[lake.RepositoryRow]
-	remotes      *tableWriter[lake.RemoteRow]
-	crawlRuns    *tableWriter[lake.CrawlRunRow]
-	snapshots    *tableWriter[lake.SnapshotRow]
-	refs         *tableWriter[lake.RefRow]
-	refUpdates   *tableWriter[lake.RefUpdateRow]
-	commits      *tableWriter[lake.CommitRow]
-	parents      *tableWriter[lake.CommitParentRow]
-	repoCommits  *tableWriter[lake.RepoCommitRow]
-	tags         *tableWriter[lake.TagRow]
-	trees        *tableWriter[lake.TreeRow]
-	entries      *tableWriter[lake.TreeEntryRow]
-	blobs        *tableWriter[lake.BlobRow]
-	changes      *tableWriter[lake.ChangeRow]
-	fileVersions *tableWriter[lake.FileVersionRow]
-	submodules   *tableWriter[lake.SubmoduleRow]
-	languages    *tableWriter[lake.LanguageRow]
-	blobContents *tableWriter[lake.BlobContentRow]
-	treeFiles    *tableWriter[lake.TreeFileRow]
+	repositories *lake.TableWriter[lake.RepositoryRow]
+	remotes      *lake.TableWriter[lake.RemoteRow]
+	crawlRuns    *lake.TableWriter[lake.CrawlRunRow]
+	snapshots    *lake.TableWriter[lake.SnapshotRow]
+	refs         *lake.TableWriter[lake.RefRow]
+	refUpdates   *lake.TableWriter[lake.RefUpdateRow]
+	commits      *lake.TableWriter[lake.CommitRow]
+	parents      *lake.TableWriter[lake.CommitParentRow]
+	repoCommits  *lake.TableWriter[lake.RepoCommitRow]
+	tags         *lake.TableWriter[lake.TagRow]
+	trees        *lake.TableWriter[lake.TreeRow]
+	entries      *lake.TableWriter[lake.TreeEntryRow]
+	blobs        *lake.TableWriter[lake.BlobRow]
+	changes      *lake.TableWriter[lake.ChangeRow]
+	fileVersions *lake.TableWriter[lake.FileVersionRow]
+	submodules   *lake.TableWriter[lake.SubmoduleRow]
+	languages    *lake.TableWriter[lake.LanguageRow]
+	blobContents *lake.TableWriter[lake.BlobContentRow]
+	treeFiles    *lake.TableWriter[lake.TreeFileRow]
 	all          []interface {
-		close() error
-		abort()
+		Close() error
+		Abort()
 	}
 }
 
-func newTable[T any](w *writers, l *lake.Lake, r *lake.Run, table string) *tableWriter[T] {
-	t := &tableWriter[T]{lake: l, run: r, table: table}
+func newTable[T any](w *writers, l *lake.Lake, r *lake.Run, table string) *lake.TableWriter[T] {
+	t := lake.NewTableWriter[T](l, r, table)
 	w.all = append(w.all, t)
 	return t
 }
@@ -144,14 +80,14 @@ func newWriters(l *lake.Lake, r *lake.Run) *writers {
 func (w *writers) close() error {
 	var errs []error
 	for _, t := range w.all {
-		errs = append(errs, t.close())
+		errs = append(errs, t.Close())
 	}
 	return errors.Join(errs...)
 }
 
 func (w *writers) abort() {
 	for _, t := range w.all {
-		t.abort()
+		t.Abort()
 	}
 }
 

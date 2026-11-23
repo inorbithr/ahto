@@ -146,6 +146,7 @@ until one appears.
 | `Resolve` | `GET /v1/source/resolve` | `repo`, `rev` (branch, tag, `HEAD` or id; empty is the default branch), `path` | no |
 | `GetTree` | `GET /v1/source/tree` | `repo`, `commit`, `path` | yes |
 | `GetFile` | `GET /v1/source/file` | `repo`, `commit`, `path` | yes |
+| `GetSyntax` | `GET /v1/source/syntax` | `repo`, `commit`, `path` (a `.go` file; another file is `FailedPrecondition`) | yes, by blob as well |
 | `ListHistory` | `GET /v1/source/history` | `repo`, `commit`, `path`, `page_token`, `limit` (default 50, at most 1,000) | yes |
 | `GetCommit` | `GET /v1/source/commit` | `repo`, `commit` | yes |
 | `FindFiles` | `GET /v1/source/files/find` | `repo`, `commit`, `text` (a part of the path, any case; empty is every file), `limit` (default 50, at most 1,000) | yes |
@@ -162,6 +163,12 @@ headers.
 curl '127.0.0.1:8080/v1/source/resolve?repo=github.com/golang/example&rev=master&path=hello'
 curl '127.0.0.1:8080/v1/source/tree?repo=github.com/golang/example&commit=<id>&path=hello'
 ```
+
+`GetSyntax` is the syntax tree of a Go file from `go/parser`, one node per `go/ast` node in
+preorder: its kind, its parent's index (`-1` for the root), depth, byte offsets and name.
+It reads `syntax_nodes` when the parse stage stored the blob's nodes (`stored` is true),
+else parses the file now; the two answers are the same node for node. A file with syntax
+errors still has a tree, with `status` `syntax_error` and the first error.
 
 The bytes of a file are not in `GetFile`; its `raw_url` points at the raw surface:
 

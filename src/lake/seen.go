@@ -21,7 +21,7 @@ import (
 //	0    8 bytes  magic "AHTOSEEN"
 //	8    uint16   version, 1
 //	10   uint8    hash length, 20 or 32
-//	11   uint8    kind: 1 commit, 2 tree, 3 blob, 4 tag, 5 diffed commit, 6 file version
+//	11   uint8    kind: 1 commit, 2 tree, 3 blob, 4 tag, 5 diffed commit, 6 file version, 7 parsed blob
 //	12   uint64   count
 //	20   256 x uint64  fanout: fanout[b] is the number of ids whose first byte is <= b
 //	2068 count x hash length  the ids, sorted, unique
@@ -44,16 +44,19 @@ const (
 	SeenDiffed
 	// SeenFileVersion holds a hash of each file_versions key (path, blob, mode).
 	SeenFileVersion
+	// SeenParsed holds the blobs ahto parse looked at: those with a parse_status row.
+	SeenParsed
 )
 
 // SeenKinds are the seen indexes by the name of what they hold: the four object types,
-// then the commits whose changes the lake has and the file_versions keys it has.
+// then the commits whose changes the lake has, the file_versions keys it has and the
+// blobs it parsed.
 var SeenKinds = []struct {
 	Name string
 	Kind SeenKind
 }{
 	{"commit", SeenCommit}, {"tree", SeenTree}, {"blob", SeenBlob}, {"tag", SeenTag},
-	{"diffed", SeenDiffed}, {"fileversion", SeenFileVersion},
+	{"diffed", SeenDiffed}, {"fileversion", SeenFileVersion}, {"parsed", SeenParsed},
 }
 
 // SeenObjectKinds is how many of SeenKinds are object types.
@@ -124,7 +127,7 @@ func (s *Seen) parse() error {
 	if s.hashLen != 20 && s.hashLen != 32 {
 		return fmt.Errorf("hash length %d is not 20 or 32", s.hashLen)
 	}
-	if s.kind < SeenCommit || s.kind > SeenFileVersion {
+	if s.kind < SeenCommit || s.kind > SeenParsed {
 		return fmt.Errorf("kind %d is unknown", s.kind)
 	}
 	count := binary.LittleEndian.Uint64(d[12:])

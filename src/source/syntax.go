@@ -1,0 +1,72 @@
+package source
+
+import (
+	"context"
+	"unicode/utf8"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/0x19/ahto/src/git"
+	"github.com/0x19/ahto/src/parse"
+	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
+	"github.com/0x19/ahto/src/query"
+)
+
+// GetSyntax returns the syntax tree of a Go file at a commit: from syntax_nodes when ahto
+// parse stored the blob's nodes, else parsed now from the bytes of the mirror
+// (atlas/rfc/0004, Built (Phase 3 for Go)). The tree is cached by blob as well, so every
+// path and commit that holds the same blob shares one copy of its nodes.
+func (s *Server) GetSyntax(ctx context.Context, req *sourcev1.GetSyntaxRequest) (*sourcev1.GetSyntaxResponse, error) {
+	return cached(ctx, s, "GetSyntax", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.GetSyntaxResponse, error) {
+		commit, err := commitArg(req.GetCommit())
+		if err != nil {
+			return nil, err
+		}
+		o, err := r.Lookup(ctx, commit, req.GetPath())
+		if err != nil {
+			return nil, err
+		}
+		if o.Kind != "file" && o.Kind != "exec" {
+			return nil, status.Errorf(codes.InvalidArgument, "%s at %s is a %s, not a file", o.Path, commit, o.Kind)
+		}
+		if !parse.Supported(o.Path) {
+			return nil, status.Errorf(codes.FailedPrecondition, "%s is not a Go file; ahto parses Go only", o.Path)
+		}
+		key := "GetSyntax\x00blob\x00" + o.OID
+		tree, ok := st.cache.get(key)
+		if !ok {
+			syn, err := parse.Load(ctx, st.engine, o.OID, func() ([]byte, error) {
+				return s.blob(ctx, r.Row.RepoID, git.OID(o.OID))
+			})
+			if err != nil {
+				return nil, err
+			}
+			tree = syntaxTree(o.OID, syn)
+			st.cache.add(key, tree)
+		}
+		t := tree.(*sourcev1.GetSyntaxResponse)
+		return &sourcev1.GetSyntaxResponse{
+			Commit: string(commit), Path: o.Path, Blob: t.GetBlob(), Language: t.GetLanguage(), Parser: t.GetParser(),
+			Status: t.GetStatus(), Error: t.GetError(), Stored: t.GetStored(), Nodes: t.GetNodes(),
+		}, nil
+	})
+}
+
+// syntaxTree is the answer of GetSyntax for blob without its commit and path.
+func syntaxTree(blob string, syn *parse.Syntax) *sourcev1.GetSyntaxResponse {
+	out := &sourcev1.GetSyntaxResponse{
+		Blob: blob, Language: parse.Language, Parser: syn.Parser, Status: syn.Status, Error: syn.Error,
+		Stored: syn.Stored, Nodes: make([]*sourcev1.SyntaxNode, len(syn.Nodes)),
+	}
+	for i, n := range syn.Nodes {
+		sn := &sourcev1.SyntaxNode{Kind: n.Kind, Parent: n.Parent, Depth: n.Depth, Start: n.Start, End: n.End}
+		if utf8.ValidString(n.Name) {
+			sn.Name = n.Name
+		} else {
+			sn.NameRaw = []byte(n.Name)
+		}
+		out.Nodes[i] = sn
+	}
+	return out
+}

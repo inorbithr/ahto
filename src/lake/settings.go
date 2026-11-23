@@ -28,6 +28,8 @@ type Settings struct {
 	Parquet Parquet `yaml:"parquet"`
 	// Content says which blobs keep their text in blob_contents.
 	Content Content `yaml:"content"`
+	// Parse says what ahto parse and the parse stage of a crawl store.
+	Parse Parse `yaml:"parse"`
 	// LockTimeout is how long a writer waits for another ahto process to release the
 	// lake. Default 0: fail at once with ErrLocked.
 	LockTimeout time.Duration `yaml:"lock_timeout"`
@@ -61,6 +63,20 @@ type Content struct {
 	Scope string `yaml:"scope"`
 	// MaxBytes is the largest blob copied. Default 1 MiB.
 	MaxBytes int64 `yaml:"max_bytes"`
+}
+
+// Parse says what the parse stage stores (atlas/rfc/0004, Built (Phase 3 for Go)).
+type Parse struct {
+	// SyntaxNodes stores every syntax node of every parsed blob in syntax_nodes. It is the
+	// largest table: 1.04 billion rows and 3.1 GB for the 191,272 distinct Go blobs of
+	// golang/go. Default true; --no-syntax-nodes turns it off for one run.
+	SyntaxNodes bool `yaml:"syntax_nodes"`
+	// MaxBytes is the largest blob parsed; a larger one gets parse_status skipped_size.
+	// Default 4 MiB, at most 1 GiB.
+	MaxBytes int64 `yaml:"max_bytes"`
+	// SkipGenerated leaves out blobs go-enry marks generated (parse_status
+	// skipped_generated). Default true.
+	SkipGenerated bool `yaml:"skip_generated"`
 }
 
 // store is the parquet adapter's settings for a lake at dir.
@@ -104,6 +120,7 @@ func (s *Settings) SetDefaults() {
 	s.Limits = Limits{BlobScanBytes: 16 << 20, MaxRefs: 100_000, MaxPathBytes: 4096, MaxTreeEntries: 1_000_000}
 	s.Parquet = Parquet{Compression: "zstd", RowGroupRows: 122_880, MaxFileRows: 10_000_000}
 	s.Content = Content{Scope: ContentBaseline, MaxBytes: 1 << 20}
+	s.Parse = Parse{SyntaxNodes: true, MaxBytes: 4 << 20, SkipGenerated: true}
 }
 
 // Validate reports every invalid setting at once.
@@ -125,10 +142,14 @@ func (s Settings) Validate() error {
 		{"limits.max_tree_entries", int64(s.Limits.MaxTreeEntries)},
 		{"parquet.max_file_rows", s.Parquet.MaxFileRows},
 		{"content.max_bytes", s.Content.MaxBytes},
+		{"parse.max_bytes", s.Parse.MaxBytes},
 	} {
 		if l.v <= 0 {
 			errs = append(errs, fmt.Errorf("lake.%s: %d is not positive", l.name, l.v))
 		}
+	}
+	if s.Parse.MaxBytes > 1<<30 {
+		errs = append(errs, fmt.Errorf("lake.parse.max_bytes: %d is over 1 GiB", s.Parse.MaxBytes))
 	}
 	if !slices.Contains([]string{ContentBaseline, ContentAll, ContentNone}, s.Content.Scope) {
 		errs = append(errs, fmt.Errorf("lake.content.scope: %q is not baseline, all or none", s.Content.Scope))

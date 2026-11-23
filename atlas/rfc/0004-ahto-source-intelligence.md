@@ -2351,7 +2351,7 @@ Decided:
   columns; other names in a file that is not valid UTF-8 get U+FFFD for each bad run.
 - The root `File` node spans the blob, from 0 to its size.
 - Candidates are the blobs of `file_versions` with `language = 'Go'` and a regular file mode.
-  Blobs larger than `lake.parse.max_bytes` (default 4 MiB) are `skipped_size`; blobs go-enry
+  Blobs larger than `lake.parse.max_bytes` (default 4 MiB, at most 1 GiB so every offset fits int32) are `skipped_size`; blobs go-enry
   marks generated are `skipped_generated` unless `lake.parse.skip_generated` is false.
 - `GetSyntax` reads syntax_tree when parse_status says the blob was parsed with nodes,
   and parses the blob on demand otherwise; the answer says which (`stored`).
@@ -2380,7 +2380,7 @@ Built:
   [--no-syntax-nodes]` runs it alone. `ahto storage status` lists the size of every table,
   syntax_nodes included.
 - `GetSyntax` on `ahto.source.v1.SourceService` (`GET /v1/source/syntax`): repository,
-  commit or ref, path in; the blob, language, parser, status, first error, `stored`, and the
+  full commit id and path in (a path that is not `.go` is `FailedPrecondition`); the blob, language, parser, status, first error, `stored`, and the
   nodes (kind, parent, depth, start, end, name) out, cached by blob in the source service's
   LRU. `ahto inspect --ast <ref>:<path>` prints it.
 - Duplicates folded: the crawl's own generic Parquet table writer (`src/crawl/ingest.go`)
@@ -2389,9 +2389,12 @@ Built:
   `TestTablesUTF8`, `TestImportName`, and `TestRun` (a gittest repository: each table, a
   syntax error file, a size skip, the same blob at two paths parsed once, a second run that
   parses nothing, a run without nodes, the stored tree node for node, the tree on demand,
-  `storage verify`); `TestGetSyntax` (the tree at a ref, stored and on demand).
+  `storage verify`); `TestGetSyntax` (the tree at two commits, on demand before a parse
+  run and stored after it, a file with a syntax error, REST with an ETag);
+  `TestParseAndInspectAST` (ahto parse after a crawl parses nothing, `inspect --ast` from
+  syntax_nodes and, after `crawl --no-syntax-nodes`, on demand, `storage status`).
 
-Measured 2026-11-23 on a copy of the B6 lake (golang/go, 191,272 Go file versions; Apple M4
+Measured 2026-11-23 on a copy of the B6 lake (golang/go, 191,272 distinct Go blobs; Apple M4
 Pro, 14 cores, 48 GB; Go 1.27.4; DuckDB v2.0.0). 177,491 blobs parsed (6.90 GB), 4,560 of
 them with syntax errors (test data of the Go compiler), 13,781 skipped (generated or larger
 than 4 MiB). 112 files of syntax_nodes, 14 of each other table.

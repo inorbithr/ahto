@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/google/uuid"
 )
@@ -27,6 +28,7 @@ type Run struct {
 	seen   map[string]string
 	n      map[string]int
 	done   bool
+	mu     sync.Mutex // guards tables and n, so parallel writers can stage files
 }
 
 type staged struct{ table, name string }
@@ -81,11 +83,14 @@ func (l *Lake) Begin(ctx context.Context) (*Run, error) {
 func (r *Run) ID() string { return r.id }
 
 // Table returns the staging name of a new file of the table, for parquet.Create on the
-// lake's Store. A table may have several files in one run.
+// lake's Store. A table may have several files in one run. It is safe to call from
+// several goroutines.
 func (r *Run) Table(table string) (string, error) {
 	if !tableName.MatchString(table) {
 		return "", fmt.Errorf("lake: table name %q is not valid", table)
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.n[table]++
 	name := path.Join(r.dir, table, strconv.Itoa(r.n[table])+".parquet")
 	r.tables = append(r.tables, staged{table: table, name: name})
@@ -104,6 +109,8 @@ func (r *Run) AddFile(table, name string) error {
 	if !strings.HasPrefix(name, r.dir+"/") || path.Clean(name) != name {
 		return fmt.Errorf("lake: file %q is not in the run's directory %s", name, r.dir)
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.tables = append(r.tables, staged{table: table, name: name})
 	return nil
 }

@@ -140,7 +140,31 @@ The read models are derived from the tables above, so the code browser reads one
 a tree or a history. A crawl brings them up to date after it publishes, and
 `ahto storage derive` does the same on its own.
 
-The full list of columns, and the tables still to come (parsed code, symbols), is in [RFC 0004](atlas/rfc/0004-ahto-source-intelligence.md).
+Go files are parsed too, once per distinct blob, with Go's own `go/parser`:
+
+| Table | One row per |
+|---|---|
+| `parse_status` | Go blob: parsed, parsed with syntax errors, or skipped (too large or generated) |
+| `symbols` | declaration: function, method, type, struct, interface, variable, constant or field, with its signature, body hash and doc |
+| `imports` | import of a file, with its alias |
+| `symbol_refs` | identifier that uses a name, resolved to its declaration in the same file when it can be |
+| `calls` | call, with its callee, how it resolved and the declaration it is inside |
+| `comments` | comment, with the declaration it documents and whether it is a directive |
+| `syntax_nodes` | node of the raw syntax tree; the `syntax_tree` view gives each node its index, parent and offsets |
+
+A crawl parses the new Go blobs after it derives the read models, and `ahto parse [--repo]`
+does the same on its own; a blob parsed once is never parsed again.
+
+`syntax_nodes` is by far the largest of them, and it is on by default
+(`lake.parse.syntax_nodes`). For the whole history of golang/go (191,272 distinct Go blobs,
+6.90 GB of source) it is 1.04 billion rows and 3.1 GB on disk, out of 4.84 GB for all the
+parsing tables, and it adds 18 to 28 s to a parse that takes 30 s without it (Apple M4 Pro,
+14 cores, measured 2026-11-23). `--no-syntax-nodes` on `crawl` or `parse` leaves it out for
+one run, and `ahto inspect --ast <ref>:<path>` and the `GetSyntax` rpc then parse the file
+again when asked. `ahto storage status` shows its size.
+
+The full list of columns, and the tables still to come (other languages, cross-file symbol
+resolution), is in [RFC 0004](atlas/rfc/0004-ahto-source-intelligence.md).
 
 ## The lake
 
@@ -167,7 +191,8 @@ code 75, or first waits as long as `--lock-timeout` says.
 |---|---|
 | `crawl` | fetch repositories and add them to the lake |
 | `files`, `history` | the files at a ref, and the commits that changed a path |
-| `inspect` | one commit, tree, blob or tag |
+| `inspect` | one commit, tree, blob or tag; `--ast <ref>:<path>` the syntax tree of a Go file |
+| `parse` | parse the Go files a crawl has not parsed yet into the parsing tables |
 | `query sql`, `query file`, `query tables`, `query schema`, `query explain`, `query export` | SQL over the lake, its tables and columns, query plans, and export to a file |
 | `repo list`, `repo show`, `repo rm` | the repositories in the lake |
 | `storage status`, `storage compact`, `storage gc`, `storage verify`, `storage derive` | the lake on disk, and its read models |
@@ -205,6 +230,10 @@ lake:
   content:
     scope: baseline        # which files fill blob_contents: those in the baseline commit's tree, all or none
     max_bytes: 1048576     # larger files are left out
+  parse:
+    syntax_nodes: true     # store every syntax node in syntax_nodes; about 3.1 GB for golang/go
+    max_bytes: 4194304     # larger Go files are skipped; at most 1 GiB
+    skip_generated: true   # skip generated Go files
 ```
 
 The gateway's settings are in [docs/gateway.md](docs/gateway.md#configuration), and the

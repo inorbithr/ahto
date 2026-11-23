@@ -44,6 +44,13 @@ service SourceService {
     option (google.api.http) = {get: "/v1/source/file"};
   }
 
+  // Returns the syntax tree of a Go file at a commit, every go/ast node in preorder with
+  // its byte span: from the syntax_nodes table when `ahto parse` stored the blob's nodes,
+  // else parsed for this call. A path that is not a .go file is FailedPrecondition.
+  rpc GetSyntax(GetSyntaxRequest) returns (GetSyntaxResponse) {
+    option (google.api.http) = {get: "/v1/source/syntax"};
+  }
+
   // Lists the commits that change a file or a directory along the first-parent history
   // of a commit, newest first, as `git log --no-renames --first-parent <commit> -- <path>`,
   // one page at a time.
@@ -239,6 +246,57 @@ message CoChange {
   string path = 1;
   // The number of commits that changed both.
   int64 commits = 2;
+}
+
+// GetSyntaxRequest is the input of GetSyntax.
+message GetSyntaxRequest {
+  // The repository id or name. Optional when the lake has one repository.
+  string repo = 1;
+  // A full commit id; Resolve gives it.
+  string commit = 2;
+  // The path of a Go file.
+  string path = 3;
+}
+
+// GetSyntaxResponse is the output of GetSyntax.
+message GetSyntaxResponse {
+  // The commit, the path and the blob it names.
+  string commit = 1;
+  string path = 2;
+  string blob = 3;
+  // The language, Go, and the parser with ahto's extraction version, such as
+  // go/parser go1.27.4 v1.
+  string language = 4;
+  string parser = 5;
+  // ok, or syntax_error with the first error in error: the tree is then what go/parser
+  // recovered.
+  string status = 6;
+  string error = 7;
+  // Whether the tree came from the syntax_nodes table; false when it was parsed for this
+  // call. Only stored and parser can differ between two answers to the same request,
+  // after `ahto parse` stores the blob: the nodes are the same.
+  bool stored = 8;
+  // The nodes in preorder, as go/ast.Inspect visits them; a node's index is its place in
+  // this list, and the root File is node 0.
+  repeated SyntaxNode nodes = 9;
+}
+
+// SyntaxNode is one go/ast node.
+message SyntaxNode {
+  // The go/ast type, such as FuncDecl, Ident or BasicLit.
+  string kind = 1;
+  // The parent's index, -1 for the root.
+  int32 parent = 2;
+  // 0 for the root, the parent's depth plus 1 otherwise.
+  int32 depth = 3;
+  // The node's bytes in the blob: start inclusive, end exclusive.
+  int32 start = 4;
+  int32 end = 5;
+  // Ident: the name; BasicLit: the literal as written; the operator or keyword of a
+  // BinaryExpr, UnaryExpr, AssignStmt, IncDecStmt, BranchStmt or GenDecl; else empty.
+  string name = 6;
+  // The name's bytes when they are not valid UTF-8; name is empty then.
+  bytes name_raw = 7;
 }
 
 // ListHistoryRequest is the input of ListHistory.
