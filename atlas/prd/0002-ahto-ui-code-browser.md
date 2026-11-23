@@ -275,13 +275,13 @@ plain. In their words, it "deserves much much better layout" and could be "much 
 rich". They asked to see pictures before anything is built.
 
 What was made: a design canvas with six mockups, as a private claude.ai artifact
-(https://claude.ai/artifact/VyM7Sn231bSvST6PJZ9oqq, version 12). No UI code was written for it.
+(https://claude.ai/artifact/VyM7Sn231bSvST6PJZ9oqq; version 15 has seven boards, see below). No UI code was written for it.
 Every number on the boards comes from the golang/example lake at 7f05d21, checked with `git
 rev-list`, `git log` and `git ls-tree`. Nothing is made up.
 
 The shell is shared by all six boards. It is a four-column grid:
 
-- a 56 px icon rail: Overview, Code, History, Query, City;
+- a 56 px icon rail: Overview, Code, History, Query, City, Security;
 - a 256 px side panel;
 - the main area;
 - a 332 px inspector.
@@ -320,6 +320,98 @@ What is needed to build them:
 
 Status: waiting for the owner to review the canvas. No UI work starts before that review.
 
+### InOrbit branding (2026-11-23, canvas v13)
+
+What was asked: ahto will be part of inorbit.hr, and the first mockups did not use InOrbit's look.
+The owner asked for every board to use the InOrbit admin kit.
+
+What was found (read 2026-11-23):
+
+- `~/development/inorbit/core/brand/tokens.json` and the brand README give the mark (the iO
+  glyph with its amber dot) and the amber accent `#ff9e1b`.
+- `core/ui/console/src/app/globals.css` and the `@inorbithr/ui` `tokens.css` give the dark admin
+  palette: background `#0a0a0a`, panels `#171717`, raised `#1f1f1f`/`#262626`, borders
+  `#262626`–`#404040`, text `#fafafa`, muted `#a1a1a1`, success `#2fbf86`, destructive `#ff6467`,
+  and the chart blue ramp up to `#3987e5`. Fonts are Inter and Geist Mono.
+- Duplicate found: the console's `globals.css` and `@inorbithr/ui` `tokens.css` hold the same
+  token block twice. They should be one block, with the console importing the package.
+
+Decided: all boards use the InOrbit tokens and the iO mark with "InOrbit · ahto" in the header.
+Amber is kept for the mark, playheads and the City selection only. Active states are neutral
+white, as in the console. People keep fixed colours so a person reads the same on every board.
+
+### Security board (2026-11-23, canvas v15)
+
+What was asked: a Security screen on the canvas even though nothing is built for it yet, ideas
+for how the lake's data can improve security and cross-match bugs, and (in a follow-up message)
+that a repository or area which is "not actively maintained" must be visible as such.
+
+What was made: board 7, Security, in the same shell, with a Security item on every board's rail.
+Every number is real, from the golang/example lake at 7f05d21 and these scans, run 2026-11-23:
+
+- `govulncheck` v1.10.0 with go1.27.4, vulnerability database modified 2026-11-11, at module
+  and symbol level over each of the seven modules.
+- `go list -m -u all` for dependency freshness.
+- `git log` over the lake's bare clone for review trailers, signatures, idle months and the
+  commits that fix bugs or link issues; a secret-pattern scan over all 76 commits.
+
+What it shows:
+
+| Finding | Value at 7f05d21 |
+| --- | --- |
+| Known vulnerabilities | 167, all in the three ragserver modules (genkit 59, ragserver 54, langchaingo 54); root module 2 |
+| Reachable from our code (symbol level) | 39 (15, 12, 12); root 0 |
+| Example reachable finding | GO-2026-6140 (CVE-2026-11500), weaviate v1.26.1, fixed in v1.38.0-rc.0, reached from `ragserver/ragserver/main.go:40` |
+| Outdated direct dependencies | 7 of 8 (for example weaviate v1.26.1 against v1.41.0, genkit v0.1.1 against v1.14.0) |
+| Unsupported Go directive | 3 modules on `go 1.19` (hello, helloserver, outyet) |
+| Review | 69/76 commits carry `Reviewed-by`; the 7 without it are from 2014, before review started on 2015-01-07 |
+| Signed commits | 0/76 |
+| Secrets in history | 0 hits; the three ragserver servers read `GEMINI_API_KEY` from the environment |
+| HTTP entry points | 14 handler and listener lines across five programs |
+
+Upkeep ("is this maintained?"): the repository's last change is 2025-09-15, 14 months ago, with
+none in 2026; the remote master is still at 7f05d21. Eleven changes by five people landed in the
+last 24 months. Per area, months since the last change:
+
+| Area | Last change | Idle | Shown as |
+| --- | --- | --- | --- |
+| internal | 2025-09 | 14 | dormant |
+| gotypes, slog-handler-guide | 2025-05 | 18 | dormant |
+| ragserver | 2024-09 | 26 | dormant, and holds all 167 vulnerabilities |
+| hello | 2023-08 | 39 | stale |
+| helloserver, outyet, template, appengine-hello | 2023-07 | 40 | stale |
+
+The board shows a "Low upkeep · no change in 14 months" badge next to the repository name, a
+side list of areas by idle months, an upkeep bar per area and the go.mod date per module. The
+inspector names who to ask (the person who last changed the area) and warns when that person has
+not touched it in over two years.
+
+Thresholds on the board: active under 12 idle months, dormant 12 to 36, stale over 36. These are
+a first proposal for the owner to tune.
+
+Bug cross-match on the board (designed, not built): fix and issue-linked commits joined to the
+files they changed. Two fixes landed in `internal/cmd/weave/weave.go` in 2025 (ca27133, e8420e4).
+`ragserver/*/main.go` had a fix in 0349f37 and also holds the reachable vulnerability call sites,
+so a bug fix and a vulnerability meet in the same file.
+
+Ideas for more security from the same data (designed, not built):
+
+1. Bug-introducing commits: blame each line a fix changed back to the commit that added it (SZZ),
+   then show which people, areas and times introduce bugs.
+2. Reachability in the editor: join govulncheck's call traces to the parse tables, so a finding
+   opens at its call site with blame.
+3. An upkeep score per area from idle months, active people and dependency age, plus upstream
+   checks for archived or deprecated modules.
+4. A secret scan over every blob in history, not just HEAD, naming the commit that leaked it.
+5. Go version support: flag go directives past their support window.
+6. Review risk: unreviewed or single-author changes on files that face the network.
+7. Provenance: signed commits and SLSA build attestations.
+8. A risk layer in City that colours buildings by reachable findings.
+
+What is needed to build it: govulncheck JSON stored in the lake per tip, `go list -m -u` results
+per module, the `changes` and `path_changes` rows (for upkeep and the bug join) and the parse
+tables (for call sites).
+
 ## Status log
 
 - 2026-11-23: opened with `iohr atlas new`; plan, decisions and URL scheme written.
@@ -328,3 +420,4 @@ Status: waiting for the owner to review the canvas. No UI work starts before tha
 - 2026-11-23: browser check of all five pages against the live lake (see chunk 4's proof).
 - 2026-11-23: Simple mode parked behind `SIMPLE_MODE` (899405e).
 - 2026-11-23: six Developer workbench mockups on the design canvas; waiting for the owner's review.
+- 2026-11-23: canvas rebranded to InOrbit tokens (v13); Security board with upkeep added (v15).
