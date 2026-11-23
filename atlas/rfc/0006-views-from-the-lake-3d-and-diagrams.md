@@ -391,3 +391,21 @@ rerun it. In short, on the same Apple M4 Pro:
 - **Video:** in-browser MediaRecorder writes 32 s clips at 1920x1080 and 1080x1920.
 - **Pitfall for G1:** three r187 caches programs by the text of `onBeforeCompile`, so each
   patched material needs its own `customProgramCacheKey`.
+
+### City v2 world pass (2026-11-23)
+
+The owner found the gray ground unfinished and asked for a developed world in space. The
+spike README ("World: an island in orbit") has the details and numbers. What matters for G1:
+
+- **A whole world costs little when it is static.** Trees, lots, benches and cars are seeded
+  once and shown, hidden and grown by the same life-span shader as the buildings, so playing
+  the history uploads nothing for them. 31k more instances (188k in all) and 8 more draw
+  calls (60 by day, 73 at night) cost about 3 ms per frame; removing three's Sky addon for one
+  dome shader (stars, nebula, planet, moon, sun and corona) had saved more than that, so the
+  frame is still faster than before the pass (12 ms against 15 to 19 ms unthrottled).
+- **Small things in the distance flicker unless they fade.** A tree crown a few pixels wide
+  sparkles in the shadow map, so far trees stop casting and receiving shadow and fade to a
+  flat colour. The spike measures this (`city.flicker`); the day orbit went from 6.5% to 5.6%
+  of the frame area.
+- **Every program, including depth materials, belongs in the precompile**, or the first
+  frame that shows a new kind of object stalls.

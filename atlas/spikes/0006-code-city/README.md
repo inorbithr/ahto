@@ -50,7 +50,7 @@ SSAO. Controls: play, pause, scrubber with year marks, speed, orbit and fly, a H
    - Materials: glass when new, then concrete, then brick or old concrete; language tints them.
    - Districts: parks with trees for tests, low libraries for docs, and a low wide industrial look for vendored, generated and testdata code.
    - Activity: cranes on the buildings that changed most in the newest week, demolition dust, smoke and fire on fix hot spots.
-   - Environment: a sky shader with sun, stars, fog, PCF shadows, GTAO ambient occlusion, bloom and street lights whose pools show at night.
+   - Environment: the city is a floating island in space (see "World: an island in orbit" below), with fog, PCF shadows, GTAO ambient occlusion, bloom and street lights whose pools show at night.
    - HUD: date, commits, lines, buildings, most active author of the week, a tooltip on hover, and "find your building", which beams up the author's most changed file and reports their buildings.
    - Controls: Play and pause, a scrubber with year marks, speed, time of day, a day and night cycle, Orbit or Fly, and Record 16:9 or 9:16.
 4. **Recording**. `city.record()` plays the whole history in 32 s while the camera flies and
@@ -132,9 +132,116 @@ v1 still runs unchanged with `node bench.mjs http://127.0.0.1:8765/ 1`: 18,391 b
   by both modes. The bench is one script for both pages. Both layout modes share one
   treemap, `place` and `save`, and differ only in a `style`.
 
+### Later rounds: flicker, preloader, brand, HUD, opening (2026-11-23)
+
+- **Flicker.** `city.flicker()` counts three-frame luma spikes (over 24 levels) on fixed
+  views, and the bench reports it per view (`STEPS=...,flicker`). The fixes: window grids,
+  curbs and noise fade to their mean once they are under a pixel (`band`, `detail`,
+  `vnoise`, `on` in the shader helpers); lit windows and fix glow ease over a third of a
+  second instead of switching week to week; the near plane follows the camera, since a fixed
+  near of 0.5 made the 0.12 high plates z-fight beyond about 1000 units.
+- **Preloader.** The data download starts at once, in parallel with the three.js modules.
+  The step list, clock and bar show the real stages and counts (`boot.stage`, `boot.count`);
+  long loops yield every 10 ms so it keeps moving; `compileAsync` links every program before
+  the first frame. The Io character's gags follow elapsed time and never hold the city back.
+  Load errors retry three times, then say what failed.
+- **Brand.** InOrbit tokens and the iO mark; amber is the only accent (highlight, find beam,
+  bar, cranes), the city itself is not orange.
+- **HUD.** Every panel minimizes, `H` hides them all (cinema, also used while recording),
+  they fade after 4 s without input, every control is reachable by Tab, `?` shows the keys
+  and `/` jumps to find. What a viewer collapses is kept in `localStorage`, a convenience only.
+- **Opening.** The page opens at week 0 and plays on its own after a short wait; any input
+  cancels the autoplay, reduced motion opens paused with Play marked, and the end shows
+  "replay from 2008".
+- **Bug fixed: rewinding left buildings standing.** Going back only reset buildings with
+  events in the replayed range, so a scrub to 2008 still showed the whole city. `apply` now
+  takes down everything not standing yet (checked by rewinding to week 0).
+
+### World: an island in orbit (2026-11-23)
+
+What was asked (owner): the gray ground looked unfinished; make it a developed world with
+trees, parks, street furniture and colour, and replace the backdrop with space: stars, a sun
+with a corona, a moon, a planet, the city a floating island. All of it procedural, seeded,
+instanced, cheap, and checked by day and night.
+
+What was built, all in `city2.html`:
+
+- **Space backdrop.** One dome shader draws the galaxy band, nebulae, a ringed gas giant,
+  the moon, and the sun with its corona (bright enough for the bloom to pick up). The sun is
+  the key light and moves with the time of day (`setTod`); by day the stars dim, at night
+  they are full. Stars are seeded points all round the dome, from blue-white to pale gold,
+  with a slow twinkle, hidden behind the moon and the planet. No amber in the backdrop. The
+  dome sits on the far plane and draws after every opaque object, so only uncovered pixels pay
+  for it; with `uEnv = 1` the same shader is the scene the environment map is baked from.
+- **The island.** One seeded polar mesh replaces the ground plane: a meadow under the city,
+  hills, a lake and a river around it, a rocky rim, cliffs and a tapered rocky underside. The
+  orbit camera may now go low enough to see under it.
+- **Trees.** One static, seeded, instanced system for parks (7,647), street trees (2,238),
+  lots (15,741) and the island forest (12,000). Nothing is written per week: the life-span
+  shader (`LIFE`, with `aLife` and a second span `aHole`) shows, hides and grows each tree,
+  a sapling when planted and full size about 12 years on, so 2008 has young trees and 2026
+  mature ones.
+- **Plots.** A file's lot is a meadow with trees while its block stands and the file is not
+  built yet; when the file is deleted the lot becomes overgrown (trees grow back) or a bare
+  plaza, picked by a seed (a big lot is always overgrown). The tooltip says which: "Park, not
+  built yet", "Overgrown lot" or "Cleared lot, now a plaza", with the path and the dates. The
+  open ground of a block is a lawn, a car park or a plaza.
+- **Streets.** The street-light walk also places a tree halfway between two lamps and
+  sometimes a bench or a parked car (1,183 pieces, static and alive with their block, sharing
+  the lamp material). Lamps glow at night. Sidewalks and plates are warm, asphalt is warm gray,
+  windows warm at night.
+- **Shadows.** A hidden building casts no shadow (one shared depth material, `depthLife`).
+  Trees use their own depth material that casts only near the camera; far trees fade to a
+  flat dark green with an upward normal and stop receiving shadow, because a crown a few
+  pixels wide cannot be resolved by the shadow map and sparkled while the camera moved.
+
+Numbers, same machine and views (`world` scratch script, unthrottled ms per frame):
+
+| Measure | Before (Sky, gray ground) | After island, before trees | After |
+| --- | --- | --- | --- |
+| Draw calls, day | 52 | 53 | 60 to 61 |
+| Draw calls, night | 65 | 66 | 73 to 74 |
+| Triangles | 13.9M | 14.1M | 19.1M |
+| Instanced meshes | 14 | 14 | 17 |
+| Instances | 157,116 | 157,116 | 188,278 |
+| ms per frame | 15.3 to 19.7 | 8.7 to 9.3 | 11.9 to 13.2 |
+
+Removing the Sky addon (and the per-frame work around it) paid for the whole world. The
+bench after the world pass: first frame 408 to 431 ms (330 to 403 before), orbit 60 fps (p50
+and p95 16.7 ms), pick p50 1.4 ms, unthrottled 12.0 ms per frame, the whole history played in
+18 s at 59.9 fps (p95 16.7 ms). Precompile covers every program (46), including both depth
+materials; only three's output shader links late, as before.
+
+Flicker (`STEPS=flicker`, mean and p95 spike pixels per frame): orbit by day 2,445/2,527 px,
+5.6% of the area (2,978 px, 6.48% before the world pass), orbit by night 1,864/1,923 px,
+playing 10/53, playing at night 14/76, playing close 61/301, the day cycle 258/1,150, the
+street view 0/1.
+
+Folded rather than added:
+- One static tree system replaces the per-week tree writes of the test parks.
+- Lots live in the buildings mesh (a building with no height is its lot), so lots need no
+  mesh, no picking code and no tooltip path of their own.
+- One life-span shader (`LIFE`) for buildings, trees and furniture, and one depth material
+  for their shadows.
+- Benches and cars come from the street-light walk and share the lamp material.
+- One dome shader for the backdrop and the environment map; the Sky addon is gone.
+- The island replaces the ground plane, and `ISLE.height` is the one surface the forest uses.
+- One set of seeded helpers (`rng`, `hash2`, `vn`, `fbm`); the per-building seed is seeded
+  too, replacing `Math.random`, so the same city comes back on every load.
+- `plateOf` is shared by trees, lots and the tooltip.
+- `patch()` gained a `normal` hook rather than a second patch helper.
+
+Bug fixed on the way: the island's triangles were wound inside out, so from above the
+inside of the rocky cone showed.
+
 ### Rough edges
 
-- The day palette is pale under the bright sky; night is the better look.
+- Fix hot spots glow orange on roofs at night; that is the existing fix glow, not the brand
+  accent, but it is the only warm accent left in the city.
+- The recorder's caption band uses fixed dark colours (card, text, muted), so a clip looks
+  the same in either colour scheme; only the amber and the fonts come from the CSS tokens.
+- The HUD panels use a backdrop blur, as the newer HUD brief asked; an older brief said no
+  blur.
 - The close-up picks the crane nearest the middle and frames it from above. It works, but a
   hand-picked street-level view would be better.
 - Weeks with thousands of changes (the 2014 move, big vendoring updates) jump at once.
