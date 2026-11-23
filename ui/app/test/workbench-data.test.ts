@@ -1,7 +1,7 @@
 // The workbench's derived numbers in src/workbench-data.ts. Written for ahto on 2026-11-23.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { childOf, fillMonths, groupUnder, languageMix, languageOf, monthsBetween, outlineOf, upkeep } from "../src/workbench-data.ts";
+import { childOf, churn, fillMonths, groupUnder, initials, languageMix, languageOf, monthBuckets, monthsBetween, outlineOf, treemap, upkeep } from "../src/workbench-data.ts";
 
 const at = (s: string) => Date.parse(s);
 
@@ -54,6 +54,31 @@ test("childOf, groupUnder and languageMix", () => {
     languageMix([{ path: "go.mod", size: 1, lines: 3, language: "Go Module" }, { path: "a.go", size: 1, lines: 9 }]).map((l) => l.lang),
     ["go", "go module"],
   );
+});
+
+test("churn, monthBuckets, initials and treemap", () => {
+  const changes = [
+    { commit: "c", author: "Rob Findley", time: at("2025-09-15T00:00:00Z"), subject: "weave", paths: ["internal/cmd/weave/weave.go"] },
+    { commit: "b", author: "Alan Donovan", time: at("2025-05-18T00:00:00Z"), subject: "gotypes", paths: ["gotypes/README.md", "README.md"] },
+    { commit: "a", author: "Alan Donovan", time: at("2024-10-14T00:00:00Z"), subject: "gotypes", paths: ["gotypes/README.md"] },
+  ];
+  const all = churn(changes);
+  assert.equal(all.commits, 3);
+  assert.deepEqual(all.files.map((f) => `${f.path} ${f.changes} ${f.owner}`), [
+    "gotypes/README.md 2 Alan Donovan",
+    "internal/cmd/weave/weave.go 1 Rob Findley",
+    "README.md 1 Alan Donovan",
+  ]);
+  assert.deepEqual(all.authors.map((a) => `${a.name} ${a.changes} ${a.files}`), ["Alan Donovan 2 2", "Rob Findley 1 1"]);
+  const g = churn(changes, "gotypes");
+  assert.equal(g.commits, 2);
+  assert.deepEqual(g.files.map((f) => f.path), ["gotypes/README.md"]);
+  assert.deepEqual(monthBuckets(changes, "gotypes").map((b) => b.commits), [1, 1]);
+  assert.equal(initials("Rob Findley"), "RF");
+  assert.equal(initials("gopherbot"), "G");
+  const tiles = treemap([{ value: 3, item: "a" }, { value: 1, item: "b" }], { w: 4, h: 1 });
+  assert.deepEqual(tiles.map((t) => [t.item, t.w]), [["a", 3], ["b", 1]]);
+  assert.equal(Math.round(treemap([1, 2, 3, 4].map((v) => ({ value: v, item: v })), { w: 10, h: 6 }).reduce((n, t) => n + t.w * t.h, 0)), 60);
 });
 
 test("outlineOf reads Go declarations, blocks and methods", () => {

@@ -72,6 +72,7 @@ import { CodePage, linesText, useSourceLoad } from "./code.tsx";
 import { readFile } from "./code-file.tsx";
 
 const Lenses = lazy(() => import("./lenses.tsx"));
+const OverviewSide = lazy(() => import("./lenses.tsx").then((m) => ({ default: m.OverviewSide })));
 
 /** `#/code/...`: the repositories as before; anything at a repository inside the workbench. */
 export function WorkbenchPage({ rest }: { rest: string }) {
@@ -595,6 +596,10 @@ function Inspector({ here, route }: { here: At; route: CodeRoute }) {
     <div>
       {file ? (
         <FileFacts here={here} path={file} lines={route.view === "blob" ? route.lines : undefined} />
+      ) : route.view === "overview" ? (
+        <Suspense fallback={<Sec title="Lately"><Note>Loading…</Note></Sec>}>
+          <OverviewSide here={here} path={path} />
+        </Suspense>
       ) : (
         <Sec title="Inspector">
           <p className="truncate font-mono text-[12.5px]" title={path || here.repo}>
@@ -655,7 +660,7 @@ export function NotYet({ what, by }: { what: string; by: string }) {
 }
 
 /** A date as the design writes it: Jul 28, 2023. */
-const dayText = (ms: number) =>
+export const dayText = (ms: number) =>
   new Date(ms).toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 
 /** The design's File inspector: the selected line's change (blame), the file's life (its commits), what

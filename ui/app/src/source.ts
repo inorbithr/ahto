@@ -246,6 +246,30 @@ export function addHistoryPage(prev: HistoryPages | null, page: ListHistoryRespo
 export const getCommit = (repo: string, commit: string): Promise<GetCommitResponse> =>
   immutable(GetCommitResponseSchema, address("commit", { repo, commit }));
 
+/** The commits from `commit` back along first parents, newest first, at most `max`: GetCommit one by one
+ *  (each kept, so a second walk is free). A stopgap for the Overview's changes, people and hot spots while
+ *  ListHistory answers empty and ListAuthors and ListFileStats are not served (asked 2026-11-23). `cut`
+ *  says older commits exist. */
+export function walkCommits(repo: string, commit: string, max = 400): Promise<{ commits: GetCommitResponse[]; cut: boolean }> {
+  const key = `${repo}\u0000${commit}\u0000${max}`;
+  const kept = walks.get(key);
+  if (kept) return kept;
+  const p = (async () => {
+    const commits: GetCommitResponse[] = [];
+    let at = commit;
+    while (at && commits.length < max) {
+      const c = await getCommit(repo, at);
+      commits.push(c);
+      at = c.parents[0] ?? "";
+    }
+    return { commits, cut: !!at };
+  })();
+  walks.set(key, p);
+  p.catch(() => walks.delete(key));
+  return p;
+}
+const walks = new Map<string, Promise<{ commits: GetCommitResponse[]; cut: boolean }>>();
+
 /** `raw_url` from GetFile is relative to the gateway; the browser reaches it through /api. */
 export const rawHref = (rawUrl: string) => `${API}${rawUrl}`;
 

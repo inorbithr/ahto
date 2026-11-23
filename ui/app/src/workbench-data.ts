@@ -131,6 +131,122 @@ export function languageMix(files: FileStat[]): { lang: string; files: number; l
   return [...by.values()].sort((a, b) => b.lines - a.lines || b.files - a.files);
 }
 
+/** One commit as the Overview counts it: who, when, what it says and the paths it changed. */
+export type Change = { commit: string; author: string; time: number; subject: string; paths: string[] };
+
+/** `path` is `base` or lies under it ("" is the root). */
+export const under = (path: string, base: string) => !base || path === base || path.startsWith(`${base}/`);
+
+/** The commit changed something under `base`. Every commit is in the root, also one whose changed paths the
+ *  lake has not filled yet. */
+export const touches = (c: Change, base: string) => !base || c.paths.some((p) => under(p, base));
+
+export type FileChurn = { path: string; changes: number; last: number; owner: string };
+export type AuthorChurn = { name: string; changes: number; last: number; files: number };
+
+/** From the commits: per file under `base` its changes, last change and who changed it most (the latest
+ *  of them on a tie); per person their changes there. Both most changes first. */
+export function churn(changes: Change[], base = ""): { files: FileChurn[]; authors: AuthorChurn[]; commits: number } {
+  const files = new Map<string, { path: string; changes: number; last: number; by: Map<string, number> }>();
+  const authors = new Map<string, AuthorChurn & { touched: Set<string> }>();
+  let commits = 0;
+  for (const c of changes) {
+    if (!touches(c, base)) continue;
+    const paths = c.paths.filter((p) => under(p, base));
+    commits++;
+    const a = authors.get(c.author) ?? { name: c.author, changes: 0, last: 0, files: 0, touched: new Set<string>() };
+    a.changes++;
+    a.last = Math.max(a.last, c.time);
+    for (const p of paths) {
+      a.touched.add(p);
+      const f = files.get(p) ?? { path: p, changes: 0, last: 0, by: new Map<string, number>() };
+      f.changes++;
+      f.last = Math.max(f.last, c.time);
+      f.by.set(c.author, (f.by.get(c.author) ?? 0) + 1);
+      files.set(p, f);
+    }
+    authors.set(c.author, a);
+  }
+  return {
+    commits,
+    files: [...files.values()]
+      .map((f) => ({ path: f.path, changes: f.changes, last: f.last, owner: [...f.by].reduce((b, x) => (x[1] > b[1] ? x : b))[0] }))
+      .sort((a, b) => b.changes - a.changes || b.last - a.last || a.path.localeCompare(b.path)),
+    authors: [...authors.values()]
+      .map(({ touched, ...a }) => ({ ...a, files: touched.size }))
+      .sort((a, b) => b.changes - a.changes || b.last - a.last),
+  };
+}
+
+/** Commits and distinct authors per month, as GetActivity gives them, from the commits under `base`. */
+export function monthBuckets(changes: Change[], base = ""): { start: number; commits: number; authors: number }[] {
+  const by = new Map<number, { commits: number; who: Set<string> }>();
+  for (const c of changes) {
+    if (!touches(c, base)) continue;
+    const m = monthStart(c.time);
+    const b = by.get(m) ?? { commits: 0, who: new Set<string>() };
+    b.commits++;
+    b.who.add(c.author);
+    by.set(m, b);
+  }
+  return [...by].map(([start, b]) => ({ start, commits: b.commits, authors: b.who.size })).sort((a, b) => a.start - b.start);
+}
+
+/** A person's initials for an avatar: "Rob Findley" → RF. */
+export const initials = (name: string) =>
+  (name.match(/\b\p{L}/gu) ?? [name[0] ?? "?"]).slice(0, 2).join("").toUpperCase();
+
+/** One rectangle of a treemap, in the units of the box. */
+export type Tile<T> = { x: number; y: number; w: number; h: number; item: T };
+
+/** A squarified treemap (Bruls, Huizing, van Wijk 2000): the items, largest first, laid in rows along the
+ *  box's shorter side, each row grown while it keeps the tiles closer to square. */
+export function treemap<T>(items: { value: number; item: T }[], box: { w: number; h: number }): Tile<T>[] {
+  const rest = items.filter((i) => i.value > 0).sort((a, b) => b.value - a.value);
+  const total = rest.reduce((n, i) => n + i.value, 0);
+  const out: Tile<T>[] = [];
+  if (!total) return out;
+  let { w, h } = box;
+  let x = 0;
+  let y = 0;
+  const scale = (w * h) / total;
+  const worst = (row: typeof rest, side: number) => {
+    const s = row.reduce((n, i) => n + i.value, 0) * scale;
+    const max = row[0].value * scale;
+    const min = row[row.length - 1].value * scale;
+    return Math.max((side * side * max) / (s * s), (s * s) / (side * side * min));
+  };
+  while (rest.length) {
+    const side = Math.min(w, h);
+    let n = 1;
+    while (n < rest.length && worst(rest.slice(0, n + 1), side) <= worst(rest.slice(0, n), side)) n++;
+    const row = rest.splice(0, n);
+    const area = row.reduce((s, i) => s + i.value, 0) * scale;
+    if (w >= h) {
+      const cw = area / h;
+      let cy = y;
+      for (const i of row) {
+        const ch = (i.value * scale) / cw;
+        out.push({ x, y: cy, w: cw, h: ch, item: i.item });
+        cy += ch;
+      }
+      x += cw;
+      w -= cw;
+    } else {
+      const rh = area / w;
+      let cx = x;
+      for (const i of row) {
+        const cw = (i.value * scale) / rh;
+        out.push({ x: cx, y, w: cw, h: rh, item: i.item });
+        cx += cw;
+      }
+      y += rh;
+      h -= rh;
+    }
+  }
+  return out;
+}
+
 /** A Markdown heading as it reads: links and images keep their text, code and emphasis lose their marks. */
 const plainHeading = (h: string) =>
   h
