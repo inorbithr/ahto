@@ -1,0 +1,585 @@
+package source
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/rs/zerolog"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/0x19/ahto/src/crawl"
+	"github.com/0x19/ahto/src/git/gittest"
+	"github.com/0x19/ahto/src/lake"
+	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
+	"github.com/0x19/ahto/src/protocol"
+)
+
+// fixturePaths are the 20 paths the fixture commits to, in a few directories, with a
+// name that needs escaping, a binary file, and HTML and SVG that /raw must not render.
+var fixturePaths = []string{
+	"README.md", "a.txt", "docs/guide.md", "docs/api/ref.md", "src/main.go",
+	"src/util.go", "src/lib/x.go", "src/lib/y.go", "src/lib/deep/z.go", "web/index.html",
+	"web/logo.svg", "web/app.js", "test/a_test.go", "vendor/v/v.go", "bin/data.bin",
+	"Makefile", "LICENSE", "dir with space/ü.txt", "cmd/tool/main.go", "notes.txt",
+}
+
+// fixture is a repository of 100 commits over fixturePaths: a side branch of 9 commits
+// merged with --no-ff, a deleted file and the same file added again.
+func fixture(t *testing.T) string {
+	t.Helper()
+	w := gittest.Init(t)
+	n := 0
+	commit := func(p string) {
+		content := fmt.Sprintf("%s change %d\n", p, n)
+		switch path.Ext(p) {
+		case ".bin":
+			content = fmt.Sprintf("\x00\x01\x02%d\xff", n)
+		case ".html":
+			content = fmt.Sprintf("<script>alert(%d)</script>\n", n)
+		case ".svg":
+			content = fmt.Sprintf("<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(%d)</script></svg>\n", n)
+		}
+		gittest.Commit(t, w, p, content, fmt.Sprintf("commit %d: %s", n, p))
+		n++
+	}
+	for i := 0; n < 100; i++ {
+		switch n {
+		case 40:
+			gittest.Git(t, w, "checkout", "-q", "-b", "side")
+			for j := range 9 {
+				commit(fixturePaths[(j*3+1)%len(fixturePaths)])
+			}
+			gittest.Git(t, w, "checkout", "-q", "main")
+		case 60:
+			gittest.Git(t, w, "merge", "-q", "--no-ff", "-X", "theirs", "-m", "merge side", "side")
+			n++
+		case 70:
+			gittest.Git(t, w, "rm", "-q", "notes.txt")
+			gittest.Git(t, w, "commit", "-q", "-m", "delete notes.txt")
+			n++
+		default:
+			commit(fixturePaths[(i*7)%len(fixturePaths)])
+		}
+	}
+	if got := gittest.Git(t, w, "rev-list", "--count", "--all"); got != "100" {
+		t.Fatalf("the fixture has %s commits, want 100", got)
+	}
+	gittest.Git(t, w, "tag", "-a", "-m", "release", "v1", "HEAD~5")
+	return w
+}
+
+// crawlInto crawls src into the lake of s.
+func crawlInto(t *testing.T, s lake.Settings, src string) {
+	t.Helper()
+	l, err := lake.Open(t.Context(), s, lake.Write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	in, err := crawl.ResolveInputs(s, []string{src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := crawl.Crawl(t.Context(), l, in[0], crawl.Options{Selection: crawl.Selection{Tags: []string{"*"}}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fixtureServer is a crawled fixture behind a gateway with the source service.
+type fixtureServer struct {
+	w   string
+	s   lake.Settings
+	srv *Server
+	url string
+}
+
+func serve(t *testing.T, w string) *fixtureServer {
+	t.Helper()
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, w)
+	srv, err := New(s, "test", zerolog.Nop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Start()
+	t.Cleanup(func() { _ = srv.Close() })
+	local, err := srv.Local()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{Version: "test", Logger: zerolog.Nop(),
+		Local: []protocol.Local{local}, Surfaces: srv.Surfaces()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(g.Close)
+	hs := httptest.NewServer(g.Router())
+	t.Cleanup(hs.Close)
+	return &fixtureServer{w: w, s: s, srv: srv, url: hs.URL}
+}
+
+// answer is the status and headers of an answer whose body was read and closed.
+type answer struct {
+	StatusCode int
+	Header     http.Header
+}
+
+// get sends a GET with headers and returns the answer and its body.
+func (f *fixtureServer) get(t *testing.T, path string, header ...string) (answer, []byte) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, f.url+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i+1 < len(header); i += 2 {
+		req.Header.Set(header[i], header[i+1])
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return answer{resp.StatusCode, resp.Header}, body
+}
+
+// rest calls a REST route and decodes a 200 answer into out.
+func (f *fixtureServer) rest(t *testing.T, route string, q url.Values, out proto.Message) answer {
+	t.Helper()
+	resp, body := f.get(t, route+"?"+q.Encode())
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET %s?%s: %d %s", route, q.Encode(), resp.StatusCode, body)
+	}
+	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(body, out); err != nil {
+		t.Fatalf("GET %s: %v: %s", route, err, body)
+	}
+	return resp
+}
+
+// catBlob is the bytes of a blob as git prints them.
+func catBlob(t *testing.T, w, oid string) []byte {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "git", "cat-file", "blob", oid) //nolint:gosec // a test runs git on its fixture
+	cmd.Dir = w
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git cat-file blob %s: %v", oid, err)
+	}
+	return out
+}
+
+// lsDir is `git ls-tree` of one directory (the root when empty) as "mode oid path".
+func lsDir(t *testing.T, w, commit, dir string) []string {
+	t.Helper()
+	args := []string{"-c", "core.quotePath=false", "ls-tree", "--format=%(objectmode) %(objectname) %(path)", commit}
+	if dir != "" {
+		args = append(args, "--", dir+"/")
+	}
+	if out := gittest.Git(t, w, args...); out != "" {
+		return strings.Split(out, "\n")
+	}
+	return nil
+}
+
+// GetTree and ListHistory equal git ls-tree and git log --first-parent --no-renames for
+// every directory and path of the fixture, at commits before, at and after the merge.
+func TestTreeHistoryMatchGit(t *testing.T) {
+	f := serve(t, fixture(t))
+	ctx := t.Context()
+	chain := strings.Split(gittest.Git(t, f.w, "rev-list", "--first-parent", "main"), "\n")
+	commits := []string{chain[0], chain[len(chain)/3], chain[len(chain)/2], chain[len(chain)-1]}
+	paths := map[string]bool{}
+	for _, p := range strings.Split(gittest.Git(t, f.w, "-c", "core.quotePath=false", "log", "--all", "--name-only", "--format="), "\n") {
+		for p != "" && p != "." {
+			paths[p] = true
+			p = path.Dir(p)
+		}
+	}
+	if len(paths) < 20 {
+		t.Fatalf("the fixture has %d paths", len(paths))
+	}
+	for _, c := range commits {
+		dirs := append([]string{""}, strings.Split(gittest.Git(t, f.w, "-c", "core.quotePath=false", "ls-tree", "-r", "-d", "--name-only", c), "\n")...)
+		for _, dir := range dirs {
+			tree, err := f.srv.GetTree(ctx, &sourcev1.GetTreeRequest{Commit: c, Path: dir})
+			if err != nil {
+				t.Fatalf("GetTree %s %q: %v", c, dir, err)
+			}
+			var got []string
+			for _, e := range tree.GetEntries() {
+				got = append(got, e.GetMode()+" "+e.GetOid()+" "+e.GetPath())
+				log := gittest.Log(t, f.w, c, e.GetPath())
+				if e.GetCommits() != int64(len(log)) || e.GetLastChange().GetCommit() != log[0] {
+					t.Errorf("GetTree %s %q: %s has %d commits, last %s; git log has %d, last %s",
+						c, dir, e.GetPath(), e.GetCommits(), e.GetLastChange().GetCommit(), len(log), log[0])
+				}
+			}
+			if want := lsDir(t, f.w, c, dir); !slices.Equal(got, want) {
+				t.Errorf("GetTree %s %q:\n got %q\nwant %q", c, dir, got, want)
+			}
+		}
+		for p := range paths {
+			var got []string
+			token := ""
+			for pages := 0; ; pages++ {
+				h, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Commit: c, Path: p, PageToken: token, Limit: 7})
+				if err != nil {
+					t.Fatalf("ListHistory %s %q: %v", c, p, err)
+				}
+				if len(h.GetCommits()) > 7 || pages > 100 {
+					t.Fatalf("ListHistory %s %q: a page of %d", c, p, len(h.GetCommits()))
+				}
+				for _, s := range h.GetCommits() {
+					got = append(got, s.GetCommit())
+				}
+				if token = h.GetNextPageToken(); token == "" {
+					break
+				}
+			}
+			if want := gittest.Log(t, f.w, c, p); !slices.Equal(got, want) {
+				t.Errorf("ListHistory %s %q: got %d commits, git log %d", c, p, len(got), len(want))
+			}
+		}
+	}
+
+	head := gittest.Git(t, f.w, "rev-parse", "main")
+	for rev, want := range map[string]string{"": head, "HEAD": head, "main": head, "side": gittest.Git(t, f.w, "rev-parse", "side"),
+		"v1": gittest.Git(t, f.w, "rev-parse", "v1^{commit}"), chain[3]: chain[3]} {
+		r, err := f.srv.Resolve(ctx, &sourcev1.ResolveRequest{Rev: rev, Path: "src/lib"})
+		if err != nil || r.GetCommit() != want || r.GetKind() != "tree" || r.GetObject() != gittest.Git(t, f.w, "rev-parse", want+":src/lib") {
+			t.Errorf("Resolve %q: %v %v, want %s", rev, r, err, want)
+		}
+	}
+	for _, bad := range []string{"main", head[:12], ""} {
+		if _, err := f.srv.GetTree(ctx, &sourcev1.GetTreeRequest{Commit: bad}); status.Code(err) != codes.InvalidArgument {
+			t.Errorf("GetTree with commit %q: %v, want InvalidArgument", bad, err)
+		}
+	}
+	if _, err := f.srv.GetTree(ctx, &sourcev1.GetTreeRequest{Commit: head, Path: "no/such"}); status.Code(err) != codes.NotFound {
+		t.Errorf("GetTree of a missing path: %v, want NotFound", err)
+	}
+	if _, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Commit: head, Limit: 1001}); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("ListHistory limit 1001: %v, want InvalidArgument", err)
+	}
+	c, err := f.srv.GetCommit(ctx, &sourcev1.GetCommitRequest{Commit: head})
+	if err != nil || c.GetTree() != gittest.Git(t, f.w, "rev-parse", "main^{tree}") || len(c.GetChanges()) != 1 {
+		t.Errorf("GetCommit: %v %v", c, err)
+	}
+	merge := gittest.Git(t, f.w, "rev-parse", ":/merge side")
+	if c, err := f.srv.GetCommit(ctx, &sourcev1.GetCommitRequest{Commit: merge}); err != nil || len(c.GetParents()) != 2 {
+		t.Errorf("GetCommit of the merge: %v %v", c, err)
+	}
+	repos, err := f.srv.ListRepositories(ctx, &sourcev1.ListRepositoriesRequest{})
+	if err != nil || len(repos.GetRepositories()) != 1 || repos.GetRepositories()[0].GetDefaultBranch() != "refs/heads/main" {
+		t.Errorf("ListRepositories: %v %v", repos, err)
+	}
+}
+
+// /raw serves the bytes git has, with Range, ETag and the immutable headers, and never
+// a type a browser runs; REST answers of the immutable rpcs carry the same headers.
+func TestRawAndCacheHeaders(t *testing.T) {
+	f := serve(t, fixture(t))
+	head := gittest.Git(t, f.w, "rev-parse", "main")
+	var repos sourcev1.ListRepositoriesResponse
+	f.rest(t, "/v1/source/repositories", nil, &repos)
+	repo := repos.GetRepositories()[0].GetId()
+
+	for _, line := range gittest.LsTree(t, f.w, head) {
+		mode, rest, _ := strings.Cut(line, " ")
+		oid, p, _ := strings.Cut(rest, " ")
+		if mode == "160000" {
+			continue
+		}
+		var file sourcev1.GetFileResponse
+		f.rest(t, "/v1/source/file", url.Values{"commit": {head}, "path": {p}}, &file)
+		if want := RawURL(repo, oid, p); file.GetRawUrl() != want {
+			t.Fatalf("GetFile %s raw_url %q, want %q", p, file.GetRawUrl(), want)
+		}
+		resp, body := f.get(t, file.GetRawUrl())
+		if want := catBlob(t, f.w, oid); resp.StatusCode != http.StatusOK || !bytes.Equal(body, want) {
+			t.Fatalf("/raw of %s: %d, %d bytes, want %d bytes", p, resp.StatusCode, len(body), len(want))
+		}
+		h := resp.Header
+		if h.Get("Cache-Control") != immutable || h.Get("ETag") != `"`+oid+`"` || h.Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("/raw of %s headers: %v", p, h)
+		}
+		ct := h.Get("Content-Type")
+		switch path.Ext(p) {
+		case ".html", ".svg", ".js":
+			if ct != "text/plain; charset=utf-8" {
+				t.Errorf("/raw of %s is %s, want text/plain", p, ct)
+			}
+		case ".bin":
+			if ct != "application/octet-stream" {
+				t.Errorf("/raw of %s is %s", p, ct)
+			}
+		}
+	}
+
+	oid := gittest.Git(t, f.w, "rev-parse", head+":src/main.go")
+	raw := RawURL(repo, oid, "src/main.go")
+	data := catBlob(t, f.w, oid)
+	if resp, body := f.get(t, raw, "Range", "bytes=2-6"); resp.StatusCode != http.StatusPartialContent || !bytes.Equal(body, data[2:7]) ||
+		resp.Header.Get("Content-Range") != fmt.Sprintf("bytes 2-6/%d", len(data)) {
+		t.Errorf("Range: %d %q %q", resp.StatusCode, body, resp.Header.Get("Content-Range"))
+	}
+	if resp, body := f.get(t, raw, "If-None-Match", `"`+oid+`"`); resp.StatusCode != http.StatusNotModified || len(body) != 0 {
+		t.Errorf("If-None-Match: %d", resp.StatusCode)
+	}
+	post, err := http.Post(f.url+raw, "text/plain", nil) //nolint:noctx // a test request
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = post.Body.Close()
+	if post.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("POST /raw: %d", post.StatusCode)
+	}
+	for _, p := range []string{
+		RawURL(repo, strings.Repeat("0", 40), ""),                       // not in the repository
+		RawURL(repo, gittest.Git(t, f.w, "rev-parse", head+":src"), ""), // a tree
+		RawURL("nope", oid, ""),                                         // no such repository
+		"/raw/v1/" + url.PathEscape(repo) + "/blob/" + oid[:10],         // not a full id
+	} {
+		if resp, _ := f.get(t, p); resp.StatusCode/100 != 4 || resp.Header.Get("Cache-Control") == immutable {
+			t.Errorf("GET %s: %d %q", p, resp.StatusCode, resp.Header.Get("Cache-Control"))
+		}
+	}
+
+	q := url.Values{"commit": {head}, "path": {"src"}}
+	var tree sourcev1.GetTreeResponse
+	resp := f.rest(t, "/v1/source/tree", q, &tree)
+	etag := resp.Header.Get("ETag")
+	if resp.Header.Get("Cache-Control") != immutable || etag == "" {
+		t.Errorf("GetTree headers: %v", resp.Header)
+	}
+	if resp, _ := f.get(t, "/v1/source/tree?"+q.Encode(), "If-None-Match", etag); resp.StatusCode != http.StatusNotModified {
+		t.Errorf("GetTree If-None-Match: %d", resp.StatusCode)
+	}
+	for _, route := range []string{"/v1/source/file?path=web/index.html&commit=" + head, "/v1/source/history?path=src&commit=" + head, "/v1/source/commit?commit=" + head} {
+		if resp, _ := f.get(t, route); resp.StatusCode != http.StatusOK || resp.Header.Get("Cache-Control") != immutable {
+			t.Errorf("GET %s: %d %v", route, resp.StatusCode, resp.Header)
+		}
+	}
+	var res sourcev1.ResolveResponse
+	if resp := f.rest(t, "/v1/source/resolve", url.Values{"rev": {"main"}}, &res); resp.Header.Get("Cache-Control") == immutable || resp.Header.Get("ETag") != "" {
+		t.Errorf("Resolve is cached: %v", resp.Header)
+	}
+	if resp, _ := f.get(t, "/v1/source/tree?commit=main"); resp.StatusCode != http.StatusBadRequest || resp.Header.Get("Cache-Control") == immutable {
+		t.Errorf("GetTree of a branch: %d %v", resp.StatusCode, resp.Header)
+	}
+}
+
+// watchStream is a WatchSnapshots stream that hands each message to a channel.
+type watchStream struct {
+	grpc.ServerStream
+	ctx context.Context
+	out chan *sourcev1.WatchSnapshotsResponse
+}
+
+func (w *watchStream) Context() context.Context { return w.ctx }
+func (w *watchStream) Send(m *sourcev1.WatchSnapshotsResponse) error {
+	w.out <- m
+	return nil
+}
+func (w *watchStream) SetHeader(metadata.MD) error  { return nil }
+func (w *watchStream) SendHeader(metadata.MD) error { return nil }
+func (w *watchStream) SetTrailer(metadata.MD)       {}
+
+// A crawl while the server runs: the next Resolve shows the new snapshot, the watch sends
+// it, and no call in flight fails.
+func TestEngineSwap(t *testing.T) {
+	f := serve(t, fixture(t))
+	old := gittest.Git(t, f.w, "rev-parse", "main")
+	first, err := f.srv.Resolve(t.Context(), &sourcev1.ResolveRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	watch := &watchStream{ctx: ctx, out: make(chan *sourcev1.WatchSnapshotsResponse, 8)}
+	go func() { _ = f.srv.WatchSnapshots(&sourcev1.WatchSnapshotsRequest{}, watch) }()
+	seq := (<-watch.out).GetManifestSeq()
+
+	repo := first.GetRepo()
+	oid := gittest.Git(t, f.w, "rev-parse", old+":README.md")
+	routes := []string{
+		"/v1/source/tree?commit=" + old + "&path=src",
+		"/v1/source/history?commit=" + old + "&path=src&limit=5",
+		"/v1/source/resolve?rev=main",
+		"/v1/source/file?commit=" + old + "&path=src/main.go",
+		RawURL(repo, oid, "README.md"),
+	}
+	var calls, failed atomic.Int64
+	var errs sync.Map
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Go(func() {
+			for n := i; ; n++ {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				req, _ := http.NewRequestWithContext(ctx, http.MethodGet, f.url+routes[n%len(routes)], nil)
+				resp, err := http.DefaultClient.Do(req)
+				calls.Add(1)
+				if err != nil {
+					failed.Add(1)
+					errs.Store(err.Error(), true)
+					continue
+				}
+				body, _ := io.ReadAll(resp.Body)
+				_ = resp.Body.Close()
+				if resp.StatusCode != http.StatusOK {
+					failed.Add(1)
+					errs.Store(fmt.Sprintf("%d %s", resp.StatusCode, body), true)
+				}
+			}
+		})
+	}
+
+	for i := range 5 {
+		gittest.Commit(t, f.w, "new.txt", fmt.Sprintf("new %d\n", i), fmt.Sprintf("new %d", i))
+	}
+	head := gittest.Git(t, f.w, "rev-parse", "main")
+	crawlInto(t, f.s, f.w)
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		r, err := f.srv.Resolve(t.Context(), &sourcev1.ResolveRequest{})
+		if err == nil && r.GetCommit() == head {
+			if r.GetSnapshot() == first.GetSnapshot() {
+				t.Errorf("Resolve shows the new commit with the old snapshot %s", r.GetSnapshot())
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Resolve still shows %v %v after the crawl", r, err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	select {
+	case m := <-watch.out:
+		if m.GetManifestSeq() <= seq {
+			t.Errorf("the watch sent manifest %d after %d", m.GetManifestSeq(), seq)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the watch sent nothing after the crawl")
+	}
+	time.Sleep(300 * time.Millisecond)
+	close(stop)
+	wg.Wait()
+	errs.Range(func(k, _ any) bool { t.Errorf("a call failed: %s", k); return true })
+	if failed.Load() != 0 || calls.Load() < 50 {
+		t.Errorf("%d of %d calls failed", failed.Load(), calls.Load())
+	}
+	t.Logf("%d calls during the swap", calls.Load())
+
+	// The engine of the new state is locked down too.
+	st, release, err := f.srv.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	for _, q := range []string{"SELECT * FROM read_text('/etc/hosts')", "SET enable_external_access = true"} {
+		if _, err := st.engine.SQL(t.Context(), q); err == nil {
+			t.Errorf("%s: no error on the locked down engine", q)
+		}
+	}
+}
+
+// Without a lake the calls answer Unavailable, and the server picks the lake up once a
+// crawl makes it.
+func TestNoLake(t *testing.T) {
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	srv, err := New(s, "test", zerolog.Nop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Start()
+	defer func() { _ = srv.Close() }()
+	if _, err := srv.Resolve(t.Context(), &sourcev1.ResolveRequest{}); status.Code(err) != codes.Unavailable {
+		t.Fatalf("Resolve without a lake: %v", err)
+	}
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "a.txt", "a\n", "a")
+	gittest.Git(t, w, "tag", "v1")
+	crawlInto(t, s, w)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err = srv.Resolve(t.Context(), &sourcev1.ResolveRequest{}); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Resolve after the crawl: %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if _, err := os.Stat(s.Dir); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestContentTypeETagLRU(t *testing.T) {
+	for _, c := range []struct {
+		path string
+		data string
+		want string
+	}{
+		{"a.png", "\x89PNG\r\n\x1a\n", "image/png"},
+		{"a.html", "<html><script></script>", "text/plain; charset=utf-8"},
+		{"a.svg", "<svg/>", "text/plain; charset=utf-8"},
+		{"", "<!DOCTYPE html><p>", "text/plain; charset=utf-8"},
+		{"a.go", "package a\n", "text/plain; charset=utf-8"},
+		{"a", "\x00\xff\xfe", "application/octet-stream"},
+		{"a.pdf", "%PDF-1.7", "application/pdf"},
+		{"a.mp4", "\x00\x00", "video/mp4"},
+	} {
+		if got := contentType(c.path, []byte(c.data)); got != c.want {
+			t.Errorf("contentType(%q, %q) = %q, want %q", c.path, c.data, got, c.want)
+		}
+	}
+	for header, want := range map[string]bool{`"x"`: true, `W/"x"`: true, `"y", "x"`: true, "*": true, `"y"`: false, "": false} {
+		if matchETag(header, `"x"`) != want {
+			t.Errorf("matchETag(%q) != %v", header, want)
+		}
+	}
+	c := newLRU(2)
+	c.add("a", 1)
+	c.add("b", 2)
+	c.get("a")
+	c.add("c", 3)
+	if _, ok := c.get("b"); ok {
+		t.Error("the LRU kept the least recently used entry")
+	}
+	if v, ok := c.get("a"); !ok || v != 1 {
+		t.Error("the LRU dropped a recent entry")
+	}
+}

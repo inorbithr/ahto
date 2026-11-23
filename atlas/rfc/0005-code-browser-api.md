@@ -196,3 +196,179 @@ measured cold and warm; a repeated click costs no request.
   table would cost crawl time and space that are not measured yet.
 - `GetCommit` with lines added and removed per file needs a diff per commit; the lake
   stores no line counts per change today.
+
+## Built (chunk 1, 2026-11-23)
+
+Chunk 1 ("Serve core") is built: `ahto serve` serves the lake as
+`ahto.source.v1.SourceService` and serves blob bytes at `/raw/v1/`. There is no
+authentication, and the gateway stays on 127.0.0.1 (README, Security).
+
+### Files
+
+| File | What it is |
+|---|---|
+| `proto/ahto/source/v1/source.proto`, `src/pb/ahto/source/v1/` | The service: `ListRepositories`, `Resolve`, `GetTree`, `GetFile`, `ListHistory`, `GetCommit`, `WatchSnapshots` (a server stream); generated with `mise run proto` |
+| `src/query/browse.go` | The tree, file, history and commit SQL, moved out of `cli/files.go`. The CLI (`ahto files`, `ahto inspect`) and the service share one implementation |
+| `src/source/source.go` | `Server`: the held engine, the swap, the manifest poll, `protocol.Local` and the surfaces |
+| `src/source/service.go` | The rpcs, a per-state answer cache, and `RawURL` |
+| `src/source/cache.go` | The LRU, plus the REST surface that adds the immutable headers and an ETag |
+| `src/source/raw.go` | The `/raw` surface on one held `git cat-file` `Stream` per repository |
+| `src/source/source_test.go` | The tests below |
+| `cli/settings.go` | Registers the service and its surfaces in `serve` and `mcp-tools` |
+| `src/protocol/http.go` | Two exported one-line wrappers: `Gateway.RESTHandler` and `Problem.Write` (see Changes) |
+| `src/git/gittest/gittest.go` | `LsTree` and `Log`: the Git side of the comparison tests, moved from `cli/files_test.go` |
+| `docs/gateway.md` | "The source service" section |
+
+### Changes from the plan, and why
+
+- **No gc reader lease.** The server checks the lake's manifest every second
+  (`source.PollInterval`). On any change of sequence or lake id, `storage gc` included, it
+  opens a new engine, swaps it in, and closes the old one once its calls finish. A file
+  that gc drops stays on disk until recovery deletes it, and recovery deletes only
+  orphans older than one hour (`lake.orphanAge`). So a call that is still running keeps
+  its files. This is the fallback the Risks section names. A lease is still open work.
+- **Every swap starts a new answer cache and closes the held `cat-file` streams**, so
+  nothing from an older lake is served.
+- **The immutable rpcs take a full commit id only** (`GetTree`, `GetFile`, `ListHistory`,
+  `GetCommit`): `InvalidArgument` otherwise. A branch, a tag or a short id goes through
+  `Resolve` first. Otherwise a cached URL could name a different commit later.
+- **The `ListHistory` page token is the last commit id of the page.** The next page
+  starts after that commit's place on the first-parent chain, not at a (time, id) key.
+  The chain gives that order already, and commit times along a chain are not always in
+  order, so a time key could skip or repeat commits.
+- **The REST ETag** is the first 16 bytes of `sha256(ahto version, lake id, request URI)`.
+  The cache headers go out only with a 200, so an error is never cached. `/raw` uses the
+  blob id as its ETag. `If-None-Match` gives a 304 on both before any work.
+- **`/raw` never serves active content as itself.** Only image, audio, video, PDF, Wasm,
+  zip and gzip types are sent as they are. Any other blob is `text/plain` when it is
+  UTF-8, else `application/octet-stream`. Every answer also carries `nosniff` and
+  `Content-Security-Policy: default-src 'none'; sandbox`. So an HTML or SVG file in a
+  crawled repository cannot run script on the gateway's origin.
+- **No lake, no failure.** `serve` starts without a lake. The calls answer `Unavailable`
+  until the poll finds one.
+- **The answer cache** keeps 1,024 answers per engine state, least recently used out.
+- **Two small edits in `src/protocol`**, because a wrapping surface needs the built-in REST
+  handler and the gateway's error format:
+  - `func (g *Gateway) RESTHandler() http.Handler`
+  - `func (p Problem) Write(w http.ResponseWriter)`
+
+  The edits add exports only and change no behaviour. `src/base` and the existing protos
+  are unchanged.
+- **`ListRepositories` names the default branch as the full ref** (`refs/heads/main`), as
+  the lake stores it.
+
+### Duplicates folded
+
+- The tree, file and history SQL in `cli/files.go` moved to `src/query/browse.go`. The CLI
+  now calls it.
+- The repository lookup by id or name became `Catalog.Select`, used by the CLI and the
+  service.
+- The test helpers `lsTree` and `gitLog` in `cli/files_test.go` became `gittest.LsTree` and
+  `gittest.Log`, used by the CLI tests and the service tests.
+- A local `writeProblem` in `src/source/raw.go` was replaced by `protocol.Problem.Write`.
+
+### Tests (`src/source/source_test.go`)
+
+The fixture is 100 commits over 20 paths. The paths include one with a space and a
+non-ASCII name, a binary, HTML, SVG, nested directories, a side branch of 9 commits merged
+with `--no-ff`, a deleted file and a tag.
+
+- `TestTreeHistoryMatchGit`:
+  - every directory at 4 first-parent commits equals `git ls-tree`, and each entry's
+    last change and commit list equals `git log --first-parent --no-renames`
+  - `ListHistory` in pages of 7 equals the same `git log` for every path and its parent
+    directories
+  - also covered: `Resolve` of the empty rev, `HEAD`, a branch, a tag and a full id; the
+    errors for short ids, missing paths and a limit over 1,000; `GetCommit` of a merge
+- `TestRawAndCacheHeaders`:
+  - every blob at head: the `/raw` bytes equal `git cat-file`
+  - `Range: bytes=2-6` gives 206 with `Content-Range`; `If-None-Match` gives 304; `POST`
+    gives 405
+  - HTML, SVG and JS come back as `text/plain`
+  - a missing blob, a tree id, a missing repository and a short id each give a 4xx without
+    the cache headers
+  - the REST tree, file, history and commit answers carry the immutable header and an
+    ETag; resolve and errors do not
+- `TestEngineSwap`:
+  - 8 goroutines call tree, history, resolve, file and `/raw` while 5 new commits are
+    crawled in
+  - `Resolve` sees the new head and snapshot, and `WatchSnapshots` sends the new manifest
+  - no call fails: 2,864 calls under `-race`
+  - the engine refuses `read_text('/etc/hosts')` and `SET enable_external_access = true`
+    (RFC 0004 lockdown)
+- `TestNoLake`: `Unavailable` without a lake, then served after a crawl.
+- `mise run ci` (fmt, tidy, mod verify, proto check and lint, vet, golangci-lint, vuln,
+  all tests) passed on 2026-11-23 on a clean copy of the tree with these files.
+
+### B8 (2026-11-23 17:53 UTC, Apple M4 Pro)
+
+Setup:
+
+- the golang/go lake of B6 (69,002 commits), served by `ahto serve` from the `mise run ci`
+  build
+- one client over loopback REST, sequential calls, times in ms, client side
+- cold is the first request for a key: 20 different first-parent commits that changed
+  `src/runtime/proc.go`, one per call
+- warm is 200 repeats of one key on the same process
+- the table shows one run on a fresh process; two more runs gave the same numbers within
+  10%, apart from sub-millisecond values
+
+| Call | Cold p50 | Cold p95 | Cold max | Warm p50 | Warm p95 |
+|---|---|---|---|---|---|
+| `GetTree src/runtime` | 94.9 | 97.7 | 103.2 | 5.5 | 7.0 |
+| `GetFile src/runtime/proc.go` | 76.0 | 78.6 | 79.1 | 0.1 | 0.2 |
+| `ListHistory proc.go`, 50 | 42.8 | 43.8 | 44.0 | 0.2 | 0.3 |
+| `GetCommit` | 8.4 | 9.7 | 10.3 | 0.3 | 0.4 |
+| `Resolve` (rev and path; not cached) | 18.2 | 19.2 | 19.8 | 17.7 | 19.9 |
+| `/raw` of `proc.go` (245 KB) | 0.7 | 1.1 | 21.4 | 0.2 | 0.3 |
+
+At one commit (head), with paths not asked for before (how a person browses):
+
+| Call | p50 | p95 | max |
+|---|---|---|---|
+| `GetTree src/<dir>`, 20 directories | 53.0 | 77.6 | 86.1 |
+| `GetFile src/runtime/<file>`, 20 files | 69.8 | 81.3 | 87.0 |
+| `ListHistory src/runtime/<file>`, 20 files | 21.6 | 43.9 | 44.0 |
+
+Against the target (p50 under 30 ms, p95 under 100 ms):
+
+- **Met:** every warm call; `GetCommit`, `Resolve` and `/raw` cold; the cold p95 of every
+  call but `GetTree src/runtime`.
+- **Missed:**
+  - cold p50 of `GetTree` (53 to 95 ms), `GetFile` (70 to 76 ms) and `ListHistory` of
+    `proc.go` (43 ms)
+  - cold p95 of `GetTree src/runtime` (97.7 ms here; 104 and 107 ms in the other two
+    runs)
+
+The time is in the DuckDB queries, not in serving. A warm answer comes back in 0.1 to
+0.3 ms, and the first `/raw` of a process takes 21 ms because it starts `git cat-file`.
+
+- `GetTree` runs the listing, then per-entry stats (last change, commits, authors) over
+  `changes` joined with the first-parent chain, for every entry of `src/runtime`. The warm
+  5.5 ms is the JSON of that large answer.
+- `GetFile` adds owners and co-change over `changes`.
+
+Ways to close the gap belong to chunk 2:
+
+- precompute per-directory stats per crawled head, the way `tree_files` precomputes paths
+- warm the head's root and top directories after each swap
+- profile the stats SQL with `EXPLAIN ANALYZE` on golang/go
+
+A browser click on something already seen costs no request (immutable headers).
+
+### Not built yet
+
+- Chunk 2: `tree_files`, `FindFiles`, `/arrow`, `GetActivity`, the Arrow build tag.
+- Chunk 3: `GetDiff`, `GetBlame`, owners and co-change beyond `GetFile`'s top lists.
+- Chunk 4: symbols.
+- `Query`.
+- The gc reader lease.
+- Lines added and removed per file in `GetCommit`.
+
+### Risks
+
+- One `cat-file` stream per repository serializes `/raw` for that repository. That is fine
+  for one person; parallel readers would need a small pool.
+- `src/pb/descriptor.binpb` is one file for every proto. Another session's uncommitted
+  protos change it; the committed version holds only committed protos.
+- The B8 cold misses above.

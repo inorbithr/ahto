@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	driver "github.com/duckdb/duckdb-go/v2"
 
@@ -29,6 +31,11 @@ type Engine struct {
 	db  *duckdb.DB
 	m   lake.Manifest
 	dir string // the lake directory, absolute
+
+	// fp_chain, the first-parent chains of browse.go, made on first use.
+	chainSeq  atomic.Int64
+	chainOnce sync.Once
+	chainErr  error
 }
 
 // latest are the tables that keep the history of a row: their view has the latest row

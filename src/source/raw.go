@@ -1,0 +1,245 @@
+package source
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"mime"
+	"net/http"
+	"net/url"
+	"path"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/0x19/ahto/src/git"
+	"github.com/0x19/ahto/src/protocol"
+)
+
+// rawPath is where the raw surface is mounted unless the config says otherwise.
+const rawPath = "/raw/v1/"
+
+// immutable is the Cache-Control of an answer that never changes: it is named by object
+// or commit id.
+const immutable = "public, max-age=31536000, immutable"
+
+// rawSurface serves the bytes of a blob: GET /raw/v1/<repo>/blob/<oid>[?path=<path>].
+// The path only picks the content type.
+func (s *Server) rawSurface() protocol.Surface {
+	return protocol.NewSurface("raw", rawPath, func(*protocol.Gateway) http.Handler { return http.HandlerFunc(s.raw) })
+}
+
+func (s *Server) raw(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		protocol.Problem{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed", Message: "the route does not take " + r.Method}.Write(w)
+		return
+	}
+	// The handler sees <repo>/blob/<oid>, with or without the leading slash.
+	rest := strings.TrimPrefix(r.URL.EscapedPath(), "/")
+	i := strings.LastIndex(rest, "/blob/")
+	if i <= 0 {
+		protocol.FromError(status.Error(codes.NotFound, "the path is not /raw/v1/<repo>/blob/<oid>")).Write(w)
+		return
+	}
+	repo, err := url.PathUnescape(rest[:i])
+	if err != nil {
+		protocol.FromError(status.Error(codes.InvalidArgument, "the repository in the path is not escaped right")).Write(w)
+		return
+	}
+	oid, _, err := git.ParseOID(rest[i+len("/blob/"):])
+	if err != nil {
+		protocol.FromError(status.Errorf(codes.InvalidArgument, "the blob in the path is not a full object id: %v", err)).Write(w)
+		return
+	}
+	etag := `"` + string(oid) + `"`
+	if matchETag(r.Header.Get("If-None-Match"), etag) {
+		w.Header().Set("ETag", etag)
+		w.Header().Set("Cache-Control", immutable)
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	data, err := s.blob(r.Context(), repo, oid)
+	if err != nil {
+		protocol.FromError(err).Write(w)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", contentType(r.URL.Query().Get("path"), data))
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	h.Set("Cache-Control", immutable)
+	h.Set("ETag", etag)
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
+}
+
+// blob reads a blob of a repository through the repository's held cat-file stream.
+func (s *Server) blob(ctx context.Context, repo string, oid git.OID) ([]byte, error) {
+	st, release, err := s.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	row, err := st.catalog.Select(repo, "repo")
+	release()
+	if err != nil {
+		return nil, status.Error(codes.NotFound, err.Error())
+	}
+	if row.RemovedRun != nil {
+		return nil, status.Errorf(codes.NotFound, "%s was removed from the lake", row.DisplayName)
+	}
+	dir, err := st.lake.MirrorDir(row.RepoID)
+	if err != nil {
+		return nil, grpcError(err)
+	}
+	var data []byte
+	for attempt := 0; ; attempt++ {
+		data, err = s.blobs.read(ctx, s, row.RepoID, dir, oid)
+		if err == nil || errors.Is(err, errNotBlob) || isMissing(err) || ctx.Err() != nil || attempt == 1 {
+			break
+		}
+		// The stream failed (git ended, or ran past the git timeout): start a new one once.
+		s.logger.Debug().Err(err).Str("repo", row.RepoID).Msg("source: cat-file stream failed; reopening")
+	}
+	switch {
+	case err == nil:
+		return data, nil
+	case errors.Is(err, errNotBlob), isMissing(err):
+		return nil, status.Errorf(codes.NotFound, "%s is not a blob of %s", oid, row.DisplayName)
+	}
+	return nil, grpcError(err)
+}
+
+var errNotBlob = errors.New("not a blob")
+
+// isMissing is the error of a cat-file stream for an object it does not have; the
+// stream stays open after it.
+func isMissing(err error) bool {
+	return err != nil && (strings.HasSuffix(err.Error(), " is missing") || strings.HasSuffix(err.Error(), " is ambiguous"))
+}
+
+// blobs are the held cat-file streams, one per repository. A stream answers one call at
+// a time.
+type blobs struct {
+	mu   sync.Mutex
+	held map[string]*heldStream
+}
+
+type heldStream struct {
+	mu     sync.Mutex
+	dir    string
+	stream *git.Stream
+	closed bool
+}
+
+func (b *blobs) get(repo string) *heldStream {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	h, ok := b.held[repo]
+	if !ok {
+		h = &heldStream{}
+		b.held[repo] = h
+	}
+	return h
+}
+
+// reset closes every held stream; the next read opens a new one.
+func (b *blobs) reset() {
+	b.mu.Lock()
+	old := b.held
+	b.held = map[string]*heldStream{}
+	b.mu.Unlock()
+	for _, h := range old {
+		h.mu.Lock()
+		h.closed = true
+		if h.stream != nil {
+			_ = h.stream.Close()
+			h.stream = nil
+		}
+		h.mu.Unlock()
+	}
+}
+
+// read is the bytes of a blob. Any error but a missing object closes the stream.
+func (b *blobs) read(ctx context.Context, s *Server, repo, dir string, oid git.OID) ([]byte, error) {
+	var h *heldStream
+	for {
+		h = b.get(repo)
+		h.mu.Lock()
+		if !h.closed {
+			break
+		}
+		// reset ran between get and the lock: take the stream of the new map.
+		h.mu.Unlock()
+	}
+	defer h.mu.Unlock()
+	if h.stream == nil || h.dir != dir {
+		if h.stream != nil {
+			_ = h.stream.Close()
+		}
+		st, err := s.runner.OpenStream(s.ctx, dir)
+		if err != nil {
+			h.stream = nil
+			return nil, err
+		}
+		h.stream, h.dir = st, dir
+	}
+	var data []byte
+	err := h.stream.Each(ctx, slices.Values([]git.OID{oid}), func(info git.ObjectInfo) bool { return info.Type == "blob" },
+		func(info git.ObjectInfo, b []byte) error {
+			if info.Type != "blob" {
+				return errNotBlob
+			}
+			data = bytes.Clone(b)
+			if data == nil {
+				data = []byte{}
+			}
+			return nil
+		})
+	if err != nil && !errors.Is(err, errNotBlob) && !isMissing(err) {
+		_ = h.stream.Close()
+		h.stream = nil
+	}
+	return data, err
+}
+
+// matchETag is whether an If-None-Match header names etag.
+func matchETag(header, etag string) bool {
+	for t := range strings.SplitSeq(header, ",") {
+		t = strings.TrimPrefix(strings.TrimSpace(t), "W/")
+		if t == "*" || t == etag {
+			return true
+		}
+	}
+	return false
+}
+
+// served are the content types /raw sends as they are: none of them runs script in the
+// page of the gateway. Everything else is text/plain when it is UTF-8, else
+// application/octet-stream, so a blob of HTML or SVG never renders as such.
+var served = map[string]bool{
+	"image/png": true, "image/jpeg": true, "image/gif": true, "image/webp": true, "image/avif": true,
+	"image/bmp": true, "image/x-icon": true, "image/vnd.microsoft.icon": true,
+	"application/pdf": true, "application/wasm": true, "application/zip": true, "application/gzip": true,
+}
+
+// contentType is the type /raw sends for a blob: from the extension of path, else from
+// its first bytes, limited to the served types.
+func contentType(p string, data []byte) string {
+	t := mime.TypeByExtension(path.Ext(p))
+	if t == "" {
+		t = http.DetectContentType(data)
+	}
+	base, _, _ := mime.ParseMediaType(t)
+	switch {
+	case served[base], strings.HasPrefix(base, "audio/"), strings.HasPrefix(base, "video/"):
+		return base
+	case utf8.Valid(data):
+		return "text/plain; charset=utf-8"
+	}
+	return "application/octet-stream"
+}

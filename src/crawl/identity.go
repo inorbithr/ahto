@@ -90,6 +90,24 @@ func (c *Catalog) Find(name string) (lake.RepositoryRow, error) {
 	return lake.RepositoryRow{}, fmt.Errorf("%d repositories are named %q; name one by its id", len(found), name)
 }
 
+// Select is Find for a name, and for an empty name the one repository that is not
+// removed; what names it is said in the error, such as "--repo".
+func (c *Catalog) Select(name, what string) (lake.RepositoryRow, error) {
+	if name != "" {
+		return c.Find(name)
+	}
+	var live []lake.RepositoryRow
+	for _, r := range c.Repos() {
+		if r.RemovedRun == nil {
+			live = append(live, r)
+		}
+	}
+	if len(live) != 1 {
+		return lake.RepositoryRow{}, fmt.Errorf("the lake has %d repositories; name one with %s", len(live), what)
+	}
+	return live[0], nil
+}
+
 // byIdentity returns the repository that is not removed with the identity key.
 func (c *Catalog) byIdentity(key string) (lake.RepositoryRow, bool) {
 	for _, r := range c.Repos() {

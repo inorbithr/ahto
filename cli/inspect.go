@@ -71,12 +71,12 @@ func inspect(ctx context.Context, cmd *ucli.Command) error {
 	var o git.OID
 	switch ok := false; {
 	case arg == "HEAD":
-		o, err = s.head(ctx, "commit")
+		o, err = s.repo.Head(ctx, "commit")
 	case perr == nil:
 		o = git.OID(strings.ToLower(arg))
 	default:
-		if o, ok, err = s.ref(ctx, arg, false); err == nil && !ok {
-			err = fmt.Errorf("%q is not a ref of the last snapshot of %s nor a full object id", arg, s.repo.DisplayName)
+		if o, ok, err = s.repo.Ref(ctx, arg, false); err == nil && !ok {
+			err = fmt.Errorf("%q is not a ref of the last snapshot of %s nor a full object id", arg, s.repo.Row.DisplayName)
 		}
 	}
 	if err != nil {
@@ -96,7 +96,7 @@ func printObject(ctx context.Context, cmd *ucli.Command, e *query.Engine, o git.
 		return err
 	}
 	if len(res.Rows) == 0 {
-		return fmt.Errorf("object %s %w", o, errNotInLake)
+		return fmt.Errorf("object %s %w", o, query.ErrNotInLake)
 	}
 	d := objectDoc{Kind: res.Rows[0][0].(string), OID: string(o), Object: map[string]any{}}
 	t := objectTables[d.Kind]

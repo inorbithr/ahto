@@ -1,0 +1,316 @@
+syntax = "proto3";
+
+// The source service: the crawled repositories of the lake as a code browser reads them
+// (atlas/rfc/0005-code-browser-api.md). `ahto serve` holds one DuckDB engine over the lake
+// and swaps it when a crawl publishes.
+//
+// Every rpc but ListRepositories, Resolve and WatchSnapshots takes a full commit id, so
+// its answer never changes: over REST it carries
+// `Cache-Control: public, max-age=31536000, immutable` and an ETag. Resolve turns a
+// branch, tag or HEAD into that commit id. File bytes are at /raw/v1/<repo>/blob/<oid>.
+package ahto.source.v1;
+
+import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/0x19/ahto/src/pb/ahto/source/v1;sourcev1";
+
+// SourceService reads the repositories, trees, files and history of the lake.
+service SourceService {
+  // Lists the repositories of the lake that are not removed, with their default branch
+  // and last snapshot.
+  rpc ListRepositories(ListRepositoriesRequest) returns (ListRepositoriesResponse) {
+    option (google.api.http) = {get: "/v1/source/repositories"};
+  }
+
+  // Resolves a branch, a tag, HEAD or an object id of a repository, and a path in it, to
+  // the commit id, the id of what the path names, its kind and the snapshot. Call it once
+  // per page, then call the other rpcs with the commit id.
+  rpc Resolve(ResolveRequest) returns (ResolveResponse) {
+    option (google.api.http) = {get: "/v1/source/resolve"};
+  }
+
+  // Lists one directory at a commit, in Git's order, each entry with its size, lines,
+  // language and flags, and its first-parent history up to the commit: the number of
+  // commits and authors that changed it and the last of those commits.
+  rpc GetTree(GetTreeRequest) returns (GetTreeResponse) {
+    option (google.api.http) = {get: "/v1/source/tree"};
+  }
+
+  // Returns one file at a commit: the fields of its tree entry, the authors who changed
+  // it most and the files most often changed with it. The bytes are at raw_url.
+  rpc GetFile(GetFileRequest) returns (GetFileResponse) {
+    option (google.api.http) = {get: "/v1/source/file"};
+  }
+
+  // Lists the commits that change a file or a directory along the first-parent history
+  // of a commit, newest first, as `git log --no-renames --first-parent <commit> -- <path>`,
+  // one page at a time.
+  rpc ListHistory(ListHistoryRequest) returns (ListHistoryResponse) {
+    option (google.api.http) = {get: "/v1/source/history"};
+  }
+
+  // Returns a commit: its author, committer, message, parents, and the files it changed
+  // against its first parent.
+  rpc GetCommit(GetCommitRequest) returns (GetCommitResponse) {
+    option (google.api.http) = {get: "/v1/source/commit"};
+  }
+
+  // Streams the state of the lake: first the current one, then one message each time a
+  // crawl publishes. A page that receives one resolves its refs again.
+  rpc WatchSnapshots(WatchSnapshotsRequest) returns (stream WatchSnapshotsResponse) {
+    option (google.api.http) = {get: "/v1/source/snapshots/watch"};
+  }
+}
+
+// ListRepositoriesRequest is the input of ListRepositories.
+message ListRepositoriesRequest {}
+
+// ListRepositoriesResponse is the output of ListRepositories.
+message ListRepositoriesResponse {
+  // The repositories, by name.
+  repeated Repository repositories = 1;
+}
+
+// Repository is a repository of the lake.
+message Repository {
+  // The repository id, stable across crawls.
+  string id = 1;
+  // The display name, such as "github.com/golang/go".
+  string name = 2;
+  // The normalized remote URL or path the repository is known by.
+  string identity_key = 3;
+  // "sha1" or "sha256".
+  string object_format = 4;
+  // The ref the remote's HEAD points at in the last snapshot, such as
+  // "refs/heads/master". Empty when the remote had no HEAD.
+  string default_branch = 5;
+  // The id of the last snapshot. Empty before the first crawl.
+  string last_snapshot = 6;
+}
+
+// ResolveRequest is the input of Resolve.
+message ResolveRequest {
+  // The repository id or name. Optional when the lake has one repository.
+  string repo = 1;
+  // HEAD (the default), a branch or tag of the last snapshot such as "main" or
+  // "refs/tags/v1", or a full commit or tag id.
+  string rev = 2;
+  // A path in the commit's tree. Empty is the root.
+  string path = 3;
+}
+
+// ResolveResponse is the output of Resolve.
+message ResolveResponse {
+  // The repository id.
+  string repo = 1;
+  // The commit rev names, after peeling tags.
+  string commit = 2;
+  // The id of what the path names: the commit's tree for the empty path, a tree, a blob
+  // or, for a submodule, a commit of another repository.
+  string object = 3;
+  // tree, file, exec, symlink or gitlink.
+  string kind = 4;
+  // The Git mode, such as "100644" or "040000".
+  string mode = 5;
+  // The path without leading and trailing slashes.
+  string path = 6;
+  // The snapshot the answer comes from.
+  string snapshot = 7;
+}
+
+// GetTreeRequest is the input of GetTree.
+message GetTreeRequest {
+  // The repository id or name. Optional when the lake has one repository.
+  string repo = 1;
+  // A full commit id; Resolve gives it.
+  string commit = 2;
+  // The directory. Empty is the root.
+  string path = 3;
+}
+
+// GetTreeResponse is the output of GetTree.
+message GetTreeResponse {
+  // The commit and the directory listed.
+  string commit = 1;
+  string path = 2;
+  // The id of the directory's tree.
+  string tree = 3;
+  // The entries in Git's order.
+  repeated TreeEntry entries = 4;
+}
+
+// TreeEntry is an entry of a directory with what the lake knows about it.
+message TreeEntry {
+  // The name in the directory and the full path.
+  string name = 1;
+  string path = 2;
+  // tree, file, exec, symlink or gitlink.
+  string kind = 3;
+  // The Git mode, such as "100644".
+  string mode = 4;
+  // The tree, blob or (for a gitlink) commit id.
+  string oid = 5;
+  // The size of a blob in bytes. Unset for a tree or a gitlink.
+  optional int64 size = 6;
+  // The number of lines of a text blob the crawl scanned.
+  optional int64 lines = 7;
+  // Whether the blob is binary, when the crawl scanned it.
+  optional bool binary = 8;
+  // The language of the file, such as "Go". Empty when unknown.
+  string language = 9;
+  // Whether the path is vendored, generated, a test or documentation.
+  bool vendored = 10;
+  bool generated = 11;
+  bool test = 12;
+  bool documentation = 13;
+  // Where a symlink points.
+  string symlink_target = 14;
+  // The newest first-parent commit up to the request's commit that changed the entry.
+  CommitSummary last_change = 15;
+  // How many first-parent commits up to the request's commit changed the entry, and
+  // how many distinct authors made them.
+  int64 commits = 16;
+  int64 authors = 17;
+}
+
+// CommitSummary is a commit as a listing shows it.
+message CommitSummary {
+  // The commit id.
+  string commit = 1;
+  // When the author made it.
+  google.protobuf.Timestamp author_time = 2;
+  // The author's name.
+  string author = 3;
+  // The first line of the message.
+  string subject = 4;
+}
+
+// GetFileRequest is the input of GetFile.
+message GetFileRequest {
+  // The repository id or name. Optional when the lake has one repository.
+  string repo = 1;
+  // A full commit id; Resolve gives it.
+  string commit = 2;
+  // The path of a file, symlink or submodule.
+  string path = 3;
+}
+
+// GetFileResponse is the output of GetFile.
+message GetFileResponse {
+  // The commit and the file's tree entry with its history.
+  string commit = 1;
+  TreeEntry entry = 2;
+  // The authors who changed the file most along the first-parent history, at most 10.
+  repeated Owner owners = 3;
+  // The files changed most often in the same commits, at most 10.
+  repeated CoChange co_changes = 4;
+  // Where the bytes are: /raw/v1/<repo>/blob/<oid>?path=<path>. Empty for a gitlink.
+  string raw_url = 5;
+}
+
+// Owner is an author of a file.
+message Owner {
+  // The author's name and email.
+  string name = 1;
+  string email = 2;
+  // The number of first-parent commits by the author that changed the file.
+  int64 commits = 3;
+}
+
+// CoChange is a file changed in the same commits as another.
+message CoChange {
+  // The path.
+  string path = 1;
+  // The number of commits that changed both.
+  int64 commits = 2;
+}
+
+// ListHistoryRequest is the input of ListHistory.
+message ListHistoryRequest {
+  // The repository id or name. Optional when the lake has one repository.
+  string repo = 1;
+  // A full commit id to walk from; Resolve gives it.
+  string commit = 2;
+  // A file or a directory.
+  string path = 3;
+  // The next_page_token of the previous page. Empty for the first page.
+  string page_token = 4;
+  // The most commits in the page: 50 when 0, at most 1000.
+  int32 limit = 5;
+}
+
+// ListHistoryResponse is the output of ListHistory.
+message ListHistoryResponse {
+  // The commits, newest first along the first-parent chain.
+  repeated CommitSummary commits = 1;
+  // Pass it as page_token for the next page. Empty on the last page.
+  string next_page_token = 2;
+}
+
+// GetCommitRequest is the input of GetCommit.
+message GetCommitRequest {
+  // The repository id or name. Optional when the lake has one repository.
+  string repo = 1;
+  // A full commit id.
+  string commit = 2;
+}
+
+// GetCommitResponse is the output of GetCommit.
+message GetCommitResponse {
+  // The commit id and its tree id.
+  string commit = 1;
+  string tree = 2;
+  // The parent ids, first parent first.
+  repeated string parents = 3;
+  // Who wrote the change and who committed it.
+  Signature author = 4;
+  Signature committer = 5;
+  // The whole message.
+  string message = 6;
+  // The files changed against the first parent, by path.
+  repeated FileChange changes = 7;
+}
+
+// Signature is the author or the committer of a commit.
+message Signature {
+  // The name and email.
+  string name = 1;
+  string email = 2;
+  // When.
+  google.protobuf.Timestamp time = 3;
+  // The offset of the local time zone from UTC, in minutes.
+  int32 tz_minutes = 4;
+}
+
+// FileChange is a file a commit changed.
+message FileChange {
+  // A (added), D (deleted), M (modified) or T (type changed).
+  string status = 1;
+  // The path.
+  string path = 2;
+  // The mode and blob id before and after. Empty for the side that does not exist.
+  string old_mode = 3;
+  string new_mode = 4;
+  string old_oid = 5;
+  string new_oid = 6;
+}
+
+// WatchSnapshotsRequest is the input of WatchSnapshots.
+message WatchSnapshotsRequest {}
+
+// WatchSnapshotsResponse is the state of the lake at one manifest version.
+message WatchSnapshotsResponse {
+  // The manifest version the server reads. It grows with every publish.
+  int64 manifest_seq = 1;
+  // Each repository with its last snapshot.
+  repeated RepositorySnapshot repositories = 2;
+}
+
+// RepositorySnapshot is a repository and its last snapshot.
+message RepositorySnapshot {
+  // The repository id.
+  string repo = 1;
+  // The id of its last snapshot.
+  string snapshot = 2;
+}

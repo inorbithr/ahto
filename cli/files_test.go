@@ -52,16 +52,6 @@ func historyFixture(t *testing.T) string {
 	return w
 }
 
-// lsTree is `git ls-tree -r` of rev, limited to paths, as "mode oid path" lines.
-func lsTree(t *testing.T, w, rev string, paths ...string) []string {
-	t.Helper()
-	out := gittest.Git(t, w, append([]string{"-c", "core.quotePath=false", "ls-tree", "-r", "--format=%(objectmode) %(objectname) %(path)", rev, "--"}, paths...)...)
-	if out == "" {
-		return nil
-	}
-	return strings.Split(out, "\n")
-}
-
 // ahto files --at equals git ls-tree -r for refs, tags, commit and tree ids and path
 // prefixes; ahto history equals git log --no-renames --first-parent for every path and
 // directory the repository ever had.
@@ -76,12 +66,12 @@ func TestFilesHistoryMatchGit(t *testing.T) {
 	tag := gittest.Git(t, w, "rev-parse", "v1")
 	revs[tag] = tag
 	for at, rev := range revs {
-		if got, want := files("--at", at), lsTree(t, w, rev); !slices.Equal(got, want) {
+		if got, want := files("--at", at), gittest.LsTree(t, w, rev); !slices.Equal(got, want) {
 			t.Errorf("files --at %q\n%q\nls-tree -r %s\n%q", at, got, rev, want)
 		}
 	}
 	for _, p := range []string{"sub", "sub/", "sub/b.go", "dir with space", "su", "nope"} {
-		if got, want := files(p), lsTree(t, w, "HEAD", p); !slices.Equal(got, want) {
+		if got, want := files(p), gittest.LsTree(t, w, "HEAD", p); !slices.Equal(got, want) {
 			t.Errorf("files %q\n%q\nls-tree -r HEAD -- %q\n%q", p, got, p, want)
 		}
 	}
@@ -96,7 +86,7 @@ func TestFilesHistoryMatchGit(t *testing.T) {
 		if p == "" {
 			continue
 		}
-		if got, want := historyOf(t, ahto, p), gitLog(t, w, "HEAD", p); !slices.Equal(got, want) {
+		if got, want := historyOf(t, ahto, p), gittest.Log(t, w, "HEAD", p); !slices.Equal(got, want) {
 			t.Errorf("history %q\n%q\ngit log\n%q", p, got, want)
 		}
 	}
@@ -113,7 +103,7 @@ func TestFilesHistoryMatchGit(t *testing.T) {
 
 	// history --at starts the first-parent walk at a ref or a commit id, as git log <rev>.
 	for at, p := range map[string]string{"HEAD": "a.txt", "v1": "a.txt", "dev": "a.txt", "refs/heads/dev": "dev.txt", two: "sub"} {
-		if got, want := historyOf(t, ahto, "--at", at, p), gitLog(t, w, at, p); !slices.Equal(got, want) {
+		if got, want := historyOf(t, ahto, "--at", at, p), gittest.Log(t, w, at, p); !slices.Equal(got, want) {
 			t.Errorf("history --at %s %s\n%q\ngit log\n%q", at, p, got, want)
 		}
 	}
@@ -126,12 +116,12 @@ func TestFilesHistoryMatchGit(t *testing.T) {
 	ahto = ahtoOn(t, lakeDir)
 	ahto("crawl", "--commit", only, "--baseline", "none", w)
 	for _, at := range []string{"", "HEAD", only} {
-		if got, want := files("--at", at), lsTree(t, w, only); !slices.Equal(got, want) {
+		if got, want := files("--at", at), gittest.LsTree(t, w, only); !slices.Equal(got, want) {
 			t.Errorf("commit lake: files --at %q\n%q\nls-tree -r %s\n%q", at, got, only, want)
 		}
 	}
 	for _, p := range []string{"a.txt", "sub", "dev.txt"} {
-		if got, want := historyOf(t, ahto, p), gitLog(t, w, only, p); !slices.Equal(got, want) {
+		if got, want := historyOf(t, ahto, p), gittest.Log(t, w, only, p); !slices.Equal(got, want) {
 			t.Errorf("commit lake: history %s\n%q\ngit log\n%q", p, got, want)
 		}
 	}
@@ -156,7 +146,7 @@ func TestFilesHistoryMatchGitNetwork(t *testing.T) {
 		t.Fatalf("%d first-parent commits, want at least 76", len(commits))
 	}
 	for _, c := range commits {
-		if got, want := filesOf(t, ahto, "--at", c), lsTree(t, w, c); !slices.Equal(got, want) {
+		if got, want := filesOf(t, ahto, "--at", c), gittest.LsTree(t, w, c); !slices.Equal(got, want) {
 			t.Errorf("files --at %s: %d files, ls-tree -r: %d", c, len(got), len(want))
 		}
 	}
@@ -172,7 +162,7 @@ func TestFilesHistoryMatchGitNetwork(t *testing.T) {
 		check = append(check, paths[i*len(paths)/17])
 	}
 	for _, p := range check {
-		if got, want := historyOf(t, ahto, p), gitLog(t, w, "HEAD", p); !slices.Equal(got, want) || len(want) == 0 {
+		if got, want := historyOf(t, ahto, p), gittest.Log(t, w, "HEAD", p); !slices.Equal(got, want) || len(want) == 0 {
 			t.Errorf("history %q\n%q\ngit log\n%q", p, got, want)
 		}
 	}
@@ -205,13 +195,4 @@ func historyOf(t *testing.T, ahto func(args ...string) string, args ...string) [
 		got = append(got, d.Commit)
 	}
 	return got
-}
-
-// gitLog is `git log --no-renames --first-parent --format=%H rev -- path`.
-func gitLog(t *testing.T, w, rev, path string) []string {
-	t.Helper()
-	if out := gittest.Git(t, w, "log", "--no-renames", "--first-parent", "--format=%H", rev, "--", path); out != "" {
-		return strings.Split(out, "\n")
-	}
-	return nil
 }

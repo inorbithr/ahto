@@ -88,6 +88,13 @@ func (g *Gateway) ready(w http.ResponseWriter, _ *http.Request) {
 
 func (g *Gateway) restHandler() http.Handler { return http.HandlerFunc(g.rest) }
 
+// RESTHandler is the REST surface's handler, for a program that wraps it in a surface of
+// the same name.
+func (g *Gateway) RESTHandler() http.Handler { return g.restHandler() }
+
+// Write sends the problem as the gateway's surfaces do: JSON with its status.
+func (p Problem) Write(w http.ResponseWriter) { writeProblem(w, p) }
+
 // rest serves the route that matches the path and the verb.
 func (g *Gateway) rest(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.EscapedPath()

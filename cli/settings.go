@@ -12,6 +12,7 @@ import (
 	"github.com/0x19/ahto/src/config"
 	"github.com/0x19/ahto/src/lake"
 	"github.com/0x19/ahto/src/protocol"
+	"github.com/0x19/ahto/src/source"
 )
 
 // Settings is what the ahto command line loads: the base config and one section per
@@ -42,17 +43,33 @@ func (s Settings) Validate() error {
 	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate())
 }
 
-// gateway builds the gateway from the settings in the context.
-func gateway(ctx context.Context, cmd *ucli.Command) (*protocol.Gateway, error) {
+// gateway builds the gateway from the settings in the context, with the source service
+// over the lake (src/source). closeAll closes both.
+func gateway(ctx context.Context, cmd *ucli.Command) (g *protocol.Gateway, src *source.Server, closeAll func(), err error) {
 	cfg, _ := config.FromContext[Settings](ctx)
 	if cmd.IsSet("listen") {
 		cfg.Protocol.Listen = cmd.String("listen")
 	}
-	return protocol.New(ctx, cfg.Protocol, protocol.Options{
+	if src, err = source.New(cfg.Lake, cmd.Root().Version, log.Logger); err != nil {
+		return nil, nil, nil, err
+	}
+	local, err := src.Local()
+	if err != nil {
+		_ = src.Close()
+		return nil, nil, nil, err
+	}
+	g, err = protocol.New(ctx, cfg.Protocol, protocol.Options{
 		Version:     cmd.Root().Version,
 		Environment: string(cfg.Env),
 		Logger:      log.Logger,
+		Local:       []protocol.Local{local},
+		Surfaces:    src.Surfaces(),
 	})
+	if err != nil {
+		_ = src.Close()
+		return nil, nil, nil, err
+	}
+	return g, src, func() { g.Close(); _ = src.Close() }, nil
 }
 
 // ServeCommand returns the "serve" command, which runs the gateway until interrupted.
@@ -64,11 +81,12 @@ func ServeCommand() *ucli.Command {
 			&ucli.StringFlag{Name: "listen", Usage: "host:port to bind (or protocol.listen; default " + protocol.DefaultListen + ")"},
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
-			g, err := gateway(ctx, cmd)
+			g, src, closeAll, err := gateway(ctx, cmd)
 			if err != nil {
 				return err
 			}
-			defer g.Close()
+			defer closeAll()
+			src.Start()
 			return protocol.Serve(ctx, g)
 		},
 	}
@@ -81,11 +99,11 @@ func MCPToolsCommand() *ucli.Command {
 		Name:  "mcp-tools",
 		Usage: "print the MCP tools the gateway would list, as JSON",
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
-			g, err := gateway(ctx, cmd)
+			g, _, closeAll, err := gateway(ctx, cmd)
 			if err != nil {
 				return err
 			}
-			defer g.Close()
+			defer closeAll()
 			out, err := json.MarshalIndent(map[string]any{
 				"server": map[string]string{"name": protocol.ServerName, "version": cmd.Root().Version},
 				"tools":  g.Tools(),

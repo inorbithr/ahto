@@ -113,3 +113,24 @@ func FakeVersion(t testing.TB, v string) string {
 	t.Helper()
 	return FakeGit(t, "echo 'git version "+v+"'")
 }
+
+// LsTree is `git ls-tree -r` of paths at rev, one "<mode> <oid> <path>" line per entry,
+// with paths unquoted. Tests compare the lake with it.
+func LsTree(t testing.TB, dir, rev string, paths ...string) []string {
+	t.Helper()
+	return lines(Git(t, dir, append([]string{"-c", "core.quotePath=false", "ls-tree", "-r", "--format=%(objectmode) %(objectname) %(path)", rev, "--"}, paths...)...))
+}
+
+// Log is the ids of `git log --no-renames --first-parent` of path from rev, newest
+// first. Tests compare the lake's history with it.
+func Log(t testing.TB, dir, rev, path string) []string {
+	t.Helper()
+	return lines(Git(t, dir, "log", "--no-renames", "--first-parent", "--format=%H", rev, "--", path))
+}
+
+func lines(out string) []string {
+	if out == "" {
+		return nil
+	}
+	return strings.Split(out, "\n")
+}

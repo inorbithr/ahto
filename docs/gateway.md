@@ -5,9 +5,9 @@ it serves every rpc on one port as an MCP tool, a REST route, a JSON-RPC method,
 field, a WebSocket call, an MQTT topic and a gRPC method, with an OpenAPI document for the
 routes. There is no authentication; see the Security section of the [README](../README.md#security).
 
-With no configuration there is one backend, `base`, which runs inside the process. It has
-four rpcs (`Ping`, `GetInfo`, `ListServices`, `Watch`; see `proto/ahto/base/v1/base.proto`),
-enough to try every surface.
+With no configuration there are two backends, both inside the process. `base` has four rpcs
+(`Ping`, `GetInfo`, `ListServices`, `Watch`; see `proto/ahto/base/v1/base.proto`), enough to
+try every surface. `source` reads the lake: see [The source service](#the-source-service).
 
 ## Surfaces
 
@@ -130,6 +130,50 @@ mise run mcp:tools    # print the tool table as JSON, serve nothing
 Each rpc is one tool. Its description is the comment of the rpc in the proto file, and its
 input schema is built from the request message. A server stream is collected into one
 answer, up to the limits in `protocol.streams` or `protocol.mcp`.
+
+## The source service
+
+`ahto serve` also serves the lake (`--lake` or `lake.dir`) as `ahto.source.v1.SourceService`
+(`proto/ahto/source/v1/source.proto`, RFC 0005), for a code browser and for agents. It
+holds one DuckDB engine, opened read-only and locked down (RFC 0004), checks the lake's
+manifest every second and swaps to a new engine when a crawl or `storage gc` publishes;
+calls in flight finish on the old engine. With no lake the calls answer `Unavailable`
+until one appears.
+
+| Rpc | REST | Takes | Cached |
+|---|---|---|---|
+| `ListRepositories` | `GET /v1/source/repositories` | | no |
+| `Resolve` | `GET /v1/source/resolve` | `repo`, `rev` (branch, tag, `HEAD` or id; empty is the default branch), `path` | no |
+| `GetTree` | `GET /v1/source/tree` | `repo`, `commit`, `path` | yes |
+| `GetFile` | `GET /v1/source/file` | `repo`, `commit`, `path` | yes |
+| `ListHistory` | `GET /v1/source/history` | `repo`, `commit`, `path`, `page_token`, `limit` (default 50, at most 1,000) | yes |
+| `GetCommit` | `GET /v1/source/commit` | `repo`, `commit` | yes |
+| `WatchSnapshots` | `GET /v1/source/snapshots/watch` | | no; a stream of published snapshots |
+
+`repo` is the repository's id or name. `commit` must be a full commit id: resolve a branch
+or tag with `Resolve` first. An answer named by a commit id never changes, so the REST
+answers of the cached rpcs carry `Cache-Control: public, max-age=31536000, immutable` and
+an `ETag`, and a request with that `If-None-Match` gets `304`. Errors carry no cache
+headers.
+
+```sh
+curl '127.0.0.1:8080/v1/source/resolve?repo=github.com/golang/example&rev=master&path=hello'
+curl '127.0.0.1:8080/v1/source/tree?repo=github.com/golang/example&commit=<id>&path=hello'
+```
+
+The bytes of a file are not in `GetFile`; its `raw_url` points at the raw surface:
+
+```sh
+curl '127.0.0.1:8080/raw/v1/<repo>/blob/<blob id>?path=hello/hello.go'
+curl -H 'Range: bytes=0-99' '127.0.0.1:8080/raw/v1/<repo>/blob/<blob id>'   # 206
+```
+
+`/raw` takes `GET` and `HEAD`, answers ranges, and sends the immutable headers with the
+blob id as the `ETag`. `path` only picks the content type. Images, audio, video, PDF, Wasm,
+zip and gzip go out as their type; every other blob is `text/plain` when it is UTF-8, else
+`application/octet-stream`, so HTML and SVG in a repository never run as a page on the
+gateway's origin (`nosniff` and a `sandbox` content security policy as well). Each
+repository has one held `git cat-file` process, so its blobs are read one at a time.
 
 ## Configuration
 

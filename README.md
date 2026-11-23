@@ -151,7 +151,7 @@ code 75, or first waits as long as `--lock-timeout` says.
 | `doctor` | check Git, the lake and DuckDB |
 | `version` | the versions of ahto, Go, Git, DuckDB and the lake schema |
 | `config` | print the settings in effect |
-| `serve`, `mcp-tools` | run the [gateway](docs/gateway.md), or print its MCP tools |
+| `serve`, `mcp-tools` | run the [gateway](docs/gateway.md), with the lake as the [source service](docs/gateway.md#the-source-service) for a code browser and agents, or print its MCP tools |
 | `migrate` | schema migrations of configured databases ([adapters](docs/adapters.md#migrations)) |
 
 `ahto <command> --help` shows the options of each.

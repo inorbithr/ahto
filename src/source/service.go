@@ -1,0 +1,256 @@
+package source
+
+import (
+	"context"
+	"net/url"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
+	"github.com/0x19/ahto/src/query"
+)
+
+// History pages: the default and the largest.
+const (
+	defaultLimit = 50
+	maxLimit     = 1000
+)
+
+// ListRepositories lists the repositories that are not removed, by name.
+func (s *Server) ListRepositories(ctx context.Context, _ *sourcev1.ListRepositoriesRequest) (*sourcev1.ListRepositoriesResponse, error) {
+	st, release, err := s.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	out := &sourcev1.ListRepositoriesResponse{}
+	for _, row := range st.live {
+		repo := &sourcev1.Repository{Id: row.RepoID, Name: row.DisplayName, IdentityKey: row.IdentityKey, ObjectFormat: row.ObjectFormat}
+		if r, ok := st.repos[row.RepoID]; ok {
+			repo.LastSnapshot = r.Snapshot
+			if repo.DefaultBranch, err = r.DefaultBranch(ctx); err != nil {
+				return nil, grpcError(err)
+			}
+		}
+		out.Repositories = append(out.Repositories, repo)
+	}
+	return out, nil
+}
+
+// Resolve turns a rev and a path into a commit id and what the path names.
+func (s *Server) Resolve(ctx context.Context, req *sourcev1.ResolveRequest) (*sourcev1.ResolveResponse, error) {
+	st, release, err := s.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	r, err := st.repo(req.GetRepo())
+	if err != nil {
+		return nil, err
+	}
+	o, err := r.Resolve(ctx, req.GetRev(), req.GetPath())
+	if err != nil {
+		return nil, grpcError(err)
+	}
+	return &sourcev1.ResolveResponse{Repo: r.Row.RepoID, Commit: string(o.Commit), Object: o.OID, Kind: o.Kind, Mode: o.Mode, Path: o.Path, Snapshot: r.Snapshot}, nil
+}
+
+// GetTree lists a directory at a commit.
+func (s *Server) GetTree(ctx context.Context, req *sourcev1.GetTreeRequest) (*sourcev1.GetTreeResponse, error) {
+	return cached(ctx, s, "GetTree", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.GetTreeResponse, error) {
+		commit, err := commitArg(req.GetCommit())
+		if err != nil {
+			return nil, err
+		}
+		o, entries, err := r.Tree(ctx, commit, req.GetPath())
+		if err != nil {
+			return nil, err
+		}
+		out := &sourcev1.GetTreeResponse{Commit: string(commit), Path: o.Path, Tree: o.OID, Entries: make([]*sourcev1.TreeEntry, 0, len(entries))}
+		for _, e := range entries {
+			out.Entries = append(out.Entries, treeEntry(e))
+		}
+		return out, nil
+	})
+}
+
+// GetFile returns a file at a commit with its owners and co-changes.
+func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*sourcev1.GetFileResponse, error) {
+	return cached(ctx, s, "GetFile", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.GetFileResponse, error) {
+		commit, err := commitArg(req.GetCommit())
+		if err != nil {
+			return nil, err
+		}
+		f, err := r.File(ctx, commit, req.GetPath())
+		if err != nil {
+			return nil, err
+		}
+		out := &sourcev1.GetFileResponse{Commit: string(commit), Entry: treeEntry(f.Entry)}
+		for _, o := range f.Owners {
+			out.Owners = append(out.Owners, &sourcev1.Owner{Name: deref(o.Name), Email: deref(o.Email), Commits: o.Commits})
+		}
+		for _, c := range f.CoChanges {
+			out.CoChanges = append(out.CoChanges, &sourcev1.CoChange{Path: c.Path, Commits: c.Commits})
+		}
+		if f.Entry.Kind != "gitlink" && f.Entry.Kind != "tree" {
+			out.RawUrl = RawURL(r.Row.RepoID, f.Entry.OID, f.Entry.Path)
+		}
+		return out, nil
+	})
+}
+
+// RawURL is where the bytes of a blob are, with the path that names the content type.
+func RawURL(repo, oid, path string) string {
+	u := rawPath + url.PathEscape(repo) + "/blob/" + oid
+	if path != "" {
+		u += "?path=" + url.QueryEscape(path)
+	}
+	return u
+}
+
+// ListHistory lists the first-parent commits that change a path, a page at a time.
+func (s *Server) ListHistory(ctx context.Context, req *sourcev1.ListHistoryRequest) (*sourcev1.ListHistoryResponse, error) {
+	limit := int(req.GetLimit())
+	switch {
+	case limit == 0:
+		limit = defaultLimit
+	case limit < 0 || limit > maxLimit:
+		return nil, status.Errorf(codes.InvalidArgument, "limit %d is outside 0 to %d", limit, maxLimit)
+	}
+	return cached(ctx, s, "ListHistory", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.ListHistoryResponse, error) {
+		commit, err := commitArg(req.GetCommit())
+		if err != nil {
+			return nil, err
+		}
+		commits, next, err := r.History(ctx, commit, req.GetPath(), req.GetPageToken(), limit)
+		if err != nil {
+			return nil, err
+		}
+		out := &sourcev1.ListHistoryResponse{NextPageToken: next, Commits: make([]*sourcev1.CommitSummary, 0, len(commits))}
+		for i := range commits {
+			out.Commits = append(out.Commits, commitSummary(&commits[i]))
+		}
+		return out, nil
+	})
+}
+
+// GetCommit returns a commit and its changes against its first parent.
+func (s *Server) GetCommit(ctx context.Context, req *sourcev1.GetCommitRequest) (*sourcev1.GetCommitResponse, error) {
+	return cached(ctx, s, "GetCommit", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.GetCommitResponse, error) {
+		commit, err := commitArg(req.GetCommit())
+		if err != nil {
+			return nil, err
+		}
+		c, err := r.Commit(ctx, commit)
+		if err != nil {
+			return nil, err
+		}
+		out := &sourcev1.GetCommitResponse{Commit: c.Commit, Tree: c.Tree, Parents: c.Parents,
+			Author: signature(c.Author), Committer: signature(c.Committer), Message: deref(c.Message)}
+		for _, ch := range c.Changes {
+			out.Changes = append(out.Changes, &sourcev1.FileChange{Status: ch.Status, Path: deref(ch.Path),
+				OldMode: deref(ch.OldMode), NewMode: deref(ch.NewMode), OldOid: deref(ch.OldOID), NewOid: deref(ch.NewOID)})
+		}
+		return out, nil
+	})
+}
+
+// WatchSnapshots sends the state of the lake, then again after each publish.
+func (s *Server) WatchSnapshots(_ *sourcev1.WatchSnapshotsRequest, stream grpc.ServerStreamingServer[sourcev1.WatchSnapshotsResponse]) error {
+	ctx := stream.Context()
+	for {
+		st, release, err := s.acquire(ctx)
+		if err != nil {
+			return err
+		}
+		msg := &sourcev1.WatchSnapshotsResponse{ManifestSeq: st.seq}
+		for _, row := range st.live {
+			if r, ok := st.repos[row.RepoID]; ok {
+				msg.Repositories = append(msg.Repositories, &sourcev1.RepositorySnapshot{Repo: row.RepoID, Snapshot: r.Snapshot})
+			}
+		}
+		gone := st.gone
+		release()
+		if err := stream.Send(msg); err != nil {
+			return err
+		}
+		select {
+		case <-gone:
+		case <-ctx.Done():
+			return nil
+		case <-s.ctx.Done():
+			return nil
+		}
+	}
+}
+
+// cached answers a call whose answer never changes from the state's cache, or calls fn
+// and keeps what it returns.
+func cached[T proto.Message](ctx context.Context, s *Server, method, repo string, req proto.Message, fn func(*state, *query.Repo) (T, error)) (T, error) {
+	var zero T
+	st, release, err := s.acquire(ctx)
+	if err != nil {
+		return zero, err
+	}
+	defer release()
+	r, err := st.repo(repo)
+	if err != nil {
+		return zero, err
+	}
+	key, err := proto.MarshalOptions{Deterministic: true}.Marshal(req)
+	if err != nil {
+		return zero, grpcError(err)
+	}
+	k := method + "\x00" + r.Row.RepoID + "\x00" + string(key)
+	if v, ok := st.cache.get(k); ok {
+		return v.(T), nil
+	}
+	out, err := fn(st, r)
+	if err != nil {
+		return zero, grpcError(err)
+	}
+	st.cache.add(k, out)
+	return out, nil
+}
+
+func treeEntry(e query.Entry) *sourcev1.TreeEntry {
+	out := &sourcev1.TreeEntry{Name: e.Name, Path: e.Path, Kind: e.Kind, Mode: e.Mode, Oid: e.OID,
+		Size: e.Size, Lines: e.Lines, Binary: e.Binary, Language: deref(e.Language),
+		Vendored: e.Vendored, Generated: e.Generated, Test: e.Test, Documentation: e.Documentation,
+		SymlinkTarget: deref(e.SymlinkTarget), Commits: e.Commits, Authors: e.Authors}
+	if e.Last != nil {
+		out.LastChange = commitSummary(e.Last)
+	}
+	return out
+}
+
+func commitSummary(c *query.CommitSummary) *sourcev1.CommitSummary {
+	out := &sourcev1.CommitSummary{Commit: c.Commit, Author: deref(c.Author), Subject: deref(c.Subject)}
+	if c.AuthorTS != nil {
+		out.AuthorTime = timestamppb.New(time.Unix(*c.AuthorTS, 0))
+	}
+	return out
+}
+
+func signature(sig query.Signature) *sourcev1.Signature {
+	out := &sourcev1.Signature{Name: deref(sig.Name), Email: deref(sig.Email)}
+	if sig.TS != nil {
+		out.Time = timestamppb.New(time.Unix(*sig.TS, 0))
+	}
+	if sig.TZ != nil {
+		out.TzMinutes = int32(*sig.TZ)
+	}
+	return out
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}

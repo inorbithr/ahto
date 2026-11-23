@@ -1,0 +1,312 @@
+// Package source is the SourceService of atlas/rfc/0005: the crawled repositories of the
+// lake as a code browser reads them. `ahto serve` registers it with the gateway as a
+// protocol.Local, with the /raw surface for file bytes and cache headers on the REST
+// answers that never change.
+//
+// The server holds one query engine over the lake, locked down (atlas/rfc/0004, Safety).
+// It looks at the lake's manifest every PollInterval; when a crawl or storage gc published
+// a new one, it opens a second engine and swaps it in. Calls in flight finish on the old
+// engine, which then closes.
+package source
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/rs/zerolog"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/0x19/ahto/src/crawl"
+	"github.com/0x19/ahto/src/git"
+	"github.com/0x19/ahto/src/lake"
+	"github.com/0x19/ahto/src/pb"
+	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
+	"github.com/0x19/ahto/src/protocol"
+	"github.com/0x19/ahto/src/query"
+)
+
+// PollInterval is how often the server looks for a new manifest.
+const PollInterval = time.Second
+
+// Name is the backend name: the rpcs are source_get_tree and so on.
+const Name = "source"
+
+// Server is the SourceService over the lake of its settings.
+type Server struct {
+	sourcev1.UnimplementedSourceServiceServer
+
+	settings lake.Settings
+	version  string
+	logger   zerolog.Logger
+	runner   *git.Runner
+
+	ctx    context.Context // lives until Close; the held cat-file streams run under it
+	cancel context.CancelFunc
+	poll   sync.WaitGroup
+
+	load    sync.Mutex // one refresh at a time
+	lastErr string     // the last refresh error logged, so a missing lake logs once
+
+	mu  sync.RWMutex
+	cur *state
+
+	blobs blobs
+}
+
+// state is one manifest version of the lake and the engine over it.
+type state struct {
+	seq     int64
+	lakeID  string
+	lake    *lake.Lake
+	engine  *query.Engine
+	catalog *crawl.Catalog
+	// repos are the repositories that are not removed and have a snapshot, by id.
+	repos map[string]*query.Repo
+	// live are the repositories that are not removed, by name.
+	live []lake.RepositoryRow
+	// err is why there is no engine, such as lake.ErrNoLake.
+	err error
+	// gone is closed when a newer state replaces this one.
+	gone  chan struct{}
+	users sync.WaitGroup
+	cache *lru
+}
+
+// New returns a server over the lake of s. It opens nothing until Start or the first
+// call; version goes into the ETags of the REST answers.
+func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error) {
+	runner, err := git.NewRunner(s.Git, git.Target{})
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Server{settings: s, version: version, logger: logger, runner: runner, ctx: ctx, cancel: cancel,
+		blobs: blobs{held: map[string]*heldStream{}}}, nil
+}
+
+// Local is the server as a backend of the gateway.
+func (s *Server) Local() (protocol.Local, error) {
+	files, err := pb.Files()
+	if err != nil {
+		return protocol.Local{}, err
+	}
+	return protocol.Local{Name: Name, Desc: &sourcev1.SourceService_ServiceDesc, Impl: s, Files: files}, nil
+}
+
+// Surfaces are /raw/v1/ and the REST surface with the immutable cache headers.
+func (s *Server) Surfaces() []protocol.Surface {
+	return []protocol.Surface{s.rawSurface(), s.restSurface()}
+}
+
+// Start opens the engine and looks for a new manifest every PollInterval until Close.
+// A lake that is missing or fails to open is logged; the calls answer Unavailable until
+// a crawl makes it.
+func (s *Server) Start() {
+	_ = s.refresh(s.ctx)
+	s.poll.Add(1)
+	go func() {
+		defer s.poll.Done()
+		t := time.NewTicker(PollInterval)
+		defer t.Stop()
+		for {
+			select {
+			case <-s.ctx.Done():
+				return
+			case <-t.C:
+				_ = s.refresh(s.ctx)
+			}
+		}
+	}()
+}
+
+// Close stops the polling, waits for the calls in flight and closes the engine and the
+// held streams.
+func (s *Server) Close() error {
+	s.cancel()
+	s.poll.Wait()
+	s.mu.Lock()
+	old := s.cur
+	s.cur = &state{err: errors.New("the server is closed"), gone: make(chan struct{})}
+	s.mu.Unlock()
+	if old != nil {
+		close(old.gone)
+		old.retire()
+	}
+	s.blobs.reset()
+	return nil
+}
+
+// refresh opens the lake and swaps in a new state when its manifest changed.
+func (s *Server) refresh(ctx context.Context) error {
+	s.load.Lock()
+	defer s.load.Unlock()
+	st, err := s.open(ctx)
+	if err != nil {
+		if msg := err.Error(); msg != s.lastErr {
+			s.lastErr = msg
+			s.logger.Warn().Err(err).Str("lake", s.settings.Dir).Msg("source: the lake is not readable")
+		}
+		if cur := s.peek(); cur == nil || cur.engine == nil {
+			s.swap(&state{err: err, gone: make(chan struct{})})
+		}
+		return err
+	}
+	s.lastErr = ""
+	if st != nil {
+		s.swap(st)
+		s.logger.Info().Int64("manifest_seq", st.seq).Int("repositories", len(st.repos)).Msg("source: serving a new manifest")
+	}
+	return nil
+}
+
+// open returns the state of the lake's current manifest, or nil when it is the one the
+// server holds.
+func (s *Server) open(ctx context.Context) (*state, error) {
+	l, err := lake.Open(ctx, s.settings, lake.Read)
+	if err != nil {
+		return nil, err
+	}
+	m := l.Current()
+	if cur := s.peek(); cur != nil && cur.engine != nil && cur.seq == m.Seq && cur.lakeID == m.LakeID {
+		_ = l.Close()
+		return nil, nil
+	}
+	st := &state{seq: m.Seq, lakeID: m.LakeID, lake: l, repos: map[string]*query.Repo{}, gone: make(chan struct{}), cache: newLRU(cacheEntries)}
+	fail := func(err error) (*state, error) {
+		if st.engine != nil {
+			_ = st.engine.Close()
+		}
+		_ = l.Close()
+		return nil, err
+	}
+	if st.catalog, err = crawl.LoadCatalog(l); err != nil {
+		return fail(err)
+	}
+	if st.engine, err = query.Open(ctx, l); err != nil {
+		return fail(err)
+	}
+	if err := st.engine.LockDown(ctx); err != nil {
+		return fail(err)
+	}
+	for _, row := range st.catalog.Repos() {
+		if row.RemovedRun != nil {
+			continue
+		}
+		st.live = append(st.live, row)
+		if r, err := st.engine.Repo(row); err == nil {
+			st.repos[row.RepoID] = r
+		}
+	}
+	return st, nil
+}
+
+// peek is the current state, nil before the first refresh.
+func (s *Server) peek() *state {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.cur
+}
+
+// swap makes st current and retires the state it replaces once its calls are done.
+func (s *Server) swap(st *state) {
+	s.mu.Lock()
+	old := s.cur
+	s.cur = st
+	s.mu.Unlock()
+	if old != nil {
+		close(old.gone)
+		go old.retire()
+	}
+	// A held cat-file process finds objects added after it started, but a new manifest
+	// may follow a gc that repacked the mirror: start over.
+	s.blobs.reset()
+}
+
+// retire waits for the calls on the state, then closes its engine and lake.
+func (st *state) retire() {
+	st.users.Wait()
+	if st.engine != nil {
+		_ = st.engine.Close()
+	}
+	if st.lake != nil {
+		_ = st.lake.Close()
+	}
+}
+
+// acquire returns the current state for one call; release gives it back. It fails with
+// Unavailable while there is no lake to read.
+func (s *Server) acquire(ctx context.Context) (*state, func(), error) {
+	get := func() *state {
+		s.mu.RLock()
+		defer s.mu.RUnlock()
+		if s.cur != nil {
+			s.cur.users.Add(1)
+		}
+		return s.cur
+	}
+	st := get()
+	if st == nil {
+		_ = s.refresh(ctx)
+		if st = get(); st == nil {
+			return nil, nil, status.Error(codes.Unavailable, "the lake is not open")
+		}
+	}
+	if st.engine == nil {
+		st.users.Done()
+		msg := "the lake is not readable"
+		if st.err != nil {
+			msg = st.err.Error()
+		}
+		return nil, nil, status.Error(codes.Unavailable, msg)
+	}
+	return st, st.users.Done, nil
+}
+
+// repo is the repository a request names, or the only one when name is empty.
+func (st *state) repo(name string) (*query.Repo, error) {
+	row, err := st.catalog.Select(name, "repo")
+	if err != nil {
+		return nil, status.Error(codes.NotFound, err.Error())
+	}
+	r, ok := st.repos[row.RepoID]
+	if !ok {
+		if row.RemovedRun != nil {
+			return nil, status.Errorf(codes.NotFound, "%s was removed from the lake", row.DisplayName)
+		}
+		return nil, status.Errorf(codes.NotFound, "%s has no snapshot yet; crawl it first", row.DisplayName)
+	}
+	return r, nil
+}
+
+// grpcError is err as a gRPC status: what is not in the lake is NotFound, a bad
+// argument InvalidArgument, anything else Internal.
+func grpcError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if _, ok := status.FromError(err); ok {
+		return err
+	}
+	switch {
+	case errors.Is(err, query.ErrNotInLake):
+		return status.Error(codes.NotFound, err.Error())
+	case errors.Is(err, query.ErrInvalid):
+		return status.Error(codes.InvalidArgument, err.Error())
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return status.FromContextError(err).Err()
+	}
+	return status.Error(codes.Internal, err.Error())
+}
+
+// commitArg is a full commit id, as the rpcs whose answers never change take it.
+func commitArg(commit string) (git.OID, error) {
+	o, _, err := git.ParseOID(commit)
+	if err != nil {
+		return "", status.Error(codes.InvalidArgument, fmt.Sprintf("commit %q is not a full commit id; Resolve turns a branch, tag or HEAD into one", commit))
+	}
+	return o, nil
+}
