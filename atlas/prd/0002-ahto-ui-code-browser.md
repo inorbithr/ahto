@@ -239,7 +239,16 @@ Proof on 2026-11-23:
     53021d5c and `changes: []`.
   - `resolve` for `hello` returned kind `tree`.
   - `snapshots/watch` sent `manifest_seq` 5 for the one repository.
-- There was no visual check in a browser.
+- Browser check (2026-11-23, headless Chrome at 1400x900 against the dev server on :8081 and the
+  live lake): the repositories list, the root folder with its README, `hello/hello.go`, the history
+  of `hello` and commit 7f05d217 all render with live data. History and changed files show their
+  empty states. Notes:
+  - A deep link must encode the repository as one segment
+    (`#/code/github.com%2Fgolang%2Fexample/tree/HEAD/`). A plain `github.com/golang/example` in
+    the address shows "This is not a code address". The app builds its own links correctly.
+  - The README renders a linked badge (`[![Go Reference](...)](...)`) as literal text.
+  - Headless Chrome with `--virtual-time-budget` never finishes, because the `snapshots/watch`
+    stream stays open. Use `--timeout=6000` instead.
 
 Known limits:
 
@@ -254,3 +263,4 @@ Known limits:
 - 2026-11-23: opened with `iohr atlas new`; plan, decisions and URL scheme written.
 - 2026-11-23: chunks 1 to 3 built (see Built); chunk 4 left for later.
 - 2026-11-23: chunk 4 built: history, the commit page, live updates and one Reload (526ff85).
+- 2026-11-23: browser check of all five pages against the live lake (see chunk 4's proof).
