@@ -12,7 +12,7 @@ import { Activity, Code, Columns3, FolderGit2, House, Info, LifeBuoy, Maximize2,
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AhtoLogo } from "./brand.tsx";
 import { formatCode, parseCode } from "./code-route.ts";
-import { setDevMode, useDevMode } from "./devmode.ts";
+import { SIMPLE_MODE, setDevMode, useDevMode } from "./devmode.ts";
 import { useNav } from "./nav.tsx";
 import { flatOrder, SECTION_NAMES, SECTIONS, type NavSpec, type SectionId } from "./nav-layout.ts";
 import { NotifyBell, useNotifications } from "./notifications.tsx";
@@ -357,7 +357,7 @@ export function App() {
           <div className="flex items-center gap-2">
             {actions}
             <LakeLive />
-            <DevSwitch on />
+            {SIMPLE_MODE ? <DevSwitch on /> : null}
           </div>
         }
         sidebarTop={(rail) => (

@@ -22,7 +22,14 @@ export function setDevMode(next: boolean) {
   listeners.forEach((l) => l());
 }
 
-export const devModeOn = (): boolean => on;
+/**
+ * Simple mode is parked (owner, 2026-11-23: "disable for now non developer mode without removing
+ * it"). While this is false the app is always in Developer mode and the switches are hidden; set it
+ * back to true to bring Simple mode and its switches back as they were.
+ */
+export const SIMPLE_MODE = false;
+
+export const devModeOn = (): boolean => !SIMPLE_MODE || on;
 
 export function onDevMode(l: () => void): () => void {
   listeners.add(l);

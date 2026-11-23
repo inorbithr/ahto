@@ -12,7 +12,7 @@ import { cn } from "@inorbithr/ui/frame/cn";
 import { CircleAlert, Code, Database, Info, Monitor, Network, Search, SlidersHorizontal, X } from "lucide-react";
 import { type ComponentType, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { Gateway } from "../api.ts";
-import { setDevMode, useDevMode } from "../devmode.ts";
+import { SIMPLE_MODE, setDevMode, useDevMode } from "../devmode.ts";
 import { NAV_KEY } from "../nav-layout.ts";
 import { NeedsYou } from "../needs-you.tsx";
 import { type Need, useNotifications } from "../notifications.tsx";
@@ -328,16 +328,18 @@ function InterfacePane({ dev }: { dev: boolean }) {
   };
   return (
     <Card className={GLASS} bodyClass="p-0">
-      <div className="flex items-center gap-4 px-4 py-3">
-        <div className="min-w-0 flex-1">
-          <p className="text-[13.5px] font-medium">Developer mode</p>
-          <p className="text-muted-foreground text-[12.5px]">
-            Every page in a sidebar you can reorder, pin and hide, and every setting's key and Info panel open. Off is Simple mode, a top bar.
-          </p>
+      {SIMPLE_MODE ? (
+        <div className="flex items-center gap-4 border-b px-4 py-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-[13.5px] font-medium">Developer mode</p>
+            <p className="text-muted-foreground text-[12.5px]">
+              Every page in a sidebar you can reorder, pin and hide, and every setting's key and Info panel open. Off is Simple mode, a top bar.
+            </p>
+          </div>
+          <Switch on={dev} label="Developer mode" onChange={setDevMode} />
         </div>
-        <Switch on={dev} label="Developer mode" onChange={setDevMode} />
-      </div>
-      <div className="flex items-center gap-4 border-t px-4 py-3">
+      ) : null}
+      <div className="flex items-center gap-4 px-4 py-3">
         <div className="min-w-0 flex-1">
           <p className="text-[13.5px] font-medium">Reset the layout</p>
           <p className="text-muted-foreground text-[12.5px]">
