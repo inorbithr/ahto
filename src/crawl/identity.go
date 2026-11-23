@@ -1,0 +1,209 @@
+package crawl
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"sort"
+
+	"github.com/google/uuid"
+
+	"github.com/0x19/ahto/src/lake"
+)
+
+// Catalog is the repositories and remotes of a lake's current manifest (atlas/rfc/0004,
+// Incremental and dedup design). A repository is found by the identity key of its URL;
+// `--as` names one by id or display name, or forces a new one.
+type Catalog struct {
+	repos   map[string]lake.RepositoryRow
+	remotes []lake.RemoteRow
+}
+
+// AsNew is the --as value that forces a new repository.
+const AsNew = "new"
+
+// LoadCatalog reads the repositories and remotes tables of the current manifest. For a
+// repository the row with the highest row_seq wins.
+func LoadCatalog(l *lake.Lake) (*Catalog, error) {
+	c := &Catalog{repos: map[string]lake.RepositoryRow{}}
+	repos, err := lake.ReadTable[lake.RepositoryRow](l, lake.TableRepositories)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range repos {
+		if old, ok := c.repos[r.RepoID]; !ok || r.RowSeq > old.RowSeq {
+			c.repos[r.RepoID] = r
+		}
+	}
+	if c.remotes, err = lake.ReadTable[lake.RemoteRow](l, lake.TableRemotes); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// Repos returns the latest row of every repository, removed ones too, by display name.
+func (c *Catalog) Repos() []lake.RepositoryRow {
+	out := make([]lake.RepositoryRow, 0, len(c.repos))
+	for _, r := range c.repos {
+		out = append(out, r)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].DisplayName != out[j].DisplayName {
+			return out[i].DisplayName < out[j].DisplayName
+		}
+		return out[i].RepoID < out[j].RepoID
+	})
+	return out
+}
+
+// Remotes returns the remotes of a repository, by URL.
+func (c *Catalog) Remotes(repoID string) []lake.RemoteRow {
+	var out []lake.RemoteRow
+	for _, r := range c.remotes {
+		if r.RepoID == repoID {
+			out = append(out, r)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].URL < out[j].URL })
+	return out
+}
+
+// Find returns the repository that name names: its id, or its display name when exactly
+// one repository that is not removed has it.
+func (c *Catalog) Find(name string) (lake.RepositoryRow, error) {
+	if r, ok := c.repos[name]; ok {
+		return r, nil
+	}
+	var found []lake.RepositoryRow
+	for _, r := range c.Repos() {
+		if r.RemovedRun == nil && (r.DisplayName == name || r.IdentityKey == name) {
+			found = append(found, r)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return lake.RepositoryRow{}, fmt.Errorf("no repository %q in the lake; `ahto repo list` lists them", name)
+	case 1:
+		return found[0], nil
+	}
+	return lake.RepositoryRow{}, fmt.Errorf("%d repositories are named %q; name one by its id", len(found), name)
+}
+
+// byIdentity returns the repository that is not removed with the identity key.
+func (c *Catalog) byIdentity(key string) (lake.RepositoryRow, bool) {
+	for _, r := range c.Repos() {
+		if r.RemovedRun == nil && r.IdentityKey == key {
+			return r, true
+		}
+	}
+	return lake.RepositoryRow{}, false
+}
+
+// remote returns the remote of a repository with the fetch URL.
+func (c *Catalog) remote(repoID, url string) (lake.RemoteRow, bool) {
+	for _, r := range c.remotes {
+		if r.RepoID == repoID && r.URL == url {
+			return r, true
+		}
+	}
+	return lake.RemoteRow{}, false
+}
+
+// identity is what a crawl writes to repositories and remotes, if anything.
+type identity struct {
+	repo      lake.RepositoryRow
+	remote    lake.RemoteRow
+	newRepo   bool
+	newRemote bool
+}
+
+// resolve finds or creates the repository and remote of a crawl. as is the --as value.
+// A new repository takes the object format of the remote; an existing one must have it.
+func (c *Catalog) resolve(key string, remote lake.RemoteRow, format, as, runID string) (identity, error) {
+	var id identity
+	var ok bool
+	switch as {
+	case "":
+		id.repo, ok = c.byIdentity(key)
+	case AsNew:
+	default:
+		r, err := c.Find(as)
+		if err != nil {
+			return id, fmt.Errorf("--as: %w", err)
+		}
+		if r.RemovedRun != nil {
+			return id, fmt.Errorf("--as: repository %s was removed", r.RepoID)
+		}
+		id.repo, ok = r, true
+	}
+	if !ok {
+		u, err := uuid.NewV7()
+		if err != nil {
+			return id, err
+		}
+		id.newRepo = true
+		id.repo = lake.RepositoryRow{
+			RepoID: u.String(), IdentityKey: key, DisplayName: key, ObjectFormat: format, CreatedRun: runID,
+		}
+	} else if id.repo.ObjectFormat != format {
+		return id, fmt.Errorf("repository %s has object format %s, but the remote has %s", id.repo.DisplayName, id.repo.ObjectFormat, format)
+	}
+	if r, found := c.remote(id.repo.RepoID, remote.URL); found {
+		id.remote = r
+		return id, nil
+	}
+	u, err := uuid.NewV7()
+	if err != nil {
+		return id, err
+	}
+	remote.RemoteID, remote.RepoID, remote.FirstRun = u.String(), id.repo.RepoID, runID
+	id.remote, id.newRemote = remote, true
+	return id, nil
+}
+
+// Remove takes the repository that name names out of the lake (repo rm): a repositories
+// row with removed_run set, the manifest state Removed, and its mirror deleted once the
+// run is published. Its object rows stay until a reachability GC (atlas/rfc/0004,
+// critical review item 2); views hide its repository-scoped rows.
+func Remove(ctx context.Context, l *lake.Lake, name string) (lake.RepositoryRow, error) {
+	c, err := LoadCatalog(l)
+	if err != nil {
+		return lake.RepositoryRow{}, err
+	}
+	repo, err := c.Find(name)
+	if err != nil {
+		return repo, err
+	}
+	if repo.RemovedRun != nil {
+		return repo, fmt.Errorf("repository %s was already removed", repo.RepoID)
+	}
+	mirror, err := l.MirrorDir(repo.RepoID)
+	if err != nil {
+		return repo, err
+	}
+	run, err := l.Begin(ctx)
+	if err != nil {
+		return repo, err
+	}
+	w := newWriters(l, run)
+	id := run.ID()
+	repo.RemovedRun, repo.RowSeq = &id, l.Current().Seq+1
+	state := l.Current().Repos[repo.RepoID]
+	state.Removed, state.CompleteTips = true, nil
+	_, err = w.repositories.Write(repo)
+	if err == nil {
+		err = w.close()
+	}
+	if err == nil {
+		err = run.Publish(ctx, lake.ManifestChange{Repos: map[string]lake.RepoState{repo.RepoID: state}})
+	}
+	if err != nil {
+		w.abort()
+		return repo, errors.Join(err, run.Abort())
+	}
+	if err := os.RemoveAll(mirror); err != nil {
+		return repo, fmt.Errorf("repository %s removed, but its mirror was not deleted: %w", repo.RepoID, err)
+	}
+	return repo, nil
+}

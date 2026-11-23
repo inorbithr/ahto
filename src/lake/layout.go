@@ -208,10 +208,11 @@ func (l *Lake) Current() Manifest { return l.current.clone() }
 func (l *Lake) Store() *parquet.Store { return l.store }
 
 // MirrorDir is the absolute path of a repository's bare mirror, git/<repo_id>.git. The
-// id is a hex hash; anything else is refused, so the name cannot leave git/.
+// id is a lower-case UUID or hex hash; anything else is refused, so the name cannot
+// leave git/.
 func (l *Lake) MirrorDir(repoID string) (string, error) {
-	if repoID == "" || strings.Trim(repoID, "0123456789abcdef") != "" {
-		return "", fmt.Errorf("lake: repository id %q is not lower-case hex", repoID)
+	if repoID == "" || strings.Trim(repoID, "0123456789abcdef-") != "" || strings.Trim(repoID, "-") == "" {
+		return "", fmt.Errorf("lake: repository id %q is not a lower-case UUID or hex id", repoID)
 	}
 	return path.Join(l.root.Name(), gitDir, repoID+".git"), nil
 }

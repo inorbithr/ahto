@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
@@ -12,6 +13,7 @@ import (
 	"github.com/0x19/ahto/src/config"
 	"github.com/0x19/ahto/src/crawl"
 	"github.com/0x19/ahto/src/git"
+	"github.com/0x19/ahto/src/lake"
 )
 
 // CrawlCommand returns the "crawl" command, which fetches repositories into the lake
@@ -29,6 +31,11 @@ func CrawlCommand() *ucli.Command {
 			&ucli.BoolFlag{Name: "all-branches", Usage: "every branch"},
 			&ucli.StringFlag{Name: "baseline", Value: "default", Usage: "the ref \"current\" views use: default (the default branch), none or a ref"},
 			&ucli.BoolFlag{Name: "dry-run", Usage: "list the remote's refs and the selection only; fetch and write nothing"},
+			&ucli.IntFlag{Name: "depth", Usage: "fetch only the last N commits of each ref; 0 fetches all history"},
+			&ucli.StringFlag{Name: "object-format", Usage: "sha1 or sha256, for a new repository whose remote is empty"},
+			&ucli.BoolFlag{Name: "no-fsck", Usage: "do not check fetched objects (lake.git.fsck) for this run"},
+			&ucli.StringFlag{Name: "as", Usage: "the repository to crawl into: an id, a display name, or \"new\" for a new one"},
+			&ucli.DurationFlag{Name: "lock-timeout", Usage: "how long to wait for another ahto process writing the lake (lake.lock_timeout)"},
 			outputFlag(),
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
@@ -36,15 +43,21 @@ func CrawlCommand() *ucli.Command {
 				return errors.New("crawl needs a URL or a path, for example: ahto crawl --dry-run https://github.com/golang/example")
 			}
 			cfg, _ := config.FromContext[Settings](ctx)
+			if cmd.Bool("no-fsck") {
+				cfg.Lake.Git.Fsck = false
+			}
+			if cmd.IsSet("lock-timeout") {
+				cfg.Lake.LockTimeout = cmd.Duration("lock-timeout")
+			}
 			// Every argument is checked before any git process starts.
 			inputs, err := crawl.ResolveInputs(cfg.Lake, cmd.Args().Slice())
 			if err != nil {
 				return err
 			}
-			if !cmd.Bool("dry-run") {
-				return errors.New("crawl: only --dry-run is built so far; fetching lands with Phase 1 task 7 (atlas/rfc/0004)")
-			}
 			sel := selectionFlags(cmd)
+			if !cmd.Bool("dry-run") {
+				return runCrawl(ctx, cmd, cfg.Lake, inputs, sel)
+			}
 			var plans []crawl.Plan
 			var errs []error
 			for _, in := range inputs {
@@ -66,6 +79,64 @@ func CrawlCommand() *ucli.Command {
 			return errors.Join(errs...)
 		},
 	}
+}
+
+// runCrawl crawls every input into the lake, one repository after the other, and
+// prints a summary line per repository. A failed repository does not stop the others.
+func runCrawl(ctx context.Context, cmd *ucli.Command, s lake.Settings, inputs []crawl.Input, sel crawl.Selection) error {
+	o := crawl.Options{Selection: sel, Depth: cmd.Int("depth"), As: cmd.String("as"), AhtoVersion: cmd.Root().Version}
+	if o.Depth < 0 {
+		return fmt.Errorf("--depth %d is below 0", o.Depth)
+	}
+	if o.As != "" && len(inputs) > 1 {
+		return errors.New("--as names one repository; give one URL or path with it")
+	}
+	if f := cmd.String("object-format"); f != "" {
+		var err error
+		if o.ObjectFormat, err = git.ParseFormat(f); err != nil {
+			return fmt.Errorf("--object-format: %w", err)
+		}
+	}
+	l, err := lake.Open(ctx, s, lake.Write)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = l.Close() }()
+	var results []crawl.Result
+	var errs []error
+	for _, in := range inputs {
+		res, err := crawl.Crawl(ctx, l, in, o)
+		if err != nil {
+			if !strings.Contains(err.Error(), in.Arg) { // most crawl errors name the input already
+				err = fmt.Errorf("%s: %w", in.Arg, err)
+			}
+			errs = append(errs, err)
+			continue
+		}
+		if res.Warning != "" {
+			log.Warn().Str("repository", res.Repository).Msg(res.Warning)
+		}
+		results = append(results, res)
+	}
+	if len(results) > 0 {
+		t := table{header: []string{"REPOSITORY", "STATUS", "REFS", "COMMITS", "TREES", "BLOBS", "TAGS", "SNAPSHOT", "RUN"}}
+		for _, r := range results {
+			t.rows = append(t.rows, []string{r.Repository, r.Status, fmt.Sprint(r.RefsSelected), fmt.Sprint(r.NewCommits),
+				fmt.Sprint(r.NewTrees), fmt.Sprint(r.NewBlobs), fmt.Sprint(r.NewTags), short(r.SnapshotID), r.RunID})
+		}
+		if err := printRecords(cmd, results, nil, t); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// short is the first 12 characters of an id, for text tables.
+func short(id string) string {
+	if len(id) > 12 {
+		return id[:12]
+	}
+	return id
 }
 
 func selectionFlags(cmd *ucli.Command) crawl.Selection {

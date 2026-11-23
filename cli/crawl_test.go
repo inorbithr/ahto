@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/0x19/ahto/src/git"
 	"github.com/0x19/ahto/src/git/gittest"
 	"github.com/0x19/ahto/src/lake"
+	"github.com/0x19/ahto/src/query"
 )
 
 // runCLI runs ahto with a config file holding body and returns stdout.
@@ -118,12 +120,88 @@ func TestCrawlDryRun(t *testing.T) {
 	if _, err := runCLI(t, "", "crawl", "--dry-run", "--branch", "nope", work); err == nil || !strings.Contains(err.Error(), `--branch "nope" matches no advertised ref`) {
 		t.Errorf("a branch matching nothing: %v", err)
 	}
-	if _, err := runCLI(t, "", "crawl", work); err == nil {
-		t.Error("crawl without --dry-run did not refuse")
-	}
 	if _, err := runCLI(t, "lake:\n  git:\n    allow_local: false\n", "crawl", "--dry-run", work); err == nil {
 		t.Error("a local path was crawled with allow_local off")
 	}
+}
+
+// A crawl writes the lake; a second crawl of the same refs is unchanged; repo, storage and
+// query read what it wrote; repo rm hides the repository from list and from the views.
+func TestCrawlRepoQuery(t *testing.T) {
+	work := gittest.Init(t)
+	gittest.Commit(t, work, "a.txt", "one\n", "one")
+	gittest.Commit(t, work, "b/c.txt", "two\n", "two")
+	lakeDir := filepath.Join(t.TempDir(), "lake")
+	ahto := func(args ...string) string {
+		t.Helper()
+		out, err := runCLI(t, "", append([]string{"--lake", lakeDir}, args...)...)
+		if err != nil {
+			t.Fatalf("ahto %s: %v", strings.Join(args, " "), err)
+		}
+		return out
+	}
+
+	if _, err := runCLI(t, "", "--lake", lakeDir, "repo", "list"); !errors.Is(err, lake.ErrNoLake) {
+		t.Fatalf("repo list before any crawl: %v", err)
+	}
+	if out := ahto("crawl", work); !strings.Contains(out, " published ") {
+		t.Fatalf("first crawl:\n%s", out)
+	}
+	if out := ahto("crawl", work); !strings.Contains(out, " unchanged ") {
+		t.Fatalf("second crawl:\n%s", out)
+	}
+
+	var repos []repoDoc
+	if err := json.Unmarshal([]byte(ahto("repo", "list", "-o", "json")), &repos); err != nil || len(repos) != 1 {
+		t.Fatalf("repo list: %v %+v", err, repos)
+	}
+	var show repoShowDoc
+	if err := json.Unmarshal([]byte(ahto("repo", "show", "-o", "json", repos[0].RepoID)), &show); err != nil {
+		t.Fatal(err)
+	}
+	if len(show.Refs) != 1 || refName(show.Refs[0]) != "refs/heads/main" || len(show.Runs) != 2 || len(show.RemoteURLs) != 1 {
+		t.Fatalf("repo show: %+v", show)
+	}
+
+	var tables []query.Table
+	if err := json.Unmarshal([]byte(ahto("query", "tables", "-o", "json")), &tables); err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int64{}
+	for _, tb := range tables {
+		counts[tb.Name] = tb.Rows
+	}
+	if counts[lake.TableCommits] != 2 || counts[lake.TableCrawlRuns] != 2 || counts[lake.TableBlobs] != 2 {
+		t.Fatalf("query tables: %v", counts)
+	}
+	if out := ahto("query", "sql", "-o", "csv", "SELECT count(*) AS n FROM commits"); out != "n\n2\n" {
+		t.Fatalf("query sql = %q", out)
+	}
+	if out := ahto("storage", "status"); !strings.Contains(out, "repositories") || !strings.Contains(out, "commits") {
+		t.Fatalf("storage status:\n%s", out)
+	}
+
+	ahto("repo", "rm", repos[0].Name)
+	if err := json.Unmarshal([]byte(ahto("repo", "list", "-o", "json")), &repos); err != nil || len(repos) != 0 {
+		t.Fatalf("repo list after rm: %v %+v", err, repos)
+	}
+	if out := ahto("query", "sql", "-o", "csv", "SELECT count(*) AS n FROM crawl_runs"); out != "n\n0\n" {
+		t.Fatalf("crawl_runs after rm = %q", out)
+	}
+	if _, err := runCLI(t, "", "--lake", lakeDir, "repo", "rm", repos0(t, lakeDir)); err == nil {
+		t.Error("a removed repository was removed twice")
+	}
+}
+
+// repos0 is the id of the lake's first repository, removed or not.
+func repos0(t *testing.T, lakeDir string) string {
+	t.Helper()
+	out, err := runCLI(t, "", "--lake", lakeDir, "repo", "list", "--all", "-o", "json")
+	var repos []repoDoc
+	if err != nil || json.Unmarshal([]byte(out), &repos) != nil || len(repos) == 0 {
+		t.Fatalf("repo list --all: %v %q", err, out)
+	}
+	return repos[0].RepoID
 }
 
 // Every crawl argument is checked before any git process starts, and a bad one is named

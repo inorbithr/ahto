@@ -3,12 +3,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
 
 	"github.com/0x19/ahto/cli"
+	"github.com/0x19/ahto/src/lake"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -20,6 +22,9 @@ func main() {
 	stop()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ahto:", err)
+		if errors.Is(err, lake.ErrLocked) {
+			os.Exit(75) // EX_TEMPFAIL: another crawl holds the lake (atlas/rfc/0004, CLI)
+		}
 		os.Exit(1)
 	}
 }

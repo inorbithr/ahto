@@ -86,14 +86,17 @@ var FetchArgs = []string{
 }
 
 // Fetch fetches refspecs from url into the mirror gitDir. depth limits history when
-// above zero.
+// above zero; depth 0 on a shallow mirror fetches the missing history (--unshallow).
 func (r *Runner) Fetch(ctx context.Context, gitDir, url string, refspecs []string, depth int) error {
 	if len(refspecs) == 0 {
 		return errors.New("git: fetch with no refspecs")
 	}
 	args := append([]string{}, FetchArgs...)
-	if depth > 0 {
+	switch {
+	case depth > 0:
 		args = append(args, "--depth="+strconv.Itoa(depth))
+	case IsShallow(gitDir):
+		args = append(args, "--unshallow")
 	}
 	args = append(args, "--", url)
 	args = append(args, refspecs...)
@@ -119,6 +122,33 @@ func (r *Runner) FetchCommit(ctx context.Context, gitDir, url string, c OID, dst
 		return fmt.Errorf("git: commit %s is not reachable from any branch of the remote, and the server does not serve unadvertised ids", c)
 	}
 	return r.UpdateRefs(ctx, gitDir, []RefUpdate{{Name: dst, New: c}})
+}
+
+// IsShallow reports a mirror that a --depth fetch left shallow.
+func IsShallow(gitDir string) bool {
+	_, err := os.Stat(filepath.Join(gitDir, "shallow"))
+	return err == nil
+}
+
+// ShallowCommits returns the boundary commits of a shallow mirror: those whose parents
+// were not fetched. It is empty for a complete mirror.
+func ShallowCommits(gitDir string) (map[OID]bool, error) {
+	b, err := os.ReadFile(filepath.Join(gitDir, "shallow")) //nolint:gosec // the lake's own mirror
+	if errors.Is(err, os.ErrNotExist) {
+		return map[OID]bool{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := map[OID]bool{}
+	for line := range strings.FieldsSeq(string(b)) {
+		o, _, err := ParseOID(line)
+		if err != nil {
+			return nil, fmt.Errorf("git: %s/shallow: %w", gitDir, err)
+		}
+		out[o] = true
+	}
+	return out, nil
 }
 
 // HasCommit reports whether the mirror holds commit c.

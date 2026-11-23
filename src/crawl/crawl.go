@@ -1,0 +1,463 @@
+package crawl
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/0x19/ahto/src/git"
+	"github.com/0x19/ahto/src/lake"
+)
+
+// Crawl statuses, the crawl_runs.status values.
+const (
+	StatusPublished = "published"
+	StatusUnchanged = "unchanged"
+)
+
+// Options are the settings of one crawl besides the lake's.
+type Options struct {
+	// Selection is what the selection flags ask for.
+	Selection Selection
+	// Depth limits history to N commits per ref when above zero (--depth).
+	Depth int
+	// As names the repository by id or display name, or AsNew; empty finds it by the
+	// identity key of the URL (--as).
+	As string
+	// ObjectFormat is the format of a new repository whose remote is empty and so does
+	// not say (--object-format). A remote that says must match it.
+	ObjectFormat git.Format
+	// AhtoVersion is recorded in crawl_runs.
+	AhtoVersion string
+}
+
+// Result is the summary of one crawl, what `ahto crawl` prints per repository.
+type Result struct {
+	Input        string `json:"input"`
+	Repository   string `json:"repository"`
+	RepoID       string `json:"repo_id"`
+	RunID        string `json:"run_id"`
+	SnapshotID   string `json:"snapshot_id"`
+	Status       string `json:"status"`
+	RefsSelected int    `json:"refs_selected"`
+	NewCommits   int64  `json:"new_commits"`
+	NewTrees     int64  `json:"new_trees"`
+	NewBlobs     int64  `json:"new_blobs"`
+	NewTags      int64  `json:"new_tags"`
+	Warning      string `json:"warning,omitempty"`
+}
+
+// crawler is the state of one crawl between Begin and Publish.
+type crawler struct {
+	lake    *lake.Lake
+	run     *lake.Run
+	git     *git.Runner
+	plan    Plan
+	opt     Options
+	format  git.Format
+	id      identity
+	state   lake.RepoState
+	seq     int64 // the manifest sequence this run publishes
+	mirror  string
+	prefix  string // refs/ahto/remote/<remote_id>/
+	w       *writers
+	started time.Time
+}
+
+// Crawl fetches one remote into the lake, which must be open for writing, and publishes
+// one manifest (atlas/rfc/0004, The crawl, step by step). A failed crawl publishes
+// nothing.
+func Crawl(ctx context.Context, l *lake.Lake, in Input, o Options) (res Result, err error) {
+	res = Result{Input: in.Arg, Repository: in.Remote.IdentityKey}
+	c := &crawler{lake: l, git: in.runner, opt: o, started: time.Now()}
+	if c.plan, err = Discover(ctx, l.Settings(), in, o.Selection); err != nil {
+		return res, err
+	}
+	res.Warning, res.RefsSelected = c.plan.Warning, len(c.plan.Selected.Refs)
+	if c.format, err = objectFormat(c.plan.Advertised.Format, o.ObjectFormat); err != nil {
+		return res, fmt.Errorf("crawl: %s: %w", in.Arg, err)
+	}
+	cat, err := LoadCatalog(l)
+	if err != nil {
+		return res, err
+	}
+	if c.run, err = l.Begin(ctx); err != nil {
+		return res, err
+	}
+	c.w = newWriters(l, c.run)
+	defer func() {
+		if err != nil {
+			c.w.abort()
+			_ = c.run.Abort()
+		}
+	}()
+	res.RunID = c.run.ID()
+	n := in.Remote
+	remote := lake.RemoteRow{URL: n.FetchURL, Scheme: n.Scheme, Host: n.Host, Path: n.Path}
+	if c.id, err = cat.resolve(n.IdentityKey, remote, c.format.String(), o.As, c.run.ID()); err != nil {
+		return res, fmt.Errorf("crawl: %s: %w", in.Arg, err)
+	}
+	res.RepoID = c.id.repo.RepoID
+	m := l.Current()
+	c.seq, c.state = m.Seq+1, m.Repos[c.id.repo.RepoID]
+	if c.mirror, err = l.MirrorDir(c.id.repo.RepoID); err != nil {
+		return res, err
+	}
+	if c.mirror, err = filepath.Abs(c.mirror); err != nil {
+		return res, err
+	}
+	c.prefix = "refs/ahto/remote/" + c.id.remote.RemoteID + "/"
+
+	// Step 4: the same refs as last time, all complete, is an unchanged crawl.
+	pre := makeSnapshot(c.plan.Advertised, c.format, c.plan.Selected, nil)
+	tips := c.tips(nil)
+	if o.Depth == 0 && pre.id == c.state.LastSnapshot && subset(tips, c.state.CompleteTips) && !git.IsShallow(c.mirror) {
+		res.SnapshotID, res.Status = pre.id, StatusUnchanged
+		if err := c.writeRun(res, &counts{}); err != nil {
+			return res, err
+		}
+		return res, c.publish(ctx, lake.ManifestChange{})
+	}
+
+	// Step 5: fetch the selected refs and keep their tips.
+	fetched, updates, err := c.fetch(ctx)
+	if err != nil {
+		return res, err
+	}
+	tips = c.tips(fetched)
+	if err := c.git.Keep(ctx, c.mirror, tips); err != nil {
+		return res, err
+	}
+	snap := makeSnapshot(c.plan.Advertised, c.format, c.plan.Selected, fetched)
+	res.SnapshotID, res.Status = snap.id, StatusPublished
+
+	// Steps 6 to 8: list, read and write the new objects.
+	n2, seen, err := c.ingest(ctx, tips)
+	if err != nil {
+		return res, err
+	}
+	defer seen.close()
+	res.NewCommits, res.NewTrees, res.NewBlobs, res.NewTags = n2.commits, n2.trees, n2.blobs, n2.tags
+
+	if err := c.writeSnapshot(snap); err != nil {
+		return res, err
+	}
+	if _, err := c.w.refUpdates.Write(c.refUpdateRows(updates)...); err != nil {
+		return res, err
+	}
+	if err := c.writeRun(res, n2); err != nil {
+		return res, err
+	}
+
+	// Steps 10 and 11: merge the seen indexes and publish.
+	change := lake.ManifestChange{Seen: map[string]string{}}
+	if err := seen.merge(c.run, change.Seen); err != nil {
+		return res, err
+	}
+	st := lake.RepoState{LastSnapshot: snap.id, CompleteTips: c.state.CompleteTips}
+	if o.Depth == 0 {
+		st.CompleteTips = union(c.state.CompleteTips, tips)
+	}
+	change.Repos = map[string]lake.RepoState{c.id.repo.RepoID: st}
+	return res, c.publish(ctx, change)
+}
+
+// objectFormat is the format of the crawl: the remote's, else --object-format, else sha1.
+func objectFormat(advertised, flag git.Format) (git.Format, error) {
+	switch {
+	case advertised == git.FormatUnknown && flag == git.FormatUnknown:
+		return git.SHA1, nil
+	case advertised == git.FormatUnknown:
+		return flag, nil
+	case flag != git.FormatUnknown && flag != advertised:
+		return 0, fmt.Errorf("--object-format %s, but the remote uses %s", flag, advertised)
+	}
+	return advertised, nil
+}
+
+// tips are the selected tips: the fetched (or, before the fetch, advertised) id of every
+// selected ref and every selected commit, sorted and unique.
+func (c *crawler) tips(fetched map[string]git.LocalRef) []git.OID {
+	var out []git.OID
+	for _, r := range c.plan.Selected.Refs {
+		if lr, ok := fetched[r.Name]; ok {
+			out = append(out, lr.OID)
+		} else {
+			out = append(out, r.OID)
+		}
+	}
+	out = append(out, c.plan.Selected.Commits...)
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+func subset(ids []git.OID, of []string) bool {
+	for _, id := range ids {
+		if !slices.Contains(of, string(id)) {
+			return false
+		}
+	}
+	return true
+}
+
+func union(old []string, add []git.OID) []string {
+	out := slices.Clone(old)
+	for _, id := range add {
+		out = append(out, string(id))
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// local is the mirror ref a remote ref is fetched into.
+func (c *crawler) local(name string) string { return c.prefix + name }
+
+// commitRef is the mirror ref a commit selected by id is fetched into.
+func (c *crawler) commitRef(o git.OID) string { return c.prefix + "commits/" + string(o) }
+
+// refChange is one selected ref before and after the fetch, by remote name.
+type refChange struct {
+	name     string
+	old, new git.LocalRef
+}
+
+// fetch fetches the selected refs and commits into the mirror, drops the mirror refs of
+// refs no longer selected and returns the fetched refs by remote name and the changes.
+func (c *crawler) fetch(ctx context.Context) (map[string]git.LocalRef, []refChange, error) {
+	r, url, depth := c.git, c.plan.Remote.FetchURL, c.opt.Depth
+	if err := r.InitMirror(ctx, c.mirror, c.format); err != nil {
+		return nil, nil, err
+	}
+	before, err := r.ForEachRef(ctx, c.mirror, c.prefix)
+	if err != nil {
+		return nil, nil, err
+	}
+	var refspecs []string
+	for _, ref := range c.plan.Selected.Refs {
+		refspecs = append(refspecs, "+"+ref.Name+":"+c.local(ref.Name))
+	}
+	if len(refspecs) > 0 {
+		if err := r.Fetch(ctx, c.mirror, url, refspecs, depth); err != nil {
+			return nil, nil, fmt.Errorf("crawl: %s: %w", c.plan.Input, err)
+		}
+	}
+	fallback := []string{"+refs/heads/*:" + c.local("refs/heads/*")}
+	for _, id := range c.plan.Selected.Commits {
+		if r.HasCommit(ctx, c.mirror, id) && !git.IsShallow(c.mirror) {
+			if err := r.UpdateRefs(ctx, c.mirror, []git.RefUpdate{{Name: c.commitRef(id), New: id}}); err != nil {
+				return nil, nil, err
+			}
+			continue
+		}
+		if err := r.FetchCommit(ctx, c.mirror, url, id, c.commitRef(id), fallback, depth); err != nil {
+			return nil, nil, fmt.Errorf("crawl: %s: %w", c.plan.Input, err)
+		}
+	}
+	after, err := r.ForEachRef(ctx, c.mirror, c.prefix)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	wanted := map[string]bool{}
+	fetched := map[string]git.LocalRef{}
+	byLocal := map[string]git.LocalRef{}
+	for _, lr := range after {
+		byLocal[lr.Name] = lr
+	}
+	for _, ref := range c.plan.Selected.Refs {
+		lr, ok := byLocal[c.local(ref.Name)]
+		if !ok {
+			return nil, nil, fmt.Errorf("crawl: %s: the fetch did not bring %s", c.plan.Input, ref.Name)
+		}
+		fetched[ref.Name], wanted[lr.Name] = lr, true
+	}
+	for _, id := range c.plan.Selected.Commits {
+		wanted[c.commitRef(id)] = true
+	}
+	var drop []git.RefUpdate
+	for _, lr := range after {
+		if !wanted[lr.Name] {
+			drop = append(drop, git.RefUpdate{Name: lr.Name, Old: lr.OID})
+		}
+	}
+	if err := r.UpdateRefs(ctx, c.mirror, drop); err != nil {
+		return nil, nil, err
+	}
+
+	// The ref updates: every ref the mirror held for this remote before, or holds now.
+	changes := map[string]*refChange{}
+	at := func(name string) *refChange {
+		if changes[name] == nil {
+			changes[name] = &refChange{name: name}
+		}
+		return changes[name]
+	}
+	for _, lr := range before {
+		if name, ok := strings.CutPrefix(lr.Name, c.prefix); ok && strings.HasPrefix(name, "refs/") {
+			at(name).old = lr
+		}
+	}
+	for name, lr := range fetched {
+		at(name).new = lr
+	}
+	var out []refChange
+	for _, ch := range changes {
+		if ch.old.OID != ch.new.OID {
+			out = append(out, *ch)
+		}
+	}
+	slices.SortFunc(out, func(a, b refChange) int { return strings.Compare(a.name, b.name) })
+	return fetched, out, nil
+}
+
+// refUpdateRows are the ref_updates rows of the changes (atlas/rfc/0004, Ref updates and
+// force-pushes).
+func (c *crawler) refUpdateRows(changes []refChange) []lake.RefUpdateRow {
+	rows := make([]lake.RefUpdateRow, 0, len(changes))
+	for _, ch := range changes {
+		row := lake.RefUpdateRow{RunID: c.run.ID(), RepoID: c.id.repo.RepoID, Name: ch.name,
+			OldOID: lake.OptString(string(ch.old.OID)), NewOID: lake.OptString(string(ch.new.OID))}
+		switch {
+		case ch.old.OID == "":
+			row.Kind = "created"
+		case ch.new.OID == "":
+			row.Kind = "deleted"
+		default:
+			row.Kind = "forced"
+			// is-ancestor peels tags; a ref at a tree or blob is never a fast-forward.
+			if ok, err := c.git.IsAncestor(context.Background(), c.mirror, ch.old.OID, ch.new.OID); err == nil && ok {
+				row.Kind = "fast_forward"
+			}
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// snapshot is a canonical ref list and its rows.
+type snapshot struct {
+	id   string
+	row  lake.SnapshotRow
+	refs []lake.RefRow
+}
+
+// makeSnapshot computes the snapshot of an advertisement (atlas/rfc/0004, snapshots): the
+// SHA-256 of the object format, the sorted lines "name NUL target NUL peeled NUL selected
+// NUL fetched" and the HEAD state. fetched is nil before the fetch, when a selected ref
+// counts as fetched at its advertised id.
+func makeSnapshot(a git.Advertisement, f git.Format, sel Selected, fetched map[string]git.LocalRef) snapshot {
+	selected := map[string]bool{}
+	for _, r := range sel.Refs {
+		selected[r.Name] = true
+	}
+	h := sha256.New()
+	_, _ = fmt.Fprintf(h, "format\x00%s\n", f)
+	var refs []lake.RefRow
+	for _, r := range a.Refs { // sorted by name
+		row := lake.RefRow{TargetOID: string(r.OID), PeeledOID: lake.OptString(string(r.Peeled)), Selected: selected[r.Name]}
+		row.Name, row.NameRaw = lake.Text([]byte(r.Name))
+		got := ""
+		if row.Selected {
+			got = string(r.OID)
+			if lr, ok := fetched[r.Name]; ok {
+				got = string(lr.OID)
+				row.TargetType = lake.OptString(lr.Type)
+			}
+			row.FetchedOID = lake.OptString(got)
+		}
+		_, _ = fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s\n", r.Name, r.OID, r.Peeled, strconv.FormatBool(row.Selected), got)
+		refs = append(refs, row)
+	}
+	_, _ = fmt.Fprintf(h, "HEAD\x00%s\x00%s\x00%s\n", a.Head, a.HeadTarget, a.HeadOID)
+	id := hex.EncodeToString(h.Sum(nil))
+	for i := range refs {
+		refs[i].SnapshotID = id
+	}
+	return snapshot{id: id, refs: refs, row: lake.SnapshotRow{
+		SnapshotID: id, ObjectFormat: f.String(), HeadState: a.Head.String(),
+		HeadTarget: lake.OptString(a.DefaultBranch()), RefCount: clamp32(int64(len(a.Refs))),
+	}}
+}
+
+// writeSnapshot writes the snapshot and its refs unless the lake has the snapshot.
+func (c *crawler) writeSnapshot(s snapshot) error {
+	type idOnly struct {
+		SnapshotID string `parquet:"snapshot_id"`
+	}
+	rows, err := lake.ReadTable[idOnly](c.lake, lake.TableSnapshots)
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		if r.SnapshotID == s.id {
+			return nil
+		}
+	}
+	if _, err := c.w.snapshots.Write(s.row); err != nil {
+		return err
+	}
+	_, err = c.w.refs.Write(s.refs...)
+	return err
+}
+
+// selectionDoc is crawl_runs.selection.
+type selectionDoc struct {
+	Branches    []string  `json:"branches,omitempty"`
+	Tags        []string  `json:"tags,omitempty"`
+	Refs        []string  `json:"refs,omitempty"`
+	Commits     []git.OID `json:"commits,omitempty"`
+	AllBranches bool      `json:"all_branches,omitempty"`
+	Baseline    string    `json:"baseline,omitempty"`
+}
+
+// writeRun writes the crawl_runs row and, for a new repository or remote, its identity
+// rows.
+func (c *crawler) writeRun(res Result, n *counts) error {
+	s := c.opt.Selection
+	sel, err := json.Marshal(selectionDoc(s))
+	if err != nil {
+		return err
+	}
+	if c.id.newRepo {
+		c.id.repo.RowSeq = c.seq
+		if _, err := c.w.repositories.Write(c.id.repo); err != nil {
+			return err
+		}
+	}
+	if c.id.newRemote {
+		if _, err := c.w.remotes.Write(c.id.remote); err != nil {
+			return err
+		}
+	}
+	_, err = c.w.crawlRuns.Write(lake.CrawlRunRow{
+		RunID: c.run.ID(), RepoID: c.id.repo.RepoID, RemoteID: c.id.remote.RemoteID,
+		StartedTS: c.started.UnixMicro(), FinishedTS: time.Now().UnixMicro(),
+		Status: res.Status, SnapshotID: res.SnapshotID, Selection: string(sel),
+		Depth: clamp32(int64(c.opt.Depth)), Fsck: c.lake.Settings().Git.Fsck, AhtoVersion: c.opt.AhtoVersion,
+		GitVersion: c.plan.Git.String(), SchemaVersion: lake.SchemaVersion, ManifestSeq: c.seq,
+		NewCommits: n.commits, NewTrees: n.trees, NewBlobs: n.blobs, NewTags: n.tags,
+	})
+	return err
+}
+
+// publish closes the table files and publishes the run.
+func (c *crawler) publish(ctx context.Context, change lake.ManifestChange) error {
+	if err := c.w.close(); err != nil {
+		return err
+	}
+	if err := c.run.Publish(ctx, change); err != nil {
+		return err
+	}
+	if got := c.lake.Current().Seq; got != c.seq {
+		return errors.New("crawl: the lake published an unexpected manifest sequence")
+	}
+	return nil
+}

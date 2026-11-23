@@ -87,6 +87,12 @@ func tableName(schema, table string) string {
 // quoteText returns s as a string literal.
 func quoteText(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
+// QuoteName returns s as a quoted identifier, for statements a program builds.
+func QuoteName(s string) string { return quoteName(s) }
+
+// QuoteText returns s as a string literal, for statements a program builds.
+func QuoteText(s string) string { return quoteText(s) }
+
 // keys returns the keys of m in order, so a statement is the same on every run.
 func keys[V any](m map[string]V) []string {
 	out := make([]string, 0, len(m))

@@ -2010,6 +2010,60 @@ Done: Phase 1 acceptance above; B1 and B2 written into this RFC.
   `TestCrawlBadArgs`. The `fileRunner` helper of `src/git` tests was extended to take a git
   binary, not copied.
 
+### Phase 1, slice C (tasks 7 and 8), 2026-11-23
+
+- `src/git/catfile.go`: `OpenStream` runs one `cat-file --batch-command --buffer` per
+  crawl; `Stream.Each` sends `info` for a batch of ids, then `contents` for those `want`
+  accepts, with an explicit `flush` per batch, so the command never waits on a full pipe.
+  `AllObjects` (`cat-file --batch-all-objects --batch-check`, used by the first complete
+  crawl of a mirror) and `RevListObjects` (`rev-list --objects --stdin` with `^` excludes,
+  used by later crawls) stream ids through one `lines` helper. There is no separate
+  `revlist.go`.
+- `src/git/objects.go`: `ParseCommit` (tree, parents, author and committer with time zone,
+  encoding, gpgsig and its kind, mergetag, other headers kept in order, message),
+  `ParseTree` (an iterator of mode, raw name and id; an error ends it), `ParseTag` and
+  `ParseIdent`. `src/git/lfs.go`: `ParseLFSPointer` (spec version line, `oid sha256:`, size,
+  under 1024 bytes).
+- `src/git/mirror.go`: `Fetch` adds `--unshallow` when the mirror is shallow and no depth is
+  asked; `IsShallow` and `ShallowCommits` read the mirror's `shallow` file.
+- `src/lake/schema.go`: one row struct per Phase 1 table (13 tables, `lake.Tables`), helpers
+  `Text` (a UTF-8 string or the raw bytes) and `ReadTable[T]`, which reads every file the
+  current manifest names for a table. `MirrorDir` accepts the UUIDv7 repository ids.
+- `src/crawl/crawl.go`, `ingest.go`, `identity.go`: `Crawl(ctx, lake, input, options)` runs
+  the crawl steps of this RFC in one lake run: plan (the existing `Discover`), mirror init,
+  fetch of the selected refs into `refs/ahto/...` with keep refs for replaced tips, snapshot
+  and ref rows with `ref_updates` against the last snapshot, object listing, one cat-file
+  stream that skips ids in the seen index, rows for commits, commit parents, trees, tree
+  entries, blobs (binary flag, line count, LFS pointer) and tags, `repo_commits` with the
+  shallow flag, the seen index merge, and one `Publish`. An unchanged snapshot publishes only
+  its `crawl_runs` row with status `unchanged`. `LoadCatalog`, `Find` and `resolve` map an
+  identity key or `--as` name to a repository; `Remove` writes a `removed_run` row, marks the
+  repository removed in the manifest and deletes its mirror after the publish.
+- `cli/crawl.go`: the real `ahto crawl <url|path>...` with `--depth`, `--object-format`,
+  `--no-fsck`, `--as` (one input only) and `--lock-timeout`; it prints REPOSITORY, STATUS,
+  REFS, COMMITS, TREES, BLOBS, TAGS, SNAPSHOT and RUN in every `-o` format. An error names the
+  input once.
+- `cli/repo.go`: `repo list [--all]`, `repo show <repo>` (remotes, refs of the last snapshot,
+  the last 5 runs) and `repo rm <repo>`. `cli/storage.go`: `storage status` (lake id, schema,
+  manifest seq and time, repository count, files, rows and bytes per table, seen index and
+  mirror bytes).
+- `src/query/query.go` and `cli/query.go`: `query sql "<SQL>"` and `query tables`. `Open`
+  starts an in-memory DuckDB through `duckdb.Open` and creates one view per table with files,
+  `read_parquet([...the manifest's files...], union_by_name = true)`; views of the 5 tables
+  with a `repo_id` hide removed repositories. `src/adapters/duckdb` exports its existing
+  quote helpers as `QuoteName` and `QuoteText` instead of a second copy.
+- `entrypoint/main.go`: exit 75 when the error is `lake.ErrLocked`.
+- Duplicates folded: four copies of the per-file table read loop (catalog repositories and
+  remotes, snapshot dedupe, `repo_commits` dedupe) and the test helper became
+  `lake.ReadTable`.
+- Tests: 18 new test functions, 2 of them fuzz targets: `TestParseAgainstGit`,
+  `TestStreamFlush`, `TestRevListObjects`, `TestParseIdent`, `TestParseCommitHeaders`,
+  `TestParseTagSignature`, `TestParseTreeMalformed`, `TestParseLFSPointer`, `FuzzParseTree`,
+  `FuzzParseCommit`, `TestCrawlFixture`, `TestCrawlIdempotent`, `TestIncrementalEqualsFull`,
+  `TestForcePush`, `TestEmptyRepository`, `TestShallowThenFull`, `TestViewsMatchManifest`
+  (DuckDB reads every file; each view's count equals the manifest's rows) and
+  `TestCrawlRepoQuery` (crawl, unchanged re-crawl, repo list/show/rm, query, storage status).
+
 ## Proof (2026-11-23)
 
 Slice A, measured on darwin/arm64 with Git 2.55.0, Go 1.27.4 and DuckDB v2.0.0:
@@ -2059,6 +2113,25 @@ Slice B, on the same machine with Git 2.56.1:
   give their one-line messages; `ahto --log-level warn crawl --dry-run
   https://github.com/golang/example` still plans 1 ref and exits 0.
 
+Slice C, on the same machine with Git 2.56.1, Go 1.27.4 and DuckDB v2.0.0:
+
+- `go test ./src/query ./src/crawl ./src/lake ./src/git/... ./cli` passes, and `mise run ci`
+  exits 0.
+- `ahto crawl https://github.com/golang/example` into an empty lake: published, 1 ref,
+  76 commits, 225 trees, 220 blobs, 0 tags, in 2.3 s wall time. The same command again:
+  `unchanged`, 0 new rows, the same snapshot id `480ac9e41e15...`.
+- Incremental against full, into a second empty lake: `--depth 1` gave 1 commit, 32 trees and
+  68 blobs; the full crawl after it fetched with `--unshallow` and added 75 commits,
+  193 trees and 152 blobs. The sums (76, 225, 220) equal the single full crawl. A third crawl
+  was `unchanged`. `query sql "SELECT count(*) FROM commits"` gives 76; `repo_commits` has
+  77 rows for 76 commits, the tip once shallow and once not (raw history, see Not built).
+- `query tables` after the three crawls: 20 files, 117969 bytes; `storage status`: manifest 3,
+  1 repository, seen index 16624 bytes, mirror 412787 bytes.
+- Two crawls started 0.5 s apart on one new lake: the second printed
+  `ahto: lake: another ahto process is writing this lake` and exited 75; the first exited 0.
+- golang/example advertises 1 branch, no tags and 84 pull requests (`git ls-remote`), so
+  `--tag '*'` fails with `--tag "*" matches no advertised ref`, as designed.
+
 Planning, before the build:
 
 - Read `cli/cli.go`, `cli/settings.go`, `src/config/source.go`, `src/adapters/adapters.go`,
@@ -2080,19 +2153,45 @@ Planning, before the build:
 
 ## Not built
 
-- Phase 1 tasks 7 and 8 (slice C), and Phases 2 to 5.
+- Phases 2 to 5.
+- Slice C, not built from task 8: the askpass helper (`src/git/askpass.go`, the check in
+  `entrypoint/main.go`) and `lake.git.credentials` at run time, so private HTTPS remotes
+  need Git's own credential setup; `EnableShellCompletion`; the `mcp` group with
+  `mcp-tools` as a hidden alias (`TestMCPAlias`); `-j`; `TestDetachedHead`,
+  `TestDanglingHead`, `TestSHA256Fixture`, `TestHostileRepository` and
+  `TestCredentialsNeverStored`; writing B1 and B2 into this RFC; the `otool -L` check of the
+  release build.
+- Slice C deviations: `Crawl` takes a resolved `crawl.Input` (its runner and redacted
+  argument) instead of a runner and a URL; fsck and the lock timeout are settings
+  (`lake.git.fsck`, `lake.lock_timeout`) set by the flags, not `Options` fields; there is no
+  `DryRun` or `Parallel` in `Options`. `Result` also carries the input, repository name, run
+  id, selected ref count and a warning.
+- Slice C limits: the listed object ids are held in memory for one crawl; `repo_commits` is
+  read whole for its dedupe; the first complete crawl lists every object in the mirror,
+  unreachable ones included; `lake.parquet.max_file_rows` does not rotate files yet; UUIDs are
+  stored as VARCHAR; the commits a selection names directly are outside the snapshot hash;
+  the refspec list is passed on the command line, with no check of the argument length.
+  Object sizes and counts in INT32 and INT16 columns (commit and tree `size`, `entry_count`,
+  `parent_count`, `ref_count`, `depth`) saturate at the column maximum instead of failing.
+- Slice C tree checks: a long path name is flagged per entry, not per full path;
+  duplicate entries and unsorted trees are not flagged; the `.git` name check has no HFS+ or
+  NTFS variants.
+- Slice C query: views are the raw row history, not the latest row per key (so
+  `repo_commits` keeps a shallow row next to its full one); a table with no files has no
+  view; the other `query` commands of the CLI section are not built.
+- Not verified: why Git 2.56.1 leaves 2 unreachable commits after the merge in the `src/git`
+  test fixture; that parquet-go writes NULL for every nil optional field (checked only for the
+  columns the tests read back).
 - Slice B skipped, as the brief allowed: folding the Parquet codec table into the one in
   `src/adapters/duckdb` (two lists of codec names remain), and the hostile-repository fsck
   suite of task 6.
 - The atomic write (temporary file, fsync, rename) now exists three times: the lake's
   `writeFileSync`, the Parquet `Writer.Close` and `MergeSeen`. Folding them into one helper is
   open.
-- `lake.lock_timeout` is a setting only; the `--lock-timeout` flag is slice C. The lock and
-  mmap fallbacks for systems without `flock` and `mmap` (`lock_other.go`, `seen_other.go`) are
+- The lock and mmap fallbacks for systems without `flock` and `mmap` (`lock_other.go`, `seen_other.go`) are
   not verified.
-- Slice A leaves for slice C: the askpass helper and `lake.git.credentials` at run time;
-  the crawl flags `--depth`, `--object-format`, `--no-fsck`, `--as`, `--lock-timeout` and `-j`;
-  exit code 75.
+- Slice A left for slice C the askpass helper and `lake.git.credentials` at run time, which
+  slice C did not build either (see above), and `-j`.
 - The CVE-2026-111760 check knows the patched lines 2.50.2, 2.55.1 and 2.56.1 only; other
   distribution backports were not copied from the advisory, so such a Git gets a warning.
 - `ahto version` does not print the C compiler DuckDB was built with.
