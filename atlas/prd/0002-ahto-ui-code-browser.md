@@ -275,7 +275,7 @@ plain. In their words, it "deserves much much better layout" and could be "much 
 rich". They asked to see pictures before anything is built.
 
 What was made: a design canvas with six mockups, as a private claude.ai artifact
-(https://claude.ai/artifact/VyM7Sn231bSvST6PJZ9oqq; version 17 has eight boards, see below). No UI code was written for it.
+(https://claude.ai/artifact/VyM7Sn231bSvST6PJZ9oqq; version 19 has eight boards, see below). No UI code was written for it.
 Every number on the boards comes from the golang/example lake at 7f05d21, checked with `git
 rev-list`, `git log` and `git ls-tree`. Nothing is made up.
 
@@ -480,6 +480,19 @@ What is needed to build it: the new item types agreed with iohr-mac (a schema ch
 that project), a lake endpoint that resolves each type at a commit, the `changes` and
 `path_changes` rows, and stored govulncheck results for `finding` cards.
 
+**Layout revised (canvas v19, 2026-11-23).** The owner's screenshots of v17 showed a broken board:
+cards overlapping (the file card on the diagram, the commit cards on each other and on Eli's card),
+the header chips and title wrapping, initials lowercased by a `text-transform`, links running at
+random and half the board empty. The cause was a 256px side panel that left the board about 800px
+wide, and cards placed by hand at absolute positions. v19 removes the side panel (Open as canvas
+moved to the inspector, the Library to a strip at the bottom of the board), keeps the header on one
+line with icon buttons, and lays the cards out in three frames in normal flow ("Where in the code",
+"Why it is reachable", "Who and when"), so they cannot overlap. Links between stacked cards are part
+of that flow; the one link across frames ("calls", from line 40 to the trace) is drawn from fixed
+edges. The query card now says what `git grep` at 7f05d21 shows: two files import the Weaviate
+client and two reach it through the genkit and langchaingo plugins. Counts now match what is drawn
+(12 items, 4 links, 1 thread).
+
 ## Status log
 
 - 2026-11-23: opened with `iohr atlas new`; plan, decisions and URL scheme written.
@@ -490,3 +503,4 @@ that project), a lake endpoint that resolves each type at a commit, the `changes
 - 2026-11-23: six Developer workbench mockups on the design canvas; waiting for the owner's review.
 - 2026-11-23: canvas rebranded to InOrbit tokens (v13); Security board with upkeep added (v15).
 - 2026-11-23: Canvas board added (v17); Security call path corrected to govulncheck's real trace.
+- 2026-11-23: Canvas board relaid out after the owner's screenshots (v19): no overlap, one-line header.
