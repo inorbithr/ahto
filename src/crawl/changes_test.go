@@ -1,9 +1,11 @@
 package crawl
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/0x19/ahto/src/git/gittest"
@@ -91,6 +93,72 @@ func TestChangesAndFileVersions(t *testing.T) {
 	}
 	if n := len(rows[lake.SubmoduleRow](t, s, lake.TableSubmodules)); n != 1 {
 		t.Errorf("submodules %d rows after three crawls", n)
+	}
+}
+
+// blob_contents keeps the text blobs of the baseline tree by default, of every new blob
+// with scope all and none with scope none; binary, non-UTF-8 and blobs above
+// lake.content.max_bytes never get a row, and a later crawl adds only new blobs.
+func TestBlobContents(t *testing.T) {
+	src := fixture(t)
+	gittest.Git(t, src, "checkout", "-q", "dev")
+	gittest.Commit(t, src, "dev.txt", "dev\n", "dev only")
+	gittest.Git(t, src, "checkout", "-q", "main")
+	gittest.Commit(t, src, "README.md", "hello again\n", "new readme")
+	gittest.Commit(t, src, "big.txt", strings.Repeat("x", 65), "above max_bytes")
+	if err := os.WriteFile(filepath.Join(src, "latin1.txt"), []byte{'c', 'a', 'f', 0xe9}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, src, "add", "latin1.txt")
+	gittest.Git(t, src, "commit", "-q", "-m", "not UTF-8")
+	head := []string{"README.md", "run.sh", "link", "sub/a.txt"} // the text blobs of HEAD
+	// texts is blob id to text, without the final newline gittest.Git trims.
+	texts := func(s lake.Settings) map[string]string {
+		out := map[string]string{}
+		for _, r := range rows[lake.BlobContentRow](t, s, lake.TableBlobContents) {
+			if _, dup := out[r.BlobOID]; dup {
+				t.Errorf("blob %s twice", r.BlobOID)
+			}
+			out[r.BlobOID] = strings.TrimSuffix(r.Text, "\n")
+		}
+		return out
+	}
+	want := func(extra ...string) map[string]string {
+		out := map[string]string{}
+		for _, p := range head {
+			extra = append(extra, "HEAD:"+p)
+		}
+		for _, rev := range extra {
+			out[gittest.Git(t, src, "rev-parse", rev)] = gittest.Git(t, src, "show", rev)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		scope string
+		want  map[string]string
+	}{
+		{lake.ContentBaseline, want()},
+		{lake.ContentAll, want("HEAD~3:README.md", "dev:dev.txt")},
+		{lake.ContentNone, map[string]string{}},
+	} {
+		s := testSettings(t)
+		s.Content.MaxBytes = 64
+		s.Content.Scope = tc.scope
+		crawlOnce(t, s, src, Options{Selection: Selection{AllBranches: true}})
+		if got := texts(s); !maps.Equal(got, tc.want) {
+			t.Errorf("scope %s: %q, want %q", tc.scope, got, tc.want)
+		}
+		if tc.scope != lake.ContentBaseline {
+			continue
+		}
+		// A later crawl adds the new baseline blob and keeps the rows it has.
+		gittest.Commit(t, src, "later.txt", "later\n", "later")
+		crawlOnce(t, s, src, Options{Selection: Selection{AllBranches: true}})
+		tc.want[gittest.Git(t, src, "rev-parse", "HEAD:later.txt")] = "later"
+		if got := texts(s); !maps.Equal(got, tc.want) {
+			t.Errorf("scope baseline after a second crawl: %q, want %q", got, tc.want)
+		}
+		gittest.Git(t, src, "reset", "-q", "--hard", "HEAD~1")
 	}
 }
 

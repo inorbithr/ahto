@@ -32,6 +32,7 @@ const Kind = "parquet"
 
 func init() { adapters.Register(Kind, Open) }
 
+// codecs are the parquet-go codecs of adapters.ParquetCodecs.
 var codecs = map[string]compress.Codec{
 	"none": &pq.Uncompressed, "snappy": &pq.Snappy, "gzip": &pq.Gzip, "zstd": &pq.Zstd, "lz4": &pq.Lz4Raw,
 }
@@ -59,8 +60,8 @@ func (s Settings) Validate() error {
 	if s.Dir == "" {
 		errs = append(errs, errors.New("dir is empty"))
 	}
-	if _, ok := codecs[s.Compression]; !ok {
-		errs = append(errs, fmt.Errorf("compression %q is not none, snappy, gzip, zstd or lz4", s.Compression))
+	if err := adapters.CheckParquetCodec(s.Compression); err != nil {
+		errs = append(errs, err)
 	}
 	if s.MaxRowsPerGroup < 1 {
 		errs = append(errs, errors.New("max_rows_per_group is 1 or more"))

@@ -3,11 +3,15 @@ package lake
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"iter"
 	"os"
 	"sort"
+
+	"github.com/0x19/ahto/src/adapters"
 )
 
 // The seen index is a sorted file of the object ids the lake holds, one per object kind
@@ -41,6 +45,35 @@ const (
 	// SeenFileVersion holds a hash of each file_versions key (path, blob, mode).
 	SeenFileVersion
 )
+
+// SeenKinds are the seen indexes by the name of what they hold: the four object types,
+// then the commits whose changes the lake has and the file_versions keys it has.
+var SeenKinds = []struct {
+	Name string
+	Kind SeenKind
+}{
+	{"commit", SeenCommit}, {"tree", SeenTree}, {"blob", SeenBlob}, {"tag", SeenTag},
+	{"diffed", SeenDiffed}, {"fileversion", SeenFileVersion},
+}
+
+// SeenObjectKinds is how many of SeenKinds are object types.
+const SeenObjectKinds = 4
+
+// SeenKey is the manifest key of the seen index of kind name and hash format, such as
+// "commit-sha1".
+func SeenKey(name, format string) string { return name + "-" + format }
+
+// FileVersionID is the seen id of a file_versions key: the first hashLen bytes of SHA-256
+// over path, NUL, the blob's hex id, NUL, mode.
+func FileVersionID(path []byte, blobHex, mode string, hashLen int) []byte {
+	h := sha256.New()
+	h.Write(path)
+	h.Write([]byte{0})
+	h.Write([]byte(blobHex))
+	h.Write([]byte{0})
+	h.Write([]byte(mode))
+	return h.Sum(nil)[:hashLen]
+}
 
 // Seen is an open seen index. It is read-only and safe for concurrent use.
 type Seen struct {
@@ -128,6 +161,18 @@ func (s *Seen) id(i int) []byte {
 	return s.data[off : off+s.hashLen]
 }
 
+// All yields every id in order. Each slice points into the mapped file: copy it to keep
+// it past Close.
+func (s *Seen) All() iter.Seq[[]byte] {
+	return func(yield func([]byte) bool) {
+		for i := range s.count {
+			if !yield(s.id(i)) {
+				return
+			}
+		}
+	}
+}
+
 // Has reports whether id is in the index: the fanout bounds the range, a binary search
 // finds it.
 func (s *Seen) Has(id []byte) bool {
@@ -160,25 +205,52 @@ func MergeSeen(root *os.Root, old *Seen, kind SeenKind, hashLen int, added [][]b
 	if old != nil && (old.hashLen != hashLen || old.kind != kind) {
 		return fmt.Errorf("lake: merging %d-byte kind %d ids into a %d-byte kind %d index", hashLen, kind, old.hashLen, old.kind)
 	}
+	n := 0
+	if old != nil {
+		n = old.count
+	}
+	merged := func(yield func([]byte) bool) {
+		i, j := 0, 0
+		for i < n || j < len(added) {
+			var next []byte
+			switch {
+			case j == len(added):
+				next = old.id(i)
+				i++
+			case i == n:
+				next = added[j]
+				j++
+			default:
+				c := bytes.Compare(old.id(i), added[j])
+				next = old.id(i)
+				if c >= 0 {
+					next = added[j]
+					j++
+				}
+				if c <= 0 {
+					i++
+				}
+			}
+			if !yield(next) {
+				return
+			}
+		}
+	}
+	return WriteSeen(root, kind, hashLen, merged, out)
+}
+
+// WriteSeen writes out, a seen index of ids, which must come sorted, unique and of
+// hashLen bytes each. It streams them; the file appears under out only when complete.
+func WriteSeen(root *os.Root, kind SeenKind, hashLen int, ids iter.Seq[[]byte], out string) error {
 	if hashLen != 20 && hashLen != 32 {
 		return fmt.Errorf("lake: hash length %d is not 20 or 32", hashLen)
 	}
-	for i, id := range added {
-		if len(id) != hashLen {
-			return fmt.Errorf("lake: added id %d has %d bytes, not %d", i, len(id), hashLen)
-		}
-		if i > 0 && bytes.Compare(added[i-1], id) >= 0 {
-			return fmt.Errorf("lake: added ids are not sorted and unique at %d", i)
-		}
-	}
-	tmp := out + ".tmp"
-	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o640)
+	f, err := adapters.CreateAtomic(root, out)
 	if err != nil {
 		return fmt.Errorf("lake: %w", err)
 	}
 	fail := func(err error) error {
-		_ = f.Close()
-		_ = root.Remove(tmp)
+		_ = f.Abort()
 		return fmt.Errorf("lake: writing %s: %w", out, err)
 	}
 	w := bufio.NewWriterSize(f, 1<<20)
@@ -187,37 +259,18 @@ func MergeSeen(root *os.Root, old *Seen, kind SeenKind, hashLen int, added [][]b
 	}
 	var fanout [256]uint64
 	var count uint64
-	emit := func(id []byte) error {
+	prev := make([]byte, 0, hashLen)
+	for id := range ids {
+		if len(id) != hashLen {
+			return fail(fmt.Errorf("id %d has %d bytes, not %d", count, len(id), hashLen))
+		}
+		if count > 0 && bytes.Compare(prev, id) >= 0 {
+			return fail(fmt.Errorf("ids are not sorted and unique at %d", count))
+		}
+		prev = append(prev[:0], id...)
 		fanout[id[0]]++
 		count++
-		_, err := w.Write(id)
-		return err
-	}
-	i, j, n := 0, 0, 0
-	if old != nil {
-		n = old.count
-	}
-	for i < n || j < len(added) {
-		var next []byte
-		switch {
-		case j == len(added):
-			next = old.id(i)
-			i++
-		case i == n:
-			next = added[j]
-			j++
-		default:
-			c := bytes.Compare(old.id(i), added[j])
-			next = old.id(i)
-			if c >= 0 {
-				next = added[j]
-				j++
-			}
-			if c <= 0 {
-				i++
-			}
-		}
-		if err := emit(next); err != nil {
+		if _, err := w.Write(id); err != nil {
 			return fail(err)
 		}
 	}
@@ -237,15 +290,8 @@ func MergeSeen(root *os.Root, old *Seen, kind SeenKind, hashLen int, added [][]b
 	if _, err := f.WriteAt(hdr, 0); err != nil {
 		return fail(err)
 	}
-	if err := f.Sync(); err != nil {
-		return fail(err)
-	}
-	if err := f.Close(); err != nil {
-		_ = root.Remove(tmp)
-		return fmt.Errorf("lake: %w", err)
-	}
-	if err := root.Rename(tmp, out); err != nil {
-		return fmt.Errorf("lake: %w", err)
+	if err := f.Commit(); err != nil {
+		return fmt.Errorf("lake: writing %s: %w", out, err)
 	}
 	return nil
 }

@@ -7,10 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"maps"
 	"slices"
 	"strings"
 
 	driver "github.com/duckdb/duckdb-go/v2"
+
+	"github.com/0x19/ahto/src/adapters"
 )
 
 // Appender writes rows into one table through DuckDB's appender, the fastest way in:
@@ -94,20 +97,37 @@ func (db *DB) AppendRows(ctx context.Context, schema, table string, rows [][]any
 	return db.Append(ctx, schema, table, slices.Values(rows))
 }
 
-// ParquetCodecs are the compression codecs ExportParquet takes.
-var ParquetCodecs = []string{"uncompressed", "snappy", "gzip", "zstd", "brotli", "lz4", "lz4_raw"}
+// Export formats.
+const (
+	FormatParquet = "parquet"
+	FormatCSV     = "csv"
+	FormatJSON    = "json"
+)
 
-// ParquetOptions say how ExportParquet writes.
+// ExportFormats are the formats Export writes.
+var ExportFormats = []string{FormatParquet, FormatCSV, FormatJSON}
+
+// ParquetOptions say how ExportParquet and Export write.
 type ParquetOptions struct {
-	// Compression is one of ParquetCodecs; empty is DuckDB's default, snappy.
+	// Compression is one of adapters.ParquetCodecs; empty is DuckDB's default, snappy.
+	// Parquet only.
 	Compression string
 	// PartitionBy names columns: the path is then a directory with one folder per value
 	// (Hive layout), which ImportParquet and read_parquet read back.
 	PartitionBy []string
 	// Overwrite lets a partitioned export replace files in a directory that has some.
 	Overwrite bool
-	// RowGroupSize is the number of rows per row group; 0 is DuckDB's default.
+	// RowGroupSize is the number of rows per row group; 0 is DuckDB's default. Parquet
+	// only.
 	RowGroupSize int
+	// FileSizeBytes makes the path a directory of files data_0, data_1 and so on, each
+	// rolled over once it passes about this many bytes; 0 writes one file. Parquet only.
+	FileSizeBytes int64
+	// RowGroupsPerFile, like FileSizeBytes, makes the path a directory of files, each
+	// rolled over after this many row groups; 0 has no such limit. Parquet only.
+	RowGroupsPerFile int
+	// KVMetadata is written to the file's key/value metadata. Parquet only.
+	KVMetadata map[string]string
 }
 
 // ExportParquet writes the result of a SELECT statement to a Parquet file, or to a
@@ -115,12 +135,28 @@ type ParquetOptions struct {
 // may be anything DuckDB writes to, such as s3://bucket/key with the httpfs extension
 // and a secret. The query is SQL from the program, never text from a caller.
 func (db *DB) ExportParquet(ctx context.Context, query, path string, o ParquetOptions) (int64, error) {
-	opts := []string{"FORMAT parquet"}
+	return db.Export(ctx, query, path, FormatParquet, o)
+}
+
+// Export is ExportParquet for any of ExportFormats: csv has a header line, json is one
+// object per line. The options marked Parquet only are refused for csv and json.
+func (db *DB) Export(ctx context.Context, query, path, format string, o ParquetOptions) (int64, error) {
+	if !slices.Contains(ExportFormats, format) {
+		return 0, fmt.Errorf("format %q is not one of %s", format, strings.Join(ExportFormats, ", "))
+	}
+	opts := []string{"FORMAT " + format}
+	if format != FormatParquet && (o.Compression != "" || o.RowGroupSize > 0 || o.FileSizeBytes > 0 || o.RowGroupsPerFile > 0 || len(o.KVMetadata) > 0) {
+		return 0, fmt.Errorf("compression, row group size, file size, row groups per file and key/value metadata are Parquet options, not %s", format)
+	}
+	if format == FormatCSV {
+		opts = append(opts, "HEADER true")
+	}
 	if o.Compression != "" {
-		if !slices.Contains(ParquetCodecs, o.Compression) {
-			return 0, fmt.Errorf("compression %q is not one of %v", o.Compression, ParquetCodecs)
+		codec, err := adapters.DuckDBCodec(o.Compression)
+		if err != nil {
+			return 0, err
 		}
-		opts = append(opts, "COMPRESSION "+o.Compression)
+		opts = append(opts, "COMPRESSION "+codec)
 	}
 	if len(o.PartitionBy) > 0 {
 		cols := make([]string, len(o.PartitionBy))
@@ -135,7 +171,20 @@ func (db *DB) ExportParquet(ctx context.Context, query, path string, o ParquetOp
 	if o.RowGroupSize > 0 {
 		opts = append(opts, fmt.Sprintf("ROW_GROUP_SIZE %d", o.RowGroupSize))
 	}
-	stmt := "COPY (" + strings.TrimRight(strings.TrimSpace(query), ";") + ") TO " + quoteText(path) + " (" + strings.Join(opts, ", ") + ")"
+	if o.FileSizeBytes > 0 {
+		opts = append(opts, fmt.Sprintf("FILE_SIZE_BYTES %d", o.FileSizeBytes))
+	}
+	if o.RowGroupsPerFile > 0 {
+		opts = append(opts, fmt.Sprintf("ROW_GROUPS_PER_FILE %d", o.RowGroupsPerFile))
+	}
+	if len(o.KVMetadata) > 0 {
+		kv := make([]string, 0, len(o.KVMetadata))
+		for _, k := range slices.Sorted(maps.Keys(o.KVMetadata)) {
+			kv = append(kv, quoteText(k)+": "+quoteText(o.KVMetadata[k]))
+		}
+		opts = append(opts, "KV_METADATA {"+strings.Join(kv, ", ")+"}")
+	}
+	stmt := "COPY (" + strings.TrimRight(strings.TrimSpace(query), "; \t\n") + "\n) TO " + quoteText(path) + " (" + strings.Join(opts, ", ") + ")"
 	res, err := db.ExecContext(ctx, stmt)
 	if err != nil {
 		return 0, err

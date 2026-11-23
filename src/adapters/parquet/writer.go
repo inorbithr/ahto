@@ -2,10 +2,11 @@ package parquet
 
 import (
 	"errors"
-	"os"
 	"path"
 
 	pq "github.com/parquet-go/parquet-go"
+
+	"github.com/0x19/ahto/src/adapters"
 )
 
 // Writer streams rows of type T into one file of a store. Rows go to disk a row group
@@ -16,12 +17,11 @@ import (
 //	_, err = w.Write(batch...)
 //	err = w.Close()
 type Writer[T any] struct {
-	root      *os.Root
-	name, tmp string
-	f         *os.File
-	w         *pq.GenericWriter[T]
-	rows      int64
-	done      bool
+	name string
+	f    *adapters.AtomicFile
+	w    *pq.GenericWriter[T]
+	rows int64
+	done bool
 }
 
 // Option changes how a Writer writes its file.
@@ -45,8 +45,7 @@ func Create[T any](s *Store, name string, opts ...Option) (*Writer[T], error) {
 			return nil, err
 		}
 	}
-	tmp := name + ".tmp"
-	f, err := s.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o640)
+	f, err := adapters.CreateAtomic(s.root, name)
 	if err != nil {
 		return nil, err
 	}
@@ -57,7 +56,7 @@ func Create[T any](s *Store, name string, opts ...Option) (*Writer[T], error) {
 	for _, o := range opts {
 		o(&wo)
 	}
-	return &Writer[T]{root: s.root, name: name, tmp: tmp, f: f, w: pq.NewGenericWriter[T](f, wo...)}, nil
+	return &Writer[T]{name: name, f: f, w: pq.NewGenericWriter[T](f, wo...)}, nil
 }
 
 // Write appends rows. A full row group is flushed to the file as it fills.
@@ -76,29 +75,18 @@ func (w *Writer[T]) Rows() int64 { return w.rows }
 // Name is the name the file gets at Close.
 func (w *Writer[T]) Name() string { return w.name }
 
-// Close writes the footer, syncs the file and renames it to its name. On an error the
-// temporary file is removed.
-func (w *Writer[T]) Close() (err error) {
+// Close writes the footer and commits the file through adapters.AtomicFile: synced,
+// renamed to its name, the directory synced. On an error the temporary file is removed.
+func (w *Writer[T]) Close() error {
 	if w.done {
 		return errors.New("parquet: writer already closed")
 	}
 	w.done = true
-	defer func() {
-		if err != nil {
-			_ = w.f.Close()
-			_ = w.root.Remove(w.tmp)
-		}
-	}()
-	if err = w.w.Close(); err != nil {
+	if err := w.w.Close(); err != nil {
+		_ = w.f.Abort()
 		return err
 	}
-	if err = w.f.Sync(); err != nil {
-		return err
-	}
-	if err = w.f.Close(); err != nil {
-		return err
-	}
-	return w.root.Rename(w.tmp, w.name)
+	return w.f.Commit()
 }
 
 // Abort drops the file: the temporary file is closed and removed, and nothing appears
@@ -108,9 +96,5 @@ func (w *Writer[T]) Abort() error {
 		return nil
 	}
 	w.done = true
-	cerr := w.f.Close()
-	if err := w.root.Remove(w.tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return cerr
+	return w.f.Abort()
 }

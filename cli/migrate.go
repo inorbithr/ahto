@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"text/tabwriter"
 	"time"
 
 	ucli "github.com/urfave/cli/v3"
@@ -33,26 +32,25 @@ func MigrateCommand() *ucli.Command {
 				Usage:     "list every migration of each adapter and whether it ran",
 				ArgsUsage: "[adapter ...]",
 				Action: func(ctx context.Context, cmd *ucli.Command) error {
-					tw := tabwriter.NewWriter(cmd.Root().Writer, 0, 0, 2, ' ', 0)
-					_, _ = fmt.Fprintln(tw, "ADAPTER\tKIND\tMIGRATION\tSTATE\tAPPLIED")
+					t := table{header: []string{"ADAPTER", "KIND", "MIGRATION", "STATE", "APPLIED"}}
 					err := withAdapters(func(ctx context.Context, _ io.Writer, m *adapters.Migrator, kind string) error {
 						st, err := m.Status(ctx)
 						if err != nil {
 							return err
 						}
 						if len(st) == 0 {
-							_, _ = fmt.Fprintf(tw, "%s\t%s\t-\tno migrations\t-\n", m.Name(), kind)
+							t.rows = append(t.rows, []string{m.Name(), kind, "-", "no migrations", "-"})
 						}
 						for _, s := range st {
 							state, at := "pending", "-"
 							if s.Applied {
 								state, at = "applied", s.AppliedAt.UTC().Format(time.RFC3339)
 							}
-							_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", m.Name(), kind, s.Name, state, at)
+							t.rows = append(t.rows, []string{m.Name(), kind, s.Name, state, at})
 						}
 						return nil
 					})(ctx, cmd)
-					return errors.Join(err, tw.Flush())
+					return errors.Join(err, writeTable(cmd.Root().Writer, t))
 				},
 			},
 			{

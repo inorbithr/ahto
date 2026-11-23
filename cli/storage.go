@@ -14,17 +14,129 @@ import (
 	"github.com/0x19/ahto/src/query"
 )
 
-// StorageCommand returns the "storage" command group; Phase 1 has status only
-// (atlas/rfc/0004, CLI).
+// StorageCommand returns the "storage" command group (atlas/rfc/0004, CLI and
+// Compaction and gc).
 func StorageCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:  "storage",
 		Usage: "the lake on disk",
-		Commands: []*ucli.Command{{
-			Name: "status", Usage: "the lake's manifest, tables, files and mirror sizes",
-			Flags: []ucli.Flag{outputFlag()}, Action: storageStatus,
-		}},
+		Commands: []*ucli.Command{
+			{
+				Name: "status", Usage: "the lake's manifest, tables, files and mirror sizes",
+				Flags: []ucli.Flag{outputFlag()}, Action: storageStatus,
+			},
+			{
+				Name:      "compact",
+				Usage:     "rewrite tables into fewer files sorted by key; with no table, those with more than --min-files files",
+				ArgsUsage: "[table...]",
+				Flags: []ucli.Flag{
+					outputFlag(),
+					&ucli.IntFlag{Name: "min-files", Value: query.CompactMinFiles, Usage: "with no table named, compact the tables with more files than this"},
+				},
+				Action: storageCompact,
+			},
+			{
+				Name: "gc", Usage: "take out the rows and objects of removed repositories that no other repository reaches",
+				Flags: []ucli.Flag{outputFlag()}, Action: storageGC,
+			},
+			{
+				Name: "verify", Usage: "check the manifest against the files on disk, their row counts and the seen indexes",
+				Flags: []ucli.Flag{outputFlag()}, Action: storageVerify,
+			},
+		},
 	}
+}
+
+// printRewritten prints the tables compaction or gc rewrote.
+func printRewritten(cmd *ucli.Command, ws []query.Rewritten, doc any) error {
+	t := table{header: []string{"TABLE", "FILES BEFORE", "FILES AFTER", "ROWS BEFORE", "ROWS AFTER", "BYTES BEFORE", "BYTES AFTER"}}
+	for _, w := range ws {
+		t.rows = append(t.rows, []string{w.Table, fmt.Sprint(w.FilesBefore), fmt.Sprint(w.FilesAfter),
+			fmt.Sprint(w.RowsBefore), fmt.Sprint(w.RowsAfter), fmt.Sprint(w.BytesBefore), fmt.Sprint(w.BytesAfter)})
+	}
+	return printRecords(cmd, ws, doc, t)
+}
+
+func storageCompact(ctx context.Context, cmd *ucli.Command) error {
+	l, err := openLake(ctx, lake.Write)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = l.Close() }()
+	ws, err := query.Compact(ctx, l, cmd.Args().Slice(), cmd.Int("min-files"), 0)
+	if err != nil {
+		return err
+	}
+	if len(ws) == 0 && cmd.String("output") == "text" {
+		_, err := fmt.Fprintf(cmd.Root().Writer, "no table has more than %d files; name a table to compact it anyway\n", cmd.Int("min-files"))
+		return err
+	}
+	if ws == nil {
+		ws = []query.Rewritten{}
+	}
+	return printRewritten(cmd, ws, nil)
+}
+
+func storageGC(ctx context.Context, cmd *ucli.Command) error {
+	l, err := openLake(ctx, lake.Write)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = l.Close() }()
+	c, err := query.GC(ctx, l)
+	if err != nil {
+		return err
+	}
+	if c.Tables == nil {
+		c.Tables = []query.Rewritten{}
+	}
+	if cmd.String("output") != "text" {
+		return printRewritten(cmd, c.Tables, c)
+	}
+	w := cmd.Root().Writer
+	if len(c.Repos) == 0 {
+		_, err := io.WriteString(w, "no removed repository; nothing to collect\n")
+		return err
+	}
+	_, _ = fmt.Fprintf(w, "forgot %d removed repositories; dropped %d snapshots, %d commits, %d trees, %d blobs, %d tags\n\n",
+		len(c.Repos), c.Dropped["snapshots"], c.Dropped["commits"], c.Dropped["trees"], c.Dropped["blobs"], c.Dropped["tags"])
+	return printRewritten(cmd, c.Tables, nil)
+}
+
+func storageVerify(ctx context.Context, cmd *ucli.Command) error {
+	l, err := openLake(ctx, lake.Read)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = l.Close() }()
+	c := l.Verify()
+	p, err := query.VerifySeen(ctx, l)
+	if err != nil {
+		return err
+	}
+	c.Problems = append(c.Problems, p...)
+	if c.Problems == nil {
+		c.Problems = []string{}
+	}
+	if cmd.String("output") != "text" {
+		t := table{header: []string{"PROBLEM"}}
+		for _, s := range c.Problems {
+			t.rows = append(t.rows, []string{s})
+		}
+		if err := printRecords(cmd, c.Problems, c, t); err != nil {
+			return err
+		}
+	} else {
+		w := cmd.Root().Writer
+		_, _ = fmt.Fprintf(w, "%d files, %d rows, %d seen indexes with %d ids\n", c.Files, c.Rows, c.Seen, c.SeenIDs)
+		for _, s := range c.Problems {
+			_, _ = fmt.Fprintln(w, "problem:", s)
+		}
+	}
+	if len(c.Problems) > 0 {
+		return fmt.Errorf("storage verify found %d problems", len(c.Problems))
+	}
+	return nil
 }
 
 // storageDoc is storage status as JSON.

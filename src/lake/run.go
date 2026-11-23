@@ -8,6 +8,7 @@ import (
 	"path"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/google/uuid"
 )
@@ -37,6 +38,12 @@ type ManifestChange struct {
 	// Seen maps a seen key ("commit-sha1") to a file the run staged with Run.Seen; it
 	// replaces the lake's file for that key.
 	Seen map[string]string
+	// Replace names tables whose files are replaced by the run's files of that table,
+	// as compaction and storage gc do. The old files stay on disk until recovery deletes
+	// them (Lake.Open, orphanAge).
+	Replace []string
+	// Forget drops these repositories from the manifest.
+	Forget []string
 }
 
 // publishHook, when set by a test, runs before each publish step and may fail it.
@@ -85,6 +92,22 @@ func (r *Run) Table(table string) (string, error) {
 	return name, nil
 }
 
+// Dir is the run's staging directory, relative to the lake directory.
+func (r *Run) Dir() string { return r.dir }
+
+// AddFile stages a Parquet file of the table that another writer, such as DuckDB's COPY,
+// wrote under Dir. Files publish in the order they were added.
+func (r *Run) AddFile(table, name string) error {
+	if !tableName.MatchString(table) {
+		return fmt.Errorf("lake: table name %q is not valid", table)
+	}
+	if !strings.HasPrefix(name, r.dir+"/") || path.Clean(name) != name {
+		return fmt.Errorf("lake: file %q is not in the run's directory %s", name, r.dir)
+	}
+	r.tables = append(r.tables, staged{table: table, name: name})
+	return nil
+}
+
 // Seen returns the staging name of the run's new seen file for a key such as
 // "commit-sha1".
 func (r *Run) Seen(key string) (string, error) {
@@ -121,6 +144,9 @@ func (r *Run) Publish(ctx context.Context, c ManifestChange) error {
 	if err := step(stepData); err != nil {
 		return err
 	}
+	for _, t := range c.Replace {
+		delete(next.Tables, t)
+	}
 	dirs := map[string]bool{}
 	for i, s := range r.tables {
 		rows, size, err := l.store.Stat(s.name)
@@ -133,7 +159,7 @@ func (r *Run) Publish(ctx context.Context, c ManifestChange) error {
 		if rows == 0 {
 			continue
 		}
-		dst := path.Join(dataDir, s.table, fmt.Sprintf("%08d-%s-%d.parquet", next.Seq, r.id, i+1))
+		dst := path.Join(dataDir, s.table, fmt.Sprintf("%08d-%s-%06d.parquet", next.Seq, r.id, i+1))
 		if err := root.MkdirAll(path.Dir(dst), 0o750); err != nil {
 			return fmt.Errorf("lake: %w", err)
 		}
@@ -166,6 +192,9 @@ func (r *Run) Publish(ctx context.Context, c ManifestChange) error {
 	}
 	for id, st := range c.Repos {
 		next.Repos[id] = st
+	}
+	for _, id := range c.Forget {
+		delete(next.Repos, id)
 	}
 
 	if err := step(stepManifest); err != nil {

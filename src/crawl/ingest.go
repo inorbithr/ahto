@@ -3,7 +3,6 @@ package crawl
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"math"
@@ -23,8 +22,9 @@ const binaryProbe = 8000
 // counts are the new objects and rows of a run.
 type counts struct{ commits, trees, blobs, tags, changes, fileVersions int64 }
 
-// tableWriter writes one table of a run. The file is created on the first row, so a run
-// that writes no rows of a table stages no file for it.
+// tableWriter writes one table of a run. A file is created on the first row, so a run
+// that writes no rows of a table stages no file for it, and the writer rolls to a new
+// file once one has lake.parquet.max_file_rows rows.
 type tableWriter[T any] struct {
 	lake  *lake.Lake
 	run   *lake.Run
@@ -34,23 +34,40 @@ type tableWriter[T any] struct {
 }
 
 func (t *tableWriter[T]) Write(rows ...T) (int, error) {
-	if len(rows) == 0 {
-		return 0, nil
-	}
-	if t.w == nil {
-		name, err := t.run.Table(t.table)
-		if err != nil {
-			return 0, err
+	limit := t.lake.Settings().Parquet.MaxFileRows
+	n := 0
+	for len(rows) > 0 {
+		if t.w != nil && limit > 0 && t.w.Rows() >= limit {
+			if err := t.w.Close(); err != nil {
+				return n, fmt.Errorf("crawl: %s: %w", t.table, err)
+			}
+			t.w = nil
 		}
-		t.w, err = parquet.Create[T](t.lake.Store(), name,
-			parquet.KeyValue("ahto.table", t.table),
-			parquet.KeyValue("ahto.schema_version", strconv.Itoa(lake.SchemaVersion)),
-			parquet.KeyValue("ahto.run_id", t.run.ID()))
-		if err != nil {
-			return 0, fmt.Errorf("crawl: %s: %w", t.table, err)
+		if t.w == nil {
+			name, err := t.run.Table(t.table)
+			if err != nil {
+				return n, err
+			}
+			t.w, err = parquet.Create[T](t.lake.Store(), name,
+				parquet.KeyValue("ahto.table", t.table),
+				parquet.KeyValue("ahto.schema_version", strconv.Itoa(lake.SchemaVersion)),
+				parquet.KeyValue("ahto.run_id", t.run.ID()))
+			if err != nil {
+				return n, fmt.Errorf("crawl: %s: %w", t.table, err)
+			}
 		}
+		k := len(rows)
+		if limit > 0 {
+			k = int(min(int64(k), limit-t.w.Rows()))
+		}
+		m, err := t.w.Write(rows[:k]...)
+		n += m
+		if err != nil {
+			return n, err
+		}
+		rows = rows[k:]
 	}
-	return t.w.Write(rows...)
+	return n, nil
 }
 
 func (t *tableWriter[T]) close() error {
@@ -86,6 +103,7 @@ type writers struct {
 	fileVersions *tableWriter[lake.FileVersionRow]
 	submodules   *tableWriter[lake.SubmoduleRow]
 	languages    *tableWriter[lake.LanguageRow]
+	blobContents *tableWriter[lake.BlobContentRow]
 	all          []interface {
 		close() error
 		abort()
@@ -117,6 +135,7 @@ func newWriters(l *lake.Lake, r *lake.Run) *writers {
 	w.fileVersions = newTable[lake.FileVersionRow](w, l, r, lake.TableFileVersions)
 	w.submodules = newTable[lake.SubmoduleRow](w, l, r, lake.TableSubmodules)
 	w.languages = newTable[lake.LanguageRow](w, l, r, lake.TableLanguages)
+	w.blobContents = newTable[lake.BlobContentRow](w, l, r, lake.TableBlobContents)
 	return w
 }
 
@@ -134,19 +153,6 @@ func (w *writers) abort() {
 	}
 }
 
-// seenKinds are the seen indexes, by the name of what they hold: the four object types,
-// then the commits whose changes the lake has and the file_versions keys it has.
-var seenKinds = []struct {
-	typ  string
-	kind lake.SeenKind
-}{
-	{"commit", lake.SeenCommit}, {"tree", lake.SeenTree}, {"blob", lake.SeenBlob}, {"tag", lake.SeenTag},
-	{"diffed", lake.SeenDiffed}, {"fileversion", lake.SeenFileVersion},
-}
-
-// objectKinds is how many of seenKinds are object types.
-const objectKinds = 4
-
 // seenSet is the lake's seen indexes of one object format and the ids a run adds.
 type seenSet struct {
 	root    *lake.Lake
@@ -156,13 +162,13 @@ type seenSet struct {
 	hashLen int
 }
 
-func seenKey(typ string, f git.Format) string { return typ + "-" + f.String() }
+func seenKey(typ string, f git.Format) string { return lake.SeenKey(typ, f.String()) }
 
 func openSeen(l *lake.Lake, f git.Format) (*seenSet, error) {
 	s := &seenSet{root: l, format: f, old: map[string]*lake.Seen{}, added: map[string][][]byte{}, hashLen: f.HexLen() / 2}
 	m := l.Current()
-	for _, k := range seenKinds {
-		name, ok := m.Seen[seenKey(k.typ, f)]
+	for _, k := range lake.SeenKinds {
+		name, ok := m.Seen[seenKey(k.Name, f)]
 		if !ok {
 			continue
 		}
@@ -171,16 +177,16 @@ func openSeen(l *lake.Lake, f git.Format) (*seenSet, error) {
 			s.close()
 			return nil, fmt.Errorf("crawl: seen index %s: %w", name, err)
 		}
-		s.old[k.typ] = idx
+		s.old[k.Name] = idx
 	}
 	return s, nil
 }
 
 // has returns the object type of the seen index that holds id, or "".
 func (s *seenSet) has(id []byte) string {
-	for _, k := range seenKinds[:objectKinds] {
-		if idx := s.old[k.typ]; idx != nil && idx.Has(id) {
-			return k.typ
+	for _, k := range lake.SeenKinds[:lake.SeenObjectKinds] {
+		if idx := s.old[k.Name]; idx != nil && idx.Has(id) {
+			return k.Name
 		}
 	}
 	return ""
@@ -196,34 +202,27 @@ func (s *seenSet) add(typ string, o git.OID) { s.addID(typ, o.Bytes()) }
 
 func (s *seenSet) addID(typ string, id []byte) { s.added[typ] = append(s.added[typ], id) }
 
-// fileVersionID is the seen id of a file_versions key: the first hash length bytes of
-// SHA-256 over path, NUL, blob id, NUL, mode.
+// fileVersionID is lake.FileVersionID at the set's hash length.
 func (s *seenSet) fileVersionID(path []byte, blob git.OID, mode string) []byte {
-	h := sha256.New()
-	h.Write(path)
-	h.Write([]byte{0})
-	h.Write([]byte(blob))
-	h.Write([]byte{0})
-	h.Write([]byte(mode))
-	return h.Sum(nil)[:s.hashLen]
+	return lake.FileVersionID(path, blob.String(), mode, s.hashLen)
 }
 
 // merge stages the union of the old and added ids of every kind that grew, and records
 // the staged files in seen.
 func (s *seenSet) merge(r *lake.Run, seen map[string]string) error {
-	for _, k := range seenKinds {
-		added := s.added[k.typ]
+	for _, k := range lake.SeenKinds {
+		added := s.added[k.Name]
 		if len(added) == 0 {
 			continue
 		}
 		slices.SortFunc(added, bytes.Compare)
 		added = slices.CompactFunc(added, bytes.Equal)
-		key := seenKey(k.typ, s.format)
+		key := seenKey(k.Name, s.format)
 		out, err := r.Seen(key)
 		if err != nil {
 			return err
 		}
-		if err := lake.MergeSeen(s.root.Store().Root(), s.old[k.typ], k.kind, s.hashLen, added, out); err != nil {
+		if err := lake.MergeSeen(s.root.Store().Root(), s.old[k.Name], k.Kind, s.hashLen, added, out); err != nil {
 			return fmt.Errorf("crawl: seen index %s: %w", key, err)
 		}
 		seen[key] = out
@@ -550,8 +549,9 @@ var fsckOrder = []string{
 }
 
 // writeBlob writes a blob row. b is nil for a blob above the scan limit, which gets
-// only its size.
-func (c *crawler) writeBlob(i git.ObjectInfo, b []byte) error {
+// only its size. With text set, a text blob (valid UTF-8, not binary, at most
+// lake.content.max_bytes) also gets its blob_contents row.
+func (c *crawler) writeBlob(i git.ObjectInfo, b []byte, text bool) error {
 	row := lake.BlobRow{BlobOID: string(i.OID), Size: i.Size, Scanned: b != nil}
 	if b != nil {
 		binary := bytes.IndexByte(b[:min(len(b), binaryProbe)], 0) >= 0
@@ -565,6 +565,11 @@ func (c *crawler) writeBlob(i git.ObjectInfo, b []byte) error {
 		}
 		if oid, size, ok := git.ParseLFSPointer(b); ok {
 			row.LFSOID, row.LFSSize = lake.Ptr(oid), lake.Ptr(size)
+		}
+	}
+	if text && b != nil && !*row.IsBinary && *row.UTF8Valid && i.Size <= c.lake.Settings().Content.MaxBytes {
+		if _, err := c.w.blobContents.Write(lake.BlobContentRow{BlobOID: string(i.OID), Text: string(b)}); err != nil {
+			return err
 		}
 	}
 	_, err := c.w.blobs.Write(row)

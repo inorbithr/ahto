@@ -103,6 +103,10 @@ func (c *crawler) readBlobs(ctx context.Context, blobs []git.ObjectInfo, pending
 	}
 	limit := c.lake.Settings().Limits.BlobScanBytes
 	want := func(i git.ObjectInfo) bool { return i.Size <= limit }
+	text, err := c.textBlobs(ctx, len(blobs))
+	if err != nil {
+		return err
+	}
 	modules := map[git.OID]bool{}
 	got := 0
 	err = s.Each(ctx, slices.Values(ids), want, func(i git.ObjectInfo, b []byte) error {
@@ -113,7 +117,7 @@ func (c *crawler) readBlobs(ctx context.Context, blobs []git.ObjectInfo, pending
 		if isNew[i.OID] {
 			seen.add("blob", i.OID)
 			n.blobs++
-			if err := c.writeBlob(i, b); err != nil {
+			if err := c.writeBlob(i, b, text(i.OID)); err != nil {
 				return err
 			}
 		}
@@ -141,6 +145,35 @@ func (c *crawler) readBlobs(ctx context.Context, blobs []git.ObjectInfo, pending
 		return fmt.Errorf("crawl: reading blobs: %w", err)
 	}
 	return nil
+}
+
+// textBlobs says which new blobs blob_contents may keep, by lake.content.scope: every
+// one, none, or those in the tree of the baseline commit. newBlobs is how many new blobs
+// the run read; with none, the baseline tree is not listed.
+func (c *crawler) textBlobs(ctx context.Context, newBlobs int) (func(git.OID) bool, error) {
+	no := func(git.OID) bool { return false }
+	switch c.lake.Settings().Content.Scope {
+	case lake.ContentAll:
+		return func(git.OID) bool { return true }, nil
+	case lake.ContentBaseline:
+		if c.baseline == "" || newBlobs == 0 {
+			return no, nil
+		}
+		// Each entry is "<mode> <type> <id>\t<path>", NUL-terminated.
+		out, err := c.git.Run(ctx, c.mirror, nil, "ls-tree", "-r", "-z", string(c.baseline))
+		if err != nil {
+			return nil, fmt.Errorf("crawl: listing the baseline tree: %w", err)
+		}
+		in := map[git.OID]bool{}
+		for e := range bytes.SplitSeq(out, []byte{0}) {
+			meta, _, ok := bytes.Cut(e, []byte{'\t'})
+			if f := strings.Fields(string(meta)); ok && len(f) == 3 && f[1] == "blob" {
+				in[git.OID(f[2])] = true
+			}
+		}
+		return func(o git.OID) bool { return in[o] }, nil
+	}
+	return no, nil
 }
 
 // writeFileVersion writes a file_versions row with go-enry's language and flags. b is nil

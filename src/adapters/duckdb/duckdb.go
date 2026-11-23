@@ -88,8 +88,20 @@ type Settings struct {
 }
 
 // SetDefaults fills a read-write database in memory.
+//
+// It also turns off DuckDB's autoinstall and autoload of known extensions, so no query
+// downloads code at run time: an extension is installed only when Extensions says so.
+// Options may turn either back on.
 func (s *Settings) SetDefaults() {
 	s.AccessMode = "read_write"
+	if s.Options == nil {
+		s.Options = map[string]string{}
+	}
+	for _, k := range []string{"autoinstall_known_extensions", "autoload_known_extensions"} {
+		if _, ok := s.Options[k]; !ok {
+			s.Options[k] = "false"
+		}
+	}
 	s.Pool.SetDefaults()
 	s.Migrations.SetDefaults()
 }

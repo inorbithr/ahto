@@ -1,7 +1,6 @@
 package lake
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/0x19/ahto/src/adapters"
 	"github.com/0x19/ahto/src/adapters/parquet"
 )
 
@@ -217,37 +217,19 @@ func (l *Lake) MirrorDir(repoID string) (string, error) {
 	return path.Join(l.root.Name(), gitDir, repoID+".git"), nil
 }
 
-// writeFileSync writes name through a temporary file, syncs it and renames it over name,
-// then syncs the directory.
+// writeFileSync writes name through adapters.AtomicFile: a temporary file, synced and
+// renamed over name, then the directory synced.
 func writeFileSync(root *os.Root, name string, b []byte) error {
-	tmp := name + ".tmp"
-	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o640)
+	f, err := adapters.CreateAtomic(root, name)
 	if err != nil {
 		return err
 	}
-	if _, err := bytes.NewReader(b).WriteTo(f); err != nil {
-		_ = f.Close()
+	if _, err := f.Write(b); err != nil {
+		_ = f.Abort()
 		return err
 	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := root.Rename(tmp, name); err != nil {
-		return err
-	}
-	return syncDir(root, path.Dir(name))
+	return f.Commit()
 }
 
 // syncDir fsyncs a directory so a rename in it survives a power loss.
-func syncDir(root *os.Root, dir string) error {
-	d, err := root.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = d.Close() }()
-	return d.Sync()
-}
+func syncDir(root *os.Root, dir string) error { return adapters.SyncDir(root, dir) }

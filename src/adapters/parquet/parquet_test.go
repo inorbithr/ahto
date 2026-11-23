@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/0x19/ahto/src/adapters"
 	"github.com/0x19/ahto/src/adapters/parquet"
 )
 
@@ -28,7 +29,7 @@ func open(t *testing.T, compression string) *parquet.Store {
 
 func TestWriteReadEveryCodec(t *testing.T) {
 	rows := []order{{1, "a@example.com", 9.5}, {2, "b@example.com", 20}, {3, "c@example.com", 0.25}}
-	for _, codec := range []string{"none", "snappy", "gzip", "zstd", "lz4"} {
+	for _, codec := range adapters.ParquetCodecs {
 		t.Run(codec, func(t *testing.T) {
 			store := open(t, codec)
 			if err := parquet.Write(store, "orders/2026-11.parquet", rows); err != nil {

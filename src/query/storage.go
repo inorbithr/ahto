@@ -1,0 +1,690 @@
+package query
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"iter"
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/0x19/ahto/src/adapters/duckdb"
+	"github.com/0x19/ahto/src/lake"
+)
+
+// Storage maintenance over the lake (atlas/rfc/0004, Compaction and gc): compaction and
+// gc rewrite a table's files through DuckDB's COPY, sorted by the table's key, and
+// publish a manifest that replaces the old file list. VerifySeen checks the seen indexes
+// against the tables.
+
+// sortKeys are the columns each table is sorted by when it is rewritten. Rows with equal
+// keys keep their order (file, then place in the file), so the latest tables still pick
+// the same row: a later row stays later.
+var sortKeys = map[string]string{
+	lake.TableRepositories:  "repo_id, row_seq",
+	lake.TableRemotes:       "repo_id, remote_id",
+	lake.TableCrawlRuns:     "run_id",
+	lake.TableSnapshots:     "snapshot_id",
+	lake.TableRefs:          "snapshot_id, name",
+	lake.TableRefUpdates:    "run_id, name",
+	lake.TableCommits:       "commit_oid",
+	lake.TableCommitParents: "commit_oid, idx",
+	lake.TableRepoCommits:   "repo_id, commit_oid",
+	lake.TableTags:          "tag_oid",
+	lake.TableTrees:         "tree_oid",
+	lake.TableTreeEntries:   "tree_oid",
+	lake.TableBlobs:         "blob_oid",
+	lake.TableChanges:       "commit_oid",
+	lake.TableFileVersions:  "path, path_raw, blob_oid, mode",
+	lake.TableSubmodules:    "gitmodules_blob_oid, name",
+	lake.TableLanguages:     "language",
+	lake.TableBlobContents:  "blob_oid",
+}
+
+// Compaction defaults: a table with more files than CompactMinFiles is compacted into
+// files of about CompactFileBytes.
+const (
+	CompactMinFiles  = 64
+	CompactFileBytes = 512 << 20
+)
+
+// Rewritten is a table that compaction or gc rewrote.
+type Rewritten struct {
+	Table       string `json:"table"`
+	FilesBefore int    `json:"files_before"`
+	FilesAfter  int    `json:"files_after"`
+	RowsBefore  int64  `json:"rows_before"`
+	RowsAfter   int64  `json:"rows_after"`
+	BytesBefore int64  `json:"bytes_before"`
+	BytesAfter  int64  `json:"bytes_after"`
+}
+
+// maintenance is one storage run: a lake run to stage the new files in and a raw engine
+// (every row of every file) that spills into the run's directory.
+type maintenance struct {
+	l *lake.Lake
+	r *lake.Run
+	e *Engine
+	m lake.Manifest
+}
+
+func begin(ctx context.Context, l *lake.Lake) (*maintenance, error) {
+	dir, err := filepath.Abs(l.Dir())
+	if err != nil {
+		return nil, err
+	}
+	r, err := l.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	e, err := open(ctx, l, true, filepath.Join(dir, filepath.FromSlash(r.Dir()), "spill"))
+	if err != nil {
+		return nil, errors.Join(err, r.Abort())
+	}
+	return &maintenance{l: l, r: r, e: e, m: l.Current()}, nil
+}
+
+// finish publishes c, or aborts the run when err is set.
+func (mt *maintenance) finish(ctx context.Context, c lake.ManifestChange, err error) error {
+	err = errors.Join(err, mt.e.Close())
+	if err != nil {
+		return errors.Join(err, mt.r.Abort())
+	}
+	if err := mt.r.Publish(ctx, c); err != nil {
+		return errors.Join(err, mt.r.Abort())
+	}
+	return nil
+}
+
+// rewrite stages the rows of table t that keep (a condition on the table aliased t, empty
+// for all rows) holds, sorted by the table's key, as files of about fileBytes, and checks
+// that the staged files hold that many rows in that order. It returns the number of rows.
+func (mt *maintenance) rewrite(ctx context.Context, t, keep string, fileBytes int64) (int64, error) {
+	key, ok := sortKeys[t]
+	if !ok {
+		return 0, fmt.Errorf("query: table %s has no sort key", t)
+	}
+	files := mt.m.Files(t)
+	if len(files) == 0 {
+		return 0, nil
+	}
+	where := ""
+	if keep != "" {
+		where = " WHERE " + keep
+	}
+	q := fmt.Sprintf("SELECT * EXCLUDE (filename, file_row_number) FROM %s AS t%s ORDER BY %s, filename, file_row_number",
+		readParquet(mt.e.dir, files, true), where, key)
+	out := path.Join(mt.r.Dir(), "rewrite-"+t)
+	outAbs := filepath.Join(mt.e.dir, filepath.FromSlash(out))
+	p := mt.l.Settings().Parquet
+	o := duckdb.ParquetOptions{
+		Compression:   p.Compression,
+		RowGroupSize:  int(p.RowGroupRows),
+		FileSizeBytes: fileBytes,
+		KVMetadata: map[string]string{
+			"ahto.table": t, "ahto.schema_version": strconv.Itoa(lake.SchemaVersion), "ahto.run_id": mt.r.ID(),
+		},
+	}
+	if p.RowGroupRows > 0 && p.MaxFileRows > 0 {
+		o.RowGroupsPerFile = int(max(1, p.MaxFileRows/p.RowGroupRows))
+	}
+	n, err := mt.e.db.ExportParquet(ctx, q, outAbs, o)
+	if err != nil {
+		return 0, fmt.Errorf("query: rewriting %s: %w", t, err)
+	}
+	staged, err := dataFiles(outAbs)
+	if err != nil {
+		return 0, fmt.Errorf("query: rewriting %s: %w", t, err)
+	}
+	var vals []string
+	for i, name := range staged {
+		if err := mt.r.AddFile(t, path.Join(out, name)); err != nil {
+			return 0, err
+		}
+		vals = append(vals, fmt.Sprintf("(%s, %d)", duckdb.QuoteText(filepath.Join(outAbs, name)), i))
+		staged[i] = path.Join(out, name)
+	}
+	if len(staged) == 0 {
+		if n != 0 {
+			return 0, fmt.Errorf("query: rewriting %s wrote %d rows and no file", t, n)
+		}
+		return 0, nil
+	}
+	// The staged files, read in publish order, are sorted by the key: each row's place
+	// equals its place in the sort. NULLs sort last in both.
+	check := fmt.Sprintf(`WITH f(filename, fi) AS (VALUES %s)
+SELECT count(*), count(*) FILTER (WHERE pos <> want) FROM (
+  SELECT row_number() OVER (ORDER BY fi, file_row_number) AS pos,
+         row_number() OVER (ORDER BY %s, fi, file_row_number) AS want
+  FROM %s JOIN f USING (filename))`, strings.Join(vals, ", "), key, readParquet(mt.e.dir, staged, true))
+	var rows, unsorted int64
+	if err := mt.e.db.QueryRowContext(ctx, check).Scan(&rows, &unsorted); err != nil {
+		return 0, fmt.Errorf("query: checking %s: %w", t, err)
+	}
+	if rows != n || unsorted != 0 {
+		return 0, fmt.Errorf("query: rewriting %s: the files hold %d rows, %d out of order; COPY wrote %d", t, rows, unsorted, n)
+	}
+	return n, nil
+}
+
+// dataFiles lists the data_<n>.parquet files COPY wrote to dir, in the order of n.
+func dataFiles(dir string) ([]string, error) {
+	ents, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	type numbered struct {
+		n    int
+		name string
+	}
+	var fs []numbered
+	for _, e := range ents {
+		s, ok := strings.CutPrefix(e.Name(), "data_")
+		s, ok2 := strings.CutSuffix(s, ".parquet")
+		n, err := strconv.Atoi(s)
+		if !ok || !ok2 || err != nil {
+			return nil, fmt.Errorf("%s is not a file COPY writes", e.Name())
+		}
+		fs = append(fs, numbered{n, e.Name()})
+	}
+	slices.SortFunc(fs, func(a, b numbered) int { return a.n - b.n })
+	out := make([]string, len(fs))
+	for i, f := range fs {
+		out[i] = f.name
+	}
+	return out, nil
+}
+
+// result fills what a rewritten table looks like after the publish.
+func result(before, after lake.Manifest, t string) Rewritten {
+	sum := func(m lake.Manifest) (n int, b int64) {
+		for _, f := range m.Tables[t] {
+			n++
+			b += f.Bytes
+		}
+		return n, b
+	}
+	w := Rewritten{Table: t, RowsBefore: before.Rows(t), RowsAfter: after.Rows(t)}
+	w.FilesBefore, w.BytesBefore = sum(before)
+	w.FilesAfter, w.BytesAfter = sum(after)
+	return w
+}
+
+// Compact rewrites tables into sorted files of about fileBytes (0 is CompactFileBytes) and
+// publishes a manifest that replaces their old files; the rows and their content stay the
+// same. With no tables named, it compacts the tables with more than minFiles files. The
+// lake must be open for writing. The old files stay until recovery deletes them.
+func Compact(ctx context.Context, l *lake.Lake, tables []string, minFiles int, fileBytes int64) ([]Rewritten, error) {
+	m := l.Current()
+	if fileBytes <= 0 {
+		fileBytes = CompactFileBytes
+	}
+	for _, t := range tables {
+		if !slices.Contains(lake.Tables, t) {
+			return nil, fmt.Errorf("query: %s is not a lake table", t)
+		}
+	}
+	if len(tables) == 0 {
+		for _, t := range lake.Tables {
+			if len(m.Files(t)) > minFiles {
+				tables = append(tables, t)
+			}
+		}
+	}
+	tables = slices.DeleteFunc(slices.Clone(tables), func(t string) bool { return len(m.Files(t)) == 0 })
+	if len(tables) == 0 {
+		return nil, nil
+	}
+	mt, err := begin(ctx, l)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range tables {
+		var n int64
+		if n, err = mt.rewrite(ctx, t, "", fileBytes); err != nil {
+			break
+		}
+		if n != m.Rows(t) {
+			err = fmt.Errorf("query: compacting %s wrote %d rows, the manifest has %d", t, n, m.Rows(t))
+			break
+		}
+	}
+	if err := mt.finish(ctx, lake.ManifestChange{Replace: tables}, err); err != nil {
+		return nil, err
+	}
+	after := l.Current()
+	out := make([]Rewritten, len(tables))
+	for i, t := range tables {
+		out[i] = result(m, after, t)
+	}
+	return out, nil
+}
+
+// Collected is what GC took out of the lake.
+type Collected struct {
+	// Repos are the removed repositories the manifest forgot.
+	Repos []string `json:"repos"`
+	// Dropped counts the snapshots and objects no other repository reaches, by kind.
+	Dropped map[string]int64 `json:"dropped"`
+	// Tables are the tables that lost rows.
+	Tables []Rewritten `json:"tables"`
+}
+
+// gcSets are the sets GC computes per group of repositories, in order; {R} is the group's
+// temporary table of repo_id and last_snapshot. Each set has one column, oid.
+var gcSets = []struct{ name, sql string }{
+	{"snapshots", `SELECT snapshot_id AS oid FROM crawl_runs WHERE repo_id IN (SELECT repo_id FROM {R})
+UNION SELECT last_snapshot FROM {R} WHERE last_snapshot <> ''`},
+	{"pointed", `SELECT target_oid AS oid FROM refs WHERE snapshot_id IN (SELECT oid FROM {R}_snapshots)
+UNION SELECT peeled_oid FROM refs WHERE snapshot_id IN (SELECT oid FROM {R}_snapshots) AND peeled_oid IS NOT NULL`},
+	{"tags", `WITH RECURSIVE w(oid) AS (
+  SELECT tag_oid FROM tags WHERE tag_oid IN (SELECT oid FROM {R}_pointed)
+  UNION
+  SELECT g.target_oid FROM w JOIN tags g ON g.tag_oid = w.oid WHERE g.target_type = 'tag'
+) SELECT oid FROM w WHERE oid IN (SELECT tag_oid FROM tags)`},
+	{"objects", `SELECT oid FROM {R}_pointed UNION SELECT target_oid FROM tags WHERE tag_oid IN (SELECT oid FROM {R}_tags)`},
+	{"commits", `SELECT commit_oid AS oid FROM repo_commits WHERE repo_id IN (SELECT repo_id FROM {R})
+UNION SELECT commit_oid FROM commits WHERE commit_oid IN (SELECT oid FROM {R}_objects)`},
+	{"trees", `WITH RECURSIVE w(oid) AS (
+  SELECT oid FROM (
+    SELECT tree_oid AS oid FROM commits WHERE commit_oid IN (SELECT oid FROM {R}_commits)
+    UNION SELECT tree_oid FROM trees WHERE tree_oid IN (SELECT oid FROM {R}_objects))
+  UNION
+  SELECT e.target_oid FROM w JOIN tree_entries e ON e.tree_oid = w.oid WHERE e.kind = 'tree'
+) SELECT oid FROM w`},
+	{"blobs", `SELECT target_oid AS oid FROM tree_entries
+WHERE tree_oid IN (SELECT oid FROM {R}_trees) AND kind NOT IN ('tree', 'gitlink')
+UNION SELECT blob_oid FROM blobs WHERE blob_oid IN (SELECT oid FROM {R}_objects)`},
+}
+
+// gcKeep is the condition each table's kept rows meet, on the table aliased t.
+var gcKeep = map[string]string{
+	lake.TableRepositories:  "t.repo_id NOT IN (SELECT repo_id FROM gone)",
+	lake.TableRemotes:       "t.repo_id NOT IN (SELECT repo_id FROM gone)",
+	lake.TableCrawlRuns:     "t.repo_id NOT IN (SELECT repo_id FROM gone)",
+	lake.TableRefUpdates:    "t.repo_id NOT IN (SELECT repo_id FROM gone)",
+	lake.TableRepoCommits:   "t.repo_id NOT IN (SELECT repo_id FROM gone)",
+	lake.TableSnapshots:     "t.snapshot_id NOT IN (SELECT oid FROM drop_snapshots)",
+	lake.TableRefs:          "t.snapshot_id NOT IN (SELECT oid FROM drop_snapshots)",
+	lake.TableCommits:       "t.commit_oid NOT IN (SELECT oid FROM drop_commits)",
+	lake.TableCommitParents: "t.commit_oid NOT IN (SELECT oid FROM drop_commits)",
+	lake.TableChanges:       "t.commit_oid NOT IN (SELECT oid FROM drop_commits)",
+	lake.TableTags:          "t.tag_oid NOT IN (SELECT oid FROM drop_tags)",
+	lake.TableTrees:         "t.tree_oid NOT IN (SELECT oid FROM drop_trees)",
+	lake.TableTreeEntries:   "t.tree_oid NOT IN (SELECT oid FROM drop_trees)",
+	lake.TableBlobs:         "t.blob_oid NOT IN (SELECT oid FROM drop_blobs)",
+	lake.TableBlobContents:  "t.blob_oid NOT IN (SELECT oid FROM drop_blobs)",
+	lake.TableSubmodules:    "t.gitmodules_blob_oid NOT IN (SELECT oid FROM drop_blobs)",
+	// A file version stays while a kept change has it on its new side.
+	lake.TableFileVersions: `EXISTS (SELECT 1 FROM changes c
+  WHERE c.commit_oid NOT IN (SELECT oid FROM drop_commits) AND c.new_oid = t.blob_oid AND c.new_mode = t.mode
+    AND c.path IS NOT DISTINCT FROM t.path AND c.path_raw IS NOT DISTINCT FROM t.path_raw)`,
+}
+
+// gcSeen is the dropped set each seen kind loses.
+var gcSeen = map[lake.SeenKind]string{
+	lake.SeenCommit: "drop_commits", lake.SeenDiffed: "drop_commits", lake.SeenTree: "drop_trees",
+	lake.SeenBlob: "drop_blobs", lake.SeenTag: "drop_tags",
+}
+
+// GC takes out what ahto repo rm left: the rows of the removed repositories, and the
+// snapshots and objects they reach that no other repository reaches. Objects no
+// repository reaches (a crawl may list dangling ones) stay. It rewrites only the tables
+// that lose rows, takes the dropped ids out of the seen indexes and forgets the removed
+// repositories. The lake must be open for writing.
+func GC(ctx context.Context, l *lake.Lake) (Collected, error) {
+	var c Collected
+	m := l.Current()
+	for _, id := range slices.Sorted(maps.Keys(m.Repos)) {
+		if m.Repos[id].Removed {
+			c.Repos = append(c.Repos, id)
+		}
+	}
+	if len(c.Repos) == 0 {
+		return c, nil
+	}
+	mt, err := begin(ctx, l)
+	if err != nil {
+		return c, err
+	}
+	var change lake.ManifestChange
+	c.Dropped, change, err = mt.gc(ctx, &c)
+	if err := mt.finish(ctx, change, err); err != nil {
+		return Collected{}, err
+	}
+	after := l.Current()
+	for i := range c.Tables {
+		c.Tables[i] = result(m, after, c.Tables[i].Table)
+	}
+	return c, nil
+}
+
+func (mt *maintenance) gc(ctx context.Context, c *Collected) (map[string]int64, lake.ManifestChange, error) {
+	change := lake.ManifestChange{Forget: c.Repos}
+	exec := func(stmt string) error {
+		if _, err := mt.e.db.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("query: gc: %w", err)
+		}
+		return nil
+	}
+	for _, g := range []string{"gone", "live"} {
+		if err := exec(fmt.Sprintf("CREATE TEMP TABLE %s(repo_id VARCHAR, last_snapshot VARCHAR)", g)); err != nil {
+			return nil, change, err
+		}
+	}
+	for id, st := range mt.m.Repos {
+		g := "live"
+		if st.Removed {
+			g = "gone"
+		}
+		if err := exec(fmt.Sprintf("INSERT INTO %s VALUES (%s, %s)", g, duckdb.QuoteText(id), duckdb.QuoteText(st.LastSnapshot))); err != nil {
+			return nil, change, err
+		}
+	}
+	dropped := map[string]int64{}
+	for _, s := range gcSets {
+		for _, g := range []string{"gone", "live"} {
+			q := strings.ReplaceAll(s.sql, "{R}", g)
+			if err := exec(fmt.Sprintf("CREATE TEMP TABLE %s_%s AS %s", g, s.name, q)); err != nil {
+				return nil, change, err
+			}
+		}
+		if err := exec(fmt.Sprintf("CREATE TEMP TABLE drop_%s AS SELECT oid FROM gone_%s EXCEPT SELECT oid FROM live_%s", s.name, s.name, s.name)); err != nil {
+			return nil, change, err
+		}
+		if s.name == "pointed" || s.name == "objects" {
+			continue
+		}
+		var n int64
+		if err := mt.e.db.QueryRowContext(ctx, "SELECT count(*) FROM drop_"+s.name).Scan(&n); err != nil {
+			return nil, change, err
+		}
+		dropped[s.name] = n
+	}
+
+	// The file versions that go, for the fileversion seen index.
+	if err := exec(fmt.Sprintf("CREATE TEMP TABLE drop_file_versions AS SELECT path, path_raw, blob_oid, mode FROM file_versions AS t WHERE NOT (%s)",
+		gcKeep[lake.TableFileVersions])); err != nil {
+		return nil, change, err
+	}
+	for _, t := range lake.Tables {
+		keep, ok := gcKeep[t]
+		if !ok || len(mt.m.Files(t)) == 0 {
+			continue
+		}
+		var lose int64
+		q := fmt.Sprintf("SELECT count(*) FROM %s AS t WHERE NOT (%s)", duckdb.QuoteName(t), keep)
+		if err := mt.e.db.QueryRowContext(ctx, q).Scan(&lose); err != nil {
+			return nil, change, fmt.Errorf("query: gc: %s: %w", t, err)
+		}
+		if lose == 0 {
+			continue
+		}
+		n, err := mt.rewrite(ctx, t, keep, CompactFileBytes)
+		if err != nil {
+			return nil, change, err
+		}
+		if want := mt.m.Rows(t) - lose; n != want {
+			return nil, change, fmt.Errorf("query: gc: %s kept %d rows, not %d", t, n, want)
+		}
+		change.Replace = append(change.Replace, t)
+		c.Tables = append(c.Tables, Rewritten{Table: t})
+	}
+	change.Seen = map[string]string{}
+	for _, key := range slices.Sorted(maps.Keys(mt.m.Seen)) {
+		out, err := mt.dropSeen(ctx, key)
+		if err != nil {
+			return nil, change, err
+		}
+		if out != "" {
+			change.Seen[key] = out
+		}
+	}
+	return dropped, change, nil
+}
+
+// dropSeen stages the seen index key without the ids GC dropped, or returns "" when it
+// loses none.
+func (mt *maintenance) dropSeen(ctx context.Context, key string) (string, error) {
+	kind, hashLen, ok := lake.ParseSeenKey(key)
+	if !ok {
+		return "", fmt.Errorf("query: gc: seen key %q is not valid", key)
+	}
+	var gone [][]byte
+	if kind == lake.SeenFileVersion {
+		ids, err := mt.fileVersionIDs(ctx, "drop_file_versions", hashLen)
+		if err != nil {
+			return "", err
+		}
+		gone = ids
+	} else {
+		ids, errp := mt.ids(ctx, fmt.Sprintf("SELECT oid FROM %s WHERE length(oid) = %d ORDER BY 1", gcSeen[kind], 2*hashLen))
+		for id := range ids {
+			gone = append(gone, bytes.Clone(id))
+		}
+		if *errp != nil {
+			return "", *errp
+		}
+	}
+	if len(gone) == 0 {
+		return "", nil
+	}
+	root := mt.l.Store().Root()
+	old, err := lake.OpenSeen(root, mt.m.Seen[key])
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = old.Close() }()
+	kept := func(yield func([]byte) bool) {
+		i := 0
+		for id := range old.All() {
+			for i < len(gone) && bytes.Compare(gone[i], id) < 0 {
+				i++
+			}
+			if i < len(gone) && bytes.Equal(gone[i], id) {
+				continue
+			}
+			if !yield(id) {
+				return
+			}
+		}
+	}
+	out, err := mt.r.Seen(key)
+	if err != nil {
+		return "", err
+	}
+	if err := lake.WriteSeen(root, kind, hashLen, kept, out); err != nil {
+		return "", err
+	}
+	return out, nil
+}
+
+// ids runs q, whose one column is a hex object id, and yields each id decoded. The error,
+// if any, is set once the sequence ends.
+func (mt *maintenance) ids(ctx context.Context, q string) (iter.Seq[[]byte], *error) {
+	return mt.e.ids(ctx, q)
+}
+
+func (e *Engine) ids(ctx context.Context, q string) (iter.Seq[[]byte], *error) {
+	var err error
+	return func(yield func([]byte) bool) {
+		rows, qerr := e.db.QueryContext(ctx, q)
+		if qerr != nil {
+			err = qerr
+			return
+		}
+		defer func() { _ = rows.Close() }()
+		var s string
+		var b []byte
+		for rows.Next() {
+			if err = rows.Scan(&s); err != nil {
+				return
+			}
+			if b, err = hex.AppendDecode(b[:0], []byte(s)); err != nil {
+				err = fmt.Errorf("id %q: %w", s, err)
+				return
+			}
+			if !yield(b) {
+				return
+			}
+		}
+		err = rows.Err()
+	}, &err
+}
+
+// fileVersionIDs returns the sorted, unique seen ids of hashLen bytes of the file
+// versions in table (columns path, path_raw, blob_oid, mode).
+func (mt *maintenance) fileVersionIDs(ctx context.Context, table string, hashLen int) ([][]byte, error) {
+	return mt.e.fileVersionIDs(ctx, table, hashLen)
+}
+
+func (e *Engine) fileVersionIDs(ctx context.Context, table string, hashLen int) ([][]byte, error) {
+	q := fmt.Sprintf("SELECT coalesce(path_raw, encode(path)), blob_oid, mode FROM %s WHERE length(blob_oid) = %d", table, 2*hashLen)
+	rows, err := e.db.QueryContext(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out [][]byte
+	for rows.Next() {
+		var p []byte
+		var blob, mode string
+		if err := rows.Scan(&p, &blob, &mode); err != nil {
+			return nil, err
+		}
+		out = append(out, lake.FileVersionID(p, blob, mode, hashLen))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	slices.SortFunc(out, bytes.Compare)
+	return slices.CompactFunc(out, bytes.Equal), nil
+}
+
+// seenSources are the ids a seen kind must hold exactly, by kind; diffed is checked apart.
+var seenSources = map[lake.SeenKind]string{
+	lake.SeenCommit: "SELECT DISTINCT commit_oid FROM commits",
+	lake.SeenTree:   "SELECT DISTINCT tree_oid FROM trees",
+	lake.SeenBlob:   "SELECT DISTINCT blob_oid FROM blobs",
+	lake.SeenTag:    "SELECT DISTINCT tag_oid FROM tags",
+}
+
+// VerifySeen checks each seen index against the tables, over every row of every file:
+// the commit, tree, blob and tag indexes hold exactly the ids of their table, the
+// fileversion index exactly the hashes of the file_versions keys, and the diffed index
+// every commit that has changes and only commits of the lake. It returns the problems.
+func VerifySeen(ctx context.Context, l *lake.Lake) ([]string, error) {
+	e, err := open(ctx, l, true, "")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = e.Close() }()
+	var problems []string
+	for _, format := range []struct {
+		name    string
+		hashLen int
+	}{{"sha1", 20}, {"sha256", 32}} {
+		for _, k := range lake.SeenKinds {
+			p, err := e.verifySeen(ctx, l, k.Kind, lake.SeenKey(k.Name, format.name), format.hashLen)
+			if err != nil {
+				return nil, err
+			}
+			problems = append(problems, p...)
+		}
+	}
+	return problems, nil
+}
+
+func (e *Engine) verifySeen(ctx context.Context, l *lake.Lake, kind lake.SeenKind, key string, hashLen int) ([]string, error) {
+	var seen iter.Seq[[]byte] = func(func([]byte) bool) {}
+	if name, ok := e.m.Seen[key]; ok {
+		s, err := lake.OpenSeen(l.Store().Root(), name)
+		if err != nil {
+			return []string{fmt.Sprintf("%s: %v", key, err)}, nil
+		}
+		defer func() { _ = s.Close() }()
+		seen = s.All()
+	}
+	sorted := func(q string) string {
+		col := strings.Fields(q)[2]
+		return fmt.Sprintf("%s WHERE length(%s) = %d ORDER BY 1", q, col, 2*hashLen)
+	}
+	report := func(what string, onlySeen, onlyTable int64, wantSeen, wantTable bool) []string {
+		var p []string
+		if wantSeen && onlySeen > 0 {
+			p = append(p, fmt.Sprintf("%s: %d ids are not in %s", key, onlySeen, what))
+		}
+		if wantTable && onlyTable > 0 {
+			p = append(p, fmt.Sprintf("%s: %d ids of %s are not in the index", key, onlyTable, what))
+		}
+		return p
+	}
+	switch kind {
+	case lake.SeenFileVersion:
+		ids, err := e.fileVersionIDs(ctx, lake.TableFileVersions, hashLen)
+		if err != nil {
+			return nil, err
+		}
+		s, t := compareIDs(seen, slices.Values(ids))
+		return report("file_versions", s, t, true, true), nil
+	case lake.SeenDiffed:
+		var p []string
+		for _, src := range []struct {
+			what, q             string
+			wantSeen, wantTable bool
+		}{
+			{"commits", seenSources[lake.SeenCommit], true, false},
+			{"changes", "SELECT DISTINCT commit_oid FROM changes", false, true},
+		} {
+			ids, errp := e.ids(ctx, sorted(src.q))
+			s, t := compareIDs(seen, ids)
+			if *errp != nil {
+				return nil, *errp
+			}
+			p = append(p, report(src.what, s, t, src.wantSeen, src.wantTable)...)
+		}
+		return p, nil
+	default:
+		src := seenSources[kind]
+		ids, errp := e.ids(ctx, sorted(src))
+		s, t := compareIDs(seen, ids)
+		if *errp != nil {
+			return nil, *errp
+		}
+		return report(strings.Fields(src)[4], s, t, true, true), nil
+	}
+}
+
+// compareIDs walks two sorted, unique id sequences and counts the ids only a has and
+// only b has.
+func compareIDs(a, b iter.Seq[[]byte]) (onlyA, onlyB int64) {
+	next, stop := iter.Pull(a)
+	defer stop()
+	x, ok := next()
+	for y := range b {
+		for ok && bytes.Compare(x, y) < 0 {
+			onlyA++
+			x, ok = next()
+		}
+		if ok && bytes.Equal(x, y) {
+			x, ok = next()
+			continue
+		}
+		onlyB++
+	}
+	for ok {
+		onlyA++
+		_, ok = next()
+	}
+	return onlyA, onlyB
+}

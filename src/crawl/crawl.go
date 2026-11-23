@@ -73,6 +73,9 @@ type crawler struct {
 	prefix  string // refs/ahto/remote/<remote_id>/
 	w       *writers
 	started time.Time
+	// baseline is the fetched id of the baseline ref or the baseline commit; empty
+	// without a baseline.
+	baseline git.OID
 }
 
 // Crawl fetches one remote into the lake, which must be open for writing, and publishes
@@ -136,6 +139,7 @@ func Crawl(ctx context.Context, l *lake.Lake, in Input, o Options) (res Result, 
 		return res, err
 	}
 	tips = c.tips(fetched)
+	c.baseline = c.baselineOID(fetched)
 	if err := c.git.Keep(ctx, c.mirror, tips); err != nil {
 		return res, err
 	}
@@ -201,6 +205,22 @@ func (c *crawler) tips(fetched map[string]git.LocalRef) []git.OID {
 	out = append(out, c.plan.Selected.Commits...)
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// baselineOID is the fetched id of the baseline ref, the baseline commit of a detached
+// HEAD, or "" without a baseline.
+func (c *crawler) baselineOID(fetched map[string]git.LocalRef) git.OID {
+	b := c.plan.Selected.Baseline
+	if lr, ok := fetched[b]; ok {
+		return lr.OID
+	}
+	if r, ok := c.plan.Advertised.Ref(b); ok {
+		return r.OID
+	}
+	if slices.Contains(c.plan.Selected.Commits, git.OID(b)) {
+		return git.OID(b)
+	}
+	return ""
 }
 
 func subset(ids []git.OID, of []string) bool {

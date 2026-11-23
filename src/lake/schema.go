@@ -46,13 +46,14 @@ const (
 	TableFileVersions  = "file_versions"
 	TableSubmodules    = "submodules"
 	TableLanguages     = "languages"
+	TableBlobContents  = "blob_contents"
 )
 
 // Tables lists the tables in the order a crawl writes them: Phase 1, then Phase 2.
 var Tables = []string{
 	TableRepositories, TableRemotes, TableCrawlRuns, TableSnapshots, TableRefs, TableRefUpdates,
 	TableCommits, TableCommitParents, TableRepoCommits, TableTags, TableTrees, TableTreeEntries, TableBlobs,
-	TableChanges, TableFileVersions, TableSubmodules, TableLanguages,
+	TableChanges, TableFileVersions, TableSubmodules, TableLanguages, TableBlobContents,
 }
 
 // Rows maps each table to its row struct, so a reader can name the columns of a table
@@ -63,11 +64,12 @@ var Rows = map[string]any{
 	TableCommits: CommitRow{}, TableCommitParents: CommitParentRow{}, TableRepoCommits: RepoCommitRow{},
 	TableTags: TagRow{}, TableTrees: TreeRow{}, TableTreeEntries: TreeEntryRow{}, TableBlobs: BlobRow{},
 	TableChanges: ChangeRow{}, TableFileVersions: FileVersionRow{}, TableSubmodules: SubmoduleRow{},
-	TableLanguages: LanguageRow{},
+	TableLanguages: LanguageRow{}, TableBlobContents: BlobContentRow{},
 }
 
-// Column is a column of a table: its name and its SQL type.
-type Column struct{ Name, Type string }
+// Column is a column of a table: its name, its SQL type and a one-line description from
+// the doc tag of its field.
+type Column struct{ Name, Type, Doc string }
 
 // Columns returns the columns of table from its row struct, with the SQL type of each Go
 // field type.
@@ -101,7 +103,7 @@ func Columns(table string) ([]Column, error) {
 		default:
 			return nil, fmt.Errorf("lake: %s.%s has Go type %s", table, name, f.Type)
 		}
-		out = append(out, Column{Name: name, Type: typ})
+		out = append(out, Column{Name: name, Type: typ, Doc: f.Tag.Get("doc")})
 	}
 	return out, nil
 }
@@ -130,209 +132,217 @@ func OptString(s string) *string {
 // RepositoryRow is a row of repositories. A change appends a row; the latest row_seq
 // per repo_id wins.
 type RepositoryRow struct {
-	RepoID       string  `parquet:"repo_id"`
-	IdentityKey  string  `parquet:"identity_key"`
-	DisplayName  string  `parquet:"display_name"`
-	ObjectFormat string  `parquet:"object_format"`
-	CreatedRun   string  `parquet:"created_run"`
-	RemovedRun   *string `parquet:"removed_run,optional"`
-	RowSeq       int64   `parquet:"row_seq"`
+	RepoID       string  `parquet:"repo_id" doc:"the repository id, a UUID v7"`
+	IdentityKey  string  `parquet:"identity_key" doc:"the normalised remote URL that identifies the repository"`
+	DisplayName  string  `parquet:"display_name" doc:"the name ahto shows, host/path"`
+	ObjectFormat string  `parquet:"object_format" doc:"sha1 or sha256"`
+	CreatedRun   string  `parquet:"created_run" doc:"the run that added the repository"`
+	RemovedRun   *string `parquet:"removed_run,optional" doc:"the run of ahto repo rm, else NULL"`
+	RowSeq       int64   `parquet:"row_seq" doc:"the order of this row among the rows of the repository; the highest wins"`
 }
 
 // RemoteRow is a row of remotes.
 type RemoteRow struct {
-	RemoteID string `parquet:"remote_id"`
-	RepoID   string `parquet:"repo_id"`
-	URL      string `parquet:"url"`
-	Scheme   string `parquet:"scheme"`
-	Host     string `parquet:"host"`
-	Path     string `parquet:"path"`
-	FirstRun string `parquet:"first_run"`
+	RemoteID string `parquet:"remote_id" doc:"the remote id, a UUID v7"`
+	RepoID   string `parquet:"repo_id" doc:"the repository of the remote"`
+	URL      string `parquet:"url" doc:"the fetch URL, without credentials"`
+	Scheme   string `parquet:"scheme" doc:"https, ssh, file and the like"`
+	Host     string `parquet:"host" doc:"the host of the URL, empty for a local path"`
+	Path     string `parquet:"path" doc:"the path of the URL"`
+	FirstRun string `parquet:"first_run" doc:"the run that first fetched from the remote"`
 }
 
 // CrawlRunRow is a row of crawl_runs.
 type CrawlRunRow struct {
-	RunID         string `parquet:"run_id"`
-	RepoID        string `parquet:"repo_id"`
-	RemoteID      string `parquet:"remote_id"`
-	StartedTS     int64  `parquet:"started_ts"`
-	FinishedTS    int64  `parquet:"finished_ts"`
-	Status        string `parquet:"status"`
-	SnapshotID    string `parquet:"snapshot_id"`
-	Selection     string `parquet:"selection"`
-	Depth         int32  `parquet:"depth"`
-	Fsck          bool   `parquet:"fsck"`
-	AhtoVersion   string `parquet:"ahto_version"`
-	GitVersion    string `parquet:"git_version"`
-	SchemaVersion int32  `parquet:"schema_version"`
-	ManifestSeq   int64  `parquet:"manifest_seq"`
-	NewCommits    int64  `parquet:"new_commits"`
-	NewTrees      int64  `parquet:"new_trees"`
-	NewBlobs      int64  `parquet:"new_blobs"`
-	NewTags       int64  `parquet:"new_tags"`
+	RunID         string `parquet:"run_id" doc:"the run id, a UUID v7"`
+	RepoID        string `parquet:"repo_id" doc:"the repository crawled"`
+	RemoteID      string `parquet:"remote_id" doc:"the remote fetched"`
+	StartedTS     int64  `parquet:"started_ts" doc:"start time, Unix microseconds"`
+	FinishedTS    int64  `parquet:"finished_ts" doc:"end time, Unix microseconds"`
+	Status        string `parquet:"status" doc:"published or unchanged"`
+	SnapshotID    string `parquet:"snapshot_id" doc:"the snapshot of the refs the run saw"`
+	Selection     string `parquet:"selection" doc:"the selection flags as JSON"`
+	Depth         int32  `parquet:"depth" doc:"--depth, 0 for the whole history"`
+	Fsck          bool   `parquet:"fsck" doc:"whether the run checked objects with fsck"`
+	AhtoVersion   string `parquet:"ahto_version" doc:"the ahto version that ran"`
+	GitVersion    string `parquet:"git_version" doc:"the git version that ran"`
+	SchemaVersion int32  `parquet:"schema_version" doc:"the lake schema version"`
+	ManifestSeq   int64  `parquet:"manifest_seq" doc:"the manifest the run published"`
+	NewCommits    int64  `parquet:"new_commits" doc:"commits the run added to the lake"`
+	NewTrees      int64  `parquet:"new_trees" doc:"trees the run added to the lake"`
+	NewBlobs      int64  `parquet:"new_blobs" doc:"blobs the run added to the lake"`
+	NewTags       int64  `parquet:"new_tags" doc:"annotated tags the run added to the lake"`
 }
 
 // SnapshotRow is a row of snapshots.
 type SnapshotRow struct {
-	SnapshotID   string  `parquet:"snapshot_id"`
-	ObjectFormat string  `parquet:"object_format"`
-	HeadState    string  `parquet:"head_state"`
-	HeadTarget   *string `parquet:"head_target,optional"`
-	RefCount     int32   `parquet:"ref_count"`
+	SnapshotID   string  `parquet:"snapshot_id" doc:"SHA-256 over the format, the refs and the HEAD state"`
+	ObjectFormat string  `parquet:"object_format" doc:"sha1 or sha256"`
+	HeadState    string  `parquet:"head_state" doc:"normal, detached, empty or dangling"`
+	HeadTarget   *string `parquet:"head_target,optional" doc:"the ref HEAD names, or the commit of a detached HEAD"`
+	RefCount     int32   `parquet:"ref_count" doc:"refs the remote advertised"`
 }
 
 // RefRow is a row of refs.
 type RefRow struct {
-	SnapshotID string  `parquet:"snapshot_id"`
-	Name       *string `parquet:"name,optional"`
-	NameRaw    []byte  `parquet:"name_raw,optional"`
-	TargetOID  string  `parquet:"target_oid"`
-	PeeledOID  *string `parquet:"peeled_oid,optional"`
-	Selected   bool    `parquet:"selected"`
-	FetchedOID *string `parquet:"fetched_oid,optional"`
-	TargetType *string `parquet:"target_type,optional"`
+	SnapshotID string  `parquet:"snapshot_id" doc:"the snapshot the ref belongs to"`
+	Name       *string `parquet:"name,optional" doc:"the full ref name when it is valid UTF-8"`
+	NameRaw    []byte  `parquet:"name_raw,optional" doc:"the ref name bytes when they are not valid UTF-8"`
+	TargetOID  string  `parquet:"target_oid" doc:"the object the ref points at"`
+	PeeledOID  *string `parquet:"peeled_oid,optional" doc:"the object an annotated tag peels to, else NULL"`
+	Selected   bool    `parquet:"selected" doc:"whether the crawl selected the ref"`
+	FetchedOID *string `parquet:"fetched_oid,optional" doc:"the id fetched for a selected ref"`
+	TargetType *string `parquet:"target_type,optional" doc:"commit, tag, tree or blob; NULL when not fetched"`
 }
 
 // RefUpdateRow is a row of ref_updates.
 type RefUpdateRow struct {
-	RunID  string  `parquet:"run_id"`
-	RepoID string  `parquet:"repo_id"`
-	Name   string  `parquet:"name"`
-	OldOID *string `parquet:"old_oid,optional"`
-	NewOID *string `parquet:"new_oid,optional"`
-	Kind   string  `parquet:"kind"`
+	RunID  string  `parquet:"run_id" doc:"the run that saw the change"`
+	RepoID string  `parquet:"repo_id" doc:"the repository"`
+	Name   string  `parquet:"name" doc:"the full ref name"`
+	OldOID *string `parquet:"old_oid,optional" doc:"the id before, NULL for a new ref"`
+	NewOID *string `parquet:"new_oid,optional" doc:"the id after, NULL for a deleted ref"`
+	Kind   string  `parquet:"kind" doc:"created, deleted, fast_forward or forced"`
 }
 
 // CommitRow is a row of commits.
 type CommitRow struct {
-	CommitOID      string  `parquet:"commit_oid"`
-	TreeOID        string  `parquet:"tree_oid"`
-	ParentCount    int16   `parquet:"parent_count"`
-	AuthorName     *string `parquet:"author_name,optional"`
-	AuthorEmail    *string `parquet:"author_email,optional"`
-	AuthorRaw      []byte  `parquet:"author_raw,optional"`
-	AuthorTS       *int64  `parquet:"author_ts,optional"`
-	AuthorTZ       *int16  `parquet:"author_tz,optional"`
-	CommitterName  *string `parquet:"committer_name,optional"`
-	CommitterEmail *string `parquet:"committer_email,optional"`
-	CommitterRaw   []byte  `parquet:"committer_raw,optional"`
-	CommitterTS    *int64  `parquet:"committer_ts,optional"`
-	CommitterTZ    *int16  `parquet:"committer_tz,optional"`
-	Message        *string `parquet:"message,optional"`
-	MessageRaw     []byte  `parquet:"message_raw,optional"`
-	Encoding       *string `parquet:"encoding,optional"`
-	Signature      string  `parquet:"signature"`
-	HasMergetag    bool    `parquet:"has_mergetag"`
-	ExtraHeaders   *string `parquet:"extra_headers,optional"`
-	Size           int32   `parquet:"size"`
+	CommitOID      string  `parquet:"commit_oid" doc:"the commit id"`
+	TreeOID        string  `parquet:"tree_oid" doc:"the root tree of the commit"`
+	ParentCount    int16   `parquet:"parent_count" doc:"number of parents"`
+	AuthorName     *string `parquet:"author_name,optional" doc:"author name when valid UTF-8"`
+	AuthorEmail    *string `parquet:"author_email,optional" doc:"author email when valid UTF-8"`
+	AuthorRaw      []byte  `parquet:"author_raw,optional" doc:"the author line bytes when not valid UTF-8"`
+	AuthorTS       *int64  `parquet:"author_ts,optional" doc:"author time, Unix seconds"`
+	AuthorTZ       *int16  `parquet:"author_tz,optional" doc:"author time zone offset in minutes"`
+	CommitterName  *string `parquet:"committer_name,optional" doc:"committer name when valid UTF-8"`
+	CommitterEmail *string `parquet:"committer_email,optional" doc:"committer email when valid UTF-8"`
+	CommitterRaw   []byte  `parquet:"committer_raw,optional" doc:"the committer line bytes when not valid UTF-8"`
+	CommitterTS    *int64  `parquet:"committer_ts,optional" doc:"commit time, Unix seconds"`
+	CommitterTZ    *int16  `parquet:"committer_tz,optional" doc:"committer time zone offset in minutes"`
+	Message        *string `parquet:"message,optional" doc:"the message when valid UTF-8"`
+	MessageRaw     []byte  `parquet:"message_raw,optional" doc:"the message bytes when not valid UTF-8"`
+	Encoding       *string `parquet:"encoding,optional" doc:"the encoding header, else NULL"`
+	Signature      string  `parquet:"signature" doc:"none, gpg, ssh, x509 or unknown"`
+	HasMergetag    bool    `parquet:"has_mergetag" doc:"whether the commit has a mergetag header"`
+	ExtraHeaders   *string `parquet:"extra_headers,optional" doc:"names of other headers, comma-separated, else NULL"`
+	Size           int32   `parquet:"size" doc:"the object size in bytes"`
 }
 
 // CommitParentRow is a row of commit_parents.
 type CommitParentRow struct {
-	CommitOID string `parquet:"commit_oid"`
-	Idx       int16  `parquet:"idx"`
-	ParentOID string `parquet:"parent_oid"`
+	CommitOID string `parquet:"commit_oid" doc:"the commit"`
+	Idx       int16  `parquet:"idx" doc:"the parent position, 0 for the first parent"`
+	ParentOID string `parquet:"parent_oid" doc:"the parent commit"`
 }
 
 // RepoCommitRow is a row of repo_commits.
 type RepoCommitRow struct {
-	RepoID    string `parquet:"repo_id"`
-	CommitOID string `parquet:"commit_oid"`
-	FirstRun  string `parquet:"first_run"`
-	Shallow   bool   `parquet:"shallow"`
+	RepoID    string `parquet:"repo_id" doc:"the repository"`
+	CommitOID string `parquet:"commit_oid" doc:"a commit the repository reaches"`
+	FirstRun  string `parquet:"first_run" doc:"the run that first saw the commit in the repository"`
+	Shallow   bool   `parquet:"shallow" doc:"whether the commit is a shallow boundary, its parents not fetched"`
 }
 
 // TagRow is a row of tags.
 type TagRow struct {
-	TagOID      string  `parquet:"tag_oid"`
-	TargetOID   string  `parquet:"target_oid"`
-	TargetType  string  `parquet:"target_type"`
-	Name        *string `parquet:"name,optional"`
-	NameRaw     []byte  `parquet:"name_raw,optional"`
-	TaggerName  *string `parquet:"tagger_name,optional"`
-	TaggerEmail *string `parquet:"tagger_email,optional"`
-	TaggerRaw   []byte  `parquet:"tagger_raw,optional"`
-	TaggerTS    *int64  `parquet:"tagger_ts,optional"`
-	TaggerTZ    *int16  `parquet:"tagger_tz,optional"`
-	Message     *string `parquet:"message,optional"`
-	MessageRaw  []byte  `parquet:"message_raw,optional"`
-	Signature   string  `parquet:"signature"`
+	TagOID      string  `parquet:"tag_oid" doc:"the annotated tag id"`
+	TargetOID   string  `parquet:"target_oid" doc:"the object the tag points at"`
+	TargetType  string  `parquet:"target_type" doc:"commit, tag, tree or blob"`
+	Name        *string `parquet:"name,optional" doc:"the tag name when valid UTF-8"`
+	NameRaw     []byte  `parquet:"name_raw,optional" doc:"the tag name bytes when not valid UTF-8"`
+	TaggerName  *string `parquet:"tagger_name,optional" doc:"tagger name when valid UTF-8"`
+	TaggerEmail *string `parquet:"tagger_email,optional" doc:"tagger email when valid UTF-8"`
+	TaggerRaw   []byte  `parquet:"tagger_raw,optional" doc:"the tagger line bytes when not valid UTF-8"`
+	TaggerTS    *int64  `parquet:"tagger_ts,optional" doc:"tag time, Unix seconds"`
+	TaggerTZ    *int16  `parquet:"tagger_tz,optional" doc:"tagger time zone offset in minutes"`
+	Message     *string `parquet:"message,optional" doc:"the message when valid UTF-8"`
+	MessageRaw  []byte  `parquet:"message_raw,optional" doc:"the message bytes when not valid UTF-8"`
+	Signature   string  `parquet:"signature" doc:"none, gpg, ssh, x509 or unknown"`
 }
 
 // TreeRow is a row of trees.
 type TreeRow struct {
-	TreeOID    string  `parquet:"tree_oid"`
-	EntryCount int32   `parquet:"entry_count"`
-	Size       int32   `parquet:"size"`
-	FsckFlags  *string `parquet:"fsck_flags,optional"`
+	TreeOID    string  `parquet:"tree_oid" doc:"the tree id"`
+	EntryCount int32   `parquet:"entry_count" doc:"number of entries"`
+	Size       int32   `parquet:"size" doc:"the object size in bytes"`
+	FsckFlags  *string `parquet:"fsck_flags,optional" doc:"fsck findings such as hasDotgit, else NULL"`
 }
 
 // TreeEntryRow is a row of tree_entries.
 type TreeEntryRow struct {
-	TreeOID   string  `parquet:"tree_oid"`
-	Name      *string `parquet:"name,optional"`
-	NameRaw   []byte  `parquet:"name_raw,optional"`
-	Mode      string  `parquet:"mode"`
-	Kind      string  `parquet:"kind"`
-	TargetOID string  `parquet:"target_oid"`
+	TreeOID   string  `parquet:"tree_oid" doc:"the tree"`
+	Name      *string `parquet:"name,optional" doc:"the entry name when valid UTF-8"`
+	NameRaw   []byte  `parquet:"name_raw,optional" doc:"the entry name bytes when not valid UTF-8"`
+	Mode      string  `parquet:"mode" doc:"the octal mode, such as 100644"`
+	Kind      string  `parquet:"kind" doc:"file, exec, symlink, tree, gitlink or other"`
+	TargetOID string  `parquet:"target_oid" doc:"the blob, tree or commit the entry names"`
 }
 
 // BlobRow is a row of blobs.
 type BlobRow struct {
-	BlobOID   string  `parquet:"blob_oid"`
-	Size      int64   `parquet:"size"`
-	Scanned   bool    `parquet:"scanned"`
-	IsBinary  *bool   `parquet:"is_binary,optional"`
-	UTF8Valid *bool   `parquet:"utf8_valid,optional"`
-	LineCount *int64  `parquet:"line_count,optional"`
-	LFSOID    *string `parquet:"lfs_oid,optional"`
-	LFSSize   *int64  `parquet:"lfs_size,optional"`
+	BlobOID   string  `parquet:"blob_oid" doc:"the blob id"`
+	Size      int64   `parquet:"size" doc:"size in bytes"`
+	Scanned   bool    `parquet:"scanned" doc:"false when larger than limits.blob_scan_bytes"`
+	IsBinary  *bool   `parquet:"is_binary,optional" doc:"whether the first 8,000 bytes hold a NUL byte; NULL when not scanned"`
+	UTF8Valid *bool   `parquet:"utf8_valid,optional" doc:"whether the content is valid UTF-8; NULL when not scanned"`
+	LineCount *int64  `parquet:"line_count,optional" doc:"number of lines of a text blob, else NULL"`
+	LFSOID    *string `parquet:"lfs_oid,optional" doc:"the Git LFS object id of a pointer file, else NULL"`
+	LFSSize   *int64  `parquet:"lfs_size,optional" doc:"the Git LFS object size of a pointer file, else NULL"`
 }
 
 // ChangeRow is a row of changes: one path a commit changed against its first parent, or
 // against the empty tree for a root commit. Modes and ids are NULL on the absent side.
 type ChangeRow struct {
-	CommitOID string  `parquet:"commit_oid"`
-	ParentIdx *int16  `parquet:"parent_idx,optional"`
-	Status    string  `parquet:"status"`
-	Path      *string `parquet:"path,optional"`
-	PathRaw   []byte  `parquet:"path_raw,optional"`
-	OldMode   *string `parquet:"old_mode,optional"`
-	NewMode   *string `parquet:"new_mode,optional"`
-	OldOID    *string `parquet:"old_oid,optional"`
-	NewOID    *string `parquet:"new_oid,optional"`
+	CommitOID string  `parquet:"commit_oid" doc:"the commit"`
+	ParentIdx *int16  `parquet:"parent_idx,optional" doc:"0 for a change against the first parent, NULL for a root commit"`
+	Status    string  `parquet:"status" doc:"A, D, M or T"`
+	Path      *string `parquet:"path,optional" doc:"the path when valid UTF-8"`
+	PathRaw   []byte  `parquet:"path_raw,optional" doc:"the path bytes when not valid UTF-8"`
+	OldMode   *string `parquet:"old_mode,optional" doc:"the mode before, NULL when added"`
+	NewMode   *string `parquet:"new_mode,optional" doc:"the mode after, NULL when deleted"`
+	OldOID    *string `parquet:"old_oid,optional" doc:"the object before, NULL when added"`
+	NewOID    *string `parquet:"new_oid,optional" doc:"the object after, NULL when deleted"`
 }
 
 // FileVersionRow is a row of file_versions: a blob at a path with a mode, with go-enry's
 // language and flags.
 type FileVersionRow struct {
-	Path            *string `parquet:"path,optional"`
-	PathRaw         []byte  `parquet:"path_raw,optional"`
-	BlobOID         string  `parquet:"blob_oid"`
-	Mode            string  `parquet:"mode"`
-	Language        *string `parquet:"language,optional"`
-	IsVendor        bool    `parquet:"is_vendor"`
-	IsGenerated     bool    `parquet:"is_generated"`
-	IsTest          bool    `parquet:"is_test"`
-	IsDocumentation bool    `parquet:"is_documentation"`
-	SymlinkTarget   *string `parquet:"symlink_target,optional"`
+	Path            *string `parquet:"path,optional" doc:"the path when valid UTF-8"`
+	PathRaw         []byte  `parquet:"path_raw,optional" doc:"the path bytes when not valid UTF-8"`
+	BlobOID         string  `parquet:"blob_oid" doc:"the blob at the path"`
+	Mode            string  `parquet:"mode" doc:"the octal mode"`
+	Language        *string `parquet:"language,optional" doc:"the go-enry language, else NULL"`
+	IsVendor        bool    `parquet:"is_vendor" doc:"go-enry says the path is vendored"`
+	IsGenerated     bool    `parquet:"is_generated" doc:"go-enry says the file is generated"`
+	IsTest          bool    `parquet:"is_test" doc:"go-enry says the path is a test"`
+	IsDocumentation bool    `parquet:"is_documentation" doc:"go-enry says the path is documentation"`
+	SymlinkTarget   *string `parquet:"symlink_target,optional" doc:"the target of a symlink when valid UTF-8, else NULL"`
 }
 
 // SubmoduleRow is a row of submodules: one section of a .gitmodules blob.
 type SubmoduleRow struct {
-	GitmodulesBlobOID string  `parquet:"gitmodules_blob_oid"`
-	Name              string  `parquet:"name"`
-	Path              *string `parquet:"path,optional"`
-	URL               *string `parquet:"url,optional"`
-	Branch            *string `parquet:"branch,optional"`
+	GitmodulesBlobOID string  `parquet:"gitmodules_blob_oid" doc:"the .gitmodules blob"`
+	Name              string  `parquet:"name" doc:"the submodule section name"`
+	Path              *string `parquet:"path,optional" doc:"submodule.<name>.path"`
+	URL               *string `parquet:"url,optional" doc:"submodule.<name>.url"`
+	Branch            *string `parquet:"branch,optional" doc:"submodule.<name>.branch"`
 }
 
 // LanguageRow is a row of languages, go-enry's language data. A crawl writes the whole
 // set when the lake has none from the linguist commit ahto was built with; the rows of
 // the newest file win.
 type LanguageRow struct {
-	Language        string  `parquet:"language"`
-	Type            string  `parquet:"type"`
-	Grp             *string `parquet:"grp,optional"`
-	LinguistVersion string  `parquet:"linguist_version"`
+	Language        string  `parquet:"language" doc:"the language name"`
+	Type            string  `parquet:"type" doc:"programming, markup, data, prose or unknown"`
+	Grp             *string `parquet:"grp,optional" doc:"the language group, else NULL"`
+	LinguistVersion string  `parquet:"linguist_version" doc:"the linguist commit of the data"`
+}
+
+// BlobContentRow is a row of blob_contents, the optional text of a blob
+// (atlas/rfc/0004, blob_contents): valid UTF-8, not binary and at most
+// lake.content.max_bytes. lake.content.scope chooses the blobs.
+type BlobContentRow struct {
+	BlobOID string `parquet:"blob_oid" doc:"the blob id"`
+	Text    string `parquet:"text" doc:"the content of a text blob up to lake.content.max_bytes"`
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/0x19/ahto/src/adapters/parquet"
@@ -25,6 +26,8 @@ type Settings struct {
 	Limits Limits `yaml:"limits"`
 	// Parquet says how table files are written.
 	Parquet Parquet `yaml:"parquet"`
+	// Content says which blobs keep their text in blob_contents.
+	Content Content `yaml:"content"`
 	// LockTimeout is how long a writer waits for another ahto process to release the
 	// lake. Default 0: fail at once with ErrLocked.
 	LockTimeout time.Duration `yaml:"lock_timeout"`
@@ -39,6 +42,25 @@ type Parquet struct {
 	// MaxFileRows rolls a run to a new file of a table after this many rows. Default
 	// 10,000,000.
 	MaxFileRows int64 `yaml:"max_file_rows"`
+}
+
+// Content scopes, for lake.content.scope.
+const (
+	ContentBaseline = "baseline"
+	ContentAll      = "all"
+	ContentNone     = "none"
+)
+
+// Content says which new blobs a crawl copies into blob_contents (atlas/rfc/0004,
+// blob_contents). Only text is copied: valid UTF-8, no NUL byte in the first 8,000 bytes
+// and at most MaxBytes. A blob is copied once, by the crawl that first reads it; a later
+// change of scope does not fill in blobs already in the lake.
+type Content struct {
+	// Scope is baseline (the blobs of the baseline commit's tree), all (every new blob)
+	// or none. Default baseline.
+	Scope string `yaml:"scope"`
+	// MaxBytes is the largest blob copied. Default 1 MiB.
+	MaxBytes int64 `yaml:"max_bytes"`
 }
 
 // store is the parquet adapter's settings for a lake at dir.
@@ -81,6 +103,7 @@ func (s *Settings) SetDefaults() {
 	s.Git.SetDefaults()
 	s.Limits = Limits{BlobScanBytes: 16 << 20, MaxRefs: 100_000, MaxPathBytes: 4096, MaxTreeEntries: 1_000_000}
 	s.Parquet = Parquet{Compression: "zstd", RowGroupRows: 122_880, MaxFileRows: 10_000_000}
+	s.Content = Content{Scope: ContentBaseline, MaxBytes: 1 << 20}
 }
 
 // Validate reports every invalid setting at once.
@@ -101,10 +124,14 @@ func (s Settings) Validate() error {
 		{"limits.max_path_bytes", int64(s.Limits.MaxPathBytes)},
 		{"limits.max_tree_entries", int64(s.Limits.MaxTreeEntries)},
 		{"parquet.max_file_rows", s.Parquet.MaxFileRows},
+		{"content.max_bytes", s.Content.MaxBytes},
 	} {
 		if l.v <= 0 {
 			errs = append(errs, fmt.Errorf("lake.%s: %d is not positive", l.name, l.v))
 		}
+	}
+	if !slices.Contains([]string{ContentBaseline, ContentAll, ContentNone}, s.Content.Scope) {
+		errs = append(errs, fmt.Errorf("lake.content.scope: %q is not baseline, all or none", s.Content.Scope))
 	}
 	if err := s.Parquet.store("lake", false).Validate(); err != nil {
 		errs = append(errs, fmt.Errorf("lake.parquet: %w", err))

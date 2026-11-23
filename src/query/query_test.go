@@ -11,7 +11,15 @@ import (
 )
 
 // DuckDB reads every file the crawl wrote, and each view has the rows the manifest counts.
+// With lake.parquet.max_file_rows at 2 the crawl rolls each table to a new file every
+// 2 rows (study 0005, 2026-11-23: the setting was unused before) and the views still
+// have every row.
 func TestViewsMatchManifest(t *testing.T) {
+	t.Run("default", func(t *testing.T) { viewsMatchManifest(t, 0) })
+	t.Run("max_file_rows=2", func(t *testing.T) { viewsMatchManifest(t, 2) })
+}
+
+func viewsMatchManifest(t *testing.T, maxFileRows int64) {
 	src := gittest.Init(t)
 	gittest.Commit(t, src, "a.txt", "one\n", "one")
 	gittest.Commit(t, src, "d/b.txt", "two\n", "two")
@@ -19,6 +27,9 @@ func TestViewsMatchManifest(t *testing.T) {
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
+	if maxFileRows > 0 {
+		s.Parquet.MaxFileRows = maxFileRows
+	}
 	l, err := lake.Open(t.Context(), s, lake.Write)
 	if err != nil {
 		t.Fatal(err)
@@ -47,10 +58,19 @@ func TestViewsMatchManifest(t *testing.T) {
 		if n, ok := res.Rows[0][0].(int64); !ok || n != tb.Rows {
 			t.Errorf("%s: view has %v rows, manifest %d", tb.Name, res.Rows[0][0], tb.Rows)
 		}
+		if limit := s.Parquet.MaxFileRows; int64(tb.Files) != (tb.Rows+limit-1)/limit {
+			t.Errorf("%s: %d rows in %d files; want files of at most %d rows", tb.Name, tb.Rows, tb.Files, limit)
+		}
 	}
 	res, err := e.SQL(t.Context(), "SELECT name FROM tags")
 	if err != nil || len(res.Rows) != 1 || res.Rows[0][0] != "v1" {
 		t.Fatalf("tags: %v %+v", err, res)
+	}
+	// The engine never fetches an extension (atlas/rfc/0004, offline): autoinstall and
+	// autoload are off, and the bundled parquet extension still reads the files above.
+	res, err = e.SQL(t.Context(), "SELECT current_setting('autoinstall_known_extensions'), current_setting('autoload_known_extensions')")
+	if err != nil || res.Rows[0][0] != false || res.Rows[0][1] != false {
+		t.Fatalf("autoinstall, autoload = %v, %v; want false, false", res.Rows, err)
 	}
 }
 

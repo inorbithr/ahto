@@ -40,6 +40,7 @@ func New(version string) *ucli.Command {
 			CrawlCommand(), DoctorCommand(), VersionCommand(),
 			ConfigCommand[Settings](), ServeCommand(), MCPToolsCommand(), MigrateCommand(),
 			RepoCommand(), StorageCommand(), QueryCommand(), FilesCommand(), HistoryCommand(),
+			InspectCommand(),
 		},
 	}
 }
