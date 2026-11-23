@@ -236,3 +236,125 @@ regenerating at a newer commit keeps a pinned node and a person's edit.
   small, the layered one may stay client-side (ELK) if Go has no good library.
 - Sizes are estimates until B9 runs: about 15,000 paths at golang/go's head and 69,002
   commits (RFC 0005).
+
+## Feasibility check: a code city of golang/go (2026-11-23)
+
+Question: can a browser draw a 3D code city of golang/go at its head from Arrow data fast
+enough with one `InstancedMesh`, as decisions 2 and 3 assume? Answer: yes, with a wide
+margin, at the head (18,391 boxes) and at 4 and 16 times that.
+
+### What was built (throwaway, in a scratchpad outside the repository)
+
+- **Data**: the golang/go lake of the benchmarks (69,002 commits). One `ahto query export
+  --format parquet --compression zstd` over `head_files(repo)` joined to `blobs` (size,
+  lines), `file_versions` (language) and `changes` joined to `commits` (churn = first-parent
+  commits that changed the path, last change time). 16,518 files at head, about 16 s, almost
+  all of it the recursive `files_at` walk.
+- **Server-side layout**: a small Go program (arrow-go v18.9.0, Go 1.27.4) reads that Parquet
+  with `pqarrow`, builds the directory tree, lays out a squarified treemap (Bruls, Huizing
+  and van Wijk) with directories as thin plates stacked by depth and each file as a box
+  whose footprint is its size in bytes and whose height is `1 + 6 log2(1 + lines)`, and
+  writes one Arrow IPC stream: path, kind, depth, language (dictionary), size, lines, churn,
+  last change, and `x`, `y`, `z`, `w`, `d`, `h` as float32. 18,391 rows: 16,518 files and
+  1,873 directory plates. Copies of the tree side by side give 4x and 16x files.
+- **Page**: one static HTML page, three 0.187.0 and apache-arrow 21.2.0 installed with npm
+  at exact versions and served by `python3 -m http.server` (no compression). It fetches the
+  stream, takes the float32 columns as typed arrays with no copy, fills one
+  `InstancedMesh` (a unit box, Lambert material) matrix buffer and colour buffer (hashed hue
+  per language, or churn on a log ramp), uses OrbitControls and renders on demand. Hover
+  raycasts the mesh and shows the path, lines and commits of the box.
+- **Measurement**: headless Google Chrome 156 driven by puppeteer-core 25.18.1, a fresh
+  profile per run (cold HTTP and shader caches), viewport 1280x800 at device pixel ratio 1
+  unless noted, WebGL through ANGLE on Metal (the renderer string reports the Apple M4 Pro,
+  so the real GPU, not SwiftShader). Machine: Apple M4 Pro, 48 GB, macOS 27.0.1.
+
+### Data sizes and layout time
+
+| | head | 4x | 16x |
+|---|---|---|---|
+| files / boxes (with directory plates) | 16,518 / 18,391 | 66,072 / 73,568 | 264,288 / 294,272 |
+| Arrow IPC stream, uncompressed | 1,814,568 B | 7,693,016 B | 30,875,440 B |
+| same, gzip -9 | 446,426 B | 1,736,726 B | 6,865,818 B |
+| same, zstd -19 | 411,169 B | not measured | not measured |
+| same data as Parquet (zstd, arrow-go defaults) | 606,741 B | | |
+| input Parquet from `ahto query export` (no layout columns) | 223,800 B | | |
+| layout in Go (treemap only) | 5.5 ms | 27 ms | 107 ms |
+| read Parquet / write Arrow IPC in Go | 4 ms / 2 ms | 4 ms / 9 ms | 4 ms / 34 ms |
+
+### Timings in the browser
+
+Medians of 5 fresh-browser runs (16x: 2 runs). All times from navigation start or per
+step, in milliseconds.
+
+| | 18,391 boxes | 73,568 boxes | 294,272 boxes |
+|---|---|---|---|
+| fetch done (HTML, three, Arrow JS and the stream from localhost) | 43.6 | 55.4 | 102 |
+| Arrow decoded | 2.0 | 2.0 | 2.0 |
+| instance matrix and colour buffers filled | 3.5 | 6.2 | 12.5 |
+| `computeBoundingSphere` and `computeBoundingBox` | 6.1 | 13.7 | 41.5 |
+| WebGL context, scene, controls | 10.3 | 10.4 | 10.6 |
+| first render, with shader compile and `gl.finish` | 6.5 | 7.8 | 12.2 |
+| **navigation start to first frame with all boxes** | **72** | **95** | **181** |
+| orbiting 5 s: frame interval p50 / p95 | 16.7 / 16.7 | 16.7 / 16.7 | 16.7 / 16.8 |
+| orbiting 5 s: frames per second | 60 | 60 | 60 |
+| frame cost without vsync, 1280x800 (300 renders then a pixel read) | 0.43 | 0.92 | 2.59 |
+| same at device pixel ratio 2 (2560x1600, one run) | 0.91 | 1.33 | 3.39 |
+| pick (raycast of the `InstancedMesh`) p50 / p95, 200 random points | 1.1 / 1.4 | 3.7 / 4.0 | 14.6 / 15.2 |
+
+The orbit numbers are capped by the 60 Hz vsync of headless Chrome; the frame cost without
+vsync shows the headroom. Once, on the first Chrome launch after the files were built, the
+first render took 123 ms and the first frame 208 ms (the system's Metal shader cache was
+cold); every later fresh-profile run took 6 to 8 ms for the first render.
+
+### What it means for G1 and G2
+
+- **Server-side layout plus one `InstancedMesh` is enough** for the `tree` view at
+  golang/go's head. B9's targets (first frame under 1 s, orbit at 60 frames per second on an
+  Apple M4 Pro) are met by a factor of about 14 on the first frame, and a frame costs under
+  0.5 ms of a 16.7 ms budget.
+- **Layout is cheap**: 5.5 ms in Go for 16,518 files. Caching it by (view, commit, layout
+  version) is for stable positions across commits (decision 5), not for speed. The cost of
+  the view is the SQL: `files_at` takes about 16 s cold without `tree_files`, which G1
+  needs from RFC 0005 to answer under 300 ms.
+- **Arrow to GPU works as decided**: float32 columns map to typed arrays with no parse
+  (decode about 2 ms at any size); the only per-box JavaScript loop is the 16-float matrix
+  fill. Writing the matrix columns on the server, or a vertex shader that reads
+  `x, y, z, w, d, h` as instanced attributes, would remove even that.
+- **No level of detail is needed for frame rate** at 15,000 or 60,000 boxes, nor at
+  300,000, on this machine. All paths that ever existed in golang/go number 33,525
+  (distinct paths in `changes`), so the 4x case covers the history layout of decision 5
+  twice over. LOD in G2 stays, but as a readability feature (labels, clutter, far
+  districts), and for weaker GPUs that were not tested.
+- **Two things to do differently in G1**:
+  - Picking: three's `InstancedMesh.raycast` tests every instance. Fine to about 75,000
+    boxes (4 ms), 15 ms at 300,000, too slow for hover there. The treemap is flat in x and
+    z, so a 2D grid over the layout columns (or GPU id picking) makes a pick constant time.
+  - Bounds: `computeBoundingSphere` and `computeBoundingBox` loop over every instance (41 ms
+    at 300,000). The server knows the city's bounds and sends them with the view.
+- **Wire**: the Arrow stream is 3 times the Parquet of the same data uncompressed, and
+  smaller than it with gzip (446 KB). The `/arrow` surface of RFC 0005 must send
+  `Content-Encoding` gzip or zstd; 1.8 MB raw per view is too much over a network.
+
+### What was not tested
+
+Weaker or integrated GPUs, other systems, Safari and Firefox, a phone; a headed browser on
+a 120 Hz display; a real network with compression; labels, edge `LineSegments`, the Web
+Worker re-layout, tweens and camera flights; @react-three/fiber (plain three was used);
+WebGPU; memory use; hover at real pointer rates; layout stability between commits; a
+repository with hundreds of thousands of real files (16x is copies of golang/go).
+
+### What ahto lacked for this (input to RFC 0005 chunk 2)
+
+- `ahto query export` writes Parquet, CSV and JSON, not Arrow IPC, so a separate arrow-go
+  program converted the Parquet. A `--format arrow` (IPC stream through
+  `arrow.WriteIPC`) would have removed that step.
+- `src/query`'s `Engine` has no `QueryArrow`; the DuckDB adapter has one only with
+  `-tags=duckdb_arrow`, and `scripts/build.sh` builds without that tag, so the released
+  binary cannot produce Arrow at all. RFC 0005 chunk 2 already plans the tag in the default
+  build; the engine needs the method too.
+- `files_at` returns the tree entry kind (`file`, `exec`), not Git's `blob`; a filter on
+  `blob` returns 0 rows with no error. `ahto query schema` documents tables, not the
+  columns of macros.
+- No derived per-path churn or last change: computed here from `changes` and `commits` in
+  the same query, cheap next to `files_at`. A `tree` view (decision 1) carries them.
+- No treemap in Go yet (expected in G1); the throwaway one is about 100 lines.

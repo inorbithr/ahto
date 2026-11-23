@@ -86,6 +86,32 @@ Rules for every tier:
 - Functions are configured in the lake (a `functions/` directory of modules plus a manifest),
   never fetched from the network by ahto.
 
+## What exists outside ahto (researched 2026-11-23)
+
+Versions and dates from the Go proxy (`proxy.golang.org`) and the GitHub API on 2026-11-23.
+
+| Project | Latest | Last activity | What it gives | Fit |
+|---|---|---|---|---|
+| wazero (`github.com/tetratelabs/wazero`) | v1.12.0, 2026-05-28 | active | pure Go runtime, no cgo, WASI preview 1; no component model or WASI preview 2 | the runtime for tier 2 |
+| wasmtime-go (`bytecodealliance/wasmtime-go/v51`) | v51.0.0, 2026-11-20 | monthly releases | the reference runtime (Rust), cgo; Wasmtime has the component model and WASI preview 2, whether the Go binding exposes them is not checked | fallback; ahto already uses cgo for DuckDB (ADR 0003) |
+| Extism Go SDK (`extism/go-sdk`) | v1.7.1, 2025-03-02 | last push 2025-05-14 | plugin framework on wazero: plugin kits in many languages, host functions, memory and time limits | ready made, but quiet for 18 months |
+| go-plugin (`knqyf263/go-plugin`) | v0.9.0, 2025-03-11 | last push 2025-10-28 | plugin interfaces written as `.proto`, Go code generated for host and plugin, on wazero, TinyGo plugins | same proto-first idea as the gateway; small project |
+| Javy (Bytecode Alliance) | active in 2026 | | JavaScript to WebAssembly on QuickJS | how tier 2 runs JS functions |
+| wasilibs (e.g. `go-re2` v1.13.0, 2026-09-25) | | active | C libraries compiled to WebAssembly and run under wazero from Go | the pattern for tree-sitter parsers without cgo |
+| DuckDB-Wasm | | | JavaScript UDFs in the browser build | no WebAssembly UDFs in native DuckDB found |
+| Redpanda data transforms | | | functions over a stream, on Wasmtime | prior art for functions over data |
+
+Sources: https://github.com/wazero/wazero/releases, https://github.com/extism/go-sdk,
+https://github.com/knqyf263/go-plugin, https://github.com/bytecodealliance/wasmtime-go,
+https://github.com/bytecodealliance/javy, https://docs.redpanda.com/ (data transforms).
+
+Decided for F2: wazero as the runtime. The host to function contract is ours and small:
+Arrow IPC bytes in (a batch of rows: commits, blobs, paths), Arrow IPC bytes out, plus a few
+host functions (read a blob, run read-only SQL), written as a `.proto` like the gateway's
+services, borrowing go-plugin's idea of generating both sides. Not Extism (quiet since
+2025-05, and its own contract would sit next to ours). Because the contract is plain bytes,
+moving to wasmtime-go later for the component model is a runtime swap, not a rewrite.
+
 ## Not adopted
 
 - **A function server or queue.** ahto is one local binary; functions run in the crawl's
