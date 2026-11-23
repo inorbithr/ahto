@@ -7,6 +7,7 @@ import { agoText } from "../format.ts";
 import { useNotifications } from "../notifications.tsx";
 import { useActions, useNow } from "../pages.tsx";
 import { Card, EYEBROW, headerButton, Note, PageHead, Pill } from "../parts.tsx";
+import { LakeCard } from "./code.tsx";
 
 /** The reload button in the frame's actions slot, shared by both pages. */
 function useReload() {
@@ -114,6 +115,7 @@ export function HomePage() {
               </p>
             </Card>
           </div>
+          <LakeCard />
           <Card title="Backends" description={`Read ${agoText(g.at, now)}.`}>
             <BackendsTable backends={backends} />
           </Card>

@@ -1,0 +1,217 @@
+/* Copied from eye (ui/app/src/markdown.css, 2026-11-23) for the ahto code browser; the Mermaid rules are left out. */
+/* Prose for every Markdown file eye shows (markdown.tsx). Ported from iohr-mac src/components/lab/lab.css
+   (.lab-prose, .lab-code, .lab-table) on 2026-11-11, sized to eye's 13.5px body. Tokens only: it reads the
+   frame tokens, so light, dark and the themes all follow. */
+
+.md-prose {
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+.md-prose > :first-child { margin-top: 0; }
+.md-prose > :last-child { margin-bottom: 0; }
+.md-prose p,
+.md-prose ul,
+.md-prose ol,
+.md-prose blockquote,
+.md-prose .md-code,
+.md-prose .md-table { margin: 0.75em 0; }
+
+.md-prose h1,
+.md-prose h2,
+.md-prose h3,
+.md-prose h4,
+.md-prose h5,
+.md-prose h6 {
+  position: relative;
+  scroll-margin-top: 1rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--foreground);
+  text-wrap: balance;
+}
+.md-prose h1 { margin: 0 0 0.6em; font-size: 24px; letter-spacing: -0.02em; }
+.md-prose h2 {
+  margin: 1.8em 0 0.6em;
+  padding-top: 1.1em;
+  border-top: 1px solid var(--border);
+  font-size: 17px;
+  letter-spacing: -0.01em;
+}
+.md-prose h1 + h2 { border-top: 0; padding-top: 0; }
+.md-prose h3 { margin: 1.4em 0 0.4em; font-size: 14.5px; }
+.md-prose h4,
+.md-prose h5,
+.md-prose h6 { margin: 1.2em 0 0.3em; font-size: 13.5px; }
+
+/* The anchor before a heading, shown on hover (the docs' "#" link). */
+.md-prose .md-anchor {
+  position: absolute;
+  left: -1.1em;
+  width: 1em;
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-weight: 400;
+  text-decoration: none;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+.md-prose h2 .md-anchor { top: 1.1em; }
+.md-prose :is(h1, h2, h3, h4):hover .md-anchor,
+.md-prose .md-anchor:focus-visible { opacity: 1; }
+
+.md-prose a {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, var(--foreground) 30%, transparent);
+  text-underline-offset: 3px;
+}
+.md-prose a:hover { text-decoration-color: var(--foreground); }
+
+.md-prose strong { font-weight: 600; }
+.md-prose del { color: var(--muted-foreground); }
+
+.md-prose :not(pre) > code {
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  background: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+}
+
+.md-prose ul,
+.md-prose ol { padding-left: 1.4em; }
+.md-prose ul { list-style: disc; }
+.md-prose ol { list-style: decimal; }
+.md-prose li { margin: 0.25em 0; padding-left: 0.15em; }
+.md-prose li::marker { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.md-prose li > ul,
+.md-prose li > ol,
+.md-prose li > p { margin: 0.25em 0; }
+.md-prose li input[type="checkbox"] { margin: 0 0.4em 0 0; vertical-align: -1px; accent-color: var(--foreground); }
+.md-prose li:has(> input[type="checkbox"]) { list-style: none; margin-left: -1.2em; }
+
+/* "Source: url" under a role line: small, quiet, mono. */
+.md-prose .md-source {
+  display: block;
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.md-prose .md-source a { color: inherit; }
+
+.md-prose blockquote {
+  padding: 0.1em 0 0.1em 1em;
+  border-left: 2px solid var(--border);
+  color: var(--muted-foreground);
+}
+
+/* A callout: "> **Note** ...", "> Note: ..." or "> [!NOTE]". Neutral, never amber or red. */
+.md-prose .md-callout {
+  padding: 0.6em 0.9em;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--muted) 55%, transparent);
+  color: var(--foreground);
+}
+.md-prose .md-callout > p:first-child { margin-top: 0; }
+.md-prose .md-callout > p:last-child { margin-bottom: 0; }
+.md-prose .md-callout-head {
+  display: block;
+  margin-bottom: 0.15em;
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.md-prose .md-callout[data-kind="warning"] { border-color: color-mix(in oklab, var(--warning) 45%, var(--border)); }
+.md-prose .md-callout[data-kind="warning"] .md-callout-head { color: var(--warning); }
+
+.md-prose hr { margin: 1.6em 0; border: 0; border-top: 1px solid var(--border); }
+
+.md-prose .md-image { color: var(--muted-foreground); font-style: italic; }
+
+/* Code: mono on a muted panel, its language and a copy button in the head. */
+.md-prose .md-code {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--muted) 60%, transparent);
+}
+.md-prose .md-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.3rem 0.5rem 0.3rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.md-prose .md-code-head button {
+  padding: 0.1rem 0.45rem;
+  border-radius: 5px;
+  color: var(--muted-foreground);
+  font: inherit;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+.md-prose .md-code-head button:hover { background: var(--accent); color: var(--foreground); }
+.md-prose .md-code pre {
+  margin: 0;
+  padding: 0.75rem;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+
+.md-prose .md-table { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; }
+.md-prose table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.md-prose th,
+.md-prose td { padding: 0.4rem 0.7rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; overflow-wrap: normal; }
+/* A path or name in a cell stays whole; the table scrolls instead. */
+.md-prose td code { white-space: nowrap; }
+.md-prose th { background: color-mix(in oklab, var(--muted) 70%, transparent); color: var(--muted-foreground); font-weight: 500; }
+.md-prose tr:last-child td { border-bottom: 0; }
+.md-prose td kbd,
+.md-prose kbd {
+  display: inline-block;
+  min-width: 1.6em;
+  padding: 0 0.35em;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--background);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-align: center;
+}
+
+/* The editor: line numbers beside a mono textarea. */
+.md-editor-text,
+.md-editor-gutter {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 20px;
+}
+.md-editor-text { tab-size: 2; caret-color: var(--foreground); }
+.md-editor-text::selection { background: color-mix(in oklab, var(--foreground) 16%, transparent); }
+
+/* The one amber accent of the editor: its unsaved marker, with a soft glow. */
+.md-dirty {
+  background: var(--brand-amber);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--brand-amber) 22%, transparent), 0 0 10px color-mix(in oklab, var(--brand-amber) 55%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .md-prose .md-anchor { transition: none; }
+}

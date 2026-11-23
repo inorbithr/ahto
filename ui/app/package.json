@@ -11,7 +11,13 @@
   },
   "dependencies": {
     "@bufbuild/protobuf": "2.17.0",
+    "@codemirror/lang-json": "6.0.2",
+    "@codemirror/lang-markdown": "6.5.2",
+    "@codemirror/language": "6.12.4",
+    "@codemirror/legacy-modes": "6.5.4",
+    "@codemirror/state": "6.7.6",
     "@inorbithr/ui": "github:inorbithr/sdk#92464e85&path:/ui",
+    "@lezer/highlight": "1.2.5",
     "lucide-react": "1.54.0",
     "react": "19.3.0",
     "react-dom": "19.3.0"

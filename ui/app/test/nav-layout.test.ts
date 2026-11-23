@@ -12,7 +12,7 @@ const SPEC: NavSpec = {
 
 test("fresh, and any stored junk, gives every page once", () => {
   const d = defaultNav(SPEC);
-  assert.deepEqual(d.order, { pinned: ["home", "status"], gateway: ["backends", "surfaces", "logs"], examples: ["self", "wide"], more: [] });
+  assert.deepEqual(d.order, { pinned: ["home", "status"], code: [], gateway: ["backends", "surfaces", "logs"], examples: ["self", "wide"], more: [] });
   assert.deepEqual(parseNav("junk", SPEC), d);
   const p = parseNav({ v: 1, order: { gateway: ["logs", "zz", "logs", 3], examples: ["backends"] }, hidden: ["wide", "nope"] }, SPEC);
   assert.deepEqual(p.order.gateway, ["logs", "surfaces"], "unknown and repeated dropped; surfaces was missing so it goes home");
@@ -45,7 +45,7 @@ test("moveBy steps within a section, crosses to the next one, and never into or 
   assert.deepEqual([down.order.gateway, down.order.examples], [["backends", "surfaces"], ["logs", "self", "wide"]]);
   const up = moveBy(d, "self", -1);
   assert.deepEqual(up.order.gateway, ["backends", "surfaces", "logs", "self"]);
-  assert.equal(moveBy(d, "backends", -1), d, "top of Gateway: Pinned is not a step away");
+  assert.equal(moveBy(d, "backends", -1), d, "top of Gateway: an empty Code and Pinned are not a step away");
   assert.equal(moveBy(d, "status", 1), d, "bottom of Pinned stays in Pinned");
   assert.equal(moveBy(d, "wide", 1), d, "the end of Examples stops: an empty More is not a place to step into");
   const more = unpin(d, "home", SPEC);

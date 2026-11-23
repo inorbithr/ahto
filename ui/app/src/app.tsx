@@ -3,12 +3,16 @@
 // PAGES with fit (self, wide, full), NAV, DevSwitch, DevPill, the Simple top bar, the Frame with
 // ContextCard, Filter, sections with drop zones, FooterButtons, StatusSwitch and UserCard. Left out: eye's
 // pages, Welcome, the InOrbit banner and sign-in, the live stream, Discover's folded addresses and UNDER.
+// Added for ahto on 2026-11-23: the code browser's page (`#/code/...`, views/code.tsx), which gets the rest
+// of the address, and its sidebar section with one row per repository in the lake.
 import { Frame, type UpdateSidebar } from "@inorbithr/ui/frame/frame";
 import { parseFrame, type SidebarFrame } from "@inorbithr/ui/frame/sidebar-frame";
 import { cn } from "@inorbithr/ui/frame/cn";
-import { Activity, Columns3, House, Info, LifeBuoy, Maximize2, PanelTop, Server, ServerOff, Settings } from "lucide-react";
+import { Activity, Code, Columns3, FolderGit2, House, Info, LifeBuoy, Maximize2, PanelTop, Server, ServerOff, Settings } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { useLoad } from "./api.ts";
 import { AhtoLogo } from "./brand.tsx";
+import { formatCode, parseCode } from "./code-route.ts";
 import { setDevMode, useDevMode } from "./devmode.ts";
 import { useNav } from "./nav.tsx";
 import { flatOrder, SECTION_NAMES, SECTIONS, type NavSpec, type SectionId } from "./nav-layout.ts";
@@ -19,16 +23,28 @@ import { ContextCard, Filter, FooterButtons, moveFocus, Row, SectionHeader, Stat
 import { AboutPage } from "./views/about.tsx";
 import { FullPage } from "./views/full.tsx";
 import { HelpPage } from "./views/help.tsx";
+import { CodePage } from "./views/code.tsx";
 import { HomePage, ServicesPage } from "./views/home.tsx";
 import { SelfPage } from "./views/self.tsx";
 import { SettingsPage } from "./views/settings.tsx";
 import { WidePage } from "./views/wide.tsx";
+import { listRepositories } from "./source.ts";
 
-/** `#/wide?x=1` is { page: "wide", params }. No router dependency: the pages are PAGES below. */
+/** `#/wide?x=1` is { page: "wide", rest: "", params }. `#/code/a/blob/b/c.go#L3` is { page: "code",
+ *  rest: "a/blob/b/c.go#L3" }: the page is the first segment, and an anchor (after a second `#`) stays on
+ *  the rest. No router dependency: the pages are PAGES below. */
 function useRoute() {
   const read = () => {
-    const [path, query = ""] = location.hash.replace(/^#\/?/, "").split("?");
-    return { page: path || "home", params: new URLSearchParams(query) };
+    const h = location.hash.replace(/^#\/?/, "");
+    const cut = h.indexOf("#");
+    const [path, query = ""] = (cut < 0 ? h : h.slice(0, cut)).split("?");
+    const anchor = cut < 0 ? "" : h.slice(cut);
+    const slash = path.indexOf("/");
+    return {
+      page: (slash < 0 ? path : path.slice(0, slash)) || "home",
+      rest: (slash < 0 ? "" : path.slice(slash + 1)) + anchor,
+      params: new URLSearchParams(query),
+    };
   };
   const [route, setRoute] = useState(read);
   useEffect(() => {
@@ -61,8 +77,8 @@ function useSidebar(): [SidebarFrame, UpdateSidebar] {
   return [s, update];
 }
 
-/** What a page gets from the app: the URL's query. */
-type Ctx = { params: URLSearchParams };
+/** What a page gets from the app: the URL's query, and what follows the page's id in the path. */
+type Ctx = { params: URLSearchParams; rest: string };
 /** self: the page lays itself out. wide: the app centres it. full: it fills the frame. */
 type Fit = "self" | "wide" | "full";
 type PageDef = {
@@ -75,6 +91,7 @@ type PageDef = {
 /** Every page, by the id in `#/<id>`. Add a page here and in NAV (or SIMPLE) to show it. */
 const PAGES: Record<string, PageDef> = {
   home: { title: "Home", icon: <House />, fit: "wide", render: () => <HomePage /> },
+  code: { title: "Code", icon: <Code />, fit: "wide", render: ({ rest }) => <CodePage rest={rest} /> },
   services: { title: "Services", icon: <Server />, fit: "wide", render: () => <ServicesPage /> },
   self: { title: "Self", icon: <PanelTop />, fit: "self", render: () => <SelfPage /> },
   wide: { title: "Wide", icon: <Columns3 />, fit: "wide", render: () => <WidePage /> },
@@ -86,8 +103,8 @@ const PAGES: Record<string, PageDef> = {
 
 /** The sidebar's pages and where they start. The person reorders them. Settings, Help and About sit in the footer. */
 const NAV: NavSpec = {
-  ids: ["home", "services", "self", "wide", "full"],
-  home: { services: "gateway", self: "examples", wide: "examples", full: "examples" },
+  ids: ["home", "code", "services", "self", "wide", "full"],
+  home: { code: "code", services: "gateway", self: "examples", wide: "examples", full: "examples" },
   pinned: ["home"],
 };
 const titleOf = (id: string) => PAGES[id]?.title ?? id;
@@ -101,7 +118,7 @@ const DevSwitch = ({ on }: { on: boolean }) => (
 );
 
 /** Simple mode's top bar (Developer mode off): these pages; the others still open by address. */
-const SIMPLE = ["home", "settings"];
+const SIMPLE = ["home", "code", "settings"];
 
 /** Simple mode's Developer switch: the whole pill turns it on. */
 const DevPill = () => (
@@ -128,6 +145,10 @@ export function App() {
   const filterRef = useRef<HTMLInputElement>(null);
   const page = PAGES[route.page] ? route.page : "home";
   const params = route.params;
+  // The Code section lists the repositories under its page row; the list is shared with the code pages.
+  const repos = useLoad(listRepositories, "repos");
+  const codeRoute = page === "code" ? parseCode(route.rest) : null;
+  const atRepo = codeRoute && codeRoute.view !== "repos" ? codeRoute.repo : "";
   const { gateway } = useNotifications();
   const up = !gateway.error && !!gateway.data;
 
@@ -147,7 +168,8 @@ export function App() {
   const q = filter.trim().toLowerCase();
   const match = (...text: (string | undefined)[]) => !q || text.some((t) => t?.toLowerCase().includes(q));
   const { nav, note, rowOrder, sectionDrop } = useNav(NAV, titleOf, !!q);
-  const shown = (s: SectionId) => nav.order[s].filter((id) => match(PAGES[id].title));
+  const repoNames = (repos.data ?? []).map((r) => r.name);
+  const shown = (s: SectionId) => nav.order[s].filter((id) => match(PAGES[id].title, ...(id === "code" ? repoNames : [])));
   // The sidebar badges count the same list the bell shows (notifications.tsx), per page.
   const notes = useNotifications();
   const navMark: Record<string, { badge?: number; live?: boolean; title: string }> = Object.fromEntries(
@@ -165,15 +187,32 @@ export function App() {
       href={`#/${id}`}
       label={PAGES[id].title}
       icon={PAGES[id].icon}
-      active={page === id}
+      active={page === id && !(id === "code" && atRepo)}
       {...(navMark[id] ?? {})}
     />
   );
+  // One row per repository after the Code row: not reorderable, and left out of the rail.
+  const repoRows = () =>
+    repoNames
+      .filter((name) => match("Code", name))
+      .map((name) => (
+        <Row
+          key={`repo ${name}`}
+          rail={false}
+          href={formatCode({ view: "tree", repo: name, ref: "", path: "" })}
+          label={name.split("/").slice(-2).join("/")}
+          title={name}
+          icon={<FolderGit2 />}
+          active={atRepo === name}
+        />
+      ));
 
   const def = PAGES[page];
   const fit = typeof def.fit === "function" ? def.fit(params) : def.fit;
   // The page draws inside a boundary: a page that throws shows its error in place, not a white app.
-  const content = <PageBoundary>{def.render({ params })}</PageBoundary>;
+  // Within the code page the boundary is keyed by the address (not its #L anchor), so an error in one
+  // folder or file does not stay on the next.
+  const content = <PageBoundary key={route.rest.split("#")[0]}>{def.render({ params, rest: route.rest })}</PageBoundary>;
   const body =
     fit === "wide" ? (
       <div className="mx-auto w-full max-w-6xl px-6 py-6">{content}</div>
@@ -344,7 +383,7 @@ export function App() {
                       className={cn("rounded-md transition-colors", zone.target && "bg-sidebar-accent/50")}
                     >
                       <SectionHeader name={SECTION_NAMES[sec]} pinned={sec === "pinned"} open={sec !== "pinned"} />
-                      <ul className="flex flex-col gap-px">{ids.map((id) => pinnedRow(id, false, sec))}</ul>
+                      <ul className="flex flex-col gap-px">{ids.flatMap((id) => [pinnedRow(id, false, sec), ...(id === "code" ? repoRows() : [])])}</ul>
                     </section>
                   );
                 })}

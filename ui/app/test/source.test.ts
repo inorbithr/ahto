@@ -3,7 +3,7 @@
 // Written for ahto on 2026-11-23.
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import { clearSourceCache, commitOf, forgetRefs, getFile, getText, getTree, listRepositories, rawHref } from "../src/source.ts";
+import { clearSourceCache, commitOf, forgetRefs, getFile, getText, getTree, listRepositories, rawHref, readmeOf, sortEntries, type TreeEntry } from "../src/source.ts";
 
 const REPO = "github.com/golang/example";
 const C = "7f05d217867b2af52b0a28c6d1c91df97e1b5b39";
@@ -106,15 +106,21 @@ test("a folder, a file in it and the folder again: the second visit costs no req
 test("two callers at once share one request; a full commit id needs no Resolve", async () => {
   await Promise.all([getTree(REPO, C, "hello"), getTree(REPO, C, "hello"), commitOf(REPO, C)]);
   assert.equal(asked.length, 1);
+  // The sidebar, Home and the code page all list the repositories: one request.
+  await Promise.all([listRepositories(), listRepositories()]);
+  await listRepositories();
+  assert.equal(asked.length, 2);
 });
 
 test("forgetRefs asks the ref again but keeps the immutable answers", async () => {
   await getTree(REPO, await commitOf(REPO, "master"), "hello");
+  await listRepositories();
   forgetRefs(REPO);
   await getTree(REPO, await commitOf(REPO, "master"), "hello");
+  await listRepositories();
   assert.deepEqual(
     asked.map((u) => u.split("?")[0]),
-    ["/api/v1/source/resolve", "/api/v1/source/tree", "/api/v1/source/resolve"],
+    ["/api/v1/source/resolve", "/api/v1/source/tree", "/api/v1/source/repositories", "/api/v1/source/resolve", "/api/v1/source/repositories"],
   );
 });
 
@@ -123,4 +129,13 @@ test("a failed request is not kept, and the server's message is the error", asyn
   await assert.rejects(getFile(REPO, C, "missing"));
   // The second call asked again rather than reuse the failure.
   assert.equal(asked.filter((u) => u.includes("path=missing")).length, 2);
+});
+
+test("sortEntries puts folders first, then names ignoring case; readmeOf prefers Markdown", () => {
+  const e = (name: string, kind = "file") => ({ name, kind }) as TreeEntry;
+  const names = sortEntries([e("b.go"), e("Zed", "tree"), e("A.md"), e("alpha", "tree"), e("README")]).map((x) => x.name);
+  assert.deepEqual(names, ["alpha", "Zed", "A.md", "b.go", "README"]);
+  assert.equal(readmeOf([e("README"), e("readme.md"), e("docs", "tree")])?.name, "readme.md");
+  assert.equal(readmeOf([e("README.txt")])?.name, "README.txt");
+  assert.equal(readmeOf([e("README.md", "tree"), e("READMEX")]), undefined);
 });

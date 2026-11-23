@@ -1,13 +1,15 @@
 // The sidebar's order: which page sits in which section, in what order, and what is hidden. Pure, so it is
 // tested on its own (test/nav-layout.test.ts). Copied from eye (ui/app/src/nav-layout.ts, 2026-11-23),
 // whose model is the Mac app's sidebar-layout (iohr-mac src/lib/sidebar-layout.ts: placeAt, moveBy, pin
-// and unpin). Changed for ahto: the section names, the storage key, and writeSafe from ./local.ts.
+// and unpin). Changed for ahto: the section names, the storage key, and writeSafe from ./local.ts. On
+// 2026-11-23 (atlas/prd/0002) a Code section for the code browser, and moveBy skips every empty section, not
+// only More, since the sidebar draws no empty section.
 import { writeSafe, type Store } from "./local.ts";
 
-export type SectionId = "pinned" | "gateway" | "examples" | "more";
+export type SectionId = "pinned" | "code" | "gateway" | "examples" | "more";
 /** Top to bottom. More holds what was unpinned and has no section of its own; it shows only when not empty. */
-export const SECTIONS: SectionId[] = ["pinned", "gateway", "examples", "more"];
-export const SECTION_NAMES: Record<SectionId, string> = { pinned: "Pinned", gateway: "Gateway", examples: "Examples", more: "More" };
+export const SECTIONS: SectionId[] = ["pinned", "code", "gateway", "examples", "more"];
+export const SECTION_NAMES: Record<SectionId, string> = { pinned: "Pinned", code: "Code", gateway: "Gateway", examples: "Examples", more: "More" };
 
 export type NavSpec = {
   /** Every page the sidebar can show. */
@@ -22,7 +24,7 @@ export type Nav = { v: 1; order: Record<SectionId, string[]>; hidden: string[] }
 
 export const NAV_KEY = "ahto.nav.v1";
 
-const empty = (): Record<SectionId, string[]> => ({ pinned: [], gateway: [], examples: [], more: [] });
+const empty = (): Record<SectionId, string[]> => ({ pinned: [], code: [], gateway: [], examples: [], more: [] });
 const sameNav = (a: Nav, b: Nav) => JSON.stringify(a) === JSON.stringify(b);
 /** The same object back when nothing changed, so a no-op never lands on the undo stack. */
 const keep = (was: Nav, next: Nav) => (sameNav(was, next) ? was : next);
@@ -83,8 +85,8 @@ export function moveBy(n: Nav, id: string, delta: -1 | 1): Nav {
     return { ...n, order: { ...n.order, [s]: next } };
   }
   if (s === "pinned") return n;
-  // More shows only when it holds something: stepping into an empty one would make a section appear from nowhere.
-  const others = SECTIONS.filter((x) => x !== "pinned" && (x !== "more" || n.order.more.length));
+  // A section shows only when it holds something: stepping into an empty one would make it appear from nowhere.
+  const others = SECTIONS.filter((x) => x !== "pinned" && (x === s || n.order[x].length));
   const to = others[others.indexOf(s) + delta];
   if (!to) return n;
   return placeAt(n, id, to, delta > 0 ? (n.order[to][0] ?? null) : null);

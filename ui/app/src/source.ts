@@ -5,8 +5,8 @@
 // arrive as bigint and a field the UI does not know yet is ignored. Every rpc but ListRepositories,
 // Resolve and WatchSnapshots takes a full commit id, so its answer never changes: it is kept in memory
 // for the tab's life by its address, and a second visit, or a second caller while the first is in
-// flight, costs no request. A ref is resolved once and kept until `forgetRefs` (Reload, or a new
-// snapshot from WatchSnapshots).
+// flight, costs no request. A ref is resolved once, and the repositories are listed once, until
+// `forgetRefs` (Reload, or a new snapshot from WatchSnapshots).
 import { fromJson, type DescMessage, type JsonValue, type MessageShape } from "@bufbuild/protobuf";
 import { API, call, callText } from "./api.ts";
 import { isCommitId } from "./code-route.ts";
@@ -24,6 +24,7 @@ import {
   type ListHistoryResponse,
   type Repository,
   type ResolveResponse,
+  type TreeEntry,
   type WatchSnapshotsResponse,
 } from "./gen/ahto/source/v1/source_pb.ts";
 
@@ -45,6 +46,8 @@ export function address(rpc: string, q: Record<string, string | number | undefin
 const kept = new Map<string, Promise<unknown>>();
 /** ref → commit, per repository; see `forgetRefs`. */
 const refs = new Map<string, Promise<ResolveResponse>>();
+/** The repositories, shared by the sidebar, Home and the code pages; see `forgetRefs`. */
+let repositories: Promise<Repository[]> | null = null;
 
 function once<T>(key: string, load: () => Promise<T>): Promise<T> {
   const had = kept.get(key);
@@ -59,17 +62,24 @@ const immutable = <D extends DescMessage>(schema: D, path: string): Promise<Mess
   once(path, async () => parse(schema, await call<JsonValue>(path)));
 
 /** How many answers are kept; for tests and the developer's curiosity. */
-export const keptCount = () => kept.size + refs.size;
+export const keptCount = () => kept.size + refs.size + (repositories ? 1 : 0);
 
 /** Forget everything, as a reload of the tab would. */
 export function clearSourceCache() {
   kept.clear();
   refs.clear();
+  repositories = null;
 }
 
-export async function listRepositories(signal?: AbortSignal): Promise<Repository[]> {
-  const json = await call<JsonValue>(address("repositories", {}), { signal });
-  return parse(ListRepositoriesResponseSchema, json).repositories;
+/** Every repository in the lake, asked once and shared until `forgetRefs`. */
+export function listRepositories(): Promise<Repository[]> {
+  if (repositories) return repositories;
+  const p = call<JsonValue>(address("repositories", {})).then((j) => parse(ListRepositoriesResponseSchema, j).repositories);
+  repositories = p;
+  p.catch(() => {
+    if (repositories === p) repositories = null;
+  });
+  return p;
 }
 
 /** A branch, tag, HEAD ("" is HEAD) or full commit id, resolved once per tab. */
@@ -88,8 +98,10 @@ export async function commitOf(repo: string, rev: string): Promise<string> {
   return isCommitId(rev) ? rev : (await resolve(repo, rev)).commit;
 }
 
-/** Drop the resolved refs, of one repository or of all, so the next visit asks again. */
+/** Drop the resolved refs, of one repository or of all, and the list of repositories (its last
+ *  snapshots move with the refs), so the next visit asks again. */
 export function forgetRefs(repo?: string) {
+  repositories = null;
   for (const key of [...refs.keys()]) if (repo === undefined || key.startsWith(`${repo}\u0000`)) refs.delete(key);
 }
 
@@ -123,4 +135,14 @@ export function watchSnapshots(on: (w: WatchSnapshotsResponse) => void, onError?
   };
   if (onError) es.onerror = onError;
   return () => es.close();
+}
+
+/** A folder's entries as a forge lists them: folders first, then by name, ignoring case. */
+export const sortEntries = (entries: TreeEntry[]) =>
+  entries.slice().sort((a, b) => (a.kind === "tree" ? 0 : 1) - (b.kind === "tree" ? 0 : 1) || a.name.localeCompare(b.name, "en", { sensitivity: "base" }));
+
+/** The README shown under a folder: a Markdown one before a plain one. */
+export function readmeOf(entries: TreeEntry[]): TreeEntry | undefined {
+  const all = entries.filter((e) => e.kind === "file" && /^readme(\.(md|markdown|mdown|txt|rst))?$/i.test(e.name));
+  return all.find((e) => /\.(md|markdown|mdown)$/i.test(e.name)) ?? all[0];
 }
