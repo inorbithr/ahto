@@ -1,0 +1,153 @@
+// Small pieces shared by the pages. Copied from eye (ui/app/src/parts.tsx, 2026-11-23): EYEBROW,
+// headerButton, Pill, Switch, Note, PageHead, Card and PageBoundary, unchanged except that PageBoundary's
+// button is a plain one (eye's Button lives in its brand file, which ahto does not copy). The header
+// button follows sdk ui/src/app.tsx (not exported there).
+import { cn } from "@inorbithr/ui/frame/cn";
+import { Component, type ErrorInfo, type ReactNode } from "react";
+
+/** The mono label above a panel or a table head. */
+export const EYEBROW = "text-muted-foreground font-mono text-[10.5px] tracking-[0.12em] uppercase";
+
+export const headerButton =
+  "hover:bg-accent hover:text-foreground text-muted-foreground flex items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1 text-[13px] [&>svg]:size-3.5";
+
+/** An outlined small button, the look of the Mac's Button variant="outline" size="sm". */
+export const outlineButton =
+  "bg-background hover:bg-accent hover:text-accent-foreground ring-ring inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border px-3 text-[13px] font-medium shadow-xs outline-none transition-colors focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50 [&>svg]:size-3.5";
+
+export function Pill({ children, tone = "muted", title }: { children: ReactNode; tone?: "muted" | "live" | "warn" | "bad" | "info"; title?: string }) {
+  return (
+    <span
+      title={title}
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-1.5 py-px text-[11px] leading-4",
+        tone === "muted" && "text-muted-foreground",
+        tone === "live" && "border-success/40 text-success",
+        tone === "warn" && "border-warning/40 text-warning",
+        tone === "bad" && "border-destructive/40 text-destructive",
+        tone === "info" && "border-[var(--tone-blue)]/40 text-[var(--tone-blue)]",
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+/** The Mac's switch. Without onChange it is read-only, so a page that only shows a state can use it too. */
+export function Switch({
+  on,
+  label,
+  onChange,
+  small,
+}: {
+  on: boolean;
+  label: string;
+  onChange?: (v: boolean) => void;
+  /** The 32 by 18 track of Simple mode's Developer pill. */
+  small?: boolean;
+}) {
+  const knob = (
+    <span
+      className={cn(
+        "bg-background absolute top-0.5 rounded-full shadow transition-all",
+        small ? "size-3.5" : "size-5",
+        on ? (small ? "left-[15px]" : "left-[18px]") : "left-0.5",
+      )}
+    />
+  );
+  const cls = cn("relative inline-block shrink-0 rounded-full transition-colors", small ? "h-[18px] w-8" : "h-6 w-10", on ? "bg-foreground" : "bg-muted border");
+  // No label: a picture of a switch inside a control that is the switch.
+  if (!label)
+    return (
+      <span aria-hidden className={cls}>
+        {knob}
+      </span>
+    );
+  return onChange ? (
+    <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)} className={cls}>
+      {knob}
+    </button>
+  ) : (
+    <span role="switch" aria-checked={on} aria-label={label} aria-readonly className={cls}>
+      {knob}
+    </span>
+  );
+}
+
+/** A page's empty, loading or error line. */
+export const Note = ({ children }: { children: ReactNode }) => <div className="text-muted-foreground px-4 py-10 text-center text-[13px]">{children}</div>;
+
+/** A page's title block: a small eyebrow, the title, one line on what it is; `aside` sits right. */
+export function PageHead({ eyebrow, title, lede, aside }: { eyebrow: string; title: ReactNode; lede: ReactNode; aside?: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+      <div className="min-w-[min(100%,14rem)] flex-1">
+        <p className="text-muted-foreground font-mono text-[11px] tracking-[0.14em] uppercase">{eyebrow}</p>
+        <h1 className="mt-1 flex items-center gap-2 text-[24px] leading-tight font-semibold tracking-[-0.02em]">{title}</h1>
+        <p className="text-muted-foreground mt-1 max-w-2xl text-[13.5px] text-pretty">{lede}</p>
+      </div>
+      {aside ? <div className="flex min-w-0 flex-wrap items-center gap-2">{aside}</div> : null}
+    </div>
+  );
+}
+
+/** `bodyClass` replaces the body's default padding (`px-4 pb-3.5`): cn joins classes, it does not merge them. */
+export function Card({
+  title,
+  description,
+  aside,
+  children,
+  className,
+  bodyClass,
+}: {
+  title?: ReactNode;
+  description?: ReactNode;
+  aside?: ReactNode;
+  children: ReactNode;
+  className?: string;
+  bodyClass?: string;
+}) {
+  return (
+    <section className={cn("bg-card text-card-foreground rounded-xl border shadow-xs", className)}>
+      {title || aside ? (
+        <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-4 pt-3.5 pb-2.5">
+          {/* The aside drops under the title when both do not fit (phone width). */}
+          <div className="min-w-0 flex-1 basis-48">
+            {title ? <h2 className="text-[13.5px] font-medium">{title}</h2> : null}
+            {description ? <p className="text-muted-foreground mt-0.5 text-[12.5px] text-pretty">{description}</p> : null}
+          </div>
+          {aside}
+        </header>
+      ) : null}
+      <div className={cn(bodyClass ?? "px-4 pb-3.5", !title && !aside && "pt-3.5")}>{children}</div>
+    </section>
+  );
+}
+
+/** Catches a page that throws while it draws, so one bad page shows what went wrong in place
+ *  instead of blanking the whole app. Keyed by the page, so moving to another page starts it afresh. */
+export class PageBoundary extends Component<{ children: ReactNode }, { err: Error | null }> {
+  state: { err: Error | null } = { err: null };
+  static getDerivedStateFromError(err: Error) {
+    return { err };
+  }
+  componentDidCatch(err: Error, info: ErrorInfo) {
+    console.error("[ahto] page error", err.message, info.componentStack?.split("\n").slice(0, 4).join(" "));
+  }
+  render() {
+    const { err } = this.state;
+    if (!err) return this.props.children;
+    return (
+      <div role="alert" className="mx-auto w-full max-w-xl px-6 py-10">
+        <div className="border-border bg-card rounded-xl border p-5">
+          <div className="text-foreground text-[14px] font-medium">This page hit an error</div>
+          <p className="text-muted-foreground mt-1 text-[12.5px]">The rest of ahto still works. Try again, or open another page.</p>
+          <pre className="text-muted-foreground bg-muted/50 mt-3 overflow-x-auto rounded-md p-2 font-mono text-[11px] whitespace-pre-wrap">{err.message}</pre>
+          <button type="button" className={cn(outlineButton, "mt-3")} onClick={() => this.setState({ err: null })}>
+            Try again
+          </button>
+        </div>
+      </div>
+    );
+  }
+}

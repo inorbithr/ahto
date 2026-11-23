@@ -1,0 +1,7 @@
+# Copied from eye (ui/app/pnpm-workspace.yaml, 2026-11-23). The sdk's UI package builds its lib/ on
+# install (prepare); only that one pinned package may run a build.
+allowBuilds:
+  "@inorbithr/ui@https://codeload.github.com/inorbithr/sdk/tar.gz/92464e851c0b1b139db2ab382ca242e53222b982#path:/ui": true
+  # Native binaries for the bundler and Tailwind's engine.
+  "esbuild@0.25.12": true
+  "@tailwindcss/oxide@4.1.11": true

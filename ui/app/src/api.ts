@@ -1,0 +1,82 @@
+// The gateway, through the dev server's /api proxy (vite.config.ts strips the prefix). The shapes are the
+// gateway's own: GET /healthz and GET /readyz (src/protocol/http.go), and the base service's REST routes
+// GET /v1/base/info and GET /v1/base/services (proto/ahto/base/v1/base.proto). `call` and `useLoad` follow
+// eye's (ui/app/src/api.ts, 2026-11-23), cut down: no live topics, only an optional poll.
+import { useEffect, useRef, useState } from "react";
+
+export const API = "/api";
+
+export type Health = { status: string };
+export type Info = { version: string; environment: string };
+export type Backend = { name: string; address: string; services: string[]; ready: boolean; error: string };
+export type Services = { backends: Backend[] };
+
+/** A JSON call's body; throws the server's `error` or `message` line, or the status, on a failed status. */
+export async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API}${path}`, { ...init, headers: { accept: "application/json", ...init?.headers } });
+  if (!res.ok) {
+    let line = `${res.status} ${res.statusText}`.trim();
+    try {
+      const body = (await res.json()) as { error?: unknown; message?: unknown };
+      const said = typeof body.error === "string" ? body.error : typeof body.message === "string" ? body.message : "";
+      if (said) line = said;
+    } catch {
+      /* not JSON: the status says it */
+    }
+    throw new Error(line);
+  }
+  return (await res.json()) as T;
+}
+
+export const getHealth = (signal?: AbortSignal) => call<Health>("/healthz", { signal });
+export const getInfo = (signal?: AbortSignal) => call<Info>("/v1/base/info", { signal });
+export const getServices = (signal?: AbortSignal) => call<Services>("/v1/base/services", { signal });
+
+/** Everything Home shows, in one go. */
+export type Gateway = { health: Health; info: Info; services: Services; at: number };
+export async function getGateway(signal?: AbortSignal): Promise<Gateway> {
+  const [health, info, services] = await Promise.all([getHealth(signal), getInfo(signal), getServices(signal)]);
+  return { health, info, services, at: Date.now() };
+}
+
+/** One request, re-run when `key` changes and every `everyMs` when given. The last data is kept meanwhile. */
+export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>, key: string, everyMs?: number) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [nudge, setNudge] = useState(0);
+  const loader = useRef(load);
+  loader.current = load;
+  useEffect(() => {
+    let ctl = new AbortController();
+    const run = () => {
+      const c = ctl;
+      loader
+        .current(c.signal)
+        .then((d) => {
+          setData(d);
+          setError(null);
+        })
+        .catch((e: unknown) => {
+          if (!c.signal.aborted) setError(e instanceof Error ? e.message : "failed");
+        })
+        .finally(() => {
+          if (!c.signal.aborted) setLoading(false);
+        });
+    };
+    setLoading(true);
+    run();
+    const timer = everyMs
+      ? setInterval(() => {
+          ctl.abort();
+          ctl = new AbortController();
+          run();
+        }, everyMs)
+      : undefined;
+    return () => {
+      clearInterval(timer);
+      ctl.abort();
+    };
+  }, [key, everyMs, nudge]);
+  return { data, error, loading, reload: () => setNudge((n) => n + 1) };
+}
