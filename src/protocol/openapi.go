@@ -1,0 +1,129 @@
+package protocol
+
+import (
+	"encoding/json"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+
+	"google.golang.org/protobuf/reflect/protoreflect"
+
+	"github.com/0x19/ahto/src/protocol/transcode"
+)
+
+// templateVar matches a variable of a google.api.http path, "{name}" or "{name=shelves/*}".
+var templateVar = regexp.MustCompile(`\{([^}=]+)(=[^}]*)?\}`)
+
+// OpenAPI returns the OpenAPI 3.1 document of the REST surface: one operation per
+// google.api.http route of the catalog, with the same JSON Schemas the MCP tools use.
+// Paths carry the prefix the REST surface is mounted at.
+func (g *Gateway) OpenAPI() map[string]any {
+	prefix := ""
+	if at, ok := g.mounted(SurfaceREST); ok {
+		prefix = strings.TrimSuffix(at, "/")
+	}
+	problem := map[string]any{"$ref": "#/components/schemas/Problem"}
+	failed := map[string]any{
+		"description": "the call failed",
+		"content":     map[string]any{"application/json": map[string]any{"schema": problem}},
+	}
+
+	paths := map[string]any{}
+	for _, rpc := range g.Rpcs() {
+		in := transcode.Schema(rpc.Method.Input())
+		props, _ := in["properties"].(map[string]any)
+		out := transcode.Schema(rpc.Method.Output())
+		for i, b := range rpc.Bindings {
+			op := map[string]any{
+				"operationId": rpc.Name,
+				"tags":        []any{rpc.Backend},
+				"x-rpc":       strings.TrimPrefix(rpc.FullMethod(), "/"),
+			}
+			if i > 0 {
+				op["operationId"] = rpc.Name + "_" + strings.ToLower(b.Verb) + "_" + string(rune('a'+i))
+			}
+			if rpc.Comment != "" {
+				op["description"] = rpc.Comment
+			}
+
+			inPath := b.Template.Fields()
+			params := []any{}
+			for _, f := range inPath {
+				params = append(params, map[string]any{"name": f, "in": "path", "required": true, "schema": map[string]any{"type": "string"}})
+			}
+			// What the path and the body do not fill comes from the query string.
+			fields := rpc.Method.Input().Fields()
+			for j := 0; b.Body != "*" && j < fields.Len(); j++ {
+				fd := fields.Get(j)
+				name := string(fd.Name())
+				if name == b.Body || slices.Contains(inPath, name) || fd.IsMap() || (fd.Kind() == protoreflect.MessageKind && fd.Message().Fields().Len() > 0 && !strings.HasPrefix(string(fd.Message().FullName()), "google.protobuf.")) {
+					continue
+				}
+				params = append(params, map[string]any{"name": name, "in": "query", "schema": props[name]})
+			}
+			if len(params) > 0 {
+				op["parameters"] = params
+			}
+
+			if b.Body != "" {
+				body := in
+				if b.Body != "*" {
+					body, _ = props[b.Body].(map[string]any)
+				}
+				op["requestBody"] = map[string]any{"content": map[string]any{"application/json": map[string]any{"schema": body}}}
+			}
+			ok := map[string]any{"description": "the answer", "content": map[string]any{"application/json": map[string]any{"schema": out}}}
+			if rpc.Streaming() {
+				ok = map[string]any{
+					"description": `server-sent events: "message" carries one answer, "error" a problem, "end" closes the stream`,
+					"content":     map[string]any{"text/event-stream": map[string]any{"schema": out}},
+				}
+			}
+			op["responses"] = map[string]any{"200": ok, "default": failed}
+
+			path := prefix + templateVar.ReplaceAllString(b.Template.String(), "{$1}")
+			item, _ := paths[path].(map[string]any)
+			if item == nil {
+				item = map[string]any{}
+				paths[path] = item
+			}
+			item[strings.ToLower(b.Verb)] = op
+		}
+	}
+	return map[string]any{
+		"openapi": "3.1.0",
+		"info": map[string]any{
+			"title":       ServerName,
+			"version":     g.opts.Version,
+			"description": "The REST routes of the gateway's backends. There is no authentication.",
+		},
+		"paths": paths,
+		"components": map[string]any{"schemas": map[string]any{"Problem": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"code":    map[string]any{"type": "string", "description": "the gRPC code in snake case"},
+				"message": map[string]any{"type": "string"},
+				"details": map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+			},
+			"required": []any{"code", "message"},
+		}}},
+	}
+}
+
+// openapiHandler serves the OpenAPI document.
+func (g *Gateway) openapiHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			writeProblem(w, Problem{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed", Message: "the document takes GET"})
+			return
+		}
+		out, err := json.Marshal(g.OpenAPI())
+		if err != nil {
+			writeProblem(w, FromError(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
+}

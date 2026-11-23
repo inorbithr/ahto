@@ -83,7 +83,7 @@ Behaviour worth knowing:
   override title, description and hints, and allow or deny tools by glob.
 - An rpc without a `google.api.http` rule is still an MCP tool; it has no REST route.
 - A server stream over MCP is collected into `{items, truncated, reason}` up to
-  `max_stream_items` (default 100) or `stream_timeout` (default 30 s).
+  `max_stream_items` (default 100) or `stream_timeout` (default 10 s).
 - A failed tool call is a tool result with `isError` and a `Problem` body, not a protocol error.
 - JSON uses proto field names. All integer kinds map to JSON Schema `integer`.
 - Two backends can serve the same REST path; the first registered one answers it. MCP tools
@@ -106,7 +106,8 @@ Behaviour worth knowing:
 
 ## Not built, and limits
 
-- WebSocket, multiplexed WebSocket, MQTT, GraphQL, gRPC passthrough; OpenAPI generation.
+- WebSocket, multiplexed WebSocket, MQTT, GraphQL, gRPC passthrough. (OpenAPI and JSON-RPC
+  were added later the same day; see "Addition: rpc catalog".)
 - TLS to backends or on the listener; any authentication or per-caller limit.
 - Client-streaming and bidirectional rpcs are skipped.
 - Reflection v1 only. A backend's descriptors are read once; a backend that changes its
@@ -115,3 +116,92 @@ Behaviour worth knowing:
 - A connection that was never used counts as ready until its first call.
 - No CI workflow. Not run on Linux. A tool call from inside a Claude Code session was not
   made; only the connection was checked.
+
+## Addition: rpc catalog, policy, surfaces, in-process services, JSON-RPC, OpenAPI (2026-11-23)
+
+### What was asked
+
+The owner asked whether the protocol supports "API, REST-API, JSON-RPC and stuff like that
+so it can be easily extended by other services", then "plan the RPCS better please", then
+"Build it" for the six-part plan below.
+
+### What was found (read 2026-11-23)
+
+- REST and MCP each walked the rpc table themselves; MCP had its own stream collection and
+  its own allow and deny lists; REST had none. There was no name for an rpc other than the
+  MCP tool name, and no way for a program to add a surface or a service without a port.
+- JSON-RPC 2.0 (jsonrpc.org/specification): error codes -32700, -32600, -32601, -32602,
+  -32603; -32000 to -32099 are for the server; a call with no `id` is a notification; a
+  batch is an array and an empty one is an invalid request.
+- OpenRPC 1.3.2 (spec.open-rpc.org) names `rpc.discover` as the method that returns the
+  document. OpenAPI 3.1.0 (spec.openapis.org) takes JSON Schema 2020-12, which is what
+  `transcode.Schema` already writes.
+
+### What was decided, and why
+
+1. **One catalog.** An rpc is `<backend>.<Service>.<Method>`. `<backend>.<Method>` works
+   when it is unique in the catalog, and the MCP tool name works too. `Gateway.Rpcs` lists,
+   `Gateway.Lookup` finds by any of the three. Two rpcs with the same canonical name stop
+   the load.
+2. **One call path.** `Gateway.Call(ctx, surface, rpc, message)` answers JSON; a server
+   stream is collected into `{items, truncated, reason}` under `protocol.streams`.
+   `Decode` is separate so a surface can tell bad input from a failed call. REST unary, MCP
+   and JSON-RPC use it; REST streams keep `Invoke` because they send events as they come.
+3. **Policy for every surface.** `protocol.rpcs.allow` and `.deny` are globs over any of the
+   three names. A refused rpc is removed from the catalog, so it is a 404 on REST, absent
+   from MCP, -32601 on JSON-RPC and absent from both documents. `protocol.mcp.allow` and
+   `.deny` stay and narrow MCP only. `protocol.streams` (100 items, 10 s) is the limit;
+   `mcp.max_stream_items` and `mcp.stream_timeout` override it for MCP when set.
+4. **Surfaces are a plug-in point.** `Surface` is a name, a default path and a handler.
+   The four built-in ones are made the same way a program's own are (`Options.Surfaces`; the
+   same name replaces a built-in one). `protocol.surfaces.<name>.enabled` and `.path` turn
+   one off or move it. A path ending in "/" takes everything below it.
+5. **In-process services.** `Options.Local` takes a gRPC `ServiceDesc`, its implementation
+   and a name. All of them share one in-memory listener. `base` is now registered this way,
+   so there is one code path. A local name cannot repeat or equal a configured backend.
+6. **JSON-RPC at `/rpc`.** POST only. Single calls, batches of up to 50 run in order,
+   notifications (204 when nothing is to be answered). `params` is an object or absent.
+   A failed call is -32000 with the `Problem` in `data`. `rpc.discover` returns OpenRPC.
+7. **OpenAPI at `/openapi.json`.** One operation per `google.api.http` route, with the REST
+   mount path as prefix; path variables, query parameters for top-level scalar fields the
+   path and body do not fill, the request body, the answer (`text/event-stream` for a
+   stream) and the `Problem` as the default response.
+
+### What was built
+
+- `src/protocol/catalog.go` (`Rpcs`, `Lookup`, `Decode`, `Call`, `Collected`), `surface.go`
+  (`Surface`, `NewSurface`, `Surfaces`), `jsonrpc.go` (handler, `OpenRPC`), `openapi.go`
+  (`OpenAPI`, handler).
+- `config.go`: `Policy`, `Streams`, `SurfaceSettings` and their validation. `registry.go`:
+  `Options.Local`, `Options.Surfaces`, the name table, policy at load. `transcode/rpc.go`:
+  `Name` and `Short`.
+- Folded: the MCP allow and deny matcher is now `Policy.Allows`; the MCP stream collector is
+  now `Call`; the base service's own registration is now the `Local` path. `http.go` mounts
+  surfaces instead of naming them.
+- No new module. `go list -m -u` on 2026-11-23 shows no direct dependency behind.
+
+### Proof (2026-11-23, macOS arm64, Go 1.27.4)
+
+- `mise run check` exits 0.
+- The earlier tests pass. One line in them changed: the type `collected` is now the exported
+  `Collected`.
+- New tests (`src/protocol/catalog_test.go`): the three names and the name clashes of local
+  services; `protocol.rpcs` on REST, MCP, JSON-RPC and the OpenAPI document, with an
+  MCP-only deny on top; stream limits with the MCP override; a custom surface, a disabled
+  one and a moved one; a second in-process service on REST, MCP, JSON-RPC and OpenAPI;
+  JSON-RPC single, batch, notification, each error code, a stream, `rpc.discover`, the
+  loopback guard; the OpenAPI document lists every route once.
+- By hand: `ahto serve`, then `curl` of `/rpc` (a call and `rpc.discover`) and
+  `/openapi.json` answered.
+
+### Not built, and limits
+
+- WebSocket, MQTT, GraphQL, gRPC passthrough, TLS, authentication: still out.
+- The OpenAPI and OpenRPC documents were not run through an external validator; the tests
+  check their structure only. Nested message fields are not listed as query parameters.
+- A batch runs its calls one after the other. JSON-RPC has no streaming; a stream is
+  collected.
+- A local service's proto comments reach the tool descriptions only when `Local.Files`
+  carries source info; the default (the Go registry) has none.
+- `cli` does not yet have a flag or command that adds a `Local` or a `Surface`; that is for
+  programs that import the module.

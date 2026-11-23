@@ -24,6 +24,11 @@ type Rpc struct {
 	Method protoreflect.MethodDescriptor
 	// Bindings are the REST routes from google.api.http. Empty when the method has none.
 	Bindings []Binding
+	// Name is the canonical name: "<backend>.<Service>.<Method>".
+	Name string
+	// Short is "<backend>.<Method>". The gateway empties it when two services of the
+	// backend have a method of that name.
+	Short string
 	// Tool is the MCP tool name: "<backend>_<method in snake case>".
 	Tool string
 	// Comment is the leading comment of the method in the .proto file.
@@ -68,6 +73,8 @@ func Rpcs(backend string, services []protoreflect.ServiceDescriptor) ([]Rpc, err
 				Backend:  backend,
 				Method:   md,
 				Bindings: bindings,
+				Name:     backend + "." + string(sd.Name()) + "." + string(md.Name()),
+				Short:    backend + "." + string(md.Name()),
 				Tool:     backend + "_" + Snake(string(md.Name())),
 				Comment:  Comment(md),
 			})

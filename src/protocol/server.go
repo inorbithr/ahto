@@ -30,7 +30,12 @@ func ServeListener(ctx context.Context, g *Gateway, lis net.Listener) error {
 		IdleTimeout:       120 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return context.WithoutCancel(ctx) },
 	}
-	g.opts.Logger.Info().Str("address", lis.Addr().String()).Int("tools", len(g.Tools())).Bool("allow_remote", g.settings.AllowRemote).Msg("gateway is listening; MCP is at /mcp")
+	surfaces := map[string]string{}
+	for _, m := range g.Surfaces() {
+		surfaces[m.Name()] = m.At
+	}
+	g.opts.Logger.Info().Str("address", lis.Addr().String()).Int("rpcs", len(g.Rpcs())).Int("tools", len(g.Tools())).
+		Interface("surfaces", surfaces).Bool("allow_remote", g.settings.AllowRemote).Msg("gateway is listening")
 
 	stopped := make(chan error, 1)
 	go func() {

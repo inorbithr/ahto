@@ -32,7 +32,7 @@ variables (`log.level` is `AHTO_LOG_LEVEL`), flags.
 Environments: development (default), test, staging, production. The design is in
 `atlas/rfc/0001-how-ahto-is-built.md`.
 
-## Gateway: MCP and REST, no authentication
+## Gateway: MCP, REST, JSON-RPC and OpenAPI, no authentication
 
 ```sh
 mise run dev          # start it: 127.0.0.1:8080, debug logs; flags after --, e.g. -- --listen 127.0.0.1:9090
@@ -43,11 +43,35 @@ mise run serve        # start it with the settings as they are (config files, AH
 
 Without mise: `go run ./entrypoint serve`.
 
-`serve` turns every rpc of every registered gRPC backend into an MCP tool named
-`<backend>_<method>` at `/mcp` (streamable HTTP), and serves the `google.api.http` routes of
-the same rpcs as REST; a server stream is server-sent events. `/healthz` says the process is
-up, `/readyz` lists the backends. With no config there is one backend, `base`, which runs in
-the process (`proto/ahto/base/v1/base.proto`: `Ping`, `GetInfo`, `ListServices`, `Watch`).
+`serve` reads every rpc of every registered gRPC backend into one catalog and serves it on
+four surfaces:
+
+| Surface | Path | What it is |
+|---|---|---|
+| `mcp` | `/mcp` | one MCP tool per rpc, named `<backend>_<method>` (streamable HTTP) |
+| `rest` | `/` | the `google.api.http` routes; a server stream is server-sent events |
+| `jsonrpc` | `/rpc` | JSON-RPC 2.0; `rpc.discover` answers an OpenRPC document |
+| `openapi` | `/openapi.json` | the OpenAPI 3.1 document of the REST routes |
+
+`/healthz` says the process is up, `/readyz` lists the backends. With no config there is one
+backend, `base`, which runs in the process (`proto/ahto/base/v1/base.proto`: `Ping`,
+`GetInfo`, `ListServices`, `Watch`).
+
+An rpc has one canonical name, `<backend>.<Service>.<Method>` (`base.BaseService.Ping`). The
+short form `<backend>.<Method>` (`base.Ping`) works when it is unique, and so does the tool
+name (`base_ping`). The allow and deny lists match any of the three.
+
+```sh
+curl 127.0.0.1:8080/v1/base/ping
+curl 127.0.0.1:8080/rpc -d '{"jsonrpc":"2.0","id":1,"method":"base.Ping","params":{"message":"hi"}}'
+curl 127.0.0.1:8080/rpc -d '{"jsonrpc":"2.0","id":1,"method":"rpc.discover"}'
+curl 127.0.0.1:8080/openapi.json
+```
+
+JSON-RPC takes one call or a batch of up to 50; a call with no `id` is a notification and
+gets no answer. `params` is the request message as an object. Errors: -32700 not JSON,
+-32600 not a call, -32601 unknown method, -32602 bad params, -32000 the call failed (the
+problem is in `data`). A server stream answers as `{items, truncated, reason}`.
 
 ```yaml
 protocol:
@@ -57,12 +81,38 @@ protocol:
       address: 127.0.0.1:50051
       descriptors: reflection   # default; or "embedded", or a path to a descriptor set
       timeout: 30s
+  rpcs:                         # every surface; a denied rpc does not exist anywhere
+    allow: ["base.*", "orders.*"]
+    deny: ["orders.OrderService.Purge"]
+  streams:                      # how much of a stream MCP and JSON-RPC collect
+    max_items: 100
+    timeout: 10s
+  surfaces:
+    openapi: {enabled: false}
+    rest: {path: /api/}
   mcp:
-    deny: ["orders_delete_*"]
-    max_stream_items: 100
-    stream_timeout: 30s
+    deny: ["orders_delete_*"]   # MCP only, on top of protocol.rpcs
+    max_stream_items: 20        # overrides protocol.streams for MCP
     tools:
       orders_get_order: {title: Get an order, read_only: true}
+```
+
+A Go program that uses ahto as a module extends the gateway through `protocol.Options`:
+
+```go
+g, err := protocol.New(ctx, settings, protocol.Options{
+    // A gRPC service served from inside the process, with no port.
+    Local: []protocol.Local{{Name: "orders", Desc: &ordersv1.OrderService_ServiceDesc, Impl: &orders.Service{}}},
+    // A surface of its own, next to the built-in four.
+    Surfaces: []protocol.Surface{protocol.NewSurface("hello", "/hello", func(g *protocol.Gateway) http.Handler {
+        return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+            rpc, _ := g.Lookup("orders.ListOrders")
+            req, _ := protocol.Decode(rpc, nil)
+            out, _ := g.Call(r.Context(), "hello", rpc, req)
+            _, _ = w.Write(out)
+        })
+    })},
+})
 ```
 
 There is no authentication: no token is read and none is sent to a backend. The gateway is

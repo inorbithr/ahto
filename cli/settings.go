@@ -49,7 +49,7 @@ func gateway(ctx context.Context, cmd *ucli.Command) (*protocol.Gateway, error) 
 func ServeCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:  "serve",
-		Usage: "run the gateway: MCP at /mcp and the REST routes of every backend, with no authentication",
+		Usage: "run the gateway: MCP at /mcp, JSON-RPC at /rpc, OpenAPI at /openapi.json and the REST routes of every backend, with no authentication",
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "listen", Usage: "host:port to bind (or protocol.listen; default " + protocol.DefaultListen + ")"},
 		},

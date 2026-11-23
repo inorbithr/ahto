@@ -20,16 +20,20 @@ const MaxBodyBytes = 4 << 20
 //
 //	GET /healthz   the process is up
 //	GET /readyz    200 when every backend is ready, else 503; the body lists them
-//	    /mcp       MCP over streamable HTTP
-//	    /...       the google.api.http routes of the backends
+//
+// and every surface that is on, at its path (see Surfaces). By default:
+//
+//	/mcp           MCP over streamable HTTP
+//	/rpc           JSON-RPC 2.0
+//	/openapi.json  the OpenAPI document of the REST routes
+//	/...           the google.api.http routes of the backends
 func (g *Gateway) Router() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, []byte(`{"status":"ok"}`))
 	})
 	mux.HandleFunc("GET /readyz", g.ready)
-	mux.Handle("/mcp", g.mcpHandler())
-	mux.HandleFunc("/", g.rest)
+	g.mount(mux)
 	return g.guard(mux)
 }
 
@@ -66,6 +70,8 @@ func (g *Gateway) ready(w http.ResponseWriter, _ *http.Request) {
 	}
 	writeJSON(w, code, body)
 }
+
+func (g *Gateway) restHandler() http.Handler { return http.HandlerFunc(g.rest) }
 
 // rest serves the route that matches the path and the verb.
 func (g *Gateway) rest(w http.ResponseWriter, r *http.Request) {
@@ -111,27 +117,27 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rpc *transcode.R
 		writeProblem(w, FromError(invalid(err)))
 		return
 	}
-	call, err := g.Invoke(r.Context(), "rest", rpc, req)
-	if err != nil {
-		writeProblem(w, FromError(err))
-		return
-	}
-	defer call.Close()
-
-	// The first answer is read before any header goes out, so a call that fails at once
-	// gets a plain error response on both kinds of route.
-	first, err := call.Recv()
-	if err != nil && !errors.Is(err, io.EOF) {
-		writeProblem(w, FromError(err))
-		return
-	}
 	if !rpc.Streaming() {
-		out, err := transcode.ToJSON(first)
+		out, err := g.Call(r.Context(), SurfaceREST, rpc, req)
 		if err != nil {
 			writeProblem(w, FromError(err))
 			return
 		}
 		writeJSON(w, http.StatusOK, out)
+		return
+	}
+
+	// A stream goes out as server-sent events. The first answer is read before any
+	// header, so a call that fails at once gets a plain error response.
+	call, err := g.Invoke(r.Context(), SurfaceREST, rpc, req)
+	if err != nil {
+		writeProblem(w, FromError(err))
+		return
+	}
+	defer call.Close()
+	first, err := call.Recv()
+	if err != nil && !errors.Is(err, io.EOF) {
+		writeProblem(w, FromError(err))
 		return
 	}
 

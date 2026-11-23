@@ -1,7 +1,12 @@
 // Package protocol is the gateway: it puts every rpc of every registered gRPC backend
-// behind MCP (streamable HTTP at /mcp) and REST (the google.api.http routes, with
-// server-sent events for streams). It is driven by protobuf descriptors, so a backend
-// needs no code here.
+// behind MCP (streamable HTTP at /mcp), REST (the google.api.http routes, with
+// server-sent events for streams) and JSON-RPC 2.0 (at /rpc), and describes them at
+// /openapi.json. It is driven by protobuf descriptors, so a backend needs no code here.
+//
+// Every rpc has one entry in the catalog (Gateway.Rpcs, Gateway.Lookup) and one call
+// path (Gateway.Call). A Surface is a way to reach the catalog over HTTP; a program
+// that imports this package adds its own with Options.Surfaces, and serves its own
+// gRPC services from inside the process with Options.Local.
 //
 // There is no authentication. The gateway is meant to run on the machine of the person
 // using it, listens on loopback unless told otherwise, and forwards calls as they come.
@@ -14,6 +19,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -44,8 +50,67 @@ type Settings struct {
 	AllowRemote bool `yaml:"allow_remote"`
 	// Services are the gRPC backends, by name. The name starts every tool of the backend.
 	Services map[string]Service `yaml:"services"`
+	// Rpcs says which rpcs exist for every surface.
+	Rpcs Policy `yaml:"rpcs"`
+	// Streams bounds what a surface without streaming collects from a server stream.
+	Streams Streams `yaml:"streams"`
+	// Surfaces turns a surface off or moves it, by surface name: "rest", "mcp",
+	// "jsonrpc", "openapi", or the name of one from Options.Surfaces.
+	Surfaces map[string]SurfaceSettings `yaml:"surfaces"`
 	// MCP configures the MCP surface.
 	MCP MCP `yaml:"mcp"`
+}
+
+// Policy is an allow list and a deny list of globs over rpc names. A glob is tried on
+// every name of an rpc: the canonical name ("base.BaseService.Ping"), the short name
+// ("base.Ping") and the tool name ("base_ping"). An rpc passes when no Deny glob
+// matches it and Allow is empty or one of its globs matches.
+type Policy struct {
+	Allow []string `yaml:"allow"`
+	Deny  []string `yaml:"deny"`
+}
+
+// Allows reports whether an rpc with these names passes.
+func (p Policy) Allows(names ...string) bool {
+	match := func(globs []string) bool {
+		for _, g := range globs {
+			for _, n := range names {
+				if ok, _ := path.Match(g, n); ok && n != "" {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return !match(p.Deny) && (len(p.Allow) == 0 || match(p.Allow))
+}
+
+func (p Policy) validate(key string) []error {
+	var errs []error
+	for name, globs := range map[string][]string{"allow": p.Allow, "deny": p.Deny} {
+		for _, g := range globs {
+			if _, err := path.Match(g, ""); err != nil {
+				errs = append(errs, fmt.Errorf("%s.%s %q: %w", key, name, g, err))
+			}
+		}
+	}
+	return errs
+}
+
+// Streams bounds the collection of a server stream into one answer: the call answers
+// when either limit is reached, or when the stream ends.
+type Streams struct {
+	MaxItems int           `yaml:"max_items"`
+	Timeout  time.Duration `yaml:"timeout"`
+}
+
+// SurfaceSettings configures one surface.
+type SurfaceSettings struct {
+	// Enabled turns the surface off when false. Unset means on.
+	Enabled *bool `yaml:"enabled"`
+	// Path is where the surface is mounted. Unset means the surface's own path. A path
+	// that ends in "/" takes everything below it.
+	Path string `yaml:"path"`
 }
 
 // Service is one gRPC backend. The connection is plaintext.
@@ -63,12 +128,11 @@ type Service struct {
 
 // MCP configures the MCP surface.
 type MCP struct {
-	// Allow and Deny are globs over tool names ("base_*"). A tool is listed when no Deny
-	// glob matches it and Allow is empty or one of its globs matches.
+	// Allow and Deny narrow protocol.rpcs for this surface, in the same way.
 	Allow []string `yaml:"allow"`
 	Deny  []string `yaml:"deny"`
-	// MaxStreamItems and StreamTimeout bound what a tool call collects from a server
-	// stream: the call answers when either is reached, or when the stream ends.
+	// MaxStreamItems and StreamTimeout replace protocol.streams for this surface. Zero
+	// means the value of protocol.streams.
 	MaxStreamItems int           `yaml:"max_stream_items"`
 	StreamTimeout  time.Duration `yaml:"stream_timeout"`
 	// Tools overrides what a tool says about itself, by tool name.
@@ -89,12 +153,26 @@ func (s *Settings) SetDefaults() {
 	if s.Listen == "" {
 		s.Listen = DefaultListen
 	}
-	if s.MCP.MaxStreamItems == 0 {
-		s.MCP.MaxStreamItems = DefaultMaxStreamItems
+	if s.Streams.MaxItems == 0 {
+		s.Streams.MaxItems = DefaultMaxStreamItems
 	}
-	if s.MCP.StreamTimeout == 0 {
-		s.MCP.StreamTimeout = DefaultStreamTimeout
+	if s.Streams.Timeout == 0 {
+		s.Streams.Timeout = DefaultStreamTimeout
 	}
+}
+
+// streams returns the stream limits of a surface.
+func (s Settings) streams(surface string) Streams {
+	out := s.Streams
+	if surface == "mcp" {
+		if s.MCP.MaxStreamItems > 0 {
+			out.MaxItems = s.MCP.MaxStreamItems
+		}
+		if s.MCP.StreamTimeout > 0 {
+			out.Timeout = s.MCP.StreamTimeout
+		}
+	}
+	return out
 }
 
 var serviceName = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
@@ -124,17 +202,23 @@ func (s Settings) Validate() error {
 			errs = append(errs, fmt.Errorf("%s.timeout is negative", key))
 		}
 	}
-	if s.MCP.MaxStreamItems <= 0 {
-		errs = append(errs, errors.New("protocol.mcp.max_stream_items must be above 0"))
+	if s.Streams.MaxItems <= 0 {
+		errs = append(errs, errors.New("protocol.streams.max_items must be above 0"))
 	}
-	if s.MCP.StreamTimeout <= 0 {
-		errs = append(errs, errors.New("protocol.mcp.stream_timeout must be above 0"))
+	if s.Streams.Timeout <= 0 {
+		errs = append(errs, errors.New("protocol.streams.timeout must be above 0"))
 	}
-	for key, globs := range map[string][]string{"allow": s.MCP.Allow, "deny": s.MCP.Deny} {
-		for _, g := range globs {
-			if _, err := path.Match(g, ""); err != nil {
-				errs = append(errs, fmt.Errorf("protocol.mcp.%s %q: %w", key, g, err))
-			}
+	if s.MCP.MaxStreamItems < 0 {
+		errs = append(errs, errors.New("protocol.mcp.max_stream_items is negative"))
+	}
+	if s.MCP.StreamTimeout < 0 {
+		errs = append(errs, errors.New("protocol.mcp.stream_timeout is negative"))
+	}
+	errs = append(errs, s.Rpcs.validate("protocol.rpcs")...)
+	errs = append(errs, Policy{Allow: s.MCP.Allow, Deny: s.MCP.Deny}.validate("protocol.mcp")...)
+	for name, sf := range s.Surfaces {
+		if sf.Path != "" && !strings.HasPrefix(sf.Path, "/") {
+			errs = append(errs, fmt.Errorf("protocol.surfaces.%s.path %q must start with /", name, sf.Path))
 		}
 	}
 	return errors.Join(errs...)

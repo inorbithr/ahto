@@ -24,7 +24,14 @@ import (
 // serve starts a gateway with the settings and returns the URL of its router.
 func serve(t *testing.T, s Settings) (*Gateway, string) {
 	t.Helper()
-	g, err := New(t.Context(), s, Options{Version: "test", Environment: "development", Logger: zerolog.Nop()})
+	return serveWith(t, s, Options{})
+}
+
+// serveWith is serve with the local services and the surfaces of the options.
+func serveWith(t *testing.T, s Settings, o Options) (*Gateway, string) {
+	t.Helper()
+	o.Version, o.Environment, o.Logger = "test", "development", zerolog.Nop()
+	g, err := New(t.Context(), s, o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +224,7 @@ func TestMCP(t *testing.T) {
 	}
 
 	// A stream is collected, up to max_stream_items.
-	var got collected
+	var got Collected
 	res, err = session.CallTool(t.Context(), &mcp.CallToolParams{Name: "base_watch", Arguments: map[string]any{"count": 2, "interval_ms": 1}})
 	if err != nil || res.IsError || json.Unmarshal([]byte(text(t, res)), &got) != nil || len(got.Items) != 2 {
 		t.Fatalf("watch: %+v, %v", res, err)
@@ -231,7 +238,7 @@ func TestMCP(t *testing.T) {
 func TestMCPStreamTimeout(t *testing.T) {
 	_, url := serve(t, Settings{MCP: MCP{StreamTimeout: 150 * time.Millisecond}})
 	res, err := connect(t, url).CallTool(t.Context(), &mcp.CallToolParams{Name: "base_watch", Arguments: map[string]any{"count": 50, "interval_ms": 40}})
-	var got collected
+	var got Collected
 	if err != nil || res.IsError || json.Unmarshal([]byte(text(t, res)), &got) != nil || !got.Truncated || got.Reason != "timeout" || len(got.Items) == 0 {
 		t.Errorf("timeout: %+v, %+v, %v", res, got, err)
 	}

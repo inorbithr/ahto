@@ -45,6 +45,28 @@ type Options struct {
 	Version, Environment string
 	// Logger receives one line per forwarded call and the registry's warnings.
 	Logger zerolog.Logger
+	// Local are gRPC services served from inside the process, next to the base service.
+	// Each is a backend: every surface offers its rpcs.
+	Local []Local
+	// Surfaces are added to the built-in ones. One with the name of a built-in surface
+	// replaces it.
+	Surfaces []Surface
+}
+
+// Local is one gRPC service that runs in this process, with no port.
+type Local struct {
+	// Name is the backend name: it starts every rpc name of the service.
+	Name string
+	// Desc and Impl are what the generated Register function passes to the server, for
+	// example &foov1.FooService_ServiceDesc and the implementation.
+	Desc *grpc.ServiceDesc
+	Impl any
+	// Files holds the descriptor of the service. Nil means the descriptors compiled
+	// into the program, which carry no comments; a descriptor set built with source
+	// info (pb.ParseFiles) gives the rpcs their descriptions.
+	Files *protoregistry.Files
+	// Timeout bounds one unary call. Zero means DefaultTimeout.
+	Timeout time.Duration
 }
 
 // Gateway holds the backends and the table of what they offer.
@@ -66,6 +88,7 @@ type backend struct {
 	name, address, descriptors string
 	timeout                    time.Duration
 	conn                       *grpc.ClientConn
+	local                      []protoreflect.ServiceDescriptor // set for a Local
 
 	services []protoreflect.ServiceDescriptor
 	err      error
@@ -74,8 +97,9 @@ type backend struct {
 
 // table is one consistent view of the backends: surfaces load it once per request.
 type table struct {
-	rpcs     []*transcode.Rpc
-	tools    []*mcp.Tool // the listed tools, by name
+	rpcs     []*transcode.Rpc          // the rpcs protocol.rpcs lets through
+	names    map[string]*transcode.Rpc // by canonical, short and tool name
+	tools    []*mcp.Tool               // the listed tools, by name
 	backends []backendStatus
 	failed   bool
 	mcp      *mcp.Server
@@ -102,19 +126,43 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 	g := &Gateway{settings: settings, opts: opts}
 	g.ctx, g.cancel = context.WithCancel(context.WithoutCancel(ctx))
 
-	// The base service runs in this process, on a listener that lives in memory.
+	// The local services run in this process, on a listener that lives in memory. The
+	// base service is the first of them.
+	files, err := pb.Files()
+	if err != nil {
+		return nil, fmt.Errorf("protocol: base service: %w", err)
+	}
+	locals := append([]Local{{
+		Name:  BaseBackend,
+		Desc:  &basev1.BaseService_ServiceDesc,
+		Impl:  &base.Service{Version: opts.Version, Environment: opts.Environment, Backends: g.Backends},
+		Files: files,
+	}}, opts.Local...)
 	lis := bufconn.Listen(1 << 20)
 	g.inproc = grpc.NewServer()
-	basev1.RegisterBaseServiceServer(g.inproc, &base.Service{Version: opts.Version, Environment: opts.Environment, Backends: g.Backends})
-	go func() { _ = g.inproc.Serve(lis) }()
-	conn, err := grpc.NewClient("passthrough:///"+BaseBackend,
+	conn, err := grpc.NewClient("passthrough:///in-process",
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
 		grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		g.Close()
-		return nil, fmt.Errorf("protocol: base service: %w", err)
+		return nil, fmt.Errorf("protocol: local services: %w", err)
 	}
-	g.backends = append(g.backends, &backend{name: BaseBackend, address: "in-process", descriptors: DescriptorsEmbedded, timeout: DefaultTimeout, conn: conn})
+	for i, l := range locals {
+		b, err := l.backend(conn)
+		_, configured := settings.Services[l.Name]
+		taken := configured || (i > 0 && slices.ContainsFunc(g.backends, func(o *backend) bool { return o.name == l.Name }))
+		if err == nil && taken {
+			err = errors.New("the name is taken by another backend")
+		}
+		if err != nil {
+			g.backends = append(g.backends, &backend{conn: conn})
+			g.Close()
+			return nil, fmt.Errorf("protocol: local service %q: %w", l.Name, err)
+		}
+		g.inproc.RegisterService(l.Desc, l.Impl)
+		g.backends = append(g.backends, b)
+	}
+	go func() { _ = g.inproc.Serve(lis) }()
 
 	for _, name := range slices.Sorted(maps.Keys(settings.Services)) {
 		svc := settings.Services[name]
@@ -187,8 +235,9 @@ func (g *Gateway) load(ctx context.Context) {
 		}
 	}
 
-	t := &table{}
-	byName := map[string]*transcode.Rpc{}
+	t := &table{names: map[string]*transcode.Rpc{}}
+	byName := t.names
+	var all []*transcode.Rpc
 	for _, b := range g.backends {
 		st := backendStatus{backend: b, loaded: b.loaded}
 		if b.err != nil {
@@ -217,10 +266,34 @@ func (g *Gateway) load(ctx context.Context) {
 				g.opts.Logger.Warn().Str("tool", rpc.Tool).Str("rpc", rpc.FullMethod()).Msg("tool name is taken; the rpc is left out")
 				continue
 			}
-			byName[rpc.Tool] = rpc
-			t.rpcs = append(t.rpcs, rpc)
+			if _, taken := byName[rpc.Name]; taken {
+				// Two services of one backend have the same name, in different packages.
+				g.opts.Logger.Warn().Str("name", rpc.Name).Str("rpc", rpc.FullMethod()).Msg("rpc name is taken; the rpc is left out")
+				continue
+			}
+			byName[rpc.Tool], byName[rpc.Name] = rpc, rpc
+			all = append(all, rpc)
 		}
 		t.backends = append(t.backends, st)
+	}
+	// The short name works only where it means one rpc.
+	short := map[string]int{}
+	for _, rpc := range all {
+		short[rpc.Short]++
+	}
+	for _, rpc := range all {
+		if short[rpc.Short] > 1 {
+			rpc.Short = ""
+		}
+		if !g.settings.Rpcs.Allows(rpc.Name, rpc.Short, rpc.Tool) {
+			delete(byName, rpc.Tool)
+			delete(byName, rpc.Name)
+			continue
+		}
+		if rpc.Short != "" {
+			byName[rpc.Short] = rpc
+		}
+		t.rpcs = append(t.rpcs, rpc)
 	}
 	g.buildMCP(t)
 	g.table.Store(t)
@@ -247,9 +320,41 @@ func (g *Gateway) Backends() []*basev1.Backend {
 	return out
 }
 
+// descriptorsLocal marks the backend of a Local: its descriptors are in the program.
+const descriptorsLocal = "local"
+
+// backend makes the backend of a local service on the in-process connection.
+func (l Local) backend(conn *grpc.ClientConn) (*backend, error) {
+	if !serviceName.MatchString(l.Name) {
+		return nil, fmt.Errorf("the name must match %s", serviceName)
+	}
+	if l.Desc == nil || l.Impl == nil {
+		return nil, errors.New("the service description and the implementation are required")
+	}
+	files := l.Files
+	if files == nil {
+		files = protoregistry.GlobalFiles
+	}
+	d, err := files.FindDescriptorByName(protoreflect.FullName(l.Desc.ServiceName))
+	if err != nil {
+		return nil, err
+	}
+	sd, ok := d.(protoreflect.ServiceDescriptor)
+	if !ok {
+		return nil, errors.New(l.Desc.ServiceName + " is not a service")
+	}
+	b := &backend{name: l.Name, address: "in-process", descriptors: descriptorsLocal, timeout: l.Timeout, conn: conn, local: []protoreflect.ServiceDescriptor{sd}}
+	if b.timeout <= 0 {
+		b.timeout = DefaultTimeout
+	}
+	return b, nil
+}
+
 // describe reads the service descriptors of the backend from where its config says.
 func (b *backend) describe(ctx context.Context) ([]protoreflect.ServiceDescriptor, error) {
 	switch b.descriptors {
+	case descriptorsLocal:
+		return b.local, nil
 	case DescriptorsReflection:
 		return reflectServices(ctx, b.conn)
 	case DescriptorsEmbedded:
