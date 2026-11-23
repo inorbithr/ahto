@@ -70,7 +70,7 @@ forever, as in Bazel or Nix. Cloud functions cannot do this because their input 
 | Tier | What | Isolation | When |
 |---|---|---|---|
 | 1 | SQL: DuckDB macros and named views | no code runs; the API engine is locked (RFC 0004 Safety) | with RFC 0006 G1 |
-| 2 | WebAssembly modules through wazero (Rust, Go, AssemblyScript, JS through QuickJS) | no network or disk unless granted; memory and fuel limits | after G1 |
+| 2 | WebAssembly modules through wazero (Rust, Go, AssemblyScript, JS through QuickJS) | no network or disk unless granted; a memory limit and a deadline per batch (wazero has no fuel metering; Wasmtime has) | after G1 |
 | 3 | A subprocess, any binary | none: it runs as the user | trusted local tools only, behind a flag |
 
 Rules for every tier:
@@ -111,6 +111,141 @@ host functions (read a blob, run read-only SQL), written as a `.proto` like the 
 services, borrowing go-plugin's idea of generating both sides. Not Extism (quiet since
 2025-05, and its own contract would sit next to ours). Because the contract is plain bytes,
 moving to wasmtime-go later for the component model is a runtime swap, not a rewrite.
+
+## Contract sketch (owner asked "how would request and response and wasm look like", 2026-11-23)
+
+A sketch to agree the shape, not built. Example: `todo_count`, an `on_blob` function.
+
+The manifest, in the lake at `functions/todo_count/function.yaml`:
+
+```yaml
+name: todo_count
+module: todo_count.wasm            # version = sha256 of this file
+trigger: on_blob
+input:
+  match: { language: [go, rust, python], max_bytes: 1048576 }
+  columns: [blob_oid, path, language]
+output:
+  table: fn_todo_count             # derived Parquet table, one row per blob
+  columns: { blob_oid: varchar, todos: int32, fixmes: int32 }
+grants: [blobs]                    # may call read_blob; no sql, no network, no disk
+limits: { memory: 64MiB, deadline_per_batch: 5s, batch_rows: 4096 }
+```
+
+The contract, `proto/ahto/function/v1/function.proto`:
+
+```proto
+syntax = "proto3";
+package ahto.function.v1;
+
+enum Trigger {
+  TRIGGER_UNSPECIFIED = 0;
+  TRIGGER_COMMIT = 1;
+  TRIGGER_BLOB = 2;
+  TRIGGER_SNAPSHOT = 3;
+  TRIGGER_VIEW = 4;
+  TRIGGER_CALL = 5;
+}
+
+// The host writes this into guest memory and calls ahto_run.
+message RunRequest {
+  string function = 1;           // "todo_count"
+  string version = 2;            // "sha256:..." of the module
+  Trigger trigger = 3;
+  string repository = 4;         // "github.com/golang/go"
+  string commit_oid = 5;         // on_commit, on_snapshot, on_view
+  bytes input = 6;               // Arrow IPC stream, columns from the manifest
+  map<string, string> args = 7;  // on_call and on_view arguments
+}
+
+// ahto_run returns this.
+message RunResponse {
+  bytes output = 1;              // Arrow IPC stream, columns from the manifest
+  repeated string logs = 2;      // capped at 64 KiB per run
+  Error error = 3;
+}
+
+message Error {
+  string code = 1;
+  string message = 2;
+  string input_id = 3;           // the row that failed, if one did
+}
+
+// Functions the guest may import, each gated by a grant.
+service Host {
+  rpc ReadBlob(ReadBlobRequest) returns (ReadBlobResponse); // grant: blobs
+  rpc Query(QueryRequest) returns (QueryResponse);          // grant: sql (read only, row limit, Arrow out)
+}
+message ReadBlobRequest { string blob_oid = 1; }
+message ReadBlobResponse { bytes data = 1; }
+message QueryRequest { string sql = 1; int32 row_limit = 2; }
+message QueryResponse { bytes rows = 1; }  // Arrow IPC
+```
+
+What wazero sees (the ABI under the proto):
+
+```
+guest exports  memory
+               ahto_alloc(len u32) -> ptr u32
+               ahto_run(ptr u32, len u32) -> u64          (ptr << 32 | len) of RunResponse
+host imports   "ahto" read_blob(ptr u32, len u32) -> u64  proto in, proto out, same packing
+               "ahto" query(ptr u32, len u32) -> u64
+               "ahto" log(ptr u32, len u32)
+```
+
+No WASI by default; a module built for WASI (Javy, TinyGo) gets WASI preview 1 with no
+preopened directories, a fixed clock and a seeded random source, so the cache stays true.
+Memory through `RuntimeConfig.WithMemoryLimitPages`, time through
+`WithCloseOnContextDone` and a context deadline.
+
+A guest in Rust, with a small helper crate generated from the proto (`ahto_fn`):
+
+```rust
+use ahto_fn::{function, Batch, Host, Result};
+
+#[function]
+fn run(input: Batch, host: &Host) -> Result<Batch> {
+    let mut out = Batch::builder().str("blob_oid").i32("todos").i32("fixmes");
+    for oid in input.column_str("blob_oid")? {
+        let bytes = host.read_blob(oid)?;
+        let text = String::from_utf8_lossy(&bytes);
+        out.push((oid, text.matches("TODO").count() as i32, text.matches("FIXME").count() as i32));
+    }
+    out.finish()
+}
+```
+
+One run in the crawl's derive stage:
+
+```
+new blobs of the crawl that match the manifest
+  │ drop those already in the cache for (todo_count, sha256:..., blob_oid)
+  ▼
+batches of 4,096 rows → RunRequest (Arrow input) → guest memory → ahto_run
+  │ guest calls read_blob per row (host reads the held git.Stream)
+  ▼
+RunResponse → host checks the output schema equals the manifest → Parquet fn_todo_count
+  │ an error marks that batch failed for this version; the crawl still publishes
+  ▼
+SQL: select path, todos from fn_todo_count join file_versions using (blob_oid) ...
+```
+
+The same function on demand through the gateway (an `ahto.function.v1.FunctionService`
+`Run` rpc, so REST, MCP and the rest come free):
+
+```
+POST /v1/function/run
+{"function":"todo_count","repository":"github.com/golang/go","commit":"<oid>","path":"src/runtime/"}
+
+200 {"version":"sha256:...","cached":true,"rows":[{"path":"src/runtime/proc.go","todos":41,"fixmes":3}]}
+```
+
+Bulk answers come as Arrow from `/arrow/v1/function/todo_count?commit=<oid>`.
+
+Open in the sketch: Arrow inside the guest. arrow-rs builds for wasm32, but how large it
+makes a module is not measured, and no Arrow library for TinyGo or Javy is checked. If it is
+too heavy, the guest side of the helper crate can read and write a fixed column layout and
+the host converts to Arrow.
 
 ## Not adopted
 
