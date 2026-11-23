@@ -152,7 +152,151 @@ Owner, 2026-11-23: first "DuckDB needs cgo, duckdb now has 2.0 did you check it 
   server through the `postgres` extension. The settings make the statements; only the
   `httpfs` install and an S3 secret were run.
 - No Arrow interface (it needs the driver's `duckdb_arrow` build tag), no wrappers for
-  UDFs, replacement scans, profiling or log storage.
+  UDFs, replacement scans, profiling or log storage. The third pass below built all of
+  these except log storage.
 - No persistent secrets, by design.
 - DuckDB 2.0.1: waits for a stable driver release.
 - The `ahto` command still does not import the adapter, so its build stays static.
+
+## DuckDB adapter, third pass: Arrow and functions (2026-11-23)
+
+### What was asked
+
+Owner, 2026-11-23: the DuckDB adapter has "No Arrow interface and no wrappers for
+user-defined functions ... we should have something implemented about this really for arrow
+like we did in protocols". A plan came first and the owner approved it on 2026-11-23.
+"Like we did in protocols" was read as the pattern of `src/protocol/surface.go`: a small
+interface, built-in implementations, and an options field through which a program adds its
+own. It was not read as a gateway surface that serves Arrow, since the gateway has no path
+to an adapter yet.
+
+### What was found (module source of duckdb-go v2.20000.0 and tests, 2026-11-23)
+
+- The driver's Arrow code exists only with the build tag `duckdb_arrow`:
+  `NewArrowFromConn`, `QueryContext` (returns an `array.RecordReader`) and
+  `RegisterView(reader, name)`. The driver's `Arrow` type has no `Close`. `RegisterView`
+  makes a temporary view on that one connection, and the view must be dropped.
+- A batch that DuckDB returns is valid until the next `Next`. Its strings point into
+  memory that the next `Next` frees: a test read garbage until the strings were copied.
+- The driver requires arrow-go v18.5.1. v18.9.0 is the latest on proxy.golang.org; the
+  driver builds and all tests pass with it.
+- Functions belong to the database, not to one connection. The test registered a function
+  while two connections of a pool of 3 were open. It then called the function on both of
+  them and on a third new one, and all three saw it. So registration stays on the setup
+  connection at open; the connector's init function is not needed for it.
+- `RegisterReplacementScan` registers on the database through the connector.
+- A table source gets no call when DuckDB is done with it, and a row table function runs on
+  one thread.
+- At v2.20000.0 the driver fails a table function call that leaves out a named argument.
+  The missing value comes through with type INVALID, and the error is "unsupported data
+  type: INVALID".
+- DuckDB accepts a second scalar function with a name that already exists.
+- With `enable_profiling = 'no_output'`, the root of the profile has no metrics. The tree
+  of a `sum` over `range` had 12 nodes and 91 metrics.
+- `sql.DB.Close` also closes its connector when the connector has `Close`.
+
+### What was decided
+
+1. **The Arrow contract is shared and pure Go**, so other kinds can implement it. It lives
+   in `src/adapters/arrow` and has no build tag:
+   - the `Querier` and `Importer` interfaces;
+   - `WriteIPC` and `ReadIPC`, for the Arrow IPC stream;
+   - `ContentType`.
+2. **The tag stays opt-in.** `arrow.go` is built with `duckdb_arrow`. `arrow_off.go` is
+   built without it: its methods return `ErrArrowNotBuilt`, and `ArrowBuilt` says which
+   build is running. `ErrArrowNotBuilt` is defined once, in `duckdb.go`, for both builds.
+3. **`QueryArrow` holds its connection** until the last `Release` of the reader. `Retain`
+   counts references, and a `Release` past zero does nothing.
+4. **`ImportArrow` runs in one transaction**:
+   - it registers the reader as a view on a held connection;
+   - it makes the table when it is missing (`CREATE TABLE AS`), or inserts by column name
+     when it exists;
+   - it drops the view in every case.
+5. **`db.Arrow` gives the driver's Arrow interface on one held connection.** `Conn()` gives
+   that connection, so a view made with it can be queried. `Close` gives the connection back.
+6. **Functions are Go values behind one `Function` interface**:
+   - typed scalars `Scalar0` to `Scalar3`, with the `Volatile()` and `NullsIn()` options;
+   - `ScalarRaw`, a set of the driver's scalar functions;
+   - `Table`, a table function from an `iter.Seq2`;
+   - `TableRaw`, any table function of the driver.
+
+   Go types are mapped to DuckDB types. A type with no mapping fails at registration. A
+   function's error reaches SQL after its name.
+7. **Functions are given at open (`OpenWith` with `Options.Functions`) or later (`db.Register`).**
+   - At open they are registered on the setup connection, after extensions, secrets and
+     attachments and before `init`, so `init` statements can use them.
+   - The setup connection comes from a temporary pool over the connector. A wrapper hides
+     the connector's `Close`, so that closing the temporary pool leaves the database open.
+   - `Open` is `OpenWith` with no options.
+   - `Options.ReplacementScan` and `db.ReplacementScan` set a replacement scan.
+8. **`db.Profile` profiles one query on one connection.** It turns profiling on, runs the
+   query to its end, reads the tree and turns profiling off again, even when the context is
+   done.
+
+Where the code differs from the approved plan:
+- `Table` takes a `TableSpec` (columns, arguments, named arguments, rows) instead of
+  positional arguments, so that named arguments have a place. Arguments are `Column`
+  values, so a type made with `NewDecimalInfo` and the like fits too.
+- The `Arrow` handle's `Close` only gives the connection back, since the driver's type has
+  no `Close`.
+- Named arguments are documented as required, because of the driver behaviour above. A
+  test pins that behaviour, so a driver that lifts it makes the test fail.
+
+Duplicates folded:
+- the code in `Appender` and `Arrow` that takes a pooled connection and reaches the driver
+  connection, now `hold`;
+- the quoting of `schema.table`, now `tableName`;
+- the raw execer path in setup, which now goes through the existing `run` helper.
+
+### What was built
+
+- New: `src/adapters/arrow/arrow.go` and its tests.
+- New in `src/adapters/duckdb`:
+  - `arrow.go` (tag `duckdb_arrow`) and `arrow_off.go`, with a test file for each build;
+  - `functions.go` and `profile.go`, with `functions_test.go`.
+- Changed in `src/adapters/duckdb`:
+  - `duckdb.go`: `Options`, `OpenWith`, `ErrArrowNotBuilt`, the package doc;
+  - `setup.go`: registers the functions, `keepOpen`, `tableName`;
+  - `bulk.go`: `hold`.
+- `mise.toml`: `vet:arrow`, `lint:arrow` and `test:arrow`, all part of `check`.
+  `lint:arrow` waits for `lint` (`wait_for`): the first gate run failed with "parallel
+  golangci-lint is running", since golangci-lint allows one run at a time.
+- README: the functions, profiling and Arrow.
+- `go.mod`: arrow-go v18.9.0 is now a direct requirement. go-json moved to v0.12.0 and
+  cpuid to v2.4.2. On 2026-11-23 every direct module was at the latest version on the Go
+  proxy (`go list -m -u all`).
+
+### Proof (2026-11-23)
+
+- `go test -race -count=1 -shuffle=on ./src/adapters/...` passed, with and without
+  `-tags=duckdb_arrow`. The tests cover:
+  - Arrow:
+    - 3000 rows from `QueryArrow` through IPC and back;
+    - the connection given back after the last `Release`, after an extra `Release` and
+      after a failed query, on a pool of 1;
+    - an import into a new table (5 rows) and into an existing one by column name (3 rows);
+    - a failed import that leaves the 8 rows and no view. With the `DROP VIEW` turned off,
+      that test failed with "3 import views left";
+    - a view made through `db.Arrow`;
+    - `ErrArrowNotBuilt` in the untagged build.
+  - Functions:
+    - the visibility test above;
+    - typed scalars with NULL in and out, int and uint arguments, a BLOB and a returned
+      error;
+    - a raw scalar set of two overloads;
+    - a table function of 5000 rows (more than one chunk of 2048) with a NULL, `WHERE`,
+      a named argument, an error mid-stream and one at bind;
+    - functions given to `OpenWith` and used in `init`;
+    - a replacement scan set at open and after it;
+    - a profile tree.
+- `CGO_ENABLED=0 go build ./entrypoint` builds. `cli` and `entrypoint` import neither the
+  DuckDB adapter nor `src/adapters/arrow`.
+- `mise run ci` exits 0.
+
+### Not built
+
+- No gateway surface that serves Arrow. `WriteIPC` and `ContentType` are the parts such a
+  surface would use.
+- No Arrow for PostgreSQL or ClickHouse. The interfaces are ready for them.
+- No aggregate functions, since the driver has none.
+- No Arrow in `scripts/build.sh` or in the `ahto` binary, which stays static.

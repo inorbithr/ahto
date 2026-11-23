@@ -5,8 +5,10 @@
 // The settings open a database and set it up: extensions, secrets (cloud credentials
 // and the like), attached databases and statements for every new connection. DB adds
 // what DuckDB has beyond database/sql: bulk appends, Parquet export and import,
-// attach and detach, checkpoints. A user-defined function is registered with the
-// driver's own RegisterScalarUDF and RegisterTableUDF on a connection from DB.Conn.
+// attach and detach, checkpoints, query profiles, and functions written in Go (scalar,
+// table and replacement scan), given to OpenWith or to DB.Register. With
+// -tags=duckdb_arrow it also reads and writes Arrow record batches; ArrowBuilt says
+// which build this is.
 package duckdb
 
 import (
@@ -29,11 +31,27 @@ import (
 // Kind is the name of this adapter in the config.
 const Kind = "duckdb"
 
+// ErrArrowNotBuilt is the error of the Arrow methods in a build without
+// -tags=duckdb_arrow; ArrowBuilt says which build this is.
+var ErrArrowNotBuilt = errors.New("duckdb: built without -tags=duckdb_arrow, so there is no Arrow interface")
+
 func init() { adapters.Register(Kind, Open) }
 
 // DB is an open DuckDB database: a *sql.DB with a kind, and the helpers of this package.
 type DB struct {
 	*adapters.SQL
+	connector *driver.Connector
+}
+
+// Options are what a program gives in Go when it opens a database, next to the
+// Settings of the config: the Go functions SQL may call, and a replacement scan.
+type Options struct {
+	// Functions are registered once setup is done and before the first pooled
+	// connection runs Settings.Init, so an init statement may call them.
+	Functions []Function
+	// ReplacementScan is asked about a table name DuckDB does not know; see
+	// DB.ReplacementScan.
+	ReplacementScan driver.ReplacementScanCallback
 }
 
 var accessModes = []string{"read_write", "read_only"}
@@ -110,7 +128,11 @@ func (s Settings) DSN() string {
 // Open opens the database, making the directory of its file when it is missing, and
 // sets it up: extensions, then secrets, then attached databases. A failure of any step
 // closes the database.
-func Open(ctx context.Context, s Settings) (*DB, error) {
+func Open(ctx context.Context, s Settings) (*DB, error) { return OpenWith(ctx, s, Options{}) }
+
+// OpenWith opens a database as Open does, with the options of a program: functions and
+// a replacement scan.
+func OpenWith(ctx context.Context, s Settings, o Options) (*DB, error) {
 	if err := s.Validate(); err != nil {
 		return nil, err
 	}
@@ -139,10 +161,14 @@ func Open(ctx context.Context, s Settings) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The extensions, secrets and attached databases belong to the database, not to one
-	// connection, so they are made once, before the first pooled connection runs Init.
-	// The init function gets the context of Open: the driver passes none of its own.
-	if err := setup(ctx, c, s); err != nil {
+	if o.ReplacementScan != nil {
+		driver.RegisterReplacementScan(c, o.ReplacementScan)
+	}
+	// The extensions, secrets, attached databases and functions belong to the database,
+	// not to one connection, so they are made once, before the first pooled connection
+	// runs Init. The init function gets the context of Open: the driver passes none of
+	// its own.
+	if err := setup(ctx, c, s, o.Functions); err != nil {
 		_ = c.Close()
 		return nil, err
 	}
@@ -151,5 +177,5 @@ func Open(ctx context.Context, s Settings) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &DB{SQL: db}, nil
+	return &DB{SQL: db, connector: c}, nil
 }

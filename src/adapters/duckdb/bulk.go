@@ -25,25 +25,38 @@ type Appender struct {
 // Appender opens an appender on a table; schema is empty for the default schema. The
 // values of a row are in the order of the table's columns.
 func (db *DB) Appender(ctx context.Context, schema, table string) (*Appender, error) {
-	conn, err := db.Conn(ctx)
+	a, conn, err := hold(ctx, db, func(c sqldriver.Conn) (*driver.Appender, error) {
+		return driver.NewAppenderFromConn(c, schema, table)
+	})
 	if err != nil {
 		return nil, err
 	}
-	var a *driver.Appender
+	return &Appender{Appender: a, conn: conn}, nil
+}
+
+// hold takes one connection of the pool and builds a driver value on its driver
+// connection. The value is used outside conn.Raw, so the connection stays out of the
+// pool until the caller closes it; on an error it is back already.
+func hold[T any](ctx context.Context, db *DB, build func(sqldriver.Conn) (T, error)) (T, *sql.Conn, error) {
+	var v T
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return v, nil, err
+	}
 	err = conn.Raw(func(dc any) error {
 		c, ok := dc.(sqldriver.Conn)
 		if !ok {
 			return fmt.Errorf("the connection is %T, not a driver connection", dc)
 		}
 		var err error
-		a, err = driver.NewAppenderFromConn(c, schema, table)
+		v, err = build(c)
 		return err
 	})
 	if err != nil {
 		_ = conn.Close()
-		return nil, err
+		return v, nil, err
 	}
-	return &Appender{Appender: a, conn: conn}, nil
+	return v, conn, nil
 }
 
 // Close flushes the rows and gives the connection back to the pool.
@@ -135,10 +148,7 @@ func (db *DB) ExportParquet(ctx context.Context, query, path string, o ParquetOp
 // become columns), or a remote path. A missing table is made from the files; an
 // existing one gets the rows by column name. Schema is empty for the default schema.
 func (db *DB) ImportParquet(ctx context.Context, schema, table, path string) (int64, error) {
-	name := quoteName(table)
-	if schema != "" {
-		name = quoteName(schema) + "." + name
-	}
+	name := tableName(schema, table)
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err

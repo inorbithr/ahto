@@ -249,8 +249,35 @@ err = db.Attach(ctx, duckdb.Attachment{Name: "other", Path: "other.duckdb", Read
 ```
 
 Also `Appender` (row by row, with `Flush`), `Detach`, `LoadExtension`, `CreateSecret`,
-`Extensions`, `Databases`, `Version` and `Checkpoint`. A user-defined function is registered
-with duckdb-go's `RegisterScalarUDF` on a connection from `db.Conn`.
+`Extensions`, `Databases`, `Version` and `Checkpoint`.
+
+Functions written in Go are given at open, so the `init` statements can use them, or
+registered later with `db.Register`; DuckDB keeps them for the whole database, so every
+connection of the pool sees them:
+
+```go
+double := duckdb.Scalar1("double", func(ctx context.Context, x int64) (int64, error) {
+    return 2 * x, nil
+})                                                // Scalar0 to Scalar3; Volatile, NullsIn
+db, err := duckdb.OpenWith(ctx, cfg.DuckDB, duckdb.Options{Functions: []duckdb.Function{double}})
+err = db.Register(ctx, duckdb.Table("numbers", duckdb.TableSpec{
+    Columns: []duckdb.Column{{Name: "n", Type: driver.TYPE_BIGINT}},
+    Args:    []duckdb.Column{{Type: driver.TYPE_BIGINT}},
+    Rows:    rows,                                // returns an iter.Seq2[[]any, error]
+}))
+info, err := db.Profile(ctx, "SELECT sum(n) FROM numbers(1000)") // the tree of operators
+```
+
+`ScalarRaw` and `TableRaw` take the driver's own function types, and
+`Options.ReplacementScan` (or `db.ReplacementScan`) maps an unknown table name to a table
+function.
+
+With `-tags=duckdb_arrow` the DuckDB adapter also speaks Arrow: `db.QueryArrow` returns an
+`array.RecordReader`, `db.ImportArrow` writes one into a table, and `db.Arrow` gives the
+driver's Arrow interface on one connection. `src/adapters/arrow` (pure Go, no tag) writes and
+reads the Arrow IPC stream (`arrow.WriteIPC`, `arrow.ReadIPC`). Without the tag the Arrow
+methods return `duckdb.ErrArrowNotBuilt`; `mise run test:arrow` runs the tests of the tagged
+build. `scripts/build.sh` builds without the tag.
 
 A service uses them in one of two ways. With a fixed field per store:
 

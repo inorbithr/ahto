@@ -76,6 +76,14 @@ func ident(s string) bool { return identRe.MatchString(s) }
 // quoteName returns s as a quoted identifier.
 func quoteName(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }
 
+// tableName returns a table as a quoted name; schema is empty for the default schema.
+func tableName(schema, table string) string {
+	if schema == "" {
+		return quoteName(table)
+	}
+	return quoteName(schema) + "." + quoteName(table)
+}
+
 // quoteText returns s as a string literal.
 func quoteText(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
@@ -212,24 +220,24 @@ type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-// setup loads the extensions, makes the secrets and attaches the databases, on one
-// connection that is closed after it.
-func setup(ctx context.Context, c *driver.Connector, s Settings) error {
-	if len(s.Extensions)+len(s.Secrets)+len(s.Attach) == 0 {
+// setup loads the extensions, makes the secrets, attaches the databases and registers
+// the functions, on one connection that is closed after it.
+func setup(ctx context.Context, c *driver.Connector, s Settings, fns []Function) error {
+	if len(s.Extensions)+len(s.Secrets)+len(s.Attach)+len(fns) == 0 {
 		return nil
 	}
-	conn, err := c.Connect(ctx)
+	// A pool of its own over the connector gives the *sql.Conn a function is registered
+	// on. Closing it closes its connection and leaves the connector open.
+	tmp := sql.OpenDB(keepOpen{c})
+	defer func() { _ = tmp.Close() }()
+	conn, err := tmp.Conn(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = conn.Close() }()
-	ex, ok := conn.(sqldriver.ExecerContext)
-	if !ok {
-		return errors.New("the DuckDB connection does not run statements")
-	}
 	for _, e := range s.Extensions {
 		for _, stmt := range e.statements() {
-			if _, err := ex.ExecContext(ctx, stmt, nil); err != nil {
+			if err := run(ctx, conn, stmt); err != nil {
 				return fmt.Errorf("extension %s: %w", e.Name, err)
 			}
 		}
@@ -239,17 +247,20 @@ func setup(ctx context.Context, c *driver.Connector, s Settings) error {
 		if err != nil {
 			return err
 		}
-		if _, err := ex.ExecContext(ctx, stmt, nil); err != nil {
+		if err := run(ctx, conn, stmt); err != nil {
 			return secretError(sec.Name, err)
 		}
 	}
 	for _, a := range s.Attach {
-		if _, err := ex.ExecContext(ctx, a.statement(), nil); err != nil {
+		if err := run(ctx, conn, a.statement()); err != nil {
 			return fmt.Errorf("attach %s: %w", a.Name, err)
 		}
 	}
-	return nil
+	return register(conn, fns)
 }
+
+// keepOpen is a connector without Close, so closing a pool over it leaves it open.
+type keepOpen struct{ sqldriver.Connector }
 
 // secretError says that DuckDB refused a secret without the text of its error, which
 // may repeat the statement and so the secret values.
