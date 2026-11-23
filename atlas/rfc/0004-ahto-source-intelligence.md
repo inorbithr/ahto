@@ -1946,6 +1946,70 @@ Done: Phase 1 acceptance above; B1 and B2 written into this RFC.
 - Tests: 19 new test functions in `src/git`, `src/crawl` and `cli`, hermetic on local
   `git init` fixtures, plus one network test behind `AHTO_TEST_NETWORK=1`.
 
+### Phase 1, slice B (tasks 3 to 6), 2026-11-23
+
+- `src/adapters/parquet`: a streaming `Writer[T]` (`Create`, `Write`, `Rows`, `Close`,
+  `Abort`) that flushes a row group every `RowGroupRows` rows, writes to `<name>.tmp`, and on
+  `Close` writes the footer, fsyncs and renames. Options `KeyValue` (footer metadata) and
+  `RowsPerGroup`. The existing one-shot `parquet.Write` now runs on this writer, so the
+  package has one atomic write path, not two. `Store.Root` and `Store.Stat` (row count from
+  the footer, size) were added for the lake.
+- `src/lake`: the lake layout (`LAKE` marker with a UUIDv7 lake id and format 1, `lock`,
+  `manifest/`, `git/`, `data/`, `index/`, `runs/`, `tmp/`), all access through one `os.Root`.
+  `Open(ctx, settings, Read|Write)`: write mode takes an exclusive `flock` on `lock`, polling
+  every 100 ms up to `lake.lock_timeout` (default 0: fail at once with `ErrLocked`), creates
+  the directories and runs recovery; read mode takes no lock and fails with `ErrNoLake` for a
+  missing lake. A lake whose `data/` has files but no marker is refused. A manifest with a
+  newer `schema_version` is refused.
+- `src/lake`: manifests `manifest/m-%08d.json` with format, schema version, lake id, seq,
+  parent seq, run ids, tables (path, rows, bytes per file), seen index files and per-repository
+  state (last snapshot, complete tips, removed), checked by a `sha256:` checksum over the JSON
+  and decoded with unknown fields refused. `manifest/current` names the live manifest.
+- `src/lake`: `Begin` opens a run under `runs/<run_id>/`; `Run.Table` and `Run.Seen` give the
+  staging paths; `Publish` moves data files to `data/<table>/%08d-<run_id>-<n>.parquet` and
+  seen files to `index/<key>-<seq>.seen`, fsyncs the directories, writes the manifest, then
+  `current` (the commit point), then removes the run directory. Zero-row files are dropped.
+  A test hook fails any of the five steps.
+- `src/lake`: recovery on every write open: `current` is rebuilt from the highest valid
+  manifest when missing or bad; manifests above `current` and `*.tmp` files are deleted;
+  `runs/` and `tmp/` are emptied; data and index files that neither `current` nor its parent
+  names, and manifests below the parent, are deleted once older than 1 hour, so a reader that
+  opened the previous manifest keeps its files.
+- `src/lake`: the seen index (`AHTOSEEN`, version 1, hash length 20 or 32, kind
+  commit/tree/blob/tag, count, a 256-entry cumulative fanout, then sorted unique ids).
+  `OpenSeen` maps it read-only (mmap on unix, a read elsewhere) and checks magic, version,
+  hash length, kind, count against size and a monotonic fanout. `Has` is a fanout range and a
+  binary search. `MergeSeen` streams the old index and the sorted new ids into a new file,
+  writing the header last, then fsyncs and renames.
+- `src/lake/settings.go`: `lake.parquet` (`compression` zstd, `row_group_rows` 122880,
+  `max_file_rows` 10000000) and `lake.lock_timeout`; validation messages name the full key
+  (`lake.limits.max_refs`, `lake.parquet.max_file_rows`).
+- `src/git/mirror.go`: `InitMirror` (`init --bare --object-format=<fmt> --template=`, or a check
+  that an existing mirror is bare and of that format), `Fetch` with the RFC's flags and explicit
+  refspecs, `FetchCommit` (the id directly into a ref; if the server refuses, all heads, then
+  the commit must be present, else an error naming it), `HasCommit`, `ForEachRef` (with the
+  peeled id of annotated tags), `UpdateRefs` (one `update-ref --stdin -z` transaction with
+  optional old values), `Keep` and `KeepRef` (`refs/ahto/keep/<oid>`) and `IsAncestor`.
+- Crawl argument check (owner report of 2026-11-23: `ahto crawl --log-level warn crawl
+  --dry-run <url>` ran `ls-remote` on the stray word `crawl` and printed Git's raw multi-line
+  error). `crawl.ResolveInputs` now normalizes every positional with the existing
+  `git.NormalizeURL` before any git call and reports all bad ones at once, exit 1:
+  `crawl: "crawl" is not a URL and no directory by that name exists`; a regular file and a
+  directory that is not a repository get their own one-line message. A local path that exists
+  but that `ls-remote` cannot read gets one line naming the argument and Git's exit code;
+  Git's stderr goes to the debug log. Messages echo the argument as typed, never the absolute
+  path it resolved to. Errors keep ahto's usual `ahto: ` prefix from `entrypoint/main.go`.
+- Deviations from the task signatures above: `recoverLake` takes the lake id (to check
+  manifests); `Run.Table` returns an error (bad table names); `MergeSeen` takes the kind and
+  hash length (an empty first index has no old file to read them from); `FetchCommit`,
+  `HasCommit` and `Keep` are additions.
+- Tests: 13 new test functions and 1 benchmark: `TestWriterStreams`, `TestWriterAbort`,
+  `TestLakeSettings`, `TestLockExclusive`, `TestPublishCrash`, `TestRecoverDeletesOrphans`,
+  `TestManifestChecksum`, `TestSeenRoundTrip`, `TestSeenMerge`, `BenchmarkSeenHas`,
+  `TestFetchFixture`, `TestKeepRefsSurviveForcePush`, `TestFetchCommitFallback` and
+  `TestCrawlBadArgs`. The `fileRunner` helper of `src/git` tests was extended to take a git
+  binary, not copied.
+
 ## Proof (2026-11-23)
 
 Slice A, measured on darwin/arm64 with Git 2.55.0, Go 1.27.4 and DuckDB v2.0.0:
@@ -1970,6 +2034,31 @@ Slice A, measured on darwin/arm64 with Git 2.55.0, Go 1.27.4 and DuckDB v2.0.0:
   14 selected (master and 13 lightweight tags, checked with plain `git ls-remote`).
 - A URL with `user:secret@` and `?token=` printed no secret in any output format.
 
+Slice B, on the same machine with Git 2.56.1:
+
+- `go test -race ./src/lake/ ./src/git/ ./src/crawl/ ./src/adapters/parquet/ ./cli/` passes
+  and `mise run ci` exits 0 (lint 0 issues, with and without the `duckdb_arrow` tag).
+- `TestWriterStreams` writes 1000000 rows in 9 row groups through one writer.
+- `TestPublishCrash` fails publish at each of the 5 steps and reopens: steps 1 to 4 leave the
+  previous manifest (3 rows) with every named file present, step 5 (after `current`) the new
+  one (8 rows); `runs/` is empty after each reopen and the next publish succeeds.
+- `TestRecoverDeletesOrphans`: with `current` deleted, recovery rebuilds it at the right seq;
+  an orphan data file 2 hours old and a manifest below the parent go; an orphan less than
+  1 hour old, a file `current` names and the live manifest stay.
+- `TestSeenMerge` checks the merged file equals the sorted union for 20 seeded inputs with
+  overlap. `BenchmarkSeenHas`: 68 ns per lookup in an index of 1000000 SHA-1 ids, half hits.
+- `TestFetchFixture` fetches branches, a merge, an annotated tag (peeled id checked), a
+  lightweight tag, a symlink and a gitlink; the mirror holds only ahto's 4 refs and no template
+  hooks. `TestKeepRefsSurviveForcePush` force-pushes main, deletes a branch, fetches with
+  `--prune` and runs `gc --prune=now`: the old tip survives through its keep ref.
+  `TestFetchCommitFallback` uses a fake git that refuses id refspecs, as a server without
+  `uploadpack.allowAnySHA1InWant` does, and the commit arrives through the heads.
+- The owner's repro on a built binary: `ahto crawl --log-level warn crawl --dry-run
+  https://github.com/golang/example` prints `ahto: crawl: "crawl" is not a URL and no
+  directory by that name exists` and exits 1 with no git run; a plain directory and a file
+  give their one-line messages; `ahto --log-level warn crawl --dry-run
+  https://github.com/golang/example` still plans 1 ref and exits 0.
+
 Planning, before the build:
 
 - Read `cli/cli.go`, `cli/settings.go`, `src/config/source.go`, `src/adapters/adapters.go`,
@@ -1991,7 +2080,16 @@ Planning, before the build:
 
 ## Not built
 
-- Phase 1 tasks 3 to 8 (slices B and C), and Phases 2 to 5.
+- Phase 1 tasks 7 and 8 (slice C), and Phases 2 to 5.
+- Slice B skipped, as the brief allowed: folding the Parquet codec table into the one in
+  `src/adapters/duckdb` (two lists of codec names remain), and the hostile-repository fsck
+  suite of task 6.
+- The atomic write (temporary file, fsync, rename) now exists three times: the lake's
+  `writeFileSync`, the Parquet `Writer.Close` and `MergeSeen`. Folding them into one helper is
+  open.
+- `lake.lock_timeout` is a setting only; the `--lock-timeout` flag is slice C. The lock and
+  mmap fallbacks for systems without `flock` and `mmap` (`lock_other.go`, `seen_other.go`) are
+  not verified.
 - Slice A leaves for slice C: the askpass helper and `lake.git.credentials` at run time;
   the crawl flags `--depth`, `--object-format`, `--no-fsck`, `--as`, `--lock-timeout` and `-j`;
   exit code 75.

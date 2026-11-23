@@ -127,36 +127,37 @@ func (s *Store) Remove(name string) error { return s.root.Remove(name) }
 
 // Write writes rows as the file name, replacing it. The file appears under its name
 // only when it is complete: a reader never sees half of it.
-func Write[T any](s *Store, name string, rows []T) (err error) {
-	if dir := path.Dir(name); dir != "." {
-		if err := s.root.MkdirAll(dir, 0o750); err != nil {
-			return err
-		}
-	}
-	tmp := name + ".tmp"
-	f, err := s.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o640)
+func Write[T any](s *Store, name string, rows []T) error {
+	w, err := Create[T](s, name)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if err != nil {
-			_ = f.Close()
-			_ = s.root.Remove(tmp)
-		}
-	}()
-	err = pq.Write(f, rows,
-		pq.Compression(codecs[s.settings.Compression]),
-		pq.MaxRowsPerRowGroup(s.settings.MaxRowsPerGroup))
+	if _, err := w.Write(rows...); err != nil {
+		return errors.Join(err, w.Abort())
+	}
+	return w.Close()
+}
+
+// Root is the directory of the store as an os.Root, for callers that move the files
+// it writes, such as the lake publishing a run.
+func (s *Store) Root() *os.Root { return s.root }
+
+// Stat returns the number of rows in the file name, from its footer, and its size.
+func (s *Store) Stat(name string) (rows, size int64, err error) {
+	f, err := s.root.Open(name)
 	if err != nil {
-		return err
+		return 0, 0, err
 	}
-	if err = f.Sync(); err != nil {
-		return err
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return 0, 0, err
 	}
-	if err = f.Close(); err != nil {
-		return err
+	pf, err := pq.OpenFile(f, info.Size(), pq.SkipPageIndex(true), pq.SkipBloomFilters(true))
+	if err != nil {
+		return 0, 0, fmt.Errorf("parquet: %s: %w", name, err)
 	}
-	return s.root.Rename(tmp, name)
+	return pf.NumRows(), info.Size(), nil
 }
 
 // Read returns every row of the file name. T may hold a part of the file's columns.

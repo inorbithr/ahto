@@ -126,6 +126,52 @@ func TestCrawlDryRun(t *testing.T) {
 	}
 }
 
+// Every crawl argument is checked before any git process starts, and a bad one is named
+// as typed, in one line, without the absolute path it resolves to.
+func TestCrawlBadArgs(t *testing.T) {
+	work := gittest.Init(t)
+	gittest.Commit(t, work, "a.txt", "one\n", "one")
+	cwd := t.TempDir()
+	t.Chdir(cwd)
+	if err := os.Mkdir("plain", 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("file.txt", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// A fake git that leaves a mark proves nothing ran.
+	mark := filepath.Join(t.TempDir(), "ran")
+	fake := gittest.FakeGit(t, "touch '"+mark+"'; echo 'git version 2.56.1'")
+	for arg, want := range map[string]string{
+		"crawl":    `crawl: "crawl" is not a URL and no directory by that name exists`,
+		"plain":    `crawl: "plain" is a directory but not a git repository`,
+		"file.txt": `crawl: "file.txt" is a file, not a URL or a git repository`,
+	} {
+		out, err := runCLI(t, "lake:\n  git:\n    binary: "+fake+"\n", "crawl", "--dry-run", work, arg)
+		if err == nil || err.Error() != want || out != "" {
+			t.Errorf("crawl %s: out %q, err %v; want %q", arg, out, err, want)
+		}
+		if _, serr := os.Stat(mark); serr == nil {
+			t.Fatalf("crawl %s ran git before checking its arguments", arg)
+		}
+	}
+
+	// A directory that looks like a bare repository but is not one: git fails, and the
+	// message is one ahto line.
+	if err := os.MkdirAll(filepath.Join("fake.git", "objects"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join("fake.git", "HEAD"), []byte("junk\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := runCLI(t, "", "crawl", "--dry-run", "fake.git")
+	if err == nil || !strings.HasPrefix(err.Error(), `crawl: "fake.git" is not a git repository git can read`) ||
+		strings.Contains(err.Error(), "\n") || strings.Contains(err.Error(), cwd) {
+		t.Errorf("crawl fake.git: %v", err)
+	}
+}
+
 // Crawling a public remote: golang/example is small and has one branch.
 func TestCrawlDryRunNetwork(t *testing.T) {
 	gittest.Network(t)

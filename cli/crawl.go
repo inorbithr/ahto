@@ -35,15 +35,20 @@ func CrawlCommand() *ucli.Command {
 			if cmd.Args().Len() == 0 {
 				return errors.New("crawl needs a URL or a path, for example: ahto crawl --dry-run https://github.com/golang/example")
 			}
+			cfg, _ := config.FromContext[Settings](ctx)
+			// Every argument is checked before any git process starts.
+			inputs, err := crawl.ResolveInputs(cfg.Lake, cmd.Args().Slice())
+			if err != nil {
+				return err
+			}
 			if !cmd.Bool("dry-run") {
 				return errors.New("crawl: only --dry-run is built so far; fetching lands with Phase 1 task 7 (atlas/rfc/0004)")
 			}
 			sel := selectionFlags(cmd)
-			cfg, _ := config.FromContext[Settings](ctx)
 			var plans []crawl.Plan
 			var errs []error
-			for _, raw := range cmd.Args().Slice() {
-				p, err := crawl.Discover(ctx, cfg.Lake, raw, sel)
+			for _, in := range inputs {
+				p, err := crawl.Discover(ctx, cfg.Lake, in, sel)
 				if err != nil {
 					errs = append(errs, err)
 					continue

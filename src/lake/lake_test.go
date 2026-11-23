@@ -1,0 +1,274 @@
+package lake
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/0x19/ahto/src/adapters/parquet"
+)
+
+type row struct {
+	ID   string `parquet:"id"`
+	Size int64  `parquet:"size"`
+}
+
+func settings(t *testing.T) Settings {
+	t.Helper()
+	var s Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	return s
+}
+
+func openWrite(t *testing.T, s Settings) *Lake {
+	t.Helper()
+	l, err := Open(t.Context(), s, Write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
+// publishRows runs one crawl that writes n rows to the table "commits".
+func publishRows(t *testing.T, l *Lake, n int) error {
+	t.Helper()
+	r, err := l.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, err := r.Table("commits")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := parquet.Create[row](l.Store(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range n {
+		if _, err := w.Write(row{ID: strings.Repeat("a", i+1), Size: int64(i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	err = r.Publish(t.Context(), ManifestChange{Repos: map[string]RepoState{"ab12": {LastSnapshot: r.ID()}}})
+	if err != nil {
+		_ = r.Abort()
+	}
+	return err
+}
+
+func TestLakeSettings(t *testing.T) {
+	var s Settings
+	s.SetDefaults()
+	if s.Parquet.Compression != "zstd" || s.Parquet.RowGroupRows != 122_880 || s.LockTimeout != 0 || !strings.HasSuffix(s.Dir, filepath.Join("ahto", "lake")) {
+		t.Errorf("defaults = %+v", s)
+	}
+	t.Setenv("XDG_DATA_HOME", "/data")
+	if d := DefaultDir(); d != filepath.Join("/data", "ahto", "lake") {
+		t.Errorf("DefaultDir with XDG_DATA_HOME = %q", d)
+	}
+	bad := s
+	bad.Dir, bad.Parquet.Compression, bad.Parquet.MaxFileRows, bad.LockTimeout = "", "brotli", 0, -time.Second
+	err := bad.Validate()
+	for _, want := range []string{"lake.dir", "lake.parquet", "lake.parquet.max_file_rows", "lake.lock_timeout"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Validate lacks %q: %v", want, err)
+		}
+	}
+}
+
+// A second writer gets ErrLocked at once, or after lock_timeout; a reader is not
+// blocked.
+func TestLockExclusive(t *testing.T) {
+	s := settings(t)
+	l := openWrite(t, s)
+	if _, err := Open(t.Context(), s, Write); !errors.Is(err, ErrLocked) {
+		t.Fatalf("second writer: %v", err)
+	}
+	s.LockTimeout = 300 * time.Millisecond
+	start := time.Now()
+	if _, err := Open(t.Context(), s, Write); !errors.Is(err, ErrLocked) || time.Since(start) < 250*time.Millisecond {
+		t.Fatalf("second writer with a timeout: %v after %s", err, time.Since(start))
+	}
+	r, err := Open(t.Context(), s, Read)
+	if err != nil {
+		t.Fatalf("reader: %v", err)
+	}
+	_ = r.Close()
+
+	s.LockTimeout = 5 * time.Second
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		_ = l.Close()
+	}()
+	l2, err := Open(t.Context(), s, Write)
+	if err != nil {
+		t.Fatalf("waiting writer: %v", err)
+	}
+	_ = l2.Close()
+
+	if _, err := Open(t.Context(), Settings{Dir: filepath.Join(t.TempDir(), "none")}, Read); err == nil {
+		t.Error("reading a missing lake did not fail")
+	}
+}
+
+// A failure before each publish step leaves the old manifest after reopening; after the
+// commit point, the new one.
+func TestPublishCrash(t *testing.T) {
+	for step := stepData; step <= stepCleanup; step++ {
+		s := settings(t)
+		l := openWrite(t, s)
+		if err := publishRows(t, l, 3); err != nil {
+			t.Fatal(err)
+		}
+		crash := errors.New("crash")
+		publishHook = func(n int) error {
+			if n == step {
+				return crash
+			}
+			return nil
+		}
+		err := publishRows(t, l, 5)
+		publishHook = nil
+		if !errors.Is(err, crash) {
+			t.Fatalf("step %d: %v", step, err)
+		}
+		_ = l.Close()
+
+		l = openWrite(t, s)
+		m := l.Current()
+		want := int64(3)
+		if step == stepCleanup {
+			want = 8
+		}
+		if m.Rows("commits") != want {
+			t.Errorf("step %d: %d rows after reopening, want %d (seq %d)", step, m.Rows("commits"), want, m.Seq)
+		}
+		for _, f := range m.Tables["commits"] {
+			if _, err := l.root.Stat(f.Path); err != nil {
+				t.Errorf("step %d: published file %s: %v", step, f.Path, err)
+			}
+		}
+		if entries, _ := os.ReadDir(filepath.Join(s.Dir, runsDir)); len(entries) != 0 {
+			t.Errorf("step %d: runs/ not emptied: %v", step, entries)
+		}
+		if err := publishRows(t, l, 1); err != nil {
+			t.Errorf("step %d: publishing after recovery: %v", step, err)
+		}
+		_ = l.Close()
+	}
+}
+
+// Recovery deletes files no recent manifest names once they are an hour old, a missing
+// manifest/current is rebuilt and a manifest above current is dropped.
+func TestRecoverDeletesOrphans(t *testing.T) {
+	s := settings(t)
+	l := openWrite(t, s)
+	for range 3 {
+		if err := publishRows(t, l, 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := l.Current()
+	first := m.Tables["commits"][0].Path
+	_ = l.Close()
+
+	orphan := filepath.Join(s.Dir, dataDir, "commits", "00000099-x-1.parquet")
+	fresh := filepath.Join(s.Dir, dataDir, "commits", "00000098-x-1.parquet")
+	for _, p := range []string{orphan, fresh} {
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	for _, p := range []string{orphan, filepath.Join(s.Dir, first), filepath.Join(s.Dir, manifestDir, manifestName(1))} {
+		if err := os.Chtimes(p, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	uncommitted := filepath.Join(s.Dir, manifestDir, manifestName(m.Seq+1))
+	if err := os.WriteFile(uncommitted, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(s.Dir, runsDir, "dead"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(s.Dir, currentFile)); err != nil {
+		t.Fatal(err)
+	}
+
+	l = openWrite(t, s)
+	defer func() { _ = l.Close() }()
+	if got := l.Current(); got.Seq != m.Seq || got.Rows("commits") != 6 {
+		t.Errorf("after recovery: seq %d, %d rows; want seq %d, 6 rows", got.Seq, got.Rows("commits"), m.Seq)
+	}
+	for p, gone := range map[string]bool{
+		orphan: true, fresh: false, uncommitted: true,
+		filepath.Join(s.Dir, first):                            false, // current still names it
+		filepath.Join(s.Dir, manifestDir, manifestName(1)):     true,
+		filepath.Join(s.Dir, runsDir, "dead"):                  true,
+		filepath.Join(s.Dir, manifestDir, manifestName(m.Seq)): false,
+	} {
+		_, err := os.Stat(p)
+		if gone != errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s: gone = %v, want %v", filepath.Base(p), !gone, gone)
+		}
+	}
+
+	// A manifest above a valid current was never committed and goes.
+	if err := os.WriteFile(uncommitted, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = l.Close()
+	l = openWrite(t, s)
+	if _, err := os.Stat(uncommitted); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("uncommitted manifest kept: %v", err)
+	}
+}
+
+// A manifest whose checksum, format or lake id is wrong is refused.
+func TestManifestChecksum(t *testing.T) {
+	s := settings(t)
+	l := openWrite(t, s)
+	if err := publishRows(t, l, 1); err != nil {
+		t.Fatal(err)
+	}
+	id := l.ID()
+	_ = l.Close()
+	p := filepath.Join(s.Dir, manifestDir, manifestName(1))
+	b, err := os.ReadFile(p) //nolint:gosec // a path in the test lake
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decodeManifest(strings.NewReader(string(b)), id); err != nil {
+		t.Fatalf("a good manifest: %v", err)
+	}
+	for name, doc := range map[string]string{
+		"checksum": strings.Replace(string(b), `"rows": 1`, `"rows": 2`, 1),
+		"lake id":  string(b),
+		"unknown":  strings.Replace(string(b), `"format"`, `"extra": 1, "format"`, 1),
+	} {
+		lake := id
+		if name == "lake id" {
+			lake = "other"
+		}
+		if _, err := decodeManifest(strings.NewReader(doc), lake); err == nil {
+			t.Errorf("%s: a bad manifest was accepted", name)
+		}
+	}
+	// Reopening with a corrupt current manifest and no other falls back to an error,
+	// not an empty lake.
+	corrupt := strings.Replace(string(b), `"rows": 1`, `"rows": 2`, 1)
+	if err := os.WriteFile(p, []byte(corrupt), 0o600); err != nil { //nolint:gosec // a path in the test lake
+		t.Fatal(err)
+	}
+	if _, err := Open(t.Context(), s, Write); err == nil {
+		t.Error("a lake with only a corrupt manifest opened")
+	}
+}

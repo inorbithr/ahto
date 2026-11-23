@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
+	"github.com/0x19/ahto/src/adapters/parquet"
 	"github.com/0x19/ahto/src/git"
 )
 
@@ -21,6 +23,27 @@ type Settings struct {
 	Git git.Settings `yaml:"git"`
 	// Limits bound what one crawl takes in.
 	Limits Limits `yaml:"limits"`
+	// Parquet says how table files are written.
+	Parquet Parquet `yaml:"parquet"`
+	// LockTimeout is how long a writer waits for another ahto process to release the
+	// lake. Default 0: fail at once with ErrLocked.
+	LockTimeout time.Duration `yaml:"lock_timeout"`
+}
+
+// Parquet says how the lake writes its table files.
+type Parquet struct {
+	// Compression is none, snappy, gzip, zstd or lz4. Default zstd.
+	Compression string `yaml:"compression"`
+	// RowGroupRows is the most rows in one row group. Default 122,880, DuckDB's own.
+	RowGroupRows int64 `yaml:"row_group_rows"`
+	// MaxFileRows rolls a run to a new file of a table after this many rows. Default
+	// 10,000,000.
+	MaxFileRows int64 `yaml:"max_file_rows"`
+}
+
+// store is the parquet adapter's settings for a lake at dir.
+func (p Parquet) store(dir string, create bool) parquet.Settings {
+	return parquet.Settings{Dir: dir, Create: create, Compression: p.Compression, MaxRowsPerGroup: p.RowGroupRows}
 }
 
 // Limits bound one crawl (atlas/rfc/0004, Limits).
@@ -57,6 +80,7 @@ func (s *Settings) SetDefaults() {
 	s.Dir = DefaultDir()
 	s.Git.SetDefaults()
 	s.Limits = Limits{BlobScanBytes: 16 << 20, MaxRefs: 100_000, MaxPathBytes: 4096, MaxTreeEntries: 1_000_000}
+	s.Parquet = Parquet{Compression: "zstd", RowGroupRows: 122_880, MaxFileRows: 10_000_000}
 }
 
 // Validate reports every invalid setting at once.
@@ -72,14 +96,21 @@ func (s Settings) Validate() error {
 		name string
 		v    int64
 	}{
-		{"blob_scan_bytes", s.Limits.BlobScanBytes},
-		{"max_refs", int64(s.Limits.MaxRefs)},
-		{"max_path_bytes", int64(s.Limits.MaxPathBytes)},
-		{"max_tree_entries", int64(s.Limits.MaxTreeEntries)},
+		{"limits.blob_scan_bytes", s.Limits.BlobScanBytes},
+		{"limits.max_refs", int64(s.Limits.MaxRefs)},
+		{"limits.max_path_bytes", int64(s.Limits.MaxPathBytes)},
+		{"limits.max_tree_entries", int64(s.Limits.MaxTreeEntries)},
+		{"parquet.max_file_rows", s.Parquet.MaxFileRows},
 	} {
 		if l.v <= 0 {
-			errs = append(errs, fmt.Errorf("lake.limits.%s: %d is not positive", l.name, l.v))
+			errs = append(errs, fmt.Errorf("lake.%s: %d is not positive", l.name, l.v))
 		}
+	}
+	if err := s.Parquet.store("lake", false).Validate(); err != nil {
+		errs = append(errs, fmt.Errorf("lake.parquet: %w", err))
+	}
+	if s.LockTimeout < 0 {
+		errs = append(errs, fmt.Errorf("lake.lock_timeout: %s is negative", s.LockTimeout))
 	}
 	return errors.Join(errs...)
 }

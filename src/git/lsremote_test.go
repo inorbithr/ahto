@@ -62,11 +62,14 @@ func TestParseLsRemote(t *testing.T) {
 	}
 }
 
-// fileRunner is a runner for local fixtures.
-func fileRunner(t *testing.T) *Runner {
+// fileRunner is a runner for local fixtures, with binary as git when given.
+func fileRunner(t *testing.T, binary ...string) *Runner {
 	t.Helper()
 	var s Settings
 	s.SetDefaults()
+	if len(binary) > 0 {
+		s.Binary = binary[0]
+	}
 	r, err := NewRunner(s, Target{Scheme: "file"})
 	if err != nil {
 		t.Fatal(err)

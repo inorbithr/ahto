@@ -1,0 +1,252 @@
+package lake
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/0x19/ahto/src/adapters/parquet"
+)
+
+// The lake's layout (atlas/rfc/0004, Storage layout). Every name is relative to the lake
+// directory, which is opened as an os.Root so no name can leave it.
+const (
+	markerFile  = "LAKE"
+	lockFile    = "lock"
+	manifestDir = "manifest"
+	currentFile = "manifest/current"
+	gitDir      = "git"
+	dataDir     = "data"
+	indexDir    = "index"
+	runsDir     = "runs"
+	tmpDir      = "tmp"
+)
+
+// ErrLocked is returned when another ahto process holds the lake's write lock.
+var ErrLocked = errors.New("lake: another ahto process is writing this lake")
+
+// ErrNoLake is returned when a lake opened for reading does not exist yet.
+var ErrNoLake = errors.New("lake: no lake here yet; the first crawl creates it")
+
+// Mode is how a lake is opened.
+type Mode uint8
+
+const (
+	// Read takes no lock and changes nothing.
+	Read Mode = iota
+	// Write creates the lake when it is missing, takes the lock and runs recovery.
+	Write
+)
+
+// marker is the LAKE file.
+type marker struct {
+	LakeID string `json:"lake_id"`
+	Format int    `json:"format"`
+}
+
+// Lake is an open lake directory.
+type Lake struct {
+	settings Settings
+	mode     Mode
+	store    *parquet.Store
+	root     *os.Root
+	lock     *os.File
+	id       string
+	current  Manifest
+	now      func() time.Time
+}
+
+// Open opens the lake of the settings. In Write mode it creates the lake when it is
+// missing, takes the lock (failing with ErrLocked, or waiting LockTimeout) and recovers
+// what a crashed run left.
+func Open(ctx context.Context, s Settings, mode Mode) (*Lake, error) {
+	if err := s.Validate(); err != nil {
+		return nil, err
+	}
+	if mode == Read {
+		if _, err := os.Stat(s.Dir); errors.Is(err, fs.ErrNotExist) {
+			return nil, ErrNoLake
+		}
+	}
+	store, err := parquet.Open(ctx, s.Parquet.store(s.Dir, mode == Write))
+	if err != nil {
+		return nil, fmt.Errorf("lake: %w", err)
+	}
+	l := &Lake{settings: s, mode: mode, store: store, root: store.Root(), now: time.Now}
+	if err := l.open(ctx); err != nil {
+		_ = l.Close()
+		return nil, err
+	}
+	return l, nil
+}
+
+func (l *Lake) open(ctx context.Context) error {
+	if l.mode == Write {
+		f, err := l.root.OpenFile(lockFile, os.O_RDWR|os.O_CREATE, 0o600)
+		if err != nil {
+			return fmt.Errorf("lake: %w", err)
+		}
+		if err := lock(ctx, f, l.settings.LockTimeout); err != nil {
+			_ = f.Close()
+			return err
+		}
+		l.lock = f
+		for _, d := range []string{manifestDir, gitDir, dataDir, indexDir, runsDir, tmpDir} {
+			if err := l.root.MkdirAll(d, 0o750); err != nil {
+				return fmt.Errorf("lake: %w", err)
+			}
+		}
+	}
+	if err := l.readMarker(); err != nil {
+		return err
+	}
+	if l.mode == Write {
+		if err := recoverLake(l.root, l.id, l.now()); err != nil {
+			return err
+		}
+	}
+	m, err := loadCurrent(l.root, l.id)
+	if err != nil {
+		return err
+	}
+	if m.SchemaVersion > SchemaVersion {
+		return fmt.Errorf("lake: schema version %d is newer than this ahto's %d; upgrade ahto", m.SchemaVersion, SchemaVersion)
+	}
+	l.current = m
+	return nil
+}
+
+// readMarker reads the LAKE file, writing it first for a new lake in Write mode.
+func (l *Lake) readMarker() error {
+	b, err := l.root.ReadFile(markerFile)
+	if errors.Is(err, fs.ErrNotExist) && l.mode == Write {
+		if entries, _ := fs.ReadDir(l.root.FS(), dataDir); len(entries) > 0 {
+			return errors.New("lake: the LAKE marker is missing but data/ is not empty; refusing to start a new lake over it")
+		}
+		id, uerr := uuid.NewV7()
+		if uerr != nil {
+			return uerr
+		}
+		b, err = json.Marshal(marker{LakeID: id.String(), Format: Format})
+		if err == nil {
+			err = writeFileSync(l.root, markerFile, append(b, '\n'))
+		}
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("lake: %s is not a lake: it has no LAKE marker", l.root.Name())
+	}
+	if err != nil {
+		return fmt.Errorf("lake: %w", err)
+	}
+	var m marker
+	if err := json.Unmarshal(b, &m); err != nil || m.LakeID == "" {
+		return fmt.Errorf("lake: the LAKE marker is not valid: %w", err)
+	}
+	if m.Format != Format {
+		return fmt.Errorf("lake: format %d is not %d, the one this ahto writes", m.Format, Format)
+	}
+	l.id = m.LakeID
+	return nil
+}
+
+// loadCurrent reads the manifest that manifest/current names. A lake with no manifest
+// yet has an empty one at sequence 0.
+func loadCurrent(root *os.Root, lakeID string) (Manifest, error) {
+	b, err := root.ReadFile(currentFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		if seq, _ := manifestSeqs(root); len(seq) == 0 {
+			return emptyManifest(lakeID), nil
+		}
+	}
+	if err != nil {
+		return Manifest{}, fmt.Errorf("lake: %s: %w", currentFile, err)
+	}
+	return readManifest(root, strings.TrimSpace(string(b)), lakeID)
+}
+
+func emptyManifest(lakeID string) Manifest {
+	return Manifest{Format: Format, SchemaVersion: SchemaVersion, LakeID: lakeID,
+		Tables: map[string][]File{}, Seen: map[string]string{}, Repos: map[string]RepoState{}}
+}
+
+// Close releases the lock and closes the directory.
+func (l *Lake) Close() error {
+	var errs []error
+	if l.lock != nil {
+		errs = append(errs, unlock(l.lock), l.lock.Close())
+		l.lock = nil
+	}
+	if l.store != nil {
+		errs = append(errs, l.store.Close())
+		l.store = nil
+	}
+	return errors.Join(errs...)
+}
+
+// ID is the lake's id, from its LAKE marker.
+func (l *Lake) ID() string { return l.id }
+
+// Dir is the lake directory.
+func (l *Lake) Dir() string { return l.root.Name() }
+
+// Settings are the settings the lake was opened with.
+func (l *Lake) Settings() Settings { return l.settings }
+
+// Current is the manifest the lake was at when opened, or after the last publish.
+func (l *Lake) Current() Manifest { return l.current.clone() }
+
+// Store is the lake directory as a Parquet store, for reading published files.
+func (l *Lake) Store() *parquet.Store { return l.store }
+
+// MirrorDir is the absolute path of a repository's bare mirror, git/<repo_id>.git. The
+// id is a hex hash; anything else is refused, so the name cannot leave git/.
+func (l *Lake) MirrorDir(repoID string) (string, error) {
+	if repoID == "" || strings.Trim(repoID, "0123456789abcdef") != "" {
+		return "", fmt.Errorf("lake: repository id %q is not lower-case hex", repoID)
+	}
+	return path.Join(l.root.Name(), gitDir, repoID+".git"), nil
+}
+
+// writeFileSync writes name through a temporary file, syncs it and renames it over name,
+// then syncs the directory.
+func writeFileSync(root *os.Root, name string, b []byte) error {
+	tmp := name + ".tmp"
+	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o640)
+	if err != nil {
+		return err
+	}
+	if _, err := bytes.NewReader(b).WriteTo(f); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := root.Rename(tmp, name); err != nil {
+		return err
+	}
+	return syncDir(root, path.Dir(name))
+}
+
+// syncDir fsyncs a directory so a rename in it survives a power loss.
+func syncDir(root *os.Root, dir string) error {
+	d, err := root.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = d.Close() }()
+	return d.Sync()
+}

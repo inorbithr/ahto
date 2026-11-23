@@ -2,7 +2,13 @@ package crawl
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+
+	"github.com/rs/zerolog/log"
 
 	"github.com/0x19/ahto/src/git"
 	"github.com/0x19/ahto/src/lake"
@@ -25,33 +31,108 @@ type Plan struct {
 	Warning string
 }
 
-// Discover normalizes the remote, checks Git, lists the remote's refs and selects what
-// to fetch. It writes nothing.
-func Discover(ctx context.Context, s lake.Settings, raw string, sel Selection) (Plan, error) {
-	p := Plan{Input: git.Redact(raw)}
+// Input is one positional argument of crawl, checked before any git process starts.
+type Input struct {
+	// Arg is the argument as the user typed it, redacted. Messages echo it rather than
+	// the absolute path a relative argument resolves to.
+	Arg string
+	// Remote is the normalized remote.
+	Remote git.Normalized
+	runner *git.Runner
+}
+
+// ResolveInputs checks and normalizes every argument before any git call: a crawl with
+// one bad argument runs nothing. It reports every bad argument at once.
+func ResolveInputs(s lake.Settings, args []string) ([]Input, error) {
+	var in []Input
+	var errs []error
+	for _, a := range args {
+		i, err := ResolveInput(s, a)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		in = append(in, i)
+	}
+	return in, errors.Join(errs...)
+}
+
+// ResolveInput normalizes one argument with git.NormalizeURL. A local path must be an
+// existing directory that looks like a git repository (a .git entry, or HEAD and
+// objects/ for a bare one); the scheme must be one the settings allow.
+func ResolveInput(s lake.Settings, raw string) (Input, error) {
+	in := Input{Arg: git.Redact(raw)}
 	n, err := git.NormalizeURL(raw)
 	if err != nil {
-		return p, err
+		return in, fmt.Errorf("crawl: %q: %w", in.Arg, err)
 	}
-	p.Remote = n
-	r, err := git.NewRunner(s.Git, git.Target{Scheme: n.Scheme, Host: n.Host})
-	if err != nil {
-		return p, err
+	in.Remote = n
+	if n.Scheme == "file" {
+		if err := checkLocal(in.Arg, n.Path); err != nil {
+			return in, err
+		}
 	}
+	if in.runner, err = git.NewRunner(s.Git, git.Target{Scheme: n.Scheme, Host: n.Host}); err != nil {
+		return in, fmt.Errorf("crawl: %q: %w", in.Arg, err)
+	}
+	return in, nil
+}
+
+// checkLocal says in one line why a local path cannot be crawled. arg is how the user
+// typed it; dir is its absolute path, which is not printed.
+func checkLocal(arg, dir string) error {
+	info, err := os.Stat(dir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("crawl: %q is not a URL and no directory by that name exists", arg)
+	case err != nil:
+		return fmt.Errorf("crawl: %q: %w", arg, errors.Unwrap(err))
+	case !info.IsDir():
+		return fmt.Errorf("crawl: %q is a file, not a URL or a git repository", arg)
+	case !looksLikeRepo(dir):
+		return fmt.Errorf("crawl: %q is a directory but not a git repository", arg)
+	}
+	return nil
+}
+
+// looksLikeRepo reports a work tree (a .git entry) or a bare repository (HEAD and
+// objects/). git has the last word; this only catches the common mistake early.
+func looksLikeRepo(dir string) bool {
+	if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+		return true
+	}
+	head, herr := os.Stat(filepath.Join(dir, "HEAD"))
+	objs, oerr := os.Stat(filepath.Join(dir, "objects"))
+	return herr == nil && oerr == nil && head.Mode().IsRegular() && objs.IsDir()
+}
+
+// Discover checks Git, lists the remote's refs and selects what to fetch. It writes
+// nothing.
+func Discover(ctx context.Context, s lake.Settings, in Input, sel Selection) (Plan, error) {
+	p := Plan{Input: in.Arg, Remote: in.Remote}
+	if in.runner == nil {
+		return p, fmt.Errorf("crawl: %q was not resolved", in.Arg)
+	}
+	r := in.runner
+	var err error
 	if p.Git, err = r.RequireVersion(ctx); err != nil {
 		return p, err
 	}
 	if level, msg := git.CheckVersion(p.Git); level == git.CheckWarn {
 		p.Warning = msg
 	}
-	if p.Advertised, err = r.LsRemote(ctx, n.FetchURL, sel.Patterns()); err != nil {
+	if p.Advertised, err = r.LsRemote(ctx, in.Remote.FetchURL, sel.Patterns()); err != nil {
+		if in.Remote.Scheme == "file" {
+			log.Debug().Err(err).Msg("git ls-remote of a local path failed")
+			return p, fmt.Errorf("crawl: %q is not a git repository git can read (exit %d; --log-level debug shows git's message)", in.Arg, git.ExitCode(err))
+		}
 		return p, err
 	}
 	if limit := s.Limits.MaxRefs; limit > 0 && len(p.Advertised.Refs) > limit {
-		return p, fmt.Errorf("crawl: %s advertises %d refs, more than lake.limits.max_refs (%d)", git.Redact(n.FetchURL), len(p.Advertised.Refs), limit)
+		return p, fmt.Errorf("crawl: %s advertises %d refs, more than lake.limits.max_refs (%d)", in.Arg, len(p.Advertised.Refs), limit)
 	}
 	if p.Selected, err = selectRefs(p.Advertised, sel); err != nil {
-		return p, fmt.Errorf("crawl: %s: %w", git.Redact(n.FetchURL), err)
+		return p, fmt.Errorf("crawl: %s: %w", in.Arg, err)
 	}
 	return p, nil
 }

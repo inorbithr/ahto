@@ -1,0 +1,182 @@
+package lake
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"strconv"
+	"strings"
+)
+
+// Format is the version of the lake's layout and manifest documents.
+const Format = 1
+
+// File is one published data file of a table.
+type File struct {
+	// Path is the file's name inside the lake, under data/<table>/.
+	Path string `json:"path"`
+	// Rows is the number of rows in the file.
+	Rows int64 `json:"rows"`
+	// Bytes is the file's size.
+	Bytes int64 `json:"bytes"`
+}
+
+// RepoState is what the lake knows about one repository between crawls.
+type RepoState struct {
+	// LastSnapshot is the id of the repository's latest snapshot.
+	LastSnapshot string `json:"last_snapshot,omitempty"`
+	// CompleteTips are the published tips whose whole history is in the lake; a later
+	// crawl lists only the objects not reachable from them.
+	CompleteTips []string `json:"complete_tips,omitempty"`
+	// Removed marks a repository that repo rm took out; views hide it.
+	Removed bool `json:"removed,omitempty"`
+}
+
+// Manifest names every published file of the lake at one sequence number. The file
+// manifest/current names the current one; publishing a run writes the next.
+type Manifest struct {
+	Format        int    `json:"format"`
+	SchemaVersion int    `json:"schema_version"`
+	LakeID        string `json:"lake_id"`
+	Seq           int64  `json:"seq"`
+	ParentSeq     int64  `json:"parent_seq"`
+	// CreatedTS is when the manifest was written, in microseconds since 1970 UTC.
+	CreatedTS int64    `json:"created_ts"`
+	RunIDs    []string `json:"run_ids,omitempty"`
+	// Tables maps a table name to its files.
+	Tables map[string][]File `json:"tables"`
+	// Seen maps "<kind>-<format>", for example "commit-sha1", to its seen index file.
+	Seen map[string]string `json:"seen"`
+	// Repos maps a repository id to its state.
+	Repos map[string]RepoState `json:"repos"`
+	// Checksum is "sha256:" and the hex SHA-256 of the document with this field empty.
+	Checksum string `json:"checksum"`
+}
+
+// Files returns the paths of the table's files, in publish order.
+func (m Manifest) Files(table string) []string {
+	var out []string
+	for _, f := range m.Tables[table] {
+		out = append(out, f.Path)
+	}
+	return out
+}
+
+// Rows is the number of rows of a table.
+func (m Manifest) Rows(table string) int64 {
+	var n int64
+	for _, f := range m.Tables[table] {
+		n += f.Rows
+	}
+	return n
+}
+
+// names is every lake file the manifest refers to.
+func (m Manifest) names() []string {
+	var out []string
+	for _, fs := range m.Tables {
+		for _, f := range fs {
+			out = append(out, f.Path)
+		}
+	}
+	for _, s := range m.Seen {
+		out = append(out, s)
+	}
+	return out
+}
+
+// clone is a deep copy, so a run can change it without touching the lake's current one.
+func (m Manifest) clone() Manifest {
+	c := m
+	c.RunIDs = nil
+	c.Tables = make(map[string][]File, len(m.Tables))
+	for k, v := range m.Tables {
+		c.Tables[k] = append([]File(nil), v...)
+	}
+	c.Seen = make(map[string]string, len(m.Seen))
+	for k, v := range m.Seen {
+		c.Seen[k] = v
+	}
+	c.Repos = make(map[string]RepoState, len(m.Repos))
+	for k, v := range m.Repos {
+		v.CompleteTips = append([]string(nil), v.CompleteTips...)
+		c.Repos[k] = v
+	}
+	return c
+}
+
+// sum is the checksum of the document with its Checksum field empty.
+func (m Manifest) sum() (string, error) {
+	m.Checksum = ""
+	b, err := json.Marshal(m)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(h[:]), nil
+}
+
+// encode fills the checksum and returns the indented document.
+func (m Manifest) encode() ([]byte, error) {
+	sum, err := m.sum()
+	if err != nil {
+		return nil, err
+	}
+	m.Checksum = sum
+	b, err := json.MarshalIndent(m, "", "  ")
+	return append(b, '\n'), err
+}
+
+// decodeManifest reads a manifest and checks its checksum, format and lake id.
+func decodeManifest(r io.Reader, lakeID string) (Manifest, error) {
+	var m Manifest
+	dec := json.NewDecoder(io.LimitReader(r, 256<<20))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&m); err != nil {
+		return m, err
+	}
+	sum, err := m.sum()
+	if err != nil {
+		return m, err
+	}
+	switch {
+	case m.Checksum != sum:
+		return m, errors.New("checksum does not match")
+	case m.Format != Format:
+		return m, fmt.Errorf("format %d is not %d", m.Format, Format)
+	case lakeID != "" && m.LakeID != lakeID:
+		return m, fmt.Errorf("lake id %q is not this lake's %q", m.LakeID, lakeID)
+	}
+	return m, nil
+}
+
+// manifestName is the file name of manifest seq, inside manifest/.
+func manifestName(seq int64) string { return fmt.Sprintf("m-%08d.json", seq) }
+
+// parseManifestName returns the sequence number of a manifest file name.
+func parseManifestName(name string) (int64, bool) {
+	if !strings.HasPrefix(name, "m-") || path.Ext(name) != ".json" {
+		return 0, false
+	}
+	seq, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(name, "m-"), ".json"), 10, 64)
+	return seq, err == nil && seq > 0
+}
+
+// readManifest opens manifest/<name> in root.
+func readManifest(root *os.Root, name, lakeID string) (Manifest, error) {
+	f, err := root.Open(path.Join(manifestDir, name))
+	if err != nil {
+		return Manifest{}, err
+	}
+	defer func() { _ = f.Close() }()
+	m, err := decodeManifest(f, lakeID)
+	if err != nil {
+		return m, fmt.Errorf("lake: manifest %s: %w", name, err)
+	}
+	return m, nil
+}
