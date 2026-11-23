@@ -335,6 +335,65 @@ Known gaps:
 - The playhead sits at "now". The bar does not move through time until history lands.
 - No browser check of the workbench yet.
 
+### Chunk 6: keys, and the backend's new RPCs with fallbacks (2026-11-23, 15178b6 and 0d2decc)
+
+Asked: the owner said to build the approved canvas, to talk to the backend ahto session (64c5d108)
+so it fills what is missing, and then to keep improving the UI and UX. On 2026-11-23 the backend
+session added four RPCs to its working proto (`proto/ahto/source/v1/source.proto`, not committed yet):
+
+| RPC | Route | What the UI uses |
+|---|---|---|
+| ListFileStats | GET `/v1/source/files/stats` | size, lines, go-enry language, commits, authors, last change per file |
+| ListAuthors | GET `/v1/source/authors` | name, email, commits, first and last time per author |
+| GetUpkeep | GET `/v1/source/upkeep` | last change, months idle, authors active in the last 12 months |
+| RunQuery | POST `/v1/source/query` | one read-only SELECT or WITH; columns, rows as JSON, truncated |
+
+Built:
+- Go to file (15178b6): ⌘P, Ctrl+P or `t` opens a finder over FindFiles. Arrows move, Enter opens,
+  Escape closes. ⌥1 to ⌥7 switch lenses. The status bar names both keys.
+- `source.ts` (0d2decc):
+  - `fileRows` reads ListFileStats, at most 1,000 files. When the route answers
+    "no route matches the path" (`unserved`), it walks GetTree as before. Any other error is shown.
+  - `listAuthors`, `getUpkeep` and `runQuery` call the new routes. `runQuery` turns each row into
+    plain JSON values. The SQL is never logged.
+- Lenses (0d2decc):
+  - Overview: the Files tile names what part is shown: "the first 1,000 of N files" from stats, or
+    "the first 400 folders" from the walk. The Languages card names its source: the lake's go-enry
+    or the file's extension.
+  - Recent commits read ListHistory (8 commits, linking to the commit page). An empty history says
+    the history table is empty for this commit.
+  - People reads ListAuthors. It shows commit bars and last dates, and "not in the lake yet" while
+    the route is not served.
+  - Query: the SQL card runs one statement with the button or ⌘↵. It shows up to 1,000 rows, with
+    the row count, the time taken, and a note when the answer was cut.
+- `FileStat` in `workbench-data.ts` now carries the optional `language`, `commits`, `authors` and
+  `last`. `languageOf` prefers the lake's language.
+
+Duplicates folded:
+- the FindFiles debounce is one `useFind`, shared by the Query lens and Go to file;
+- the old `FileRow` type became `FileStat`.
+
+Decisions:
+- Decision: the client is generated from the backend's working proto before it is committed.
+  Reason: the owner asked to prototype fast. Run `mise run ui:proto` again when the backend commits.
+- Decision: an unserved route shows the fallback. Any other error is shown as an error.
+  Reason: an older ahto keeps working, and a real failure is not hidden.
+
+Proof (2026-11-23):
+- `mise run ui:check`: tsc, lint and 37 tests pass.
+  - A new test drives `fileRows` through both paths (stats, and the walk when the route is not
+    served).
+  - It also checks `runQuery`'s JSON rows and the unserved test, and the lake's language in
+    `languageOf`.
+- `mise run ui:build` is green.
+- Live: the running ahto on :8081 still answers `not_found` for all four routes, so the
+  workbench shows the fallbacks today.
+
+Known gaps:
+- No browser check yet; the Chrome extension was not connected.
+- GetUpkeep is not used in the pills yet. They still count months from GetActivity.
+- The City does not color by age or commits yet.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -572,3 +631,4 @@ client and two reach it through the genkit and langchaingo plugins. Counts now m
 - 2026-11-23: Canvas board added (v17); Security call path corrected to govulncheck's real trace.
 - 2026-11-23: Canvas board relaid out after the owner's screenshots (v19): no overlap, one-line header.
 - 2026-11-23: owner approved the canvas (v19); chunk 5 built the workbench shell and five lenses (6fd5654).
+- 2026-11-23: chunk 6: go to file and lens keys (15178b6); the backend's four new RPCs wired with fallbacks (0d2decc).
