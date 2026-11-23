@@ -132,12 +132,125 @@ live gateway through a Vite on port 18081: the page, `resolve`, `tree`, `file` f
 (1425 bytes, 72 lines) and its raw bytes (1425) all answered 200. The cache test opens a folder, a
 file and its text, then all three again: 4 requests, not 7. There was no visual check in a browser.
 
-Not done: chunk 4 (paged history, the commit page, live updates from `snapshots/watch`). On
-2026-11-23 the live lake answered every `history` call with no commits and every `file` call with no
-owners or co-changes, so the side panel reads "None recorded" there; the panel was checked against
-the test fixture only.
+Chunk 4 was not part of that first round. On 2026-11-23 the live lake answered every `history` call
+with no commits and every `file` call with no owners or co-changes, so the side panel reads "None
+recorded" there. The panel was checked against the test fixture only.
+
+### Chunk 4: history, the commit page and live updates (2026-11-23, 526ff85)
+
+Asked: a history page for a path, paged with `page_token`; a commit page; live updates from
+`snapshots/watch` that refresh only the mutable lookups; History links from the tree and file pages;
+the commit in their header linking to its commit page; and one Reload hook instead of two.
+
+Built:
+
+- **History**, at `#/code/<repo>/commits/<ref>/<path>`, is in `src/views/code-history.tsx`.
+  - It lists the commits that changed the path, newest first.
+  - Each row has the short id and the subject (both link to the commit), the author and a relative
+    time. The full time is in the tooltip.
+  - Pages hold 50 commits. "Load more" sends `next_page_token` and appends the next page. A commit
+    already on screen is not repeated, in case the page boundary moved under a new snapshot.
+  - The root is asked as `path=.`, because the API refuses an empty path.
+  - The crumbs link to the history of each folder above.
+  - Resolve gives the path's kind, which picks the "View the file" or "Browse the folder" link. A
+    path that is gone at that ref gets no link.
+- **Commit**, at `#/code/<repo>/commit/<id>`, is in the same file.
+  - It shows the subject as the title and the full id under it.
+  - The body of the message is shown in mono.
+  - It shows the author and committer, each with a relative time; the email is in the tooltip.
+  - Parents link to their commit pages. A commit with no parents says it is the first.
+  - The tree links to the folder view at that commit, and "Browse files" and "History" link from
+    that commit too.
+  - Changed files show their status (added, deleted, modified or type changed) and any mode change.
+    Each links to the file at that commit; a deleted file links to it at the first parent.
+  - With no changes recorded it says "The lake has not recorded this commit's changed files yet."
+- **Links**. The tree and file headers have a History button for the current path. The commit pill
+  in the header links to the commit page, and so does the commit in the file's side panel.
+- **Lazy loading**. Both pages are loaded on first visit through `React.lazy`, as a chunk of 9 KB
+  (3.1 KB gzipped). The main chunk went from 502 KB to 506 KB; the live code and the links account
+  for the difference.
+- **Live updates** are in `src/source.ts` (`watchSnapshots`, `followLake`, `refreshSource`) and
+  `LakeLive` in `src/views/code.tsx`.
+  - The app opens one WatchSnapshots stream, as SSE through `/api`, for as long as it is open, so
+    Home, the sidebar and the code pages all follow it.
+  - The first manifest is where the tab starts. A different `manifest_seq`, or a repository whose
+    snapshot changed, counts as a move.
+  - A move calls `refreshSource()`. It forgets the resolved refs and the repositories list, then
+    bumps a generation counter.
+  - Pages that resolve a ref or list repositories go through `useSourceLoad`, which adds the
+    generation to the useLoad key, so they read again. Because useLoad keeps the last data while it
+    reloads, nothing flashes.
+  - Answers by full commit id stay cached, so the second read of a tree, file or commit costs no
+    request.
+  - An amber "updated" chip shows for 6 seconds next to the status (Simple mode) or in the frame's
+    actions (Dev mode). Its tooltip gives the manifest seq and the time.
+  - A dropped stream is closed and reopened after 1 s, 2 s, 4 s and so on, up to 30 s. The wait
+    goes back to 1 s once a manifest arrives. The app's unmount closes the stream and cancels any
+    pending retry.
+- **One Reload**. `useReload(reload, title)` in `src/pages.tsx` replaces the copies in
+  `views/home.tsx` and `views/code.tsx`. Home's Reload reads the gateway and calls `refreshSource()`.
+  Services reads only the gateway. The code pages call `refreshSource(repo)`.
+
+Decisions and why:
+
+- **Empty history pages are not cached.** Pages with commits are kept by address, like any answer by
+  commit id. An empty page is not kept: today the lake has no `changes` rows, so every page is
+  empty, and the crawler may fill it later without the commit changing.
+- **Any manifest change refreshes every repository.** Watch identifies repositories by UUID, while
+  routes and the ref cache use names. Mapping one to the other would cost a request for little gain,
+  because forgetting the refs is cheap and the immutable answers stay.
+- **The backoff is our own.** EventSource retries by itself, but with no backoff, so we close it on
+  error and decide ourselves when to reopen. Tests inject the connect and wait functions, so the
+  logic runs without EventSource or timers.
+- **A commit id must be in full.** Resolve does not expand a short commit id (on 2026-11-23,
+  `rev=7f05d217` gave not_found, "nor a full object id"). The commit page therefore passes a full id
+  straight to GetCommit and resolves anything else as a ref, which works for branch and tag names.
+  The server's error is shown as is.
+
+Empty states as built:
+
+| Page or panel | When | Shows |
+| --- | --- | --- |
+| History | No commits recorded | "No history in the lake for this path yet." |
+| History | No more pages | No "Load more" button |
+| Commit | No `changes` | "The lake has not recorded this commit's changed files yet." |
+| Commit | No parents | "None: the first commit" |
+
+Proof on 2026-11-23:
+
+- `mise run ui:check` passes, with tsc and 33 tests. The new tests cover:
+  - Routes: history at the root, a ref with a slash, no line anchor on history, and a commit with a
+    trailing slash.
+  - History: the `.` root, the address and `page_token`, a non-empty page kept, an empty page asked
+    again, and duplicates dropped across pages.
+  - Watch (`test/live.test.ts`):
+    - `lakeMoved`.
+    - Backoff of 1, 2 and 4 seconds, reset after a manifest.
+    - Stop cancels the pending retry and opens nothing more.
+    - `followLake` bumps the generation and tells subscribers.
+    - After a move, HEAD is resolved again but the tree at a commit is not fetched again.
+    - A reconnect that finds the same manifest is not treated as a move.
+- `mise run ui:build` passes.
+- Live, through the running Vite on :8081:
+  - The new and changed modules all answered 200.
+  - `history` for `hello/hello.go` and for `.` returned `{"commits":[],"next_page_token":""}`, so the
+    empty state is what shows today.
+  - `commit` for 7f05d217 returned the author (Rob Findley), the committer (Gopher Robot), parent
+    53021d5c and `changes: []`.
+  - `resolve` for `hello` returned kind `tree`.
+  - `snapshots/watch` sent `manifest_seq` 5 for the one repository.
+- There was no visual check in a browser.
+
+Known limits:
+
+- History and changed files will be empty until the crawler records which files each commit changed.
+  The pages are built against the proto and the tests' fixtures.
+- A short commit id in a commit address is not expanded; it fails with the server's error.
+- Any snapshot change refreshes the refs of every repository, not only the one that moved.
+- The "updated" chip tells you a snapshot arrived, not what changed in it.
 
 ## Status log
 
 - 2026-11-23: opened with `iohr atlas new`; plan, decisions and URL scheme written.
 - 2026-11-23: chunks 1 to 3 built (see Built); chunk 4 left for later.
+- 2026-11-23: chunk 4 built: history, the commit page, live updates and one Reload (526ff85).
