@@ -36,7 +36,8 @@ const (
 type BaseServiceClient interface {
 	// Checks that the gateway is up. Returns the message it was given and the server time.
 	Ping(ctx context.Context, in *PingRequest, opts ...grpc.CallOption) (*PingResponse, error)
-	// Returns the version and the environment of the running gateway.
+	// Returns the version, the environment, the build, the runtime and the listen
+	// settings of the running gateway.
 	GetInfo(ctx context.Context, in *GetInfoRequest, opts ...grpc.CallOption) (*GetInfoResponse, error)
 	// Lists the backends the gateway forwards to, with the services each one serves and
 	// whether its descriptors are loaded.
@@ -111,7 +112,8 @@ type BaseService_WatchClient = grpc.ServerStreamingClient[WatchResponse]
 type BaseServiceServer interface {
 	// Checks that the gateway is up. Returns the message it was given and the server time.
 	Ping(context.Context, *PingRequest) (*PingResponse, error)
-	// Returns the version and the environment of the running gateway.
+	// Returns the version, the environment, the build, the runtime and the listen
+	// settings of the running gateway.
 	GetInfo(context.Context, *GetInfoRequest) (*GetInfoResponse, error)
 	// Lists the backends the gateway forwards to, with the services each one serves and
 	// whether its descriptors are loaded.

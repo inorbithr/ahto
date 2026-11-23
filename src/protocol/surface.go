@@ -3,6 +3,8 @@ package protocol
 import (
 	"net/http"
 	"strings"
+
+	basev1 "github.com/0x19/ahto/src/pb/ahto/base/v1"
 )
 
 // Surface is one way to reach the catalog over HTTP. REST, MCP, JSON-RPC and the
@@ -121,4 +123,17 @@ func (g *Gateway) mount(mux *http.ServeMux) {
 		}
 		mux.Handle(m.At, h)
 	}
+}
+
+// surfaceList is Surfaces for the base service's GetInfo, with grpc, which has no
+// path, when it is on.
+func (g *Gateway) surfaceList() []*basev1.Surface {
+	var out []*basev1.Surface
+	for _, m := range g.Surfaces() {
+		out = append(out, &basev1.Surface{Name: m.Name(), Path: m.At})
+	}
+	if g.enabled(SurfaceGRPC) {
+		out = append(out, &basev1.Surface{Name: SurfaceGRPC})
+	}
+	return out
 }

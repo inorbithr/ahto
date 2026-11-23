@@ -139,9 +139,13 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 		return nil, fmt.Errorf("protocol: base service: %w", err)
 	}
 	locals := append([]Local{{
-		Name:  BaseBackend,
-		Desc:  &basev1.BaseService_ServiceDesc,
-		Impl:  &base.Service{Version: opts.Version, Environment: opts.Environment, Backends: g.Backends},
+		Name: BaseBackend,
+		Desc: &basev1.BaseService_ServiceDesc,
+		Impl: &base.Service{
+			Version: opts.Version, Environment: opts.Environment, Backends: g.Backends,
+			Started: time.Now(), Listen: settings.Listen, AllowRemote: settings.AllowRemote,
+			TLS: settings.TLS.CertFile != "", Surfaces: g.surfaceList,
+		},
 		Files: files,
 	}}, opts.Local...)
 	lis := bufconn.Listen(1 << 20)

@@ -5,6 +5,8 @@ package base
 
 import (
 	"context"
+	"runtime"
+	"runtime/debug"
 	"time"
 
 	"google.golang.org/grpc"
@@ -28,6 +30,13 @@ type Service struct {
 
 	// Version and Environment are what GetInfo answers.
 	Version, Environment string
+	// Started is when the process started, for GetInfo. Zero leaves it out.
+	Started time.Time
+	// Listen, AllowRemote, TLS and Surfaces are the gateway's listen settings, for
+	// GetInfo. Surfaces is called on every GetInfo; nil means none.
+	Listen           string
+	AllowRemote, TLS bool
+	Surfaces         func() []*basev1.Surface
 	// Backends answers ListServices. Nil means no backends.
 	Backends func() []*basev1.Backend
 	// Now is the clock. Nil means time.Now.
@@ -47,9 +56,31 @@ func (s *Service) Ping(_ context.Context, req *basev1.PingRequest) (*basev1.Ping
 	return &basev1.PingResponse{Message: req.GetMessage(), Time: s.now()}, nil
 }
 
-// GetInfo returns the version and the environment of the gateway.
+// GetInfo returns the version, the environment, the build and the runtime of the
+// gateway, and where it listens.
 func (s *Service) GetInfo(context.Context, *basev1.GetInfoRequest) (*basev1.GetInfoResponse, error) {
-	return &basev1.GetInfoResponse{Version: s.Version, Environment: s.Environment}, nil
+	out := &basev1.GetInfoResponse{
+		Version: s.Version, Environment: s.Environment,
+		GoVersion: runtime.Version(), Os: runtime.GOOS, Arch: runtime.GOARCH,
+		Listen: s.Listen, AllowRemote: s.AllowRemote, Tls: s.TLS,
+	}
+	if !s.Started.IsZero() {
+		out.StartedAt = s.Started.UTC().Format(time.RFC3339)
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		for _, kv := range bi.Settings {
+			switch kv.Key {
+			case "vcs.revision":
+				out.Commit = kv.Value
+			case "vcs.time":
+				out.BuildTime = kv.Value
+			}
+		}
+	}
+	if s.Surfaces != nil {
+		out.Surfaces = s.Surfaces()
+	}
+	return out, nil
 }
 
 // ListServices returns the backends of the gateway and whether each is ready.

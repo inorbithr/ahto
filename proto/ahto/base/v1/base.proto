@@ -15,7 +15,8 @@ service BaseService {
     option (google.api.http) = {get: "/v1/base/ping"};
   }
 
-  // Returns the version and the environment of the running gateway.
+  // Returns the version, the environment, the build, the runtime and the listen
+  // settings of the running gateway.
   rpc GetInfo(GetInfoRequest) returns (GetInfoResponse) {
     option (google.api.http) = {get: "/v1/base/info"};
   }
@@ -59,6 +60,35 @@ message GetInfoResponse {
   string version = 1;
   // The environment it runs in: development, test, staging or production.
   string environment = 2;
+  // The Go release the binary was built with, for example "go1.26.0".
+  string go_version = 3;
+  // The operating system and the architecture it runs on, as Go names them:
+  // "darwin" and "arm64".
+  string os = 4;
+  string arch = 5;
+  // When the gateway process started, RFC 3339 in UTC.
+  string started_at = 6;
+  // The commit and the commit time the binary was built from, when the build stamped
+  // them (go build in a git checkout). Empty otherwise: scripts/build.sh and go run
+  // leave them out, and the version then carries the commit.
+  string commit = 7;
+  string build_time = 8;
+  // The address the gateway listens on, host:port (protocol.listen).
+  string listen = 9;
+  // Whether the gateway accepts calls from other machines (protocol.allow_remote).
+  bool allow_remote = 10;
+  // Whether it serves HTTPS (protocol.tls).
+  bool tls = 11;
+  // The surfaces that are on, by name, with the path each one is mounted at.
+  repeated Surface surfaces = 12;
+}
+
+// Surface is one way the gateway is reached: "mcp", "rest", "grpc" and so on.
+message Surface {
+  // The key under protocol.surfaces.
+  string name = 1;
+  // Where it is mounted. Empty for grpc, which is told by its content type.
+  string path = 2;
 }
 
 // ListServicesRequest is the input of ListServices.

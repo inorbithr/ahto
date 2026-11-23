@@ -1,6 +1,7 @@
 package base
 
 import (
+	"runtime"
 	"testing"
 	"time"
 
@@ -23,5 +24,34 @@ func TestUnary(t *testing.T) {
 	list, err := s.ListServices(t.Context(), &basev1.ListServicesRequest{})
 	if err != nil || len(list.GetBackends()) != 1 {
 		t.Errorf("services: %v, %v", list, err)
+	}
+}
+
+func TestGetInfoBuildAndRuntime(t *testing.T) {
+	started := time.Date(2026, 11, 23, 9, 30, 0, 0, time.FixedZone("CET", 3600))
+	s := &Service{Version: "dev", Environment: "development", Started: started,
+		Listen: "127.0.0.1:8080", TLS: true,
+		Surfaces: func() []*basev1.Surface { return []*basev1.Surface{{Name: "mcp", Path: "/mcp"}, {Name: "grpc"}} }}
+	info, err := s.GetInfo(t.Context(), &basev1.GetInfoRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.GetGoVersion() != runtime.Version() || info.GetOs() != runtime.GOOS || info.GetArch() != runtime.GOARCH {
+		t.Errorf("runtime: %q %q %q", info.GetGoVersion(), info.GetOs(), info.GetArch())
+	}
+	if info.GetStartedAt() != "2026-11-23T08:30:00Z" {
+		t.Errorf("started_at = %q, want UTC", info.GetStartedAt())
+	}
+	if info.GetListen() != "127.0.0.1:8080" || info.GetAllowRemote() || !info.GetTls() {
+		t.Errorf("listen: %q remote %v tls %v", info.GetListen(), info.GetAllowRemote(), info.GetTls())
+	}
+	if got := info.GetSurfaces(); len(got) != 2 || got[0].GetPath() != "/mcp" || got[1].GetName() != "grpc" {
+		t.Errorf("surfaces: %v", got)
+	}
+
+	// No start time and no surfaces: both are left out, not invented.
+	empty, _ := (&Service{}).GetInfo(t.Context(), &basev1.GetInfoRequest{})
+	if empty.GetStartedAt() != "" || len(empty.GetSurfaces()) != 0 {
+		t.Errorf("empty: %v", empty)
 	}
 }

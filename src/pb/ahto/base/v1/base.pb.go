@@ -169,7 +169,28 @@ type GetInfoResponse struct {
 	// The build version of the gateway.
 	Version string `protobuf:"bytes,1,opt,name=version,proto3" json:"version,omitempty"`
 	// The environment it runs in: development, test, staging or production.
-	Environment   string `protobuf:"bytes,2,opt,name=environment,proto3" json:"environment,omitempty"`
+	Environment string `protobuf:"bytes,2,opt,name=environment,proto3" json:"environment,omitempty"`
+	// The Go release the binary was built with, for example "go1.26.0".
+	GoVersion string `protobuf:"bytes,3,opt,name=go_version,json=goVersion,proto3" json:"go_version,omitempty"`
+	// The operating system and the architecture it runs on, as Go names them:
+	// "darwin" and "arm64".
+	Os   string `protobuf:"bytes,4,opt,name=os,proto3" json:"os,omitempty"`
+	Arch string `protobuf:"bytes,5,opt,name=arch,proto3" json:"arch,omitempty"`
+	// When the gateway process started, RFC 3339 in UTC.
+	StartedAt string `protobuf:"bytes,6,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
+	// The commit and the commit time the binary was built from, when the build stamped
+	// them (go build in a git checkout). Empty otherwise: scripts/build.sh and go run
+	// leave them out, and the version then carries the commit.
+	Commit    string `protobuf:"bytes,7,opt,name=commit,proto3" json:"commit,omitempty"`
+	BuildTime string `protobuf:"bytes,8,opt,name=build_time,json=buildTime,proto3" json:"build_time,omitempty"`
+	// The address the gateway listens on, host:port (protocol.listen).
+	Listen string `protobuf:"bytes,9,opt,name=listen,proto3" json:"listen,omitempty"`
+	// Whether the gateway accepts calls from other machines (protocol.allow_remote).
+	AllowRemote bool `protobuf:"varint,10,opt,name=allow_remote,json=allowRemote,proto3" json:"allow_remote,omitempty"`
+	// Whether it serves HTTPS (protocol.tls).
+	Tls bool `protobuf:"varint,11,opt,name=tls,proto3" json:"tls,omitempty"`
+	// The surfaces that are on, by name, with the path each one is mounted at.
+	Surfaces      []*Surface `protobuf:"bytes,12,rep,name=surfaces,proto3" json:"surfaces,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -218,6 +239,131 @@ func (x *GetInfoResponse) GetEnvironment() string {
 	return ""
 }
 
+func (x *GetInfoResponse) GetGoVersion() string {
+	if x != nil {
+		return x.GoVersion
+	}
+	return ""
+}
+
+func (x *GetInfoResponse) GetOs() string {
+	if x != nil {
+		return x.Os
+	}
+	return ""
+}
+
+func (x *GetInfoResponse) GetArch() string {
+	if x != nil {
+		return x.Arch
+	}
+	return ""
+}
+
+func (x *GetInfoResponse) GetStartedAt() string {
+	if x != nil {
+		return x.StartedAt
+	}
+	return ""
+}
+
+func (x *GetInfoResponse) GetCommit() string {
+	if x != nil {
+		return x.Commit
+	}
+	return ""
+}
+
+func (x *GetInfoResponse) GetBuildTime() string {
+	if x != nil {
+		return x.BuildTime
+	}
+	return ""
+}
+
+func (x *GetInfoResponse) GetListen() string {
+	if x != nil {
+		return x.Listen
+	}
+	return ""
+}
+
+func (x *GetInfoResponse) GetAllowRemote() bool {
+	if x != nil {
+		return x.AllowRemote
+	}
+	return false
+}
+
+func (x *GetInfoResponse) GetTls() bool {
+	if x != nil {
+		return x.Tls
+	}
+	return false
+}
+
+func (x *GetInfoResponse) GetSurfaces() []*Surface {
+	if x != nil {
+		return x.Surfaces
+	}
+	return nil
+}
+
+// Surface is one way the gateway is reached: "mcp", "rest", "grpc" and so on.
+type Surface struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The key under protocol.surfaces.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Where it is mounted. Empty for grpc, which is told by its content type.
+	Path          string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Surface) Reset() {
+	*x = Surface{}
+	mi := &file_ahto_base_v1_base_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Surface) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Surface) ProtoMessage() {}
+
+func (x *Surface) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_base_v1_base_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Surface.ProtoReflect.Descriptor instead.
+func (*Surface) Descriptor() ([]byte, []int) {
+	return file_ahto_base_v1_base_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *Surface) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Surface) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
 // ListServicesRequest is the input of ListServices.
 type ListServicesRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -227,7 +373,7 @@ type ListServicesRequest struct {
 
 func (x *ListServicesRequest) Reset() {
 	*x = ListServicesRequest{}
-	mi := &file_ahto_base_v1_base_proto_msgTypes[4]
+	mi := &file_ahto_base_v1_base_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -239,7 +385,7 @@ func (x *ListServicesRequest) String() string {
 func (*ListServicesRequest) ProtoMessage() {}
 
 func (x *ListServicesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_base_v1_base_proto_msgTypes[4]
+	mi := &file_ahto_base_v1_base_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -252,7 +398,7 @@ func (x *ListServicesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListServicesRequest.ProtoReflect.Descriptor instead.
 func (*ListServicesRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_base_v1_base_proto_rawDescGZIP(), []int{4}
+	return file_ahto_base_v1_base_proto_rawDescGZIP(), []int{5}
 }
 
 // ListServicesResponse is the output of ListServices.
@@ -266,7 +412,7 @@ type ListServicesResponse struct {
 
 func (x *ListServicesResponse) Reset() {
 	*x = ListServicesResponse{}
-	mi := &file_ahto_base_v1_base_proto_msgTypes[5]
+	mi := &file_ahto_base_v1_base_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -278,7 +424,7 @@ func (x *ListServicesResponse) String() string {
 func (*ListServicesResponse) ProtoMessage() {}
 
 func (x *ListServicesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_base_v1_base_proto_msgTypes[5]
+	mi := &file_ahto_base_v1_base_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -291,7 +437,7 @@ func (x *ListServicesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListServicesResponse.ProtoReflect.Descriptor instead.
 func (*ListServicesResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_base_v1_base_proto_rawDescGZIP(), []int{5}
+	return file_ahto_base_v1_base_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *ListServicesResponse) GetBackends() []*Backend {
@@ -320,7 +466,7 @@ type Backend struct {
 
 func (x *Backend) Reset() {
 	*x = Backend{}
-	mi := &file_ahto_base_v1_base_proto_msgTypes[6]
+	mi := &file_ahto_base_v1_base_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -332,7 +478,7 @@ func (x *Backend) String() string {
 func (*Backend) ProtoMessage() {}
 
 func (x *Backend) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_base_v1_base_proto_msgTypes[6]
+	mi := &file_ahto_base_v1_base_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -345,7 +491,7 @@ func (x *Backend) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Backend.ProtoReflect.Descriptor instead.
 func (*Backend) Descriptor() ([]byte, []int) {
-	return file_ahto_base_v1_base_proto_rawDescGZIP(), []int{6}
+	return file_ahto_base_v1_base_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Backend) GetName() string {
@@ -396,7 +542,7 @@ type WatchRequest struct {
 
 func (x *WatchRequest) Reset() {
 	*x = WatchRequest{}
-	mi := &file_ahto_base_v1_base_proto_msgTypes[7]
+	mi := &file_ahto_base_v1_base_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -408,7 +554,7 @@ func (x *WatchRequest) String() string {
 func (*WatchRequest) ProtoMessage() {}
 
 func (x *WatchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_base_v1_base_proto_msgTypes[7]
+	mi := &file_ahto_base_v1_base_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -421,7 +567,7 @@ func (x *WatchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchRequest.ProtoReflect.Descriptor instead.
 func (*WatchRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_base_v1_base_proto_rawDescGZIP(), []int{7}
+	return file_ahto_base_v1_base_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *WatchRequest) GetCount() int32 {
@@ -451,7 +597,7 @@ type WatchResponse struct {
 
 func (x *WatchResponse) Reset() {
 	*x = WatchResponse{}
-	mi := &file_ahto_base_v1_base_proto_msgTypes[8]
+	mi := &file_ahto_base_v1_base_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -463,7 +609,7 @@ func (x *WatchResponse) String() string {
 func (*WatchResponse) ProtoMessage() {}
 
 func (x *WatchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_base_v1_base_proto_msgTypes[8]
+	mi := &file_ahto_base_v1_base_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -476,7 +622,7 @@ func (x *WatchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchResponse.ProtoReflect.Descriptor instead.
 func (*WatchResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_base_v1_base_proto_rawDescGZIP(), []int{8}
+	return file_ahto_base_v1_base_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *WatchResponse) GetSequence() int32 {
@@ -503,10 +649,27 @@ const file_ahto_base_v1_base_proto_rawDesc = "" +
 	"\fPingResponse\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
 	"\x04time\x18\x02 \x01(\tR\x04time\"\x10\n" +
-	"\x0eGetInfoRequest\"M\n" +
+	"\x0eGetInfoRequest\"\xe6\x02\n" +
 	"\x0fGetInfoResponse\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12 \n" +
-	"\venvironment\x18\x02 \x01(\tR\venvironment\"\x15\n" +
+	"\venvironment\x18\x02 \x01(\tR\venvironment\x12\x1d\n" +
+	"\n" +
+	"go_version\x18\x03 \x01(\tR\tgoVersion\x12\x0e\n" +
+	"\x02os\x18\x04 \x01(\tR\x02os\x12\x12\n" +
+	"\x04arch\x18\x05 \x01(\tR\x04arch\x12\x1d\n" +
+	"\n" +
+	"started_at\x18\x06 \x01(\tR\tstartedAt\x12\x16\n" +
+	"\x06commit\x18\a \x01(\tR\x06commit\x12\x1d\n" +
+	"\n" +
+	"build_time\x18\b \x01(\tR\tbuildTime\x12\x16\n" +
+	"\x06listen\x18\t \x01(\tR\x06listen\x12!\n" +
+	"\fallow_remote\x18\n" +
+	" \x01(\bR\vallowRemote\x12\x10\n" +
+	"\x03tls\x18\v \x01(\bR\x03tls\x121\n" +
+	"\bsurfaces\x18\f \x03(\v2\x15.ahto.base.v1.SurfaceR\bsurfaces\"1\n" +
+	"\aSurface\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\"\x15\n" +
 	"\x13ListServicesRequest\"I\n" +
 	"\x14ListServicesResponse\x121\n" +
 	"\bbackends\x18\x01 \x03(\v2\x15.ahto.base.v1.BackendR\bbackends\"\x7f\n" +
@@ -541,33 +704,35 @@ func file_ahto_base_v1_base_proto_rawDescGZIP() []byte {
 	return file_ahto_base_v1_base_proto_rawDescData
 }
 
-var file_ahto_base_v1_base_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_ahto_base_v1_base_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_ahto_base_v1_base_proto_goTypes = []any{
 	(*PingRequest)(nil),          // 0: ahto.base.v1.PingRequest
 	(*PingResponse)(nil),         // 1: ahto.base.v1.PingResponse
 	(*GetInfoRequest)(nil),       // 2: ahto.base.v1.GetInfoRequest
 	(*GetInfoResponse)(nil),      // 3: ahto.base.v1.GetInfoResponse
-	(*ListServicesRequest)(nil),  // 4: ahto.base.v1.ListServicesRequest
-	(*ListServicesResponse)(nil), // 5: ahto.base.v1.ListServicesResponse
-	(*Backend)(nil),              // 6: ahto.base.v1.Backend
-	(*WatchRequest)(nil),         // 7: ahto.base.v1.WatchRequest
-	(*WatchResponse)(nil),        // 8: ahto.base.v1.WatchResponse
+	(*Surface)(nil),              // 4: ahto.base.v1.Surface
+	(*ListServicesRequest)(nil),  // 5: ahto.base.v1.ListServicesRequest
+	(*ListServicesResponse)(nil), // 6: ahto.base.v1.ListServicesResponse
+	(*Backend)(nil),              // 7: ahto.base.v1.Backend
+	(*WatchRequest)(nil),         // 8: ahto.base.v1.WatchRequest
+	(*WatchResponse)(nil),        // 9: ahto.base.v1.WatchResponse
 }
 var file_ahto_base_v1_base_proto_depIdxs = []int32{
-	6, // 0: ahto.base.v1.ListServicesResponse.backends:type_name -> ahto.base.v1.Backend
-	0, // 1: ahto.base.v1.BaseService.Ping:input_type -> ahto.base.v1.PingRequest
-	2, // 2: ahto.base.v1.BaseService.GetInfo:input_type -> ahto.base.v1.GetInfoRequest
-	4, // 3: ahto.base.v1.BaseService.ListServices:input_type -> ahto.base.v1.ListServicesRequest
-	7, // 4: ahto.base.v1.BaseService.Watch:input_type -> ahto.base.v1.WatchRequest
-	1, // 5: ahto.base.v1.BaseService.Ping:output_type -> ahto.base.v1.PingResponse
-	3, // 6: ahto.base.v1.BaseService.GetInfo:output_type -> ahto.base.v1.GetInfoResponse
-	5, // 7: ahto.base.v1.BaseService.ListServices:output_type -> ahto.base.v1.ListServicesResponse
-	8, // 8: ahto.base.v1.BaseService.Watch:output_type -> ahto.base.v1.WatchResponse
-	5, // [5:9] is the sub-list for method output_type
-	1, // [1:5] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	4, // 0: ahto.base.v1.GetInfoResponse.surfaces:type_name -> ahto.base.v1.Surface
+	7, // 1: ahto.base.v1.ListServicesResponse.backends:type_name -> ahto.base.v1.Backend
+	0, // 2: ahto.base.v1.BaseService.Ping:input_type -> ahto.base.v1.PingRequest
+	2, // 3: ahto.base.v1.BaseService.GetInfo:input_type -> ahto.base.v1.GetInfoRequest
+	5, // 4: ahto.base.v1.BaseService.ListServices:input_type -> ahto.base.v1.ListServicesRequest
+	8, // 5: ahto.base.v1.BaseService.Watch:input_type -> ahto.base.v1.WatchRequest
+	1, // 6: ahto.base.v1.BaseService.Ping:output_type -> ahto.base.v1.PingResponse
+	3, // 7: ahto.base.v1.BaseService.GetInfo:output_type -> ahto.base.v1.GetInfoResponse
+	6, // 8: ahto.base.v1.BaseService.ListServices:output_type -> ahto.base.v1.ListServicesResponse
+	9, // 9: ahto.base.v1.BaseService.Watch:output_type -> ahto.base.v1.WatchResponse
+	6, // [6:10] is the sub-list for method output_type
+	2, // [2:6] is the sub-list for method input_type
+	2, // [2:2] is the sub-list for extension type_name
+	2, // [2:2] is the sub-list for extension extendee
+	0, // [0:2] is the sub-list for field type_name
 }
 
 func init() { file_ahto_base_v1_base_proto_init() }
@@ -581,7 +746,7 @@ func file_ahto_base_v1_base_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ahto_base_v1_base_proto_rawDesc), len(file_ahto_base_v1_base_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   9,
+			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
