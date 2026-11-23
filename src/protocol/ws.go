@@ -1,0 +1,178 @@
+package protocol
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"sync"
+
+	"github.com/coder/websocket"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/0x19/ahto/src/protocol/transcode"
+)
+
+// MaxSocketCalls is how many calls one WebSocket connection may have open at once.
+const MaxSocketCalls = 64
+
+// Frame types of the WebSocket surface.
+const (
+	FrameCall   = "call"   // client: start a call
+	FrameCancel = "cancel" // client: stop a call
+	FrameData   = "data"   // server: one answer
+	FrameEnd    = "end"    // server: the call ended well
+	FrameError  = "error"  // server: the call failed, or the frame was refused
+)
+
+// Frame is one JSON text message of the WebSocket surface. The client sends "call"
+// with an id of its own, the name of an rpc (any name Lookup takes) and the request
+// message as Body, and may send "cancel" with the same id. The server answers every
+// call with zero or more "data" frames, then one "end" or one "error". Many calls run
+// on one connection at the same time; a server stream is not cut by protocol.streams.
+type Frame struct {
+	Type  string          `json:"type"`
+	ID    string          `json:"id,omitempty"`
+	Rpc   string          `json:"rpc,omitempty"`
+	Body  json.RawMessage `json:"body,omitempty"`
+	Error *Problem        `json:"error,omitempty"`
+}
+
+// wsHandler serves the WebSocket surface.
+func (g *Gateway) wsHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The guard already checked Host and Origin, or allow_remote turned that off.
+		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		if err != nil {
+			return // Accept answered
+		}
+		defer func() { _ = c.CloseNow() }()
+		c.SetReadLimit(MaxBodyBytes)
+
+		// The server does not close a taken-over connection when it stops; the gateway does.
+		ctx, cancel := context.WithCancel(r.Context())
+		stop := context.AfterFunc(g.ctx, cancel)
+		var (
+			mu    sync.Mutex
+			calls = map[string]context.CancelFunc{}
+			wg    sync.WaitGroup
+		)
+		defer func() {
+			stop()
+			cancel()
+			wg.Wait()
+		}()
+
+		send := func(f Frame) bool {
+			raw, err := json.Marshal(f)
+			return err == nil && c.Write(ctx, websocket.MessageText, raw) == nil
+		}
+		refuse := func(id string, code codes.Code, msg string) {
+			p := FromError(status.Error(code, msg))
+			send(Frame{Type: FrameError, ID: id, Error: &p})
+		}
+
+		for {
+			kind, data, err := c.Read(ctx)
+			if err != nil {
+				return
+			}
+			var f Frame
+			if kind != websocket.MessageText || json.Unmarshal(data, &f) != nil {
+				refuse("", codes.InvalidArgument, "a frame is a JSON text message")
+				continue
+			}
+			switch f.Type {
+			case FrameCancel:
+				mu.Lock()
+				if stopCall := calls[f.ID]; stopCall != nil {
+					stopCall()
+				}
+				mu.Unlock()
+			case FrameCall:
+				rpc, ok := g.Lookup(f.Rpc)
+				if f.ID == "" {
+					refuse("", codes.InvalidArgument, "a call needs an id")
+					continue
+				}
+				if !ok {
+					refuse(f.ID, codes.NotFound, "no rpc has the name "+f.Rpc)
+					continue
+				}
+				req, err := Decode(rpc, f.Body)
+				if err != nil {
+					p := FromError(err)
+					send(Frame{Type: FrameError, ID: f.ID, Error: &p})
+					continue
+				}
+				cctx, stopCall := context.WithCancel(ctx)
+				mu.Lock()
+				_, taken := calls[f.ID]
+				full := len(calls) >= MaxSocketCalls
+				if !taken && !full {
+					calls[f.ID] = stopCall
+				}
+				mu.Unlock()
+				if taken || full {
+					stopCall()
+					if taken {
+						refuse(f.ID, codes.AlreadyExists, "a call with this id is open")
+					} else {
+						refuse(f.ID, codes.ResourceExhausted, "too many calls are open on this connection")
+					}
+					continue
+				}
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					err := g.relay(cctx, SurfaceWS, rpc, req, func(out []byte) bool {
+						return send(Frame{Type: FrameData, ID: f.ID, Body: out})
+					})
+					// The id is free before the last frame goes out, so the client can reuse it.
+					mu.Lock()
+					delete(calls, f.ID)
+					mu.Unlock()
+					stopCall()
+					if err != nil {
+						p := FromError(err)
+						send(Frame{Type: FrameError, ID: f.ID, Error: &p})
+						return
+					}
+					send(Frame{Type: FrameEnd, ID: f.ID})
+				}()
+			default:
+				refuse(f.ID, codes.InvalidArgument, `the type of a frame is "call" or "cancel"`)
+			}
+		}
+	})
+}
+
+// relay forwards one call and hands every answer, as protobuf JSON, to emit, until the
+// call ends or emit returns false. It is the streaming twin of Call: nothing is
+// collected and no stream limit applies.
+func (g *Gateway) relay(ctx context.Context, surface string, rpc *transcode.Rpc, req proto.Message, emit func([]byte) bool) error {
+	call, err := g.Invoke(ctx, surface, rpc, req)
+	if err != nil {
+		return err
+	}
+	defer call.Close()
+	for {
+		msg, err := call.Recv()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		out, err := transcode.ToJSON(msg)
+		if err != nil {
+			return err
+		}
+		if !emit(out) {
+			return status.Error(codes.Canceled, "the caller went away")
+		}
+	}
+}

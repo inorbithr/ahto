@@ -53,14 +53,9 @@ func (g *Gateway) OpenAPI() map[string]any {
 				params = append(params, map[string]any{"name": f, "in": "path", "required": true, "schema": map[string]any{"type": "string"}})
 			}
 			// What the path and the body do not fill comes from the query string.
-			fields := rpc.Method.Input().Fields()
-			for j := 0; b.Body != "*" && j < fields.Len(); j++ {
-				fd := fields.Get(j)
-				name := string(fd.Name())
-				if name == b.Body || slices.Contains(inPath, name) || fd.IsMap() || (fd.Kind() == protoreflect.MessageKind && fd.Message().Fields().Len() > 0 && !strings.HasPrefix(string(fd.Message().FullName()), "google.protobuf.")) {
-					continue
-				}
-				params = append(params, map[string]any{"name": name, "in": "query", "schema": props[name]})
+			if b.Body != "*" {
+				skip := append([]string{b.Body}, inPath...)
+				params = append(params, queryParams(rpc.Method.Input(), "", skip, nil)...)
 			}
 			if len(params) > 0 {
 				op["parameters"] = params
@@ -126,4 +121,33 @@ func (g *Gateway) openapiHandler() http.Handler {
 		}
 		writeJSON(w, http.StatusOK, out)
 	})
+}
+
+// queryParams lists the fields of a message as query parameters. A field of a nested
+// message has a dotted name ("page.size"), which is how the REST surface binds it.
+// Maps, lists of messages and a message inside itself cannot be written that way and
+// are left out, as are the names in skip (what the path and the body fill).
+func queryParams(md protoreflect.MessageDescriptor, prefix string, skip []string, inside []protoreflect.FullName) []any {
+	props, _ := transcode.Schema(md)["properties"].(map[string]any)
+	inside = append(inside, md.FullName())
+	var out []any
+	fields := md.Fields()
+	for i := 0; i < fields.Len(); i++ {
+		fd := fields.Get(i)
+		name := prefix + string(fd.Name())
+		if slices.Contains(skip, name) || fd.IsMap() {
+			continue
+		}
+		nested := fd.Kind() == protoreflect.MessageKind && fd.Message().Fields().Len() > 0 &&
+			!strings.HasPrefix(string(fd.Message().FullName()), "google.protobuf.")
+		if !nested {
+			out = append(out, map[string]any{"name": name, "in": "query", "schema": props[string(fd.Name())]})
+			continue
+		}
+		if fd.IsList() || slices.Contains(inside, fd.Message().FullName()) {
+			continue
+		}
+		out = append(out, queryParams(fd.Message(), name+".", skip, inside)...)
+	}
+	return out
 }

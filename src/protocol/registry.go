@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/graphql-go/graphql"
 	"maps"
 	"net"
 	"os"
@@ -75,6 +76,8 @@ type Gateway struct {
 	opts     Options
 	backends []*backend // base first, then by name; the slice never changes
 	inproc   *grpc.Server
+	passthru *grpc.Server // the gRPC surface
+	broker   broker       // the MQTT surface
 	ctx      context.Context
 	cancel   context.CancelFunc
 
@@ -103,6 +106,8 @@ type table struct {
 	backends []backendStatus
 	failed   bool
 	mcp      *mcp.Server
+	methods  map[string]*transcode.Rpc // by gRPC method path, "/pkg.Service/Method"
+	graphql  *graphql.Schema           // nil when the surface is off or the schema did not build
 }
 
 type backendStatus struct {
@@ -125,6 +130,7 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 	}
 	g := &Gateway{settings: settings, opts: opts}
 	g.ctx, g.cancel = context.WithCancel(context.WithoutCancel(ctx))
+	g.passthru = g.newPassthrough()
 
 	// The local services run in this process, on a listener that lives in memory. The
 	// base service is the first of them.
@@ -153,6 +159,13 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 		taken := configured || (i > 0 && slices.ContainsFunc(g.backends, func(o *backend) bool { return o.name == l.Name }))
 		if err == nil && taken {
 			err = errors.New("the name is taken by another backend")
+		}
+		if err == nil {
+			// One in-process server holds every local service, and it takes a gRPC
+			// service name once.
+			if _, twice := g.inproc.GetServiceInfo()[l.Desc.ServiceName]; twice {
+				err = fmt.Errorf("another local service already serves %s", l.Desc.ServiceName)
+			}
 		}
 		if err != nil {
 			g.backends = append(g.backends, &backend{conn: conn})
@@ -192,6 +205,10 @@ func (g *Gateway) Close() {
 	g.cancel()
 	for _, b := range g.backends {
 		_ = b.conn.Close()
+	}
+	g.broker.close()
+	if g.passthru != nil {
+		g.passthru.Stop()
 	}
 	if g.inproc != nil {
 		g.inproc.Stop()
@@ -235,7 +252,7 @@ func (g *Gateway) load(ctx context.Context) {
 		}
 	}
 
-	t := &table{names: map[string]*transcode.Rpc{}}
+	t := &table{names: map[string]*transcode.Rpc{}, methods: map[string]*transcode.Rpc{}}
 	byName := t.names
 	var all []*transcode.Rpc
 	for _, b := range g.backends {
@@ -293,9 +310,11 @@ func (g *Gateway) load(ctx context.Context) {
 		if rpc.Short != "" {
 			byName[rpc.Short] = rpc
 		}
+		t.methods[rpc.FullMethod()] = rpc
 		t.rpcs = append(t.rpcs, rpc)
 	}
 	g.buildMCP(t)
+	g.buildGraphQL(t)
 	g.table.Store(t)
 }
 

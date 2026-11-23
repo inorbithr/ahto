@@ -26,7 +26,13 @@ const MaxBodyBytes = 4 << 20
 //	/mcp           MCP over streamable HTTP
 //	/rpc           JSON-RPC 2.0
 //	/openapi.json  the OpenAPI document of the REST routes
+//	/ws            calls and streams as JSON frames over one WebSocket
+//	/graphql       GraphQL: queries and mutations
+//	/mqtt          MQTT 3.1.1 and 5 over WebSocket: publish to rpc/<name>
 //	/...           the google.api.http routes of the backends
+//
+// A gRPC call (HTTP/2, content type application/grpc) to any path is passed to the
+// backend that has the method, unless the "grpc" surface is off.
 func (g *Gateway) Router() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -34,7 +40,16 @@ func (g *Gateway) Router() http.Handler {
 	})
 	mux.HandleFunc("GET /readyz", g.ready)
 	g.mount(mux)
-	return g.guard(mux)
+	if !g.enabled(SurfaceGRPC) {
+		return g.guard(mux)
+	}
+	return g.guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isGRPC(r) {
+			g.passthru.ServeHTTP(w, r)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	}))
 }
 
 // guard refuses requests that did not start on this machine, unless allow_remote is

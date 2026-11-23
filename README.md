@@ -32,7 +32,7 @@ variables (`log.level` is `AHTO_LOG_LEVEL`), flags.
 Environments: development (default), test, staging, production. The design is in
 `atlas/rfc/0001-how-ahto-is-built.md`.
 
-## Gateway: MCP, REST, JSON-RPC and OpenAPI, no authentication
+## Gateway: MCP, REST, JSON-RPC, WebSocket, GraphQL, MQTT, gRPC and OpenAPI, no authentication
 
 ```sh
 mise run dev          # start it: 127.0.0.1:8080, debug logs; flags after --, e.g. -- --listen 127.0.0.1:9090
@@ -44,7 +44,7 @@ mise run serve        # start it with the settings as they are (config files, AH
 Without mise: `go run ./entrypoint serve`.
 
 `serve` reads every rpc of every registered gRPC backend into one catalog and serves it on
-four surfaces:
+eight surfaces, all on one port:
 
 | Surface | Path | What it is |
 |---|---|---|
@@ -52,6 +52,10 @@ four surfaces:
 | `rest` | `/` | the `google.api.http` routes; a server stream is server-sent events |
 | `jsonrpc` | `/rpc` | JSON-RPC 2.0; `rpc.discover` answers an OpenRPC document |
 | `openapi` | `/openapi.json` | the OpenAPI 3.1 document of the REST routes |
+| `ws` | `/ws` | WebSocket, JSON frames; many calls on one connection, streams as they come |
+| `graphql` | `/graphql` | GraphQL over POST; GET rpcs are queries, the rest are mutations |
+| `mqtt` | `/mqtt` | MQTT 3.1.1 and 5 over WebSocket; publish to `rpc/<name>`, read the reply topic |
+| `grpc` | any path | gRPC on the same port (HTTP/2, content type `application/grpc`) |
 
 `/healthz` says the process is up, `/readyz` lists the backends. With no config there is one
 backend, `base`, which runs in the process (`proto/ahto/base/v1/base.proto`: `Ping`,
@@ -73,9 +77,38 @@ gets no answer. `params` is the request message as an object. Errors: -32700 not
 -32600 not a call, -32601 unknown method, -32602 bad params, -32000 the call failed (the
 problem is in `data`). A server stream answers as `{items, truncated, reason}`.
 
+WebSocket: send `{"type":"call","id":"1","rpc":"base.Watch","body":{"count":3}}`; the
+answers are `{"type":"data","id":"1","body":{...}}` frames, then one `end` or one `error`.
+`{"type":"cancel","id":"1"}` stops a call. One connection holds up to 64 open calls.
+
+GraphQL: a field has the tool name of its rpc and the request fields as arguments. A server
+stream answers as `{items, truncated, reason}`. A failure is a GraphQL error with the
+problem code in `extensions.code`. There are no subscriptions.
+
+```sh
+curl 127.0.0.1:8080/graphql -H 'content-type: application/json' \
+  -d '{"query":"{ base_ping(message: \"hi\") { message } }"}'
+```
+
+MQTT: connect a client to `ws://127.0.0.1:8080/mqtt` and publish the request message as JSON
+to `rpc/<name>` (`rpc/base.Ping`). The answer goes to the response topic of the request
+(MQTT 5), or to `rpc/<name>/reply`, with the correlation data of the request and a user
+property `status`: `ok`, or for a stream `data` then `end`, or `error`. Without a response
+topic a stream ends on `rpc/<name>/end` and a failure goes to `rpc/<name>/error`. A client
+may subscribe to anything and publish only to `rpc/<name>`; a request is never handed to
+other subscribers. The broker is not a general message bus.
+
+gRPC: a gRPC client calls the gateway's port as if it were the backend
+(`grpcurl -plaintext -d '{"message":"hi"}' -proto proto/ahto/base/v1/base.proto -import-path proto 127.0.0.1:8080 ahto.base.v1.BaseService/Ping`).
+The surface does not serve gRPC reflection and does not forward request metadata.
+
+TLS: set `protocol.tls.cert_file` and `protocol.tls.key_file` (both or neither) and every
+surface is served over TLS. Without them the port is plaintext, with HTTP/2 (h2c) for gRPC.
+
 ```yaml
 protocol:
   listen: 127.0.0.1:8080
+  tls: {cert_file: "", key_file: ""}   # both set: every surface over TLS
   services:
     orders:
       address: 127.0.0.1:50051
@@ -89,6 +122,8 @@ protocol:
     timeout: 10s
   surfaces:
     openapi: {enabled: false}
+    mqtt: {enabled: false}
+    grpc: {enabled: false}
     rest: {path: /api/}
   mcp:
     deny: ["orders_delete_*"]   # MCP only, on top of protocol.rpcs
@@ -103,7 +138,7 @@ A Go program that uses ahto as a module extends the gateway through `protocol.Op
 g, err := protocol.New(ctx, settings, protocol.Options{
     // A gRPC service served from inside the process, with no port.
     Local: []protocol.Local{{Name: "orders", Desc: &ordersv1.OrderService_ServiceDesc, Impl: &orders.Service{}}},
-    // A surface of its own, next to the built-in four.
+    // A surface of its own, next to the built-in ones; a built-in name replaces that surface.
     Surfaces: []protocol.Surface{protocol.NewSurface("hello", "/hello", func(g *protocol.Gateway) http.Handler {
         return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
             rpc, _ := g.Lookup("orders.ListOrders")

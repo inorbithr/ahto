@@ -1,0 +1,248 @@
+package protocol
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+	"sync"
+
+	"github.com/coder/websocket"
+	mqtt "github.com/mochi-mqtt/server/v2"
+	"github.com/mochi-mqtt/server/v2/packets"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/0x19/ahto/src/protocol/transcode"
+)
+
+// The MQTT surface: an MQTT 3.1.1 and 5 broker over WebSocket (subprotocol "mqtt").
+//
+// A client calls an rpc by publishing the request message, as JSON, to "rpc/<name>",
+// where <name> is any name Lookup takes. The answer is published to the response topic
+// of the request (MQTT 5), with its correlation data, or to "rpc/<name>/reply" when
+// the request has none. A server stream answers one message per item, up to the limits
+// of protocol.streams, then one message with the status "end". A failure is a Problem.
+//
+// Every answer has the content type application/json and the user property "status":
+// "ok" (the answer of a unary rpc), "data", "end" or "error". Without a response topic
+// the last two go to "rpc/<name>/end" and "rpc/<name>/error".
+//
+// Clients may subscribe to anything and publish only to "rpc/<name>"; a request is not
+// handed to subscribers. There is no authentication: every client sees every answer
+// that goes to a topic it subscribed to.
+
+const (
+	// MQTTTopic is the prefix of the topic of a request.
+	MQTTTopic = "rpc/"
+	// MaxBrokerCalls is how many calls the broker runs at once, for all clients.
+	MaxBrokerCalls = 256
+)
+
+// broker is the MQTT broker of a gateway. It starts with the first connection.
+type broker struct {
+	mu     sync.Mutex
+	srv    *mqtt.Server
+	local  *mqtt.Client
+	closed bool
+	slots  chan struct{}
+}
+
+// start returns the running broker, or an error once the gateway closed.
+func (b *broker) start(g *Gateway) (*mqtt.Server, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return nil, errors.New("the gateway is closed")
+	}
+	if b.srv != nil {
+		return b.srv, nil
+	}
+	caps := mqtt.NewDefaultServerCapabilities()
+	caps.RetainAvailable = 0
+	caps.MaximumPacketSize = MaxBodyBytes
+	srv := mqtt.New(&mqtt.Options{Capabilities: caps, InlineClient: true, Logger: slog.New(slog.DiscardHandler)})
+	if err := srv.AddHook(&mqttHook{g: g}, nil); err != nil {
+		return nil, err
+	}
+	if err := srv.Serve(); err != nil {
+		return nil, err
+	}
+	b.srv, b.local, b.slots = srv, srv.NewClient(nil, "local", "ahto", true), make(chan struct{}, MaxBrokerCalls)
+	return srv, nil
+}
+
+func (b *broker) close() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.closed = true
+	if b.srv != nil {
+		_ = b.srv.Close()
+	}
+}
+
+// mqttHandler serves the MQTT surface.
+func (g *Gateway) mqttHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv, err := g.broker.start(g)
+		if err != nil {
+			writeProblem(w, FromError(status.Error(codes.Unavailable, err.Error())))
+			return
+		}
+		// The guard already checked Host and Origin, or allow_remote turned that off.
+		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"mqtt"}, InsecureSkipVerify: true})
+		if err != nil {
+			return // Accept answered
+		}
+		defer func() { _ = c.CloseNow() }()
+		c.SetReadLimit(MaxBodyBytes)
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		defer context.AfterFunc(g.ctx, cancel)()
+		_ = srv.EstablishConnection("ws", websocket.NetConn(ctx, c, websocket.MessageBinary))
+	})
+}
+
+// mqttHook turns a publish to "rpc/<name>" into a call.
+type mqttHook struct {
+	mqtt.HookBase
+	g *Gateway
+}
+
+func (h *mqttHook) ID() string { return "ahto-rpc" }
+
+func (h *mqttHook) Provides(b byte) bool {
+	return b == mqtt.OnConnectAuthenticate || b == mqtt.OnACLCheck || b == mqtt.OnPublish
+}
+
+// OnConnectAuthenticate lets every client in: the gateway has no authentication.
+func (h *mqttHook) OnConnectAuthenticate(*mqtt.Client, packets.Packet) bool { return true }
+
+// OnACLCheck lets a client read every topic and write only requests.
+func (h *mqttHook) OnACLCheck(_ *mqtt.Client, topic string, write bool) bool {
+	if !write {
+		return true
+	}
+	name, ok := strings.CutPrefix(topic, MQTTTopic)
+	return ok && name != "" && !strings.Contains(name, "/")
+}
+
+// OnPublish runs the call of a request and keeps the request from the subscribers. The
+// answers, which the broker itself publishes, pass.
+func (h *mqttHook) OnPublish(cl *mqtt.Client, pk packets.Packet) (packets.Packet, error) {
+	if cl.Net.Inline {
+		return pk, nil
+	}
+	b := &h.g.broker
+	call := mqttCall{
+		g:           h.g,
+		name:        strings.TrimPrefix(pk.TopicName, MQTTTopic),
+		body:        append([]byte(nil), pk.Payload...),
+		reply:       pk.Properties.ResponseTopic,
+		correlation: append([]byte(nil), pk.Properties.CorrelationData...),
+	}
+	select {
+	case b.slots <- struct{}{}:
+		go func() {
+			defer func() { <-b.slots }()
+			call.run()
+		}()
+	default:
+		go call.fail(status.Error(codes.ResourceExhausted, "the broker runs too many calls"))
+	}
+	return pk, packets.CodeSuccessIgnore
+}
+
+// mqttCall is one request.
+type mqttCall struct {
+	g           *Gateway
+	name        string
+	body        []byte
+	reply       string
+	correlation []byte
+}
+
+// send publishes one answer.
+func (c mqttCall) send(state string, payload []byte) {
+	topic := c.reply
+	if topic == "" {
+		topic = MQTTTopic + c.name + "/reply"
+		if state == "end" || state == "error" {
+			topic = MQTTTopic + c.name + "/" + state
+		}
+	}
+	b := &c.g.broker
+	_ = b.srv.InjectPacket(b.local, packets.Packet{
+		FixedHeader:     packets.FixedHeader{Type: packets.Publish},
+		ProtocolVersion: 5,
+		TopicName:       topic,
+		Payload:         payload,
+		Properties: packets.Properties{
+			ContentType:     "application/json",
+			CorrelationData: c.correlation,
+			User:            []packets.UserProperty{{Key: "status", Val: state}},
+		},
+	})
+}
+
+func (c mqttCall) fail(err error) { c.send("error", FromError(err).JSON()) }
+
+func (c mqttCall) run() {
+	g := c.g
+	rpc, ok := g.Lookup(c.name)
+	if !ok {
+		c.fail(status.Error(codes.NotFound, "no rpc has the name "+c.name))
+		return
+	}
+	req, err := Decode(rpc, c.body)
+	if err != nil {
+		c.fail(err)
+		return
+	}
+	if !rpc.Streaming() {
+		out, err := g.Call(g.ctx, SurfaceMQTT, rpc, req)
+		if err != nil {
+			c.fail(err)
+			return
+		}
+		c.send("ok", out)
+		return
+	}
+	c.stream(rpc, req)
+}
+
+// stream answers a server stream: every item as it comes, under the limits of
+// protocol.streams, then "end" with why it stopped.
+func (c mqttCall) stream(rpc *transcode.Rpc, req proto.Message) {
+	g := c.g
+	limits := g.settings.streams(SurfaceMQTT)
+	ctx, cancel := context.WithTimeout(g.ctx, limits.Timeout)
+	defer cancel()
+	end := struct {
+		Truncated bool   `json:"truncated"`
+		Reason    string `json:"reason,omitempty"`
+	}{}
+	sent := 0
+	err := g.relay(ctx, SurfaceMQTT, rpc, req, func(out []byte) bool {
+		if sent >= limits.MaxItems {
+			end.Truncated, end.Reason = true, "max_items"
+			return false
+		}
+		sent++
+		c.send("data", out)
+		return true
+	})
+	switch {
+	case end.Truncated:
+	case err != nil && ctx.Err() != nil && g.ctx.Err() == nil:
+		end.Truncated, end.Reason = true, "timeout"
+	case err != nil:
+		c.fail(err)
+		return
+	}
+	payload, _ := json.Marshal(end)
+	c.send("end", payload)
+}

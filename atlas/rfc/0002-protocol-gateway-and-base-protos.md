@@ -205,3 +205,94 @@ so it can be easily extended by other services", then "plan the RPCS better plea
   carries source info; the default (the Go registry) has none.
 - `cli` does not yet have a flag or command that adds a `Local` or a `Surface`; that is for
   programs that import the module.
+
+## Addition: WebSocket, GraphQL, MQTT, gRPC passthrough, TLS, CI, validation (2026-11-23)
+
+### What was asked
+
+The owner asked (2026-11-23) to finish everything the last report listed as not done,
+without questions, and to commit and push straight to `main` because this is a prototype.
+The list: the untested catalog cases, nested query parameters, TLS, WebSocket, gRPC
+passthrough, GraphQL, MQTT, a CI workflow and validation of the generated documents.
+Authentication stays out, as ruled before.
+
+### What was found (read 2026-11-23)
+
+- Go 1.27 `net/http` serves HTTP/2 without TLS through `http.Protocols`
+  (`SetUnencryptedHTTP2`), so gRPC and HTTP/1 share one plaintext port with no extra module.
+- `grpc.UnknownServiceHandler` lets a `grpc.Server` with no registered service take every
+  method, and `grpc.Server.ServeHTTP` runs it under `net/http`.
+- `github.com/coder/websocket` v1.8.15, `github.com/graphql-go/graphql` v0.8.1 and
+  `github.com/mochi-mqtt/server/v2` v2.7.9 are the latest releases on proxy.golang.org.
+- mochi-mqtt: an `OnPublish` hook that returns `packets.CodeSuccessIgnore` acks the publish
+  and hands it to no subscriber; a broker can take a connection made elsewhere with
+  `EstablishConnection`; an inline client publishes without the ACL check.
+- govulncheck flagged GO-2026-6278 in `github.com/gorilla/websocket` v1.5.0, which
+  mochi-mqtt requires. v1.5.3 fixes it.
+- One in-process `grpc.Server` takes a gRPC service name once; a second registration ends
+  the process (`log.Fatal` inside grpc-go).
+- `github.com/pb33f/libopenapi-validator` v0.16.5 (with `libopenapi` v0.44.0) checks a document against the OpenAPI 3.1
+  schema from Go.
+
+### What was decided, and why
+
+- All surfaces stay on one port. A request with HTTP/2 and content type `application/grpc`
+  goes to the gRPC surface; everything else goes to the router. One address is simpler for a
+  local tool than one port per protocol.
+- gRPC passthrough finds the method in the catalog, so `protocol.rpcs` holds there too. An
+  unknown or denied method answers `Unimplemented`, the same as a server that does not have it.
+- WebSocket frames are JSON with a client-chosen id, so many calls share a connection.
+  Streams are sent as they come and are not cut by `protocol.streams`; `cancel` ends one.
+- GraphQL: rpcs whose first binding is GET are queries, the rest are mutations. Field names
+  are the tool names, which are already unique and valid GraphQL names. Types are built from
+  the descriptors; no subscriptions, because a stream already has SSE and WebSocket.
+- MQTT is a request and reply surface, not a message bus: clients write only `rpc/<name>`,
+  requests are not fanned out, retained messages are off. It runs over WebSocket on the same
+  port; a raw TCP listener would be a second port.
+- TLS is two file paths. Both or neither; one alone fails validation.
+- A second local service with the same gRPC service name is refused with an error when the
+  gateway is built, instead of ending the process.
+- The OpenAPI document is validated in the test suite, not by a one-time manual run, so the
+  check repeats on every gate. The Node validator (Redocly) was not run: the session was not
+  allowed to run `npx`.
+- `gorilla/websocket` is raised to v1.5.3 as an indirect requirement.
+- CI runs `mise run ci`, the same gates as on a laptop, with actions pinned to commits and
+  `contents: read`.
+
+### What was built
+
+- `src/protocol/ws.go`, `grpc.go`, `graphql.go`, `mqtt.go`; `server.go` (h2c, TLS);
+  `config.go` (`protocol.tls`, the new surface names); `surface.go` (mounting, replacement by
+  name); `openapi.go` (dotted query parameters for nested messages); `registry.go` (the
+  method table of the gRPC surface, the duplicate service check).
+- `src/protocol/surfaces_test.go`; `.github/workflows/ci.yml`; README section.
+
+### Proof (2026-11-23, macOS arm64, Go 1.27.4)
+
+- `mise run check` exits 0: 0 lint issues, govulncheck finds nothing, all 7 packages pass
+  with `-race`. The protocol package passed 15 shuffled runs in a row.
+- Every direct module is at its latest release (`go list -m -u all`, 2026-11-23).
+- `surfaces_test.go` covers: WebSocket unary, stream, duplicate id, cancel, unknown rpc,
+  missing id; gRPC over h2c and over TLS with the generated client (unary, stream, a denied
+  rpc, an unknown method), REST on the same port, HTTPS, the surface turned off, a
+  certificate without a key; GraphQL query, mutation, nested input, stream, introspection,
+  error code, a mutation asked as a query, GET refused; MQTT 5 connect, reply topic and
+  correlation data, default topics, error, unknown rpc, stream with data and end, the stream
+  limit, a refused write, requests not fanned out; nested query parameters in the document
+  and on the wire; a replaced built-in surface; duplicate local services; the OpenAPI
+  document against the 3.1 schema, with a broken document refused.
+- By hand: `ahto serve`, then `/openapi.json`, `/graphql` and `/rpc` answered.
+
+### Not built, and limits
+
+- Authentication: out, by the owner's ruling.
+- gRPC: no reflection service on the gateway port, request metadata and response headers and
+  trailers are not forwarded, no client or bidirectional streams (the catalog holds unary
+  and server-stream rpcs).
+- GraphQL: no subscriptions; 64-bit integers are strings, as in protobuf JSON.
+- MQTT: WebSocket only, no raw TCP port; MQTT 3.1.1 clients were not tested, only MQTT 5.
+- The OpenRPC document has no schema validation. Redocly was not run.
+- Two name clashes in the catalog (same canonical name, same short name) need two services
+  in one backend, which a test `Local` cannot give; they have no test.
+- The CI workflow has not run yet on GitHub; its first run is the push of this commit.
+- `cli` still has no flag that adds a `Local` or a `Surface`.

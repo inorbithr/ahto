@@ -13,6 +13,8 @@ import (
 	"github.com/rs/zerolog"
 	"google.golang.org/genproto/googleapis/api/annotations"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -59,6 +61,9 @@ func echo(t *testing.T, name string) Local {
 				req := dynamicpb.NewMessage(in)
 				if err := dec(req); err != nil {
 					return nil, err
+				}
+				if req.Get(in.Fields().ByName("text")).String() == "fail" {
+					return nil, status.Error(codes.FailedPrecondition, "asked to fail")
 				}
 				res := dynamicpb.NewMessage(out)
 				res.Set(out.Fields().ByName("text"), protoreflect.ValueOfString("echo: "+req.Get(in.Fields().ByName("text")).String()))
@@ -199,7 +204,7 @@ func TestSurfaces(t *testing.T) {
 	for _, m := range g.Surfaces() {
 		names = append(names, m.Name()+"="+m.At)
 	}
-	if got := strings.Join(names, " "); got != "jsonrpc=/rpc openapi=/openapi.json rest=/api/ hello=/hello/" {
+	if got := strings.Join(names, " "); got != "jsonrpc=/rpc openapi=/openapi.json ws=/ws graphql=/graphql mqtt=/mqtt rest=/api/ hello=/hello/" {
 		t.Errorf("surfaces: %s", got)
 	}
 	for _, tc := range []struct {

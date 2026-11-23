@@ -42,6 +42,12 @@ const (
 	SurfaceMCP     = "mcp"
 	SurfaceJSONRPC = "jsonrpc"
 	SurfaceOpenAPI = "openapi"
+	SurfaceWS      = "ws"
+	SurfaceGraphQL = "graphql"
+	SurfaceMQTT    = "mqtt"
+	// SurfaceGRPC is gRPC on the gateway's own port. It has no path: a gRPC call is
+	// told by its content type, so config can turn it off but not move it.
+	SurfaceGRPC = "grpc"
 )
 
 // Mounted is a surface that is on, and where.
@@ -58,6 +64,9 @@ func (g *Gateway) Surfaces() []Mounted {
 		NewSurface(SurfaceMCP, "/mcp", (*Gateway).mcpHandler),
 		NewSurface(SurfaceJSONRPC, "/rpc", (*Gateway).jsonrpcHandler),
 		NewSurface(SurfaceOpenAPI, "/openapi.json", (*Gateway).openapiHandler),
+		NewSurface(SurfaceWS, "/ws", (*Gateway).wsHandler),
+		NewSurface(SurfaceGraphQL, "/graphql", (*Gateway).graphqlHandler),
+		NewSurface(SurfaceMQTT, "/mqtt", (*Gateway).mqttHandler),
 		NewSurface(SurfaceREST, "/", (*Gateway).restHandler),
 	}
 	for _, s := range g.opts.Surfaces {
@@ -84,6 +93,12 @@ func (g *Gateway) Surfaces() []Mounted {
 		out = append(out, Mounted{Surface: s, At: at})
 	}
 	return out
+}
+
+// enabled reports whether config leaves a surface on.
+func (g *Gateway) enabled(name string) bool {
+	on := g.settings.Surfaces[name].Enabled
+	return on == nil || *on
 }
 
 // mounted returns the path of a surface that is on.

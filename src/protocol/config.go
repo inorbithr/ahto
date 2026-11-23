@@ -1,7 +1,9 @@
 // Package protocol is the gateway: it puts every rpc of every registered gRPC backend
 // behind MCP (streamable HTTP at /mcp), REST (the google.api.http routes, with
-// server-sent events for streams) and JSON-RPC 2.0 (at /rpc), and describes them at
-// /openapi.json. It is driven by protobuf descriptors, so a backend needs no code here.
+// server-sent events for streams), JSON-RPC 2.0 (at /rpc), WebSocket (at /ws), GraphQL
+// (at /graphql), MQTT over WebSocket (at /mqtt) and gRPC itself, and describes the
+// REST routes at /openapi.json. It is driven by protobuf descriptors, so a backend
+// needs no code here.
 //
 // Every rpc has one entry in the catalog (Gateway.Rpcs, Gateway.Lookup) and one call
 // path (Gateway.Call). A Surface is a way to reach the catalog over HTTP; a program
@@ -54,8 +56,11 @@ type Settings struct {
 	Rpcs Policy `yaml:"rpcs"`
 	// Streams bounds what a surface without streaming collects from a server stream.
 	Streams Streams `yaml:"streams"`
+	// TLS serves HTTPS when set. Unset means plaintext HTTP, with HTTP/2 (h2c) for gRPC.
+	TLS TLS `yaml:"tls"`
 	// Surfaces turns a surface off or moves it, by surface name: "rest", "mcp",
-	// "jsonrpc", "openapi", or the name of one from Options.Surfaces.
+	// "jsonrpc", "openapi", "ws", "graphql", "mqtt", "grpc" (which has no path), or
+	// the name of one from Options.Surfaces.
 	Surfaces map[string]SurfaceSettings `yaml:"surfaces"`
 	// MCP configures the MCP surface.
 	MCP MCP `yaml:"mcp"`
@@ -102,6 +107,13 @@ func (p Policy) validate(key string) []error {
 type Streams struct {
 	MaxItems int           `yaml:"max_items"`
 	Timeout  time.Duration `yaml:"timeout"`
+}
+
+// TLS names the certificate the server shows, as PEM files. Both or neither are set.
+// The key stays in its file: it is never part of the config.
+type TLS struct {
+	CertFile string `yaml:"cert_file"`
+	KeyFile  string `yaml:"key_file"`
 }
 
 // SurfaceSettings configures one surface.
@@ -216,6 +228,9 @@ func (s Settings) Validate() error {
 	}
 	errs = append(errs, s.Rpcs.validate("protocol.rpcs")...)
 	errs = append(errs, Policy{Allow: s.MCP.Allow, Deny: s.MCP.Deny}.validate("protocol.mcp")...)
+	if (s.TLS.CertFile == "") != (s.TLS.KeyFile == "") {
+		errs = append(errs, errors.New("protocol.tls needs both cert_file and key_file"))
+	}
 	for name, sf := range s.Surfaces {
 		if sf.Path != "" && !strings.HasPrefix(sf.Path, "/") {
 			errs = append(errs, fmt.Errorf("protocol.surfaces.%s.path %q must start with /", name, sf.Path))
