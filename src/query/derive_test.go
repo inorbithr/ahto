@@ -3,6 +3,7 @@ package query
 import (
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/0x19/ahto/src/adapters/duckdb"
@@ -11,9 +12,9 @@ import (
 	"github.com/0x19/ahto/src/lake"
 )
 
-// The crawl writes tree_files for the root tree it brings, Derive flattens a head tree the
-// crawl did not bring and keeps path_changes equal to changes by appending, and files_at
-// answers as git ls-tree -r both from tree_files and from the walk.
+// Derive flattens the head tree into tree_files once (the crawl does not write it) and keeps
+// path_changes equal to changes by appending, and files_at answers as git ls-tree -r both
+// from tree_files and from the walk.
 func TestDerive(t *testing.T) {
 	src := gittest.Init(t)
 	gittest.Commit(t, src, "a.txt", "one\n", "one")
@@ -90,20 +91,20 @@ func TestDerive(t *testing.T) {
 	if derived(l.Current()) {
 		t.Error("the lake is derived before Derive ran")
 	}
-	if got, want := rows("SELECT mode || ' ' || oid || ' ' || path FROM tree_files WHERE tree_oid = "+duckdb.QuoteText(head)), lsTree("HEAD"); !slices.Equal(got, want) {
-		t.Errorf("the crawl wrote tree_files\n%q\nwant\n%q", got, want)
+	if got := rows("SELECT path FROM tree_files"); len(got) != 0 {
+		t.Errorf("the crawl wrote tree_files: %q", got)
 	}
-	derive(0, true)
+	derive(int64(len(lsTree("HEAD"))), true)
+	if got, want := rows("SELECT mode || ' ' || oid || ' ' || path FROM tree_files WHERE tree_oid = "+duckdb.QuoteText(head)), lsTree("HEAD"); !slices.Equal(got, want) {
+		t.Errorf("Derive wrote tree_files\n%q\nwant\n%q", got, want)
+	}
 	derive(0, false) // nothing left to do
 
-	// The revert's root tree is one the lake has, so the crawl does not write it; Derive
-	// flattens it with the walk and appends the new commits to path_changes.
+	// The revert's root tree is one the lake has as a tree but not in tree_files; Derive
+	// flattens it and appends the new commits to path_changes.
 	gittest.Git(t, src, "revert", "--no-edit", "HEAD")
 	crawlOnce()
 	head = gittest.Git(t, src, "rev-parse", "HEAD^{tree}")
-	if got := rows("SELECT path FROM tree_files WHERE tree_oid = " + duckdb.QuoteText(head)); len(got) != 0 {
-		t.Fatalf("the crawl wrote tree_files for a tree the lake had: %q", got)
-	}
 	derive(int64(len(lsTree("HEAD"))), false)
 	if got, want := files("files_at", head), lsTree("HEAD"); !slices.Equal(got, want) {
 		t.Errorf("files_at from tree_files\n%q\nwant\n%q", got, want)
@@ -115,5 +116,105 @@ func TestDerive(t *testing.T) {
 	old := gittest.Git(t, src, "rev-parse", "HEAD~3^{tree}")
 	if got, want := files("files_at", old), lsTree("HEAD~3"); !slices.Equal(got, want) {
 		t.Errorf("files_at by the walk\n%q\nwant\n%q", got, want)
+	}
+
+	// path_changes loses a row of a commit it still has: appending adds nothing, the rows
+	// do not add up, and Derive writes the table anew.
+	gittest.Git(t, src, "mv", "a.txt", "z.txt")
+	gittest.Commit(t, src, "y.txt", "five\n", "five")
+	crawlOnce()
+	derive(int64(len(lsTree("HEAD"))), false)
+	mt, err := begin(t.Context(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mt.rewrite(t.Context(), lake.TablePathChanges, "t.path <> 'z.txt'", 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := mt.finish(t.Context(), lake.ManifestChange{Replace: []string{lake.TablePathChanges}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if m := l.Current(); m.Rows(lake.TablePathChanges) >= m.Rows(lake.TableChanges) {
+		t.Fatalf("path_changes %d rows, changes %d", m.Rows(lake.TablePathChanges), m.Rows(lake.TableChanges))
+	}
+	derive(0, true)
+}
+
+// Derive flattens the root tree of every ref tip a crawl selected, once per root tree, and
+// FindFiles at a crawled branch that is not the default reads tree_files, not the walk.
+func TestTreeFilesAtTips(t *testing.T) {
+	src := gittest.Init(t)
+	gittest.Commit(t, src, "a.txt", "one\n", "one")
+	gittest.Commit(t, src, "d/b.txt", "two\n", "two")
+	gittest.Git(t, src, "branch", "same") // the same root tree as the default branch
+	gittest.Git(t, src, "switch", "-c", "side")
+	gittest.Commit(t, src, "d/e/c.txt", "three\n", "three")
+	gittest.Commit(t, src, "x y.txt", "four\n", "four")
+	gittest.Git(t, src, "tag", "-a", "-m", "v1", "v1", "HEAD~1")
+	gittest.Git(t, src, "switch", "-")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	l, err := lake.Open(t.Context(), s, lake.Write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	in, err := crawl.ResolveInputs(s, []string{src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := crawl.Crawl(t.Context(), l, in[0], crawl.Options{Selection: crawl.Selection{AllBranches: true, Tags: []string{"v1"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := Derive(t.Context(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Three root trees: the default branch's (also same's), side's and the tag's.
+	want := int64(len(gittest.LsTree(t, src, "HEAD")) + len(gittest.LsTree(t, src, "side")) + len(gittest.LsTree(t, src, "v1^{commit}")))
+	if d[0].Rows != want {
+		t.Errorf("Derive wrote %d tree_files rows, want %d", d[0].Rows, want)
+	}
+	if d, err := Derive(t.Context(), l); err != nil || d[0].Rows != 0 {
+		t.Errorf("a second Derive wrote %+v, %v", d, err)
+	}
+
+	e, err := Open(t.Context(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = e.Close() }()
+	r, err := e.Repo(lake.RepositoryRow{RepoID: res.RepoID, DisplayName: res.Repository})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rev := range []string{"side", "v1"} {
+		tip, ok, err := r.Ref(t.Context(), rev, true)
+		if err != nil || !ok {
+			t.Fatalf("ref %s: %v %v", rev, ok, err)
+		}
+		n, err := r.FindQuery(t.Context(), tip, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(n.SQL, "FROM tree_files WHERE") || strings.Contains(n.SQL, "files_at") {
+			t.Errorf("FindQuery at %s does not read tree_files alone:\n%s", rev, n.SQL)
+		}
+		got, total, err := r.FindFiles(t.Context(), tip, "", 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var paths []string
+		for _, m := range got {
+			paths = append(paths, m.Mode+" "+m.OID+" "+*m.Path)
+		}
+		slices.Sort(paths)
+		ls := gittest.LsTree(t, src, rev+"^{commit}")
+		slices.Sort(ls)
+		if !slices.Equal(paths, ls) || total != int64(len(ls)) {
+			t.Errorf("FindFiles at %s\n%q (%d)\nwant\n%q", rev, paths, total, ls)
+		}
 	}
 }

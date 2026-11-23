@@ -40,7 +40,6 @@ type writers struct {
 	submodules   *lake.TableWriter[lake.SubmoduleRow]
 	languages    *lake.TableWriter[lake.LanguageRow]
 	blobContents *lake.TableWriter[lake.BlobContentRow]
-	treeFiles    *lake.TableWriter[lake.TreeFileRow]
 	all          []interface {
 		Close() error
 		Abort()
@@ -73,7 +72,6 @@ func newWriters(l *lake.Lake, r *lake.Run) *writers {
 	w.submodules = newTable[lake.SubmoduleRow](w, l, r, lake.TableSubmodules)
 	w.languages = newTable[lake.LanguageRow](w, l, r, lake.TableLanguages)
 	w.blobContents = newTable[lake.BlobContentRow](w, l, r, lake.TableBlobContents)
-	w.treeFiles = newTable[lake.TreeFileRow](w, l, r, lake.TableTreeFiles)
 	return w
 }
 
@@ -421,10 +419,6 @@ func (c *crawler) writeTag(i git.ObjectInfo, b []byte) error {
 }
 
 // Tree entry kinds by normalized mode.
-var entryKinds = map[string]string{
-	"100644": "file", "100755": "exec", "120000": "symlink", "040000": "tree", "160000": "gitlink",
-}
-
 func (c *crawler) writeTree(i git.ObjectInfo, b []byte) error {
 	limits := c.lake.Settings().Limits
 	flags := map[string]bool{}
@@ -442,7 +436,7 @@ func (c *crawler) writeTree(i git.ObjectInfo, b []byte) error {
 		} else if mode[0] == '0' {
 			flags["zeroPaddedFilemode"] = true
 		}
-		kind, ok := entryKinds[mode]
+		kind, ok := git.EntryKinds[mode]
 		if !ok {
 			kind, flags["badFilemode"] = "other", true
 		}

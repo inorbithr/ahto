@@ -67,6 +67,9 @@ type Content struct {
 
 // Parse says what the parse stage stores (atlas/rfc/0004, Built (Phase 3 for Go)).
 type Parse struct {
+	// Enabled runs the parse stage after each crawl. Default true; false, or --no-parse for
+	// one crawl, leaves the new Go files unparsed until ahto parse, which runs either way.
+	Enabled bool `yaml:"enabled"`
 	// SyntaxNodes stores every syntax node of every parsed blob in syntax_nodes. It is the
 	// largest table: 1.04 billion rows and 3.1 GB for the 191,272 distinct Go blobs of
 	// golang/go. Default true; --no-syntax-nodes turns it off for one run.
@@ -120,7 +123,7 @@ func (s *Settings) SetDefaults() {
 	s.Limits = Limits{BlobScanBytes: 16 << 20, MaxRefs: 100_000, MaxPathBytes: 4096, MaxTreeEntries: 1_000_000}
 	s.Parquet = Parquet{Compression: "zstd", RowGroupRows: 122_880, MaxFileRows: 10_000_000}
 	s.Content = Content{Scope: ContentBaseline, MaxBytes: 1 << 20}
-	s.Parse = Parse{SyntaxNodes: true, MaxBytes: 4 << 20, SkipGenerated: true}
+	s.Parse = Parse{Enabled: true, SyntaxNodes: true, MaxBytes: 4 << 20, SkipGenerated: true}
 }
 
 // Validate reports every invalid setting at once.

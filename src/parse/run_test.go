@@ -2,11 +2,13 @@ package parse_test
 
 import (
 	"errors"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/0x19/ahto/src/adapters/duckdb"
 	"github.com/0x19/ahto/src/crawl"
 	"github.com/0x19/ahto/src/git/gittest"
 	"github.com/0x19/ahto/src/lake"
@@ -180,4 +182,117 @@ func load(t *testing.T, l *lake.Lake, blob string, src []byte) *parse.Syntax {
 		t.Fatal(err)
 	}
 	return syn
+}
+
+// A blob an older parse.Version parsed is parsed again by the next run, and --rebuild
+// (RunOptions.Rebuild) parses every blob again, for every repository or the named ones,
+// with or without syntax_nodes: either way each blob keeps its latest parse alone, so no
+// table or view counts a blob twice.
+func TestReparse(t *testing.T) {
+	src := gittest.Init(t)
+	gittest.Commit(t, src, "main.go", mainGo, "main")
+	gittest.Commit(t, src, "bad.go", "package main\n\nfunc broken( {\n", "bad")
+	gittest.Commit(t, src, "big.go", "package main\n\n// "+strings.Repeat("x", 600)+"\n", "big")
+	other := gittest.Init(t)
+	gittest.Commit(t, other, "main.go", mainGo, "the same blob in a second repository")
+	gittest.Commit(t, other, "other.go", "package other\n\nfunc Other() {}\n", "other")
+	l, s := newLake(t, src, func(s *lake.Settings) { s.Parse.MaxBytes = 500 })
+
+	// tables checks that each blob has one parse_status row and no key is held twice, and
+	// returns the rows per table.
+	tables := func() map[string]int64 {
+		t.Helper()
+		got := map[string]int64{}
+		for _, tb := range lake.ParseTables {
+			got[tb] = rows(t, l, "SELECT count(*) FROM "+tb)[0][0].(int64)
+		}
+		dup := rows(t, l, `SELECT
+  (SELECT count(*) - count(DISTINCT blob_oid) FROM parse_status),
+  (SELECT count(*) - count(DISTINCT (blob_oid, idx)) FROM symbols),
+  (SELECT count(*) - count(DISTINCT (blob_oid, idx)) FROM calls),
+  (SELECT count(*) - count(DISTINCT (blob_oid, node_idx)) FROM syntax_tree),
+  (SELECT count(*) FROM syntax_tree WHERE parent_idx >= node_idx),
+  (SELECT count(*) FROM parse_status WHERE parser <> `+duckdb.QuoteText(parse.Parser)+`)`)[0]
+		for i, n := range dup {
+			if n != int64(0) {
+				t.Errorf("check %d: %v rows held twice or wrong; tables %v", i, n, got)
+			}
+		}
+		problems, err := query.VerifySeen(t.Context(), l)
+		if err != nil || len(problems) > 0 {
+			t.Errorf("verify seen: %v %v", problems, err)
+		}
+		return got
+	}
+	runs := func(blob string) string {
+		t.Helper()
+		return rows(t, l, "SELECT run_id FROM parse_status WHERE blob_oid = "+duckdb.QuoteText(blob))[0][0].(string)
+	}
+
+	// An older ahto parsed the lake.
+	parser := parse.Parser
+	parse.Parser = "go/parser go1.0 v0"
+	if st, err := parse.Run(t.Context(), l, parse.RunOptions{}); err != nil || st.Parsed != 2 || st.Reparsed != 0 {
+		t.Fatalf("old run %+v %v", st, err)
+	}
+	parse.Parser = parser
+	// The next run parses its three blobs again and drops their old rows.
+	st, err := parse.Run(t.Context(), l, parse.RunOptions{})
+	if err != nil || st.Blobs != 3 || st.Parsed != 2 || st.Skipped != 1 || st.Reparsed != 3 {
+		t.Fatalf("reparse %+v %v", st, err)
+	}
+	want := tables()
+	for _, tb := range lake.ParseTables {
+		if want[tb] == 0 || want[tb] != st.Rows[tb] {
+			t.Errorf("%s: %d rows, the run wrote %d", tb, want[tb], st.Rows[tb])
+		}
+	}
+	if st, err := parse.Run(t.Context(), l, parse.RunOptions{}); err != nil || st.Blobs != 0 {
+		t.Fatalf("nothing left %+v %v", st, err)
+	}
+
+	// --rebuild parses every blob again, the same rows.
+	st, err = parse.Run(t.Context(), l, parse.RunOptions{Rebuild: true})
+	if err != nil || st.Blobs != 3 || st.Reparsed != 3 {
+		t.Fatalf("rebuild %+v %v", st, err)
+	}
+	if got := tables(); !maps.Equal(got, want) {
+		t.Errorf("after --rebuild %v, want %v", got, want)
+	}
+	// --rebuild --no-syntax-nodes drops the old nodes and writes none.
+	st, err = parse.Run(t.Context(), l, parse.RunOptions{Rebuild: true, NoSyntaxNodes: true})
+	if err != nil || st.Reparsed != 3 {
+		t.Fatalf("rebuild without nodes %+v %v", st, err)
+	}
+	if got := tables(); got[lake.TableSyntaxNodes] != 0 || got[lake.TableSymbols] != want[lake.TableSymbols] {
+		t.Errorf("after --rebuild --no-syntax-nodes %v", got)
+	}
+	if _, err := parse.Run(t.Context(), l, parse.RunOptions{Rebuild: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	// --rebuild --repo parses again only the blobs of that repository's mirror: the blob
+	// both repositories hold and other.go, which is new. bad.go keeps its rows.
+	in, err := crawl.ResolveInputs(s, []string{other})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := crawl.Crawl(t.Context(), l, in[0], crawl.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	badBlob := gittest.Git(t, src, "rev-parse", "HEAD:bad.go")
+	mainBlob := gittest.Git(t, src, "rev-parse", "HEAD:main.go")
+	badRun, mainRun := runs(badBlob), runs(mainBlob)
+	st, err = parse.Run(t.Context(), l, parse.RunOptions{Rebuild: true, Repos: []string{res.RepoID}})
+	if err != nil || st.Blobs != 2 || st.Parsed != 2 || st.Reparsed != 1 {
+		t.Fatalf("rebuild --repo %+v %v", st, err)
+	}
+	got := tables()
+	if got[lake.TableParseStatus] != want[lake.TableParseStatus]+1 || got[lake.TableSymbols] != want[lake.TableSymbols]+1 {
+		t.Errorf("after --rebuild --repo %v, want %v and other.go", got, want)
+	}
+	if runs(badBlob) != badRun || runs(mainBlob) == mainRun {
+		t.Errorf("--rebuild --repo: bad.go run %s (was %s), main.go run %s (was %s)", runs(badBlob), badRun, runs(mainBlob), mainRun)
+	}
 }

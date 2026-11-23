@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/0x19/ahto/src/adapters/duckdb"
-
+	"github.com/0x19/ahto/src/git"
 	"github.com/0x19/ahto/src/lake"
 )
 
@@ -21,9 +21,10 @@ type Derived struct {
 }
 
 // pathChangesQuery is the rows of path_changes for the changes whose commit `which`
-// holds (a condition on the changes aliased c), sorted by the table's key. commits,
+// holds (%[1]s, a condition on the changes aliased c), sorted by the table's key. commits,
 // blobs and file_versions hold one row per key in a lake the crawl wrote, but each is
-// cut to one row per key here so every row of changes gives exactly one row.
+// cut to one row per key here so every row of changes gives exactly one row. %[2]s
+// limits blobs and file_versions to the blobs of those changes when it appends.
 const pathChangesQuery = `WITH m AS (
   SELECT commit_oid, any_value(author_name) AS author_name, any_value(author_email) AS author_email,
          any_value(author_ts) AS author_ts, any_value(split_part(message, chr(10), 1)) AS subject
@@ -31,12 +32,12 @@ const pathChangesQuery = `WITH m AS (
 b AS (
   SELECT blob_oid, any_value(size) AS size, any_value(line_count) AS line_count,
          any_value(is_binary) AS is_binary, any_value(utf8_valid) AS utf8_valid
-  FROM blobs GROUP BY blob_oid),
+  FROM blobs %[2]s GROUP BY blob_oid),
 v AS (
   SELECT path, path_raw, blob_oid, mode, any_value(language) AS language, any_value(is_vendor) AS is_vendor,
          any_value(is_generated) AS is_generated, any_value(is_test) AS is_test,
          any_value(is_documentation) AS is_documentation, any_value(symlink_target) AS symlink_target
-  FROM file_versions GROUP BY path, path_raw, blob_oid, mode)
+  FROM file_versions %[2]s GROUP BY path, path_raw, blob_oid, mode)
 SELECT c.path, c.path_raw, c.commit_oid, c.status, c.new_mode, c.new_oid,
        m.author_name, m.author_email, m.author_ts, m.subject,
        b.size, b.line_count, b.is_binary, b.utf8_valid,
@@ -49,9 +50,9 @@ LEFT JOIN v ON v.blob_oid = c.new_oid AND v.mode = c.new_mode
 WHERE %[1]s
 ORDER BY c.path, c.path_raw, c.commit_oid`
 
-// Derive brings the read models up to date (atlas/rfc/0005, Built in chunk 2). It adds
-// to tree_files the head tree of each repository that tree_files does not have yet (a
-// crawl writes the tree it brings; a lake crawled before tree_files has none), and brings
+// Derive brings the read models up to date (atlas/rfc/0005, Built in chunks 2 and 3). It
+// adds to tree_files the root tree of each crawled ref tip that tree_files does not have
+// yet (deriveTreeFiles), and brings
 // path_changes up to date with changes: it appends the rows of the commits path_changes
 // does not have yet, or writes the table anew when it does not match. The lake must be
 // open for writing. A crawl runs it after it publishes; ahto storage derive runs it on a
@@ -74,47 +75,87 @@ func Derive(ctx context.Context, l *lake.Lake) ([]Derived, error) {
 	return []Derived{tf, pc}, err
 }
 
-// deriveTreeFiles flattens, with the files_at walk, the head trees of the repositories
-// that tree_files does not have.
+// tipRootsQuery is the root trees tree_files does not have yet of every ref the last
+// snapshots %[1]s (pairs of snapshot and repository) selected, and of each repository's
+// head tree, with a repository whose mirror has the tree. An annotated tag is peeled.
+const tipRootsQuery = `WITH v(snap, repo) AS (VALUES %[1]s),
+roots AS (
+  SELECT c.tree_oid AS root, v.repo
+  FROM v JOIN refs f ON f.snapshot_id = v.snap AND f.selected
+  JOIN commits c ON c.commit_oid IN (coalesce(f.peeled_oid, f.fetched_oid), coalesce(f.peeled_oid, f.target_oid))
+  UNION ALL
+  SELECT head_tree(v.repo), v.repo FROM v)
+SELECT root, min(repo) FROM roots
+WHERE root IS NOT NULL AND root NOT IN (SELECT tree_oid FROM tree_files)
+GROUP BY root ORDER BY root`
+
+// deriveTreeFiles adds to tree_files the root tree of every ref tip the last crawl of
+// each repository selected (--branch, --tag, --ref, --all-branches) and of its head, once
+// per root tree, listing each one with git ls-tree in a mirror that has it. It is the one
+// writer of tree_files.
 func deriveTreeFiles(ctx context.Context, l *lake.Lake) (Derived, error) {
 	d := Derived{Table: lake.TableTreeFiles}
 	m := l.Current()
-	var repos []string
+	var pairs []string
 	for id, st := range m.Repos {
 		if !st.Removed && st.LastSnapshot != "" {
-			repos = append(repos, duckdb.QuoteText(id))
+			pairs = append(pairs, "("+duckdb.QuoteText(st.LastSnapshot)+", "+duckdb.QuoteText(id)+")")
 		}
 	}
-	if len(repos) == 0 {
+	if len(pairs) == 0 {
 		return d, nil
 	}
-	slices.Sort(repos)
+	slices.Sort(pairs)
 	e, err := open(ctx, l, true, "")
 	if err != nil {
 		return d, err
 	}
-	res, err := e.SQL(ctx, fmt.Sprintf(`SELECT DISTINCT t FROM (SELECT head_tree(r) AS t FROM (VALUES (%s)) v(r))
-WHERE t IS NOT NULL AND t NOT IN (SELECT tree_oid FROM tree_files) ORDER BY t`, strings.Join(repos, "), (")))
+	res, err := e.SQL(ctx, fmt.Sprintf(tipRootsQuery, strings.Join(pairs, ", ")))
 	_ = e.Close()
 	if err != nil || len(res.Rows) == 0 {
 		return d, err
 	}
-	mt, err := begin(ctx, l)
+	runner, err := git.NewRunner(l.Settings().Git, git.Target{})
 	if err != nil {
 		return d, err
 	}
-	for i, row := range res.Rows {
-		root := duckdb.QuoteText(row[0].(string))
-		var n int64
-		n, err = mt.export(ctx, lake.TableTreeFiles, fmt.Sprintf("derive-%s-%d", lake.TableTreeFiles, i),
-			fmt.Sprintf(`SELECT %s AS tree_oid, path, NULL::BLOB AS path_raw, mode, kind, oid FROM files_at(%[1]s)
-ORDER BY path`, root), 0)
-		d.Rows += n
-		if err != nil {
-			break
-		}
+	r, err := l.Begin(ctx)
+	if err != nil {
+		return d, err
 	}
-	return d, mt.finish(ctx, lake.ManifestChange{}, err)
+	w := lake.NewTableWriter[lake.TreeFileRow](l, r, lake.TableTreeFiles)
+	err = func() error {
+		for _, row := range res.Rows {
+			root := git.OID(row[0].(string))
+			dir, err := l.MirrorDir(row[1].(string))
+			if err != nil {
+				return err
+			}
+			files, err := runner.ListTree(ctx, dir, root)
+			if err != nil {
+				return fmt.Errorf("query: listing tree %s: %w", root, err)
+			}
+			rows := make([]lake.TreeFileRow, len(files))
+			for i, f := range files {
+				rows[i] = lake.TreeFileRow{TreeOID: string(root), Mode: f.Mode, Kind: f.Kind(), OID: string(f.OID)}
+				rows[i].Path, rows[i].PathRaw = lake.Text(f.Path)
+			}
+			n, err := w.Write(rows...)
+			d.Rows += int64(n)
+			if err != nil {
+				return err
+			}
+		}
+		return w.Close()
+	}()
+	if err != nil {
+		w.Abort()
+		return d, errors.Join(err, r.Abort())
+	}
+	if err := r.Publish(ctx, lake.ManifestChange{}); err != nil {
+		return d, errors.Join(err, r.Abort())
+	}
+	return d, nil
 }
 
 var errMismatch = errors.New("path_changes does not match changes")
@@ -126,11 +167,12 @@ func derivePathChanges(ctx context.Context, l *lake.Lake, rebuild bool, have, wa
 		return d, err
 	}
 	which := "c.commit_oid NOT IN (SELECT DISTINCT commit_oid FROM path_changes)"
+	only := "WHERE blob_oid IN (SELECT new_oid FROM changes c WHERE " + which + ")"
 	if rebuild {
-		which, have = "true", 0
+		which, only, have = "true", "", 0
 	}
 	d.Rows, err = mt.export(ctx, lake.TablePathChanges, "derive-"+lake.TablePathChanges,
-		fmt.Sprintf(pathChangesQuery, which), CompactFileBytes)
+		fmt.Sprintf(pathChangesQuery, which, only), CompactFileBytes)
 	if err == nil && have+d.Rows != want {
 		err = fmt.Errorf("query: %w: it would hold %d rows, changes holds %d", errMismatch, have+d.Rows, want)
 	}

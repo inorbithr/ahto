@@ -37,6 +37,7 @@ func CrawlCommand() *ucli.Command {
 			&ucli.BoolFlag{Name: "no-fsck", Usage: "do not check fetched objects (lake.git.fsck) for this run"},
 			&ucli.StringFlag{Name: "as", Usage: "the repository to crawl into: an id, a display name, or \"new\" for a new one"},
 			&ucli.DurationFlag{Name: "lock-timeout", Usage: "how long to wait for another ahto process writing the lake (lake.lock_timeout)"},
+			&ucli.BoolFlag{Name: "no-parse", Usage: "skip the parse stage (lake.parse.enabled) for this run; ahto parse catches up later"},
 			noSyntaxNodesFlag(),
 			outputFlag(),
 		},
@@ -126,7 +127,9 @@ func runCrawl(ctx context.Context, cmd *ucli.Command, s lake.Settings, inputs []
 		if _, err := query.Derive(ctx, l); err != nil {
 			log.Warn().Err(err).Msg("crawl: deriving the read models failed; run ahto storage derive")
 		}
-		runParse(ctx, cmd, l)
+		if l.Settings().Parse.Enabled && !cmd.Bool("no-parse") {
+			runParse(ctx, cmd, l)
+		}
 		t := table{header: []string{"REPOSITORY", "STATUS", "REFS", "COMMITS", "TREES", "BLOBS", "TAGS", "SNAPSHOT", "RUN"}}
 		for _, r := range results {
 			t.rows = append(t.rows, []string{r.Repository, r.Status, fmt.Sprint(r.RefsSelected), fmt.Sprint(r.NewCommits),

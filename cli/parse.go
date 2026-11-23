@@ -23,14 +23,16 @@ func noSyntaxNodesFlag() ucli.Flag {
 
 // ParseCommand returns the "parse" command: the parse stage alone, which fills symbols,
 // imports, symbol_refs, calls, comments, syntax_nodes and parse_status from the Go blobs
-// that no run parsed yet (atlas/rfc/0004, Built (Phase 3 for Go)). A crawl runs it too.
+// that no run parsed yet, or an older parse.Version parsed (atlas/rfc/0004, Built (Phase 3
+// for Go)). --rebuild parses every Go blob again. A crawl runs it too.
 func ParseCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:  "parse",
-		Usage: "parse the Go files of the lake that are not parsed yet into the parsing tables",
+		Usage: "parse the Go files of the lake that are not parsed yet, or that an older ahto parsed, into the parsing tables",
 		Flags: []ucli.Flag{
 			&ucli.StringSliceFlag{Name: "repo", Usage: "a repository, an id or a name from `ahto repo list`; repeat for more; default every repository"},
 			noSyntaxNodesFlag(),
+			&ucli.BoolFlag{Name: "rebuild", Usage: "parse every Go file again, whatever ahto version parsed it, and drop the old rows: after a crash, on a lake that looks wrong, or to write the parsing tables anew"},
 			&ucli.DurationFlag{Name: "lock-timeout", Usage: "how long to wait for another ahto process writing the lake (lake.lock_timeout)"},
 			outputFlag(),
 		},
@@ -44,7 +46,7 @@ func ParseCommand() *ucli.Command {
 				return err
 			}
 			defer func() { _ = l.Close() }()
-			o := parse.RunOptions{NoSyntaxNodes: cmd.Bool("no-syntax-nodes")}
+			o := parse.RunOptions{NoSyntaxNodes: cmd.Bool("no-syntax-nodes"), Rebuild: cmd.Bool("rebuild")}
 			if names := cmd.StringSlice("repo"); len(names) > 0 {
 				c, err := crawl.LoadCatalog(l)
 				if err != nil {
@@ -86,7 +88,7 @@ func runParse(ctx context.Context, cmd *ucli.Command, l *lake.Lake) {
 func printParseStats(cmd *ucli.Command, st parse.Stats) error {
 	t := table{header: []string{"FIELD", "VALUE"}, rows: [][]string{
 		{"blobs", fmt.Sprint(st.Blobs)}, {"parsed", fmt.Sprint(st.Parsed)},
-		{"syntax_errors", fmt.Sprint(st.SyntaxErrors)}, {"skipped", fmt.Sprint(st.Skipped)},
+		{"syntax_errors", fmt.Sprint(st.SyntaxErrors)}, {"skipped", fmt.Sprint(st.Skipped)}, {"reparsed", fmt.Sprint(st.Reparsed)},
 		{"bytes", fmt.Sprint(st.Bytes)}, {"syntax_nodes", fmt.Sprint(st.SyntaxNodes)},
 		{"took", st.Duration.Round(time.Millisecond).String()},
 	}}

@@ -53,3 +53,54 @@ func TestParseAndInspectAST(t *testing.T) {
 		}
 	}
 }
+
+// crawl --no-parse and lake.parse.enabled: false leave the parse stage out, and ahto
+// parse catches up; parse --rebuild parses every Go file again, for one repository or
+// all, with or without syntax_nodes, and never counts a file twice.
+func TestCrawlNoParseAndRebuild(t *testing.T) {
+	w := historyFixture(t)
+	lakeDir := filepath.Join(t.TempDir(), "lake")
+	ahto := ahtoOn(t, lakeDir)
+	count := func(ahto func(...string) string, table string) string {
+		t.Helper()
+		return strings.TrimSpace(ahto("query", "sql", "-o", "csv", "SELECT count(*) AS n FROM "+table))
+	}
+	stats := func(args ...string) parse.Stats {
+		t.Helper()
+		var st parse.Stats
+		if err := json.Unmarshal([]byte(ahto(append([]string{"parse", "-o", "json"}, args...)...)), &st); err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	ahto("crawl", "--all-branches", "--tag", "*", "--no-parse", w)
+	if n := count(ahto, "parse_status"); n != "n\n0" {
+		t.Fatalf("crawl --no-parse parsed: %s", n)
+	}
+	if st := stats(); st.Parsed == 0 || st.Reparsed != 0 {
+		t.Fatalf("parse after crawl --no-parse: %+v", st)
+	}
+	status, nodes := count(ahto, "parse_status"), count(ahto, "syntax_nodes")
+
+	if st := stats("--rebuild"); st.Blobs == 0 || st.Reparsed != st.Blobs {
+		t.Errorf("parse --rebuild: %+v", st)
+	}
+	if count(ahto, "parse_status") != status || count(ahto, "syntax_nodes") != nodes {
+		t.Errorf("after --rebuild: parse_status %s, syntax_nodes %s; want %s, %s", count(ahto, "parse_status"), count(ahto, "syntax_nodes"), status, nodes)
+	}
+	repo := strings.Fields(ahto("query", "sql", "-o", "csv", "SELECT repo_id FROM repositories"))[1]
+	if st := stats("--rebuild", "--no-syntax-nodes", "--repo", repo, "--lock-timeout", "5s"); st.Reparsed != st.Blobs || st.SyntaxNodes {
+		t.Errorf("parse --rebuild --no-syntax-nodes --repo: %+v", st)
+	}
+	if count(ahto, "parse_status") != status || count(ahto, "syntax_nodes") != "n\n0" {
+		t.Errorf("after --rebuild --no-syntax-nodes: parse_status %s, syntax_nodes %s", count(ahto, "parse_status"), count(ahto, "syntax_nodes"))
+	}
+
+	off := filepath.Join(t.TempDir(), "lake")
+	if _, err := runCLI(t, "lake:\n  parse:\n    enabled: false\n", "--lake", off, "crawl", w); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(ahtoOn(t, off), "parse_status"); n != "n\n0" {
+		t.Errorf("crawl with lake.parse.enabled false parsed: %s", n)
+	}
+}

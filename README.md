@@ -133,7 +133,7 @@ The tables, in short:
 | `changes` | file a commit added, changed or deleted, against its first parent |
 | `file_versions` | file at a version: language and vendor, generated, test and docs flags |
 | `submodules`, `languages` | submodule in `.gitmodules`, and each known language |
-| `tree_files` | file under a root tree a crawl took its baseline from (a read model) |
+| `tree_files` | file under the root tree of a crawled ref tip (a read model) |
 | `path_changes` | row of `changes`, sorted by path, with its author, subject and blob facts (a read model) |
 
 The read models are derived from the tables above, so the code browser reads one table for
@@ -153,7 +153,25 @@ Go files are parsed too, once per distinct blob, with Go's own `go/parser`:
 | `syntax_nodes` | node of the raw syntax tree; the `syntax_tree` view gives each node its index, parent and offsets |
 
 A crawl parses the new Go blobs after it derives the read models, and `ahto parse [--repo]`
-does the same on its own; a blob parsed once is never parsed again.
+does the same on its own. `crawl --no-parse` leaves the parse stage out for one crawl, and
+`lake.parse.enabled: false` for every crawl; `ahto parse` catches up later.
+
+A blob is parsed once, and parsed again only in two cases:
+
+- **Automatically, when ahto's extraction changes.** Each `parse_status` row records the
+  extraction version that wrote it (the last word of `parser`, such as `v1`). When a newer
+  ahto extracts more or differently, the next crawl or `ahto parse` parses every blob an
+  older version parsed and drops its old rows, in the same publish. Nothing has to be
+  dropped by hand.
+- **On purpose, with `ahto parse --rebuild`.** It parses every Go blob again, whatever
+  version parsed it, and replaces its rows. Use it after a crash or an interrupted run you
+  do not trust, on a lake whose parsing tables look wrong, after changing
+  `lake.parse.max_bytes` or `skip_generated`, or to write the tables anew. It takes
+  `--repo` (only the blobs of those repositories), `--no-syntax-nodes` and
+  `--lock-timeout` like the rest of `ahto parse`.
+
+Either way the new rows and the dropped ones are published together, so a blob never
+counts twice. `ahto parse` reports how many blobs it parsed again as `reparsed`.
 
 `syntax_nodes` is by far the largest of them, and it is on by default
 (`lake.parse.syntax_nodes`). For the whole history of golang/go (191,272 distinct Go blobs,
@@ -192,7 +210,7 @@ code 75, or first waits as long as `--lock-timeout` says.
 | `crawl` | fetch repositories and add them to the lake |
 | `files`, `history` | the files at a ref, and the commits that changed a path |
 | `inspect` | one commit, tree, blob or tag; `--ast <ref>:<path>` the syntax tree of a Go file |
-| `parse` | parse the Go files a crawl has not parsed yet into the parsing tables |
+| `parse` | parse the Go files a crawl has not parsed yet into the parsing tables; `--rebuild` parses them all again |
 | `query sql`, `query file`, `query tables`, `query schema`, `query explain`, `query export` | SQL over the lake, its tables and columns, query plans, and export to a file |
 | `repo list`, `repo show`, `repo rm` | the repositories in the lake |
 | `storage status`, `storage compact`, `storage gc`, `storage verify`, `storage derive` | the lake on disk, and its read models |
@@ -231,6 +249,7 @@ lake:
     scope: baseline        # which files fill blob_contents: those in the baseline commit's tree, all or none
     max_bytes: 1048576     # larger files are left out
   parse:
+    enabled: true          # parse the new Go files after each crawl; --no-parse skips it once
     syntax_nodes: true     # store every syntax node in syntax_nodes; about 3.1 GB for golang/go
     max_bytes: 4194304     # larger Go files are skipped; at most 1 GiB
     skip_generated: true   # skip generated Go files

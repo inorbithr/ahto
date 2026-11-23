@@ -165,8 +165,8 @@ func (c *crawler) textBlobs(ctx context.Context, newBlobs int) (func(git.OID) bo
 		}
 		in := map[git.OID]bool{}
 		for _, f := range l.files {
-			if f.typ == "blob" {
-				in[f.oid] = true
+			if f.Type == "blob" {
+				in[f.OID] = true
 			}
 		}
 		return func(o git.OID) bool { return in[o] }, nil

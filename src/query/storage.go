@@ -87,17 +87,27 @@ type maintenance struct {
 }
 
 func begin(ctx context.Context, l *lake.Lake) (*maintenance, error) {
-	dir, err := filepath.Abs(l.Dir())
+	r, err := l.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
-	r, err := l.Begin(ctx)
+	mt, err := onRun(ctx, l, r)
+	if err != nil {
+		return nil, errors.Join(err, r.Abort())
+	}
+	return mt, nil
+}
+
+// onRun is a maintenance that stages its files in run r, which its caller publishes or
+// aborts; the caller closes mt.e.
+func onRun(ctx context.Context, l *lake.Lake, r *lake.Run) (*maintenance, error) {
+	dir, err := filepath.Abs(l.Dir())
 	if err != nil {
 		return nil, err
 	}
 	e, err := open(ctx, l, true, filepath.Join(dir, filepath.FromSlash(r.Dir()), "spill"))
 	if err != nil {
-		return nil, errors.Join(err, r.Abort())
+		return nil, err
 	}
 	return &maintenance{l: l, r: r, e: e, m: l.Current()}, nil
 }

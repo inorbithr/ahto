@@ -354,8 +354,9 @@ type BlobContentRow struct {
 }
 
 // TreeFileRow is a row of tree_files: every path under a root tree that is not a tree, as
-// `git ls-tree -r` lists it. A crawl writes the root tree of its baseline commit, once per
-// tree; files_at reads it before it walks tree_entries.
+// `git ls-tree -r` lists it. Derive writes the root tree of every ref tip a crawl selected
+// and of each repository's head, once per tree; files_at reads it before it walks
+// tree_entries.
 type TreeFileRow struct {
 	TreeOID string  `parquet:"tree_oid" doc:"the root tree"`
 	Path    *string `parquet:"path,optional" doc:"the full path when valid UTF-8"`

@@ -3,6 +3,7 @@ package parse
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"runtime"
@@ -26,6 +27,9 @@ type RunOptions struct {
 	NoSyntaxNodes bool
 	// Workers is how many blobs are parsed at once. Default GOMAXPROCS.
 	Workers int
+	// Rebuild parses every Go blob again, whatever version parsed it (ahto parse
+	// --rebuild): after a crash, on a lake that looks wrong, or to write the tables anew.
+	Rebuild bool
 }
 
 // Stats is what a parse run did.
@@ -34,6 +38,7 @@ type Stats struct {
 	Parsed       int64            `json:"parsed"`        // parsed, ok or with syntax errors
 	SyntaxErrors int64            `json:"syntax_errors"` // parsed with syntax errors
 	Skipped      int64            `json:"skipped"`       // too big or generated
+	Reparsed     int64            `json:"reparsed"`      // parsed before; the old rows were dropped
 	Bytes        int64            `json:"bytes"`         // bytes parsed
 	Rows         map[string]int64 `json:"rows"`          // rows written, by table
 	Duration     time.Duration    `json:"duration_ns"`
@@ -41,9 +46,14 @@ type Stats struct {
 }
 
 // candidatesQuery is the Go blobs of the lake: a blob any file version names as Go, with
-// mode a regular file. A blob is generated when any path that holds it is.
-const candidatesQuery = `SELECT v.blob_oid, any_value(b.size) AS size, bool_or(v.is_generated) AS generated
-FROM file_versions v JOIN blobs b ON b.blob_oid = v.blob_oid
+// mode a regular file. A blob is generated when any path that holds it is. version is the
+// highest extraction version parse_status holds for the blob (the " v<n>" that ends
+// parse_status.parser, 0 when it has none), NULL when it has no row.
+const candidatesQuery = `WITH p AS (
+  SELECT blob_oid, max(coalesce(TRY_CAST(regexp_extract(parser, ' v([0-9]+)$', 1) AS BIGINT), 0)) AS version
+  FROM parse_status GROUP BY blob_oid)
+SELECT v.blob_oid, any_value(b.size) AS size, bool_or(v.is_generated) AS generated, any_value(p.version) AS version
+FROM file_versions v JOIN blobs b ON b.blob_oid = v.blob_oid LEFT JOIN p ON p.blob_oid = v.blob_oid
 WHERE v.language = 'Go' AND v.mode IN ('100644', '100755')
 GROUP BY v.blob_oid ORDER BY v.blob_oid`
 
@@ -51,6 +61,7 @@ type candidate struct {
 	oid       git.OID
 	size      int64
 	generated bool
+	stale     bool // parsed by an older Version
 }
 
 // job is one blob for a worker: its contents, or the status it is skipped with.
@@ -61,10 +72,12 @@ type job struct {
 	status string // "" to parse
 }
 
-// Run parses the Go blobs of the lake that the seen index "parsed" does not hold, in a
-// run of its own: it publishes the parsing tables and the seen index together, so a crash
-// leaves the lake as it was. The lake must be open for writing. A crawl runs it after the
-// derive stage; ahto parse runs it alone.
+// Run parses the Go blobs of the lake that the seen index "parsed" does not hold, and
+// those an older Version parsed (every Go blob with o.Rebuild), in a run of its own: it
+// publishes the parsing tables and the seen index together, so a crash leaves the lake as
+// it was. A blob parsed again loses its old rows in the same run (query.Supersede), so
+// each blob keeps its latest parse alone. The lake must be open for writing. A crawl runs
+// it after the derive stage; ahto parse runs it alone.
 func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 	t0 := time.Now()
 	set := l.Settings().Parse
@@ -98,7 +111,7 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 			}
 			old[format] = s
 		}
-		if s == nil || !s.Has(c.oid.Bytes()) {
+		if o.Rebuild || c.stale || s == nil || !s.Has(c.oid.Bytes()) {
 			todo = append(todo, c)
 		}
 	}
@@ -144,13 +157,24 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 		return st, err
 	}
 	added := map[string][][]byte{}
+	var reparsed []string // written now, parsed before: their old rows go
 	for _, w := range ws {
 		st.add(w.stats)
 		for f, ids := range w.seen {
 			added[f] = append(added[f], ids...)
+			for _, id := range ids {
+				if old[f] != nil && old[f].Has(id) {
+					reparsed = append(reparsed, hex.EncodeToString(id))
+				}
+			}
 		}
 	}
+	st.Reparsed = int64(len(reparsed))
 	change := lake.ManifestChange{Seen: map[string]string{}}
+	if change.Replace, err = query.Supersede(ctx, l, r, reparsed); err != nil {
+		_ = r.Abort()
+		return st, fmt.Errorf("parse: drop the old rows: %w", err)
+	}
 	for f, ids := range added {
 		slices.SortFunc(ids, bytes.Compare)
 		key := lake.SeenKey("parsed", f)
@@ -208,6 +232,9 @@ func candidates(ctx context.Context, l *lake.Lake) ([]candidate, error) {
 			c.size = v
 		}
 		c.generated, _ = row[2].(bool)
+		if v, ok := row[3].(int64); ok {
+			c.stale = v < Version
+		}
 		out = append(out, c)
 	}
 	return out, nil

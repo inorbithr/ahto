@@ -1,6 +1,8 @@
 package query
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -54,4 +56,65 @@ FROM (
     CAST(sum(start_delta) OVER (w ROWS UNBOUNDED PRECEDING) AS BIGINT) AS start_byte
   FROM ` + readParquet(dir, files, true) + `
   WINDOW w AS (PARTITION BY blob_oid ORDER BY filename, file_row_number))`}
+}
+
+// Supersede drops from the parsing tables every row the lake holds for the blobs oids,
+// which run r parsed again (a parse.Version bump or ahto parse --rebuild): each table that
+// loses rows is staged anew in r without them, and r's files must replace the table's
+// files (the tables it returns go to ManifestChange.Replace). Published with r's new rows,
+// each blob keeps only its latest parse, so no view counts a blob twice.
+func Supersede(ctx context.Context, l *lake.Lake, r *lake.Run, oids []string) (replace []string, err error) {
+	if len(oids) == 0 {
+		return nil, nil
+	}
+	mt, err := onRun(ctx, l, r)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, mt.e.Close()) }()
+	exec := func(stmt string) error {
+		if _, err := mt.e.db.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("query: supersede: %w", err)
+		}
+		return nil
+	}
+	if err := exec("CREATE TEMP TABLE superseded(oid VARCHAR)"); err != nil {
+		return nil, err
+	}
+	for start := 0; start < len(oids); start += 4096 {
+		vals := make([]string, 0, 4096)
+		for _, o := range oids[start:min(start+4096, len(oids))] {
+			vals = append(vals, "("+duckdb.QuoteText(o)+")")
+		}
+		if err := exec("INSERT INTO superseded VALUES " + strings.Join(vals, ", ")); err != nil {
+			return nil, err
+		}
+	}
+	const keep = "t.blob_oid NOT IN (SELECT oid FROM superseded)"
+	for _, t := range lake.ParseTables {
+		if len(mt.m.Files(t)) == 0 {
+			continue
+		}
+		var lose int64
+		q := fmt.Sprintf("SELECT count(*) FROM %s AS t WHERE NOT (%s)", duckdb.QuoteName(t), keep)
+		if err := mt.e.db.QueryRowContext(ctx, q).Scan(&lose); err != nil {
+			return nil, fmt.Errorf("query: supersede: %s: %w", t, err)
+		}
+		if lose == 0 {
+			continue
+		}
+		replace = append(replace, t)
+		want := mt.m.Rows(t) - lose
+		if want == 0 {
+			continue // every old row goes: r's files alone are the table
+		}
+		n, err := mt.rewrite(ctx, t, keep, CompactFileBytes)
+		if err != nil {
+			return nil, err
+		}
+		if n != want {
+			return nil, fmt.Errorf("query: supersede: %s kept %d rows, not %d", t, n, want)
+		}
+	}
+	return replace, nil
 }

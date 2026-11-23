@@ -22,8 +22,8 @@ import (
 )
 
 // Version is ahto's extraction version: bump it when the rows of a blob change. It is in
-// parse_status.parser; the seen index does not hold it, so a bump needs the parsing tables
-// dropped to parse again (atlas/rfc/0004, Built (Phase 3 for Go)).
+// parse_status.parser; the next Run parses every blob an older version parsed again and
+// drops its old rows (atlas/rfc/0004, Built (Phase 3 for Go)).
 const Version = 1
 
 // Parser names the parser and the extraction version, as parse_status.parser holds it.
