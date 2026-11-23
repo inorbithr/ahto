@@ -52,7 +52,10 @@ type Result struct {
 	NewTrees     int64  `json:"new_trees"`
 	NewBlobs     int64  `json:"new_blobs"`
 	NewTags      int64  `json:"new_tags"`
-	Warning      string `json:"warning,omitempty"`
+	// NewChanges and NewFileVersions are the changes and file_versions rows of the run.
+	NewChanges      int64  `json:"new_changes"`
+	NewFileVersions int64  `json:"new_file_versions"`
+	Warning         string `json:"warning,omitempty"`
 }
 
 // crawler is the state of one crawl between Begin and Publish.
@@ -146,6 +149,7 @@ func Crawl(ctx context.Context, l *lake.Lake, in Input, o Options) (res Result, 
 	}
 	defer seen.close()
 	res.NewCommits, res.NewTrees, res.NewBlobs, res.NewTags = n2.commits, n2.trees, n2.blobs, n2.tags
+	res.NewChanges, res.NewFileVersions = n2.changes, n2.fileVersions
 
 	if err := c.writeSnapshot(snap); err != nil {
 		return res, err

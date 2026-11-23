@@ -3,6 +3,7 @@ package crawl
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"math"
@@ -19,8 +20,8 @@ import (
 // binaryProbe is how many leading bytes of a blob are searched for a NUL, as Git does.
 const binaryProbe = 8000
 
-// counts are the new objects of a run.
-type counts struct{ commits, trees, blobs, tags int64 }
+// counts are the new objects and rows of a run.
+type counts struct{ commits, trees, blobs, tags, changes, fileVersions int64 }
 
 // tableWriter writes one table of a run. The file is created on the first row, so a run
 // that writes no rows of a table stages no file for it.
@@ -81,6 +82,10 @@ type writers struct {
 	trees        *tableWriter[lake.TreeRow]
 	entries      *tableWriter[lake.TreeEntryRow]
 	blobs        *tableWriter[lake.BlobRow]
+	changes      *tableWriter[lake.ChangeRow]
+	fileVersions *tableWriter[lake.FileVersionRow]
+	submodules   *tableWriter[lake.SubmoduleRow]
+	languages    *tableWriter[lake.LanguageRow]
 	all          []interface {
 		close() error
 		abort()
@@ -108,6 +113,10 @@ func newWriters(l *lake.Lake, r *lake.Run) *writers {
 	w.trees = newTable[lake.TreeRow](w, l, r, lake.TableTrees)
 	w.entries = newTable[lake.TreeEntryRow](w, l, r, lake.TableTreeEntries)
 	w.blobs = newTable[lake.BlobRow](w, l, r, lake.TableBlobs)
+	w.changes = newTable[lake.ChangeRow](w, l, r, lake.TableChanges)
+	w.fileVersions = newTable[lake.FileVersionRow](w, l, r, lake.TableFileVersions)
+	w.submodules = newTable[lake.SubmoduleRow](w, l, r, lake.TableSubmodules)
+	w.languages = newTable[lake.LanguageRow](w, l, r, lake.TableLanguages)
 	return w
 }
 
@@ -125,11 +134,18 @@ func (w *writers) abort() {
 	}
 }
 
-// seenKinds are the seen indexes, by the object type they hold.
+// seenKinds are the seen indexes, by the name of what they hold: the four object types,
+// then the commits whose changes the lake has and the file_versions keys it has.
 var seenKinds = []struct {
 	typ  string
 	kind lake.SeenKind
-}{{"commit", lake.SeenCommit}, {"tree", lake.SeenTree}, {"blob", lake.SeenBlob}, {"tag", lake.SeenTag}}
+}{
+	{"commit", lake.SeenCommit}, {"tree", lake.SeenTree}, {"blob", lake.SeenBlob}, {"tag", lake.SeenTag},
+	{"diffed", lake.SeenDiffed}, {"fileversion", lake.SeenFileVersion},
+}
+
+// objectKinds is how many of seenKinds are object types.
+const objectKinds = 4
 
 // seenSet is the lake's seen indexes of one object format and the ids a run adds.
 type seenSet struct {
@@ -160,9 +176,9 @@ func openSeen(l *lake.Lake, f git.Format) (*seenSet, error) {
 	return s, nil
 }
 
-// has returns the type of the seen index that holds id, or "".
+// has returns the object type of the seen index that holds id, or "".
 func (s *seenSet) has(id []byte) string {
-	for _, k := range seenKinds {
+	for _, k := range seenKinds[:objectKinds] {
 		if idx := s.old[k.typ]; idx != nil && idx.Has(id) {
 			return k.typ
 		}
@@ -170,7 +186,27 @@ func (s *seenSet) has(id []byte) string {
 	return ""
 }
 
-func (s *seenSet) add(typ string, o git.OID) { s.added[typ] = append(s.added[typ], o.Bytes()) }
+// in reports whether the seen index typ held id before this run.
+func (s *seenSet) in(typ string, id []byte) bool {
+	idx := s.old[typ]
+	return idx != nil && idx.Has(id)
+}
+
+func (s *seenSet) add(typ string, o git.OID) { s.addID(typ, o.Bytes()) }
+
+func (s *seenSet) addID(typ string, id []byte) { s.added[typ] = append(s.added[typ], id) }
+
+// fileVersionID is the seen id of a file_versions key: the first hash length bytes of
+// SHA-256 over path, NUL, blob id, NUL, mode.
+func (s *seenSet) fileVersionID(path []byte, blob git.OID, mode string) []byte {
+	h := sha256.New()
+	h.Write(path)
+	h.Write([]byte{0})
+	h.Write([]byte(blob))
+	h.Write([]byte{0})
+	h.Write([]byte(mode))
+	return h.Sum(nil)[:s.hashLen]
+}
 
 // merge stages the union of the old and added ids of every kind that grew, and records
 // the staged files in seen.
@@ -247,29 +283,60 @@ func (c *crawler) ingest(ctx context.Context, tips []git.OID) (*counts, *seenSet
 		}
 	}
 
-	// Step 7: one cat-file pass.
-	if len(read) > 0 {
+	shallow, err := git.ShallowCommits(c.mirror)
+	if err != nil {
+		return fail(err)
+	}
+	// The commits to diff: in this run, not shallow here (a shallow commit's parents are
+	// cut off), and not diffed in the lake yet. The seen ones are read again for their
+	// parents only.
+	var again []git.OID
+	for _, o := range commits {
+		if !shallow[o] && !seen.in("diffed", o.Bytes()) {
+			again = append(again, o)
+		}
+	}
+
+	// Step 7, pass 1: commits, trees and tags; new blobs are only noted, so pass 2 reads
+	// each blob's content once for its blob row and its file versions.
+	parents := map[git.OID][]git.OID{}
+	var blobs []git.ObjectInfo
+	if len(read)+len(again) > 0 {
 		s, err := c.git.OpenStream(ctx, c.mirror)
 		if err != nil {
 			return fail(err)
 		}
-		limit := c.lake.Settings().Limits.BlobScanBytes
-		want := func(i git.ObjectInfo) bool { return i.Type != "blob" || i.Size <= limit }
+		isAgain := make(map[git.OID]bool, len(again))
+		for _, o := range again {
+			isAgain[o] = true
+		}
+		want := func(i git.ObjectInfo) bool { return i.Type != "blob" }
 		got := 0
-		err = s.Each(ctx, slices.Values(read), want, func(i git.ObjectInfo, b []byte) error {
+		err = s.Each(ctx, slices.Values(slices.Concat(read, again)), want, func(i git.ObjectInfo, b []byte) error {
 			got++
+			if isAgain[i.OID] {
+				isAgain[i.OID] = false
+				p, err := git.ParseCommit(b, c.format)
+				if err != nil {
+					return fmt.Errorf("crawl: commit %s: %w", i.OID, err)
+				}
+				parents[i.OID] = p.Parents
+				return nil
+			}
 			seen.add(i.Type, i.OID)
 			switch i.Type {
 			case "commit":
 				commits = append(commits, i.OID)
 				n.commits++
-				return c.writeCommit(i, b)
+				p, err := c.writeCommit(i, b)
+				parents[i.OID] = p
+				return err
 			case "tree":
 				n.trees++
 				return c.writeTree(i, b)
 			case "blob":
-				n.blobs++
-				return c.writeBlob(i, b)
+				blobs = append(blobs, i)
+				return nil
 			case "tag":
 				n.tags++
 				return c.writeTag(i, b)
@@ -279,14 +346,38 @@ func (c *crawler) ingest(ctx context.Context, tips []git.OID) (*counts, *seenSet
 		if cerr := s.Close(); err == nil {
 			err = cerr
 		}
-		if err == nil && got != len(read) {
-			err = fmt.Errorf("listed %d objects but read %d", len(read), got)
+		if err == nil && got != len(read)+len(again) {
+			err = fmt.Errorf("listed %d objects but read %d", len(read)+len(again), got)
 		}
 		if err != nil {
 			return fail(fmt.Errorf("crawl: reading objects: %w", err))
 		}
 	}
-	if err := c.writeRepoCommits(commits); err != nil {
+
+	// Changes, then pass 2: blob rows and file versions.
+	var pairs []git.DiffPair
+	for _, o := range commits {
+		ps, ok := parents[o]
+		if shallow[o] || !ok {
+			continue
+		}
+		p := git.DiffPair{Commit: o}
+		if len(ps) > 0 {
+			p.Parent = ps[0]
+		}
+		pairs = append(pairs, p)
+	}
+	fv, err := c.writeChanges(ctx, pairs, seen, n)
+	if err != nil {
+		return fail(err)
+	}
+	if err := c.readBlobs(ctx, blobs, fv, seen, n); err != nil {
+		return fail(err)
+	}
+	if err := c.writeRepoCommits(commits, shallow); err != nil {
+		return fail(err)
+	}
+	if err := c.writeLanguages(); err != nil {
 		return fail(err)
 	}
 	return n, seen, nil
@@ -294,13 +385,9 @@ func (c *crawler) ingest(ctx context.Context, tips []git.OID) (*counts, *seenSet
 
 // writeRepoCommits writes a repo_commits row for each commit the repository does not
 // have yet, or whose shallow flag changed.
-func (c *crawler) writeRepoCommits(commits []git.OID) error {
+func (c *crawler) writeRepoCommits(commits []git.OID, shallow map[git.OID]bool) error {
 	slices.Sort(commits)
 	commits = slices.Compact(commits)
-	shallow, err := git.ShallowCommits(c.mirror)
-	if err != nil {
-		return err
-	}
 	have := map[string]bool{} // commit id -> shallow, for the repository's existing rows
 	known := map[string]bool{}
 	if c.state.LastSnapshot != "" {
@@ -327,7 +414,7 @@ func (c *crawler) writeRepoCommits(commits []git.OID) error {
 		}
 		rows = append(rows, lake.RepoCommitRow{RepoID: c.id.repo.RepoID, CommitOID: string(o), FirstRun: c.run.ID(), Shallow: s})
 	}
-	_, err = c.w.repoCommits.Write(rows...)
+	_, err := c.w.repoCommits.Write(rows...)
 	return err
 }
 
@@ -354,10 +441,11 @@ func signature(kind string) string {
 	return kind
 }
 
-func (c *crawler) writeCommit(i git.ObjectInfo, b []byte) error {
+// writeCommit writes a commit's rows and returns its parents.
+func (c *crawler) writeCommit(i git.ObjectInfo, b []byte) ([]git.OID, error) {
 	p, err := git.ParseCommit(b, c.format)
 	if err != nil {
-		return fmt.Errorf("crawl: commit %s: %w", i.OID, err)
+		return nil, fmt.Errorf("crawl: commit %s: %w", i.OID, err)
 	}
 	a, m := identOf(p.Author), identOf(p.Committer)
 	row := lake.CommitRow{
@@ -369,14 +457,14 @@ func (c *crawler) writeCommit(i git.ObjectInfo, b []byte) error {
 	}
 	row.Message, row.MessageRaw = lake.Text(p.Message)
 	if _, err := c.w.commits.Write(row); err != nil {
-		return err
+		return nil, err
 	}
 	parents := make([]lake.CommitParentRow, 0, len(p.Parents))
 	for idx, par := range p.Parents {
 		parents = append(parents, lake.CommitParentRow{CommitOID: string(i.OID), Idx: int16(idx), ParentOID: string(par)})
 	}
 	_, err = c.w.parents.Write(parents...)
-	return err
+	return p.Parents, err
 }
 
 func (c *crawler) writeTag(i git.ObjectInfo, b []byte) error {

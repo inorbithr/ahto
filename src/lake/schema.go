@@ -2,6 +2,8 @@ package lake
 
 import (
 	"fmt"
+	"reflect"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/0x19/ahto/src/adapters/parquet"
@@ -40,12 +42,68 @@ const (
 	TableTrees         = "trees"
 	TableTreeEntries   = "tree_entries"
 	TableBlobs         = "blobs"
+	TableChanges       = "changes"
+	TableFileVersions  = "file_versions"
+	TableSubmodules    = "submodules"
+	TableLanguages     = "languages"
 )
 
-// Tables lists the Phase 1 tables in the order a crawl writes them.
+// Tables lists the tables in the order a crawl writes them: Phase 1, then Phase 2.
 var Tables = []string{
 	TableRepositories, TableRemotes, TableCrawlRuns, TableSnapshots, TableRefs, TableRefUpdates,
 	TableCommits, TableCommitParents, TableRepoCommits, TableTags, TableTrees, TableTreeEntries, TableBlobs,
+	TableChanges, TableFileVersions, TableSubmodules, TableLanguages,
+}
+
+// Rows maps each table to its row struct, so a reader can name the columns of a table
+// that has no file yet (see Columns).
+var Rows = map[string]any{
+	TableRepositories: RepositoryRow{}, TableRemotes: RemoteRow{}, TableCrawlRuns: CrawlRunRow{},
+	TableSnapshots: SnapshotRow{}, TableRefs: RefRow{}, TableRefUpdates: RefUpdateRow{},
+	TableCommits: CommitRow{}, TableCommitParents: CommitParentRow{}, TableRepoCommits: RepoCommitRow{},
+	TableTags: TagRow{}, TableTrees: TreeRow{}, TableTreeEntries: TreeEntryRow{}, TableBlobs: BlobRow{},
+	TableChanges: ChangeRow{}, TableFileVersions: FileVersionRow{}, TableSubmodules: SubmoduleRow{},
+	TableLanguages: LanguageRow{},
+}
+
+// Column is a column of a table: its name and its SQL type.
+type Column struct{ Name, Type string }
+
+// Columns returns the columns of table from its row struct, with the SQL type of each Go
+// field type.
+func Columns(table string) ([]Column, error) {
+	row, ok := Rows[table]
+	if !ok {
+		return nil, fmt.Errorf("lake: no table %q", table)
+	}
+	t := reflect.TypeOf(row)
+	out := make([]Column, 0, t.NumField())
+	for f := range t.Fields() {
+		name, _, _ := strings.Cut(f.Tag.Get("parquet"), ",")
+		ft := f.Type
+		if ft.Kind() == reflect.Pointer {
+			ft = ft.Elem()
+		}
+		var typ string
+		switch ft.Kind() {
+		case reflect.String:
+			typ = "VARCHAR"
+		case reflect.Slice:
+			typ = "BLOB"
+		case reflect.Int64:
+			typ = "BIGINT"
+		case reflect.Int32:
+			typ = "INTEGER"
+		case reflect.Int16:
+			typ = "SMALLINT"
+		case reflect.Bool:
+			typ = "BOOLEAN"
+		default:
+			return nil, fmt.Errorf("lake: %s.%s has Go type %s", table, name, f.Type)
+		}
+		out = append(out, Column{Name: name, Type: typ})
+	}
+	return out, nil
 }
 
 // Text applies the bytes rule: valid UTF-8 goes to the VARCHAR column, anything else to
@@ -229,4 +287,52 @@ type BlobRow struct {
 	LineCount *int64  `parquet:"line_count,optional"`
 	LFSOID    *string `parquet:"lfs_oid,optional"`
 	LFSSize   *int64  `parquet:"lfs_size,optional"`
+}
+
+// ChangeRow is a row of changes: one path a commit changed against its first parent, or
+// against the empty tree for a root commit. Modes and ids are NULL on the absent side.
+type ChangeRow struct {
+	CommitOID string  `parquet:"commit_oid"`
+	ParentIdx *int16  `parquet:"parent_idx,optional"`
+	Status    string  `parquet:"status"`
+	Path      *string `parquet:"path,optional"`
+	PathRaw   []byte  `parquet:"path_raw,optional"`
+	OldMode   *string `parquet:"old_mode,optional"`
+	NewMode   *string `parquet:"new_mode,optional"`
+	OldOID    *string `parquet:"old_oid,optional"`
+	NewOID    *string `parquet:"new_oid,optional"`
+}
+
+// FileVersionRow is a row of file_versions: a blob at a path with a mode, with go-enry's
+// language and flags.
+type FileVersionRow struct {
+	Path            *string `parquet:"path,optional"`
+	PathRaw         []byte  `parquet:"path_raw,optional"`
+	BlobOID         string  `parquet:"blob_oid"`
+	Mode            string  `parquet:"mode"`
+	Language        *string `parquet:"language,optional"`
+	IsVendor        bool    `parquet:"is_vendor"`
+	IsGenerated     bool    `parquet:"is_generated"`
+	IsTest          bool    `parquet:"is_test"`
+	IsDocumentation bool    `parquet:"is_documentation"`
+	SymlinkTarget   *string `parquet:"symlink_target,optional"`
+}
+
+// SubmoduleRow is a row of submodules: one section of a .gitmodules blob.
+type SubmoduleRow struct {
+	GitmodulesBlobOID string  `parquet:"gitmodules_blob_oid"`
+	Name              string  `parquet:"name"`
+	Path              *string `parquet:"path,optional"`
+	URL               *string `parquet:"url,optional"`
+	Branch            *string `parquet:"branch,optional"`
+}
+
+// LanguageRow is a row of languages, go-enry's language data. A crawl writes the whole
+// set when the lake has none from the linguist commit ahto was built with; the rows of
+// the newest file win.
+type LanguageRow struct {
+	Language        string  `parquet:"language"`
+	Type            string  `parquet:"type"`
+	Grp             *string `parquet:"grp,optional"`
+	LinguistVersion string  `parquet:"linguist_version"`
 }

@@ -17,7 +17,7 @@ import (
 //	0    8 bytes  magic "AHTOSEEN"
 //	8    uint16   version, 1
 //	10   uint8    hash length, 20 or 32
-//	11   uint8    kind: 1 commit, 2 tree, 3 blob, 4 tag
+//	11   uint8    kind: 1 commit, 2 tree, 3 blob, 4 tag, 5 diffed commit, 6 file version
 //	12   uint64   count
 //	20   256 x uint64  fanout: fanout[b] is the number of ids whose first byte is <= b
 //	2068 count x hash length  the ids, sorted, unique
@@ -36,6 +36,10 @@ const (
 	SeenTree
 	SeenBlob
 	SeenTag
+	// SeenDiffed holds the commits whose changes the lake has.
+	SeenDiffed
+	// SeenFileVersion holds a hash of each file_versions key (path, blob, mode).
+	SeenFileVersion
 )
 
 // Seen is an open seen index. It is read-only and safe for concurrent use.
@@ -87,7 +91,7 @@ func (s *Seen) parse() error {
 	if s.hashLen != 20 && s.hashLen != 32 {
 		return fmt.Errorf("hash length %d is not 20 or 32", s.hashLen)
 	}
-	if s.kind < SeenCommit || s.kind > SeenTag {
+	if s.kind < SeenCommit || s.kind > SeenFileVersion {
 		return fmt.Errorf("kind %d is unknown", s.kind)
 	}
 	count := binary.LittleEndian.Uint64(d[12:])

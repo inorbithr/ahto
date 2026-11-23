@@ -2064,6 +2064,89 @@ Done: Phase 1 acceptance above; B1 and B2 written into this RFC.
   (DuckDB reads every file; each view's count equals the manifest's rows) and
   `TestCrawlRepoQuery` (crawl, unchanged re-crawl, repo list/show/rm, query, storage status).
 
+### Phase 2, slice A, 2026-11-23
+
+Asked: the crawl writes `changes`, `file_versions` (language, vendor, generated, test and
+documentation flags, symlink target), `submodules` (`.gitmodules` read as data, credentials
+stripped) and the `languages` dimension, and a re-crawl adds nothing; the query views show
+the latest row per key, a table with no files gets an empty view, and the macros
+`files_at`, `commits_of` and `head_files` exist; two commands, `ahto files [--repo R]
+[--at REF|OID] [path-prefix]` and `ahto history [--repo R] <path>`; acceptance tests and a
+check by hand on github.com/golang/example. Not asked: `query file|explain|schema|export`,
+`inspect`, `storage compact|gc|verify`, `blob_contents`, the DuckLake spike, benchmarks,
+askpass, completions, the `mcp` alias and `-j`.
+
+Found while building:
+
+- `git config --blob <oid> --list` follows `include.path` in the blob. A `.gitmodules` that
+  names `/etc/passwd` or any other file on the machine made git read it. `Gitmodules` now
+  passes `--no-includes`; `TestGitmodules` checks that an included file is not read.
+- go-enry v2.9.6 (the latest on 2026-11-23) reads at most 16 MiB of content for its
+  heuristics, the same as the default `lake.limits.blob_scan_bytes`.
+- `diff-tree --stdin -z --raw` prints a commit line and then one record and one path per
+  change; the absent side is mode `000000` with a zero id, and a commit with an empty diff
+  prints nothing at all.
+
+Decided, and why:
+
+- Which commits are diffed: the commits of this run that are not shallow and not in the
+  `diffed` seen index. A commit already seen is read again for its parents only. A shallow
+  boundary commit has no parent in the mirror, so its diff against the empty tree would be
+  wrong; it is skipped and diffed by the next full crawl. A commit with an empty diff is
+  still marked diffed, so a re-crawl adds nothing. Lakes crawled by Phase 1 get no backfill
+  of their old commits; a new lake does.
+- Diffs are against the first parent only, with no rename detection, and a root commit
+  against the empty tree (`parent_idx` NULL). This matches `git log --no-renames
+  --first-parent`, which the tests compare against.
+- Each blob is read once, in the second cat-file pass, for both its `blobs` row and its
+  `file_versions` rows. A blob above the scan limit gets its language from the path alone.
+- `old_mode`, `old_oid`, `new_mode` and `new_oid` are NULL on the absent side instead of
+  `000000` and a zero id, so a join on them never matches a non-existent object. The RFC did
+  not say.
+- A `.gitmodules` that git cannot parse gives no rows and does not fail the crawl: it is
+  data the remote wrote. Submodule rows repeated across runs are removed by the view's
+  latest row per key.
+- Views: every table has a view. A table with files reads them with `read_parquet(...,
+  filename = true, file_row_number = true)` and keeps the latest row per key with `QUALIFY
+  row_number() = 1`; a table with no files is an empty view (`CAST(NULL AS T) ... WHERE
+  false`) whose columns come from `lake.Columns`, which reflects over the row struct.
+- CLI forms: the brief's `files [--repo R] [--at REF|OID] [path-prefix]` and `history
+  [--repo R] <path>` replace the CLI section's `files <repo>` and `history <repo> [path]`.
+  Without `--repo`, the command uses the one repository that is not removed and fails when
+  there are more.
+- `--at` takes a ref of the last snapshot (the exact name, then `refs/heads/<name>`, then
+  `refs/tags/<name>`; an annotated tag is peeled) or a full commit, tag or tree id. With no
+  `--at`, the snapshot's HEAD target is used. Abbreviated ids are not accepted, and an id is
+  not checked to belong to the repository.
+- `history` needs a path and walks the first-parent chain in Go from `commit_parents`
+  (`idx = 0`) of the repository's commits; a directory path matches every change under it.
+- go-enry v2.9.6 is new; duckdb-go moved to v2.20001.0 (bindings and libduckdb v0.20001.0,
+  released 2026-11-23) under the latest-modules rule.
+
+Built:
+
+- `src/git/difftree.go`: `DiffTree(ctx, mirror, pairs, fn)` runs one `diff-tree --stdin -z
+  --raw --no-renames -r` per crawl and streams `Change` values through `diffParser`.
+  `src/git/gitmodules.go`: `Gitmodules` (`config --blob --no-includes --list -z`) and
+  `ParseGitmodules`, with URLs through `SubmoduleURL` and `NormalizeURL`, which strip
+  credentials. `src/git/catfile.go`: the stream accepts any id list for the blob pass.
+- `src/lake/schema.go`: row structs for `changes`, `file_versions`, `submodules` and
+  `languages`, `lake.Columns`. `src/lake/seen.go`: the `diffed` and `fileversion` kinds.
+- `src/crawl/changes.go`, `crawl.go`, `ingest.go`: the diff pass, the pending file
+  versions, the second blob pass that writes blobs, file versions and submodules, and the
+  languages rows, written once per linguist commit.
+- `src/query/query.go`: the latest-row views, the empty views, the macros `files_at(tree)`,
+  `commits_of(repo)` and `head_files(repo)`, and `SQL` with arguments.
+- `cli/files.go`: `ahto files` (PATH, MODE, KIND, OID, LANGUAGE) and `ahto history`
+  (COMMIT, DATE in RFC 3339 UTC, AUTHOR, SUBJECT) in every `-o` format.
+- Tests: `TestDiffParser`, `TestDiffTree`, `TestGitmodules`, `TestChangesAndFileVersions`,
+  `TestShallowThenFullChanges`, `TestEmptyViewsLatestRowsMacros` and
+  `TestFilesHistoryMatchGit` (a fixture with a subdirectory, a delete, a symlink, an
+  executable, a merge, a mode change, a type change, a gitlink and a name with a space and a
+  non-ASCII letter; `files --at` against `git ls-tree -r` for branches, tags, a commit, a
+  tree and a tag id and 6 path prefixes; `history` against `git log --no-renames
+  --first-parent` for every path and 6 directories).
+
 ## Proof (2026-11-23)
 
 Slice A, measured on darwin/arm64 with Git 2.55.0, Go 1.27.4 and DuckDB v2.0.0:
@@ -2132,6 +2215,20 @@ Slice C, on the same machine with Git 2.56.1, Go 1.27.4 and DuckDB v2.0.0:
 - golang/example advertises 1 branch, no tags and 84 pull requests (`git ls-remote`), so
   `--tag '*'` fails with `--tag "*" matches no advertised ref`, as designed.
 
+Phase 2, slice A, on the same machine with Go 1.27.4 and duckdb-go v2.20001.0:
+
+- `mise run ci </dev/null` exits 0 (test step 15.62 s, lint 0 issues).
+- `ahto crawl https://github.com/golang/example` into an empty lake: 76 commits, 225 trees,
+  220 blobs, 0 tags, 0 merges, HEAD `7f05d217867b2af52b0a28c6d1c91df97e1b5b39`; rows
+  written: `changes` 230, `file_versions` 225, `submodules` 0, `languages` 804; 2.37 s
+  wall time. The same crawl again: `unchanged`, the same counts.
+- `ahto files` at HEAD: 71 lines, identical to `git ls-tree -r HEAD`. `ahto files --at` the
+  40th first-parent commit: 40 lines, identical to `git ls-tree -r` of it.
+- `ahto history` for 81 paths (every path `git log --name-only` names, plus the
+  directories `hello`, `gotypes`, `outyet`, `slog-handler-guide` and `stringutil`):
+  0 mismatches against `git log --no-renames --first-parent --format=%H -- <path>`.
+  `ahto history README.md` takes 0.07 s wall time.
+
 Planning, before the build:
 
 - Read `cli/cli.go`, `cli/settings.go`, `src/config/source.go`, `src/adapters/adapters.go`,
@@ -2153,7 +2250,19 @@ Planning, before the build:
 
 ## Not built
 
-- Phases 2 to 5.
+- Phase 2 after slice A, and phases 3 to 5.
+- Phase 2, slice A, not built, as the brief said: `query file|explain|schema|export`,
+  `inspect`, `storage compact|gc|verify`, `blob_contents`, the DuckLake spike and the
+  benchmarks.
+- Phase 2, slice A limits: abbreviated ids in `--at` are not accepted and a full id is not
+  checked to belong to the repository; a tree name that is not valid UTF-8 has a NULL path in
+  `files_at`; a shallow boundary commit is not diffed until a full crawl, so `history` lacks
+  it where `git log` on a shallow clone shows it; the pending file versions and the
+  diff-tree input are held in memory for one crawl; lakes written before this slice get no
+  `changes` for their old commits.
+- The duckdb adapter's `goTypes` map (`src/adapters/duckdb/functions.go`, Go type to
+  driver type) overlaps `lake.Columns` (Go type to SQL type name). Not folded: duckdb-go
+  keeps its type name table unexported, so a name table is needed either way.
 - Slice C, not built from task 8: the askpass helper (`src/git/askpass.go`, the check in
   `entrypoint/main.go`) and `lake.git.credentials` at run time, so private HTTPS remotes
   need Git's own credential setup; `EnableShellCompletion`; the `mcp` group with
@@ -2176,9 +2285,11 @@ Planning, before the build:
 - Slice C tree checks: a long path name is flagged per entry, not per full path;
   duplicate entries and unsorted trees are not flagged; the `.git` name check has no HFS+ or
   NTFS variants.
-- Slice C query: views are the raw row history, not the latest row per key (so
-  `repo_commits` keeps a shallow row next to its full one); a table with no files has no
-  view; the other `query` commands of the CLI section are not built.
+- Slice C query: the other `query` commands of the CLI section are not built. (The raw row
+  history and the missing views of tables with no files were fixed in Phase 2, slice A: the
+  views show the latest row per key, so `repo_commits` has one row per commit after a
+  shallow and a full crawl, checked in `TestEmptyViewsLatestRowsMacros`, and every table
+  has a view.)
 - Not verified: why Git 2.56.1 leaves 2 unreachable commits after the merge in the `src/git`
   test fixture; that parquet-go writes NULL for every nil optional field (checked only for the
   columns the tests read back).

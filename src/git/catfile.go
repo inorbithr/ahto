@@ -258,6 +258,11 @@ func (r *Runner) RevListObjects(ctx context.Context, gitDir string, include, exc
 // lines runs git under the runner's timeout and calls fn for each line of stdout, without
 // the newline. An error from fn stops git.
 func (r *Runner) lines(ctx context.Context, gitDir string, stdin io.Reader, fn func([]byte) error, args ...string) error {
+	return r.records(ctx, gitDir, stdin, '\n', fn, args...)
+}
+
+// records is lines with sep as the record terminator, for the NUL-terminated output of -z.
+func (r *Runner) records(ctx context.Context, gitDir string, stdin io.Reader, sep byte, fn func([]byte) error, args ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 	cmd := r.Command(ctx, gitDir, args...)
@@ -272,6 +277,17 @@ func (r *Runner) lines(ctx context.Context, gitDir string, stdin io.Reader, fn f
 	}
 	sc := bufio.NewScanner(stdout)
 	sc.Buffer(make([]byte, 0, 1<<16), 1<<20)
+	if sep != '\n' {
+		sc.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+			if i := bytes.IndexByte(data, sep); i >= 0 {
+				return i + 1, data[:i], nil
+			}
+			if atEOF && len(data) > 0 {
+				return len(data), data, nil
+			}
+			return 0, nil, nil
+		})
+	}
 	var ferr error
 	for sc.Scan() {
 		if ferr = fn(sc.Bytes()); ferr != nil {

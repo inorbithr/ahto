@@ -1,0 +1,133 @@
+package git
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/0x19/ahto/src/git/gittest"
+)
+
+// The parser reads the framing of `diff-tree --stdin -z --raw` and refuses a broken one.
+func TestDiffParser(t *testing.T) {
+	zero := strings.Repeat("0", 40)
+	a, b := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	in := strings.Join([]string{
+		a, ":000000 100644 " + zero + " " + b + " A", "new file",
+		b, ":100644 100755 " + b + " " + b + " M", "x", ":120000 000000 " + a + " " + zero + " D", "l",
+	}, "\x00") + "\x00"
+	var got []string
+	p := &diffParser{fn: func(c Change) error {
+		got = append(got, string(c.Commit[:1])+" "+string(c.Status)+" "+c.OldMode+" "+c.NewMode+" "+string(c.Path))
+		return nil
+	}}
+	for rec := range strings.SplitSeq(strings.TrimSuffix(in, "\x00"), "\x00") {
+		if err := p.feed([]byte(rec)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"a A 000000 100644 new file", "b M 100644 100755 x", "b D 120000 000000 l"}
+	if err := p.end(); err != nil || !slices.Equal(got, want) {
+		t.Fatalf("parsed %q, %v; want %q", got, err, want)
+	}
+	for _, bad := range [][]string{{":000000 100644 " + zero + " " + b + " A"}, {a, ":1 2 3"}, {"not an id"}} {
+		p := &diffParser{fn: func(Change) error { return nil }}
+		var err error
+		for _, rec := range bad {
+			if err = p.feed([]byte(rec)); err != nil {
+				break
+			}
+		}
+		if err == nil {
+			err = p.end()
+		}
+		if err == nil {
+			t.Errorf("%q parsed", bad)
+		}
+	}
+	p = &diffParser{fn: func(Change) error { return nil }}
+	if err := p.feed([]byte(a)); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.feed([]byte(":000000 100644 " + zero + " " + b + " A")); err != nil {
+		t.Fatal(err)
+	}
+	if p.end() == nil {
+		t.Error("a change with no path was accepted")
+	}
+}
+
+// DiffTree against real git: a root commit against the empty tree, a delete, a mode
+// change, a type change, a merge against its first parent, and an empty commit with no
+// call.
+func TestDiffTree(t *testing.T) {
+	w := gittest.Init(t)
+	root := gittest.Commit(t, w, "a.txt", "one\n", "root")
+	gittest.Git(t, w, "checkout", "-q", "-b", "dev")
+	gittest.Commit(t, w, "dev.txt", "dev\n", "dev")
+	gittest.Git(t, w, "checkout", "-q", "main")
+	if err := os.Symlink("a.txt", filepath.Join(w, "l")); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, w, "add", "l")
+	gittest.Git(t, w, "update-index", "--chmod=+x", "a.txt")
+	gittest.Git(t, w, "commit", "-q", "-m", "mode and link")
+	second := gittest.Git(t, w, "rev-parse", "HEAD")
+	gittest.Git(t, w, "rm", "-q", "l")
+	gittest.Commit(t, w, "l", "file now\n", "type change")
+	third := gittest.Git(t, w, "rev-parse", "HEAD")
+	gittest.Git(t, w, "merge", "-q", "--no-ff", "-m", "merge", "dev")
+	merge := gittest.Git(t, w, "rev-parse", "HEAD")
+	gittest.Git(t, w, "commit", "-q", "--allow-empty", "-m", "empty")
+	empty := gittest.Git(t, w, "rev-parse", "HEAD")
+
+	pairs := []DiffPair{{Commit: OID(root)}, {Commit: OID(second), Parent: OID(root)},
+		{Commit: OID(third), Parent: OID(second)}, {Commit: OID(merge), Parent: OID(third)},
+		{Commit: OID(empty), Parent: OID(merge)}}
+	var got []string
+	err := fileRunner(t).DiffTree(t.Context(), filepath.Join(w, ".git"), pairs, func(c Change) error {
+		got = append(got, string(c.Commit[:7])+" "+string(c.Status)+" "+c.OldMode+" "+c.NewMode+" "+string(c.Path))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		root[:7] + " A 000000 100644 a.txt",
+		second[:7] + " M 100644 100755 a.txt", second[:7] + " A 000000 120000 l",
+		third[:7] + " T 120000 100644 l",
+		merge[:7] + " A 000000 100644 dev.txt",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("changes\n%q\nwant\n%q", got, want)
+	}
+}
+
+// .gitmodules is read as data: include.path is not followed, credentials are stripped,
+// a relative URL stays as written.
+func TestGitmodules(t *testing.T) {
+	w := gittest.Init(t)
+	evil := filepath.Join(t.TempDir(), "evil.cfg")
+	if err := os.WriteFile(evil, []byte("[submodule \"evil\"]\n\tpath = evil\n\turl = https://evil.example/x.git\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	body := "[include]\n\tpath = " + evil + "\n" +
+		"[submodule \"ext\"]\n\tpath = ext\n\turl = https://user:s3cret@example.com/ext.git\n\tbranch = main\n" +
+		"[submodule \"rel\"]\n\tpath = third_party/rel\n\turl = ../rel.git\n"
+	gittest.Commit(t, w, ".gitmodules", body, "modules")
+	blob := gittest.Git(t, w, "rev-parse", "HEAD:.gitmodules")
+	subs, err := fileRunner(t).Gitmodules(t.Context(), filepath.Join(w, ".git"), OID(blob))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Submodule{{Name: "ext", Path: "ext", URL: "https://example.com/ext.git", Branch: "main"},
+		{Name: "rel", Path: "third_party/rel", URL: "../rel.git"}}
+	if !slices.Equal(subs, want) {
+		t.Fatalf("submodules %+v, want %+v", subs, want)
+	}
+	if got := ParseGitmodules([]byte("submodule.a.url\ngit@example.com:o/r.git\x00submodule.noval\x00core.bare\nfalse\x00")); len(got) != 1 || got[0].Name != "a" {
+		t.Fatalf("parse: %+v", got)
+	}
+}
