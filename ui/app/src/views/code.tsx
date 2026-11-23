@@ -144,7 +144,7 @@ function Repositories() {
                 {list.map((r) => (
                   <tr key={r.id}>
                     <td className="py-2 pr-4">
-                      <a href={formatCode({ view: "tree", repo: r.name, ref: "", path: "" })} className={`flex items-center gap-2 font-medium ${link}`}>
+                      <a href={formatCode({ view: "overview", repo: r.name, ref: "", path: "" })} className={`flex items-center gap-2 font-medium ${link}`}>
                         <FolderGit2 className="text-muted-foreground size-4 shrink-0" />
                         {r.name}
                       </a>
@@ -190,7 +190,7 @@ export function LakeCard() {
           <ul className="mt-1.5 flex flex-col gap-1 text-[13px]">
             {list.slice(0, 5).map((r) => (
               <li key={r.id} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                <a href={formatCode({ view: "tree", repo: r.name, ref: "", path: "" })} className={`font-medium ${link}`}>
+                <a href={formatCode({ view: "overview", repo: r.name, ref: "", path: "" })} className={`font-medium ${link}`}>
                   {r.name}
                 </a>
                 <span className="text-muted-foreground font-mono text-[11.5px]" title={r.lastSnapshot}>

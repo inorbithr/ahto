@@ -22,7 +22,8 @@ import { ContextCard, Filter, FooterButtons, moveFocus, Row, SectionHeader, Stat
 import { AboutPage } from "./views/about.tsx";
 import { FullPage } from "./views/full.tsx";
 import { HelpPage } from "./views/help.tsx";
-import { CodePage, LakeLive, useSourceLoad } from "./views/code.tsx";
+import { LakeLive, useSourceLoad } from "./views/code.tsx";
+import { WorkbenchPage } from "./views/workbench.tsx";
 import { HomePage, ServicesPage } from "./views/home.tsx";
 import { SelfPage } from "./views/self.tsx";
 import { SettingsPage } from "./views/settings.tsx";
@@ -90,7 +91,7 @@ type PageDef = {
 /** Every page, by the id in `#/<id>`. Add a page here and in NAV (or SIMPLE) to show it. */
 const PAGES: Record<string, PageDef> = {
   home: { title: "Home", icon: <House />, fit: "wide", render: () => <HomePage /> },
-  code: { title: "Code", icon: <Code />, fit: "wide", render: ({ rest }) => <CodePage rest={rest} /> },
+  code: { title: "Code", icon: <Code />, fit: "full", render: ({ rest }) => <WorkbenchPage rest={rest} /> },
   services: { title: "Services", icon: <Server />, fit: "wide", render: () => <ServicesPage /> },
   self: { title: "Self", icon: <PanelTop />, fit: "self", render: () => <SelfPage /> },
   wide: { title: "Wide", icon: <Columns3 />, fit: "wide", render: () => <WidePage /> },
@@ -198,7 +199,7 @@ export function App() {
         <Row
           key={`repo ${name}`}
           rail={false}
-          href={formatCode({ view: "tree", repo: name, ref: "", path: "" })}
+          href={formatCode({ view: "overview", repo: name, ref: "", path: "" })}
           label={name.split("/").slice(-2).join("/")}
           title={name}
           icon={<FolderGit2 />}

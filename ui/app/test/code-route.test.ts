@@ -8,7 +8,9 @@ const R = "github.com%2Fgolang%2Fexample";
 
 test("parseCode: the repositories, a repository, a folder, a file, history, a commit", () => {
   assert.deepEqual(parseCode(""), { view: "repos" });
-  assert.deepEqual(parseCode(R), { view: "tree", repo: REPO, ref: "", path: "" });
+  assert.deepEqual(parseCode(R), { view: "overview", repo: REPO, ref: "", path: "" });
+  assert.deepEqual(parseCode(`${R}/city/master/hello`), { view: "city", repo: REPO, ref: "master", path: "hello" });
+  assert.deepEqual(parseCode(`${R}/security/HEAD`), { view: "security", repo: REPO, ref: "HEAD", path: "" });
   assert.deepEqual(parseCode(`${R}/tree/master`), { view: "tree", repo: REPO, ref: "master", path: "" });
   assert.deepEqual(parseCode(`${R}/tree/master/hello/reverse`), { view: "tree", repo: REPO, ref: "master", path: "hello/reverse" });
   assert.deepEqual(parseCode(`${R}/blob/feature%2Fx/hello/hello.go`), { view: "blob", repo: REPO, ref: "feature/x", path: "hello/hello.go" });
@@ -44,7 +46,8 @@ test("parseCode: what is not a code route", () => {
 test("formatCode and parseCode round-trip, odd names included", () => {
   const routes: CodeRoute[] = [
     { view: "repos" },
-    { view: "tree", repo: REPO, ref: "", path: "" },
+    { view: "overview", repo: REPO, ref: "", path: "" },
+    { view: "city", repo: REPO, ref: "main", path: "a/b" },
     { view: "tree", repo: REPO, ref: "refs/heads/main", path: "a b/c#d" },
     { view: "blob", repo: REPO, ref: "v1.0", path: "src/100%.go", lines: { from: 3, to: 9 } },
     { view: "blob", repo: REPO, ref: "main", path: "x?.md", lines: { from: 7, to: 7 } },
@@ -56,7 +59,9 @@ test("formatCode and parseCode round-trip, odd names included", () => {
     assert.ok(h.startsWith("#/code"), h);
     assert.deepEqual(parseCode(h.replace(/^#\/code\/?/, "")), r, h);
   }
-  assert.equal(formatCode({ view: "tree", repo: REPO, ref: "", path: "" }), `#/code/${R}`);
+  assert.equal(formatCode({ view: "overview", repo: REPO, ref: "", path: "" }), `#/code/${R}`);
+  assert.equal(formatCode({ view: "tree", repo: REPO, ref: "", path: "" }), `#/code/${R}/tree/HEAD`);
+  assert.equal(formatCode({ view: "query", repo: REPO, ref: "", path: "" }), `#/code/${R}/query/HEAD`);
   assert.equal(formatCode({ view: "blob", repo: REPO, ref: "master", path: "a/b.go", lines: { from: 1, to: 2 } }), `#/code/${R}/blob/master/a/b.go#L1-L2`);
 });
 

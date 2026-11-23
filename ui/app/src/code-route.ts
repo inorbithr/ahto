@@ -2,7 +2,8 @@
 // Written for ahto on 2026-11-23. Pure, so test/code-route.test.ts checks them on their own.
 //
 //   #/code                               the repositories
-//   #/code/<repo>                        the root folder at the default branch
+//   #/code/<repo>                        the repository's overview at the default branch
+//   #/code/<repo>/<lens>/<ref>/<path>    a workbench lens: overview, city, security, query, canvas
 //   #/code/<repo>/tree/<ref>/<path>      a folder
 //   #/code/<repo>/blob/<ref>/<path>#L10  a file, lines 10 or 10-20 selected
 //   #/code/<repo>/commits/<ref>/<path>   the history of a path
@@ -14,12 +15,19 @@
 /** Selected lines, 1-based and inclusive; `from` is never after `to`. */
 export type Lines = { from: number; to: number };
 
+/** The workbench lenses that are not the code browser's own views (atlas/prd/0002, "Developer workbench"). */
+export const LENSES = ["overview", "city", "security", "query", "canvas"] as const;
+export type Lens = (typeof LENSES)[number];
+
 export type CodeRoute =
   | { view: "repos" }
-  | { view: "tree" | "blob" | "commits"; repo: string; ref: string; path: string; lines?: Lines }
+  | { view: "tree" | "blob" | "commits" | Lens; repo: string; ref: string; path: string; lines?: Lines }
   | { view: "commit"; repo: string; id: string };
 
-const VIEWS = new Set(["tree", "blob", "commits", "commit"]);
+/** A route at a repository, with a ref and a path. */
+export type AtRoute = Extract<CodeRoute, { ref: string }>;
+
+const VIEWS = new Set<string>(["tree", "blob", "commits", "commit", ...LENSES]);
 
 function decode(s: string): string | null {
   try {
@@ -50,10 +58,10 @@ export function parseCode(rest: string): CodeRoute | null {
   if (parts.some((p) => p == null)) return null;
   const [repo, view, ref, ...path] = parts as string[];
   if (!repo) return null;
-  if (view == null) return { view: "tree", repo, ref: "", path: "" };
+  if (view == null) return { view: "overview", repo, ref: "", path: "" };
   if (!VIEWS.has(view) || ref == null) return null;
   if (view === "commit") return path.length ? null : { view, repo, id: ref };
-  const r = { view: view as "tree" | "blob" | "commits", repo, ref, path: path.join("/") };
+  const r = { view: view as AtRoute["view"], repo, ref, path: path.join("/") };
   if (view === "blob" && !r.path) return null;
   const lines = view === "blob" ? parseLines(anchor) : undefined;
   return lines ? { ...r, lines } : r;
@@ -62,11 +70,11 @@ export function parseCode(rest: string): CodeRoute | null {
 const enc = encodeURIComponent;
 const encPath = (p: string) => p.split("/").filter(Boolean).map(enc).join("/");
 
-/** The `#/code/...` address of a route. A tree at the default branch's root is just `#/code/<repo>`. */
+/** The `#/code/...` address of a route. The overview at the default branch's root is just `#/code/<repo>`. */
 export function formatCode(r: CodeRoute): string {
   if (r.view === "repos") return "#/code";
   if (r.view === "commit") return `#/code/${enc(r.repo)}/commit/${enc(r.id)}`;
-  if (r.view === "tree" && !r.ref && !r.path) return `#/code/${enc(r.repo)}`;
+  if (r.view === "overview" && !r.ref && !r.path) return `#/code/${enc(r.repo)}`;
   const path = encPath(r.path);
   const lines = r.view === "blob" && r.lines ? `#${formatLines(r.lines)}` : "";
   return `#/code/${enc(r.repo)}/${r.view}/${enc(r.ref || "HEAD")}${path ? `/${path}` : ""}${lines}`;

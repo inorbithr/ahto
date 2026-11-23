@@ -9,7 +9,8 @@
 // Every rpc but ListRepositories, Resolve and WatchSnapshots takes a full commit id, so
 // its answer never changes: over REST it carries
 // `Cache-Control: public, max-age=31536000, immutable` and an ETag. Resolve turns a
-// branch, tag or HEAD into that commit id. File bytes are at /raw/v1/<repo>/blob/<oid>.
+// branch, tag or HEAD into that commit id. File bytes are at /raw/v1/<repo>/blob/<oid>,
+// and the full answers of FindFiles and GetActivity are Arrow streams under /arrow/v1/.
 
 import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
@@ -22,7 +23,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file ahto/source/v1/source.proto.
  */
 export const file_ahto_source_v1_source: GenFile = /*@__PURE__*/
-  fileDesc("ChthaHRvL3NvdXJjZS92MS9zb3VyY2UucHJvdG8SDmFodG8uc291cmNlLnYxIhkKF0xpc3RSZXBvc2l0b3JpZXNSZXF1ZXN0IkwKGExpc3RSZXBvc2l0b3JpZXNSZXNwb25zZRIwCgxyZXBvc2l0b3JpZXMYASADKAsyGi5haHRvLnNvdXJjZS52MS5SZXBvc2l0b3J5IoIBCgpSZXBvc2l0b3J5EgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSFAoMaWRlbnRpdHlfa2V5GAMgASgJEhUKDW9iamVjdF9mb3JtYXQYBCABKAkSFgoOZGVmYXVsdF9icmFuY2gYBSABKAkSFQoNbGFzdF9zbmFwc2hvdBgGIAEoCSI5Cg5SZXNvbHZlUmVxdWVzdBIMCgRyZXBvGAEgASgJEgsKA3JldhgCIAEoCRIMCgRwYXRoGAMgASgJInsKD1Jlc29sdmVSZXNwb25zZRIMCgRyZXBvGAEgASgJEg4KBmNvbW1pdBgCIAEoCRIOCgZvYmplY3QYAyABKAkSDAoEa2luZBgEIAEoCRIMCgRtb2RlGAUgASgJEgwKBHBhdGgYBiABKAkSEAoIc25hcHNob3QYByABKAkiPAoOR2V0VHJlZVJlcXVlc3QSDAoEcmVwbxgBIAEoCRIOCgZjb21taXQYAiABKAkSDAoEcGF0aBgDIAEoCSJpCg9HZXRUcmVlUmVzcG9uc2USDgoGY29tbWl0GAEgASgJEgwKBHBhdGgYAiABKAkSDAoEdHJlZRgDIAEoCRIqCgdlbnRyaWVzGAQgAygLMhkuYWh0by5zb3VyY2UudjEuVHJlZUVudHJ5IvQCCglUcmVlRW50cnkSDAoEbmFtZRgBIAEoCRIMCgRwYXRoGAIgASgJEgwKBGtpbmQYAyABKAkSDAoEbW9kZRgEIAEoCRILCgNvaWQYBSABKAkSEQoEc2l6ZRgGIAEoA0gAiAEBEhIKBWxpbmVzGAcgASgDSAGIAQESEwoGYmluYXJ5GAggASgISAKIAQESEAoIbGFuZ3VhZ2UYCSABKAkSEAoIdmVuZG9yZWQYCiABKAgSEQoJZ2VuZXJhdGVkGAsgASgIEgwKBHRlc3QYDCABKAgSFQoNZG9jdW1lbnRhdGlvbhgNIAEoCBIWCg5zeW1saW5rX3RhcmdldBgOIAEoCRIyCgtsYXN0X2NoYW5nZRgPIAEoCzIdLmFodG8uc291cmNlLnYxLkNvbW1pdFN1bW1hcnkSDwoHY29tbWl0cxgQIAEoAxIPCgdhdXRob3JzGBEgASgDQgcKBV9zaXplQggKBl9saW5lc0IJCgdfYmluYXJ5InEKDUNvbW1pdFN1bW1hcnkSDgoGY29tbWl0GAEgASgJEi8KC2F1dGhvcl90aW1lGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIOCgZhdXRob3IYAyABKAkSDwoHc3ViamVjdBgEIAEoCSI8Cg5HZXRGaWxlUmVxdWVzdBIMCgRyZXBvGAEgASgJEg4KBmNvbW1pdBgCIAEoCRIMCgRwYXRoGAMgASgJIrEBCg9HZXRGaWxlUmVzcG9uc2USDgoGY29tbWl0GAEgASgJEigKBWVudHJ5GAIgASgLMhkuYWh0by5zb3VyY2UudjEuVHJlZUVudHJ5EiUKBm93bmVycxgDIAMoCzIVLmFodG8uc291cmNlLnYxLk93bmVyEiwKCmNvX2NoYW5nZXMYBCADKAsyGC5haHRvLnNvdXJjZS52MS5Db0NoYW5nZRIPCgdyYXdfdXJsGAUgASgJIjUKBU93bmVyEgwKBG5hbWUYASABKAkSDQoFZW1haWwYAiABKAkSDwoHY29tbWl0cxgDIAEoAyIpCghDb0NoYW5nZRIMCgRwYXRoGAEgASgJEg8KB2NvbW1pdHMYAiABKAMiYwoSTGlzdEhpc3RvcnlSZXF1ZXN0EgwKBHJlcG8YASABKAkSDgoGY29tbWl0GAIgASgJEgwKBHBhdGgYAyABKAkSEgoKcGFnZV90b2tlbhgEIAEoCRINCgVsaW1pdBgFIAEoBSJeChNMaXN0SGlzdG9yeVJlc3BvbnNlEi4KB2NvbW1pdHMYASADKAsyHS5haHRvLnNvdXJjZS52MS5Db21taXRTdW1tYXJ5EhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSIwChBHZXRDb21taXRSZXF1ZXN0EgwKBHJlcG8YASABKAkSDgoGY29tbWl0GAIgASgJItkBChFHZXRDb21taXRSZXNwb25zZRIOCgZjb21taXQYASABKAkSDAoEdHJlZRgCIAEoCRIPCgdwYXJlbnRzGAMgAygJEikKBmF1dGhvchgEIAEoCzIZLmFodG8uc291cmNlLnYxLlNpZ25hdHVyZRIsCgljb21taXR0ZXIYBSABKAsyGS5haHRvLnNvdXJjZS52MS5TaWduYXR1cmUSDwoHbWVzc2FnZRgGIAEoCRIrCgdjaGFuZ2VzGAcgAygLMhouYWh0by5zb3VyY2UudjEuRmlsZUNoYW5nZSJmCglTaWduYXR1cmUSDAoEbmFtZRgBIAEoCRINCgVlbWFpbBgCIAEoCRIoCgR0aW1lGAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBISCgp0el9taW51dGVzGAQgASgFInAKCkZpbGVDaGFuZ2USDgoGc3RhdHVzGAEgASgJEgwKBHBhdGgYAiABKAkSEAoIb2xkX21vZGUYAyABKAkSEAoIbmV3X21vZGUYBCABKAkSDwoHb2xkX29pZBgFIAEoCRIPCgduZXdfb2lkGAYgASgJIhcKFVdhdGNoU25hcHNob3RzUmVxdWVzdCJoChZXYXRjaFNuYXBzaG90c1Jlc3BvbnNlEhQKDG1hbmlmZXN0X3NlcRgBIAEoAxI4CgxyZXBvc2l0b3JpZXMYAiADKAsyIi5haHRvLnNvdXJjZS52MS5SZXBvc2l0b3J5U25hcHNob3QiNAoSUmVwb3NpdG9yeVNuYXBzaG90EgwKBHJlcG8YASABKAkSEAoIc25hcHNob3QYAiABKAkyswYKDVNvdXJjZVNlcnZpY2UShgEKEExpc3RSZXBvc2l0b3JpZXMSJy5haHRvLnNvdXJjZS52MS5MaXN0UmVwb3NpdG9yaWVzUmVxdWVzdBooLmFodG8uc291cmNlLnYxLkxpc3RSZXBvc2l0b3JpZXNSZXNwb25zZSIfgtPkkwIZEhcvdjEvc291cmNlL3JlcG9zaXRvcmllcxJmCgdSZXNvbHZlEh4uYWh0by5zb3VyY2UudjEuUmVzb2x2ZVJlcXVlc3QaHy5haHRvLnNvdXJjZS52MS5SZXNvbHZlUmVzcG9uc2UiGoLT5JMCFBISL3YxL3NvdXJjZS9yZXNvbHZlEmMKB0dldFRyZWUSHi5haHRvLnNvdXJjZS52MS5HZXRUcmVlUmVxdWVzdBofLmFodG8uc291cmNlLnYxLkdldFRyZWVSZXNwb25zZSIXgtPkkwIREg8vdjEvc291cmNlL3RyZWUSYwoHR2V0RmlsZRIeLmFodG8uc291cmNlLnYxLkdldEZpbGVSZXF1ZXN0Gh8uYWh0by5zb3VyY2UudjEuR2V0RmlsZVJlc3BvbnNlIheC0+STAhESDy92MS9zb3VyY2UvZmlsZRJyCgtMaXN0SGlzdG9yeRIiLmFodG8uc291cmNlLnYxLkxpc3RIaXN0b3J5UmVxdWVzdBojLmFodG8uc291cmNlLnYxLkxpc3RIaXN0b3J5UmVzcG9uc2UiGoLT5JMCFBISL3YxL3NvdXJjZS9oaXN0b3J5EmsKCUdldENvbW1pdBIgLmFodG8uc291cmNlLnYxLkdldENvbW1pdFJlcXVlc3QaIS5haHRvLnNvdXJjZS52MS5HZXRDb21taXRSZXNwb25zZSIZgtPkkwITEhEvdjEvc291cmNlL2NvbW1pdBKFAQoOV2F0Y2hTbmFwc2hvdHMSJS5haHRvLnNvdXJjZS52MS5XYXRjaFNuYXBzaG90c1JlcXVlc3QaJi5haHRvLnNvdXJjZS52MS5XYXRjaFNuYXBzaG90c1Jlc3BvbnNlIiKC0+STAhwSGi92MS9zb3VyY2Uvc25hcHNob3RzL3dhdGNoMAFCNVozZ2l0aHViLmNvbS8weDE5L2FodG8vc3JjL3BiL2FodG8vc291cmNlL3YxO3NvdXJjZXYxYgZwcm90bzM", [file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("ChthaHRvL3NvdXJjZS92MS9zb3VyY2UucHJvdG8SDmFodG8uc291cmNlLnYxIhkKF0xpc3RSZXBvc2l0b3JpZXNSZXF1ZXN0IkwKGExpc3RSZXBvc2l0b3JpZXNSZXNwb25zZRIwCgxyZXBvc2l0b3JpZXMYASADKAsyGi5haHRvLnNvdXJjZS52MS5SZXBvc2l0b3J5IoIBCgpSZXBvc2l0b3J5EgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSFAoMaWRlbnRpdHlfa2V5GAMgASgJEhUKDW9iamVjdF9mb3JtYXQYBCABKAkSFgoOZGVmYXVsdF9icmFuY2gYBSABKAkSFQoNbGFzdF9zbmFwc2hvdBgGIAEoCSI5Cg5SZXNvbHZlUmVxdWVzdBIMCgRyZXBvGAEgASgJEgsKA3JldhgCIAEoCRIMCgRwYXRoGAMgASgJInsKD1Jlc29sdmVSZXNwb25zZRIMCgRyZXBvGAEgASgJEg4KBmNvbW1pdBgCIAEoCRIOCgZvYmplY3QYAyABKAkSDAoEa2luZBgEIAEoCRIMCgRtb2RlGAUgASgJEgwKBHBhdGgYBiABKAkSEAoIc25hcHNob3QYByABKAkiPAoOR2V0VHJlZVJlcXVlc3QSDAoEcmVwbxgBIAEoCRIOCgZjb21taXQYAiABKAkSDAoEcGF0aBgDIAEoCSJpCg9HZXRUcmVlUmVzcG9uc2USDgoGY29tbWl0GAEgASgJEgwKBHBhdGgYAiABKAkSDAoEdHJlZRgDIAEoCRIqCgdlbnRyaWVzGAQgAygLMhkuYWh0by5zb3VyY2UudjEuVHJlZUVudHJ5IvQCCglUcmVlRW50cnkSDAoEbmFtZRgBIAEoCRIMCgRwYXRoGAIgASgJEgwKBGtpbmQYAyABKAkSDAoEbW9kZRgEIAEoCRILCgNvaWQYBSABKAkSEQoEc2l6ZRgGIAEoA0gAiAEBEhIKBWxpbmVzGAcgASgDSAGIAQESEwoGYmluYXJ5GAggASgISAKIAQESEAoIbGFuZ3VhZ2UYCSABKAkSEAoIdmVuZG9yZWQYCiABKAgSEQoJZ2VuZXJhdGVkGAsgASgIEgwKBHRlc3QYDCABKAgSFQoNZG9jdW1lbnRhdGlvbhgNIAEoCBIWCg5zeW1saW5rX3RhcmdldBgOIAEoCRIyCgtsYXN0X2NoYW5nZRgPIAEoCzIdLmFodG8uc291cmNlLnYxLkNvbW1pdFN1bW1hcnkSDwoHY29tbWl0cxgQIAEoAxIPCgdhdXRob3JzGBEgASgDQgcKBV9zaXplQggKBl9saW5lc0IJCgdfYmluYXJ5InEKDUNvbW1pdFN1bW1hcnkSDgoGY29tbWl0GAEgASgJEi8KC2F1dGhvcl90aW1lGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIOCgZhdXRob3IYAyABKAkSDwoHc3ViamVjdBgEIAEoCSI8Cg5HZXRGaWxlUmVxdWVzdBIMCgRyZXBvGAEgASgJEg4KBmNvbW1pdBgCIAEoCRIMCgRwYXRoGAMgASgJIrEBCg9HZXRGaWxlUmVzcG9uc2USDgoGY29tbWl0GAEgASgJEigKBWVudHJ5GAIgASgLMhkuYWh0by5zb3VyY2UudjEuVHJlZUVudHJ5EiUKBm93bmVycxgDIAMoCzIVLmFodG8uc291cmNlLnYxLk93bmVyEiwKCmNvX2NoYW5nZXMYBCADKAsyGC5haHRvLnNvdXJjZS52MS5Db0NoYW5nZRIPCgdyYXdfdXJsGAUgASgJIjUKBU93bmVyEgwKBG5hbWUYASABKAkSDQoFZW1haWwYAiABKAkSDwoHY29tbWl0cxgDIAEoAyIpCghDb0NoYW5nZRIMCgRwYXRoGAEgASgJEg8KB2NvbW1pdHMYAiABKAMiPgoQR2V0U3ludGF4UmVxdWVzdBIMCgRyZXBvGAEgASgJEg4KBmNvbW1pdBgCIAEoCRIMCgRwYXRoGAMgASgJIrsBChFHZXRTeW50YXhSZXNwb25zZRIOCgZjb21taXQYASABKAkSDAoEcGF0aBgCIAEoCRIMCgRibG9iGAMgASgJEhAKCGxhbmd1YWdlGAQgASgJEg4KBnBhcnNlchgFIAEoCRIOCgZzdGF0dXMYBiABKAkSDQoFZXJyb3IYByABKAkSDgoGc3RvcmVkGAggASgIEikKBW5vZGVzGAkgAygLMhouYWh0by5zb3VyY2UudjEuU3ludGF4Tm9kZSJ1CgpTeW50YXhOb2RlEgwKBGtpbmQYASABKAkSDgoGcGFyZW50GAIgASgFEg0KBWRlcHRoGAMgASgFEg0KBXN0YXJ0GAQgASgFEgsKA2VuZBgFIAEoBRIMCgRuYW1lGAYgASgJEhAKCG5hbWVfcmF3GAcgASgMImMKEkxpc3RIaXN0b3J5UmVxdWVzdBIMCgRyZXBvGAEgASgJEg4KBmNvbW1pdBgCIAEoCRIMCgRwYXRoGAMgASgJEhIKCnBhZ2VfdG9rZW4YBCABKAkSDQoFbGltaXQYBSABKAUiXgoTTGlzdEhpc3RvcnlSZXNwb25zZRIuCgdjb21taXRzGAEgAygLMh0uYWh0by5zb3VyY2UudjEuQ29tbWl0U3VtbWFyeRIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkiMAoQR2V0Q29tbWl0UmVxdWVzdBIMCgRyZXBvGAEgASgJEg4KBmNvbW1pdBgCIAEoCSLZAQoRR2V0Q29tbWl0UmVzcG9uc2USDgoGY29tbWl0GAEgASgJEgwKBHRyZWUYAiABKAkSDwoHcGFyZW50cxgDIAMoCRIpCgZhdXRob3IYBCABKAsyGS5haHRvLnNvdXJjZS52MS5TaWduYXR1cmUSLAoJY29tbWl0dGVyGAUgASgLMhkuYWh0by5zb3VyY2UudjEuU2lnbmF0dXJlEg8KB21lc3NhZ2UYBiABKAkSKwoHY2hhbmdlcxgHIAMoCzIaLmFodG8uc291cmNlLnYxLkZpbGVDaGFuZ2UiZgoJU2lnbmF0dXJlEgwKBG5hbWUYASABKAkSDQoFZW1haWwYAiABKAkSKAoEdGltZRgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEgoKdHpfbWludXRlcxgEIAEoBSJwCgpGaWxlQ2hhbmdlEg4KBnN0YXR1cxgBIAEoCRIMCgRwYXRoGAIgASgJEhAKCG9sZF9tb2RlGAMgASgJEhAKCG5ld19tb2RlGAQgASgJEg8KB29sZF9vaWQYBSABKAkSDwoHbmV3X29pZBgGIAEoCSIXChVXYXRjaFNuYXBzaG90c1JlcXVlc3QiaAoWV2F0Y2hTbmFwc2hvdHNSZXNwb25zZRIUCgxtYW5pZmVzdF9zZXEYASABKAMSOAoMcmVwb3NpdG9yaWVzGAIgAygLMiIuYWh0by5zb3VyY2UudjEuUmVwb3NpdG9yeVNuYXBzaG90IjQKElJlcG9zaXRvcnlTbmFwc2hvdBIMCgRyZXBvGAEgASgJEhAKCHNuYXBzaG90GAIgASgJIk0KEEZpbmRGaWxlc1JlcXVlc3QSDAoEcmVwbxgBIAEoCRIOCgZjb21taXQYAiABKAkSDAoEdGV4dBgDIAEoCRINCgVsaW1pdBgEIAEoBSJMChFGaW5kRmlsZXNSZXNwb25zZRIoCgVmaWxlcxgBIAMoCzIZLmFodG8uc291cmNlLnYxLkZpbGVNYXRjaBINCgV0b3RhbBgCIAEoAyJCCglGaWxlTWF0Y2gSDAoEcGF0aBgBIAEoCRIMCgRraW5kGAIgASgJEgwKBG1vZGUYAyABKAkSCwoDb2lkGAQgASgJIlAKEkdldEFjdGl2aXR5UmVxdWVzdBIMCgRyZXBvGAEgASgJEg4KBmNvbW1pdBgCIAEoCRIMCgRwYXRoGAMgASgJEg4KBmJ1Y2tldBgEIAEoCSJGChNHZXRBY3Rpdml0eVJlc3BvbnNlEi8KB2J1Y2tldHMYASADKAsyHi5haHRvLnNvdXJjZS52MS5BY3Rpdml0eUJ1Y2tldCJdCg5BY3Rpdml0eUJ1Y2tldBIpCgVzdGFydBgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDwoHY29tbWl0cxgCIAEoAxIPCgdhdXRob3JzGAMgASgDMoYJCg1Tb3VyY2VTZXJ2aWNlEoYBChBMaXN0UmVwb3NpdG9yaWVzEicuYWh0by5zb3VyY2UudjEuTGlzdFJlcG9zaXRvcmllc1JlcXVlc3QaKC5haHRvLnNvdXJjZS52MS5MaXN0UmVwb3NpdG9yaWVzUmVzcG9uc2UiH4LT5JMCGRIXL3YxL3NvdXJjZS9yZXBvc2l0b3JpZXMSZgoHUmVzb2x2ZRIeLmFodG8uc291cmNlLnYxLlJlc29sdmVSZXF1ZXN0Gh8uYWh0by5zb3VyY2UudjEuUmVzb2x2ZVJlc3BvbnNlIhqC0+STAhQSEi92MS9zb3VyY2UvcmVzb2x2ZRJjCgdHZXRUcmVlEh4uYWh0by5zb3VyY2UudjEuR2V0VHJlZVJlcXVlc3QaHy5haHRvLnNvdXJjZS52MS5HZXRUcmVlUmVzcG9uc2UiF4LT5JMCERIPL3YxL3NvdXJjZS90cmVlEmMKB0dldEZpbGUSHi5haHRvLnNvdXJjZS52MS5HZXRGaWxlUmVxdWVzdBofLmFodG8uc291cmNlLnYxLkdldEZpbGVSZXNwb25zZSIXgtPkkwIREg8vdjEvc291cmNlL2ZpbGUSawoJR2V0U3ludGF4EiAuYWh0by5zb3VyY2UudjEuR2V0U3ludGF4UmVxdWVzdBohLmFodG8uc291cmNlLnYxLkdldFN5bnRheFJlc3BvbnNlIhmC0+STAhMSES92MS9zb3VyY2Uvc3ludGF4EnIKC0xpc3RIaXN0b3J5EiIuYWh0by5zb3VyY2UudjEuTGlzdEhpc3RvcnlSZXF1ZXN0GiMuYWh0by5zb3VyY2UudjEuTGlzdEhpc3RvcnlSZXNwb25zZSIagtPkkwIUEhIvdjEvc291cmNlL2hpc3RvcnkSawoJR2V0Q29tbWl0EiAuYWh0by5zb3VyY2UudjEuR2V0Q29tbWl0UmVxdWVzdBohLmFodG8uc291cmNlLnYxLkdldENvbW1pdFJlc3BvbnNlIhmC0+STAhMSES92MS9zb3VyY2UvY29tbWl0Em8KCUZpbmRGaWxlcxIgLmFodG8uc291cmNlLnYxLkZpbmRGaWxlc1JlcXVlc3QaIS5haHRvLnNvdXJjZS52MS5GaW5kRmlsZXNSZXNwb25zZSIdgtPkkwIXEhUvdjEvc291cmNlL2ZpbGVzL2ZpbmQScwoLR2V0QWN0aXZpdHkSIi5haHRvLnNvdXJjZS52MS5HZXRBY3Rpdml0eVJlcXVlc3QaIy5haHRvLnNvdXJjZS52MS5HZXRBY3Rpdml0eVJlc3BvbnNlIhuC0+STAhUSEy92MS9zb3VyY2UvYWN0aXZpdHkShQEKDldhdGNoU25hcHNob3RzEiUuYWh0by5zb3VyY2UudjEuV2F0Y2hTbmFwc2hvdHNSZXF1ZXN0GiYuYWh0by5zb3VyY2UudjEuV2F0Y2hTbmFwc2hvdHNSZXNwb25zZSIigtPkkwIcEhovdjEvc291cmNlL3NuYXBzaG90cy93YXRjaDABQjVaM2dpdGh1Yi5jb20vMHgxOS9haHRvL3NyYy9wYi9haHRvL3NvdXJjZS92MTtzb3VyY2V2MWIGcHJvdG8z", [file_google_api_annotations, file_google_protobuf_timestamp]);
 
 /**
  * ListRepositoriesRequest is the input of ListRepositories.
@@ -602,6 +603,177 @@ export const CoChangeSchema: GenMessage<CoChange> = /*@__PURE__*/
   messageDesc(file_ahto_source_v1_source, 12);
 
 /**
+ * GetSyntaxRequest is the input of GetSyntax.
+ *
+ * @generated from message ahto.source.v1.GetSyntaxRequest
+ */
+export type GetSyntaxRequest = Message<"ahto.source.v1.GetSyntaxRequest"> & {
+  /**
+   * The repository id or name. Optional when the lake has one repository.
+   *
+   * @generated from field: string repo = 1;
+   */
+  repo: string;
+
+  /**
+   * A full commit id; Resolve gives it.
+   *
+   * @generated from field: string commit = 2;
+   */
+  commit: string;
+
+  /**
+   * The path of a Go file.
+   *
+   * @generated from field: string path = 3;
+   */
+  path: string;
+};
+
+/**
+ * Describes the message ahto.source.v1.GetSyntaxRequest.
+ * Use `create(GetSyntaxRequestSchema)` to create a new message.
+ */
+export const GetSyntaxRequestSchema: GenMessage<GetSyntaxRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_source_v1_source, 13);
+
+/**
+ * GetSyntaxResponse is the output of GetSyntax.
+ *
+ * @generated from message ahto.source.v1.GetSyntaxResponse
+ */
+export type GetSyntaxResponse = Message<"ahto.source.v1.GetSyntaxResponse"> & {
+  /**
+   * The commit, the path and the blob it names.
+   *
+   * @generated from field: string commit = 1;
+   */
+  commit: string;
+
+  /**
+   * @generated from field: string path = 2;
+   */
+  path: string;
+
+  /**
+   * @generated from field: string blob = 3;
+   */
+  blob: string;
+
+  /**
+   * The language, Go, and the parser with ahto's extraction version, such as
+   * go/parser go1.27.4 v1.
+   *
+   * @generated from field: string language = 4;
+   */
+  language: string;
+
+  /**
+   * @generated from field: string parser = 5;
+   */
+  parser: string;
+
+  /**
+   * ok, or syntax_error with the first error in error: the tree is then what go/parser
+   * recovered.
+   *
+   * @generated from field: string status = 6;
+   */
+  status: string;
+
+  /**
+   * @generated from field: string error = 7;
+   */
+  error: string;
+
+  /**
+   * Whether the tree came from the syntax_nodes table; false when it was parsed for this
+   * call. Only stored and parser can differ between two answers to the same request,
+   * after `ahto parse` stores the blob: the nodes are the same.
+   *
+   * @generated from field: bool stored = 8;
+   */
+  stored: boolean;
+
+  /**
+   * The nodes in preorder, as go/ast.Inspect visits them; a node's index is its place in
+   * this list, and the root File is node 0.
+   *
+   * @generated from field: repeated ahto.source.v1.SyntaxNode nodes = 9;
+   */
+  nodes: SyntaxNode[];
+};
+
+/**
+ * Describes the message ahto.source.v1.GetSyntaxResponse.
+ * Use `create(GetSyntaxResponseSchema)` to create a new message.
+ */
+export const GetSyntaxResponseSchema: GenMessage<GetSyntaxResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_source_v1_source, 14);
+
+/**
+ * SyntaxNode is one go/ast node.
+ *
+ * @generated from message ahto.source.v1.SyntaxNode
+ */
+export type SyntaxNode = Message<"ahto.source.v1.SyntaxNode"> & {
+  /**
+   * The go/ast type, such as FuncDecl, Ident or BasicLit.
+   *
+   * @generated from field: string kind = 1;
+   */
+  kind: string;
+
+  /**
+   * The parent's index, -1 for the root.
+   *
+   * @generated from field: int32 parent = 2;
+   */
+  parent: number;
+
+  /**
+   * 0 for the root, the parent's depth plus 1 otherwise.
+   *
+   * @generated from field: int32 depth = 3;
+   */
+  depth: number;
+
+  /**
+   * The node's bytes in the blob: start inclusive, end exclusive.
+   *
+   * @generated from field: int32 start = 4;
+   */
+  start: number;
+
+  /**
+   * @generated from field: int32 end = 5;
+   */
+  end: number;
+
+  /**
+   * Ident: the name; BasicLit: the literal as written; the operator or keyword of a
+   * BinaryExpr, UnaryExpr, AssignStmt, IncDecStmt, BranchStmt or GenDecl; else empty.
+   *
+   * @generated from field: string name = 6;
+   */
+  name: string;
+
+  /**
+   * The name's bytes when they are not valid UTF-8; name is empty then.
+   *
+   * @generated from field: bytes name_raw = 7;
+   */
+  nameRaw: Uint8Array;
+};
+
+/**
+ * Describes the message ahto.source.v1.SyntaxNode.
+ * Use `create(SyntaxNodeSchema)` to create a new message.
+ */
+export const SyntaxNodeSchema: GenMessage<SyntaxNode> = /*@__PURE__*/
+  messageDesc(file_ahto_source_v1_source, 15);
+
+/**
  * ListHistoryRequest is the input of ListHistory.
  *
  * @generated from message ahto.source.v1.ListHistoryRequest
@@ -648,7 +820,7 @@ export type ListHistoryRequest = Message<"ahto.source.v1.ListHistoryRequest"> & 
  * Use `create(ListHistoryRequestSchema)` to create a new message.
  */
 export const ListHistoryRequestSchema: GenMessage<ListHistoryRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_source_v1_source, 13);
+  messageDesc(file_ahto_source_v1_source, 16);
 
 /**
  * ListHistoryResponse is the output of ListHistory.
@@ -676,7 +848,7 @@ export type ListHistoryResponse = Message<"ahto.source.v1.ListHistoryResponse"> 
  * Use `create(ListHistoryResponseSchema)` to create a new message.
  */
 export const ListHistoryResponseSchema: GenMessage<ListHistoryResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_source_v1_source, 14);
+  messageDesc(file_ahto_source_v1_source, 17);
 
 /**
  * GetCommitRequest is the input of GetCommit.
@@ -704,7 +876,7 @@ export type GetCommitRequest = Message<"ahto.source.v1.GetCommitRequest"> & {
  * Use `create(GetCommitRequestSchema)` to create a new message.
  */
 export const GetCommitRequestSchema: GenMessage<GetCommitRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_source_v1_source, 15);
+  messageDesc(file_ahto_source_v1_source, 18);
 
 /**
  * GetCommitResponse is the output of GetCommit.
@@ -763,7 +935,7 @@ export type GetCommitResponse = Message<"ahto.source.v1.GetCommitResponse"> & {
  * Use `create(GetCommitResponseSchema)` to create a new message.
  */
 export const GetCommitResponseSchema: GenMessage<GetCommitResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_source_v1_source, 16);
+  messageDesc(file_ahto_source_v1_source, 19);
 
 /**
  * Signature is the author or the committer of a commit.
@@ -803,7 +975,7 @@ export type Signature = Message<"ahto.source.v1.Signature"> & {
  * Use `create(SignatureSchema)` to create a new message.
  */
 export const SignatureSchema: GenMessage<Signature> = /*@__PURE__*/
-  messageDesc(file_ahto_source_v1_source, 17);
+  messageDesc(file_ahto_source_v1_source, 20);
 
 /**
  * FileChange is a file a commit changed.
@@ -853,7 +1025,7 @@ export type FileChange = Message<"ahto.source.v1.FileChange"> & {
  * Use `create(FileChangeSchema)` to create a new message.
  */
 export const FileChangeSchema: GenMessage<FileChange> = /*@__PURE__*/
-  messageDesc(file_ahto_source_v1_source, 18);
+  messageDesc(file_ahto_source_v1_source, 21);
 
 /**
  * WatchSnapshotsRequest is the input of WatchSnapshots.
@@ -868,7 +1040,7 @@ export type WatchSnapshotsRequest = Message<"ahto.source.v1.WatchSnapshotsReques
  * Use `create(WatchSnapshotsRequestSchema)` to create a new message.
  */
 export const WatchSnapshotsRequestSchema: GenMessage<WatchSnapshotsRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_source_v1_source, 19);
+  messageDesc(file_ahto_source_v1_source, 22);
 
 /**
  * WatchSnapshotsResponse is the state of the lake at one manifest version.
@@ -896,7 +1068,7 @@ export type WatchSnapshotsResponse = Message<"ahto.source.v1.WatchSnapshotsRespo
  * Use `create(WatchSnapshotsResponseSchema)` to create a new message.
  */
 export const WatchSnapshotsResponseSchema: GenMessage<WatchSnapshotsResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_source_v1_source, 20);
+  messageDesc(file_ahto_source_v1_source, 23);
 
 /**
  * RepositorySnapshot is a repository and its last snapshot.
@@ -924,7 +1096,216 @@ export type RepositorySnapshot = Message<"ahto.source.v1.RepositorySnapshot"> & 
  * Use `create(RepositorySnapshotSchema)` to create a new message.
  */
 export const RepositorySnapshotSchema: GenMessage<RepositorySnapshot> = /*@__PURE__*/
-  messageDesc(file_ahto_source_v1_source, 21);
+  messageDesc(file_ahto_source_v1_source, 24);
+
+/**
+ * FindFilesRequest is the input of FindFiles.
+ *
+ * @generated from message ahto.source.v1.FindFilesRequest
+ */
+export type FindFilesRequest = Message<"ahto.source.v1.FindFilesRequest"> & {
+  /**
+   * The repository id or name. Optional when the lake has one repository.
+   *
+   * @generated from field: string repo = 1;
+   */
+  repo: string;
+
+  /**
+   * A full commit id; Resolve gives it.
+   *
+   * @generated from field: string commit = 2;
+   */
+  commit: string;
+
+  /**
+   * The text a path holds, ignoring case. Empty finds every file.
+   *
+   * @generated from field: string text = 3;
+   */
+  text: string;
+
+  /**
+   * The most files in the answer: 50 when 0, at most 1000.
+   *
+   * @generated from field: int32 limit = 4;
+   */
+  limit: number;
+};
+
+/**
+ * Describes the message ahto.source.v1.FindFilesRequest.
+ * Use `create(FindFilesRequestSchema)` to create a new message.
+ */
+export const FindFilesRequestSchema: GenMessage<FindFilesRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_source_v1_source, 25);
+
+/**
+ * FindFilesResponse is the output of FindFiles.
+ *
+ * @generated from message ahto.source.v1.FindFilesResponse
+ */
+export type FindFilesResponse = Message<"ahto.source.v1.FindFilesResponse"> & {
+  /**
+   * The first files found, by path.
+   *
+   * @generated from field: repeated ahto.source.v1.FileMatch files = 1;
+   */
+  files: FileMatch[];
+
+  /**
+   * How many files hold the text in all.
+   *
+   * @generated from field: int64 total = 2;
+   */
+  total: bigint;
+};
+
+/**
+ * Describes the message ahto.source.v1.FindFilesResponse.
+ * Use `create(FindFilesResponseSchema)` to create a new message.
+ */
+export const FindFilesResponseSchema: GenMessage<FindFilesResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_source_v1_source, 26);
+
+/**
+ * FileMatch is a file FindFiles found.
+ *
+ * @generated from message ahto.source.v1.FileMatch
+ */
+export type FileMatch = Message<"ahto.source.v1.FileMatch"> & {
+  /**
+   * The full path.
+   *
+   * @generated from field: string path = 1;
+   */
+  path: string;
+
+  /**
+   * file, exec, symlink or gitlink.
+   *
+   * @generated from field: string kind = 2;
+   */
+  kind: string;
+
+  /**
+   * The Git mode, such as "100644".
+   *
+   * @generated from field: string mode = 3;
+   */
+  mode: string;
+
+  /**
+   * The blob or (for a gitlink) commit id.
+   *
+   * @generated from field: string oid = 4;
+   */
+  oid: string;
+};
+
+/**
+ * Describes the message ahto.source.v1.FileMatch.
+ * Use `create(FileMatchSchema)` to create a new message.
+ */
+export const FileMatchSchema: GenMessage<FileMatch> = /*@__PURE__*/
+  messageDesc(file_ahto_source_v1_source, 27);
+
+/**
+ * GetActivityRequest is the input of GetActivity.
+ *
+ * @generated from message ahto.source.v1.GetActivityRequest
+ */
+export type GetActivityRequest = Message<"ahto.source.v1.GetActivityRequest"> & {
+  /**
+   * The repository id or name. Optional when the lake has one repository.
+   *
+   * @generated from field: string repo = 1;
+   */
+  repo: string;
+
+  /**
+   * A full commit id to walk from; Resolve gives it.
+   *
+   * @generated from field: string commit = 2;
+   */
+  commit: string;
+
+  /**
+   * A file or a directory. Empty counts every commit.
+   *
+   * @generated from field: string path = 3;
+   */
+  path: string;
+
+  /**
+   * day, week (from Monday), month or year, in UTC. month when empty.
+   *
+   * @generated from field: string bucket = 4;
+   */
+  bucket: string;
+};
+
+/**
+ * Describes the message ahto.source.v1.GetActivityRequest.
+ * Use `create(GetActivityRequestSchema)` to create a new message.
+ */
+export const GetActivityRequestSchema: GenMessage<GetActivityRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_source_v1_source, 28);
+
+/**
+ * GetActivityResponse is the output of GetActivity.
+ *
+ * @generated from message ahto.source.v1.GetActivityResponse
+ */
+export type GetActivityResponse = Message<"ahto.source.v1.GetActivityResponse"> & {
+  /**
+   * The buckets with at least one commit, oldest first.
+   *
+   * @generated from field: repeated ahto.source.v1.ActivityBucket buckets = 1;
+   */
+  buckets: ActivityBucket[];
+};
+
+/**
+ * Describes the message ahto.source.v1.GetActivityResponse.
+ * Use `create(GetActivityResponseSchema)` to create a new message.
+ */
+export const GetActivityResponseSchema: GenMessage<GetActivityResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_source_v1_source, 29);
+
+/**
+ * ActivityBucket is the activity of one bucket.
+ *
+ * @generated from message ahto.source.v1.ActivityBucket
+ */
+export type ActivityBucket = Message<"ahto.source.v1.ActivityBucket"> & {
+  /**
+   * The first moment of the bucket, in UTC.
+   *
+   * @generated from field: google.protobuf.Timestamp start = 1;
+   */
+  start?: Timestamp | undefined;
+
+  /**
+   * How many commits changed the path in the bucket, and how many distinct authors
+   * (by email) made them.
+   *
+   * @generated from field: int64 commits = 2;
+   */
+  commits: bigint;
+
+  /**
+   * @generated from field: int64 authors = 3;
+   */
+  authors: bigint;
+};
+
+/**
+ * Describes the message ahto.source.v1.ActivityBucket.
+ * Use `create(ActivityBucketSchema)` to create a new message.
+ */
+export const ActivityBucketSchema: GenMessage<ActivityBucket> = /*@__PURE__*/
+  messageDesc(file_ahto_source_v1_source, 30);
 
 /**
  * SourceService reads the repositories, trees, files and history of the lake.
@@ -979,6 +1360,18 @@ export const SourceService: GenService<{
     output: typeof GetFileResponseSchema;
   },
   /**
+   * Returns the syntax tree of a Go file at a commit, every go/ast node in preorder with
+   * its byte span: from the syntax_nodes table when `ahto parse` stored the blob's nodes,
+   * else parsed for this call. A path that is not a .go file is FailedPrecondition.
+   *
+   * @generated from rpc ahto.source.v1.SourceService.GetSyntax
+   */
+  getSyntax: {
+    methodKind: "unary";
+    input: typeof GetSyntaxRequestSchema;
+    output: typeof GetSyntaxResponseSchema;
+  },
+  /**
    * Lists the commits that change a file or a directory along the first-parent history
    * of a commit, newest first, as `git log --no-renames --first-parent <commit> -- <path>`,
    * one page at a time.
@@ -1000,6 +1393,30 @@ export const SourceService: GenService<{
     methodKind: "unary";
     input: typeof GetCommitRequestSchema;
     output: typeof GetCommitResponseSchema;
+  },
+  /**
+   * Finds the files of a commit whose path holds a text, ignoring case, by path; every
+   * file when the text is empty. It answers the first page and the total; the whole list
+   * is at /arrow/v1/<repo>/files?commit=<commit>&text=<text> as an Arrow IPC stream.
+   *
+   * @generated from rpc ahto.source.v1.SourceService.FindFiles
+   */
+  findFiles: {
+    methodKind: "unary";
+    input: typeof FindFilesRequestSchema;
+    output: typeof FindFilesResponseSchema;
+  },
+  /**
+   * Counts the commits that change a file or a directory along the first-parent history
+   * of a commit, and their distinct authors, per day, week, month or year of author time,
+   * oldest first. The same rows are at /arrow/v1/<repo>/activity as Arrow.
+   *
+   * @generated from rpc ahto.source.v1.SourceService.GetActivity
+   */
+  getActivity: {
+    methodKind: "unary";
+    input: typeof GetActivityRequestSchema;
+    output: typeof GetActivityResponseSchema;
   },
   /**
    * Streams the state of the lake: first the current one, then one message each time a

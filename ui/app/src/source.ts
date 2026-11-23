@@ -13,6 +13,10 @@ import { fromJson, type DescMessage, type JsonValue, type MessageShape } from "@
 import { API, call, callText } from "./api.ts";
 import { isCommitId } from "./code-route.ts";
 import {
+  FindFilesResponseSchema,
+  GetActivityResponseSchema,
+  type ActivityBucket,
+  type FindFilesResponse,
   GetCommitResponseSchema,
   GetFileResponseSchema,
   GetTreeResponseSchema,
@@ -31,7 +35,8 @@ import {
   type WatchSnapshotsResponse,
 } from "./gen/ahto/source/v1/source_pb.ts";
 
-export type { CommitSummary, FileChange, Repository, TreeEntry } from "./gen/ahto/source/v1/source_pb.ts";
+export type { ActivityBucket, CommitSummary, FileChange, FileMatch, Repository, TreeEntry } from "./gen/ahto/source/v1/source_pb.ts";
+export type { FindFilesResponse };
 export type { GetCommitResponse, GetFileResponse, GetTreeResponse, ListHistoryResponse, ResolveResponse };
 
 /** The server may be newer than this UI: a field it adds is skipped, not an error. */
@@ -115,6 +120,43 @@ export const getTree = (repo: string, commit: string, path: string): Promise<Get
 
 export const getFile = (repo: string, commit: string, path: string): Promise<GetFileResponse> =>
   immutable(GetFileResponseSchema, address("file", { repo, commit, path }));
+
+/** How wide one activity bucket is. */
+export type Bucket = "day" | "week" | "month" | "year";
+
+/** Commits and authors per bucket along the first-parent history from `commit`, for a path or the
+ *  whole repository. GetActivity wants the root as an empty path (ListHistory wants "."). An empty
+ *  answer is not kept, for the same reason as an empty history page. */
+export function getActivity(repo: string, commit: string, path = "", bucket: Bucket = "month"): Promise<ActivityBucket[]> {
+  const key = address("activity", { repo, commit, path: path.replace(/^\/+|\/+$/g, "").replace(/^\.$/, ""), bucket });
+  const p = immutable(GetActivityResponseSchema, key).then((r) => r.buckets);
+  p.then((b) => b.length || kept.delete(key), () => {});
+  return p;
+}
+
+/** Every file under `path` at `commit`, with its size and lines, read folder by folder through GetTree
+ *  (kept, so a second walk is free), at most `maxFolders` folders. A stopgap for the City and the folder
+ *  sizes until the lake serves per-file stats in one answer (ListFileStats, asked of the backend 2026-11-23). */
+export async function walkFiles(repo: string, commit: string, path = "", maxFolders = 400): Promise<{ files: TreeEntry[]; folders: number; cut: boolean }> {
+  const files: TreeEntry[] = [];
+  let queue = [path];
+  let folders = 0;
+  while (queue.length && folders < maxFolders) {
+    const batch = queue.slice(0, Math.min(8, maxFolders - folders));
+    queue = queue.slice(batch.length);
+    folders += batch.length;
+    for (const t of await Promise.all(batch.map((p) => getTree(repo, commit, p))))
+      for (const e of t.entries) {
+        if (e.kind === "tree") queue.push(e.path);
+        else if (e.kind !== "gitlink") files.push(e);
+      }
+  }
+  return { files, folders, cut: queue.length > 0 };
+}
+
+/** Files at `commit` whose path holds `text` ("" is every file), up to `limit`, and how many match. */
+export const findFiles = (repo: string, commit: string, text = "", limit = 1000): Promise<FindFilesResponse> =>
+  immutable(FindFilesResponseSchema, address("files/find", { repo, commit, text, limit }));
 
 /** How many commits a history page asks for. */
 export const HISTORY_PAGE = 50;
