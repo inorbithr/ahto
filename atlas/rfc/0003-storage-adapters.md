@@ -85,3 +85,74 @@ extendable and as well create docker compose".
 - The server tests do not run in the CI workflow; they need the compose servers.
 - TLS settings beyond `sslmode` (PostgreSQL) and `tls: true` (ClickHouse), such as custom
   certificate authorities.
+
+## DuckDB adapter, second pass (2026-11-23)
+
+### What was asked
+
+Owner, 2026-11-23: first "DuckDB needs cgo, duckdb now has 2.0 did you check it out?", then
+"fully finish duckdb implementation". The first pass gave only a `*sql.DB`.
+
+### What was found (2026-11-23)
+
+- `github.com/duckdb/duckdb-go/v2` v2.20000.0 is the only stable release of the 2.0 line on
+  proxy.golang.org and runs DuckDB v2.0.0 (`SELECT version()`). DuckDB 2.0.1 came out on
+  2026-11-20 and has no stable Go driver yet.
+- cgo is still needed: `CGO_ENABLED=0 go build ./src/adapters/duckdb` fails with "build
+  constraints exclude all Go files". No pure Go driver exists. The driver links pre-built
+  static libraries, so no DuckDB install is needed, only a C toolchain.
+- Extensions, secrets and attached databases belong to the database instance; `SET`, `USE`
+  and variables belong to one connection. The driver's connector takes one function that
+  runs on every new connection.
+- The static library has `parquet` and `json` built in (they load with no network).
+  `httpfs` is downloaded by `INSTALL`.
+- DuckDB error text can repeat the statement, so the error of a refused `CREATE SECRET`
+  can hold the secret values.
+
+### What was decided
+
+1. **Settings set the database up at Open**, in this order: `extensions` (optional
+   `install`, optional `repository`), `secrets`, `attach`, then `init` statements on every
+   pooled connection. A failed step fails Open and closes the database.
+2. **Secret values come only through `adapters.Secret`** (`secret_params`), are created as
+   `TEMPORARY` (memory only), and a refused secret is reported by name and error type,
+   without DuckDB's error text.
+3. **Names are checked, text is quoted.** Extension, type, parameter and option names must
+   be plain names (`[A-Za-z_][A-Za-z0-9_]*`); paths and values go in as quoted literals.
+4. **`duckdb.DB` is a struct that embeds `*adapters.SQL`**, so every `*sql.DB` call still
+   works and the helpers have a home: `Appender`, `Append`, `AppendRows`, `ExportParquet`,
+   `ImportParquet`, `Attach`, `Detach`, `LoadExtension`, `CreateSecret`, `Extensions`,
+   `Databases`, `Version`, `Checkpoint`.
+5. **`temp_directory` is a setting**; every other DuckDB option stays under `options`.
+6. **UDFs, replacement scans and profiling are not wrapped.** The driver's functions take a
+   `*sql.Conn`, which `DB.Conn` gives.
+
+### What was built
+
+- `src/adapters/duckdb/duckdb.go` (settings, Open), `setup.go` (extensions, secrets,
+  attach, small helpers), `bulk.go` (appender, Parquet export and import), tests.
+- README: the `duckdb.DB` helpers and the longer YAML example.
+
+### Proof (2026-11-23)
+
+- Unit tests, with the race detector: setup at Open with two extensions, a read-only
+  attachment and init statements checked on 3 connections held at once; three failing
+  setups (a refused secret whose value is not in the error, a missing attachment, a bad
+  init statement); 10,001 rows through the appender, a refused row of the wrong type, the
+  pool empty afterwards; Parquet export (zstd, and partitioned twice with overwrite) and
+  import into a new and an existing table; statement building and 9 validation errors.
+- `AHTO_TEST_NETWORK=1 go test -run TestInstallAndSecret ./src/adapters/duckdb` passed on
+  this machine: it downloaded `httpfs` and made an S3 secret from an environment variable.
+  It did not contact S3. It is skipped without the variable.
+- `mise run ci` exits 0.
+
+### Not built
+
+- No query against real S3, GCS or Azure storage, and no attach of a real PostgreSQL
+  server through the `postgres` extension. The settings make the statements; only the
+  `httpfs` install and an S3 secret were run.
+- No Arrow interface (it needs the driver's `duckdb_arrow` build tag), no wrappers for
+  UDFs, replacement scans, profiling or log storage.
+- No persistent secrets, by design.
+- DuckDB 2.0.1: waits for a stable driver release.
+- The `ahto` command still does not import the adapter, so its build stays static.

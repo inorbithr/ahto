@@ -237,6 +237,21 @@ The three databases give a `*sql.DB` with the same pool settings. The Parquet st
 typed `parquet.Write` and `parquet.Read`, and DuckDB can query the files it writes with
 `read_parquet`.
 
+`duckdb.DB` adds what DuckDB has beyond `database/sql`:
+
+```go
+db, err := duckdb.Open(ctx, cfg.DuckDB)
+n, err := db.Append(ctx, "", "events", rows)       // bulk insert through the appender
+n, err = db.ExportParquet(ctx, "SELECT * FROM events", "out/events.parquet",
+    duckdb.ParquetOptions{Compression: "zstd"})    // or PartitionBy for a Hive directory
+n, err = db.ImportParquet(ctx, "", "events_copy", "out/*.parquet")
+err = db.Attach(ctx, duckdb.Attachment{Name: "other", Path: "other.duckdb", ReadOnly: true})
+```
+
+Also `Appender` (row by row, with `Flush`), `Detach`, `LoadExtension`, `CreateSecret`,
+`Extensions`, `Databases`, `Version` and `Checkpoint`. A user-defined function is registered
+with duckdb-go's `RegisterScalarUDF` on a connection from `db.Conn`.
+
 A service uses them in one of two ways. With a fixed field per store:
 
 ```go
@@ -291,6 +306,21 @@ adapters:
     path: data/ahto.duckdb                    # empty: in memory
     threads: 4
     memory_limit: 2GB
+    temp_directory: data/tmp
+    options: {preserve_insertion_order: "false"}   # any other DuckDB option
+    extensions:                               # loaded at open, in order
+      - {name: httpfs, install: true}         # install downloads it once
+    secrets:                                  # made at open, kept in memory only
+      - name: lake
+        type: s3
+        params: {region: eu-central-1, scope: "s3://my-bucket"}
+        secret_params:
+          key_id: {env: LAKE_KEY_ID}
+          secret: {env: LAKE_SECRET}
+    attach:                                   # other databases, read as name.schema.table
+      - {name: archive, path: data/archive.duckdb, read_only: true}
+    init:                                     # run on every new connection
+      - USE archive
   lake:
     kind: parquet
     dir: data/lake

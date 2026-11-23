@@ -1,10 +1,17 @@
 // Package duckdb is the DuckDB adapter, on duckdb-go through database/sql. DuckDB runs
 // inside the process and is linked through cgo, so a program that imports this package
 // is built with CGO_ENABLED=1.
+//
+// The settings open a database and set it up: extensions, secrets (cloud credentials
+// and the like), attached databases and statements for every new connection. DB adds
+// what DuckDB has beyond database/sql: bulk appends, Parquet export and import,
+// attach and detach, checkpoints. A user-defined function is registered with the
+// driver's own RegisterScalarUDF and RegisterTableUDF on a connection from DB.Conn.
 package duckdb
 
 import (
 	"context"
+	sqldriver "database/sql/driver"
 	"errors"
 	"fmt"
 	"net/url"
@@ -12,6 +19,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync/atomic"
 
 	driver "github.com/duckdb/duckdb-go/v2"
 
@@ -23,8 +31,10 @@ const Kind = "duckdb"
 
 func init() { adapters.Register(Kind, Open) }
 
-// DB is an open DuckDB database: a *sql.DB with a kind.
-type DB = adapters.SQL
+// DB is an open DuckDB database: a *sql.DB with a kind, and the helpers of this package.
+type DB struct {
+	*adapters.SQL
+}
 
 var accessModes = []string{"read_write", "read_only"}
 
@@ -38,9 +48,22 @@ type Settings struct {
 	Threads int `yaml:"threads"`
 	// MemoryLimit is the most memory DuckDB uses, such as "2GB"; empty leaves it to DuckDB.
 	MemoryLimit string `yaml:"memory_limit"`
+	// TempDirectory is where DuckDB spills what does not fit in memory; empty leaves it
+	// to DuckDB (next to the file, or ".tmp" for a database in memory).
+	TempDirectory string `yaml:"temp_directory"`
 	// Options are other DuckDB configuration options, by name.
 	Options map[string]string `yaml:"options,omitempty"`
-	Pool    adapters.Pool     `yaml:"pool"`
+	// Extensions are loaded when the database opens, in order.
+	Extensions []Extension `yaml:"extensions,omitempty"`
+	// Secrets are created when the database opens, after the extensions. They live in
+	// memory only and are never written to disk.
+	Secrets []SecretSettings `yaml:"secrets,omitempty"`
+	// Attach are other databases attached when the database opens, after the secrets.
+	Attach []Attachment `yaml:"attach,omitempty"`
+	// Init are statements run on every new connection of the pool, in order, such as
+	// "USE lake" or "SET search_path = 'main,lake'". They hold no secret.
+	Init []string      `yaml:"init,omitempty"`
+	Pool adapters.Pool `yaml:"pool"`
 }
 
 // SetDefaults fills a read-write database in memory.
@@ -61,6 +84,7 @@ func (s Settings) Validate() error {
 	if s.Threads < 0 {
 		errs = append(errs, errors.New("threads is 0 or more"))
 	}
+	errs = append(errs, s.validateSetup()...)
 	return errors.Join(append(errs, s.Pool.Validate())...)
 }
 
@@ -77,10 +101,15 @@ func (s Settings) DSN() string {
 	if s.MemoryLimit != "" {
 		q.Set("memory_limit", s.MemoryLimit)
 	}
+	if s.TempDirectory != "" {
+		q.Set("temp_directory", s.TempDirectory)
+	}
 	return s.Path + "?" + q.Encode()
 }
 
-// Open opens the database, making the directory of its file when it is missing.
+// Open opens the database, making the directory of its file when it is missing, and
+// sets it up: extensions, then secrets, then attached databases. A failure of any step
+// closes the database.
 func Open(ctx context.Context, s Settings) (*DB, error) {
 	if err := s.Validate(); err != nil {
 		return nil, err
@@ -90,9 +119,37 @@ func Open(ctx context.Context, s Settings) (*DB, error) {
 			return nil, err
 		}
 	}
-	c, err := driver.NewConnector(s.DSN(), nil)
+	// Init waits for setup: an init statement may name a database setup attaches.
+	var ready atomic.Bool
+	var initFn func(sqldriver.ExecerContext) error
+	if len(s.Init) > 0 {
+		initFn = func(ex sqldriver.ExecerContext) error {
+			if !ready.Load() {
+				return nil
+			}
+			for i, stmt := range s.Init {
+				if _, err := ex.ExecContext(ctx, stmt, nil); err != nil {
+					return fmt.Errorf("init statement %d: %w", i+1, err)
+				}
+			}
+			return nil
+		}
+	}
+	c, err := driver.NewConnector(s.DSN(), initFn)
 	if err != nil {
 		return nil, err
 	}
-	return adapters.OpenSQL(ctx, Kind, c, s.Pool, 0)
+	// The extensions, secrets and attached databases belong to the database, not to one
+	// connection, so they are made once, before the first pooled connection runs Init.
+	// The init function gets the context of Open: the driver passes none of its own.
+	if err := setup(ctx, c, s); err != nil {
+		_ = c.Close()
+		return nil, err
+	}
+	ready.Store(true)
+	db, err := adapters.OpenSQL(ctx, Kind, c, s.Pool, 0)
+	if err != nil {
+		return nil, err
+	}
+	return &DB{SQL: db}, nil
 }
