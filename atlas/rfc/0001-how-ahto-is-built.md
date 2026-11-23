@@ -225,3 +225,29 @@ a secret source, hot reload, any real service.
 - 2026-11-22: stub replaced with the layout of config, logger and command line; built.
 - 2026-11-23: YAML files, generic `Load[T]`, directory layers and service extension; built.
 - 2026-11-23: `mise.toml` with pinned tools and tasks; command moved to `entrypoint/`; built.
+- 2026-11-23: README rewritten for users (see below).
+
+## README for users (2026-11-23)
+
+Asked (owner, 2026-11-23): the README "shows developer internals how to extend and is not
+really that good"; write a better one.
+
+Found: the README had 496 lines. Most of them covered the gateway's surfaces and Go
+extension points, the storage adapters and migrations, and the mise tasks. None of it said
+how to crawl a repository or query the lake, which is what ahto is for (PRD 0001, RFC 0004).
+
+Decided: the README is for a person who wants to use ahto. It covers what ahto does, how to
+install it, a first crawl with real output (golang/example, 2026-11-23), choosing refs,
+queries, the lake on disk, the command list, configuration and security. Developer material
+moved to `docs/`, with its text unchanged except for headings and links:
+
+- `docs/gateway.md`: the gateway, its surfaces, calling an rpc, its settings, extending it
+  from Go.
+- `docs/adapters.md`: the PostgreSQL, ClickHouse, DuckDB and Parquet adapters, migrations,
+  local servers.
+- `docs/development.md`: mise tasks, cgo and cross builds, protos, repository layout.
+
+Every default the README states was checked against the code on 2026-11-23:
+`git.timeout` 1h (`src/git/settings.go`), `lake.lock_timeout` 0s, which fails at once with
+exit code 75 (`src/lake/settings.go`, `cli/crawl.go`), the default branch as the default
+selection, and the git environment (`src/git/env.go`: no hooks, no global or system config).
