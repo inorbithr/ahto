@@ -178,6 +178,10 @@ the code, so the UI shows them without extra calls.
 The UI pages (tree, file, history, commit, blame, find) are the ahto-ui session's, built on
 these rpcs once chunk 1 lands.
 
+3D maps and engineering diagrams build on the same server, the `/arrow` surface and the
+cache rules: [RFC 0006](0006-views-from-the-lake-3d-and-diagrams.md) adds named views
+(nodes and edges by SQL) and comes after chunks 1 and 2.
+
 Target for B8: on golang/go, p50 under 30 ms and p95 under 100 ms per rpc at the server,
 measured cold and warm; a repeated click costs no request.
 

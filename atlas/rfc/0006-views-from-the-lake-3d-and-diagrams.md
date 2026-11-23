@@ -1,0 +1,215 @@
+---
+kind: rfc
+number: 6
+title: Views from the lake, 3D maps and engineering diagrams
+status: draft
+date: 2026-11-23
+public: false
+summary: "One graph contract built by SQL over the lake feeds both 3D maps and engineering diagrams. Layout of big scenes runs on the server and is cached by commit; the browser fills instanced meshes straight from Arrow columns. Diagrams use the iohr.canvas format the macOS app already reads, with refs to code."
+---
+
+# Views from the lake: 3D maps and engineering diagrams
+
+## Asked (owner, 2026-11-23)
+
+After RFC 0005 (the code browser API): "just want to make sure that you understand the full
+scope of the picture please go to inorbit macos app ... and deeply understand the 3D stuff
+the explore. I will need something like this in the future too to be able easily build from
+the datasets in duckdb/parquet like we have now. As well while you are there, we are going to
+build engineering diagrams so we need somehow to plan about this so look into canvas too in
+macos app please".
+
+So: study Explore (3D) and Canvas in the InOrbit macOS app, then plan how ahto builds 3D
+views and engineering diagrams from its lake. A plan, no code.
+
+## What exists in the macOS app (read 2026-11-23, `inorbithr/inorbit-desktop` origin/main f2c70ed93 of 2026-11-10)
+
+### Explore (3D)
+
+- A 3D map of an account's decisions (PRDs, RFCs, ADRs, studies): spaces are trunk and
+  branches, documents are leaves on tiered rings, six kinds of typed link, delivery (PRs,
+  deploys) on faint rings below. Focus flies the camera (800 ms arc, `flight.ts`), a
+  suggester and arrow-key tours walk it, and a document zooms into code levels: unit, file,
+  symbol, callers and callees (`code-levels.ts`). A PR "Explain" view shows the diff, blast
+  radius and walk order.
+- Stack: three 0.186.1, @react-three/fiber 9.8.1, drei 10.7.9. Frames render on demand.
+  Documents are one `InstancedMesh` plus an instanced glow shader; links are bezier line
+  segments, one set per kind; labels are drei `Html` (DOM), so only a few may show.
+- Layout is deterministic and on the main thread: sectors per space sized by count, arcs per
+  tier, barycentre ordering (`layout.ts`); a generic 2D layered layout (`layered.ts`); a ring
+  and callers/callees layout for code. The only speed test is 400 documents in under 200 ms.
+- Data: a local DuckDB copy (`dec_*` tables) queried in Rust, returned as one JSON scene
+  through a Tauri command; a network fallback reads documents one by one; a plain browser
+  tab gets samples. Code data comes only from Tauri commands over a local index.
+- Reusable as is (pure TypeScript): `layered.ts`, `flight.ts`, `layout-tween.ts`,
+  `staged.ts` (first paint, throttled redraws, a pool), the ring layout, suggest and tour,
+  and the store pattern. The most generic piece is `PrdModel` plus `prd-scene`: the Planner
+  builds a `PrdModel` from plans with no new 3D code.
+- Limits: no Web Worker anywhere; layout, instance matrices and links are rebuilt on every
+  focus change; caps of 5 to 48 items per level; no level of detail or clustering; JSON only,
+  no Arrow; vocabulary (kinds, tiers, palette) compiled in; tied to Tauri commands.
+- Duplicates in that app: three 3D scenes and three node/edge models (Graph, PrdModel,
+  CodeLayout, plus Explain's), two barycentre implementations, two `turn()` helpers, text
+  helpers in both TypeScript and Rust.
+
+### Canvas (diagrams)
+
+- A board is one JSON document, schema `iohr.canvas` version 3: items (document, diagram,
+  note, frame, shape, image, ask, option, pr, decision), links and comment threads, ids with
+  prefixes (`itm_`, `lnk_`, `thr_`, `cnv_`), migrations on read. ahto already holds one:
+  `atlas/canvas/start.canvas.json`.
+- The diagram item is a `DiagramModel`: direction TB or LR, nodes (18 kinds, detail, group,
+  x/y/pinned, w/h, `ref` to a Decisions document, status, zone, `opens` a child level,
+  `live`), edges (7 styles: flow, call, data, fail, learn, event, lease; optional bends),
+  groups, levels L1 to L5 like C4, and stored walk-throughs.
+- Engine: Excalidraw 0.18.1 (MIT) on canvas 2D, wrapped so only `src/canvas/engine/` imports
+  it; a two-line patch keeps fonts offline and drops a link badge. Live cards are DOM inside
+  embeddables. Thumbnails are hand-written SVG.
+- Layout: dagre 3.1.1, several node orders tried for fewest crossings, right-angle edge
+  routing between layers, groups packed, dragged nodes `pinned` until "Lay out again", edge
+  labels slid to a free spot. No ELK.
+- Generated diagrams: from Decisions diagram JSON, from a plan and from an ask, each with a
+  "follow the source, keep a person's edits" signature (`plan-canvas.ts`,
+  `decisions-canvas.ts`); AI edits arrive as a JSON block of operations (`add_node`,
+  `add_edge`, ...) in `edits.ts`.
+- Saved whole in a local DuckDB table with revisions; optimistic revision check, replay of
+  unsaved edits on conflict; localStorage outside Tauri. No real-time co-editing.
+- Reusable in a browser: `schema.ts`, `layout.ts`, `scene.ts` (model to engine, lossless
+  round trip tested), `edits.ts`, `reflow.ts`, `levels.ts`, `anchors.ts`, the engine wrapper.
+- Gaps for engineering diagrams: no ports (edges attach to the whole node); `ref` points
+  only at a Decisions document, never at a repository, file, symbol or commit; no import or
+  export (no SVG, PNG, Mermaid, D2); caps of 300 nodes in conversion and about 25 boxes per
+  rendered diagram; no sequence or data-flow types.
+- Duplicates in that app: two diagram models (canvas `DiagramModel` and the Decisions C4
+  `DModel`) with two node-kind sets, and four layout engines (dagre, `layered.ts`, the 3D
+  tree, `math/tree-layout.ts`).
+
+### What this means for ahto
+
+The two apps solve the same problem twice each: several graph models, several layout
+engines, all fed JSON through process calls. ahto starts with one graph contract and one
+document format, and takes the ideas that are proven (instancing, render on demand, camera
+flights, tweens, staged load, pinned layout, follow-the-source edits, AI edit operations).
+
+## Decided
+
+### 1. One graph contract for every view
+
+A view is two named queries over the lake, keyed by repository and commit:
+
+- `nodes`: `id`, `parent`, `kind`, `label`, `weight`, `time`, plus any numeric or text
+  columns the view adds (lines, commits, authors, language, age).
+- `edges`: `src`, `dst`, `kind`, `weight`.
+
+Views live as SQL files in `src/query/views/` next to the files and history SQL that RFC
+0005 chunk 1 moves into `src/query`, so the CLI, the API, the 3D map and the diagram
+generator share them. `ahto query view <name>` runs one from the shell. Columns are
+documented like tables (`ahto query schema`). Adding a view is adding a SQL file and its
+column roles, no Go and no TypeScript.
+
+First views, all from tables that exist or are next:
+
+| View | Nodes | Edges | Needs |
+|---|---|---|---|
+| `tree` | directories and files at a commit, weight = lines, with commits, authors, last change, language, flags | parent | `tree_files` (next) |
+| `cochange` | files | files changed in the same commit, weight = count (26 ms for one file, RFC 0005) | `changes` |
+| `ownership` | authors and directories | commits per author per directory | `changes`, `commits` |
+| `timeline` | commits, time and first parent | parent | `commits`, `commit_parents` |
+| `refs` | branches and tags | commit ancestry between ref tips | `refs`, `commit_parents` |
+| `imports`, `calls` | packages, symbols | import and call edges | Phase 3 |
+
+### 2. Wire: Arrow for graphs, cached by commit
+
+`GET /arrow/v1/<repo>/view/<name>/<commit>` returns the nodes then the edges as Arrow IPC
+streams (RFC 0005 decision 4, same surface), with the immutable cache headers of RFC 0005
+decision 1. A `GetView` rpc returns the same for small graphs as JSON and as an MCP tool.
+Nothing here is JSON per node or a call per document.
+
+### 3. 3D: layout on the server for big scenes, instancing in the browser
+
+- **Layout once, on the server.** For a given (view, commit, layout) the positions never
+  change, so `serve` computes them in Go and returns `x`, `y`, `z` columns with the nodes,
+  cached like any immutable answer. A treemap or city of `tree` at golang/go's head (about
+  15,000 paths) is a single pass. The browser does no layout work for the first frame.
+- **Interactive re-layout** (filter, expand, focus) runs in a Web Worker on the same
+  columns. The macOS app has no worker; this is the main speed difference.
+- **Rendering**: one `InstancedMesh` per node kind, its matrix and colour buffers filled
+  straight from Arrow `Float32Array` columns, edges as one `LineSegments` buffer per edge
+  kind, render on demand. Labels as instanced text for the top N by weight and the focused
+  neighbourhood, never one DOM element per node.
+- **Level of detail**: directories collapse to one box with summed weight below a screen
+  size, and expand as the camera nears. The `tree` view's `parent` column is all this needs.
+- **Motion and tours**: camera flights, layout tweens and staged first paint, as in Explore.
+- Libraries: three and @react-three/fiber (same as the macOS app), apache-arrow JS. Latest
+  versions are checked when chunk G1 starts.
+
+### 4. Diagrams: the `iohr.canvas` format, generated from the lake, editable by a person
+
+- **Format**: `iohr.canvas` version 3, the format the macOS app reads and ahto's `atlas/`
+  already uses, so a diagram made in ahto opens in the app. The diagram item's
+  `DiagramModel` (kinds, edge styles, groups, levels, pinned positions) carries what
+  engineering diagrams need, with two additions proposed to the format's owners:
+  - `ref` to code: repository, commit, path and later symbol, next to today's Decisions ref.
+  - Ports on nodes, so an edge can attach to an import, an interface or a method.
+- **Generated from views**: a diagram generator in Go reads a view (decision 1), clusters
+  it to a readable size (top-level directories as groups, the heaviest edges kept, the rest
+  summed), and writes a `DiagramModel`. First diagrams: architecture by directory with
+  co-change edges, ownership, the history of refs; after Phase 3, package imports and call
+  paths with ports.
+- **Follow the source, keep a person's edits**: as `plan-canvas.ts` does, each generated node
+  carries a signature; regenerating at a newer commit updates what the person did not
+  touch, keeps pinned positions, and marks what disappeared.
+- **Layout in the browser** with ELK (elkjs, in a worker): layered with ports, orthogonal
+  routing, nested groups, and large graphs, which dagre lacks. Pinned positions are kept.
+- **Rendering**: read-only SVG first (fast, exportable, works in any page and in docs), with
+  export to SVG, PNG and Mermaid text. Editing comes second; the editor is chosen then (see
+  open questions).
+- **Saved** as `*.canvas.json` files with a revision check, by default under the lake's
+  `diagrams/` directory, or written into a repository's `atlas/canvas/` when asked, so a
+  diagram can be committed and reviewed like code.
+- **AI**: an agent changes a diagram through the same operations as `edits.ts` (`add_node`,
+  `add_edge`, ...) exposed as MCP tools by the gateway, never by rewriting the file.
+
+### Not adopted
+
+- **One scene per kind of data** (the macOS app has three): one renderer, configured by the
+  view's column roles.
+- **Layout in the main thread on every focus change**: positions come from the server or a
+  worker.
+- **A new diagram format**: `iohr.canvas` already exists, is versioned and is read by the
+  app.
+- **Drawing big graphs as diagrams**: a diagram stays readable (tens of boxes); thousands of
+  nodes belong in the 3D or 2D map of the same view.
+
+## Plan (after RFC 0005 chunks 1 and 2)
+
+1. **G1, views and the first 3D map.** `src/query/views/` with `tree`, `cochange`,
+   `timeline`; `ahto query view`; the `/arrow` view route and `GetView`; server layout for
+   `tree` (treemap city); the scene in the UI (ahto-ui session). Benchmark B9 on golang/go:
+   `tree` at head, view answered under 300 ms cold and 0 requests on repeat, first frame
+   under 1 s, orbit at 60 frames per second on an Apple M4 Pro.
+2. **G2, more views and motion.** `ownership`, `refs`; worker re-layout; level of detail;
+   flights and tours.
+3. **D1, generated diagrams, read-only.** Generator for architecture, ownership and refs;
+   `DiagramModel` with code refs; ELK layout; SVG render; export; saved as `.canvas.json`.
+4. **D2, editing.** Editor, follow-source updates, AI edit operations as MCP tools.
+5. **After Phase 3.** `imports` and `calls` views, diagrams with ports, symbols in the 3D map.
+
+Tests per chunk, grouped: a view equals the same answer from `git` (as in Phase 2); the
+Arrow and JSON answers hold the same rows; a generated diagram is stable for the same commit;
+regenerating at a newer commit keeps a pinned node and a person's edit.
+
+## Open questions and risks
+
+- **Copying code from the macOS app.** That repository is private and ahto is public.
+  Default: ahto reimplements the ideas listed here and copies no files, unless the owner says
+  those modules may be published.
+- **Changing `iohr.canvas`.** Code refs and ports are additions to a format the macOS app
+  owns; they are proposed there, not changed from ahto. Until then ahto writes them as
+  optional fields the app ignores, which its migrations must allow (not checked yet).
+- **The editor for D2.** Excalidraw (what the macOS app uses, free drawing, no ports) or a
+  node editor with ports such as React Flow. Decided at D2 with the D1 renderer in hand.
+- **Server layout in Go** needs a treemap and a layered layout written in Go; the treemap is
+  small, the layered one may stay client-side (ELK) if Go has no good library.
+- Sizes are estimates until B9 runs: about 15,000 paths at golang/go's head and 69,002
+  commits (RFC 0005).
