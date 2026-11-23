@@ -465,6 +465,61 @@ Known gaps:
 - The duplicate found was a local `shortRef` in `lenses.tsx`, a copy of the one in
   `code-route.ts`. It was removed in this pass.
 
+### Chunk 8: the File page and the Overview, matched to the design (2026-11-23, f7eb539 and 3418221)
+
+What was asked: the owner sent a screenshot and said the pages were "not even near" the design
+artifact. They wanted highlighting on every file, and they wanted me to check my own screenshots.
+
+What was built:
+- File page (f7eb539):
+  - Tabs, the path row and an outline. The outline is `outlineOf` for Go declarations and
+    Markdown headings, and it skips headings inside a fence.
+  - A file inspector.
+  - Highlighting for every language the lake names. A file with no grammar falls back to plain
+    text and is still shown.
+- Overview (3418221), the first lens laid out like the design's Main board:
+  - Tabs: Overview, Activity, Hot spots and People.
+  - The upkeep pill and year chips: All time plus the latest three years.
+  - Five KPIs: Changes, People, Files, Size and Last change.
+  - "When the work happened": a years-by-months heatmap and the busiest month.
+  - "Areas": a treemap where size is files and colour is the last change. Tiles too small for a
+    name show none; the name is in the tooltip.
+  - "Hot spots": a table of file, changes bar, last change and who knows it best.
+  - A People table.
+  - The inspector shows "Lately" (five commits) and "People" (the top six) through `OverviewSide`.
+- Where the numbers come from:
+  - `walkCommits` in `source.ts` walks first-parent history through GetCommit. That gives author,
+    time and changed paths per commit.
+  - `churn` and `monthBuckets` in `workbench-data.ts` count over the walk. `touches` keeps every
+    commit in the root, also one whose paths the lake has not filled.
+  - Every number comes from the lake. Where the lake has nothing, the page says why.
+
+What was found (2026-11-23):
+- The API on :8080 was started at 20:04. That was before b5d98c7 (ListFileStats, ListAuthors,
+  GetUpkeep, GetBlame, RunQuery) and f95be53 (the crawl diff fix).
+  - Those routes answer 404 on it.
+  - GetCommit answers `changes: []` for every commit.
+- Hot spots and per-file owners are therefore empty. The page says "The lake has not diffed these
+  commits yet", and Lately leaves out the file count rather than show "0 files".
+- The backend session (64c5d108) says the lake is backfilled and a restart on current main fills it.
+- Stopping the server was refused by this session's permission check, so the restart is left to
+  the owner.
+
+Unified: `day` and `dayText` are now one function, `dayText` in `workbench.tsx`. The unused
+`byYear` was removed.
+
+Proof (2026-11-23):
+- `mise run ui:check`: 40 tests pass.
+- `mise run ui:build` is green.
+- Screenshots of the Overview against the live lake, after the 76-commit walk:
+  `scratchpad/shots/o7.png` compared with the design's `d-Main.png`.
+
+Known gaps:
+- Hot spots, owners and Lately file counts wait for the server restart.
+- The left rail is still the Explorer tree. The design's Repositories card with a sparkline, and
+  its Views and Pinned sections, are not built.
+- Security, Canvas, City, Query and Ask have not had a pass against their design boards.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -707,3 +762,5 @@ client and two reach it through the genkit and langchaingo plugins. Counts now m
   inspector, time bar and status bar were redone to the v19 tokens (86580ab). The bell, the
   gateway's state and Help were restored in Developer mode (27433bd). Per-path history is empty
   in the lake (reported to the backend).
+- 2026-11-23: chunk 8: File page (f7eb539) and Overview (3418221) matched to the design. The API
+  server on :8080 predates b5d98c7 and f95be53, so per-file data waits for its restart.
