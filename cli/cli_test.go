@@ -190,7 +190,7 @@ func TestProtocolSection(t *testing.T) {
 		names = append(names, tool.Name+":"+tool.Title)
 	}
 	if got := strings.Join(names, ","); table.Server.Name != "ahto" || table.Server.Version != "test" || got != "base_get_info:,base_list_services:,base_ping:Ping,"+
-		"source_get_commit:,source_get_file:,source_get_tree:,source_list_history:,source_list_repositories:,source_resolve:,source_watch_snapshots:" {
+		"source_find_files:,source_get_activity:,source_get_commit:,source_get_file:,source_get_tree:,source_list_history:,source_list_repositories:,source_resolve:,source_watch_snapshots:" {
 		t.Errorf("table: %+v, tools %s", table.Server, got)
 	}
 
