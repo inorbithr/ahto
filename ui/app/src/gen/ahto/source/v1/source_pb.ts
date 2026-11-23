@@ -6,24 +6,25 @@
 // (atlas/rfc/0005-code-browser-api.md). `ahto serve` holds one DuckDB engine over the lake
 // and swaps it when a crawl publishes.
 //
-// Every rpc but ListRepositories, Resolve and WatchSnapshots takes a full commit id, so
-// its answer never changes: over REST it carries
+// Every rpc but ListRepositories, Resolve, GetUpkeep, RunQuery and WatchSnapshots takes a
+// full commit id, so its answer never changes: over REST it carries
 // `Cache-Control: public, max-age=31536000, immutable` and an ETag. Resolve turns a
 // branch, tag or HEAD into that commit id. File bytes are at /raw/v1/<repo>/blob/<oid>,
-// and the full answers of FindFiles and GetActivity are Arrow streams under /arrow/v1/.
+// and the full answers of FindFiles, GetActivity, ListFileStats and RunQuery are Arrow
+// streams under /arrow/v1/.
 
 import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
 import { file_google_api_annotations } from "../../../google/api/annotations_pb.ts";
-import type { Timestamp } from "@bufbuild/protobuf/wkt";
-import { file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
+import type { Duration, ListValue, Timestamp } from "@bufbuild/protobuf/wkt";
+import { file_google_protobuf_duration, file_google_protobuf_struct, file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file ahto/source/v1/source.proto.
  */
 export const file_ahto_source_v1_source: GenFile = /*@__PURE__*/
-  fileDesc("ChthaHRvL3NvdXJjZS92MS9zb3VyY2UucHJvdG8SDmFodG8uc291cmNlLnYxIhkKF0xpc3RSZXBvc2l0b3JpZXNSZXF1ZXN0IkwKGExpc3RSZXBvc2l0b3JpZXNSZXNwb25zZRIwCgxyZXBvc2l0b3JpZXMYASADKAsyGi5haHRvLnNvdXJjZS52MS5SZXBvc2l0b3J5IoIBCgpSZXBvc2l0b3J5EgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSFAoMaWRlbnRpdHlfa2V5GAMgASgJEhUKDW9iamVjdF9mb3JtYXQYBCABKAkSFgoOZGVmYXVsdF9icmFuY2gYBSABKAkSFQoNbGFzdF9zbmFwc2hvdBgGIAEoCSI5Cg5SZXNvbHZlUmVxdWVzdBIMCgRyZXBvGAEgASgJEgsKA3JldhgCIAEoCRIMCgRwYXRoGAMgASgJInsKD1Jlc29sdmVSZXNwb25zZRIMCgRyZXBvGAEgASgJEg4KBmNvbW1pdBgCIAEoCRIOCgZvYmplY3QYAyABKAkSDAoEa2luZBgEIAEoCRIMCgRtb2RlGAUgASgJEgwKBHBhdGgYBiABKAkSEAoIc25hcHNob3QYByABKAkiPAoOR2V0VHJlZVJlcXVlc3QSDAoEcmVwbxgBIAEoCRIOCgZjb21taXQYAiABKAkSDAoEcGF0aBgDIAEoCSJpCg9HZXRUcmVlUmVzcG9uc2USDgoGY29tbWl0GAEgASgJEgwKBHBhdGgYAiABKAkSDAoEdHJlZRgDIAEoCRIqCgdlbnRyaWVzGAQgAygLMhkuYWh0by5zb3VyY2UudjEuVHJlZUVudHJ5IvQCCglUcmVlRW50cnkSDAoEbmFtZRgBIAEoCRIMCgRwYXRoGAIgASgJEgwKBGtpbmQYAyABKAkSDAoEbW9kZRgEIAEoCRILCgNvaWQYBSABKAkSEQoEc2l6ZRgGIAEoA0gAiAEBEhIKBWxpbmVzGAcgASgDSAGIAQESEwoGYmluYXJ5GAggASgISAKIAQESEAoIbGFuZ3VhZ2UYCSABKAkSEAoIdmVuZG9yZWQYCiABKAgSEQoJZ2VuZXJhdGVkGAsgASgIEgwKBHRlc3QYDCABKAgSFQoNZG9jdW1lbnRhdGlvbhgNIAEoCBIWCg5zeW1saW5rX3RhcmdldBgOIAEoCRIyCgtsYXN0X2NoYW5nZRgPIAEoCzIdLmFodG8uc291cmNlLnYxLkNvbW1pdFN1bW1hcnkSDwoHY29tbWl0cxgQIAEoAxIPCgdhdXRob3JzGBEgASgDQgcKBV9zaXplQggKBl9saW5lc0IJCgdfYmluYXJ5InEKDUNvbW1pdFN1bW1hcnkSDgoGY29tbWl0GAEgASgJEi8KC2F1dGhvcl90aW1lGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIOCgZhdXRob3IYAyABKAkSDwoHc3ViamVjdBgEIAEoCSI8Cg5HZXRGaWxlUmVxdWVzdBIMCgRyZXBvGAEgASgJEg4KBmNvbW1pdBgCIAEoCRIMCgRwYXRoGAMgASgJIrEBCg9HZXRGaWxlUmVzcG9uc2USDgoGY29tbWl0GAEgASgJEigKBWVudHJ5GAIgASgLMhkuYWh0by5zb3VyY2UudjEuVHJlZUVudHJ5EiUKBm93bmVycxgDIAMoCzIVLmFodG8uc291cmNlLnYxLk93bmVyEiwKCmNvX2NoYW5nZXMYBCADKAsyGC5haHRvLnNvdXJjZS52MS5Db0NoYW5nZRIPCgdyYXdfdXJsGAUgASgJIjUKBU93bmVyEgwKBG5hbWUYASABKAkSDQoFZW1haWwYAiABKAkSDwoHY29tbWl0cxgDIAEoAyIpCghDb0NoYW5nZRIMCgRwYXRoGAEgASgJEg8KB2NvbW1pdHMYAiABKAMiPgoQR2V0U3ludGF4UmVxdWVzdBIMCgRyZXBvGAEgASgJEg4KBmNvbW1pdBgCIAEoCRIMCgRwYXRoGAMgASgJIrsBChFHZXRTeW50YXhSZXNwb25zZRIOCgZjb21taXQYASABKAkSDAoEcGF0aBgCIAEoCRIMCgRibG9iGAMgASgJEhAKCGxhbmd1YWdlGAQgASgJEg4KBnBhcnNlchgFIAEoCRIOCgZzdGF0dXMYBiABKAkSDQoFZXJyb3IYByABKAkSDgoGc3RvcmVkGAggASgIEikKBW5vZGVzGAkgAygLMhouYWh0by5zb3VyY2UudjEuU3ludGF4Tm9kZSJ1CgpTeW50YXhOb2RlEgwKBGtpbmQYASABKAkSDgoGcGFyZW50GAIgASgFEg0KBWRlcHRoGAMgASgFEg0KBXN0YXJ0GAQgASgFEgsKA2VuZBgFIAEoBRIMCgRuYW1lGAYgASgJEhAKCG5hbWVfcmF3GAcgASgMImMKEkxpc3RIaXN0b3J5UmVxdWVzdBIMCgRyZXBvGAEgASgJEg4KBmNvbW1pdBgCIAEoCRIMCgRwYXRoGAMgASgJEhIKCnBhZ2VfdG9rZW4YBCABKAkSDQoFbGltaXQYBSABKAUiXgoTTGlzdEhpc3RvcnlSZXNwb25zZRIuCgdjb21taXRzGAEgAygLMh0uYWh0by5zb3VyY2UudjEuQ29tbWl0U3VtbWFyeRIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkiMAoQR2V0Q29tbWl0UmVxdWVzdBIMCgRyZXBvGAEgASgJEg4KBmNvbW1pdBgCIAEoCSLZAQoRR2V0Q29tbWl0UmVzcG9uc2USDgoGY29tbWl0GAEgASgJEgwKBHRyZWUYAiABKAkSDwoHcGFyZW50cxgDIAMoCRIpCgZhdXRob3IYBCABKAsyGS5haHRvLnNvdXJjZS52MS5TaWduYXR1cmUSLAoJY29tbWl0dGVyGAUgASgLMhkuYWh0by5zb3VyY2UudjEuU2lnbmF0dXJlEg8KB21lc3NhZ2UYBiABKAkSKwoHY2hhbmdlcxgHIAMoCzIaLmFodG8uc291cmNlLnYxLkZpbGVDaGFuZ2UiZgoJU2lnbmF0dXJlEgwKBG5hbWUYASABKAkSDQoFZW1haWwYAiABKAkSKAoEdGltZRgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEgoKdHpfbWludXRlcxgEIAEoBSJwCgpGaWxlQ2hhbmdlEg4KBnN0YXR1cxgBIAEoCRIMCgRwYXRoGAIgASgJEhAKCG9sZF9tb2RlGAMgASgJEhAKCG5ld19tb2RlGAQgASgJEg8KB29sZF9vaWQYBSABKAkSDwoHbmV3X29pZBgGIAEoCSIXChVXYXRjaFNuYXBzaG90c1JlcXVlc3QiaAoWV2F0Y2hTbmFwc2hvdHNSZXNwb25zZRIUCgxtYW5pZmVzdF9zZXEYASABKAMSOAoMcmVwb3NpdG9yaWVzGAIgAygLMiIuYWh0by5zb3VyY2UudjEuUmVwb3NpdG9yeVNuYXBzaG90IjQKElJlcG9zaXRvcnlTbmFwc2hvdBIMCgRyZXBvGAEgASgJEhAKCHNuYXBzaG90GAIgASgJIk0KEEZpbmRGaWxlc1JlcXVlc3QSDAoEcmVwbxgBIAEoCRIOCgZjb21taXQYAiABKAkSDAoEdGV4dBgDIAEoCRINCgVsaW1pdBgEIAEoBSJMChFGaW5kRmlsZXNSZXNwb25zZRIoCgVmaWxlcxgBIAMoCzIZLmFodG8uc291cmNlLnYxLkZpbGVNYXRjaBINCgV0b3RhbBgCIAEoAyJCCglGaWxlTWF0Y2gSDAoEcGF0aBgBIAEoCRIMCgRraW5kGAIgASgJEgwKBG1vZGUYAyABKAkSCwoDb2lkGAQgASgJIlAKEkdldEFjdGl2aXR5UmVxdWVzdBIMCgRyZXBvGAEgASgJEg4KBmNvbW1pdBgCIAEoCRIMCgRwYXRoGAMgASgJEg4KBmJ1Y2tldBgEIAEoCSJGChNHZXRBY3Rpdml0eVJlc3BvbnNlEi8KB2J1Y2tldHMYASADKAsyHi5haHRvLnNvdXJjZS52MS5BY3Rpdml0eUJ1Y2tldCJdCg5BY3Rpdml0eUJ1Y2tldBIpCgVzdGFydBgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDwoHY29tbWl0cxgCIAEoAxIPCgdhdXRob3JzGAMgASgDMoYJCg1Tb3VyY2VTZXJ2aWNlEoYBChBMaXN0UmVwb3NpdG9yaWVzEicuYWh0by5zb3VyY2UudjEuTGlzdFJlcG9zaXRvcmllc1JlcXVlc3QaKC5haHRvLnNvdXJjZS52MS5MaXN0UmVwb3NpdG9yaWVzUmVzcG9uc2UiH4LT5JMCGRIXL3YxL3NvdXJjZS9yZXBvc2l0b3JpZXMSZgoHUmVzb2x2ZRIeLmFodG8uc291cmNlLnYxLlJlc29sdmVSZXF1ZXN0Gh8uYWh0by5zb3VyY2UudjEuUmVzb2x2ZVJlc3BvbnNlIhqC0+STAhQSEi92MS9zb3VyY2UvcmVzb2x2ZRJjCgdHZXRUcmVlEh4uYWh0by5zb3VyY2UudjEuR2V0VHJlZVJlcXVlc3QaHy5haHRvLnNvdXJjZS52MS5HZXRUcmVlUmVzcG9uc2UiF4LT5JMCERIPL3YxL3NvdXJjZS90cmVlEmMKB0dldEZpbGUSHi5haHRvLnNvdXJjZS52MS5HZXRGaWxlUmVxdWVzdBofLmFodG8uc291cmNlLnYxLkdldEZpbGVSZXNwb25zZSIXgtPkkwIREg8vdjEvc291cmNlL2ZpbGUSawoJR2V0U3ludGF4EiAuYWh0by5zb3VyY2UudjEuR2V0U3ludGF4UmVxdWVzdBohLmFodG8uc291cmNlLnYxLkdldFN5bnRheFJlc3BvbnNlIhmC0+STAhMSES92MS9zb3VyY2Uvc3ludGF4EnIKC0xpc3RIaXN0b3J5EiIuYWh0by5zb3VyY2UudjEuTGlzdEhpc3RvcnlSZXF1ZXN0GiMuYWh0by5zb3VyY2UudjEuTGlzdEhpc3RvcnlSZXNwb25zZSIagtPkkwIUEhIvdjEvc291cmNlL2hpc3RvcnkSawoJR2V0Q29tbWl0EiAuYWh0by5zb3VyY2UudjEuR2V0Q29tbWl0UmVxdWVzdBohLmFodG8uc291cmNlLnYxLkdldENvbW1pdFJlc3BvbnNlIhmC0+STAhMSES92MS9zb3VyY2UvY29tbWl0Em8KCUZpbmRGaWxlcxIgLmFodG8uc291cmNlLnYxLkZpbmRGaWxlc1JlcXVlc3QaIS5haHRvLnNvdXJjZS52MS5GaW5kRmlsZXNSZXNwb25zZSIdgtPkkwIXEhUvdjEvc291cmNlL2ZpbGVzL2ZpbmQScwoLR2V0QWN0aXZpdHkSIi5haHRvLnNvdXJjZS52MS5HZXRBY3Rpdml0eVJlcXVlc3QaIy5haHRvLnNvdXJjZS52MS5HZXRBY3Rpdml0eVJlc3BvbnNlIhuC0+STAhUSEy92MS9zb3VyY2UvYWN0aXZpdHkShQEKDldhdGNoU25hcHNob3RzEiUuYWh0by5zb3VyY2UudjEuV2F0Y2hTbmFwc2hvdHNSZXF1ZXN0GiYuYWh0by5zb3VyY2UudjEuV2F0Y2hTbmFwc2hvdHNSZXNwb25zZSIigtPkkwIcEhovdjEvc291cmNlL3NuYXBzaG90cy93YXRjaDABQjVaM2dpdGh1Yi5jb20vMHgxOS9haHRvL3NyYy9wYi9haHRvL3NvdXJjZS92MTtzb3VyY2V2MWIGcHJvdG8z", [file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("ChthaHRvL3NvdXJjZS92MS9zb3VyY2UucHJvdG8SDmFodG8uc291cmNlLnYxIhkKF0xpc3RSZXBvc2l0b3JpZXNSZXF1ZXN0IkwKGExpc3RSZXBvc2l0b3JpZXNSZXNwb25zZRIwCgxyZXBvc2l0b3JpZXMYASADKAsyGi5haHRvLnNvdXJjZS52MS5SZXBvc2l0b3J5IoIBCgpSZXBvc2l0b3J5EgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSFAoMaWRlbnRpdHlfa2V5GAMgASgJEhUKDW9iamVjdF9mb3JtYXQYBCABKAkSFgoOZGVmYXVsdF9icmFuY2gYBSABKAkSFQoNbGFzdF9zbmFwc2hvdBgGIAEoCSI5Cg5SZXNvbHZlUmVxdWVzdBIMCgRyZXBvGAEgASgJEgsKA3JldhgCIAEoCRIMCgRwYXRoGAMgASgJInsKD1Jlc29sdmVSZXNwb25zZRIMCgRyZXBvGAEgASgJEg4KBmNvbW1pdBgCIAEoCRIOCgZvYmplY3QYAyABKAkSDAoEa2luZBgEIAEoCRIMCgRtb2RlGAUgASgJEgwKBHBhdGgYBiABKAkSEAoIc25hcHNob3QYByABKAkiPAoOR2V0VHJlZVJlcXVlc3QSDAoEcmVwbxgBIAEoCRIOCgZjb21taXQYAiABKAkSDAoEcGF0aBgDIAEoCSJpCg9HZXRUcmVlUmVzcG9uc2USDgoGY29tbWl0GAEgASgJEgwKBHBhdGgYAiABKAkSDAoEdHJlZRgDIAEoCRIqCgdlbnRyaWVzGAQgAygLMhkuYWh0by5zb3VyY2UudjEuVHJlZUVudHJ5IvQCCglUcmVlRW50cnkSDAoEbmFtZRgBIAEoCRIMCgRwYXRoGAIgASgJEgwKBGtpbmQYAyABKAkSDAoEbW9kZRgEIAEoCRILCgNvaWQYBSABKAkSEQoEc2l6ZRgGIAEoA0gAiAEBEhIKBWxpbmVzGAcgASgDSAGIAQESEwoGYmluYXJ5GAggASgISAKIAQESEAoIbGFuZ3VhZ2UYCSABKAkSEAoIdmVuZG9yZWQYCiABKAgSEQoJZ2VuZXJhdGVkGAsgASgIEgwKBHRlc3QYDCABKAgSFQoNZG9jdW1lbnRhdGlvbhgNIAEoCBIWCg5zeW1saW5rX3RhcmdldBgOIAEoCRIyCgtsYXN0X2NoYW5nZRgPIAEoCzIdLmFodG8uc291cmNlLnYxLkNvbW1pdFN1bW1hcnkSDwoHY29tbWl0cxgQIAEoAxIPCgdhdXRob3JzGBEgASgDQgcKBV9zaXplQggKBl9saW5lc0IJCgdfYmluYXJ5InEKDUNvbW1pdFN1bW1hcnkSDgoGY29tbWl0GAEgASgJEi8KC2F1dGhvcl90aW1lGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIOCgZhdXRob3IYAyABKAkSDwoHc3ViamVjdBgEIAEoCSI8Cg5HZXRGaWxlUmVxdWVzdBIMCgRyZXBvGAEgASgJEg4KBmNvbW1pdBgCIAEoCRIMCgRwYXRoGAMgASgJIrEBCg9HZXRGaWxlUmVzcG9uc2USDgoGY29tbWl0GAEgASgJEigKBWVudHJ5GAIgASgLMhkuYWh0by5zb3VyY2UudjEuVHJlZUVudHJ5EiUKBm93bmVycxgDIAMoCzIVLmFodG8uc291cmNlLnYxLk93bmVyEiwKCmNvX2NoYW5nZXMYBCADKAsyGC5haHRvLnNvdXJjZS52MS5Db0NoYW5nZRIPCgdyYXdfdXJsGAUgASgJIpQBCgVPd25lchIMCgRuYW1lGAEgASgJEg0KBWVtYWlsGAIgASgJEg8KB2NvbW1pdHMYAyABKAMSLgoKZmlyc3RfdGltZRgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLQoJbGFzdF90aW1lGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIpCghDb0NoYW5nZRIMCgRwYXRoGAEgASgJEg8KB2NvbW1pdHMYAiABKAMiPgoQR2V0U3ludGF4UmVxdWVzdBIMCgRyZXBvGAEgASgJEg4KBmNvbW1pdBgCIAEoCRIMCgRwYXRoGAMgASgJIrsBChFHZXRTeW50YXhSZXNwb25zZRIOCgZjb21taXQYASABKAkSDAoEcGF0aBgCIAEoCRIMCgRibG9iGAMgASgJEhAKCGxhbmd1YWdlGAQgASgJEg4KBnBhcnNlchgFIAEoCRIOCgZzdGF0dXMYBiABKAkSDQoFZXJyb3IYByABKAkSDgoGc3RvcmVkGAggASgIEikKBW5vZGVzGAkgAygLMhouYWh0by5zb3VyY2UudjEuU3ludGF4Tm9kZSJ1CgpTeW50YXhOb2RlEgwKBGtpbmQYASABKAkSDgoGcGFyZW50GAIgASgFEg0KBWRlcHRoGAMgASgFEg0KBXN0YXJ0GAQgASgFEgsKA2VuZBgFIAEoBRIMCgRuYW1lGAYgASgJEhAKCG5hbWVfcmF3GAcgASgMImMKEkxpc3RIaXN0b3J5UmVxdWVzdBIMCgRyZXBvGAEgASgJEg4KBmNvbW1pdBgCIAEoCRIMCgRwYXRoGAMgASgJEhIKCnBhZ2VfdG9rZW4YBCABKAkSDQoFbGltaXQYBSABKAUiXgoTTGlzdEhpc3RvcnlSZXNwb25zZRIuCgdjb21taXRzGAEgAygLMh0uYWh0by5zb3VyY2UudjEuQ29tbWl0U3VtbWFyeRIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkiMAoQR2V0Q29tbWl0UmVxdWVzdBIMCgRyZXBvGAEgASgJEg4KBmNvbW1pdBgCIAEoCSLZAQoRR2V0Q29tbWl0UmVzcG9uc2USDgoGY29tbWl0GAEgASgJEgwKBHRyZWUYAiABKAkSDwoHcGFyZW50cxgDIAMoCRIpCgZhdXRob3IYBCABKAsyGS5haHRvLnNvdXJjZS52MS5TaWduYXR1cmUSLAoJY29tbWl0dGVyGAUgASgLMhkuYWh0by5zb3VyY2UudjEuU2lnbmF0dXJlEg8KB21lc3NhZ2UYBiABKAkSKwoHY2hhbmdlcxgHIAMoCzIaLmFodG8uc291cmNlLnYxLkZpbGVDaGFuZ2UiZgoJU2lnbmF0dXJlEgwKBG5hbWUYASABKAkSDQoFZW1haWwYAiABKAkSKAoEdGltZRgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEgoKdHpfbWludXRlcxgEIAEoBSJwCgpGaWxlQ2hhbmdlEg4KBnN0YXR1cxgBIAEoCRIMCgRwYXRoGAIgASgJEhAKCG9sZF9tb2RlGAMgASgJEhAKCG5ld19tb2RlGAQgASgJEg8KB29sZF9vaWQYBSABKAkSDwoHbmV3X29pZBgGIAEoCSIXChVXYXRjaFNuYXBzaG90c1JlcXVlc3QiaAoWV2F0Y2hTbmFwc2hvdHNSZXNwb25zZRIUCgxtYW5pZmVzdF9zZXEYASABKAMSOAoMcmVwb3NpdG9yaWVzGAIgAygLMiIuYWh0by5zb3VyY2UudjEuUmVwb3NpdG9yeVNuYXBzaG90IjQKElJlcG9zaXRvcnlTbmFwc2hvdBIMCgRyZXBvGAEgASgJEhAKCHNuYXBzaG90GAIgASgJIk0KEEZpbmRGaWxlc1JlcXVlc3QSDAoEcmVwbxgBIAEoCRIOCgZjb21taXQYAiABKAkSDAoEdGV4dBgDIAEoCRINCgVsaW1pdBgEIAEoBSJMChFGaW5kRmlsZXNSZXNwb25zZRIoCgVmaWxlcxgBIAMoCzIZLmFodG8uc291cmNlLnYxLkZpbGVNYXRjaBINCgV0b3RhbBgCIAEoAyJCCglGaWxlTWF0Y2gSDAoEcGF0aBgBIAEoCRIMCgRraW5kGAIgASgJEgwKBG1vZGUYAyABKAkSCwoDb2lkGAQgASgJIlAKEkdldEFjdGl2aXR5UmVxdWVzdBIMCgRyZXBvGAEgASgJEg4KBmNvbW1pdBgCIAEoCRIMCgRwYXRoGAMgASgJEg4KBmJ1Y2tldBgEIAEoCSJGChNHZXRBY3Rpdml0eVJlc3BvbnNlEi8KB2J1Y2tldHMYASADKAsyHi5haHRvLnNvdXJjZS52MS5BY3Rpdml0eUJ1Y2tldCJdCg5BY3Rpdml0eUJ1Y2tldBIpCgVzdGFydBgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDwoHY29tbWl0cxgCIAEoAxIPCgdhdXRob3JzGAMgASgDIlEKFExpc3RGaWxlU3RhdHNSZXF1ZXN0EgwKBHJlcG8YASABKAkSDgoGY29tbWl0GAIgASgJEgwKBHBhdGgYAyABKAkSDQoFbGltaXQYBCABKAUiTwoVTGlzdEZpbGVTdGF0c1Jlc3BvbnNlEicKBWZpbGVzGAEgAygLMhguYWh0by5zb3VyY2UudjEuRmlsZVN0YXQSDQoFdG90YWwYAiABKAMi2AEKCEZpbGVTdGF0EgwKBHBhdGgYASABKAkSDAoEa2luZBgCIAEoCRIRCgRzaXplGAMgASgDSACIAQESEgoFbGluZXMYBCABKANIAYgBARIQCghsYW5ndWFnZRgFIAEoCRIPCgdjb21taXRzGAYgASgDEg8KB2F1dGhvcnMYByABKAMSEwoLbGFzdF9jb21taXQYCCABKAkSLQoJbGFzdF90aW1lGAkgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEIHCgVfc2l6ZUIICgZfbGluZXMiQAoSTGlzdEF1dGhvcnNSZXF1ZXN0EgwKBHJlcG8YASABKAkSDgoGY29tbWl0GAIgASgJEgwKBHBhdGgYAyABKAkiPQoTTGlzdEF1dGhvcnNSZXNwb25zZRImCgdhdXRob3JzGAEgAygLMhUuYWh0by5zb3VyY2UudjEuT3duZXIiaQoQR2V0VXBrZWVwUmVxdWVzdBIMCgRyZXBvGAEgASgJEg4KBmNvbW1pdBgCIAEoCRIMCgRwYXRoGAMgASgJEikKBWFzX29mGAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCLEAQoRR2V0VXBrZWVwUmVzcG9uc2USLwoLbGFzdF9jaGFuZ2UYASABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhMKC21vbnRoc19pZGxlGAIgASgFEi0KDmFjdGl2ZV9hdXRob3JzGAMgAygLMhUuYWh0by5zb3VyY2UudjEuT3duZXISDwoHYXV0aG9ycxgEIAEoBRIpCgVhc19vZhgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiWQoPUnVuUXVlcnlSZXF1ZXN0EgsKA3NxbBgBIAEoCRINCgVsaW1pdBgCIAEoBRIqCgd0aW1lb3V0GAMgASgLMhkuZ29vZ2xlLnByb3RvYnVmLkR1cmF0aW9uImAKEFJ1blF1ZXJ5UmVzcG9uc2USDwoHY29sdW1ucxgBIAMoCRIoCgRyb3dzGAIgAygLMhouZ29vZ2xlLnByb3RvYnVmLkxpc3RWYWx1ZRIRCgl0cnVuY2F0ZWQYAyABKAgy0QwKDVNvdXJjZVNlcnZpY2UShgEKEExpc3RSZXBvc2l0b3JpZXMSJy5haHRvLnNvdXJjZS52MS5MaXN0UmVwb3NpdG9yaWVzUmVxdWVzdBooLmFodG8uc291cmNlLnYxLkxpc3RSZXBvc2l0b3JpZXNSZXNwb25zZSIfgtPkkwIZEhcvdjEvc291cmNlL3JlcG9zaXRvcmllcxJmCgdSZXNvbHZlEh4uYWh0by5zb3VyY2UudjEuUmVzb2x2ZVJlcXVlc3QaHy5haHRvLnNvdXJjZS52MS5SZXNvbHZlUmVzcG9uc2UiGoLT5JMCFBISL3YxL3NvdXJjZS9yZXNvbHZlEmMKB0dldFRyZWUSHi5haHRvLnNvdXJjZS52MS5HZXRUcmVlUmVxdWVzdBofLmFodG8uc291cmNlLnYxLkdldFRyZWVSZXNwb25zZSIXgtPkkwIREg8vdjEvc291cmNlL3RyZWUSYwoHR2V0RmlsZRIeLmFodG8uc291cmNlLnYxLkdldEZpbGVSZXF1ZXN0Gh8uYWh0by5zb3VyY2UudjEuR2V0RmlsZVJlc3BvbnNlIheC0+STAhESDy92MS9zb3VyY2UvZmlsZRJrCglHZXRTeW50YXgSIC5haHRvLnNvdXJjZS52MS5HZXRTeW50YXhSZXF1ZXN0GiEuYWh0by5zb3VyY2UudjEuR2V0U3ludGF4UmVzcG9uc2UiGYLT5JMCExIRL3YxL3NvdXJjZS9zeW50YXgScgoLTGlzdEhpc3RvcnkSIi5haHRvLnNvdXJjZS52MS5MaXN0SGlzdG9yeVJlcXVlc3QaIy5haHRvLnNvdXJjZS52MS5MaXN0SGlzdG9yeVJlc3BvbnNlIhqC0+STAhQSEi92MS9zb3VyY2UvaGlzdG9yeRJrCglHZXRDb21taXQSIC5haHRvLnNvdXJjZS52MS5HZXRDb21taXRSZXF1ZXN0GiEuYWh0by5zb3VyY2UudjEuR2V0Q29tbWl0UmVzcG9uc2UiGYLT5JMCExIRL3YxL3NvdXJjZS9jb21taXQSbwoJRmluZEZpbGVzEiAuYWh0by5zb3VyY2UudjEuRmluZEZpbGVzUmVxdWVzdBohLmFodG8uc291cmNlLnYxLkZpbmRGaWxlc1Jlc3BvbnNlIh2C0+STAhcSFS92MS9zb3VyY2UvZmlsZXMvZmluZBJzCgtHZXRBY3Rpdml0eRIiLmFodG8uc291cmNlLnYxLkdldEFjdGl2aXR5UmVxdWVzdBojLmFodG8uc291cmNlLnYxLkdldEFjdGl2aXR5UmVzcG9uc2UiG4LT5JMCFRITL3YxL3NvdXJjZS9hY3Rpdml0eRJ8Cg1MaXN0RmlsZVN0YXRzEiQuYWh0by5zb3VyY2UudjEuTGlzdEZpbGVTdGF0c1JlcXVlc3QaJS5haHRvLnNvdXJjZS52MS5MaXN0RmlsZVN0YXRzUmVzcG9uc2UiHoLT5JMCGBIWL3YxL3NvdXJjZS9maWxlcy9zdGF0cxJyCgtMaXN0QXV0aG9ycxIiLmFodG8uc291cmNlLnYxLkxpc3RBdXRob3JzUmVxdWVzdBojLmFodG8uc291cmNlLnYxLkxpc3RBdXRob3JzUmVzcG9uc2UiGoLT5JMCFBISL3YxL3NvdXJjZS9hdXRob3JzEmsKCUdldFVwa2VlcBIgLmFodG8uc291cmNlLnYxLkdldFVwa2VlcFJlcXVlc3QaIS5haHRvLnNvdXJjZS52MS5HZXRVcGtlZXBSZXNwb25zZSIZgtPkkwITEhEvdjEvc291cmNlL3Vwa2VlcBJqCghSdW5RdWVyeRIfLmFodG8uc291cmNlLnYxLlJ1blF1ZXJ5UmVxdWVzdBogLmFodG8uc291cmNlLnYxLlJ1blF1ZXJ5UmVzcG9uc2UiG4LT5JMCFToBKiIQL3YxL3NvdXJjZS9xdWVyeRKFAQoOV2F0Y2hTbmFwc2hvdHMSJS5haHRvLnNvdXJjZS52MS5XYXRjaFNuYXBzaG90c1JlcXVlc3QaJi5haHRvLnNvdXJjZS52MS5XYXRjaFNuYXBzaG90c1Jlc3BvbnNlIiKC0+STAhwSGi92MS9zb3VyY2Uvc25hcHNob3RzL3dhdGNoMAFCNVozZ2l0aHViLmNvbS8weDE5L2FodG8vc3JjL3BiL2FodG8vc291cmNlL3YxO3NvdXJjZXYxYgZwcm90bzM", [file_google_api_annotations, file_google_protobuf_duration, file_google_protobuf_struct, file_google_protobuf_timestamp]);
 
 /**
  * ListRepositoriesRequest is the input of ListRepositories.
@@ -565,6 +566,18 @@ export type Owner = Message<"ahto.source.v1.Owner"> & {
    * @generated from field: int64 commits = 3;
    */
   commits: bigint;
+
+  /**
+   * The author times of the first and the last of those commits.
+   *
+   * @generated from field: google.protobuf.Timestamp first_time = 4;
+   */
+  firstTime?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp last_time = 5;
+   */
+  lastTime?: Timestamp | undefined;
 };
 
 /**
@@ -1308,6 +1321,370 @@ export const ActivityBucketSchema: GenMessage<ActivityBucket> = /*@__PURE__*/
   messageDesc(file_ahto_source_v1_source, 30);
 
 /**
+ * ListFileStatsRequest is the input of ListFileStats.
+ *
+ * @generated from message ahto.source.v1.ListFileStatsRequest
+ */
+export type ListFileStatsRequest = Message<"ahto.source.v1.ListFileStatsRequest"> & {
+  /**
+   * The repository id or name. Optional when the lake has one repository.
+   *
+   * @generated from field: string repo = 1;
+   */
+  repo: string;
+
+  /**
+   * A full commit id; Resolve gives it.
+   *
+   * @generated from field: string commit = 2;
+   */
+  commit: string;
+
+  /**
+   * A directory to list the files under. Empty lists every file.
+   *
+   * @generated from field: string path = 3;
+   */
+  path: string;
+
+  /**
+   * The most files in the answer: 50 when 0, at most 1000. The Arrow route has every file.
+   *
+   * @generated from field: int32 limit = 4;
+   */
+  limit: number;
+};
+
+/**
+ * Describes the message ahto.source.v1.ListFileStatsRequest.
+ * Use `create(ListFileStatsRequestSchema)` to create a new message.
+ */
+export const ListFileStatsRequestSchema: GenMessage<ListFileStatsRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_source_v1_source, 31);
+
+/**
+ * ListFileStatsResponse is the output of ListFileStats.
+ *
+ * @generated from message ahto.source.v1.ListFileStatsResponse
+ */
+export type ListFileStatsResponse = Message<"ahto.source.v1.ListFileStatsResponse"> & {
+  /**
+   * The first files, by path.
+   *
+   * @generated from field: repeated ahto.source.v1.FileStat files = 1;
+   */
+  files: FileStat[];
+
+  /**
+   * How many files there are under the path in all.
+   *
+   * @generated from field: int64 total = 2;
+   */
+  total: bigint;
+};
+
+/**
+ * Describes the message ahto.source.v1.ListFileStatsResponse.
+ * Use `create(ListFileStatsResponseSchema)` to create a new message.
+ */
+export const ListFileStatsResponseSchema: GenMessage<ListFileStatsResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_source_v1_source, 32);
+
+/**
+ * FileStat is a file of the tree of a commit with its history counts.
+ *
+ * @generated from message ahto.source.v1.FileStat
+ */
+export type FileStat = Message<"ahto.source.v1.FileStat"> & {
+  /**
+   * The full path. A path that is not valid UTF-8 is left out.
+   *
+   * @generated from field: string path = 1;
+   */
+  path: string;
+
+  /**
+   * file, exec, symlink or gitlink.
+   *
+   * @generated from field: string kind = 2;
+   */
+  kind: string;
+
+  /**
+   * The blob's size in bytes and its lines when it is text; unset when the lake does not
+   * describe the blob, and for a gitlink.
+   *
+   * @generated from field: optional int64 size = 3;
+   */
+  size?: bigint | undefined;
+
+  /**
+   * @generated from field: optional int64 lines = 4;
+   */
+  lines?: bigint | undefined;
+
+  /**
+   * The go-enry language; empty when none.
+   *
+   * @generated from field: string language = 5;
+   */
+  language: string;
+
+  /**
+   * The first-parent commits up to the commit that changed the path, and their distinct
+   * authors; 0 when its changes are out of the lake.
+   *
+   * @generated from field: int64 commits = 6;
+   */
+  commits: bigint;
+
+  /**
+   * @generated from field: int64 authors = 7;
+   */
+  authors: bigint;
+
+  /**
+   * The last of those commits and its author time; unset when commits is 0.
+   *
+   * @generated from field: string last_commit = 8;
+   */
+  lastCommit: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp last_time = 9;
+   */
+  lastTime?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message ahto.source.v1.FileStat.
+ * Use `create(FileStatSchema)` to create a new message.
+ */
+export const FileStatSchema: GenMessage<FileStat> = /*@__PURE__*/
+  messageDesc(file_ahto_source_v1_source, 33);
+
+/**
+ * ListAuthorsRequest is the input of ListAuthors.
+ *
+ * @generated from message ahto.source.v1.ListAuthorsRequest
+ */
+export type ListAuthorsRequest = Message<"ahto.source.v1.ListAuthorsRequest"> & {
+  /**
+   * The repository id or name. Optional when the lake has one repository.
+   *
+   * @generated from field: string repo = 1;
+   */
+  repo: string;
+
+  /**
+   * A full commit id to walk from; Resolve gives it.
+   *
+   * @generated from field: string commit = 2;
+   */
+  commit: string;
+
+  /**
+   * A file or a directory. Empty counts every commit.
+   *
+   * @generated from field: string path = 3;
+   */
+  path: string;
+};
+
+/**
+ * Describes the message ahto.source.v1.ListAuthorsRequest.
+ * Use `create(ListAuthorsRequestSchema)` to create a new message.
+ */
+export const ListAuthorsRequestSchema: GenMessage<ListAuthorsRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_source_v1_source, 34);
+
+/**
+ * ListAuthorsResponse is the output of ListAuthors.
+ *
+ * @generated from message ahto.source.v1.ListAuthorsResponse
+ */
+export type ListAuthorsResponse = Message<"ahto.source.v1.ListAuthorsResponse"> & {
+  /**
+   * Every author, the most commits first. An author is one email, or one name when the
+   * email is empty.
+   *
+   * @generated from field: repeated ahto.source.v1.Owner authors = 1;
+   */
+  authors: Owner[];
+};
+
+/**
+ * Describes the message ahto.source.v1.ListAuthorsResponse.
+ * Use `create(ListAuthorsResponseSchema)` to create a new message.
+ */
+export const ListAuthorsResponseSchema: GenMessage<ListAuthorsResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_source_v1_source, 35);
+
+/**
+ * GetUpkeepRequest is the input of GetUpkeep.
+ *
+ * @generated from message ahto.source.v1.GetUpkeepRequest
+ */
+export type GetUpkeepRequest = Message<"ahto.source.v1.GetUpkeepRequest"> & {
+  /**
+   * The repository id or name. Optional when the lake has one repository.
+   *
+   * @generated from field: string repo = 1;
+   */
+  repo: string;
+
+  /**
+   * A full commit id to walk from; Resolve gives it.
+   *
+   * @generated from field: string commit = 2;
+   */
+  commit: string;
+
+  /**
+   * A file or a directory. Empty is the whole repository.
+   *
+   * @generated from field: string path = 3;
+   */
+  path: string;
+
+  /**
+   * The moment to measure from; now when unset.
+   *
+   * @generated from field: google.protobuf.Timestamp as_of = 4;
+   */
+  asOf?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message ahto.source.v1.GetUpkeepRequest.
+ * Use `create(GetUpkeepRequestSchema)` to create a new message.
+ */
+export const GetUpkeepRequestSchema: GenMessage<GetUpkeepRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_source_v1_source, 36);
+
+/**
+ * GetUpkeepResponse is the output of GetUpkeep.
+ *
+ * @generated from message ahto.source.v1.GetUpkeepResponse
+ */
+export type GetUpkeepResponse = Message<"ahto.source.v1.GetUpkeepResponse"> & {
+  /**
+   * The author time of the last change; unset when no commit of the lake changes the path.
+   *
+   * @generated from field: google.protobuf.Timestamp last_change = 1;
+   */
+  lastChange?: Timestamp | undefined;
+
+  /**
+   * The whole calendar months from the last change to as_of.
+   *
+   * @generated from field: int32 months_idle = 2;
+   */
+  monthsIdle: number;
+
+  /**
+   * The authors whose last change is in the twelve months before as_of, the most commits
+   * first.
+   *
+   * @generated from field: repeated ahto.source.v1.Owner active_authors = 3;
+   */
+  activeAuthors: Owner[];
+
+  /**
+   * How many authors changed the path in all.
+   *
+   * @generated from field: int32 authors = 4;
+   */
+  authors: number;
+
+  /**
+   * The moment measured from.
+   *
+   * @generated from field: google.protobuf.Timestamp as_of = 5;
+   */
+  asOf?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message ahto.source.v1.GetUpkeepResponse.
+ * Use `create(GetUpkeepResponseSchema)` to create a new message.
+ */
+export const GetUpkeepResponseSchema: GenMessage<GetUpkeepResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_source_v1_source, 37);
+
+/**
+ * RunQueryRequest is the input of RunQuery.
+ *
+ * @generated from message ahto.source.v1.RunQueryRequest
+ */
+export type RunQueryRequest = Message<"ahto.source.v1.RunQueryRequest"> & {
+  /**
+   * One SELECT or WITH statement over the views of the lake, such as
+   * "SELECT count(*) FROM commits". ahto never logs it.
+   *
+   * @generated from field: string sql = 1;
+   */
+  sql: string;
+
+  /**
+   * The most rows in the answer: 1000 when 0, at most 100000.
+   *
+   * @generated from field: int32 limit = 2;
+   */
+  limit: number;
+
+  /**
+   * How long the query may run: 10 s when unset, at most 60 s.
+   *
+   * @generated from field: google.protobuf.Duration timeout = 3;
+   */
+  timeout?: Duration | undefined;
+};
+
+/**
+ * Describes the message ahto.source.v1.RunQueryRequest.
+ * Use `create(RunQueryRequestSchema)` to create a new message.
+ */
+export const RunQueryRequestSchema: GenMessage<RunQueryRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_source_v1_source, 38);
+
+/**
+ * RunQueryResponse is the output of RunQuery.
+ *
+ * @generated from message ahto.source.v1.RunQueryResponse
+ */
+export type RunQueryResponse = Message<"ahto.source.v1.RunQueryResponse"> & {
+  /**
+   * The column names.
+   *
+   * @generated from field: repeated string columns = 1;
+   */
+  columns: string[];
+
+  /**
+   * The rows, each a list of JSON values in column order. A time is an RFC 3339 string,
+   * bytes are base64, an integer beyond 2^53 is a decimal string.
+   *
+   * @generated from field: repeated google.protobuf.ListValue rows = 2;
+   */
+  rows: ListValue[];
+
+  /**
+   * Whether the query has more rows than the limit.
+   *
+   * @generated from field: bool truncated = 3;
+   */
+  truncated: boolean;
+};
+
+/**
+ * Describes the message ahto.source.v1.RunQueryResponse.
+ * Use `create(RunQueryResponseSchema)` to create a new message.
+ */
+export const RunQueryResponseSchema: GenMessage<RunQueryResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_source_v1_source, 39);
+
+/**
  * SourceService reads the repositories, trees, files and history of the lake.
  *
  * @generated from service ahto.source.v1.SourceService
@@ -1417,6 +1794,57 @@ export const SourceService: GenService<{
     methodKind: "unary";
     input: typeof GetActivityRequestSchema;
     output: typeof GetActivityResponseSchema;
+  },
+  /**
+   * Lists every file of the tree of a commit under a path, by path, with its size, lines
+   * and language and its history along the first-parent chain up to the commit: how many
+   * commits changed it, by how many authors, and its last change. It is the data of the
+   * code city; every row is at /arrow/v1/<repo>/stats as Arrow.
+   *
+   * @generated from rpc ahto.source.v1.SourceService.ListFileStats
+   */
+  listFileStats: {
+    methodKind: "unary";
+    input: typeof ListFileStatsRequestSchema;
+    output: typeof ListFileStatsResponseSchema;
+  },
+  /**
+   * Lists every author of the commits that change a file or a directory along the
+   * first-parent history of a commit, the most commits first, with the author times of
+   * their first and last such commit.
+   *
+   * @generated from rpc ahto.source.v1.SourceService.ListAuthors
+   */
+  listAuthors: {
+    methodKind: "unary";
+    input: typeof ListAuthorsRequestSchema;
+    output: typeof ListAuthorsResponseSchema;
+  },
+  /**
+   * Says whether a file or a directory is still kept up: its last change, the whole
+   * months since, and the authors who changed it in the twelve months before a moment
+   * (now by default). It counts the authors of ListAuthors. Its answer changes with the
+   * moment, so it carries no immutable cache headers.
+   *
+   * @generated from rpc ahto.source.v1.SourceService.GetUpkeep
+   */
+  getUpkeep: {
+    methodKind: "unary";
+    input: typeof GetUpkeepRequestSchema;
+    output: typeof GetUpkeepResponseSchema;
+  },
+  /**
+   * Runs one read-only SELECT (or WITH) statement over the views of the lake, one per
+   * table, as `ahto query sql` does, and returns its first rows as JSON values. Any other
+   * statement, or more than one, is refused. The rows are also at /arrow/v1/<repo>/query
+   * as Arrow (GET with ?sql=, or POST with the SQL as the body).
+   *
+   * @generated from rpc ahto.source.v1.SourceService.RunQuery
+   */
+  runQuery: {
+    methodKind: "unary";
+    input: typeof RunQueryRequestSchema;
+    output: typeof RunQueryResponseSchema;
   },
   /**
    * Streams the state of the lake: first the current one, then one message each time a

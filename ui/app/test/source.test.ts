@@ -5,6 +5,9 @@ import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import {
   addHistoryPage,
+  fileRows,
+  runQuery,
+  unserved,
   clearSourceCache,
   commitOf,
   forgetRefs,
@@ -184,4 +187,34 @@ test("history: the root is asked as '.', a page by its token, a page with commit
     "a commit on both pages is shown once",
   );
   assert.equal(pages.next, "");
+});
+
+test("fileRows reads ListFileStats when served and walks GetTree when the route is not there; runQuery gives rows as JSON", async () => {
+  const notServed = () => new Response(JSON.stringify({ code: "not_found", message: "no route matches the path" }), { status: 404 });
+  const walk = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url.startsWith("/api/v1/source/files/stats") || url === "/api/v1/source/query") return notServed();
+    return walk(input, init);
+  }) as typeof fetch;
+  const walked = await fileRows(REPO, C, "hello");
+  assert.equal(walked.from, "walk");
+  assert.deepEqual(walked.files[0], { path: "hello/go.mod", size: 44, lines: 4 });
+  await assert.rejects(runQuery("SELECT 1"), (e: Error) => unserved(e));
+  assert.equal(unserved(new Error("no hello/x")), false);
+
+  clearSourceCache();
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    const body = url.startsWith("/api/v1/source/files/stats")
+      ? { files: [{ path: "hello/go.mod", kind: "file", size: "44", lines: "4", language: "Go Module", commits: "2", authors: "1", last_time: "2026-11-20T10:00:00Z" }], total: "3" }
+      : { columns: ["n", "who"], rows: [[3, "Gopher"], [null, { a: 1 }]], truncated: true };
+    return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  const stats = await fileRows(REPO, C, "hello");
+  assert.equal(stats.from, "stats");
+  assert.equal(stats.cut, true);
+  assert.deepEqual(stats.files[0], { path: "hello/go.mod", size: 44, lines: 4, language: "Go Module", commits: 2, authors: 1, last: Date.UTC(2026, 10, 20, 10) });
+  const q = await runQuery("SELECT 1");
+  assert.deepEqual(q, { columns: ["n", "who"], rows: [[3, "Gopher"], [null, { a: 1 }]], truncated: true });
 });

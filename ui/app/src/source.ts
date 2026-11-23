@@ -9,12 +9,21 @@
 // `refreshSource` (Reload, or a new snapshot from WatchSnapshots) forgets them and bumps the generation
 // the pages key their loads on. The immutable answers are never dropped (2026-11-23, chunk 4); an empty
 // history page is the one exception that is not kept, since the lake indexes history after the commit.
-import { fromJson, type DescMessage, type JsonValue, type MessageShape } from "@bufbuild/protobuf";
+import { fromJson, toJson, type DescMessage, type JsonValue, type MessageShape } from "@bufbuild/protobuf";
+import { ListValueSchema, timestampMs } from "@bufbuild/protobuf/wkt";
 import { API, call, callText } from "./api.ts";
 import { isCommitId } from "./code-route.ts";
+import type { FileStat } from "./workbench-data.ts";
 import {
   FindFilesResponseSchema,
   GetActivityResponseSchema,
+  GetUpkeepResponseSchema,
+  ListAuthorsResponseSchema,
+  ListFileStatsResponseSchema,
+  RunQueryResponseSchema,
+  type GetUpkeepResponse,
+  type ListAuthorsResponse,
+  type RunQueryResponse,
   type ActivityBucket,
   type FindFilesResponse,
   GetCommitResponseSchema,
@@ -38,6 +47,8 @@ import {
 export type { ActivityBucket, CommitSummary, FileChange, FileMatch, Repository, TreeEntry } from "./gen/ahto/source/v1/source_pb.ts";
 export type { FindFilesResponse };
 export type { GetCommitResponse, GetFileResponse, GetTreeResponse, ListHistoryResponse, ResolveResponse };
+export type { GetUpkeepResponse, ListAuthorsResponse, RunQueryResponse };
+export type { Owner } from "./gen/ahto/source/v1/source_pb.ts";
 
 /** The server may be newer than this UI: a field it adds is skipped, not an error. */
 const parse = <D extends DescMessage>(schema: D, json: JsonValue) => fromJson(schema, json, { ignoreUnknownFields: true });
@@ -152,6 +163,52 @@ export async function walkFiles(repo: string, commit: string, path = "", maxFold
       }
   }
   return { files, folders, cut: queue.length > 0 };
+}
+
+/** The server answers this for a route it does not serve yet: an RPC asked of the backend that has not
+ *  rolled out. Only then does the UI fall back to what it derives itself. */
+export const unserved = (e: unknown) => /no route matches/i.test(e instanceof Error ? e.message : String(e));
+
+/** The files under `path` at `commit` for the workbench: ListFileStats (one answer, at most 1000 files,
+ *  with language and history counts), or the GetTree walk while that route is not served. `cut` says
+ *  that more files exist than the answer holds. */
+export async function fileRows(repo: string, commit: string, path = ""): Promise<{ files: FileStat[]; total: number; cut: boolean; from: "stats" | "walk" }> {
+  try {
+    const r = await immutable(ListFileStatsResponseSchema, address("files/stats", { repo, commit, path, limit: 1000 }));
+    const files = r.files.map((f) => ({
+      path: f.path,
+      size: Number(f.size ?? 0n),
+      lines: Number(f.lines ?? 0n),
+      language: f.language,
+      commits: Number(f.commits),
+      authors: Number(f.authors),
+      last: f.lastTime ? timestampMs(f.lastTime) : undefined,
+    }));
+    return { files, total: Number(r.total), cut: Number(r.total) > files.length, from: "stats" };
+  } catch (e) {
+    if (!unserved(e)) throw e;
+  }
+  const w = await walkFiles(repo, commit, path);
+  const files = w.files.map((f) => ({ path: f.path, size: Number(f.size ?? 0n), lines: Number(f.lines ?? 0n) }));
+  return { files, total: files.length, cut: w.cut, from: "walk" };
+}
+
+/** Everyone whose commits change `path` along the history of `commit`, the most commits first. */
+export const listAuthors = (repo: string, commit: string, path = ""): Promise<ListAuthorsResponse> =>
+  immutable(ListAuthorsResponseSchema, address("authors", { repo, commit, path }));
+
+/** Is `path` still kept up, measured from now: never kept, since the answer moves with the clock. */
+export const getUpkeep = async (repo: string, commit: string, path = ""): Promise<GetUpkeepResponse> =>
+  parse(GetUpkeepResponseSchema, await call<JsonValue>(address("upkeep", { repo, commit, path })));
+
+/** One read-only SELECT or WITH over the lake's tables; the first `limit` rows as JSON values. Never kept:
+ *  the tables move with every snapshot. */
+export async function runQuery(sql: string, limit = 1000, signal?: AbortSignal): Promise<{ columns: string[]; rows: JsonValue[][]; truncated: boolean }> {
+  const r: RunQueryResponse = parse(
+    RunQueryResponseSchema,
+    await call<JsonValue>("/v1/source/query", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sql, limit }), signal }),
+  );
+  return { columns: r.columns, rows: r.rows.map((l) => toJson(ListValueSchema, l) as JsonValue[]), truncated: r.truncated };
 }
 
 /** Files at `commit` whose path holds `text` ("" is every file), up to `limit`, and how many match. */

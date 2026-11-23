@@ -11,7 +11,8 @@ import { useLoad } from "../api.ts";
 import { formatCode, type Lens } from "../code-route.ts";
 import { bytesText } from "../format.ts";
 import { Card, EYEBROW, FIELD, Note, outlineButton, Pill } from "../parts.tsx";
-import { getCommit, walkFiles } from "../source.ts";
+import type { JsonValue } from "@bufbuild/protobuf";
+import { fileRows, getCommit, listAuthors, listHistory, runQuery, unserved } from "../source.ts";
 import { groupUnder, languageMix, upkeep, UPKEEP_TEXT, type FileStat, type Month } from "../workbench-data.ts";
 import { Bars, NotYet, UPKEEP_TONE, UpkeepPill, useFind, useMonths, type At } from "./workbench.tsx";
 
@@ -34,14 +35,13 @@ const num = (n: number) => n.toLocaleString("en");
 const blobHref = (here: At, path: string) => formatCode({ view: "blob", repo: here.repo, ref: here.ref || "HEAD", path });
 const join = (base: string, name: string) => (base ? `${base}/${name}` : name);
 
-/** Every file under the path, with size and lines, from GetTree walked (kept, so lenses share it). */
+/** Every file under the path with size and lines: ListFileStats, or GetTree walked while that is not served
+ *  (both kept, so the lenses share one load). `cutText` says what part is shown when it is not all. */
 function useFiles(here: At) {
-  const w = useLoad(() => walkFiles(here.repo, here.commit, here.path), `${here.repo}\u0000${here.commit}\u0000${here.path}\u0000walk`);
-  const files = useMemo<FileStat[] | null>(
-    () => (w.data ? w.data.files.map((f) => ({ path: f.path, size: Number(f.size ?? 0n), lines: Number(f.lines ?? 0n) })) : null),
-    [w.data],
-  );
-  return { files, cut: w.data?.cut ?? false, folders: w.data?.folders ?? 0, error: w.error };
+  const w = useLoad(() => fileRows(here.repo, here.commit, here.path), `${here.repo}\u0000${here.commit}\u0000${here.path}\u0000rows`);
+  const d = w.data;
+  const cutText = !d?.cut ? "" : d.from === "stats" ? `the first ${num(d.files.length)} of ${num(d.total)} files` : "the first 400 folders";
+  return { files: (d?.files ?? null) as FileStat[] | null, cut: !!d?.cut, cutText, from: d?.from, error: w.error };
 }
 
 function Tile({ k, v, sub }: { k: string; v: string; sub?: string }) {
@@ -73,7 +73,7 @@ function Title({ here, lens, aside }: { here: At; lens: string; aside?: React.Re
 
 function Overview({ here }: { here: At }) {
   const { months, now, error: aerr } = useMonths(here, here.path);
-  const { files, cut, error } = useFiles(here);
+  const { files, cutText, from, error } = useFiles(here);
   const c = useLoad(() => getCommit(here.repo, here.commit), `${here.repo}\u0000${here.commit}\u0000commit`);
   const groups = useMemo(() => (files ? groupUnder(files, here.path) : []), [files, here.path]);
   const langs = useMemo(() => (files ? languageMix(files) : []), [files]);
@@ -99,7 +99,7 @@ function Overview({ here }: { here: At }) {
       ) : null}
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Tile k="Files" v={files ? num(files.length) : "…"} sub={files ? `${bytesText(size)}${cut ? " · first 400 folders" : ""}` : undefined} />
+        <Tile k="Files" v={files ? num(files.length) : "…"} sub={files ? `${bytesText(size)}${cutText ? ` · ${cutText}` : ""}` : undefined} />
         <Tile k="Lines" v={files ? num(lines) : "…"} sub={langs[0] ? `mostly ${langs[0].lang}` : undefined} />
         <Tile k="Commits" v={months ? num(commits) : "…"} sub={active.length ? `${active.length} active months` : undefined} />
         <Tile
@@ -149,20 +149,71 @@ function Overview({ here }: { here: At }) {
         <Card title="Where the code is" description="Folders and files right here, by lines." bodyClass="pb-2">
           {files ? <GroupTable here={here} groups={groups.slice(0, 14)} total={lines} /> : <Note>Walking the folders…</Note>}
         </Card>
-        <Card title="Languages" description="By lines; the language is the file's extension.">
+        <Card title="Languages" description={from === "stats" ? "By lines; the language is the lake's (go-enry)." : "By lines; the language is the file's extension."}>
           {langs.length ? <LangMix langs={langs} total={lines} /> : <Note>{files ? "No files." : "…"}</Note>}
         </Card>
       </div>
 
       <div className="grid gap-5 lg:grid-cols-2">
-        <Card title="Recent commits">
-          <NotYet what="The commit list" by="Comes with the history table (ListHistory reads it)." />
+        <Card title="Recent commits" description="The latest commits that change this path, from ListHistory.">
+          <RecentCommits here={here} />
         </Card>
-        <Card title="People">
-          <NotYet what="Who works here" by="Comes with ListAuthors, asked of the lake on 2026-11-23." />
+        <Card title="People" description="Who changed this path, the most commits first, from ListAuthors.">
+          <People here={here} path={here.path} />
         </Card>
       </div>
     </div>
+  );
+}
+
+function RecentCommits({ here }: { here: At }) {
+  const h = useLoad(() => listHistory(here.repo, here.commit, here.path, "", 8), `${here.repo}\u0000${here.commit}\u0000${here.path}\u0000recent`);
+  if (!h.data) return <Note>{h.error ?? "Reading the history…"}</Note>;
+  if (!h.data.commits.length) return <NotYet what="The commit list" by="The lake's history table is empty for this commit; ListHistory fills this once it is indexed." />;
+  return (
+    <ul className="divide-y text-[12.5px]">
+      {h.data.commits.map((c) => (
+        <li key={c.commit} className="flex items-baseline gap-3 py-1.5">
+          <a href={formatCode({ view: "commit", repo: here.repo, id: c.commit })} className="min-w-0 flex-1 truncate hover:underline">
+            {c.subject}
+          </a>
+          <span className="text-muted-foreground shrink-0 text-[11.5px]">{c.author}</span>
+          <span className="text-muted-foreground shrink-0 font-mono text-[11px]">{c.authorTime ? day(timestampMs(c.authorTime)) : ""}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+/** Who changed `path`, most commits first, from ListAuthors; says so while the route is not served. */
+export function People({ here, path, max = 8 }: { here: At; path: string; max?: number }) {
+  const a = useLoad(
+    () => listAuthors(here.repo, here.commit, path).then((r) => r.authors, (e) => (unserved(e) ? null : Promise.reject(e))),
+    `${here.repo}\u0000${here.commit}\u0000${path}\u0000authors`,
+  );
+  if (a.error) return <Note>{a.error}</Note>;
+  if (a.loading && !a.data) return <Note>Reading who works here…</Note>;
+  const authors = a.data;
+  if (!authors?.length)
+    return <NotYet what="Who works here" by={authors ? "The lake has no authors for this path yet." : "Comes with ListAuthors, asked of the lake on 2026-11-23."} />;
+  const top = Number(authors[0].commits) || 1;
+  return (
+    <ul className="space-y-1.5 text-[12.5px]">
+      {authors.slice(0, max).map((o) => (
+        <li key={`${o.name}\u0000${o.email}`} className="flex items-center gap-3">
+          <span className="w-40 min-w-0 truncate">{o.name || o.email}</span>
+          <span className="bg-muted h-1.5 flex-1 overflow-hidden rounded-full">
+            <span className="bg-primary/70 block h-full" style={{ width: `${(Number(o.commits) / top) * 100}%` }} />
+          </span>
+          <span className="text-muted-foreground w-24 shrink-0 text-right font-mono text-[11px]">
+            {num(Number(o.commits))} · {o.lastTime ? day(timestampMs(o.lastTime)) : ""}
+          </span>
+        </li>
+      ))}
+      {authors.length > max ? <li className="text-muted-foreground text-[11.5px]">and {num(authors.length - max)} more</li> : null}
+    </ul>
   );
 }
 
@@ -482,9 +533,89 @@ function Query({ here }: { here: At }) {
           )}
         </div>
       </Card>
-      <Card title="SQL">
-        <NotYet what="Queries over the lake's tables" by="Comes with RunQuery, asked of the lake on 2026-11-23." />
+      <Card title="SQL" description="One read-only SELECT or WITH over the lake's tables, from RunQuery. ⌘↵ runs it.">
+        <Sql />
       </Card>
+    </div>
+  );
+}
+
+const FIRST_SQL = "SELECT count(*) AS commits FROM commits";
+const cellText = (v: JsonValue) => (v === null ? "∅" : typeof v === "object" ? JSON.stringify(v) : String(v));
+
+/** The SQL box: runs on ⌘↵ or the button, shows the first 1,000 rows; says so while RunQuery is not served. */
+function Sql() {
+  const [sql, setSql] = useState(FIRST_SQL);
+  const [run, setRun] = useState<{ busy: boolean; out?: Awaited<ReturnType<typeof runQuery>>; error?: string; off?: boolean; ms?: number }>({ busy: false });
+  const ctl = useRef<AbortController | null>(null);
+  useEffect(() => () => ctl.current?.abort(), []);
+  const go = () => {
+    if (!sql.trim()) return;
+    ctl.current?.abort();
+    const c = (ctl.current = new AbortController());
+    const t0 = performance.now();
+    setRun((r) => ({ ...r, busy: true }));
+    runQuery(sql, 1000, c.signal).then(
+      (out) => !c.signal.aborted && setRun({ busy: false, out, ms: performance.now() - t0 }),
+      (e: unknown) => !c.signal.aborted && setRun({ busy: false, off: unserved(e), error: e instanceof Error ? e.message : "failed" }),
+    );
+  };
+  if (run.off) return <NotYet what="Queries over the lake's tables" by="Comes with RunQuery, asked of the lake on 2026-11-23; this ahto does not serve it yet." />;
+  const out = run.out;
+  return (
+    <div className="space-y-3">
+      <textarea
+        value={sql}
+        onChange={(e) => setSql(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            go();
+          }
+        }}
+        rows={4}
+        spellCheck={false}
+        aria-label="SQL"
+        className={cn(FIELD, "h-auto py-2 font-mono text-[12.5px]")}
+      />
+      <div className="flex items-center gap-3">
+        <button type="button" onClick={go} disabled={run.busy} className={outlineButton}>
+          {run.busy ? "Running…" : "Run"}
+        </button>
+        {out ? (
+          <span className="text-muted-foreground text-[12px]">
+            {num(out.rows.length)} {out.rows.length === 1 ? "row" : "rows"}
+            {out.truncated ? ", the first ones only" : ""} · {Math.round(run.ms ?? 0)} ms
+          </span>
+        ) : null}
+      </div>
+      {run.error ? <Note>{run.error}</Note> : null}
+      {out ? (
+        <div className="max-h-[50vh] overflow-auto rounded-md border">
+          <table className="w-full text-left font-mono text-[12px]">
+            <thead className="bg-muted/60 sticky top-0">
+              <tr>
+                {out.columns.map((c) => (
+                  <th key={c} className="px-2 py-1.5 font-medium whitespace-nowrap">
+                    {c}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {out.rows.map((row, i) => (
+                <tr key={i} className="border-t">
+                  {row.map((v, j) => (
+                    <td key={j} className={cn("max-w-[28rem] truncate px-2 py-1", typeof v === "number" && "text-right")} title={cellText(v)}>
+                      {cellText(v)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
     </div>
   );
 }

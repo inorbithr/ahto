@@ -46,4 +46,10 @@ test("childOf, groupUnder and languageMix", () => {
   assert.equal(languageOf("a/b/Makefile"), "Makefile");
   assert.equal(languageOf("x.weird"), "weird");
   assert.equal(languageMix(files)[0].lines, 45);
+  // ListFileStats carries the lake's language (go-enry); it wins over the extension.
+  assert.equal(languageOf("x.weird", "Go Module"), "go module");
+  assert.deepEqual(
+    languageMix([{ path: "go.mod", size: 1, lines: 3, language: "Go Module" }, { path: "a.go", size: 1, lines: 9 }]).map((l) => l.lang),
+    ["go", "go module"],
+  );
 });

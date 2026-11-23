@@ -59,11 +59,14 @@ export const UPKEEP_TEXT: Record<UpkeepState, string> = {
   unknown: "No history yet",
 };
 
-/** A file as the workbench counts it. */
-export type FileStat = { path: string; size: number; lines: number };
+/** A file as the workbench counts it. From ListFileStats it carries the lake's language (go-enry) and its
+ *  history counts; from the GetTree walk those are empty and 0. */
+export type FileStat = { path: string; size: number; lines: number; language?: string; commits?: number; authors?: number; last?: number };
 
-/** The file's language for counting: the highlighter's name, else the extension, else the file name. */
-export function languageOf(path: string): string {
+/** The file's language for counting: the lake's when it has one, else the highlighter's name, else the
+ *  extension, else the file name. */
+export function languageOf(path: string, lake = ""): string {
+  if (lake) return lake.toLowerCase();
   const name = path.split("/").pop() ?? path;
   const lang = codeLang(name);
   if (lang) return lang;
@@ -102,7 +105,7 @@ export function groupUnder(files: FileStat[], base: string): Group[] {
 export function languageMix(files: FileStat[]): { lang: string; files: number; lines: number }[] {
   const by = new Map<string, { lang: string; files: number; lines: number }>();
   for (const f of files) {
-    const lang = languageOf(f.path);
+    const lang = languageOf(f.path, f.language);
     const g = by.get(lang) ?? { lang, files: 0, lines: 0 };
     g.files++;
     g.lines += f.lines;
