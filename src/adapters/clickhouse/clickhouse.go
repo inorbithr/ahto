@@ -11,6 +11,7 @@ import (
 	"time"
 
 	ch "github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/pressly/goose/v3/database"
 
 	"github.com/0x19/ahto/src/adapters"
 )
@@ -51,6 +52,9 @@ type Settings struct {
 	// Options are ClickHouse settings sent with every query, such as max_execution_time.
 	Options map[string]any `yaml:"options,omitempty"`
 	Pool    adapters.Pool  `yaml:"pool"`
+	// Migrations say where the record of schema migrations is kept and whether they
+	// run at open.
+	Migrations adapters.Migrations `yaml:"migrations"`
 }
 
 // SetDefaults fills a local server: 127.0.0.1:9000, database and user "default".
@@ -59,6 +63,7 @@ func (s *Settings) SetDefaults() {
 	s.Database, s.User, s.Compression = "default", "default", "lz4"
 	s.DialTimeout, s.ReadTimeout = 5*time.Second, 5*time.Minute
 	s.Pool.SetDefaults()
+	s.Migrations.SetDefaults()
 }
 
 // Validate reports every problem of the settings.
@@ -90,7 +95,7 @@ func (s Settings) Validate() error {
 	if err := s.Password.Validate(); err != nil {
 		errs = append(errs, fmt.Errorf("password: %w", err))
 	}
-	return errors.Join(append(errs, s.Pool.Validate())...)
+	return errors.Join(append(errs, s.Pool.Validate(), s.Migrations.Validate())...)
 }
 
 // ClientOptions turns the settings into clickhouse-go options, with the password read.
@@ -132,4 +137,19 @@ func Open(ctx context.Context, s Settings) (*DB, error) {
 		return nil, err
 	}
 	return adapters.OpenSQL(ctx, Kind, ch.Connector(o), s.Pool, s.DialTimeout)
+}
+
+// Schema is how ClickHouse runs the migrations in migrations/clickhouse: the record
+// in a MergeTree table of the connection's database, made outside a transaction
+// (ClickHouse has none), and a lock in this process only, as ClickHouse has no lock
+// goose can take: one deploy step runs the migrations. The record table is local to
+// the server it is made on; on a cluster, a migration writes ON CLUSTER DDL itself
+// and the migrations run against one node.
+func (s Settings) Schema() adapters.Schema {
+	return adapters.Schema{Migrations: s.Migrations, Dialect: adapters.Dialect{
+		Store: func(table string) (database.Store, error) {
+			return database.NewStore(database.DialectClickHouse, table)
+		},
+		NoTransactions: true,
+	}}
 }

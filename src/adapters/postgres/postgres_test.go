@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/0x19/ahto/src/adapters"
+	"github.com/0x19/ahto/src/adapters/adapterstest"
 	"github.com/0x19/ahto/src/adapters/postgres"
 )
 
@@ -49,9 +50,7 @@ func TestValidate(t *testing.T) {
 
 // Runs against the Postgres of compose.yaml: mise run test:adapters.
 func TestAgainstAServer(t *testing.T) {
-	if os.Getenv("AHTO_TEST_ADAPTERS") == "" {
-		t.Skip("set AHTO_TEST_ADAPTERS=1 with the compose stack up (mise run test:adapters)")
-	}
+	adapterstest.Live(t)
 	var s postgres.Settings
 	s.SetDefaults()
 	s.Database, s.User, s.SSLMode = "ahto", "ahto", "disable"
@@ -82,6 +81,36 @@ func TestAgainstAServer(t *testing.T) {
 		t.Fatalf("count = %d, %v", n, err)
 	}
 	t.Logf("postgres %s", version)
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+
+	// The migrations of migrations/postgres go through a full cycle under the
+	// advisory lock, in a record table of the test's own, then leave nothing.
+	s.Migrations.Table = "ahto_test_migrations"
+	m, err := adapters.NewMigrator("pg", postgres.Kind, db, &s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n = adapterstest.Migrations(t, m)
+	var owner string
+	if err := db.QueryRowContext(ctx, "SELECT value FROM schema_info WHERE key = 'owner'").Scan(&owner); err != nil || owner != "ahto" {
+		t.Fatalf("schema_info owner = %q, %v", owner, err)
+	}
+	adapterstest.Reset(t, m, n)
+	// Two runners, each on its own pool, take turns on the advisory lock.
+	adapterstest.Concurrent(t, n, func() (*adapters.Migrator, error) {
+		other, err := postgres.Open(ctx, s)
+		if err != nil {
+			return nil, err
+		}
+		t.Cleanup(func() { _ = other.Close() })
+		return adapters.NewMigrator("pg", postgres.Kind, other, &s)
+	})
+	adapterstest.Reset(t, m, n)
+	if _, err := db.ExecContext(ctx, "DROP TABLE "+s.Migrations.Table); err != nil {
+		t.Fatal(err)
+	}
 
 	// A wrong password fails at Open, and the error does not hold it.
 	t.Setenv("AHTO_TEST_PG_WRONG", "not-the-password")

@@ -202,3 +202,83 @@ func TestProtocolSection(t *testing.T) {
 		t.Error("an unknown protocol key passed")
 	}
 }
+
+// ahto migrate runs the embedded migrations of every adapter in the config, skips
+// a kind with none, rolls back one adapter, and writes the next migration file.
+func TestMigrateCommand(t *testing.T) {
+	for _, k := range []string{"ENV", "CONFIG", "LOG_LEVEL", "LOG_FORMAT"} {
+		t.Setenv(EnvPrefix+k, "")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ahto.yaml")
+	body := "adapters:\n  local:\n    kind: duckdb\n    path: " + filepath.Join(dir, "local.duckdb") + "\n  lake:\n    kind: parquet\n    dir: " + dir + "\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	migrate := func(args ...string) (string, error) {
+		var out bytes.Buffer
+		cmd := New("test")
+		cmd.Writer, cmd.ErrWriter = &out, &bytes.Buffer{}
+		err := cmd.Run(t.Context(), append([]string{"ahto", "--config", path, "--log-level", "error", "migrate"}, args...))
+		return out.String(), err
+	}
+	for _, step := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"status"}, []string{"ADAPTER  KIND     MIGRATION", "lake     parquet  -                      no migrations", "local    duckdb   00001_schema_info.sql  pending"}},
+		{[]string{"up"}, []string{"lake (parquet): no migrations", "local (duckdb): applied 00001_schema_info.sql"}},
+		{[]string{"status", "local"}, []string{"local    duckdb  00001_schema_info.sql  applied"}},
+		{[]string{"up", "local"}, []string{"local (duckdb): up to date at version 1"}},
+		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00001_schema_info.sql"}},
+		{[]string{"down", "local"}, []string{"local (duckdb): nothing to roll back"}},
+	} {
+		out, err := migrate(step.args...)
+		if err != nil {
+			t.Fatalf("migrate %v: %v", step.args, err)
+		}
+		for _, w := range step.want {
+			if !strings.Contains(out, w) {
+				t.Errorf("migrate %v: %q not in\n%s", step.args, w, out)
+			}
+		}
+	}
+	if _, err := migrate("down"); err == nil {
+		t.Error("migrate down with no adapter named passed")
+	}
+	if _, err := migrate("up", "nope"); err == nil || !strings.Contains(err.Error(), `"nope"`) {
+		t.Errorf("an unknown adapter: %v", err)
+	}
+
+	// create numbers the next file after the last one of the kind, and a kind with
+	// no transactions starts with NO TRANSACTION.
+	src := t.TempDir()
+	for _, kind := range []string{"duckdb", "clickhouse"} {
+		if err := os.MkdirAll(filepath.Join(src, kind), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(src, kind, "00001_schema_info.sql"), []byte("-- +goose Up\n-- +goose Down\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err := migrate("create", "--dir", src, kind, "add orders")
+		want := filepath.Join(src, kind, "00002_add_orders.sql")
+		if err != nil || !strings.Contains(out, "created "+want) {
+			t.Fatalf("create %s: %q, %v", kind, out, err)
+		}
+		b, err := os.ReadFile(want) //nolint:gosec // a test file
+		if err != nil || strings.Contains(string(b), "NO TRANSACTION") != (kind == "clickhouse") {
+			t.Errorf("%s: %s, %v", want, b, err)
+		}
+	}
+	if _, err := migrate("create", "--dir", src, "parquet", "x"); err == nil {
+		t.Error("create for a kind with no migrations passed")
+	}
+
+	// An unknown key under migrations is an error, like everywhere else.
+	if err := os.WriteFile(path, []byte(body+"    migrations:\n      nope: 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migrate("status"); err == nil {
+		t.Error("an unknown migrations key passed")
+	}
+}

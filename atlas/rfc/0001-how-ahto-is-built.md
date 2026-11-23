@@ -138,8 +138,9 @@ Decided and built:
 - Tasks: `build`, `run`, `release`, `clean`; `fmt`, `fmt:check`, `vet`, `lint`, `tidy`,
   `tidy:check`, `mod:verify`; `test`, `test:cover`, `bench`; `vuln`, `secrets`; and the gates
   `check` (all checks) and `ci` (`check`, then the build).
-- `scripts/build.sh` builds static binaries (`CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false`,
-  `-s -w`) and stamps `main.version` from `scripts/version.sh` (`git describe`). With targets
+- `scripts/build.sh` builds the binaries with cgo (`CGO_ENABLED=1` since 2026-11-23, see
+  ADR 0003; it was a static `CGO_ENABLED=0` build before), `-trimpath`, `-buildvcs=false` and
+  `-s -w`, and stamps `main.version` from `scripts/version.sh` (`git describe`). With targets
   it writes `dist/ahto-<os>-<arch>` and `dist/SHA256SUMS`. The build lives in a script, not in
   the TOML, so one build is used by `build`, `ci` and `release`.
 - `.golangci.yml` (v2 format): the standard set plus bodyclose, copyloopvar, errorlint, gosec,

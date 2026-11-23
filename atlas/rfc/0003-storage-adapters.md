@@ -23,8 +23,8 @@ extendable and as well create docker compose".
 - Latest module versions on proxy.golang.org, checked 2026-11-23:
   `github.com/jackc/pgx/v5` v5.13.0, `github.com/ClickHouse/clickhouse-go/v2` v2.51.0,
   `github.com/duckdb/duckdb-go/v2` v2.20000.0, `github.com/parquet-go/parquet-go` v0.32.1.
-- DuckDB's Go driver needs cgo. The release build of the `ahto` command is static
-  (`CGO_ENABLED=0`).
+- DuckDB's Go driver needs cgo. The release build of the `ahto` command was static
+  (`CGO_ENABLED=0`) until 2026-11-23; it uses cgo since then (ADR 0003, Addition below).
 - Image tags on Docker Hub, checked 2026-11-23: `postgres:19.0-alpine`,
   `clickhouse/clickhouse-server:26.9.36.3-alpine`. The PostgreSQL image from 18 on keeps its
   data under `/var/lib/postgresql`.
@@ -52,7 +52,9 @@ extendable and as well create docker compose".
    pinned, ports bind to 127.0.0.1, both have health checks and named volumes. Passwords come
    from a gitignored `.env` that `scripts/compose-env.sh` fills with random values.
 8. **The `ahto` command does not import the adapters**, which keeps its static build. Wiring
-   them into the gateway waits for a feature that stores something.
+   them into the gateway waits for a feature that stores something. Superseded on
+   2026-11-23: the command imports every kind for `ahto migrate` and builds with cgo
+   (ADR 0003, Addition below).
 9. **`.gitleaks.toml` exempts the path `.env` from the working-tree scan.** The file holds
    the random local passwords and is gitignored; the scan of the git history is unchanged.
 
@@ -66,7 +68,7 @@ extendable and as well create docker compose".
 ## Proof (2026-11-23)
 
 - `mise run ci` exits 0: format, tidy, vet, lint with 0 issues, tests with the race
-  detector, vulnerability and secret scans, and the static build.
+  detector, vulnerability and secret scans, and the build (static at the time).
 - Unit tests cover the layer merge through `config.Load`, the marshal round trip, six
   section errors, secrets, open and close order, DuckDB in memory, on a file and read only,
   Parquet with all five codecs and the refusal of names outside the directory, and DuckDB
@@ -157,6 +159,7 @@ Owner, 2026-11-23: first "DuckDB needs cgo, duckdb now has 2.0 did you check it 
 - No persistent secrets, by design.
 - DuckDB 2.0.1: waits for a stable driver release.
 - The `ahto` command still does not import the adapter, so its build stays static.
+  Superseded on 2026-11-23 (Addition below).
 
 ## DuckDB adapter, third pass: Arrow and functions (2026-11-23)
 
@@ -290,7 +293,8 @@ Duplicates folded:
     - a replacement scan set at open and after it;
     - a profile tree.
 - `CGO_ENABLED=0 go build ./entrypoint` builds. `cli` and `entrypoint` import neither the
-  DuckDB adapter nor `src/adapters/arrow`.
+  DuckDB adapter nor `src/adapters/arrow`. True on the day of this pass; since the
+  migrations Addition the command imports the DuckDB adapter and needs cgo.
 - `mise run ci` exits 0.
 
 ### Not built
@@ -299,4 +303,96 @@ Duplicates folded:
   surface would use.
 - No Arrow for PostgreSQL or ClickHouse. The interfaces are ready for them.
 - No aggregate functions, since the driver has none.
-- No Arrow in `scripts/build.sh` or in the `ahto` binary, which stays static.
+- No Arrow in `scripts/build.sh` or in the `ahto` binary (the binary uses cgo since the
+  migrations Addition, but not the `duckdb_arrow` tag).
+
+## Addition: schema migrations, and the build with cgo (2026-11-23)
+
+### What was asked
+
+Owner, 2026-11-23: "ok we should most likely now for all adapters build a migration for
+databases, in /migrations/ i guess and we should USE existing system so research for the
+best open source db migration solution on today's date 23-11-2026". An `ahto migrate`
+command was asked for as part of it. The same day the owner overruled the static build:
+release builds use cgo, since native code is part of the plan (DuckDB now, eBPF later).
+
+### What was found (2026-11-23)
+
+- Study 0004 compared ten tools. goose v3.30.1 (released 2026-11-12, MIT) is the one that
+  covers PostgreSQL and ClickHouse in its open source build and runs on an existing `*sql.DB`.
+  Runner-up: dbmate v2.38.2 (2026-11-19).
+- goose has no DuckDB dialect since v3.19.2; a custom `Querier` fills the gap.
+- ahto had no migration code before, so nothing was replaced. Two pieces of test code were
+  repeated: the `AHTO_TEST_ADAPTERS` skip in the PostgreSQL and ClickHouse tests.
+- `.github/workflows/ci.yml` runs `mise run ci` on `ubuntu-latest`, which has gcc, so the
+  build with cgo needs no change to the workflow.
+- New modules, the latest on proxy.golang.org on 2026-11-23: `github.com/pressly/goose/v3`
+  v3.30.1 and its dependencies `github.com/mfridman/interpolate` v0.2.0,
+  `github.com/sethvargo/go-retry` v0.5.0 and `go.uber.org/multierr` v1.11.0. Every direct
+  module of `go.mod` is at its latest version on that date.
+
+### What was decided
+
+1. goose, through one API in `src/adapters/migrate.go`: `Migrator` (`Up`, `Down`, `Status`,
+   `Version`, `Has`), `NewMigrator` for a database opened with a typed field,
+   `Set.Migrator(name)`, and `CreateMigration`. Each kind's settings give `Schema()`: its
+   `migrations` options and a `Dialect` (record table store, optional session lock, and
+   `NoTransactions`).
+2. Files live in `migrations/<kind>/`, embedded by `migrations/migrations.go`. A kind with no
+   directory (Parquet) has nothing to migrate and every call returns cleanly.
+3. Options per adapter: `migrations.auto` (run up at open, default false) and
+   `migrations.table` (default `ahto_schema_migrations`, a plain SQL name). Unknown keys still
+   fail the load.
+4. Locks: PostgreSQL takes a session advisory lock with an id per table; ClickHouse and DuckDB
+   lock inside the process. ClickHouse runs each file without a transaction.
+5. `ahto migrate up|down|status|create`. The command opens only the named adapters.
+6. Decision 8 above is superseded: the `ahto` command imports every kind and builds with cgo
+   (ADR 0003). `scripts/build.sh` sets `CGO_ENABLED=1` and keeps `-trimpath`,
+   `-buildvcs=false` and the ldflags; a target other than this machine needs `CC`, and the
+   script stops with a hint without it.
+
+### What was built
+
+- `migrations/migrations.go` and `migrations/{postgres,clickhouse,duckdb}/00001_schema_info.sql`
+  (a `schema_info` key and value table with the row `owner = ahto`).
+- `src/adapters/migrate.go`; `Schema()` in `postgres`, `clickhouse` and `duckdb`, with the
+  DuckDB record table in `src/adapters/duckdb/migrate.go`; `adapters.Set` runs auto
+  migrations at open and gives `Migrator`.
+- `src/adapters/adapterstest`: the shared `Live` skip, the full migration cycle, `Reset` and
+  the two-runner check, used by the DuckDB, PostgreSQL and ClickHouse tests. This folds the
+  repeated skip of the two live tests.
+- `cli/migrate.go`, the `adapters` section in `cli/settings.go`, the command in `cli/cli.go`.
+- `scripts/build.sh` with cgo; build task descriptions in `mise.toml`.
+- README sections "Migrations" and the build note under "Development".
+- Lines that said the build is static, now marked as superseded or rewritten:
+  `mise.toml` (build task), `atlas/rfc/0001-how-ahto-is-built.md` (build script),
+  this RFC (found, decision 8, proof, second and third pass). No lint rule or test asserted
+  the static build.
+
+### Proof (2026-11-23)
+
+- DuckDB, in process, with the race detector: all pending, up, status, a second up applies
+  nothing, down to version 0 and a further down does nothing, up again, `schema_info` gone
+  after down, two runners at once apply version 1 once, auto at open with its own table, a
+  bad table name refused, Parquet returns cleanly.
+- `mise run test:adapters` against the compose servers: the same cycle on PostgreSQL 19.0,
+  with two runners on two pools under the advisory lock, and on ClickHouse 26.9.36.3 over
+  both the native and the HTTP protocol.
+- `cli` tests: `migrate status`, `up`, `down` twice, the errors for no name and an unknown
+  adapter, `create` for duckdb and clickhouse (the next number, `NO TRANSACTION` only for
+  ClickHouse), `create` for parquet refused, and an unknown key under `migrations` refused.
+- `scripts/build.sh linux/amd64` on darwin/arm64 without `CC` stops with the hint and exit
+  code 1.
+- `mise run ci` exits 0 (lint 0 issues, tests with the race detector, the build with cgo).
+- `dist/ahto -c <test config> migrate status|up|status|down local|status local` against a
+  DuckDB file and a Parquet directory: pending, applied in 2 ms, applied with its time,
+  rolled back in 1 ms, pending again; Parquet listed as "no migrations"; every exit code 0.
+
+### Not built
+
+- ClickHouse clusters (`ON CLUSTER`, a replicated record table).
+- A lock across processes for ClickHouse and DuckDB.
+- Migrations written in Go; only SQL files.
+- Cross-builds with a C cross-compiler in `CC` were not run.
+- A release to Homebrew, planned as one of the last steps before production, as was done for
+  iohr. With cgo it needs one build per target.

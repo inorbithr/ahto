@@ -5,16 +5,21 @@
 #   scripts/build.sh linux/amd64 linux/arm64  dist/ahto-<os>-<arch> per target, and
 #                                             dist/SHA256SUMS
 #
-# The binaries are static (CGO_ENABLED=0) and reproducible: -trimpath removes local
-# paths, -buildvcs=false keeps git state out, and the only stamped value is the version.
+# The binaries are built with cgo (CGO_ENABLED=1), for DuckDB and the native code
+# to come (atlas/adr/0003), and are reproducible for a given C toolchain: -trimpath
+# removes local paths, -buildvcs=false keeps git state out, and the only stamped value
+# is the version. A target that is not this machine needs a C cross-compiler in CC,
+# for example CC="zig cc -target x86_64-linux-gnu" for linux/amd64.
 set -eu
 
 cd "$(dirname "$0")/.."
 version="$(scripts/version.sh)"
 ldflags="-s -w -X main.version=${version}"
 
+host="$(go env GOHOSTOS)/$(go env GOHOSTARCH)"
+
 build() { # build <output> : uses GOOS and GOARCH from the environment
-	CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "$ldflags" -o "$1" ./entrypoint
+	CGO_ENABLED=1 go build -trimpath -buildvcs=false -ldflags "$ldflags" -o "$1" ./entrypoint
 	echo "built $1 (${version})"
 }
 
@@ -30,6 +35,10 @@ for target in "$@"; do
 	os="${target%/*}"
 	arch="${target#*/}"
 	name="ahto-${os}-${arch}"
+	if [ "$target" != "$host" ] && [ -z "${CC:-}" ]; then
+		echo "cross-building ${target} on ${host} needs CC, e.g. CC=\"zig cc -target x86_64-linux-gnu\"" >&2
+		exit 1
+	fi
 	GOOS="$os" GOARCH="$arch" build "dist/${name}"
 	names="${names} ${name}"
 done

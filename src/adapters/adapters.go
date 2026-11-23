@@ -272,10 +272,11 @@ func unknownKind(name string) error {
 	return fmt.Errorf("no adapter kind %q is registered (registered: %v); import the package of the kind", name, Kinds())
 }
 
-// Open opens every adapter of the settings, in the order of their names. When one
-// fails, the ones already open are closed and the error names the adapter.
+// Open opens every adapter of the settings, in the order of their names, and runs
+// the pending migrations of each one whose migrations.auto is set. When one fails,
+// the ones already open are closed and the error names the adapter.
 func (s Settings) Open(ctx context.Context) (*Set, error) {
-	set := &Set{items: map[string]Adapter{}}
+	set := &Set{items: map[string]Adapter{}, entries: map[string]Entry{}}
 	for _, name := range s.Names() {
 		e := s.entries[name]
 		k, ok := lookup(e.Kind)
@@ -289,15 +290,38 @@ func (s Settings) Open(ctx context.Context) (*Set, error) {
 			return nil, fmt.Errorf("adapters.%s (%s): %w", name, e.Kind, err)
 		}
 		set.items[name] = a
+		set.entries[name] = *e
 		set.order = append(set.order, name)
+		if m, ok := e.Options.(Migratable); ok && m.Schema().Migrations.Auto {
+			mig, err := set.Migrator(name)
+			if err == nil {
+				_, err = mig.Up(ctx)
+			}
+			if err != nil {
+				_ = set.Close()
+				return nil, fmt.Errorf("adapters.%s (%s) migrations: %w", name, e.Kind, err)
+			}
+		}
 	}
 	return set, nil
 }
 
 // Set is the open adapters of a Settings, by name.
 type Set struct {
-	items map[string]Adapter
-	order []string
+	items   map[string]Adapter
+	entries map[string]Entry
+	order   []string
+}
+
+// Migrator returns the migrator of the adapter name. For a kind with no migrations
+// it does nothing.
+func (s *Set) Migrator(name string) (*Migrator, error) {
+	a, ok := s.items[name]
+	if !ok {
+		return nil, fmt.Errorf("no adapter has the name %q (open: %v)", name, s.order)
+	}
+	e := s.entries[name]
+	return NewMigrator(name, e.Kind, a, e.Options)
 }
 
 // Names lists the open adapters in the order they were opened.
@@ -324,11 +348,14 @@ func (s *Set) Ping(ctx context.Context) error {
 func (s *Set) Close() error {
 	var errs []error
 	for _, name := range slices.Backward(s.order) {
+		if d, ok := s.items[name].(Database); ok {
+			processLocks.forget(d.SQLDB())
+		}
 		if err := s.items[name].Close(); err != nil {
 			errs = append(errs, fmt.Errorf("adapters.%s: %w", name, err))
 		}
 	}
-	s.items, s.order = map[string]Adapter{}, nil
+	s.items, s.entries, s.order = map[string]Adapter{}, map[string]Entry{}, nil
 	return errors.Join(errs...)
 }
 

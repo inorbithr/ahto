@@ -34,7 +34,7 @@ GOFLAGS = "-mod=readonly"
 # ---- build and run ----
 
 [tasks.build]
-description = "Build dist/ahto for this machine (static, reproducible, version stamped)"
+description = "Build dist/ahto for this machine (cgo, reproducible for a given C toolchain, version stamped)"
 run = "scripts/build.sh"
 
 [tasks.run]
@@ -58,7 +58,7 @@ description = "Register the running gateway in Claude Code as the MCP server \"a
 run = "claude mcp add --transport http ahto http://127.0.0.1:8080/mcp"
 
 [tasks.release]
-description = "Build dist/ for linux and darwin on amd64 and arm64, with SHA-256 checksums"
+description = "Build dist/ for linux and darwin on amd64 and arm64, with SHA-256 checksums (cgo: a target that is not this machine needs CC)"
 depends = ["check"]
 run = "scripts/build.sh linux/amd64 linux/arm64 darwin/amd64 darwin/arm64"
 

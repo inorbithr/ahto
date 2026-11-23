@@ -82,12 +82,16 @@ type Settings struct {
 	// "USE lake" or "SET search_path = 'main,lake'". They hold no secret.
 	Init []string      `yaml:"init,omitempty"`
 	Pool adapters.Pool `yaml:"pool"`
+	// Migrations say where the record of schema migrations is kept and whether they
+	// run at open.
+	Migrations adapters.Migrations `yaml:"migrations"`
 }
 
 // SetDefaults fills a read-write database in memory.
 func (s *Settings) SetDefaults() {
 	s.AccessMode = "read_write"
 	s.Pool.SetDefaults()
+	s.Migrations.SetDefaults()
 }
 
 // Validate reports every problem of the settings.
@@ -103,7 +107,7 @@ func (s Settings) Validate() error {
 		errs = append(errs, errors.New("threads is 0 or more"))
 	}
 	errs = append(errs, s.validateSetup()...)
-	return errors.Join(append(errs, s.Pool.Validate())...)
+	return errors.Join(append(errs, s.Pool.Validate(), s.Migrations.Validate())...)
 }
 
 // DSN is the data source name the settings make.

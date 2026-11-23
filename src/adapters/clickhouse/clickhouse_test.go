@@ -10,6 +10,7 @@ import (
 	ch "github.com/ClickHouse/clickhouse-go/v2"
 
 	"github.com/0x19/ahto/src/adapters"
+	"github.com/0x19/ahto/src/adapters/adapterstest"
 	"github.com/0x19/ahto/src/adapters/clickhouse"
 )
 
@@ -50,9 +51,7 @@ func TestValidate(t *testing.T) {
 
 // Runs against the ClickHouse of compose.yaml, over both protocols: mise run test:adapters.
 func TestAgainstAServer(t *testing.T) {
-	if os.Getenv("AHTO_TEST_ADAPTERS") == "" {
-		t.Skip("set AHTO_TEST_ADAPTERS=1 with the compose stack up (mise run test:adapters)")
-	}
+	adapterstest.Live(t)
 	port := func(name, def string) string {
 		if v := os.Getenv(name); v != "" {
 			return v
@@ -104,6 +103,23 @@ func TestAgainstAServer(t *testing.T) {
 				t.Fatalf("count = %d, sum = %d", n, sum)
 			}
 			t.Logf("clickhouse %s", version)
+
+			// The migrations of migrations/clickhouse go through a full cycle, in a
+			// record table of the test's own, then leave nothing.
+			s.Migrations.Table = "ahto_test_migrations_" + protocol
+			m, err := adapters.NewMigrator("ch", clickhouse.Kind, db, &s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			applied := adapterstest.Migrations(t, m)
+			var owner string
+			if err := db.QueryRowContext(ctx, "SELECT value FROM schema_info FINAL WHERE key = 'owner'").Scan(&owner); err != nil || owner != "ahto" {
+				t.Fatalf("schema_info owner = %q, %v", owner, err)
+			}
+			adapterstest.Reset(t, m, applied)
+			if _, err := db.ExecContext(ctx, "DROP TABLE "+s.Migrations.Table); err != nil {
+				t.Fatal(err)
+			}
 		})
 	}
 }

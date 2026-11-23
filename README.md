@@ -224,7 +224,8 @@ Keep the TLS key outside the repository; the config holds only its path.
 ## Adapters
 
 `src/adapters/` holds the storage adapters a service built on ahto can use. The `ahto`
-command itself does not open any of them yet.
+command opens the ones in its `adapters` config section only for `ahto migrate`
+([Migrations](#migrations)).
 
 | Kind | Package | What it opens | Library |
 |---|---|---|---|
@@ -362,6 +363,44 @@ adapters:
 - A new kind is one call, `adapters.Register("mykind", open)`, from your own package. Its
   settings type has `SetDefaults()` and `Validate()`.
 
+### Migrations
+
+Schema migrations are SQL files in `migrations/<kind>/`, embedded in the binary and run by
+[goose](https://github.com/pressly/goose) v3. Each file has a `-- +goose Up` and a
+`-- +goose Down` part and a sequential name, `00001_schema_info.sql`. A kind with no
+directory (Parquet) has nothing to migrate: `up` and `status` return without an error.
+
+```yaml
+adapters:
+  main:
+    kind: postgres
+    # ...
+    migrations:
+      auto: true                      # run up when the adapter opens (default false)
+      table: ahto_schema_migrations   # the record table (the default)
+```
+
+```sh
+ahto migrate status [adapter ...]     # every migration of each adapter, applied or pending
+ahto migrate up [adapter ...]         # apply what is pending; all adapters when none is named
+ahto migrate down <adapter>           # roll back the latest one of one adapter
+ahto migrate create <kind> <name>     # write migrations/<kind>/0000N_<name>.sql in the source tree
+```
+
+From Go, `set.Migrator(name)` gives the same `Up`, `Down`, `Status` and `Version`, and
+`adapters.NewMigrator` works on a database opened with a typed field.
+
+- Two runners never apply one migration twice. PostgreSQL takes a session advisory lock
+  (`pg_try_advisory_lock`, the id from the table name). ClickHouse and DuckDB lock inside the
+  process only, so run their migrations from one deploy step, not from every replica.
+- ClickHouse runs each file without a transaction, since it has none; write its statements
+  with `IF [NOT] EXISTS` so a file that stopped halfway can run again. `migrate create
+  clickhouse` adds `-- +goose NO TRANSACTION` for you.
+- An adapter with `auto: true` runs `up` whenever it opens, also when `ahto migrate status`
+  or `down` opens it.
+- A new file needs a rebuild: the binary carries the migrations it was built with. A new kind
+  adds its directory to the `go:embed` line in `migrations/migrations.go`.
+
 ### Local servers
 
 `compose.yaml` starts PostgreSQL 19.0 and ClickHouse 26.9 for work on this machine, both on
@@ -426,6 +465,11 @@ mise run build        # dist/ahto
 mise run release      # dist/ahto-<os>-<arch> for linux and darwin, with SHA256SUMS
 ```
 
+The build uses cgo (`CGO_ENABLED=1`), for DuckDB and the native code to come, so it needs a
+C compiler. A target that is not this machine needs a C cross-compiler in `CC`, for example
+`CC="zig cc -target x86_64-linux-gnu" scripts/build.sh linux/amd64`; without one the script
+stops with that hint.
+
 Protos live in `proto/` (buf). To add a package, add a file under `proto/` and run
 `mise run proto`.
 
@@ -438,6 +482,7 @@ Protos live in `proto/` (buf). To add a package, add a file under `proto/` and r
 | `src/protocol/` | The gateway: catalog, surfaces, transcoding |
 | `src/base/` | The built-in `base` service |
 | `src/adapters/` | Storage adapters: PostgreSQL, ClickHouse, DuckDB, Parquet |
+| `migrations/` | Schema migrations per adapter kind, embedded in the binary |
 | `src/config/` | Settings per environment, loaded in layers |
 | `src/logger/` | zerolog setup |
 | `src/pb/` | Generated Go code and the embedded descriptor set |

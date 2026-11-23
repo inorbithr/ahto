@@ -13,6 +13,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3/database"
+	"github.com/pressly/goose/v3/lock"
 
 	"github.com/0x19/ahto/src/adapters"
 )
@@ -44,6 +46,9 @@ type Settings struct {
 	// Params are run-time parameters set on every connection, such as search_path.
 	Params map[string]string `yaml:"params,omitempty"`
 	Pool   adapters.Pool     `yaml:"pool"`
+	// Migrations say where the record of schema migrations is kept and whether they
+	// run at open.
+	Migrations adapters.Migrations `yaml:"migrations"`
 }
 
 // SetDefaults fills a local server: 127.0.0.1:5432, user postgres.
@@ -51,6 +56,7 @@ func (s *Settings) SetDefaults() {
 	s.Host, s.Port, s.User = "127.0.0.1", 5432, "postgres"
 	s.SSLMode, s.ConnectTimeout = "prefer", 5*time.Second
 	s.Pool.SetDefaults()
+	s.Migrations.SetDefaults()
 }
 
 // Validate reports every problem of the settings.
@@ -77,7 +83,7 @@ func (s Settings) Validate() error {
 	if err := s.Password.Validate(); err != nil {
 		errs = append(errs, fmt.Errorf("password: %w", err))
 	}
-	return errors.Join(append(errs, s.Pool.Validate())...)
+	return errors.Join(append(errs, s.Pool.Validate(), s.Migrations.Validate())...)
 }
 
 // ConnConfig turns the settings into a pgx configuration, with the password read.
@@ -118,4 +124,19 @@ func Open(ctx context.Context, s Settings) (*DB, error) {
 		return nil, err
 	}
 	return adapters.OpenSQL(ctx, Kind, stdlib.GetConnector(*cfg), s.Pool, s.ConnectTimeout)
+}
+
+// Schema is how Postgres runs the migrations in migrations/postgres: the record in
+// a table of the connection's search path, and a session advisory lock
+// (pg_try_advisory_lock) whose id comes from the table name, so runners in several
+// processes take turns.
+func (s Settings) Schema() adapters.Schema {
+	return adapters.Schema{Migrations: s.Migrations, Dialect: adapters.Dialect{
+		Store: func(table string) (database.Store, error) {
+			return database.NewStore(database.DialectPostgres, table)
+		},
+		SessionLocker: func(table string) (lock.SessionLocker, error) {
+			return lock.NewPostgresSessionLocker(lock.WithLockID(adapters.LockID(table)))
+		},
+	}}
 }

@@ -36,7 +36,7 @@ func New(version string) *ucli.Command {
 		Version:  version,
 		Flags:    Flags(o),
 		Before:   Before[Settings](o),
-		Commands: []*ucli.Command{ConfigCommand[Settings](), ServeCommand(), MCPToolsCommand()},
+		Commands: []*ucli.Command{ConfigCommand[Settings](), ServeCommand(), MCPToolsCommand(), MigrateCommand()},
 	}
 }
 
