@@ -1,0 +1,1992 @@
+---
+kind: rfc
+number: 4
+title: Ahto source intelligence
+status: draft
+date: 2026-11-23
+public: false
+summary: "A plan for ahto to crawl Git repositories with the git binary into a Parquet lake, keep complete history deduplicated by object id, parse code with tree-sitter, and answer SQL through DuckDB, in five phases."
+---
+
+# Ahto source intelligence
+
+## What was asked
+
+The coordinator, 2026-11-23, passed on a brief for one planning document with 14 parts: an
+assessment that marks every item as existing or proposed; default-branch and ref semantics
+(`--branch`, `--commit`, `--tag`, `--ref`, `--all-branches`, `--baseline=default|none|<ref>`),
+with branches never merged physically and the indexed data merged and deduplicated; complete
+history (DAG, merges, annotated tags, trees, blobs, modes, symlinks, renames and copies as
+derived data, SHA-1 and SHA-256, force-pushes, LFS, submodules); incremental crawling; a
+DuckDB and Parquet lake with a schema for 21 named tables; analysis with tree-sitter and
+go-enry; symbol lineage as an inference; a CLI review; a query engine; benchmarks with no
+invented numbers; security with the exact environment and `-c` settings; phases 1 to 5 with
+acceptance criteria; a Phase 1 task breakdown; open questions; and a final critical review.
+The brief requires five decisions to be explicit: Git access and the minimum Git version,
+cgo, folding the duplicates, where the lake config lives, and how `mcp` and `serve` relate to
+the existing `serve` and `mcp-tools`.
+
+Owner decision, relayed by the coordinator on 2026-11-23, recorded here as decided:
+
+1. The crawler runs the real `git` binary as a subprocess from Phase 1 on (`ls-remote
+   --symref`, `fetch` into a bare mirror, `rev-list`, `cat-file --batch-command`,
+   `diff-tree -z`). go-git is not a dependency.
+2. The memory problems found in the research (go-git issues #1601 and #1673) are bugs in
+   go-git, a reimplementation of Git in Go. They are not bugs in Git.
+3. A bug in Git itself is fixed upstream first: no local fork, no patched binary.
+4. The same holds for a bug in a dependency (tree-sitter, duckdb-go, parquet-go): an
+   upstream issue or pull request and a local workaround, never a vendored fork.
+5. The minimum Git version goes into the Security and Phase 1 sections, with a `doctor`
+   check.
+
+Owner decision on the build, relayed by the coordinator on 2026-11-23, recorded here as
+decided: from 2026-11-23 the ahto release builds use cgo (`scripts/build.sh` moves to
+`CGO_ENABLED=1`). The CLI links DuckDB directly, and native code such as eBPF is expected
+later. A static or `CGO_ENABLED=0` build is not a constraint of this plan. Cross builds need a
+C cross compiler (`CC`) per target.
+
+Owner input on packaging, 2026-11-23: a packaged release following the iohr CLI release
+pattern (SDK ADR 0010) is a late step before production. It is not planned here; it is a
+design constraint (Architecture).
+
+## What was found (2026-11-23)
+
+### In this repository
+
+The full assessment, item by item, is in [Assessment](#assessment-existing-versus-proposed).
+In short:
+
+- ahto has no Git, tree-sitter, language detection or crawler code. A search for go-git,
+  git2go, libgit, tree-sitter, enry, linguist and packfile found nothing.
+- The CLI (`cli/cli.go`, urfave/cli v3.14.0) has three commands: `config`, `serve` and
+  `mcp-tools`. `serve` already serves MCP at `/mcp` over HTTP next to JSON-RPC, REST, gRPC
+  and the other surfaces. MCP tools exist only through protos (one tool per rpc).
+- `src/adapters/parquet` writes a whole in-memory slice per file (temporary file, fsync,
+  rename) and reads a whole file. There is no streaming writer.
+- `src/adapters/duckdb` needs cgo. On 2026-11-23 `scripts/build.sh` still builds `ahto` with
+  `CGO_ENABLED=0`, and RFC 0003 decision 8 keeps the adapters out of the `ahto` command for
+  that reason. Both change with the owner's cgo decision above; the build script change is
+  not part of this RFC.
+- `cli.Settings` is `config.Config` plus `protocol.Settings`. The named `adapters:` section
+  exists as a type in `src/adapters/adapters.go` but no field of `cli.Settings` uses it, and
+  the environment source does not reach inside it.
+- The environment source (`src/config/source.go`, `Env`) maps a key path to
+  `AHTO_` plus the path in capitals joined with `_`, so `lake.git.fsck` would be
+  `AHTO_LAKE_GIT_FSCK`.
+- Go 1.27.4 has `os.Root.Rename` and `os.Root.Link` (checked with `go doc`). urfave/cli
+  v3.14.0 has `EnableShellCompletion` and `ConfigureShellCompletionCommand`.
+- The release targets are linux/amd64, linux/arm64, darwin/amd64 and darwin/arm64; there is
+  no Windows target, so `flock` is available on every target.
+
+Claims of the first assessment that were wrong or need a correction:
+
+| Claim | Correction |
+|---|---|
+| "58 Test functions" | True at HEAD `a116efd`. The working tree has 71, because the DuckDB work in progress adds tests. |
+| go.mod has arrow-go v18.9.0 | That is the working tree. HEAD has v18.5.1 as an indirect dependency. |
+| "Three codec lists" | Two Parquet codec lists (parquet adapter, duckdb `ParquetCodecs`). The ClickHouse list (none, lz4, zstd) is wire compression of the native protocol, not Parquet, and stays as it is. |
+| The `adapters:` section is the config | It is a type only; `cli.Settings` has no field for it. |
+| PRD 0001 describes the product | It is a stub. |
+| `config.keys` and duckdb `keys` are duplicates | Same name, different jobs: one walks yaml tags by reflection, the other sorts map keys. Not a duplicate. The duckdb helper could be `slices.Sorted(maps.Keys(m))`, a cleanup for the owner of that package. |
+
+Duplicates found: two Parquet writers (`parquet.Write` and `duckdb.ExportParquet`), two
+Parquet codec lists with different names, allow and deny validation written twice in
+`src/protocol` (rpc policy and MCP), and `mcp-tools` next to a planned `mcp` group.
+
+### Measured on github.com/golang/go (2026-11-23)
+
+A blobless bare clone (`--filter=blob:none`) of github.com/golang/go took 10 s and held
+471,997 objects (commits and trees) in a 110.25 MiB pack, HEAD `refs/heads/master`.
+Objects were read with a Python script (`python3 -I`) over
+`git cat-file --batch-all-objects --batch --unordered`, with `GIT_CONFIG_GLOBAL=/dev/null`,
+`GIT_CONFIG_NOSYSTEM=1` and `GIT_NO_LAZY_FETCH=1`, in 75 s. Local Git was 2.55.0.
+
+| Measure | Value |
+|---|---|
+| Commits on all refs | 73,706 |
+| Commits on the default branch | 68,999 |
+| Merge commits | 534 |
+| Root commits | 1 |
+| Branches, tags | 65, 502 (no annotated tag objects) |
+| Trees | 398,291 |
+| Tree entries | 23,052,692 (average 57.88 per tree, largest 2,162) |
+| Raw tree bytes | 900,735,510 |
+| Entries by mode | 100644: 16,541,800; 040000: 5,721,775; 100755: 789,117; no 120000 or 160000 |
+| Distinct blob ids in trees | 258,669 |
+| Files at HEAD | 16,513 |
+| Sum over commits of files in the commit's tree | 567,332,465 (24.6 times the tree entry rows) |
+| `rev-list --all \| diff-tree --stdin -r --root --no-renames --raw -z` | 295,968 rows (M 241,771, A 35,783, D 18,414) in 10.6 s; merges give no rows in this form |
+| Distinct paths in those rows | 33,711 |
+| Distinct (path, blob) in those rows | 266,398 |
+
+`diff-tree --stdin` was checked in two input forms: a line `<tree1> <tree2>` prints raw lines
+with no header, so many pairs in one stream cannot be told apart; a line `<commit> <parent>`
+prints the commit id and then its raw lines. The plan uses the second form.
+
+Per commit (golang/go, all refs): 5.40 trees, 3.51 new blobs, 4.02 change rows, 9.91 objects.
+
+### Outside facts (research of 2026-11-23)
+
+Git plumbing (git-scm.com/docs, checked 2026-11-23; local `git/git` master `f7de8145`,
+2026-11-19):
+
+- Current Git is 2.56.1 (2026-10-26). It fixes CVE-2026-111760, backported to 2.50.2 through
+  2.55.1. 2.56.0 was tagged 2026-09-27. The CVE details and the exact backport versions
+  between 2.50.2 and 2.55.1 are not verified.
+- First versions: `cat-file --batch-all-objects` and `--buffer` 2.6.0, `--unordered` 2.19.0,
+  `--batch-command` 2.36.0, `-Z` 2.42.0, `--filter=` 2.50.0; `rev-list --filter` 2.16.0,
+  `--no-object-names` 2.23.0; `ls-remote --symref` 2.8.0; `core.hooksPath` 2.9;
+  `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM` 2.32; `GIT_CONFIG_NOSYSTEM` 1.5.5;
+  `GIT_TERMINAL_PROMPT` 1.7.9; `protocol.allow` 2.12; `fetch.fsckObjects` and
+  `transfer.fsckObjects` 1.7.8. The first version of `rev-list --missing` is not verified.
+- `cat-file --batch-all-objects` goes in hash order unless `--unordered`, includes alternates
+  and unreachable objects, and ignores replace refs. With `--batch-command --buffer` nothing
+  is printed until `flush`.
+- `diff-tree` raw format is `:srcmode dstmode src dst status[score] TAB src [TAB dst]`. `-M`
+  has a 50% default threshold, rename detection is O(N²) and bounded by `diff.renameLimit`,
+  and `-z` turns off path quoting.
+- `ls-remote --symref` (tested with Git 2.55.0): a normal repository prints
+  `ref: refs/heads/main TAB HEAD` before the HEAD line; a detached HEAD has no `ref:` line; an
+  empty repository prints nothing; a dangling HEAD has no HEAD line; only HEAD is shown as a
+  symref.
+
+Untrusted repositories (git(1) SECURITY section, git-config(1)):
+
+- Cloning an untrusted repository and running `git log` on it is "generally safe"; running
+  Git inside an untrusted `.git` is not, and `clone --no-local` sanitizes a local one.
+  gitsecurityboundary(7) is on master only.
+- `protocol.allow`: http, https, git and ssh are `always`, ext is `never`, everything else
+  including file is `user`. `GIT_PROTOCOL_FROM_USER=0` blocks `user` protocols.
+  `GIT_ALLOW_PROTOCOL` is an allowlist. `transfer.fsckObjects` defaults to false.
+  `safe.directory` is honoured only in protected config. Credentials in a URL persist in
+  `remote.origin.url`.
+
+SHA-256: usable since Git 2.29, "no breaking changes" planned since 2.42, the default is
+planned to flip at Git 3.0, and SHA-1 and SHA-256 interop started in 2.52. GitLab has it
+behind a flag since 16.7 (about.gitlab.com, 2024-08-19). GitHub and kernel.org support is not
+verified.
+
+go-git: v5.19.3 and v6.0.0-beta.1 (2026-10-04). Issue #1601 (open): cloning Linux freezes the
+system with 20 GB of swap. Issue #1673 (open): about 3 GB of RAM for a 750 MB repository, v6
+about twice the memory of v5. These are bugs in go-git. git2go v34.0.0 is dormant.
+
+Tree-sitter: the official `github.com/tree-sitter/go-tree-sitter` v0.24.0 (2024-10-14) needs
+cgo, grammars are separate modules, and every object needs `Close()`. Core v0.27.2
+(2026-11-07) has ABI 15, minimum 13. smacker/go-tree-sitter is stale (2024-08-27).
+`github.com/odvcencio/gotreesitter` v0.58.0 (2026-11-20, MIT, pure Go) has 206 grammars, 34
+of them "ccore" claimed to match C, correctness shown only on smoke samples, and a build tag
+`gotreesitter_no_copyleft`. `tags.scm` captures `@definition.*`, `@reference.*`, `@name` and
+`@doc` with no name resolution; `locals.scm` resolves by name within one file. github
+stack-graphs is archived.
+
+go-enry v2.9.6 (2026-04-04, Apache-2.0, linguist v9.5.0, RE2 by default, oniguruma behind a
+tag): `GetLanguage`, `IsBinary`, `IsVendor`, `IsGenerated`, `IsTest`, `IsDocumentation`.
+
+DuckDB 2.0.1 LTS (2026-11-20), supported to 2027-10-22; `duckdb-go/v2` v2.20000.0. COPY has
+`PARTITION_BY`, `FILENAME_PATTERN`, `FILE_SIZE_BYTES`, `RETURN_FILES`. Parquet defaults:
+snappy, `ROW_GROUP_SIZE` 122,880 rows; `KV_METADATA` exists. Guidance: files of 100 MB to
+10 GB, row groups of 100K to 1M rows. One read-write process per database file, or many
+`READ_ONLY` ones. DuckLake 1.0 (April 2026) keeps its catalog in a database and data in
+Parquet. parquet-go v0.32.1: `GenericWriter[T]`, `MaxRowsPerRowGroup` (default unlimited),
+`PageBufferSize` 256 KiB, `Close` writes the footer.
+
+Scale and comparable systems: torvalds/linux has 1,508,063 commits on its default branch, 955
+tags, 1 branch and a 6,471,984 KB GitHub size (HEAD `b6a9fa34`, 2026-11-22); Linux 6.8 had
+9.996 million objects (theregister.com, 2024-03-11, a secondary source). Software Heritage
+(export of 2026-06-04): 58.7 billion nodes, 1.1 trillion edges, 33 TiB of ORC tables. gitbase
+is dead; its tables included per-commit file lists (`commit_files`, `ref_commits`). No
+published benchmark compares packfile deltas with per-blob zstd.
+
+LFS, modes, URLs: an LFS pointer starts with a `version` line, has `oid sha256:` and `size`,
+and is under 1024 bytes. Gitlinks have mode 160000. fsck accepts modes 100644, 100755, 120000,
+040000 and 160000 (100664 tolerated) and warns on `.`, `..` and `.git` names. Git's
+`url_normalize` lowercases scheme and host, uppercases percent escapes, drops the default
+port and resolves dot segments; it does not strip `.git` or a trailing slash.
+
+## What was decided, and why
+
+1. **Git access is the git binary, minimum 2.42.0.** The crawler runs `git` as a subprocess:
+   `ls-remote --symref`, `fetch` into a bare mirror, `rev-list`, `cat-file --batch-command
+   --buffer`, `diff-tree -z`, `update-ref --stdin -z`. go-git is not a dependency, because
+   its memory problems at Linux scale (#1601, #1673) are bugs in go-git, not in Git; the git
+   binary handles repositories of any size. 2.42.0 is the floor because it brings
+   `cat-file -Z` and the stable SHA-256 format, and includes `--batch-command` (2.36.0).
+   `ahto doctor` errors below 2.42.0 and warns when the Git found may lack the fix for
+   CVE-2026-111760.
+2. **Upstream first, never a fork.** A bug in Git is reproduced with a minimal script,
+   written as a failing test in Git's `t/` suite and sent as a patch by
+   `Documentation/SubmittingPatches` (the git mailing list or GitGitGadget). Until a Git
+   release has the fix, ahto works around it in its own code, with a version check in
+   `doctor` and a fallback path. A bug in tree-sitter, duckdb-go, parquet-go or another
+   dependency gets an upstream issue or pull request and a local workaround. No vendored
+   fork, no patched binary. Sending anything upstream is outward-facing: the owner sends it
+   or approves it first.
+3. **One binary with cgo; the crawl writes Parquet, DuckDB reads it.** Following the owner's
+   decision of 2026-11-23, `ahto` is built with `CGO_ENABLED=1` and links DuckDB through
+   `src/adapters/duckdb`. There is one build and one command tree, with no build tags. The
+   crawl still writes Parquet with a parquet-go streaming writer. Linking DuckDB does not
+   force that choice; the reasons are on merit: memory stays bounded by one row group, rows
+   are typed Go structs, and no intermediate database file has to be written, checkpointed
+   and exported. DuckDB, in the same process, serves `query`, the read commands that need
+   SQL, and compaction, from Phase 1. RFC 0003 decision 8 (no cgo adapter in the `ahto`
+   command) is replaced by the owner's cgo decision; this RFC does not amend it further.
+   Cross builds need a C cross compiler per target (see Security and Performance).
+4. **The lake is a typed `lake` section of `cli.Settings`,** with defaults and validation
+   called like `protocol.Settings`. It is not an entry of the `adapters:` section, because
+   the environment does not reach inside that section and the lake is a fixed part of the
+   app, not a named, replaceable store. Keys map to `AHTO_LAKE_*`.
+5. **Objects are global and keyed by object id; repositories, refs and runs are scoped.**
+   One lake holds many repositories. A commit, tree, blob or tag is stored once per lake,
+   whichever repository or branch it came from, so forks and branches deduplicate for free.
+   Branches are never merged physically: refs point into the shared object graph, and
+   "merged" means the union of what selected refs reach. There are no per-commit file lists
+   (567 million rows for golang/go against 23 million tree entries).
+6. **Source bytes stay in the Git mirror.** A bare mirror per repository holds the canonical
+   bytes in packfiles. The lake holds metadata, plus an optional `blob_contents` table of text
+   blobs up to 1 MiB for the baseline snapshot (all history on request). There is no `lines`
+   table.
+7. **One writer per lake, immutable files, a manifest swap.** A crawl stages files, renames
+   them into `data/`, writes a numbered manifest and swaps `manifest/current`. Readers never
+   lock. A crash leaves the previous manifest current, and recovery deletes what no manifest
+   references.
+8. **History has one knob, `--depth`.** `0` (the default) is the complete history of the
+   selected refs; `N` is a shallow fetch. The separate "reachable", "full" and "snapshot"
+   modes are dropped: for a fetched mirror, reachable and full are the same set, and snapshot
+   is `--depth 1`.
+9. **Parsing uses the official tree-sitter binding behind a registry, from Phase 3.** With cgo
+   available, the two options are compared on merit (table in Parsing): the official
+   `github.com/tree-sitter/go-tree-sitter` runs the reference C runtime with the upstream
+   grammars and their `tags.scm` queries; gotreesitter is a single-author port whose
+   correctness is shown only on smoke samples. The official binding wins on correctness,
+   which matters more than build simplicity now that cgo is a given. A grammar is
+   registered only with golden extraction tests. Parsing runs in a child process of the
+   `ahto` binary, because C code then handles untrusted input (see Security). The registry
+   keeps a second backend possible. References and calls are syntax-based candidates with a
+   resolution method and a confidence; ahto never claims an accurate call graph.
+10. **Folding the duplicates.** The parquet adapter gets a streaming `Writer[T]`, and `Write`
+    is rebuilt on it. The two Parquet codec lists become one in the parquet adapter, which
+    the duckdb adapter uses, once the DuckDB work in progress lands. `mcp-tools` becomes
+    `mcp tools` and stays as a hidden alias. `serve` is unchanged and remains the only MCP
+    server; lake tools reach it through a proto service in Phase 5. The duplicated allow and
+    deny validation in `src/protocol` is a separate change outside this plan.
+
+The rest of this document is the design. Each section says what exists today and what is
+proposed.
+
+## Assessment: existing versus proposed
+
+| Item | Status | Where, or what is proposed |
+|---|---|---|
+| CLI root, global flags `-e`, `-c`, `--log-level`, `--log-format` | existing | `cli/cli.go` `New`, `Before[T]` |
+| `config` command | existing | `ConfigCommand[Settings]()`, kept |
+| `serve --listen` with MCP at `/mcp` | existing | `cli/settings.go`, `src/protocol`, kept |
+| `mcp-tools` | existing | kept as a hidden alias of `mcp tools` |
+| `mcp tools` | proposed | Phase 1, same output as `mcp-tools` |
+| `version` command | proposed | Phase 1; urfave's `--version` flag exists |
+| `completion` command | proposed | Phase 1, urfave `EnableShellCompletion` |
+| `doctor` | proposed | Phase 1 |
+| `crawl`, `repo` | proposed | Phase 1 |
+| `files`, `inspect`, `history`, `query`, `storage` | proposed | Phase 2 |
+| `index`, `code`, `search` | proposed | Phase 3 |
+| `graph` | proposed in the brief, dropped | folded into `history --graph` and `code calls` |
+| Layered config with strict keys, `AHTO_` env | existing | `src/config` |
+| `lake` config section | proposed | `src/lake.Settings` as a field of `cli.Settings` |
+| `adapters:` named section | existing type, unused | not used by the lake |
+| `Secret{Env, File}` | existing | `src/adapters/secret.go`, reused for Git credentials |
+| Parquet store on `os.Root`, whole-file `Write`, `Read` | existing | `src/adapters/parquet` |
+| Streaming Parquet `Writer[T]` | proposed | Phase 1, same package |
+| One Parquet codec list | proposed | Phase 1, after the DuckDB work lands |
+| DuckDB adapter, Appender, COPY export and import, Profile | existing | `src/adapters/duckdb` |
+| DuckDB-backed query engine | proposed | `src/query`; `query sql` and `query tables` in Phase 1, the rest in Phase 2 |
+| Git subprocess layer | proposed | `src/git`, Phase 1 |
+| Bare mirrors, keep refs | proposed | `src/git`, `src/crawl`, Phase 1 |
+| Lake layout, lock, manifest, recovery | proposed | `src/lake`, Phase 1 |
+| Seen index | proposed | `src/lake/seen.go`, Phase 1 |
+| Object tables (commits, trees, blobs, tags, ...) | proposed | Phase 1 |
+| changes, file_versions, languages, blob_contents, submodules | proposed | Phase 2 |
+| Parsing tables | proposed | Phase 3 |
+| change_renames, history rewrite handling at scale | proposed | Phase 4 |
+| symbol_lineage, call candidates view, SourceService | proposed | Phase 5 |
+| Protocol gateway, `protocol.Local` in-process services | existing | `src/protocol/registry.go`, reused in Phase 5 |
+| Atomic file write (temp, fsync, rename) | existing | `parquet.Write`, reused by the streaming writer |
+| File locks, worker pools, ids, hashing helpers | missing | `flock` in `src/lake`; std `uuid.NewV7`; `errgroup` |
+| Benchmarks, fuzz tests | missing | Phase 1 adds the first ones; `mise run bench` exists |
+| Tests | existing | 58 Test functions at HEAD, 71 in the working tree |
+
+## Architecture
+
+```
+                         ahto (one binary, CGO_ENABLED=1)
+  +-----------------------------------------------------------------------------+
+  | cli: crawl repo doctor version completion mcp config serve                  |
+  |      query files inspect history storage index code search                  |
+  +---------------------+---------------------------------------+---------------+
+                        |                                         |
+              +---------v---------+                     +---------v---------+
+              | src/crawl         |                     | src/query         |
+              |  select, ingest,  |                     |  views from the   |
+              |  identity         |                     |  manifest, scope, |
+              +----+---------+----+                     |  export           |
+                   |         |                          +---------+---------+
+         +---------v--+   +--v-----------------+                  |
+         | src/git    |   | src/lake           |<-----------------+
+         | runner,env |   | layout, lock,      |   reads manifest/current
+         | ls-remote, |   | manifest, seen,    |   and the Parquet files it lists
+         | fetch,     |   | schema, recover    |
+         | cat-file,  |   +--+-----------------+
+         | rev-list,  |      |
+         | diff-tree  |   +--v-----------------------+
+         +-----+------+   | src/adapters/parquet     |
+               |          | Writer[T] (streaming)    |
+        git subprocess    +--------------------------+
+               |
+   <lake>/git/<repo_id>.git  (bare mirror, canonical bytes)
+```
+
+- `src/git` knows Git and nothing about the lake. It runs every command through one
+  `Runner` that builds the sanitized environment and the `-c` settings (see
+  [Security](#security)).
+- `src/lake` knows files, the manifest and the schema, and nothing about Git.
+- `src/crawl` joins them: select refs, fetch, list new objects, parse, write rows, publish.
+- `src/query` (Phase 1 for `query sql` and `query tables`) opens DuckDB in memory through
+  `src/adapters/duckdb`, creates views over the files of the current manifest, and runs SQL.
+- `src/analysis` (Phase 3) holds the parser registry and language detection. Its parse
+  workers run as child processes of the `ahto` binary (see Security).
+
+`src/git`, `src/lake` and `src/crawl` need no cgo, which keeps them fast to test, but that is
+a property, not a rule: the build is one cgo binary. Only `src/query` imports
+`src/adapters/duckdb`, so SQL access has one home, and only `src/analysis` imports
+tree-sitter.
+
+Packaging constraint (owner, 2026-11-23): a packaged release, following the iohr CLI
+release pattern (SDK ADR 0010), is one of the last steps before production. The design
+therefore keeps one `ahto` binary with shell completions (`ahto completion`) and no
+undeclared runtime dependency: DuckDB and the tree-sitter grammars are linked in, there is
+no system libgit2, and the `git` binary is a declared package dependency. Nothing is
+downloaded at run time on the default path, which also rules out a DuckDB extension
+installed at run time (see DuckLake under Storage). `ahto doctor` checks what the binary
+needs. Whether duckdb-go links DuckDB statically into the binary on every release target,
+and whether it builds against musl for a static Linux binary, is not verified; Phase 1
+task 8 checks the host target.
+
+## CLI review
+
+### Today (existing)
+
+```
+ahto [-e env] [-c file]... [--log-level L] [--log-format F] [--version]
+  config        print the merged settings
+  serve         --listen ADDR; gateway with MCP, JSON-RPC, REST, gRPC, ...
+  mcp-tools     print the MCP tool list as JSON
+```
+
+### Proposed tree, smallest that covers the brief
+
+```
+ahto [global flags] [--lake DIR]
+  crawl <url|path>...         fetch and index repositories                       P1
+  repo list                   repositories in the lake                           P1
+  repo show <repo>            remotes, refs of the last snapshot, last runs      P1
+  repo rm <repo>              remove a repository (objects stay until gc)        P1
+  files <repo>                files at a ref or commit                           P2
+  inspect <repo> <what>       one object, ref or path                            P2
+  history <repo> [path]       commits, optionally of one path                    P2
+  query sql|file|explain|tables|schema|export                                    P1 (sql, tables), P2
+  storage status|compact|gc|verify                                               P2 (status P1)
+  index <repo>                run analysis on blobs                              P3
+  code symbols|imports|refs|calls|comments|lineage <repo>                        P3, lineage P5
+  search <pattern>            text search                                        P3
+  serve                       existing, unchanged                                existing
+  mcp tools                   existing output, new name                          P1
+  mcp-tools                   hidden alias of mcp tools                          existing
+  config                      existing                                           existing
+  doctor                      checks Git, the lake and the linked DuckDB         P1
+  version                     ahto, Go, Git, DuckDB, schema version              P1
+  completion bash|zsh|fish    shell completion                                   P1
+```
+
+`graph` is dropped: the commit graph is `history --graph` and calls are `code calls`. A
+separate command would duplicate both.
+
+`--lake DIR` is a global flag that sets `lake.dir` through the flag layer that `Before[T]`
+already applies, like `--log-level`.
+
+### Flags
+
+`crawl <url|path>...`:
+
+| Flag | Meaning |
+|---|---|
+| `--branch NAME` (repeatable, glob) | `refs/heads/NAME` |
+| `--tag NAME` (repeatable, glob) | `refs/tags/NAME` |
+| `--ref REF` (repeatable, glob) | a full ref name such as `refs/notes/commits` |
+| `--commit OID` (repeatable) | a commit that may not be at any ref |
+| `--all-branches` | every `refs/heads/*` |
+| `--baseline default\|none\|REF` | the ref that "current" views use; default is the default branch |
+| `--depth N` | `0` complete history (default), `N` shallow |
+| `--object-format sha1\|sha256` | only for an empty remote, where the format cannot be seen |
+| `--no-fsck` | turn off object checks for this crawl; recorded in `crawl_runs` |
+| `--as REPO` | attach the URL to an existing repository, or force a new one with `--as new` |
+| `--lock-timeout D` | wait up to D for the lake lock; default 0, fail at once |
+| `--dry-run` | ls-remote and selection only; print what would be fetched |
+| `-j N` | repositories crawled in parallel (fetch in parallel, publish one at a time) |
+
+Query and read commands take `--repo`, `--at REF|OID` and `--snapshot ID` where they apply.
+
+### Output
+
+- `-o, --output text|json|jsonl|csv` on every command that prints records; `text` is the
+  default. Parquet output is only `query export`, where a file path is given.
+- Errors go to stderr through the existing logger. Logs never contain a credential (see
+  [Security](#security)).
+- Exit codes: `0` success, `1` failure, `2` usage error (urfave), `75` lake locked
+  (`ErrLocked`, EX_TEMPFAIL).
+- `crawl` prints one summary per repository: repo id, snapshot id, refs selected, new
+  commits, trees, blobs and tags, and whether the run was `published` or `unchanged`.
+
+## Ingestion algorithm and ref semantics
+
+### Ref discovery
+
+Every crawl starts with:
+
+```
+git ls-remote --symref <url> HEAD 'refs/heads/*' 'refs/tags/*' [--ref patterns]
+```
+
+The output gives the advertised refs, their object ids, the peeled `^{}` ids of annotated
+tags, and the HEAD state. The object format comes from the id length: 40 hex digits is SHA-1,
+64 is SHA-256. Whether the pattern arguments filter exactly as written here is checked by a
+Phase 1 test (`TestLsRemotePatterns`); the local check was blocked on 2026-11-23 and is not
+verified.
+
+HEAD states:
+
+| ls-remote output | State | Behavior |
+|---|---|---|
+| `ref: refs/heads/X TAB HEAD` then `OID TAB HEAD` | normal | the default branch is X |
+| `OID TAB HEAD`, no `ref:` line | detached | the baseline is that commit; it is fetched by id |
+| nothing at all | empty | a snapshot with no refs is recorded; exit 0 |
+| refs but no HEAD line | dangling (unborn) | error, unless `--branch`, `--ref`, `--tag`, `--commit` or `--baseline=none` is given |
+
+ahto never assumes `main` or `master`. With no HEAD there is no default branch, and the
+command says so.
+
+### Selection
+
+`selectRefs` is a pure function of the advertisement and the flags, so it is tested without
+Git:
+
+1. No selection flag: the default branch.
+2. Otherwise the union of `--branch`, `--tag`, `--ref`, `--all-branches` and `--commit`.
+3. The baseline is added: `default` adds the default branch (an error when there is none),
+   `REF` must be advertised, `none` adds nothing.
+4. A glob that matches nothing is an error; `--all-branches` on a repository with no
+   branches is not.
+5. The result is sorted by ref name; duplicates collapse.
+
+Every advertised ref is recorded in `refs`, selected or not, with a `selected` flag. Only
+selected refs are fetched.
+
+### Fetch
+
+The mirror is `<lake>/git/<repo_id>.git`, created with
+`git init --bare --object-format=<fmt> --template=` (no hooks or sample files copied). Selected
+refs are fetched with explicit, forced refspecs into a namespace ahto owns:
+
+```
+git --git-dir=<mirror> fetch --no-tags --prune --no-write-fetch-head \
+    --no-recurse-submodules --no-auto-gc --no-auto-maintenance [--depth N] \
+    <url> +refs/heads/X:refs/ahto/remote/<remote_id>/heads/X ...
+```
+
+- The refs as fetched (read back with `for-each-ref`) are the truth. If a ref moved between
+  `ls-remote` and `fetch`, the fetched id wins and the run notes it.
+- `--commit OID` fetches the id directly (servers that allow fetching any reachable id). If
+  the server refuses, ahto fetches all heads and checks that the commit arrived; if not, the
+  crawl fails and names the commit.
+- After fetch, ahto creates `refs/ahto/keep/<oid>` for every fetched tip with one
+  `git update-ref --stdin -z`. Keep refs stop a later `--prune` and Git's garbage collection
+  from deleting history that was force-pushed away. Pruning keep refs is Phase 4.
+- `refs/pull/*` and other provider refs are not fetched unless named with `--ref`.
+
+### Baseline and branches
+
+- "Current" views (`files`, `code` with no `--at`, `search`) use the baseline ref of the last
+  snapshot. `--baseline=none` makes them require `--at`.
+- Branches are compared, never merged: `repo show` prints ahead and behind counts of each
+  selected branch against the baseline with `git rev-list --left-right --count base...ref`.
+- A query over "all branches" is a query over the union of commits that selected refs reach
+  (`repo_commits`), with each object once.
+
+### Ref updates and force-pushes
+
+For each crawl, every selected ref is compared with the same ref in the previous snapshot of
+the repository:
+
+| Old | New | Kind |
+|---|---|---|
+| absent | present | `created` |
+| present | absent | `deleted` |
+| A | B, `git merge-base --is-ancestor A B` true | `fast_forward` |
+| A | B, not an ancestor | `forced` |
+
+Unchanged refs are not written. Commits that were pushed and force-pushed away between two
+crawls were never fetched, so ahto cannot see them; the docs say so.
+
+### The crawl, step by step
+
+1. Take the lake lock (fail fast with `ErrLocked`, or wait `--lock-timeout`). Run recovery.
+2. Normalize the URL and find or create the repository and remote (see
+   [Incremental and dedup design](#incremental-and-dedup-design)).
+3. `ls-remote --symref`; select refs; compute the snapshot id.
+4. If the snapshot id equals the last one for this repository and every selected tip is in
+   the manifest's complete tips: write only a `crawl_runs` row with status `unchanged`,
+   publish and stop.
+5. Fetch the selected refs; create keep refs.
+6. List new objects (initial crawl: `cat-file --batch-all-objects --unordered`; later crawls:
+   `rev-list --objects --no-object-names <new tips> --not <complete tips>`), then drop ids the
+   seen index already has.
+7. Read the new objects through one `cat-file --batch-command --buffer` stream: `contents` for
+   commits, trees and tags; `info` for blobs, and `contents` when the size is at most
+   `lake.limits.blob_scan_bytes`.
+8. Parse each object and write rows to streaming Parquet writers under `runs/<run_id>/`.
+9. Phase 2 on: compute `changes` with `diff-tree --stdin` for the new commits, then
+   `file_versions` and language rows.
+10. Merge the new ids into new seen index files.
+11. Publish (see [Storage layout](#storage-layout-transactions-and-recovery)), release the
+    lock.
+
+## History and evolution design
+
+### What is complete history
+
+For the selected refs at `--depth 0`, ahto stores every commit, tree, blob and annotated tag
+they reach: the full DAG with all parents of merges (`commit_parents`), every tree and entry,
+every blob's metadata, and tags with their targets. Nothing is sampled.
+
+### Modes
+
+| Mode in the brief | Decision | Why |
+|---|---|---|
+| reachable | dropped as a mode | equals full for a fetched mirror |
+| full | the default, `--depth 0` | |
+| snapshot | `--depth 1` | one commit per ref, its trees and blobs |
+| shallow | `--depth N` | tips of a shallow crawl are not used as complete negatives |
+
+A fetch transfers only objects reachable from the refspecs, and a fresh mirror has nothing
+else. So "all objects in the mirror" and "all objects reachable from selected refs" are the
+same set, except for objects kept alive by keep refs, which are history the lake already
+has. `--depth N` followed by `--depth 0` runs `fetch --unshallow`.
+
+At the shallow boundary, `commit_parents` still lists the parents from the commit object,
+and `repo_commits.shallow` marks the boundary commit, so a query can tell "no parent" from
+"parent not fetched".
+
+### Objects and their details
+
+- **Merges:** all parents are rows of `commit_parents` with their order (`idx` 0 is the
+  first parent).
+- **Annotated tags:** rows of `tags`; a tag of a tag is a tag row whose `target_type` is
+  `tag`. `refs.peeled_oid` holds the final target from `ls-remote`.
+- **Trees and modes:** `tree_entries.mode` is the six-digit octal string Git prints
+  (`100644`, `100755`, `120000`, `040000`, `160000`) and `kind` names it (`file`, `exec`,
+  `symlink`, `tree`, `gitlink`, `other`). A raw mode that is zero-padded or not in the fsck
+  list is kept as written and flagged in `trees.fsck_flags`.
+- **Symlinks:** mode `120000`; the target is the blob content and is recorded as
+  `file_versions.symlink_target` (Phase 2). ahto never follows a symlink: there is no
+  checkout.
+- **Gitlinks and submodules:** a `160000` entry holds a commit id of another repository; it is
+  recorded, never fetched. `.gitmodules` blobs are parsed into `submodules` as data (Phase 2).
+  Submodule commands never run.
+- **LFS:** a blob under 1024 bytes that starts with the LFS `version` line is parsed as a
+  pointer: `blobs.lfs_oid` and `blobs.lfs_size`. LFS objects are not fetched.
+- **SHA-1 and SHA-256:** the mirror is created in the remote's format; ids are lowercase hex
+  of 40 or 64 characters; `repositories.object_format` records it. The two formats never mix
+  in one repository. They can share a lake: ids of different lengths never collide, and each
+  format has its own seen index files. SHA-1 and SHA-256 interop (Git 2.52 on) is not used.
+- **Renames and copies:** derived data, not history. `changes` holds exact add, delete and
+  modify rows from `--no-renames`. Rename and copy detection is O(N²) per commit and depends
+  on a threshold and `diff.renameLimit`, so it goes into `change_renames` (Phase 4) with the
+  method and Git version that produced it, and never changes `changes`.
+- **Force-pushes and rewritten history:** old objects stay in the lake (they are facts that
+  were observed), keep refs keep them in the mirror, `ref_updates` records the `forced`
+  update, and the new snapshot shows the refs as they are now.
+
+### Changes
+
+`changes` (Phase 2) is computed for every new commit against its first parent, and for root
+commits against the empty tree:
+
+```
+git --git-dir=<mirror> diff-tree --stdin -r --root -z --raw --no-renames \
+    --no-ext-diff --no-textconv
+stdin:  <commit> <first-parent>     for a commit with parents
+        <commit>                    for a root commit (--root diffs it against the empty tree)
+```
+
+The commit-pair form prints each commit id before its rows, so one stream serves all
+commits. Diffs against the other parents of a merge are opt-in (`lake.history.all_parents`).
+The exact `-z` framing of the header is pinned by a parser test against Git's output in
+Phase 2.
+
+The golang/go measurement (295,968 rows) excludes merges; the 534 first-parent merge diffs
+add rows that were not measured.
+
+### Files at a snapshot
+
+There is no table of files per commit. Files at a commit are the recursive walk of its tree:
+
+```sql
+CREATE MACRO files_at(root) AS TABLE
+WITH RECURSIVE walk(tree_oid, prefix) AS (
+  SELECT root, ''
+  UNION ALL
+  SELECT e.target_oid, w.prefix || e.name || '/'
+  FROM walk w JOIN tree_entries e ON e.tree_oid = w.tree_oid
+  WHERE e.kind = 'tree'
+)
+SELECT w.prefix || e.name AS path, e.mode, e.kind, e.target_oid AS oid
+FROM walk w JOIN tree_entries e ON e.tree_oid = w.tree_oid
+WHERE e.kind <> 'tree';
+```
+
+A materialized `tree_files` table is added only if benchmark B6 shows `files_at` is more than
+10 times slower than `git ls-tree -r` on the mirror.
+
+### Symbol lineage (Phase 5)
+
+Lineage is an inference, stored with how it was inferred and how sure it is. For each
+`changes` row with status `M` (and each `change_renames` row), the symbols of the old blob
+are matched to the symbols of the new blob:
+
+| Method | Rule | Confidence |
+|---|---|---|
+| `same_name` | same kind and same qualified name (container plus name) in the same path | 0.95 |
+| `same_body` | same `body_hash`, different name, same path | 0.85 |
+| `moved` | same `body_hash` and name, different path in the same commit | 0.80 |
+| `renamed_file` | `same_name` across a `change_renames` pair; confidence times the rename score | score × 0.95 |
+| `similar` | token Jaccard similarity at least 0.6 of bodies of the same kind | the similarity × 0.8 |
+
+Confidence values are starting points, calibrated in Phase 5 against hand-labelled pairs
+from golang/go (see [Open questions](#open-questions-and-risks)). A symbol matched by an
+earlier rule is not matched again. Unmatched old symbols are `deleted`, unmatched new ones
+`added`. Every row names `parser_version_id`, so a parser change never mixes with old
+lineage.
+
+## Schema specification
+
+### Conventions
+
+- Types are DuckDB logical types as seen through `read_parquet`. Physical Parquet types:
+  `VARCHAR` is BYTE_ARRAY with the STRING annotation, `BLOB` is BYTE_ARRAY, `BIGINT` INT64,
+  `INTEGER` INT32, `SMALLINT` INT32 with INT(16), `BOOLEAN`, `DOUBLE`, `UUID`
+  FIXED_LEN_BYTE_ARRAY(16) with the UUID annotation. If parquet-go's UUID mapping does not
+  round-trip through DuckDB (Phase 1 test), UUIDs are `VARCHAR`.
+- **Object ids** are lowercase hex `VARCHAR`, 40 or 64 characters. Hex is what users paste and
+  what Git prints; after dictionary and zstd compression the size difference against 20-byte
+  binary is expected to be small, and benchmark B6 measures joins on both before the choice
+  is final for Phase 2.
+- **Bytes rule** for text that Git does not require to be UTF-8 (messages, names, paths):
+  the `VARCHAR` column holds the value when it is valid UTF-8, else it is NULL and the
+  `_raw` `BLOB` column holds the bytes. Exactly one of the two is set.
+- **Time:** Git stores seconds and a zone offset. Columns `*_ts BIGINT` (Unix seconds, exact,
+  any value Git accepts) and `*_tz SMALLINT` (offset in minutes). Views add `TIMESTAMPTZ`
+  columns.
+- **Ids:** `repo_id`, `remote_id` and `run_id` are UUID version 7 from the standard library,
+  so they sort by creation time. `snapshot_id` and `parser_version_id` are content hashes.
+- **Partitioning:** no Hive partitioning in Phases 1 to 3. Object ids are random, so partition
+  folders would not prune, and repository folders would make many small files. Each run
+  writes one or more files per table; compaction rewrites them sorted by key. Files carry
+  `KV_METADATA` keys `ahto.table`, `ahto.schema_version`, `ahto.run_id`.
+- **Format:** Parquet, zstd, 122,880 rows per row group at crawl time (DuckDB's default),
+  larger after compaction.
+- **Dedup:** global object tables get a row only for an id the seen index does not have, so a
+  row is written once per lake. Repo-scoped tables get one row per (repo, key).
+- **Cardinality** figures for golang/go are measured unless labelled "estimate". Linux
+  estimates scale the golang/go per-commit ratios by 1,508,063 / 73,706 = 20.46. That mixes
+  Linux's default branch with all golang/go refs, and the 9.996 million objects of Linux 6.8
+  suggest fewer objects than the estimate, so Linux figures are upper estimates.
+
+### repositories (repo-scoped, P1)
+
+| Column | Type | Notes |
+|---|---|---|
+| repo_id | UUID | key |
+| identity_key | VARCHAR | host and path, see URL normalization |
+| display_name | VARCHAR | `host/path` |
+| object_format | VARCHAR | `sha1` or `sha256` |
+| created_run | UUID | |
+| removed_run | UUID | NULL unless `repo rm` |
+| row_seq | BIGINT | manifest sequence of this row |
+
+- Identity: `repo_id`. A change appends a row; the view takes the row with the largest
+  `row_seq` per `repo_id`.
+- Cardinality: one row per repository plus one per change.
+- Access: by `repo_id`, by `identity_key`. Incremental: a row on create and on remove.
+
+### remotes (repo-scoped, P1)
+
+| Column | Type | Notes |
+|---|---|---|
+| remote_id | UUID | key |
+| repo_id | UUID | |
+| url | VARCHAR | normalized, never with credentials |
+| scheme | VARCHAR | `https`, `ssh`, `git`, `http`, `file` |
+| host | VARCHAR | lowercase; empty for `file` |
+| path | VARCHAR | |
+| first_run | UUID | |
+
+- Unique (`repo_id`, `url`). Cardinality: one to a few per repository.
+
+### crawl_runs (repo-scoped, P1)
+
+| Column | Type | Notes |
+|---|---|---|
+| run_id | UUID | key, time-ordered |
+| repo_id, remote_id | UUID | |
+| started_ts, finished_ts | BIGINT | Unix microseconds |
+| status | VARCHAR | `published` or `unchanged` |
+| snapshot_id | VARCHAR | |
+| selection | VARCHAR | the flags as JSON |
+| depth | INTEGER | |
+| fsck | BOOLEAN | false when `--no-fsck` |
+| ahto_version, git_version | VARCHAR | |
+| schema_version | INTEGER | |
+| manifest_seq | BIGINT | the manifest that published it |
+| new_commits, new_trees, new_blobs, new_tags | BIGINT | |
+
+- A failed run publishes nothing, so it has no row; its log stays under `runs/` until
+  recovery. Cardinality: one per crawl of a repository.
+
+### snapshots (global, content-addressed, P1)
+
+| Column | Type | Notes |
+|---|---|---|
+| snapshot_id | VARCHAR | SHA-256 hex of the canonical ref list |
+| object_format | VARCHAR | |
+| head_state | VARCHAR | `normal`, `detached`, `empty`, `dangling` |
+| head_target | VARCHAR | the default branch name, or NULL |
+| ref_count | INTEGER | |
+
+- The canonical ref list is the sorted lines `name NUL target NUL peeled NUL selected NUL
+  fetched`, plus the HEAD state. Two crawls that saw the same refs share one snapshot, so an
+  unchanged recrawl writes only a `crawl_runs` row.
+- Cardinality: at most one per crawl; usually far fewer.
+
+### refs (per snapshot, P1)
+
+| Column | Type | Notes |
+|---|---|---|
+| snapshot_id | VARCHAR | |
+| name | VARCHAR | with `name_raw BLOB` by the bytes rule |
+| target_oid | VARCHAR | as advertised |
+| peeled_oid | VARCHAR | for annotated tags, else NULL |
+| selected | BOOLEAN | |
+| fetched_oid | VARCHAR | what fetch got; NULL when not selected |
+| target_type | VARCHAR | `commit`, `tag`, `tree`, `blob`; NULL when not fetched |
+
+- Key (`snapshot_id`, `name`). HEAD is in `snapshots`, not here.
+- Cardinality: golang/go 65 + 502 = 567 per snapshot; Linux 1 + 955 = 956 per snapshot.
+  Written only with a new snapshot.
+
+### ref_updates (repo-scoped, P1)
+
+| Column | Type | Notes |
+|---|---|---|
+| run_id | UUID | |
+| repo_id | UUID | |
+| name | VARCHAR | |
+| old_oid, new_oid | VARCHAR | NULL for created or deleted |
+| kind | VARCHAR | `created`, `deleted`, `fast_forward`, `forced` |
+
+- Key (`run_id`, `name`). Cardinality: refs that changed between crawls; the first crawl
+  writes `created` for every selected ref.
+
+### commits (global, P1)
+
+| Column | Type | Notes |
+|---|---|---|
+| commit_oid | VARCHAR | key |
+| tree_oid | VARCHAR | |
+| parent_count | SMALLINT | |
+| author_name, author_email | VARCHAR | with `author_raw BLOB` (the whole ident line) when malformed or not UTF-8 |
+| author_ts, author_tz | BIGINT, SMALLINT | |
+| committer_name, committer_email, committer_raw | VARCHAR, VARCHAR, BLOB | as author |
+| committer_ts, committer_tz | BIGINT, SMALLINT | |
+| message | VARCHAR | with `message_raw BLOB` |
+| encoding | VARCHAR | the `encoding` header, else NULL |
+| signature | VARCHAR | `none`, `gpg`, `ssh`, `x509`, `unknown` (from `gpgsig` or `gpgsig-sha256`) |
+| has_mergetag | BOOLEAN | |
+| extra_headers | VARCHAR | names of other headers, comma-separated, else NULL |
+| size | INTEGER | object size in bytes |
+
+- Signatures are not stored; the object is in the mirror.
+- Sort: `commit_oid`. Cardinality: golang/go 73,706; Linux about 1.51 million (default
+  branch, published count).
+- Access: by id, joins to parents, time range scans. Incremental: new ids only.
+
+### commit_parents (global, P1)
+
+| Column | Type | Notes |
+|---|---|---|
+| commit_oid | VARCHAR | |
+| idx | SMALLINT | 0 is the first parent |
+| parent_oid | VARCHAR | |
+
+- Key (`commit_oid`, `idx`). Cardinality: golang/go 73,706 − 1 root + 534 extra merge
+  parents = 74,239 (estimate, assuming two parents per merge); Linux about 1.52 million
+  (estimate).
+
+### repo_commits (repo-scoped, P1)
+
+| Column | Type | Notes |
+|---|---|---|
+| repo_id | UUID | |
+| commit_oid | VARCHAR | |
+| first_run | UUID | the crawl that first reached it |
+| shallow | BOOLEAN | a shallow boundary in this repository |
+
+- Which commits each repository reached. It is what makes global object tables scoped.
+- Key (`repo_id`, `commit_oid`). Cardinality: golang/go 73,706; a fork adds one row per
+  commit it shares.
+- There is no per-ref membership table (refs × commits, up to 567 × 73,706 = 41.8 million
+  rows for golang/go, estimate); "which branches contain X" is a recursive query or
+  `git branch --contains` on the mirror.
+
+### tags (global, P1)
+
+| Column | Type | Notes |
+|---|---|---|
+| tag_oid | VARCHAR | key |
+| target_oid | VARCHAR | |
+| target_type | VARCHAR | |
+| name | VARCHAR | with `name_raw` |
+| tagger_name, tagger_email, tagger_raw, tagger_ts, tagger_tz | | NULL when there is no tagger |
+| message | VARCHAR | with `message_raw` |
+| signature | VARCHAR | as commits |
+
+- Not in the brief's list; needed for annotated tags. Cardinality: golang/go 0; Linux at
+  most 955 (estimate).
+
+### trees (global, P1)
+
+| Column | Type | Notes |
+|---|---|---|
+| tree_oid | VARCHAR | key |
+| entry_count | INTEGER | |
+| size | INTEGER | raw bytes |
+| fsck_flags | VARCHAR | e.g. `hasDotgit,zeroPaddedFilemode`, else NULL |
+
+- Cardinality: golang/go 398,291; Linux about 8.15 million (estimate, 398,291 × 20.46).
+
+### tree_entries (global, P1)
+
+| Column | Type | Notes |
+|---|---|---|
+| tree_oid | VARCHAR | |
+| name | VARCHAR | with `name_raw BLOB` |
+| mode | VARCHAR | six-digit octal |
+| kind | VARCHAR | `file`, `exec`, `symlink`, `tree`, `gitlink`, `other` |
+| target_oid | VARCHAR | |
+
+- Key (`tree_oid`, `name`). Written once per new tree.
+- Sort: `tree_oid`, then Git's entry order. The largest table.
+- Cardinality: golang/go 23,052,692; Linux about 472 million (estimate, 23,052,692 × 20.46).
+- Access: `files_at`, "which trees contain blob X" (scan on `target_oid`).
+
+### blobs (global, P1)
+
+| Column | Type | Notes |
+|---|---|---|
+| blob_oid | VARCHAR | key |
+| size | BIGINT | |
+| scanned | BOOLEAN | false when larger than `blob_scan_bytes` |
+| is_binary | BOOLEAN | go-enry `IsBinary` on the content; NULL when not scanned |
+| utf8_valid | BOOLEAN | NULL when not scanned |
+| line_count | BIGINT | newline count, plus one for a last line without a newline; NULL for binary |
+| lfs_oid | VARCHAR | the pointer's sha256, else NULL |
+| lfs_size | BIGINT | else NULL |
+
+- In Phase 1 `is_binary` uses Git's rule (a NUL in the first 8,000 bytes), the same rule
+  go-enry uses (not verified line by line); go-enry arrives in Phase 2.
+- Cardinality: golang/go 258,669; Linux about 5.29 million (estimate).
+
+### blob_contents (global, P2, optional)
+
+| Column | Type | Notes |
+|---|---|---|
+| blob_oid | VARCHAR | key |
+| text | VARCHAR | the content; only valid UTF-8, not binary, at most `lake.content.max_bytes` |
+
+- `lake.content.scope`: `baseline` (default; blobs of the baseline tree), `all`, `none`.
+  golang/go `baseline` is at most 16,513 rows.
+
+### file_versions (global, P2)
+
+| Column | Type | Notes |
+|---|---|---|
+| path | VARCHAR | with `path_raw` |
+| blob_oid | VARCHAR | |
+| mode | VARCHAR | |
+| language | VARCHAR | go-enry; NULL when unknown |
+| is_vendor, is_generated, is_test, is_documentation | BOOLEAN | go-enry |
+| symlink_target | VARCHAR | for `120000`, else NULL |
+
+- Key (`path`, `blob_oid`, `mode`). Built from the new side of `changes` rows and from the
+  whole tree of root commits.
+- Cardinality: golang/go 266,398 (measured distinct path and blob in changes); Linux about
+  5.45 million (estimate).
+
+### changes (global, P2)
+
+| Column | Type | Notes |
+|---|---|---|
+| commit_oid | VARCHAR | |
+| parent_idx | SMALLINT | 0 first parent; NULL for a root commit |
+| status | VARCHAR | `A`, `D`, `M`, `T` |
+| path | VARCHAR | with `path_raw` |
+| old_mode, new_mode | VARCHAR | |
+| old_oid, new_oid | VARCHAR | NULL on the absent side |
+
+- Key (`commit_oid`, `parent_idx`, `path`). Global because a diff is a function of two trees.
+- Cardinality: golang/go 295,968 for non-merge commits; Linux about 6.06 million (estimate).
+
+### change_renames (global, P4)
+
+`commit_oid`, `parent_idx`, `status` (`R` or `C`), `old_path`, `new_path`, `score SMALLINT`,
+`method VARCHAR` (for example `diff-tree -M50% -C renameLimit=1000`), `git_version`. Key
+(`commit_oid`, `parent_idx`, `new_path`, `method`).
+
+### submodules (global, P2)
+
+`gitmodules_blob_oid`, `name`, `path`, `url` (normalized, credentials stripped), `branch`.
+Key (`gitmodules_blob_oid`, `name`).
+
+### languages (dimension, P2)
+
+`language VARCHAR` key, `type VARCHAR` (programming, markup, data, prose), `grp VARCHAR`,
+`linguist_version VARCHAR`. Written from go-enry's data once per ahto build; a few hundred
+rows (count not verified).
+
+### lines
+
+Not a table. One row per line would be about 77.6 million rows for golang/go history
+(estimate: 258,669 blobs × an assumed 300 lines per blob; the 300 is an assumption) and about
+1.6 billion for Linux (estimate, same assumption), while the bytes are already in the mirror.
+Line counts are `blobs.line_count`; line text comes from `blob_contents` or the mirror;
+search uses `git grep` on the mirror or `blob_contents`.
+
+### Analysis tables (P3)
+
+All analysis rows are keyed by `blob_oid` and `parser_version_id`: a blob is analyzed once
+per parser version, whichever path or commit holds it. Spans are byte offsets plus 1-based
+lines.
+
+`comments`:
+
+| Column | Type | Notes |
+|---|---|---|
+| blob_oid, parser_version_id | VARCHAR | |
+| idx | INTEGER | order in the file |
+| kind | VARCHAR | `line`, `block`, `doc` |
+| start_byte, end_byte, start_line, end_line | INTEGER | |
+| text | VARCHAR | at most 4 KiB |
+| truncated | BOOLEAN | |
+| symbol_idx | INTEGER | the symbol a doc comment belongs to, else NULL |
+
+`symbols`:
+
+| Column | Type | Notes |
+|---|---|---|
+| blob_oid, parser_version_id | VARCHAR | |
+| idx | INTEGER | |
+| kind | VARCHAR | from `@definition.<kind>`: function, method, class, interface, type, constant, variable, module, ... |
+| name | VARCHAR | |
+| container | VARCHAR | enclosing symbol names joined with `.`, else NULL |
+| start_byte, end_byte, start_line, end_line | INTEGER | |
+| name_start_byte | INTEGER | |
+| body_hash | VARCHAR | FNV-1a 64 (`hash/fnv`) of the body with whitespace runs collapsed, hex |
+| doc | VARCHAR | `@doc` text, at most 4 KiB |
+
+`imports`: `blob_oid`, `parser_version_id`, `idx`, `kind` (`import`, `include`, `require`,
+`use`), `path VARCHAR` (as written), `alias VARCHAR`, `start_line INTEGER`.
+
+`references`:
+
+| Column | Type | Notes |
+|---|---|---|
+| blob_oid, parser_version_id | VARCHAR | |
+| idx | INTEGER | |
+| kind | VARCHAR | from `@reference.<kind>`: call, type, class, implementation, ... |
+| name | VARCHAR | |
+| start_byte, end_byte, start_line | INTEGER | |
+| resolution | VARCHAR | `none`, `local` (locals.scm, same scope), `same_file` (a symbol of the same blob by name), `import_name` (matches an import alias) |
+| target_symbol_idx | INTEGER | for `local` and `same_file`, else NULL |
+| confidence | DOUBLE | `local` 0.9, `same_file` 0.6, `import_name` 0.5, `none` 0 |
+
+`call_candidates` is a view: `references` where `kind = 'call'`. There is no verified call
+graph. A verified one needs a type checker per language (for Go, `go/types` over a whole
+module at one commit), which is outside this plan.
+
+`analysis_runs` (the cache):
+
+| Column | Type | Notes |
+|---|---|---|
+| blob_oid | VARCHAR | |
+| language | VARCHAR | |
+| parser_version_id | VARCHAR | |
+| config_hash | VARCHAR | hash of the analysis settings that change output |
+| status | VARCHAR | `ok`, `parse_errors`, `error`, `timeout`, `skipped_binary`, `skipped_size`, `skipped_vendor`, `skipped_generated` |
+| error_nodes | INTEGER | tree-sitter ERROR and MISSING nodes |
+| error | VARCHAR | |
+| duration_us | BIGINT | |
+| run_id | UUID | |
+
+Key and cache key: (`blob_oid`, `language`, `parser_version_id`, `config_hash`). A blob with a
+row for the current key is not analyzed again.
+
+`parser_versions`:
+
+| Column | Type | Notes |
+|---|---|---|
+| parser_version_id | VARCHAR | SHA-256 hex of the other columns |
+| language | VARCHAR | |
+| backend | VARCHAR | `go-tree-sitter` today; the registry allows another |
+| backend_version | VARCHAR | Go module version |
+| abi_version | INTEGER | |
+| grammar_name, grammar_version | VARCHAR | |
+| query_hash | VARCHAR | SHA-256 of the tags, locals and comment query files |
+| analysis_version | INTEGER | ahto's own extraction code version, bumped on output changes |
+
+Analysis cardinality is analyzed blobs times rows per blob. For golang/go at most 258,669
+blobs are analyzed; with an assumed 20 symbols per blob that is at most 5.2 million symbol rows
+(estimate; benchmark B8 measures the real average).
+
+`symbol_lineage` (P5): `commit_oid`, `parent_idx`, `old_blob_oid`, `old_symbol_idx`,
+`new_blob_oid`, `new_symbol_idx`, `outcome` (`matched`, `added`, `deleted`), `method`,
+`confidence DOUBLE`, `parser_version_id`.
+
+### Size of a per-commit file list, for the record
+
+golang/go: 567,332,465 rows (measured), 24.6 times `tree_entries`. Linux: at least
+1,508,063 commits × 7,697 files per commit (the golang/go average) = 11.6 billion rows
+(estimate, a lower bound since Linux trees are larger). This is why the plan has none.
+
+## Incremental and dedup design
+
+### URL normalization and identity
+
+`NormalizeURL` returns the fetch URL (credentials stripped) and the identity key:
+
+1. Trim spaces; reject control characters and NUL.
+2. A path with no scheme and no scp-like colon (or `file://`) is local: made absolute and
+   cleaned. Identity key `file:` plus the path.
+3. scp-like syntax (`[user@]host:path` with no slash before the first colon) becomes
+   `ssh://[user@]host/path`, as Git reads it.
+4. `transport::address` (remote helpers, including `ext::`) is rejected.
+5. Parse as a URL: lowercase scheme and host, drop the default port (https 443, http 80,
+   ssh 22, git 9418), resolve dot segments, uppercase percent escapes, decode escapes of
+   unreserved characters (the rules of Git's `url_normalize`).
+6. Userinfo is removed from the fetch URL and handed to the credential path (see
+   [Security](#security)). It is never stored.
+7. The identity key is host plus path with a trailing `/` and then a trailing `.git` removed.
+   The scheme is not part of it, so `https://github.com/golang/go` and
+   `git@github.com:golang/go.git` are one repository with two remotes. Path case is kept.
+8. `insteadOf` is not applied (global config is off). `--as` overrides identity when the rule
+   is wrong for a host.
+
+### Dedup across repositories and branches
+
+- Global object tables hold each id once per lake. The seen index answers "do we have it".
+- Each repository has its own mirror, so a fork is fetched in full by Git, but its objects
+  that the lake already has are dropped before parsing. Mirrors sharing objects through
+  alternates is an open question (Phase 4).
+- `repo_commits` records membership; refs record tips.
+
+### The seen index
+
+One file per object kind and hash length, `index/<kind>-<sha1|sha256>-<seq>.seen`:
+
+| Offset | Field |
+|---|---|
+| 0 | magic `AHTOSEEN` (8 bytes) |
+| 8 | version, uint16, 1 |
+| 10 | hash length, uint8 (20 or 32) |
+| 11 | kind, uint8 (commit, tree, blob, tag) |
+| 12 | count, uint64 |
+| 20 | fanout, 256 × uint64: number of ids whose first byte is at most i |
+| 2068 | sorted binary ids, count × hash length |
+
+- Lookup: fanout bucket, then binary search. The file is memory-mapped on unix
+  (`syscall.Mmap`) and read with `ReadAt` elsewhere.
+- At publish the old file and the sorted new ids are merged into a new file in one streaming
+  pass; the manifest names it; the old one is deleted by recovery later.
+- Size: golang/go trees 398,291 × 20 bytes = 7.97 MB; Linux trees about 163 MB (estimate).
+  Rewriting it every crawl is linear in the lake; B3 measures it, and a base plus deltas
+  layout replaces it only if B3 shows the rewrite dominates.
+- `storage verify` checks that each seen file equals the set of ids in its table.
+
+### Listing new objects
+
+- **Initial crawl** of a repository whose fresh mirror holds only selected refs:
+  `git cat-file --batch-all-objects --batch-check='%(objectname) %(objecttype) %(objectsize)'
+  --unordered`. Unordered is pack order, which reads faster.
+- **Later crawls:** `git rev-list --objects --no-object-names <new tips> --not <complete
+  tips>`. Complete tips are the published, non-shallow tips of this repository, listed in the
+  manifest. `rev-list` may list objects the lake already has (it stops at commits, not at
+  every shared tree), so the seen index filters its output.
+- **Reading:** one `git cat-file --batch-command --buffer` process. ahto writes `info <oid>`
+  or `contents <oid>` lines and a `flush` every 1,000 commands, then reads the answers in
+  order. This bounds the pipe buffers on both sides.
+
+### Idempotency
+
+- A crawl with no ref change writes one `crawl_runs` row and nothing else (snapshot ids are
+  content hashes).
+- A crawl repeated after a crash redoes the same work: the mirror may be ahead of the lake,
+  but the negatives come from the manifest, and rows already published are filtered by the
+  seen index.
+- Property test: for a generated history, crawling it in k steps gives the same rows as one
+  crawl of the end state (`TestIncrementalEqualsFull`), ignoring `run_id` and `first_run`.
+
+### Concurrent crawls
+
+One writer per lake. `crawl -j N` fetches N repositories in parallel (fetch is the slow part)
+and publishes them one at a time inside the process. Two `ahto` processes on one lake: the
+second fails at once with `ErrLocked` (exit 75) or waits `--lock-timeout`. Readers take no
+lock. Publishing from several processes with an optimistic manifest check is Phase 4.
+
+### Rewritten history and garbage collection
+
+- Rewritten history: see [force-pushes](#ref-updates-and-force-pushes). Old objects stay;
+  `repo_commits` keeps their membership; a view `reachable_now(repo)` walks from the current
+  snapshot's tips.
+- Mirror maintenance: `gc.auto=0`, so Git never collects during a crawl. `storage gc` runs
+  `git gc` on each mirror under the lake lock; keep refs make it safe.
+- Lake garbage collection (Phase 2): files that no retained manifest names are deleted.
+  Deleting objects that no repository reaches (after `repo rm` or keep-ref pruning) is
+  Phase 4, by a reachability pass over `repo_commits`, refs and keep refs.
+
+### Analysis cache key
+
+(`blob_oid`, `language`, `parser_version_id`, `config_hash`), where `parser_version_id` hashes
+the backend, its version, the ABI version, the grammar and its version, the query file hash
+and ahto's analysis version. A new grammar version re-analyzes only that language.
+
+## Storage layout, transactions and recovery
+
+### Layout
+
+```
+<lake>/
+  LAKE                      marker: {"lake_id": "<uuid>", "format": 1}
+  lock                      flock target
+  manifest/current          one line: the current manifest file name
+  manifest/m-00000042.json  numbered manifests
+  git/<repo_id>.git/        bare mirrors
+  data/<table>/<seq>-<run_id>-<i>.parquet   immutable data files
+  index/<kind>-<format>-<seq>.seen          seen index files
+  runs/<run_id>/            staging of a run in progress, and its log
+  tmp/                      scratch, and DuckDB's temp_directory for spills
+```
+
+`lake.dir` defaults to `$XDG_DATA_HOME/ahto/lake`, else `$HOME/.local/share/ahto/lake`. The
+whole lake is opened through `os.Root`, so no name from a repository can leave it; paths from
+repositories are never used as file names at all.
+
+### Manifest
+
+```json
+{
+  "format": 1,
+  "schema_version": 1,
+  "lake_id": "…",
+  "seq": 42,
+  "parent_seq": 41,
+  "created_ts": 1795440000000000,
+  "run_ids": ["…"],
+  "tables": {
+    "commits": [{"path": "data/commits/00000042-….parquet", "rows": 73706, "bytes": 0}]
+  },
+  "seen": {"commit-sha1": "index/commit-sha1-00000042.seen"},
+  "repos": {
+    "<repo_id>": {"last_snapshot": "…", "complete_tips": ["…"], "removed": false}
+  },
+  "checksum": "sha256 of the document with this field empty"
+}
+```
+
+(The `…` and `0` values above stand for real values written by the crawl.)
+
+### Publish, in order
+
+1. Close every writer (the footer is written), fsync each staged file.
+2. Rename each staged file into `data/<table>/` and each seen file into `index/`
+   (`os.Root.Rename`, same file system).
+3. Write `manifest/m-<seq>.json.tmp`, fsync, rename to `m-<seq>.json`, fsync `manifest/`.
+4. Write `manifest/current.tmp`, fsync, rename over `current`, fsync `manifest/`. This rename
+   is the commit point.
+5. Delete `runs/<run_id>/`.
+
+### Recovery
+
+Run under the lock at the start of every writing command:
+
+1. Read `current`. If it is missing or its manifest fails the checksum, use the highest
+   numbered manifest that passes, and rewrite `current`.
+2. Delete `runs/*` and `tmp/*` (a run in progress cannot exist: we hold the lock).
+3. Delete files in `data/` and `index/` that neither of the last 2 manifests names and that
+   are older than 1 hour. The grace period protects readers in other processes that opened an
+   older manifest.
+4. Delete manifests older than the last 2 and older than 1 hour.
+
+Mirrors need no recovery: a fetch that died leaves Git's own state, and the next crawl
+fetches again.
+
+### Writers and memory
+
+Rows stream into one `parquet.Writer[T]` per table per run. Memory is bounded by the row group
+(122,880 rows) and the page buffers (256 KiB per column, parquet-go's default); for
+`tree_entries` at about 100 bytes per row that is about 12 MiB per writer (estimate). A run
+rolls to a new file at `lake.parquet.max_file_rows`. Nothing holds a whole table in memory.
+
+### Schema versioning
+
+- `SchemaVersion` (Go constant, starting at 1) is in every file's `KV_METADATA` and in the
+  manifest.
+- Adding a nullable column is a minor change: old files lack it, and views read with
+  `union_by_name=true`, which fills NULL.
+- Renaming, removing or retyping a column bumps the major version; `storage migrate`
+  rewrites the files through DuckDB in one new manifest. ahto refuses to write to a lake with
+  a newer schema version than it knows.
+
+### Compaction
+
+`storage compact [table]` rewrites a table's files into sorted files of about
+512 MB with `COPY (SELECT * FROM read_parquet([...]) ORDER BY <key>) TO ...`, then publishes a
+manifest that replaces the old file list. Phase 2 compacts when a table has more than 64
+files; the policy is tuned in Phase 4.
+
+### Own manifest versus DuckLake
+
+DuckLake 1.0 solves the same problem with a catalog database. With DuckDB linked into `ahto`,
+cgo is no longer a reason against it, so the comparison is on merit:
+
+- For DuckLake: snapshots, time travel and multiple writers come with it, and other DuckDB
+  clients can read the lake by attaching the catalog.
+- Against it, for now: DuckLake is a DuckDB extension. Whether it can be linked into the
+  binary rather than installed at run time is not verified, and an install at run time
+  breaks the packaging constraint (Architecture). It adds a second catalog next to the
+  object model this RFC needs anyway (global objects, repo membership, seen index). Its
+  writes go through DuckDB, so the crawl would lose the bounded streaming writer or write
+  Parquet first and register the files afterwards.
+- The own manifest is a few hundred lines of Go with one commit point (the `current`
+  rename), and its recovery is specified above.
+
+Decision: keep the own manifest. A Phase 2 spike registers one Phase 1 lake's files in a
+DuckLake catalog (`ducklake_add_data_files`, not verified for 1.0) and records whether the
+extension can be linked statically. DuckLake is adopted in Phase 5 only if the spike shows
+both, and only if multi-writer lakes or object storage are wanted.
+
+## Parsing architecture (Phase 3)
+
+### Options
+
+cgo is available in every build (owner, 2026-11-23), so the options are compared on merit.
+
+| Option | cgo | Status (2026-11-23) | Decision |
+|---|---|---|---|
+| `tree-sitter/go-tree-sitter` v0.24.0 | yes | official; reference C runtime; upstream grammars and `tags.scm`; last tag 2024-10-14; core is v0.27.2 with ABI 15 | default backend |
+| smacker/go-tree-sitter | yes | stale since 2024-08-27 | no |
+| gotreesitter v0.58.0 | no | single-author port; 206 grammars, 34 "ccore"; correctness on smoke samples | not chosen; the registry keeps it possible |
+| Wasm grammars on wazero v1.12.0 | no | malivvan binding unmaintained | no |
+
+On merit:
+
+| Criterion | official go-tree-sitter | gotreesitter |
+|---|---|---|
+| Correctness | the reference parser; the grammars' own test corpora apply | a reimplementation; agreement with C shown only on smoke samples |
+| Grammar coverage | every upstream grammar that ships Go bindings, each a separate module | 206 bundled grammars |
+| Upkeep | tree-sitter organisation; the Go binding's last tag is 2024-10-14, 25 months old | one author, frequent releases |
+| Memory safety | C code in process; every object needs `Close()` | Go memory safety |
+| Speed | not measured (B8); cgo call overhead per node visited | not measured (B8) |
+| Build | needs a C compiler per target, which the release build has anyway | none |
+
+The official binding wins on correctness and on its grammars being the ones upstream tests,
+which decide whether ahto's symbols can be trusted. Its two costs are handled: C code on
+untrusted input runs in a child process (Security), and `Close()` is enforced by one
+wrapper in `src/analysis` that owns every tree, query and cursor and has a leak test.
+
+Whether go-tree-sitter v0.24.0 loads ABI 15 grammars is not verified. Phase 3 pins grammar
+versions the binding loads; if a needed grammar requires a newer binding, decision 2 applies:
+an issue or pull request upstream and a pinned older grammar until a release has the fix.
+
+### Registry
+
+```go
+// Package analysis.
+type Parser interface {
+    Language() string
+    Version() ParserVersion
+    Parse(ctx context.Context, src []byte) (Result, error)
+}
+
+type Result struct {
+    Comments   []Comment
+    Symbols    []Symbol
+    Imports    []Import
+    References []Reference
+    ErrorNodes int
+}
+
+func Register(p Parser)                          // panics on a duplicate language, like adapters.Register
+func For(language string) (Parser, bool)
+```
+
+A grammar is registered only after `TestExtraction/<language>` passes: on a corpus per
+language (the grammar repository's own test corpus, plus golang/go files for Go), the
+extracted comments, symbols, imports and references equal checked-in golden files, and the
+grammar's corpus parses to its expected trees. Phase 3 starts with Go, Python, JavaScript,
+TypeScript, Rust, Java, C and C++, and only those that pass ship.
+
+### Extraction
+
+- Language: go-enry `GetLanguage(path, content)` on `file_versions`; vendored and generated
+  files are skipped by default (`analysis_runs.status` says so).
+- Binary blobs are skipped. Invalid UTF-8 is parsed anyway (tree-sitter works on bytes); text
+  columns follow the bytes rule.
+- Blobs above `lake.analysis.max_bytes` (default 1 MiB) are skipped; a parse longer than
+  `lake.analysis.timeout` (default 5 s) is cancelled and recorded as `timeout`.
+- Comments come from each grammar's comment node types; symbols and references from
+  `tags.scm` captures; scopes from `locals.scm`; imports from a small query file per language
+  kept in ahto (`src/analysis/queries/<language>/imports.scm`).
+- Every tree, query and cursor is closed after use (both backends need it).
+- Work is parallel over blobs with `errgroup`, `GOMAXPROCS` workers, one parser per worker.
+
+### Parser versioning
+
+`parser_version_id` changes when any part of the parser changes, so old rows stay valid for
+their version and new rows are written next to them. Views pick the newest version per
+language by default; `--parser-version` picks another.
+
+## Query engine (`query sql` and `query tables` in Phase 1, the rest in Phase 2)
+
+### Commands
+
+| Command | Does |
+|---|---|
+| `query sql "<SQL>"` | runs SQL, prints with `-o` |
+| `query file <path.sql>` | runs every statement of a file, prints the last result |
+| `query explain "<SQL>"` | `EXPLAIN ANALYZE` through the existing `duckdb.Profile` |
+| `query tables` | each view with its file count and row count from the manifest |
+| `query schema [table]` | columns, types and the one-line description of each column |
+| `query export --format json\|csv\|parquet --out <path> "<SQL>"` | through DuckDB `COPY`; Parquet uses the canonical codec list |
+
+### Views
+
+At start the engine reads `manifest/current` once and creates, in an in-memory DuckDB:
+
+```sql
+CREATE VIEW commits AS
+  SELECT * FROM read_parquet(['<lake>/data/commits/…', ...], union_by_name = true);
+```
+
+for every table, plus macros `files_at(tree)`, `commits_of(repo_id)`,
+`head_files(repo_id)`, `reachable_now(repo_id)`, and `ts(col)` / `tz(col)` helpers. File
+lists come from the manifest, never from a glob, so a half-written run is never read. That
+DuckDB views over `read_parquet` with explicit file lists behave as needed is a Phase 2 test;
+the research did not verify it live.
+
+### Scoping
+
+`--repo R`, `--snapshot S` and `--at REF|OID` create temporary views with the same names that
+filter the global tables through `repo_commits` and the chosen snapshot, so the user's SQL
+does not change. The scope values are bound as literals by ahto after validation (UUID or
+hex), never pasted from free text.
+
+### Safety
+
+The query engine runs the user's own SQL on the user's own machine. For the MCP tools of
+Phase 5 the engine opens with external access off, the allowed directories limited to the
+lake, and the configuration locked. The exact DuckDB settings (`enable_external_access`,
+`allowed_directories`, `lock_configuration`) are not verified and are pinned by a test then.
+
+### MCP and serve
+
+`serve` stays the one server and keeps serving `/mcp`. `mcp tools` prints the same list as
+`mcp-tools` does today. Lake tools are a `SourceService` proto (list repositories, files at a
+ref, history of a path, symbols, read-only SQL with a row limit) served as a `protocol.Local`
+backend in Phase 5, so they show up on MCP, JSON-RPC, REST and gRPC alike,
+as every tool in ahto does. A separate stdio MCP server is not planned.
+
+## Security
+
+### Threat model
+
+Repositories are untrusted: their refs, object contents, paths, `.gitmodules`, LFS pointers
+and sizes may be hostile. The user's environment and config may contain Git settings that
+change behavior (hooks, helpers, `insteadOf`, proxies). Credentials must never reach the
+lake, logs, process lists or the mirror config.
+
+ahto never checks out a working tree and never runs Git inside a repository it did not
+create: every command uses `--git-dir=<lake mirror>` or a URL.
+
+### Minimum Git version
+
+2.42.0. `ahto doctor` runs `git version` and:
+
+| Found | Result |
+|---|---|
+| below 2.42.0 | error: "Git 2.42.0 or newer is needed (found X)" |
+| 2.56.1 or newer, or a version in the known patched list | ok |
+| 2.42.0 or newer, not known patched | warning: may lack the fix for CVE-2026-111760; upgrade to 2.56.1 |
+
+The patched list starts with 2.50.2, 2.55.1 and 2.56.1; the backport versions between them
+are copied from the Git security advisory in Phase 1 into `src/git/version.go`, with the
+advisory URL and the date it was read. Local Git on 2026-11-23 was 2.55.0, which gets the
+warning. `crawl` refuses to run below 2.42.0.
+
+### Environment of every git process
+
+Built from scratch, not inherited. Every variable starting with `GIT_` is dropped (including
+`GIT_DIR`, `GIT_WORK_TREE`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`, `GIT_EXEC_PATH`,
+`GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_SSH`, `GIT_ASKPASS`, `GIT_TRACE*`).
+
+Kept from the parent: `PATH`, `HOME`, `SSH_AUTH_SOCK`, `TMPDIR`, and the proxy variables
+(`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `ALL_PROXY`, in both cases), which are redacted in
+logs.
+
+Set:
+
+| Variable | Value | Why |
+|---|---|---|
+| `LC_ALL` | `C` | stable messages to parse |
+| `GIT_CONFIG_NOSYSTEM` | `1` | no system config |
+| `GIT_CONFIG_SYSTEM` | `/dev/null` | same, for Git 2.32 and newer |
+| `GIT_CONFIG_GLOBAL` | `/dev/null` | no user config: no hooks path, helpers, `insteadOf` |
+| `GIT_TERMINAL_PROMPT` | `0` | never wait for a password |
+| `GIT_PROTOCOL_FROM_USER` | `0` | blocks protocols set to `user` |
+| `GIT_ALLOW_PROTOCOL` | `https:ssh:git`, plus `file` for a local path, plus `http` with `lake.git.allow_http` | allowlist; per git(1) it overrides `protocol.allow` |
+| `GIT_NO_LAZY_FETCH` | `1` | never fetch missing objects behind ahto's back |
+| `GIT_SSH_COMMAND` | `ssh -o BatchMode=yes`, or `lake.git.ssh_command` | no prompt; unknown host keys fail |
+| `GIT_ASKPASS` | the ahto binary | credentials, see below; only when a credential is configured |
+
+### Config on every call (`-c`)
+
+| Setting | Value |
+|---|---|
+| `core.hooksPath` | `/dev/null` |
+| `protocol.allow` | `never` |
+| `protocol.https.allow`, `protocol.ssh.allow`, `protocol.git.allow` | `always` |
+| `protocol.file.allow` | `always` for a local crawl target, else not set |
+| `protocol.http.allow` | `always` only with `allow_http` |
+| `protocol.ext.allow` | `never` |
+| `transfer.fsckObjects`, `fetch.fsckObjects` | `true` (`false` with `--no-fsck`) |
+| `core.fsmonitor` | `false` |
+| `safe.bareRepository` | `explicit` |
+| `gc.auto` | `0` |
+| `maintenance.auto` | `false` |
+| `fetch.recurseSubmodules`, `submodule.recurse` | `false` |
+| `credential.helper` | empty (clears every helper) |
+| `diff.renameLimit` | `lake.history.rename_limit` (Phase 4) |
+
+`core.fsmonitor` and `safe.bareRepository` were not verified line by line in the docs; a Phase
+1 test checks that a hostile repository-local setting has no effect. With fsck on, some old
+public repositories may fail to fetch (zero-padded modes are a known case); how common that
+is was not verified, so `--no-fsck` exists and is recorded in `crawl_runs.fsck`.
+
+### Local paths
+
+A local path is untrusted like a URL: ahto reads it only with `ls-remote` and `fetch` (which
+run `upload-pack` in it) under the same environment, and never runs other commands inside it.
+Whether `upload-pack` honours risky settings from that repository's own config is not
+verified; the Phase 1 hostile-repository tests include a local target with such settings.
+
+### Credentials
+
+- Userinfo in a URL is stripped before any Git call; the password is used for that run only
+  and a warning says to use config instead.
+- `lake.git.credentials` is a list of `{host, username, password}` where `password` is the
+  existing `adapters.Secret` (`env` or `file`). Nothing secret is stored in the config file.
+- Git gets credentials through `GIT_ASKPASS` set to the ahto binary itself, with
+  `AHTO_ASKPASS_MODE=1` and the values in `AHTO_ASKPASS_USERNAME` and
+  `AHTO_ASKPASS_PASSWORD` in the child environment only. `entrypoint/main.go` checks
+  `AHTO_ASKPASS_MODE` before `cli.Run`, prints the username for a `Username` prompt and the
+  password for a `Password` prompt, and exits. The secret is never on a command line (not in
+  `ps`), never in the mirror config, never in a table and never in a log. Git's exact prompt
+  text is not re-verified; the Phase 1 HTTP test proves the round trip.
+- Every URL in a log line or in Git's stderr goes through `Redact` (userinfo replaced by
+  `***`, query strings dropped).
+
+### Limits
+
+| Setting | Default | On breach |
+|---|---|---|
+| `lake.limits.blob_scan_bytes` | 16 MiB | blob recorded with `scanned=false` |
+| `lake.limits.max_refs` | 100,000 | crawl fails |
+| `lake.limits.max_path_bytes` | 4,096 | entry recorded, flagged `largePathname` |
+| `lake.limits.max_tree_entries` | 1,000,000 | crawl fails |
+| `lake.git.timeout` | 1 h per git command | command killed, crawl fails |
+
+Each git process runs in its own process group; on context cancellation ahto sends SIGTERM to
+the group, waits 10 s (`exec.Cmd.WaitDelay`), then SIGKILL, so `ssh` and helpers die too.
+
+### Paths from repositories
+
+Tree entry names are data. ahto never writes them to disk, so `..`, `.git` and absolute names
+cannot escape; they are stored and flagged (`hasDot`, `hasDotdot`, `hasDotgit`) as fsck names
+them.
+
+### Native code and the build
+
+Since 2026-11-23 `ahto` is a cgo binary (owner decision). Two consequences for security:
+
+- **C code handles untrusted input.** DuckDB reads only files ahto wrote, and in Phase 1 to 4
+  only the user's own SQL, so it runs in process. Tree-sitter parses hostile blobs, so from
+  Phase 3 parsing runs in child processes of the same binary (re-executed with a hidden
+  subcommand, as the askpass helper is), with the blob on stdin and the result on stdout,
+  under `lake.limits.blob_scan_bytes`, a per-blob timeout and a memory limit set by the
+  parent (`RLIMIT_AS` on Linux; the macOS mechanism is not verified). A crash or timeout
+  marks that blob `analysis_runs.status = 'error'`, and the parent starts a new worker. A
+  memory bug in a grammar then costs one blob, not the crawl or the lake. The Phase 5 MCP
+  tools run DuckDB on SQL from a client, so the lockdown settings under Query engine apply
+  there.
+- **The C toolchain joins the supply chain.** The C compiler and the C sources that
+  duckdb-go and the grammar modules bring are part of what a release is built from. Both are
+  pinned through `go.mod` and `go.sum` like any module; the compiler version is recorded in
+  `ahto version` and in the release notes. `govulncheck` does not see C code, so DuckDB and
+  tree-sitter security advisories are watched by hand, and their upgrades follow decision 2.
+
+Building: a native build needs only the host C compiler. A cross build needs a C cross
+compiler (`CC`, and `CXX` for DuckDB's C++) per target, for example `zig cc` or a target
+toolchain; which ones work with duckdb-go is not verified. The iohr CLI release pattern
+(SDK ADR 0010) builds each target natively on its own runner, which avoids cross compilers;
+that is the expected route. A static Linux binary needs musl; whether DuckDB builds and runs
+correctly against musl is not verified. Native code planned later (eBPF) follows the same
+rules: its own child process where it touches untrusted input, pinned sources, native builds
+per target.
+
+## Performance and benchmarks
+
+No target numbers are set before measurement. Each benchmark records the machine (CPU, cores,
+RAM, disk, OS), Git version, ahto commit, Go and C compiler versions. End-to-end benchmarks run 5 times and
+report the median; Go micro benchmarks use `b.Loop` and are compared with `benchstat`.
+
+| Id | What | Measures |
+|---|---|---|
+| B1 | full crawl of golang/go pinned at `4f55df07` | wall time, peak RSS, lake bytes per table, mirror bytes |
+| B2 | crawl again with no change | wall time (expected to be dominated by `ls-remote`) |
+| B3 | incremental crawl: golang/go at an older commit, then at `4f55df07` | wall time, seen index rewrite time |
+| B4 | seen index lookups | ns per lookup, hit and miss, 1M and 10M ids |
+| B5 | `cat-file --batch-command --buffer` against `--batch-all-objects` on the same objects | objects per second |
+| B6 | query latency: commits by author, `files_at` at HEAD, history of one path; hex against binary ids | median latency; `files_at` against `git ls-tree -r` (the `tree_files` trigger) |
+| B7 | full crawl of torvalds/linux pinned at `b6a9fa34` (Phase 4) | wall time, peak RSS, lake bytes against pack bytes |
+| B8 | parsing throughput per language (Phase 3) | bytes per second, symbols per blob, error node rate |
+
+Reference measurements already taken (2026-11-23, not targets): blobless clone of golang/go
+10 s; `diff-tree --stdin` over all commits 10.6 s; a Python object scan 75 s.
+
+Results go into this RFC under a dated section; `mise run bench` gains the Go micro
+benchmarks.
+
+## Roadmap
+
+### Phase 1: Git core lake
+
+Scope: `src/git`, `src/lake`, `src/crawl`, a small `src/query`; `crawl`, `repo list|show|rm`,
+`storage status`, `query sql`, `query tables`, `doctor`, `version`, `completion`,
+`mcp tools`; tables repositories, remotes, crawl_runs,
+snapshots, refs, ref_updates, commits, commit_parents, repo_commits, tags, trees,
+tree_entries, blobs; seen index; manifest and recovery; security; streaming Parquet writer;
+codec fold. Minimum Git 2.42.0.
+
+Acceptance:
+
+- Crawling a local fixture and golang/go produces row counts equal to Git as the oracle
+  (`git rev-list --objects --all | git cat-file --batch-check` counts per type; `ls-tree`
+  per tree for a sample of 1,000 trees; `git log --format` for every commit header).
+- A second crawl with no change writes only a `crawl_runs` row.
+- Incremental equals full (property test); a force-push is recorded as `forced` and the old
+  commits stay.
+- A crash at each publish step (test hook) leaves a lake that recovers to the previous or the
+  new manifest, never a mix.
+- Hostile repository tests pass (below); the credential test finds no secret in any lake
+  file or log.
+- `doctor` errors below 2.42.0 and warns without the CVE fix.
+- The release build (`CGO_ENABLED=1`, one binary) builds on the host; every Parquet file is
+  read back by DuckDB in a test, and `query tables` row counts equal the manifest's.
+- `doctor` reports the Git found and the linked DuckDB version.
+- `mise run check` passes. B1 and B2 are recorded.
+
+### Phase 2: query engine and history views
+
+Scope: the rest of `src/query`; `query file|explain|schema|export`, `files`, `inspect`, `history`, `storage
+compact|gc|verify`; tables changes, file_versions, languages, blob_contents, submodules;
+go-enry; export; the DuckLake spike (Storage).
+
+Acceptance: `files --at` equals `git ls-tree -r` for 100 commits; `history <path>` equals
+`git log --no-renames --format=%H -- <path>` along first parents for 20 paths; every table is
+listed by `query tables` with manifest row counts; export round-trips JSON, CSV and Parquet;
+`storage verify` passes on B1's lake; compaction keeps row counts and checksums of sorted
+content; B3 to B6 recorded.
+
+### Phase 3: parsing
+
+Scope: `src/analysis`, registry, the official go-tree-sitter backend, parse worker child
+processes, golden extraction tests, comments, symbols, imports, references, analysis_runs,
+parser_versions; `index`, `code`, `search`.
+
+Acceptance: `TestExtraction` passes for every shipped language; a worker killed mid-blob
+marks only that blob as an error and the run completes; a leak test shows no tree-sitter
+object left open after 10,000 parses; Go symbols at golang/go HEAD match
+`go doc`-visible top-level declarations of 20 packages; a second `index` run analyzes zero
+blobs; changing a query file re-analyzes only that language; B8 recorded.
+
+### Phase 4: scale and rewrites
+
+Scope: keep-ref pruning, unreachable object GC, publish from several processes, change_renames,
+B7 on Linux, compaction policy, hosted SHA-256 repository test (GitLab with the flag on, if
+reachable), mirror alternates for forks.
+
+Acceptance: B7 completes with peak RSS recorded; GC after `repo rm` leaves no object only
+that repository reached; renames match `git log -M --name-status` for 100 commits; two
+processes publishing at once both succeed or one gets `ErrLocked`, never a lost update.
+
+### Phase 5: lineage, calls, MCP
+
+Scope: symbol_lineage, call_candidates view and `code calls`, `history --graph`, the
+`SourceService` proto as a `protocol.Local` backend, DuckDB lockdown for tools, DuckLake
+evaluation.
+
+Acceptance: lineage precision and recall measured on at least 200 hand-labelled golang/go
+symbol pairs and written here; the MCP tools list includes the source tools; a tool call
+cannot read a file outside the lake (test).
+
+## Phase 1 task breakdown
+
+Work happens on `main` in place; each chunk ends with a group of targeted tests.
+
+### 1. Git version, environment and doctor
+
+Files: `src/git/doc.go`, `src/git/runner.go`, `src/git/env.go`, `src/git/version.go`,
+`src/git/redact.go`, `cli/doctor.go`, `cli/version.go`.
+
+```go
+type Settings struct {
+    Binary      string        `yaml:"binary"`       // default "git"
+    Fsck        bool          `yaml:"fsck"`         // default true
+    AllowHTTP   bool          `yaml:"allow_http"`
+    AllowLocal  bool          `yaml:"allow_local"`  // default true
+    Timeout     time.Duration `yaml:"timeout"`      // default 1h
+    SSHCommand  string        `yaml:"ssh_command"`
+    Credentials []Credential  `yaml:"credentials,omitempty"`
+}
+
+type Runner struct { /* binary, env, config pairs, timeout */ }
+func NewRunner(s Settings, target Target) (*Runner, error)       // Target: remote kind (https, ssh, git, http, file)
+func (r *Runner) Command(ctx context.Context, gitDir string, args ...string) *exec.Cmd
+func (r *Runner) Run(ctx context.Context, gitDir string, stdin io.Reader, args ...string) ([]byte, error)
+
+type Version struct{ Major, Minor, Patch int }
+var MinVersion = Version{2, 42, 0}
+func ParseVersion(out string) (Version, error)    // "git version 2.55.0" and vendor suffixes
+func (r *Runner) Version(ctx context.Context) (Version, error)
+func CVEFixed(v Version) (fixed, known bool)
+
+func Redact(s string) string
+```
+
+Tests: `TestParseVersion` (Apple and distribution suffixes), `TestEnvDropsGit` (a parent
+`GIT_DIR`, `GIT_CONFIG_PARAMETERS` and `GIT_ASKPASS` never reach the child: a fake git script
+prints its environment), `TestConfigArgs`, `TestRedact`, `TestDoctor` with a fake git script
+printing 2.41.0 (error), 2.55.0 (warning), 2.56.1 (ok).
+
+Done: `doctor` and `version` work in the release build; the tests above pass.
+
+### 2. Object ids, ls-remote and selection
+
+Files: `src/git/oid.go`, `src/git/lsremote.go`, `src/git/url.go`, `src/crawl/select.go`.
+
+```go
+type Format uint8 // SHA1, SHA256
+type OID string
+func ParseOID(s string) (OID, Format, error)
+
+type HeadState uint8 // Normal, Detached, Empty, Dangling
+type Advertisement struct {
+    Format     Format
+    Head       HeadState
+    HeadTarget string
+    HeadOID    OID
+    Refs       []AdvertisedRef // Name, OID, Peeled
+}
+func ParseLsRemote(r io.Reader) (Advertisement, error)
+func (r *Runner) LsRemote(ctx context.Context, url string, patterns []string) (Advertisement, error)
+
+type Normalized struct{ FetchURL, IdentityKey, Scheme, Host, Path string; User *url.Userinfo }
+func NormalizeURL(raw string) (Normalized, error)
+
+type Selection struct{ Branches, Tags, Refs []string; Commits []git.OID; AllBranches bool; Baseline string }
+type Selected struct{ Refs []git.AdvertisedRef; Commits []git.OID; Baseline string }
+func selectRefs(a git.Advertisement, s Selection) (Selected, error)
+```
+
+Tests: `TestParseLsRemote` over the four HEAD states and SHA-256 output (fixtures made with
+`git init --object-format=sha256`), `TestLsRemotePatterns` against a local fixture,
+`TestSelectRefs` (table test of every flag combination and error), `TestNormalizeURL`
+(scp-like, default ports, `.git` and `/`, `ext::` rejected, userinfo stripped).
+
+Done: `crawl --dry-run` prints the selection for a local fixture and for golang/go.
+
+### 3. Streaming Parquet writer and codec fold
+
+Files: `src/adapters/parquet/writer.go`, `src/adapters/parquet/parquet.go` (Write rebuilt),
+later `src/adapters/duckdb/bulk.go` (use the shared list).
+
+```go
+type Writer[T any] struct { /* *os.File in the Root, *parquet.GenericWriter[T], tmp name */ }
+func Create[T any](s *Store, name string) (*Writer[T], error) // writes name+".tmp"
+func (w *Writer[T]) Write(rows ...T) (int, error)
+func (w *Writer[T]) Close() error  // flush, footer, fsync, rename to name
+func (w *Writer[T]) Abort() error  // close and remove the temporary file
+
+var Codecs = []string{"none", "snappy", "gzip", "zstd", "lz4_raw", "brotli"} // "uncompressed" and "lz4" accepted as aliases
+```
+
+The codec fold waits until the DuckDB work in progress has landed in `src/adapters/duckdb`;
+DuckDB's meaning of `lz4` is not verified and is checked then.
+
+Tests: `TestWriterStreams` (1,000,000 rows in batches, `Read` returns them), `TestWriterAbort`
+(no file left), `TestWriteUnchanged` (the existing `Write` tests pass unchanged),
+`TestCodecs` (each name writes and reads back).
+
+Done: existing parquet tests pass; the new ones pass.
+
+### 4. Lake layout, lock, manifest, recovery
+
+Files: `src/lake/settings.go`, `src/lake/layout.go`, `src/lake/lock_unix.go`
+(`//go:build unix`), `src/lake/lock_other.go` (`//go:build !unix`, returns an error),
+`src/lake/manifest.go`, `src/lake/recover.go`, `src/lake/run.go`, `cli/settings.go` (field
+`Lake lake.Settings \`yaml:"lake"\``, defaults, validation).
+
+```go
+var ErrLocked = errors.New("lake: another ahto process is writing this lake")
+
+type Lake struct { /* root *os.Root, lock file, current Manifest */ }
+func Open(ctx context.Context, s Settings, mode Mode) (*Lake, error) // Mode: Read or Write
+func (l *Lake) Current() Manifest
+func (l *Lake) Begin(ctx context.Context) (*Run, error)              // runs/<uuid v7>/
+func (r *Run) Table(name string) string                              // staging path for a table file
+func (r *Run) Publish(ctx context.Context, m ManifestChange) error
+func (r *Run) Abort() error
+
+type Manifest struct { Format, SchemaVersion int; LakeID string; Seq, ParentSeq int64; Tables map[string][]File; Seen map[string]string; Repos map[string]RepoState; Checksum string }
+func recoverLake(root *os.Root, now time.Time) error
+```
+
+Tests: `TestLockExclusive` (a second `Open` in write mode gets `ErrLocked`; `--lock-timeout`
+waits), `TestPublishCrash` (a hook fails after each publish step; reopening gives the old or
+the new manifest), `TestRecoverDeletesOrphans`, `TestManifestChecksum`, `TestLakeSettings`
+(defaults, `AHTO_LAKE_DIR`, validation).
+
+Done: the tests above pass under `-race`.
+
+### 5. Seen index
+
+Files: `src/lake/seen.go`, `src/lake/seen_unix.go`.
+
+```go
+type Seen struct { /* mmap or file, fanout, count, hashLen */ }
+func OpenSeen(root *os.Root, name string) (*Seen, error)
+func (s *Seen) Has(id []byte) bool
+func MergeSeen(root *os.Root, old *Seen, added [][]byte, out string) error // added is sorted, unique
+```
+
+Tests: `TestSeenRoundTrip`, `TestSeenMerge` (property: merge equals the sorted union),
+`BenchmarkSeenHas` (B4).
+
+### 6. Mirror, fetch and keep refs
+
+Files: `src/git/mirror.go`.
+
+```go
+func (r *Runner) InitMirror(ctx context.Context, dir string, f Format) error
+func (r *Runner) Fetch(ctx context.Context, gitDir, url string, refspecs []string, depth int) error
+func (r *Runner) ForEachRef(ctx context.Context, gitDir, prefix string) ([]LocalRef, error)
+func (r *Runner) UpdateRefs(ctx context.Context, gitDir string, updates []RefUpdate) error // update-ref --stdin -z
+func (r *Runner) IsAncestor(ctx context.Context, gitDir string, a, b OID) (bool, error)
+```
+
+Tests: `TestFetchFixture` (a local fixture with branches, annotated tags, a merge, a symlink
+and a gitlink), `TestKeepRefsSurviveForcePush`, `TestFetchCommitFallback`.
+
+### 7. Object stream and parsers
+
+Files: `src/git/catfile.go`, `src/git/revlist.go`, `src/git/objects.go`, `src/git/lfs.go`.
+
+```go
+type ObjectInfo struct{ OID OID; Type string; Size int64 }
+type Stream struct { /* cmd, stdin writer, stdout reader, pending queue */ }
+func (r *Runner) OpenStream(ctx context.Context, gitDir string) (*Stream, error) // cat-file --batch-command --buffer
+func (s *Stream) Each(ctx context.Context, ids iter.Seq[OID], want func(ObjectInfo) bool, fn func(ObjectInfo, []byte) error) error
+func (s *Stream) Close() error
+func (r *Runner) AllObjects(ctx context.Context, gitDir string, fn func(ObjectInfo) error) error
+func (r *Runner) RevListObjects(ctx context.Context, gitDir string, include, exclude []OID, fn func(OID) error) error
+
+type Commit struct { Tree OID; Parents []OID; Author, Committer Ident; Encoding string; Signature string; MergeTag bool; Extra []string; Message []byte }
+func ParseCommit(b []byte, f Format) (Commit, error)
+type TreeEntry struct{ Mode string; Name []byte; OID OID }
+func ParseTree(b []byte, f Format) iter.Seq2[TreeEntry, error]
+func ParseTag(b []byte, f Format) (Tag, error)
+func ParseLFSPointer(b []byte) (oid string, size int64, ok bool)
+```
+
+Tests: `FuzzParseTree` and `FuzzParseCommit` (the first fuzz tests in the repository; seeds
+from the fixture and from malformed inputs), `TestParseAgainstGit` (every commit of the
+fixture against `git log --format`), `TestStreamFlush` (more than 1,000 commands),
+`TestParseLFSPointer`.
+
+### 8. Ingest and the crawl command
+
+Files: `src/crawl/crawl.go`, `src/crawl/ingest.go`, `src/crawl/identity.go`,
+`src/lake/schema.go`, `cli/crawl.go`, `cli/repo.go`, `cli/storage.go` (status only),
+`cli/cli.go` (append the commands, `EnableShellCompletion`, the `mcp` group with
+`mcp-tools` as a hidden alias), `entrypoint/main.go` (askpass check before `cli.Run`),
+`src/git/askpass.go`, `src/query/query.go` and `cli/query.go` (`query sql`, `query tables`:
+an in-memory database opened with `duckdb.Open`, one view per manifest table, no new DuckDB
+helpers).
+
+```go
+const SchemaVersion = 1
+type CommitRow struct { CommitOID string `parquet:"commit_oid"`; /* one field per column */ }
+// ... one row struct per Phase 1 table
+
+type Options struct { Selection Selection; Depth int; Fsck bool; As string; LockTimeout time.Duration; DryRun bool; Parallel int }
+type Result struct { RepoID, SnapshotID string; Status string; NewCommits, NewTrees, NewBlobs, NewTags int64 }
+func Crawl(ctx context.Context, l *lake.Lake, r *git.Runner, url string, o Options) (Result, error)
+```
+
+Tests: `TestCrawlFixture` (Git as the oracle for every table), `TestCrawlIdempotent`,
+`TestIncrementalEqualsFull`, `TestForcePush`, `TestEmptyRepository`, `TestDetachedHead`,
+`TestDanglingHead`, `TestSHA256Fixture`, `TestHostileRepository` (a repository-local hook,
+`core.fsmonitor`, `core.sshCommand` and an `ext::` URL in `.gitmodules` never run: each would
+create a marker file; a parent `GIT_DIR` is ignored), `TestCredentialsNeverStored` (an
+`httptest` server running `git http-backend` through `net/http/cgi` with basic auth;
+compression `none` for the test lake; every file under the lake and the captured log is
+searched for the password), `TestParquetReadByDuckDB` (every table of the fixture lake read
+through `src/query`, with row counts equal to the manifest's), `TestQueryTables`,
+`TestMCPAlias`. Tests that need Git skip with a message when Git is older than 2.42.0 or
+missing. The release build is checked once on the host for a dynamic dependency on a DuckDB
+shared library (`otool -L` on macOS, `ldd` on Linux); none is expected, which is not verified.
+
+Done: Phase 1 acceptance above; B1 and B2 written into this RFC.
+
+## Open questions and risks
+
+| Item | Kind | Note |
+|---|---|---|
+| Official go-tree-sitter binding is old | risk | last tag 2024-10-14 against core v0.27.2; ABI 15 support not verified; pinned grammars, upstream first (decision 2) |
+| A grammar's C code crashes or leaks on hostile input | risk | parse workers are child processes with limits; B8 records the crash rate |
+| Seen index rewrite cost at Linux scale | risk | B3 and B7 decide whether a base plus deltas layout is needed |
+| `tree_entries` at about 472 million rows for Linux (estimate) | risk | `files_at` speed; B6 decides `tree_files` |
+| Hex ids against binary | open | B6, before Phase 2 freezes the type |
+| Identity key ignores the scheme | risk | wrong for hosts where ssh and https paths differ; `--as` overrides |
+| Path case on GitHub | open | GitHub paths look case-insensitive; not verified; path case is kept |
+| fsck failures on old public repositories | risk | not measured; `--no-fsck` is recorded |
+| `upload-pack` and repository-local config of a local target | open | not verified; tested in Phase 1 |
+| CVE-2026-111760 details and backport versions | open | not verified; Phase 1 copies them from the advisory |
+| SHA-256 hosting (GitHub, kernel.org) | open | not verified; local SHA-256 fixtures in Phase 1 |
+| Mirrors per fork duplicate packs | open | alternates in Phase 4, with their own safety review |
+| DuckDB lockdown settings for MCP | open | not verified; Phase 5 |
+| Lineage confidence values | open | calibrated in Phase 5 on labelled pairs |
+| Packfile against zstd for source bytes | open | no published benchmark; B7 compares lake and pack bytes |
+| A cgo build per target | risk | cross builds need a C (and C++) cross compiler per target; native builds per runner as in the iohr CLI release pattern avoid it; musl for a static Linux binary not verified with DuckDB |
+| DuckDB linked statically into the binary | open | not verified per target; Phase 1 checks the host binary |
+
+## What was built
+
+Nothing yet: this is a plan. The only change is this document.
+
+## Proof (2026-11-23)
+
+- Read `cli/cli.go`, `cli/settings.go`, `src/config/source.go`, `src/adapters/adapters.go`,
+  `src/adapters/secret.go`, `src/adapters/parquet/parquet.go`,
+  `src/adapters/duckdb/duckdb.go`, `src/adapters/duckdb/bulk.go`, `scripts/build.sh`,
+  `mise.toml`, `entrypoint/main.go` and RFC 0003, to mark existing items and find the
+  duplicates.
+- Counted Test functions at HEAD (58) and in the working tree (71); compared `go.mod` at HEAD
+  and in the working tree.
+- `go doc os.Root` (Go 1.27.4): `Rename` and `Link` exist. Read urfave/cli v3.14.0 source for
+  `EnableShellCompletion`.
+- golang/go measurements as listed in [What was found](#measured-on-githubcomgolanggo-2026-11-23),
+  on a blobless bare clone, local Git 2.55.0.
+- Checked both `diff-tree --stdin` input forms on that clone.
+- The `ls-remote` HEAD states were tested by the research agent with Git 2.55.0. A local check
+  of `ls-remote` pattern filtering was blocked by a local hook and is not verified.
+- Outside facts come from the research of 2026-11-23 with the sources named in
+  [What was found](#outside-facts-research-of-2026-11-23).
+
+## Not built
+
+- All of Phases 1 to 5.
+- Out of scope: checkouts and working trees, push, blame, LFS object download, cross-repository
+  name resolution, a verified call graph, a web UI, Windows, object storage for the lake.
+- The allow and deny validation duplicated in `src/protocol` is left for a separate change.
+- The duckdb `keys` helper cleanup is left to the owner of that package.
+- The packaged release, following the iohr CLI release pattern (SDK ADR 0010), is a late
+  step before production and is not planned here; the design keeps one binary with
+  completions, no undeclared runtime dependency (`git` is declared) and `doctor` checks.
+
+## Critical review, revised plan and implementation order
+
+### What is weak in the plan above
+
+1. **Phase 1 needs a way to look at the data.** With DuckDB linked into the one binary
+   (2026-11-23), Phase 1 ships `query sql` and `query tables` on a small `src/query`, and
+   `TestParquetReadByDuckDB` proves every file readable. `repo show` also prints per-table
+   row counts from the manifest. The rest of `query` stays in Phase 2.
+2. **Global object tables make `repo rm` incomplete.** Objects shared with other repositories
+   cannot be deleted per repository. Revision: Phase 1 `repo rm` marks the repository removed
+   in the manifest and in `repositories`, deletes its mirror, and views hide it; physical
+   deletion waits for the Phase 4 reachability GC. The docs say disk space is not freed until
+   then.
+3. **Many small files.** Incremental crawls write tiny files per table, and opening many
+   files slows every query. Revision: compaction with a file-count trigger (64) moves to Phase
+   2, not Phase 4.
+4. **The seen index is rewritten every publish.** At Linux scale that is hundreds of MB per
+   crawl (estimate). Kept for Phase 1 because it is simple and correct; B3 and B7 decide.
+5. **Confidence numbers for references and lineage look precise but are guesses.** Revision:
+   they are documented as ordinal (higher is more likely), and Phase 5 replaces them with
+   measured precision.
+6. **The identity key can merge two repositories wrongly.** Kept, because merging ssh and
+   https remotes of one repository is the common case; `--as` is the escape hatch and
+   `repo show` lists every remote of a repository so a wrong merge is visible.
+7. **The official tree-sitter binding is 25 months past its last tag and runs C on hostile
+   input.** Revision: parse workers are child processes with limits; grammar versions are
+   pinned to what the binding loads; a binding gap goes upstream first (decision 2). The
+   registry keeps a pure-Go backend possible if the binding stalls, chosen then on B8 and
+   the golden tests, not now.
+8. **Changes skip merges in the measured figure.** First-parent diffs of merges can be large
+   (a merge of a long branch). Revision: B1 reports merge change rows separately.
+9. **The seen index may be redundant now that DuckDB is in process.** An anti-join of the
+   new object ids against the `*_oid` columns of the lake could replace it. Kept for Phase 1
+   because it needs no query per crawl and its cost is bounded; B3 compares both, and the
+   seen index is dropped if the anti-join is within 2 times its time.
+
+### Implementation order
+
+1. Git version, environment, doctor and version command (task 1).
+2. Object ids, ls-remote, URL normalization, selection, `crawl --dry-run` (task 2).
+3. Streaming Parquet writer (task 3, without the codec fold).
+4. Lake settings, layout, lock, manifest, recovery (task 4).
+5. Seen index (task 5).
+6. Mirror, fetch, keep refs (task 6).
+7. Object stream and parsers with fuzz tests (task 7).
+8. Ingest, `crawl`, `repo`, `storage status`, `query sql|tables`, the `mcp` group,
+   completion, askpass (task 8).
+9. Hostile repository and credential tests; Phase 1 acceptance; B1 and B2 into this RFC.
+10. The codec fold, once the DuckDB work in progress has landed.
+11. Record in RFC 0003 that decision 8 is replaced by the owner's cgo decision of 2026-11-23,
+    if the build change has not already done so.
+12. Phase 2, then 3, 4 and 5, each starting with a dated section in this RFC.
