@@ -2572,9 +2572,10 @@ Planning, before the build:
   wants a fast prototype with no questions, so this session decided them:
   - a `--no-parse` flag on `crawl` skips the parse stage entirely, and parsing stays on by
     default;
-  - no `ahto parse --rebuild`. The parse stage compares each blob's `parse_status`
-    version with `parse.Version` and parses older ones again by itself, so a new
-    extraction version needs no manual step.
+  - both automatic and manual reparsing (the owner chose this the same day). The parse
+    stage compares each blob's `parse_status` version with `parse.Version` and parses
+    older ones again by itself, so a new extraction version needs no manual step.
+    `ahto parse --rebuild` parses every Go blob again on purpose, through the same path.
 - `tree_files` is built (RFC 0005, chunk 2, 2026-11-23) for the root each crawl brings and
   each repository's head (`ahto storage derive`), so B6's trigger (16.3 s against 0.021 s
   for `git ls-tree -r` on golang/go; study 0005) is answered at head: `FindFiles` reads it
