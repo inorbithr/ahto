@@ -8,11 +8,12 @@
 // (atlas/rfc/0005-code-browser-api.md). `ahto serve` holds one DuckDB engine over the lake
 // and swaps it when a crawl publishes.
 //
-// Every rpc but ListRepositories, Resolve and WatchSnapshots takes a full commit id, so
-// its answer never changes: over REST it carries
+// Every rpc but ListRepositories, Resolve, GetUpkeep, RunQuery and WatchSnapshots takes a
+// full commit id, so its answer never changes: over REST it carries
 // `Cache-Control: public, max-age=31536000, immutable` and an ETag. Resolve turns a
 // branch, tag or HEAD into that commit id. File bytes are at /raw/v1/<repo>/blob/<oid>,
-// and the full answers of FindFiles and GetActivity are Arrow streams under /arrow/v1/.
+// and the full answers of FindFiles, GetActivity, ListFileStats and RunQuery are Arrow
+// streams under /arrow/v1/.
 
 package sourcev1
 
@@ -38,6 +39,11 @@ const (
 	SourceService_GetCommit_FullMethodName        = "/ahto.source.v1.SourceService/GetCommit"
 	SourceService_FindFiles_FullMethodName        = "/ahto.source.v1.SourceService/FindFiles"
 	SourceService_GetActivity_FullMethodName      = "/ahto.source.v1.SourceService/GetActivity"
+	SourceService_ListFileStats_FullMethodName    = "/ahto.source.v1.SourceService/ListFileStats"
+	SourceService_ListAuthors_FullMethodName      = "/ahto.source.v1.SourceService/ListAuthors"
+	SourceService_GetUpkeep_FullMethodName        = "/ahto.source.v1.SourceService/GetUpkeep"
+	SourceService_RunQuery_FullMethodName         = "/ahto.source.v1.SourceService/RunQuery"
+	SourceService_GetBlame_FullMethodName         = "/ahto.source.v1.SourceService/GetBlame"
 	SourceService_WatchSnapshots_FullMethodName   = "/ahto.source.v1.SourceService/WatchSnapshots"
 )
 
@@ -80,6 +86,30 @@ type SourceServiceClient interface {
 	// of a commit, and their distinct authors, per day, week, month or year of author time,
 	// oldest first. The same rows are at /arrow/v1/<repo>/activity as Arrow.
 	GetActivity(ctx context.Context, in *GetActivityRequest, opts ...grpc.CallOption) (*GetActivityResponse, error)
+	// Lists every file of the tree of a commit under a path, by path, with its size, lines
+	// and language and its history along the first-parent chain up to the commit: how many
+	// commits changed it, by how many authors, and its last change. It is the data of the
+	// code city; every row is at /arrow/v1/<repo>/stats as Arrow.
+	ListFileStats(ctx context.Context, in *ListFileStatsRequest, opts ...grpc.CallOption) (*ListFileStatsResponse, error)
+	// Lists every author of the commits that change a file or a directory along the
+	// first-parent history of a commit, the most commits first, with the author times of
+	// their first and last such commit.
+	ListAuthors(ctx context.Context, in *ListAuthorsRequest, opts ...grpc.CallOption) (*ListAuthorsResponse, error)
+	// Says whether a file or a directory is still kept up: its last change, the whole
+	// months since, and the authors who changed it in the twelve months before a moment
+	// (now by default). It counts the authors of ListAuthors. Its answer changes with the
+	// moment, so it carries no immutable cache headers.
+	GetUpkeep(ctx context.Context, in *GetUpkeepRequest, opts ...grpc.CallOption) (*GetUpkeepResponse, error)
+	// Runs one read-only SELECT (or WITH) statement over the views of the lake, one per
+	// table, as `ahto query sql` does, and returns its first rows as JSON values. Any other
+	// statement, or more than one, is refused. The rows are also at /arrow/v1/<repo>/query
+	// as Arrow (GET with ?sql=, or POST with the SQL as the body).
+	RunQuery(ctx context.Context, in *RunQueryRequest, opts ...grpc.CallOption) (*RunQueryResponse, error)
+	// Says which commit last changed each line of a file at a commit, as
+	// `git blame --porcelain` does on the repository's mirror: the runs of lines (hunks) in
+	// file order and each commit they name once. Lines carried across a rename keep the path
+	// they had then.
+	GetBlame(ctx context.Context, in *GetBlameRequest, opts ...grpc.CallOption) (*GetBlameResponse, error)
 	// Streams the state of the lake: first the current one, then one message each time a
 	// crawl publishes. A page that receives one resolves its refs again.
 	WatchSnapshots(ctx context.Context, in *WatchSnapshotsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchSnapshotsResponse], error)
@@ -183,6 +213,56 @@ func (c *sourceServiceClient) GetActivity(ctx context.Context, in *GetActivityRe
 	return out, nil
 }
 
+func (c *sourceServiceClient) ListFileStats(ctx context.Context, in *ListFileStatsRequest, opts ...grpc.CallOption) (*ListFileStatsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListFileStatsResponse)
+	err := c.cc.Invoke(ctx, SourceService_ListFileStats_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *sourceServiceClient) ListAuthors(ctx context.Context, in *ListAuthorsRequest, opts ...grpc.CallOption) (*ListAuthorsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListAuthorsResponse)
+	err := c.cc.Invoke(ctx, SourceService_ListAuthors_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *sourceServiceClient) GetUpkeep(ctx context.Context, in *GetUpkeepRequest, opts ...grpc.CallOption) (*GetUpkeepResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetUpkeepResponse)
+	err := c.cc.Invoke(ctx, SourceService_GetUpkeep_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *sourceServiceClient) RunQuery(ctx context.Context, in *RunQueryRequest, opts ...grpc.CallOption) (*RunQueryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RunQueryResponse)
+	err := c.cc.Invoke(ctx, SourceService_RunQuery_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *sourceServiceClient) GetBlame(ctx context.Context, in *GetBlameRequest, opts ...grpc.CallOption) (*GetBlameResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetBlameResponse)
+	err := c.cc.Invoke(ctx, SourceService_GetBlame_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *sourceServiceClient) WatchSnapshots(ctx context.Context, in *WatchSnapshotsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchSnapshotsResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &SourceService_ServiceDesc.Streams[0], SourceService_WatchSnapshots_FullMethodName, cOpts...)
@@ -241,6 +321,30 @@ type SourceServiceServer interface {
 	// of a commit, and their distinct authors, per day, week, month or year of author time,
 	// oldest first. The same rows are at /arrow/v1/<repo>/activity as Arrow.
 	GetActivity(context.Context, *GetActivityRequest) (*GetActivityResponse, error)
+	// Lists every file of the tree of a commit under a path, by path, with its size, lines
+	// and language and its history along the first-parent chain up to the commit: how many
+	// commits changed it, by how many authors, and its last change. It is the data of the
+	// code city; every row is at /arrow/v1/<repo>/stats as Arrow.
+	ListFileStats(context.Context, *ListFileStatsRequest) (*ListFileStatsResponse, error)
+	// Lists every author of the commits that change a file or a directory along the
+	// first-parent history of a commit, the most commits first, with the author times of
+	// their first and last such commit.
+	ListAuthors(context.Context, *ListAuthorsRequest) (*ListAuthorsResponse, error)
+	// Says whether a file or a directory is still kept up: its last change, the whole
+	// months since, and the authors who changed it in the twelve months before a moment
+	// (now by default). It counts the authors of ListAuthors. Its answer changes with the
+	// moment, so it carries no immutable cache headers.
+	GetUpkeep(context.Context, *GetUpkeepRequest) (*GetUpkeepResponse, error)
+	// Runs one read-only SELECT (or WITH) statement over the views of the lake, one per
+	// table, as `ahto query sql` does, and returns its first rows as JSON values. Any other
+	// statement, or more than one, is refused. The rows are also at /arrow/v1/<repo>/query
+	// as Arrow (GET with ?sql=, or POST with the SQL as the body).
+	RunQuery(context.Context, *RunQueryRequest) (*RunQueryResponse, error)
+	// Says which commit last changed each line of a file at a commit, as
+	// `git blame --porcelain` does on the repository's mirror: the runs of lines (hunks) in
+	// file order and each commit they name once. Lines carried across a rename keep the path
+	// they had then.
+	GetBlame(context.Context, *GetBlameRequest) (*GetBlameResponse, error)
 	// Streams the state of the lake: first the current one, then one message each time a
 	// crawl publishes. A page that receives one resolves its refs again.
 	WatchSnapshots(*WatchSnapshotsRequest, grpc.ServerStreamingServer[WatchSnapshotsResponse]) error
@@ -280,6 +384,21 @@ func (UnimplementedSourceServiceServer) FindFiles(context.Context, *FindFilesReq
 }
 func (UnimplementedSourceServiceServer) GetActivity(context.Context, *GetActivityRequest) (*GetActivityResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetActivity not implemented")
+}
+func (UnimplementedSourceServiceServer) ListFileStats(context.Context, *ListFileStatsRequest) (*ListFileStatsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListFileStats not implemented")
+}
+func (UnimplementedSourceServiceServer) ListAuthors(context.Context, *ListAuthorsRequest) (*ListAuthorsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListAuthors not implemented")
+}
+func (UnimplementedSourceServiceServer) GetUpkeep(context.Context, *GetUpkeepRequest) (*GetUpkeepResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetUpkeep not implemented")
+}
+func (UnimplementedSourceServiceServer) RunQuery(context.Context, *RunQueryRequest) (*RunQueryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RunQuery not implemented")
+}
+func (UnimplementedSourceServiceServer) GetBlame(context.Context, *GetBlameRequest) (*GetBlameResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetBlame not implemented")
 }
 func (UnimplementedSourceServiceServer) WatchSnapshots(*WatchSnapshotsRequest, grpc.ServerStreamingServer[WatchSnapshotsResponse]) error {
 	return status.Error(codes.Unimplemented, "method WatchSnapshots not implemented")
@@ -467,6 +586,96 @@ func _SourceService_GetActivity_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SourceService_ListFileStats_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListFileStatsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SourceServiceServer).ListFileStats(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SourceService_ListFileStats_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SourceServiceServer).ListFileStats(ctx, req.(*ListFileStatsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SourceService_ListAuthors_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListAuthorsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SourceServiceServer).ListAuthors(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SourceService_ListAuthors_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SourceServiceServer).ListAuthors(ctx, req.(*ListAuthorsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SourceService_GetUpkeep_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetUpkeepRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SourceServiceServer).GetUpkeep(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SourceService_GetUpkeep_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SourceServiceServer).GetUpkeep(ctx, req.(*GetUpkeepRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SourceService_RunQuery_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RunQueryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SourceServiceServer).RunQuery(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SourceService_RunQuery_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SourceServiceServer).RunQuery(ctx, req.(*RunQueryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SourceService_GetBlame_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetBlameRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SourceServiceServer).GetBlame(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SourceService_GetBlame_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SourceServiceServer).GetBlame(ctx, req.(*GetBlameRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _SourceService_WatchSnapshots_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(WatchSnapshotsRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -520,6 +729,26 @@ var SourceService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetActivity",
 			Handler:    _SourceService_GetActivity_Handler,
+		},
+		{
+			MethodName: "ListFileStats",
+			Handler:    _SourceService_ListFileStats_Handler,
+		},
+		{
+			MethodName: "ListAuthors",
+			Handler:    _SourceService_ListAuthors_Handler,
+		},
+		{
+			MethodName: "GetUpkeep",
+			Handler:    _SourceService_GetUpkeep_Handler,
+		},
+		{
+			MethodName: "RunQuery",
+			Handler:    _SourceService_RunQuery_Handler,
+		},
+		{
+			MethodName: "GetBlame",
+			Handler:    _SourceService_GetBlame_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

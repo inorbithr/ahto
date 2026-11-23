@@ -60,15 +60,19 @@ func (c *lru) add(key string, val any) {
 }
 
 // immutableRoutes are the REST routes whose answer never changes: they take a full
-// commit id. Resolve, ListRepositories and WatchSnapshots are not among them.
+// commit id. Resolve, ListRepositories, GetUpkeep (its answer moves with as_of),
+// RunQuery and WatchSnapshots are not among them.
 var immutableRoutes = map[string]bool{
-	"/v1/source/tree":       true,
-	"/v1/source/file":       true,
-	"/v1/source/history":    true,
-	"/v1/source/commit":     true,
-	"/v1/source/files/find": true,
-	"/v1/source/activity":   true,
-	"/v1/source/syntax":     true,
+	"/v1/source/tree":        true,
+	"/v1/source/file":        true,
+	"/v1/source/history":     true,
+	"/v1/source/commit":      true,
+	"/v1/source/files/find":  true,
+	"/v1/source/activity":    true,
+	"/v1/source/syntax":      true,
+	"/v1/source/files/stats": true,
+	"/v1/source/authors":     true,
+	"/v1/source/blame":       true,
 }
 
 // restSurface is the gateway's REST surface with the immutable cache headers and an

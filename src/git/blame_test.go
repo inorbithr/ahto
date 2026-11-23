@@ -1,0 +1,104 @@
+package git
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/0x19/ahto/src/git/gittest"
+)
+
+// Blame gives each line of a file the commit, the path and the line that git blame gives
+// it, through edits, a rename and a quoted name, and the commit's author and summary.
+func TestBlameMatchesGit(t *testing.T) {
+	gittest.RequireGit(t)
+	src := gittest.Init(t)
+	write := func(name, content, author, msg string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(src, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gittest.Git(t, src, "add", "-A")
+		gittest.Git(t, src, "-c", "user.name="+author, "-c", "user.email="+strings.ToLower(author)+"@example.com",
+			"commit", "-q", "-m", msg)
+	}
+	write("a.txt", "one\ntwo\nthree\nfour\n", "Ana", "add a")
+	write("a.txt", "one\nTWO\nthree\nfour\nfive\n", "Bo", "edit a")
+	gittest.Git(t, src, "mv", "a.txt", "b \"q\".txt")
+	write("b \"q\".txt", "zero\none\nTWO\nthree\nfour\nfive\n", "Cy", "move and edit")
+	write("b \"q\".txt", "zero\none\nTWO\n3\nfour\nfive\n", "Ana", "edit again")
+	head := OID(gittest.Git(t, src, "rev-parse", "HEAD"))
+
+	r := fileRunner(t)
+	b, err := r.Blame(t.Context(), filepath.Join(src, ".git"), head, `b "q".txt`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, h := range b.Hunks {
+		for i := range h.Lines {
+			got = append(got, fmt.Sprintf("%s %s %d %d", h.Commit, h.Path, h.OrigLine+i, h.Line+i))
+		}
+	}
+	var want []string
+	var oid, orig, final, path string
+	for l := range strings.Lines(gittest.Git(t, src, "-c", "core.quotePath=false", "blame", "--line-porcelain", string(head), "--", `b "q".txt`)) {
+		l = strings.TrimSuffix(l, "\n")
+		switch f := strings.Fields(l); {
+		case strings.HasPrefix(l, "\t"):
+			want = append(want, fmt.Sprintf("%s %s %s %s", oid, path, orig, final))
+		case strings.HasPrefix(l, "filename "):
+			path = unquotePath(strings.TrimPrefix(l, "filename "))
+		case len(f) >= 3 && len(f[0]) == 40:
+			oid, orig, final = f[0], f[1], f[2]
+		}
+	}
+	if !slices.Equal(got, want) || len(want) != 6 {
+		t.Fatalf("blame:\n%q\nwant\n%q", got, want)
+	}
+	if !slices.ContainsFunc(b.Hunks, func(h BlameHunk) bool { return h.Path == "a.txt" }) {
+		t.Errorf("no hunk is from a.txt before the rename: %+v", b.Hunks)
+	}
+	if len(b.Commits) != 4 {
+		t.Errorf("commits: %+v", b.Commits)
+	}
+	for _, c := range b.Commits {
+		want := gittest.Git(t, src, "log", "-1", "--format=%an|%ae|%at|%s", string(c.OID))
+		if got := fmt.Sprintf("%s|%s|%d|%s", c.Author, c.AuthorEmail, c.AuthorTime, c.Summary); got != want {
+			t.Errorf("commit %s: %s, want %s", c.OID, got, want)
+		}
+		if root := c.Summary == "add a"; c.Boundary != root || (c.Previous == "") != root {
+			t.Errorf("commit %s: boundary %v, previous %q", c.Summary, c.Boundary, c.Previous)
+		}
+	}
+
+	if _, err := r.Blame(t.Context(), filepath.Join(src, ".git"), head, "nope.txt"); err == nil {
+		t.Error("a missing path was blamed")
+	}
+	if _, err := r.Blame(t.Context(), filepath.Join(src, ".git"), head, "--help"); err == nil {
+		t.Error("an option as a path was blamed")
+	}
+
+	// The parser refuses broken framing.
+	a := strings.Repeat("a", 40)
+	for _, bad := range [][]string{
+		{"\tline"}, {"author x"}, {a + " 1 1 1", a + " 1 1 1"}, {a + " 1 1"}, {a + " x 1 1"}, {a + " 1 1 1", "author x"},
+	} {
+		p := &blameParser{index: map[OID]int{}}
+		var err error
+		for _, rec := range bad {
+			if err = p.feed([]byte(rec)); err != nil {
+				break
+			}
+		}
+		if err == nil {
+			_, err = p.end()
+		}
+		if err == nil {
+			t.Errorf("%q parsed", bad)
+		}
+	}
+}

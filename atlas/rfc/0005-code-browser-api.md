@@ -584,3 +584,157 @@ mismatch is unchanged (16.3 s and 5.5 GB on golang/go) and was not measured agai
 
 `TestDerive` and `TestTreeFilesAtTips` (`go test ./src/query/`); `mise run ci` exited 0
 on 2026-11-23.
+
+## Built (the workbench rpcs, 2026-11-23)
+
+### Asked
+
+The ahto-ui session asked on 2026-11-23 for the data of the Developer workbench boards of
+PRD 0002, in this order: the code city (per file: path, size, lines, language, change
+count, last change), the authors of a path, its upkeep, read-only SQL (rows by rpc and as
+Arrow), blame, then dependencies and vulnerabilities. Everything new goes into
+`SourceService`, served by the gateway like the other rpcs, with no authentication (owner
+rule).
+
+### What existed (read 2026-11-23)
+
+- `GetFile` already counted the top owners of a file, with two copies of the owners SQL
+  (with and without the derived tables).
+- `FindQuery` already listed the files of a commit under a path; `GetActivity` already
+  counted first-parent commits per bucket.
+- `ahto query sql` ran SQL from the command line, and `query.Engine.SQL` behind it; the
+  engine is read-only and locked down (RFC 0004), so `read_text` and writes fail there
+  already.
+- There was no blame anywhere: not in `src/git`, not in the lake.
+- The gateway's transcoder bound only scalar fields from a query string, so a
+  `google.protobuf.Timestamp` such as `as_of` could not be sent by `GET`.
+
+### The rpcs and routes
+
+| Rpc | REST | Takes | Gives |
+|---|---|---|---|
+| `ListFileStats` | `GET /v1/source/files/stats` | repo, commit, path, limit | `files` (path, kind, size, lines, language, commits, authors, last_commit, last_time), `total` |
+| `ListAuthors` | `GET /v1/source/authors` | repo, commit, path | `authors` (name, email, commits, first_time, last_time) |
+| `GetUpkeep` | `GET /v1/source/upkeep` | repo, commit, path, as_of | last_change, months_idle, active_authors, authors, as_of |
+| `GetBlame` | `GET /v1/source/blame` | repo, commit, path | `hunks` (commit, path, original_line, line, lines), `commits` (commit, author, email, author_time, subject, boundary, previous, previous_path) |
+| `RunQuery` | `POST /v1/source/query` | sql, limit, timeout | columns, rows (JSON values), truncated |
+
+Arrow: `GET /arrow/v1/<repo>/stats?commit=<id>&path=<path>` (the full `ListFileStats`,
+immutable) and `GET /arrow/v1/<repo>/query?sql=...` or `POST` with the SQL as the body,
+with `limit` and `timeout` (`Cache-Control: no-store`). `Owner` (used by `GetFile` too)
+gained `first_time` and `last_time`. The plan's table above named the SQL rpc `Query`; it
+is `RunQuery`, to read as a verb next to the others.
+
+### Decided, and why
+
+- **One owners query.** `ListAuthors`, `GetUpkeep` and the owners of `GetFile` are the
+  same question (who changed this path along first-parent history), so they are one
+  method, `query.Repo.owners`, with the derived and the base-table variant. `GetUpkeep`
+  calls `ListAuthors` through the cache and computes the rest in Go (`query.UpkeepOf`), so
+  it costs nothing after the authors are cached and its moving `as_of` never poisons an
+  immutable answer.
+- **Months idle are calendar months** from the last change to `as_of`, and an active
+  author is one whose last change is in the twelve months before `as_of`. `as_of` is a
+  parameter so the answer can be tested and replayed; empty is now.
+- **`ListFileStats` reuses the file list of `FindFiles`** (`filesOf`: `tree_files` at a
+  crawled tip, else the `tree_entries` walk) and joins `blobs`, `file_versions` and the
+  first-parent changes. Counts follow `git log --first-parent --no-renames`, like
+  `GetActivity`.
+- **Read-only SQL is checked by DuckDB's own parser.** `json_serialize_sql` must give one
+  statement and it must be a `SELECT` (which covers `WITH`); anything it cannot serialize
+  is refused. The locked-down engine is the second wall. Rows default to 1,000 (at most
+  100,000) and the timeout to 10 s (at most 60 s); one row more than the limit is read to
+  set `truncated`. The SQL is never logged: the access log has only the route, and the
+  engine's own error is returned to the caller only. A failed query is `InvalidArgument`
+  (it is the client's), a timeout `DeadlineExceeded`.
+- **RunQuery is engine-wide.** The lake's views hold every repository; `<repo>` in the
+  Arrow route is checked to exist and keeps the route shape of the others.
+- **Blame runs git, not the lake.** A per-line blame in SQL would need line-level diffs
+  the lake does not store; `git blame --porcelain` on the mirror is exact and follows
+  renames. The commit is checked to be an object id first (it then never starts with a
+  dash) and the path goes after `--`; `--end-of-options` is not used because `git blame`
+  then reads `--` as a revision. The answer is cached in the LRU and carries the immutable
+  headers, since the commit fixes it. A git failure is logged with the repository and
+  answered with a fixed message, so the mirror's directory never reaches a client.
+- **Timestamps in a query string.** Rather than turn `as_of` into a string, the shared
+  transcoder (`src/protocol/transcode/bind.go`) now binds `google.protobuf.Timestamp`,
+  `Duration` and `FieldMask` from their JSON text, so every rpc gets it.
+- Blame is not an Arrow route: its answer is small and nested.
+
+### Files
+
+- `src/query/workbench.go` (new): `StatsQuery`, `FileStats`, `owners`, `Authors`,
+  `Upkeep`/`UpkeepOf`, `Select`, `SelectArrow`, `SelectArgs`, the read-only check.
+- `src/query/browse.go`, `src/query/find.go`: `File` uses `owners`; `filesOf` shared.
+- `src/git/blame.go` (new): `Runner.Blame` and the porcelain parser.
+- `src/source/workbench.go` (new): the five rpcs; `src/source/service.go` (`GetFile`
+  owners); `src/source/arrow.go` (`stats` and `query` routes); `src/source/cache.go`
+  (immutable routes).
+- `src/protocol/transcode/bind.go`: well-known types from a query string.
+- `proto/ahto/source/v1/source.proto` and the generated `src/pb`.
+- `docs/gateway.md` and `README.md`: the API list.
+
+### Duplicates folded
+
+- The two owners queries of `GetFile` became `query.Repo.owners`, now also behind
+  `ListAuthors` and `GetUpkeep`; the Go conversion is one `owners()` in `src/source`.
+- `FindQuery` and `StatsQuery` share `filesOf`.
+- `GetUpkeep` reuses `ListAuthors` instead of a second query.
+- The transcoder was extended once instead of a per-rpc string parameter.
+
+### Tests
+
+Grouped, each against git on the fixtures of `find_test.go` (`activityFixture`: 46
+commits, three authors, a merged side branch), with the lake derived and not:
+
+- `TestWorkbenchMatchGit` (`src/source/workbench_test.go`): `ListFileStats` equals
+  `git ls-tree` plus `git log --first-parent` per path at three commits and four paths,
+  with its pages, total and the Arrow `stats` route; `ListAuthors` equals a `git log`
+  aggregate and is immutable; `GetUpkeep` at a fixed `as_of` and at now, never immutable;
+  `RunQuery` columns, values and truncation, `400` for `DROP`, two statements, a bad
+  column, a limit over 100,000, a 1 h timeout and `read_text('/etc/hosts')`, `504` for a
+  slow cross join with a 50 ms timeout; the Arrow `query` route by `GET` and `POST`
+  (`no-store`, `501` without Arrow), `DELETE` refused, the error routes `4xx` without
+  cache headers.
+- `TestBlameMatchGit` (`src/source/blame_test.go`): every line's commit, path and lines
+  equal `git blame --line-porcelain` for three files at three commits, each commit's
+  author, email, time and subject equal `git log`, the answer is immutable; a branch name,
+  a folder and `../x` are `400`, a missing path and an unknown commit `404`, and no answer
+  holds the lake's directory.
+- `TestBlameMatchesGit` (`src/git/blame_test.go`): four commits with edits and a rename to
+  a quoted name; per line equal to `git blame --line-porcelain`, the hunks before the
+  rename carry the old path, the root is the boundary; a missing path and `--help` fail;
+  broken framing is refused.
+- `TestSelectReadOnly`, `TestUpkeepOf` (`src/query/workbench_test.go`) and the transcoder
+  test for `as_of` (`src/protocol/transcode/transcode_test.go`).
+
+`go test ./src/query/... ./src/source/... ./src/protocol/... ./src/git/...` passed with
+and without `-tags=duckdb_arrow` on 2026-11-23. Not measured on golang/go yet.
+
+The rpcs are MCP tools as well (`source_list_file_stats`, `source_list_authors`,
+`source_get_upkeep`, `source_get_blame`, `source_run_query`); `TestProtocolSection`
+(`cli/cli_test.go`) lists them. `mise run test`, `mise run test:plain` and
+`scripts/build.sh` passed on 2026-11-23. `mise run ci` exited 3 that day, on the `vuln`
+step alone: GO-2026-6278 (a weak mask key PRNG) in `github.com/gorilla/websocket` v1.5.3,
+an indirect dependency through `mochi-mqtt`, which this change does not touch. v1.5.3 is the
+latest tag on the Go proxy; the fix exists only as the pseudo-version
+`v1.5.4-0.20240701034025-d67f41855da4`, so pinning it is left to the owner.
+
+`clamp32` in `src/source/workbench.go` repeats `clamp32` of `src/crawl/ingest.go` (one
+takes `int`, the other `int64`); they could move to one shared place.
+
+### Not built yet: dependencies and vulnerabilities (next)
+
+The sixth ask is written down, not built:
+
+- A `dependencies` read model: the `require` lines of every `go.mod` in a commit's tree,
+  parsed with `golang.org/x/mod/modfile` (module path, version, indirect, the `go.mod`
+  path), derived per root tree like `tree_files`. `ListDependencies(repo, commit, path)`
+  reads it.
+- A `vulnerabilities` lake table filled by a new `ahto vuln` command, off by default,
+  that runs `govulncheck -json` on the mirror's worktree at a commit and stores each
+  finding (OSV id, module, version, fixed version, called symbol or not). With no
+  `govulncheck` on `PATH` the command and the rpc say so plainly (`FailedPrecondition`,
+  "govulncheck is not installed; go install golang.org/x/vuln/cmd/govulncheck@latest").
+  `ListVulnerabilities(repo, commit)` reads the table and never runs the tool itself.
+- Before adding `golang.org/x/mod`, check its latest version on the Go proxy.

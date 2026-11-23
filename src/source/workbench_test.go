@@ -1,0 +1,297 @@
+package source
+
+import (
+	"cmp"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
+
+	"github.com/0x19/ahto/src/adapters/duckdb"
+	"github.com/0x19/ahto/src/git/gittest"
+	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
+)
+
+// gitAuthor is an author as `git log --first-parent` counts them for a path.
+type gitAuthor struct {
+	name, email string
+	n           int
+	first, last int64
+}
+
+// gitAuthors is ListAuthors as `git log --first-parent` counts it: by email, the most
+// commits first, then by name and email.
+func gitAuthors(t *testing.T, w, commit, p string) []gitAuthor {
+	t.Helper()
+	args := []string{"log", "--no-renames", "--first-parent", "--format=%at|%an|%ae", commit}
+	if p != "" {
+		args = append(args, "--", p)
+	}
+	by := map[string]*gitAuthor{}
+	for line := range strings.Lines(gittest.Git(t, w, args...)) {
+		f := strings.Split(strings.TrimSpace(line), "|")
+		ts, err := strconv.ParseInt(f[0], 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := by[f[2]]
+		if a == nil {
+			a = &gitAuthor{name: f[1], email: f[2], first: ts, last: ts}
+			by[f[2]] = a
+		}
+		a.n++
+		a.first, a.last = min(a.first, ts), max(a.last, ts)
+	}
+	var out []gitAuthor
+	for _, a := range by {
+		out = append(out, *a)
+	}
+	slices.SortFunc(out, func(a, b gitAuthor) int {
+		return cmp.Or(cmp.Compare(b.n, a.n), cmp.Compare(a.name, b.name), cmp.Compare(a.email, b.email))
+	})
+	return out
+}
+
+// post sends body as JSON to a REST route and returns the answer and its body.
+func (f *fixtureServer) post(t *testing.T, route, contentType, body string) (answer, []byte) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, f.url+route, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", contentType)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	out, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return answer{resp.StatusCode, resp.Header}, out
+}
+
+// runQuery calls RunQuery over REST.
+func (f *fixtureServer) runQuery(t *testing.T, req *sourcev1.RunQueryRequest) (answer, *sourcev1.RunQueryResponse, []byte) {
+	t.Helper()
+	in, err := protojson.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, body := f.post(t, "/v1/source/query", "application/json", string(in))
+	var out sourcev1.RunQueryResponse
+	if resp.StatusCode == http.StatusOK {
+		if err := protojson.Unmarshal(body, &out); err != nil {
+			t.Fatalf("RunQuery: %v: %s", err, body)
+		}
+	}
+	return resp, &out, body
+}
+
+// ListFileStats equals git ls-tree and git log --first-parent per file, ListAuthors and
+// GetUpkeep equal git log --first-parent per author, from the base tables and from the
+// read models, and the Arrow stats route streams the rows of ListFileStats. RunQuery
+// runs one SELECT, cuts it to its limit, refuses anything else and stops at its timeout,
+// over REST and Arrow.
+func TestWorkbenchMatchGit(t *testing.T) {
+	w := activityFixture(t)
+	chain := strings.Split(gittest.Git(t, w, "rev-list", "--first-parent", "main"), "\n")
+	commits := []string{chain[0], chain[len(chain)/2], chain[len(chain)-1]}
+	all, err := strconv.Atoi(gittest.Git(t, w, "rev-list", "--count", "--all"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, derive := range []bool{false, true} {
+		f := serveLake(t, w, derive)
+		t.Run(fmt.Sprintf("derived=%v", derive), func(t *testing.T) {
+			var repos sourcev1.ListRepositoriesResponse
+			f.rest(t, "/v1/source/repositories", nil, &repos)
+			repo := url.PathEscape(repos.GetRepositories()[0].GetId())
+			for _, c := range commits {
+				for _, dir := range []string{"", "src", "docs/guide.md", "nothing"} {
+					var want []string
+					tree := gittest.Git(t, w, "-c", "core.quotePath=false", "ls-tree", "-r", "--format=%(path)|%(objectmode)|%(objectsize)", c)
+					for _, l := range strings.Split(tree, "\n") {
+						p, rest, _ := strings.Cut(l, "|")
+						if dir != "" && p != dir && !strings.HasPrefix(p, dir+"/") {
+							continue
+						}
+						mode, size, _ := strings.Cut(rest, "|")
+						kind := map[string]string{"100644": "file", "100755": "exec", "120000": "symlink"}[mode]
+						log := strings.Split(gittest.Git(t, w, "log", "--no-renames", "--first-parent", "--format=%H|%at|%ae", c, "--", p), "\n")
+						emails := map[string]bool{}
+						for _, e := range log {
+							emails[strings.Split(e, "|")[2]] = true
+						}
+						last := strings.Split(log[0], "|")
+						want = append(want, fmt.Sprintf("%s|%s|%s|1|%d|%d|%s|%s", p, kind, size, len(log), len(emails), last[0], last[1]))
+					}
+					q := url.Values{"commit": {c}, "path": {dir}}
+					var got sourcev1.ListFileStatsResponse
+					f.rest(t, "/v1/source/files/stats", q, &got)
+					var rows, arrowWant []string
+					for _, s := range got.GetFiles() {
+						rows = append(rows, fmt.Sprintf("%s|%s|%d|%d|%d|%d|%s|%d", s.GetPath(), s.GetKind(), s.GetSize(), s.GetLines(),
+							s.GetCommits(), s.GetAuthors(), s.GetLastCommit(), s.GetLastTime().GetSeconds()))
+						if want := map[string]string{".go": "Go", ".md": "Markdown"}[s.GetPath()[strings.LastIndex(s.GetPath(), "."):]]; s.GetLanguage() != want {
+							t.Errorf("ListFileStats %s: language %q, want %q", s.GetPath(), s.GetLanguage(), want)
+						}
+						arrowWant = append(arrowWant, fmt.Sprintf("%s|%s|%d|%d|%s|%d|%d|%s|%d", s.GetPath(), s.GetKind(), s.GetSize(), s.GetLines(),
+							s.GetLanguage(), s.GetCommits(), s.GetAuthors(), s.GetLastCommit(), s.GetLastTime().GetSeconds()))
+					}
+					if !slices.Equal(rows, want) || got.GetTotal() != int64(len(want)) {
+						t.Errorf("ListFileStats %s %q: %d of %d\n%q\nwant\n%q", c[:7], dir, len(rows), got.GetTotal(), rows, want)
+					}
+					if len(want) > 2 {
+						var page sourcev1.ListFileStatsResponse
+						f.rest(t, "/v1/source/files/stats", url.Values{"commit": {c}, "path": {dir}, "limit": {"2"}}, &page)
+						if len(page.GetFiles()) != 2 || page.GetTotal() != int64(len(want)) || !proto.Equal(page.GetFiles()[1], got.GetFiles()[1]) {
+							t.Errorf("ListFileStats %q limit 2: %v", dir, &page)
+						}
+					}
+					checkArrow(t, f, "/arrow/v1/"+repo+"/stats?"+q.Encode(), arrowWant)
+				}
+				for _, p := range []string{"", "src", "src/main.go", "README.md", "nothing"} {
+					want := gitAuthors(t, w, c, p)
+					var got sourcev1.ListAuthorsResponse
+					resp := f.rest(t, "/v1/source/authors", url.Values{"commit": {c}, "path": {p}}, &got)
+					var rows, wantRows []string
+					for _, a := range got.GetAuthors() {
+						rows = append(rows, fmt.Sprintf("%s|%s|%d|%d|%d", a.GetName(), a.GetEmail(), a.GetCommits(), a.GetFirstTime().GetSeconds(), a.GetLastTime().GetSeconds()))
+					}
+					for _, a := range want {
+						wantRows = append(wantRows, fmt.Sprintf("%s|%s|%d|%d|%d", a.name, a.email, a.n, a.first, a.last))
+					}
+					if !slices.Equal(rows, wantRows) || resp.Header.Get("Cache-Control") != immutable {
+						t.Errorf("ListAuthors %s %q:\n%q\nwant\n%q", c[:7], p, rows, wantRows)
+					}
+
+					// GetUpkeep a year and a half after the first commit of the path.
+					if len(want) == 0 {
+						continue
+					}
+					var last, first int64
+					for _, a := range want {
+						last = max(last, a.last)
+						first = cmp.Or(min(first, a.first), a.first)
+					}
+					asOf := time.Unix(first, 0).UTC().AddDate(1, 6, 0)
+					var wantActive []string
+					for _, a := range want {
+						if a.last >= asOf.AddDate(-1, 0, 0).Unix() {
+							wantActive = append(wantActive, a.email)
+						}
+					}
+					months := 0
+					for !time.Unix(last, 0).UTC().AddDate(0, months+1, 0).After(asOf) {
+						months++
+					}
+					var up sourcev1.GetUpkeepResponse
+					resp = f.rest(t, "/v1/source/upkeep", url.Values{"commit": {c}, "path": {p}, "as_of": {asOf.Format(time.RFC3339)}}, &up)
+					var active []string
+					for _, a := range up.GetActiveAuthors() {
+						active = append(active, a.GetEmail())
+					}
+					if up.GetLastChange().GetSeconds() != last || int(up.GetMonthsIdle()) != months || !slices.Equal(active, wantActive) ||
+						int(up.GetAuthors()) != len(want) || !up.GetAsOf().AsTime().Equal(asOf) || resp.Header.Get("Cache-Control") == immutable {
+						t.Errorf("GetUpkeep %s %q at %s: %v; want last %d, %d months, active %q", c[:7], p, asOf, &up, last, months, wantActive)
+					}
+				}
+			}
+			// Without as_of the moment is now.
+			var up sourcev1.GetUpkeepResponse
+			f.rest(t, "/v1/source/upkeep", url.Values{"commit": {chain[0]}}, &up)
+			if d := time.Since(up.GetAsOf().AsTime()); d < 0 || d > time.Minute || up.GetLastChange() == nil {
+				t.Errorf("GetUpkeep now: %v", &up)
+			}
+
+			// RunQuery.
+			resp, q, body := f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "SELECT count(*) AS n, 'x' AS s, NULL AS z, true AS b FROM commits"})
+			if resp.StatusCode != http.StatusOK || !slices.Equal(q.GetColumns(), []string{"n", "s", "z", "b"}) || len(q.GetRows()) != 1 || q.GetTruncated() ||
+				q.GetRows()[0].GetValues()[0].GetNumberValue() != float64(all) || q.GetRows()[0].GetValues()[1].GetStringValue() != "x" ||
+				q.GetRows()[0].GetValues()[3].GetBoolValue() != true || resp.Header.Get("Cache-Control") == immutable {
+				t.Errorf("RunQuery count: %d %s", resp.StatusCode, body)
+			}
+			resp, q, body = f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "WITH c AS (SELECT commit_oid FROM commits) SELECT * FROM c ORDER BY 1;", Limit: 3})
+			if resp.StatusCode != http.StatusOK || len(q.GetRows()) != 3 || !q.GetTruncated() {
+				t.Errorf("RunQuery limit 3: %d %s", resp.StatusCode, body)
+			}
+			for _, req := range []*sourcev1.RunQueryRequest{
+				{Sql: "DROP VIEW commits"}, {Sql: "SELECT 1; SELECT 2"}, {Sql: "SELECT nope FROM commits"},
+				{Sql: "SELECT 1", Limit: 100001}, {Sql: "SELECT 1", Timeout: durationpb.New(time.Hour)},
+				{Sql: "SELECT * FROM read_text('/etc/hosts')"},
+			} {
+				if resp, _, body := f.runQuery(t, req); resp.StatusCode != http.StatusBadRequest {
+					t.Errorf("RunQuery %q: %d %s", req.GetSql(), resp.StatusCode, body)
+				}
+			}
+			slow := &sourcev1.RunQueryRequest{Sql: "SELECT sum(a.range * b.range) FROM range(100000000) a, range(1000000) b", Timeout: durationpb.New(50 * time.Millisecond)}
+			if resp, _, body := f.runQuery(t, slow); resp.StatusCode != http.StatusGatewayTimeout {
+				t.Errorf("RunQuery past its timeout: %d %s", resp.StatusCode, body)
+			}
+			// The commits view is still there.
+			if resp, q, body := f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "SELECT count(*) FROM commits"}); resp.StatusCode != http.StatusOK || q.GetRows()[0].GetValues()[0].GetNumberValue() != float64(all) {
+				t.Errorf("RunQuery after the refusals: %d %s", resp.StatusCode, body)
+			}
+
+			// The Arrow query route: GET with ?sql= and POST with the SQL as the body.
+			sql := "SELECT commit_oid FROM commits ORDER BY 1"
+			oids := strings.Split(gittest.Git(t, w, "rev-list", "--all"), "\n")
+			slices.Sort(oids)
+			for _, call := range []func() (answer, []byte){
+				func() (answer, []byte) {
+					return f.get(t, "/arrow/v1/"+repo+"/query?"+url.Values{"sql": {sql}, "limit": {"5"}, "timeout": {"5s"}}.Encode())
+				},
+				func() (answer, []byte) {
+					return f.post(t, "/arrow/v1/"+repo+"/query?limit=5", "application/sql", sql)
+				},
+			} {
+				resp, body := call()
+				if !duckdb.ArrowBuilt {
+					if resp.StatusCode != http.StatusNotImplemented {
+						t.Errorf("Arrow query without Arrow: %d %s", resp.StatusCode, body)
+					}
+					continue
+				}
+				if resp.StatusCode != http.StatusOK || resp.Header.Get("Cache-Control") != "no-store" || resp.Header.Get("ETag") != "" {
+					t.Fatalf("Arrow query: %d %v %s", resp.StatusCode, resp.Header, body)
+				}
+				if got := arrowRows(t, body); !slices.Equal(got, oids[:5]) {
+					t.Errorf("Arrow query:\n%q\nwant\n%q", got, oids[:5])
+				}
+			}
+			if resp, body := f.post(t, "/arrow/v1/"+repo+"/query", "application/sql", "DELETE FROM commits"); resp.StatusCode != http.StatusBadRequest {
+				t.Errorf("Arrow query DELETE: %d %s", resp.StatusCode, body)
+			}
+			if resp, body := f.post(t, "/arrow/v1/"+repo+"/stats?commit="+chain[0], "application/sql", ""); resp.StatusCode != http.StatusMethodNotAllowed {
+				t.Errorf("POST to the stats route: %d %s", resp.StatusCode, body)
+			}
+
+			for _, route := range []string{
+				"/v1/source/files/stats?commit=main",
+				"/v1/source/files/stats?limit=1001&commit=" + chain[0],
+				"/v1/source/files/stats?path=../x&commit=" + chain[0],
+				"/v1/source/authors?commit=" + strings.Repeat("0", 40),
+				"/v1/source/upkeep?path=../x&commit=" + chain[0],
+				"/arrow/v1/" + repo + "/stats?commit=main",
+				"/arrow/v1/nope/query?sql=SELECT+1",
+				"/arrow/v1/" + repo + "/query?sql=SELECT+1&timeout=forever",
+				"/arrow/v1/" + repo + "/query?sql=SELECT+1&limit=x",
+			} {
+				if resp, body := f.get(t, route); resp.StatusCode/100 != 4 || resp.Header.Get("Cache-Control") == immutable {
+					t.Errorf("GET %s: %d %q %s", route, resp.StatusCode, resp.Header.Get("Cache-Control"), body)
+				}
+			}
+		})
+	}
+}

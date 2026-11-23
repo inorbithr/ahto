@@ -3,11 +3,13 @@ package transcode
 import (
 	"net/url"
 	"reflect"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/0x19/ahto/src/pb"
+	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
 )
 
 func TestTemplate(t *testing.T) {
@@ -107,6 +109,21 @@ func TestRpcsBindAndSchema(t *testing.T) {
 	}
 	if _, err := Bind(watch.Method.Input(), watch.Bindings[0], nil, nil, []byte(`{"count":"x"}`)); err == nil {
 		t.Error("a wrong body type passed")
+	}
+
+	// A time and a duration come from a query as their JSON text.
+	get := Binding{Verb: "GET"}
+	up := (&sourcev1.GetUpkeepRequest{}).ProtoReflect().Descriptor()
+	if msg, err := Bind(up, get, nil, url.Values{"as_of": {"2026-11-23T10:00:00Z"}}, nil); err != nil {
+		t.Error(err)
+	} else if out, _ := ToJSON(msg); !strings.Contains(string(out), `"as_of":"2026-11-23T10:00:00Z"`) {
+		t.Errorf("bind a time: %s", out)
+	}
+	if _, err := Bind(up, get, nil, url.Values{"as_of": {"yesterday"}}, nil); err == nil {
+		t.Error("a wrong time passed")
+	}
+	if _, err := Bind(up, get, nil, url.Values{"as_of.seconds": {"5"}}, nil); err != nil {
+		t.Errorf("bind a time field: %v", err)
 	}
 
 	if _, err := FromJSON(ping.Method.Input(), nil); err != nil {

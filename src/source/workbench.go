@@ -1,0 +1,285 @@
+package source
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"math"
+	"math/big"
+	"reflect"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/structpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/0x19/ahto/src/adapters/duckdb"
+	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
+	"github.com/0x19/ahto/src/query"
+)
+
+// The rpcs of the developer workbench boards (atlas/prd/0002, atlas/rfc/0005 section of
+// 2026-11-23): the code city, the authors of a path, its upkeep, its blame and read-only
+// SQL.
+
+// ListFileStats lists the files of a commit with their history counts.
+func (s *Server) ListFileStats(ctx context.Context, req *sourcev1.ListFileStatsRequest) (*sourcev1.ListFileStatsResponse, error) {
+	limit, err := limitArg(req.GetLimit())
+	if err != nil {
+		return nil, err
+	}
+	return cached(ctx, s, "ListFileStats", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.ListFileStatsResponse, error) {
+		commit, err := commitArg(req.GetCommit())
+		if err != nil {
+			return nil, err
+		}
+		files, total, err := r.FileStats(ctx, commit, req.GetPath(), limit)
+		if err != nil {
+			return nil, err
+		}
+		out := &sourcev1.ListFileStatsResponse{Total: total, Files: make([]*sourcev1.FileStat, 0, len(files))}
+		for _, f := range files {
+			out.Files = append(out.Files, &sourcev1.FileStat{Path: f.Path, Kind: f.Kind, Size: f.Size, Lines: f.Lines,
+				Language: deref(f.Language), Commits: f.Commits, Authors: f.Authors, LastCommit: deref(f.LastCommit),
+				LastTime: unixTime(f.LastTime)})
+		}
+		return out, nil
+	})
+}
+
+// ListAuthors lists the authors of the commits that change a path.
+func (s *Server) ListAuthors(ctx context.Context, req *sourcev1.ListAuthorsRequest) (*sourcev1.ListAuthorsResponse, error) {
+	return cached(ctx, s, "ListAuthors", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.ListAuthorsResponse, error) {
+		commit, err := commitArg(req.GetCommit())
+		if err != nil {
+			return nil, err
+		}
+		authors, err := r.Authors(ctx, commit, req.GetPath())
+		if err != nil {
+			return nil, err
+		}
+		return &sourcev1.ListAuthorsResponse{Authors: owners(authors)}, nil
+	})
+}
+
+// GetUpkeep says whether a path is still kept up, from the authors ListAuthors lists.
+func (s *Server) GetUpkeep(ctx context.Context, req *sourcev1.GetUpkeepRequest) (*sourcev1.GetUpkeepResponse, error) {
+	asOf := time.Now().UTC().Truncate(time.Second)
+	if req.GetAsOf() != nil {
+		if err := req.GetAsOf().CheckValid(); err != nil {
+			return nil, status.Errorf(codes.InvalidArgument, "as_of: %v", err)
+		}
+		asOf = req.GetAsOf().AsTime()
+	}
+	authors, err := s.ListAuthors(ctx, &sourcev1.ListAuthorsRequest{Repo: req.GetRepo(), Commit: req.GetCommit(), Path: req.GetPath()})
+	if err != nil {
+		return nil, err
+	}
+	in := make([]query.Owner, 0, len(authors.GetAuthors()))
+	for _, a := range authors.GetAuthors() {
+		in = append(in, query.Owner{Name: &a.Name, Email: &a.Email, Commits: a.GetCommits(),
+			First: unix(a.GetFirstTime()), Last: unix(a.GetLastTime())})
+	}
+	u := query.UpkeepOf(in, asOf)
+	out := &sourcev1.GetUpkeepResponse{LastChange: unixTime(u.Last), MonthsIdle: clamp32(u.MonthsIdle),
+		ActiveAuthors: owners(u.Active), Authors: clamp32(u.Authors), AsOf: timestamppb.New(asOf)}
+	return out, nil
+}
+
+// GetBlame blames a file at a commit with git on the repository's mirror. The answer is
+// cached like the lake's, since the commit fixes it.
+func (s *Server) GetBlame(ctx context.Context, req *sourcev1.GetBlameRequest) (*sourcev1.GetBlameResponse, error) {
+	return cached(ctx, s, "GetBlame", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.GetBlameResponse, error) {
+		commit, err := commitArg(req.GetCommit())
+		if err != nil {
+			return nil, err
+		}
+		o, err := r.Lookup(ctx, commit, req.GetPath())
+		if err != nil {
+			return nil, err
+		}
+		if o.Kind != "file" && o.Kind != "exec" && o.Kind != "symlink" {
+			return nil, status.Errorf(codes.InvalidArgument, "%s at %s is a %s; only a file is blamed", o.Path, commit, o.Kind)
+		}
+		dir, err := st.lake.MirrorDir(r.Row.RepoID)
+		if err != nil {
+			return nil, err
+		}
+		b, err := s.runner.Blame(ctx, dir, commit, o.Path)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			// The git error names the mirror's directory: the log has it, the client not.
+			s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: git blame failed")
+			return nil, status.Errorf(codes.Internal, "git blame of %s at %s failed on the mirror", o.Path, commit)
+		}
+		out := &sourcev1.GetBlameResponse{Hunks: make([]*sourcev1.BlameHunk, 0, len(b.Hunks)), Commits: make([]*sourcev1.BlameCommit, 0, len(b.Commits))}
+		for _, h := range b.Hunks {
+			out.Hunks = append(out.Hunks, &sourcev1.BlameHunk{Commit: string(h.Commit), Path: h.Path,
+				OriginalLine: clamp32(h.OrigLine), Line: clamp32(h.Line), Lines: clamp32(h.Lines)})
+		}
+		for _, c := range b.Commits {
+			out.Commits = append(out.Commits, &sourcev1.BlameCommit{Commit: string(c.OID), Author: c.Author, Email: c.AuthorEmail,
+				AuthorTime: timestamppb.New(time.Unix(c.AuthorTime, 0)), Subject: c.Summary, Boundary: c.Boundary,
+				Previous: string(c.Previous), PreviousPath: c.PreviousPath})
+		}
+		return out, nil
+	})
+}
+
+// RunQuery runs one read-only SELECT over the views of the lake. It is never cached, and
+// neither it nor the gateway logs the SQL.
+func (s *Server) RunQuery(ctx context.Context, req *sourcev1.RunQueryRequest) (*sourcev1.RunQueryResponse, error) {
+	var timeout time.Duration
+	if req.GetTimeout() != nil {
+		if err := req.GetTimeout().CheckValid(); err != nil {
+			return nil, status.Errorf(codes.InvalidArgument, "timeout: %v", err)
+		}
+		timeout = req.GetTimeout().AsDuration()
+	}
+	rows, timeout, err := query.SelectArgs(int(req.GetLimit()), timeout)
+	if err != nil {
+		return nil, grpcError(err)
+	}
+	st, release, err := s.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	res, truncated, err := st.engine.Select(ctx, req.GetSql(), rows)
+	if err != nil {
+		return nil, queryError(ctx, err)
+	}
+	out := &sourcev1.RunQueryResponse{Columns: res.Columns, Truncated: truncated, Rows: make([]*structpb.ListValue, 0, len(res.Rows))}
+	for _, row := range res.Rows {
+		l := &structpb.ListValue{Values: make([]*structpb.Value, len(row))}
+		for i, v := range row {
+			l.Values[i] = jsonValue(v)
+		}
+		out.Rows = append(out.Rows, l)
+	}
+	return out, nil
+}
+
+// queryError is the status of a failed query a client sent: the deadline when the
+// timeout ran out, else the engine's own message, as an invalid argument since the
+// query is the client's.
+func queryError(ctx context.Context, err error) error {
+	switch {
+	case errors.Is(err, query.ErrInvalid), errors.Is(err, context.Canceled), errors.Is(err, duckdb.ErrArrowNotBuilt):
+		return grpcError(err)
+	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
+		return status.Error(codes.DeadlineExceeded, "the query ran past its timeout")
+	}
+	return status.Error(codes.InvalidArgument, "the query failed: "+err.Error())
+}
+
+func owners(in []query.Owner) []*sourcev1.Owner {
+	out := make([]*sourcev1.Owner, 0, len(in))
+	for _, o := range in {
+		out = append(out, &sourcev1.Owner{Name: deref(o.Name), Email: deref(o.Email), Commits: o.Commits,
+			FirstTime: unixTime(o.First), LastTime: unixTime(o.Last)})
+	}
+	return out
+}
+
+// unixTime is a time in Unix seconds as a timestamp, nil for nil.
+func unixTime(ts *int64) *timestamppb.Timestamp {
+	if ts == nil {
+		return nil
+	}
+	return timestamppb.New(time.Unix(*ts, 0))
+}
+
+// unix is a timestamp in Unix seconds, nil for nil.
+func unix(t *timestamppb.Timestamp) *int64 {
+	if t == nil {
+		return nil
+	}
+	u := t.AsTime().Unix()
+	return &u
+}
+
+// maxExact is the largest integer a JSON number holds exactly.
+const maxExact = 1 << 53
+
+// jsonValue is a value DuckDB returned as JSON: a time in RFC 3339, bytes in base64, an
+// integer beyond 2^53 or a float that is not finite as a string, a list or a struct as
+// JSON, and anything else as its text.
+func jsonValue(v any) *structpb.Value {
+	switch x := v.(type) {
+	case nil:
+		return structpb.NewNullValue()
+	case bool:
+		return structpb.NewBoolValue(x)
+	case string:
+		return structpb.NewStringValue(x)
+	case []byte:
+		return structpb.NewStringValue(base64.StdEncoding.EncodeToString(x))
+	case time.Time:
+		return structpb.NewStringValue(x.UTC().Format(time.RFC3339Nano))
+	case float32:
+		return float(float64(x))
+	case float64:
+		return float(x)
+	case *big.Int:
+		if x.IsInt64() {
+			return integer(x.Int64())
+		}
+		return structpb.NewStringValue(x.String())
+	case []any:
+		l := &structpb.ListValue{Values: make([]*structpb.Value, len(x))}
+		for i, e := range x {
+			l.Values[i] = jsonValue(e)
+		}
+		return structpb.NewListValue(l)
+	case map[string]any:
+		st := &structpb.Struct{Fields: make(map[string]*structpb.Value, len(x))}
+		for k, e := range x {
+			st.Fields[k] = jsonValue(e)
+		}
+		return structpb.NewStructValue(st)
+	}
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return integer(rv.Int())
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		if u := rv.Uint(); u <= maxExact {
+			return structpb.NewNumberValue(float64(u))
+		}
+		return structpb.NewStringValue(fmt.Sprint(rv.Uint()))
+	case reflect.Map:
+		st := &structpb.Struct{Fields: make(map[string]*structpb.Value, rv.Len())}
+		for it := rv.MapRange(); it.Next(); {
+			st.Fields[fmt.Sprint(it.Key().Interface())] = jsonValue(it.Value().Interface())
+		}
+		return structpb.NewStructValue(st)
+	}
+	return structpb.NewStringValue(fmt.Sprint(v))
+}
+
+// clamp32 is a count or a line number as the int32 of the proto, saturating; a file or a
+// history that large is not expected.
+func clamp32(n int) int32 {
+	return int32(min(max(n, 0), math.MaxInt32)) //nolint:gosec // clamped to the int32 range
+}
+
+func integer(n int64) *structpb.Value {
+	if n > maxExact || n < -maxExact {
+		return structpb.NewStringValue(fmt.Sprint(n))
+	}
+	return structpb.NewNumberValue(float64(n))
+}
+
+func float(f float64) *structpb.Value {
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return structpb.NewStringValue(fmt.Sprint(f))
+	}
+	return structpb.NewNumberValue(f)
+}

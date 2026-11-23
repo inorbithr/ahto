@@ -91,9 +91,7 @@ func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*so
 			return nil, err
 		}
 		out := &sourcev1.GetFileResponse{Commit: string(commit), Entry: treeEntry(f.Entry)}
-		for _, o := range f.Owners {
-			out.Owners = append(out.Owners, &sourcev1.Owner{Name: deref(o.Name), Email: deref(o.Email), Commits: o.Commits})
-		}
+		out.Owners = owners(f.Owners)
 		for _, c := range f.CoChanges {
 			out.CoChanges = append(out.CoChanges, &sourcev1.CoChange{Path: c.Path, Commits: c.Commits})
 		}

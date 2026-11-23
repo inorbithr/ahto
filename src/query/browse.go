@@ -528,10 +528,12 @@ type FileInfo struct {
 	CoChanges []CoChange
 }
 
-// Owner is an author and the number of commits that changed a path.
+// Owner is an author and the number of commits that changed a path, with the author
+// times of the first and the last of them in Unix seconds.
 type Owner struct {
 	Name, Email *string
 	Commits     int64
+	First, Last *int64
 }
 
 // CoChange is a path and the number of commits that changed it with another path.
@@ -583,30 +585,15 @@ func (r *Repo) File(ctx context.Context, commit git.OID, path string) (FileInfo,
 	// changes is the table of the changes, base or derived; path_changes holds the
 	// commit's author as well and is sorted by path.
 	changes := lake.TableChanges
-	owners := `WITH t AS (SELECT DISTINCT x.commit_oid FROM changes x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid
-WHERE ch.chain = $1 AND ch.pos >= $2 AND x.path = $3)
-SELECT min(c.author_name), min(c.author_email), count(*) AS n
-FROM t JOIN commits c ON c.commit_oid = t.commit_oid
-GROUP BY coalesce(c.author_email, c.author_name)
-ORDER BY n DESC, 1, 2 LIMIT ` + fmt.Sprint(topN)
 	if r.e.derived {
 		changes = lake.TablePathChanges
-		owners = `WITH t AS (SELECT DISTINCT ON (ch.pos) x.author_name, x.author_email FROM path_changes x
-JOIN fp_chain ch ON ch.commit_oid = x.commit_oid WHERE ch.chain = $1 AND ch.pos >= $2 AND x.path = $3)
-SELECT min(author_name), min(author_email), count(*) AS n FROM t
-GROUP BY coalesce(author_email, author_name)
-ORDER BY n DESC, 1, 2 LIMIT ` + fmt.Sprint(topN)
 	}
 	touched := `SELECT DISTINCT x.commit_oid FROM ` + changes + ` x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid
 WHERE ch.chain = $1 AND ch.pos >= $2 AND x.path = $3`
-	res, err := r.e.SQL(ctx, owners, ch.id, start, path)
-	if err != nil {
+	if info.Owners, err = r.owners(ctx, ch, start, path, topN); err != nil {
 		return FileInfo{}, err
 	}
-	for _, row := range res.Rows {
-		info.Owners = append(info.Owners, Owner{Name: text(row[0]), Email: text(row[1]), Commits: row[2].(int64)})
-	}
-	res, err = r.e.SQL(ctx, `WITH t AS (`+touched+`)
+	res, err := r.e.SQL(ctx, `WITH t AS (`+touched+`)
 SELECT y.path, count(DISTINCT y.commit_oid) AS n
 FROM `+changes+` y JOIN t ON t.commit_oid = y.commit_oid
 WHERE y.path IS NOT NULL AND y.path <> $3

@@ -81,6 +81,11 @@ func Bind(md protoreflect.MessageDescriptor, b Binding, vars map[string]string, 
 	return msg, nil
 }
 
+// scalarJSON are the well-known messages a query or a path sets from text.
+var scalarJSON = map[protoreflect.FullName]bool{
+	"google.protobuf.Timestamp": true, "google.protobuf.Duration": true, "google.protobuf.FieldMask": true,
+}
+
 // setField sets the field at a dotted path ("page_size", "filter.owner") from text.
 func setField(msg protoreflect.Message, path string, values []string) error {
 	parts := strings.Split(path, ".")
@@ -99,6 +104,14 @@ func setField(msg protoreflect.Message, path string, values []string) error {
 			}
 			msg = msg.Mutable(fd).Message()
 			continue
+		}
+		if fd.Message() != nil && !fd.IsMap() && !fd.IsList() && scalarJSON[fd.Message().FullName()] && len(values) > 0 {
+			// A well-known type whose JSON is a string, as grpc-gateway reads it from a query:
+			// a time in RFC 3339 or a duration such as "1.5s".
+			if err := protojson.Unmarshal([]byte(strconv.Quote(values[len(values)-1])), msg.Mutable(fd).Message().Interface()); err != nil {
+				return fmt.Errorf("transcode: field %q: %w", path, err)
+			}
+			return nil
 		}
 		if fd.IsMap() || fd.Message() != nil {
 			return fmt.Errorf("transcode: field %q cannot be set from a path or a query", path)

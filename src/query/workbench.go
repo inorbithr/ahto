@@ -1,0 +1,276 @@
+package query
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/apache/arrow-go/v18/arrow/array"
+
+	"github.com/0x19/ahto/src/git"
+)
+
+// The questions of the developer workbench boards (atlas/prd/0002, atlas/rfc/0005 section
+// of 2026-11-23): the files of a commit with their history counts (the code city), the
+// authors of a path and whether it is still kept up, and read-only SQL.
+
+// StatsQuery is every file of the tree of commit under path (all when empty), by path,
+// with its blob facts and its history along the first-parent chain up to commit. The
+// columns are path, kind, size, lines, language, commits, authors, last_commit and
+// last_time (the author time of the last change, Unix seconds). A path that is not valid
+// UTF-8 is left out; size and lines are NULL for a gitlink or a blob the lake does not
+// describe, commits 0 for a file whose changes are out of the lake.
+func (r *Repo) StatsQuery(ctx context.Context, commit git.OID, path string) (Named, error) {
+	path, err := cleanPath(path)
+	if err != nil {
+		return Named{}, err
+	}
+	tree, from, err := r.filesOf(ctx, commit)
+	if err != nil {
+		return Named{}, err
+	}
+	ch, start, release, err := r.chain(ctx, commit)
+	if err != nil {
+		return Named{}, err
+	}
+	fcond, fargs := pathFilter("f.path", path)
+	xcond, xargs := pathFilter("x.path", path)
+	// h counts the changes of each path once per first-parent position: a commit the lake
+	// holds twice counts once.
+	h := `SELECT x.path, count(DISTINCT ch.pos) AS commits,
+  count(DISTINCT coalesce(c.author_email, c.author_name)) AS authors,
+  arg_min(c.commit_oid, ch.pos) AS last_commit, arg_min(c.author_ts, ch.pos) AS last_time
+FROM changes x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid JOIN commits c ON c.commit_oid = x.commit_oid
+WHERE ch.chain = ? AND ch.pos >= ? AND ` + xcond + ` GROUP BY x.path`
+	if r.e.derived {
+		h = `SELECT x.path, count(DISTINCT ch.pos) AS commits,
+  count(DISTINCT coalesce(x.author_email, x.author_name)) AS authors,
+  arg_min(x.commit_oid, ch.pos) AS last_commit, arg_min(x.author_ts, ch.pos) AS last_time
+FROM path_changes x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid
+WHERE ch.chain = ? AND ch.pos >= ? AND ` + xcond + ` GROUP BY x.path`
+	}
+	q := `WITH f AS (SELECT path, kind, mode, oid FROM ` + from + `),
+h AS (` + h + `)
+SELECT DISTINCT ON (f.path) f.path, f.kind, b.size, b.line_count AS lines, v.language,
+  coalesce(h.commits, 0) AS commits, coalesce(h.authors, 0) AS authors, h.last_commit, h.last_time
+FROM f
+LEFT JOIN blobs b ON f.kind IN ('file', 'exec', 'symlink') AND b.blob_oid = f.oid
+LEFT JOIN file_versions v ON v.path = f.path AND v.blob_oid = f.oid AND v.mode = f.mode
+LEFT JOIN h ON h.path = f.path
+WHERE f.path IS NOT NULL AND ` + fcond + `
+ORDER BY f.path`
+	args := append([]any{tree, ch.id, start}, xargs...)
+	return Named{SQL: q, Args: append(args, fargs...), Release: release}, nil
+}
+
+// FileStat is a row of StatsQuery.
+type FileStat struct {
+	Path             string
+	Kind             string
+	Size, Lines      *int64
+	Language         *string
+	Commits, Authors int64
+	LastCommit       *string
+	LastTime         *int64
+}
+
+// FileStats is the first limit rows of StatsQuery and how many there are in all.
+func (r *Repo) FileStats(ctx context.Context, commit git.OID, path string, limit int) ([]FileStat, int64, error) {
+	n, err := r.StatsQuery(ctx, commit, path)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer n.Release()
+	res, err := r.e.SQL(ctx, `SELECT *, count(*) OVER () FROM (`+n.SQL+`) ORDER BY path LIMIT ?`, append(n.Args, limit)...)
+	if err != nil {
+		return nil, 0, err
+	}
+	var total int64
+	out := make([]FileStat, 0, len(res.Rows))
+	for _, row := range res.Rows {
+		out = append(out, FileStat{
+			Path: row[0].(string), Kind: row[1].(string), Size: integer(row[2]), Lines: integer(row[3]),
+			Language: text(row[4]), Commits: row[5].(int64), Authors: row[6].(int64),
+			LastCommit: text(row[7]), LastTime: integer(row[8]),
+		})
+		total = row[9].(int64)
+	}
+	return out, total, nil
+}
+
+// owners is the authors of the commits of chain ch from position start on that change
+// path (a file or a directory; every commit when empty), the most commits first, the
+// first limit of them (all when 0). An author is one email, or one name when the email
+// is empty. File, Authors and Upkeep count them here.
+func (r *Repo) owners(ctx context.Context, ch *chain, start int, path string, limit int) ([]Owner, error) {
+	q, args := r.touching(ch, start-1, path)
+	q = `SELECT min(t.author_name), min(t.author_email), count(*) AS n, min(t.author_ts), max(t.author_ts)
+FROM (` + q + `) t(commit_oid, author_ts, author_name, subject, pos, author_email)
+GROUP BY coalesce(t.author_email, t.author_name)
+ORDER BY n DESC, 1, 2`
+	if limit > 0 {
+		q += fmt.Sprintf(" LIMIT %d", limit)
+	}
+	res, err := r.e.SQL(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Owner, 0, len(res.Rows))
+	for _, row := range res.Rows {
+		out = append(out, Owner{Name: text(row[0]), Email: text(row[1]), Commits: row[2].(int64), First: integer(row[3]), Last: integer(row[4])})
+	}
+	return out, nil
+}
+
+// Authors is every author of the commits along the first-parent history up to commit
+// that change path (a file or a directory; the whole repository when empty), the most
+// commits first, with the author times of their first and last such commit.
+func (r *Repo) Authors(ctx context.Context, commit git.OID, path string) ([]Owner, error) {
+	path, err := cleanPath(path)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := r.commitTree(ctx, commit); err != nil {
+		return nil, err
+	}
+	ch, start, release, err := r.chain(ctx, commit)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return r.owners(ctx, ch, start, path, 0)
+}
+
+// Upkeep is whether a path is still kept up at a moment, from Authors.
+type Upkeep struct {
+	// Last is the author time of the last change, Unix seconds; nil when no commit of the
+	// lake changes the path.
+	Last *int64
+	// MonthsIdle is the whole calendar months from Last to the moment, 0 without Last.
+	MonthsIdle int
+	// Active is the authors, the most commits first, whose last change is in the twelve months before the moment.
+	Active []Owner
+	// Authors is how many authors changed the path in all.
+	Authors int
+}
+
+// UpkeepOf is the Upkeep at asOf of a path whose Authors are authors.
+func UpkeepOf(authors []Owner, asOf time.Time) Upkeep {
+	u := Upkeep{Active: []Owner{}, Authors: len(authors)}
+	since := asOf.AddDate(-1, 0, 0).Unix()
+	for _, a := range authors {
+		if a.Last == nil {
+			continue
+		}
+		if u.Last == nil || *a.Last > *u.Last {
+			u.Last = a.Last
+		}
+		if *a.Last >= since {
+			u.Active = append(u.Active, a)
+		}
+	}
+	if u.Last != nil {
+		u.MonthsIdle = monthsBetween(time.Unix(*u.Last, 0).UTC(), asOf.UTC())
+	}
+	return u
+}
+
+// monthsBetween is the whole calendar months from a to b, 0 when b is not after a.
+func monthsBetween(a, b time.Time) int {
+	if !b.After(a) {
+		return 0
+	}
+	m := (b.Year()-a.Year())*12 + int(b.Month()) - int(a.Month())
+	if a.AddDate(0, m, 0).After(b) {
+		m--
+	}
+	return max(m, 0)
+}
+
+// Row limits and the default timeout of Select, for SQL a client sends.
+const (
+	DefaultSelectRows = 1000
+	MaxSelectRows     = 100000
+	DefaultSelectTime = 10 * time.Second
+	MaxSelectTime     = 60 * time.Second
+)
+
+// readOnly is sql when it is one SELECT statement (a WITH, VALUES, set operation or
+// FROM-first query included), without its trailing semicolons. DuckDB's parser decides:
+// json_serialize_sql serializes SELECT statements only. An error never holds the SQL.
+func (e *Engine) readOnly(ctx context.Context, sql string) (string, error) {
+	sql = strings.TrimRight(strings.TrimSpace(sql), "; \t\r\n")
+	if sql == "" {
+		return "", invalid("the query is empty")
+	}
+	res, err := e.SQL(ctx, `SELECT coalesce((j->>'error')::BOOLEAN, false), coalesce(j->>'error_type', ''),
+  coalesce(json_array_length(j->'statements'), 0)
+FROM (SELECT json_serialize_sql(?::VARCHAR) AS j)`, sql)
+	if err != nil {
+		return "", err
+	}
+	failed, kind, n := res.Rows[0][0].(bool), res.Rows[0][1].(string), res.Rows[0][2].(uint64)
+	switch {
+	case failed && kind == "not implemented":
+		return "", invalid("the query is not a SELECT: only one SELECT or WITH statement runs")
+	case failed:
+		return "", invalid("the query does not parse (%s error)", kind)
+	case n != 1:
+		return "", invalid("the query holds %d statements: only one SELECT or WITH statement runs", n)
+	}
+	return sql, nil
+}
+
+// SelectArgs are the row limit (DefaultSelectRows when 0, at most MaxSelectRows) and the
+// timeout (DefaultSelectTime when 0, at most MaxSelectTime) of Select.
+func SelectArgs(rows int, timeout time.Duration) (int, time.Duration, error) {
+	switch {
+	case rows < 0 || rows > MaxSelectRows:
+		return 0, 0, invalid("the row limit is %d; it is between 1 and %d", rows, MaxSelectRows)
+	case timeout < 0 || timeout > MaxSelectTime:
+		return 0, 0, invalid("the timeout is %s; it is at most %s", timeout, MaxSelectTime)
+	case rows == 0:
+		rows = DefaultSelectRows
+	}
+	if timeout == 0 {
+		timeout = DefaultSelectTime
+	}
+	return rows, timeout, nil
+}
+
+// limited is the read-only sql cut to its first rows rows.
+func (e *Engine) limited(ctx context.Context, sql string, rows int) (string, error) {
+	sql, err := e.readOnly(ctx, sql)
+	if err != nil {
+		return "", err
+	}
+	// The newline ends a trailing line comment of sql.
+	return fmt.Sprintf("SELECT * FROM (\n%s\n) LIMIT %d", sql, rows), nil
+}
+
+// Select runs sql, one read-only SELECT over the views of the lake, and returns its first
+// rows rows; truncated is whether it has more. The caller bounds ctx (SelectArgs).
+func (e *Engine) Select(ctx context.Context, sql string, rows int) (res Result, truncated bool, err error) {
+	q, err := e.limited(ctx, sql, rows+1)
+	if err != nil {
+		return Result{}, false, err
+	}
+	if res, err = e.SQL(ctx, q); err != nil {
+		return Result{}, false, err
+	}
+	if len(res.Rows) > rows {
+		res.Rows, truncated = res.Rows[:rows], true
+	}
+	return res, truncated, nil
+}
+
+// SelectArrow is the first rows rows of sql, as Select checks it, as Arrow record
+// batches; the caller releases the reader.
+func (e *Engine) SelectArrow(ctx context.Context, sql string, rows int) (array.RecordReader, error) {
+	q, err := e.limited(ctx, sql, rows)
+	if err != nil {
+		return nil, err
+	}
+	return e.QueryArrow(ctx, q)
+}

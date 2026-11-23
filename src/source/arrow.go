@@ -2,9 +2,13 @@ package source
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -36,33 +40,60 @@ var arrowRoutes = map[string]func(ctx context.Context, r *query.Repo, commit str
 		}
 		return r.ActivityQuery(ctx, c, q.Get("path"), q.Get("bucket"))
 	},
+	// The files of ListFileStats, the code city: path, kind, size, lines, language,
+	// commits, authors, last_commit, last_time (Unix seconds).
+	"stats": func(ctx context.Context, r *query.Repo, commit string, q url.Values) (query.Named, error) {
+		c, err := commitArg(commit)
+		if err != nil {
+			return query.Named{}, err
+		}
+		return r.StatsQuery(ctx, c, q.Get("path"))
+	},
 }
 
-// arrowSurface serves the full answers of FindFiles and GetActivity as Arrow IPC
-// streams: GET /arrow/v1/<repo>/files?commit=<id>&text=<text> and
-// GET /arrow/v1/<repo>/activity?commit=<id>&path=<path>&bucket=<bucket>. They take a
-// full commit id, so they carry the immutable cache headers and an ETag as /raw does.
+// queryRoute is the route of RunQuery on the Arrow surface. Its answer changes with the
+// lake and its SQL may be long, so it takes POST too and is never cached.
+const queryRoute = "query"
+
+// maxQueryBytes is the largest SQL the query route reads from a POST body.
+const maxQueryBytes = 1 << 20
+
+// arrowSurface serves the full answers of FindFiles, GetActivity, ListFileStats and
+// RunQuery as Arrow IPC streams: GET /arrow/v1/<repo>/files?commit=<id>&text=<text>,
+// GET /arrow/v1/<repo>/activity?commit=<id>&path=<path>&bucket=<bucket>,
+// GET /arrow/v1/<repo>/stats?commit=<id>&path=<path> and /arrow/v1/<repo>/query (see
+// arrowQuery). All but query take a full commit id, so they carry the immutable cache
+// headers and an ETag as /raw does.
 func (s *Server) arrowSurface() protocol.Surface {
 	return protocol.NewSurface("arrow", arrowPath, func(*protocol.Gateway) http.Handler { return http.HandlerFunc(s.arrow) })
 }
 
 func (s *Server) arrow(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET, HEAD")
-		protocol.Problem{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed", Message: "the route does not take " + r.Method}.Write(w)
-		return
-	}
 	// The handler sees <repo>/<route>, with or without the leading slash.
 	rest := strings.TrimPrefix(r.URL.EscapedPath(), "/")
 	i := strings.LastIndex(rest, "/")
-	route, ok := arrowRoutes[rest[i+1:]]
-	if i <= 0 || !ok {
-		protocol.FromError(status.Error(codes.NotFound, "the path is not /arrow/v1/<repo>/files or /arrow/v1/<repo>/activity")).Write(w)
+	name := rest[i+1:]
+	route, ok := arrowRoutes[name]
+	if i <= 0 || (!ok && name != queryRoute) {
+		protocol.FromError(status.Error(codes.NotFound, "the path is not /arrow/v1/<repo>/ and one of files, activity, stats or query")).Write(w)
+		return
+	}
+	allow := []string{http.MethodGet, http.MethodHead}
+	if name == queryRoute {
+		allow = append(allow, http.MethodPost)
+	}
+	if !slices.Contains(allow, r.Method) {
+		w.Header().Set("Allow", strings.Join(allow, ", "))
+		protocol.Problem{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed", Message: "the route does not take " + r.Method}.Write(w)
 		return
 	}
 	repo, err := url.PathUnescape(rest[:i])
 	if err != nil {
 		protocol.FromError(status.Error(codes.InvalidArgument, "the repository in the path is not escaped right")).Write(w)
+		return
+	}
+	if name == queryRoute {
+		s.arrowQuery(w, r, repo)
 		return
 	}
 	etag := s.etag(r)
@@ -107,4 +138,79 @@ func (s *Server) arrow(w http.ResponseWriter, r *http.Request) {
 		// The status and some bytes are sent: the client sees a stream cut short.
 		s.logger.Warn().Err(err).Str("path", r.URL.Path).Msg("source: an Arrow stream failed after it started")
 	}
+}
+
+// arrowQuery serves RunQuery as Arrow: GET /arrow/v1/<repo>/query?sql=<sql>, or POST with
+// the SQL as the body, and limit (rows) and timeout (such as 5s) as query parameters. The
+// SQL runs over the views of the whole lake; the repository in the path must exist. It
+// never logs the SQL, nor an error that may quote it.
+func (s *Server) arrowQuery(w http.ResponseWriter, r *http.Request, repo string) {
+	q := r.URL.Query()
+	sql := q.Get("sql")
+	if r.Method == http.MethodPost {
+		body, err := io.ReadAll(io.LimitReader(r.Body, maxQueryBytes+1))
+		if err != nil {
+			protocol.FromError(status.Error(codes.InvalidArgument, "reading the body failed")).Write(w)
+			return
+		}
+		if len(body) > maxQueryBytes {
+			protocol.FromError(status.Errorf(codes.InvalidArgument, "the query is over %d bytes", maxQueryBytes)).Write(w)
+			return
+		}
+		sql = string(body)
+	}
+	limit, err := intParam(q, "limit")
+	if err != nil {
+		protocol.FromError(err).Write(w)
+		return
+	}
+	var timeout time.Duration
+	if t := q.Get("timeout"); t != "" {
+		if timeout, err = time.ParseDuration(t); err != nil {
+			protocol.FromError(status.Errorf(codes.InvalidArgument, "timeout %q is not a duration such as 5s", t)).Write(w)
+			return
+		}
+	}
+	rows, timeout, err := query.SelectArgs(limit, timeout)
+	if err != nil {
+		protocol.FromError(grpcError(err)).Write(w)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	defer cancel()
+	st, release, err := s.acquire(ctx)
+	if err != nil {
+		protocol.FromError(err).Write(w)
+		return
+	}
+	defer release()
+	if _, err := st.repo(repo); err != nil {
+		protocol.FromError(err).Write(w)
+		return
+	}
+	rr, err := st.engine.SelectArrow(ctx, sql, rows)
+	if err != nil {
+		protocol.FromError(queryError(ctx, err)).Write(w)
+		return
+	}
+	defer rr.Release()
+	w.Header().Set("Content-Type", arrow.ContentType)
+	w.Header().Set("Cache-Control", "no-store")
+	if _, err := arrow.WriteIPC(w, rr); err != nil {
+		// The status is sent: the client sees a stream cut short. The error may quote the SQL.
+		s.logger.Warn().Str("path", r.URL.Path).Msg("source: an Arrow query stream failed after it started")
+	}
+}
+
+// intParam is the integer query parameter name, 0 when it is absent.
+func intParam(q url.Values, name string) (int, error) {
+	v := q.Get(name)
+	if v == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return 0, status.Errorf(codes.InvalidArgument, "%s %q is not a number", name, v)
+	}
+	return n, nil
 }

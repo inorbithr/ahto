@@ -4,14 +4,17 @@ syntax = "proto3";
 // (atlas/rfc/0005-code-browser-api.md). `ahto serve` holds one DuckDB engine over the lake
 // and swaps it when a crawl publishes.
 //
-// Every rpc but ListRepositories, Resolve and WatchSnapshots takes a full commit id, so
-// its answer never changes: over REST it carries
+// Every rpc but ListRepositories, Resolve, GetUpkeep, RunQuery and WatchSnapshots takes a
+// full commit id, so its answer never changes: over REST it carries
 // `Cache-Control: public, max-age=31536000, immutable` and an ETag. Resolve turns a
 // branch, tag or HEAD into that commit id. File bytes are at /raw/v1/<repo>/blob/<oid>,
-// and the full answers of FindFiles and GetActivity are Arrow streams under /arrow/v1/.
+// and the full answers of FindFiles, GetActivity, ListFileStats and RunQuery are Arrow
+// streams under /arrow/v1/.
 package ahto.source.v1;
 
 import "google/api/annotations.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/0x19/ahto/src/pb/ahto/source/v1;sourcev1";
@@ -76,6 +79,48 @@ service SourceService {
   // oldest first. The same rows are at /arrow/v1/<repo>/activity as Arrow.
   rpc GetActivity(GetActivityRequest) returns (GetActivityResponse) {
     option (google.api.http) = {get: "/v1/source/activity"};
+  }
+
+  // Lists every file of the tree of a commit under a path, by path, with its size, lines
+  // and language and its history along the first-parent chain up to the commit: how many
+  // commits changed it, by how many authors, and its last change. It is the data of the
+  // code city; every row is at /arrow/v1/<repo>/stats as Arrow.
+  rpc ListFileStats(ListFileStatsRequest) returns (ListFileStatsResponse) {
+    option (google.api.http) = {get: "/v1/source/files/stats"};
+  }
+
+  // Lists every author of the commits that change a file or a directory along the
+  // first-parent history of a commit, the most commits first, with the author times of
+  // their first and last such commit.
+  rpc ListAuthors(ListAuthorsRequest) returns (ListAuthorsResponse) {
+    option (google.api.http) = {get: "/v1/source/authors"};
+  }
+
+  // Says whether a file or a directory is still kept up: its last change, the whole
+  // months since, and the authors who changed it in the twelve months before a moment
+  // (now by default). It counts the authors of ListAuthors. Its answer changes with the
+  // moment, so it carries no immutable cache headers.
+  rpc GetUpkeep(GetUpkeepRequest) returns (GetUpkeepResponse) {
+    option (google.api.http) = {get: "/v1/source/upkeep"};
+  }
+
+  // Runs one read-only SELECT (or WITH) statement over the views of the lake, one per
+  // table, as `ahto query sql` does, and returns its first rows as JSON values. Any other
+  // statement, or more than one, is refused. The rows are also at /arrow/v1/<repo>/query
+  // as Arrow (GET with ?sql=, or POST with the SQL as the body).
+  rpc RunQuery(RunQueryRequest) returns (RunQueryResponse) {
+    option (google.api.http) = {
+      post: "/v1/source/query"
+      body: "*"
+    };
+  }
+
+  // Says which commit last changed each line of a file at a commit, as
+  // `git blame --porcelain` does on the repository's mirror: the runs of lines (hunks) in
+  // file order and each commit they name once. Lines carried across a rename keep the path
+  // they had then.
+  rpc GetBlame(GetBlameRequest) returns (GetBlameResponse) {
+    option (google.api.http) = {get: "/v1/source/blame"};
   }
 
   // Streams the state of the lake: first the current one, then one message each time a
@@ -238,6 +283,9 @@ message Owner {
   string email = 2;
   // The number of first-parent commits by the author that changed the file.
   int64 commits = 3;
+  // The author times of the first and the last of those commits.
+  google.protobuf.Timestamp first_time = 4;
+  google.protobuf.Timestamp last_time = 5;
 }
 
 // CoChange is a file changed in the same commits as another.
@@ -446,4 +494,163 @@ message ActivityBucket {
   // (by email) made them.
   int64 commits = 2;
   int64 authors = 3;
+}
+
+// ListFileStatsRequest is the input of ListFileStats.
+message ListFileStatsRequest {
+  // The repository id or name. Optional when the lake has one repository.
+  string repo = 1;
+  // A full commit id; Resolve gives it.
+  string commit = 2;
+  // A directory to list the files under. Empty lists every file.
+  string path = 3;
+  // The most files in the answer: 50 when 0, at most 1000. The Arrow route has every file.
+  int32 limit = 4;
+}
+
+// ListFileStatsResponse is the output of ListFileStats.
+message ListFileStatsResponse {
+  // The first files, by path.
+  repeated FileStat files = 1;
+  // How many files there are under the path in all.
+  int64 total = 2;
+}
+
+// FileStat is a file of the tree of a commit with its history counts.
+message FileStat {
+  // The full path. A path that is not valid UTF-8 is left out.
+  string path = 1;
+  // file, exec, symlink or gitlink.
+  string kind = 2;
+  // The blob's size in bytes and its lines when it is text; unset when the lake does not
+  // describe the blob, and for a gitlink.
+  optional int64 size = 3;
+  optional int64 lines = 4;
+  // The go-enry language; empty when none.
+  string language = 5;
+  // The first-parent commits up to the commit that changed the path, and their distinct
+  // authors; 0 when its changes are out of the lake.
+  int64 commits = 6;
+  int64 authors = 7;
+  // The last of those commits and its author time; unset when commits is 0.
+  string last_commit = 8;
+  google.protobuf.Timestamp last_time = 9;
+}
+
+// ListAuthorsRequest is the input of ListAuthors.
+message ListAuthorsRequest {
+  // The repository id or name. Optional when the lake has one repository.
+  string repo = 1;
+  // A full commit id to walk from; Resolve gives it.
+  string commit = 2;
+  // A file or a directory. Empty counts every commit.
+  string path = 3;
+}
+
+// ListAuthorsResponse is the output of ListAuthors.
+message ListAuthorsResponse {
+  // Every author, the most commits first. An author is one email, or one name when the
+  // email is empty.
+  repeated Owner authors = 1;
+}
+
+// GetUpkeepRequest is the input of GetUpkeep.
+message GetUpkeepRequest {
+  // The repository id or name. Optional when the lake has one repository.
+  string repo = 1;
+  // A full commit id to walk from; Resolve gives it.
+  string commit = 2;
+  // A file or a directory. Empty is the whole repository.
+  string path = 3;
+  // The moment to measure from; now when unset.
+  google.protobuf.Timestamp as_of = 4;
+}
+
+// GetUpkeepResponse is the output of GetUpkeep.
+message GetUpkeepResponse {
+  // The author time of the last change; unset when no commit of the lake changes the path.
+  google.protobuf.Timestamp last_change = 1;
+  // The whole calendar months from the last change to as_of.
+  int32 months_idle = 2;
+  // The authors whose last change is in the twelve months before as_of, the most commits
+  // first.
+  repeated Owner active_authors = 3;
+  // How many authors changed the path in all.
+  int32 authors = 4;
+  // The moment measured from.
+  google.protobuf.Timestamp as_of = 5;
+}
+
+// RunQueryRequest is the input of RunQuery.
+message RunQueryRequest {
+  // One SELECT or WITH statement over the views of the lake, such as
+  // "SELECT count(*) FROM commits". ahto never logs it.
+  string sql = 1;
+  // The most rows in the answer: 1000 when 0, at most 100000.
+  int32 limit = 2;
+  // How long the query may run: 10 s when unset, at most 60 s.
+  google.protobuf.Duration timeout = 3;
+}
+
+// RunQueryResponse is the output of RunQuery.
+message RunQueryResponse {
+  // The column names.
+  repeated string columns = 1;
+  // The rows, each a list of JSON values in column order. A time is an RFC 3339 string,
+  // bytes are base64, an integer beyond 2^53 is a decimal string.
+  repeated google.protobuf.ListValue rows = 2;
+  // Whether the query has more rows than the limit.
+  bool truncated = 3;
+}
+
+// GetBlameRequest is the input of GetBlame.
+message GetBlameRequest {
+  // The repository id or name. Optional when the lake has one repository.
+  string repo = 1;
+  // A full commit id; Resolve gives it.
+  string commit = 2;
+  // The path of a file or symlink.
+  string path = 3;
+}
+
+// GetBlameResponse is the output of GetBlame.
+message GetBlameResponse {
+  // The hunks, in file order; together they cover every line once.
+  repeated BlameHunk hunks = 1;
+  // The commits the hunks name, each once, in the order the hunks first name them.
+  repeated BlameCommit commits = 2;
+}
+
+// BlameHunk is a run of lines of the file that one commit last changed.
+message BlameHunk {
+  // The commit id.
+  string commit = 1;
+  // The path of the lines in that commit; another path when the file was renamed since.
+  string path = 2;
+  // The line, from 1, of the first of them in that commit.
+  int32 original_line = 3;
+  // The line, from 1, of the first of them in the file.
+  int32 line = 4;
+  // How many lines.
+  int32 lines = 5;
+}
+
+// BlameCommit is a commit a blame names.
+message BlameCommit {
+  // The commit id.
+  string commit = 1;
+  // The author's name and email.
+  string author = 2;
+  string email = 3;
+  // When the author made it.
+  google.protobuf.Timestamp author_time = 4;
+  // The first line of the message.
+  string subject = 5;
+  // Whether the commit is a root: git blames on it every line it found no older change
+  // for.
+  bool boundary = 6;
+  // The parent the lines came from and their path there; empty for a commit that added
+  // the lines.
+  string previous = 7;
+  string previous_path = 8;
 }

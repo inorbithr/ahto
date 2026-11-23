@@ -151,6 +151,11 @@ until one appears.
 | `GetCommit` | `GET /v1/source/commit` | `repo`, `commit` | yes |
 | `FindFiles` | `GET /v1/source/files/find` | `repo`, `commit`, `text` (a part of the path, any case; empty is every file), `limit` (default 50, at most 1,000) | yes |
 | `GetActivity` | `GET /v1/source/activity` | `repo`, `commit`, `path` (empty is the whole repository), `bucket` (`day`, `week`, `month` or `year`; empty is `month`) | yes |
+| `ListFileStats` | `GET /v1/source/files/stats` | `repo`, `commit`, `path` (a folder or a file; empty is every file), `limit` (default 50, at most 1,000) | yes |
+| `ListAuthors` | `GET /v1/source/authors` | `repo`, `commit`, `path` (empty is the whole repository) | yes |
+| `GetUpkeep` | `GET /v1/source/upkeep` | `repo`, `commit`, `path`, `as_of` (RFC 3339; empty is now) | no |
+| `GetBlame` | `GET /v1/source/blame` | `repo`, `commit`, `path` (a file) | yes |
+| `RunQuery` | `POST /v1/source/query` | `sql` (one `SELECT` or `WITH`), `limit` (rows, default 1,000, at most 100,000), `timeout` (default 10 s, at most 60 s) | no |
 | `WatchSnapshots` | `GET /v1/source/snapshots/watch` | | no; a stream of published snapshots |
 
 `repo` is the repository's id or name. `commit` must be a full commit id: resolve a branch
@@ -204,6 +209,50 @@ in `/raw`. The surface takes `GET` and `HEAD` and sends the same immutable heade
 `ETag` as the cached rpcs. It runs the same named query as the rpc, so both give the same
 rows. A binary built without `-tags=duckdb_arrow` answers `501`; `scripts/build.sh` and the
 mise tasks build with the tag.
+
+### The workbench rpcs
+
+The developer workbench boards (PRD 0002) read five more rpcs (RFC 0005, section of
+2026-11-23):
+
+- `ListFileStats` lists the files of `commit` under `path`, by path, each with its kind,
+  size, lines, language, and the first-parent commits that change it (`commits`, distinct
+  `authors`, `last_commit` and `last_time`), the first `limit` of them and `total`. It is
+  the data of the code city.
+- `ListAuthors` lists the authors of the first-parent commits from `commit` that change
+  `path`, by email: name, email, commits, and the author time of their first and last
+  change, the most commits first.
+- `GetUpkeep` says whether `path` is still kept up, from the same authors: the last
+  change, the whole calendar months since then (`months_idle`), the authors whose last
+  change is in the twelve months before `as_of`, and how many authors changed it in all.
+  Its answer moves with `as_of`, so it carries no cache headers.
+- `GetBlame` runs `git blame --porcelain` on the repository's mirror: `hunks` (a run of
+  lines one commit last changed: `commit`, the `path` and `original_line` there, `line`
+  and `lines` in the file) and `commits` (author, email, author time, subject, whether it
+  is the `boundary`, and the `previous` commit and path). It follows renames, as git does.
+- `RunQuery` runs one read-only `SELECT` or `WITH` over the lake's views and gives
+  `columns`, `rows` as JSON values (a time in RFC 3339, bytes in base64, an integer
+  beyond 2^53 as a string) and `truncated` when more rows were there. Anything else
+  (several statements, a write, a file read such as `read_text`) is `InvalidArgument`; a
+  query past its timeout is `DeadlineExceeded`. It is never cached, and neither the
+  service nor the gateway logs the SQL.
+
+```sh
+curl '127.0.0.1:8080/v1/source/files/stats?repo=<repo>&commit=<id>&path=src'
+curl '127.0.0.1:8080/v1/source/upkeep?repo=<repo>&commit=<id>&path=src&as_of=2026-11-23T00:00:00Z'
+curl -X POST 127.0.0.1:8080/v1/source/query -d '{"sql":"SELECT count(*) FROM commits","limit":10,"timeout":"5s"}'
+```
+
+The Arrow surface has two more routes. `stats` is the full `ListFileStats` (columns
+`path`, `kind`, `size`, `lines`, `language`, `commits`, `authors`, `last_commit`,
+`last_time`), with the immutable headers. `query` is `RunQuery` as Arrow: the SQL as `sql`
+in a `GET`, or as the body of a `POST` (at most 1 MiB), with `limit` and `timeout` (such
+as `5s`) as query parameters; it answers `Cache-Control: no-store` and no `ETag`.
+
+```sh
+curl -o city.arrow '127.0.0.1:8080/arrow/v1/<repo>/stats?commit=<id>'
+curl -o rows.arrow --data-binary 'SELECT * FROM commits' '127.0.0.1:8080/arrow/v1/<repo>/query?limit=50000'
+```
 
 ## Configuration
 

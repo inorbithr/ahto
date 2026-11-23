@@ -33,23 +33,31 @@ func nothing() {}
 // path; every file when text is empty. The columns are path, kind, mode and oid, as
 // files_at has them.
 func (r *Repo) FindQuery(ctx context.Context, commit git.OID, text string) (Named, error) {
-	tree, err := r.commitTree(ctx, commit)
+	tree, from, err := r.filesOf(ctx, commit)
 	if err != nil {
 		return Named{}, err
+	}
+	return Named{SQL: `SELECT path, kind, mode, oid FROM (SELECT path, kind, mode, oid FROM ` + from + `)
+WHERE ? = '' OR contains(lower(path), lower(?)) ORDER BY path`, Args: []any{tree, text, text}, Release: nothing}, nil
+}
+
+// filesOf is the root tree of commit and the FROM clause of its files, with the columns
+// of tree_files and the tree as its one argument.
+func (r *Repo) filesOf(ctx context.Context, commit git.OID) (tree, from string, err error) {
+	if tree, err = r.commitTree(ctx, commit); err != nil {
+		return "", "", err
 	}
 	// files_at plans its walk of tree_entries even when tree_files has the root, and that
 	// scan of every tree entry is most of its time (2.1 s of 2.1 s on golang/go,
 	// 2026-11-23): read tree_files alone when it has the root (0.1 s).
-	from := "files_at(?)"
 	res, err := r.e.SQL(ctx, `SELECT EXISTS (SELECT 1 FROM tree_files WHERE tree_oid = ?)`, tree)
 	if err != nil {
-		return Named{}, err
+		return "", "", err
 	}
 	if res.Rows[0][0].(bool) {
-		from = "tree_files WHERE tree_oid = ?"
+		return tree, "tree_files WHERE tree_oid = ?", nil
 	}
-	return Named{SQL: `SELECT path, kind, mode, oid FROM (SELECT path, kind, mode, oid FROM ` + from + `)
-WHERE ? = '' OR contains(lower(path), lower(?)) ORDER BY path`, Args: []any{tree, text, text}, Release: nothing}, nil
+	return tree, "files_at(?)", nil
 }
 
 // Match is a file FindFiles found.
