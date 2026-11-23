@@ -275,13 +275,13 @@ plain. In their words, it "deserves much much better layout" and could be "much 
 rich". They asked to see pictures before anything is built.
 
 What was made: a design canvas with six mockups, as a private claude.ai artifact
-(https://claude.ai/artifact/VyM7Sn231bSvST6PJZ9oqq; version 15 has seven boards, see below). No UI code was written for it.
+(https://claude.ai/artifact/VyM7Sn231bSvST6PJZ9oqq; version 17 has eight boards, see below). No UI code was written for it.
 Every number on the boards comes from the golang/example lake at 7f05d21, checked with `git
 rev-list`, `git log` and `git ls-tree`. Nothing is made up.
 
 The shell is shared by all six boards. It is a four-column grid:
 
-- a 56 px icon rail: Overview, Code, History, Query, City, Security;
+- a 56 px icon rail: Overview, Code, History, Query, City, Security, Canvas;
 - a 256 px side panel;
 - the main area;
 - a 332 px inspector.
@@ -361,7 +361,7 @@ What it shows:
 | --- | --- |
 | Known vulnerabilities | 167, all in the three ragserver modules (genkit 59, ragserver 54, langchaingo 54); root module 2 |
 | Reachable from our code (symbol level) | 39 (15, 12, 12); root 0 |
-| Example reachable finding | GO-2026-6140 (CVE-2026-11500), weaviate v1.26.1, fixed in v1.38.0-rc.0, reached from `ragserver/ragserver/main.go:40` |
+| Example reachable finding | GO-2026-6140 (CVE-2026-11500), weaviate v1.26.1, fixed in v1.38.0-rc.0, reached from `ragserver/ragserver/main.go:40` (see the correction below) |
 | Outdated direct dependencies | 7 of 8 (for example weaviate v1.26.1 against v1.41.0, genkit v0.1.1 against v1.14.0) |
 | Unsupported Go directive | 3 modules on `go 1.19` (hello, helloserver, outyet) |
 | Review | 69/76 commits carry `Reviewed-by`; the 7 without it are from 2014, before review started on 2015-01-07 |
@@ -412,6 +412,74 @@ What is needed to build it: govulncheck JSON stored in the lake per tip, `go lis
 per module, the `changes` and `path_changes` rows (for upkeep and the bug join) and the parse
 tables (for call sites).
 
+Correction (2026-11-23, canvas v17): the v15 board drew the GO-2026-6140 path as main.go:40 calling
+the Weaviate client. That was wrong. govulncheck's trace for `ragserver/ragserver` is:
+
+1. `main` at `main.go:40`, `genai.NewClient(ctx, option.WithAPIKey(apiKey))`;
+2. generative-ai-go v0.17.0 `genai.NewClient`, `client.go:68`;
+3. `fmt.Errorf` (`errors.go:26`), then `(*pp).doPrintf`, `printArg` and `handleMethods`
+   (`print.go:1062`, `:739`, `:666`) in go1.27.4;
+4. weaviate v1.26.1 `(*RerankReply).String`, `grpc/generated/protocol/v1/search_get.pb.go:2055`.
+
+The Weaviate client itself is set up on line 34 (`initWeaviate`, `weaviate.go:20`), not on line 40.
+Every ragserver trace reaches Weaviate only through fmt's dynamic call to a `String` method, which
+govulncheck over-approximates, so these "reachable" findings need triage before they are trusted.
+The board now shows the real four steps and says so.
+
+### Canvas board (2026-11-23, canvas v17)
+
+What was asked: "what is missing is canvas idea remember the canvas from macos?" The owner wants the
+macOS app's canvas in the ahto workbench.
+
+What was found (read 2026-11-23 from `~/development/inorbit/iohr-mac`, origin/main):
+
+- `src/canvas/README.md` and PRD 0065: one JSON document per canvas, `schema: "iohr.canvas"`,
+  `version: 3`, `canvas_id: cnv_…`, with `items`, `links` and `threads`. Files live in
+  `~/.inorbit/canvases/<id>.json` and boards open from a local DuckDB store (e9204db80). Saves use
+  an optimistic `revision`; `style: "sketch"` draws it hand-drawn.
+- Item types: `document` (a live PRD/RFC/ADR/study from Decisions), `diagram`, `note` (with a
+  tone: plain, amber, green, blue, violet, red; amber only for what needs the eye), `frame`,
+  `image` (pasted or dropped, 6677bc145), `shape` (Excalidraw 0.18.1), `ask`/`option`, `pr` and
+  `decision`. Links are `{from, to, kind, label}`; threads anchor on `{item_id, element?, quote?}`.
+- Generated canvases: ask canvases (PRD 0071) and plan canvases (PRD 0111) are built from an
+  object, and a person's edits are kept when they regenerate.
+- ahto has no canvas code today (`git grep` over `src/`, `cli/` and `web/` found none).
+
+What was made: board 8, Canvas, in the same shell, with a Canvas item on every board's rail. It
+shows a "GO-2026-6140 investigation" board built only from real lake objects:
+
+- the finding, the weaviate dependency (v1.26.1 against v1.41.0, released 2026-11-23) and the
+  call-path diagram from the correction above;
+- a file card for `ragserver/ragserver/main.go:34–40` and a query card for the 4 files that import
+  weaviate (ragserver `weaviate.go` and `main.go`, langchaingo and genkit `main.go`);
+- commit cards f942a68 (2024-08-23, Eli Bendersky, pins weaviate v1.26.1), 0349f37 (2024-08-30)
+  and 1a5e218 (2024-09-24, Ian Lance Taylor, the last ragserver change);
+- a person card for Eli Bendersky (4 ragserver changes: f942a68, 131af90, 88ba6f5, 0349f37);
+- an upkeep card (ragserver idle 26 months; 167 known and 39 reachable in the repository);
+- a Decisions document card for this PRD and an amber note with the open decision: bump weaviate in
+  all three ragserver modules, or archive ragserver;
+- links labelled reaches, pins, touched, owns and records, and one thread by "You" on main.go:40.
+
+Around it: a tools strip (select, hand, rectangle, ellipse, diamond, arrow, line, text, draw,
+image), a Library of lake cards, zoom, Fit all (⇧3), a minimap, Clean/Sketch, Walk-throughs and
+"Open in InOrbit for Mac". The side panel lists boards and "Open as canvas" from Security, History,
+Code, Query and City. The time bar shows the board's pinned commit and ragserver's changes, so
+scrubbing shows what changed since the board was made.
+
+Decided:
+
+- **One format, not two.** ahto boards are `iohr.canvas` v3 documents, so they open in the macOS app
+  and Decisions. Building a second canvas format would duplicate iohr-mac's; we extend it instead.
+- **New item types read live from the lake** at a pinned commit, as `document` cards read live
+  from Decisions (designed, not built): `lake_file`, `lake_commit`, `lake_person`, `finding`,
+  `lake_query` and `city`. Each card shows "changed since" when the lake moves past its pin.
+- **Open as canvas** works like the Mac's ask and plan canvases: the board starts from one object
+  and what the lake links to it.
+
+What is needed to build it: the new item types agreed with iohr-mac (a schema change there, owned by
+that project), a lake endpoint that resolves each type at a commit, the `changes` and
+`path_changes` rows, and stored govulncheck results for `finding` cards.
+
 ## Status log
 
 - 2026-11-23: opened with `iohr atlas new`; plan, decisions and URL scheme written.
@@ -421,3 +489,4 @@ tables (for call sites).
 - 2026-11-23: Simple mode parked behind `SIMPLE_MODE` (899405e).
 - 2026-11-23: six Developer workbench mockups on the design canvas; waiting for the owner's review.
 - 2026-11-23: canvas rebranded to InOrbit tokens (v13); Security board with upkeep added (v15).
+- 2026-11-23: Canvas board added (v17); Security call path corrected to govulncheck's real trace.
