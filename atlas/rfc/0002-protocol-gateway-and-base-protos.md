@@ -296,3 +296,46 @@ Authentication stays out, as ruled before.
   in one backend, which a test `Local` cannot give; they have no test.
 - The CI workflow has not run yet on GitHub; its first run is the push of this commit.
 - `cli` still has no flag that adds a `Local` or a `Surface`.
+
+## Note: gnet is set aside for now, kept as a later option (2026-11-23)
+
+### What was asked
+
+The owner asked (2026-11-23) why `github.com/gorilla/websocket` is in the module list and
+why the gateway does not use `github.com/panjf2000/gnet/v2`. After the answer the owner
+ruled: do not use gnet for now, and record that we may want it later.
+
+### What was found (read 2026-11-23)
+
+- gorilla/websocket is not imported by ahto's own code. The root package of
+  `github.com/mochi-mqtt/server/v2` imports its `listeners` package, which imports gorilla
+  for its own WebSocket listener (`go mod why github.com/gorilla/websocket`). ahto's
+  WebSocket code uses `github.com/coder/websocket`. Removing gorilla means replacing
+  mochi-mqtt.
+- gnet v2.10.0 is the latest release on proxy.golang.org. Its README says: it works on the
+  transport layer (TCP, UDP, Unix sockets) on an event loop over epoll and kqueue; the
+  application protocol (HTTP, WebSocket, RPC) is for the user to implement; TLS is an open
+  item on its roadmap; its model and the model of Go `net` "can't be reconciled"; the
+  Windows build is for development only.
+- Every surface of the gateway is a `net/http` handler: the MCP SDK, grpc-go through
+  `ServeHTTP` over HTTP/2, coder/websocket, REST, SSE, JSON-RPC, GraphQL.
+
+### What was decided, and why
+
+- gnet is not used now. It would mean our own HTTP/1, HTTP/2, TLS and WebSocket code and
+  the loss of the MCP SDK and the grpc-go server path. What it gives, less memory and more
+  throughput at very many connections, is not a need of a gateway started on loopback.
+- gnet stays an option. Look at it again when one of these is true:
+  - the gateway gets a raw TCP or UDP port of its own protocol (MQTT on TCP 1883 without
+    WebSocket, or a binary protocol), where no `net/http` handler is involved;
+  - the gateway must hold a very large number of mostly idle connections and a measurement
+    shows the goroutine per connection of `net` is the cost;
+  - gnet ships TLS, or the port in question does not need it.
+- A gnet listener would be one more `Surface` on its own port, next to the `net/http`
+  server, calling the same `Invoke`. It would not replace the server.
+- gorilla/websocket stays as an indirect requirement of mochi-mqtt. Writing our own MQTT
+  request and reply handling to drop it is not done and not ruled on.
+
+### What was built
+
+Nothing; this note only.
