@@ -79,6 +79,17 @@ ahto query sql "select author_name, count(*) as commits
 ahto query sql -o csv "select commit_oid, message from commits" > commits.csv
 ```
 
+Two commands answer the common questions without SQL:
+
+```sh
+ahto files                        # the files on the default branch: path, mode, object id, language
+ahto files --at v1.2.0 cmd/       # under cmd/ at a tag, branch or full commit or tree id
+ahto history README.md            # the commits that changed a file or directory, newest first
+```
+
+`history` follows first parents, like `git log --first-parent --no-renames -- <path>`. Both
+pick the only repository in the lake, or take `--repo`.
+
 Every command prints a table by default; `-o json`, `-o jsonl` and `-o csv` give machine
 output.
 
@@ -94,9 +105,11 @@ The tables, in short:
 | `tags` | annotated tag |
 | `trees`, `tree_entries` | directory, and each file or directory in it |
 | `blobs` | file content (size and line count; the bytes stay in the mirror) |
+| `changes` | file a commit added, changed or deleted, against its first parent |
+| `file_versions` | file at a version: language and vendor, generated, test and docs flags |
+| `submodules`, `languages` | submodule in `.gitmodules`, and each known language |
 
-The full list of columns, and the tables still to come (file history, languages, parsed
-code), is in [RFC 0004](atlas/rfc/0004-ahto-source-intelligence.md).
+The full list of columns, and the tables still to come (parsed code, symbols), is in [RFC 0004](atlas/rfc/0004-ahto-source-intelligence.md).
 
 ## The lake
 
@@ -119,6 +132,7 @@ code 75, or first waits as long as `--lock-timeout` says.
 | Command | What it does |
 |---|---|
 | `crawl` | fetch repositories and add them to the lake |
+| `files`, `history` | the files at a ref, and the commits that changed a path |
 | `query sql`, `query tables` | SQL over the lake, and its table list |
 | `repo list`, `repo show`, `repo rm` | the repositories in the lake |
 | `storage status` | the lake on disk |
