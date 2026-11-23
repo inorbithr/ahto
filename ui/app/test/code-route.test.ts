@@ -1,7 +1,7 @@
 // The code browser's routes in src/code-route.ts. Written for ahto on 2026-11-23.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatCode, isCommitId, parentsOf, parseCode, parseLines, shortRef, type CodeRoute } from "../src/code-route.ts";
+import { formatCode, isCommitId, parentsOf, parseCode, parseLines, pickLines, shortRef, type CodeRoute } from "../src/code-route.ts";
 
 const REPO = "github.com/golang/example";
 const R = "github.com%2Fgolang%2Fexample";
@@ -62,4 +62,11 @@ test("parseLines, shortRef, isCommitId, parentsOf", () => {
   assert.ok(!isCommitId("master"));
   assert.deepEqual(parentsOf("a/b/c"), ["", "a", "a/b"]);
   assert.deepEqual(parentsOf(""), [""]);
+});
+
+test("pickLines: a click selects one line, a shift-click extends from the selection's start", () => {
+  assert.deepEqual(pickLines(undefined, 7, true), { from: 7, to: 7 });
+  assert.deepEqual(pickLines({ from: 3, to: 9 }, 12, false), { from: 12, to: 12 });
+  assert.deepEqual(pickLines({ from: 10, to: 10 }, 4, true), { from: 4, to: 10 });
+  assert.deepEqual(pickLines({ from: 10, to: 14 }, 20, true), { from: 10, to: 20 });
 });

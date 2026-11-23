@@ -16,6 +16,7 @@ import { cn } from "@inorbithr/ui/frame/cn";
 import { useActions, useNow } from "../pages.tsx";
 import { Card, EYEBROW, FIELD, headerButton, Note, outlineButton, PageHead, Pill } from "../parts.tsx";
 import { commitOf, forgetRefs, getFile, getText, getTree, listRepositories, readmeOf, sortEntries, type TreeEntry } from "../source.ts";
+import { FileView } from "./code-file.tsx";
 
 /** `#/code/...`: what follows `#/code/` picks the view. Each address mounts its view afresh, except that a
  *  file keeps its view while only the selected lines change. */
@@ -33,7 +34,7 @@ export function CodePage({ rest }: { rest: string }) {
     case "tree":
       return <FolderView key={formatCode(route)} repo={route.repo} rev={route.ref} path={route.path} />;
     case "blob":
-      return <Note>The file view is not built yet (atlas/prd/0002-ahto-ui-code-browser.md).</Note>;
+      return <FileView key={formatCode({ ...route, lines: undefined })} repo={route.repo} rev={route.ref} path={route.path} lines={route.lines} />;
     default:
       return <Note>History and commits are not built yet (atlas/prd/0002-ahto-ui-code-browser.md).</Note>;
   }
@@ -182,9 +183,13 @@ function Crumbs({ repo, rev, path }: { repo: string; rev: string; path: string }
   );
 }
 
-/** The typed ref: Enter goes to the same path at that ref (there is no list of refs to pick from). */
+/** The typed ref: Enter goes to the same path at that ref. There is no list of refs, so HEAD and the
+ *  default branch are offered and anything else is typed. */
 function RefForm({ repo, rev, path, view }: { repo: string; rev: string; path: string; view: "tree" | "blob" }) {
   const [value, setValue] = useState(rev || "HEAD");
+  const repos = useLoad(listRepositories, "repos");
+  const branch = repos.data?.find((r) => r.name === repo)?.defaultBranch;
+  const offered = ["HEAD", ...(branch ? [shortRef(branch)] : [])];
   const go = (e: FormEvent) => {
     e.preventDefault();
     const ref = value.trim();
@@ -195,12 +200,18 @@ function RefForm({ repo, rev, path, view }: { repo: string; rev: string; path: s
       <GitBranch className="text-muted-foreground size-3.5 shrink-0" />
       <input
         aria-label="Ref"
+        list="code-refs"
         value={value}
         onChange={(e) => setValue(e.target.value)}
         placeholder="HEAD, a branch, a tag or a commit"
         spellCheck={false}
         className={cn(FIELD, "w-52 font-mono text-[12px]")}
       />
+      <datalist id="code-refs">
+        {offered.map((r) => (
+          <option key={r} value={r} />
+        ))}
+      </datalist>
       <button type="submit" className={outlineButton}>
         Go
       </button>

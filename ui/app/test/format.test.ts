@@ -1,7 +1,7 @@
 // The text helpers in src/format.ts. Written for ahto on 2026-11-23.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agoText, bytesText, initials, whenText } from "../src/format.ts";
+import { agoText, bytesText, initials, textLines, whenText } from "../src/format.ts";
 
 test("initials: two words, one word, nothing", () => {
   assert.equal(initials("Nevio Vesic"), "NV");
@@ -29,4 +29,11 @@ test("whenText: ago within two days, the day after", () => {
   const now = Date.UTC(2026, 10, 23, 12);
   assert.equal(whenText(now - 3 * 3600_000, now), "3 h ago");
   assert.equal(whenText(Date.UTC(2026, 9, 1), now), "2026-10-01");
+});
+
+test("textLines: a final newline makes no empty line; CRLF is split too", () => {
+  assert.deepEqual(textLines(""), []);
+  assert.deepEqual(textLines("a\nb\n"), ["a", "b"]);
+  assert.deepEqual(textLines("a\r\nb"), ["a", "b"]);
+  assert.deepEqual(textLines("\n"), [""]);
 });

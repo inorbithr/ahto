@@ -27,3 +27,11 @@ export function bytesText(n: number): string {
 
 /** `agoText` within two days, the day (2026-11-23, UTC) before that. */
 export const whenText = (at: number, now = Date.now()) => (now - at < 48 * 3600_000 ? agoText(at, now) : new Date(at).toISOString().slice(0, 10));
+
+/** A text's lines; a final newline does not make an empty last line. "" is no lines. */
+export function textLines(text: string): string[] {
+  if (!text) return [];
+  const lines = text.split(/\r?\n/);
+  if (lines.at(-1) === "") lines.pop();
+  return lines;
+}

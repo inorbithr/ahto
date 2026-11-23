@@ -86,3 +86,10 @@ export function parentsOf(path: string): string[] {
   const segs = path.split("/").filter(Boolean);
   return ["", ...segs.slice(0, -1).map((_, i) => segs.slice(0, i + 1).join("/"))];
 }
+
+/** A click on line `n`: that line alone, or with `extend` (shift) the range from the current selection's
+ *  start to `n`, as forges do. */
+export function pickLines(cur: Lines | undefined, n: number, extend: boolean): Lines {
+  if (!extend || !cur) return { from: n, to: n };
+  return { from: Math.min(cur.from, n), to: Math.max(cur.from, n) };
+}
