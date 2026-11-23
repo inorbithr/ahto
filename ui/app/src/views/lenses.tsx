@@ -11,8 +11,8 @@ import { useLoad } from "../api.ts";
 import { formatCode, type Lens } from "../code-route.ts";
 import { bytesText } from "../format.ts";
 import { Card, EYEBROW, FIELD, Note, outlineButton, Pill } from "../parts.tsx";
-import { findFiles, getActivity, getCommit, walkFiles } from "../source.ts";
-import { fillMonths, groupUnder, languageMix, upkeep, UPKEEP_TEXT, type FileStat, type Month } from "../workbench-data.ts";
+import { findFiles, getCommit, walkFiles } from "../source.ts";
+import { groupUnder, languageMix, upkeep, UPKEEP_TEXT, type FileStat, type Month } from "../workbench-data.ts";
 import { Bars, NotYet, UPKEEP_TONE, UpkeepPill, useMonths, type At } from "./workbench.tsx";
 
 export default function Lenses({ lens, here }: { lens: Lens; here: At }) {
@@ -390,7 +390,7 @@ function Security({ here }: { here: At }) {
               </thead>
               <tbody>
                 {folders.map((g) => (
-                  <FolderUpkeep key={g.name} here={here} path={join(here.path, g.name)} name={g.name} now={now} />
+                  <FolderUpkeep key={g.name} here={here} path={join(here.path, g.name)} name={g.name} />
                 ))}
               </tbody>
             </table>
@@ -426,12 +426,8 @@ function Security({ here }: { here: At }) {
   );
 }
 
-function FolderUpkeep({ here, path, name, now }: { here: At; path: string; name: string; now: number }) {
-  const a = useLoad(() => getActivity(here.repo, here.commit, path, "month"), `${here.repo}\u0000${here.commit}\u0000${path}\u0000month`);
-  const months = useMemo(
-    () => (a.data ? fillMonths(a.data.map((b) => ({ start: b.start ? timestampMs(b.start) : 0, commits: Number(b.commits), authors: Number(b.authors) })), now) : null),
-    [a.data, now],
-  );
+function FolderUpkeep({ here, path, name }: { here: At; path: string; name: string }) {
+  const { months, error, now } = useMonths(here, path);
   const u = months ? upkeep(months, now) : null;
   return (
     <tr className="border-t">
@@ -442,7 +438,7 @@ function FolderUpkeep({ here, path, name, now }: { here: At; path: string; name:
         </a>
       </td>
       <td className="w-[32%] py-1.5">{months ? <Bars months={months.slice(-60)} height={16} label={false} /> : null}</td>
-      <td className="text-muted-foreground py-1.5 text-right font-mono text-[11px]">{u?.last !== undefined ? new Date(u.last).toISOString().slice(0, 7) : a.error ? "error" : "…"}</td>
+      <td className="text-muted-foreground py-1.5 text-right font-mono text-[11px]">{u?.last !== undefined ? new Date(u.last).toISOString().slice(0, 7) : error ? "error" : months ? "—" : "…"}</td>
       <td className="py-1.5 pl-2 text-right">{u ? <Pill tone={UPKEEP_TONE[u.state]}>{UPKEEP_TEXT[u.state]}</Pill> : null}</td>
     </tr>
   );

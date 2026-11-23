@@ -268,7 +268,74 @@ non developer mode without removing it and just in developer mode show things up
 - Setting it back to `true` brings back the switch and the Simple layout. That code stays in place
   and is still covered by the tests.
 
-## Next: the Developer workbench (designed, not built)
+### Chunk 5: the Developer workbench, first build (2026-11-23, 6fd5654)
+
+What was asked (2026-11-23): the owner approved the canvas (v19): "now this is very nice. Now build
+all of this". They asked me to find the ahto backend session, tell it I am building the UI, and get
+its help with what is missing, and to "prototype fast".
+
+Talking to the backend: on 2026-11-23 at 20:20Z I sent session 64c5d108 (ahto API) six asks: per-file
+stats for the City, ListAuthors, GetUpkeep, RunQuery, GetBlame, and dependencies with vulnerabilities.
+It replied at 20:22Z that none of these exist yet. A backend agent is building them in that order in
+`src/` and `proto/ahto/source`, and it will send the exact RPC names when they land. Meanwhile it had
+already added FindFiles and GetActivity. The UI uses both now.
+
+What was built (`ui/app`):
+- `views/workbench.tsx`: every `#/code/<repo>/…` page sits in the workbench:
+  - a lens rail with seven lenses: Overview, Code, History, Query, City, Security and Canvas;
+  - a folder tree that loads one GetTree per opened folder;
+  - the lens itself;
+  - an inspector showing file facts from GetFile, and the path's upkeep and activity;
+  - a time bar showing commits per month from GetActivity, with years marked and a hover readout;
+  - a status bar with the repo, ref, commit and the file count from FindFiles.
+
+  The repository list stays a plain page. Code and History are the existing views, unchanged.
+- `views/lenses.tsx`:
+  - **Overview**:
+    - an upkeep pill, and a banner when the repo is slowing down or not maintained;
+    - stat tiles: files, lines, commits and active years;
+    - a yearly pulse;
+    - the latest commit;
+    - the folders right here, by lines;
+    - the language mix.
+  - **City**: an isometric SVG. Each folder is a district and each file a building, with height
+    growing as √lines. Hovering a building names it and clicking opens it; a district's name opens
+    that folder's city.
+  - **Security**: upkeep for the path and for each folder, and the manifest files (go.mod,
+    package.json and so on) found in the tree.
+  - **Query**: FindFiles as you type.
+  - **Canvas**: a board per repository of notes and pinned paths, moved by dragging. It is kept in
+    this browser's localStorage until the lake has a place for boards.
+- `workbench-data.ts`: pure helpers, tested in `test/workbench-data.test.ts`:
+  - `fillMonths`: makes the months continuous;
+  - `upkeep`: maintained under 6 months idle, slowing at 6 to 17 months, not maintained at 18 or more;
+  - `groupUnder` and `languageMix`.
+- `source.ts`: `getActivity` (an empty answer is not kept), `walkFiles` (GetTree walked, at most 400
+  folders) and `findFiles`.
+- `code-route.ts`:
+  - the lens views (`overview`, `city`, `security`, `query`, `canvas`) at `#/code/<repo>/<lens>/<ref>/<path>`;
+  - a bare `#/code/<repo>` now opens Overview;
+  - a tree at the default branch is `…/tree/HEAD`.
+- Decision: sizes, lines, language mix and the City are computed in the browser from walked trees, as
+  a stopgap. Reason: it works today, and it hands over to ListFileStats when that lands. It is cut at
+  400 folders and says so.
+
+Proof (2026-11-23):
+- `mise run ui:check`: tsc, lint and 36 tests pass. `mise run ui:build` is green.
+- Live lake (`github.com/golang/example` at 7f05d21):
+  - root activity has buckets from 2014-07 to 2025-09;
+  - FindFiles "weave" gives 1 file;
+  - activity for `internal` gives no buckets.
+
+Known gaps:
+- Per-folder activity is empty because the lake has no `path_changes` table, so folder upkeep reads
+  "No history yet".
+- People, recent commits, dependencies, vulnerabilities and SQL show "not in the lake yet", each
+  naming the RPC that will fill it.
+- The playhead sits at "now". The bar does not move through time until history lands.
+- No browser check of the workbench yet.
+
+## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
 plain. In their words, it "deserves much much better layout" and could be "much more feature
@@ -318,7 +385,7 @@ What is needed to build them:
 - A model for "In plain words" and for turning questions into SQL.
 - A tree with line counts at any commit, so the City can be rebuilt at the playhead.
 
-Status: waiting for the owner to review the canvas. No UI work starts before that review.
+Status: approved by the owner on 2026-11-23 (canvas v19). The build started in chunk 5.
 
 ### InOrbit branding (2026-11-23, canvas v13)
 
@@ -504,3 +571,4 @@ client and two reach it through the genkit and langchaingo plugins. Counts now m
 - 2026-11-23: canvas rebranded to InOrbit tokens (v13); Security board with upkeep added (v15).
 - 2026-11-23: Canvas board added (v17); Security call path corrected to govulncheck's real trace.
 - 2026-11-23: Canvas board relaid out after the owner's screenshots (v19): no overlap, one-line header.
+- 2026-11-23: owner approved the canvas (v19); chunk 5 built the workbench shell and five lenses (6fd5654).
