@@ -1,130 +1,216 @@
 # ahto
 
-A new project, made with `iohr project init`.
+ahto is a local gateway for gRPC services. Point it at one or more gRPC backends and it
+serves every rpc on one port as an MCP tool, a REST route, a JSON-RPC method, a GraphQL
+field, a WebSocket call, an MQTT topic and a gRPC method, with an OpenAPI document for the
+routes.
 
-It is written in Go 1.27 or newer (`--lang go`).
+It is made for one person's machine: start it, connect an MCP client or `curl`, and call
+your services. There is no authentication (see [Security](#security)).
 
-## What is here
+Status: a prototype. Names, paths and settings can change.
 
-- `entrypoint/main.go`: the `ahto` command; it hands the arguments to `cli`. The repository
-  root holds no `main` package, so `github.com/0x19/ahto` can be imported as a module.
-- `cli/`: the command line (urfave/cli v3): global flags, config and logger wiring, commands.
-- `src/config/`: settings per environment, loaded in layers (defaults, YAML files, variables,
-  flags). A service embeds the base `Config` in its own struct and loads it the same way.
-- `mise.toml`, `mise.lock`, `scripts/`: pinned tools, tasks and the build.
-- `src/logger/`: zerolog setup; code logs through `github.com/rs/zerolog/log`.
-- `inorbit.toml`: the project record InOrbit Desktop reads (name, template, kind, when).
-- `.inorbit/space`: the link to an InOrbit space, so every session in this folder records to the
-  same place. Committed. It is empty until you link it.
+## Contents
 
-## Run
+- [Quick start](#quick-start)
+- [Surfaces](#surfaces)
+- [Calling an rpc](#calling-an-rpc)
+- [Configuration](#configuration)
+- [Use ahto as a Go module](#use-ahto-as-a-go-module)
+- [Security](#security)
+- [Development](#development)
+- [Repository layout](#repository-layout)
 
-```sh
-go run ./entrypoint config                                   # print the settings in effect
-go run ./entrypoint --env production --log-level debug config
-AHTO_ENV=staging go run ./entrypoint --config configs config # a directory: base.yaml, staging.yaml, local.yaml
-go run ./entrypoint -c configs -c services/a config          # layers, the later one wins
-```
+## Quick start
 
-Settings come from, later wins: the defaults of the environment, the config files, `AHTO_*`
-variables (`log.level` is `AHTO_LOG_LEVEL`), flags.
-
-Environments: development (default), test, staging, production. The design is in
-`atlas/rfc/0001-how-ahto-is-built.md`.
-
-## Gateway: MCP, REST, JSON-RPC, WebSocket, GraphQL, MQTT, gRPC and OpenAPI, no authentication
+You need [mise](https://mise.jdx.dev); it installs Go and the other tools at the versions in
+`mise.toml`.
 
 ```sh
-mise run dev          # start it: 127.0.0.1:8080, debug logs; flags after --, e.g. -- --listen 127.0.0.1:9090
-mise run mcp:add      # in a second terminal: register it in Claude Code as "ahto"
-mise run mcp:tools    # print the tool table as JSON, serve nothing
-mise run serve        # start it with the settings as they are (config files, AHTO_* variables)
+mise install
+mise run dev                          # the gateway on 127.0.0.1:8080, debug logs
+curl 127.0.0.1:8080/v1/base/ping      # in a second terminal
 ```
 
-Without mise: `go run ./entrypoint serve`.
+Connect an MCP client to `http://127.0.0.1:8080/mcp`. For Claude Code, `mise run mcp:add`
+registers it under the name `ahto`.
 
-`serve` reads every rpc of every registered gRPC backend into one catalog and serves it on
-eight surfaces, all on one port:
+Without mise: `go run ./entrypoint serve` (Go 1.27 or newer).
+
+With no configuration there is one backend, `base`, which runs inside the process. It has
+four rpcs (`Ping`, `GetInfo`, `ListServices`, `Watch`; see `proto/ahto/base/v1/base.proto`),
+enough to try every surface. To add your own services, see [Configuration](#configuration).
+
+## Surfaces
+
+Every surface serves the same catalog of rpcs, on the same port.
 
 | Surface | Path | What it is |
 |---|---|---|
-| `mcp` | `/mcp` | one MCP tool per rpc, named `<backend>_<method>` (streamable HTTP) |
-| `rest` | `/` | the `google.api.http` routes; a server stream is server-sent events |
+| `mcp` | `/mcp` | One MCP tool per rpc, named `<backend>_<method>` (streamable HTTP) |
+| `rest` | `/` | The `google.api.http` routes; a server stream is server-sent events |
 | `jsonrpc` | `/rpc` | JSON-RPC 2.0; `rpc.discover` answers an OpenRPC document |
-| `openapi` | `/openapi.json` | the OpenAPI 3.1 document of the REST routes |
-| `ws` | `/ws` | WebSocket, JSON frames; many calls on one connection, streams as they come |
-| `graphql` | `/graphql` | GraphQL over POST; GET rpcs are queries, the rest are mutations |
-| `mqtt` | `/mqtt` | MQTT 3.1.1 and 5 over WebSocket; publish to `rpc/<name>`, read the reply topic |
-| `grpc` | any path | gRPC on the same port (HTTP/2, content type `application/grpc`) |
+| `openapi` | `/openapi.json` | The OpenAPI 3.1 document of the REST routes |
+| `ws` | `/ws` | WebSocket with JSON frames; many calls on one connection |
+| `graphql` | `/graphql` | GraphQL over POST |
+| `mqtt` | `/mqtt` | MQTT 3.1.1 and 5 over WebSocket; request and reply topics |
+| `grpc` | any path | gRPC on the same port (HTTP/2, plaintext or TLS) |
 
-`/healthz` says the process is up, `/readyz` lists the backends. With no config there is one
-backend, `base`, which runs in the process (`proto/ahto/base/v1/base.proto`: `Ping`,
-`GetInfo`, `ListServices`, `Watch`).
+Two more paths: `/healthz` says the process is up, and `/readyz` lists the backends.
 
-An rpc has one canonical name, `<backend>.<Service>.<Method>` (`base.BaseService.Ping`). The
-short form `<backend>.<Method>` (`base.Ping`) works when it is unique, and so does the tool
-name (`base_ping`). The allow and deny lists match any of the three.
+Each surface can be turned off or moved to another path in the configuration.
+
+## Calling an rpc
+
+An rpc has three names, and every surface and every allow or deny list takes any of them:
+
+| Form | Example | Note |
+|---|---|---|
+| Canonical | `base.BaseService.Ping` | `<backend>.<Service>.<Method>`, always unique |
+| Short | `base.Ping` | `<backend>.<Method>`, when it is unique |
+| Tool | `base_ping` | The MCP tool name and the GraphQL field name |
+
+### REST
 
 ```sh
 curl 127.0.0.1:8080/v1/base/ping
-curl 127.0.0.1:8080/rpc -d '{"jsonrpc":"2.0","id":1,"method":"base.Ping","params":{"message":"hi"}}'
-curl 127.0.0.1:8080/rpc -d '{"jsonrpc":"2.0","id":1,"method":"rpc.discover"}'
+curl -N 127.0.0.1:8080/v1/base/watch -d '{"count":3}'   # a stream: server-sent events
 curl 127.0.0.1:8080/openapi.json
 ```
 
-JSON-RPC takes one call or a batch of up to 50; a call with no `id` is a notification and
-gets no answer. `params` is the request message as an object. Errors: -32700 not JSON,
--32600 not a call, -32601 unknown method, -32602 bad params, -32000 the call failed (the
-problem is in `data`). A server stream answers as `{items, truncated, reason}`.
+Fields of nested messages are query parameters with dots: `?filter.page.size=5`.
 
-WebSocket: send `{"type":"call","id":"1","rpc":"base.Watch","body":{"count":3}}`; the
-answers are `{"type":"data","id":"1","body":{...}}` frames, then one `end` or one `error`.
-`{"type":"cancel","id":"1"}` stops a call. One connection holds up to 64 open calls.
+### JSON-RPC
 
-GraphQL: a field has the tool name of its rpc and the request fields as arguments. A server
-stream answers as `{items, truncated, reason}`. A failure is a GraphQL error with the
-problem code in `extensions.code`. There are no subscriptions.
+```sh
+curl 127.0.0.1:8080/rpc -d '{"jsonrpc":"2.0","id":1,"method":"base.Ping","params":{"message":"hi"}}'
+curl 127.0.0.1:8080/rpc -d '{"jsonrpc":"2.0","id":1,"method":"rpc.discover"}'
+```
+
+- `params` is the request message as an object.
+- One call or a batch of up to 50. A call with no `id` is a notification and gets no answer.
+- A server stream answers as `{items, truncated, reason}`.
+- Errors: -32700 not JSON, -32600 not a call, -32601 unknown method, -32602 bad params,
+  -32000 the call failed (the problem is in `data`).
+
+### GraphQL
 
 ```sh
 curl 127.0.0.1:8080/graphql -H 'content-type: application/json' \
   -d '{"query":"{ base_ping(message: \"hi\") { message } }"}'
 ```
 
-MQTT: connect a client to `ws://127.0.0.1:8080/mqtt` and publish the request message as JSON
-to `rpc/<name>` (`rpc/base.Ping`). The answer goes to the response topic of the request
-(MQTT 5), or to `rpc/<name>/reply`, with the correlation data of the request and a user
-property `status`: `ok`, or for a stream `data` then `end`, or `error`. Without a response
-topic a stream ends on `rpc/<name>/end` and a failure goes to `rpc/<name>/error`. A client
-may subscribe to anything and publish only to `rpc/<name>`; a request is never handed to
-other subscribers. The broker is not a general message bus.
+- An rpc whose route is a GET is a query; every other rpc is a mutation.
+- The arguments are the fields of the request message.
+- A server stream answers as `{items, truncated, reason}`. There are no subscriptions.
+- A failure is a GraphQL error with the problem code in `extensions.code`.
+- POST only; a GET is answered with 405.
 
-gRPC: a gRPC client calls the gateway's port as if it were the backend
-(`grpcurl -plaintext -d '{"message":"hi"}' -proto proto/ahto/base/v1/base.proto -import-path proto 127.0.0.1:8080 ahto.base.v1.BaseService/Ping`).
-The surface does not serve gRPC reflection and does not forward request metadata.
+### WebSocket
 
-TLS: set `protocol.tls.cert_file` and `protocol.tls.key_file` (both or neither) and every
-surface is served over TLS. Without them the port is plaintext, with HTTP/2 (h2c) for gRPC.
+Connect to `ws://127.0.0.1:8080/ws` and send JSON text frames.
+
+```json
+{"type":"call","id":"1","rpc":"base.Watch","body":{"count":3}}
+```
+
+The gateway answers each call with zero or more `data` frames, then one `end` or one `error`:
+
+```json
+{"type":"data","id":"1","body":{"sequence":1}}
+{"type":"end","id":"1"}
+```
+
+`{"type":"cancel","id":"1"}` stops a call. The `id` is yours to choose. One connection holds
+up to 64 open calls, and a stream is sent in full as it comes.
+
+### MQTT
+
+Connect an MQTT client to `ws://127.0.0.1:8080/mqtt` and publish the request message as JSON
+to `rpc/<name>`, for example `rpc/base.Ping`.
+
+| Case | Where the answer goes | User property `status` |
+|---|---|---|
+| The request has a response topic (MQTT 5) | that topic | `ok`, or `data` then `end`, or `error` |
+| Unary, no response topic | `rpc/<name>/reply` | `ok` |
+| Stream, no response topic | `rpc/<name>/reply`, then `rpc/<name>/end` | `data`, then `end` |
+| Failure, no response topic | `rpc/<name>/error` | `error` |
+
+The correlation data of the request is echoed. A client may subscribe to anything and may
+publish only to `rpc/<name>`. A request is never handed to other subscribers: this is a
+request and reply surface, not a message bus.
+
+### gRPC
+
+A gRPC client calls the gateway's port as if it were the backend:
+
+```sh
+grpcurl -plaintext -proto proto/ahto/base/v1/base.proto -import-path proto \
+  -d '{"message":"hi"}' 127.0.0.1:8080 ahto.base.v1.BaseService/Ping
+```
+
+The gateway does not serve gRPC reflection and does not forward request metadata. A method
+that is unknown or denied answers `Unimplemented`.
+
+### MCP
+
+```sh
+mise run mcp:add      # register the running gateway in Claude Code as "ahto"
+mise run mcp:tools    # print the tool table as JSON, serve nothing
+```
+
+Each rpc is one tool. Its description is the comment of the rpc in the proto file, and its
+input schema is built from the request message. A server stream is collected into one
+answer, up to the limits in `protocol.streams` or `protocol.mcp`.
+
+## Configuration
+
+Settings come from four places; a later one wins:
+
+1. the defaults of the environment (`development`, `test`, `staging`, `production`);
+2. YAML files (`--config`, repeatable; a directory is read as `base.yaml`,
+   `<environment>.yaml`, `local.yaml`);
+3. `AHTO_*` variables (`log.level` is `AHTO_LOG_LEVEL`);
+4. flags.
+
+```sh
+go run ./entrypoint config                                    # print the settings in effect
+go run ./entrypoint --env production --log-level debug config
+AHTO_ENV=staging go run ./entrypoint --config configs config
+go run ./entrypoint -c configs -c services/a config           # layers, the later one wins
+```
+
+The gateway's section:
 
 ```yaml
 protocol:
   listen: 127.0.0.1:8080
-  tls: {cert_file: "", key_file: ""}   # both set: every surface over TLS
-  services:
+  allow_remote: false           # true: accept a non-loopback address and remote callers
+
+  tls:                          # both set: every surface over TLS; both empty: plaintext
+    cert_file: ""
+    key_file: ""
+
+  services:                     # the gRPC backends
     orders:
       address: 127.0.0.1:50051
       descriptors: reflection   # default; or "embedded", or a path to a descriptor set
       timeout: 30s
+
   rpcs:                         # every surface; a denied rpc does not exist anywhere
     allow: ["base.*", "orders.*"]
     deny: ["orders.OrderService.Purge"]
-  streams:                      # how much of a stream MCP and JSON-RPC collect
+
+  streams:                      # how much of a stream MCP, JSON-RPC and GraphQL collect
     max_items: 100
     timeout: 10s
-  surfaces:
+
+  surfaces:                     # turn one off, or move it
     openapi: {enabled: false}
     mqtt: {enabled: false}
     grpc: {enabled: false}
     rest: {path: /api/}
+
   mcp:
     deny: ["orders_delete_*"]   # MCP only, on top of protocol.rpcs
     max_stream_items: 20        # overrides protocol.streams for MCP
@@ -132,13 +218,18 @@ protocol:
       orders_get_order: {title: Get an order, read_only: true}
 ```
 
-A Go program that uses ahto as a module extends the gateway through `protocol.Options`:
+Keep the TLS key outside the repository; the config holds only its path.
+
+## Use ahto as a Go module
+
+The repository root holds no `main` package, so `github.com/0x19/ahto` can be imported. A
+program extends the gateway through `protocol.Options`:
 
 ```go
 g, err := protocol.New(ctx, settings, protocol.Options{
     // A gRPC service served from inside the process, with no port.
     Local: []protocol.Local{{Name: "orders", Desc: &ordersv1.OrderService_ServiceDesc, Impl: &orders.Service{}}},
-    // A surface of its own, next to the built-in ones; a built-in name replaces that surface.
+    // A surface of your own. A built-in name replaces that surface.
     Surfaces: []protocol.Surface{protocol.NewSurface("hello", "/hello", func(g *protocol.Gateway) http.Handler {
         return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
             rpc, _ := g.Lookup("orders.ListOrders")
@@ -150,24 +241,51 @@ g, err := protocol.New(ctx, settings, protocol.Options{
 })
 ```
 
-There is no authentication: no token is read and none is sent to a backend. The gateway is
-for one person's machine. It refuses to start on a non-loopback address, and it answers 403
-to a request whose `Host` or `Origin` is not loopback, unless `protocol.allow_remote` is
-true. That check stops a web page from reaching the gateway through the browser; it is not
-access control. Do not set `allow_remote` on a network you do not trust.
+A service with its own settings embeds the base `config.Config` in its struct and loads it
+with `config.Load`, so it gets the same layers.
 
-Protos live in `proto/` (buf). `mise run proto` writes `src/pb/`; add a package by adding a
-file under `proto/`. The design is in `atlas/rfc/0002-protocol-gateway-and-base-protos.md`.
+## Security
 
-## Tools and tasks
+There is no authentication. No token is read and none is sent to a backend.
 
-[mise](https://mise.jdx.dev) installs the tools at the versions in `mise.toml` and runs the tasks.
+- The gateway refuses to start on a non-loopback address unless `protocol.allow_remote` is
+  true.
+- A request whose `Host` or `Origin` is not loopback gets 403, unless `allow_remote` is true.
+  This stops a web page from reaching the gateway through your browser. It is not access
+  control.
+- Do not set `allow_remote` on a network you do not trust.
+
+To report a vulnerability, see `SECURITY.md`.
+
+## Development
 
 ```sh
-mise install        # go, golangci-lint, govulncheck, gitleaks
-mise tasks          # list the tasks
-mise run test       # tests with the race detector
-mise run check      # format, tidy, vet, lint, tests, vulnerabilities, secrets
-mise run build      # dist/ahto
-mise run release    # dist/ahto-<os>-<arch> for linux and darwin, with SHA256SUMS
+mise tasks            # list every task
+mise run test         # tests with the race detector
+mise run check        # format, tidy, protos, vet, lint, tests, vulnerabilities, secrets
+mise run ci           # check, then the build; the same thing the CI workflow runs
+mise run proto        # regenerate src/pb/ from proto/
+mise run build        # dist/ahto
+mise run release      # dist/ahto-<os>-<arch> for linux and darwin, with SHA256SUMS
 ```
+
+Protos live in `proto/` (buf). To add a package, add a file under `proto/` and run
+`mise run proto`.
+
+## Repository layout
+
+| Path | What is there |
+|---|---|
+| `entrypoint/` | `main.go` of the `ahto` command |
+| `cli/` | The command line (urfave/cli v3): flags, config and logger wiring, commands |
+| `src/protocol/` | The gateway: catalog, surfaces, transcoding |
+| `src/base/` | The built-in `base` service |
+| `src/config/` | Settings per environment, loaded in layers |
+| `src/logger/` | zerolog setup |
+| `src/pb/` | Generated Go code and the embedded descriptor set |
+| `proto/` | Proto sources and buf configuration |
+| `scripts/`, `mise.toml` | Build script, pinned tools and tasks |
+| `atlas/` | Design documents: what was asked, found, decided and built |
+
+The design of the gateway is in `atlas/rfc/0002-protocol-gateway-and-base-protos.md`; how the
+project is built is in `atlas/rfc/0001-how-ahto-is-built.md`.

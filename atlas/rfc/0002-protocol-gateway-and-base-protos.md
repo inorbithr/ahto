@@ -339,3 +339,12 @@ ruled: do not use gnet for now, and record that we may want it later.
 ### What was built
 
 Nothing; this note only.
+
+## Note: README rewritten (2026-11-23)
+
+The owner said (2026-11-23) the main `README.md` was awful. Found: it opened with the
+project template text, listed files before saying what ahto is, and the gateway section was
+one long run of paragraphs. Decided: same facts, new order. It now opens with what ahto is,
+then a quick start, the surface table, one short section per surface, configuration, use as
+a module, security, development and a layout table. Checked on 2026-11-23 against the code
+and a running gateway: the REST stream example, the MQTT topics and the stream limits.
