@@ -224,6 +224,22 @@ export function App() {
   // A new page mounts afresh. Add the params that should remount a page here, as eye does.
   const bodyKey = page;
 
+  // The bell, the gateway's state and Help sit top right in both modes (owner, 2026-11-23: Developer mode
+  // had lost them; eye's Frame actions carried only the page's actions and the switch).
+  const help = (
+    <a
+      href="#/help"
+      aria-label="Help"
+      title="Help"
+      aria-current={page === "help" ? "page" : undefined}
+      className={cn(
+        "focus-visible:ring-ring/50 grid size-8 place-items-center rounded-lg outline-none transition-colors focus-visible:ring-[3px] [&>svg]:size-4",
+        page === "help" ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+      )}
+    >
+      <LifeBuoy />
+    </a>
+  );
   const status = (
     <span
       role="status"
@@ -309,18 +325,7 @@ export function App() {
               <LakeLive />
               {status}
               <NotifyBell />
-              <a
-                href="#/help"
-                aria-label="Help"
-                title="Help"
-                aria-current={page === "help" ? "page" : undefined}
-                className={cn(
-                  "focus-visible:ring-ring/50 grid size-8 place-items-center rounded-lg outline-none transition-colors focus-visible:ring-[3px] [&>svg]:size-4",
-                  page === "help" ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                )}
-              >
-                <LifeBuoy />
-              </a>
+              {help}
               <DevPill />
             </div>
             <span
@@ -358,6 +363,9 @@ export function App() {
           <div className="flex items-center gap-2">
             {actions}
             <LakeLive />
+            {status}
+            <NotifyBell />
+            {help}
             {SIMPLE_MODE ? <DevSwitch on /> : null}
           </div>
         }
