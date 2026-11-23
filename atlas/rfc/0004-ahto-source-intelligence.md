@@ -2568,6 +2568,13 @@ Planning, before the build:
   version (`parse.Version`) needs the parsing tables dropped by hand. The parse stage of
   golang/go peaks at 4.7 GB RSS. `lake.MirrorDir` gives a relative path for a relative
   `lake.dir`. `head_files` takes a repository id; a name returns no rows without an error.
+  Decided on 2026-11-23 for the next step, from the Phase 3 agent's two questions. The owner
+  wants a fast prototype with no questions, so this session decided them:
+  - a `--no-parse` flag on `crawl` skips the parse stage entirely, and parsing stays on by
+    default;
+  - no `ahto parse --rebuild`. The parse stage compares each blob's `parse_status`
+    version with `parse.Version` and parses older ones again by itself, so a new
+    extraction version needs no manual step.
 - `tree_files` is built (RFC 0005, chunk 2, 2026-11-23) for the root each crawl brings and
   each repository's head (`ahto storage derive`), so B6's trigger (16.3 s against 0.021 s
   for `git ls-tree -r` on golang/go; study 0005) is answered at head: `FindFiles` reads it
