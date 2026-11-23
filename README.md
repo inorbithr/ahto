@@ -77,7 +77,14 @@ ahto query sql "describe commits"            # the columns of a table
 ahto query sql "select author_name, count(*) as commits
                 from commits group by 1 order by 2 desc limit 10"
 ahto query sql -o csv "select commit_oid, message from commits" > commits.csv
+ahto query schema commits                    # the columns of a table, with what each one means
+ahto query file report.sql                   # run the SQL in a file
+ahto query explain "select ..."              # the plan of a query, with rows and time per step
+ahto query export --format parquet --out authors.parquet "select ..."   # json, csv or parquet
 ```
+
+`ahto inspect <object id | HEAD | ref>` shows one commit, tree, blob or tag, like
+`git cat-file -p`.
 
 Two commands answer the common questions without SQL:
 
@@ -105,6 +112,7 @@ The tables, in short:
 | `tags` | annotated tag |
 | `trees`, `tree_entries` | directory, and each file or directory in it |
 | `blobs` | file content (size and line count; the bytes stay in the mirror) |
+| `blob_contents` | text of a file that is valid UTF-8, has no NUL byte and is at most 1 MiB |
 | `changes` | file a commit added, changed or deleted, against its first parent |
 | `file_versions` | file at a version: language and vendor, generated, test and docs flags |
 | `submodules`, `languages` | submodule in `.gitmodules`, and each known language |
@@ -121,6 +129,9 @@ ahto storage status          # size of the tables, the mirrors and the index
 ahto repo list               # the repositories in the lake
 ahto repo show <repository>  # its remotes, refs and last crawls
 ahto repo rm <repository>    # remove it (its shared objects stay until a later gc)
+ahto storage gc              # delete what removed repositories left behind
+ahto storage compact [table] # merge small files; with no table, those with more than 64 files
+ahto storage verify          # check every file, row count and id index of the lake
 ```
 
 The tables are plain Parquet files under `data/`, so DuckDB, Python or any other Parquet
@@ -133,9 +144,10 @@ code 75, or first waits as long as `--lock-timeout` says.
 |---|---|
 | `crawl` | fetch repositories and add them to the lake |
 | `files`, `history` | the files at a ref, and the commits that changed a path |
-| `query sql`, `query tables` | SQL over the lake, and its table list |
+| `inspect` | one commit, tree, blob or tag |
+| `query sql`, `query file`, `query tables`, `query schema`, `query explain`, `query export` | SQL over the lake, its tables and columns, query plans, and export to a file |
 | `repo list`, `repo show`, `repo rm` | the repositories in the lake |
-| `storage status` | the lake on disk |
+| `storage status`, `storage compact`, `storage gc`, `storage verify` | the lake on disk |
 | `doctor` | check Git, the lake and DuckDB |
 | `version` | the versions of ahto, Go, Git, DuckDB and the lake schema |
 | `config` | print the settings in effect |
@@ -167,6 +179,9 @@ lake:
     allow_local: true      # local paths and file:// remotes
   parquet:
     compression: zstd
+  content:
+    scope: baseline        # which files fill blob_contents: those in the baseline commit's tree, all or none
+    max_bytes: 1048576     # larger files are left out
 ```
 
 The gateway's settings are in [docs/gateway.md](docs/gateway.md#configuration), and the
