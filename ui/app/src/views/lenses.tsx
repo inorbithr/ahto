@@ -11,9 +11,9 @@ import { useLoad } from "../api.ts";
 import { formatCode, type Lens } from "../code-route.ts";
 import { bytesText } from "../format.ts";
 import { Card, EYEBROW, FIELD, Note, outlineButton, Pill } from "../parts.tsx";
-import { findFiles, getCommit, walkFiles } from "../source.ts";
+import { getCommit, walkFiles } from "../source.ts";
 import { groupUnder, languageMix, upkeep, UPKEEP_TEXT, type FileStat, type Month } from "../workbench-data.ts";
-import { Bars, NotYet, UPKEEP_TONE, UpkeepPill, useMonths, type At } from "./workbench.tsx";
+import { Bars, NotYet, UPKEEP_TONE, UpkeepPill, useFind, useMonths, type At } from "./workbench.tsx";
 
 export default function Lenses({ lens, here }: { lens: Lens; here: At }) {
   switch (lens) {
@@ -449,12 +449,7 @@ function FolderUpkeep({ here, path, name }: { here: At; path: string; name: stri
 /** Ask the lake. Today that is FindFiles (paths containing the text); RunQuery adds SQL over the tables. */
 function Query({ here }: { here: At }) {
   const [text, setText] = useState("");
-  const [q, setQ] = useState("");
-  useEffect(() => {
-    const t = setTimeout(() => setQ(text.trim()), 200);
-    return () => clearTimeout(t);
-  }, [text]);
-  const r = useLoad(() => findFiles(here.repo, here.commit, q, 200), `${here.repo}\u0000${here.commit}\u0000${q}\u0000find`);
+  const r = useFind(here, text, 200);
   return (
     <div className="space-y-5">
       <Title here={here} lens="Query" />

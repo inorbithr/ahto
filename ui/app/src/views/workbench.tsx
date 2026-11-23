@@ -18,10 +18,11 @@ import {
   GitCommitHorizontal,
   History,
   LayoutDashboard,
+  Search,
   ShieldCheck,
   Shapes,
 } from "lucide-react";
-import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useLoad } from "../api.ts";
 import { formatCode, parentsOf, parseCode, shortRef, type AtRoute, type CodeRoute } from "../code-route.ts";
 import { bytesText } from "../format.ts";
@@ -86,6 +87,8 @@ function Workbench({ route, rest }: { route: Exclude<CodeRoute, { view: "repos" 
   const commit = head.data ?? "";
   const lens = lensOf(route.view);
   const here: At = { repo, ref, path, commit };
+  const go = useCallback((id: LensId) => (location.hash = lensHref(id, repo, ref, route).replace(/^#/, "")), [repo, ref, route]);
+  const keys = useWorkbenchKeys(go);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -95,7 +98,7 @@ function Workbench({ route, rest }: { route: Exclude<CodeRoute, { view: "repos" 
             <a
               key={l.id}
               href={lensHref(l.id, repo, ref, route)}
-              title={`${l.label}: ${l.hint}`}
+              title={`${l.label}: ${l.hint} (⌥${RAIL.indexOf(l) + 1})`}
               aria-label={l.label}
               aria-current={lens === l.id ? "page" : undefined}
               className={cn(
@@ -135,6 +138,7 @@ function Workbench({ route, rest }: { route: Exclude<CodeRoute, { view: "repos" 
       </div>
       {commit ? <TimeBar here={here} /> : null}
       <StatusBar here={here} lens={lens} />
+      {keys.finding && commit ? <GoToFile here={here} onClose={keys.close} /> : null}
     </div>
   );
 }
@@ -433,9 +437,107 @@ function StatusBar({ here, lens }: { here: At; lens: LensId }) {
         </a>
       ) : null}
       {files.data ? <span>{Number(files.data.total).toLocaleString("en")} files</span> : null}
-      <span className="ml-auto uppercase tracking-[0.12em]">{RAIL.find((l) => l.id === lens)?.label}</span>
+      <span className="ml-auto">⌘P go to file · ⌥1–7 lenses</span>
+      <span className="uppercase tracking-[0.12em]">{RAIL.find((l) => l.id === lens)?.label}</span>
     </footer>
   );
+}
+
+// ── Finding files: the Query lens and Go to file ────────────────────────────
+
+/** FindFiles for what is typed, 200 ms after the typing stops; shared by the Query lens and Go to file. */
+export function useFind(here: At, text: string, limit: number) {
+  const [q, setQ] = useState(text.trim());
+  useEffect(() => {
+    const t = setTimeout(() => setQ(text.trim()), 200);
+    return () => clearTimeout(t);
+  }, [text]);
+  return useLoad(() => findFiles(here.repo, here.commit, q, limit), `${here.repo}\u0000${here.commit}\u0000${q}\u0000${limit}\u0000find`);
+}
+
+/** ⌘P (or Ctrl+P), or `t` outside a field as on GitHub: a path to open, picked with the arrows and Enter. */
+function GoToFile({ here, onClose }: { here: At; onClose: () => void }) {
+  const [text, setText] = useState("");
+  const [at, setAt] = useState(0);
+  const r = useFind(here, text, 30);
+  const hits = r.data?.files ?? [];
+  useEffect(() => setAt(0), [r.data]);
+  useEffect(() => {
+    addEventListener("hashchange", onClose);
+    return () => removeEventListener("hashchange", onClose);
+  }, [onClose]);
+  const href = (path: string) => formatCode({ view: "blob", repo: here.repo, ref: here.ref || "HEAD", path });
+  const key = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape") onClose();
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (hits.length) setAt((i) => (i + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length);
+    } else if (e.key === "Enter" && hits[at]) location.hash = href(hits[at].path).replace(/^#/, "");
+  };
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/30 px-4 pt-[12vh]" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div role="dialog" aria-label="Go to file" className="bg-background w-full max-w-xl overflow-hidden rounded-xl border shadow-lg" onKeyDown={key}>
+        <label className="relative block border-b">
+          <Search className="text-muted-foreground absolute top-1/2 left-3 size-4 -translate-y-1/2" />
+          <input
+            autoFocus
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder={`Go to a file in ${here.repo}`}
+            aria-label="Go to file"
+            aria-controls="goto-hits"
+            aria-activedescendant={hits[at] ? `goto-${at}` : undefined}
+            className="h-11 w-full bg-transparent pr-3 pl-9 text-[13.5px] outline-none"
+          />
+        </label>
+        <ul id="goto-hits" role="listbox" className="max-h-[50vh] overflow-y-auto py-1">
+          {hits.map((f, i) => {
+            const cut = f.path.lastIndexOf("/");
+            return (
+              <li key={f.path} id={`goto-${i}`} role="option" aria-selected={i === at}>
+                <a href={href(f.path)} onPointerMove={() => setAt(i)} className={cn("flex items-center gap-2 px-3 py-1.5 text-[12.5px]", i === at && "bg-accent")}>
+                  <File className="text-muted-foreground size-3.5 shrink-0" />
+                  <span className="font-medium">{f.path.slice(cut + 1)}</span>
+                  <span className="text-muted-foreground min-w-0 truncate font-mono text-[11px]">{cut > 0 ? f.path.slice(0, cut) : ""}</span>
+                </a>
+              </li>
+            );
+          })}
+        </ul>
+        <p className="text-muted-foreground border-t px-3 py-1.5 font-mono text-[10.5px]">
+          {r.data
+            ? `${Number(r.data.total).toLocaleString("en")} ${Number(r.data.total) === 1 ? "file" : "files"}${Number(r.data.total) > hits.length ? `, the first ${hits.length} shown` : ""} · ↑↓ to move · Enter to open · Esc to close`
+            : r.error ?? "Asking the lake…"}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/** Go to file on ⌘P or `t`, and a lens on ⌥1 to ⌥7, in the order of the rail. */
+function useWorkbenchKeys(go: (lens: LensId) => void) {
+  const [finding, setFinding] = useState(false);
+  useEffect(() => {
+    const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+    const on = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      const mod = e.metaKey || e.ctrlKey;
+      if ((mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "p") || (!mod && !e.altKey && e.key === "t" && !typing(e.target))) {
+        e.preventDefault();
+        setFinding(true);
+        return;
+      }
+      // ⌥ digits type characters on a Mac keyboard, so the physical key (code) is read.
+      const n = e.altKey && !mod ? /^Digit([1-7])$/.exec(e.code) : null;
+      if (n && !typing(e.target)) {
+        e.preventDefault();
+        go(RAIL[Number(n[1]) - 1].id);
+      }
+    };
+    addEventListener("keydown", on);
+    return () => removeEventListener("keydown", on);
+  }, [go]);
+  return { finding, close: useCallback(() => setFinding(false), []) };
 }
 
 export type { AtRoute };
