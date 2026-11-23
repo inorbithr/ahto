@@ -170,6 +170,29 @@ Nothing here is JSON per node or a call per document.
 - **AI**: an agent changes a diagram through the same operations as `edits.ts` (`add_node`,
   `add_edge`, ...) exposed as MCP tools by the gateway, never by rewriting the file.
 
+### 5. What is computed at crawl time and what on first view (owner, 2026-11-23)
+
+The owner asked whether the crawler should build the canvas and 3D models in parallel into
+heavily compressed Parquet, for DuckDB to query fast. Decided:
+
+- **Facts at crawl time, as derived Parquet tables (zstd), added incrementally like the base
+  tables.** Expensive, reused by many views, and never changing for a given commit or tree:
+  `tree_files` (every path of a tree, stored once per tree id), lines added and removed per
+  change (`change_stats`, needed to walk every change visually), co-change pairs, and in
+  Phase 3 symbols and imports. A derive stage runs these in parallel after the base tables.
+- **Pictures on first view, cached forever.** A view's nodes, edges and positions for one
+  commit are computed when first asked and written to a cache keyed by (view, commit, layout
+  version) as Arrow files under the lake, so they survive restarts. Not all at crawl time:
+  69,002 commits times several views is mostly never looked at, and every change to the look
+  would need a re-crawl. Branch and tag heads are warmed right after a crawl.
+- **One layout for the whole history.** For the time slider a file must not jump between
+  commits, so 3D positions are computed once per repository over every path that ever
+  existed and stored as a derived table keyed by path. Each commit's view reads positions
+  from it. This one is a crawl-time precompute.
+- **Parquet on disk, Arrow on the wire and in memory.** Both are columnar: Parquet is
+  compressed for storage, Arrow is laid out for direct use. DuckDB reads Parquet and emits
+  Arrow; the browser maps Arrow columns to typed arrays and GPU buffers without parsing.
+
 ### Not adopted
 
 - **One scene per kind of data** (the macOS app has three): one renderer, configured by the
