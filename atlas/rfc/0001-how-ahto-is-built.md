@@ -117,7 +117,52 @@ Decided and built. This replaces the `src/config` and `cli` bullets above where 
   file or a directory; `AHTO_CONFIG` is a path list. `Before` stores both `T` and the base
   `config.Config` in the context (`config.FromContext[T]`).
 
+### Revision of 2026-11-23: mise, and the command in `entrypoint/`
+
+Asked (owner, 2026-11-23): "now we need mise with production ready implementation for it so
+mise.toml is needed in the repo", and "main.go cannot stay in the root of the repo, we want to
+use this as a module later on so please make sure it's in /entrypoint/main.go".
+
+Found, 2026-11-23: the repository had no `mise.toml`, no Makefile, no lint config and no CI
+workflow (`.github/` holds only CODEOWNERS). Versions read from proxy.golang.org, `mise
+ls-remote` and the mise releases on GitHub: go 1.27.4, golangci-lint v2.15.0 (2026-10-16),
+govulncheck v1.10.0 (2026-11-17), gitleaks v8.30.1 (2026-02-21); mise 2026.11.12 is the newest,
+2026.9.12 is installed here.
+
+Decided and built:
+
+- `mise.toml` pins the four tools at exact versions; `mise.lock` (written by mise, committed)
+  holds their checksums and download URLs per platform. `min_version` is 2026.9.0.
+- `GOTOOLCHAIN=local` so the pinned Go is the one that runs; `GOFLAGS=-mod=readonly` so no
+  build or test edits `go.mod`. Only the `tidy` tasks clear it.
+- Tasks: `build`, `run`, `release`, `clean`; `fmt`, `fmt:check`, `vet`, `lint`, `tidy`,
+  `tidy:check`, `mod:verify`; `test`, `test:cover`, `bench`; `vuln`, `secrets`; and the gates
+  `check` (all checks) and `ci` (`check`, then the build).
+- `scripts/build.sh` builds static binaries (`CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false`,
+  `-s -w`) and stamps `main.version` from `scripts/version.sh` (`git describe`). With targets
+  it writes `dist/ahto-<os>-<arch>` and `dist/SHA256SUMS`. The build lives in a script, not in
+  the TOML, so one build is used by `build`, `ci` and `release`.
+- `.golangci.yml` (v2 format): the standard set plus bodyclose, copyloopvar, errorlint, gosec,
+  misspell, nilerr, noctx, unconvert. gosec G304 is silenced on the two lines in
+  `src/config/source.go` that read a config path the operator names.
+- `main.go` moved to `entrypoint/main.go`. The root of the module has no `main` package, so
+  `github.com/0x19/ahto` can get a root library package later. Nothing imports `entrypoint`.
+
+Proof, 2026-11-23, go1.27.4 on macOS arm64: `mise run ci` exits 0 (format, tidy, module
+verify, vet, lint 0 issues, tests with race, govulncheck 0 called vulnerabilities, gitleaks no
+leaks, build). `mise run release` wrote four binaries and `SHA256SUMS`.
+
+Not done: no CI workflow runs `mise run ci` yet; the tasks were not run on Linux; binaries are
+not signed and have no SBOM; govulncheck reports 1 vulnerability in a required module that
+ahto's code does not call (not looked into); `go install github.com/0x19/ahto/entrypoint@latest`
+would name the binary `entrypoint`, so install with `mise run build`.
+
 ## Alternatives considered
+
+- (2026-11-23) A Makefile: does not install or pin the tools. mise does both.
+- (2026-11-23) goreleaser for releases: more than a prototype with one binary needs today; the
+  `release` task can be swapped for it without changing the task name.
+- (2026-11-23) `cmd/ahto/main.go`, the common Go layout: the owner named `entrypoint/`.
 
 - (2026-11-23) Merging raw maps from all sources and decoding once: one more function, and an
   error could no longer name the file and line it came from.
@@ -163,7 +208,7 @@ Built as proposed on 2026-11-22.
 
 ## What was built
 
-`src/config/{config,source}.go`, `src/logger/logger.go`, `cli/cli.go`, `main.go`, with tests in
+`src/config/{config,source}.go`, `src/logger/logger.go`, `cli/cli.go`, `main.go` (moved to `entrypoint/main.go` on 2026-11-23), with tests in
 each package (`go test -race ./...` passes on go1.27.4, 2026-11-22). `main_test.go` and the
 hello function were removed.
 
@@ -178,3 +223,4 @@ a secret source, hot reload, any real service.
 - 2026-11-22: project made from the `blank` template, go by `iohr project init`.
 - 2026-11-22: stub replaced with the layout of config, logger and command line; built.
 - 2026-11-23: YAML files, generic `Load[T]`, directory layers and service extension; built.
+- 2026-11-23: `mise.toml` with pinned tools and tasks; command moved to `entrypoint/`; built.

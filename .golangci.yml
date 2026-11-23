@@ -1,0 +1,22 @@
+# golangci-lint v2. Run with `mise run lint`.
+version: "2"
+
+linters:
+  # "standard" is errcheck, govet, ineffassign, staticcheck and unused.
+  default: standard
+  enable:
+    - bodyclose
+    - copyloopvar
+    - errorlint
+    - gosec
+    - misspell
+    - nilerr
+    - noctx
+    - unconvert
+
+formatters:
+  enable:
+    - gofmt
+
+run:
+  timeout: 5m

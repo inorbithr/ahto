@@ -6,3 +6,4 @@ dist/
 .env.*
 !.env.example
 local.yaml
+coverage.out

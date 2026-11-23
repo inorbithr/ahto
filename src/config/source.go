@@ -115,7 +115,7 @@ func EnvironmentFrom(prefix string, lookup func(string) (string, bool)) (Environ
 // File reads one YAML file. JSON is read too, since YAML covers it.
 func File(path string) Source {
 	return Func(func(context.Context, Request) ([]Layer, error) {
-		data, err := os.ReadFile(path)
+		data, err := os.ReadFile(path) //nolint:gosec // G304: the operator names the config file
 		if err != nil {
 			return nil, err
 		}
@@ -142,7 +142,7 @@ func Dir(dir string) Source {
 		var layers []Layer
 		for _, name := range names {
 			path := filepath.Join(dir, name+".yaml")
-			data, err := os.ReadFile(path)
+			data, err := os.ReadFile(path) //nolint:gosec // G304: the operator names the config directory
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}

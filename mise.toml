@@ -1,0 +1,114 @@
+# mise: the tools this repository needs, at exact versions, and the tasks to build,
+# check and release it. https://mise.jdx.dev
+#
+#   mise install     install the tools below (versions and checksums come from mise.lock)
+#   mise tasks       list the tasks
+#   mise run check   everything a change must pass before it is merged
+#
+# To move a tool to a new version: change it here, run `mise lock`, commit both files.
+
+min_version = "2026.9.0"
+
+[settings]
+lockfile = true
+
+[tools]
+go = "1.27.4"
+golangci-lint = "2.15.0"
+gitleaks = "8.30.1"
+"go:golang.org/x/vuln/cmd/govulncheck" = "1.10.0"
+
+[env]
+# Use the Go named above. Never download another toolchain because a go.mod asks for it.
+GOTOOLCHAIN = "local"
+# A build or a test never edits go.mod or go.sum. `mise run tidy` is the one task that does.
+GOFLAGS = "-mod=readonly"
+
+# ---- build and run ----
+
+[tasks.build]
+description = "Build dist/ahto for this machine (static, reproducible, version stamped)"
+run = "scripts/build.sh"
+
+[tasks.run]
+description = "Run ahto from source: mise run run -- --env staging config"
+run = "go run ./entrypoint"
+
+[tasks.release]
+description = "Build dist/ for linux and darwin on amd64 and arm64, with SHA-256 checksums"
+depends = ["check"]
+run = "scripts/build.sh linux/amd64 linux/arm64 darwin/amd64 darwin/arm64"
+
+[tasks.clean]
+description = "Remove build output"
+run = "rm -rf dist ahto coverage.out"
+
+# ---- format and static checks ----
+
+[tasks.fmt]
+description = "Format the Go code"
+run = "gofmt -w ."
+
+[tasks."fmt:check"]
+description = "Fail if a Go file is not formatted"
+run = 'out="$(gofmt -l .)"; if [ -n "$out" ]; then echo "not formatted:"; echo "$out"; exit 1; fi'
+
+[tasks.vet]
+description = "go vet"
+run = "go vet ./..."
+
+[tasks.lint]
+description = "golangci-lint (.golangci.yml)"
+run = "golangci-lint run ./..."
+
+[tasks.tidy]
+description = "go mod tidy"
+env = { GOFLAGS = "" }
+run = "go mod tidy"
+
+[tasks."tidy:check"]
+description = "Fail if go.mod or go.sum would change under go mod tidy"
+env = { GOFLAGS = "" }
+run = "go mod tidy -diff"
+
+[tasks."mod:verify"]
+description = "Check the downloaded modules against go.sum"
+run = "go mod verify"
+
+# ---- tests ----
+
+[tasks.test]
+description = "All tests, race detector, random order. One test: mise run test -- -run TestName"
+run = "go test -race -count=1 -shuffle=on ./..."
+
+[tasks."test:cover"]
+description = "All tests with coverage; writes coverage.out and prints the total"
+run = [
+  "go test -race -count=1 -covermode=atomic -coverprofile=coverage.out ./...",
+  "go tool cover -func=coverage.out | tail -n 1",
+]
+
+[tasks.bench]
+description = "Benchmarks with allocation counts"
+run = "go test -run '^$' -bench . -benchmem ./..."
+
+# ---- security ----
+
+[tasks.vuln]
+description = "Known vulnerabilities in the code paths ahto calls (govulncheck)"
+run = "govulncheck ./..."
+
+[tasks.secrets]
+description = "Scan the git history and the working tree for secrets (gitleaks)"
+run = ["gitleaks git --redact --no-banner .", "gitleaks dir --redact --no-banner ."]
+
+# ---- gates ----
+
+[tasks.check]
+description = "Everything a change must pass: format, tidy, vet, lint, tests, vulnerabilities, secrets"
+depends = ["fmt:check", "tidy:check", "mod:verify", "vet", "lint", "test", "vuln", "secrets"]
+
+[tasks.ci]
+description = "What a CI job runs: the check gate, then the build"
+depends = ["check"]
+run = "scripts/build.sh"
