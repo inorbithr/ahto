@@ -20,6 +20,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/0x19/ahto/src/adapters/duckdb"
 	"github.com/0x19/ahto/src/crawl"
 	"github.com/0x19/ahto/src/git"
 	"github.com/0x19/ahto/src/lake"
@@ -99,7 +100,7 @@ func (s *Server) Local() (protocol.Local, error) {
 
 // Surfaces are /raw/v1/ and the REST surface with the immutable cache headers.
 func (s *Server) Surfaces() []protocol.Surface {
-	return []protocol.Surface{s.rawSurface(), s.restSurface()}
+	return []protocol.Surface{s.rawSurface(), s.arrowSurface(), s.restSurface()}
 }
 
 // Start opens the engine and looks for a new manifest every PollInterval until Close.
@@ -296,6 +297,8 @@ func grpcError(err error) error {
 		return status.Error(codes.NotFound, err.Error())
 	case errors.Is(err, query.ErrInvalid):
 		return status.Error(codes.InvalidArgument, err.Error())
+	case errors.Is(err, duckdb.ErrArrowNotBuilt):
+		return status.Error(codes.Unimplemented, err.Error())
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return status.FromContextError(err).Err()
 	}

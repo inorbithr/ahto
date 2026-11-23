@@ -7,7 +7,8 @@ syntax = "proto3";
 // Every rpc but ListRepositories, Resolve and WatchSnapshots takes a full commit id, so
 // its answer never changes: over REST it carries
 // `Cache-Control: public, max-age=31536000, immutable` and an ETag. Resolve turns a
-// branch, tag or HEAD into that commit id. File bytes are at /raw/v1/<repo>/blob/<oid>.
+// branch, tag or HEAD into that commit id. File bytes are at /raw/v1/<repo>/blob/<oid>,
+// and the full answers of FindFiles and GetActivity are Arrow streams under /arrow/v1/.
 package ahto.source.v1;
 
 import "google/api/annotations.proto";
@@ -54,6 +55,20 @@ service SourceService {
   // against its first parent.
   rpc GetCommit(GetCommitRequest) returns (GetCommitResponse) {
     option (google.api.http) = {get: "/v1/source/commit"};
+  }
+
+  // Finds the files of a commit whose path holds a text, ignoring case, by path; every
+  // file when the text is empty. It answers the first page and the total; the whole list
+  // is at /arrow/v1/<repo>/files?commit=<commit>&text=<text> as an Arrow IPC stream.
+  rpc FindFiles(FindFilesRequest) returns (FindFilesResponse) {
+    option (google.api.http) = {get: "/v1/source/files/find"};
+  }
+
+  // Counts the commits that change a file or a directory along the first-parent history
+  // of a commit, and their distinct authors, per day, week, month or year of author time,
+  // oldest first. The same rows are at /arrow/v1/<repo>/activity as Arrow.
+  rpc GetActivity(GetActivityRequest) returns (GetActivityResponse) {
+    option (google.api.http) = {get: "/v1/source/activity"};
   }
 
   // Streams the state of the lake: first the current one, then one message each time a
@@ -313,4 +328,64 @@ message RepositorySnapshot {
   string repo = 1;
   // The id of its last snapshot.
   string snapshot = 2;
+}
+
+// FindFilesRequest is the input of FindFiles.
+message FindFilesRequest {
+  // The repository id or name. Optional when the lake has one repository.
+  string repo = 1;
+  // A full commit id; Resolve gives it.
+  string commit = 2;
+  // The text a path holds, ignoring case. Empty finds every file.
+  string text = 3;
+  // The most files in the answer: 50 when 0, at most 1000.
+  int32 limit = 4;
+}
+
+// FindFilesResponse is the output of FindFiles.
+message FindFilesResponse {
+  // The first files found, by path.
+  repeated FileMatch files = 1;
+  // How many files hold the text in all.
+  int64 total = 2;
+}
+
+// FileMatch is a file FindFiles found.
+message FileMatch {
+  // The full path.
+  string path = 1;
+  // file, exec, symlink or gitlink.
+  string kind = 2;
+  // The Git mode, such as "100644".
+  string mode = 3;
+  // The blob or (for a gitlink) commit id.
+  string oid = 4;
+}
+
+// GetActivityRequest is the input of GetActivity.
+message GetActivityRequest {
+  // The repository id or name. Optional when the lake has one repository.
+  string repo = 1;
+  // A full commit id to walk from; Resolve gives it.
+  string commit = 2;
+  // A file or a directory. Empty counts every commit.
+  string path = 3;
+  // day, week (from Monday), month or year, in UTC. month when empty.
+  string bucket = 4;
+}
+
+// GetActivityResponse is the output of GetActivity.
+message GetActivityResponse {
+  // The buckets with at least one commit, oldest first.
+  repeated ActivityBucket buckets = 1;
+}
+
+// ActivityBucket is the activity of one bucket.
+message ActivityBucket {
+  // The first moment of the bucket, in UTC.
+  google.protobuf.Timestamp start = 1;
+  // How many commits changed the path in the bucket, and how many distinct authors
+  // (by email) made them.
+  int64 commits = 2;
+  int64 authors = 3;
 }

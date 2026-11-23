@@ -31,6 +31,8 @@ type Engine struct {
 	db  *duckdb.DB
 	m   lake.Manifest
 	dir string // the lake directory, absolute
+	// derived is whether path_changes matches changes, so browse.go reads it.
+	derived bool
 
 	// fp_chain, the first-parent chains of browse.go, made on first use.
 	chainSeq  atomic.Int64
@@ -48,12 +50,27 @@ var latest = map[string]struct{ key, order string }{
 	lake.TableLanguages:    {"language", ""},
 }
 
-// macros are the table macros over the views (atlas/rfc/0004, Views). head_files is the
-// files of the commit the default branch of a repository's last snapshot points at.
+// macros are the table macros over the views (atlas/rfc/0004, Views). Their columns,
+// which the README lists too:
+//
+//   - files_at(root): path, mode, kind, oid. Every path under the root tree root that is
+//     not a tree, as git ls-tree -r lists it: kind is file, exec, symlink, gitlink or
+//     other, oid the blob or the commit of a gitlink. path is NULL when the path is not
+//     valid UTF-8 (tree_files keeps the bytes in path_raw).
+//   - commits_of(repo): the columns of commits, for each commit the repository reaches.
+//   - head_tree(repo): a scalar, the root tree of the commit the default branch of the
+//     repository's last snapshot points at.
+//   - head_files(repo): the columns of files_at, for head_tree(repo).
 var macros = []string{
+	// files_at reads tree_files when it has the root, and walks tree_entries otherwise:
+	// the walk starts from nothing when tree_files has the root. DuckDB still scans
+	// tree_entries for the walk then (2 s on golang/go), so FindQuery reads tree_files
+	// itself when it has the root.
 	`CREATE MACRO files_at(root) AS TABLE
+SELECT path, mode, kind, oid FROM tree_files WHERE tree_oid = root
+UNION ALL (
 WITH RECURSIVE walk(tree_oid, prefix) AS (
-  SELECT root, ''
+  SELECT root, '' WHERE NOT EXISTS (SELECT 1 FROM tree_files WHERE tree_oid = root)
   UNION ALL
   SELECT e.target_oid, w.prefix || e.name || '/'
   FROM walk w JOIN tree_entries e ON e.tree_oid = w.tree_oid
@@ -61,18 +78,19 @@ WITH RECURSIVE walk(tree_oid, prefix) AS (
 )
 SELECT w.prefix || e.name AS path, e.mode, e.kind, e.target_oid AS oid
 FROM walk w JOIN tree_entries e ON e.tree_oid = w.tree_oid
-WHERE e.kind <> 'tree'`,
+WHERE e.kind <> 'tree')`,
 	`CREATE MACRO commits_of(repo) AS TABLE
 SELECT c.* FROM commits c JOIN repo_commits rc ON rc.commit_oid = c.commit_oid
 WHERE rc.repo_id = repo`,
-	`CREATE MACRO head_files(repo) AS TABLE
-SELECT * FROM files_at((
+	`CREATE MACRO head_tree(repo) AS (
   SELECT c.tree_oid
   FROM (SELECT snapshot_id FROM crawl_runs WHERE repo_id = repo ORDER BY run_id DESC LIMIT 1) r
   JOIN snapshots s ON s.snapshot_id = r.snapshot_id
   JOIN refs f ON f.snapshot_id = s.snapshot_id AND f.name = s.head_target
   JOIN commits c ON c.commit_oid = coalesce(f.peeled_oid, f.target_oid)
-))`,
+)`,
+	`CREATE MACRO head_files(repo) AS TABLE
+SELECT * FROM files_at(head_tree(repo))`,
 }
 
 // Open reads the lake's current manifest and creates the views and macros. A table with
@@ -97,6 +115,7 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 		return nil, err
 	}
 	e := &Engine{db: db, m: l.Current(), dir: dir}
+	e.derived = derived(e.m)
 	var removed []string
 	for id, st := range e.m.Repos {
 		if st.Removed && !raw {
@@ -104,7 +123,11 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 		}
 	}
 	slices.Sort(removed)
-	stmts := make([]string, 0, len(lake.Tables)+len(macros))
+	// A lake file never changes once written, so DuckDB may keep each file's footer (its
+	// row groups and their min and max) instead of reading it on every query. The setting
+	// is global and set once: a per-connection init statement fails after LockDown.
+	stmts := make([]string, 0, 1+len(lake.Tables)+len(macros))
+	stmts = append(stmts, "SET GLOBAL parquet_metadata_cache = true")
 	for _, t := range lake.Tables {
 		stmt, err := view(t, dir, e.m.Files(t), removed, raw)
 		if err != nil {
@@ -261,10 +284,19 @@ func metricFloat(m map[string]string, keys ...string) float64 {
 	return 0
 }
 
-// Export writes the result of q to path in one of duckdb.ExportFormats through DuckDB's
-// COPY and returns the number of rows. compression is one of adapters.ParquetCodecs, for
-// parquet only.
+// Export writes the result of q to path in one of ExportFormats and returns the number of
+// rows: an Arrow IPC stream for FormatArrow, else through DuckDB's COPY. compression is
+// one of adapters.ParquetCodecs, for parquet only.
 func (e *Engine) Export(ctx context.Context, q, path, format, compression string) (int64, error) {
+	if !slices.Contains(ExportFormats, format) {
+		return 0, fmt.Errorf("format %q is not one of %s", format, strings.Join(ExportFormats, ", "))
+	}
+	if format == FormatArrow {
+		if compression != "" {
+			return 0, fmt.Errorf("compression is for parquet, not %s", format)
+		}
+		return e.exportArrow(ctx, q, path)
+	}
 	return e.db.Export(ctx, q, path, format, duckdb.ParquetOptions{Compression: compression})
 }
 

@@ -80,7 +80,24 @@ ahto query sql -o csv "select commit_oid, message from commits" > commits.csv
 ahto query schema commits                    # the columns of a table, with what each one means
 ahto query file report.sql                   # run the SQL in a file
 ahto query explain "select ..."              # the plan of a query, with rows and time per step
-ahto query export --format parquet --out authors.parquet "select ..."   # json, csv or parquet
+ahto query export --format parquet --out authors.parquet "select ..."   # json, csv, parquet or arrow
+```
+
+Four macros save the joins most questions need:
+
+| Macro | Gives | Columns |
+|---|---|---|
+| `files_at(tree_oid)` | the files under a root tree, as `git ls-tree -r` | `path`, `mode`, `kind`, `oid` |
+| `head_tree(repo_id)` | the root tree of the default branch in the last crawl (one value) | |
+| `head_files(repo_id)` | `files_at(head_tree(repo_id))` | `path`, `mode`, `kind`, `oid` |
+| `commits_of(repo_id)` | the commits a repository reaches | the columns of `commits` |
+
+`kind` is `file`, `exec`, `symlink`, `gitlink` or `other`; `oid` is the blob, or the commit
+of a gitlink; `path` is NULL when it is not valid UTF-8. For example:
+
+```sh
+ahto query sql "select path from head_files((select repo_id from repositories limit 1))
+                where path like '%.go' order by path"
 ```
 
 `ahto inspect <object id | HEAD | ref>` shows one commit, tree, blob or tag, like
@@ -116,6 +133,12 @@ The tables, in short:
 | `changes` | file a commit added, changed or deleted, against its first parent |
 | `file_versions` | file at a version: language and vendor, generated, test and docs flags |
 | `submodules`, `languages` | submodule in `.gitmodules`, and each known language |
+| `tree_files` | file under a root tree a crawl took its baseline from (a read model) |
+| `path_changes` | row of `changes`, sorted by path, with its author, subject and blob facts (a read model) |
+
+The read models are derived from the tables above, so the code browser reads one table for
+a tree or a history. A crawl brings them up to date after it publishes, and
+`ahto storage derive` does the same on its own.
 
 The full list of columns, and the tables still to come (parsed code, symbols), is in [RFC 0004](atlas/rfc/0004-ahto-source-intelligence.md).
 
@@ -147,7 +170,7 @@ code 75, or first waits as long as `--lock-timeout` says.
 | `inspect` | one commit, tree, blob or tag |
 | `query sql`, `query file`, `query tables`, `query schema`, `query explain`, `query export` | SQL over the lake, its tables and columns, query plans, and export to a file |
 | `repo list`, `repo show`, `repo rm` | the repositories in the lake |
-| `storage status`, `storage compact`, `storage gc`, `storage verify` | the lake on disk |
+| `storage status`, `storage compact`, `storage gc`, `storage verify`, `storage derive` | the lake on disk, and its read models |
 | `doctor` | check Git, the lake and DuckDB |
 | `version` | the versions of ahto, Go, Git, DuckDB and the lake schema |
 | `config` | print the settings in effect |

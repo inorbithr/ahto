@@ -11,7 +11,8 @@
 // Every rpc but ListRepositories, Resolve and WatchSnapshots takes a full commit id, so
 // its answer never changes: over REST it carries
 // `Cache-Control: public, max-age=31536000, immutable` and an ETag. Resolve turns a
-// branch, tag or HEAD into that commit id. File bytes are at /raw/v1/<repo>/blob/<oid>.
+// branch, tag or HEAD into that commit id. File bytes are at /raw/v1/<repo>/blob/<oid>,
+// and the full answers of FindFiles and GetActivity are Arrow streams under /arrow/v1/.
 
 package sourcev1
 
@@ -34,6 +35,8 @@ const (
 	SourceService_GetFile_FullMethodName          = "/ahto.source.v1.SourceService/GetFile"
 	SourceService_ListHistory_FullMethodName      = "/ahto.source.v1.SourceService/ListHistory"
 	SourceService_GetCommit_FullMethodName        = "/ahto.source.v1.SourceService/GetCommit"
+	SourceService_FindFiles_FullMethodName        = "/ahto.source.v1.SourceService/FindFiles"
+	SourceService_GetActivity_FullMethodName      = "/ahto.source.v1.SourceService/GetActivity"
 	SourceService_WatchSnapshots_FullMethodName   = "/ahto.source.v1.SourceService/WatchSnapshots"
 )
 
@@ -64,6 +67,14 @@ type SourceServiceClient interface {
 	// Returns a commit: its author, committer, message, parents, and the files it changed
 	// against its first parent.
 	GetCommit(ctx context.Context, in *GetCommitRequest, opts ...grpc.CallOption) (*GetCommitResponse, error)
+	// Finds the files of a commit whose path holds a text, ignoring case, by path; every
+	// file when the text is empty. It answers the first page and the total; the whole list
+	// is at /arrow/v1/<repo>/files?commit=<commit>&text=<text> as an Arrow IPC stream.
+	FindFiles(ctx context.Context, in *FindFilesRequest, opts ...grpc.CallOption) (*FindFilesResponse, error)
+	// Counts the commits that change a file or a directory along the first-parent history
+	// of a commit, and their distinct authors, per day, week, month or year of author time,
+	// oldest first. The same rows are at /arrow/v1/<repo>/activity as Arrow.
+	GetActivity(ctx context.Context, in *GetActivityRequest, opts ...grpc.CallOption) (*GetActivityResponse, error)
 	// Streams the state of the lake: first the current one, then one message each time a
 	// crawl publishes. A page that receives one resolves its refs again.
 	WatchSnapshots(ctx context.Context, in *WatchSnapshotsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchSnapshotsResponse], error)
@@ -137,6 +148,26 @@ func (c *sourceServiceClient) GetCommit(ctx context.Context, in *GetCommitReques
 	return out, nil
 }
 
+func (c *sourceServiceClient) FindFiles(ctx context.Context, in *FindFilesRequest, opts ...grpc.CallOption) (*FindFilesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FindFilesResponse)
+	err := c.cc.Invoke(ctx, SourceService_FindFiles_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *sourceServiceClient) GetActivity(ctx context.Context, in *GetActivityRequest, opts ...grpc.CallOption) (*GetActivityResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetActivityResponse)
+	err := c.cc.Invoke(ctx, SourceService_GetActivity_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *sourceServiceClient) WatchSnapshots(ctx context.Context, in *WatchSnapshotsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchSnapshotsResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &SourceService_ServiceDesc.Streams[0], SourceService_WatchSnapshots_FullMethodName, cOpts...)
@@ -183,6 +214,14 @@ type SourceServiceServer interface {
 	// Returns a commit: its author, committer, message, parents, and the files it changed
 	// against its first parent.
 	GetCommit(context.Context, *GetCommitRequest) (*GetCommitResponse, error)
+	// Finds the files of a commit whose path holds a text, ignoring case, by path; every
+	// file when the text is empty. It answers the first page and the total; the whole list
+	// is at /arrow/v1/<repo>/files?commit=<commit>&text=<text> as an Arrow IPC stream.
+	FindFiles(context.Context, *FindFilesRequest) (*FindFilesResponse, error)
+	// Counts the commits that change a file or a directory along the first-parent history
+	// of a commit, and their distinct authors, per day, week, month or year of author time,
+	// oldest first. The same rows are at /arrow/v1/<repo>/activity as Arrow.
+	GetActivity(context.Context, *GetActivityRequest) (*GetActivityResponse, error)
 	// Streams the state of the lake: first the current one, then one message each time a
 	// crawl publishes. A page that receives one resolves its refs again.
 	WatchSnapshots(*WatchSnapshotsRequest, grpc.ServerStreamingServer[WatchSnapshotsResponse]) error
@@ -213,6 +252,12 @@ func (UnimplementedSourceServiceServer) ListHistory(context.Context, *ListHistor
 }
 func (UnimplementedSourceServiceServer) GetCommit(context.Context, *GetCommitRequest) (*GetCommitResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetCommit not implemented")
+}
+func (UnimplementedSourceServiceServer) FindFiles(context.Context, *FindFilesRequest) (*FindFilesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method FindFiles not implemented")
+}
+func (UnimplementedSourceServiceServer) GetActivity(context.Context, *GetActivityRequest) (*GetActivityResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetActivity not implemented")
 }
 func (UnimplementedSourceServiceServer) WatchSnapshots(*WatchSnapshotsRequest, grpc.ServerStreamingServer[WatchSnapshotsResponse]) error {
 	return status.Error(codes.Unimplemented, "method WatchSnapshots not implemented")
@@ -346,6 +391,42 @@ func _SourceService_GetCommit_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SourceService_FindFiles_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(FindFilesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SourceServiceServer).FindFiles(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SourceService_FindFiles_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SourceServiceServer).FindFiles(ctx, req.(*FindFilesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SourceService_GetActivity_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetActivityRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SourceServiceServer).GetActivity(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SourceService_GetActivity_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SourceServiceServer).GetActivity(ctx, req.(*GetActivityRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _SourceService_WatchSnapshots_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(WatchSnapshotsRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -387,6 +468,14 @@ var SourceService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetCommit",
 			Handler:    _SourceService_GetCommit_Handler,
+		},
+		{
+			MethodName: "FindFiles",
+			Handler:    _SourceService_FindFiles_Handler,
+		},
+		{
+			MethodName: "GetActivity",
+			Handler:    _SourceService_GetActivity_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

@@ -356,9 +356,139 @@ Ways to close the gap belong to chunk 2:
 
 A browser click on something already seen costs no request (immutable headers).
 
+## Built (chunk 2, 2026-11-23)
+
+Chunk 2 ("Bulk and find") is built: two read models fix the B8 cold misses, and the
+service gains `FindFiles`, `GetActivity` and the `/arrow/v1/` surface. Arrow is in the
+default build.
+
+### Files
+
+| File | What it is |
+|---|---|
+| `src/lake/schema.go` | Two read-model tables: `tree_files` (every path of a root tree, as `git ls-tree -r`) and `path_changes` (`changes` with the commit's author and subject and the blob's facts, sorted by path) |
+| `src/crawl/treefiles.go`, `changes.go`, `crawl.go`, `ingest.go` | The crawl writes `tree_files` for the baseline root it lists; `listBaseline` is the one listing both use |
+| `src/query/derive.go`, `derive_test.go` | `Derive`: adds each repository's head tree to `tree_files` when it is missing, and appends to `path_changes` the commits it lacks (or writes it anew when it does not match `changes`) |
+| `cli/storage.go`, `cli/crawl.go` | `ahto storage derive`; a crawl runs `Derive` after it publishes |
+| `src/query/browse.go` | Tree, file and history stats read `path_changes` when it covers the chain; `touching` is the one query of "commits of a chain that change a path" |
+| `src/query/storage.go` | Read models are written in row groups of 16,384 rows |
+| `src/query/query.go` | The macros' columns documented; the Parquet metadata cache set once, globally |
+| `src/query/find.go` | `FindQuery`/`FindFiles`, `ActivityQuery`/`Activity`, `Named`, `Engine.QueryArrow`, the `arrow` export format |
+| `proto/ahto/source/v1/source.proto`, `src/pb/` | `FindFiles` (`GET /v1/source/files/find`) and `GetActivity` (`GET /v1/source/activity`) |
+| `src/source/service.go`, `cache.go`, `source.go` | The two rpcs (cached as immutable answers), `limitArg`, the Arrow surface registered, `ErrArrowNotBuilt` mapped to `Unimplemented` |
+| `src/source/arrow.go` | `/arrow/v1/<repo>/files` and `/arrow/v1/<repo>/activity`, built with `protocol.NewSurface` |
+| `src/source/find_test.go`, `source_test.go`, `cli/query_test.go` | The tests below |
+| `cli/query.go` | `ahto query export --format arrow` |
+| `mise.toml`, `scripts/build.sh`, `docs/adapters.md` | `-tags=duckdb_arrow` is the default; `vet:plain`, `lint:plain` and `test:plain` check the build without it |
+| `README.md`, `docs/gateway.md` | The macros' columns, the read models, `storage derive`, the two rpcs and the Arrow surface |
+
+### Changes from the plan, and why
+
+- **Two read models, not one.** `tree_files` alone did not close the cold misses; the time
+  was in the per-entry stats over `changes` joined with `commits` and `blobs`.
+  `path_changes` holds those columns already joined and sorted by path, so a directory's
+  stats read a narrow range of the file.
+- **`tree_files` holds the baseline root of each crawl plus each repository's head**
+  (`Derive`), not every crawled commit. Other commits walk `tree_entries` (see the gap
+  below).
+- **Row groups of 16,384 rows for the read models only.** A `path_changes` lookup took
+  8 ms at 16,384 rows per group against 17 ms at the default. The same size for
+  `tree_entries` made a tree lookup slower (11 ms against 4 ms), so the base tables keep
+  the default.
+- **No compaction of the base tables.** Rewriting `commits` with DuckDB `COPY` made a
+  lookup by id go from 2.5 ms to 36 ms and `GetCommit` from 9.9 ms to 59 ms.
+- **The Parquet metadata cache is set once with `SET GLOBAL` at open.** As a
+  per-connection init it failed after `LockDown` (`lock_configuration`); `TestEngineSwap`
+  caught it as 500s. It gives 5 to 8 ms per cold call (tree 44.5 against 48.9 ms, file
+  46.4 against 54.1 ms, resolve 33 against 40.9 ms, on a lake without the read models).
+- **`GetActivity` takes a full commit id** and counts the first-parent chain from it, so
+  its answer is immutable and cached like the others. Buckets are day, week (from
+  Monday), month (the default) or year, in UTC; authors are distinct author emails.
+- **`FindFiles` matches a substring of the path, ignoring case**, and returns the total
+  with the page (limit 50 by default, 1,000 at most). It reads `tree_files` directly when
+  `tree_files` has the root: the `files_at` macro plans its walk of `tree_entries` even
+  then, and that scan took 2.1 s of 2.1 s at head on golang/go.
+- **The Arrow surface and the rpcs run the same SQL** (`query.Named`). The rpc reads a
+  page; the surface streams every row with the immutable headers and an ETag, as `/raw`.
+  Without the build tag the surface answers 501.
+- **Arrow is the default build** (`GOFLAGS` in `mise.toml`, `scripts/build.sh`, CI). A plain
+  `go build ./...` still builds; the `:plain` tasks check that.
+
+### Duplicates folded
+
+- `listBaseline`: the crawl's baseline listing, used by `changes` and `tree_files`.
+- `touching`: the history query and the activity query share it.
+- `limitArg`: the limit check of `ListHistory` and `FindFiles`.
+- `query.Named`: one query per question for the rpc and the Arrow surface.
+- `query.ExportFormats` extends `duckdb.ExportFormats` with `arrow`, not a second list.
+- The `vet:arrow`, `lint:arrow` and `test:arrow` tasks became the default tag plus
+  `:plain`.
+
+### Edits to shared areas
+
+- `proto/ahto/source/v1/source.proto`: the two rpcs and their messages (added only).
+- `src/source/source.go`: one line in `grpcError`, one in `Surfaces`.
+- `src/protocol` and `src/base`: unchanged.
+
+### Tests
+
+- `TestFindActivityMatchGit` (`src/source/find_test.go`): a repository of 40 first-parent
+  commits over two years and three authors, plus a side branch of 5 commits merged with
+  `--no-ff`. At 3 commits, with and without the read models:
+  - `FindFiles` for 6 texts equals `git ls-tree -r` filtered ignoring case, with the
+    total, and a page of 2
+  - `GetActivity` for 5 paths and 5 buckets equals `git log --first-parent` bucketed
+  - each Arrow answer holds the rows of the JSON answer, with the immutable headers, an
+    ETag and a 304; without the tag, a 501
+  - bad buckets, paths, limits, revisions, repositories and routes give a 4xx without the
+    cache headers
+- `TestDerive` (`src/query/derive_test.go`): the crawl writes `tree_files` for the root
+  it brings, `Derive` flattens a head tree the crawl did not bring and keeps
+  `path_changes` equal to `changes` by appending, and `files_at` answers as
+  `git ls-tree -r` both from `tree_files` and from the walk.
+- `cli/query_test.go`: an Arrow export reads back as the rows it was made from.
+- `mise run ci` passed on 2026-11-23 on a clean copy of the committed tree.
+
+### Measured (2026-11-23, golang/go, Apple M4 Pro)
+
+`ahto storage derive` on the B6 lake: 16.3 s wall, 5.5 GB peak memory; `tree_files`
+16,518 rows and `path_changes` 400,876 rows; the lake grew by 16.5 MB. A second run
+takes 0.08 s.
+
+B8 again, set up as in chunk 1 (times in ms):
+
+| Call | Cold p50 before | Cold p50 now | Cold p95 before | Cold p95 now |
+|---|---|---|---|---|
+| `GetTree src/runtime` | 94.9 | 31.4 | 97.7 | 34.6 |
+| `GetFile src/runtime/proc.go` | 76.0 | 32.5 | 78.6 | 34.8 |
+| `ListHistory proc.go`, 50 | 42.8 | 6.0 | 43.8 | 9.5 |
+| `GetCommit` | 8.4 | 8.7 | 9.7 | 14.8 |
+| `Resolve` | 18.2 | 14.9 | 19.2 | 19.3 |
+| `/raw` of `proc.go` | 0.7 | 0.8 | 1.1 | 1.4 |
+
+Fresh paths at head (p50): `GetTree` 17.6 (was 53.0), `GetFile` 28.9 (was 69.8),
+`ListHistory` 4.9 (was 21.6). Warm calls are unchanged (0.1 to 5.5).
+
+Against the target, every p95 is met and every p50 but `GetTree src/runtime` (31.4) and
+`GetFile proc.go` (32.5), the two largest of the repository, which are 1.4 to 2.5 ms over.
+
+The new calls, one request each over loopback at head `6b3455ec`:
+
+| Call | Time | Size |
+|---|---|---|
+| `FindFiles text=proc`, cold | 11 ms | 5.8 KB |
+| `FindFiles text=runtime limit=1000` | 11 ms | 123 KB |
+| `/arrow` files, every file (16,518) | 10 ms | 1.73 MB |
+| `/arrow` files `text=_test.go` | 8 ms | 212 KB |
+| `GetActivity src/runtime`, month | 12.9 ms | 10 KB |
+| `GetActivity` of the repository, week | 23.0 ms | 62 KB |
+| `/arrow` activity `proc.go`, day | 10.8 ms | 15 KB |
+| `FindFiles text=proc` at `879b659a` (root not in `tree_files`) | 15.1 s | |
+
 ### Not built yet
 
-- Chunk 2: `tree_files`, `FindFiles`, `/arrow`, `GetActivity`, the Arrow build tag.
+- `FindFiles` at a commit whose root is not in `tree_files` walks `tree_entries`: 15 s on
+  golang/go. Writing `tree_files` per crawled ref tip, or on first use, would fix it.
 - Chunk 3: `GetDiff`, `GetBlame`, owners and co-change beyond `GetFile`'s top lists.
 - Chunk 4: symbols.
 - `Query`.
@@ -371,4 +501,7 @@ A browser click on something already seen costs no request (immutable headers).
   for one person; parallel readers would need a small pool.
 - `src/pb/descriptor.binpb` is one file for every proto. Another session's uncommitted
   protos change it; the committed version holds only committed protos.
-- The B8 cold misses above.
+- The B8 cold p50 of the two largest answers (`GetTree src/runtime`, `GetFile proc.go`)
+  is still 1.4 to 2.5 ms over 30 ms (chunk 2).
+- `path_changes` is rewritten whole when it does not match `changes` (after a gc or a
+  crawl that rewrote history): 16 s and 5.5 GB on golang/go.

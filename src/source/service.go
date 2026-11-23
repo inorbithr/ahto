@@ -15,7 +15,7 @@ import (
 	"github.com/0x19/ahto/src/query"
 )
 
-// History pages: the default and the largest.
+// Pages of ListHistory and FindFiles: the default and the largest.
 const (
 	defaultLimit = 50
 	maxLimit     = 1000
@@ -115,12 +115,9 @@ func RawURL(repo, oid, path string) string {
 
 // ListHistory lists the first-parent commits that change a path, a page at a time.
 func (s *Server) ListHistory(ctx context.Context, req *sourcev1.ListHistoryRequest) (*sourcev1.ListHistoryResponse, error) {
-	limit := int(req.GetLimit())
-	switch {
-	case limit == 0:
-		limit = defaultLimit
-	case limit < 0 || limit > maxLimit:
-		return nil, status.Errorf(codes.InvalidArgument, "limit %d is outside 0 to %d", limit, maxLimit)
+	limit, err := limitArg(req.GetLimit())
+	if err != nil {
+		return nil, err
 	}
 	return cached(ctx, s, "ListHistory", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.ListHistoryResponse, error) {
 		commit, err := commitArg(req.GetCommit())
@@ -158,6 +155,59 @@ func (s *Server) GetCommit(ctx context.Context, req *sourcev1.GetCommitRequest) 
 		}
 		return out, nil
 	})
+}
+
+// FindFiles finds the files of a commit whose path holds a text.
+func (s *Server) FindFiles(ctx context.Context, req *sourcev1.FindFilesRequest) (*sourcev1.FindFilesResponse, error) {
+	limit, err := limitArg(req.GetLimit())
+	if err != nil {
+		return nil, err
+	}
+	return cached(ctx, s, "FindFiles", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.FindFilesResponse, error) {
+		commit, err := commitArg(req.GetCommit())
+		if err != nil {
+			return nil, err
+		}
+		files, total, err := r.FindFiles(ctx, commit, req.GetText(), limit)
+		if err != nil {
+			return nil, err
+		}
+		out := &sourcev1.FindFilesResponse{Total: total, Files: make([]*sourcev1.FileMatch, 0, len(files))}
+		for _, f := range files {
+			out.Files = append(out.Files, &sourcev1.FileMatch{Path: deref(f.Path), Kind: f.Kind, Mode: f.Mode, Oid: f.OID})
+		}
+		return out, nil
+	})
+}
+
+// GetActivity counts the commits and authors that change a path per bucket of time.
+func (s *Server) GetActivity(ctx context.Context, req *sourcev1.GetActivityRequest) (*sourcev1.GetActivityResponse, error) {
+	return cached(ctx, s, "GetActivity", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.GetActivityResponse, error) {
+		commit, err := commitArg(req.GetCommit())
+		if err != nil {
+			return nil, err
+		}
+		buckets, err := r.Activity(ctx, commit, req.GetPath(), req.GetBucket())
+		if err != nil {
+			return nil, err
+		}
+		out := &sourcev1.GetActivityResponse{Buckets: make([]*sourcev1.ActivityBucket, 0, len(buckets))}
+		for _, b := range buckets {
+			out.Buckets = append(out.Buckets, &sourcev1.ActivityBucket{Start: timestamppb.New(time.Unix(b.Start, 0)), Commits: b.Commits, Authors: b.Authors})
+		}
+		return out, nil
+	})
+}
+
+// limitArg is the size of a page: defaultLimit for 0, at most maxLimit.
+func limitArg(limit int32) (int, error) {
+	switch {
+	case limit == 0:
+		return defaultLimit, nil
+	case limit < 0 || limit > maxLimit:
+		return 0, status.Errorf(codes.InvalidArgument, "limit %d is outside 0 to %d", limit, maxLimit)
+	}
+	return int(limit), nil
 }
 
 // WatchSnapshots sends the state of the lake, then again after each publish.

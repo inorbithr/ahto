@@ -32,6 +32,7 @@ import (
 	"github.com/0x19/ahto/src/lake"
 	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
 	"github.com/0x19/ahto/src/protocol"
+	"github.com/0x19/ahto/src/query"
 )
 
 // fixturePaths are the 20 paths the fixture commits to, in a few directories, with a
@@ -88,8 +89,9 @@ func fixture(t *testing.T) string {
 	return w
 }
 
-// crawlInto crawls src into the lake of s.
-func crawlInto(t *testing.T, s lake.Settings, src string) {
+// crawlInto crawls src into the lake of s and, as ahto crawl does, derives the read
+// models when derive is set.
+func crawlInto(t *testing.T, s lake.Settings, src string, derive bool) {
 	t.Helper()
 	l, err := lake.Open(t.Context(), s, lake.Write)
 	if err != nil {
@@ -103,6 +105,11 @@ func crawlInto(t *testing.T, s lake.Settings, src string) {
 	if _, err := crawl.Crawl(t.Context(), l, in[0], crawl.Options{Selection: crawl.Selection{Tags: []string{"*"}}}); err != nil {
 		t.Fatal(err)
 	}
+	if derive {
+		if _, err := query.Derive(t.Context(), l); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // fixtureServer is a crawled fixture behind a gateway with the source service.
@@ -113,12 +120,16 @@ type fixtureServer struct {
 	url string
 }
 
-func serve(t *testing.T, w string) *fixtureServer {
+func serve(t *testing.T, w string) *fixtureServer { t.Helper(); return serveLake(t, w, true) }
+
+// serveLake serves w crawled, with the read models derived or not: browse.go reads the
+// base tables without them.
+func serveLake(t *testing.T, w string, derive bool) *fixtureServer {
 	t.Helper()
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
-	crawlInto(t, s, w)
+	crawlInto(t, s, w, derive)
 	srv, err := New(s, "test", zerolog.Nop())
 	if err != nil {
 		t.Fatal(err)
@@ -207,9 +218,45 @@ func lsDir(t *testing.T, w, commit, dir string) []string {
 }
 
 // GetTree and ListHistory equal git ls-tree and git log --first-parent --no-renames for
-// every directory and path of the fixture, at commits before, at and after the merge.
+// every directory and path of the fixture, at commits before, at and after the merge,
+// read from the base tables and from the read models.
 func TestTreeHistoryMatchGit(t *testing.T) {
-	f := serve(t, fixture(t))
+	w := fixture(t)
+	base, derived := serveLake(t, w, false), serveLake(t, w, true)
+	t.Run("base", func(t *testing.T) { treeHistoryMatchGit(t, base) })
+	t.Run("derived", func(t *testing.T) { treeHistoryMatchGit(t, derived) })
+	// The read models give the answers of the base tables: every directory with its facts,
+	// and every file with its owners and co-changed files.
+	ctx := t.Context()
+	chain := strings.Split(gittest.Git(t, w, "rev-list", "--first-parent", "main"), "\n")
+	for _, c := range []string{chain[0], chain[len(chain)/2]} {
+		for _, dir := range append([]string{""}, strings.Split(gittest.Git(t, w, "ls-tree", "-r", "-d", "--name-only", c), "\n")...) {
+			want, err := base.srv.GetTree(ctx, &sourcev1.GetTreeRequest{Commit: c, Path: dir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := derived.srv.GetTree(ctx, &sourcev1.GetTreeRequest{Commit: c, Path: dir})
+			if err != nil || !proto.Equal(got, want) {
+				t.Errorf("GetTree %s %q from the read models:\n got %v %v\nwant %v", c, dir, got, err, want)
+			}
+		}
+		for _, p := range strings.Split(gittest.Git(t, w, "-c", "core.quotePath=false", "ls-tree", "-r", "--name-only", c), "\n") {
+			want, err := base.srv.GetFile(ctx, &sourcev1.GetFileRequest{Commit: c, Path: p})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := derived.srv.GetFile(ctx, &sourcev1.GetFileRequest{Commit: c, Path: p})
+			if err == nil { // the two lakes name the repository differently
+				got.RawUrl, want.RawUrl = "", ""
+			}
+			if err != nil || !proto.Equal(got, want) {
+				t.Errorf("GetFile %s %q from the read models:\n got %v %v\nwant %v", c, p, got, err, want)
+			}
+		}
+	}
+}
+
+func treeHistoryMatchGit(t *testing.T, f *fixtureServer) {
 	ctx := t.Context()
 	chain := strings.Split(gittest.Git(t, f.w, "rev-list", "--first-parent", "main"), "\n")
 	commits := []string{chain[0], chain[len(chain)/3], chain[len(chain)/2], chain[len(chain)-1]}
@@ -468,7 +515,7 @@ func TestEngineSwap(t *testing.T) {
 		gittest.Commit(t, f.w, "new.txt", fmt.Sprintf("new %d\n", i), fmt.Sprintf("new %d", i))
 	}
 	head := gittest.Git(t, f.w, "rev-parse", "main")
-	crawlInto(t, f.s, f.w)
+	crawlInto(t, f.s, f.w, true)
 	deadline := time.Now().Add(15 * time.Second)
 	for {
 		r, err := f.srv.Resolve(t.Context(), &sourcev1.ResolveRequest{})
@@ -531,7 +578,7 @@ func TestNoLake(t *testing.T) {
 	w := gittest.Init(t)
 	gittest.Commit(t, w, "a.txt", "a\n", "a")
 	gittest.Git(t, w, "tag", "v1")
-	crawlInto(t, s, w)
+	crawlInto(t, s, w, true)
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		if _, err = srv.Resolve(t.Context(), &sourcev1.ResolveRequest{}); err == nil {

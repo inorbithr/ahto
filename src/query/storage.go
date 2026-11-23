@@ -46,7 +46,18 @@ var sortKeys = map[string]string{
 	lake.TableSubmodules:    "gitmodules_blob_oid, name",
 	lake.TableLanguages:     "language",
 	lake.TableBlobContents:  "blob_oid",
+	lake.TableTreeFiles:     "tree_oid, path, path_raw",
+	lake.TablePathChanges:   "path, path_raw, commit_oid",
 }
+
+// readModelRowGroup is the most rows in one row group of a read model. The calls read a
+// short run of one by key, and a parquet reader decodes whole row groups: at DuckDB's
+// default of 122,880 rows, the run of path_changes under src/runtime of golang/go (38,607
+// of 400,876 rows) took 17 ms to read, and 8 ms at 16,384 (atlas/rfc/0005, Built in
+// chunk 2). The large base tables keep the default: tree_entries of golang/go in groups
+// of 16,384 (1,299 groups) made a lookup of one tree slower, 11 ms against 4 ms, as each
+// query weighs every group.
+const readModelRowGroup = 16_384
 
 // Compaction defaults: a table with more files than CompactMinFiles is compacted into
 // files of about CompactFileBytes.
@@ -121,7 +132,18 @@ func (mt *maintenance) rewrite(ctx context.Context, t, keep string, fileBytes in
 	}
 	q := fmt.Sprintf("SELECT * EXCLUDE (filename, file_row_number) FROM %s AS t%s ORDER BY %s, filename, file_row_number",
 		readParquet(mt.e.dir, files, true), where, key)
-	out := path.Join(mt.r.Dir(), "rewrite-"+t)
+	return mt.export(ctx, t, "rewrite-"+t, q, fileBytes)
+}
+
+// export stages the rows of q, which come sorted by the sort key of table t, into the
+// run's directory dir as files of about fileBytes (0: the lake's default), adds them to
+// t, and checks that they hold that many rows in that order. It returns the number of rows.
+func (mt *maintenance) export(ctx context.Context, t, dir, q string, fileBytes int64) (int64, error) {
+	key, ok := sortKeys[t]
+	if !ok {
+		return 0, fmt.Errorf("query: table %s has no sort key", t)
+	}
+	out := path.Join(mt.r.Dir(), dir)
 	outAbs := filepath.Join(mt.e.dir, filepath.FromSlash(out))
 	p := mt.l.Settings().Parquet
 	o := duckdb.ParquetOptions{
@@ -132,8 +154,11 @@ func (mt *maintenance) rewrite(ctx context.Context, t, keep string, fileBytes in
 			"ahto.table": t, "ahto.schema_version": strconv.Itoa(lake.SchemaVersion), "ahto.run_id": mt.r.ID(),
 		},
 	}
-	if p.RowGroupRows > 0 && p.MaxFileRows > 0 {
-		o.RowGroupsPerFile = int(max(1, p.MaxFileRows/p.RowGroupRows))
+	if t == lake.TablePathChanges || t == lake.TableTreeFiles {
+		o.RowGroupSize = readModelRowGroup
+	}
+	if o.RowGroupSize > 0 && p.MaxFileRows > 0 {
+		o.RowGroupsPerFile = int(max(1, p.MaxFileRows/int64(o.RowGroupSize)))
 	}
 	n, err := mt.e.db.ExportParquet(ctx, q, outAbs, o)
 	if err != nil {
@@ -322,6 +347,8 @@ var gcKeep = map[string]string{
 	lake.TableTags:          "t.tag_oid NOT IN (SELECT oid FROM drop_tags)",
 	lake.TableTrees:         "t.tree_oid NOT IN (SELECT oid FROM drop_trees)",
 	lake.TableTreeEntries:   "t.tree_oid NOT IN (SELECT oid FROM drop_trees)",
+	lake.TableTreeFiles:     "t.tree_oid NOT IN (SELECT oid FROM drop_trees)",
+	lake.TablePathChanges:   "t.commit_oid NOT IN (SELECT oid FROM drop_commits)",
 	lake.TableBlobs:         "t.blob_oid NOT IN (SELECT oid FROM drop_blobs)",
 	lake.TableBlobContents:  "t.blob_oid NOT IN (SELECT oid FROM drop_blobs)",
 	lake.TableSubmodules:    "t.gitmodules_blob_oid NOT IN (SELECT oid FROM drop_blobs)",

@@ -1,0 +1,240 @@
+package source
+
+import (
+	"bytes"
+	"cmp"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/0x19/ahto/src/adapters/arrow"
+	"github.com/0x19/ahto/src/adapters/duckdb"
+	"github.com/0x19/ahto/src/git/gittest"
+	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
+)
+
+// activityFixture is a repository whose 40 first-parent commits spread over two years
+// and three authors, with a side branch of 5 commits by a fourth author merged with
+// --no-ff: its commits are not on the first-parent chain.
+func activityFixture(t *testing.T) string {
+	t.Helper()
+	w := gittest.Init(t)
+	day := time.Date(2025, 11, 20, 12, 0, 0, 0, time.UTC)
+	paths := []string{"src/main.go", "src/lib/x.go", "docs/guide.md", "README.md", "src/Main_test.go"}
+	commit := func(n int, p, author string) {
+		if err := os.MkdirAll(filepath.Join(w, filepath.Dir(p)), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(w, p), fmt.Appendf(nil, "%s change %d\n", p, n), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gittest.Git(t, w, "add", "--", p)
+		gittest.Git(t, w, "commit", "-q", "-m", fmt.Sprintf("commit %d", n),
+			"--author", author+" <"+author+"@example.com>", "--date", day.Format(time.RFC3339))
+	}
+	for n := range 40 {
+		if n == 30 {
+			gittest.Git(t, w, "checkout", "-q", "-b", "side")
+			for j := range 5 {
+				commit(100+j, paths[j], "side")
+			}
+			gittest.Git(t, w, "checkout", "-q", "main")
+			gittest.Git(t, w, "merge", "-q", "--no-ff", "-X", "theirs", "-m", "merge side", "side")
+		}
+		commit(n, paths[(n*3)%len(paths)], []string{"ana", "bo", "cy"}[n%3])
+		day = day.Add(time.Duration(n%9+1) * 23 * time.Hour)
+	}
+	gittest.Git(t, w, "tag", "v1", "HEAD~3")
+	return w
+}
+
+// bucketStart is the first second of the bucket of ts, in UTC, as GetActivity counts.
+func bucketStart(ts int64, bucket string) int64 {
+	t := time.Unix(ts, 0).UTC()
+	d := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
+	switch bucket {
+	case "week":
+		d = d.AddDate(0, 0, -((int(d.Weekday()) + 6) % 7))
+	case "month":
+		d = d.AddDate(0, 0, 1-d.Day())
+	case "year":
+		d = time.Date(t.Year(), 1, 1, 0, 0, 0, 0, time.UTC)
+	}
+	return d.Unix()
+}
+
+// gitActivity is GetActivity as `git log --first-parent` counts it: "start commits
+// authors" per bucket, oldest first.
+func gitActivity(t *testing.T, w, commit, p, bucket string) []string {
+	t.Helper()
+	args := []string{"log", "--no-renames", "--first-parent", "--format=%at %ae", commit}
+	if p != "" {
+		args = append(args, "--", p)
+	}
+	commits, authors := map[int64]int64{}, map[int64]map[string]bool{}
+	for line := range strings.Lines(gittest.Git(t, w, args...)) {
+		at, email, _ := strings.Cut(strings.TrimSpace(line), " ")
+		ts, err := strconv.ParseInt(at, 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := bucketStart(ts, bucket)
+		commits[b]++
+		if authors[b] == nil {
+			authors[b] = map[string]bool{}
+		}
+		authors[b][email] = true
+	}
+	var out []string
+	for _, b := range slices.Sorted(func(yield func(int64) bool) {
+		for b := range commits {
+			if !yield(b) {
+				return
+			}
+		}
+	}) {
+		out = append(out, fmt.Sprintf("%d %d %d", b, commits[b], len(authors[b])))
+	}
+	return out
+}
+
+// arrowRows reads an Arrow IPC stream as one "a|b|c" string per row.
+func arrowRows(t *testing.T, body []byte) []string {
+	t.Helper()
+	r, err := arrow.ReadIPC(bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Release()
+	var out []string
+	for r.Next() {
+		rec := r.RecordBatch()
+		for i := range int(rec.NumRows()) {
+			var cols []string
+			for _, c := range rec.Columns() {
+				cols = append(cols, c.ValueStr(i))
+			}
+			out = append(out, strings.Join(cols, "|"))
+		}
+	}
+	if err := r.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// FindFiles equals git ls-tree -r filtered by the text ignoring case, and GetActivity
+// equals git log --first-parent bucketed, from the base tables and from the read models.
+// The Arrow surface streams the same rows as the JSON answers, with the cache headers of
+// /raw.
+func TestFindActivityMatchGit(t *testing.T) {
+	w := activityFixture(t)
+	chain := strings.Split(gittest.Git(t, w, "rev-list", "--first-parent", "main"), "\n")
+	commits := []string{chain[0], chain[len(chain)/2], chain[len(chain)-1]}
+	for _, derive := range []bool{false, true} {
+		f := serveLake(t, w, derive)
+		t.Run(fmt.Sprintf("derived=%v", derive), func(t *testing.T) {
+			var repos sourcev1.ListRepositoriesResponse
+			f.rest(t, "/v1/source/repositories", nil, &repos)
+			repo := url.PathEscape(repos.GetRepositories()[0].GetId())
+			for _, c := range commits {
+				files := strings.Split(gittest.Git(t, w, "-c", "core.quotePath=false", "ls-tree", "-r", "--format=%(path)|%(objectmode)|%(objectname)", c), "\n")
+				for _, text := range []string{"", "src", "MAIN", ".md", "lib/x", "nothing"} {
+					var want []string
+					for _, l := range files {
+						if p, _, _ := strings.Cut(l, "|"); strings.Contains(strings.ToLower(p), strings.ToLower(text)) {
+							want = append(want, l)
+						}
+					}
+					q := url.Values{"commit": {c}, "text": {text}}
+					var got sourcev1.FindFilesResponse
+					f.rest(t, "/v1/source/files/find", q, &got)
+					var rows, arrowWant []string
+					for _, m := range got.GetFiles() {
+						rows = append(rows, m.GetPath()+"|"+m.GetMode()+"|"+m.GetOid())
+						arrowWant = append(arrowWant, m.GetPath()+"|"+m.GetKind()+"|"+m.GetMode()+"|"+m.GetOid())
+					}
+					if !slices.Equal(rows, want) || got.GetTotal() != int64(len(want)) {
+						t.Errorf("FindFiles %s %q: %d of %d\n%q\nwant\n%q", c[:7], text, len(rows), got.GetTotal(), rows, want)
+					}
+					if len(want) > 2 {
+						var page sourcev1.FindFilesResponse
+						f.rest(t, "/v1/source/files/find", url.Values{"commit": {c}, "text": {text}, "limit": {"2"}}, &page)
+						if len(page.GetFiles()) != 2 || page.GetTotal() != int64(len(want)) || page.GetFiles()[1].GetPath() != got.GetFiles()[1].GetPath() {
+							t.Errorf("FindFiles %q limit 2: %v", text, &page)
+						}
+					}
+					checkArrow(t, f, "/arrow/v1/"+repo+"/files?"+q.Encode(), arrowWant)
+				}
+				for _, p := range []string{"", "src", "src/main.go", "README.md", "src/lib"} {
+					for _, bucket := range []string{"day", "week", "month", "year", ""} {
+						want := gitActivity(t, w, c, p, cmp.Or(bucket, "month"))
+						q := url.Values{"commit": {c}, "path": {p}, "bucket": {bucket}}
+						var got sourcev1.GetActivityResponse
+						f.rest(t, "/v1/source/activity", q, &got)
+						var rows []string
+						for _, b := range got.GetBuckets() {
+							rows = append(rows, fmt.Sprintf("%d %d %d", b.GetStart().GetSeconds(), b.GetCommits(), b.GetAuthors()))
+						}
+						if !slices.Equal(rows, want) {
+							t.Errorf("GetActivity %s %q %q:\n%q\nwant\n%q", c[:7], p, bucket, rows, want)
+						}
+						var arrowWant []string
+						for _, r := range rows {
+							arrowWant = append(arrowWant, strings.ReplaceAll(r, " ", "|"))
+						}
+						checkArrow(t, f, "/arrow/v1/"+repo+"/activity?"+q.Encode(), arrowWant)
+					}
+				}
+			}
+			for _, route := range []string{
+				"/v1/source/activity?bucket=hour&commit=" + chain[0],
+				"/v1/source/activity?path=../x&commit=" + chain[0],
+				"/v1/source/activity?commit=main",
+				"/v1/source/files/find?limit=1001&commit=" + chain[0],
+				"/v1/source/files/find?commit=" + strings.Repeat("0", 40),
+				"/arrow/v1/" + repo + "/activity?bucket=hour&commit=" + chain[0],
+				"/arrow/v1/" + repo + "/files?commit=main",
+				"/arrow/v1/nope/files?commit=" + chain[0],
+				"/arrow/v1/" + repo + "/blame?commit=" + chain[0],
+			} {
+				if resp, body := f.get(t, route); resp.StatusCode/100 != 4 || resp.Header.Get("Cache-Control") == immutable {
+					t.Errorf("GET %s: %d %q %s", route, resp.StatusCode, resp.Header.Get("Cache-Control"), body)
+				}
+			}
+		})
+	}
+}
+
+// checkArrow gets an Arrow route and checks its rows, its cache headers and its 304; it
+// checks the 501 of a build without -tags=duckdb_arrow instead.
+func checkArrow(t *testing.T, f *fixtureServer, route string, want []string) {
+	t.Helper()
+	resp, body := f.get(t, route)
+	if !duckdb.ArrowBuilt {
+		if resp.StatusCode != http.StatusNotImplemented {
+			t.Errorf("GET %s without Arrow: %d %s", route, resp.StatusCode, body)
+		}
+		return
+	}
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != arrow.ContentType {
+		t.Fatalf("GET %s: %d %v %s", route, resp.StatusCode, resp.Header, body)
+	}
+	if got := arrowRows(t, body); !slices.Equal(got, want) {
+		t.Errorf("GET %s:\n%q\nwant the rows of the JSON answer\n%q", route, got, want)
+	}
+	etag := resp.Header.Get("ETag")
+	if resp.Header.Get("Cache-Control") != immutable || etag == "" {
+		t.Errorf("GET %s headers: %v", route, resp.Header)
+	}
+	if resp, _ := f.get(t, route, "If-None-Match", etag); resp.StatusCode != http.StatusNotModified {
+		t.Errorf("GET %s If-None-Match: %d", route, resp.StatusCode)
+	}
+}

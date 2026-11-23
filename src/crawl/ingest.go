@@ -104,6 +104,7 @@ type writers struct {
 	submodules   *tableWriter[lake.SubmoduleRow]
 	languages    *tableWriter[lake.LanguageRow]
 	blobContents *tableWriter[lake.BlobContentRow]
+	treeFiles    *tableWriter[lake.TreeFileRow]
 	all          []interface {
 		close() error
 		abort()
@@ -136,6 +137,7 @@ func newWriters(l *lake.Lake, r *lake.Run) *writers {
 	w.submodules = newTable[lake.SubmoduleRow](w, l, r, lake.TableSubmodules)
 	w.languages = newTable[lake.LanguageRow](w, l, r, lake.TableLanguages)
 	w.blobContents = newTable[lake.BlobContentRow](w, l, r, lake.TableBlobContents)
+	w.treeFiles = newTable[lake.TreeFileRow](w, l, r, lake.TableTreeFiles)
 	return w
 }
 

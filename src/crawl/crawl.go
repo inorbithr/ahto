@@ -76,6 +76,8 @@ type crawler struct {
 	// baseline is the fetched id of the baseline ref or the baseline commit; empty
 	// without a baseline.
 	baseline git.OID
+	// listed is the baseline tree, listed on first use (listBaseline).
+	listed *baselineListing
 }
 
 // Crawl fetches one remote into the lake, which must be open for writing, and publishes
@@ -152,6 +154,9 @@ func Crawl(ctx context.Context, l *lake.Lake, in Input, o Options) (res Result, 
 		return res, err
 	}
 	defer seen.close()
+	if err := c.writeTreeFiles(ctx, seen); err != nil {
+		return res, err
+	}
 	res.NewCommits, res.NewTrees, res.NewBlobs, res.NewTags = n2.commits, n2.trees, n2.blobs, n2.tags
 	res.NewChanges, res.NewFileVersions = n2.changes, n2.fileVersions
 

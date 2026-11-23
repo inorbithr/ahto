@@ -159,16 +159,14 @@ func (c *crawler) textBlobs(ctx context.Context, newBlobs int) (func(git.OID) bo
 		if c.baseline == "" || newBlobs == 0 {
 			return no, nil
 		}
-		// Each entry is "<mode> <type> <id>\t<path>", NUL-terminated.
-		out, err := c.git.Run(ctx, c.mirror, nil, "ls-tree", "-r", "-z", string(c.baseline))
+		l, err := c.listBaseline(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("crawl: listing the baseline tree: %w", err)
+			return nil, err
 		}
 		in := map[git.OID]bool{}
-		for e := range bytes.SplitSeq(out, []byte{0}) {
-			meta, _, ok := bytes.Cut(e, []byte{'\t'})
-			if f := strings.Fields(string(meta)); ok && len(f) == 3 && f[1] == "blob" {
-				in[git.OID(f[2])] = true
+		for _, f := range l.files {
+			if f.typ == "blob" {
+				in[f.oid] = true
 			}
 		}
 		return func(o git.OID) bool { return in[o] }, nil

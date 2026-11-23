@@ -42,9 +42,9 @@ func QueryCommand() *ucli.Command {
 				Flags: []ucli.Flag{outputFlag()}, Action: querySchema,
 			},
 			{
-				Name: "export", Usage: "write the result of SQL to a JSON, CSV or Parquet file through DuckDB's COPY", ArgsUsage: "<SQL>",
+				Name: "export", Usage: "write the result of SQL to a JSON, CSV or Parquet file through DuckDB's COPY, or to an Arrow IPC stream file", ArgsUsage: "<SQL>",
 				Flags: []ucli.Flag{
-					&ucli.StringFlag{Name: "format", Value: duckdb.FormatParquet, Usage: strings.Join(duckdb.ExportFormats, ", ")},
+					&ucli.StringFlag{Name: "format", Value: duckdb.FormatParquet, Usage: strings.Join(query.ExportFormats, ", ")},
 					&ucli.StringFlag{Name: "out", Required: true, Usage: "the file to write; an existing file is replaced"},
 					&ucli.StringFlag{Name: "compression", Usage: "parquet only: " + strings.Join(adapters.ParquetCodecs, ", ") + "; default lake.parquet.compression"},
 				},

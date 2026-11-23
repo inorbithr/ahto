@@ -280,12 +280,7 @@ func (r *Repo) History(ctx context.Context, head git.OID, path, after string, li
 		}
 		from = p
 	}
-	cond, args := pathFilter("path", path)
-	q := `SELECT DISTINCT ON (ch.pos) c.commit_oid, c.author_ts, c.author_name, split_part(c.message, chr(10), 1), ch.pos
-FROM fp_chain ch JOIN commits c ON c.commit_oid = ch.commit_oid
-WHERE ch.chain = ? AND ch.pos > ? AND ch.commit_oid IN (SELECT commit_oid FROM changes WHERE ` + cond + `)
-ORDER BY ch.pos`
-	args = append([]any{ch.id, from}, args...)
+	q, args := r.touching(ch, from, path)
 	if limit > 0 {
 		q += " LIMIT ?"
 		args = append(args, limit+1)
@@ -308,6 +303,32 @@ ORDER BY ch.pos`
 		commits = append(commits, summary(row[0], row[1], row[2], row[3]))
 	}
 	return commits, next, nil
+}
+
+// touching is the query of the commits of chain ch after position from that change path,
+// a file or a directory, or of every commit of the chain when path is empty: one row per
+// position, ordered by it, with the columns commit_oid, author_ts, author_name, subject,
+// pos and author_email. History pages it, Activity counts it.
+func (r *Repo) touching(ch *chain, from int, path string) (string, []any) {
+	if strings.Trim(path, "/") == "" {
+		return `SELECT DISTINCT ON (ch.pos) c.commit_oid, c.author_ts, c.author_name, split_part(c.message, chr(10), 1), ch.pos, c.author_email
+FROM fp_chain ch JOIN commits c ON c.commit_oid = ch.commit_oid
+WHERE ch.chain = ? AND ch.pos > ?
+ORDER BY ch.pos`, []any{ch.id, from}
+	}
+	if r.e.derived {
+		// path_changes is sorted by path and holds the commit's author and subject.
+		cond, args := pathFilter("p.path", path)
+		return `SELECT DISTINCT ON (ch.pos) p.commit_oid, p.author_ts, p.author_name, p.subject, ch.pos, p.author_email
+FROM path_changes p JOIN fp_chain ch ON ch.commit_oid = p.commit_oid
+WHERE ch.chain = ? AND ch.pos > ? AND ` + cond + `
+ORDER BY ch.pos`, append([]any{ch.id, from}, args...)
+	}
+	cond, args := pathFilter("path", path)
+	return `SELECT DISTINCT ON (ch.pos) c.commit_oid, c.author_ts, c.author_name, split_part(c.message, chr(10), 1), ch.pos, c.author_email
+FROM fp_chain ch JOIN commits c ON c.commit_oid = ch.commit_oid
+WHERE ch.chain = ? AND ch.pos > ? AND ch.commit_oid IN (SELECT commit_oid FROM changes WHERE ` + cond + `)
+ORDER BY ch.pos`, append([]any{ch.id, from}, args...)
 }
 
 // chain returns the first-parent chain that holds head, with head's place on it, building
@@ -559,13 +580,26 @@ func (r *Repo) File(ctx context.Context, commit git.OID, path string) (FileInfo,
 		return FileInfo{}, err
 	}
 	defer release()
-	touched := `SELECT DISTINCT x.commit_oid FROM changes x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid
-WHERE ch.chain = $1 AND ch.pos >= $2 AND x.path = $3`
-	res, err := r.e.SQL(ctx, `WITH t AS (`+touched+`)
+	// changes is the table of the changes, base or derived; path_changes holds the
+	// commit's author as well and is sorted by path.
+	changes := lake.TableChanges
+	owners := `WITH t AS (SELECT DISTINCT x.commit_oid FROM changes x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid
+WHERE ch.chain = $1 AND ch.pos >= $2 AND x.path = $3)
 SELECT min(c.author_name), min(c.author_email), count(*) AS n
 FROM t JOIN commits c ON c.commit_oid = t.commit_oid
 GROUP BY coalesce(c.author_email, c.author_name)
-ORDER BY n DESC, 1, 2 LIMIT `+fmt.Sprint(topN), ch.id, start, path)
+ORDER BY n DESC, 1, 2 LIMIT ` + fmt.Sprint(topN)
+	if r.e.derived {
+		changes = lake.TablePathChanges
+		owners = `WITH t AS (SELECT DISTINCT ON (ch.pos) x.author_name, x.author_email FROM path_changes x
+JOIN fp_chain ch ON ch.commit_oid = x.commit_oid WHERE ch.chain = $1 AND ch.pos >= $2 AND x.path = $3)
+SELECT min(author_name), min(author_email), count(*) AS n FROM t
+GROUP BY coalesce(author_email, author_name)
+ORDER BY n DESC, 1, 2 LIMIT ` + fmt.Sprint(topN)
+	}
+	touched := `SELECT DISTINCT x.commit_oid FROM ` + changes + ` x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid
+WHERE ch.chain = $1 AND ch.pos >= $2 AND x.path = $3`
+	res, err := r.e.SQL(ctx, owners, ch.id, start, path)
 	if err != nil {
 		return FileInfo{}, err
 	}
@@ -574,7 +608,7 @@ ORDER BY n DESC, 1, 2 LIMIT `+fmt.Sprint(topN), ch.id, start, path)
 	}
 	res, err = r.e.SQL(ctx, `WITH t AS (`+touched+`)
 SELECT y.path, count(DISTINCT y.commit_oid) AS n
-FROM changes y JOIN t ON t.commit_oid = y.commit_oid
+FROM `+changes+` y JOIN t ON t.commit_oid = y.commit_oid
 WHERE y.path IS NOT NULL AND y.path <> $3
 GROUP BY y.path ORDER BY n DESC, y.path LIMIT `+fmt.Sprint(topN), ch.id, start, path)
 	if err != nil {
@@ -593,16 +627,88 @@ func (r *Repo) entries(ctx context.Context, commit git.OID, o Object, only strin
 	if o.Path != "" {
 		prefix = o.Path + "/"
 	}
+	var out []Entry
+	if r.e.derived {
+		// stats takes the facts of most entries from path_changes; facts fills the rest.
+		q := "SELECT name, kind, mode, target_oid FROM tree_entries WHERE tree_oid = $1 AND name IS NOT NULL"
+		args := []any{o.OID}
+		if only != "" {
+			q += " AND name = $2"
+			args = append(args, only)
+		}
+		res, err := r.e.SQL(ctx, q, args...)
+		if err != nil {
+			return nil, err
+		}
+		seen := map[string]bool{}
+		for _, row := range res.Rows {
+			if name := row[0].(string); !seen[name] {
+				seen[name] = true
+				out = append(out, Entry{Name: name, Path: prefix + name, Kind: row[1].(string), Mode: row[2].(string), OID: row[3].(string)})
+			}
+		}
+	} else {
+		var err error
+		if out, err = r.facts(ctx, o.OID, prefix, only, nil); err != nil {
+			return nil, err
+		}
+	}
+	// Git orders a tree by name, a subtree's name as if it ended in "/".
+	key := func(e Entry) string {
+		if e.Kind == "tree" {
+			return e.Name + "/"
+		}
+		return e.Name
+	}
+	slices.SortFunc(out, func(a, b Entry) int { return strings.Compare(key(a), key(b)) })
+	if len(out) == 0 {
+		return out, nil
+	}
+	if err := r.stats(ctx, commit, prefix, only, out); err != nil || !r.e.derived {
+		return out, err
+	}
+	// The blob entries path_changes has no facts for: their last change is out of the lake.
+	var rest []string
+	byName := make(map[string]int, len(out))
+	for i, e := range out {
+		byName[e.Name] = i
+		if blobKind(e.Kind) && e.Size == nil {
+			rest = append(rest, e.Name)
+		}
+	}
+	if len(rest) == 0 {
+		return out, nil
+	}
+	fs, err := r.facts(ctx, o.OID, prefix, only, rest)
+	for _, f := range fs {
+		if i, ok := byName[f.Name]; ok {
+			f.Commits, f.Authors, f.Last = out[i].Commits, out[i].Authors, out[i].Last
+			out[i] = f
+		}
+	}
+	return out, err
+}
+
+// blobKind is whether an entry of that kind names a blob.
+func blobKind(kind string) bool { return kind == "file" || kind == "exec" || kind == "symlink" }
+
+// facts lists the entries of the tree at prefix with their blob facts and path flags from
+// blobs and file_versions: all of them, only the one named only, or those named in names.
+func (r *Repo) facts(ctx context.Context, tree, prefix, only string, names []string) ([]Entry, error) {
 	q := `SELECT e.name, e.kind, e.mode, e.target_oid, b.size, b.line_count, b.is_binary, b.utf8_valid,
   v.language, v.is_vendor, v.is_generated, v.is_test, v.is_documentation, v.symlink_target
 FROM tree_entries e
 LEFT JOIN blobs b ON e.kind IN ('file', 'exec', 'symlink') AND b.blob_oid = e.target_oid
 LEFT JOIN file_versions v ON v.path = $2 || e.name AND v.blob_oid = e.target_oid AND v.mode = e.mode
 WHERE e.tree_oid = $1 AND e.name IS NOT NULL`
-	args := []any{o.OID, prefix}
-	if only != "" {
+	args := []any{tree, prefix}
+	switch {
+	case only != "":
 		q += " AND e.name = $3"
 		args = append(args, only)
+	case names != nil:
+		q += " AND e.name IN (SELECT unnest(string_split($3, chr(0))))"
+		args = append(args, strings.Join(names, "\x00"))
 	}
 	res, err := r.e.SQL(ctx, q, args...)
 	if err != nil {
@@ -623,22 +729,12 @@ WHERE e.tree_oid = $1 AND e.name IS NOT NULL`
 			Documentation: row[12] == true, SymlinkTarget: text(row[13]),
 		})
 	}
-	// Git orders a tree by name, a subtree's name as if it ended in "/".
-	key := func(e Entry) string {
-		if e.Kind == "tree" {
-			return e.Name + "/"
-		}
-		return e.Name
-	}
-	slices.SortFunc(out, func(a, b Entry) int { return strings.Compare(key(a), key(b)) })
-	if len(out) == 0 {
-		return out, nil
-	}
-	return out, r.stats(ctx, commit, prefix, only, out)
+	return out, nil
 }
 
 // stats fills the history counts and last change of the entries of the directory prefix
-// along the first-parent chain up to commit.
+// along the first-parent chain up to commit. From path_changes it fills the facts of a
+// blob entry too, from the entry's last change when that change wrote the entry's blob.
 func (r *Repo) stats(ctx context.Context, commit git.OID, prefix, only string, out []Entry) error {
 	ch, start, release, err := r.chain(ctx, commit)
 	if err != nil {
@@ -649,16 +745,30 @@ func (r *Repo) stats(ctx context.Context, commit git.OID, prefix, only string, o
 	if only != "" {
 		cond, args = "(x.path = $3 OR starts_with(x.path, $4))", []any{ch.id, start, prefix + only, prefix + only + "/"}
 	}
-	res, err := r.e.SQL(ctx, `WITH x AS (
+	q := `WITH x AS (
   SELECT DISTINCT split_part(substr(x.path, length($3) + 1), '/', 1) AS name, ch.pos, x.commit_oid
   FROM changes x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid
-  WHERE ch.chain = $1 AND ch.pos >= $2 AND `+cond+`
+  WHERE ch.chain = $1 AND ch.pos >= $2 AND ` + cond + `
 ), g AS (
   SELECT x.name, count(*) AS n, count(DISTINCT coalesce(c.author_email, c.author_name)) AS a, min(x.pos) AS p
   FROM x JOIN commits c ON c.commit_oid = x.commit_oid GROUP BY x.name
 )
-SELECT g.name, g.n, g.a, c.commit_oid, c.author_ts, c.author_name, split_part(c.message, chr(10), 1)
-FROM g JOIN fp_chain ch ON ch.chain = $1 AND ch.pos = g.p JOIN commits c ON c.commit_oid = ch.commit_oid`, args...)
+SELECT g.name, g.n, g.a, c.commit_oid, c.author_ts, c.author_name, split_part(c.message, chr(10), 1), NULL
+FROM g JOIN fp_chain ch ON ch.chain = $1 AND ch.pos = g.p JOIN commits c ON c.commit_oid = ch.commit_oid`
+	if r.e.derived {
+		// One pass over the rows of path_changes under prefix, which it holds together.
+		q = `WITH x AS (
+  SELECT x.*, ch.pos, substr(x.path, length($3) + 1) AS rest
+  FROM path_changes x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid
+  WHERE ch.chain = $1 AND ch.pos >= $2 AND ` + cond + `
+)
+SELECT split_part(rest, '/', 1) AS name, count(DISTINCT pos), count(DISTINCT coalesce(author_email, author_name)),
+  arg_min(struct_pack(commit_oid, author_ts, author_name, subject), pos) AS last,
+  arg_min(struct_pack(new_oid, new_mode, size, line_count, is_binary, utf8_valid, language, is_vendor,
+    is_generated, is_test, is_documentation, symlink_target), pos) FILTER (WHERE NOT contains(rest, '/')) AS f
+FROM x GROUP BY 1`
+	}
+	res, err := r.e.SQL(ctx, q, args...)
 	if err != nil {
 		return err
 	}
@@ -675,8 +785,19 @@ FROM g JOIN fp_chain ch ON ch.chain = $1 AND ch.pos = g.p JOIN commits c ON c.co
 		if !ok || out[i].Last != nil {
 			continue
 		}
-		s := summary(row[3], row[4], row[5], row[6])
+		var s CommitSummary
+		if last, ok := row[3].(map[string]any); ok {
+			s = summary(last["commit_oid"], last["author_ts"], last["author_name"], last["subject"])
+		} else {
+			s = summary(row[3], row[4], row[5], row[6])
+		}
 		out[i].Commits, out[i].Authors, out[i].Last = row[1].(int64), row[2].(int64), &s
+		if f, ok := row[len(row)-1].(map[string]any); ok && blobKind(out[i].Kind) && f["new_oid"] == out[i].OID && f["new_mode"] == out[i].Mode {
+			e := &out[i]
+			e.Size, e.Lines, e.Binary, e.UTF8 = integer(f["size"]), integer(f["line_count"]), boolean(f["is_binary"]), boolean(f["utf8_valid"])
+			e.Language, e.SymlinkTarget = text(f["language"]), text(f["symlink_target"])
+			e.Vendored, e.Generated, e.Test, e.Documentation = f["is_vendor"] == true, f["is_generated"] == true, f["is_test"] == true, f["is_documentation"] == true
+		}
 	}
 	return nil
 }

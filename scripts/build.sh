@@ -9,7 +9,9 @@
 # to come (atlas/adr/0003), and are reproducible for a given C toolchain: -trimpath
 # removes local paths, -buildvcs=false keeps git state out, and the only stamped value
 # is the version. A target that is not this machine needs a C cross-compiler in CC,
-# for example CC="zig cc -target x86_64-linux-gnu" for linux/amd64.
+# for example CC="zig cc -target x86_64-linux-gnu" for linux/amd64. They are built with
+# -tags duckdb_arrow, so `ahto serve` answers /arrow/v1/ and `query export --format arrow`
+# works; a plain `go build` leaves them out (atlas/rfc/0005).
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -19,7 +21,7 @@ ldflags="-s -w -X main.version=${version}"
 host="$(go env GOHOSTOS)/$(go env GOHOSTARCH)"
 
 build() { # build <output> : uses GOOS and GOARCH from the environment
-	CGO_ENABLED=1 go build -trimpath -buildvcs=false -ldflags "$ldflags" -o "$1" ./entrypoint
+	CGO_ENABLED=1 go build -tags duckdb_arrow -trimpath -buildvcs=false -ldflags "$ldflags" -o "$1" ./entrypoint
 	echo "built $1 (${version})"
 }
 

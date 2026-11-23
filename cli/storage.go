@@ -40,6 +40,10 @@ func StorageCommand() *ucli.Command {
 				Flags: []ucli.Flag{outputFlag()}, Action: storageGC,
 			},
 			{
+				Name: "derive", Usage: "bring the read models (tree_files, path_changes) up to date; a crawl runs it after it publishes",
+				Flags: []ucli.Flag{outputFlag()}, Action: storageDerive,
+			},
+			{
 				Name: "verify", Usage: "check the manifest against the files on disk, their row counts and the seen indexes",
 				Flags: []ucli.Flag{outputFlag()}, Action: storageVerify,
 			},
@@ -75,6 +79,23 @@ func storageCompact(ctx context.Context, cmd *ucli.Command) error {
 		ws = []query.Rewritten{}
 	}
 	return printRewritten(cmd, ws, nil)
+}
+
+func storageDerive(ctx context.Context, cmd *ucli.Command) error {
+	l, err := openLake(ctx, lake.Write)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = l.Close() }()
+	ds, err := query.Derive(ctx, l)
+	if err != nil {
+		return err
+	}
+	t := table{header: []string{"TABLE", "ROWS WRITTEN", "REBUILT"}}
+	for _, d := range ds {
+		t.rows = append(t.rows, []string{d.Table, fmt.Sprint(d.Rows), fmt.Sprint(d.Rebuilt)})
+	}
+	return printRecords(cmd, ds, nil, t)
 }
 
 func storageGC(ctx context.Context, cmd *ucli.Command) error {

@@ -54,8 +54,10 @@ With `-tags=duckdb_arrow` the DuckDB adapter also speaks Arrow: `db.QueryArrow` 
 `array.RecordReader`, `db.ImportArrow` writes one into a table, and `db.Arrow` gives the
 driver's Arrow interface on one connection. `src/adapters/arrow` (pure Go, no tag) writes and
 reads the Arrow IPC stream (`arrow.WriteIPC`, `arrow.ReadIPC`). Without the tag the Arrow
-methods return `duckdb.ErrArrowNotBuilt`; `mise run test:arrow` runs the tests of the tagged
-build. `scripts/build.sh` builds without the tag.
+methods return `duckdb.ErrArrowNotBuilt`. Since 2026-11-23 the tag is the default:
+`scripts/build.sh` and every mise task build with it (`GOFLAGS` in `mise.toml`), and
+`mise run vet:plain`, `lint:plain` and `test:plain` check the build without it, so a plain
+`go build ./...` keeps working.
 
 A service uses them in one of two ways. With a fixed field per store:
 

@@ -14,6 +14,7 @@ import (
 	"github.com/0x19/ahto/src/crawl"
 	"github.com/0x19/ahto/src/git"
 	"github.com/0x19/ahto/src/lake"
+	"github.com/0x19/ahto/src/query"
 )
 
 // CrawlCommand returns the "crawl" command, which fetches repositories into the lake
@@ -119,6 +120,11 @@ func runCrawl(ctx context.Context, cmd *ucli.Command, s lake.Settings, inputs []
 		results = append(results, res)
 	}
 	if len(results) > 0 {
+		// The read models follow the published crawl; a failure leaves them behind, and
+		// the views fall back to the base tables until ahto storage derive runs.
+		if _, err := query.Derive(ctx, l); err != nil {
+			log.Warn().Err(err).Msg("crawl: deriving the read models failed; run ahto storage derive")
+		}
 		t := table{header: []string{"REPOSITORY", "STATUS", "REFS", "COMMITS", "TREES", "BLOBS", "TAGS", "SNAPSHOT", "RUN"}}
 		for _, r := range results {
 			t.rows = append(t.rows, []string{r.Repository, r.Status, fmt.Sprint(r.RefsSelected), fmt.Sprint(r.NewCommits),

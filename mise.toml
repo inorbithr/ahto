@@ -29,7 +29,9 @@ node = "24"
 # Use the Go named above. Never download another toolchain because a go.mod asks for it.
 GOTOOLCHAIN = "local"
 # A build or a test never edits go.mod or go.sum. `mise run tidy` is the one task that does.
-GOFLAGS = "-mod=readonly"
+# Every build, vet, lint and test has the DuckDB Arrow interface (duckdb_arrow), as
+# scripts/build.sh builds it; the :plain tasks check the build without it.
+GOFLAGS = "-mod=readonly -tags=duckdb_arrow"
 
 # ---- build and run ----
 
@@ -80,19 +82,20 @@ run = 'out="$(gofmt -l .)"; if [ -n "$out" ]; then echo "not formatted:"; echo "
 description = "go vet"
 run = "go vet ./..."
 
-[tasks."vet:arrow"]
-description = "go vet of the adapters with -tags=duckdb_arrow (the DuckDB Arrow interface)"
-run = "go vet -tags=duckdb_arrow ./src/adapters/..."
+[tasks."vet:plain"]
+description = "go vet without the duckdb_arrow tag (a plain go build has no DuckDB Arrow interface)"
+run = "go vet -tags= ./..."
 
 [tasks.lint]
 description = "golangci-lint (.golangci.yml)"
 run = "golangci-lint run ./..."
 
-[tasks."lint:arrow"]
-description = "golangci-lint of the adapters with -tags=duckdb_arrow"
+[tasks."lint:plain"]
+description = "golangci-lint of the adapters without the duckdb_arrow tag"
 # golangci-lint refuses a second run while one is going, so this waits for lint.
 wait_for = ["lint"]
-run ="golangci-lint run --build-tags duckdb_arrow ./src/adapters/..."
+env = { GOFLAGS = "-mod=readonly" }
+run = "golangci-lint run ./src/adapters/..."
 
 [tasks.tidy]
 description = "go mod tidy"
@@ -138,9 +141,9 @@ if [ "$before" != "$(sum)" ]; then echo "src/pb was stale; it is regenerated now
 description = "All tests, race detector, random order. One test: mise run test -- -run TestName"
 run = "go test -race -count=1 -shuffle=on ./..."
 
-[tasks."test:arrow"]
-description = "Adapter tests with -tags=duckdb_arrow: the DuckDB Arrow interface"
-run = "go test -race -count=1 -shuffle=on -tags=duckdb_arrow ./src/adapters/..."
+[tasks."test:plain"]
+description = "The tests whose answers depend on the duckdb_arrow tag, without it: Arrow is ErrArrowNotBuilt and /arrow answers 501"
+run = "go test -race -count=1 -shuffle=on -tags= ./src/adapters/... ./src/source/..."
 
 [tasks."test:cover"]
 description = "All tests with coverage; writes coverage.out and prints the total"
@@ -221,7 +224,7 @@ run = "buf generate"
 
 [tasks.check]
 description = "Everything a change must pass: format, tidy, vet, lint, tests, vulnerabilities, secrets"
-depends = ["fmt:check", "tidy:check", "mod:verify", "proto:lint", "proto:check", "vet", "vet:arrow", "lint", "lint:arrow", "test", "test:arrow", "vuln", "secrets"]
+depends = ["fmt:check", "tidy:check", "mod:verify", "proto:lint", "proto:check", "vet", "vet:plain", "lint", "lint:plain", "test", "test:plain", "vuln", "secrets"]
 
 [tasks.ci]
 description = "What a CI job runs: the check gate, then the build"

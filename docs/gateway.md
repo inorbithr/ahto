@@ -148,6 +148,8 @@ until one appears.
 | `GetFile` | `GET /v1/source/file` | `repo`, `commit`, `path` | yes |
 | `ListHistory` | `GET /v1/source/history` | `repo`, `commit`, `path`, `page_token`, `limit` (default 50, at most 1,000) | yes |
 | `GetCommit` | `GET /v1/source/commit` | `repo`, `commit` | yes |
+| `FindFiles` | `GET /v1/source/files/find` | `repo`, `commit`, `text` (a part of the path, any case; empty is every file), `limit` (default 50, at most 1,000) | yes |
+| `GetActivity` | `GET /v1/source/activity` | `repo`, `commit`, `path` (empty is the whole repository), `bucket` (`day`, `week`, `month` or `year`; empty is `month`) | yes |
 | `WatchSnapshots` | `GET /v1/source/snapshots/watch` | | no; a stream of published snapshots |
 
 `repo` is the repository's id or name. `commit` must be a full commit id: resolve a branch
@@ -174,6 +176,27 @@ zip and gzip go out as their type; every other blob is `text/plain` when it is U
 `application/octet-stream`, so HTML and SVG in a repository never run as a page on the
 gateway's origin (`nosniff` and a `sandbox` content security policy as well). Each
 repository has one held `git cat-file` process, so its blobs are read one at a time.
+
+`FindFiles` gives the first `limit` files and `total`, the count of every match.
+`GetActivity` counts, per bucket of author time in UTC (weeks start on Monday), the
+first-parent commits from `commit` that change `path` and their distinct author emails,
+as `git log --first-parent --no-renames -- <path>` lists them. Both take a commit id so
+their answers never change.
+
+The Arrow surface streams the full answer of either one as an Arrow IPC stream
+(`application/vnd.apache.arrow.stream`), with no JSON to parse and no page limit:
+
+```sh
+curl -o files.arrow '127.0.0.1:8080/arrow/v1/<repo>/files?commit=<id>&text=_test.go'
+curl -o activity.arrow '127.0.0.1:8080/arrow/v1/<repo>/activity?commit=<id>&path=src&bucket=week'
+```
+
+`files` has the columns `path`, `kind`, `mode` and `oid`; `activity` has `start` (the
+bucket's first second, Unix seconds), `commits` and `authors`. The `<repo>` is escaped as
+in `/raw`. The surface takes `GET` and `HEAD` and sends the same immutable headers and
+`ETag` as the cached rpcs. It runs the same named query as the rpc, so both give the same
+rows. A binary built without `-tags=duckdb_arrow` answers `501`; `scripts/build.sh` and the
+mise tasks build with the tag.
 
 ## Configuration
 

@@ -47,6 +47,10 @@ const (
 	TableSubmodules    = "submodules"
 	TableLanguages     = "languages"
 	TableBlobContents  = "blob_contents"
+	// Read models (atlas/rfc/0005, Built in chunk 2): rows a crawl or ahto storage derive
+	// writes from the tables above so a code browser reads one table.
+	TableTreeFiles   = "tree_files"
+	TablePathChanges = "path_changes"
 )
 
 // Tables lists the tables in the order a crawl writes them: Phase 1, then Phase 2.
@@ -54,6 +58,7 @@ var Tables = []string{
 	TableRepositories, TableRemotes, TableCrawlRuns, TableSnapshots, TableRefs, TableRefUpdates,
 	TableCommits, TableCommitParents, TableRepoCommits, TableTags, TableTrees, TableTreeEntries, TableBlobs,
 	TableChanges, TableFileVersions, TableSubmodules, TableLanguages, TableBlobContents,
+	TableTreeFiles, TablePathChanges,
 }
 
 // Rows maps each table to its row struct, so a reader can name the columns of a table
@@ -65,6 +70,7 @@ var Rows = map[string]any{
 	TableTags: TagRow{}, TableTrees: TreeRow{}, TableTreeEntries: TreeEntryRow{}, TableBlobs: BlobRow{},
 	TableChanges: ChangeRow{}, TableFileVersions: FileVersionRow{}, TableSubmodules: SubmoduleRow{},
 	TableLanguages: LanguageRow{}, TableBlobContents: BlobContentRow{},
+	TableTreeFiles: TreeFileRow{}, TablePathChanges: PathChangeRow{},
 }
 
 // Column is a column of a table: its name, its SQL type and a one-line description from
@@ -345,4 +351,42 @@ type LanguageRow struct {
 type BlobContentRow struct {
 	BlobOID string `parquet:"blob_oid" doc:"the blob id"`
 	Text    string `parquet:"text" doc:"the content of a text blob up to lake.content.max_bytes"`
+}
+
+// TreeFileRow is a row of tree_files: every path under a root tree that is not a tree, as
+// `git ls-tree -r` lists it. A crawl writes the root tree of its baseline commit, once per
+// tree; files_at reads it before it walks tree_entries.
+type TreeFileRow struct {
+	TreeOID string  `parquet:"tree_oid" doc:"the root tree"`
+	Path    *string `parquet:"path,optional" doc:"the full path when valid UTF-8"`
+	PathRaw []byte  `parquet:"path_raw,optional" doc:"the full path bytes when not valid UTF-8"`
+	Mode    string  `parquet:"mode" doc:"the octal mode"`
+	Kind    string  `parquet:"kind" doc:"file, exec, symlink, gitlink or other"`
+	OID     string  `parquet:"oid" doc:"the blob, or the commit of a gitlink"`
+}
+
+// PathChangeRow is a row of path_changes: a row of changes with its commit's author and
+// subject and the facts of its new blob, sorted by path. ahto storage derive writes it
+// from changes, commits, blobs and file_versions; one row per row of changes.
+type PathChangeRow struct {
+	Path            *string `parquet:"path,optional" doc:"the path when valid UTF-8"`
+	PathRaw         []byte  `parquet:"path_raw,optional" doc:"the path bytes when not valid UTF-8"`
+	CommitOID       string  `parquet:"commit_oid" doc:"the commit"`
+	Status          string  `parquet:"status" doc:"A, D, M or T"`
+	NewMode         *string `parquet:"new_mode,optional" doc:"the mode after, NULL when deleted"`
+	NewOID          *string `parquet:"new_oid,optional" doc:"the object after, NULL when deleted"`
+	AuthorName      *string `parquet:"author_name,optional" doc:"the commit's author name"`
+	AuthorEmail     *string `parquet:"author_email,optional" doc:"the commit's author email"`
+	AuthorTS        *int64  `parquet:"author_ts,optional" doc:"the commit's author time, Unix seconds"`
+	Subject         *string `parquet:"subject,optional" doc:"the first line of the commit message"`
+	Size            *int64  `parquet:"size,optional" doc:"the new blob's size in bytes"`
+	LineCount       *int64  `parquet:"line_count,optional" doc:"the new blob's lines when text"`
+	IsBinary        *bool   `parquet:"is_binary,optional" doc:"the new blob holds a NUL byte"`
+	UTF8Valid       *bool   `parquet:"utf8_valid,optional" doc:"the new blob is valid UTF-8"`
+	Language        *string `parquet:"language,optional" doc:"the go-enry language of the new version"`
+	IsVendor        *bool   `parquet:"is_vendor,optional" doc:"go-enry says the path is vendored"`
+	IsGenerated     *bool   `parquet:"is_generated,optional" doc:"go-enry says the file is generated"`
+	IsTest          *bool   `parquet:"is_test,optional" doc:"go-enry says the path is a test"`
+	IsDocumentation *bool   `parquet:"is_documentation,optional" doc:"go-enry says the path is documentation"`
+	SymlinkTarget   *string `parquet:"symlink_target,optional" doc:"the target of a symlink"`
 }

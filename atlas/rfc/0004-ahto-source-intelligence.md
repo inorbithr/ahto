@@ -5,7 +5,7 @@ title: Ahto source intelligence
 status: draft
 date: 2026-11-23
 public: false
-summary: "A plan for ahto to crawl Git repositories with the git binary into a Parquet lake, keep complete history deduplicated by object id, parse code with tree-sitter, and answer SQL through DuckDB, in five phases."
+summary: "A plan for ahto to crawl Git repositories with the git binary into a Parquet lake, keep complete history deduplicated by object id, parse code (Go with go/parser, other languages with tree-sitter), and answer SQL through DuckDB, in five phases."
 ---
 
 # Ahto source intelligence
@@ -263,6 +263,10 @@ port and resolves dot segments; it does not strip `.git` or a trailing slash.
    `ahto` binary, because C code then handles untrusted input (see Security). The registry
    keeps a second backend possible. References and calls are syntax-based candidates with a
    resolution method and a confidence; ahto never claims an accurate call graph.
+   Changed 2026-11-23 for Go (owner): Go is parsed in process with the standard library's
+   go/parser (`ParseComments|SkipObjectResolution`) and a scope pass of ahto's own, because
+   go/parser is exact for Go, adds no cgo and has no grammar ABI to pin. The tree-sitter plan
+   stays for the other languages. See [Built (Phase 3 for Go)](#built-phase-3-for-go-2026-11-23).
 10. **Folding the duplicates.** The parquet adapter gets a streaming `Writer[T]`, and `Write`
     is rebuilt on it. The two Parquet codec lists become one in the parquet adapter, which
     the duckdb adapter uses, once the DuckDB work in progress lands. `mcp-tools` becomes
@@ -287,7 +291,7 @@ proposed.
 | `doctor` | proposed | Phase 1 |
 | `crawl`, `repo` | proposed | Phase 1 |
 | `files`, `inspect`, `history`, `query`, `storage` | proposed | Phase 2 |
-| `index`, `code`, `search` | proposed | Phase 3 |
+| `index`, `code`, `search` | proposed | Phase 3; `ahto parse` and `inspect --ast` built 2026-11-23 |
 | `graph` | proposed in the brief, dropped | folded into `history --graph` and `code calls` |
 | Layered config with strict keys, `AHTO_` env | existing | `src/config` |
 | `lake` config section | proposed | `src/lake.Settings` as a field of `cli.Settings` |
@@ -304,7 +308,7 @@ proposed.
 | Seen index | proposed | `src/lake/seen.go`, Phase 1 |
 | Object tables (commits, trees, blobs, tags, ...) | proposed | Phase 1 |
 | changes, file_versions, languages, blob_contents, submodules | proposed | Phase 2 |
-| Parsing tables | proposed | Phase 3 |
+| Parsing tables | built for Go, 2026-11-23 | `src/parse`, go/parser; other languages proposed |
 | change_renames, history rewrite handling at scale | proposed | Phase 4 |
 | symbol_lineage, call candidates view, SourceService | proposed | Phase 5 |
 | Protocol gateway, `protocol.Local` in-process services | existing | `src/protocol/registry.go`, reused in Phase 5 |
@@ -351,7 +355,8 @@ proposed.
 - `src/query` (Phase 1 for `query sql` and `query tables`) opens DuckDB in memory through
   `src/adapters/duckdb`, creates views over the files of the current manifest, and runs SQL.
 - `src/analysis` (Phase 3) holds the parser registry and language detection. Its parse
-  workers run as child processes of the `ahto` binary (see Security).
+  workers run as child processes of the `ahto` binary (see Security). Built for Go as
+  `src/parse` (2026-11-23), in process: go/parser is pure Go, so no child process.
 
 `src/git`, `src/lake` and `src/crawl` need no cgo, which keeps them fast to test, but that is
 a property, not a rule: the build is one cgo binary. Only `src/query` imports
@@ -979,6 +984,10 @@ search uses `git grep` on the mirror or `blob_contents`.
 
 ### Analysis tables (P3)
 
+Built for Go on 2026-11-23 with other columns; the column changes are listed in
+[Built (Phase 3 for Go)](#built-phase-3-for-go-2026-11-23), and `ahto query tables` lists
+the columns as built.
+
 All analysis rows are keyed by `blob_oid` and `parser_version_id`: a blob is analyzed once
 per parser version, whichever path or commit holds it. Spans are byte offsets plus 1-based
 lines.
@@ -1061,7 +1070,9 @@ row for the current key is not analyzed again.
 
 Analysis cardinality is analyzed blobs times rows per blob. For golang/go at most 258,669
 blobs are analyzed; with an assumed 20 symbols per blob that is at most 5.2 million symbol rows
-(estimate; benchmark B8 measures the real average).
+(estimate; benchmark B8 measures the real average). Measured 2026-11-23: 177,491 Go blobs
+parsed, 14.8 million symbols (83 per blob), 62.4 million symbol_refs, 59.1 million calls,
+39.5 million comments, 1.09 million imports and 1.04 billion syntax nodes.
 
 `symbol_lineage` (P5): `commit_oid`, `parent_idx`, `old_blob_oid`, `old_symbol_idx`,
 `new_blob_oid`, `new_symbol_idx`, `outcome` (`matched`, `added`, `deleted`), `method`,
@@ -1600,7 +1611,7 @@ report the median; Go micro benchmarks use `b.Loop` and are compared with `bench
 | B5 | `cat-file --batch-command --buffer` against `--batch-all-objects` on the same objects | objects per second |
 | B6 | query latency: commits by author, `files_at` at HEAD, history of one path; hex against binary ids | median latency; `files_at` against `git ls-tree -r` (the `tree_files` trigger) |
 | B7 | full crawl of torvalds/linux pinned at `b6a9fa34` (Phase 4) | wall time, peak RSS, lake bytes against pack bytes |
-| B8 | parsing throughput per language (Phase 3) | bytes per second, symbols per blob, error node rate |
+| B8 | parsing throughput per language (Phase 3) | bytes per second, symbols per blob, error node rate; Go measured 2026-11-23: 6.90 GB in 48 to 58 s on 14 cores (about 101.8 MB/s per core for go/parser alone), 83 symbols per blob, 4,560 of 177,491 blobs with syntax errors |
 
 Reference measurements already taken (2026-11-23, not targets): blobless clone of golang/go
 10 s; `diff-tree --stdin` over all commits 10.6 s; a Python object scan 75 s.
@@ -1668,6 +1679,9 @@ marks only that blob as an error and the run completes; a leak test shows no tre
 object left open after 10,000 parses; Go symbols at golang/go HEAD match
 `go doc`-visible top-level declarations of 20 packages; a second `index` run analyzes zero
 blobs; changing a query file re-analyzes only that language; B8 recorded.
+
+Built for Go on 2026-11-23 with go/parser in `src/parse` (no registry, no child processes);
+see [Built (Phase 3 for Go)](#built-phase-3-for-go-2026-11-23).
 
 ### Phase 4: scale and rewrites
 
@@ -2239,6 +2253,183 @@ Built:
   settings), `TestFilesHistoryMatchGit` (extended with the commit lake of the bugs) and
   `TestFilesHistoryMatchGitNetwork` (with `AHTO_TEST_NETWORK=1`).
 
+### Built (Phase 3 for Go, 2026-11-23)
+
+Asked (owner, 2026-11-23): parse Go into the planned parsing tables, once per distinct
+blob, inside `ahto crawl` after the object tables and alone as `ahto parse [--repo]`,
+incremental through the seen index, parallel and crash safe through the manifest publish;
+serve the full syntax tree of one file through a `GetSyntax` rpc on SourceService, cached by
+blob; `ahto inspect --ast <ref>:<path>` if cheap; measure on a copy of the golang/go lake of
+B6. Parse Go with go/parser instead of tree-sitter. Then, after the sample below, the owner
+asked to store the raw syntax tree too, on by default: "I would actually like to store it all
+really that's fine, if someone wants to crawl golang needs to take under decision that it
+costs space".
+
+Found:
+
+- A sample, measured 2026-11-23 (a throwaway sampler, not in the repository): 3,000 random
+  distinct Go file versions of golang/go, 144.8 MB. go/parser ran at 101.8 MB/s on one core
+  with 0 parse failures. The files had 143 syntax nodes per KB of source, 20.27 million nodes
+  in the sample, so about 1.1 billion for all 191,272 Go file versions (7.91 GB). A raw node
+  table took 139.0 MB in the sample in a naive layout (about 7.6 GB for everything), 52.8 MB
+  in a delta layout (about 2.9 GB) and 33.4 MB in the delta layout without names (about
+  1.8 GB). The sample had 673,002 declaration-like nodes, 17,717 imports, 1,013,221 calls and
+  219,955 comments.
+- go/parser is exact for Go (it is the parser of the Go toolchain), needs no cgo and has no
+  grammar ABI to pin. `SkipObjectResolution` turns off its deprecated object resolution, so
+  ahto resolves names with a scope pass of its own (`src/parse/scope.go`).
+- parquet-go v0.32.1 encodings matter more than the layout. syntax_nodes was 4.8 GB with
+  delta encoding on its integer columns and 3.12 GB with dictionary encoding on every column.
+  The other tables went the other way: with dictionary encoding everywhere `calls` was
+  973 MB, with delta encoding on the offset and index columns (which grow inside a blob) it
+  is 401 MB.
+- DuckDB refuses a Parquet file with a VARCHAR value that is not valid UTF-8. Go source can
+  hold such bytes in a comment, a string literal, an import path (`"\xff"` is a valid
+  import path literal) and, in a file with syntax errors, a name.
+- go/parser starts the root `File` node at the `package` keyword. Its `FileStart` and
+  `FileEnd` give the whole blob.
+- The `head_files(repo)` macro takes the repository id, not its name; with a name it returns
+  no rows, without an error.
+- `lake.MirrorDir` returns a relative path when `lake.dir` is relative, and git then runs
+  from `/`, so the measurement tool used an absolute lake directory.
+
+Decided:
+
+- Decision 9 changes for Go: Go is parsed with go/parser, in process, with
+  `ParseComments|SkipObjectResolution`. The reason: go/parser is exact for Go, adds no cgo
+  and has no grammar ABI to pin. The tree-sitter plan stays for the other languages.
+- The owner chose full storage: syntax_nodes is stored by default
+  (`lake.parse.syntax_nodes: true`), and its space is the user's choice. `--no-syntax-nodes`
+  on `ahto crawl` and `ahto parse` leaves it out for one run; a blob parsed without nodes
+  stays parsed, and `GetSyntax` parses it again on demand.
+- Every parsing table is keyed by `blob_oid` and filled once per distinct blob, whatever path,
+  commit or repository holds it. The seen index `parsed` (kind 7) holds the blobs that have a
+  parse_status row, skipped ones included, so a second run reads nothing.
+- Column changes against [Analysis tables](#analysis-tables-p3):
+  - `parser_version_id` and `confidence` are dropped. `parse_status` replaces `analysis_runs`
+    and `parser_versions`: one row per blob with `language`, `parser` (such as
+    `go/parser go1.27.4 v1`: the parser and ahto's extraction version), `status` (`ok`,
+    `syntax_error`, `skipped_size`, `skipped_generated`; `skipped_language` is reserved),
+    `errors`, `error`, `bytes`, `nodes`, `duration_us` and `run_id`. A new extraction version
+    needs the parsing tables dropped and parsed again; the seen index does not hold the
+    version.
+  - `references` is split in two: `symbol_refs` (named so because `references` is an SQL
+    keyword) holds uses of names that are not calls, with `kind` `type` or `value`,
+    `qualifier`, `import_path` and `symbol_idx` (the declaration it is inside); `calls` holds
+    every call expression, conversions included, with `callee`, `qualifier`, `import_path`,
+    `caller_idx`, `args` and the span. `resolution` is `same_file`, `import`, `local`,
+    `predeclared` (calls only) or `none`. Local variables, fields, predeclared names and
+    names that a call already holds are not in `symbol_refs`.
+  - `imports` gains `name` (the name the file uses: the alias, else the last path element
+    without a `/vN` suffix, a `.vN` suffix, a `go-` prefix or a `-go` suffix), `end_byte` and
+    `start_byte`, and drops `kind`. `path` is unquoted; it stays as written when unquoting
+    fails or gives bytes that are not UTF-8.
+  - `comments` gains `directive` (a `//go:`, `//line`, `//export`, `//extern` or `// +build`
+    line) and `text_raw` (the bytes, when not valid UTF-8). `text` is not truncated and
+    `truncated` is dropped. `kind` is `line` or `block`; a doc comment is one with a
+    `symbol_idx`.
+  - `symbols` gains `exported` and `signature` (the parameters and results as written,
+    whitespace collapsed). `kind` is `function`, `method`, `type`, `struct`, `interface`,
+    `constant`, `variable`, `field` or `interface_method`; `container` is the receiver type of
+    a method and the type of a field or interface method. `doc` is not truncated.
+  - `syntax_nodes` is new, in the delta layout of the sample: `blob_oid`, `parent_delta`
+    (rows back to the parent, 0 for the root), `start_delta` (start byte minus the previous
+    node's start byte; 0 for the root, negative after a doc comment), `len`, `depth`, `kind`
+    (the go/ast type name), `name` (the full Ident name, the full BasicLit value as written, or
+    the operator or keyword of BinaryExpr, UnaryExpr, AssignStmt, IncDecStmt, BranchStmt and
+    GenDecl) and `name_raw` (the bytes, when not valid UTF-8). There is no `node_idx` column.
+- Row order: a blob's nodes are written together, in preorder, into one file, and nothing
+  reorders rows inside a file. Compaction sorts syntax_nodes by `blob_oid`, then file name,
+  then row number in the file, so a blob's rows keep their order. The `syntax_tree` view
+  gives the absolute form back with window functions over `PARTITION BY blob_oid ORDER BY
+  filename, file_row_number`: `node_idx = row_number() - 1`, `parent_idx = node_idx -
+  parent_delta` (NULL for the root), `start_byte = sum(start_delta)` over the rows up to this
+  one and `end_byte = start_byte + len`.
+- Parquet encodings: dictionary for syntax_nodes, strings and small integers; delta for `idx`,
+  the byte offsets and the lines of the other tables; plain for parse_status except `status`.
+- Every VARCHAR is valid UTF-8: comments and syntax node names keep bad bytes in `_raw` BLOB
+  columns; other names in a file that is not valid UTF-8 get U+FFFD for each bad run.
+- The root `File` node spans the blob, from 0 to its size.
+- Candidates are the blobs of `file_versions` with `language = 'Go'` and a regular file mode.
+  Blobs larger than `lake.parse.max_bytes` (default 4 MiB) are `skipped_size`; blobs go-enry
+  marks generated are `skipped_generated` unless `lake.parse.skip_generated` is false.
+- `GetSyntax` reads syntax_tree when parse_status says the blob was parsed with nodes,
+  and parses the blob on demand otherwise; the answer says which (`stored`).
+
+Built:
+
+- `src/parse/golang.go`: `Go(src, Options)` parses one file and returns the rows of every
+  table and the node list. `src/parse/scope.go`: the scope pass (package-level names, imports,
+  function scopes with parameters, results, receivers and type parameters, block scopes,
+  type switch variables). `src/parse/nodes.go`: the delta layout both ways.
+- `src/parse/run.go`: `Run`, the derive stage. It lists the candidates with one query, drops
+  those in the seen index, reads the bytes of the rest through the existing `src/git`
+  `cat-file` stream, one repository after another, and hands them to one worker per core.
+  Each worker writes its own files of every table; a blob's rows of one table go into one
+  row group. The run publishes the tables and the new seen index in one manifest, so a crash
+  leaves the lake as it was.
+- `src/parse/syntax.go`: `Load`, the stored tree or a parse on demand.
+- `src/lake/parse.go`: the table names, statuses and row types; `src/lake/settings.go`:
+  `lake.parse` (`syntax_nodes`, `max_bytes`, `skip_generated`); `src/lake/seen.go`: kind 7;
+  `src/lake/run.go`: `Table` and `AddFile` are safe from several goroutines;
+  `src/lake/writer.go`: `TableWriter[T]`, a table's Parquet files in one run, rolled at
+  `lake.parquet.max_file_rows`.
+- `src/query/parse.go`: sort keys, GC and seen index checks of the parsing tables, and the
+  `syntax_tree` view.
+- `ahto crawl` runs the stage after the derive stage; `ahto parse [--repo name]...
+  [--no-syntax-nodes]` runs it alone. `ahto storage status` lists the size of every table,
+  syntax_nodes included.
+- `GetSyntax` on `ahto.source.v1.SourceService` (`GET /v1/source/syntax`): repository,
+  commit or ref, path in; the blob, language, parser, status, first error, `stored`, and the
+  nodes (kind, parent, depth, start, end, name) out, cached by blob in the source service's
+  LRU. `ahto inspect --ast <ref>:<path>` prints it.
+- Duplicates folded: the crawl's own generic Parquet table writer (`src/crawl/ingest.go`)
+  became `lake.TableWriter`, which the crawl and the parse stage share.
+- Tests: `TestGoTables` (every table on one file), `TestGoSyntaxError`, `TestNodeRowsUTF8`,
+  `TestTablesUTF8`, `TestImportName`, and `TestRun` (a gittest repository: each table, a
+  syntax error file, a size skip, the same blob at two paths parsed once, a second run that
+  parses nothing, a run without nodes, the stored tree node for node, the tree on demand,
+  `storage verify`); `TestGetSyntax` (the tree at a ref, stored and on demand).
+
+Measured 2026-11-23 on a copy of the B6 lake (golang/go, 191,272 Go file versions; Apple M4
+Pro, 14 cores, 48 GB; Go 1.27.4; DuckDB v2.0.0). 177,491 blobs parsed (6.90 GB), 4,560 of
+them with syntax errors (test data of the Go compiler), 13,781 skipped (generated or larger
+than 4 MiB). 112 files of syntax_nodes, 14 of each other table.
+
+| Table | Rows | Parquet | Sample estimate |
+|---|---|---|---|
+| syntax_nodes | 1,037,619,993 | 3.12 GB | 1.1 billion rows, 2.9 GB |
+| symbol_refs | 62,395,607 | 366 MB | |
+| calls | 59,149,392 | 401 MB | 55.3 million rows |
+| comments | 39,540,739 | 585 MB | 12.0 million rows |
+| symbols | 14,774,613 | 353 MB | 36.8 million declaration-like nodes |
+| imports | 1,089,588 | 10.6 MB | 0.97 million rows |
+| parse_status | 191,272 | 8.6 MB | |
+| all | | 4.84 GB | |
+
+The lake before parsing was 1.19 GB, the bare mirror included. The comments estimate counted
+comment groups, and the declaration estimate counted every spec, field and parameter list;
+the tables hold single comments and named declarations.
+
+Wall time of `parse.Run` on the whole lake: 48 to 58 s with syntax_nodes, 29.7 s without, so
+the nodes cost about 18 s more. CPU time was about 468 s, peak RSS 4.69 GB. The derive stage
+of RFC 0005 (`tree_files`) took 17.1 s before it on the same lake.
+
+Example queries, times in DuckDB through `query.Engine` on the same lake:
+
+| Query | Time | Result |
+|---|---|---|
+| Definitions of the function `gopark` across history: `SELECT count(*), count(DISTINCT body_hash) FROM symbols WHERE name = 'gopark' AND kind = 'function'` | 0.066 s | 802 blobs, 13 distinct bodies |
+| Who calls `gopark` at HEAD: `SELECT f.path, c.start_line FROM head_files(<repo id>) f JOIN calls c ON c.blob_oid = f.oid WHERE c.callee = 'gopark'` | 1.54 s | 19 calls in 10 files of `src/runtime` |
+| Most imported packages across history: `SELECT path, count(*) FROM imports GROUP BY 1 ORDER BY 2 DESC LIMIT 10` | 0.005 s | fmt 75,981 file versions, strings 59,812, os 49,837 |
+| Most imported packages at HEAD (the same, joined to `head_files`) | 1.43 s | fmt 2,237 files, testing 1,763, strings 1,442 |
+| The syntax tree of one blob: `SELECT * FROM syntax_tree WHERE blob_oid = ?` | 0.062 s | 25,195 nodes |
+
+Not built: other languages (tree-sitter, decision 9); symbol lineage (Phase 5); a check that
+symbols at HEAD match `go doc` for 20 packages; the `index`, `code` and `search` commands of
+the Phase 3 plan (the tables answer through `query sql`); a type checker, so calls and
+references stay syntax-based candidates.
+
 ## Proof (2026-11-23)
 
 Slice A, measured on darwin/arm64 with Git 2.55.0, Go 1.27.4 and DuckDB v2.0.0:
@@ -2368,11 +2559,20 @@ Planning, before the build:
 
 ## Not built
 
-- Next: the `tree_files` table (one row per commit tree and path), or another replacement
-  of the recursive `files_at` walk. B6 fired its trigger on 2026-11-23 (16.3 s against
-  0.021 s for `git ls-tree -r` on golang/go, about 780 times; study 0005).
+- Phase 3 after Go (2026-11-23): other languages (tree-sitter, decision 9); the `index`,
+  `code` and `search` commands; the check against `go doc`; symbol lineage (Phase 5). A
+  crawl runs the parse stage every time; only `--no-syntax-nodes` trims it. A new extraction
+  version (`parse.Version`) needs the parsing tables dropped by hand. The parse stage of
+  golang/go peaks at 4.7 GB RSS. `lake.MirrorDir` gives a relative path for a relative
+  `lake.dir`. `head_files` takes a repository id; a name returns no rows without an error.
+- `tree_files` is built (RFC 0005, chunk 2, 2026-11-23) for the root each crawl brings and
+  each repository's head (`ahto storage derive`), so B6's trigger (16.3 s against 0.021 s
+  for `git ls-tree -r` on golang/go; study 0005) is answered at head: `FindFiles` reads it
+  in 8 to 11 ms. Still open: any other commit walks `tree_entries` (15 s on golang/go),
+  and the `files_at` macro in plain SQL scans `tree_entries` for its walk even when
+  `tree_files` has the root (2.1 s at head against 0.1 s for `tree_files` alone).
 - The rest of Phase 2 after slice B: benchmarks B3 to B5. `storage verify` passed on a
-  golang/go lake at master `235bacda`, not on B1's lake at the pin `4f55df07`. Phases 3 to 5.
+  golang/go lake at master `235bacda`, not on B1's lake at the pin `4f55df07`. Phase 3 beyond Go, Phases 4 and 5.
 - Phase 2, slice B limits: `inspect` takes no path (`HEAD:dir/file`) and no abbreviated id;
   `blob_contents` is not filled in after `lake.content.scope` changes, so blobs already in the
   lake keep the scope of the crawl that first read them; the `head_files(repo)` macro

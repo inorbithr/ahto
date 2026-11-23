@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/0x19/ahto/src/adapters/arrow"
+	"github.com/0x19/ahto/src/adapters/duckdb"
 )
 
 // lakeCLI crawls the history fixture into a new lake and returns a function that runs
@@ -83,7 +86,7 @@ func TestQueryFileExplainSchemaExport(t *testing.T) {
 			t.Errorf("column %s.%s has no type or description", c.Table, c.Column)
 		}
 	}
-	if !tables["blob_contents"] || len(tables) != 18 {
+	if !tables["blob_contents"] || !tables["tree_files"] || len(tables) != 20 {
 		t.Errorf("schema has %d tables: %v", len(tables), tables)
 	}
 	if out := ahto("query", "schema", "blob_contents"); !strings.Contains(out, "blob_oid") || !strings.Contains(out, "VARCHAR") || strings.Contains(out, "commit_oid") {
@@ -124,12 +127,41 @@ ORDER BY 1`
 			t.Errorf("%s export does not round-trip:\n%s\nwant\n%s", format, back, orig)
 		}
 	}
+	// Arrow is no DuckDB reader: read it back with arrow.ReadIPC and compare the ids.
+	if duckdb.ArrowBuilt {
+		out := filepath.Join(dir, "export.arrow")
+		if msg := ahto("query", "export", "--format", "arrow", "--out", out, q); !strings.Contains(msg, "wrote ") {
+			t.Errorf("export arrow: %q", msg)
+		}
+		f, err := os.Open(out) //nolint:gosec // the test's own file
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = f.Close() }()
+		r, err := arrow.ReadIPC(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Release()
+		var ids []string
+		for r.Next() {
+			col := r.RecordBatch().Column(0)
+			for i := range col.Len() {
+				ids = append(ids, col.ValueStr(i))
+			}
+		}
+		if want := ahto("query", "sql", "-o", "csv", "SELECT commit_oid FROM ("+q+") ORDER BY 1"); r.Err() != nil ||
+			"commit_oid\n"+strings.Join(ids, "\n")+"\n" != want {
+			t.Errorf("arrow export: %v\n%q\nwant\n%q", r.Err(), ids, want)
+		}
+	}
 
 	for _, bad := range [][]string{
 		{"query", "file"}, {"query", "file", filepath.Join(dir, "nope.sql")}, {"query", "explain"},
 		{"query", "schema", "nope"}, {"query", "export", "--out", filepath.Join(dir, "x"), "SELECT 1", "2"},
 		{"query", "export", "--format", "xml", "--out", filepath.Join(dir, "x"), "SELECT 1"},
 		{"query", "export", "--format", "csv", "--compression", "zstd", "--out", filepath.Join(dir, "x"), "SELECT 1"},
+		{"query", "export", "--format", "arrow", "--compression", "zstd", "--out", filepath.Join(dir, "x"), "SELECT 1"},
 		{"query", "export", "--compression", "brotli", "--out", filepath.Join(dir, "x"), "SELECT 1"},
 		{"query", "export", "SELECT 1"},
 	} {
