@@ -37,6 +37,22 @@ run = "scripts/build.sh"
 description = "Run ahto from source: mise run run -- --env staging config"
 run = "go run ./entrypoint"
 
+[tasks.dev]
+description = "Start the gateway on 127.0.0.1:8080 with debug logs (MCP at /mcp). Extra flags after --, e.g. mise run dev -- --listen 127.0.0.1:9090"
+run = "go run ./entrypoint --env development --log-level debug serve"
+
+[tasks.serve]
+description = "Start the gateway with the settings as they are (AHTO_* variables and config files apply)"
+run = "go run ./entrypoint serve"
+
+[tasks."mcp:tools"]
+description = "Print the MCP tools the gateway would list, as JSON"
+run = "go run ./entrypoint --log-level error mcp-tools"
+
+[tasks."mcp:add"]
+description = "Register the running gateway in Claude Code as the MCP server \"ahto\""
+run = "claude mcp add --transport http ahto http://127.0.0.1:8080/mcp"
+
 [tasks.release]
 description = "Build dist/ for linux and darwin on amd64 and arm64, with SHA-256 checksums"
 depends = ["check"]

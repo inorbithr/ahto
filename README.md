@@ -35,10 +35,13 @@ Environments: development (default), test, staging, production. The design is in
 ## Gateway: MCP and REST, no authentication
 
 ```sh
-go run ./entrypoint serve                 # 127.0.0.1:8080
-go run ./entrypoint mcp-tools             # print the tool table as JSON, serve nothing
-claude mcp add --transport http ahto http://127.0.0.1:8080/mcp
+mise run dev          # start it: 127.0.0.1:8080, debug logs; flags after --, e.g. -- --listen 127.0.0.1:9090
+mise run mcp:add      # in a second terminal: register it in Claude Code as "ahto"
+mise run mcp:tools    # print the tool table as JSON, serve nothing
+mise run serve        # start it with the settings as they are (config files, AHTO_* variables)
 ```
+
+Without mise: `go run ./entrypoint serve`.
 
 `serve` turns every rpc of every registered gRPC backend into an MCP tool named
 `<backend>_<method>` at `/mcp` (streamable HTTP), and serves the `google.api.http` routes of
