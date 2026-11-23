@@ -15,12 +15,14 @@ export const headerButton =
 export const outlineButton =
   "bg-background hover:bg-accent hover:text-accent-foreground ring-ring inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border px-3 text-[13px] font-medium shadow-xs outline-none transition-colors focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50 [&>svg]:size-3.5";
 
-export function Pill({ children, tone = "muted", title }: { children: ReactNode; tone?: "muted" | "live" | "warn" | "bad" | "info"; title?: string }) {
+/** `square` is the workbench's badge (the design canvas's `.badge`: 20px tall, 6px corners). */
+export function Pill({ children, tone = "muted", title, square }: { children: ReactNode; tone?: "muted" | "live" | "warn" | "bad" | "info"; title?: string; square?: boolean }) {
   return (
     <span
       title={title}
       className={cn(
-        "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-1.5 py-px text-[11px] leading-4",
+        "inline-flex shrink-0 items-center gap-1 whitespace-nowrap border text-[11px] leading-4",
+        square ? "h-5 rounded-md px-[7px]" : "rounded-full px-1.5 py-px",
         tone === "muted" && "text-muted-foreground",
         tone === "live" && "border-success/40 text-success",
         tone === "warn" && "border-warning/40 text-warning",
@@ -159,6 +161,57 @@ export function Card({
     </section>
   );
 }
+
+/** The workbench's dense panel, the design canvas's `.card` (v19, 2026-11-23): no shadow, the title and a
+ *  short line about it on one baseline, the body flush so a table runs edge to edge. Card stays for the
+ *  pages copied from eye. `pad` puts the body's padding back for content that is not a table. */
+export function Panel({
+  title,
+  description,
+  aside,
+  children,
+  className,
+  pad,
+}: {
+  title?: ReactNode;
+  description?: ReactNode;
+  aside?: ReactNode;
+  children: ReactNode;
+  className?: string;
+  pad?: boolean;
+}) {
+  return (
+    <section className={cn("bg-card text-card-foreground min-w-0 overflow-hidden rounded-xl border", className)}>
+      {title ? (
+        <header className="flex items-baseline justify-between gap-3 px-3.5 pt-3 pb-1.5">
+          <h2 className="shrink-0 text-[13px] font-semibold">{title}</h2>
+          {description || aside ? (
+            <div className="text-muted-foreground flex min-w-0 items-baseline gap-2 text-[12px]">
+              {description ? <span className="truncate">{description}</span> : null}
+              {aside}
+            </div>
+          ) : null}
+        </header>
+      ) : null}
+      <div className={cn(pad && "px-3.5 pt-1 pb-3", !title && pad && "pt-3")}>{children}</div>
+    </section>
+  );
+}
+
+/** Designed, not built yet: the design canvas's `.planned` mark. */
+export const Planned = ({ children = "designed, not built", title }: { children?: ReactNode; title?: string }) => (
+  <span title={title} className="text-muted-foreground/80 shrink-0 rounded-md border border-dashed px-1.5 py-px text-[10.5px] whitespace-nowrap">
+    {children}
+  </span>
+);
+
+/** A Panel's table, edge to edge: 30px heads in small caps, 34px rows with a rule above each. */
+export const GRID = {
+  table: "w-full border-collapse text-[12.5px]",
+  th: "text-muted-foreground h-[30px] px-3 text-left text-[11px] font-semibold tracking-[0.06em] whitespace-nowrap uppercase first:pl-3.5 last:pr-3.5",
+  td: "h-[34px] border-t px-3 whitespace-nowrap first:pl-3.5 last:pr-3.5",
+  mono: "font-mono text-[12px]",
+} as const;
 
 /** Catches a page that throws while it draws, so one bad page shows what went wrong in place
  *  instead of blanking the whole app. Keyed by the page, so moving to another page starts it afresh. */
