@@ -2310,9 +2310,10 @@ Decided:
     and `parser_versions`: one row per blob with `language`, `parser` (such as
     `go/parser go1.27.4 v1`: the parser and ahto's extraction version), `status` (`ok`,
     `syntax_error`, `skipped_size`, `skipped_generated`; `skipped_language` is reserved),
-    `errors`, `error`, `bytes`, `nodes`, `duration_us` and `run_id`. A new extraction version
-    needs the parsing tables dropped and parsed again; the seen index does not hold the
-    version.
+    `errors`, `error`, `bytes`, `nodes`, `duration_us` and `run_id`. The seen index does not
+    hold the version; since 2026-11-23 the next `ahto parse` or crawl parses again every
+    blob an older extraction version parsed and drops its old rows (see
+    [Built: parse switches, reparse and rebuild](#built-parse-switches-reparse-and-rebuild-2026-11-23)).
   - `references` is split in two: `symbol_refs` (named so because `references` is an SQL
     keyword) holds uses of names that are not calls, with `kind` `type` or `value`,
     `qualifier`, `import_path` and `symbol_idx` (the declaration it is inside); `calls` holds
@@ -2432,6 +2433,71 @@ Not built: other languages (tree-sitter, decision 9); symbol lineage (Phase 5); 
 symbols at HEAD match `go doc` for 20 packages; the `index`, `code` and `search` commands of
 the Phase 3 plan (the tables answer through `query sql`); a type checker, so calls and
 references stay syntax-based candidates.
+
+### Built (parse switches, reparse and rebuild, 2026-11-23)
+
+Asked (2026-11-23, the decisions under [Not built](#not-built), then the owner the same day):
+a `--no-parse` flag on `ahto crawl` and a setting `lake.parse.enabled` (default true); an
+automatic reparse when `parse.Version` changes; and, from the owner, "keep the automatic
+reparse on a parse.Version change, AND add a manual `ahto parse --rebuild`", which parses
+every Go blob again whatever its version, after a crash, on a suspect lake or on purpose,
+through the same run and supersede path, and respects `--repo`, `--no-syntax-nodes` and
+`--lock-timeout`.
+
+Found:
+
+- `parse_status.parser` already holds the extraction version as its last word (` vN`), so no
+  new column is needed. The Go toolchain version in the same string is not a reason to
+  parse again: the same source gives the same rows.
+- The seen index `parsed` holds a blob once it has any `parse_status` row, so a version
+  check has to read `parse_status`, not the index.
+- Parsing a blob again without dropping its old rows would leave two rows per key in every
+  parsing table; a read-time "latest row per key" view would cost a window over
+  syntax_nodes (1.04 billion rows on golang/go) on every read.
+- `maintenance.rewrite` (`src/query/storage.go`, used by `storage gc` and `compact`) already
+  rewrites a table's files keeping the rows that match a condition, sorted by the table's
+  key; it only needed to run inside a run its caller owns.
+
+Decided:
+
+- `lake.parse.enabled: false` and `crawl --no-parse` leave out the crawl's parse stage only;
+  `ahto parse` still parses when run by hand. Parsing stays on by default.
+- The supersede is physical and atomic. The parse run writes the new rows, then
+  `query.Supersede` (`src/query/parse.go`) rewrites, in the same run, the files of each
+  parsing table that holds rows of a parsed-again blob, without those rows, and the run
+  publishes with `Replace` on those tables. Either the new rows and the rewritten files are
+  published together or nothing is, so a blob is never counted twice, even after a crash.
+  A table with no row to drop is not rewritten. This is the one path for both the automatic
+  reparse and `--rebuild`: `onRun` was split out of `begin` so Supersede reuses
+  `maintenance.rewrite`; there is no second rewrite path.
+- A candidate blob is stale when the highest ` vN` of its `parse_status` rows is below
+  `parse.Version` (a parser string without the suffix counts as v0). The next `ahto parse`
+  or crawl parses a stale blob again by itself; `--rebuild` (`RunOptions.Rebuild`) treats
+  every candidate as stale. Both report `reparsed`, the blobs whose old rows were dropped.
+- `--rebuild` also applies a changed `lake.parse.max_bytes` or `skip_generated`, since it
+  parses every blob again under the current settings. With `--repo` it rebuilds only the
+  Go blobs in the named mirrors; a blob no mirror has keeps its old rows, since there is
+  nothing to parse it from.
+
+Built: `RunOptions.Rebuild`, `Stats.Reparsed` and the stale check in `src/parse/run.go`;
+`query.Supersede` and `onRun`; `--rebuild` in `cli/parse.go`; `--no-parse` and
+`Parse.Enabled` in `cli/crawl.go` and `src/lake/settings.go`; the README.
+
+Tests (one group, `go test ./src/parse/ ./cli/`):
+
+- `TestReparse` (`src/parse/run_test.go`): a run under an older parser string, then a run
+  under the current one, parses all 3 blobs again (`reparsed` 3) and the tables then hold
+  exactly that run's rows, one `parse_status` row per blob, no duplicate key in `symbols`,
+  `calls` or `syntax_tree`, and every row on the current parser; the next run reads
+  nothing. `Rebuild` gives the same tables; `Rebuild` with `NoSyntaxNodes` leaves
+  syntax_nodes empty and the next `Rebuild` fills it again. A `Rebuild` limited to a second
+  repository that shares one blob parses 2 blobs, drops the old rows of the shared one and
+  leaves the other repository's blob on its old run: the partial rewrite path.
+- `TestCrawlNoParseAndRebuild` (`cli/parse_test.go`): `crawl --no-parse` leaves
+  parse_status empty and `ahto parse` then parses with `reparsed` 0; `parse --rebuild`
+  reparses every blob with the same row counts; `parse --rebuild --no-syntax-nodes --repo
+  <id> --lock-timeout 5s` keeps parse_status and empties syntax_nodes; a crawl with
+  `lake.parse.enabled: false` parses nothing.
 
 ## Proof (2026-11-23)
 
@@ -2563,25 +2629,25 @@ Planning, before the build:
 ## Not built
 
 - Phase 3 after Go (2026-11-23): other languages (tree-sitter, decision 9); the `index`,
-  `code` and `search` commands; the check against `go doc`; symbol lineage (Phase 5). A
-  crawl runs the parse stage every time; only `--no-syntax-nodes` trims it. A new extraction
-  version (`parse.Version`) needs the parsing tables dropped by hand. The parse stage of
-  golang/go peaks at 4.7 GB RSS. `lake.MirrorDir` gives a relative path for a relative
-  `lake.dir`. `head_files` takes a repository id; a name returns no rows without an error.
-  Decided on 2026-11-23 for the next step, from the Phase 3 agent's two questions. The owner
-  wants a fast prototype with no questions, so this session decided them:
-  - a `--no-parse` flag on `crawl` skips the parse stage entirely, and parsing stays on by
-    default;
-  - both automatic and manual reparsing (the owner chose this the same day). The parse
-    stage compares each blob's `parse_status` version with `parse.Version` and parses
-    older ones again by itself, so a new extraction version needs no manual step.
-    `ahto parse --rebuild` parses every Go blob again on purpose, through the same path.
-- `tree_files` is built (RFC 0005, chunk 2, 2026-11-23) for the root each crawl brings and
-  each repository's head (`ahto storage derive`), so B6's trigger (16.3 s against 0.021 s
-  for `git ls-tree -r` on golang/go; study 0005) is answered at head: `FindFiles` reads it
-  in 8 to 11 ms. Still open: any other commit walks `tree_entries` (15 s on golang/go),
-  and the `files_at` macro in plain SQL scans `tree_entries` for its walk even when
-  `tree_files` has the root (2.1 s at head against 0.1 s for `tree_files` alone).
+  `code` and `search` commands; the check against `go doc`; symbol lineage (Phase 5). The
+  parse stage of golang/go peaks at 4.7 GB RSS. `lake.MirrorDir` gives a relative path for
+  a relative `lake.dir`. `head_files` takes a repository id; a name returns no rows without
+  an error. Built on 2026-11-23 from the two decisions of that day (the owner wants a fast
+  prototype with no questions, so the session decided them, and the owner chose both kinds
+  of reparse): `crawl --no-parse` and `lake.parse.enabled`, the automatic reparse on a
+  `parse.Version` change and `ahto parse --rebuild`, see
+  [Built: parse switches, reparse and rebuild](#built-parse-switches-reparse-and-rebuild-2026-11-23).
+  Still open: a reparse rewrites every file of a parsing table that holds a parsed-again
+  blob, so a version change on golang/go rewrites the whole 3 GB syntax_nodes table once
+  (not measured); a blob that is in no mirror any more keeps the rows of its old version.
+- `tree_files` (RFC 0005, chunks 2 and 3, 2026-11-23) holds the root tree of every ref tip a
+  crawl selected and of each repository's head, once per root tree, written only by
+  `query.Derive` with `git ls-tree -r`, so B6's trigger (16.3 s against 0.021 s for
+  `git ls-tree -r` on golang/go; study 0005) is answered at every crawled tip: `FindFiles`
+  reads it in 8 to 11 ms. Still open: a commit that is no crawled tip walks `tree_entries`
+  (15 s on golang/go), and the `files_at` macro in plain SQL scans `tree_entries` for its
+  walk even when `tree_files` has the root (2.1 s at head against 0.1 s for `tree_files`
+  alone).
 - The rest of Phase 2 after slice B: benchmarks B3 to B5. `storage verify` passed on a
   golang/go lake at master `235bacda`, not on B1's lake at the pin `4f55df07`. Phase 3 beyond Go, Phases 4 and 5.
 - Phase 2, slice B limits: `inspect` takes no path (`HEAD:dir/file`) and no abbreviated id;

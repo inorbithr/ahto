@@ -416,7 +416,8 @@ default build.
 
 ### Duplicates folded
 
-- `listBaseline`: the crawl's baseline listing, used by `changes` and `tree_files`.
+- `listBaseline`: the crawl's baseline listing, used by `changes` and `tree_files`. Since
+  the chunk 3 follow-ups only `changes` uses it; `tree_files` has one writer, `Derive`.
 - `touching`: the history query and the activity query share it.
 - `limitArg`: the limit check of `ListHistory` and `FindFiles`.
 - `query.Named`: one query per question for the rpc and the Arrow surface.
@@ -489,6 +490,8 @@ The new calls, one request each over loopback at head `6b3455ec`:
 
 - `FindFiles` at a commit whose root is not in `tree_files` walks `tree_entries`: 15 s on
   golang/go. Writing `tree_files` per crawled ref tip, or on first use, would fix it.
+  (Built for every crawled ref tip on 2026-11-23, see the chunk 3 follow-ups below; a
+  commit that is no crawled tip still walks.)
 - Chunk 3: `GetDiff`, `GetBlame`, owners and co-change beyond `GetFile`'s top lists.
 - Chunk 4: symbols.
 - `Query`.
@@ -504,7 +507,8 @@ The new calls, one request each over loopback at head `6b3455ec`:
 - The B8 cold p50 of the two largest answers (`GetTree src/runtime`, `GetFile proc.go`)
   is still 1.4 to 2.5 ms over 30 ms (chunk 2).
 - `path_changes` is rewritten whole when it does not match `changes` (after a gc or a
-  crawl that rewrote history): 16 s and 5.5 GB on golang/go.
+  crawl that rewrote history): 16 s and 5.5 GB on golang/go. Still true after the chunk 3
+  follow-ups, which made the usual append cheaper but left the full rewrite as it was.
 
 ### Decided for chunk 3 (2026-11-23)
 
@@ -521,3 +525,62 @@ questions sent to them, so the session decided them:
   new `changes` and rewrites the table in full only after a gc or a rewrite of history.
   This fixes the time and the 5.5 GB peak together, which splitting the same full rewrite
   into batches would not.
+
+## Built (the chunk 3 follow-ups, 2026-11-23)
+
+The two decisions above that change code are built, with the parse switches of RFC 0004
+decided the same day (see RFC 0004, "Built (parse switches, reparse and rebuild,
+2026-11-23)").
+
+### `tree_files` at every crawled ref tip
+
+- `query.Derive` (`src/query/derive.go`) is the one writer of `tree_files`. It reads, from
+  the last snapshot of each repository, the root tree of every ref the crawl selected
+  (`--branch`, `--tag`, `--ref`, `--all-branches`; an annotated tag peeled) plus the head
+  tree, keeps the roots `tree_files` does not have yet, once per root tree, and lists each
+  one with `git ls-tree -r -z --full-tree` in a mirror that has it
+  (`git.Runner.ListTree`, `src/git/lstree.go`). A crawl runs `Derive` after it publishes,
+  so the crawl no longer writes `tree_files` itself.
+- `git ls-tree` replaces the `files_at` walk that chunk 2's `Derive` exported: 0.021 s
+  against 16.3 s on golang/go (study 0005). The gateway still never writes to the lake.
+- Proof, `TestTreeFilesAtTips` (`src/query/derive_test.go`): a repository with a default
+  branch, a branch on the same root tree, a branch `side` two commits ahead and an
+  annotated tag on `side~1`, crawled with `--all-branches --tag v1`. `Derive` writes the
+  rows of three root trees (the shared root once) and a second `Derive` writes none. At
+  `side` and at `v1`, neither the default branch, `FindQuery` reads `FROM tree_files WHERE`
+  and no `files_at`, and `FindFiles` equals `git ls-tree -r` with its total.
+- Still open: a commit that is no crawled tip walks `tree_entries` (15 s on golang/go).
+
+### `Derive` appends with less reading
+
+Chunk 2's `Derive` already appended the `path_changes` rows of new commits and wrote the
+table anew on a mismatch. The append still grouped all of `blobs` and `file_versions`; now
+it groups only the blobs of the new changes. The row check stays: when the appended rows do
+not add up to `changes`, `Derive` writes the table anew. `TestDerive` gains that step: a
+rewrite drops one row of a commit `path_changes` still has, the append adds nothing, the
+rows do not match, and `Derive` writes the table anew.
+
+Measured on scratchpad copies of the B6 golang/go lake with 5 new commits on top (22 new
+`path_changes` rows, no new root tree), `ahto storage derive`, three runs each, Apple M4
+Pro, `/usr/bin/time -l`:
+
+| Binary | Wall | User CPU | Peak memory |
+|---|---|---|---|
+| before | 0.33, 0.32, 0.32 s | 0.69, 0.70, 0.68 s | 452, 459, 454 MB |
+| after | 1.37, 0.25, 0.24 s | 0.51, 0.53, 0.54 s | 392, 386, 399 MB |
+
+The first run after has the same CPU time as the others; its extra wall time was spent
+waiting, most likely the first launch of a new binary on macOS. The full rewrite after a
+mismatch is unchanged (16.3 s and 5.5 GB on golang/go) and was not measured again.
+
+### Duplicates folded
+
+- The crawl's `tree_files` writer and chunk 2's `files_at` export in `Derive` became one
+  writer, `deriveTreeFiles`, on `git ls-tree`.
+- The map of entry kinds by mode moved to `git.EntryKinds`, used by the crawl's
+  `tree_entries` and by `tree_files`.
+
+### Tests
+
+`TestDerive` and `TestTreeFilesAtTips` (`go test ./src/query/`); `mise run ci` exited 0
+on 2026-11-23.
