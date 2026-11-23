@@ -7,7 +7,22 @@ import { useEffect, useRef, useState } from "react";
 export const API = "/api";
 
 export type Health = { status: string };
-export type Info = { version: string; environment: string };
+/** GET /v1/base/info. Snake case, every field present (protojson with UseProtoNames and EmitUnpopulated).
+ *  commit and build_time are empty when the build did not stamp them (scripts/build.sh, go run). */
+export type Info = {
+  version: string;
+  environment: string;
+  go_version: string;
+  os: string;
+  arch: string;
+  started_at: string;
+  commit: string;
+  build_time: string;
+  listen: string;
+  allow_remote: boolean;
+  tls: boolean;
+  surfaces: { name: string; path: string }[];
+};
 export type Backend = { name: string; address: string; services: string[]; ready: boolean; error: string };
 export type Services = { backends: Backend[] };
 

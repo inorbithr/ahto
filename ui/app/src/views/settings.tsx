@@ -1,14 +1,323 @@
-// Settings: Developer mode and the browser-kept layout. Written for ahto on 2026-11-23; eye's Settings
-// panes (sources, InOrbit, setup) were not copied. The keys are the ones devmode.ts, nav-layout.ts and
-// app.tsx write.
+// Settings: every ahto setting in one place, searchable. The layout is eye's (ui/app/src/views/settings.tsx,
+// 2026-11-23), ported for the owner's ask of 2026-11-23 ("settings are not quite nicely ported as they are on
+// the eye the layout itself"): the command-bar search through every pane, the "Needs attention" strip, the
+// panes on the left (one scrolling row on a phone), rows of label, help and control, the Info panel per
+// setting, the file view and one amber dot for a changed value. The class strings are eye's.
+//
+// What differs: ahto has no settings API, so nothing here writes. The gateway reports env, listen,
+// allow_remote, TLS on or off and the surfaces that are on (GET /v1/base/info); those rows are live and
+// the amber dot marks one that differs from its default. Every other row shows its default, and its
+// Info panel says where to change it. The rows themselves are in settings-data.ts.
+import { cn } from "@inorbithr/ui/frame/cn";
+import { CircleAlert, Code, Database, Info, Monitor, Network, Search, SlidersHorizontal, X } from "lucide-react";
+import { type ComponentType, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import type { Gateway } from "../api.ts";
 import { setDevMode, useDevMode } from "../devmode.ts";
 import { NAV_KEY } from "../nav-layout.ts";
-import { Card, PageHead, Switch, outlineButton } from "../parts.tsx";
+import { NeedsYou } from "../needs-you.tsx";
+import { type Need, useNotifications } from "../notifications.tsx";
+import { Card, Dot, FIELD, GLASS, PageHead, Pill, Switch, outlineButton } from "../parts.tsx";
+import { ALL, EXTRA, type Pane, type PaneId, type SettingRow, matchesQuery, rowsFor, same, show, yamlOf } from "../settings-data.ts";
+import { AboutCard } from "./about.tsx";
 
+/** What Reset layout clears: the keys devmode.ts, nav-layout.ts and app.tsx write. */
 const KEYS = [NAV_KEY, "ahto.sidebar", "ahto.devmode"];
 
-export function SettingsPage() {
+const ICONS: Record<PaneId, ComponentType<{ className?: string }>> = {
+  general: SlidersHorizontal,
+  gateway: Network,
+  backends: Database,
+  interface: Monitor,
+  developer: Code,
+  about: Info,
+};
+
+const paneOf = (v: string | null | undefined): PaneId | null => ALL.find((p) => p.id === v)?.id ?? null;
+/** The pane a need belongs to, for the warn dot in the pane list. */
+const needPane = (n: Need): PaneId => (n.id.startsWith("backend:") ? "backends" : "gateway");
+const changed = (s: SettingRow) => s.live && !same(s.value, s.default);
+
+export function SettingsPage({ pane }: { pane: string }) {
+  const [q, setQ] = useState("");
+  const [open, setOpenState] = useState<PaneId>(() => paneOf(pane) ?? "general");
+  const setOpen = (id: PaneId) => {
+    setOpenState(id);
+    history.replaceState(null, "", `#/settings?pane=${id}`);
+  };
+  useEffect(() => {
+    const id = paneOf(pane);
+    if (id) setOpenState(id);
+  }, [pane]);
+  const [focus, setFocus] = useState<string | null>(null);
   const dev = useDevMode();
+  const search = useRef<HTMLInputElement>(null);
+  const { needs: bell, gateway } = useNotifications();
+  const info = gateway.data?.info ?? null;
+
+  // "/" opens the search from anywhere on the page, as in eye.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "/" || e.metaKey || e.ctrlKey) return;
+      const t = e.target as HTMLElement;
+      if (t.closest("input, textarea, select, [contenteditable]")) return;
+      e.preventDefault();
+      search.current?.focus();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
+
+  const rows = useMemo(() => rowsFor(info), [info]);
+  const go = (key: string) => {
+    const s = rows.find((x) => x.key === key);
+    if (!s) return;
+    setQ("");
+    setOpen(s.pane);
+    setFocus(key);
+    requestAnimationFrame(() => document.getElementById(`setting-${key}`)?.scrollIntoView({ block: "center", behavior: "smooth" }));
+  };
+
+  // The bell's needs, and one of Settings' own: remote calls over plain HTTP.
+  const needs: Need[] = [
+    ...bell,
+    ...(info?.allow_remote && !info.tls
+      ? [
+          {
+            id: "gateway:remote-without-tls",
+            page: "settings",
+            level: "degraded" as const,
+            title: "The gateway takes calls from other machines over plain HTTP",
+            impact: "allow_remote is on and TLS is off, and the gateway has no sign-in: anyone who can reach the port can call every backend.",
+            act: { label: "Show", onClick: () => go("protocol.allow_remote") },
+          },
+        ]
+      : []),
+  ];
+
+  const paneRows = (p: Pane) => rows.filter((s) => s.pane === p.id);
+  const hits = (p: Pane) => paneRows(p).filter((s) => matchesQuery(s, p.label, q));
+  const extraHit = (p: Pane) => !!q.trim() && `${p.label} ${EXTRA[p.id] ?? ""}`.toLowerCase().includes(q.trim().toLowerCase());
+  const needle = q.trim();
+  const shown = needle
+    ? ALL.map((p) => ({ pane: p, items: hits(p), extra: extraHit(p) })).filter((x) => x.items.length || x.extra)
+    : ALL.filter((p) => p.id === open).map((p) => ({ pane: p, items: paneRows(p), extra: true }));
+  const live = rows.filter((s) => s.live).length;
+
+  return (
+    <div className="mx-auto w-full max-w-6xl px-6 py-6">
+      <PageHead
+        eyebrow="System · settings"
+        title="Settings"
+        lede="Every setting in one place, searchable. Each says what it does, its default and what uses it. They are read only here: set them in the config YAML or an AHTO_ variable, then restart the gateway."
+        aside={
+          <span className="text-muted-foreground flex items-center gap-2 font-mono text-[11.5px] tabular-nums">
+            <Dot tone={gateway.error ? "warn" : "running"} className={cn(!gateway.error && "animate-pulse")} />
+            {gateway.error && !info ? "not answering" : `${rows.length} settings · ${live} live · ${info?.environment ?? "…"}`}
+          </span>
+        }
+      />
+
+      <div className="mt-5">
+        {/* Command bar: one search through every pane (Mac settings search, as a command bar). */}
+        <label className={cn(GLASS, "focus-within:ring-ring/40 flex h-11 items-center gap-3 rounded-xl border px-4 shadow-sm focus-within:ring-[3px]")}>
+          <Search className="text-muted-foreground size-4 shrink-0" />
+          <input
+            ref={search}
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setQ("");
+              if (e.key === "Enter" && needle) {
+                const first = shown.find((x) => x.items.length)?.items[0];
+                if (first) go(first.key);
+              }
+            }}
+            placeholder="Search settings, keys or what uses them"
+            aria-label="Search settings"
+            className="placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent text-[13.5px] outline-none"
+          />
+          {q ? (
+            <>
+              <span className="text-muted-foreground font-mono text-[11px] tabular-nums">{shown.reduce((n, x) => n + x.items.length, 0)} found · ↵ opens the first</span>
+              <button type="button" onClick={() => setQ("")} aria-label="Clear search" className="text-muted-foreground hover:text-foreground">
+                <X className="size-4" />
+              </button>
+            </>
+          ) : (
+            <kbd className="text-muted-foreground bg-background rounded border px-1.5 py-px font-mono text-[11px]">/</kbd>
+          )}
+        </label>
+
+        {gateway.error && !info && (
+          <p className="text-muted-foreground mt-3 flex items-center gap-2 text-[12.5px]">
+            <CircleAlert className="text-warning size-4" /> The gateway is not answering, so every row shows its default for development. Start it with `mise run dev` or `ahto serve`.
+          </p>
+        )}
+
+        {needs.length > 0 && <NeedsYou compact className="mt-3" needs={needs} />}
+
+        {/* Side by side from md up; on a phone the panes become one row that scrolls. */}
+        <div className="mt-4 flex flex-col gap-4 md:flex-row md:items-start md:gap-5">
+          <nav aria-label="Settings panes" className={cn(GLASS, "shrink-0 rounded-xl border p-1.5 shadow-xs md:sticky md:top-2 md:w-56")}>
+            <ul className="flex gap-0.5 overflow-x-auto md:flex-col">
+              {ALL.map((p) => {
+                const Icon = ICONS[p.id];
+                const mine = paneRows(p);
+                const n = needle ? hits(p).length + (extraHit(p) && !mine.length ? 1 : 0) : null;
+                const active = !needle && open === p.id;
+                const flagged = needs.some((x) => needPane(x) === p.id);
+                const edited = mine.some(changed);
+                return (
+                  <li key={p.id} className="shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQ("");
+                        setFocus(null);
+                        setOpen(p.id);
+                      }}
+                      aria-current={active ? "page" : undefined}
+                      className={cn(
+                        "ring-ring/50 flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] whitespace-nowrap outline-none focus-visible:ring-2",
+                        active ? "bg-foreground text-background font-medium" : "hover:bg-muted",
+                        n === 0 && "pointer-events-none opacity-35",
+                      )}
+                    >
+                      <Icon className="size-4 shrink-0" />
+                      <span className="flex-1 truncate">{p.label}</span>
+                      {n ? (
+                        <span className="font-mono text-[11px] tabular-nums opacity-70">{n}</span>
+                      ) : flagged ? (
+                        <Dot tone="warn" title="Needs attention" />
+                      ) : edited ? (
+                        <span title="Changed from the default" className="size-1.5 rounded-full bg-[var(--brand-amber)] shadow-[0_0_8px_var(--brand-amber)]" />
+                      ) : null}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </nav>
+
+          <div className="min-w-0 flex-1 space-y-5">
+            {shown.length ? (
+              shown.map(({ pane: p, items }) => (
+                <section key={p.id}>
+                  <PaneTitle pane={p} onOpen={needle ? () => (setQ(""), setOpen(p.id)) : undefined} />
+                  {(!needle || !items.length) && <PaneLive id={p.id} g={gateway.data} error={gateway.error} />}
+                  {items.length > 0 && <Rows items={items} focus={focus} dev={dev} />}
+                  {(!needle || !items.length) && <PaneExtra id={p.id} dev={dev} rows={rows} g={gateway.data} error={gateway.error} />}
+                </section>
+              ))
+            ) : (
+              <p className="text-muted-foreground py-10 text-center text-[13px]">Nothing matches “{q}”.</p>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PaneTitle({ pane, onOpen }: { pane: Pane; onOpen?: () => void }) {
+  const Icon = ICONS[pane.id];
+  return (
+    <div className="mb-2 flex items-center gap-2.5 px-1">
+      <Icon className="text-muted-foreground size-5" />
+      <div className="min-w-0">
+        <h2 className="text-[17px] leading-tight font-semibold tracking-[-0.01em]">
+          {onOpen ? (
+            <button type="button" onClick={onOpen} className="hover:underline">
+              {pane.label}
+            </button>
+          ) : (
+            pane.label
+          )}
+        </h2>
+        <p className="text-muted-foreground text-[12.5px]">{pane.blurb}</p>
+      </div>
+    </div>
+  );
+}
+
+function LiveRow({ label, desc, children }: { label: string; desc?: ReactNode; children?: ReactNode }) {
+  return (
+    <li className="flex items-center gap-4 px-4 py-2.5">
+      <div className="min-w-0 flex-1">
+        <div className="text-[13.5px] font-medium">{label}</div>
+        {desc ? <div className="text-muted-foreground text-[12.5px] text-pretty">{desc}</div> : null}
+      </div>
+      {children != null ? <div className="flex max-w-72 shrink-0 items-center justify-end gap-3">{children}</div> : null}
+    </li>
+  );
+}
+
+const liveCard = (rows: ReactNode) => (
+  <Card className={cn(GLASS, "mb-3")} bodyClass="p-0">
+    <ul className="divide-y">{rows}</ul>
+  </Card>
+);
+
+const Value = ({ children }: { children: ReactNode }) => <span className="text-muted-foreground truncate font-mono text-[12.5px]">{children}</span>;
+
+/** Shown above a pane's rows: what the gateway says now. */
+function PaneLive({ id, g, error }: { id: PaneId; g: Gateway | null; error: string | null }) {
+  if (id === "gateway")
+    return liveCard(
+      <>
+        <LiveRow label="Health" desc={error ? error : g ? "GET /healthz answers." : "Asking…"}>
+          {error ? <Pill tone="bad">not answering</Pill> : g ? <Pill tone="live">{g.health.status}</Pill> : <Value>…</Value>}
+        </LiveRow>
+        <LiveRow label="Surfaces on" desc="The ways in the running gateway serves.">
+          <Value>{g ? g.info.surfaces.map((s) => s.name).join(", ") || "none" : "…"}</Value>
+        </LiveRow>
+      </>,
+    );
+  if (id === "backends") {
+    const list = g?.services.backends ?? [];
+    return liveCard(
+      list.length ? (
+        list.map((b) => (
+          <LiveRow key={b.name} label={b.name} desc={b.error || `${b.address || "built in"} · ${b.services.length} services`}>
+            <Pill tone={b.ready ? "live" : "bad"}>{b.ready ? "ready" : "not ready"}</Pill>
+          </LiveRow>
+        ))
+      ) : (
+        <LiveRow label="Backends" desc={error ? "The gateway is not answering." : g ? "None configured under protocol.services." : "Asking…"} />
+      ),
+    );
+  }
+  return null;
+}
+
+/** What a pane shows below its rows: this browser's settings, the file as text, what ahto is. */
+function PaneExtra({ id, dev, rows, g, error }: { id: PaneId; dev: boolean; rows: SettingRow[]; g: Gateway | null; error: string | null }) {
+  if (id === "interface") return <InterfacePane dev={dev} />;
+  if (id === "developer") return <DeveloperPane rows={rows} />;
+  if (id === "about")
+    return (
+      <>
+        <AboutCard g={g} error={error} />
+        <p className="text-muted-foreground mt-2 px-1 text-[12.5px]">
+          The surfaces, the backends, this UI's build and the links are on the{" "}
+          <a href="#/about" className="text-foreground hover:underline">
+            About page
+          </a>
+          .
+        </p>
+      </>
+    );
+  if (id === "backends")
+    return (
+      <p className="text-muted-foreground mt-3 px-1 text-[12.5px]">
+        DuckDB's Arrow results need a gateway built with <span className="font-mono text-[12px]">-tags=duckdb_arrow</span>. Schema migrations run with{" "}
+        <span className="font-mono text-[12px]">ahto migrate up</span> unless migrations.auto is on.
+      </p>
+    );
+  return null;
+}
+
+function InterfacePane({ dev }: { dev: boolean }) {
   const reset = () => {
     try {
       KEYS.forEach((k) => localStorage.removeItem(k));
@@ -18,24 +327,166 @@ export function SettingsPage() {
     location.reload();
   };
   return (
-    <div className="mx-auto w-full max-w-3xl px-6 py-6">
-      <PageHead eyebrow="ahto" title="Settings" lede="Kept in this browser only." />
-      <div className="mt-5 flex flex-col gap-3">
-        <Card title="Developer mode" description="Every page in a sidebar you can reorder, pin and hide. Off is Simple mode, a top bar." aside={<Switch on={dev} label="Developer mode" onChange={setDevMode} />}>
-          <span />
-        </Card>
-        <Card
-          title="Reset the layout"
-          description="Puts the sidebar order, its width and Developer mode back to how they start. Right-click a sidebar row to pin, move or hide it."
-          aside={
-            <button type="button" className={outlineButton} onClick={reset}>
-              Reset
-            </button>
-          }
-        >
-          <p className="text-muted-foreground font-mono text-[11.5px]">{KEYS.join(", ")}</p>
-        </Card>
+    <Card className={GLASS} bodyClass="p-0">
+      <div className="flex items-center gap-4 px-4 py-3">
+        <div className="min-w-0 flex-1">
+          <p className="text-[13.5px] font-medium">Developer mode</p>
+          <p className="text-muted-foreground text-[12.5px]">
+            Every page in a sidebar you can reorder, pin and hide, and every setting's key and Info panel open. Off is Simple mode, a top bar.
+          </p>
+        </div>
+        <Switch on={dev} label="Developer mode" onChange={setDevMode} />
       </div>
-    </div>
+      <div className="flex items-center gap-4 border-t px-4 py-3">
+        <div className="min-w-0 flex-1">
+          <p className="text-[13.5px] font-medium">Reset the layout</p>
+          <p className="text-muted-foreground text-[12.5px]">
+            Puts the sidebar order, its width and Developer mode back to how they start. Right-click a sidebar row to pin, move or hide it.
+          </p>
+          <p className="text-muted-foreground mt-1 font-mono text-[11px]">{KEYS.join(", ")}</p>
+        </div>
+        <button type="button" className={outlineButton} onClick={reset}>
+          Reset
+        </button>
+      </div>
+    </Card>
   );
 }
+
+function DeveloperPane({ rows }: { rows: SettingRow[] }) {
+  const [asText, setAsText] = useState(true);
+  const file = useMemo(() => yamlOf(rows), [rows]);
+  return (
+    <>
+      <Card className={GLASS} bodyClass="p-0">
+        <div className="flex items-center gap-4 px-4 py-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-[13.5px] font-medium">The file as text</p>
+            <p className="text-muted-foreground text-[12.5px]">
+              The settings as a config YAML, for <span className="font-mono">--config</span> or AHTO_CONFIG. Values the gateway reports are as it runs; the rest are
+              marked default. <span className="font-mono">ahto config</span> prints the settings in effect.
+            </p>
+          </div>
+          <button type="button" className={outlineButton} onClick={() => setAsText(!asText)}>
+            {asText ? "Close" : "Open"}
+          </button>
+        </div>
+      </Card>
+      {asText && (
+        <Card className={cn(GLASS, "mt-3")} title={<span className="font-mono text-[13px]">ahto config (YAML)</span>} description="Read only. Copy it into a file to start one.">
+          <textarea
+            value={file}
+            readOnly
+            spellCheck={false}
+            aria-label="ahto config (YAML)"
+            className="bg-background/70 focus-visible:ring-ring/50 h-[18rem] w-full resize-none rounded-lg border px-3 py-2.5 font-mono text-[12px] leading-relaxed outline-none focus-visible:ring-[3px]"
+          />
+        </Card>
+      )}
+    </>
+  );
+}
+
+// ------------------------------------------------------------------ rows (eye's Rows, Row and Tag)
+
+function Rows({ items, focus, dev }: { items: SettingRow[]; focus: string | null; dev: boolean }) {
+  return (
+    <Card className={GLASS} bodyClass="p-0">
+      <ul className="divide-y">
+        {items.map((s) => (
+          <Row key={s.key} s={s} focus={focus === s.key} dev={dev} />
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+function Row({ s, focus, dev }: { s: SettingRow; focus: boolean; dev: boolean }) {
+  const [info, setInfo] = useState(false);
+  const shown = info || dev;
+  const differs = changed(s);
+  return (
+    <li id={`setting-${s.key}`} className={cn("@container px-4 py-2.5 transition-shadow", focus && "ring-ring/40 rounded-lg ring-2")}>
+      <div className="flex flex-col gap-2 @xl:flex-row @xl:items-center @xl:gap-4">
+        <div className="min-w-0 flex-1">
+          <p className="flex items-center gap-2">
+            <span className="text-[13.5px] font-medium">{s.label}</span>
+            {differs && (
+              <span
+                title={`Changed from the default, ${show(s.default)}`}
+                aria-label="Changed from the default"
+                className="size-1.5 rounded-full bg-[var(--brand-amber)] shadow-[0_0_8px_var(--brand-amber)]"
+              />
+            )}
+            {s.tags?.map((t) => (
+              <Tag key={t}>{t}</Tag>
+            ))}
+            {!s.live && <Tag className="text-muted-foreground">default</Tag>}
+            {dev && <span className="text-muted-foreground truncate font-mono text-[11px]">{s.key}</span>}
+          </p>
+          <p className="text-muted-foreground truncate text-[12.5px]" title={s.help}>
+            {s.help}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <div className={cn(s.kind !== "bool" && "min-w-0 flex-1 @xl:w-64 @xl:flex-none")}>
+            <Control s={s} />
+          </div>
+          <button
+            type="button"
+            aria-label={`About ${s.label}`}
+            aria-expanded={shown}
+            onClick={() => setInfo(!info)}
+            className={cn("text-muted-foreground hover:text-foreground rounded p-1", info && "text-foreground")}
+          >
+            <Info className="size-4" />
+          </button>
+        </div>
+      </div>
+      {shown && (
+        <div className="bg-muted/50 mt-2 rounded-md px-3 py-2 text-[12px]">
+          <p className="text-muted-foreground">{s.help}</p>
+          <p className="text-muted-foreground mt-1 font-mono text-[11px]">
+            {s.key} · default {show(s.default)}
+            {s.options ? ` · one of ${s.options.join(", ")}` : ""}
+          </p>
+          <p className="text-muted-foreground mt-1">Used by: {s.used_by.join(", ")}</p>
+          <p className="text-muted-foreground mt-1">
+            {s.live
+              ? "As the running gateway reports it (GET /v1/base/info)."
+              : "Not read live: the gateway does not report this yet, so this is the default. `ahto config` prints the value in effect."}
+          </p>
+          <p className="text-muted-foreground mt-1">
+            Change it:{" "}
+            {s.change ? (
+              s.change
+            ) : (
+              <>
+                set <span className="font-mono text-[11px]">{s.key}</span> in the config YAML or <span className="font-mono text-[11px]">{s.env}</span>
+              </>
+            )}
+            , then restart the gateway.
+          </p>
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** The value, read only, in the look of eye's controls: a switch, or a field dimmed while it is the default. */
+function Control({ s }: { s: SettingRow }) {
+  if (s.kind === "bool") return <Switch on={s.value === true} label={s.label} />;
+  return (
+    <input
+      readOnly
+      value={show(s.value)}
+      aria-label={s.label}
+      title={show(s.value)}
+      className={cn(FIELD, "font-mono text-[12.5px]", !s.live && "text-muted-foreground")}
+    />
+  );
+}
+
+const Tag = ({ children, className }: { children: ReactNode; className?: string }) => (
+  <span className={cn("rounded border px-1 font-mono text-[10.5px] leading-4", className)}>{children}</span>
+);

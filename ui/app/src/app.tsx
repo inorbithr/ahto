@@ -6,7 +6,7 @@
 import { Frame, type UpdateSidebar } from "@inorbithr/ui/frame/frame";
 import { parseFrame, type SidebarFrame } from "@inorbithr/ui/frame/sidebar-frame";
 import { cn } from "@inorbithr/ui/frame/cn";
-import { Activity, Columns3, House, LifeBuoy, Maximize2, PanelTop, Server, ServerOff, Settings } from "lucide-react";
+import { Activity, Columns3, House, Info, LifeBuoy, Maximize2, PanelTop, Server, ServerOff, Settings } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AhtoLogo } from "./brand.tsx";
 import { setDevMode, useDevMode } from "./devmode.ts";
@@ -16,6 +16,7 @@ import { NotifyBell, useNotifications } from "./notifications.tsx";
 import { ActionsSlot } from "./pages.tsx";
 import { PageBoundary, Switch } from "./parts.tsx";
 import { ContextCard, Filter, FooterButtons, moveFocus, Row, SectionHeader, StatusSwitch, UserCard } from "./sidebar.tsx";
+import { AboutPage } from "./views/about.tsx";
 import { FullPage } from "./views/full.tsx";
 import { HelpPage } from "./views/help.tsx";
 import { HomePage, ServicesPage } from "./views/home.tsx";
@@ -78,11 +79,12 @@ const PAGES: Record<string, PageDef> = {
   self: { title: "Self", icon: <PanelTop />, fit: "self", render: () => <SelfPage /> },
   wide: { title: "Wide", icon: <Columns3 />, fit: "wide", render: () => <WidePage /> },
   full: { title: "Full", icon: <Maximize2 />, fit: "full", render: () => <FullPage /> },
-  settings: { title: "Settings", icon: <Settings />, fit: "self", render: () => <SettingsPage /> },
+  settings: { title: "Settings", icon: <Settings />, fit: "self", render: ({ params }) => <SettingsPage pane={params.get("pane") ?? ""} /> },
   help: { title: "Help", icon: <LifeBuoy />, fit: "wide", render: () => <HelpPage /> },
+  about: { title: "About", icon: <Info />, fit: "wide", render: () => <AboutPage /> },
 };
 
-/** The sidebar's pages and where they start. The person reorders them. Settings and Help sit in the footer. */
+/** The sidebar's pages and where they start. The person reorders them. Settings, Help and About sit in the footer. */
 const NAV: NavSpec = {
   ids: ["home", "services", "self", "wide", "full"],
   home: { services: "gateway", self: "examples", wide: "examples", full: "examples" },
@@ -290,7 +292,7 @@ export function App() {
               }}
             />
           </header>
-          {SIMPLE.includes(page) || page === "help" ? null : (
+          {SIMPLE.includes(page) || page === "help" || page === "about" ? null : (
             <p className="text-muted-foreground border-b px-4 py-2 text-[12.5px] sm:px-6">
               {PAGES[page].title} is a Developer page.{" "}
               <button type="button" onClick={() => setDevMode(true)} className="text-foreground underline underline-offset-2">
@@ -367,6 +369,7 @@ export function App() {
               items={[
                 { href: "#/settings", label: "Settings", icon: <Settings />, active: page === "settings" },
                 { href: "#/help", label: "Help", icon: <LifeBuoy />, active: page === "help" },
+                { href: "#/about", label: "About", icon: <Info />, active: page === "about" },
               ]}
             />
             <StatusSwitch

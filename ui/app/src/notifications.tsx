@@ -1,19 +1,25 @@
 // What waits on the person, and the bell in the top bar. The shape (one provider at the root, `count(page)`
 // for sidebar badges, a bell with an amber count and a panel that closes on a click away, Escape or a page
 // change) is copied from eye (ui/app/src/notifications.tsx, 2026-11-23). eye's sources (asks, scouts,
-// crawlers, settings) and its NeedsYou panel were left out; ahto's one source is the gateway itself.
+// crawlers, settings) were left out; ahto's one source is the gateway itself. The Need shape is eye's
+// (ui/app/src/needs-you.tsx), so the same list feeds the bell and the NeedsYou strip (needs-you.tsx).
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Bell } from "lucide-react";
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { getGateway, useLoad, type Gateway } from "./api.ts";
 
+/** A step a person takes: a link, or a handler. */
+export type Act = { label: string; href?: string; onClick?: () => void };
+
 export type Need = {
   id: string;
   /** The sidebar page whose badge counts it. */
   page: string;
+  /** blocking: work has stopped; degraded: it runs, worse. */
+  level: "blocking" | "degraded";
   title: string;
   impact?: string;
-  act?: { label: string; href: string };
+  act?: Act;
 };
 
 type Notifications = {
@@ -37,6 +43,7 @@ export function gatewayNeeds(g: { data: Gateway | null; error: string | null }):
       {
         id: "gateway:unreachable",
         page: "home",
+        level: "blocking",
         title: "The gateway is not answering",
         impact: `${g.error}. Is \`mise run dev\` running?`,
         act: { label: "Open Home", href: "#/home" },
@@ -47,6 +54,7 @@ export function gatewayNeeds(g: { data: Gateway | null; error: string | null }):
     .map((b) => ({
       id: `backend:${b.name}`,
       page: "home",
+      level: "degraded" as const,
       title: `Backend ${b.name} is not ready`,
       impact: b.error || `${b.address} does not answer yet.`,
       act: { label: "Open Home", href: "#/home" },

@@ -1,5 +1,5 @@
 // Small pieces shared by the pages. Copied from eye (ui/app/src/parts.tsx, 2026-11-23): EYEBROW,
-// headerButton, Pill, Switch, Note, PageHead, Card and PageBoundary, unchanged except that PageBoundary's
+// headerButton, Pill, Switch, Note, PageHead, Card, PageBoundary, GLASS, FIELD, Dot and Facts, unchanged except that PageBoundary's
 // button is a plain one (eye's Button lives in its brand file, which ahto does not copy). The header
 // button follows sdk ui/src/app.tsx (not exported there).
 import { cn } from "@inorbithr/ui/frame/cn";
@@ -71,6 +71,42 @@ export function Switch({
     <span role="switch" aria-checked={on} aria-label={label} aria-readonly className={cls}>
       {knob}
     </span>
+  );
+}
+
+/** A glass panel on the canvas. Copied from eye (ui/app/src/charts.tsx, 2026-11-23). */
+export const GLASS = "bg-card/80! backdrop-blur-md shadow-sm";
+
+/** The look of a text or number field. Copied from eye (ui/app/src/parts.tsx, 2026-11-23), as are Dot and Facts. */
+export const FIELD =
+  "bg-background/70 focus-visible:ring-ring/50 h-8 w-full rounded-md border px-2.5 text-[13px] outline-none focus-visible:ring-[3px]";
+
+const dot = {
+  running: "bg-success animate-pulse",
+  ok: "bg-success",
+  warn: "bg-warning",
+  bad: "bg-destructive",
+  idle: "bg-muted-foreground/35",
+} as const;
+export type Tone = keyof typeof dot;
+
+/** One state as a dot: running (pulses), ok, warn, bad, idle. */
+export function Dot({ tone, className, title }: { tone: Tone; className?: string; title?: string }) {
+  return <span aria-hidden={!title} title={title} className={cn("inline-block size-2 shrink-0 rounded-full", dot[tone], className)} />;
+}
+
+/** A label and its value, one per line in a card. Long values are cut to one line unless `wrap`.
+ * Values are machine data in mono; `sans` is for a person's words. */
+export function Facts({ rows, wrap, sans }: { rows: [string, ReactNode][]; wrap?: boolean; sans?: boolean }) {
+  return (
+    <dl className="grid grid-cols-[minmax(6rem,auto)_1fr] gap-x-4 gap-y-1.5 text-[12.5px]">
+      {rows.map(([k, v]) => (
+        <div key={k} className="contents">
+          <dt className="text-muted-foreground">{k}</dt>
+          <dd className={cn("min-w-0", sans ? "text-[13px]" : "font-mono text-[12px]", wrap ? "break-words" : "truncate")}>{v}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 

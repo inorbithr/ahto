@@ -5,7 +5,7 @@ title: ahto UI boilerplate from eye
 status: done
 date: 2026-11-23
 public: false
-summary: "ahto now has a UI in ui/app that copies eye's shell (Frame, sidebar with reorder and undo, Simple and Developer modes) with placeholder pages, started with `mise run ui:dev` or `mise run dev:all` and proxied to the gateway through /api."
+summary: "ahto now has a UI in ui/app that copies eye's shell (Frame, sidebar with reorder and undo, Simple and Developer modes) with placeholder pages, started with `mise run ui:dev` or `mise run dev:all` and proxied to the gateway through /api; on 2026-11-23 it gained eye's Settings layout over the gateway's live and default settings and an About page fed by an extended GetInfo."
 ---
 
 ## The question
@@ -152,3 +152,91 @@ Not done:
   has open changes around.
 - No browser or screenshot check, and no CI job for the UI.
 - mise.toml's UI hunks are not committed: the file holds another session's uncommitted changes.
+
+## Second ask, 2026-11-23: Settings laid out as in eye, and an About page
+
+The owner, 2026-11-23: "settings are not quite nicely ported as they are on the eye the layout itself
+please do it you can add about page too that shows information about the system".
+
+### What was ported
+
+`ui/app/src/views/settings.tsx` now follows eye's `ui/app/src/views/settings.tsx` (read 2026-11-23) with
+its class strings kept: the command-bar search (`/` focuses it), the Needs attention strip at the top
+(eye's `needs-you.tsx`, cut down, in `ui/app/src/needs-you.tsx`), the panes on the left (one scrolling
+row on a phone), each setting as a row of label, help and control, an Info panel per setting (key,
+default, choices, who uses it, whether the value is live, and how to change it), glass panels, the
+amber dot on a pane and value that differ from the default, the file view, and the route
+`#/settings?pane=<id>`. Panes: General, Gateway, Backends, Interface, Developer and About.
+
+Left out, because ahto has nothing behind them: eye's SetupLive, InOrbitLive, your reports, learning,
+phone asks, crawl and scouts rows.
+
+The setting rows, search, file view and log defaults are plain data in `ui/app/src/settings-data.ts`,
+tested by `ui/app/test/settings.test.ts`.
+
+### Where each value comes from
+
+- Live, from `GET /v1/base/info`: `env`, `protocol.listen`, `protocol.allow_remote`, whether TLS is on,
+  and which surfaces are on with their paths.
+- Live, from `GET /v1/base/services`: the backends and whether each is ready.
+- Everything else (log level and format, adapter settings, timeouts, TLS file paths) shows the default
+  from `src/config`, tagged "default", with the log values derived from the environment as
+  `src/config` does (development: debug and console; test: warn and console; production: info and
+  json). The gateway has no endpoint that returns the settings in effect, so these cannot be live yet.
+- Every row is read-only. The Info panel says how to change it: the key in the config YAML or its
+  `AHTO_*` variable, then restart the gateway. No write API was invented.
+- The file view prints the rows as ahto's YAML (`ahto config` prints the same keys), with defaults
+  marked `# default`. eye's file view is TOML because eye's config is; ahto's is YAML.
+- Interface keeps the Developer mode switch and a Reset layout for the sidebar's local keys.
+- A Needs attention item appears when the gateway allows remote callers without TLS.
+
+### The About page
+
+`#/about` (footer button, and linked from Help and the Settings About pane) shows the gateway's version,
+environment, start time, commit and build time (from Go's `vcs.revision` and `vcs.time`, or "not
+stamped by this build"), Go version, host OS/arch, listen address with http or https, who can reach
+it, the surfaces with their paths, the backends with ready or not, the UI's own version and build time
+(stamped by `vite.config.ts` through `define`, from `ui/app/package.json`, now `0.1.0`), and links to
+the repository and `atlas/`. The card is `AboutCard` in `ui/app/src/views/about.tsx`, shared with the
+Settings About pane.
+
+### The Go change
+
+`GetInfoResponse` in `proto/ahto/base/v1/base.proto` gained `go_version`, `os`, `arch`, `started_at`
+(RFC 3339, UTC), `commit`, `build_time`, `listen`, `allow_remote`, `tls` and `surfaces` (a new
+`Surface {name, path}` message). `src/base/base.go` fills them; `src/protocol/registry.go` passes the
+start time, listen settings and the surface list (`surfaceList` in `src/protocol/surface.go`). Tests:
+`TestGetInfoBuildAndRuntime` in `src/base/base_test.go` and a `/v1/base/info` row in
+`src/protocol/protocol_test.go`.
+
+### Runs, 2026-11-23 (second ask)
+
+- `go test ./src/base/ ./src/protocol/...`: ok for base, protocol and protocol/transcode.
+- `mise run ui:check`: typecheck clean; "tests 13, pass 13, fail 0".
+- `mise run ui:build`: 1945 modules, index js 360.65 kB.
+- Live: the gateway built from this tree on 127.0.0.1:18080 and the Vite dev server on 18081 (8080 and
+  8081 were held by another session's servers). Through the proxy: `GET /` 200 text/html;
+  `GET /api/healthz` 200 `{"status":"ok"}`; `GET /api/v1/base/info` 200 with
+  `"go_version":"go1.27.4","os":"darwin","arch":"arm64","commit":"e9d02d7...","listen":"127.0.0.1:18080","allow_remote":false,"tls":false`
+  and eight surfaces; `GET /api/v1/base/services` 200 with `base` ready. The new modules compiled (200).
+  Both servers were stopped. `go build ./...` on the whole tree fails at that time in `src/lake` on
+  another session's unfinished files, so the gateway was built with those files left out by an overlay.
+- No browser or screenshot check: Playwright is not installed.
+
+### Duplicates found
+
+- `cli/version.go` and `GetInfo` in `src/base/base.go` both read `debug.ReadBuildInfo` and
+  `runtime.Version`/`GOOS`/`GOARCH` (for different keys: CGO_ENABLED there, vcs.* here). Not folded:
+  `cli/version.go` is another session's fresh work.
+- The bell's `Need` type now has eye's shape (level, impact, act), so one list feeds the bell and the
+  strip instead of two.
+- The glass panel class, the field class, the status dot and the facts list now live once in
+  `ui/app/src/parts.tsx`; the old Settings placeholder was replaced, not kept beside the new page.
+- eye's `Button` is not in ahto: the file view uses ahto's `outlineButton` and the strip's action a local
+  primary class.
+
+### Not done
+
+- No endpoint returns the settings in effect, so log, adapter and timeout values are defaults, not live.
+- No way to change a setting from the UI.
+- No screenshots.
