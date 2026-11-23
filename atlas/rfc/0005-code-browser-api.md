@@ -505,3 +505,19 @@ The new calls, one request each over loopback at head `6b3455ec`:
   is still 1.4 to 2.5 ms over 30 ms (chunk 2).
 - `path_changes` is rewritten whole when it does not match `changes` (after a gc or a
   crawl that rewrote history): 16 s and 5.5 GB on golang/go.
+
+### Decided for chunk 3 (2026-11-23)
+
+The chunk 2 agent asked three questions. The owner asked for a fast prototype with no
+questions sent to them, so the session decided them:
+
+- **`tree_files` at other commits.** A crawl writes `tree_files` for every ref tip it
+  crawls, not only the baseline. The gateway does not write to the lake on first use,
+  because the read path would then need the writer lock. A commit that is not a tip still
+  walks `tree_entries`. It is revisited if that case turns out to matter.
+- **Cold p50 of 31 to 33 ms** on the two largest answers is accepted. No cache warming
+  after an engine swap.
+- **Derive memory.** `Derive` becomes incremental: it appends the `path_changes` rows of
+  new `changes` and rewrites the table in full only after a gc or a rewrite of history.
+  This fixes the time and the 5.5 GB peak together, which splitting the same full rewrite
+  into batches would not.
