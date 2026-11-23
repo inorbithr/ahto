@@ -23,6 +23,7 @@ import {
   type ReactNode,
 } from "react";
 import { useLoad } from "../api.ts";
+import City from "./city.tsx";
 import { formatCode, shortRef, type Lens } from "../code-route.ts";
 import { bytesText } from "../format.ts";
 import {
@@ -76,14 +77,14 @@ export default function Lenses({ lens, here }: { lens: Lens; here: At }) {
   }
 }
 
-const num = (n: number) => n.toLocaleString("en");
-const blobHref = (here: At, path: string) =>
+export const num = (n: number) => n.toLocaleString("en");
+export const blobHref = (here: At, path: string) =>
   formatCode({ view: "blob", repo: here.repo, ref: here.ref || "HEAD", path });
-const join = (base: string, name: string) => (base ? `${base}/${name}` : name);
+export const join = (base: string, name: string) => (base ? `${base}/${name}` : name);
 
 /** Every file under the path with size and lines: ListFileStats, or GetTree walked while that is not served
  *  (both kept, so the lenses share one load). `cutText` says what part is shown when it is not all. */
-function useFiles(here: At) {
+export function useFiles(here: At) {
   const w = useLoad(
     () => fileRows(here.repo, here.commit, here.path),
     `${here.repo}\u0000${here.commit}\u0000${here.path}\u0000rows`,
@@ -687,227 +688,6 @@ function LangMix({
         ))}
       </ul>
     </div>
-  );
-}
-
-// ── City ────────────────────────────────────────────────────────────────────
-
-type Building = {
-  path: string;
-  x: number;
-  y: number;
-  h: number;
-  lines: number;
-  district: number;
-};
-type District = {
-  name: string;
-  folder: boolean;
-  x: number;
-  y: number;
-  w: number;
-  lines: number;
-};
-
-/** Districts (one per folder right here) laid in rows; inside each, a square grid of buildings, one per
- *  file, biggest first. Height grows with the square root of the lines, so one big file does not hide the rest. */
-function layoutCity(files: FileStat[], base: string, maxFiles = 1200) {
-  const groups = groupUnder(files, base);
-  const by = new Map<string, FileStat[]>();
-  for (const f of files) {
-    const rest = base ? f.path.slice(base.length + 1) : f.path;
-    const cut = rest.indexOf("/");
-    const key = cut < 0 ? "\u0000loose" : rest.slice(0, cut);
-    by.set(key, [...(by.get(key) ?? []), f]);
-  }
-  const maxLines = Math.max(1, ...files.map((f) => f.lines));
-  const districts: District[] = [];
-  const buildings: Building[] = [];
-  const folders = groups.filter((g) => g.folder);
-  const loose = by.get("\u0000loose") ?? [];
-  const sets = [
-    ...folders.map((g) => ({
-      name: g.name,
-      folder: true,
-      files: by.get(g.name) ?? [],
-    })),
-    ...(loose.length
-      ? [{ name: "(files here)", folder: false, files: loose }]
-      : []),
-  ];
-  const budget = Math.max(1, Math.floor(maxFiles / Math.max(1, sets.length)));
-  const sides = sets.map(
-    (s) => Math.ceil(Math.sqrt(Math.min(s.files.length, budget))) + 1,
-  );
-  const rowWidth = Math.max(
-    8,
-    Math.ceil(Math.sqrt(sides.reduce((n, s) => n + s * s, 0)) * 1.2),
-  );
-  let cx = 0;
-  let cy = 0;
-  let rowH = 0;
-  sets.forEach((s, d) => {
-    const side = sides[d];
-    if (cx && cx + side > rowWidth) {
-      cx = 0;
-      cy += rowH + 1;
-      rowH = 0;
-    }
-    const lines = s.files.reduce((n, f) => n + f.lines, 0);
-    districts.push({
-      name: s.name,
-      folder: s.folder,
-      x: cx,
-      y: cy,
-      w: side,
-      lines,
-    });
-    [...s.files]
-      .sort((a, b) => b.lines - a.lines)
-      .slice(0, budget)
-      .forEach((f, i) => {
-        buildings.push({
-          path: f.path,
-          x: cx + 0.5 + (i % (side - 1)),
-          y: cy + 0.5 + Math.floor(i / (side - 1)),
-          h: 0.25 + Math.sqrt(f.lines / maxLines) * 7,
-          lines: f.lines,
-          district: d,
-        });
-      });
-    cx += side + 1;
-    rowH = Math.max(rowH, side);
-  });
-  return { districts, buildings, shown: buildings.length };
-}
-
-const ISO = { c: Math.cos(Math.PI / 6), s: Math.sin(Math.PI / 6) };
-const iso = (x: number, y: number, z = 0) =>
-  [(x - y) * ISO.c, (x + y) * ISO.s - z] as const;
-const pts = (p: (readonly [number, number])[]) =>
-  p.map(([a, b]) => `${a.toFixed(2)},${b.toFixed(2)}`).join(" ");
-
-function City({ here }: { here: At }) {
-  const { files, cut, error } = useFiles(here);
-  const city = useMemo(
-    () => (files ? layoutCity(files, here.path) : null),
-    [files, here.path],
-  );
-  const [hover, setHover] = useState<Building | null>(null);
-  if (error) return <Note>{error}</Note>;
-  if (!city) return <Note>Walking the folders to build the city…</Note>;
-  if (!city.buildings.length) return <Note>No files here.</Note>;
-  const corners = city.districts.flatMap((d) => [
-    iso(d.x, d.y),
-    iso(d.x + d.w, d.y),
-    iso(d.x, d.y + d.w),
-    iso(d.x + d.w, d.y + d.w),
-    iso(d.x, d.y, 8),
-  ]);
-  const minX = Math.min(...corners.map((p) => p[0])) - 1;
-  const maxX = Math.max(...corners.map((p) => p[0])) + 1;
-  const minY = Math.min(...corners.map((p) => p[1])) - 1;
-  const maxY = Math.max(...corners.map((p) => p[1])) + 1;
-  const order = [...city.buildings].sort((a, b) => a.x + a.y - (b.x + b.y));
-  const k = 0.8;
-  return (
-    <Frame
-      here={here}
-      lens="City"
-      fill
-      meta={`${num(city.shown)} of ${num(files!.length)} files · ${city.districts.length} districts · height is √lines${cut ? " · first 400 folders" : ""}`}
-    >
-      <div className="bg-card relative min-h-[420px] flex-1 overflow-hidden rounded-xl border">
-        <svg
-          viewBox={`${minX} ${minY} ${maxX - minX} ${maxY - minY}`}
-          className="h-full w-full"
-          role="img"
-          aria-label="The code as a city"
-        >
-          {city.districts.map((d) => (
-            <g key={d.name}>
-              <polygon
-                points={pts([
-                  iso(d.x, d.y),
-                  iso(d.x + d.w, d.y),
-                  iso(d.x + d.w, d.y + d.w),
-                  iso(d.x, d.y + d.w),
-                ])}
-                fill="var(--muted)"
-                stroke="var(--border)"
-                strokeWidth={0.04}
-              />
-              <a
-                href={
-                  d.folder
-                    ? formatCode({
-                        view: "city",
-                        repo: here.repo,
-                        ref: here.ref || "HEAD",
-                        path: join(here.path, d.name),
-                      })
-                    : undefined
-                }
-              >
-                <text
-                  x={iso(d.x, d.y + d.w)[0]}
-                  y={iso(d.x, d.y + d.w)[1] + 0.9}
-                  fontSize={0.7}
-                  fill="var(--muted-foreground)"
-                  className="font-mono"
-                >
-                  {d.name}
-                </text>
-              </a>
-            </g>
-          ))}
-          {order.map((b) => {
-            const x0 = b.x - k / 2;
-            const y0 = b.y - k / 2;
-            const top = [
-              iso(x0, y0, b.h),
-              iso(x0 + k, y0, b.h),
-              iso(x0 + k, y0 + k, b.h),
-              iso(x0, y0 + k, b.h),
-            ];
-            const left = [
-              iso(x0, y0 + k),
-              iso(x0 + k, y0 + k),
-              iso(x0 + k, y0 + k, b.h),
-              iso(x0, y0 + k, b.h),
-            ];
-            const right = [
-              iso(x0 + k, y0),
-              iso(x0 + k, y0 + k),
-              iso(x0 + k, y0 + k, b.h),
-              iso(x0 + k, y0, b.h),
-            ];
-            const on = hover?.path === b.path;
-            const tone = on
-              ? "var(--brand-amber)"
-              : LANG_TONES[b.district % LANG_TONES.length];
-            return (
-              <a
-                key={b.path}
-                href={blobHref(here, b.path)}
-                onMouseEnter={() => setHover(b)}
-                onMouseLeave={() => setHover(null)}
-              >
-                <polygon points={pts(left)} fill={tone} opacity={0.7} />
-                <polygon points={pts(right)} fill={tone} opacity={0.5} />
-                <polygon points={pts(top)} fill={tone} opacity={0.95} />
-              </a>
-            );
-          })}
-        </svg>
-        {hover ? (
-          <div className="bg-popover pointer-events-none absolute top-3 left-3 rounded-lg border px-3 py-2 text-[12px] shadow-sm">
-            <p className="font-mono">{hover.path}</p>
-            <p className="text-muted-foreground">{num(hover.lines)} lines</p>
-          </div>
-        ) : null}
-      </div>
-    </Frame>
   );
 }
 

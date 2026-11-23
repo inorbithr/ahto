@@ -16,7 +16,7 @@ import { SIMPLE_MODE, setDevMode, useDevMode } from "./devmode.ts";
 import { useNav } from "./nav.tsx";
 import { flatOrder, SECTION_NAMES, SECTIONS, type NavSpec, type SectionId } from "./nav-layout.ts";
 import { NotifyBell, useNotifications } from "./notifications.tsx";
-import { ActionsSlot } from "./pages.tsx";
+import { ActionsSlot, ShellEnd } from "./pages.tsx";
 import { PageBoundary, Switch } from "./parts.tsx";
 import { ContextCard, Filter, FooterButtons, moveFocus, Row, SectionHeader, StatusSwitch, UserCard } from "./sidebar.tsx";
 import { AboutPage } from "./views/about.tsx";
@@ -257,6 +257,29 @@ export function App() {
       <span className="max-sm:hidden">{up ? "up" : "down"}</span>
     </span>
   );
+
+  // At a repository the workbench is the whole window, as on the design (artifact project/*.dc.html): its
+  // own top bar carries these controls, its own icon rail replaces the sidebar (owner, 2026-11-23).
+  if (codeRoute && codeRoute.view !== "repos")
+    return (
+      <ActionsSlot.Provider value={setActions}>
+        <ShellEnd.Provider
+          value={
+            <>
+              {actions}
+              <LakeLive />
+              {status}
+              <NotifyBell />
+              {help}
+            </>
+          }
+        >
+          <div key={bodyKey} className="bg-background text-foreground h-dvh">
+            {content}
+          </div>
+        </ShellEnd.Provider>
+      </ActionsSlot.Provider>
+    );
 
   // Developer mode off: Simple, a top bar over the same pages. On: the full app below.
   if (!dev)

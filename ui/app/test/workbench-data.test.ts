@@ -1,7 +1,7 @@
 // The workbench's derived numbers in src/workbench-data.ts. Written for ahto on 2026-11-23.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { childOf, fillMonths, groupUnder, languageMix, languageOf, monthsBetween, upkeep } from "../src/workbench-data.ts";
+import { childOf, fillMonths, groupUnder, languageMix, languageOf, monthsBetween, outlineOf, upkeep } from "../src/workbench-data.ts";
 
 const at = (s: string) => Date.parse(s);
 
@@ -43,7 +43,9 @@ test("childOf, groupUnder and languageMix", () => {
     ["outyet", true, 1, 5],
     ["README.md", false, 1, 2],
   ]);
-  assert.equal(languageOf("a/b/Makefile"), "Makefile");
+  assert.equal(languageOf("a/b/Makefile"), "makefile");
+  assert.equal(languageOf("go.mod"), "gomod");
+  assert.equal(languageOf("LICENSE"), "text");
   assert.equal(languageOf("x.weird"), "weird");
   assert.equal(languageMix(files)[0].lines, 45);
   // ListFileStats carries the lake's language (go-enry); it wins over the extension.
@@ -52,4 +54,18 @@ test("childOf, groupUnder and languageMix", () => {
     languageMix([{ path: "go.mod", size: 1, lines: 3, language: "Go Module" }, { path: "a.go", size: 1, lines: 9 }]).map((l) => l.lang),
     ["go", "go module"],
   );
+});
+
+test("outlineOf reads Go declarations, blocks and methods", () => {
+  const go = "package main\n\nimport (\n\t\"fmt\"\n)\n\nfunc usage() {\n}\n\nvar (\n\tgreeting = 1\n\t_ = 2\n)\n\ntype T struct{}\n\nfunc (t *T) Run() {}\n";
+  assert.deepEqual(
+    outlineOf(go, "go").map((s) => `${s.kind} ${s.name} ${s.line}`),
+    ["pkg main 1", "func usage() 7", "var greeting 11", "type T 15", "func T.Run() 17"],
+  );
+});
+
+test("outlineOf skips Markdown headings inside a fence and knows nothing of plain text", () => {
+  const md = "# Title\n\n```sh\n# not a heading\n```\n## Part\n## [hello](hello/) and `go`\n";
+  assert.deepEqual(outlineOf(md, "markdown").map((s) => `${s.kind} ${s.name} ${s.line}`), ["h1 Title 1", "h2 Part 6", "h2 hello and go 7"]);
+  assert.deepEqual(outlineOf("ANY TEXT\n", "text"), []);
 });

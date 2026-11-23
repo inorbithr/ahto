@@ -9,29 +9,34 @@ import { timestampMs } from "@bufbuild/protobuf/wkt";
 import { cn } from "@inorbithr/ui/frame/cn";
 import {
   Building2,
+  ChevronDown,
   ChevronRight,
   Code,
   Database,
   File,
-  Folder,
-  FolderOpen,
   GitCommitHorizontal,
   History,
   LayoutDashboard,
+  Play,
   Search,
+  Settings,
   ShieldCheck,
   Shapes,
 } from "lucide-react";
 import {
+  createContext,
   lazy,
   Suspense,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useState,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { useLoad } from "../api.ts";
+import { AhtoMark } from "../brand.tsx";
 import {
   formatCode,
   parentsOf,
@@ -39,9 +44,10 @@ import {
   shortRef,
   type AtRoute,
   type CodeRoute,
+  type Lines,
 } from "../code-route.ts";
 import { bytesText } from "../format.ts";
-import { useNow } from "../pages.tsx";
+import { ShellEnd, useNow } from "../pages.tsx";
 import { Dot, EYEBROW, Note, Pill } from "../parts.tsx";
 import {
   commitOf,
@@ -49,16 +55,21 @@ import {
   getActivity,
   getFile,
   getTree,
+  listHistory,
   listRepositories,
   sortEntries,
 } from "../source.ts";
 import {
   fillMonths,
+  languageOf,
+  langTone,
+  outlineOf,
   upkeep,
   UPKEEP_TEXT,
   type Month,
 } from "../workbench-data.ts";
 import { CodePage, linesText, useSourceLoad } from "./code.tsx";
+import { readFile } from "./code-file.tsx";
 
 const Lenses = lazy(() => import("./lenses.tsx"));
 
@@ -174,6 +185,38 @@ function lensHref(
   });
 }
 
+// ── Panels a lens fills ─────────────────────────────────────────────────────
+
+type Side = "left" | "right";
+const Slots = createContext<{
+  el: Record<Side, HTMLElement | null>;
+  claim: (side: Side, by: number) => void;
+} | null>(null);
+
+/** Puts a lens's own panel where the folder tree (left) or the inspector (right) is, as the design does:
+ *  City's Layers and Building, Overview's Repositories and Lately. The default panel comes back when the
+ *  lens goes. */
+function SidePanel({ side, children }: { side: Side; children: ReactNode }) {
+  const slots = useContext(Slots);
+  const claim = slots?.claim;
+  useEffect(() => {
+    if (!claim) return;
+    claim(side, 1);
+    return () => claim(side, -1);
+  }, [claim, side]);
+  const el = slots?.el[side];
+  return el ? createPortal(children, el) : null;
+}
+export const LeftPanel = ({ children }: { children: ReactNode }) => (
+  <SidePanel side="left">{children}</SidePanel>
+);
+export const RightPanel = ({ children }: { children: ReactNode }) => (
+  <SidePanel side="right">{children}</SidePanel>
+);
+
+/** The workbench at a repository, the whole window as on the design (artifact project/*.dc.html): the top
+ *  bar, the 56px lens rail with Settings at its foot, the left panel (256px), the lens, the inspector
+ *  (332px), the time bar and the status bar. */
 function Workbench({
   route,
   rest,
@@ -185,6 +228,8 @@ function Workbench({
   const { ref, path } = placeOf(route);
   const at = ref || "HEAD";
   const head = useSourceLoad(() => commitOf(repo, at), `${repo}\u0000${at}`);
+  const repos = useSourceLoad(listRepositories, "repos");
+  const info = repos.data?.find((x) => x.name === repo);
   const commit = head.data ?? "";
   const lens = lensOf(route.view);
   const here: At = { repo, ref, path, commit };
@@ -194,59 +239,99 @@ function Workbench({
     [repo, ref, route],
   );
   const keys = useWorkbenchKeys(go);
+  const [left, setLeft] = useState<HTMLElement | null>(null);
+  const [right, setRight] = useState<HTMLElement | null>(null);
+  const [claims, setClaims] = useState({ left: 0, right: 0 });
+  const claim = useCallback(
+    (side: Side, by: number) =>
+      setClaims((c) => ({ ...c, [side]: c[side] + by })),
+    [],
+  );
+  const slots = useMemo(
+    () => ({ el: { left, right }, claim }),
+    [left, right, claim],
+  );
+  const wide = lens === "code" || lens === "history";
+  const blob = route.view === "blob" ? route : null;
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex min-h-0 flex-1">
+    <Slots.Provider value={slots}>
+      <div className="grid h-full min-h-0 grid-cols-[56px_minmax(0,1fr)] grid-rows-[46px_minmax(0,1fr)_78px_28px]">
+        <TopBar here={here} branch={info?.defaultBranch} onFind={keys.open} />
         <nav
           aria-label="Lenses"
-          className="bg-card/40 flex w-12 shrink-0 flex-col items-center gap-1 border-r py-2"
+          className="bg-card row-span-2 flex flex-col items-center gap-1 border-r py-2.5"
         >
-          {RAIL.map((l) => (
+          {RAIL.map((l, i) => (
             <a
               key={l.id}
               href={lensHref(l.id, repo, ref, route)}
-              title={`${l.label}: ${l.hint} (⌥${RAIL.indexOf(l) + 1})`}
+              title={`${l.label}: ${l.hint} (⌥${i + 1})`}
               aria-label={l.label}
               aria-current={lens === l.id ? "page" : undefined}
               className={cn(
-                "text-muted-foreground hover:bg-accent hover:text-foreground flex size-9 items-center justify-center rounded-lg transition-colors [&_svg]:size-[18px]",
-                lens === l.id &&
-                  "bg-accent text-foreground shadow-[inset_2px_0_0_var(--brand-amber)]",
+                "text-muted-foreground hover:bg-accent hover:text-foreground flex size-10 items-center justify-center rounded-[10px] transition-colors [&_svg]:size-[18px] [&_svg]:stroke-[1.75]",
+                lens === l.id && "bg-accent text-foreground",
               )}
             >
               {l.icon}
             </a>
           ))}
-        </nav>
-        <aside
-          aria-label="Files"
-          className="hidden w-64 shrink-0 flex-col border-r lg:flex"
-        >
-          <div className="flex h-9 shrink-0 items-center justify-between border-b px-3">
-            <span className={EYEBROW}>Files</span>
-            {commit ? (
-              <Pill title={`${at} is commit ${commit}`}>{shortRef(at)}</Pill>
-            ) : null}
-          </div>
-          <div className="min-h-0 flex-1 overflow-auto py-1">
-            {commit ? (
-              <TreePanel here={here} route={route} lens={lens} />
-            ) : head.error ? (
-              <Note>{head.error}</Note>
-            ) : null}
-          </div>
-        </aside>
-        <main className="min-w-0 flex-1 overflow-auto">
-          <div
-            className={
-              lens === "code" || lens === "history"
-                ? "mx-auto max-w-6xl px-6 py-5"
-                : "h-full"
-            }
+          <a
+            href="#/settings"
+            title="Settings"
+            aria-label="Settings"
+            className="text-muted-foreground hover:bg-accent hover:text-foreground mt-auto flex size-10 items-center justify-center rounded-[10px] transition-colors [&_svg]:size-[18px] [&_svg]:stroke-[1.75]"
           >
-            {lens === "code" || lens === "history" ? (
+            <Settings />
+          </a>
+        </nav>
+        <div className="flex min-h-0 min-w-0">
+          <aside
+            aria-label="Panel"
+            className="bg-card hidden w-64 shrink-0 flex-col border-r lg:flex"
+          >
+            {claims.left ? null : (
+              <>
+                <div className="flex h-10 shrink-0 items-center justify-between px-3.5">
+                  <span className={EYEBROW}>Explorer</span>
+                  {commit ? (
+                    <span
+                      className="text-muted-foreground truncate font-mono text-[11px]"
+                      title={`${shortRef(at)} is commit ${commit}`}
+                    >
+                      {folderLabel(blob ? blob.path.split("/").slice(0, -1).join("/") : here.path) ??
+                        shortRef(at)}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="min-h-0 flex-1 overflow-auto pb-2">
+                  {commit ? (
+                    <TreePanel here={here} route={route} lens={lens} />
+                  ) : head.error ? (
+                    <Note>{head.error}</Note>
+                  ) : null}
+                </div>
+                {blob && commit ? <Outline here={here} path={blob.path} lines={blob.lines} /> : null}
+              </>
+            )}
+            <div
+              ref={setLeft}
+              className={claims.left ? "min-h-0 flex-1 overflow-auto" : "hidden"}
+            />
+          </aside>
+          <main
+            className={cn(
+              "min-w-0 flex-1",
+              wide && !blob ? "overflow-auto" : "overflow-hidden",
+            )}
+          >
+            {blob ? (
               <CodePage rest={rest} />
+            ) : wide ? (
+              <div className="px-6 py-5">
+                <CodePage rest={rest} />
+              </div>
             ) : !commit ? (
               <Note>{head.error ?? "Resolving the ref…"}</Note>
             ) : (
@@ -254,21 +339,86 @@ function Workbench({
                 <Lenses lens={lens} here={here} />
               </Suspense>
             )}
-          </div>
-        </main>
-        <aside
-          aria-label="Inspector"
-          className="hidden w-80 shrink-0 overflow-auto border-l xl:block"
-        >
-          {commit ? <Inspector here={here} route={route} /> : null}
-        </aside>
+          </main>
+          <aside
+            aria-label="Inspector"
+            className="bg-card hidden w-[332px] shrink-0 flex-col border-l xl:flex"
+          >
+            {claims.right ? null : (
+              <div className="min-h-0 flex-1 overflow-auto">
+                {commit ? <Inspector here={here} route={route} /> : null}
+              </div>
+            )}
+            <div
+              ref={setRight}
+              className={claims.right ? "min-h-0 flex-1 overflow-auto" : "hidden"}
+            />
+          </aside>
+        </div>
+        <div className="bg-card min-w-0 border-t">
+          {commit ? <TimeBar here={here} lens={lens} file={!!blob} /> : null}
+        </div>
+        <StatusBar here={here} lens={lens} branch={info?.defaultBranch} lake={repos} blob={blob} />
+        {keys.finding && commit ? (
+          <GoToFile here={here} onClose={keys.close} />
+        ) : null}
       </div>
-      {commit ? <TimeBar here={here} /> : null}
-      <StatusBar here={here} lens={lens} />
-      {keys.finding && commit ? (
-        <GoToFile here={here} onClose={keys.close} />
-      ) : null}
-    </div>
+    </Slots.Provider>
+  );
+}
+
+/** The design's top bar: the logo, the repository and where in it, the command bar (⌘K, Go to file for
+ *  now: symbols, commits, people and questions come with their RPCs), and the app's own controls. */
+function TopBar({
+  here,
+  branch,
+  onFind,
+}: {
+  here: At;
+  branch?: string;
+  onFind: () => void;
+}) {
+  const end = useContext(ShellEnd);
+  const short = here.repo.replace(/^github\.com\//, "");
+  return (
+    <header className="bg-card col-span-2 flex min-w-0 items-center gap-3 border-b pr-3">
+      <a
+        href="#/home"
+        aria-label="ahto home"
+        className="flex w-14 shrink-0 justify-center self-stretch items-center border-r"
+      >
+        <AhtoMark className="size-[22px]" />
+      </a>
+      <div className="hidden shrink-0 flex-col leading-none sm:flex">
+        <span className="text-[14px] font-semibold tracking-[-0.01em]">ahto</span>
+        <span className="text-muted-foreground mt-0.5 font-mono text-[10px]">code lake</span>
+      </div>
+      <a
+        href="#/code"
+        title="All repositories"
+        className="hover:bg-accent flex h-[30px] min-w-0 shrink items-center gap-2 rounded-lg border px-2.5 transition-colors"
+      >
+        <Dot tone="ok" className="size-1.5" />
+        <span className="truncate text-[13px] font-semibold">{short}</span>
+        <span className="text-muted-foreground hidden truncate font-mono text-[12px] md:inline">
+          · {shortRef(here.ref || branch || "HEAD")}
+          {here.commit ? ` @ ${here.commit.slice(0, 7)}` : ""}
+        </span>
+        <ChevronDown className="text-muted-foreground size-3.5 shrink-0" />
+      </a>
+      <div className="flex min-w-0 flex-1 justify-center">
+        <button
+          type="button"
+          onClick={onFind}
+          className="bg-background/60 text-muted-foreground hover:border-foreground/20 flex h-[30px] w-full max-w-[560px] items-center gap-2 rounded-lg border px-3 text-left text-[13px] transition-colors"
+        >
+          <Search className="size-3.5 shrink-0" />
+          <span className="min-w-0 flex-1 truncate">Go to a file in {short}</span>
+          <kbd className="bg-muted rounded border px-1.5 font-mono text-[10px] leading-4">⌘K</kbd>
+        </button>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">{end}</div>
+    </header>
   );
 }
 
@@ -276,6 +426,9 @@ function Workbench({
 
 /** The repository's folders, opened one at a time (GetTree per folder, kept). The folders above where you
  *  are start open. A folder's name goes to that folder in the lens you are in; a file opens in Code. */
+/** The Explorer header names the folder you are in, as the design does ("hello/"); null at the root. */
+const folderLabel = (dir: string) => (dir ? `${dir.split("/").at(-1)}/` : null);
+
 function TreePanel({
   here,
   route,
@@ -404,16 +557,16 @@ function FolderNode(props: {
                 className="flex min-w-0 flex-1 items-center gap-1.5"
                 title={e.path}
               >
-                {folder ? (
-                  isOpen ? (
-                    <FolderOpen className="size-3.5 shrink-0 text-[var(--tone-blue)]" />
-                  ) : (
-                    <Folder className="size-3.5 shrink-0 text-[var(--tone-blue)]" />
-                  )
-                ) : (
-                  <File className="text-muted-foreground size-3.5 shrink-0" />
-                )}
-                <span className="truncate">{e.name}</span>
+                <span
+                  className={cn(
+                    "size-1.5 shrink-0 rounded-full",
+                    folder && (isOpen ? "bg-[var(--tone-blue)]" : "bg-muted-foreground/45"),
+                  )}
+                  style={folder ? undefined : { background: langTone(languageOf(e.name)) }}
+                />
+                <span className={cn("truncate", !folder && "font-mono text-[12px]")}>
+                  {e.name}
+                </span>
               </a>
               {!folder && e.lines !== undefined ? (
                 <span className="text-muted-foreground/70 font-mono text-[10.5px] tabular-nums">
@@ -440,22 +593,22 @@ function Inspector({ here, route }: { here: At; route: CodeRoute }) {
   const path = file || folderOf(route);
   return (
     <div>
-      <Sec title="Inspector">
-        <p
-          className="truncate font-mono text-[12.5px]"
-          title={path || here.repo}
-        >
-          {path || here.repo}
-        </p>
-      </Sec>
-      {file ? <FileFacts here={here} path={file} /> : null}
+      {file ? (
+        <FileFacts here={here} path={file} lines={route.view === "blob" ? route.lines : undefined} />
+      ) : (
+        <Sec title="Inspector">
+          <p className="truncate font-mono text-[12.5px]" title={path || here.repo}>
+            {path || here.repo}
+          </p>
+        </Sec>
+      )}
       <PathPulse here={here} path={path} />
     </div>
   );
 }
 
 /** One inspector section, the design canvas's `.sec` (v19): 14px by 16px, a rule below, a small-caps head. */
-function Sec({
+export function Sec({
   title,
   aside,
   children,
@@ -478,7 +631,7 @@ function Sec({
 }
 
 /** Labels and values on a 96px column, 7px apart: the design canvas's `.kv`. */
-function Kv({ rows }: { rows: [string, ReactNode][] }) {
+export function Kv({ rows }: { rows: [string, ReactNode][] }) {
   return (
     <dl className="grid grid-cols-[96px_1fr] gap-x-2 gap-y-[7px] text-[12.5px]">
       {rows.map(([k, v]) => (
@@ -501,10 +654,20 @@ export function NotYet({ what, by }: { what: string; by: string }) {
   );
 }
 
-function FileFacts({ here, path }: { here: At; path: string }) {
+/** A date as the design writes it: Jul 28, 2023. */
+const dayText = (ms: number) =>
+  new Date(ms).toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+
+/** The design's File inspector: the selected line's change (blame), the file's life (its commits), what
+ *  changes with it, and its facts. Owners are on the file page's path row. */
+function FileFacts({ here, path, lines }: { here: At; path: string; lines?: Lines }) {
   const f = useLoad(
     () => getFile(here.repo, here.commit, path),
     `${here.repo}\u0000${here.commit}\u0000${path}`,
+  );
+  const life = useLoad(
+    () => listHistory(here.repo, here.commit, path, "", 8),
+    `${here.repo}\u0000${here.commit}\u0000${path}\u0000life`,
   );
   const e = f.data?.entry;
   if (!f.data) return f.error ? <Note>{f.error}</Note> : null;
@@ -514,7 +677,7 @@ function FileFacts({ here, path }: { here: At; path: string }) {
       ).filter((k) => e[k])
     : [];
   const rows: [string, ReactNode][] = [];
-  if (e?.size !== undefined) rows.push(["Size", bytesText(Number(e.size))]);
+  if (e?.size !== undefined) rows.push(["Size", `${bytesText(Number(e.size))} · ${Number(e.size).toLocaleString("en")} bytes`]);
   if (e?.lines !== undefined) rows.push(["Lines", linesText(e.lines)]);
   if (e?.language) rows.push(["Language", e.language]);
   if (e)
@@ -523,78 +686,148 @@ function FileFacts({ here, path }: { here: At; path: string }) {
       ["Blob", <span title={e.oid}>{e.oid.slice(0, 12)}</span>],
     );
   if (e?.lastChange?.authorTime)
-    rows.push([
-      "Last change",
-      new Date(timestampMs(e.lastChange.authorTime)).toISOString().slice(0, 10),
-    ]);
+    rows.push(["Last change", dayText(timestampMs(e.lastChange.authorTime))]);
+  const most = Math.max(1, ...f.data.coChanges.map((c) => Number(c.commits)));
+  const commits = life.data?.commits ?? [];
+  const blob = (p: string) => formatCode({ view: "blob", repo: here.repo, ref: here.ref || "HEAD", path: p });
   return (
     <>
-      <Sec title="File">
-        <Kv rows={rows} />
-        {flags.length ? (
-          <div className="mt-2.5 flex flex-wrap gap-1">
-            {flags.map((k) => (
-              <Pill square key={k}>
-                {k}
-              </Pill>
-            ))}
-          </div>
-        ) : null}
-      </Sec>
-      <Sec title="Owners">
-        {f.data.owners.length ? (
-          <ul className="space-y-1 text-[12.5px]">
-            {f.data.owners.map((o) => (
-              <li
-                key={o.email || o.name}
-                className="flex justify-between gap-2"
-              >
-                <span className="truncate">{o.name}</span>
-                <span className="text-muted-foreground font-mono text-[11px]">
-                  {Number(o.commits)}
-                </span>
+      {lines ? (
+        <Sec title={lines.to > lines.from ? `Lines ${lines.from}–${lines.to}` : `Line ${lines.from}`}>
+          <NotYet what="Who last changed this line" by="Comes with GetBlame." />
+        </Sec>
+      ) : null}
+      <Sec
+        title="Its life"
+        aside={
+          commits.length ? (
+            <span className="text-muted-foreground text-[11px]">
+              {commits.length}
+              {life.data?.nextPageToken ? "+" : ""} {commits.length === 1 ? "change" : "changes"}
+            </span>
+          ) : null
+        }
+      >
+        {commits.length ? (
+          <ol className="flex flex-col gap-3">
+            {commits.map((c, i) => (
+              <li key={c.commit} className="grid grid-cols-[14px_1fr] gap-x-1.5">
+                <span
+                  className="mt-[5px] size-2 rounded-full"
+                  style={{ background: i ? "var(--muted-foreground)" : "var(--tone-teal)" }}
+                />
+                <a
+                  href={formatCode({ view: "commit", repo: here.repo, id: c.commit })}
+                  className="min-w-0 hover:underline"
+                  title={c.subject}
+                >
+                  <span className="block truncate text-[13px] font-medium">{c.subject}</span>
+                  <span className="text-muted-foreground block truncate text-[11.5px]">
+                    {c.author}
+                    {c.authorTime ? ` · ${dayText(timestampMs(c.authorTime))}` : ""} ·{" "}
+                    <span className="font-mono">{c.commit.slice(0, 7)}</span>
+                  </span>
+                </a>
               </li>
             ))}
-          </ul>
+          </ol>
+        ) : life.data || life.error ? (
+          <NotYet what="This file's history" by="Comes when the crawl indexes history." />
         ) : (
-          <NotYet
-            what="Who changed this file"
-            by="Comes with the changes table and ListAuthors."
-          />
+          <p className="text-muted-foreground text-[12px]">Reading the history…</p>
         )}
       </Sec>
-      <Sec title="Changes with">
+      <Sec title="Often changed with it">
         {f.data.coChanges.length ? (
-          <ul className="space-y-1 text-[12.5px]">
+          <ul className="flex flex-col gap-[7px] text-[12.5px]">
             {f.data.coChanges.map((c) => (
-              <li key={c.path} className="flex justify-between gap-2">
-                <a
-                  className="truncate hover:underline"
-                  href={formatCode({
-                    view: "blob",
-                    repo: here.repo,
-                    ref: here.ref || "HEAD",
-                    path: c.path,
-                  })}
-                >
+              <li key={c.path} className="flex items-center justify-between gap-2">
+                <a className="truncate font-mono text-[12px] hover:underline" title={c.path} href={blob(c.path)}>
                   {c.path}
                 </a>
-                <span className="text-muted-foreground font-mono text-[11px]">
-                  {Number(c.commits)}
+                <span className="text-muted-foreground flex shrink-0 items-center gap-1.5 text-[11.5px] tabular-nums">
+                  <span className="bg-[var(--tone-blue)] h-1.5 rounded-sm" style={{ width: 4 + (14 * Number(c.commits)) / most }} />
+                  {Number(c.commits)} {Number(c.commits) === 1 ? "time" : "times"}
                 </span>
               </li>
             ))}
           </ul>
         ) : (
-          <NotYet
-            what="Files changed together"
-            by="Comes with the changes table."
-          />
+          <NotYet what="Files changed together" by="Comes with the changes table." />
         )}
+      </Sec>
+      <Sec
+        title="File"
+        aside={
+          flags.length ? (
+            <span className="flex gap-1">
+              {flags.map((k) => (
+                <Pill square key={k}>
+                  {k}
+                </Pill>
+              ))}
+            </span>
+          ) : null
+        }
+      >
+        <Kv rows={rows} />
       </Sec>
     </>
   );
 }
+
+/** The design's Outline under the Explorer: what the open file declares, each a link to its line; the
+ *  declaration holding the selected line is marked. */
+function Outline({ here, path, lines }: { here: At; path: string; lines?: Lines }) {
+  const lang = languageOf(path);
+  const t = useLoad(
+    () => readFile(here.repo, here.ref || "HEAD", path),
+    `${here.repo}\u0000${here.ref}\u0000${path}\u0000outline`,
+  );
+  const syms = useMemo(() => (t.data?.text != null ? outlineOf(t.data.text, lang) : []), [t.data, lang]);
+  if (!syms.length) return null;
+  const at = lines?.from ?? 0;
+  let mark = -1;
+  syms.forEach((s, i) => at && s.line <= at && (mark = i));
+  return (
+    <div className="flex max-h-[42%] min-h-0 shrink-0 flex-col border-t">
+      <div className="flex h-9 shrink-0 items-center justify-between px-3.5">
+        <span className={EYEBROW}>Outline</span>
+        <span className="text-muted-foreground truncate font-mono text-[10.5px]">{path.split("/").pop()}</span>
+      </div>
+      <ul className="min-h-0 flex-1 overflow-auto pb-2">
+        {syms.map((s, i) => (
+          <li key={`${s.line} ${s.name}`}>
+            <a
+              href={formatCode({ view: "blob", repo: here.repo, ref: here.ref || "HEAD", path, lines: { from: s.line, to: s.line } })}
+              className={cn(
+                "grid h-[26px] grid-cols-[40px_1fr_auto] items-center gap-1.5 px-3.5 font-mono text-[12px]",
+                i === mark ? "bg-accent text-foreground" : "hover:bg-accent/60",
+              )}
+            >
+              <span className="text-[10.5px]" style={{ color: KIND_TONE[s.kind] ?? "var(--muted-foreground)" }}>
+                {s.kind}
+              </span>
+              <span className="truncate">{s.name}</span>
+              <span className="text-muted-foreground/70 text-[10.5px] tabular-nums">{s.line}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+const KIND_TONE: Record<string, string> = {
+  pkg: "var(--tone-blue)",
+  func: "var(--tone-blue)",
+  method: "var(--tone-blue)",
+  class: "var(--tone-teal)",
+  type: "var(--tone-teal)",
+  var: "var(--brand-amber)",
+  const: "var(--tone-violet)",
+  target: "var(--tone-green)",
+};
 
 /** The months of a path's activity to now, from GetActivity. Shared by the inspector, the time bar and Overview. */
 export function useMonths(here: At, path: string) {
@@ -735,7 +968,7 @@ const monthLine = (m: Month) =>
  *  marker at now. The design canvas's time bar (v19): a 150px label block, 38px bars, year segments, a Now
  *  chip. Moving through time needs the history the lake does not hold yet; until then the bar reads, it
  *  does not travel. */
-function TimeBar({ here }: { here: At }) {
+function TimeBar({ here, lens, file }: { here: At; lens: LensId; file: boolean }) {
   const { months, error } = useMonths(here, here.path);
   const [hover, setHover] = useState<Month | null>(null);
   const years = useMemo(() => {
@@ -749,22 +982,39 @@ function TimeBar({ here }: { here: At }) {
   }, [months]);
   return (
     <div
-      className="flex h-[78px] shrink-0 items-stretch gap-4 border-t px-4 py-2.5"
+      className="flex h-full items-stretch gap-4 px-4 py-2.5"
       aria-label="Time bar"
     >
       <div className="flex w-[150px] shrink-0 flex-col justify-center gap-1">
-        <span className="text-[12px] font-semibold">Commits per month</span>
+        <span className="text-[12.5px] font-semibold">
+          {lens === "city"
+            ? "Rebuild the city at"
+            : file
+              ? "This file in time"
+              : "Commits per month"}
+        </span>
         <span
           className="text-muted-foreground truncate font-mono text-[10.5px]"
           title={here.commit}
         >
           {hover
             ? monthLine(hover)
-            : `Showing now · ${here.commit.slice(0, 7)}`}
+            : `Now · ${here.commit.slice(0, 7)}`}
         </span>
         <span className="text-muted-foreground truncate text-[10.5px]">
           {here.path || "whole repository"}
         </span>
+      </div>
+      <div className="flex shrink-0 items-center">
+        <button
+          type="button"
+          disabled
+          title="Playing through time needs each month's tree in the lake (not there yet)"
+          aria-label="Play through time"
+          className="flex size-8 items-center justify-center rounded-lg border opacity-60"
+        >
+          <Play className="size-3.5 fill-current" />
+        </button>
       </div>
       <div className="relative flex min-w-0 flex-1 flex-col justify-end">
         {months?.length && months.some((m) => m.commits) ? (
@@ -793,7 +1043,7 @@ function TimeBar({ here }: { here: At }) {
         )}
       </div>
       <div className="flex shrink-0 items-center">
-        <span className="inline-flex h-6 items-center rounded-md border border-[var(--brand-amber)]/50 px-2 font-mono text-[11px] text-[var(--brand-amber)]">
+        <span className="bg-foreground text-background inline-flex h-7 items-center rounded-lg px-2.5 text-[12px] font-medium">
           Now
         </span>
       </div>
@@ -801,8 +1051,19 @@ function TimeBar({ here }: { here: At }) {
   );
 }
 
-function StatusBar({ here, lens }: { here: At; lens: LensId }) {
-  const repos = useSourceLoad(listRepositories, "repos");
+function StatusBar({
+  here,
+  lens,
+  branch,
+  lake: repos,
+  blob,
+}: {
+  here: At;
+  lens: LensId;
+  branch?: string;
+  blob: { path: string; lines?: Lines } | null;
+  lake: { data?: { name: string; lastSnapshot?: string }[] | null; error?: string | null };
+}) {
   const r = repos.data?.find((x) => x.name === here.repo);
   const files = useLoad(
     () =>
@@ -812,7 +1073,7 @@ function StatusBar({ here, lens }: { here: At; lens: LensId }) {
     `${here.repo}\u0000${here.commit}\u0000count`,
   );
   return (
-    <footer className="text-muted-foreground flex h-7 shrink-0 items-center gap-[18px] overflow-hidden border-t px-4 font-mono text-[11px] whitespace-nowrap">
+    <footer className="bg-card text-muted-foreground col-span-2 flex min-w-0 items-center gap-[18px] overflow-hidden border-t px-4 font-mono text-[11px] whitespace-nowrap">
       {repos.error ? (
         <span
           className="text-destructive flex items-center gap-1.5"
@@ -830,7 +1091,7 @@ function StatusBar({ here, lens }: { here: At; lens: LensId }) {
         </span>
       )}
       <span>{here.repo}</span>
-      <span>{shortRef(here.ref || r?.defaultBranch || "HEAD")}</span>
+      <span>{shortRef(here.ref || branch || "HEAD")}</span>
       {here.commit ? (
         <a
           href={formatCode({
@@ -848,7 +1109,15 @@ function StatusBar({ here, lens }: { here: At; lens: LensId }) {
       {files.data ? (
         <span>{Number(files.data.total).toLocaleString("en")} files</span>
       ) : null}
-      <span className="ml-auto">⌘P go to file · ⌥1–7 lenses</span>
+      {blob ? <span className="text-foreground/80">{blob.path}</span> : null}
+      {blob?.lines ? (
+        <span>
+          Ln {blob.lines.from}
+          {blob.lines.to > blob.lines.from ? `–${blob.lines.to}` : ""}
+        </span>
+      ) : null}
+      <span className="ml-auto">⌘K go to file · ⌥1–7 lenses</span>
+      {blob ? <span>{languageOf(blob.path)}</span> : null}
       <span>{RAIL.find((l) => l.id === lens)?.label}</span>
     </footer>
   );
@@ -965,7 +1234,7 @@ function GoToFile({ here, onClose }: { here: At; onClose: () => void }) {
   );
 }
 
-/** Go to file on ⌘P or `t`, and a lens on ⌥1 to ⌥7, in the order of the rail. */
+/** Go to file on ⌘K, ⌘P or `t`, and a lens on ⌥1 to ⌥7, in the order of the rail. */
 function useWorkbenchKeys(go: (lens: LensId) => void) {
   const [finding, setFinding] = useState(false);
   useEffect(() => {
@@ -976,7 +1245,7 @@ function useWorkbenchKeys(go: (lens: LensId) => void) {
       if (e.defaultPrevented) return;
       const mod = e.metaKey || e.ctrlKey;
       if (
-        (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "p") ||
+        (mod && !e.shiftKey && !e.altKey && /^[pk]$/.test(e.key.toLowerCase())) ||
         (!mod && !e.altKey && e.key === "t" && !typing(e.target))
       ) {
         e.preventDefault();
@@ -993,7 +1262,11 @@ function useWorkbenchKeys(go: (lens: LensId) => void) {
     addEventListener("keydown", on);
     return () => removeEventListener("keydown", on);
   }, [go]);
-  return { finding, close: useCallback(() => setFinding(false), []) };
+  return {
+    finding,
+    open: useCallback(() => setFinding(true), []),
+    close: useCallback(() => setFinding(false), []),
+  };
 }
 
 export type { AtRoute };

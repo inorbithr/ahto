@@ -94,8 +94,225 @@ async function packFor(f: Lang): Promise<Extension> {
       return stream((await import("@codemirror/legacy-modes/mode/protobuf")).protobuf);
     case "powershell":
       return stream((await import("@codemirror/legacy-modes/mode/powershell")).powerShell);
+    case "gomod":
+      return stream(GOMOD);
+    case "gosum":
+      return stream(GOSUM);
+    case "makefile":
+      return stream(makefile((await import("@codemirror/legacy-modes/mode/shell")).shell));
+    case "gotmpl":
+      return stream(goTemplate((await import("@codemirror/legacy-modes/mode/xml")).html));
+    case "text":
+      return stream(TEXT);
+    case "asm":
+      return stream((await import("@codemirror/legacy-modes/mode/gas")).gas);
+    case "perl":
+      return stream((await import("@codemirror/legacy-modes/mode/perl")).perl);
+    case "haskell":
+      return stream((await import("@codemirror/legacy-modes/mode/haskell")).haskell);
+    case "clojure":
+      return stream((await import("@codemirror/legacy-modes/mode/clojure")).clojure);
+    case "erlang":
+      return stream((await import("@codemirror/legacy-modes/mode/erlang")).erlang);
+    case "groovy":
+      return stream((await import("@codemirror/legacy-modes/mode/groovy")).groovy);
+    case "julia":
+      return stream((await import("@codemirror/legacy-modes/mode/julia")).julia);
+    case "r":
+      return stream((await import("@codemirror/legacy-modes/mode/r")).r);
+    case "latex":
+      return stream((await import("@codemirror/legacy-modes/mode/stex")).stex);
+    case "vb":
+      return stream((await import("@codemirror/legacy-modes/mode/vb")).vb);
+    case "verilog":
+      return stream((await import("@codemirror/legacy-modes/mode/verilog")).verilog);
+    case "tcl":
+      return stream((await import("@codemirror/legacy-modes/mode/tcl")).tcl);
+    case "elm":
+      return stream((await import("@codemirror/legacy-modes/mode/elm")).elm);
+    case "d":
+      return stream((await import("@codemirror/legacy-modes/mode/d")).d);
+    case "pascal":
+      return stream((await import("@codemirror/legacy-modes/mode/pascal")).pascal);
+    case "fortran":
+      return stream((await import("@codemirror/legacy-modes/mode/fortran")).fortran);
+    case "sass":
+      return stream((await import("@codemirror/legacy-modes/mode/sass")).sass);
+    case "dart":
+      return stream((await import("@codemirror/legacy-modes/mode/clike")).dart);
+    case "objectivec":
+      return stream((await import("@codemirror/legacy-modes/mode/clike")).objectiveC);
+    case "ocaml":
+      return stream((await import("@codemirror/legacy-modes/mode/mllike")).oCaml);
+    case "fsharp":
+      return stream((await import("@codemirror/legacy-modes/mode/mllike")).fSharp);
+    case "properties":
+      return stream((await import("@codemirror/legacy-modes/mode/properties")).properties);
+    case "cmake":
+      return stream((await import("@codemirror/legacy-modes/mode/cmake")).cmake);
+    case "jinja":
+      return stream((await import("@codemirror/legacy-modes/mode/jinja2")).jinja2);
+    case "crystal":
+      return stream((await import("@codemirror/legacy-modes/mode/crystal")).crystal);
+    case "coffeescript":
+      return stream((await import("@codemirror/legacy-modes/mode/coffeescript")).coffeeScript);
+    case "scheme":
+      return stream((await import("@codemirror/legacy-modes/mode/scheme")).scheme);
+    case "lisp":
+      return stream((await import("@codemirror/legacy-modes/mode/commonlisp")).commonLisp);
   }
 }
+
+// ── ahto's own small parsers (2026-11-23) ──────────────────────────────────────────────────────────────────
+// Stream parsers return the legacy token names StreamLanguage maps to Lezer tags: keyword, string, number,
+// comment, def, variable-2, meta, link, header, atom, operator, bracket.
+
+/** A version like v1.2.3, v0.0.0-20240101-abcdef or a Go version 1.22.0. */
+const VERSION = /^v?\d+(\.\d+)*([-+][\w.+-]*)?(\/go\.mod)?/;
+
+/** go.mod and go.work: the directives as keywords, module paths as definitions, versions as numbers. */
+const GOMOD: StreamParser<{ start: boolean }> = {
+  name: "gomod",
+  startState: () => ({ start: true }),
+  token(s, st) {
+    if (s.sol()) st.start = true;
+    if (s.eatSpace()) return null;
+    if (s.match("//")) {
+      s.skipToEnd();
+      return "comment";
+    }
+    const first = st.start;
+    st.start = false;
+    if (first && s.match(/^(module|go|toolchain|require|replace|exclude|retract|use|godebug|tool|ignore)\b/))
+      return "keyword";
+    if (s.match(/^[()]/)) return "bracket";
+    if (s.match("=>")) return "operator";
+    if (s.match(VERSION)) return "number";
+    if (s.match(/^"([^"\\]|\\.)*"?/) || s.match(/^`[^`]*`?/)) return "string";
+    if (s.match(/^[\w.~/-]+/)) return "def";
+    s.next();
+    return null;
+  },
+};
+
+/** go.sum: path, version and the h1: hash. */
+const GOSUM: StreamParser<{ col: number }> = {
+  name: "gosum",
+  startState: () => ({ col: 0 }),
+  token(s, st) {
+    if (s.sol()) st.col = 0;
+    if (s.eatSpace()) return null;
+    const col = st.col++;
+    if (s.match(/^\S+/)) return col === 0 ? "def" : col === 1 ? "number" : "string";
+    s.next();
+    return null;
+  },
+};
+
+/** A Makefile: targets as definitions, variables as properties, directives as keywords, recipes as shell. */
+function makefile<T>(sh: StreamParser<T>): StreamParser<{ recipe: boolean; sh: T }> {
+  return {
+    name: "makefile",
+    startState: () => ({ recipe: false, sh: sh.startState!(2) }),
+    copyState: (st) => ({ recipe: st.recipe, sh: sh.copyState ? sh.copyState(st.sh) : { ...st.sh } }),
+    token(s, st) {
+      if (s.sol()) {
+        st.recipe = s.peek() === "\t";
+        if (st.recipe) st.sh = sh.startState!(2);
+      }
+      if (st.recipe) {
+        if (s.match(/^\$[({][\w.-]+[)}]/) || s.match(/^\$[@<^?*%]/)) return "variable-2";
+        return sh.token(s, st.sh);
+      }
+      if (s.eatSpace()) return null;
+      if (s.match("#")) {
+        s.skipToEnd();
+        return "comment";
+      }
+      if (s.sol() && s.match(/^(-?include|ifeq|ifneq|ifdef|ifndef|else|endif|define|endef|export|unexport|override|vpath)\b/))
+        return "keyword";
+      if (s.sol() && s.match(/^[\w.%/$(){}-]+(?=\s*::?(?!=))/)) return "def";
+      if (s.sol() && s.match(/^[\w.-]+(?=\s*(\?|:|\+|!)?=)/)) return "propertyName";
+      if (s.match(/^\$[({][\w.-]+[)}]/) || s.match(/^\$[@<^?*%]/)) return "variable-2";
+      if (s.match(/^\$\((\w+)/)) return "builtin";
+      if (s.match(/^(::?=|\?=|\+=|!=|=|::?)/)) return "operator";
+      if (s.match(/^"([^"\\]|\\.)*"?/) || s.match(/^'[^']*'?/)) return "string";
+      s.next();
+      return null;
+    },
+  };
+}
+
+const TMPL_KEYWORD = /^(if|else|end|range|with|define|template|block|break|continue|nil|true|false|and|or|not|len|index|slice|print|printf|println|html|js|urlquery|call|eq|ne|lt|le|gt|ge)\b/;
+
+/** A Go template (text/template or html/template): {{ actions }} coloured, the text around them as HTML. The
+ *  outer parser sees a line cut at the next {{, the way CodeMirror 5's multiplex mode did. */
+function goTemplate<T>(outer: StreamParser<T>): StreamParser<{ inAction: boolean; html: T }> {
+  return {
+    name: "gotmpl",
+    startState: () => ({ inAction: false, html: outer.startState!(2) }),
+    copyState: (st) => ({ inAction: st.inAction, html: outer.copyState ? outer.copyState(st.html) : { ...st.html } }),
+    token(s, st) {
+      if (!st.inAction) {
+        if (s.match("{{")) {
+          st.inAction = true;
+          s.match("-");
+          return "meta";
+        }
+        const at = s.string.indexOf("{{", s.pos);
+        if (at < 0) return outer.token(s, st.html);
+        const whole = s.string;
+        s.string = whole.slice(0, at);
+        try {
+          return outer.token(s, st.html);
+        } finally {
+          s.string = whole;
+        }
+      }
+      if (s.match(/^-?}}/)) {
+        st.inAction = false;
+        return "meta";
+      }
+      if (s.eatSpace()) return null;
+      if (s.match("/*")) {
+        if (!s.skipTo("*/")) s.skipToEnd();
+        else s.match("*/");
+        return "comment";
+      }
+      if (s.match(TMPL_KEYWORD)) return "keyword";
+      if (s.match(/^"([^"\\]|\\.)*"?/) || s.match(/^`[^`]*`?/)) return "string";
+      if (s.match(/^\$[\w]*/)) return "variable-2";
+      if (s.match(/^\.[\w.]*/)) return "propertyName";
+      if (s.match(/^-?\d+(\.\d+)?/)) return "number";
+      if (s.match(/^(:=|=|\|)/)) return "operator";
+      if (s.match(/^\w+/)) return "variable";
+      s.next();
+      return null;
+    },
+  };
+}
+
+/** Plain text (LICENSE, PATENTS, notes): links, e-mail addresses, years and numbers, quotes and the lines that
+ *  read as headings (all capitals, or underlined with === or ---). */
+const TEXT: StreamParser<null> = {
+  name: "text",
+  startState: () => null,
+  token(s) {
+    if (s.sol() && s.match(/^\s*([=\-~*#]{3,})\s*$/)) return "comment";
+    // A short all-capitals line is a heading; the long ones (a licence's disclaimer) are just shouting.
+    if (s.sol() && s.match(/^\s*[A-Z][A-Z0-9 ,.'&()/-]{3,40}:?\s*$/)) return "header";
+    if (s.sol() && s.match(/^\s*#+\s.*$/)) return "header";
+    if (s.match(/^(https?|ftp):\/\/[^\s<>()"']+[^\s<>()"'.,;:]/) || s.match(/^www\.[^\s<>()"']+[^\s<>()"'.,;:]/))
+      return "link";
+    if (s.match(/^[\w.+-]+@[\w-]+(\.[\w-]+)+/)) return "link";
+    if (s.match(/^"[^"\n]{1,200}"/) || s.match(/^“[^”\n]{1,200}”/)) return "string";
+    if (s.match(/^\(c\)|^©/i)) return "atom";
+    if (s.match(/^\d+([.,]\d+)*\b/)) return "number";
+    if (s.match(/^[A-Za-z_][\w'-]*/)) return null;
+    s.next();
+    return null;
+  },
+};
 
 function languageIn(ext: Extension): Language | null {
   if (ext instanceof Language) return ext;

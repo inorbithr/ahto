@@ -73,6 +73,8 @@ function inline(s: string, inLink = false): string {
   let last = 0;
   // A regex per call: the recursion below would reset a shared one's position.
   const re = new RegExp(INLINE.source, "g");
+  // A badge, [![alt](image)](href), reads as a link named by the image's description (images are never fetched).
+  s = s.replace(/\[!\[([^\]]*)\]\([^)]*\)\]\(/g, (_, alt: string) => `[${alt || "image"}](`);
   for (let m = re.exec(s); m; m = re.exec(s)) {
     out += esc(s.slice(last, m.index));
     last = m.index + m[0].length;

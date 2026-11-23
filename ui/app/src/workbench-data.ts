@@ -74,6 +74,23 @@ export function languageOf(path: string, lake = ""): string {
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : name;
 }
 
+/** Language tones, shared by City and the file tabs: Go in the design's blue, the rest set apart from it. */
+const LANG_TONE: Record<string, string> = {
+  go: "#3b82f6",
+  gomod: "#3b82f6",
+  gosum: "#3b82f6",
+  markdown: "#64748b",
+  html: "#0891b2",
+  gotmpl: "#0891b2",
+  css: "#6366f1",
+  javascript: "#7c86a8",
+  typescript: "#38bdf8",
+  python: "#4f7fbf",
+  shell: "#5b6b8c",
+  yaml: "#6d6aa8",
+};
+export const langTone = (lang: string) => LANG_TONE[lang] ?? "#4b5563";
+
 /** The part of `path` right under `base` ("" is the root): its top folder, or the file itself. */
 export function childOf(path: string, base: string): { name: string; folder: boolean } | null {
   const pre = base ? `${base}/` : "";
@@ -112,4 +129,62 @@ export function languageMix(files: FileStat[]): { lang: string; files: number; l
     by.set(lang, g);
   }
   return [...by.values()].sort((a, b) => b.lines - a.lines || b.files - a.files);
+}
+
+/** A Markdown heading as it reads: links and images keep their text, code and emphasis lose their marks. */
+const plainHeading = (h: string) =>
+  h
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[`*_]+/g, "")
+    .trim();
+
+/** One entry of a file's outline: what it is (pkg, func, type, var, const, class, h1…), its name and line. */
+export type Symbol = { kind: string; name: string; line: number };
+
+/** A file's outline from its text, by a few lines of patterns per language (no parser, so it stays cheap on
+ *  every file): Go declarations, JS/TS and Python definitions, Markdown headings, Makefile targets. A
+ *  language without patterns has no outline. */
+export function outlineOf(text: string, lang: string): Symbol[] {
+  const out: Symbol[] = [];
+  const lines = text.split("\n");
+  let block = ""; // Go: inside `var (`, `const (` or `type (`
+  let fence = false; // Markdown: inside a ``` fence
+  lines.forEach((raw, i) => {
+    const l = raw.replace(/\r$/, "");
+    const line = i + 1;
+    const add = (kind: string, name: string) => out.push({ kind, name, line });
+    let m: RegExpMatchArray | null;
+    switch (lang) {
+      case "go":
+        if (block) {
+          if (/^\)/.test(l)) block = "";
+          else if ((m = l.match(/^\t(\w+)/)) && m[1] !== "_") add(block, m[1]);
+        } else if ((m = l.match(/^package (\w+)/))) add("pkg", m[1]);
+        else if ((m = l.match(/^func (?:\(\s*\w*\s*\*?(\w+)(?:\[[^\]]*\])?\s*\)\s*)?(\w+)/))) add("func", m[1] ? `${m[1]}.${m[2]}()` : `${m[2]}()`);
+        else if ((m = l.match(/^(var|const|type) \($/))) block = m[1];
+        else if ((m = l.match(/^(var|const|type) (\w+)/)) && m[2] !== "_") add(m[1], m[2]);
+        break;
+      case "javascript":
+      case "typescript":
+      case "jsx":
+      case "tsx":
+        if ((m = l.match(/^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\*?\s+(\w+)/))) add("func", `${m[1]}()`);
+        else if ((m = l.match(/^(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+(\w+)/))) add("class", m[1]);
+        else if ((m = l.match(/^(?:export\s+)?(?:interface|type)\s+(\w+)/))) add("type", m[1]);
+        else if ((m = l.match(/^(?:export\s+)?(?:const|let|var)\s+(\w+)/))) add("const", m[1]);
+        break;
+      case "python":
+        if ((m = l.match(/^(\s*)(?:async\s+)?def\s+(\w+)/))) add(m[1] ? "method" : "func", `${m[2]}()`);
+        else if ((m = l.match(/^class\s+(\w+)/))) add("class", m[1]);
+        break;
+      case "markdown":
+        if (/^\s*(```|~~~)/.test(l)) fence = !fence;
+        else if (!fence && (m = l.match(/^(#{1,4})\s+(.+?)\s*#*$/))) add(`h${m[1].length}`, plainHeading(m[2]));
+        break;
+      case "makefile":
+        if ((m = l.match(/^([\w.%/-]+)\s*::?(?!=)/)) && !m[1].startsWith(".")) add("target", m[1]);
+        break;
+    }
+  });
+  return out;
 }

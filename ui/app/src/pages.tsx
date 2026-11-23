@@ -13,6 +13,10 @@ export function useActions(node: ReactNode, deps: unknown[]) {
   useEffect(() => () => set(null), [set]);
 }
 
+/** The app's top-right controls (actions, Live, the gateway, the bell, Help), for a page that draws its own
+ *  top bar instead of the Frame's: the workbench at a repository (design artifact, project/*.dc.html). */
+export const ShellEnd = createContext<ReactNode>(null);
+
 /** A clock for "3 minutes ago", ticking every 30 s. */
 export function useNow() {
   const [now, setNow] = useState(Date.now);

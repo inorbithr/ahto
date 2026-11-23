@@ -15,6 +15,12 @@ export const LANGS = [
   "toml", "json", "yaml", "markdown", "shell", "rust", "python", "javascript", "typescript", "go", "java",
   "c", "cpp", "csharp", "kotlin", "scala", "sql", "css", "scss", "html", "xml", "diff", "dockerfile", "ruby",
   "swift", "lua", "nginx", "protobuf", "powershell",
+  // ahto, 2026-11-23: every file in a repository is coloured (PRD 0002 chunk 8). The first five are
+  // small parsers of our own in code-highlight-parse.ts; the rest are CodeMirror's legacy modes.
+  "gomod", "gosum", "gotmpl", "makefile", "text",
+  "asm", "perl", "haskell", "clojure", "erlang", "groovy", "julia", "r", "latex", "vb", "verilog", "tcl",
+  "elm", "d", "pascal", "fortran", "sass", "dart", "objectivec", "ocaml", "fsharp", "properties", "cmake",
+  "jinja", "crystal", "coffeescript", "scheme", "lisp",
 ] as const;
 export type Lang = (typeof LANGS)[number];
 
@@ -98,14 +104,52 @@ const ALIAS: Record<string, Lang> = {
   rb: "ruby", ruby: "ruby", swift: "swift", lua: "lua", nginx: "nginx", proto: "protobuf", protobuf: "protobuf",
   ps1: "powershell", powershell: "powershell", pwsh: "powershell",
   env: "shell", dotenv: "shell", ini: "toml", cfg: "toml", conf: "toml",
+  // ahto, 2026-11-23: the names and extensions a repository holds beyond eye's fences.
+  "go.mod": "gomod", "go.work": "gomod", gomod: "gomod", "go.sum": "gosum", "go.work.sum": "gosum", gosum: "gosum",
+  tmpl: "gotmpl", gotmpl: "gotmpl", gohtml: "gotmpl", tpl: "gotmpl",
+  makefile: "makefile", gnumakefile: "makefile", make: "makefile", mk: "makefile", mak: "makefile",
+  txt: "text", text: "text", license: "text", licence: "text", patents: "text", authors: "text",
+  contributors: "text", notice: "text", copying: "text", codeowners: "text", rst: "text", adoc: "text",
+  gitignore: "shell", dockerignore: "shell", gitattributes: "shell", gitmodules: "toml", editorconfig: "toml",
+  bash_profile: "shell", bashrc: "shell", zshrc: "shell", profile: "shell", envrc: "shell",
+  s: "asm", asm: "asm", bzl: "python", bazel: "python", build: "python", workspace: "python", star: "python",
+  pyi: "python", pyw: "python", gyp: "python",
+  pl: "perl", pm: "perl", perl: "perl", hs: "haskell", haskell: "haskell", clj: "clojure", cljs: "clojure",
+  cljc: "clojure", edn: "clojure", erl: "erlang", hrl: "erlang", ex: "ruby", exs: "ruby", groovy: "groovy",
+  gradle: "groovy", jenkinsfile: "groovy", jl: "julia", r: "r", tex: "latex", sty: "latex", latex: "latex",
+  vb: "vb", bas: "vb", v: "verilog", sv: "verilog", svh: "verilog", tcl: "tcl", elm: "elm", d: "d",
+  pas: "pascal", pp: "pascal", f: "fortran", f90: "fortran", f95: "fortran", for: "fortran",
+  dart: "dart", m: "objectivec", mm: "objectivec", ml: "ocaml", mli: "ocaml", fs: "fsharp", fsx: "fsharp",
+  properties: "properties", cmake: "cmake", "cmakelists.txt": "cmake", j2: "jinja", jinja: "jinja",
+  jinja2: "jinja", cr: "crystal", coffee: "coffeescript", scm: "scheme", ss: "scheme", rkt: "scheme",
+  lisp: "lisp", el: "lisp", cl: "lisp", tf: "toml", hcl: "toml", gql: "sql", graphql: "sql",
+  mod: "gomod", sum: "gosum", lock: "toml", csv: "text", tsv: "text", log: "text",
+  zig: "c", ino: "cpp", cu: "cpp", glsl: "c", hlsl: "c", m4: "shell", awk: "shell", fish: "shell",
+  ksh: "shell", bats: "shell", bat: "powershell", cmd: "powershell", psm1: "powershell",
+  rake: "ruby", gemspec: "ruby", gemfile: "ruby", rakefile: "ruby", podfile: "ruby", vagrantfile: "ruby",
+  mdx: "markdown", rmd: "markdown", astro: "html", xsd: "xml", xsl: "xml", wsdl: "xml",
+  csproj: "xml", props: "xml", targets: "xml", "web.config": "xml", resx: "xml", storyboard: "xml",
+  webmanifest: "json", babelrc: "json", eslintrc: "json", prettierrc: "json", ipynb: "json", har: "json",
+  "package.json": "json", "tsconfig.json": "json", "cargo.lock": "toml", "pipfile": "toml",
+  procfile: "shell", "requirements.txt": "shell", "dockerfile.dev": "dockerfile",
 };
 
-/** The language a fence's info word or a file's name names (toml, json, SKILL.md, a.toml); null for plain or unknown. */
+/** The language a fence's info word or a file's name names (toml, json, SKILL.md, a.toml, go.mod, src/Makefile);
+ *  null for plain or unknown. */
 export function codeLang(name: string | undefined): Lang | null {
-  const n = (name ?? "").trim().toLowerCase();
+  const n = (name ?? "").trim().toLowerCase().replace(/^.*\//, "");
   if (!n) return null;
-  return ALIAS[n] ?? ALIAS[n.slice(n.lastIndexOf(".") + 1)] ?? null;
+  if (ALIAS[n]) return ALIAS[n];
+  if (n.startsWith("dockerfile") || n.endsWith(".dockerfile")) return "dockerfile";
+  if (n.startsWith("makefile")) return "makefile";
+  if (n.startsWith(".env")) return "shell";
+  const bare = n.replace(/^\./, "");
+  return ALIAS[bare] ?? ALIAS[n.slice(n.lastIndexOf(".") + 1)] ?? null;
 }
+
+/** The language a repository file is coloured in: its own (codeLang), else plain text with its links, numbers
+ *  and quotes picked out, so every file in the code browser has colour (ahto, 2026-11-23). */
+export const fileLang = (name: string | undefined): Lang => codeLang(name) ?? "text";
 
 type Parse = typeof import("./code-highlight-parse.ts");
 let parse: Parse | null = null;
