@@ -211,6 +211,13 @@ heavily compressed Parquet, for DuckDB to query fast. Decided:
    `tree` (treemap city); the scene in the UI (ahto-ui session). Benchmark B9 on golang/go:
    `tree` at head, view answered under 300 ms cold and 0 requests on repeat, first frame
    under 1 s, orbit at 60 frames per second on an Apple M4 Pro.
+   - **Todo (owner, 2026-11-23): the code city in the local UI.** The owner saw the
+     feasibility screenshot of golang/go and wants the same city as a page of the local UI
+     (`ui/app`, the ahto-ui session's). Starting point: the throwaway spike in
+     `atlas/spikes/0006-code-city/` (`index.html`: three 0.187.0, one instanced mesh read from
+     Arrow; `layout/`: the Go treemap that moves into `src/query/views/` in this chunk). Colour by
+     language, height by lines, click a box to open the file; later height or colour by churn
+     and age once the per-path churn table exists (RFC 0005 chunk 2).
 2. **G2, more views and motion.** `ownership`, `refs`; worker re-layout; level of detail;
    flights and tours.
 3. **D1, generated diagrams, read-only.** Generator for architecture, ownership and refs;

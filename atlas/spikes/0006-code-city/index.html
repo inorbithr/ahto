@@ -1,0 +1,170 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Code city</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0f1115; color: #e6e6e6; font: 13px system-ui, sans-serif; overflow: hidden; }
+  #hud { position: fixed; left: 12px; top: 10px; pointer-events: none; white-space: pre; }
+  #tip { position: fixed; padding: 3px 6px; background: #000c; border-radius: 4px; pointer-events: none; display: none; }
+</style>
+<script src="web/node_modules/apache-arrow/Arrow.es2015.min.js"></script>
+<script type="importmap">
+{ "imports": {
+  "three": "./web/node_modules/three/build/three.module.js",
+  "three/addons/": "./web/node_modules/three/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="hud"></div><div id="tip"></div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const params = new URLSearchParams(location.search);
+const src = params.get('f') || 'city.arrow';
+const colorBy = params.get('color') || 'language';
+const marks = {};
+const mark = (k) => { marks[k] = performance.now(); };
+
+// Fetch and decode the Arrow stream.
+const buf = await (await fetch(src)).arrayBuffer();
+mark('fetch');
+const table = Arrow.tableFromIPC(new Uint8Array(buf));
+const col = (n) => table.getChild(n);
+// Float32 columns come straight out as typed arrays (one batch from the Go writer).
+const f32 = (n) => col(n).data.length === 1 ? col(n).data[0].values : Float32Array.from(col(n).toArray());
+const X = f32('x'), Y = f32('y'), Z = f32('z'), W = f32('w'), D = f32('d'), H = f32('h');
+const kind = col('kind').toArray(), depth = col('depth').toArray(), churn = col('churn').toArray();
+const lang = col('language');
+const langIdx = lang.data[0].values;          // dictionary indices (int16)
+const langValid = (i) => lang.isValid(i);
+const n = table.numRows;
+mark('decode');
+
+// Instance matrices: scale (w, h, d) then translate (x, y, z), column major.
+const m = new Float32Array(n * 16);
+for (let i = 0; i < n; i++) {
+  const o = i * 16;
+  m[o] = W[i]; m[o + 5] = H[i]; m[o + 10] = D[i];
+  m[o + 12] = X[i]; m[o + 13] = Y[i]; m[o + 14] = Z[i]; m[o + 15] = 1;
+}
+// Colours: a hashed hue per language, or churn on a log ramp; directories grey by depth.
+const c = new Float32Array(n * 3);
+const tmp = new THREE.Color();
+let maxChurn = 1;
+for (let i = 0; i < n; i++) if (churn[i] > maxChurn) maxChurn = churn[i];
+for (let i = 0; i < n; i++) {
+  if (kind[i] === 1) { const g = 0.14 + 0.04 * Math.min(depth[i], 6); tmp.setRGB(g, g, g + 0.02); }
+  else if (colorBy === 'churn') { const t = Math.log1p(churn[i]) / Math.log1p(maxChurn); tmp.setHSL(0.62 - 0.62 * t, 0.85, 0.35 + 0.25 * t); }
+  else if (langValid(i)) { const h = ((langIdx[i] * 0.618034) % 1); tmp.setHSL(h, 0.65, 0.55); }
+  else tmp.setRGB(0.5, 0.5, 0.5);
+  tmp.toArray(c, i * 3);
+}
+mark('buffers');
+const geom = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+const mat = new THREE.MeshLambertMaterial();
+const mesh = new THREE.InstancedMesh(geom, mat, n);
+mesh.instanceMatrix = new THREE.InstancedBufferAttribute(m, 16);
+mesh.instanceColor = new THREE.InstancedBufferAttribute(c, 3);
+mesh.computeBoundingSphere();
+mesh.computeBoundingBox();
+mark('bounds');
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0f1115);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x404050, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(-400, 1000, 300); scene.add(sun);
+scene.add(mesh);
+const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 1, 20000);
+camera.position.set(-250, 750, 1350);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(500, 0, 500);
+controls.update();
+mark('mesh');
+
+const gl = renderer.getContext();
+const render = () => renderer.render(scene, camera);
+render(); gl.finish();
+mark('render');
+await new Promise((r) => requestAnimationFrame(() => r()));
+mark('frame');
+
+controls.addEventListener('change', render);   // render on demand
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); render(); });
+
+// Hover pick.
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), tip = document.getElementById('tip');
+const paths = col('path');
+let hot = -1; const hotColor = new THREE.Color();
+function pick(px, py) {
+  ndc.set((px / innerWidth) * 2 - 1, -(py / innerHeight) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+  const hit = ray.intersectObject(mesh, false)[0];
+  return hit ? hit.instanceId : -1;
+}
+function highlight(id) {
+  if (hot >= 0) mesh.setColorAt(hot, hotColor);
+  hot = id;
+  if (id >= 0) { mesh.getColorAt(id, hotColor); mesh.setColorAt(id, new THREE.Color(1, 1, 1)); }
+  mesh.instanceColor.needsUpdate = true; render();
+}
+renderer.domElement.addEventListener('pointermove', (e) => {
+  const id = pick(e.clientX, e.clientY);
+  if (id !== hot) highlight(id);
+  if (id >= 0) { tip.style.display = 'block'; tip.style.left = e.clientX + 14 + 'px'; tip.style.top = e.clientY + 10 + 'px';
+    tip.textContent = paths.get(id) + (kind[id] === 0 ? `  ${col('lines').get(id) ?? '?'} lines, ${churn[id]} commits` : ''); }
+  else tip.style.display = 'none';
+});
+
+document.getElementById('hud').textContent =
+  `${src}: ${n.toLocaleString()} boxes, ${(buf.byteLength / 1e6).toFixed(2)} MB\n` +
+  `fetch ${marks.fetch.toFixed(0)} ms, decode ${(marks.decode - marks.fetch).toFixed(0)} ms, ` +
+  `mesh ${(marks.mesh - marks.decode).toFixed(0)} ms, first frame ${marks.frame.toFixed(0)} ms`;
+
+// Hooks for the headless benchmark.
+const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+window.city = {
+  n, marks, bytes: buf.byteLength,
+  gpu: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+  // Orbit for ms milliseconds, one rotation step per animation frame; returns frame deltas
+  // and the CPU+GPU time of each render (render then gl.finish).
+  orbit(ms) {
+    return new Promise((done) => {
+      const deltas = [], costs = []; let last = performance.now(); const end = last + ms;
+      const step = (t) => {
+        deltas.push(t - last); last = t;
+        const a = 0.01, p = camera.position.clone().sub(controls.target);
+        p.applyAxisAngle(new THREE.Vector3(0, 1, 0), a); camera.position.copy(controls.target).add(p); camera.lookAt(controls.target);
+        const t0 = performance.now(); render(); gl.finish(); costs.push(performance.now() - t0);
+        if (t < end) requestAnimationFrame(step); else done({ deltas: deltas.slice(1), costs });
+      };
+      requestAnimationFrame((t) => { last = t; requestAnimationFrame(step); });
+    });
+  },
+  // Render k frames back to back (a small rotation each), then read one pixel so the GPU
+  // must finish; returns ms per frame, unthrottled by vsync.
+  throughput(k) {
+    const px = new Uint8Array(4); const t0 = performance.now();
+    for (let i = 0; i < k; i++) { mesh.rotation.y += 1e-4; render(); }
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const ms = (performance.now() - t0) / k; mesh.rotation.y = 0; render(); return ms;
+  },
+  // Raycast k random screen points; returns per-pick ms and the hit count.
+  picks(k) {
+    const out = []; let hits = 0;
+    for (let i = 0; i < k; i++) {
+      const x = innerWidth * (0.2 + 0.6 * Math.random()), y = innerHeight * (0.25 + 0.6 * Math.random());
+      const t0 = performance.now(); const id = pick(x, y); out.push(performance.now() - t0); if (id >= 0) hits++;
+    }
+    return { times: out, hits };
+  },
+};
+</script>
+</body>
+</html>
