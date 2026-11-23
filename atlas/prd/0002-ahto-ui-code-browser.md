@@ -258,9 +258,73 @@ Known limits:
 - Any snapshot change refreshes the refs of every repository, not only the one that moved.
 - The "updated" chip tells you a snapshot arrived, not what changed in it.
 
+### Simple mode parked (2026-11-23, 899405e)
+
+The owner asked on 2026-11-23 to turn Simple mode off without removing it: "just disable for now
+non developer mode without removing it and just in developer mode show things up".
+
+- `SIMPLE_MODE = false` in `ui/app/src/devmode.ts`. With it off, the app always opens in Developer
+  mode, and Settings no longer offers the switch.
+- Setting it back to `true` brings back the switch and the Simple layout. That code stays in place
+  and is still covered by the tests.
+
+## Next: the Developer workbench (designed, not built)
+
+What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
+plain. In their words, it "deserves much much better layout" and could be "much more feature
+rich". They asked to see pictures before anything is built.
+
+What was made: a design canvas with six mockups, as a private claude.ai artifact
+(https://claude.ai/artifact/VyM7Sn231bSvST6PJZ9oqq, version 12). No UI code was written for it.
+Every number on the boards comes from the golang/example lake at 7f05d21, checked with `git
+rev-list`, `git log` and `git ls-tree`. Nothing is made up.
+
+The shell is shared by all six boards. It is a four-column grid:
+
+- a 56 px icon rail: Overview, Code, History, Query, City;
+- a 256 px side panel;
+- the main area;
+- a 332 px inspector.
+
+Under those runs a 78 px time bar: commits per month from 2014-07 to 2025-09, with a playhead.
+Below that is a 28 px status bar.
+
+| Board | Main area | Inspector |
+| --- | --- | --- |
+| 1 Overview | Repository pulse: activity, folders, people, recent commits | What changed lately |
+| 2 Code | Tree, then the folder or file with its README | Folder facts and owners |
+| 3 File | Source with a blame gutter coloured by person | The line's commit, its people, and links to History |
+| 4 History | Commit list in lanes, then the unified diff of the selected commit | Message, author, reviewer, "In plain words" (generated), and what came next |
+| 5 Query | Question in words, then the generated SQL on `path_changes`, a chart and a result grid | How it was answered, the evidence commits, and what to ask next |
+| 6 City | Isometric code city: one district per top folder, one building per file, height from √lines, colour from the last change | Selected building: lines, commits, who built it, and links to File and History |
+
+Decisions and why:
+
+- **Developer mode first.** The owner wants one strong developer surface before any simpler one.
+- **One shell, many lenses.** All six views share the rail, the inspector and the time bar, so
+  moving between them keeps your place: the same commit or file stays selected, and the time bar
+  scrubs every view.
+- **Time is a first-class control.** The time bar is the lake's main strength: every snapshot is
+  kept. It drives History, the City ("rebuild the city at any commit") and Query.
+- **Generated text is labelled.** "In plain words" and the question-to-SQL step are always marked
+  as generated, and the SQL is shown in full.
+
+What is needed to build them:
+
+- The lake's `changes` and `path_changes` rows, which today are empty. History, Query, blame-by-file
+  and the City's commit counts all depend on them.
+- Lines added and deleted per file per commit (a numstat). `path_changes` has no such columns today
+  (`src/lake/schema.go:371`), so diff sizes and churn cannot be shown yet.
+- A model for "In plain words" and for turning questions into SQL.
+- A tree with line counts at any commit, so the City can be rebuilt at the playhead.
+
+Status: waiting for the owner to review the canvas. No UI work starts before that review.
+
 ## Status log
 
 - 2026-11-23: opened with `iohr atlas new`; plan, decisions and URL scheme written.
 - 2026-11-23: chunks 1 to 3 built (see Built); chunk 4 left for later.
 - 2026-11-23: chunk 4 built: history, the commit page, live updates and one Reload (526ff85).
 - 2026-11-23: browser check of all five pages against the live lake (see chunk 4's proof).
+- 2026-11-23: Simple mode parked behind `SIMPLE_MODE` (899405e).
+- 2026-11-23: six Developer workbench mockups on the design canvas; waiting for the owner's review.
