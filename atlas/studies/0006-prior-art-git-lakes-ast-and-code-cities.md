@@ -82,6 +82,32 @@ store the trees once per blob.
 - [GitLab Orbit](https://docs.gitlab.com/orbit/) is a code and SDLC graph of the default branch
   only, with no history.
 
+### Code intelligence for agents over MCP (second search, 2026-11-23)
+
+The owner then asked whether adding agents makes ahto unique. It does not, on its own: this is
+the most crowded part.
+
+- [GitLab Orbit Local](https://docs.gitlab.com/orbit/local/) (open source,
+  [repository](https://github.com/gitlabhq/orbit-knowledge-graph), general availability
+  announced 2026-10-29): parses a local repository into a code graph in a local DuckDB file,
+  needs no account, and serves `run_sql`, `get_graph_schema` and `index` over MCP
+  ([MCP docs](https://docs.gitlab.com/orbit/local/access/mcp/)). Its docs say it indexes the
+  default branch only, so it has no history. The closest match to ahto plus agents.
+- [Pecorino](https://mcpservers.org/servers/lechibang-1512/pecorino): an MCP server with git
+  history statistics in DuckDB and tree-sitter symbols.
+- Fledgling: DuckDB SQL views over code, git and docs, served as MCP tools for agents
+  (named in a search summary; no page of its own was opened).
+- Local MCP code indexes with symbols and some git change data, on other stores:
+  [GitCortex](https://docs.rs/gitcortex/0.3.0/gcx/) (tree-sitter on every commit, KuzuDB),
+  [Srclight](https://mcpservers.org/servers/srclight/srclight) (SQLite),
+  [Codanna](https://raw.githubusercontent.com/bartolli/codanna/HEAD/README.md),
+  [Qartez](https://mcpservers.org/servers/kuberstar/qartez-mcp),
+  [Sverklo](https://cdn.jsdelivr.net/npm/sverklo@0.29.3/README.md),
+  [jcodemunch-mcp](https://github.com/SquareandCompass/jcodemunch-mcp).
+
+None found stores every object of the full history with a syntax tree for every file version.
+They index the working tree or the default branch, plus commit statistics.
+
 ### Closed tools
 
 Sourcegraph, CodeQL, Glean and GitHub's own code navigation index code and some history, but
@@ -100,6 +126,8 @@ city in time. Each part exists somewhere:
 
 What looks new is the combination, and storing every version's syntax tree once per blob so
 the questions are plain SQL over files on disk. The city's time-lapse on its own is not new.
+Serving the lake to agents is not new either (GitLab Orbit Local, Pecorino): what is new for
+agents is the depth of history they can ask about, not the MCP door.
 
 ## Gaps
 
