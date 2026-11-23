@@ -1270,7 +1270,8 @@ files; the policy is tuned in Phase 4.
 
 ### Own manifest versus DuckLake
 
-DuckLake 1.0 solves the same problem with a catalog database. With DuckDB linked into `ahto`,
+DuckLake solves the same problem with a catalog database. (Correction, 2026-11-23: DuckDB 2.0.0,
+released on 2026-10-21, pairs with DuckLake 1.1, not 1.0; see study 0005.) With DuckDB linked into `ahto`,
 cgo is no longer a reason against it, so the comparison is on merit:
 
 - For DuckLake: snapshots, time travel and multiple writers come with it, and other DuckDB
@@ -1288,6 +1289,23 @@ Decision: keep the own manifest. A Phase 2 spike registers one Phase 1 lake's fi
 DuckLake catalog (`ducklake_add_data_files`, not verified for 1.0) and records whether the
 extension can be linked statically. DuckLake is adopted in Phase 5 only if the spike shows
 both, and only if multi-writer lakes or object storage are wanted.
+
+Spike result (2026-11-23, [study 0005](../studies/0005-phase-2-benchmarks-and-ducklake-spike.md)):
+DuckLake is not adopted. The reasons:
+
+- ducklake is not in the libraries ahto links: it is a 43 MB download at run time, or a build of
+  DuckDB and ducklake from source for every target.
+- It gains nothing on ahto's queries: registered files were 0.4 to 2 ms slower per query.
+- The only catalog that needs no further extension, a DuckDB file, lets one writer block every
+  reader.
+- `ducklake_add_data_files` takes ownership of ahto's files, so DuckLake maintenance could delete
+  files that the manifest still names.
+- ahto already keeps every manifest (`manifest/m-*.json`), so snapshots by sequence exist
+  without DuckLake.
+
+Revisit in Phase 5 only if a static ducklake build works for every release target and
+multi-writer lakes or object storage are required; then use a SQLite or PostgreSQL catalog with
+DuckLake 1.1 on DuckDB 2.0.
 
 ## Parsing architecture (Phase 3)
 
@@ -1587,6 +1605,13 @@ report the median; Go micro benchmarks use `b.Loop` and are compared with `bench
 Reference measurements already taken (2026-11-23, not targets): blobless clone of golang/go
 10 s; `diff-tree --stdin` over all commits 10.6 s; a Python object scan 75 s.
 
+Results (2026-11-23, golang/go at `4f55df07`, ahto at `ce50aef`; full numbers, machine and
+method in [study 0005](../studies/0005-phase-2-benchmarks-and-ducklake-spike.md)): B1 243 s and
+683 MB of lake; B2 0.64 s. B6: `files --at HEAD` 16.3 s against `git ls-tree -r` 0.021 s for
+16,513 files, about 780 times slower, so the `tree_files` trigger (10 times) has fired;
+`history src/runtime/proc.go` 0.195 s against `git log` 0.929 s (778 commits); commits by
+author 0.365 s; one `tree_entries` lookup 0.078 s.
+
 Results go into this RFC under a dated section; `mise run bench` gains the Go micro
 benchmarks.
 
@@ -1625,7 +1650,8 @@ Scope: the rest of `src/query`; `query file|explain|schema|export`, `files`, `in
 compact|gc|verify`; tables changes, file_versions, languages, blob_contents, submodules;
 go-enry; export; the DuckLake spike (Storage).
 
-Acceptance: `files --at` equals `git ls-tree -r` for 100 commits; `history <path>` equals
+Acceptance (status 2026-11-23 in Phase 2, slice B: met on golang/example, which has 76
+first-parent commits, not 100; B3 to B5 not recorded): `files --at` equals `git ls-tree -r` for 100 commits; `history <path>` equals
 `git log --no-renames --format=%H -- <path>` along first parents for 20 paths; every table is
 listed by `query tables` with manifest row counts; export round-trips JSON, CSV and Parquet;
 `storage verify` passes on B1's lake; compaction keeps row counts and checksums of sorted
@@ -2147,6 +2173,72 @@ Built:
   tree and a tag id and 6 path prefixes; `history` against `git log --no-renames
   --first-parent` for every path and 6 directories).
 
+### Phase 2, slice B, 2026-11-23
+
+Asked: the query commands `query file`, `explain`, `schema [table]` and `export --format
+json|csv|parquet --out <path>`; `inspect <object id or ref>`; `storage compact [table]`, `gc`
+and `verify`; the global table `blob_contents(blob_oid, text)` with `lake.content.scope` and
+`lake.content.max_bytes`; the Phase 2 acceptance on github.com/golang/example; and, from
+[study 0005](../studies/0005-phase-2-benchmarks-and-ducklake-spike.md), five bugs, the
+DuckLake decision and the B6 result.
+
+Found:
+
+- golang/example has 76 first-parent commits on 2026-11-23, so the acceptance "100 commits"
+  is checked on all 76.
+- Bugs 1 to 3 of study 0005 had one cause: a lake crawled with `--commit <oid>` records every
+  advertised ref in its snapshot, but crawls only the named commit, so the readers that
+  started at the snapshot's HEAD target found a commit that is not in the lake. `history`
+  then printed only its header, `files` failed with "object ... is not in the lake", and
+  `files --at HEAD` was refused.
+- `lake.parquet.max_file_rows` was validated but unused.
+- DuckDB's `autoinstall_known_extensions` was on, so a `query sql` naming a known extension
+  downloaded it at run time.
+- B6 (study 0005): `files_at` is about 780 times slower than `git ls-tree -r` on golang/go.
+
+Decided:
+
+- The snapshot keeps recording every advertised ref: the snapshot id hashes the whole
+  advertisement and `refs.selected` marks the crawled ones. Readers default to the crawled
+  tip: when HEAD's target was not crawled and exactly one crawled tip exists, `files`,
+  `history` and `inspect HEAD` use it; naming an uncrawled ref fails with "was not crawled".
+- The crawl's Parquet writers roll to a new file after `max_file_rows` rows.
+- The query engine sets `autoinstall_known_extensions` and `autoload_known_extensions` to
+  false unless the duckdb options set them.
+- `blob_contents` holds text only: valid UTF-8, no NUL byte in the first 8,000 bytes, at most
+  `lake.content.max_bytes` (default 1 MiB). `lake.content.scope` is `baseline` (default: the
+  blobs of the baseline commit's tree), `all` or `none`. A blob is copied by the crawl that
+  first reads it; a later change of scope does not fill in blobs already in the lake.
+- `inspect` takes a full object id, `HEAD` or a ref of the last snapshot. Objects are global,
+  so a full id needs no repository; a ref is not peeled, so a tag shows the tag object. Paths
+  and abbreviated ids are not accepted.
+- `storage compact` with no table compacts the tables with more than 64 files
+  (`--min-files`); it writes sorted files of about 512 MB through DuckDB's COPY and publishes
+  one manifest. `storage gc` takes out what `repo rm` left that no other repository reaches.
+  `storage verify` checks each file's footer rows and bytes against the manifest and each
+  seen index against its table.
+- DuckLake is not adopted (Storage, Own manifest versus DuckLake). `tree_files` is the next
+  piece of work (Not built).
+
+Built:
+
+- `cli/query.go`: `query file`, `explain`, `schema`, `export`. `cli/inspect.go`: `inspect`.
+  `cli/storage.go` and `src/query/storage.go`: `compact`, `gc` and `verify`;
+  `src/lake/verify.go`: the file and seen index checks. `src/lake/settings.go`:
+  `lake.content`. `src/crawl/ingest.go`: the `blob_contents` rows. `cli/files.go`: the
+  crawled-tip default and HEAD in `--at`. `src/lake/run.go` and
+  `src/adapters/parquet/writer.go`: the file roll. `src/adapters/duckdb/duckdb.go`: the
+  extension settings.
+- Duplicates folded: one atomic write (`src/adapters/atomic.go`) for the lake, the Parquet
+  writer and the seen index; one codec list (`src/adapters/codecs.go`) for the Parquet
+  writer, DuckDB and `export`; the seen kinds and the file version id moved into `src/lake`,
+  shared by the crawl and `storage gc`; `MergeSeen` split so that `WriteSeen` serves gc;
+  `migrate status` prints through `writeTable`; the CLI tests share `ahtoOn` and `filesOf`.
+- Tests: `TestQueryFileExplainSchemaExport`, `TestInspect`, `TestStorageCompactGCVerify`,
+  `TestBlobContents`, `TestViewsMatchManifest` (also with `max_file_rows` 2 and the extension
+  settings), `TestFilesHistoryMatchGit` (extended with the commit lake of the bugs) and
+  `TestFilesHistoryMatchGitNetwork` (with `AHTO_TEST_NETWORK=1`).
+
 ## Proof (2026-11-23)
 
 Slice A, measured on darwin/arm64 with Git 2.55.0, Go 1.27.4 and DuckDB v2.0.0:
@@ -2229,6 +2321,32 @@ Phase 2, slice A, on the same machine with Go 1.27.4 and duckdb-go v2.20001.0:
   0 mismatches against `git log --no-renames --first-parent --format=%H -- <path>`.
   `ahto history README.md` takes 0.07 s wall time.
 
+Phase 2, slice B, on the same machine with Go 1.27.4 and DuckDB v2.0.0:
+
+- `mise run ci </dev/null` exits 0: lint 0 issues, test step 25.31 s (cli 18.1 s, crawl
+  15.2 s, git 12.1 s, query 10.8 s).
+- `AHTO_TEST_NETWORK=1 go test -run TestFilesHistoryMatchGitNetwork ./cli/` passes in 5.65 s:
+  `files --at` equals `git ls-tree -r` for all 76 first-parent commits of
+  github.com/golang/example, and `history` equals `git log --no-renames --first-parent
+  --format=%H -- <path>` for 20 of its 76 paths (the directories `hello`, `gotypes` and
+  `slog-handler-guide` and 17 files spread over the sorted list).
+- A real lake from `scripts/build.sh`'s binary and `ahto crawl https://github.com/golang/example`:
+  76 commits, 225 trees, 220 blobs, 1421 `tree_entries`, 225 `file_versions`, and 67
+  `blob_contents` rows (359,340 bytes of text) under the default scope.
+- `storage verify` on it: 17 files, 3426 rows, 5 seen indexes with 822 ids, no problem, 0.08 s.
+  `storage compact --min-files 1`: `crawl_runs` went from 2 files (10,922 bytes) to 1 (3,537
+  bytes), 2 rows before and after. `storage gc`: no removed repository, nothing to collect.
+  `storage verify` again: 16 files, 3426 rows, no problem.
+- After also crawling this repository (`--all-branches`) into the same lake: `storage verify`
+  reports 31 files, 6905 rows and 1943 seen ids with no problem; `blob_contents` has 345 rows.
+  `ahto inspect --repo github.com/golang/example HEAD` prints the tip commit and its parent.
+- golang/go: a local mirror of github.com/golang/go (master at `235bacda`, not B1's pin
+  `4f55df07`) crawled into a new lake in 64.7 s wall time with 951 MB peak RSS: 69,006
+  commits, 376,744 trees, 251,482 blobs. `storage verify` on that lake: 18 files,
+  22,784,051 rows, 5 seen indexes with 1,027,301 ids, no problem, 0.42 s.
+- Every direct module in `go.mod` was already at its latest version on proxy.golang.org on
+  2026-11-23 (`go list -m -u`), so `go.mod` did not change.
+
 Planning, before the build:
 
 - Read `cli/cli.go`, `cli/settings.go`, `src/config/source.go`, `src/adapters/adapters.go`,
@@ -2250,10 +2368,17 @@ Planning, before the build:
 
 ## Not built
 
-- Phase 2 after slice A, and phases 3 to 5.
-- Phase 2, slice A, not built, as the brief said: `query file|explain|schema|export`,
-  `inspect`, `storage compact|gc|verify`, `blob_contents`, the DuckLake spike and the
-  benchmarks.
+- Next: the `tree_files` table (one row per commit tree and path), or another replacement
+  of the recursive `files_at` walk. B6 fired its trigger on 2026-11-23 (16.3 s against
+  0.021 s for `git ls-tree -r` on golang/go, about 780 times; study 0005).
+- The rest of Phase 2 after slice B: benchmarks B3 to B5. `storage verify` passed on a
+  golang/go lake at master `235bacda`, not on B1's lake at the pin `4f55df07`. Phases 3 to 5.
+- Phase 2, slice B limits: `inspect` takes no path (`HEAD:dir/file`) and no abbreviated id;
+  `blob_contents` is not filled in after `lake.content.scope` changes, so blobs already in the
+  lake keep the scope of the crawl that first read them; the `head_files(repo)` macro
+  (`src/query/query.go`) still joins on the snapshot's `head_target`, so it returns nothing
+  for a lake whose default branch was not crawled, where `ahto files` falls back to the one
+  crawled tip; `storage compact` leaves the old files until the next recovery deletes them.
 - Phase 2, slice A limits: abbreviated ids in `--at` are not accepted and a full id is not
   checked to belong to the repository; a tree name that is not valid UTF-8 has a NULL path in
   `files_at`; a shallow boundary commit is not diffed until a full crawl, so `history` lacks
@@ -2277,7 +2402,7 @@ Planning, before the build:
   id, selected ref count and a warning.
 - Slice C limits: the listed object ids are held in memory for one crawl; `repo_commits` is
   read whole for its dedupe; the first complete crawl lists every object in the mirror,
-  unreachable ones included; `lake.parquet.max_file_rows` does not rotate files yet; UUIDs are
+  unreachable ones included; UUIDs are
   stored as VARCHAR; the commits a selection names directly are outside the snapshot hash;
   the refspec list is passed on the command line, with no check of the argument length.
   Object sizes and counts in INT32 and INT16 columns (commit and tree `size`, `entry_count`,
@@ -2293,12 +2418,12 @@ Planning, before the build:
 - Not verified: why Git 2.56.1 leaves 2 unreachable commits after the merge in the `src/git`
   test fixture; that parquet-go writes NULL for every nil optional field (checked only for the
   columns the tests read back).
-- Slice B skipped, as the brief allowed: folding the Parquet codec table into the one in
-  `src/adapters/duckdb` (two lists of codec names remain), and the hostile-repository fsck
-  suite of task 6.
-- The atomic write (temporary file, fsync, rename) now exists three times: the lake's
-  `writeFileSync`, the Parquet `Writer.Close` and `MergeSeen`. Folding them into one helper is
-  open.
+- Slice B skipped, as the brief allowed: the hostile-repository fsck suite of task 6. (The
+  two codec lists it also skipped were folded into `src/adapters/codecs.go` in Phase 2,
+  slice B.)
+- The atomic write that existed three times (the lake's `writeFileSync`, the Parquet
+  `Writer.Close` and `MergeSeen`) was folded into `src/adapters/atomic.go` in Phase 2,
+  slice B.
 - The lock and mmap fallbacks for systems without `flock` and `mmap` (`lock_other.go`, `seen_other.go`) are
   not verified.
 - Slice A left for slice C the askpass helper and `lake.git.credentials` at run time, which
@@ -2307,8 +2432,8 @@ Planning, before the build:
   distribution backports were not copied from the advisory, so such a Git gets a warning.
 - `ahto version` does not print the C compiler DuckDB was built with.
 - The process group handling on Windows (`proc_other.go`) is not verified.
-- `cli/migrate.go` prints its tables with its own tabwriter; folding it into
-  `cli/output.go` is left to the owner of that command.
+- `cli/migrate.go` printed its tables with its own tabwriter; Phase 2, slice B moved it onto
+  `writeTable`.
 - Out of scope: checkouts and working trees, push, blame, LFS object download, cross-repository
   name resolution, a verified call graph, a web UI, Windows, object storage for the lake.
 - The allow and deny validation duplicated in `src/protocol` is left for a separate change.
