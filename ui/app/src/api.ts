@@ -28,7 +28,17 @@ export type Services = { backends: Backend[] };
 
 /** A JSON call's body; throws the server's `error` or `message` line, or the status, on a failed status. */
 export async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API}${path}`, { ...init, headers: { accept: "application/json", ...init?.headers } });
+  const res = await send(path, { ...init, headers: { accept: "application/json", ...init?.headers } });
+  return (await res.json()) as T;
+}
+
+/** A text body, such as a file's bytes from /raw (src/source.ts); fails the same way as `call`. */
+export async function callText(path: string, init?: RequestInit): Promise<string> {
+  return (await send(path, init)).text();
+}
+
+async function send(path: string, init?: RequestInit): Promise<Response> {
+  const res = await fetch(`${API}${path}`, init);
   if (!res.ok) {
     let line = `${res.status} ${res.statusText}`.trim();
     try {
@@ -40,7 +50,7 @@ export async function call<T>(path: string, init?: RequestInit): Promise<T> {
     }
     throw new Error(line);
   }
-  return (await res.json()) as T;
+  return res;
 }
 
 export const getHealth = (signal?: AbortSignal) => call<Health>("/healthz", { signal });

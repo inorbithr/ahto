@@ -1,0 +1,126 @@
+// The source client and its cache in src/source.ts, against a fake fetch that counts requests. The
+// bodies are the live gateway's answers on 2026-11-23 (github.com/golang/example), cut short.
+// Written for ahto on 2026-11-23.
+import assert from "node:assert/strict";
+import { beforeEach, test } from "node:test";
+import { clearSourceCache, commitOf, forgetRefs, getFile, getText, getTree, listRepositories, rawHref } from "../src/source.ts";
+
+const REPO = "github.com/golang/example";
+const C = "7f05d217867b2af52b0a28c6d1c91df97e1b5b39";
+const RAW = `/raw/v1/01a208de-36ca-7b94-ab0f-c29bf892a857/blob/ce2a42343d32d1622aa36ee67b9c31bf873e655e?path=hello%2Fhello.go`;
+
+const entry = (name: string, kind: string, extra: object = {}) => ({
+  name,
+  path: `hello/${name}`,
+  kind,
+  mode: kind === "tree" ? "040000" : "100644",
+  oid: "eb0dea621b98040b06f3f5ff22b073cf4709e3f9",
+  language: "",
+  vendored: false,
+  generated: false,
+  test: false,
+  documentation: false,
+  symlink_target: "",
+  last_change: null,
+  commits: "0",
+  authors: "0",
+  ...extra,
+});
+
+const BODIES: Record<string, unknown> = {
+  "/api/v1/source/repositories": {
+    repositories: [
+      {
+        id: "01a208de-36ca-7b94-ab0f-c29bf892a857",
+        name: REPO,
+        identity_key: REPO,
+        object_format: "sha1",
+        default_branch: "refs/heads/master",
+        last_snapshot: "480ac9e41e154291bcec44aa290c33fa2c20d6300e34182699add889b88c3771",
+        added_later: "a field this UI does not know",
+      },
+    ],
+  },
+  "/api/v1/source/resolve": { repo: "01a208de-36ca-7b94-ab0f-c29bf892a857", commit: C, object: "941d9c", kind: "tree", mode: "040000", path: "", snapshot: "480ac9" },
+  "/api/v1/source/tree": {
+    commit: C,
+    path: "hello",
+    tree: "313131ebf8c34d961142376dfd5ad1544eb37e0a",
+    entries: [entry("go.mod", "file", { size: "44", lines: "4", binary: false }), entry("reverse", "tree")],
+  },
+  "/api/v1/source/file": {
+    commit: C,
+    entry: entry("hello.go", "file", { size: "1425", lines: "72", binary: false }),
+    owners: [{ name: "Rob Findley", email: "rfindley@google.com", commits: "3" }],
+    co_changes: [],
+    raw_url: RAW,
+  },
+};
+
+let asked: string[] = [];
+beforeEach(() => {
+  asked = [];
+  clearSourceCache();
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    asked.push(url);
+    if (url.startsWith("/api/raw/")) return new Response("package main\n", { status: 200 });
+    const body = url.includes("path=missing") ? undefined : BODIES[url.split("?")[0]];
+    if (!body) return new Response(JSON.stringify({ code: "not_found", message: `no ${url}` }), { status: 404 });
+    return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+});
+
+test("answers are typed by the generated schema: int64 as bigint, null message unset, unknown fields skipped", async () => {
+  const [repo] = await listRepositories();
+  assert.equal(repo.name, REPO);
+  assert.equal(repo.defaultBranch, "refs/heads/master");
+  const tree = await getTree(REPO, C, "hello");
+  assert.equal(tree.entries[0].size, 44n);
+  assert.equal(tree.entries[0].lines, 4n);
+  assert.equal(tree.entries[0].lastChange, undefined);
+  assert.equal(tree.entries[1].size, undefined);
+  const file = await getFile(REPO, C, "hello/hello.go");
+  assert.equal(file.owners[0].commits, 3n);
+  assert.equal(file.rawUrl, RAW);
+  assert.equal(rawHref(file.rawUrl), `/api${RAW}`);
+});
+
+test("a folder, a file in it and the folder again: the second visit costs no request", async () => {
+  const commit = await commitOf(REPO, "master");
+  await getTree(REPO, commit, "hello");
+  await getFile(REPO, commit, "hello/hello.go");
+  await getText(RAW);
+  assert.equal(asked.length, 4);
+  // Back to the folder, the file and its text, through the same ref: nothing new is asked.
+  await getTree(REPO, await commitOf(REPO, "master"), "hello");
+  await getFile(REPO, await commitOf(REPO, "master"), "hello/hello.go");
+  await getText(RAW);
+  assert.equal(asked.length, 4, asked.join("\n"));
+  assert.deepEqual(
+    asked.map((u) => u.split("?")[0]),
+    ["/api/v1/source/resolve", "/api/v1/source/tree", "/api/v1/source/file", `/api/raw/v1/01a208de-36ca-7b94-ab0f-c29bf892a857/blob/ce2a42343d32d1622aa36ee67b9c31bf873e655e`],
+  );
+});
+
+test("two callers at once share one request; a full commit id needs no Resolve", async () => {
+  await Promise.all([getTree(REPO, C, "hello"), getTree(REPO, C, "hello"), commitOf(REPO, C)]);
+  assert.equal(asked.length, 1);
+});
+
+test("forgetRefs asks the ref again but keeps the immutable answers", async () => {
+  await getTree(REPO, await commitOf(REPO, "master"), "hello");
+  forgetRefs(REPO);
+  await getTree(REPO, await commitOf(REPO, "master"), "hello");
+  assert.deepEqual(
+    asked.map((u) => u.split("?")[0]),
+    ["/api/v1/source/resolve", "/api/v1/source/tree", "/api/v1/source/resolve"],
+  );
+});
+
+test("a failed request is not kept, and the server's message is the error", async () => {
+  await assert.rejects(getFile(REPO, C, "missing"), /no \/api\/v1\/source\/file/);
+  await assert.rejects(getFile(REPO, C, "missing"));
+  // The second call asked again rather than reuse the failure.
+  assert.equal(asked.filter((u) => u.includes("path=missing")).length, 2);
+});

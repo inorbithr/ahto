@@ -1,0 +1,88 @@
+// The code browser's routes under `#/code` (atlas/prd/0002-ahto-ui-code-browser.md, "URL scheme").
+// Written for ahto on 2026-11-23. Pure, so test/code-route.test.ts checks them on their own.
+//
+//   #/code                               the repositories
+//   #/code/<repo>                        the root folder at the default branch
+//   #/code/<repo>/tree/<ref>/<path>      a folder
+//   #/code/<repo>/blob/<ref>/<path>#L10  a file, lines 10 or 10-20 selected
+//   #/code/<repo>/commits/<ref>/<path>   the history of a path
+//   #/code/<repo>/commit/<id>            one commit
+//
+// <repo> and <ref> are one URI-encoded segment each (github.com%2Fgolang%2Fexample, feature%2Fx), so a
+// slash in either never reads as part of the path. Each path segment is encoded on its own.
+
+/** Selected lines, 1-based and inclusive; `from` is never after `to`. */
+export type Lines = { from: number; to: number };
+
+export type CodeRoute =
+  | { view: "repos" }
+  | { view: "tree" | "blob" | "commits"; repo: string; ref: string; path: string; lines?: Lines }
+  | { view: "commit"; repo: string; id: string };
+
+const VIEWS = new Set(["tree", "blob", "commits", "commit"]);
+
+function decode(s: string): string | null {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return null;
+  }
+}
+
+/** `L10` or `L10-L20` (also `L10-20`); anything else is no selection. */
+export function parseLines(s: string): Lines | undefined {
+  const m = /^L(\d+)(?:-L?(\d+))?$/.exec(s);
+  if (!m) return undefined;
+  const a = Number(m[1]);
+  const b = m[2] ? Number(m[2]) : a;
+  if (a < 1 || b < 1) return undefined;
+  return { from: Math.min(a, b), to: Math.max(a, b) };
+}
+
+export const formatLines = (l: Lines) => (l.from === l.to ? `L${l.from}` : `L${l.from}-L${l.to}`);
+
+/** What follows `#/code/` in the address (the query already cut off); null when it is not a code route. */
+export function parseCode(rest: string): CodeRoute | null {
+  const [main, anchor = ""] = rest.split("#", 2);
+  const segs = main.split("/").filter((s) => s !== "");
+  if (!segs.length) return { view: "repos" };
+  const parts = segs.map(decode);
+  if (parts.some((p) => p == null)) return null;
+  const [repo, view, ref, ...path] = parts as string[];
+  if (!repo) return null;
+  if (view == null) return { view: "tree", repo, ref: "", path: "" };
+  if (!VIEWS.has(view) || ref == null) return null;
+  if (view === "commit") return path.length ? null : { view, repo, id: ref };
+  const r = { view: view as "tree" | "blob" | "commits", repo, ref, path: path.join("/") };
+  if (view === "blob" && !r.path) return null;
+  const lines = view === "blob" ? parseLines(anchor) : undefined;
+  return lines ? { ...r, lines } : r;
+}
+
+const enc = encodeURIComponent;
+const encPath = (p: string) => p.split("/").filter(Boolean).map(enc).join("/");
+
+/** The `#/code/...` address of a route. A tree at the default branch's root is just `#/code/<repo>`. */
+export function formatCode(r: CodeRoute): string {
+  if (r.view === "repos") return "#/code";
+  if (r.view === "commit") return `#/code/${enc(r.repo)}/commit/${enc(r.id)}`;
+  if (r.view === "tree" && !r.ref && !r.path) return `#/code/${enc(r.repo)}`;
+  const path = encPath(r.path);
+  const lines = r.view === "blob" && r.lines ? `#${formatLines(r.lines)}` : "";
+  return `#/code/${enc(r.repo)}/${r.view}/${enc(r.ref || "HEAD")}${path ? `/${path}` : ""}${lines}`;
+}
+
+/** `refs/heads/main` is `main`, `refs/tags/v1` is `v1`; a full commit id is cut to 12. */
+export function shortRef(ref: string): string {
+  if (isCommitId(ref)) return ref.slice(0, 12);
+  return ref.replace(/^refs\/(heads|tags)\//, "");
+}
+
+/** A full SHA-1 (40) or SHA-256 (64) object id, which needs no Resolve. */
+export const isCommitId = (s: string) => /^[0-9a-f]{40}$|^[0-9a-f]{64}$/.test(s);
+
+/** The folders above a path, root first: "a/b/c" gives ["", "a", "a/b"]. */
+export function parentsOf(path: string): string[] {
+  const segs = path.split("/").filter(Boolean);
+  return ["", ...segs.slice(0, -1).map((_, i) => segs.slice(0, i + 1).join("/"))];
+}

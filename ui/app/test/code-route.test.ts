@@ -1,0 +1,65 @@
+// The code browser's routes in src/code-route.ts. Written for ahto on 2026-11-23.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { formatCode, isCommitId, parentsOf, parseCode, parseLines, shortRef, type CodeRoute } from "../src/code-route.ts";
+
+const REPO = "github.com/golang/example";
+const R = "github.com%2Fgolang%2Fexample";
+
+test("parseCode: the repositories, a repository, a folder, a file, history, a commit", () => {
+  assert.deepEqual(parseCode(""), { view: "repos" });
+  assert.deepEqual(parseCode(R), { view: "tree", repo: REPO, ref: "", path: "" });
+  assert.deepEqual(parseCode(`${R}/tree/master`), { view: "tree", repo: REPO, ref: "master", path: "" });
+  assert.deepEqual(parseCode(`${R}/tree/master/hello/reverse`), { view: "tree", repo: REPO, ref: "master", path: "hello/reverse" });
+  assert.deepEqual(parseCode(`${R}/blob/feature%2Fx/hello/hello.go`), { view: "blob", repo: REPO, ref: "feature/x", path: "hello/hello.go" });
+  assert.deepEqual(parseCode(`${R}/commits/master/hello`), { view: "commits", repo: REPO, ref: "master", path: "hello" });
+  assert.deepEqual(parseCode(`${R}/commit/7f05d217`), { view: "commit", repo: REPO, id: "7f05d217" });
+});
+
+test("parseCode: line anchors on a file only", () => {
+  assert.deepEqual(parseCode(`${R}/blob/master/a.go#L10`), { view: "blob", repo: REPO, ref: "master", path: "a.go", lines: { from: 10, to: 10 } });
+  assert.deepEqual(parseCode(`${R}/blob/master/a.go#L20-L10`), { view: "blob", repo: REPO, ref: "master", path: "a.go", lines: { from: 10, to: 20 } });
+  assert.deepEqual(parseCode(`${R}/blob/master/a.go#nope`), { view: "blob", repo: REPO, ref: "master", path: "a.go" });
+  assert.deepEqual(parseCode(`${R}/tree/master/a#L3`), { view: "tree", repo: REPO, ref: "master", path: "a" });
+});
+
+test("parseCode: what is not a code route", () => {
+  assert.equal(parseCode(`${R}/wat/master`), null);
+  assert.equal(parseCode(`${R}/tree`), null);
+  assert.equal(parseCode(`${R}/blob/master`), null);
+  assert.equal(parseCode(`${R}/commit/abc/extra`), null);
+  assert.equal(parseCode(`%E0%A4%A/tree/x`), null);
+});
+
+test("formatCode and parseCode round-trip, odd names included", () => {
+  const routes: CodeRoute[] = [
+    { view: "repos" },
+    { view: "tree", repo: REPO, ref: "", path: "" },
+    { view: "tree", repo: REPO, ref: "refs/heads/main", path: "a b/c#d" },
+    { view: "blob", repo: REPO, ref: "v1.0", path: "src/100%.go", lines: { from: 3, to: 9 } },
+    { view: "blob", repo: REPO, ref: "main", path: "x?.md", lines: { from: 7, to: 7 } },
+    { view: "commits", repo: REPO, ref: "main", path: "" },
+    { view: "commit", repo: REPO, id: "7f05d217867b2af52b0a28c6d1c91df97e1b5b39" },
+  ];
+  for (const r of routes) {
+    const h = formatCode(r);
+    assert.ok(h.startsWith("#/code"), h);
+    assert.deepEqual(parseCode(h.replace(/^#\/code\/?/, "")), r, h);
+  }
+  assert.equal(formatCode({ view: "tree", repo: REPO, ref: "", path: "" }), `#/code/${R}`);
+  assert.equal(formatCode({ view: "blob", repo: REPO, ref: "master", path: "a/b.go", lines: { from: 1, to: 2 } }), `#/code/${R}/blob/master/a/b.go#L1-L2`);
+});
+
+test("parseLines, shortRef, isCommitId, parentsOf", () => {
+  assert.deepEqual(parseLines("L5-7"), { from: 5, to: 7 });
+  assert.equal(parseLines("L0"), undefined);
+  assert.equal(parseLines(""), undefined);
+  assert.equal(shortRef("refs/heads/master"), "master");
+  assert.equal(shortRef("refs/tags/v1"), "v1");
+  assert.equal(shortRef("7f05d217867b2af52b0a28c6d1c91df97e1b5b39"), "7f05d217867b");
+  assert.ok(isCommitId("7f05d217867b2af52b0a28c6d1c91df97e1b5b39"));
+  assert.ok(!isCommitId("7f05d21"));
+  assert.ok(!isCommitId("master"));
+  assert.deepEqual(parentsOf("a/b/c"), ["", "a", "a/b"]);
+  assert.deepEqual(parentsOf(""), [""]);
+});

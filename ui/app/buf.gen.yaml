@@ -1,0 +1,16 @@
+# TypeScript for the ahto UI from the source proto, with protobuf-es v2 (@bufbuild/protoc-gen-es).
+# Written for ahto on 2026-11-23 (PRD 0002). Run with `mise run ui:proto`; the output in src/gen is
+# committed. The Go generation is proto/buf.gen.yaml and the `proto` task, which this does not touch.
+version: v2
+inputs:
+  - directory: ../../proto
+    paths:
+      - ../../proto/ahto/source
+plugins:
+  - local: node_modules/.bin/protoc-gen-es
+    out: src/gen
+    include_imports: true
+    opt:
+      - target=ts
+      - import_extension=ts
+clean: true

@@ -10,12 +10,14 @@
     "test": "node --test test/*.test.ts"
   },
   "dependencies": {
+    "@bufbuild/protobuf": "2.17.0",
     "@inorbithr/ui": "github:inorbithr/sdk#92464e85&path:/ui",
     "lucide-react": "1.54.0",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },
   "devDependencies": {
+    "@bufbuild/protoc-gen-es": "2.17.0",
     "@tailwindcss/vite": "4.1.11",
     "@types/node": "22.20.5",
     "@types/react": "19.3.0",

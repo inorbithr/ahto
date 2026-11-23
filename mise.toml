@@ -212,6 +212,11 @@ description = "The UI's typecheck and tests"
 dir = "ui/app"
 run = ["pnpm typecheck", "pnpm test"]
 
+[tasks."ui:proto"]
+description = "Generate the UI's TypeScript from proto/ahto/source with protobuf-es into ui/app/src/gen (ui/app/buf.gen.yaml)"
+dir = "ui/app"
+run = "buf generate"
+
 # ---- gates ----
 
 [tasks.check]
