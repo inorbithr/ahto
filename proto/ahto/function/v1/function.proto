@@ -1,0 +1,165 @@
+syntax = "proto3";
+
+// The contract between ahto and a function that runs over the lake (atlas/rfc/0007).
+//
+// A function is a WebAssembly module. The host writes a RunRequest into the module's
+// memory and calls its ahto_run export; the module answers with a RunResponse. While it
+// runs, the module may call the host imports read_blob and query, each gated by a grant
+// in the function's manifest, and log. The ABI under these messages:
+//
+//   guest exports  memory
+//                  ahto_alloc(len u32) -> ptr u32
+//                  ahto_run(ptr u32, len u32) -> u64       (ptr << 32 | len) of a RunResponse
+//   host imports   "ahto" read_blob(ptr u32, len u32) -> u64  ReadBlobRequest in, ReadBlobResponse out
+//                  "ahto" query(ptr u32, len u32) -> u64      QueryRequest in, QueryResponse out
+//                  "ahto" log(ptr u32, len u32)               UTF-8 text
+//
+// The host imports are plain WebAssembly imports, not an rpc service, so this file
+// declares no service: the gateway would otherwise offer them as tools.
+package ahto.function.v1;
+
+option go_package = "github.com/0x19/ahto/src/pb/ahto/function/v1;functionv1";
+
+// Trigger is what makes a function run.
+enum Trigger {
+  // Not set; a manifest must name a trigger.
+  TRIGGER_UNSPECIFIED = 0;
+  // Once per new commit. The input id of a row is its commit_oid.
+  TRIGGER_COMMIT = 1;
+  // Once per new blob that matches the manifest. The input id of a row is its blob_oid.
+  TRIGGER_BLOB = 2;
+  // Once per published snapshot. The input id is the whole request.
+  TRIGGER_SNAPSHOT = 3;
+  // When a view is opened. The input id is the whole request.
+  TRIGGER_VIEW = 4;
+  // On demand through an rpc or an MCP tool. The input id is the whole request.
+  TRIGGER_CALL = 5;
+}
+
+// RunRequest is one run of a function over one batch of rows.
+message RunRequest {
+  // The function's name from its manifest, e.g. "todo_count".
+  string function = 1;
+  // "sha256:" and the hex SHA-256 of the module bytes.
+  string version = 2;
+  // What made the function run.
+  Trigger trigger = 3;
+  // The repository, e.g. "github.com/golang/go".
+  string repository = 4;
+  // The commit for on_commit, on_snapshot and on_view runs.
+  string commit_oid = 5;
+  // The input rows as an Arrow IPC stream, with the columns the manifest names. Callers
+  // of the host fill this; the host never passes it to the module.
+  bytes input = 6;
+  // Arguments of on_call and on_view runs.
+  map<string, string> args = 7;
+  // The input rows of one batch in column layout. The host fills this from input; it is
+  // what the module reads.
+  Batch rows = 8;
+}
+
+// RunResponse is what a run returns.
+message RunResponse {
+  // The output rows as an Arrow IPC stream, with the columns the manifest names. The host
+  // fills this from rows; a module leaves it empty.
+  bytes output = 1;
+  // Log lines, at most 64 KiB per run in total.
+  repeated string logs = 2;
+  // Set when the run failed; the output is then empty.
+  Error error = 3;
+  // The output rows in column layout. The module fills this.
+  Batch rows = 4;
+  // Whether every row came from the cache, so the module did not run.
+  bool cached = 5;
+}
+
+// Error says why a run or a host call failed.
+message Error {
+  // A stable code: permission_denied, deadline_exceeded, out_of_memory, trap, bad_output,
+  // bad_input, not_found, unavailable, or a code of the function's own.
+  string code = 1;
+  // What went wrong, for a person.
+  string message = 2;
+  // The input id of the row that failed, when one did.
+  string input_id = 3;
+}
+
+// Batch is a set of rows in column layout: simple enough to read and write without an
+// Arrow library inside a module, which keeps a Go module near 2 MB instead of 16 MB.
+// The host converts between Batch and Arrow.
+message Batch {
+  // The number of rows. Every column has this many values.
+  int64 rows = 1;
+  // The columns, in the order of the manifest.
+  repeated Column columns = 2;
+}
+
+// ColumnType is the type of a Column. The manifest uses the lower case names after the
+// prefix: varchar, int32, int64, float64, boolean, blob.
+enum ColumnType {
+  // Not set.
+  COLUMN_TYPE_UNSPECIFIED = 0;
+  // UTF-8 text, in strings.
+  COLUMN_TYPE_VARCHAR = 1;
+  // 32-bit integers, in ints.
+  COLUMN_TYPE_INT32 = 2;
+  // 64-bit integers, in ints.
+  COLUMN_TYPE_INT64 = 3;
+  // 64-bit floats, in floats.
+  COLUMN_TYPE_FLOAT64 = 4;
+  // Booleans, in bools.
+  COLUMN_TYPE_BOOLEAN = 5;
+  // Bytes, in blobs.
+  COLUMN_TYPE_BLOB = 6;
+}
+
+// Column is one column of a Batch. Exactly one of the value lists is used, as type says.
+message Column {
+  // The column name.
+  string name = 1;
+  // The column type.
+  ColumnType type = 2;
+  // Values of a varchar column.
+  repeated string strings = 3;
+  // Values of an int32 or int64 column.
+  repeated int64 ints = 4;
+  // Values of a float64 column.
+  repeated double floats = 5;
+  // Values of a boolean column.
+  repeated bool bools = 6;
+  // Values of a blob column.
+  repeated bytes blobs = 7;
+  // Which rows are null; empty when none is. A null row still has a zero value above.
+  repeated bool nulls = 8;
+}
+
+// ReadBlobRequest is the input of the read_blob import. Needs the grant blobs.
+message ReadBlobRequest {
+  // The blob to read.
+  string blob_oid = 1;
+}
+
+// ReadBlobResponse is the output of the read_blob import.
+message ReadBlobResponse {
+  // The blob's bytes.
+  bytes data = 1;
+  // Set when the blob could not be read or the grant is missing.
+  Error error = 2;
+}
+
+// QueryRequest is the input of the query import: read-only SQL over the lake. Needs the
+// grant sql.
+message QueryRequest {
+  // The query.
+  string sql = 1;
+  // The most rows returned; the host caps it.
+  int32 row_limit = 2;
+}
+
+// QueryResponse is the output of the query import.
+message QueryResponse {
+  // The result rows.
+  Batch rows = 1;
+  // Set when the query failed or the grant is missing.
+  Error error = 2;
+}

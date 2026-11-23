@@ -1,0 +1,14 @@
+# todo_count counts TODO and FIXME in every Go, Rust and Python blob (atlas/rfc/0007).
+# Build the module next to this file:
+#   GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -o todo_count.wasm .
+name: todo_count
+module: todo_count.wasm            # version = sha256 of this file
+trigger: on_blob
+input:
+  match: { language: [go, rust, python], max_bytes: 1MiB }
+  columns: [blob_oid]
+output:
+  table: fn_todo_count             # one row per blob
+  columns: { blob_oid: varchar, todos: int32, fixmes: int32 }
+grants: [blobs]                    # may call read_blob; no sql, no network, no disk
+limits: { memory: 64MiB, deadline_per_batch: 5s, batch_rows: 4096 }
