@@ -262,7 +262,7 @@ const yearOf = (ms: number) => new Date(ms).getUTCFullYear();
 /** A GetCommit answer as the Overview counts it. */
 const changeOf = (c: Awaited<ReturnType<typeof getCommit>>): Change => ({
   commit: c.commit,
-  author: c.author?.name || c.author?.email || "unknown",
+  author: c.author?.name || "unknown", // names only: an author's email is never shown on the site
   time: c.author?.time ? timestampMs(c.author.time) : 0,
   subject: c.message.split("\n")[0],
   paths: c.changes.map((x) => x.path),
@@ -959,7 +959,7 @@ export function People({
     <ul className="space-y-1.5 text-[12.5px]">
       {authors.slice(0, max).map((o) => (
         <li key={o.key} className="flex items-center gap-3">
-          <span className="w-32 min-w-0 shrink-0 truncate">{o.name || o.email}</span>
+          <span className="w-32 min-w-0 shrink-0 truncate">{o.name || "unknown"}</span>
           <span className="bg-muted h-1.5 min-w-6 flex-1 overflow-hidden rounded-full">
             <span
               className="bg-primary/70 block h-full"

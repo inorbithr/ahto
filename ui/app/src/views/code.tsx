@@ -36,8 +36,8 @@ const CommitView = lazy(() => import("./code-history.tsx").then((m) => ({ defaul
 
 /** `#/code/...`: what follows `#/code/` picks the view. Each address mounts its view afresh, except that a
  *  file keeps its view while only the selected lines change. */
-export function CodePage({ rest }: { rest: string }) {
-  const route = parseCode(rest);
+export function CodePage({ rest, query = "" }: { rest: string; query?: string }) {
+  const route = parseCode(rest, query);
   if (!route)
     return (
       <Note>
@@ -55,7 +55,18 @@ export function CodePage({ rest }: { rest: string }) {
     case "tree":
       return <FolderView key={formatCode(route)} repo={route.repo} rev={route.ref} path={route.path} />;
     case "blob":
-      return <FileView key={formatCode({ ...route, lines: undefined })} repo={route.repo} rev={route.ref} path={route.path} lines={route.lines} />;
+      // One file stays mounted across refs and `vs`, so the time bar's Play steps from change to change
+      // without the page going blank: the old view stays up while the next one is read.
+      return (
+        <FileView
+          key={`${route.repo}\u0000${route.path}`}
+          repo={route.repo}
+          rev={route.ref}
+          path={route.path}
+          lines={route.lines}
+          vs={route.vs}
+        />
+      );
     case "commits":
       return (
         <Suspense fallback={<Note>Loading the history page…</Note>}>

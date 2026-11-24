@@ -81,6 +81,7 @@ import {
   outlineOf,
   stopAt,
   stopsOf,
+  baseOf,
   upkeep,
   UPKEEP_MONTHS,
   UPKEEP_TEXT,
@@ -98,8 +99,8 @@ const LakeRepos = lazy(() => import("./lake.tsx").then((m) => ({ default: m.Lake
 
 /** `#/code/...`: the lake's repositories (inside the lake shell, app.tsx); anything at a repository is the
  *  workbench, the whole window. */
-export function WorkbenchPage({ rest }: { rest: string }) {
-  const route = parseCode(rest);
+export function WorkbenchPage({ rest, query = "" }: { rest: string; query?: string }) {
+  const route = parseCode(rest, query);
   if (!route) return <CodePage rest={rest} />;
   if (route.view === "repos")
     return (
@@ -107,7 +108,7 @@ export function WorkbenchPage({ rest }: { rest: string }) {
         <LakeRepos />
       </Suspense>
     );
-  return <Workbench route={route} rest={rest} />;
+  return <Workbench route={route} rest={rest} query={query} />;
 }
 
 /** Where the workbench is: the repository, the ref as typed ("" is the default branch), and the path. */
@@ -243,9 +244,11 @@ export const RightPanel = ({ children }: { children: ReactNode }) => (
 function Workbench({
   route,
   rest,
+  query,
 }: {
   route: Exclude<CodeRoute, { view: "repos" }>;
   rest: string;
+  query: string;
 }) {
   const { repo } = route;
   const { ref, path } = placeOf(route);
@@ -261,11 +264,12 @@ function Workbench({
       (location.hash = lensHref(id, repo, ref, route).replace(/^#/, "")),
     [repo, ref, route],
   );
-  // The same view at another ref (the time bar's Play and Now); a commit page travels as its root.
+  // The same view at another ref (the time bar's Play and Now); a commit page travels as its root. On a file,
+  // `vs` shows its changes against that commit (a month, a Play step); without it the file shows as it is.
   const travel = useCallback(
-    (to: string) => {
+    (to: string, vs?: string) => {
       location.hash = formatCode(
-        route.view === "commit" ? { view: "tree", repo, ref: to, path: "" } : { ...route, ref: to, lines: undefined },
+        route.view === "commit" ? { view: "tree", repo, ref: to, path: "" } : { ...route, ref: to, lines: undefined, vs },
       ).replace(/^#/, "");
     },
     [repo, route],
@@ -334,8 +338,8 @@ function Workbench({
             here={here}
             lens={lens}
             file={!!blob}
-            // A month opens the Overview of this folder (a file's own) with that month's commits listed; on
-            // the City it rebuilds the city at that month (the time bar's own).
+            // A month opens the Overview of this folder with that month's commits listed; on the City it
+            // rebuilds the city at that month, and on a file it shows that month's changes (the time bar's own).
             onPick={(m) => (location.hash = monthHref(here.repo, placeOf(route).ref, folderOf(route), m.start))}
             travel={travel}
           />
@@ -348,10 +352,10 @@ function Workbench({
       mainClass={wide && !blob ? "overflow-auto" : "overflow-hidden"}
     >
       {blob ? (
-        <CodePage rest={rest} />
+        <CodePage rest={rest} query={query} />
       ) : wide ? (
         <div className="px-6 py-5">
-          <CodePage rest={rest} />
+          <CodePage rest={rest} query={query} />
         </div>
       ) : !commit ? (
         <Note>{head.error ?? "Resolving the ref…"}</Note>
@@ -1338,8 +1342,9 @@ const PLAY_STEP_MS = 1500;
  *  canvas's time bar, v19: a 150px label block, Play, 38px bars, year segments, a Now chip). Play walks the
  *  path through its own history: every month it changed in, at that month's newest commit, the same view at
  *  that commit (any commit is a ref, so the tree, the file, the City and the Overview all stand as they were),
- *  then back to now. The bars stay those of where you came from; the month you are at is marked. On the City a
- *  month rebuilds the city as it stood then; elsewhere it lists that month's commits (`onPick`). */
+ *  then back to now; on a file each step shows the file's changes that month, before and after. The bars stay
+ *  those of where you came from; the month you are at is marked. On the City a month rebuilds the city as it
+ *  stood then, on a file it shows that month's changes; elsewhere it lists that month's commits (`onPick`). */
 function TimeBar({
   here,
   lens,
@@ -1351,8 +1356,8 @@ function TimeBar({
   lens: LensId;
   file: boolean;
   onPick?: (m: Month) => void;
-  /** Opens the same view at `ref` ("" is the default branch). */
-  travel: (ref: string) => void;
+  /** Opens the same view at `ref` ("" is the default branch); on a file, with `vs` its changes against it. */
+  travel: (ref: string, vs?: string) => void;
 }) {
   const away = isCommitId(here.ref);
   // Where Play started from, to come back to and to read the bars and stops at; arriving at a commit by its
@@ -1404,9 +1409,9 @@ function TimeBar({
     }
     let gone = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const go = (ref: string) => {
+    const go = (ref: string, vs?: string) => {
       expect.current = `${ref}\u0000${here.path}`;
-      travel(ref);
+      travel(ref, vs);
     };
     void (async () => {
       try {
@@ -1425,7 +1430,8 @@ function TimeBar({
         }
         timer = setTimeout(
           () => {
-            if (i < all.length) go(all[i].commit);
+            // On a file each step shows what that month changed in it.
+            if (i < all.length) go(all[i].commit, file ? baseOf(all, i) : undefined);
             else {
               setPlaying(false);
               go(tip.ref);
@@ -1458,7 +1464,7 @@ function TimeBar({
     expect.current = null;
     travel(tip?.ref ?? "");
   };
-  // On the City a month rebuilds the city as it stood then.
+  // On the City a month rebuilds the city as it stood then; on a file it shows what that month changed in it.
   const rebuild = (m: Month) => {
     setPlaying(false);
     setFailed(null);
@@ -1467,7 +1473,7 @@ function TimeBar({
         const s = stopAt(all, m.start);
         if (!s) return;
         if (!away && tip) setHome(tip);
-        travel(s.commit);
+        travel(s.commit, file ? baseOf(all, all.indexOf(s)) : undefined);
       },
       (e: unknown) => setFailed(e instanceof Error ? e.message : String(e)),
     );
@@ -1505,6 +1511,8 @@ function TimeBar({
             ? "Playing…"
             : lens === "city"
               ? "Click a month to rebuild it"
+              : file
+                ? "Click a month to see its changes"
               : onPick
                 ? "Click a month to list it"
                 : `Now · ${here.commit.slice(0, 7)}`;
@@ -1547,7 +1555,7 @@ function TimeBar({
               months={months}
               height={38}
               onHover={setHover}
-              onPick={lens === "city" ? rebuild : onPick}
+              onPick={lens === "city" || file ? rebuild : onPick}
               current={away ? atIndex : -1}
             />
             <div className="mt-1 flex h-4">

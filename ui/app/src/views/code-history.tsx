@@ -128,8 +128,8 @@ export function CommitView({ repo, id }: { repo: string; id: string }) {
   const body = rest.join("\n").replace(/^\n+/, "");
   const who = (s: Signature | undefined) =>
     s ? (
-      <span title={s.email}>
-        {s.name}
+      <span>
+        {s.name || "unknown"}
         {s.time ? <span className="text-muted-foreground"> · {whenText(timestampMs(s.time), now)}</span> : null}
       </span>
     ) : (

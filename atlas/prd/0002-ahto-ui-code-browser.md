@@ -1302,7 +1302,99 @@ the API with the same defaults (new repository id). The probe now picks rows by 
 before any write unless the inspector's SELECTED name is the expected one.
 
 Open with ahto (asked 2026-11-24): whether SyncJob will carry done/total progress for a stage, and the
-update check's 404 for `/commits/HEAD`.
+update check's 404 for `/commits/HEAD`. Answered the same day in 5ab2b1f: SyncJob carries `step`
+(name, done, total, detail). The UI does not show it yet; that is a later chunk.
+
+### Chunk 21: a file's changes in the editor, played through time (2026-11-24)
+
+Asked (owner, 2026-11-24, on `#/code/github.com%2Funpackdev%2Fsolgo/blob/HEAD/listeners_test.go`):
+clicking a month or pressing Play on the bottom time bar did not show, in the editor, what changed.
+The ask was for before/after diffs on the code side, for any file format, so the person can play
+through them.
+
+Found:
+- On a file page the time bar did travel to the month's commit, but the editor showed the whole file
+  at that commit. Nothing said what had changed.
+- The source API has GetFile, raw and GetCommit (its `changes`: status A/D/M/T, paths and oids), but
+  no diff RPC.
+- On 2026-11-24 at 14:34 ahto was asked whether the server should own a DiffFile. It has not answered
+  yet, so the diff is computed in the browser from two GetFile reads that are already cached. The
+  view takes a server diff unchanged if one comes.
+- Three places could show an author's email: the file header's people tooltip, the commit page's
+  signature tooltip, and the Overview's author fallback (`name || email`).
+
+Decided:
+- A file route carries `vs`, the commit whose file the changes are shown against: a full commit id,
+  or `<id>^` for "its parent".
+  - Example: `#/code/<repo>/blob/<id>/a.go?vs=<id>%5E#L3`.
+  - `vs` is read on file routes only. A short id or a branch is ignored, so a link cannot mean
+    something that moves.
+  - It goes in the query, so line anchors keep working.
+- On a file page, a month click or a Play step goes to the month's commit with `vs` set to the
+  previous stop's commit (`baseOf`). The first stop is compared with its parent. The editor shows
+  that month's change to the file.
+- The file header's "Show changes" shows the last change to the file, and "Hide changes" goes back
+  to the file. This replaces the old "Diff to previous" link to the commit page.
+- The FileView stays mounted for one repository and path (keyed on them), so Play never blanks the
+  editor. The previous diff stays up, marked "Reading…", while the next is read.
+- Text, on both sides:
+  - Myers line diff (`src/diff.ts`), with the shared prefix and suffix trimmed first. Above 2,000
+    edits it falls back to "old removed, new added" and says so.
+  - The header names the one commit when the diff is exactly its change: short id, subject, the
+    author's name and the date. Otherwise it reads "Changes from A (date) to B".
+  - Under the header: +added and −removed counts, "k of N" with Previous and Next (they wrap), and
+    Unified or Split. Split is offered only at 1280 px and wider.
+  - Runs of more than 3 unchanged lines fold behind "Show N unchanged lines". A fold that holds the
+    selected line opens by itself.
+  - The new side's numbers are line links that keep `vs`, with shift-click ranges.
+  - Highlighting comes from the existing code highlighter, and the 2,000-row cut applies as in the
+    file view. "New file", "Deleted", "only line endings changed" and "no change" each have their own
+    line.
+- Not text on either side (binary, too large to compare, a submodule): Before and After cards, each
+  with what it is, its size and a download link. An image (png, jpg, gif, webp, avif, bmp, ico, svg)
+  also shows a preview on a checkerboard. A submodule shows the commit it pointed at. A missing side
+  reads "Not in this commit". The lead line says added, deleted, or the change in size.
+- When a commit's own change list says it added the file, the parent is not asked for the file,
+  which would answer 404.
+- Names only, everywhere: the three email leaks are removed (`code-file.tsx` Meta, `code-history.tsx`
+  signature, `lenses.tsx` author and people list). A missing name shows "unknown".
+
+Built:
+- `src/diff.ts`: `diffLines`, `foldRows`, `pairRows`, `changesOf`.
+- `src/code-route.ts`: `vs` on blob routes.
+- `src/app.tsx`: passes the query to the code view.
+- `src/views/code.tsx`: the FileView key.
+- `src/views/code-file.tsx`: `readSides`, DiffView, DiffTitle, DiffRows, SideCards, and Show/Hide
+  changes.
+- `src/workbench-data.ts`: `Stop.first` and `baseOf`.
+- `src/views/workbench.tsx`: the time bar travels with `vs` on a file, and its status reads "Click a
+  month to see its changes".
+
+Reused:
+- `codeLines`/`useLanguage`/`Pieces` (highlighting), `textLines`, `bytesText`, `whenText`, `pickLines`,
+  `useMedia`/`WIDE`, `Note` and `rawHref`. The diff has no highlighter of its own.
+- Still duplicated: the clipboard copy in `markdown.tsx:71`.
+
+Tests:
+- `test/diff.test.ts` (9) and new cases in `code-route.test.ts` and `workbench-data.test.ts`.
+  `mise run ui:check` passes all 95, `tsc` is clean and `mise run ui:build` is green.
+- `diff-probe.mjs` drives the live serve on solgo's `listeners_test.go` in dark 1440×900, light
+  1440×900 and dark 390×844. All checks pass in each, and the screenshots were viewed. It covers:
+  - Show changes (commit bbfc1ee "SolGo is now Parser (#32)", the author's name and date, no email);
+  - Previous and Next wrapping, checked when a diff has more than one change (this one has one);
+  - a fold opening exactly its 17 lines;
+  - a line link keeping `vs`;
+  - Split, offered only when wide;
+  - Hide changes;
+  - a month click: 2023-06 goes to b7ff30d with `vs` at its parent and shows its diff;
+  - Play stepping through both months, each with a diff, with 0 blank samples, ending at now;
+  - no email, no sideways scroll, and no failed request.
+- `diff-binary-probe.mjs` covers solgo's `data/tests/cfg/SimpleStorage.png`: Before ("Not in this
+  commit") and After (binary, 46 KB, the image loads), with no errors.
+
+Open:
+- ahto's answer on a server DiffFile, and if one comes, a switch to it.
+- The Outline's links in the workbench drop `vs`.
 
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
@@ -1640,3 +1732,4 @@ move into Settings.
   The inspector shows inline below 1280 px. 85 unit tests pass, and the repos probe passes in dark,
   light and phone against the live serve. golang/example was removed by an early probe run and added
   again (new id).
+- 2026-11-24, chunk 21: a file's changes in the editor: a month click and Play on the time bar show that month's diff of the file (text: unified or split with folds and Prev/Next; anything else: Before and After cards with image previews), Show and Hide changes in the file header, `vs` on file routes, and three author-email leaks removed. 95 unit tests and the diff probes pass in dark, light and phone.

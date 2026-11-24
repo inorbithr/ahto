@@ -19,10 +19,15 @@ export type Lines = { from: number; to: number };
 export const LENSES = ["overview", "city", "security", "query", "canvas"] as const;
 export type Lens = (typeof LENSES)[number];
 
+/** A file's route may carry `vs`, the commit its changes are shown against (`?vs=<id>`, or `<id>^` for that
+ *  commit's first parent): the file page then shows the before and after (chunk 21). */
 export type CodeRoute =
   | { view: "repos" }
-  | { view: "tree" | "blob" | "commits" | Lens; repo: string; ref: string; path: string; lines?: Lines }
+  | { view: "tree" | "blob" | "commits" | Lens; repo: string; ref: string; path: string; lines?: Lines; vs?: string }
   | { view: "commit"; repo: string; id: string };
+
+/** A `vs` the file page can read: a full commit id, or one followed by `^` (its first parent). */
+export const isBase = (s: string) => isCommitId(s.endsWith("^") ? s.slice(0, -1) : s);
 
 /** A route at a repository, with a ref and a path. */
 export type AtRoute = Extract<CodeRoute, { ref: string }>;
@@ -49,8 +54,9 @@ export function parseLines(s: string): Lines | undefined {
 
 export const formatLines = (l: Lines) => (l.from === l.to ? `L${l.from}` : `L${l.from}-L${l.to}`);
 
-/** What follows `#/code/` in the address (the query already cut off); null when it is not a code route. */
-export function parseCode(rest: string): CodeRoute | null {
+/** What follows `#/code/` in the address (the query already cut off, and given as `query`); null when it is
+ *  not a code route. */
+export function parseCode(rest: string, query = ""): CodeRoute | null {
   const [main, anchor = ""] = rest.split("#", 2);
   const segs = main.split("/").filter((s) => s !== "");
   if (!segs.length) return { view: "repos" };
@@ -63,8 +69,10 @@ export function parseCode(rest: string): CodeRoute | null {
   if (view === "commit") return path.length ? null : { view, repo, id: ref };
   const r = { view: view as AtRoute["view"], repo, ref, path: path.join("/") };
   if (view === "blob" && !r.path) return null;
-  const lines = view === "blob" ? parseLines(anchor) : undefined;
-  return lines ? { ...r, lines } : r;
+  if (view !== "blob") return r;
+  const lines = parseLines(anchor);
+  const vs = new URLSearchParams(query).get("vs") ?? "";
+  return { ...r, ...(lines && { lines }), ...(isBase(vs) && { vs }) };
 }
 
 const enc = encodeURIComponent;
@@ -77,7 +85,8 @@ export function formatCode(r: CodeRoute): string {
   if (r.view === "overview" && !r.ref && !r.path) return `#/code/${enc(r.repo)}`;
   const path = encPath(r.path);
   const lines = r.view === "blob" && r.lines ? `#${formatLines(r.lines)}` : "";
-  return `#/code/${enc(r.repo)}/${r.view}/${enc(r.ref || "HEAD")}${path ? `/${path}` : ""}${lines}`;
+  const vs = r.view === "blob" && r.vs ? `?vs=${enc(r.vs)}` : "";
+  return `#/code/${enc(r.repo)}/${r.view}/${enc(r.ref || "HEAD")}${path ? `/${path}` : ""}${vs}${lines}`;
 }
 
 /** A repository's Overview at its default branch: where a repository name leads. */

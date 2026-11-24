@@ -17,22 +17,32 @@ const nextMonth = (ms: number) => {
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
 };
 
-/** A stop when playing a path through time: the newest commit of one month it changed in. */
-export type Stop = { month: number; commit: string; time: number };
+/** A stop when playing a path through time: the newest commit of one month it changed in (`commit`, made at
+ *  `time`), and that month's oldest (`first`, made at `since`). */
+export type Stop = { month: number; commit: string; time: number; first: string; since: number };
 
 /** The stops of a path's history (`commits`, any order, author time in ms): one per month it changed in, that
- *  month's newest commit, oldest month first. Author times need not follow the history's order (a rebase,
- *  a clock), so each month keeps its latest time, the first seen among equals. */
+ *  month's newest and oldest commits, oldest month first. Author times need not follow the history's order (a
+ *  rebase, a clock), so each month keeps its latest time, the first seen among equals, and its earliest, the
+ *  last seen among equals (a history is read newest first). */
 export function stopsOf(commits: { commit: string; time: number }[]): Stop[] {
   const by = new Map<number, Stop>();
   for (const c of commits) {
     if (!c.time) continue;
     const month = monthStart(c.time);
     const had = by.get(month);
-    if (!had || c.time > had.time) by.set(month, { month, commit: c.commit, time: c.time });
+    if (!had) by.set(month, { month, commit: c.commit, time: c.time, first: c.commit, since: c.time });
+    else {
+      if (c.time > had.time) Object.assign(had, { commit: c.commit, time: c.time });
+      if (c.time <= had.since) Object.assign(had, { first: c.commit, since: c.time });
+    }
   }
   return [...by.values()].sort((a, b) => a.month - b.month);
 }
+
+/** What stop `i`'s changes are shown against (a file page's `vs`): the stop before it, so a month shows all it
+ *  changed; for the first stop, the parent of its month's oldest commit (`<id>^`). */
+export const baseOf = (stops: Stop[], i: number): string => (i > 0 ? stops[i - 1].commit : `${stops[i].first}^`);
 
 /** The stop to show at `month` (a bar picked on the City): that month's, else the latest before it (the path
  *  as it stood then), else the first. */

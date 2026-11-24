@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { initials } from "../src/format.ts";
-import { childOf, churn, fillMonths, groupUnder, languageMix, languageOf, monthBuckets, monthsBetween, outlineOf, stopAt, stopsOf, treemap, upkeep } from "../src/workbench-data.ts";
+import { baseOf, childOf, churn, fillMonths, groupUnder, languageMix, languageOf, monthBuckets, monthsBetween, outlineOf, stopAt, stopsOf, treemap, upkeep } from "../src/workbench-data.ts";
 
 const at = (s: string) => Date.parse(s);
 
@@ -120,4 +120,10 @@ test("stopsOf keeps each month's newest commit, oldest month first, and stopAt f
   assert.equal(stopAt(s, at("2024-03-01T00:00:00Z"))?.commit, "d");
   assert.equal(stopAt(s, at("2023-12-01T00:00:00Z"))?.commit, "c");
   assert.equal(stopAt([], 0), undefined);
+  // Each month's oldest commit too, and what a stop is shown against.
+  assert.deepEqual(s.map((x) => x.first), ["b", "e"]);
+  assert.equal(baseOf(s, 0), "b^");
+  assert.equal(baseOf(s, 1), "c");
+  const same = stopsOf([{ commit: "y", time: at("2024-05-01T00:00:00Z") }, { commit: "x", time: at("2024-05-01T00:00:00Z") }]);
+  assert.deepEqual(same.map((x) => [x.commit, x.first]), [["y", "x"]], "newest first: the first seen is the newer of equals");
 });

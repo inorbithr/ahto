@@ -36,6 +36,22 @@ test("parseCode: line anchors on a file only", () => {
   assert.deepEqual(parseCode(`${R}/tree/master/a#L3`), { view: "tree", repo: REPO, ref: "master", path: "a" });
 });
 
+test("a file's vs: the commit its changes are shown against, kept beside the line anchor", () => {
+  const id = "7f05d217867b2af52b0a28c6d1c91df97e1b5b39";
+  const r = { view: "blob", repo: REPO, ref: id, path: "a.go", lines: { from: 3, to: 3 }, vs: `${id}^` } as const;
+  const h = formatCode(r);
+  assert.equal(h, `#/code/${R}/blob/${id}/a.go?vs=${id}%5E#L3`);
+  // As app.tsx's useRoute splits it: the query apart, the anchor on the rest.
+  const [path, query] = h.slice("#/code/".length).split("#")[0].split("?");
+  assert.deepEqual(parseCode(`${path}#L3`, query), r);
+  assert.deepEqual(parseCode(`${R}/blob/master/a.go`, `vs=${id}`), { view: "blob", repo: REPO, ref: "master", path: "a.go", vs: id });
+  // Not a full commit id, or not on a file: no vs.
+  assert.deepEqual(parseCode(`${R}/blob/master/a.go`, "vs=main"), { view: "blob", repo: REPO, ref: "master", path: "a.go" });
+  assert.deepEqual(parseCode(`${R}/blob/master/a.go`, "vs=7f05d21^"), { view: "blob", repo: REPO, ref: "master", path: "a.go" });
+  assert.deepEqual(parseCode(`${R}/tree/master/a`, `vs=${id}`), { view: "tree", repo: REPO, ref: "master", path: "a" });
+  assert.equal(formatCode({ view: "tree", repo: REPO, ref: "master", path: "a", vs: id }), `#/code/${R}/tree/master/a`);
+});
+
 test("parseCode: what is not a code route", () => {
   assert.equal(parseCode(`${R}/wat/master`), null);
   assert.equal(parseCode(`${R}/tree`), null);

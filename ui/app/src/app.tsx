@@ -62,7 +62,7 @@ type PageDef = {
  *  (History to Canvas) belong to a repository: at the lake they open at the only one, or ask which. */
 const PAGES: Record<string, PageDef> = {
   home: { title: "Home", icon: <House />, fit: "self", render: () => <HomePage /> },
-  code: { title: "Repositories", icon: <FolderGit2 />, fit: "full", render: ({ rest }) => <WorkbenchPage rest={rest} /> },
+  code: { title: "Repositories", icon: <FolderGit2 />, fit: "full", render: ({ rest, params }) => <WorkbenchPage rest={rest} query={params.toString()} /> },
   functions: { title: "Functions", icon: <SquareFunction />, fit: "self", render: ({ rest }) => <FunctionsPage rest={rest} /> },
   history: { title: "History", icon: <History />, fit: "self", render: () => <LensAtLake lens="history" title="History" /> },
   query: { title: "Query", icon: <Database />, fit: "self", render: () => <LensAtLake lens="query" title="Query" /> },
