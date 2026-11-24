@@ -10,16 +10,25 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
 // Runner starts git processes with ahto's environment and config. It is safe for
 // concurrent use; each call starts its own process.
 type Runner struct {
-	binary  string
-	env     []string
-	config  []string
-	timeout time.Duration
+	binary   string
+	env      []string
+	config   []string
+	timeout  time.Duration
+	settings Settings
+	target   Target
+
+	// login is the login git gets, found the first time the remote asked for one and
+	// kept for every later call. search lets one caller look for it at a time.
+	mu     sync.Mutex
+	login  *Login
+	search sync.Mutex
 }
 
 // killDelay is how long a cancelled git process group has between SIGTERM and SIGKILL.
@@ -51,12 +60,29 @@ func NewRunner(s Settings, t Target) (*Runner, error) {
 		s.Timeout = DefaultTimeout
 	}
 	return &Runner{
-		binary:  s.Binary,
-		env:     buildEnv(os.Environ(), s, t),
-		config:  configArgs(s, t),
-		timeout: s.Timeout,
+		binary:   s.Binary,
+		env:      buildEnv(os.Environ(), s, t),
+		config:   configArgs(s, t),
+		timeout:  s.Timeout,
+		settings: s,
+		target:   t,
 	}, nil
 }
+
+// LoginSource names where the login in use came from ("GH_TOKEN", "gh", ...), or is
+// empty when the remote has not asked for one.
+func (r *Runner) LoginSource() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.login == nil {
+		return ""
+	}
+	return r.login.Source
+}
+
+// canLogin reports whether git may be given a login for the target: https, or http
+// when allowed. ssh logs in with the user's keys and agent.
+func (r *Runner) canLogin() bool { return r.target.Scheme == "https" || r.target.Scheme == "http" }
 
 // Binary is the git program the runner starts.
 func (r *Runner) Binary() string { return r.binary }
@@ -70,12 +96,20 @@ func (r *Runner) Timeout() time.Duration { return r.timeout }
 // SIGTERM to the group and, 10 s later, kills the process.
 func (r *Runner) Command(ctx context.Context, gitDir string, args ...string) *exec.Cmd {
 	full := slices.Clone(r.config)
+	env := slices.Clone(r.env)
+	r.mu.Lock()
+	if l := r.login; l != nil {
+		// The helper reads the login from the environment, so it never shows in ps.
+		full = append(full, "-c", "credential.helper="+loginHelper)
+		env = append(env, "AHTO_GIT_HOST="+r.target.Host, "AHTO_GIT_USERNAME="+l.Username, "AHTO_GIT_PASSWORD="+l.Password)
+	}
+	r.mu.Unlock()
 	if gitDir != "" {
 		full = append(full, "--git-dir="+gitDir)
 	}
 	full = append(full, args...)
 	cmd := exec.CommandContext(ctx, r.binary, full...) //nolint:gosec // the binary is from the settings; arguments are a list, never a shell line
-	cmd.Env = slices.Clone(r.env)
+	cmd.Env = env
 	// A neutral working directory: git must not discover a repository from ahto's own.
 	cmd.Dir = neutralDir()
 	cmd.WaitDelay = killDelay
@@ -115,7 +149,94 @@ func ExitCode(err error) int {
 
 // Run runs git to the end under the runner's timeout and returns its stdout. stdin may
 // be nil.
+//
+// When an https remote asks for a login, or refuses the one in use, and stdin is nil,
+// Run looks for one (Settings.Logins) and runs git again with each until the remote
+// takes one, which is then kept for the runner's later calls. When none works it
+// returns a *LoginError that says what was tried and how to sign in.
 func (r *Runner) Run(ctx context.Context, gitDir string, stdin io.Reader, args ...string) ([]byte, error) {
+	r.mu.Lock()
+	used := r.login
+	r.mu.Unlock()
+	out, err := r.run(ctx, gitDir, stdin, args...)
+	if err == nil || ctx.Err() != nil {
+		return out, err
+	}
+	if !r.canLogin() {
+		if h := sshHint(errStderr(err), r.target.Host); h != "" && r.target.Scheme == "ssh" {
+			err = fmt.Errorf("%w\n  %s", err, h)
+		}
+		return out, err
+	}
+	if stdin != nil || !NeedsLogin(err) {
+		return out, err
+	}
+	return r.withLogin(ctx, used, err, func() ([]byte, error) { return r.run(ctx, gitDir, nil, args...) })
+}
+
+// withLogin finds a login the remote takes and runs again with it. used is the login
+// the failed call had; first is its error.
+func (r *Runner) withLogin(ctx context.Context, used *Login, first error, again func() ([]byte, error)) ([]byte, error) {
+	r.search.Lock()
+	defer r.search.Unlock()
+	r.mu.Lock()
+	current := r.login
+	r.mu.Unlock()
+	if current != used {
+		// Another call found a login while this one waited: try it first.
+		if out, err := again(); err == nil || !NeedsLogin(err) {
+			return out, err
+		}
+	}
+	lerr := &LoginError{Remote: r.target.Host + r.target.Path, Err: first, target: r.target}
+	refused := map[string]bool{}
+	if used != nil {
+		refused[used.Username+"\x00"+used.Password] = true
+	}
+	for f := range r.settings.Logins(ctx, r.target) {
+		l := f.Login
+		switch {
+		case l == nil:
+			lerr.Tried = append(lerr.Tried, f)
+			continue
+		case strings.ContainsAny(l.Username+l.Password, "\r\n"):
+			lerr.Tried = append(lerr.Tried, Found{Source: f.Source, Note: "the login holds a line break, git cannot take it"})
+			continue
+		case refused[l.Username+"\x00"+l.Password]:
+			lerr.Tried = append(lerr.Tried, Found{Source: f.Source, Note: noteRefused})
+			continue
+		}
+		r.setLogin(l)
+		out, err := again()
+		if err == nil || !NeedsLogin(err) {
+			return out, err
+		}
+		if ctx.Err() != nil {
+			return out, err
+		}
+		refused[l.Username+"\x00"+l.Password] = true
+		lerr.Tried = append(lerr.Tried, Found{Source: f.Source, Note: noteRefused})
+		lerr.Err = err
+	}
+	r.setLogin(nil)
+	return nil, lerr
+}
+
+func (r *Runner) setLogin(l *Login) {
+	r.mu.Lock()
+	r.login = l
+	r.mu.Unlock()
+}
+
+// errStderr is the stderr of a git error, or "".
+func errStderr(err error) string {
+	if e, ok := errors.AsType[*Error](err); ok {
+		return e.Stderr
+	}
+	return ""
+}
+
+func (r *Runner) run(ctx context.Context, gitDir string, stdin io.Reader, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 	cmd := r.Command(ctx, gitDir, args...)

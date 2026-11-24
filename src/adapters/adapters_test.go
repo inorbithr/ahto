@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -85,7 +86,7 @@ func TestLayersMergeByNameAndKey(t *testing.T) {
 	e, _ := cfg.Adapters.Entry("main")
 	got := *e.Options.(*fakeSettings)
 	want := fakeSettings{URL: "mem://a", Retries: 9, Password: adapters.Secret{Env: "MAIN_PASSWORD"}}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("main = %+v, want %+v", got, want)
 	}
 	e, _ = cfg.Adapters.Entry("second")
@@ -103,7 +104,7 @@ func TestLayersMergeByNameAndKey(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	e, _ = back.Adapters.Entry("main")
-	if got := *e.Options.(*fakeSettings); got != want {
+	if got := *e.Options.(*fakeSettings); !reflect.DeepEqual(got, want) {
 		t.Fatalf("round trip = %+v\n%s", got, out)
 	}
 }
@@ -115,7 +116,7 @@ func TestSectionErrors(t *testing.T) {
 		"no kind":      {"adapters:\n  main:\n    url: x\n", "has no kind"},
 		"not a map":    {"adapters:\n  main: fake\n", "mapping with a kind"},
 		"invalid":      {"adapters:\n  main:\n    kind: fake\n    url: \"\"\n", "adapters.main: url is empty"},
-		"two secrets":  {"adapters:\n  main:\n    kind: fake\n    password: {env: A, file: b}\n", "env or file, not both"},
+		"two secrets":  {"adapters:\n  main:\n    kind: fake\n    password: {env: A, file: b}\n", "set one of env, file and command"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := config.Load[settings](t.Context(), config.Development, config.File(write(t, "c.yaml", tc.yaml)))
@@ -186,11 +187,19 @@ func TestSecret(t *testing.T) {
 		"unset":   {adapters.Secret{Env: "AHTO_TEST_SECRET_UNSET"}, "", true},
 		"missing": {adapters.Secret{File: file + ".no"}, "", true},
 		"both":    {adapters.Secret{Env: "A", File: "b"}, "", true},
+		"command": {adapters.Secret{Command: []string{"printf", "  from-command\n"}}, "from-command", false},
+		"silent":  {adapters.Secret{Command: []string{"true"}}, "", true},
+		"fails":   {adapters.Secret{Command: []string{"sh", "-c", "echo leaked-secret; exit 3"}}, "", true},
+		"no prog": {adapters.Secret{Command: []string{""}}, "", true},
+		"env+cmd": {adapters.Secret{Env: "A", Command: []string{"true"}}, "", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := tc.secret.Read()
 			if got != tc.want || (err != nil) != tc.fails {
 				t.Fatalf("Read = %q, %v", got, err)
+			}
+			if err != nil && strings.Contains(err.Error(), "leaked") {
+				t.Fatalf("the error holds what the command printed: %v", err)
 			}
 		})
 	}

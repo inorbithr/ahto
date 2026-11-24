@@ -72,7 +72,7 @@ func ResolveInput(s lake.Settings, raw string) (Input, error) {
 			return in, err
 		}
 	}
-	if in.runner, err = git.NewRunner(s.Git, git.Target{Scheme: n.Scheme, Host: n.Host}); err != nil {
+	if in.runner, err = git.NewRunner(s.Git, git.Target{Scheme: n.Scheme, Host: n.Host, Path: n.Path, User: n.User}); err != nil {
 		return in, fmt.Errorf("crawl: %q: %w", in.Arg, err)
 	}
 	return in, nil

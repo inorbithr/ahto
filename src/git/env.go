@@ -2,6 +2,7 @@ package git
 
 import (
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 )
@@ -11,8 +12,14 @@ import (
 type Target struct {
 	// Scheme is https, ssh, git, http or file.
 	Scheme string
-	// Host is the remote host, used to pick a credential.
+	// Host is the remote host with its port when it is not the default, used to pick
+	// a login.
 	Host string
+	// Path is the repository path on the host (/acme/orders.git), used to pick a login
+	// that is limited to a path.
+	Path string
+	// User is the user name and password typed in the URL, if any.
+	User *url.Userinfo
 }
 
 // Schemes are the remote schemes ahto knows. http needs lake.git.allow_http and file
@@ -28,7 +35,7 @@ var keptEnv = []string{
 }
 
 // buildEnv returns the environment of a git process: the kept variables of the parent
-// and ahto's own settings. extra holds variables the caller adds (the askpass helper).
+// and ahto's own settings. extra holds variables the caller adds.
 func buildEnv(parent []string, s Settings, t Target, extra ...string) []string {
 	var env []string
 	for _, kv := range parent {

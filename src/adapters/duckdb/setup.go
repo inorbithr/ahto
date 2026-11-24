@@ -136,7 +136,7 @@ func (s Settings) validateSetup() []error {
 			if err := v.Validate(); err != nil {
 				errs = append(errs, fmt.Errorf("secrets[%d].%s: %w", i, k, err))
 			} else if v.IsZero() {
-				errs = append(errs, fmt.Errorf("secrets[%d].%s: set env or file", i, k))
+				errs = append(errs, fmt.Errorf("secrets[%d].%s: set env, file or command", i, k))
 			}
 		}
 	}
