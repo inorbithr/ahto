@@ -190,10 +190,16 @@ gateway's origin (`nosniff` and a `sandbox` content security policy as well). Ea
 repository has one held `git cat-file` process, so its blobs are read one at a time.
 
 `FindFiles` gives the first `limit` files and `total`, the count of every match.
-`GetActivity` counts, per bucket of author time in UTC (weeks start on Monday), the
-first-parent commits from `commit` that change `path` and their distinct author emails,
-as `git log --first-parent --no-renames -- <path>` lists them. Both take a commit id so
-their answers never change.
+`GetActivity` counts, per bucket of author time in UTC (`hour`, `day`, `week` from
+Monday, `month` or `year`), the first-parent commits from `commit` that change `path` and
+their distinct author emails, as `git log --first-parent --no-renames -- <path>` lists
+them. Both take a commit id so their answers never change. `GetActivity` and `ListHistory`
+take an optional window of author time, `since` and `until` (RFC 3339 timestamps,
+half-open: `since` counts, `until` does not), so a zoomed chart asks only for what it shows:
+
+```sh
+curl '127.0.0.1:8080/v1/source/activity?commit=<id>&bucket=hour&since=2026-11-01T00:00:00Z&until=2026-11-08T00:00:00Z'
+```
 
 The Arrow surface streams the full answer of either one as an Arrow IPC stream
 (`application/vnd.apache.arrow.stream`), with no JSON to parse and no page limit:
@@ -204,7 +210,8 @@ curl -o activity.arrow '127.0.0.1:8080/arrow/v1/<repo>/activity?commit=<id>&path
 ```
 
 `files` has the columns `path`, `kind`, `mode` and `oid`; `activity` has `start` (the
-bucket's first second, Unix seconds), `commits` and `authors`. The `<repo>` is escaped as
+bucket's first second, Unix seconds), `commits` and `authors`, and takes `since` and
+`until` as RFC 3339 or Unix seconds. The `<repo>` is escaped as
 in `/raw`. The surface takes `GET` and `HEAD` and sends the same immutable headers and
 `ETag` as the cached rpcs. It runs the same named query as the rpc, so both give the same
 rows. A binary built without `-tags=duckdb_arrow` answers `501`; `scripts/build.sh` and the

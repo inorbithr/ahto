@@ -89,18 +89,22 @@ func (r *Repo) FindFiles(ctx context.Context, commit git.OID, find string, limit
 }
 
 // Buckets are the spans Activity counts by. Weeks start on Monday; every bucket is in UTC.
-var Buckets = []string{"day", "week", "month", "year"}
+var Buckets = []string{"hour", "day", "week", "month", "year"}
 
 // ActivityQuery is the commits of the first-parent chain from head that change path (every
 // commit when path is empty) and their distinct author emails, per bucket of author time,
 // oldest first. The columns are start (the bucket's first second, Unix seconds), commits
-// and authors. bucket is one of Buckets; empty is month.
-func (r *Repo) ActivityQuery(ctx context.Context, head git.OID, path, bucket string) (Named, error) {
+// and authors. bucket is one of Buckets; empty is month. Only commits whose author time
+// is in rg count.
+func (r *Repo) ActivityQuery(ctx context.Context, head git.OID, path, bucket string, rg Range) (Named, error) {
 	if bucket == "" {
 		bucket = "month"
 	}
 	if !slices.Contains(Buckets, bucket) {
-		return Named{}, invalid("bucket %q is not day, week, month or year", bucket)
+		return Named{}, invalid("bucket %q is not hour, day, week, month or year", bucket)
+	}
+	if err := rg.check(); err != nil {
+		return Named{}, err
 	}
 	if _, err := cleanPath(path); err != nil {
 		return Named{}, err
@@ -112,7 +116,7 @@ func (r *Repo) ActivityQuery(ctx context.Context, head git.OID, path, bucket str
 	if err != nil {
 		return Named{}, err
 	}
-	q, args := r.touching(ch, start-1, path)
+	q, args := r.touchingIn(ch, start-1, path, rg)
 	return Named{SQL: `SELECT epoch(date_trunc(?, make_timestamp(t.author_ts * 1000000)))::BIGINT AS start,
 count(*) AS commits, count(DISTINCT t.author_email) AS authors
 FROM (` + q + `) t(commit_oid, author_ts, author_name, subject, pos, author_email)
@@ -128,8 +132,8 @@ type Bucket struct {
 }
 
 // Activity is the rows of ActivityQuery.
-func (r *Repo) Activity(ctx context.Context, head git.OID, path, bucket string) ([]Bucket, error) {
-	n, err := r.ActivityQuery(ctx, head, path, bucket)
+func (r *Repo) Activity(ctx context.Context, head git.OID, path, bucket string, rg Range) ([]Bucket, error) {
+	n, err := r.ActivityQuery(ctx, head, path, bucket, rg)
 	if err != nil {
 		return nil, err
 	}

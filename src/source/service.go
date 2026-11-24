@@ -119,7 +119,11 @@ func (s *Server) ListHistory(ctx context.Context, req *sourcev1.ListHistoryReque
 		if err != nil {
 			return nil, err
 		}
-		commits, next, err := r.History(ctx, commit, req.GetPath(), req.GetPageToken(), limit)
+		rg, err := rangeArg(req.GetSince(), req.GetUntil())
+		if err != nil {
+			return nil, err
+		}
+		commits, next, err := r.History(ctx, commit, req.GetPath(), req.GetPageToken(), limit, rg)
 		if err != nil {
 			return nil, err
 		}
@@ -182,7 +186,11 @@ func (s *Server) GetActivity(ctx context.Context, req *sourcev1.GetActivityReque
 		if err != nil {
 			return nil, err
 		}
-		buckets, err := r.Activity(ctx, commit, req.GetPath(), req.GetBucket())
+		rg, err := rangeArg(req.GetSince(), req.GetUntil())
+		if err != nil {
+			return nil, err
+		}
+		buckets, err := r.Activity(ctx, commit, req.GetPath(), req.GetBucket(), rg)
 		if err != nil {
 			return nil, err
 		}
@@ -195,6 +203,25 @@ func (s *Server) GetActivity(ctx context.Context, req *sourcev1.GetActivityReque
 }
 
 // limitArg is the size of a page: defaultLimit for 0, at most maxLimit.
+// rangeArg is the author-time window of since and until; an unset end is open.
+func rangeArg(since, until *timestamppb.Timestamp) (query.Range, error) {
+	var rg query.Range
+	for _, e := range []struct {
+		name string
+		ts   *timestamppb.Timestamp
+		to   *time.Time
+	}{{"since", since, &rg.Since}, {"until", until, &rg.Until}} {
+		if e.ts == nil {
+			continue
+		}
+		if err := e.ts.CheckValid(); err != nil {
+			return rg, status.Errorf(codes.InvalidArgument, "%s: %v", e.name, err)
+		}
+		*e.to = e.ts.AsTime()
+	}
+	return rg, nil
+}
+
 func limitArg(limit int32) (int, error) {
 	switch {
 	case limit == 0:

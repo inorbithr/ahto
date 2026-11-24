@@ -578,6 +578,11 @@ message ListHistoryRequest {
   string page_token = 4;
   // The most commits in the page: 50 when 0, at most 1000.
   int32 limit = 5;
+  // List only the commits whose author time is at or after since. Open when unset.
+  google.protobuf.Timestamp since = 6;
+  // List only the commits whose author time is before until. Open when unset. With
+  // since, the window is half-open, [since, until), and until must be after since.
+  google.protobuf.Timestamp until = 7;
 }
 
 // ListHistoryResponse is the output of ListHistory.
@@ -695,8 +700,13 @@ message GetActivityRequest {
   string commit = 2;
   // A file or a directory. Empty counts every commit.
   string path = 3;
-  // day, week (from Monday), month or year, in UTC. month when empty.
+  // hour, day, week (from Monday), month or year, in UTC. month when empty.
   string bucket = 4;
+  // Count only the commits whose author time is at or after since. Open when unset.
+  google.protobuf.Timestamp since = 5;
+  // Count only the commits whose author time is before until. Open when unset. With
+  // since, the window is half-open, [since, until), and until must be after since.
+  google.protobuf.Timestamp until = 6;
 }
 
 // GetActivityResponse is the output of GetActivity.

@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,6 +28,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/0x19/ahto/src/crawl"
 	"github.com/0x19/ahto/src/git/gittest"
@@ -359,6 +362,45 @@ func treeHistoryMatchGit(t *testing.T, f *fixtureServer) {
 		if err != nil || !slices.Equal(got, all) {
 			t.Errorf("ListHistory of the root %q: %d commits, %v; git log has %d", root, len(got), err, len(all))
 		}
+	}
+	// a window of author time, [since, until), lists only its commits, paged the same
+	var dated []string
+	at := map[string]int64{}
+	for l := range strings.Lines(gittest.Git(t, f.w, "log", "--first-parent", "--format=%H %at", head)) {
+		oid, ts, _ := strings.Cut(strings.TrimSpace(l), " ")
+		n, err := strconv.ParseInt(ts, 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dated, at[oid] = append(dated, oid), n
+	}
+	since, until := at[dated[len(dated)*3/4]], at[dated[len(dated)/4]]+1
+	var inWindow []string
+	for _, oid := range dated {
+		if at[oid] >= since && at[oid] < until {
+			inWindow = append(inWindow, oid)
+		}
+	}
+	var got []string
+	for token, pages := "", 0; pages == 0 || token != ""; pages++ {
+		h, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Commit: head, PageToken: token, Limit: 2,
+			Since: timestamppb.New(time.Unix(since, 0)), Until: timestamppb.New(time.Unix(until, 0))})
+		if err != nil || pages > 100 {
+			t.Fatalf("ListHistory in a window: %v", err)
+		}
+		for _, s := range h.GetCommits() {
+			got = append(got, s.GetCommit())
+		}
+		token = h.GetNextPageToken()
+	}
+	if len(inWindow) == 0 || !slices.Equal(got, inWindow) {
+		t.Errorf("ListHistory in [%d, %d): %q, want %q", since, until, got, inWindow)
+	}
+	if h, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Commit: head, Since: timestamppb.New(time.Unix(slices.Max(slices.Collect(maps.Values(at)))+1, 0))}); err != nil || len(h.GetCommits()) != 0 {
+		t.Errorf("ListHistory after the newest commit: %v %v, want none", h, err)
+	}
+	if _, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Commit: head, Since: timestamppb.New(time.Unix(until, 0)), Until: timestamppb.New(time.Unix(since, 0))}); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("ListHistory with until before since: %v, want InvalidArgument", err)
 	}
 	if _, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Commit: head, Limit: 1001}); status.Code(err) != codes.InvalidArgument {
 		t.Errorf("ListHistory limit 1001: %v, want InvalidArgument", err)

@@ -18,6 +18,7 @@ import (
 	"github.com/0x19/ahto/src/adapters/duckdb"
 	"github.com/0x19/ahto/src/git/gittest"
 	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
+	"github.com/0x19/ahto/src/query"
 )
 
 // activityFixture is a repository whose 40 first-parent commits spread over two years
@@ -60,6 +61,8 @@ func bucketStart(ts int64, bucket string) int64 {
 	t := time.Unix(ts, 0).UTC()
 	d := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
 	switch bucket {
+	case "hour":
+		d = time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), 0, 0, 0, time.UTC)
 	case "week":
 		d = d.AddDate(0, 0, -((int(d.Weekday()) + 6) % 7))
 	case "month":
@@ -71,8 +74,8 @@ func bucketStart(ts int64, bucket string) int64 {
 }
 
 // gitActivity is GetActivity as `git log --first-parent` counts it: "start commits
-// authors" per bucket, oldest first.
-func gitActivity(t *testing.T, w, commit, p, bucket string) []string {
+// authors" per bucket, oldest first, of the commits whose author time is in rg.
+func gitActivity(t *testing.T, w, commit, p, bucket string, rg query.Range) []string {
 	t.Helper()
 	args := []string{"log", "--no-renames", "--first-parent", "--format=%at %ae", commit}
 	if p != "" {
@@ -84,6 +87,9 @@ func gitActivity(t *testing.T, w, commit, p, bucket string) []string {
 		ts, err := strconv.ParseInt(at, 10, 64)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if at := time.Unix(ts, 0); (!rg.Since.IsZero() && at.Before(rg.Since)) || (!rg.Until.IsZero() && !at.Before(rg.Until)) {
+			continue
 		}
 		b := bucketStart(ts, bucket)
 		commits[b]++
@@ -138,6 +144,19 @@ func TestFindActivityMatchGit(t *testing.T) {
 	w := activityFixture(t)
 	chain := strings.Split(gittest.Git(t, w, "rev-list", "--first-parent", "main"), "\n")
 	commits := []string{chain[0], chain[len(chain)/2], chain[len(chain)-1]}
+	// Windows of author time: open, open at each end, one that starts half a second after a
+	// commit (so it leaves that commit out) and one that holds exactly one second.
+	var times []int64
+	for l := range strings.Lines(gittest.Git(t, w, "log", "--first-parent", "--format=%at", "main")) {
+		ts, err := strconv.ParseInt(strings.TrimSpace(l), 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		times = append(times, ts)
+	}
+	slices.Sort(times)
+	lo, hi := time.Unix(times[len(times)/4], 0), time.Unix(times[3*len(times)/4], 0)
+	windows := []query.Range{{}, {Since: lo}, {Until: hi}, {Since: lo.Add(500 * time.Millisecond), Until: hi}, {Since: lo, Until: lo.Add(time.Second)}}
 	for _, derive := range []bool{false, true} {
 		f := serveLake(t, w, derive)
 		t.Run(fmt.Sprintf("derived=%v", derive), func(t *testing.T) {
@@ -174,33 +193,53 @@ func TestFindActivityMatchGit(t *testing.T) {
 					checkArrow(t, f, "/arrow/v1/"+repo+"/files?"+q.Encode(), arrowWant)
 				}
 				for _, p := range []string{"", "src", "src/main.go", "README.md", "src/lib"} {
-					for _, bucket := range []string{"day", "week", "month", "year", ""} {
-						want := gitActivity(t, w, c, p, cmp.Or(bucket, "month"))
-						q := url.Values{"commit": {c}, "path": {p}, "bucket": {bucket}}
-						var got sourcev1.GetActivityResponse
-						f.rest(t, "/v1/source/activity", q, &got)
-						var rows []string
-						for _, b := range got.GetBuckets() {
-							rows = append(rows, fmt.Sprintf("%d %d %d", b.GetStart().GetSeconds(), b.GetCommits(), b.GetAuthors()))
+					for _, bucket := range []string{"hour", "day", "week", "month", "year", ""} {
+						for i, rg := range windows {
+							if i > 0 && bucket != "hour" && bucket != "" {
+								continue
+							}
+							want := gitActivity(t, w, c, p, cmp.Or(bucket, "month"), rg)
+							q := url.Values{"commit": {c}, "path": {p}, "bucket": {bucket}}
+							aq := url.Values{"commit": {c}, "path": {p}, "bucket": {bucket}}
+							for name, at := range map[string]time.Time{"since": rg.Since, "until": rg.Until} {
+								if at.IsZero() {
+									continue
+								}
+								q.Set(name, at.UTC().Format(time.RFC3339Nano))
+								aq.Set(name, at.UTC().Format(time.RFC3339Nano))
+								if at.Nanosecond() == 0 {
+									aq.Set(name, strconv.FormatInt(at.Unix(), 10)) // the Arrow surface takes Unix seconds too
+								}
+							}
+							var got sourcev1.GetActivityResponse
+							f.rest(t, "/v1/source/activity", q, &got)
+							var rows []string
+							for _, b := range got.GetBuckets() {
+								rows = append(rows, fmt.Sprintf("%d %d %d", b.GetStart().GetSeconds(), b.GetCommits(), b.GetAuthors()))
+							}
+							if !slices.Equal(rows, want) {
+								t.Errorf("GetActivity %s %q %q %v:\n%q\nwant\n%q", c[:7], p, bucket, rg, rows, want)
+							}
+							var arrowWant []string
+							for _, r := range rows {
+								arrowWant = append(arrowWant, strings.ReplaceAll(r, " ", "|"))
+							}
+							checkArrow(t, f, "/arrow/v1/"+repo+"/activity?"+aq.Encode(), arrowWant)
 						}
-						if !slices.Equal(rows, want) {
-							t.Errorf("GetActivity %s %q %q:\n%q\nwant\n%q", c[:7], p, bucket, rows, want)
-						}
-						var arrowWant []string
-						for _, r := range rows {
-							arrowWant = append(arrowWant, strings.ReplaceAll(r, " ", "|"))
-						}
-						checkArrow(t, f, "/arrow/v1/"+repo+"/activity?"+q.Encode(), arrowWant)
 					}
 				}
 			}
 			for _, route := range []string{
-				"/v1/source/activity?bucket=hour&commit=" + chain[0],
+				"/v1/source/activity?bucket=minute&commit=" + chain[0],
+				"/v1/source/activity?since=2025-12-01T00:00:00Z&until=2025-12-01T00:00:00Z&commit=" + chain[0],
+				"/v1/source/activity?since=yesterday&commit=" + chain[0],
+				"/arrow/v1/" + repo + "/activity?since=1764547200&until=1764540000&commit=" + chain[0],
+				"/arrow/v1/" + repo + "/activity?until=yesterday&commit=" + chain[0],
 				"/v1/source/activity?path=../x&commit=" + chain[0],
 				"/v1/source/activity?commit=main",
 				"/v1/source/files/find?limit=1001&commit=" + chain[0],
 				"/v1/source/files/find?commit=" + strings.Repeat("0", 40),
-				"/arrow/v1/" + repo + "/activity?bucket=hour&commit=" + chain[0],
+				"/arrow/v1/" + repo + "/activity?bucket=minute&commit=" + chain[0],
 				"/arrow/v1/" + repo + "/files?commit=main",
 				"/arrow/v1/nope/files?commit=" + chain[0],
 				"/arrow/v1/" + repo + "/blame?commit=" + chain[0],

@@ -402,8 +402,9 @@ default build.
   caught it as 500s. It gives 5 to 8 ms per cold call (tree 44.5 against 48.9 ms, file
   46.4 against 54.1 ms, resolve 33 against 40.9 ms, on a lake without the read models).
 - **`GetActivity` takes a full commit id** and counts the first-parent chain from it, so
-  its answer is immutable and cached like the others. Buckets are day, week (from
-  Monday), month (the default) or year, in UTC; authors are distinct author emails.
+  its answer is immutable and cached like the others. Buckets are hour, day, week (from
+  Monday), month (the default) or year, in UTC; authors are distinct author emails. The
+  hour bucket and the since/until window were added on 2026-11-24 (section below).
 - **`FindFiles` matches a substring of the path, ignoring case**, and returns the total
   with the page (limit 50 by default, 1,000 at most). It reads `tree_files` directly when
   `tree_files` has the root: the `files_at` macro plans its walk of `tree_entries` even
@@ -1150,3 +1151,59 @@ types:
 - Code search reads the head only; there is no search at another commit or branch.
 - No highlight ranges for file, symbol, commit or person hits; the UI marks those itself.
 - No regex or exact-phrase search.
+
+## Hour buckets and a time window for activity and history (built 2026-11-24)
+
+### Asked
+
+The workbench (ahto-ui session, 2026-11-24 15:06Z) asked for an `hour` bucket in UTC on
+`GetActivity`, and for an optional `since` and `until` (google.protobuf.Timestamp,
+half-open `[since, until)`) on `GetActivityRequest`, so a zoomed bar asks only for its
+window instead of all of history. The same for the commit listing behind the bar's Play
+stops, which reads `ListHistory` for the path.
+
+### Found
+
+- `touching` (`src/query/browse.go`) is the one query of the first-parent commits that
+  change a path. History, activity, owners and people search all read it, in three
+  variants: the root, `path_changes` and `changes`.
+- `ListHistoryRequest` had no window. Its page token is the last commit of the page, so a
+  filter on author time inside `touching` keeps paging correct.
+- Author times are whole Unix seconds; a Timestamp may carry nanoseconds.
+
+### Decided
+
+1. One `query.Range{Since, Until time.Time}`; a zero end is open. `touchingIn` adds the
+   filter to each variant of `touching`, which stays as the unfiltered form for the
+   callers that need no window. No second history query.
+2. Both ends round up to the next whole second, so `ts >= since` and `ts < until` hold
+   exactly as they would on the Timestamp. `until` not after `since` is InvalidArgument.
+3. The filter is on author time, the time the buckets and the commit summaries show, not
+   committer time. A rebased branch keeps its author times, so the bar does not move when
+   history is rewritten.
+4. Fields: `GetActivityRequest.since = 5`, `until = 6`; `ListHistoryRequest.since = 6`,
+   `until = 7`. REST takes them as RFC 3339 query values; the Arrow `activity` route takes
+   RFC 3339 or Unix seconds.
+
+### Built
+
+- `src/query/browse.go`: `Range`, its check and SQL condition, `touchingIn`, and `History`
+  with a window.
+- `src/query/find.go`: `hour` in `Buckets`; `ActivityQuery` and `Activity` with a window.
+- `proto/ahto/source/v1/source.proto` and `src/pb/`: the four fields.
+- `src/source/service.go` (`rangeArg`) and `src/source/arrow.go` (`rangeParams`).
+- `docs/gateway.md`: the buckets and the window.
+
+### Proof (2026-11-24)
+
+- `TestFindActivityMatchGit`: 6 buckets (hour added) for 5 paths at 3 commits, with and
+  without the read models, equal `git log --first-parent` bucketed. For the hour and the
+  default bucket, 4 windows as well: open at each end, one that starts half a second after
+  a commit (it leaves that commit out), and one of exactly one second. The Arrow route
+  gets the same rows, with Unix seconds where the window is whole seconds. `minute`, an
+  empty window and an unreadable time give a 4xx.
+- `TestTreeHistoryMatchGit`: `ListHistory` in a window, paged 2 at a time, equals
+  `git log --first-parent` filtered by author time; a window after the newest commit is
+  empty; `until` before `since` is InvalidArgument.
+- `mise run lint`: 0 issues. `go test ./src/source ./src/query ./cli` passed.
+

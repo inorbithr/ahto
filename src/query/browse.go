@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/0x19/ahto/src/adapters/duckdb"
 	"github.com/0x19/ahto/src/git"
@@ -269,8 +270,12 @@ type CommitSummary struct {
 // or a directory), newest first, as `git log --no-renames --first-parent head -- path`.
 // The root ("", "/", "." or "./") is every commit of the chain, as `git log --first-parent head`.
 // after, when set, is the last commit of the previous page; limit 0 is every commit.
-// next is the last commit of this page when more follow.
-func (r *Repo) History(ctx context.Context, head git.OID, path, after string, limit int) (commits []CommitSummary, next string, err error) {
+// next is the last commit of this page when more follow. Only commits whose author time is
+// in rg are listed.
+func (r *Repo) History(ctx context.Context, head git.OID, path, after string, limit int, rg Range) (commits []CommitSummary, next string, err error) {
+	if err := rg.check(); err != nil {
+		return nil, "", err
+	}
 	ch, start, release, err := r.chain(ctx, head)
 	if err != nil {
 		return nil, "", err
@@ -284,7 +289,7 @@ func (r *Repo) History(ctx context.Context, head git.OID, path, after string, li
 		}
 		from = p
 	}
-	q, args := r.touching(ch, from, path)
+	q, args := r.touchingIn(ch, from, path, rg)
 	if limit > 0 {
 		q += " LIMIT ?"
 		args = append(args, limit+1)
@@ -314,25 +319,70 @@ func (r *Repo) History(ctx context.Context, head git.OID, path, after string, li
 // position, ordered by it, with the columns commit_oid, author_ts, author_name, subject,
 // pos and author_email. History pages it, Activity counts it.
 func (r *Repo) touching(ch *chain, from int, path string) (string, []any) {
+	return r.touchingIn(ch, from, path, Range{})
+}
+
+// touchingIn is touching with only the commits whose author time is in rg.
+func (r *Repo) touchingIn(ch *chain, from int, path string, rg Range) (string, []any) {
 	if isRoot(path) {
+		in, inArgs := rg.cond("c.author_ts")
 		return `SELECT DISTINCT ON (ch.pos) c.commit_oid, c.author_ts, c.author_name, split_part(c.message, chr(10), 1), ch.pos, c.author_email
 FROM fp_chain ch JOIN commits c ON c.commit_oid = ch.commit_oid
-WHERE ch.chain = ? AND ch.pos > ?
-ORDER BY ch.pos`, []any{ch.id, from}
+WHERE ch.chain = ? AND ch.pos > ?` + in + `
+ORDER BY ch.pos`, append([]any{ch.id, from}, inArgs...)
 	}
 	if r.e.derived {
 		// path_changes is sorted by path and holds the commit's author and subject.
 		cond, args := pathFilter("p.path", path)
+		in, inArgs := rg.cond("p.author_ts")
 		return `SELECT DISTINCT ON (ch.pos) p.commit_oid, p.author_ts, p.author_name, p.subject, ch.pos, p.author_email
 FROM path_changes p JOIN fp_chain ch ON ch.commit_oid = p.commit_oid
-WHERE ch.chain = ? AND ch.pos > ? AND ` + cond + `
-ORDER BY ch.pos`, append([]any{ch.id, from}, args...)
+WHERE ch.chain = ? AND ch.pos > ? AND ` + cond + in + `
+ORDER BY ch.pos`, append(append([]any{ch.id, from}, args...), inArgs...)
 	}
 	cond, args := pathFilter("path", path)
+	in, inArgs := rg.cond("c.author_ts")
 	return `SELECT DISTINCT ON (ch.pos) c.commit_oid, c.author_ts, c.author_name, split_part(c.message, chr(10), 1), ch.pos, c.author_email
 FROM fp_chain ch JOIN commits c ON c.commit_oid = ch.commit_oid
-WHERE ch.chain = ? AND ch.pos > ? AND ch.commit_oid IN (SELECT commit_oid FROM changes WHERE ` + cond + `)
-ORDER BY ch.pos`, append([]any{ch.id, from}, args...)
+WHERE ch.chain = ? AND ch.pos > ? AND ch.commit_oid IN (SELECT commit_oid FROM changes WHERE ` + cond + `)` + in + `
+ORDER BY ch.pos`, append(append([]any{ch.id, from}, args...), inArgs...)
+}
+
+// Range is a half-open window of author time, [Since, Until). A zero end is open.
+type Range struct {
+	Since, Until time.Time
+}
+
+// check refuses a window that ends before it starts.
+func (rg Range) check() error {
+	if !rg.Since.IsZero() && !rg.Until.IsZero() && !rg.Until.After(rg.Since) {
+		return invalid("until %s is not after since %s", rg.Until.UTC().Format(time.RFC3339), rg.Since.UTC().Format(time.RFC3339))
+	}
+	return nil
+}
+
+// cond is the SQL that keeps col (Unix seconds) in the window, with its arguments.
+func (rg Range) cond(col string) (string, []any) {
+	var s string
+	var args []any
+	if !rg.Since.IsZero() {
+		s += " AND " + col + " >= ?"
+		args = append(args, ceilUnix(rg.Since))
+	}
+	if !rg.Until.IsZero() {
+		s += " AND " + col + " < ?"
+		args = append(args, ceilUnix(rg.Until))
+	}
+	return s, args
+}
+
+// ceilUnix is t in whole Unix seconds, rounded up: author times are whole seconds, so
+// ts >= t holds exactly when ts >= ceilUnix(t), and the same for <.
+func ceilUnix(t time.Time) int64 {
+	if t.Nanosecond() > 0 {
+		return t.Unix() + 1
+	}
+	return t.Unix()
 }
 
 // chain returns the first-parent chain that holds head, with head's place on it, building

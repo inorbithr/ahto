@@ -32,13 +32,18 @@ var arrowRoutes = map[string]func(ctx context.Context, r *query.Repo, commit str
 		}
 		return r.FindQuery(ctx, c, q.Get("text"))
 	},
-	// The buckets of GetActivity: start (Unix seconds), commits, authors.
+	// The buckets of GetActivity: start (Unix seconds), commits, authors. Takes path,
+	// bucket, and since and until (RFC 3339 or Unix seconds).
 	"activity": func(ctx context.Context, r *query.Repo, commit string, q url.Values) (query.Named, error) {
 		c, err := commitArg(commit)
 		if err != nil {
 			return query.Named{}, err
 		}
-		return r.ActivityQuery(ctx, c, q.Get("path"), q.Get("bucket"))
+		rg, err := rangeParams(q)
+		if err != nil {
+			return query.Named{}, err
+		}
+		return r.ActivityQuery(ctx, c, q.Get("path"), q.Get("bucket"), rg)
 	},
 	// The files of ListFileStats, the code city: path, kind, size, lines, language,
 	// commits, authors, last_commit, last_time (Unix seconds).
@@ -200,6 +205,31 @@ func (s *Server) arrowQuery(w http.ResponseWriter, r *http.Request, repo string)
 		// The status is sent: the client sees a stream cut short. The error may quote the SQL.
 		s.logger.Warn().Str("path", r.URL.Path).Msg("source: an Arrow query stream failed after it started")
 	}
+}
+
+// rangeParams is the author-time window of the since and until query parameters, each
+// RFC 3339 or Unix seconds; an absent one is open.
+func rangeParams(q url.Values) (query.Range, error) {
+	var rg query.Range
+	for _, e := range []struct {
+		name string
+		to   *time.Time
+	}{{"since", &rg.Since}, {"until", &rg.Until}} {
+		v := q.Get(e.name)
+		if v == "" {
+			continue
+		}
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+			*e.to = time.Unix(n, 0)
+			continue
+		}
+		t, err := time.Parse(time.RFC3339Nano, v)
+		if err != nil {
+			return rg, status.Errorf(codes.InvalidArgument, "%s %q is not RFC 3339 or Unix seconds", e.name, v)
+		}
+		*e.to = t
+	}
+	return rg, nil
 }
 
 // intParam is the integer query parameter name, 0 when it is absent.

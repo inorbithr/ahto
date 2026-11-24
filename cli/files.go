@@ -159,7 +159,7 @@ func history(ctx context.Context, cmd *ucli.Command) error {
 	if err != nil {
 		return err
 	}
-	commits, _, err := s.repo.History(ctx, head, cmd.Args().First(), "", 0)
+	commits, _, err := s.repo.History(ctx, head, cmd.Args().First(), "", 0, query.Range{})
 	if err != nil {
 		return err
 	}
