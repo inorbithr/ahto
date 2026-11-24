@@ -3,6 +3,7 @@
 // button is a plain one (eye's Button lives in its brand file, which ahto does not copy). The header
 // button follows sdk ui/src/app.tsx (not exported there).
 import { cn } from "@inorbithr/ui/frame/cn";
+import { Check, Copy } from "lucide-react";
 import { initials } from "./format.ts";
 import { Component, useCallback, useEffect, useRef, useState, type ErrorInfo, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 
@@ -201,6 +202,30 @@ export function Facts({ rows, wrap, sans }: { rows: [string, ReactNode][]; wrap?
         </div>
       ))}
     </dl>
+  );
+}
+
+/** Copies `text` and says so for 1.5 s: the outlined button, as the Add dialogs use it (moved here from
+ *  views/lake.tsx on 2026-11-24 so the Functions page shares it). `label` replaces "Copy". */
+export function CopyButton({ text, label = "Copy", className }: { text: string; label?: string; className?: string }) {
+  const [done, setDone] = useState(false);
+  useEffect(() => {
+    if (!done) return;
+    const t = setTimeout(() => setDone(false), 1500);
+    return () => clearTimeout(t);
+  }, [done]);
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        void navigator.clipboard?.writeText(text).catch(() => undefined);
+        setDone(true);
+      }}
+      className={cn(outlineButton, className)}
+    >
+      {done ? <Check /> : <Copy />}
+      {done ? "Copied" : label}
+    </button>
   );
 }
 

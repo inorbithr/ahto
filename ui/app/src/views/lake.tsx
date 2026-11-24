@@ -5,7 +5,7 @@
 // Repositories table with its inspector, the add dialog and the lenses opened from the lake.
 // Written for ahto on 2026-11-24 (chunk 10), rebuilt the same day for the lake pages. Every number comes
 // from the lake (lake-data.ts); controls the lake has no call for yet are shown disabled and say so.
-import { Check, ChevronDown, Copy, FolderGit2, Layers, Plus, X } from "lucide-react";
+import { ChevronDown, FolderGit2, Layers, Plus, X } from "lucide-react";
 import { cn } from "@inorbithr/ui/frame/cn";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useLoad } from "../api.ts";
@@ -23,7 +23,7 @@ import {
   type RepoLake,
 } from "../lake-data.ts";
 import { useNotifications } from "../notifications.tsx";
-import { Avatar, Dot, EYEBROW, Note, outlineButton, Switch } from "../parts.tsx";
+import { Avatar, CopyButton, Dot, EYEBROW, Note, outlineButton, Switch } from "../parts.tsx";
 import { listRepositories, sourceGeneration, subscribeSource } from "../source.ts";
 import { SearchDialog } from "./search.tsx";
 import { useCodeReload, useSourceLoad } from "./code.tsx";
@@ -137,28 +137,6 @@ export function Seg<T extends string>({ value, options, onChange, label }: { val
 
 export const kindOf = (source: string): "url" | "folder" => (/^(\/|~|\.)/.test(source.trim()) ? "folder" : "url");
 export const PLACEHOLDER = { url: "https://github.com/owner/repository.git", folder: "/Users/you/code/repository" } as const;
-
-function CopyButton({ text }: { text: string }) {
-  const [done, setDone] = useState(false);
-  useEffect(() => {
-    if (!done) return;
-    const t = setTimeout(() => setDone(false), 1500);
-    return () => clearTimeout(t);
-  }, [done]);
-  return (
-    <button
-      type="button"
-      onClick={() => {
-        void navigator.clipboard?.writeText(text).catch(() => undefined);
-        setDone(true);
-      }}
-      className={BTN}
-    >
-      {done ? <Check /> : <Copy />}
-      {done ? "Copied" : "Copy"}
-    </button>
-  );
-}
 
 /** The design's AddRepository board: where the repository is, how much history, which branches, and
  *  keeping it in sync. The lake has no add call yet, so the dialog gives the crawl that does it. */

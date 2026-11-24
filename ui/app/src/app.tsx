@@ -7,7 +7,7 @@
 // repository is the workbench (views/workbench.tsx) and every other page sits in the same window at the
 // lake level (views/lake.tsx): the top bar, the icon rail of these pages, the Repositories panel, the status bar.
 import { cn } from "@inorbithr/ui/frame/cn";
-import { Building2, Database, FolderGit2, History, House, LifeBuoy, Settings, Shapes, ShieldCheck } from "lucide-react";
+import { Building2, Database, FolderGit2, History, House, LifeBuoy, Settings, Shapes, ShieldCheck, SquareFunction } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { AhtoLogo } from "./brand.tsx";
 import { parseCode } from "./code-route.ts";
@@ -18,6 +18,7 @@ import { PageBoundary, Switch } from "./parts.tsx";
 import { LakeLive } from "./views/code.tsx";
 import { LakeShell, LensAtLake, useLake } from "./views/lake.tsx";
 import { WorkbenchPage, type RailItem } from "./views/workbench.tsx";
+import { FunctionsPage } from "./views/functions.tsx";
 import { HomePage } from "./views/home.tsx";
 import { SettingsPage } from "./views/settings.tsx";
 
@@ -62,6 +63,7 @@ type PageDef = {
 const PAGES: Record<string, PageDef> = {
   home: { title: "Home", icon: <House />, fit: "self", render: () => <HomePage /> },
   code: { title: "Repositories", icon: <FolderGit2 />, fit: "full", render: ({ rest }) => <WorkbenchPage rest={rest} /> },
+  functions: { title: "Functions", icon: <SquareFunction />, fit: "self", render: ({ rest }) => <FunctionsPage rest={rest} /> },
   history: { title: "History", icon: <History />, fit: "self", render: () => <LensAtLake lens="history" title="History" /> },
   query: { title: "Query", icon: <Database />, fit: "self", render: () => <LensAtLake lens="query" title="Query" /> },
   city: { title: "City", icon: <Building2 />, fit: "self", render: () => <LensAtLake lens="city" title="City" /> },
@@ -72,7 +74,7 @@ const PAGES: Record<string, PageDef> = {
 
 /** Developer mode's icon rail, as on the design (Home and Repositories, a line, the lenses; ⌥1… goes to
  *  them); FOOT sits at the rail's bottom. */
-const NAV = ["home", "code", "history", "query", "city", "security", "canvas"];
+const NAV = ["home", "code", "functions", "history", "query", "city", "security", "canvas"];
 const LENS_IDS = new Set(["history", "query", "city", "security", "canvas"]);
 const FOOT = ["settings"];
 

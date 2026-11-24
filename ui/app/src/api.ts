@@ -26,7 +26,7 @@ export type Info = {
 export type Backend = { name: string; address: string; services: string[]; ready: boolean; error: string };
 export type Services = { backends: Backend[] };
 
-/** A JSON call's body; throws the server's `error` or `message` line, or the status, on a failed status. */
+/** A JSON call's body; throws an ApiError with the server's `error` or `message` line, or the status, on a failed status. */
 export async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await send(path, { ...init, headers: { accept: "application/json", ...init?.headers } });
   return (await res.json()) as T;
@@ -37,18 +37,33 @@ export async function callText(path: string, init?: RequestInit): Promise<string
   return (await send(path, init)).text();
 }
 
+/** A failed call: the server's line as the message, with the HTTP status and the gateway's stable `code`
+ *  (already_exists, not_found, invalid_argument, permission_denied …) when the body carried one. */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  constructor(message: string, status: number, code = "") {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
 async function send(path: string, init?: RequestInit): Promise<Response> {
   const res = await fetch(`${API}${path}`, init);
   if (!res.ok) {
     let line = `${res.status} ${res.statusText}`.trim();
+    let code = "";
     try {
-      const body = (await res.json()) as { error?: unknown; message?: unknown };
+      const body = (await res.json()) as { error?: unknown; message?: unknown; code?: unknown };
       const said = typeof body.error === "string" ? body.error : typeof body.message === "string" ? body.message : "";
       if (said) line = said;
+      if (typeof body.code === "string") code = body.code;
     } catch {
       /* not JSON: the status says it */
     }
-    throw new Error(line);
+    throw new ApiError(line, res.status, code);
   }
   return res;
 }

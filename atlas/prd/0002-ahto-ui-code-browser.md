@@ -1156,6 +1156,67 @@ Not yet proven: the Symbols, Commits and Code groups against a live Search. They
 the RPC's JSON shape, but the running serve predates f06c85b. Next: once serve is restarted, extend
 `search-probe` to cover those groups, then build the repository UI (e5fb68b).
 
+### Chunk 19: Functions: add, replace, try, runs and remove (2026-11-24)
+
+What was asked (2026-11-24): the owner pasted ahto's report on the function management API
+(ec8b1a4, RFC 0007) and asked for the UI for it: "make it really good", tested and previewed for real, with
+any backend gap sorted by ahto rather than worked around.
+
+What the API gives (read from `proto/ahto/function/v1/function.proto` and the running serve, 2026-11-24):
+- `GET/POST /v1/functions`, `GET/DELETE /v1/functions/{name}`, `POST /v1/functions/{name}/call`,
+  `GET /v1/functions/{name}/runs` and `/runs/{id}`.
+- Add takes multipart (`manifest`, `module`, `replace`, up to 64 MiB) or JSON (4 MiB). A server folder is
+  refused with 403 unless remote access is off, and a taken name gives 409 unless `replace` is set.
+- Runs: the last 50, in memory. Not built: the Arrow bulk route, persistent runs, triggers and derive.
+  So the page never claims that a function runs on its trigger; it says it runs when called.
+
+What was built:
+- `src/functions.ts`, the client:
+  - list, get, add (multipart or folder), remove, call, runs;
+  - `inputBatch` and `batchJson` send the rows as VARCHAR columns, and `batchTable` reads any answer,
+    keeping int64 values whole as strings;
+  - `triggerText`, `typeText`, `failureText`, `refusalText` and `serverText` give a plain line per code;
+  - `pathMatches` is Go's `path.Match`, and `matchFiles` applies the manifest's languages, paths and size limit.
+- `src/views/functions.tsx` and a Functions entry in the rail (`#/functions`, `#/functions/<name>`):
+  - The list: each function's trigger, what it reads and writes, grants, module size, when added and last
+    run. An inspector shows the manifest. The empty state gives the build command.
+  - A function's page: Try it, Runs (polled every 5 s, each row opens; a run made by an earlier version is
+    marked) and the manifest beside them.
+  - Try it:
+    - pick a repository and an optional commit;
+    - "Fill from <repo>" takes up to 25 files the manifest matches, from the tree at that commit, and says
+      how many of how many it took;
+    - rows and arguments can be edited by hand; Run calls the function once.
+  - The result: ok or failed, cached, and the run line. The output table gets a joined File column. A row
+    the function left out is named: todo_count drops an unknown blob without an error.
+  - Add and Replace in one dialog:
+    - upload the files (drop or pick), or a folder on the server only when remote access is off;
+    - the manifest's name is read and the module's magic bytes are checked before sending;
+    - a taken name warns in place; a 409 offers "Replace it";
+    - on success the page remounts (a stamp, not `location.reload`) and says "Added/Replaced just now".
+  - Remove asks in place (no browser dialog) and returns to the list.
+- `src/api.ts`: `ApiError` carries the HTTP status and the gateway's `code`.
+
+Unified: `CopyButton` now lives in `parts.tsx`, and `views/lake.tsx` uses it instead of its own copy. Still
+duplicated: the clipboard copies in `markdown.tsx` and `about.tsx`; next is to fold them into `CopyButton`.
+
+Tests:
+- `test/functions.test.ts` covers inputBatch, batchTable, the plain lines, pathMatches and matchFiles.
+  `mise run ui:check` passes 75 tests, `tsc` is clean and `mise run ui:build` is green.
+- `functions-probe.mjs` ran against the live serve in dark, light and at 390 px, and all checks pass in each.
+  The screenshots were viewed. It covers:
+  - the list and the function's page;
+  - Fill and Run on 0x19/goesl, which returns 12 rows with paths;
+  - running again is cached, and a bad row is named;
+  - an unknown name;
+  - Replace by upload, a taken name followed by "Replace it", Remove, and adding again from the empty list;
+  - a fake .wasm is caught, and Escape closes the dialog.
+  It leaves `todo_count` in place.
+
+Open with ahto (asked 2026-11-24): the wording of the 409 behind the gRPC wrapper (the UI strips
+`rpc error: … desc =`), whether input columns should be typed rather than sent as VARCHAR, and whether
+`match.paths` is matched against the whole path (the UI follows Go's `path.Match` on the whole path).
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -1475,3 +1536,10 @@ move into Settings.
   commits and lines of code, with an honest fallback while serve does not serve it. Generated enums
   are erasable. The probes pass in dark, light and phone. The live Search preview waits on a serve
   restart (asked of ahto-64c5).
+- 2026-11-24, chunk 19: Functions (ec8b1a4):
+  - a list, and a page per function with Try it (Fill from a repository, Run, cached, rows left out
+    named) and Runs;
+  - one Add/Replace dialog (upload or server folder, checked before sending; a 409 offers Replace it);
+  - Remove asked in place.
+  75 unit tests pass, and the functions probe passes in dark, light and phone against the live serve.
+  CopyButton is unified into parts.tsx.
