@@ -478,7 +478,7 @@ function AddRepositoryDialog({ start }: { start: string }) {
                 <span className="text-muted-foreground block text-[12px]">
                   {keep
                     ? "The server reads new commits on this schedule."
-                    : "The server's default schedule applies (every 5 minutes unless the lake sets another). Turn sync off for it in Settings."}
+                    : "Sync is off: the server reads it once now, then only when you ask. Turn it on later in Settings."}
                 </span>
               </span>
               <span className="flex items-center gap-2">

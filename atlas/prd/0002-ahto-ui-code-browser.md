@@ -1686,6 +1686,10 @@ Open:
   will show 5 minutes once the owner or ahto restarts it.
 - AddRepository has no way to say "off". The off position of the switch can only fall back to the
   server default until ahto adds one.
+- Closed the same day: ahto's a794739 makes `sync_interval_seconds` optional (absent = lake default,
+  0 = off). The UI's generated code was rebuilt (`mise run ui:proto`); the form already sends 0 when
+  the switch is off, and its line now says "Sync is off: the server reads it once now, then only when
+  you ask." Live check waits on the gateway restart.
 
 ### Chunk 27: the home page says what ahto is (2026-11-24)
 
@@ -2052,3 +2056,4 @@ move into Settings.
 - 2026-11-24, chunk 25: the City uses the crawl's file roles (a Show chip per role present with its count; no client-side guess, hidden while the gateway is older than e9b5868), each district chip sits inside its own plot (3D and 2D, drops the count or shortens to fit), hovering a building or chip outlines its plot and the tooltip names the district. 107 unit tests and the chip probe pass in dark, light, 2D and phone.
 - 2026-11-24, chunk 26: new repositories sync every 5 minutes by default (Add form on at 300 s; off falls back to the server default and says so, since AddRepository 0 now means default after 185baa6), Settings says "Sync is off" only for an explicit 0, and the Settings nav's active item uses the shared PICKED tint. tsc clean, 107 unit tests and the sync probe pass in dark and light phone.
 - 2026-11-24, chunk 27: the home page header says what ahto is, in the README's words ("ahto reads your Git repositories into a local data lake you can query with SQL"), and the empty-lake welcome likewise; no more "everything your code went through".
+- 2026-11-24, chunk 26 follow-up: with ahto's a794739 the Add form's off switch adds a repository with sync off (0 sent, presence kept by the optional field); the line under it says so.
