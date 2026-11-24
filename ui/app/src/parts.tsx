@@ -123,6 +123,10 @@ export const headerButton =
 export const outlineButton =
   "bg-background hover:bg-accent hover:text-accent-foreground ring-ring inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border px-3 text-[13px] font-medium shadow-xs outline-none transition-colors focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50 [&>svg]:size-3.5";
 
+/** The filled small button: white on the dark page, dark on the light one (the design's `.btn.pri`). */
+export const primaryButton =
+  "bg-foreground text-background hover:bg-foreground/90 inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 text-[13px] font-medium shadow-xs transition-colors disabled:pointer-events-none disabled:opacity-50 [&>svg]:size-3.5";
+
 /** `square` is the workbench's badge (the design canvas's `.badge`: 20px tall, 6px corners). */
 export function Pill({ children, tone = "muted", title, square }: { children: ReactNode; tone?: "muted" | "live" | "warn" | "bad" | "info"; title?: string; square?: boolean }) {
   return (

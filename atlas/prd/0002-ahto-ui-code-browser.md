@@ -2362,6 +2362,74 @@ Tested (2026-11-24, localhost, 0x19/goesl):
   - The status names the speed. 10× survives a reload. Switching to 5× while playing sped up at the next
     stop and kept playing. No page errors.
 
+### Chunk 39: Browse… for folders, and the crawl command follows the form (2026-11-24)
+
+Asked (the owner, 2026-11-24, with screenshots of the Add repository dialog):
+- "this is cool on add repository but the thing is that click to browse should be added too right? Not just
+  like this it's great that folder on mac gives the free form but this needs to be better"
+- "does not update based on the sync and stuff so please make sure that this actually is updated
+  accordingly."
+
+Found (2026-11-24, `src/views/lake.tsx`, `src/views/functions.tsx` and `src/sync.ts` at d7aba7f, localhost):
+- A browser cannot give a folder's absolute path: `<input type="file" webkitdirectory>` hands over the
+  files and a relative name only, and the File System Access picker gives a handle, not a path. The server
+  reads the folder itself, so only the server can list folders.
+- ahto added `ListFolders` in b00abe2 (2026-11-24 21:02Z) at our ask: `GET /v1/source/folders?path=&hidden=`
+  answers `{path, parent, home, folders:[{name, path, repository}], repository, truncated}`; `path` takes an
+  absolute path, `~` or `~/…`; it answers 403 while the server accepts other machines (`allow_remote`) and
+  400 for a missing, file or relative path.
+- ahto added `--sync-every` to `ahto crawl` in the same commit: a Go duration from 1m to 720h, or `off`.
+- The terminal line under the Add form (`crawlCommand`) wrote the history and branch flags but never the
+  sync schedule, so changing "Keep it in sync" left it unchanged: the line the owner pointed at.
+- The Functions upload's "Folder on this Mac" field had the same typed-only path, and its label pointed at
+  nothing (a `<label>` without `htmlFor`).
+- The gateway on :8080 (the owner's `mise run dev:all`) was started before b00abe2 and answers 404 for
+  `/v1/source/folders`; it could not be restarted from here (kill refused, for ahto too). The probes ran
+  against ahto's current gateway on 127.0.0.1:8090 (d7aba7f) through a second Vite on :8091.
+
+Decided:
+- One picker for both fields, `src/views/folders.tsx`: a "Browse…" button beside the field opens a panel
+  under it, listing the server's folders. Crumbs (with `~` for home), Up, Home, a filter, a Hidden switch,
+  and Git repositories marked. A row opens its folder; "Choose" on a row or "Choose this folder" fills the
+  field (written `~/…` under home) and gives the field focus back.
+- It starts where the field points. A half-typed path (`~/development/projects/aht`) climbs to the nearest
+  folder that exists, so the one designed 400 is expected; any other error shows with "Go home".
+- The Add repository dialog asks for a repository (`need="repository"`): only Git folders get a row Choose,
+  and the footer says why. The Functions field takes any folder.
+- Keys: Escape closes the panel only (a second one closes the dialog), Enter in the filter opens the one
+  folder left and never submits the form, Backspace goes up, the arrows move along the rows.
+- The button shows only for a folder source while the server serves this Mac alone; on a 403 the panel
+  says to write the path instead. Nothing is listed while the server accepts other machines.
+- `crawlCommand` writes `--sync-every` from the form's schedule (`goDuration`: whole hours as `h`, whole
+  minutes as `m`, `off` for Off), after the history and branch flags, and the note under it says it follows
+  the form: history, branches, tags and the sync schedule.
+
+Built:
+- `src/views/folders.tsx` (new): `BrowseButton` and `FolderBrowser`.
+- `src/views/lake.tsx`: the Add dialog's Browse button and panel; `BTN_PRI` is now the shared
+  `primaryButton` from `src/parts.tsx`.
+- `src/views/functions.tsx`: Browse on the folder field, and the label points at the field.
+- `src/source.ts`: `listFolders`.
+- `src/sync.ts`: `shortPath`, `folderCrumbs`, `parentPath`, `goDuration`; `crawlCommand` takes
+  `intervalSeconds`.
+- `src/gen/ahto/source/v1/source_pb.ts`: regenerated from the committed proto (b00abe2) for ListFolders.
+- `test/sync.test.ts`: tests for the four helpers and the new command.
+
+Tested (2026-11-24, localhost, the :8090 gateway at d7aba7f):
+- `tsc` clean; 168 of 168 unit tests pass.
+- A Chrome probe (`folders-probe.mjs`), 51 checks, at 1440×900 and 390×844, in dark and light, all pass:
+  - The command starts `ahto crawl --sync-every 5m <url or folder>`, follows the URL, 1h, Off and back,
+    and with history and branches set reads `ahto crawl --all-branches --depth 500 --sync-every 1h …`.
+  - Browse opens at `~` with Choose this folder off there; Hidden adds the dot folders; the filter and
+    Enter open the one match without submitting; the crumbs, Up, Home, the arrows and Backspace move as
+    they should; a half-typed path opens its parent.
+  - Only repositories have a row Choose; choosing one fills `~/…/ahto`, closes the panel, focuses the
+    field and updates the command; reopened there, Choose this folder is on and the footer says it is a
+    repository. Escape closes the panel, a second Escape the dialog.
+  - Add function: the label points at the field, every folder can be chosen, and Choose this folder
+    fills `~/development`.
+  - No write requests to source or functions, and no page errors besides the one designed 400.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -2718,3 +2786,4 @@ move into Settings.
 - 2026-11-24, deploy: the demo (Caddy serving /opt/ahto/ui) serves the UI built from ee795e8 (index-Cccf27kG.js), copied by ahto with `UI=1 scripts/deploy.sh` at 20:13Z. The open probe, pointed at the demo's golang/go src/sort canvas, passed all 28 checks at 1440 dark and 390 light: nothing selected on open, full screen by button and ⇧F, no page errors.
 - 2026-11-24, chunk 37: one stream client beside `call`: a WebSocket per tab on the gateway's /ws, shared by id, cancel on leaving a page, at most 64 calls with the rest waiting, closed when idle; SSE over the REST route when the socket will not open. WatchSnapshots rides it. HTTP and the unary routes are unchanged. The streaming rpcs for the big reads are asked of ahto. 162 unit tests and the stream probe pass on localhost.
 - 2026-11-24, chunk 38: the rail and the lens rail show a tooltip (the name, its ⌥ key and a line on what the page is for) after 300 ms on hover and at once on keyboard focus, swapping at once between icons; the explorer toggle has one too. Play runs at 1×, 2×, 5× or 10×, kept in this browser; each stop holds once its view has drawn, so fast-forward never skips a frame. 166 unit tests and a 24-check Chrome probe pass in dark and light.
+- 2026-11-24, chunk 39: Browse… beside the folder fields (Add repository and Add function) lists the server's folders through ListFolders (b00abe2): crumbs, Up, Home, a filter, hidden folders, Git marked, the keyboard, and a half-typed path opens its parent; the Add dialog lets only a repository be chosen. The crawl command under the Add form now follows the sync schedule (`--sync-every`). tsc clean, 168 of 168 tests, a 51-check probe in dark and light at 1440 and 390.

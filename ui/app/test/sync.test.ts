@@ -7,6 +7,8 @@ import { ApiError } from "../src/api.ts";
 import { RepositorySchema, SyncJobSchema, SyncResultSchema } from "../src/gen/ahto/source/v1/source_pb.ts";
 import {
   crawlCommand,
+  folderCrumbs,
+  goDuration,
   intervalChoices,
   intervalText,
   isFolder,
@@ -14,8 +16,11 @@ import {
   jobSeconds,
   jobTime,
   kindOf,
+  MAX_INTERVAL,
+  parentPath,
   refsFrom,
   resultText,
+  shortPath,
   spanText,
   stageIndex,
   stageText,
@@ -129,12 +134,53 @@ test("refsFrom, isFolder and kindOf read the add form", () => {
   assert.equal(kindOf("github.com/x/y"), "url");
 });
 
-test("crawlCommand writes the ahto crawl an add would run, quoting what a shell would read", () => {
-  const base = { url: "", depth: 0, branches: [], tags: [], allBranches: false };
-  assert.equal(crawlCommand(base), "ahto crawl <url or folder>");
-  assert.equal(crawlCommand({ ...base, url: " github.com/x/y ", depth: 50 }), "ahto crawl --depth 50 github.com/x/y");
-  assert.equal(crawlCommand({ ...base, url: "u", allBranches: true, branches: ["ignored"] }), "ahto crawl --all-branches u");
-  assert.equal(crawlCommand({ ...base, url: "~/My Code", branches: ["main", "it's"], tags: ["v1"] }), "ahto crawl --branch main --branch 'it'\\''s' --tag v1 '~/My Code'");
+test("shortPath, folderCrumbs and parentPath name the picker's folders", () => {
+  const home = "/Users/me";
+  assert.equal(shortPath("/Users/me", home), "~");
+  assert.equal(shortPath("/Users/me/code/x", home), "~/code/x");
+  assert.equal(shortPath("/Users/meta/x", home), "/Users/meta/x");
+  assert.equal(shortPath("/opt", ""), "/opt");
+  assert.deepEqual(folderCrumbs("/Users/me/code/x", home), [
+    { name: "~", path: "/Users/me" },
+    { name: "code", path: "/Users/me/code" },
+    { name: "x", path: "/Users/me/code/x" },
+  ]);
+  assert.deepEqual(folderCrumbs("/Users/me", home), [{ name: "~", path: "/Users/me" }]);
+  assert.deepEqual(folderCrumbs("/", home), [{ name: "/", path: "/" }]);
+  assert.deepEqual(folderCrumbs("/opt/src", home), [
+    { name: "/", path: "/" },
+    { name: "opt", path: "/opt" },
+    { name: "src", path: "/opt/src" },
+  ]);
+  assert.equal(parentPath("~/code/my-fun"), "~/code");
+  assert.equal(parentPath("~/code/"), "~");
+  assert.equal(parentPath("/opt"), "/");
+  for (const top of ["~", "/", "", "  "]) assert.equal(parentPath(top), "", top);
+});
+
+test("goDuration writes an interval as --sync-every takes it", () => {
+  assert.equal(goDuration(0), "off");
+  assert.equal(goDuration(-5), "off");
+  assert.equal(goDuration(60), "1m");
+  assert.equal(goDuration(300), "5m");
+  assert.equal(goDuration(5400), "90m");
+  assert.equal(goDuration(3600), "1h");
+  assert.equal(goDuration(86_400), "24h");
+  assert.equal(goDuration(7 * 86_400), "168h");
+  assert.equal(goDuration(MAX_INTERVAL), "720h");
+  assert.equal(goDuration(90), "90s");
+});
+
+test("crawlCommand writes the ahto crawl an add would run, schedule included, quoting what a shell would read", () => {
+  const base = { url: "", depth: 0, branches: [], tags: [], allBranches: false, intervalSeconds: 300 };
+  assert.equal(crawlCommand(base), "ahto crawl --sync-every 5m <url or folder>");
+  assert.equal(crawlCommand({ ...base, url: " github.com/x/y ", depth: 50 }), "ahto crawl --depth 50 --sync-every 5m github.com/x/y");
+  assert.equal(crawlCommand({ ...base, url: "u", allBranches: true, branches: ["ignored"], intervalSeconds: 0 }), "ahto crawl --all-branches --sync-every off u");
+  assert.equal(crawlCommand({ ...base, url: "u", intervalSeconds: 86_400 }), "ahto crawl --sync-every 24h u");
+  assert.equal(
+    crawlCommand({ ...base, url: "~/My Code", branches: ["main", "it's"], tags: ["v1"] }),
+    "ahto crawl --branch main --branch 'it'\\''s' --tag v1 --sync-every 5m '~/My Code'",
+  );
 });
 
 test("syncRefusal explains the refusals the server gives, and keeps its own line", () => {

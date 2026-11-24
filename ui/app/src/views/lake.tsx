@@ -8,8 +8,9 @@
 import { ChevronDown, FolderGit2, Layers, Plus, X } from "lucide-react";
 import { cn } from "@inorbithr/ui/frame/cn";
 import { timestampMs } from "@bufbuild/protobuf/wkt";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { serverText, useLoad } from "../api.ts";
+import { BrowseButton, FolderBrowser } from "./folders.tsx";
 import { whenText } from "../format.ts";
 import { useNow } from "../pages.tsx";
 import {
@@ -55,7 +56,7 @@ import {
   type RepoLake,
 } from "../lake-data.ts";
 import { useNotifications } from "../notifications.tsx";
-import { Avatar, CopyButton, Dot, EYEBROW, Note, outlineButton, Seg, Switch, useMedia, WIDE } from "../parts.tsx";
+import { Avatar, CopyButton, Dot, EYEBROW, Note, outlineButton, primaryButton, Seg, Switch, useMedia, WIDE } from "../parts.tsx";
 import { listRepositories, sourceGeneration, subscribeSource } from "../source.ts";
 import { SearchDialog } from "./search.tsx";
 import { useCodeReload, useSourceLoad } from "./code.tsx";
@@ -80,8 +81,7 @@ const monthText = (ms: number) => new Date(ms).toLocaleDateString("en", { month:
 
 /** The design's buttons: `.btn`, and `.btn.pri` (white on the dark page). */
 export const BTN = outlineButton;
-export const BTN_PRI =
-  "bg-foreground text-background hover:bg-foreground/90 inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 text-[13px] font-medium shadow-xs transition-colors disabled:pointer-events-none disabled:opacity-50 [&>svg]:size-3.5";
+export const BTN_PRI = primaryButton;
 /** The design's chips: rounded, on #141414 with a #2e2e2e line. */
 export const CHIP =
   "bg-muted/40 hover:border-foreground/25 aria-pressed:bg-accent aria-pressed:text-foreground text-muted-foreground inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-[12.5px] transition-colors";
@@ -288,6 +288,9 @@ function AddRepositoryDialog({ start }: { start: string }) {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
+  // The folder picker, for a folder on this machine; a server that accepts other machines lists none.
+  const [browsing, setBrowsing] = useState(false);
+  const sourceBox = useRef<HTMLInputElement>(null);
   const all = useJobs();
   const job = jobId ? all.jobs?.find((j) => j.id === jobId) : undefined;
   useEffect(() => {
@@ -303,6 +306,7 @@ function AddRepositoryDialog({ start }: { start: string }) {
   // which one is about to be typed.
   const kind = source.trim() ? kindOf(source) : picked;
   const relative = /^\.\.?(\/|$)/.test(source.trim());
+  const canBrowse = kind === "folder" && !place.remote;
   const req: AddRequest = {
     url: source.trim(),
     depth: history === "recent" ? depth : 0,
@@ -392,18 +396,38 @@ function AddRepositoryDialog({ start }: { start: string }) {
                     ["folder", place.folder],
                   ]}
                 />
-                <input
-                  autoFocus
-                  value={source}
-                  onChange={(e) => setSource(e.target.value)}
-                  placeholder={PLACEHOLDER[kind]}
-                  aria-label={kind === "url" ? "Git URL" : place.folder}
-                  spellCheck={false}
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  className={cn(field, "flex-1 basis-60 font-mono text-[12.5px]")}
-                />
+                <div className="flex min-w-0 flex-1 basis-60 gap-2">
+                  <input
+                    ref={sourceBox}
+                    autoFocus
+                    value={source}
+                    onChange={(e) => setSource(e.target.value)}
+                    placeholder={PLACEHOLDER[kind]}
+                    aria-label={kind === "url" ? "Git URL" : place.folder}
+                    spellCheck={false}
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    className={cn(field, "flex-1 font-mono text-[12.5px]")}
+                  />
+                  {canBrowse ? <BrowseButton open={browsing} onToggle={() => setBrowsing((b) => !b)} controls="add-folder-browser" /> : null}
+                </div>
               </div>
+              {canBrowse && browsing ? (
+                <FolderBrowser
+                  id="add-folder-browser"
+                  start={source}
+                  need="repository"
+                  onChoose={(p) => {
+                    setSource(p);
+                    setBrowsing(false);
+                    sourceBox.current?.focus();
+                  }}
+                  onClose={() => {
+                    setBrowsing(false);
+                    sourceBox.current?.focus();
+                  }}
+                />
+              ) : null}
               {kind === "folder" && place.remote ? (
                 <p className="text-destructive text-[12px] leading-5">
                   This server accepts other machines, so it adds from Git URLs only: a folder would be read on the server&apos;s disk.
@@ -497,7 +521,7 @@ function AddRepositoryDialog({ start }: { start: string }) {
                 <code className="min-w-0 flex-1 overflow-x-auto font-mono text-[12px] whitespace-nowrap">{crawlCommand(req)}</code>
                 <CopyButton text={crawlCommand(req)} />
               </div>
-              <p className="text-muted-foreground mt-1.5">The command sets no schedule; set one in the repository&apos;s inspector afterwards.</p>
+              <p className="text-muted-foreground mt-1.5">It follows this form: the same history, branches, tags and sync schedule.</p>
             </details>
           </form>
         )}

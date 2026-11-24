@@ -16,6 +16,8 @@ import { isCommitId } from "./code-route.ts";
 import type { FileStat } from "./workbench-data.ts";
 import {
   AddRepositoryResponseSchema,
+  ListFoldersResponseSchema,
+  type ListFoldersResponse,
   GetSyncJobResponseSchema,
   ListSyncJobsResponseSchema,
   RemoveRepositoryResponseSchema,
@@ -60,7 +62,7 @@ export type { FindFilesResponse, SearchResponse };
 export type { SearchGroup, SearchHit, TextRange } from "./gen/ahto/source/v1/source_pb.ts";
 export { SearchKind };
 export type { GetCommitResponse, GetFileResponse, GetTreeResponse, ListHistoryResponse, ResolveResponse };
-export type { GetUpkeepResponse, ListAuthorsResponse, RunQueryResponse };
+export type { GetUpkeepResponse, ListAuthorsResponse, ListFoldersResponse, RunQueryResponse };
 export type { Owner } from "./gen/ahto/source/v1/source_pb.ts";
 
 /** The server may be newer than this UI: a field it adds is skipped, not an error. */
@@ -484,6 +486,15 @@ export async function addRepository(o: AddRequest): Promise<SyncJob> {
   const r = parse(AddRepositoryResponseSchema, await call<JsonValue>("/v1/source/repositories", jsonBody("POST", body)));
   if (!r.job) throw new Error("The server queued nothing.");
   return r.job;
+}
+
+/** The folders in a folder on the server's machine, for the folder picker (ListFolders, b00abe2): `path` is
+ *  absolute or "~/…", empty for home. The server refuses it (403) while it accepts other machines, and answers
+ *  400 for a file, a missing folder or a relative path. */
+export async function listFolders(path: string, hidden: boolean, signal?: AbortSignal): Promise<ListFoldersResponse> {
+  const q = new URLSearchParams({ path: path.trim() });
+  if (hidden) q.set("hidden", "true");
+  return parse(ListFoldersResponseSchema, await call<JsonValue>(`/v1/source/folders?${q}`, { signal }));
 }
 
 /** Crawls a repository again now; a repository with a job waiting or running gets that job. */

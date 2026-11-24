@@ -39,6 +39,7 @@ import {
 import { useNow, useReload } from "../pages.tsx";
 import { CopyButton, Dot, EYEBROW, Note, Pill, Seg, Switch } from "../parts.tsx";
 import { commitOf, listRepositories, walkFiles } from "../source.ts";
+import { BrowseButton, FolderBrowser } from "./folders.tsx";
 import { BTN, BTN_PRI, plural } from "./lake.tsx";
 import { dayText, Kv, RightPanel, Sec, shortName } from "./workbench.tsx";
 
@@ -1062,6 +1063,8 @@ function AddFunctionDialog({ replace }: { replace?: string }) {
   const [manifest, setManifest] = useState<Picked | null>(null);
   const [module, setModule] = useState<Picked | null>(null);
   const [folder, setFolder] = useState("");
+  const [browsing, setBrowsing] = useState(false);
+  const folderBox = useRef<HTMLInputElement>(null);
   const [swap, setSwap] = useState(!!replace);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<unknown>(null);
@@ -1191,20 +1194,42 @@ function AddFunctionDialog({ replace }: { replace?: string }) {
               ) : null}
             </div>
           ) : (
-            <label className="flex flex-col gap-2">
-              <span className="text-[13px] font-medium">Folder on this Mac</span>
-              <input
-                autoFocus
-                value={folder}
-                onChange={(e) => setFolder(e.target.value)}
-                placeholder="~/code/my-function"
-                spellCheck={false}
-                className={cn(FIELD_CLS, "font-mono text-[12.5px]")}
-              />
+            <div className="flex flex-col gap-2">
+              <label htmlFor="function-folder" className="text-[13px] font-medium">
+                Folder on this Mac
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="function-folder"
+                  ref={folderBox}
+                  autoFocus
+                  value={folder}
+                  onChange={(e) => setFolder(e.target.value)}
+                  placeholder="~/code/my-function"
+                  spellCheck={false}
+                  className={cn(FIELD_CLS, "flex-1 font-mono text-[12.5px]")}
+                />
+                <BrowseButton open={browsing} onToggle={() => setBrowsing((b) => !b)} controls="function-folder-browser" />
+              </div>
+              {browsing ? (
+                <FolderBrowser
+                  id="function-folder-browser"
+                  start={folder}
+                  onChoose={(p) => {
+                    setFolder(p);
+                    setBrowsing(false);
+                    folderBox.current?.focus();
+                  }}
+                  onClose={() => {
+                    setBrowsing(false);
+                    folderBox.current?.focus();
+                  }}
+                />
+              ) : null}
               <span className="text-muted-foreground text-[12px] leading-5">
                 The folder holds function.yaml and the module it names. The server reads it itself, so this works only while it serves this Mac alone.
               </span>
-            </label>
+            </div>
           )}
           <div className="flex items-center justify-between gap-4">
             <span>

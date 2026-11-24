@@ -133,17 +133,55 @@ export function syncRefusal(e: unknown): string {
 export const isFolder = (input: string) => /^(\/|~\/|~$)/.test(input.trim());
 export const kindOf = (input: string): "url" | "folder" => (isFolder(input) ? "folder" : "url");
 
+/** A path as the add form writes it: "~" and "~/…" under `home`, else as it is. */
+export function shortPath(path: string, home: string): string {
+  if (!home || home === "/") return path;
+  if (path === home) return "~";
+  return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+}
+
+/** A folder's crumbs, from home ("~") when it is under home, else from the root ("/"): each with the path
+ *  it opens. */
+export function folderCrumbs(path: string, home: string): { name: string; path: string }[] {
+  const short = shortPath(path, home);
+  const fromHome = short === "~" || short.startsWith("~/");
+  const first = fromHome ? { name: "~", path: home } : { name: "/", path: "/" };
+  const rest = (fromHome ? short.slice(1) : path).split("/").filter(Boolean);
+  let at = first.path;
+  return [first, ...rest.map((name) => ({ name, path: (at = at === "/" ? `/${name}` : `${at}/${name}`) }))];
+}
+
+/** The folder above a path as written ("~/a/b" gives "~/a", "/a" gives "/"); "" when there is none. */
+export function parentPath(path: string): string {
+  const p = path.trim().replace(/\/+$/, "");
+  if (!p || p === "~" || p === "/") return "";
+  const i = p.lastIndexOf("/");
+  return i < 0 ? "" : i === 0 ? "/" : p.slice(0, i);
+}
+
 /** A word for the shell, quoted when it holds anything a shell would read. */
 const shellWord = (s: string) => (/^[\w@%+=:,./~-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
 
-/** The `ahto crawl` that adds a repository as AddRepository would (cli/crawl.go: --all-branches, --branch and
- *  --tag repeated, --depth N), for a terminal. The CLI sets no sync interval. */
-export function crawlCommand(o: Pick<AddRequest, "url" | "depth" | "branches" | "tags" | "allBranches">): string {
+/** An interval as `--sync-every` takes it (a Go duration, cli/crawl.go): "off", "5m", "24h", "720h", "90s".
+ *  Go has no day unit, so a day is 24h and 30 days 720h. */
+export function goDuration(seconds: number): string {
+  const s = Math.round(seconds);
+  if (s <= 0) return "off";
+  if (s % 3600 === 0) return `${s / 3600}h`;
+  if (s % 60 === 0) return `${s / 60}m`;
+  return `${s}s`;
+}
+
+/** The `ahto crawl` that adds a repository as AddRepository would, for a terminal (cli/crawl.go at b00abe2:
+ *  --all-branches, --branch and --tag repeated, --depth N, --sync-every <duration|off>). It follows the form:
+ *  the same history, branches, tags and schedule. */
+export function crawlCommand(o: Pick<AddRequest, "url" | "depth" | "branches" | "tags" | "allBranches" | "intervalSeconds">): string {
   const words = ["ahto", "crawl"];
   if (o.allBranches) words.push("--all-branches");
   else o.branches.forEach((b) => words.push("--branch", shellWord(b)));
   o.tags.forEach((t) => words.push("--tag", shellWord(t)));
   if (o.depth > 0) words.push("--depth", String(o.depth));
+  words.push("--sync-every", goDuration(o.intervalSeconds));
   words.push(o.url.trim() ? shellWord(o.url.trim()) : "<url or folder>");
   return words.join(" ");
 }
