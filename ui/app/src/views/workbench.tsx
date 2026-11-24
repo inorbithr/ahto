@@ -20,6 +20,8 @@ import {
   History,
   Info,
   LayoutDashboard,
+  PanelLeft,
+  PanelLeftClose,
   PanelRight,
   Pause,
   Play,
@@ -293,11 +295,13 @@ function Workbench({
     },
     [repo, route],
   );
-  const [inspector, toggleInspector] = useInspectorOpen();
+  const [inspector, toggleInspector] = usePanelOpen(INSPECTOR_KEY);
+  const [explorer, toggleExplorer] = usePanelOpen(EXPLORER_KEY);
   const keys = useWorkbenchKeys(
     useCallback((i: number) => RAIL[i] && go(RAIL[i].id), [go]),
     RAIL.length,
     toggleInspector,
+    toggleExplorer,
   );
   const wide = lens === "code" || lens === "history";
   const blob = route.view === "blob" ? route : null;
@@ -317,24 +321,38 @@ function Workbench({
           find={`Search ${shortName(repo)}`}
           onFind={keys.open}
           inspector={{ open: inspector, toggle: toggleInspector }}
+          explorer={{ open: explorer, toggle: toggleExplorer }}
         />
       }
       rail={rail}
       railLabel="Lenses"
       foot={[SETTINGS]}
+      explorer={explorer}
       left={
         <>
-          <div className="flex h-10 shrink-0 items-center justify-between px-3.5">
+          <div className="flex h-10 shrink-0 items-center gap-2 pr-1.5 pl-3.5">
             <span className={EYEBROW}>Explorer</span>
             {commit ? (
               <span
-                className="text-muted-foreground truncate font-mono text-[11px]"
+                className="text-muted-foreground ml-auto min-w-0 truncate font-mono text-[11px]"
                 title={`${shortRef(at)} is commit ${commit}`}
               >
                 {folderLabel(blob ? blob.path.split("/").slice(0, -1).join("/") : here.path) ??
                   shortRef(at)}
               </span>
             ) : null}
+            <button
+              type="button"
+              onClick={toggleExplorer}
+              title="Hide the explorer (⌘B shows it again)"
+              aria-label="Hide the explorer"
+              className={cn(
+                "text-muted-foreground hover:bg-accent hover:text-foreground flex size-7 shrink-0 items-center justify-center rounded-md transition-colors",
+                !commit && "ml-auto",
+              )}
+            >
+              <PanelLeftClose className="size-4" />
+            </button>
           </div>
           <div className="min-h-0 flex-1 overflow-auto pb-2">
             {commit ? (
@@ -437,6 +455,7 @@ export function Shell({
   railLabel,
   foot,
   left,
+  explorer = true,
   inspector,
   time,
   status,
@@ -450,6 +469,10 @@ export function Shell({
   foot: RailItem[];
   /** The default left panel; a page's LeftPanel replaces it. None: the panel shows only when claimed. */
   left?: ReactNode;
+  /** Whether the left panel is open (⌘B, the top bar's toggle or the Explorer's own button). Closed, it is
+   *  hidden whatever fills it, the default panel or a lens's; a lens's panel stays mounted, so it comes back
+   *  as it was. */
+  explorer?: boolean;
   /** The inspector, opened and closed by the person (⌘J). None: it shows only when a page claims it. */
   inspector?: { open: boolean; toggle: () => void; content: ReactNode };
   time?: ReactNode;
@@ -466,7 +489,7 @@ export function Shell({
     [],
   );
   const slots = useMemo(() => ({ el: { left: leftEl, right: rightEl }, claim }), [leftEl, rightEl, claim]);
-  const showLeft = !!left || claims.left > 0;
+  const showLeft = explorer && (!!left || claims.left > 0);
   const showRight = inspector ? inspector.open : claims.right > 0;
   return (
     <Slots.Provider value={slots}>
@@ -543,11 +566,14 @@ export function TopBar({
   find,
   onFind,
   inspector,
+  explorer,
 }: {
   picker: ReactNode;
   find: string;
   onFind: () => void;
   inspector?: { open: boolean; toggle: () => void };
+  /** The left panel's toggle (⌘B), shown where the panel can show (lg and up). */
+  explorer?: { open: boolean; toggle: () => void };
 }) {
   const end = useContext(ShellEnd);
   return (
@@ -578,6 +604,21 @@ export function TopBar({
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         {end}
+        {explorer ? (
+          <button
+            type="button"
+            onClick={explorer.toggle}
+            title={`${explorer.open ? "Hide" : "Show"} the explorer (⌘B)`}
+            aria-label={`${explorer.open ? "Hide" : "Show"} the explorer`}
+            aria-pressed={explorer.open}
+            className={cn(
+              "text-muted-foreground hover:bg-accent hover:text-foreground hidden size-8 items-center justify-center rounded-md transition-colors lg:flex",
+              explorer.open && "text-foreground",
+            )}
+          >
+            <PanelLeft className="size-4" />
+          </button>
+        ) : null}
         {inspector ? (
           <button
             type="button"
@@ -2162,28 +2203,41 @@ export function Finder({
 }
 
 const INSPECTOR_KEY = "ahto.workbench.inspector";
+const EXPLORER_KEY = "ahto.workbench.explorer";
 
-/** Whether the inspector is open (⌘J or its X toggles it). Kept per viewer in this browser; open by default. */
-export function useInspectorOpen() {
-  const [open, setOpen] = useState(() => localStore()?.getItem(INSPECTOR_KEY) !== "0");
+/** Whether a side panel is open: the inspector (⌘J or its X) or the explorer (⌘B or its own button). Kept
+ *  per viewer in this browser under `key`; open by default. */
+export function usePanelOpen(key: string) {
+  const [open, setOpen] = useState(() => {
+    try {
+      return localStore()?.getItem(key) !== "0";
+    } catch {
+      return true;
+    }
+  });
   const toggle = useCallback(
     () =>
       setOpen((o) => {
         try {
-          localStore()?.setItem(INSPECTOR_KEY, o ? "0" : "1");
+          localStore()?.setItem(key, o ? "0" : "1");
         } catch {
           /* blocked site data: it stays as it is for this page only */
         }
         return !o;
       }),
-    [],
+    [key],
   );
   return [open, toggle] as const;
 }
 
-/** The finder on ⌘K, ⌘P or `t`, the rail's n-th link on ⌥n (up to ⌥9), and the inspector on ⌘J when
- *  there is one. */
-export function useWorkbenchKeys(go: (i: number) => void, count: number, toggleInspector?: () => void) {
+/** The finder on ⌘K, ⌘P or `t`, the rail's n-th link on ⌥n (up to ⌥9), the inspector on ⌘J and the
+ *  explorer on ⌘B when there are ones. */
+export function useWorkbenchKeys(
+  go: (i: number) => void,
+  count: number,
+  toggleInspector?: () => void,
+  toggleExplorer?: () => void,
+) {
   const [finding, setFinding] = useState(false);
   useEffect(() => {
     const typing = (t: EventTarget | null) =>
@@ -2205,6 +2259,12 @@ export function useWorkbenchKeys(go: (i: number) => void, count: number, toggleI
         toggleInspector();
         return;
       }
+      // ⌘B is the editor's own sidebar key (VS Code, Zed); in a text field it stays the field's.
+      if (toggleExplorer && mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "b" && !typing(e.target)) {
+        e.preventDefault();
+        toggleExplorer();
+        return;
+      }
       // ⌥ digits type characters on a Mac keyboard, so the physical key (code) is read.
       const n = e.altKey && !mod ? /^Digit([1-9])$/.exec(e.code) : null;
       if (n && Number(n[1]) <= count && !typing(e.target)) {
@@ -2214,7 +2274,7 @@ export function useWorkbenchKeys(go: (i: number) => void, count: number, toggleI
     };
     addEventListener("keydown", on);
     return () => removeEventListener("keydown", on);
-  }, [go, count, toggleInspector]);
+  }, [go, count, toggleInspector, toggleExplorer]);
   return {
     finding,
     open: useCallback(() => setFinding(true), []),

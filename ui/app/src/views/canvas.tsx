@@ -37,15 +37,20 @@ import {
   FileCode,
   FlaskConical,
   Folder,
+  Hand,
+  Keyboard,
   LoaderCircle,
   Maximize,
   Minus,
+  MousePointer2,
   Network,
   Plus,
+  Redo2,
   Search,
   SquareFunction,
   StickyNote,
   Trash2,
+  Undo2,
   X,
 } from "lucide-react";
 import {
@@ -88,6 +93,8 @@ import {
   refOf,
   removeItems,
   rollUp,
+  sliceLines,
+  stepOf,
   symId,
   symbolsFrom,
   symbolsSql,
@@ -97,14 +104,21 @@ import {
   type BoardItem,
   type Callee,
   type Caller,
+  type CanvasStep,
   type GraphEdge,
   type Size,
   type Sym,
+  type View,
 } from "../code-graph.ts";
+import { useLoad } from "../api.ts";
+import { fileLang } from "../code-highlight.ts";
 import { formatCode } from "../code-route.ts";
+import { CodeText } from "../code.tsx";
 import { hideEmails } from "../commit-message.ts";
+import { localStore } from "../local.ts";
 import { GLASS, Note } from "../parts.tsx";
 import { findFiles, getTree, runQuery } from "../source.ts";
+import { readFile } from "./code-file.tsx";
 import { CANVAS_ADD, Kv, RightPanel, Sec, type At } from "./workbench.tsx";
 
 const KEY = (repo: string) => `ahto.canvas.v3.${repo}`;
@@ -333,8 +347,10 @@ function CodeBoard({ here }: { here: At }) {
   const { repo, commit } = here;
   const ref = here.ref || "HEAD";
   const rf = useReactFlow();
-  const [board, setBoard] = useState<Board>(() => loadBoard(repo));
-  const [sel, setSel] = useState<string | null>(null);
+  // A history entry this board wrote (Back into the lens, or a reload) gives the board as it was then.
+  const [st0] = useState(() => stepOf(history.state, repo));
+  const [board, setBoard] = useState<Board>(() => st0?.board ?? loadBoard(repo));
+  const [sel, setSel] = useState<string | null>(st0?.sel ?? null);
   const [mod, setMod] = useState<string | null>(null);
   const [busy, setBusy] = useState(0);
   const [fault, setFault] = useState<string | null>(null);
@@ -342,8 +358,13 @@ function CodeBoard({ here }: { here: At }) {
   const [ver, setVer] = useState(0);
   const cache = useRef<Cache>(newCache(commit));
   if (cache.current.commit !== commit) cache.current = newCache(commit);
-  const fitNext = useRef<string[] | true | null>(true);
+  /** What the next settled render shows: these cards, everything, or a saved view. */
+  const fitNext = useRef<string[] | true | View | null>(st0?.view ?? true);
+  const [fitTick, setFitTick] = useState(0);
   const area = useRef<HTMLDivElement>(null);
+  const [tool, setTool] = useState<Tool>(readTool);
+  const [space, setSpace] = useState(false);
+  const [keysOpen, setKeysOpen] = useState(false);
 
   useEffect(() => {
     try {
@@ -463,10 +484,158 @@ function CodeBoard({ here }: { here: At }) {
     if (id && fit) fitNext.current = [id];
   }, []);
 
+  // ── Steps: every change to the board is a browser history entry, so Back (the button, ⌘Z, the mouse's
+  // back button, a two-finger swipe) undoes it inside the canvas instead of leaving the page.
+  /** The label of the board change being rendered; a labelled change is a new step. */
+  const step = useRef<string | null>(null);
+  const change = useCallback((label: string, f: (b: Board) => Board) => {
+    setBoard((b) => {
+      const nb = f(b);
+      if (nb !== b) step.current = label;
+      return nb;
+    });
+  }, []);
+  const hist = useRef({ cur: st0?.n ?? 0, top: st0?.n ?? 0, timer: 0, at: 0, labels: new Map<number, string>() });
+  const [pos, setPos] = useState<Pos>({ back: st0?.back ?? false, cur: st0?.n ?? 0, top: st0?.n ?? 0, label: st0?.label });
+  const restoring = useRef<Board | null>(null);
+  const popped = useRef<string | null>(null);
+  const mounted = useRef(false);
+  const last = useRef({ board, sel });
+  const view = useRef<View | null>(st0?.view ?? null);
+  const now = useRef({ board, sel, path: here.path });
+  now.current = { board, sel, path: here.path };
+
+  /** Keeps the current entry up to date with the board, the selection and the view, at most every 400 ms
+   *  (Safari refuses more than about 100 history writes in 10 seconds). */
+  const save = useCallback(() => {
+    const h = hist.current;
+    const run = () => {
+      h.timer = 0;
+      h.at = Date.now();
+      const st = stepOf(history.state, repo);
+      const n = now.current;
+      if (!st || st.n !== h.cur || st.path !== n.path) return;
+      writeStep("replace", { ...st, board: n.board, sel: n.sel, view: view.current ?? undefined });
+    };
+    if (h.timer) return;
+    const wait = SAVE_MS - (Date.now() - h.at);
+    if (wait <= 0) run();
+    else h.timer = window.setTimeout(run, wait);
+  }, [repo]);
+  const stopSave = () => {
+    clearTimeout(hist.current.timer);
+    hist.current.timer = 0;
+  };
+  useEffect(() => () => clearTimeout(hist.current.timer), []);
+
+  useEffect(() => {
+    const h = hist.current;
+    const showPos = (back: boolean, label: string | undefined) =>
+      setPos((p) => (p.back === back && p.cur === h.cur && p.top === h.top && p.label === label ? p : { back, cur: h.cur, top: h.top, label }));
+    if (restoring.current === board) {
+      restoring.current = null;
+      last.current = { board, sel };
+      return;
+    }
+    const label = step.current;
+    step.current = null;
+    const st = stepOf(history.state, repo);
+    if (!st || st.path !== here.path) {
+      // A new address (or the first visit): this entry starts holding the board.
+      const n = mounted.current ? h.cur + 1 : 0;
+      const back = mounted.current;
+      const lab = back ? `Open ${here.path || "the root folder"}` : undefined;
+      stopSave();
+      writeStep("replace", { repo, path: here.path, board, sel, n, back, label: lab, view: undefined });
+      h.cur = h.top = n;
+      if (lab) h.labels.set(n, lab);
+      showPos(back, lab);
+    } else if (label) {
+      // A change: the entry keeps the board before it (and where the view was), a new one holds this.
+      stopSave();
+      writeStep("replace", { ...st, board: last.current.board, sel: last.current.sel, view: rf.getViewport() });
+      const n = st.n + 1;
+      writeStep("push", { repo, path: here.path, board, sel, n, back: true, label, view: undefined });
+      view.current = null;
+      h.cur = h.top = n;
+      h.labels.set(n, label);
+      showPos(true, label);
+    } else save();
+    last.current = { board, sel };
+    mounted.current = true;
+    // rf is stable; only a board, selection or address change is a step.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [board, sel, here.path, repo, save]);
+
+  useEffect(() => {
+    const on = (e: PopStateEvent) => {
+      const st = stepOf(e.state, repo);
+      if (!st) return;
+      stopSave();
+      const h = hist.current;
+      h.cur = st.n;
+      h.top = Math.max(h.top, st.n);
+      if (st.label) h.labels.set(st.n, st.label);
+      if (st.path !== now.current.path) popped.current = st.path;
+      restoring.current = st.board;
+      view.current = st.view ?? null;
+      setBoard(st.board);
+      setSel(st.sel);
+      fitNext.current = st.view ?? true;
+      setFitTick((t) => t + 1);
+      setPos({ back: st.back, cur: h.cur, top: h.top, label: st.label });
+    };
+    addEventListener("popstate", on);
+    return () => removeEventListener("popstate", on);
+  }, [repo]);
+
+  const goBack = useCallback(() => {
+    if (pos.back) history.back();
+  }, [pos.back]);
+  const goForward = useCallback(() => {
+    if (pos.cur < pos.top) history.forward();
+  }, [pos.cur, pos.top]);
+
+  // A trackpad's sideways swipe pans the canvas instead of going back a page.
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.add("cv-lock");
+    return () => root.classList.remove("cv-lock");
+  }, []);
+
+  // ── Tools: the hand pans (cards stay put), the pointer moves cards. Space held is the hand.
+  const pickTool = useCallback((t: Tool) => {
+    setTool(t);
+    try {
+      localStore()?.setItem(TOOL_KEY, t);
+    } catch {
+      /* kept for this visit only */
+    }
+  }, []);
+  useEffect(() => {
+    if (!space) return;
+    const up = (e: KeyboardEvent) => {
+      if (e.code === "Space") setSpace(false);
+    };
+    const off = () => setSpace(false);
+    addEventListener("keyup", up);
+    addEventListener("blur", off);
+    return () => {
+      removeEventListener("keyup", up);
+      removeEventListener("blur", off);
+    };
+  }, [space]);
+  const moving = tool === "move" && !space;
+
+  // The canvas takes the keyboard when the lens opens, unless something else already has it.
+  useEffect(() => {
+    if (document.activeElement === document.body || !document.activeElement) area.current?.focus({ preventScroll: true });
+  }, []);
+
   /** Opens a node one level: a folder to its files, a file to its functions and types, a function to who
-   *  calls it and what it calls. */
+   *  calls it and what it calls. A dig the person asked for is a step; one the address asked for is not. */
   const dig = useCallback(
-    async (id: string) => {
+    async (id: string, asked = true) => {
       const c = cache.current;
       const r = refOf(id);
       let items: BoardItem[] = [{ id }];
@@ -497,51 +666,72 @@ function CodeBoard({ here }: { here: At }) {
         }
       }
       if (cache.current !== c) return;
-      setBoard((b) => patchItem(put(b, items), id, { folded: false }));
+      const f = (b: Board) => {
+        const nb = put(b, items);
+        return nb.items.find((i) => i.id === id)?.folded ? patchItem(nb, id, { folded: false }) : nb;
+      };
+      if (asked) change(`Dig into ${nameOf(id)}`, f);
+      else setBoard(f);
       setSel(id);
       fitNext.current = items.map((i) => i.id);
     },
-    [repo, loadSyms, loadCalls],
+    [repo, loadSyms, loadCalls, change],
   );
 
-  const add = useCallback((items: BoardItem[], pick?: string) => {
-    if (!items.length) return;
-    setBoard((b) => put(b, items));
-    const id = pick ?? items[items.length - 1].id;
-    setSel(id);
-    fitNext.current = items.map((i) => i.id);
-  }, []);
+  const add = useCallback(
+    (items: BoardItem[], pick?: string) => {
+      if (!items.length) return;
+      const id = pick ?? items[items.length - 1].id;
+      change(`Add ${nameOf(id)}`, (b) => put(b, items));
+      setSel(id);
+      fitNext.current = items.map((i) => i.id);
+    },
+    [change],
+  );
 
-  const drop = useCallback((id: string) => {
-    setBoard((b) => removeItems(b, [id]));
-    setSel((s) => (s && (s === id || isUnder(s, id)) ? null : s));
-  }, []);
+  const drop = useCallback(
+    (id: string) => {
+      change(`Remove ${nameOf(id)}`, (b) => removeItems(b, [id]));
+      setSel((s) => (s && (s === id || isUnder(s, id)) ? null : s));
+    },
+    [change],
+  );
 
-  const fold = useCallback((id: string) => {
-    setBoard((b) => {
-      const it = b.items.find((i) => i.id === id);
-      const holds = b.items.some((i) => i.id !== id && isUnder(i.id, id));
-      return it && (holds || it.folded) ? patchItem(b, id, { folded: !it.folded }) : b;
-    });
-  }, []);
+  const fold = useCallback(
+    (id: string) => {
+      change(`Fold ${nameOf(id)}`, (b) => {
+        const it = b.items.find((i) => i.id === id);
+        const holds = b.items.some((i) => i.id !== id && isUnder(i.id, id));
+        return it && (holds || it.folded) ? patchItem(b, id, { folded: !it.folded }) : b;
+      });
+    },
+    [change],
+  );
 
+  // Typing in a note is not a step: the note's own undo has it.
   const write = useCallback((id: string, text: string) => setBoard((b) => patchItem(b, id, { text })), []);
 
   const note = useCallback(() => {
     const id = `n:${Date.now().toString(36)}`;
-    setBoard((b) => addItems(b, [{ id, text: "" }]));
+    change("Add a note", (b) => addItems(b, [{ id, text: "" }]));
     select(id, true);
-  }, [select]);
+  }, [select, change]);
 
   const relayout = useCallback(() => {
-    setBoard((b) => ({ ...b, items: b.items.map(({ x: _x, y: _y, pinned: _p, ...i }) => i) }));
+    change("Lay out", (b) => (b.items.some((i) => i.pinned || i.x !== undefined) ? { ...b, items: b.items.map(({ x: _x, y: _y, pinned: _p, ...i }) => i) } : b));
     fitNext.current = true;
-  }, []);
+    setFitTick((t) => t + 1);
+  }, [change]);
 
   const turn = useCallback(() => {
-    setBoard((b) => ({ ...b, direction: b.direction === "LR" ? "TB" : "LR", items: b.items.map(({ x: _x, y: _y, pinned: _p, ...i }) => i) }));
+    change("Turn the layout", (b) => ({ ...b, direction: b.direction === "LR" ? "TB" : "LR", items: b.items.map(({ x: _x, y: _y, pinned: _p, ...i }) => i) }));
     fitNext.current = true;
-  }, []);
+  }, [change]);
+
+  const clear = useCallback(() => {
+    change("Clear the canvas", (b) => (b.items.length ? { ...b, items: [] } : b));
+    setSel(null);
+  }, [change]);
 
   const acts = useMemo<Acts>(() => ({ fold, write, drop }), [fold, write, drop]);
 
@@ -561,12 +751,16 @@ function CodeBoard({ here }: { here: At }) {
     if (seen.current === here.path) return;
     const first = seen.current === null;
     seen.current = here.path;
+    // Back to an earlier address: its entry already gave the board.
+    const back = popped.current === here.path;
+    popped.current = null;
+    if (back || (first && st0)) return;
     const id = pkgId(here.path);
     if (first && board.items.length) {
       if (board.items.some((i) => i.id === id)) setSel(id);
       return;
     }
-    void dig(id);
+    void dig(id, false);
     // Only the address changes this; the board is read as it is now.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [here.path, dig]);
@@ -682,29 +876,82 @@ function CodeBoard({ here }: { here: At }) {
     // The ask is cleared only when the fit runs: a later render cancels this frame and asks again.
     const id = requestAnimationFrame(() => {
       fitNext.current = null;
+      if (want !== true && !Array.isArray(want)) {
+        void rf.setViewport(want, { duration: 200 });
+        return;
+      }
       const known = want === true ? undefined : want.filter((x) => nodes.some((n) => n.id === x)).map((x) => ({ id: x }));
       void rf.fitView({ padding: CLEAR, duration: 280, maxZoom: 1.15, nodes: known?.length ? known : undefined });
     });
     return () => cancelAnimationFrame(id);
-  }, [nodes, busy, measured, rf]);
+  }, [nodes, busy, measured, rf, fitTick]);
 
   const fitSel = useCallback(() => {
     if (sel) void rf.fitView({ padding: CLEAR, duration: 280, maxZoom: 1.3, nodes: [{ id: sel }, ...graph.vis.items.filter((i) => isUnder(i.id, sel)).map((i) => ({ id: i.id }))] });
   }, [rf, sel, graph]);
   const fitAll = useCallback(() => void rf.fitView({ padding: CLEAR, duration: 280, maxZoom: 1.15 }), [rf]);
 
+  /** Where a node is in the Code lens: a folder's listing, a file, a function's lines. */
+  const hrefOf = useCallback((id: string) => codeHref(repo, ref, id, cache.current), [repo, ref]);
+  const openCode = useCallback(
+    (id: string, tab: boolean) => {
+      const href = hrefOf(id);
+      if (!href) return;
+      if (tab) window.open(href, "_blank", "noopener");
+      else location.hash = href.slice(1);
+    },
+    [hrefOf],
+  );
+
+  const pan = (dx: number, dy: number) => {
+    const v = rf.getViewport();
+    void rf.setViewport({ ...v, x: v.x + dx, y: v.y + dy }, { duration: 120 });
+  };
+
   const onKey = (e: RKeyboardEvent) => {
     const t = e.target as HTMLElement;
     if (t.closest("input, textarea, select, [contenteditable='true']")) return;
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.shiftKey && e.code === "Digit1") fitAll();
+    const mod = e.metaKey || e.ctrlKey;
+    const k = e.key.toLowerCase();
+    if (mod && !e.altKey) {
+      // ⌘Z / ⌘⇧Z (Ctrl+Z / Ctrl+Y elsewhere) walk the steps; anything else with ⌘ is the browser's.
+      if (k === "z" && !e.shiftKey && pos.back) goBack();
+      else if (((k === "z" && e.shiftKey) || (k === "y" && e.ctrlKey && !e.metaKey)) && pos.cur < pos.top) goForward();
+      else return;
+      e.preventDefault();
+      return;
+    }
+    if (e.altKey) return;
+    if (e.code === "Space") {
+      if (!t.closest("button, a")) {
+        if (!space) setSpace(true);
+        e.preventDefault();
+      }
+      return;
+    }
+    // Arrows pan the view: Shift for a longer step.
+    const by = e.shiftKey ? 320 : 80;
+    if (e.key === "ArrowLeft") pan(by, 0);
+    else if (e.key === "ArrowRight") pan(-by, 0);
+    else if (e.key === "ArrowUp") pan(0, by);
+    else if (e.key === "ArrowDown") pan(0, -by);
+    else if (e.shiftKey && e.code === "Digit1") fitAll();
     else if (e.shiftKey && e.code === "Digit2") fitSel();
+    else if (e.key === "?" || (e.shiftKey && e.code === "Slash")) setKeysOpen((o) => !o);
+    else if (e.key === "+" || e.key === "=") void rf.zoomIn({ duration: 160 });
+    else if (e.key === "-" || e.key === "_") void rf.zoomOut({ duration: 160 });
+    else if (e.key === "0") void rf.zoomTo(1, { duration: 160 });
     else if (e.key === "Enter" && sel) void dig(sel);
     else if ((e.key === "Delete" || e.key === "Backspace") && sel) drop(sel);
-    else if (e.key === "Escape") setSel(null);
-    else if (e.key.toLowerCase() === "f" && sel) fold(sel);
-    else if (e.key.toLowerCase() === "l") relayout();
-    else if (e.key.toLowerCase() === "n") note();
+    else if (e.key === "Escape") {
+      if (keysOpen) setKeysOpen(false);
+      else setSel(null);
+    } else if (k === "h") pickTool("hand");
+    else if (k === "v") pickTool("move");
+    else if (k === "o" && sel && hrefOf(sel)) openCode(sel, e.shiftKey);
+    else if (k === "f" && sel) fold(sel);
+    else if (k === "l") relayout();
+    else if (k === "n") note();
     else return;
     e.preventDefault();
   };
@@ -714,27 +961,51 @@ function CodeBoard({ here }: { here: At }) {
 
   return (
     <ActsContext.Provider value={acts}>
-      <div ref={area} tabIndex={0} onKeyDown={onKey} className="code-canvas relative h-full min-h-[420px] w-full outline-none">
+      <div
+        ref={area}
+        tabIndex={0}
+        onKeyDown={onKey}
+        // The canvas swallows the mouse-down (it pans), so focus is given here for the keys to reach it.
+        onPointerDownCapture={(e) => {
+          if (!(e.target as HTMLElement).closest("input, textarea, select, button, a, [contenteditable='true']")) area.current?.focus({ preventScroll: true });
+        }}
+        className={cn("code-canvas relative h-full min-h-[420px] w-full outline-none", moving ? "cv-move" : "cv-hand")}
+        aria-label="Code canvas. Press ? for keyboard shortcuts."
+      >
         <ReactFlow<CardNode, Edge>
           nodes={nodes}
           edges={edges}
           nodeTypes={TYPES}
           onNodesChange={onNodesChange}
-          onNodeClick={(_, n) => setSel(n.id)}
+          onNodeClick={(e, n) => {
+            // ⌘-click (Ctrl-click) opens the node's code in a new tab, as a link would.
+            if ((e.metaKey || e.ctrlKey) && hrefOf(n.id)) openCode(n.id, true);
+            else setSel(n.id);
+          }}
           onNodeDoubleClick={(_, n) => void dig(n.id)}
           onPaneClick={() => setSel(null)}
           onNodeDragStop={(_, __, dragged) =>
-            setBoard((b) =>
+            change(dragged.length === 1 ? `Move ${nameOf(dragged[0].id)}` : "Move cards", (b) =>
               dragged.reduce((acc, n) => {
                 const inFrame = !!n.parentId;
-                return patchItem(acc, n.id, {
-                  pinned: true,
-                  x: Math.round(inFrame ? Math.max(FRAME_PAD, n.position.x) : n.position.x),
-                  y: Math.round(inFrame ? Math.max(FRAME_HEAD, n.position.y) : n.position.y),
-                });
+                const x = Math.round(inFrame ? Math.max(FRAME_PAD, n.position.x) : n.position.x);
+                const y = Math.round(inFrame ? Math.max(FRAME_HEAD, n.position.y) : n.position.y);
+                const was = acc.items.find((i) => i.id === n.id);
+                return was && was.pinned && was.x === x && was.y === y ? acc : patchItem(acc, n.id, { pinned: true, x, y });
               }, b),
             )
           }
+          onMoveEnd={(_, vp) => {
+            view.current = vp;
+            save();
+          }}
+          nodesDraggable={moving}
+          nodeDragThreshold={4}
+          panOnDrag
+          panActivationKeyCode={null}
+          panOnScroll
+          zoomOnScroll={false}
+          zoomOnPinch
           nodesConnectable={false}
           elevateNodesOnSelect={false}
           elevateEdgesOnSelect={false}
@@ -767,12 +1038,18 @@ function CodeBoard({ here }: { here: At }) {
           turn={turn}
           note={note}
           fit={fitAll}
-          clear={() => {
-            setBoard((b) => ({ ...b, items: [] }));
-            setSel(null);
-          }}
+          clear={clear}
           empty={!board.items.length}
+          pos={pos}
+          labels={hist.current.labels}
+          back={goBack}
+          forward={goForward}
+          tool={moving ? "move" : "hand"}
+          pickTool={pickTool}
+          keys={() => setKeysOpen((o) => !o)}
         />
+
+        {keysOpen ? <KeySheet close={() => setKeysOpen(false)} /> : null}
 
         <div className="pointer-events-none absolute right-3 bottom-3 left-3 flex items-end gap-2 md:right-[232px]">
           <ZoomBar />
@@ -839,6 +1116,7 @@ function CodeBoard({ here }: { here: At }) {
               drop={drop}
               fold={fold}
               ref_={ref}
+              href={hrefOf(selItem.id)}
             />
           </div>
         </RightPanel>
@@ -855,6 +1133,129 @@ const isUnder = (id: string, up: string) => {
   return false;
 };
 
+// ── Steps, tools and links ──────────────────────────────────────────────────
+
+/** Where the history stands: is there a step to go back to, which entry this is, the furthest one seen. */
+type Pos = { back: boolean; cur: number; top: number; label?: string };
+const SAVE_MS = 400;
+
+/** Writes this canvas's step into the current history entry or a new one, keeping whatever else the entry
+ *  holds. A refused write (a full or throttled history) leaves the board as it is. */
+function writeStep(how: "replace" | "push", canvas: CanvasStep) {
+  try {
+    const was = history.state;
+    const state = { ...(was && typeof was === "object" ? was : {}), canvas };
+    if (how === "push") history.pushState(state, "");
+    else history.replaceState(state, "");
+  } catch {
+    /* the step is not kept; the board still is */
+  }
+}
+
+const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+
+/** A node's short name for a step's label. */
+function nameOf(id: string): string {
+  const r = refOf(id);
+  if (r.kind === "package") return r.dir ? baseOf(r.dir) : "the root folder";
+  if (r.kind === "file") return baseOf(r.path);
+  if (r.kind === "symbol") return r.qual;
+  return "a note";
+}
+
+/** Where a node is in the Code lens: a folder's listing, a file, or a function's own lines. */
+function codeHref(repo: string, ref: string, id: string, cache: Cache): string | null {
+  const r = refOf(id);
+  if (r.kind === "package") return formatCode({ view: "tree", repo, ref, path: r.dir });
+  if (r.kind === "file") return formatCode({ view: "blob", repo, ref, path: r.path });
+  if (r.kind === "symbol") {
+    const s = cache.syms.get(r.path)?.find((x) => x.qual === r.qual);
+    return formatCode({ view: "blob", repo, ref, path: r.path, lines: s ? { from: s.line, to: s.end || s.line } : undefined });
+  }
+  return null;
+}
+
+type Tool = "hand" | "move";
+const TOOL_KEY = "ahto.canvas.tool";
+function readTool(): Tool {
+  try {
+    return localStore()?.getItem(TOOL_KEY) === "move" ? "move" : "hand";
+  } catch {
+    return "hand";
+  }
+}
+
+const KEYS: [string, [string, string][]][] = [
+  [
+    "Steps",
+    [
+      ["⌘Z", "Back: undo the last change"],
+      ["⌘⇧Z", "Forward: redo it"],
+      ["Mouse back · swipe", "The same, as in any page"],
+    ],
+  ],
+  [
+    "Moving around",
+    [
+      ["H", "Hand: drag anywhere to pan, cards stay put"],
+      ["V", "Pointer: drag cards to move them"],
+      ["Space (hold)", "Hand while held"],
+      ["Scroll · arrows", "Pan (⇧ arrows: further)"],
+      ["⌘ scroll · pinch", "Zoom"],
+      ["+  −  0", "Zoom in, out, to 100%"],
+      ["⇧1  ⇧2", "Fit everything, fit the selection"],
+    ],
+  ],
+  [
+    "The selection",
+    [
+      ["Enter · double-click", "Dig in"],
+      ["O  ⇧O", "Open in Code, in a new tab"],
+      ["⌘ click", "Open in Code in a new tab"],
+      ["F", "Fold or unfold"],
+      ["Delete", "Remove from the canvas"],
+      ["Esc", "Deselect"],
+    ],
+  ],
+  [
+    "The board",
+    [
+      ["N", "Add a note"],
+      ["L", "Lay out again"],
+      ["?", "These shortcuts"],
+    ],
+  ],
+];
+
+function KeySheet({ close }: { close: () => void }) {
+  return (
+    <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center p-4">
+      <div role="dialog" aria-label="Keyboard shortcuts" className={cn(GLASS, "pointer-events-auto max-h-full w-full max-w-[560px] overflow-auto rounded-xl border p-4")}>
+        <div className="mb-2 flex items-center gap-2">
+          <Keyboard className="text-muted-foreground size-4" />
+          <h2 className="flex-1 text-[13.5px] font-semibold">Keyboard and mouse</h2>
+          <button type="button" className={cn(TOOL, "size-7")} title="Close (Esc)" onClick={close}>
+            <X className="size-4" />
+          </button>
+        </div>
+        <div className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
+          {KEYS.map(([group, rows]) => (
+            <div key={group}>
+              <div className="text-muted-foreground mb-1 text-[11px] font-medium tracking-wide uppercase">{group}</div>
+              {rows.map(([k, what]) => (
+                <div key={k} className="flex items-baseline gap-3 py-0.5 text-[12.5px]">
+                  <kbd className="bg-muted text-foreground min-w-[92px] shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px]">{k}</kbd>
+                  <span className="text-muted-foreground min-w-0">{what}</span>
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ── Chrome ──────────────────────────────────────────────────────────────────
 
 const TOOL = "text-muted-foreground hover:bg-muted hover:text-foreground grid size-8 shrink-0 place-items-center rounded-md disabled:opacity-40";
@@ -870,6 +1271,13 @@ function Toolbar({
   fit,
   clear,
   empty,
+  pos,
+  labels,
+  back,
+  forward,
+  tool,
+  pickTool,
+  keys,
 }: {
   here: At;
   onAdd: (items: BoardItem[]) => void;
@@ -881,7 +1289,15 @@ function Toolbar({
   fit: () => void;
   clear: () => void;
   empty: boolean;
+  pos: Pos;
+  labels: ReadonlyMap<number, string>;
+  back: () => void;
+  forward: () => void;
+  tool: Tool;
+  pickTool: (t: Tool) => void;
+  keys: () => void;
 }) {
+  const next = labels.get(pos.cur + 1);
   const [sure, setSure] = useState(false);
   useEffect(() => {
     if (!sure) return;
@@ -918,6 +1334,53 @@ function Toolbar({
           }}
         >
           {sure ? "Clear all?" : <Trash2 className="size-4" />}
+        </button>
+      </div>
+      <div className={cn(GLASS, "pointer-events-auto flex items-center gap-0.5 rounded-xl border p-1")}>
+        <button
+          type="button"
+          className={TOOL}
+          title={pos.back ? `Back: undo ${pos.label ? lower(pos.label) : "the last change"} (⌘Z)` : "Nothing to go back to"}
+          aria-label="Back"
+          onClick={back}
+          disabled={!pos.back}
+        >
+          <Undo2 className="size-4" />
+        </button>
+        <button
+          type="button"
+          className={TOOL}
+          title={pos.cur < pos.top ? `Forward: redo ${next ? lower(next) : "the next change"} (⌘⇧Z)` : "Nothing to go forward to"}
+          aria-label="Forward"
+          onClick={forward}
+          disabled={pos.cur >= pos.top}
+        >
+          <Redo2 className="size-4" />
+        </button>
+        <span className="bg-border mx-1 h-5 w-px shrink-0" />
+        <button
+          type="button"
+          className={cn(TOOL, tool === "hand" && "bg-muted text-foreground")}
+          title="Hand: drag to pan, cards stay put (H, or hold Space)"
+          aria-label="Hand"
+          aria-pressed={tool === "hand"}
+          onClick={() => pickTool("hand")}
+        >
+          <Hand className="size-4" />
+        </button>
+        <button
+          type="button"
+          className={cn(TOOL, tool === "move" && "bg-muted text-foreground")}
+          title="Pointer: drag cards to move them (V)"
+          aria-label="Pointer"
+          aria-pressed={tool === "move"}
+          onClick={() => pickTool("move")}
+        >
+          <MousePointer2 className="size-4" />
+        </button>
+        <span className="bg-border mx-1 hidden h-5 w-px shrink-0 md:block" />
+        <button type="button" className={cn(TOOL, "hidden md:grid")} title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" onClick={keys}>
+          <Keyboard className="size-4" />
         </button>
       </div>
     </div>
@@ -1088,6 +1551,8 @@ type InspectorProps = {
   drop: (id: string) => void;
   fold: (id: string) => void;
   ref_: string;
+  /** The item in the Code lens, or null for a note. */
+  href: string | null;
 };
 
 function Inspector(p: InspectorProps) {
@@ -1108,6 +1573,11 @@ function Inspector(p: InspectorProps) {
           </div>
           <div className="text-muted-foreground truncate text-[11.5px]">{look.sub}</div>
         </div>
+        {p.href ? (
+          <a className={cn(TOOL, "size-7")} href={p.href} title="Open in Code (O; ⌘-click or ⇧O for a new tab)" aria-label="Open in Code">
+            <FileCode className="size-3.5" />
+          </a>
+        ) : null}
         <button type="button" className={cn(TOOL, "size-7")} title="Remove from the canvas (Delete)" onClick={() => p.drop(item.id)}>
           <Trash2 className="size-3.5" />
         </button>
@@ -1175,6 +1645,55 @@ function AddAll({ items, onBoard, add }: { items: BoardItem[]; onBoard: Readonly
   );
 }
 
+const PEEK_SYMBOL = 80;
+const PEEK_FILE = 60;
+
+/** Open in the Code lens here, or in a new tab. */
+function OpenLinks({ href }: { href: string }) {
+  return (
+    <span className="flex items-center gap-2.5 text-[11px]">
+      <a className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1" href={href}>
+        <FileCode className="size-3" /> Open in Code
+      </a>
+      <a className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1" href={href} target="_blank" rel="noopener" title="Open in a new tab">
+        <ExternalLink className="size-3" /> New tab
+      </a>
+    </span>
+  );
+}
+
+/** Lines `from`–`to` of a file at the board's commit (at most `max`), coloured, with line numbers and
+ *  every email address hidden. Shares readFile with the Code lens; the text stays in the browser. */
+function Peek({ repo, commit, path, from, to, max }: { repo: string; commit: string; path: string; from: number; to: number; max: number }) {
+  const f = useLoad(() => readFile(repo, commit, path), `${repo}\u0000${commit}\u0000${path}\u0000peek`);
+  const text = f.data?.text;
+  const slice = useMemo(() => {
+    if (text == null) return null;
+    const s = sliceLines(text, from, to, max);
+    // Per line, so a hidden address never joins two lines and the numbers stay true.
+    return { ...s, text: s.text.split("\n").map(hideEmails).join("\n") };
+  }, [text, from, to, max]);
+  const nums = useMemo(() => (slice ? Array.from({ length: slice.to - slice.from + 1 }, (_, i) => slice.from + i).join("\n") : ""), [slice]);
+  if (f.error) return <p className="text-muted-foreground">Could not read the file: {f.error}</p>;
+  if (!f.data) return <p className="text-muted-foreground">Reading…</p>;
+  if (!slice) return <p className="text-muted-foreground">This file is binary or too big to show here. Open it in Code.</p>;
+  return (
+    <>
+      <div className="bg-muted/40 flex max-h-80 overflow-y-auto rounded-md border font-mono text-[11.5px] leading-[1.55]" data-peek>
+        <pre aria-hidden className="text-muted-foreground shrink-0 border-r px-2 py-1.5 text-right select-none">{nums}</pre>
+        <pre className="min-w-0 flex-1 overflow-x-auto px-2.5 py-1.5">
+          <CodeText text={slice.text} lang={fileLang(path)} />
+        </pre>
+      </div>
+      {slice.cut ? (
+        <p className="text-muted-foreground mt-1.5 text-[11.5px]">
+          Lines {slice.from}–{slice.to} shown. Open in Code for the rest.
+        </p>
+      ) : null}
+    </>
+  );
+}
+
 const LIST = 40;
 function More({ n }: { n: number }) {
   return n > LIST ? <li className="text-muted-foreground pt-1 text-[11.5px]">and {n - LIST} more</li> : null;
@@ -1222,6 +1741,9 @@ function SymbolFacts(p: InspectorProps & { path: string; qual: string }) {
         />
         {sym?.signature ? <pre className="bg-muted/50 mt-2.5 overflow-x-auto rounded-md px-2 py-1.5 font-mono text-[11.5px] whitespace-pre-wrap">{sym.signature}</pre> : null}
         {sym?.doc ? <p className="text-muted-foreground mt-2 text-[12px] leading-relaxed whitespace-pre-line">{hideEmails(sym.doc).trim()}</p> : null}
+      </Sec>
+      <Sec title="Source" aside={<OpenLinks href={open} />}>
+        {sym ? <Peek repo={here.repo} commit={cache.commit} path={path} from={sym.line} to={sym.end || sym.line} max={PEEK_SYMBOL} /> : <p className="text-muted-foreground">Reading…</p>}
       </Sec>
       <Sec title={`Called by${calls ? ` · ${callers.length}` : ""}`} aside={<AddAll items={callers.map(callerItem)} onBoard={onBoard} add={(i) => p.add(i, id)} />}>
         {calls === undefined ? (
@@ -1299,20 +1821,14 @@ function FileFacts(p: InspectorProps & { path: string }) {
   const worth = syms ? pickSymbols(syms, Infinity) : null;
   const imports = [...new Set((cache.edges.get(dirOf(path)) ?? []).filter((e) => e.kind === "imports" && e.from === fileId(path)).map((e) => e.to))];
   const symItem = (s: Sym): BoardItem => ({ id: symId(s.path, s.qual), sk: s.kind, line: s.line });
+  const open = formatCode({ view: "blob", repo: here.repo, ref: p.ref_, path });
   return (
     <>
       <Sec title="Where">
-        <Kv
-          rows={[
-            ["Folder", dirOf(path) || "(root)"],
-            [
-              "Source",
-              <a key="o" className="inline-flex items-center gap-1 hover:underline" href={formatCode({ view: "blob", repo: here.repo, ref: p.ref_, path })}>
-                Open in code <ExternalLink className="size-3" />
-              </a>,
-            ],
-          ]}
-        />
+        <Kv rows={[["Folder", dirOf(path) || "(root)"]]} />
+      </Sec>
+      <Sec title="Source" aside={<OpenLinks href={open} />}>
+        <Peek repo={here.repo} commit={cache.commit} path={path} from={1} to={Infinity} max={PEEK_FILE} />
       </Sec>
       <Sec title={`Functions and types${worth ? ` · ${worth.length}` : ""}`} aside={worth ? <AddAll items={worth.map(symItem)} onBoard={onBoard} add={(i) => p.add(i, p.item.id)} /> : null}>
         {!worth ? (

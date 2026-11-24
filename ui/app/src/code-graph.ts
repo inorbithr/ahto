@@ -292,9 +292,8 @@ export const newBoard = (repo: string, id = `cnv_${Date.now().toString(36)}`): B
  *  cards) carried over; anything unreadable is a new board. */
 export function readBoard(repo: string, raw: string | null, old: string | null): Board {
   try {
-    const v = raw ? (JSON.parse(raw) as Partial<Board>) : null;
-    if (v && v.schema === "iohr.canvas" && Array.isArray(v.items))
-      return { ...newBoard(repo, v.canvas_id), direction: v.direction === "TB" ? "TB" : "LR", items: v.items.filter((i) => i && typeof i.id === "string") };
+    const b = boardFrom(raw ? JSON.parse(raw) : null, repo);
+    if (b) return b;
   } catch {
     /* a new board */
   }
@@ -311,6 +310,59 @@ export function readBoard(repo: string, raw: string | null, old: string | null):
     /* nothing to carry */
   }
   return b;
+}
+
+/** A board from a value read back (localStorage, a history entry), or null when it is not one. */
+export function boardFrom(v: unknown, repo: string): Board | null {
+  const b = v as Partial<Board> | null;
+  if (!b || typeof b !== "object" || b.schema !== "iohr.canvas" || !Array.isArray(b.items)) return null;
+  return {
+    ...newBoard(repo, typeof b.canvas_id === "string" ? b.canvas_id : undefined),
+    direction: b.direction === "TB" ? "TB" : "LR",
+    items: b.items.filter((i) => i && typeof i.id === "string"),
+  };
+}
+
+// ── History ──────────────────────────────────────────────────────────────────
+
+/** Where the board was looked at from: React Flow's viewport. */
+export type View = { x: number; y: number; zoom: number };
+
+/** What one browser history entry of the Canvas lens holds (history.state.canvas). Each change made by hand
+ *  pushes an entry, so the browser's Back and Forward (the mouse's side buttons, ⌘[ and ⌘], a swipe) step
+ *  through the board's changes; the entry it lands on gives the board back as it was. `n` counts entries in
+ *  this tab; `back` says the entry before this one is the canvas too; `label` names the change that made it. */
+export type CanvasStep = { repo: string; path: string; board: Board; sel: string | null; n: number; back: boolean; label?: string; view?: View };
+
+const finite = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
+
+/** The canvas step in a history entry's state for this repository, or null when the entry holds none. */
+export function stepOf(state: unknown, repo: string): CanvasStep | null {
+  const s = state && typeof state === "object" ? (state as { canvas?: Partial<CanvasStep> }).canvas : null;
+  if (!s || typeof s !== "object" || s.repo !== repo || typeof s.path !== "string" || !finite(s.n)) return null;
+  const board = boardFrom(s.board, repo);
+  if (!board) return null;
+  const v = s.view;
+  return {
+    repo,
+    path: s.path,
+    board,
+    sel: typeof s.sel === "string" ? s.sel : null,
+    n: s.n,
+    back: s.back === true,
+    label: typeof s.label === "string" ? s.label : undefined,
+    view: v && finite(v.x) && finite(v.y) && finite(v.zoom) && v.zoom > 0 ? { x: v.x, y: v.y, zoom: v.zoom } : undefined,
+  };
+}
+
+/** Lines `from` to `to` of a text (1-based, both kept), at most `max` of them: the text, the first and last
+ *  line it holds, and whether lines were cut from the end. A range past the text is clamped to it. */
+export function sliceLines(text: string, from: number, to: number, max: number): { text: string; from: number; to: number; cut: boolean } {
+  const all = text.replace(/\r\n?/g, "\n").replace(/\n$/, "").split("\n");
+  const a = Math.min(Math.max(1, Math.floor(from) || 1), all.length);
+  const want = Math.min(Math.max(a, Math.floor(to) || a), all.length);
+  const b = Math.min(want, a + Math.max(1, max) - 1);
+  return { text: all.slice(a - 1, b).join("\n"), from: a, to: b, cut: b < want };
 }
 
 /** Adds what is not on the board yet. */
@@ -330,10 +382,12 @@ export function removeItems(b: Board, ids: readonly string[]): Board {
   return { ...b, items: b.items.filter((i) => !gone.has(i.id) && !inside(i.id)) };
 }
 
-export const patchItem = (b: Board, id: string, patch: Partial<BoardItem>): Board => ({
-  ...b,
-  items: b.items.map((i) => (i.id === id ? { ...i, ...patch } : i)),
-});
+/** The board with one item changed; the same board when nothing would change, so a no-op is no step. */
+export function patchItem(b: Board, id: string, patch: Partial<BoardItem>): Board {
+  const it = b.items.find((i) => i.id === id);
+  if (!it || (Object.keys(patch) as (keyof BoardItem)[]).every((k) => it[k] === patch[k])) return b;
+  return { ...b, items: b.items.map((i) => (i === it ? { ...i, ...patch } : i)) };
+}
 
 /** The nodes to draw: what is on the board and not inside a folded frame. A node's frame is its nearest
  *  ancestor on the board, so a symbol sits straight in its folder's frame when its file is not there. */

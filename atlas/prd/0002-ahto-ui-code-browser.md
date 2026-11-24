@@ -1843,6 +1843,72 @@ clear of the toolbar; `address.go` digs to 24 symbols with 11 edges; `NewAddress
 stays in the lens; the search adds `main.go`; L lays out; a reload keeps the board; no email, no
 sideways scroll, no page error.
 
+### Chunk 30: back and forward through the canvas, hand and pointer tools, the source in the inspector, and a collapsible explorer (2026-11-24)
+
+Asked (the owner, 2026-11-24, on the Canvas lens):
+- "how can I get back when I go in easily, it's not really following mouse properly back and forth
+  on mouse when I go through diagram is not going back but rather changes to security page which
+  makes no sense, and hand when I move it i can very easily accidentaly move the diagram so we need
+  a standard way of dealing with this implemented as hotkeys and stuff"
+- "how can I open up the code itself from it are there any helpers, can you create something for
+  that too?"
+- With a screenshot of the workbench's Explorer: "i should be able to minimize this part like
+  system already closes and opens the grid boxes so please fix that too"
+
+Found (2026-11-24):
+- Digging changed the board in place without a history entry, so the browser's Back (the mouse's
+  back button, the trackpad's swipe or ⌘[) left the lens for the page before it. In the owner's
+  case that was Security.
+- A trackpad's sideways swipe on the canvas was also read by the browser as Back, because the page
+  did not hold horizontal overscroll.
+- Cards were draggable by default, so a drag meant to pan often moved a card instead.
+- The inspector linked a file to the Code lens from one row. A symbol had no way to its source, and
+  there was no keyboard way to open either.
+- The workbench Explorer could not be hidden. The inspector already hides with ⌘J and its X.
+
+Decided:
+- Every step on the board is a browser history entry: pushState carries the board, the selection
+  and the view. A popstate restores them and stays in the lens. The mouse's back and forward
+  buttons, the browser's arrows, the toolbar's Back and Forward and ⌘Z / ⌘⇧Z (Ctrl+Y) all walk the
+  same steps. Each step has a label ("Dig into address.go") shown on the buttons.
+- A change that changes nothing is no step: `patchItem` returns the same board, and `change` records
+  a step only when the board is new. A dig into a file with no functions no longer adds an empty step.
+- While the lens is open, `html.cv-lock` sets `overscroll-behavior-x: none`, so a swipe pans the
+  canvas and never navigates.
+- Two tools, as in design apps. Hand (H, the default): a drag anywhere pans and cards stay put.
+  Pointer (V): cards can be dragged, and a move is a step that ⌘Z undoes. Holding Space gives the
+  hand for a moment. The cursor shows grab, grabbing or move.
+- Keys are listed in a sheet (?): arrows pan (Shift for longer steps), +, - and 0 zoom, Shift-1 and
+  Shift-2 fit, plus the earlier Enter, Delete, F, L, N and Esc.
+- Opening code: O opens the selected file or symbol in the Code lens at its lines
+  (`/blob/…#L17-L18`). Shift-O or ⌘-click opens it in a new tab. The inspector header has a code
+  icon, and a Source section shows the code with line numbers: a symbol's own lines (up to 80) or a
+  file's first 60, with emails masked line by line, an "Open in Code" and a "New tab" link, and a
+  note when the code is cut. A binary or too-big file says so. The file's old single "Open in code"
+  row was folded into this section.
+- The Explorer hides like the inspector: a button in its header, a toggle in the top bar
+  (aria-pressed) and ⌘B. The choice is kept in localStorage (`ahto.workbench.explorer`), through the
+  same `usePanelOpen` the inspector uses.
+
+Built:
+- `src/views/canvas.tsx`: history steps (pushState and popstate), Back and Forward, the Hand and
+  Pointer tools, Space, the keys sheet, O / Shift-O / ⌘-click, `OpenLinks` and `Peek` (read through
+  `readFile`, cut by `sliceLines`, `hideEmails` per line, `CodeText` for colour).
+- `src/code-graph.ts`: `patchItem` returns the same board when nothing would change.
+- `src/canvas.css`: `cv-lock`, `overscroll-behavior` and the tool cursors.
+- `src/views/workbench.tsx`: the collapsible Explorer and its top-bar toggle.
+
+Tested (2026-11-24): tsc is clean; 142 unit tests pass (14 in `code-graph.test.ts`, new: a no-op
+patch gives back the same board, and `sliceLines` to Infinity is cut); `mise run ui:check` passes.
+`canvas-probe.mjs` (scratchpad) passes against the live lake on github.com/peerdns/peerd `pkg/types`,
+in dark 1440×900 and light 390×844:
+- A dig, then Back, ⌘Z, ⌘⇧Z and the browser's back and forward, all stay on `/canvas/`.
+- A hand drag pans and leaves the card in place. V turns on the pointer, a drag then moves the card,
+  and ⌘Z puts it back.
+- A function's Source shows line numbers and no email. O goes to `/blob/…#L17-L18`, and Back returns
+  to the same board.
+- The Explorer hides and shows by its button, the top-bar toggle and ⌘B.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -2189,3 +2255,4 @@ move into Settings.
 - 2026-11-24, chunk 26 follow-up: with ahto's a794739 the Add form's off switch adds a repository with sync off (0 sent, presence kept by the optional field); the line under it says so.
 - 2026-11-24, chunk 28: the SQL designer builds every clause (SELECT * and expressions, WHERE with free OR, GROUP BY, ORDER BY any column or expression, LIMIT, DISTINCT, joins), a grouped or DISTINCT answer drops sorts it cannot keep and says so, the Find files panel left the Query lens, and a failing query shows its kind, line, column and underline from ahto's QueryError (0019639), generic in public mode. 128 unit tests and the query probe pass; the live error detail waits on the gateway restart.
 - 2026-11-24, chunk 29: the Canvas lens is a diagram builder after the Mac app's canvas (React Flow, dagre, frames, the v3 board and the Explore → Code palette): explorer clicks and search add files and folders, double-click or Enter digs from a folder to its files, a file to its functions and a function to its callers and calls, edges come from the lake's calls and imports and roll up to what is drawn, the selection's edges light above the frames, and unlinked files pack in rows. 139 unit tests and the canvas probe pass in dark desktop and light phone.
+- 2026-11-24, chunk 30: the canvas's steps are browser history (mouse back and forward, Back and Forward, ⌘Z and ⌘⇧Z stay in the lens; a swipe no longer leaves for another page), Hand (H, default) and Pointer (V) tools with Space for a moment's hand, a keys sheet (?), O / Shift-O / ⌘-click open the code, the inspector shows a symbol's or file's source with line numbers and no emails, and the Explorer hides by its button, the top bar or ⌘B. 142 unit tests and the canvas probe pass in dark desktop and light phone.

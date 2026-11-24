@@ -14,12 +14,15 @@ import {
   lit,
   moduleOf,
   parentId,
+  patchItem,
   pickSymbols,
   pkgId,
   readBoard,
   refOf,
   removeItems,
   rollUp,
+  sliceLines,
+  stepOf,
   symId,
   symbolsFrom,
   toneOf,
@@ -172,6 +175,51 @@ test("a file opens to its exported symbols first, in file order", () => {
   const syms = [s("x", "function", false), s("Y", "function", true), s("C", "constant", true), s("Z", "type", true)];
   assert.deepEqual(pickSymbols(syms, 2).map((x) => x.name), ["Y", "Z"]);
   assert.deepEqual(pickSymbols(syms).map((x) => x.name), ["x", "Y", "Z"]);
+});
+
+test("a history entry gives back the board only when it is this repository's canvas", () => {
+  const board = addItems(readBoard("r", null, null), [{ id: fileId("p/a.go") }, { id: pkgId("p"), folded: true }]);
+  const canvas = { repo: "r", path: "p", board, sel: fileId("p/a.go"), n: 3, back: true, label: "Dig into a.go", view: { x: 10, y: -4, zoom: 0.8 } };
+  // A history entry goes through structured clone: what comes back is plain data.
+  const st = stepOf(structuredClone({ other: 1, canvas }), "r")!;
+  assert.deepEqual(st.board.items, board.items);
+  assert.equal(st.sel, fileId("p/a.go"));
+  assert.deepEqual([st.n, st.back, st.label], [3, true, "Dig into a.go"]);
+  assert.deepEqual(st.view, { x: 10, y: -4, zoom: 0.8 });
+  // Another repository, a link's null state, a string, a broken board: none of them is a step.
+  assert.equal(stepOf({ canvas }, "other"), null);
+  for (const bad of [null, undefined, "x", 3, {}, { canvas: null }, { canvas: { ...canvas, n: NaN } }, { canvas: { ...canvas, board: { items: [] } } }, { canvas: { ...canvas, path: 4 } }])
+    assert.equal(stepOf(bad, "r"), null, JSON.stringify(bad));
+  // A view that is not a number is dropped, the step is kept; a selection that is not a string is none.
+  const loose = stepOf({ canvas: { ...canvas, sel: 7, view: { x: "1", y: 0, zoom: 1 } } }, "r")!;
+  assert.equal(loose.view, undefined);
+  assert.equal(loose.sel, null);
+  assert.equal(stepOf({ canvas: { ...canvas, view: { x: 0, y: 0, zoom: 0 } } }, "r")!.view, undefined);
+});
+
+test("source lines are cut to the symbol and to a limit", () => {
+  const text = Array.from({ length: 10 }, (_, i) => `l${i + 1}`).join("\r\n") + "\n";
+  assert.deepEqual(sliceLines(text, 3, 5, 80), { text: "l3\nl4\nl5", from: 3, to: 5, cut: false });
+  assert.deepEqual(sliceLines(text, 2, 9, 3), { text: "l2\nl3\nl4", from: 2, to: 4, cut: true });
+  // Past the end, before the start, or the wrong way round: clamped to the text.
+  assert.deepEqual(sliceLines(text, 9, 40, 80), { text: "l9\nl10", from: 9, to: 10, cut: false });
+  assert.deepEqual(sliceLines(text, 0, 1, 80), { text: "l1", from: 1, to: 1, cut: false });
+  assert.deepEqual(sliceLines(text, 6, 2, 80), { text: "l6", from: 6, to: 6, cut: false });
+  assert.deepEqual(sliceLines(text, 40, 50, 80), { text: "l10", from: 10, to: 10, cut: false });
+  // A whole file from the top: the first `max` lines, cut when there is more.
+  assert.deepEqual(sliceLines(text, 1, Infinity, 4), { text: "l1\nl2\nl3\nl4", from: 1, to: 4, cut: true });
+});
+
+test("a patch that changes nothing gives back the same board, so it is no step", () => {
+  const b: Board = patchItem(addItems(readBoard("r", null, null), [{ id: fileId("a.go") }, { id: fileId("b.go") }]), fileId("a.go"), { folded: true });
+  assert.equal(b.items[0].folded, true);
+  assert.equal(patchItem(b, fileId("b.go"), {}), b);
+  assert.equal(patchItem(b, fileId("a.go"), { folded: true }), b);
+  assert.equal(patchItem(b, fileId("nope.go"), { folded: false }), b);
+  const open = patchItem(b, fileId("a.go"), { folded: false });
+  assert.notEqual(open, b);
+  assert.equal(open.items[0].folded, false);
+  assert.equal(open.items[1], b.items[1]);
 });
 
 test("kinds take the Mac's palette families", () => {

@@ -102,3 +102,32 @@
 .code-canvas .react-flow__minimap-node.cv-mm-frame {
   fill: color-mix(in oklab, var(--cv-tone) 14%, transparent);
 }
+
+/* A two-finger sideways swipe on the canvas pans it; it must never go back a page in the browser. */
+html.cv-lock,
+html.cv-lock body {
+  overscroll-behavior-x: none;
+}
+.code-canvas {
+  overscroll-behavior: none;
+}
+
+/* Hand (the default): dragging anywhere, cards included, moves the view. Move: cards drag. */
+.code-canvas.cv-hand .react-flow__pane,
+.code-canvas.cv-hand .react-flow__node {
+  cursor: grab;
+}
+.code-canvas.cv-hand .react-flow__pane.dragging,
+.code-canvas.cv-hand .react-flow__node:active {
+  cursor: grabbing;
+}
+.code-canvas.cv-move .react-flow__node {
+  cursor: move;
+}
+.code-canvas .react-flow__node button,
+.code-canvas .react-flow__node textarea {
+  cursor: auto;
+}
+.code-canvas .react-flow__node button {
+  cursor: pointer;
+}
