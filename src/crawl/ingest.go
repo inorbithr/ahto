@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -403,11 +402,11 @@ func (c *crawler) writeCommit(i git.ObjectInfo, b []byte) ([]git.OID, error) {
 	}
 	a, m := identOf(p.Author), identOf(p.Committer)
 	row := lake.CommitRow{
-		CommitOID: string(i.OID), TreeOID: string(p.Tree), ParentCount: clamp16(len(p.Parents)),
+		CommitOID: string(i.OID), TreeOID: string(p.Tree), ParentCount: lake.Int16(len(p.Parents)),
 		AuthorName: a.name, AuthorEmail: a.email, AuthorRaw: a.raw, AuthorTS: a.ts, AuthorTZ: a.tz,
 		CommitterName: m.name, CommitterEmail: m.email, CommitterRaw: m.raw, CommitterTS: m.ts, CommitterTZ: m.tz,
 		Encoding: lake.OptString(p.Encoding), Signature: signature(p.Signature), HasMergetag: p.MergeTag,
-		ExtraHeaders: lake.OptString(strings.Join(p.Extra, ",")), Size: clamp32(i.Size),
+		ExtraHeaders: lake.OptString(strings.Join(p.Extra, ",")), Size: lake.Int32(i.Size),
 	}
 	row.Message, row.MessageRaw = lake.Text(p.Message)
 	if _, err := c.w.commits.Write(row); err != nil {
@@ -486,7 +485,7 @@ func (c *crawler) writeTree(i git.ObjectInfo, b []byte) error {
 			names = append(names, f)
 		}
 	}
-	if _, err := c.w.trees.Write(lake.TreeRow{TreeOID: string(i.OID), EntryCount: clamp32(int64(len(rows))), Size: clamp32(i.Size),
+	if _, err := c.w.trees.Write(lake.TreeRow{TreeOID: string(i.OID), EntryCount: lake.Int32(int64(len(rows))), Size: lake.Int32(i.Size),
 		FsckFlags: lake.OptString(strings.Join(names, ","))}); err != nil {
 		return err
 	}
@@ -525,20 +524,4 @@ func (c *crawler) writeBlob(i git.ObjectInfo, b []byte, text bool) error {
 	}
 	_, err := c.w.blobs.Write(row)
 	return err
-}
-
-// clamp32 and clamp16 fit a count or size into the schema's narrower integer columns,
-// saturating at the column's maximum; Git objects and counts that large are not expected.
-func clamp32(n int64) int32 {
-	if n > math.MaxInt32 {
-		return math.MaxInt32
-	}
-	return int32(max(n, 0))
-}
-
-func clamp16(n int) int16 {
-	if n > math.MaxInt16 {
-		return math.MaxInt16
-	}
-	return int16(max(n, 0))
 }

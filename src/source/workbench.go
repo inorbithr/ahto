@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/0x19/ahto/src/adapters/duckdb"
+	"github.com/0x19/ahto/src/lake"
 	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
 	"github.com/0x19/ahto/src/query"
 )
@@ -83,8 +84,8 @@ func (s *Server) GetUpkeep(ctx context.Context, req *sourcev1.GetUpkeepRequest) 
 			First: unix(a.GetFirstTime()), Last: unix(a.GetLastTime())})
 	}
 	u := query.UpkeepOf(in, asOf)
-	out := &sourcev1.GetUpkeepResponse{LastChange: unixTime(u.Last), MonthsIdle: clamp32(u.MonthsIdle),
-		ActiveAuthors: owners(u.Active), Authors: clamp32(u.Authors), AsOf: timestamppb.New(asOf)}
+	out := &sourcev1.GetUpkeepResponse{LastChange: unixTime(u.Last), MonthsIdle: lake.Int32(u.MonthsIdle),
+		ActiveAuthors: owners(u.Active), Authors: lake.Int32(u.Authors), AsOf: timestamppb.New(asOf)}
 	return out, nil
 }
 
@@ -119,7 +120,7 @@ func (s *Server) GetBlame(ctx context.Context, req *sourcev1.GetBlameRequest) (*
 		out := &sourcev1.GetBlameResponse{Hunks: make([]*sourcev1.BlameHunk, 0, len(b.Hunks)), Commits: make([]*sourcev1.BlameCommit, 0, len(b.Commits))}
 		for _, h := range b.Hunks {
 			out.Hunks = append(out.Hunks, &sourcev1.BlameHunk{Commit: string(h.Commit), Path: h.Path,
-				OriginalLine: clamp32(h.OrigLine), Line: clamp32(h.Line), Lines: clamp32(h.Lines)})
+				OriginalLine: lake.Int32(h.OrigLine), Line: lake.Int32(h.Line), Lines: lake.Int32(h.Lines)})
 		}
 		for _, c := range b.Commits {
 			out.Commits = append(out.Commits, &sourcev1.BlameCommit{Commit: string(c.OID), Author: c.Author, Email: c.AuthorEmail,
@@ -262,12 +263,6 @@ func jsonValue(v any) *structpb.Value {
 		return structpb.NewStructValue(st)
 	}
 	return structpb.NewStringValue(fmt.Sprint(v))
-}
-
-// clamp32 is a count or a line number as the int32 of the proto, saturating; a file or a
-// history that large is not expected.
-func clamp32(n int) int32 {
-	return int32(min(max(n, 0), math.MaxInt32)) //nolint:gosec // clamped to the int32 range
 }
 
 func integer(n int64) *structpb.Value {

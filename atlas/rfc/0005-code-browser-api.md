@@ -1002,6 +1002,15 @@ check.
 - After the change: `govulncheck ./...` finds no vulnerabilities, the protocol tests pass,
   and `go list -m -u` showed no update for any direct module at 2026-11-24T14:28Z.
 
+### One int32 clamp (2026-11-24)
+
+- `src/crawl/ingest.go` (`clamp32(int64)`, `clamp16(int)`) and `src/source/workbench.go`
+  (`clamp32(int)`) each had their own saturating narrow to int32 for lake columns and
+  proto fields.
+- Folded into `lake.Int32` and `lake.Int16` (`src/lake/narrow.go`), generic over the
+  integer types, so callers no longer convert first. All 16 call sites use them; both old
+  copies are gone. `TestNarrow` covers negatives, the top of int64 and uint64, and int16.
+
 ## Built: one search over files, symbols, commits, people and code (2026-11-24)
 
 ### Asked

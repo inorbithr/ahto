@@ -423,7 +423,7 @@ func makeSnapshot(a git.Advertisement, f git.Format, sel Selected, fetched map[s
 	}
 	return snapshot{id: id, refs: refs, row: lake.SnapshotRow{
 		SnapshotID: id, ObjectFormat: f.String(), HeadState: a.Head.String(),
-		HeadTarget: lake.OptString(a.DefaultBranch()), RefCount: clamp32(int64(len(a.Refs))),
+		HeadTarget: lake.OptString(a.DefaultBranch()), RefCount: lake.Int32(int64(len(a.Refs))),
 	}}
 }
 
@@ -494,7 +494,7 @@ func (c *crawler) writeRun(res Result, n *counts) error {
 		RunID: c.run.ID(), RepoID: c.id.repo.RepoID, RemoteID: c.id.remote.RemoteID,
 		StartedTS: c.started.UnixMicro(), FinishedTS: time.Now().UnixMicro(),
 		Status: res.Status, SnapshotID: res.SnapshotID, Selection: string(sel),
-		Depth: clamp32(int64(c.opt.Depth)), Fsck: c.lake.Settings().Git.Fsck, AhtoVersion: c.opt.AhtoVersion,
+		Depth: lake.Int32(int64(c.opt.Depth)), Fsck: c.lake.Settings().Git.Fsck, AhtoVersion: c.opt.AhtoVersion,
 		GitVersion: c.plan.Git.String(), SchemaVersion: lake.SchemaVersion, ManifestSeq: c.seq,
 		NewCommits: n.commits, NewTrees: n.trees, NewBlobs: n.blobs, NewTags: n.tags,
 	})

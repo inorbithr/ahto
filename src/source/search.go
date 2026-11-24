@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/0x19/ahto/src/git"
+	"github.com/0x19/ahto/src/lake"
 	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
 	"github.com/0x19/ahto/src/query"
 )
@@ -237,7 +238,7 @@ func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head 
 		p.total = total
 		for i, h := range hits {
 			add(h.Rank, int64(i), &sourcev1.SearchHit{Hit: &sourcev1.SearchHit_Symbol{Symbol: &sourcev1.SymbolHit{
-				Name: h.Name, Kind: h.Kind, Container: deref(h.Container), Path: h.Path, StartLine: clamp32(int(h.StartLine)),
+				Name: h.Name, Kind: h.Kind, Container: deref(h.Container), Path: h.Path, StartLine: lake.Int32(int(h.StartLine)),
 				Signature: deref(h.Signature)}}})
 		}
 	case sourcev1.SearchKind_SEARCH_KIND_COMMIT:
@@ -346,7 +347,7 @@ func (m *codeMatcher) hit(l git.GrepLine) *sourcev1.CodeHit {
 		}
 	}
 	ranges = mergeRanges(ranges)
-	hit := &sourcev1.CodeHit{Path: strings.ToValidUTF8(l.Path, "\uFFFD"), Line: clamp32(l.Line)}
+	hit := &sourcev1.CodeHit{Path: strings.ToValidUTF8(l.Path, "\uFFFD"), Line: lake.Int32(l.Line)}
 	runes := []rune(text)
 	lo, hi := 0, len(runes)
 	if hi > codeWidth {
@@ -362,7 +363,7 @@ func (m *codeMatcher) hit(l git.GrepLine) *sourcev1.CodeHit {
 	for _, r := range ranges {
 		a, b := max(r[0], lo)-lo, min(r[1], hi)-lo
 		if a < b {
-			hit.Ranges = append(hit.Ranges, &sourcev1.TextRange{Start: clamp32(a), End: clamp32(b)})
+			hit.Ranges = append(hit.Ranges, &sourcev1.TextRange{Start: lake.Int32(a), End: lake.Int32(b)})
 		}
 	}
 	return hit
