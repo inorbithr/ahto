@@ -204,8 +204,9 @@ message AddRepositoryRequest {
   // Every branch.
   bool all_branches = 5;
   // The sync interval to set once the repository is in the lake, as SetSyncSchedule
-  // takes it. 0 sets none.
-  int64 sync_interval_seconds = 6;
+  // takes it. Absent: the lake default (lake.sync_interval); 0: off, synced only when
+  // asked; else 60 to 2592000.
+  optional int64 sync_interval_seconds = 6;
 }
 
 // AddRepositoryResponse is the output of AddRepository.

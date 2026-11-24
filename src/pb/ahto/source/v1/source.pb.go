@@ -119,8 +119,9 @@ type AddRepositoryRequest struct {
 	// Every branch.
 	AllBranches bool `protobuf:"varint,5,opt,name=all_branches,json=allBranches,proto3" json:"all_branches,omitempty"`
 	// The sync interval to set once the repository is in the lake, as SetSyncSchedule
-	// takes it. 0 sets none.
-	SyncIntervalSeconds int64 `protobuf:"varint,6,opt,name=sync_interval_seconds,json=syncIntervalSeconds,proto3" json:"sync_interval_seconds,omitempty"`
+	// takes it. Absent: the lake default (lake.sync_interval); 0: off, synced only when
+	// asked; else 60 to 2592000.
+	SyncIntervalSeconds *int64 `protobuf:"varint,6,opt,name=sync_interval_seconds,json=syncIntervalSeconds,proto3,oneof" json:"sync_interval_seconds,omitempty"`
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
 }
@@ -191,8 +192,8 @@ func (x *AddRepositoryRequest) GetAllBranches() bool {
 }
 
 func (x *AddRepositoryRequest) GetSyncIntervalSeconds() int64 {
-	if x != nil {
-		return x.SyncIntervalSeconds
+	if x != nil && x.SyncIntervalSeconds != nil {
+		return *x.SyncIntervalSeconds
 	}
 	return 0
 }
@@ -5190,14 +5191,15 @@ var File_ahto_source_v1_source_proto protoreflect.FileDescriptor
 
 const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\n" +
-	"\x1bahto/source/v1/source.proto\x12\x0eahto.source.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xc5\x01\n" +
+	"\x1bahto/source/v1/source.proto\x12\x0eahto.source.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xe4\x01\n" +
 	"\x14AddRepositoryRequest\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12\x14\n" +
 	"\x05depth\x18\x02 \x01(\x05R\x05depth\x12\x1a\n" +
 	"\bbranches\x18\x03 \x03(\tR\bbranches\x12\x12\n" +
 	"\x04tags\x18\x04 \x03(\tR\x04tags\x12!\n" +
-	"\fall_branches\x18\x05 \x01(\bR\vallBranches\x122\n" +
-	"\x15sync_interval_seconds\x18\x06 \x01(\x03R\x13syncIntervalSeconds\"B\n" +
+	"\fall_branches\x18\x05 \x01(\bR\vallBranches\x127\n" +
+	"\x15sync_interval_seconds\x18\x06 \x01(\x03H\x00R\x13syncIntervalSeconds\x88\x01\x01B\x18\n" +
+	"\x16_sync_interval_seconds\"B\n" +
 	"\x15AddRepositoryResponse\x12)\n" +
 	"\x03job\x18\x01 \x01(\v2\x17.ahto.source.v1.SyncJobR\x03job\"+\n" +
 	"\x15SyncRepositoryRequest\x12\x12\n" +
@@ -5815,6 +5817,7 @@ func file_ahto_source_v1_source_proto_init() {
 	if File_ahto_source_v1_source_proto != nil {
 		return
 	}
+	file_ahto_source_v1_source_proto_msgTypes[0].OneofWrappers = []any{}
 	file_ahto_source_v1_source_proto_msgTypes[22].OneofWrappers = []any{}
 	file_ahto_source_v1_source_proto_msgTypes[48].OneofWrappers = []any{}
 	file_ahto_source_v1_source_proto_msgTypes[56].OneofWrappers = []any{

@@ -21,8 +21,8 @@ import (
 func (s *Server) AddRepository(_ context.Context, req *sourcev1.AddRepositoryRequest) (*sourcev1.AddRepositoryResponse, error) {
 	r := syncer.AddRequest{URL: req.GetUrl(), Depth: int(req.GetDepth()), Branches: req.GetBranches(), Tags: req.GetTags(),
 		AllBranches: req.GetAllBranches()}
-	if sec := req.GetSyncIntervalSeconds(); sec != 0 {
-		d := time.Duration(sec) * time.Second
+	if req.SyncIntervalSeconds != nil {
+		d := time.Duration(req.GetSyncIntervalSeconds()) * time.Second
 		r.Interval = &d
 	}
 	j, err := s.sync.Add(r)

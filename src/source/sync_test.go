@@ -100,7 +100,7 @@ func TestSyncRoutes(t *testing.T) {
 
 	src := gittest.Init(t)
 	gittest.Commit(t, src, "a.txt", "a\n", "only")
-	body := `{"url": "` + src + `"}`
+	body := `{"url": "` + src + `", "sync_interval_seconds": 0}`
 	if code := f.send(t, http.MethodPost, "/v1/source/repositories", body, nil); code != http.StatusForbidden {
 		t.Fatalf("a folder while local folders are off: %d, want 403", code)
 	}
@@ -114,6 +114,12 @@ func TestSyncRoutes(t *testing.T) {
 		t.Fatalf("add finished as %v", j)
 	}
 	newID := j.GetRepo()
+	f.rest(t, "/v1/source/repositories", nil, &list)
+	for _, r := range list.GetRepositories() {
+		if r.GetId() == newID && (r.GetSyncIntervalSeconds() != 0 || r.GetNextSyncTime() != nil) {
+			t.Fatalf("added with sync_interval_seconds 0 (off) = %v", r)
+		}
+	}
 
 	var synced sourcev1.SyncRepositoryResponse
 	if code := f.send(t, http.MethodPost, "/v1/source/repositories/"+newID+"/sync", `{}`, &synced); code != http.StatusOK {
