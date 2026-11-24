@@ -21,7 +21,7 @@ import { setSyncSchedule } from "../source.ts";
 import { syncOf, untilText } from "../sync.ts";
 import { NeedsYou } from "../needs-you.tsx";
 import { type Need, useNotifications } from "../notifications.tsx";
-import { Card, Dot, FIELD, GLASS, PageHead, Pill, Seg, Switch, outlineButton } from "../parts.tsx";
+import { Card, Dot, FIELD, GLASS, PICKED, PageHead, Pill, Seg, Switch, outlineButton } from "../parts.tsx";
 import { ALL, EXTRA, type Pane, type PaneId, type SettingRow, matchesQuery, rowsFor, same, show, yamlOf } from "../settings-data.ts";
 import { THEME_KEY, setTheme, useTheme } from "../theme.ts";
 import { AboutCard, AboutSystem } from "./about.tsx";
@@ -207,8 +207,8 @@ export function SettingsPage({ pane }: { pane: string }) {
                       }}
                       aria-current={active ? "page" : undefined}
                       className={cn(
-                        "ring-ring/50 flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-[13px] whitespace-nowrap outline-none focus-visible:ring-2",
-                        active ? "bg-foreground text-background font-medium" : "hover:bg-muted",
+                        "ring-ring/50 flex h-8 w-full items-center gap-2.5 rounded-md border px-2.5 text-left text-[13px] whitespace-nowrap outline-none focus-visible:ring-2",
+                        active ? cn(PICKED, "font-medium") : "hover:bg-muted border-transparent",
                         n === 0 && "pointer-events-none opacity-35",
                       )}
                     >
@@ -357,8 +357,10 @@ function ScheduleRow({ r }: { r: RepoLake }) {
       .catch((e: unknown) => setError(serverText(e)))
       .finally(() => setBusy(false));
   };
+  // Since 185baa6 a repository with no interval of its own lists the lake default (5 minutes), so 0 here
+  // is an explicit off set through SetSyncSchedule.
   const interval = sync?.interval ?? 0;
-  const desc = error ?? (!interval ? "Synced only when asked." : sync?.next ? `Next sync ${untilText(sync.next, now)}.` : "Next sync after the current one.");
+  const desc = error ?? (!interval ? "Sync is off for this repository; it is read only when asked." : sync?.next ? `Next sync ${untilText(sync.next, now)}.` : "Next sync after the current one.");
   return (
     <LiveRow label={shortName(r.repo)} desc={error ? <span className="text-destructive">{error}</span> : desc}>
       <IntervalSelect label={`How often ${shortName(r.repo)} syncs`} value={interval} onChange={change} disabled={busy || !sync} />

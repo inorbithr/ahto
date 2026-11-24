@@ -281,8 +281,10 @@ function AddRepositoryDialog({ start }: { start: string }) {
   const [branches, setBranches] = useState<"default" | "all" | "chosen">("default");
   const [branchText, setBranchText] = useState("");
   const [tagText, setTagText] = useState("");
-  const [keep, setKeep] = useState(false);
-  const [interval, setInterval_] = useState(3600);
+  // On by default: since 185baa6 the server syncs a repository with no interval of its own on the lake's
+  // default (lake.sync_interval, 5 minutes), so an add with 0 is not "off" any more.
+  const [keep, setKeep] = useState(true);
+  const [interval, setInterval_] = useState(300);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
@@ -473,7 +475,11 @@ function AddRepositoryDialog({ start }: { start: string }) {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span>
                 <span className="block text-[13px] font-medium">Keep it in sync</span>
-                <span className="text-muted-foreground block text-[12px]">The server reads new commits on a schedule.</span>
+                <span className="text-muted-foreground block text-[12px]">
+                  {keep
+                    ? "The server reads new commits on this schedule."
+                    : "The server's default schedule applies (every 5 minutes unless the lake sets another). Turn sync off for it in Settings."}
+                </span>
               </span>
               <span className="flex items-center gap-2">
                 {keep ? <IntervalSelect label="How often" value={interval} onChange={setInterval_} off={false} /> : null}

@@ -1577,6 +1577,51 @@ Open:
 - The role chips and the role in the tooltip show only once the gateway runs e9b5868 or later. The
   probe will be run again after ahto's restart.
 
+### Chunk 26: new repositories sync every 5 minutes by default; the settings nav uses the shared picked tint (2026-11-24)
+
+Asked:
+- ahto (the server agent), 2026-11-24, after 185baa6 "sync every repository every 5 minutes by
+  default":
+  - the Add repository form should default to 300 seconds instead of 3600;
+  - in Settings, the "Synced only when asked." text should apply only to an explicit 0.
+- The owner, earlier (item d): in dark mode the picked items should not be white blocks.
+
+Found:
+- `src/source/sync.go:24` (185baa6) reads `if sec := req.GetSyncIntervalSeconds(); sec != 0`. An
+  AddRepository with 0 now means "use the lake default" (`lake.sync_interval`, 300 s), not "off".
+- An explicit off is only possible later, through SetSyncSchedule with 0, which is kept in the lake's
+  sync.json.
+- A repository with no interval of its own lists the lake default and its `next_sync_time`.
+- The Settings nav's active item was still the old inverted (white in dark) block. It was not moved to
+  the shared `PICKED` in chunk 22.
+
+Built (`views/lake.tsx`, `views/settings.tsx`):
+- Add repository: "Keep it in sync" is on by default at 5 minutes.
+  - Turning it off sends 0, which the server now reads as its default schedule. The line under the
+    switch therefore says so: the server's default (every 5 minutes unless the lake sets another)
+    applies, and sync is turned off for a repository in Settings.
+  - There is no hack to fake "off" at add time. An explicit off at AddRepository was asked of ahto.
+- Settings, schedule rows: "Sync is off for this repository; it is read only when asked." shows only for
+  an interval of 0, which now means an explicit off.
+- Settings nav: the active item uses the shared `PICKED` blue tint with a border, like every other
+  picked control.
+
+Tested (2026-11-24):
+- tsc is clean, and 107 of 107 unit tests pass.
+- `sync-default-probe.mjs` (scratchpad, read-only, submits nothing) passes in dark 1440×900 and light
+  390×844:
+  - the switch is on and shows 5 minutes;
+  - the off text names the server default;
+  - Settings has no old wording;
+  - no address on the page, no sideways scroll, no page error.
+- The dark Settings shot shows the nav's active item as a blue tint, not a white block.
+
+Open:
+- The running gateway predates 185baa6, so every row still reports 0 and reads "Sync is off". The rows
+  will show 5 minutes once the owner or ahto restarts it.
+- AddRepository has no way to say "off". The off position of the switch can only fall back to the
+  server default until ahto adds one.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -1917,3 +1962,4 @@ move into Settings.
 - 2026-11-24, chunk 22: the time bar by year, month, day and hour (hour waits on the gateway restart with ahto's 33bacd5), a window with ‹ ›, a range by drag or Shift-click, Play of just the range, Zoom and Clear, bars on their own line on phones, one shared Seg and PICKED in parts.tsx instead of white toggles. 13 + 100 unit tests and the time bar probe pass in dark, light and phone.
 - 2026-11-24, chunk 23: a commit page reads like its pull request: the subject without (#N) and a link to the pull request on GitHub, the body as Markdown, a squash merge's commits as a numbered list with Show all, co-authors by name only (no addresses anywhere), and loose lists kept as one list in the renderer
 - 2026-11-24, chunk 25: the City uses the crawl's file roles (a Show chip per role present with its count; no client-side guess, hidden while the gateway is older than e9b5868), each district chip sits inside its own plot (3D and 2D, drops the count or shortens to fit), hovering a building or chip outlines its plot and the tooltip names the district. 107 unit tests and the chip probe pass in dark, light, 2D and phone.
+- 2026-11-24, chunk 26: new repositories sync every 5 minutes by default (Add form on at 300 s; off falls back to the server default and says so, since AddRepository 0 now means default after 185baa6), Settings says "Sync is off" only for an explicit 0, and the Settings nav's active item uses the shared PICKED tint. tsc clean, 107 unit tests and the sync probe pass in dark and light phone.
