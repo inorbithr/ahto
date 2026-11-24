@@ -861,6 +861,43 @@ edges. The query card now says what `git grep` at 7f05d21 shows: two files impor
 client and two reach it through the genkit and langchaingo plugins. Counts now match what is drawn
 (12 items, 4 links, 1 thread).
 
+### Design pass: lake pages (2026-11-24, canvas v22 to v27; waiting for approval)
+
+**Asked.** The owner looked at the running Home page and rail on 2026-11-24 and called them
+boilerplate. Home showed the gateway's health, version and backends, and the rail had Home,
+Code, Services, Self, Wide and Full. They asked for the finished product pages to be designed in
+the artifact first, and for nothing to be built until they approve.
+
+**Found.**
+- Home (`views/home.tsx`) is the gateway status page from the template: health, version,
+  backends and surfaces. A person opening ahto learns nothing about their code there.
+- Services, Self, Wide and Full are developer views of the gateway and the layout. They are not
+  places a user goes.
+- The only lake data on the first screen is the Repositories panel added in chunk 10.
+
+**Designed.** Six boards at y 3560 and 4640 on the canvas, all using the real golang/example
+numbers: 76 changes, 22 people, 71 files, 425 KB, Jul 25 2014 to Sep 15 2025, master 7f05d21.
+
+| Board | What it is |
+|---|---|
+| 0.1 Welcome | The first run, on an empty lake: one card to add a repository by Git URL or folder, a "try golang/example" link, the three steps, and the note that the lake stays on this machine. The lenses stay dimmed until a repository is in. |
+| 0.2 Home | The lake at a glance: a headline with the totals, an Ask box, repository cards with a 36-month sparkline, the five lenses as tiles, hot spots, the Lately feed and People. |
+| 0.3 Repositories | A table of every repository: activity, changes, people, files, size, last change and state. An inspector shows the source, what is in the lake, who knows it best, and Open, Sync now and Remove. |
+| 0.4 Add repository | Two steps. First choose the source (URL or folder), name, history, branches and sync. Then the reading progress (fetch, commits, files and blame, write), which can run in the background. History and Query open as soon as the commits are in. |
+| 0.5 Settings | Sections: Lake and repositories, Appearance, Notifications. Behind Developer mode: Gateway, Backends and storage, Config file. Keys set by the config are read only, with a note to use the YAML or `AHTO_`. |
+| 0.6 About and system | The old Home content moved here: version, running since, Go and platform, environment, address and remote/TLS, the two in-process services (base, source), the ten surfaces, and Help, shortcuts and licences. |
+
+**New rail.** Home and Repositories, then the lenses (History, Query, City, Security, Canvas),
+with Settings at the foot. Services, Self, Wide and Full come out of the rail. Help and About
+move into Settings.
+
+**Open points for the build.**
+- The lake's folder is the duckdb adapter's database file, which the UI does not read yet. The
+  board shows a placeholder.
+- Sync now, Remove, the sync interval and the add flow need RPCs that the source service does
+  not have yet. They go to the backend session as asks.
+- The add dialog's stage counts are an example frame, not measured.
+
 ## Status log
 
 - 2026-11-23: opened with `iohr atlas new`; plan, decisions and URL scheme written.
@@ -886,3 +923,6 @@ client and two reach it through the genkit and langchaingo plugins. Counts now m
 - 2026-11-24: chunk 10 (612f19b): every page now runs in the workbench window, with the Local
   lake picker, the Repositories panel from d-Main and the lake status bar. The old frame,
   sidebar and nav are deleted.
+- 2026-11-24: the owner called Home and the rail boilerplate. Six lake-page boards were designed
+  (canvas v22 to v27): Welcome, Home, Repositories, Add repository, Settings, About and system.
+  No code is built until the owner approves.
