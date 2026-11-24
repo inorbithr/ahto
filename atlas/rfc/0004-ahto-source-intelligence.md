@@ -3051,3 +3051,79 @@ a Dockerfile is not code.
   role.
 - `go test ./src/... ./cli/...` passes and `mise run lint` reports 0 issues
   (2026-11-24).
+
+## Lake locations (built 2026-11-24)
+
+### Asked
+
+The owner, 2026-11-24: crawl the Linux kernel onto a second 2 TB disk to measure it, and
+make that a setting. Crawls should go to a directory set per repository and per
+organization, with the default lake otherwise. It belongs in the config, and a `--` flag
+overrides it.
+
+### Found
+
+- A lake is one directory opened as an `os.Root`. It holds the marker, the lock, the
+  manifest, the mirrors (`git/<repo_id>.git`) and the tables. Manifest paths are relative
+  (`data/<table>/<file>.parquet`).
+- Table files are per run, not per repository. Compaction and the "latest row" views
+  (ordered by `filename DESC, file_row_number DESC`) assume every file sits under one
+  directory. Splitting one lake's data files across disks would break both.
+- `git.Normalized.IdentityKey` already names a repository the same way across URL forms:
+  the host in lower case, then the path, with no scheme, no user and no trailing `/` or
+  `.git` (`github.com/torvalds/linux`). A local path gives `file:/abs/path`.
+
+### Decided
+
+- Each location is a whole lake of its own (`lake.locations[]`: `dir`, `repos`, `orgs`).
+  Nothing inside a lake changes.
+- Precedence:
+  1. a location that names the repository;
+  2. the location with the longest organization prefix that holds it;
+  3. `lake.dir`.
+- `--lake` given on the command line beats every location and sends the whole crawl to
+  one lake. `AHTO_LAKE_DIR` and the config's `lake.dir` set only the default.
+- Entries are read the way `crawl` reads its argument. Host and path with no scheme are
+  read as https, so `github.com/x/y`, `https://github.com/x/y.git` and
+  `git@github.com:x/y` match the same repository. A local directory works as an
+  organization.
+- Validation errors:
+  - a location with no `dir`;
+  - a location that names nothing;
+  - an entry that does not parse;
+  - a repository entry that names only a host;
+  - the same repository or organization in two locations.
+
+### Built
+
+- `src/lake/locations.go`: `Location`, `Settings.DirFor` (gives a `Placement`: dir, by,
+  match) and `validateLocations`.
+- `src/lake/settings.go`: `Settings.Locations`, checked in `Validate`.
+- `cli/crawl.go` (`placeInputs`):
+  - groups the inputs by lake and runs one crawl per lake, joining the errors;
+  - logs `lake for this repository` with the lake, why it was chosen and what matched,
+    on dry runs too.
+
+### Proof (2026-11-24)
+
+- `TestDirFor`:
+  - a named repository beats an organization;
+  - the longest organization wins;
+  - host case and the URL, ssh and host-path forms match;
+  - `rust-lang-nursery` does not match `rust-lang`.
+- `TestValidateLocations`: each error above, and a repository with its own organization in
+  one location is fine.
+- `TestCrawlLocations`:
+  - two local repositories land in their locations' lakes, by repository and by parent
+    directory, and `lake.dir` is never created;
+  - `--lake` takes both;
+  - a host-only repository entry fails the config.
+
+### Not built
+
+- Reading several lakes at once. `serve`, `query`, `repo` and the rest open one lake (the
+  default, or `--lake`). A repository crawled into a location is read with
+  `--lake <location dir>`. The demo server needs this if its repositories live on more
+  than one disk; until then it can keep them all in one lake.
+- `sync` and the server's scheduled syncs write the lake they serve. They do not move a
+  repository to its location.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -259,5 +260,50 @@ func TestCrawlDryRunNetwork(t *testing.T) {
 	}
 	if strings.Contains(out, "secret") || strings.Contains(out, "token") || !strings.Contains(out, `"name":"refs/heads/master"`) {
 		t.Errorf("crawl -o jsonl = %s", out)
+	}
+}
+
+// lake.locations sends a repository to its location's lake, by the repository or by a
+// directory (organization) above it; the rest goes to lake.dir; --lake on the command
+// line beats them all.
+func TestCrawlLocations(t *testing.T) {
+	work := gittest.Init(t)
+	gittest.Commit(t, work, "a.txt", "one\n", "one")
+	other := gittest.Init(t)
+	gittest.Commit(t, other, "b.txt", "two\n", "two")
+	tmp := t.TempDir()
+	def, byRepo, byOrg, flag := filepath.Join(tmp, "default"), filepath.Join(tmp, "repo"), filepath.Join(tmp, "org"), filepath.Join(tmp, "flag")
+	config := fmt.Sprintf("lake:\n  dir: %s\n  locations:\n    - dir: %s\n      repos: [%s]\n    - dir: %s\n      orgs: [%s]\n",
+		def, byRepo, work, byOrg, filepath.Dir(other))
+	repos := func(dir string) int {
+		t.Helper()
+		out, err := runCLI(t, "", "--lake", dir, "repo", "list", "-o", "json")
+		if err != nil {
+			t.Fatalf("repo list in %s: %v", dir, err)
+		}
+		var docs []repoDoc
+		if err := json.Unmarshal([]byte(out), &docs); err != nil {
+			t.Fatal(err)
+		}
+		return len(docs)
+	}
+
+	if _, err := runCLI(t, config, "crawl", work, other); err != nil {
+		t.Fatal(err)
+	}
+	if repos(byRepo) != 1 || repos(byOrg) != 1 {
+		t.Error("each repository should be in its own location's lake")
+	}
+	if _, err := os.Stat(def); !os.IsNotExist(err) {
+		t.Errorf("lake.dir was written although every repository has a location: %v", err)
+	}
+	if _, err := runCLI(t, config, "--lake", flag, "crawl", work, other); err != nil {
+		t.Fatal(err)
+	}
+	if repos(flag) != 2 {
+		t.Error("--lake should take both repositories")
+	}
+	if _, err := runCLI(t, config+"    - dir: "+def+"\n      repos: [nope]\n", "crawl", "--dry-run", work); err == nil || !strings.Contains(err.Error(), "lake.locations[2]") {
+		t.Errorf("a bad location: %v", err)
 	}
 }

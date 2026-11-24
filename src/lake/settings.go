@@ -20,6 +20,10 @@ type Settings struct {
 	// Dir is the lake directory. Default $XDG_DATA_HOME/ahto/lake, else
 	// $HOME/.local/share/ahto/lake. The global flag --lake sets it.
 	Dir string `yaml:"dir"`
+	// Locations are other lake directories a crawl writes some repositories and
+	// organizations into; every other repository goes to Dir. The global flag --lake,
+	// given on the command line, beats them all.
+	Locations []Location `yaml:"locations"`
 	// Git says how the crawler runs git.
 	Git git.Settings `yaml:"git"`
 	// Limits bound what one crawl takes in.
@@ -144,6 +148,7 @@ func (s Settings) Validate() error {
 	if s.Dir == "" {
 		errs = append(errs, errors.New("lake.dir: empty, and neither XDG_DATA_HOME nor HOME is set"))
 	}
+	errs = append(errs, s.validateLocations()...)
 	if err := s.Git.Validate(); err != nil {
 		errs = append(errs, fmt.Errorf("lake.git: %w", err))
 	}

@@ -285,11 +285,20 @@ not DuckDB's message and where it points. Off by default, so on your own machine
 says what is wrong and at which character. `GET /v1/base/info` reports it as `public`.
 Email addresses are hidden from query answers in both modes.
 
+A crawl writes each repository into one lake: the location that names the repository,
+else the location with the longest organization that holds it, else `lake.dir`. `--lake`
+given on the command line sends the whole crawl to that lake instead. Each location is a
+whole lake of its own; read it with `--lake <dir>`.
+
 `ahto config` prints the result. The lake's section:
 
 ```yaml
 lake:
   dir: ~/.local/share/ahto/lake
+  locations:               # other lakes for some repositories; the rest go to dir
+    - dir: /Volumes/Disk0/ahto/lake
+      repos: [github.com/torvalds/linux]   # these repositories
+      orgs: [github.com/rust-lang]         # and every repository under these
   lock_timeout: 0s         # wait this long for another writer; 0 fails at once
   sync_interval: 5m        # the server syncs a repository with no interval of its own this often; 0 is off
   git:

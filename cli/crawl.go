@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/rs/zerolog/log"
@@ -59,8 +60,15 @@ func CrawlCommand() *ucli.Command {
 			}
 			sel := selectionFlags(cmd)
 			if !cmd.Bool("dry-run") {
-				return runCrawl(ctx, cmd, cfg.Lake, inputs, sel)
+				var errs []error
+				for _, g := range placeInputs(cmd, cfg.Lake, inputs) {
+					s := cfg.Lake
+					s.Dir = g.dir
+					errs = append(errs, runCrawl(ctx, cmd, s, g.inputs, sel))
+				}
+				return errors.Join(errs...)
 			}
+			placeInputs(cmd, cfg.Lake, inputs) // logs where each would go
 			var plans []crawl.Plan
 			var errs []error
 			for _, in := range inputs {
@@ -82,6 +90,33 @@ func CrawlCommand() *ucli.Command {
 			return errors.Join(errs...)
 		},
 	}
+}
+
+// lakeGroup is the inputs one lake directory takes.
+type lakeGroup struct {
+	dir    string
+	inputs []crawl.Input
+}
+
+// placeInputs groups the inputs by the lake each is crawled into (lake.locations by repo,
+// then by organization, else lake.dir), in the order the lakes are first named. --lake on
+// the command line puts them all into its lake.
+func placeInputs(cmd *ucli.Command, s lake.Settings, inputs []crawl.Input) []lakeGroup {
+	var out []lakeGroup
+	for _, in := range inputs {
+		p := lake.Placement{Dir: s.Dir, By: "flag"}
+		if !cmd.IsSet("lake") {
+			p = s.DirFor(in.Remote.IdentityKey)
+		}
+		log.Info().Str("input", in.Arg).Str("lake", p.Dir).Str("by", p.By).Str("match", p.Match).Msg("lake for this repository")
+		i := slices.IndexFunc(out, func(g lakeGroup) bool { return g.dir == p.Dir })
+		if i < 0 {
+			out = append(out, lakeGroup{dir: p.Dir})
+			i = len(out) - 1
+		}
+		out[i].inputs = append(out[i].inputs, in)
+	}
+	return out
 }
 
 // runCrawl crawls every input into the lake, one repository after the other, and
