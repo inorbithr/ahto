@@ -11,11 +11,11 @@ import { type FormEvent, useEffect, useId, useMemo, useState } from "react";
 import { formatCode, overviewOf, sqlHref } from "../code-route.ts";
 import { useLoad } from "../api.ts";
 import { hotSpotsOf, latestOf, mergePeople, peopleFrom, peopleOf, type Person, type RepoLake } from "../lake-data.ts";
-import { Avatar } from "../parts.tsx";
+import { Avatar, Seg } from "../parts.tsx";
 import { aboutPerson, countsText, lineAround, looksLikeSql, pathScore, questionsFor, score, splitPath, suggestions, type Count, type Question, type QuestionContext } from "../search.ts";
 import { SearchKind, findFiles, listAuthors, listRepositories, search, unserved, type SearchGroup, type SearchHit, type SearchResponse } from "../source.ts";
 import { useSourceLoad } from "./code.tsx";
-import { CHIP, Seg, plural, useLake } from "./lake.tsx";
+import { CHIP, plural, useLake } from "./lake.tsx";
 import { Finder, Hits, dayText, shortName, useFind, useHitKeys, type At, type FinderItem, type RailItem } from "./workbench.tsx";
 
 /** Where a search looks: the whole lake, or one repository at `here` (its files first). `pages` are the app's

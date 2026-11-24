@@ -36,6 +36,7 @@ import {
   outlineButton,
   Panel,
   personTone,
+  PICKED,
   Planned,
   useHoverPanel,
 } from "../parts.tsx";
@@ -409,7 +410,7 @@ function Overview({ here }: { here: At }) {
               onClick={() => pickYear(y)}
               className={cn(
                 "rounded-md border px-2.5 py-1 text-[12px] tabular-nums",
-                y === year && month === null ? "bg-foreground text-background border-foreground" : "text-muted-foreground hover:text-foreground",
+                y === year && month === null ? PICKED : "text-muted-foreground hover:text-foreground",
               )}
             >
               {y ?? "All time"}
@@ -420,7 +421,7 @@ function Overview({ here }: { here: At }) {
               type="button"
               onClick={() => setMonth(null)}
               aria-label={`Clear ${monthText(month)}`}
-              className="bg-foreground text-background border-foreground flex items-center gap-1 rounded-md border px-2.5 py-1 text-[12px] tabular-nums"
+              className={cn(PICKED, "flex items-center gap-1 rounded-md border px-2.5 py-1 text-[12px] tabular-nums")}
             >
               {monthText(month)} <span aria-hidden>×</span>
             </button>

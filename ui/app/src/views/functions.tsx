@@ -37,9 +37,9 @@ import {
   type FunctionRun,
 } from "../functions.ts";
 import { useNow, useReload } from "../pages.tsx";
-import { CopyButton, Dot, EYEBROW, Note, Pill, Switch } from "../parts.tsx";
+import { CopyButton, Dot, EYEBROW, Note, Pill, Seg, Switch } from "../parts.tsx";
 import { commitOf, listRepositories, walkFiles } from "../source.ts";
-import { BTN, BTN_PRI, plural, Seg } from "./lake.tsx";
+import { BTN, BTN_PRI, plural } from "./lake.tsx";
 import { dayText, Kv, RightPanel, Sec, shortName } from "./workbench.tsx";
 
 /** The address of the list, or of one function. */

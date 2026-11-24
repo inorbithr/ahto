@@ -5,63 +5,179 @@
 import { codeLang } from "./code-highlight.ts";
 import { renderMarkdown } from "./markdown-render.ts";
 
+/** One bucket of activity (a year, month, day or hour); `start` is its first moment, UTC, in ms. */
+export type Bucket = { start: number; commits: number; authors: number };
 /** One month of activity; `start` is the month's first day, UTC, in ms. */
-export type Month = { start: number; commits: number; authors: number };
+export type Month = Bucket;
 
-const monthStart = (ms: number) => {
+/** The time bar's scales, coarsest first. All are UTC. */
+export const SCALES = ["year", "month", "day", "hour"] as const;
+export type Scale = (typeof SCALES)[number];
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+
+/** The start of the `scale` bucket that holds `ms`. */
+export function startOf(ms: number, scale: Scale): number {
   const d = new Date(ms);
-  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
-};
-const nextMonth = (ms: number) => {
-  const d = new Date(ms);
-  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
-};
+  if (scale === "year") return Date.UTC(d.getUTCFullYear(), 0, 1);
+  if (scale === "month") return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+  if (scale === "day") return Math.floor(ms / DAY) * DAY;
+  return Math.floor(ms / HOUR) * HOUR;
+}
 
-/** A stop when playing a path through time: the newest commit of one month it changed in (`commit`, made at
- *  `time`), and that month's oldest (`first`, made at `since`). */
-export type Stop = { month: number; commit: string; time: number; first: string; since: number };
+/** The start of the bucket `k` buckets after the one holding `ms` (before it when `k` is negative). */
+export function add(ms: number, scale: Scale, k: number): number {
+  const s = startOf(ms, scale);
+  const d = new Date(s);
+  if (scale === "year") return Date.UTC(d.getUTCFullYear() + k, 0, 1);
+  if (scale === "month") return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + k, 1);
+  return s + k * (scale === "day" ? DAY : HOUR);
+}
 
-/** The stops of a path's history (`commits`, any order, author time in ms): one per month it changed in, that
- *  month's newest and oldest commits, oldest month first. Author times need not follow the history's order (a
- *  rebase, a clock), so each month keeps its latest time, the first seen among equals, and its earliest, the
- *  last seen among equals (a history is read newest first). */
-export function stopsOf(commits: { commit: string; time: number }[]): Stop[] {
+/** How many buckets the one holding `b` is after the one holding `a` (0 for the same bucket). */
+export function stepsBetween(a: number, b: number, scale: Scale): number {
+  const x = new Date(startOf(a, scale));
+  const y = new Date(startOf(b, scale));
+  if (scale === "year") return y.getUTCFullYear() - x.getUTCFullYear();
+  if (scale === "month") return (y.getUTCFullYear() - x.getUTCFullYear()) * 12 + y.getUTCMonth() - x.getUTCMonth();
+  return Math.round((y.getTime() - x.getTime()) / (scale === "day" ? DAY : HOUR));
+}
+
+/** A bucket's name: `2024`, `2024-03`, `2024-03-05` or `2024-03-05 14:00`, UTC. */
+export function bucketText(ms: number, scale: Scale): string {
+  const iso = new Date(startOf(ms, scale)).toISOString();
+  if (scale === "year") return iso.slice(0, 4);
+  if (scale === "month") return iso.slice(0, 7);
+  if (scale === "day") return iso.slice(0, 10);
+  return `${iso.slice(0, 10)} ${iso.slice(11, 16)}`;
+}
+
+/** The scale the time bar groups `scale`'s buckets by under the bars (years under months, months under days,
+ *  days under hours); years group by decade. */
+export const groupScale = (scale: Scale): Scale => (scale === "hour" ? "day" : scale === "day" ? "month" : "year");
+
+/** A time range on the time bar, `from` included and `to` not, in ms. */
+export type Range = { from: number; to: number };
+
+/** The range from the bucket holding `a` to the one holding `b`, both included, in either order. */
+export function rangeOf(a: number, b: number, scale: Scale): Range {
+  const lo = Math.min(a, b);
+  const hi = Math.max(a, b);
+  return { from: startOf(lo, scale), to: add(hi, scale, 1) };
+}
+
+/** `r` widened to whole `scale` buckets (a range of days seen by the year is the years that hold them). */
+export const snap = (r: Range, scale: Scale): Range => ({
+  from: startOf(r.from, scale),
+  to: add(r.to - 1, scale, 1),
+});
+
+/** `range` as words: `2024-03 → 2024-07`, or one bucket's name when it holds one. */
+export function rangeText(range: Range, scale: Scale): string {
+  const a = bucketText(range.from, scale);
+  const b = bucketText(range.to - 1, scale);
+  return a === b ? a : `${a} → ${b}`;
+}
+
+/** The finest scale at which `range` fits in `cap` bars, of those `scales` offers; the coarsest when none does. */
+export function fitScale(range: Range, cap: number, scales: readonly Scale[] = SCALES): Scale {
+  const fits = scales.filter((s) => stepsBetween(range.from, range.to - 1, s) + 1 <= cap);
+  return fits.at(-1) ?? scales[0];
+}
+
+/** The window the bars show, as its first bucket and how many: all of `first` to `last` when it fits in
+ *  `cap` bars; else `cap` bars around `range` (from its start when it is wider), else ending at `anchor` (the
+ *  bucket you are at, or now). Never before `first` or past `last`. */
+export function windowOf(o: { first: number; last: number; scale: Scale; cap: number; range?: Range | null; anchor?: number }): {
+  from: number;
+  n: number;
+} {
+  const { scale } = o;
+  const cap = Math.max(1, Math.floor(o.cap));
+  const first = startOf(o.first, scale);
+  const total = stepsBetween(first, o.last, scale) + 1;
+  if (total <= cap) return { from: first, n: total };
+  let from: number;
+  if (o.range) {
+    const wide = stepsBetween(o.range.from, o.range.to - 1, scale) + 1;
+    from = wide >= cap ? startOf(o.range.from, scale) : add(o.range.from, scale, -Math.floor((cap - wide) / 2));
+  } else from = add(o.anchor ?? o.last, scale, -(cap - 1));
+  return { from: clampFrom(from, first, total, cap, scale), n: cap };
+}
+
+/** A window's first bucket `from` kept so that its `cap` bars stay within the `total` from `first`. */
+export function clampFrom(from: number, first: number, total: number, cap: number, scale: Scale): number {
+  const k = Math.max(0, Math.min(total - cap, stepsBetween(first, from, scale)));
+  return add(first, scale, k);
+}
+
+/** The lake's buckets (only those with commits) as `n` continuous buckets of `scale` from `from`, empty ones
+ *  as zeros. */
+export function fillBuckets(buckets: Bucket[], scale: Scale, from: number, n: number): Bucket[] {
+  const by = new Map<number, Bucket>();
+  for (const b of buckets) by.set(startOf(b.start, scale), b);
+  const out: Bucket[] = [];
+  for (let i = 0, t = startOf(from, scale); i < n; i++, t = add(t, scale, 1)) {
+    const b = by.get(t);
+    out.push({ start: t, commits: b?.commits ?? 0, authors: b?.authors ?? 0 });
+  }
+  return out;
+}
+
+/** A stop when playing a path through time: the newest commit of one bucket it changed in (`commit`, made at
+ *  `time`), and that bucket's oldest (`first`, made at `since`); `start` is the bucket's start. */
+export type Stop = { start: number; commit: string; time: number; first: string; since: number };
+
+/** The stops of a path's history (`commits`, any order, author time in ms): one per `scale` bucket it changed
+ *  in, that bucket's newest and oldest commits, oldest first. Author times need not follow the history's
+ *  order (a rebase, a clock), so each bucket keeps its latest time, the first seen among equals, and its
+ *  earliest, the last seen among equals (a history is read newest first). */
+export function stopsOf(commits: { commit: string; time: number }[], scale: Scale = "month"): Stop[] {
   const by = new Map<number, Stop>();
   for (const c of commits) {
     if (!c.time) continue;
-    const month = monthStart(c.time);
-    const had = by.get(month);
-    if (!had) by.set(month, { month, commit: c.commit, time: c.time, first: c.commit, since: c.time });
+    const start = startOf(c.time, scale);
+    const had = by.get(start);
+    if (!had) by.set(start, { start, commit: c.commit, time: c.time, first: c.commit, since: c.time });
     else {
       if (c.time > had.time) Object.assign(had, { commit: c.commit, time: c.time });
       if (c.time <= had.since) Object.assign(had, { first: c.commit, since: c.time });
     }
   }
-  return [...by.values()].sort((a, b) => a.month - b.month);
+  return [...by.values()].sort((a, b) => a.start - b.start);
 }
 
-/** What stop `i`'s changes are shown against (a file page's `vs`): the stop before it, so a month shows all it
- *  changed; for the first stop, the parent of its month's oldest commit (`<id>^`). */
+/** What stop `i`'s changes are shown against (a file page's `vs`): the stop before it, so a bucket shows all
+ *  it changed; for the first stop, the parent of its bucket's oldest commit (`<id>^`). */
 export const baseOf = (stops: Stop[], i: number): string => (i > 0 ? stops[i - 1].commit : `${stops[i].first}^`);
 
-/** The stop to show at `month` (a bar picked on the City): that month's, else the latest before it (the path
+/** The stop to show at `start` (a bar picked on the City): that bucket's, else the latest before it (the path
  *  as it stood then), else the first. */
-export const stopAt = (stops: Stop[], month: number): Stop | undefined =>
-  stops.filter((s) => s.month <= month).at(-1) ?? stops[0];
+export const stopAt = (stops: Stop[], start: number): Stop | undefined =>
+  stops.filter((s) => s.start <= start).at(-1) ?? stops[0];
+
+/** Where Play goes next among `stops`, as an index (`stops.length` when it is done): within `range` when one
+ *  is set, from its first stop or, when you are at one of its stops (`at`, an index), the one after it. */
+export function nextStop(stops: Stop[], at: number, range?: Range | null): number {
+  if (!range) return at + 1;
+  const inside = (i: number) => stops[i].start >= range.from && stops[i].start < range.to;
+  if (at >= 0 && at < stops.length && inside(at)) {
+    const i = at + 1;
+    return i < stops.length && inside(i) ? i : stops.length;
+  }
+  const i = stops.findIndex((_, k) => inside(k));
+  return i < 0 ? stops.length : i;
+}
 
 /** Monthly buckets as the lake gives them (only months with commits) made continuous, with empty months
  *  as zeros, from the first month to `until` (default: the last month with commits). */
-export function fillMonths(buckets: { start: number; commits: number; authors: number }[], until?: number): Month[] {
+export function fillMonths(buckets: Bucket[], until?: number): Month[] {
   if (!buckets.length) return [];
-  const by = new Map(buckets.map((b) => [monthStart(b.start), b]));
-  const first = Math.min(...by.keys());
-  const last = Math.max(until === undefined ? 0 : monthStart(until), ...by.keys());
-  const out: Month[] = [];
-  for (let m = first; m <= last; m = nextMonth(m)) {
-    const b = by.get(m);
-    out.push({ start: m, commits: b?.commits ?? 0, authors: b?.authors ?? 0 });
-  }
-  return out;
+  const starts = buckets.map((b) => startOf(b.start, "month"));
+  const first = Math.min(...starts);
+  const last = Math.max(until === undefined ? 0 : startOf(until, "month"), ...starts);
+  return fillBuckets(buckets, "month", first, stepsBetween(first, last, "month") + 1);
 }
 
 /** Whole months from `from` to `to`. */
@@ -225,7 +341,7 @@ export function monthBuckets(changes: Change[], base = ""): { start: number; com
   const by = new Map<number, { commits: number; who: Set<string> }>();
   for (const c of changes) {
     if (!touches(c, base)) continue;
-    const m = monthStart(c.time);
+    const m = startOf(c.time, "month");
     const b = by.get(m) ?? { commits: 0, who: new Set<string>() };
     b.commits++;
     b.who.add(c.author);

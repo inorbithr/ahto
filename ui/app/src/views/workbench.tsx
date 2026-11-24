@@ -11,6 +11,7 @@ import {
   Building2,
   Check,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Code,
   Database,
@@ -28,6 +29,7 @@ import {
   ShieldCheck,
   Shapes,
   X,
+  ZoomIn,
 } from "lucide-react";
 import {
   createContext,
@@ -61,7 +63,7 @@ import {
 import { bytesText } from "../format.ts";
 import { ShellEnd, useNow } from "../pages.tsx";
 import { localStore } from "../local.ts";
-import { Dot, EYEBROW, HOVER_PANEL, Note, Pill, useDismiss, useHoverPanel, useSize } from "../parts.tsx";
+import { Dot, EYEBROW, HOVER_PANEL, Note, PICKED, Pill, Seg, useDismiss, useHoverPanel, useSize } from "../parts.tsx";
 import {
   commitOf,
   findFiles,
@@ -75,13 +77,30 @@ import {
   sortEntries,
 } from "../source.ts";
 import {
+  add,
+  bucketText,
+  fillBuckets,
   fillMonths,
+  fitScale,
+  groupScale,
   languageOf,
   langTone,
+  nextStop,
   outlineOf,
+  rangeOf,
+  rangeText,
+  snap,
+  startOf,
+  stepsBetween,
   stopAt,
   stopsOf,
   baseOf,
+  windowOf,
+  clampFrom,
+  SCALES,
+  type Bucket,
+  type Range,
+  type Scale,
   upkeep,
   UPKEEP_MONTHS,
   UPKEEP_TEXT,
@@ -454,7 +473,7 @@ export function Shell({
       <div
         className={cn(
           "grid h-full min-h-0 grid-cols-[56px_minmax(0,1fr)]",
-          time ? "grid-rows-[46px_minmax(0,1fr)_78px_28px]" : "grid-rows-[46px_minmax(0,1fr)_28px]",
+          time ? "grid-rows-[46px_minmax(0,1fr)_138px_28px] sm:grid-rows-[46px_minmax(0,1fr)_78px_28px]" : "grid-rows-[46px_minmax(0,1fr)_28px]",
         )}
       >
         {top}
@@ -1085,15 +1104,26 @@ const KIND_TONE: Record<string, string> = {
 /** The months of a path's activity to now, from GetActivity. Shared by the inspector, the time bar and Overview. */
 export function useMonths(here: At, path: string) {
   const now = useNow();
+  const { buckets, error } = useActivity(here, path, "month");
+  const months = useMemo(() => (buckets ? fillMonths(buckets, now) : null), [buckets, now]);
+  return { months, error, now };
+}
+
+/** A path's activity per `scale` bucket from GetActivity, only the buckets with commits, oldest first; null
+ *  while the buckets of this scale load (the last scale's are never passed off as this one's). */
+export function useActivity(here: At, path: string, scale: Scale) {
   const a = useLoad(
-    () => getActivity(here.repo, here.commit, path, "month"),
-    `${here.repo}\u0000${here.commit}\u0000${path}\u0000month`,
+    () => getActivity(here.repo, here.commit, path, scale).then((bs) => ({ scale, bs })),
+    `${here.repo}\u0000${here.commit}\u0000${path}\u0000${scale}`,
   );
-  const months = useMemo(
-    () => (a.data ? monthsOf(a.data, now) : null),
-    [a.data, now],
+  const buckets = useMemo(
+    (): Bucket[] | null =>
+      a.data?.scale === scale
+        ? a.data.bs.map((b) => ({ start: b.start ? timestampMs(b.start) : 0, commits: Number(b.commits), authors: Number(b.authors) }))
+        : null,
+    [a.data, scale],
   );
-  return { months, error: a.error, now };
+  return { buckets, error: a.error };
 }
 
 /** GetActivity's buckets as continuous months to `now`. */
@@ -1251,100 +1281,192 @@ function PathPulse({ here, path }: { here: At; path: string }) {
   );
 }
 
-/** Commits per month as bars 1px apart; a month without commits is a 2px stub (the design canvas's time
- *  bar, v19). The hovered month says its numbers, in a tip or through `onHover`; with `onPick` each month
- *  is a button. */
+/** Commits per bucket (a month unless `scale` says otherwise) as bars 1px apart; a bucket without commits is a
+ *  2px stub (the design canvas's time bar, v19). The hovered bucket says its numbers, in a tip or through
+ *  `onHover`; with `onPick` each bucket is a button (`shift` when Shift was held, to extend a range). With
+ *  `onRange`, dragging across the bars selects the buckets dragged over; `range` is drawn as a band, the bars
+ *  outside it dimmed. */
 export function Bars({
   months,
   height,
   onHover,
   onPick,
   current = -1,
+  scale = "month",
+  range = null,
+  onRange,
 }: {
-  months: Month[];
+  months: Bucket[];
   height: number;
-  onHover?: (m: Month | null) => void;
-  onPick?: (m: Month) => void;
-  /** The month shown now (the time bar playing), drawn like a hovered one. */
+  onHover?: (m: Bucket | null) => void;
+  onPick?: (m: Bucket, shift: boolean) => void;
+  /** The bucket shown now (the time bar playing), drawn like a hovered one. */
   current?: number;
+  scale?: Scale;
+  range?: Range | null;
+  onRange?: (r: Range) => void;
 }) {
   const [hover, setHover] = useState<number | null>(null);
+  const [preview, setPreview] = useState<Range | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ from: number; to: number; moved: boolean } | null>(null);
+  const dragged = useRef(false);
   const max = Math.max(1, ...months.map((m) => m.commits));
   const h = hover === null ? null : months[hover];
   const pick = (i: number | null) => {
     setHover(i);
     onHover?.(i === null ? null : months[i]);
   };
+  // The bucket under `x`, from where the pointer is rather than what it is over: a touch keeps sending its
+  // moves to the bar it began on.
+  const indexAt = (x: number) => {
+    const r = box.current!.getBoundingClientRect();
+    return Math.max(0, Math.min(months.length - 1, Math.floor(((x - r.left) / r.width) * months.length)));
+  };
+  const spanOf = (a: number, b: number) => rangeOf(months[a].start, months[b].start, scale);
+  // A drag ends wherever the pointer is let go, on the bars or not.
+  useEffect(() => {
+    if (!onRange) return;
+    const up = () => {
+      const d = drag.current;
+      drag.current = null;
+      if (!d) return;
+      setPreview(null);
+      if (d.moved) {
+        dragged.current = true;
+        setTimeout(() => (dragged.current = false), 0);
+        onRange(spanOf(d.from, d.to));
+      }
+    };
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    return () => {
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+    };
+  });
+  const shown = preview ?? range;
+  const inside = (m: Bucket) => !shown || (m.start >= shown.from && m.start < shown.to);
+  let band: { left: number; width: number } | null = null;
+  if (shown && months.length) {
+    const i0 = Math.max(0, stepsBetween(months[0].start, shown.from, scale));
+    const i1 = Math.min(months.length - 1, stepsBetween(months[0].start, shown.to - 1, scale));
+    if (i0 <= i1) band = { left: (i0 / months.length) * 100, width: ((i1 - i0 + 1) / months.length) * 100 };
+  }
   return (
     <div className="relative">
+      {band ? (
+        <div
+          className="pointer-events-none absolute inset-y-0 rounded-[2px] border-x border-[var(--brand-amber)] bg-[var(--brand-amber)]/10"
+          style={{ left: `${band.left}%`, width: `${band.width}%` }}
+          data-time-range
+        />
+      ) : null}
       <div
-        className="flex items-end gap-px"
+        ref={box}
+        className={cn("relative flex items-end gap-px", onRange && "touch-none select-none")}
         style={{ height }}
         role={onPick ? "group" : "img"}
-        aria-label="Commits per month"
+        aria-label={`Commits per ${scale}`}
         onMouseLeave={() => pick(null)}
+        onPointerDown={
+          onRange
+            ? (e) => {
+                if (e.button !== 0 || e.shiftKey || !months.length) return;
+                const i = indexAt(e.clientX);
+                drag.current = { from: i, to: i, moved: false };
+              }
+            : undefined
+        }
+        onPointerMove={
+          onRange
+            ? (e) => {
+                const d = drag.current;
+                if (!d) return;
+                const i = indexAt(e.clientX);
+                if (i === d.to) return;
+                d.to = i;
+                d.moved ||= i !== d.from;
+                if (d.moved) setPreview(spanOf(d.from, d.to));
+              }
+            : undefined
+        }
       >
         {months.map((m, i) => {
           const Col = onPick ? "button" : "div";
+          const label = bucketText(m.start, scale);
           return (
-          <Col
-            key={m.start}
-            {...(onPick
-              ? {
-                  type: "button" as const,
-                  "aria-label": monthLine(m),
-                  "data-month": new Date(m.start).toISOString().slice(0, 7),
-                  onClick: () => onPick(m),
-                  onFocus: () => pick(i),
-                  onBlur: () => pick(null),
-                }
-              : {})}
-            className={cn("flex h-full min-w-0 flex-1 items-end", onPick && "cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--brand-amber)]")}
-            onMouseEnter={() => pick(i)}
-          >
-            <div
-              className={cn(
-                "w-full rounded-[1px]",
-                !m.commits
-                  ? "bg-border"
-                  : hover === i || current === i
-                    ? "bg-[var(--brand-amber)]"
-                    : "bg-[var(--tone-blue)]/80",
-              )}
-              style={{
-                height: m.commits ? Math.max(3, (m.commits / max) * height) : 2,
-              }}
-            />
-          </Col>
+            <Col
+              key={m.start}
+              {...(onPick
+                ? {
+                    type: "button" as const,
+                    "aria-label": bucketLine(m, scale),
+                    "data-bucket": label,
+                    ...(scale === "month" ? { "data-month": label } : {}),
+                    ...(range ? { "data-in-range": inside(m) } : {}),
+                    onClick: (e: React.MouseEvent) => {
+                      if (!dragged.current) onPick(m, e.shiftKey);
+                    },
+                    onFocus: () => pick(i),
+                    onBlur: () => pick(null),
+                  }
+                : {})}
+              className={cn("flex h-full min-w-0 flex-1 items-end", onPick && "cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--brand-amber)]")}
+              onMouseEnter={() => pick(i)}
+            >
+              <div
+                className={cn(
+                  "w-full rounded-[1px] transition-opacity",
+                  !m.commits
+                    ? "bg-border"
+                    : hover === i || current === i
+                      ? "bg-[var(--brand-amber)]"
+                      : "bg-[var(--tone-blue)]/80",
+                  !inside(m) && "opacity-35",
+                )}
+                style={{
+                  height: m.commits ? Math.max(3, (m.commits / max) * height) : 2,
+                }}
+              />
+            </Col>
           );
         })}
       </div>
       {!onHover && h ? (
         <div className="bg-popover text-popover-foreground pointer-events-none absolute -top-7 left-1/2 -translate-x-1/2 rounded-md border px-2 py-0.5 font-mono text-[11px] whitespace-nowrap shadow-sm">
-          {monthLine(h)}
+          {bucketLine(h, scale)}
         </div>
       ) : null}
     </div>
   );
 }
 
-const monthLine = (m: Month) =>
-  `${new Date(m.start).toISOString().slice(0, 7)} · ${m.commits} ${m.commits === 1 ? "commit" : "commits"} · ${m.authors} ${m.authors === 1 ? "author" : "authors"}`;
+const plural = (n: number, one: string) => `${n.toLocaleString()} ${n === 1 ? one : `${one}s`}`;
+const bucketLine = (m: Bucket, scale: Scale) => `${bucketText(m.start, scale)} · ${plural(m.commits, "commit")} · ${plural(m.authors, "author")}`;
 
 // ── The time bar and the status bar ─────────────────────────────────────────
 
-/** The narrowest year segment that still prints its year: four mono digits at 10.5px and the 4px inset. */
-const YEAR_LABEL_PX = 34;
-/** How long Play shows each month before the next. */
+/** How long Play shows each stop before the next. */
 const PLAY_STEP_MS = 1500;
+/** The narrowest a bar gets before the time bar shows a window of them, with ‹ › to move it. */
+const BAR_MIN_PX = 4;
+/** The time bar's scales, as words. */
+const SCALE_TEXT: Record<Scale, [short: string, bar: string]> = { year: ["Y", "a year"], month: ["M", "a month"], day: ["D", "a day"], hour: ["H", "an hour"] };
 
-/** Commits per month of the path you are at, from the first month to now, with the years marked (the design
- *  canvas's time bar, v19: a 150px label block, Play, 38px bars, year segments, a Now chip). Play walks the
- *  path through its own history: every month it changed in, at that month's newest commit, the same view at
- *  that commit (any commit is a ref, so the tree, the file, the City and the Overview all stand as they were),
- *  then back to now; on a file each step shows the file's changes that month, before and after. The bars stay
- *  those of where you came from; the month you are at is marked. On the City a month rebuilds the city as it
- *  stood then, on a file it shows that month's changes; elsewhere it lists that month's commits (`onPick`). */
+/** Commits per year, month or day of the path you are at, from the first to now (the design canvas's time
+ *  bar, v19: a 150px label block, Play, 38px bars, their years or months under them, a Now chip). When the
+ *  buckets do not fit the bar's width, it shows a window of them, kept on the range or the commit you are at,
+ *  with ‹ › and the wheel to move it. Dragging across the bars (or a Shift-click after a click) selects a time
+ *  range; Zoom fits the bar to it at the finest scale that holds it.
+ *
+ *  Play walks the path through its own history: every bucket it changed in, at that bucket's newest commit,
+ *  the same view at that commit (any commit is a ref, so the tree, the file, the City and the Overview all
+ *  stand as they were), then back to now; with a range, only the buckets in it, pausing at its end. On a file
+ *  each step shows the file's changes in that bucket, before and after. The bars stay those of where you came
+ *  from; the bucket you are at is marked. A bar on the City rebuilds the city as it stood then, on a file it
+ *  shows that bucket's changes; on the Overview a month lists that month's commits (`onPick`), and a year or
+ *  day goes to the repository as it stood then. */
 function TimeBar({
   here,
   lens,
@@ -1368,38 +1490,75 @@ function TimeBar({
   }, [away]);
   const head = useSourceLoad(() => commitOf(here.repo, "HEAD"), `${here.repo}\u0000HEAD`);
   const tip = !away ? { ref: here.ref, commit: here.commit } : (home ?? (head.data ? { ref: "", commit: head.data } : null));
-  const { months, error } = useMonths({ ...here, commit: tip?.commit ?? here.commit }, here.path);
-  // When the commit you are at was made, to mark its month.
+  const [scale, setScale] = useState<Scale>("month");
+  const { buckets, error } = useActivity({ ...here, commit: tip?.commit ?? here.commit }, here.path, scale);
+  const now = useNow();
+  // When the commit you are at was made, to mark its bucket.
   const at = useSourceLoad(
     () => (away ? getCommit(here.repo, here.ref).then((c) => (c.author?.time ? timestampMs(c.author.time) : null)) : Promise.resolve(null)),
     `${here.repo}\u0000${away ? here.ref : ""}\u0000time`,
   );
-  const [hover, setHover] = useState<Month | null>(null);
+  const [hover, setHover] = useState<Bucket | null>(null);
   const [playing, setPlaying] = useState(false);
   const [reading, setReading] = useState<number | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  // The selected time range; the window's first bucket when you moved it (null: kept on the range or on
+  // where you are); the last bucket clicked, for a Shift-click to extend from.
+  const [range, setRange] = useState<Range | null>(null);
+  const [pan, setPan] = useState<number | null>(null);
+  const [lastPick, setLastPick] = useState<number | null>(null);
   const { ref: barsRef, w: wide } = useSize();
+  useEffect(() => {
+    setRange(null);
+    setPan(null);
+    setLastPick(null);
+  }, [here.repo]);
 
-  // The path's stops at the tip, read once per tip and path (ListHistory, 1000 a page).
-  const stops = useRef<{ key: string; p: Promise<Stop[]> } | null>(null);
+  // The path's commits at the tip, read once per tip and path (ListHistory, 1000 a page); its stops at the
+  // scale shown.
+  const history = useRef<{ key: string; p: Promise<{ commit: string; time: number }[]> } | null>(null);
   const stopsFor = useCallback((): Promise<Stop[]> => {
     if (!tip) return Promise.resolve([]);
     const key = `${here.repo}\u0000${tip.commit}\u0000${here.path}`;
-    if (stops.current?.key !== key) {
+    if (history.current?.key !== key) {
       const p = historyBetween(here.repo, tip.commit, here.path, 0, Infinity, setReading)
-        .then((cs) => stopsOf(cs.map((c) => ({ commit: c.commit, time: c.authorTime ? timestampMs(c.authorTime) : 0 }))))
+        .then((cs) => cs.map((c) => ({ commit: c.commit, time: c.authorTime ? timestampMs(c.authorTime) : 0 })))
         .finally(() => setReading(null));
       p.catch(() => {
-        if (stops.current?.p === p) stops.current = null;
+        if (history.current?.p === p) history.current = null;
       });
-      stops.current = { key, p };
+      history.current = { key, p };
     }
-    return stops.current.p;
-  }, [here.repo, here.path, tip?.commit]); // eslint-disable-line react-hooks/exhaustive-deps
+    return history.current.p.then((cs) => stopsOf(cs, scale));
+  }, [here.repo, here.path, tip?.commit, scale]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The window of buckets the bars show.
+  const first = buckets?.[0]?.start;
+  const last = buckets?.length ? Math.max(now, buckets[buckets.length - 1].start) : now;
+  const cap = wide ? Math.max(8, Math.floor(wide / BAR_MIN_PX)) : Infinity;
+  const win = useMemo(() => {
+    if (first === undefined) return null;
+    const total = stepsBetween(first, last, scale) + 1;
+    const auto = windowOf({ first, last, scale, cap, range, anchor: away ? (at.data ?? undefined) : buckets![buckets!.length - 1].start });
+    const from = pan === null ? auto.from : clampFrom(pan, startOf(first, scale), total, auto.n, scale);
+    return { from, n: auto.n, total, first: startOf(first, scale) };
+  }, [first, last, scale, cap, range, pan, away, at.data]);
+  const months = useMemo(() => (buckets && win ? fillBuckets(buckets, scale, win.from, win.n) : null), [buckets, win, scale]);
+  // Playing past the window's edge turns the page, leaving the bucket you are at near its left.
+  useEffect(() => {
+    if (!win || !away || at.data == null) return;
+    const k = stepsBetween(win.from, at.data, scale);
+    if (k < 0 || k >= win.n) setPan(add(at.data, scale, -Math.floor(win.n / 5)));
+  }, [at.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const panBy = (k: number) => win && setPan(clampFrom(add(win.from, scale, k), win.first, win.total, win.n, scale));
+  const wheel = useRef(0);
 
   // Playing: at each stop, wait, then go to the next one (a file's stop that deletes it is skipped); after
-  // the last, back to where Play began. Anywhere else you go (a click, another file) stops it.
+  // the last, back to where Play began, or, with a range, pause at its last. Anywhere else you go (a click,
+  // another file) stops it.
   const expect = useRef<string | null>(null);
+  const fresh = useRef(false);
   const placeKey = `${here.ref}\u0000${here.path}`;
   useEffect(() => {
     if (!playing || !tip) return;
@@ -1418,23 +1577,40 @@ function TimeBar({
         const all = await stopsFor();
         if (gone) return;
         const was = away ? all.findIndex((s) => s.commit === here.ref) : -1;
-        const when = at.data;
-        let i = !away ? 0 : was >= 0 ? was + 1 : when != null ? all.findIndex((s) => s.time > when) : 0;
-        if (i < 0) i = all.length;
-        // A file's newest commit in a month may be the one that deletes it: there is nothing to show there.
+        let i: number;
+        if (range) {
+          i = nextStop(all, was, range);
+          // Play at the range's end plays it again from its start.
+          if (fresh.current && i >= all.length) i = nextStop(all, -1, range);
+        } else {
+          const when = at.data;
+          i = !away ? 0 : was >= 0 ? was + 1 : when != null ? all.findIndex((s) => s.time > when) : 0;
+          if (i < 0) i = all.length;
+        }
+        const starting = fresh.current;
+        fresh.current = false;
+        // A file's newest commit in a bucket may be the one that deletes it: there is nothing to show there.
         while (file && i < all.length) {
           const c = await getCommit(here.repo, all[i].commit).catch(() => null);
           if (gone) return;
           if (!c?.changes.some((x) => x.path === here.path && x.status === "D")) break;
-          i++;
+          i = nextStop(all, i, range);
+        }
+        if (range && starting && i >= all.length) {
+          setNote(`No changes in ${rangeText(range, scale)}`);
+          setPlaying(false);
+          return;
         }
         timer = setTimeout(
           () => {
-            // On a file each step shows what that month changed in it.
+            // On a file each step shows what that bucket changed in it.
             if (i < all.length) go(all[i].commit, file ? baseOf(all, i) : undefined);
             else {
               setPlaying(false);
-              go(tip.ref);
+              if (!range) {
+                setPan(null);
+                go(tip.ref);
+              }
             }
           },
           away ? PLAY_STEP_MS : 0,
@@ -1450,24 +1626,29 @@ function TimeBar({
       gone = true;
       clearTimeout(timer);
     };
-  }, [playing, placeKey, at.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [playing, placeKey, at.data, range, scale]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const play = () => {
     setFailed(null);
+    setNote(null);
     if (playing) return setPlaying(false);
     if (!away && tip) setHome(tip);
     expect.current = placeKey;
+    fresh.current = true;
     setPlaying(true);
   };
   const toNow = () => {
     setPlaying(false);
+    setPan(null);
     expect.current = null;
     travel(tip?.ref ?? "");
   };
-  // On the City a month rebuilds the city as it stood then; on a file it shows what that month changed in it.
-  const rebuild = (m: Month) => {
+  // A bucket on the City rebuilds the city as it stood then; on a file it shows what that bucket changed in
+  // it; on the Overview a month lists its commits, a year or a day goes to the repository as it stood then.
+  const rebuild = (m: Bucket) => {
     setPlaying(false);
     setFailed(null);
+    setNote(null);
     void stopsFor().then(
       (all) => {
         const s = stopAt(all, m.start);
@@ -1478,67 +1659,106 @@ function TimeBar({
       (e: unknown) => setFailed(e instanceof Error ? e.message : String(e)),
     );
   };
+  const select = (r: Range) => {
+    setRange(r);
+    setNote(null);
+    if (win) setPan(win.from); // the bars stay where they are under the pointer
+  };
+  const pickBar = (m: Bucket, shift: boolean) => {
+    if (shift && lastPick !== null) return select(rangeOf(lastPick, m.start, scale));
+    setLastPick(m.start);
+    if (win) setPan(win.from); // the bars stay where they are under the pointer
+    if (lens === "city" || file || scale !== "month" || !onPick) rebuild(m);
+    else onPick(m);
+  };
+  const toScale = (s: Scale) => {
+    if (s === scale) return;
+    setPlaying(false);
+    setScale(s);
+    setRange((r) => r && snap(r, s));
+    setPan(null);
+  };
+  const zoom = () => range && toScale(fitScale(range, cap));
 
-  const years = useMemo(() => {
-    const out: { y: number; n: number }[] = [];
+  // The labels under the bars: each year's, month's or day's span (a year's bars are their own).
+  const groups = useMemo(() => {
+    const out: { key: number; text: string; n: number }[] = [];
+    const g = scale === "year" ? null : groupScale(scale);
     for (const m of months ?? []) {
-      const y = new Date(m.start).getUTCFullYear();
-      if (out.at(-1)?.y === y) out[out.length - 1].n++;
-      else out.push({ y, n: 1 });
+      const key = g ? startOf(m.start, g) : m.start;
+      if (out.at(-1)?.key === key) out[out.length - 1].n++;
+      else out.push({ key, text: bucketText(key, g ?? "year"), n: 1 });
     }
     return out;
-  }, [months]);
-  // The month you are at: its index in the bars, or the last (now).
+  }, [months, scale]);
+  // The bucket you are at: its index in the bars (-1 when it is outside the window), or now's.
   const atIndex = useMemo(() => {
-    if (!months?.length) return -1;
-    if (!away) return months.length - 1;
-    if (at.data == null) return -1;
-    const t = at.data;
-    const i = months.findIndex((m, k) => t >= m.start && (k === months.length - 1 || t < months[k + 1].start));
-    return i >= 0 ? i : t < months[0].start ? 0 : months.length - 1;
-  }, [months, away, at.data]);
-  const atMonth = atIndex >= 0 && months ? new Date(months[atIndex].start).toISOString().slice(0, 7) : "";
-  const hasBars = !!months?.length && months.some((m) => m.commits);
+    if (!months?.length || !win) return -1;
+    const t = away ? at.data : now;
+    if (t == null) return -1;
+    const k = stepsBetween(win.from, t, scale);
+    return k >= 0 && k < months.length ? k : -1;
+  }, [months, win, away, at.data, now, scale]);
+  const atText = away && at.data != null ? bucketText(at.data, scale) : "";
+  const hasBars = !!buckets?.some((m) => m.commits);
+  const inRange = range ? (buckets ?? []).filter((b) => b.start >= range.from && b.start < range.to).reduce((n, b) => n + b.commits, 0) : 0;
+  const rangeLine = range ? `${rangeText(range, scale)} · ${plural(inRange, "commit")}` : "";
+  const verb = lens === "city" ? "rebuild it" : file ? "see its changes" : scale === "month" && onPick ? "list it" : "go there";
   const status = failed
     ? failed
     : hover
-      ? monthLine(hover)
+      ? bucketLine(hover, scale)
       : reading !== null
         ? `Reading the history… ${reading.toLocaleString()}`
-        : away
-          ? `${playing ? "Playing · " : ""}${atMonth || "…"} · ${here.ref.slice(0, 7)}`
-          : playing
-            ? "Playing…"
-            : lens === "city"
-              ? "Click a month to rebuild it"
-              : file
-                ? "Click a month to see its changes"
-              : onPick
-                ? "Click a month to list it"
-                : `Now · ${here.commit.slice(0, 7)}`;
+        : note
+          ? note
+          : away
+            ? `${playing ? "Playing · " : ""}${atText || "…"} · ${here.ref.slice(0, 7)}`
+            : playing
+              ? "Playing…"
+              : range
+                ? rangeLine
+                : `Click a ${scale} to ${verb}, drag to select`;
+  const btn = "hover:bg-muted flex items-center justify-center rounded-md border disabled:opacity-40";
   return (
-    <div className="flex h-full items-stretch gap-2.5 px-3 py-2.5 sm:gap-4 sm:px-4" aria-label="Time bar">
-      <div className="flex w-[104px] shrink-0 flex-col justify-center gap-1 sm:w-[150px]">
-        <span className="text-[12.5px] font-semibold">
-          {lens === "city" ? "Rebuild the city at" : file ? "This file in time" : "Commits per month"}
+    // On a phone the bars take a line of their own under the controls, so they keep the full width.
+    <div className="flex h-full flex-wrap content-center items-stretch gap-x-2.5 gap-y-2 px-3 py-2.5 sm:flex-nowrap sm:gap-4 sm:px-4" aria-label="Time bar">
+      <div className="flex min-w-0 flex-1 flex-col justify-center gap-1 sm:w-[150px] sm:flex-none sm:shrink-0">
+        <span className="truncate text-[12.5px] font-semibold">
+          {lens === "city" ? "Rebuild the city at" : file ? "This file in time" : `Commits per ${scale}`}
         </span>
         <span
           className={cn("truncate font-mono text-[10.5px]", failed ? "text-destructive" : "text-muted-foreground")}
-          title={failed ?? (away ? here.ref : here.commit)}
+          title={failed ?? (range ? rangeLine : away ? here.ref : here.commit)}
           aria-live="polite"
           data-time-status
         >
           {status}
         </span>
-        <span className="text-muted-foreground truncate text-[10.5px]">{here.path || "whole repository"}</span>
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="contents" data-time-scale={scale}>
+            <Seg
+              small
+              label="Time scale"
+              value={scale}
+              onChange={toScale}
+              options={SCALES.map((s): [Scale, string, { title: string }] => [s, SCALE_TEXT[s][0], { title: `One bar ${SCALE_TEXT[s][1]} (UTC)` }])}
+            />
+          </span>
+          <span className="text-muted-foreground min-w-0 truncate text-[10.5px]">{here.path || "whole repository"}</span>
+        </span>
       </div>
       <div className="flex shrink-0 items-center">
         <button
           type="button"
           disabled={!hasBars || !tip}
           onClick={play}
-          title={playing ? "Pause" : `Play ${here.path || "the repository"} through time, a month a step`}
-          aria-label={playing ? "Pause" : "Play through time"}
+          title={
+            playing
+              ? "Pause"
+              : `Play ${here.path || "the repository"} through ${range ? rangeText(range, scale) : "time"}, a ${scale} a step`
+          }
+          aria-label={playing ? "Pause" : range ? "Play the range" : "Play through time"}
           aria-pressed={playing}
           className={cn(
             "flex size-8 items-center justify-center rounded-lg border transition-colors disabled:opacity-60",
@@ -1548,44 +1768,109 @@ function TimeBar({
           {playing ? <Pause className="size-3.5 fill-current" /> : <Play className="size-3.5 fill-current" />}
         </button>
       </div>
-      <div ref={barsRef} className="relative flex min-w-0 flex-1 flex-col justify-end">
-        {months && hasBars ? (
-          <>
-            <Bars
-              months={months}
-              height={38}
-              onHover={setHover}
-              onPick={lens === "city" || file ? rebuild : onPick}
-              current={away ? atIndex : -1}
-            />
-            <div className="mt-1 flex h-4">
-              {years.map(({ y, n }) => (
-                <span
-                  key={y}
-                  title={String(y)}
-                  className="text-muted-foreground min-w-0 overflow-hidden border-l pl-1 font-mono text-[10.5px] leading-4 whitespace-nowrap"
-                  style={{ flex: n }}
-                >
-                  {/* A year too short for its label (a first or last part-year, or a narrow window) keeps its tick only. */}
-                  {(wide * n) / months.length >= YEAR_LABEL_PX ? y : null}
-                </span>
-              ))}
-            </div>
-            {atIndex >= 0 ? (
-              <span
-                className="pointer-events-none absolute bottom-5 h-[38px] w-0.5 -translate-x-1/2 rounded-full bg-[var(--brand-amber)] transition-[left] duration-500"
-                style={{ left: `${((atIndex + (away ? 0.5 : 1)) / months.length) * 100}%` }}
-                title={away ? atMonth : "Now"}
-                data-time-marker
+      <div className="order-last flex h-[58px] min-w-0 basis-full items-end gap-1 sm:order-none sm:h-auto sm:basis-0 sm:flex-1">
+        {win && win.total > win.n ? (
+          <button
+            type="button"
+            onClick={() => panBy(-Math.max(1, Math.floor(win.n / 2)))}
+            disabled={win.from <= win.first}
+            aria-label={`Earlier ${scale}s`}
+            title={`Earlier ${scale}s`}
+            className={cn(btn, "mb-5 h-[38px] w-4 shrink-0 border-0")}
+          >
+            <ChevronLeft className="size-3.5" />
+          </button>
+        ) : null}
+        <div
+          ref={barsRef}
+          className="relative flex min-w-0 flex-1 flex-col justify-end self-stretch"
+          onWheel={(e) => {
+            if (!win || win.total <= win.n) return;
+            wheel.current += Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+            if (Math.abs(wheel.current) < 40) return;
+            panBy(Math.sign(wheel.current) * Math.max(1, Math.round(win.n / 20)));
+            wheel.current = 0;
+          }}
+        >
+          {months && hasBars ? (
+            <>
+              <Bars
+                months={months}
+                height={38}
+                onHover={setHover}
+                onPick={pickBar}
+                current={away ? atIndex : -1}
+                scale={scale}
+                range={range}
+                onRange={select}
               />
-            ) : null}
-          </>
-        ) : (
-          <p className="text-muted-foreground self-start pb-2 text-[12px]">
-            {error ?? (months ? "No commits for this path in the lake." : "")}
-          </p>
-        )}
+              <div className="mt-1 flex h-4">
+                {groups.map(({ key, text, n }) => (
+                  <span
+                    key={key}
+                    title={text}
+                    className="text-muted-foreground min-w-0 overflow-hidden border-l pl-1 font-mono text-[10.5px] leading-4 whitespace-nowrap"
+                    style={{ flex: n }}
+                  >
+                    {/* A span too short for its label (a first or last part, or a narrow window) keeps its tick only. */}
+                    {(wide * n) / months.length >= text.length * 6.5 + 8 ? text : null}
+                  </span>
+                ))}
+              </div>
+              {atIndex >= 0 ? (
+                <span
+                  className="pointer-events-none absolute bottom-5 h-[38px] w-0.5 -translate-x-1/2 rounded-full bg-[var(--brand-amber)] transition-[left] duration-500"
+                  style={{ left: `${((atIndex + (away ? 0.5 : 1)) / months.length) * 100}%` }}
+                  title={away ? atText : "Now"}
+                  data-time-marker
+                />
+              ) : null}
+            </>
+          ) : (
+            <p className="text-muted-foreground self-start pb-2 text-[12px]">
+              {error ?? (buckets ? "No commits for this path in the lake." : "")}
+            </p>
+          )}
+        </div>
+        {win && win.total > win.n ? (
+          <button
+            type="button"
+            onClick={() => panBy(Math.max(1, Math.floor(win.n / 2)))}
+            disabled={add(win.from, scale, win.n) > last}
+            aria-label={`Later ${scale}s`}
+            title={`Later ${scale}s`}
+            className={cn(btn, "mb-5 h-[38px] w-4 shrink-0 border-0")}
+          >
+            <ChevronRight className="size-3.5" />
+          </button>
+        ) : null}
       </div>
+      {range ? (
+        <div className="flex shrink-0 flex-col justify-center gap-1">
+          <button
+            type="button"
+            onClick={zoom}
+            disabled={fitScale(range, cap) === scale}
+            aria-label="Zoom to the range"
+            title={`Zoom to ${rangeText(range, scale)}`}
+            className={cn(btn, "size-6")}
+          >
+            <ZoomIn className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setRange(null);
+              setNote(null);
+            }}
+            aria-label="Clear the range"
+            title="Clear the range"
+            className={cn(btn, "size-6")}
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
+      ) : null}
       <div className="flex shrink-0 items-center">
         {away ? (
           <button
@@ -1597,7 +1882,7 @@ function TimeBar({
             Now
           </button>
         ) : (
-          <span className="bg-foreground text-background inline-flex h-7 items-center rounded-lg px-2.5 text-[12px] font-medium" aria-current="time">
+          <span className={cn(PICKED, "inline-flex h-7 items-center rounded-lg border px-2.5 text-[12px] font-medium")} aria-current="time">
             Now
           </span>
         )}

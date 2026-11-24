@@ -148,8 +148,8 @@ export const getTree = (repo: string, commit: string, path: string): Promise<Get
 export const getFile = (repo: string, commit: string, path: string): Promise<GetFileResponse> =>
   immutable(GetFileResponseSchema, address("file", { repo, commit, path }));
 
-/** How wide one activity bucket is. */
-export type Bucket = "day" | "week" | "month" | "year";
+/** How wide one activity bucket is, in UTC. */
+export type Bucket = "hour" | "day" | "week" | "month" | "year";
 
 /** Commits and authors per bucket along the first-parent history from `commit`, for a path or the
  *  whole repository. GetActivity wants the root as an empty path (ListHistory wants "."). An empty

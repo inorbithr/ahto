@@ -393,3 +393,47 @@ export function Avatar({ name, size = 22 }: { name: string; size?: number }) {
     </span>
   );
 }
+
+/** A segmented control: the design's `.seg`. An option may say more in its `title` (and, when its text is
+ *  short, in its accessible name) or be offered but `disabled`; `small` fits it in a line of small text. */
+export function Seg<T extends string>({
+  value,
+  options,
+  onChange,
+  label,
+  small = false,
+}: {
+  value: T;
+  options: [T, string, { title?: string; disabled?: boolean }?][];
+  onChange: (v: T) => void;
+  label: string;
+  small?: boolean;
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} className={cn("bg-muted/40 inline-flex shrink-0 border", small ? "rounded-md p-px" : "rounded-lg p-0.5")}>
+      {options.map(([v, text, more]) => (
+        <button
+          key={v}
+          type="button"
+          role="radio"
+          aria-checked={value === v}
+          aria-label={more?.title}
+          title={more?.title}
+          disabled={more?.disabled}
+          onClick={() => onChange(v)}
+          className={cn(
+            "whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-40",
+            small ? "h-[18px] min-w-[18px] rounded-[5px] px-1 font-mono text-[10.5px] font-medium" : "h-7 rounded-md px-3 text-[12.5px]",
+            value === v ? "bg-background text-foreground shadow-xs" : "text-muted-foreground enabled:hover:text-foreground",
+          )}
+        >
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** A picked toggle (a chip, a filter, a pill that is on): a soft blue tint rather than an inverted white
+ *  block, which glares in the dark theme. Pair it with a border. */
+export const PICKED = "border-[var(--tone-blue)]/40 bg-[var(--tone-blue)]/12 text-[var(--tone-blue)]";

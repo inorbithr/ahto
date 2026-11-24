@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { initials } from "../src/format.ts";
-import { baseOf, childOf, churn, fillMonths, groupUnder, languageMix, languageOf, monthBuckets, monthsBetween, outlineOf, stopAt, stopsOf, treemap, upkeep } from "../src/workbench-data.ts";
+import { add, baseOf, bucketText, childOf, churn, fillBuckets, fillMonths, fitScale, nextStop, rangeOf, rangeText, snap, startOf, stepsBetween, windowOf, groupUnder, languageMix, languageOf, monthBuckets, monthsBetween, outlineOf, stopAt, stopsOf, treemap, upkeep } from "../src/workbench-data.ts";
 
 const at = (s: string) => Date.parse(s);
 
@@ -115,7 +115,7 @@ test("stopsOf keeps each month's newest commit, oldest month first, and stopAt f
     { commit: "b", time: at("2024-01-05T00:00:00Z") },
     { commit: "z", time: 0 },
   ]);
-  assert.deepEqual(s.map((x) => `${new Date(x.month).toISOString().slice(0, 7)}:${x.commit}`), ["2024-01:c", "2024-03:d"]);
+  assert.deepEqual(s.map((x) => `${new Date(x.start).toISOString().slice(0, 7)}:${x.commit}`), ["2024-01:c", "2024-03:d"]);
   assert.equal(stopAt(s, at("2024-02-01T00:00:00Z"))?.commit, "c");
   assert.equal(stopAt(s, at("2024-03-01T00:00:00Z"))?.commit, "d");
   assert.equal(stopAt(s, at("2023-12-01T00:00:00Z"))?.commit, "c");
@@ -126,4 +126,76 @@ test("stopsOf keeps each month's newest commit, oldest month first, and stopAt f
   assert.equal(baseOf(s, 1), "c");
   const same = stopsOf([{ commit: "y", time: at("2024-05-01T00:00:00Z") }, { commit: "x", time: at("2024-05-01T00:00:00Z") }]);
   assert.deepEqual(same.map((x) => [x.commit, x.first]), [["y", "x"]], "newest first: the first seen is the newer of equals");
+});
+
+test("startOf, add and stepsBetween agree at every scale, in UTC, across a leap day and year end", () => {
+  const t = at("2024-02-29T13:45:10Z");
+  assert.equal(startOf(t, "year"), at("2024-01-01T00:00:00Z"));
+  assert.equal(startOf(t, "month"), at("2024-02-01T00:00:00Z"));
+  assert.equal(startOf(t, "day"), at("2024-02-29T00:00:00Z"));
+  assert.equal(startOf(t, "hour"), at("2024-02-29T13:00:00Z"));
+  assert.equal(add(t, "month", 11), at("2025-01-01T00:00:00Z"));
+  assert.equal(add(t, "day", 1), at("2024-03-01T00:00:00Z"));
+  assert.equal(add(t, "hour", -14), at("2024-02-28T23:00:00Z"));
+  assert.equal(add(t, "year", -1), at("2023-01-01T00:00:00Z"));
+  assert.equal(stepsBetween(at("2023-11-30T00:00:00Z"), t, "month"), 3);
+  assert.equal(stepsBetween(at("2023-12-31T23:59:00Z"), at("2024-01-01T00:00:00Z"), "day"), 1);
+  assert.equal(stepsBetween(t, t, "hour"), 0);
+  assert.equal(bucketText(t, "year"), "2024");
+  assert.equal(bucketText(t, "month"), "2024-02");
+  assert.equal(bucketText(t, "day"), "2024-02-29");
+  assert.equal(bucketText(t, "hour"), "2024-02-29 13:00");
+});
+
+test("a range is whole buckets in either order, reads as words, and widens to a coarser scale", () => {
+  const r = rangeOf(at("2024-07-15T00:00:00Z"), at("2024-03-02T00:00:00Z"), "month");
+  assert.deepEqual(r, { from: at("2024-03-01T00:00:00Z"), to: at("2024-08-01T00:00:00Z") });
+  assert.equal(rangeText(r, "month"), "2024-03 → 2024-07");
+  assert.equal(rangeText(rangeOf(at("2024-03-05T10:00:00Z"), at("2024-03-05T10:00:00Z"), "day"), "day"), "2024-03-05");
+  assert.deepEqual(snap(r, "year"), { from: at("2024-01-01T00:00:00Z"), to: at("2025-01-01T00:00:00Z") });
+  assert.deepEqual(snap(r, "day"), r);
+  // Zoom: the finest scale the range fits in, of those offered.
+  assert.equal(fitScale(r, 160), "day");
+  assert.equal(fitScale(r, 60), "month");
+  assert.equal(fitScale(r, 4), "year");
+  assert.equal(fitScale(rangeOf(at("2024-03-05T00:00:00Z"), at("2024-03-06T00:00:00Z"), "day"), 60), "hour");
+  assert.equal(fitScale(rangeOf(at("2024-03-05T00:00:00Z"), at("2024-03-06T00:00:00Z"), "day"), 60, ["year", "month", "day"]), "day");
+});
+
+test("the window shows everything that fits, else the range in the middle, else ends at the anchor; never past the ends", () => {
+  const first = at("2020-01-01T00:00:00Z");
+  const last = at("2024-12-01T00:00:00Z"); // 60 months
+  assert.deepEqual(windowOf({ first, last, scale: "month", cap: 80 }), { from: first, n: 60 });
+  assert.deepEqual(windowOf({ first, last, scale: "month", cap: 24 }), { from: at("2023-01-01T00:00:00Z"), n: 24 });
+  assert.deepEqual(windowOf({ first, last, scale: "month", cap: 24, anchor: at("2021-06-10T00:00:00Z") }), { from: at("2020-01-01T00:00:00Z"), n: 24 });
+  const r = rangeOf(at("2022-01-01T00:00:00Z"), at("2022-04-01T00:00:00Z"), "month"); // 4 months
+  assert.deepEqual(windowOf({ first, last, scale: "month", cap: 24, range: r }), { from: at("2021-03-01T00:00:00Z"), n: 24 });
+  const wide = rangeOf(at("2022-01-01T00:00:00Z"), at("2024-12-01T00:00:00Z"), "month");
+  assert.deepEqual(windowOf({ first, last, scale: "month", cap: 24, range: wide }), { from: at("2022-01-01T00:00:00Z"), n: 24 }, "a wider range shows from its start");
+});
+
+test("fillBuckets makes n continuous buckets with zeros, and fillMonths still runs to `until`", () => {
+  const b = fillBuckets([{ start: at("2024-03-05T10:20:00Z"), commits: 2, authors: 1 }], "hour", at("2024-03-05T09:00:00Z"), 3);
+  assert.deepEqual(b.map((x) => [bucketText(x.start, "hour"), x.commits]), [["2024-03-05 09:00", 0], ["2024-03-05 10:00", 2], ["2024-03-05 11:00", 0]]);
+  assert.equal(fillMonths([{ start: at("2024-01-01T00:00:00Z"), commits: 1, authors: 1 }], at("2024-03-09T00:00:00Z")).length, 3);
+});
+
+test("stopsOf by the day, and Play's next stop stays within the range and ends after it", () => {
+  const s = stopsOf(
+    [
+      { commit: "d", time: at("2024-03-07T09:00:00Z") },
+      { commit: "c", time: at("2024-03-06T18:00:00Z") },
+      { commit: "b", time: at("2024-03-06T08:00:00Z") },
+      { commit: "a", time: at("2024-03-01T08:00:00Z") },
+    ],
+    "day",
+  );
+  assert.deepEqual(s.map((x) => `${bucketText(x.start, "day")}:${x.first}..${x.commit}`), ["2024-03-01:a..a", "2024-03-06:b..c", "2024-03-07:d..d"]);
+  assert.equal(nextStop(s, -1), 0);
+  assert.equal(nextStop(s, 2), 3);
+  const r = rangeOf(at("2024-03-02T00:00:00Z"), at("2024-03-06T00:00:00Z"), "day");
+  assert.equal(nextStop(s, -1, r), 1, "starts at the range's first stop");
+  assert.equal(nextStop(s, 0, r), 1, "from outside the range, its first stop");
+  assert.equal(nextStop(s, 1, r), 3, "after the range's last stop, done");
+  assert.equal(nextStop(s, 0, rangeOf(at("2025-01-01T00:00:00Z"), at("2025-01-02T00:00:00Z"), "day")), 3, "an empty range is done at once");
 });

@@ -55,7 +55,7 @@ import {
   type RepoLake,
 } from "../lake-data.ts";
 import { useNotifications } from "../notifications.tsx";
-import { Avatar, CopyButton, Dot, EYEBROW, Note, outlineButton, Switch, useMedia, WIDE } from "../parts.tsx";
+import { Avatar, CopyButton, Dot, EYEBROW, Note, outlineButton, Seg, Switch, useMedia, WIDE } from "../parts.tsx";
 import { listRepositories, sourceGeneration, subscribeSource } from "../source.ts";
 import { SearchDialog } from "./search.tsx";
 import { useCodeReload, useSourceLoad } from "./code.tsx";
@@ -258,29 +258,6 @@ const useAdding = () =>
     },
     () => adding,
   );
-
-/** A segmented control: the design's `.seg`. */
-export function Seg<T extends string>({ value, options, onChange, label }: { value: T; options: [T, string][]; onChange: (v: T) => void; label: string }) {
-  return (
-    <div role="radiogroup" aria-label={label} className="bg-muted/40 inline-flex shrink-0 rounded-lg border p-0.5">
-      {options.map(([v, text]) => (
-        <button
-          key={v}
-          type="button"
-          role="radio"
-          aria-checked={value === v}
-          onClick={() => onChange(v)}
-          className={cn(
-            "h-7 rounded-md px-3 text-[12.5px] whitespace-nowrap transition-colors",
-            value === v ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          {text}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 export const PLACEHOLDER = { url: "https://github.com/owner/repository.git", folder: "/Users/you/code/repository" } as const;
 

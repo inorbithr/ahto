@@ -1396,6 +1396,77 @@ Open:
 - ahto's answer on a server DiffFile, and if one comes, a switch to it.
 - The Outline's links in the workbench drop `vs`.
 
+### Chunk 22: the time bar by year, month, day and hour, with a range to play (2026-11-24)
+
+Asked (owner, 2026-11-24, with a screenshot of the time bar): "I want to be able to specify timeline by
+month year day hour be able to select the timeframe and play just that timeframe". Mid-chunk, on the
+scale picker (a native select): "design of the slect box is fugly as fuck". Earlier rules still hold:
+test it and preview it yourself, and no client-side hacks where the server lacks something; ahto builds
+it.
+
+Found:
+- GetActivity took `bucket` day, week, month or year only (`src/query/find.go:92`), with no range.
+- The bars always drew every month, so a long history at day scale could not fit.
+- The `Seg` segmented control lived in the lazy `lake.tsx` and was imported from there by five views.
+  `city.tsx` has its own private `Seg` (a full-width joined group) and its own `EYEBROW`.
+
+Asked of ahto, and done in ahto's 33bacd5 (not pushed):
+- `bucket` takes `hour`.
+- GetActivityRequest gains `since` = 5 and `until` = 6; ListHistoryRequest gains `since` = 6 and `until` = 7.
+- The gateway on :8080 still ran the old build at the end of this chunk (`bucket "hour" is not day,
+  week, month or year`), so the Hour scale is wired and shows that server error until it is rebuilt and
+  restarted. I asked ahto for the restart; I may not restart processes myself.
+
+Built (`workbench-data.ts`, `workbench.tsx`):
+- **Scales.** Y · M · D · H, a compact segmented control in the bar's label column. Each one is "One bar a
+  year / a month / a day / an hour (UTC)". The groups row under the bars labels the next scale up and
+  drops a label when its span is too narrow for it.
+- **A window.** The bars show at most one bar per 4 px (8 at least). ‹ › and the wheel pan it. It ends at
+  the newest bucket with commits, or at the marker when you are back in time. When Play leaves it, it
+  turns the page. A click keeps the bars where they are under the pointer.
+- **A range.** Drag across the bars, or click one and Shift-click another. It is drawn as an amber band;
+  bars outside it are dimmed. The status line reads "2024-09 → 2024-10 · 110 commits". Zoom fits the
+  range at the finest scale that holds it; Clear removes it. Changing the scale snaps the range to whole
+  buckets.
+- **Play the range.**
+  - Play visits only the range's stops; a file's deleting commit is skipped.
+  - It pauses at the range's end and stays there; it does not jump back to now.
+  - Play at the end starts the range again.
+  - "No changes in …" when the range holds no commits.
+- **Phone.** The bars get their own full-width line under the controls (the time row is 138 px below
+  `sm`, 78 px above). Before, they had about 56 px beside the controls.
+- **One `Seg`.** It moved to `parts.tsx`. lake, home, functions, settings, search and workbench import it
+  from there, so it no longer pulls the lake chunk into the main bundle.
+- **Dark theme (owner, 16:36, with a screenshot of the City's "Show" chips: "why such white").** Picked
+  toggles were inverted white blocks. There is one shared `PICKED` in `parts.tsx` now (a soft blue tint
+  with a border), used by the City's Show chips and its 3D/2D toggle, the Activity's All time / year /
+  month pills and the time bar's Now.
+- Pure helpers with tests: `startOf`, `add`, `stepsBetween`, `bucketText`, `groupScale`, `rangeOf`,
+  `snap`, `rangeText`, `fitScale`, `windowOf`, `clampFrom`, `fillBuckets`, `stopsOf`, `nextStop`.
+
+Tested (2026-11-24):
+- tsc is clean.
+- Unit tests: 13 of 13 in `workbench-data.test.ts`; `mise run ui:check` 100 of 100; `mise run ui:build`
+  passes.
+- `timebar-probe.mjs` (scratchpad) passes in full in dark 1440×900, light and phone 390×844. On
+  peerdns/peerd it checks:
+  - the scales offered and the control's height (22 px);
+  - years holding all 117 commits;
+  - a 258-day window with ‹ ›;
+  - a drag selecting 2024-09 → 2024-10 (110 commits) without navigating;
+  - Play visiting only 2024-09 and 2024-10, pausing at 385dea9 and restarting on Play;
+  - Zoom to days (2024-09-27 … 2024-10-31), Clear, and Shift-click;
+  - no email, no sideways scroll, no page error but the old gateway's 400 for hours.
+
+Open:
+- Hour, live, once the gateway runs 33bacd5.
+- `since`/`until` are not used yet: Play still reads the whole history and cuts it in the browser. The
+  TS code is not regenerated for them.
+- A non-month bucket on the Overview goes to the repository as it stood then, rather than listing that
+  bucket's commits.
+- The duplicates still to fold: `city.tsx`'s own `Seg` and `EYEBROW`; the settings nav's active item
+  is still an inverted block.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -1733,3 +1804,4 @@ move into Settings.
   light and phone against the live serve. golang/example was removed by an early probe run and added
   again (new id).
 - 2026-11-24, chunk 21: a file's changes in the editor: a month click and Play on the time bar show that month's diff of the file (text: unified or split with folds and Prev/Next; anything else: Before and After cards with image previews), Show and Hide changes in the file header, `vs` on file routes, and three author-email leaks removed. 95 unit tests and the diff probes pass in dark, light and phone.
+- 2026-11-24, chunk 22: the time bar by year, month, day and hour (hour waits on the gateway restart with ahto's 33bacd5), a window with ‹ ›, a range by drag or Shift-click, Play of just the range, Zoom and Clear, bars on their own line on phones, one shared Seg and PICKED in parts.tsx instead of white toggles. 13 + 100 unit tests and the time bar probe pass in dark, light and phone.

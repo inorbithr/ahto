@@ -18,7 +18,7 @@ import {
 } from "react";
 import { formatCode } from "../code-route.ts";
 import { bytesText } from "../format.ts";
-import { Note, useSize } from "../parts.tsx";
+import { Note, PICKED, useSize } from "../parts.tsx";
 import { churn, groupUnder, languageOf, langTone, treemap, type FileStat } from "../workbench-data.ts";
 import { blobHref, join, num, People, useChanges, useFiles } from "./lenses.tsx";
 import { Kv, LeftPanel, RightPanel, Sec, type At } from "./workbench.tsx";
@@ -177,7 +177,7 @@ function Seg<T extends string>({
           className={cn(
             "h-[30px] truncate border-l px-1.5 text-[12.5px] whitespace-nowrap transition-colors first:border-l-0 disabled:opacity-40",
             value === o.id
-              ? "bg-[var(--tone-blue)]/12 text-[var(--tone-blue)]"
+              ? "bg-[var(--tone-blue)]/12 text-[var(--tone-blue)]" // PICKED, without its border inside the joined group
               : "text-foreground/80 hover:bg-accent",
           )}
         >
@@ -637,7 +637,7 @@ export default function City({ here }: { here: At }) {
                 className={cn(
                   "h-[26px] rounded-md border px-2.5 text-[12px] transition-colors",
                   show.has(kd)
-                    ? "bg-foreground text-background border-foreground"
+                    ? PICKED
                     : "text-muted-foreground hover:bg-accent",
                 )}
               >
@@ -963,8 +963,8 @@ export default function City({ here }: { here: At }) {
                     reset();
                   }}
                   className={cn(
-                    "h-[28px] rounded-md px-2.5 text-[12.5px] font-medium transition-colors",
-                    on ? "bg-foreground text-background" : "hover:bg-accent text-foreground/85",
+                    "h-[28px] rounded-md border px-2.5 text-[12.5px] font-medium transition-colors",
+                    on ? PICKED : "hover:bg-accent text-foreground/85 border-transparent",
                   )}
                 >
                   {l}

@@ -21,11 +21,11 @@ import { setSyncSchedule } from "../source.ts";
 import { syncOf, untilText } from "../sync.ts";
 import { NeedsYou } from "../needs-you.tsx";
 import { type Need, useNotifications } from "../notifications.tsx";
-import { Card, Dot, FIELD, GLASS, PageHead, Pill, Switch, outlineButton } from "../parts.tsx";
+import { Card, Dot, FIELD, GLASS, PageHead, Pill, Seg, Switch, outlineButton } from "../parts.tsx";
 import { ALL, EXTRA, type Pane, type PaneId, type SettingRow, matchesQuery, rowsFor, same, show, yamlOf } from "../settings-data.ts";
 import { THEME_KEY, setTheme, useTheme } from "../theme.ts";
 import { AboutCard, AboutSystem } from "./about.tsx";
-import { IntervalSelect, Seg, openAdd, plural, useLake } from "./lake.tsx";
+import { IntervalSelect, openAdd, plural, useLake } from "./lake.tsx";
 import { shortName } from "./workbench.tsx";
 
 /** What Reset layout clears: the keys devmode.ts, theme.ts and views/workbench.tsx write. */

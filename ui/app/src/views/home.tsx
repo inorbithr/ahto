@@ -10,11 +10,11 @@ import { type FormEvent, type ReactNode, useState } from "react";
 import { formatCode, overviewOf } from "../code-route.ts";
 import { bytesText } from "../format.ts";
 import { commitsIn, hotSpotsOf, latestOf, peopleOf, sizeOf, totalsOf, type RepoLake } from "../lake-data.ts";
-import { Avatar, EYEBROW, Note } from "../parts.tsx";
+import { Avatar, EYEBROW, Note, Seg } from "../parts.tsx";
 import { refreshSource } from "../source.ts";
 import { useReload } from "../pages.tsx";
 import { kindOf } from "../sync.ts";
-import { BTN, BTN_PRI, CHIP, Faces, RepoState, Seg, Spark, openAdd, plural, useLake } from "./lake.tsx";
+import { BTN, BTN_PRI, CHIP, Faces, RepoState, Spark, openAdd, plural, useLake } from "./lake.tsx";
 import { LakeSearch } from "./search.tsx";
 import { dayText, shortName } from "./workbench.tsx";
 
