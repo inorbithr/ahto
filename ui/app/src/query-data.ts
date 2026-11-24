@@ -250,7 +250,7 @@ export function explain(d: Design): Line[] {
   if (d.filters.length) out.push({ clause: "WHERE", text: `Keep only the rows where ${and(d.filters.map(filterWords))}.` });
   const keys = groupKeys(d);
   if (keys.length)
-    out.push({ clause: "GROUP BY", text: `Put rows with the same ${and(keys.map(pickWords))} together: one answer row per group.` });
+    out.push({ clause: "GROUP BY", text: `Put rows with the same ${and(keys.map((k) => pickWords(k).replace(/^the /, "")))} together: one answer row per group.` });
   else if (hasAgg(d)) out.push({ clause: "", text: "No grouping, so all the rows fold into one answer row." });
   const names = outputNames(d);
   const sorts = d.sorts.filter((o) => names.includes(o.key));

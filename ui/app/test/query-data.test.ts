@@ -158,6 +158,8 @@ test("explain says each clause in one plain line", () => {
   assert.equal(lines[0].text, "Show author_name and the number of rows.");
   assert.equal(lines[3].text, "Sort by commits, largest first.");
   assert.deepEqual(explain(EMPTY), []);
+  const month = explain(STARTERS[0].design).find((l) => l.clause === "GROUP BY");
+  assert.equal(month?.text, "Put rows with the same month of author_ts together: one answer row per group.");
 });
 
 test("dropping a column on a clause adds its table, and the column in the shape that clause wants", () => {
