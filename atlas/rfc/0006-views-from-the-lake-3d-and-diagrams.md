@@ -409,3 +409,62 @@ spike README ("World: an island in orbit") has the details and numbers. What mat
   of the frame area.
 - **Every program, including depth materials, belongs in the precompile**, or the first
   frame that shows a new kind of object stalls.
+
+### City v2 art pass (2026-11-24)
+
+An art pass on the world, then the owner's notes on its first draft: remove the giant planet,
+fit the island to the city instead of a flat disc with the city in a corner, lighten the dark,
+noisy buildings, and centre the city in the load view. The spike README ("Art pass") has the
+details and numbers. What matters for G1:
+
+- **A tint per folder makes the structure readable from afar.** Each top-level folder (a big
+  one split into its children) gets a muted OKLCH tint on its roofs and a little on its walls.
+  From the wide view the districts read at once, which the old tint by language did not do.
+  The palette leaves out orange-led hues so amber stays the one highlight.
+- **The backdrop should frame, not compete.** A large planet drew the eye away from the city;
+  space alone (stars, the galaxy band, a nebula, a small moon) does the job, with day and night
+  changing only the sun and the light.
+- **Fit the ground to the data.** The island now follows the union of the district plates,
+  so the city sits in its middle whatever the repo's shape, and the load view frames it.
+- **Lighting changes the measured flicker.** A strong rim light opposite the sun lit the shaded
+  side of facades enough to shimmer in the close street test (0 to 2,996 spike pixels per
+  frame); AO, shadows and bias were not the cause. Capping the rim at 0.35 brought it back to
+  0. Any light change needs the flicker run, not only a screenshot.
+- **The flicker metric needs a sky mask.** With space behind the city at every hour, a star
+  one pixel wide moving with the camera counts as a spike, so the day orbit number rose (5.6%
+  to 7.8% of the area) while the city itself flickered no more. The night orbit improved.
+- **Costs stayed flat.** 66 draw calls by day, 79 at night, 19.2M triangles, 60 fps orbit,
+  about 13 ms per frame unthrottled on a busy machine; the precompile now covers 50 programs.
+
+### Code planet: the city as a globe (2026-11-24)
+
+Asked (owner, 2026-11-24): what if the city were a globe you can turn and look into, shown as a
+design preview; then, on seeing the first draft without it: the build time-lapse must be there,
+so you watch the world get built week by week.
+
+Built: `atlas/spikes/0006-code-city/globe.html`, one self-contained three.js r128 page with
+sample data (eight folder names from the public golang/example repository, file counts and a
+made-up three-year history from 2 January 2023). It is not wired to `ahto` yet.
+
+- **The world:** a noise-shaped planet with seas, forests, hills and snow caps, clouds, an
+  atmosphere, a sun and stars. Each top-level folder is a round district of city blocks with
+  streets and parks; each building is a file. City lights come on on the night side.
+- **The time-lapse:** play and pause (Space), a week scrubber with the date and year ticks,
+  speed from one month to one year per second, files and districts built so far, the newest
+  district, and a button that hides the bar. A district is founded on its week and grows from
+  its core outward: forest clears, the ground turns to plaza, buildings rise over four weeks
+  with a warm glow and cranes on the tallest, then parks are planted and lights come on.
+  Labels and the legend follow the week.
+- **How:** one uniform (the week) drives every shader; each building, tree, light and ground
+  vertex carries its birth week (and a tree its clearing week) as an attribute. Scrubbing in
+  either direction costs nothing on the CPU, which is how city2 does it too. Only the cranes
+  are placed on the CPU, once per week, from blocks sorted by birth.
+- **Framing:** the drawing buffer follows the canvas size each frame (`setSize(w, h, false)`),
+  so the planet stays centred when the frame around the page changes size. The first draft
+  set pixel sizes once and sat off-centre in the artifact frame.
+- **Proof:** headless Chrome shots at 1440x900 and 390x844, weeks 3, 40, 90 and 155, landed on
+  a district at week 12 (cranes up) and at night; no page errors.
+
+Open: whether G1 keeps the flat island (better for reading streets and history at scale) or
+the planet (better as a first look and for a small repo), or offers both from the same data.
+

@@ -170,7 +170,8 @@ What was built, all in `city2.html`:
   the moon, and the sun with its corona (bright enough for the bloom to pick up). The sun is
   the key light and moves with the time of day (`setTod`); by day the stars dim, at night
   they are full. Stars are seeded points all round the dome, from blue-white to pale gold,
-  with a slow twinkle, hidden behind the moon and the planet. No amber in the backdrop. The
+  with a slow twinkle, hidden behind the moon and the planet (the art pass below removed the
+  planet and made the moon small). No amber in the backdrop. The
   dome sits on the far plane and draws after every opaque object, so only uncovered pixels pay
   for it; with `uEnv = 1` the same shader is the scene the environment map is baked from.
 - **The island.** One seeded polar mesh replaces the ground plane: a meadow under the city,
@@ -234,6 +235,121 @@ Folded rather than added:
 Bug fixed on the way: the island's triangles were wound inside out, so from above the
 inside of the rocky cone showed.
 
+### Art pass (2026-11-24)
+
+What was asked (coordinator brief, then the owner on the first draft): space behind the island
+at every hour, with stars, the galaxy band and a nebula, and day and night changing only the
+sun and the light; an island fitted to the city with the city framed in the middle; richer
+land (grass, forests, paths, a lake, a river, a waterfall with mist); layered rock with debris
+and crystals; lighter, varied buildings with a tint per district and varied roofs; a warm key,
+cool fill and rim light with a light grade; a 3/4 beauty view on load; and the same 60 fps,
+bench and flicker numbers. The owner then asked to remove the giant planet ("nothing big may
+replace it"), and to fix three things in the draft: the island was a flat green disc with the
+city crammed in a corner, the buildings were dark and noisy, and the city sat bottom-left in
+the frame.
+
+What was built, all in `city2.html`:
+
+- **Backdrop.** The planet and its rings are gone; the moon is small (angular radius 0.014).
+  Space is blue-violet black at every hour with a slow swell, teal, violet and rose nebulae
+  and one large violet nebula behind the default view. There is no sky colour any more: the
+  island has no air, so day and night move only the sun, its violet halo and the light. The
+  fog is thin and blue-violet. No amber anywhere in the backdrop.
+- **The island, refitted.** The rim now follows the union of the padded district plates (a
+  signed distance per angle, 720 bins), with a lake lobe and a forest lobe on opposite sides,
+  so the city sits in the middle of the island instead of in a corner. Relief rings in the
+  margin give hills and a shore. Grass mixes sage and olive fields, dry patches, damp
+  hollows and dry hilltops. Footpaths run from the city's edge to the lake shore, into the
+  forest and out to the rim. A far forest is painted on the ground as a canopy of crowns, from
+  the same cover value (`ISLE.forestK`) the trees grow from, so it reads as treetops from afar.
+- **Water.** The lake (a ragged disc) and the river are one mesh with shallows, deep water
+  and foam; the surface mirrors the baked space environment and the sun glints on the ripples.
+  The river ends in a waterfall over the rim: a bulging sheet of streaks, teal at the lip and
+  foam lower down, fraying into mist (fine spray at the lip, a slow cloud below).
+- **Rock.** Below the rim the cliff is layered: warm and cool strata with dark crevices,
+  bumped, and faintly lit from below so it reads against space. Loose rocks float around the
+  underside in the same material, with a few crystals growing out of them. A thin cool glow
+  hugs the island's outline from afar (a copy of the island grown by 45 and drawn from the
+  inside).
+- **Buildings.** Facades are lighter and vary by era: glass when new, then light concrete,
+  limestone, stucco and a little muted brick, with lobbies, cornices and crown bands. Roofs
+  vary by seed: gravel, membrane, green roof, standing-seam metal in the district tint, or
+  solar, with a parapet edge. Far facades average their windows and stay dimmer, which took the
+  noise out of the wide view. The plates and paving are lighter.
+- **Districts.** Every top-level folder is a district, and a folder holding over a third of
+  the files splits into its children, so the big one reads as several. Each district gets a
+  muted OKLCH tint (L 0.74, C 0.04 to 0.09) from a 12-hue palette with no orange-led hue, so
+  amber stays the only highlight. Walls take a little of the tint and roofs most of it, so the
+  districts read from the wide view. This replaces the old tint by language.
+- **Light.** A warm sun as the key (4 by day), a cool hemisphere fill kept low (0.16 + 0.42 by
+  day) with a warm-dark bounce from the land, and a cool rim light opposite the sun with no
+  shadow. Neutral tone mapping replaced ACES, which greyed and darkened the mids. A grade before
+  the tone map lifts shadows cool, warms highlights, adds a little colour and a soft vignette,
+  and blurs above and below the middle of the frame as the camera moves away (a tilt shift),
+  so the wide view reads as a miniature and the street stays sharp.
+- **Default view.** The page loads on a 3/4 beauty shot, camera at (-375, 650, 1615) looking at
+  (500, -30, 500), at time of day 0.34: a morning sun from the camera's left, so the facades it
+  sees are lit. The first draft loaded at 0.62, which was backlit.
+
+The rim light and the flicker test. With the rim at 0.15 + 0.75 by day, the street flicker
+view (time of day 0.6) went from 0 to 2,996 spike pixels per frame, 11% of the area. Turning
+off AO or shadows, or changing the shadow bias, did not help; hiding the rim light took it to
+0. By intensity: 0.23, 0.3 and 0.35 gave 0, 0.45 gave 2,147, 0.9 gave 2,996. At time of day
+0.34 it was 0 even at full rim. The rim now runs 0.1 + 0.25 by day (at most 0.35), and the
+street view is back to 0/1.
+
+Numbers. The machine was busy with other work (load 3.6 for the before run, 4.6 for the after
+run), so the frame times are noisier than usual.
+
+| Measure | Before (world pass) | After |
+| --- | --- | --- |
+| First frame | 440 ms | 518 ms |
+| Buffers | 87 ms | 182 ms |
+| Orbit | 60 fps | 60 fps (p50 and p95 16.7 ms) |
+| Pick p50 | 1.5 ms | 1.4 ms (p95 1.8) |
+| Unthrottled | 12.3 ms per frame | 12.9 ms per frame |
+| Whole history played | 59.9 fps | 57 to 59.9 fps (57 at load 4.6) |
+| Draw calls, day | 60 to 61 | 66 to 67 |
+| Draw calls, night | 73 to 74 | 79 to 80 |
+| Triangles | 19.1M | 19.2M |
+| Precompiled programs | 46 | 50 |
+
+Flicker (mean and p95 spike pixels per frame):
+
+| View | Before | After |
+| --- | --- | --- |
+| Orbit, day | 2,434/2,523 (5.6%) | 3,031/3,129 (7.8%) |
+| Orbit, night | 1,863/1,943 | 1,312/1,366 (4.2%) |
+| Playing | 10/54 | 24/125 |
+| Playing at night | 15/75 | 8/28 |
+| Playing close | 60/300 | 61/458 |
+| Day cycle | 262/1,168 | 421/1,407 |
+| Street | 0/1 | 0/1 |
+| Kerb (scratch view) | 12/20 | 50/73 (0.17%) |
+
+Why orbit by day rose: comparing the spike masks of the two pages, most of the new pixels are
+stars. The sky is now dark at every hour, and a star one pixel wide that moves with the camera
+counts as a spike, which is motion, not flicker. The rest is the forest hillside. The plates,
+lots and the near-city hot spots are the same as before, and the night orbit improved. Only
+three's output shader still links late.
+
+Folded rather than added:
+- The district tint replaces the language tint (one `aDist` attribute, one `uDist` palette).
+- `ISLE.forestK` is the one tree cover, shared by the forest and the canopy painted on the
+  ground.
+- One bump helper (`GLSL_BUMP`, three's surface-gradient bump with a height from the shader)
+  for the land, the rock and the water.
+- The floating rocks use the land material; the mist is a fourth kind in the existing smoke
+  particle pool; the island's glow and the rocks reuse the underside's shape function (`under()`).
+- The island's footprint is one signed distance to the union of the district plates.
+- The planet code is removed, not hidden.
+
+Bug fixed on the way: the island fit read the districts at depth 0, which is the root and not
+a plate, so it fell back to a disc; it now uses the shallowest depth that has plates.
+
+Shots (scratch only, not committed): before and after by day, by night, wide, the island, the
+kerb, and the default load view.
+
 ### Rough edges
 
 - Fix hot spots glow orange on roofs at night; that is the existing fix glow, not the brand
@@ -249,6 +365,15 @@ inside of the rocky cone showed.
   for bigger repos.
 - MediaRecorder WebM has no duration in its header, so some players show the length as
   unknown. Remux with ffmpeg if a player needs it.
+- At night the towers glow warm from a distance; the lit windows add up.
+- The bench's wide view (time of day 0.6) is backlit; the load view uses 0.34 for that reason.
+- The bench's street camera sits inside a building; the scratch kerb view is the useful close
+  view.
+- The orbit flicker metric counts stars moving across a dark sky; it needs a sky mask to
+  measure only the city.
+- The lot speckle (`step(0.72, vnoise)`) aliases at distance (it was there before the pass).
+- In early weeks (2008) the island is mostly an empty plate, since it is fitted to the final
+  city.
 
 ### How to rerun
 
