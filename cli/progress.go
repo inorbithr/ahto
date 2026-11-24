@@ -143,7 +143,7 @@ func (v *crawlView) end() {
 		v.out.println(v.fit(fmt.Sprintf("  %-8s %7s  %s", v.stage, duration(took), summary(v.last))))
 	} else {
 		log.Info().Str("input", v.input).Str("stage", v.stage).Int64("done", v.last.Done).Int64("total", v.last.Total).
-			Dur("took", took).Msg(v.last.Detail)
+			Str("took", duration(took)).Msg(v.last.Detail)
 	}
 	v.stage = ""
 }
