@@ -127,6 +127,51 @@ export async function getGateway(signal?: AbortSignal): Promise<Gateway> {
   return { health, info, services, at: Date.now() };
 }
 
+// ── Reads in flight ─────────────────────────────────────────────────────────
+// How many `useLoad` reads are running, so the time bar's Play can hold each stop until the view there has
+// drawn, at any speed (owner, 2026-11-24: "1x 2x 5x etc... to speed and fast forward"). Streams are not
+// counted: a watch never ends.
+
+let reading = 0;
+const settleWaiters = new Set<() => void>();
+const readsMoved = (d: number) => {
+  reading += d;
+  for (const w of [...settleWaiters]) w();
+};
+
+/** Counts `p` as a read in flight until it settles; gives back `p`. */
+export function trackRead<T>(p: Promise<T>): Promise<T> {
+  readsMoved(1);
+  return p.finally(() => readsMoved(-1));
+}
+
+/** How many reads are in flight now. */
+export const readsInFlight = () => reading;
+
+/** Resolves once no read has been in flight for `quietMs` (so a read that leads to the next, as a tree then
+ *  its stats, is not a pause), after `capMs` at most, or when `signal` aborts. */
+export function readsSettled(quietMs = 80, capMs = 10_000, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    let quiet: ReturnType<typeof setTimeout> | undefined;
+    const done = () => {
+      clearTimeout(quiet);
+      clearTimeout(cap);
+      settleWaiters.delete(check);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    const check = () => {
+      clearTimeout(quiet);
+      quiet = reading === 0 ? setTimeout(done, quietMs) : undefined;
+    };
+    const cap = setTimeout(done, capMs);
+    if (signal?.aborted) return done();
+    signal?.addEventListener("abort", done);
+    settleWaiters.add(check);
+    check();
+  });
+}
+
 /** One request, re-run when `key` changes and every `everyMs` when given. The last data is kept meanwhile. */
 export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>, key: string, everyMs?: number) {
   const [data, setData] = useState<T | null>(null);
@@ -139,8 +184,7 @@ export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>, key: strin
     let ctl = new AbortController();
     const run = () => {
       const c = ctl;
-      loader
-        .current(c.signal)
+      trackRead(loader.current(c.signal))
         .then((d) => {
           setData(d);
           setError(null);

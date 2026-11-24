@@ -2311,6 +2311,57 @@ Tested (2026-11-24, against the running UI on :8081 and the gateway on :8080):
   - No page errors in either.
 - `keel-check` passes.
 
+### Chunk 38: rail tooltips, and Play at 1×, 2×, 5× and 10× (2026-11-24)
+
+Asked (the owner, 2026-11-24, with screenshots of the left rail and of the time bar):
+- "it is not clear what this is so on hover some tooltip or something should happen here to make sure users
+  see it"
+- "We need 1x 2x 5x etc... too to speed and fast forward"
+
+Found (2026-11-24, `src/views/workbench.tsx` and `src/app.tsx` at 4fbf546, localhost):
+- The rail's icons had only a native `title` (the label, after the browser's own delay of about a second,
+  and never on keyboard focus); the explorer toggle had one too ("Hide the explorer (⌘B)"). Nothing said
+  what a page is for or that ⌥1 to ⌥9 open them.
+- Play stepped one bucket every 1500 ms (`PLAY_STEP_MS`), counted from when the stop was chosen, not from
+  when its view had drawn. On a big lake a stop could move on before its view had loaded, so a faster
+  step alone would skip frames nobody saw.
+- Every page read goes through `useLoad` in `src/api.ts`, so one counter there sees every read in flight.
+
+Decided:
+- One tooltip for the rail, portalled beside the icon: the page's name, its ⌥ key, a line on what it is
+  for, and a note when one applies (a sync waiting). It opens after 300 ms on a mouse, at once on keyboard
+  focus (`:focus-visible`), and moves to the next icon at once while one is open or just closed. Escape,
+  a click, scrolling and resizing close it. The link points at it with `aria-describedby`; the native
+  `title` goes, so two tips never show. The lens rail on a repository and the explorer toggle (⌘B) use the
+  same tip.
+- Play speeds 1×, 2×, 5× and 10× as a small radio group under Play. A stop shows for 1500 ms divided by the
+  speed, counted once the view there has drawn: Play waits until no read has been in flight for 80 ms
+  (at most 10 s), then holds the stop. Fast-forward therefore runs as fast as the lake answers and never
+  skips a frame. A change while playing applies to the next stop. The speed is kept in this browser
+  (`ahto.timebar.speed`); anything stored that is not a speed reads as 1×. The status says the speed
+  ("Playing 5× · 2016-08 · 025ccab").
+
+Built:
+- `src/views/workbench.tsx`: `useRailTip` and the `tip` on `RailLink`, the lens rail and the explorer
+  toggle; the speed control and the wait-then-hold step in `TimeBar`.
+- `src/app.tsx`: each lake page's rail item carries its line and note.
+- `src/api.ts`: `trackRead`, `readsInFlight` and `readsSettled`; `useLoad` counts its reads.
+- `src/workbench-data.ts`: `PLAY_SPEEDS`, `PLAY_STEP_MS`, `playStepMs` and `playSpeedOf`.
+- `test/reads.test.ts`, 4 tests.
+
+Tested (2026-11-24, localhost, 0x19/goesl):
+- `tsc` clean; 166 of 166 unit tests pass.
+- A Chrome probe (`rail-speed-probe.mjs`), 24 checks, at 1440×900 in dark and light, all pass:
+  - No tip before the wait, then the tip beside the icon with the name, a line and ⌥1. The next icon
+    swaps it at once, Escape closes it, every lake page has a line, Tab shows it and moves it along, and a
+    click hides it.
+  - The City lens shows its tip with ⌥5. The explorer toggle's tip says what it does, with ⌘B. No native
+    `title` is left.
+  - The speeds are a radio group with 1× picked. At 1× the stops were 1720 to 1730 ms apart. At 10× there
+    were 11 stops 260 to 360 ms apart (median 306 ms: the hold plus the time each view took to draw).
+  - The status names the speed. 10× survives a reload. Switching to 5× while playing sped up at the next
+    stop and kept playing. No page errors.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -2666,3 +2717,4 @@ move into Settings.
 - 2026-11-24, chunk 36: the canvas opens with nothing selected (first open, reload, a saved board, Back into the lens), so the helper waits for a click; the canvas goes full screen from a toolbar button or ⇧F (Esc leaves), with the toolbar, helper, Peek and key sheet inside and the page's background. 151 unit tests, keel-check, the new open probe (28 checks) and the keys, helper, canvas, signature and peek-and-rail probes pass in dark desktop and light phone.
 - 2026-11-24, deploy: the demo (Caddy serving /opt/ahto/ui) serves the UI built from ee795e8 (index-Cccf27kG.js), copied by ahto with `UI=1 scripts/deploy.sh` at 20:13Z. The open probe, pointed at the demo's golang/go src/sort canvas, passed all 28 checks at 1440 dark and 390 light: nothing selected on open, full screen by button and ⇧F, no page errors.
 - 2026-11-24, chunk 37: one stream client beside `call`: a WebSocket per tab on the gateway's /ws, shared by id, cancel on leaving a page, at most 64 calls with the rest waiting, closed when idle; SSE over the REST route when the socket will not open. WatchSnapshots rides it. HTTP and the unary routes are unchanged. The streaming rpcs for the big reads are asked of ahto. 162 unit tests and the stream probe pass on localhost.
+- 2026-11-24, chunk 38: the rail and the lens rail show a tooltip (the name, its ⌥ key and a line on what the page is for) after 300 ms on hover and at once on keyboard focus, swapping at once between icons; the explorer toggle has one too. Play runs at 1×, 2×, 5× or 10×, kept in this browser; each stop holds once its view has drawn, so fast-forward never skips a frame. 166 unit tests and a 24-check Chrome probe pass in dark and light.

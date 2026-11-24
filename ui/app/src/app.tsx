@@ -17,7 +17,7 @@ import { ActionsSlot, ShellEnd } from "./pages.tsx";
 import { PageBoundary, Switch } from "./parts.tsx";
 import { LakeLive } from "./views/code.tsx";
 import { LakeShell, LensAtLake, useLake } from "./views/lake.tsx";
-import { WorkbenchPage, type RailItem } from "./views/workbench.tsx";
+import { lensHint, WorkbenchPage, type RailItem } from "./views/workbench.tsx";
 import { FunctionsPage } from "./views/functions.tsx";
 import { HomePage } from "./views/home.tsx";
 import { SettingsPage } from "./views/settings.tsx";
@@ -53,6 +53,8 @@ type Ctx = { params: URLSearchParams; rest: string };
 type Fit = "self" | "full";
 type PageDef = {
   title: string;
+  /** One line on what the page shows, in the rail's tip; the lenses take theirs from the workbench. */
+  hint?: string;
   icon: ReactNode;
   fit: Fit | ((params: URLSearchParams) => Fit);
   render: (c: Ctx) => ReactNode;
@@ -61,15 +63,15 @@ type PageDef = {
 /** Every page, by the id in `#/<id>`. Add a page here and in NAV (or SIMPLE) to show it. The lenses
  *  (History to Canvas) belong to a repository: at the lake they open at the only one, or ask which. */
 const PAGES: Record<string, PageDef> = {
-  home: { title: "Home", icon: <House />, fit: "self", render: () => <HomePage /> },
-  code: { title: "Repositories", icon: <FolderGit2 />, fit: "full", render: ({ rest, params }) => <WorkbenchPage rest={rest} query={params.toString()} /> },
-  functions: { title: "Functions", icon: <SquareFunction />, fit: "self", render: ({ rest }) => <FunctionsPage rest={rest} /> },
+  home: { title: "Home", hint: "Where to start: what ahto does and what is in the lake", icon: <House />, fit: "self", render: () => <HomePage /> },
+  code: { title: "Repositories", hint: "Every repository in the lake: add one, sync it, open it", icon: <FolderGit2 />, fit: "full", render: ({ rest, params }) => <WorkbenchPage rest={rest} query={params.toString()} /> },
+  functions: { title: "Functions", hint: "Small WebAssembly programs that read the lake and give back rows", icon: <SquareFunction />, fit: "self", render: ({ rest }) => <FunctionsPage rest={rest} /> },
   history: { title: "History", icon: <History />, fit: "self", render: () => <LensAtLake lens="history" title="History" /> },
   query: { title: "Query", icon: <Database />, fit: "self", render: () => <LensAtLake lens="query" title="Query" /> },
   city: { title: "City", icon: <Building2 />, fit: "self", render: () => <LensAtLake lens="city" title="City" /> },
   security: { title: "Security", icon: <ShieldCheck />, fit: "self", render: () => <LensAtLake lens="security" title="Security" /> },
   canvas: { title: "Canvas", icon: <Shapes />, fit: "self", render: () => <LensAtLake lens="canvas" title="Canvas" /> },
-  settings: { title: "Settings", icon: <Settings />, fit: "self", render: ({ params }) => <SettingsPage pane={params.get("pane") ?? ""} /> },
+  settings: { title: "Settings", hint: "The lake and its sync, the look, the gateway, and About and system", icon: <Settings />, fit: "self", render: ({ params }) => <SettingsPage pane={params.get("pane") ?? ""} /> },
 };
 
 /** Developer mode's icon rail, as on the design (Home and Repositories, a line, the lenses; ⌥1… goes to
@@ -142,7 +144,8 @@ export function App() {
   const railItem = (id: string): RailItem => ({
     href: `#/${id}`,
     label: PAGES[id].title,
-    title: navMark[id]?.title ?? PAGES[id].title,
+    hint: PAGES[id].hint ?? lensHint(id),
+    note: navMark[id]?.title,
     icon: PAGES[id].icon,
     active: page === id,
     badge: navMark[id]?.badge,

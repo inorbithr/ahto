@@ -48,7 +48,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { useLoad } from "../api.ts";
+import { readsSettled, useLoad } from "../api.ts";
 import { AhtoMark } from "../brand.tsx";
 import {
   formatCode,
@@ -89,6 +89,10 @@ import {
   langTone,
   nextStop,
   outlineOf,
+  PLAY_SPEEDS,
+  playSpeedOf,
+  playStepMs,
+  type PlaySpeed,
   rangeOf,
   rangeText,
   snap,
@@ -193,6 +197,9 @@ const RAIL: { id: LensId; label: string; icon: ReactNode; hint: string }[] = [
     hint: "Build a diagram: click files, dig into functions, see what calls what",
   },
 ];
+
+/** A lens's line for the rail's tip, so the lake's rail (app.tsx) says the same of History to Canvas. */
+export const lensHint = (id: string): string | undefined => RAIL.find((l) => l.id === id)?.hint;
 
 const lensOf = (view: CodeRoute["view"]): LensId =>
   view === "tree" || view === "blob"
@@ -305,10 +312,10 @@ function Workbench({
   );
   const wide = lens === "code" || lens === "history";
   const blob = route.view === "blob" ? route : null;
-  const rail: RailItem[] = RAIL.map((l, i) => ({
+  const rail: RailItem[] = RAIL.map((l) => ({
     href: lensHref(l.id, repo, ref, route),
     label: l.label,
-    title: `${l.label}: ${l.hint} (⌥${i + 1})`,
+    hint: l.hint,
     icon: l.icon,
     active: lens === l.id,
   }));
@@ -398,7 +405,12 @@ function Workbench({
 export type RailItem = {
   href: string;
   label: string;
-  title?: string;
+  /** One line on what the page or lens shows, in the rail's tip under the label. */
+  hint?: string;
+  /** A line about the badge ("2 things wait on you here"), in the tip under the hint. */
+  note?: string;
+  /** The shortcut, as KeyHint writes it. Shell gives the rail's first nine ⌥1…⌥9 (useWorkbenchKeys). */
+  keys?: string;
   icon: ReactNode;
   active?: boolean;
   badge?: number;
@@ -413,11 +425,82 @@ export const SETTINGS: RailItem = { href: "#/settings", label: "Settings", icon:
 const RAIL_LINK =
   "text-muted-foreground hover:bg-accent hover:text-foreground relative flex size-10 shrink-0 items-center justify-center rounded-[10px] transition-colors [&_svg]:size-[18px] [&_svg]:stroke-[1.75]";
 
-function RailLink({ item, className }: { item: RailItem; className?: string }) {
+type TipAt = { item: RailItem; top: number; left: number };
+
+/** The rail's tip (owner, 2026-11-24: an icon alone "is not clear"; the browser's title came a second late and
+ *  was easy to miss): the label, a line on what the page shows, the badge's line and the shortcut, to the
+ *  right of the icon. A mouse opens it after 300 ms, and moving along the rail while one shows (or within
+ *  400 ms of it closing) moves it at once, as macOS's and VS Code's tooltips do; keyboard focus (:focus-visible)
+ *  opens it at once. Leaving, a press, Escape, a scroll or a resize closes it. It is fixed, so the rail's own
+ *  scroll cannot clip it, and it never takes the pointer. */
+function useRailTip() {
+  const [at, setAt] = useState<TipAt | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const closedAt = useRef(0);
+  const id = useId();
+  const hide = useCallback(() => {
+    clearTimeout(timer.current);
+    setAt((a) => (a && (closedAt.current = Date.now()), null));
+  }, []);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    if (!at) return;
+    const key = (e: KeyboardEvent) => e.key === "Escape" && hide();
+    addEventListener("scroll", hide, true);
+    addEventListener("resize", hide);
+    addEventListener("keydown", key);
+    return () => {
+      removeEventListener("scroll", hide, true);
+      removeEventListener("resize", hide);
+      removeEventListener("keydown", key);
+    };
+  }, [at, hide]);
+  const place = (el: Element, item: RailItem) => {
+    const r = el.getBoundingClientRect();
+    setAt({ item, left: r.right + 8, top: r.top + r.height / 2 });
+  };
+  /** The handlers for one anchor on the rail. */
+  const on = (item: RailItem) => ({
+    onPointerEnter: (e: React.PointerEvent) => {
+      if (e.pointerType !== "mouse") return;
+      clearTimeout(timer.current);
+      const el = e.currentTarget;
+      if (at || Date.now() - closedAt.current < 400) place(el, item);
+      else timer.current = setTimeout(() => place(el, item), 300);
+    },
+    onPointerLeave: (e: React.PointerEvent) => e.pointerType === "mouse" && hide(),
+    onPointerDown: hide,
+    onFocus: (e: React.FocusEvent) => e.currentTarget.matches(":focus-visible") && place(e.currentTarget, item),
+    onBlur: hide,
+    "aria-describedby": at?.item === item ? id : undefined,
+  });
+  const tip = at
+    ? createPortal(
+        <div
+          id={id}
+          role="tooltip"
+          data-rail-tip
+          style={{ left: at.left, top: at.top }}
+          className="bg-popover text-popover-foreground pointer-events-none fixed z-50 max-w-[260px] -translate-y-1/2 rounded-lg border px-3 py-2 text-left font-sans shadow-lg"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-[13px] font-semibold">{at.item.label}</span>
+            {at.item.keys ? <KeyHint combo={at.item.keys} /> : null}
+          </div>
+          {at.item.hint ? <p className="text-muted-foreground mt-0.5 text-[12px] leading-snug">{at.item.hint}</p> : null}
+          {at.item.note ? <p className="mt-1 text-[12px] leading-snug text-[var(--brand-amber)]">{at.item.note}</p> : null}
+        </div>,
+        document.body,
+      )
+    : null;
+  return { on, tip };
+}
+
+function RailLink({ item, className, tip }: { item: RailItem; className?: string; tip: ReturnType<typeof useRailTip> }) {
   return (
     <a
       href={item.href}
-      title={item.title ?? item.label}
+      {...tip.on(item)}
       aria-label={item.badge ? `${item.label}, ${item.badge} waiting` : item.label}
       aria-current={item.active ? "page" : undefined}
       className={cn(RAIL_LINK, item.active && "bg-accent text-foreground", className)}
@@ -480,6 +563,20 @@ export function Shell({
   const hasLeft = !!left || claims.left > 0;
   const showLeft = (explorer?.open ?? true) && hasLeft;
   const showRight = inspector ? inspector.open : claims.right > 0;
+  const tip = useRailTip();
+  // ⌥1…⌥9 go to the rail's links in order (useWorkbenchKeys, as both callers wire it).
+  const keyed = useMemo(() => rail.map((r, i) => (r.keys || i >= 9 ? r : { ...r, keys: `⌥${i + 1}` })), [rail]);
+  const explorerOpen = explorer?.open;
+  const explorerTip = useMemo<RailItem>(
+    () => ({
+      href: "",
+      label: `${explorerOpen ? "Hide" : "Show"} the explorer`,
+      hint: "The panel of folders and files beside the page",
+      keys: "⌘B",
+      icon: null,
+    }),
+    [explorerOpen],
+  );
   return (
     <Slots.Provider value={slots}>
       <div
@@ -499,7 +596,7 @@ export function Shell({
               <button
                 type="button"
                 onClick={explorer.toggle}
-                title={`${explorer.open ? "Hide" : "Show"} the explorer (⌘B)`}
+                {...tip.on(explorerTip)}
                 aria-label={`${explorer.open ? "Hide" : "Show"} the explorer`}
                 aria-pressed={explorer.open}
                 data-explorer-toggle
@@ -510,16 +607,17 @@ export function Shell({
               <hr className="my-1.5 w-6 shrink-0 border-t" />
             </div>
           ) : null}
-          {rail.map((item) => (
+          {keyed.map((item) => (
             <Fragment key={item.href + item.label}>
               {item.divider ? <hr className="my-1.5 w-6 shrink-0 border-t" /> : null}
-              <RailLink item={item} className={item.dim ? "opacity-35" : undefined} />
+              <RailLink item={item} tip={tip} className={item.dim ? "opacity-35" : undefined} />
             </Fragment>
           ))}
           {foot.map((item, i) => (
-            <RailLink key={item.href + item.label} item={item} className={i === 0 ? "mt-auto" : undefined} />
+            <RailLink key={item.href + item.label} item={item} tip={tip} className={i === 0 ? "mt-auto" : undefined} />
           ))}
         </nav>
+        {tip.tip}
         <div className="flex min-h-0 min-w-0">
           <aside
             aria-label="Panel"
@@ -1494,8 +1592,10 @@ const bucketLine = (m: Bucket, scale: Scale) => `${bucketText(m.start, scale)} �
 
 // ── The time bar and the status bar ─────────────────────────────────────────
 
-/** How long Play shows each stop before the next. */
-const PLAY_STEP_MS = 1500;
+/** Where the time bar keeps Play's speed in this browser. */
+const SPEED_KEY = "ahto.timebar.speed";
+/** The longest Play waits for a stop's view to draw before it moves on anyway. */
+const PLAY_DRAW_CAP_MS = 10_000;
 /** The narrowest a bar gets before the time bar shows a window of them, with ‹ › to move it. */
 const BAR_MIN_PX = 4;
 /** The time bar's scales, as words. */
@@ -1547,6 +1647,21 @@ function TimeBar({
   );
   const [hover, setHover] = useState<Bucket | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [speed, setSpeedState] = useState<PlaySpeed>(() => {
+    try {
+      return playSpeedOf(localStore()?.getItem(SPEED_KEY));
+    } catch {
+      return "1";
+    }
+  });
+  const setSpeed = (s: PlaySpeed) => {
+    setSpeedState(s);
+    try {
+      localStore()?.setItem(SPEED_KEY, s);
+    } catch {
+      /* kept for this page only */
+    }
+  };
   const [reading, setReading] = useState<number | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -1619,9 +1734,12 @@ function TimeBar({
       expect.current = `${ref}\u0000${here.path}`;
       travel(ref, vs);
     };
+    const drawn = new AbortController();
     void (async () => {
       try {
-        const all = await stopsFor();
+        // At a stop, the view there draws first (its reads settle), then it shows for the speed's time; so a
+        // fast speed is as fast as the lake answers and never skips a stop unseen.
+        const [all] = await Promise.all([stopsFor(), away ? readsSettled(80, PLAY_DRAW_CAP_MS, drawn.signal) : null]);
         if (gone) return;
         const was = away ? all.findIndex((s) => s.commit === here.ref) : -1;
         let i: number;
@@ -1660,7 +1778,7 @@ function TimeBar({
               }
             }
           },
-          away ? PLAY_STEP_MS : 0,
+          away ? playStepMs(speed) : 0,
         );
       } catch (e) {
         if (!gone) {
@@ -1671,9 +1789,10 @@ function TimeBar({
     })();
     return () => {
       gone = true;
+      drawn.abort();
       clearTimeout(timer);
     };
-  }, [playing, placeKey, at.data, range, scale]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [playing, placeKey, at.data, range, scale, speed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const play = () => {
     setFailed(null);
@@ -1760,9 +1879,9 @@ function TimeBar({
         : note
           ? note
           : away
-            ? `${playing ? "Playing · " : ""}${atText || "…"} · ${here.ref.slice(0, 7)}`
+            ? `${playing ? `Playing ${speed}× · ` : ""}${atText || "…"} · ${here.ref.slice(0, 7)}`
             : playing
-              ? "Playing…"
+              ? `Playing ${speed}×…`
               : range
                 ? rangeLine
                 : `Click a ${scale} to ${verb}, drag to select`;
@@ -1795,7 +1914,7 @@ function TimeBar({
           <span className="text-muted-foreground min-w-0 truncate text-[10.5px]">{here.path || "whole repository"}</span>
         </span>
       </div>
-      <div className="flex shrink-0 items-center">
+      <div className="flex shrink-0 flex-col items-center justify-center gap-1" data-play-speed={speed}>
         <button
           type="button"
           disabled={!hasBars || !tip}
@@ -1803,7 +1922,7 @@ function TimeBar({
           title={
             playing
               ? "Pause"
-              : `Play ${here.path || "the repository"} through ${range ? rangeText(range, scale) : "time"}, a ${scale} a step`
+              : `Play ${here.path || "the repository"} through ${range ? rangeText(range, scale) : "time"}, a ${scale} a step at ${speed}×`
           }
           aria-label={playing ? "Pause" : range ? "Play the range" : "Play through time"}
           aria-pressed={playing}
@@ -1814,6 +1933,17 @@ function TimeBar({
         >
           {playing ? <Pause className="size-3.5 fill-current" /> : <Play className="size-3.5 fill-current" />}
         </button>
+        <Seg
+          small
+          label="Play speed"
+          value={speed}
+          onChange={setSpeed}
+          options={PLAY_SPEEDS.map((s): [PlaySpeed, string, { title: string }] => [
+            s,
+            `${s}×`,
+            { title: `${s}×: each ${scale} shows for ${playStepMs(s) / 1000} s once it has drawn` },
+          ])}
+        />
       </div>
       <div className="order-last flex h-[58px] min-w-0 basis-full items-end gap-1 sm:order-none sm:h-auto sm:basis-0 sm:flex-1">
         {win && win.total > win.n ? (

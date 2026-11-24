@@ -170,6 +170,16 @@ export function nextStop(stops: Stop[], at: number, range?: Range | null): numbe
   return i < 0 ? stops.length : i;
 }
 
+/** Play's speeds (the owner's "1x 2x 5x etc... to speed and fast forward", 2026-11-24). */
+export const PLAY_SPEEDS = ["1", "2", "5", "10"] as const;
+export type PlaySpeed = (typeof PLAY_SPEEDS)[number];
+/** How long Play shows each stop at 1×, once the view there has drawn. */
+export const PLAY_STEP_MS = 1500;
+/** How long Play shows each stop at `speed`, after the view there has drawn. */
+export const playStepMs = (speed: PlaySpeed): number => Math.round(PLAY_STEP_MS / Number(speed));
+/** A speed read back from storage; anything else is 1×. */
+export const playSpeedOf = (v: string | null | undefined): PlaySpeed => (PLAY_SPEEDS as readonly string[]).includes(v ?? "") ? (v as PlaySpeed) : "1";
+
 /** Monthly buckets as the lake gives them (only months with commits) made continuous, with empty months
  *  as zeros, from the first month to `until` (default: the last month with commits). */
 export function fillMonths(buckets: Bucket[], until?: number): Month[] {
