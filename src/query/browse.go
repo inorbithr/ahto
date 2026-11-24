@@ -215,10 +215,16 @@ func (r *Repo) CrawledTips(ctx context.Context) ([]git.OID, error) {
 	return out, nil
 }
 
+// isRoot is whether path names the root of the repository: "", "/", "." or "./".
+func isRoot(path string) bool {
+	path = strings.Trim(path, "/")
+	return path == "" || path == "."
+}
+
 // pathFilter is the SQL condition that col is path or under it, with its two arguments.
 func pathFilter(col, path string) (string, []any) {
 	path = strings.TrimSuffix(path, "/")
-	if path == "" {
+	if isRoot(path) {
 		return "true", nil
 	}
 	return fmt.Sprintf("(%s = ? OR starts_with(%s, ?))", col, col), []any{path, path + "/"}
@@ -261,12 +267,10 @@ type CommitSummary struct {
 
 // History is the commits of the first-parent chain from head that change path (a file
 // or a directory), newest first, as `git log --no-renames --first-parent head -- path`.
+// The root ("", "/", "." or "./") is every commit of the chain, as `git log --first-parent head`.
 // after, when set, is the last commit of the previous page; limit 0 is every commit.
 // next is the last commit of this page when more follow.
 func (r *Repo) History(ctx context.Context, head git.OID, path, after string, limit int) (commits []CommitSummary, next string, err error) {
-	if strings.Trim(path, "/") == "" {
-		return nil, "", invalid("history takes one path: a file or a directory")
-	}
 	ch, start, release, err := r.chain(ctx, head)
 	if err != nil {
 		return nil, "", err
@@ -310,7 +314,7 @@ func (r *Repo) History(ctx context.Context, head git.OID, path, after string, li
 // position, ordered by it, with the columns commit_oid, author_ts, author_name, subject,
 // pos and author_email. History pages it, Activity counts it.
 func (r *Repo) touching(ch *chain, from int, path string) (string, []any) {
-	if strings.Trim(path, "/") == "" {
+	if isRoot(path) {
 		return `SELECT DISTINCT ON (ch.pos) c.commit_oid, c.author_ts, c.author_name, split_part(c.message, chr(10), 1), ch.pos, c.author_email
 FROM fp_chain ch JOIN commits c ON c.commit_oid = ch.commit_oid
 WHERE ch.chain = ? AND ch.pos > ?

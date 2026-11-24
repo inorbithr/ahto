@@ -330,6 +330,18 @@ func treeHistoryMatchGit(t *testing.T, f *fixtureServer) {
 	if _, err := f.srv.GetTree(ctx, &sourcev1.GetTreeRequest{Commit: head, Path: "no/such"}); status.Code(err) != codes.NotFound {
 		t.Errorf("GetTree of a missing path: %v, want NotFound", err)
 	}
+	// the root is every commit of the first-parent chain, however the client spells it
+	all := strings.Split(gittest.Git(t, f.w, "log", "--first-parent", "--format=%H", head), "\n")
+	for _, root := range []string{"", "/", ".", "./"} {
+		h, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Commit: head, Path: root, Limit: 1000})
+		var got []string
+		for _, s := range h.GetCommits() {
+			got = append(got, s.GetCommit())
+		}
+		if err != nil || !slices.Equal(got, all) {
+			t.Errorf("ListHistory of the root %q: %d commits, %v; git log has %d", root, len(got), err, len(all))
+		}
+	}
 	if _, err := f.srv.ListHistory(ctx, &sourcev1.ListHistoryRequest{Commit: head, Limit: 1001}); status.Code(err) != codes.InvalidArgument {
 		t.Errorf("ListHistory limit 1001: %v, want InvalidArgument", err)
 	}

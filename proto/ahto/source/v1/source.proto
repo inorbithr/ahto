@@ -353,7 +353,8 @@ message ListHistoryRequest {
   string repo = 1;
   // A full commit id to walk from; Resolve gives it.
   string commit = 2;
-  // A file or a directory.
+  // A file or a directory. The root ("", "/", "." or "./") lists every commit of the
+  // first-parent history.
   string path = 3;
   // The next_page_token of the previous page. Empty for the first page.
   string page_token = 4;
