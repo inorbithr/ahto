@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -21,7 +23,9 @@ type Derived struct {
 }
 
 // pathChangesQuery is the rows of path_changes for the changes whose commit `which`
-// holds (%[1]s, a condition on the changes aliased c), sorted by the table's key. commits,
+// holds (%[1]s, a condition on the changes aliased c), unsorted: derivePathChanges sorts
+// them in a second step, because the join's hash tables and the sort do not fit in
+// lake.limits.query_memory together on a large lake (study 0007). commits,
 // blobs and file_versions hold one row per key in a lake the crawl wrote, but each is
 // cut to one row per key here so every row of changes gives exactly one row. %[2]s
 // limits blobs and file_versions to the blobs of those changes when it appends.
@@ -47,8 +51,7 @@ LEFT JOIN m ON m.commit_oid = c.commit_oid
 LEFT JOIN b ON b.blob_oid = c.new_oid AND c.new_mode <> '160000'
 LEFT JOIN v ON v.blob_oid = c.new_oid AND v.mode = c.new_mode
   AND v.path IS NOT DISTINCT FROM c.path AND v.path_raw IS NOT DISTINCT FROM c.path_raw
-WHERE %[1]s
-ORDER BY c.path, c.path_raw, c.commit_oid`
+WHERE %[1]s`
 
 // Derive brings the read models up to date (atlas/rfc/0005, Built in chunks 2 and 3). It
 // adds to tree_files the root tree of each crawled ref tip that tree_files does not have
@@ -171,8 +174,15 @@ func derivePathChanges(ctx context.Context, l *lake.Lake, rebuild bool, have, wa
 	if rebuild {
 		which, only, have = "true", "", 0
 	}
-	d.Rows, err = mt.export(ctx, lake.TablePathChanges, "derive-"+lake.TablePathChanges,
-		fmt.Sprintf(pathChangesQuery, which, only), CompactFileBytes)
+	// The joined rows go to one unsorted file in the run's directory, which the publish or
+	// the abort removes; the export sorts that file on its own, so the sort can spill.
+	stage := filepath.Join(mt.e.dir, filepath.FromSlash(mt.r.Dir()), "derive-"+lake.TablePathChanges+"-unsorted.parquet")
+	if _, err = mt.e.db.ExportParquet(ctx, fmt.Sprintf(pathChangesQuery, which, only), stage, duckdb.ParquetOptions{}); err == nil {
+		d.Rows, err = mt.export(ctx, lake.TablePathChanges, "derive-"+lake.TablePathChanges,
+			fmt.Sprintf("SELECT * FROM %s ORDER BY %s", readParquet("", []string{stage}, false), sortKeys[lake.TablePathChanges]),
+			CompactFileBytes)
+		_ = os.Remove(stage)
+	}
 	if err == nil && have+d.Rows != want {
 		err = fmt.Errorf("query: %w: it would hold %d rows, changes holds %d", errMismatch, have+d.Rows, want)
 	}
