@@ -583,6 +583,59 @@ Known gaps:
 - Below `xl` (1280 px) the inspector is hidden by design, so the toggle is hidden too.
 - The ref input shows the full SHA, cut off at the end. The short commit sits next to it.
 
+### Chunk 10: every page in the workbench window (2026-11-24, 612f19b)
+
+What was asked (owner, 2026-11-24, with a screenshot of `#/code`): clicking Repositories still
+showed the old page in the old frame. Every page should get the layout the golang/example
+workbench already has.
+
+What was found:
+- Only routes at a repository had moved to the workbench `Shell` (views/workbench.tsx).
+- Every other page still rendered in the old `Frame`, with its sidebar (`sidebar.tsx`), the nav
+  model (`nav.tsx` and `nav-layout.ts`) and a plain table of repositories in `code.tsx`.
+- That gave two shells, two navigations and two lists of repositories.
+
+What was decided and built:
+- One window for everything.
+  - New file: `views/lake.tsx`, with `LakeShell`. It reuses `Shell`, `TopBar`, `StatusFooter`,
+    `LakeDot`, `Bars`, `UpkeepPill`, `useMonths` and `useWorkbenchKeys` from the workbench.
+  - It gives every page outside a repository the d-Main frame:
+    - a "Local lake" picker and ⌘K "Go to a repository or a page" in the top bar;
+    - a 56 px icon rail of the app's pages (⌥1–6), with About and Settings at its foot;
+    - a Repositories panel on the left;
+    - a status bar reading "lake in sync · N repositories · snapshot".
+- The Repositories panel follows d-Main.
+  - Each row shows a dot, the name and the commit count, then a line sparkline of the last 36
+    months, then "branch · sha · N files".
+  - The "Add a Git repository…" card sits at the panel's foot and shows `ahto crawl <url or path>`,
+    because there is no add RPC yet.
+  - VIEWS and PINNED are not built: the lake has no data for them yet.
+- `#/code` is now `LakeRepos`: one card per repository with branch, sha, files, snapshot, months
+  as bars, commit count, upkeep pill and last active.
+- Every number comes from the lake: `GetActivity` months, `FindFiles` totals and `commitOf HEAD`.
+- ⌘K at the lake: the workbench's `GoToFile` is folded into a generic `Finder`. The lake's
+  `GoToPlace` uses the same `Finder`.
+- On a phone-width screen the ⌘K box shrinks to its search icon, so it no longer overlaps the
+  bar's end controls.
+- Removed:
+  - `sidebar.tsx`, `nav.tsx`, `nav-layout.ts` and `test/nav-layout.test.ts` (6 tests);
+  - the old `Repositories()` table in `code.tsx`.
+  - Settings' reset still clears the old `ahto.nav.v1` and `ahto.sidebar` keys.
+- Duplicates folded: two shells became one; two repository lists became one; two finders became
+  one.
+
+Tests:
+- `tsc` is clean.
+- `mise run ui:check`: 40 pass. The 6 that were dropped went with the nav model.
+- `mise run ui:build` is green.
+- Shots in the session's `scratchpad/shots/`: `lake-code.png`, `lake-home.png`,
+  `lake-settings.png`, `lake-repo.png` (golang/example unchanged), `lake-code-light.png` and
+  `lake-code-narrow.png` (420 px).
+
+Known gaps:
+- The "+" and "Local lake" picker lead to `#/code`. There is no add RPC and no second lake yet.
+- The sparkline colour is `--tone-blue`, the same as the bars.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -830,3 +883,6 @@ client and two reach it through the genkit and langchaingo plugins. Counts now m
 - 2026-11-24: server restarted by the owner; real data flows. Chunk 9 (c1b95cd) adds the
   collapsible inspector (⌘J), the folder inspector, the one-group ref picker, indented code
   blocks in Markdown and year labels that fit.
+- 2026-11-24: chunk 10 (612f19b): every page now runs in the workbench window, with the Local
+  lake picker, the Repositories panel from d-Main and the lake status bar. The old frame,
+  sidebar and nav are deleted.
