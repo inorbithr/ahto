@@ -232,6 +232,19 @@ func (e *Engine) SQL(ctx context.Context, q string, args ...any) (Result, error)
 	return res, dbError(err)
 }
 
+// Each runs q like SQL but hands fn one row at a time, in order, and keeps none of them,
+// so a stream can send the first rows before DuckDB has read the last. An error from fn
+// stops the query and is returned.
+func (e *Engine) Each(ctx context.Context, q string, args []any, fn func(row []any) error) error {
+	rows, err := e.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return dbError(err)
+	}
+	defer func() { _ = rows.Close() }()
+	_, err = scan(rows, fn)
+	return dbError(err)
+}
+
 // dbError is a DuckDB error as a *duckdb.SQLError, which reads as DuckDB's own text when
 // the engine gives its errors as JSON (LockDown); any other error as it is.
 func dbError(err error) error {
@@ -329,11 +342,25 @@ func (e *Engine) Export(ctx context.Context, q, path, format, compression string
 }
 
 func collect(rows *sql.Rows) (Result, error) {
-	cols, err := rows.Columns()
+	var res Result
+	cols, err := scan(rows, func(row []any) error {
+		res.Rows = append(res.Rows, row)
+		return nil
+	})
 	if err != nil {
 		return Result{}, err
 	}
-	res := Result{Columns: cols}
+	res.Columns = cols
+	return res, nil
+}
+
+// scan hands fn each row of rows, each cell as database/sql scans it into any, and returns
+// the column names.
+func scan(rows *sql.Rows, fn func(row []any) error) ([]string, error) {
+	cols, err := rows.Columns()
+	if err != nil {
+		return nil, err
+	}
 	for rows.Next() {
 		cells := make([]any, len(cols))
 		ptrs := make([]any, len(cols))
@@ -341,11 +368,13 @@ func collect(rows *sql.Rows) (Result, error) {
 			ptrs[i] = &cells[i]
 		}
 		if err := rows.Scan(ptrs...); err != nil {
-			return Result{}, err
+			return nil, err
 		}
-		res.Rows = append(res.Rows, cells)
+		if err := fn(cells); err != nil {
+			return nil, err
+		}
 	}
-	return res, rows.Err()
+	return cols, rows.Err()
 }
 
 // Table is a lake table as query tables prints it, counted from the manifest.

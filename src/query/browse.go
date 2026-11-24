@@ -315,6 +315,33 @@ func (r *Repo) History(ctx context.Context, head git.OID, path, after string, li
 	return commits, next, nil
 }
 
+// ChangeCount is how many files a commit changed against its first parent, as Commit
+// lists them, and how many of those it added and deleted.
+type ChangeCount struct {
+	Changed, Added, Deleted int64
+}
+
+// ChangeCounts is the ChangeCount of each of commits that the lake holds changes for.
+// changes is sorted by commit, so this reads only the row groups of those commits.
+func (r *Repo) ChangeCounts(ctx context.Context, commits []string) (map[string]ChangeCount, error) {
+	out := make(map[string]ChangeCount, len(commits))
+	if len(commits) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(commits))
+	for i, c := range commits {
+		args[i] = c
+	}
+	q := `SELECT commit_oid, count(*), count(*) FILTER (WHERE status = 'A'), count(*) FILTER (WHERE status = 'D')
+FROM (SELECT DISTINCT commit_oid, status, path, path_raw FROM changes WHERE commit_oid IN (?` + strings.Repeat(", ?", len(commits)-1) + `))
+GROUP BY commit_oid`
+	err := r.e.Each(ctx, q, args, func(row []any) error {
+		out[row[0].(string)] = ChangeCount{Changed: row[1].(int64), Added: row[2].(int64), Deleted: row[3].(int64)}
+		return nil
+	})
+	return out, err
+}
+
 // touching is the query of the commits of chain ch after position from that change path,
 // a file or a directory, or of every commit of the chain when path is empty: one row per
 // position, ordered by it, with the columns commit_oid, author_ts, author_name, subject,

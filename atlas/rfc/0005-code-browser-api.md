@@ -1397,3 +1397,61 @@ Not done:
   like before.
 - The CLI's query command does not lock its engine down, so it prints DuckDB's text without
   a position.
+
+## Streams for the boards: StreamFileStats and StreamHistory (built 2026-11-24)
+
+Asked (owner, 2026-11-24, relayed by the UI session): "http refreshes are OUT of the
+question ... stream the bytes, build on the fly, especially time-lapse and changes". The UI
+pages over the kernel were slow because the client fanned out many unary calls: ListFileStats
+caps at 1000 files, ListHistory at 1000 commits a page, and the changes of each commit took
+a GetCommit. The UI session listed six streams; every unary route stays.
+
+Found (2026-11-24):
+
+- The gateway already serves any server-streaming rpc that has a GET mapping as
+  server-sent events (`src/protocol/http.go`): `event: message` per message, then
+  `event: end`, or `event: error` with the problem body. It reads the first message before
+  any header, so a bad argument is a plain 400. `/ws` carries the same streams. The 100
+  item, 10 s cap of `protocol.streams` applies to MCP, JSON-RPC and GraphQL only.
+- `query.Engine.SQL` collected every row before it returned, so a stream built on it would
+  still wait for the last file.
+- `changes` holds changes against the first parent only (`src/crawl/changes.go`: parent_idx
+  is 0, NULL for a root commit) and is sorted by commit, so counting a page of commits reads
+  only their row groups.
+
+Decided and built (the order agreed with the UI session: these two, then ListFolders and
+`crawl --sync-every`, then StreamTimeLapse and StreamActivity, then StreamQuery and the
+two job watches):
+
+- `query.Engine.Each` hands one row at a time to a callback and keeps none; `collect` and
+  `Each` share `scan`. `Repo.EachFileStat` streams the rows of the FileStats query, each
+  with its `count(*) OVER ()` total; `FileStats` collects through it, so the two cannot
+  differ.
+- `Repo.ChangeCounts`: changed, added and deleted per commit for a list of commits, from
+  the same distinct rows GetCommit lists.
+- Proto (`ahto.source.v1`):
+  - `StreamFileStats`, `GET /v1/source/files/stats/stream`: repo, commit, path, chunk
+    (2000 when 0, at most 5000). Each message: files, sent, total; the last has done set,
+    with or without files.
+  - `StreamHistory`, `GET /v1/source/history/stream`: repo, commit, path, since, until,
+    chunk (500 when 0, at most 2000). Each message: `HistoryCommit` values (a
+    `CommitSummary` with changed, added, deleted), sent, done. Newest first; it pages
+    `Repo.History` and counts each page.
+- `src/source/streams.go`: both handlers, `chunkArg`, and `fileStat`, which ListFileStats
+  now uses too (it was written out inline). A stream holds the lake state for its whole
+  run, like WatchSnapshots, and stops when the client goes or the server shuts down.
+  Public mode hides emails as in ListHistory. The streams are not cached.
+
+Tests (`CGO_ENABLED=1 go test -tags duckdb_arrow ./src/...`, all pass, 2026-11-24):
+
+- `TestStreams` (`src/source/streams_test.go`), on a derived and a plain lake, over REST:
+  the streamed files equal ListFileStats for the root, a directory and a missing path, in
+  chunks of 2 and the default; sent and total add up and only the last message is done.
+  The streamed commits equal ListHistory for three paths in chunks of 4, and each commit's
+  counts equal `git diff-tree -r --no-renames --name-status` against its first parent
+  (`--root` for the root commit), across a `--no-ff` merge and a commit that deletes a
+  file. A chunk out of range is a 400.
+- `TestPublicHidesEmails` also reads the history stream in public mode.
+
+Not done yet: StreamTimeLapse, StreamActivity, StreamQuery, WatchSyncJobs and
+WatchFunctionRuns, in that order.

@@ -48,6 +48,8 @@ const (
 	SourceService_RunQuery_FullMethodName         = "/ahto.source.v1.SourceService/RunQuery"
 	SourceService_GetBlame_FullMethodName         = "/ahto.source.v1.SourceService/GetBlame"
 	SourceService_WatchSnapshots_FullMethodName   = "/ahto.source.v1.SourceService/WatchSnapshots"
+	SourceService_StreamFileStats_FullMethodName  = "/ahto.source.v1.SourceService/StreamFileStats"
+	SourceService_StreamHistory_FullMethodName    = "/ahto.source.v1.SourceService/StreamHistory"
 	SourceService_AddRepository_FullMethodName    = "/ahto.source.v1.SourceService/AddRepository"
 	SourceService_SyncRepository_FullMethodName   = "/ahto.source.v1.SourceService/SyncRepository"
 	SourceService_RemoveRepository_FullMethodName = "/ahto.source.v1.SourceService/RemoveRepository"
@@ -131,6 +133,15 @@ type SourceServiceClient interface {
 	// Streams the state of the lake: first the current one, then one message each time a
 	// crawl publishes. A page that receives one resolves its refs again.
 	WatchSnapshots(ctx context.Context, in *WatchSnapshotsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchSnapshotsResponse], error)
+	// Streams every file of the tree of a commit under a path, by path, with the fields of
+	// ListFileStats, in chunks, as DuckDB reads them: the first chunk arrives before the
+	// last file is read. Each message says how many files were sent and how many there are;
+	// the last one has done set. Over REST it is a server-sent event stream.
+	StreamFileStats(ctx context.Context, in *StreamFileStatsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamFileStatsResponse], error)
+	// Streams the commits ListHistory lists, newest first, every page of them, each with
+	// how many files it changed, added and deleted against its first parent. The last
+	// message has done set. Over REST it is a server-sent event stream.
+	StreamHistory(ctx context.Context, in *StreamHistoryRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamHistoryResponse], error)
 	// Adds a repository from a git URL, or from a folder on the machine the server runs on,
 	// as `ahto crawl` does. It checks the input, queues the crawl and returns the job at
 	// once; GetSyncJob follows it. A URL the lake has already syncs that repository. A folder
@@ -330,6 +341,44 @@ func (c *sourceServiceClient) WatchSnapshots(ctx context.Context, in *WatchSnaps
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type SourceService_WatchSnapshotsClient = grpc.ServerStreamingClient[WatchSnapshotsResponse]
 
+func (c *sourceServiceClient) StreamFileStats(ctx context.Context, in *StreamFileStatsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamFileStatsResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &SourceService_ServiceDesc.Streams[1], SourceService_StreamFileStats_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[StreamFileStatsRequest, StreamFileStatsResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type SourceService_StreamFileStatsClient = grpc.ServerStreamingClient[StreamFileStatsResponse]
+
+func (c *sourceServiceClient) StreamHistory(ctx context.Context, in *StreamHistoryRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamHistoryResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &SourceService_ServiceDesc.Streams[2], SourceService_StreamHistory_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[StreamHistoryRequest, StreamHistoryResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type SourceService_StreamHistoryClient = grpc.ServerStreamingClient[StreamHistoryResponse]
+
 func (c *sourceServiceClient) AddRepository(ctx context.Context, in *AddRepositoryRequest, opts ...grpc.CallOption) (*AddRepositoryResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(AddRepositoryResponse)
@@ -465,6 +514,15 @@ type SourceServiceServer interface {
 	// Streams the state of the lake: first the current one, then one message each time a
 	// crawl publishes. A page that receives one resolves its refs again.
 	WatchSnapshots(*WatchSnapshotsRequest, grpc.ServerStreamingServer[WatchSnapshotsResponse]) error
+	// Streams every file of the tree of a commit under a path, by path, with the fields of
+	// ListFileStats, in chunks, as DuckDB reads them: the first chunk arrives before the
+	// last file is read. Each message says how many files were sent and how many there are;
+	// the last one has done set. Over REST it is a server-sent event stream.
+	StreamFileStats(*StreamFileStatsRequest, grpc.ServerStreamingServer[StreamFileStatsResponse]) error
+	// Streams the commits ListHistory lists, newest first, every page of them, each with
+	// how many files it changed, added and deleted against its first parent. The last
+	// message has done set. Over REST it is a server-sent event stream.
+	StreamHistory(*StreamHistoryRequest, grpc.ServerStreamingServer[StreamHistoryResponse]) error
 	// Adds a repository from a git URL, or from a folder on the machine the server runs on,
 	// as `ahto crawl` does. It checks the input, queues the crawl and returns the job at
 	// once; GetSyncJob follows it. A URL the lake has already syncs that repository. A folder
@@ -542,6 +600,12 @@ func (UnimplementedSourceServiceServer) GetBlame(context.Context, *GetBlameReque
 }
 func (UnimplementedSourceServiceServer) WatchSnapshots(*WatchSnapshotsRequest, grpc.ServerStreamingServer[WatchSnapshotsResponse]) error {
 	return status.Error(codes.Unimplemented, "method WatchSnapshots not implemented")
+}
+func (UnimplementedSourceServiceServer) StreamFileStats(*StreamFileStatsRequest, grpc.ServerStreamingServer[StreamFileStatsResponse]) error {
+	return status.Error(codes.Unimplemented, "method StreamFileStats not implemented")
+}
+func (UnimplementedSourceServiceServer) StreamHistory(*StreamHistoryRequest, grpc.ServerStreamingServer[StreamHistoryResponse]) error {
+	return status.Error(codes.Unimplemented, "method StreamHistory not implemented")
 }
 func (UnimplementedSourceServiceServer) AddRepository(context.Context, *AddRepositoryRequest) (*AddRepositoryResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method AddRepository not implemented")
@@ -863,6 +927,28 @@ func _SourceService_WatchSnapshots_Handler(srv interface{}, stream grpc.ServerSt
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type SourceService_WatchSnapshotsServer = grpc.ServerStreamingServer[WatchSnapshotsResponse]
 
+func _SourceService_StreamFileStats_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(StreamFileStatsRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(SourceServiceServer).StreamFileStats(m, &grpc.GenericServerStream[StreamFileStatsRequest, StreamFileStatsResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type SourceService_StreamFileStatsServer = grpc.ServerStreamingServer[StreamFileStatsResponse]
+
+func _SourceService_StreamHistory_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(StreamHistoryRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(SourceServiceServer).StreamHistory(m, &grpc.GenericServerStream[StreamHistoryRequest, StreamHistoryResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type SourceService_StreamHistoryServer = grpc.ServerStreamingServer[StreamHistoryResponse]
+
 func _SourceService_AddRepository_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(AddRepositoryRequest)
 	if err := dec(in); err != nil {
@@ -1067,6 +1153,16 @@ var SourceService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "WatchSnapshots",
 			Handler:       _SourceService_WatchSnapshots_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "StreamFileStats",
+			Handler:       _SourceService_StreamFileStats_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "StreamHistory",
+			Handler:       _SourceService_StreamHistory_Handler,
 			ServerStreams: true,
 		},
 	},

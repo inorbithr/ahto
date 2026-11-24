@@ -86,26 +86,34 @@ type FileStat struct {
 
 // FileStats is the first limit rows of StatsQuery and how many there are in all.
 func (r *Repo) FileStats(ctx context.Context, commit git.OID, path string, limit int) ([]FileStat, int64, error) {
+	var out []FileStat
+	var total int64
+	err := r.EachFileStat(ctx, commit, path, limit, func(f FileStat, n int64) error {
+		out, total = append(out, f), n
+		return nil
+	})
+	return out, total, err
+}
+
+// EachFileStat hands fn the rows of StatsQuery one at a time, by path, each with how many
+// rows there are in all: the first limit of them, every one when limit is 0.
+func (r *Repo) EachFileStat(ctx context.Context, commit git.OID, path string, limit int, fn func(f FileStat, total int64) error) error {
 	n, err := r.StatsQuery(ctx, commit, path)
 	if err != nil {
-		return nil, 0, err
+		return err
 	}
 	defer n.Release()
-	res, err := r.e.SQL(ctx, `SELECT *, count(*) OVER () FROM (`+n.SQL+`) ORDER BY path LIMIT ?`, append(n.Args, limit)...)
-	if err != nil {
-		return nil, 0, err
+	q, args := `SELECT *, count(*) OVER () FROM (`+n.SQL+`) ORDER BY path`, n.Args
+	if limit > 0 {
+		q, args = q+" LIMIT ?", append(args, limit)
 	}
-	var total int64
-	out := make([]FileStat, 0, len(res.Rows))
-	for _, row := range res.Rows {
-		out = append(out, FileStat{
+	return r.e.Each(ctx, q, args, func(row []any) error {
+		return fn(FileStat{
 			Path: row[0].(string), Kind: row[1].(string), Size: integer(row[2]), Lines: integer(row[3]),
 			Language: text(row[4]), Commits: row[5].(int64), Authors: row[6].(int64),
 			LastCommit: text(row[7]), LastTime: integer(row[8]), Role: roleOf(row[9]),
-		})
-		total = row[10].(int64)
-	}
-	return out, total, nil
+		}, row[10].(int64))
+	})
 }
 
 // owners is the authors of the commits of chain ch from position start on that change

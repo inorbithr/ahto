@@ -29,6 +29,7 @@ func TestPublicHidesEmails(t *testing.T) {
 	routes := []string{
 		"/v1/source/commit?" + url.Values{"repo": {repo}, "commit": {head}}.Encode(),
 		"/v1/source/history?" + url.Values{"repo": {repo}, "commit": {head}}.Encode(),
+		"/v1/source/history/stream?" + url.Values{"repo": {repo}, "commit": {head}}.Encode(),
 		"/v1/source/tree?" + url.Values{"repo": {repo}, "commit": {head}, "path": {"net"}}.Encode(),
 		"/v1/source/file?" + url.Values{"repo": {repo}, "commit": {head}, "path": {"net/openConn.go"}}.Encode(),
 		"/v1/source/authors?" + url.Values{"repo": {repo}, "commit": {head}}.Encode(),

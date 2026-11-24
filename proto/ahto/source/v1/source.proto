@@ -143,6 +143,21 @@ service SourceService {
     option (google.api.http) = {get: "/v1/source/snapshots/watch"};
   }
 
+  // Streams every file of the tree of a commit under a path, by path, with the fields of
+  // ListFileStats, in chunks, as DuckDB reads them: the first chunk arrives before the
+  // last file is read. Each message says how many files were sent and how many there are;
+  // the last one has done set. Over REST it is a server-sent event stream.
+  rpc StreamFileStats(StreamFileStatsRequest) returns (stream StreamFileStatsResponse) {
+    option (google.api.http) = {get: "/v1/source/files/stats/stream"};
+  }
+
+  // Streams the commits ListHistory lists, newest first, every page of them, each with
+  // how many files it changed, added and deleted against its first parent. The last
+  // message has done set. Over REST it is a server-sent event stream.
+  rpc StreamHistory(StreamHistoryRequest) returns (stream StreamHistoryResponse) {
+    option (google.api.http) = {get: "/v1/source/history/stream"};
+  }
+
   // Adds a repository from a git URL, or from a folder on the machine the server runs on,
   // as `ahto crawl` does. It checks the input, queues the crawl and returns the job at
   // once; GetSyncJob follows it. A URL the lake has already syncs that repository. A folder
@@ -600,6 +615,42 @@ message ListHistoryResponse {
   string next_page_token = 2;
 }
 
+// StreamHistoryRequest is the input of StreamHistory.
+message StreamHistoryRequest {
+  // The repository id or name. Optional when the lake has one repository.
+  string repo = 1;
+  // A full commit id to walk from; Resolve gives it.
+  string commit = 2;
+  // A file or a directory, as in ListHistory. The root streams every commit of the
+  // first-parent history.
+  string path = 3;
+  // The window on author time, as in ListHistory. Open when unset.
+  google.protobuf.Timestamp since = 4;
+  google.protobuf.Timestamp until = 5;
+  // The most commits in one message: 500 when 0, at most 2000.
+  int32 chunk = 6;
+}
+
+// HistoryCommit is a commit of StreamHistory with how much it changed.
+message HistoryCommit {
+  CommitSummary commit = 1;
+  // The files the commit changed against its first parent, and how many of them it
+  // added and deleted. A root commit counts against the empty tree.
+  int64 changed = 2;
+  int64 added = 3;
+  int64 deleted = 4;
+}
+
+// StreamHistoryResponse is one message of StreamHistory.
+message StreamHistoryResponse {
+  // The next commits, newest first along the first-parent chain.
+  repeated HistoryCommit commits = 1;
+  // The commits sent so far, these included.
+  int64 sent = 2;
+  // Set on the last message; it may carry no commits.
+  bool done = 3;
+}
+
 // GetCommitRequest is the input of GetCommit.
 message GetCommitRequest {
   // The repository id or name. Optional when the lake has one repository.
@@ -775,6 +826,30 @@ message FileStat {
   // deploy, data, asset, generated, vendor or other. The crawl tags it (src/filerole);
   // the first rule that holds wins, so a Dockerfile is build and a test's JSON is test.
   string role = 10;
+}
+
+// StreamFileStatsRequest is the input of StreamFileStats.
+message StreamFileStatsRequest {
+  // The repository id or name. Optional when the lake has one repository.
+  string repo = 1;
+  // A full commit id; Resolve gives it.
+  string commit = 2;
+  // A directory to stream the files under. Empty streams every file.
+  string path = 3;
+  // The most files in one message: 2000 when 0, at most 5000.
+  int32 chunk = 4;
+}
+
+// StreamFileStatsResponse is one message of StreamFileStats.
+message StreamFileStatsResponse {
+  // The next files, by path.
+  repeated FileStat files = 1;
+  // The files sent so far, these included.
+  int64 sent = 2;
+  // Every file under the path. 0 until the first file is read.
+  int64 total = 3;
+  // Set on the last message; it may carry no files.
+  bool done = 4;
 }
 
 // ListAuthorsRequest is the input of ListAuthors.

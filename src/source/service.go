@@ -205,7 +205,6 @@ func (s *Server) GetActivity(ctx context.Context, req *sourcev1.GetActivityReque
 	})
 }
 
-// limitArg is the size of a page: defaultLimit for 0, at most maxLimit.
 // rangeArg is the author-time window of since and until; an unset end is open.
 func rangeArg(since, until *timestamppb.Timestamp) (query.Range, error) {
 	var rg query.Range
@@ -225,6 +224,7 @@ func rangeArg(since, until *timestamppb.Timestamp) (query.Range, error) {
 	return rg, nil
 }
 
+// limitArg is the size of a page: defaultLimit for 0, at most maxLimit.
 func limitArg(limit int32) (int, error) {
 	switch {
 	case limit == 0:
