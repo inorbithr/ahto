@@ -149,7 +149,7 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 		Files: files,
 	}}, opts.Local...)
 	lis := bufconn.Listen(1 << 20)
-	g.inproc = grpc.NewServer()
+	g.inproc = grpc.NewServer(grpc.MaxRecvMsgSize(MaxLocalMsgBytes))
 	conn, err := grpc.NewClient("passthrough:///in-process",
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
 		grpc.WithTransportCredentials(insecure.NewCredentials()))

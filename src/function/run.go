@@ -241,7 +241,7 @@ func (r *Runtime) runBatch(ctx context.Context, fn *Function, tmpl *functionv1.R
 	m := fn.Manifest
 	bctx, cancel := context.WithTimeout(ctx, m.Limits.DeadlinePerBatch)
 	defer cancel()
-	c := &call{r: r, fn: fn, logs: logs}
+	c := &call{r: r, fn: fn, logs: logs, repo: tmpl.GetRepository()}
 	bctx = context.WithValue(bctx, callKey{}, c)
 
 	cfg := wazero.NewModuleConfig().

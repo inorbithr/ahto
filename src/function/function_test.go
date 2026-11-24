@@ -6,10 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,53 +15,18 @@ import (
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/memory"
+	"google.golang.org/protobuf/proto"
 
 	ahtoarrow "github.com/0x19/ahto/src/adapters/arrow"
+	"github.com/0x19/ahto/src/function/functiontest"
 	functionv1 "github.com/0x19/ahto/src/pb/ahto/function/v1"
 )
 
-// The tests build their modules with the Go toolchain that runs them, once per test
-// binary, instead of checking .wasm files in: a module is 2 to 3 MB of binary that would
-// go stale with every change to package guest.
-var (
-	buildDir  string
-	buildMu   sync.Mutex
-	built     = map[string][]byte{}
-	exampleTC = "../../examples/functions/todo_count"
-)
-
-func TestMain(m *testing.M) {
-	dir, err := os.MkdirTemp("", "ahto-function-test")
-	if err != nil {
-		panic(err)
-	}
-	buildDir = dir
-	code := m.Run()
-	_ = os.RemoveAll(dir)
-	os.Exit(code)
-}
+// exampleTC is the example function the tests run.
+const exampleTC = "../../examples/functions/todo_count"
 
 // module builds the Go package at pkg into a wasip1 reactor and returns its bytes.
-func module(tb testing.TB, pkg string) []byte {
-	tb.Helper()
-	buildMu.Lock()
-	defer buildMu.Unlock()
-	if b, ok := built[pkg]; ok {
-		return b
-	}
-	out := filepath.Join(buildDir, strings.ReplaceAll(filepath.Clean(pkg), string(filepath.Separator), "_")+".wasm")
-	cmd := exec.CommandContext(context.Background(), "go", "build", "-buildmode=c-shared", "-o", out, pkg) //nolint:gosec // a test builds its own packages
-	cmd.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm", "CGO_ENABLED=0")
-	if msg, err := cmd.CombinedOutput(); err != nil {
-		tb.Fatalf("build %s: %v\n%s", pkg, err, msg)
-	}
-	b, err := os.ReadFile(out) //nolint:gosec // the module the test just built
-	if err != nil {
-		tb.Fatal(err)
-	}
-	built[pkg] = b
-	return b
-}
+func module(tb testing.TB, pkg string) []byte { tb.Helper(); return functiontest.Module(tb, pkg) }
 
 const probeManifest = `
 name: probe
@@ -392,4 +355,38 @@ func (fakeSQL) QueryArrow(context.Context, string, ...any) (array.RecordReader, 
 	rec := b.NewRecordBatch()
 	defer rec.Release()
 	return array.NewRecordReader(schema, []arrow.RecordBatch{rec})
+}
+
+// TestBatchIPC sends a batch of every column type, with a null, through Arrow IPC and
+// back, as Call does with rows.
+func TestBatchIPC(t *testing.T) {
+	b := &functionv1.Batch{Rows: 2, Columns: []*functionv1.Column{
+		{Name: "s", Type: functionv1.ColumnType_COLUMN_TYPE_VARCHAR, Strings: []string{"a", ""}, Nulls: []bool{false, true}},
+		{Name: "i32", Type: functionv1.ColumnType_COLUMN_TYPE_INT32, Ints: []int64{1, -2}},
+		{Name: "i64", Type: functionv1.ColumnType_COLUMN_TYPE_INT64, Ints: []int64{1 << 40, 0}},
+		{Name: "f", Type: functionv1.ColumnType_COLUMN_TYPE_FLOAT64, Floats: []float64{1.5, -0.25}},
+		{Name: "b", Type: functionv1.ColumnType_COLUMN_TYPE_BOOLEAN, Bools: []bool{true, false}},
+		{Name: "x", Type: functionv1.ColumnType_COLUMN_TYPE_BLOB, Blobs: [][]byte{{1, 2}, {}}},
+	}}
+	ipc, err := BatchToIPC(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := IPCToBatch(ipc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !proto.Equal(got, b) {
+		t.Fatalf("round trip:\n got %v\nwant %v", got, b)
+	}
+
+	// A column with fewer values than rows is refused before anything is encoded.
+	b.Columns[1].Ints = b.Columns[1].Ints[:1]
+	if _, err := BatchToIPC(b); err == nil {
+		t.Fatal("a column with a missing value was encoded")
+	}
+	// No input is no rows.
+	if empty, err := IPCToBatch(nil); err != nil || empty.GetRows() != 0 {
+		t.Fatalf("empty: %v %v", empty, err)
+	}
 }

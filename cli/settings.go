@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
 
 	"github.com/0x19/ahto/src/adapters"
 	"github.com/0x19/ahto/src/config"
+	"github.com/0x19/ahto/src/function"
 	"github.com/0x19/ahto/src/lake"
 	"github.com/0x19/ahto/src/protocol"
 	"github.com/0x19/ahto/src/source"
@@ -44,34 +46,58 @@ func (s Settings) Validate() error {
 }
 
 // gateway builds the gateway from the settings in the context, with the source service
-// over the lake (src/source). closeAll closes both.
-func gateway(ctx context.Context, cmd *ucli.Command) (g *protocol.Gateway, src *source.Server, closeAll func(), err error) {
+// over the lake (src/source) and the function service (src/function) over its functions
+// folder. start loads both; closeAll closes everything.
+func gateway(ctx context.Context, cmd *ucli.Command) (g *protocol.Gateway, start, closeAll func(), err error) {
 	cfg, _ := config.FromContext[Settings](ctx)
 	if cmd.IsSet("listen") {
 		cfg.Protocol.Listen = cmd.String("listen")
 	}
-	if src, err = source.New(cfg.Lake, cmd.Root().Version, log.Logger); err != nil {
-		return nil, nil, nil, err
-	}
-	// AddRepository may crawl a folder on this machine only while no remote client can ask.
-	src.AllowLocalFolders(!cfg.Protocol.AllowRemote)
-	local, err := src.Local()
+	src, err := source.New(cfg.Lake, cmd.Root().Version, log.Logger)
 	if err != nil {
-		_ = src.Close()
 		return nil, nil, nil, err
 	}
-	g, err = protocol.New(ctx, cfg.Protocol, protocol.Options{
-		Version:     cmd.Root().Version,
-		Environment: string(cfg.Env),
-		Logger:      log.Logger,
-		Local:       []protocol.Local{local},
-		Surfaces:    src.Surfaces(),
+	lakeDir := cfg.Lake.Dir
+	if lakeDir == "" {
+		lakeDir = lake.DefaultDir()
+	}
+	fns, err := function.NewServer(function.ServerOptions{
+		Dir:    filepath.Join(lakeDir, "functions"),
+		Blobs:  src.FunctionBlobs(),
+		SQL:    src.FunctionSQL(),
+		Logger: log.Logger,
 	})
 	if err != nil {
 		_ = src.Close()
 		return nil, nil, nil, err
 	}
-	return g, src, func() { g.Close(); _ = src.Close() }, nil
+	closeBack := func() { _ = fns.Close(context.WithoutCancel(ctx)); _ = src.Close() }
+	// AddRepository and function Add may read a folder on this machine only while no
+	// remote client can ask.
+	src.AllowLocalFolders(!cfg.Protocol.AllowRemote)
+	fns.AllowLocalFolders(!cfg.Protocol.AllowRemote)
+	local := make([]protocol.Local, 0, 2)
+	for _, l := range []func() (protocol.Local, error){src.Local, fns.Local} {
+		one, err := l()
+		if err != nil {
+			closeBack()
+			return nil, nil, nil, err
+		}
+		local = append(local, one)
+	}
+	g, err = protocol.New(ctx, cfg.Protocol, protocol.Options{
+		Version:     cmd.Root().Version,
+		Environment: string(cfg.Env),
+		Logger:      log.Logger,
+		Local:       local,
+		Surfaces:    append(src.Surfaces(), fns.Surfaces()...),
+	})
+	if err != nil {
+		closeBack()
+		return nil, nil, nil, err
+	}
+	start = func() { src.Start(); fns.Start(ctx) }
+	return g, start, func() { g.Close(); closeBack() }, nil
 }
 
 // ServeCommand returns the "serve" command, which runs the gateway until interrupted.
@@ -83,12 +109,12 @@ func ServeCommand() *ucli.Command {
 			&ucli.StringFlag{Name: "listen", Usage: "host:port to bind (or protocol.listen; default " + protocol.DefaultListen + ")"},
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
-			g, src, closeAll, err := gateway(ctx, cmd)
+			g, start, closeAll, err := gateway(ctx, cmd)
 			if err != nil {
 				return err
 			}
 			defer closeAll()
-			src.Start()
+			start()
 			return protocol.Serve(ctx, g)
 		},
 	}

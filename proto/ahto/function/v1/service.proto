@@ -1,0 +1,217 @@
+syntax = "proto3";
+
+// The function service: the functions a server keeps, and calls of them
+// (atlas/rfc/0007-functions-over-the-lake.md). A function is a function.yaml and its
+// WebAssembly module, kept under the lake folder in functions/<name>/. The server
+// compiles each one when it starts and when it is added.
+//
+// There is no sign-in. Adding a function from a folder reads the server's own disk, so it
+// is refused unless the server allows local folders, the same rule as AddRepository.
+// Adding one by upload sends the manifest and the module in the request.
+package ahto.function.v1;
+
+import "ahto/function/v1/function.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/0x19/ahto/src/pb/ahto/function/v1;functionv1";
+
+// FunctionService lists, adds, removes and calls functions, and keeps their last runs.
+service FunctionService {
+  // Lists the functions, by name.
+  rpc List(ListRequest) returns (ListResponse) {
+    option (google.api.http) = {get: "/v1/functions"};
+  }
+  // Gets one function.
+  rpc Get(GetRequest) returns (GetResponse) {
+    option (google.api.http) = {get: "/v1/functions/{name}"};
+  }
+  // Adds a function from a folder on the server's machine or from an upload. The module
+  // must compile; a name that is taken is refused unless replace is set.
+  rpc Add(AddRequest) returns (AddResponse) {
+    option (google.api.http) = {
+      post: "/v1/functions"
+      body: "*"
+    };
+  }
+  // Removes a function and its files. Its runs go with it.
+  rpc Remove(RemoveRequest) returns (RemoveResponse) {
+    option (google.api.http) = {delete: "/v1/functions/{name}"};
+  }
+  // Calls a function over rows and answers its output rows. A function that fails is an
+  // answer with error set, not a failed call.
+  rpc Call(CallRequest) returns (CallResponse) {
+    option (google.api.http) = {
+      post: "/v1/functions/{name}/call"
+      body: "*"
+    };
+  }
+  // Lists the last runs of a function, newest first.
+  rpc ListRuns(ListRunsRequest) returns (ListRunsResponse) {
+    option (google.api.http) = {get: "/v1/functions/{name}/runs"};
+  }
+  // Gets one run of a function.
+  rpc GetRun(GetRunRequest) returns (GetRunResponse) {
+    option (google.api.http) = {get: "/v1/functions/{name}/runs/{id}"};
+  }
+}
+
+// FunctionInfo is a function the server keeps, as its manifest says.
+message FunctionInfo {
+  // The name in the manifest, which is also its folder.
+  string name = 1;
+  // "sha256:" and the hex SHA-256 of the module.
+  string version = 2;
+  // What makes it run.
+  Trigger trigger = 3;
+  // The input columns it reads.
+  repeated string input_columns = 4;
+  // The languages, paths and size a blob must match, for a blob trigger.
+  repeated string match_languages = 5;
+  repeated string match_paths = 6;
+  int64 match_max_bytes = 7;
+  // The table its output goes to, and the output columns.
+  string output_table = 8;
+  repeated OutputColumn output_columns = 9;
+  // What it may call: "blobs" and "sql".
+  repeated string grants = 10;
+  // Its memory limit in bytes, the deadline of one batch in milliseconds, and the rows of
+  // one batch.
+  int64 memory_bytes = 11;
+  int64 deadline_ms = 12;
+  int32 batch_rows = 13;
+  // The size of the module.
+  int64 module_bytes = 14;
+  // When it was added or last replaced.
+  google.protobuf.Timestamp added_at = 15;
+}
+
+// OutputColumn is a column a function writes.
+message OutputColumn {
+  string name = 1;
+  ColumnType type = 2;
+}
+
+// ListRequest is the input of List.
+message ListRequest {}
+
+// ListResponse is the output of List.
+message ListResponse {
+  repeated FunctionInfo functions = 1;
+}
+
+// GetRequest is the input of Get.
+message GetRequest {
+  string name = 1;
+}
+
+// GetResponse is the output of Get.
+message GetResponse {
+  FunctionInfo function = 1;
+}
+
+// Upload is a function sent in the request.
+message Upload {
+  // The bytes of function.yaml.
+  bytes manifest = 1;
+  // The bytes of the WebAssembly module the manifest names.
+  bytes module = 2;
+}
+
+// AddRequest is the input of Add.
+message AddRequest {
+  oneof source {
+    // A folder on the server's machine that holds function.yaml and its module, as an
+    // absolute path or one starting with "~/". Refused unless the server allows local
+    // folders.
+    string folder = 1;
+    // The manifest and module themselves.
+    Upload upload = 2;
+  }
+  // Replace a function of the same name. Without it, a taken name is refused.
+  bool replace = 3;
+}
+
+// AddResponse is the output of Add.
+message AddResponse {
+  FunctionInfo function = 1;
+  // Whether a function of the same name was replaced.
+  bool replaced = 2;
+}
+
+// RemoveRequest is the input of Remove.
+message RemoveRequest {
+  string name = 1;
+}
+
+// RemoveResponse is the output of Remove.
+message RemoveResponse {}
+
+// CallRequest is the input of Call.
+message CallRequest {
+  string name = 1;
+  // The repository read_blob reads from: its id, or its name or identity key.
+  string repository = 2;
+  // The commit the call is about, if any.
+  string commit_oid = 3;
+  // Named arguments for the function.
+  map<string, string> args = 4;
+  // The input rows, with the columns the manifest names. Give rows or input, not both.
+  Batch rows = 5;
+  // The input rows as an Arrow IPC stream.
+  bytes input = 6;
+}
+
+// CallResponse is the output of Call.
+message CallResponse {
+  // The output rows, with the columns the manifest names.
+  Batch rows = 1;
+  // The lines the function logged.
+  repeated string logs = 2;
+  // Set when the function failed; rows is then empty.
+  Error error = 3;
+  // Whether the answer came from the cache without running the module.
+  bool cached = 4;
+  // The run this call made.
+  FunctionRun run = 5;
+}
+
+// FunctionRun is one call of a function, kept in memory for the last runs.
+message FunctionRun {
+  // The run id, unique while the server runs.
+  string id = 1;
+  string function = 2;
+  string version = 3;
+  // "ok" or "failed".
+  string status = 4;
+  // Set when the function failed.
+  Error error = 5;
+  repeated string logs = 6;
+  int64 rows_in = 7;
+  int64 rows_out = 8;
+  bool cached = 9;
+  google.protobuf.Timestamp started_at = 10;
+  int64 duration_ms = 11;
+  string repository = 12;
+}
+
+// ListRunsRequest is the input of ListRuns.
+message ListRunsRequest {
+  string name = 1;
+}
+
+// ListRunsResponse is the output of ListRuns.
+message ListRunsResponse {
+  repeated FunctionRun runs = 1;
+}
+
+// GetRunRequest is the input of GetRun.
+message GetRunRequest {
+  string name = 1;
+  string id = 2;
+}
+
+// GetRunResponse is the output of GetRun.
+message GetRunResponse {
+  FunctionRun run = 1;
+}

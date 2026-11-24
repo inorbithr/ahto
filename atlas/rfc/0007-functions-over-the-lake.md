@@ -420,3 +420,145 @@ AHTO_FUNCTION_BENCH_GITDIR=<lake>/git/<mirror>.git AHTO_FUNCTION_BENCH_REV=<comm
    `/arrow/v1/function/<name>` for bulk output.
 4. A parser function (tree-sitter through wasilibs) as the second benchmark, and batches
    across cores.
+
+## Built: function management API (2026-11-24)
+
+Asked (owner, 2026-11-24): the UI should manage functions ("lambda functions") the way it
+manages repositories, so the API has to list, add, remove and call them and show their runs.
+When the first draft had stuttering routes (`/v1/function/functions/{name}`), the owner
+rejected them. The routes are plural and say each noun once. There is no sign-in, so adding a
+function from a folder follows the same rule as AddRepository.
+
+### What existed (read 2026-11-24)
+
+- `src/function`: `Runtime`, `Load`, `Compile`, `Run` and the cache, all from chunk F-a.
+  There was no service, no routes and no place on disk for functions.
+- `src/source`: `blob` (the cat-file read behind GetFile) and the lake's `SelectArrow`
+  through `acquire`. Both are what a function's read_blob and query imports need.
+- `src/syncer/jobs.go` had a local-folder check of its own (`localPath`). The function test
+  file had its own wasm module builder.
+- `src/protocol`: a `Local` service gets REST, gRPC, MCP, JSON-RPC and GraphQL from its
+  `google.api.http` options. `Surface` mounts any handler beside them. Every built-in
+  surface reads at most `MaxBodyBytes` (4 MiB) of a body. The in-process gRPC server took
+  grpc-go's default 4 MiB message.
+
+### Routes
+
+`ahto.function.v1.FunctionService` (`proto/ahto/function/v1/service.proto`):
+
+| Rpc | Route | MCP tool |
+|---|---|---|
+| List | `GET /v1/functions` | `function_list` |
+| Get | `GET /v1/functions/{name}` | `function_get` |
+| Add | `POST /v1/functions` | `function_add` |
+| Remove | `DELETE /v1/functions/{name}` | `function_remove` |
+| Call | `POST /v1/functions/{name}/call` | `function_call` |
+| ListRuns | `GET /v1/functions/{name}/runs` | `function_list_runs` |
+| GetRun | `GET /v1/functions/{name}/runs/{id}` | `function_get_run` |
+
+- **Add** takes `folder` (a path on the server's machine, absolute or starting with `~/`)
+  or `upload` (`manifest` and `module` bytes), and `replace`.
+  - A folder is refused with 403 unless the server allows local folders. `serve` allows them
+    when the gateway does not listen beyond this machine, as it does for AddRepository.
+  - The module must compile, or the answer is 400.
+  - A name that is taken gives 409 unless `replace` is set.
+  - The files go to `<lake>/functions/<name>/` through a temporary folder and one rename.
+    The server loads that folder again when it starts.
+- **Call** takes `rows` (a `Batch`) or `input` (Arrow IPC), not both. It also takes
+  `repository` (an id, name or identity key, for read_blob), `commit_oid` and `args`.
+  - A function that fails is an answer with `error` set and a failed run, not a failed call.
+  - Each call leaves a `FunctionRun` with status, logs, rows in and out, `cached` and the
+    duration.
+  - The server keeps the last 50 runs per function, in memory.
+- **Upload over 4 MiB.** A module can be bigger than the REST body limit: todo_count is
+  2.6 MB and a parser will be more. The surface `function-upload` sits on
+  `/v1/functions` and takes `multipart/form-data` with the parts `manifest`, `module` and,
+  if wanted, `replace`.
+  - It reads up to `MaxModuleBytes` (64 MiB) plus 2 MiB. More than that is 413.
+  - It calls Add through `Gateway.Call`, so the allow and deny lists, the timeout and the
+    log line still apply.
+  - Every other request on that path (GET, a JSON POST) goes on to the REST surface.
+  - The in-process gRPC server now takes messages up to `protocol.MaxLocalMsgBytes`
+    (80 MiB), so the upload reaches Add whole.
+
+Example:
+
+```
+curl -F manifest=@function.yaml -F module=@todo_count.wasm -F replace=true \
+  http://127.0.0.1:8080/v1/functions
+```
+
+### Decisions and why
+
+- **Plural, flat routes** (owner, 2026-11-24). The service is `function`, so the MCP tools
+  are still `function_<rpc>`.
+- **Upload and folder in one Add.** The UI sends bytes. The CLI and a local user point at
+  a folder. A folder is only allowed under the AddRepository rule, because without sign-in
+  anyone who reaches the API could read the server's disk through it.
+- **Multipart as a surface, not a raise of `MaxBodyBytes`.** Only this one route takes big
+  bodies. Every other route keeps the 4 MiB limit.
+- **The cache key is the module version and the input**, not the repository. A blob oid
+  names the same bytes in every repository, so a second call for the same oid comes back
+  `cached` even when it names another repository. The test asserts this.
+- **Runs are in memory.** They are for the UI's "what just happened" view. Keeping them
+  across restarts waits for the derive stage, which will write runs next to `fn_<name>`.
+- **read_blob and query come from the source server.** `FunctionBlobs` reads through the
+  same `blob` path as GetFile. `FunctionSQL` runs the lake's `SelectArrow`, read only, with
+  `query.MaxSelectRows`, and refuses arguments. It holds the lake state until the reader
+  is released. Without `-tags=duckdb_arrow` it answers `ErrArrowNotBuilt`.
+
+### Files
+
+| File | What |
+|---|---|
+| `proto/ahto/function/v1/service.proto`, `src/pb/ahto/function/v1/service*.go` | the service and its messages |
+| `src/function/service.go` | `Server`: load at start, Add (folder or upload, compile, atomic write), Remove, Call, runs |
+| `src/function/surface.go` | the multipart upload surface |
+| `src/function/functiontest/` | `Module(tb, pkg)`: builds a Go package into a wasip1 reactor, cached per package |
+| `src/source/function.go` | `FunctionBlobs` and `FunctionSQL` over the source server |
+| `src/config/folder.go` | `LocalFolder`: the one check for a folder path from a request |
+| `src/protocol/http.go`, `registry.go` | `MaxLocalMsgBytes`; `WriteJSON` exported for surfaces |
+| `cli/settings.go` | `serve` builds the function server on `<lake>/functions` and mounts its surface |
+
+### Duplicates folded
+
+- `syncer`'s `localPath` and the folder check in Add are now `config.LocalFolder`.
+- The wasm module builder in `src/function/function_test.go` is now `functiontest.Module`,
+  which the source tests use as well.
+- The upload surface wrote JSON by hand without `nosniff`. It now uses `protocol.WriteJSON`,
+  which was `writeJSON` and is used by every built-in surface.
+- `src/source/sync_test.go`'s `send` is built on a new `sendAs`, which the function tests
+  use for multipart bodies.
+
+### Tests (2026-11-24)
+
+`src/source/function_test.go`, `TestFunctions`, runs through the real REST gateway over a
+crawled repository:
+
+- a JSON upload gives 200, and the same name again gives 409;
+- a multipart replace with a module padded past 4 MiB by a wasm custom section gives 200;
+- a multipart Add with no module, or with a broken manifest, gives 400;
+- a folder Add gives 403, then 200 once local folders are allowed;
+- list and get, and 404 for an unknown name;
+- a call by repository id counts 2 TODO and 1 FIXME in the crawled blob;
+- a call with both rows and input gives 400;
+- a missing blob is skipped and logged;
+- the same input is answered from the cache;
+- runs come newest first, and GetRun returns the same run, or 404;
+- a second server on the same folder loads the function;
+- remove gives 200, then 404, and the folder is gone.
+
+`TestFunctionSQL` checks a query and a refused argument, and `ErrArrowNotBuilt` without the
+tag. `TestBatchIPC` in `src/function` sends every column type through Arrow IPC and back.
+`cli` checks the seven new MCP tools.
+
+`mise run lint` reports 0 issues. `mise run test` passes, and so does `mise run test:plain`.
+Every direct Go module was at its latest version on the proxy (2026-11-24T11:54Z).
+
+### Not built
+
+- the Arrow surface (`/arrow/v1/functions/{name}`) for bulk output
+- runs kept across restarts
+- triggers: on_blob in the derive stage, on_commit, schedules
+- `ahto function` in the CLI
+- size or count limits on the functions folder

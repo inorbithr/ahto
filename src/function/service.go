@@ -1,0 +1,437 @@
+package function
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/rs/zerolog"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	ahtoarrow "github.com/0x19/ahto/src/adapters/arrow"
+	"github.com/0x19/ahto/src/config"
+	"github.com/0x19/ahto/src/pb"
+	functionv1 "github.com/0x19/ahto/src/pb/ahto/function/v1"
+	"github.com/0x19/ahto/src/protocol"
+)
+
+// Name is the server's backend name in the gateway: its tools are function_<method>.
+const Name = "function"
+
+// MaxRuns is how many runs the server keeps per function, newest first.
+const MaxRuns = 50
+
+// MaxModuleBytes is the largest module Add takes.
+const MaxModuleBytes = 64 << 20
+
+// ServerOptions configure a Server.
+type ServerOptions struct {
+	// Dir keeps one folder per function: Dir/<name>/function.yaml and its module.
+	Dir string
+	// Blobs and SQL serve the read_blob and query imports, as in Options.
+	Blobs BlobReader
+	SQL   ahtoarrow.Querier
+	// CompileDir keeps compiled modules on disk across processes; "" keeps them in memory.
+	CompileDir string
+	Logger     zerolog.Logger
+}
+
+// Server keeps the functions of Dir, compiled, and serves FunctionService.
+type Server struct {
+	functionv1.UnimplementedFunctionServiceServer
+
+	opts       ServerOptions
+	rt         *Runtime
+	cache      *MemoryCache
+	allowLocal atomic.Bool
+	seq        atomic.Uint64
+
+	// add makes Add and Remove one at a time, so the folders and the map agree.
+	add sync.Mutex
+	mu  sync.RWMutex
+	fns map[string]*entry
+}
+
+// entry is a function the server keeps. Calls hold use for reading while they run, so a
+// remove or replace closes the module only once they are done.
+type entry struct {
+	fn    *Function
+	added time.Time
+	use   sync.RWMutex
+
+	runsMu sync.Mutex
+	runs   []*functionv1.FunctionRun // newest first
+}
+
+// NewServer returns a Server over opts.Dir. Start loads the functions; Close frees them.
+func NewServer(opts ServerOptions) (*Server, error) {
+	if opts.Dir == "" {
+		return nil, errors.New("function: the server needs a folder")
+	}
+	cache := NewMemoryCache()
+	rt, err := New(Options{Blobs: opts.Blobs, SQL: opts.SQL, Cache: cache, CompileDir: opts.CompileDir})
+	if err != nil {
+		return nil, err
+	}
+	return &Server{opts: opts, rt: rt, cache: cache, fns: map[string]*entry{}}, nil
+}
+
+// AllowLocalFolders lets Add take a folder on the server's machine. Turn it off while
+// the gateway accepts remote clients: there is no sign-in.
+func (s *Server) AllowLocalFolders(on bool) { s.allowLocal.Store(on) }
+
+// Local is the server as a backend of the gateway.
+func (s *Server) Local() (protocol.Local, error) {
+	files, err := pb.Files()
+	if err != nil {
+		return protocol.Local{}, err
+	}
+	return protocol.Local{Name: Name, Desc: &functionv1.FunctionService_ServiceDesc, Impl: s, Files: files}, nil
+}
+
+// Start compiles every function in Dir. A folder that does not load is logged and left
+// out; the others still serve.
+func (s *Server) Start(ctx context.Context) {
+	dirs, err := os.ReadDir(s.opts.Dir)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			s.opts.Logger.Warn().Err(err).Msg("function: cannot read the functions folder")
+		}
+		return
+	}
+	for _, d := range dirs {
+		if !d.IsDir() || !nameRE.MatchString(d.Name()) {
+			continue
+		}
+		dir := filepath.Join(s.opts.Dir, d.Name())
+		fn, err := s.rt.Load(ctx, dir)
+		if err == nil && fn.Manifest.Name != d.Name() {
+			err = errors.Join(fmt.Errorf("function: %s holds the function %s", dir, fn.Manifest.Name), fn.Close(ctx))
+		}
+		if err != nil {
+			s.opts.Logger.Warn().Err(err).Str("function", d.Name()).Msg("function: not loaded")
+			continue
+		}
+		added := time.Now()
+		if st, err := os.Stat(filepath.Join(dir, ManifestFile)); err == nil {
+			added = st.ModTime()
+		}
+		s.mu.Lock()
+		s.fns[d.Name()] = &entry{fn: fn, added: added}
+		s.mu.Unlock()
+	}
+}
+
+// Close frees every function and the runtime.
+func (s *Server) Close(ctx context.Context) error {
+	s.mu.Lock()
+	fns := s.fns
+	s.fns = map[string]*entry{}
+	s.mu.Unlock()
+	var errs []error
+	for _, e := range fns {
+		e.use.Lock()
+		errs = append(errs, e.fn.Close(ctx))
+		e.use.Unlock()
+	}
+	errs = append(errs, s.rt.Close(ctx))
+	s.cache.Close()
+	return errors.Join(errs...)
+}
+
+func (s *Server) get(name string) (*entry, error) {
+	s.mu.RLock()
+	e := s.fns[name]
+	s.mu.RUnlock()
+	if e == nil {
+		return nil, status.Errorf(codes.NotFound, "no function %q", name)
+	}
+	return e, nil
+}
+
+// List lists the functions, by name.
+func (s *Server) List(context.Context, *functionv1.ListRequest) (*functionv1.ListResponse, error) {
+	s.mu.RLock()
+	out := make([]*functionv1.FunctionInfo, 0, len(s.fns))
+	for _, e := range s.fns {
+		out = append(out, info(e))
+	}
+	s.mu.RUnlock()
+	slices.SortFunc(out, func(a, b *functionv1.FunctionInfo) int { return compare(a.GetName(), b.GetName()) })
+	return &functionv1.ListResponse{Functions: out}, nil
+}
+
+func compare(a, b string) int {
+	switch {
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	}
+	return 0
+}
+
+// Get gets one function.
+func (s *Server) Get(_ context.Context, req *functionv1.GetRequest) (*functionv1.GetResponse, error) {
+	e, err := s.get(req.GetName())
+	if err != nil {
+		return nil, err
+	}
+	return &functionv1.GetResponse{Function: info(e)}, nil
+}
+
+// Add adds a function from a local folder or an upload.
+func (s *Server) Add(ctx context.Context, req *functionv1.AddRequest) (*functionv1.AddResponse, error) {
+	var manifest, module []byte
+	switch src := req.GetSource().(type) {
+	case *functionv1.AddRequest_Folder:
+		if !s.allowLocal.Load() {
+			return nil, status.Error(codes.PermissionDenied, "adding a function from a folder on the server is off while the gateway accepts remote clients (protocol.allow_remote); upload it")
+		}
+		var err error
+		if manifest, module, err = readFolder(src.Folder); err != nil {
+			return nil, err
+		}
+	case *functionv1.AddRequest_Upload:
+		manifest, module = src.Upload.GetManifest(), src.Upload.GetModule()
+	default:
+		return nil, status.Error(codes.InvalidArgument, "give a folder or an upload")
+	}
+	if len(module) > MaxModuleBytes {
+		return nil, status.Errorf(codes.InvalidArgument, "the module is %d bytes, more than %d", len(module), MaxModuleBytes)
+	}
+	m, err := ParseManifest(manifest)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	fn, err := s.rt.Compile(ctx, m, module)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+
+	s.add.Lock()
+	defer s.add.Unlock()
+	s.mu.RLock()
+	old := s.fns[m.Name]
+	s.mu.RUnlock()
+	if old != nil && !req.GetReplace() {
+		return nil, errors.Join(status.Errorf(codes.AlreadyExists, "a function %q exists; set replace to replace it", m.Name), fn.Close(ctx))
+	}
+	if err := s.write(m, manifest, module); err != nil {
+		return nil, errors.Join(status.Error(codes.Internal, err.Error()), fn.Close(ctx))
+	}
+	e := &entry{fn: fn, added: time.Now()}
+	s.mu.Lock()
+	s.fns[m.Name] = e
+	s.mu.Unlock()
+	if old != nil {
+		old.use.Lock() // wait for its calls
+		_ = old.fn.Close(context.WithoutCancel(ctx))
+		old.use.Unlock()
+	}
+	return &functionv1.AddResponse{Function: info(e), Replaced: old != nil}, nil
+}
+
+// readFolder reads a function's manifest and module from a folder on this machine.
+func readFolder(raw string) (manifest, module []byte, err error) {
+	dir, err := config.LocalFolder(raw)
+	if err != nil {
+		return nil, nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	defer func() { _ = root.Close() }()
+	if manifest, err = root.ReadFile(ManifestFile); err != nil {
+		return nil, nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	m, err := ParseManifest(manifest)
+	if err != nil {
+		return nil, nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	st, err := root.Stat(path.Clean(m.Module))
+	if err != nil {
+		return nil, nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	if st.Size() > MaxModuleBytes {
+		return nil, nil, status.Errorf(codes.InvalidArgument, "the module is %d bytes, more than %d", st.Size(), MaxModuleBytes)
+	}
+	if module, err = root.ReadFile(path.Clean(m.Module)); err != nil {
+		return nil, nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	return manifest, module, nil
+}
+
+// write puts a function's files in Dir/<name>, replacing what was there in one rename.
+func (s *Server) write(m *Manifest, manifest, module []byte) error {
+	if err := os.MkdirAll(s.opts.Dir, 0o750); err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp(s.opts.Dir, ".add-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	mod := filepath.Join(tmp, filepath.FromSlash(path.Clean(m.Module)))
+	if err := os.MkdirAll(filepath.Dir(mod), 0o750); err != nil {
+		return err
+	}
+	if err := os.WriteFile(mod, module, 0o600); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(tmp, ManifestFile), manifest, 0o600); err != nil {
+		return err
+	}
+	dst := filepath.Join(s.opts.Dir, m.Name)
+	gone := dst + ".old-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	if err := os.Rename(dst, gone); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Rename(gone, dst)
+		return err
+	}
+	return os.RemoveAll(gone)
+}
+
+// Remove removes a function and its folder.
+func (s *Server) Remove(ctx context.Context, req *functionv1.RemoveRequest) (*functionv1.RemoveResponse, error) {
+	s.add.Lock()
+	defer s.add.Unlock()
+	e, err := s.get(req.GetName())
+	if err != nil {
+		return nil, err
+	}
+	if err := os.RemoveAll(filepath.Join(s.opts.Dir, e.fn.Manifest.Name)); err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	s.mu.Lock()
+	delete(s.fns, e.fn.Manifest.Name)
+	s.mu.Unlock()
+	e.use.Lock()
+	_ = e.fn.Close(context.WithoutCancel(ctx))
+	e.use.Unlock()
+	return &functionv1.RemoveResponse{}, nil
+}
+
+// Call runs a function over the rows of the request and keeps the run.
+func (s *Server) Call(ctx context.Context, req *functionv1.CallRequest) (*functionv1.CallResponse, error) {
+	e, err := s.get(req.GetName())
+	if err != nil {
+		return nil, err
+	}
+	input := req.GetInput()
+	var rowsIn int64
+	switch {
+	case req.GetRows() != nil && len(input) > 0:
+		return nil, status.Error(codes.InvalidArgument, "give rows or input, not both")
+	case req.GetRows() != nil:
+		if input, err = BatchToIPC(req.GetRows()); err != nil {
+			return nil, status.Errorf(codes.InvalidArgument, "rows: %v", err)
+		}
+		rowsIn = req.GetRows().GetRows()
+	case len(input) > 0:
+		recs, err := readInput(input)
+		for _, r := range recs {
+			rowsIn += r.NumRows()
+		}
+		release(recs)
+		if err != nil {
+			return nil, status.Errorf(codes.InvalidArgument, "input: %v", err)
+		}
+	}
+
+	e.use.RLock()
+	fn := e.fn
+	started := time.Now()
+	resp, err := s.rt.Run(ctx, fn, &functionv1.RunRequest{
+		Repository: req.GetRepository(), CommitOid: req.GetCommitOid(), Args: req.GetArgs(), Input: input,
+	})
+	took := time.Since(started)
+	e.use.RUnlock()
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, status.FromContextError(ctx.Err()).Err()
+		}
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+
+	out := &functionv1.CallResponse{Logs: resp.GetLogs(), Error: resp.GetError(), Cached: resp.GetCached()}
+	if out.Error == nil {
+		if out.Rows, err = IPCToBatch(resp.GetOutput()); err != nil {
+			return nil, status.Error(codes.Internal, err.Error())
+		}
+	}
+	run := &functionv1.FunctionRun{
+		Id:       strconv.FormatUint(s.seq.Add(1), 10),
+		Function: fn.Manifest.Name, Version: fn.Version, Status: "ok",
+		Error: out.GetError(), Logs: out.GetLogs(), RowsIn: rowsIn, RowsOut: out.GetRows().GetRows(),
+		Cached: out.GetCached(), StartedAt: timestamppb.New(started), DurationMs: took.Milliseconds(),
+		Repository: req.GetRepository(),
+	}
+	if run.Error != nil {
+		run.Status = "failed"
+	}
+	e.runsMu.Lock()
+	e.runs = append([]*functionv1.FunctionRun{run}, e.runs[:min(len(e.runs), MaxRuns-1)]...)
+	e.runsMu.Unlock()
+	out.Run = run
+	return out, nil
+}
+
+// ListRuns lists the last runs of a function, newest first.
+func (s *Server) ListRuns(_ context.Context, req *functionv1.ListRunsRequest) (*functionv1.ListRunsResponse, error) {
+	e, err := s.get(req.GetName())
+	if err != nil {
+		return nil, err
+	}
+	e.runsMu.Lock()
+	runs := slices.Clone(e.runs)
+	e.runsMu.Unlock()
+	return &functionv1.ListRunsResponse{Runs: runs}, nil
+}
+
+// GetRun gets one run of a function.
+func (s *Server) GetRun(_ context.Context, req *functionv1.GetRunRequest) (*functionv1.GetRunResponse, error) {
+	e, err := s.get(req.GetName())
+	if err != nil {
+		return nil, err
+	}
+	e.runsMu.Lock()
+	defer e.runsMu.Unlock()
+	for _, r := range e.runs {
+		if r.GetId() == req.GetId() {
+			return &functionv1.GetRunResponse{Run: r}, nil
+		}
+	}
+	return nil, status.Errorf(codes.NotFound, "no run %q of %s; the server keeps the last %d", req.GetId(), req.GetName(), MaxRuns)
+}
+
+// info is what Get says of a function.
+func info(e *entry) *functionv1.FunctionInfo {
+	m := e.fn.Manifest
+	cols := make([]*functionv1.OutputColumn, len(m.Output.Columns))
+	for i, c := range m.Output.Columns {
+		cols[i] = &functionv1.OutputColumn{Name: c.Name, Type: functionv1.ColumnType(c.Type)}
+	}
+	return &functionv1.FunctionInfo{
+		Name: m.Name, Version: e.fn.Version, Trigger: m.TriggerOf(),
+		InputColumns: m.Input.Columns, MatchLanguages: m.Input.Match.Language, MatchPaths: m.Input.Match.Paths,
+		MatchMaxBytes: int64(m.Input.Match.MaxBytes), OutputTable: m.Output.Table, OutputColumns: cols,
+		Grants: m.Grants, MemoryBytes: int64(m.Limits.Memory), DeadlineMs: m.Limits.DeadlinePerBatch.Milliseconds(),
+		BatchRows: int32(m.Limits.BatchRows), ModuleBytes: int64(e.fn.ModuleBytes), //nolint:gosec // batch_rows is checked small
+		AddedAt: timestamppb.New(e.added),
+	}
+}

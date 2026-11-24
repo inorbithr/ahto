@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 
+	"github.com/0x19/ahto/src/config"
 	"github.com/0x19/ahto/src/crawl"
 	"github.com/0x19/ahto/src/git"
 	"github.com/0x19/ahto/src/lake"
@@ -225,8 +224,8 @@ func (y *Syncer) Add(req AddRequest) (Job, error) {
 		if !y.allowLocal.Load() {
 			return Job{}, ErrLocalRefused
 		}
-		if raw, err = localPath(raw); err != nil {
-			return Job{}, err
+		if raw, err = config.LocalFolder(raw); err != nil {
+			return Job{}, fmt.Errorf("%w: %w", ErrInvalid, err)
 		}
 	}
 	in, err := crawl.ResolveInput(y.settings, raw)
@@ -237,24 +236,6 @@ func (y *Syncer) Add(req AddRequest) (Job, error) {
 		opt: crawl.Options{Depth: req.Depth, AhtoVersion: y.opt.Version,
 			Selection: crawl.Selection{Branches: req.Branches, Tags: req.Tags, AllBranches: req.AllBranches}}}
 	return y.enqueue(j)
-}
-
-// localPath is a folder as the server reads it: "~/" is the home directory, and a
-// relative path is refused because the server's working directory means nothing to
-// the caller.
-func localPath(raw string) (string, error) {
-	p := strings.TrimPrefix(raw, "file://")
-	if rest, ok := strings.CutPrefix(p, "~/"); ok {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", fmt.Errorf("%w: no home directory for ~/: %w", ErrInvalid, err)
-		}
-		p = filepath.Join(home, rest)
-	}
-	if !filepath.IsAbs(p) {
-		return "", fmt.Errorf("%w: give the folder as an absolute path or one starting with ~/", ErrInvalid)
-	}
-	return p, nil
 }
 
 // Sync queues a crawl of a repository of the lake, as its last run did. A repository

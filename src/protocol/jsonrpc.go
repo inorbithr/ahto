@@ -65,7 +65,7 @@ func (g *Gateway) jsonrpcHandler() http.Handler {
 		}
 		fail := func(code int, msg string) {
 			out, _ := json.Marshal(rpcResponse{JSONRPC: "2.0", Error: &rpcError{Code: code, Message: msg}, ID: null})
-			writeJSON(w, http.StatusOK, out)
+			WriteJSON(w, http.StatusOK, out)
 		}
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxBodyBytes))
 		if err != nil {
@@ -81,7 +81,7 @@ func (g *Gateway) jsonrpcHandler() http.Handler {
 		if !bytes.HasPrefix(body, []byte("[")) {
 			if res := g.jsonrpc(r.Context(), body); res != nil {
 				out, _ := json.Marshal(res)
-				writeJSON(w, http.StatusOK, out)
+				WriteJSON(w, http.StatusOK, out)
 				return
 			}
 			w.WriteHeader(http.StatusNoContent)
@@ -108,7 +108,7 @@ func (g *Gateway) jsonrpcHandler() http.Handler {
 			return
 		}
 		out, _ := json.Marshal(answers)
-		writeJSON(w, http.StatusOK, out)
+		WriteJSON(w, http.StatusOK, out)
 	})
 }
 

@@ -124,7 +124,7 @@ func (g *Gateway) graphqlHandler() http.Handler {
 			writeProblem(w, FromError(err))
 			return
 		}
-		writeJSON(w, http.StatusOK, out)
+		WriteJSON(w, http.StatusOK, out)
 	})
 }
 

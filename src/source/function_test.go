@@ -1,0 +1,301 @@
+package source
+
+import (
+	"bytes"
+	"errors"
+	"mime/multipart"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/rs/zerolog"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/0x19/ahto/src/adapters/duckdb"
+	"github.com/0x19/ahto/src/function"
+	"github.com/0x19/ahto/src/function/functiontest"
+	"github.com/0x19/ahto/src/git/gittest"
+	"github.com/0x19/ahto/src/lake"
+	functionv1 "github.com/0x19/ahto/src/pb/ahto/function/v1"
+	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
+	"github.com/0x19/ahto/src/protocol"
+)
+
+const todoCount = "../../examples/functions/todo_count"
+
+// call sends a protobuf message as JSON, wants code and decodes a 200 answer into out.
+func (f *fixtureServer) call(t *testing.T, method, path string, in, out proto.Message, code int) {
+	t.Helper()
+	var body []byte
+	if in != nil {
+		var err error
+		if body, err = protojson.Marshal(in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, answer := f.sendAs(t, method, path, "application/json", body)
+	if got != code {
+		t.Fatalf("%s %s: %d, want %d: %s", method, path, got, code, answer)
+	}
+	if code == http.StatusOK && out != nil {
+		if err := protojson.Unmarshal(answer, out); err != nil {
+			t.Fatalf("%s %s: %v: %s", method, path, err, answer)
+		}
+	}
+}
+
+// multipartAdd is an Add as multipart/form-data.
+func multipartAdd(t *testing.T, manifest, module []byte, replace string) (string, []byte) {
+	t.Helper()
+	var b bytes.Buffer
+	mw := multipart.NewWriter(&b)
+	for _, p := range []struct {
+		name string
+		data []byte
+	}{{"manifest", manifest}, {"module", module}, {"replace", []byte(replace)}} {
+		if p.data == nil {
+			continue
+		}
+		w, err := mw.CreateFormFile(p.name, p.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write(p.data)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return mw.FormDataContentType(), b.Bytes()
+}
+
+// customSection is a WebAssembly custom section of n zero bytes: a module with it
+// appended still compiles.
+func customSection(n int) []byte {
+	leb := func(v int) []byte {
+		var out []byte
+		for {
+			c := byte(v & 0x7f)
+			if v >>= 7; v != 0 {
+				c |= 0x80
+			}
+			out = append(out, c)
+			if v == 0 {
+				return out
+			}
+		}
+	}
+	name := []byte("pad")
+	body := append(append(leb(len(name)), name...), make([]byte, n)...)
+	return append(append([]byte{0}, leb(len(body))...), body...)
+}
+
+// TestFunctions adds, replaces, calls and removes a function through the REST routes,
+// with read_blob reading the crawled repository.
+func TestFunctions(t *testing.T) {
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "main.go", "package main\n\n// TODO one\n// TODO two\n// FIXME three\nfunc main() {}\n", "main")
+	gittest.Git(t, w, "tag", "v1")
+	oid := strings.TrimSpace(gittest.Git(t, w, "rev-parse", "HEAD:main.go"))
+
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, w, false)
+	dir := filepath.Join(s.Dir, "functions")
+	var fns *function.Server
+	f := serveWith(t, w, s, func(src *Server) ([]protocol.Local, []protocol.Surface) {
+		var err error
+		fns, err = function.NewServer(function.ServerOptions{Dir: dir, Blobs: src.FunctionBlobs(), SQL: src.FunctionSQL(), Logger: zerolog.Nop()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = fns.Close(t.Context()) })
+		local, err := fns.Local()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []protocol.Local{local}, fns.Surfaces()
+	})
+	fns.Start(t.Context())
+
+	manifest, err := os.ReadFile(filepath.Join(todoCount, function.ManifestFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	module := functiontest.Module(t, todoCount)
+	upload := &functionv1.AddRequest{Source: &functionv1.AddRequest_Upload{Upload: &functionv1.Upload{Manifest: manifest, Module: module}}}
+
+	// Add by upload as JSON, then the same name again.
+	var added functionv1.AddResponse
+	f.call(t, http.MethodPost, "/v1/functions", upload, &added, http.StatusOK)
+	if added.GetFunction().GetName() != "todo_count" || added.GetReplaced() || added.GetFunction().GetVersion() != function.Version(module) {
+		t.Fatalf("add: %v", &added)
+	}
+	f.call(t, http.MethodPost, "/v1/functions", upload, nil, http.StatusConflict)
+
+	// Replace by multipart, with a module past the gateway's body limit.
+	big := append(append([]byte(nil), module...), customSection(protocol.MaxBodyBytes)...)
+	ct, body := multipartAdd(t, manifest, big, "true")
+	code, answer := f.sendAs(t, http.MethodPost, "/v1/functions", ct, body)
+	if code != http.StatusOK {
+		t.Fatalf("multipart add: %d %s", code, answer)
+	}
+	if err := protojson.Unmarshal(answer, &added); err != nil {
+		t.Fatal(err)
+	}
+	if !added.GetReplaced() || added.GetFunction().GetModuleBytes() != int64(len(big)) {
+		t.Fatalf("multipart add: %v", &added)
+	}
+	for _, bad := range [][2][]byte{{manifest, nil}, {[]byte("name: [\n"), module}} {
+		ct, body := multipartAdd(t, bad[0], bad[1], "true")
+		if code, answer := f.sendAs(t, http.MethodPost, "/v1/functions", ct, body); code != http.StatusBadRequest {
+			t.Fatalf("bad multipart add: %d %s", code, answer)
+		}
+	}
+
+	// Add from a folder: refused until local folders are allowed.
+	folder := t.TempDir()
+	for name, data := range map[string][]byte{function.ManifestFile: manifest, "todo_count.wasm": module} {
+		if err := os.WriteFile(filepath.Join(folder, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fromFolder := &functionv1.AddRequest{Source: &functionv1.AddRequest_Folder{Folder: folder}, Replace: true}
+	f.call(t, http.MethodPost, "/v1/functions", fromFolder, nil, http.StatusForbidden)
+	fns.AllowLocalFolders(true)
+	f.call(t, http.MethodPost, "/v1/functions", fromFolder, &added, http.StatusOK)
+	if !added.GetReplaced() || added.GetFunction().GetModuleBytes() != int64(len(module)) {
+		t.Fatalf("folder add: %v", &added)
+	}
+
+	// List and get.
+	var list functionv1.ListResponse
+	f.call(t, http.MethodGet, "/v1/functions", nil, &list, http.StatusOK)
+	if len(list.GetFunctions()) != 1 || list.GetFunctions()[0].GetOutputTable() != "fn_todo_count" {
+		t.Fatalf("list: %v", &list)
+	}
+	var got functionv1.GetResponse
+	f.call(t, http.MethodGet, "/v1/functions/todo_count", nil, &got, http.StatusOK)
+	if got.GetFunction().GetTrigger() != functionv1.Trigger_TRIGGER_BLOB || len(got.GetFunction().GetOutputColumns()) != 3 {
+		t.Fatalf("get: %v", &got)
+	}
+	f.call(t, http.MethodGet, "/v1/functions/nope", nil, nil, http.StatusNotFound)
+
+	// Call over the crawled blob, by repository id.
+	var repos sourcev1.ListRepositoriesResponse
+	f.rest(t, "/v1/source/repositories", nil, &repos)
+	if len(repos.GetRepositories()) != 1 {
+		t.Fatalf("repositories: %v", &repos)
+	}
+	rows := &functionv1.Batch{Rows: 1, Columns: []*functionv1.Column{{Name: "blob_oid", Type: functionv1.ColumnType_COLUMN_TYPE_VARCHAR, Strings: []string{oid}}}}
+	var called functionv1.CallResponse
+	f.call(t, http.MethodPost, "/v1/functions/todo_count/call",
+		&functionv1.CallRequest{Repository: repos.GetRepositories()[0].GetId(), Rows: rows}, &called, http.StatusOK)
+	if called.GetError() != nil || called.GetRows().GetRows() != 1 {
+		t.Fatalf("call: %v", &called)
+	}
+	counts := map[string]int64{}
+	for _, c := range called.GetRows().GetColumns() {
+		if len(c.GetInts()) == 1 {
+			counts[c.GetName()] = c.GetInts()[0]
+		}
+	}
+	if counts["todos"] != 2 || counts["fixmes"] != 1 {
+		t.Fatalf("call counts %v: %v", counts, &called)
+	}
+	f.call(t, http.MethodPost, "/v1/functions/todo_count/call",
+		&functionv1.CallRequest{Repository: repos.GetRepositories()[0].GetId(), Rows: rows, Input: []byte{1}}, nil, http.StatusBadRequest)
+
+	// todo_count skips a blob the repository does not have and logs why; the repository
+	// is named by its name this time.
+	missing := proto.CloneOf(rows)
+	missing.Columns[0].Strings = []string{strings.Repeat("0", len(oid))}
+	f.call(t, http.MethodPost, "/v1/functions/todo_count/call",
+		&functionv1.CallRequest{Repository: repos.GetRepositories()[0].GetName(), Rows: missing}, &called, http.StatusOK)
+	if called.GetError() != nil || called.GetRows().GetRows() != 0 || len(called.GetLogs()) != 1 ||
+		!strings.Contains(called.GetLogs()[0], "not found") {
+		t.Fatalf("call of a missing blob: %v", &called)
+	}
+
+	// The same input again comes from the cache without running the module: a blob oid
+	// is the same content in every repository.
+	f.call(t, http.MethodPost, "/v1/functions/todo_count/call",
+		&functionv1.CallRequest{Repository: "nope", Rows: rows}, &called, http.StatusOK)
+	if !called.GetCached() || !called.GetRun().GetCached() || called.GetRows().GetRows() != 1 {
+		t.Fatalf("cached call: %v", &called)
+	}
+
+	// The runs, newest first.
+	var runs functionv1.ListRunsResponse
+	f.call(t, http.MethodGet, "/v1/functions/todo_count/runs", nil, &runs, http.StatusOK)
+	first := runs.GetRuns()[len(runs.GetRuns())-1]
+	if len(runs.GetRuns()) != 3 || runs.GetRuns()[0].GetId() != "3" || first.GetStatus() != "ok" ||
+		first.GetRowsIn() != 1 || first.GetRowsOut() != 1 {
+		t.Fatalf("runs: %v", &runs)
+	}
+	var run functionv1.GetRunResponse
+	f.call(t, http.MethodGet, "/v1/functions/todo_count/runs/"+first.GetId(), nil, &run, http.StatusOK)
+	if !proto.Equal(run.GetRun(), first) {
+		t.Fatalf("run: %v", &run)
+	}
+	f.call(t, http.MethodGet, "/v1/functions/todo_count/runs/999", nil, nil, http.StatusNotFound)
+
+	// A server that starts on the same folder loads the function.
+	again, err := function.NewServer(function.ServerOptions{Dir: dir, Logger: zerolog.Nop()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.Start(t.Context())
+	loaded, err := again.List(t.Context(), &functionv1.ListRequest{})
+	if err != nil || len(loaded.GetFunctions()) != 1 || loaded.GetFunctions()[0].GetVersion() != function.Version(module) {
+		t.Fatalf("loaded: %v %v", loaded, err)
+	}
+	if err := again.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Remove.
+	f.call(t, http.MethodDelete, "/v1/functions/todo_count", nil, nil, http.StatusOK)
+	f.call(t, http.MethodGet, "/v1/functions/todo_count", nil, nil, http.StatusNotFound)
+	f.call(t, http.MethodDelete, "/v1/functions/todo_count", nil, nil, http.StatusNotFound)
+	if _, err := os.Stat(filepath.Join(dir, "todo_count")); !os.IsNotExist(err) {
+		t.Fatalf("the folder is still there: %v", err)
+	}
+}
+
+// TestFunctionSQL runs a function's query over the lake.
+func TestFunctionSQL(t *testing.T) {
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "a.txt", "a\n", "a")
+	gittest.Git(t, w, "tag", "v1")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, w, false)
+	f := serveSettings(t, w, s)
+
+	r, err := f.srv.FunctionSQL().QueryArrow(t.Context(), "SELECT 42 AS x")
+	if !duckdb.ArrowBuilt {
+		if !errors.Is(err, duckdb.ErrArrowNotBuilt) {
+			t.Fatalf("without the tag: %v", err)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Release()
+	var n int64
+	for r.Next() {
+		n += r.RecordBatch().NumRows()
+	}
+	if r.Err() != nil || n != 1 {
+		t.Fatalf("rows %d: %v", n, r.Err())
+	}
+	if _, err := f.srv.FunctionSQL().QueryArrow(t.Context(), "SELECT ?", 1); err == nil {
+		t.Fatal("a query with arguments was taken")
+	}
+}

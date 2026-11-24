@@ -40,6 +40,8 @@ type call struct {
 	r    *Runtime
 	fn   *Function
 	logs *logBuffer
+	// repo is the request's repository, for the BlobReader.
+	repo string
 	// alloc is the module's ahto_alloc, looked up once per instance.
 	alloc api.Function
 }
@@ -83,6 +85,15 @@ func (c *call) reply(ctx context.Context, mod api.Module, m proto.Message) uint6
 		panic(fmt.Errorf("ahto: ahto_alloc returned %d, outside the module's memory", ptr))
 	}
 	return uint64(ptr)<<32 | uint64(len(b))
+}
+
+// Repository is the repository of the run a host import was called in, or "" outside
+// one. A BlobReader serving several repositories reads it from its context.
+func Repository(ctx context.Context) string {
+	if c, _ := ctx.Value(callKey{}).(*call); c != nil {
+		return c.repo
+	}
+	return ""
 }
 
 func callOf(ctx context.Context) *call {

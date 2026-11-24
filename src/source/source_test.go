@@ -136,6 +136,13 @@ func serveLake(t *testing.T, w string, derive bool) *fixtureServer {
 // serveSettings serves the lake of s, already crawled from w.
 func serveSettings(t *testing.T, w string, s lake.Settings) *fixtureServer {
 	t.Helper()
+	return serveWith(t, w, s, nil)
+}
+
+// serveWith is serveSettings with more local services and surfaces next to the source
+// service, made by with from the source server.
+func serveWith(t *testing.T, w string, s lake.Settings, with func(*Server) ([]protocol.Local, []protocol.Surface)) *fixtureServer {
+	t.Helper()
 	srv, err := New(s, "test", zerolog.Nop())
 	if err != nil {
 		t.Fatal(err)
@@ -146,8 +153,13 @@ func serveSettings(t *testing.T, w string, s lake.Settings) *fixtureServer {
 	if err != nil {
 		t.Fatal(err)
 	}
+	locals, surfaces := []protocol.Local{local}, srv.Surfaces()
+	if with != nil {
+		more, moreSurfaces := with(srv)
+		locals, surfaces = append(locals, more...), append(surfaces, moreSurfaces...)
+	}
 	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{Version: "test", Logger: zerolog.Nop(),
-		Local: []protocol.Local{local}, Surfaces: srv.Surfaces()})
+		Local: locals, Surfaces: surfaces})
 	if err != nil {
 		t.Fatal(err)
 	}

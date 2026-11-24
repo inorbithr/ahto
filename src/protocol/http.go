@@ -16,6 +16,11 @@ import (
 // MaxBodyBytes is the largest request body the REST surface reads.
 const MaxBodyBytes = 4 << 20
 
+// MaxLocalMsgBytes is the largest request a local service takes in-process. The built-in
+// surfaces stop at MaxBodyBytes; a program's own surface may send more, up to this (the
+// function service's upload surface takes a module of up to 64 MiB).
+const MaxLocalMsgBytes = 80 << 20
+
 // Router returns the HTTP handler of the gateway:
 //
 //	GET /healthz   the process is up
@@ -36,7 +41,7 @@ const MaxBodyBytes = 4 << 20
 func (g *Gateway) Router() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, []byte(`{"status":"ok"}`))
+		WriteJSON(w, http.StatusOK, []byte(`{"status":"ok"}`))
 	})
 	mux.HandleFunc("GET /readyz", g.ready)
 	g.mount(mux)
@@ -83,7 +88,7 @@ func (g *Gateway) ready(w http.ResponseWriter, _ *http.Request) {
 		writeProblem(w, FromError(err))
 		return
 	}
-	writeJSON(w, code, body)
+	WriteJSON(w, code, body)
 }
 
 func (g *Gateway) restHandler() http.Handler { return http.HandlerFunc(g.rest) }
@@ -145,7 +150,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rpc *transcode.R
 			writeProblem(w, FromError(err))
 			return
 		}
-		writeJSON(w, http.StatusOK, out)
+		WriteJSON(w, http.StatusOK, out)
 		return
 	}
 
@@ -190,7 +195,9 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rpc *transcode.R
 	send("end", []byte("{}"))
 }
 
-func writeJSON(w http.ResponseWriter, code int, body []byte) {
+// WriteJSON answers body as JSON with code, and nosniff so a browser never reads it as
+// anything else.
+func WriteJSON(w http.ResponseWriter, code int, body []byte) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(code)
@@ -198,5 +205,5 @@ func writeJSON(w http.ResponseWriter, code int, body []byte) {
 }
 
 func writeProblem(w http.ResponseWriter, p Problem) {
-	writeJSON(w, p.Status, p.JSON())
+	WriteJSON(w, p.Status, p.JSON())
 }

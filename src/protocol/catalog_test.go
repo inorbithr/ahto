@@ -192,7 +192,7 @@ func TestSurfaces(t *testing.T) {
 				writeProblem(w, FromError(err))
 				return
 			}
-			writeJSON(w, http.StatusOK, out)
+			WriteJSON(w, http.StatusOK, out)
 		})
 	})
 	g, url := serveWith(t, Settings{Surfaces: map[string]SurfaceSettings{

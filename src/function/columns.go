@@ -1,12 +1,14 @@
 package function
 
 import (
+	"bytes"
 	"fmt"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
+	ahtoarrow "github.com/0x19/ahto/src/adapters/arrow"
 	"github.com/0x19/ahto/src/function/guest"
 	functionv1 "github.com/0x19/ahto/src/pb/ahto/function/v1"
 )
@@ -190,28 +192,36 @@ func arrowType(t guest.ColumnType) arrow.DataType {
 
 // checkOutput says how a module's output differs from the manifest, or nil.
 func checkOutput(m *Manifest, b *functionv1.Batch) error {
-	if b.GetRows() < 0 {
-		return fmt.Errorf("rows %d", b.GetRows())
-	}
 	if len(b.GetColumns()) != len(m.Output.Columns) {
 		return fmt.Errorf("%d columns, the manifest names %d", len(b.GetColumns()), len(m.Output.Columns))
 	}
 	for i, c := range b.GetColumns() {
 		want := m.Output.Columns[i]
-		got := guest.ColumnType(c.GetType())
-		if c.GetName() != want.Name || got != want.Type {
+		if got := guest.ColumnType(c.GetType()); c.GetName() != want.Name || got != want.Type {
 			return fmt.Errorf("column %d is %s %s, the manifest names %s %s", i, c.GetName(), got, want.Name, want.Type)
 		}
+	}
+	return checkShape(b)
+}
+
+// checkShape says how a batch is not one toRecord can build, or nil: each column has a
+// known type, one value per row in that type's list, nulls for every row or none, and
+// int32 values in range.
+func checkShape(b *functionv1.Batch) error {
+	if b.GetRows() < 0 {
+		return fmt.Errorf("rows %d", b.GetRows())
+	}
+	for _, c := range b.GetColumns() {
 		var n int
-		switch want.Type {
+		switch t := guest.ColumnType(c.GetType()); t {
 		case guest.Varchar:
 			n = len(c.GetStrings())
 		case guest.Int32, guest.Int64:
 			n = len(c.GetInts())
-			if want.Type == guest.Int32 {
+			if t == guest.Int32 {
 				for _, v := range c.GetInts() {
 					if v != int64(int32(v)) { //nolint:gosec // the overflow is the check
-						return fmt.Errorf("column %s: %d is not an int32", want.Name, v)
+						return fmt.Errorf("column %s: %d is not an int32", c.GetName(), v)
 					}
 				}
 			}
@@ -221,12 +231,51 @@ func checkOutput(m *Manifest, b *functionv1.Batch) error {
 			n = len(c.GetBools())
 		case guest.Blob:
 			n = len(c.GetBlobs())
+		default:
+			return fmt.Errorf("column %s has no type", c.GetName())
 		}
 		if int64(n) != b.GetRows() || (len(c.GetNulls()) != 0 && int64(len(c.GetNulls())) != b.GetRows()) {
-			return fmt.Errorf("column %s has %d values for %d rows", want.Name, n, b.GetRows())
+			return fmt.Errorf("column %s has %d values for %d rows", c.GetName(), n, b.GetRows())
 		}
 	}
 	return nil
+}
+
+// BatchToIPC is a batch as an Arrow IPC stream, one record with the batch's columns.
+func BatchToIPC(b *functionv1.Batch) ([]byte, error) {
+	if err := checkShape(b); err != nil {
+		return nil, err
+	}
+	fields := make([]arrow.Field, len(b.GetColumns()))
+	for i, c := range b.GetColumns() {
+		fields[i] = arrow.Field{Name: c.GetName(), Type: arrowType(guest.ColumnType(c.GetType())), Nullable: true}
+	}
+	schema := arrow.NewSchema(fields, nil)
+	rec := toRecord(schema, b, identity(int(b.GetRows())))
+	defer rec.Release()
+	rr, err := array.NewRecordReader(schema, []arrow.RecordBatch{rec})
+	if err != nil {
+		return nil, err
+	}
+	defer rr.Release()
+	var buf bytes.Buffer
+	if _, err := ahtoarrow.WriteIPC(&buf, rr); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// IPCToBatch is an Arrow IPC stream as one batch. A column of a type a batch has no type
+// for travels as its text.
+func IPCToBatch(ipc []byte) (*functionv1.Batch, error) {
+	recs, err := readInput(ipc)
+	defer release(recs)
+	if err != nil || len(recs) == 0 {
+		return &functionv1.Batch{}, err
+	}
+	rec := concat(recs[0].Schema(), recs)
+	defer rec.Release()
+	return recordToBatch(rec, int(rec.NumRows())), nil
 }
 
 // toRecord builds an Arrow record of a checked output batch, taking the rows in order.

@@ -20,11 +20,26 @@ import (
 // returns the status either way.
 func (f *fixtureServer) send(t *testing.T, method, route, body string, out proto.Message) int {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), method, f.url+route, bytes.NewBufferString(body))
+	code, b := f.sendAs(t, method, route, "application/json", []byte(body))
+	if code == http.StatusOK && out != nil {
+		if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(b, out); err != nil {
+			t.Fatalf("%s %s: %v: %s", method, route, err, b)
+		}
+	}
+	return code
+}
+
+// sendAs calls a route with a body of any content type and returns the status and the
+// answer.
+func (f *fixtureServer) sendAs(t *testing.T, method, route, contentType string, body []byte) (int, []byte) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, f.url+route, bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Content-Type", "application/json")
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -34,12 +49,7 @@ func (f *fixtureServer) send(t *testing.T, method, route, body string, out proto
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.StatusCode == http.StatusOK && out != nil {
-		if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(b, out); err != nil {
-			t.Fatalf("%s %s: %v: %s", method, route, err, b)
-		}
-	}
-	return resp.StatusCode
+	return resp.StatusCode, b
 }
 
 // waitJob polls GetSyncJob until the job is no longer queued or running.
