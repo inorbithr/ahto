@@ -1,0 +1,129 @@
+package source
+
+import (
+	"bytes"
+	"io"
+	"net/http"
+	"net/url"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/0x19/ahto/src/git/gittest"
+	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
+	"github.com/0x19/ahto/src/syncer"
+)
+
+// send calls a REST route with a JSON body and decodes a 200 answer into out; it
+// returns the status either way.
+func (f *fixtureServer) send(t *testing.T, method, route, body string, out proto.Message) int {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, f.url+route, bytes.NewBufferString(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode == http.StatusOK && out != nil {
+		if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(b, out); err != nil {
+			t.Fatalf("%s %s: %v: %s", method, route, err, b)
+		}
+	}
+	return resp.StatusCode
+}
+
+// waitJob polls GetSyncJob until the job is no longer queued or running.
+func (f *fixtureServer) waitJob(t *testing.T, id string) *sourcev1.SyncJob {
+	t.Helper()
+	for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); time.Sleep(25 * time.Millisecond) {
+		var out sourcev1.GetSyncJobResponse
+		f.rest(t, "/v1/source/sync-jobs/"+id, nil, &out)
+		if s := out.GetJob().GetState(); s != syncer.StateQueued && s != syncer.StateRunning {
+			return out.GetJob()
+		}
+	}
+	t.Fatalf("job %s did not finish", id)
+	return nil
+}
+
+// TestSyncRoutes drives the add, sync, schedule and remove routes over REST.
+func TestSyncRoutes(t *testing.T) {
+	f := serve(t, fixture(t))
+	var list sourcev1.ListRepositoriesResponse
+	f.rest(t, "/v1/source/repositories", nil, &list)
+	if len(list.GetRepositories()) != 1 {
+		t.Fatalf("repositories = %v", list.GetRepositories())
+	}
+	first := list.GetRepositories()[0]
+	if first.GetLastSyncStatus() != "published" || first.GetLastSyncTime() == nil || first.GetSyncIntervalSeconds() != 0 ||
+		first.GetNextSyncTime() != nil {
+		t.Fatalf("a crawled repository with no schedule = %v", first)
+	}
+
+	var sched sourcev1.SetSyncScheduleResponse
+	if code := f.send(t, http.MethodPut, "/v1/source/repositories/"+first.GetId()+"/schedule", `{"interval_seconds": 3600}`, &sched); code != http.StatusOK {
+		t.Fatalf("set schedule: %d", code)
+	}
+	r := sched.GetRepository()
+	if r.GetSyncIntervalSeconds() != 3600 || !r.GetNextSyncTime().AsTime().Equal(r.GetLastSyncTime().AsTime().Add(time.Hour)) {
+		t.Fatalf("after setting the schedule = %v", r)
+	}
+	if code := f.send(t, http.MethodPut, "/v1/source/repositories/"+first.GetId()+"/schedule", `{"interval_seconds": 5}`, nil); code != http.StatusBadRequest {
+		t.Fatalf("a 5 second schedule: %d, want 400", code)
+	}
+	if code := f.send(t, http.MethodPost, "/v1/source/repositories/nothing/sync", `{}`, nil); code != http.StatusNotFound {
+		t.Fatalf("sync of an unknown repository: %d, want 404", code)
+	}
+	if code := f.send(t, http.MethodGet, "/v1/source/sync-jobs/nothing", "", nil); code != http.StatusNotFound {
+		t.Fatalf("an unknown job: %d, want 404", code)
+	}
+
+	src := gittest.Init(t)
+	gittest.Commit(t, src, "a.txt", "a\n", "only")
+	body := `{"url": "` + src + `"}`
+	if code := f.send(t, http.MethodPost, "/v1/source/repositories", body, nil); code != http.StatusForbidden {
+		t.Fatalf("a folder while local folders are off: %d, want 403", code)
+	}
+	f.srv.AllowLocalFolders(true)
+	var added sourcev1.AddRepositoryResponse
+	if code := f.send(t, http.MethodPost, "/v1/source/repositories", body, &added); code != http.StatusOK {
+		t.Fatalf("add: %d", code)
+	}
+	j := f.waitJob(t, added.GetJob().GetId())
+	if j.GetState() != syncer.StateDone || j.GetResult().GetStatus() != "published" || j.GetRepo() == "" || j.GetFinishTime() == nil {
+		t.Fatalf("add finished as %v", j)
+	}
+	newID := j.GetRepo()
+
+	var synced sourcev1.SyncRepositoryResponse
+	if code := f.send(t, http.MethodPost, "/v1/source/repositories/"+newID+"/sync", `{}`, &synced); code != http.StatusOK {
+		t.Fatalf("sync: %d", code)
+	}
+	if j := f.waitJob(t, synced.GetJob().GetId()); j.GetKind() != syncer.KindSync || j.GetResult().GetStatus() != "unchanged" {
+		t.Fatalf("sync with nothing new = %v", j)
+	}
+	var jobs sourcev1.ListSyncJobsResponse
+	f.rest(t, "/v1/source/sync-jobs", url.Values{"repo": {newID}}, &jobs)
+	if len(jobs.GetJobs()) != 2 || jobs.GetJobs()[0].GetKind() != syncer.KindSync {
+		t.Fatalf("jobs of the new repository, newest first = %v", jobs.GetJobs())
+	}
+
+	var removed sourcev1.RemoveRepositoryResponse
+	if code := f.send(t, http.MethodDelete, "/v1/source/repositories/"+newID, "", &removed); code != http.StatusOK || removed.GetId() != newID {
+		t.Fatalf("remove: %d %v", code, &removed)
+	}
+	f.rest(t, "/v1/source/repositories", nil, &list)
+	if len(list.GetRepositories()) != 1 || list.GetRepositories()[0].GetId() != first.GetId() {
+		t.Fatalf("repositories after remove = %v", list.GetRepositories())
+	}
+}

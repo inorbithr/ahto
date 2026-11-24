@@ -1,0 +1,142 @@
+// Package syncer keeps the repositories of the lake in sync: the steps after a crawl that
+// `ahto crawl` and `ahto serve` share (Refresh), crawling a repository again as its last
+// run did (Again), and, for `ahto serve`, a queue of add, sync and remove jobs with a
+// per-repository schedule (Syncer, atlas/rfc/0005, Keeping repositories in sync).
+//
+// It is its own package because the steps after a crawl need src/query and src/parse,
+// and the tests of src/query import src/crawl.
+package syncer
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/rs/zerolog"
+
+	"github.com/0x19/ahto/src/crawl"
+	"github.com/0x19/ahto/src/lake"
+	"github.com/0x19/ahto/src/parse"
+	"github.com/0x19/ahto/src/query"
+)
+
+// RefreshOptions say which steps after a crawl run.
+type RefreshOptions struct {
+	// NoParse skips the parse stage even when lake.parse.enabled is on (--no-parse).
+	NoParse bool
+	// NoSyntaxNodes leaves syntax_nodes out of this parse run (--no-syntax-nodes).
+	NoSyntaxNodes bool
+	// Stage, when set, is told each step as it starts: "deriving", then "parsing".
+	Stage func(stage string)
+}
+
+// Refresh brings the read models, and the parse tables when parsing is on, up to the last
+// published crawl. A failure is logged, not returned: the crawl is published, the views
+// fall back to the base tables until `ahto storage derive` runs, and `ahto parse` catches
+// up the parse tables.
+func Refresh(ctx context.Context, l *lake.Lake, o RefreshOptions, logger zerolog.Logger) {
+	stage := func(s string) {
+		if o.Stage != nil {
+			o.Stage(s)
+		}
+	}
+	stage("deriving")
+	if _, err := query.Derive(ctx, l); err != nil {
+		logger.Warn().Err(err).Msg("crawl: deriving the read models failed; run ahto storage derive")
+	}
+	if !l.Settings().Parse.Enabled || o.NoParse {
+		return
+	}
+	stage("parsing")
+	st, err := parse.Run(ctx, l, parse.RunOptions{NoSyntaxNodes: o.NoSyntaxNodes})
+	if err != nil {
+		logger.Warn().Err(err).Msg("crawl: parsing the Go files failed; run ahto parse")
+		return
+	}
+	if st.Parsed > 0 || st.Skipped > 0 {
+		logger.Info().Int64("parsed", st.Parsed).Int64("syntax_errors", st.SyntaxErrors).Int64("skipped", st.Skipped).
+			Int64("bytes", st.Bytes).Dur("took", st.Duration).Msg("crawl: parsed the new Go files")
+	}
+}
+
+// LastRuns is the latest crawl run of every repository, by repository id.
+func LastRuns(l *lake.Lake) (map[string]lake.CrawlRunRow, error) {
+	runs, err := lake.ReadTable[lake.CrawlRunRow](l, lake.TableCrawlRuns)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]lake.CrawlRunRow{}
+	for _, r := range runs {
+		if old, ok := out[r.RepoID]; !ok || r.ManifestSeq > old.ManifestSeq {
+			out[r.RepoID] = r
+		}
+	}
+	return out, nil
+}
+
+// Again is how a repository is crawled again: from the remote of its last run, with that
+// run's selection and depth, into the same repository.
+func Again(l *lake.Lake, name, version string) (lake.RepositoryRow, crawl.Input, crawl.Options, error) {
+	var in crawl.Input
+	var o crawl.Options
+	c, err := crawl.LoadCatalog(l)
+	if err != nil {
+		return lake.RepositoryRow{}, in, o, err
+	}
+	repo, err := c.Find(name)
+	if err != nil {
+		return repo, in, o, err
+	}
+	if repo.RemovedRun != nil {
+		return repo, in, o, fmt.Errorf("repository %s was removed; add it again", repo.RepoID)
+	}
+	remotes := c.Remotes(repo.RepoID)
+	if len(remotes) == 0 {
+		return repo, in, o, fmt.Errorf("repository %s has no remote to fetch from", repo.RepoID)
+	}
+	last, err := LastRuns(l)
+	if err != nil {
+		return repo, in, o, err
+	}
+	remote := remotes[0]
+	run, ran := last[repo.RepoID]
+	if ran {
+		if i := slices.IndexFunc(remotes, func(r lake.RemoteRow) bool { return r.RemoteID == run.RemoteID }); i >= 0 {
+			remote = remotes[i]
+		}
+		if o.Selection, err = crawl.ParseSelection(run.Selection); err != nil {
+			return repo, in, o, err
+		}
+		o.Depth = int(run.Depth)
+	}
+	o.As, o.AhtoVersion = repo.RepoID, version
+	in, err = crawl.ResolveInput(l.Settings(), remote.URL)
+	return repo, in, o, err
+}
+
+// Run is one crawl of a lake opened for writing and the steps after it: Again for a
+// repository of the lake, or a new input.
+func Run(ctx context.Context, l *lake.Lake, in crawl.Input, o crawl.Options, ro RefreshOptions, logger zerolog.Logger) (crawl.Result, error) {
+	res, err := crawl.Crawl(ctx, l, in, o)
+	if err != nil {
+		return res, err
+	}
+	if res.Warning != "" {
+		logger.Warn().Str("repository", res.Repository).Msg(res.Warning)
+	}
+	Refresh(ctx, l, ro, logger)
+	return res, nil
+}
+
+// micros is a crawl_runs time as a time.Time; zero stays zero.
+func micros(us int64) time.Time {
+	if us == 0 {
+		return time.Time{}
+	}
+	return time.UnixMicro(us).UTC()
+}
+
+// errBusy is a job that could not take the lake's write lock.
+var errBusy = errors.New("another ahto is writing the lake (a crawl, a parse or storage gc); sync again when it finishes")

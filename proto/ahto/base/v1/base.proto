@@ -27,6 +27,14 @@ service BaseService {
     option (google.api.http) = {get: "/v1/base/services"};
   }
 
+  // Says whether a newer ahto is published: the latest commit of the default branch on
+  // GitHub against the commit the running build was made from. It asks GitHub at most once
+  // an hour and answers from that until then. Without network, or while the repository is
+  // not public, it answers the error, not a failure.
+  rpc CheckUpdate(CheckUpdateRequest) returns (CheckUpdateResponse) {
+    option (google.api.http) = {get: "/v1/base/update"};
+  }
+
   // Streams one tick per interval until the count is reached. Use it to check that
   // streaming works end to end.
   rpc Watch(WatchRequest) returns (stream WatchResponse) {
@@ -128,4 +136,32 @@ message WatchResponse {
   int32 sequence = 1;
   // Server time of the tick, RFC 3339 in UTC.
   string time = 2;
+}
+
+// CheckUpdateRequest is the input of CheckUpdate.
+message CheckUpdateRequest {
+  // Ask GitHub now instead of answering from the last hour. Optional.
+  bool refresh = 1;
+}
+
+// CheckUpdateResponse is the output of CheckUpdate.
+message CheckUpdateResponse {
+  // The version of the running gateway, as GetInfo says it.
+  string current = 1;
+  // The latest commit of the default branch, 12 hex digits, such as b937550015a1.
+  // Empty when GitHub did not answer.
+  string latest = 2;
+  // When that commit was made, RFC 3339 in UTC.
+  string latest_time = 3;
+  // True when latest is ahead of the running commit. False when either is unknown: a
+  // "dev" build with no commit, or a commit GitHub does not have, cannot tell.
+  bool update_available = 4;
+  // Whether current could be compared at all.
+  bool known = 5;
+  // How to update, as a shell command.
+  string install = 6;
+  // When GitHub was asked, RFC 3339 in UTC.
+  string checked_time = 7;
+  // Why GitHub gave no answer, or why current could not be compared.
+  string error = 8;
 }

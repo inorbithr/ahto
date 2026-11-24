@@ -2,9 +2,11 @@ syntax = "proto3";
 
 // The source service: the crawled repositories of the lake as a code browser reads them
 // (atlas/rfc/0005-code-browser-api.md). `ahto serve` holds one DuckDB engine over the lake
-// and swaps it when a crawl publishes.
+// and swaps it when a crawl publishes. It also adds, syncs and removes repositories: one
+// job at a time, in the background, each sync as the repository's last crawl ran, and a
+// sync interval per repository that the server keeps while it runs.
 //
-// Every rpc but ListRepositories, Resolve, GetUpkeep, RunQuery and WatchSnapshots takes a
+// Every read rpc but ListRepositories, Resolve, GetUpkeep, RunQuery and WatchSnapshots takes a
 // full commit id, so its answer never changes: over REST it carries
 // `Cache-Control: public, max-age=31536000, immutable` and an ETag. Resolve turns a
 // branch, tag or HEAD into that commit id. File bytes are at /raw/v1/<repo>/blob/<oid>,
@@ -128,6 +130,186 @@ service SourceService {
   rpc WatchSnapshots(WatchSnapshotsRequest) returns (stream WatchSnapshotsResponse) {
     option (google.api.http) = {get: "/v1/source/snapshots/watch"};
   }
+
+  // Adds a repository from a git URL, or from a folder on the machine the server runs on,
+  // as `ahto crawl` does. It checks the input, queues the crawl and returns the job at
+  // once; GetSyncJob follows it. A URL the lake has already syncs that repository. A folder
+  // is PermissionDenied while the gateway accepts remote clients (protocol.allow_remote).
+  rpc AddRepository(AddRepositoryRequest) returns (AddRepositoryResponse) {
+    option (google.api.http) = {
+      post: "/v1/source/repositories"
+      body: "*"
+    };
+  }
+
+  // Crawls a repository again now, from the remote of its last crawl with that crawl's
+  // refs and depth, then derives the read models and parses the new Go files. It returns
+  // the job at once; a repository with a job already waiting or running gets that job.
+  rpc SyncRepository(SyncRepositoryRequest) returns (SyncRepositoryResponse) {
+    option (google.api.http) = {
+      post: "/v1/source/repositories/{repo}/sync"
+      body: "*"
+    };
+  }
+
+  // Removes a repository from the lake, as `ahto repo rm` does, and drops its sync
+  // interval. Its rows stay in the files until `ahto storage gc`; it no longer lists.
+  rpc RemoveRepository(RemoveRepositoryRequest) returns (RemoveRepositoryResponse) {
+    option (google.api.http) = {delete: "/v1/source/repositories/{repo}"};
+  }
+
+  // Sets how often the server syncs a repository while it runs: 0 turns it off, else from
+  // one minute to 30 days. ListRepositories reads it back with the next sync time.
+  rpc SetSyncSchedule(SetSyncScheduleRequest) returns (SetSyncScheduleResponse) {
+    option (google.api.http) = {
+      put: "/v1/source/repositories/{repo}/schedule"
+      body: "*"
+    };
+  }
+
+  // Returns one add or sync job: its state, its stage while it runs, and the counts of
+  // the crawl when it is done. The server remembers the last 200 jobs until it restarts.
+  rpc GetSyncJob(GetSyncJobRequest) returns (GetSyncJobResponse) {
+    option (google.api.http) = {get: "/v1/source/sync-jobs/{id}"};
+  }
+
+  // Lists the add and sync jobs the server remembers, newest first.
+  rpc ListSyncJobs(ListSyncJobsRequest) returns (ListSyncJobsResponse) {
+    option (google.api.http) = {get: "/v1/source/sync-jobs"};
+  }
+}
+
+// AddRepositoryRequest is the input of AddRepository.
+message AddRepositoryRequest {
+  // A git URL (https, ssh, git or scp-like user@host:path), or a folder on the server's
+  // machine as an absolute path or one starting with "~/".
+  string url = 1;
+  // Fetch only the last N commits of each ref; 0 fetches the whole history.
+  int32 depth = 2;
+  // Branches to crawl, refs/heads/NAME or a glob where * does not cross /. With no
+  // branches, tags or all_branches, the default branch.
+  repeated string branches = 3;
+  // Tags to crawl, refs/tags/NAME or a glob.
+  repeated string tags = 4;
+  // Every branch.
+  bool all_branches = 5;
+  // The sync interval to set once the repository is in the lake, as SetSyncSchedule
+  // takes it. 0 sets none.
+  int64 sync_interval_seconds = 6;
+}
+
+// AddRepositoryResponse is the output of AddRepository.
+message AddRepositoryResponse {
+  // The queued job.
+  SyncJob job = 1;
+}
+
+// SyncRepositoryRequest is the input of SyncRepository.
+message SyncRepositoryRequest {
+  // The repository: its id, or its name or identity key.
+  string repo = 1;
+}
+
+// SyncRepositoryResponse is the output of SyncRepository.
+message SyncRepositoryResponse {
+  // The queued job, or the one already waiting or running.
+  SyncJob job = 1;
+}
+
+// RemoveRepositoryRequest is the input of RemoveRepository.
+message RemoveRepositoryRequest {
+  // The repository: its id, or its name or identity key.
+  string repo = 1;
+}
+
+// RemoveRepositoryResponse is the output of RemoveRepository.
+message RemoveRepositoryResponse {
+  // The id of the removed repository.
+  string id = 1;
+  // Its display name.
+  string name = 2;
+}
+
+// SetSyncScheduleRequest is the input of SetSyncSchedule.
+message SetSyncScheduleRequest {
+  // The repository: its id, or its name or identity key.
+  string repo = 1;
+  // Seconds between syncs: 0 turns the schedule off, else 60 to 2592000 (30 days).
+  int64 interval_seconds = 2;
+}
+
+// SetSyncScheduleResponse is the output of SetSyncSchedule.
+message SetSyncScheduleResponse {
+  // The repository with its new interval and next sync time.
+  Repository repository = 1;
+}
+
+// GetSyncJobRequest is the input of GetSyncJob.
+message GetSyncJobRequest {
+  // The job id AddRepository or SyncRepository returned.
+  string id = 1;
+}
+
+// GetSyncJobResponse is the output of GetSyncJob.
+message GetSyncJobResponse {
+  // The job.
+  SyncJob job = 1;
+}
+
+// ListSyncJobsRequest is the input of ListSyncJobs.
+message ListSyncJobsRequest {
+  // Keep the jobs of this repository: its id, or its name or identity key. Optional.
+  string repo = 1;
+}
+
+// ListSyncJobsResponse is the output of ListSyncJobs.
+message ListSyncJobsResponse {
+  // The jobs, newest first.
+  repeated SyncJob jobs = 1;
+}
+
+// SyncJob is one add or sync of a repository.
+message SyncJob {
+  // The job id.
+  string id = 1;
+  // "add" or "sync".
+  string kind = 2;
+  // "manual" (a call) or "schedule" (the sync interval).
+  string trigger = 3;
+  // The URL or folder crawled, without credentials.
+  string input = 4;
+  // The repository id and name; empty for an add until its crawl starts.
+  string repo = 5;
+  string repo_name = 6;
+  // "queued", "running", "done" or "failed".
+  string state = 7;
+  // While running: "waiting" (for the lake's write lock), "crawling", "deriving" or
+  // "parsing".
+  string stage = 8;
+  google.protobuf.Timestamp queue_time = 9;
+  google.protobuf.Timestamp start_time = 10;
+  google.protobuf.Timestamp finish_time = 11;
+  // Why the job failed.
+  string error = 12;
+  // What the crawl did, once the job is done.
+  SyncResult result = 13;
+}
+
+// SyncResult is what the crawl of a done job wrote.
+message SyncResult {
+  string run_id = 1;
+  string snapshot_id = 2;
+  // "published", or "unchanged" when the remote had nothing new.
+  string status = 3;
+  int32 refs_selected = 4;
+  int64 new_commits = 5;
+  int64 new_trees = 6;
+  int64 new_blobs = 7;
+  int64 new_tags = 8;
+  int64 new_changes = 9;
+  int64 new_file_versions = 10;
+  // A note the crawl logged, such as a selection that matched no ref.
+  string warning = 11;
 }
 
 // ListRepositoriesRequest is the input of ListRepositories.
@@ -154,6 +336,17 @@ message Repository {
   string default_branch = 5;
   // The id of the last snapshot. Empty before the first crawl.
   string last_snapshot = 6;
+  // Seconds between scheduled syncs; 0 when the repository has no schedule.
+  int64 sync_interval_seconds = 7;
+  // When the last crawl of the repository finished, and its status ("published" or
+  // "unchanged").
+  google.protobuf.Timestamp last_sync_time = 8;
+  string last_sync_status = 9;
+  // When the schedule syncs it next; unset without a schedule. A time in the past means
+  // the sync is due and starts within the next half minute.
+  google.protobuf.Timestamp next_sync_time = 10;
+  // The add or sync job waiting or running for it, if any.
+  SyncJob sync_job = 11;
 }
 
 // ResolveRequest is the input of Resolve.

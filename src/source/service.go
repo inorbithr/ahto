@@ -30,12 +30,9 @@ func (s *Server) ListRepositories(ctx context.Context, _ *sourcev1.ListRepositor
 	defer release()
 	out := &sourcev1.ListRepositoriesResponse{}
 	for _, row := range st.live {
-		repo := &sourcev1.Repository{Id: row.RepoID, Name: row.DisplayName, IdentityKey: row.IdentityKey, ObjectFormat: row.ObjectFormat}
-		if r, ok := st.repos[row.RepoID]; ok {
-			repo.LastSnapshot = r.Snapshot
-			if repo.DefaultBranch, err = r.DefaultBranch(ctx); err != nil {
-				return nil, grpcError(err)
-			}
+		repo, err := s.repository(ctx, st, row)
+		if err != nil {
+			return nil, grpcError(err)
 		}
 		out.Repositories = append(out.Repositories, repo)
 	}

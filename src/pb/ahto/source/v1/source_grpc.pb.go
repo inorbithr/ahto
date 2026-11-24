@@ -6,9 +6,11 @@
 
 // The source service: the crawled repositories of the lake as a code browser reads them
 // (atlas/rfc/0005-code-browser-api.md). `ahto serve` holds one DuckDB engine over the lake
-// and swaps it when a crawl publishes.
+// and swaps it when a crawl publishes. It also adds, syncs and removes repositories: one
+// job at a time, in the background, each sync as the repository's last crawl ran, and a
+// sync interval per repository that the server keeps while it runs.
 //
-// Every rpc but ListRepositories, Resolve, GetUpkeep, RunQuery and WatchSnapshots takes a
+// Every read rpc but ListRepositories, Resolve, GetUpkeep, RunQuery and WatchSnapshots takes a
 // full commit id, so its answer never changes: over REST it carries
 // `Cache-Control: public, max-age=31536000, immutable` and an ETag. Resolve turns a
 // branch, tag or HEAD into that commit id. File bytes are at /raw/v1/<repo>/blob/<oid>,
@@ -45,6 +47,12 @@ const (
 	SourceService_RunQuery_FullMethodName         = "/ahto.source.v1.SourceService/RunQuery"
 	SourceService_GetBlame_FullMethodName         = "/ahto.source.v1.SourceService/GetBlame"
 	SourceService_WatchSnapshots_FullMethodName   = "/ahto.source.v1.SourceService/WatchSnapshots"
+	SourceService_AddRepository_FullMethodName    = "/ahto.source.v1.SourceService/AddRepository"
+	SourceService_SyncRepository_FullMethodName   = "/ahto.source.v1.SourceService/SyncRepository"
+	SourceService_RemoveRepository_FullMethodName = "/ahto.source.v1.SourceService/RemoveRepository"
+	SourceService_SetSyncSchedule_FullMethodName  = "/ahto.source.v1.SourceService/SetSyncSchedule"
+	SourceService_GetSyncJob_FullMethodName       = "/ahto.source.v1.SourceService/GetSyncJob"
+	SourceService_ListSyncJobs_FullMethodName     = "/ahto.source.v1.SourceService/ListSyncJobs"
 )
 
 // SourceServiceClient is the client API for SourceService service.
@@ -113,6 +121,26 @@ type SourceServiceClient interface {
 	// Streams the state of the lake: first the current one, then one message each time a
 	// crawl publishes. A page that receives one resolves its refs again.
 	WatchSnapshots(ctx context.Context, in *WatchSnapshotsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchSnapshotsResponse], error)
+	// Adds a repository from a git URL, or from a folder on the machine the server runs on,
+	// as `ahto crawl` does. It checks the input, queues the crawl and returns the job at
+	// once; GetSyncJob follows it. A URL the lake has already syncs that repository. A folder
+	// is PermissionDenied while the gateway accepts remote clients (protocol.allow_remote).
+	AddRepository(ctx context.Context, in *AddRepositoryRequest, opts ...grpc.CallOption) (*AddRepositoryResponse, error)
+	// Crawls a repository again now, from the remote of its last crawl with that crawl's
+	// refs and depth, then derives the read models and parses the new Go files. It returns
+	// the job at once; a repository with a job already waiting or running gets that job.
+	SyncRepository(ctx context.Context, in *SyncRepositoryRequest, opts ...grpc.CallOption) (*SyncRepositoryResponse, error)
+	// Removes a repository from the lake, as `ahto repo rm` does, and drops its sync
+	// interval. Its rows stay in the files until `ahto storage gc`; it no longer lists.
+	RemoveRepository(ctx context.Context, in *RemoveRepositoryRequest, opts ...grpc.CallOption) (*RemoveRepositoryResponse, error)
+	// Sets how often the server syncs a repository while it runs: 0 turns it off, else from
+	// one minute to 30 days. ListRepositories reads it back with the next sync time.
+	SetSyncSchedule(ctx context.Context, in *SetSyncScheduleRequest, opts ...grpc.CallOption) (*SetSyncScheduleResponse, error)
+	// Returns one add or sync job: its state, its stage while it runs, and the counts of
+	// the crawl when it is done. The server remembers the last 200 jobs until it restarts.
+	GetSyncJob(ctx context.Context, in *GetSyncJobRequest, opts ...grpc.CallOption) (*GetSyncJobResponse, error)
+	// Lists the add and sync jobs the server remembers, newest first.
+	ListSyncJobs(ctx context.Context, in *ListSyncJobsRequest, opts ...grpc.CallOption) (*ListSyncJobsResponse, error)
 }
 
 type sourceServiceClient struct {
@@ -282,6 +310,66 @@ func (c *sourceServiceClient) WatchSnapshots(ctx context.Context, in *WatchSnaps
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type SourceService_WatchSnapshotsClient = grpc.ServerStreamingClient[WatchSnapshotsResponse]
 
+func (c *sourceServiceClient) AddRepository(ctx context.Context, in *AddRepositoryRequest, opts ...grpc.CallOption) (*AddRepositoryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AddRepositoryResponse)
+	err := c.cc.Invoke(ctx, SourceService_AddRepository_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *sourceServiceClient) SyncRepository(ctx context.Context, in *SyncRepositoryRequest, opts ...grpc.CallOption) (*SyncRepositoryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SyncRepositoryResponse)
+	err := c.cc.Invoke(ctx, SourceService_SyncRepository_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *sourceServiceClient) RemoveRepository(ctx context.Context, in *RemoveRepositoryRequest, opts ...grpc.CallOption) (*RemoveRepositoryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RemoveRepositoryResponse)
+	err := c.cc.Invoke(ctx, SourceService_RemoveRepository_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *sourceServiceClient) SetSyncSchedule(ctx context.Context, in *SetSyncScheduleRequest, opts ...grpc.CallOption) (*SetSyncScheduleResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetSyncScheduleResponse)
+	err := c.cc.Invoke(ctx, SourceService_SetSyncSchedule_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *sourceServiceClient) GetSyncJob(ctx context.Context, in *GetSyncJobRequest, opts ...grpc.CallOption) (*GetSyncJobResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetSyncJobResponse)
+	err := c.cc.Invoke(ctx, SourceService_GetSyncJob_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *sourceServiceClient) ListSyncJobs(ctx context.Context, in *ListSyncJobsRequest, opts ...grpc.CallOption) (*ListSyncJobsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListSyncJobsResponse)
+	err := c.cc.Invoke(ctx, SourceService_ListSyncJobs_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SourceServiceServer is the server API for SourceService service.
 // All implementations must embed UnimplementedSourceServiceServer
 // for forward compatibility.
@@ -348,6 +436,26 @@ type SourceServiceServer interface {
 	// Streams the state of the lake: first the current one, then one message each time a
 	// crawl publishes. A page that receives one resolves its refs again.
 	WatchSnapshots(*WatchSnapshotsRequest, grpc.ServerStreamingServer[WatchSnapshotsResponse]) error
+	// Adds a repository from a git URL, or from a folder on the machine the server runs on,
+	// as `ahto crawl` does. It checks the input, queues the crawl and returns the job at
+	// once; GetSyncJob follows it. A URL the lake has already syncs that repository. A folder
+	// is PermissionDenied while the gateway accepts remote clients (protocol.allow_remote).
+	AddRepository(context.Context, *AddRepositoryRequest) (*AddRepositoryResponse, error)
+	// Crawls a repository again now, from the remote of its last crawl with that crawl's
+	// refs and depth, then derives the read models and parses the new Go files. It returns
+	// the job at once; a repository with a job already waiting or running gets that job.
+	SyncRepository(context.Context, *SyncRepositoryRequest) (*SyncRepositoryResponse, error)
+	// Removes a repository from the lake, as `ahto repo rm` does, and drops its sync
+	// interval. Its rows stay in the files until `ahto storage gc`; it no longer lists.
+	RemoveRepository(context.Context, *RemoveRepositoryRequest) (*RemoveRepositoryResponse, error)
+	// Sets how often the server syncs a repository while it runs: 0 turns it off, else from
+	// one minute to 30 days. ListRepositories reads it back with the next sync time.
+	SetSyncSchedule(context.Context, *SetSyncScheduleRequest) (*SetSyncScheduleResponse, error)
+	// Returns one add or sync job: its state, its stage while it runs, and the counts of
+	// the crawl when it is done. The server remembers the last 200 jobs until it restarts.
+	GetSyncJob(context.Context, *GetSyncJobRequest) (*GetSyncJobResponse, error)
+	// Lists the add and sync jobs the server remembers, newest first.
+	ListSyncJobs(context.Context, *ListSyncJobsRequest) (*ListSyncJobsResponse, error)
 	mustEmbedUnimplementedSourceServiceServer()
 }
 
@@ -402,6 +510,24 @@ func (UnimplementedSourceServiceServer) GetBlame(context.Context, *GetBlameReque
 }
 func (UnimplementedSourceServiceServer) WatchSnapshots(*WatchSnapshotsRequest, grpc.ServerStreamingServer[WatchSnapshotsResponse]) error {
 	return status.Error(codes.Unimplemented, "method WatchSnapshots not implemented")
+}
+func (UnimplementedSourceServiceServer) AddRepository(context.Context, *AddRepositoryRequest) (*AddRepositoryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AddRepository not implemented")
+}
+func (UnimplementedSourceServiceServer) SyncRepository(context.Context, *SyncRepositoryRequest) (*SyncRepositoryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SyncRepository not implemented")
+}
+func (UnimplementedSourceServiceServer) RemoveRepository(context.Context, *RemoveRepositoryRequest) (*RemoveRepositoryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RemoveRepository not implemented")
+}
+func (UnimplementedSourceServiceServer) SetSyncSchedule(context.Context, *SetSyncScheduleRequest) (*SetSyncScheduleResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetSyncSchedule not implemented")
+}
+func (UnimplementedSourceServiceServer) GetSyncJob(context.Context, *GetSyncJobRequest) (*GetSyncJobResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetSyncJob not implemented")
+}
+func (UnimplementedSourceServiceServer) ListSyncJobs(context.Context, *ListSyncJobsRequest) (*ListSyncJobsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListSyncJobs not implemented")
 }
 func (UnimplementedSourceServiceServer) mustEmbedUnimplementedSourceServiceServer() {}
 func (UnimplementedSourceServiceServer) testEmbeddedByValue()                       {}
@@ -687,6 +813,114 @@ func _SourceService_WatchSnapshots_Handler(srv interface{}, stream grpc.ServerSt
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type SourceService_WatchSnapshotsServer = grpc.ServerStreamingServer[WatchSnapshotsResponse]
 
+func _SourceService_AddRepository_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AddRepositoryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SourceServiceServer).AddRepository(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SourceService_AddRepository_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SourceServiceServer).AddRepository(ctx, req.(*AddRepositoryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SourceService_SyncRepository_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SyncRepositoryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SourceServiceServer).SyncRepository(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SourceService_SyncRepository_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SourceServiceServer).SyncRepository(ctx, req.(*SyncRepositoryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SourceService_RemoveRepository_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RemoveRepositoryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SourceServiceServer).RemoveRepository(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SourceService_RemoveRepository_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SourceServiceServer).RemoveRepository(ctx, req.(*RemoveRepositoryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SourceService_SetSyncSchedule_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetSyncScheduleRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SourceServiceServer).SetSyncSchedule(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SourceService_SetSyncSchedule_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SourceServiceServer).SetSyncSchedule(ctx, req.(*SetSyncScheduleRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SourceService_GetSyncJob_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetSyncJobRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SourceServiceServer).GetSyncJob(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SourceService_GetSyncJob_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SourceServiceServer).GetSyncJob(ctx, req.(*GetSyncJobRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SourceService_ListSyncJobs_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListSyncJobsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SourceServiceServer).ListSyncJobs(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SourceService_ListSyncJobs_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SourceServiceServer).ListSyncJobs(ctx, req.(*ListSyncJobsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // SourceService_ServiceDesc is the grpc.ServiceDesc for SourceService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -749,6 +983,30 @@ var SourceService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetBlame",
 			Handler:    _SourceService_GetBlame_Handler,
+		},
+		{
+			MethodName: "AddRepository",
+			Handler:    _SourceService_AddRepository_Handler,
+		},
+		{
+			MethodName: "SyncRepository",
+			Handler:    _SourceService_SyncRepository_Handler,
+		},
+		{
+			MethodName: "RemoveRepository",
+			Handler:    _SourceService_RemoveRepository_Handler,
+		},
+		{
+			MethodName: "SetSyncSchedule",
+			Handler:    _SourceService_SetSyncSchedule_Handler,
+		},
+		{
+			MethodName: "GetSyncJob",
+			Handler:    _SourceService_GetSyncJob_Handler,
+		},
+		{
+			MethodName: "ListSyncJobs",
+			Handler:    _SourceService_ListSyncJobs_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

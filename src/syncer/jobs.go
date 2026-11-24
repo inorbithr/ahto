@@ -1,0 +1,551 @@
+package syncer
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/rs/zerolog"
+
+	"github.com/0x19/ahto/src/crawl"
+	"github.com/0x19/ahto/src/git"
+	"github.com/0x19/ahto/src/lake"
+)
+
+// Job states.
+const (
+	StateQueued  = "queued"
+	StateRunning = "running"
+	StateDone    = "done"
+	StateFailed  = "failed"
+)
+
+// Job kinds and triggers.
+const (
+	KindAdd         = "add"
+	KindSync        = "sync"
+	TriggerManual   = "manual"
+	TriggerSchedule = "schedule"
+)
+
+// Errors a caller maps to its own codes.
+var (
+	// ErrInvalid is a request that can never succeed as given.
+	ErrInvalid = errors.New("invalid")
+	// ErrNotFound is a repository or job that is not there.
+	ErrNotFound = errors.New("not found")
+	// ErrLocalRefused is a folder path while the gateway listens beyond this machine.
+	ErrLocalRefused = errors.New("adding a folder on the server is off while the gateway accepts remote clients (protocol.allow_remote); give a git URL")
+	// ErrBusy is a lake another process is writing.
+	ErrBusy = errBusy
+	// ErrQueueFull is a queue with too many jobs waiting.
+	ErrQueueFull = errors.New("too many sync jobs are waiting; try again later")
+)
+
+// Job is one add or sync of a repository, as the caller sees it.
+type Job struct {
+	ID string `json:"id"`
+	// Kind is "add" or "sync"; Trigger is "manual" or "schedule".
+	Kind    string `json:"kind"`
+	Trigger string `json:"trigger"`
+	// Input is the URL or folder, without credentials.
+	Input string `json:"input"`
+	// Repo and RepoName are empty until an add finds or makes the repository.
+	Repo     string `json:"repo,omitempty"`
+	RepoName string `json:"repo_name,omitempty"`
+	// State is queued, running, done or failed. Stage is the step of a running job:
+	// waiting (for the lake's write lock), crawling, deriving or parsing.
+	State    string        `json:"state"`
+	Stage    string        `json:"stage,omitempty"`
+	Queued   time.Time     `json:"queued"`
+	Started  time.Time     `json:"started,omitzero"`
+	Finished time.Time     `json:"finished,omitzero"`
+	Error    string        `json:"error,omitempty"`
+	Result   *crawl.Result `json:"result,omitempty"`
+}
+
+// Active is whether the job is queued or running.
+func (j Job) Active() bool { return j.State == StateQueued || j.State == StateRunning }
+
+// job is a Job with what running it needs.
+type job struct {
+	Job
+	in       crawl.Input
+	opt      crawl.Options
+	interval *time.Duration // the schedule an add sets once the repository exists
+}
+
+// Options configure a Syncer.
+type Options struct {
+	// Version goes into crawl_runs.ahto_version.
+	Version string
+	Logger  zerolog.Logger
+	// AllowLocal lets Add take a folder on the machine the server runs on. Turn it off
+	// when the gateway accepts remote clients: a folder path reads the server's disk.
+	AllowLocal bool
+	// Tick is how often the schedule is looked at. Default 30 seconds.
+	Tick time.Duration
+	// LockWait is how long a job waits for another process to release the lake's write
+	// lock before it fails. Default two minutes.
+	LockWait time.Duration
+}
+
+// Defaults of Options and the queue.
+const (
+	defaultTick     = 30 * time.Second
+	defaultLockWait = 2 * time.Minute
+	lockPoll        = 2 * time.Second
+	maxQueued       = 64
+	keepJobs        = 200
+	// retryAfter caps how soon a failed scheduled sync is tried again.
+	retryAfter = 10 * time.Minute
+)
+
+// Syncer runs add and sync jobs one at a time, the only writer of the lake inside the
+// server, and starts the scheduled syncs. Jobs live in memory: a restart forgets them,
+// and the schedule in ScheduleFile picks up where it was.
+type Syncer struct {
+	settings   lake.Settings
+	opt        Options
+	sched      *schedule
+	allowLocal atomic.Bool
+
+	mu     sync.Mutex
+	jobs   map[string]*job
+	order  []string             // job ids, oldest first
+	failed map[string]time.Time // repository id: the last scheduled sync that failed
+	queue  chan string
+	write  chan struct{} // the write slot: jobs and Remove take it in turn
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+}
+
+// New returns a Syncer over the lake of s. It runs nothing until Start.
+func New(s lake.Settings, o Options) (*Syncer, error) {
+	if o.Tick <= 0 {
+		o.Tick = defaultTick
+	}
+	if o.LockWait <= 0 {
+		o.LockWait = defaultLockWait
+	}
+	sched, err := loadSchedule(s.Dir)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	y := &Syncer{settings: s, opt: o, sched: sched, jobs: map[string]*job{}, failed: map[string]time.Time{},
+		queue: make(chan string, maxQueued), write: make(chan struct{}, 1), ctx: ctx, cancel: cancel}
+	y.allowLocal.Store(o.AllowLocal)
+	return y, nil
+}
+
+// AllowLocal turns Options.AllowLocal on or off.
+func (y *Syncer) AllowLocal(on bool) { y.allowLocal.Store(on) }
+
+// Start runs the jobs and the schedule until Close.
+func (y *Syncer) Start() {
+	y.wg.Add(2)
+	go func() {
+		defer y.wg.Done()
+		for {
+			select {
+			case <-y.ctx.Done():
+				return
+			case id := <-y.queue:
+				y.run(id)
+			}
+		}
+	}()
+	go func() {
+		defer y.wg.Done()
+		t := time.NewTicker(y.opt.Tick)
+		defer t.Stop()
+		for {
+			y.tick(time.Now())
+			select {
+			case <-y.ctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	}()
+}
+
+// Close stops the schedule, cancels the running job and waits for it.
+func (y *Syncer) Close() {
+	y.cancel()
+	y.wg.Wait()
+}
+
+// AddRequest is what Add crawls.
+type AddRequest struct {
+	// URL is a git URL or a folder on this machine; a folder is an absolute path or
+	// starts with "~/".
+	URL string
+	// Depth limits history to that many commits per ref; 0 is the whole history.
+	Depth int
+	// Branches, Tags and AllBranches select refs as the crawl flags do; none selects
+	// the default branch.
+	Branches, Tags []string
+	AllBranches    bool
+	// Interval, when set, is the schedule of the repository once it is in the lake.
+	Interval *time.Duration
+}
+
+// Add queues the crawl of a new repository. A URL the lake already has syncs that
+// repository. The URL is checked before the job is queued.
+func (y *Syncer) Add(req AddRequest) (Job, error) {
+	raw := strings.TrimSpace(req.URL)
+	if raw == "" {
+		return Job{}, fmt.Errorf("%w: give a git URL or a folder", ErrInvalid)
+	}
+	if req.Depth < 0 {
+		return Job{}, fmt.Errorf("%w: depth %d is below 0", ErrInvalid, req.Depth)
+	}
+	if req.Interval != nil {
+		if err := CheckInterval(*req.Interval); err != nil {
+			return Job{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+		}
+	}
+	n, err := git.NormalizeURL(raw)
+	if err != nil {
+		return Job{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	if n.Scheme == "file" {
+		if !y.allowLocal.Load() {
+			return Job{}, ErrLocalRefused
+		}
+		if raw, err = localPath(raw); err != nil {
+			return Job{}, err
+		}
+	}
+	in, err := crawl.ResolveInput(y.settings, raw)
+	if err != nil {
+		return Job{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	j := &job{Job: Job{Kind: KindAdd, Trigger: TriggerManual, Input: in.Arg}, in: in, interval: req.Interval,
+		opt: crawl.Options{Depth: req.Depth, AhtoVersion: y.opt.Version,
+			Selection: crawl.Selection{Branches: req.Branches, Tags: req.Tags, AllBranches: req.AllBranches}}}
+	return y.enqueue(j)
+}
+
+// localPath is a folder as the server reads it: "~/" is the home directory, and a
+// relative path is refused because the server's working directory means nothing to
+// the caller.
+func localPath(raw string) (string, error) {
+	p := strings.TrimPrefix(raw, "file://")
+	if rest, ok := strings.CutPrefix(p, "~/"); ok {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("%w: no home directory for ~/: %w", ErrInvalid, err)
+		}
+		p = filepath.Join(home, rest)
+	}
+	if !filepath.IsAbs(p) {
+		return "", fmt.Errorf("%w: give the folder as an absolute path or one starting with ~/", ErrInvalid)
+	}
+	return p, nil
+}
+
+// Sync queues a crawl of a repository of the lake, as its last run did. A repository
+// that already has a job waiting or running gets that job back.
+func (y *Syncer) Sync(ctx context.Context, name string) (Job, error) {
+	repo, err := y.Find(ctx, name)
+	if err != nil {
+		return Job{}, err
+	}
+	return y.sync(repo, TriggerManual)
+}
+
+func (y *Syncer) sync(repo lake.RepositoryRow, trigger string) (Job, error) {
+	if j, ok := y.ActiveJob(repo.RepoID); ok {
+		return j, nil
+	}
+	return y.enqueue(&job{Job: Job{Kind: KindSync, Trigger: trigger, Input: repo.IdentityKey, Repo: repo.RepoID, RepoName: repo.DisplayName}})
+}
+
+// Find returns the repository name names, not removed.
+func (y *Syncer) Find(ctx context.Context, name string) (lake.RepositoryRow, error) {
+	if strings.TrimSpace(name) == "" {
+		return lake.RepositoryRow{}, fmt.Errorf("%w: name a repository", ErrInvalid)
+	}
+	l, err := lake.Open(ctx, y.settings, lake.Read)
+	if errors.Is(err, lake.ErrNoLake) {
+		return lake.RepositoryRow{}, fmt.Errorf("%w: the lake has no repositories yet", ErrNotFound)
+	}
+	if err != nil {
+		return lake.RepositoryRow{}, err
+	}
+	defer func() { _ = l.Close() }()
+	return findIn(l, name)
+}
+
+func findIn(l *lake.Lake, name string) (lake.RepositoryRow, error) {
+	c, err := crawl.LoadCatalog(l)
+	if err != nil {
+		return lake.RepositoryRow{}, err
+	}
+	repo, err := c.Find(name)
+	if err != nil {
+		return repo, fmt.Errorf("%w: %w", ErrNotFound, err)
+	}
+	if repo.RemovedRun != nil {
+		return repo, fmt.Errorf("%w: repository %s was removed", ErrNotFound, repo.RepoID)
+	}
+	return repo, nil
+}
+
+func (y *Syncer) enqueue(j *job) (Job, error) {
+	y.mu.Lock()
+	defer y.mu.Unlock()
+	j.ID, j.State, j.Queued = uuid.Must(uuid.NewV7()).String(), StateQueued, time.Now().UTC()
+	select {
+	case y.queue <- j.ID:
+	default:
+		return Job{}, ErrQueueFull
+	}
+	y.jobs[j.ID] = j
+	y.order = append(y.order, j.ID)
+	y.prune()
+	return j.Job, nil
+}
+
+// prune forgets the oldest finished jobs beyond keepJobs. y.mu is held.
+func (y *Syncer) prune() {
+	for len(y.order) > keepJobs {
+		i := slices.IndexFunc(y.order, func(id string) bool { return !y.jobs[id].Active() })
+		if i < 0 {
+			return
+		}
+		delete(y.jobs, y.order[i])
+		y.order = slices.Delete(y.order, i, i+1)
+	}
+}
+
+// update changes a job under the lock.
+func (y *Syncer) update(j *job, f func(*job)) {
+	y.mu.Lock()
+	defer y.mu.Unlock()
+	f(j)
+}
+
+// run takes the write slot and the lake's write lock, crawls and refreshes.
+func (y *Syncer) run(id string) {
+	y.mu.Lock()
+	j, ok := y.jobs[id]
+	y.mu.Unlock()
+	if !ok || j.State != StateQueued {
+		return
+	}
+	y.update(j, func(j *job) { j.State, j.Stage, j.Started = StateRunning, "waiting", time.Now().UTC() })
+	res, err := y.crawl(j)
+	y.update(j, func(j *job) {
+		j.Finished, j.Stage = time.Now().UTC(), ""
+		if res.RepoID != "" {
+			j.Repo, j.RepoName = res.RepoID, res.Repository
+		}
+		if err != nil {
+			j.State, j.Error = StateFailed, err.Error()
+			if j.Trigger == TriggerSchedule {
+				y.failed[j.Repo] = j.Finished
+			}
+			return
+		}
+		j.State, j.Result = StateDone, &res
+		delete(y.failed, j.Repo)
+	})
+	ev := y.opt.Logger.Info()
+	if err != nil {
+		ev = y.opt.Logger.Warn().Err(err)
+	}
+	ev.Str("job", id).Str("kind", j.Kind).Str("trigger", j.Trigger).Str("repository", j.RepoName).Str("status", res.Status).Msg("sync: job finished")
+	if err == nil && j.interval != nil && res.RepoID != "" {
+		if err := y.sched.set(res.RepoID, *j.interval); err != nil {
+			y.opt.Logger.Warn().Err(err).Str("repository", res.Repository).Msg("sync: the schedule was not saved")
+		}
+	}
+}
+
+func (y *Syncer) crawl(j *job) (crawl.Result, error) {
+	l, release, err := y.openWrite(y.ctx)
+	if err != nil {
+		return crawl.Result{}, err
+	}
+	defer release()
+	in, o := j.in, j.opt
+	if j.Kind == KindSync {
+		if _, in, o, err = Again(l, j.Repo, y.opt.Version); err != nil {
+			return crawl.Result{}, err
+		}
+	}
+	y.update(j, func(j *job) { j.Stage = "crawling" })
+	stage := func(s string) { y.update(j, func(j *job) { j.Stage = s }) }
+	return Run(y.ctx, l, in, o, RefreshOptions{Stage: stage}, y.opt.Logger)
+}
+
+// openWrite takes the write slot, then the lake's write lock, waiting up to LockWait for
+// another process that holds it.
+func (y *Syncer) openWrite(ctx context.Context) (*lake.Lake, func(), error) {
+	select {
+	case y.write <- struct{}{}:
+	case <-ctx.Done():
+		return nil, nil, ctx.Err()
+	}
+	deadline := time.Now().Add(y.opt.LockWait)
+	for {
+		l, err := lake.Open(ctx, y.settings, lake.Write)
+		if err == nil {
+			return l, func() { _ = l.Close(); <-y.write }, nil
+		}
+		if !errors.Is(err, lake.ErrLocked) || time.Now().After(deadline) {
+			<-y.write
+			if errors.Is(err, lake.ErrLocked) {
+				err = ErrBusy
+			}
+			return nil, nil, err
+		}
+		select {
+		case <-time.After(lockPoll):
+		case <-ctx.Done():
+			<-y.write
+			return nil, nil, ctx.Err()
+		}
+	}
+}
+
+// Remove removes a repository from the lake, as `ahto repo rm` does, and drops its
+// schedule. It waits for the running job. Jobs of the repository still queued fail when
+// they start.
+func (y *Syncer) Remove(ctx context.Context, name string) (lake.RepositoryRow, error) {
+	l, release, err := y.openWrite(ctx)
+	if errors.Is(err, lake.ErrNoLake) {
+		return lake.RepositoryRow{}, fmt.Errorf("%w: the lake has no repositories yet", ErrNotFound)
+	}
+	if err != nil {
+		return lake.RepositoryRow{}, err
+	}
+	defer release()
+	repo, err := findIn(l, name)
+	if err != nil {
+		return repo, err
+	}
+	if repo, err = crawl.Remove(ctx, l, repo.RepoID); err != nil {
+		return repo, err
+	}
+	if err := y.sched.set(repo.RepoID, 0); err != nil {
+		y.opt.Logger.Warn().Err(err).Str("repository", repo.DisplayName).Msg("sync: the schedule of a removed repository was not dropped")
+	}
+	return repo, nil
+}
+
+// SetInterval sets how often a repository syncs while the server runs; 0 turns it off.
+func (y *Syncer) SetInterval(ctx context.Context, name string, d time.Duration) (lake.RepositoryRow, error) {
+	if err := CheckInterval(d); err != nil {
+		return lake.RepositoryRow{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	repo, err := y.Find(ctx, name)
+	if err != nil {
+		return repo, err
+	}
+	return repo, y.sched.set(repo.RepoID, d)
+}
+
+// Interval is the sync interval of a repository, 0 when it has none.
+func (y *Syncer) Interval(repoID string) time.Duration { return y.sched.interval(repoID) }
+
+// Job returns a job by id.
+func (y *Syncer) Job(id string) (Job, bool) {
+	y.mu.Lock()
+	defer y.mu.Unlock()
+	j, ok := y.jobs[id]
+	if !ok {
+		return Job{}, false
+	}
+	return j.Job, true
+}
+
+// Jobs lists the jobs the server remembers, newest first; repo, when set, keeps the jobs
+// of that repository id.
+func (y *Syncer) Jobs(repo string) []Job {
+	y.mu.Lock()
+	defer y.mu.Unlock()
+	out := []Job{}
+	for i := len(y.order) - 1; i >= 0; i-- {
+		if j := y.jobs[y.order[i]]; repo == "" || j.Repo == repo {
+			out = append(out, j.Job)
+		}
+	}
+	return out
+}
+
+// ActiveJob is the job waiting or running for a repository id.
+func (y *Syncer) ActiveJob(repoID string) (Job, bool) {
+	y.mu.Lock()
+	defer y.mu.Unlock()
+	for _, id := range y.order {
+		if j := y.jobs[id]; j.Repo == repoID && j.Active() {
+			return j.Job, true
+		}
+	}
+	return Job{}, false
+}
+
+// Next is when the schedule syncs a repository next, given its last crawl run; zero when
+// it has no schedule. A scheduled sync that failed is tried again after the interval or
+// retryAfter, whichever is shorter.
+func (y *Syncer) Next(repoID string, last lake.CrawlRunRow) time.Time {
+	d := y.sched.interval(repoID)
+	if d == 0 {
+		return time.Time{}
+	}
+	next := micros(last.FinishedTS).Add(d)
+	y.mu.Lock()
+	failed, ok := y.failed[repoID]
+	y.mu.Unlock()
+	if retry := failed.Add(min(d, retryAfter)); ok && retry.After(next) {
+		next = retry
+	}
+	return next
+}
+
+// tick queues the scheduled syncs that are due.
+func (y *Syncer) tick(now time.Time) {
+	plan := y.sched.all()
+	if len(plan) == 0 {
+		return
+	}
+	l, err := lake.Open(y.ctx, y.settings, lake.Read)
+	if err != nil {
+		return
+	}
+	defer func() { _ = l.Close() }()
+	c, err := crawl.LoadCatalog(l)
+	if err != nil {
+		return
+	}
+	last, err := LastRuns(l)
+	if err != nil {
+		return
+	}
+	for _, repo := range c.Repos() {
+		if _, ok := plan[repo.RepoID]; !ok || repo.RemovedRun != nil {
+			continue
+		}
+		if next := y.Next(repo.RepoID, last[repo.RepoID]); now.Before(next) {
+			continue
+		}
+		if _, err := y.sync(repo, TriggerSchedule); err != nil {
+			y.opt.Logger.Warn().Err(err).Str("repository", repo.DisplayName).Msg("sync: the scheduled sync was not queued")
+		}
+	}
+}

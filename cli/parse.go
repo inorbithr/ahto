@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
 
 	"github.com/0x19/ahto/src/config"
@@ -66,20 +65,6 @@ func ParseCommand() *ucli.Command {
 			}
 			return printParseStats(cmd, st)
 		},
-	}
-}
-
-// runParse is the parse stage of a crawl: a failure leaves the parsing tables behind
-// the crawl, and ahto parse catches them up.
-func runParse(ctx context.Context, cmd *ucli.Command, l *lake.Lake) {
-	st, err := parse.Run(ctx, l, parse.RunOptions{NoSyntaxNodes: cmd.Bool("no-syntax-nodes")})
-	if err != nil {
-		log.Warn().Err(err).Msg("crawl: parsing the Go files failed; run ahto parse")
-		return
-	}
-	if st.Parsed > 0 || st.Skipped > 0 {
-		log.Info().Int64("parsed", st.Parsed).Int64("syntax_errors", st.SyntaxErrors).Int64("skipped", st.Skipped).
-			Int64("bytes", st.Bytes).Dur("took", st.Duration).Msg("crawl: parsed the new Go files")
 	}
 }
 

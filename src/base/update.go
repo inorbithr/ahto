@@ -1,0 +1,147 @@
+package base
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"regexp"
+	"runtime/debug"
+	"strings"
+	"time"
+
+	basev1 "github.com/0x19/ahto/src/pb/ahto/base/v1"
+)
+
+// UpdateAPI is the GitHub API of the ahto repository, where CheckUpdate looks.
+const UpdateAPI = "https://api.github.com/repos/0x19/ahto"
+
+// How long CheckUpdate answers from its last look: an answer for an hour, an error for
+// five minutes. GitHub allows 60 unauthenticated requests an hour.
+const (
+	updateTTL      = time.Hour
+	updateErrorTTL = 5 * time.Minute
+	updateTimeout  = 10 * time.Second
+)
+
+// updateInstall is how a build from source is updated (README, Install).
+const updateInstall = "git pull && mise run build"
+
+// commitPattern finds the commit in a version: `git describe` output (b937550,
+// v0.1.0-3-gb937550, either with -dirty) or a Go pseudo-version.
+var commitPattern = regexp.MustCompile(`(?:^|-g|-\d{14}-)([0-9a-f]{7,40})$`)
+
+// CheckUpdate says whether the default branch on GitHub is ahead of the running build.
+func (s *Service) CheckUpdate(ctx context.Context, req *basev1.CheckUpdateRequest) (*basev1.CheckUpdateResponse, error) {
+	s.update.Lock()
+	defer s.update.Unlock()
+	now := s.clock()
+	if last := s.update.last; last != nil && !req.GetRefresh() && now.Before(s.update.until) {
+		return last, nil
+	}
+	out := s.checkUpdate(ctx, now)
+	ttl := updateTTL
+	if out.GetError() != "" {
+		ttl = updateErrorTTL
+	}
+	s.update.last, s.update.until = out, now.Add(ttl)
+	return out, nil
+}
+
+func (s *Service) checkUpdate(ctx context.Context, now time.Time) *basev1.CheckUpdateResponse {
+	out := &basev1.CheckUpdateResponse{Current: s.Version, Install: updateInstall, CheckedTime: now.UTC().Format(time.RFC3339)}
+	var head struct {
+		SHA    string `json:"sha"`
+		Commit struct {
+			Committer struct {
+				Date time.Time `json:"date"`
+			} `json:"committer"`
+		} `json:"commit"`
+	}
+	if err := s.github(ctx, "/commits/HEAD", &head); err != nil {
+		out.Error = err.Error()
+		return out
+	}
+	if len(head.SHA) < 12 {
+		out.Error = fmt.Sprintf("GitHub answered a commit id %q", head.SHA)
+		return out
+	}
+	out.Latest, out.LatestTime = head.SHA[:12], head.Commit.Committer.Date.UTC().Format(time.RFC3339)
+	running := runningCommit(s.Version)
+	if running == "" {
+		out.Error = "this build does not say which commit it was made from"
+		return out
+	}
+	if strings.HasPrefix(head.SHA, running) {
+		out.Known = true
+		return out
+	}
+	var cmp struct {
+		Status string `json:"status"`
+	}
+	if err := s.github(ctx, "/compare/"+url.PathEscape(running)+"..."+url.PathEscape(head.SHA), &cmp); err != nil {
+		if errors.Is(err, errGitHubNotFound) {
+			out.Error = fmt.Sprintf("GitHub does not have commit %s, which this build was made from", running)
+		} else {
+			out.Error = err.Error()
+		}
+		return out
+	}
+	out.Known = true
+	// ahead: the branch has commits the build has not; diverged: both have their own.
+	out.UpdateAvailable = cmp.Status == "ahead" || cmp.Status == "diverged"
+	return out
+}
+
+var errGitHubNotFound = errors.New("not found")
+
+// github GETs path under the update API into v.
+func (s *Service) github(ctx context.Context, path string, v any) error {
+	api := s.UpdateAPI
+	if api == "" {
+		api = UpdateAPI
+	}
+	client := s.HTTP
+	if client == nil {
+		client = &http.Client{Timeout: updateTimeout}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, api+path, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "ahto")
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("asking GitHub: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		return fmt.Errorf("GitHub answered 404 for %s (is the repository public?): %w", path, errGitHubNotFound)
+	case resp.StatusCode != http.StatusOK:
+		return fmt.Errorf("GitHub answered %s for %s", resp.Status, path)
+	}
+	if err := json.NewDecoder(resp.Body).Decode(v); err != nil {
+		return fmt.Errorf("reading GitHub's answer for %s: %w", path, err)
+	}
+	return nil
+}
+
+// runningCommit is the commit the running build was made from: from its version, else
+// from the build's VCS stamp; empty when neither says.
+func runningCommit(version string) string {
+	if m := commitPattern.FindStringSubmatch(strings.TrimSuffix(version, "-dirty")); m != nil {
+		return m[1]
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		for _, kv := range bi.Settings {
+			if kv.Key == "vcs.revision" && len(kv.Value) >= 12 {
+				return kv.Value[:12]
+			}
+		}
+	}
+	return ""
+}

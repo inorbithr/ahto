@@ -14,7 +14,7 @@ import (
 	"github.com/0x19/ahto/src/crawl"
 	"github.com/0x19/ahto/src/git"
 	"github.com/0x19/ahto/src/lake"
-	"github.com/0x19/ahto/src/query"
+	"github.com/0x19/ahto/src/syncer"
 )
 
 // CrawlCommand returns the "crawl" command, which fetches repositories into the lake
@@ -122,14 +122,9 @@ func runCrawl(ctx context.Context, cmd *ucli.Command, s lake.Settings, inputs []
 		results = append(results, res)
 	}
 	if len(results) > 0 {
-		// The read models follow the published crawl; a failure leaves them behind, and
-		// the views fall back to the base tables until ahto storage derive runs.
-		if _, err := query.Derive(ctx, l); err != nil {
-			log.Warn().Err(err).Msg("crawl: deriving the read models failed; run ahto storage derive")
-		}
-		if l.Settings().Parse.Enabled && !cmd.Bool("no-parse") {
-			runParse(ctx, cmd, l)
-		}
+		// The read models and the parse tables follow the published crawl; a failure
+		// leaves them behind until ahto storage derive or ahto parse runs.
+		syncer.Refresh(ctx, l, syncer.RefreshOptions{NoParse: cmd.Bool("no-parse"), NoSyntaxNodes: cmd.Bool("no-syntax-nodes")}, log.Logger)
 		t := table{header: []string{"REPOSITORY", "STATUS", "REFS", "COMMITS", "TREES", "BLOBS", "TAGS", "SNAPSHOT", "RUN"}}
 		for _, r := range results {
 			t.rows = append(t.rows, []string{r.Repository, r.Status, fmt.Sprint(r.RefsSelected), fmt.Sprint(r.NewCommits),

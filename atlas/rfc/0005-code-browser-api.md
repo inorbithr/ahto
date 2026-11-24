@@ -780,3 +780,152 @@ every path of `github.com/golang/example` at `7f05d21` (`gotypes`, `gotypes/`, `
 - The local lake: `ahto crawl https://github.com/golang/example` wrote 230 changes;
   `ahto history gotypes`, `hello/hello.go` and `go.mod` list their commits. A running
   `ahto serve` keeps the lake state it opened, so it needs a restart to see them.
+
+## Built: keeping repositories in sync, and the update check (2026-11-24)
+
+### Asked
+
+The workbench (ahto-ui) asked on 2026-11-24 for six things. The first was a bug: `ListHistory`
+at the repository root answered nothing. That was fixed in `b937550`. The other five were:
+
+1. sync one repository now, with its progress and result;
+2. remove a repository from the lake;
+3. a sync interval per repository, readable and settable;
+4. add a repository from a git URL or a local folder, with an optional depth (the UI's +
+   button);
+5. Settings > About: is the running ahto the latest?
+
+### What existed (read 2026-11-24)
+
+- `ahto crawl` (`cli/crawl.go`) crawled and then derived and parsed. `ahto serve` could
+  not write the lake at all.
+- `crawl.Remove` (`src/crawl/identity.go`) already marked a repository removed. `ahto repo
+  remove` calls it.
+- `crawl_runs` keeps each run's remote, selection and depth, so a sync can repeat the last
+  run without being told how.
+- The lake has one writer at a time, guarded by its write lock (`src/lake/layout.go`).
+
+### Decided, and why
+
+- A new package, `src/syncer`, holds the steps after a crawl. `Refresh` is now shared by
+  `ahto crawl` and the server, and `cli/crawl.go` calls it instead of its own copy.
+  `Again` repeats a repository's last run. `Syncer` runs a queue of add and sync jobs. It
+  is its own package because those steps need `src/query` and `src/parse`, and the tests
+  of `src/query` import `src/crawl`.
+- **Jobs.**
+  - They run one at a time inside the server. A job waits up to 2 minutes for the write
+    lock of another process, such as an `ahto crawl` in a terminal, then fails with
+    `Unavailable`.
+  - The queue holds 64 jobs; beyond that a call gets `ResourceExhausted`.
+  - The server remembers the last 200 jobs since it started. They are not in the lake.
+  - Syncing a repository that already has a job queued or running returns that job, so a
+    double click does not crawl twice.
+- **Progress.** A job reports its state: queued, running, done or failed. While running,
+  its stage says waiting, crawling, deriving or parsing. When it finishes, the job carries
+  the crawl result: its status and its counts. Clients poll `GetSyncJob`; there is no
+  stream yet.
+- **Schedule.**
+  - The interval is 0 (off), or between 1 minute and 30 days.
+  - It is kept in `sync.json` in the lake directory, not in a lake table. A lake copied
+    without the file keeps its data and loses only the schedule.
+  - The server looks at it every 30 seconds. A repository is due at its last run plus its
+    interval.
+  - After a failed scheduled sync, the next try is at the interval or 10 minutes, whichever
+    is shorter.
+- **Local folders.** A folder is accepted only when the gateway listens on this machine
+  only (`protocol.allow_remote` off). Otherwise any caller could make the server read any
+  folder on the host, so the call gets `PermissionDenied`. There is no authentication
+  (owner, 2026-11-23), so this is the only guard.
+- **Remove** uses `crawl.Remove`, the same as `ahto repo remove`, and the schedule entry
+  is deleted with it.
+- **Update check.** `CheckUpdate` (base service) compares the running commit with the
+  latest commit on the default branch on GitHub.
+  - It takes the running commit from the version (a short hash, a `git describe`, or a Go
+    pseudo-version) or from the build info.
+  - When the latest commit starts with the running one, the build is current. Otherwise
+    it calls `compare`: `ahead` or `diverged` means an update is available.
+  - It asks GitHub at most once an hour, and keeps an error for 5 minutes. `refresh` asks
+    GitHub now.
+  - It never fails the call: what went wrong is in `error`.
+  - The Go module proxy was tried first, but `proxy.golang.org` and `api.github.com` both
+    answered 404 for `github.com/0x19/ahto` on 2026-11-24, as the repository is not public
+    yet. GitHub gives the latest commit without a tag, so the check is built on it. Until
+    the repository is public, the answer is that error.
+  - The install hint is the README's build from source: `git pull && mise run build`.
+
+### The rpcs and routes
+
+| Rpc | Route |
+|---|---|
+| `AddRepository` | `POST /v1/source/repositories` with `url`, `depth`, `branches`, `tags`, `all_branches` and `sync_interval_seconds` |
+| `SyncRepository` | `POST /v1/source/repositories/{repo}/sync` |
+| `RemoveRepository` | `DELETE /v1/source/repositories/{repo}` |
+| `SetSyncSchedule` | `PUT /v1/source/repositories/{repo}/schedule` with `interval_seconds` |
+| `GetSyncJob` | `GET /v1/source/sync-jobs/{id}` |
+| `ListSyncJobs` | `GET /v1/source/sync-jobs?repo=` |
+| `CheckUpdate` | `GET /v1/base/update?refresh=` |
+
+`Repository` gains fields 7 to 11:
+
+- `sync_interval_seconds`;
+- `last_sync_time` and `last_sync_status`, from the last crawl run;
+- `next_sync_time`;
+- `sync_job`, the job queued or running for the repository.
+
+### Found while testing
+
+A repository crawled with a depth is never `unchanged`. Step 4 of `src/crawl/crawl.go`
+skips the short cut for a shallow crawl on purpose, so each sync of it publishes again.
+That is existing behaviour, and it is noted here so a client does not read it as a change
+upstream.
+
+### Files
+
+- New: `src/syncer/syncer.go`, `jobs.go` and `schedule.go`; `src/source/sync.go`;
+  `src/base/update.go`.
+- Changed:
+  - `proto/ahto/source/v1/source.proto` and `proto/ahto/base/v1/base.proto`, with the
+    generated code;
+  - `src/source/source.go` and `service.go`; `src/base/base.go`;
+  - `cli/crawl.go`, `cli/parse.go` and `cli/settings.go`; `src/crawl/crawl.go`.
+
+### Duplicates folded
+
+- The steps after a crawl were in `cli/crawl.go` and `cli/parse.go`. They are now
+  `syncer.Refresh`, and `runParse` is gone.
+- The parsing of a run's stored selection is now `crawl.ParseSelection`.
+
+### Tests
+
+- `src/syncer/syncer_test.go`:
+  - the schedule's bounds and reload;
+  - every refusal of `Add`;
+  - add a repository, then sync it after a new commit (1 new commit);
+  - sync again (`unchanged`);
+  - the job list and the next due time;
+  - the tick before and after the due time;
+  - remove, after which sync and remove answer `NotFound`.
+- `src/source/sync_test.go` (`TestSyncRoutes`) goes through the REST gateway:
+  - the list's sync fields;
+  - set a schedule, and a refused one (400);
+  - an unknown repository or job (404);
+  - a folder while local folders are off (403), then the same folder allowed: it is added
+    and polled to `published`;
+  - a sync to `unchanged`, the job list newest first, and remove.
+- `src/base/update_test.go`:
+  - six version forms against a stub GitHub: a hash, `-dirty`, `git describe`, an older
+    commit that is behind, a pseudo-version, and a commit GitHub does not have;
+  - the cache: two checks ask once, `refresh` asks again, and so does a check after the
+    hour;
+  - an error is kept for 5 minutes.
+- The protocol, pb and CLI tests count the new rpcs and tools.
+- `mise run` ran each step of `check` on 2026-11-24, and all passed except `vuln`.
+  `vuln` fails on GO-2026-6278 (`github.com/gorilla/websocket` v1.5.3), which is
+  already open and is not from this change. `scripts/build.sh` built.
+- The direct Go modules were checked against the proxy at 2026-11-24T09:54Z, and none had
+  an update.
+
+### Not built yet
+
+- Streaming job progress (clients poll for now).
+- CLI parity for sync and schedule (`ahto repo sync` and `ahto repo schedule`).

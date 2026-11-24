@@ -25,6 +25,7 @@ const (
 	BaseService_Ping_FullMethodName         = "/ahto.base.v1.BaseService/Ping"
 	BaseService_GetInfo_FullMethodName      = "/ahto.base.v1.BaseService/GetInfo"
 	BaseService_ListServices_FullMethodName = "/ahto.base.v1.BaseService/ListServices"
+	BaseService_CheckUpdate_FullMethodName  = "/ahto.base.v1.BaseService/CheckUpdate"
 	BaseService_Watch_FullMethodName        = "/ahto.base.v1.BaseService/Watch"
 )
 
@@ -42,6 +43,11 @@ type BaseServiceClient interface {
 	// Lists the backends the gateway forwards to, with the services each one serves and
 	// whether its descriptors are loaded.
 	ListServices(ctx context.Context, in *ListServicesRequest, opts ...grpc.CallOption) (*ListServicesResponse, error)
+	// Says whether a newer ahto is published: the latest commit of the default branch on
+	// GitHub against the commit the running build was made from. It asks GitHub at most once
+	// an hour and answers from that until then. Without network, or while the repository is
+	// not public, it answers the error, not a failure.
+	CheckUpdate(ctx context.Context, in *CheckUpdateRequest, opts ...grpc.CallOption) (*CheckUpdateResponse, error)
 	// Streams one tick per interval until the count is reached. Use it to check that
 	// streaming works end to end.
 	Watch(ctx context.Context, in *WatchRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchResponse], error)
@@ -85,6 +91,16 @@ func (c *baseServiceClient) ListServices(ctx context.Context, in *ListServicesRe
 	return out, nil
 }
 
+func (c *baseServiceClient) CheckUpdate(ctx context.Context, in *CheckUpdateRequest, opts ...grpc.CallOption) (*CheckUpdateResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CheckUpdateResponse)
+	err := c.cc.Invoke(ctx, BaseService_CheckUpdate_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *baseServiceClient) Watch(ctx context.Context, in *WatchRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &BaseService_ServiceDesc.Streams[0], BaseService_Watch_FullMethodName, cOpts...)
@@ -118,6 +134,11 @@ type BaseServiceServer interface {
 	// Lists the backends the gateway forwards to, with the services each one serves and
 	// whether its descriptors are loaded.
 	ListServices(context.Context, *ListServicesRequest) (*ListServicesResponse, error)
+	// Says whether a newer ahto is published: the latest commit of the default branch on
+	// GitHub against the commit the running build was made from. It asks GitHub at most once
+	// an hour and answers from that until then. Without network, or while the repository is
+	// not public, it answers the error, not a failure.
+	CheckUpdate(context.Context, *CheckUpdateRequest) (*CheckUpdateResponse, error)
 	// Streams one tick per interval until the count is reached. Use it to check that
 	// streaming works end to end.
 	Watch(*WatchRequest, grpc.ServerStreamingServer[WatchResponse]) error
@@ -139,6 +160,9 @@ func (UnimplementedBaseServiceServer) GetInfo(context.Context, *GetInfoRequest) 
 }
 func (UnimplementedBaseServiceServer) ListServices(context.Context, *ListServicesRequest) (*ListServicesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListServices not implemented")
+}
+func (UnimplementedBaseServiceServer) CheckUpdate(context.Context, *CheckUpdateRequest) (*CheckUpdateResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CheckUpdate not implemented")
 }
 func (UnimplementedBaseServiceServer) Watch(*WatchRequest, grpc.ServerStreamingServer[WatchResponse]) error {
 	return status.Error(codes.Unimplemented, "method Watch not implemented")
@@ -218,6 +242,24 @@ func _BaseService_ListServices_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _BaseService_CheckUpdate_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CheckUpdateRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(BaseServiceServer).CheckUpdate(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: BaseService_CheckUpdate_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(BaseServiceServer).CheckUpdate(ctx, req.(*CheckUpdateRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _BaseService_Watch_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(WatchRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -247,6 +289,10 @@ var BaseService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListServices",
 			Handler:    _BaseService_ListServices_Handler,
+		},
+		{
+			MethodName: "CheckUpdate",
+			Handler:    _BaseService_CheckUpdate_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

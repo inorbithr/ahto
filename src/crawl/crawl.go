@@ -446,6 +446,19 @@ type selectionDoc struct {
 	Baseline    string    `json:"baseline,omitempty"`
 }
 
+// ParseSelection reads crawl_runs.selection back, so a later crawl can ask for what an
+// earlier run asked for. An empty string is the default selection.
+func ParseSelection(doc string) (Selection, error) {
+	var d selectionDoc
+	if doc == "" {
+		return Selection(d), nil
+	}
+	if err := json.Unmarshal([]byte(doc), &d); err != nil {
+		return Selection{}, fmt.Errorf("crawl_runs.selection: %w", err)
+	}
+	return Selection(d), nil
+}
+
 // writeRun writes the crawl_runs row and, for a new repository or remote, its identity
 // rows.
 func (c *crawler) writeRun(res Result, n *counts) error {

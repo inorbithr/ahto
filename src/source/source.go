@@ -28,6 +28,7 @@ import (
 	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
 	"github.com/0x19/ahto/src/protocol"
 	"github.com/0x19/ahto/src/query"
+	"github.com/0x19/ahto/src/syncer"
 )
 
 // PollInterval is how often the server looks for a new manifest.
@@ -56,6 +57,9 @@ type Server struct {
 	cur *state
 
 	blobs blobs
+
+	// sync runs the add, sync and remove jobs and the sync schedule (src/syncer).
+	sync *syncer.Syncer
 }
 
 // state is one manifest version of the lake and the engine over it.
@@ -69,6 +73,8 @@ type state struct {
 	repos map[string]*query.Repo
 	// live are the repositories that are not removed, by name.
 	live []lake.RepositoryRow
+	// last is the latest crawl run of each repository, by id.
+	last map[string]lake.CrawlRunRow
 	// err is why there is no engine, such as lake.ErrNoLake.
 	err error
 	// gone is closed when a newer state replaces this one.
@@ -84,10 +90,18 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 	if err != nil {
 		return nil, err
 	}
+	y, err := syncer.New(s, syncer.Options{Version: version, Logger: logger})
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Server{settings: s, version: version, logger: logger, runner: runner, ctx: ctx, cancel: cancel,
-		blobs: blobs{held: map[string]*heldStream{}}}, nil
+		blobs: blobs{held: map[string]*heldStream{}}, sync: y}, nil
 }
+
+// AllowLocalFolders lets AddRepository crawl a folder on this machine. Off by default;
+// `ahto serve` turns it on unless the gateway accepts remote clients.
+func (s *Server) AllowLocalFolders(on bool) { s.sync.AllowLocal(on) }
 
 // Local is the server as a backend of the gateway.
 func (s *Server) Local() (protocol.Local, error) {
@@ -108,6 +122,7 @@ func (s *Server) Surfaces() []protocol.Surface {
 // a crawl makes it.
 func (s *Server) Start() {
 	_ = s.refresh(s.ctx)
+	s.sync.Start()
 	s.poll.Add(1)
 	go func() {
 		defer s.poll.Done()
@@ -127,6 +142,7 @@ func (s *Server) Start() {
 // Close stops the polling, waits for the calls in flight and closes the engine and the
 // held streams.
 func (s *Server) Close() error {
+	s.sync.Close()
 	s.cancel()
 	s.poll.Wait()
 	s.mu.Lock()
@@ -185,6 +201,9 @@ func (s *Server) open(ctx context.Context) (*state, error) {
 		return nil, err
 	}
 	if st.catalog, err = crawl.LoadCatalog(l); err != nil {
+		return fail(err)
+	}
+	if st.last, err = syncer.LastRuns(l); err != nil {
 		return fail(err)
 	}
 	if st.engine, err = query.Open(ctx, l); err != nil {
@@ -299,6 +318,16 @@ func grpcError(err error) error {
 		return status.Error(codes.InvalidArgument, err.Error())
 	case errors.Is(err, duckdb.ErrArrowNotBuilt):
 		return status.Error(codes.Unimplemented, err.Error())
+	case errors.Is(err, syncer.ErrInvalid):
+		return status.Error(codes.InvalidArgument, err.Error())
+	case errors.Is(err, syncer.ErrNotFound):
+		return status.Error(codes.NotFound, err.Error())
+	case errors.Is(err, syncer.ErrLocalRefused):
+		return status.Error(codes.PermissionDenied, err.Error())
+	case errors.Is(err, syncer.ErrQueueFull):
+		return status.Error(codes.ResourceExhausted, err.Error())
+	case errors.Is(err, syncer.ErrBusy):
+		return status.Error(codes.Unavailable, err.Error())
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return status.FromContextError(err).Err()
 	}

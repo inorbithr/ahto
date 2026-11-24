@@ -5,8 +5,10 @@ package base
 
 import (
 	"context"
+	"net/http"
 	"runtime"
 	"runtime/debug"
+	"sync"
 	"time"
 
 	"google.golang.org/grpc"
@@ -41,15 +43,27 @@ type Service struct {
 	Backends func() []*basev1.Backend
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
+	// UpdateAPI and HTTP are where and how CheckUpdate asks; empty means the UpdateAPI
+	// constant and a client with a 10 second timeout.
+	UpdateAPI string
+	HTTP      *http.Client
+
+	// update is CheckUpdate's last answer and until when it holds.
+	update struct {
+		sync.Mutex
+		last  *basev1.CheckUpdateResponse
+		until time.Time
+	}
 }
 
-func (s *Service) now() string {
-	now := time.Now
+func (s *Service) clock() time.Time {
 	if s.Now != nil {
-		now = s.Now
+		return s.Now()
 	}
-	return now().UTC().Format(time.RFC3339Nano)
+	return time.Now()
 }
+
+func (s *Service) now() string { return s.clock().UTC().Format(time.RFC3339Nano) }
 
 // Ping echoes the message with the server time.
 func (s *Service) Ping(_ context.Context, req *basev1.PingRequest) (*basev1.PingResponse, error) {

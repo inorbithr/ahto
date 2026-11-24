@@ -53,6 +53,8 @@ func gateway(ctx context.Context, cmd *ucli.Command) (g *protocol.Gateway, src *
 	if src, err = source.New(cfg.Lake, cmd.Root().Version, log.Logger); err != nil {
 		return nil, nil, nil, err
 	}
+	// AddRepository may crawl a folder on this machine only while no remote client can ask.
+	src.AllowLocalFolders(!cfg.Protocol.AllowRemote)
 	local, err := src.Local()
 	if err != nil {
 		_ = src.Close()
