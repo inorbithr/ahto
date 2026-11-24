@@ -1,19 +1,20 @@
 // Home: the lake at a glance (atlas/prd/0002-ahto-ui-code-browser.md, "The lake pages"; design canvas boards
 // Welcome and Home). An empty lake shows Welcome: what ahto does and how to add the first repository. A
-// lake with repositories shows its totals, questions that open in Query, each repository as a card, the
+// lake with repositories shows its totals, the search box (views/search.tsx: plain words, or SQL), each repository as a card, the
 // lenses, the files changed most, the latest changes and the people. Every number comes from the lake
 // (lake-data.ts, read once by useLake). Rewritten on 2026-11-24; it was the gateway's health page, which
 // is now Settings › About and system.
 import { cn } from "@inorbithr/ui/frame/cn";
-import { Building2, Database, GitBranch, Lock, Play, Plus, Shapes, ShieldCheck, TerminalSquare } from "lucide-react";
+import { Building2, Database, GitBranch, Lock, Play, Plus, Shapes, ShieldCheck } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
-import { formatCode, overviewOf, sqlHref } from "../code-route.ts";
+import { formatCode, overviewOf } from "../code-route.ts";
 import { bytesText } from "../format.ts";
 import { commitsIn, hotSpotsOf, latestOf, peopleOf, sizeOf, totalsOf, type RepoLake } from "../lake-data.ts";
 import { Avatar, EYEBROW, Note } from "../parts.tsx";
 import { refreshSource } from "../source.ts";
 import { useReload } from "../pages.tsx";
 import { BTN, BTN_PRI, CHIP, Faces, RepoState, Seg, Spark, kindOf, openAdd, plural, useLake } from "./lake.tsx";
+import { LakeSearch } from "./search.tsx";
 import { dayText, shortName } from "./workbench.tsx";
 
 /** A small public repository to try ahto on. */
@@ -139,48 +140,11 @@ function Head({ children, href, link }: { children: ReactNode; href?: string; li
   );
 }
 
-const quote = (s: string) => `'${s.replace(/'/g, "''")}'`;
-
-/** Questions that open in Query, written from this lake: the year of its last change, its busiest file. */
-function questionsOf(repos: RepoLake[], last?: number): [string, string][] {
-  const year = new Date(last ?? Date.now()).getUTCFullYear();
-  const hot = hotSpotsOf(repos, 1)[0]?.path;
-  const out: [string, string][] = [
-    [
-      `Who changed the most files in ${year}?`,
-      `SELECT author_name AS person, count(DISTINCT path) AS files FROM path_changes WHERE year(to_timestamp(author_ts)) = ${year} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 20`,
-    ],
-  ];
-  if (hot)
-    out.push([
-      `Which files change together with ${hot.split("/").pop()}?`,
-      `WITH c AS (SELECT DISTINCT commit_oid FROM changes WHERE path = ${quote(hot)}) SELECT path, count(DISTINCT commit_oid) AS together FROM changes WHERE commit_oid IN (SELECT commit_oid FROM c) AND path <> ${quote(hot)} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 20`,
-    ]);
-  out.push(
-    [
-      "Which files have been quiet longest?",
-      "SELECT path, max(to_timestamp(author_ts))::DATE AS last_change FROM path_changes GROUP BY path HAVING arg_max(status, author_ts) <> 'D' ORDER BY last_change, path LIMIT 30",
-    ],
-    [
-      "Busiest month ever",
-      "SELECT strftime(to_timestamp(author_ts), '%Y-%m') AS month, count(*) AS changes, count(DISTINCT author_email) AS people FROM commits GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 12",
-    ],
-  );
-  return out;
-}
-
 function Filled({ repos }: { repos: RepoLake[] }) {
   const t = totalsOf(repos);
   const people = peopleOf(repos);
   const latest = latestOf(repos, 6);
   const hot = hotSpotsOf(repos, 5);
-  // Query reads the whole lake; it opens at the repository changed last.
-  const at = latest[0]?.repo ?? repos[0].repo;
-  const [sql, setSql] = useState("");
-  const ask = (e: FormEvent) => {
-    e.preventDefault();
-    if (sql.trim()) location.hash = sqlHref(at, sql.trim()).replace(/^#/, "");
-  };
   const line = [
     plural(t.repos, "repository", "repositories"),
     `${plural(t.changes, "change")}${t.people !== null ? ` by ${plural(t.people, "person", "people")}` : ""}${t.first ? ` since ${dayText(t.first)}` : ""}`,
@@ -207,27 +171,7 @@ function Filled({ repos }: { repos: RepoLake[] }) {
         </div>
       </div>
 
-      <form onSubmit={ask} className={cn(CARD, "flex flex-col gap-3 px-[18px] py-4")}>
-        <label className="bg-background focus-within:border-foreground/40 flex h-[46px] items-center gap-2.5 rounded-lg border px-3.5">
-          <TerminalSquare className="size-[18px] shrink-0 text-[var(--brand-amber)]" />
-          <input
-            value={sql}
-            onChange={(e) => setSql(e.target.value)}
-            placeholder="Ask the lake in SQL: SELECT author_name, count(*) FROM commits GROUP BY 1 …"
-            aria-label="Ask the lake in SQL"
-            className="min-w-0 flex-1 bg-transparent font-mono text-[13px] outline-none"
-          />
-          <kbd className="text-muted-foreground rounded border px-1.5 font-mono text-[11px]">↵</kbd>
-        </label>
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-muted-foreground mr-0.5 text-[12px]">Try</span>
-          {questionsOf(repos, t.last).map(([q, s]) => (
-            <a key={q} href={sqlHref(at, s)} className={CHIP}>
-              {q}
-            </a>
-          ))}
-        </div>
-      </form>
+      <LakeSearch lake={repos} />
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-2.5">

@@ -995,6 +995,91 @@ Tests:
 - It passes in dark and light at 1440 px and at 390 px phone width. The shots were reviewed by eye,
   and two hints that were cut off at desktop width were shortened.
 
+### Chunk 17: one search for everyone; SQL stays for those who want it (2026-11-24)
+
+What was asked (2026-11-24, verbatim, with a screenshot of Home's SQL box and its "Try" chips):
+"this is really bad. It's great that advanced users can SQL into it but we need a designer, a much
+better way to search for it".
+
+What was found:
+- Home's only way to ask was a SQL box. Its "Try" chips were SQL questions, so a person who does not
+  write SQL had nowhere to type.
+- The app had three separate searches:
+  - `GoToPlace` in `views/lake.tsx` (⌘K at the lake: repositories and pages);
+  - `GoToFile` in `views/workbench.tsx` (⌘K in a repository: file paths);
+  - Home's own `questionsOf` and `quote` (the SQL chips).
+- The lake has no full-text or symbol search yet. The Search RPC (GET `/v1/source/search`: files,
+  symbols, commits, people and text) was asked of the backend session (ahto-64c5) and is not served
+  yet. Per the owner, the browser does not fake it.
+- While testing, two bugs showed up:
+  - Chrome's `scrollIntoView` now returns a Promise. The results list's effect returned it, so React
+    took it for a clean-up and threw "destroy is not a function" on the next keystroke. This was a
+    pre-existing bug in the file finder.
+  - People were merged by email, but the UI shows only names. One name with two emails (Eli
+    Bendersky in golang/example) gave two rows with the same React key, and the stale row stayed on
+    screen for unrelated words.
+
+What was decided and why:
+- One box answers in plain words. Typing finds:
+  - files by name, then path, highlighted;
+  - people by name (never an email);
+  - repositories and pages;
+  - questions about what was typed. For a file: who knows it best and what changes with it. For a
+    person: what they changed lately and which files most. For words: a year, "busiest", "quiet" or
+    "who", and always "Which commits mention “…”?".
+- A question opens Query with its SQL already run. So the answer is real lake rows, and the SQL is
+  there to read and change. Every offered question is SQL the lake runs; none is a canned answer.
+- SQL stays as a second side of the same box ("Search | SQL") for advanced users. Typed SQL in ⌘K is
+  offered as "Run this SQL in Query".
+- Results are grouped (Files, People, Repositories, Ask the lake, Pages). They follow the combobox
+  pattern: ↑↓ move, ↵ opens, Esc clears or closes.
+- The footer says what is not there yet: "symbols and text inside files come with the lake's
+  Search". It is replaced when the RPC is served.
+- People are one row per email and per name: the same email is one person, and so is the same name,
+  because names are all the UI shows and the questions ask by `author_name`.
+
+What was built:
+- `src/search.ts` is the engine. It exports:
+  - `score`, `splitPath` and `pathScore`;
+  - `looksLikeSql` and `quote`;
+  - `aboutPerson` and `aboutFile`;
+  - `suggestions` (Home's four chips: who changed the most files in the year of the latest change, what changes with the
+    hottest file, the busiest months and the quietest files);
+  - `questionsFor`.
+- `src/views/search.tsx` holds `useSearch` (the state and keys), `SearchDialog` (⌘K, at the lake and
+  in a repository) and `LakeSearch` (Home's box with its two sides).
+- `lake-data.ts` `mergePeople` merges people by email and by name; `peopleOf` uses it.
+- `workbench.tsx`: the `Hits` effect now has a block body.
+
+Unified:
+- `GoToPlace`, `GoToFile` and Home's `questionsOf`/`quote` were deleted. ⌘K at the lake, ⌘K in a
+  repository and Home's box all use `search.ts` and `useSearch`.
+- The search's people merge and `peopleOf` share `mergePeople`.
+
+Tests:
+- `test/search.test.ts` covers scoring, SQL detection, quoting and the questions.
+- `test/lake-data.test.ts` covers the merge: one email under two names, one name under two emails,
+  and a row that bridges both. `mise run ui:check` passes 65 tests, `tsc` is clean and
+  `mise run ui:build` is green.
+- A probe (`search-probe.mjs`, in the session scratchpad) uses the running app:
+  - Home shows the box, four questions to try, and no SQL-only box;
+  - "hello" lists Files first with `hello.go` marked, plus questions about it; ↓ moves and ↵ opens
+    the file;
+  - a person's first name finds them once under People, with no email; "What did … change lately?"
+    opens Query with rows;
+  - "who", "busiest month", "2023", "readme" and "quiet" become questions;
+  - "zzqxv" offers only the commit-message question, and Esc clears;
+  - the SQL side runs in Query;
+  - ⌘K at the lake offers questions, repositories and pages. "example" finds golang/example, and
+    "SELECT 1" is offered as SQL;
+  - ⌘K in golang/example lists its files first, "reverse" finds `reverse.go`, and ↵ opens it;
+  - all 32 questions the UI offered run against RunQuery without an error;
+  - the page throws no errors.
+- It passes in dark and light at 1440 px and at 390 px phone width. The shots were reviewed by eye.
+
+Next: when the backend serves the Search RPC, symbols, commits and text inside files join the same
+results, and the footer's note goes.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -1303,3 +1388,9 @@ move into Settings.
   month opens its commits from the server's history, so any month works, not only the last 400
   commits. The month is kept in the address. The upkeep pill and the grid share one hover panel.
   Next: the UI for adding, syncing, scheduling and removing repositories (e5fb68b).
+- 2026-11-24: chunk 17: Home's SQL box became one plain-words search (files, people, repositories,
+  pages and questions that open Query with real rows), with SQL kept as a second side. Three
+  searches were folded into one (`search.ts`, `useSearch`). A Chrome `scrollIntoView` crash and
+  same-name duplicate people were fixed. The probe passes in dark, light and phone, and all 32
+  offered questions run. Symbols and text wait on the backend's Search RPC. Next: the repository
+  UI (e5fb68b).

@@ -14,7 +14,6 @@ import {
   ChevronRight,
   Code,
   Database,
-  File,
   FolderGit2,
   GitCommitHorizontal,
   History,
@@ -37,6 +36,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useMemo,
   useState,
   type ReactNode,
@@ -81,6 +81,7 @@ import {
   type UpkeepState,
 } from "../workbench-data.ts";
 import { CodePage, linesText, useSourceLoad } from "./code.tsx";
+import { SearchDialog } from "./search.tsx";
 import { readFile } from "./code-file.tsx";
 
 const Lenses = lazy(() => import("./lenses.tsx"));
@@ -141,7 +142,7 @@ const RAIL: { id: LensId; label: string; icon: ReactNode; hint: string }[] = [
     id: "query",
     label: "Query",
     icon: <Database />,
-    hint: "Ask the lake: find files now, SQL when RunQuery lands",
+    hint: "Ask the lake in SQL and see the rows",
   },
   {
     id: "city",
@@ -260,24 +261,25 @@ function Workbench({
   );
   const wide = lens === "code" || lens === "history";
   const blob = route.view === "blob" ? route : null;
+  const rail: RailItem[] = RAIL.map((l, i) => ({
+    href: lensHref(l.id, repo, ref, route),
+    label: l.label,
+    title: `${l.label}: ${l.hint} (⌥${i + 1})`,
+    icon: l.icon,
+    active: lens === l.id,
+  }));
 
   return (
     <Shell
       top={
         <TopBar
           picker={<RepoPicker here={here} branch={info?.defaultBranch} />}
-          find={`Go to a file in ${shortName(repo)}`}
+          find={`Search ${shortName(repo)}`}
           onFind={keys.open}
           inspector={{ open: inspector, toggle: toggleInspector }}
         />
       }
-      rail={RAIL.map((l, i) => ({
-        href: lensHref(l.id, repo, ref, route),
-        label: l.label,
-        title: `${l.label}: ${l.hint} (⌥${i + 1})`,
-        icon: l.icon,
-        active: lens === l.id,
-      }))}
+      rail={rail}
       railLabel="Lenses"
       foot={[SETTINGS]}
       left={
@@ -328,7 +330,7 @@ function Workbench({
         )
       }
       status={<StatusBar here={here} lens={lens} branch={info?.defaultBranch} lake={repos} blob={blob} />}
-      overlay={keys.finding && commit ? <GoToFile here={here} onClose={keys.close} /> : null}
+      overlay={keys.finding && commit ? <SearchDialog scope={{ here, pages: rail }} onClose={keys.close} /> : null}
       mainClass={wide && !blob ? "overflow-auto" : "overflow-hidden"}
     >
       {blob ? (
@@ -497,8 +499,8 @@ export function Shell({
 export const shortName = (repo: string) => repo.replace(/^github\.com\//, "");
 
 /** The design's top bar: the logo, the picker (the repository and where in it, or the lake), the command
- *  bar (⌘K: files at a repository, repositories and pages at the lake; symbols, commits, people and
- *  questions come with their RPCs), the app's own controls, and the inspector's toggle when there is one. */
+ *  bar (⌘K: Search, views/search.tsx: files, people, repositories, pages and plain-language questions; symbols
+ *  and text inside files come with the lake's Search call), the app's own controls, and the inspector's toggle. */
 export function TopBar({
   picker,
   find,
@@ -1496,9 +1498,9 @@ export function LakeDot({
   );
 }
 
-// ── Finding files: the Query lens and Go to file ────────────────────────────
+// ── Finding files: the Query lens and Search ────────────────────────────
 
-/** FindFiles for what is typed, 200 ms after the typing stops; shared by the Query lens and Go to file. */
+/** FindFiles for what is typed, 200 ms after the typing stops; shared by the Query lens and Search (views/search.tsx); nothing without a repository. */
 export function useFind(here: At, text: string, limit: number) {
   const [q, setQ] = useState(text.trim());
   useEffect(() => {
@@ -1506,47 +1508,100 @@ export function useFind(here: At, text: string, limit: number) {
     return () => clearTimeout(t);
   }, [text]);
   return useLoad(
-    () => findFiles(here.repo, here.commit, q, limit),
+    () => (here.repo && here.commit ? findFiles(here.repo, here.commit, q, limit) : Promise.resolve(null)),
     `${here.repo}\u0000${here.commit}\u0000${q}\u0000${limit}\u0000find`,
   );
 }
 
-/** ⌘P (or Ctrl+P), or `t` outside a field as on GitHub: a path to open, picked with the arrows and Enter. */
-function GoToFile({ here, onClose }: { here: At; onClose: () => void }) {
-  const [text, setText] = useState("");
-  const r = useFind(here, text, 30);
-  const total = Number(r.data?.total ?? 0);
-  const items = (r.data?.files ?? []).map((f) => {
-    const cut = f.path.lastIndexOf("/");
-    return {
-      key: f.path,
-      href: formatCode({ view: "blob", repo: here.repo, ref: here.ref || "HEAD", path: f.path }),
-      icon: <File />,
-      name: f.path.slice(cut + 1),
-      sub: cut > 0 ? f.path.slice(0, cut) : "",
-    };
-  });
+/** One place a search can open: a file, a repository, a person, a page or a question. `group` heads the run of
+ *  hits it starts; `end` sits at the row's end (a repository's name, "Enter to run"). */
+export type FinderItem = { key: string; href: string; icon: ReactNode; name: string; sub?: string; end?: string; group?: string };
+
+/** The hits' keys: the arrows move through them, Enter opens the one picked. Shared by the ⌘K dialog and Home's
+ *  search, so both answer the keyboard alike. */
+export function useHitKeys(hits: FinderItem[]) {
+  const [at, setAt] = useState(0);
+  const keys = hits.map((h) => h.key).join("\u0000");
+  useEffect(() => setAt(0), [keys]);
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (hits.length) setAt((i) => (i + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length);
+    } else if (e.key === "Enter" && hits[at]) {
+      e.preventDefault();
+      location.hash = hits[at].href.replace(/^#/, "");
+    }
+  };
+  return { at: Math.min(at, Math.max(hits.length - 1, 0)), setAt, onKey };
+}
+
+/** `text` with the part that matches `q` marked. */
+function Marked({ text, q }: { text: string; q?: string }) {
+  const t = q?.trim().toLowerCase();
+  const i = t ? text.toLowerCase().indexOf(t) : -1;
+  if (!t || i < 0) return <>{text}</>;
   return (
-    <Finder
-      label="Go to file"
-      placeholder={`Go to a file in ${here.repo}`}
-      text={text}
-      setText={setText}
-      items={items}
-      onClose={onClose}
-      footer={
-        r.data
-          ? `${total.toLocaleString("en")} ${total === 1 ? "file" : "files"}${total > items.length ? `, the first ${items.length} shown` : ""} · ↑↓ to move · Enter to open · Esc to close`
-          : (r.error ?? "Asking the lake…")
-      }
-    />
+    <>
+      {text.slice(0, i)}
+      <mark className="text-foreground rounded-[3px] bg-[color-mix(in_oklab,var(--brand-amber)_28%,transparent)]">{text.slice(i, i + t.length)}</mark>
+      {text.slice(i + t.length)}
+    </>
   );
 }
 
-export type FinderItem = { key: string; href: string; icon: ReactNode; name: string; sub?: string };
+/** The hits as a listbox, each group under its heading; the picked one is kept in view. */
+export function Hits({
+  id,
+  hits,
+  at,
+  setAt,
+  q,
+  className,
+}: {
+  id: string;
+  hits: FinderItem[];
+  at: number;
+  setAt: (i: number) => void;
+  q?: string;
+  className?: string;
+}) {
+  // Braces: Chrome's scrollIntoView now returns a Promise, which React would take for a clean-up.
+  useEffect(() => {
+    document.getElementById(`${id}-${at}`)?.scrollIntoView({ block: "nearest" });
+  }, [id, at]);
+  return (
+    <ul id={id} role="listbox" aria-label="Results" className={cn("overflow-y-auto py-1", className)}>
+      {hits.map((h, i) => (
+        <Fragment key={h.key}>
+          {h.group && h.group !== hits[i - 1]?.group ? (
+            <li role="presentation" className="text-muted-foreground px-3 pt-2.5 pb-1 font-mono text-[10px] tracking-[0.08em] uppercase first:pt-1.5">
+              {h.group}
+            </li>
+          ) : null}
+          <li id={`${id}-${i}`} role="option" aria-selected={i === at}>
+            <a
+              href={h.href}
+              onPointerMove={() => i !== at && setAt(i)}
+              className={cn(
+                "flex min-w-0 items-center gap-2.5 px-3 py-[7px] text-[13px] [&>svg]:text-muted-foreground [&>svg]:size-3.5 [&>svg]:shrink-0",
+                i === at && "bg-accent",
+              )}
+            >
+              {h.icon}
+              <span className="shrink-0 font-medium">
+                <Marked text={h.name} q={q} />
+              </span>
+              {h.sub ? <span className="text-muted-foreground min-w-0 truncate text-[11.5px]">{h.sub}</span> : null}
+              {h.end ? <span className="text-muted-foreground ml-auto shrink-0 pl-2 font-mono text-[10.5px]">{h.end}</span> : null}
+            </a>
+          </li>
+        </Fragment>
+      ))}
+    </ul>
+  );
+}
 
-/** The ⌘K dialog: a field, the places it matches (arrows and Enter, or a click) and a line under them.
- *  Go to file at a repository and Go to (repositories and pages) at the lake are both this. */
+/** The ⌘K dialog: a field, the places it matches (arrows and Enter, or a click) and a line under them. */
 export function Finder({
   label,
   placeholder,
@@ -1564,72 +1619,39 @@ export function Finder({
   footer: ReactNode;
   onClose: () => void;
 }) {
-  const [at, setAt] = useState(0);
-  const keys = hits.map((h) => h.key).join("\u0000");
-  useEffect(() => setAt(0), [keys]);
+  const id = useId();
+  const { at, setAt, onKey } = useHitKeys(hits);
   useEffect(() => {
     addEventListener("hashchange", onClose);
     return () => removeEventListener("hashchange", onClose);
   }, [onClose]);
-  const key = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape") onClose();
-    else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      if (hits.length)
-        setAt(
-          (i) =>
-            (i + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length,
-        );
-    } else if (e.key === "Enter" && hits[at]) location.hash = hits[at].href.replace(/^#/, "");
-  };
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/30 px-4 pt-[12vh]"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/30 px-3 pt-[10vh] sm:px-4"
       onPointerDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <div
         role="dialog"
         aria-label={label}
-        className="bg-background w-full max-w-xl overflow-hidden rounded-xl border shadow-lg"
-        onKeyDown={key}
+        className="bg-background w-full max-w-2xl overflow-hidden rounded-xl border shadow-lg"
+        onKeyDown={(e) => (e.key === "Escape" ? onClose() : onKey(e))}
       >
         <label className="relative block border-b">
-          <Search className="text-muted-foreground absolute top-1/2 left-3 size-4 -translate-y-1/2" />
+          <Search className="text-muted-foreground absolute top-1/2 left-3.5 size-4 -translate-y-1/2" />
           <input
             autoFocus
             value={text}
             onChange={(e) => setText(e.target.value)}
             placeholder={placeholder}
             aria-label={label}
-            aria-controls="goto-hits"
-            aria-activedescendant={hits[at] ? `goto-${at}` : undefined}
-            className="h-11 w-full bg-transparent pr-3 pl-9 text-[13.5px] outline-none"
+            role="combobox"
+            aria-expanded={hits.length > 0}
+            aria-controls={id}
+            aria-activedescendant={hits[at] ? `${id}-${at}` : undefined}
+            className="h-12 w-full bg-transparent pr-3 pl-10 text-[14px] outline-none"
           />
         </label>
-        <ul
-          id="goto-hits"
-          role="listbox"
-          className="max-h-[50vh] overflow-y-auto py-1"
-        >
-          {hits.map((h, i) => (
-            <li key={h.key} id={`goto-${i}`} role="option" aria-selected={i === at}>
-              <a
-                href={h.href}
-                onPointerMove={() => setAt(i)}
-                className={cn(
-                  "flex items-center gap-2 px-3 py-1.5 text-[12.5px] [&>svg]:text-muted-foreground [&>svg]:size-3.5 [&>svg]:shrink-0",
-                  i === at && "bg-accent",
-                )}
-              >
-                {h.icon}
-                <span className="font-medium">{h.name}</span>
-                {h.sub ? (
-                  <span className="text-muted-foreground min-w-0 truncate font-mono text-[11px]">{h.sub}</span>
-                ) : null}
-              </a>
-            </li>
-          ))}
-        </ul>
+        <Hits id={id} hits={hits} at={at} setAt={setAt} q={text} className="max-h-[56vh]" />
         <p className="text-muted-foreground border-t px-3 py-1.5 font-mono text-[10.5px]">{footer}</p>
       </div>
     </div>

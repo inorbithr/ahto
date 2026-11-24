@@ -3,7 +3,7 @@
 // files and its latest commits), and the lake's totals, hot spots, people and latest changes added up from
 // those. Written for ahto on 2026-11-24. Every number is the lake's own; nothing is estimated.
 import { timestampMs } from "@bufbuild/protobuf/wkt";
-import { commitOf, fileRows, getActivity, listAuthors, listHistory, unserved, type Repository } from "./source.ts";
+import { commitOf, fileRows, getActivity, listAuthors, listHistory, unserved, type ListAuthorsResponse, type Repository } from "./source.ts";
 import { fillMonths, type FileStat, type Month } from "./workbench-data.ts";
 
 export type Person = { name: string; email: string; commits: number; first?: number; last?: number };
@@ -28,6 +28,16 @@ export type RepoLake = {
 
 const LATEST = 8;
 
+/** ListAuthors' answer as people. */
+export const peopleFrom = (r: ListAuthorsResponse): Person[] =>
+  r.authors.map((o) => ({
+    name: o.name,
+    email: o.email,
+    commits: Number(o.commits),
+    first: o.firstTime ? timestampMs(o.firstTime) : undefined,
+    last: o.lastTime ? timestampMs(o.lastTime) : undefined,
+  }));
+
 /** Reads one repository: HEAD, then its months, people, files and latest commits together. */
 export async function loadRepoLake(r: Repository, now = Date.now()): Promise<RepoLake> {
   const base = { repo: r.name, branch: r.defaultBranch, format: r.objectFormat };
@@ -46,15 +56,7 @@ export async function loadRepoLake(r: Repository, now = Date.now()): Promise<Rep
         activity.map((b) => ({ start: b.start ? timestampMs(b.start) : 0, commits: Number(b.commits), authors: Number(b.authors) })),
         now,
       ),
-      people: authors
-        ? authors.authors.map((o) => ({
-            name: o.name,
-            email: o.email,
-            commits: Number(o.commits),
-            first: o.firstTime ? timestampMs(o.firstTime) : undefined,
-            last: o.lastTime ? timestampMs(o.lastTime) : undefined,
-          }))
-        : null,
+      people: authors ? peopleFrom(authors) : null,
       files: files.files,
       filesTotal: files.total,
       cut: files.cut,
@@ -89,25 +91,49 @@ export function busiest(months: Month[]): Month | undefined {
   return months.reduce<Month | undefined>((b, m) => (m.commits > (b?.commits ?? 0) ? m : b), undefined);
 }
 
-/** Everyone across the repositories, one person per email (or name when there is none), most commits first.
- *  Null when no repository has its people. */
+/** Everyone across the repositories, most commits first. Null when no repository has its people. */
 export function peopleOf(repos: RepoLake[]): Person[] | null {
   if (!repos.some((r) => r.people)) return null;
-  const by = new Map<string, Person>();
-  for (const p of repos.flatMap((r) => r.people ?? [])) {
-    const key = (p.email || p.name).toLowerCase();
-    const had = by.get(key);
-    if (!had) {
-      by.set(key, { ...p });
-      continue;
+  return mergePeople(repos.flatMap((r) => r.people ?? []));
+}
+
+/** One person per email and per name, most commits first. One email is one person; and since the UI shows people
+ *  by name only (never an email) and the lake's questions ask by author_name, one name with two emails is one
+ *  row too, not two that look the same. The first name seen is the one shown. */
+export function mergePeople(people: Person[]): Person[] {
+  const groups: Person[] = [];
+  const byEmail = new Map<string, Person>();
+  const byName = new Map<string, Person>();
+  const add = (into: Person, p: Person) => {
+    into.commits += p.commits;
+    into.first = Math.min(into.first ?? Infinity, p.first ?? Infinity);
+    into.last = Math.max(into.last ?? -Infinity, p.last ?? -Infinity);
+    if (!Number.isFinite(into.first)) into.first = undefined;
+    if (!Number.isFinite(into.last)) into.last = undefined;
+  };
+  for (const p of people) {
+    const email = p.email.trim().toLowerCase();
+    const name = p.name.trim().toLowerCase();
+    const one = (email && byEmail.get(email)) || byName.get(name);
+    let into: Person;
+    if (!one) {
+      into = { ...p };
+      groups.push(into);
+    } else {
+      into = one;
+      add(into, p);
+      // This row joins two people seen apart (one by its email, one by its name): fold the second into the first.
+      const two = [email ? byEmail.get(email) : undefined, byName.get(name)].find((x) => x && x !== one);
+      if (two) {
+        add(into, two);
+        groups.splice(groups.indexOf(two), 1);
+        for (const m of [byEmail, byName]) for (const [k, v] of m) if (v === two) m.set(k, into);
+      }
     }
-    had.commits += p.commits;
-    had.first = Math.min(had.first ?? Infinity, p.first ?? Infinity);
-    had.last = Math.max(had.last ?? -Infinity, p.last ?? -Infinity);
-    if (!Number.isFinite(had.first)) had.first = undefined;
-    if (!Number.isFinite(had.last)) had.last = undefined;
+    if (email) byEmail.set(email, into);
+    byName.set(name, into);
   }
-  return [...by.values()].sort((a, b) => b.commits - a.commits || a.name.localeCompare(b.name));
+  return groups.sort((a, b) => b.commits - a.commits || a.name.localeCompare(b.name));
 }
 
 /** The latest commits across the repositories, newest first. */

@@ -1424,7 +1424,8 @@ function Security({ here }: { here: At }) {
 
 // ── Query ───────────────────────────────────────────────────────────────────
 
-/** Ask the lake. Today that is FindFiles (paths containing the text); RunQuery adds SQL over the tables. */
+/** Ask the lake: SQL over its tables (RunQuery), and the files whose path holds some text (FindFiles). Plain-language
+ *  questions (views/search.tsx) open here with their SQL filled in. */
 function Query({ here }: { here: At }) {
   const [text, setText] = useState("");
   const r = useFind(here, text, 200);

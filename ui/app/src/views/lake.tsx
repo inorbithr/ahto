@@ -24,11 +24,11 @@ import {
 } from "../lake-data.ts";
 import { useNotifications } from "../notifications.tsx";
 import { Avatar, Dot, EYEBROW, Note, outlineButton, Switch } from "../parts.tsx";
-import { listRepositories, sourceGeneration, subscribeSource, type Repository } from "../source.ts";
+import { listRepositories, sourceGeneration, subscribeSource } from "../source.ts";
+import { SearchDialog } from "./search.tsx";
 import { useCodeReload, useSourceLoad } from "./code.tsx";
 import {
   dayText,
-  Finder,
   Kv,
   LakeDot,
   RepoMenu,
@@ -39,7 +39,6 @@ import {
   StatusFooter,
   TopBar,
   useWorkbenchKeys,
-  type FinderItem,
   type RailItem,
 } from "./workbench.tsx";
 
@@ -608,33 +607,6 @@ const LakePicker = () => (
   />
 );
 
-/** ⌘K at the lake: a repository (to its Overview) or a page of the app. */
-function GoToPlace({ pages, repos, onClose }: { pages: RailItem[]; repos: Repository[]; onClose: () => void }) {
-  const [text, setText] = useState("");
-  const q = text.trim().toLowerCase();
-  const items: FinderItem[] = [
-    ...repos.map((r) => ({
-      key: `repo:${r.name}`,
-      href: overviewOf(r.name),
-      icon: <FolderGit2 />,
-      name: shortName(r.name),
-      sub: `repository · ${shortRef(r.defaultBranch)}`,
-    })),
-    ...pages.map((p) => ({ key: `page:${p.href}`, href: p.href, icon: p.icon, name: p.label, sub: "page" })),
-  ].filter((i) => !q || `${i.name} ${i.sub}`.toLowerCase().includes(q));
-  return (
-    <Finder
-      label="Go to"
-      placeholder="Go to a repository or a page"
-      text={text}
-      setText={setText}
-      items={items}
-      onClose={onClose}
-      footer={`${plural(items.length, "place")} · ↑↓ to move · Enter to open · Esc to close`}
-    />
-  );
-}
-
 /** The lake's status bar, as the design writes it: its state and totals, and where the gateway listens. */
 function LakeStatus() {
   const lake = useLake();
@@ -681,7 +653,6 @@ export function LakeShell({
   mainClass?: string;
   children: ReactNode;
 }) {
-  const repos = useRepos();
   const add = useAdding();
   const keys = useWorkbenchKeys(
     useCallback((i: number) => rail[i] && (location.hash = rail[i].href.replace(/^#/, "")), [rail]),
@@ -689,7 +660,7 @@ export function LakeShell({
   );
   return (
     <Shell
-      top={<TopBar picker={<LakePicker />} find="Go to a repository or a page" onFind={keys.open} />}
+      top={<TopBar picker={<LakePicker />} find="Search the lake" onFind={keys.open} />}
       rail={rail}
       railLabel="Pages"
       foot={foot}
@@ -698,7 +669,7 @@ export function LakeShell({
         add ? (
           <AddRepositoryDialog key={add.source} start={add.source} />
         ) : keys.finding ? (
-          <GoToPlace pages={[...rail, ...foot]} repos={repos.data ?? []} onClose={keys.close} />
+          <SearchDialog scope={{ pages: [...rail, ...foot] }} onClose={keys.close} />
         ) : null
       }
       mainClass={mainClass}

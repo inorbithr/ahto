@@ -1,7 +1,7 @@
 // The lake's totals in src/lake-data.ts. Written for ahto on 2026-11-24.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { busiest, foldersOf, hostOf, hotSpotsOf, latestOf, peopleOf, totalsOf, type RepoLake } from "../src/lake-data.ts";
+import { busiest, foldersOf, hostOf, hotSpotsOf, latestOf, mergePeople, peopleOf, totalsOf, type RepoLake } from "../src/lake-data.ts";
 
 const at = (s: string) => Date.parse(s);
 
@@ -67,6 +67,19 @@ test("peopleOf merges a person across repositories and widens their span", () =>
   assert.equal(ana.commits, 8);
   assert.equal(ana.first, at("2023-06-10T00:00:00Z"));
   assert.equal(ana.last, at("2024-02-20T00:00:00Z"));
+});
+
+test("mergePeople joins one email under two names and one name under two emails, and a row that bridges both", () => {
+  const p = (name: string, email: string, commits: number) => ({ name, email, commits });
+  assert.deepEqual(
+    mergePeople([p("Eli", "eli@a.org", 3), p("Eli", "eli@b.org", 2), p("Bo", "bo@x.org", 1)]).map((x) => `${x.name}:${x.commits}`),
+    ["Eli:5", "Bo:1"],
+  );
+  // "Ann" (ann@a) and "Ann Lee" (lee@b) look apart until a row with Ann Lee's name and ann@a's email joins them.
+  assert.deepEqual(
+    mergePeople([p("Ann", "ann@a.org", 4), p("Ann Lee", "lee@b.org", 2), p("Ann Lee", "ANN@a.org", 1), p("Bo", "bo@x.org", 5)]).map((x) => `${x.name}:${x.commits}`),
+    ["Ann:7", "Bo:5"],
+  );
 });
 
 test("hotSpotsOf ranks files by their commits, the latest first among equals, and skips untouched ones", () => {
