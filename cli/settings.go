@@ -13,6 +13,7 @@ import (
 	"github.com/0x19/ahto/src/config"
 	"github.com/0x19/ahto/src/function"
 	"github.com/0x19/ahto/src/lake"
+	"github.com/0x19/ahto/src/p2p"
 	"github.com/0x19/ahto/src/protocol"
 	"github.com/0x19/ahto/src/source"
 )
@@ -36,6 +37,10 @@ type Settings struct {
 
 	// Lake is where crawled repositories are kept; see package lake.
 	Lake lake.Settings `yaml:"lake"`
+
+	// P2P is the peer-to-peer node `ahto serve` runs when p2p.enabled is set; see
+	// package p2p and atlas/rfc/0008.
+	P2P p2p.Settings `yaml:"p2p"`
 }
 
 // SetDefaults fills the settings env starts from.
@@ -43,11 +48,12 @@ func (s *Settings) SetDefaults(env config.Environment) {
 	s.Config.SetDefaults(env)
 	s.Protocol.SetDefaults()
 	s.Lake.SetDefaults()
+	s.P2P.SetDefaults()
 }
 
 // Validate reports every problem of the settings.
 func (s Settings) Validate() error {
-	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate())
+	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate())
 }
 
 // gateway builds the gateway from the settings in the context, with the source service
@@ -121,6 +127,11 @@ func ServeCommand() *ucli.Command {
 				return err
 			}
 			defer closeAll()
+			stop, err := serveP2P(ctx)
+			if err != nil {
+				return err
+			}
+			defer stop()
 			start()
 			return protocol.Serve(ctx, g)
 		},

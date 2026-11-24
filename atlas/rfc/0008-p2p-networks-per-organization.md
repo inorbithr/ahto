@@ -2,7 +2,7 @@
 kind: rfc
 number: 8
 title: P2P networks per organization
-status: draft
+status: accepted
 date: 2026-11-24
 public: false
 summary: "ahto nodes that find each other like a blockchain's: a key per node, several bootstrap nodes, a private DHT, and each node knows its own addresses and reachability. Each organization runs its own closed network, admitted by a membership log its CA signs. go-libp2p v0.52, no pnet. Cross-organization links come later as signed grants, never a merged network."
@@ -223,6 +223,28 @@ Further limits:
 - Optional `psk_file` on a network adds pnet. Such a network then listens on TCP only, and
   config validation says so.
 
+### Peer list in the config (owner, 2026-11-24)
+
+Asked: "make sure that there's a way to whitelist or disable or enable a specific peer in case
+we want to keep private P2P that no one can join if config does not allow it".
+
+Each network in a node's config has its own peer list, and an `admission` mode:
+
+- `admission: list`: only peers enabled in the node's `peers` list, plus its pinned
+  bootstrap peers, may connect. The CA log is not needed. This is a fully closed network that
+  nobody joins unless the config names them. It is the default when `ca` is empty.
+- `admission: members`: peers enabled in `peers`, plus live members of the CA log. The
+  default when `ca` is set.
+- A peer with `enabled: false` is refused and its open connections are closed, in both
+  modes, even when the CA admitted it and even when it is a bootstrap peer. A node can thus
+  shut out one peer without waiting for the CA to revoke it.
+- There is no open mode. A network with no `ca` and no peers listens but lets nobody in.
+- The list is read on start and again on SIGHUP, so a peer is enabled or disabled without a
+  restart. The gater reads the current list on each connection; a disabled peer is
+  disconnected at once.
+- The list is the node's own: it decides who connects to this node. Others in the network
+  keep their own lists.
+
 ### Bootstrap, discovery and self-awareness
 
 On start, a node:
@@ -336,11 +358,16 @@ p2p:
     max_conns_per_ip: 8
   networks:
     - id: acme                   # protocol and DHT prefix /ahto/acme
-      ca: ed25519:BASE64...      # the organization's CA public key
+      ca: ed25519:BASE64...      # the organization's CA public key; empty for a list-only network
+      admission: members         # list: only the peers below; members: also CA members
       key_file: acme.key         # this node's key in dir; made by `ahto p2p init --network acme`
       bootstrap:                 # two or three, each with its peer ID
         - /dns4/boot1.acme.example/udp/4100/quic-v1/p2p/12D3KooW...
         - /dns4/boot2.acme.example/tcp/4100/p2p/12D3KooW...
+      peers:                     # this node's own list; reloaded on SIGHUP
+        - id: 12D3KooW...
+          name: laptop-1
+          enabled: true          # false: refused and disconnected, even if the CA admitted it
       rpcs:                      # what members may call on this node; nothing by default
         allow: []
       psk_file: ""               # optional pnet key; the network is then TCP only
@@ -351,7 +378,9 @@ p2p:
   - `ca` is not an ed25519 key;
   - `psk_file` is set alongside a QUIC listen address;
   - `mode: client` is set alongside `relay_service: true`;
-  - two networks share an id.
+  - two networks share an id;
+  - `admission` is not `list` or `members`, or is `members` with no `ca`;
+  - a peer id does not parse, or is listed twice.
 - The first build allows one network. The list shape is there so a second network needs no
   config change.
 - Scalars work as `AHTO_P2P_*` variables (`AHTO_P2P_ENABLED`, `AHTO_P2P_MODE`). Lists
@@ -391,8 +420,11 @@ Example files for each node kind, checked by a test that loads and validates the
      - `ahto p2p init` and `ahto p2p id`;
      - config and validation;
      - start and stop from `serve`.
+     - the peer-list gate (`peers` with `enabled`), reloaded on SIGHUP.
    - Tests: two in-process nodes connect over QUIC and over TCP; a bad config fails with the
-     field named; the key file is 0600 and stays the same across restarts.
+     field named; the key file is 0600 and stays the same across restarts; a stranger and a
+     disabled peer are refused; a reload that disables a peer cuts it off. Built 2026-11-24,
+     see below.
 2. **Membership.**
    - Build:
      - the log;
@@ -430,6 +462,63 @@ Example files for each node kind, checked by a test that loads and validates the
 
 Chunks 1 to 4 are the first delivery: closed organization networks that find each other and
 know themselves.
+
+## Built: chunk 1 (2026-11-24)
+
+Asked: the owner approved this RFC on 2026-11-24 ("ok for P2P") with one addition: a way to
+whitelist, disable or enable a specific peer, so a private network admits nobody the config
+does not allow. That is the peer list above, built in this chunk ahead of the membership log.
+
+What was built:
+
+- `src/p2p`:
+  - `settings.go`: the `p2p` config section, its defaults and a `Validate` that names each
+    field (`p2p.networks[0].peers[1].id: ...`).
+  - `key.go`: the node key, one per network, ed25519, written 0600 in a 0700 folder with
+    `O_EXCL`; a key others can read is refused.
+  - `gater.go`: the policy. A peer may connect when the list does not disable it and either
+    the list enables it or it is a pinned bootstrap peer. The policy sits behind an atomic
+    pointer and is swapped whole on reload.
+  - `node.go`: the libp2p host (go-libp2p v0.52.0: QUIC v1 and TCP, Noise and TLS, yamux,
+    the resource manager with a per-IP connection limit, the connection manager), parallel
+    bootstrap dials, `Self` and `Peers` for the status rpc of chunk 3, and `SetPeers` that
+    applies a new list and closes every connection it no longer allows.
+- `cli`:
+  - `ahto serve` starts the node when `p2p.enabled` is set. Bootstrap dials run in the
+    background and only log when none answers, so a bootstrap that is down does not keep the
+    gateway down.
+  - SIGHUP reads the config again and applies the new peer list. A config that does not load
+    leaves the old list in place. `Before` now keeps a `Reload[T]` in the context for this.
+  - `ahto p2p init [--network]` makes the key and prints the peer ID and a ready peer-list
+    entry; `ahto p2p id` prints the ID. A network not in the config yet may be named, so a
+    node can share its ID before its config is written.
+
+Found while building:
+
+- A refusal at `InterceptSecured` on the listening side is not seen by the dialer through
+  `host.Connect`: the handshake has finished on the dialer's side, so `Connect` returns nil
+  and the connection is closed a moment later. The node now waits for identify on each new
+  connection and then checks it is still connected, and reports "the peer closed the
+  connection; this node is not on its list". Seen in the tests of 2026-11-24.
+- `config.Load` runs `SetDefaults` before the files are read, so defaults that depend on list
+  entries (a network's admission and key file) are applied where they are used
+  (`Network.Admit`, `Settings.KeyPath`), not in `SetDefaults`. Found by the CLI test.
+
+Decided:
+
+- `admission: members` is refused by `Validate` until the membership log exists, so no
+  network quietly runs open or list-only when it was meant to check members.
+- One network per node for now, as the design says.
+- No authentication on the gateway is unchanged; the P2P port is gated by peer ID only.
+
+Proof: `go test -race ./src/p2p/ ./cli/` on 2026-11-24. `TestPeerList` covers QUIC and TCP,
+server and client, a stranger, a disabled peer, a disabled bootstrap and a reload that cuts a
+peer; `TestP2PServeReloadsPeers` runs the same reload through `serve`'s wiring with a real
+SIGHUP; `TestP2PKeyCommands` covers `init` and `id`; `TestKey` and `TestSettings` cover keys
+and every validation error. The binary from `scripts/build.sh` ran `ahto p2p init` and `id`.
+
+Not built yet: the membership log and CA commands (chunk 2), the DHT, AutoNAT reporting,
+relay use, `ahto p2p status` and the gateway service (chunk 3), the user docs (chunk 4).
 
 ## Risks
 

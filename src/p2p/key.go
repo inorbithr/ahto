@@ -1,0 +1,91 @@
+package p2p
+
+import (
+	"crypto/ed25519"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/libp2p/go-libp2p/core/peer"
+)
+
+// LoadKey reads the node key at path, or makes one when create is set and the file is
+// missing. The file holds the libp2p protobuf form of an ed25519 private key and is
+// written 0600 in a 0700 directory. A key that others can read is refused.
+func LoadKey(path string, create bool) (crypto.PrivKey, peer.ID, error) {
+	b, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		fi, err := os.Stat(path)
+		if err != nil {
+			return nil, "", err
+		}
+		if fi.Mode().Perm()&0o077 != 0 {
+			return nil, "", fmt.Errorf("p2p: key %s can be read by others (%v); chmod 600 it", path, fi.Mode().Perm())
+		}
+		k, err := crypto.UnmarshalPrivateKey(b)
+		if err != nil {
+			return nil, "", fmt.Errorf("p2p: key %s: %w", path, err)
+		}
+		if k.Type() != crypto.Ed25519 {
+			return nil, "", fmt.Errorf("p2p: key %s is not ed25519", path)
+		}
+		id, err := peer.IDFromPrivateKey(k)
+		return k, id, err
+	case !errors.Is(err, fs.ErrNotExist) || !create:
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, "", fmt.Errorf("p2p: no key at %s; run `ahto p2p init`", path)
+		}
+		return nil, "", err
+	}
+	k, _, err := crypto.GenerateEd25519Key(nil)
+	if err != nil {
+		return nil, "", err
+	}
+	b, err = crypto.MarshalPrivateKey(k)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, "", err
+	}
+	// O_EXCL so two processes starting at once do not both write a key.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return LoadKey(path, false)
+		}
+		return nil, "", err
+	}
+	if _, err := f.Write(b); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return nil, "", err
+	}
+	if err := f.Close(); err != nil {
+		return nil, "", err
+	}
+	id, err := peer.IDFromPrivateKey(k)
+	return k, id, err
+}
+
+// ParseCA reads an organization CA public key written "ed25519:<base64>".
+func ParseCA(s string) (ed25519.PublicKey, error) {
+	alg, b64, ok := strings.Cut(s, ":")
+	if !ok || alg != "ed25519" {
+		return nil, fmt.Errorf("%q: write it ed25519:<base64>", s)
+	}
+	b, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		return nil, fmt.Errorf("ca key is not base64: %w", err)
+	}
+	if len(b) != ed25519.PublicKeySize {
+		return nil, fmt.Errorf("ca key is %d bytes, want %d", len(b), ed25519.PublicKeySize)
+	}
+	return ed25519.PublicKey(b), nil
+}

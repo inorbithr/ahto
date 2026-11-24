@@ -1,0 +1,295 @@
+// Package p2p is ahto's peer-to-peer node: a key per node, a closed network per
+// organization, several bootstrap peers, and a node that knows its own addresses
+// (atlas/rfc/0008). Nobody joins a network unless the node's config, or later the
+// organization's membership log, lets them in.
+package p2p
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/libp2p/go-libp2p/core/peer"
+	ma "github.com/multiformats/go-multiaddr"
+)
+
+// Node modes.
+const (
+	ModeServer = "server" // listens, answers others, may relay
+	ModeClient = "client" // dials out only
+)
+
+// Admission modes of a network.
+const (
+	// AdmitList lets in only the peers enabled in the node's peer list and its pinned
+	// bootstrap peers.
+	AdmitList = "list"
+	// AdmitMembers also lets in live members of the organization's membership log.
+	AdmitMembers = "members"
+)
+
+// DefaultPort is the port P2P listens on, UDP for QUIC and TCP.
+const DefaultPort = 4100
+
+// Settings are the p2p section of the config.
+type Settings struct {
+	// Enabled starts the node with `ahto serve`. Off by default; AHTO_P2P_ENABLED.
+	Enabled bool `yaml:"enabled"`
+	// Mode is server (listens and answers) or client (dials out only). Default server.
+	Mode string `yaml:"mode"`
+	// Dir holds the node keys. Default $XDG_DATA_HOME/ahto/p2p, else
+	// $HOME/.local/share/ahto/p2p.
+	Dir string `yaml:"dir"`
+	// Listen are the multiaddresses a server listens on. Default QUIC and TCP on
+	// 0.0.0.0 port 4100.
+	Listen []string `yaml:"listen"`
+	// Announce are addresses to advertise in place of the ones the node finds itself.
+	Announce []string `yaml:"announce"`
+	// NAT says how the node gets through NAT.
+	NAT NAT `yaml:"nat"`
+	// Limits bound the connections the node keeps.
+	Limits Limits `yaml:"limits"`
+	// Networks are the closed networks the node is in. The first build takes one.
+	Networks []Network `yaml:"networks"`
+}
+
+// NAT says how a node gets through NAT.
+type NAT struct {
+	// PortMap asks the router for a port with UPnP or NAT-PMP. Default on.
+	PortMap *bool `yaml:"port_map"`
+	// AutoNAT asks peers whether each address is reachable (AutoNAT v2). Default on.
+	AutoNAT *bool `yaml:"autonat"`
+	// HolePunching connects two nodes behind NAT directly. Default on.
+	HolePunching *bool `yaml:"hole_punching"`
+	// RelayService relays for other members. Set it on bootstrap nodes. Default off.
+	RelayService bool `yaml:"relay_service"`
+}
+
+// Limits bound the connections a node keeps.
+type Limits struct {
+	// MaxPeers is how many peers the node keeps connected before it trims. Default 200.
+	MaxPeers int `yaml:"max_peers"`
+	// MaxConnsPerIP is the most connections from one IP address. Default 8.
+	MaxConnsPerIP int `yaml:"max_conns_per_ip"`
+}
+
+// Network is one closed network the node is in.
+type Network struct {
+	// ID names the network; its protocols start with /ahto/<id>.
+	ID string `yaml:"id"`
+	// CA is the organization's CA public key, "ed25519:<base64>". Empty for a network
+	// that admits from the peer list only.
+	CA string `yaml:"ca"`
+	// Admission is list or members. Default list when CA is empty, members otherwise.
+	Admission string `yaml:"admission"`
+	// KeyFile is this node's key for the network, in Dir unless absolute. Default
+	// <id>.key. `ahto p2p init` makes it.
+	KeyFile string `yaml:"key_file"`
+	// Bootstrap are the peers dialed first, each a multiaddress ending in /p2p/<peer id>.
+	// They may connect unless the peer list disables them.
+	Bootstrap []string `yaml:"bootstrap"`
+	// Peers is this node's own list of who may connect. Reloaded on SIGHUP.
+	Peers []Peer `yaml:"peers"`
+}
+
+// Peer is one entry of a node's peer list.
+type Peer struct {
+	// ID is the peer ID, 12D3KooW...
+	ID string `yaml:"id"`
+	// Name is a label for logs and status.
+	Name string `yaml:"name"`
+	// Enabled lets the peer connect. False refuses it and closes its connections, even
+	// when it is a bootstrap peer or a member. Default true.
+	Enabled *bool `yaml:"enabled"`
+}
+
+// On reports whether the entry lets the peer connect.
+func (p Peer) On() bool { return p.Enabled == nil || *p.Enabled }
+
+// SetDefaults fills what is not set. config.Load runs it before the config files are
+// read, so a network that comes from a file is defaulted by Admit and KeyPath instead.
+func (s *Settings) SetDefaults() {
+	if s.Mode == "" {
+		s.Mode = ModeServer
+	}
+	if s.Dir == "" {
+		s.Dir = DefaultDir()
+	}
+	if len(s.Listen) == 0 && s.Mode == ModeServer {
+		s.Listen = []string{
+			fmt.Sprintf("/ip4/0.0.0.0/udp/%d/quic-v1", DefaultPort),
+			fmt.Sprintf("/ip4/0.0.0.0/tcp/%d", DefaultPort),
+		}
+	}
+	on := func(b **bool) {
+		if *b == nil {
+			t := true
+			*b = &t
+		}
+	}
+	on(&s.NAT.PortMap)
+	on(&s.NAT.AutoNAT)
+	on(&s.NAT.HolePunching)
+	if s.Limits.MaxPeers == 0 {
+		s.Limits.MaxPeers = 200
+	}
+	if s.Limits.MaxConnsPerIP == 0 {
+		s.Limits.MaxConnsPerIP = 8
+	}
+	for i := range s.Networks {
+		n := &s.Networks[i]
+		n.Admission = n.Admit()
+		if n.KeyFile == "" && n.ID != "" {
+			n.KeyFile = n.ID + ".key"
+		}
+	}
+}
+
+// DefaultDir is where node keys are kept when p2p.dir is not set.
+func DefaultDir() string {
+	if d := os.Getenv("XDG_DATA_HOME"); d != "" && filepath.IsAbs(d) {
+		return filepath.Join(d, "ahto", "p2p")
+	}
+	if h, err := os.UserHomeDir(); err == nil && h != "" {
+		return filepath.Join(h, ".local", "share", "ahto", "p2p")
+	}
+	return ""
+}
+
+// Admit is the network's admission mode: as set, else list without a CA and members
+// with one.
+func (n Network) Admit() string {
+	switch {
+	case n.Admission != "":
+		return n.Admission
+	case n.CA != "":
+		return AdmitMembers
+	}
+	return AdmitList
+}
+
+// KeyPath is the network's key file: key_file, else <id>.key, in Dir unless absolute.
+func (s Settings) KeyPath(n Network) string {
+	f := n.KeyFile
+	if f == "" {
+		f = n.ID + ".key"
+	}
+	if filepath.IsAbs(f) {
+		return f
+	}
+	return filepath.Join(s.Dir, f)
+}
+
+// Network is the network named id, or the only one when id is empty.
+func (s Settings) Network(id string) (Network, error) {
+	if id == "" && len(s.Networks) == 1 {
+		return s.Networks[0], nil
+	}
+	for _, n := range s.Networks {
+		if n.ID == id {
+			return n, nil
+		}
+	}
+	if id == "" {
+		return Network{}, fmt.Errorf("p2p: %d networks in p2p.networks; name one with --network", len(s.Networks))
+	}
+	return Network{}, fmt.Errorf("p2p: no network %q in p2p.networks", id)
+}
+
+// Validate reports every problem, each naming its field. Settings with Enabled off are
+// still checked, so a mistake shows before the day P2P is turned on.
+func (s Settings) Validate() error {
+	var errs []error
+	bad := func(field, format string, a ...any) {
+		errs = append(errs, fmt.Errorf("p2p.%s: "+format, append([]any{field}, a...)...))
+	}
+	if s.Mode != ModeServer && s.Mode != ModeClient {
+		bad("mode", "%q is not server or client", s.Mode)
+	}
+	if s.Mode == ModeClient && s.NAT.RelayService {
+		bad("nat.relay_service", "a client does not relay; set mode: server")
+	}
+	if s.Enabled && s.Dir == "" {
+		bad("dir", "not set and no home directory to default to")
+	}
+	quic := false
+	for i, a := range s.Listen {
+		m, err := ma.NewMultiaddr(a)
+		if err != nil {
+			bad(fmt.Sprintf("listen[%d]", i), "%v", err)
+			continue
+		}
+		if _, err := m.ValueForProtocol(ma.P_QUIC_V1); err == nil {
+			quic = true
+		}
+	}
+	_ = quic // pnet (psk_file) arrives with chunk 2 and is refused with QUIC.
+	for i, a := range s.Announce {
+		if _, err := ma.NewMultiaddr(a); err != nil {
+			bad(fmt.Sprintf("announce[%d]", i), "%v", err)
+		}
+	}
+	if s.Limits.MaxPeers < 1 || s.Limits.MaxConnsPerIP < 1 {
+		bad("limits", "max_peers and max_conns_per_ip must be at least 1")
+	}
+	if len(s.Networks) > 1 {
+		bad("networks", "one network for now (atlas/rfc/0008); %d given", len(s.Networks))
+	}
+	if s.Enabled && len(s.Networks) == 0 {
+		bad("networks", "p2p is enabled with no network")
+	}
+	seen := map[string]bool{}
+	for i, n := range s.Networks {
+		f := fmt.Sprintf("networks[%d]", i)
+		if !validID(n.ID) {
+			bad(f+".id", "%q: use lower-case letters, digits and dashes", n.ID)
+		} else if seen[n.ID] {
+			bad(f+".id", "%q is listed twice", n.ID)
+		}
+		seen[n.ID] = true
+		switch n.Admit() {
+		case AdmitList:
+		case AdmitMembers:
+			// The membership log is chunk 2 of the RFC; until then a members network
+			// would quietly admit only the list, so it is refused.
+			bad(f+".admission", "members needs the membership log, which is not built yet; use list")
+		default:
+			bad(f+".admission", "%q is not list or members", n.Admission)
+		}
+		if n.CA != "" {
+			if _, err := ParseCA(n.CA); err != nil {
+				bad(f+".ca", "%v", err)
+			}
+		}
+		for j, b := range n.Bootstrap {
+			if _, err := peer.AddrInfoFromString(b); err != nil {
+				bad(fmt.Sprintf("%s.bootstrap[%d]", f, j), "%q needs a /p2p/<peer id> part: %v", b, err)
+			}
+		}
+		ids := map[peer.ID]bool{}
+		for j, p := range n.Peers {
+			id, err := peer.Decode(p.ID)
+			if err != nil {
+				bad(fmt.Sprintf("%s.peers[%d].id", f, j), "%q is not a peer ID", p.ID)
+				continue
+			}
+			if ids[id] {
+				bad(fmt.Sprintf("%s.peers[%d].id", f, j), "%s is listed twice", p.ID)
+			}
+			ids[id] = true
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func validID(id string) bool {
+	if id == "" || len(id) > 63 || strings.HasPrefix(id, "-") {
+		return false
+	}
+	return !slices.ContainsFunc([]byte(id), func(c byte) bool {
+		return (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-'
+	})
+}

@@ -40,7 +40,7 @@ func New(version string) *ucli.Command {
 			CrawlCommand(), LoginCommand(), DoctorCommand(), VersionCommand(),
 			ConfigCommand[Settings](), ServeCommand(), MCPToolsCommand(), MigrateCommand(),
 			RepoCommand(), StorageCommand(), QueryCommand(), FilesCommand(), HistoryCommand(),
-			InspectCommand(), ParseCommand(),
+			InspectCommand(), ParseCommand(), P2PCommand(),
 		},
 	}
 }
@@ -77,14 +77,51 @@ func Flags(o Options) []ucli.Flag {
 //
 // Settings are resolved in this order, later wins: T's defaults for the
 // environment, o.Paths, --config paths, variables, global flags, o.Sources.
+//
+// The context also holds a Reload[T] that loads the settings again from the same
+// places, for a server told to reload (SIGHUP).
 func Before[T any](o Options) ucli.BeforeFunc {
 	return func(ctx context.Context, cmd *ucli.Command) (context.Context, error) {
+		cfg, paths, err := load[T](ctx, cmd, o)
+		if err != nil {
+			return ctx, err
+		}
+		b, ok := any(&cfg).(interface{ Base() *config.Config })
+		if !ok {
+			return ctx, fmt.Errorf("cli: settings type %T does not embed config.Config", cfg)
+		}
+		base := *b.Base()
+		// Logs go through the status writer, so a live progress line (crawl) is cleared
+		// before a log line and drawn again after it.
+		if _, ok := cmd.Root().ErrWriter.(*statusWriter); !ok {
+			cmd.Root().ErrWriter = newStatusWriter(cmd.Root().ErrWriter)
+		}
+		if err := logger.Setup(logger.Options{Level: base.Log.Level, Format: base.Log.Format, Output: cmd.Root().ErrWriter}); err != nil {
+			return ctx, err
+		}
+		log.Debug().Str("env", string(base.Env)).Strs("config_paths", paths).Msg("config loaded")
+		reload := Reload[T](func(ctx context.Context) (T, error) {
+			cfg, _, err := load[T](ctx, cmd, o)
+			return cfg, err
+		})
+		ctx = config.WithContext(ctx, reload)
+		return config.WithContext(config.WithContext(ctx, base), cfg), nil
+	}
+}
+
+// Reload loads the settings again from the files, variables and flags Before read.
+type Reload[T any] func(ctx context.Context) (T, error)
+
+// load resolves the settings of type T and returns the config paths it read.
+func load[T any](ctx context.Context, cmd *ucli.Command, o Options) (T, []string, error) {
+	var zero T
+	{
 		env, err := config.EnvironmentFrom(o.EnvPrefix, nil)
 		if cmd.IsSet("env") {
 			env, err = config.ParseEnvironment(cmd.String("env"))
 		}
 		if err != nil {
-			return ctx, err
+			return zero, nil, err
 		}
 
 		paths := append([]string{}, o.Paths...)
@@ -109,24 +146,7 @@ func Before[T any](o Options) ucli.BeforeFunc {
 		}
 
 		cfg, err := config.Load[T](ctx, env, sources...)
-		if err != nil {
-			return ctx, err
-		}
-		b, ok := any(&cfg).(interface{ Base() *config.Config })
-		if !ok {
-			return ctx, fmt.Errorf("cli: settings type %T does not embed config.Config", cfg)
-		}
-		base := *b.Base()
-		// Logs go through the status writer, so a live progress line (crawl) is cleared
-		// before a log line and drawn again after it.
-		if _, ok := cmd.Root().ErrWriter.(*statusWriter); !ok {
-			cmd.Root().ErrWriter = newStatusWriter(cmd.Root().ErrWriter)
-		}
-		if err := logger.Setup(logger.Options{Level: base.Log.Level, Format: base.Log.Format, Output: cmd.Root().ErrWriter}); err != nil {
-			return ctx, err
-		}
-		log.Debug().Str("env", string(base.Env)).Strs("config_paths", paths).Msg("config loaded")
-		return config.WithContext(config.WithContext(ctx, base), cfg), nil
+		return cfg, paths, err
 	}
 }
 

@@ -1,0 +1,216 @@
+package p2p
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/libp2p/go-libp2p/core/peer"
+)
+
+func off() *bool { f := false; return &f }
+
+// testSettings is a node in its own directory that listens on loopback only, with NAT
+// help off so nothing leaves the machine.
+func testSettings(t *testing.T, mode string) Settings {
+	t.Helper()
+	s := Settings{Enabled: true, Mode: mode, Dir: t.TempDir(), NAT: NAT{PortMap: off(), AutoNAT: off(), HolePunching: off()}}
+	if mode == ModeServer {
+		s.Listen = []string{"/ip4/127.0.0.1/udp/0/quic-v1", "/ip4/127.0.0.1/tcp/0"}
+	}
+	s.SetDefaults()
+	return s
+}
+
+func keyFor(t *testing.T, s Settings) peer.ID {
+	t.Helper()
+	_, id, err := LoadKey(s.KeyPath(Network{ID: "acme", KeyFile: "acme.key"}), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func start(t *testing.T, s Settings, n Network) *Node {
+	t.Helper()
+	s.Networks = []Network{n}
+	s.SetDefaults()
+	if err := s.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	nd, err := New(s, s.Networks[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = nd.Close() })
+	return nd
+}
+
+// addr is a's listen address on the given transport with its peer ID.
+func addr(t *testing.T, a *Node, transport string) string {
+	t.Helper()
+	for _, m := range a.Self().Listen {
+		if strings.Contains(m.String(), "/"+transport) {
+			return m.String() + "/p2p/" + a.ID().String()
+		}
+	}
+	t.Fatalf("no %s address in %v", transport, a.Self().Listen)
+	return ""
+}
+
+func connected(nd *Node, id peer.ID) bool {
+	for _, p := range nd.Peers() {
+		if p.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// Only the peers a node's list enables, and its bootstrap peers, get in: over QUIC and
+// TCP, from a server and a client; a stranger and a disabled peer are refused; a peer
+// disabled by a reload is cut off at once and cannot come back.
+func TestPeerList(t *testing.T) {
+	sa, sb, sc, sd := testSettings(t, ModeServer), testSettings(t, ModeClient), testSettings(t, ModeClient), testSettings(t, ModeServer)
+	b, c, d := keyFor(t, sb), keyFor(t, sc), keyFor(t, sd)
+	keyFor(t, sa)
+	listA := Network{ID: "acme", Peers: []Peer{{ID: b.String(), Name: "laptop-1"}, {ID: d.String(), Name: "old", Enabled: off()}}}
+	a := start(t, sa, listA)
+
+	for _, tr := range []string{"quic-v1", "tcp"} {
+		nb := start(t, sb, Network{ID: "acme", Bootstrap: []string{addr(t, a, tr)}})
+		if err := nb.Start(t.Context()); err != nil {
+			t.Fatalf("%s: the enabled peer did not get in: %v", tr, err)
+		}
+		if !connected(a, b) || a.Peers()[0].Name != "laptop-1" || !nb.Self().Bootstrap[a.ID()] {
+			t.Errorf("%s: a sees %v, b's bootstraps %v", tr, a.Peers(), nb.Self().Bootstrap)
+		}
+		if st := nb.Self(); st.ID != b || st.Mode != ModeClient || len(st.Listen) != 0 || st.Peers != 1 {
+			t.Errorf("%s: client status %+v", tr, st)
+		}
+		_ = nb.Close()
+	}
+
+	for name, s := range map[string]Settings{"a stranger": sc, "a disabled peer": sd} {
+		n := start(t, s, Network{ID: "acme", Bootstrap: []string{addr(t, a, "tcp")}})
+		if err := n.Start(t.Context()); err == nil || connected(a, n.ID()) {
+			t.Errorf("%s got in: %v", name, err)
+		}
+	}
+	if connected(a, c) || connected(a, d) {
+		t.Errorf("a has %v", a.Peers())
+	}
+
+	// b's own list disables its bootstrap peer: b does not dial it.
+	nb := start(t, sb, Network{ID: "acme", Bootstrap: []string{addr(t, a, "tcp")}, Peers: []Peer{{ID: a.ID().String(), Enabled: off()}}})
+	if err := nb.Start(t.Context()); err == nil {
+		t.Error("b dialed a bootstrap peer its list disables")
+	}
+	_ = nb.Close()
+
+	// A reload that disables b cuts it off and keeps it out.
+	nb = start(t, sb, Network{ID: "acme", Bootstrap: []string{addr(t, a, "quic-v1")}})
+	if err := nb.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	listA.Peers[0].Enabled = off()
+	if cut := a.SetPeers(listA); len(cut) != 1 || cut[0] != b || connected(a, b) {
+		t.Errorf("SetPeers cut %v, a still has %v", cut, a.Peers())
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for connected(nb, a.ID()) && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if connected(nb, a.ID()) {
+		t.Error("b still sees a after the cut")
+	}
+	if err := nb.Start(t.Context()); err == nil {
+		t.Error("b got back in after it was disabled")
+	}
+}
+
+// The key is made once, 0600, the same on every load, and refused when others can read it.
+func TestKey(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "p2p", "acme.key")
+	if _, _, err := LoadKey(p, false); err == nil || !strings.Contains(err.Error(), "ahto p2p init") {
+		t.Errorf("a missing key: %v", err)
+	}
+	_, id1, err := LoadKey(p, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, id2, err := LoadKey(p, true)
+	if err != nil || id1 != id2 {
+		t.Errorf("the key changed: %s %s %v", id1, id2, err)
+	}
+	if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("key mode %v %v", fi.Mode(), err)
+	}
+	if err := os.Chmod(p, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := LoadKey(p, false); err == nil {
+		t.Error("a key others can read was used")
+	}
+}
+
+// Defaults are filled, and every mistake names its field.
+func TestSettings(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", "/data")
+	var s Settings
+	s.Networks = []Network{{ID: "acme"}}
+	s.SetDefaults()
+	if s.Mode != ModeServer || s.Dir != "/data/ahto/p2p" || len(s.Listen) != 2 || !*s.NAT.AutoNAT || s.NAT.RelayService ||
+		s.Limits.MaxPeers != 200 || s.Limits.MaxConnsPerIP != 8 || s.Networks[0].Admission != AdmitList ||
+		s.KeyPath(s.Networks[0]) != "/data/ahto/p2p/acme.key" {
+		t.Errorf("defaults %+v", s)
+	}
+	if err := s.Validate(); err != nil {
+		t.Errorf("defaults do not validate: %v", err)
+	}
+	var c Settings
+	c.Mode = ModeClient
+	c.SetDefaults()
+	if len(c.Listen) != 0 {
+		t.Errorf("a client listens on %v", c.Listen)
+	}
+
+	good := "12D3KooWDpJ7As7BWAwRMfu1VU2WCqNjvq387JEYKDBj4kx6nXTN"
+	for _, tc := range []struct {
+		change func(*Settings)
+		field  string
+	}{
+		{func(s *Settings) { s.Mode = "peer" }, "p2p.mode"},
+		{func(s *Settings) { s.Mode = ModeClient; s.NAT.RelayService = true }, "p2p.nat.relay_service"},
+		{func(s *Settings) { s.Listen = []string{"0.0.0.0:4100"} }, "p2p.listen[0]"},
+		{func(s *Settings) { s.Networks[0].ID = "Acme Corp" }, "p2p.networks[0].id"},
+		{func(s *Settings) { s.Networks = append(s.Networks, s.Networks[0]) }, "p2p.networks"},
+		{func(s *Settings) { s.Networks = nil }, "p2p.networks"},
+		{func(s *Settings) { s.Networks[0].Admission = "open" }, "p2p.networks[0].admission"},
+		{func(s *Settings) { s.Networks[0].Admission = AdmitMembers }, "p2p.networks[0].admission"},
+		{func(s *Settings) { s.Networks[0].CA = "rsa:AAAA" }, "p2p.networks[0].ca"},
+		{func(s *Settings) { s.Networks[0].Bootstrap = []string{"/ip4/192.0.2.1/tcp/4100"} }, "p2p.networks[0].bootstrap[0]"},
+		{func(s *Settings) { s.Networks[0].Peers = []Peer{{ID: "laptop"}} }, "p2p.networks[0].peers[0].id"},
+		{func(s *Settings) { s.Networks[0].Peers = []Peer{{ID: good}, {ID: good, Enabled: off()}} }, "p2p.networks[0].peers[1].id"},
+	} {
+		s := Settings{Enabled: true, Networks: []Network{{ID: "acme"}}}
+		s.SetDefaults()
+		tc.change(&s)
+		if err := s.Validate(); err == nil || !strings.Contains(err.Error(), tc.field+":") {
+			t.Errorf("%s: %v", tc.field, err)
+		}
+	}
+	// With a CA and no admission, the network wants the membership log, which is refused
+	// until it is built.
+	s = Settings{Networks: []Network{{ID: "acme", CA: "ed25519:" + strings.Repeat("A", 43) + "="}}}
+	s.SetDefaults()
+	if s.Networks[0].Admission != AdmitMembers || s.Validate() == nil {
+		t.Errorf("a CA network: %s %v", s.Networks[0].Admission, s.Validate())
+	}
+	s.Networks[0].Admission = AdmitList
+	if err := s.Validate(); err != nil {
+		t.Errorf("a CA network on the list: %v", err)
+	}
+}
