@@ -119,8 +119,35 @@ Fixed (2026-11-24):
 - Before derive, the crawl hands its freed Go heap back to the OS (`debug.FreeOSMemory`).
 - Off a terminal, a stage logs a progress line at most once a minute (done, total, took).
 
-Verdict on the CPX42 (8 vCPU, 16 GB): enough to crawl the kernel in under an hour; the
-derive needs the memory cap, which the server sets to 4GB in `/etc/ahto/ahto.yaml`.
+### The capped derive still ran out of memory
+
+With the cap at 4GB, `ahto storage derive` and the derive at the end of the golang/go
+crawl both failed after about 3 seconds with DuckDB's "Out of Memory Error: could not
+allocate block of size 256.0 KiB (3.7 GiB/3.7 GiB used)". Nothing spilled: the temp
+directory stayed empty, even with 2 threads. The crawl only warns when the derive fails,
+so the go crawl itself finished (5m7s wall, 7.2 GB peak resident).
+
+The lake then held 26,066,309 changes, 1,577,356 commits, 3,496,889 blobs and 3,545,047
+file versions. Probing the rebuild query part by part on the server (2026-11-24):
+
+| Part | Result |
+|---|---|
+| Each of the three grouped sides (commits, blobs, file versions) alone | about 1 s each |
+| changes sorted by path, path_raw, commit_oid alone | 10 s |
+| All the joins, no sort | 9 s, 3.0 GB resident |
+| All the joins and the sort in one query (the old derive) | out of memory |
+| The joins to an unsorted Parquet file, then that file sorted | 26 s + 38 s, 4.4 GB peak |
+
+So the join's hash tables and the sort did not fit in the cap together, and DuckDB did
+not spill either of them. Fixed in b8c8760: the derive writes the joined rows to one
+unsorted file in the run's directory, then sorts that file on its own into path_changes.
+The publish or the abort removes the run's directory, so the file is cleaned up either way.
+On the server, `ahto storage derive` then rebuilt all 26,066,309 rows in 44 s at a
+4.4 GB peak.
+
+Verdict on the CPX42 (8 vCPU, 16 GB): enough to crawl the kernel in under an hour and
+golang/go in about 5 minutes. The derive fits with the cap at 4GB in
+`/etc/ahto/ahto.yaml` and the two-step sort.
 
 ## Not done
 
