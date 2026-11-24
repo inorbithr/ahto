@@ -263,8 +263,7 @@ export function refusalText(e: unknown): string {
 }
 
 /** The server's message without gRPC's "rpc error: code = X desc = " wrapper, which some answers carry. */
-export const serverText = (e: unknown) =>
-  (e instanceof Error ? e.message : String(e)).replace(/^rpc error: code = \w+ desc = /, "");
+export { serverText } from "./api.ts";
 
 // ——— Which files a blob function takes ———
 

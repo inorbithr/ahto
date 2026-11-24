@@ -7,8 +7,40 @@
 // from the lake (lake-data.ts); controls the lake has no call for yet are shown disabled and say so.
 import { ChevronDown, FolderGit2, Layers, Plus, X } from "lucide-react";
 import { cn } from "@inorbithr/ui/frame/cn";
+import { timestampMs } from "@bufbuild/protobuf/wkt";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
-import { useLoad } from "../api.ts";
+import { serverText, useLoad } from "../api.ts";
+import { whenText } from "../format.ts";
+import { useNow } from "../pages.tsx";
+import {
+  addRepository,
+  listSyncJobs,
+  refreshSource,
+  removeRepository,
+  setSyncSchedule,
+  syncRepository,
+  type AddRequest,
+  type SyncJob,
+} from "../source.ts";
+import {
+  crawlCommand,
+  intervalChoices,
+  intervalText,
+  jobActive,
+  jobSeconds,
+  jobTime,
+  kindOf,
+  refsFrom,
+  resultText,
+  spanText,
+  STAGES,
+  stageIndex,
+  stageText,
+  syncOf,
+  syncRefusal,
+  untilText,
+  type RepoSync,
+} from "../sync.ts";
 import { formatCode, overviewOf, shortRef, type Lens } from "../code-route.ts";
 import { bytesText } from "../format.ts";
 import {
@@ -23,7 +55,7 @@ import {
   type RepoLake,
 } from "../lake-data.ts";
 import { useNotifications } from "../notifications.tsx";
-import { Avatar, CopyButton, Dot, EYEBROW, Note, outlineButton, Switch } from "../parts.tsx";
+import { Avatar, CopyButton, Dot, EYEBROW, Note, outlineButton, Switch, useMedia, WIDE } from "../parts.tsx";
 import { listRepositories, sourceGeneration, subscribeSource } from "../source.ts";
 import { SearchDialog } from "./search.tsx";
 import { useCodeReload, useSourceLoad } from "./code.tsx";
@@ -54,8 +86,6 @@ export const BTN_PRI =
 export const CHIP =
   "bg-muted/40 hover:border-foreground/25 aria-pressed:bg-accent aria-pressed:text-foreground text-muted-foreground inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-[12.5px] transition-colors";
 
-/** Why a control is greyed out: the lake has no call for it yet (asked of the backend on 2026-11-24). */
-export const NO_RPC = "Not available yet: the lake has no call for this. It is asked of the backend.";
 
 // ── The lake, read once for every page ──────────────────────────────────────
 
@@ -79,6 +109,136 @@ export function useLake() {
   return useLoad(() => readLake(gen), `lake\u0000${gen}`);
 }
 
+// ── The add and sync jobs, followed for every page ──────────────────────────
+
+type Jobs = { jobs: SyncJob[] | null; error: string | null; ended: number };
+let jobs: Jobs = { jobs: null, error: null, ended: 0 };
+const jobListeners = new Set<() => void>();
+let jobTimer: ReturnType<typeof setTimeout> | undefined;
+let jobCtl: AbortController | null = null;
+/** Jobs seen waiting or running, and every job seen at all once the first list is in: a job that ends,
+ *  or one that came and went between two looks, is told apart from the ones that had ended before. */
+const wasActive = new Set<string>();
+const known = new Set<string>();
+let primed = false;
+
+const setJobs = (next: Jobs) => {
+  jobs = next;
+  jobListeners.forEach((on) => on());
+};
+
+/** Lists the jobs, then looks again in 1 s while one is waiting or running, else in 10 s. A job that ends
+ *  having written something new reads the lake again (`refreshSource`). */
+async function pollJobs() {
+  clearTimeout(jobTimer);
+  jobCtl?.abort();
+  const ctl = (jobCtl = new AbortController());
+  let next = jobs;
+  try {
+    const list = await listSyncJobs("", ctl.signal);
+    let moved = false;
+    let ended = 0;
+    for (const j of list) {
+      const seen = wasActive.has(j.id) || (primed && !known.has(j.id));
+      known.add(j.id);
+      if (jobActive(j)) {
+        wasActive.add(j.id);
+        continue;
+      }
+      wasActive.delete(j.id);
+      if (!seen) continue;
+      ended++;
+      if (j.state === "done" && j.result?.status !== "unchanged") moved = true;
+    }
+    primed = true;
+    next = { jobs: list, error: null, ended: jobs.ended + ended };
+    if (moved) refreshSource();
+  } catch (e) {
+    if (ctl.signal.aborted) return;
+    next = { ...jobs, error: serverText(e) };
+  }
+  setJobs(next);
+  if (jobListeners.size) jobTimer = setTimeout(pollJobs, next.jobs?.some(jobActive) ? 1000 : 10_000);
+}
+
+function subscribeJobs(on: () => void) {
+  jobListeners.add(on);
+  if (jobListeners.size === 1) void pollJobs();
+  return () => {
+    jobListeners.delete(on);
+    if (jobListeners.size) return;
+    clearTimeout(jobTimer);
+    jobCtl?.abort();
+  };
+}
+
+/** The jobs the server remembers (its last 200), newest first, kept current while a page shows them. */
+export const useJobs = () => useSyncExternalStore(subscribeJobs, () => jobs);
+
+/** A job the server just queued: shown at once, and followed from here. */
+export function followJob(j: SyncJob) {
+  wasActive.add(j.id);
+  known.add(j.id);
+  setJobs({ ...jobs, jobs: [j, ...(jobs.jobs ?? []).filter((o) => o.id !== j.id)] });
+  void pollJobs();
+}
+
+/** A repository's jobs, by its id, or by its name for an add whose crawl has started. */
+const jobsOf = (all: SyncJob[] | null, repo: string, id = "") => (all ?? []).filter((j) => (id && j.repo === id) || j.repoName === repo);
+
+/** The job running for a repository: from the job list once it is in, else the one the lake listed with it. */
+const activeJob = (all: Jobs, r: RepoLake): SyncJob | undefined =>
+  all.jobs ? jobsOf(all.jobs, r.repo, r.sync?.id).find(jobActive) : jobActive(r.sync?.job) ? r.sync?.job : undefined;
+
+/** Where a job is: its stage in words, the time it has run, and a bar over the steps while it runs. */
+export function JobProgress({ job }: { job: SyncJob }) {
+  const active = jobActive(job);
+  const now = useNow(active ? 1000 : 0);
+  const from = job.startTime ?? job.queueTime;
+  const secs = active ? (from ? (now - timestampMs(from)) / 1000 : null) : jobSeconds(job);
+  const at = stageIndex(job);
+  return (
+    <div className="flex flex-col gap-1.5" role="status">
+      <div className="flex items-center gap-2 text-[12.5px]">
+        <Dot tone={active ? "running" : job.state === "failed" ? "bad" : "ok"} className="size-1.5" />
+        <span className="font-medium">{stageText(job)}</span>
+        {secs !== null && secs >= 1 ? <span className="text-muted-foreground ml-auto font-mono text-[11.5px]">{spanText(secs)}</span> : null}
+      </div>
+      {active ? (
+        <div className="flex gap-1" aria-hidden>
+          {STAGES.map((s, i) => (
+            <span key={s} className={cn("h-1 flex-1 rounded-full", i < at ? "bg-[var(--tone-blue)]" : i === at ? "animate-pulse bg-[var(--tone-blue)]" : "bg-muted")} />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** How often the server syncs a repository, as a select; `off` offers Off too. */
+export function IntervalSelect({ value, onChange, disabled, label, off = true }: { value: number; onChange: (s: number) => void; disabled?: boolean; label: string; off?: boolean }) {
+  return (
+    <label className="relative inline-flex items-center">
+      <span className="sr-only">{label}</span>
+      <select
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="bg-background hover:border-foreground/25 h-8 appearance-none rounded-md border pr-7 pl-2.5 text-[12.5px] outline-none disabled:opacity-50"
+      >
+        {intervalChoices(value)
+          .filter((s) => off || s > 0)
+          .map((s) => (
+            <option key={s} value={s}>
+              {intervalText(s)}
+            </option>
+          ))}
+      </select>
+      <ChevronDown className="text-muted-foreground pointer-events-none absolute right-2 size-3.5" />
+    </label>
+  );
+}
+
 // ── Adding a repository ─────────────────────────────────────────────────────
 
 let adding: { source: string } | null = null;
@@ -98,19 +258,6 @@ const useAdding = () =>
     },
     () => adding,
   );
-
-/** A word for the shell, quoted when it holds anything a shell would read. */
-const shellWord = (s: string) => (/^[\w@%+=:,./~-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
-
-/** The crawl that adds a repository as the dialog is set: `ahto crawl` takes `--all-branches` and
- *  `--depth N` (cli/crawl.go); it has no "since a date", so recent history is a number of commits. */
-export function crawlCommand(o: { source: string; allBranches: boolean; depth: number }): string {
-  const words = ["ahto", "crawl"];
-  if (o.allBranches) words.push("--all-branches");
-  if (o.depth > 0) words.push("--depth", String(o.depth));
-  words.push(o.source.trim() ? shellWord(o.source.trim()) : "<url or folder>");
-  return words.join(" ");
-}
 
 /** A segmented control: the design's `.seg`. */
 export function Seg<T extends string>({ value, options, onChange, label }: { value: T; options: [T, string][]; onChange: (v: T) => void; label: string }) {
@@ -135,17 +282,35 @@ export function Seg<T extends string>({ value, options, onChange, label }: { val
   );
 }
 
-export const kindOf = (source: string): "url" | "folder" => (/^(\/|~|\.)/.test(source.trim()) ? "folder" : "url");
 export const PLACEHOLDER = { url: "https://github.com/owner/repository.git", folder: "/Users/you/code/repository" } as const;
 
-/** The design's AddRepository board: where the repository is, how much history, which branches, and
- *  keeping it in sync. The lake has no add call yet, so the dialog gives the crawl that does it. */
+/** Where the server reads a folder and signs in to Git: this Mac, or the machine it runs on. */
+function useServerPlace() {
+  const info = useNotifications().gateway.data?.info;
+  const remote = info?.allow_remote === true;
+  const machine = remote ? "the server's machine" : info?.os === "darwin" ? "this Mac" : "this machine";
+  return { remote, machine, folder: remote ? "Folder on the server" : info?.os === "darwin" ? "Folder on this Mac" : "Folder on this machine" };
+}
+
+/** The design's AddRepository board: where the repository is, how much history, which branches and tags,
+ *  and keeping it in sync. Adding queues a job on the server (AddRepository); the dialog follows it to
+ *  the end, and the server keeps going when the dialog is closed. */
 function AddRepositoryDialog({ start }: { start: string }) {
-  const [kind, setKind] = useState<"url" | "folder">(start ? kindOf(start) : "url");
+  const place = useServerPlace();
+  const [picked, setPicked] = useState<"url" | "folder">(start ? kindOf(start) : "url");
   const [source, setSource] = useState(start);
   const [history, setHistory] = useState<"all" | "recent">("all");
   const [depth, setDepth] = useState(500);
-  const [branches, setBranches] = useState<"default" | "all">("default");
+  const [branches, setBranches] = useState<"default" | "all" | "chosen">("default");
+  const [branchText, setBranchText] = useState("");
+  const [tagText, setTagText] = useState("");
+  const [keep, setKeep] = useState(false);
+  const [interval, setInterval_] = useState(3600);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [jobId, setJobId] = useState<string | null>(null);
+  const all = useJobs();
+  const job = jobId ? all.jobs?.find((j) => j.id === jobId) : undefined;
   useEffect(() => {
     const esc = (e: KeyboardEvent) => e.key === "Escape" && closeAdd();
     addEventListener("keydown", esc);
@@ -155,8 +320,38 @@ function AddRepositoryDialog({ start }: { start: string }) {
       removeEventListener("hashchange", closeAdd);
     };
   }, []);
-  const cmd = crawlCommand({ source, allBranches: branches === "all", depth: history === "recent" ? depth : 0 });
+  // The server tells a folder from a URL by its text, so what is typed decides; the switch only says
+  // which one is about to be typed.
+  const kind = source.trim() ? kindOf(source) : picked;
+  const relative = /^\.\.?(\/|$)/.test(source.trim());
+  const req: AddRequest = {
+    url: source.trim(),
+    depth: history === "recent" ? depth : 0,
+    branches: branches === "chosen" ? refsFrom(branchText) : [],
+    tags: branches === "chosen" ? refsFrom(tagText) : [],
+    allBranches: branches === "all",
+    intervalSeconds: keep ? interval : 0,
+  };
+  const blocked = !req.url || relative || (kind === "folder" && place.remote);
+  const add = () => {
+    if (blocked || sending) return;
+    setSending(true);
+    setError(null);
+    addRepository(req)
+      .then((j) => {
+        followJob(j);
+        setJobId(j.id);
+      })
+      .catch((e: unknown) => setError(syncRefusal(e)))
+      .finally(() => setSending(false));
+  };
+  const again = () => {
+    setJobId(null);
+    setSource("");
+    setError(null);
+  };
   const field = "bg-background h-9 w-full min-w-0 rounded-lg border px-3 text-[13px] outline-none focus-visible:border-foreground/40";
+  const name = job?.repoName || job?.input || req.url;
   return (
     <div
       className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 px-4 pt-[10vh] pb-8"
@@ -169,80 +364,201 @@ function AddRepositoryDialog({ start }: { start: string }) {
             <X className="size-4" />
           </button>
         </div>
-        <div className="flex flex-col gap-5 px-5 py-5">
-          <div className="flex flex-col gap-2">
-            <span className="text-[13px] font-medium">Where is it?</span>
-            <div className="flex flex-wrap gap-2">
-              <Seg label="Where is it?" value={kind} onChange={setKind} options={[["url", "Git URL"], ["folder", "Folder on this Mac"]]} />
-              <input
-                autoFocus
-                value={source}
-                onChange={(e) => setSource(e.target.value)}
-                placeholder={PLACEHOLDER[kind]}
-                aria-label={kind === "url" ? "Git URL" : "Folder on this Mac"}
-                spellCheck={false}
-                className={cn(field, "flex-1 basis-60 font-mono text-[12.5px]")}
-              />
-            </div>
-            <p className="text-muted-foreground text-[12px] leading-5">
-              Public repositories need nothing else. For a private one, ahto uses the Git sign-in this Mac already has.
-            </p>
-          </div>
-          <div className="flex flex-col gap-2">
-            <span className="text-[13px] font-medium">How much history</span>
-            <div className="flex flex-wrap items-center gap-2">
-              <Seg label="How much history" value={history} onChange={setHistory} options={[["all", "Everything"], ["recent", "Recent commits"]]} />
-              {history === "recent" ? (
-                <label className="text-muted-foreground flex items-center gap-2 text-[12.5px]">
-                  the last
-                  <input
-                    type="number"
-                    min={1}
-                    value={depth}
-                    onChange={(e) => setDepth(Math.max(1, Math.floor(Number(e.target.value) || 1)))}
-                    className={cn(field, "h-8 w-24 font-mono")}
-                    aria-label="Commits per branch"
-                  />
-                  commits of each branch
-                </label>
+        {jobId ? (
+          <div className="flex flex-col gap-4 px-5 py-5">
+            <div>
+              <div className="truncate font-mono text-[13px] font-medium" title={name}>
+                {name}
+              </div>
+              {job?.kind === "sync" ? (
+                <p className="text-muted-foreground mt-1 text-[12.5px]">The lake has this repository already, so the server is syncing it instead.</p>
               ) : null}
             </div>
+            {job ? <JobProgress job={job} /> : <p className="text-muted-foreground text-[12.5px]">Asking the server how far it is…</p>}
+            {jobActive(job) ? (
+              <p className="text-muted-foreground text-[12px] leading-5">
+                You can close this: the server keeps going, and Repositories and the status bar show how far it is.
+              </p>
+            ) : job?.state === "done" ? (
+              <div className="text-[12.5px] leading-5">
+                <p>{resultText(job.result)}</p>
+                {job.result?.warning ? <p className="text-muted-foreground mt-1">{serverText(job.result.warning)}</p> : null}
+              </div>
+            ) : job?.state === "failed" ? (
+              <p className="text-destructive text-[12.5px] leading-5">{serverText(job.error)}</p>
+            ) : null}
+            {all.error ? <p className="text-muted-foreground text-[12px]">The job list did not answer: {all.error}. Trying again.</p> : null}
           </div>
-          <div className="flex flex-col gap-2">
-            <span className="text-[13px] font-medium">Branches</span>
-            <Seg label="Branches" value={branches} onChange={setBranches} options={[["default", "Default branch"], ["all", "All branches"]]} />
-          </div>
-          <div className="flex items-center justify-between gap-4" title={NO_RPC}>
-            <span>
-              <span className="block text-[13px] font-medium">Keep it in sync</span>
-              <span className="text-muted-foreground block text-[12px]">Read new commits as people push. Not available yet.</span>
-            </span>
-            <span className="opacity-50">
-              <Switch on={false} label="Keep it in sync" />
-            </span>
-          </div>
-          <div className="bg-background rounded-lg border p-3">
-            <div className="text-muted-foreground mb-2 text-[12px]">
-              Adding from here comes with the lake&apos;s add call. Until then, run this in a terminal on this Mac:
+        ) : (
+          <form
+            id="add-repository"
+            onSubmit={(e) => {
+              e.preventDefault();
+              add();
+            }}
+            className="flex flex-col gap-5 px-5 py-5"
+          >
+            <div className="flex flex-col gap-2">
+              <span className="text-[13px] font-medium">Where is it?</span>
+              <div className="flex flex-wrap gap-2">
+                <Seg
+                  label="Where is it?"
+                  value={kind}
+                  onChange={(k) => {
+                    setPicked(k);
+                    if (source.trim() && kindOf(source) !== k) setSource("");
+                  }}
+                  options={[
+                    ["url", "Git URL"],
+                    ["folder", place.folder],
+                  ]}
+                />
+                <input
+                  autoFocus
+                  value={source}
+                  onChange={(e) => setSource(e.target.value)}
+                  placeholder={PLACEHOLDER[kind]}
+                  aria-label={kind === "url" ? "Git URL" : place.folder}
+                  spellCheck={false}
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  className={cn(field, "flex-1 basis-60 font-mono text-[12.5px]")}
+                />
+              </div>
+              {kind === "folder" && place.remote ? (
+                <p className="text-destructive text-[12px] leading-5">
+                  This server accepts other machines, so it adds from Git URLs only: a folder would be read on the server&apos;s disk.
+                </p>
+              ) : relative ? (
+                <p className="text-destructive text-[12px] leading-5">Write a folder from the root (/Users/…) or from your home (~/…).</p>
+              ) : (
+                <p className="text-muted-foreground text-[12px] leading-5">
+                  Public repositories need nothing else. For a private one, ahto uses the Git sign-in {place.machine} already has.
+                </p>
+              )}
             </div>
-            <div className="flex items-center gap-2">
-              <code className="min-w-0 flex-1 overflow-x-auto font-mono text-[12px] whitespace-nowrap">{cmd}</code>
-              <CopyButton text={cmd} />
+            <div className="flex flex-col gap-2">
+              <span className="text-[13px] font-medium">How much history</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <Seg
+                  label="How much history"
+                  value={history}
+                  onChange={setHistory}
+                  options={[
+                    ["all", "Everything"],
+                    ["recent", "Recent commits"],
+                  ]}
+                />
+                {history === "recent" ? (
+                  <label className="text-muted-foreground flex items-center gap-2 text-[12.5px]">
+                    the last
+                    <input
+                      type="number"
+                      min={1}
+                      value={depth}
+                      onChange={(e) => setDepth(Math.max(1, Math.floor(Number(e.target.value) || 1)))}
+                      className={cn(field, "h-8 w-24 font-mono")}
+                      aria-label="Commits per branch"
+                    />
+                    commits of each branch
+                  </label>
+                ) : null}
+              </div>
             </div>
-          </div>
-        </div>
+            <div className="flex flex-col gap-2">
+              <span className="text-[13px] font-medium">Branches and tags</span>
+              <Seg
+                label="Branches and tags"
+                value={branches}
+                onChange={setBranches}
+                options={[
+                  ["default", "Default branch"],
+                  ["all", "All branches"],
+                  ["chosen", "Choose"],
+                ]}
+              />
+              {branches === "chosen" ? (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <label className="flex flex-col gap-1 text-[12px]">
+                    <span className="text-muted-foreground">Branches</span>
+                    <input value={branchText} onChange={(e) => setBranchText(e.target.value)} placeholder="main, release/*" spellCheck={false} className={cn(field, "font-mono text-[12.5px]")} />
+                  </label>
+                  <label className="flex flex-col gap-1 text-[12px]">
+                    <span className="text-muted-foreground">Tags</span>
+                    <input value={tagText} onChange={(e) => setTagText(e.target.value)} placeholder="v1.*" spellCheck={false} className={cn(field, "font-mono text-[12.5px]")} />
+                  </label>
+                  <p className="text-muted-foreground text-[12px] leading-5 sm:col-span-2">
+                    Names or patterns, split by commas. {req.branches.length || req.tags.length ? "" : "With none, the default branch is read."}
+                  </p>
+                </div>
+              ) : null}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span>
+                <span className="block text-[13px] font-medium">Keep it in sync</span>
+                <span className="text-muted-foreground block text-[12px]">The server reads new commits on a schedule.</span>
+              </span>
+              <span className="flex items-center gap-2">
+                {keep ? <IntervalSelect label="How often" value={interval} onChange={setInterval_} off={false} /> : null}
+                <Switch on={keep} label="Keep it in sync" onChange={setKeep} />
+              </span>
+            </div>
+            {error ? (
+              <p role="alert" className="text-destructive text-[12.5px] leading-5">
+                {error}
+              </p>
+            ) : null}
+            <details className="group text-[12px]">
+              <summary className="text-muted-foreground hover:text-foreground cursor-pointer select-none">Or add it from a terminal on {place.machine}</summary>
+              <div className="bg-background mt-2 flex items-center gap-2 rounded-lg border p-3">
+                <code className="min-w-0 flex-1 overflow-x-auto font-mono text-[12px] whitespace-nowrap">{crawlCommand(req)}</code>
+                <CopyButton text={crawlCommand(req)} />
+              </div>
+              <p className="text-muted-foreground mt-1.5">The command sets no schedule; set one in the repository&apos;s inspector afterwards.</p>
+            </details>
+          </form>
+        )}
         <div className="flex items-center justify-end gap-2 border-t px-5 py-3.5">
-          <button type="button" onClick={closeAdd} className={BTN}>
-            Cancel
-          </button>
-          <button type="button" disabled title={NO_RPC} className={BTN_PRI}>
-            Add and read history
-          </button>
+          {!jobId ? (
+            <>
+              <button type="button" onClick={closeAdd} className={BTN}>
+                Cancel
+              </button>
+              <button type="submit" form="add-repository" disabled={blocked || sending} className={BTN_PRI}>
+                {sending ? "Adding…" : "Add and read history"}
+              </button>
+            </>
+          ) : job?.state === "failed" ? (
+            <>
+              <button type="button" onClick={closeAdd} className={BTN}>
+                Close
+              </button>
+              <button type="button" onClick={() => setJobId(null)} className={BTN_PRI}>
+                Back
+              </button>
+            </>
+          ) : job?.state === "done" ? (
+            <>
+              <button type="button" onClick={again} className={BTN}>
+                Add another
+              </button>
+              {job.repoName ? (
+                <a href={overviewOf(job.repoName)} className={BTN_PRI}>
+                  Open it
+                </a>
+              ) : null}
+            </>
+          ) : (
+            <button type="button" onClick={closeAdd} className={BTN}>
+              Close
+            </button>
+          )}
         </div>
       </div>
     </div>
   );
 }
+
 
 // ── Pieces Home and Repositories share ──────────────────────────────────────
 
@@ -272,11 +588,19 @@ export function Faces({ names, total, size = 20 }: { names: string[]; total: num
   );
 }
 
-/** A repository's state: read and in the lake, or not readable. */
-export function RepoState({ r }: { r: RepoLake }) {
-  return r.error ? (
+/** A repository's state: syncing now, not readable, its last sync failed, or read and in the lake. */
+export function RepoState({ r, job }: { r: RepoLake; job?: SyncJob }) {
+  return job ? (
+    <span className="flex items-center gap-1.5 text-[12px] whitespace-nowrap" role="status">
+      <Dot tone="running" className="size-1.5" /> Syncing · {stageText(job)}
+    </span>
+  ) : r.error ? (
     <span className="text-destructive flex items-center gap-1.5 text-[12px]" title={r.error}>
       <Dot tone="bad" className="size-1.5" /> Needs attention
+    </span>
+  ) : r.sync?.lastStatus === "failed" ? (
+    <span className="text-warning flex items-center gap-1.5 text-[12px]" title="The lake still holds what the last good sync read.">
+      <Dot tone="warn" className="size-1.5" /> Last sync failed
     </span>
   ) : (
     <span className="flex items-center gap-1.5 text-[12px]">
@@ -314,6 +638,14 @@ export function LakeRepos() {
   );
   const selected = rows.find((r) => r.repo === picked) ?? rows[0];
   const bad = all?.filter((r) => r.error).length ?? 0;
+  const jobs = useJobs();
+  // Sync now, the schedule and Remove live in the inspector; where the workbench hides it (below xl) it is
+  // shown under the table instead, and picking a row brings it into view.
+  const wide = useMedia(WIDE);
+  const pick = (repo: string) => {
+    setPicked(repo);
+    if (!wide) requestAnimationFrame(() => document.getElementById("repo-inspector")?.scrollIntoView({ block: "start", behavior: "smooth" }));
+  };
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-6 py-7">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -376,7 +708,7 @@ export function LakeRepos() {
             </thead>
             <tbody>
               {rows.map((r) => (
-                <RepoRow key={r.repo} r={r} selected={r === selected} onPick={() => setPicked(r.repo)} />
+                <RepoRow key={r.repo} r={r} job={activeJob(jobs, r)} selected={r === selected} onPick={() => pick(r.repo)} />
               ))}
               {!rows.length ? (
                 <tr>
@@ -392,7 +724,7 @@ export function LakeRepos() {
                     onClick={() => openAdd()}
                     className="text-muted-foreground hover:border-foreground/25 hover:text-foreground flex w-full items-center justify-center gap-2 rounded-lg border border-dashed py-3 text-[13px] transition-colors"
                   >
-                    <Plus className="size-3.5" /> Add another repository: a Git URL or a folder on this Mac
+                    <Plus className="size-3.5" /> Add another repository: a Git URL or a folder
                   </button>
                 </td>
               </tr>
@@ -401,18 +733,25 @@ export function LakeRepos() {
         </div>
       )}
       <p className="text-muted-foreground text-[12px]">
-        A repository being read shows its progress in the State column and in the bell; the lenses can open it as soon as its commits are in.
+        A repository being added or synced shows how far it is in the State column, in its inspector and in the status bar; the lake reads it again when the
+        sync ends.
       </p>
       {selected ? (
-        <RightPanel>
-          <RepoInspector r={selected} />
-        </RightPanel>
+        wide ? (
+          <RightPanel>
+            <RepoInspector key={selected.repo} r={selected} />
+          </RightPanel>
+        ) : (
+          <section id="repo-inspector" aria-label={`Selected: ${shortName(selected.repo)}`} className="bg-card scroll-mt-20 overflow-hidden rounded-xl border">
+            <RepoInspector key={selected.repo} r={selected} />
+          </section>
+        )
       ) : null}
     </div>
   );
 }
 
-function RepoRow({ r, selected, onPick }: { r: RepoLake; selected: boolean; onPick: () => void }) {
+function RepoRow({ r, job, selected, onPick }: { r: RepoLake; job?: SyncJob; selected: boolean; onPick: () => void }) {
   const last = r.latest[0];
   const people = r.people ?? [];
   return (
@@ -445,33 +784,134 @@ function RepoRow({ r, selected, onPick }: { r: RepoLake; selected: boolean; onPi
         )}
       </td>
       <td className="pr-4!">
-        <RepoState r={r} />
+        <RepoState r={r} job={job} />
       </td>
     </tr>
   );
 }
 
-/** The Repositories inspector: the selected repository's source, what the lake holds of it, who knows it
- *  best, and the managing that waits on the lake's calls. */
+/** A sync's last status in words (the lake's last_sync_status, or how a job ended). */
+const lastWord = (status: string) => ({ published: "updated", unchanged: "nothing new", failed: "failed" })[status] ?? status;
+const jobWord = (j: SyncJob) => (j.state === "failed" ? "failed" : j.result?.status === "unchanged" ? "nothing new" : "updated");
+
+/** The Repositories inspector: the selected repository with Sync now, its sync (schedule, last and next
+ *  sync, the running job and the last few), its source, what the lake holds of it, who knows it best, and
+ *  removing it. Its sync times are read again whenever a job ends. */
 function RepoInspector({ r }: { r: RepoLake }) {
   const span = spanOf([r]);
   const peak = busiest(r.months);
   const people = r.people ?? [];
   const folder = hostOf(r.repo) === "this Mac";
+  const all = useJobs();
+  const mine = jobsOf(all.jobs, r.repo, r.sync?.id);
+  const active = activeJob(all, r);
+  const [sync, setSync] = useState<RepoSync | undefined>(r.sync);
+  const fresh = useLoad(() => listRepositories(), `sync\u0000${r.repo}\u0000${all.ended}`);
+  useEffect(() => {
+    const one = fresh.data?.find((x) => x.name === r.repo);
+    if (one) setSync(syncOf(one));
+  }, [fresh.data, r.repo]);
+  const id = sync?.id || r.repo;
+  const now = useNow(active ? 1000 : 30_000);
+
+  const [asking, setAsking] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const syncNow = () => {
+    setAsking(true);
+    setSyncError(null);
+    syncRepository(id)
+      .then(followJob)
+      .catch((e: unknown) => setSyncError(syncRefusal(e)))
+      .finally(() => setAsking(false));
+  };
+
+  const [saving, setSaving] = useState(false);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
+  const schedule = (seconds: number) => {
+    setSaving(true);
+    setScheduleError(null);
+    setSyncSchedule(id, seconds)
+      .then((x) => setSync(syncOf(x)))
+      .catch((e: unknown) => setScheduleError(serverText(e)))
+      .finally(() => setSaving(false));
+  };
+
+  const [removing, setRemoving] = useState<"ask" | "busy" | null>(null);
+  const [removeError, setRemoveError] = useState<string | null>(null);
+  const remove = () => {
+    setRemoving("busy");
+    setRemoveError(null);
+    removeRepository(id)
+      .then(() => refreshSource())
+      .catch((e: unknown) => {
+        setRemoveError(serverText(e));
+        setRemoving("ask");
+      });
+  };
+
+  const ended = mine.filter((j) => !jobActive(j));
+  const lastJob = ended[0];
+  const fromJob = !!lastJob && jobTime(lastJob) >= (sync?.last ?? 0);
+  const lastAt = fromJob ? jobTime(lastJob) : sync?.last;
+  const lastText = lastAt ? `${whenText(lastAt, now)} · ${fromJob ? jobWord(lastJob) : lastWord(sync?.lastStatus ?? "")}` : "Not since the lake started keeping times";
+  const interval = sync?.interval ?? 0;
+  const nextText = !interval ? "Off" : sync?.next ? untilText(sync.next, now) : active ? "after this sync ends" : "–";
   return (
     <>
       <Sec title="Selected">
-        <div className="text-[15px] font-semibold">{shortName(r.repo)}</div>
+        <div className="text-[15px] font-semibold break-all">{shortName(r.repo)}</div>
         <div className="mt-1.5">
-          <RepoState r={r} />
+          <RepoState r={r} job={active} />
         </div>
         <div className="mt-3 flex gap-2">
           <a href={overviewOf(r.repo)} className={BTN_PRI}>
             Open
           </a>
-          <button type="button" disabled title={NO_RPC} className={BTN}>
-            Sync now
+          <button type="button" onClick={syncNow} disabled={!!active || asking} className={BTN}>
+            {active ? "Syncing…" : asking ? "Asking…" : "Sync now"}
           </button>
+        </div>
+        {syncError ? (
+          <p role="alert" className="text-destructive mt-2 text-[12px] leading-5">
+            {syncError}
+          </p>
+        ) : null}
+      </Sec>
+      <Sec title="Sync">
+        <div className="flex flex-col gap-3">
+          {active ? <JobProgress job={active} /> : null}
+          <Kv
+            rows={[
+              ["Last sync", lastText],
+              [
+                "Schedule",
+                <IntervalSelect key="schedule" label="How often the server syncs it" value={interval} onChange={schedule} disabled={saving || !sync} />,
+              ],
+              ["Next sync", nextText],
+            ]}
+          />
+          {scheduleError ? (
+            <p role="alert" className="text-destructive text-[12px] leading-5">
+              {scheduleError}
+            </p>
+          ) : null}
+          {ended.length ? (
+            <ul className="flex flex-col gap-1.5 border-t pt-3" aria-label="Recent syncs">
+              {ended.slice(0, 5).map((j) => {
+                const said = j.state === "failed" ? serverText(j.error) : resultText(j.result);
+                return (
+                  <li key={j.id} className="flex items-center gap-2 text-[12px]">
+                    <Dot tone={j.state === "failed" ? "bad" : "ok"} className="size-1.5" />
+                    <span className="shrink-0">{j.kind === "add" ? "Added" : j.trigger === "schedule" ? "On schedule" : "On request"}</span>
+                    <span className="text-muted-foreground min-w-0 flex-1 truncate" title={said}>
+                      {said}
+                    </span>
+                    <span className="text-muted-foreground shrink-0 font-mono text-[11px]">{whenText(jobTime(j), now)}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
         </div>
       </Sec>
       <Sec title="Source">
@@ -512,14 +952,39 @@ function RepoInspector({ r }: { r: RepoLake }) {
         </Sec>
       ) : null}
       <Sec title="Manage">
-        <div className="flex flex-col gap-1.5" title={NO_RPC}>
-          {["Sync settings for this repository", "Read the history again from the start", "Remove from the lake"].map((t) => (
-            <button key={t} type="button" disabled className={cn(BTN, "justify-start", t.startsWith("Remove") && "text-destructive")}>
-              {t}
+        {removing ? (
+          <div role="alertdialog" aria-label={`Remove ${shortName(r.repo)}`} className="border-destructive/40 flex flex-col gap-2.5 rounded-lg border p-3">
+            <p className="text-[12.5px] leading-5">
+              Remove <span className="font-semibold">{shortName(r.repo)}</span> from the lake? Its pages and lenses go, and so does its schedule. What
+              it read stays in the lake&apos;s files until <code className="font-mono text-[11.5px]">ahto storage gc</code>; adding it again reads it anew.
+            </p>
+            {removeError ? (
+              <p role="alert" className="text-destructive text-[12px] leading-5">
+                {removeError}
+              </p>
+            ) : null}
+            <div className="flex gap-2">
+              <button type="button" onClick={() => setRemoving(null)} disabled={removing === "busy"} className={BTN}>
+                Keep it
+              </button>
+              <button
+                type="button"
+                onClick={remove}
+                disabled={removing === "busy"}
+                className={cn(BTN, "border-destructive/50 text-destructive hover:bg-destructive/10")}
+              >
+                {removing === "busy" ? "Removing…" : "Remove"}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            <button type="button" onClick={() => setRemoving("ask")} disabled={!!active} className={cn(BTN, "text-destructive justify-start")}>
+              Remove from the lake
             </button>
-          ))}
-          <p className="text-muted-foreground mt-1 text-[11.5px]">Not available yet: the lake has no calls for these.</p>
-        </div>
+            {active ? <p className="text-muted-foreground text-[11.5px]">Wait for the sync to end to remove it.</p> : null}
+          </div>
+        )}
       </Sec>
     </>
   );
@@ -591,6 +1056,7 @@ function LakeStatus() {
   const listen = useNotifications().gateway.data?.info.listen;
   const t = lake.data ? totalsOf(lake.data) : null;
   const bad = lake.data?.filter((r) => r.error).length ?? 0;
+  const running = useJobs().jobs?.filter(jobActive) ?? [];
   return (
     <StatusFooter>
       <LakeDot error={lake.error} ok={!!lake.data?.length && !bad}>
@@ -602,6 +1068,15 @@ function LakeStatus() {
               ? `${plural(bad, "repository", "repositories")} need attention`
               : "lake in sync"}
       </LakeDot>
+      {running.length ? (
+        <a href="#/code" className="hover:text-foreground flex min-w-0 items-center gap-1.5" role="status">
+          <Dot tone="running" className="size-1.5" />
+          <span className="truncate">
+            Syncing {shortName(running[0].repoName || running[0].input)} · {stageText(running[0]).toLowerCase()}
+            {running.length > 1 ? ` · ${running.length - 1} more` : ""}
+          </span>
+        </a>
+      ) : null}
       {t ? (
         <>
           <span>{plural(t.repos, "repository", "repositories")}</span>

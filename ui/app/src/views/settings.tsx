@@ -13,15 +13,20 @@ import { CircleAlert, Code, Database, FileCode, Info, Layers, Monitor, Network, 
 import { type ComponentType, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { Gateway } from "../api.ts";
 import { SIMPLE_MODE, setDevMode, useDevMode } from "../devmode.ts";
+import { serverText } from "../api.ts";
 import { bytesText } from "../format.ts";
-import { totalsOf } from "../lake-data.ts";
+import { type RepoLake, totalsOf } from "../lake-data.ts";
+import { useNow } from "../pages.tsx";
+import { setSyncSchedule } from "../source.ts";
+import { syncOf, untilText } from "../sync.ts";
 import { NeedsYou } from "../needs-you.tsx";
 import { type Need, useNotifications } from "../notifications.tsx";
 import { Card, Dot, FIELD, GLASS, PageHead, Pill, Switch, outlineButton } from "../parts.tsx";
 import { ALL, EXTRA, type Pane, type PaneId, type SettingRow, matchesQuery, rowsFor, same, show, yamlOf } from "../settings-data.ts";
 import { THEME_KEY, setTheme, useTheme } from "../theme.ts";
 import { AboutCard, AboutSystem } from "./about.tsx";
-import { NO_RPC, Seg, plural, useLake } from "./lake.tsx";
+import { IntervalSelect, Seg, openAdd, plural, useLake } from "./lake.tsx";
+import { shortName } from "./workbench.tsx";
 
 /** What Reset layout clears: the keys devmode.ts, theme.ts and views/workbench.tsx write. */
 const KEYS = ["ahto.devmode", THEME_KEY, "ahto.workbench.inspector"];
@@ -272,7 +277,7 @@ function LiveRow({ label, desc, children }: { label: string; desc?: ReactNode; c
         <div className="text-[13.5px] font-medium">{label}</div>
         {desc ? <div className="text-muted-foreground text-[12.5px] text-pretty">{desc}</div> : null}
       </div>
-      {children != null ? <div className="flex max-w-72 shrink-0 items-center justify-end gap-3">{children}</div> : null}
+      {children != null ? <div className="flex max-w-[min(24rem,50%)] shrink-0 items-center justify-end gap-3">{children}</div> : null}
     </li>
   );
 }
@@ -338,14 +343,35 @@ function PaneExtra({ id, dev, rows, g, error }: { id: PaneId; dev: boolean; rows
   return null;
 }
 
-/** Lake and repositories: the lake's own numbers, where it is kept, and how repositories stay current. Syncing
- *  has no call in the lake yet, so its controls show the design's defaults, disabled (asked of the backend). */
+/** One repository's sync schedule (SetSyncSchedule), with when it next syncs. */
+function ScheduleRow({ r }: { r: RepoLake }) {
+  const [sync, setSync] = useState(r.sync);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const now = useNow();
+  const change = (seconds: number) => {
+    setBusy(true);
+    setError(null);
+    setSyncSchedule(sync?.id || r.repo, seconds)
+      .then((x) => setSync(syncOf(x)))
+      .catch((e: unknown) => setError(serverText(e)))
+      .finally(() => setBusy(false));
+  };
+  const interval = sync?.interval ?? 0;
+  const desc = error ?? (!interval ? "Synced only when asked." : sync?.next ? `Next sync ${untilText(sync.next, now)}.` : "Next sync after the current one.");
+  return (
+    <LiveRow label={shortName(r.repo)} desc={error ? <span className="text-destructive">{error}</span> : desc}>
+      <IntervalSelect label={`How often ${shortName(r.repo)} syncs`} value={interval} onChange={change} disabled={busy || !sync} />
+    </LiveRow>
+  );
+}
+
+/** Lake and repositories: the lake's own numbers, where it is kept, and each repository's sync schedule. */
 function LakePane({ rows }: { rows: SettingRow[] }) {
   const lake = useLake();
   const t = lake.data ? totalsOf(lake.data) : null;
   const path = rows.find((s) => s.key === "adapters.duckdb.path");
   const where = typeof path?.value === "string" ? path.value : "";
-  const noop = () => undefined;
   return (
     <>
       {liveCard(
@@ -377,25 +403,24 @@ function LakePane({ rows }: { rows: SettingRow[] }) {
       <Card
         className={cn(GLASS, "mb-3")}
         title="Keeping repositories current"
-        description="Not available yet: the lake has no call to sync or schedule a repository. Re-run ahto crawl to bring one up to date."
+        description="Each repository has its own schedule, kept in the lake's sync.json; the server fetches it that often while it runs. How much history and which branches are chosen when a repository is added."
         bodyClass="p-0"
       >
-        <fieldset disabled title={NO_RPC} className="opacity-60">
-          <ul className="divide-y border-t">
-            <LiveRow label="Sync repositories" desc="Fetch new commits on a schedule.">
-              <Switch on={false} label="Sync repositories" />
+        <ul className="divide-y border-t">
+          {lake.error ? (
+            <LiveRow label="Repositories" desc="The lake is not answering." />
+          ) : !lake.data ? (
+            <LiveRow label="Repositories" desc="Reading the lake…" />
+          ) : !lake.data.length ? (
+            <LiveRow label="No repositories yet" desc="Add one to give it a schedule.">
+              <button type="button" onClick={() => openAdd()} className={outlineButton}>
+                Add a repository
+              </button>
             </LiveRow>
-            <LiveRow label="How often">
-              <Seg value="hourly" options={[["15m", "Every 15 min"], ["hourly", "Hourly"], ["daily", "Daily"]]} onChange={noop} label="How often" />
-            </LiveRow>
-            <LiveRow label="New repositories read" desc="Everything, or only the latest commits (ahto crawl --depth).">
-              <Seg value="all" options={[["all", "Everything"], ["recent", "Recent"]]} onChange={noop} label="New repositories read" />
-            </LiveRow>
-            <LiveRow label="Branches" desc="The default branch, or every branch (ahto crawl --all-branches).">
-              <Seg value="default" options={[["default", "Default branch"], ["all", "All"]]} onChange={noop} label="Branches" />
-            </LiveRow>
-          </ul>
-        </fieldset>
+          ) : (
+            lake.data.map((r) => <ScheduleRow key={r.repo} r={r} />)
+          )}
+        </ul>
       </Card>
       <p className="text-muted-foreground px-1 text-[12.5px]">
         Settings the config file sets are read only here: change them in the YAML or with AHTO_ variables, then restart.

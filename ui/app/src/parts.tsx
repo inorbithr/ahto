@@ -5,7 +5,21 @@
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Check, Copy } from "lucide-react";
 import { initials } from "./format.ts";
-import { Component, useCallback, useEffect, useRef, useState, type ErrorInfo, type PointerEvent as RPointerEvent, type ReactNode } from "react";
+import { Component, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ErrorInfo, type PointerEvent as RPointerEvent, type ReactNode } from "react";
+
+/** Whether a CSS media query matches now, kept current. `WIDE` is Tailwind's xl, where the workbench shows its
+ *  inspector (views/workbench.tsx); a page whose actions live in the inspector shows it inline below that. */
+export const WIDE = "(min-width: 80rem)";
+export function useMedia(query: string) {
+  return useSyncExternalStore(
+    (on) => {
+      const m = matchMedia(query);
+      m.addEventListener("change", on);
+      return () => m.removeEventListener("change", on);
+    },
+    () => matchMedia(query).matches,
+  );
+}
 
 /** An element's content size, kept current with a ResizeObserver. Give `ref` to the element; `el` is it once
  *  mounted (null before), so effects can attach to it. */

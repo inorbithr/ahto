@@ -50,6 +50,11 @@ export class ApiError extends Error {
   }
 }
 
+/** The server's own line of a failure, without the gRPC wrapper ("rpc error: code = X desc = ") or the
+ *  lake's "invalid: " lead the gateway passes through (both seen on 2026-11-24). */
+export const serverText = (e: unknown) =>
+  (e instanceof Error ? e.message : String(e)).replace(/^rpc error: code = \w+ desc = /, "").replace(/^invalid: /, "");
+
 async function send(path: string, init?: RequestInit): Promise<Response> {
   const res = await fetch(`${API}${path}`, init);
   if (!res.ok) {
@@ -71,6 +76,20 @@ async function send(path: string, init?: RequestInit): Promise<Response> {
 export const getHealth = (signal?: AbortSignal) => call<Health>("/healthz", { signal });
 export const getInfo = (signal?: AbortSignal) => call<Info>("/v1/base/info", { signal });
 export const getServices = (signal?: AbortSignal) => call<Services>("/v1/base/services", { signal });
+
+/** GET /v1/base/update (proto ahto.base.v1.CheckUpdateResponse): the default branch's latest commit on GitHub
+ *  against the running build. The gateway keeps the answer for an hour; `refresh` asks GitHub now. */
+export type Update = {
+  current: string;
+  latest: string;
+  latest_time: string;
+  update_available: boolean;
+  known: boolean;
+  install: string;
+  checked_time: string;
+  error: string;
+};
+export const getUpdate = (refresh = false, signal?: AbortSignal) => call<Update>(`/v1/base/update${refresh ? "?refresh=true" : ""}`, { signal });
 
 /** Everything Home shows, in one go. */
 export type Gateway = { health: Health; info: Info; services: Services; at: number };

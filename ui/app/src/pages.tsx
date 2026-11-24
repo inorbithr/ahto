@@ -17,13 +17,15 @@ export function useActions(node: ReactNode, deps: unknown[]) {
  *  top bar instead of the Frame's: the workbench at a repository (design artifact, project/*.dc.html). */
 export const ShellEnd = createContext<ReactNode>(null);
 
-/** A clock for "3 minutes ago", ticking every 30 s. */
-export function useNow() {
+/** A clock for "3 minutes ago", ticking every 30 s, or every `everyMs`; 0 stops it. */
+export function useNow(everyMs = 30_000) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 30_000);
+    if (!everyMs) return;
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), everyMs);
     return () => clearInterval(t);
-  }, []);
+  }, [everyMs]);
   return now;
 }
 

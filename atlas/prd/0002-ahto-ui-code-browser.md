@@ -1217,6 +1217,93 @@ Open with ahto (asked 2026-11-24): the wording of the 409 behind the gRPC wrappe
 `rpc error: … desc =`), whether input columns should be typed rather than sent as VARCHAR, and whether
 `match.paths` is matched against the whole path (the UI follows Go's `path.Match` on the whole path).
 
+### Chunk 20: Repositories: add, sync, schedule and remove, and the update check (2026-11-24)
+
+What was asked (2026-11-24): the owner pasted ahto's report on the repository management API (e5fb68b) and
+asked for its UI, tested and previewed for real, with any backend gap sorted by ahto rather than worked around:
+- add a repository from a Git URL or a folder, with depth, branches and tags, and a schedule;
+- Sync now, following the job;
+- remove a repository;
+- a schedule from 1 minute to 30 days, or off;
+- the last and next sync;
+- an update check in Settings > About.
+
+What the API gives (read from `proto/ahto/source/v1/source.proto` and the running serve, 2026-11-24):
+- `GET/POST /v1/source/repositories`, `DELETE /v1/source/repositories/{name or id}`, `POST …/{repo}/sync`,
+  `PUT …/{repo}/schedule` with `{interval_seconds}` (0 is off, else 60 s to 30 days), `GET /v1/source/sync-jobs`
+  and `/sync-jobs/{id}`.
+- A sync job carries its state and stage (queued, waiting, crawling, deriving, parsing) and a result with the
+  new commits. It does not carry done/total progress, so the UI shows the stage, never a made-up percentage.
+- `GET /v1/base/update[?refresh=true]` compares the running build with the repository's head on GitHub.
+  Today it answers "Cannot tell" (GitHub returns 404 for `/commits/HEAD`), so the page says that and gives
+  the update command.
+
+What was built:
+- `src/source.ts`: `addRepository`, `syncRepository`, `removeRepository`, `setSyncSchedule`, `getSyncJob` and
+  `listSyncJobs`. A repository is addressed by its URL-encoded name or id.
+- `src/sync.ts`, pure and tested:
+  - the schedule (`INTERVALS`, `intervalChoices`, `intervalText`, `spanText`, `untilText`);
+  - the job (`jobActive`, `stageText`, `stageIndex`, `resultText`, `jobSeconds`);
+  - a repository's sync (`syncOf`);
+  - the add form (`kindOf`, `refsFrom`, `crawlCommand`);
+  - refusals (`syncRefusal`).
+- `src/views/lake.tsx` (Repositories):
+  - The list has a State column (In sync, Queued, Syncing with its stage, Needs attention) and an
+    "Add another repository" row.
+  - The Add dialog:
+    - takes a Git URL or a folder on this Mac;
+    - asks how much history (everything or recent commits), and branches and tags (default branch, all
+      branches, or a chosen list);
+    - offers "Keep it in sync" with a schedule;
+    - shows the same command for a terminal (`ahto crawl …`);
+    - follows the job through its stages to "Open it", and says what was read.
+  - The inspector's Sync section:
+    - Last sync says when and with what result;
+    - Schedule is a select that saves at once;
+    - Next sync counts down, is Off, or says "after this sync ends";
+    - Recent syncs lists the jobs;
+    - Sync now follows the job.
+  - Manage: "Remove from the lake" asks in place, naming the repository and `ahto storage gc` for the disk.
+  - Below 1280 px the workbench's right panel is hidden, so the inspector shows inline under the list,
+    and picking a row scrolls to it.
+- `src/views/settings.tsx`:
+  - "Keeping repositories current" has one honest row per repository, with its schedule.
+  - The disabled defaults behind `NO_RPC` are removed.
+  - The Holds line ("3 repositories · 322 changes · 125.2 MB") is no longer cut off.
+- `src/views/about.tsx`: an Updates row (Up to date, newer, or Cannot tell with the reason), with "Check for
+  updates" and the update command. The long line wraps.
+- `src/parts.tsx`: `useMedia` and `WIDE`, shared by any page that must know whether the right panel shows.
+
+Unified:
+- `serverText` in `api.ts`.
+- `kindOf` and `crawlCommand` live in `sync.ts`, used by the dialog and its test.
+- About's copy uses `CopyButton`.
+- Still duplicated: the clipboard copy in `markdown.tsx:71`.
+
+Tests:
+- `test/sync.test.ts` has 10 tests. `mise run ui:check` passes all 85, `tsc` is clean and
+  `mise run ui:build` is green.
+- `repos-probe.mjs` drives the live serve like a person, in dark 1440×900, light 1440×900 and dark 390×844.
+  All checks pass in each, and the screenshots were viewed. It covers:
+  - the list and its State column;
+  - goesl's schedule set to every hour (the server holds 3600, Next sync "in 59 min") and back to off;
+  - Sync now followed to "On request";
+  - adding octocat/Hello-World through the dialog and following it to "Open it";
+  - its inspector, Remove with "Keep it" first and then Remove (the server no longer has it);
+  - Settings' schedule rows and About's update line;
+  - no email anywhere, no horizontal scroll, and no page errors.
+  The lake is left as found (goesl, golang/example and solgo, all with the schedule off).
+- The probe found two bugs, both fixed:
+  - At 390 px the inspector (and so Sync now and Remove) could not be reached. It is now inline below 1280 px.
+  - About's update line and the Settings Holds value were clipped.
+
+Incident: the first run of the probe picked the wrong row and removed golang/example. It was added again by
+the API with the same defaults (new repository id). The probe now picks rows by their shown name, and stops
+before any write unless the inspector's SELECTED name is the expected one.
+
+Open with ahto (asked 2026-11-24): whether SyncJob will carry done/total progress for a stage, and the
+update check's 404 for `/commits/HEAD`.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -1543,3 +1630,13 @@ move into Settings.
   - Remove asked in place.
   75 unit tests pass, and the functions probe passes in dark, light and phone against the live serve.
   CopyButton is unified into parts.tsx.
+- 2026-11-24, chunk 20: Repositories (e5fb68b):
+  - add from a URL or folder (depth, branches and tags, schedule), followed to "Open it";
+  - Sync now followed;
+  - schedule from 1 minute to 30 days, or off, with the last and next sync;
+  - remove asked in place;
+  - honest Settings schedule rows;
+  - About's update check.
+  The inspector shows inline below 1280 px. 85 unit tests pass, and the repos probe passes in dark,
+  light and phone against the live serve. golang/example was removed by an early probe run and added
+  again (new id).

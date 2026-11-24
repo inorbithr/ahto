@@ -13,7 +13,8 @@ import { commitsIn, hotSpotsOf, latestOf, peopleOf, sizeOf, totalsOf, type RepoL
 import { Avatar, EYEBROW, Note } from "../parts.tsx";
 import { refreshSource } from "../source.ts";
 import { useReload } from "../pages.tsx";
-import { BTN, BTN_PRI, CHIP, Faces, RepoState, Seg, Spark, kindOf, openAdd, plural, useLake } from "./lake.tsx";
+import { kindOf } from "../sync.ts";
+import { BTN, BTN_PRI, CHIP, Faces, RepoState, Seg, Spark, openAdd, plural, useLake } from "./lake.tsx";
 import { LakeSearch } from "./search.tsx";
 import { dayText, shortName } from "./workbench.tsx";
 

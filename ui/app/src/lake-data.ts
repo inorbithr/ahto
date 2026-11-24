@@ -4,6 +4,7 @@
 // those. Written for ahto on 2026-11-24. Every number is the lake's own; nothing is estimated.
 import { timestampMs } from "@bufbuild/protobuf/wkt";
 import { commitOf, fileRows, getActivity, listAuthors, listHistory, unserved, type ListAuthorsResponse, type Repository } from "./source.ts";
+import { syncOf, type RepoSync } from "./sync.ts";
 import { fillMonths, type FileStat, type Month } from "./workbench-data.ts";
 
 export type Person = { name: string; email: string; commits: number; first?: number; last?: number };
@@ -24,6 +25,8 @@ export type RepoLake = {
   cut?: boolean;
   latest: Latest[];
   error?: string;
+  /** Its sync schedule, last and next sync and running job, as ListRepositories gave them. */
+  sync?: RepoSync;
 };
 
 const LATEST = 8;
@@ -40,7 +43,7 @@ export const peopleFrom = (r: ListAuthorsResponse): Person[] =>
 
 /** Reads one repository: HEAD, then its months, people, files and latest commits together. */
 export async function loadRepoLake(r: Repository, now = Date.now()): Promise<RepoLake> {
-  const base = { repo: r.name, branch: r.defaultBranch, format: r.objectFormat };
+  const base = { repo: r.name, branch: r.defaultBranch, format: r.objectFormat, sync: syncOf(r) };
   try {
     const commit = await commitOf(r.name, "HEAD");
     const [activity, authors, files, history] = await Promise.all([

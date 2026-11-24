@@ -4,11 +4,11 @@
 // folded in here. The facts come from the gateway's GET /healthz, /v1/base/info and /v1/base/services, read
 // once for the whole app by notifications.tsx; the UI's version and build time are stamped by vite.config.ts.
 import { cn } from "@inorbithr/ui/frame/cn";
-import { BookOpen, Check, Copy, ExternalLink } from "lucide-react";
-import { type ReactNode, useState } from "react";
-import type { Gateway } from "../api.ts";
+import { BookOpen, ExternalLink, RefreshCw } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
+import { type Gateway, type Update, getUpdate, serverText } from "../api.ts";
 import { agoText } from "../format.ts";
-import { Card, Dot, Facts, GLASS, Note, Pill, outlineButton } from "../parts.tsx";
+import { Card, CopyButton, Dot, Facts, GLASS, Note, Pill, outlineButton } from "../parts.tsx";
 import { SURFACES } from "../settings-data.ts";
 
 export const REPO = "https://github.com/0x19/ahto";
@@ -48,20 +48,62 @@ function detailsOf(g: Gateway | null): string {
   return lines.join("\n");
 }
 
+/** The update check in words: newer, up to date, or why it could not tell; the command to update when one is
+ *  newer or it could not tell. Nothing is guessed: a "dev" build has no commit to compare. */
+function UpdateLine({ u, error }: { u: Update | null; error: string | null }) {
+  if (error) return <span className="text-destructive">The gateway could not check: {error}</span>;
+  if (!u) return <span className="text-muted-foreground">Checking…</span>;
+  const checked = Date.parse(u.checked_time);
+  const when = Number.isNaN(checked) ? "" : ` · checked ${agoText(checked)}`;
+  const made = Date.parse(u.latest_time);
+  const head = u.update_available ? (
+    <span className="flex items-center gap-1.5">
+      <Dot tone="warn" className="size-1.5" /> A newer commit is out: {mono(u.latest)}
+      {Number.isNaN(made) ? "" : `, ${agoText(made)}`}
+    </span>
+  ) : u.known ? (
+    <span className="flex items-center gap-1.5">
+      <Dot tone="ok" className="size-1.5" /> Up to date
+      {when}
+    </span>
+  ) : (
+    <span>
+      Cannot tell: {u.error || (u.current === "dev" ? "this is a dev build, with no commit stamped to compare." : "the running commit cannot be compared.")}
+      {u.latest && !u.error ?<> The latest commit is {mono(u.latest)}.</> : null}
+      {when}
+    </span>
+  );
+  return (
+    <div className="flex flex-col gap-1.5 break-words whitespace-normal">
+      {head}
+      {(u.update_available || !u.known) && u.install ? (
+        <span className="flex flex-wrap items-center gap-2">
+          <span className="text-muted-foreground">To update:</span>
+          {mono(u.install)}
+          <CopyButton text={u.install} label="Copy" className="h-6 px-2 text-[11.5px]" />
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 /** The gateway in a few lines: its health, version, start, build and environment. `g` is the shared read. */
 export function AboutCard({ g, error }: { g: Gateway | null; error: string | null }) {
   const i = g?.info;
   const wait = error ? "not answering" : "…";
   const h = healthOf(g, error);
-  const [copied, setCopied] = useState(false);
-  const copy = () =>
-    navigator.clipboard
-      ?.writeText(detailsOf(g))
-      .then(() => {
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
-      })
-      .catch(() => undefined);
+  const [update, setUpdate] = useState<Update | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const check = (refresh: boolean) => {
+    setChecking(true);
+    setUpdateError(null);
+    getUpdate(refresh)
+      .then(setUpdate)
+      .catch((e: unknown) => setUpdateError(serverText(e)))
+      .finally(() => setChecking(false));
+  };
+  useEffect(() => check(false), []);
   return (
     <Card
       className={GLASS}
@@ -76,17 +118,16 @@ export function AboutCard({ g, error }: { g: Gateway | null; error: string | nul
       }
       aside={
         <span className="flex flex-wrap gap-2">
-          <button type="button" className={outlineButton} onClick={copy} disabled={!g}>
-            {copied ? <Check /> : <Copy />} {copied ? "Copied" : "Copy details for a bug report"}
-          </button>
-          <button type="button" className={outlineButton} disabled title="ahto has no update check yet: compare the version with the repository's releases.">
-            Check for updates
+          <CopyButton text={detailsOf(g)} label="Copy details for a bug report" />
+          <button type="button" className={outlineButton} onClick={() => check(true)} disabled={checking} title="Ask GitHub for the latest commit now">
+            <RefreshCw className={cn(checking && "animate-spin")} /> {checking ? "Checking…" : "Check for updates"}
           </button>
         </span>
       }
     >
       <Facts
         rows={[
+          ["Updates", <UpdateLine key="update" u={update} error={updateError} />],
           ["Version", mono(i?.version || wait)],
           ["Running since", started(i?.started_at || undefined, error)],
           ["Built with", mono(i ? `${i.go_version} · ${i.os}/${i.arch}` : wait)],

@@ -15,6 +15,13 @@ import { API, call, callText } from "./api.ts";
 import { isCommitId } from "./code-route.ts";
 import type { FileStat } from "./workbench-data.ts";
 import {
+  AddRepositoryResponseSchema,
+  GetSyncJobResponseSchema,
+  ListSyncJobsResponseSchema,
+  RemoveRepositoryResponseSchema,
+  SetSyncScheduleResponseSchema,
+  SyncRepositoryResponseSchema,
+  type SyncJob,
   FindFilesResponseSchema,
   GetActivityResponseSchema,
   GetUpkeepResponseSchema,
@@ -48,7 +55,7 @@ import {
   type WatchSnapshotsResponse,
 } from "./gen/ahto/source/v1/source_pb.ts";
 
-export type { ActivityBucket, CommitSummary, FileChange, FileMatch, Repository, TreeEntry } from "./gen/ahto/source/v1/source_pb.ts";
+export type { ActivityBucket, CommitSummary, FileChange, FileMatch, Repository, SyncJob, SyncResult, TreeEntry } from "./gen/ahto/source/v1/source_pb.ts";
 export type { FindFilesResponse, SearchResponse };
 export type { SearchGroup, SearchHit, TextRange } from "./gen/ahto/source/v1/source_pb.ts";
 export { SearchKind };
@@ -454,4 +461,61 @@ export const sortEntries = (entries: TreeEntry[]) =>
 export function readmeOf(entries: TreeEntry[]): TreeEntry | undefined {
   const all = entries.filter((e) => e.kind === "file" && /^readme(\.(md|markdown|mdown|txt|rst))?$/i.test(e.name));
   return all.find((e) => /\.(md|markdown|mdown)$/i.test(e.name)) ?? all[0];
+}
+
+// ── Managing repositories: add, sync, schedule, remove (commit e5fb68b) ─────
+
+/** A repository in a path, by its name (github.com/owner/name) or id: the slashes are escaped, which the
+ *  gateway reads back (tried on 2026-11-24). */
+const repoPath = (repo: string, rest = "") => `/v1/source/repositories/${encodeURIComponent(repo)}${rest}`;
+const jsonBody = (method: string, body: JsonValue): RequestInit => ({ method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+/** What AddRepository takes. `url` is a Git URL, or a folder on the server's machine (absolute or "~/"). */
+export type AddRequest = { url: string; depth: number; branches: string[]; tags: string[]; allBranches: boolean; intervalSeconds: number };
+
+/** Queues the crawl that adds a repository and answers with its job at once; a URL the lake has syncs it. */
+export async function addRepository(o: AddRequest): Promise<SyncJob> {
+  const body = {
+    url: o.url.trim(),
+    depth: o.depth,
+    branches: o.branches,
+    tags: o.tags,
+    all_branches: o.allBranches,
+    sync_interval_seconds: String(o.intervalSeconds),
+  };
+  const r = parse(AddRepositoryResponseSchema, await call<JsonValue>("/v1/source/repositories", jsonBody("POST", body)));
+  if (!r.job) throw new Error("The server queued nothing.");
+  return r.job;
+}
+
+/** Crawls a repository again now; a repository with a job waiting or running gets that job. */
+export async function syncRepository(repo: string): Promise<SyncJob> {
+  const r = parse(SyncRepositoryResponseSchema, await call<JsonValue>(repoPath(repo, "/sync"), jsonBody("POST", {})));
+  if (!r.job) throw new Error("The server queued nothing.");
+  return r.job;
+}
+
+/** Removes a repository from the lake; its rows stay in the files until `ahto storage gc`. */
+export async function removeRepository(repo: string): Promise<{ id: string; name: string }> {
+  const r = parse(RemoveRepositoryResponseSchema, await call<JsonValue>(repoPath(repo), { method: "DELETE" }));
+  return { id: r.id, name: r.name };
+}
+
+/** Sets how often the server syncs a repository: 0 is off, else 60 s to 30 days. Answers the repository. */
+export async function setSyncSchedule(repo: string, seconds: number): Promise<Repository> {
+  const r = parse(SetSyncScheduleResponseSchema, await call<JsonValue>(repoPath(repo, "/schedule"), jsonBody("PUT", { interval_seconds: String(seconds) })));
+  if (!r.repository) throw new Error("The server answered no repository.");
+  return r.repository;
+}
+
+/** One add or sync job. The server keeps the last 200 since it started. */
+export async function getSyncJob(id: string, signal?: AbortSignal): Promise<SyncJob> {
+  const r = parse(GetSyncJobResponseSchema, await call<JsonValue>(`/v1/source/sync-jobs/${encodeURIComponent(id)}`, { signal }));
+  if (!r.job) throw new Error(`The server answered no job ${id}.`);
+  return r.job;
+}
+
+/** The add and sync jobs the server remembers, of `repo` or all, newest first. */
+export async function listSyncJobs(repo = "", signal?: AbortSignal): Promise<SyncJob[]> {
+  return parse(ListSyncJobsResponseSchema, await call<JsonValue>(address("sync-jobs", { repo }), { signal })).jobs;
 }
