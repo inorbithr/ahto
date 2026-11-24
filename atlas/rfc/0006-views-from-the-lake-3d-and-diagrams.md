@@ -465,6 +465,52 @@ made-up three-year history from 2 January 2023). It is not wired to `ahto` yet.
 - **Proof:** headless Chrome shots at 1440x900 and 390x844, weeks 3, 40, 90 and 155, landed on
   a district at week 12 (cranes up) and at night; no page errors.
 
-Open: whether G1 keeps the flat island (better for reading streets and history at scale) or
-the planet (better as a first look and for a small repo), or offers both from the same data.
+Decided (owner, 2026-11-24): dropped. "I don't like this 3D stuff the globe ... city2.html what
+we have here is much better so scratch this idea". `globe.html` is removed from the spike (it
+stays in history at commit 02b9283); G1 keeps the flat floating island of city2.
+
+### City v2 underside pass (2026-11-24)
+
+Asked (owner, 2026-11-24, with a screenshot of the island from the side): the water looks bad,
+and the rock layers are almost there but need to be sharper.
+
+Found, from headless shots of the side, the waterfall, the rock and from below, by day and
+night (scratch script `under.mjs`, not in the repository):
+
+- The layers were two colours (warm and a grey that went navy under the blue sky light), the
+  colour stepped where `floor()` changed, so edges were soft and jagged at once, and the noise
+  came from the xz plane, which smears into vertical streaks on a cliff.
+- The underside mesh had 34 rings, so the light showed facets.
+- The waterfall hung as long parallel streaks ("combed hair"), teal like a pipe at the top,
+  and ended in one big glowing mist blob.
+- The thin glow shell around the island ran down the underside and read as water on the cone.
+- After the first fixes: dashes along every seam and pale blotches on the cliff. The dashes
+  came from a ledge bump sharper than a pixel, which the derivative-based bump samples once per
+  2x2 block. The blotches came from the island mesh receiving shadows but not casting them,
+  so the sun lit the cliff under the rim, dappled by the shadows of trees and buildings.
+
+Built, all in `city2.html`:
+
+- **Rock.** 110 rings under the rim. `rockLayer(L)` picks one of five rock colours per layer
+  (sandstone, ochre, rust, pale limestone, warm dark shale) with its own brightness. The
+  colour is box-filtered across the pixel, so a layer edge is one pixel wide at any distance.
+  Thin dark seams and fine laminations use the same filtered `band()`. The noise is taken in
+  the wall's own plane (from the smooth object normal). Each layer has an undercut lip as a
+  bump, which fades out once a layer is only a few pixels tall.
+- **Shadow.** The island casts its own shadow, so the cliff under the rim is in shade and only
+  the faint light from below (`fEmit`) and the sky fill light it. The top surface showed no
+  self-shadow artefacts in the day shot.
+- **Waterfall.** A wider, curved sheet (60 by 16 segments, 24 widening to 84 half-width).
+  It is glassy for the first metres with a highlight on the lip, then white water. Strands run
+  at three scales with a slow wobble and ragged edges, and lower down they give way to round
+  falling clumps that move faster than the sheet. The mist is fine spray along the lower
+  curtain and at the lip, not one cloud at the foot.
+- **Glow.** The glow shell fades out below the rim, so it rims the island from afar and no
+  longer reads as water on the underside.
+
+Proof: shot sets b to e at 1600x900 (side, waterfall, rock and below, day and night) and a top
+view by day; no page errors (one missing favicon request). The lake surface was not changed in
+this pass.
+
+Not fixed: a few faint dashes remain along the far seams near the rim.
 

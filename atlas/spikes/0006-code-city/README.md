@@ -264,10 +264,12 @@ What was built, all in `city2.html`:
   the same cover value (`ISLE.forestK`) the trees grow from, so it reads as treetops from afar.
 - **Water.** The lake (a ragged disc) and the river are one mesh with shallows, deep water
   and foam; the surface mirrors the baked space environment and the sun glints on the ripples.
-  The river ends in a waterfall over the rim: a bulging sheet of streaks, teal at the lip and
-  foam lower down, fraying into mist (fine spray at the lip, a slow cloud below).
-- **Rock.** Below the rim the cliff is layered: warm and cool strata with dark crevices,
-  bumped, and faintly lit from below so it reads against space. Loose rocks float around the
+  The river ends in a waterfall over the rim: a wide curved sheet, glassy at the lip, white
+  water lower down, breaking into round falling clumps and fine spray.
+- **Rock.** Below the rim the cliff is layered: five rock colours (sandstone, ochre, rust,
+  pale limestone, dark shale) in sharp, filtered layers with thin seams, fine laminations and
+  an undercut lip per layer. The island shades its own underside, which is faintly lit from
+  below so it reads against space. Loose rocks float around the
   underside in the same material, with a few crystals growing out of them. A thin cool glow
   hugs the island's outline from afar (a copy of the island grown by 45 and drawn from the
   inside).

@@ -837,6 +837,13 @@ float on(float h, float p, float k) { return mix(p, 1. - smoothstep(p - 0.05, p 
 `;
 // A bump from a height (world units) computed in the color hook, for the normal hook: the surface-gradient
 // form of three's own bump map (perturbNormalArb), taking the height from a shader value, not a texture.
+// one rock layer's colour: sandstone, ochre, rust, pale limestone and dark shale, never a flat blue
+const GLSL_ROCK = /* glsl */`
+vec3 rockLayer(float L) {
+  float k = h12(vec2(L, 3.)), v = 0.82 + 0.36 * h12(vec2(L, 9.));
+  vec3 c = k < 0.3 ? vec3(0.50, 0.39, 0.28) : k < 0.5 ? vec3(0.56, 0.45, 0.30) : k < 0.62 ? vec3(0.44, 0.28, 0.20) : k < 0.78 ? vec3(0.60, 0.56, 0.48) : vec3(0.31, 0.26, 0.23);
+  return c * v;
+}`;
 const GLSL_BUMP = /* glsl */`{
   vec3 dpx = dFdx(-vViewPosition), dpy = dFdy(-vViewPosition); float dhx = dFdx(hgt), dhy = dFdy(hgt);
   vec3 r1 = cross(dpy, normal), r2 = cross(normal, dpx); float det = dot(dpx, r1);
@@ -977,7 +984,7 @@ const ISLE = (() => {
   };
 
   // the top: a few rings across the flat city, most of them in the margin, where the hills and the shore are
-  const NA = 512, NI = 10, NM = 64, NR = NI + NM, NB = 34, pos = [], col = [], land = [], idx = [];
+  const NA = 512, NI = 10, NM = 64, NR = NI + NM, NB = 110, pos = [], col = [], land = [], idx = [];
   const meadow = [0.15, 0.19, 0.095], lush = [0.09, 0.15, 0.075], dry = [0.33, 0.30, 0.17], sage = [0.20, 0.23, 0.16], olive = [0.25, 0.25, 0.11], floor = [0.05, 0.10, 0.07], sand = [0.50, 0.46, 0.35], rock = [0.36, 0.30, 0.25];
   const mix3 = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
   const ex = Array.from({ length: NA }, (_, j) => exit((j / NA) * TAU));
@@ -1012,7 +1019,7 @@ const ISLE = (() => {
   // the ground: grass noise, a canopy of crowns where the forest stands (so a far forest reads as treetops),
   // footpaths, and below the rim layered rock, warm and cool strata with dark crevices, bumped
   const m = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), {
-    attrs: 'attribute vec2 aLand; varying vec2 vLand;', vert: 'vLand = aLand;', frag: 'varying vec2 vLand; uniform vec4 uPaths[6];', uniforms: { uPaths },
+    attrs: 'attribute vec2 aLand; varying vec2 vLand;', vert: 'vLand = aLand;', frag: 'varying vec2 vLand; uniform vec4 uPaths[6];' + GLSL_ROCK, uniforms: { uPaths },
     color: /* glsl */`
     float n = vnoiseA(vWorld.xz * 0.045) * 0.5 + vnoiseA(vWorld.xz * 0.5) * 0.3 + vnoiseA(vWorld.xz * 3.1) * 0.2, hgt = 0.;
     diffuseColor.rgb *= 0.8 + 0.4 * n;
@@ -1029,17 +1036,25 @@ const ISLE = (() => {
       float pw = (1. - smoothstep(-1., 1., (pd - 3.2) / max(fwidth(pd), 0.25))) * (1. - vLand.y);
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.36, 0.30, 0.21) * (0.85 + 0.3 * n), pw); hgt -= pw * 0.4;
     } else {
-      float s = vWorld.y * 0.11 + 1.8 * vnoise(vWorld.xz * 0.008 + vWorld.y * 0.002), L = floor(s), f = fract(s), kd = detail(s);
-      vec3 band = mix(vec3(0.46, 0.36, 0.27), vec3(0.27, 0.28, 0.32), step(0.5, h12(vec2(L, 3.)))) * (0.78 + 0.44 * h12(vec2(L, 9.)));
-      float crev = smoothstep(0., 0.1, f) * smoothstep(1., 0.86, f);
-      vec3 rc = mix(vec3(0.33, 0.30, 0.28), band * (0.4 + 0.6 * crev), kd) * (0.8 + 0.4 * n);
-      diffuseColor.rgb = mix(diffuseColor.rgb, rc, smoothstep(-1.5, -10., vWorld.y));
-      hgt = (crev * 1.4 + vnoiseA(vWorld.xz * 0.25 + vWorld.y * 0.15) * 1.2) * kd;
+      // the wall's own plane for noise (xz noise smears into vertical streaks on a cliff)
+      vec3 wn = abs(normalize(vObjN));
+      vec2 wp = vec2(mix(vWorld.x, vWorld.z, smoothstep(0.35, 0.65, wn.x)), vWorld.y);
+      float s = vWorld.y * 0.1 + 2.2 * vnoise(vWorld.xz * 0.006) + 0.35 * vnoise(vWorld.xz * 0.03 + 4.), w = max(fwidth(s), 1e-4), kd = detail(s);
+      float L0 = floor(s - w * 0.5), t = clamp((s + w * 0.5 - (L0 + 1.)) / w, 0., 1.), L = floor(s), f = fract(s);
+      vec3 rc = mix(rockLayer(L0), rockLayer(L0 + 1.), t);
+      float nw = vnoiseA(wp * vec2(0.035, 0.12)) * 0.55 + vnoiseA(wp * vec2(0.16, 0.5)) * 0.3 + vnoiseA(wp * vec2(0.9, 1.6)) * 0.15;
+      float lam = 1. - 0.13 * band(fract(s * 4. + 0.3 * h12(vec2(L, 2.))), 0.0, 0.18) * detail(s * 4.);  // fine laminations
+      float seam = band(f, 0.0, 0.035) + band(f, 0.965, 1.);                                              // the dark seam between layers
+      rc *= (0.78 + 0.44 * nw) * lam * (1. - 0.72 * seam * kd);
+      diffuseColor.rgb = mix(vec3(0.30, 0.27, 0.25), rc, smoothstep(-1.5, -6., vWorld.y));
+      // each layer's foot is undercut (a quick rise, facing down, in shade) and its face leans out to the light
+      float lip = smoothstep(0., max(0.08, 3. * w), f) * (1. - f);
+      hgt = (lip * 1.6 * (1. - smoothstep(0.04, 0.12, w)) + (nw - 0.5) * 0.9) * kd;
       fEmit = diffuseColor.rgb * mix(0.13, 0.04, uNight) * smoothstep(-1.5, -40., vWorld.y); // sky light from below: the rock reads in space
     }
     fRough = 0.95;`,
     normal: GLSL_BUMP });
-  const mesh = new THREE.Mesh(g, m); mesh.receiveShadow = true; scene.add(mesh);
+  const mesh = new THREE.Mesh(g, m); mesh.receiveShadow = mesh.castShadow = true; scene.add(mesh);
 
   // loose rocks floating around the underside, in the same rock, and a few crystals growing out of it
   {
@@ -1111,9 +1126,9 @@ const ISLE = (() => {
 
   // the waterfall: a bulging sheet of streaks, teal at the lip and white foam lower down, fraying into mist
   const fall = (() => {
-    const p = rim(riverA(rim(a0))), a = riverA(p), ox = cx + Math.cos(a) * p, oz = cz + Math.sin(a) * p, H = 0.62 * DEEP, n = 40, NX = 8, v = [], uv = [], ix = [];
+    const p = rim(riverA(rim(a0))), a = riverA(p), ox = cx + Math.cos(a) * p, oz = cz + Math.sin(a) * p, H = 0.62 * DEEP, n = 60, NX = 16, v = [], uv = [], ix = [];
     for (let i = 0; i <= n; i++) for (let k = 0; k <= NX; k++) {
-      const s = i / n, u = k / NX, out = 6 + 26 * s + 55 * s * s + 7 * Math.sin(Math.PI * u) * (1 - 0.5 * s), hw = (18 + 32 * s) * (1 - 2 * u), y = -1 - H * s;
+      const s = i / n, u = k / NX, out = 6 + 26 * s + 55 * s * s + (9 + 22 * s) * Math.sin(Math.PI * u), hw = (24 + 60 * s) * (1 - 2 * u), y = -1 - H * s;
       v.push(ox + Math.cos(a) * out - Math.sin(a) * hw, y, oz + Math.sin(a) * out + Math.cos(a) * hw); uv.push(u, s);
       if (i < n && k < NX) { const q = i * (NX + 1) + k; ix.push(q, q + 1, q + NX + 1, q + 1, q + NX + 2, q + NX + 1); }
     }
@@ -1123,17 +1138,27 @@ const ISLE = (() => {
       fragmentShader: /* glsl */`${GLSL_COMMON}
         varying vec2 vUv;
         void main() {
-          float x = vUv.x, s = vUv.y;
-          float st = vnoise(vec2(x * 26., s * 3. - uTime * 1.6)) * 0.55 + vnoise(vec2(x * 70., s * 7. - uTime * 2.7)) * 0.45;
-          float edge = smoothstep(0., 0.2, x) * smoothstep(1., 0.8, x);
-          vec3 c = mix(vec3(0.28, 0.52, 0.58), vec3(0.92, 0.96, 1.0), clamp(smoothstep(0., 0.45, s) * 0.7 + smoothstep(0.55, 0.8, st) * 0.6, 0., 1.));
-          float a = (0.4 + 0.6 * st) * edge * (1. - smoothstep(0.45, 1., s));
-          gl_FragColor = vec4(c * (0.95 - 0.8 * uNight), a);
+          float x = vUv.x, s = vUv.y, sp = s * 2.2 - uTime * 0.9;   // streaks stretch as the water speeds up
+          // long falling strands at three scales, and a slow wobble so they do not run in straight lines
+          float xw = x + 0.03 * (vnoise(vec2(s * 4. - uTime * 0.6, 3.)) - 0.5);
+          float st = vnoise(vec2(xw * 34., sp * 3.)) * 0.5 + vnoise(vec2(xw * 90., sp * 7. + 7.)) * 0.3 + vnoise(vec2(xw * 200., sp * 14.)) * 0.2;
+          float clump = vnoise(vec2(xw * 14., s * 38. - uTime * 5.)) * 0.65 + vnoise(vec2(xw * 36., s * 90. - uTime * 11.)) * 0.35;  // falling clumps
+          st = mix(st, clump, 0.8 * smoothstep(0.2, 0.6, s));
+          float ragged = 0.12 + 0.1 * vnoise(vec2(s * 9. - uTime * 1.3, 1.));
+          float edge = smoothstep(0., ragged, x) * smoothstep(1., 1. - ragged, x);
+          // the sheet holds together at the lip and tears into strands lower down, then into spray
+          float thr = mix(-0.2, 0.78, smoothstep(0.08, 0.85, s));
+          float body = smoothstep(thr, thr + 0.22, st) * edge;
+          float white = clamp(smoothstep(0.02, 0.2, s) * 0.8 + smoothstep(0.6, 0.85, st) * 0.5, 0., 1.);
+          vec3 c = mix(vec3(0.30, 0.52, 0.55), vec3(0.86, 0.91, 0.93), white);
+          c += vec3(0.12, 0.16, 0.18) * smoothstep(0.0, 0.03, s) * (1. - smoothstep(0.03, 0.1, s));     // the lip's glassy highlight
+          float a = body * (0.45 + 0.4 * st) * (1. - smoothstep(0.65, 1., s)) * mix(0.75, 1., smoothstep(0., 0.15, s));
+          gl_FragColor = vec4(c * (0.9 - 0.75 * uNight), a);
           #include <colorspace_fragment>
         }` }));
     fm.frustumCulled = false; scene.add(fm); noAO.push(fm);
     const at = (s) => [ox + Math.cos(a) * (6 + 26 * s + 55 * s * s), -1 - H * s, oz + Math.sin(a) * (6 + 26 * s + 55 * s * s)];
-    return { a, lip: at(0), foot: at(0.72) };
+    return { a, lip: at(0), at };
   })();
 
   // the atmosphere: a thin cool glow hugging the island's outline, seen from afar. A copy of the island's
@@ -1150,12 +1175,13 @@ const ISLE = (() => {
     const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); sg.setIndex(ix); sg.computeVertexNormals();
     const am = new THREE.ShaderMaterial({ uniforms: { ...U, uC: { value: new THREE.Vector3(cx, -0.3 * DEEP, cz) }, uR: { value: R0 } },
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
-      vertexShader: 'varying vec3 vN, vV; void main() { vec4 mv = modelViewMatrix * vec4(position, 1.); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
-      fragmentShader: /* glsl */`uniform float uNight, uR; uniform vec3 uC; varying vec3 vN, vV;
+      vertexShader: 'varying vec3 vN, vV; varying float vY; void main() { vec4 mv = modelViewMatrix * vec4(position, 1.); vY = position.y; vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
+      fragmentShader: /* glsl */`uniform float uNight, uR; uniform vec3 uC; varying vec3 vN, vV; varying float vY;
         void main() {
           if (gl_FrontFacing) discard;
           float d = abs(dot(normalize(vN), normalize(vV))), f = d * d * smoothstep(0., 0.5, 1. - d) * smoothstep(uR * 1.25, uR * 2.2, distance(cameraPosition, uC));
-          gl_FragColor = vec4(vec3(0.30, 0.45, 0.95) * 0.45 * f * (1. - 0.55 * uNight), 1.); }` });
+          f *= 0.12 + 0.88 * smoothstep(-0.25 * uR, 0., vY);
+          gl_FragColor = vec4(vec3(0.30, 0.45, 0.95) * 0.4 * f * (1. - 0.55 * uNight), 1.); }` });
     const shell = new THREE.Mesh(sg, am); shell.renderOrder = 2; scene.add(shell); noAO.push(shell);
   }
   return { cx, cz, hx, hz, R0, rim, height, water, forest, forestK, pathD, sdRect, lake, mesh, wMat, fall };
@@ -1671,10 +1697,10 @@ const smoke = particles(12000, false), fire = particles(5000, true);
 // the waterfall's mist: a fine spray at the lip, a slow cloud rolling up from where the sheet frays out
 let mistAcc = 0;
 function mist(dt, t) {
-  const { a, lip, foot } = ISLE.fall, ca = Math.cos(a), sa = Math.sin(a), r = Math.random;
-  for (mistAcc += dt * 50; mistAcc >= 1; mistAcc--) {
-    if (r() < 0.4) { const o = (r() - 0.5) * 36; smoke.emit(lip[0] - sa * o + ca * 6, lip[1] - 4, lip[2] + ca * o + sa * 6, ca * 4, -6 - 4 * r(), sa * 4, 3 + 2 * r(), 12 + 8 * r(), 3, t); }
-    else { const o = (r() - 0.5) * 110; smoke.emit(foot[0] - sa * o + ca * 30 * r(), foot[1] + (r() - 0.5) * 60, foot[2] + ca * o + sa * 20 * r(), ca * 3 * r(), 2 + 2 * r(), sa * 3 * r(), 5 + 2 * r(), 30 + 30 * r(), 3, t); }
+  const { a, lip, at } = ISLE.fall, ca = Math.cos(a), sa = Math.sin(a), r = Math.random;
+  for (mistAcc += dt * 60; mistAcc >= 1; mistAcc--) {
+    if (r() < 0.25) { const o = (r() - 0.5) * 34; smoke.emit(lip[0] - sa * o + ca * 6, lip[1] - 4, lip[2] + ca * o + sa * 6, ca * 4, -6 - 4 * r(), sa * 4, 2 + 2 * r(), 6 + 5 * r(), 3, t); }
+    else { const s = 0.3 + 0.6 * r(), q = at(s), o = (r() - 0.5) * (40 + 90 * s); smoke.emit(q[0] - sa * o + ca * 10 * r(), q[1], q[2] + ca * o + sa * 10 * r(), ca * 4 * r(), -3 - 6 * r(), sa * 4 * r(), 3 + 2 * r(), 9 + 12 * s * r(), 3, t); }
   }
 }
 
