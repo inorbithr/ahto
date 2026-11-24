@@ -188,7 +188,7 @@ const RAIL: { id: LensId; label: string; icon: ReactNode; hint: string }[] = [
     id: "canvas",
     label: "Canvas",
     icon: <Shapes />,
-    hint: "Your board: pin files, folders and notes",
+    hint: "Build a diagram: click files, dig into functions, see what calls what",
   },
 ];
 
@@ -753,9 +753,13 @@ function TreePanel({
       toggle={toggle}
       folderHref={folderHref}
       current={current}
+      canvas={lens === "canvas"}
     />
   );
 }
+
+/** The event a file click in the explorer sends in the Canvas lens (views/canvas.tsx puts it on the board). */
+export const CANVAS_ADD = "ahto:canvas-add";
 
 function FolderNode(props: {
   here: At;
@@ -765,8 +769,10 @@ function FolderNode(props: {
   toggle: (p: string) => void;
   folderHref: (p: string) => string;
   current: string;
+  /** In the Canvas lens a file goes on the board (CANVAS_ADD) rather than opening in Code. */
+  canvas?: boolean;
 }) {
-  const { here, dir, depth, open, toggle, folderHref, current } = props;
+  const { here, dir, depth, open, toggle, folderHref, current, canvas } = props;
   const t = useLoad(
     () => getTree(here.repo, here.commit, dir),
     `${here.repo}\u0000${here.commit}\u0000${dir}`,
@@ -827,9 +833,21 @@ function FolderNode(props: {
                         path: e.path,
                       })
                 }
-                onClick={folder && !isOpen ? () => toggle(e.path) : undefined}
+                onClick={
+                  folder
+                    ? isOpen
+                      ? undefined
+                      : () => toggle(e.path)
+                    : canvas
+                      ? (ev) => {
+                          if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button !== 0) return;
+                          ev.preventDefault();
+                          window.dispatchEvent(new CustomEvent(CANVAS_ADD, { detail: { path: e.path } }));
+                        }
+                      : undefined
+                }
                 className="flex min-w-0 flex-1 items-center gap-1.5"
-                title={e.path}
+                title={canvas && !folder ? `Add ${e.path} to the canvas` : e.path}
               >
                 <span
                   className={cn(

@@ -1771,6 +1771,78 @@ response in the 0019639 shape, because the running gateway (started 14:40Z) is t
 sends no detail; the live check needs the gateway restart. No email, no sideways scroll, no page
 error.
 
+### Chunk 29: the Canvas lens is a diagram builder for the repository (2026-11-24)
+
+Asked:
+- The owner, 2026-11-24, on `#/code/github.com%2Fpeerdns%2Fpeerd/canvas/HEAD/pkg/types`: the layout
+  "is not really it that we discussed"; the point is to "VERY fast … build any diagram here as I
+  click on files, I can see how they relate how functions relate I can dig into", an interactive
+  diagram builder to understand the code as an engineer.
+- "look what MACOS application is doing in CANVAS that is what we actually need to be fully
+  implemented here just styled as it should be"; the old lens was a static board of notes and pins.
+- The standing asks: production ready, previewed by us, no hacks for missing server parts, and no
+  private data (author emails) anywhere on the page.
+
+Found (2026-11-24):
+- The Mac app (iohr-mac origin/main f2c70ed93, `src/canvas` and `src/components/explore`): React Flow
+  with a dagre layout; groups drawn as frames with fold and open; pinned nodes keep their place
+  through a relayout; a v3 board shape (`canvas_id`, `items`, `direction`); Explore → Code colours
+  per kind: unit #64748b / #9aa7bd, file #94a3b8 / #c5ccd8, function #0284c7 / #4cc3ff, method
+  #059669 / #6ee7b7, type #c026d3 / #f0a8ff, test #ca8a04 / #fcd34d, accent #f08a00 / #ff9e1b
+  (light / dark).
+- The lake already holds what a code diagram needs, so nothing was asked of the server: `symbols`
+  (kind, name, container, lines, exported, signature, doc), `calls` with the crawler's resolution
+  (`same_file`, `same_package`, `import`, `none`), `imports`, `tree_files` and `go.mod` through
+  `blob_contents`. Everything is read with RunQuery SQL; no new RPC.
+- Limit: a call through a value or an interface (most method calls) is not resolved to its target by
+  the crawler. Such calls are counted under "Also calls" in the inspector and not drawn, rather than
+  guessed by name.
+
+Decided:
+- Use the same engine as the Mac: `@xyflow/react` 12.12.0 and `@dagrejs/dagre` 3.1.1, loaded lazily
+  with the lens so the other pages do not pay for them.
+- The board is the Mac's v3 shape, kept per repository in this browser's localStorage
+  (`ahto.canvas.v3.<repo>`); the first board (`ahto.canvas.<repo>`, notes, files and folders) is
+  carried over once.
+- Ids say where a node sits (`p:` folder, `f:` file, `s:file#Qual` symbol, `n:` note), so a node is
+  drawn inside the frame of its nearest ancestor on the board, and calls and imports roll up to the
+  nearest node that is drawn, counted together (`×12`).
+- Digging (double-click or Enter): a folder opens to its files, a file to its functions, types and
+  methods (exported first, at most 24, the rest one click away in the inspector), a function to who
+  calls it and what it calls. Clicking a file in the explorer while in the Canvas lens adds it to the
+  board (`CANVAS_ADD`), and the search box adds any file or folder by name.
+- Selecting a node lights its edges in the accent and draws them above the frames, dims what is not
+  related, and the inspector lists its place, signature, doc (emails masked), callers, calls and
+  "Also calls" with a check to add each one.
+- Layout per frame: what is linked inside the frame goes through dagre (left to right, or top to
+  bottom with the turn button); what is not linked is packed in rows under it, about twice as wide
+  as tall. The probe's first shots showed 19 files of `pkg/types` in one tall column, because dagre
+  puts every unlinked node in the same rank.
+- Fits wait for React Flow to measure every card (`useNodesInitialized`) and leave room for the
+  toolbar, zoom bar and legend (px padding per side). The ask to fit is cleared only when the fit
+  runs: the probe's shots showed the first fit lost when a re-render cancelled its frame.
+- Keys: Enter digs, F folds, L lays out again, N adds a note, Delete removes, Esc clears,
+  Shift-1 fits all, Shift-2 fits the selection.
+
+Built:
+- `src/code-graph.ts`: ids, the SQL builders (module, symbols, call and import edges, callers,
+  callees, importers; every value quoted by `lit`), the row parsers, the board (add, remove, patch,
+  visible, roll up), `layoutBoard`, `pickSymbols`, `toneOf`.
+- `src/views/canvas.tsx`: the lens (toolbar with search, layout, turn, note, fit, clear; frame, code
+  and note cards; minimap; legend; inspector), `src/canvas.css` (the palette and React Flow on the
+  site's tokens); `views/lenses.tsx` loads it lazily; `views/workbench.tsx` sends explorer clicks
+  to it.
+
+Tested (2026-11-24): tsc is clean; 139 unit tests pass (11 in `code-graph.test.ts`: ids, go.mod,
+quoting, method callers, row parsing, roll up, the board and its migration, layout with frames and
+pins, unlinked files packed in rows without overlap, symbol picking, palette); `mise run ui:check`
+passes. `canvas-probe.mjs` (scratchpad) passes against the live lake on github.com/peerdns/peerd
+`pkg/types`, in dark 1440×900 and light 390×844: a fresh board opens to the folder's 19 files, fitted
+clear of the toolbar; `address.go` digs to 24 symbols with 11 edges; `NewAddress` shows "Called by
+· 2" and its edge above the frame; digging it adds its callers; an explorer click adds a file and
+stays in the lens; the search adds `main.go`; L lays out; a reload keeps the board; no email, no
+sideways scroll, no page error.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -2116,3 +2188,4 @@ move into Settings.
 - 2026-11-24, chunk 27: the home page header says what ahto is, in the README's words ("ahto reads your Git repositories into a local data lake you can query with SQL"), and the empty-lake welcome likewise; no more "everything your code went through".
 - 2026-11-24, chunk 26 follow-up: with ahto's a794739 the Add form's off switch adds a repository with sync off (0 sent, presence kept by the optional field); the line under it says so.
 - 2026-11-24, chunk 28: the SQL designer builds every clause (SELECT * and expressions, WHERE with free OR, GROUP BY, ORDER BY any column or expression, LIMIT, DISTINCT, joins), a grouped or DISTINCT answer drops sorts it cannot keep and says so, the Find files panel left the Query lens, and a failing query shows its kind, line, column and underline from ahto's QueryError (0019639), generic in public mode. 128 unit tests and the query probe pass; the live error detail waits on the gateway restart.
+- 2026-11-24, chunk 29: the Canvas lens is a diagram builder after the Mac app's canvas (React Flow, dagre, frames, the v3 board and the Explore → Code palette): explorer clicks and search add files and folders, double-click or Enter digs from a folder to its files, a file to its functions and a function to its callers and calls, edges come from the lake's calls and imports and roll up to what is drawn, the selection's edges light above the frames, and unlinked files pack in rows. 139 unit tests and the canvas probe pass in dark desktop and light phone.

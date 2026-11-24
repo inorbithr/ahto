@@ -20,8 +20,10 @@
     "@codemirror/legacy-modes": "6.5.4",
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.43.15",
+    "@dagrejs/dagre": "3.1.1",
     "@inorbithr/ui": "github:inorbithr/sdk#92464e85&path:/ui",
     "@lezer/highlight": "1.2.5",
+    "@xyflow/react": "12.12.0",
     "lucide-react": "1.54.0",
     "react": "19.3.0",
     "react-dom": "19.3.0"

@@ -8,19 +8,13 @@ import { cn } from "@inorbithr/ui/frame/cn";
 import {
   File,
   Folder,
-  Pin,
-  Plus,
-  StickyNote,
-  Trash2,
 } from "lucide-react";
 import {
   lazy,
   Suspense,
   useEffect,
   useMemo,
-  useRef,
   useState,
-  type PointerEvent as RPointerEvent,
   type ReactNode,
 } from "react";
 import { useLoad } from "../api.ts";
@@ -30,11 +24,9 @@ import { bytesText } from "../format.ts";
 import {
   Avatar,
   Dot,
-  FIELD,
   GRID,
   HOVER_PANEL,
   Note,
-  outlineButton,
   Panel,
   personTone,
   PICKED,
@@ -1441,193 +1433,18 @@ function Query({ here }: { here: At }) {
 
 // ── Canvas ──────────────────────────────────────────────────────────────────
 
-type Item = {
-  id: string;
-  kind: "note" | "file" | "folder";
-  x: number;
-  y: number;
-  text: string;
-};
-const boardKey = (repo: string) => `ahto.canvas.${repo}`;
+/** The diagram builder (views/canvas.tsx) loads with the lens, so React Flow and dagre stay out of the first
+ *  page load. */
+const CodeCanvas = lazy(() => import("./canvas.tsx").then((m) => ({ default: m.CodeCanvas })));
 
-function loadBoard(repo: string): Item[] {
-  try {
-    const raw = localStorage.getItem(boardKey(repo));
-    const v: unknown = raw ? JSON.parse(raw) : [];
-    return Array.isArray(v) ? (v as Item[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-/** Your board for this repository: notes and pinned files and folders, moved by dragging. Kept in this
- *  browser only (localStorage) until the lake has a place for boards. */
+/** Build a diagram of the code: files and folders from the explorer or search, dug into down to functions,
+ *  with the calls and imports between them drawn from the lake. */
 function Canvas({ here }: { here: At }) {
-  const [items, setItems] = useState<Item[]>(() => loadBoard(here.repo));
-  const [pin, setPin] = useState(here.path);
-  const drag = useRef<{ id: string; dx: number; dy: number } | null>(null);
-  const area = useRef<HTMLDivElement>(null);
-  useEffect(() => setItems(loadBoard(here.repo)), [here.repo]);
-  useEffect(() => {
-    try {
-      localStorage.setItem(boardKey(here.repo), JSON.stringify(items));
-    } catch {
-      /* a private window: the board lives until the page closes */
-    }
-  }, [items, here.repo]);
-  const add = (kind: Item["kind"], text: string) =>
-    setItems((xs) => [
-      ...xs,
-      {
-        id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
-        kind,
-        text,
-        x: 24 + (xs.length % 6) * 28,
-        y: 24 + (xs.length % 6) * 28,
-      },
-    ]);
-  const move = (e: RPointerEvent) => {
-    const d = drag.current;
-    const r = area.current?.getBoundingClientRect();
-    if (!d || !r) return;
-    setItems((xs) =>
-      xs.map((i) =>
-        i.id === d.id
-          ? {
-              ...i,
-              x: Math.max(0, e.clientX - r.left - d.dx),
-              y: Math.max(0, e.clientY - r.top - d.dy),
-            }
-          : i,
-      ),
-    );
-  };
   return (
-    <Frame
-      here={here}
-      lens="Canvas"
-      fill
-      meta={`${items.length} ${items.length === 1 ? "item" : "items"} · kept in this browser`}
-    >
-      <div className="flex shrink-0 flex-wrap items-center gap-2">
-        <button
-          type="button"
-          className={outlineButton}
-          onClick={() => add("note", "")}
-        >
-          <StickyNote /> Note
-        </button>
-        <form
-          className="flex items-center gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const p = pin.trim().replace(/^\/+|\/+$/g, "");
-            if (p) add(/\.[^/]+$/.test(p) ? "file" : "folder", p);
-          }}
-        >
-          <input
-            value={pin}
-            onChange={(e) => setPin(e.target.value)}
-            placeholder="path to pin"
-            className={cn(FIELD, "h-7 w-52 font-mono text-[12px]")}
-            aria-label="Path to pin"
-          />
-          <button type="submit" className={outlineButton}>
-            <Pin /> Pin
-          </button>
-        </form>
-      </div>
-      <div
-        ref={area}
-        className="bg-card relative min-h-[420px] flex-1 overflow-auto rounded-xl border [background-image:radial-gradient(var(--border)_1px,transparent_1px)] [background-size:20px_20px]"
-        onPointerMove={move}
-        onPointerUp={() => (drag.current = null)}
-        onPointerLeave={() => (drag.current = null)}
-      >
-        {items.length ? null : (
-          <div className="text-muted-foreground absolute inset-0 flex flex-col items-center justify-center gap-2 text-[13px]">
-            <Plus className="size-5" />
-            Add a note or pin a path. The board is kept in this browser.
-          </div>
-        )}
-        {items.map((i) => (
-          <div
-            key={i.id}
-            className={cn(
-              "bg-background absolute w-56 rounded-lg border shadow-sm select-none",
-              i.kind === "note" &&
-                "border-[var(--brand-amber)]/50 bg-[var(--brand-amber)]/5",
-            )}
-            style={{ left: i.x, top: i.y }}
-          >
-            <div
-              className="text-muted-foreground flex h-7 cursor-grab items-center gap-1.5 border-b px-2 text-[11px] active:cursor-grabbing"
-              onPointerDown={(e) => {
-                const box = (
-                  e.currentTarget.parentElement as HTMLElement
-                ).getBoundingClientRect();
-                drag.current = {
-                  id: i.id,
-                  dx: e.clientX - box.left,
-                  dy: e.clientY - box.top,
-                };
-              }}
-            >
-              {i.kind === "note" ? (
-                <StickyNote className="size-3" />
-              ) : i.kind === "file" ? (
-                <File className="size-3" />
-              ) : (
-                <Folder className="size-3" />
-              )}
-              <span className="flex-1 uppercase tracking-[0.1em]">
-                {i.kind}
-              </span>
-              <button
-                type="button"
-                aria-label="Remove"
-                className="hover:text-destructive"
-                onClick={() =>
-                  setItems((xs) => xs.filter((x) => x.id !== i.id))
-                }
-              >
-                <Trash2 className="size-3" />
-              </button>
-            </div>
-            {i.kind === "note" ? (
-              <textarea
-                value={i.text}
-                onChange={(e) =>
-                  setItems((xs) =>
-                    xs.map((x) =>
-                      x.id === i.id ? { ...x, text: e.target.value } : x,
-                    ),
-                  )
-                }
-                placeholder="Write a note…"
-                className="block h-24 w-full resize-none bg-transparent p-2 text-[12.5px] outline-none"
-              />
-            ) : (
-              <a
-                href={
-                  i.kind === "file"
-                    ? blobHref(here, i.text)
-                    : formatCode({
-                        view: "tree",
-                        repo: here.repo,
-                        ref: here.ref || "HEAD",
-                        path: i.text,
-                      })
-                }
-                className="block truncate p-2 font-mono text-[12px] hover:underline"
-                title={i.text}
-              >
-                {i.text || here.repo}
-              </a>
-            )}
-          </div>
-        ))}
-      </div>
+    <Frame here={here} lens="Canvas" fill meta="Click files to add · double-click to dig in">
+      <Suspense fallback={<Note>Loading the canvas…</Note>}>
+        <CodeCanvas here={here} />
+      </Suspense>
     </Frame>
   );
 }

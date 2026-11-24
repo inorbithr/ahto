@@ -1,0 +1,104 @@
+/* The Canvas lens (src/views/canvas.tsx): the Mac app's Explore → Code palette (iohr-mac
+   src/components/explore/palette.ts, origin/main f2c70ed93, read 2026-11-24) and React Flow themed on the
+   site's tokens. Written for ahto on 2026-11-24. */
+
+.code-canvas {
+  --cv-unit: #64748b;
+  --cv-file: #94a3b8;
+  --cv-function: #0284c7;
+  --cv-method: #059669;
+  --cv-type: #c026d3;
+  --cv-test: #ca8a04;
+  --cv-note: #ca8a04;
+  --cv-accent: #f08a00;
+  --cv-edge: color-mix(in oklab, var(--foreground) 34%, transparent);
+  --cv-edge-hot: var(--cv-accent);
+
+  --xy-background-color: var(--background);
+  --xy-background-pattern-color: color-mix(in oklab, var(--foreground) 14%, transparent);
+  --xy-edge-stroke: var(--cv-edge);
+  --xy-edge-stroke-width: 1.25;
+  --xy-edge-label-background-color: var(--background);
+  --xy-edge-label-color: var(--muted-foreground);
+  --xy-minimap-background-color: var(--card);
+  --xy-minimap-mask-background-color: color-mix(in oklab, var(--background) 62%, transparent);
+  --xy-minimap-mask-stroke-color: var(--border);
+  --xy-selection-background-color: color-mix(in oklab, var(--cv-accent) 8%, transparent);
+  --xy-selection-border: 1px dashed var(--cv-accent);
+}
+
+.dark .code-canvas {
+  --cv-unit: #9aa7bd;
+  --cv-file: #c5ccd8;
+  --cv-function: #4cc3ff;
+  --cv-method: #6ee7b7;
+  --cv-type: #f0a8ff;
+  --cv-test: #fcd34d;
+  --cv-note: #fcd34d;
+  --cv-accent: #ff9e1b;
+  --cv-edge: color-mix(in oklab, var(--foreground) 30%, transparent);
+}
+
+/* Each node carries its family in --cv-tone. */
+.code-canvas .cv-unit { --cv-tone: var(--cv-unit); }
+.code-canvas .cv-file { --cv-tone: var(--cv-file); }
+.code-canvas .cv-function { --cv-tone: var(--cv-function); }
+.code-canvas .cv-method { --cv-tone: var(--cv-method); }
+.code-canvas .cv-type { --cv-tone: var(--cv-type); }
+.code-canvas .cv-test { --cv-tone: var(--cv-test); }
+.code-canvas .cv-note { --cv-tone: var(--cv-note); }
+
+/* Nodes: no React Flow chrome; our cards draw their own. */
+.code-canvas .react-flow__node {
+  transition: opacity 160ms ease;
+}
+.code-canvas .react-flow__node.cv-dim {
+  opacity: 0.32;
+}
+.code-canvas .react-flow__node:focus-visible {
+  outline: none;
+}
+.code-canvas .cv-handle {
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+  pointer-events: none;
+}
+
+/* Edges: calls are solid, imports dashed; the selection's are amber and on top. */
+.code-canvas .react-flow__edge-path {
+  transition: stroke 160ms ease, opacity 160ms ease;
+}
+.code-canvas .cv-imports .react-flow__edge-path {
+  stroke-dasharray: 5 4;
+}
+.code-canvas .cv-hot .react-flow__edge-path {
+  stroke: var(--cv-edge-hot);
+  stroke-width: 1.75;
+}
+.code-canvas .cv-dimedge {
+  opacity: 0.18;
+}
+.code-canvas .react-flow__edge-text {
+  font: 500 10.5px ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.code-canvas .cv-hot .react-flow__edge-text {
+  fill: var(--cv-edge-hot);
+}
+
+/* The minimap takes each node's family. */
+.code-canvas .react-flow__minimap {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.code-canvas .react-flow__minimap-node {
+  fill: var(--cv-tone, var(--cv-file));
+  stroke: none;
+}
+.code-canvas .react-flow__minimap-node.cv-mm-frame {
+  fill: color-mix(in oklab, var(--cv-tone) 14%, transparent);
+}

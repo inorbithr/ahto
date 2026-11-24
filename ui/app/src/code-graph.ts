@@ -1,0 +1,509 @@
+// The Canvas lens's code graph (atlas/prd/0002-ahto-ui-code-browser.md, chunk 29), written for ahto on
+// 2026-11-24. Pure, so test/code-graph.test.ts checks it on its own: the SQL the lens sends through RunQuery
+// over the lake's parse tables (src/lake/parse.go: tree_files, symbols, calls, imports, blob_contents), the
+// rules that resolve a call to the symbol it names, the board document, how edges roll up to the nodes on
+// the board, and the layout (dagre, as the Mac app's Canvas uses, folders and files laid out inside their
+// frames).
+//
+// Resolving calls. The lake says how each call was resolved; the graph follows only what it can name:
+//   same_file    target_symbol_idx is a symbol in the same file.
+//   none         a bare call (no qualifier) in the package: a function or type of that name in the same folder.
+//   import       a call through an import of this module (go.mod's module path): a function or type of that
+//                name in the imported folder.
+//   local, predeclared and calls through values or methods need types to resolve; they are counted, not drawn.
+import { Graph, layout } from "@dagrejs/dagre";
+
+// ── Ids ──────────────────────────────────────────────────────────────────────
+
+export type NodeKind = "package" | "file" | "symbol" | "note";
+
+/** A folder (a Go package), a file, a symbol in a file (`Type.Method` for a method), a note. */
+export const pkgId = (dir: string) => `p:${dir}`;
+export const fileId = (path: string) => `f:${path}`;
+export const symId = (path: string, qual: string) => `s:${path}#${qual}`;
+export const qualOf = (name: string, container?: string | null) => (container ? `${container}.${name}` : name);
+
+export type Ref =
+  | { kind: "package"; dir: string }
+  | { kind: "file"; path: string }
+  | { kind: "symbol"; path: string; qual: string }
+  | { kind: "note"; id: string };
+
+export function refOf(id: string): Ref {
+  if (id.startsWith("p:")) return { kind: "package", dir: id.slice(2) };
+  if (id.startsWith("f:")) return { kind: "file", path: id.slice(2) };
+  if (id.startsWith("s:")) {
+    const at = id.indexOf("#");
+    return { kind: "symbol", path: id.slice(2, at), qual: id.slice(at + 1) };
+  }
+  return { kind: "note", id };
+}
+
+export const dirOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
+export const baseOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+
+/** The node one level up: a symbol's file, a file's folder. Folders and notes stand on the board itself. */
+export function parentId(id: string): string | null {
+  const r = refOf(id);
+  return r.kind === "symbol" ? fileId(r.path) : r.kind === "file" ? pkgId(dirOf(r.path)) : null;
+}
+
+/** The folder a node's code is in. */
+export function dirOfId(id: string): string | null {
+  const r = refOf(id);
+  return r.kind === "package" ? r.dir : r.kind === "note" ? null : dirOf(r.path);
+}
+
+// ── SQL ──────────────────────────────────────────────────────────────────────
+
+/** A string as an SQL literal. */
+export const lit = (s: string) => `'${s.replace(/'/g, "''")}'`;
+const list = (xs: readonly string[]) => (xs.length ? xs.map(lit).join(", ") : "NULL");
+
+/** The files at a commit, each with its folder. */
+const filesAt = (commit: string) =>
+  `f AS (SELECT tf.path, tf.oid, CASE WHEN strpos(tf.path, '/') > 0 THEN regexp_extract(tf.path, '^(.*)/[^/]*$', 1) ELSE '' END AS dir ` +
+  `FROM commits c JOIN tree_files tf ON tf.tree_oid = c.tree_oid WHERE c.commit_oid = ${lit(commit)} AND tf.kind IN ('file', 'exec'))`;
+
+/** The kinds a bare or imported name can call or convert to: never a method or a field. */
+const NAMED = "('function', 'type', 'struct', 'interface', 'constant', 'variable')";
+
+/** The folder an import names inside the module, or NULL when it is outside it. */
+const importDir = (col: string, mod: string) =>
+  mod
+    ? `CASE WHEN ${col} = ${lit(mod)} THEN '' WHEN starts_with(${col}, ${lit(mod + "/")}) THEN substr(${col}, ${mod.length + 2}) END`
+    : "NULL";
+
+/** go.mod at the root, for the module path. */
+export const moduleSql = (commit: string) =>
+  `WITH ${filesAt(commit)} SELECT b.text FROM f JOIN blob_contents b ON b.blob_oid = f.oid WHERE f.path = 'go.mod' LIMIT 1`;
+
+/** The module path go.mod declares, "" when there is none. */
+export function moduleOf(gomod: string): string {
+  const m = /^\s*module\s+("?)([^\s"]+)\1/m.exec(gomod);
+  return m ? m[2] : "";
+}
+
+export const SYMBOL_COLUMNS = ["path", "kind", "name", "container", "start_line", "end_line", "exported", "signature", "doc"] as const;
+
+/** Every symbol of these files, in file order. */
+export const symbolsSql = (commit: string, paths: readonly string[]) =>
+  `WITH ${filesAt(commit)} SELECT f.path, s.kind, s.name, s.container, s.start_line, s.end_line, s.exported, s.signature, s.doc ` +
+  `FROM f JOIN symbols s ON s.blob_oid = f.oid WHERE f.path IN (${list(paths)}) ORDER BY f.path, s.idx`;
+
+/** The calls between code in these folders, resolved to the symbols they name, counted per pair. The caller
+ *  is NULL for a call outside any function (a package variable's value). */
+export function edgesSql(commit: string, mod: string, dirs: readonly string[]): string {
+  const imp = importDir("k.import_path", mod);
+  return (
+    `WITH ${filesAt(commit)}, ` +
+    `k AS (SELECT f.path, f.dir, k.* FROM f JOIN calls k ON k.blob_oid = f.oid WHERE f.dir IN (${list(dirs)}) AND k.resolution IN ('same_file', 'none', 'import') AND k.callee <> ''), ` +
+    `d AS (SELECT f.path, f.dir, s.name, s.container FROM f JOIN symbols s ON s.blob_oid = f.oid WHERE f.dir IN (${list(dirs)}) AND s.container IS NULL AND s.kind IN ${NAMED}), ` +
+    `t AS (` +
+    `SELECT k.path, k.blob_oid, k.caller_idx, k.path AS tp, s.container AS tc, s.name AS tn FROM k JOIN symbols s ON s.blob_oid = k.blob_oid AND s.idx = k.target_symbol_idx WHERE k.resolution = 'same_file' ` +
+    `UNION ALL SELECT k.path, k.blob_oid, k.caller_idx, d.path, d.container, d.name FROM k JOIN d ON d.dir = k.dir AND d.name = k.callee WHERE k.resolution = 'none' AND coalesce(k.qualifier, '') = '' ` +
+    `UNION ALL SELECT k.path, k.blob_oid, k.caller_idx, d.path, d.container, d.name FROM k JOIN d ON d.dir = ${imp} AND d.name = k.callee WHERE k.resolution = 'import') ` +
+    `SELECT t.path AS fp, cs.container AS fc, cs.name AS fn, t.tp, t.tc, t.tn, count(*) AS n ` +
+    `FROM t LEFT JOIN symbols cs ON cs.blob_oid = t.blob_oid AND cs.idx = t.caller_idx GROUP BY ALL`
+  );
+}
+
+/** The folders of this module that files in these folders import. */
+export const importsSql = (commit: string, mod: string, dirs: readonly string[]) =>
+  `WITH ${filesAt(commit)}, i AS (SELECT f.path, ${importDir("i.path", mod)} AS target FROM f JOIN imports i ON i.blob_oid = f.oid WHERE f.dir IN (${list(dirs)})) ` +
+  `SELECT DISTINCT path, target FROM i WHERE target IS NOT NULL AND target <> regexp_extract(path, '^(.*)/[^/]*$', 1) ORDER BY path, target`;
+
+/** The files of the whole commit that import this folder. */
+export const importersSql = (commit: string, mod: string, dir: string) =>
+  `WITH ${filesAt(commit)} SELECT DISTINCT f.path FROM f JOIN imports i ON i.blob_oid = f.oid WHERE i.path = ${lit(mod && dir ? `${mod}/${dir}` : mod)} ORDER BY f.path LIMIT 500`;
+
+/** The symbol `qual` of `path` in a query: its blob and index. */
+const meOf = (path: string, qual: string) => {
+  const dot = qual.indexOf(".");
+  const [container, name] = dot < 0 ? ["", qual] : [qual.slice(0, dot), qual.slice(dot + 1)];
+  return {
+    name,
+    container,
+    cte: `me AS (SELECT s.blob_oid, s.idx FROM f JOIN symbols s ON s.blob_oid = f.oid WHERE f.path = ${lit(path)} AND s.name = ${lit(name)} AND coalesce(s.container, '') = ${lit(container)} LIMIT 1)`,
+  };
+};
+
+/** Who calls the symbol, across the whole commit: per calling symbol (NULL outside any function), how many
+ *  times and the first line. A method is found only through calls in its own file the lake resolved. */
+export function callersSql(commit: string, mod: string, path: string, qual: string): string {
+  const me = meOf(path, qual);
+  const dir = dirOf(path);
+  const parts = [
+    `SELECT f.path, k.blob_oid, k.caller_idx, k.start_line FROM f JOIN calls k ON k.blob_oid = f.oid JOIN me ON me.blob_oid = k.blob_oid AND k.target_symbol_idx = me.idx WHERE k.resolution = 'same_file'`,
+  ];
+  if (!me.container) {
+    parts.push(
+      `SELECT f.path, k.blob_oid, k.caller_idx, k.start_line FROM f JOIN calls k ON k.blob_oid = f.oid WHERE f.dir = ${lit(dir)} AND f.path <> ${lit(path)} AND k.resolution = 'none' AND coalesce(k.qualifier, '') = '' AND k.callee = ${lit(me.name)}`,
+    );
+    if (mod)
+      parts.push(
+        `SELECT f.path, k.blob_oid, k.caller_idx, k.start_line FROM f JOIN calls k ON k.blob_oid = f.oid WHERE k.resolution = 'import' AND k.import_path = ${lit(dir ? `${mod}/${dir}` : mod)} AND k.callee = ${lit(me.name)}`,
+      );
+  }
+  return (
+    `WITH ${filesAt(commit)}, ${me.cte}, k AS (${parts.join(" UNION ALL ")}) ` +
+    `SELECT k.path, cs.kind, cs.container, cs.name, min(k.start_line) AS line, count(*) AS n FROM k ` +
+    `LEFT JOIN symbols cs ON cs.blob_oid = k.blob_oid AND cs.idx = k.caller_idx GROUP BY ALL ORDER BY n DESC, k.path LIMIT 300`
+  );
+}
+
+/** What the symbol calls: each callee as the lake has it, with the symbol it resolves to when the rules
+ *  above name one (tp is NULL otherwise), how many times and the first line. */
+export function calleesSql(commit: string, mod: string, path: string, qual: string): string {
+  const me = meOf(path, qual);
+  return (
+    `WITH ${filesAt(commit)}, ${me.cte}, ` +
+    `k AS (SELECT f.dir, k.* FROM f JOIN calls k ON k.blob_oid = f.oid JOIN me ON me.blob_oid = k.blob_oid AND k.caller_idx = me.idx WHERE k.callee <> ''), ` +
+    `d AS (SELECT f.path, f.dir, s.kind, s.name FROM f JOIN symbols s ON s.blob_oid = f.oid WHERE s.container IS NULL AND s.kind IN ${NAMED}) ` +
+    `SELECT k.callee, k.qualifier, k.import_path, k.resolution, ` +
+    `CASE WHEN sf.name IS NOT NULL THEN ${lit(path)} ELSE coalesce(nd.path, im.path) END AS tp, ` +
+    `CASE WHEN sf.name IS NOT NULL THEN sf.container END AS tc, coalesce(sf.name, nd.name, im.name) AS tn, coalesce(sf.kind, nd.kind, im.kind) AS tk, ` +
+    `count(*) AS n, min(k.start_line) AS line FROM k ` +
+    `LEFT JOIN symbols sf ON k.resolution = 'same_file' AND sf.blob_oid = k.blob_oid AND sf.idx = k.target_symbol_idx ` +
+    `LEFT JOIN d nd ON k.resolution = 'none' AND coalesce(k.qualifier, '') = '' AND nd.dir = k.dir AND nd.name = k.callee ` +
+    `LEFT JOIN d im ON k.resolution = 'import' AND im.dir = ${importDir("k.import_path", mod)} AND im.name = k.callee ` +
+    `GROUP BY ALL ORDER BY tp NULLS LAST, n DESC LIMIT 300`
+  );
+}
+
+// ── Rows ─────────────────────────────────────────────────────────────────────
+
+type Row = readonly unknown[];
+const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String(v));
+const int = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" && v ? Number(v) : 0);
+
+export type Sym = {
+  path: string;
+  kind: string;
+  name: string;
+  container: string;
+  qual: string;
+  line: number;
+  end: number;
+  exported: boolean;
+  signature: string;
+  doc: string;
+};
+
+export const symbolsFrom = (rows: readonly Row[]): Sym[] =>
+  rows.map((r) => ({
+    path: str(r[0]),
+    kind: str(r[1]),
+    name: str(r[2]),
+    container: str(r[3]),
+    qual: qualOf(str(r[2]), str(r[3])),
+    line: int(r[4]),
+    end: int(r[5]),
+    exported: r[6] === true,
+    signature: str(r[7]),
+    doc: str(r[8]),
+  }));
+
+export type EdgeKind = "calls" | "imports";
+/** An edge between two nodes of the graph, with how many calls or imports it stands for. */
+export type GraphEdge = { from: string; to: string; kind: EdgeKind; n: number };
+
+/** edgesSql's rows: symbol to symbol, or file to symbol for a call outside any function. */
+export const callEdgesFrom = (rows: readonly Row[]): GraphEdge[] =>
+  rows.map((r) => ({
+    from: r[2] ? symId(str(r[0]), qualOf(str(r[2]), str(r[1]))) : fileId(str(r[0])),
+    to: symId(str(r[3]), qualOf(str(r[5]), str(r[4]))),
+    kind: "calls",
+    n: int(r[6]) || 1,
+  }));
+
+/** importsSql's rows: a file to the folder it imports. */
+export const importEdgesFrom = (rows: readonly Row[]): GraphEdge[] =>
+  rows.map((r) => ({ from: fileId(str(r[0])), to: pkgId(str(r[1])), kind: "imports", n: 1 }));
+
+export type Caller = { path: string; kind: string; qual: string; line: number; n: number };
+export const callersFrom = (rows: readonly Row[]): Caller[] =>
+  rows.map((r) => ({ path: str(r[0]), kind: str(r[1]), qual: r[3] ? qualOf(str(r[3]), str(r[2])) : "", line: int(r[4]), n: int(r[5]) }));
+
+export type Callee = {
+  callee: string;
+  qualifier: string;
+  importPath: string;
+  resolution: string;
+  /** The symbol it resolves to, when it does. */
+  to: { path: string; qual: string; kind: string } | null;
+  n: number;
+  line: number;
+};
+export const calleesFrom = (rows: readonly Row[]): Callee[] =>
+  rows.map((r) => ({
+    callee: str(r[0]),
+    qualifier: str(r[1]),
+    importPath: str(r[2]),
+    resolution: str(r[3]),
+    to: r[4] ? { path: str(r[4]), qual: qualOf(str(r[6]), str(r[5])), kind: str(r[7]) } : null,
+    n: int(r[8]) || 1,
+    line: int(r[9]),
+  }));
+
+// ── The board ────────────────────────────────────────────────────────────────
+
+/** One thing on the board. x and y are kept only once it was moved by hand (pinned), relative to the frame it
+ *  sits in; everything else is laid out. A folder or file with its children on the board is a frame; folded, it
+ *  hides them and their edges come to it. */
+export type BoardItem = {
+  id: string;
+  x?: number;
+  y?: number;
+  pinned?: boolean;
+  folded?: boolean;
+  /** A note's text. */
+  text?: string;
+  /** A symbol's kind and line, so it draws before its file's symbols are read. */
+  sk?: string;
+  line?: number;
+};
+
+/** The board, in the shape of the Mac app's Canvas documents (`iohr.canvas` version 3: items, links, threads).
+ *  Its code items (p:, f:, s: ids) are this lens's own until iohr-mac's schema takes them. */
+export type Board = {
+  schema: "iohr.canvas";
+  version: 3;
+  canvas_id: string;
+  repo: string;
+  direction: "LR" | "TB";
+  items: BoardItem[];
+  links: [];
+  threads: [];
+};
+
+export const newBoard = (repo: string, id = `cnv_${Date.now().toString(36)}`): Board => ({
+  schema: "iohr.canvas",
+  version: 3,
+  canvas_id: id,
+  repo,
+  direction: "LR",
+  items: [],
+  links: [],
+  threads: [],
+});
+
+/** A stored board, or the first board's notes and pins (`ahto.canvas.<repo>`, a list of note, file and folder
+ *  cards) carried over; anything unreadable is a new board. */
+export function readBoard(repo: string, raw: string | null, old: string | null): Board {
+  try {
+    const v = raw ? (JSON.parse(raw) as Partial<Board>) : null;
+    if (v && v.schema === "iohr.canvas" && Array.isArray(v.items))
+      return { ...newBoard(repo, v.canvas_id), direction: v.direction === "TB" ? "TB" : "LR", items: v.items.filter((i) => i && typeof i.id === "string") };
+  } catch {
+    /* a new board */
+  }
+  const b = newBoard(repo);
+  try {
+    const items: unknown = old ? JSON.parse(old) : [];
+    if (Array.isArray(items))
+      for (const i of items as { id?: string; kind?: string; text?: string }[]) {
+        if (i.kind === "note") b.items.push({ id: `n:${i.id ?? b.items.length}`, text: i.text ?? "" });
+        else if (i.kind === "file" && i.text) b.items.push({ id: fileId(i.text) });
+        else if (i.kind === "folder") b.items.push({ id: pkgId(i.text ?? "") });
+      }
+  } catch {
+    /* nothing to carry */
+  }
+  return b;
+}
+
+/** Adds what is not on the board yet. */
+export function addItems(b: Board, items: readonly BoardItem[]): Board {
+  const have = new Set(b.items.map((i) => i.id));
+  const add = items.filter((i) => !have.has(i.id) && (have.add(i.id), true));
+  return add.length ? { ...b, items: [...b.items, ...add] } : b;
+}
+
+/** Removes the nodes and everything inside them. */
+export function removeItems(b: Board, ids: readonly string[]): Board {
+  const gone = new Set(ids);
+  const inside = (id: string): boolean => {
+    for (let p = parentId(id); p; p = parentId(p)) if (gone.has(p)) return true;
+    return false;
+  };
+  return { ...b, items: b.items.filter((i) => !gone.has(i.id) && !inside(i.id)) };
+}
+
+export const patchItem = (b: Board, id: string, patch: Partial<BoardItem>): Board => ({
+  ...b,
+  items: b.items.map((i) => (i.id === id ? { ...i, ...patch } : i)),
+});
+
+/** The nodes to draw: what is on the board and not inside a folded frame. A node's frame is its nearest
+ *  ancestor on the board, so a symbol sits straight in its folder's frame when its file is not there. */
+export function visibleOf(b: Board): { items: BoardItem[]; frameOf: Map<string, string>; frames: Set<string> } {
+  const on = new Map(b.items.map((i) => [i.id, i]));
+  const frameOf = new Map<string, string>();
+  const hidden = (id: string) => {
+    for (let p = parentId(id); p; p = parentId(p)) if (on.get(p)?.folded) return true;
+    return false;
+  };
+  const items = b.items.filter((i) => !hidden(i.id));
+  for (const i of items)
+    for (let p = parentId(i.id); p; p = parentId(p))
+      if (on.has(p)) {
+        frameOf.set(i.id, p);
+        break;
+      }
+  return { items, frameOf, frames: new Set(frameOf.values()) };
+}
+
+/** Edges between the drawn nodes: each end goes up to the nearest node on the board (a call between two
+ *  functions of files that are only on the board as files is a call between those files), the ones that end
+ *  where they start are dropped and the rest counted together. */
+export function rollUp(edges: readonly GraphEdge[], drawn: ReadonlySet<string>): GraphEdge[] {
+  const up = (id: string) => {
+    for (let p: string | null = id; p; p = parentId(p)) if (drawn.has(p)) return p;
+    return null;
+  };
+  const out = new Map<string, GraphEdge>();
+  for (const e of edges) {
+    const from = up(e.from);
+    const to = up(e.to);
+    if (!from || !to || from === to) continue;
+    // A node inside a frame drawn to the frame itself says nothing the frame does not.
+    if (parentId(from) === to || parentId(to) === from) continue;
+    const key = `${e.kind}\u0000${from}\u0000${to}`;
+    const had = out.get(key);
+    if (had) had.n += e.n;
+    else out.set(key, { from, to, kind: e.kind, n: e.n });
+  }
+  return [...out.values()];
+}
+
+// ── Layout ───────────────────────────────────────────────────────────────────
+
+export type Size = { w: number; h: number };
+export type Placed = { id: string; x: number; y: number; w: number; h: number; parent?: string };
+
+/** A frame's header and padding around what it holds. */
+export const FRAME_HEAD = 34;
+export const FRAME_PAD = 16;
+/** Gaps between cards packed in rows, and how much wider than tall those rows aim to be. */
+const GAP_X = 22;
+const GAP_Y = 18;
+const SHELF_ASPECT = 2.2;
+
+/** Lays the board out the way the Mac's Canvas does (dagre: layers, fewest crossings), inside out: what each
+ *  frame holds first, so the frame has a size, then the frames and nodes around them. Positions are top-left,
+ *  relative to the frame a node sits in. Pinned nodes keep where they were put. */
+export function layoutBoard(
+  items: readonly BoardItem[],
+  frameOf: ReadonlyMap<string, string>,
+  edges: readonly GraphEdge[],
+  sizeOf: (id: string) => Size,
+  direction: "LR" | "TB" = "LR",
+): Map<string, Placed> {
+  const kids = new Map<string, BoardItem[]>();
+  for (const i of items) {
+    const f = frameOf.get(i.id) ?? "";
+    kids.set(f, [...(kids.get(f) ?? []), i]);
+  }
+  const placed = new Map<string, Placed>();
+  const sizes = new Map<string, Size>();
+  /** The child of `frame` that holds `id` (itself or a frame around it). */
+  const childIn = (frame: string, id: string): string | null => {
+    for (let p: string | undefined = id; p; p = frameOf.get(p)) if ((frameOf.get(p) ?? "") === frame) return p;
+    return null;
+  };
+  const place = (frame: string): Size => {
+    const list = kids.get(frame) ?? [];
+    for (const i of list) sizes.set(i.id, kids.has(i.id) ? place(i.id) : sizeOf(i.id));
+    // What is linked inside this frame goes through dagre; what is not would all land in one rank (a single
+    // tall column), so it is packed in rows under the linked part instead.
+    const links: [string, string][] = [];
+    for (const e of edges) {
+      const a = childIn(frame, e.from);
+      const b = childIn(frame, e.to);
+      if (a && b && a !== b) links.push([a, b]);
+    }
+    const linked = new Set(links.flat());
+    const auto = new Map<string, { x: number; y: number }>();
+    let top = 0;
+    let wide = 0;
+    if (linked.size) {
+      const g = new Graph({ multigraph: false });
+      g.setGraph({ rankdir: direction, nodesep: 22, ranksep: 56, edgesep: 12, marginx: 0, marginy: 0 });
+      g.setDefaultEdgeLabel(() => ({}));
+      for (const i of list) {
+        if (!linked.has(i.id)) continue;
+        const s = sizes.get(i.id)!;
+        g.setNode(i.id, { width: s.w, height: s.h });
+      }
+      for (const [a, b] of links) g.setEdge(a, b);
+      layout(g);
+      for (const i of list) {
+        if (!linked.has(i.id)) continue;
+        const n = g.node(i.id);
+        const s = sizes.get(i.id)!;
+        auto.set(i.id, { x: n.x - s.w / 2, y: n.y - s.h / 2 });
+        top = Math.max(top, n.y + s.h / 2);
+        wide = Math.max(wide, n.x + s.w / 2);
+      }
+      top += GAP_Y * 2;
+    }
+    const loose = list.filter((i) => !linked.has(i.id));
+    if (loose.length) {
+      const area = loose.reduce((a, i) => a + (sizes.get(i.id)!.w + GAP_X) * (sizes.get(i.id)!.h + GAP_Y), 0);
+      const most = Math.max(...loose.map((i) => sizes.get(i.id)!.w));
+      const row = Math.max(wide, most, Math.sqrt(area * SHELF_ASPECT));
+      let x = 0;
+      let y = top;
+      let tall = 0;
+      for (const i of loose) {
+        const s = sizes.get(i.id)!;
+        if (x > 0 && x + s.w > row) {
+          x = 0;
+          y += tall + GAP_Y;
+          tall = 0;
+        }
+        auto.set(i.id, { x, y });
+        x += s.w + GAP_X;
+        tall = Math.max(tall, s.h);
+      }
+    }
+    let right = 0;
+    let bottom = 0;
+    for (const i of list) {
+      const s = sizes.get(i.id)!;
+      const pin = i.pinned && i.x !== undefined && i.y !== undefined ? { x: i.x, y: i.y } : null;
+      const at = auto.get(i.id)!;
+      const inset = frame ? { x: FRAME_PAD, y: FRAME_HEAD } : { x: 0, y: 0 };
+      const x = pin ? pin.x : at.x + inset.x;
+      const y = pin ? pin.y : at.y + inset.y;
+      placed.set(i.id, { id: i.id, x, y, w: s.w, h: s.h, parent: frame || undefined });
+      right = Math.max(right, x + s.w);
+      bottom = Math.max(bottom, y + s.h);
+    }
+    return { w: Math.max(right + FRAME_PAD, 220), h: Math.max(bottom + FRAME_PAD, FRAME_HEAD + 40) };
+  };
+  place("");
+  return placed;
+}
+
+// ── Picking ──────────────────────────────────────────────────────────────────
+
+/** The symbols of a file worth a node when it is opened: its functions, types and methods, exported first,
+ *  in file order, up to `max`. */
+export function pickSymbols(syms: readonly Sym[], max = 24): Sym[] {
+  const worth = syms.filter((s) => ["function", "method", "type", "struct", "interface"].includes(s.kind));
+  const ranked = [...worth.filter((s) => s.exported), ...worth.filter((s) => !s.exported)].slice(0, max);
+  const keep = new Set(ranked);
+  return worth.filter((s) => keep.has(s));
+}
+
+/** The kind's colour family, the Mac's Explore → Code palette: a function, a method, a type, a test. */
+export function toneOf(kind: string, path = ""): "unit" | "file" | "function" | "method" | "type" | "test" | "note" {
+  if (kind === "package") return "unit";
+  if (kind === "file") return /_test\.go$|\.test\.[jt]sx?$|_test\.py$/.test(path) ? "test" : "file";
+  if (kind === "note") return "note";
+  if (kind === "method" || kind === "interface_method") return "method";
+  if (kind === "function") return /(^|\/)[^/]*_test\.go$/.test(path) ? "test" : "function";
+  return "type";
+}
