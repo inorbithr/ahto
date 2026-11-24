@@ -1274,3 +1274,53 @@ and the UI's add form offered one hour.
 - A running server picks the default up only after a restart.
 - The UI add form still defaults to one hour; the UI session was told to use 5 minutes.
 
+
+## Add a repository with sync off, and no email address in query answers (built 2026-11-24)
+
+Asked (owner, 2026-11-24, relayed by the UI session): "there's no way to add a repository
+with sync turned off. there should be". The UI session also asked (2026-11-24) that the
+server stop RunQuery from returning email addresses, since the client-side mask in
+`ui/app/src/query-data.ts` hides them only on the page, not in the API.
+
+Found:
+
+- `AddRepositoryRequest` had no interval: every added repository got the lake default.
+  `syncer.AddRequest.Interval` (a `*time.Duration`) already told "not given" from "0, off".
+- RunQuery (`POST /v1/source/query`), the Arrow query route (`src/source/arrow.go`) and
+  WASM functions' SQL (`src/source/function.go`) all reach the lake through
+  `query.Engine.limited` (`src/query/workbench.go`). Any of them answered
+  `commits.author_email`, `committer_email`, `tags.tagger_email`,
+  `path_changes.author_email` and the raw person blobs (`author_raw`, `committer_raw`,
+  `tagger_raw`) to any caller.
+
+Decided and built:
+
+- `optional int64 sync_interval_seconds = 6` on `AddRepositoryRequest`: absent is the lake
+  default (`lake.sync_interval`), 0 is off, else 60 to 2592000 seconds, as
+  `SetSyncSchedule` takes it. `AddRepository` passes it as `AddRequest.Interval` only when
+  present. Test: `TestSyncRoutes` adds with `"sync_interval_seconds": 0` and checks the
+  repository lists with no interval and no next sync.
+- `limited` now runs `DESCRIBE` on the client's SELECT and selects each column through
+  `masked`:
+  - VARCHAR has every address replaced by `[email hidden]`, using the UI's pattern in RE2.
+  - VARCHAR[] has the same replacement in each item.
+  - A BLOB holding an `@` byte becomes NULL.
+  - A type that cannot hold text (numbers, times, booleans, UUID) passes unchanged.
+  - Any other value whose text holds an address (struct, map, JSON) becomes NULL.
+  - Column names and order are kept.
+- Tests:
+  - `TestSelectReadOnly` covers columns, aliases, window lists, structs, maps, text with an
+    address, raw blobs, `SELECT *` on commits, tags and path_changes, and the Arrow reader
+    when built with `duckdb_arrow`.
+  - `TestWorkbenchRoutes` checks the same over REST.
+
+Not done, on purpose:
+
+- The mask reads the answer, not the question. SQL that changes an address before it
+  leaves still reveals it: `hex(author_email)`, `replace(author_email, '@', ' ')`, or
+  comparisons that test it one character at a time.
+- A hard guarantee needs the views themselves to hold no address. That would also change
+  GetCommit, Blame and Owners, which still return author emails. It is the owner's
+  decision.
+- The UI keeps its own mask until it chooses to drop it.
+- `DescribeLake` (a sentence per table and column), asked by the UI session, is not built.
