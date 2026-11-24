@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { initials } from "../src/format.ts";
-import { childOf, churn, fillMonths, groupUnder, languageMix, languageOf, monthBuckets, monthsBetween, outlineOf, treemap, upkeep } from "../src/workbench-data.ts";
+import { childOf, churn, fillMonths, groupUnder, languageMix, languageOf, monthBuckets, monthsBetween, outlineOf, stopAt, stopsOf, treemap, upkeep } from "../src/workbench-data.ts";
 
 const at = (s: string) => Date.parse(s);
 
@@ -105,4 +105,19 @@ test("outlineOf skips Markdown headings inside a fence and knows nothing of plai
 test("outlineOf for Markdown is the renderer's contents: setext and unspaced headings, front matter skipped", () => {
   const md = "---\ntitle: x\n---\nGo ESL\n====\n\n###Introduction\n```\n# not one\n```\n";
   assert.deepEqual(outlineOf(md, "markdown").map((s) => `${s.kind} ${s.name} ${s.line}`), ["h1 Go ESL 4", "h3 Introduction 7"]);
+});
+
+test("stopsOf keeps each month's newest commit, oldest month first, and stopAt finds the path as it stood", () => {
+  const s = stopsOf([
+    { commit: "e", time: at("2024-03-02T00:00:00Z") },
+    { commit: "d", time: at("2024-03-20T00:00:00Z") }, // later in time though older in the history
+    { commit: "c", time: at("2024-01-31T23:00:00Z") },
+    { commit: "b", time: at("2024-01-05T00:00:00Z") },
+    { commit: "z", time: 0 },
+  ]);
+  assert.deepEqual(s.map((x) => `${new Date(x.month).toISOString().slice(0, 7)}:${x.commit}`), ["2024-01:c", "2024-03:d"]);
+  assert.equal(stopAt(s, at("2024-02-01T00:00:00Z"))?.commit, "c");
+  assert.equal(stopAt(s, at("2024-03-01T00:00:00Z"))?.commit, "d");
+  assert.equal(stopAt(s, at("2023-12-01T00:00:00Z"))?.commit, "c");
+  assert.equal(stopAt([], 0), undefined);
 });

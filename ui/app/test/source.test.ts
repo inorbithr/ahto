@@ -7,6 +7,8 @@ import {
   addHistoryPage,
   fileRows,
   runQuery,
+  search,
+  SearchKind,
   unserved,
   clearSourceCache,
   commitOf,
@@ -217,4 +219,49 @@ test("fileRows reads ListFileStats when served and walks GetTree when the route 
   assert.deepEqual(stats.files[0], { path: "hello/go.mod", size: 44, lines: 4, language: "Go Module", commits: 2, authors: 1, last: Date.UTC(2026, 10, 20, 10) });
   const q = await runQuery("SELECT 1");
   assert.deepEqual(q, { columns: ["n", "who"], rows: [[3, "Gopher"], [null, { a: 1 }]], truncated: true });
+});
+
+test("search: kinds go as repeated enum names, hits parse by kind, nothing is kept", async () => {
+  const asked: string[] = [];
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    asked.push(String(input));
+    const body = {
+      groups: [
+        { kind: "SEARCH_KIND_SYMBOL", total: "2", hits: [{ repo: REPO, commit: C, symbol: { name: "Reverse", kind: "function", container: "reverse", path: "hello/reverse/reverse.go", start_line: 6 } }] },
+        { kind: "SEARCH_KIND_COMMIT", total: "1", hits: [{ repo: REPO, commit: C, commit_hit: { oid: C, subject: "hello: reverse", author_name: "Gopher", author_time: "2026-11-20T10:00:00Z" } }] },
+        { kind: "SEARCH_KIND_CODE", total: "40", more: true, hits: [{ repo: REPO, commit: C, code: { path: "hello/hello.go", line: 9, text: "\treverse.String(s)", ranges: [{ start: 1, end: 8 }] } }] },
+      ],
+    };
+    return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  const r = await search("reverse", REPO, [SearchKind.SYMBOL, SearchKind.COMMIT, SearchKind.CODE]);
+  assert.equal(asked[0], `/api/v1/source/search?text=reverse&repo=${encodeURIComponent(REPO)}&kinds=SEARCH_KIND_SYMBOL&kinds=SEARCH_KIND_COMMIT&kinds=SEARCH_KIND_CODE&limit=8`);
+  const [sym, com, code] = r.groups;
+  assert.equal(sym!.kind, SearchKind.SYMBOL);
+  assert.equal(sym!.hits[0]!.hit.case, "symbol");
+  assert.equal(sym!.hits[0]!.hit.case === "symbol" && sym!.hits[0]!.hit.value.startLine, 6);
+  assert.equal(com!.hits[0]!.hit.case === "commitHit" && com!.hits[0]!.hit.value.authorName, "Gopher");
+  assert.equal(code!.more, true);
+  assert.equal(Number(code!.total), 40);
+  assert.deepEqual(code!.hits[0]!.hit.case === "code" && code!.hits[0]!.hit.value.ranges.map((x) => [x.start, x.end]), [[1, 8]]);
+  // A crawl changes the answer: the same words are asked again.
+  await search("reverse", REPO, [SearchKind.SYMBOL, SearchKind.COMMIT, SearchKind.CODE]);
+  assert.equal(asked.length, 2);
+  // Every kind when none is named, the whole lake when no repository is.
+  await search("x");
+  assert.equal(asked[2], "/api/v1/source/search?text=x&limit=8");
+
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ code: "not_found", message: "no route matches the path" }), { status: 404, headers: { "content-type": "application/json" } })) as typeof fetch;
+  const before = asked.length;
+  await assert.rejects(search("x"), (e: Error) => unserved(e));
+  // A lake without Search is not asked on every key: the next words fail at once, as unserved.
+  let again = 0;
+  globalThis.fetch = (async () => (again++, new Response("{}", { status: 200 }))) as typeof fetch;
+  await assert.rejects(search("xy"), (e: Error) => unserved(e));
+  assert.equal(again, 0);
+  assert.equal(asked.length, before);
+  clearSourceCache();
+  await search("xy");
+  assert.equal(again, 1);
 });

@@ -2,17 +2,18 @@
 // people, repositories and pages by name, and turns the words into plain-language questions that answer in the
 // Query lens with their SQL shown. SQL stays the advanced path: typed SQL is offered as "Run this SQL", and
 // Home's box has a SQL side. The ⌘K dialog (at the lake and in a repository) and Home's box are all this.
-// Written for ahto on 2026-11-24. Files come from FindFiles, people from ListAuthors (no email is ever shown),
-// questions from search.ts. Symbols and text inside files come with the lake's Search call (asked of the backend).
+// Written for ahto on 2026-11-24. Symbols, commits, lines of code and (at the lake) files come from the lake's
+// Search; a repository's files from FindFiles, people from ListAuthors (no email is ever shown), questions from
+// search.ts. While a lake does not serve Search yet, files come from FindFiles in every repository instead.
 import { cn } from "@inorbithr/ui/frame/cn";
-import { CircleHelp, File, FolderGit2, Search, TerminalSquare } from "lucide-react";
+import { Braces, CircleHelp, File, FolderGit2, GitCommitHorizontal, Search, TerminalSquare, TextSearch } from "lucide-react";
 import { type FormEvent, useEffect, useId, useMemo, useState } from "react";
 import { formatCode, overviewOf, sqlHref } from "../code-route.ts";
 import { useLoad } from "../api.ts";
 import { hotSpotsOf, latestOf, mergePeople, peopleFrom, peopleOf, type Person, type RepoLake } from "../lake-data.ts";
 import { Avatar } from "../parts.tsx";
-import { aboutPerson, looksLikeSql, pathScore, questionsFor, score, splitPath, suggestions, type Question, type QuestionContext } from "../search.ts";
-import { findFiles, listAuthors, listRepositories, unserved } from "../source.ts";
+import { aboutPerson, countsText, lineAround, looksLikeSql, pathScore, questionsFor, score, splitPath, suggestions, type Count, type Question, type QuestionContext } from "../search.ts";
+import { SearchKind, findFiles, listAuthors, listRepositories, search, unserved, type SearchGroup, type SearchHit, type SearchResponse } from "../source.ts";
 import { useSourceLoad } from "./code.tsx";
 import { CHIP, Seg, plural, useLake } from "./lake.tsx";
 import { Finder, Hits, dayText, shortName, useFind, useHitKeys, type At, type FinderItem, type RailItem } from "./workbench.tsx";
@@ -44,6 +45,65 @@ export function lakeContext(lake: RepoLake[]): { at: string; ctx: QuestionContex
 
 type Hit = FinderItem & { score: number };
 type Group = { name: string; hits: Hit[] };
+
+/** What Search is asked: in a repository its files come from FindFiles (at the commit shown, the first ones
+ *  when nothing is typed), so it is asked for the rest. People come from ListAuthors with their history. */
+const LAKE_KINDS = [SearchKind.FILE, SearchKind.SYMBOL, SearchKind.COMMIT, SearchKind.CODE];
+const REPO_KINDS = [SearchKind.SYMBOL, SearchKind.COMMIT, SearchKind.CODE];
+
+/** Search's hits as the finder's, with a score that ranks the group among the others: a symbol by how its name
+ *  matches, a commit high when its id starts with the text, a line of code below a name that matches. `refOf`
+ *  says how to address the hit's commit (the default branch is "HEAD"). */
+function searchHits(group: SearchGroup | undefined, t: string, many: boolean, refOf: (h: SearchHit) => string): Hit[] {
+  return (group?.hits ?? []).flatMap((h, i): Hit[] => {
+    const end = many ? shortName(h.repo) : undefined;
+    const v = h.hit;
+    if (v.case === "file") {
+      const { name, folder } = splitPath(v.value.path);
+      return [{ key: `file:${h.repo}:${v.value.path}`, href: formatCode({ view: "blob", repo: h.repo, ref: refOf(h), path: v.value.path }), icon: <File />, name, sub: folder, end, score: pathScore(v.value.path, t) || 1 }];
+    }
+    if (v.case === "symbol") {
+      const s = v.value;
+      const name = s.container ? `${s.container}.${s.name}` : s.name;
+      const line = s.startLine > 0 ? { from: s.startLine, to: s.startLine } : undefined;
+      return [{
+        key: `symbol:${h.repo}:${s.path}:${s.startLine}:${name}`,
+        href: formatCode({ view: "blob", repo: h.repo, ref: refOf(h), path: s.path, lines: line }),
+        icon: <Braces />,
+        name,
+        sub: `${s.kind ? `${s.kind} · ` : ""}${s.path}${line ? `:${line.from}` : ""}`,
+        end,
+        score: Math.max(score(s.name, t), score(name, t) - 5, 30) - i * 0.01,
+      }];
+    }
+    if (v.case === "commitHit") {
+      const c = v.value;
+      const time = c.authorTime ? Number(c.authorTime.seconds) * 1000 : 0;
+      return [{
+        key: `commit:${h.repo}:${c.oid}`,
+        href: formatCode({ view: "commit", repo: h.repo, id: c.oid }),
+        icon: <GitCommitHorizontal />,
+        name: c.subject || c.oid.slice(0, 7),
+        sub: [c.oid.slice(0, 7), c.authorName, time ? dayText(time) : ""].filter(Boolean).join(" · "),
+        end,
+        score: (c.oid.startsWith(t.toLowerCase()) && t.length >= 4 ? 90 : 35) - i * 0.01,
+      }];
+    }
+    if (v.case === "code") {
+      const c = v.value;
+      return [{
+        key: `code:${h.repo}:${c.path}:${c.line}`,
+        href: formatCode({ view: "blob", repo: h.repo, ref: refOf(h), path: c.path, lines: { from: c.line, to: c.line } }),
+        icon: <TextSearch />,
+        name: lineAround(c.text, c.ranges[0]?.start),
+        mono: true,
+        end: `${many ? `${shortName(h.repo)} · ` : ""}${splitPath(c.path).name}:${c.line}`,
+        score: 25 - i * 0.01,
+      }];
+    }
+    return [];
+  });
+}
 
 const questionHit = (at: string, q: Question): Hit => ({
   key: `q:${q.key}`,
@@ -80,11 +140,23 @@ export function useSearch(text: string, scope: SearchScope) {
         : Promise.resolve(null),
     `${here?.repo}\u0000${here?.commit}\u0000people`,
   );
-  // At the lake: the files whose path holds the words, in every repository at its default branch.
+  // Search: symbols, commits and lines of code (and the files, at the lake). Null while there are no words,
+  // "unserved" while the lake does not serve it yet.
+  const searched = useLoad(
+    (signal): Promise<SearchResponse | "unserved" | null> =>
+      q && !looksLikeSql(q)
+        ? search(q, here?.repo ?? "", here ? REPO_KINDS : LAKE_KINDS, 8, signal).catch((e: unknown) => (unserved(e) ? ("unserved" as const) : Promise.reject(e)))
+        : Promise.resolve(null),
+    `${here?.repo ?? ""}\u0000${q}\u0000search`,
+  );
+  // The last answer stays up while the next words are asked, so the hits do not blink as one types.
+  const answer = searched.data && searched.data !== "unserved" ? searched.data : null;
+  // At the lake without Search: the files whose path holds the words, in every repository at its default branch.
   const heads = (lake.data ?? []).filter((r) => r.commit).map((r) => [r.repo, r.commit] as const);
+  const fallback = !here && searched.data === "unserved";
   const lakeFiles = useLoad(
     () =>
-      !here && q && !looksLikeSql(q)
+      fallback && q && !looksLikeSql(q)
         ? Promise.all(
             heads.map(([repo, commit]) =>
               findFiles(repo, commit, q, 8).then(
@@ -94,7 +166,7 @@ export function useSearch(text: string, scope: SearchScope) {
             ),
           )
         : Promise.resolve([]),
-    `${here ? "" : heads.flat().join("\u0000")}\u0000${q}\u0000lake-files`,
+    `${fallback ? heads.flat().join("\u0000") : ""}\u0000${q}\u0000lake-files`,
   );
 
   return useMemo(() => {
@@ -105,36 +177,48 @@ export function useSearch(text: string, scope: SearchScope) {
       ? { year: new Date(Math.max(0, ...(people ?? []).map((p) => p.last ?? 0)) || Date.now()).getUTCFullYear() }
       : ctxBase.ctx;
     const many = (lake.data?.length ?? 0) > 1;
-    const searching = here ? repoFiles.loading || (t !== q) : !!t && (lakeFiles.loading || t !== q || !lake.data);
+    const searching = !!t && (t !== q || searched.loading || (here ? repoFiles.loading : (fallback && lakeFiles.loading) || !lake.data));
 
     if (looksLikeSql(t)) {
       return {
         hits: [{ key: "sql", href: sqlHref(at, t), icon: <TerminalSquare />, name: "Run this SQL in Query", sub: t, end: "↵", group: "SQL" }] as FinderItem[],
         searching: false,
-        total: 1,
+        counts: [] as Count[],
         at,
         error: null as string | null,
       };
     }
 
+    // A hit at a repository's default branch opens at HEAD; one at the commit shown, at its ref.
+    const headOf = new Map((lake.data ?? []).map((r) => [r.repo, r.commit]));
+    const refOf = (h: SearchHit) => (here?.repo === h.repo && here.commit === h.commit ? here.ref || "HEAD" : headOf.get(h.repo) === h.commit || !h.commit ? "HEAD" : h.commit);
+    const groupOf = (k: SearchKind) => answer?.groups.find((g) => g.kind === k);
+    const countOf = (k: SearchKind, one: string, many?: string): Count => ({ n: Number(groupOf(k)?.total ?? 0), more: !!groupOf(k)?.more, one, many });
+
     const files: { repo: string; path: string }[] = here
       ? (repoFiles.data?.files ?? []).map((f) => ({ repo: here.repo, path: f.path }))
       : (lakeFiles.data ?? []).flatMap((r) => r.files);
-    const fileHits: Hit[] = files
-      .map((f) => {
-        const { name, folder } = splitPath(f.path);
-        return {
-          key: `file:${f.repo}:${f.path}`,
-          href: formatCode({ view: "blob", repo: f.repo, ref: (here?.repo === f.repo && here.ref) || "HEAD", path: f.path }),
-          icon: <File />,
-          name,
-          sub: folder,
-          end: !here && many ? shortName(f.repo) : undefined,
-          score: t ? pathScore(f.path, t) || 1 : 1,
-        };
-      })
+    const fileHits: Hit[] = (
+      !here && answer
+        ? searchHits(groupOf(SearchKind.FILE), t, many, refOf)
+        : files.map((f) => {
+            const { name, folder } = splitPath(f.path);
+            return {
+              key: `file:${f.repo}:${f.path}`,
+              href: formatCode({ view: "blob", repo: f.repo, ref: (here?.repo === f.repo && here.ref) || "HEAD", path: f.path }),
+              icon: <File />,
+              name,
+              sub: folder,
+              end: !here && many ? shortName(f.repo) : undefined,
+              score: t ? pathScore(f.path, t) || 1 : 1,
+            };
+          })
+    )
       .sort((a, b) => b.score - a.score)
       .slice(0, here ? (t ? 30 : 12) : 8);
+    const symbolHits = t ? searchHits(groupOf(SearchKind.SYMBOL), t, !here && many, refOf) : [];
+    const commitHits = t ? searchHits(groupOf(SearchKind.COMMIT), t, !here && many, refOf) : [];
+    const codeHits = t ? searchHits(groupOf(SearchKind.CODE), t, !here && many, refOf) : [];
 
     const allRepos = repos.data ?? [];
     const repoHits: Hit[] = allRepos
@@ -195,7 +279,10 @@ export function useSearch(text: string, scope: SearchScope) {
     else {
       const order = [
         { name: here ? `Files in ${shortName(here.repo)}` : "Files", hits: fileHits },
+        { name: "Symbols", hits: symbolHits },
         { name: "People", hits: peopleHits },
+        { name: "Commits", hits: commitHits },
+        { name: "Code", hits: codeHits },
         { name: here ? "Other repositories" : "Repositories", hits: repoHits.slice(0, 5) },
         { name: "Ask the lake", hits: questionHits },
         { name: here ? "Lenses" : "Pages", hits: pageHits.slice(0, 4) },
@@ -204,21 +291,28 @@ export function useSearch(text: string, scope: SearchScope) {
       groups = order.map((g, i) => ({ g, i })).sort((a, b) => top(b.g) - top(a.g) || a.i - b.i).map((x) => x.g);
     }
     const hits: FinderItem[] = groups.flatMap((g) => g.hits.map(({ score: _s, ...h }) => ({ ...h, group: g.name })));
-    const total = here ? Number(repoFiles.data?.total ?? 0) : (lakeFiles.data ?? []).reduce((n, r) => n + r.total, 0);
-    const error = (here ? repoFiles.error : lake.error) ?? null;
-    return { hits, searching, total, at, error };
-  }, [t, q, here, scope.pages, lake.data, lake.error, repos.data, repoFiles.data, repoFiles.loading, repoFiles.error, repoPeople.data, lakeFiles.data, lakeFiles.loading]);
+    const files$: Count = here
+      ? { n: Number(repoFiles.data?.total ?? 0), more: false, one: "file" }
+      : answer
+        ? countOf(SearchKind.FILE, "file")
+        : { n: (lakeFiles.data ?? []).reduce((n, r) => n + r.total, 0), more: false, one: "file" };
+    const counts: Count[] = t
+      ? [files$, countOf(SearchKind.SYMBOL, "symbol"), countOf(SearchKind.COMMIT, "commit"), countOf(SearchKind.CODE, "line")].filter((c) => c.n > 0)
+      : [];
+    const error = (here ? repoFiles.error : lake.error) ?? searched.error ?? null;
+    return { hits, searching, counts, at, error };
+  }, [t, q, here, scope.pages, lake.data, lake.error, repos.data, repoFiles.data, repoFiles.loading, repoFiles.error, repoPeople.data, lakeFiles.data, lakeFiles.loading, fallback, answer, searched.loading, searched.error]);
 }
 
-/** The line under the hits: what is still being read, how many files matched, the keys, and what is not here yet. */
+/** The line under the hits: what is still being read, how many of each kind matched, and the keys. */
 function footerOf(text: string, s: ReturnType<typeof useSearch>, here?: At) {
   const t = text.trim();
+  const counted = countsText(s.counts);
   const parts = [
     s.error ?? "",
     s.searching ? "Searching…" : t && !s.hits.length ? "Nothing matches" : "",
-    t && !looksLikeSql(t) && s.total > 0 ? `${plural(s.total, "file")} match${s.total === 1 ? "es" : ""}${here ? "" : " across the lake"}` : "",
+    t && !looksLikeSql(t) && counted ? `${counted}${here ? "" : " across the lake"}` : "",
     "↑↓ move · ↵ open · esc close",
-    t && !looksLikeSql(t) ? "symbols and text inside files come with the lake's Search" : "",
   ];
   return parts.filter(Boolean).join(" · ");
 }

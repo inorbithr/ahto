@@ -193,3 +193,24 @@ export function questionsFor(text: string, ctx: QuestionContext): Question[] {
     .sort((a, b) => b.score - a.score)
     .filter((q) => !seen.has(q.label) && !!seen.add(q.label));
 }
+
+/** How many of one kind match, `more` when that is a lower bound. */
+export type Count = { n: number; more: boolean; one: string; many?: string };
+
+/** A code line around its first match: the indent dropped, and a long line started a little before the words
+ *  so they show. `start` is in code points, as Search gives it. */
+export function lineAround(text: string, start?: number): string {
+  const cs = Array.from(text);
+  const lead = cs.findIndex((c) => !/\s/.test(c));
+  if (lead < 0) return "";
+  const from = start !== undefined && start - lead > 48 ? Math.max(lead, start - 16) : lead;
+  return `${from > lead ? "…" : ""}${cs.slice(from).join("").trimEnd()}`;
+}
+
+/** "3 files, 40+ lines match": how many of each kind matched, a lower bound marked "+". */
+export function countsText(counts: Count[]): string {
+  if (!counts.length) return "";
+  const each = counts.map((c) => `${c.n.toLocaleString("en")}${c.more ? "+" : ""} ${c.n === 1 && !c.more ? c.one : (c.many ?? `${c.one}s`)}`);
+  const one = counts.length === 1 && counts[0]!.n === 1 && !counts[0]!.more;
+  return `${each.join(", ")} match${one ? "es" : ""}`;
+}

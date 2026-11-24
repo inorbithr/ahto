@@ -20,6 +20,7 @@ import {
   Info,
   LayoutDashboard,
   PanelRight,
+  Pause,
   Play,
   Plus,
   Search,
@@ -38,6 +39,7 @@ import {
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -46,6 +48,7 @@ import { useLoad } from "../api.ts";
 import { AhtoMark } from "../brand.tsx";
 import {
   formatCode,
+  isCommitId,
   overviewOf,
   parentsOf,
   monthHref,
@@ -63,8 +66,10 @@ import {
   commitOf,
   findFiles,
   getActivity,
+  getCommit,
   getFile,
   getTree,
+  historyBetween,
   listHistory,
   listRepositories,
   sortEntries,
@@ -74,10 +79,13 @@ import {
   languageOf,
   langTone,
   outlineOf,
+  stopAt,
+  stopsOf,
   upkeep,
   UPKEEP_MONTHS,
   UPKEEP_TEXT,
   type Month,
+  type Stop,
   type UpkeepState,
 } from "../workbench-data.ts";
 import { CodePage, linesText, useSourceLoad } from "./code.tsx";
@@ -253,6 +261,15 @@ function Workbench({
       (location.hash = lensHref(id, repo, ref, route).replace(/^#/, "")),
     [repo, ref, route],
   );
+  // The same view at another ref (the time bar's Play and Now); a commit page travels as its root.
+  const travel = useCallback(
+    (to: string) => {
+      location.hash = formatCode(
+        route.view === "commit" ? { view: "tree", repo, ref: to, path: "" } : { ...route, ref: to, lines: undefined },
+      ).replace(/^#/, "");
+    },
+    [repo, route],
+  );
   const [inspector, toggleInspector] = useInspectorOpen();
   const keys = useWorkbenchKeys(
     useCallback((i: number) => RAIL[i] && go(RAIL[i].id), [go]),
@@ -318,12 +335,9 @@ function Workbench({
             lens={lens}
             file={!!blob}
             // A month opens the Overview of this folder (a file's own) with that month's commits listed; on
-            // the City the bar is "rebuild the city at", which needs each month's tree (not in the lake yet).
-            onPick={
-              lens === "city"
-                ? undefined
-                : (m) => (location.hash = monthHref(here.repo, placeOf(route).ref, folderOf(route), m.start))
-            }
+            // the City it rebuilds the city at that month (the time bar's own).
+            onPick={(m) => (location.hash = monthHref(here.repo, placeOf(route).ref, folderOf(route), m.start))}
+            travel={travel}
           />
         ) : (
           <span />
@@ -499,8 +513,8 @@ export function Shell({
 export const shortName = (repo: string) => repo.replace(/^github\.com\//, "");
 
 /** The design's top bar: the logo, the picker (the repository and where in it, or the lake), the command
- *  bar (⌘K: Search, views/search.tsx: files, people, repositories, pages and plain-language questions; symbols
- *  and text inside files come with the lake's Search call), the app's own controls, and the inspector's toggle. */
+ *  bar (⌘K: Search, views/search.tsx: files, symbols, commits, lines of code, people,
+ *  repositories, pages and plain-language questions), the app's own controls, and the inspector's toggle. */
 export function TopBar({
   picker,
   find,
@@ -1241,11 +1255,14 @@ export function Bars({
   height,
   onHover,
   onPick,
+  current = -1,
 }: {
   months: Month[];
   height: number;
   onHover?: (m: Month | null) => void;
   onPick?: (m: Month) => void;
+  /** The month shown now (the time bar playing), drawn like a hovered one. */
+  current?: number;
 }) {
   const [hover, setHover] = useState<number | null>(null);
   const max = Math.max(1, ...months.map((m) => m.commits));
@@ -1286,7 +1303,7 @@ export function Bars({
                 "w-full rounded-[1px]",
                 !m.commits
                   ? "bg-border"
-                  : hover === i
+                  : hover === i || current === i
                     ? "bg-[var(--brand-amber)]"
                     : "bg-[var(--tone-blue)]/80",
               )}
@@ -1312,17 +1329,150 @@ const monthLine = (m: Month) =>
 
 // ── The time bar and the status bar ─────────────────────────────────────────
 
-/** Commits per month of the path you are at, from the first month to now, with the years marked and the
- *  marker at now. The design canvas's time bar (v19): a 150px label block, 38px bars, year segments, a Now
- *  chip. Moving through time needs the history the lake does not hold yet; until then the bar reads, it
- *  does not travel. */
 /** The narrowest year segment that still prints its year: four mono digits at 10.5px and the 4px inset. */
 const YEAR_LABEL_PX = 34;
+/** How long Play shows each month before the next. */
+const PLAY_STEP_MS = 1500;
 
-function TimeBar({ here, lens, file, onPick }: { here: At; lens: LensId; file: boolean; onPick?: (m: Month) => void }) {
-  const { months, error } = useMonths(here, here.path);
+/** Commits per month of the path you are at, from the first month to now, with the years marked (the design
+ *  canvas's time bar, v19: a 150px label block, Play, 38px bars, year segments, a Now chip). Play walks the
+ *  path through its own history: every month it changed in, at that month's newest commit, the same view at
+ *  that commit (any commit is a ref, so the tree, the file, the City and the Overview all stand as they were),
+ *  then back to now. The bars stay those of where you came from; the month you are at is marked. On the City a
+ *  month rebuilds the city as it stood then; elsewhere it lists that month's commits (`onPick`). */
+function TimeBar({
+  here,
+  lens,
+  file,
+  onPick,
+  travel,
+}: {
+  here: At;
+  lens: LensId;
+  file: boolean;
+  onPick?: (m: Month) => void;
+  /** Opens the same view at `ref` ("" is the default branch). */
+  travel: (ref: string) => void;
+}) {
+  const away = isCommitId(here.ref);
+  // Where Play started from, to come back to and to read the bars and stops at; arriving at a commit by its
+  // address, the default branch.
+  const [home, setHome] = useState<{ ref: string; commit: string } | null>(null);
+  useEffect(() => {
+    if (!away) setHome(null);
+  }, [away]);
+  const head = useSourceLoad(() => commitOf(here.repo, "HEAD"), `${here.repo}\u0000HEAD`);
+  const tip = !away ? { ref: here.ref, commit: here.commit } : (home ?? (head.data ? { ref: "", commit: head.data } : null));
+  const { months, error } = useMonths({ ...here, commit: tip?.commit ?? here.commit }, here.path);
+  // When the commit you are at was made, to mark its month.
+  const at = useSourceLoad(
+    () => (away ? getCommit(here.repo, here.ref).then((c) => (c.author?.time ? timestampMs(c.author.time) : null)) : Promise.resolve(null)),
+    `${here.repo}\u0000${away ? here.ref : ""}\u0000time`,
+  );
   const [hover, setHover] = useState<Month | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [reading, setReading] = useState<number | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
   const { ref: barsRef, w: wide } = useSize();
+
+  // The path's stops at the tip, read once per tip and path (ListHistory, 1000 a page).
+  const stops = useRef<{ key: string; p: Promise<Stop[]> } | null>(null);
+  const stopsFor = useCallback((): Promise<Stop[]> => {
+    if (!tip) return Promise.resolve([]);
+    const key = `${here.repo}\u0000${tip.commit}\u0000${here.path}`;
+    if (stops.current?.key !== key) {
+      const p = historyBetween(here.repo, tip.commit, here.path, 0, Infinity, setReading)
+        .then((cs) => stopsOf(cs.map((c) => ({ commit: c.commit, time: c.authorTime ? timestampMs(c.authorTime) : 0 }))))
+        .finally(() => setReading(null));
+      p.catch(() => {
+        if (stops.current?.p === p) stops.current = null;
+      });
+      stops.current = { key, p };
+    }
+    return stops.current.p;
+  }, [here.repo, here.path, tip?.commit]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Playing: at each stop, wait, then go to the next one (a file's stop that deletes it is skipped); after
+  // the last, back to where Play began. Anywhere else you go (a click, another file) stops it.
+  const expect = useRef<string | null>(null);
+  const placeKey = `${here.ref}\u0000${here.path}`;
+  useEffect(() => {
+    if (!playing || !tip) return;
+    if (expect.current !== null && expect.current !== placeKey) {
+      setPlaying(false);
+      return;
+    }
+    let gone = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const go = (ref: string) => {
+      expect.current = `${ref}\u0000${here.path}`;
+      travel(ref);
+    };
+    void (async () => {
+      try {
+        const all = await stopsFor();
+        if (gone) return;
+        const was = away ? all.findIndex((s) => s.commit === here.ref) : -1;
+        const when = at.data;
+        let i = !away ? 0 : was >= 0 ? was + 1 : when != null ? all.findIndex((s) => s.time > when) : 0;
+        if (i < 0) i = all.length;
+        // A file's newest commit in a month may be the one that deletes it: there is nothing to show there.
+        while (file && i < all.length) {
+          const c = await getCommit(here.repo, all[i].commit).catch(() => null);
+          if (gone) return;
+          if (!c?.changes.some((x) => x.path === here.path && x.status === "D")) break;
+          i++;
+        }
+        timer = setTimeout(
+          () => {
+            if (i < all.length) go(all[i].commit);
+            else {
+              setPlaying(false);
+              go(tip.ref);
+            }
+          },
+          away ? PLAY_STEP_MS : 0,
+        );
+      } catch (e) {
+        if (!gone) {
+          setFailed(e instanceof Error ? e.message : String(e));
+          setPlaying(false);
+        }
+      }
+    })();
+    return () => {
+      gone = true;
+      clearTimeout(timer);
+    };
+  }, [playing, placeKey, at.data]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const play = () => {
+    setFailed(null);
+    if (playing) return setPlaying(false);
+    if (!away && tip) setHome(tip);
+    expect.current = placeKey;
+    setPlaying(true);
+  };
+  const toNow = () => {
+    setPlaying(false);
+    expect.current = null;
+    travel(tip?.ref ?? "");
+  };
+  // On the City a month rebuilds the city as it stood then.
+  const rebuild = (m: Month) => {
+    setPlaying(false);
+    setFailed(null);
+    void stopsFor().then(
+      (all) => {
+        const s = stopAt(all, m.start);
+        if (!s) return;
+        if (!away && tip) setHome(tip);
+        travel(s.commit);
+      },
+      (e: unknown) => setFailed(e instanceof Error ? e.message : String(e)),
+    );
+  };
+
   const years = useMemo(() => {
     const out: { y: number; n: number }[] = [];
     for (const m of months ?? []) {
@@ -1332,48 +1482,74 @@ function TimeBar({ here, lens, file, onPick }: { here: At; lens: LensId; file: b
     }
     return out;
   }, [months]);
+  // The month you are at: its index in the bars, or the last (now).
+  const atIndex = useMemo(() => {
+    if (!months?.length) return -1;
+    if (!away) return months.length - 1;
+    if (at.data == null) return -1;
+    const t = at.data;
+    const i = months.findIndex((m, k) => t >= m.start && (k === months.length - 1 || t < months[k + 1].start));
+    return i >= 0 ? i : t < months[0].start ? 0 : months.length - 1;
+  }, [months, away, at.data]);
+  const atMonth = atIndex >= 0 && months ? new Date(months[atIndex].start).toISOString().slice(0, 7) : "";
+  const hasBars = !!months?.length && months.some((m) => m.commits);
+  const status = failed
+    ? failed
+    : hover
+      ? monthLine(hover)
+      : reading !== null
+        ? `Reading the history… ${reading.toLocaleString()}`
+        : away
+          ? `${playing ? "Playing · " : ""}${atMonth || "…"} · ${here.ref.slice(0, 7)}`
+          : playing
+            ? "Playing…"
+            : lens === "city"
+              ? "Click a month to rebuild it"
+              : onPick
+                ? "Click a month to list it"
+                : `Now · ${here.commit.slice(0, 7)}`;
   return (
-    <div
-      className="flex h-full items-stretch gap-4 px-4 py-2.5"
-      aria-label="Time bar"
-    >
-      <div className="flex w-[150px] shrink-0 flex-col justify-center gap-1">
+    <div className="flex h-full items-stretch gap-2.5 px-3 py-2.5 sm:gap-4 sm:px-4" aria-label="Time bar">
+      <div className="flex w-[104px] shrink-0 flex-col justify-center gap-1 sm:w-[150px]">
         <span className="text-[12.5px] font-semibold">
-          {lens === "city"
-            ? "Rebuild the city at"
-            : file
-              ? "This file in time"
-              : "Commits per month"}
+          {lens === "city" ? "Rebuild the city at" : file ? "This file in time" : "Commits per month"}
         </span>
         <span
-          className="text-muted-foreground truncate font-mono text-[10.5px]"
-          title={here.commit}
+          className={cn("truncate font-mono text-[10.5px]", failed ? "text-destructive" : "text-muted-foreground")}
+          title={failed ?? (away ? here.ref : here.commit)}
+          aria-live="polite"
+          data-time-status
         >
-          {hover
-            ? monthLine(hover)
-            : onPick
-              ? "Click a month to list it"
-              : `Now · ${here.commit.slice(0, 7)}`}
+          {status}
         </span>
-        <span className="text-muted-foreground truncate text-[10.5px]">
-          {here.path || "whole repository"}
-        </span>
+        <span className="text-muted-foreground truncate text-[10.5px]">{here.path || "whole repository"}</span>
       </div>
       <div className="flex shrink-0 items-center">
         <button
           type="button"
-          disabled
-          title="Playing through time needs each month's tree in the lake (not there yet)"
-          aria-label="Play through time"
-          className="flex size-8 items-center justify-center rounded-lg border opacity-60"
+          disabled={!hasBars || !tip}
+          onClick={play}
+          title={playing ? "Pause" : `Play ${here.path || "the repository"} through time, a month a step`}
+          aria-label={playing ? "Pause" : "Play through time"}
+          aria-pressed={playing}
+          className={cn(
+            "flex size-8 items-center justify-center rounded-lg border transition-colors disabled:opacity-60",
+            playing ? "border-[var(--brand-amber)] text-[var(--brand-amber)]" : "hover:bg-muted",
+          )}
         >
-          <Play className="size-3.5 fill-current" />
+          {playing ? <Pause className="size-3.5 fill-current" /> : <Play className="size-3.5 fill-current" />}
         </button>
       </div>
       <div ref={barsRef} className="relative flex min-w-0 flex-1 flex-col justify-end">
-        {months?.length && months.some((m) => m.commits) ? (
+        {months && hasBars ? (
           <>
-            <Bars months={months} height={38} onHover={setHover} onPick={onPick} />
+            <Bars
+              months={months}
+              height={38}
+              onHover={setHover}
+              onPick={lens === "city" ? rebuild : onPick}
+              current={away ? atIndex : -1}
+            />
             <div className="mt-1 flex h-4">
               {years.map(({ y, n }) => (
                 <span
@@ -1387,10 +1563,14 @@ function TimeBar({ here, lens, file, onPick }: { here: At; lens: LensId; file: b
                 </span>
               ))}
             </div>
-            <span
-              className="pointer-events-none absolute right-0 bottom-5 h-[38px] w-0.5 rounded-full bg-[var(--brand-amber)]"
-              title="Now"
-            />
+            {atIndex >= 0 ? (
+              <span
+                className="pointer-events-none absolute bottom-5 h-[38px] w-0.5 -translate-x-1/2 rounded-full bg-[var(--brand-amber)] transition-[left] duration-500"
+                style={{ left: `${((atIndex + (away ? 0.5 : 1)) / months.length) * 100}%` }}
+                title={away ? atMonth : "Now"}
+                data-time-marker
+              />
+            ) : null}
           </>
         ) : (
           <p className="text-muted-foreground self-start pb-2 text-[12px]">
@@ -1399,9 +1579,20 @@ function TimeBar({ here, lens, file, onPick }: { here: At; lens: LensId; file: b
         )}
       </div>
       <div className="flex shrink-0 items-center">
-        <span className="bg-foreground text-background inline-flex h-7 items-center rounded-lg px-2.5 text-[12px] font-medium">
-          Now
-        </span>
+        {away ? (
+          <button
+            type="button"
+            onClick={toNow}
+            title={`Back to ${tip?.ref ? shortRef(tip.ref) : "the default branch"}`}
+            className="hover:bg-muted inline-flex h-7 items-center rounded-lg border px-2.5 text-[12px] font-medium"
+          >
+            Now
+          </button>
+        ) : (
+          <span className="bg-foreground text-background inline-flex h-7 items-center rounded-lg px-2.5 text-[12px] font-medium" aria-current="time">
+            Now
+          </span>
+        )}
       </div>
     </div>
   );
@@ -1515,7 +1706,8 @@ export function useFind(here: At, text: string, limit: number) {
 
 /** One place a search can open: a file, a repository, a person, a page or a question. `group` heads the run of
  *  hits it starts; `end` sits at the row's end (a repository's name, "Enter to run"). */
-export type FinderItem = { key: string; href: string; icon: ReactNode; name: string; sub?: string; end?: string; group?: string };
+/** One hit of a finder. `mono` is a line of code: it is shown in the code face and cut to the width left. */
+export type FinderItem = { key: string; href: string; icon: ReactNode; name: string; sub?: string; end?: string; group?: string; mono?: boolean };
 
 /** The hits' keys: the arrows move through them, Enter opens the one picked. Shared by the ⌘K dialog and Home's
  *  search, so both answer the keyboard alike. */
@@ -1588,7 +1780,7 @@ export function Hits({
               )}
             >
               {h.icon}
-              <span className="shrink-0 font-medium">
+              <span className={h.mono ? "min-w-0 flex-1 truncate font-mono text-[12px]" : "shrink-0 font-medium"}>
                 <Marked text={h.name} q={q} />
               </span>
               {h.sub ? <span className="text-muted-foreground min-w-0 truncate text-[11.5px]">{h.sub}</span> : null}

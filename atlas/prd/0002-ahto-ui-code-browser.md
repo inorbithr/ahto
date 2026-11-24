@@ -1080,6 +1080,82 @@ Tests:
 Next: when the backend serves the Search RPC, symbols, commits and text inside files join the same
 results, and the footer's note goes.
 
+### Chunk 18: the time bar plays, lenses scroll, and Search joins the search (2026-11-24)
+
+What was asked. The owner sent three things the same day:
+- A screenshot of the time bar on goesl's `client.go`: "this should play. Currently it does jack shit".
+- A screenshot of Overview's Hot spots tab cut off: "i cannot scroll this page at all".
+- The backend agent's report that the Search RPC is committed (f06c85b):
+  - `GET /v1/source/search?text=&repo=&kinds=…&limit=`;
+  - groups of files, symbols, commits, people (names only) and code (git grep, capped, where `more`
+    means the count is a lower bound).
+
+What was found:
+- Play was hard-disabled in `TimeBar`, with a note that it needed each month's tree. The routes already
+  serve a path at any commit, so nothing was missing on the backend.
+- Once enabled, Play stopped after the first hop. `<PageBoundary key={…}>` was keyed by the whole address,
+  so every hash change remounted the workbench and its playing state.
+- The workbench's `main` is `overflow-hidden` (the time bar sits below it). Overview and Frame did not
+  scroll themselves, so anything below the fold could not be reached.
+- The generated `source_pb.ts` now holds a TypeScript `enum` (`SearchKind`). Node 24's test runner only
+  strips types and refuses an enum (ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX), so three test files broke.
+- The running `ahto serve` (started 10:37, before f06c85b) still answers 404 "no route matches" for
+  Search. I asked ahto-64c5 to restart it, and as of this writing there is no reply. I may not restart it
+  myself.
+
+What was decided and built:
+- Play:
+  - `workbench-data.ts` adds `Stop`, `stopsOf` and `stopAt`. Each stop is one month the path changed
+    in, holding that month's newest commit, oldest first. A month's time is its latest author time, so
+    rebased or skewed clocks still order correctly.
+  - The time bar's Play walks those stops through the address (`/blob/<commit>/path`). It marks the
+    month on the bars and says "Playing · 2026-05 · abc1234", then comes back to now (HEAD).
+  - Pause holds the month and Now returns to the default branch. Going anywhere else stops Play.
+  - On the City, a month rebuilds the city at `stopAt` while the bars keep the whole history.
+- Scrolling: every lens is `h-full overflow-auto`, with its header sticky from `sm` up. `PageBoundary` is
+  keyed by the page, not the address, so Play survives its own hops. It takes `at` and clears a caught
+  error when the address changes.
+- Search:
+  - `source.ts` `search()` sends `kinds` as repeated enum names. `address` now takes arrays.
+  - `useSearch` asks Search with `FILE, SYMBOL, COMMIT, CODE` at the lake and `SYMBOL, COMMIT, CODE` in a
+    repository. People still come from ListAuthors, so emails never reach the page.
+  - New groups:
+    - Symbols open the blob at `#L<line>`.
+    - Commits open the commit view, showing the short oid, the author's name and the day.
+    - Code shows the matched line in mono (`lineAround`), with the file and line.
+  - Typed results sort groups by their best score. The footer counts what matched (`countsText`, "40+
+    lines" when `more`), and the old "symbols and text inside files come with the lake's Search" note is
+    gone.
+  - A lake without Search falls back to FindFiles per repository. That answer is remembered for a
+    minute (reset by `clearSourceCache`), not asked on every key, which had filled the console with 404s.
+- `buf.gen.yaml` sets protoc-gen-es `erasable_syntax=true`. Enums are now const objects, and a value's
+  wire name comes from `SearchKindSchema.value[k]?.name`.
+
+Unified: the file, symbol, commit and code hits share `FinderItem` and `Hits`. `FinderItem` gained `mono`
+for code lines instead of a second list.
+
+Tests:
+- `mise run ui:check` passes 69 tests:
+  - `stopsOf` and `stopAt`;
+  - `lineAround` and `countsText`;
+  - a Search test covering the URL with repeated kinds, parsing every hit kind, that nothing is kept,
+    and that an unserved answer is remembered and cleared.
+- `tsc` is clean and `mise run ui:build` is green.
+- Probes ran in dark, light and at 390 px, and the shots were reviewed by eye:
+  - `play-probe.mjs`:
+    - `client.go` plays its 2 months and comes back to HEAD; Pause holds and Now returns;
+    - the root plays to its end;
+    - going elsewhere stops Play;
+    - a City month rebuilds at a commit;
+    - all four Overview tabs reach their end above the time bar.
+  - `search-probe.mjs`: all checks pass on the fallback, and Search is asked once per page load while
+    unserved.
+  - `city-probe` (25/25), `heat-probe`, `md-probe` and `lens-scroll` still pass.
+
+Not yet proven: the Symbols, Commits and Code groups against a live Search. They are unit-tested against
+the RPC's JSON shape, but the running serve predates f06c85b. Next: once serve is restarted, extend
+`search-probe` to cover those groups, then build the repository UI (e5fb68b).
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -1394,3 +1470,8 @@ move into Settings.
   same-name duplicate people were fixed. The probe passes in dark, light and phone, and all 32
   offered questions run. Symbols and text wait on the backend's Search RPC. Next: the repository
   UI (e5fb68b).
+- 2026-11-24: chunk 18: the time bar plays a path's own months and comes back to now. Overview and the
+  other lenses scroll. `PageBoundary` is keyed by page, so the workbench no longer remounts on each hop. Search (f06c85b) is wired in: symbols,
+  commits and lines of code, with an honest fallback while serve does not serve it. Generated enums
+  are erasable. The probes pass in dark, light and phone. The live Search preview waits on a serve
+  restart (asked of ahto-64c5).

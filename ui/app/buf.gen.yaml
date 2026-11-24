@@ -13,4 +13,6 @@ plugins:
     opt:
       - target=ts
       - import_extension=ts
+      # Enums as const objects: Node's test runner strips types and refuses a TypeScript enum.
+      - erasable_syntax=true
 clean: true

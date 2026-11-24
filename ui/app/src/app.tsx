@@ -150,10 +150,13 @@ export function App() {
 
   const def = PAGES[page];
   const fit = typeof def.fit === "function" ? def.fit(params) : def.fit;
-  // The page draws inside a boundary: a page that throws shows its error in place, not a white app.
-  // Within the code page the boundary is keyed by the address (not its #L anchor), so an error in one
-  // folder or file does not stay on the next.
-  const content = <PageBoundary key={route.rest.split("#")[0]}>{def.render({ params, rest: route.rest })}</PageBoundary>;
+  // The page draws inside a boundary: a page that throws shows its error in place, not a white app. Within a page a new address (not its #L anchor) clears an error, so one in a folder or file does not stay
+  // on the next; it does not remount the page (the workbench keeps its time bar playing, its tree and scroll).
+  const content = (
+    <PageBoundary key={page} at={route.rest.split("#")[0]}>
+      {def.render({ params, rest: route.rest })}
+    </PageBoundary>
+  );
   const body = fit === "full" ? <div className="h-full">{content}</div> : content;
   // A new page mounts afresh. Add the params that should remount a page here, as eye does.
   const bodyKey = page;

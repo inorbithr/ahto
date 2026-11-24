@@ -173,7 +173,8 @@ const SPLIT = "grid gap-3.5 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]";
 const COLUMN = "flex min-w-0 flex-col gap-3.5";
 
 /** A lens's page: the breadcrumb bar (repo / path / lens, a badge, quiet facts on the right) over the body,
- *  as on the design canvas. `fill` lets the body take the height left (City, Canvas). */
+ *  as on the design canvas. `fill` lets the body take the height left (City, Canvas); otherwise the lens
+ *  scrolls in the centre pane under its sticky header (the workbench's main does not scroll for a lens). */
 function Frame({
   here,
   lens,
@@ -191,8 +192,8 @@ function Frame({
 }) {
   const parts = here.path ? here.path.split("/") : [];
   return (
-    <div className={cn("flex flex-col", fill ? "h-full" : "min-h-full")}>
-      <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 border-b px-5 py-2.5 text-[12.5px]">
+    <div className={cn("flex h-full flex-col", !fill && "overflow-auto")}>
+      <div className="bg-background top-0 z-10 flex min-h-10 shrink-0 sm:sticky flex-wrap items-center gap-x-2.5 gap-y-1 border-b px-5 py-2.5 text-[12.5px]">
         <span className="text-muted-foreground">{here.repo}</span>
         {parts.map((p, i) => (
           <span key={i} className="text-muted-foreground contents">
@@ -383,8 +384,8 @@ function Overview({ here }: { here: At }) {
   const undiffed = !!changes?.length && changes.every((c) => !c.paths.length);
 
   return (
-    <div className="flex min-h-full flex-col">
-      <div className="flex shrink-0 flex-wrap items-end gap-1 border-b px-4">
+    <div className="flex h-full flex-col overflow-auto">
+      <div className="bg-background top-0 z-10 flex shrink-0 flex-wrap items-end gap-1 border-b px-4 sm:sticky">
         {TABS.map((t) => (
           <button
             key={t}

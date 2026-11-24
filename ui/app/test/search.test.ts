@@ -1,7 +1,7 @@
 // The lake's search engine in src/search.ts. Written for ahto on 2026-11-24.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { aboutFile, aboutPerson, looksLikeSql, pathScore, questionsFor, quote, score, splitPath, suggestions } from "../src/search.ts";
+import { aboutFile, aboutPerson, countsText, lineAround, looksLikeSql, pathScore, questionsFor, quote, score, splitPath, suggestions } from "../src/search.ts";
 
 const ctx = { year: 2024, hot: { repo: "github.com/golang/example", path: "hello/hello.go" } };
 
@@ -73,4 +73,24 @@ test("aboutPerson and aboutFile: by name only, scoped to the file's repository",
   const f = aboutFile({ repo: "github.com/golang/example", path: "hello/hello.go" });
   assert.deepEqual(f.map((q) => q.label), ["Who knows hello.go best?", "What changes together with hello.go?"]);
   assert.ok(f.every((q) => /display_name = 'github.com\/golang\/example'/.test(q.sql)));
+});
+
+test("lineAround: the indent dropped, a long line started near its first match", () => {
+  assert.equal(lineAround("\t\tfunc (c *Client) Send() {", 8), "func (c *Client) Send() {");
+  assert.equal(lineAround("   "), "");
+  const long = `  ${"x".repeat(100)} client ${"y".repeat(20)}`;
+  const at = long.indexOf("client");
+  const shown = lineAround(long, at);
+  assert.ok(shown.startsWith("…"), shown);
+  assert.ok(shown.indexOf("client") <= 20, shown);
+  // Code points, not UTF-16 units: an emoji before the match does not shift it.
+  assert.equal(lineAround("😀 client", 2), "😀 client");
+});
+
+test("countsText: each kind, a lower bound with +, and the verb agrees", () => {
+  assert.equal(countsText([]), "");
+  assert.equal(countsText([{ n: 1, more: false, one: "file" }]), "1 file matches");
+  assert.equal(countsText([{ n: 3, more: false, one: "file" }, { n: 40, more: true, one: "line" }]), "3 files, 40+ lines match");
+  assert.equal(countsText([{ n: 1, more: true, one: "commit" }]), "1+ commits match");
+  assert.equal(countsText([{ n: 1200, more: false, one: "symbol" }]), "1,200 symbols match");
 });

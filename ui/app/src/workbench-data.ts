@@ -17,6 +17,28 @@ const nextMonth = (ms: number) => {
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
 };
 
+/** A stop when playing a path through time: the newest commit of one month it changed in. */
+export type Stop = { month: number; commit: string; time: number };
+
+/** The stops of a path's history (`commits`, any order, author time in ms): one per month it changed in, that
+ *  month's newest commit, oldest month first. Author times need not follow the history's order (a rebase,
+ *  a clock), so each month keeps its latest time, the first seen among equals. */
+export function stopsOf(commits: { commit: string; time: number }[]): Stop[] {
+  const by = new Map<number, Stop>();
+  for (const c of commits) {
+    if (!c.time) continue;
+    const month = monthStart(c.time);
+    const had = by.get(month);
+    if (!had || c.time > had.time) by.set(month, { month, commit: c.commit, time: c.time });
+  }
+  return [...by.values()].sort((a, b) => a.month - b.month);
+}
+
+/** The stop to show at `month` (a bar picked on the City): that month's, else the latest before it (the path
+ *  as it stood then), else the first. */
+export const stopAt = (stops: Stop[], month: number): Stop | undefined =>
+  stops.filter((s) => s.month <= month).at(-1) ?? stops[0];
+
 /** Monthly buckets as the lake gives them (only months with commits) made continuous, with empty months
  *  as zeros, from the first month to `until` (default: the last month with commits). */
 export function fillMonths(buckets: { start: number; commits: number; authors: number }[], until?: number): Month[] {

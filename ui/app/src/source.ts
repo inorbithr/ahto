@@ -21,6 +21,10 @@ import {
   ListAuthorsResponseSchema,
   ListFileStatsResponseSchema,
   RunQueryResponseSchema,
+  SearchKind,
+  SearchKindSchema,
+  SearchResponseSchema,
+  type SearchResponse,
   type GetUpkeepResponse,
   type ListAuthorsResponse,
   type RunQueryResponse,
@@ -45,7 +49,9 @@ import {
 } from "./gen/ahto/source/v1/source_pb.ts";
 
 export type { ActivityBucket, CommitSummary, FileChange, FileMatch, Repository, TreeEntry } from "./gen/ahto/source/v1/source_pb.ts";
-export type { FindFilesResponse };
+export type { FindFilesResponse, SearchResponse };
+export type { SearchGroup, SearchHit, TextRange } from "./gen/ahto/source/v1/source_pb.ts";
+export { SearchKind };
 export type { GetCommitResponse, GetFileResponse, GetTreeResponse, ListHistoryResponse, ResolveResponse };
 export type { GetUpkeepResponse, ListAuthorsResponse, RunQueryResponse };
 export type { Owner } from "./gen/ahto/source/v1/source_pb.ts";
@@ -54,9 +60,11 @@ export type { Owner } from "./gen/ahto/source/v1/source_pb.ts";
 const parse = <D extends DescMessage>(schema: D, json: JsonValue) => fromJson(schema, json, { ignoreUnknownFields: true });
 
 /** `/v1/source/tree?repo=...&commit=...`; empty values are left out. */
-export function address(rpc: string, q: Record<string, string | number | undefined>): string {
+export function address(rpc: string, q: Record<string, string | number | string[] | undefined>): string {
   const p = new URLSearchParams();
-  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "") p.set(k, String(v));
+  for (const [k, v] of Object.entries(q))
+    if (Array.isArray(v)) for (const x of v) p.append(k, x);
+    else if (v !== undefined && v !== "") p.set(k, String(v));
   const s = p.toString();
   return `/v1/source/${rpc}${s ? `?${s}` : ""}`;
 }
@@ -89,6 +97,7 @@ export function clearSourceCache() {
   kept.clear();
   refs.clear();
   repositories = null;
+  searchUnservedAt = 0;
 }
 
 /** Every repository in the lake, asked once and shared until `forgetRefs`. */
@@ -214,6 +223,25 @@ export async function runQuery(sql: string, limit = 1000, signal?: AbortSignal):
 /** Files at `commit` whose path holds `text` ("" is every file), up to `limit`, and how many match. */
 export const findFiles = (repo: string, commit: string, text = "", limit = 1000): Promise<FindFilesResponse> =>
   immutable(FindFilesResponseSchema, address("files/find", { repo, commit, text, limit }));
+
+/** When the lake last said it does not serve Search; it is asked again a minute later, not on every key. */
+let searchUnservedAt = 0;
+const SEARCH_RETRY_MS = 60_000;
+
+/** Search: files, symbols, commits, people (names, never emails) and lines of code that hold `text`, in
+ *  `repo` or the whole lake (""), each kind a group of its first `limit` hits, best first. `kinds` empty asks
+ *  for every kind. Never kept: the answer moves with every crawl. A lake that does not serve it fails as
+ *  `unserved`, and for a minute fails so without being asked. */
+export async function search(text: string, repo = "", kinds: SearchKind[] = [], limit = 8, signal?: AbortSignal): Promise<SearchResponse> {
+  if (Date.now() - searchUnservedAt < SEARCH_RETRY_MS) throw new Error("no route matches the path: search, asked again in a minute");
+  try {
+    const q = { text, repo, kinds: kinds.map((k) => SearchKindSchema.value[k]?.name ?? String(k)), limit };
+    return parse(SearchResponseSchema, await call<JsonValue>(address("search", q), { signal }));
+  } catch (e) {
+    if (unserved(e)) searchUnservedAt = Date.now();
+    throw e;
+  }
+}
 
 /** How many commits a history page asks for. */
 export const HISTORY_PAGE = 50;

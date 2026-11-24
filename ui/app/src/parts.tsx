@@ -306,11 +306,16 @@ export const GRID = {
 } as const;
 
 /** Catches a page that throws while it draws, so one bad page shows what went wrong in place
- *  instead of blanking the whole app. Keyed by the page, so moving to another page starts it afresh. */
-export class PageBoundary extends Component<{ children: ReactNode }, { err: Error | null }> {
+ *  instead of blanking the whole app. Keyed by the page, so moving to another page starts it afresh; a new
+ *  `at` (the address within a page) clears a caught error without remounting what still draws, so a
+ *  workbench keeps its time bar, tree and scroll from one file to the next. */
+export class PageBoundary extends Component<{ children: ReactNode; at?: string }, { err: Error | null }> {
   state: { err: Error | null } = { err: null };
   static getDerivedStateFromError(err: Error) {
     return { err };
+  }
+  componentDidUpdate(prev: { at?: string }) {
+    if (prev.at !== this.props.at && this.state.err) this.setState({ err: null });
   }
   componentDidCatch(err: Error, info: ErrorInfo) {
     console.error("[ahto] page error", err.message, info.componentStack?.split("\n").slice(0, 4).join(" "));
