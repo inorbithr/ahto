@@ -1,34 +1,30 @@
-// The app shell: the hash router, the page table, Simple mode's top bar and Developer mode's Frame with
-// the sidebar. Copied from eye (ui/app/src/app.tsx, 2026-11-23) and cut to the shell: useRoute, useSidebar,
-// PAGES with fit (self, wide, full), NAV, DevSwitch, DevPill, the Simple top bar, the Frame with
-// ContextCard, Filter, sections with drop zones, FooterButtons, StatusSwitch and UserCard. Left out: eye's
-// pages, Welcome, the InOrbit banner and sign-in, the live stream, Discover's folded addresses and UNDER.
-// Added for ahto on 2026-11-23: the code browser's page (`#/code/...`, views/code.tsx), which gets the rest
-// of the address, and its sidebar section with one row per repository in the lake.
-import { Frame, type UpdateSidebar } from "@inorbithr/ui/frame/frame";
-import { parseFrame, type SidebarFrame } from "@inorbithr/ui/frame/sidebar-frame";
+// The app shell: the hash router, the page table, Simple mode's top bar and Developer mode's window.
+// Copied from eye (ui/app/src/app.tsx, 2026-11-23) and cut to the shell: useRoute, PAGES with fit (self,
+// wide, full), NAV, DevSwitch, DevPill and the Simple top bar. Left out: eye's pages, Welcome, the InOrbit
+// banner and sign-in, the live stream, Discover's folded addresses and UNDER.
+// Added for ahto on 2026-11-23: the code browser's page (`#/code/...`), which gets the rest of the address.
+// Changed on 2026-11-24 (atlas/prd/0002, chunk 10): eye's Frame and sidebar are gone. In Developer mode a
+// repository is the workbench (views/workbench.tsx) and every other page sits in the same window at the
+// lake level (views/lake.tsx): the top bar, the icon rail of these pages, the Repositories panel, the status bar.
 import { cn } from "@inorbithr/ui/frame/cn";
-import { Activity, Code, Columns3, FolderGit2, House, Info, LifeBuoy, Maximize2, PanelTop, Server, ServerOff, Settings } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { Code, Columns3, House, Info, LifeBuoy, Maximize2, PanelTop, Server, Settings } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
 import { AhtoLogo } from "./brand.tsx";
-import { formatCode, parseCode } from "./code-route.ts";
+import { parseCode } from "./code-route.ts";
 import { SIMPLE_MODE, setDevMode, useDevMode } from "./devmode.ts";
-import { useNav } from "./nav.tsx";
-import { flatOrder, SECTION_NAMES, SECTIONS, type NavSpec, type SectionId } from "./nav-layout.ts";
 import { NotifyBell, useNotifications } from "./notifications.tsx";
 import { ActionsSlot, ShellEnd } from "./pages.tsx";
 import { PageBoundary, Switch } from "./parts.tsx";
-import { ContextCard, Filter, FooterButtons, moveFocus, Row, SectionHeader, StatusSwitch, UserCard } from "./sidebar.tsx";
 import { AboutPage } from "./views/about.tsx";
 import { FullPage } from "./views/full.tsx";
 import { HelpPage } from "./views/help.tsx";
-import { LakeLive, useSourceLoad } from "./views/code.tsx";
-import { WorkbenchPage } from "./views/workbench.tsx";
+import { LakeLive } from "./views/code.tsx";
+import { LakeShell } from "./views/lake.tsx";
+import { WorkbenchPage, type RailItem } from "./views/workbench.tsx";
 import { HomePage, ServicesPage } from "./views/home.tsx";
 import { SelfPage } from "./views/self.tsx";
 import { SettingsPage } from "./views/settings.tsx";
 import { WidePage } from "./views/wide.tsx";
-import { listRepositories } from "./source.ts";
 
 /** `#/wide?x=1` is { page: "wide", rest: "", params }. `#/code/a/blob/b/c.go#L3` is { page: "code",
  *  rest: "a/blob/b/c.go#L3" }: the page is the first segment, and an anchor (after a second `#`) stays on
@@ -55,28 +51,6 @@ function useRoute() {
   return route;
 }
 
-const KEY = "ahto.sidebar";
-
-/** The sidebar's open, rail and width, kept in localStorage. */
-function useSidebar(): [SidebarFrame, UpdateSidebar] {
-  const [s, set] = useState<SidebarFrame>(() => {
-    try {
-      return parseFrame(JSON.parse(localStorage.getItem(KEY) ?? "null"));
-    } catch {
-      return parseFrame(null);
-    }
-  });
-  const update: UpdateSidebar = useCallback((f) => set((cur) => f(cur)), []);
-  useEffect(() => {
-    try {
-      localStorage.setItem(KEY, JSON.stringify(s));
-    } catch {
-      // Private window: the sidebar just resets next time.
-    }
-  }, [s]);
-  return [s, update];
-}
-
 /** What a page gets from the app: the URL's query, and what follows the page's id in the path. */
 type Ctx = { params: URLSearchParams; rest: string };
 /** self: the page lays itself out. wide: the app centres it. full: it fills the frame. */
@@ -101,13 +75,9 @@ const PAGES: Record<string, PageDef> = {
   about: { title: "About", icon: <Info />, fit: "wide", render: () => <AboutPage /> },
 };
 
-/** The sidebar's pages and where they start. The person reorders them. Settings, Help and About sit in the footer. */
-const NAV: NavSpec = {
-  ids: ["home", "code", "services", "self", "wide", "full"],
-  home: { code: "code", services: "gateway", self: "examples", wide: "examples", full: "examples" },
-  pinned: ["home"],
-};
-const titleOf = (id: string) => PAGES[id]?.title ?? id;
+/** Developer mode's icon rail, in order (⌥1… goes to them); FOOT sits at the rail's bottom, as on the design. */
+const NAV = ["home", "code", "services", "self", "wide", "full"];
+const FOOT = ["about", "settings"];
 
 /** Developer mode's switch, top right where Simple mode's pill sits, so the way back is always in the same place. */
 const DevSwitch = ({ on }: { on: boolean }) => (
@@ -127,7 +97,7 @@ const DevPill = () => (
     role="switch"
     aria-checked={false}
     onClick={() => setDevMode(true)}
-    title="Every page, in a sidebar"
+    title="Every page, in the workbench window"
     className="border-border/80 bg-card/70 text-muted-foreground hover:text-foreground hover:border-foreground/25 focus-visible:ring-ring/50 flex shrink-0 items-center gap-2 rounded-full border py-1 pr-1.5 pl-2.5 text-[13px] sm:pl-3 whitespace-nowrap shadow-xs transition-colors outline-none focus-visible:ring-[3px]"
   >
     <span className="max-[420px]:hidden">Developer mode</span>
@@ -139,73 +109,29 @@ const DevPill = () => (
 export function App() {
   const route = useRoute();
   const dev = useDevMode();
-  const [sidebar, update] = useSidebar();
   const [actions, setActions] = useState<ReactNode>(null);
-  const [filter, setFilter] = useState("");
-  const filterRef = useRef<HTMLInputElement>(null);
   const page = PAGES[route.page] ? route.page : "home";
   const params = route.params;
-  // The Code section lists the repositories under its page row; the list is shared with the code pages.
-  const repos = useSourceLoad(listRepositories, "repos");
   const codeRoute = page === "code" ? parseCode(route.rest) : null;
-  const atRepo = codeRoute && codeRoute.view !== "repos" ? codeRoute.repo : "";
-  const { gateway } = useNotifications();
+  const notes = useNotifications();
+  const { gateway } = notes;
   const up = !gateway.error && !!gateway.data;
 
-  // ⌘K focuses the filter, as in the Mac app.
-  useEffect(() => {
-    const on = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        filterRef.current?.focus();
-        filterRef.current?.select();
-      }
-    };
-    addEventListener("keydown", on);
-    return () => removeEventListener("keydown", on);
-  }, []);
-
-  const q = filter.trim().toLowerCase();
-  const match = (...text: (string | undefined)[]) => !q || text.some((t) => t?.toLowerCase().includes(q));
-  const { nav, note, rowOrder, sectionDrop } = useNav(NAV, titleOf, !!q);
-  const repoNames = (repos.data ?? []).map((r) => r.name);
-  const shown = (s: SectionId) => nav.order[s].filter((id) => match(PAGES[id].title, ...(id === "code" ? repoNames : [])));
-  // The sidebar badges count the same list the bell shows (notifications.tsx), per page.
-  const notes = useNotifications();
-  const navMark: Record<string, { badge?: number; live?: boolean; title: string }> = Object.fromEntries(
+  // The rail's badges count the same list the bell shows (notifications.tsx), per page.
+  const navMark: Record<string, { badge?: number; title: string }> = Object.fromEntries(
     Object.keys(PAGES)
       .map((id) => [id, notes.count(id)] as const)
       .filter(([, n]) => n > 0)
       .map(([id, n]) => [id, { badge: n, title: `${n} ${n === 1 ? "thing waits" : "things wait"} on you here` }]),
   );
-
-  const pinnedRow = (id: string, rail: boolean, section: SectionId | null = null) => (
-    <Row
-      key={id}
-      rail={rail}
-      order={rowOrder(id, section)}
-      href={`#/${id}`}
-      label={PAGES[id].title}
-      icon={PAGES[id].icon}
-      active={page === id && !(id === "code" && atRepo)}
-      {...(navMark[id] ?? {})}
-    />
-  );
-  // One row per repository after the Code row: not reorderable, and left out of the rail.
-  const repoRows = () =>
-    repoNames
-      .filter((name) => match("Code", name))
-      .map((name) => (
-        <Row
-          key={`repo ${name}`}
-          rail={false}
-          href={formatCode({ view: "overview", repo: name, ref: "", path: "" })}
-          label={name.split("/").slice(-2).join("/")}
-          title={name}
-          icon={<FolderGit2 />}
-          active={atRepo === name}
-        />
-      ));
+  const railItem = (id: string): RailItem => ({
+    href: `#/${id}`,
+    label: PAGES[id].title,
+    title: navMark[id]?.title ?? PAGES[id].title,
+    icon: PAGES[id].icon,
+    active: page === id,
+    badge: navMark[id]?.badge,
+  });
 
   const def = PAGES[page];
   const fit = typeof def.fit === "function" ? def.fit(params) : def.fit;
@@ -258,22 +184,24 @@ export function App() {
     </span>
   );
 
+  // The controls at the end of the top bar, the same at a repository and at the lake.
+  const end = (
+    <>
+      {actions}
+      <LakeLive />
+      {status}
+      <NotifyBell />
+      {help}
+      {SIMPLE_MODE ? <DevSwitch on /> : null}
+    </>
+  );
+
   // At a repository the workbench is the whole window, as on the design (artifact project/*.dc.html): its
-  // own top bar carries these controls, its own icon rail replaces the sidebar (owner, 2026-11-23).
+  // own top bar carries these controls, its own icon rail of lenses (owner, 2026-11-23).
   if (codeRoute && codeRoute.view !== "repos")
     return (
       <ActionsSlot.Provider value={setActions}>
-        <ShellEnd.Provider
-          value={
-            <>
-              {actions}
-              <LakeLive />
-              {status}
-              <NotifyBell />
-              {help}
-            </>
-          }
-        >
+        <ShellEnd.Provider value={end}>
           <div key={bodyKey} className="bg-background text-foreground h-dvh">
             {content}
           </div>
@@ -366,7 +294,7 @@ export function App() {
               <button type="button" onClick={() => setDevMode(true)} className="text-foreground underline underline-offset-2">
                 Turn on Developer mode
               </button>{" "}
-              for the sidebar with every page.
+              for every page, with the repositories beside them.
             </p>
           )}
           <main key={bodyKey} className="min-h-0 flex-1 overflow-y-auto">
@@ -376,91 +304,21 @@ export function App() {
       </ActionsSlot.Provider>
     );
 
+  // Every other page in the workbench's window, at the lake level (views/lake.tsx; design d-Main).
   return (
     <ActionsSlot.Provider value={setActions}>
-      <Frame
-        sidebar={sidebar}
-        update={update}
-        title={<span className="text-[13px] font-medium">{PAGES[page].title}</span>}
-        actions={
-          <div className="flex items-center gap-2">
-            {actions}
-            <LakeLive />
-            {status}
-            <NotifyBell />
-            {help}
-            {SIMPLE_MODE ? <DevSwitch on /> : null}
-          </div>
-        }
-        sidebarTop={(rail) => (
-          <ContextCard rail={rail} href="#/home" name="ahto" line={gateway.data ? `gateway › ${gateway.data.info.environment}` : "gateway › 127.0.0.1:8080"} title="ahto gateway, through /api" />
-        )}
-        sidebarBody={(rail) =>
-          rail ? (
-            <nav className="flex flex-col gap-1 py-2" onKeyDown={moveFocus}>
-              {flatOrder(nav).map((id) => pinnedRow(id, true))}
-            </nav>
-          ) : (
-            <nav className="flex h-full flex-col" onKeyDown={moveFocus}>
-              <Filter value={filter} onChange={setFilter} inputRef={filterRef} />
-              <div className="flex flex-1 flex-col gap-2.5 overflow-y-auto px-2 pt-2 pb-2">
-                {SECTIONS.map((sec) => {
-                  const ids = shown(sec);
-                  if (!ids.length) return null;
-                  const zone = sectionDrop(sec);
-                  return (
-                    <section
-                      key={sec}
-                      onDragOver={zone.onDragOver}
-                      onDrop={zone.onDrop}
-                      className={cn("rounded-md transition-colors", zone.target && "bg-sidebar-accent/50")}
-                    >
-                      <SectionHeader name={SECTION_NAMES[sec]} pinned={sec === "pinned"} open={sec !== "pinned"} />
-                      <ul className="flex flex-col gap-px">{ids.flatMap((id) => [pinnedRow(id, false, sec), ...(id === "code" ? repoRows() : [])])}</ul>
-                    </section>
-                  );
-                })}
-                {q && !SECTIONS.some((s) => shown(s).length) ? (
-                  <p className="text-muted-foreground px-2 py-1 text-xs">No page matches “{filter.trim()}”.</p>
-                ) : null}
-                {gateway.error && !q ? (
-                  <p className="text-muted-foreground px-2 py-1 text-xs">The gateway is not answering on :8080.</p>
-                ) : null}
-              </div>
-              {/* Always there so a screen reader hears each change; outside the scroll so it is seen. */}
-              <p role="status" className={cn("text-muted-foreground border-sidebar-border truncate px-4 font-mono text-[10.5px]", note && "border-t py-1.5")}>
-                {note}
-              </p>
-            </nav>
-          )
-        }
-        sidebarFooter={(rail) => (
-          <>
-            <FooterButtons
-              rail={rail}
-              items={[
-                { href: "#/settings", label: "Settings", icon: <Settings />, active: page === "settings" },
-                { href: "#/help", label: "Help", icon: <LifeBuoy />, active: page === "help" },
-                { href: "#/about", label: "About", icon: <Info />, active: page === "about" },
-              ]}
-            />
-            <StatusSwitch
-              rail={rail}
-              on={up}
-              icon={up ? <Activity /> : <ServerOff className="text-muted-foreground" />}
-              label={up ? "gateway up" : gateway.loading && !gateway.error ? "gateway…" : "gateway down"}
-              title={up ? `ahto ${gateway.data?.info.version} answers on /api` : `The gateway is not answering: ${gateway.error ?? "checking"}`}
-            />
-            <UserCard rail={rail} name="Local developer" line="127.0.0.1, no sign-in" />
-          </>
-        )}
-      >
-        <div className="flex h-full flex-col">
-          <div key={bodyKey} className="min-h-0 flex-1 overflow-y-auto">
+      <ShellEnd.Provider value={end}>
+        <LakeShell
+          title={PAGES[page].title}
+          rail={NAV.map(railItem)}
+          foot={FOOT.map(railItem)}
+          mainClass={fit === "full" ? "overflow-hidden" : "overflow-auto"}
+        >
+          <div key={bodyKey} className={cn(fit === "full" && "h-full")}>
             {body}
           </div>
-        </div>
-      </Frame>
+        </LakeShell>
+      </ShellEnd.Provider>
     </ActionsSlot.Provider>
   );
 }

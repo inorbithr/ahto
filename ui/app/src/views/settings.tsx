@@ -13,15 +13,16 @@ import { CircleAlert, Code, Database, Info, Monitor, Network, Search, SlidersHor
 import { type ComponentType, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { Gateway } from "../api.ts";
 import { SIMPLE_MODE, setDevMode, useDevMode } from "../devmode.ts";
-import { NAV_KEY } from "../nav-layout.ts";
 import { NeedsYou } from "../needs-you.tsx";
 import { type Need, useNotifications } from "../notifications.tsx";
 import { Card, Dot, FIELD, GLASS, PageHead, Pill, Switch, outlineButton } from "../parts.tsx";
 import { ALL, EXTRA, type Pane, type PaneId, type SettingRow, matchesQuery, rowsFor, same, show, yamlOf } from "../settings-data.ts";
 import { AboutCard } from "./about.tsx";
 
-/** What Reset layout clears: the keys devmode.ts, nav-layout.ts and app.tsx write. */
-const KEYS = [NAV_KEY, "ahto.sidebar", "ahto.devmode"];
+/** What Reset layout clears: the keys devmode.ts and views/workbench.tsx write. */
+const KEYS = ["ahto.devmode", "ahto.workbench.inspector"];
+/** Keys the old sidebar wrote (removed 2026-11-24); Reset still clears them. */
+const OLD_KEYS = ["ahto.nav.v1", "ahto.sidebar"];
 
 const ICONS: Record<PaneId, ComponentType<{ className?: string }>> = {
   general: SlidersHorizontal,
@@ -320,7 +321,7 @@ function PaneExtra({ id, dev, rows, g, error }: { id: PaneId; dev: boolean; rows
 function InterfacePane({ dev }: { dev: boolean }) {
   const reset = () => {
     try {
-      KEYS.forEach((k) => localStorage.removeItem(k));
+      [...KEYS, ...OLD_KEYS].forEach((k) => localStorage.removeItem(k));
     } catch {
       /* no storage: nothing was kept */
     }
@@ -333,7 +334,8 @@ function InterfacePane({ dev }: { dev: boolean }) {
           <div className="min-w-0 flex-1">
             <p className="text-[13.5px] font-medium">Developer mode</p>
             <p className="text-muted-foreground text-[12.5px]">
-              Every page in a sidebar you can reorder, pin and hide, and every setting's key and Info panel open. Off is Simple mode, a top bar.
+              Every page in the workbench window, with an icon rail, the repositories beside them and ⌘K, and every setting's key and Info
+              panel open. Off is Simple mode, a top bar.
             </p>
           </div>
           <Switch on={dev} label="Developer mode" onChange={setDevMode} />
@@ -343,7 +345,7 @@ function InterfacePane({ dev }: { dev: boolean }) {
         <div className="min-w-0 flex-1">
           <p className="text-[13.5px] font-medium">Reset the layout</p>
           <p className="text-muted-foreground text-[12.5px]">
-            Puts the sidebar order, its width and Developer mode back to how they start. Right-click a sidebar row to pin, move or hide it.
+            Puts Developer mode and the workbench's inspector (⌘J) back to how they start.
           </p>
           <p className="text-muted-foreground mt-1 font-mono text-[11px]">{KEYS.join(", ")}</p>
         </div>

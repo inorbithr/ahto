@@ -14,7 +14,7 @@ import { formatCode, parentsOf, parseCode, shortRef } from "../code-route.ts";
 import { bytesText, whenText } from "../format.ts";
 import { Markdown } from "../markdown.tsx";
 import { useNow, useReload } from "../pages.tsx";
-import { Card, EYEBROW, Note, outlineButton, PageHead, Pill } from "../parts.tsx";
+import { Card, EYEBROW, Note, outlineButton, Pill } from "../parts.tsx";
 import {
   commitOf,
   followLake,
@@ -46,7 +46,12 @@ export function CodePage({ rest }: { rest: string }) {
     );
   switch (route.view) {
     case "repos":
-      return <Repositories />;
+      // The repositories are the lake's page (views/lake.tsx `LakeRepos`); WorkbenchPage sends #/code there.
+      return (
+        <Note>
+          <a className="underline underline-offset-2" href="#/code">See the repositories</a>.
+        </Note>
+      );
     case "tree":
       return <FolderView key={formatCode(route)} repo={route.repo} rev={route.ref} path={route.path} />;
     case "blob":
@@ -106,63 +111,6 @@ export function LakeLive() {
 }
 
 const link = "hover:underline underline-offset-2";
-
-// ── Repositories ────────────────────────────────────────────────────────────
-
-function Repositories() {
-  const repos = useSourceLoad(listRepositories, "repos");
-  useCodeReload();
-  const list = repos.data;
-  return (
-    <div className="flex flex-col gap-5">
-      <PageHead
-        eyebrow="Code"
-        title="Repositories"
-        lede="Each repository in the lake, at its default branch, read through GET /v1/source/repositories."
-        aside={list ? <Pill>{list.length === 1 ? "1 repository" : `${list.length} repositories`}</Pill> : null}
-      />
-      <Card bodyClass="px-4 pb-1">
-        {repos.error ? (
-          <Note>The lake did not answer: {repos.error}</Note>
-        ) : !list ? (
-          <Note>Reading the lake…</Note>
-        ) : !list.length ? (
-          <Note>The lake holds no repository yet.</Note>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-[13px]">
-              <thead>
-                <tr className={EYEBROW}>
-                  <th className="py-2 pr-4 font-normal">Repository</th>
-                  <th className="py-2 pr-4 font-normal">Default branch</th>
-                  <th className="py-2 pr-4 font-normal">Last snapshot</th>
-                  <th className="py-2 font-normal">Format</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y">
-                {list.map((r) => (
-                  <tr key={r.id}>
-                    <td className="py-2 pr-4">
-                      <a href={formatCode({ view: "overview", repo: r.name, ref: "", path: "" })} className={`flex items-center gap-2 font-medium ${link}`}>
-                        <FolderGit2 className="text-muted-foreground size-4 shrink-0" />
-                        {r.name}
-                      </a>
-                    </td>
-                    <td className="py-2 pr-4 font-mono text-[12px]">{shortRef(r.defaultBranch) || "none"}</td>
-                    <td className="text-muted-foreground py-2 pr-4 font-mono text-[12px]" title={r.lastSnapshot}>
-                      {r.lastSnapshot ? r.lastSnapshot.slice(0, 12) : "none"}
-                    </td>
-                    <td className="text-muted-foreground py-2 font-mono text-[12px]">{r.objectFormat}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Card>
-    </div>
-  );
-}
 
 /** Home's summary of the lake: how many repositories, the first few, and the way into the browser. */
 export function LakeCard() {

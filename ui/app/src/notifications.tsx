@@ -1,5 +1,5 @@
 // What waits on the person, and the bell in the top bar. The shape (one provider at the root, `count(page)`
-// for sidebar badges, a bell with an amber count and a panel that closes on a click away, Escape or a page
+// for rail badges, a bell with an amber count and a panel that closes on a click away, Escape or a page
 // change) is copied from eye (ui/app/src/notifications.tsx, 2026-11-23). eye's sources (asks, scouts,
 // crawlers, settings) were left out; ahto's one source is the gateway itself. The Need shape is eye's
 // (ui/app/src/needs-you.tsx), so the same list feeds the bell and the NeedsYou strip (needs-you.tsx).
@@ -13,7 +13,7 @@ export type Act = { label: string; href?: string; onClick?: () => void };
 
 export type Need = {
   id: string;
-  /** The sidebar page whose badge counts it. */
+  /** The page whose rail badge counts it. */
   page: string;
   /** blocking: work has stopped; degraded: it runs, worse. */
   level: "blocking" | "degraded";
@@ -24,7 +24,7 @@ export type Need = {
 
 type Notifications = {
   needs: Need[];
-  /** How many needs each sidebar page holds, for its badge. */
+  /** How many needs each page holds, for its rail badge. */
   count: (page: string) => number;
   /** The gateway as last read, shared so pages do not each poll it. */
   gateway: { data: Gateway | null; error: string | null; loading: boolean; reload: () => void };

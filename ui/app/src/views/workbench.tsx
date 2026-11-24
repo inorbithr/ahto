@@ -77,17 +77,18 @@ import { readFile } from "./code-file.tsx";
 
 const Lenses = lazy(() => import("./lenses.tsx"));
 const OverviewSide = lazy(() => import("./lenses.tsx").then((m) => ({ default: m.OverviewSide })));
+const LakeRepos = lazy(() => import("./lake.tsx").then((m) => ({ default: m.LakeRepos })));
 
-/** `#/code/...`: the repositories as before; anything at a repository inside the workbench. */
+/** `#/code/...`: the lake's repositories (inside the lake shell, app.tsx); anything at a repository is the
+ *  workbench, the whole window. */
 export function WorkbenchPage({ rest }: { rest: string }) {
   const route = parseCode(rest);
-  if (!route || route.view === "repos")
+  if (!route) return <CodePage rest={rest} />;
+  if (route.view === "repos")
     return (
-      <div className="h-full overflow-auto">
-        <div className="mx-auto w-full max-w-6xl px-6 py-6">
-          <CodePage rest={rest} />
-        </div>
-      </div>
+      <Suspense fallback={<Note>Reading the lake…</Note>}>
+        <LakeRepos />
+      </Suspense>
     );
   return <Workbench route={route} rest={rest} />;
 }
@@ -244,164 +245,240 @@ function Workbench({
     [repo, ref, route],
   );
   const [inspector, toggleInspector] = useInspectorOpen();
-  const keys = useWorkbenchKeys(go, toggleInspector);
-  const [left, setLeft] = useState<HTMLElement | null>(null);
-  const [right, setRight] = useState<HTMLElement | null>(null);
-  const [claims, setClaims] = useState({ left: 0, right: 0 });
-  const claim = useCallback(
-    (side: Side, by: number) =>
-      setClaims((c) => ({ ...c, [side]: c[side] + by })),
-    [],
-  );
-  const slots = useMemo(
-    () => ({ el: { left, right }, claim }),
-    [left, right, claim],
+  const keys = useWorkbenchKeys(
+    useCallback((i: number) => RAIL[i] && go(RAIL[i].id), [go]),
+    RAIL.length,
+    toggleInspector,
   );
   const wide = lens === "code" || lens === "history";
   const blob = route.view === "blob" ? route : null;
 
   return (
+    <Shell
+      top={
+        <TopBar
+          picker={<RepoPicker here={here} branch={info?.defaultBranch} />}
+          find={`Go to a file in ${shortName(repo)}`}
+          onFind={keys.open}
+          inspector={{ open: inspector, toggle: toggleInspector }}
+        />
+      }
+      rail={RAIL.map((l, i) => ({
+        href: lensHref(l.id, repo, ref, route),
+        label: l.label,
+        title: `${l.label}: ${l.hint} (⌥${i + 1})`,
+        icon: l.icon,
+        active: lens === l.id,
+      }))}
+      railLabel="Lenses"
+      foot={[SETTINGS]}
+      left={
+        <>
+          <div className="flex h-10 shrink-0 items-center justify-between px-3.5">
+            <span className={EYEBROW}>Explorer</span>
+            {commit ? (
+              <span
+                className="text-muted-foreground truncate font-mono text-[11px]"
+                title={`${shortRef(at)} is commit ${commit}`}
+              >
+                {folderLabel(blob ? blob.path.split("/").slice(0, -1).join("/") : here.path) ??
+                  shortRef(at)}
+              </span>
+            ) : null}
+          </div>
+          <div className="min-h-0 flex-1 overflow-auto pb-2">
+            {commit ? (
+              <TreePanel here={here} route={route} lens={lens} />
+            ) : head.error ? (
+              <Note>{head.error}</Note>
+            ) : null}
+          </div>
+          {blob && commit ? <Outline here={here} path={blob.path} lines={blob.lines} /> : null}
+        </>
+      }
+      inspector={{
+        open: inspector,
+        toggle: toggleInspector,
+        content: commit ? <Inspector here={here} route={route} /> : null,
+      }}
+      time={commit ? <TimeBar here={here} lens={lens} file={!!blob} /> : <span />}
+      status={<StatusBar here={here} lens={lens} branch={info?.defaultBranch} lake={repos} blob={blob} />}
+      overlay={keys.finding && commit ? <GoToFile here={here} onClose={keys.close} /> : null}
+      mainClass={wide && !blob ? "overflow-auto" : "overflow-hidden"}
+    >
+      {blob ? (
+        <CodePage rest={rest} />
+      ) : wide ? (
+        <div className="px-6 py-5">
+          <CodePage rest={rest} />
+        </div>
+      ) : !commit ? (
+        <Note>{head.error ?? "Resolving the ref…"}</Note>
+      ) : (
+        <Suspense fallback={<Note>Loading the lens…</Note>}>
+          <Lenses lens={lens} here={here} />
+        </Suspense>
+      )}
+    </Shell>
+  );
+}
+
+// ── The shell: one layout for the lake and every repository ────────────────
+
+/** A link on the icon rail: a lens at a repository, a page of the app at the lake. */
+export type RailItem = {
+  href: string;
+  label: string;
+  title?: string;
+  icon: ReactNode;
+  active?: boolean;
+  badge?: number;
+};
+
+export const SETTINGS: RailItem = { href: "#/settings", label: "Settings", icon: <Settings /> };
+
+const RAIL_LINK =
+  "text-muted-foreground hover:bg-accent hover:text-foreground relative flex size-10 shrink-0 items-center justify-center rounded-[10px] transition-colors [&_svg]:size-[18px] [&_svg]:stroke-[1.75]";
+
+function RailLink({ item, className }: { item: RailItem; className?: string }) {
+  return (
+    <a
+      href={item.href}
+      title={item.title ?? item.label}
+      aria-label={item.badge ? `${item.label}, ${item.badge} waiting` : item.label}
+      aria-current={item.active ? "page" : undefined}
+      className={cn(RAIL_LINK, item.active && "bg-accent text-foreground", className)}
+    >
+      {item.icon}
+      {item.badge ? (
+        <span className="absolute top-1 right-1 min-w-3.5 rounded-full bg-[var(--brand-amber)] px-1 text-center font-mono text-[9px] leading-3.5 font-semibold text-black">
+          {item.badge}
+        </span>
+      ) : null}
+    </a>
+  );
+}
+
+/** The window as on the design (artifact project/*.dc.html): the top bar, the 56px icon rail with its foot
+ *  (Settings) at the bottom, the left panel (256px), the page, the inspector (332px), the time bar when
+ *  there is one, and the status bar. The workbench and the lake (views/lake.tsx) both draw in it, so a
+ *  page looks the same wherever it is. A page puts its own panels in with LeftPanel and RightPanel. */
+export function Shell({
+  top,
+  rail,
+  railLabel,
+  foot,
+  left,
+  inspector,
+  time,
+  status,
+  overlay,
+  mainClass = "overflow-auto",
+  children,
+}: {
+  top: ReactNode;
+  rail: RailItem[];
+  railLabel: string;
+  foot: RailItem[];
+  /** The default left panel; a page's LeftPanel replaces it. None: the panel shows only when claimed. */
+  left?: ReactNode;
+  /** The inspector, opened and closed by the person (⌘J). None: it shows only when a page claims it. */
+  inspector?: { open: boolean; toggle: () => void; content: ReactNode };
+  time?: ReactNode;
+  status: ReactNode;
+  overlay?: ReactNode;
+  mainClass?: string;
+  children: ReactNode;
+}) {
+  const [leftEl, setLeft] = useState<HTMLElement | null>(null);
+  const [rightEl, setRight] = useState<HTMLElement | null>(null);
+  const [claims, setClaims] = useState({ left: 0, right: 0 });
+  const claim = useCallback(
+    (side: Side, by: number) => setClaims((c) => ({ ...c, [side]: c[side] + by })),
+    [],
+  );
+  const slots = useMemo(() => ({ el: { left: leftEl, right: rightEl }, claim }), [leftEl, rightEl, claim]);
+  const showLeft = !!left || claims.left > 0;
+  const showRight = inspector ? inspector.open : claims.right > 0;
+  return (
     <Slots.Provider value={slots}>
-      <div className="grid h-full min-h-0 grid-cols-[56px_minmax(0,1fr)] grid-rows-[46px_minmax(0,1fr)_78px_28px]">
-        <TopBar here={here} branch={info?.defaultBranch} onFind={keys.open} inspector={inspector} onInspector={toggleInspector} />
+      <div
+        className={cn(
+          "grid h-full min-h-0 grid-cols-[56px_minmax(0,1fr)]",
+          time ? "grid-rows-[46px_minmax(0,1fr)_78px_28px]" : "grid-rows-[46px_minmax(0,1fr)_28px]",
+        )}
+      >
+        {top}
         <nav
-          aria-label="Lenses"
-          className="bg-card row-span-2 flex flex-col items-center gap-1 border-r py-2.5"
+          aria-label={railLabel}
+          className={cn("bg-card flex min-h-0 flex-col items-center gap-1 overflow-y-auto border-r py-2.5 [scrollbar-width:none]", !!time && "row-span-2")}
         >
-          {RAIL.map((l, i) => (
-            <a
-              key={l.id}
-              href={lensHref(l.id, repo, ref, route)}
-              title={`${l.label}: ${l.hint} (⌥${i + 1})`}
-              aria-label={l.label}
-              aria-current={lens === l.id ? "page" : undefined}
-              className={cn(
-                "text-muted-foreground hover:bg-accent hover:text-foreground flex size-10 items-center justify-center rounded-[10px] transition-colors [&_svg]:size-[18px] [&_svg]:stroke-[1.75]",
-                lens === l.id && "bg-accent text-foreground",
-              )}
-            >
-              {l.icon}
-            </a>
+          {rail.map((item) => (
+            <RailLink key={item.href + item.label} item={item} />
           ))}
-          <a
-            href="#/settings"
-            title="Settings"
-            aria-label="Settings"
-            className="text-muted-foreground hover:bg-accent hover:text-foreground mt-auto flex size-10 items-center justify-center rounded-[10px] transition-colors [&_svg]:size-[18px] [&_svg]:stroke-[1.75]"
-          >
-            <Settings />
-          </a>
+          {foot.map((item, i) => (
+            <RailLink key={item.href + item.label} item={item} className={i === 0 ? "mt-auto" : undefined} />
+          ))}
         </nav>
         <div className="flex min-h-0 min-w-0">
           <aside
             aria-label="Panel"
-            className="bg-card hidden w-64 shrink-0 flex-col border-r lg:flex"
+            className={cn("bg-card hidden w-64 shrink-0 flex-col border-r", showLeft && "lg:flex")}
           >
-            {claims.left ? null : (
-              <>
-                <div className="flex h-10 shrink-0 items-center justify-between px-3.5">
-                  <span className={EYEBROW}>Explorer</span>
-                  {commit ? (
-                    <span
-                      className="text-muted-foreground truncate font-mono text-[11px]"
-                      title={`${shortRef(at)} is commit ${commit}`}
-                    >
-                      {folderLabel(blob ? blob.path.split("/").slice(0, -1).join("/") : here.path) ??
-                        shortRef(at)}
-                    </span>
-                  ) : null}
-                </div>
-                <div className="min-h-0 flex-1 overflow-auto pb-2">
-                  {commit ? (
-                    <TreePanel here={here} route={route} lens={lens} />
-                  ) : head.error ? (
-                    <Note>{head.error}</Note>
-                  ) : null}
-                </div>
-                {blob && commit ? <Outline here={here} path={blob.path} lines={blob.lines} /> : null}
-              </>
-            )}
-            <div
-              ref={setLeft}
-              className={claims.left ? "min-h-0 flex-1 overflow-auto" : "hidden"}
-            />
+            {claims.left ? null : left}
+            <div ref={setLeft} className={claims.left ? "flex min-h-0 flex-1 flex-col overflow-auto" : "hidden"} />
           </aside>
-          <main
-            className={cn(
-              "min-w-0 flex-1",
-              wide && !blob ? "overflow-auto" : "overflow-hidden",
-            )}
-          >
-            {blob ? (
-              <CodePage rest={rest} />
-            ) : wide ? (
-              <div className="px-6 py-5">
-                <CodePage rest={rest} />
-              </div>
-            ) : !commit ? (
-              <Note>{head.error ?? "Resolving the ref…"}</Note>
-            ) : (
-              <Suspense fallback={<Note>Loading the lens…</Note>}>
-                <Lenses lens={lens} here={here} />
-              </Suspense>
-            )}
-          </main>
+          <main className={cn("min-w-0 flex-1", mainClass)}>{children}</main>
           <aside
             aria-label="Inspector"
-            className={cn("bg-card hidden w-[332px] shrink-0 flex-col border-l", inspector && "xl:flex")}
+            className={cn("bg-card hidden w-[332px] shrink-0 flex-col border-l", showRight && "xl:flex")}
           >
-            <div className="flex h-10 shrink-0 items-center justify-between border-b pr-2 pl-4">
-              <span className={EYEBROW}>Inspector</span>
-              <button
-                type="button"
-                onClick={toggleInspector}
-                title="Close (⌘J opens it again)"
-                aria-label="Close the inspector"
-                className="text-muted-foreground hover:bg-accent hover:text-foreground flex size-7 items-center justify-center rounded-md transition-colors"
-              >
-                <X className="size-4" />
-              </button>
-            </div>
-            {claims.right ? null : (
-              <div className="min-h-0 flex-1 overflow-auto">
-                {commit ? <Inspector here={here} route={route} /> : null}
+            {inspector ? (
+              <div className="flex h-10 shrink-0 items-center justify-between border-b pr-2 pl-4">
+                <span className={EYEBROW}>Inspector</span>
+                <button
+                  type="button"
+                  onClick={inspector.toggle}
+                  title="Close (⌘J opens it again)"
+                  aria-label="Close the inspector"
+                  className="text-muted-foreground hover:bg-accent hover:text-foreground flex size-7 items-center justify-center rounded-md transition-colors"
+                >
+                  <X className="size-4" />
+                </button>
               </div>
+            ) : null}
+            {claims.right || !inspector ? null : (
+              <div className="min-h-0 flex-1 overflow-auto">{inspector.content}</div>
             )}
-            <div
-              ref={setRight}
-              className={claims.right ? "min-h-0 flex-1 overflow-auto" : "hidden"}
-            />
+            <div ref={setRight} className={claims.right ? "min-h-0 flex-1 overflow-auto" : "hidden"} />
           </aside>
         </div>
-        <div className="bg-card min-w-0 border-t">
-          {commit ? <TimeBar here={here} lens={lens} file={!!blob} /> : null}
-        </div>
-        <StatusBar here={here} lens={lens} branch={info?.defaultBranch} lake={repos} blob={blob} />
-        {keys.finding && commit ? (
-          <GoToFile here={here} onClose={keys.close} />
-        ) : null}
+        {time ? <div className="bg-card min-w-0 border-t">{time}</div> : null}
+        {status}
+        {overlay}
       </div>
     </Slots.Provider>
   );
 }
 
-/** The design's top bar: the logo, the repository and where in it, the command bar (⌘K, Go to file for
- *  now: symbols, commits, people and questions come with their RPCs), and the app's own controls. */
-function TopBar({
-  here,
-  branch,
+/** A repository's name without its host, as the design shows it. */
+export const shortName = (repo: string) => repo.replace(/^github\.com\//, "");
+
+/** The design's top bar: the logo, the picker (the repository and where in it, or the lake), the command
+ *  bar (⌘K: files at a repository, repositories and pages at the lake; symbols, commits, people and
+ *  questions come with their RPCs), the app's own controls, and the inspector's toggle when there is one. */
+export function TopBar({
+  picker,
+  find,
   onFind,
   inspector,
-  onInspector,
 }: {
-  here: At;
-  branch?: string;
+  picker: ReactNode;
+  find: string;
   onFind: () => void;
-  inspector: boolean;
-  onInspector: () => void;
+  inspector?: { open: boolean; toggle: () => void };
 }) {
   const end = useContext(ShellEnd);
-  const short = here.repo.replace(/^github\.com\//, "");
   return (
     <header className="bg-card col-span-2 flex min-w-0 items-center gap-3 border-b pr-3">
       <a
@@ -415,47 +492,56 @@ function TopBar({
         <span className="text-[14px] font-semibold tracking-[-0.01em]">ahto</span>
         <span className="text-muted-foreground mt-0.5 font-mono text-[10px]">code lake</span>
       </div>
-      <a
-        href="#/code"
-        title="All repositories"
-        className="hover:bg-accent flex h-[30px] min-w-0 shrink items-center gap-2 rounded-lg border px-2.5 transition-colors"
-      >
-        <Dot tone="ok" className="size-1.5" />
-        <span className="truncate text-[13px] font-semibold">{short}</span>
-        <span className="text-muted-foreground hidden truncate font-mono text-[12px] md:inline">
-          · {shortRef(here.ref || branch || "HEAD")}
-          {here.commit ? ` @ ${here.commit.slice(0, 7)}` : ""}
-        </span>
-        <ChevronDown className="text-muted-foreground size-3.5 shrink-0" />
-      </a>
+      {picker}
       <div className="flex min-w-0 flex-1 justify-center">
         <button
           type="button"
           onClick={onFind}
-          className="bg-background/60 text-muted-foreground hover:border-foreground/20 flex h-[30px] w-full max-w-[560px] items-center gap-2 rounded-lg border px-3 text-left text-[13px] transition-colors"
+          className="bg-background/60 text-muted-foreground hover:border-foreground/20 flex h-[30px] w-full max-w-[560px] min-w-[30px] items-center justify-center gap-2 overflow-hidden rounded-lg border px-2 text-left text-[13px] transition-colors sm:justify-start sm:px-3"
+          aria-label={find}
         >
           <Search className="size-3.5 shrink-0" />
-          <span className="min-w-0 flex-1 truncate">Go to a file in {short}</span>
-          <kbd className="bg-muted rounded border px-1.5 font-mono text-[10px] leading-4">⌘K</kbd>
+          <span className="hidden min-w-0 flex-1 truncate sm:block">{find}</span>
+          <kbd className="bg-muted hidden rounded border px-1.5 font-mono text-[10px] leading-4 sm:block">⌘K</kbd>
         </button>
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         {end}
-        <button
-          type="button"
-          onClick={onInspector}
-          title={`${inspector ? "Hide" : "Show"} the inspector (⌘J)`}
-          aria-label={`${inspector ? "Hide" : "Show"} the inspector`}
-          aria-pressed={inspector}
-          className={cn(
-            "text-muted-foreground hover:bg-accent hover:text-foreground hidden size-8 items-center justify-center rounded-md transition-colors xl:flex",
-            inspector && "text-foreground",
-          )}
-        >
-          <PanelRight className="size-4" />
-        </button>
+        {inspector ? (
+          <button
+            type="button"
+            onClick={inspector.toggle}
+            title={`${inspector.open ? "Hide" : "Show"} the inspector (⌘J)`}
+            aria-label={`${inspector.open ? "Hide" : "Show"} the inspector`}
+            aria-pressed={inspector.open}
+            className={cn(
+              "text-muted-foreground hover:bg-accent hover:text-foreground hidden size-8 items-center justify-center rounded-md transition-colors xl:flex",
+              inspector.open && "text-foreground",
+            )}
+          >
+            <PanelRight className="size-4" />
+          </button>
+        ) : null}
       </div>
     </header>
+  );
+}
+
+/** The picker's look: a bordered button-height link to the lake's repositories. */
+export const PICKER =
+  "hover:bg-accent flex h-[30px] min-w-0 shrink items-center gap-2 rounded-lg border px-2.5 transition-colors";
+
+function RepoPicker({ here, branch }: { here: At; branch?: string }) {
+  return (
+    <a href="#/code" title="All repositories" className={PICKER}>
+      <Dot tone="ok" className="size-1.5" />
+      <span className="truncate text-[13px] font-semibold">{shortName(here.repo)}</span>
+      <span className="text-muted-foreground hidden truncate font-mono text-[12px] md:inline">
+        · {shortRef(here.ref || branch || "HEAD")}
+        {here.commit ? ` @ ${here.commit.slice(0, 7)}` : ""}
+      </span>
+      <ChevronDown className="text-muted-foreground size-3.5 shrink-0" />
+    </a>
   );
 }
 
@@ -1122,23 +1208,10 @@ function StatusBar({
     `${here.repo}\u0000${here.commit}\u0000count`,
   );
   return (
-    <footer className="bg-card text-muted-foreground col-span-2 flex min-w-0 items-center gap-[18px] overflow-hidden border-t px-4 font-mono text-[11px] whitespace-nowrap">
-      {repos.error ? (
-        <span
-          className="text-destructive flex items-center gap-1.5"
-          title={repos.error}
-        >
-          <Dot tone="bad" className="size-1.5" /> lake not answering
-        </span>
-      ) : (
-        <span
-          className="flex items-center gap-1.5"
-          title={r?.lastSnapshot ? `Snapshot ${r.lastSnapshot}` : undefined}
-        >
-          <Dot tone={r ? "ok" : "idle"} className="size-1.5" /> lake
-          {r?.lastSnapshot ? ` · snapshot ${r.lastSnapshot.slice(0, 8)}` : ""}
-        </span>
-      )}
+    <StatusFooter>
+      <LakeDot error={repos.error} ok={!!r} title={r?.lastSnapshot ? `Snapshot ${r.lastSnapshot}` : undefined}>
+        lake{r?.lastSnapshot ? ` · snapshot ${r.lastSnapshot.slice(0, 8)}` : ""}
+      </LakeDot>
       <span>{here.repo}</span>
       <span>{shortRef(here.ref || branch || "HEAD")}</span>
       {here.commit ? (
@@ -1168,7 +1241,39 @@ function StatusBar({
       <span className="ml-auto">⌘K go to file · ⌥1–7 lenses</span>
       {blob ? <span>{languageOf(blob.path)}</span> : null}
       <span>{RAIL.find((l) => l.id === lens)?.label}</span>
+    </StatusFooter>
+  );
+}
+
+/** The status bar's frame: one mono line under the whole window. */
+export function StatusFooter({ children }: { children: ReactNode }) {
+  return (
+    <footer className="bg-card text-muted-foreground col-span-2 flex min-w-0 items-center gap-[18px] overflow-hidden border-t px-4 font-mono text-[11px] whitespace-nowrap">
+      {children}
     </footer>
+  );
+}
+
+/** The lake's health at the start of the status bar: red when the API does not answer. */
+export function LakeDot({
+  error,
+  ok,
+  title,
+  children,
+}: {
+  error?: string | null;
+  ok: boolean;
+  title?: string;
+  children: ReactNode;
+}) {
+  return error ? (
+    <span className="text-destructive flex items-center gap-1.5" title={error}>
+      <Dot tone="bad" className="size-1.5" /> lake not answering
+    </span>
+  ) : (
+    <span className="flex items-center gap-1.5" title={title}>
+      <Dot tone={ok ? "ok" : "idle"} className="size-1.5" /> {children}
+    </span>
   );
 }
 
@@ -1190,21 +1295,63 @@ export function useFind(here: At, text: string, limit: number) {
 /** ⌘P (or Ctrl+P), or `t` outside a field as on GitHub: a path to open, picked with the arrows and Enter. */
 function GoToFile({ here, onClose }: { here: At; onClose: () => void }) {
   const [text, setText] = useState("");
-  const [at, setAt] = useState(0);
   const r = useFind(here, text, 30);
-  const hits = r.data?.files ?? [];
-  useEffect(() => setAt(0), [r.data]);
+  const total = Number(r.data?.total ?? 0);
+  const items = (r.data?.files ?? []).map((f) => {
+    const cut = f.path.lastIndexOf("/");
+    return {
+      key: f.path,
+      href: formatCode({ view: "blob", repo: here.repo, ref: here.ref || "HEAD", path: f.path }),
+      icon: <File />,
+      name: f.path.slice(cut + 1),
+      sub: cut > 0 ? f.path.slice(0, cut) : "",
+    };
+  });
+  return (
+    <Finder
+      label="Go to file"
+      placeholder={`Go to a file in ${here.repo}`}
+      text={text}
+      setText={setText}
+      items={items}
+      onClose={onClose}
+      footer={
+        r.data
+          ? `${total.toLocaleString("en")} ${total === 1 ? "file" : "files"}${total > items.length ? `, the first ${items.length} shown` : ""} · ↑↓ to move · Enter to open · Esc to close`
+          : (r.error ?? "Asking the lake…")
+      }
+    />
+  );
+}
+
+export type FinderItem = { key: string; href: string; icon: ReactNode; name: string; sub?: string };
+
+/** The ⌘K dialog: a field, the places it matches (arrows and Enter, or a click) and a line under them.
+ *  Go to file at a repository and Go to (repositories and pages) at the lake are both this. */
+export function Finder({
+  label,
+  placeholder,
+  text,
+  setText,
+  items: hits,
+  footer,
+  onClose,
+}: {
+  label: string;
+  placeholder: string;
+  text: string;
+  setText: (t: string) => void;
+  items: FinderItem[];
+  footer: ReactNode;
+  onClose: () => void;
+}) {
+  const [at, setAt] = useState(0);
+  const keys = hits.map((h) => h.key).join("\u0000");
+  useEffect(() => setAt(0), [keys]);
   useEffect(() => {
     addEventListener("hashchange", onClose);
     return () => removeEventListener("hashchange", onClose);
   }, [onClose]);
-  const href = (path: string) =>
-    formatCode({
-      view: "blob",
-      repo: here.repo,
-      ref: here.ref || "HEAD",
-      path,
-    });
   const key = (e: React.KeyboardEvent) => {
     if (e.key === "Escape") onClose();
     else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -1214,8 +1361,7 @@ function GoToFile({ here, onClose }: { here: At; onClose: () => void }) {
           (i) =>
             (i + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length,
         );
-    } else if (e.key === "Enter" && hits[at])
-      location.hash = href(hits[at].path).replace(/^#/, "");
+    } else if (e.key === "Enter" && hits[at]) location.hash = hits[at].href.replace(/^#/, "");
   };
   return (
     <div
@@ -1224,7 +1370,7 @@ function GoToFile({ here, onClose }: { here: At; onClose: () => void }) {
     >
       <div
         role="dialog"
-        aria-label="Go to file"
+        aria-label={label}
         className="bg-background w-full max-w-xl overflow-hidden rounded-xl border shadow-lg"
         onKeyDown={key}
       >
@@ -1234,8 +1380,8 @@ function GoToFile({ here, onClose }: { here: At; onClose: () => void }) {
             autoFocus
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder={`Go to a file in ${here.repo}`}
-            aria-label="Go to file"
+            placeholder={placeholder}
+            aria-label={label}
             aria-controls="goto-hits"
             aria-activedescendant={hits[at] ? `goto-${at}` : undefined}
             className="h-11 w-full bg-transparent pr-3 pl-9 text-[13.5px] outline-none"
@@ -1246,38 +1392,26 @@ function GoToFile({ here, onClose }: { here: At; onClose: () => void }) {
           role="listbox"
           className="max-h-[50vh] overflow-y-auto py-1"
         >
-          {hits.map((f, i) => {
-            const cut = f.path.lastIndexOf("/");
-            return (
-              <li
-                key={f.path}
-                id={`goto-${i}`}
-                role="option"
-                aria-selected={i === at}
+          {hits.map((h, i) => (
+            <li key={h.key} id={`goto-${i}`} role="option" aria-selected={i === at}>
+              <a
+                href={h.href}
+                onPointerMove={() => setAt(i)}
+                className={cn(
+                  "flex items-center gap-2 px-3 py-1.5 text-[12.5px] [&>svg]:text-muted-foreground [&>svg]:size-3.5 [&>svg]:shrink-0",
+                  i === at && "bg-accent",
+                )}
               >
-                <a
-                  href={href(f.path)}
-                  onPointerMove={() => setAt(i)}
-                  className={cn(
-                    "flex items-center gap-2 px-3 py-1.5 text-[12.5px]",
-                    i === at && "bg-accent",
-                  )}
-                >
-                  <File className="text-muted-foreground size-3.5 shrink-0" />
-                  <span className="font-medium">{f.path.slice(cut + 1)}</span>
-                  <span className="text-muted-foreground min-w-0 truncate font-mono text-[11px]">
-                    {cut > 0 ? f.path.slice(0, cut) : ""}
-                  </span>
-                </a>
-              </li>
-            );
-          })}
+                {h.icon}
+                <span className="font-medium">{h.name}</span>
+                {h.sub ? (
+                  <span className="text-muted-foreground min-w-0 truncate font-mono text-[11px]">{h.sub}</span>
+                ) : null}
+              </a>
+            </li>
+          ))}
         </ul>
-        <p className="text-muted-foreground border-t px-3 py-1.5 font-mono text-[10.5px]">
-          {r.data
-            ? `${Number(r.data.total).toLocaleString("en")} ${Number(r.data.total) === 1 ? "file" : "files"}${Number(r.data.total) > hits.length ? `, the first ${hits.length} shown` : ""} · ↑↓ to move · Enter to open · Esc to close`
-            : (r.error ?? "Asking the lake…")}
-        </p>
+        <p className="text-muted-foreground border-t px-3 py-1.5 font-mono text-[10.5px]">{footer}</p>
       </div>
     </div>
   );
@@ -1286,7 +1420,7 @@ function GoToFile({ here, onClose }: { here: At; onClose: () => void }) {
 const INSPECTOR_KEY = "ahto.workbench.inspector";
 
 /** Whether the inspector is open (⌘J or its X toggles it). Kept per viewer in this browser; open by default. */
-function useInspectorOpen() {
+export function useInspectorOpen() {
   const [open, setOpen] = useState(() => localStore()?.getItem(INSPECTOR_KEY) !== "0");
   const toggle = useCallback(
     () =>
@@ -1303,8 +1437,9 @@ function useInspectorOpen() {
   return [open, toggle] as const;
 }
 
-/** Go to file on ⌘K, ⌘P or `t`, and a lens on ⌥1 to ⌥7, in the order of the rail. */
-function useWorkbenchKeys(go: (lens: LensId) => void, toggleInspector: () => void) {
+/** The finder on ⌘K, ⌘P or `t`, the rail's n-th link on ⌥n (up to ⌥9), and the inspector on ⌘J when
+ *  there is one. */
+export function useWorkbenchKeys(go: (i: number) => void, count: number, toggleInspector?: () => void) {
   const [finding, setFinding] = useState(false);
   useEffect(() => {
     const typing = (t: EventTarget | null) =>
@@ -1321,21 +1456,21 @@ function useWorkbenchKeys(go: (lens: LensId) => void, toggleInspector: () => voi
         setFinding(true);
         return;
       }
-      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "j") {
+      if (toggleInspector && mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "j") {
         e.preventDefault();
         toggleInspector();
         return;
       }
       // ⌥ digits type characters on a Mac keyboard, so the physical key (code) is read.
-      const n = e.altKey && !mod ? /^Digit([1-7])$/.exec(e.code) : null;
-      if (n && !typing(e.target)) {
+      const n = e.altKey && !mod ? /^Digit([1-9])$/.exec(e.code) : null;
+      if (n && Number(n[1]) <= count && !typing(e.target)) {
         e.preventDefault();
-        go(RAIL[Number(n[1]) - 1].id);
+        go(Number(n[1]) - 1);
       }
     };
     addEventListener("keydown", on);
     return () => removeEventListener("keydown", on);
-  }, [go, toggleInspector]);
+  }, [go, count, toggleInspector]);
   return {
     finding,
     open: useCallback(() => setFinding(true), []),
