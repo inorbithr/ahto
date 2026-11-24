@@ -744,6 +744,44 @@ Tests:
   - `menu-repo-dark.png` and `menu-repo-phone-light.png`, reached through the menu's own link.
   - `menu-add.png`: Add repository opens the dialog.
 
+### Chunk 13: the upkeep pill shows its proof (2026-11-24)
+
+What was asked (owner, 2026-11-24, with a screenshot of the amber "Slowing down" pill in the
+Overview header): what does it mean, and where is the proof? Hovering over it or clicking it
+should show both.
+
+What was found:
+- The pill only had a `title` tooltip. The rule behind it (`upkeep` in workbench-data.ts) used
+  bare numbers: under 6 months since the last commit is maintained, 6 to 18 is slowing down, and
+  18 or more is not maintained.
+- On a phone the Overview's tab row was wider than the screen, so the pill sat off screen.
+
+What was built:
+- `UpkeepPill` (workbench.tsx) carries an info mark. Hovering opens a panel; clicking pins it open.
+  It closes on a click away, on Escape, on a page change and on scroll. It is used by the Overview
+  header, the folder badge and the workbench Upkeep section, so all three changed together.
+- The panel holds:
+  - the reason in one sentence (`upkeepWhy`), for example "The last commit was in Sep 2025,
+    14 months before Nov 2026", followed by the rule;
+  - the three-step scale, with the current step marked;
+  - last commit, months without a commit, commits in the last 12 months, and commits of all time;
+  - the commits per month for the last 24 months.
+- `UPKEEP_MONTHS` holds the thresholds, so the rule and its explanation cannot drift apart.
+  `upkeep` also returns `total` and the last commit's month.
+- The panel says the thresholds are ahto's first cut, not an industry standard.
+- `UPKEEP_DOT` was in lenses.tsx; it now lives once, next to the pill. `STATE_KPI` in lenses.tsx
+  maps the same states to Kpi tones, a different vocabulary, so it was left as it is.
+- The Overview tab row wraps on narrow screens, and the tab labels no longer break.
+- The panel shows no commit list, because root history is still empty in the lake (asked of the
+  backend session). Its evidence comes from GetActivity's monthly buckets.
+
+Tests:
+- `upkeep` edge cases: 5 months is maintained, 6 and 17 are slowing down, 18 is not maintained,
+  and the total count is checked.
+- `tsc` is clean, `mise run ui:check` passes 48 tests and `mise run ui:build` is green.
+- Shots, taken by clicking the pill in the running app: `upkeep-dark.png` (1200 px) and
+  `upkeep-phone-light.png` (390 px).
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -1040,3 +1078,5 @@ move into Settings.
   the update check, were asked of the backend session.
 - 2026-11-24: chunk 12: the top-bar picker (Local lake, or a repository's name) opens a menu of
   the lake's repositories. The bell and the picker share one dismiss hook.
+- 2026-11-24: chunk 13: the upkeep pill opens a panel with its rule and evidence on hover or
+  click. Next: the owner found the City lens's controls, labels and Who owns what not working.

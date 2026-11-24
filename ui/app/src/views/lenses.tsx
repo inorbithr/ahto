@@ -69,6 +69,7 @@ import {
   monthsOf,
   Sec,
   NotYet,
+  UPKEEP_DOT,
   UpkeepPill,
   useFind,
   useMonths,
@@ -311,14 +312,14 @@ function Overview({ here }: { here: At }) {
 
   return (
     <div className="flex min-h-full flex-col">
-      <div className="flex shrink-0 items-end gap-1 border-b px-4">
+      <div className="flex shrink-0 flex-wrap items-end gap-1 border-b px-4">
         {TABS.map((t) => (
           <button
             key={t}
             type="button"
             onClick={() => setTab(t)}
             className={cn(
-              "-mb-px border-b-2 px-3.5 py-2.5 text-[13px]",
+              "-mb-px border-b-2 px-3.5 py-2.5 text-[13px] whitespace-nowrap",
               t === tab ? "border-foreground text-foreground font-medium" : "text-muted-foreground hover:text-foreground border-transparent",
             )}
           >
@@ -918,14 +919,6 @@ const MANIFESTS = new Set([
   "Package.swift",
   "mix.exs",
 ]);
-
-/** The upkeep state as the design canvas's heat dot. */
-const UPKEEP_DOT = {
-  active: "ok",
-  slowing: "warn",
-  unmaintained: "bad",
-  unknown: "idle",
-} as const;
 
 /** Each folder's upkeep from its own GetActivity, read in one go (not one hook per row). A folder the lake
  *  has no history for is null; on 2026-11-23 every subpath answered empty, so the columns hide then. */

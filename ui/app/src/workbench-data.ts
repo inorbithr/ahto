@@ -40,16 +40,25 @@ export function monthsBetween(from: number, to: number): number {
 
 export type UpkeepState = "active" | "slowing" | "unmaintained" | "unknown";
 
+/** Months without a commit at which a path reads as slowing, and as not maintained. PRD 0002's first cut,
+ *  not a standard; the upkeep pill's explanation quotes these. */
+export const UPKEEP_MONTHS = { slowing: 6, unmaintained: 18 } as const;
+
 /** Is it looked after? From the months since its last commit and the commits in the last 12 months.
  *  Active: a commit in the last 6 months. Slowing: the last one 6 to 18 months ago. Not maintained: none in
- *  18 months. The thresholds are the PRD's first cut, not a standard. */
-export function upkeep(months: Month[], now: number): { state: UpkeepState; idle: number; lastYear: number; last?: number } {
+ *  18 months (UPKEEP_MONTHS). */
+export function upkeep(
+  months: Month[],
+  now: number,
+): { state: UpkeepState; idle: number; lastYear: number; total: number; last?: number } {
+  const total = months.reduce((n, m) => n + m.commits, 0);
   const active = months.filter((m) => m.commits > 0);
-  if (!active.length) return { state: "unknown", idle: 0, lastYear: 0 };
+  if (!active.length) return { state: "unknown", idle: 0, lastYear: 0, total };
   const last = active[active.length - 1].start;
   const idle = monthsBetween(last, now);
   const lastYear = months.filter((m) => monthsBetween(m.start, now) < 12).reduce((n, m) => n + m.commits, 0);
-  return { state: idle < 6 ? "active" : idle < 18 ? "slowing" : "unmaintained", idle, lastYear, last };
+  const state = idle < UPKEEP_MONTHS.slowing ? "active" : idle < UPKEEP_MONTHS.unmaintained ? "slowing" : "unmaintained";
+  return { state, idle, lastYear, total, last };
 }
 
 export const UPKEEP_TEXT: Record<UpkeepState, string> = {

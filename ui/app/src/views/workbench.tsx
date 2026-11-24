@@ -18,6 +18,7 @@ import {
   FolderGit2,
   GitCommitHorizontal,
   History,
+  Info,
   LayoutDashboard,
   PanelRight,
   Play,
@@ -74,8 +75,10 @@ import {
   langTone,
   outlineOf,
   upkeep,
+  UPKEEP_MONTHS,
   UPKEEP_TEXT,
   type Month,
+  type UpkeepState,
 } from "../workbench-data.ts";
 import { CodePage, linesText, useSourceLoad } from "./code.tsx";
 import { readFile } from "./code-file.tsx";
@@ -1077,19 +1080,148 @@ export const UPKEEP_TONE = {
   unknown: "muted",
 } as const;
 
-/** Is it looked after: the upkeep pill with its reason. */
+const monthText = (ms: number) =>
+  new Date(ms).toLocaleString("en", { month: "short", year: "numeric", timeZone: "UTC" });
+const monthsText = (n: number) => `${n} ${n === 1 ? "month" : "months"}`;
+
+/** Why the pill says what it says, in one sentence quoting the rule (UPKEEP_MONTHS). */
+export function upkeepWhy(u: ReturnType<typeof upkeep>, now: number): string {
+  if (u.state === "unknown") return "The lake has no commits for this path yet, so there is nothing to judge.";
+  const { slowing, unmaintained } = UPKEEP_MONTHS;
+  const since =
+    u.idle === 0
+      ? `The last commit was this month (${monthText(u.last!)}).`
+      : `The last commit was in ${monthText(u.last!)}, ${monthsText(u.idle)} before ${monthText(now)}.`;
+  const rule =
+    u.state === "active"
+      ? `A commit within ${slowing} months reads as maintained.`
+      : u.state === "slowing"
+        ? `${slowing} to ${unmaintained} months without a commit reads as slowing down.`
+        : `${unmaintained} months or more without a commit reads as not maintained.`;
+  return `${since} ${rule}`;
+}
+
+/** Is it looked after: the upkeep pill. Hovering it shows the proof and clicking pins it: the rule, the
+ *  numbers it was judged on and the last 24 months of commits from the lake. */
 export function UpkeepPill({ months, now }: { months: Month[]; now: number }) {
   const u = upkeep(months, now);
-  const why =
-    u.state === "unknown"
-      ? "No commits found for this path in the lake"
-      : `Last commit ${u.idle} ${u.idle === 1 ? "month" : "months"} ago; ${u.lastYear} in the last 12 months. Maintained: a commit within 6 months; slowing: 6 to 18; not maintained: none in 18.`;
+  const [open, setOpen] = useState<false | "hover" | "pinned">(false);
+  const [at, setAt] = useState<{ left: number; top?: number; bottom?: number; width: number } | null>(null);
+  const close = useCallback(() => setOpen(false), []);
+  const box = useDismiss<HTMLSpanElement>(open !== false, close);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // The panel is fixed (an inspector's overflow cannot clip it), so a scroll or resize closes it.
+  useEffect(() => {
+    if (!open) return;
+    addEventListener("scroll", close, true);
+    addEventListener("resize", close);
+    return () => {
+      removeEventListener("scroll", close, true);
+      removeEventListener("resize", close);
+    };
+  }, [open, close]);
+  const show = (how: "hover" | "pinned") => {
+    clearTimeout(timer.current);
+    const r = box.current?.getBoundingClientRect();
+    if (r) {
+      const width = Math.min(336, innerWidth - 32);
+      const left = Math.min(Math.max(16, r.left), innerWidth - width - 16);
+      setAt(innerHeight - r.bottom < 380 && r.top > 380 ? { left, width, bottom: innerHeight - r.top + 6 } : { left, width, top: r.bottom + 6 });
+    }
+    setOpen(how);
+  };
+  const recent = months.slice(-24);
+  const { slowing, unmaintained } = UPKEEP_MONTHS;
+  const scale: [UpkeepState, string][] = [
+    ["active", `under ${slowing} mo`],
+    ["slowing", `${slowing}–${unmaintained} mo`],
+    ["unmaintained", `${unmaintained}+ mo`],
+  ];
   return (
-    <Pill square tone={UPKEEP_TONE[u.state]} title={why}>
-      {UPKEEP_TEXT[u.state]}
-    </Pill>
+    <span
+      ref={box}
+      className="inline-flex"
+      onPointerEnter={(e) => {
+        if (e.pointerType !== "mouse") return;
+        clearTimeout(timer.current);
+        if (!open) timer.current = setTimeout(() => show("hover"), 120);
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType !== "mouse") return;
+        clearTimeout(timer.current);
+        if (open !== "pinned") timer.current = setTimeout(close, 200);
+      }}
+    >
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open !== false}
+        aria-label={`${UPKEEP_TEXT[u.state]}: why`}
+        onClick={() => (open === "pinned" ? close() : show("pinned"))}
+        className="focus-visible:ring-ring/50 cursor-pointer rounded-md outline-none focus-visible:ring-[3px]"
+      >
+        <Pill square tone={UPKEEP_TONE[u.state]}>
+          {UPKEEP_TEXT[u.state]}
+          <Info className="size-3 opacity-70" />
+        </Pill>
+      </button>
+      {open && at ? (
+        <div
+          role="dialog"
+          aria-label={`Why ${UPKEEP_TEXT[u.state]}`}
+          style={{ left: at.left, top: at.top, bottom: at.bottom, width: at.width }}
+          className="bg-background fixed z-50 rounded-xl border p-3 text-left font-sans shadow-lg"
+        >
+          <p className={EYEBROW}>Why “{UPKEEP_TEXT[u.state]}”</p>
+          <p className="mt-1.5 text-[12.5px] leading-snug">{upkeepWhy(u, now)}</p>
+          <div className="mt-2.5 grid grid-cols-3 gap-1">
+            {scale.map(([s, range]) => (
+              <div
+                key={s}
+                className={cn(
+                  "rounded-md border px-1.5 py-1 text-[11px] leading-tight",
+                  s === u.state ? "bg-accent" : "text-muted-foreground border-transparent",
+                )}
+              >
+                <Dot tone={UPKEEP_DOT[s]} className="mr-1 inline-block size-1.5 align-middle" />
+                {UPKEEP_TEXT[s]}
+                <span className="text-muted-foreground block font-mono text-[10.5px]">{range}</span>
+              </div>
+            ))}
+          </div>
+          {u.state !== "unknown" ? (
+            <div className="mt-2.5">
+              <Kv
+                rows={[
+                  ["Last commit", monthText(u.last!)],
+                  ["Without a commit", monthsText(u.idle)],
+                  ["Last 12 months", `${u.lastYear.toLocaleString("en")} commits`],
+                  ["All time", `${u.total.toLocaleString("en")} commits`],
+                ]}
+              />
+            </div>
+          ) : null}
+          {recent.length ? (
+            <div className="mt-2.5">
+              <Bars months={recent} height={36} />
+              <div className="text-muted-foreground mt-1 flex justify-between font-mono text-[10.5px]">
+                <span>{monthText(recent[0].start)}</span>
+                <span>commits per month</span>
+                <span>{monthText(recent[recent.length - 1].start)}</span>
+              </div>
+            </div>
+          ) : null}
+          <p className="text-muted-foreground mt-2.5 text-[11px] leading-snug">
+            From this path's commits in the lake. The thresholds are ahto's first cut, not an industry standard.
+          </p>
+        </div>
+      ) : null}
+    </span>
   );
 }
+
+/** The upkeep state as a Dot tone. */
+export const UPKEEP_DOT = { active: "ok", slowing: "warn", unmaintained: "bad", unknown: "idle" } as const;
 
 function PathPulse({ here, path }: { here: At; path: string }) {
   const { months, error, now } = useMonths(here, path);

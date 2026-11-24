@@ -27,6 +27,12 @@ test("upkeep: active, slowing, not maintained, unknown", () => {
   assert.equal(s.lastYear, 0);
   assert.equal(upkeep(months, at("2027-09-01T00:00:00Z")).state, "unmaintained");
   assert.equal(upkeep([], 0).state, "unknown");
+  // The edges the pill's explanation quotes: 5 months is maintained, 6 slowing, 17 slowing, 18 not.
+  assert.equal(upkeep(months, at("2026-02-01T00:00:00Z")).state, "active");
+  assert.equal(upkeep(months, at("2026-03-01T00:00:00Z")).state, "slowing");
+  assert.equal(upkeep(months, at("2027-02-01T00:00:00Z")).state, "slowing");
+  assert.equal(upkeep(months, at("2027-03-01T00:00:00Z")).state, "unmaintained");
+  assert.equal(s.total, 3);
 });
 
 test("childOf, groupUnder and languageMix", () => {
