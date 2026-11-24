@@ -226,10 +226,10 @@ func (s *Server) Add(ctx context.Context, req *functionv1.AddRequest) (*function
 	old := s.fns[m.Name]
 	s.mu.RUnlock()
 	if old != nil && !req.GetReplace() {
-		return nil, errors.Join(status.Errorf(codes.AlreadyExists, "a function %q exists; set replace to replace it", m.Name), fn.Close(ctx))
+		return nil, closing(ctx, fn, codes.AlreadyExists, fmt.Sprintf("a function %q exists; set replace to replace it", m.Name))
 	}
 	if err := s.write(m, manifest, module); err != nil {
-		return nil, errors.Join(status.Error(codes.Internal, err.Error()), fn.Close(ctx))
+		return nil, closing(ctx, fn, codes.Internal, err.Error())
 	}
 	e := &entry{fn: fn, added: time.Now()}
 	s.mu.Lock()
@@ -419,17 +419,32 @@ func (s *Server) GetRun(_ context.Context, req *functionv1.GetRunRequest) (*func
 	return nil, status.Errorf(codes.NotFound, "no run %q of %s; the server keeps the last %d", req.GetId(), req.GetName(), MaxRuns)
 }
 
+// columnInfo is cs as FunctionInfo gives them.
+func columnInfo(cs Columns) []*functionv1.OutputColumn {
+	out := make([]*functionv1.OutputColumn, len(cs))
+	for i, c := range cs {
+		out[i] = &functionv1.OutputColumn{Name: c.Name, Type: functionv1.ColumnType(c.Type)}
+	}
+	return out
+}
+
+// closing closes a function Add compiled but did not keep, and returns the status for
+// code and msg. A failed close goes into the message, not around the status, so the
+// message stays plain text on every surface.
+func closing(ctx context.Context, fn *Function, code codes.Code, msg string) error {
+	if err := fn.Close(ctx); err != nil {
+		msg += "; closing the compiled module: " + err.Error()
+	}
+	return status.Error(code, msg)
+}
+
 // info is what Get says of a function.
 func info(e *entry) *functionv1.FunctionInfo {
 	m := e.fn.Manifest
-	cols := make([]*functionv1.OutputColumn, len(m.Output.Columns))
-	for i, c := range m.Output.Columns {
-		cols[i] = &functionv1.OutputColumn{Name: c.Name, Type: functionv1.ColumnType(c.Type)}
-	}
 	return &functionv1.FunctionInfo{
-		Name: m.Name, Version: e.fn.Version, Trigger: m.TriggerOf(),
-		InputColumns: m.Input.Columns, MatchLanguages: m.Input.Match.Language, MatchPaths: m.Input.Match.Paths,
-		MatchMaxBytes: int64(m.Input.Match.MaxBytes), OutputTable: m.Output.Table, OutputColumns: cols,
+		Name: m.Name, Version: e.fn.Version, Trigger: m.TriggerOf(), Inputs: columnInfo(m.Input.Columns),
+		InputColumns: m.Input.Columns.Names(), MatchLanguages: m.Input.Match.Language, MatchPaths: m.Input.Match.Paths,
+		MatchMaxBytes: int64(m.Input.Match.MaxBytes), OutputTable: m.Output.Table, OutputColumns: columnInfo(m.Output.Columns),
 		Grants: m.Grants, MemoryBytes: int64(m.Limits.Memory), DeadlineMs: m.Limits.DeadlinePerBatch.Milliseconds(),
 		BatchRows: int32(m.Limits.BatchRows), ModuleBytes: int64(e.fn.ModuleBytes), //nolint:gosec // batch_rows is checked small
 		AddedAt: timestamppb.New(e.added),

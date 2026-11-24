@@ -134,12 +134,22 @@ func TestFunctions(t *testing.T) {
 	if added.GetFunction().GetName() != "todo_count" || added.GetReplaced() || added.GetFunction().GetVersion() != function.Version(module) {
 		t.Fatalf("add: %v", &added)
 	}
-	f.call(t, http.MethodPost, "/v1/functions", upload, nil, http.StatusConflict)
+	if in := added.GetFunction().GetInputs(); len(in) != 1 || in[0].GetName() != "blob_oid" || in[0].GetType() != functionv1.ColumnType_COLUMN_TYPE_VARCHAR {
+		t.Errorf("typed inputs: %v", in)
+	}
+	body, err := protojson.Marshal(upload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, answer := f.sendAs(t, http.MethodPost, "/v1/functions", "application/json", body)
+	if code != http.StatusConflict || !strings.Contains(string(answer), `"message":"a function \"todo_count\" exists; set replace to replace it"`) {
+		t.Fatalf("add again: %d %s, want 409 with the plain message", code, answer)
+	}
 
 	// Replace by multipart, with a module past the gateway's body limit.
 	big := append(append([]byte(nil), module...), customSection(protocol.MaxBodyBytes)...)
 	ct, body := multipartAdd(t, manifest, big, "true")
-	code, answer := f.sendAs(t, http.MethodPost, "/v1/functions", ct, body)
+	code, answer = f.sendAs(t, http.MethodPost, "/v1/functions", ct, body)
 	if code != http.StatusOK {
 		t.Fatalf("multipart add: %d %s", code, answer)
 	}

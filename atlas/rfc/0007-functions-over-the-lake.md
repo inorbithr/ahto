@@ -562,3 +562,50 @@ Every direct Go module was at its latest version on the proxy (2026-11-24T11:54Z
 - triggers: on_blob in the derive stage, on_commit, schedules
 - `ahto function` in the CLI
 - size or count limits on the functions folder
+
+## Plain errors, typed inputs and the path rule (built 2026-11-24)
+
+Asked (the UI session, 2026-11-24): (1) a second `POST /v1/functions` on a taken name
+answered 409 with the message `rpc error: code = AlreadyExists desc = a function
+"todo_count" exists; ...`, while other errors are plain text; (2) `FunctionInfo` gave input
+column names but no types, and `Call` refuses an untyped column, so the UI guessed varchar;
+(3) which rule `input.match.paths` uses.
+
+Found:
+
+- (1) `Add` returned `errors.Join(status, fn.Close(ctx))`. grpc-go's `status.FromError`
+  takes a wrapped status but sets its message to the whole `err.Error()`, which is the
+  status's own `rpc error: ...` text. Both the 409 and the 500 after a failed write did it.
+- (2) The manifest took input columns as a list of names. `Run` turned any Arrow type of
+  the input into a Batch type and never checked it against the manifest.
+- (3) `input.match` was parsed and checked with `path.Match`, but nothing applied it, and
+  the manifest comment said the derive stage did. The derive stage is not built.
+
+Decided:
+
+1. `closing` closes the module and returns one plain status; a close error goes into the
+   message. No change to `FromError`.
+2. `input.columns` takes a list of names, each varchar (the example's `[blob_oid]` stays
+   valid), or a mapping of name to type, the same as `output.columns`. Both read through
+   one `Columns` type. `FunctionInfo.inputs = 16` gives the typed columns in order;
+   `input_columns` stays, as the names. `Run` refuses an input column whose type is not
+   the manifest's (`input column a is int64, the manifest says varchar`). The id column of
+   `on_blob` and `on_commit` must be varchar.
+3. `Match.Matches(path, language, size)` is the rule, written once in Go for the derive
+   stage to call: an empty list or a zero `max_bytes` takes all; languages compare
+   without case; a pattern with a slash is `path.Match` against the whole path from the
+   repository root; one without a slash matches the base name at any depth, as in
+   `.gitignore`. There is no `**`. The proto comment on `match_paths` says the same, so the
+   UI's mirror has one place to follow.
+
+Built: `src/function/manifest.go` (`Column`, `Columns` with `Names`, `Index`, `read` and
+`UnmarshalYAML`, `Match.Matches`, `typeName`; `outputIndex` folded into `Columns.Index`),
+`src/function/run.go` (the type check), `src/function/service.go` (`closing`,
+`columnInfo` for inputs and outputs), `proto/ahto/function/v1/service.proto`
+(`FunctionInfo.inputs`, the match comment).
+
+Proof (2026-11-24): `go test ./src/function ./src/source ./src/protocol` passed:
+`TestMatch` (ten paths), new manifest cases (typed inputs in order, an int64 id column, an
+unknown input type, a name twice), a Run with an int64 `blob_oid`, and the REST test now
+checks the 409 body is the plain message and that `inputs` is `blob_oid: varchar`.
+`mise run lint`: 0 issues.

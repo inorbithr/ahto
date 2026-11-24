@@ -19,6 +19,7 @@ import (
 
 	ahtoarrow "github.com/0x19/ahto/src/adapters/arrow"
 	"github.com/0x19/ahto/src/function/functiontest"
+	"github.com/0x19/ahto/src/function/guest"
 	functionv1 "github.com/0x19/ahto/src/pb/ahto/function/v1"
 )
 
@@ -147,6 +148,17 @@ func TestManifest(t *testing.T) {
 		t.Errorf("manifest: %+v", m)
 	}
 
+	if in := m.Input.Columns; len(in) != 1 || in[0] != (Column{Name: "blob_oid", Type: guest.Varchar}) {
+		t.Errorf("a list of input names is varchar: %+v", in)
+	}
+	typed, err := ParseManifest([]byte("name: sum\nmodule: sum.wasm\ntrigger: on_call\ninput: { columns: { a: int64, b: float64, name: varchar } }\noutput: { columns: { s: float64 } }\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(typed.Input.Columns); got != "[{a int64} {b float64} {name varchar}]" {
+		t.Errorf("typed inputs in manifest order: %s", got)
+	}
+
 	min, err := ParseManifest([]byte("name: hello\nmodule: hello.wasm\ntrigger: on_call\noutput: { columns: { greeting: varchar } }\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -165,6 +177,9 @@ func TestManifest(t *testing.T) {
 		{"name: a\nmodule: m.wasm\ntrigger: on_call\noutput: { table: todo, columns: { a: varchar } }", "output.table"},
 		{"name: a\nmodule: m.wasm\ntrigger: on_blob\ninput: { columns: [path] }\noutput: { columns: { a: varchar } }", "needs blob_oid"},
 		{"name: a\nmodule: m.wasm\ntrigger: on_blob\ninput: { columns: [blob_oid] }\noutput: { columns: { blob_oid: int64 } }", "blob_oid: varchar"},
+		{"name: a\nmodule: m.wasm\ntrigger: on_blob\ninput: { columns: { blob_oid: int64 } }\noutput: { columns: { blob_oid: varchar } }", "reads blob_oid: varchar"},
+		{"name: a\nmodule: m.wasm\ntrigger: on_call\ninput: { columns: { a: text } }\noutput: { columns: { a: varchar } }", "input.columns.a"},
+		{"name: a\nmodule: m.wasm\ntrigger: on_call\ninput: { columns: [a, a] }\noutput: { columns: { a: varchar } }", "a twice"},
 		{"name: a\nmodule: m.wasm\ntrigger: on_call\ninput: { match: { max_bytes: 10 } }\noutput: { columns: { a: varchar } }", "only an on_blob"},
 		{"name: a\nmodule: m.wasm\ntrigger: on_call\noutput: { columns: { a: varchar } }\ngrants: [network]", "grants"},
 		{"name: a\nmodule: m.wasm\ntrigger: on_call\noutput: { columns: { a: varchar } }\ngrants: [sql, sql]", "twice"},
@@ -187,6 +202,34 @@ func TestManifest(t *testing.T) {
 }
 
 // TestRun runs real modules: the todo_count example and the probe.
+// TestMatch pins the rule of input.match that the UI mirrors.
+func TestMatch(t *testing.T) {
+	m := Match{Language: []string{"go", "Rust"}, Paths: []string{"*.go", "src/*/*.rs", "Makefile"}, MaxBytes: 100}
+	for _, tc := range []struct {
+		path, lang string
+		size       int64
+		want       bool
+	}{
+		{"main.go", "go", 10, true},
+		{"a/b/c/main.go", "go", 10, true}, // no slash: the base name at any depth
+		{"src/x/lib.rs", "rust", 10, true},
+		{"src/x/y/lib.rs", "rust", 10, false}, // a slash: the whole path, * stops at /
+		{"lib.rs", "rust", 10, false},
+		{"tools/Makefile", "go", 10, true},
+		{"main.go", "python", 10, false},
+		{"main.go", "GO", 10, true},
+		{"main.go", "go", 101, false},
+		{"main.go", "go", 100, true},
+	} {
+		if got := m.Matches(tc.path, tc.lang, tc.size); got != tc.want {
+			t.Errorf("%s %s %d: %v, want %v", tc.path, tc.lang, tc.size, got, tc.want)
+		}
+	}
+	if !(Match{}).Matches("any/path", "", 1<<40) {
+		t.Error("an empty match takes every blob")
+	}
+}
+
 func TestRun(t *testing.T) {
 	ctx := context.Background()
 	store := &blobs{m: map[string][]byte{
@@ -316,6 +359,16 @@ func TestRun(t *testing.T) {
 			t.Fatal(err)
 		}
 		wantCode(t, resp, CodeBadInput)
+		ints, err := BatchToIPC(&functionv1.Batch{Rows: 1, Columns: []*functionv1.Column{{Name: "blob_oid", Type: functionv1.ColumnType_COLUMN_TYPE_INT64, Ints: []int64{7}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp, err = r.Run(ctx, p, &functionv1.RunRequest{Input: ints}); err != nil {
+			t.Fatal(err)
+		}
+		if wantCode(t, resp, CodeBadInput); !strings.Contains(resp.GetError().GetMessage(), "blob_oid is int64, the manifest says varchar") {
+			t.Errorf("an input of the wrong type: %v", resp.GetError())
+		}
 		if _, err := r.Compile(ctx, p.Manifest, []byte("\x00asm\x01\x00\x00\x00")); err == nil || !strings.Contains(err.Error(), "must export ahto_alloc(i32) -> i32") {
 			t.Errorf("a module without the exports: %v", err)
 		}

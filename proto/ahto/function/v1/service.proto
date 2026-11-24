@@ -64,9 +64,12 @@ message FunctionInfo {
   string version = 2;
   // What makes it run.
   Trigger trigger = 3;
-  // The input columns it reads.
+  // The names of the input columns it reads, in order. inputs has their types.
   repeated string input_columns = 4;
-  // The languages, paths and size a blob must match, for a blob trigger.
+  // The languages, paths and size a blob must match, for a blob trigger. An empty list
+  // or a zero size matches all. Languages compare without case. A path pattern with a
+  // slash is Go path.Match against the whole path from the repository root; one without
+  // a slash matches the base name at any depth, as in .gitignore. There is no **.
   repeated string match_languages = 5;
   repeated string match_paths = 6;
   int64 match_max_bytes = 7;
@@ -84,9 +87,13 @@ message FunctionInfo {
   int64 module_bytes = 14;
   // When it was added or last replaced.
   google.protobuf.Timestamp added_at = 15;
+  // The input columns with their types, in order. A Call sends each column with this
+  // type. A manifest that lists names only (columns: [blob_oid]) makes each varchar.
+  repeated OutputColumn inputs = 16;
 }
 
-// OutputColumn is a column a function writes.
+// OutputColumn is a named, typed column: one a function writes, or one it reads
+// (FunctionInfo.inputs).
 message OutputColumn {
   string name = 1;
   ColumnType type = 2;

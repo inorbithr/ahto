@@ -52,10 +52,13 @@ func (r *Runtime) Run(ctx context.Context, fn *Function, req *functionv1.RunRequ
 	var rows []rowRef
 	for _, rec := range recs {
 		idx := make([]int, len(m.Input.Columns))
-		for j, name := range m.Input.Columns {
-			at := rec.Schema().FieldIndices(name)
+		for j, c := range m.Input.Columns {
+			at := rec.Schema().FieldIndices(c.Name)
 			if len(at) == 0 {
-				return fail(&functionv1.Error{Code: CodeBadInput, Message: "the input has no column " + name})
+				return fail(&functionv1.Error{Code: CodeBadInput, Message: "the input has no column " + c.Name})
+			}
+			if got := columnType(rec.Schema().Field(at[0]).Type); got != functionv1.ColumnType(c.Type) {
+				return fail(&functionv1.Error{Code: CodeBadInput, Message: fmt.Sprintf("input column %s is %s, the manifest says %s", c.Name, typeName(got), typeName(functionv1.ColumnType(c.Type)))})
 			}
 			idx[j] = at[0]
 		}
@@ -89,7 +92,7 @@ func (r *Runtime) Run(ctx context.Context, fn *Function, req *functionv1.RunRequ
 			var outs []arrow.RecordBatch
 			for start := 0; start == 0 || start < len(rows); start += m.Limits.BatchRows {
 				chunk := rows[start:min(start+m.Limits.BatchRows, len(rows))]
-				out, ferr, err := r.runBatch(ctx, fn, tmpl, toBatch(chunk, m.Input.Columns, fields), logs)
+				out, ferr, err := r.runBatch(ctx, fn, tmpl, toBatch(chunk, m.Input.Columns.Names(), fields), logs)
 				if err != nil || ferr != nil {
 					release(outs)
 					if err != nil {
@@ -108,7 +111,7 @@ func (r *Runtime) Run(ctx context.Context, fn *Function, req *functionv1.RunRequ
 		}
 		pieces = append(pieces, rec)
 	} else {
-		at := slices.Index(m.Input.Columns, m.IDColumn())
+		at := slices.Index(m.Input.Columns.Names(), m.IDColumn())
 		args := argsDigest(req.GetArgs())
 		var order []string // the distinct ids in input order
 		ids := make([]string, len(rows))
@@ -149,7 +152,7 @@ func (r *Runtime) Run(ctx context.Context, fn *Function, req *functionv1.RunRequ
 			for i, id := range batch {
 				chunk[i] = first[id]
 			}
-			out, ferr, err := r.runBatch(ctx, fn, tmpl, toBatch(chunk, m.Input.Columns, fields), logs)
+			out, ferr, err := r.runBatch(ctx, fn, tmpl, toBatch(chunk, m.Input.Columns.Names(), fields), logs)
 			if err != nil {
 				return nil, err
 			}
@@ -162,7 +165,7 @@ func (r *Runtime) Run(ctx context.Context, fn *Function, req *functionv1.RunRequ
 			for _, id := range batch {
 				byID[id] = nil
 			}
-			outIDs := out.GetColumns()[m.outputIndex(m.IDColumn())]
+			outIDs := out.GetColumns()[m.Output.Columns.Index(m.IDColumn())]
 			for i, id := range outIDs.GetStrings() {
 				if _, ok := byID[id]; !ok || (len(outIDs.GetNulls()) > 0 && outIDs.GetNulls()[i]) {
 					return fail(&functionv1.Error{Code: CodeBadOutput, Message: fmt.Sprintf("output row %d has %s %q, which is not in its batch", i, m.IDColumn(), id), InputId: id})

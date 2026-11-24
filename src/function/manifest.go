@@ -55,11 +55,13 @@ type Manifest struct {
 // Input is what a function reads.
 type Input struct {
 	Match Match `yaml:"match"`
-	// Columns are the input columns the function gets, e.g. blob_oid, path, language.
-	Columns []string `yaml:"columns"`
+	// Columns are the input columns the function gets, e.g. blob_oid, path, language:
+	// a list of names, each varchar, or a mapping of name to type like output.columns.
+	Columns Columns `yaml:"columns"`
 }
 
-// Match picks the rows of an on_blob function. The derive stage applies it; Run does not.
+// Match picks the rows of an on_blob function. Matches is the rule; Run does not apply
+// it, the derive stage will.
 type Match struct {
 	Language []string `yaml:"language"`
 	Paths    []string `yaml:"paths"`
@@ -72,13 +74,80 @@ type Output struct {
 	// Table is the derived table, fn_ and the name by default.
 	Table string `yaml:"table"`
 	// Columns are the output columns in order, each with its type.
-	Columns []OutputColumn `yaml:"-"`
+	Columns Columns `yaml:"-"`
 }
 
-// OutputColumn is one output column.
-type OutputColumn struct {
+// Column is one named, typed input or output column.
+type Column struct {
 	Name string
 	Type guest.ColumnType
+}
+
+// Columns are columns in order.
+type Columns []Column
+
+// Names returns the column names in order.
+func (cs Columns) Names() []string {
+	names := make([]string, len(cs))
+	for i, c := range cs {
+		names[i] = c.Name
+	}
+	return names
+}
+
+// Index returns the position of the column named name, or -1.
+func (cs Columns) Index(name string) int {
+	return slices.IndexFunc(cs, func(c Column) bool { return c.Name == name })
+}
+
+// UnmarshalYAML reads input.columns: a list of names, each varchar, or a mapping of
+// name to type.
+func (cs *Columns) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.SequenceNode {
+		for _, n := range node.Content {
+			*cs = append(*cs, Column{Name: n.Value, Type: guest.Varchar})
+		}
+		return nil
+	}
+	return cs.read(node, "input.columns")
+}
+
+// read reads a mapping of name to type, keeping its order.
+func (cs *Columns) read(node *yaml.Node, field string) error {
+	if node.Kind != yaml.MappingNode {
+		return errors.New(field + ": want a mapping of name to type")
+	}
+	for j := 0; j+1 < len(node.Content); j += 2 {
+		name, typ := node.Content[j].Value, node.Content[j+1].Value
+		t, ok := columnTypes[typ]
+		if !ok {
+			return fmt.Errorf("%s.%s: unknown type %q (want varchar, int32, int64, float64, boolean or blob)", field, name, typ)
+		}
+		*cs = append(*cs, Column{Name: name, Type: t})
+	}
+	return nil
+}
+
+// Matches says whether the blob at repository path p, in language lang and of size
+// bytes, is one an on_blob function gets. An empty list or a zero max_bytes matches all.
+// A pattern with a slash is path.Match against the whole path from the repository root;
+// one without a slash matches the base name at any depth, as in .gitignore. There is
+// no **. Languages compare without case.
+func (m Match) Matches(p, lang string, size int64) bool {
+	if m.MaxBytes > 0 && size > int64(m.MaxBytes) {
+		return false
+	}
+	if len(m.Language) > 0 && !slices.ContainsFunc(m.Language, func(l string) bool { return strings.EqualFold(l, lang) }) {
+		return false
+	}
+	return len(m.Paths) == 0 || slices.ContainsFunc(m.Paths, func(pat string) bool {
+		name := p
+		if !strings.Contains(pat, "/") {
+			name = path.Base(p)
+		}
+		ok, _ := path.Match(pat, name)
+		return ok
+	})
 }
 
 // UnmarshalYAML reads output, keeping the order of the columns mapping.
@@ -92,22 +161,24 @@ func (o *Output) UnmarshalYAML(node *yaml.Node) error {
 		case "table":
 			o.Table = v.Value
 		case "columns":
-			if v.Kind != yaml.MappingNode {
-				return errors.New("output.columns: want a mapping of name to type")
-			}
-			for j := 0; j+1 < len(v.Content); j += 2 {
-				name, typ := v.Content[j].Value, v.Content[j+1].Value
-				t, ok := columnTypes[typ]
-				if !ok {
-					return fmt.Errorf("output.columns.%s: unknown type %q (want varchar, int32, int64, float64, boolean or blob)", name, typ)
-				}
-				o.Columns = append(o.Columns, OutputColumn{Name: name, Type: t})
+			if err := o.Columns.read(v, "output.columns"); err != nil {
+				return err
 			}
 		default:
 			return fmt.Errorf("output: unknown field %q", k.Value)
 		}
 	}
 	return nil
+}
+
+// typeName is the manifest name of a column type.
+func typeName(t functionv1.ColumnType) string {
+	for name, ct := range columnTypes {
+		if functionv1.ColumnType(ct) == t {
+			return name
+		}
+	}
+	return "untyped"
 }
 
 var columnTypes = map[string]guest.ColumnType{
@@ -223,7 +294,7 @@ func (m *Manifest) check() error {
 	if (len(m.Input.Match.Language) > 0 || len(m.Input.Match.Paths) > 0 || m.Input.Match.MaxBytes > 0) && m.Trigger != "on_blob" {
 		bad("input.match: only an on_blob function matches blobs")
 	}
-	if dup := duplicate(m.Input.Columns); dup != "" {
+	if dup := duplicate(m.Input.Columns.Names()); dup != "" {
 		bad("input.columns: %s twice", dup)
 	}
 	if m.Output.Table == "" && nameRE.MatchString(m.Name) {
@@ -235,9 +306,8 @@ func (m *Manifest) check() error {
 	if len(m.Output.Columns) == 0 {
 		bad("output.columns: none")
 	}
-	names := make([]string, len(m.Output.Columns))
-	for i, c := range m.Output.Columns {
-		names[i] = c.Name
+	names := m.Output.Columns.Names()
+	for _, c := range m.Output.Columns {
 		if !nameRE.MatchString(c.Name) {
 			bad("output.columns %q: want lower case letters, digits and _", c.Name)
 		}
@@ -246,10 +316,12 @@ func (m *Manifest) check() error {
 		bad("output.columns: %s twice", dup)
 	}
 	if id := m.IDColumn(); id != "" {
-		if !slices.Contains(m.Input.Columns, id) {
+		if i := m.Input.Columns.Index(id); i < 0 {
 			bad("input.columns: an %s function needs %s", m.Trigger, id)
+		} else if m.Input.Columns[i].Type != guest.Varchar {
+			bad("input.columns: an %s function reads %s: varchar", m.Trigger, id)
 		}
-		if i := m.outputIndex(id); i < 0 || m.Output.Columns[i].Type != guest.Varchar {
+		if i := m.Output.Columns.Index(id); i < 0 || m.Output.Columns[i].Type != guest.Varchar {
 			bad("output.columns: an %s function writes %s: varchar, so each row maps to its input", m.Trigger, id)
 		}
 	}
@@ -281,10 +353,6 @@ func (m *Manifest) check() error {
 		bad("limits.batch_rows %d: want 1 to 1048576", l.BatchRows)
 	}
 	return errors.Join(errs...)
-}
-
-func (m *Manifest) outputIndex(name string) int {
-	return slices.IndexFunc(m.Output.Columns, func(c OutputColumn) bool { return c.Name == name })
 }
 
 // pages is the memory limit in 64 KiB WebAssembly pages.

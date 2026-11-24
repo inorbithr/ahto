@@ -1207,3 +1207,22 @@ stops, which reads `ListHistory` for the path.
   empty; `until` before `since` is InvalidArgument.
 - `mise run lint`: 0 issues. `go test ./src/source ./src/query ./cli` passed.
 
+
+## DiffFile: the client diffs, the server does not (decided 2026-11-24)
+
+Asked (the UI session, 2026-11-24): the owner wants before and after diffs in the file
+editor while the time bar plays. The UI built a line diff in the browser (Myers, with the
+common prefix and suffix trimmed, a 4 MB cap per side) over two raw `GetFile` reads, and
+shows binary files and images side by side. Should the server own a `DiffFile` rpc instead?
+
+Found: the lake records changes per commit as `FileChange` with status A, D, M or T and the
+old and new blob ids; there is no rename status, so a server diff could not follow a rename
+without new crawl work. The editor already reads both sides to show them, and the time bar
+steps one commit at a time, so a server diff would send the same bytes again with the hunks.
+
+Decided: the client diff is right for now. When a caller without a browser needs diffs
+(MCP, the CLI), add `ahto.source.v1.SourceService/DiffFile` then, with: `repository`,
+`from_commit`, `to_commit`, `path`, `context_lines`; answering `binary`, `truncated`,
+`old_oid`, `new_oid` and `repeated Hunk {old_start, old_lines, new_start, new_lines,
+repeated Line {kind (context, add, delete), text}}`, capped per side like `GetFile`.
+Rename following waits for rename detection in the crawl.

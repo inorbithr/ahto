@@ -41,9 +41,12 @@ type FunctionInfo struct {
 	Version string `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
 	// What makes it run.
 	Trigger Trigger `protobuf:"varint,3,opt,name=trigger,proto3,enum=ahto.function.v1.Trigger" json:"trigger,omitempty"`
-	// The input columns it reads.
+	// The names of the input columns it reads, in order. inputs has their types.
 	InputColumns []string `protobuf:"bytes,4,rep,name=input_columns,json=inputColumns,proto3" json:"input_columns,omitempty"`
-	// The languages, paths and size a blob must match, for a blob trigger.
+	// The languages, paths and size a blob must match, for a blob trigger. An empty list
+	// or a zero size matches all. Languages compare without case. A path pattern with a
+	// slash is Go path.Match against the whole path from the repository root; one without
+	// a slash matches the base name at any depth, as in .gitignore. There is no **.
 	MatchLanguages []string `protobuf:"bytes,5,rep,name=match_languages,json=matchLanguages,proto3" json:"match_languages,omitempty"`
 	MatchPaths     []string `protobuf:"bytes,6,rep,name=match_paths,json=matchPaths,proto3" json:"match_paths,omitempty"`
 	MatchMaxBytes  int64    `protobuf:"varint,7,opt,name=match_max_bytes,json=matchMaxBytes,proto3" json:"match_max_bytes,omitempty"`
@@ -60,7 +63,10 @@ type FunctionInfo struct {
 	// The size of the module.
 	ModuleBytes int64 `protobuf:"varint,14,opt,name=module_bytes,json=moduleBytes,proto3" json:"module_bytes,omitempty"`
 	// When it was added or last replaced.
-	AddedAt       *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=added_at,json=addedAt,proto3" json:"added_at,omitempty"`
+	AddedAt *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=added_at,json=addedAt,proto3" json:"added_at,omitempty"`
+	// The input columns with their types, in order. A Call sends each column with this
+	// type. A manifest that lists names only (columns: [blob_oid]) makes each varchar.
+	Inputs        []*OutputColumn `protobuf:"bytes,16,rep,name=inputs,proto3" json:"inputs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -200,7 +206,15 @@ func (x *FunctionInfo) GetAddedAt() *timestamppb.Timestamp {
 	return nil
 }
 
-// OutputColumn is a column a function writes.
+func (x *FunctionInfo) GetInputs() []*OutputColumn {
+	if x != nil {
+		return x.Inputs
+	}
+	return nil
+}
+
+// OutputColumn is a named, typed column: one a function writes, or one it reads
+// (FunctionInfo.inputs).
 type OutputColumn struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -1212,7 +1226,7 @@ var File_ahto_function_v1_service_proto protoreflect.FileDescriptor
 
 const file_ahto_function_v1_service_proto_rawDesc = "" +
 	"\n" +
-	"\x1eahto/function/v1/service.proto\x12\x10ahto.function.v1\x1a\x1fahto/function/v1/function.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xc7\x04\n" +
+	"\x1eahto/function/v1/service.proto\x12\x10ahto.function.v1\x1a\x1fahto/function/v1/function.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xff\x04\n" +
 	"\fFunctionInfo\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x123\n" +
@@ -1232,7 +1246,8 @@ const file_ahto_function_v1_service_proto_rawDesc = "" +
 	"\n" +
 	"batch_rows\x18\r \x01(\x05R\tbatchRows\x12!\n" +
 	"\fmodule_bytes\x18\x0e \x01(\x03R\vmoduleBytes\x125\n" +
-	"\badded_at\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\aaddedAt\"T\n" +
+	"\badded_at\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\aaddedAt\x126\n" +
+	"\x06inputs\x18\x10 \x03(\v2\x1e.ahto.function.v1.OutputColumnR\x06inputs\"T\n" +
 	"\fOutputColumn\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x120\n" +
 	"\x04type\x18\x02 \x01(\x0e2\x1c.ahto.function.v1.ColumnTypeR\x04type\"\r\n" +
@@ -1357,39 +1372,40 @@ var file_ahto_function_v1_service_proto_depIdxs = []int32{
 	19, // 0: ahto.function.v1.FunctionInfo.trigger:type_name -> ahto.function.v1.Trigger
 	1,  // 1: ahto.function.v1.FunctionInfo.output_columns:type_name -> ahto.function.v1.OutputColumn
 	20, // 2: ahto.function.v1.FunctionInfo.added_at:type_name -> google.protobuf.Timestamp
-	21, // 3: ahto.function.v1.OutputColumn.type:type_name -> ahto.function.v1.ColumnType
-	0,  // 4: ahto.function.v1.ListResponse.functions:type_name -> ahto.function.v1.FunctionInfo
-	0,  // 5: ahto.function.v1.GetResponse.function:type_name -> ahto.function.v1.FunctionInfo
-	6,  // 6: ahto.function.v1.AddRequest.upload:type_name -> ahto.function.v1.Upload
-	0,  // 7: ahto.function.v1.AddResponse.function:type_name -> ahto.function.v1.FunctionInfo
-	18, // 8: ahto.function.v1.CallRequest.args:type_name -> ahto.function.v1.CallRequest.ArgsEntry
-	22, // 9: ahto.function.v1.CallRequest.rows:type_name -> ahto.function.v1.Batch
-	22, // 10: ahto.function.v1.CallResponse.rows:type_name -> ahto.function.v1.Batch
-	23, // 11: ahto.function.v1.CallResponse.error:type_name -> ahto.function.v1.Error
-	13, // 12: ahto.function.v1.CallResponse.run:type_name -> ahto.function.v1.FunctionRun
-	23, // 13: ahto.function.v1.FunctionRun.error:type_name -> ahto.function.v1.Error
-	20, // 14: ahto.function.v1.FunctionRun.started_at:type_name -> google.protobuf.Timestamp
-	13, // 15: ahto.function.v1.ListRunsResponse.runs:type_name -> ahto.function.v1.FunctionRun
-	13, // 16: ahto.function.v1.GetRunResponse.run:type_name -> ahto.function.v1.FunctionRun
-	2,  // 17: ahto.function.v1.FunctionService.List:input_type -> ahto.function.v1.ListRequest
-	4,  // 18: ahto.function.v1.FunctionService.Get:input_type -> ahto.function.v1.GetRequest
-	7,  // 19: ahto.function.v1.FunctionService.Add:input_type -> ahto.function.v1.AddRequest
-	9,  // 20: ahto.function.v1.FunctionService.Remove:input_type -> ahto.function.v1.RemoveRequest
-	11, // 21: ahto.function.v1.FunctionService.Call:input_type -> ahto.function.v1.CallRequest
-	14, // 22: ahto.function.v1.FunctionService.ListRuns:input_type -> ahto.function.v1.ListRunsRequest
-	16, // 23: ahto.function.v1.FunctionService.GetRun:input_type -> ahto.function.v1.GetRunRequest
-	3,  // 24: ahto.function.v1.FunctionService.List:output_type -> ahto.function.v1.ListResponse
-	5,  // 25: ahto.function.v1.FunctionService.Get:output_type -> ahto.function.v1.GetResponse
-	8,  // 26: ahto.function.v1.FunctionService.Add:output_type -> ahto.function.v1.AddResponse
-	10, // 27: ahto.function.v1.FunctionService.Remove:output_type -> ahto.function.v1.RemoveResponse
-	12, // 28: ahto.function.v1.FunctionService.Call:output_type -> ahto.function.v1.CallResponse
-	15, // 29: ahto.function.v1.FunctionService.ListRuns:output_type -> ahto.function.v1.ListRunsResponse
-	17, // 30: ahto.function.v1.FunctionService.GetRun:output_type -> ahto.function.v1.GetRunResponse
-	24, // [24:31] is the sub-list for method output_type
-	17, // [17:24] is the sub-list for method input_type
-	17, // [17:17] is the sub-list for extension type_name
-	17, // [17:17] is the sub-list for extension extendee
-	0,  // [0:17] is the sub-list for field type_name
+	1,  // 3: ahto.function.v1.FunctionInfo.inputs:type_name -> ahto.function.v1.OutputColumn
+	21, // 4: ahto.function.v1.OutputColumn.type:type_name -> ahto.function.v1.ColumnType
+	0,  // 5: ahto.function.v1.ListResponse.functions:type_name -> ahto.function.v1.FunctionInfo
+	0,  // 6: ahto.function.v1.GetResponse.function:type_name -> ahto.function.v1.FunctionInfo
+	6,  // 7: ahto.function.v1.AddRequest.upload:type_name -> ahto.function.v1.Upload
+	0,  // 8: ahto.function.v1.AddResponse.function:type_name -> ahto.function.v1.FunctionInfo
+	18, // 9: ahto.function.v1.CallRequest.args:type_name -> ahto.function.v1.CallRequest.ArgsEntry
+	22, // 10: ahto.function.v1.CallRequest.rows:type_name -> ahto.function.v1.Batch
+	22, // 11: ahto.function.v1.CallResponse.rows:type_name -> ahto.function.v1.Batch
+	23, // 12: ahto.function.v1.CallResponse.error:type_name -> ahto.function.v1.Error
+	13, // 13: ahto.function.v1.CallResponse.run:type_name -> ahto.function.v1.FunctionRun
+	23, // 14: ahto.function.v1.FunctionRun.error:type_name -> ahto.function.v1.Error
+	20, // 15: ahto.function.v1.FunctionRun.started_at:type_name -> google.protobuf.Timestamp
+	13, // 16: ahto.function.v1.ListRunsResponse.runs:type_name -> ahto.function.v1.FunctionRun
+	13, // 17: ahto.function.v1.GetRunResponse.run:type_name -> ahto.function.v1.FunctionRun
+	2,  // 18: ahto.function.v1.FunctionService.List:input_type -> ahto.function.v1.ListRequest
+	4,  // 19: ahto.function.v1.FunctionService.Get:input_type -> ahto.function.v1.GetRequest
+	7,  // 20: ahto.function.v1.FunctionService.Add:input_type -> ahto.function.v1.AddRequest
+	9,  // 21: ahto.function.v1.FunctionService.Remove:input_type -> ahto.function.v1.RemoveRequest
+	11, // 22: ahto.function.v1.FunctionService.Call:input_type -> ahto.function.v1.CallRequest
+	14, // 23: ahto.function.v1.FunctionService.ListRuns:input_type -> ahto.function.v1.ListRunsRequest
+	16, // 24: ahto.function.v1.FunctionService.GetRun:input_type -> ahto.function.v1.GetRunRequest
+	3,  // 25: ahto.function.v1.FunctionService.List:output_type -> ahto.function.v1.ListResponse
+	5,  // 26: ahto.function.v1.FunctionService.Get:output_type -> ahto.function.v1.GetResponse
+	8,  // 27: ahto.function.v1.FunctionService.Add:output_type -> ahto.function.v1.AddResponse
+	10, // 28: ahto.function.v1.FunctionService.Remove:output_type -> ahto.function.v1.RemoveResponse
+	12, // 29: ahto.function.v1.FunctionService.Call:output_type -> ahto.function.v1.CallResponse
+	15, // 30: ahto.function.v1.FunctionService.ListRuns:output_type -> ahto.function.v1.ListRunsResponse
+	17, // 31: ahto.function.v1.FunctionService.GetRun:output_type -> ahto.function.v1.GetRunResponse
+	25, // [25:32] is the sub-list for method output_type
+	18, // [18:25] is the sub-list for method input_type
+	18, // [18:18] is the sub-list for extension type_name
+	18, // [18:18] is the sub-list for extension extendee
+	0,  // [0:18] is the sub-list for field type_name
 }
 
 func init() { file_ahto_function_v1_service_proto_init() }
