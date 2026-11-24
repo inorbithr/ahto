@@ -1467,6 +1467,62 @@ Open:
 - The duplicates still to fold: `city.tsx`'s own `Seg` and `EYEBROW`; the settings nav's active item
   is still an inverted block.
 
+### Chunk 23: a commit's page reads like its pull request (2026-11-24)
+
+Asked (owner, 16:2x, on peerdns/peerd cef65ed): "if you go here and see the PR body it's awful
+really… We need actual proper PR body with proper render of the markdown."
+
+Found (2026-11-24, `views/code-history.tsx` and the commit's message):
+- The message under the title was one `<pre>` block of raw text. That page held a GitHub squash merge:
+  - `State Verkle Tree … (#39)` as the subject;
+  - 52 `* commit` paragraphs, each separated by a blank line;
+  - a `---------` line, then `Co-authored-by: Name <address>` trailers. The addresses were on the
+    page.
+- The Markdown renderer (`markdown-render.ts`, chunk 15) closed a list at every blank line. Each
+  `* item` of a loose list (CommonMark's term) became its own `<ul>`.
+
+Built:
+- `src/commit-message.ts` reads a message the way GitHub shows a pull request:
+  - **Pull request.** `Title (#N)` gives the number, and the subject drops the `(#N)`. For
+    `Merge pull request #N from …`, the subject comes from the first body line.
+  - **Body.** It stays Markdown.
+  - **Squashed.** When two or more paragraphs from the first `* ` one on all start with `* `, they
+    are the folded commits. Wrapped lines are joined.
+  - **Trailers.** The last paragraph is read as trailers when every line in it is `Key: value` and
+    a key ends in `-by` (or is `Change-Id`). A `-----` paragraph just before it goes with it.
+  - **Privacy.** Nothing it returns holds an address. `Name <a@b>` keeps the name, and a bare
+    address becomes "(email hidden)".
+  - `pullRequestUrl` links GitHub repositories only.
+- The commit page (`CommitView`), in order:
+  - the title, without `(#N)`;
+  - a "Pull request #N" button to GitHub, before Browse files and History;
+  - the body rendered by the shared `Markdown` component, as a "Pull request #N" or "Message" card,
+    shown only when there is a body;
+  - the Facts card: Author, Committer, Co-authors (names only, grouped by trailer), Parents, Tree;
+  - a "Squashed commits" card: a numbered list, oldest first, 12 shown with "Show all N";
+  - Changed files.
+- `markdown-render.ts`: a blank line between items keeps one list when the next item has the same
+  indent and the same kind of marker. A different marker still starts a new list, as CommonMark
+  says.
+
+Tested (2026-11-24):
+- tsc is clean.
+- Unit tests:
+  - `commit-message.test.ts`, 6 tests: a squash merge, a merge commit, a plain commit, a single `* `
+    paragraph, the GitHub link, and loose lists;
+  - together with `markdown.test.ts`: 18 of 18;
+  - `mise run ui:check`: 116 of 116;
+  - `mise run ui:build` passes.
+- `commit-probe.mjs` (scratchpad) passes in dark 1440×900, in light, and on a phone at 390×844. On
+  cef65ed it checks:
+  - the title, and the link to `github.com/peerdns/peerd/pull/39`;
+  - 12 items in one `<ol>`, then all 52 after "Show all 52";
+  - no address on the page, no sideways scroll, no page error.
+
+Open:
+- A GitHub pull request's own description is not in git. The page shows what the commit message
+  holds; fetching the description from GitHub would need a token and a backend call.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -1805,3 +1861,4 @@ move into Settings.
   again (new id).
 - 2026-11-24, chunk 21: a file's changes in the editor: a month click and Play on the time bar show that month's diff of the file (text: unified or split with folds and Prev/Next; anything else: Before and After cards with image previews), Show and Hide changes in the file header, `vs` on file routes, and three author-email leaks removed. 95 unit tests and the diff probes pass in dark, light and phone.
 - 2026-11-24, chunk 22: the time bar by year, month, day and hour (hour waits on the gateway restart with ahto's 33bacd5), a window with ‹ ›, a range by drag or Shift-click, Play of just the range, Zoom and Clear, bars on their own line on phones, one shared Seg and PICKED in parts.tsx instead of white toggles. 13 + 100 unit tests and the time bar probe pass in dark, light and phone.
+- 2026-11-24, chunk 23: a commit page reads like its pull request: the subject without (#N) and a link to the pull request on GitHub, the body as Markdown, a squash merge's commits as a numbered list with Show all, co-authors by name only (no addresses anywhere), and loose lists kept as one list in the renderer

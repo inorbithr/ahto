@@ -9,9 +9,11 @@
 // A ref is resolved again after a reload or a new snapshot (useSourceLoad); a page of history at a commit
 // is kept, except an empty one, which the lake may fill later.
 import { timestampMs } from "@bufbuild/protobuf/wkt";
-import { FileMinus, FilePen, FilePlus, FolderTree, GitCommitHorizontal, History } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { FileMinus, FilePen, FilePlus, FolderTree, GitCommitHorizontal, GitPullRequest, History } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
 import { formatCode, isCommitId } from "../code-route.ts";
+import { parseCommitMessage, pullRequestUrl } from "../commit-message.ts";
+import { Markdown } from "../markdown.tsx";
 import type { Signature } from "../gen/ahto/source/v1/source_pb.ts";
 import { whenText } from "../format.ts";
 import { useNow } from "../pages.tsx";
@@ -124,8 +126,13 @@ export function CommitView({ repo, id }: { repo: string; id: string }) {
   const load = useSourceLoad(async () => getCommit(repo, isCommitId(id) ? id : await commitOf(repo, id)), `commit\u0000${repo}\u0000${id}`);
   useCodeReload(repo);
   const c = load.data;
-  const [subject, ...rest] = (c?.message ?? "").replace(/\s+$/, "").split("\n");
-  const body = rest.join("\n").replace(/^\n+/, "");
+  const msg = useMemo(() => parseCommitMessage(c?.message ?? ""), [c?.message]);
+  const { subject, body, squashed, trailers } = msg;
+  const pr = msg.pr !== null ? { n: msg.pr, url: pullRequestUrl(repo, msg.pr) } : null;
+  // Co-authored-by and the like, one row a key, by name only.
+  const byKey = new Map<string, string[]>();
+  for (const t of trailers) byKey.set(t.key, [...(byKey.get(t.key) ?? []), t.name]);
+  const trailerRows = [...byKey].map(([k, names]): [string, ReactNode] => [trailerLabel(k, names.length), names.join(", ")]);
   const who = (s: Signature | undefined) =>
     s ? (
       <span>
@@ -144,6 +151,12 @@ export function CommitView({ repo, id }: { repo: string; id: string }) {
         aside={
           c ? (
             <>
+              {pr?.url ? (
+                <a href={pr.url} target="_blank" rel="noreferrer noopener" className={outlineButton} title="The pull request on GitHub">
+                  <GitPullRequest />
+                  Pull request #{pr.n}
+                </a>
+              ) : null}
               <a href={formatCode({ view: "tree", repo, ref: c.commit, path: "" })} className={outlineButton} title={`The tree at this commit (${c.tree})`}>
                 <FolderTree />
                 Browse files
@@ -166,13 +179,18 @@ export function CommitView({ repo, id }: { repo: string; id: string }) {
         </Card>
       ) : (
         <>
+          {body ? (
+            <Card title={pr ? `Pull request #${pr.n}` : "Message"} description={pr ? "The description, as GitHub wrote it into the merge" : undefined}>
+              <Markdown text={body} front="hide" at={{ repo, ref: c.commit, path: "" }} className="text-[14px]" />
+            </Card>
+          ) : null}
           <Card>
-            {body ? <pre className="mb-3 font-mono text-[12.5px] leading-relaxed whitespace-pre-wrap">{body}</pre> : null}
             <Facts
               sans
               rows={[
                 ["Author", who(c.author)],
                 ["Committer", who(c.committer)],
+                ...trailerRows,
                 [
                   c.parents.length === 1 ? "Parent" : "Parents",
                   c.parents.length ? (
@@ -197,6 +215,7 @@ export function CommitView({ repo, id }: { repo: string; id: string }) {
               ]}
             />
           </Card>
+          {squashed.length ? <Squashed items={squashed} /> : null}
           <Card title="Changed files" description={c.changes.length ? `${c.changes.length.toLocaleString("en")} ${c.changes.length === 1 ? "file" : "files"}` : undefined} bodyClass="px-2 pb-2">
             {c.changes.length ? (
               <ul className="flex flex-col">
@@ -211,6 +230,35 @@ export function CommitView({ repo, id }: { repo: string; id: string }) {
         </>
       )}
     </div>
+  );
+}
+
+/** A trailer key as a facts label: `Co-authored-by` → "Co-authors", `Signed-off-by` → "Signed off by". */
+function trailerLabel(key: string, n: number): string {
+  if (/^co-authored-by$/i.test(key)) return n === 1 ? "Co-author" : "Co-authors";
+  const s = key.replace(/-/g, " ").toLowerCase();
+  return s[0].toUpperCase() + s.slice(1);
+}
+
+const SQUASHED_SHOWN = 12;
+
+/** The commits a squash merge folded in, oldest first: the first few, then all on request. */
+function Squashed({ items }: { items: string[] }) {
+  const [all, setAll] = useState(items.length <= SQUASHED_SHOWN + 3);
+  const shown = all ? items : items.slice(0, SQUASHED_SHOWN);
+  // One ordered list, so each line keeps its inline Markdown (`code`, links) and its number.
+  const text = useMemo(() => shown.map((x, i) => `${i + 1}. ${x}`).join("\n"), [shown]);
+  return (
+    <Card title="Squashed commits" description={`${items.length.toLocaleString("en")} commits folded into this one, oldest first`}>
+      <Markdown text={text} front="hide" className="md-squashed text-[13px]" />
+      {all ? null : (
+        <div className="pt-2">
+          <button type="button" className={outlineButton} onClick={() => setAll(true)}>
+            Show all {items.length.toLocaleString("en")}
+          </button>
+        </div>
+      )}
+    </Card>
   );
 }
 

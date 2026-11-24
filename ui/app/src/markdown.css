@@ -215,3 +215,7 @@
 @media (prefers-reduced-motion: reduce) {
   .md-prose .md-anchor { transition: none; }
 }
+
+/* A squash merge's folded commits (code-history.tsx): one line each, close together. */
+.md-squashed .md-prose li { margin: 0.1em 0; }
+.md-squashed .md-prose ol { padding-left: 2.2em; }

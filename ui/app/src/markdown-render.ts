@@ -311,6 +311,12 @@ function list(lines: string[], from: number, c: Ctx, at: number): [string, numbe
     if (task) body[0] = body[0].slice(task[0].length);
     const inner = blocks(body, c, start).join("").replace(/^<p>([\s\S]*?)<\/p>/, "$1");
     items.push(`<li>${task ? `<input type="checkbox" disabled${task[1] === " " ? "" : " checked"}> ` : ""}${inner}</li>`);
+    // Blank lines between items keep one list (CommonMark's loose list, as a squash merge's "* a\n\n* b"),
+    // when the next item has the same indent and the same kind of marker.
+    let j = i;
+    while (j < lines.length && !lines[j].trim()) j++;
+    const next = j > i && j < lines.length ? ITEM.exec(lines[j]) : null;
+    if (next && next[1].length === base && /\d/.test(next[2]) === ordered && (ordered || next[2] === first[2])) i = j;
   }
   const tag = ordered ? "ol" : "ul";
   const start = ordered ? parseInt(first[2], 10) : 1;
