@@ -18,8 +18,10 @@ import {
   ReactFlow,
   ReactFlowProvider,
   applyNodeChanges,
+  useInternalNode,
   useNodesInitialized,
   useReactFlow,
+  useStore,
   useViewport,
   type Edge,
   type Node,
@@ -28,14 +30,19 @@ import {
 } from "@xyflow/react";
 import {
   ArrowDownUp,
+  ArrowLeft,
   ArrowLeftRight,
+  ArrowRight,
   Box,
   Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   ExternalLink,
+  Eye,
   FileCode,
   FlaskConical,
+  Focus,
   Folder,
   Hand,
   Keyboard,
@@ -59,6 +66,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -69,6 +77,10 @@ import {
   addItems,
   baseOf,
   callEdgesFrom,
+  calleeItem,
+  callerItem,
+  callItems,
+  copyTexts,
   calleesFrom,
   calleesSql,
   callersFrom,
@@ -76,6 +88,7 @@ import {
   dirOf,
   dirOfId,
   edgesSql,
+  firstLine,
   FRAME_HEAD,
   FRAME_PAD,
   fileId,
@@ -89,6 +102,9 @@ import {
   patchItem,
   pickSymbols,
   pkgId,
+  placeHelper,
+  clearOfSheet,
+  rankCalls,
   readBoard,
   refOf,
   removeItems,
@@ -104,6 +120,7 @@ import {
   type BoardItem,
   type Callee,
   type Caller,
+  type CallSide,
   type CanvasStep,
   type GraphEdge,
   type Size,
@@ -365,6 +382,25 @@ function CodeBoard({ here }: { here: At }) {
   const [tool, setTool] = useState<Tool>(readTool);
   const [space, setSpace] = useState(false);
   const [keysOpen, setKeysOpen] = useState(false);
+  /** The node whose helper was closed: clicking it (or another) again brings the helper back. */
+  const [hidden, setHidden] = useState<string | null>(null);
+  const [peek, setPeek] = useState(false);
+  const [copied, setCopied] = useState<{ what: string; ok: boolean } | null>(null);
+  const copyTimer = useRef(0);
+  useEffect(() => () => clearTimeout(copyTimer.current), []);
+  const copy = useCallback((text: string, what: string) => {
+    const done = (ok: boolean) => {
+      setCopied({ what, ok });
+      clearTimeout(copyTimer.current);
+      copyTimer.current = window.setTimeout(() => setCopied(null), 1800);
+    };
+    // The clipboard is there only on https and localhost; elsewhere say so rather than fail quietly.
+    if (!navigator.clipboard?.writeText) return done(false);
+    navigator.clipboard.writeText(text).then(
+      () => done(true),
+      () => done(false),
+    );
+  }, []);
 
   useEffect(() => {
     try {
@@ -635,7 +671,7 @@ function CodeBoard({ here }: { here: At }) {
   /** Opens a node one level: a folder to its files, a file to its functions and types, a function to who
    *  calls it and what it calls. A dig the person asked for is a step; one the address asked for is not. */
   const dig = useCallback(
-    async (id: string, asked = true) => {
+    async (id: string, asked = true, side: CallSide = "both") => {
       const c = cache.current;
       const r = refOf(id);
       let items: BoardItem[] = [{ id }];
@@ -656,21 +692,15 @@ function CodeBoard({ here }: { here: At }) {
         items = items.concat(pickSymbols(c.syms.get(r.path) ?? []).map((s) => ({ id: symId(s.path, s.qual), sk: s.kind, line: s.line })));
       } else if (r.kind === "symbol") {
         const calls = await loadCalls(id);
-        if (calls) {
-          const callers = [...calls.callers].sort((a, b) => b.n - a.n).slice(0, DIG_CALLS);
-          const callees = calls.callees.filter((x) => x.to).sort((a, b) => b.n - a.n).slice(0, DIG_CALLS);
-          items = items.concat(
-            callers.map((x) => (x.qual ? { id: symId(x.path, x.qual), sk: x.kind } : { id: fileId(x.path) })),
-            callees.map((x) => ({ id: symId(x.to!.path, x.to!.qual), sk: x.to!.kind })),
-          );
-        }
+        if (calls) items = items.concat(callItems(calls, side, DIG_CALLS));
       }
       if (cache.current !== c) return;
       const f = (b: Board) => {
         const nb = put(b, items);
         return nb.items.find((i) => i.id === id)?.folded ? patchItem(nb, id, { folded: false }) : nb;
       };
-      if (asked) change(`Dig into ${nameOf(id)}`, f);
+      const what = side === "callers" ? "Show callers of" : side === "calls" ? "Show calls of" : "Dig into";
+      if (asked) change(`${what} ${nameOf(id)}`, f);
       else setBoard(f);
       setSel(id);
       fitNext.current = items.map((i) => i.id);
@@ -903,6 +933,8 @@ function CodeBoard({ here }: { here: At }) {
     [hrefOf],
   );
 
+  const helperOn = !!sel && hidden !== sel && refOf(sel).kind !== "note" && board.items.some((i) => i.id === sel);
+
   const pan = (dx: number, dy: number) => {
     const v = rf.getViewport();
     void rf.setViewport({ ...v, x: v.x + dx, y: v.y + dy }, { duration: 120 });
@@ -941,15 +973,24 @@ function CodeBoard({ here }: { here: At }) {
     else if (e.key === "+" || e.key === "=") void rf.zoomIn({ duration: 160 });
     else if (e.key === "-" || e.key === "_") void rf.zoomOut({ duration: 160 });
     else if (e.key === "0") void rf.zoomTo(1, { duration: 160 });
-    else if (e.key === "Enter" && sel) void dig(sel);
+    else if (e.key === "Enter" && sel) {
+      // Enter on a button or link is that button's.
+      if (t.closest("button, a")) return;
+      void dig(sel);
+    }
     else if ((e.key === "Delete" || e.key === "Backspace") && sel) drop(sel);
     else if (e.key === "Escape") {
       if (keysOpen) setKeysOpen(false);
+      else if (helperOn && sel) setHidden(sel);
       else setSel(null);
     } else if (k === "h") pickTool("hand");
     else if (k === "v") pickTool("move");
     else if (k === "o" && sel && hrefOf(sel)) openCode(sel, e.shiftKey);
     else if (k === "f" && sel) fold(sel);
+    else if (k === "p" && sel) {
+      setPeek((v) => !v);
+      setHidden(null);
+    } else if (k === "c" && sel && copyTexts(sel)) copy(copyTexts(sel)!.name, "name");
     else if (k === "l") relayout();
     else if (k === "n") note();
     else return;
@@ -980,7 +1021,16 @@ function CodeBoard({ here }: { here: At }) {
           onNodeClick={(e, n) => {
             // ⌘-click (Ctrl-click) opens the node's code in a new tab, as a link would.
             if ((e.metaKey || e.ctrlKey) && hrefOf(n.id)) openCode(n.id, true);
-            else setSel(n.id);
+            else {
+              setSel(n.id);
+              setHidden(null);
+            }
+          }}
+          // Right-click (or a long press) shows the helper too, instead of the browser's menu.
+          onNodeContextMenu={(e, n) => {
+            e.preventDefault();
+            setSel(n.id);
+            setHidden(null);
           }}
           onNodeDoubleClick={(_, n) => void dig(n.id)}
           onPaneClick={() => setSel(null)}
@@ -1049,6 +1099,29 @@ function CodeBoard({ here }: { here: At }) {
           keys={() => setKeysOpen((o) => !o)}
         />
 
+        {helperOn && selItem ? (
+          <HelperSpot id={selItem.id}>
+            <HelperCard
+              key={selItem.id}
+              item={selItem}
+              here={here}
+              cache={cache.current}
+              mod={mod}
+              loadCalls={loadCalls}
+              dig={dig}
+              drop={drop}
+              fold={fold}
+              fit={fitSel}
+              holds={board.items.some((i) => isUnder(i.id, selItem.id))}
+              href={hrefOf(selItem.id)}
+              peek={peek}
+              togglePeek={() => setPeek((v) => !v)}
+              copy={copy}
+              close={() => setHidden(selItem.id)}
+            />
+          </HelperSpot>
+        ) : null}
+
         {keysOpen ? <KeySheet close={() => setKeysOpen(false)} /> : null}
 
         <div className="pointer-events-none absolute right-3 bottom-3 left-3 flex items-end gap-2 md:right-[232px]">
@@ -1065,6 +1138,14 @@ function CodeBoard({ here }: { here: At }) {
                 </button>
               </div>
             ) : null}
+            <div role="status" aria-live="polite" className="contents">
+              {copied ? (
+                <div className={cn(GLASS, "flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px]")} data-copied={copied.ok ? "ok" : "no"}>
+                  {copied.ok ? <Check className="size-3.5 text-[var(--tone-green)]" /> : <X className="size-3.5 text-[var(--tone-red)]" />}
+                  {copied.ok ? `Copied the ${copied.what}` : `Could not copy the ${copied.what}: this browser keeps the clipboard from the page`}
+                </div>
+              ) : null}
+            </div>
             {cut ? (
               <div className={cn(GLASS, "rounded-lg border px-2.5 py-1.5 text-[12px]")}>
                 Some answers were longer than {ROWS.toLocaleString()} rows; edges past that are not drawn.
@@ -1209,12 +1290,15 @@ const KEYS: [string, [string, string][]][] = [
   [
     "The selection",
     [
+      ["Click · right-click", "Show the helper"],
       ["Enter · double-click", "Dig in"],
       ["O  ⇧O", "Open in Code, in a new tab"],
       ["⌘ click", "Open in Code in a new tab"],
+      ["P", "Peek at the source"],
+      ["C", "Copy the name"],
       ["F", "Fold or unfold"],
       ["Delete", "Remove from the canvas"],
-      ["Esc", "Deselect"],
+      ["Esc", "Close the helper, then deselect"],
     ],
   ],
   [
@@ -1534,6 +1618,276 @@ function Legend() {
   );
 }
 
+// ── Helper ──────────────────────────────────────────────────────────────────
+// A small card next to the clicked node: what it is, where it lives, and what to do with it next. The inspector
+// says the same at length, but only on wide screens (xl); the helper is there at every width, as a bottom
+// sheet on a phone.
+
+/** Below this pane width the helper is a sheet along the bottom instead of a card beside the node. */
+const SHEET_BELOW = 640;
+/** Room the helper leaves: the toolbar on top, the zoom bar and legend below. */
+const HELPER_PAD = { top: 60, bottom: 56, side: 8 } as const;
+
+/** Who calls a symbol and what it calls: undefined while reading, null when the lake cannot say (or it is
+ *  not a symbol). Shared by the helper and the inspector; loadCalls reads each symbol once. */
+function useCalls(id: string, loadCalls: (id: string) => Promise<Calls | null>, mod: string | null): Calls | null | undefined {
+  const [got, setGot] = useState<{ id: string; calls: Calls | null } | null>(null);
+  useEffect(() => {
+    let live = true;
+    void loadCalls(id).then((calls) => live && setGot({ id, calls }));
+    return () => {
+      live = false;
+    };
+  }, [id, loadCalls, mod]);
+  return got && got.id === id ? got.calls : undefined;
+}
+
+/** Puts the helper beside a node on screen, below it when it fits, and follows it as the view moves. */
+function HelperSpot({ id, children }: { id: string; children: ReactNode }) {
+  const node = useInternalNode(id);
+  const { x, y, zoom } = useViewport();
+  const pw = useStore((s) => s.width);
+  const ph = useStore((s) => s.height);
+  const [el, setEl] = useState<HTMLDivElement | null>(null);
+  const [card, setCard] = useState<{ w: number; h: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!el) return;
+    const read = () => setCard((c) => (c && c.w === el.offsetWidth && c.h === el.offsetHeight ? c : { w: el.offsetWidth, h: el.offsetHeight }));
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [el]);
+  // On a phone the sheet covers the bottom of the canvas: once per node, move the view so the node
+  // is above it. Only once, so the person can still pan it anywhere afterwards.
+  const rf = useReactFlow();
+  const cleared = useRef<string | null>(null);
+  const sheet = pw > 0 && pw < SHEET_BELOW;
+  useEffect(() => {
+    if (!sheet || !card || !node || cleared.current === id) return;
+    cleared.current = id;
+    const h = (node.measured.height ?? node.height ?? 0) * zoom;
+    const dy = clearOfSheet({ x: 0, y: y + node.internals.positionAbsolute.y * zoom, w: 0, h }, ph - HELPER_PAD.bottom - card.h, HELPER_PAD.top);
+    if (Math.abs(dy) > 1) void rf.setViewport({ x, y: y + dy, zoom }, { duration: 200 });
+  }, [sheet, card, node, id, x, y, zoom, ph, rf]);
+  if (!node || !pw || !ph) return null;
+  if (sheet)
+    return (
+      <div ref={setEl} className="absolute right-2 bottom-[56px] left-2 z-[5] max-h-[48%] overflow-y-auto overscroll-contain rounded-xl" data-helper="sheet">
+        {children}
+      </div>
+    );
+  const w = node.measured.width ?? node.width ?? 0;
+  const h = node.measured.height ?? node.height ?? 0;
+  const rect = { x: x + node.internals.positionAbsolute.x * zoom, y: y + node.internals.positionAbsolute.y * zoom, w: w * zoom, h: h * zoom };
+  const at = card ? placeHelper(rect, { w: pw, h: ph }, card, HELPER_PAD) : { x: 0, y: 0 };
+  if (!at) return null;
+  return (
+    <div
+      ref={setEl}
+      className="absolute z-[5] w-[340px] overflow-y-auto overscroll-contain rounded-xl"
+      style={{ left: at.x, top: at.y, maxHeight: Math.max(160, ph - HELPER_PAD.top - HELPER_PAD.bottom), visibility: card ? undefined : "hidden" }}
+      data-helper="card"
+    >
+      {children}
+    </div>
+  );
+}
+
+type HelperProps = {
+  item: BoardItem;
+  here: At;
+  cache: Cache;
+  mod: string | null;
+  loadCalls: (id: string) => Promise<Calls | null>;
+  dig: (id: string, asked?: boolean, side?: CallSide) => Promise<void>;
+  drop: (id: string) => void;
+  fold: (id: string) => void;
+  fit: () => void;
+  /** Something on the board is inside it, so it folds. */
+  holds: boolean;
+  href: string | null;
+  peek: boolean;
+  togglePeek: () => void;
+  copy: (text: string, what: string) => void;
+  close: () => void;
+};
+
+const ACT = "hover:bg-muted flex items-center gap-1.5 rounded-md border px-2 py-1 text-[12px] disabled:pointer-events-none disabled:opacity-45";
+const KEY_HINT = "text-muted-foreground font-mono text-[10.5px]";
+
+function HelperCard(p: HelperProps) {
+  const { item, here, cache, mod } = p;
+  const look = lookOf(item, cache.syms, mod ?? "");
+  const r = refOf(item.id);
+  const sym = r.kind === "symbol" ? cache.syms.get(r.path)?.find((s) => s.qual === r.qual) : undefined;
+  const calls = useCalls(item.id, p.loadCalls, mod);
+  const ranked = calls ? rankCalls(calls) : null;
+  const texts = copyTexts(item.id, sym?.line ?? item.line);
+  const doc = sym?.doc ? hideEmails(firstLine(sym.doc)) : "";
+  const lines = sym ? `${sym.line}${sym.end && sym.end !== sym.line ? `–${sym.end}` : ""}` : "";
+  const where = r.kind === "symbol" ? `${r.path}${lines ? `:${lines}` : ""}` : r.kind === "file" ? dirOf(r.path) || "the root folder" : r.kind === "package" ? r.dir || "the root folder" : "";
+  const sub =
+    r.kind === "symbol"
+      ? `${sym?.kind ?? item.sk ?? "function"}${sym ? (sym.exported ? " · exported" : " · not exported") : ""}`
+      : r.kind === "file"
+        ? look.sub
+        : "folder";
+  const n = (k: "callers" | "resolved" | "outside") => (calls === undefined ? "…" : ranked ? String(ranked[k].length) : "–");
+  return (
+    <div role="dialog" aria-label={`${look.label}: what to do with it`} className={cn(GLASS, "rounded-xl border text-[12.5px] shadow-lg", `cv-${look.tone}`)}>
+      <div className="flex items-start gap-2.5 px-3 pt-3 pb-2">
+        <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-md" style={{ background: "color-mix(in oklab, var(--cv-tone) 14%, transparent)" }}>
+          <KindIcon kind={look.kind} tone={look.tone} className="size-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-mono text-[13.5px] font-semibold" title={look.label}>
+            {look.label}
+          </div>
+          <div className="text-muted-foreground truncate text-[11.5px]">{sub}</div>
+          {where ? (
+            p.href && r.kind === "symbol" ? (
+              <a className="text-muted-foreground block truncate font-mono text-[11px] hover:underline" href={p.href} title={`${where} · open in Code`}>
+                {where}
+              </a>
+            ) : (
+              <div className="text-muted-foreground truncate font-mono text-[11px]" title={where}>
+                {where}
+              </div>
+            )
+          ) : null}
+        </div>
+        <button type="button" className={cn(TOOL, "size-7")} title="Hide this helper (Esc). Click the card again to bring it back." aria-label="Hide the helper" onClick={p.close}>
+          <X className="size-4" />
+        </button>
+      </div>
+
+      {r.kind === "symbol" ? (
+        <div className="space-y-1.5 px-3 pb-2">
+          {sym?.signature ? (
+            <pre className="bg-muted/50 line-clamp-3 rounded-md px-2 py-1 font-mono text-[11px] whitespace-pre-wrap" title={sym.signature}>
+              {sym.signature}
+            </pre>
+          ) : null}
+          {doc ? <p className="text-muted-foreground line-clamp-2 text-[12px] leading-snug">{doc}</p> : null}
+          <p className="text-muted-foreground text-[11.5px]" data-counts>
+            Called by <b className="text-foreground font-medium">{n("callers")}</b> · Calls <b className="text-foreground font-medium">{n("resolved")}</b>
+            {ranked && ranked.outside.length ? (
+              <span title="Calls to the standard library, other modules, or through a value or an interface: the lake counts them but cannot yet say which code they reach.">
+                {" "}
+                · +{ranked.outside.length} outside
+              </span>
+            ) : null}
+          </p>
+        </div>
+      ) : null}
+
+      <div className="flex flex-wrap gap-1.5 border-t px-3 py-2">
+        {p.href ? (
+          <span className="flex">
+            <a className={cn(ACT, "bg-foreground text-background hover:bg-foreground/90 rounded-r-none border-transparent")} href={p.href} title="Open in Code (O)" data-act="open">
+              <FileCode className="size-3.5" /> Open code
+            </a>
+            <a
+              className={cn(ACT, "bg-foreground text-background hover:bg-foreground/90 rounded-l-none border-transparent border-l-background/30 px-1.5")}
+              href={p.href}
+              target="_blank"
+              rel="noopener"
+              title="Open in Code in a new tab (⇧O)"
+              aria-label="Open in Code in a new tab"
+            >
+              <ExternalLink className="size-3.5" />
+            </a>
+          </span>
+        ) : null}
+        {r.kind === "symbol" || r.kind === "file" ? (
+          <button type="button" className={cn(ACT, p.peek && "bg-muted")} aria-pressed={p.peek} title="Peek at the source here (P)" onClick={p.togglePeek} data-act="peek">
+            <Eye className="size-3.5" /> Peek <span className={KEY_HINT}>P</span>
+          </button>
+        ) : null}
+      </div>
+
+      {p.peek && (r.kind === "symbol" || r.kind === "file") ? (
+        <div className="px-3 pb-2.5">
+          {r.kind === "file" ? (
+            <Peek repo={here.repo} commit={cache.commit} path={r.path} from={1} to={Infinity} max={PEEK_FILE} box="max-h-56" />
+          ) : sym ? (
+            <Peek repo={here.repo} commit={cache.commit} path={r.path} from={sym.line} to={sym.end || sym.line} max={PEEK_SYMBOL} box="max-h-56" />
+          ) : (
+            <p className="text-muted-foreground">Reading…</p>
+          )}
+        </div>
+      ) : null}
+
+      <div className="flex flex-wrap gap-1.5 border-t px-3 py-2">
+        {r.kind === "symbol" ? (
+          <>
+            <button
+              type="button"
+              className={ACT}
+              disabled={!!ranked && !ranked.callers.length}
+              title="Put the functions that call it on the canvas"
+              onClick={() => void p.dig(item.id, true, "callers")}
+              data-act="callers"
+            >
+              <ArrowLeft className="size-3.5" /> Callers <span className={KEY_HINT}>{n("callers")}</span>
+            </button>
+            <button
+              type="button"
+              className={ACT}
+              disabled={!!ranked && !ranked.resolved.length}
+              title="Put the functions it calls on the canvas"
+              onClick={() => void p.dig(item.id, true, "calls")}
+              data-act="calls"
+            >
+              Calls <span className={KEY_HINT}>{n("resolved")}</span> <ArrowRight className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              className={ACT}
+              disabled={!!ranked && !ranked.callers.length && !ranked.resolved.length}
+              title="Both, the most frequent first (Enter or double-click)"
+              onClick={() => void p.dig(item.id)}
+              data-act="both"
+            >
+              Both <span className={KEY_HINT}>↵</span>
+            </button>
+          </>
+        ) : r.kind === "file" || r.kind === "package" ? (
+          <button type="button" className={ACT} title="Dig in (Enter or double-click)" onClick={() => void p.dig(item.id)} data-act="dig">
+            {r.kind === "file" ? "Open to its functions" : "Open to its files"} <span className={KEY_HINT}>↵</span>
+          </button>
+        ) : null}
+      </div>
+
+      <div className="flex items-center gap-0.5 border-t px-2 py-1.5">
+        {texts ? (
+          <>
+            <button type="button" className={cn(TOOL, "size-7")} title={`Copy the name: ${texts.name} (C)`} aria-label="Copy the name" onClick={() => p.copy(texts.name, "name")}>
+              <Copy className="size-3.5" />
+            </button>
+            <button type="button" className={cn(TOOL, "h-7 w-auto px-1.5 text-[11.5px]")} title={`Copy the path: ${texts.path}`} onClick={() => p.copy(texts.path, "path")}>
+              Copy path
+            </button>
+          </>
+        ) : null}
+        <span className="flex-1" />
+        <button type="button" className={cn(TOOL, "size-7")} title="Fit it in view (⇧2)" aria-label="Fit it in view" onClick={p.fit}>
+          <Focus className="size-3.5" />
+        </button>
+        {p.holds || item.folded ? (
+          <button type="button" className={cn(TOOL, "size-7")} title={item.folded ? "Unfold (F)" : "Fold (F)"} aria-label={item.folded ? "Unfold" : "Fold"} onClick={() => p.fold(item.id)}>
+            {item.folded ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+          </button>
+        ) : null}
+        <button type="button" className={cn(TOOL, "size-7")} title="Remove from the canvas (Delete)" aria-label="Remove from the canvas" onClick={() => p.drop(item.id)}>
+          <Trash2 className="size-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // ── Inspector ───────────────────────────────────────────────────────────────
 
 type InspectorProps = {
@@ -1664,7 +2018,7 @@ function OpenLinks({ href }: { href: string }) {
 
 /** Lines `from`–`to` of a file at the board's commit (at most `max`), coloured, with line numbers and
  *  every email address hidden. Shares readFile with the Code lens; the text stays in the browser. */
-function Peek({ repo, commit, path, from, to, max }: { repo: string; commit: string; path: string; from: number; to: number; max: number }) {
+function Peek({ repo, commit, path, from, to, max, box = "max-h-80" }: { repo: string; commit: string; path: string; from: number; to: number; max: number; box?: string }) {
   const f = useLoad(() => readFile(repo, commit, path), `${repo}\u0000${commit}\u0000${path}\u0000peek`);
   const text = f.data?.text;
   const slice = useMemo(() => {
@@ -1679,7 +2033,7 @@ function Peek({ repo, commit, path, from, to, max }: { repo: string; commit: str
   if (!slice) return <p className="text-muted-foreground">This file is binary or too big to show here. Open it in Code.</p>;
   return (
     <>
-      <div className="bg-muted/40 flex max-h-80 overflow-y-auto rounded-md border font-mono text-[11.5px] leading-[1.55]" data-peek>
+      <div className={cn("bg-muted/40 flex overflow-y-auto rounded-md border font-mono text-[11.5px] leading-[1.55]", box)} data-peek>
         <pre aria-hidden className="text-muted-foreground shrink-0 border-r px-2 py-1.5 text-right select-none">{nums}</pre>
         <pre className="min-w-0 flex-1 overflow-x-auto px-2.5 py-1.5">
           <CodeText text={slice.text} lang={fileLang(path)} />
@@ -1702,22 +2056,9 @@ function More({ n }: { n: number }) {
 function SymbolFacts(p: InspectorProps & { path: string; qual: string }) {
   const { path, qual, here, cache, onBoard } = p;
   const sym = cache.syms.get(path)?.find((s) => s.qual === qual);
-  const [calls, setCalls] = useState<Calls | null | undefined>(undefined);
-  const { loadCalls } = p;
   const id = symId(path, qual);
-  useEffect(() => {
-    let live = true;
-    setCalls(undefined);
-    void loadCalls(id).then((v) => live && setCalls(v));
-    return () => {
-      live = false;
-    };
-  }, [id, loadCalls, p.mod]);
-  const callers = calls ? [...calls.callers].sort((a, b) => b.n - a.n) : [];
-  const resolved = calls ? calls.callees.filter((c) => c.to).sort((a, b) => b.n - a.n) : [];
-  const outside = calls ? calls.callees.filter((c) => !c.to).sort((a, b) => b.n - a.n) : [];
-  const callerItem = (c: Caller): BoardItem => (c.qual ? { id: symId(c.path, c.qual), sk: c.kind } : { id: fileId(c.path) });
-  const calleeItem = (c: Callee): BoardItem => ({ id: symId(c.to!.path, c.to!.qual), sk: c.to!.kind });
+  const calls = useCalls(id, p.loadCalls, p.mod);
+  const { callers, resolved, outside } = calls ? rankCalls(calls) : { callers: [], resolved: [], outside: [] };
   const open = formatCode({ view: "blob", repo: here.repo, ref: p.ref_, path, lines: sym ? { from: sym.line, to: sym.end || sym.line } : undefined });
   return (
     <>
@@ -1784,9 +2125,9 @@ function SymbolFacts(p: InspectorProps & { path: string; qual: string }) {
                 <Line
                   key={it.id}
                   id={it.id}
-                  label={c.to!.qual}
-                  sub={`${baseOf(c.to!.path)}${c.n > 1 ? ` ×${c.n}` : ""}`}
-                  tone={toneOf(c.to!.kind, c.to!.path)}
+                  label={c.to.qual}
+                  sub={`${baseOf(c.to.path)}${c.n > 1 ? ` ×${c.n}` : ""}`}
+                  tone={toneOf(c.to.kind, c.to.path)}
                   onBoard={onBoard.has(it.id)}
                   pick={() => p.pick(it.id)}
                   add={() => p.add([it], id)}

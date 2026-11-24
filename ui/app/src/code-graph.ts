@@ -552,6 +552,90 @@ export function pickSymbols(syms: readonly Sym[], max = 24): Sym[] {
   return worth.filter((s) => keep.has(s));
 }
 
+/** A function's callers and callees, the busiest first: callers, the calls the lake resolves to code in this
+ *  repository, and the calls it does not (the standard library, other modules, dynamic calls). */
+export function rankCalls(c: { callers: readonly Caller[]; callees: readonly Callee[] }): { callers: Caller[]; resolved: Resolved[]; outside: Callee[] } {
+  const busy = (a: { n: number }, b: { n: number }) => b.n - a.n;
+  return {
+    callers: [...c.callers].sort(busy),
+    resolved: c.callees.filter((x): x is Resolved => !!x.to).sort(busy),
+    outside: c.callees.filter((x) => !x.to).sort(busy),
+  };
+}
+
+/** A caller's card: the function it is in, or its file when the call is outside any function. */
+export const callerItem = (c: Caller): BoardItem => (c.qual ? { id: symId(c.path, c.qual), sk: c.kind } : { id: fileId(c.path) });
+/** A call the lake resolved to a symbol in this repository. */
+export type Resolved = Callee & { to: NonNullable<Callee["to"]> };
+/** A resolved callee's card. */
+export const calleeItem = (c: Resolved): BoardItem => ({ id: symId(c.to.path, c.to.qual), sk: c.to.kind });
+
+export type CallSide = "callers" | "calls" | "both";
+
+/** The cards digging into a function puts on the board: its `max` busiest callers, the `max` busiest calls into
+ *  this repository, or both. */
+export function callItems(c: { callers: readonly Caller[]; callees: readonly Callee[] }, side: CallSide, max: number): BoardItem[] {
+  const k = rankCalls(c);
+  return [
+    ...(side === "calls" ? [] : k.callers.slice(0, max).map(callerItem)),
+    ...(side === "callers" ? [] : k.resolved.slice(0, max).map(calleeItem)),
+  ];
+}
+
+// ── The helper card ─────────────────────────────────────────────────────────
+
+export type Rect = { x: number; y: number; w: number; h: number };
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, hi));
+
+/** Where the helper card next to a selected node goes, in the canvas's pixels: under the node when it fits,
+ *  else above, else to its right, else to its left, else over it; always inside the pane less `pad` (the
+ *  toolbar on top, the zoom bar below). Null when the node is off screen. */
+export function placeHelper(
+  node: Rect,
+  pane: { w: number; h: number },
+  card: { w: number; h: number },
+  pad: { top: number; bottom: number; side: number },
+  gap = 10,
+): { x: number; y: number } | null {
+  if (node.x + node.w < 0 || node.y + node.h < 0 || node.x > pane.w || node.y > pane.h) return null;
+  const minY = pad.top;
+  const maxY = pane.h - pad.bottom - card.h;
+  const cx = clamp(node.x + node.w / 2 - card.w / 2, pad.side, pane.w - pad.side - card.w);
+  const below = node.y + node.h + gap;
+  if (below <= maxY) return { x: cx, y: Math.max(minY, below) };
+  const above = node.y - gap - card.h;
+  if (above >= minY) return { x: cx, y: Math.min(above, maxY) };
+  const right = node.x + node.w + gap;
+  if (right + card.w <= pane.w - pad.side) return { x: right, y: clamp(node.y, minY, maxY) };
+  const left = node.x - gap - card.w;
+  if (left >= pad.side) return { x: left, y: clamp(node.y, minY, maxY) };
+  return { x: cx, y: clamp(below, minY, maxY) };
+}
+
+/**
+ * How far to move the view down (negative: up) so a node is not behind the helper's bottom sheet on a
+ * phone: its bottom just above the sheet, or its top under the toolbar when it is taller than the room.
+ * Zero when it is already in plain view.
+ */
+export function clearOfSheet(node: Rect, sheetTop: number, top: number, gap = 8): number {
+  const room = sheetTop - gap;
+  if (node.y + node.h > room) return Math.max(room - (node.y + node.h), top - node.y);
+  if (node.y < top) return top - node.y;
+  return 0;
+}
+
+/** What copying a node gives: its name, and where it is (a function's `path:line` once its line is known). */
+export function copyTexts(id: string, line?: number): { name: string; path: string } | null {
+  const r = refOf(id);
+  if (r.kind === "package") return { name: r.dir ? baseOf(r.dir) : ".", path: r.dir || "." };
+  if (r.kind === "file") return { name: baseOf(r.path), path: r.path };
+  if (r.kind === "symbol") return { name: r.qual, path: line ? `${r.path}:${line}` : r.path };
+  return null;
+}
+
+/** The first line of a doc comment, for a one-line summary. */
+export const firstLine = (doc: string) => doc.trim().split("\n")[0]?.trim() ?? "";
+
 /** The kind's colour family, the Mac's Explore → Code palette: a function, a method, a type, a test. */
 export function toneOf(kind: string, path = ""): "unit" | "file" | "function" | "method" | "type" | "test" | "note" {
   if (kind === "package") return "unit";

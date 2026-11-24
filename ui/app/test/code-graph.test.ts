@@ -4,6 +4,12 @@ import { test } from "node:test";
 import {
   addItems,
   callEdgesFrom,
+  callItems,
+  copyTexts,
+  firstLine,
+  placeHelper,
+  clearOfSheet,
+  rankCalls,
   calleesFrom,
   callersSql,
   edgesSql,
@@ -228,4 +234,73 @@ test("kinds take the Mac's palette families", () => {
   assert.equal(toneOf("method"), "method");
   assert.equal(toneOf("function", "pkg/a_test.go"), "test");
   assert.equal(toneOf("struct"), "type");
+});
+
+test("a function's calls are ranked and dug by side", () => {
+  const calls = {
+    callers: [
+      { path: "a.go", kind: "function", qual: "Few", line: 3, n: 1 },
+      { path: "b.go", kind: "method", qual: "T.Many", line: 9, n: 5 },
+      { path: "init.go", kind: "", qual: "", line: 1, n: 2 },
+    ],
+    callees: [
+      { callee: "Println", qualifier: "fmt", importPath: "fmt", resolution: "external", to: null, n: 7, line: 4 },
+      { callee: "Load", qualifier: "", importPath: "", resolution: "local", to: { path: "c.go", qual: "Load", kind: "function" }, n: 2, line: 5 },
+    ],
+  };
+  const k = rankCalls(calls);
+  assert.deepEqual(k.callers.map((c) => c.n), [5, 2, 1]);
+  assert.deepEqual(k.resolved.map((c) => c.to.qual), ["Load"]);
+  assert.deepEqual(k.outside.map((c) => c.callee), ["Println"]);
+  // A call outside any function puts its file on the board.
+  assert.deepEqual(callItems(calls, "callers", 2), [
+    { id: symId("b.go", "T.Many"), sk: "method" },
+    { id: fileId("init.go") },
+  ]);
+  assert.deepEqual(callItems(calls, "calls", 12), [{ id: symId("c.go", "Load"), sk: "function" }]);
+  assert.equal(callItems(calls, "both", 12).length, 4);
+  assert.deepEqual(callItems({ callers: [], callees: [] }, "both", 12), []);
+});
+
+test("the helper card sits under its node, else above, beside, and stays in the pane", () => {
+  const pane = { w: 1000, h: 700 };
+  const card = { w: 320, h: 200 };
+  const pad = { top: 60, bottom: 56, side: 8 };
+  // Room below: centred under the node.
+  assert.deepEqual(placeHelper({ x: 400, y: 100, w: 200, h: 60 }, pane, card, pad), { x: 340, y: 170 });
+  // At the bottom: above it.
+  assert.deepEqual(placeHelper({ x: 400, y: 500, w: 200, h: 60 }, pane, card, pad), { x: 340, y: 290 });
+  // Near the left edge: kept inside the side padding.
+  assert.equal(placeHelper({ x: 0, y: 100, w: 100, h: 60 }, pane, card, pad)?.x, 8);
+  // A tall node with no room above or below: to its right.
+  assert.deepEqual(placeHelper({ x: 100, y: 80, w: 200, h: 520 }, pane, card, pad), { x: 310, y: 80 });
+  // Off screen: no card.
+  assert.equal(placeHelper({ x: -400, y: 100, w: 200, h: 60 }, pane, card, pad), null);
+  // A pane smaller than the card: pinned under the toolbar.
+  assert.deepEqual(placeHelper({ x: 10, y: 70, w: 200, h: 60 }, { w: 330, h: 240 }, card, pad), { x: 8, y: 60 });
+});
+
+test("on a phone the view moves so the node is not behind the helper's sheet", () => {
+  // In plain view: nothing moves.
+  assert.equal(clearOfSheet({ x: 0, y: 100, w: 200, h: 40 }, 400, 60), 0);
+  // Behind the sheet: up until its bottom is just above it.
+  assert.equal(clearOfSheet({ x: 0, y: 500, w: 200, h: 40 }, 400, 60), -148);
+  // Under the toolbar: down.
+  assert.equal(clearOfSheet({ x: 0, y: 20, w: 200, h: 40 }, 400, 60), 40);
+  // Taller than the room: its top goes under the toolbar.
+  assert.equal(clearOfSheet({ x: 0, y: 300, w: 200, h: 600 }, 400, 60), -240);
+});
+
+test("a doc's first line", () => {
+  assert.equal(firstLine("\n  Load reads the lake.\nMore here."), "Load reads the lake.");
+  assert.equal(firstLine(""), "");
+});
+
+test("copying a node gives its name and where it is", () => {
+  assert.deepEqual(copyTexts(symId("pkg/a.go", "T.Run"), 42), { name: "T.Run", path: "pkg/a.go:42" });
+  assert.deepEqual(copyTexts(symId("pkg/a.go", "Run")), { name: "Run", path: "pkg/a.go" });
+  assert.deepEqual(copyTexts(fileId("pkg/a.go")), { name: "a.go", path: "pkg/a.go" });
+  assert.deepEqual(copyTexts(pkgId("pkg/sub")), { name: "sub", path: "pkg/sub" });
+  assert.deepEqual(copyTexts(pkgId("")), { name: ".", path: "." });
+  assert.equal(copyTexts("n:x"), null);
 });

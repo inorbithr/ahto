@@ -1909,6 +1909,84 @@ in dark 1440×900 and light 390×844:
   to the same board.
 - The Explorer hides and shows by its button, the top-bar toggle and ⌘B.
 
+### Chunk 31: a helper beside the selected node on the canvas (2026-11-24)
+
+Asked (the owner, 2026-11-24, on the Canvas lens): "I don;t see a small dialog or helper when I click
+on fucntion where I can do some actions with it like open code, or show some stuff that would help
+engineers better understand the system."
+
+Found (2026-11-24):
+- Everything about a selected node lived in the inspector on the right. The inspector shows only at
+  the `xl` width (1280 px and up) and sits far from the card that was clicked. Below that width a click
+  showed nothing, and on a phone nothing at all.
+- The actions were keys only (Enter, O, F, Delete), listed in the `?` sheet but not shown where the
+  click happened.
+- Duplicates: `dig` and the inspector's SymbolFacts each built the caller and callee cards and sorted
+  the calls, and SymbolFacts loaded the calls with its own state and effect.
+
+Decided:
+- A small card, the helper, opens beside the clicked node. It sits under the node when there is room,
+  else above, else to its right or left, inside the pane and clear of the toolbar (60 px) and the
+  bottom bar (56 px). It follows the node as the view pans and zooms, and hides when the node leaves
+  the screen. Under 640 px it is a bottom sheet instead, and the view moves once so the selected node
+  sits above the sheet.
+- What it shows, all from the lake:
+  - A function: its kind, whether it is exported, `path:line–end` (a link to the Code lens), the
+    signature, the doc's first line with emails masked, and "Called by N · Calls M · +K outside". The
+    "outside" counts calls into the standard library, other modules or through an interface, which the
+    lake counts but cannot place; a tooltip says so.
+  - A file: its count of functions and types and its folder. A folder: its parent.
+- What it does:
+  - Open code (O), and a new-tab link (Shift-O).
+  - Peek (P): the source inside the helper, through the same `Peek` as the inspector (a symbol's own
+    lines, a file's first 60).
+  - For a function: Callers, Calls and Both, each put those functions on the board and are greyed out
+    when the count is 0. For a file or folder: "Open to its functions" or "Open to its files".
+  - Copy the name (C) and Copy the path (`path:line` for a function). A pill says "Copied the name", or
+    that the browser keeps the clipboard from the page (it does on plain http off localhost).
+  - Fit it in view (Shift-2), Fold or Unfold when it holds something, and Remove.
+- Esc, or the helper's X, hides it and keeps the selection; a second Esc deselects. Clicking the card
+  again or right-clicking it brings the helper back. Notes have no helper, because they already edit
+  in place.
+- The helper is `role="dialog"`, its buttons carry titles with their keys, and the copy pill is a
+  polite live region.
+- At `xl` the inspector stays as the long view (all the callers, the source, the history); the helper
+  is the short one beside the card.
+
+Built:
+- `src/code-graph.ts`:
+  - `rankCalls`, `callItems`, `callerItem` and `calleeItem`, now shared by `dig` and SymbolFacts.
+  - `placeHelper`, which places the card.
+  - `clearOfSheet`, how far the view moves on a phone.
+  - `copyTexts` and `firstLine`.
+- `src/views/canvas.tsx`:
+  - `useCalls`, one loader for the helper and SymbolFacts.
+  - `HelperSpot`, which measures the card with a ResizeObserver, places it or shows the sheet, and
+    moves the view once on a phone.
+  - `HelperCard`.
+  - `Peek` takes a `box` height.
+  - The P and C keys, Esc in two steps, right-click, the copy pill, and the keys sheet's new rows.
+
+Tested (2026-11-24):
+- tsc is clean.
+- 147 unit tests pass. New ones cover placing the card, moving the view clear of the sheet, the copy
+  texts and a doc's first line.
+- `mise run ui:check` passes, and `keel-check` exits 0.
+- `helper-probe.mjs` (scratchpad, 59 checks) passes against the live lake on
+  github.com/peerdns/peerd `pkg/types`, in dark 1440×900 and light 390×844:
+  - A file's helper digs to its functions.
+  - NewAddress's helper is a card at 1440 and a sheet at 390. It sits inside the pane and covers
+    neither the function nor the toolbar, and shows "Called by 2 · Calls 0 · +2 outside".
+  - Peek shows lines 25–34 with no email and still fits.
+  - Copy shows the pill.
+  - Callers takes the board from 44 to 46 cards.
+  - Esc hides the helper and keeps the selection. Right-click, a click and the X work.
+  - P peeks. Open code goes to `/blob/…/address.go#L25-L34`, and Back returns to the canvas.
+  - Remove takes the card and its helper off.
+  - No email, no sideways scroll and no page error.
+- `canvas-probe.mjs` still passes. On a phone it now closes the file's sheet before tapping a
+  function behind it, as a person would.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -2256,3 +2334,4 @@ move into Settings.
 - 2026-11-24, chunk 28: the SQL designer builds every clause (SELECT * and expressions, WHERE with free OR, GROUP BY, ORDER BY any column or expression, LIMIT, DISTINCT, joins), a grouped or DISTINCT answer drops sorts it cannot keep and says so, the Find files panel left the Query lens, and a failing query shows its kind, line, column and underline from ahto's QueryError (0019639), generic in public mode. 128 unit tests and the query probe pass; the live error detail waits on the gateway restart.
 - 2026-11-24, chunk 29: the Canvas lens is a diagram builder after the Mac app's canvas (React Flow, dagre, frames, the v3 board and the Explore → Code palette): explorer clicks and search add files and folders, double-click or Enter digs from a folder to its files, a file to its functions and a function to its callers and calls, edges come from the lake's calls and imports and roll up to what is drawn, the selection's edges light above the frames, and unlinked files pack in rows. 139 unit tests and the canvas probe pass in dark desktop and light phone.
 - 2026-11-24, chunk 30: the canvas's steps are browser history (mouse back and forward, Back and Forward, ⌘Z and ⌘⇧Z stay in the lens; a swipe no longer leaves for another page), Hand (H, default) and Pointer (V) tools with Space for a moment's hand, a keys sheet (?), O / Shift-O / ⌘-click open the code, the inspector shows a symbol's or file's source with line numbers and no emails, and the Explorer hides by its button, the top bar or ⌘B. 142 unit tests and the canvas probe pass in dark desktop and light phone.
+- 2026-11-24, chunk 31: clicking a node on the canvas opens a helper beside it (a bottom sheet on a phone) with what the lake knows (kind, exported, lines, signature, doc, called by / calls / outside) and what to do (Open code, Peek, Callers, Calls, Both, Copy name and path, Fit, Fold, Remove); Esc or X hides it, a click or right-click brings it back; caller and callee building and call loading are shared with the inspector. 147 unit tests, the helper probe (59 checks) and the canvas probe pass in dark desktop and light phone.
