@@ -7,7 +7,7 @@
 // repository is the workbench (views/workbench.tsx) and every other page sits in the same window at the
 // lake level (views/lake.tsx): the top bar, the icon rail of these pages, the Repositories panel, the status bar.
 import { cn } from "@inorbithr/ui/frame/cn";
-import { Code, Columns3, House, Info, LifeBuoy, Maximize2, PanelTop, Server, Settings } from "lucide-react";
+import { Building2, Database, FolderGit2, History, House, LifeBuoy, Settings, Shapes, ShieldCheck } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { AhtoLogo } from "./brand.tsx";
 import { parseCode } from "./code-route.ts";
@@ -15,18 +15,13 @@ import { SIMPLE_MODE, setDevMode, useDevMode } from "./devmode.ts";
 import { NotifyBell, useNotifications } from "./notifications.tsx";
 import { ActionsSlot, ShellEnd } from "./pages.tsx";
 import { PageBoundary, Switch } from "./parts.tsx";
-import { AboutPage } from "./views/about.tsx";
-import { FullPage } from "./views/full.tsx";
-import { HelpPage } from "./views/help.tsx";
 import { LakeLive } from "./views/code.tsx";
-import { LakeShell } from "./views/lake.tsx";
+import { LakeShell, LensAtLake, useLake } from "./views/lake.tsx";
 import { WorkbenchPage, type RailItem } from "./views/workbench.tsx";
-import { HomePage, ServicesPage } from "./views/home.tsx";
-import { SelfPage } from "./views/self.tsx";
+import { HomePage } from "./views/home.tsx";
 import { SettingsPage } from "./views/settings.tsx";
-import { WidePage } from "./views/wide.tsx";
 
-/** `#/wide?x=1` is { page: "wide", rest: "", params }. `#/code/a/blob/b/c.go#L3` is { page: "code",
+/** `#/settings?pane=about` is { page: "settings", rest: "", params }. `#/code/a/blob/b/c.go#L3` is { page: "code",
  *  rest: "a/blob/b/c.go#L3" }: the page is the first segment, and an anchor (after a second `#`) stays on
  *  the rest. No router dependency: the pages are PAGES below. */
 function useRoute() {
@@ -53,8 +48,8 @@ function useRoute() {
 
 /** What a page gets from the app: the URL's query, and what follows the page's id in the path. */
 type Ctx = { params: URLSearchParams; rest: string };
-/** self: the page lays itself out. wide: the app centres it. full: it fills the frame. */
-type Fit = "self" | "wide" | "full";
+/** self: the page lays itself out. full: it fills the window (the workbench). */
+type Fit = "self" | "full";
 type PageDef = {
   title: string;
   icon: ReactNode;
@@ -62,22 +57,35 @@ type PageDef = {
   render: (c: Ctx) => ReactNode;
 };
 
-/** Every page, by the id in `#/<id>`. Add a page here and in NAV (or SIMPLE) to show it. */
+/** Every page, by the id in `#/<id>`. Add a page here and in NAV (or SIMPLE) to show it. The lenses
+ *  (History to Canvas) belong to a repository: at the lake they open at the only one, or ask which. */
 const PAGES: Record<string, PageDef> = {
-  home: { title: "Home", icon: <House />, fit: "wide", render: () => <HomePage /> },
-  code: { title: "Code", icon: <Code />, fit: "full", render: ({ rest }) => <WorkbenchPage rest={rest} /> },
-  services: { title: "Services", icon: <Server />, fit: "wide", render: () => <ServicesPage /> },
-  self: { title: "Self", icon: <PanelTop />, fit: "self", render: () => <SelfPage /> },
-  wide: { title: "Wide", icon: <Columns3 />, fit: "wide", render: () => <WidePage /> },
-  full: { title: "Full", icon: <Maximize2 />, fit: "full", render: () => <FullPage /> },
+  home: { title: "Home", icon: <House />, fit: "self", render: () => <HomePage /> },
+  code: { title: "Repositories", icon: <FolderGit2 />, fit: "full", render: ({ rest }) => <WorkbenchPage rest={rest} /> },
+  history: { title: "History", icon: <History />, fit: "self", render: () => <LensAtLake lens="history" title="History" /> },
+  query: { title: "Query", icon: <Database />, fit: "self", render: () => <LensAtLake lens="query" title="Query" /> },
+  city: { title: "City", icon: <Building2 />, fit: "self", render: () => <LensAtLake lens="city" title="City" /> },
+  security: { title: "Security", icon: <ShieldCheck />, fit: "self", render: () => <LensAtLake lens="security" title="Security" /> },
+  canvas: { title: "Canvas", icon: <Shapes />, fit: "self", render: () => <LensAtLake lens="canvas" title="Canvas" /> },
   settings: { title: "Settings", icon: <Settings />, fit: "self", render: ({ params }) => <SettingsPage pane={params.get("pane") ?? ""} /> },
-  help: { title: "Help", icon: <LifeBuoy />, fit: "wide", render: () => <HelpPage /> },
-  about: { title: "About", icon: <Info />, fit: "wide", render: () => <AboutPage /> },
 };
 
-/** Developer mode's icon rail, in order (⌥1… goes to them); FOOT sits at the rail's bottom, as on the design. */
-const NAV = ["home", "code", "services", "self", "wide", "full"];
-const FOOT = ["about", "settings"];
+/** Developer mode's icon rail, as on the design (Home and Repositories, a line, the lenses; ⌥1… goes to
+ *  them); FOOT sits at the rail's bottom. */
+const NAV = ["home", "code", "history", "query", "city", "security", "canvas"];
+const LENS_IDS = new Set(["history", "query", "city", "security", "canvas"]);
+const FOOT = ["settings"];
+
+/** Pages that were folded on 2026-11-24 (atlas/prd/0002, the lake pages build), so an old link still lands. */
+const MOVED: Record<string, string> = {
+  services: "#/settings?pane=about",
+  help: "#/settings?pane=about",
+  about: "#/settings?pane=about",
+  self: "#/home",
+  wide: "#/home",
+  full: "#/home",
+};
+const ABOUT = "#/settings?pane=about";
 
 /** Developer mode's switch, top right where Simple mode's pill sits, so the way back is always in the same place. */
 const DevSwitch = ({ on }: { on: boolean }) => (
@@ -111,6 +119,11 @@ export function App() {
   const dev = useDevMode();
   const [actions, setActions] = useState<ReactNode>(null);
   const page = PAGES[route.page] ? route.page : "home";
+  useEffect(() => {
+    if (MOVED[route.page]) location.replace(MOVED[route.page]);
+  }, [route.page]);
+  // The lenses fade on the rail while the lake is empty: there is nothing to look at yet.
+  const empty = useLake().data?.length === 0;
   const params = route.params;
   const codeRoute = page === "code" ? parseCode(route.rest) : null;
   const notes = useNotifications();
@@ -131,6 +144,8 @@ export function App() {
     icon: PAGES[id].icon,
     active: page === id,
     badge: navMark[id]?.badge,
+    divider: id === "history",
+    dim: empty && LENS_IDS.has(id),
   });
 
   const def = PAGES[page];
@@ -139,28 +154,22 @@ export function App() {
   // Within the code page the boundary is keyed by the address (not its #L anchor), so an error in one
   // folder or file does not stay on the next.
   const content = <PageBoundary key={route.rest.split("#")[0]}>{def.render({ params, rest: route.rest })}</PageBoundary>;
-  const body =
-    fit === "wide" ? (
-      <div className="mx-auto w-full max-w-6xl px-6 py-6">{content}</div>
-    ) : fit === "full" ? (
-      <div className="h-full">{content}</div>
-    ) : (
-      content
-    );
+  const body = fit === "full" ? <div className="h-full">{content}</div> : content;
   // A new page mounts afresh. Add the params that should remount a page here, as eye does.
   const bodyKey = page;
 
-  // The bell, the gateway's state and Help sit top right in both modes (owner, 2026-11-23: Developer mode
+  // Help is Settings › About and system (2026-11-24). The bell, the gateway's state and Help sit top right in both modes (owner, 2026-11-23: Developer mode
   // had lost them; eye's Frame actions carried only the page's actions and the switch).
+  const helpHere = page === "settings" && params.get("pane") === "about";
   const help = (
     <a
-      href="#/help"
+      href={ABOUT}
       aria-label="Help"
       title="Help"
-      aria-current={page === "help" ? "page" : undefined}
+      aria-current={helpHere ? "page" : undefined}
       className={cn(
         "focus-visible:ring-ring/50 grid size-8 place-items-center rounded-lg outline-none transition-colors focus-visible:ring-[3px] [&>svg]:size-4",
-        page === "help" ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+        helpHere ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
       )}
     >
       <LifeBuoy />
@@ -288,7 +297,7 @@ export function App() {
               }}
             />
           </header>
-          {SIMPLE.includes(page) || page === "help" || page === "about" ? null : (
+          {SIMPLE.includes(page) ? null : (
             <p className="text-muted-foreground border-b px-4 py-2 text-[12.5px] sm:px-6">
               {PAGES[page].title} is a Developer page.{" "}
               <button type="button" onClick={() => setDevMode(true)} className="text-foreground underline underline-offset-2">
@@ -309,7 +318,6 @@ export function App() {
     <ActionsSlot.Provider value={setActions}>
       <ShellEnd.Provider value={end}>
         <LakeShell
-          title={PAGES[page].title}
           rail={NAV.map(railItem)}
           foot={FOOT.map(railItem)}
           mainClass={fit === "full" ? "overflow-hidden" : "overflow-auto"}

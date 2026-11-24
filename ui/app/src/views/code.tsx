@@ -112,47 +112,6 @@ export function LakeLive() {
 
 const link = "hover:underline underline-offset-2";
 
-/** Home's summary of the lake: how many repositories, the first few, and the way into the browser. */
-export function LakeCard() {
-  const repos = useSourceLoad(listRepositories, "repos");
-  const list = repos.data;
-  return (
-    <Card
-      title="Lake"
-      description="GET /v1/source/repositories"
-      aside={
-        <a href="#/code" className={outlineButton}>
-          <FolderGit2 />
-          Browse code
-        </a>
-      }
-    >
-      {repos.error ? (
-        <p className="text-muted-foreground text-[13px]">The lake did not answer: {repos.error}</p>
-      ) : !list ? (
-        <p className="text-muted-foreground text-[13px]">Reading the lake…</p>
-      ) : (
-        <>
-          <p className="text-[20px] font-semibold">{list.length === 1 ? "1 repository" : `${list.length} repositories`}</p>
-          <ul className="mt-1.5 flex flex-col gap-1 text-[13px]">
-            {list.slice(0, 5).map((r) => (
-              <li key={r.id} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                <a href={formatCode({ view: "overview", repo: r.name, ref: "", path: "" })} className={`font-medium ${link}`}>
-                  {r.name}
-                </a>
-                <span className="text-muted-foreground font-mono text-[11.5px]" title={r.lastSnapshot}>
-                  {shortRef(r.defaultBranch)}, snapshot {r.lastSnapshot.slice(0, 12) || "none"}
-                </span>
-              </li>
-            ))}
-            {list.length > 5 ? <li className="text-muted-foreground">and {list.length - 5} more</li> : null}
-          </ul>
-        </>
-      )}
-    </Card>
-  );
-}
-
 // ── The head of a folder or a file ──────────────────────────────────────────
 
 /** The path as links, the repository first; the last part is where you are. On a history page the

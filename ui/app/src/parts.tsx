@@ -3,6 +3,7 @@
 // button is a plain one (eye's Button lives in its brand file, which ahto does not copy). The header
 // button follows sdk ui/src/app.tsx (not exported there).
 import { cn } from "@inorbithr/ui/frame/cn";
+import { initials } from "./format.ts";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 
 /** The mono label above a panel or a table head. */
@@ -239,4 +240,21 @@ export class PageBoundary extends Component<{ children: ReactNode }, { err: Erro
       </div>
     );
   }
+}
+
+/** Avatar tones, picked by name so a person keeps theirs everywhere. */
+const PERSON_TONES = ["#3b82f6", "#ec4899", "#10b981", "#14b8a6", "#f97316", "#eab308", "#8b5cf6", "#64748b"];
+export const personTone = (name: string) =>
+  PERSON_TONES[[...name].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7) % PERSON_TONES.length];
+
+export function Avatar({ name, size = 22 }: { name: string; size?: number }) {
+  return (
+    <span
+      className="inline-flex shrink-0 items-center justify-center rounded-full font-semibold text-white"
+      style={{ width: size, height: size, fontSize: size * 0.42, background: personTone(name) }}
+      title={name}
+    >
+      {initials(name)}
+    </span>
+  );
 }

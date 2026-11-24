@@ -1,7 +1,8 @@
 // The workbench's derived numbers in src/workbench-data.ts. Written for ahto on 2026-11-23.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { childOf, churn, fillMonths, groupUnder, initials, languageMix, languageOf, monthBuckets, monthsBetween, outlineOf, treemap, upkeep } from "../src/workbench-data.ts";
+import { initials } from "../src/format.ts";
+import { childOf, churn, fillMonths, groupUnder, languageMix, languageOf, monthBuckets, monthsBetween, outlineOf, treemap, upkeep } from "../src/workbench-data.ts";
 
 const at = (s: string) => Date.parse(s);
 

@@ -636,6 +636,84 @@ Known gaps:
 - The "+" and "Local lake" picker lead to `#/code`. There is no add RPC and no second lake yet.
 - The sparkline colour is `--tone-blue`, the same as the bars.
 
+### Chunk 11: the lake pages, built from the canvas (2026-11-24)
+
+What was asked: the owner approved the lake-page boards on 2026-11-24 ("Ok good, build it",
+canvas v27). See "Design pass: lake pages" below.
+
+What was built:
+- **Welcome** (`views/home.tsx`) shows when the lake is empty:
+  - one card to add a repository by Git URL or folder (`kindOf` picks the kind), and "Try
+    golang/example";
+  - the three steps, and the note that the lake stays on this machine.
+- **Home** (`views/home.tsx`) shows when the lake has repositories:
+  - the totals line and an SQL Ask box. Enter opens Query through `sqlHref`;
+  - four question chips built from real lake values (the top hot spot, the last change's year);
+  - repository cards with a 36-month sparkline, people faces, state, files and size, and a dashed
+    Add card;
+  - the five lens tiles, hot spots with an authors count, Lately, and People.
+- **The rail** (`app.tsx`) is Home, Repositories, a divider, History, Query, City, Security,
+  Canvas, and Settings at the foot.
+  - The lenses are dimmed (`RailItem.dim`) while the lake is empty.
+  - They open at the lake through `LensAtLake`.
+- **Removed pages and redirects:**
+  - Services, Self, Wide and Full are gone.
+  - Help and About are folded into Settings › About and system (`views/about.tsx`).
+  - Old links are redirected with `location.replace`: `#/services`, `#/help` and `#/about` go to
+    `#/settings?pane=about`; `#/self`, `#/wide` and `#/full` go to `#/home`.
+- **Settings** has grouped navigation:
+  - Ahto: Lake and repositories, Appearance.
+  - For developers: Developer mode, Environment and log, Gateway, Backends and storage, Config
+    file.
+  - About and system.
+  - The theme choice is in `theme.ts` (`ahto.theme`), applied before the first paint in
+    `index.html`.
+- **The status bar** says "lake is empty" when there are no repositories.
+
+What was decided:
+- No invented numbers on Home:
+  - an SQL Ask box instead of free-text questions;
+  - no +/− line counts in Lately, since the lake has none per commit;
+  - the size is the lake's own total, not the board's 425 KB;
+  - hot spots show their authors count.
+- Add repository follows `ahto crawl`. There is no "Name in the lake" field, because crawl has
+  no `--as`, and "Recent (depth)" replaces "Since a date", because crawl has no `--since`.
+- Notifications and Density are not built: no setting exists for them. General stays as
+  "Environment and log".
+- Sync now, Remove, the sync interval, the add RPC and the update check have no backend. They
+  are shown disabled and were sent as asks to the backend session (projects-64c5, 2026-11-24).
+- Duplicates folded:
+  - `initials` → `format.ts`;
+  - `Avatar` and `personTone` → `parts.tsx`;
+  - `commitsOf` → `commitsIn` (`lake-data.ts`);
+  - `AboutPage` and `HelpPage` → `AboutSystem`.
+- Removed: `LakeCard`, `ServicesPage` and `BackendsTable`.
+- Duplicate left for later: the Overview's `walkCommits` reads up to 400 commits one by one,
+  because root history is missing (below). Once root history works, it should be replaced.
+
+Found while building:
+- `ListHistory` at the repository root answers `{"commits":[]}`.
+  - Example: `GET /v1/source/history?repo=github.com/golang/example&commit=7f05d21…&path=.`.
+  - `path=hello` or `path=go.mod` answer commits.
+  - Cause, in `src/query/browse.go`: `History` refuses `""`, and `"."` reaches `pathFilter`,
+    which then matches no path.
+- Effects:
+  - Home's Lately is empty.
+  - The header has no "last change".
+  - The History lens at the root shows 0 commits.
+- On the owner's instruction (2026-11-24), the UI gets no workaround for this. The fix was asked
+  of the backend session, with the cause and the proto comment to update.
+- People can list one person twice when they committed under two emails (Alan Donovan in
+  golang/example), because `peopleOf` groups by email. This was already so before this chunk.
+
+Tests:
+- `tsc` is clean.
+- `mise run ui:check`: 48 pass.
+- `mise run ui:build` is green.
+- Shots in the session's `scratchpad/shots/`: `b-home.png`, `b-home-simple.png`,
+  `b-home-phone-light.png` (420 px, light), `b-help.png` (lands on Settings › About and system)
+  and `b-history.png`.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -926,3 +1004,7 @@ move into Settings.
 - 2026-11-24: the owner called Home and the rail boilerplate. Six lake-page boards were designed
   (canvas v22 to v27): Welcome, Home, Repositories, Add repository, Settings, About and system.
   No code is built until the owner approves.
+- 2026-11-24: the owner approved. Chunk 11 builds Welcome, Home, the new rail, Settings with
+  grouped navigation, and About and system. Services, Self, Wide, Full and Help are removed and
+  redirected. Root history is empty in the lake; the fix, and the RPCs for sync, remove, add and
+  the update check, were asked of the backend session.

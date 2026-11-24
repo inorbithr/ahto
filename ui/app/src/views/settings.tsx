@@ -9,29 +9,44 @@
 // the amber dot marks one that differs from its default. Every other row shows its default, and its
 // Info panel says where to change it. The rows themselves are in settings-data.ts.
 import { cn } from "@inorbithr/ui/frame/cn";
-import { CircleAlert, Code, Database, Info, Monitor, Network, Search, SlidersHorizontal, X } from "lucide-react";
+import { CircleAlert, Code, Database, FileCode, Info, Layers, Monitor, Network, Search, SlidersHorizontal, X } from "lucide-react";
 import { type ComponentType, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { Gateway } from "../api.ts";
 import { SIMPLE_MODE, setDevMode, useDevMode } from "../devmode.ts";
+import { bytesText } from "../format.ts";
+import { totalsOf } from "../lake-data.ts";
 import { NeedsYou } from "../needs-you.tsx";
 import { type Need, useNotifications } from "../notifications.tsx";
 import { Card, Dot, FIELD, GLASS, PageHead, Pill, Switch, outlineButton } from "../parts.tsx";
 import { ALL, EXTRA, type Pane, type PaneId, type SettingRow, matchesQuery, rowsFor, same, show, yamlOf } from "../settings-data.ts";
-import { AboutCard } from "./about.tsx";
+import { THEME_KEY, setTheme, useTheme } from "../theme.ts";
+import { AboutCard, AboutSystem } from "./about.tsx";
+import { NO_RPC, Seg, plural, useLake } from "./lake.tsx";
 
-/** What Reset layout clears: the keys devmode.ts and views/workbench.tsx write. */
-const KEYS = ["ahto.devmode", "ahto.workbench.inspector"];
+/** What Reset layout clears: the keys devmode.ts, theme.ts and views/workbench.tsx write. */
+const KEYS = ["ahto.devmode", THEME_KEY, "ahto.workbench.inspector"];
 /** Keys the old sidebar wrote (removed 2026-11-24); Reset still clears them. */
 const OLD_KEYS = ["ahto.nav.v1", "ahto.sidebar"];
 
 const ICONS: Record<PaneId, ComponentType<{ className?: string }>> = {
+  lake: Layers,
+  interface: Monitor,
+  mode: Code,
   general: SlidersHorizontal,
   gateway: Network,
   backends: Database,
-  interface: Monitor,
-  developer: Code,
+  developer: FileCode,
   about: Info,
 };
+
+const EYEBROW_NAV = "text-muted-foreground px-2.5 pt-1.5 pb-1 font-mono text-[10.5px] tracking-[0.12em] uppercase";
+
+/** The nav's groups, as the design's Settings board has them; the foot pane sits apart at the bottom. */
+const GROUPS: [Pane["group"], string][] = [
+  ["ahto", "ahto"],
+  ["dev", "For developers"],
+  ["foot", ""],
+];
 
 const paneOf = (v: string | null | undefined): PaneId | null => ALL.find((p) => p.id === v)?.id ?? null;
 /** The pane a need belongs to, for the warn dot in the pane list. */
@@ -40,7 +55,7 @@ const changed = (s: SettingRow) => s.live && !same(s.value, s.default);
 
 export function SettingsPage({ pane }: { pane: string }) {
   const [q, setQ] = useState("");
-  const [open, setOpenState] = useState<PaneId>(() => paneOf(pane) ?? "general");
+  const [open, setOpenState] = useState<PaneId>(() => paneOf(pane) ?? "lake");
   const setOpen = (id: PaneId) => {
     setOpenState(id);
     history.replaceState(null, "", `#/settings?pane=${id}`);
@@ -161,7 +176,15 @@ export function SettingsPage({ pane }: { pane: string }) {
         <div className="mt-4 flex flex-col gap-4 md:flex-row md:items-start md:gap-5">
           <nav aria-label="Settings panes" className={cn(GLASS, "shrink-0 rounded-xl border p-1.5 shadow-xs md:sticky md:top-2 md:w-56")}>
             <ul className="flex gap-0.5 overflow-x-auto md:flex-col">
-              {ALL.map((p) => {
+              {GROUPS.flatMap(([group, heading]) => [
+                group === "foot" ? (
+                  <li key="g-foot" aria-hidden className="hidden md:my-1.5 md:block md:border-t" />
+                ) : (
+                  <li key={`g-${group}`} className={cn(EYEBROW_NAV, "hidden md:block", group !== "ahto" && "md:mt-2")}>
+                    {heading}
+                  </li>
+                ),
+                ...ALL.filter((p) => p.group === group).map((p) => {
                 const Icon = ICONS[p.id];
                 const mine = paneRows(p);
                 const n = needle ? hits(p).length + (extraHit(p) && !mine.length ? 1 : 0) : null;
@@ -196,7 +219,8 @@ export function SettingsPage({ pane }: { pane: string }) {
                     </button>
                   </li>
                 );
-              })}
+                }),
+              ])}
             </ul>
           </nav>
 
@@ -293,19 +317,15 @@ function PaneLive({ id, g, error }: { id: PaneId; g: Gateway | null; error: stri
 
 /** What a pane shows below its rows: this browser's settings, the file as text, what ahto is. */
 function PaneExtra({ id, dev, rows, g, error }: { id: PaneId; dev: boolean; rows: SettingRow[]; g: Gateway | null; error: string | null }) {
-  if (id === "interface") return <InterfacePane dev={dev} />;
+  if (id === "lake") return <LakePane rows={rows} />;
+  if (id === "interface") return <InterfacePane />;
+  if (id === "mode") return <ModePane dev={dev} />;
   if (id === "developer") return <DeveloperPane rows={rows} />;
   if (id === "about")
     return (
       <>
         <AboutCard g={g} error={error} />
-        <p className="text-muted-foreground mt-2 px-1 text-[12.5px]">
-          The surfaces, the backends, this UI's build and the links are on the{" "}
-          <a href="#/about" className="text-foreground hover:underline">
-            About page
-          </a>
-          .
-        </p>
+        <AboutSystem g={g} error={error} />
       </>
     );
   if (id === "backends")
@@ -318,7 +338,91 @@ function PaneExtra({ id, dev, rows, g, error }: { id: PaneId; dev: boolean; rows
   return null;
 }
 
-function InterfacePane({ dev }: { dev: boolean }) {
+/** Lake and repositories: the lake's own numbers, where it is kept, and how repositories stay current. Syncing
+ *  has no call in the lake yet, so its controls show the design's defaults, disabled (asked of the backend). */
+function LakePane({ rows }: { rows: SettingRow[] }) {
+  const lake = useLake();
+  const t = lake.data ? totalsOf(lake.data) : null;
+  const path = rows.find((s) => s.key === "adapters.duckdb.path");
+  const where = typeof path?.value === "string" ? path.value : "";
+  const noop = () => undefined;
+  return (
+    <>
+      {liveCard(
+        <>
+          <LiveRow label="Name" desc="What the lake is called on this Mac.">
+            <Value>Local lake</Value>
+          </LiveRow>
+          <LiveRow
+            label="Kept in"
+            desc={
+              <>
+                The DuckDB database file (<span className="font-mono">adapters.duckdb.path</span>). Empty keeps the lake in memory, gone after a restart.
+              </>
+            }
+          >
+            <Value>{where ? `${where}${path?.live ? "" : " (default)"}` : `in memory${path?.live ? "" : " (default)"}`}</Value>
+          </LiveRow>
+          <LiveRow label="Holds" desc="Counted from the lake as it is now.">
+            <Value>
+              {lake.error
+                ? "not answering"
+                : t
+                  ? `${plural(t.repos, "repository", "repositories")} · ${plural(t.changes, "change")} · ${bytesText(t.size)}`
+                  : "…"}
+            </Value>
+          </LiveRow>
+        </>,
+      )}
+      <Card
+        className={cn(GLASS, "mb-3")}
+        title="Keeping repositories current"
+        description="Not available yet: the lake has no call to sync or schedule a repository. Re-run ahto crawl to bring one up to date."
+        bodyClass="p-0"
+      >
+        <fieldset disabled title={NO_RPC} className="opacity-60">
+          <ul className="divide-y border-t">
+            <LiveRow label="Sync repositories" desc="Fetch new commits on a schedule.">
+              <Switch on={false} label="Sync repositories" />
+            </LiveRow>
+            <LiveRow label="How often">
+              <Seg value="hourly" options={[["15m", "Every 15 min"], ["hourly", "Hourly"], ["daily", "Daily"]]} onChange={noop} label="How often" />
+            </LiveRow>
+            <LiveRow label="New repositories read" desc="Everything, or only the latest commits (ahto crawl --depth).">
+              <Seg value="all" options={[["all", "Everything"], ["recent", "Recent"]]} onChange={noop} label="New repositories read" />
+            </LiveRow>
+            <LiveRow label="Branches" desc="The default branch, or every branch (ahto crawl --all-branches).">
+              <Seg value="default" options={[["default", "Default branch"], ["all", "All"]]} onChange={noop} label="Branches" />
+            </LiveRow>
+          </ul>
+        </fieldset>
+      </Card>
+      <p className="text-muted-foreground px-1 text-[12.5px]">
+        Settings the config file sets are read only here: change them in the YAML or with AHTO_ variables, then restart.
+      </p>
+    </>
+  );
+}
+
+/** Developer mode: setting keys and Info panels open, and the pages for developers. Parked on while Simple mode is. */
+function ModePane({ dev }: { dev: boolean }) {
+  return liveCard(
+    <LiveRow
+      label="Developer mode"
+      desc={
+        SIMPLE_MODE
+          ? "Shows every setting's key and Info panel, and the Gateway, Backends and Config file pages. Off for everyday use."
+          : "Shows every setting's key and Info panel, and the Gateway, Backends and Config file pages. Always on for now: Simple mode is parked."
+      }
+    >
+      <Switch on={dev} label="Developer mode" onChange={SIMPLE_MODE ? setDevMode : undefined} />
+    </LiveRow>,
+  );
+}
+
+/** Appearance: the theme and the layout, kept in this browser only. */
+function InterfacePane() {
+  const theme = useTheme();
   const reset = () => {
     try {
       [...KEYS, ...OLD_KEYS].forEach((k) => localStorage.removeItem(k));
@@ -329,23 +433,18 @@ function InterfacePane({ dev }: { dev: boolean }) {
   };
   return (
     <Card className={GLASS} bodyClass="p-0">
-      {SIMPLE_MODE ? (
-        <div className="flex items-center gap-4 border-b px-4 py-3">
-          <div className="min-w-0 flex-1">
-            <p className="text-[13.5px] font-medium">Developer mode</p>
-            <p className="text-muted-foreground text-[12.5px]">
-              Every page in the workbench window, with an icon rail, the repositories beside them and ⌘K, and every setting's key and Info
-              panel open. Off is Simple mode, a top bar.
-            </p>
-          </div>
-          <Switch on={dev} label="Developer mode" onChange={setDevMode} />
+      <div className="flex items-center gap-4 border-b px-4 py-3">
+        <div className="min-w-0 flex-1">
+          <p className="text-[13.5px] font-medium">Theme</p>
+          <p className="text-muted-foreground text-[12.5px]">Light, dark, or as this Mac is set.</p>
         </div>
-      ) : null}
+        <Seg value={theme} options={[["light", "Light"], ["dark", "Dark"], ["system", "System"]]} onChange={setTheme} label="Theme" />
+      </div>
       <div className="flex items-center gap-4 px-4 py-3">
         <div className="min-w-0 flex-1">
           <p className="text-[13.5px] font-medium">Reset the layout</p>
           <p className="text-muted-foreground text-[12.5px]">
-            Puts Developer mode and the workbench's inspector (⌘J) back to how they start.
+            Puts the theme, Developer mode and the workbench's inspector (⌘J) back to how they start.
           </p>
           <p className="text-muted-foreground mt-1 font-mono text-[11px]">{KEYS.join(", ")}</p>
         </div>

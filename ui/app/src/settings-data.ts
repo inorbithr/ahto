@@ -5,26 +5,32 @@
 // allow_remote, TLS on or off and the surfaces that are on, and every other row shows its default.
 import type { Info } from "./api.ts";
 
-export type PaneId = "general" | "gateway" | "backends" | "interface" | "developer" | "about";
-export type Pane = { id: PaneId; label: string; blurb: string };
+export type PaneId = "lake" | "interface" | "mode" | "general" | "gateway" | "backends" | "developer" | "about";
+/** `group` places the pane in the nav as the design's Settings board does (2026-11-24): ahto's own panes, the
+ *  ones for developers, and About and system at the foot. */
+export type Pane = { id: PaneId; label: string; blurb: string; group: "ahto" | "dev" | "foot" };
 
 export const ALL: Pane[] = [
-  { id: "general", label: "General", blurb: "The environment and the log." },
-  { id: "gateway", label: "Gateway", blurb: "Where the gateway listens and the protocols it speaks." },
-  { id: "backends", label: "Backends", blurb: "The gRPC backends it forwards to and the storage adapters." },
-  { id: "interface", label: "Interface", blurb: "This browser only: Developer mode and the layout." },
-  { id: "developer", label: "Developer", blurb: "The settings as a config file." },
-  { id: "about", label: "About", blurb: "The version, the build and the host." },
+  { id: "lake", label: "Lake and repositories", blurb: "Where ahto keeps what it read, and how it stays current.", group: "ahto" },
+  { id: "interface", label: "Appearance", blurb: "This browser only: the layout.", group: "ahto" },
+  { id: "mode", label: "Developer mode", blurb: "Every setting's key and Info panel, and the pages for developers.", group: "dev" },
+  { id: "general", label: "Environment and log", blurb: "The environment and the log.", group: "dev" },
+  { id: "gateway", label: "Gateway", blurb: "Where the gateway listens and the protocols it speaks.", group: "dev" },
+  { id: "backends", label: "Backends and storage", blurb: "The gRPC backends it forwards to and the storage adapters.", group: "dev" },
+  { id: "developer", label: "Config file", blurb: "The settings as a config file.", group: "dev" },
+  { id: "about", label: "About and system", blurb: "What is running on this Mac, and whether it is healthy. Open this when something looks wrong.", group: "foot" },
 ];
 
 /** Words a pane answers to beyond its rows, so the search finds panes made of panels. */
 export const EXTRA: Record<PaneId, string> = {
+  lake: "lake repositories sync interval crawl depth branches database file holds",
+  interface: "appearance layout sidebar reset local storage browser inspector",
+  mode: "developer mode simple keys info",
   general: "",
   gateway: "",
   backends: "services ready descriptors reflection arrow duckdb_arrow build tag",
-  interface: "developer mode layout sidebar reset local storage browser",
   developer: "file yaml config text ahto config",
-  about: "version build commit go runtime host os arch uptime started",
+  about: "version build commit go runtime host os arch uptime started help shortcuts tasks ports surfaces services api links",
 };
 
 export type Kind = "bool" | "enum" | "text" | "number" | "duration" | "list";

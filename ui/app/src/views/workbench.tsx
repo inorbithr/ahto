@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import {
   createContext,
+  Fragment,
   lazy,
   Suspense,
   useCallback,
@@ -333,6 +334,10 @@ export type RailItem = {
   icon: ReactNode;
   active?: boolean;
   badge?: number;
+  /** A short line above the item, as the design's rail splits the lake's pages from the lenses. */
+  divider?: boolean;
+  /** Faded: the page has nothing to show yet (the lenses while the lake is empty). It still opens. */
+  dim?: boolean;
 };
 
 export const SETTINGS: RailItem = { href: "#/settings", label: "Settings", icon: <Settings /> };
@@ -414,7 +419,10 @@ export function Shell({
           className={cn("bg-card flex min-h-0 flex-col items-center gap-1 overflow-y-auto border-r py-2.5 [scrollbar-width:none]", !!time && "row-span-2")}
         >
           {rail.map((item) => (
-            <RailLink key={item.href + item.label} item={item} />
+            <Fragment key={item.href + item.label}>
+              {item.divider ? <hr className="my-1.5 w-6 shrink-0 border-t" /> : null}
+              <RailLink item={item} className={item.dim ? "opacity-35" : undefined} />
+            </Fragment>
           ))}
           {foot.map((item, i) => (
             <RailLink key={item.href + item.label} item={item} className={i === 0 ? "mt-auto" : undefined} />

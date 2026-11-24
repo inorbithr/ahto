@@ -6,8 +6,11 @@
     <title>ahto</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <script>
-      // Follow the system's light or dark setting before the first paint (copied from eye's index.html).
-      if (matchMedia("(prefers-color-scheme: dark)").matches) document.documentElement.classList.add("dark");
+      // The theme before the first paint (copied from eye's index.html): the one picked in Settings › Appearance
+      // (theme.ts, ahto.theme), else the system's.
+      var t = null;
+      try { t = localStorage.getItem("ahto.theme"); } catch (e) {}
+      if (t === "dark" || (t !== "light" && matchMedia("(prefers-color-scheme: dark)").matches)) document.documentElement.classList.add("dark");
     </script>
   </head>
   <body>

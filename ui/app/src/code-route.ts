@@ -80,6 +80,13 @@ export function formatCode(r: CodeRoute): string {
   return `#/code/${enc(r.repo)}/${r.view}/${enc(r.ref || "HEAD")}${path ? `/${path}` : ""}${lines}`;
 }
 
+/** The Query lens with `sql` in its box, run as it opens (Home's example questions). */
+export const sqlHref = (repo: string, sql: string) =>
+  `${formatCode({ view: "query", repo, ref: "", path: "" })}?sql=${encodeURIComponent(sql)}`;
+
+/** The SQL a `sqlHref` carries, from a hash such as `#/code/r/query/HEAD?sql=…`. */
+export const sqlOf = (hash: string) => new URLSearchParams(hash.split("?")[1] ?? "").get("sql");
+
 /** `refs/heads/main` is `main`, `refs/tags/v1` is `v1`; a full commit id is cut to 12. */
 export function shortRef(ref: string): string {
   if (isCommitId(ref)) return ref.slice(0, 12);

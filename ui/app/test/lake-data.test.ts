@@ -1,0 +1,96 @@
+// The lake's totals in src/lake-data.ts. Written for ahto on 2026-11-24.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { busiest, foldersOf, hostOf, hotSpotsOf, latestOf, peopleOf, totalsOf, type RepoLake } from "../src/lake-data.ts";
+
+const at = (s: string) => Date.parse(s);
+
+const repo = (name: string, over: Partial<RepoLake> = {}): RepoLake => ({
+  repo: name,
+  branch: "refs/heads/main",
+  format: "sha1",
+  commit: "c".repeat(40),
+  months: [],
+  people: [],
+  files: [],
+  filesTotal: 0,
+  latest: [],
+  ...over,
+});
+
+const a = repo("github.com/a/one", {
+  months: [
+    { start: at("2024-01-01T00:00:00Z"), commits: 3, authors: 2 },
+    { start: at("2024-02-01T00:00:00Z"), commits: 5, authors: 1 },
+  ],
+  people: [
+    { name: "Ana", email: "ana@x.org", commits: 6, first: at("2024-01-03T00:00:00Z"), last: at("2024-02-20T00:00:00Z") },
+    { name: "Bo", email: "bo@x.org", commits: 2, first: at("2024-01-05T00:00:00Z"), last: at("2024-01-06T00:00:00Z") },
+  ],
+  files: [
+    { path: "go.mod", size: 100, lines: 5, commits: 4, authors: 2, last: at("2024-02-01T00:00:00Z") },
+    { path: "cmd/run/main.go", size: 900, lines: 40, commits: 7, authors: 1, last: at("2024-02-20T00:00:00Z") },
+    { path: "cmd/tool/x.go", size: 0, lines: 0, commits: 0 },
+  ],
+  filesTotal: 3,
+  latest: [{ repo: "github.com/a/one", commit: "1", author: "Ana", time: at("2024-02-20T00:00:00Z"), subject: "run: faster" }],
+});
+const b = repo("/Users/me/two", {
+  months: [{ start: at("2023-06-01T00:00:00Z"), commits: 2, authors: 1 }],
+  people: [{ name: "Ana B", email: "ANA@x.org", commits: 2, first: at("2023-06-10T00:00:00Z"), last: at("2023-06-11T00:00:00Z") }],
+  files: [{ path: "README", size: 50, lines: 2, commits: 7, authors: 1, last: at("2023-06-11T00:00:00Z") }],
+  filesTotal: 1,
+  latest: [{ repo: "/Users/me/two", commit: "2", author: "Ana B", time: at("2023-06-11T00:00:00Z"), subject: "start" }],
+});
+
+test("totalsOf adds the repositories up, counting each person once by email", () => {
+  const t = totalsOf([a, b]);
+  assert.deepEqual(t, {
+    repos: 2,
+    changes: 10,
+    people: 2,
+    files: 4,
+    size: 1050,
+    first: at("2023-06-10T00:00:00Z"),
+    last: at("2024-02-20T00:00:00Z"),
+    lastBy: "Ana",
+  });
+});
+
+test("totalsOf has no people when the lake does not serve them, and an empty lake is all zeros", () => {
+  assert.equal(totalsOf([{ ...a, people: null }]).people, null);
+  assert.deepEqual(totalsOf([]), { repos: 0, changes: 0, people: null, files: 0, size: 0, first: undefined, last: undefined, lastBy: undefined });
+});
+
+test("peopleOf merges a person across repositories and widens their span", () => {
+  const ana = peopleOf([a, b])![0];
+  assert.equal(ana.commits, 8);
+  assert.equal(ana.first, at("2023-06-10T00:00:00Z"));
+  assert.equal(ana.last, at("2024-02-20T00:00:00Z"));
+});
+
+test("hotSpotsOf ranks files by their commits, the latest first among equals, and skips untouched ones", () => {
+  assert.deepEqual(
+    hotSpotsOf([a, b]).map((h) => `${h.repo}:${h.path}:${h.commits}`),
+    ["github.com/a/one:cmd/run/main.go:7", "/Users/me/two:README:7", "github.com/a/one:go.mod:4"],
+  );
+});
+
+test("latestOf is newest first across repositories", () => {
+  assert.deepEqual(latestOf([b, a]).map((l) => l.commit), ["1", "2"]);
+});
+
+test("foldersOf counts every folder level once", () => {
+  assert.equal(foldersOf(a.files), 3);
+  assert.equal(foldersOf([{ path: "README" }]), 0);
+});
+
+test("busiest is the month with most commits", () => {
+  assert.equal(busiest(a.months)?.commits, 5);
+  assert.equal(busiest([]), undefined);
+});
+
+test("hostOf names the host of a URL repository and this Mac for a folder", () => {
+  assert.equal(hostOf("github.com/golang/example"), "github.com");
+  assert.equal(hostOf("/Users/me/two"), "this Mac");
+});

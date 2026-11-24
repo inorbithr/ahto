@@ -5,9 +5,8 @@ import { ContextMenuHost } from "@inorbithr/ui/frame/context-menu";
 import { App } from "./app.tsx";
 import { NotificationsProvider } from "./notifications.tsx";
 import "./styles.css";
-
-// index.html set the first theme; this follows the system when it switches.
-matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => document.documentElement.classList.toggle("dark", e.matches));
+// index.html set the first theme; theme.ts follows the system when it switches, unless a theme was picked.
+import "./theme.ts";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

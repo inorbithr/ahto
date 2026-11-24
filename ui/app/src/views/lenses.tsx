@@ -24,15 +24,17 @@ import {
 } from "react";
 import { useLoad } from "../api.ts";
 import City from "./city.tsx";
-import { formatCode, type Lens } from "../code-route.ts";
+import { formatCode, sqlOf, type Lens } from "../code-route.ts";
 import { bytesText } from "../format.ts";
 import {
+  Avatar,
   Dot,
   FIELD,
   GRID,
   Note,
   outlineButton,
   Panel,
+  personTone,
   Planned,
 } from "../parts.tsx";
 import type { JsonValue } from "@bufbuild/protobuf";
@@ -48,7 +50,6 @@ import {
   churn,
   fillMonths,
   groupUnder,
-  initials,
   languageMix,
   monthBuckets,
   touches,
@@ -271,23 +272,6 @@ function useChanges(here: At) {
     `${here.repo}\u0000${here.commit}\u0000walk`,
   );
   return { changes: w.data?.changes ?? null, cut: !!w.data?.cut, error: w.error };
-}
-
-/** Avatar tones, picked by name so a person keeps theirs everywhere. */
-const PERSON_TONES = ["#3b82f6", "#ec4899", "#10b981", "#14b8a6", "#f97316", "#eab308", "#8b5cf6", "#64748b"];
-const personTone = (name: string) =>
-  PERSON_TONES[[...name].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7) % PERSON_TONES.length];
-
-export function Avatar({ name, size = 22 }: { name: string; size?: number }) {
-  return (
-    <span
-      className="inline-flex shrink-0 items-center justify-center rounded-full font-semibold text-white"
-      style={{ width: size, height: size, fontSize: size * 0.42, background: personTone(name) }}
-      title={name}
-    >
-      {initials(name)}
-    </span>
-  );
 }
 
 function Overview({ here }: { here: At }) {
@@ -1318,7 +1302,8 @@ const cellText = (v: JsonValue) =>
 
 /** The SQL box: runs on ⌘↵ or the button, shows the first 1,000 rows; says so while RunQuery is not served. */
 function Sql() {
-  const [sql, setSql] = useState(FIRST_SQL);
+  const [given] = useState(() => sqlOf(location.hash));
+  const [sql, setSql] = useState(given ?? FIRST_SQL);
   const [run, setRun] = useState<{
     busy: boolean;
     out?: Awaited<ReturnType<typeof runQuery>>;
@@ -1347,6 +1332,9 @@ function Sql() {
         }),
     );
   };
+  // A question from Home (sqlHref) runs as the lens opens.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => void (given && go()), []);
   if (run.off)
     return (
       <div className="px-3.5 pt-1 pb-3">

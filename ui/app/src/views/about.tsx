@@ -1,15 +1,15 @@
-// About: what this ahto is, where it runs and what it was built from. Written for ahto on 2026-11-23
-// (owner: "add about page too that shows information about the system"). The facts come from the
-// gateway's GET /v1/base/info and GET /v1/base/services, read once for the whole app by
-// notifications.tsx; the UI's own version and build time are stamped by vite.config.ts (define).
-// AboutCard follows eye's (ui/app/src/views/settings.tsx, 2026-11-23) and is shared with the
-// Settings About pane.
-import { BookOpen, ExternalLink } from "lucide-react";
-import type { ReactNode } from "react";
+// About and system: what is running on this Mac, whether it is healthy, how to reach it and how to use it.
+// Written for ahto on 2026-11-23 as the About page; on 2026-11-24 (atlas/prd/0002-ahto-ui-code-browser.md,
+// the lake pages build) it became Settings › About and system, and the Help page (its tasks and ports) was
+// folded in here. The facts come from the gateway's GET /healthz, /v1/base/info and /v1/base/services, read
+// once for the whole app by notifications.tsx; the UI's version and build time are stamped by vite.config.ts.
+import { cn } from "@inorbithr/ui/frame/cn";
+import { BookOpen, Check, Copy, ExternalLink } from "lucide-react";
+import { type ReactNode, useState } from "react";
 import type { Gateway } from "../api.ts";
 import { agoText } from "../format.ts";
-import { useNotifications } from "../notifications.tsx";
-import { Card, Facts, GLASS, Note, PageHead, Pill } from "../parts.tsx";
+import { Card, Dot, Facts, GLASS, Note, Pill, outlineButton } from "../parts.tsx";
+import { SURFACES } from "../settings-data.ts";
 
 export const REPO = "https://github.com/0x19/ahto";
 
@@ -24,74 +24,204 @@ function started(at: string | undefined, error: string | null) {
   return error ? "not answering" : "…";
 }
 
-/** The gateway in a few lines. `g` is the shared read; null while it loads or when it is down. */
+/** One line on the gateway's health: down, a backend not ready, or everything working. */
+function healthOf(g: Gateway | null, error: string | null): { tone: "ok" | "warn" | "bad" | "idle"; text: string } {
+  if (error && !g) return { tone: "bad", text: "The gateway is not answering" };
+  if (!g) return { tone: "idle", text: "Asking…" };
+  const down = g.services.backends.filter((b) => !b.ready);
+  if (down.length) return { tone: "warn", text: `${down.map((b) => b.name).join(", ")} not ready` };
+  return { tone: "ok", text: "Everything is working" };
+}
+
+/** The facts a bug report needs, as plain text. */
+function detailsOf(g: Gateway | null): string {
+  const i = g?.info;
+  const lines = [
+    `ahto ${i?.version ?? "unknown"} (${i?.environment ?? "unknown"})`,
+    `commit ${i?.commit || "not stamped"} · built ${i?.build_time || "not stamped"}`,
+    `${i?.go_version ?? "go ?"} · ${i ? `${i.os}/${i.arch}` : "?"}`,
+    `listen ${i?.listen ?? "?"} · tls ${i?.tls ? "on" : "off"} · allow_remote ${i?.allow_remote ? "on" : "off"}`,
+    `surfaces ${i?.surfaces.map((s) => s.name).join(", ") || "none"}`,
+    ...(g?.services.backends ?? []).map((b) => `backend ${b.name} ${b.ready ? "ready" : `not ready: ${b.error}`}`),
+    `ui ${__UI_VERSION__} built ${__UI_BUILT_AT__}`,
+  ];
+  return lines.join("\n");
+}
+
+/** The gateway in a few lines: its health, version, start, build and environment. `g` is the shared read. */
 export function AboutCard({ g, error }: { g: Gateway | null; error: string | null }) {
   const i = g?.info;
   const wait = error ? "not answering" : "…";
+  const h = healthOf(g, error);
+  const [copied, setCopied] = useState(false);
+  const copy = () =>
+    navigator.clipboard
+      ?.writeText(detailsOf(g))
+      .then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      })
+      .catch(() => undefined);
   return (
     <Card
       className={GLASS}
-      title="ahto"
-      description="One gateway in front of gRPC services: REST, MCP, JSON-RPC, WebSocket, GraphQL, MQTT and gRPC on one port, with storage adapters for PostgreSQL, ClickHouse, DuckDB and Parquet."
+      title={
+        <span className="flex items-center gap-2">
+          <span className="text-[15px] font-semibold">ahto</span>
+          {i?.environment ? <Pill square>{i.environment}</Pill> : null}
+          <span className="text-muted-foreground flex items-center gap-1.5 text-[12.5px] font-normal">
+            <Dot tone={h.tone} /> {h.text}
+          </span>
+        </span>
+      }
+      aside={
+        <span className="flex flex-wrap gap-2">
+          <button type="button" className={outlineButton} onClick={copy} disabled={!g}>
+            {copied ? <Check /> : <Copy />} {copied ? "Copied" : "Copy details for a bug report"}
+          </button>
+          <button type="button" className={outlineButton} disabled title="ahto has no update check yet: compare the version with the repository's releases.">
+            Check for updates
+          </button>
+        </span>
+      }
     >
       <Facts
         rows={[
           ["Version", mono(i?.version || wait)],
-          ["Environment", mono(i?.environment || wait)],
-          ["Started", started(i?.started_at || undefined, error)],
+          ["Running since", started(i?.started_at || undefined, error)],
+          ["Built with", mono(i ? `${i.go_version} · ${i.os}/${i.arch}` : wait)],
           ["Commit", mono(i ? i.commit || "not stamped by this build" : wait)],
           ["Built", mono(i ? i.build_time || "not stamped by this build" : wait)],
-          ["Go", mono(i?.go_version || wait)],
-          ["Host", mono(i ? `${i.os}/${i.arch}` : wait)],
-          ["Listens on", mono(i ? `${i.tls ? "https" : "http"}://${i.listen}` : wait)],
-          ["Reachable from", i ? (i.allow_remote ? "other machines too (allow_remote)" : "this machine only (loopback)") : wait],
+          ["Environment", mono(i?.environment || wait)],
         ]}
       />
     </Card>
   );
 }
 
-export function AboutPage() {
-  const { gateway } = useNotifications();
-  const g = gateway.data;
-  const surfaces = g?.info.surfaces ?? [];
+const SHORTCUTS: [string, string][] = [
+  ["⌘K or ⌘P", "Find a file in the repository you are in (t too, when not typing)."],
+  ["⌘J", "Open or close the inspector."],
+  ["⌥1 to ⌥9", "Go to a tab."],
+  ["/", "Search settings."],
+];
+
+const TASKS: [string, string][] = [
+  ["mise run ui:setup", "Install the UI's packages (pnpm install --frozen-lockfile)."],
+  ["mise run dev", "Start the gateway on 127.0.0.1:8080."],
+  ["mise run ui:dev", "Start the UI on 127.0.0.1:8081; /api goes to the gateway."],
+  ["mise run dev:all", "Both at once."],
+  ["mise run ui:check", "Typecheck and the UI tests."],
+  ["mise run ui:build", "Build ui/app/dist."],
+];
+
+function Pairs({ rows, monoKey }: { rows: [string, ReactNode][]; monoKey?: boolean }) {
+  return (
+    <dl className="grid gap-x-6 gap-y-2 text-[13px] sm:grid-cols-[auto_1fr]">
+      {rows.map(([k, v]) => (
+        <div key={k} className="contents">
+          <dt className={cn(monoKey && "font-mono text-[12.5px]")}>{k}</dt>
+          <dd className="text-muted-foreground">{v}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** Settings › About and system below AboutCard: how it is reached, its services, its ways in, this UI and help. */
+export function AboutSystem({ g, error }: { g: Gateway | null; error: string | null }) {
+  const i = g?.info;
+  const wait = error ? "not answering" : "…";
+  const on = new Map((i?.surfaces ?? []).map((s) => [s.name, s.path]));
   const backends = g?.services.backends ?? [];
   return (
-    <div className="flex flex-col gap-5">
-      <PageHead eyebrow="System · about" title="About" lede="The gateway and this UI: version, build, host, what is on and what it forwards to." />
-      <AboutCard g={g} error={gateway.error} />
-      <Card className={GLASS} title="Surfaces" description="The ways in that are on, and where each is mounted (protocol.surfaces).">
-        {surfaces.length ? (
-          <div className="flex flex-wrap gap-1.5">
-            {surfaces.map((s) => (
-              <Pill key={s.name} tone="info" title={s.path ? `Mounted at ${s.path}` : "Told by its content type"}>
-                {s.name}
-                <span className="font-mono opacity-70">{s.path || "content type"}</span>
-              </Pill>
-            ))}
-          </div>
-        ) : (
-          <Note>{gateway.error ? "The gateway is not answering." : "…"}</Note>
-        )}
+    <div className="mt-3 flex flex-col gap-3">
+      <Card
+        className={GLASS}
+        title="Reachable at"
+        description={
+          <>
+            Change these in the config (<span className="font-mono">protocol.listen</span>, <span className="font-mono">allow_remote</span>,{" "}
+            <span className="font-mono">tls</span>) or with AHTO_ variables, then restart.
+          </>
+        }
+      >
+        <Facts
+          rows={[
+            ["Address", mono(i ? `${i.tls ? "https" : "http"}://${i.listen}` : wait)],
+            ["Other machines", i ? (i.allow_remote ? "On · other machines can call it" : "Off · this Mac only") : wait],
+            ["HTTPS", i ? (i.tls ? "On" : "Off") : wait],
+          ]}
+          sans
+        />
       </Card>
-      <Card className={GLASS} title="Backends" description="The gRPC servers it forwards to (protocol.services), and whether their descriptors are loaded.">
+
+      <Card className={GLASS} title="Services" description="What answers inside ahto (protocol.services), and whether each is ready." bodyClass="p-0">
         {backends.length ? (
-          <Facts
-            rows={backends.map((b): [string, ReactNode] => [
-              b.name,
-              <span className="flex min-w-0 items-center gap-2">
-                <Pill tone={b.ready ? "live" : "bad"} title={b.error || undefined}>
-                  {b.ready ? "ready" : "not ready"}
-                </Pill>
-                <span className="truncate">{b.address || "built in"}</span>
-                {b.error ? <span className="text-destructive truncate">{b.error}</span> : null}
-              </span>,
-            ])}
-          />
+          <ul className="divide-y border-t">
+            {backends.map((b) => (
+              <li key={b.name} className="flex items-center gap-4 px-4 py-2.5">
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13.5px] font-medium">{b.name}</div>
+                  <div className="text-muted-foreground truncate text-[12.5px]" title={b.services.join(", ")}>
+                    {b.error || `${b.services.length} ${b.services.length === 1 ? "service" : "services"} · ${b.address || "in-process"}`}
+                  </div>
+                </div>
+                <Pill tone={b.ready ? "live" : "bad"}>{b.ready ? "Ready" : "Not ready"}</Pill>
+              </li>
+            ))}
+          </ul>
         ) : (
-          <Note>{gateway.error ? "The gateway is not answering." : "…"}</Note>
+          <Note>{error ? "The gateway is not answering." : g ? "None configured under protocol.services." : "…"}</Note>
         )}
       </Card>
+
+      <Card
+        className={GLASS}
+        title="Ways in for tools and agents"
+        description={`The same API, ${SURFACES.length} ways (protocol.surfaces). The ones that are off are dimmed.`}
+        aside={
+          on.has("openapi") ? (
+            <a href={`/api${on.get("openapi") || "/openapi.json"}`} target="_blank" rel="noreferrer" className={outlineButton}>
+              <ExternalLink /> Open the API reference
+            </a>
+          ) : null
+        }
+        bodyClass="p-0"
+      >
+        <ul className="divide-y border-t">
+          {SURFACES.map((s) => (
+            <li key={s.name} className={cn("flex items-center gap-4 px-4 py-2", i && !on.has(s.name) && "opacity-45")}>
+              <span className="w-24 shrink-0 text-[13px] font-medium">{s.label}</span>
+              <span className="text-muted-foreground min-w-0 flex-1 truncate text-[12.5px]">{s.help}</span>
+              <span className="text-muted-foreground shrink-0 font-mono text-[12px]">{on.get(s.name) ?? s.path ?? ""}</span>
+            </li>
+          ))}
+        </ul>
+      </Card>
+
+      <Card className={GLASS} title="Help" description="How the lake works, the shortcuts, and how to run ahto from the repository.">
+        <div className="flex flex-col gap-4 text-[13px]">
+          <p className="text-muted-foreground text-pretty">
+            The <span className="text-foreground">lake</span> holds every repository ahto has read: each commit, file and person, kept in DuckDB on this
+            Mac. <span className="text-foreground">Lenses</span> (History, City, Security, Canvas) are ways to look at one repository or the whole lake.{" "}
+            <span className="text-foreground">Query</span> asks the lake in SQL; the questions on Home open there.
+          </p>
+          <div>
+            <p className="mb-1.5 font-medium">Keyboard shortcuts</p>
+            <Pairs rows={SHORTCUTS} monoKey />
+          </div>
+          <div>
+            <p className="mb-1.5 font-medium">Running it</p>
+            <Pairs rows={TASKS} monoKey />
+            <p className="text-muted-foreground mt-2">
+              The UI listens on 8081 and fails rather than move if the port is taken. Calls to <code className="font-mono">/api/…</code> go to{" "}
+              <code className="font-mono">http://127.0.0.1:8080/…</code> with the prefix removed. AHTO_UI_PORT and AHTO_API change them.
+            </p>
+          </div>
+        </div>
+      </Card>
+
       <Card className={GLASS} title="This UI" description="Stamped when the UI was built (vite.config.ts).">
         <Facts
           rows={[
@@ -101,7 +231,8 @@ export function AboutPage() {
           ]}
         />
       </Card>
-      <Card className={GLASS} title="Links">
+
+      <Card className={GLASS} title="Links and licences">
         <ul className="flex flex-col gap-1.5 text-[13px]">
           <li>
             <a href={REPO} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 hover:underline">
@@ -114,6 +245,10 @@ export function AboutPage() {
               <BookOpen className="size-3.5" /> The docs: PRDs, RFCs, ADRs and studies
               <span className="text-muted-foreground font-mono text-[12px]">atlas/</span>
             </a>
+          </li>
+          <li className="text-muted-foreground">
+            Third-party licences are listed in the repository's <span className="font-mono text-[12px]">go.mod</span> and{" "}
+            <span className="font-mono text-[12px]">ui/app/package.json</span>; the repository has no licence file yet.
           </li>
         </ul>
       </Card>

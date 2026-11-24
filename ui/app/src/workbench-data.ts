@@ -192,10 +192,6 @@ export function monthBuckets(changes: Change[], base = ""): { start: number; com
   return [...by].map(([start, b]) => ({ start, commits: b.commits, authors: b.who.size })).sort((a, b) => a.start - b.start);
 }
 
-/** A person's initials for an avatar: "Rob Findley" → RF. */
-export const initials = (name: string) =>
-  (name.match(/\b\p{L}/gu) ?? [name[0] ?? "?"]).slice(0, 2).join("").toUpperCase();
-
 /** One rectangle of a treemap, in the units of the box. */
 export type Tile<T> = { x: number; y: number; w: number; h: number; item: T };
 
