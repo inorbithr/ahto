@@ -2170,6 +2170,65 @@ Tested (2026-11-24):
   mode (1) draw caps, with no page errors. Their screenshots were looked at.
 - The helper, canvas, signature and peek-and-rail probes still pass.
 
+### Chunk 36: the canvas opens with nothing selected, and goes full screen (2026-11-24)
+
+Asked (the owner, 2026-11-24):
+- "when I open the the canvas for the first time it selects some box and opens that new popup we created so
+  this is not good. it should not select anything"
+- "canvas is as well missing the full screen option."
+
+Found (2026-11-24, the code, and iohr-mac `origin/main` 41924bf28 of 2026-11-03):
+- Three paths in `canvas.tsx` selected a card on open, and a selected card shows the helper (chunk 31):
+  - The mount restored the selection saved in the history entry (`st0.sel`), so a reload or Back into
+    the lens brought the old selection back.
+  - The first visit with a saved board selected the folder the address names.
+  - The board the address builds (`dig(id, false)`) always selected what it dug into.
+- The canvas had no full-screen control. The toolbar's "Fit everything" (⇧1) uses lucide `Maximize`, which
+  fits the view; it does not fill the screen. City's `Maximize2` is also Fit.
+- The Mac app's web side goes full screen with the Fullscreen API on the document
+  (`src/lib/platform/index.ts:39`: `document.documentElement.requestFullscreen()` and
+  `document.exitFullscreen()`); its decks use Tauri's window full screen.
+- Every overlay on the canvas (toolbar, AddBox's list, the helper, Peek, the key sheet, the zoom bar, the
+  legend and the minimap) is inside the canvas's own element, and nothing on it portals to `body`.
+- The Fullscreen API is missing on iPhone Safari (`document.fullscreenEnabled` is false there), and an
+  element in full screen with no background shows a black backdrop.
+
+Decided:
+- Opening the canvas selects nothing, so the helper stays closed until a card is picked:
+  - The mount starts with no selection. Back and forward inside the canvas still bring each step's
+    selection back (popstate).
+  - A saved board opens as it was, unselected.
+  - The address-driven board selects nothing. A dig the person asks for (double-click, ↩, the helper's
+    buttons), a click, a right-click, an add or a note still select.
+- Full screen is the canvas element's own (`requestFullscreen` on it), not the whole document, so the site
+  rail and top bar go away and all the canvas's overlays come along. This is one element, so no second
+  "fills the window" layout is needed.
+  - A button at the end of the toolbar's second group: `Expand` to go in, `Shrink` (pressed) to leave.
+    Its tooltips say ⇧F and Esc. It is not drawn where the API is missing.
+  - ⇧F toggles it, checked before F (fold), so ⇧F never folds the selected card. Esc leaves (the
+    browser's own).
+  - The key sheet's "The board" group has the row "⇧F: Full screen, and back" (23 rows now).
+  - The canvas element carries `bg-background`, so full screen has the page's background in light and
+    dark, not black.
+  - The state follows `fullscreenchange`, so leaving with Esc or the system's own control updates the
+    button.
+
+Built:
+- `src/views/canvas.tsx`: the selection on open (three places), the `full` state with its listener and
+  `toggleFull`, the toolbar button, ⇧F in `onKey`, the KEYS row, and `bg-background` on the canvas.
+
+Tested (2026-11-24, against the running UI on :8081 and the gateway on :8080):
+- tsc is clean and 151 unit tests pass (`ui:check`). `keel-check` passes.
+- A new `open-probe.mjs` (28 checks, 1440 dark and 390 light, each in a fresh browser profile):
+  - Nothing is selected and no helper shows on the first open with no saved board, after a reload, when
+    opening again with a saved board (after a card was clicked), and when going forward into the lens.
+  - A click still selects and shows the helper.
+  - The button puts the canvas in full screen (1440x900, 390x844) with the page's background, and is
+    pressed. The helper and the key sheet, with its ⇧F row, are inside full screen.
+  - ⇧F leaves and enters full screen, and does not fold or deselect the card.
+  - There is no sideways scroll and there are no page errors. The screenshots were looked at.
+- `keys-probe.mjs` now expects 23 rows. It, the helper, canvas, signature and peek-and-rail probes pass.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -2522,3 +2581,4 @@ move into Settings.
 - 2026-11-24, chunk 33: a long signature in the helper and the inspector shows one parameter per line (name, then muted type; on a phone the type goes under its name) with its result, with no clamp and no scroll inside the box; short ones stay on one line. 149 unit tests, the signature probe (25 checks) and the helper probe pass in dark desktop and light phone.
 - 2026-11-24, chunk 34: the helper's and inspector's Peek scrolls in one box (one vertical bar), with the line numbers pinned at the left and level with their lines; the explorer's toggle moved from the top bar's far right to the top of the lens rail, beside the panel, and the explorer header's duplicate hide button is gone. 149 unit tests, keel-check, the new peek-and-rail probe (24 checks) and the helper, canvas and signature probes pass in dark desktop and light phone.
 - 2026-11-24, chunk 35: the canvas's keys sheet follows the Mac app's Keyboard page: a drawn Mac keyboard with the canvas's keys tinted, a row lighting its keys and a key marking its rows, two columns of 22 rows with keys as the SDK's caps, gestures as dashed chips and joining words muted; every key hint in the app (top bar, About, Settings, City, search, the helper) now uses one `KeyHint`. 151 unit tests, keel-check, the keys probe, the key-hint spots probe and the helper, canvas, signature and peek-and-rail probes pass.
+- 2026-11-24, chunk 36: the canvas opens with nothing selected (first open, reload, a saved board, Back into the lens), so the helper waits for a click; the canvas goes full screen from a toolbar button or ⇧F (Esc leaves), with the toolbar, helper, Peek and key sheet inside and the page's background. 151 unit tests, keel-check, the new open probe (28 checks) and the keys, helper, canvas, signature and peek-and-rail probes pass in dark desktop and light phone.

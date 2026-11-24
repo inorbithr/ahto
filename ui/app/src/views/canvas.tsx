@@ -39,6 +39,7 @@ import {
   ChevronRight,
   Copy,
   ExternalLink,
+  Expand,
   Eye,
   FileCode,
   FlaskConical,
@@ -54,6 +55,7 @@ import {
   Plus,
   Redo2,
   Search,
+  Shrink,
   SquareFunction,
   StickyNote,
   Trash2,
@@ -371,7 +373,9 @@ function CodeBoard({ here }: { here: At }) {
   // A history entry this board wrote (Back into the lens, or a reload) gives the board as it was then.
   const [st0] = useState(() => stepOf(history.state, repo));
   const [board, setBoard] = useState<Board>(() => st0?.board ?? loadBoard(repo));
-  const [sel, setSel] = useState<string | null>(st0?.sel ?? null);
+  // Opening the canvas (a reload, or Back into the lens) selects nothing, so the helper stays closed until a
+  // card is picked. Back and forward inside the canvas still bring each step's selection (popstate below).
+  const [sel, setSel] = useState<string | null>(null);
   const [mod, setMod] = useState<string | null>(null);
   const [busy, setBusy] = useState(0);
   const [fault, setFault] = useState<string | null>(null);
@@ -386,6 +390,21 @@ function CodeBoard({ here }: { here: At }) {
   const [tool, setTool] = useState<Tool>(readTool);
   const [space, setSpace] = useState(false);
   const [keysOpen, setKeysOpen] = useState(false);
+  // Full screen is the canvas element's own (the Fullscreen API), so the toolbar, helper, Peek and key sheet, all
+  // inside it, come along. Esc (the browser's) or the button leaves. Where the API is missing (iPhone Safari) the
+  // button is not shown.
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    const on = () => setFull(!!area.current && document.fullscreenElement === area.current);
+    document.addEventListener("fullscreenchange", on);
+    return () => document.removeEventListener("fullscreenchange", on);
+  }, []);
+  const toggleFull = useCallback(() => {
+    if (!document.fullscreenEnabled || !area.current) return;
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    else void area.current.requestFullscreen().catch(() => {});
+    area.current.focus({ preventScroll: true });
+  }, []);
   /** The node whose helper was closed: clicking it (or another) again brings the helper back. */
   const [hidden, setHidden] = useState<string | null>(null);
   const [peek, setPeek] = useState(false);
@@ -704,9 +723,12 @@ function CodeBoard({ here }: { here: At }) {
         return nb.items.find((i) => i.id === id)?.folded ? patchItem(nb, id, { folded: false }) : nb;
       };
       const what = side === "callers" ? "Show callers of" : side === "calls" ? "Show calls of" : "Dig into";
-      if (asked) change(`${what} ${nameOf(id)}`, f);
-      else setBoard(f);
-      setSel(id);
+      // A dig the person asked for selects what it dug into; the board the address builds selects nothing,
+      // so opening the canvas does not open the helper over it.
+      if (asked) {
+        change(`${what} ${nameOf(id)}`, f);
+        setSel(id);
+      } else setBoard(f);
       fitNext.current = items.map((i) => i.id);
     },
     [repo, loadSyms, loadCalls, change],
@@ -789,12 +811,9 @@ function CodeBoard({ here }: { here: At }) {
     const back = popped.current === here.path;
     popped.current = null;
     if (back || (first && st0)) return;
-    const id = pkgId(here.path);
-    if (first && board.items.length) {
-      if (board.items.some((i) => i.id === id)) setSel(id);
-      return;
-    }
-    void dig(id, false);
+    // A saved board opens as it was, with nothing selected.
+    if (first && board.items.length) return;
+    void dig(pkgId(here.path), false);
     // Only the address changes this; the board is read as it is now.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [here.path, dig]);
@@ -990,6 +1009,7 @@ function CodeBoard({ here }: { here: At }) {
     } else if (k === "h") pickTool("hand");
     else if (k === "v") pickTool("move");
     else if (k === "o" && sel && hrefOf(sel)) openCode(sel, e.shiftKey);
+    else if (k === "f" && e.shiftKey) toggleFull();
     else if (k === "f" && sel) fold(sel);
     else if (k === "p" && sel) {
       setPeek((v) => !v);
@@ -1014,7 +1034,7 @@ function CodeBoard({ here }: { here: At }) {
         onPointerDownCapture={(e) => {
           if (!(e.target as HTMLElement).closest("input, textarea, select, button, a, [contenteditable='true']")) area.current?.focus({ preventScroll: true });
         }}
-        className={cn("code-canvas relative h-full min-h-[420px] w-full outline-none", moving ? "cv-move" : "cv-hand")}
+        className={cn("code-canvas bg-background relative h-full min-h-[420px] w-full outline-none", moving ? "cv-move" : "cv-hand")}
         aria-label="Code canvas. Press ? for keyboard shortcuts."
       >
         <ReactFlow<CardNode, Edge>
@@ -1101,6 +1121,8 @@ function CodeBoard({ here }: { here: At }) {
           tool={moving ? "move" : "hand"}
           pickTool={pickTool}
           keys={() => setKeysOpen((o) => !o)}
+          full={full}
+          toggleFull={toggleFull}
         />
 
         {helperOn && selItem ? (
@@ -1315,6 +1337,7 @@ const KEYS: [string, [string, string][]][][] = [
       [
         ["N", "Add a note"],
         ["L", "Lay out again"],
+        ["⇧F", "Full screen, and back"],
         ["?", "These shortcuts"],
       ],
     ],
@@ -1443,6 +1466,8 @@ function Toolbar({
   tool,
   pickTool,
   keys,
+  full,
+  toggleFull,
 }: {
   here: At;
   onAdd: (items: BoardItem[]) => void;
@@ -1461,6 +1486,8 @@ function Toolbar({
   tool: Tool;
   pickTool: (t: Tool) => void;
   keys: () => void;
+  full: boolean;
+  toggleFull: () => void;
 }) {
   const next = labels.get(pos.cur + 1);
   const [sure, setSure] = useState(false);
@@ -1547,6 +1574,18 @@ function Toolbar({
         <button type="button" className={cn(TOOL, "hidden md:grid")} title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" onClick={keys}>
           <Keyboard className="size-4" />
         </button>
+        {document.fullscreenEnabled ? (
+          <button
+            type="button"
+            className={TOOL}
+            title={full ? "Leave full screen (⇧F or Esc)" : "Full screen (⇧F)"}
+            aria-label={full ? "Leave full screen" : "Full screen"}
+            aria-pressed={full}
+            onClick={toggleFull}
+          >
+            {full ? <Shrink className="size-4" /> : <Expand className="size-4" />}
+          </button>
+        ) : null}
       </div>
     </div>
   );
