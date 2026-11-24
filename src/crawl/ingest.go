@@ -20,6 +20,11 @@ const binaryProbe = 8000
 // counts are the new objects and rows of a run.
 type counts struct{ commits, trees, blobs, tags, changes, fileVersions int64 }
 
+// objects is the progress detail of the read stage.
+func (n *counts) objects() string {
+	return fmt.Sprintf("%d commits, %d trees, %d tags", n.commits, n.trees, n.tags)
+}
+
 // writers are the table writers of one run.
 type writers struct {
 	repositories *lake.TableWriter[lake.RepositoryRow]
@@ -190,7 +195,14 @@ func (c *crawler) ingest(ctx context.Context, tips []git.OID) (*counts, *seenSet
 	// repository crawled before the diff step (its commits are seen but not diffed); a later
 	// one only what the new tips reach and the complete tips do not.
 	var listed []git.OID
-	collect := func(o git.OID) error { listed = append(listed, o); return nil }
+	c.rep.start(StageList, 0, "objects the tips bring")
+	collect := func(o git.OID) error {
+		listed = append(listed, o)
+		if c.rep.due() {
+			c.rep.tick(int64(len(listed)), 0, fmt.Sprintf("%d objects", len(listed)), false)
+		}
+		return nil
+	}
 	switch {
 	case len(tips) == 0:
 	case len(c.state.CompleteTips) == 0 || !c.state.Diffed:
@@ -207,6 +219,7 @@ func (c *crawler) ingest(ctx context.Context, tips []git.OID) (*counts, *seenSet
 	}
 	slices.Sort(listed)
 	listed = slices.Compact(listed)
+	c.rep.tick(int64(len(listed)), int64(len(listed)), fmt.Sprintf("%d objects", len(listed)), true)
 
 	// Drop what the lake has; a commit it has still belongs to this repository.
 	var read, commits []git.OID
@@ -247,9 +260,13 @@ func (c *crawler) ingest(ctx context.Context, tips []git.OID) (*counts, *seenSet
 			isAgain[o] = true
 		}
 		want := func(i git.ObjectInfo) bool { return i.Type != "blob" }
-		got := 0
+		got, total := 0, int64(len(read)+len(again))
+		c.rep.start(StageRead, total, fmt.Sprintf("%d new objects, %d known commits", len(read), len(again)))
 		err = s.Each(ctx, slices.Values(slices.Concat(read, again)), want, func(i git.ObjectInfo, b []byte) error {
 			got++
+			if c.rep.due() {
+				c.rep.tick(int64(got), total, n.objects(), false)
+			}
 			if isAgain[i.OID] {
 				isAgain[i.OID] = false
 				p, err := git.ParseCommit(b, c.format)
@@ -288,6 +305,7 @@ func (c *crawler) ingest(ctx context.Context, tips []git.OID) (*counts, *seenSet
 		if err != nil {
 			return fail(fmt.Errorf("crawl: reading objects: %w", err))
 		}
+		c.rep.tick(int64(got), total, n.objects(), true)
 	}
 
 	// Changes, then pass 2: blob rows and file versions.

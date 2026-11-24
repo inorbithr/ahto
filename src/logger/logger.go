@@ -72,13 +72,26 @@ func Setup(o Options) error {
 // isTerminal reports whether w is a terminal that should get colours.
 // NO_COLOR (https://no-color.org) turns colours off.
 func isTerminal(w io.Writer) bool {
-	if os.Getenv("NO_COLOR") != "" {
-		return false
+	return os.Getenv("NO_COLOR") == "" && Terminal(w) != nil
+}
+
+// Terminal returns the terminal w writes to, or nil when it is not one. A writer that
+// wraps another (Unwrap() io.Writer) is looked through.
+func Terminal(w io.Writer) *os.File {
+	for {
+		u, ok := w.(interface{ Unwrap() io.Writer })
+		if !ok {
+			break
+		}
+		w = u.Unwrap()
 	}
 	f, ok := w.(*os.File)
 	if !ok {
-		return false
+		return nil
 	}
 	info, err := f.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0
+	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
+		return nil
+	}
+	return f
 }

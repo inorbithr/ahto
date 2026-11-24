@@ -2499,6 +2499,95 @@ Tests (one group, `go test ./src/parse/ ./cli/`):
   <id> --lock-timeout 5s` keeps parse_status and empties syntax_nodes; a crawl with
   `lake.parse.enabled: false` parses nothing.
 
+### Built (live crawl progress, 2026-11-24)
+
+**Asked (owner, 2026-11-24).** A crawl of a large repository with `--all-branches` printed
+the config line and then nothing for minutes. The owner wants the crawl to show what it
+crawls, which stage it is in and how far that stage has got.
+
+**Found.**
+
+- The crawl had no progress hook. The fetch ran git with `--quiet`, and the stages after it
+  (list, read, diff, blobs, write, publish, then derive and parse in `syncer.Refresh`)
+  logged nothing until the end.
+- `syncer.RefreshOptions` had a `Stage func(string)` used only by the sync jobs to set
+  `SyncJob.stage` (waiting, crawling, deriving, parsing).
+- git prints its counters on stderr with `--progress`, ending a moving line with `\r` and a
+  finished step with `, done.` and `\n`.
+
+**Decided.**
+
+- One hook for the whole run: `crawl.Options.Progress func(crawl.Progress)`, where
+  `Progress` is `{Input, Stage, Done, Total, Detail}`. The input is redacted. The stages are
+  constants in `src/crawl/progress.go`, in order: discover, fetch, keep, list, read, diff,
+  blobs, write, publish, derive, parse.
+- `syncer.RefreshOptions.Progress` replaces `Stage` and takes the same type, so the CLI and
+  the sync jobs use one function. `src/syncer/jobs.go` maps derive to "deriving", parse to
+  "parsing" and every other stage to "crawling". The job stage values the UI reads are
+  unchanged.
+- git's progress travels in the context (`git.WithProgress`), so no runner signature
+  changed. Under it, `Fetch` swaps `--quiet` for `--progress`. A writer splits stderr at
+  `\r` and `\n`: progress lines go to the hook, every other line stays in the error text
+  (`src/git/progress.go`).
+- A stage reports at most every 100 ms; its start and its last count are always sent.
+- The CLI's stderr is a `statusWriter` (`cli/progress.go`) that holds one live line at the
+  bottom of a terminal. A log line clears it, prints and draws it again, so logs and the live
+  line never mix. A redraw every second keeps the elapsed time moving while git is silent.
+  When a stage ends, its line stays with the time it took and its last counts. Off a
+  terminal, each stage's start and end is one info log line. stdout is untouched, so
+  `--output` stays clean.
+- The logger's colour check unwraps the writer (`logger.Terminal`), so colours still work
+  through `statusWriter`.
+- `golang.org/x/term` v0.48.0 (the latest on the Go proxy, 2026-11-24) gives the terminal
+  width, so the live line never wraps.
+
+**Built.**
+
+- `src/git/progress.go`; `Run` in `src/git/runner.go` and `Fetch` in `src/git/mirror.go`
+  use it.
+- `src/crawl/progress.go` (stages, `Progress`, the throttled reporter, `gitCounts`,
+  `refList`), with reports from `crawl.go`, `ingest.go` and `changes.go`.
+- `src/parse/run.go`: `RunOptions.Progress func(done, total int64)` counts the files sent to
+  the workers.
+- `src/syncer/syncer.go` and `jobs.go` as above.
+- `cli/progress.go` (`statusWriter`, `crawlView`), wired in `cli/cli.go` and `cli/crawl.go`.
+
+What a terminal shows for `ahto crawl https://github.com/google/uuid --all-branches` (one
+line per finished stage; the current stage redraws in place):
+
+```
+crawling https://github.com/google/uuid
+  discover    0.4s  4/4 100%  4 selected: refs/heads/borman, refs/heads/master, ...
+  fetch       0.8s  Resolving deltas: 100% (362/362), done.
+  keep        0.0s  4 tips
+  list        0.0s  604/604 100%  604 objects
+  read        0.0s  604/604 100%  168 commits, 168 trees, 0 tags
+  diff        0.0s  168/168 100%  389 changes
+  blobs       0.0s  268/268 100%  268 blobs, 286 file versions
+  write       0.0s  snapshot, ref updates and run
+  publish     0.2s  manifest 1
+  derive      0.1s  read models
+  parse       0.3s  224/224 100%  Go files
+```
+
+**Tests (2026-11-24).**
+
+- `src/git/progress_test.go`: the stderr split, written in 7-byte pieces; the `--quiet` swap;
+  a real fetch under `WithProgress` that reports git's "Receiving objects: 100%" line.
+- `src/crawl/progress_test.go`: a crawl of the fixture reports the nine crawl stages in
+  order, each report with its input, read complete at its end and blobs at 5 of 5; git
+  count parsing; the ref list.
+- `cli/progress_test.go`: the status line is cleared and drawn again around a log line;
+  counts and durations; no live line off a terminal.
+- `mise run lint` 0 issues; `mise run test` passes. A real crawl of github.com/google/uuid
+  under `script` (a pseudo-terminal) and with stderr piped, both shown above.
+
+**Not built.**
+
+- Progress for `ahto parse` and `ahto storage derive` run on their own.
+- A detail field on `SyncJob`, so the UI could show the counts too.
+- Per-object progress inside derive (it reports its start and end only).
+
 ## Proof (2026-11-23)
 
 Slice A, measured on darwin/arm64 with Git 2.55.0, Go 1.27.4 and DuckDB v2.0.0:

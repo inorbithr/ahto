@@ -37,6 +37,9 @@ type Options struct {
 	ObjectFormat git.Format
 	// AhtoVersion is recorded in crawl_runs.
 	AhtoVersion string
+	// Progress, when set, is told each stage as it starts and its progress while it runs
+	// (Progress). It is called on the crawl's goroutine and should return quickly.
+	Progress func(Progress) `json:"-"`
 }
 
 // Result is the summary of one crawl, what `ahto crawl` prints per repository.
@@ -78,6 +81,7 @@ type crawler struct {
 	baseline git.OID
 	// listed is the baseline tree, listed on first use (listBaseline).
 	listed *baselineListing
+	rep    *reporter
 }
 
 // Crawl fetches one remote into the lake, which must be open for writing, and publishes
@@ -85,11 +89,14 @@ type crawler struct {
 // nothing.
 func Crawl(ctx context.Context, l *lake.Lake, in Input, o Options) (res Result, err error) {
 	res = Result{Input: in.Arg, Repository: in.Remote.IdentityKey}
-	c := &crawler{lake: l, git: in.runner, opt: o, started: time.Now()}
+	c := &crawler{lake: l, git: in.runner, opt: o, started: time.Now(), rep: newReporter(o.Progress, in.Arg)}
+	c.rep.start(StageDiscover, 0, "listing the remote's refs")
 	if c.plan, err = Discover(ctx, l.Settings(), in, o.Selection); err != nil {
 		return res, err
 	}
 	res.Warning, res.RefsSelected = c.plan.Warning, len(c.plan.Selected.Refs)
+	nsel := int64(len(c.plan.Selected.Refs) + len(c.plan.Selected.Commits))
+	c.rep.tick(nsel, nsel, refList(c.plan.Selected), true)
 	if c.format, err = objectFormat(c.plan.Advertised.Format, o.ObjectFormat); err != nil {
 		return res, fmt.Errorf("crawl: %s: %w", in.Arg, err)
 	}
@@ -129,6 +136,7 @@ func Crawl(ctx context.Context, l *lake.Lake, in Input, o Options) (res Result, 
 	tips := c.tips(nil)
 	if o.Depth == 0 && pre.id == c.state.LastSnapshot && subset(tips, c.state.CompleteTips) && c.state.Diffed && !git.IsShallow(c.mirror) {
 		res.SnapshotID, res.Status = pre.id, StatusUnchanged
+		c.rep.start(StageWrite, 0, "unchanged since the last crawl")
 		if err := c.writeRun(res, &counts{}); err != nil {
 			return res, err
 		}
@@ -142,6 +150,7 @@ func Crawl(ctx context.Context, l *lake.Lake, in Input, o Options) (res Result, 
 	}
 	tips = c.tips(fetched)
 	c.baseline = c.baselineOID(fetched)
+	c.rep.start(StageKeep, 0, fmt.Sprintf("%d tips", len(tips)))
 	if err := c.git.Keep(ctx, c.mirror, tips); err != nil {
 		return res, err
 	}
@@ -157,6 +166,7 @@ func Crawl(ctx context.Context, l *lake.Lake, in Input, o Options) (res Result, 
 	res.NewCommits, res.NewTrees, res.NewBlobs, res.NewTags = n2.commits, n2.trees, n2.blobs, n2.tags
 	res.NewChanges, res.NewFileVersions = n2.changes, n2.fileVersions
 
+	c.rep.start(StageWrite, 0, "snapshot, ref updates and run")
 	if err := c.writeSnapshot(snap); err != nil {
 		return res, err
 	}
@@ -261,6 +271,8 @@ type refChange struct {
 // refs no longer selected and returns the fetched refs by remote name and the changes.
 func (c *crawler) fetch(ctx context.Context) (map[string]git.LocalRef, []refChange, error) {
 	r, url, depth := c.git, c.plan.Remote.FetchURL, c.opt.Depth
+	c.rep.start(StageFetch, 0, fmt.Sprintf("fetching the %d selected into the mirror", len(c.plan.Selected.Refs)+len(c.plan.Selected.Commits)))
+	ctx = git.WithProgress(ctx, c.rep.fetchLine())
 	if err := r.InitMirror(ctx, c.mirror, c.format); err != nil {
 		return nil, nil, err
 	}
@@ -491,6 +503,7 @@ func (c *crawler) writeRun(res Result, n *counts) error {
 
 // publish closes the table files and publishes the run.
 func (c *crawler) publish(ctx context.Context, change lake.ManifestChange) error {
+	c.rep.start(StagePublish, 0, fmt.Sprintf("manifest %d", c.seq))
 	if err := c.w.close(); err != nil {
 		return err
 	}

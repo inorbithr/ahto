@@ -122,7 +122,15 @@ func (r *Runner) Run(ctx context.Context, gitDir string, stdin io.Reader, args .
 	var stdout bytes.Buffer
 	stderr := &limitedBuffer{max: stderrLimit}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, &stdout, stderr
+	var pw *progressWriter
+	if fn := progressFrom(ctx); fn != nil {
+		pw = &progressWriter{fn: fn, rest: stderr}
+		cmd.Stderr = pw
+	}
 	err := cmd.Run()
+	if pw != nil {
+		pw.flush(0)
+	}
 	if ctx.Err() != nil {
 		killGroup(cmd)
 	}

@@ -30,6 +30,9 @@ type RunOptions struct {
 	// Rebuild parses every Go blob again, whatever version parsed it (ahto parse
 	// --rebuild): after a crash, on a lake that looks wrong, or to write the tables anew.
 	Rebuild bool
+	// Progress, when set, is told how many of the run's Go blobs went to the parsers so far,
+	// at most every 100 ms and once at the end. It is called from one goroutine.
+	Progress func(done, total int64)
 }
 
 // Stats is what a parse run did.
@@ -144,7 +147,7 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 		wg.Go(func() { ws[i].run(ctx, jobs, cancel) })
 	}
 
-	readErr := feed(ctx, l, runner, repos, todo, set, jobs)
+	readErr := feed(ctx, l, runner, repos, todo, set, jobs, o.Progress)
 	close(jobs)
 	wg.Wait()
 
@@ -249,14 +252,25 @@ func formatOf(o git.OID) string {
 
 // feed reads the blobs of todo from the mirrors, one repository after another, and sends
 // them to the workers. A blob is read from the first repository that has it.
-func feed(ctx context.Context, l *lake.Lake, runner *git.Runner, repos []string, todo []candidate, set lake.Parse, jobs chan<- job) error {
+func feed(ctx context.Context, l *lake.Lake, runner *git.Runner, repos []string, todo []candidate, set lake.Parse, jobs chan<- job, progress func(done, total int64)) error {
 	left := make(map[git.OID]candidate, len(todo))
 	for _, c := range todo {
 		left[c.oid] = c
 	}
+	var sent int64
+	var last time.Time
+	total := int64(len(todo))
+	if progress != nil {
+		defer func() { progress(sent, total) }()
+	}
 	send := func(j job) error {
 		select {
 		case jobs <- j:
+			sent++
+			if progress != nil && time.Since(last) >= 100*time.Millisecond {
+				last = time.Now()
+				progress(sent, total)
+			}
 			return nil
 		case <-ctx.Done():
 			return ctx.Err()

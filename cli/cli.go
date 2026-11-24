@@ -117,6 +117,11 @@ func Before[T any](o Options) ucli.BeforeFunc {
 			return ctx, fmt.Errorf("cli: settings type %T does not embed config.Config", cfg)
 		}
 		base := *b.Base()
+		// Logs go through the status writer, so a live progress line (crawl) is cleared
+		// before a log line and drawn again after it.
+		if _, ok := cmd.Root().ErrWriter.(*statusWriter); !ok {
+			cmd.Root().ErrWriter = newStatusWriter(cmd.Root().ErrWriter)
+		}
 		if err := logger.Setup(logger.Options{Level: base.Log.Level, Format: base.Log.Format, Output: cmd.Root().ErrWriter}); err != nil {
 			return ctx, err
 		}

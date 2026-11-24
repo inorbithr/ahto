@@ -28,8 +28,10 @@ type RefreshOptions struct {
 	NoParse bool
 	// NoSyntaxNodes leaves syntax_nodes out of this parse run (--no-syntax-nodes).
 	NoSyntaxNodes bool
-	// Stage, when set, is told each step as it starts: "deriving", then "parsing".
-	Stage func(stage string)
+	// Progress, when set, gets the crawl's progress (crawl.Options.Progress, when that is
+	// not set) and the steps after it: crawl.StageDerive, then crawl.StageParse with the
+	// number of Go blobs parsed of those to parse.
+	Progress func(crawl.Progress)
 }
 
 // Refresh brings the read models, and the parse tables when parsing is on, up to the last
@@ -37,20 +39,26 @@ type RefreshOptions struct {
 // fall back to the base tables until `ahto storage derive` runs, and `ahto parse` catches
 // up the parse tables.
 func Refresh(ctx context.Context, l *lake.Lake, o RefreshOptions, logger zerolog.Logger) {
-	stage := func(s string) {
-		if o.Stage != nil {
-			o.Stage(s)
+	report := func(p crawl.Progress) {
+		if o.Progress != nil {
+			o.Progress(p)
 		}
 	}
-	stage("deriving")
+	report(crawl.Progress{Stage: crawl.StageDerive, Detail: "read models"})
 	if _, err := query.Derive(ctx, l); err != nil {
 		logger.Warn().Err(err).Msg("crawl: deriving the read models failed; run ahto storage derive")
 	}
 	if !l.Settings().Parse.Enabled || o.NoParse {
 		return
 	}
-	stage("parsing")
-	st, err := parse.Run(ctx, l, parse.RunOptions{NoSyntaxNodes: o.NoSyntaxNodes})
+	report(crawl.Progress{Stage: crawl.StageParse, Detail: "new Go files"})
+	ro := parse.RunOptions{NoSyntaxNodes: o.NoSyntaxNodes}
+	if o.Progress != nil {
+		ro.Progress = func(done, total int64) {
+			report(crawl.Progress{Stage: crawl.StageParse, Done: done, Total: total, Detail: "Go files"})
+		}
+	}
+	st, err := parse.Run(ctx, l, ro)
 	if err != nil {
 		logger.Warn().Err(err).Msg("crawl: parsing the Go files failed; run ahto parse")
 		return
@@ -119,6 +127,9 @@ func Again(l *lake.Lake, name, version string) (lake.RepositoryRow, crawl.Input,
 // Run is one crawl of a lake opened for writing and the steps after it: Again for a
 // repository of the lake, or a new input.
 func Run(ctx context.Context, l *lake.Lake, in crawl.Input, o crawl.Options, ro RefreshOptions, logger zerolog.Logger) (crawl.Result, error) {
+	if o.Progress == nil {
+		o.Progress = ro.Progress
+	}
 	res, err := crawl.Crawl(ctx, l, in, o)
 	if err != nil {
 		return res, err

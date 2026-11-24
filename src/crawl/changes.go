@@ -42,7 +42,17 @@ func (c *crawler) writeChanges(ctx context.Context, pairs []git.DiffPair, seen *
 	pending := map[git.OID][]pendingVersion{}
 	inRun := map[string]bool{}
 	var zero int16
+	total := int64(len(pairs))
+	c.rep.start(StageDiff, total, fmt.Sprintf("%d commits against their first parent", total))
+	var done int64
+	var last git.OID
 	err := c.git.DiffTree(ctx, c.mirror, pairs, func(ch git.Change) error {
+		if ch.Commit != last {
+			last, done = ch.Commit, done+1
+			if c.rep.due() {
+				c.rep.tick(done, total, fmt.Sprintf("%d changes", n.changes), false)
+			}
+		}
 		row := lake.ChangeRow{CommitOID: string(ch.Commit), Status: string(ch.Status)}
 		if !roots[ch.Commit] {
 			row.ParentIdx = &zero
@@ -73,6 +83,7 @@ func (c *crawler) writeChanges(ctx context.Context, pairs []git.DiffPair, seen *
 	if err != nil {
 		return nil, fmt.Errorf("crawl: changes: %w", err)
 	}
+	c.rep.tick(total, total, fmt.Sprintf("%d changes", n.changes), true)
 	for _, p := range pairs {
 		seen.add("diffed", p.Commit)
 	}
@@ -108,9 +119,14 @@ func (c *crawler) readBlobs(ctx context.Context, blobs []git.ObjectInfo, pending
 		return err
 	}
 	modules := map[git.OID]bool{}
-	got := 0
+	got, total := 0, int64(len(ids))
+	detail := func() string { return fmt.Sprintf("%d blobs, %d file versions", n.blobs, n.fileVersions) }
+	c.rep.start(StageBlobs, total, fmt.Sprintf("%d new blobs, %d with new file versions", len(blobs), len(pending)))
 	err = s.Each(ctx, slices.Values(ids), want, func(i git.ObjectInfo, b []byte) error {
 		got++
+		if c.rep.due() {
+			c.rep.tick(int64(got), total, detail(), false)
+		}
 		if i.Type != "blob" {
 			return fmt.Errorf("crawl: object %s has type %q, not blob", i.OID, i.Type)
 		}
@@ -144,6 +160,7 @@ func (c *crawler) readBlobs(ctx context.Context, blobs []git.ObjectInfo, pending
 	if err != nil {
 		return fmt.Errorf("crawl: reading blobs: %w", err)
 	}
+	c.rep.tick(int64(got), total, detail(), true)
 	return nil
 }
 

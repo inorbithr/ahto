@@ -87,11 +87,12 @@ var FetchArgs = []string{
 
 // Fetch fetches refspecs from url into the mirror gitDir. depth limits history when
 // above zero; depth 0 on a shallow mirror fetches the missing history (--unshallow).
+// Under WithProgress it reports git's progress lines.
 func (r *Runner) Fetch(ctx context.Context, gitDir, url string, refspecs []string, depth int) error {
 	if len(refspecs) == 0 {
 		return errors.New("git: fetch with no refspecs")
 	}
-	args := append([]string{}, FetchArgs...)
+	args := withProgressArg(ctx, append([]string{}, FetchArgs...))
 	switch {
 	case depth > 0:
 		args = append(args, "--depth="+strconv.Itoa(depth))

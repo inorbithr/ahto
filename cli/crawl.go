@@ -105,6 +105,10 @@ func runCrawl(ctx context.Context, cmd *ucli.Command, s lake.Settings, inputs []
 		return err
 	}
 	defer func() { _ = l.Close() }()
+	// Each stage of each crawl, then derive and parse, shows on stderr as it runs.
+	view := newCrawlView(cmd.Root().ErrWriter)
+	defer view.close()
+	o.Progress = view.report
 	var results []crawl.Result
 	var errs []error
 	for _, in := range inputs {
@@ -124,7 +128,8 @@ func runCrawl(ctx context.Context, cmd *ucli.Command, s lake.Settings, inputs []
 	if len(results) > 0 {
 		// The read models and the parse tables follow the published crawl; a failure
 		// leaves them behind until ahto storage derive or ahto parse runs.
-		syncer.Refresh(ctx, l, syncer.RefreshOptions{NoParse: cmd.Bool("no-parse"), NoSyntaxNodes: cmd.Bool("no-syntax-nodes")}, log.Logger)
+		syncer.Refresh(ctx, l, syncer.RefreshOptions{NoParse: cmd.Bool("no-parse"), NoSyntaxNodes: cmd.Bool("no-syntax-nodes"), Progress: view.report}, log.Logger)
+		view.close()
 		t := table{header: []string{"REPOSITORY", "STATUS", "REFS", "COMMITS", "TREES", "BLOBS", "TAGS", "SNAPSHOT", "RUN"}}
 		for _, r := range results {
 			t.rows = append(t.rows, []string{r.Repository, r.Status, fmt.Sprint(r.RefsSelected), fmt.Sprint(r.NewCommits),

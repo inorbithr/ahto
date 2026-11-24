@@ -370,8 +370,23 @@ func (y *Syncer) crawl(j *job) (crawl.Result, error) {
 		}
 	}
 	y.update(j, func(j *job) { j.Stage = "crawling" })
-	stage := func(s string) { y.update(j, func(j *job) { j.Stage = s }) }
-	return Run(y.ctx, l, in, o, RefreshOptions{Stage: stage}, y.opt.Logger)
+	// The job's stage keeps its three values (SyncJob.stage); the crawl's own stages are
+	// all "crawling".
+	stage := ""
+	progress := func(p crawl.Progress) {
+		s := "crawling"
+		switch p.Stage {
+		case crawl.StageDerive:
+			s = "deriving"
+		case crawl.StageParse:
+			s = "parsing"
+		}
+		if s != stage {
+			stage = s
+			y.update(j, func(j *job) { j.Stage = s })
+		}
+	}
+	return Run(y.ctx, l, in, o, RefreshOptions{Progress: progress}, y.opt.Logger)
 }
 
 // openWrite takes the write slot, then the lake's write lock, waiting up to LockWait for
