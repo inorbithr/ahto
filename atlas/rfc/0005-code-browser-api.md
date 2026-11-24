@@ -988,6 +988,20 @@ endpoint.
 **Not built.** A stream of job updates (clients still poll), and a token for the update
 check.
 
+### GO-2026-6278 closed (2026-11-24)
+
+- `mise run vuln` failed on GO-2026-6278: `github.com/gorilla/websocket` v1.5.3 makes
+  client mask keys with a weak random source. ahto gets the module through
+  `github.com/mochi-mqtt/server/v2` (the MQTT surface's websocket listener).
+- The record at vuln.go.dev (read 2026-11-24) lists the fix as the pseudo-version
+  `v1.5.4-0.20240701034025-d67f41855da4`; no tagged release has it, and v1.5.3 is still the
+  latest tag on the proxy.
+- ahto now requires the head of the module's main branch,
+  `v1.5.4-0.20250319132907-e064f32e3674` (2025-03-19), which includes the fix. Replace it
+  with the next tag when one is published.
+- After the change: `govulncheck ./...` finds no vulnerabilities, the protocol tests pass,
+  and `go list -m -u` showed no update for any direct module at 2026-11-24T14:28Z.
+
 ## Built: one search over files, symbols, commits, people and code (2026-11-24)
 
 ### Asked
