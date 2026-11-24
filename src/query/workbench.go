@@ -111,7 +111,7 @@ func (r *Repo) EachFileStat(ctx context.Context, commit git.OID, path string, li
 		return fn(FileStat{
 			Path: row[0].(string), Kind: row[1].(string), Size: integer(row[2]), Lines: integer(row[3]),
 			Language: text(row[4]), Commits: row[5].(int64), Authors: row[6].(int64),
-			LastCommit: text(row[7]), LastTime: integer(row[8]), Role: roleOf(row[9]),
+			LastCommit: text(row[7]), LastTime: integer(row[8]), Role: str(row[9]),
 		}, row[10].(int64))
 	})
 }
@@ -413,8 +413,8 @@ func (e *Engine) SelectArrow(ctx context.Context, sql string, rows int) (array.R
 	return r, nil
 }
 
-// roleOf is the role cell of a StatsQuery row, empty when NULL.
-func roleOf(v any) string {
+// str is a nullable VARCHAR cell, empty when NULL.
+func str(v any) string {
 	s, _ := v.(string)
 	return s
 }

@@ -193,7 +193,7 @@ func TestProtocolSection(t *testing.T) {
 		"function_add:,function_call:,function_get:,function_get_run:,function_list:,function_list_runs:,function_remove:,"+
 		"source_add_repository:,source_find_files:,source_get_activity:,source_get_blame:,source_get_commit:,source_get_file:,source_get_sync_job:,source_get_syntax:,source_get_tree:,source_get_upkeep:,"+
 		"source_list_authors:,source_list_file_stats:,source_list_folders:,source_list_history:,source_list_repositories:,source_list_sync_jobs:,source_remove_repository:,source_resolve:,source_run_query:,"+
-		"source_search:,source_set_sync_schedule:,source_stream_file_stats:,source_stream_history:,source_sync_repository:,source_watch_snapshots:" {
+		"source_search:,source_set_sync_schedule:,source_stream_activity:,source_stream_file_stats:,source_stream_history:,source_stream_time_lapse:,source_sync_repository:,source_watch_snapshots:" {
 		t.Errorf("table: %+v, tools %s", table.Server, got)
 	}
 

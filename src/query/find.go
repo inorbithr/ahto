@@ -97,30 +97,45 @@ var Buckets = []string{"hour", "day", "week", "month", "year"}
 // and authors. bucket is one of Buckets; empty is month. Only commits whose author time
 // is in rg count.
 func (r *Repo) ActivityQuery(ctx context.Context, head git.OID, path, bucket string, rg Range) (Named, error) {
+	t, args, release, err := r.bucketed(ctx, head, path, bucket, rg)
+	if err != nil {
+		return Named{}, err
+	}
+	return Named{SQL: `SELECT start, count(*) AS commits, count(DISTINCT author_email) AS authors
+FROM (` + t + `) GROUP BY 1 ORDER BY 1`, Args: args, Release: release}, nil
+}
+
+// bucketed is the query of the commits of the first-parent chain from head that change
+// path, with an author time in rg, each with the start of its bucket: the columns are
+// start (Unix seconds), commit_oid, pos (larger is older) and author_email. ActivityQuery
+// counts it and TimeLapseQuery reads it, so their buckets agree. release gives back the
+// chain.
+func (r *Repo) bucketed(ctx context.Context, head git.OID, path, bucket string, rg Range) (string, []any, func(), error) {
 	if bucket == "" {
 		bucket = "month"
 	}
 	if !slices.Contains(Buckets, bucket) {
-		return Named{}, invalid("bucket %q is not hour, day, week, month or year", bucket)
+		return "", nil, nil, invalid("bucket %q is not hour, day, week, month or year", bucket)
 	}
 	if err := rg.check(); err != nil {
-		return Named{}, err
+		return "", nil, nil, err
 	}
-	if _, err := cleanPath(path); err != nil {
-		return Named{}, err
+	path, err := cleanPath(path)
+	if err != nil {
+		return "", nil, nil, err
 	}
 	if _, err := r.commitTree(ctx, head); err != nil {
-		return Named{}, err
+		return "", nil, nil, err
 	}
 	ch, start, release, err := r.chain(ctx, head)
 	if err != nil {
-		return Named{}, err
+		return "", nil, nil, err
 	}
 	q, args := r.touchingIn(ch, start-1, path, rg)
-	return Named{SQL: `SELECT epoch(date_trunc(?, make_timestamp(t.author_ts * 1000000)))::BIGINT AS start,
-count(*) AS commits, count(DISTINCT t.author_email) AS authors
+	return `SELECT epoch(date_trunc(?, make_timestamp(t.author_ts * 1000000)))::BIGINT AS start,
+  t.commit_oid, t.pos, t.author_email
 FROM (` + q + `) t(commit_oid, author_ts, author_name, subject, pos, author_email)
-WHERE t.author_ts IS NOT NULL GROUP BY 1 ORDER BY 1`, Args: append([]any{bucket}, args...), Release: release}, nil
+WHERE t.author_ts IS NOT NULL`, append([]any{bucket}, args...), release, nil
 }
 
 // Bucket is the activity of one bucket.
@@ -147,6 +162,82 @@ func (r *Repo) Activity(ctx context.Context, head git.OID, path, bucket string, 
 		out = append(out, Bucket{Start: row[0].(int64), Commits: row[1].(int64), Authors: row[2].(int64)})
 	}
 	return out, nil
+}
+
+// TimeLapseQuery is the time-lapse of path (a file or a directory; the whole tree when
+// empty) along the first-parent chain from head: one row per bucket of ActivityQuery and
+// path the bucket changed under path, oldest bucket first, then by path. The columns are
+// start, commit (the newest commit of the bucket), commits, authors, frame (from 1),
+// frames, then the change: path, status, size, lines, language and role. A bucket whose
+// changes all cancel out has one row with a NULL path.
+//
+// The status is the net change over the bucket: A when the path did not exist before it,
+// D when it does not exist at its end, M when it was deleted and added back, else the
+// last change (M or T). A path added and deleted inside one bucket is left out. size,
+// lines, language and role are those of the blob at the bucket's end, as StatsQuery
+// gives them; a deleted path has only a role, from its path.
+func (r *Repo) TimeLapseQuery(ctx context.Context, head git.OID, path, bucket string, rg Range) (Named, error) {
+	t, args, release, err := r.bucketed(ctx, head, path, bucket, rg)
+	if err != nil {
+		return Named{}, err
+	}
+	path, _ = cleanPath(path)
+	cond, cargs := pathFilter("path", path)
+	// c drops the rows the lake holds twice; a commit changes a path once against its
+	// first parent, so first and last are well defined per bucket.
+	q := `WITH t AS (` + t + `),
+s AS (SELECT start, arg_min(commit_oid, pos) AS commit, count(*) AS commits, count(DISTINCT author_email) AS authors,
+  row_number() OVER (ORDER BY start) AS frame, count(*) OVER () AS frames FROM t GROUP BY start),
+c AS (SELECT DISTINCT commit_oid, status, path, new_oid, new_mode FROM changes WHERE path IS NOT NULL AND ` + cond + `),
+x AS (SELECT t.start, c.path, arg_max(c.status, t.pos) AS first, arg_min(c.status, t.pos) AS last,
+  arg_min(c.new_oid, t.pos) AS oid, arg_min(c.new_mode, t.pos) AS mode
+  FROM c JOIN t ON t.commit_oid = c.commit_oid GROUP BY t.start, c.path),
+y AS (SELECT start, path, oid, mode,
+  CASE WHEN last = 'D' THEN 'D' WHEN first = 'A' THEN 'A' WHEN last = 'A' THEN 'M' ELSE last END AS status
+  FROM x WHERE NOT (first = 'A' AND last = 'D'))
+SELECT DISTINCT ON (s.start, y.path) s.start, s.commit, s.commits, s.authors, s.frame, s.frames,
+  y.path, y.status, b.size, b.line_count, v.language,
+  CASE WHEN y.status = 'D' THEN file_role(y.path, '', false)
+    WHEN y.mode <> '160000' THEN coalesce(v.role, file_role(y.path, coalesce(v.language, ''), coalesce(v.is_generated, false))) END
+FROM s LEFT JOIN y ON y.start = s.start
+LEFT JOIN blobs b ON y.status <> 'D' AND y.mode <> '160000' AND b.blob_oid = y.oid
+LEFT JOIN file_versions v ON y.status <> 'D' AND v.path = y.path AND v.blob_oid = y.oid AND v.mode = y.mode
+ORDER BY s.start, y.path`
+	return Named{SQL: q, Args: append(args, cargs...), Release: release}, nil
+}
+
+// TimeLapseRow is a row of TimeLapseQuery.
+type TimeLapseRow struct {
+	// Start is the bucket's first second, Unix seconds.
+	Start, Commits, Authors, Frame, Frames int64
+	Commit                                 string
+	// Change is nil for a bucket whose changes all cancel out.
+	Change *LapseChange
+}
+
+// LapseChange is one path a time-lapse bucket changed.
+type LapseChange struct {
+	Path, Status   string
+	Size, Lines    *int64
+	Language, Role string
+}
+
+// EachTimeLapse hands fn the rows of TimeLapseQuery one at a time, in its order.
+func (r *Repo) EachTimeLapse(ctx context.Context, head git.OID, path, bucket string, rg Range, fn func(TimeLapseRow) error) error {
+	n, err := r.TimeLapseQuery(ctx, head, path, bucket, rg)
+	if err != nil {
+		return err
+	}
+	defer n.Release()
+	return r.e.Each(ctx, n.SQL, n.Args, func(row []any) error {
+		out := TimeLapseRow{Start: row[0].(int64), Commit: row[1].(string), Commits: row[2].(int64),
+			Authors: row[3].(int64), Frame: row[4].(int64), Frames: row[5].(int64)}
+		if p, ok := row[6].(string); ok {
+			out.Change = &LapseChange{Path: p, Status: row[7].(string), Size: integer(row[8]), Lines: integer(row[9]),
+				Language: str(row[10]), Role: str(row[11])}
+		}
+		return fn(out)
+	})
 }
 
 // QueryArrow runs q and returns its rows as Arrow record batches; the caller releases the

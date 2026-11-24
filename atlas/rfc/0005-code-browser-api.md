@@ -1505,3 +1505,65 @@ Tests (all pass, 2026-11-24, `CGO_ENABLED=1 go test -tags duckdb_arrow ./src/...
   `--sync-every 2h` saves 7200 seconds.
 - `TestProtocolSection` lists the new tools; it had not been updated for the two streams of
   the previous section.
+
+## Streams for the time-lapse and the activity board (built 2026-11-24)
+
+Asked: the third step of the order agreed with the UI session (see "Streams for the
+boards" above). The time-lapse fetched every commit's changes with one GetCommit each, and
+the activity board called GetActivity once per folder. The owner's rule still holds: no
+refresh loops; stream it and build it on the fly.
+
+Found (2026-11-24):
+
+- GetActivity's query and a time-lapse need the same rows: the first-parent commits that
+  touch a path, put in buckets by author time. A bucket is not a run of the chain: a commit
+  merged in late can carry an older author date, so the same bucket can come back further
+  down the chain (the first test version assumed runs and failed on the fixture's merge).
+- `changes` may hold the same row twice, so every count reads distinct rows (as
+  ChangeCounts already did).
+
+Decided and built:
+
+- `Repo.bucketed` (`src/query/find.go`) is the one place that checks the bucket and the
+  range, cleans the path, walks the chain and tags each touching commit with its bucket
+  start. `ActivityQuery` now reads from it; `TimeLapseQuery` is new and reads from it too,
+  so the two cannot disagree on which commits fall in a bucket.
+- A frame is one bucket: its start, its newest commit (the tree to show at the end of the
+  bucket), how many commits and authors, and the net change per file over the bucket
+  against the first parents: added, modified, deleted or type changed. A file that is
+  added and deleted inside one bucket is left out; one deleted and added back is M. Size
+  and line count come from the blob at the end of the bucket; language and role from
+  `file_versions`, or from the path for a deleted file. A submodule has no size.
+  `Repo.EachTimeLapse` hands one row at a time to the stream.
+- Proto (`ahto.source.v1`):
+  - `StreamTimeLapse`, `GET /v1/source/timelapse/stream` (tool
+    `source_stream_time_lapse`): repo, commit, path, bucket (hour, day, week, month (default),
+    year), since, until. One frame per bucket, oldest first, numbered `frame` of
+    `frames`. A frame with more than 2000 changes comes in parts; `frame_end` marks its
+    last part; `done` is on the last message. When nothing touched the path the stream is
+    one message with `done` and zero frames.
+  - `StreamActivity`, `GET /v1/source/activity/stream` (tool `source_stream_activity`):
+    repo, commit, paths (repeated, at most 1000, empty means the root), bucket, since,
+    until. One message per path, in the order asked: path, its buckets (the same as
+    GetActivity), sent, total, done.
+- `src/source/streams.go`: both handlers. StreamActivity calls GetActivity per path, so
+  it reuses its cache and its checks. Neither carries a name or an email.
+- `roleOf` in `src/query` was renamed `str` ("a nullable VARCHAR cell, empty when NULL")
+  now that it reads language too.
+
+Tests (all pass, 2026-11-24, `CGO_ENABLED=1 go test -tags duckdb_arrow ./src/... ./cli/...`):
+
+- `TestStreamTimeLapse` (`src/source/streams_test.go`), on a derived and a plain lake, in
+  parts of 2000 and of 1: for the root, a folder, a file and a missing path, by month and
+  by day, every frame equals what git gives: the buckets of `git log --first-parent`, the
+  newest commit, and per file the net status from `git diff-tree` against the first parent
+  and the size from `git cat-file -s` at the newest commit. Frames are numbered 1 to
+  frames, parts carry at most the part size, `frame_end` and `done` sit where they should.
+  The last day of the fixture checks the two edge cases by name: a file added and deleted
+  that day is absent, and a file deleted and added back is M.
+- StreamActivity for four paths equals GetActivity per path, with sent, total and done.
+  An unknown bucket on either route and 1001 paths are a 400.
+- `TestPublicHidesEmails` also reads both streams in public mode.
+- `TestProtocolSection` lists the two new tools.
+
+Not done yet: StreamQuery, WatchSyncJobs and WatchFunctionRuns.

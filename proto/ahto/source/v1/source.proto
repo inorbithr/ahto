@@ -158,6 +158,23 @@ service SourceService {
     option (google.api.http) = {get: "/v1/source/history/stream"};
   }
 
+  // Streams the time-lapse of a path: one frame per bucket of author time with at least
+  // one commit, oldest first, each with the bucket's newest commit, its commit and author
+  // counts (those of GetActivity) and what it changed under the path, one entry per path
+  // with its net status over the bucket. A frame of more than 2000 changes comes in parts;
+  // the last part has frame_end set. The last message has done set. Over REST it is a
+  // server-sent event stream.
+  rpc StreamTimeLapse(StreamTimeLapseRequest) returns (stream StreamTimeLapseResponse) {
+    option (google.api.http) = {get: "/v1/source/timelapse/stream"};
+  }
+
+  // Streams the activity of several paths, one message per path in the order asked, each
+  // with the buckets GetActivity answers for it. The last message has done set. Over REST
+  // it is a server-sent event stream; repeat paths in the query (?paths=a&paths=b).
+  rpc StreamActivity(StreamActivityRequest) returns (stream StreamActivityResponse) {
+    option (google.api.http) = {get: "/v1/source/activity/stream"};
+  }
+
   // Adds a repository from a git URL, or from a folder on the machine the server runs on,
   // as `ahto crawl` does. It checks the input, queues the crawl and returns the job at
   // once; GetSyncJob follows it. A URL the lake has already syncs that repository. A folder
@@ -691,6 +708,87 @@ message StreamHistoryResponse {
   int64 sent = 2;
   // Set on the last message; it may carry no commits.
   bool done = 3;
+}
+
+// StreamTimeLapseRequest is the input of StreamTimeLapse.
+message StreamTimeLapseRequest {
+  // The repository id or name. Optional when the lake has one repository.
+  string repo = 1;
+  // A full commit id to walk from; Resolve gives it.
+  string commit = 2;
+  // A file or a directory. Empty is the whole tree.
+  string path = 3;
+  // hour, day, week (from Monday), month or year, in UTC, as in GetActivity. month when
+  // empty.
+  string bucket = 4;
+  // The window on author time, as in GetActivity. Open when unset.
+  google.protobuf.Timestamp since = 5;
+  google.protobuf.Timestamp until = 6;
+}
+
+// TimeLapseChange is one path a bucket changed, with its net status over the bucket.
+message TimeLapseChange {
+  string path = 1;
+  // A when the path is new in the bucket, D when the bucket ends with it deleted, else the
+  // last change: M or T (a change of kind, such as a file to a symlink). A path added and
+  // deleted in the same bucket is left out.
+  string status = 2;
+  // The size in bytes and the lines at the end of the bucket; unset when deleted, for a
+  // gitlink, or when the lake does not describe the blob.
+  optional int64 size = 3;
+  optional int64 lines = 4;
+  // The language and the role at the end of the bucket, as in ListFileStats. A deleted
+  // path has no language; its role comes from its path.
+  string language = 5;
+  string role = 6;
+}
+
+// StreamTimeLapseResponse is one message of StreamTimeLapse: a frame, or a part of one.
+message StreamTimeLapseResponse {
+  // The first moment of the bucket, in UTC. Unset on a last message with no frames.
+  google.protobuf.Timestamp start = 1;
+  // The newest commit of the bucket that changed the path: the tree to show at the
+  // frame's end.
+  string commit = 2;
+  // How many commits changed the path in the bucket, and how many distinct authors (by
+  // email) made them.
+  int64 commits = 3;
+  int64 authors = 4;
+  // The changes of this part, by path.
+  repeated TimeLapseChange changes = 5;
+  // Set on the last part of a frame.
+  bool frame_end = 6;
+  // The frame's place, from 1 to frames, and how many frames there are.
+  int64 frame = 7;
+  int64 frames = 8;
+  // Set on the last message.
+  bool done = 9;
+}
+
+// StreamActivityRequest is the input of StreamActivity.
+message StreamActivityRequest {
+  // The repository id or name. Optional when the lake has one repository.
+  string repo = 1;
+  // A full commit id to walk from; Resolve gives it.
+  string commit = 2;
+  // Files or directories, at most 1000. None is the root alone.
+  repeated string paths = 3;
+  // As in GetActivity.
+  string bucket = 4;
+  google.protobuf.Timestamp since = 5;
+  google.protobuf.Timestamp until = 6;
+}
+
+// StreamActivityResponse is the activity of one path of StreamActivity.
+message StreamActivityResponse {
+  string path = 1;
+  // The buckets with at least one commit, oldest first, as GetActivity answers.
+  repeated ActivityBucket buckets = 2;
+  // The paths sent so far, this one included, and how many were asked.
+  int64 sent = 3;
+  int64 total = 4;
+  // Set on the last message.
+  bool done = 5;
 }
 
 // GetCommitRequest is the input of GetCommit.
