@@ -9,16 +9,19 @@ import { timestampMs } from "@bufbuild/protobuf/wkt";
 import { cn } from "@inorbithr/ui/frame/cn";
 import {
   Building2,
+  Check,
   ChevronDown,
   ChevronRight,
   Code,
   Database,
   File,
+  FolderGit2,
   GitCommitHorizontal,
   History,
   LayoutDashboard,
   PanelRight,
   Play,
+  Plus,
   Search,
   Settings,
   ShieldCheck,
@@ -43,6 +46,7 @@ import { useLoad } from "../api.ts";
 import { AhtoMark } from "../brand.tsx";
 import {
   formatCode,
+  overviewOf,
   parentsOf,
   parseCode,
   shortRef,
@@ -53,7 +57,7 @@ import {
 import { bytesText } from "../format.ts";
 import { ShellEnd, useNow } from "../pages.tsx";
 import { localStore } from "../local.ts";
-import { Dot, EYEBROW, Note, Pill } from "../parts.tsx";
+import { Dot, EYEBROW, Note, Pill, useDismiss } from "../parts.tsx";
 import {
   commitOf,
   findFiles,
@@ -535,21 +539,101 @@ export function TopBar({
   );
 }
 
-/** The picker's look: a bordered button-height link to the lake's repositories. */
-export const PICKER =
-  "hover:bg-accent flex h-[30px] min-w-0 shrink items-center gap-2 rounded-lg border px-2.5 transition-colors";
+/** The picker's look: a bordered button-height control in the top bar. */
+const PICKER =
+  "hover:bg-accent aria-expanded:bg-accent flex h-[30px] min-w-0 shrink items-center gap-2 rounded-lg border px-2.5 transition-colors";
+
+/** The top bar's picker: `label` on a button that opens the lake's repositories (each to its Overview,
+ *  `current` ticked), then All repositories and, where the add dialog lives, Add repository. Both the
+ *  lake pages ("Local lake") and a repository's pages (its name and ref) use it. */
+export function RepoMenu({ label, current, onAdd }: { label: ReactNode; current?: string; onAdd?: () => void }) {
+  const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
+  const box = useDismiss(open, close);
+  const repos = useSourceLoad(listRepositories, "repos");
+  const ITEM =
+    "hover:bg-accent flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] [&>svg]:text-muted-foreground [&>svg]:size-3.5 [&>svg]:shrink-0";
+  return (
+    <div ref={box} className="relative min-w-0 shrink">
+      <button
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title="Repositories in this lake"
+        onClick={() => setOpen(!open)}
+        className={cn(PICKER, "max-w-full")}
+      >
+        {label}
+        <ChevronDown className={cn("text-muted-foreground size-3.5 shrink-0 transition-transform", open && "rotate-180")} />
+      </button>
+      {open ? (
+        <div
+          role="menu"
+          aria-label="Repositories in this lake"
+          className="bg-background absolute top-full left-0 z-50 mt-1.5 w-[min(20rem,calc(100vw-2rem))] rounded-xl border p-1 shadow-lg"
+        >
+          <p className={cn(EYEBROW, "px-2 pt-1.5 pb-1")}>Repositories in this lake</p>
+          {repos.error ? (
+            <p className="text-destructive px-2 py-1.5 text-[12.5px]">{repos.error}</p>
+          ) : !repos.data ? (
+            <p className="text-muted-foreground px-2 py-1.5 text-[12.5px]">Loading…</p>
+          ) : repos.data.length === 0 ? (
+            <p className="text-muted-foreground px-2 py-1.5 text-[12.5px]">No repositories yet.</p>
+          ) : (
+            <ul className="max-h-[50vh] overflow-y-auto">
+              {repos.data.map((r) => (
+                <li key={r.name}>
+                  <a role="menuitem" href={overviewOf(r.name)} aria-current={r.name === current || undefined} className={ITEM}>
+                    <Dot tone="ok" className="size-1.5" />
+                    <span className="min-w-0 flex-1 truncate font-medium">{shortName(r.name)}</span>
+                    {r.defaultBranch ? (
+                      <span className="text-muted-foreground font-mono text-[11px]">{shortRef(r.defaultBranch)}</span>
+                    ) : null}
+                    {r.name === current ? <Check /> : null}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="mt-1 border-t pt-1">
+            <a role="menuitem" href="#/code" className={ITEM}>
+              <FolderGit2 /> All repositories
+            </a>
+            {onAdd ? (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  close();
+                  onAdd();
+                }}
+                className={ITEM}
+              >
+                <Plus /> Add repository
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 function RepoPicker({ here, branch }: { here: At; branch?: string }) {
   return (
-    <a href="#/code" title="All repositories" className={PICKER}>
-      <Dot tone="ok" className="size-1.5" />
-      <span className="truncate text-[13px] font-semibold">{shortName(here.repo)}</span>
-      <span className="text-muted-foreground hidden truncate font-mono text-[12px] md:inline">
-        · {shortRef(here.ref || branch || "HEAD")}
-        {here.commit ? ` @ ${here.commit.slice(0, 7)}` : ""}
-      </span>
-      <ChevronDown className="text-muted-foreground size-3.5 shrink-0" />
-    </a>
+    <RepoMenu
+      current={here.repo}
+      label={
+        <>
+          <Dot tone="ok" className="size-1.5" />
+          <span className="truncate text-[13px] font-semibold">{shortName(here.repo)}</span>
+          <span className="text-muted-foreground hidden truncate font-mono text-[12px] md:inline">
+            · {shortRef(here.ref || branch || "HEAD")}
+            {here.commit ? ` @ ${here.commit.slice(0, 7)}` : ""}
+          </span>
+        </>
+      }
+    />
   );
 }
 

@@ -81,7 +81,10 @@ export function formatCode(r: CodeRoute): string {
 }
 
 /** The Query lens with `sql` in its box, run as it opens (Home's example questions). */
-export const sqlHref = (repo: string, sql: string) =>
+/** A repository's Overview at its default branch: where a repository name leads. */
+export const overviewOf = (repo: string) => formatCode({ view: "overview", repo, ref: "", path: "" });
+
+export const sqlHref =(repo: string, sql: string) =>
   `${formatCode({ view: "query", repo, ref: "", path: "" })}?sql=${encodeURIComponent(sql)}`;
 
 /** The SQL a `sqlHref` carries, from a hash such as `#/code/r/query/HEAD?sql=…`. */

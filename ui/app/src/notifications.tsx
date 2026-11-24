@@ -5,8 +5,9 @@
 // (ui/app/src/needs-you.tsx), so the same list feeds the bell and the NeedsYou strip (needs-you.tsx).
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Bell } from "lucide-react";
-import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useState } from "react";
 import { getGateway, useLoad, type Gateway } from "./api.ts";
+import { useDismiss } from "./parts.tsx";
 
 /** A step a person takes: a link, or a handler. */
 export type Act = { label: string; href?: string; onClick?: () => void };
@@ -76,24 +77,8 @@ export const useNotifications = () => useContext(Ctx);
 export function NotifyBell() {
   const { needs } = useNotifications();
   const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: PointerEvent) => {
-      if (!box.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    // A link in a row moves to its page; the panel closes with it.
-    const moved = () => setOpen(false);
-    addEventListener("pointerdown", away);
-    addEventListener("keydown", esc);
-    addEventListener("hashchange", moved);
-    return () => {
-      removeEventListener("pointerdown", away);
-      removeEventListener("keydown", esc);
-      removeEventListener("hashchange", moved);
-    };
-  }, [open]);
+  // A link in a row moves to its page; the panel closes with it.
+  const box = useDismiss(open, useCallback(() => setOpen(false), []));
   const n = needs.length;
   return (
     <div ref={box} className="relative">

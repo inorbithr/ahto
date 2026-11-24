@@ -714,6 +714,36 @@ Tests:
   `b-home-phone-light.png` (420 px, light), `b-help.png` (lands on Settings › About and system)
   and `b-history.png`.
 
+### Chunk 12: the top-bar picker opens the lake's repositories (2026-11-24)
+
+What was asked (owner, 2026-11-24, with a screenshot of the "Local lake" picker): clicking it does
+not open a dropdown of the repositories.
+
+What was found: both top-bar pickers were plain links to `#/code`. "Local lake" (lake.tsx) and the
+repository name with its ref (workbench.tsx) only changed page; neither had a menu.
+
+What was built:
+- `RepoMenu` in workbench.tsx is now the one top-bar picker. Its button opens a menu titled
+  "Repositories in this lake", filled from `listRepositories`.
+  - Each repository leads to its Overview, with its default branch; the open one is ticked.
+  - Below them: All repositories, and Add repository on the lake pages, where the add dialog lives.
+  - It closes on a click away, on Escape and on a page change.
+- Duplicates folded while building it:
+  - `useDismiss` (parts.tsx) holds the close-on-click-away, Escape and page-change behaviour. The
+    bell (notifications.tsx) had its own copy and now uses it.
+  - `overviewOf` moved from lake.tsx to code-route.ts, next to `formatCode`, so workbench.tsx can
+    use it without importing lake.tsx.
+  - `PICKER` is no longer exported; only `RepoMenu` uses it.
+
+Tests:
+- `tsc` is clean.
+- `mise run ui:check`: 48 pass.
+- `mise run ui:build` is green.
+- Shots, taken by clicking in the running app:
+  - `menu-lake-dark.png` and `menu-lake-phone-light.png` (390 px).
+  - `menu-repo-dark.png` and `menu-repo-phone-light.png`, reached through the menu's own link.
+  - `menu-add.png`: Add repository opens the dialog.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -1008,3 +1038,5 @@ move into Settings.
   grouped navigation, and About and system. Services, Self, Wide, Full and Help are removed and
   redirected. Root history is empty in the lake; the fix, and the RPCs for sync, remove, add and
   the update check, were asked of the backend session.
+- 2026-11-24: chunk 12: the top-bar picker (Local lake, or a repository's name) opens a menu of
+  the lake's repositories. The bell and the picker share one dismiss hook.

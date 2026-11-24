@@ -4,7 +4,28 @@
 // button follows sdk ui/src/app.tsx (not exported there).
 import { cn } from "@inorbithr/ui/frame/cn";
 import { initials } from "./format.ts";
-import { Component, type ErrorInfo, type ReactNode } from "react";
+import { Component, useEffect, useRef, type ErrorInfo, type ReactNode } from "react";
+
+/** A popover's closing: a press outside the returned box, Escape, or moving to another page closes it. */
+export function useDismiss<T extends HTMLElement = HTMLDivElement>(open: boolean, close: () => void) {
+  const box = useRef<T>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => {
+      if (!box.current?.contains(e.target as Node)) close();
+    };
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && close();
+    addEventListener("pointerdown", away);
+    addEventListener("keydown", esc);
+    addEventListener("hashchange", close);
+    return () => {
+      removeEventListener("pointerdown", away);
+      removeEventListener("keydown", esc);
+      removeEventListener("hashchange", close);
+    };
+  }, [open, close]);
+  return box;
+}
 
 /** The mono label above a panel or a table head. */
 export const EYEBROW = "text-muted-foreground font-mono text-[10.5px] tracking-[0.12em] uppercase";

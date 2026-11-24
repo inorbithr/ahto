@@ -9,7 +9,7 @@ import { Check, ChevronDown, Copy, FolderGit2, Layers, Plus, X } from "lucide-re
 import { cn } from "@inorbithr/ui/frame/cn";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useLoad } from "../api.ts";
-import { formatCode, shortRef, type Lens } from "../code-route.ts";
+import { formatCode, overviewOf, shortRef, type Lens } from "../code-route.ts";
 import { bytesText } from "../format.ts";
 import {
   busiest,
@@ -31,7 +31,7 @@ import {
   Finder,
   Kv,
   LakeDot,
-  PICKER,
+  RepoMenu,
   RightPanel,
   Sec,
   Shell,
@@ -44,7 +44,6 @@ import {
 } from "./workbench.tsx";
 
 const useRepos = () => useSourceLoad(listRepositories, "repos");
-export const overviewOf = (repo: string) => formatCode({ view: "overview", repo, ref: "", path: "" });
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
 const monthText = (ms: number) => new Date(ms).toLocaleDateString("en", { month: "long", year: "numeric", timeZone: "UTC" });
 
@@ -597,15 +596,17 @@ export function LensAtLake({ lens, title }: { lens: Lens | "history"; title: str
 
 // ── The shell ───────────────────────────────────────────────────────────────
 
-function LakePicker() {
-  return (
-    <a href="#/code" title="The repositories in this lake" className={PICKER}>
-      <Layers className="text-muted-foreground size-3.5 shrink-0" />
-      <span className="truncate text-[13px] font-semibold">Local lake</span>
-      <ChevronDown className="text-muted-foreground size-3.5 shrink-0" />
-    </a>
-  );
-}
+const LakePicker = () => (
+  <RepoMenu
+    onAdd={() => openAdd()}
+    label={
+      <>
+        <Layers className="text-muted-foreground size-3.5 shrink-0" />
+        <span className="truncate text-[13px] font-semibold">Local lake</span>
+      </>
+    }
+  />
+);
 
 /** ⌘K at the lake: a repository (to its Overview) or a page of the app. */
 function GoToPlace({ pages, repos, onClose }: { pages: RailItem[]; repos: Repository[]; onClose: () => void }) {

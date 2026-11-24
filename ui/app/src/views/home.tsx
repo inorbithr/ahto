@@ -7,13 +7,13 @@
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Building2, Database, GitBranch, Lock, Play, Plus, Shapes, ShieldCheck, TerminalSquare } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
-import { formatCode, sqlHref } from "../code-route.ts";
+import { formatCode, overviewOf, sqlHref } from "../code-route.ts";
 import { bytesText } from "../format.ts";
 import { commitsIn, hotSpotsOf, latestOf, peopleOf, sizeOf, totalsOf, type RepoLake } from "../lake-data.ts";
 import { Avatar, EYEBROW, Note } from "../parts.tsx";
 import { refreshSource } from "../source.ts";
 import { useReload } from "../pages.tsx";
-import { BTN, BTN_PRI, CHIP, Faces, RepoState, Seg, Spark, kindOf, openAdd, overviewOf, plural, useLake } from "./lake.tsx";
+import { BTN, BTN_PRI, CHIP, Faces, RepoState, Seg, Spark, kindOf, openAdd, plural, useLake } from "./lake.tsx";
 import { dayText, shortName } from "./workbench.tsx";
 
 /** A small public repository to try ahto on. */
