@@ -2,6 +2,7 @@ package p2p
 
 import (
 	"sync/atomic"
+	"time"
 
 	"github.com/libp2p/go-libp2p/core/control"
 	"github.com/libp2p/go-libp2p/core/network"
@@ -16,13 +17,16 @@ type Policy struct {
 	enabled   map[peer.ID]string // peer list entries that are on, with their names
 	disabled  map[peer.ID]string // peer list entries that are off
 	bootstrap map[peer.ID]bool
+	log       *Log // the membership log of a members network, else nil
 }
 
-// NewPolicy builds the policy of network n for the node self. Settings are validated
-// before, so ids that do not parse are skipped here.
-func NewPolicy(self peer.ID, n Network) *Policy {
+// NewPolicy builds the policy of network n for the node self, with the network's
+// membership log when it admits members (nil otherwise). Settings are validated before,
+// so ids that do not parse are skipped here.
+func NewPolicy(self peer.ID, n Network, l *Log) *Policy {
 	p := &Policy{
 		self:      self,
+		log:       l,
 		enabled:   map[peer.ID]string{},
 		disabled:  map[peer.ID]string{},
 		bootstrap: map[peer.ID]bool{},
@@ -46,9 +50,10 @@ func NewPolicy(self peer.ID, n Network) *Policy {
 	return p
 }
 
-// Allowed reports whether peer id may connect: never when the peer list disables it,
-// otherwise when the list enables it or it is a pinned bootstrap peer. Members of the
-// organization's log join this rule with chunk 2 of RFC 0008.
+// Allowed reports whether peer id may connect, in this order: the peer list disables it,
+// no; the list enables it, yes; the membership log names it, yes while it is live (a
+// revoked or expired member is out even when it is a pinned bootstrap peer); a pinned
+// bootstrap peer, yes. Anyone else, no.
 func (p *Policy) Allowed(id peer.ID) bool {
 	if id == p.self {
 		return true
@@ -56,16 +61,31 @@ func (p *Policy) Allowed(id peer.ID) bool {
 	if _, off := p.disabled[id]; off {
 		return false
 	}
-	_, on := p.enabled[id]
-	return on || p.bootstrap[id]
+	if _, on := p.enabled[id]; on {
+		return true
+	}
+	if p.log != nil {
+		if m, ok := p.log.Member(id); ok {
+			return m.Live(time.Now())
+		}
+	}
+	return p.bootstrap[id]
 }
 
-// Name is the peer list label of id, if it has one.
+// Name is the peer list label of id, else its name in the membership log.
 func (p *Policy) Name(id peer.ID) string {
 	if n, ok := p.enabled[id]; ok {
 		return n
 	}
-	return p.disabled[id]
+	if n, ok := p.disabled[id]; ok {
+		return n
+	}
+	if p.log != nil {
+		if m, ok := p.log.Member(id); ok {
+			return m.Name
+		}
+	}
+	return ""
 }
 
 // gater refuses every peer the current policy does not allow. Addresses are not

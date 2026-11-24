@@ -71,7 +71,11 @@ change. It:
 - starts both services.
 
 The binary and the UI are copied over first: the source with rsync and `go build` on the
-server, the UI dist from `ui/app`.
+server, the UI dist from `ui/app`. `scripts/deploy.sh <user@host>` does this after every
+change (owner, 2026-11-24: build locally, copy to the server, rebuild and restart): it sends
+the checkout, builds with cgo and the `duckdb_arrow` tag on the server, swaps the binary,
+restarts `ahto` and prints `systemctl is-active`. `UI=1` sends the built UI too. The host
+is an argument and is never written in the repository.
 
 The demo crawls run as the `ahto` user in the transient unit `ahto-crawl-demo`, one after
 another: linux, then go, then rust. Each one writes `/usr/bin/time -v` and the lake size

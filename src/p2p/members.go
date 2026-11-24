@@ -1,0 +1,494 @@
+package p2p
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/libp2p/go-libp2p/core/peer"
+)
+
+// Actions of a membership entry.
+const (
+	ActGenesis    = "genesis"    // entry 0: the network and its CA key
+	ActAdmit      = "admit"      // a peer joins, or its name, roles or expiry change
+	ActRevoke     = "revoke"     // a peer is out
+	ActDelegate   = "delegate"   // the CA lets another key sign entries
+	ActUndelegate = "undelegate" // the CA takes that back
+)
+
+// Roles a member can hold.
+const (
+	RoleMember    = "member"
+	RoleBootstrap = "bootstrap"
+	RoleRelay     = "relay"
+	RoleClient    = "client"
+)
+
+// Roles are the roles an admit entry may give.
+var Roles = []string{RoleMember, RoleBootstrap, RoleRelay, RoleClient}
+
+var (
+	// ErrFork is a validly signed entry that differs from the one this node holds at the
+	// same index. The node keeps its own chain; a fork means the CA key signed two
+	// histories and is an incident.
+	ErrFork = errors.New("p2p: fork in the membership log")
+	// ErrGap is an entry past the next index.
+	ErrGap = errors.New("p2p: the membership entries skip an index")
+	// ErrBadEntry is an entry that does not check: signature, signer, chain or content.
+	ErrBadEntry = errors.New("p2p: bad membership entry")
+)
+
+// signContext starts the bytes an entry signature covers, so the signature means nothing
+// anywhere else.
+const signContext = "ahto/members/v1\n"
+
+// Entry is one block of a network's membership log (atlas/rfc/0008).
+type Entry struct {
+	Index   uint64    `json:"index"`
+	Prev    string    `json:"prev"` // hex sha256 of the entry before, "" for genesis
+	Network string    `json:"network"`
+	Time    time.Time `json:"time"`
+	Action  string    `json:"action"`
+	Peer    string    `json:"peer,omitempty"`
+	Name    string    `json:"name,omitempty"`
+	Roles   []string  `json:"roles,omitempty"`
+	Expires time.Time `json:"expires,omitzero"`
+	Key     string    `json:"key,omitempty"` // genesis: the CA; delegate, undelegate: the admin key
+	Signer  string    `json:"signer"`        // ed25519:<base64>
+	Sig     []byte    `json:"sig,omitempty"` // over signContext + the entry without Sig
+}
+
+func (e Entry) signed() []byte {
+	e.Sig = nil
+	b, _ := json.Marshal(e) // a struct of plain fields always marshals
+	return append([]byte(signContext), b...)
+}
+
+func (e Entry) hash() string {
+	b, _ := json.Marshal(e)
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+func (e Entry) verify() error {
+	pub, err := ParseCA(e.Signer)
+	if err != nil {
+		return fmt.Errorf("signer: %w", err)
+	}
+	if !ed25519.Verify(pub, e.signed(), e.Sig) {
+		return errors.New("the signature does not match")
+	}
+	return nil
+}
+
+// Member is what the log says about one peer.
+type Member struct {
+	ID      peer.ID
+	Name    string
+	Roles   []string
+	Expires time.Time // zero: never
+	Revoked bool
+	Since   uint64 // the index of its latest admit or revoke
+}
+
+// Live reports whether the member may connect at now: admitted, not revoked, not
+// expired.
+func (m Member) Live(now time.Time) bool {
+	return !m.Revoked && (m.Expires.IsZero() || now.Before(m.Expires))
+}
+
+// Has reports whether the member holds role.
+func (m Member) Has(role string) bool { return slices.Contains(m.Roles, role) }
+
+// Log is a network's membership log: append-only, hash-chained and signed by the CA or a
+// key it delegated. It is safe for concurrent use.
+type Log struct {
+	mu      sync.RWMutex
+	network string
+	ca      string // ed25519:<base64>; from the config, else from the genesis
+	entries []Entry
+	hashes  []string
+	admins  map[string]bool
+	members map[peer.ID]*Member
+}
+
+// NewLog is an empty log of network. ca is the CA public key the genesis must carry; nil
+// takes the key of whatever genesis comes first, which only the admin tools do.
+func NewLog(network string, ca ed25519.PublicKey) *Log {
+	l := &Log{network: network, admins: map[string]bool{}, members: map[peer.ID]*Member{}}
+	if ca != nil {
+		l.ca = FormatCA(ca)
+	}
+	return l
+}
+
+// FormatCA writes a public key the way the config and the log hold it.
+func FormatCA(pub ed25519.PublicKey) string {
+	return "ed25519:" + base64.StdEncoding.EncodeToString(pub)
+}
+
+// PublicCA is the "ed25519:<base64>" public key of a private key.
+func PublicCA(key crypto.PrivKey) (string, error) {
+	raw, err := key.GetPublic().Raw()
+	if err != nil {
+		return "", err
+	}
+	if key.Type() != crypto.Ed25519 || len(raw) != ed25519.PublicKeySize {
+		return "", errors.New("p2p: the CA key is not ed25519")
+	}
+	return FormatCA(raw), nil
+}
+
+// Network is the log's network id.
+func (l *Log) Network() string { return l.network }
+
+// CA is the CA public key: the one the log was opened with, else its genesis key.
+func (l *Log) CA() string {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.ca
+}
+
+// Len is the number of entries.
+func (l *Log) Len() uint64 {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return uint64(len(l.entries))
+}
+
+// Head is the number of entries and the hash of the last one.
+func (l *Log) Head() (uint64, string) {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	if len(l.hashes) == 0 {
+		return 0, ""
+	}
+	return uint64(len(l.entries)), l.hashes[len(l.hashes)-1]
+}
+
+// Fingerprint is the hash of the genesis entry: the network's identity, the same on
+// every node that holds the same log.
+func (l *Log) Fingerprint() string {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	if len(l.hashes) == 0 {
+		return ""
+	}
+	return l.hashes[0]
+}
+
+func (l *Log) fingerprint() string {
+	if l == nil {
+		return ""
+	}
+	return l.Fingerprint()
+}
+
+func (l *Log) length() uint64 {
+	if l == nil {
+		return 0
+	}
+	return l.Len()
+}
+
+// Since returns a copy of the entries from index i on.
+func (l *Log) Since(i uint64) []Entry {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	if i >= uint64(len(l.entries)) {
+		return nil
+	}
+	return slices.Clone(l.entries[i:])
+}
+
+// Member is what the log says about id.
+func (l *Log) Member(id peer.ID) (Member, bool) {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	m, ok := l.members[id]
+	if !ok {
+		return Member{}, false
+	}
+	c := *m
+	c.Roles = slices.Clone(m.Roles)
+	return c, true
+}
+
+// Members are every peer the log names, revoked ones too, by name then id.
+func (l *Log) Members() []Member {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	out := make([]Member, 0, len(l.members))
+	for _, m := range l.members {
+		c := *m
+		c.Roles = slices.Clone(m.Roles)
+		out = append(out, c)
+	}
+	slices.SortFunc(out, func(a, b Member) int {
+		if c := strings.Compare(a.Name, b.Name); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID.String(), b.ID.String())
+	})
+	return out
+}
+
+// Append adds e when it is the next entry and checks. It returns false with no error for
+// an entry the log already holds, ErrFork for a different signed entry at an index it
+// holds, ErrGap for an entry past the next index, and ErrBadEntry for one that fails a
+// check.
+func (l *Log) Append(e Entry) (bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.append(e)
+}
+
+func (l *Log) append(e Entry) (bool, error) {
+	n := uint64(len(l.entries))
+	switch {
+	case e.Index < n:
+		if e.hash() == l.hashes[e.Index] {
+			return false, nil
+		}
+		// A copy that is not even signed by a key this log trusts is junk, not a fork.
+		if e.verify() != nil || !l.admins[e.Signer] {
+			return false, fmt.Errorf("%w: entry %d differs from ours and is not signed by an admin", ErrBadEntry, e.Index)
+		}
+		return false, fmt.Errorf("%w: entry %d (ours %s, theirs %s)", ErrFork, e.Index, short(l.hashes[e.Index]), short(e.hash()))
+	case e.Index > n:
+		return false, fmt.Errorf("%w: got %d, want %d", ErrGap, e.Index, n)
+	}
+	if err := l.check(e); err != nil {
+		return false, fmt.Errorf("%w %d: %v", ErrBadEntry, e.Index, err)
+	}
+	l.entries = append(l.entries, e)
+	l.hashes = append(l.hashes, e.hash())
+	l.apply(e)
+	return true, nil
+}
+
+func short(h string) string { return h[:min(12, len(h))] }
+
+// check says why e cannot be the next entry. The caller holds the lock.
+func (l *Log) check(e Entry) error {
+	if e.Network != l.network {
+		return fmt.Errorf("network %q, this log is %q", e.Network, l.network)
+	}
+	prev := ""
+	if e.Index > 0 {
+		prev = l.hashes[e.Index-1]
+	}
+	if e.Prev != prev {
+		return fmt.Errorf("prev %s does not match %s", short(e.Prev), short(prev))
+	}
+	if e.Time.IsZero() {
+		return errors.New("no time")
+	}
+	if (e.Index == 0) != (e.Action == ActGenesis) {
+		return errors.New("the genesis is entry 0, and only entry 0")
+	}
+	switch e.Action {
+	case ActGenesis:
+		if _, err := ParseCA(e.Key); err != nil {
+			return fmt.Errorf("genesis key: %w", err)
+		}
+		if e.Signer != e.Key {
+			return errors.New("the genesis is signed by its own key")
+		}
+		if l.ca != "" && e.Key != l.ca {
+			return errors.New("the genesis names another CA than this node's config")
+		}
+	case ActAdmit, ActRevoke:
+		if !l.admins[e.Signer] {
+			return errors.New("the signer is not the CA or a key it delegated")
+		}
+		if _, err := peer.Decode(e.Peer); err != nil {
+			return fmt.Errorf("peer %q: %w", e.Peer, err)
+		}
+		for _, r := range e.Roles {
+			if !slices.Contains(Roles, r) {
+				return fmt.Errorf("role %q is not one of %v", r, Roles)
+			}
+		}
+	case ActDelegate, ActUndelegate:
+		if e.Signer != l.ca {
+			return errors.New("only the CA delegates")
+		}
+		if _, err := ParseCA(e.Key); err != nil {
+			return fmt.Errorf("admin key: %w", err)
+		}
+		if e.Key == l.ca {
+			return errors.New("the CA cannot delegate to or from itself")
+		}
+	default:
+		return fmt.Errorf("action %q", e.Action)
+	}
+	return e.verify()
+}
+
+// apply records a checked entry. The caller holds the lock.
+func (l *Log) apply(e Entry) {
+	switch e.Action {
+	case ActGenesis:
+		l.ca = e.Key
+		l.admins[e.Key] = true
+	case ActDelegate:
+		l.admins[e.Key] = true
+	case ActUndelegate:
+		delete(l.admins, e.Key)
+	case ActAdmit:
+		id, _ := peer.Decode(e.Peer)
+		roles := slices.Clone(e.Roles)
+		if len(roles) == 0 {
+			roles = []string{RoleMember}
+		}
+		l.members[id] = &Member{ID: id, Name: e.Name, Roles: roles, Expires: e.Expires, Since: e.Index}
+	case ActRevoke:
+		id, _ := peer.Decode(e.Peer)
+		m, ok := l.members[id]
+		if !ok {
+			m = &Member{ID: id, Name: e.Name}
+			l.members[id] = m
+		}
+		m.Revoked, m.Since = true, e.Index
+	}
+}
+
+// Add signs e with key as the next entry and appends it. Index, Prev, Network, Time and
+// Signer are filled here.
+func (l *Log) Add(key crypto.PrivKey, e Entry) (Entry, error) {
+	signer, err := PublicCA(key)
+	if err != nil {
+		return Entry{}, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e.Index = uint64(len(l.entries))
+	e.Prev = ""
+	if e.Index > 0 {
+		e.Prev = l.hashes[e.Index-1]
+	}
+	e.Network = l.network
+	if e.Time.IsZero() {
+		e.Time = time.Now().UTC().Truncate(time.Second)
+	}
+	e.Signer = signer
+	e.Sig = nil
+	if e.Sig, err = key.Sign(e.signed()); err != nil {
+		return Entry{}, err
+	}
+	if _, err := l.append(e); err != nil {
+		return Entry{}, err
+	}
+	return e, nil
+}
+
+// Merge appends the entries in order and returns how many were new. It stops at the
+// first entry that does not append.
+func (l *Log) Merge(entries []Entry) (int, error) {
+	added := 0
+	for _, e := range entries {
+		ok, err := l.Append(e)
+		if err != nil {
+			return added, err
+		}
+		if ok {
+			added++
+		}
+	}
+	return added, nil
+}
+
+// LogPath is the network's membership log file, <id>.members in Dir.
+func (s Settings) LogPath(n Network) string { return s.file(n.ID + ".members") }
+
+// CAKeyPath is where `ahto p2p ca init` keeps the CA key unless told otherwise,
+// <id>.ca.key in Dir. It belongs on the admin's machine only.
+func (s Settings) CAKeyPath(n Network) string { return s.file(n.ID + ".ca.key") }
+
+// ReadEntries reads a log file, one JSON entry per line. A missing file has no entries.
+func ReadEntries(path string) ([]Entry, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []Entry
+	sc := bufio.NewScanner(bytes.NewReader(b))
+	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
+	for line := 1; sc.Scan(); line++ {
+		if len(bytes.TrimSpace(sc.Bytes())) == 0 {
+			continue
+		}
+		var e Entry
+		if err := json.Unmarshal(sc.Bytes(), &e); err != nil {
+			return nil, fmt.Errorf("p2p: %s line %d: %w", path, line, err)
+		}
+		out = append(out, e)
+	}
+	return out, sc.Err()
+}
+
+// LoadLog reads the log of network at path, checking every entry. A missing file is an
+// empty log.
+func LoadLog(path, network string, ca ed25519.PublicKey) (*Log, error) {
+	entries, err := ReadEntries(path)
+	if err != nil {
+		return nil, err
+	}
+	l := NewLog(network, ca)
+	if _, err := l.Merge(entries); err != nil {
+		return nil, fmt.Errorf("p2p: %s: %w", path, err)
+	}
+	return l, nil
+}
+
+// Save writes the log to path, one JSON entry per line, through a temporary file so a
+// reader never sees half of it.
+func (l *Log) Save(path string) error {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	for _, e := range l.Since(0) {
+		if err := enc.Encode(e); err != nil {
+			return err
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(buf.Bytes()); err != nil {
+		_ = f.Close()
+		_ = os.Remove(f.Name())
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(f.Name())
+		return err
+	}
+	if err := os.Rename(f.Name(), path); err != nil {
+		_ = os.Remove(f.Name())
+		return err
+	}
+	return nil
+}

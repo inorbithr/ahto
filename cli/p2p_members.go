@@ -1,0 +1,408 @@
+package cli
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/libp2p/go-libp2p/core/peer"
+	ucli "github.com/urfave/cli/v3"
+
+	"github.com/0x19/ahto/src/p2p"
+)
+
+// The membership commands (atlas/rfc/0008, chunk 2). The CA key stays on the admin's
+// machine: ca init, admit and revoke sign entries into the local log file, publish hands
+// the file to the bootstrap peers, and every node passes it on.
+
+var caKeyFlag = &ucli.StringFlag{Name: "ca-key", Usage: "the CA key file (default: <id>.ca.key in p2p.dir)"}
+
+func p2pCACommand(network ucli.Flag) *ucli.Command {
+	return &ucli.Command{
+		Name:  "ca",
+		Usage: "the network's CA key, which signs the membership log",
+		Commands: []*ucli.Command{{
+			Name:   "init",
+			Usage:  "make the CA key and the log's first entry, once, and print the ca line for every node's config",
+			Flags:  []ucli.Flag{network, caKeyFlag},
+			Action: p2pCAInit,
+		}},
+	}
+}
+
+func p2pAdmitCommand(network ucli.Flag) *ucli.Command {
+	return &ucli.Command{
+		Name:      "admit",
+		Usage:     "sign a peer into the membership log, or change its name, roles or expiry",
+		ArgsUsage: "<peer id>",
+		Flags: []ucli.Flag{
+			network, caKeyFlag,
+			&ucli.StringFlag{Name: "name", Usage: "a label for logs and status"},
+			&ucli.StringSliceFlag{Name: "role", Usage: "member, bootstrap, relay or client; repeat for several (default member)"},
+			&ucli.StringFlag{Name: "expires", Usage: "when the membership ends: a duration (720h), days (30d), a date (2027-01-31) or RFC 3339"},
+		},
+		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			expires, err := parseExpires(cmd.String("expires"), time.Now())
+			if err != nil {
+				return err
+			}
+			return p2pSign(ctx, cmd, p2p.Entry{
+				Action: p2p.ActAdmit, Name: cmd.String("name"), Roles: cmd.StringSlice("role"), Expires: expires,
+			})
+		},
+	}
+}
+
+func p2pRevokeCommand(network ucli.Flag) *ucli.Command {
+	return &ucli.Command{
+		Name:      "revoke",
+		Usage:     "sign a peer out of the membership log; nodes close its connections as the entry reaches them",
+		ArgsUsage: "<peer id>",
+		Flags:     []ucli.Flag{network, caKeyFlag},
+		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			return p2pSign(ctx, cmd, p2p.Entry{Action: p2p.ActRevoke})
+		},
+	}
+}
+
+func p2pNetworkCommand(network ucli.Flag) *ucli.Command {
+	return &ucli.Command{
+		Name:   "network",
+		Usage:  "print the network's membership log on this machine: its CA, fingerprint and members",
+		Flags:  []ucli.Flag{network},
+		Action: p2pShowNetwork,
+	}
+}
+
+func p2pPublishCommand(network ucli.Flag) *ucli.Command {
+	return &ucli.Command{
+		Name:  "publish",
+		Usage: "hand the local membership log to the bootstrap peers, or to --to; they pass it on",
+		Flags: []ucli.Flag{
+			network,
+			&ucli.StringSliceFlag{Name: "to", Usage: "a peer's multiaddress ending in /p2p/<peer id>; repeat for several (default: the network's bootstrap)"},
+		},
+		Action: p2pPublish,
+	}
+}
+
+func p2pPSKCommand(network ucli.Flag) *ucli.Command {
+	return &ucli.Command{
+		Name:  "psk",
+		Usage: "make a pre-shared key file for the network, once; only nodes that hold it can connect (TCP only)",
+		Flags: []ucli.Flag{
+			network,
+			&ucli.StringFlag{Name: "out", Usage: "where to write it (default: the network's psk_file, else <id>.psk in p2p.dir)"},
+		},
+		Action: p2pPSK,
+	}
+}
+
+// p2pCAInit makes the CA key and the genesis entry. Run again it changes nothing and
+// prints the same.
+func p2pCAInit(ctx context.Context, cmd *ucli.Command) error {
+	s, n, err := p2pNetwork(ctx, cmd)
+	if err != nil {
+		return err
+	}
+	keyPath := caKeyPath(cmd, s, n)
+	key, _, err := p2p.LoadKey(keyPath, true)
+	if err != nil {
+		return err
+	}
+	ca, err := p2p.PublicCA(key)
+	if err != nil {
+		return err
+	}
+	if n.CA != "" && n.CA != ca {
+		return fmt.Errorf("p2p: the config's ca for network %s is %s, but the key at %s is %s", n.ID, n.CA, keyPath, ca)
+	}
+	logPath := s.LogPath(n)
+	l, err := p2p.LoadLog(logPath, n.ID, nil)
+	if err != nil {
+		return err
+	}
+	switch {
+	case l.Len() == 0:
+		if _, err := l.Add(key, p2p.Entry{Action: p2p.ActGenesis, Key: ca}); err != nil {
+			return err
+		}
+		if err := l.Save(logPath); err != nil {
+			return err
+		}
+	case l.CA() != ca:
+		return fmt.Errorf("p2p: the log at %s already starts with another CA, %s", logPath, l.CA())
+	}
+	_, err = fmt.Fprintf(cmd.Root().Writer, `network: %s
+ca: %s
+fingerprint: %s
+ca key: %s (keep it on this machine, or offline; it signs every member)
+log: %s
+
+Put the ca line in every node's config to let in the members of this log:
+  p2p:
+    networks:
+      - id: %s
+        ca: %s
+
+Then: ahto p2p admit <peer id> --name <label>, and ahto p2p publish.
+`, n.ID, ca, l.Fingerprint(), keyPath, logPath, n.ID, ca)
+	return err
+}
+
+// p2pSign signs e for the peer in the first argument into the local log.
+func p2pSign(ctx context.Context, cmd *ucli.Command, e p2p.Entry) error {
+	if cmd.Args().Len() != 1 {
+		return fmt.Errorf("p2p %s: give one peer id", cmd.Name)
+	}
+	id, err := peer.Decode(cmd.Args().First())
+	if err != nil {
+		return fmt.Errorf("p2p %s: peer id: %w", cmd.Name, err)
+	}
+	e.Peer = id.String()
+	s, n, err := p2pNetwork(ctx, cmd)
+	if err != nil {
+		return err
+	}
+	keyPath := caKeyPath(cmd, s, n)
+	key, err := loadCAKey(keyPath)
+	if err != nil {
+		return err
+	}
+	logPath := s.LogPath(n)
+	l, err := openLog(logPath, n)
+	if err != nil {
+		return err
+	}
+	if l.Len() == 0 {
+		return fmt.Errorf("p2p: no membership log at %s; run `ahto p2p ca init` first", logPath)
+	}
+	if e.Action == p2p.ActRevoke {
+		if m, ok := l.Member(id); ok {
+			e.Name = m.Name
+		}
+	}
+	added, err := l.Add(key, e)
+	if err != nil {
+		return err
+	}
+	if err := l.Save(logPath); err != nil {
+		return err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "entry %d: %s %s", added.Index, added.Action, added.Peer)
+	if added.Name != "" {
+		fmt.Fprintf(&b, " (%s)", added.Name)
+	}
+	if e.Action == p2p.ActAdmit {
+		m, _ := l.Member(id)
+		fmt.Fprintf(&b, ", roles %s, expires %s", strings.Join(m.Roles, ","), expiresText(m.Expires))
+	}
+	fmt.Fprintf(&b, "\nlog: %s, %d entries\n\nSend it out with `ahto p2p publish`, or SIGHUP a node that uses this log file.\n", logPath, l.Len())
+	_, err = fmt.Fprint(cmd.Root().Writer, b.String())
+	return err
+}
+
+// p2pShowNetwork prints the local log.
+func p2pShowNetwork(ctx context.Context, cmd *ucli.Command) error {
+	s, n, err := p2pNetwork(ctx, cmd)
+	if err != nil {
+		return err
+	}
+	logPath := s.LogPath(n)
+	l, err := openLog(logPath, n)
+	if err != nil {
+		return err
+	}
+	w := cmd.Root().Writer
+	if l.Len() == 0 {
+		_, err = fmt.Fprintf(w, "network: %s\nno membership log at %s\n", n.ID, logPath)
+		return err
+	}
+	_, head := l.Head()
+	fmt.Fprintf(w, "network: %s\nca: %s\nfingerprint: %s\nentries: %d, head %s\nlog: %s\n\n", n.ID, l.CA(), l.Fingerprint(), l.Len(), head, logPath)
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "NAME\tPEER\tROLES\tEXPIRES\tSTATE")
+	now := time.Now()
+	for _, m := range l.Members() {
+		state := "live"
+		switch {
+		case m.Revoked:
+			state = "revoked"
+		case !m.Live(now):
+			state = "expired"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", m.Name, m.ID, strings.Join(m.Roles, ","), expiresText(m.Expires), state)
+	}
+	return tw.Flush()
+}
+
+// p2pPublish starts a client node with this machine's node key for the network and
+// trades the log with each target. A target lets the publisher in when the publisher is
+// a live member of its log or on its peer list.
+func p2pPublish(ctx context.Context, cmd *ucli.Command) error {
+	s, n, err := p2pNetwork(ctx, cmd)
+	if err != nil {
+		return err
+	}
+	l, err := openLog(s.LogPath(n), n)
+	if err != nil {
+		return err
+	}
+	if l.Len() == 0 {
+		return fmt.Errorf("p2p: no membership log at %s; run `ahto p2p ca init` first", s.LogPath(n))
+	}
+	n.CA, n.Admission = l.CA(), p2p.AdmitMembers
+	to := cmd.StringSlice("to")
+	if len(to) == 0 {
+		to = n.Bootstrap
+	}
+	if len(to) == 0 {
+		return errors.New("p2p publish: the network has no bootstrap peers; give --to <multiaddress>")
+	}
+	targets := make([]peer.AddrInfo, len(to))
+	for i, a := range to {
+		ai, err := peer.AddrInfoFromString(a)
+		if err != nil {
+			return fmt.Errorf("p2p publish: %q: %w", a, err)
+		}
+		targets[i] = *ai
+	}
+	// The targets are bootstrap peers of this short-lived node, so its gater lets them in.
+	n.Bootstrap = to
+	s.Mode, s.Listen, s.Announce = p2p.ModeClient, nil, nil
+	s.NAT = p2p.NAT{PortMap: new(false), AutoNAT: new(false), HolePunching: new(false)}
+	nd, err := p2p.New(s, n)
+	if err != nil {
+		return err
+	}
+	defer nd.Close()
+	errs := nd.Publish(ctx, targets)
+	w := cmd.Root().Writer
+	ok := 0
+	for i, err := range errs {
+		if err != nil {
+			fmt.Fprintf(w, "%s: %v\n", targets[i].ID, err)
+			continue
+		}
+		ok++
+		fmt.Fprintf(w, "%s: ok\n", targets[i].ID)
+	}
+	length, head := l.Head()
+	fmt.Fprintf(w, "log: %d entries, head %s, fingerprint %s\n", length, head, l.Fingerprint())
+	if ok == 0 {
+		return fmt.Errorf("p2p publish: no peer took the log: %w", errors.Join(errs...))
+	}
+	return nil
+}
+
+// p2pPSK writes a new libp2p pre-shared key file and never overwrites one.
+func p2pPSK(ctx context.Context, cmd *ucli.Command) error {
+	s, n, err := p2pNetwork(ctx, cmd)
+	if err != nil {
+		return err
+	}
+	path := cmd.String("out")
+	if path == "" {
+		path = s.PSKPath(n)
+	}
+	if path == "" {
+		path = filepath.Join(s.Dir, n.ID+".psk")
+	}
+	b := make([]byte, 32)
+	_, _ = rand.Read(b) // crypto/rand.Read never fails
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("p2p: %s already exists; every node must hold the same key, so it is not replaced", path)
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(f, "/key/swarm/psk/1.0.0/\n/base16/\n%s\n", hex.EncodeToString(b)); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(cmd.Root().Writer, `psk: %s
+Copy it to every node of network %s over a safe channel, and set in each config:
+  p2p:
+    networks:
+      - id: %s
+        psk_file: %s
+A psk works over TCP only: listen and bootstrap addresses must be tcp.
+`, path, n.ID, n.ID, path)
+	return err
+}
+
+func caKeyPath(cmd *ucli.Command, s p2p.Settings, n p2p.Network) string {
+	if p := cmd.String("ca-key"); p != "" {
+		return p
+	}
+	return s.CAKeyPath(n)
+}
+
+func loadCAKey(path string) (crypto.PrivKey, error) {
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("p2p: no CA key at %s; run `ahto p2p ca init` there, or give --ca-key", path)
+	}
+	key, _, err := p2p.LoadKey(path, false)
+	return key, err
+}
+
+// openLog reads the local log, checked against the config's ca when it has one.
+func openLog(path string, n p2p.Network) (*p2p.Log, error) {
+	var ca []byte
+	if n.CA != "" {
+		var err error
+		if ca, err = p2p.ParseCA(n.CA); err != nil {
+			return nil, err
+		}
+	}
+	return p2p.LoadLog(path, n.ID, ca)
+}
+
+// parseExpires reads --expires relative to now: a Go duration, a number of days
+// ("30d"), a date or an RFC 3339 time. Empty is never.
+func parseExpires(v string, now time.Time) (time.Time, error) {
+	if v == "" {
+		return time.Time{}, nil
+	}
+	if d, ok := strings.CutSuffix(v, "d"); ok {
+		if days, err := strconv.Atoi(d); err == nil && days > 0 {
+			return now.UTC().Add(time.Duration(days) * 24 * time.Hour).Truncate(time.Second), nil
+		}
+	}
+	if d, err := time.ParseDuration(v); err == nil && d > 0 {
+		return now.UTC().Add(d).Truncate(time.Second), nil
+	}
+	if t, err := time.Parse(time.DateOnly, v); err == nil {
+		return t, nil
+	}
+	if t, err := time.Parse(time.RFC3339, v); err == nil {
+		return t.UTC(), nil
+	}
+	return time.Time{}, fmt.Errorf("--expires %q: give a duration (720h), days (30d), a date (2027-01-31) or RFC 3339", v)
+}
+
+func expiresText(t time.Time) string {
+	if t.IsZero() {
+		return "never"
+	}
+	return t.UTC().Format(time.RFC3339)
+}

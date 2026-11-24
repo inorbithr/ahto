@@ -438,6 +438,7 @@ Example files for each node kind, checked by a test that loads and validates the
      - an expired member is refused;
      - a forged signature, a wrong previous hash and a fork are each refused;
      - a node that has only its bootstrap pins fetches the log and then admits others.
+   - Built 2026-11-24, see below.
 3. **Discovery and self-awareness.**
    - Build:
      - the private DHT with filters and a saved routing table;
@@ -507,7 +508,7 @@ Found while building:
 Decided:
 
 - `admission: members` is refused by `Validate` until the membership log exists, so no
-  network quietly runs open or list-only when it was meant to check members.
+  network quietly runs open or list-only when it was meant to check members. (Chunk 2 built the log; see below.)
 - One network per node for now, as the design says.
 - No authentication on the gateway is unchanged; the P2P port is gated by peer ID only.
 
@@ -519,6 +520,99 @@ and every validation error. The binary from `scripts/build.sh` ran `ahto p2p ini
 
 Not built yet: the membership log and CA commands (chunk 2), the DHT, AutoNAT reporting,
 relay use, `ahto p2p status` and the gateway service (chunk 3), the user docs (chunk 4).
+
+## Built: chunk 2 (2026-11-24)
+
+Asked: the owner, 2026-11-24, "ok now lets continue with P2P locally you build, scp files on
+the server and rebuild/restart that's the process for now". Chunk 2 is the membership log
+of the design above, its commands, the gate that reads it and the protocol that spreads it.
+
+What was built:
+
+- `src/p2p/members.go`: the log.
+  - An append-only file of JSON lines, `<id>.members` in `p2p.dir`, one entry per line.
+  - Each entry holds its index, the sha256 of the entry before (`prev`), a time, an action
+    (`genesis`, `admit`, `revoke`, `delegate`, `undelegate`), the peer, a name, roles
+    (`member`, `bootstrap`, `relay`, `client`) and an expiry.
+  - Each entry is signed with ed25519 over `ahto/members/v1\n` and the entry's JSON without
+    the signature, by the CA or a key the CA delegated.
+  - The network's fingerprint is the hash of the genesis entry, so two logs with the same CA
+    but another history do not mix.
+  - `Append` takes only the next entry and says why it refuses one: `ErrFork` (another
+    entry at that index), `ErrGap` (an index ahead), `ErrBadEntry` (a bad signature, a
+    wrong `prev`, an unknown role or action, a stranger's key).
+- `src/p2p/gater.go`: the policy reads the log. In order: a peer the list disables, no; one
+  the list enables, yes; a member in the log, yes while it is live (a revoked or expired
+  member is out even when it is a pinned bootstrap peer); a pinned bootstrap peer, yes.
+- `src/p2p/sync.go`: the protocol `/ahto/<id>/members/1.0.0`.
+  - Both sides send their length and head hash, then the entries the other lacks, then an
+    end mark.
+  - Each side appends what it got, writes the log file, and only then sends a result (how
+    many entries it took, or why it refused them).
+  - So `publish` reports ok only when the entries are on the peer's disk, and a refusal comes
+    back as "the peer refused our entries: ...".
+- `src/p2p/node.go`:
+  - A node syncs with each peer that connects.
+  - New entries are written, applied (connections the log no longer allows are closed) and
+    passed on to the other peers.
+  - SIGHUP takes in what an admin tool appended to the file.
+  - A timer closes members whose expiry passed.
+- `cli/p2p_members.go`:
+  - `ahto p2p ca init`: makes the CA key (`<id>.ca.key`) and the genesis entry, once, and
+    prints the `ca:` line for every node's config.
+  - `ahto p2p admit <peer id> [--name] [--role ...] [--expires 30d|720h|2027-01-31|RFC 3339]`
+    and `ahto p2p revoke <peer id>`: sign an entry into the local log.
+  - `ahto p2p network`: prints the CA, the fingerprint and the members with their state.
+  - `ahto p2p publish [--to <multiaddress> ...]`: starts a short-lived client node and
+    hands the log to the bootstrap peers, or to `--to`.
+  - `ahto p2p psk [--out]`: writes a libp2p pre-shared key file once and never replaces
+    one.
+- `psk_file` on a network: only nodes that hold the key can start a handshake. libp2p's
+  private networks work over TCP only, so a network with a psk listens on TCP alone by
+  default, and `Validate` refuses a QUIC listen or bootstrap address next to it.
+- `scripts/deploy.sh <user@host>`: sends this checkout to the demo server, builds there and
+  restarts the service (atlas/studies/0007-demo-server.md). The host is an argument and is
+  never written in the repository.
+
+Found while building:
+
+- `publish` returned before the receiver had taken the entries: the receiver's half-close
+  arrived before its append. Fixed with the end mark and the result message above.
+- Two exchanges with the same peer can run at once (the sync on connect and the one
+  `publish` starts). One takes the entry in memory; the other sees it as a duplicate. The
+  second could confirm before the first had written the file. Fixed: every exchange waits
+  for the file write, and a write is skipped when the file already holds every entry. Seen
+  as 1 failure in 4 runs of `TestMembers` on 2026-11-24, then 0 in 6.
+
+Decided:
+
+- The CA key stays where `ca init` ran. Nodes hold only the `ca:` public key in their config.
+- The first time, the bootstrap node must already let the publisher in: copy the log file
+  to it, or put the admin node in its peer list. After that, any live member can publish.
+- A node that has only the CA and its bootstrap pins fetches the log from them and writes it
+  to its own `p2p.dir`, so it can admit others after a restart without the bootstrap.
+- `admission: members` with a `ca` now validates; without a `ca` it is refused with the hint
+  to run `ahto p2p ca init`.
+
+Proof: `go test -race ./src/p2p/ ./cli/` on 2026-11-24, and `go test -race -count=6
+./src/p2p/` with no failure.
+
+- `TestLog`: a duplicate, a changed entry, a fork, a gap, an entry from another chain, a
+  wrong `prev`, a stranger's key, an unknown role, a revoke, an expiry, a save and load, and
+  a load with another CA.
+- `TestMembers`: B fetches the log from A, saves it, and lets in C, which knows only B; a
+  stranger and an expired member are refused; an entry added on A reaches C through B; a
+  revoke cuts B off A; an admin node publishes to A, and the entry is in A's memory and file
+  when `Publish` returns.
+- `TestPSK`: the same psk connects over TCP; a node without it cannot, even when the peer
+  list names it.
+- `TestP2PMembersCommands`: `ca init` twice, `admit` with roles and expiry, bad ids, roles
+  and expiries refused, `revoke`, `network` output, `publish` to a live node that started
+  from a copy of the log, `psk` once and refused the second time.
+- `TestParseExpires` and `TestSettings` for the psk and CA validation.
+
+Not built yet: the DHT, AutoNAT reporting, relay use, `ahto p2p status` and the gateway
+service (chunk 3), the user docs (chunk 4).
 
 ## Risks
 

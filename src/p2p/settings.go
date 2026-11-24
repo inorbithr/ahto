@@ -1,7 +1,7 @@
 // Package p2p is ahto's peer-to-peer node: a key per node, a closed network per
 // organization, several bootstrap peers, and a node that knows its own addresses
-// (atlas/rfc/0008). Nobody joins a network unless the node's config, or later the
-// organization's membership log, lets them in.
+// (atlas/rfc/0008). Nobody joins a network unless the node's peer list, or the
+// organization's signed membership log, lets them in.
 package p2p
 
 import (
@@ -27,7 +27,8 @@ const (
 	// AdmitList lets in only the peers enabled in the node's peer list and its pinned
 	// bootstrap peers.
 	AdmitList = "list"
-	// AdmitMembers also lets in live members of the organization's membership log.
+	// AdmitMembers also lets in live members of the organization's membership log, which
+	// the network's CA signs (members.go).
 	AdmitMembers = "members"
 )
 
@@ -40,7 +41,7 @@ type Settings struct {
 	Enabled bool `yaml:"enabled"`
 	// Mode is server (listens and answers) or client (dials out only). Default server.
 	Mode string `yaml:"mode"`
-	// Dir holds the node keys. Default $XDG_DATA_HOME/ahto/p2p, else
+	// Dir holds the node keys, the membership logs and the psk files. Default $XDG_DATA_HOME/ahto/p2p, else
 	// $HOME/.local/share/ahto/p2p.
 	Dir string `yaml:"dir"`
 	// Listen are the multiaddresses a server listens on. Default QUIC and TCP on
@@ -88,6 +89,10 @@ type Network struct {
 	// KeyFile is this node's key for the network, in Dir unless absolute. Default
 	// <id>.key. `ahto p2p init` makes it.
 	KeyFile string `yaml:"key_file"`
+	// PSKFile is a pre-shared key, in Dir unless absolute: only nodes that hold it can
+	// even start a handshake. It works over TCP only, so a network with it cannot listen
+	// on or dial QUIC. `ahto p2p psk` makes it. Optional.
+	PSKFile string `yaml:"psk_file"`
 	// Bootstrap are the peers dialed first, each a multiaddress ending in /p2p/<peer id>.
 	// They may connect unless the peer list disables them.
 	Bootstrap []string `yaml:"bootstrap"`
@@ -119,9 +124,10 @@ func (s *Settings) SetDefaults() {
 		s.Dir = DefaultDir()
 	}
 	if len(s.Listen) == 0 && s.Mode == ModeServer {
-		s.Listen = []string{
-			fmt.Sprintf("/ip4/0.0.0.0/udp/%d/quic-v1", DefaultPort),
-			fmt.Sprintf("/ip4/0.0.0.0/tcp/%d", DefaultPort),
+		s.Listen = []string{fmt.Sprintf("/ip4/0.0.0.0/tcp/%d", DefaultPort)}
+		// A psk works over TCP only, so a network with one listens on TCP alone.
+		if !slices.ContainsFunc(s.Networks, func(n Network) bool { return n.PSKFile != "" }) {
+			s.Listen = append([]string{fmt.Sprintf("/ip4/0.0.0.0/udp/%d/quic-v1", DefaultPort)}, s.Listen...)
 		}
 	}
 	on := func(b **bool) {
@@ -177,6 +183,19 @@ func (s Settings) KeyPath(n Network) string {
 	if f == "" {
 		f = n.ID + ".key"
 	}
+	return s.file(f)
+}
+
+// PSKPath is the network's psk_file in Dir unless absolute, or "" when it has none.
+func (s Settings) PSKPath(n Network) string {
+	if n.PSKFile == "" {
+		return ""
+	}
+	return s.file(n.PSKFile)
+}
+
+// file is f in Dir, or f itself when it is absolute.
+func (s Settings) file(f string) string {
 	if filepath.IsAbs(f) {
 		return f
 	}
@@ -222,11 +241,8 @@ func (s Settings) Validate() error {
 			bad(fmt.Sprintf("listen[%d]", i), "%v", err)
 			continue
 		}
-		if _, err := m.ValueForProtocol(ma.P_QUIC_V1); err == nil {
-			quic = true
-		}
+		quic = quic || isQUIC(m)
 	}
-	_ = quic // pnet (psk_file) arrives with chunk 2 and is refused with QUIC.
 	for i, a := range s.Announce {
 		if _, err := ma.NewMultiaddr(a); err != nil {
 			bad(fmt.Sprintf("announce[%d]", i), "%v", err)
@@ -253,9 +269,9 @@ func (s Settings) Validate() error {
 		switch n.Admit() {
 		case AdmitList:
 		case AdmitMembers:
-			// The membership log is chunk 2 of the RFC; until then a members network
-			// would quietly admit only the list, so it is refused.
-			bad(f+".admission", "members needs the membership log, which is not built yet; use list")
+			if n.CA == "" {
+				bad(f+".ca", "admission members needs the network's CA key; `ahto p2p ca init` prints it")
+			}
 		default:
 			bad(f+".admission", "%q is not list or members", n.Admission)
 		}
@@ -265,9 +281,17 @@ func (s Settings) Validate() error {
 			}
 		}
 		for j, b := range n.Bootstrap {
-			if _, err := peer.AddrInfoFromString(b); err != nil {
+			ai, err := peer.AddrInfoFromString(b)
+			if err != nil {
 				bad(fmt.Sprintf("%s.bootstrap[%d]", f, j), "%q needs a /p2p/<peer id> part: %v", b, err)
+				continue
 			}
+			if n.PSKFile != "" && slices.ContainsFunc(ai.Addrs, isQUIC) {
+				bad(fmt.Sprintf("%s.bootstrap[%d]", f, j), "psk_file works over TCP only; give a tcp address")
+			}
+		}
+		if n.PSKFile != "" && quic {
+			bad(f+".psk_file", "a psk works over TCP only; remove the quic listen addresses")
 		}
 		ids := map[peer.ID]bool{}
 		for j, p := range n.Peers {
@@ -283,6 +307,11 @@ func (s Settings) Validate() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func isQUIC(m ma.Multiaddr) bool {
+	_, err := m.ValueForProtocol(ma.P_QUIC_V1)
+	return err == nil
 }
 
 func validID(id string) bool {

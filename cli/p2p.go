@@ -84,6 +84,11 @@ func reloadPeers(ctx context.Context, nd *p2p.Node, id string) {
 	}
 	cut := nd.SetPeers(n)
 	log.Info().Str("network", id).Int("peer_list", len(n.Peers)).Int("disconnected", len(cut)).Msg("p2p: peer list reloaded")
+	if added, err := nd.ReloadLog(); err != nil {
+		log.Error().Err(err).Str("network", id).Int("added", added).Msg("p2p: SIGHUP: the membership log file does not load")
+	} else if added > 0 {
+		log.Info().Str("network", id).Int("added", added).Msg("p2p: membership log reloaded")
+	}
 }
 
 // P2PCommand returns the "p2p" command: the node key and peer ID of a network.
@@ -91,7 +96,7 @@ func P2PCommand() *ucli.Command {
 	network := &ucli.StringFlag{Name: "network", Usage: "the network id (default: the only one in p2p.networks)"}
 	return &ucli.Command{
 		Name:  "p2p",
-		Usage: "the peer-to-peer node: its key and peer ID (atlas/rfc/0008)",
+		Usage: "the peer-to-peer node: its key, peer ID and the network's members (atlas/rfc/0008)",
 		Commands: []*ucli.Command{
 			{
 				Name:  "init",
@@ -109,28 +114,45 @@ func P2PCommand() *ucli.Command {
 					return p2pKey(ctx, cmd, false)
 				},
 			},
+			p2pCACommand(network),
+			p2pAdmitCommand(network),
+			p2pRevokeCommand(network),
+			p2pNetworkCommand(network),
+			p2pPublishCommand(network),
+			p2pPSKCommand(network),
 		},
 	}
+}
+
+// p2pNetwork is the network named by --network: one in the config, or with a name not
+// in it yet, a network with defaults only, so a node can make keys and an admin can
+// start a log before the config is written.
+func p2pNetwork(ctx context.Context, cmd *ucli.Command) (p2p.Settings, p2p.Network, error) {
+	cfg, _ := config.FromContext[Settings](ctx)
+	s := cfg.P2P
+	id := cmd.String("network")
+	n, err := s.Network(id)
+	if err == nil {
+		return s, n, nil
+	}
+	if id == "" {
+		return s, n, err
+	}
+	s.Networks = []p2p.Network{{ID: id}}
+	s.SetDefaults()
+	if err := s.Validate(); err != nil {
+		return s, n, errors.Join(fmt.Errorf("p2p: network %q", id), err)
+	}
+	return s, s.Networks[0], nil
 }
 
 // p2pKey loads, or with create makes, the key of the network named by --network. A
 // network not in the config yet may be named, so a node can share its peer ID before
 // its config is written.
 func p2pKey(ctx context.Context, cmd *ucli.Command, create bool) error {
-	cfg, _ := config.FromContext[Settings](ctx)
-	s := cfg.P2P
-	id := cmd.String("network")
-	n, err := s.Network(id)
+	s, n, err := p2pNetwork(ctx, cmd)
 	if err != nil {
-		if id == "" {
-			return err
-		}
-		s.Networks = []p2p.Network{{ID: id}}
-		s.SetDefaults()
-		if err := s.Validate(); err != nil {
-			return errors.Join(fmt.Errorf("p2p: network %q", id), err)
-		}
-		n = s.Networks[0]
+		return err
 	}
 	path := s.KeyPath(n)
 	_, pid, err := p2p.LoadKey(path, create)
@@ -144,7 +166,11 @@ func p2pKey(ctx context.Context, cmd *ucli.Command, create bool) error {
 	}
 	_, err = fmt.Fprintf(w, "network: %s\npeer id: %s\nkey: %s\n\nAdd it to another node's p2p.networks[].peers to let it in:\n  - id: %s\n    name: <a label>\n", n.ID, pid, path, pid)
 	if err == nil && s.Mode == p2p.ModeServer {
-		_, err = fmt.Fprintf(w, "\nOthers bootstrap from this node at its public address, for example:\n  /ip4/<public ip>/udp/%d/quic-v1/p2p/%s\n", p2p.DefaultPort, pid)
+		addr := fmt.Sprintf("/ip4/<public ip>/udp/%d/quic-v1/p2p/%s", p2p.DefaultPort, pid)
+		if n.PSKFile != "" {
+			addr = fmt.Sprintf("/ip4/<public ip>/tcp/%d/p2p/%s", p2p.DefaultPort, pid)
+		}
+		_, err = fmt.Fprintf(w, "\nOthers bootstrap from this node at its public address, for example:\n  %s\n", addr)
 	}
 	return err
 }

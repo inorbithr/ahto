@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/core/pnet"
 	rcmgr "github.com/libp2p/go-libp2p/p2p/host/resource-manager"
 	"github.com/libp2p/go-libp2p/p2p/muxer/yamux"
 	"github.com/libp2p/go-libp2p/p2p/net/connmgr"
@@ -30,6 +32,9 @@ import (
 // DialTimeout bounds each bootstrap dial.
 const DialTimeout = 15 * time.Second
 
+// EnforceEvery is how often a members node closes peers whose membership expired.
+const EnforceEvery = 30 * time.Second
+
 // Node is a running libp2p host in one network.
 type Node struct {
 	s     Settings
@@ -41,6 +46,15 @@ type Node struct {
 	mu    sync.Mutex
 	reach network.Reachability
 	boot  map[peer.ID]bool // bootstrap peers and whether the last dial answered
+
+	log    *Log       // the membership log, nil unless the network admits members
+	saveMu sync.Mutex // one writer of the log file at a time
+	saved  uint64     // entries in the log file as this node last wrote or read it; under saveMu
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup // syncs and the expiry ticker
+	lifeMu sync.Mutex     // closed and wg.Go, so no sync starts after Close waits
+	closed bool
 }
 
 // Status is what a node knows about itself.
@@ -53,24 +67,43 @@ type Status struct {
 	Reachability string         // unknown, public or private, from AutoNAT
 	Bootstrap    map[peer.ID]bool
 	Peers        int
+	Fingerprint  string // the membership log's genesis hash, "" without a log
+	LogLen       uint64 // entries in the membership log
 }
 
 // PeerInfo is one connected peer.
 type PeerInfo struct {
 	ID    peer.ID
-	Name  string // from the peer list
+	Name  string // from the peer list, else the membership log
 	Addrs []ma.Multiaddr
 }
 
 // New makes the host for network n with the node key from Dir; it listens at once and
-// dials nothing until Start.
+// dials nothing until Start. A members network loads its membership log from Dir, an
+// empty one when the file is missing: it fills from the bootstrap peers.
 func New(s Settings, n Network) (*Node, error) {
 	key, id, err := LoadKey(s.KeyPath(n), false)
 	if err != nil {
 		return nil, err
 	}
+	var l *Log
+	if n.Admit() == AdmitMembers {
+		ca, err := ParseCA(n.CA)
+		if err != nil {
+			return nil, fmt.Errorf("p2p: network %s ca: %w", n.ID, err)
+		}
+		if l, err = LoadLog(s.LogPath(n), n.ID, ca); err != nil {
+			return nil, err
+		}
+	}
+	var psk pnet.PSK
+	if path := s.PSKPath(n); path != "" {
+		if psk, err = LoadPSK(path); err != nil {
+			return nil, err
+		}
+	}
 	g := &gater{}
-	g.policy.Store(NewPolicy(id, n))
+	g.policy.Store(NewPolicy(id, n, l))
 
 	limits := rcmgr.NewFixedLimiter(rcmgr.DefaultLimits.AutoScale())
 	rm, err := rcmgr.NewResourceManager(limits, rcmgr.WithLimitPerSubnet(
@@ -87,7 +120,6 @@ func New(s Settings, n Network) (*Node, error) {
 	}
 	opts := []libp2p.Option{
 		libp2p.Identity(key),
-		libp2p.Transport(quic.NewTransport),
 		libp2p.Transport(tcp.NewTCPTransport),
 		libp2p.Security(noise.ID, noise.New),
 		libp2p.Security(tls.ID, tls.New),
@@ -97,6 +129,12 @@ func New(s Settings, n Network) (*Node, error) {
 		libp2p.ConnectionManager(cm),
 		libp2p.ProtocolVersion("/ahto/" + n.ID + "/1.0.0"),
 		libp2p.UserAgent("ahto"),
+	}
+	if psk != nil {
+		// libp2p's private networks work over TCP only; QUIC refuses them.
+		opts = append(opts, libp2p.PrivateNetwork(psk))
+	} else {
+		opts = append(opts, libp2p.Transport(quic.NewTransport))
 	}
 	if s.Mode == ModeClient {
 		opts = append(opts, libp2p.NoListenAddrs)
@@ -131,26 +169,224 @@ func New(s Settings, n Network) (*Node, error) {
 		_ = rm.Close()
 		return nil, fmt.Errorf("p2p: %w", err)
 	}
-	sub, err := h.EventBus().Subscribe(new(event.EvtLocalReachabilityChanged))
+	sub, err := h.EventBus().Subscribe([]any{
+		new(event.EvtLocalReachabilityChanged),
+		new(event.EvtPeerConnectednessChanged),
+	})
 	if err != nil {
 		_ = h.Close()
 		return nil, err
 	}
-	nd := &Node{s: s, n: n, h: h, g: g, sub: sub, done: make(chan struct{}), boot: map[peer.ID]bool{}}
+	ctx, cancel := context.WithCancel(context.Background())
+	nd := &Node{
+		s: s, n: n, h: h, g: g, sub: sub, done: make(chan struct{}), boot: map[peer.ID]bool{},
+		log: l, ctx: ctx, cancel: cancel,
+	}
+	if l != nil {
+		nd.saved = l.Len()
+		h.SetStreamHandler(MembersProtocol(n.ID), nd.handleSync)
+		nd.wg.Go(nd.expire)
+	}
 	go nd.watch()
 	return nd, nil
+}
+
+// LoadPSK reads a libp2p pre-shared key file (`ahto p2p psk` writes one).
+func LoadPSK(path string) (pnet.PSK, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("p2p: psk: %w", err)
+	}
+	defer f.Close()
+	psk, err := pnet.DecodeV1PSK(f)
+	if err != nil {
+		return nil, fmt.Errorf("p2p: psk %s: %w", path, err)
+	}
+	return psk, nil
 }
 
 func (nd *Node) watch() {
 	defer close(nd.done)
 	for e := range nd.sub.Out() {
-		if r, ok := e.(event.EvtLocalReachabilityChanged); ok {
+		switch e := e.(type) {
+		case event.EvtLocalReachabilityChanged:
 			nd.mu.Lock()
-			nd.reach = r.Reachability
+			nd.reach = e.Reachability
 			nd.mu.Unlock()
-			log.Info().Str("network", nd.n.ID).Str("reachability", r.Reachability.String()).Msg("p2p: reachability")
+			log.Info().Str("network", nd.n.ID).Str("reachability", e.Reachability.String()).Msg("p2p: reachability")
+		case event.EvtPeerConnectednessChanged:
+			// The side that dialed asks for the log, so each new connection syncs once.
+			if nd.log != nil && e.Connectedness == network.Connected && nd.dialed(e.Peer) {
+				nd.goSync(e.Peer)
+			}
 		}
 	}
+}
+
+// dialed reports whether this node opened a connection to id.
+func (nd *Node) dialed(id peer.ID) bool {
+	return slices.ContainsFunc(nd.h.Network().ConnsToPeer(id), func(c network.Conn) bool {
+		return c.Stat().Direction == network.DirOutbound
+	})
+}
+
+// goSync syncs the membership log with id in the background.
+func (nd *Node) goSync(id peer.ID) {
+	nd.lifeMu.Lock()
+	defer nd.lifeMu.Unlock()
+	if nd.closed {
+		return
+	}
+	nd.wg.Go(func() {
+		ctx, cancel := context.WithTimeout(nd.ctx, SyncTimeout)
+		defer cancel()
+		if _, _, err := nd.Sync(ctx, id); err != nil && nd.ctx.Err() == nil {
+			nd.syncFailed(id, err)
+		}
+	})
+}
+
+func (nd *Node) syncFailed(id peer.ID, err error) {
+	ev := log.Debug()
+	if errors.Is(err, ErrFork) {
+		// Two validly signed histories: the CA key signed both. Keep ours and say so.
+		ev = log.Error().Bool("incident", true)
+	} else if errors.Is(err, ErrBadEntry) || errors.Is(err, ErrGap) {
+		ev = log.Warn()
+	}
+	ev.Err(err).Str("network", nd.n.ID).Str("peer", id.String()).Msg("p2p: membership sync")
+}
+
+// Sync trades membership entries with the connected peer id and returns how many this
+// node sent and added. New entries are saved, applied and passed on to the other peers.
+func (nd *Node) Sync(ctx context.Context, id peer.ID) (sent, added int, err error) {
+	if nd.log == nil {
+		return 0, 0, errors.New("p2p: this network has no membership log")
+	}
+	st, err := nd.h.NewStream(ctx, id, MembersProtocol(nd.n.ID))
+	if err != nil {
+		return 0, 0, err
+	}
+	sent, added, err = exchange(st, nd.log, nd.saveLog)
+	if added > 0 {
+		nd.changed(id)
+	}
+	return sent, added, err
+}
+
+func (nd *Node) handleSync(st network.Stream) {
+	from := st.Conn().RemotePeer()
+	_, added, err := exchange(st, nd.log, nd.saveLog)
+	if added > 0 {
+		nd.changed(from)
+	}
+	if err != nil {
+		nd.syncFailed(from, err)
+	}
+}
+
+// changed runs after entries were added from peer from and saved: it closes peers the
+// log no longer allows and passes the entries on to every other connected peer.
+func (nd *Node) changed(from peer.ID) {
+	n, head := nd.log.Head()
+	log.Info().Str("network", nd.n.ID).Uint64("entries", n).Str("head", short(head)).Msg("p2p: membership log updated")
+	nd.enforce()
+	for _, id := range nd.h.Network().Peers() {
+		if id != from {
+			nd.goSync(id)
+		}
+	}
+}
+
+// saveLog writes the log file, first taking in what an admin tool appended to it. It
+// waits for a save in progress and skips the write when the file holds every entry, so
+// a caller that returns after it knows the log is on disk.
+func (nd *Node) saveLog() error {
+	nd.saveMu.Lock()
+	defer nd.saveMu.Unlock()
+	if nd.log.Len() == nd.saved {
+		return nil
+	}
+	path := nd.s.LogPath(nd.n)
+	if on, err := ReadEntries(path); err == nil {
+		_, _ = nd.log.Merge(on)
+	}
+	n := nd.log.Len()
+	if err := nd.log.Save(path); err != nil {
+		return err
+	}
+	nd.saved = n
+	return nil
+}
+
+// ReloadLog takes in what an admin tool appended to the log file, as on SIGHUP, and
+// returns how many entries were new.
+func (nd *Node) ReloadLog() (int, error) {
+	if nd.log == nil {
+		return 0, nil
+	}
+	entries, err := ReadEntries(nd.s.LogPath(nd.n))
+	if err != nil {
+		return 0, err
+	}
+	added, err := nd.log.Merge(entries)
+	if added > 0 {
+		nd.changed("")
+	}
+	return added, err
+}
+
+// Log is the membership log, nil unless the network admits members.
+func (nd *Node) Log() *Log { return nd.log }
+
+// expire closes peers whose membership ran out while they were connected.
+func (nd *Node) expire() {
+	t := time.NewTicker(EnforceEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-nd.ctx.Done():
+			return
+		case <-t.C:
+			nd.enforce()
+		}
+	}
+}
+
+// enforce closes the connections of every peer the current policy does not allow and
+// returns them.
+func (nd *Node) enforce() []peer.ID {
+	p := nd.g.policy.Load()
+	var cut []peer.ID
+	for _, id := range nd.h.Network().Peers() {
+		if !p.Allowed(id) {
+			_ = nd.h.Network().ClosePeer(id)
+			cut = append(cut, id)
+			log.Info().Str("network", nd.n.ID).Str("peer", id.String()).Msg("p2p: disconnected, no longer allowed")
+		}
+	}
+	return cut
+}
+
+// Publish dials each target and trades membership entries with it; the admin tools use
+// it to hand new entries to the bootstrap peers. It returns one error per target, nil
+// for the ones that took the log.
+func (nd *Node) Publish(ctx context.Context, targets []peer.AddrInfo) []error {
+	errs := make([]error, len(targets))
+	var wg sync.WaitGroup
+	for i, ai := range targets {
+		wg.Go(func() {
+			dctx, cancel := context.WithTimeout(ctx, DialTimeout+SyncTimeout)
+			defer cancel()
+			if err := nd.connect(dctx, ai); err != nil {
+				errs[i] = err
+				return
+			}
+			_, _, errs[i] = nd.Sync(dctx, ai.ID)
+		})
+	}
+	wg.Wait()
+	return errs
 }
 
 // Start dials every bootstrap peer at once and returns when each has answered or
@@ -232,6 +468,8 @@ func (nd *Node) Self() Status {
 		Reachability: reachName(nd.reach),
 		Bootstrap:    maps.Clone(nd.boot),
 		Peers:        len(nd.h.Network().Peers()),
+		Fingerprint:  nd.log.fingerprint(),
+		LogLen:       nd.log.length(),
 	}
 }
 
@@ -268,26 +506,22 @@ func (nd *Node) SetPeers(n Network) []peer.ID {
 		log.Warn().Str("network", nd.n.ID).Str("new", n.ID).Msg("p2p: the network id changed; restart to apply it")
 		return nil
 	}
-	p := NewPolicy(nd.h.ID(), n)
-	nd.g.policy.Store(p)
+	nd.g.policy.Store(NewPolicy(nd.h.ID(), n, nd.log))
 	nd.mu.Lock()
 	nd.n.Peers, nd.n.Bootstrap = n.Peers, n.Bootstrap
 	nd.mu.Unlock()
-	var cut []peer.ID
-	for _, id := range nd.h.Network().Peers() {
-		if !p.Allowed(id) {
-			_ = nd.h.Network().ClosePeer(id)
-			cut = append(cut, id)
-			log.Info().Str("network", nd.n.ID).Str("peer", id.String()).Msg("p2p: disconnected, no longer allowed")
-		}
-	}
-	return cut
+	return nd.enforce()
 }
 
 // Close stops the node.
 func (nd *Node) Close() error {
+	nd.lifeMu.Lock()
+	nd.closed = true
+	nd.lifeMu.Unlock()
+	nd.cancel()
 	err := nd.sub.Close()
 	err = errors.Join(err, nd.h.Close())
 	<-nd.done
+	nd.wg.Wait()
 	return err
 }

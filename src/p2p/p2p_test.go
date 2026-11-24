@@ -189,7 +189,15 @@ func TestSettings(t *testing.T) {
 		{func(s *Settings) { s.Networks = append(s.Networks, s.Networks[0]) }, "p2p.networks"},
 		{func(s *Settings) { s.Networks = nil }, "p2p.networks"},
 		{func(s *Settings) { s.Networks[0].Admission = "open" }, "p2p.networks[0].admission"},
-		{func(s *Settings) { s.Networks[0].Admission = AdmitMembers }, "p2p.networks[0].admission"},
+		{func(s *Settings) { s.Networks[0].Admission = AdmitMembers }, "p2p.networks[0].ca"},
+		{func(s *Settings) {
+			s.Networks[0].PSKFile = "acme.psk"
+			s.Listen = []string{"/ip4/0.0.0.0/udp/4100/quic-v1"}
+		}, "p2p.networks[0].psk_file"},
+		{func(s *Settings) {
+			s.Networks[0].PSKFile = "acme.psk"
+			s.Networks[0].Bootstrap = []string{"/ip4/192.0.2.1/udp/4100/quic-v1/p2p/" + good}
+		}, "p2p.networks[0].bootstrap[0]"},
 		{func(s *Settings) { s.Networks[0].CA = "rsa:AAAA" }, "p2p.networks[0].ca"},
 		{func(s *Settings) { s.Networks[0].Bootstrap = []string{"/ip4/192.0.2.1/tcp/4100"} }, "p2p.networks[0].bootstrap[0]"},
 		{func(s *Settings) { s.Networks[0].Peers = []Peer{{ID: "laptop"}} }, "p2p.networks[0].peers[0].id"},
@@ -202,12 +210,17 @@ func TestSettings(t *testing.T) {
 			t.Errorf("%s: %v", tc.field, err)
 		}
 	}
-	// With a CA and no admission, the network wants the membership log, which is refused
-	// until it is built.
+	// With a CA and no admission, the network admits the members of its log.
 	s = Settings{Networks: []Network{{ID: "acme", CA: "ed25519:" + strings.Repeat("A", 43) + "="}}}
 	s.SetDefaults()
-	if s.Networks[0].Admission != AdmitMembers || s.Validate() == nil {
+	if s.Networks[0].Admission != AdmitMembers || s.Validate() != nil {
 		t.Errorf("a CA network: %s %v", s.Networks[0].Admission, s.Validate())
+	}
+	// A psk network listens on TCP alone by default, since a psk works over TCP only.
+	s = Settings{Networks: []Network{{ID: "acme", PSKFile: "acme.psk"}}}
+	s.SetDefaults()
+	if len(s.Listen) != 1 || !strings.Contains(s.Listen[0], "/tcp/") || s.Validate() != nil {
+		t.Errorf("a psk network: %v %v", s.Listen, s.Validate())
 	}
 	s.Networks[0].Admission = AdmitList
 	if err := s.Validate(); err != nil {

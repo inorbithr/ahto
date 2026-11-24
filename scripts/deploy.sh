@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# deploy.sh sends this checkout to a server set up by demo-server.sh, builds ahto there and
+# restarts it (atlas/studies/0007-demo-server.md). The host is an argument, never written
+# in the repository.
+#
+#   scripts/deploy.sh root@<host>         source, build, restart ahto
+#   UI=1 scripts/deploy.sh root@<host>    the built UI in ui/app/dist too
+set -euo pipefail
+
+host=${1:?usage: scripts/deploy.sh <user@host>}
+cd "$(dirname "$0")/.."
+version="$(scripts/version.sh)"
+
+rsync -az --delete \
+	--exclude .git --exclude /dist --exclude /ahto --exclude /ui --exclude node_modules \
+	./ "$host:/opt/ahto/src/"
+
+if [[ ${UI:-} == 1 ]]; then
+	[[ -f ui/app/dist/index.html ]] || { echo "no ui/app/dist; build the UI first" >&2; exit 1; }
+	rsync -az --delete ui/app/dist/ "$host:/opt/ahto/ui/"
+fi
+
+ssh "$host" "set -e
+cd /opt/ahto/src
+CGO_ENABLED=1 go build -tags duckdb_arrow -trimpath -buildvcs=false \
+	-ldflags '-s -w -X main.version=$version' -o /usr/local/bin/ahto.new ./entrypoint
+mv /usr/local/bin/ahto.new /usr/local/bin/ahto
+systemctl restart ahto
+sleep 1
+systemctl is-active ahto
+/usr/local/bin/ahto --version"
