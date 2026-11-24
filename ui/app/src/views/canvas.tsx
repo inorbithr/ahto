@@ -62,6 +62,7 @@ import {
 } from "lucide-react";
 import {
   createContext,
+  Fragment,
   memo,
   useCallback,
   useContext,
@@ -89,6 +90,7 @@ import {
   dirOfId,
   edgesSql,
   firstLine,
+  splitSignature,
   FRAME_HEAD,
   FRAME_PAD,
   fileId,
@@ -1765,11 +1767,7 @@ function HelperCard(p: HelperProps) {
 
       {r.kind === "symbol" ? (
         <div className="space-y-1.5 px-3 pb-2">
-          {sym?.signature ? (
-            <pre className="bg-muted/50 line-clamp-3 rounded-md px-2 py-1 font-mono text-[11px] whitespace-pre-wrap" title={sym.signature}>
-              {sym.signature}
-            </pre>
-          ) : null}
+          {sym?.signature ? <Signature sig={sym.signature} /> : null}
           {doc ? <p className="text-muted-foreground line-clamp-2 text-[12px] leading-snug">{doc}</p> : null}
           <p className="text-muted-foreground text-[11.5px]" data-counts>
             Called by <b className="text-foreground font-medium">{n("callers")}</b> · Calls <b className="text-foreground font-medium">{n("resolved")}</b>
@@ -2019,6 +2017,58 @@ function OpenLinks({ href }: { href: string }) {
 
 /** Lines `from`–`to` of a file at the board's commit (at most `max`), coloured, with line numbers and
  *  every email address hidden. Shares readFile with the Code lens; the text stays in the browser. */
+/** A signature short enough to read on one line stays on one; a longer one shows a parameter per line. */
+const SIG_ONE_LINE = 56;
+
+/** A type that may wrap after a bracket, a dot or a comma first (`*SourceUnit[` `Node[` `ast_pb.`), mid-word only when it must. */
+const breakable = (t: string) =>
+  t.split(/(?<=[[(.,])/).map((bit, i) => (
+    <Fragment key={i}>
+      {i ? <wbr /> : null}
+      {bit}
+    </Fragment>
+  ));
+
+/**
+ * A function's signature, readable at any length: a short one as written; a long one cut into its
+ * parameters, a row each, the name in the foreground and its type muted, then what it returns. Long types
+ * wrap inside their column (under their name in a narrow box); nothing is clamped or cut, and it has no
+ * scroller of its own: the helper or the inspector around it scrolls.
+ */
+function Signature({ sig, className }: { sig: string; className?: string }) {
+  const parts = useMemo(() => (sig.length > SIG_ONE_LINE ? splitSignature(sig) : null), [sig]);
+  const frame = cn("bg-muted/50 rounded-md px-2.5 py-1.5 font-mono text-[11.5px] leading-[1.55]", className);
+  if (!parts || !parts.params.length)
+    return (
+      <pre className={cn(frame, "whitespace-pre-wrap [overflow-wrap:anywhere]")} title={sig} data-signature="line">
+        {sig.replace(/\s+/g, " ").trim()}
+      </pre>
+    );
+  return (
+    <div className={cn(frame, "@container")} title={sig} data-signature="params">
+      <div className="text-muted-foreground">(</div>
+      {/* Two columns when there is room; in a narrow box (a phone's sheet) each type goes under its name. */}
+      <dl className="grid grid-cols-1 gap-x-2.5 pl-3 @[18rem]:grid-cols-[auto_minmax(0,1fr)]">
+        {parts.params.map((q, i) => (
+          <Fragment key={i}>
+            <dt className={cn("text-foreground", !q.name && "hidden")}>{q.name}</dt>
+            <dd className={cn("text-muted-foreground [overflow-wrap:anywhere]", q.name ? "pl-3 @[18rem]:pl-0" : "@[18rem]:col-span-2")}>{breakable(q.type)}</dd>
+          </Fragment>
+        ))}
+      </dl>
+      <div className="[overflow-wrap:anywhere]">
+        <span className="text-muted-foreground">)</span>
+        {parts.results ? (
+          <>
+            <span className="text-muted-foreground"> → </span>
+            <span className="text-foreground">{breakable(parts.results)}</span>
+          </>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 function Peek({ repo, commit, path, from, to, max, box = "max-h-80" }: { repo: string; commit: string; path: string; from: number; to: number; max: number; box?: string }) {
   const f = useLoad(() => readFile(repo, commit, path), `${repo}\u0000${commit}\u0000${path}\u0000peek`);
   const text = f.data?.text;
@@ -2081,7 +2131,7 @@ function SymbolFacts(p: InspectorProps & { path: string; qual: string }) {
             ["Exported", sym ? (sym.exported ? "yes" : "no") : "…"],
           ]}
         />
-        {sym?.signature ? <pre className="bg-muted/50 mt-2.5 overflow-x-auto rounded-md px-2 py-1.5 font-mono text-[11.5px] whitespace-pre-wrap">{sym.signature}</pre> : null}
+        {sym?.signature ? <Signature sig={sym.signature} className="mt-2.5" /> : null}
         {sym?.doc ? <p className="text-muted-foreground mt-2 text-[12px] leading-relaxed whitespace-pre-line">{hideEmails(sym.doc).trim()}</p> : null}
       </Sec>
       <Sec title="Source" aside={<OpenLinks href={open} />}>

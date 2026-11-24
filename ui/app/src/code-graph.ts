@@ -648,6 +648,54 @@ export function copyTexts(id: string, line?: number): { name: string; path: stri
   return null;
 }
 
+/** A signature cut into its parameters, for showing a long one a parameter per line. */
+export type SignatureParts = { params: { name: string; type: string }[]; results: string };
+
+/**
+ * Cuts a signature as the lake keeps it into its parameters and its results: Go's
+ * `(unit *SourceUnit[Node[X]], fn Node[T], ) Node[T]` (the lake keeps no function name; a multi-line
+ * list ends in a comma), TypeScript's `(a: string): void`, Python's `(x: int = 3) -> str`. Commas inside
+ * brackets or generics do not cut. Null when it has no parameter list to cut.
+ */
+export function splitSignature(sig: string): SignatureParts | null {
+  const s = sig.replace(/\s+/g, " ").trim();
+  const open = s.indexOf("(");
+  if (open < 0) return null;
+  const params: string[] = [];
+  let depth = 0;
+  let from = open + 1;
+  let close = -1;
+  for (let i = open + 1; i < s.length && close < 0; i++) {
+    const c = s[i];
+    // `<` opens only a generic (`Array<T>`), not Go's `<-chan` or `chan<-`.
+    if (c === "(" || c === "[" || c === "{" || (c === "<" && /[\w$]/.test(s[i - 1] ?? "") && s[i + 1] !== "-")) depth++;
+    else if ((c === ")" || c === "]" || c === "}" || (c === ">" && s[i - 1] !== "=" && s[i - 1] !== "-")) && depth > 0) depth--;
+    else if (c === ")") close = i;
+    else if (c === "," && depth === 0) {
+      params.push(s.slice(from, i));
+      from = i + 1;
+    }
+  }
+  if (close < 0) return null;
+  params.push(s.slice(from, close));
+  const results = s
+    .slice(close + 1)
+    .trim()
+    .replace(/^(:|->|=>)\s*/, "");
+  return {
+    params: params
+      .map((p) => p.trim())
+      .filter(Boolean)
+      .map((p) => {
+        const typed = /^(\.{3}|\*{1,2})?([A-Za-z_$][\w$]*\??)\s*:\s*(.+)$/.exec(p);
+        if (typed) return { name: (typed[1] ?? "") + typed[2], type: typed[3] };
+        const named = /^([A-Za-z_][\w]*)\s+(\S.*)$/.exec(p);
+        return named ? { name: named[1], type: named[2] } : { name: "", type: p };
+      }),
+    results,
+  };
+}
+
 /** The first line of a doc comment, for a one-line summary. */
 export const firstLine = (doc: string) => doc.trim().split("\n")[0]?.trim() ?? "";
 

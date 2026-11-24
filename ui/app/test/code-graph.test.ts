@@ -30,6 +30,7 @@ import {
   removeItems,
   rollUp,
   sliceLines,
+  splitSignature,
   stepOf,
   symId,
   symbolsFrom,
@@ -292,6 +293,39 @@ test("a folder opens to its subfolders and the files worth a card", () => {
   // Capped, folders first.
   assert.equal(folderItems(["a.go", "b.go"], ["x", "y"], 3).length, 3);
   assert.deepEqual(folderItems([], []), []);
+});
+
+test("a long signature splits into its parameters, commas inside brackets kept", () => {
+  // InlineArray.Parse as the lake keeps it (solgo ast/inline_array.go): a multi-line list ending in a comma.
+  const parse = splitSignature(
+    "( unit *SourceUnit[Node[ast_pb.SourceUnit]], contractNode Node[NodeType], fnNode Node[NodeType], bodyNode *BodyNode,\n vDeclar *VariableDeclaration, expNode Node[NodeType], ctx *parser.InlineArrayContext, ) Node[NodeType]",
+  )!;
+  assert.deepEqual(
+    parse.params.map((p) => p.name),
+    ["unit", "contractNode", "fnNode", "bodyNode", "vDeclar", "expNode", "ctx"],
+  );
+  assert.equal(parse.params[0].type, "*SourceUnit[Node[ast_pb.SourceUnit]]");
+  assert.equal(parse.params[6].type, "*parser.InlineArrayContext");
+  assert.equal(parse.results, "Node[NodeType]");
+  assert.deepEqual(splitSignature("(key string, value string, sync bool) (m *Message, err error)")!.results, "(m *Message, err error)");
+  assert.deepEqual(splitSignature("()"), { params: [], results: "" });
+  assert.deepEqual(splitSignature("(m map[string]func(a, b int) error, ch <-chan int, out chan<- T)")!.params, [
+    { name: "m", type: "map[string]func(a, b int) error" },
+    { name: "ch", type: "<-chan int" },
+    { name: "out", type: "chan<- T" },
+  ]);
+  assert.deepEqual(splitSignature("(int, string)")!.params, [
+    { name: "", type: "int" },
+    { name: "", type: "string" },
+  ]);
+  const ts = splitSignature("<T>(items: Map<string, T>, ...rest: T[]): Promise<void>")!;
+  assert.deepEqual(ts.params, [
+    { name: "items", type: "Map<string, T>" },
+    { name: "...rest", type: "T[]" },
+  ]);
+  assert.equal(ts.results, "Promise<void>");
+  assert.equal(splitSignature("(self, x: int = 3) -> str")!.results, "str");
+  assert.equal(splitSignature("type Pair struct"), null);
 });
 
 test("on a phone the view moves so the node is not behind the helper's sheet", () => {

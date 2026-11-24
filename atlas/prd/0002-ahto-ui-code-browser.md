@@ -2018,6 +2018,44 @@ Tested (2026-11-24):
   - peerd opens to (root), its 11 folders and main.go and tools.go, with 2 import lines.
 - The helper probe (59 checks) and the canvas probe still pass at 1440 dark and 390 light.
 
+### Chunk 33: a long signature shows one parameter per line (2026-11-24)
+
+Asked (the owner, 2026-11-24, with a screenshot of the helper on solgo's `InlineArray.Parse`): "i have
+issues with this see the unit it's hard to really read it in this box..."
+
+Found (2026-11-24, the live lake and `sig-probe.mjs`):
+- The helper showed the signature in a `pre` clamped to 3 lines at 11px. `InlineArray.Parse`
+  (solgo `ast/inline_array.go:172–223`) has seven parameters. The first one alone,
+  `unit *SourceUnit[Node[ast_pb.SourceUnit]]`, filled a line, so most of the signature was cut off.
+- The lake stores a Go signature without the function name. A list that spans several lines is
+  collapsed to one line and keeps its trailing comma. TS and Python signatures keep their own forms.
+- The inspector showed the same text in its own box. No other signature renderer is in the UI.
+
+Decided:
+- A short signature (56 characters or less) stays on one line. A longer one is split into its
+  parameters: the name in the text colour and the type muted beside it, then `) → results`.
+- When the box is narrower than 18rem (the phone's bottom sheet), each type goes under its name, so
+  types do not break mid-word. A long type wraps after `[`, `(`, `.` or `,`.
+- The box has no height cap and no scroller of its own; the helper or sheet around it scrolls. The
+  full text stays in the tooltip.
+- The helper and the inspector use one `Signature` component.
+
+Built:
+- `src/code-graph.ts`: `splitSignature`. It counts brackets so the commas inside
+  `map[string]func(a, b int)` or `Map<string, T>` stay inside, and does not mistake Go's `<-chan`
+  for a generic. It reads `name type` (Go), `name: type` (TS, Python) and unnamed types.
+- `canvas.tsx`: `Signature`, used by the helper and by the inspector's `SymbolFacts`.
+
+Tested (2026-11-24):
+- tsc is clean. 149 unit tests pass, among them a new one for `splitSignature`: InlineArray.Parse,
+  several results, `()`, func and chan types, unnamed, TS generics and rest, Python `->`, and a non-
+  function.
+- `ui:check` and `keel-check` pass.
+- `sig-probe.mjs` (25 checks) at 1440 dark and 390 light: one row per parameter with all seven names,
+  the first type whole, the result shown, no sideways scroll, no scroll inside the box, 11.5px, no
+  email, the inspector the same, and no page errors.
+- The helper probe (59 checks) still passes.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -2367,3 +2405,4 @@ move into Settings.
 - 2026-11-24, chunk 30: the canvas's steps are browser history (mouse back and forward, Back and Forward, ⌘Z and ⌘⇧Z stay in the lens; a swipe no longer leaves for another page), Hand (H, default) and Pointer (V) tools with Space for a moment's hand, a keys sheet (?), O / Shift-O / ⌘-click open the code, the inspector shows a symbol's or file's source with line numbers and no emails, and the Explorer hides by its button, the top bar or ⌘B. 142 unit tests and the canvas probe pass in dark desktop and light phone.
 - 2026-11-24, chunk 31: clicking a node on the canvas opens a helper beside it (a bottom sheet on a phone) with what the lake knows (kind, exported, lines, signature, doc, called by / calls / outside) and what to do (Open code, Peek, Callers, Calls, Both, Copy name and path, Fit, Fold, Remove); Esc or X hides it, a click or right-click brings it back; caller and callee building and call loading are shared with the inspector. 147 unit tests, the helper probe (59 checks) and the canvas probe pass in dark desktop and light phone.
 - 2026-11-24, chunk 32: opening a folder on the canvas puts its subfolders on the board as well as its files, so a repository whose root holds only folders (golang/example) is no longer a few unlinked files; 148 unit tests and the probes pass.
+- 2026-11-24, chunk 33: a long signature in the helper and the inspector shows one parameter per line (name, then muted type; on a phone the type goes under its name) with its result, with no clamp and no scroll inside the box; short ones stay on one line. 149 unit tests, the signature probe (25 checks) and the helper probe pass in dark desktop and light phone.
