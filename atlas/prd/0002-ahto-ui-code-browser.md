@@ -520,6 +520,69 @@ Known gaps:
   its Views and Pinned sections, are not built.
 - Security, Canvas, City, Query and Ask have not had a pass against their design boards.
 
+### Chunk 9: collapsible inspector, folder inspector, indented code (2026-11-24, c1b95cd)
+
+Asked by the owner on 2026-11-24, relayed by the backend session (64c5d108). They reviewed the
+Code view on `golang/example` at 7f05d21, folder `gotypes`, and listed:
+- the inspector should collapse;
+- Upkeep should show real values;
+- the time bar was clipped at narrow widths;
+- the ref controls should be one group;
+- folders should get a full inspector.
+
+They also found that `gotypes/README.md` showed its tab-indented Go (`func RelativeTo(...)`) as
+prose.
+
+Found:
+- The renderer, ported from eye on 2026-11-23, knew only fences. It had no rule for CommonMark
+  4.4 indented code, so a tab or 4-space block became a paragraph.
+- The same gap is in eye's `ui/app/src/markdown.tsx` and in core's
+  `ui/console/src/components/lab/markdown.tsx` and `ui/chaos/src/components/markdown.tsx`. These
+  are duplicates of this renderer. They are reported, not changed here.
+- The "stray numbers beside the README" (2149, 13, 2660, 13, 12, 27, 22, 100) are the line counts
+  in the Explorer tree's column, for the `gotypes` files and then the root files. The README card
+  has no gutter. Nothing to fix.
+- The time bar's year label for a short first year (2015 has only December) was clipped to "2.".
+
+Built:
+- Inspector:
+  - It has a header row ("Inspector") with a close button.
+  - A toggle at the end of the top bar (shown at `xl`, the width where the inspector exists) and
+    ⌘J also toggle it.
+  - The state is kept in `localStore` under `ahto.workbench.inspector`, in try/catch, and is
+    open by default.
+  - Every view that is not a file (repository, folder, history) shows the Overview's side:
+    Lately, People and Upkeep. Upkeep is computed from the lake's commits (for example 18
+    commits, last active 2025-05, Not maintained).
+- Ref picker: one compact group of branch icon, ref input, short commit and Go. The separate
+  commit pill is gone.
+- Markdown:
+  - The renderer moved to `src/markdown-render.ts`, so node tests can load it without JSX or
+    CSS. `markdown.tsx` keeps the components and re-exports it.
+  - Indented code blocks: a run of lines indented by 4 spaces or a tab (after a blank line, not
+    inside a paragraph), with one indent stripped, inner blank lines kept and trailing ones
+    dropped. Each is coloured in the language `guessLang` reads.
+  - Inside a list item, the indent is counted from the item's text.
+- Time bar: a ResizeObserver measures the bars. A year's label shows only where its part of the
+  bar is at least 34 px wide. A short year keeps its tick and gets its number as a tooltip.
+
+Proof (2026-11-24):
+- `mise run ui:check`: 46 tests pass, among them 6 new ones in `test/markdown.test.ts`. They
+  cover a tab block, a 4-space block, an indented line inside a paragraph, list continuation
+  with "- " and "1. " plus a tab, code inside a list item, and an indented fence.
+- `mise run ui:build` is green.
+- Screenshots against the live lake, in the session's `scratchpad/shots/`:
+  - `readme-before.png` and `readme-after.png` (RelativeTo as prose, then as two GO blocks);
+  - `v2-folder-dark.png`, `v2-folder-light.png`, `v2-folder-collapsed-light.png` and
+    `v2-folder-narrow.png` at 1100 px;
+  - `timebar-900.png`;
+  - `gen-go.png`, `gomod.png`, `makefile.png`, `go-types-md.png` and `root-readme.png` (all
+    highlighted).
+
+Known gaps:
+- Below `xl` (1280 px) the inspector is hidden by design, so the toggle is hidden too.
+- The ref input shows the full SHA, cut off at the end. The short commit sits next to it.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -764,3 +827,6 @@ client and two reach it through the genkit and langchaingo plugins. Counts now m
   in the lake (reported to the backend).
 - 2026-11-23: chunk 8: File page (f7eb539) and Overview (3418221) matched to the design. The API
   server on :8080 predates b5d98c7 and f95be53, so per-file data waits for its restart.
+- 2026-11-24: server restarted by the owner; real data flows. Chunk 9 (c1b95cd) adds the
+  collapsible inspector (⌘J), the folder inspector, the one-group ref picker, indented code
+  blocks in Markdown and year labels that fit.
