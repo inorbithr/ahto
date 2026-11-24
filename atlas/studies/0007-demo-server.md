@@ -145,9 +145,44 @@ The publish or the abort removes the run's directory, so the file is cleaned up 
 On the server, `ahto storage derive` then rebuilt all 26,066,309 rows in 44 s at a
 4.4 GB peak.
 
-Verdict on the CPX42 (8 vCPU, 16 GB): enough to crawl the kernel in under an hour and
-golang/go in about 5 minutes. The derive fits with the cap at 4GB in
-`/etc/ahto/ahto.yaml` and the two-step sort.
+### Rust crawl (2026-11-24)
+
+`crawl https://github.com/rust-lang/rust` ran from 19:58:57Z to 20:11:53Z on the fixed
+build, into the same lake, in its own unit capped at 12 GB.
+
+| Stage | Result | Took |
+|---|---|---|
+| discover | 1 ref (main) | 1.2s |
+| fetch | 2,775,971 deltas resolved | 1m48s |
+| list | 3,592,096 objects | 9.1s |
+| read | 349,747 commits, 2,028,046 trees | 2m21s |
+| diff | 5,428,431 changes | 2m1s |
+| blobs | 1,214,275 blobs, 1,376,884 file versions | 6m19s |
+| write | | 2.8s |
+| publish | manifest 7 | 0.6s |
+| derive | path_changes appended, no error | 13.6s |
+| parse | new Go files | 0.7s |
+
+12m56s wall, 4.0 GB peak resident, exit 0. The lake holds all three repositories in
+50.2 GB (50,216,214,713 bytes).
+
+The crawl warned that git 2.53.0 may lack the fix for a CVE and named 2.56.1. Ubuntu
+26.04 offers only 2.53.0-1ubuntu1.1 (apt, 2026-11-24). The server crawls only public
+repositories from GitHub, so this is left for now.
+
+### Where a first crawl spends its time
+
+On the kernel, blobs took 36m47s of 57m7s, and the crawl used 1h19m52s of CPU in that
+time: under 1.5 of 8 cores on average. The blobs stage reads every new blob through one
+`git cat-file` stream (`readBlobs` in `src/crawl/changes.go`), so it runs on one core.
+Reading the blobs over one stream per core should cut the stage several times over; not
+built or measured yet. A later crawl of the same repository reads only the objects the
+lake has not seen, so this cost is paid once per repository.
+
+Verdict on the CPX42 (8 vCPU, 16 GB): enough to crawl the kernel in under an hour,
+golang/go in about 5 minutes and rust-lang/rust in about 13. The derive fits with the
+cap at 4GB in `/etc/ahto/ahto.yaml` and the two-step sort; the largest peak of the three
+crawls was 7.2 GB resident.
 
 ## Not done
 
