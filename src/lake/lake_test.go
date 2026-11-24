@@ -66,7 +66,7 @@ func publishRows(t *testing.T, l *Lake, n int) error {
 func TestLakeSettings(t *testing.T) {
 	var s Settings
 	s.SetDefaults()
-	if s.Parquet.Compression != "zstd" || s.Parquet.RowGroupRows != 122_880 || s.LockTimeout != 0 || !strings.HasSuffix(s.Dir, filepath.Join("ahto", "lake")) {
+	if s.Parquet.Compression != "zstd" || s.Parquet.RowGroupRows != 122_880 || s.LockTimeout != 0 || s.SyncInterval != 5*time.Minute || !strings.HasSuffix(s.Dir, filepath.Join("ahto", "lake")) {
 		t.Errorf("defaults = %+v", s)
 	}
 	t.Setenv("XDG_DATA_HOME", "/data")
@@ -74,9 +74,9 @@ func TestLakeSettings(t *testing.T) {
 		t.Errorf("DefaultDir with XDG_DATA_HOME = %q", d)
 	}
 	bad := s
-	bad.Dir, bad.Parquet.Compression, bad.Parquet.MaxFileRows, bad.LockTimeout = "", "brotli", 0, -time.Second
+	bad.Dir, bad.Parquet.Compression, bad.Parquet.MaxFileRows, bad.LockTimeout, bad.SyncInterval = "", "brotli", 0, -time.Second, time.Second
 	err := bad.Validate()
-	for _, want := range []string{"lake.dir", "lake.parquet", "lake.parquet.max_file_rows", "lake.lock_timeout"} {
+	for _, want := range []string{"lake.dir", "lake.parquet", "lake.parquet.max_file_rows", "lake.lock_timeout", "lake.sync_interval"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("Validate lacks %q: %v", want, err)
 		}

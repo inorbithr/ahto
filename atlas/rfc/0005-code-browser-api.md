@@ -1226,3 +1226,51 @@ Decided: the client diff is right for now. When a caller without a browser needs
 `old_oid`, `new_oid` and `repeated Hunk {old_start, old_lines, new_start, new_lines,
 repeated Line {kind (context, add, delete), text}}`, capped per side like `GetFile`.
 Rename following waits for rename detection in the crawl.
+
+## A 5 minute sync by default (built 2026-11-24)
+
+### Asked
+
+The owner (2026-11-24): "we should shorten the sync interval". At the time no repository
+had an interval (`sync.json` had no entries), so every repository synced only when asked,
+and the UI's add form offered one hour.
+
+### Decided, and why
+
+- A new lake setting, `lake.sync_interval`, default 5 minutes, is the interval of every
+  repository that has none of its own. A sync that finds nothing new only fetches, so 5
+  minutes is cheap; it is one setting to change if a host needs less.
+- A repository's own interval still wins, and an interval of 0 set for one repository now
+  stays in `sync.json` as an "off" entry. Before, 0 deleted the entry, which would now fall
+  back to the default and turn the repository back on.
+- Removing a repository drops its entry, so a repository added again gets the default.
+- `lake.sync_interval: 0` turns the default off and gives the old behaviour.
+- The bounds (0, or 1 minute to 30 days) live once in `src/lake` (`MinSyncInterval`,
+  `MaxSyncInterval`); `syncer.MinInterval` and `MaxInterval` point at them.
+- `ListRepositories` reports the interval in force (own or default) and the next sync time
+  from it, so clients show 300 seconds for a repository with no interval of its own.
+
+### Files
+
+- `src/lake/settings.go`: `SyncInterval`, its default and its check.
+- `src/syncer/schedule.go`: the default, `interval` falls back to it, `set(id, 0)` keeps an
+  off entry, `drop` for a removed repository, `active` in place of `all`.
+- `src/syncer/jobs.go`: `New` passes the default, `Remove` drops the entry, `tick` asks
+  `interval` per repository.
+- `README.md`: the setting.
+
+### Tests
+
+- `TestSchedule`: an off entry, an own interval and the default survive a reload; `drop`
+  goes back to the default; with no default and no entries the schedule is not active.
+- `TestJobs`: after a remove the repository has no entry of its own.
+- `TestSyncRoutes`: a crawled repository with no interval of its own lists 300 seconds and
+  a next sync time 5 minutes after its last sync.
+- `TestLakeSettings`: the default, and a 1 second interval is refused.
+- `go test -count=1 ./src/syncer/... ./src/source/... ./src/lake/...` passed on 2026-11-24.
+
+### Not done
+
+- A running server picks the default up only after a restart.
+- The UI add form still defaults to one hour; the UI session was told to use 5 minutes.
+

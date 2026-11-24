@@ -63,7 +63,7 @@ func watch(t *testing.T, y *Syncer, id string) (Job, []Step) {
 
 func TestSchedule(t *testing.T) {
 	dir := t.TempDir()
-	s, err := loadSchedule(dir)
+	s, err := loadSchedule(dir, 5*time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,13 +81,29 @@ func TestSchedule(t *testing.T) {
 			t.Errorf("interval %s was accepted", bad)
 		}
 	}
-	again, err := loadSchedule(dir)
+	again, err := loadSchedule(dir, 5*time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := again.all()
-	if len(got) != 1 || got["r2"] != 2*time.Hour {
-		t.Fatalf("schedule after reload = %v, want r2 every 2h only", got)
+	for id, want := range map[string]time.Duration{"r1": 0, "r2": 2 * time.Hour, "r3": 5 * time.Minute} {
+		if got := again.interval(id); got != want {
+			t.Errorf("after reload %s = %s, want %s", id, got, want)
+		}
+	}
+	if err := again.drop("r1"); err != nil || again.interval("r1") != 5*time.Minute {
+		t.Fatalf("r1 after drop = %s, %v; want the default", again.interval("r1"), err)
+	}
+
+	// With no default, only a repository with its own interval keeps the clock going.
+	off, err := loadSchedule(t.TempDir(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if off.active() || off.interval("r1") != 0 {
+		t.Fatal("a schedule with no default and no entries is active")
+	}
+	if err := off.set("r1", time.Hour); err != nil || !off.active() {
+		t.Fatalf("one entry of 1h: active = %v, %v", off.active(), err)
 	}
 }
 
@@ -208,8 +224,8 @@ func TestJobs(t *testing.T) {
 	if err != nil || row.RepoID != repo {
 		t.Fatalf("remove = %+v, %v", row, err)
 	}
-	if y.Interval(repo) != 0 {
-		t.Fatal("the schedule outlived the repository")
+	if _, own := y.sched.doc.Repos[repo]; own || y.Interval(repo) != y.settings.SyncInterval {
+		t.Fatal("the repository's own interval outlived the repository")
 	}
 	if _, err := y.Sync(t.Context(), repo); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("sync after remove: err = %v, want ErrNotFound", err)

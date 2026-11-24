@@ -150,7 +150,7 @@ func New(s lake.Settings, o Options) (*Syncer, error) {
 	if o.LockWait <= 0 {
 		o.LockWait = defaultLockWait
 	}
-	sched, err := loadSchedule(s.Dir)
+	sched, err := loadSchedule(s.Dir, s.SyncInterval)
 	if err != nil {
 		return nil, err
 	}
@@ -457,7 +457,7 @@ func (y *Syncer) Remove(ctx context.Context, name string) (lake.RepositoryRow, e
 	if repo, err = crawl.Remove(ctx, l, repo.RepoID); err != nil {
 		return repo, err
 	}
-	if err := y.sched.set(repo.RepoID, 0); err != nil {
+	if err := y.sched.drop(repo.RepoID); err != nil {
 		y.opt.Logger.Warn().Err(err).Str("repository", repo.DisplayName).Msg("sync: the schedule of a removed repository was not dropped")
 	}
 	return repo, nil
@@ -475,7 +475,7 @@ func (y *Syncer) SetInterval(ctx context.Context, name string, d time.Duration) 
 	return repo, y.sched.set(repo.RepoID, d)
 }
 
-// Interval is the sync interval of a repository, 0 when it has none.
+// Interval is the sync interval of a repository: its own, else lake.sync_interval; 0 is off.
 func (y *Syncer) Interval(repoID string) time.Duration { return y.sched.interval(repoID) }
 
 // Job returns a job by id.
@@ -535,8 +535,7 @@ func (y *Syncer) Next(repoID string, last lake.CrawlRunRow) time.Time {
 
 // tick queues the scheduled syncs that are due.
 func (y *Syncer) tick(now time.Time) {
-	plan := y.sched.all()
-	if len(plan) == 0 {
+	if !y.sched.active() {
 		return
 	}
 	l, err := lake.Open(y.ctx, y.settings, lake.Read)
@@ -553,7 +552,7 @@ func (y *Syncer) tick(now time.Time) {
 		return
 	}
 	for _, repo := range c.Repos() {
-		if _, ok := plan[repo.RepoID]; !ok || repo.RemovedRun != nil {
+		if y.sched.interval(repo.RepoID) == 0 || repo.RemovedRun != nil {
 			continue
 		}
 		if next := y.Next(repo.RepoID, last[repo.RepoID]); now.Before(next) {

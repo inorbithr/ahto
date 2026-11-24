@@ -285,6 +285,7 @@ Settings come from four places; a later one wins:
 lake:
   dir: ~/.local/share/ahto/lake
   lock_timeout: 0s         # wait this long for another writer; 0 fails at once
+  sync_interval: 5m        # the server syncs a repository with no interval of its own this often; 0 is off
   git:
     timeout: 1h            # per git command
     fsck: true             # check every fetched object

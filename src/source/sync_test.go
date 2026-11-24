@@ -75,9 +75,9 @@ func TestSyncRoutes(t *testing.T) {
 		t.Fatalf("repositories = %v", list.GetRepositories())
 	}
 	first := list.GetRepositories()[0]
-	if first.GetLastSyncStatus() != "published" || first.GetLastSyncTime() == nil || first.GetSyncIntervalSeconds() != 0 ||
-		first.GetNextSyncTime() != nil {
-		t.Fatalf("a crawled repository with no schedule = %v", first)
+	if first.GetLastSyncStatus() != "published" || first.GetLastSyncTime() == nil || first.GetSyncIntervalSeconds() != 300 ||
+		!first.GetNextSyncTime().AsTime().Equal(first.GetLastSyncTime().AsTime().Add(5*time.Minute)) {
+		t.Fatalf("a crawled repository with no schedule of its own (the 5 minute default) = %v", first)
 	}
 
 	var sched sourcev1.SetSyncScheduleResponse

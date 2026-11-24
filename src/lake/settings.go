@@ -33,7 +33,18 @@ type Settings struct {
 	// LockTimeout is how long a writer waits for another ahto process to release the
 	// lake. Default 0: fail at once with ErrLocked.
 	LockTimeout time.Duration `yaml:"lock_timeout"`
+	// SyncInterval is how often the server syncs a repository that has no interval of its
+	// own (SetSyncSchedule sets one, 0 among them to turn it off). 0 turns the default off;
+	// else from MinSyncInterval to MaxSyncInterval. Default 5 minutes.
+	SyncInterval time.Duration `yaml:"sync_interval"`
 }
+
+// Bounds of a sync interval; 0 means off.
+const (
+	MinSyncInterval     = time.Minute
+	MaxSyncInterval     = 30 * 24 * time.Hour
+	DefaultSyncInterval = 5 * time.Minute
+)
 
 // Parquet says how the lake writes its table files.
 type Parquet struct {
@@ -124,6 +135,7 @@ func (s *Settings) SetDefaults() {
 	s.Parquet = Parquet{Compression: "zstd", RowGroupRows: 122_880, MaxFileRows: 10_000_000}
 	s.Content = Content{Scope: ContentBaseline, MaxBytes: 1 << 20}
 	s.Parse = Parse{Enabled: true, SyntaxNodes: true, MaxBytes: 4 << 20, SkipGenerated: true}
+	s.SyncInterval = DefaultSyncInterval
 }
 
 // Validate reports every invalid setting at once.
@@ -162,6 +174,9 @@ func (s Settings) Validate() error {
 	}
 	if s.LockTimeout < 0 {
 		errs = append(errs, fmt.Errorf("lake.lock_timeout: %s is negative", s.LockTimeout))
+	}
+	if d := s.SyncInterval; d != 0 && (d < MinSyncInterval || d > MaxSyncInterval) {
+		errs = append(errs, fmt.Errorf("lake.sync_interval: %s is not 0 (off) or between %s and %s", d, MinSyncInterval, MaxSyncInterval))
 	}
 	return errors.Join(errs...)
 }

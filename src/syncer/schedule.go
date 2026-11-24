@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/0x19/ahto/src/lake"
 )
 
 // ScheduleFile is the file in the lake directory that holds the sync intervals. It is not
@@ -18,8 +20,8 @@ const ScheduleFile = "sync.json"
 
 // Bounds of a sync interval. Zero turns the schedule off.
 const (
-	MinInterval = time.Minute
-	MaxInterval = 30 * 24 * time.Hour
+	MinInterval = lake.MinSyncInterval
+	MaxInterval = lake.MaxSyncInterval
 )
 
 // scheduleDoc is ScheduleFile.
@@ -32,15 +34,17 @@ type scheduleEntry struct {
 	IntervalSeconds int64 `json:"interval_seconds"`
 }
 
-// schedule is the sync interval of each repository, kept in ScheduleFile.
+// schedule is the sync interval of each repository, kept in ScheduleFile. A repository
+// with no entry syncs every def (lake.sync_interval); an entry of 0 turns it off.
 type schedule struct {
 	path string
+	def  time.Duration
 	mu   sync.Mutex
 	doc  scheduleDoc
 }
 
-func loadSchedule(dir string) (*schedule, error) {
-	s := &schedule{path: filepath.Join(dir, ScheduleFile), doc: scheduleDoc{Version: 1, Repos: map[string]scheduleEntry{}}}
+func loadSchedule(dir string, def time.Duration) (*schedule, error) {
+	s := &schedule{path: filepath.Join(dir, ScheduleFile), def: def, doc: scheduleDoc{Version: 1, Repos: map[string]scheduleEntry{}}}
 	b, err := os.ReadFile(s.path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return s, nil
@@ -65,35 +69,50 @@ func CheckInterval(d time.Duration) error {
 	return nil
 }
 
+// interval is the repository's own interval, else the default.
 func (s *schedule) interval(repoID string) time.Duration {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return time.Duration(s.doc.Repos[repoID].IntervalSeconds) * time.Second
+	if e, ok := s.doc.Repos[repoID]; ok {
+		return time.Duration(e.IntervalSeconds) * time.Second
+	}
+	return s.def
 }
 
-func (s *schedule) all() map[string]time.Duration {
+// active says whether any repository may be due: a default, or an entry above 0.
+func (s *schedule) active() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make(map[string]time.Duration, len(s.doc.Repos))
-	for id, e := range s.doc.Repos {
-		out[id] = time.Duration(e.IntervalSeconds) * time.Second
+	if s.def > 0 {
+		return true
 	}
-	return out
+	for _, e := range s.doc.Repos {
+		if e.IntervalSeconds > 0 {
+			return true
+		}
+	}
+	return false
 }
 
-// set stores d for the repository, zero removes it, and writes the file at once.
+// set stores d for the repository, 0 among them (off), and writes the file at once.
 func (s *schedule) set(repoID string, d time.Duration) error {
 	if err := CheckInterval(d); err != nil {
 		return err
 	}
+	return s.change(repoID, func() { s.doc.Repos[repoID] = scheduleEntry{IntervalSeconds: int64(d / time.Second)} })
+}
+
+// drop forgets the repository's own interval, for a removed repository.
+func (s *schedule) drop(repoID string) error {
+	return s.change(repoID, func() { delete(s.doc.Repos, repoID) })
+}
+
+// change applies edit to the repository's entry and writes the file, or undoes it.
+func (s *schedule) change(repoID string, edit func()) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	old, had := s.doc.Repos[repoID]
-	if d == 0 {
-		delete(s.doc.Repos, repoID)
-	} else {
-		s.doc.Repos[repoID] = scheduleEntry{IntervalSeconds: int64(d / time.Second)}
-	}
+	edit()
 	if err := s.write(); err != nil {
 		if had {
 			s.doc.Repos[repoID] = old
