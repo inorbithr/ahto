@@ -3,6 +3,7 @@ package syncer
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -34,6 +35,14 @@ func newSyncer(t *testing.T, s lake.Settings) *Syncer {
 // wait polls a job until it is no longer active.
 func wait(t *testing.T, y *Syncer, id string) Job {
 	t.Helper()
+	j, _ := watch(t, y, id)
+	return j
+}
+
+// watch waits for the job like wait and returns the steps it saw the job on, in order.
+func watch(t *testing.T, y *Syncer, id string) (Job, []Step) {
+	t.Helper()
+	var steps []Step
 	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {
 		j, ok := y.Job(id)
@@ -41,12 +50,15 @@ func wait(t *testing.T, y *Syncer, id string) Job {
 			t.Fatalf("job %s is gone", id)
 		}
 		if !j.Active() {
-			return j
+			return j, steps
 		}
-		time.Sleep(20 * time.Millisecond)
+		if st := j.Step; st != nil && (len(steps) == 0 || *st != steps[len(steps)-1]) {
+			steps = append(steps, *st)
+		}
+		time.Sleep(time.Millisecond)
 	}
 	t.Fatalf("job %s did not finish", id)
-	return Job{}
+	return Job{}, nil
 }
 
 func TestSchedule(t *testing.T) {
@@ -122,9 +134,26 @@ func TestJobs(t *testing.T) {
 	if j.Kind != KindAdd || j.Trigger != TriggerManual {
 		t.Fatalf("queued job = %+v", j)
 	}
-	j = wait(t, y, j.ID)
+	j, steps := watch(t, y, j.ID)
 	if j.State != StateDone || j.Result == nil || j.Result.Status != crawl.StatusPublished || j.Repo == "" {
 		t.Fatalf("add finished as %+v", j)
+	}
+	if j.Step != nil {
+		t.Fatalf("a finished job keeps its step %+v", j.Step)
+	}
+	// The crawl runs a dozen git processes, so the 1 ms poll sees it on some step.
+	if len(steps) == 0 {
+		t.Fatal("the running job never showed a step")
+	}
+	order := []string{crawl.StageDiscover, crawl.StageFetch, crawl.StageKeep, crawl.StageList, crawl.StageRead, crawl.StageDiff,
+		crawl.StageBlobs, crawl.StageWrite, crawl.StagePublish, crawl.StageDerive, crawl.StageParse}
+	at := 0
+	for _, st := range steps {
+		i := slices.Index(order, st.Name)
+		if i < at || st.Started.IsZero() || (st.Total > 0 && st.Done > st.Total) {
+			t.Fatalf("steps out of order or wrong: %+v", steps)
+		}
+		at = i
 	}
 	repo := j.Repo
 	if got := y.Interval(repo); got != time.Hour {

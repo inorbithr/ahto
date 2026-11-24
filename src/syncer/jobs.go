@@ -69,6 +69,19 @@ type Job struct {
 	Finished time.Time     `json:"finished,omitzero"`
 	Error    string        `json:"error,omitempty"`
 	Result   *crawl.Result `json:"result,omitempty"`
+	// Step is the running job's current crawl step with its counts; nil when the job
+	// is not running or has not started a step.
+	Step *Step `json:"step,omitempty"`
+}
+
+// Step is the step a running job is on: one of the crawl.Stage values, Done of Total
+// (Total 0 when not known), what is happening in words, and when the step started.
+type Step struct {
+	Name    string    `json:"name"`
+	Done    int64     `json:"done"`
+	Total   int64     `json:"total"`
+	Detail  string    `json:"detail,omitempty"`
+	Started time.Time `json:"started"`
 }
 
 // Active is whether the job is queued or running.
@@ -331,7 +344,7 @@ func (y *Syncer) run(id string) {
 	y.update(j, func(j *job) { j.State, j.Stage, j.Started = StateRunning, "waiting", time.Now().UTC() })
 	res, err := y.crawl(j)
 	y.update(j, func(j *job) {
-		j.Finished, j.Stage = time.Now().UTC(), ""
+		j.Finished, j.Stage, j.Step = time.Now().UTC(), "", nil
 		if res.RepoID != "" {
 			j.Repo, j.RepoName = res.RepoID, res.Repository
 		}
@@ -372,7 +385,9 @@ func (y *Syncer) crawl(j *job) (crawl.Result, error) {
 	y.update(j, func(j *job) { j.Stage = "crawling" })
 	// The job's stage keeps its three values (SyncJob.stage); the crawl's own stages are
 	// all "crawling".
-	stage := ""
+	// Step carries the crawl's own stage and counts; the reports come at most every
+	// 100 ms per stage, so each one is kept.
+	var started time.Time
 	progress := func(p crawl.Progress) {
 		s := "crawling"
 		switch p.Stage {
@@ -381,10 +396,14 @@ func (y *Syncer) crawl(j *job) (crawl.Result, error) {
 		case crawl.StageParse:
 			s = "parsing"
 		}
-		if s != stage {
-			stage = s
-			y.update(j, func(j *job) { j.Stage = s })
-		}
+		y.update(j, func(j *job) {
+			if j.Step == nil || j.Step.Name != p.Stage {
+				started = time.Now().UTC()
+			}
+			// A new Step each time: Jobs hands out copies that share the pointer.
+			j.Stage = s
+			j.Step = &Step{Name: p.Stage, Done: p.Done, Total: p.Total, Detail: p.Detail, Started: started}
+		})
 	}
 	return Run(y.ctx, l, in, o, RefreshOptions{Progress: progress}, y.opt.Logger)
 }

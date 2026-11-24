@@ -303,6 +303,21 @@ message SyncJob {
   string error = 12;
   // What the crawl did, once the job is done.
   SyncResult result = 13;
+  // While running: the crawl step the job is on, with its counts.
+  SyncStep step = 14;
+}
+
+// SyncStep is the step a running sync job is on.
+message SyncStep {
+  // One of discover, fetch, keep, list, read, diff, blobs, write, publish (the crawl),
+  // derive or parse (after it).
+  string name = 1;
+  // done of total; total is 0 when not known (git's fetch, the listing).
+  int64 done = 2;
+  int64 total = 3;
+  // What is happening in words: the refs selected, git's progress line, the counts.
+  string detail = 4;
+  google.protobuf.Timestamp start_time = 5;
 }
 
 // SyncResult is what the crawl of a done job wrote.

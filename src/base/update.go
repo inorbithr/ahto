@@ -62,6 +62,10 @@ func (s *Service) checkUpdate(ctx context.Context, now time.Time) *basev1.CheckU
 	}
 	if err := s.github(ctx, "/commits/HEAD", &head); err != nil {
 		out.Error = err.Error()
+		if errors.Is(err, errGitHubNotFound) {
+			// GitHub answers 404, not 403, for a private repository asked without a token.
+			out.Error = "GitHub does not show the repository to anyone signed out (it is private or not there), so there is nothing to compare with"
+		}
 		return out
 	}
 	if len(head.SHA) < 12 {

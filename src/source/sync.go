@@ -130,6 +130,9 @@ func (s *Server) repository(ctx context.Context, st *state, row lake.RepositoryR
 func syncJob(j syncer.Job) *sourcev1.SyncJob {
 	out := &sourcev1.SyncJob{Id: j.ID, Kind: j.Kind, Trigger: j.Trigger, Input: j.Input, Repo: j.Repo, RepoName: j.RepoName,
 		State: j.State, Stage: j.Stage, QueueTime: stamp(j.Queued), StartTime: stamp(j.Started), FinishTime: stamp(j.Finished), Error: j.Error}
+	if st := j.Step; st != nil {
+		out.Step = &sourcev1.SyncStep{Name: st.Name, Done: st.Done, Total: st.Total, Detail: st.Detail, StartTime: stamp(st.Started)}
+	}
 	if r := j.Result; r != nil {
 		out.Result = &sourcev1.SyncResult{RunId: r.RunID, SnapshotId: r.SnapshotID, Status: r.Status, RefsSelected: clamp32(r.RefsSelected),
 			NewCommits: r.NewCommits, NewTrees: r.NewTrees, NewBlobs: r.NewBlobs, NewTags: r.NewTags, NewChanges: r.NewChanges,

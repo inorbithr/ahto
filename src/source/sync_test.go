@@ -137,3 +137,16 @@ func TestSyncRoutes(t *testing.T) {
 		t.Fatalf("repositories after remove = %v", list.GetRepositories())
 	}
 }
+
+func TestSyncJobStep(t *testing.T) {
+	at := time.Date(2026, 11, 24, 14, 0, 0, 0, time.UTC)
+	j := syncJob(syncer.Job{ID: "j", State: syncer.StateRunning, Stage: "crawling",
+		Step: &syncer.Step{Name: "read", Done: 450, Total: 1000, Detail: "commits 12", Started: at}})
+	st := j.GetStep()
+	if st.GetName() != "read" || st.GetDone() != 450 || st.GetTotal() != 1000 || st.GetDetail() != "commits 12" || !st.GetStartTime().AsTime().Equal(at) {
+		t.Fatalf("step = %v", st)
+	}
+	if syncJob(syncer.Job{ID: "j", State: syncer.StateDone}).GetStep() != nil {
+		t.Fatal("a job with no step has one in the API")
+	}
+}

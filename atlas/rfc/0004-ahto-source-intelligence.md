@@ -2585,7 +2585,8 @@ crawling https://github.com/google/uuid
 **Not built.**
 
 - Progress for `ahto parse` and `ahto storage derive` run on their own.
-- A detail field on `SyncJob`, so the UI could show the counts too.
+- A detail field on `SyncJob`, so the UI could show the counts too. Built later the same
+  day as `SyncJob.step` (RFC 0005, "Built: sync job steps").
 - Per-object progress inside derive (it reports its start and end only).
 
 ## Proof (2026-11-23)

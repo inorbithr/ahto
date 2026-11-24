@@ -821,9 +821,10 @@ at the repository root answered nothing. That was fixed in `b937550`. The other 
   - Syncing a repository that already has a job queued or running returns that job, so a
     double click does not crawl twice.
 - **Progress.** A job reports its state: queued, running, done or failed. While running,
-  its stage says waiting, crawling, deriving or parsing. When it finishes, the job carries
-  the crawl result: its status and its counts. Clients poll `GetSyncJob`; there is no
-  stream yet.
+  its stage says waiting, crawling, deriving or parsing, and its `step` names the crawl
+  step with its done, total and detail (added later the same day, see "Sync job steps"
+  below). When it finishes, the job carries the crawl result: its status and its counts.
+  Clients poll `GetSyncJob`; there is no stream yet.
 - **Schedule.**
   - The interval is 0 (off), or between 1 minute and 30 days.
   - It is kept in `sync.json` in the lake directory, not in a lake table. A lake copied
@@ -850,7 +851,8 @@ at the repository root answered nothing. That was fixed in `b937550`. The other 
   - The Go module proxy was tried first, but `proxy.golang.org` and `api.github.com` both
     answered 404 for `github.com/0x19/ahto` on 2026-11-24, as the repository is not public
     yet. GitHub gives the latest commit without a tag, so the check is built on it. Until
-    the repository is public, the answer is that error.
+    the repository is public, the answer is that error, worded since the afternoon of
+    2026-11-24 as "GitHub does not show the repository to anyone signed out".
   - The install hint is the README's build from source: `git pull && mise run build`.
 
 ### The rpcs and routes
@@ -929,6 +931,62 @@ upstream.
 
 - Streaming job progress (clients poll for now).
 - CLI parity for sync and schedule (`ahto repo sync` and `ahto repo schedule`).
+
+## Built: sync job steps, and the update check's 404 (2026-11-24)
+
+**Asked.** ahto-ui (a peer session building the web UI) asked on 2026-11-24 for two things:
+done, total and detail per stage on a sync job, so the page can show a bar instead of a
+spinner; and whether `GET /v1/base/update` answering "GitHub answered 404 for
+/commits/HEAD (is the repository public?)" is expected, or the check should use another
+endpoint.
+
+**Found.**
+
+- The crawl already reports `crawl.Progress` (stage, done, total, detail) every 100 ms per
+  stage for the CLI's live view (RFC 0004, "Built (live crawl progress, 2026-11-24)").
+  `src/syncer/jobs.go` received the same reports but kept only the coarse stage.
+- On 2026-11-24 `api.github.com/repos/0x19/ahto` answered 404 without a token for the
+  repository itself, not only for `/commits/HEAD` or `/commits/main`. `gh repo view` says
+  the repository is private, and `git ls-remote` without stored credentials asks for a
+  user name. GitHub answers 404, not 403, for a private repository asked anonymously, so
+  no other endpoint would answer either. The check is right; the repository is not public.
+
+**Decided.**
+
+- Keep `SyncJob.stage` as it is (four values; ahto-ui already uses it) and add
+  `SyncJob.step` (`SyncStep`: `name`, `done`, `total`, `detail`, `start_time`). `name` is
+  the crawl's own stage: discover, fetch, keep, list, read, diff, blobs, write, publish,
+  then derive and parse. `total` is 0 when not known (git's fetch, the listing).
+- Every report updates the job: the reporter already throttles to 100 ms per stage, so no
+  second throttle. Each report sets a new `Step` value, because `Jobs` hands out copies
+  that share the pointer. The step is cleared when the job ends.
+- No token for the update check (the owner's rule: no authentication). A 404 on the
+  latest commit now says "GitHub does not show the repository to anyone signed out (it is
+  private or not there), so there is nothing to compare with". It will work unchanged once
+  the repository is public.
+
+**Built.**
+
+- `proto/ahto/source/v1/source.proto`: `SyncJob.step = 14` and `message SyncStep`;
+  regenerated with `mise run proto`.
+- `src/syncer/jobs.go`: `Job.Step *Step`, set from the crawl's progress func, nil when the
+  job ends.
+- `src/source/sync.go`: `syncJob` maps it.
+- `src/base/update.go`: the 404 message for the latest commit.
+
+**Tests.**
+
+- `src/syncer/syncer_test.go` (`TestJobs`): polls the add every millisecond and checks it
+  showed at least one step, that the steps it saw come in crawl order with a start time and
+  done never above total, and that the finished job has no step. Ran 8 times in a row with
+  `-race`.
+- `src/source/sync_test.go` (`TestSyncJobStep`): the mapping, and no step on a job without
+  one.
+- `src/base/update_test.go`: the 404 case now expects the "private" wording.
+- `mise run lint` (0 issues) and `mise run test` passed on 2026-11-24.
+
+**Not built.** A stream of job updates (clients still poll), and a token for the update
+check.
 
 ## Built: one search over files, symbols, commits, people and code (2026-11-24)
 

@@ -92,7 +92,7 @@ func TestCheckUpdateCache(t *testing.T) {
 	down, downHits := fakeGitHub(t, http.StatusNotFound)
 	s = &Service{Version: "b937550", UpdateAPI: down, Now: func() time.Time { return now }}
 	out, err := s.CheckUpdate(t.Context(), &basev1.CheckUpdateRequest{})
-	if err != nil || out.GetError() == "" || out.GetKnown() {
+	if err != nil || !strings.Contains(out.GetError(), "private") || out.GetKnown() {
 		t.Fatalf("GitHub answering 404: %v, %v", out, err)
 	}
 	now = now.Add(6 * time.Minute)
