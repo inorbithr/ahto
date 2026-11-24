@@ -218,8 +218,10 @@ export const UPKEEP_TEXT: Record<UpkeepState, string> = {
 };
 
 /** A file as the workbench counts it. From ListFileStats it carries the lake's language (go-enry) and its
- *  history counts; from the GetTree walk those are empty and 0. */
-export type FileStat = { path: string; size: number; lines: number; language?: string; commits?: number; authors?: number; last?: number };
+ *  history counts; from the GetTree walk those are empty and 0. `role` is what the file is for, as the crawl
+ *  tagged it (code, test, docs, config, build, ci, deploy, data, asset, generated, vendor, other); it is
+ *  undefined from a gateway older than ahto's e9b5868. */
+export type FileStat = { path: string; size: number; lines: number; language?: string; commits?: number; authors?: number; last?: number; role?: string };
 
 /** The file's language for counting: the lake's when it has one, else the highlighter's name, else the
  *  extension, else the file name. */
@@ -298,6 +300,23 @@ export const under = (path: string, base: string) => !base || path === base || p
 /** The commit changed something under `base`. Every commit is in the root, also one whose changed paths the
  *  lake has not filled yet. */
 export const touches = (c: Change, base: string) => !base || c.paths.some((p) => under(p, base));
+
+/** The file roles the crawl tags (ahto e9b5868), in the order the City offers them. */
+export const ROLES = ["code", "test", "docs", "config", "build", "ci", "deploy", "data", "asset", "generated", "vendor", "other"] as const;
+const ROLE_LABEL: Record<string, string> = { test: "tests", ci: "CI", asset: "assets", vendor: "vendored" };
+export const roleLabel = (role: string) => ROLE_LABEL[role] ?? role;
+
+/** The roles the files carry, each with its file count, in ROLES order (a role the UI does not know yet
+ *  comes last). Empty when no file has a role: a gateway older than the roles. */
+export function roleCounts(files: readonly FileStat[]): { role: string; files: number }[] {
+  const n = new Map<string, number>();
+  for (const f of files) if (f.role) n.set(f.role, (n.get(f.role) ?? 0) + 1);
+  const rank = (r: string) => {
+    const i = (ROLES as readonly string[]).indexOf(r);
+    return i < 0 ? ROLES.length : i;
+  };
+  return [...n].map(([role, files]) => ({ role, files })).sort((a, b) => rank(a.role) - rank(b.role) || a.role.localeCompare(b.role));
+}
 
 export type FileChurn = { path: string; changes: number; last: number; owner: string };
 export type AuthorChurn = { name: string; changes: number; last: number; files: number };

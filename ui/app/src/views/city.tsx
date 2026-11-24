@@ -19,7 +19,7 @@ import {
 import { formatCode } from "../code-route.ts";
 import { bytesText } from "../format.ts";
 import { Note, PICKED, useSize } from "../parts.tsx";
-import { churn, groupUnder, languageOf, langTone, treemap, type FileStat } from "../workbench-data.ts";
+import { churn, groupUnder, languageOf, langTone, roleCounts, roleLabel, treemap, type FileStat } from "../workbench-data.ts";
 import { blobHref, join, num, People, useChanges, useFiles } from "./lenses.tsx";
 import { Kv, LeftPanel, RightPanel, Sec, type At } from "./workbench.tsx";
 
@@ -128,21 +128,6 @@ const pts = (p: (readonly [number, number])[]) =>
 
 type Height = "lines" | "commits" | "bytes";
 type Colour = "last" | "owner" | "language";
-type Kind = "code" | "docs" | "tests" | "config";
-const KINDS: Kind[] = ["code", "docs", "tests", "config"];
-
-const DOC = /\.(md|markdown|txt|rst|adoc)$|(^|\/)(LICENSE|PATENTS|AUTHORS|CONTRIBUTORS|NOTICE|README)[^/]*$|(^|\/)docs?\//i;
-const TEST = /(_test\.go|\.test\.[jt]sx?|\.spec\.[jt]sx?|_test\.py)$|(^|\/)(tests?|testdata|__tests__)\//i;
-const CONFIG = /(^|\/)(go\.(mod|sum|work)|package(-lock)?\.json|Cargo\.(toml|lock)|Makefile|Dockerfile|\.gitignore|[^/]*\.(ya?ml|toml|ini|cfg|lock))$/i;
-const kindOf = (path: string): Kind =>
-  TEST.test(path)
-    ? "tests"
-    : DOC.test(path)
-      ? "docs"
-      : CONFIG.test(path)
-        ? "config"
-        : "code";
-
 
 /** Last change on the design's blue ramp: the oldest dark, the freshest bright. */
 const RAMP = ["#64748b", "#4f6aa8", "#3b6fd6", "#2563eb", "#3b82f6", "#60a5fa"];
@@ -221,7 +206,8 @@ export default function City({ here }: { here: At }) {
   const stats = from === "stats";
   const [height, setHeight] = useState<Height>("lines");
   const [colour, setColour] = useState<Colour>("last");
-  const [show, setShow] = useState<Set<Kind>>(() => new Set(KINDS));
+  // The roles switched off under Show; a role the files carry is on until it is picked off.
+  const [hidden, setHidden] = useState<Set<string>>(() => new Set());
   const [tab, setTab] = useState<Tab>("city");
   const [flat, setFlat] = useState(false);
   const [turn, setTurn] = useState(0);
@@ -229,6 +215,8 @@ export default function City({ here }: { here: At }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const [hover, setHover] = useState<{ b: Building; x: number; y: number } | null>(null);
+  // The district whose name chip is under the pointer; its plot is outlined, as a hovered building's is.
+  const [plot, setPlot] = useState<number | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [owner, setOwner] = useState<string | null>(null);
   const [view, setView] = useState<View>(FIT);
@@ -266,9 +254,10 @@ export default function City({ here }: { here: At }) {
   const value = (f: FileStat) =>
     h === "bytes" ? f.size : h === "commits" ? (f.commits ?? 0) : f.lines;
   const shown = useMemo(
-    () => files?.filter((f) => show.has(kindOf(f.path))) ?? null,
-    [files, show],
+    () => files?.filter((f) => !f.role || !hidden.has(f.role)) ?? null,
+    [files, hidden],
   );
+  const roles = useMemo(() => roleCounts(files ?? []), [files]);
   const city = useMemo(
     () => (shown ? layoutCity(shown, here.path, value) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -471,28 +460,55 @@ export default function City({ here }: { here: At }) {
     setHover(null);
   };
 
-  // District names: an upright chip at each district's front corner, drawn over the buildings, largest
-  // district first; a chip that would cover another, or a district too small on screen, goes without.
+  // District names: an upright chip inside each district's own plot, as near its front as it fits, drawn
+  // over the buildings, largest district first. A chip that fits its plot with neither the count nor a
+  // shorter name, or that would cover another chip, goes without (the plot's outline and the tooltip
+  // still name the district). Before 2026-11-24 the chip hung below the plot's front corner, in the
+  // street, where it read as naming the plot in front (ahto's report: devops/Dockerfile under "cmd").
   const fs = 11 / px;
+  const pad = 0.55 * fs;
+  const hh = 1.75 * fs;
   const placed: { x0: number; y0: number; x1: number; y1: number }[] = [];
-  const chips = city.districts.map((d) => {
+  const chips = city.districts.map((d, di) => {
     const ground = [P(d.x, d.y), P(d.x + d.w, d.y), P(d.x + d.w, d.y + d.w), P(d.x, d.y + d.w)];
     const xs = ground.map((p) => p[0]);
-    if ((Math.max(...xs) - Math.min(...xs)) * px < 36) return null;
-    const front = ground.reduce((a, p) =>
-      p[1] > a[1] + 1e-6 || (Math.abs(p[1] - a[1]) < 1e-6 && p[0] < a[0]) ? p : a,
-    );
-    const name = d.name.length > 24 ? `${d.name.slice(0, 23)}…` : d.name;
+    const ys = ground.map((p) => p[1]);
+    const [left, right, top, bottom] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const cx = (left + right) / 2;
+    const cy = (top + bottom) / 2;
     const count = `${num(d.files)} ${d.files === 1 ? "file" : "files"}`;
-    const pad = 0.55 * fs;
-    const w = (name.length + count.length + 3) * 0.62 * fs + pad * 2;
-    const hh = 1.75 * fs;
-    // Kept inside the visible board, so a chip near an edge (a phone) is not cut off.
-    const x0 = clamp(flat ? front[0] : front[0] - w / 2, vx + pad, Math.max(vx + pad, vx + vw - w - pad));
-    const y0 = front[1] + 0.35 * fs;
+    const widthOf = (text: string) => text.length * 0.62 * fs + pad * 2;
+    // The plot, inset by a margin: an axis-aligned square in 2D, a diamond in 3D.
+    const A = (right - left) / 2 - pad;
+    const B = (bottom - top) / 2 - pad;
+    const fit = (w: number): { x0: number; y0: number } | null => {
+      if (flat) return w <= 2 * A && hh <= 2 * B ? { x0: left + pad * 2, y0: bottom - pad * 2 - hh } : null;
+      // In the diamond |x-cx|/A + |y-cy|/B <= 1 a chip centred on cx is widest at cy; it sits as low as it
+      // can while its lower corners stay inside, and its upper corners must stay inside too.
+      const room = 1 - w / 2 / A;
+      if (A <= 0 || B <= 0 || room <= 0) return null;
+      const y1 = cy + B * room;
+      const y0 = y1 - hh;
+      return y0 >= cy - B * room ? { x0: cx - w / 2, y0 } : null;
+    };
+    const short = d.name.length > 24 ? `${d.name.slice(0, 23)}…` : d.name;
+    const tries = [`${short} · ${count}`, short, short.length > 10 ? `${short.slice(0, 9)}…` : ""].filter(Boolean);
+    let label = "";
+    let at: { x0: number; y0: number } | null = null;
+    for (const t of tries) {
+      at = fit(widthOf(t));
+      if (at) {
+        label = t;
+        break;
+      }
+    }
+    if (!at) return null;
+    const w = widthOf(label);
+    const { x0, y0 } = at;
     const r = { x0, y0, x1: x0 + w, y1: y0 + hh };
     if (placed.some((o) => r.x0 < o.x1 && r.x1 > o.x0 && r.y0 < o.y1 && r.y1 > o.y0)) return null;
     placed.push(r);
+    const [name, rest] = label.includes(" · ") ? label.split(" · ") : [label, ""];
     const href = d.folder
       ? formatCode({ view: "city", repo: here.repo, ref: here.ref || "HEAD", path: join(here.path, d.name) })
       : undefined;
@@ -515,12 +531,18 @@ export default function City({ here }: { here: At }) {
           <tspan fill="var(--foreground)" fontWeight={600}>
             {name}
           </tspan>
-          <tspan fill="var(--muted-foreground)"> · {count}</tspan>
+          {rest ? <tspan fill="var(--muted-foreground)"> · {rest}</tspan> : null}
         </text>
       </>
     );
     return (
-      <g key={d.name} data-district-label={d.name} className={d.folder ? "cursor-pointer" : undefined}>
+      <g
+        key={d.name}
+        data-district-label={d.name}
+        className={d.folder ? "cursor-pointer" : undefined}
+        onPointerEnter={() => setPlot(di)}
+        onPointerLeave={() => setPlot((p) => (p === di ? null : p))}
+      >
         {href ? <a href={href}>{chip}</a> : chip}
       </g>
     );
@@ -619,32 +641,35 @@ export default function City({ here }: { here: At }) {
               { id: "language", label: "Language" },
             ]}
           />
-          <span className={LABEL}>Show</span>
-          <div className="flex flex-wrap gap-1.5">
-            {KINDS.map((kd) => (
-              <button
-                key={kd}
-                type="button"
-                aria-pressed={show.has(kd)}
-                onClick={() =>
-                  setShow((s) => {
-                    const n = new Set(s);
-                    if (n.has(kd)) n.delete(kd);
-                    else n.add(kd);
-                    return n;
-                  })
-                }
-                className={cn(
-                  "h-[26px] rounded-md border px-2.5 text-[12px] transition-colors",
-                  show.has(kd)
-                    ? PICKED
-                    : "text-muted-foreground hover:bg-accent",
-                )}
-              >
-                {kd === "config" ? "go.mod / config" : kd}
-              </button>
-            ))}
-          </div>
+          {roles.length ? (
+            <>
+              <span className={LABEL}>Show</span>
+              <div className="flex flex-wrap gap-1.5">
+                {roles.map(({ role, files: n }) => (
+                  <button
+                    key={role}
+                    type="button"
+                    aria-pressed={!hidden.has(role)}
+                    title={`${num(n)} ${n === 1 ? "file" : "files"} tagged ${role} by the crawl`}
+                    onClick={() =>
+                      setHidden((s) => {
+                        const next = new Set(s);
+                        if (next.has(role)) next.delete(role);
+                        else next.add(role);
+                        return next;
+                      })
+                    }
+                    className={cn(
+                      "h-[26px] rounded-md border px-2.5 text-[12px] transition-colors",
+                      hidden.has(role) ? "text-muted-foreground hover:bg-accent" : PICKED,
+                    )}
+                  >
+                    {roleLabel(role)} <span className="tabular-nums opacity-60">{num(n)}</span>
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : null}
           <div className="mt-4">{legend}</div>
           {history && !stats && walkCut ? (
             <p className="text-muted-foreground mt-3 text-[11px] leading-relaxed">
@@ -869,20 +894,23 @@ export default function City({ here }: { here: At }) {
               role="img"
               aria-label="The code as a city"
             >
-              {city.districts.map((d) => {
+              {city.districts.map((d, di) => {
                 const ground = [
                   P(d.x, d.y),
                   P(d.x + d.w, d.y),
                   P(d.x + d.w, d.y + d.w),
                   P(d.x, d.y + d.w),
                 ];
+                const on = di === (plot ?? hover?.b.district);
                 return (
                   <polygon
                     key={d.name}
+                    data-plot={d.name}
+                    data-on={on || undefined}
                     points={pts(ground)}
-                    fill="color-mix(in oklab, var(--foreground) 7%, var(--background))"
-                    stroke="color-mix(in oklab, var(--foreground) 14%, transparent)"
-                    strokeWidth={1 / px}
+                    fill={`color-mix(in oklab, var(--foreground) ${on ? 12 : 7}%, var(--background))`}
+                    stroke={`color-mix(in oklab, var(--foreground) ${on ? 55 : 14}%, transparent)`}
+                    strokeWidth={(on ? 2 : 1) / px}
                   />
                 );
               })}
@@ -1116,6 +1144,11 @@ export default function City({ here }: { here: At }) {
               style={{ left: hoverAt.left, top: hoverAt.below ? hoverAt.top + 20 : hoverAt.top - 10 }}
             >
               <p className="truncate font-mono text-[12px] font-medium">{rel(hover.b.file.path)}</p>
+              <p className="text-muted-foreground text-[11.5px]" data-tip-district>
+                in {city.districts[hover.b.district].name}
+                {city.districts[hover.b.district].folder ? "/" : ""}
+                {hover.b.file.role ? ` · ${roleLabel(hover.b.file.role)}` : ""}
+              </p>
               <p className="text-muted-foreground text-[11.5px]">
                 {num(hover.b.file.lines)} lines · {bytesText(hover.b.file.size)}
                 {hover.b.file.commits ? ` · ${num(hover.b.file.commits)} commits` : ""}

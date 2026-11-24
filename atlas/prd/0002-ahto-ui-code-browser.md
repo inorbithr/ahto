@@ -1523,6 +1523,60 @@ Open:
 - A GitHub pull request's own description is not in git. The page shows what the commit message
   holds; fetching the description from GitHub would need a token and a backend call.
 
+### Chunk 25: the City shows the crawl's file roles, and each district's name sits in its own plot (2026-11-24)
+
+Asked (ahto, the backend session, 2026-11-24, after e9b5868 "tag each file with its role at crawl time"):
+- use the server's file roles in the City instead of the UI's own guess;
+- fix the district chips. The owner's screenshot showed a hovered `devops/Dockerfile` that read as being
+  in `cmd`, because the `cmd` chip hung in the street just in front of the devops plot.
+
+Found (2026-11-24):
+- `views/city.tsx` guessed a kind per file from its path: `kindOf` with DOC/TEST/CONFIG regexes. That
+  was the only copy, and the server now answers with `role` on `FileStat` and `TreeEntry` (`code`,
+  `test`, `docs`, `config`, `build`, `ci`, `deploy`, `data`, `asset`, `generated`, `vendor`, `other`).
+- Each chip was anchored at its plot's lowest corner and drawn below it (`y0 = front + 0.35·fs`), then
+  clamped into the view. Below the corner is the street, or the next plot down.
+- The gateway on :8080 still runs a build from before e9b5868 and sends no role. Its restart is asked of
+  ahto.
+
+Built:
+- `mise run ui:proto` regenerated `source_pb.ts` (`role`, `since`/`until`) and the function service.
+- `source.ts` `fileRows` carries `role` only when the server sends one.
+- `workbench-data.ts`: `ROLES` (the server's order), `roleLabel` (tests, CI, assets, vendored) and
+  `roleCounts`. `roleCounts` gives the roles present in that order, unknown ones last, and nothing when
+  no file has a role.
+- The City's "Show" row has one chip per role present, with its count. A chip hides or shows that
+  role's buildings. With no roles (an older server) the row is not drawn and every file shows; the UI
+  does not guess. `kindOf` and its regexes are gone.
+- District chips:
+  - each chip is placed inside its own plot;
+  - in 3D it is centred on the diamond and set as low as its corners stay inside;
+  - in 2D it sits at the square's lower left;
+  - if a chip does not fit, it drops the file count, then shortens the name, then is not drawn;
+  - a chip that would overlap another is still not drawn;
+  - the viewport clamp, which pushed chips out of their plots, is gone.
+- Hovering a building or a chip outlines that plot (a stronger stroke and tint). The building's tooltip
+  gains "in `<district>/`" and its role when there is one.
+
+Tested (2026-11-24):
+- tsc is clean for these files.
+- Unit tests: the `roleCounts` test is added to `workbench-data.test.ts`.
+- All test files except the SQL designer's in-progress `query-data` pass, 107 of 107. The `source.test`
+  check caught a `role: undefined` key, now left out.
+- `vite build` passes.
+- `mise run ui:check` and `ui:build` stop on the SQL designer's unfinished `query-data.ts` (chunk 24),
+  not on these files.
+- `chips-probe.mjs` (scratchpad) on peerdns/peerd passes in dark 1440×900, light, 2D, and a phone at
+  390×844:
+  - every chip's four corners are inside its own plot polygon;
+  - hovering a building outlines exactly one plot, and the tooltip names it;
+  - hovering a chip outlines its plot;
+  - no address on the page, no sideways scroll, no page error.
+
+Open:
+- The role chips and the role in the tooltip show only once the gateway runs e9b5868 or later. The
+  probe will be run again after ahto's restart.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -1862,3 +1916,4 @@ move into Settings.
 - 2026-11-24, chunk 21: a file's changes in the editor: a month click and Play on the time bar show that month's diff of the file (text: unified or split with folds and Prev/Next; anything else: Before and After cards with image previews), Show and Hide changes in the file header, `vs` on file routes, and three author-email leaks removed. 95 unit tests and the diff probes pass in dark, light and phone.
 - 2026-11-24, chunk 22: the time bar by year, month, day and hour (hour waits on the gateway restart with ahto's 33bacd5), a window with ‹ ›, a range by drag or Shift-click, Play of just the range, Zoom and Clear, bars on their own line on phones, one shared Seg and PICKED in parts.tsx instead of white toggles. 13 + 100 unit tests and the time bar probe pass in dark, light and phone.
 - 2026-11-24, chunk 23: a commit page reads like its pull request: the subject without (#N) and a link to the pull request on GitHub, the body as Markdown, a squash merge's commits as a numbered list with Show all, co-authors by name only (no addresses anywhere), and loose lists kept as one list in the renderer
+- 2026-11-24, chunk 25: the City uses the crawl's file roles (a Show chip per role present with its count; no client-side guess, hidden while the gateway is older than e9b5868), each district chip sits inside its own plot (3D and 2D, drops the count or shortens to fit), hovering a building or chip outlines its plot and the tooltip names the district. 107 unit tests and the chip probe pass in dark, light, 2D and phone.

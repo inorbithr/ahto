@@ -199,13 +199,14 @@ export async function fileRows(repo: string, commit: string, path = ""): Promise
       commits: Number(f.commits),
       authors: Number(f.authors),
       last: f.lastTime ? timestampMs(f.lastTime) : undefined,
+      ...(f.role ? { role: f.role } : {}),
     }));
     return { files, total: Number(r.total), cut: Number(r.total) > files.length, from: "stats" };
   } catch (e) {
     if (!unserved(e)) throw e;
   }
   const w = await walkFiles(repo, commit, path);
-  const files = w.files.map((f) => ({ path: f.path, size: Number(f.size ?? 0n), lines: Number(f.lines ?? 0n) }));
+  const files = w.files.map((f) => ({ path: f.path, size: Number(f.size ?? 0n), lines: Number(f.lines ?? 0n), ...(f.role ? { role: f.role } : {}) }));
   return { files, total: files.length, cut: w.cut, from: "walk" };
 }
 

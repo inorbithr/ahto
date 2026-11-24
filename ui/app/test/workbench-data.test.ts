@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { initials } from "../src/format.ts";
-import { add, baseOf, bucketText, childOf, churn, fillBuckets, fillMonths, fitScale, nextStop, rangeOf, rangeText, snap, startOf, stepsBetween, windowOf, groupUnder, languageMix, languageOf, monthBuckets, monthsBetween, outlineOf, stopAt, stopsOf, treemap, upkeep } from "../src/workbench-data.ts";
+import { add, baseOf, bucketText, childOf, churn, fillBuckets, fillMonths, fitScale, nextStop, rangeOf, rangeText, snap, startOf, stepsBetween, windowOf, groupUnder, languageMix, languageOf, monthBuckets, monthsBetween, outlineOf, roleCounts, roleLabel, stopAt, stopsOf, treemap, upkeep } from "../src/workbench-data.ts";
 
 const at = (s: string) => Date.parse(s);
 
@@ -198,4 +198,16 @@ test("stopsOf by the day, and Play's next stop stays within the range and ends a
   assert.equal(nextStop(s, 0, r), 1, "from outside the range, its first stop");
   assert.equal(nextStop(s, 1, r), 3, "after the range's last stop, done");
   assert.equal(nextStop(s, 0, rangeOf(at("2025-01-01T00:00:00Z"), at("2025-01-02T00:00:00Z"), "day")), 3, "an empty range is done at once");
+});
+
+test("roleCounts: the roles present in ROLES order with their counts; none from an old gateway", () => {
+  const f = (path: string, role?: string) => ({ path, size: 1, lines: 1, role });
+  assert.deepEqual(roleCounts([f("a.go", "code"), f("x", "zeta"), f("README.md", "docs"), f("a_test.go", "test"), f("b.go", "code")]), [
+    { role: "code", files: 2 },
+    { role: "test", files: 1 },
+    { role: "docs", files: 1 },
+    { role: "zeta", files: 1 },
+  ]);
+  assert.deepEqual(roleCounts([f("a.go"), f("b.go")]), []);
+  assert.deepEqual([roleLabel("test"), roleLabel("ci"), roleLabel("code")], ["tests", "CI", "code"]);
 });
