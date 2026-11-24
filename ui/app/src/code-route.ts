@@ -80,10 +80,33 @@ export function formatCode(r: CodeRoute): string {
   return `#/code/${enc(r.repo)}/${r.view}/${enc(r.ref || "HEAD")}${path ? `/${path}` : ""}${lines}`;
 }
 
-/** The Query lens with `sql` in its box, run as it opens (Home's example questions). */
 /** A repository's Overview at its default branch: where a repository name leads. */
 export const overviewOf = (repo: string) => formatCode({ view: "overview", repo, ref: "", path: "" });
 
+/** A relative link in a repository's Markdown file (`hello/`, `../go.mod`, `/LICENSE#L3`) as the code browser
+ *  address it means, at the same ref, as forges read them: from the file's folder, or from the root with a
+ *  leading `/`; a trailing `/` (or the root) is a folder. Null for anything else: a scheme, `//host`, `#anchor`,
+ *  an empty href, bad escapes, or a path above the root. */
+export function repoLinkOf(repo: string, ref: string, file: string) {
+  return (href: string): string | null => {
+    if (!href || /^[a-z][a-z0-9+.-]*:|^\/\/|^#/i.test(href)) return null;
+    const [, raw = "", frag = ""] = /^([^?#]*)(?:\?[^#]*)?(?:#(.*))?$/.exec(href) ?? [];
+    const rel = decode(raw);
+    if (!rel) return null;
+    const segs = rel.startsWith("/") ? [] : file.split("/").slice(0, -1);
+    for (const s of rel.split("/")) {
+      if (s === "..") {
+        if (!segs.length) return null;
+        segs.pop();
+      } else if (s && s !== ".") segs.push(s);
+    }
+    const path = segs.join("/");
+    if (!path || /\/$|(^|\/)\.{1,2}$/.test(rel)) return formatCode({ view: "tree", repo, ref, path });
+    return formatCode({ view: "blob", repo, ref, path, lines: parseLines(frag) });
+  };
+}
+
+/** The Query lens with `sql` in its box, run as it opens (Home's example questions). */
 export const sqlHref =(repo: string, sql: string) =>
   `${formatCode({ view: "query", repo, ref: "", path: "" })}?sql=${encodeURIComponent(sql)}`;
 

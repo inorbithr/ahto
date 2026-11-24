@@ -42,3 +42,47 @@ test("in a list item, code indented 4 past the item's text is code", () => {
 test("a fence still wins over its own indent of up to 3 spaces", () => {
   assert.deepEqual(codeOf(html("   ```\n   x\n   ```")), ["   x"]);
 });
+
+// Markdown as the lake's real files write it (0x19/goesl, golang/example; audited 2026-11-24).
+const toc = (md: string, link?: (h: string) => string | null) => renderMarkdown(md, link).toc.map((t) => `h${t.level} ${t.title} ${t.line}`);
+
+test("a setext underline makes the paragraph above it a heading; `---` after a blank line is a rule", () => {
+  assert.match(html("Go ESL\n======\n\nText"), /^<h1 id="go-esl">.*Go ESL<\/h1>/);
+  assert.match(html("Part two\n---"), /^<h2 id="part-two">/);
+  assert.equal(html("Text\n\n---"), "<p>Text</p>\n<hr>");
+  assert.deepEqual(toc("Go ESL\n====\n\nSub\n---\n"), ["h1 Go ESL 1", "h2 Sub 4"]);
+});
+
+test("`###Title` without the space is a heading, as READMEs written before CommonMark meant; `#123` is not", () => {
+  assert.deepEqual(toc("##FreeSWITCH Event Socket Library Wrapper for Go\n###Introduction\n####Client Example ####\n"), [
+    "h2 FreeSWITCH Event Socket Library Wrapper for Go 1",
+    "h3 Introduction 2",
+    "h4 Client Example 3",
+  ]);
+  assert.equal(html("#123 is an issue"), "<p>#123 is an issue</p>");
+  assert.equal(html("#!/bin/sh"), "<p>#!/bin/sh</p>");
+});
+
+test("a link or a code span may wrap across lines of a paragraph; two trailing spaces break the line", () => {
+  assert.match(html("See the [App Engine\nSDK](https://cloud.google.com/sdk) now."), /^<p>See the <a href="https:\/\/cloud.google.com\/sdk" [^>]*>App Engine\nSDK<\/a> now.<\/p>$/);
+  assert.match(html("[Go](https://en.wikipedia.org/wiki/Go_(programming_language))."), /href="https:\/\/en.wikipedia.org\/wiki\/Go_\(programming_language\)"[^>]*>Go<\/a>\.<\/p>$/);
+  assert.match(html("when `NumMethods() ==\n0` holds"), /<code>NumMethods\(\) == 0<\/code>/);
+  assert.equal(html("one  \ntwo\\\nthree"), "<p>one\n<br>\ntwo\n<br>\nthree</p>");
+});
+
+test("an entity is kept for the browser to show; a title in the contents is decoded", () => {
+  assert.equal(html("a &mdash; b &amp; c &#x41; & d <b>"), "<p>a &mdash; b &amp; c &#x41; &amp; d &lt;b&gt;</p>");
+  assert.deepEqual(toc("# Fish &amp; chips &mdash; &#65;"), ["h1 Fish & chips — A 1"]);
+});
+
+test("a badge with an empty link shows its text; `//host` is https; a relative link goes where `link` says", () => {
+  assert.equal(html("[![Go 1.3 Ready](https://x/y.svg)]()"), "<p>Go 1.3 Ready</p>");
+  assert.match(html("[log](//golang.org/pkg/log/)"), /<a href="https:\/\/golang.org\/pkg\/log\/"/);
+  assert.equal(html("[hello](hello/)"), "<p>hello</p>");
+  assert.equal(renderMarkdown("[hello](hello/) [x](javascript:alert(1))", (h) => `#/code/r/tree/HEAD/${h}`).html, '<p><a href="#/code/r/tree/HEAD/hello/">hello</a> x</p>');
+  assert.equal(renderMarkdown("[x](y)", () => "https://evil").html, "<p>x</p>");
+});
+
+test("the contents give each heading its file line, past front matter, in lists and quotes", () => {
+  assert.deepEqual(toc("---\ntitle: T\n---\n# One\n\n- item\n\n  ## In item\n\n> ### Quoted\n"), ["h1 One 4", "h2 In item 8", "h3 Quoted 10"]);
+});

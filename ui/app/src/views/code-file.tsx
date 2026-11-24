@@ -248,7 +248,7 @@ function Body({ repo, at, path, d, lines, rendered }: { repo: string; at: string
   if (rendered)
     return (
       <div className="mx-auto max-w-[860px] px-8 py-6">
-        <Markdown text={d.text} />
+        <Markdown text={d.text} at={{ repo, ref: at, path }} line={lines?.from} />
       </div>
     );
   return (

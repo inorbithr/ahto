@@ -846,6 +846,89 @@ Tests:
 - `tsc` is clean, `mise run ui:check` passes 48 tests and `mise run ui:build` is green.
 - Each run's shots were reviewed by eye: start, find, treemap and owners.
 
+### Chunk 15: Markdown renders as its authors wrote it; one heading parser for the Outline (2026-11-24)
+
+What was asked (owner, 2026-11-24, with a screenshot of `0x19/goesl` `wiki/proposal.md` after
+crawling it):
+- The Markdown still did not render: `Go ESL` with `====` under it, `###Introduction` and
+  `####Client Example` showed as text.
+- The Outline listed only "Server Example (TTS)".
+- An earlier ask of the same kind: crawled Markdown files were not rendered properly.
+
+What was found (an audit of 10 crawled files on 2026-11-24: goesl `README.md` and
+`wiki/proposal.md`; golang/example `README.md`, `appengine-hello`, `ragserver`, `gotypes` and
+`slog-handler-guide`):
+- Setext headings (a line underlined with `===` or `---`) were not parsed.
+- Headings with no space after the `#`s (`###Introduction`) were not parsed. CommonMark requires
+  the space, but the original Markdown.pl and GitHub before its 2017 move to CommonMark accepted
+  them, so older repositories are full of them.
+- A link or code span that wrapped onto the next line was shown as text, and a link whose address
+  holds parentheses (Wikipedia-style `Go_(language)`) was cut at the `(`.
+- Entities (`&mdash;`, `&amp;`, `&#8212;`) showed as typed.
+- Hard line breaks (two trailing spaces or a `\`) were dropped.
+- Links to `//golang.org/...` and relative links (`hello/`, `../go.mod`) lost their link.
+- The Outline had its own heading parser (`plainHeading` and a Markdown case in `outlineOf`), so it
+  disagreed with what the page drew: it knew neither setext nor unspaced headings.
+- In the rendered view an Outline click changed the address to `#L101`, but the page did not move.
+
+What was decided:
+- A heading with no space is read as a heading only when a letter follows the `#`s, so `#123` and
+  `#!` stay text. A line like `#hashtag` becomes a heading; old READMEs need the lenient reading
+  more than they need that.
+- `//host` is read as https. A relative link opens the file or folder in the code browser at the
+  same commit. A link that climbs above the repository root, or holds a bad escape, keeps only its
+  text.
+- A relative link to a folder without a trailing slash (`hello`) opens as a file. The gateway then
+  says it is a directory. Telling the two apart needs the tree, which the renderer does not have.
+  This is left as it is.
+- Raw HTML is still shown as text and images are never fetched (the safety rules of chunk 1 stand).
+
+What was built:
+- `markdown-render.ts`:
+  - setext and unspaced headings;
+  - links and code spans across lines;
+  - link addresses with one level of parentheses;
+  - named and numeric entities, decoded in a single pass;
+  - hard breaks;
+  - each table-of-contents entry carries its source line, counted past front matter and inside
+    lists and quotes.
+- `code-route.ts` `repoLinkOf`: resolves a relative link to a `#/code/...` address. A `#L` part
+  of the link becomes the selected lines.
+- `markdown.tsx`: `Markdown` takes `at` (repository, commit, path) so relative links resolve, and
+  `line` so a `#L` scrolls to the heading of the section holding that line. The file page and the
+  folder README card pass them.
+
+Unified:
+- The Outline of a Markdown file now comes from `renderMarkdown(...).toc`. The second heading
+  parser in `workbench-data.ts` is removed, so the Outline and the page agree by construction.
+
+Tests:
+- Unit tests (`test/markdown.test.ts`, `test/code-route.test.ts`, `test/workbench-data.test.ts`)
+  cover:
+  - setext and unspaced headings;
+  - wrapped links and code;
+  - breaks;
+  - the parenthesised link and `javascript:` staying text;
+  - entities;
+  - badges, `//host` and relative links;
+  - heading lines past front matter, lists and quotes;
+  - `repoLinkOf`;
+  - Outline and renderer agreeing.
+- `mise run ui:check` passes 56 tests, `tsc` is clean and `mise run ui:build` is green.
+- A probe (`md-probe.mjs`, in the session scratchpad) opens the files in the running app and runs
+  16 checks:
+  - the owner's `proposal.md` page: no heading or underline shown as text; `Go ESL` is an h1;
+    Introduction, Installation and How To / Examples are h3s; Client Example and Server Example are
+    h4s;
+  - the Outline lists all six headings with lines 1, 4, 9, 20, 33 and 101, and clicking one shows
+    that heading on screen;
+  - the goesl README: title and badge;
+  - golang/example: `//golang.org` links are https, and its relative links open the folders;
+  - the slog guide: entities read as characters;
+  - the page throws no errors.
+- The probe passes in dark and light at 1440 px and at 390 px phone width. The shots were reviewed
+  by eye.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -1147,3 +1230,6 @@ move into Settings.
 - 2026-11-24: chunk 14: the City lens's clicks were swallowed by pointer capture on pointerdown.
   The controls, Find, upright labels, Treemap and Who owns what now work. The probe passes 25/25
   in dark, light, phone, at the root and in gotypes.
+- 2026-11-24: chunk 15: Markdown renders setext and unspaced headings, wrapped links, entities and
+  repository links. The Outline uses the renderer's headings and scrolls the rendered file. The
+  owner's goesl `proposal.md` is checked live in dark, light and phone.

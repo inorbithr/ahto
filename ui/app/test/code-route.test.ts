@@ -1,7 +1,7 @@
 // The code browser's routes in src/code-route.ts. Written for ahto on 2026-11-23.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatCode, isCommitId, parentsOf, parseCode, parseLines, pickLines, shortRef, type CodeRoute } from "../src/code-route.ts";
+import { formatCode, isCommitId, parentsOf, parseCode, parseLines, pickLines, repoLinkOf, shortRef, type CodeRoute } from "../src/code-route.ts";
 
 const REPO = "github.com/golang/example";
 const R = "github.com%2Fgolang%2Fexample";
@@ -84,4 +84,17 @@ test("pickLines: a click selects one line, a shift-click extends from the select
   assert.deepEqual(pickLines({ from: 3, to: 9 }, 12, false), { from: 12, to: 12 });
   assert.deepEqual(pickLines({ from: 10, to: 10 }, 4, true), { from: 4, to: 10 });
   assert.deepEqual(pickLines({ from: 10, to: 14 }, 20, true), { from: 10, to: 20 });
+});
+
+test("repoLinkOf: a relative link in a Markdown file opens that file or folder at the same ref", () => {
+  const at = repoLinkOf(REPO, "abc", "gotypes/README.md");
+  assert.equal(at("hello/"), `#/code/${R}/tree/abc/gotypes/hello`);
+  assert.equal(at("go-types.md"), `#/code/${R}/blob/abc/gotypes/go-types.md`);
+  assert.equal(at("./go-types.md#L3-L5"), `#/code/${R}/blob/abc/gotypes/go-types.md#L3-L5`);
+  assert.equal(at("../go.mod?raw=1"), `#/code/${R}/blob/abc/go.mod`);
+  assert.equal(at("/LICENSE"), `#/code/${R}/blob/abc/LICENSE`);
+  assert.equal(at(".."), `#/code/${R}/tree/abc`);
+  assert.equal(at("my%20file.md"), `#/code/${R}/blob/abc/gotypes/my%20file.md`);
+  for (const no of ["", "#intro", "https://x", "//golang.org/x", "javascript:alert(1)", "mailto:a@b", "../../x", "%E0%A4%A"]) assert.equal(at(no), null, no);
+  assert.equal(repoLinkOf(REPO, "abc", "README.md")("hello/"), `#/code/${R}/tree/abc/hello`);
 });

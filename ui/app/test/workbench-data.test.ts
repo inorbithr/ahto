@@ -101,3 +101,8 @@ test("outlineOf skips Markdown headings inside a fence and knows nothing of plai
   assert.deepEqual(outlineOf(md, "markdown").map((s) => `${s.kind} ${s.name} ${s.line}`), ["h1 Title 1", "h2 Part 6", "h2 hello and go 7"]);
   assert.deepEqual(outlineOf("ANY TEXT\n", "text"), []);
 });
+
+test("outlineOf for Markdown is the renderer's contents: setext and unspaced headings, front matter skipped", () => {
+  const md = "---\ntitle: x\n---\nGo ESL\n====\n\n###Introduction\n```\n# not one\n```\n";
+  assert.deepEqual(outlineOf(md, "markdown").map((s) => `${s.kind} ${s.name} ${s.line}`), ["h1 Go ESL 4", "h3 Introduction 7"]);
+});

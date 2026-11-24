@@ -3,6 +3,7 @@
 // (atlas/prd/0002-ahto-ui-code-browser.md, "Developer workbench"). When the backend's ListFileStats, ListAuthors
 // and GetUpkeep land (asked 2026-11-23), these become fallbacks.
 import { codeLang } from "./code-highlight.ts";
+import { renderMarkdown } from "./markdown-render.ts";
 
 /** One month of activity; `start` is the month's first day, UTC, in ms. */
 export type Month = { start: number; commits: number; authors: number };
@@ -252,24 +253,18 @@ export function treemap<T>(items: { value: number; item: T }[], box: { w: number
   return out;
 }
 
-/** A Markdown heading as it reads: links and images keep their text, code and emphasis lose their marks. */
-const plainHeading = (h: string) =>
-  h
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/[`*_]+/g, "")
-    .trim();
-
 /** One entry of a file's outline: what it is (pkg, func, type, var, const, class, h1…), its name and line. */
 export type Symbol = { kind: string; name: string; line: number };
 
 /** A file's outline from its text, by a few lines of patterns per language (no parser, so it stays cheap on
- *  every file): Go declarations, JS/TS and Python definitions, Markdown headings, Makefile targets. A
- *  language without patterns has no outline. */
+ *  every file): Go declarations, JS/TS and Python definitions, Makefile targets. Markdown headings (h1 to h4)
+ *  are the renderer's own contents, so the Outline lists exactly the headings the page shows. A language
+ *  without patterns has no outline. */
 export function outlineOf(text: string, lang: string): Symbol[] {
+  if (lang === "markdown") return renderMarkdown(text).toc.map((t) => ({ kind: `h${t.level}`, name: t.title, line: t.line }));
   const out: Symbol[] = [];
   const lines = text.split("\n");
   let block = ""; // Go: inside `var (`, `const (` or `type (`
-  let fence = false; // Markdown: inside a ``` fence
   lines.forEach((raw, i) => {
     const l = raw.replace(/\r$/, "");
     const line = i + 1;
@@ -297,10 +292,6 @@ export function outlineOf(text: string, lang: string): Symbol[] {
       case "python":
         if ((m = l.match(/^(\s*)(?:async\s+)?def\s+(\w+)/))) add(m[1] ? "method" : "func", `${m[2]}()`);
         else if ((m = l.match(/^class\s+(\w+)/))) add("class", m[1]);
-        break;
-      case "markdown":
-        if (/^\s*(```|~~~)/.test(l)) fence = !fence;
-        else if (!fence && (m = l.match(/^(#{1,4})\s+(.+?)\s*#*$/))) add(`h${m[1].length}`, plainHeading(m[2]));
         break;
       case "makefile":
         if ((m = l.match(/^([\w.%/-]+)\s*::?(?!=)/)) && !m[1].startsWith(".")) add("target", m[1]);

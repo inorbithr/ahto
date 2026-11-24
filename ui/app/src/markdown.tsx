@@ -8,16 +8,18 @@
 //
 // - raw HTML is shown as text and an HTML comment is dropped, never parsed;
 // - an image is its description and is never fetched;
-// - a link survives only for http(s) or an anchor in the page (#id); any other scheme, a relative link
-//   included, is its text;
+// - a link survives for http(s) (`//host` is read as https) or an anchor in the page (#id); a relative link
+//   (`hello/`, `../go.mod`) opens that file or folder in the code browser when the file says where it sits
+//   (`at`), and is its text otherwise; any other scheme is its text;
 // - every heading gets a unique anchor;
 // - a fence is coloured in its named language, or in the one `guessLang` reads from the code when it has none;
 //   a Mermaid fence is shown as code.
 
-import { useEffect, useMemo, useState, type MouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { cn } from "@inorbithr/ui/frame/cn";
 import { fenceLangs, languageReady, loadLanguage } from "./code-highlight.ts";
 import { renderMarkdown } from "./markdown-render.ts";
+import { repoLinkOf } from "./code-route.ts";
 
 export { renderMarkdown, type Rendered, type TocEntry } from "./markdown-render.ts";
 import "./markdown.css";
@@ -80,8 +82,14 @@ function onArticleClick(e: MouseEvent<HTMLElement>) {
   }
 }
 
-/** A Markdown file in InOrbit's prose style. `front` "hide" drops the front matter block. */
-export function Markdown({ text, front = "facts", className }: { text: string; front?: "facts" | "hide"; className?: string }) {
+/** A file's place in a repository, so its relative links open in the code browser at the same ref. */
+export type MarkdownAt = { repo: string; ref: string; path: string };
+
+/**
+ * A Markdown file in InOrbit's prose style. `front` "hide" drops the front matter block. `line` (a `#L` of the
+ * file, as the Outline links) scrolls to the heading that starts the section holding that line.
+ */
+export function Markdown({ text, front = "facts", className, at, line }: { text: string; front?: "facts" | "hide"; className?: string; at?: MarkdownAt; line?: number }) {
   // Fences draw plain first; each language that loads redraws the file coloured.
   const langs = useMemo(() => fenceLangs(text), [text]);
   const [loaded, setLoaded] = useState(0);
@@ -93,11 +101,17 @@ export function Markdown({ text, front = "facts", className }: { text: string; f
     };
   }, [langs]);
   // `loaded` is a dependency only to redraw once a fence language is in.
-  const r = useMemo(() => renderMarkdown(text), [text, loaded]);
+  const { repo, ref, path } = at ?? {};
+  const r = useMemo(() => renderMarkdown(text, repo && ref ? repoLinkOf(repo, ref, path ?? "") : undefined), [text, loaded, repo, ref, path]);
+  const box = useRef<HTMLDivElement>(null);
+  const target = line ? r.toc.filter((t) => t.line <= line).pop()?.id : undefined;
+  useEffect(() => {
+    if (target) box.current?.querySelector(`[id="${CSS.escape(target)}"]`)?.scrollIntoView({ block: "start" });
+  }, [target, line]);
   return (
     <article onClick={onArticleClick} className={cn("min-w-0", className)}>
       {front === "facts" && r.front.length ? <FrontMatter rows={r.front} /> : null}
-      <div className="md-prose" dangerouslySetInnerHTML={{ __html: r.html }} />
+      <div ref={box} className="md-prose" dangerouslySetInnerHTML={{ __html: r.html }} />
     </article>
   );
 }

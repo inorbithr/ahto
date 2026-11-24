@@ -363,7 +363,7 @@ function Readme({ repo, commit, entry }: { repo: string; commit: string; entry: 
       ) : load.data == null ? (
         <Note>Reading {entry.name}…</Note>
       ) : md ? (
-        <Markdown text={load.data} front="hide" />
+        <Markdown text={load.data} front="hide" at={{ repo, ref: commit, path: entry.path }} />
       ) : (
         <pre className="font-mono text-[12px] leading-relaxed whitespace-pre-wrap">{load.data}</pre>
       )}
