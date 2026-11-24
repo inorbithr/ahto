@@ -21,7 +21,7 @@ import { setSyncSchedule } from "../source.ts";
 import { syncOf, untilText } from "../sync.ts";
 import { NeedsYou } from "../needs-you.tsx";
 import { type Need, useNotifications } from "../notifications.tsx";
-import { Card, Dot, FIELD, GLASS, PICKED, PageHead, Pill, Seg, Switch, outlineButton } from "../parts.tsx";
+import { Card, Dot, FIELD, GLASS, KeyHint, PICKED, PageHead, Pill, Seg, Switch, outlineButton } from "../parts.tsx";
 import { ALL, EXTRA, type Pane, type PaneId, type SettingRow, matchesQuery, rowsFor, same, show, yamlOf } from "../settings-data.ts";
 import { THEME_KEY, setTheme, useTheme } from "../theme.ts";
 import { AboutCard, AboutSystem } from "./about.tsx";
@@ -165,7 +165,7 @@ export function SettingsPage({ pane }: { pane: string }) {
               </button>
             </>
           ) : (
-            <kbd className="text-muted-foreground bg-background rounded border px-1.5 py-px font-mono text-[11px]">/</kbd>
+            <KeyHint combo="/" />
           )}
         </label>
 

@@ -28,6 +28,52 @@ export function bytesText(n: number): string {
 /** `agoText` within two days, the day (2026-11-23, UTC) before that. */
 export const whenText = (at: number, now = Date.now()) => (now - at < 48 * 3600_000 ? agoText(at, now) : new Date(at).toISOString().slice(0, 10));
 
+/** One piece of a written shortcut: keys drawn as keycaps, a mouse or trackpad gesture, or a joining word. */
+export type HintPart = { keys: string } | { mouse: string } | { word: string };
+const JOINERS = new Set(["or", "to", "and", "then", "·"]);
+
+/**
+ * A shortcut as written in a key list, in pieces: "⇧⌘Z" is keys, "⌘ click" is the keys ⌘ and the gesture
+ * "click", "mouse back or swipe" is two gestures joined by "or", "⌥1 to ⌥9" two keys joined by "to". A gesture
+ * is lowercase words (one may run over several words); anything else is keys (letters, glyphs, "Space", "Esc").
+ * Shared by the canvas's key sheet and Settings' help, which draw the keys with the SDK's `Keys` (the Mac's caps).
+ */
+export function hintParts(combo: string): HintPart[] {
+  const out: HintPart[] = [];
+  for (const t of combo.trim().split(/\s+/).filter(Boolean)) {
+    const last = out.at(-1);
+    if (JOINERS.has(t)) out.push({ word: t });
+    else if (/^[a-z][a-z-]+$/.test(t)) {
+      if (last && "mouse" in last) last.mouse += ` ${t}`;
+      else out.push({ mouse: t });
+    } else out.push({ keys: t });
+  }
+  return out;
+}
+
+// The keys a typed character is on, on a Mac US keyboard, where that is not the character itself. "+" is the = key
+// alone: the canvas (and most apps) zoom on = without ⇧.
+const ON_KEY: Record<string, string[]> = { "+": ["="], "−": ["-"], _: ["⇧", "-"], "?": ["⇧", "/"], "⌦": ["fn", "⌫"] };
+
+/**
+ * The physical keys a written shortcut uses, named as their caps on the keyboard drawing ("⇧", "⌘", "Z", "=",
+ * "Space", "↩", "←"), each once: "⇧⌘Z" is ⇧ ⌘ Z, "+ · − · 0" is = - 0, "⌘ click" is ⌘, "?" is ⇧ /.
+ * Gestures and joining words use no key. Leading modifiers each are a key, as the SDK's `caps` splits them.
+ */
+export function boardKeys(combo: string): string[] {
+  const out = new Set<string>();
+  for (const p of hintParts(combo)) {
+    if (!("keys" in p)) continue;
+    const chars = [...p.keys];
+    let i = 0;
+    while (i < chars.length && /[⌃⌥⇧⌘]/.test(chars[i])) out.add(chars[i++]);
+    const rest = chars.slice(i).join("");
+    if (!rest) continue;
+    for (const k of ON_KEY[rest] ?? [rest.length === 1 ? rest.toUpperCase() : rest]) out.add(k);
+  }
+  return [...out];
+}
+
 /** A text's lines; a final newline does not make an empty last line. "" is no lines. */
 export function textLines(text: string): string[] {
   if (!text) return [];

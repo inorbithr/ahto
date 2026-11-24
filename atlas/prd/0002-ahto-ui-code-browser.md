@@ -2094,6 +2094,82 @@ Tested (2026-11-24):
   - No page errors.
 - The helper, canvas and signature probes still pass.
 
+### Chunk 35: the canvas keys sheet after the Mac app's keyboard (2026-11-24)
+
+Asked (the owner, 2026-11-24, with a screenshot of the canvas's "Keyboard and mouse" sheet): "this can be
+more beautiful look at keyboard or keyboards submenu link in macos app :)"
+
+Found (2026-11-24, the code, the SDK in `node_modules`, and iohr-mac `origin/main` f2c70ed93 of 2026-11-10):
+- `KeySheet` (canvas.tsx) was a plain two-column list. Each shortcut was written as text in one
+  hand-styled `kbd` ("⇧⌘Z", "⌘ scroll or pinch"), so the keys, the gestures and words like "or" looked
+  alike.
+- The Mac app draws keys in two ways:
+  - Its Keyboard page (`src/components/pages/shortcuts.tsx`) draws a whole keyboard. The rows use
+    flex-grow widths and the caps are `rounded-md border font-mono text-[11px]`. A key a shortcut uses is
+    `bg-primary text-primary-foreground`, a key some shortcut uses is accented, and every other key is
+    `bg-muted/40`.
+  - Its shortcut lists (`src/components/shortcuts.tsx` `Kbd` and `ShortcutsOverlay`,
+    `src/components/keyboard-card.tsx`, and the Help sheet in `canvas-page.tsx`) put the groups in two
+    columns and each row's keys at the right end.
+- The SDK already draws the Mac's caps:
+  - `Keys` in `@inorbithr/ui/frame/context-menu` (`lib/frame/context-menu.js:411`) draws one 18px
+    `kbd` per key.
+  - `caps` (`context-menu-core.js`) splits leading ⌃⌥⇧⌘ into their own caps.
+- Five other places drew their own `kbd`: the top bar's ⌘K, About's shortcut list, the Settings and City
+  search fields' `/`, and search's ↩ in SQL mode. So did the canvas helper's ↵ and "Peek P".
+- What the canvas's key handler (`onKey`) takes decides which keys count as used:
+  - It zooms in on `=` without ⇧, so "+" is the = key. "?" is ⇧ and /.
+  - The workbench's `T` opens find when you are not typing. About's list did not mention it.
+
+Decided:
+- One way to write a shortcut, `KeyHint`, built on the SDK's `Keys`. Keys are drawn as caps. Mouse and
+  trackpad gestures ("click", "swipe") are dashed chips. Joining words (or, to, and, then, ·) are muted
+  text. Screen readers get the shortcut's text.
+  - Every key hint in the app uses it, so there is no second style.
+  - `wide` hides the hint below sm. A class passed in can't do that, because `cn` joins classes
+    without merging them.
+- The sheet works the way the Mac Keyboard page does:
+  - A drawing of a Mac keyboard heads the sheet. Keys the canvas uses are tinted.
+  - Pointing at a row lights its keys. Pointing at a key marks the rows that use it.
+  - On a phone the drawing would be too small to read, so it is hidden there and the list stays.
+- The list is two explicit columns of groups, so their order is the same at every width:
+  - Steps and Moving around.
+  - The selection and The board.
+  - That is 22 rows. Each row's keys sit at its right end and wrap under the description on a phone.
+- A shortcut's keys on the drawing come from the same text the row shows (`boardKeys`), so the two can't
+  drift apart.
+
+Built:
+- `format.ts`:
+  - `hintParts` splits a written shortcut into keys, gestures and joining words.
+  - `boardKeys` gives the physical keys a shortcut uses, on a Mac US layout ("+ · − · 0" is = - 0;
+    "?" is ⇧ /).
+- `parts.tsx` `KeyHint`.
+- `canvas.tsx`:
+  - `KEYS` is the two columns of rows.
+  - `Board` draws the six-row keyboard: Esc and F1–F12; the number row; tab, caps and shift rows; and
+    fn ⌃ ⌥ ⌘ Space ⌘ ⌥, then the inverted-T arrows. Each key has `data-key` and `data-lit`.
+  - `KeySheet` keeps the hovered row or key and highlights the other side.
+  - The helper's ↩ and Peek's P use `KeyHint`.
+- `search.tsx`, `workbench.tsx` (top bar ⌘K, `wide`), `settings.tsx`, `city.tsx` (`wide`) and
+  `about.tsx` use `KeyHint`.
+  - About's `Pairs` takes `keys` to draw its left column as caps.
+  - About's first shortcut now reads "⌘K or ⌘P or T".
+
+Tested (2026-11-24):
+- tsc is clean and 151 unit tests pass (`ui:check`), including new ones for `hintParts` and
+  `boardKeys`. `keel-check` passes.
+- `keys-probe.mjs`, at 1440 dark and 390 light:
+  - ? opens the sheet with 22 rows and 33 caps. ⇧⌘Z draws as three caps, and every row has its text for
+    screen readers.
+  - There is no sideways scroll.
+  - At 1440 the keyboard shows 27 used keys. Pointing at the ⇧⌘Z row lights Z, both ⇧ and both ⌘.
+    Pointing at Z marks the ⌘Z and ⇧⌘Z rows.
+  - On a phone there is no keyboard. Esc closes the sheet. There are no page errors.
+- `kbd-spots.mjs` checks that the top bar (2 caps), About (12), Settings (1), City (1) and search's SQL
+  mode (1) draw caps, with no page errors. Their screenshots were looked at.
+- The helper, canvas, signature and peek-and-rail probes still pass.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -2445,3 +2521,4 @@ move into Settings.
 - 2026-11-24, chunk 32: opening a folder on the canvas puts its subfolders on the board as well as its files, so a repository whose root holds only folders (golang/example) is no longer a few unlinked files; 148 unit tests and the probes pass.
 - 2026-11-24, chunk 33: a long signature in the helper and the inspector shows one parameter per line (name, then muted type; on a phone the type goes under its name) with its result, with no clamp and no scroll inside the box; short ones stay on one line. 149 unit tests, the signature probe (25 checks) and the helper probe pass in dark desktop and light phone.
 - 2026-11-24, chunk 34: the helper's and inspector's Peek scrolls in one box (one vertical bar), with the line numbers pinned at the left and level with their lines; the explorer's toggle moved from the top bar's far right to the top of the lens rail, beside the panel, and the explorer header's duplicate hide button is gone. 149 unit tests, keel-check, the new peek-and-rail probe (24 checks) and the helper, canvas and signature probes pass in dark desktop and light phone.
+- 2026-11-24, chunk 35: the canvas's keys sheet follows the Mac app's Keyboard page: a drawn Mac keyboard with the canvas's keys tinted, a row lighting its keys and a key marking its rows, two columns of 22 rows with keys as the SDK's caps, gestures as dashed chips and joining words muted; every key hint in the app (top bar, About, Settings, City, search, the helper) now uses one `KeyHint`. 151 unit tests, keel-check, the keys probe, the key-hint spots probe and the helper, canvas, signature and peek-and-rail probes pass.

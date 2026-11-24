@@ -65,7 +65,7 @@ import {
 import { bytesText } from "../format.ts";
 import { ShellEnd, useNow } from "../pages.tsx";
 import { localStore } from "../local.ts";
-import { Dot, EYEBROW, HOVER_PANEL, Note, PICKED, Pill, Seg, useDismiss, useHoverPanel, useSize } from "../parts.tsx";
+import { Dot, EYEBROW, HOVER_PANEL, KeyHint, Note, PICKED, Pill, Seg, useDismiss, useHoverPanel, useSize } from "../parts.tsx";
 import {
   commitOf,
   findFiles,
@@ -602,7 +602,7 @@ export function TopBar({
         >
           <Search className="size-3.5 shrink-0" />
           <span className="hidden min-w-0 flex-1 truncate sm:block">{find}</span>
-          <kbd className="bg-muted hidden rounded border px-1.5 font-mono text-[10px] leading-4 sm:block">⌘K</kbd>
+          <KeyHint combo="⌘K" wide />
         </button>
       </div>
       <div className="flex shrink-0 items-center gap-1.5">

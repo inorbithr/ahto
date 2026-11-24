@@ -8,7 +8,7 @@ import { BookOpen, ExternalLink, RefreshCw } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { type Gateway, type Update, getUpdate, serverText } from "../api.ts";
 import { agoText } from "../format.ts";
-import { Card, CopyButton, Dot, Facts, GLASS, Note, Pill, outlineButton } from "../parts.tsx";
+import { Card, CopyButton, Dot, Facts, GLASS, KeyHint, Note, Pill, outlineButton } from "../parts.tsx";
 import { SURFACES } from "../settings-data.ts";
 
 export const REPO = "https://github.com/0x19/ahto";
@@ -141,7 +141,7 @@ export function AboutCard({ g, error }: { g: Gateway | null; error: string | nul
 }
 
 const SHORTCUTS: [string, string][] = [
-  ["⌘K or ⌘P", "Find a file in the repository you are in (t too, when not typing)."],
+  ["⌘K or ⌘P or T", "Find a file in the repository you are in (T only when not typing)."],
   ["⌘J", "Open or close the inspector."],
   ["⌥1 to ⌥9", "Go to a tab."],
   ["/", "Search settings."],
@@ -156,12 +156,12 @@ const TASKS: [string, string][] = [
   ["mise run ui:build", "Build ui/app/dist."],
 ];
 
-function Pairs({ rows, monoKey }: { rows: [string, ReactNode][]; monoKey?: boolean }) {
+function Pairs({ rows, monoKey, keys }: { rows: [string, ReactNode][]; monoKey?: boolean; keys?: boolean }) {
   return (
     <dl className="grid gap-x-6 gap-y-2 text-[13px] sm:grid-cols-[auto_1fr]">
       {rows.map(([k, v]) => (
         <div key={k} className="contents">
-          <dt className={cn(monoKey && "font-mono text-[12.5px]")}>{k}</dt>
+          <dt className={cn(monoKey && "font-mono text-[12.5px]")}>{keys ? <KeyHint combo={k} /> : k}</dt>
           <dd className="text-muted-foreground">{v}</dd>
         </div>
       ))}
@@ -250,7 +250,7 @@ export function AboutSystem({ g, error }: { g: Gateway | null; error: string | n
           </p>
           <div>
             <p className="mb-1.5 font-medium">Keyboard shortcuts</p>
-            <Pairs rows={SHORTCUTS} monoKey />
+            <Pairs rows={SHORTCUTS} keys />
           </div>
           <div>
             <p className="mb-1.5 font-medium">Running it</p>

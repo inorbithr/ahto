@@ -3,8 +3,9 @@
 // button is a plain one (eye's Button lives in its brand file, which ahto does not copy). The header
 // button follows sdk ui/src/app.tsx (not exported there).
 import { cn } from "@inorbithr/ui/frame/cn";
+import { Keys } from "@inorbithr/ui/frame/context-menu";
 import { Check, Copy } from "lucide-react";
-import { initials } from "./format.ts";
+import { hintParts, initials } from "./format.ts";
 import { Component, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ErrorInfo, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 
 /** Whether a CSS media query matches now, kept current. `WIDE` is Tailwind's xl, where the workbench shows its
@@ -437,3 +438,30 @@ export function Seg<T extends string>({
 /** A picked toggle (a chip, a filter, a pill that is on): a soft blue tint rather than an inverted white
  *  block, which glares in the dark theme. Pair it with a border. */
 export const PICKED = "border-[var(--tone-blue)]/40 bg-[var(--tone-blue)]/12 text-[var(--tone-blue)]";
+
+/**
+ * A written shortcut drawn the Mac app's way: keys as the SDK's keycaps (`Keys`, the context menu's caps: "⇧⌘Z" is
+ * three caps), a mouse or trackpad gesture as a dashed pill, joining words ("or", "·") as quiet text. The whole hint
+ * is read once by a screen reader, since the caps are hidden from it. `wide` shows it from sm up only (`cn` does not
+ * merge classes, so a hidden one cannot come in through className). Every key hint in ahto goes through this.
+ */
+export function KeyHint({ combo, wide, className }: { combo: string; wide?: boolean; className?: string }) {
+  return (
+    <span className={cn(wide ? "hidden sm:inline-flex" : "inline-flex", "flex-wrap items-center gap-1 align-middle font-sans [&>span]:ml-0", className)}>
+      {hintParts(combo).map((p, i) =>
+        "keys" in p ? (
+          <Keys key={i} keys={p.keys} />
+        ) : "mouse" in p ? (
+          <span key={i} aria-hidden className="text-muted-foreground grid h-[18px] place-items-center rounded-[5px] border border-dashed px-1.5 text-[11px] leading-none">
+            {p.mouse}
+          </span>
+        ) : (
+          <span key={i} aria-hidden className="text-muted-foreground/70 text-[11px]">
+            {p.word}
+          </span>
+        ),
+      )}
+      <span className="sr-only">{combo}</span>
+    </span>
+  );
+}

@@ -11,7 +11,7 @@ import { type FormEvent, useEffect, useId, useMemo, useState } from "react";
 import { formatCode, overviewOf, sqlHref } from "../code-route.ts";
 import { useLoad } from "../api.ts";
 import { hotSpotsOf, latestOf, mergePeople, peopleFrom, peopleOf, type Person, type RepoLake } from "../lake-data.ts";
-import { Avatar, Seg } from "../parts.tsx";
+import { Avatar, KeyHint, Seg } from "../parts.tsx";
 import { aboutPerson, countsText, lineAround, looksLikeSql, pathScore, questionsFor, score, splitPath, suggestions, type Count, type Question, type QuestionContext } from "../search.ts";
 import { SearchKind, findFiles, listAuthors, listRepositories, search, unserved, type SearchGroup, type SearchHit, type SearchResponse } from "../source.ts";
 import { useSourceLoad } from "./code.tsx";
@@ -421,7 +421,7 @@ export function LakeSearch({ lake, className }: { lake: RepoLake[]; className?: 
             spellCheck={false}
             className="min-w-0 flex-1 bg-transparent font-mono text-[13px] outline-none"
           />
-          <kbd className="text-muted-foreground rounded border px-1.5 font-mono text-[11px]">↵</kbd>
+          <KeyHint combo="↩" />
         </label>
       )}
       <div className="flex flex-wrap items-center gap-2">

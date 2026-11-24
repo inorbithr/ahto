@@ -18,7 +18,7 @@ import {
 } from "react";
 import { formatCode } from "../code-route.ts";
 import { bytesText } from "../format.ts";
-import { Note, PICKED, useSize } from "../parts.tsx";
+import { KeyHint, Note, PICKED, useSize } from "../parts.tsx";
 import { churn, groupUnder, languageOf, langTone, roleCounts, roleLabel, treemap, type FileStat } from "../workbench-data.ts";
 import { blobHref, join, num, People, useChanges, useFiles } from "./lenses.tsx";
 import { Kv, LeftPanel, RightPanel, Sec, type At } from "./workbench.tsx";
@@ -1080,9 +1080,7 @@ export default function City({ here }: { here: At }) {
                     <X className="size-3.5" />
                   </button>
                 ) : (
-                  <kbd className="text-muted-foreground hidden rounded border px-1.5 font-mono text-[10.5px] sm:block">
-                    /
-                  </kbd>
+                  <KeyHint combo="/" wide />
                 )}
               </label>
               {open && q ? (

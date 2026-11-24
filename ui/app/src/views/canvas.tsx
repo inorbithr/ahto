@@ -132,12 +132,13 @@ import {
   type View,
 } from "../code-graph.ts";
 import { useLoad } from "../api.ts";
+import { boardKeys } from "../format.ts";
 import { fileLang } from "../code-highlight.ts";
 import { formatCode } from "../code-route.ts";
 import { CodeText } from "../code.tsx";
 import { hideEmails } from "../commit-message.ts";
 import { localStore } from "../local.ts";
-import { GLASS, Note } from "../parts.tsx";
+import { EYEBROW, GLASS, KeyHint, Note } from "../parts.tsx";
 import { findFiles, getTree, runQuery } from "../source.ts";
 import { readFile } from "./code-file.tsx";
 import { CANVAS_ADD, Kv, RightPanel, Sec, type At } from "./workbench.tsx";
@@ -1269,71 +1270,148 @@ function readTool(): Tool {
   }
 }
 
-const KEYS: [string, [string, string][]][] = [
+// The sheet's rows: a written shortcut (format.ts `hintParts`: keys, gestures, joining words) and what it does. Each
+// key is one `onKey` takes above; the keyboard drawing lights the keys they use (`boardKeys`). Two columns, as written.
+const KEYS: [string, [string, string][]][][] = [
   [
-    "Steps",
     [
-      ["⌘Z", "Back: undo the last change"],
-      ["⌘⇧Z", "Forward: redo it"],
-      ["Mouse back · swipe", "The same, as in any page"],
+      "Steps",
+      [
+        ["⌘Z", "Back: undo the last change"],
+        ["⇧⌘Z", "Forward: redo it"],
+        ["mouse back or swipe", "The same, as in any page"],
+      ],
+    ],
+    [
+      "Moving around",
+      [
+        ["H", "Hand: drag anywhere to pan"],
+        ["V", "Pointer: drag cards to move them"],
+        ["Space", "Hand while you hold it"],
+        ["scroll or ← ↑ ↓ →", "Pan; with ⇧, further"],
+        ["⌘ scroll or pinch", "Zoom"],
+        ["+ · − · 0", "Zoom in, out, to 100%"],
+        ["⇧1 · ⇧2", "Fit everything, fit the selection"],
+      ],
     ],
   ],
   [
-    "Moving around",
     [
-      ["H", "Hand: drag anywhere to pan, cards stay put"],
-      ["V", "Pointer: drag cards to move them"],
-      ["Space (hold)", "Hand while held"],
-      ["Scroll · arrows", "Pan (⇧ arrows: further)"],
-      ["⌘ scroll · pinch", "Zoom"],
-      ["+  −  0", "Zoom in, out, to 100%"],
-      ["⇧1  ⇧2", "Fit everything, fit the selection"],
+      "The selection",
+      [
+        ["click or right-click", "Show the helper"],
+        ["↩ or double-click", "Dig in"],
+        ["O · ⇧O", "Open in Code, in a new tab"],
+        ["⌘ click", "Open in Code in a new tab"],
+        ["P", "Peek at the source"],
+        ["C", "Copy the name"],
+        ["F", "Fold or unfold"],
+        ["⌫", "Remove from the canvas"],
+        ["Esc", "Close the helper, then deselect"],
+      ],
     ],
-  ],
-  [
-    "The selection",
     [
-      ["Click · right-click", "Show the helper"],
-      ["Enter · double-click", "Dig in"],
-      ["O  ⇧O", "Open in Code, in a new tab"],
-      ["⌘ click", "Open in Code in a new tab"],
-      ["P", "Peek at the source"],
-      ["C", "Copy the name"],
-      ["F", "Fold or unfold"],
-      ["Delete", "Remove from the canvas"],
-      ["Esc", "Close the helper, then deselect"],
-    ],
-  ],
-  [
-    "The board",
-    [
-      ["N", "Add a note"],
-      ["L", "Lay out again"],
-      ["?", "These shortcuts"],
+      "The board",
+      [
+        ["N", "Add a note"],
+        ["L", "Lay out again"],
+        ["?", "These shortcuts"],
+      ],
     ],
   ],
 ];
+const ROW_KEYS = new Map(KEYS.flat().flatMap(([, rows]) => rows.map(([k]) => [k, boardKeys(k)] as const)));
+const USED = new Set([...ROW_KEYS.values()].flat());
+
+// A compact Mac keyboard (US), after the Mac app's Shortcuts page (iohr-mac src/components/pages/shortcuts.tsx):
+// a key is its id (as `boardKeys` names it), its label when that differs, and its width in keys.
+type BoardKey = [id: string, label?: string, w?: number];
+const BOARD: BoardKey[][] = [
+  [["Esc", "esc", 1.5], ...Array.from({ length: 12 }, (_, i): BoardKey => [`F${i + 1}`]), ["⏏", "", 1]],
+  [["`"], ..."1234567890".split("").map((c): BoardKey => [c]), ["-"], ["="], ["⌫", "⌫", 1.5]],
+  [["⇥", "⇥", 1.5], ..."QWERTYUIOP".split("").map((c): BoardKey => [c]), ["["], ["]"], ["\\"]],
+  [["⇪", "⇪", 1.8], ..."ASDFGHJKL".split("").map((c): BoardKey => [c]), [";"], ["'"], ["↩", "↩", 1.8]],
+  [["⇧", "⇧", 2.3], ..."ZXCVBNM".split("").map((c): BoardKey => [c]), [","], ["."], ["/"], ["⇧", "⇧", 2.3]],
+  [["fn"], ["⌃"], ["⌥"], ["⌘", "⌘", 1.25], ["Space", "", 5.2], ["⌘", "⌘", 1.25], ["⌥"], ["←"], ["↕"], ["→"]],
+];
+
+function Board({ hot, onKey }: { hot: Set<string>; onKey: (id: string | null) => void }) {
+  const cap = (id: string, label: string, extra?: string) => (
+    <div
+      onPointerEnter={() => USED.has(id) && onKey(id)}
+      onPointerLeave={() => onKey(null)}
+      data-key={id}
+      data-lit={hot.has(id) ? "hot" : USED.has(id) ? "used" : undefined}
+      className={cn(
+        "grid place-items-center rounded-[5px] border font-mono text-[10.5px] leading-none transition-colors duration-100",
+        hot.has(id) ? "bg-primary text-primary-foreground border-primary" : USED.has(id) ? "bg-primary/10 text-foreground border-primary/30" : "bg-muted/40 text-muted-foreground/55 border-border/70",
+        extra,
+      )}
+    >
+      {label}
+    </div>
+  );
+  return (
+    <div aria-hidden className="bg-muted/30 hidden flex-col gap-1 rounded-lg border p-2 select-none sm:flex">
+      {BOARD.map((row, r) => (
+        <div key={r} className="flex gap-1">
+          {row.map(([id, label = id, w = 1], i) => (
+            <div key={i} className="flex" style={{ flex: `${w} 1 0` }}>
+              {id === "↕" ? (
+                <div className="flex w-full flex-col gap-px">
+                  {cap("↑", "↑", "h-[13px] w-full")}
+                  {cap("↓", "↓", "h-[13px] w-full")}
+                </div>
+              ) : (
+                cap(id, label, cn("w-full", r === 0 ? "h-5" : id === "←" || id === "→" ? "h-[13px] self-end" : "h-7"))
+              )}
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function KeySheet({ close }: { close: () => void }) {
+  // What the pointer is on: a row lights its keys on the drawing, a key marks the rows that use it.
+  const [row, setRow] = useState<string | null>(null);
+  const [key, setKey] = useState<string | null>(null);
+  const hot = new Set(row ? (ROW_KEYS.get(row) ?? []) : key ? [key] : []);
   return (
     <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center p-4">
-      <div role="dialog" aria-label="Keyboard shortcuts" className={cn(GLASS, "pointer-events-auto max-h-full w-full max-w-[560px] overflow-auto rounded-xl border p-4")}>
-        <div className="mb-2 flex items-center gap-2">
+      <div role="dialog" aria-label="Keyboard shortcuts" className={cn(GLASS, "pointer-events-auto max-h-full w-full max-w-[680px] overflow-auto overscroll-contain rounded-xl border p-4")}>
+        <div className="mb-3 flex items-center gap-2">
           <Keyboard className="text-muted-foreground size-4" />
           <h2 className="flex-1 text-[13.5px] font-semibold">Keyboard and mouse</h2>
           <button type="button" className={cn(TOOL, "size-7")} title="Close (Esc)" onClick={close}>
             <X className="size-4" />
           </button>
         </div>
-        <div className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
-          {KEYS.map(([group, rows]) => (
-            <div key={group}>
-              <div className="text-muted-foreground mb-1 text-[11px] font-medium tracking-wide uppercase">{group}</div>
-              {rows.map(([k, what]) => (
-                <div key={k} className="flex items-baseline gap-3 py-0.5 text-[12.5px]">
-                  <kbd className="bg-muted text-foreground min-w-[92px] shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px]">{k}</kbd>
-                  <span className="text-muted-foreground min-w-0">{what}</span>
-                </div>
+        <Board hot={hot} onKey={setKey} />
+        <p className="text-muted-foreground mt-1.5 mb-3 hidden text-[11px] sm:block">Marked keys do something on the canvas. Point at a row to see its keys, or at a key to find its rows.</p>
+        <div className="grid gap-x-6 gap-y-4 sm:grid-cols-2">
+          {KEYS.map((col, c) => (
+            <div key={c} className="flex flex-col gap-4">
+              {col.map(([group, rows]) => (
+                <section key={group}>
+                  <h3 className={cn(EYEBROW, "mb-1")}>{group}</h3>
+                  {rows.map(([k, what]) => (
+                    <div
+                      key={k}
+                      data-row={k}
+                      onPointerEnter={() => setRow(k)}
+                      onPointerLeave={() => setRow(null)}
+                      className={cn(
+                        "-mx-2 flex min-h-7 flex-wrap items-center gap-x-3 gap-y-1 rounded-md px-2 py-1 text-[12.5px] transition-colors duration-100",
+                        row === k ? "bg-muted/70" : key && ROW_KEYS.get(k)?.includes(key) ? "bg-primary/10" : "hover:bg-muted/50",
+                      )}
+                    >
+                      <span className="text-foreground/85 min-w-0 flex-1 basis-36">{what}</span>
+                      <KeyHint combo={k} className="ml-auto justify-end" />
+                    </div>
+                  ))}
+                </section>
               ))}
             </div>
           ))}
@@ -1801,7 +1879,7 @@ function HelperCard(p: HelperProps) {
         ) : null}
         {r.kind === "symbol" || r.kind === "file" ? (
           <button type="button" className={cn(ACT, p.peek && "bg-muted")} aria-pressed={p.peek} title="Peek at the source here (P)" onClick={p.togglePeek} data-act="peek">
-            <Eye className="size-3.5" /> Peek <span className={KEY_HINT}>P</span>
+            <Eye className="size-3.5" /> Peek <KeyHint combo="P" className="opacity-80" />
           </button>
         ) : null}
       </div>
@@ -1849,12 +1927,12 @@ function HelperCard(p: HelperProps) {
               onClick={() => void p.dig(item.id)}
               data-act="both"
             >
-              Both <span className={KEY_HINT}>↵</span>
+              Both <KeyHint combo="↩" className="opacity-80" />
             </button>
           </>
         ) : r.kind === "file" || r.kind === "package" ? (
           <button type="button" className={ACT} title="Dig in (Enter or double-click)" onClick={() => void p.dig(item.id)} data-act="dig">
-            {r.kind === "file" ? "Open to its functions" : "Open to its folders and files"} <span className={KEY_HINT}>↵</span>
+            {r.kind === "file" ? "Open to its functions" : "Open to its folders and files"} <KeyHint combo="↩" className="opacity-80" />
           </button>
         ) : null}
       </div>

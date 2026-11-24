@@ -1,7 +1,7 @@
 // The text helpers in src/format.ts. Written for ahto on 2026-11-23.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agoText, bytesText, initials, textLines, whenText } from "../src/format.ts";
+import { agoText, boardKeys, bytesText, hintParts, initials, textLines, whenText } from "../src/format.ts";
 
 test("initials: two words, one word, nothing", () => {
   assert.equal(initials("Nevio Vesic"), "NV");
@@ -36,4 +36,24 @@ test("textLines: a final newline makes no empty line; CRLF is split too", () => 
   assert.deepEqual(textLines("a\nb\n"), ["a", "b"]);
   assert.deepEqual(textLines("a\r\nb"), ["a", "b"]);
   assert.deepEqual(textLines("\n"), [""]);
+});
+
+test("hintParts: keys, gestures over several words, and joining words", () => {
+  assert.deepEqual(hintParts("⇧⌘Z"), [{ keys: "⇧⌘Z" }]);
+  assert.deepEqual(hintParts("⌘ click"), [{ keys: "⌘" }, { mouse: "click" }]);
+  assert.deepEqual(hintParts("mouse back or swipe"), [{ mouse: "mouse back" }, { word: "or" }, { mouse: "swipe" }]);
+  assert.deepEqual(hintParts("+ · − · 0"), [{ keys: "+" }, { word: "·" }, { keys: "−" }, { word: "·" }, { keys: "0" }]);
+  assert.deepEqual(hintParts("↩ or double-click"), [{ keys: "↩" }, { word: "or" }, { mouse: "double-click" }]);
+  assert.deepEqual(hintParts("Space"), [{ keys: "Space" }]);
+});
+
+test("boardKeys: the physical keys a shortcut uses, each once", () => {
+  assert.deepEqual(boardKeys("⇧⌘Z"), ["⇧", "⌘", "Z"]);
+  assert.deepEqual(boardKeys("+ · − · 0"), ["=", "-", "0"]);
+  assert.deepEqual(boardKeys("?"), ["⇧", "/"]);
+  assert.deepEqual(boardKeys("⌘ scroll or pinch"), ["⌘"]);
+  assert.deepEqual(boardKeys("O · ⇧O"), ["O", "⇧"]);
+  assert.deepEqual(boardKeys("scroll or ← ↑ ↓ →"), ["←", "↑", "↓", "→"]);
+  assert.deepEqual(boardKeys("Space"), ["Space"]);
+  assert.deepEqual(boardKeys("mouse back or swipe"), []);
 });
