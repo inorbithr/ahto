@@ -1,0 +1,181 @@
+// The SQL designer's model in src/query-data.ts. Written for ahto on 2026-11-24.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { EMPTY, STARTERS, explain, fits, joinsFor, maskRows, outputNames, parseSql, schemaOf, toSql, withFilter, withGroup, withPick, withSort, withTable, withoutTable, type Design } from "../src/query-data.ts";
+
+// The shape information_schema answers for a few of the lake's tables.
+const rows = [
+  ["commits", "commit_oid", "VARCHAR"],
+  ["commits", "tree_oid", "VARCHAR"],
+  ["commits", "author_name", "VARCHAR"],
+  ["commits", "author_email", "VARCHAR"],
+  ["commits", "author_raw", "BLOB"],
+  ["commits", "author_ts", "BIGINT"],
+  ["commits", "message", "VARCHAR"],
+  ["changes", "commit_oid", "VARCHAR"],
+  ["changes", "path", "VARCHAR"],
+  ["changes", "new_oid", "VARCHAR"],
+  ["file_versions", "path", "VARCHAR"],
+  ["file_versions", "blob_oid", "VARCHAR"],
+  ["file_versions", "is_test", "BOOLEAN"],
+  ["blobs", "blob_oid", "VARCHAR"],
+  ["blobs", "size", "BIGINT"],
+  ["path_changes", "path", "VARCHAR"],
+  ["path_changes", "commit_oid", "VARCHAR"],
+  ["symbols", "kind", "VARCHAR"],
+  ["symbols", "exported", "BOOLEAN"],
+  ["languages", "language", "VARCHAR"],
+];
+const s = schemaOf(rows);
+
+test("schemaOf groups by table and drops the private columns", () => {
+  const c = s.find((t) => t.name === "commits")!;
+  assert.deepEqual(c.columns.map((x) => x.name), ["commit_oid", "tree_oid", "author_name", "author_ts", "message"]);
+  assert.equal(s.length, 7);
+});
+
+test("maskRows hides private columns and emails inside text", () => {
+  const out = maskRows(["author_email", "message", "n"], [["a@b.io", "Signed-off-by: A <a.b@ex.com>", 3], [null, "no mail", 4]]);
+  assert.deepEqual(out, [["hidden", "Signed-off-by: A <[email hidden]>", 3], [null, "no mail", 4]]);
+});
+
+test("toSql: a single table stays unqualified; aggregates group by the plain columns", () => {
+  const d = STARTERS[0].design;
+  assert.equal(
+    toSql(d, s),
+    "SELECT strftime(to_timestamp(author_ts), '%Y-%m') AS month,\n       count(*) AS commits\nFROM commits\nGROUP BY strftime(to_timestamp(author_ts), '%Y-%m')\nORDER BY month\nLIMIT 1000",
+  );
+  assert.equal(toSql(EMPTY, s), "");
+  assert.equal(toSql({ ...EMPTY, from: "commits" }, s), "SELECT *\nFROM commits\nLIMIT 100");
+});
+
+test("toSql: joins qualify names; filters write the right literal per kind", () => {
+  const d: Design = {
+    ...EMPTY,
+    from: "file_versions",
+    joins: [{ table: "blobs", left: { table: "file_versions", column: "blob_oid" }, column: "blob_oid", outer: true }],
+    picks: [{ table: "file_versions", column: "path", agg: "", grain: "" }, { table: "blobs", column: "size", agg: "", grain: "" }],
+    filters: [
+      { table: "file_versions", column: "is_test", op: "=", value: "TRUE" },
+      { table: "blobs", column: "size", op: ">=", value: "1000" },
+      { table: "file_versions", column: "path", op: "contains", value: "_test" },
+      { table: "file_versions", column: "path", op: "=", value: "it's" },
+    ],
+    sorts: [{ key: "size", desc: true }],
+    limit: 10,
+  };
+  assert.equal(
+    toSql(d, s),
+    [
+      "SELECT file_versions.path,\n       blobs.size",
+      "FROM file_versions",
+      "LEFT JOIN blobs ON file_versions.blob_oid = blobs.blob_oid",
+      "WHERE file_versions.is_test = true\n  AND blobs.size >= 1000\n  AND file_versions.path ILIKE '%\\_test%' ESCAPE '\\'\n  AND file_versions.path = 'it''s'",
+      "ORDER BY blobs.size DESC",
+      "LIMIT 10",
+    ].join("\n"),
+  );
+  assert.deepEqual(parseSql(toSql(d, s), s), { ...d, filters: d.filters.map((f) => (f.value === "TRUE" ? { ...f, value: "true" } : f)) });
+});
+
+test("every starter fits the schema it was written for and reads back to itself", () => {
+  const all = schemaOf([...rows, ["symbols", "x", "INT"]]);
+  for (const st of STARTERS) {
+    assert.ok(fits(st.design, all), st.title);
+    assert.deepEqual(parseSql(toSql(st.design, all), all), st.design, st.title);
+  }
+});
+
+test("parseSql reads simple hand edits and refuses what the builder cannot show", () => {
+  assert.deepEqual(parseSql("select author_name from commits where author_ts >= 1700000000 limit 5;", s), {
+    ...EMPTY,
+    from: "commits",
+    picks: [{ table: "commits", column: "author_name", agg: "", grain: "" }],
+    filters: [{ table: "commits", column: "author_ts", op: ">=", value: "1700000000" }],
+    limit: 5,
+  });
+  const t = parseSql("SELECT count(*) FROM commits WHERE to_timestamp(author_ts) < DATE '2024-01-01'", s)!;
+  assert.deepEqual(t.filters, [{ table: "commits", column: "author_ts", op: "<", value: "2024-01-01" }]);
+  assert.equal(t.limit, 0);
+  for (const bad of [
+    "SELECT author_name FROM commits WHERE a = 1 OR b = 2",
+    "SELECT author_name, count(*) FROM commits",
+    "SELECT author_name, count(*) FROM commits GROUP BY author_name HAVING count(*) > 2",
+    "SELECT nope FROM commits",
+    "SELECT * FROM nowhere",
+    "WITH x AS (SELECT 1) SELECT * FROM x",
+    "SELECT author_name FROM commits ORDER BY message",
+    "SELECT 'unterminated FROM commits",
+  ])
+    assert.equal(parseSql(bad, s), null, bad);
+});
+
+test("joinsFor and withTable suggest the shared keys, commit id first", () => {
+  const d = { ...EMPTY, from: "commits" };
+  assert.deepEqual(joinsFor(s, d, "changes").map((j) => j.column), ["commit_oid"]);
+  assert.equal(withTable(s, d, "languages"), null);
+  const j = withTable(s, d, "changes")!;
+  assert.deepEqual(j.joins[0].left, { table: "commits", column: "commit_oid" });
+  assert.deepEqual(withTable(s, EMPTY, "blobs"), { ...EMPTY, from: "blobs" });
+});
+
+test("withoutTable drops the table, the joins leaning on it and its picks", () => {
+  const d: Design = {
+    ...EMPTY,
+    from: "commits",
+    joins: [
+      { table: "path_changes", left: { table: "commits", column: "commit_oid" }, column: "commit_oid", outer: false },
+      { table: "file_versions", left: { table: "path_changes", column: "path" }, column: "path", outer: false },
+    ],
+    picks: [{ table: "commits", column: "author_name", agg: "", grain: "" }, { table: "file_versions", column: "path", agg: "", grain: "" }],
+    sorts: [{ key: "path", desc: false }],
+  };
+  const out = withoutTable(d, "path_changes");
+  assert.deepEqual(out.joins, []);
+  assert.deepEqual(out.picks.map((p) => p.column), ["author_name"]);
+  assert.deepEqual(out.sorts, []);
+  assert.deepEqual(withoutTable(d, "commits"), EMPTY);
+});
+
+test("outputNames keeps names unique and says the table for twins", () => {
+  const d: Design = {
+    ...EMPTY,
+    from: "changes",
+    joins: [{ table: "path_changes", left: { table: "changes", column: "path" }, column: "path", outer: false }],
+    picks: [
+      { table: "changes", column: "path", agg: "", grain: "" },
+      { table: "path_changes", column: "path", agg: "", grain: "" },
+      { table: "", column: "*", agg: "count", grain: "" },
+      { table: "", column: "*", agg: "count", grain: "" },
+    ],
+  };
+  assert.deepEqual(outputNames(d), ["changes_path", "path_changes_path", "count", "count_2"]);
+});
+
+test("explain says each clause in one plain line", () => {
+  const lines = explain(STARTERS[1].design);
+  assert.deepEqual(lines.map((l) => l.clause), ["SELECT", "FROM", "GROUP BY", "ORDER BY", "LIMIT"]);
+  assert.equal(lines[0].text, "Show author_name and the number of rows.");
+  assert.equal(lines[3].text, "Sort by commits, largest first.");
+  assert.deepEqual(explain(EMPTY), []);
+});
+
+test("dropping a column on a clause adds its table, and the column in the shape that clause wants", () => {
+  const d = withPick(s, EMPTY, { table: "commits", column: "author_name" })!;
+  assert.equal(toSql(d, s), "SELECT author_name\nFROM commits\nLIMIT 100");
+  assert.equal(withPick(s, d, { table: "commits", column: "author_name" }), d);
+  assert.equal(withPick(s, d, { table: "languages", column: "language" }), null);
+  // A filter waits for its value before it becomes SQL.
+  const f = withFilter(s, d, { table: "commits", column: "author_ts" })!;
+  assert.deepEqual(f.filters, [{ table: "commits", column: "author_ts", op: ">=", value: "" }]);
+  assert.equal(toSql(f, s), toSql(d, s));
+  assert.equal(withFilter(s, d, { table: "commits", column: "message" })!.filters[0].op, "contains");
+  // Grouping by a time cuts it to the month and counts the rows.
+  const g = withGroup(s, EMPTY, { table: "commits", column: "author_ts" })!;
+  assert.equal(toSql(g, s), "SELECT strftime(to_timestamp(author_ts), '%Y-%m') AS month,\n       count(*) AS rows\nFROM commits\nGROUP BY strftime(to_timestamp(author_ts), '%Y-%m')\nLIMIT 100");
+  // Sorting by a column from another table joins it and shows it.
+  const o = withSort(s, d, { table: "changes", column: "path" })!;
+  assert.equal(o.joins[0].column, "commit_oid");
+  assert.deepEqual(o.sorts, [{ key: "path", desc: false }]);
+  assert.match(toSql(o, s), /ORDER BY changes\.path$/m);
+});

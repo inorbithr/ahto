@@ -15,6 +15,8 @@ import {
   Trash2,
 } from "lucide-react";
 import {
+  lazy,
+  Suspense,
   useEffect,
   useMemo,
   useRef,
@@ -24,7 +26,7 @@ import {
 } from "react";
 import { useLoad } from "../api.ts";
 import City from "./city.tsx";
-import { formatCode, monthOf, sqlOf, withMonth, type Lens } from "../code-route.ts";
+import { formatCode, monthOf, withMonth, type Lens } from "../code-route.ts";
 import { bytesText } from "../format.ts";
 import {
   Avatar,
@@ -40,14 +42,12 @@ import {
   Planned,
   useHoverPanel,
 } from "../parts.tsx";
-import type { JsonValue } from "@bufbuild/protobuf";
 import {
   fileRows,
   getActivity,
   getCommit,
   historyBetween,
   listAuthors,
-  runQuery,
   unserved,
   walkCommits,
 } from "../source.ts";
@@ -1426,6 +1426,9 @@ function Security({ here }: { here: At }) {
 
 // ── Query ───────────────────────────────────────────────────────────────────
 
+/** The SQL designer (views/query.tsx) loads with the lens, so its editor stays out of the first page load. */
+const QueryDesigner = lazy(() => import("./query.tsx").then((m) => ({ default: m.QueryDesigner })));
+
 /** Ask the lake: SQL over its tables (RunQuery), and the files whose path holds some text (FindFiles). Plain-language
  *  questions (views/search.tsx) open here with their SQL filled in. */
 function Query({ here }: { here: At }) {
@@ -1433,13 +1436,10 @@ function Query({ here }: { here: At }) {
   const r = useFind(here, text, 200);
   return (
     <Frame here={here} lens="Query" meta="FindFiles · RunQuery">
-      <div className={SPLIT}>
-        <Panel
-          title="SQL"
-          description="one read-only SELECT or WITH over the lake's tables · ⌘↵ runs it"
-        >
-          <Sql />
-        </Panel>
+      <div className="flex flex-col gap-3.5">
+        <Suspense fallback={<Note>Loading the SQL designer…</Note>}>
+          <QueryDesigner />
+        </Suspense>
         <Panel
           title="Find files"
           description={
@@ -1452,7 +1452,6 @@ function Query({ here }: { here: At }) {
             <label className="relative block">
               <Search className="text-muted-foreground absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2" />
               <input
-                autoFocus
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 placeholder="e.g. main.go, weave, _test"
@@ -1497,135 +1496,6 @@ function Query({ here }: { here: At }) {
         </Panel>
       </div>
     </Frame>
-  );
-}
-
-const FIRST_SQL = "SELECT count(*) AS commits FROM commits";
-const cellText = (v: JsonValue) =>
-  v === null ? "∅" : typeof v === "object" ? JSON.stringify(v) : String(v);
-
-/** The SQL box: runs on ⌘↵ or the button, shows the first 1,000 rows; says so while RunQuery is not served. */
-function Sql() {
-  const [given] = useState(() => sqlOf(location.hash));
-  const [sql, setSql] = useState(given ?? FIRST_SQL);
-  const [run, setRun] = useState<{
-    busy: boolean;
-    out?: Awaited<ReturnType<typeof runQuery>>;
-    error?: string;
-    off?: boolean;
-    ms?: number;
-  }>({ busy: false });
-  const ctl = useRef<AbortController | null>(null);
-  useEffect(() => () => ctl.current?.abort(), []);
-  const go = () => {
-    if (!sql.trim()) return;
-    ctl.current?.abort();
-    const c = (ctl.current = new AbortController());
-    const t0 = performance.now();
-    setRun((r) => ({ ...r, busy: true }));
-    runQuery(sql, 1000, c.signal).then(
-      (out) =>
-        !c.signal.aborted &&
-        setRun({ busy: false, out, ms: performance.now() - t0 }),
-      (e: unknown) =>
-        !c.signal.aborted &&
-        setRun({
-          busy: false,
-          off: unserved(e),
-          error: e instanceof Error ? e.message : "failed",
-        }),
-    );
-  };
-  // A question from Home (sqlHref) runs as the lens opens.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => void (given && go()), []);
-  if (run.off)
-    return (
-      <div className="px-3.5 pt-1 pb-3">
-        <NotYet
-          what="Queries over the lake's tables"
-          by="Comes with RunQuery, asked of the lake on 2026-11-23; this ahto does not serve it yet."
-        />
-      </div>
-    );
-  const out = run.out;
-  return (
-    <div className="flex flex-col gap-2.5 pt-1">
-      <div className="flex flex-col gap-2.5 px-3.5">
-        <textarea
-          value={sql}
-          onChange={(e) => setSql(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-              e.preventDefault();
-              go();
-            }
-          }}
-          rows={5}
-          spellCheck={false}
-          aria-label="SQL"
-          className={cn(
-            FIELD,
-            "h-auto py-2 font-mono text-[12.5px] leading-[1.55]",
-          )}
-        />
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={go}
-            disabled={run.busy}
-            className={cn(outlineButton, "h-7 px-2.5 text-[12px]")}
-          >
-            {run.busy ? "Running…" : "Run"}
-          </button>
-          {out ? (
-            <span className="text-muted-foreground font-mono text-[11px]">
-              {num(out.rows.length)} {out.rows.length === 1 ? "row" : "rows"}
-              {out.truncated ? ", the first ones only" : ""} ·{" "}
-              {Math.round(run.ms ?? 0)} ms
-            </span>
-          ) : null}
-        </div>
-      </div>
-      {run.error ? <Note>{run.error}</Note> : null}
-      {out ? (
-        <div className="max-h-[50vh] overflow-auto">
-          <table className={GRID.table}>
-            <thead className="bg-card sticky top-0">
-              <tr>
-                {out.columns.map((c) => (
-                  <th key={c} className={GRID.th}>
-                    {c}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {out.rows.map((row, i) => (
-                <tr key={i}>
-                  {row.map((v, j) => (
-                    <td
-                      key={j}
-                      className={cn(
-                        GRID.td,
-                        GRID.mono,
-                        "max-w-[28rem] truncate",
-                        typeof v === "number" && "text-right",
-                      )}
-                      title={cellText(v)}
-                    >
-                      {cellText(v)}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        <div className="pb-1" />
-      )}
-    </div>
   );
 }
 

@@ -8,8 +8,8 @@ import type { Extension } from "@codemirror/state";
 import { highlightCode, tagHighlighter, tags as t, type Tag } from "@lezer/highlight";
 import { RULE_LOOK, type Lang, type Piece, type RuleId } from "./code-highlight.ts";
 
-/** The Lezer tags each rule colours. */
-const RULE_TAGS: Record<RuleId, Tag[]> = {
+/** The Lezer tags each rule colours; the SQL designer's editor (views/query.tsx) colours with the same map. */
+export const RULE_TAGS: Record<RuleId, Tag[]> = {
   keyword: [t.keyword, t.modifier, t.controlKeyword, t.operatorKeyword],
   string: [t.string, t.special(t.string), t.regexp],
   comment: [t.comment, t.lineComment, t.blockComment],

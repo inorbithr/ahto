@@ -1523,6 +1523,71 @@ Open:
 - A GitHub pull request's own description is not in git. The page shows what the commit message
   holds; fetching the description from GitHub would need a token and a backend call.
 
+### Chunk 24: the SQL designer (2026-11-24)
+
+Asked (owner, 16:45, on the Query lens): "I need designer editor here for the SQL itself - much much
+smarter then what is disoplayed… and drag and drop things something that will really help out
+people who know SQL and WHO DO NOT KNOW the sql to write it better and learn it more easier."
+
+Found (2026-11-24, `views/lenses.tsx` and the lake):
+- The Query lens had a bare textarea (`Sql()`, with a fixed `FIRST_SQL`), a Run button and a table.
+  It gave no tables, no columns, no help and no colour.
+- RunQuery (`POST /v1/source/query {sql, limit}`) answers any read-only SELECT or WITH, at most
+  1,000 rows. `information_schema.columns` gives every table, column and type: 29 tables in the
+  peerdns/peerd lake.
+- The lake has private columns: `author_email`, `committer_email`, `*_raw`. RunQuery returns them
+  to anyone who asks; the gateway does not redact them.
+- `code-highlight-parse.ts` already held the code palette (`RULE_TAGS`, `TAG_COLORS`) used by the
+  editor; it was not exported.
+
+Built:
+- `src/query-data.ts`, the designer's model, with no React:
+  - `schemaOf` reads `information_schema` into tables and columns with a kind (number, time, yes/no,
+    text) and drops every `*_email` and `*_raw` column. `maskRows` hides those columns and any
+    address inside text in the answer.
+  - A `Design` holds FROM, joins, picks (value, a cut of a time, or a summary), filters, sorts and a
+    limit. `toSql` writes it as SQL with one clause per line; `parseSql` reads simple SQL back and
+    refuses what the builder cannot show (OR, HAVING, WITH, unknown names).
+  - `joinsFor` / `withTable` suggest joins by shared key columns, commit id first.
+  - `withPick`, `withFilter`, `withGroup`, `withSort`: dropping a column on a clause adds its table
+    (joined when needed) and the column in the shape that clause wants.
+  - `explain` says each clause in one plain line. Six starters ship: commits per month, top
+    authors, largest files, most changed files, when people commit, symbols by kind.
+- `views/query.tsx` (`QueryDesigner`, loaded lazily by the Query lens):
+  - **Tables**: every table and column from the server, searchable, with kind marks; each column is
+    draggable, and a tap offers Show, Filter, Group and Sort. A + adds a table. Hidden behind Show
+    on a phone.
+  - **Design**: the starters, then slots for FROM (with JOIN / LEFT JOIN and the key), SELECT (how
+    and rename), WHERE (a date, yes/no or text field by kind; a chip waits for its value), GROUP BY
+    (follows SELECT), ORDER BY and LIMIT. Each slot takes a dropped column. A change runs the query
+    after 350 ms.
+  - **SQL**: CodeMirror with the code palette, autocomplete from the schema, ⌘↵ to run and Copy.
+    Typed SQL that the builder can read updates the design; anything else shows "edited by hand"
+    and a "Write the design back" link.
+  - **In plain words**: each clause in one sentence.
+  - **Answer**: a sticky header, numbers on the right, times as dates on hover, private values
+    masked, the row count and time, and the server's error in a box.
+- `lenses.tsx`: the Query lens shows the designer above Find files. `FIRST_SQL`, the old `Sql()`
+  and its `cellText` are gone (folded into the designer).
+- `code-highlight-parse.ts` exports `RULE_TAGS`, so the SQL editor uses the same colours as the
+  code view.
+- Added `@codemirror/lang-sql`, `@codemirror/autocomplete`, `@codemirror/commands` and
+  `@codemirror/view` as direct dependencies, pinned.
+
+Tested (2026-11-24):
+- tsc is clean. `query-data.test.ts`: 11 of 11; `mise run ui:check`: 118 of 118; `mise run ui:build`
+  passes, and the designer is its own lazy chunk.
+- All six starters run on the live lake (`starters.mts`, scratchpad) and return rows.
+- Screenshots of the running app (scratchpad `shots/sqld-*`): dark and light 1600×1000, a phone at
+  390×844, a starter tap (Largest files joins blobs), a hand edit ("edited by hand"), and ⌘↵ on bad
+  SQL (the parser error in the box). The commits table lists no email or raw column.
+
+Open:
+- RunQuery should redact `*_email` and `*_raw` on the server; the page masks them, but a hand-typed
+  query still fetches them. Asked ahto (2026-11-24).
+- Column descriptions would help people who do not know SQL; a DescribeLake RPC with a sentence per
+  table and column was asked of ahto.
+
 ### Chunk 25: the City shows the crawl's file roles, and each district's name sits in its own plot (2026-11-24)
 
 Asked (ahto, the backend session, 2026-11-24, after e9b5868 "tag each file with its role at crawl time"):
@@ -1961,5 +2026,6 @@ move into Settings.
 - 2026-11-24, chunk 21: a file's changes in the editor: a month click and Play on the time bar show that month's diff of the file (text: unified or split with folds and Prev/Next; anything else: Before and After cards with image previews), Show and Hide changes in the file header, `vs` on file routes, and three author-email leaks removed. 95 unit tests and the diff probes pass in dark, light and phone.
 - 2026-11-24, chunk 22: the time bar by year, month, day and hour (hour waits on the gateway restart with ahto's 33bacd5), a window with ‹ ›, a range by drag or Shift-click, Play of just the range, Zoom and Clear, bars on their own line on phones, one shared Seg and PICKED in parts.tsx instead of white toggles. 13 + 100 unit tests and the time bar probe pass in dark, light and phone.
 - 2026-11-24, chunk 23: a commit page reads like its pull request: the subject without (#N) and a link to the pull request on GitHub, the body as Markdown, a squash merge's commits as a numbered list with Show all, co-authors by name only (no addresses anywhere), and loose lists kept as one list in the renderer
+- 2026-11-24, chunk 24: the SQL designer: tables and columns from the server (no email or raw column), drag or tap a column onto FROM, SELECT, WHERE, GROUP BY, ORDER BY, joins by shared keys, LIMIT, six starters, CodeMirror SQL with schema autocomplete and ⌘↵ kept in sync with the design ("edited by hand" otherwise), each clause in plain words, and a masked answer table. 11 + 118 unit tests, the six starters on the live lake, and screenshots in dark, light and phone pass.
 - 2026-11-24, chunk 25: the City uses the crawl's file roles (a Show chip per role present with its count; no client-side guess, hidden while the gateway is older than e9b5868), each district chip sits inside its own plot (3D and 2D, drops the count or shortens to fit), hovering a building or chip outlines its plot and the tooltip names the district. 107 unit tests and the chip probe pass in dark, light, 2D and phone.
 - 2026-11-24, chunk 26: new repositories sync every 5 minutes by default (Add form on at 300 s; off falls back to the server default and says so, since AddRepository 0 now means default after 185baa6), Settings says "Sync is off" only for an explicit 0, and the Settings nav's active item uses the shared PICKED tint. tsc clean, 107 unit tests and the sync probe pass in dark and light phone.
