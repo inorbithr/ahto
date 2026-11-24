@@ -1687,6 +1687,28 @@ Open:
 - AddRepository has no way to say "off". The off position of the switch can only fall back to the
   server default until ahto adds one.
 
+### Chunk 27: the home page says what ahto is (2026-11-24)
+
+Asked:
+- The owner, 2026-11-24, about the home header "Everything your code went through, in one place you
+  can ask": "what … does this mean … Be precise with branding … this is on home page".
+
+Found:
+- The README's own first line: "ahto reads Git repositories into a local data lake you can query
+  with SQL." The home page used a slogan instead, and the empty-lake welcome said "See everything
+  your code went through".
+
+Decided: the home page uses the README's sentence, so the product says the same thing everywhere.
+
+Built (`views/home.tsx`):
+- Lake home, under "Local lake": "ahto reads your Git repositories into a local data lake you can
+  query with SQL", then "Every commit, file and change, kept on this machine. Browse it here or ask
+  in SQL.", then the existing counts line.
+- Empty lake: "Read a Git repository into a local data lake you can query with SQL".
+
+Tested (2026-11-24): tsc is clean. `home-probe.mjs` (scratchpad) passes in dark 1440×900 and light
+390×844: the new header, no "went through", no address, no sideways scroll, no page error.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -2029,3 +2051,4 @@ move into Settings.
 - 2026-11-24, chunk 24: the SQL designer: tables and columns from the server (no email or raw column), drag or tap a column onto FROM, SELECT, WHERE, GROUP BY, ORDER BY, joins by shared keys, LIMIT, six starters, CodeMirror SQL with schema autocomplete and ⌘↵ kept in sync with the design ("edited by hand" otherwise), each clause in plain words, and a masked answer table. 11 + 118 unit tests, the six starters on the live lake, and screenshots in dark, light and phone pass.
 - 2026-11-24, chunk 25: the City uses the crawl's file roles (a Show chip per role present with its count; no client-side guess, hidden while the gateway is older than e9b5868), each district chip sits inside its own plot (3D and 2D, drops the count or shortens to fit), hovering a building or chip outlines its plot and the tooltip names the district. 107 unit tests and the chip probe pass in dark, light, 2D and phone.
 - 2026-11-24, chunk 26: new repositories sync every 5 minutes by default (Add form on at 300 s; off falls back to the server default and says so, since AddRepository 0 now means default after 185baa6), Settings says "Sync is off" only for an explicit 0, and the Settings nav's active item uses the shared PICKED tint. tsc clean, 107 unit tests and the sync probe pass in dark and light phone.
+- 2026-11-24, chunk 27: the home page header says what ahto is, in the README's words ("ahto reads your Git repositories into a local data lake you can query with SQL"), and the empty-lake welcome likewise; no more "everything your code went through".

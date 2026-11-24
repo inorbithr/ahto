@@ -51,7 +51,7 @@ function Welcome() {
       <div className="mx-auto flex max-w-[860px] flex-col items-center gap-[22px] px-6 pt-16 pb-8 text-center">
         <Logo />
         <div>
-          <h1 className="text-[30px] leading-[1.15] font-semibold tracking-[-0.025em] text-balance sm:text-[34px]">See everything your code went through</h1>
+          <h1 className="text-[30px] leading-[1.15] font-semibold tracking-[-0.025em] text-balance sm:text-[34px]">Read a Git repository into a local data lake you can query with SQL</h1>
           <p className="text-muted-foreground mx-auto mt-3 max-w-[620px] text-[15px] leading-[1.55] text-pretty">
             ahto reads a Git repository from its first commit and keeps every change, file and person in a lake on this machine. Then you can travel its
             history, walk it as a city and ask it questions.
@@ -159,7 +159,8 @@ function Filled({ repos }: { repos: RepoLake[] }) {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
           <div className={EYEBROW}>Local lake</div>
-          <h1 className="mt-1.5 text-[24px] font-semibold tracking-[-0.02em] text-balance">Everything your code went through, in one place you can ask</h1>
+          <h1 className="mt-1.5 text-[24px] font-semibold tracking-[-0.02em] text-balance">ahto reads your Git repositories into a local data lake you can query with SQL</h1>
+          <p className="text-muted-foreground mt-1 text-[13.5px]">Every commit, file and change, kept on this machine. Browse it here or ask in SQL.</p>
           <p className="text-muted-foreground mt-1.5 text-[13.5px]">{line}</p>
         </div>
         <div className="flex shrink-0 gap-2">
