@@ -3,11 +3,13 @@ package query
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/apache/arrow-go/v18/arrow/array"
 
+	"github.com/0x19/ahto/src/adapters/duckdb"
 	"github.com/0x19/ahto/src/git"
 )
 
@@ -244,14 +246,58 @@ func SelectArgs(rows int, timeout time.Duration) (int, time.Duration, error) {
 	return rows, timeout, nil
 }
 
-// limited is the read-only sql cut to its first rows rows.
+// limited is the read-only sql cut to its first rows rows, with email addresses hidden
+// (masked). Select, SelectArrow and every SQL a client sends go through it.
 func (e *Engine) limited(ctx context.Context, sql string, rows int) (string, error) {
 	sql, err := e.readOnly(ctx, sql)
 	if err != nil {
 		return "", err
 	}
 	// The newline ends a trailing line comment of sql.
-	return fmt.Sprintf("SELECT * FROM (\n%s\n) LIMIT %d", sql, rows), nil
+	from := fmt.Sprintf("FROM (\n%s\n)", sql)
+	cols, err := e.SQL(ctx, "DESCRIBE SELECT * "+from)
+	if err != nil {
+		return "", err
+	}
+	sel := make([]string, len(cols.Rows))
+	for i, r := range cols.Rows {
+		name, _ := r[0].(string)
+		typ, _ := r[1].(string)
+		sel[i] = masked(duckdb.QuoteName(name), typ)
+	}
+	if len(sel) == 0 {
+		sel = []string{"*"}
+	}
+	return fmt.Sprintf("SELECT %s %s LIMIT %d", strings.Join(sel, ", "), from, rows), nil
+}
+
+// HiddenEmail is what an email address in an answer to client SQL becomes.
+const HiddenEmail = "[email hidden]"
+
+// emailRE is an email address, the RE2 form of the UI's mask, as a SQL string literal.
+const emailRE = `'[^\s<>()"'',;:@]+@[^\s<>()"'',;:@]+\.[A-Za-z]{2,}'`
+
+// plainType holds the DuckDB types that cannot hold an email address.
+var plainType = regexp.MustCompile(`^(BOOLEAN|U?(TINY|SMALL|BIG|HUGE)?INT(EGER)?|FLOAT|DOUBLE|DECIMAL\(.*\)|DATE|` +
+	`TIME( WITH TIME ZONE)?|TIME_NS|TIMESTAMP(_S|_MS|_NS)?( WITH TIME ZONE)?|INTERVAL|UUID|"NULL"|NULL)$`)
+
+// masked is the select expression of column c (quoted) of type typ with every email
+// address hidden: text has each address replaced by HiddenEmail, a list of text has it
+// in each item, a blob (a raw person such as author_raw) that holds an '@' is NULL, and
+// any other value whose text holds an address (a struct, a map, a JSON) is NULL.
+func masked(c, typ string) string {
+	switch {
+	case plainType.MatchString(typ):
+		return c
+	case typ == "VARCHAR":
+		return fmt.Sprintf("regexp_replace(%s, %s, '%s', 'g') AS %s", c, emailRE, HiddenEmail, c)
+	case typ == "VARCHAR[]":
+		return fmt.Sprintf("list_transform(%s, lambda x: regexp_replace(x, %s, '%s', 'g')) AS %s", c, emailRE, HiddenEmail, c)
+	case typ == "BLOB":
+		// hex pairs keep the bytes apart: 40 is '@' only at an even offset.
+		return fmt.Sprintf("CASE WHEN regexp_matches(hex(%s), '^(..)*?40') THEN NULL ELSE %s END AS %s", c, c, c)
+	}
+	return fmt.Sprintf("CASE WHEN regexp_matches(CAST(%s AS VARCHAR), %s) THEN NULL ELSE %s END AS %s", c, emailRE, c, c)
 }
 
 // Select runs sql, one read-only SELECT over the views of the lake, and returns its first

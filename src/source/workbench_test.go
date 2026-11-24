@@ -1,6 +1,7 @@
 package source
 
 import (
+	"bytes"
 	"cmp"
 	"fmt"
 	"io"
@@ -229,6 +230,11 @@ func TestWorkbenchMatchGit(t *testing.T) {
 			resp, q, body = f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "WITH c AS (SELECT commit_oid FROM commits) SELECT * FROM c ORDER BY 1;", Limit: 3})
 			if resp.StatusCode != http.StatusOK || len(q.GetRows()) != 3 || !q.GetTruncated() {
 				t.Errorf("RunQuery limit 3: %d %s", resp.StatusCode, body)
+			}
+			// No email address leaves the server, by column, alias or SELECT *.
+			resp, _, body = f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "SELECT author_email AS a, list(committer_email) OVER () AS l, author_raw, * FROM commits"})
+			if resp.StatusCode != http.StatusOK || bytes.Contains(body, []byte("@")) || !bytes.Contains(body, []byte("[email hidden]")) {
+				t.Errorf("RunQuery emails: %d %s", resp.StatusCode, body)
 			}
 			for _, req := range []*sourcev1.RunQueryRequest{
 				{Sql: "DROP VIEW commits"}, {Sql: "SELECT 1; SELECT 2"}, {Sql: "SELECT nope FROM commits"},

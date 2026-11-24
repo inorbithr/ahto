@@ -2,10 +2,13 @@ package query
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/0x19/ahto/src/adapters/duckdb"
 	"github.com/0x19/ahto/src/crawl"
 	"github.com/0x19/ahto/src/git/gittest"
 	"github.com/0x19/ahto/src/lake"
@@ -81,6 +84,40 @@ func TestSelectReadOnly(t *testing.T) {
 	if res, _, err := e.Select(t.Context(), "SELECT count(*) FROM commits", 1); err != nil || res.Rows[0][0] != int64(2) {
 		t.Errorf("commits after the refusals: %v %v", res.Rows, err)
 	}
+
+	// No answer holds an email address: not a column, an alias, a list, a struct, an
+	// address inside text, a raw person blob, nor through SELECT *.
+	for _, sql := range []string{
+		"SELECT author_email, committer_email AS who, list(author_email) OVER () AS l FROM commits",
+		"SELECT {'e': author_email} AS s, map([1], [author_email]) AS m FROM commits",
+		"SELECT 'Signed-off-by: A <a.b@example.org>' AS msg, author_raw, committer_raw FROM commits",
+		"SELECT * FROM commits", "SELECT * FROM path_changes", "SELECT * FROM tags",
+	} {
+		res, _, err := e.Select(t.Context(), sql, 10)
+		if err != nil || len(res.Rows) == 0 && strings.Contains(sql, "commits") {
+			t.Fatalf("%q: %v rows, %v", sql, len(res.Rows), err)
+		}
+		if s := fmt.Sprint(res.Rows); strings.Contains(s, "@") {
+			t.Errorf("%q answers an address: %s", sql, s)
+		}
+	}
+	res, _, err := e.Select(t.Context(), "SELECT author_email, length(author_name) AS n FROM commits", 1)
+	if err != nil || res.Rows[0][0] != HiddenEmail || res.Rows[0][1] != int64(len("ahto test")) || res.Columns[0] != "author_email" {
+		t.Errorf("a hidden address: %v %v %v", res.Columns, res.Rows, err)
+	}
+	r, err := e.SelectArrow(t.Context(), "SELECT author_email FROM commits", 1)
+	if !duckdb.ArrowBuilt {
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	for r.Next() {
+		if s := fmt.Sprint(r.RecordBatch()); strings.Contains(s, "@") {
+			t.Errorf("Arrow answers an address: %s", s)
+		}
+	}
+	r.Release()
 
 	for _, tc := range []struct {
 		rows        int
