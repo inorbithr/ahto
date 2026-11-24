@@ -18,6 +18,7 @@ import {
   type ReactNode,
 } from "react";
 import { useLoad } from "../api.ts";
+import { filesUnder, usePlay } from "../playback.ts";
 import City from "./city.tsx";
 import { formatCode, monthOf, withMonth, type Lens } from "../code-route.ts";
 import { bytesText } from "../format.ts";
@@ -98,6 +99,10 @@ export function useFiles(here: At) {
     () => fileRows(here.repo, here.commit, here.path),
     `${here.repo}\u0000${here.commit}\u0000${here.path}\u0000rows`,
   );
+  // While Play runs: the frame's files under the path, all of them (the stream carries the whole tree).
+  const play = usePlay();
+  const played = useMemo(() => (play ? filesUnder(play, here.path) : null), [play, here.path]);
+  if (played) return { files: played, cut: false, cutText: "", from: "stream" as const, error: null };
   const d = w.data;
   const cutText = !d?.cut
     ? ""
@@ -265,7 +270,11 @@ export function useChanges(here: At) {
     () => walkCommits(here.repo, here.commit).then(({ commits, cut }) => ({ cut, changes: commits.map(changeOf) })),
     `${here.repo}\u0000${here.commit}\u0000walk`,
   );
-  return { changes: w.data?.changes ?? null, cut: !!w.data?.cut, error: w.error };
+  // While Play runs, the commits up to the end of its frame.
+  const end = usePlay()?.end;
+  const all = w.data?.changes;
+  const changes = useMemo(() => (all && end !== undefined ? all.filter((c) => c.time < end) : all), [all, end]);
+  return { changes: changes ?? null, cut: !!w.data?.cut, error: w.error };
 }
 
 /** Changed files are read for at most this many of a month's commits; the rest list without a file count. */
@@ -301,6 +310,7 @@ function useMonthChanges(here: At, month: number | null) {
 }
 
 function Overview({ here }: { here: At }) {
+  const play = usePlay();
   const [tab, setTab] = useState<Tab>("Overview");
   const [year, setYear] = useState<number | null>(() => {
     const m = monthOf(location.hash);
@@ -432,7 +442,7 @@ function Overview({ here }: { here: At }) {
             sub={top.length ? `top ${top.length} wrote ${num(top.reduce((n, a) => n + a.changes, 0))} changes` : undefined}
           />
           <Kpi k="Files" v={files ? num(files.length) : dash} sub={files ? (folders ? `in ${num(folders)} folders` : "in this folder") : undefined} />
-          <Kpi k="Size" v={files ? bytesText(size) : dash} sub={`at ${here.commit.slice(0, 7)}`} />
+          <Kpi k="Size" v={files ? bytesText(size) : dash} sub={`at ${(play?.commit ?? here.commit).slice(0, 7)}`} />
           <Kpi
             k="Last change"
             v={last ? new Date(last.time).toLocaleDateString("en", { month: "short", day: "numeric", timeZone: "UTC" }) : scoped ? "—" : dash}

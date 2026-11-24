@@ -2430,6 +2430,88 @@ Tested (2026-11-24, localhost, the :8090 gateway at d7aba7f):
     fills `~/development`.
   - No write requests to source or functions, and no page errors besides the one designed 400.
 
+### Chunk 40: Play streams the time-lapse once and redraws in place (2026-11-25)
+
+Asked (the owner, 2026-11-24):
+- "It needs to stream the bytes and you need to build on the fly especially with time elapse and changes…
+  display and stream in chunks"
+- "Leave http alone… Speak with this with ahto and let him build the go side you do changes on the
+  localhost first then once on localhost is changed then we can work with 5.x server"
+- "when I hit play bellow at commits per month and timeline I am not seeing PAGE RELOADING but actually
+  using ws sse or whatever else arrow yeah arrow to stream"
+- "speak with ahto about arrow or however we can do it to be really really fast"
+
+Found (2026-11-24 to 2026-11-25, `src/views/workbench.tsx`, `src/source.ts` and `src/api.ts` at 9629120,
+localhost, gateway 127.0.0.1:8090):
+- Play went from stop to stop by changing the address to each stop's commit, so every view read the lake
+  again by unary calls (the file lenses still play that way: 8 address changes and 77 reads in 8 s at 5×).
+- ahto's `StreamTimeLapse` (d7aba7f): `GET /v1/source/timelapse/stream?repo=&commit=&path=&bucket=`, rpc
+  `source_stream_time_lapse` on /ws. One message per bucket, oldest first, each with the bucket's newest
+  commit and every path that changed (A, M or D) with its size, lines, language and role after it; a big
+  bucket comes in parts (`frame_end` on its last), `done` on the last. `commit` must be a full id (resolve
+  with `rev` first). For unpackdev/solgo by month: 10 frames (2023-06 to 2024-05), 486 KB over SSE in 0.13 s.
+  ahto measured golang/go by month on the demo at 234 frames in 6.7 s.
+- The stream client (chunk 37) sends `spec.body` over /ws and reads `spec.path` over SSE; the first version
+  passed the query only in the path, so over the tab's socket the call went out as `"body":{}` and the
+  gateway answered `commit "" is not a full commit id`. Play then fell back to the old stop-to-stop Play
+  silently, because the fallback ran on any error.
+- A missing rpc answers differently by transport: "no route matches the path" over HTTP
+  (src/protocol/http.go) and "no rpc has the name …" over /ws (src/protocol/ws.go). The owner's :8080
+  gateway predates the stream and answers the second.
+- When Play ended back at the commit it started from, `travel` rewrote `tree/HEAD/` as `tree/HEAD`: one
+  needless address change.
+- The stream carries no history counts (commits, authors, last change per file), so a view that shows them
+  while playing either leaves them out or reads them.
+
+Decided:
+- Play reads one TimeLapse per repository, commit and scale, over the tab's socket (SSE when it will not
+  open), and applies each frame's changes to the files in the client. The tree, the folder listing, the City
+  and the Overview draw from the frame (`PlayContext`); the address and `here` stay put while playing, and
+  nothing is read per stop. The two most recent TimeLapses are kept, so Play again starts at once.
+- A frame is used only once it is whole (`frame_end`), so a view never shows half a bucket. Play waits for a
+  frame not yet arrived rather than skipping it, and stops only at frames that changed something under the
+  folder shown (and inside the chosen range).
+- Pausing or the end lands on the frame's commit by the address (`travel`), so the views read the lake once
+  for the place shown. Landing where it started changes nothing.
+- File lenses (blob, blame, history of one file) keep the stop-to-stop Play: each stop needs the file's
+  content at that commit, which the stream does not carry.
+- Only a gateway without the stream (no such route or rpc, `unserved`) makes Play go stop to stop; a stream
+  that broke or was refused says why in the bar and lands on the last frame shown.
+- History counts are not made up while playing. The City's inspector still reads "Built by" (authors) for
+  the newly tallest file, keyed on its commit and cached: two reads in a 10-frame run, not one per stop.
+- Arrow: asked of ahto on 2026-11-24 (Arrow IPC record batches as binary frames on /ws, `{format:"arrow"}`),
+  for the big repositories. No answer yet; JSON frames are what runs now, and the client keeps the frame
+  shape (`LapseFrame`) so a binary decoder can feed the same buffer.
+
+Built:
+- `ui/app/src/playback.ts` (new): `LapseBuffer` (frames as they arrive, whole only), `applyFrame`,
+  `filesAfter`, `entriesAt` (a folder's entries at a frame, indexed once), `nextStep`, `playingAt`,
+  `filesUnder`, `PlayContext`, and `lapseFeed` (one read per key, kept, a failed one dropped).
+- `ui/app/src/source.ts`: `streamTimeLapse` sends the same query as the SSE path and the /ws body;
+  `unserved` matches both the HTTP and the /ws wording.
+- `ui/app/src/views/workbench.tsx`: the stream Play effect (wait, step, land, the fallback only when
+  unserved), `travel` a no-op when the address would not change, and the Overview, tree and listing from the
+  frame.
+- `ui/app/src/views/lenses.tsx`, `ui/app/src/views/code.tsx`: the folder listing and the City draw from
+  `usePlay()` when playing.
+- `ui/app/test/playback.test.ts` (new, 6 tests), `ui/app/test/source.test.ts` (unserved over /ws, a refused
+  call is not unserved).
+
+Tested (2026-11-25, localhost, Vite :8091 on gateway 127.0.0.1:8090 at 9629120, unpackdev/solgo, Play at 5×,
+a headless Chrome probe sampling every 0.5 s for 8 s, then pausing):
+
+| Lens, scheme, width | Address changes while playing | Reads while playing | Seen |
+|---|---|---|---|
+| Overview, dark, 1440 | 0 | 1 `source_stream_time_lapse` over /ws | Size 6.4 MB to 124.3 MB in place, 7 statuses, 5 trees; lands |
+| Overview, light, 390 | 0 | 1 over /ws | the same |
+| tree/HEAD/, dark, 1440 | 0 | 1 over /ws | the address is kept at the end |
+| City, light, 1440 | 0 | 1 over /ws, 2 authors | authors from the inspector, cached by commit |
+| tree/HEAD/parser/, 390 and 1440 | 0 | 1 over /ws | stops only at 2023-06 and 2023-10, the two months parser/ changed |
+| blob/HEAD/go.mod, dark, 1440 | 8 | 77 | stop-to-stop Play by design |
+| the owner's :8080 gateway (no stream) | n/a | n/a | "no rpc has the name source_stream_time_lapse": stop-to-stop Play |
+
+No page errors in any run. `tsc` clean, 174 of 174 unit tests.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -2787,3 +2869,4 @@ move into Settings.
 - 2026-11-24, chunk 37: one stream client beside `call`: a WebSocket per tab on the gateway's /ws, shared by id, cancel on leaving a page, at most 64 calls with the rest waiting, closed when idle; SSE over the REST route when the socket will not open. WatchSnapshots rides it. HTTP and the unary routes are unchanged. The streaming rpcs for the big reads are asked of ahto. 162 unit tests and the stream probe pass on localhost.
 - 2026-11-24, chunk 38: the rail and the lens rail show a tooltip (the name, its ⌥ key and a line on what the page is for) after 300 ms on hover and at once on keyboard focus, swapping at once between icons; the explorer toggle has one too. Play runs at 1×, 2×, 5× or 10×, kept in this browser; each stop holds once its view has drawn, so fast-forward never skips a frame. 166 unit tests and a 24-check Chrome probe pass in dark and light.
 - 2026-11-24, chunk 39: Browse… beside the folder fields (Add repository and Add function) lists the server's folders through ListFolders (b00abe2): crumbs, Up, Home, a filter, hidden folders, Git marked, the keyboard, and a half-typed path opens its parent; the Add dialog lets only a repository be chosen. The crawl command under the Add form now follows the sync schedule (`--sync-every`). tsc clean, 168 of 168 tests, a 51-check probe in dark and light at 1440 and 390.
+- 2026-11-25, chunk 40: Play reads one TimeLapse (StreamTimeLapse over the tab's socket, SSE when it will not open) and applies each bucket's changes in the client: the tree, the listing, the City and the Overview redraw in place, the address never changes and nothing is read per stop; pausing lands on the frame's commit. File lenses keep the stop-to-stop Play; a gateway without the stream falls back to it. Arrow frames asked of ahto. tsc clean, 174 of 174 tests, a Chrome probe in dark and light at 1440 and 390.

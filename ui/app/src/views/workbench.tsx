@@ -49,6 +49,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { readsSettled, useLoad } from "../api.ts";
+import { entriesAt, lapseFeed, nextStep, filesAfter, playingAt, PlayContext, usePlay, type PlayFiles, type Playing } from "../playback.ts";
 import { AhtoMark } from "../brand.tsx";
 import {
   formatCode,
@@ -77,6 +78,8 @@ import {
   listHistory,
   listRepositories,
   sortEntries,
+  streamTimeLapse,
+  unserved,
 } from "../source.ts";
 import {
   add,
@@ -296,14 +299,17 @@ function Workbench({
   // `vs` shows its changes against that commit (a month, a Play step); without it the file shows as it is.
   const travel = useCallback(
     (to: string, vs?: string) => {
-      location.hash = formatCode(
-        route.view === "commit" ? { view: "tree", repo, ref: to, path: "" } : { ...route, ref: to, lines: undefined, vs },
-      ).replace(/^#/, "");
+      const next = formatCode(route.view === "commit" ? { view: "tree", repo, ref: to, path: "" } : { ...route, ref: to, lines: undefined, vs });
+      // Already there (Play landing back where it started): the address is left as it was typed.
+      if (next !== formatCode(route)) location.hash = next.replace(/^#/, "");
     },
     [repo, route],
   );
   const [inspector, toggleInspector] = usePanelOpen(INSPECTOR_KEY);
   const [explorer, toggleExplorer] = usePanelOpen(EXPLORER_KEY);
+  // The frame the time bar's Play shows (chunk 40): the views under it draw that bucket's files in place, the
+  // address and `here` stay where they were.
+  const [play, setPlay] = useState<Playing | null>(null);
   const keys = useWorkbenchKeys(
     useCallback((i: number) => RAIL[i] && go(RAIL[i].id), [go]),
     RAIL.length,
@@ -321,6 +327,7 @@ function Workbench({
   }));
 
   return (
+    <PlayContext.Provider value={play}>
     <Shell
       top={
         <TopBar
@@ -373,6 +380,8 @@ function Workbench({
             // rebuilds the city at that month, and on a file it shows that month's changes (the time bar's own).
             onPick={(m) => (location.hash = monthHref(here.repo, placeOf(route).ref, folderOf(route), m.start))}
             travel={travel}
+            play={play}
+            onFrame={setPlay}
           />
         ) : (
           <span />
@@ -396,6 +405,7 @@ function Workbench({
         </Suspense>
       )}
     </Shell>
+    </PlayContext.Provider>
   );
 }
 
@@ -904,7 +914,10 @@ function FolderNode(props: {
     () => getTree(here.repo, here.commit, dir),
     `${here.repo}\u0000${here.commit}\u0000${dir}`,
   );
-  if (!t.data)
+  // While Play runs the folder is drawn from the frame's files (a folder with nothing under it then is empty).
+  const play = usePlay();
+  const entries = play ? (entriesAt(play.files, dir) ?? []) : t.data?.entries;
+  if (!entries)
     return t.error ? (
       <div className="text-destructive px-3 py-1 text-[12px]">{t.error}</div>
     ) : null;
@@ -914,7 +927,7 @@ function FolderNode(props: {
       role={depth ? "group" : "tree"}
       aria-label={depth ? undefined : "Folders and files"}
     >
-      {sortEntries(t.data.entries).map((e) => {
+      {sortEntries(entries).map((e) => {
         const folder = e.kind === "tree";
         const isOpen = folder && open.has(e.path);
         const active = current === e.path;
@@ -956,7 +969,7 @@ function FolderNode(props: {
                     : formatCode({
                         view: "blob",
                         repo: here.repo,
-                        ref: here.ref || "HEAD",
+                        ref: play?.commit ?? (here.ref || "HEAD"),
                         path: e.path,
                       })
                 }
@@ -1250,7 +1263,14 @@ const KIND_TONE: Record<string, string> = {
 export function useMonths(here: At, path: string) {
   const now = useNow();
   const { buckets, error } = useActivity(here, path, "month");
-  const months = useMemo(() => (buckets ? fillMonths(buckets, now) : null), [buckets, now]);
+  // While Play runs the months end at its frame: the history so far, nothing after it.
+  const play = usePlay();
+  const until = play ? play.start : now;
+  const end = play?.end;
+  const months = useMemo(
+    () => (buckets ? fillMonths(end === undefined ? buckets : buckets.filter((b) => b.start < end), until) : null),
+    [buckets, until, end],
+  );
   return { months, error, now };
 }
 
@@ -1620,6 +1640,8 @@ function TimeBar({
   file,
   onPick,
   travel,
+  play: shown,
+  onFrame,
 }: {
   here: At;
   lens: LensId;
@@ -1627,6 +1649,9 @@ function TimeBar({
   onPick?: (m: Month) => void;
   /** Opens the same view at `ref` ("" is the default branch); on a file, with `vs` its changes against it. */
   travel: (ref: string, vs?: string) => void;
+  /** The frame Play shows in place (null: the views show `here`). */
+  play: Playing | null;
+  onFrame: (p: Playing | null) => void;
 }) {
   const away = isCommitId(here.ref);
   // Where Play started from, to come back to and to read the bars and stops at; arriving at a commit by its
@@ -1695,6 +1720,8 @@ function TimeBar({
     return history.current.p.then((cs) => stopsOf(cs, scale));
   }, [here.repo, here.path, tip?.commit, scale]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The time you are at: the bucket Play shows, or the commit you are at (null at the tip).
+  const when = shown ? shown.start : away ? (at.data ?? null) : null;
   // The window of buckets the bars show.
   const first = buckets?.[0]?.start;
   const last = buckets?.length ? Math.max(now, buckets[buckets.length - 1].start) : now;
@@ -1702,17 +1729,18 @@ function TimeBar({
   const win = useMemo(() => {
     if (first === undefined) return null;
     const total = stepsBetween(first, last, scale) + 1;
-    const auto = windowOf({ first, last, scale, cap, range, anchor: away ? (at.data ?? undefined) : buckets![buckets!.length - 1].start });
+    const anchor = shown || away ? (when ?? undefined) : buckets![buckets!.length - 1].start;
+    const auto = windowOf({ first, last, scale, cap, range, anchor });
     const from = pan === null ? auto.from : clampFrom(pan, startOf(first, scale), total, auto.n, scale);
     return { from, n: auto.n, total, first: startOf(first, scale) };
-  }, [first, last, scale, cap, range, pan, away, at.data]);
+  }, [first, last, scale, cap, range, pan, away, when]); // eslint-disable-line react-hooks/exhaustive-deps
   const months = useMemo(() => (buckets && win ? fillBuckets(buckets, scale, win.from, win.n) : null), [buckets, win, scale]);
   // Playing past the window's edge turns the page, leaving the bucket you are at near its left.
   useEffect(() => {
-    if (!win || !away || at.data == null) return;
-    const k = stepsBetween(win.from, at.data, scale);
-    if (k < 0 || k >= win.n) setPan(add(at.data, scale, -Math.floor(win.n / 5)));
-  }, [at.data]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!win || when == null) return;
+    const k = stepsBetween(win.from, when, scale);
+    if (k < 0 || k >= win.n) setPan(add(when, scale, -Math.floor(win.n / 5)));
+  }, [when]); // eslint-disable-line react-hooks/exhaustive-deps
   const panBy = (k: number) => win && setPan(clampFrom(add(win.from, scale, k), win.first, win.total, win.n, scale));
   const wheel = useRef(0);
 
@@ -1721,9 +1749,108 @@ function TimeBar({
   // another file) stops it.
   const expect = useRef<string | null>(null);
   const fresh = useRef(false);
-  const placeKey = `${here.ref}\u0000${here.path}`;
+  const placeKey = `${here.repo}\u0000${here.ref}\u0000${here.path}`;
+  const placeAt = (ref: string) => `${here.repo}\u0000${ref}\u0000${here.path}`;
+
+  // Off a file, Play reads the repository's TimeLapse once (StreamTimeLapse over the tab's stream) and shows
+  // each bucket in place: the tree, the folder, the City and the Overview redraw from its files, the address
+  // stays put and nothing is read again per stop. Where it stops (a pause, the end, a click) it lands: the
+  // view goes to that commit and, once it has drawn, takes over from the frame. A gateway without the stream
+  // plays stop to stop as before.
+  const [noStream, setNoStream] = useState(false);
+  useEffect(() => setNoStream(false), [here.repo]);
+  const streamed = !file && !noStream;
+  const lapseKey = tip ? `${here.repo}\u0000${tip.commit}\u0000${scale}` : "";
+  // Where Play is in the TimeLapse, kept across a change of speed or range.
+  const cursor = useRef<{ key: string; index: number; files: PlayFiles | null; after: number | null } | null>(null);
+  const landing = useRef(0);
+  const land = (ref: string, vs?: string) => {
+    const n = ++landing.current;
+    expect.current = placeAt(ref);
+    travel(ref, vs);
+    void readsSettled(80, PLAY_DRAW_CAP_MS).then(() => landing.current === n && onFrame(null));
+  };
+  useEffect(() => () => onFrame(null), []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!playing || !tip) return;
+    if (!playing || !streamed || !tip) return;
+    if (expect.current !== null && expect.current !== placeKey) {
+      // You went somewhere else: Play stops there.
+      setPlaying(false);
+      onFrame(null);
+      return;
+    }
+    if (away && at.data == null && !at.error) return; // the time of the commit you are at, to start after
+    landing.current++;
+    const feed = lapseFeed(lapseKey, (on, signal) => streamTimeLapse(here.repo, tip.commit, scale, on, signal));
+    if (fresh.current || cursor.current?.key !== lapseKey) cursor.current = { key: lapseKey, index: -1, files: null, after: away ? (at.data ?? null) : null };
+    fresh.current = false;
+    const c = cursor.current;
+    let gone = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unlisten: (() => void) | null = null;
+    const stop = (then: () => void) => {
+      setReading(null);
+      setPlaying(false);
+      cursor.current = null;
+      then();
+    };
+    const step = () => {
+      unlisten?.();
+      unlisten = null;
+      if (gone) return;
+      let i = nextStep(feed.lapse, c.index + 1, here.path, { range, after: c.index < 0 ? c.after : null });
+      // Play at the range's end plays it again from its start.
+      if (i === "end" && c.index < 0 && range && c.after != null) i = nextStep(feed.lapse, 0, here.path, { range });
+      if (i === "wait") {
+        if (!feed.error) {
+          setReading(feed.lapse.frames.length);
+          unlisten = feed.listen(step);
+          return;
+        }
+        // Only a gateway from before the stream (it has no such route or rpc) makes Play go stop to stop; a
+        // stream that broke or was refused says why.
+        if (c.index < 0 && !feed.lapse.frames.length && unserved(feed.error)) {
+          setReading(null);
+          fresh.current = true;
+          setNoStream(true);
+          return;
+        }
+        const why = feed.error;
+        return stop(() => {
+          setFailed(why);
+          if (c.index >= 0) land(feed.lapse.frames[c.index].commit);
+          else onFrame(null);
+        });
+      }
+      if (i === "end")
+        return stop(() => {
+          if (!range) {
+            setPan(null);
+            land(tip.ref);
+          } else if (c.index >= 0) land(feed.lapse.frames[c.index].commit);
+          else {
+            setNote(`No changes in ${rangeText(range, scale)}`);
+            onFrame(null);
+          }
+        });
+      c.files = filesAfter(feed.lapse.frames, i, c.files && { index: c.index, files: c.files });
+      c.index = i;
+      setReading(null);
+      onFrame(playingAt(feed.lapse, i, scale, c.files));
+      timer = setTimeout(step, playStepMs(speed));
+    };
+    // The first frame shows at once; after a change of speed or range, the frame shown keeps its time.
+    if (c.index < 0) step();
+    else timer = setTimeout(step, playStepMs(speed));
+    return () => {
+      gone = true;
+      clearTimeout(timer);
+      unlisten?.();
+    };
+  }, [playing, streamed, placeKey, lapseKey, at.data, range, speed]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!playing || streamed || !tip) return;
     if (expect.current !== null && expect.current !== placeKey) {
       setPlaying(false);
       return;
@@ -1731,7 +1858,7 @@ function TimeBar({
     let gone = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const go = (ref: string, vs?: string) => {
-      expect.current = `${ref}\u0000${here.path}`;
+      expect.current = placeAt(ref);
       travel(ref, vs);
     };
     const drawn = new AbortController();
@@ -1792,13 +1919,19 @@ function TimeBar({
       drawn.abort();
       clearTimeout(timer);
     };
-  }, [playing, placeKey, at.data, range, scale, speed]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [playing, streamed, placeKey, at.data, range, scale, speed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const play = () => {
     setFailed(null);
     setNote(null);
-    if (playing) return setPlaying(false);
+    if (playing) {
+      // A pause lands at the bucket shown.
+      setPlaying(false);
+      if (shown) land(shown.commit);
+      return;
+    }
     if (!away && tip) setHome(tip);
+    landing.current++;
     expect.current = placeKey;
     fresh.current = true;
     setPlaying(true);
@@ -1806,8 +1939,8 @@ function TimeBar({
   const toNow = () => {
     setPlaying(false);
     setPan(null);
+    land(tip?.ref ?? "");
     expect.current = null;
-    travel(tip?.ref ?? "");
   };
   // A bucket on the City rebuilds the city as it stood then; on a file it shows what that bucket changed in
   // it; on the Overview a month lists its commits, a year or a day goes to the repository as it stood then.
@@ -1820,7 +1953,7 @@ function TimeBar({
         const s = stopAt(all, m.start);
         if (!s) return;
         if (!away && tip) setHome(tip);
-        travel(s.commit, file ? baseOf(all, all.indexOf(s)) : undefined);
+        land(s.commit, file ? baseOf(all, all.indexOf(s)) : undefined);
       },
       (e: unknown) => setFailed(e instanceof Error ? e.message : String(e)),
     );
@@ -1840,6 +1973,7 @@ function TimeBar({
   const toScale = (s: Scale) => {
     if (s === scale) return;
     setPlaying(false);
+    if (playing && shown) land(shown.commit);
     setScale(s);
     setRange((r) => r && snap(r, s));
     setPan(null);
@@ -1860,12 +1994,12 @@ function TimeBar({
   // The bucket you are at: its index in the bars (-1 when it is outside the window), or now's.
   const atIndex = useMemo(() => {
     if (!months?.length || !win) return -1;
-    const t = away ? at.data : now;
+    const t = shown || away ? when : now;
     if (t == null) return -1;
     const k = stepsBetween(win.from, t, scale);
     return k >= 0 && k < months.length ? k : -1;
-  }, [months, win, away, at.data, now, scale]);
-  const atText = away && at.data != null ? bucketText(at.data, scale) : "";
+  }, [months, win, shown, away, when, now, scale]);
+  const atText = when != null ? bucketText(when, scale) : "";
   const hasBars = !!buckets?.some((m) => m.commits);
   const inRange = range ? (buckets ?? []).filter((b) => b.start >= range.from && b.start < range.to).reduce((n, b) => n + b.commits, 0) : 0;
   const rangeLine = range ? `${rangeText(range, scale)} · ${plural(inRange, "commit")}` : "";
@@ -1878,7 +2012,9 @@ function TimeBar({
         ? `Reading the history… ${reading.toLocaleString()}`
         : note
           ? note
-          : away
+          : shown
+            ? `${playing ? `Playing ${speed}× · ` : ""}${atText} · ${shown.commit.slice(0, 7)}`
+            : away
             ? `${playing ? `Playing ${speed}× · ` : ""}${atText || "…"} · ${here.ref.slice(0, 7)}`
             : playing
               ? `Playing ${speed}×…`

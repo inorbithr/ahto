@@ -10,6 +10,7 @@ import { timestampMs } from "@bufbuild/protobuf/wkt";
 import { BookOpen, CornerLeftUp, File, FileCode, Folder, FolderGit2, GitBranch, History, Link2, SquareTerminal } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { useLoad } from "../api.ts";
+import { entriesAt, usePlay } from "../playback.ts";
 import { formatCode, parentsOf, parseCode, shortRef } from "../code-route.ts";
 import { bytesText, whenText } from "../format.ts";
 import { Markdown } from "../markdown.tsx";
@@ -252,18 +253,22 @@ function FolderView({ repo, rev, path }: { repo: string; rev: string; path: stri
   );
   useCodeReload(repo);
   const d = load.data;
-  const entries = useMemo(() => (d ? sortEntries(d.tree.entries) : []), [d]);
-  const readme = readmeOf(entries);
+  const base = useMemo(() => (d ? sortEntries(d.tree.entries) : []), [d]);
+  // While the time bar's Play runs the listing is the frame's (the address stays put); the README stays the one
+  // read here, since the stream carries sizes, not texts.
+  const play = usePlay();
+  const entries = useMemo(() => (play ? sortEntries(entriesAt(play.files, path) ?? []) : base), [play, path, base]);
+  const readme = readmeOf(base);
   return (
     <div className="flex flex-col gap-4">
-      <CodeHead repo={repo} rev={rev} path={path} view="tree" commit={d?.commit} />
+      <CodeHead repo={repo} rev={rev} path={path} view="tree" commit={play?.commit ?? d?.commit} />
       <Card bodyClass="px-2 py-1">
         {load.error ? (
           <Note>{load.error}</Note>
         ) : !d ? (
           <Note>Reading the folder…</Note>
         ) : (
-          <Listing repo={repo} rev={at} path={path} entries={entries} />
+          <Listing repo={repo} rev={play?.commit ?? at} path={path} entries={entries} />
         )}
       </Card>
       {d && readme ? <Readme key={readme.path} repo={repo} commit={d.commit} entry={readme} /> : null}

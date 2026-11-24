@@ -46,6 +46,8 @@ import {
   ListRepositoriesResponseSchema,
   ResolveResponseSchema,
   WatchSnapshotsResponseSchema,
+  StreamTimeLapseResponseSchema,
+  type StreamTimeLapseResponse,
   type GetCommitResponse,
   type GetFileResponse,
   type GetTreeResponse,
@@ -185,7 +187,7 @@ export async function walkFiles(repo: string, commit: string, path = "", maxFold
 
 /** The server answers this for a route it does not serve yet: an RPC asked of the backend that has not
  *  rolled out. Only then does the UI fall back to what it derives itself. */
-export const unserved = (e: unknown) => /no route matches/i.test(e instanceof Error ? e.message : String(e));
+export const unserved = (e: unknown) => /no route matches|no rpc has the name/i.test(e instanceof Error ? e.message : String(e));
 
 /** The files under `path` at `commit` for the workbench: ListFileStats (one answer, at most 1000 files,
  *  with language and history counts), or the GetTree walk while that route is not served. `cut` says
@@ -395,6 +397,44 @@ export const connectSnapshots: Connect = (on, fail) => {
   );
   return () => ctl.abort();
 };
+
+/** StreamTimeLapse for the whole repository at `commit` over the tab's stream: per `bucket` with changes, the
+ *  paths it changed with their size, lines, language and role after it. Resolves when the stream ends; a
+ *  message that does not parse ends it with an error, since a missed frame would leave every later one wrong. */
+export function streamTimeLapse(
+  repo: string,
+  commit: string,
+  bucket: string,
+  on: (m: StreamTimeLapseResponse) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  const ctl = new AbortController();
+  const stop = () => ctl.abort();
+  signal.addEventListener("abort", stop, { once: true });
+  let bad: unknown = null;
+  // The same request both ways: the SSE fallback reads the query, the tab's socket the body.
+  const q = { repo, commit, bucket };
+  return stream(
+    { rpc: "source_stream_time_lapse", path: address("timelapse/stream", q), body: q },
+    (m) => {
+      if (bad) return;
+      try {
+        on(parse(StreamTimeLapseResponseSchema, m as JsonValue));
+      } catch (e) {
+        bad = e;
+        ctl.abort();
+      }
+    },
+    ctl.signal,
+  )
+    .catch((e: unknown) => {
+      if (!bad) throw e;
+    })
+    .then(() => {
+      if (bad) throw bad instanceof Error ? bad : new Error(String(bad));
+    })
+    .finally(() => signal.removeEventListener("abort", stop));
+}
 
 /** The wait before reconnect number `attempt` (0 first): 1 s, 2 s, 4 s … up to 30 s. */
 export const backoffMs = (attempt: number) => Math.min(30_000, 1000 * 2 ** Math.min(attempt, 15));

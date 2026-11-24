@@ -204,6 +204,9 @@ test("fileRows reads ListFileStats when served and walks GetTree when the route 
   assert.deepEqual(walked.files[0], { path: "hello/go.mod", size: 44, lines: 4 });
   await assert.rejects(runQuery("SELECT 1"), (e: Error) => unserved(e));
   assert.equal(unserved(new Error("no hello/x")), false);
+  // A missing rpc over the tab's socket (src/protocol/ws.go) is unserved too; a refused call is not.
+  assert.equal(unserved(new Error("no rpc has the name source_stream_time_lapse")), true);
+  assert.equal(unserved(new Error('commit "" is not a full commit id')), false);
 
   clearSourceCache();
   globalThis.fetch = (async (input: string | URL | Request) => {
