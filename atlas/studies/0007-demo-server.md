@@ -36,8 +36,10 @@ get it working on it".
   server.
 - Ports 80 and 443 are open in ufw, and Caddy answers on the server. From outside they
   time out, and tcpdump on the server sees no SYN. The block is upstream of the server,
-  most likely a Hetzner Cloud Firewall that allows only ssh. Opening it is a console
-  step for the owner.
+  most likely a Hetzner Cloud Firewall that allows only ssh. The owner opened port 80 in
+  the Hetzner console on 2026-11-24. After that, from outside: the UI 200, `base/info` 200,
+  `ListRepositories` 200, and every write refused. Port 443 is still closed, which does
+  not matter until there is a domain.
 
 ## Decided
 
@@ -45,6 +47,10 @@ get it working on it".
   and reading several lakes (lake locations) is not built.
 - ahto listens on 127.0.0.1:8080 only. Caddy serves the built UI from `/opt/ahto/ui` and
   sends `/api/*` to ahto with the prefix stripped, the same as the vite dev proxy.
+- `protocol.allow_remote: true`. The local-only guard checks the Host and Origin headers.
+  Caddy passes on the visitor's, so with the guard on, every API call answered 403 (seen
+  2026-11-24). The listener stays on loopback and ufw does not open 8080, so only Caddy
+  reaches ahto.
 - `public: true` and `AHTO_ENV=production`; `lake.git.allow_local: false` and
   `local_logins: false`, because the server crawls public repositories only.
 - Plain HTTP on :80 until there is a domain. `DOMAIN=<name> scripts/demo-server.sh`
@@ -78,8 +84,7 @@ Running. The fetch reached 6.2 GB of the mirror about 2 minutes after the start 
 
 ## Not done
 
-- Opening 80 and 443 in Hetzner's firewall (the owner's console).
-- A domain and HTTPS.
+- A domain and HTTPS. That needs port 443 open in Hetzner's firewall too.
 - The UI's read-only mode, which hides settings and edit controls. That is ahto-ui's
   work.
 - A memory and time limit per SQL query.

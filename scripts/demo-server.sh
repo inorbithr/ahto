@@ -33,8 +33,10 @@ lake:
     allow_local: false
     local_logins: false
 protocol:
+  # Only Caddy reaches the loopback listener; it forwards the visitor's Host and Origin,
+  # which the local-only guard would refuse.
   listen: 127.0.0.1:8080
-  allow_remote: false
+  allow_remote: true
   rpcs:
     deny:
       - source.AddRepository
