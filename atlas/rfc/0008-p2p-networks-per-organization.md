@@ -1,0 +1,460 @@
+---
+kind: rfc
+number: 8
+title: P2P networks per organization
+status: draft
+date: 2026-11-24
+public: false
+summary: "ahto nodes that find each other like a blockchain's: a key per node, several bootstrap nodes, a private DHT, and each node knows its own addresses and reachability. Each organization runs its own closed network, admitted by a membership log its CA signs. go-libp2p v0.52, no pnet. Cross-organization links come later as signed grants, never a merged network."
+---
+
+# P2P networks per organization
+
+## Asked (owner, 2026-11-24)
+
+"What I want is a server and a client in P2P like blockchain does where client can connect
+to multiple bootstrap nodes and be aware of itself. For example I can have different
+organizations connected to and each has its own local P2P that is secured of course. but idea
+is that via P2P companies can use and then we'll see what we are going to do. Can you plan
+something? proper configs, proper docs, researching the best paths in Nov 2026 to do it"
+
+An earlier message the same day asked for a P2P server and client that "mimic the behavior and
+cryptography of a blockchain", and asked to crawl a private prior project of the owner into the
+lake first so the plan could learn from it.
+
+This RFC is the plan. No code yet; building starts when the owner agrees.
+
+## What exists (read 2026-11-24)
+
+In ahto:
+
+- No P2P code. `grep` for p2p, libp2p, peer, federation, mesh and bootstrap in `src/`, `cli/`
+  and `proto/` finds nothing related.
+- One gateway port serves every rpc as gRPC, REST, MCP, JSON-RPC, WebSocket, GraphQL and MQTT
+  (`src/protocol`). It has no authentication and listens on 127.0.0.1 unless
+  `protocol.allow_remote` is set. `protocol.Policy` (`rpcs.allow`, `rpcs.deny`) already picks
+  which rpcs are served.
+- Settings: `cli.Settings` with one YAML section per part, `AHTO_*` variables for dotted keys
+  (`src/config/source.go`), `ahto config` prints the result. Go 1.27 in `go.mod`.
+- `public` mode (RFC 0005) hides engine detail from errors; email addresses are masked in query
+  answers.
+
+In the owner's prior project (crawled into the lake 2026-11-24, read through ahto's own query
+API):
+
+- go-libp2p v0.37 with its default transports, muxers and security, NAT port mapping and an
+  optional relay. The identity key comes from the node's account.
+- A Kademlia DHT in server mode, bootstrapped from a list of `/p2p/` multiaddresses; a node
+  marked as bootstrap skips dialing. Discovery by advertising a service tag, plus mDNS.
+- Gossipsub for broadcast and one stream protocol for direct messages.
+- Roles per node through RBAC, and several signature schemes (ed25519, secp256k1, Schnorr, BLS,
+  threshold BLS with DKG) for the chain itself.
+- No admission check: any peer that knows a bootstrap address and the protocol can join. That
+  is the main thing this plan adds.
+
+## What we found (researched 2026-11-24)
+
+Versions from the Go module proxy and release pages, read 2026-11-24.
+
+| Module | Latest | Date | Notes |
+|---|---|---|---|
+| `github.com/libp2p/go-libp2p` | v0.52.0 | 2026-11-14 | MIT, monthly releases, `go 1.26.0`; bundles quic-go v0.64.1, webtransport-go v0.13.0, yamux v5.1.0 |
+| `github.com/libp2p/go-libp2p-kad-dht` | v0.43.1 | 2026-11-21 | v0.43.0 keeps the routing table across restarts |
+| `github.com/libp2p/go-libp2p-pubsub` | v0.19.0 | 2026-10-23 | gossipsub up to v1.3; peer scoring |
+| `github.com/quic-go/quic-go` | v0.66.0 | 2026-11-24 | ahead of what go-libp2p pins |
+
+Sources: https://github.com/libp2p/go-libp2p/releases,
+https://github.com/libp2p/go-libp2p-kad-dht/releases,
+https://github.com/libp2p/go-libp2p-pubsub/releases, https://proxy.golang.org.
+
+What go-libp2p gives at v0.52.0 (read in its source at the tag):
+
+- Transports TCP, QUIC v1, WebSocket, WebTransport and WebRTC-direct; Noise and TLS 1.3
+  handshakes; yamux is the only muxer (mplex is gone).
+- Identity: the peer ID is the hash of the node's public key (ed25519 by default), and every
+  connection proves it. So "who is this peer" is solved; "may this peer join" is not.
+- Self-awareness: identify tells a node the address its peers see (observed addresses);
+  AutoNAT v2 (`EnableAutoNATv2`, since v0.42.0, 2025-06-18) checks each address for
+  reachability; Circuit Relay v2 and DCUtR hole punching reach nodes behind NAT.
+- Resource manager (limits per peer, per IP, connection rate) and a connection gater whose
+  `InterceptSecured` sees the proven peer ID before any stream opens.
+- Private networks (pnet, one pre-shared key): still exists, still TCP and WebSocket only. QUIC,
+  WebTransport and WebRTC refuse to start with it ("doesn't support private networks yet").
+- libp2p's own docs: it authenticates peers but "does not provide an authorization framework";
+  the application maps peer IDs to rights
+  (https://github.com/libp2p/docs, security-considerations).
+
+What others do for admission and bootstrap (their source at HEAD, 2026-11-24):
+
+- IPFS Cluster: pnet "cluster secret", and so no QUIC; trusted peers for its CRDT state.
+- Filecoin Lotus: public network, a blocklist gater, a DHT with a per-network protocol prefix,
+  a built-in bootstrap list.
+- Ethereum Prysm and Optimism op-node: discv5 for discovery, gaters with IP filters, bans and
+  peer scores; no membership.
+- Celestia: per-network bootstrapper lists, a block/unblock gater.
+- None of them has signed membership at the transport. A closed network is something we build
+  on top: our own gater plus our own signed records.
+
+Alternatives compared:
+
+| Option | Fit for ahto | Why not first |
+|---|---|---|
+| Nebula v1.12.0 (2026-10-29, MIT) | a CA per org, lighthouses as bootstrap, several CAs for cross-org | an L3 overlay (a TUN device), embedding API changes between releases |
+| Tailscale tsnet v1.106.0 (2026-11-23, BSD-3) with headscale v0.29.7 | best NAT traversal | a control server per org; headscale serves one network only; cross-org sharing is SaaS |
+| NetBird v0.83.2 (2026-11-20) | embeddable client | management server is AGPLv3; many 2026 advisories |
+| iroh v1.5.0 (2026-11-19, Rust) | strong, ed25519 endpoint IDs | Go only through an experimental cgo binding |
+| NATS v2.15.3 (2026-11-11, Apache-2.0) | the cleanest per-org accounts and export/import | a broker, not P2P; twelve advisories fixed 2026-11-12/13 |
+| discv5 (go-ethereum v1.17.10, LGPL-3.0) | Ethereum's discovery, network ID in the packet | discovery only, no admission; LGPL |
+| wireguard-go | small | keys, discovery and NAT are all ours |
+
+Security advisories in the last 18 months (GitHub and OSV, read 2026-11-24):
+
+- go-libp2p and kad-dht: none since 2025-05.
+- go-libp2p-pubsub: GHSA-8q2h-wjwc-w56m (high, 2026-08-10), fixed in v0.17.0.
+- quic-go: four DoS or crash fixes (CVE-2025-29785, CVE-2025-59530, CVE-2025-64702,
+  CVE-2026-40898), the last fixed in v0.59.1.
+- webtransport-go: four fixes, the last in v0.11.1.
+
+The lesson: keep quic-go current, which the standing rule on Go modules already does.
+
+## Decision
+
+go-libp2p v0.52 with kad-dht v0.43 is the base, and pubsub v0.19 once something needs
+broadcast.
+
+Why:
+
+- It is the only maintained, pure-Go, MIT stack that does all of these:
+  - key identity;
+  - bootstrap lists;
+  - a private DHT;
+  - observed addresses;
+  - AutoNAT v2;
+  - relay;
+  - hole punching.
+- It needs no cgo, no TUN device and no control server.
+- It is what the owner's prior project used, so the model is familiar.
+
+Admission is ours: a membership log signed by the organization's CA, checked by a connection
+gater. We do not use pnet as the gate. It is one secret for everyone, with no revocation, and
+it turns QUIC off. It stays an option for TCP-only sites that want a second lock.
+
+Nebula is the fallback if the owner later wants a whole-host overlay rather than ahto-to-ahto
+links.
+
+## Design
+
+### Words
+
+| Word | What it is |
+|---|---|
+| node | one running `ahto serve` with P2P on |
+| network | one organization's closed P2P network, named by an id such as `acme` |
+| CA | the organization's ed25519 key pair. Its public key is in every node's config; its private key stays offline with an admin |
+| member | a node whose peer ID the CA admitted |
+| bootstrap node | a member with a public, stable address that others dial first. A network should run two or three, on different hosts |
+| relay | a member that relays for members behind NAT. Usually the bootstrap nodes |
+| client | a member that only dials out: DHT client mode, never relays, never serves the DHT. A laptop |
+
+### Identity
+
+- Each node has an ed25519 key in a file (mode 0600), made by `ahto p2p init`. The peer ID is
+  derived from it.
+- One key per network by default. A node in two networks is then not the same peer ID in
+  both, so the two organizations cannot link it.
+- `ahto p2p id` prints the peer ID. An admin needs it to admit the node.
+
+### Membership log: the blockchain part
+
+Membership is an append-only log, hash-chained like blocks:
+
+- Each entry holds:
+  - its index and the hash of the entry before it;
+  - the network id;
+  - a time;
+  - an action:
+    - `admit` (a peer ID, a name, roles from `member`, `bootstrap`, `relay` and `client`,
+      and an expiry);
+    - `revoke` (a peer ID);
+    - `delegate` and `undelegate` (an admin key that may sign entries; for later).
+- Each entry carries an ed25519 signature by the CA or by a delegated admin key.
+- Entry 0 is the genesis: the network id and the CA public key. Its hash is the network's
+  fingerprint, printed by `ahto p2p network`.
+- A node accepts an entry only when:
+  - the signature is valid;
+  - the signer was a CA or delegated key at that point in the log;
+  - the previous hash matches;
+  - the index is the next one.
+- One signer, the CA, orders the log. There are no competing writers, so no consensus is
+  needed.
+- Two different entries at the same index are a fork. A node refuses the second one, logs it
+  as an incident and keeps its own chain.
+- The log is a few hundred bytes per member, so a network of thousands of members fits in
+  memory and in one file.
+- Nodes keep the log in the lake's state directory. They exchange it on
+  `/ahto/<network>/members/1.0.0`: "my head is index N, hash H; send me what follows".
+- An admin with the CA key makes entries offline:
+  - `ahto p2p ca init`
+  - `ahto p2p admit <peer-id> --name --role --expires`
+  - `ahto p2p revoke <peer-id>`
+  Then they push the new entries to any bootstrap node with `ahto p2p publish`. The entries
+  spread from member to member.
+- A later step, not now: threshold signatures in place of one CA key, as the owner's prior
+  project did with BLS and DKG, so no single admin can admit alone.
+
+### Admission at the transport
+
+A connection gater per network enforces membership:
+
+- `InterceptSecured` lets a peer in only when its proven peer ID is a live member: admitted,
+  not revoked, not expired.
+- Before a node has the log, the bootstrap peer IDs pinned in its config are let in, so it
+  can fetch the log from them.
+- A peer that fails the check is closed before any stream opens.
+- When the log revokes a peer, open connections to it are closed.
+
+Further limits:
+
+- Each DHT, member-sync and ahto protocol checks the member's roles again. A `client` member
+  is never asked to serve the DHT or to relay.
+- The resource manager sets tight limits per peer and per IP.
+- The DHT runs with `ProtocolPrefix("/ahto/<network>")`, plus a `RoutingTableFilter` and a
+  `QueryFilter` that keep only members. A stray public DHT peer is never even dialed.
+- Optional `psk_file` on a network adds pnet. Such a network then listens on TCP only, and
+  config validation says so.
+
+### Bootstrap, discovery and self-awareness
+
+On start, a node:
+
+1. Dials every bootstrap address in its config in parallel. These are `/p2p/` multiaddresses,
+   so each bootstrap peer ID is pinned. It needs at least one to answer, and retries the rest
+   with backoff.
+2. Syncs the membership log.
+3. Joins the private DHT. The routing table is saved across restarts (kad-dht v0.43), so a
+   restart does not depend on the bootstrap nodes.
+4. Advertises itself under `/ahto/<network>/nodes`.
+
+A bootstrap node is an ordinary member with the `bootstrap` role and a stable address. It has
+no special code path. A network survives losing any one of them.
+
+What a node knows about itself:
+
+- its peer ID and network fingerprint;
+- its listen addresses;
+- its observed addresses (identify);
+- its reachability per address (AutoNAT v2: public, private or unknown);
+- its relay addresses when it is private;
+- the membership log head;
+- its peer count;
+- which bootstrap nodes answered.
+
+mDNS is off by default. It is opt-in for a LAN, and still gated by membership.
+
+### Transports
+
+- QUIC v1 and TCP; Noise and TLS 1.3; yamux.
+- WebTransport and WebRTC-direct stay off until a browser peer is wanted.
+- Default port 4100 on UDP and TCP, separate from the gateway's port. The gateway stays on
+  127.0.0.1.
+- NAT handling:
+  - UPnP port mapping (on by default, can be turned off);
+  - AutoNAT v2;
+  - hole punching;
+  - static relays: the network's own bootstrap nodes, never public relays.
+
+### How it plugs into ahto
+
+- A new package `src/p2p`. It holds:
+  - the host;
+  - the gater;
+  - the membership log;
+  - discovery;
+  - a `Node` with `Start`, `Close`, `Self` and `Peers`.
+  `cli/serve` starts it when `p2p.enabled` is true.
+- A new service `ahto.p2p.v1.P2PService`:
+  - `GetSelf`;
+  - `ListPeers`;
+  - `WatchPeers` (stream);
+  - `ListMembers`;
+  - `GetNetwork`.
+  It is registered in the gateway like the others, so every surface gets it, MCP included.
+  It is read-only. Admitting and revoking stay in the CLI, because they need the CA key, which
+  never touches a server.
+- `ahto p2p status` prints `GetSelf` and the peer list.
+
+What crosses the network, in later steps:
+
+- Snapshot announcements on a gossipsub topic per network.
+- Lake files fetched by content hash over a stream protocol. Parquet files are immutable, so a
+  hash is a safe name.
+- Remote rpcs forwarded through the gateway's existing invoke path. A member may call only:
+  - the rpcs the network's `rpcs.allow` names;
+  - with public mode forced;
+  - with emails masked.
+  P2P exposes nothing that `protocol.Policy` would not.
+- The owner said the gateway has no authentication, and that stays. P2P adds network
+  membership, not user accounts.
+
+### Between organizations, later
+
+Each organization's network stays closed and separate. DHTs are never merged.
+
+- A link is a pair of `grant` entries, one in each organization's log. Each grant names:
+  - the other side's genesis fingerprint and CA key;
+  - which of the other side's peers may connect (by peer ID, or "any member with role X");
+  - which protocols and rpcs they may use;
+  - an expiry.
+- A node in both networks, or a designated gateway node, carries traffic between them.
+- Either side ends the link by revoking its own grant.
+
+This is the shape of NATS account export/import and of Nebula's trust in several CAs. It is
+not built in this plan.
+
+## Configuration
+
+A new top-level `p2p` section in `cli.Settings`. Defaults are shown; P2P is off unless
+enabled.
+
+```yaml
+p2p:
+  enabled: false                 # AHTO_P2P_ENABLED
+  mode: server                   # server: listens and serves the DHT; client: dials out only
+  dir: ~/.local/share/ahto/p2p   # keys, membership logs, the saved routing table
+  listen:
+    - /ip4/0.0.0.0/udp/4100/quic-v1
+    - /ip4/0.0.0.0/tcp/4100
+  announce: []                   # addresses to advertise in place of the detected ones
+  nat:
+    port_map: true               # UPnP / NAT-PMP
+    autonat: true                # AutoNAT v2
+    hole_punching: true
+    relay_service: false         # relay for other members; set on bootstrap nodes
+  mdns: false
+  limits:
+    max_peers: 200
+    max_conns_per_ip: 8
+  networks:
+    - id: acme                   # protocol and DHT prefix /ahto/acme
+      ca: ed25519:BASE64...      # the organization's CA public key
+      key_file: acme.key         # this node's key in dir; made by `ahto p2p init --network acme`
+      bootstrap:                 # two or three, each with its peer ID
+        - /dns4/boot1.acme.example/udp/4100/quic-v1/p2p/12D3KooW...
+        - /dns4/boot2.acme.example/tcp/4100/p2p/12D3KooW...
+      rpcs:                      # what members may call on this node; nothing by default
+        allow: []
+      psk_file: ""               # optional pnet key; the network is then TCP only
+```
+
+- Validation refuses to start, with a message naming the field, when:
+  - a bootstrap address has no `/p2p/` part;
+  - `ca` is not an ed25519 key;
+  - `psk_file` is set alongside a QUIC listen address;
+  - `mode: client` is set alongside `relay_service: true`;
+  - two networks share an id.
+- The first build allows one network. The list shape is there so a second network needs no
+  config change.
+- Scalars work as `AHTO_P2P_*` variables (`AHTO_P2P_ENABLED`, `AHTO_P2P_MODE`). Lists
+  (`listen`, `networks`) come from YAML, as with other lists in ahto today.
+
+Example files for each node kind, checked by a test that loads and validates them:
+
+- `docs/p2p/bootstrap.yaml`
+- `docs/p2p/member.yaml`
+- `docs/p2p/client.yaml`
+
+## Docs
+
+- `docs/p2p.md`:
+  - what a network, member, bootstrap node and client are;
+  - a step-by-step guide to setting up an organization: make the CA, start two bootstrap
+    nodes, admit a member, join from a laptop;
+  - the config reference;
+  - operations:
+    - revoke a node;
+    - rotate a node key;
+    - move the CA key offline;
+    - ports and firewall;
+    - what to watch.
+  - the security model: what membership protects, what it does not, what a compromised member
+    can do.
+- `README.md`: a line in Configuration, a bullet in Security, a link in More.
+- `docs/gateway.md`: the new P2P service.
+- This RFC gets a "built" section after each chunk, as RFC 0005 does.
+
+## Chunks, each with its grouped tests
+
+1. **Node and identity.**
+   - Build:
+     - `src/p2p` host (QUIC and TCP, Noise and TLS, yamux, resource manager);
+     - key files;
+     - `ahto p2p init` and `ahto p2p id`;
+     - config and validation;
+     - start and stop from `serve`.
+   - Tests: two in-process nodes connect over QUIC and over TCP; a bad config fails with the
+     field named; the key file is 0600 and stays the same across restarts.
+2. **Membership.**
+   - Build:
+     - the log;
+     - `ahto p2p ca init`, `admit`, `revoke`, `publish`, `network`;
+     - the gater;
+     - the sync protocol.
+   - Tests:
+     - a member joins;
+     - a stranger with a valid libp2p key is refused at `InterceptSecured`;
+     - a revoked member is disconnected;
+     - an expired member is refused;
+     - a forged signature, a wrong previous hash and a fork are each refused;
+     - a node that has only its bootstrap pins fetches the log and then admits others.
+3. **Discovery and self-awareness.**
+   - Build:
+     - the private DHT with filters and a saved routing table;
+     - multi-bootstrap dial;
+     - identify;
+     - AutoNAT v2;
+     - relay and hole punching;
+     - `ahto.p2p.v1` through the gateway;
+     - `ahto p2p status`.
+   - Tests:
+     - six in-process nodes with three bootstraps, one bootstrap down: every node still finds
+       every other;
+     - after a restart a node finds peers with all bootstraps down;
+     - `GetSelf` over REST lists observed addresses and reachability.
+     Then across two machines: a bootstrap on a remote Linux server, a member on the Mac behind NAT, a
+     direct or relayed connection, and `GetSelf` reporting it.
+4. **Docs.** `docs/p2p.md`, the example configs and their test, README, this RFC's built
+   section.
+5. **Lake over P2P.** Later, after the owner picks the first use: snapshot announcements,
+   file fetch by hash, forwarded read-only rpcs under `rpcs.allow`.
+6. **Federation grants.** Later.
+
+Chunks 1 to 4 are the first delivery: closed organization networks that find each other and
+know themselves.
+
+## Risks
+
+- The membership layer is our own security code.
+  - Keep it small: ed25519 from the standard library, a fixed binary encoding, no parser
+    beyond it.
+  - Fuzz the entry decoder.
+  - Run a security review before any outside organization uses it.
+- The CA key is the whole trust of a network. It is kept offline, and delegated admin keys
+  can be revoked. Threshold signing is the later answer.
+- A member is trusted with what its roles allow. A compromised member can:
+  - see other members' addresses;
+  - read whatever `rpcs.allow` exposes;
+  - spam the DHT within the resource limits.
+  Revocation is the remedy, and it spreads as fast as the log does.
+- quic-go ships DoS fixes several times a year. The module check before each commit covers
+  it.
+- Corporate firewalls often block UDP. TCP on the same port is always listened on, and the
+  relay works over TCP.
+
+## Not in this plan
+
+- A public network open to anyone.
+- Consensus, a ledger or tokens. The log has one signer, the CA, so it needs no consensus.
+- Browser peers (WebTransport, WebRTC).
+- User accounts or authentication on the gateway.
+- Sharing the lake or rpcs between nodes (chunk 5) and links between organizations (chunk 6),
+  beyond the design above.
