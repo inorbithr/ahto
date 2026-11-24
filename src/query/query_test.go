@@ -85,6 +85,7 @@ func TestEmptyViewsLatestRowsMacros(t *testing.T) {
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
+	s.Limits.QueryMemory = "2GiB"
 	crawlURL := func(o crawl.Options) {
 		l, err := lake.Open(t.Context(), s, lake.Write)
 		if err != nil {
@@ -119,6 +120,10 @@ func TestEmptyViewsLatestRowsMacros(t *testing.T) {
 			t.Fatalf("%s: %v %+v", q, err, res)
 		}
 		return res.Rows[0][0]
+	}
+	// The engine takes lake.limits.query_memory.
+	if v := one("SELECT current_setting('memory_limit')"); v != "2.0 GiB" {
+		t.Errorf("memory_limit = %v, want 2.0 GiB", v)
 	}
 	if n := one("SELECT count(*) FROM submodules WHERE url IS NOT NULL AND name <> ''"); n != int64(0) {
 		t.Errorf("submodules has %v rows", n)

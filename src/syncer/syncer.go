@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"slices"
 	"time"
 
@@ -44,6 +45,9 @@ func Refresh(ctx context.Context, l *lake.Lake, o RefreshOptions, logger zerolog
 			o.Progress(p)
 		}
 	}
+	// The crawl's object maps are garbage now; hand their memory back to the OS before
+	// DuckDB takes its share (lake.limits.query_memory) for the read models.
+	debug.FreeOSMemory()
 	report(crawl.Progress{Stage: crawl.StageDerive, Detail: "read models"})
 	if _, err := query.Derive(ctx, l); err != nil {
 		logger.Warn().Err(err).Msg("crawl: deriving the read models failed; run ahto storage derive")

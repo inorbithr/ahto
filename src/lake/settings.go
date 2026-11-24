@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"time"
 
@@ -102,6 +103,9 @@ func (p Parquet) store(dir string, create bool) parquet.Settings {
 	return parquet.Settings{Dir: dir, Create: create, Compression: p.Compression, MaxRowsPerGroup: p.RowGroupRows}
 }
 
+// memorySize is a DuckDB memory_limit: a size in bytes with a unit, or a share in percent.
+var memorySize = regexp.MustCompile(`^(?i)[0-9]+(\.[0-9]+)?\s*(%|[KMGT]i?B)$`)
+
 // Limits bound one crawl (atlas/rfc/0004, Limits).
 type Limits struct {
 	// BlobScanBytes is the largest blob that is scanned; a larger one is recorded with
@@ -113,6 +117,12 @@ type Limits struct {
 	MaxPathBytes int `yaml:"max_path_bytes"`
 	// MaxTreeEntries fails a crawl with a larger tree. Default 1,000,000.
 	MaxTreeEntries int `yaml:"max_tree_entries"`
+	// QueryMemory is the most memory DuckDB takes for one query engine (queries, derive,
+	// compaction), as a size such as "4GB" or a share of the machine's memory such as
+	// "50%"; empty leaves it to DuckDB. What does not fit spills to disk where the step allows it. Default 50%: the
+	// crawl process and the gateway each open an engine, and DuckDB's own default of 80%
+	// let a big derive run the machine out of memory (atlas/studies/0007).
+	QueryMemory string `yaml:"query_memory"`
 }
 
 // SchemaVersion is the version of the lake's tables. It is in every Parquet file's
@@ -135,7 +145,7 @@ func DefaultDir() string {
 func (s *Settings) SetDefaults() {
 	s.Dir = DefaultDir()
 	s.Git.SetDefaults()
-	s.Limits = Limits{BlobScanBytes: 16 << 20, MaxRefs: 100_000, MaxPathBytes: 4096, MaxTreeEntries: 1_000_000}
+	s.Limits = Limits{BlobScanBytes: 16 << 20, MaxRefs: 100_000, MaxPathBytes: 4096, MaxTreeEntries: 1_000_000, QueryMemory: "50%"}
 	s.Parquet = Parquet{Compression: "zstd", RowGroupRows: 122_880, MaxFileRows: 10_000_000}
 	s.Content = Content{Scope: ContentBaseline, MaxBytes: 1 << 20}
 	s.Parse = Parse{Enabled: true, SyntaxNodes: true, MaxBytes: 4 << 20, SkipGenerated: true}
@@ -167,6 +177,9 @@ func (s Settings) Validate() error {
 		if l.v <= 0 {
 			errs = append(errs, fmt.Errorf("lake.%s: %d is not positive", l.name, l.v))
 		}
+	}
+	if s.Limits.QueryMemory != "" && !memorySize.MatchString(s.Limits.QueryMemory) {
+		errs = append(errs, fmt.Errorf("lake.limits.query_memory: %q is not a size such as 4GB or a share such as 50%%", s.Limits.QueryMemory))
 	}
 	if s.Parse.MaxBytes > 1<<30 {
 		errs = append(errs, fmt.Errorf("lake.parse.max_bytes: %d is over 1 GiB", s.Parse.MaxBytes))

@@ -83,8 +83,44 @@ next to the lake.
 
 ## Kernel crawl (2026-11-24)
 
-Running. The fetch reached 6.2 GB of the mirror about 2 minutes after the start at
-18:11:07Z.
+`crawl https://github.com/torvalds/linux` started at 18:11:07Z, run by a script under a
+systemd-run unit with `/usr/bin/time -v`, JSON logs, `--lock-timeout 6h`.
+
+| Stage | Result | Took |
+|---|---|---|
+| discover | 1 ref | 0.5s |
+| fetch | 9,765,761 objects | 7m31s |
+| list | 12,032,333 objects | 24.7s |
+| read | 1,508,225 commits, 7,279,441 trees | 6m16s |
+| diff | 25,664,629 changes | 5m58s |
+| blobs | 3,244,667 blobs, 3,283,235 file versions | 36m47s |
+| write | | 4.6s |
+| publish | manifest 1 | 0.5s |
+
+Crawl to publish: 57m7s wall, 1h19m52s CPU. The lake is 33 GB.
+
+### The derive ran out of memory
+
+About 5 seconds into derive (path_changes and tree_files), at 19:08:14Z, the kernel's
+OOM killer killed ahto: 13.8 GB resident, 14.3 GB peak for the unit. systemd then stopped
+the whole unit, so the golang/go and rust-lang/rust crawls never started. The crawl data
+was safe: publish had written manifest 1 before derive started.
+
+Cause: DuckDB took its default memory limit, 80% of RAM (about 12 GB on this 15 GB
+server), on top of the Go heap the crawl stages had left and the gateway's own process.
+The blobs stage also logged nothing for 36 minutes, because progress lines went only to
+a terminal.
+
+Fixed (2026-11-24):
+
+- `lake.limits.query_memory`, default `50%`, sets DuckDB's `memory_limit` for every query
+  engine (queries, derive, compaction); a size such as `4GB` works too. What does not fit
+  spills to disk where the step allows it. A test reads back `current_setting('memory_limit')`.
+- Before derive, the crawl hands its freed Go heap back to the OS (`debug.FreeOSMemory`).
+- Off a terminal, a stage logs a progress line at most once a minute (done, total, took).
+
+Verdict on the CPX42 (8 vCPU, 16 GB): enough to crawl the kernel in under an hour; the
+derive needs the memory cap, which the server sets to 4GB in `/etc/ahto/ahto.yaml`.
 
 ## Not done
 

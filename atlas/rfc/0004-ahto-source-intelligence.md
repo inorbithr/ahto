@@ -1559,6 +1559,7 @@ verified; the Phase 1 hostile-repository tests include a local target with such 
 | `lake.limits.max_refs` | 100,000 | crawl fails |
 | `lake.limits.max_path_bytes` | 4,096 | entry recorded, flagged `largePathname` |
 | `lake.limits.max_tree_entries` | 1,000,000 | crawl fails |
+| `lake.limits.query_memory` | 50% of RAM | DuckDB spills to disk where the step allows it, else the step fails; added 2026-11-24 after a derive of the Linux kernel ran a 16 GB server out of memory (study 0007) |
 | `lake.git.timeout` | 1 h per git command | command killed, crawl fails |
 
 Each git process runs in its own process group; on context cancellation ahto sends SIGTERM to

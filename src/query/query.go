@@ -121,6 +121,7 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 	var s duckdb.Settings
 	s.SetDefaults()
 	s.TempDirectory = spill
+	s.MemoryLimit = l.Settings().Limits.QueryMemory
 	db, err := duckdb.OpenWith(ctx, s, duckdb.Options{Functions: functions})
 	if err != nil {
 		return nil, err

@@ -61,21 +61,26 @@ func (s *statusWriter) status(line string) {
 // println writes text as a line above the status line.
 func (s *statusWriter) println(text string) { _, _ = s.Write([]byte(text + "\n")) }
 
+// logEvery is how often a stage logs its progress off a terminal, so a long stage (the
+// blobs of a big repository) shows it is moving in a service log.
+var logEvery = time.Minute
+
 // crawlView shows crawl.Progress on stderr. On a terminal it keeps one live line per
 // stage, redrawn as the stage moves and every second, and leaves a line with the stage's
 // time and last detail when the stage ends. Elsewhere each stage's start and end is an
-// info log line.
+// info log line, and a stage logs its progress at most every logEvery in between.
 type crawlView struct {
-	mu    sync.Mutex
-	out   *statusWriter
-	term  *os.File // nil when stderr is not a terminal
-	input string
-	stage string
-	since time.Time
-	last  crawl.Progress
-	stop  chan struct{}
-	done  chan struct{}
-	once  sync.Once
+	mu     sync.Mutex
+	out    *statusWriter
+	term   *os.File // nil when stderr is not a terminal
+	input  string
+	stage  string
+	since  time.Time
+	logged time.Time // the last log line off a terminal
+	last   crawl.Progress
+	stop   chan struct{}
+	done   chan struct{}
+	once   sync.Once
 }
 
 // newCrawlView starts a view on w, the command's error writer.
@@ -123,10 +128,14 @@ func (v *crawlView) report(p crawl.Progress) {
 	}
 	if p.Stage != v.stage {
 		v.end()
-		v.stage, v.since = p.Stage, time.Now()
+		v.stage, v.since, v.logged = p.Stage, time.Now(), time.Now()
 		if v.term == nil {
 			log.Info().Str("input", v.input).Str("stage", p.Stage).Msg(p.Detail)
 		}
+	} else if v.term == nil && time.Since(v.logged) >= logEvery {
+		v.logged = time.Now()
+		log.Info().Str("input", v.input).Str("stage", p.Stage).Int64("done", p.Done).Int64("total", p.Total).
+			Str("took", duration(time.Since(v.since))).Msg(p.Detail)
 	}
 	v.last = p
 	v.draw()

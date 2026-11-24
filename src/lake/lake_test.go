@@ -66,7 +66,7 @@ func publishRows(t *testing.T, l *Lake, n int) error {
 func TestLakeSettings(t *testing.T) {
 	var s Settings
 	s.SetDefaults()
-	if s.Parquet.Compression != "zstd" || s.Parquet.RowGroupRows != 122_880 || s.LockTimeout != 0 || s.SyncInterval != 5*time.Minute || !strings.HasSuffix(s.Dir, filepath.Join("ahto", "lake")) {
+	if s.Parquet.Compression != "zstd" || s.Parquet.RowGroupRows != 122_880 || s.LockTimeout != 0 || s.SyncInterval != 5*time.Minute || s.Limits.QueryMemory != "50%" || !strings.HasSuffix(s.Dir, filepath.Join("ahto", "lake")) {
 		t.Errorf("defaults = %+v", s)
 	}
 	t.Setenv("XDG_DATA_HOME", "/data")
@@ -75,10 +75,17 @@ func TestLakeSettings(t *testing.T) {
 	}
 	bad := s
 	bad.Dir, bad.Parquet.Compression, bad.Parquet.MaxFileRows, bad.LockTimeout, bad.SyncInterval = "", "brotli", 0, -time.Second, time.Second
+	bad.Limits.QueryMemory = "lots"
 	err := bad.Validate()
-	for _, want := range []string{"lake.dir", "lake.parquet", "lake.parquet.max_file_rows", "lake.lock_timeout", "lake.sync_interval"} {
+	for _, want := range []string{"lake.dir", "lake.parquet", "lake.parquet.max_file_rows", "lake.lock_timeout", "lake.sync_interval", "lake.limits.query_memory"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("Validate lacks %q: %v", want, err)
+		}
+	}
+	for _, ok := range []string{"", "50%", "4GB", "512MiB", "1.5 gb"} {
+		s.Limits.QueryMemory = ok
+		if err := s.Validate(); err != nil && strings.Contains(err.Error(), "query_memory") {
+			t.Errorf("query_memory %q: %v", ok, err)
 		}
 	}
 }

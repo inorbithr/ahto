@@ -2,8 +2,13 @@ package cli
 
 import (
 	"bytes"
+	"io"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 
 	"github.com/0x19/ahto/src/crawl"
 )
@@ -57,5 +62,23 @@ func TestCrawlViewOffTerminal(t *testing.T) {
 	v.close()
 	if bytes.Contains(b.Bytes(), []byte("\x1b[K")) {
 		t.Errorf("drew a live line off a terminal: %q", b.String())
+	}
+}
+
+// Off a terminal a long stage logs its progress between its start and its end.
+func TestCrawlViewLogsProgress(t *testing.T) {
+	var logs bytes.Buffer
+	old, oldEvery := log.Logger, logEvery
+	log.Logger, logEvery = zerolog.New(&logs), 0
+	t.Cleanup(func() { log.Logger, logEvery = old, oldEvery })
+
+	v := newCrawlView(io.Discard)
+	v.report(crawl.Progress{Input: "x", Stage: crawl.StageBlobs, Total: 10, Detail: "blobs"})
+	v.report(crawl.Progress{Input: "x", Stage: crawl.StageBlobs, Done: 4, Total: 10, Detail: "4 of 10 blobs"})
+	v.close()
+	for _, want := range []string{`"stage":"blobs","done":4,"total":10`, `"message":"4 of 10 blobs"`} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("the log lacks %s:\n%s", want, logs.String())
+		}
 	}
 }
