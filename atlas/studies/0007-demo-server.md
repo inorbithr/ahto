@@ -184,11 +184,25 @@ golang/go in about 5 minutes and rust-lang/rust in about 13. The derive fits wit
 cap at 4GB in `/etc/ahto/ahto.yaml` and the two-step sort; the largest peak of the three
 crawls was 7.2 GB resident.
 
+### No email addresses in public mode (2026-11-24)
+
+ahto-ui saw author emails in the raw JSON of GetCommit and ListAuthors on the demo. The
+UI hid them, but the API still sent them. In public mode (`public: true` or AHTO_PUBLIC),
+the gateway now drops every email address before it answers:
+- GetCommit's author and committer, ListHistory, GetTree's and GetFile's last change,
+  a file's owners, ListAuthors, GetUpkeep's active authors, and GetBlame's commits carry
+  the name with an empty email;
+- commit messages and subjects go through `query.HideEmails`, the same pattern client SQL
+  masks with, so a `Signed-off-by:` line reads `Name <[email hidden]>`;
+- the answer cache keys on public mode, so a cached answer from before the switch is never
+  served.
+
+`TestPublicHidesEmails` (`src/source/privacy_test.go`) asks all seven routes in and out of
+public mode and fails on any address. File contents are not masked: the source is public.
+
 ## Not done
 
 - A domain and HTTPS. That needs port 443 open in Hetzner's firewall too.
 - The UI's read-only mode, which hides settings and edit controls. That is ahto-ui's
   work.
 - A memory and time limit per SQL query.
-- GetCommit, blame and owners still show author emails. They are public in git for these
-  repositories, but they should be hidden on the demo like they are in query answers.

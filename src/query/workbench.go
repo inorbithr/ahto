@@ -333,8 +333,23 @@ func (e *Engine) limited(ctx context.Context, sql string, rows int) (string, cli
 // HiddenEmail is what an email address in an answer to client SQL becomes.
 const HiddenEmail = "[email hidden]"
 
-// emailRE is an email address, the RE2 form of the UI's mask, as a SQL string literal.
-const emailRE = `'[^\s<>()"'',;:@]+@[^\s<>()"'',;:@]+\.[A-Za-z]{2,}'`
+// emailPattern is an email address, the RE2 form of the UI's mask. emailRE is it as a
+// SQL string literal for client SQL; HideEmails applies it in Go.
+const emailPattern = `[^\s<>()"',;:@]+@[^\s<>()"',;:@]+\.[A-Za-z]{2,}`
+
+var (
+	emailRE = "'" + strings.ReplaceAll(emailPattern, "'", "''") + "'"
+	emailGo = regexp.MustCompile(emailPattern)
+)
+
+// HideEmails is s with every email address replaced by HiddenEmail, as client SQL gets
+// it. Public mode sends commit messages and subjects through it (src/source).
+func HideEmails(s string) string {
+	if !strings.Contains(s, "@") {
+		return s
+	}
+	return emailGo.ReplaceAllString(s, HiddenEmail)
+}
 
 // plainType holds the DuckDB types that cannot hold an email address.
 var plainType = regexp.MustCompile(`^(BOOLEAN|U?(TINY|SMALL|BIG|HUGE)?INT(EGER)?|FLOAT|DOUBLE|DECIMAL\(.*\)|DATE|` +

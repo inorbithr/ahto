@@ -3,6 +3,7 @@ package source
 import (
 	"context"
 	"net/url"
+	"strconv"
 	"time"
 
 	"google.golang.org/grpc"
@@ -70,7 +71,7 @@ func (s *Server) GetTree(ctx context.Context, req *sourcev1.GetTreeRequest) (*so
 		}
 		out := &sourcev1.GetTreeResponse{Commit: string(commit), Path: o.Path, Tree: o.OID, Entries: make([]*sourcev1.TreeEntry, 0, len(entries))}
 		for _, e := range entries {
-			out.Entries = append(out.Entries, treeEntry(e))
+			out.Entries = append(out.Entries, treeEntry(e, s.public.Load()))
 		}
 		return out, nil
 	})
@@ -87,8 +88,9 @@ func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*so
 		if err != nil {
 			return nil, err
 		}
-		out := &sourcev1.GetFileResponse{Commit: string(commit), Entry: treeEntry(f.Entry)}
-		out.Owners = owners(f.Owners)
+		hide := s.public.Load()
+		out := &sourcev1.GetFileResponse{Commit: string(commit), Entry: treeEntry(f.Entry, hide)}
+		out.Owners = owners(f.Owners, hide)
 		for _, c := range f.CoChanges {
 			out.CoChanges = append(out.CoChanges, &sourcev1.CoChange{Path: c.Path, Commits: c.Commits})
 		}
@@ -129,7 +131,7 @@ func (s *Server) ListHistory(ctx context.Context, req *sourcev1.ListHistoryReque
 		}
 		out := &sourcev1.ListHistoryResponse{NextPageToken: next, Commits: make([]*sourcev1.CommitSummary, 0, len(commits))}
 		for i := range commits {
-			out.Commits = append(out.Commits, commitSummary(&commits[i]))
+			out.Commits = append(out.Commits, commitSummary(&commits[i], s.public.Load()))
 		}
 		return out, nil
 	})
@@ -146,8 +148,9 @@ func (s *Server) GetCommit(ctx context.Context, req *sourcev1.GetCommitRequest) 
 		if err != nil {
 			return nil, err
 		}
+		hide := s.public.Load()
 		out := &sourcev1.GetCommitResponse{Commit: c.Commit, Tree: c.Tree, Parents: c.Parents,
-			Author: signature(c.Author), Committer: signature(c.Committer), Message: deref(c.Message)}
+			Author: signature(c.Author, hide), Committer: signature(c.Committer, hide), Message: hidden(deref(c.Message), hide)}
 		for _, ch := range c.Changes {
 			out.Changes = append(out.Changes, &sourcev1.FileChange{Status: ch.Status, Path: deref(ch.Path),
 				OldMode: deref(ch.OldMode), NewMode: deref(ch.NewMode), OldOid: deref(ch.OldOID), NewOid: deref(ch.NewOID)})
@@ -278,7 +281,8 @@ func cached[T proto.Message](ctx context.Context, s *Server, method, repo string
 	if err != nil {
 		return zero, grpcError(err)
 	}
-	k := method + "\x00" + r.Row.RepoID + "\x00" + string(key)
+	// Public mode is in the key: its answers hide what the others show.
+	k := method + "\x00" + r.Row.RepoID + "\x00" + strconv.FormatBool(s.public.Load()) + "\x00" + string(key)
 	if v, ok := st.cache.get(k); ok {
 		return v.(T), nil
 	}
@@ -290,27 +294,34 @@ func cached[T proto.Message](ctx context.Context, s *Server, method, repo string
 	return out, nil
 }
 
-func treeEntry(e query.Entry) *sourcev1.TreeEntry {
+func treeEntry(e query.Entry, hide bool) *sourcev1.TreeEntry {
 	out := &sourcev1.TreeEntry{Name: e.Name, Path: e.Path, Kind: e.Kind, Mode: e.Mode, Oid: e.OID,
 		Size: e.Size, Lines: e.Lines, Binary: e.Binary, Language: deref(e.Language),
 		Vendored: e.Vendored, Generated: e.Generated, Test: e.Test, Documentation: e.Documentation,
 		SymlinkTarget: deref(e.SymlinkTarget), Commits: e.Commits, Authors: e.Authors, Role: e.Role()}
 	if e.Last != nil {
-		out.LastChange = commitSummary(e.Last)
+		out.LastChange = commitSummary(e.Last, hide)
 	}
 	return out
 }
 
-func commitSummary(c *query.CommitSummary) *sourcev1.CommitSummary {
-	out := &sourcev1.CommitSummary{Commit: c.Commit, Author: deref(c.Author), Subject: deref(c.Subject)}
+// The helpers below take hide, public mode: an email address never leaves the gateway
+// then. A signature or an owner has no email, and a message or a subject has each
+// address replaced by query.HiddenEmail (study 0007, 2026-11-24).
+
+func commitSummary(c *query.CommitSummary, hide bool) *sourcev1.CommitSummary {
+	out := &sourcev1.CommitSummary{Commit: c.Commit, Author: deref(c.Author), Subject: hidden(deref(c.Subject), hide)}
 	if c.AuthorTS != nil {
 		out.AuthorTime = timestamppb.New(time.Unix(*c.AuthorTS, 0))
 	}
 	return out
 }
 
-func signature(sig query.Signature) *sourcev1.Signature {
-	out := &sourcev1.Signature{Name: deref(sig.Name), Email: deref(sig.Email)}
+func signature(sig query.Signature, hide bool) *sourcev1.Signature {
+	out := &sourcev1.Signature{Name: deref(sig.Name)}
+	if !hide {
+		out.Email = deref(sig.Email)
+	}
 	if sig.TS != nil {
 		out.Time = timestamppb.New(time.Unix(*sig.TS, 0))
 	}
@@ -318,6 +329,14 @@ func signature(sig query.Signature) *sourcev1.Signature {
 		out.TzMinutes = int32(*sig.TZ)
 	}
 	return out
+}
+
+// hidden is text with its email addresses hidden when hide is set.
+func hidden(text string, hide bool) string {
+	if hide {
+		return query.HideEmails(text)
+	}
+	return text
 }
 
 func deref(s *string) string {

@@ -62,7 +62,7 @@ func (s *Server) ListAuthors(ctx context.Context, req *sourcev1.ListAuthorsReque
 		if err != nil {
 			return nil, err
 		}
-		return &sourcev1.ListAuthorsResponse{Authors: owners(authors)}, nil
+		return &sourcev1.ListAuthorsResponse{Authors: owners(authors, s.public.Load())}, nil
 	})
 }
 
@@ -86,7 +86,7 @@ func (s *Server) GetUpkeep(ctx context.Context, req *sourcev1.GetUpkeepRequest) 
 	}
 	u := query.UpkeepOf(in, asOf)
 	out := &sourcev1.GetUpkeepResponse{LastChange: unixTime(u.Last), MonthsIdle: lake.Int32(u.MonthsIdle),
-		ActiveAuthors: owners(u.Active), Authors: lake.Int32(u.Authors), AsOf: timestamppb.New(asOf)}
+		ActiveAuthors: owners(u.Active, s.public.Load()), Authors: lake.Int32(u.Authors), AsOf: timestamppb.New(asOf)}
 	return out, nil
 }
 
@@ -118,14 +118,15 @@ func (s *Server) GetBlame(ctx context.Context, req *sourcev1.GetBlameRequest) (*
 			s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: git blame failed")
 			return nil, status.Errorf(codes.Internal, "git blame of %s at %s failed on the mirror", o.Path, commit)
 		}
+		hide := s.public.Load()
 		out := &sourcev1.GetBlameResponse{Hunks: make([]*sourcev1.BlameHunk, 0, len(b.Hunks)), Commits: make([]*sourcev1.BlameCommit, 0, len(b.Commits))}
 		for _, h := range b.Hunks {
 			out.Hunks = append(out.Hunks, &sourcev1.BlameHunk{Commit: string(h.Commit), Path: h.Path,
 				OriginalLine: lake.Int32(h.OrigLine), Line: lake.Int32(h.Line), Lines: lake.Int32(h.Lines)})
 		}
 		for _, c := range b.Commits {
-			out.Commits = append(out.Commits, &sourcev1.BlameCommit{Commit: string(c.OID), Author: c.Author, Email: c.AuthorEmail,
-				AuthorTime: timestamppb.New(time.Unix(c.AuthorTime, 0)), Subject: c.Summary, Boundary: c.Boundary,
+			out.Commits = append(out.Commits, &sourcev1.BlameCommit{Commit: string(c.OID), Author: c.Author, Email: email(c.AuthorEmail, hide),
+				AuthorTime: timestamppb.New(time.Unix(c.AuthorTime, 0)), Subject: hidden(c.Summary, hide), Boundary: c.Boundary,
 				Previous: string(c.Previous), PreviousPath: c.PreviousPath})
 		}
 		return out, nil
@@ -202,13 +203,21 @@ func (s *Server) queryError(ctx context.Context, err error) error {
 	return status.Error(codes.InvalidArgument, "the query failed: "+err.Error())
 }
 
-func owners(in []query.Owner) []*sourcev1.Owner {
+func owners(in []query.Owner, hide bool) []*sourcev1.Owner {
 	out := make([]*sourcev1.Owner, 0, len(in))
 	for _, o := range in {
-		out = append(out, &sourcev1.Owner{Name: deref(o.Name), Email: deref(o.Email), Commits: o.Commits,
+		out = append(out, &sourcev1.Owner{Name: deref(o.Name), Email: email(deref(o.Email), hide), Commits: o.Commits,
 			FirstTime: unixTime(o.First), LastTime: unixTime(o.Last)})
 	}
 	return out
+}
+
+// email is an author's email address, empty when hide is set.
+func email(addr string, hide bool) string {
+	if hide {
+		return ""
+	}
+	return addr
 }
 
 // unixTime is a time in Unix seconds as a timestamp, nil for nil.
