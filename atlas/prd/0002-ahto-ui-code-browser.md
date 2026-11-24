@@ -782,6 +782,70 @@ Tests:
 - Shots, taken by clicking the pill in the running app: `upkeep-dark.png` (1200 px) and
   `upkeep-phone-light.png` (390 px).
 
+### Chunk 14: the City lens works: controls, labels, find, owners (2026-11-24)
+
+What was asked (owner, 2026-11-24, with a screenshot of golang/example's City):
+- Nothing on the board could be clicked.
+- The district labels ("static", "root") were rotated and could not be read.
+- 3D/2D, Rotate and Fit did nothing.
+- Find a building had to be much better.
+- Treemap and Who owns what could not be clicked.
+- Make it production ready, test it for real and preview it before reporting.
+
+What was found:
+- The board called `setPointerCapture` on every pointerdown. Every later click went to the board,
+  so the buildings, the controls drawn over it and the folder labels never received one. That one
+  line is why "nothing is clickable" and why 3D/2D, Rotate and Fit looked broken.
+- The district names were drawn along the isometric ground, so they were rotated. They were also
+  drawn before the buildings, so the buildings covered them.
+- Owners per file already came from `churn` over the shared commit walk (`useChanges`), the same
+  load the Overview reads. Who owns what needed no new backend call.
+- Built by listed one author twice (Alan Donovan under two emails), while `churn` counts people by
+  name. Its dates also wrapped onto a second line.
+
+What was built (`views/city.tsx`, rewritten):
+- The pointer is captured only after a 4 px move, so a click stays a click and a drag still pans.
+- The controls sit over the board: 3D/2D, Rotate, −/zoom/+ and Fit, plus Find a building.
+- Find a building is a combobox:
+  - matches are ranked: a file name that starts with the query first, then a file name that
+    contains it, then any part of the path;
+  - arrow keys and Enter work, and "/" focuses it;
+  - with no match it says "No building matches";
+  - picking a building flies the board to it.
+- District names are upright chips at a fixed 11 px on screen. They are drawn after the buildings
+  and kept inside the visible board. A folder chip opens that folder's City. Chips that would
+  overlap another one are left out.
+- Hovering a building shows its facts. The Tallest card picks the tallest building.
+- The tabs are City, Treemap and Who owns what:
+  - the Treemap is squarified, and every tile is a button that picks its file;
+  - in Who owns what, a person's row is a button; it lights up their files and dims the rest.
+- The oldest end of the last-change ramp is lighter, so old buildings show on the dark board.
+- Shares under 0.1% read "<0.1%", and a share of 0 reads "0%", never "0.0%".
+- The inspector names the colour the current tab draws: "owner" on Who owns what.
+
+Unified:
+- `useSize` (parts.tsx) is the one resize hook. The City board and the workbench TimeBar both use
+  it.
+- `People` (lenses.tsx) merges authors by name, the same way `churn` counts people, and keeps each
+  row on one line.
+- Still open: the Overview inspector runs its own `walkCommits` instead of `useChanges`.
+
+Tests:
+- A probe (`city-probe.mjs`, in the session scratchpad) drives the running app the way a person
+  would and runs 25 checks:
+  - 2D, 3D and Rotate each change the drawing;
+  - wheel zoom, Fit and drag-to-pan work;
+  - a building is reachable by the pointer, and a click picks it;
+  - the controls sit above the board;
+  - Find: no-match text, a list for a real name, Enter picks the match and flies to it;
+  - the labels are upright and at least 10 px, and a folder label is clickable;
+  - a Treemap tile click picks its file, and an owner click dims the others;
+  - the page throws no errors.
+- The probe passes 25/25 in dark, light, at 390 px phone width, at the repository root and in
+  `gotypes`.
+- `tsc` is clean, `mise run ui:check` passes 48 tests and `mise run ui:build` is green.
+- Each run's shots were reviewed by eye: start, find, treemap and owners.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -1080,3 +1144,6 @@ move into Settings.
   the lake's repositories. The bell and the picker share one dismiss hook.
 - 2026-11-24: chunk 13: the upkeep pill opens a panel with its rule and evidence on hover or
   click. Next: the owner found the City lens's controls, labels and Who owns what not working.
+- 2026-11-24: chunk 14: the City lens's clicks were swallowed by pointer capture on pointerdown.
+  The controls, Find, upright labels, Treemap and Who owns what now work. The probe passes 25/25
+  in dark, light, phone, at the root and in gotypes.

@@ -58,7 +58,7 @@ import {
 import { bytesText } from "../format.ts";
 import { ShellEnd, useNow } from "../pages.tsx";
 import { localStore } from "../local.ts";
-import { Dot, EYEBROW, Note, Pill, useDismiss } from "../parts.tsx";
+import { Dot, EYEBROW, Note, Pill, useDismiss, useSize } from "../parts.tsx";
 import {
   commitOf,
   findFiles,
@@ -1319,15 +1319,7 @@ const YEAR_LABEL_PX = 34;
 function TimeBar({ here, lens, file }: { here: At; lens: LensId; file: boolean }) {
   const { months, error } = useMonths(here, here.path);
   const [hover, setHover] = useState<Month | null>(null);
-  const [wide, setWide] = useState(0);
-  const barsRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    const el = barsRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(([e]) => setWide(e.contentRect.width));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [months]);
+  const { ref: barsRef, w: wide } = useSize();
   const years = useMemo(() => {
     const out: { y: number; n: number }[] = [];
     for (const m of months ?? []) {

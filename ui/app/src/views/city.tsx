@@ -1,31 +1,28 @@
 // The City lens as the design draws it (artifact project/City.dc.html, 2026-11-23): a district per folder and a
 // building per file on an isometric board; Layers on the left (height, colour, what to show, the legend and
-// the districts), the board with City / Treemap / Who owns what, 3D / 2D / Rotate / Fit and Find a building,
-// and the picked building in the inspector (its facts, why it stands out, who built it, where to go next).
+// the districts), the board with City / Treemap / Who owns what, 3D / 2D / Rotate / zoom / Fit and Find a
+// building, and the picked building in the inspector (its facts, why it stands out, who built it, where to go).
 // Moved here from views/lenses.tsx on 2026-11-23. Every number is from the lake: lines and bytes from
-// ListFileStats or the GetTree walk; commits, last change and owners only when ListFileStats answers.
+// ListFileStats or the GetTree walk; commits, last change and owner per file from ListFileStats when it
+// answers, else from the shared commit walk the Overview reads too (useChanges, the newest 400 commits).
 import { cn } from "@inorbithr/ui/frame/cn";
-import { Search } from "lucide-react";
+import { Maximize2, Minus, Plus, RotateCw, Search, X } from "lucide-react";
 import {
+  useEffect,
   useMemo,
   useRef,
   useState,
   type PointerEvent as RPointerEvent,
   type ReactNode,
+  type WheelEvent as RWheelEvent,
 } from "react";
 import { formatCode } from "../code-route.ts";
 import { bytesText } from "../format.ts";
-import { Note } from "../parts.tsx";
-import { groupUnder, languageOf, langTone, type FileStat } from "../workbench-data.ts";
-import { blobHref, join, num, People, useFiles } from "./lenses.tsx";
-import {
-  Kv,
-  LeftPanel,
-  NotYet,
-  RightPanel,
-  Sec,
-  type At,
-} from "./workbench.tsx";
+import { Note, useSize } from "../parts.tsx";
+import { churn, groupUnder, languageOf, langTone, treemap, type FileStat } from "../workbench-data.ts";
+import { blobHref, join, num, People, useChanges, useFiles } from "./lenses.tsx";
+import { Kv, LeftPanel, RightPanel, Sec, type At } from "./workbench.tsx";
+
 
 // ── Layout ──────────────────────────────────────────────────────────────────
 
@@ -70,7 +67,9 @@ function layoutCity(
     ...groups
       .filter((g) => g.folder)
       .map((g) => ({ name: g.name, folder: true, files: by.get(g.name) ?? [] })),
-    ...(loose.length ? [{ name: "(root)", folder: false, files: loose }] : []),
+    ...(loose.length
+      ? [{ name: base ? `files in ${base.split("/").pop()}/` : "top-level files", folder: false, files: loose }]
+      : []),
   ].sort((a, b) => b.files.length - a.files.length);
   const budget = Math.max(1, Math.floor(maxFiles / Math.max(1, sets.length)));
   const sides = sets.map(
@@ -146,7 +145,7 @@ const kindOf = (path: string): Kind =>
 
 
 /** Last change on the design's blue ramp: the oldest dark, the freshest bright. */
-const RAMP = ["#1e293b", "#1e3a8a", "#1d4ed8", "#2563eb", "#3b82f6", "#60a5fa"];
+const RAMP = ["#64748b", "#4f6aa8", "#3b6fd6", "#2563eb", "#3b82f6", "#60a5fa"];
 const rampTone = (t: number) =>
   RAMP[Math.max(0, Math.min(RAMP.length - 1, Math.round(t * (RAMP.length - 1))))];
 
@@ -193,12 +192,32 @@ const LABEL = "text-muted-foreground mb-1.5 mt-3.5 block text-[12px]";
 const EYEBROW =
   "text-muted-foreground text-[10.5px] font-semibold tracking-[0.09em] uppercase";
 
+/** Owners take these by rank (most lines owned first). No amber: amber marks the picked building. */
+const OWNER_TONES = ["#3b82f6", "#10b981", "#a855f7", "#ef4444", "#06b6d4", "#ec4899", "#84cc16"];
+/** Owners past the palette. */
+const OTHERS = "#94a3b8";
+/** No commit to the file in the walk, so no owner and no last change to colour by. */
+const NONE = "#52525b";
+const PICK = "#f59e0b";
+
+type View = { k: number; ox: number; oy: number };
+const FIT: View = { k: 1, ox: 0, oy: 0 };
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+const dirName = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/") + 1) : "");
+const dateText = (t: number) =>
+  new Date(t).toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric" });
+
+const ICON_BTN =
+  "hover:bg-accent text-foreground/85 inline-flex h-[28px] min-w-[28px] items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[12.5px] transition-colors";
+
 // ── The lens ────────────────────────────────────────────────────────────────
 
 type Tab = "city" | "treemap" | "owners";
 
 export default function City({ here }: { here: At }) {
-  const { files, cut, cutText, from, error } = useFiles(here);
+  const { files: lakeFiles, cut, cutText, from, error } = useFiles(here);
+  const { changes, cut: walkCut, error: walkError } = useChanges(here);
   const stats = from === "stats";
   const [height, setHeight] = useState<Height>("lines");
   const [colour, setColour] = useState<Colour>("last");
@@ -207,14 +226,43 @@ export default function City({ here }: { here: At }) {
   const [flat, setFlat] = useState(false);
   const [turn, setTurn] = useState(0);
   const [find, setFind] = useState("");
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
   const [hover, setHover] = useState<{ b: Building; x: number; y: number } | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
-  const [view, setView] = useState({ k: 1, dx: 0, dy: 0 });
-  const box = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ x: number; y: number; dx: number; dy: number } | null>(null);
+  const [owner, setOwner] = useState<string | null>(null);
+  const [view, setView] = useState<View>(FIT);
+  const [at, setAt] = useState(here.path);
+  if (at !== here.path) {
+    setAt(here.path);
+    setPicked(null);
+    setOwner(null);
+    setFind("");
+    setView(FIT);
+  }
+  const board = useSize();
+  const svgRef = useRef<SVGSVGElement>(null);
+  const findRef = useRef<HTMLInputElement>(null);
+  const drag = useRef<{ x: number; y: number; ox: number; oy: number; id: number; on: boolean } | null>(null);
 
-  const h: Height = !stats && height === "commits" ? "lines" : height;
-  const c: Colour = stats ? colour : "language";
+  // Commits, last change and owner per file: the lake's ListFileStats when it answers, else the shared walk.
+  const perFile = useMemo(
+    () => new Map((changes ? churn(changes, here.path).files : []).map((f) => [f.path, f])),
+    [changes, here.path],
+  );
+  const files = useMemo(
+    () =>
+      lakeFiles?.map((f) => {
+        const c = perFile.get(f.path);
+        return c ? { ...f, commits: f.commits ?? c.changes, last: f.last ?? c.last } : f;
+      }) ?? null,
+    [lakeFiles, perFile],
+  );
+  const history = stats || perFile.size > 0;
+  const ownerOf = (f: FileStat) => perFile.get(f.path)?.owner ?? "";
+  const h: Height = !history && height === "commits" ? "lines" : height;
+  const c: Colour =
+    colour === "owner" && perFile.size ? "owner" : colour === "last" && history ? "last" : "language";
   const value = (f: FileStat) =>
     h === "bytes" ? f.size : h === "commits" ? (f.commits ?? 0) : f.lines;
   const shown = useMemo(
@@ -230,10 +278,40 @@ export default function City({ here }: { here: At }) {
     const t = (files ?? []).map((f) => f.last ?? 0).filter(Boolean);
     return t.length ? { min: Math.min(...t), max: Math.max(...t) } : null;
   }, [files]);
-  const toneOf = (f: FileStat) =>
-    c === "last" && lastRange && f.last
-      ? rampTone((f.last - lastRange.min) / Math.max(1, lastRange.max - lastRange.min))
-      : langTone(languageOf(f.path, f.language));
+  const owners = useMemo(() => {
+    const by = new Map<string, { files: number; lines: number }>();
+    const none = { files: 0, lines: 0 };
+    for (const f of shown ?? []) {
+      const o = perFile.get(f.path)?.owner;
+      let t = none;
+      if (o) {
+        t = by.get(o) ?? { files: 0, lines: 0 };
+        by.set(o, t);
+      }
+      t.files++;
+      t.lines += f.lines;
+    }
+    const list = [...by]
+      .sort((a, b) => b[1].lines - a[1].lines || b[1].files - a[1].files || a[0].localeCompare(b[0]))
+      .map(([name, v], i) => ({ name, ...v, tone: OWNER_TONES[i] ?? OTHERS }));
+    return { list, none, lines: (shown ?? []).reduce((n, f) => n + f.lines, 0) };
+  }, [shown, perFile]);
+  const ownerTone = useMemo(() => new Map(owners.list.map((o) => [o.name, o.tone])), [owners]);
+  const toneIn = (mode: Colour) => (f: FileStat) => {
+    if (mode === "owner") {
+      const o = ownerOf(f);
+      return o ? (ownerTone.get(o) ?? OTHERS) : NONE;
+    }
+    if (mode === "last")
+      return f.last && lastRange
+        ? rampTone((f.last - lastRange.min) / Math.max(1, lastRange.max - lastRange.min))
+        : NONE;
+    return langTone(languageOf(f.path, f.language));
+  };
+  const toneOf = toneIn(c);
+  const q = find.trim().toLowerCase();
+  const lit = (f: FileStat) =>
+    (!q || f.path.toLowerCase().includes(q)) && (owner === null || ownerOf(f) === owner);
 
   const tallest = useMemo(
     () =>
@@ -244,13 +322,51 @@ export default function City({ here }: { here: At }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [city],
   );
-  const pick =
-    city?.buildings.find((b) => b.file.path === picked) ?? tallest ?? null;
-  const q = find.trim().toLowerCase();
-  const match = (b: Building) => !q || b.file.path.toLowerCase().includes(q);
+  // Find: the file name starting with the words first, then containing them, then the path; bigger first.
+  const matches = useMemo(() => {
+    if (!q || !city) return [];
+    const rank = (b: Building) => {
+      const n = baseName(b.file.path).toLowerCase();
+      return n.startsWith(q) ? 0 : n.includes(q) ? 1 : b.file.path.toLowerCase().includes(q) ? 2 : 3;
+    };
+    return city.buildings
+      .map((b) => ({ b, r: rank(b) }))
+      .filter((x) => x.r < 3)
+      .sort(
+        (a, b) =>
+          a.r - b.r || value(b.b.file) - value(a.b.file) || a.b.file.path.localeCompare(b.b.file.path),
+      )
+      .map((x) => x.b);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q, city]);
+
+  // The wheel zooms the board, so the page must not scroll under it (React's wheel listener is passive).
+  useEffect(() => {
+    const el = board.el;
+    if (!el) return;
+    const stop = (e: WheelEvent) => e.preventDefault();
+    el.addEventListener("wheel", stop, { passive: false });
+    return () => el.removeEventListener("wheel", stop);
+  }, [board.el]);
+  // "/" jumps to Find a building while the board is up.
+  useEffect(() => {
+    if (tab !== "city") return;
+    const key = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (t && (t.closest("input,textarea,select,[contenteditable='true']") || t.isContentEditable)) return;
+      e.preventDefault();
+      findRef.current?.focus();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [tab]);
 
   if (error) return <Note>{error}</Note>;
   if (!city || !files) return <Note>Walking the folders to build the city…</Note>;
+
+  const pick = city.buildings.find((b) => b.file.path === picked) ?? tallest ?? null;
+  const rel = (p: string) => (here.path && p.startsWith(`${here.path}/`) ? p.slice(here.path.length + 1) : p);
 
   // Rotation turns the board a quarter at a time around its middle; 2D looks straight down.
   const S = city.size;
@@ -269,17 +385,39 @@ export default function City({ here }: { here: At }) {
     P(d.x + d.w, d.y),
     P(d.x, d.y + d.w),
     P(d.x + d.w, d.y + d.w),
-    P(d.x, d.y, 7.5),
-    P(d.x + d.w, d.y + d.w, 7.5),
+    P(d.x, d.y, flat ? 0 : 7.5),
+    P(d.x + d.w, d.y + d.w, flat ? 0 : 7.5),
   ]);
   const minX = Math.min(...corners.map((p) => p[0])) - 1.5;
   const maxX = Math.max(...corners.map((p) => p[0])) + 1.5;
   const minY = Math.min(...corners.map((p) => p[1])) - 1.5;
-  const maxY = Math.max(...corners.map((p) => p[1])) + 1.5;
-  const vw = (maxX - minX) / view.k;
-  const vh = (maxY - minY) / view.k;
-  const vx = minX + (maxX - minX - vw) / 2 - view.dx * vw;
-  const vy = minY + (maxY - minY - vh) / 2 - view.dy * vh;
+  const maxY = Math.max(...corners.map((p) => p[1])) + 2.5;
+  const W0 = maxX - minX;
+  const H0 = maxY - minY;
+  const midX = (minX + maxX) / 2;
+  const midY = (minY + maxY) / 2;
+  const vw = W0 / view.k;
+  const vh = H0 / view.k;
+  const vx = midX + view.ox - vw / 2;
+  const vy = midY + view.oy - vh / 2;
+  // Screen pixels per board unit (the svg keeps its aspect and centres the view).
+  const px = Math.min(board.w / vw, board.h / vh) || 40;
+  const settle = (v: View): View => {
+    const k = clamp(v.k, 0.6, 8);
+    return { k, ox: clamp(v.ox, -W0 / 2, W0 / 2), oy: clamp(v.oy, -H0 / 2, H0 / 2) };
+  };
+  const zoomBy = (f: number) => setView((v) => settle({ ...v, k: v.k * f }));
+  const fly = (b: Building) => {
+    const [x, y] = P(b.x, b.y, flat ? 0 : b.h / 2);
+    setView((v) => settle({ k: Math.max(v.k, 2.4), ox: x - midX, oy: y - midY }));
+  };
+  const choose = (b: Building) => {
+    setPicked(b.file.path);
+    fly(b);
+    setFind("");
+    setOpen(false);
+    setActive(0);
+  };
   const depth = (b: Building) => {
     const [a, d] = turnXY(b.x, b.y);
     return a + d;
@@ -288,29 +426,143 @@ export default function City({ here }: { here: At }) {
   const k = 0.78;
   const totalLines = files.reduce((n, f) => n + f.lines, 0);
 
-  const down = (e: RPointerEvent) => {
-    if ((e.target as Element).closest("[data-building]")) return;
-    drag.current = { x: e.clientX, y: e.clientY, dx: view.dx, dy: view.dy };
-    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+  // A press only becomes a drag after it moves, so a click on a building, label or tile still lands.
+  const down = (e: RPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    drag.current = { x: e.clientX, y: e.clientY, ox: view.ox, oy: view.oy, id: e.pointerId, on: false };
   };
-  const move = (e: RPointerEvent) => {
+  const move = (e: RPointerEvent<HTMLDivElement>) => {
     const d = drag.current;
-    const r = box.current?.getBoundingClientRect();
-    if (!d || !r) return;
-    setView((v) => ({
-      ...v,
-      dx: d.dx + (e.clientX - d.x) / r.width,
-      dy: d.dy + (e.clientY - d.y) / r.height,
-    }));
+    if (!d) return;
+    if (e.buttons === 0) {
+      drag.current = null;
+      return;
+    }
+    const dx = e.clientX - d.x;
+    const dy = e.clientY - d.y;
+    if (!d.on) {
+      if (Math.hypot(dx, dy) < 4) return;
+      d.on = true;
+      setHover(null);
+      e.currentTarget.setPointerCapture(d.id);
+    }
+    setView((v) => settle({ ...v, ox: d.ox - dx / px, oy: d.oy - dy / px }));
   };
-  const wheel = (e: React.WheelEvent) =>
-    setView((v) => ({
-      ...v,
-      k: Math.max(0.6, Math.min(6, v.k * (e.deltaY < 0 ? 1.12 : 1 / 1.12))),
-    }));
+  const up = () => (drag.current = null);
+  const wheel = (e: RWheelEvent<HTMLDivElement>) => {
+    const m = svgRef.current?.getScreenCTM();
+    if (!m) return;
+    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
+    const dy = e.deltaY * (e.deltaMode === 1 ? 16 : 1);
+    const f = Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0015));
+    setView((v) => {
+      const nk = clamp(v.k * f, 0.6, 8);
+      const cx = midX + v.ox;
+      const cy = midY + v.oy;
+      return settle({
+        k: nk,
+        ox: p.x - ((p.x - cx) * v.k) / nk - midX,
+        oy: p.y - ((p.y - cy) * v.k) / nk - midY,
+      });
+    });
+  };
+  const reset = () => {
+    setView(FIT);
+    setHover(null);
+  };
 
+  // District names: an upright chip at each district's front corner, drawn over the buildings, largest
+  // district first; a chip that would cover another, or a district too small on screen, goes without.
+  const fs = 11 / px;
+  const placed: { x0: number; y0: number; x1: number; y1: number }[] = [];
+  const chips = city.districts.map((d) => {
+    const ground = [P(d.x, d.y), P(d.x + d.w, d.y), P(d.x + d.w, d.y + d.w), P(d.x, d.y + d.w)];
+    const xs = ground.map((p) => p[0]);
+    if ((Math.max(...xs) - Math.min(...xs)) * px < 36) return null;
+    const front = ground.reduce((a, p) =>
+      p[1] > a[1] + 1e-6 || (Math.abs(p[1] - a[1]) < 1e-6 && p[0] < a[0]) ? p : a,
+    );
+    const name = d.name.length > 24 ? `${d.name.slice(0, 23)}…` : d.name;
+    const count = `${num(d.files)} ${d.files === 1 ? "file" : "files"}`;
+    const pad = 0.55 * fs;
+    const w = (name.length + count.length + 3) * 0.62 * fs + pad * 2;
+    const hh = 1.75 * fs;
+    // Kept inside the visible board, so a chip near an edge (a phone) is not cut off.
+    const x0 = clamp(flat ? front[0] : front[0] - w / 2, vx + pad, Math.max(vx + pad, vx + vw - w - pad));
+    const y0 = front[1] + 0.35 * fs;
+    const r = { x0, y0, x1: x0 + w, y1: y0 + hh };
+    if (placed.some((o) => r.x0 < o.x1 && r.x1 > o.x0 && r.y0 < o.y1 && r.y1 > o.y0)) return null;
+    placed.push(r);
+    const href = d.folder
+      ? formatCode({ view: "city", repo: here.repo, ref: here.ref || "HEAD", path: join(here.path, d.name) })
+      : undefined;
+    const chip = (
+      <>
+        <title>
+          {d.folder ? `${d.name}/: ${count}, ${num(d.lines)} lines. Open its city.` : `${d.name}: ${count}`}
+        </title>
+        <rect
+          x={x0}
+          y={y0}
+          width={w}
+          height={hh}
+          rx={0.45 * fs}
+          fill="var(--card)"
+          stroke="var(--border)"
+          strokeWidth={1 / px}
+        />
+        <text x={x0 + pad} y={y0 + hh / 2} fontSize={fs} dominantBaseline="central" className="font-mono">
+          <tspan fill="var(--foreground)" fontWeight={600}>
+            {name}
+          </tspan>
+          <tspan fill="var(--muted-foreground)"> · {count}</tspan>
+        </text>
+      </>
+    );
+    return (
+      <g key={d.name} data-district-label={d.name} className={d.folder ? "cursor-pointer" : undefined}>
+        {href ? <a href={href}>{chip}</a> : chip}
+      </g>
+    );
+  });
+
+  const ownerLegend = (
+    <ul className="space-y-0.5 text-[12px]">
+      {owners.list.slice(0, OWNER_TONES.length).map((o) => (
+        <li key={o.name}>
+          <button
+            type="button"
+            aria-pressed={owner === o.name}
+            onClick={() => setOwner(owner === o.name ? null : o.name)}
+            className={cn(
+              "hover:bg-accent -mx-1.5 flex h-[24px] w-[calc(100%+0.75rem)] items-center gap-1.5 rounded-md px-1.5 text-left",
+              owner === o.name && "bg-accent",
+            )}
+          >
+            <span className="size-2.5 shrink-0 rounded-[2px]" style={{ background: o.tone }} />
+            <span className="min-w-0 flex-1 truncate">{o.name}</span>
+            <span className="text-muted-foreground font-mono text-[11px] tabular-nums">{num(o.files)}</span>
+          </button>
+        </li>
+      ))}
+      {owners.list.length > OWNER_TONES.length ? (
+        <li className="text-muted-foreground flex h-[24px] items-center gap-1.5">
+          <span className="size-2.5 shrink-0 rounded-[2px]" style={{ background: OTHERS }} />
+          {owners.list.length - OWNER_TONES.length} more people
+        </li>
+      ) : null}
+      {owners.none.files ? (
+        <li className="text-muted-foreground flex h-[24px] items-center gap-1.5">
+          <span className="size-2.5 shrink-0 rounded-[2px]" style={{ background: NONE }} />
+          no commit in the walk
+        </li>
+      ) : null}
+    </ul>
+  );
   const legend =
-    c === "last" && lastRange ? (
+    c === "owner" ? (
+      ownerLegend
+    ) : c === "last" && lastRange ? (
       <div>
         <div
           className="h-2 rounded-full"
@@ -320,10 +572,27 @@ export default function City({ here }: { here: At }) {
           <span>{new Date(lastRange.min).getUTCFullYear()}</span>
           <span>{new Date(lastRange.max).getUTCFullYear()}</span>
         </div>
+        {walkCut && !stats ? (
+          <p className="text-muted-foreground mt-1.5 flex items-center gap-1.5 text-[11px]">
+            <span className="size-2.5 shrink-0 rounded-[2px]" style={{ background: NONE }} />
+            not changed in the newest 400 commits
+          </p>
+        ) : null}
       </div>
     ) : (
       <LanguageLegend files={shown ?? []} />
     );
+  const walking = !stats && !changes && !walkError;
+  const noHistory = walking ? "Reading the commits…" : walkError ? `The commits did not load: ${walkError}` : "No commits touch these files";
+  const colourText = c === "last" ? "last change" : c === "owner" ? "owner" : "language";
+
+  const hoverAt = hover
+    ? {
+        left: clamp(hover.x, 150, Math.max(150, board.w - 150)),
+        top: hover.y,
+        below: hover.y < 70,
+      }
+    : null;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -336,7 +605,7 @@ export default function City({ here }: { here: At }) {
             set={setHeight}
             options={[
               { id: "lines", label: "Lines" },
-              { id: "commits", label: "Commits", off: stats ? undefined : "Commits per file come with ListFileStats (not served yet)" },
+              { id: "commits", label: "Commits", off: history ? undefined : noHistory },
               { id: "bytes", label: "Bytes" },
             ]}
           />
@@ -345,8 +614,8 @@ export default function City({ here }: { here: At }) {
             value={c}
             set={setColour}
             options={[
-              { id: "last", label: "Last change", off: stats ? undefined : "Last change per file comes with ListFileStats (not served yet)" },
-              { id: "owner", label: "Owner", off: "Owners per file come with ListAuthors per file (not in the lake yet)" },
+              { id: "last", label: "Last change", off: history ? undefined : noHistory },
+              { id: "owner", label: "Owner", off: perFile.size ? undefined : noHistory },
               { id: "language", label: "Language" },
             ]}
           />
@@ -377,6 +646,11 @@ export default function City({ here }: { here: At }) {
             ))}
           </div>
           <div className="mt-4">{legend}</div>
+          {history && !stats && walkCut ? (
+            <p className="text-muted-foreground mt-3 text-[11px] leading-relaxed">
+              Commits, last change and owner are read from the newest 400 commits.
+            </p>
+          ) : null}
         </div>
         <div className="border-t px-3.5 py-3.5">
           <div className="mb-2 flex items-center justify-between">
@@ -419,19 +693,23 @@ export default function City({ here }: { here: At }) {
 
       {pick ? (
         <RightPanel>
-          <BuildingFacts
-            here={here}
-            b={pick}
-            district={city.districts[pick.district]}
-            tone={toneOf(pick.file)}
-            colour={c}
-            files={files}
-            totalLines={totalLines}
-          />
+          <div data-picked={pick.file.path} className="contents">
+            <BuildingFacts
+              here={here}
+              b={pick}
+              district={city.districts[pick.district]}
+              tone={toneIn(tab === "owners" ? "owner" : c)(pick.file)}
+              colour={tab === "owners" ? "owner" : c}
+              owner={ownerOf(pick.file)}
+              commits={walking ? "reading…" : pick.file.commits ? num(pick.file.commits) : "—"}
+              files={files}
+              totalLines={totalLines}
+            />
+          </div>
         </RightPanel>
       ) : null}
 
-      <div className="flex h-[38px] shrink-0 items-stretch border-b pr-4">
+      <div className="flex h-[38px] shrink-0 items-stretch overflow-x-auto border-b pr-4">
         {(
           [
             ["city", "City"],
@@ -442,9 +720,13 @@ export default function City({ here }: { here: At }) {
           <button
             key={id}
             type="button"
-            onClick={() => setTab(id)}
+            aria-pressed={tab === id}
+            onClick={() => {
+              setTab(id);
+              setHover(null);
+            }}
             className={cn(
-              "border-r px-4 text-[13px] transition-colors",
+              "shrink-0 border-r px-4 text-[13px] whitespace-nowrap transition-colors",
               tab === id
                 ? "bg-background text-foreground shadow-[inset_0_-2px_0_var(--foreground)]"
                 : "text-muted-foreground hover:text-foreground",
@@ -453,17 +735,110 @@ export default function City({ here }: { here: At }) {
             {label}
           </button>
         ))}
-        <span className="text-muted-foreground ml-auto self-center truncate pl-4 text-[12.5px]">
-          Height is {h === "bytes" ? "bytes" : h} · colour is{" "}
-          {c === "last" ? "last change" : "language"}
+        <span className="text-muted-foreground ml-auto hidden self-center truncate pl-4 text-[12.5px] sm:block">
+          Height is {h} · colour is {tab === "owners" ? "owner" : colourText}
         </span>
       </div>
 
       {tab === "owners" ? (
-        <div className="p-5">
-          <NotYet
-            what="Who owns what"
-            by="Owners per file come with ListAuthors per path; the board colours each building by its top author then."
+        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+          <aside className="max-h-[45%] shrink-0 overflow-y-auto border-b px-3.5 py-3.5 md:max-h-none md:w-[300px] md:border-r md:border-b-0">
+            <h3 className={EYEBROW}>Who owns what</h3>
+            <p className="text-muted-foreground mt-1.5 text-[12px] leading-relaxed">
+              A file's owner is whoever committed to it most
+              {walkCut && !stats ? " in the newest 400 commits" : ""}; on a tie, the latest of them. Pick a
+              person to light up their files.
+            </p>
+            {walkError ? (
+              <p className="mt-3 text-[12px] text-[var(--tone-red,#ef4444)]">
+                The commits did not load: {walkError}
+              </p>
+            ) : !changes ? (
+              <p className="text-muted-foreground mt-3 text-[12px]">Reading the commits…</p>
+            ) : (
+              <ul className="mt-3 space-y-1">
+                {owners.list.map((o) => {
+                  const share = owners.lines ? o.lines / owners.lines : 0;
+                  return (
+                    <li key={o.name}>
+                      <button
+                        type="button"
+                        data-owner={o.name}
+                        aria-pressed={owner === o.name}
+                        onClick={() => setOwner(owner === o.name ? null : o.name)}
+                        className={cn(
+                          "hover:bg-accent w-full rounded-lg border px-2.5 py-2 text-left transition-colors",
+                          owner === o.name ? "border-foreground/40 bg-accent" : "border-transparent",
+                        )}
+                      >
+                        <span className="flex items-center gap-2 text-[12.5px]">
+                          <span className="size-2.5 shrink-0 rounded-[2px]" style={{ background: o.tone }} />
+                          <span className="min-w-0 flex-1 truncate font-medium">{o.name}</span>
+                          <span className="text-muted-foreground font-mono text-[11px] tabular-nums">
+                            {pct(o.lines, owners.lines)}
+                          </span>
+                        </span>
+                        <span className="bg-muted mt-1.5 block h-1 overflow-hidden rounded-full">
+                          <span
+                            className="block h-full rounded-full"
+                            style={{ width: `${Math.max(2, share * 100)}%`, background: o.tone }}
+                          />
+                        </span>
+                        <span className="text-muted-foreground mt-1 block text-[11px]">
+                          {num(o.files)} {o.files === 1 ? "file" : "files"} · {num(o.lines)} lines
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+                {owners.none.files ? (
+                  <li>
+                    <button
+                      type="button"
+                      data-owner=""
+                      aria-pressed={owner === ""}
+                      onClick={() => setOwner(owner === "" ? null : "")}
+                      className={cn(
+                        "hover:bg-accent w-full rounded-lg border px-2.5 py-2 text-left transition-colors",
+                        owner === "" ? "border-foreground/40 bg-accent" : "border-transparent",
+                      )}
+                    >
+                      <span className="flex items-center gap-2 text-[12.5px]">
+                        <span className="size-2.5 shrink-0 rounded-[2px]" style={{ background: NONE }} />
+                        <span className="text-muted-foreground min-w-0 flex-1 truncate">
+                          Nobody in the walk
+                        </span>
+                        <span className="text-muted-foreground font-mono text-[11px] tabular-nums">
+                          {pct(owners.none.lines, owners.lines)}
+                        </span>
+                      </span>
+                      <span className="text-muted-foreground mt-1 block text-[11px]">
+                        {num(owners.none.files)} {owners.none.files === 1 ? "file" : "files"} not changed
+                        {walkCut ? " in the newest 400 commits" : " by any commit read"}
+                      </span>
+                    </button>
+                  </li>
+                ) : null}
+              </ul>
+            )}
+            {owner !== null ? (
+              <button
+                type="button"
+                onClick={() => setOwner(null)}
+                className="hover:bg-accent mt-2 h-[28px] rounded-md border px-2.5 text-[12px]"
+              >
+                Show everyone
+              </button>
+            ) : null}
+          </aside>
+          <Treemap
+            here={here}
+            districts={city.districts}
+            buildings={city.buildings}
+            toneOf={toneIn("owner")}
+            lit={lit}
+            pick={pick}
+            onPick={setPicked}
           />
         </div>
       ) : tab === "treemap" ? (
@@ -472,203 +847,293 @@ export default function City({ here }: { here: At }) {
           districts={city.districts}
           buildings={city.buildings}
           toneOf={toneOf}
+          lit={lit}
           pick={pick}
           onPick={setPicked}
         />
       ) : (
-        <div
-          ref={box}
-          className="relative min-h-0 flex-1 overflow-hidden bg-[radial-gradient(ellipse_at_50%_40%,color-mix(in_oklab,var(--foreground)_5%,transparent),transparent_70%)]"
-          onPointerDown={down}
-          onPointerMove={move}
-          onPointerUp={() => (drag.current = null)}
-          onWheel={wheel}
-        >
-          <div className="bg-card/90 absolute top-3.5 left-3.5 z-10 flex items-center gap-1 rounded-lg border p-1 backdrop-blur">
-            {[
-              ["3D", !flat, () => setFlat(false)],
-              ["2D", flat, () => setFlat(true)],
-            ].map(([l, on, f]) => (
-              <button
-                key={l as string}
-                type="button"
-                onClick={f as () => void}
-                className={cn(
-                  "h-[26px] rounded-md px-2.5 text-[12.5px]",
-                  on ? "bg-foreground text-background" : "hover:bg-accent",
-                )}
-              >
-                {l as string}
-              </button>
-            ))}
-            <span className="bg-border mx-0.5 h-4 w-px" />
-            <button
-              type="button"
-              onClick={() => setTurn((t) => t + 1)}
-              className="hover:bg-accent h-[26px] rounded-md border px-2.5 text-[12.5px]"
-            >
-              Rotate
-            </button>
-            <button
-              type="button"
-              onClick={() => setView({ k: 1, dx: 0, dy: 0 })}
-              className="hover:bg-accent h-[26px] rounded-md border px-2.5 text-[12.5px]"
-            >
-              Fit
-            </button>
-          </div>
-          <label className="bg-card/90 absolute top-3.5 right-3.5 z-10 flex h-[30px] w-[184px] items-center gap-2 rounded-lg border px-2.5 backdrop-blur">
-            <Search className="text-muted-foreground size-3.5 shrink-0" />
-            <input
-              value={find}
-              onChange={(e) => setFind(e.target.value)}
-              onKeyDown={(e) => {
-                const hit = city.buildings.find(match);
-                if (e.key === "Enter" && hit) setPicked(hit.file.path);
-                if (e.key === "Escape") setFind("");
-              }}
-              placeholder="Find a building"
-              aria-label="Find a building"
-              className="min-w-0 flex-1 bg-transparent text-[12.5px] outline-none"
-            />
-          </label>
-          <svg
-            viewBox={`${vx} ${vy} ${vw} ${vh}`}
-            className="h-full w-full touch-none select-none"
-            role="img"
-            aria-label="The code as a city"
+        <div className="relative min-h-0 flex-1 overflow-hidden bg-[radial-gradient(ellipse_at_50%_40%,color-mix(in_oklab,var(--foreground)_5%,transparent),transparent_70%)]">
+          <div
+            ref={board.ref}
+            className={cn("absolute inset-0", drag.current?.on ? "cursor-grabbing" : "cursor-grab")}
+            onPointerDown={down}
+            onPointerMove={move}
+            onPointerUp={up}
+            onPointerCancel={up}
+            onWheel={wheel}
           >
-            {city.districts.map((d) => {
-              const ground = [
-                P(d.x, d.y),
-                P(d.x + d.w, d.y),
-                P(d.x + d.w, d.y + d.w),
-                P(d.x, d.y + d.w),
-              ];
-              const lip = [
-                P(d.x, d.y + d.w),
-                P(d.x + d.w, d.y + d.w),
-                P(d.x + d.w, d.y),
-              ];
-              const label = P(d.x + 0.15, d.y + d.w - 0.15);
-              return (
-                <g key={d.name}>
-                  {flat ? null : (
-                    <polyline
-                      points={pts(lip.map(([a, b]) => [a, b + 0.18] as const))}
-                      fill="none"
-                      stroke="color-mix(in oklab, var(--foreground) 4%, transparent)"
-                      strokeWidth={0.36}
-                    />
-                  )}
+            <svg
+              ref={svgRef}
+              viewBox={`${vx} ${vy} ${vw} ${vh}`}
+              className="h-full w-full touch-none select-none"
+              role="img"
+              aria-label="The code as a city"
+            >
+              {city.districts.map((d) => {
+                const ground = [
+                  P(d.x, d.y),
+                  P(d.x + d.w, d.y),
+                  P(d.x + d.w, d.y + d.w),
+                  P(d.x, d.y + d.w),
+                ];
+                return (
                   <polygon
+                    key={d.name}
                     points={pts(ground)}
                     fill="color-mix(in oklab, var(--foreground) 7%, var(--background))"
-                    stroke="color-mix(in oklab, var(--foreground) 10%, transparent)"
-                    strokeWidth={0.03}
+                    stroke="color-mix(in oklab, var(--foreground) 14%, transparent)"
+                    strokeWidth={1 / px}
                   />
-                  <text
-                    x={label[0]}
-                    y={label[1]}
-                    fontSize={0.42}
-                    fill="var(--muted-foreground)"
-                    className="font-mono"
-                    transform={
-                      flat
-                        ? undefined
-                        : `rotate(-30 ${label[0]} ${label[1]})`
+                );
+              })}
+              {order.map((b) => {
+                const x0 = b.x - k / 2;
+                const y0 = b.y - k / 2;
+                const z = flat ? 0 : b.h;
+                const box4 = (zz: number) => [
+                  P(x0, y0, zz),
+                  P(x0 + k, y0, zz),
+                  P(x0 + k, y0 + k, zz),
+                  P(x0, y0 + k, zz),
+                ];
+                const top = box4(z);
+                const base = box4(0);
+                const on = hover?.b === b || pick === b;
+                const tone = on ? PICK : toneOf(b.file);
+                // The two faces that look at the viewer after the turn: the ones lowest on the screen.
+                const faces = [0, 1, 2, 3].map((i) => {
+                  const j = (i + 1) % 4;
+                  return { i, j, mid: (base[i][1] + base[j][1]) / 2 };
+                });
+                faces.sort((a, b2) => b2.mid - a.mid);
+                return (
+                  <g
+                    key={b.file.path}
+                    data-building={b.file.path}
+                    className="cursor-pointer"
+                    opacity={lit(b.file) ? 1 : 0.15}
+                    onPointerEnter={(e) => {
+                      if (drag.current?.on || !board.el) return;
+                      const r = (e.currentTarget as SVGGElement).getBoundingClientRect();
+                      const c0 = board.el.getBoundingClientRect();
+                      setHover({ b, x: r.left + r.width / 2 - c0.left, y: r.top - c0.top });
+                    }}
+                    onPointerLeave={() => setHover(null)}
+                    onClick={() => setPicked(b.file.path)}
+                    onDoubleClick={() =>
+                      (location.hash = blobHref(here, b.file.path).replace(/^#/, ""))
                     }
-                    dy={-0.12}
                   >
-                    {d.name.length > 14 ? `${d.name.slice(0, 13)}…` : d.name}
-                  </text>
-                </g>
-              );
-            })}
-            {order.map((b) => {
-              const x0 = b.x - k / 2;
-              const y0 = b.y - k / 2;
-              const z = flat ? 0 : b.h;
-              const box4 = (zz: number) => [
-                P(x0, y0, zz),
-                P(x0 + k, y0, zz),
-                P(x0 + k, y0 + k, zz),
-                P(x0, y0 + k, zz),
-              ];
-              const top = box4(z);
-              const base = box4(0);
-              const on = hover?.b === b || pick === b;
-              const dim = q && !match(b);
-              const tone = on ? "#f59e0b" : toneOf(b.file);
-              // The two faces that look at the viewer after the turn: the ones with the lowest screen x and
-              // the highest screen y, found from the corners themselves.
-              const faces = [0, 1, 2, 3].map((i) => {
-                const j = (i + 1) % 4;
-                const mid = (base[i][1] + base[j][1]) / 2;
-                return { i, j, mid };
-              });
-              faces.sort((a, b2) => b2.mid - a.mid);
-              return (
-                <g
-                  key={b.file.path}
-                  data-building
-                  className="cursor-pointer"
-                  opacity={dim ? 0.18 : 1}
-                  onPointerEnter={(e) => {
-                    const r = (e.currentTarget as SVGGElement).getBoundingClientRect();
-                    const c0 = box.current!.getBoundingClientRect();
-                    setHover({ b, x: r.left + r.width / 2 - c0.left, y: r.top - c0.top });
+                    {flat
+                      ? null
+                      : faces.slice(0, 2).map(({ i, j }, n) => (
+                          <polygon
+                            key={i}
+                            points={pts([base[i], base[j], top[j], top[i]])}
+                            fill={shade(tone, n === 0 ? 0.62 : 0.8)}
+                          />
+                        ))}
+                    <polygon
+                      points={pts(top)}
+                      fill={shade(tone, flat ? 1 : 1.12)}
+                      stroke={flat ? "var(--background)" : undefined}
+                      strokeWidth={flat ? 1 / px : undefined}
+                    />
+                  </g>
+                );
+              })}
+              {chips}
+            </svg>
+          </div>
+
+          <div className="pointer-events-none absolute inset-x-3.5 top-3.5 z-10 flex flex-wrap items-start justify-between gap-2">
+            <div className="bg-card pointer-events-auto flex items-center gap-0.5 rounded-lg border p-1 shadow-sm">
+              {(
+                [
+                  ["3D", !flat, false],
+                  ["2D", flat, true],
+                ] as const
+              ).map(([l, on, f]) => (
+                <button
+                  key={l}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => {
+                    setFlat(f);
+                    reset();
                   }}
-                  onPointerLeave={() => setHover(null)}
-                  onClick={() => setPicked(b.file.path)}
-                  onDoubleClick={() =>
-                    (location.hash = blobHref(here, b.file.path).replace(/^#/, ""))
-                  }
-                >
-                  {flat ? null : (
-                    <>
-                      {faces.slice(0, 2).map(({ i, j }, n) => (
-                        <polygon
-                          key={i}
-                          points={pts([base[i], base[j], top[j], top[i]])}
-                          fill={shade(tone, n === 0 ? 0.62 : 0.8)}
-                        />
-                      ))}
-                    </>
+                  className={cn(
+                    "h-[28px] rounded-md px-2.5 text-[12.5px] font-medium transition-colors",
+                    on ? "bg-foreground text-background" : "hover:bg-accent text-foreground/85",
                   )}
-                  <polygon
-                    points={pts(top)}
-                    fill={shade(tone, flat ? 1 : 1.12)}
-                    stroke={flat ? "var(--background)" : undefined}
-                    strokeWidth={flat ? 0.05 : undefined}
-                  />
-                </g>
-              );
-            })}
-          </svg>
-          {hover ? (
+                >
+                  {l}
+                </button>
+              ))}
+              <span className="bg-border mx-1 h-4 w-px" />
+              <button
+                type="button"
+                title="Turn the city a quarter"
+                onClick={() => {
+                  setTurn((t) => t + 1);
+                  reset();
+                }}
+                className={ICON_BTN}
+              >
+                <RotateCw className="size-3.5" />
+                <span className="hidden sm:inline">Rotate</span>
+              </button>
+              <span className="bg-border mx-1 h-4 w-px" />
+              <button type="button" aria-label="Zoom out" title="Zoom out" onClick={() => zoomBy(1 / 1.4)} className={ICON_BTN}>
+                <Minus className="size-3.5" />
+              </button>
+              <span className="text-muted-foreground w-10 text-center font-mono text-[11px] tabular-nums">
+                {Math.round(view.k * 100)}%
+              </span>
+              <button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => zoomBy(1.4)} className={ICON_BTN}>
+                <Plus className="size-3.5" />
+              </button>
+              <button type="button" title="Show the whole city" onClick={reset} className={ICON_BTN}>
+                <Maximize2 className="size-3.5" />
+                Fit
+              </button>
+            </div>
+
+            <div className="pointer-events-auto relative w-full sm:w-[300px]">
+              <label className="bg-card flex h-[36px] items-center gap-2 rounded-lg border px-2.5 shadow-sm focus-within:border-[var(--tone-blue)]">
+                <Search className="text-muted-foreground size-3.5 shrink-0" />
+                <input
+                  ref={findRef}
+                  role="combobox"
+                  aria-label="Find a building"
+                  aria-expanded={open && !!q}
+                  aria-controls="city-find-list"
+                  aria-autocomplete="list"
+                  aria-activedescendant={open && matches[active] ? `city-find-${active}` : undefined}
+                  value={find}
+                  onChange={(e) => {
+                    setFind(e.target.value);
+                    setOpen(true);
+                    setActive(0);
+                  }}
+                  onFocus={() => setOpen(true)}
+                  onBlur={() => setOpen(false)}
+                  onKeyDown={(e) => {
+                    const n = Math.min(matches.length, 8);
+                    if (e.key === "ArrowDown" && n) {
+                      e.preventDefault();
+                      setOpen(true);
+                      setActive((a) => (a + 1) % n);
+                    } else if (e.key === "ArrowUp" && n) {
+                      e.preventDefault();
+                      setActive((a) => (a - 1 + n) % n);
+                    } else if (e.key === "Enter" && matches[active]) {
+                      e.preventDefault();
+                      choose(matches[active]);
+                    } else if (e.key === "Escape") {
+                      setFind("");
+                      setOpen(false);
+                    }
+                  }}
+                  placeholder="Find a building"
+                  className="min-w-0 flex-1 bg-transparent text-[13px] outline-none"
+                />
+                {find ? (
+                  <button
+                    type="button"
+                    aria-label="Clear"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      setFind("");
+                      setActive(0);
+                    }}
+                    className="text-muted-foreground hover:text-foreground grid size-5 place-items-center rounded"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                ) : (
+                  <kbd className="text-muted-foreground hidden rounded border px-1.5 font-mono text-[10.5px] sm:block">
+                    /
+                  </kbd>
+                )}
+              </label>
+              {open && q ? (
+                <div className="bg-popover absolute inset-x-0 top-[40px] z-20 overflow-hidden rounded-lg border shadow-lg">
+                  {matches.length ? (
+                    <ul id="city-find-list" role="listbox" aria-label="Buildings" className="max-h-[320px] overflow-y-auto p-1">
+                      {matches.slice(0, 8).map((b, i) => (
+                        <li
+                          key={b.file.path}
+                          id={`city-find-${i}`}
+                          role="option"
+                          aria-selected={i === active}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            choose(b);
+                          }}
+                          onMouseEnter={() => setActive(i)}
+                          className={cn(
+                            "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5",
+                            i === active && "bg-accent",
+                          )}
+                        >
+                          <span className="size-2 shrink-0 rounded-[2px]" style={{ background: toneOf(b.file) }} />
+                          <span className="min-w-0 flex-1 truncate font-mono text-[12px]">
+                            <span className="text-muted-foreground">{dirName(rel(b.file.path))}</span>
+                            <span className="font-semibold">{baseName(b.file.path)}</span>
+                          </span>
+                          <span className="text-muted-foreground shrink-0 font-mono text-[11px] tabular-nums">
+                            {num(b.file.lines)} lines
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-muted-foreground px-3 py-2.5 text-[12.5px]">
+                      No building matches “{find.trim()}”.
+                    </p>
+                  )}
+                  {matches.length > 8 ? (
+                    <p className="text-muted-foreground border-t px-3 py-1.5 text-[11px]">
+                      {num(matches.length - 8)} more; keep typing to narrow
+                    </p>
+                  ) : matches.length ? (
+                    <p className="text-muted-foreground border-t px-3 py-1.5 text-[11px]">
+                      ↑ ↓ to move · Enter to go there
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          {hover && hoverAt ? (
             <div
-              className="bg-popover pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-full rounded-lg border px-3 py-2 shadow-lg"
-              style={{ left: hover.x, top: hover.y - 10 }}
+              className={cn(
+                "bg-popover pointer-events-none absolute z-20 max-w-[300px] -translate-x-1/2 rounded-lg border px-3 py-2 shadow-lg",
+                hoverAt.below ? "translate-y-4" : "-translate-y-full",
+              )}
+              style={{ left: hoverAt.left, top: hoverAt.below ? hoverAt.top + 20 : hoverAt.top - 10 }}
             >
-              <p className="font-mono text-[12px] font-medium">{hover.b.file.path}</p>
+              <p className="truncate font-mono text-[12px] font-medium">{rel(hover.b.file.path)}</p>
               <p className="text-muted-foreground text-[11.5px]">
                 {num(hover.b.file.lines)} lines · {bytesText(hover.b.file.size)}
                 {hover.b.file.commits ? ` · ${num(hover.b.file.commits)} commits` : ""}
-                {hover.b.file.last
-                  ? ` · changed ${new Date(hover.b.file.last).toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric" })}`
-                  : ""}
+                {hover.b.file.last ? ` · changed ${dateText(hover.b.file.last)}` : ""}
               </p>
+              {ownerOf(hover.b.file) ? (
+                <p className="text-muted-foreground text-[11.5px]">owner {ownerOf(hover.b.file)}</p>
+              ) : null}
             </div>
           ) : null}
           {tallest ? (
             <button
               type="button"
-              onClick={() => setPicked(tallest.file.path)}
-              className="bg-card/90 absolute bottom-3.5 left-3.5 z-10 max-w-[320px] rounded-lg border px-3 py-2 text-left backdrop-blur"
+              onClick={() => choose(tallest)}
+              className="bg-card hover:bg-accent absolute bottom-3.5 left-3.5 z-10 max-w-[calc(100%-1.75rem)] rounded-lg border px-3 py-2 text-left shadow-sm transition-colors sm:max-w-[340px]"
             >
               <p className="truncate text-[12.5px] font-semibold">
-                Tallest: {tallest.file.path}
+                Tallest: <span className="font-mono">{rel(tallest.file.path)}</span>
               </p>
               <p className="text-muted-foreground text-[11.5px]">
                 {h === "bytes"
@@ -681,8 +1146,8 @@ export default function City({ here }: { here: At }) {
               </p>
             </button>
           ) : null}
-          <p className="text-muted-foreground pointer-events-none absolute right-3.5 bottom-3.5 font-mono text-[10.5px]">
-            drag to move · wheel to zoom · double-click to open
+          <p className="text-muted-foreground pointer-events-none absolute right-3.5 bottom-3.5 hidden font-mono text-[10.5px] lg:block">
+            drag to move · wheel to zoom · click to pick · double-click to open
           </p>
         </div>
       )}
@@ -690,8 +1155,11 @@ export default function City({ here }: { here: At }) {
   );
 }
 
-const pct = (a: number, b: number) =>
-  b ? `${((a / b) * 100).toFixed(a / b < 0.1 ? 1 : 0)}%` : "0%";
+const pct = (a: number, b: number) => {
+  if (!a || !b) return "0%";
+  const s = a / b;
+  return s < 0.001 ? "<0.1%" : `${(s * 100).toFixed(s < 0.1 ? 1 : 0)}%`;
+};
 
 function LanguageLegend({ files }: { files: FileStat[] }) {
   const by = new Map<string, number>();
@@ -712,12 +1180,14 @@ function LanguageLegend({ files }: { files: FileStat[] }) {
   );
 }
 
-/** The same districts and buildings as nested rectangles, sized by lines: squarified by rows. */
+/** The same districts and buildings as nested rectangles sized by lines, squarified (workbench-data treemap):
+ *  a district per folder with its name on top, a tile per file; a click picks the file. */
 function Treemap({
   here,
   districts,
   buildings,
   toneOf,
+  lit,
   pick,
   onPick,
 }: {
@@ -725,49 +1195,89 @@ function Treemap({
   districts: District[];
   buildings: Building[];
   toneOf: (f: FileStat) => string;
+  lit: (f: FileStat) => boolean;
   pick: Building | null;
   onPick: (path: string) => void;
 }) {
-  const total = Math.max(1, districts.reduce((n, d) => n + Math.max(d.lines, 1), 0));
+  const box = useSize();
+  const laid = useMemo(() => {
+    if (!box.w || !box.h) return [];
+    const inside = districts.map((_, i) => buildings.filter((b) => b.district === i));
+    const outer = treemap(
+      districts.map((_, i) => ({
+        value: inside[i].reduce((n, b) => n + Math.max(1, b.file.lines), 0),
+        item: i,
+      })),
+      { w: box.w, h: box.h },
+    );
+    return outer.map((t) => {
+      const head = t.h > 44 && t.w > 70 ? 20 : 0;
+      const ix = t.x + 2;
+      const iy = t.y + head + 2;
+      const tiles = treemap(
+        inside[t.item].map((b) => ({ value: Math.max(1, b.file.lines), item: b })),
+        { w: Math.max(0, t.w - 4), h: Math.max(0, t.h - head - 4) },
+      ).map((s) => ({ ...s, x: s.x + ix, y: s.y + iy }));
+      return { ...t, d: districts[t.item], head, tiles };
+    });
+  }, [districts, buildings, box.w, box.h]);
   return (
-    <div className="flex min-h-0 flex-1 flex-wrap content-start gap-1 overflow-auto p-4">
-      {districts.map((d, i) => {
-        const inside = buildings.filter((b) => b.district === i);
-        const dl = Math.max(1, inside.reduce((n, b) => n + b.file.lines, 0));
-        return (
+    <div className="relative m-3 min-h-[240px] flex-1">
+      <div ref={box.ref} className="absolute inset-0">
+        {laid.map((t) => (
           <section
-            key={d.name}
-            className="flex min-h-[90px] flex-col rounded-md border p-1"
-            style={{ flex: `${Math.max(d.lines, 1) / total} 1 ${Math.max(120, (Math.max(d.lines, 1) / total) * 1400)}px` }}
+            key={t.d.name}
+            className="bg-muted/40 absolute overflow-hidden rounded-md border"
+            style={{ left: t.x, top: t.y, width: t.w, height: t.h }}
           >
-            <a
-              href={
-                d.folder
-                  ? formatCode({ view: "city", repo: here.repo, ref: here.ref || "HEAD", path: join(here.path, d.name) })
-                  : undefined
-              }
-              className="text-muted-foreground truncate px-1 pb-1 font-mono text-[11px]"
-            >
-              {d.name} · {num(d.lines)}
-            </a>
-            <div className="flex flex-1 flex-wrap gap-px">
-              {inside.map((b) => (
-                <button
-                  key={b.file.path}
-                  type="button"
-                  title={`${b.file.path} · ${num(b.file.lines)} lines`}
-                  onClick={() => onPick(b.file.path)}
-                  className={cn("min-h-6 rounded-[3px]", pick === b && "ring-2 ring-[#f59e0b]")}
-                  style={{
-                    flex: `${Math.max(b.file.lines, 1) / dl} 1 ${Math.max(14, (b.file.lines / dl) * 300)}px`,
-                    background: pick === b ? "#f59e0b" : toneOf(b.file),
-                  }}
-                />
-              ))}
-            </div>
+            {t.head ? (
+              t.d.folder ? (
+                <a
+                  href={formatCode({ view: "city", repo: here.repo, ref: here.ref || "HEAD", path: join(here.path, t.d.name) })}
+                  className="hover:text-foreground text-muted-foreground block truncate px-1.5 font-mono text-[11px] leading-[20px]"
+                  title={`Open the ${t.d.name} district`}
+                >
+                  <span className="text-foreground font-semibold">{t.d.name}/</span> · {num(t.d.files)} files ·{" "}
+                  {num(t.d.lines)} lines
+                </a>
+              ) : (
+                <p className="text-muted-foreground truncate px-1.5 font-mono text-[11px] leading-[20px]">
+                  <span className="text-foreground font-semibold">{t.d.name}</span> · {num(t.d.files)} files
+                </p>
+              )
+            ) : null}
           </section>
-        );
-      })}
+        ))}
+        {laid.flatMap((t) =>
+          t.tiles.map((s) => {
+            const f = s.item.file;
+            const on = pick === s.item;
+            return (
+              <button
+                key={f.path}
+                type="button"
+                data-tile={f.path}
+                title={`${f.path} · ${num(f.lines)} lines · ${bytesText(f.size)}`}
+                onClick={() => onPick(f.path)}
+                className="absolute overflow-hidden rounded-[3px] px-1 text-left font-mono text-[10.5px] leading-[18px] text-white transition-[filter,opacity] [text-shadow:0_1px_1px_rgb(0_0_0/0.55)] hover:brightness-125"
+                style={{
+                  left: s.x,
+                  top: s.y,
+                  width: Math.max(1, s.w - 1),
+                  height: Math.max(1, s.h - 1),
+                  background: on ? PICK : toneOf(f),
+                  opacity: lit(f) ? 1 : 0.18,
+                  outline: on ? `2px solid ${PICK}` : undefined,
+                  outlineOffset: on ? 1 : undefined,
+                  zIndex: on ? 1 : undefined,
+                }}
+              >
+                {s.w > 64 && s.h > 20 ? <span className="block truncate">{baseName(f.path)}</span> : null}
+              </button>
+            );
+          }),
+        )}
+      </div>
     </div>
   );
 }
@@ -783,6 +1293,8 @@ function BuildingFacts({
   district,
   tone,
   colour,
+  owner,
+  commits,
   files,
   totalLines,
 }: {
@@ -791,6 +1303,8 @@ function BuildingFacts({
   district: District;
   tone: string;
   colour: Colour;
+  owner: string;
+  commits: string;
   files: FileStat[];
   totalLines: number;
 }) {
@@ -824,20 +1338,22 @@ function BuildingFacts({
         </p>
         <Kv
           rows={[
-            ["Height", `${num(f.lines)} lines`],
+            ["Lines", num(f.lines)],
             ["Size", bytesText(f.size)],
-            ["Commits", f.commits ? num(f.commits) : "—"],
-            [
-              "Last change",
-              f.last
-                ? new Date(f.last).toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric" })
-                : "—",
-            ],
+            ["Commits", commits],
+            ["Last change", f.last ? dateText(f.last) : "—"],
+            ["Owner", owner || "—"],
             [
               "Colour",
               <span className="flex items-center gap-1.5 font-sans">
                 <span className="size-2.5 rounded-[2px]" style={{ background: tone }} />
-                {colour === "last" ? "last change" : lang}
+                {colour === "last"
+                  ? f.last
+                    ? "last change"
+                    : "no change in the walk"
+                  : colour === "owner"
+                    ? owner || "no owner in the walk"
+                    : lang}
               </span>,
             ],
           ]}

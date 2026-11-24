@@ -4,7 +4,21 @@
 // button follows sdk ui/src/app.tsx (not exported there).
 import { cn } from "@inorbithr/ui/frame/cn";
 import { initials } from "./format.ts";
-import { Component, useEffect, useRef, type ErrorInfo, type ReactNode } from "react";
+import { Component, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from "react";
+
+/** An element's content size, kept current with a ResizeObserver. Give `ref` to the element; `el` is it once
+ *  mounted (null before), so effects can attach to it. */
+export function useSize<T extends Element = HTMLDivElement>() {
+  const [el, setEl] = useState<T | null>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(([e]) => setSize({ w: e.contentRect.width, h: e.contentRect.height }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [el]);
+  return { ref: setEl, el, ...size };
+}
 
 /** A popover's closing: a press outside the returned box, Escape, or moving to another page closes it. */
 export function useDismiss<T extends HTMLElement = HTMLDivElement>(open: boolean, close: () => void) {

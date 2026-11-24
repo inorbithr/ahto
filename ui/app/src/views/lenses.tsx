@@ -255,7 +255,7 @@ type Tab = (typeof TABS)[number];
 const yearOf = (ms: number) => new Date(ms).getUTCFullYear();
 
 /** The commits from HEAD back as the Overview counts them; one walk, kept, shared by page and inspector. */
-function useChanges(here: At) {
+export function useChanges(here: At) {
   const w = useLoad(
     () =>
       walkCommits(here.repo, here.commit).then(({ commits, cut }) => ({
@@ -729,7 +729,25 @@ export function People({
   );
   if (a.error) return <Note>{a.error}</Note>;
   if (a.loading && !a.data) return <Note>Reading who works here…</Note>;
-  const authors = a.data;
+  // One person per name, as churn() counts them: the lake keeps a row per name and email, so someone who
+  // committed from two addresses would show twice.
+  const authors = a.data
+    ? [
+        ...a.data
+          .reduce((by, o) => {
+            const key = o.name || o.email;
+            const t = by.get(key);
+            const ms = o.lastTime ? timestampMs(o.lastTime) : 0;
+            if (!t) by.set(key, { key, name: o.name, email: o.email, commits: Number(o.commits), last: ms });
+            else {
+              t.commits += Number(o.commits);
+              t.last = Math.max(t.last, ms);
+            }
+            return by;
+          }, new Map<string, { key: string; name: string; email: string; commits: number; last: number }>())
+          .values(),
+      ].sort((x, y) => y.commits - x.commits || y.last - x.last)
+    : a.data;
   if (!authors?.length)
     return (
       <NotYet
@@ -741,24 +759,20 @@ export function People({
         }
       />
     );
-  const top = Number(authors[0].commits) || 1;
+  const top = authors[0].commits || 1;
   return (
     <ul className="space-y-1.5 text-[12.5px]">
       {authors.slice(0, max).map((o) => (
-        <li
-          key={`${o.name}\u0000${o.email}`}
-          className="flex items-center gap-3"
-        >
-          <span className="w-40 min-w-0 truncate">{o.name || o.email}</span>
-          <span className="bg-muted h-1.5 flex-1 overflow-hidden rounded-full">
+        <li key={o.key} className="flex items-center gap-3">
+          <span className="w-32 min-w-0 shrink-0 truncate">{o.name || o.email}</span>
+          <span className="bg-muted h-1.5 min-w-6 flex-1 overflow-hidden rounded-full">
             <span
               className="bg-primary/70 block h-full"
-              style={{ width: `${(Number(o.commits) / top) * 100}%` }}
+              style={{ width: `${(o.commits / top) * 100}%` }}
             />
           </span>
-          <span className="text-muted-foreground w-24 shrink-0 text-right font-mono text-[11px]">
-            {num(Number(o.commits))} ·{" "}
-            {o.lastTime ? dayText(timestampMs(o.lastTime)) : ""}
+          <span className="text-muted-foreground shrink-0 text-right font-mono text-[11px] whitespace-nowrap">
+            {num(o.commits)} · {o.last ? dayText(o.last) : ""}
           </span>
         </li>
       ))}
