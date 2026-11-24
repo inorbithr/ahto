@@ -14,6 +14,7 @@ import (
 	"github.com/0x19/ahto/src/git/gittest"
 	"github.com/0x19/ahto/src/lake"
 	"github.com/0x19/ahto/src/query"
+	"github.com/0x19/ahto/src/syncer"
 )
 
 // runCLI runs ahto with a config file holding body and returns stdout.
@@ -148,8 +149,22 @@ func TestCrawlRepoQuery(t *testing.T) {
 	if out := ahto("crawl", work); !strings.Contains(out, " published ") {
 		t.Fatalf("first crawl:\n%s", out)
 	}
-	if out := ahto("crawl", work); !strings.Contains(out, " unchanged ") {
+	// --sync-every is checked before anything runs, and saved in the lake's sync.json for
+	// ahto serve; the first crawl gave none, so its repository has no entry.
+	if _, err := os.Stat(filepath.Join(lakeDir, syncer.ScheduleFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a crawl without --sync-every wrote the schedule: %v", err)
+	}
+	for _, bad := range []string{"10s", "soon", "31d"} {
+		if _, err := runCLI(t, "", "--lake", lakeDir, "crawl", "--sync-every", bad, work); err == nil || !strings.Contains(err.Error(), "--sync-every") {
+			t.Errorf("--sync-every %s: %v", bad, err)
+		}
+	}
+	if out := ahto("crawl", "--sync-every", "2h", work); !strings.Contains(out, " unchanged ") {
 		t.Fatalf("second crawl:\n%s", out)
+	}
+	b, err := os.ReadFile(filepath.Join(lakeDir, syncer.ScheduleFile))
+	if err != nil || !strings.Contains(string(b), `"interval_seconds": 7200`) {
+		t.Fatalf("--sync-every 2h saved %s, %v", b, err)
 	}
 
 	var repos []repoDoc

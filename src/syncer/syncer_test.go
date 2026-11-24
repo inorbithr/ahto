@@ -94,6 +94,21 @@ func TestSchedule(t *testing.T) {
 		t.Fatalf("r1 after drop = %s, %v; want the default", again.interval("r1"), err)
 	}
 
+	// Another process (ahto crawl --sync-every) writes the file while this schedule is
+	// loaded: the schedule reads it, and its own next write keeps that entry.
+	if err := StoreInterval(dir, "r9", 10*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if got := again.interval("r9"); got != 10*time.Minute {
+		t.Fatalf("r9 written by another process = %s, want 10m", got)
+	}
+	if err := again.set("r2", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if third, err := loadSchedule(dir, 0); err != nil || third.interval("r9") != 10*time.Minute || third.interval("r2") != time.Hour {
+		t.Fatalf("after both wrote: r9 %s, r2 %s, %v", third.interval("r9"), third.interval("r2"), err)
+	}
+
 	// With no default, only a repository with its own interval keeps the clock going.
 	off, err := loadSchedule(t.TempDir(), 0)
 	if err != nil {

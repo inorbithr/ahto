@@ -51,6 +51,7 @@ const (
 	SourceService_StreamFileStats_FullMethodName  = "/ahto.source.v1.SourceService/StreamFileStats"
 	SourceService_StreamHistory_FullMethodName    = "/ahto.source.v1.SourceService/StreamHistory"
 	SourceService_AddRepository_FullMethodName    = "/ahto.source.v1.SourceService/AddRepository"
+	SourceService_ListFolders_FullMethodName      = "/ahto.source.v1.SourceService/ListFolders"
 	SourceService_SyncRepository_FullMethodName   = "/ahto.source.v1.SourceService/SyncRepository"
 	SourceService_RemoveRepository_FullMethodName = "/ahto.source.v1.SourceService/RemoveRepository"
 	SourceService_SetSyncSchedule_FullMethodName  = "/ahto.source.v1.SourceService/SetSyncSchedule"
@@ -147,6 +148,11 @@ type SourceServiceClient interface {
 	// once; GetSyncJob follows it. A URL the lake has already syncs that repository. A folder
 	// is PermissionDenied while the gateway accepts remote clients (protocol.allow_remote).
 	AddRepository(ctx context.Context, in *AddRepositoryRequest, opts ...grpc.CallOption) (*AddRepositoryResponse, error)
+	// Lists the folders in a folder on the machine the server runs on, so a client can pick
+	// one for AddRepository; a browser cannot give an absolute path itself. Folders only,
+	// sorted by name, at most 2000. PermissionDenied while the gateway accepts remote
+	// clients (protocol.allow_remote), as a folder in AddRepository is.
+	ListFolders(ctx context.Context, in *ListFoldersRequest, opts ...grpc.CallOption) (*ListFoldersResponse, error)
 	// Crawls a repository again now, from the remote of its last crawl with that crawl's
 	// refs and depth, then derives the read models and parses the new Go files. It returns
 	// the job at once; a repository with a job already waiting or running gets that job.
@@ -389,6 +395,16 @@ func (c *sourceServiceClient) AddRepository(ctx context.Context, in *AddReposito
 	return out, nil
 }
 
+func (c *sourceServiceClient) ListFolders(ctx context.Context, in *ListFoldersRequest, opts ...grpc.CallOption) (*ListFoldersResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListFoldersResponse)
+	err := c.cc.Invoke(ctx, SourceService_ListFolders_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *sourceServiceClient) SyncRepository(ctx context.Context, in *SyncRepositoryRequest, opts ...grpc.CallOption) (*SyncRepositoryResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SyncRepositoryResponse)
@@ -528,6 +544,11 @@ type SourceServiceServer interface {
 	// once; GetSyncJob follows it. A URL the lake has already syncs that repository. A folder
 	// is PermissionDenied while the gateway accepts remote clients (protocol.allow_remote).
 	AddRepository(context.Context, *AddRepositoryRequest) (*AddRepositoryResponse, error)
+	// Lists the folders in a folder on the machine the server runs on, so a client can pick
+	// one for AddRepository; a browser cannot give an absolute path itself. Folders only,
+	// sorted by name, at most 2000. PermissionDenied while the gateway accepts remote
+	// clients (protocol.allow_remote), as a folder in AddRepository is.
+	ListFolders(context.Context, *ListFoldersRequest) (*ListFoldersResponse, error)
 	// Crawls a repository again now, from the remote of its last crawl with that crawl's
 	// refs and depth, then derives the read models and parses the new Go files. It returns
 	// the job at once; a repository with a job already waiting or running gets that job.
@@ -609,6 +630,9 @@ func (UnimplementedSourceServiceServer) StreamHistory(*StreamHistoryRequest, grp
 }
 func (UnimplementedSourceServiceServer) AddRepository(context.Context, *AddRepositoryRequest) (*AddRepositoryResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method AddRepository not implemented")
+}
+func (UnimplementedSourceServiceServer) ListFolders(context.Context, *ListFoldersRequest) (*ListFoldersResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListFolders not implemented")
 }
 func (UnimplementedSourceServiceServer) SyncRepository(context.Context, *SyncRepositoryRequest) (*SyncRepositoryResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SyncRepository not implemented")
@@ -967,6 +991,24 @@ func _SourceService_AddRepository_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SourceService_ListFolders_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListFoldersRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SourceServiceServer).ListFolders(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SourceService_ListFolders_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SourceServiceServer).ListFolders(ctx, req.(*ListFoldersRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _SourceService_SyncRepository_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SyncRepositoryRequest)
 	if err := dec(in); err != nil {
@@ -1127,6 +1169,10 @@ var SourceService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "AddRepository",
 			Handler:    _SourceService_AddRepository_Handler,
+		},
+		{
+			MethodName: "ListFolders",
+			Handler:    _SourceService_ListFolders_Handler,
 		},
 		{
 			MethodName: "SyncRepository",

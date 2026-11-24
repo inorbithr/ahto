@@ -169,6 +169,14 @@ service SourceService {
     };
   }
 
+  // Lists the folders in a folder on the machine the server runs on, so a client can pick
+  // one for AddRepository; a browser cannot give an absolute path itself. Folders only,
+  // sorted by name, at most 2000. PermissionDenied while the gateway accepts remote
+  // clients (protocol.allow_remote), as a folder in AddRepository is.
+  rpc ListFolders(ListFoldersRequest) returns (ListFoldersResponse) {
+    option (google.api.http) = {get: "/v1/source/folders"};
+  }
+
   // Crawls a repository again now, from the remote of its last crawl with that crawl's
   // refs and depth, then derives the read models and parses the new Go files. It returns
   // the job at once; a repository with a job already waiting or running gets that job.
@@ -224,6 +232,40 @@ message AddRepositoryRequest {
   // takes it. Absent: the lake default (lake.sync_interval); 0: off, synced only when
   // asked; else 60 to 2592000.
   optional int64 sync_interval_seconds = 6;
+}
+
+// ListFoldersRequest is the input of ListFolders.
+message ListFoldersRequest {
+  // An absolute path or one starting with "~/"; empty is the home folder.
+  string path = 1;
+  // List folders whose name starts with a dot too.
+  bool hidden = 2;
+}
+
+// ListFoldersResponse is the output of ListFolders.
+message ListFoldersResponse {
+  // The folder listed, absolute and cleaned.
+  string path = 1;
+  // Its parent; empty for the root.
+  string parent = 2;
+  // The home folder of the user the server runs as.
+  string home = 3;
+  // The folders in it, sorted by name. Folders that cannot be read are left out.
+  repeated Folder folders = 4;
+  // Whether the folder listed is a git repository.
+  bool repository = 5;
+  // Whether there were more than the folders listed.
+  bool truncated = 6;
+}
+
+// Folder is a folder of ListFolders.
+message Folder {
+  // The name in its parent.
+  string name = 1;
+  // The absolute path.
+  string path = 2;
+  // Whether it is a git repository: it has .git, or it is a bare repository.
+  bool repository = 3;
 }
 
 // AddRepositoryResponse is the output of AddRepository.

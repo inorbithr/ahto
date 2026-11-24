@@ -7,6 +7,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
@@ -39,6 +40,8 @@ func CrawlCommand() *ucli.Command {
 			&ucli.StringFlag{Name: "as", Usage: "the repository to crawl into: an id, a display name, or \"new\" for a new one"},
 			&ucli.DurationFlag{Name: "lock-timeout", Usage: "how long to wait for another ahto process writing the lake (lake.lock_timeout)"},
 			&ucli.BoolFlag{Name: "no-parse", Usage: "skip the parse stage (lake.parse.enabled) for this run; ahto parse catches up later"},
+			&ucli.StringFlag{Name: "sync-every", Usage: "how often ahto serve syncs the repository: a duration from 1m to 720h, or off; " +
+				"without it the repository syncs every lake.sync_interval, and only while ahto serve runs"},
 			noSyntaxNodesFlag(),
 			outputFlag(),
 		},
@@ -59,6 +62,9 @@ func CrawlCommand() *ucli.Command {
 				return err
 			}
 			sel := selectionFlags(cmd)
+			if _, err := syncEvery(cmd); err != nil {
+				return err
+			}
 			if !cmd.Bool("dry-run") {
 				var errs []error
 				for _, g := range placeInputs(cmd, cfg.Lake, inputs) {
@@ -159,6 +165,11 @@ func runCrawl(ctx context.Context, cmd *ucli.Command, s lake.Settings, inputs []
 			log.Warn().Str("repository", res.Repository).Msg(res.Warning)
 		}
 		results = append(results, res)
+		if every, _ := syncEvery(cmd); every != nil && res.RepoID != "" {
+			if err := syncer.StoreInterval(s.Dir, res.RepoID, *every); err != nil {
+				errs = append(errs, fmt.Errorf("%s: --sync-every was not saved: %w", in.Arg, err))
+			}
+		}
 	}
 	if len(results) > 0 {
 		// The read models and the parse tables follow the published crawl; a failure
@@ -175,6 +186,25 @@ func runCrawl(ctx context.Context, cmd *ucli.Command, s lake.Settings, inputs []
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// syncEvery is --sync-every: nil when it is not given, 0 for off.
+func syncEvery(cmd *ucli.Command) (*time.Duration, error) {
+	if !cmd.IsSet("sync-every") {
+		return nil, nil
+	}
+	v := strings.TrimSpace(cmd.String("sync-every"))
+	var d time.Duration
+	if v != "off" {
+		var err error
+		if d, err = time.ParseDuration(v); err != nil {
+			return nil, fmt.Errorf("--sync-every %q is not a duration such as 30m or 24h, or off", v)
+		}
+	}
+	if err := syncer.CheckInterval(d); err != nil {
+		return nil, fmt.Errorf("--sync-every: %w", err)
+	}
+	return &d, nil
 }
 
 // short is the first 12 characters of an id, for text tables.

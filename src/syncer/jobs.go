@@ -164,6 +164,9 @@ func New(s lake.Settings, o Options) (*Syncer, error) {
 // AllowLocal turns Options.AllowLocal on or off.
 func (y *Syncer) AllowLocal(on bool) { y.allowLocal.Store(on) }
 
+// LocalAllowed says whether Add takes a folder on this machine.
+func (y *Syncer) LocalAllowed() bool { return y.allowLocal.Load() }
+
 // Start runs the jobs and the schedule until Close.
 func (y *Syncer) Start() {
 	y.wg.Add(2)

@@ -1455,3 +1455,53 @@ Tests (`CGO_ENABLED=1 go test -tags duckdb_arrow ./src/...`, all pass, 2026-11-2
 
 Not done yet: StreamTimeLapse, StreamActivity, StreamQuery, WatchSyncJobs and
 WatchFunctionRuns, in that order.
+
+## Pick a folder on the server, and `crawl --sync-every` (built 2026-11-24)
+
+Asked (UI session, 2026-11-24): a folder picker for "add a repository" needs the folders of
+the machine ahto runs on, and the CLI should be able to set how often a crawled repository
+syncs. The UI also asked whether a repository added by `ahto crawl` syncs under
+`ahto serve`.
+
+Found (2026-11-24):
+
+- Yes, it syncs: the syncer's tick walks every repository of the catalog, with the
+  repository's own interval from `<lake>/sync.json` or `lake.sync_interval` (5m by default).
+- But `ahto serve` read `sync.json` once at start and wrote its whole document back on each
+  change, so a schedule written by another process while serve ran was not seen, and the
+  next change in serve erased it.
+- Adding a local folder is already refused while `protocol.allow_remote` is on
+  (`syncer.allowLocal`, `ErrLocalRefused`, 403).
+
+Decided and built:
+
+- `ListFolders`, `GET /v1/source/folders` (tool `source_list_folders`): path (empty or `~`
+  is the home folder; `file://` and `~/` accepted, otherwise an absolute path) and hidden.
+  Answers path, parent (empty at the root), home, whether the folder itself is a
+  repository, and its readable subfolders sorted by name, each with a repository flag
+  (`.git` present, or a bare repository with HEAD, objects and refs). A link to a folder
+  counts as a folder. At most 2000, then truncated. Files are never listed. It is refused
+  (403) by the same switch as adding a local folder, so a gateway that accepts remote
+  clients does not show the server's file tree. `src/source/folders.go`; the syncer gained
+  `LocalAllowed` for it.
+- `ahto crawl --sync-every <duration|off>`: from 1m to 720h (the bounds of
+  `SetSyncSchedule`, through `syncer.CheckInterval`), or off. Checked before anything runs,
+  dry run included. After a crawl that publishes or finds the repository unchanged, it is
+  saved for that repository in `<lake>/sync.json` with the new `syncer.StoreInterval`.
+  Without the flag the schedule is not touched.
+- The schedule reads `sync.json` again when its modification time or size changed, before
+  each read and each change, so serve sees a CLI write at its next tick and a change in serve
+  keeps it.
+
+Tests (all pass, 2026-11-24, `CGO_ENABLED=1 go test -tags duckdb_arrow ./src/... ./cli/...`):
+
+- `TestListFolders` (`src/source/folders_test.go`): 403 while local folders are off; the
+  sorted list with a git folder, a bare repository and a link; hidden folders on request;
+  a repository folder; the home folder for no path; 400 for a file, a missing path and a
+  relative path; 2001 folders give 2000 and truncated.
+- `TestSchedule`: a schedule sees an interval written by another process and keeps it
+  when it writes its own.
+- `TestCrawlRepoQuery`: no `sync.json` without the flag; 10s, soon and 31d are refused;
+  `--sync-every 2h` saves 7200 seconds.
+- `TestProtocolSection` lists the new tools; it had not been updated for the two streams of
+  the previous section.
