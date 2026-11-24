@@ -80,6 +80,26 @@ func TestSelectReadOnly(t *testing.T) {
 			t.Errorf("%q: the error names the SQL: %v", sql, err)
 		}
 	}
+	// DuckDB's error and where it points, as an offset into the SQL as sent in UTF-16
+	// units: a parse error, a binder error after leading space and a two-byte letter, a
+	// missing table, a failed cast while it runs.
+	for _, tc := range []struct {
+		sql, kind, msg string
+		at, n          int
+	}{
+		{"SELEC 1", "parser", `syntax error at or near "SELEC"`, 0, 5},
+		{" \n SELECT nope FROM commits;", "binder", `Referenced column "nope" not found`, 10, 4},
+		{"SELECT 'é', nope FROM commits", "binder", `"nope"`, 12, 4},
+		{"SELECT 1 FROM nosuch", "catalog", "nosuch does not exist", 14, 6},
+		{"SELECT CAST(author_name AS INTEGER) FROM commits", "conversion", "Could not convert", -2, 0},
+	} {
+		_, _, err := e.Select(t.Context(), tc.sql, 10)
+		var qe *QueryError
+		if !errors.As(err, &qe) || !errors.Is(err, ErrInvalid) || qe.Kind != tc.kind || !strings.Contains(qe.Message, tc.msg) ||
+			tc.at != -2 && (qe.Position != tc.at || qe.Length != tc.n) || strings.Contains(qe.Message, "LINE ") {
+			t.Errorf("%q: %#v (%v), want %s %q at %d+%d", tc.sql, qe, err, tc.kind, tc.msg, tc.at, tc.n)
+		}
+	}
 	// The views are still there.
 	if res, _, err := e.Select(t.Context(), "SELECT count(*) FROM commits", 1); err != nil || res.Rows[0][0] != int64(2) {
 		t.Errorf("commits after the refusals: %v %v", res.Rows, err)

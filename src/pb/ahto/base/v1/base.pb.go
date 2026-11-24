@@ -190,7 +190,11 @@ type GetInfoResponse struct {
 	// Whether it serves HTTPS (protocol.tls).
 	Tls bool `protobuf:"varint,11,opt,name=tls,proto3" json:"tls,omitempty"`
 	// The surfaces that are on, by name, with the path each one is mounted at.
-	Surfaces      []*Surface `protobuf:"bytes,12,rep,name=surfaces,proto3" json:"surfaces,omitempty"`
+	Surfaces []*Surface `protobuf:"bytes,12,rep,name=surfaces,proto3" json:"surfaces,omitempty"`
+	// Whether the gateway runs in public mode (the setting public, AHTO_PUBLIC): errors
+	// leave out what is only useful on the owner's own machine, such as DuckDB's message
+	// for a failed query.
+	Public        bool `protobuf:"varint,13,opt,name=public,proto3" json:"public,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -307,6 +311,13 @@ func (x *GetInfoResponse) GetSurfaces() []*Surface {
 		return x.Surfaces
 	}
 	return nil
+}
+
+func (x *GetInfoResponse) GetPublic() bool {
+	if x != nil {
+		return x.Public
+	}
+	return false
 }
 
 // Surface is one way the gateway is reached: "mcp", "rest", "grpc" and so on.
@@ -806,7 +817,7 @@ const file_ahto_base_v1_base_proto_rawDesc = "" +
 	"\fPingResponse\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
 	"\x04time\x18\x02 \x01(\tR\x04time\"\x10\n" +
-	"\x0eGetInfoRequest\"\xe6\x02\n" +
+	"\x0eGetInfoRequest\"\xfe\x02\n" +
 	"\x0fGetInfoResponse\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12 \n" +
 	"\venvironment\x18\x02 \x01(\tR\venvironment\x12\x1d\n" +
@@ -823,7 +834,8 @@ const file_ahto_base_v1_base_proto_rawDesc = "" +
 	"\fallow_remote\x18\n" +
 	" \x01(\bR\vallowRemote\x12\x10\n" +
 	"\x03tls\x18\v \x01(\bR\x03tls\x121\n" +
-	"\bsurfaces\x18\f \x03(\v2\x15.ahto.base.v1.SurfaceR\bsurfaces\"1\n" +
+	"\bsurfaces\x18\f \x03(\v2\x15.ahto.base.v1.SurfaceR\bsurfaces\x12\x16\n" +
+	"\x06public\x18\r \x01(\bR\x06public\"1\n" +
 	"\aSurface\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\"\x15\n" +

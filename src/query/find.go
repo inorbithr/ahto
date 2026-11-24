@@ -153,7 +153,8 @@ func (r *Repo) Activity(ctx context.Context, head git.OID, path, bucket string, 
 // reader. It fails with duckdb.ErrArrowNotBuilt unless ahto is built with
 // -tags=duckdb_arrow, as scripts/build.sh and the mise tasks build it.
 func (e *Engine) QueryArrow(ctx context.Context, q string, args ...any) (array.RecordReader, error) {
-	return e.db.QueryArrow(ctx, q, args...)
+	r, err := e.db.QueryArrow(ctx, q, args...)
+	return r, dbError(err)
 }
 
 // Arrow runs a Named query of the repository and returns its rows as Arrow record

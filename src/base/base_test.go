@@ -18,8 +18,12 @@ func TestUnary(t *testing.T) {
 		t.Errorf("ping: %v, %v", ping, err)
 	}
 	info, err := s.GetInfo(t.Context(), &basev1.GetInfoRequest{})
-	if err != nil || info.GetVersion() != "1.2.3" || info.GetEnvironment() != "development" {
+	if err != nil || info.GetVersion() != "1.2.3" || info.GetEnvironment() != "development" || info.GetPublic() {
 		t.Errorf("info: %v, %v", info, err)
+	}
+	s.Public = true
+	if info, err := s.GetInfo(t.Context(), &basev1.GetInfoRequest{}); err != nil || !info.GetPublic() {
+		t.Errorf("info in public mode: %v, %v", info, err)
 	}
 	list, err := s.ListServices(t.Context(), &basev1.ListServicesRequest{})
 	if err != nil || len(list.GetBackends()) != 1 {

@@ -3,6 +3,7 @@ package source
 import (
 	"bytes"
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -245,6 +246,37 @@ func TestWorkbenchMatchGit(t *testing.T) {
 					t.Errorf("RunQuery %q: %d %s", req.GetSql(), resp.StatusCode, body)
 				}
 			}
+			// DuckDB's error and where it points, in the error body's details; public mode
+			// says only the kind.
+			resp, _, body = f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "SELEC 1"})
+			var e struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+				Details []struct {
+					Type     string `json:"@type"`
+					Kind     string `json:"kind"`
+					Message  string `json:"message"`
+					Position *int   `json:"position"`
+					Length   int    `json:"length"`
+				} `json:"details"`
+			}
+			if err := json.Unmarshal(body, &e); err != nil || resp.StatusCode != http.StatusBadRequest || e.Code != "invalid_argument" ||
+				e.Message != `parser error: syntax error at or near "SELEC" (at character 0)` || len(e.Details) != 1 ||
+				e.Details[0].Type != "type.googleapis.com/ahto.source.v1.QueryError" || e.Details[0].Kind != "parser" ||
+				e.Details[0].Position == nil || *e.Details[0].Position != 0 || e.Details[0].Length != 5 {
+				t.Errorf("RunQuery parse error: %d %s", resp.StatusCode, body)
+			}
+			f.srv.SetPublic(true)
+			for sql, want := range map[string]string{
+				"SELEC 1": "the query does not parse (parser error)", "SELECT nope FROM commits": "the query failed (binder error)",
+			} {
+				resp, _, body = f.runQuery(t, &sourcev1.RunQueryRequest{Sql: sql})
+				e.Details = nil
+				if err := json.Unmarshal(body, &e); err != nil || resp.StatusCode != http.StatusBadRequest || e.Message != want || len(e.Details) != 0 {
+					t.Errorf("RunQuery %q in public mode: %d %s", sql, resp.StatusCode, body)
+				}
+			}
+			f.srv.SetPublic(false)
 			slow := &sourcev1.RunQueryRequest{Sql: "SELECT sum(a.range * b.range) FROM range(100000000) a, range(1000000) b", Timeout: durationpb.New(50 * time.Millisecond)}
 			if resp, _, body := f.runQuery(t, slow); resp.StatusCode != http.StatusGatewayTimeout {
 				t.Errorf("RunQuery past its timeout: %d %s", resp.StatusCode, body)

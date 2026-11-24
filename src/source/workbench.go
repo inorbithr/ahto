@@ -12,6 +12,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -154,7 +155,7 @@ func (s *Server) RunQuery(ctx context.Context, req *sourcev1.RunQueryRequest) (*
 	defer cancel()
 	res, truncated, err := st.engine.Select(ctx, req.GetSql(), rows)
 	if err != nil {
-		return nil, queryError(ctx, err)
+		return nil, s.queryError(ctx, err)
 	}
 	out := &sourcev1.RunQueryResponse{Columns: res.Columns, Truncated: truncated, Rows: make([]*structpb.ListValue, 0, len(res.Rows))}
 	for _, row := range res.Rows {
@@ -169,13 +170,34 @@ func (s *Server) RunQuery(ctx context.Context, req *sourcev1.RunQueryRequest) (*
 
 // queryError is the status of a failed query a client sent: the deadline when the
 // timeout ran out, else the engine's own message, as an invalid argument since the
-// query is the client's.
-func queryError(ctx context.Context, err error) error {
+// query is the client's. Outside public mode an error DuckDB names in parts keeps its
+// text and carries a QueryError detail with where it points; in public mode it says
+// only its kind.
+func (s *Server) queryError(ctx context.Context, err error) error {
+	var qe *query.QueryError
 	switch {
-	case errors.Is(err, query.ErrInvalid), errors.Is(err, context.Canceled), errors.Is(err, duckdb.ErrArrowNotBuilt):
-		return grpcError(err)
 	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
 		return status.Error(codes.DeadlineExceeded, "the query ran past its timeout")
+	case errors.As(err, &qe) && s.public.Load():
+		if qe.Kind == "parser" {
+			return status.Error(codes.InvalidArgument, "the query does not parse (parser error)")
+		}
+		return status.Errorf(codes.InvalidArgument, "the query failed (%s error)", qe.Kind)
+	case errors.As(err, &qe):
+		msg, d := qe.Error(), &sourcev1.QueryError{Kind: qe.Kind, Message: qe.Message, Length: int32(qe.Length)} //nolint:gosec // a query is far below 2^31
+		if qe.Position >= 0 {
+			msg += fmt.Sprintf(" (at character %d)", qe.Position)
+			d.Position = proto.Int32(int32(qe.Position)) //nolint:gosec // as above
+		}
+		st, derr := status.New(codes.InvalidArgument, msg).WithDetails(d)
+		if derr != nil {
+			return status.Error(codes.InvalidArgument, msg)
+		}
+		return st.Err()
+	case errors.Is(err, query.ErrInvalid), errors.Is(err, context.Canceled), errors.Is(err, duckdb.ErrArrowNotBuilt):
+		return grpcError(err)
+	case s.public.Load():
+		return status.Error(codes.InvalidArgument, "the query failed")
 	}
 	return status.Error(codes.InvalidArgument, "the query failed: "+err.Error())
 }

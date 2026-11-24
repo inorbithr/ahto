@@ -1324,3 +1324,76 @@ Not done, on purpose:
   decision.
 - The UI keeps its own mask until it chooses to drop it.
 - `DescribeLake` (a sentence per table and column), asked by the UI session, is not built.
+
+## Query errors that say what and where, and public mode (built 2026-11-24)
+
+Asked (owner, 2026-11-24, relayed by the UI session): "parse error which is obvious but
+why, where? These information needs to be displayed to users lol this is local environment
+design but in config, we should have like public mode where we mask these things if public
+is enabled." The UI session asked for a `public` setting (bool, default false,
+`AHTO_PUBLIC`), DuckDB's own text and a structured position in the REST error body when it
+is off, today's masked wording when it is on, and a way for the UI to read the setting.
+
+Found (duckdb-go v2.20001.0, tried in Go tests on 2026-11-24):
+
+- `json_serialize_sql` already gave the parser's error, which `readOnly` used only for its
+  kind: `{"error":true,"error_type":"parser","error_message":"syntax error at or near
+  \"SELEC\"","position":"0","location":"[0,5]",...}`.
+- Binder, catalog and conversion errors come as text with a `LINE n: ... ^` excerpt. With
+  `SET GLOBAL errors_as_json = true` they come as `Binder Error: {"exception_type":"Binder",
+  "exception_message":"...","position":"49","location":"[49,4]",...}`, or as a bare `{...}`
+  for some types.
+- Positions are byte offsets into the statement DuckDB ran, which is the client's SQL
+  trimmed and wrapped by `limited` (`DESCRIBE SELECT * FROM (\n...` and
+  `SELECT <masked columns> FROM (\n...`).
+- Every REST surface writes `protocol.Problem` (`code`, `message`, `details`), and
+  `protocol.FromError` already renders each gRPC status detail as protojson with `@type`.
+- Before this, RunQuery said "the query does not parse (parser error)" for a parse error
+  and "the query failed: " plus DuckDB's whole text, `LINE` excerpt included, for the rest.
+
+Decided and built:
+
+- `src/adapters/duckdb/errors.go`: `SQLError` (kind, message, byte position and length),
+  `AsSQLError` reading either form of DuckDB's error, and `ErrorsAsJSON`. The engine's
+  `SQL` and `QueryArrow` return DuckDB errors as `SQLError`.
+- `query.Engine.LockDown` turns `errors_as_json` on before it locks the configuration.
+  Engines that are not locked down (the CLI) keep the text, with the `LINE` excerpt cut and
+  no position.
+- `query.QueryError` (`src/query/workbench.go`): kind, message, and position and length in
+  UTF-16 code units of the SQL as the client sent it, so a browser can use it as a string
+  index. `readOnly` and `limited` record the leading space they trim and the wrapper's
+  length, and map a position back only when it falls inside the client's SQL. It still
+  wraps `ErrInvalid`.
+- Proto: `ahto.source.v1.QueryError` (`kind`, `message`, `optional int32 position`,
+  `int32 length`) and `bool public = 13` on `GetInfoResponse`. int32 so protojson writes a
+  number, `optional` so position 0 is sent.
+- Setting `public` (`cli.Settings`, top level, `AHTO_PUBLIC`), passed to
+  `source.Server.SetPublic` and `protocol.Options.Public`, which `base.Service` reports in
+  `GetInfo`. README, Configuration section.
+- `source.Server.queryError` (RunQuery and the Arrow query route):
+  - the timeout still wins: DuckDB's "Interrupted!" after the deadline is
+    `DEADLINE_EXCEEDED`;
+  - public off: `INVALID_ARGUMENT`, message `<kind> error: <DuckDB message> (at character
+    N)`, and a `QueryError` detail. Over REST:
+    `{"code":"invalid_argument","message":"parser error: syntax error at or near \"SELEC\"
+    (at character 0)","details":[{"@type":"type.googleapis.com/ahto.source.v1.QueryError",
+    "kind":"parser","message":"syntax error at or near \"SELEC\"","position":0,"length":5}]}`;
+  - public on: "the query does not parse (parser error)" or "the query failed (<kind>
+    error)", no detail, and "the query failed" for any other engine error.
+- The email mask is the same in both modes.
+
+Tests:
+
+- `TestSelectReadOnly`: a parse error, a binder error after leading space and a two-byte
+  letter, a missing table and a failed cast, each with its kind, message and position.
+- `TestWorkbenchMatchGit`: the REST body above for `SELEC 1`, then public mode for a parse
+  and a binder error; the timeout case still answers 504.
+- `TestUnary` in `src/base`: GetInfo's `public` false, then true.
+
+Not done:
+
+- SQL inside WASM functions (`src/function`) keeps its own errors.
+- An error the Arrow route meets after the stream has started is not mapped; it is cut off
+  like before.
+- The CLI's query command does not lock its engine down, so it prints DuckDB's text without
+  a position.

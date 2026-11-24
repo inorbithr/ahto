@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf16"
 
 	"github.com/apache/arrow-go/v18/arrow/array"
 
@@ -206,27 +208,81 @@ const (
 // readOnly is sql when it is one SELECT statement (a WITH, VALUES, set operation or
 // FROM-first query included), without its trailing semicolons. DuckDB's parser decides:
 // json_serialize_sql serializes SELECT statements only. An error never holds the SQL.
-func (e *Engine) readOnly(ctx context.Context, sql string) (string, error) {
-	sql = strings.TrimRight(strings.TrimSpace(sql), "; \t\r\n")
-	if sql == "" {
-		return "", invalid("the query is empty")
+func (e *Engine) readOnly(ctx context.Context, sql string) (clientSQL, error) {
+	c := clientSQL{sent: sql}
+	body := strings.TrimLeftFunc(sql, unicode.IsSpace)
+	c.lead = len(sql) - len(body)
+	body = strings.TrimRight(body, "; \t\r\n")
+	c.n = len(body)
+	if body == "" {
+		return c, invalid("the query is empty")
 	}
 	res, err := e.SQL(ctx, `SELECT coalesce((j->>'error')::BOOLEAN, false), coalesce(j->>'error_type', ''),
-  coalesce(json_array_length(j->'statements'), 0)
-FROM (SELECT json_serialize_sql(?::VARCHAR) AS j)`, sql)
+  coalesce(json_array_length(j->'statements'), 0), coalesce(j->>'error_message', ''),
+  coalesce(j->>'position', ''), coalesce(j->>'location', '')
+FROM (SELECT json_serialize_sql(?::VARCHAR) AS j)`, body)
 	if err != nil {
-		return "", err
+		return c, err
 	}
-	failed, kind, n := res.Rows[0][0].(bool), res.Rows[0][1].(string), res.Rows[0][2].(uint64)
+	r := res.Rows[0]
+	failed, kind, n := r[0].(bool), r[1].(string), r[2].(uint64)
 	switch {
 	case failed && kind == "not implemented":
-		return "", invalid("the query is not a SELECT: only one SELECT or WITH statement runs")
+		return c, invalid("the query is not a SELECT: only one SELECT or WITH statement runs")
 	case failed:
-		return "", invalid("the query does not parse (%s error)", kind)
+		at, length := duckdb.Location(r[4].(string), r[5].(string))
+		return c, c.err(0, &duckdb.SQLError{Kind: kind, Message: r[3].(string), Position: at, Length: length})
 	case n != 1:
-		return "", invalid("the query holds %d statements: only one SELECT or WITH statement runs", n)
+		return c, invalid("the query holds %d statements: only one SELECT or WITH statement runs", n)
 	}
-	return sql, nil
+	return c, nil
+}
+
+// body is the client's SQL without its leading space and trailing semicolons.
+func (c clientSQL) body() string { return c.sent[c.lead : c.lead+c.n] }
+
+// clientSQL is the SQL a client sent (sent) and where its body (what readOnly keeps)
+// starts in it (lead) and how long it is (n).
+type clientSQL struct {
+	sent    string
+	lead, n int
+}
+
+// QueryError is DuckDB's error for SQL a client sent: its kind ("parser", "binder",
+// "catalog", "conversion", ...), its message, and where it points in the SQL as sent.
+// It is an ErrInvalid.
+type QueryError struct {
+	Kind, Message string
+	// Position is the offset in the SQL as sent, in UTF-16 code units (a JavaScript
+	// string index), -1 when DuckDB names none; Length is how many units it points at.
+	Position, Length int
+}
+
+func (e *QueryError) Error() string { return e.Kind + " error: " + e.Message }
+func (e *QueryError) Unwrap() error { return ErrInvalid }
+
+// err is err of a statement that holds the client's body at byte offset at, as a
+// QueryError when DuckDB's, with a position when DuckDB's points inside the body.
+func (c clientSQL) err(at int, err error) error {
+	se, ok := duckdb.AsSQLError(err)
+	if !ok {
+		return err
+	}
+	out := &QueryError{Kind: se.Kind, Message: se.Message, Position: -1}
+	if p := se.Position - at; se.Position >= 0 && p >= 0 && p <= c.n {
+		from, to := c.lead+p, c.lead+min(p+se.Length, c.n)
+		out.Position, out.Length = utf16Len(c.sent[:from]), utf16Len(c.sent[from:to])
+	}
+	return out
+}
+
+// utf16Len is the length of s in UTF-16 code units.
+func utf16Len(s string) int {
+	n := 0
+	for _, r := range s {
+		n += utf16.RuneLen(r)
+	}
+	return n
 }
 
 // SelectArgs are the row limit (DefaultSelectRows when 0, at most MaxSelectRows) and the
@@ -247,17 +303,19 @@ func SelectArgs(rows int, timeout time.Duration) (int, time.Duration, error) {
 }
 
 // limited is the read-only sql cut to its first rows rows, with email addresses hidden
-// (masked). Select, SelectArrow and every SQL a client sends go through it.
-func (e *Engine) limited(ctx context.Context, sql string, rows int) (string, error) {
-	sql, err := e.readOnly(ctx, sql)
+// (masked), and at, where the body of sql
+// starts in it. Select, SelectArrow and every SQL a client sends go through it.
+func (e *Engine) limited(ctx context.Context, sql string, rows int) (string, clientSQL, int, error) {
+	c, err := e.readOnly(ctx, sql)
 	if err != nil {
-		return "", err
+		return "", c, 0, err
 	}
 	// The newline ends a trailing line comment of sql.
-	from := fmt.Sprintf("FROM (\n%s\n)", sql)
-	cols, err := e.SQL(ctx, "DESCRIBE SELECT * "+from)
+	from := fmt.Sprintf("FROM (\n%s\n)", c.body())
+	describe := "DESCRIBE SELECT * "
+	cols, err := e.SQL(ctx, describe+from)
 	if err != nil {
-		return "", err
+		return "", c, 0, c.err(len(describe+"FROM (\n"), err)
 	}
 	sel := make([]string, len(cols.Rows))
 	for i, r := range cols.Rows {
@@ -268,7 +326,8 @@ func (e *Engine) limited(ctx context.Context, sql string, rows int) (string, err
 	if len(sel) == 0 {
 		sel = []string{"*"}
 	}
-	return fmt.Sprintf("SELECT %s %s LIMIT %d", strings.Join(sel, ", "), from, rows), nil
+	head := fmt.Sprintf("SELECT %s ", strings.Join(sel, ", "))
+	return fmt.Sprintf("%s%s LIMIT %d", head, from, rows), c, len(head + "FROM (\n"), nil
 }
 
 // HiddenEmail is what an email address in an answer to client SQL becomes.
@@ -301,14 +360,15 @@ func masked(c, typ string) string {
 }
 
 // Select runs sql, one read-only SELECT over the views of the lake, and returns its first
-// rows rows; truncated is whether it has more. The caller bounds ctx (SelectArgs).
+// rows rows; truncated is whether it has more. The caller bounds ctx (SelectArgs). A
+// failure of sql itself is a *QueryError.
 func (e *Engine) Select(ctx context.Context, sql string, rows int) (res Result, truncated bool, err error) {
-	q, err := e.limited(ctx, sql, rows+1)
+	q, c, at, err := e.limited(ctx, sql, rows+1)
 	if err != nil {
 		return Result{}, false, err
 	}
 	if res, err = e.SQL(ctx, q); err != nil {
-		return Result{}, false, err
+		return Result{}, false, c.err(at, err)
 	}
 	if len(res.Rows) > rows {
 		res.Rows, truncated = res.Rows[:rows], true
@@ -319,11 +379,15 @@ func (e *Engine) Select(ctx context.Context, sql string, rows int) (res Result, 
 // SelectArrow is the first rows rows of sql, as Select checks it, as Arrow record
 // batches; the caller releases the reader.
 func (e *Engine) SelectArrow(ctx context.Context, sql string, rows int) (array.RecordReader, error) {
-	q, err := e.limited(ctx, sql, rows)
+	q, c, at, err := e.limited(ctx, sql, rows)
 	if err != nil {
 		return nil, err
 	}
-	return e.QueryArrow(ctx, q)
+	r, err := e.QueryArrow(ctx, q)
+	if err != nil {
+		return nil, c.err(at, err)
+	}
+	return r, nil
 }
 
 // roleOf is the role cell of a StatsQuery row, empty when NULL.

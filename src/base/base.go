@@ -34,11 +34,11 @@ type Service struct {
 	Version, Environment string
 	// Started is when the process started, for GetInfo. Zero leaves it out.
 	Started time.Time
-	// Listen, AllowRemote, TLS and Surfaces are the gateway's listen settings, for
-	// GetInfo. Surfaces is called on every GetInfo; nil means none.
-	Listen           string
-	AllowRemote, TLS bool
-	Surfaces         func() []*basev1.Surface
+	// Listen, AllowRemote, TLS and Surfaces are the gateway's listen settings, and
+	// Public its public mode, for GetInfo. Surfaces is called on every GetInfo; nil means none.
+	Listen                   string
+	AllowRemote, TLS, Public bool
+	Surfaces                 func() []*basev1.Surface
 	// Backends answers ListServices. Nil means no backends.
 	Backends func() []*basev1.Backend
 	// Now is the clock. Nil means time.Now.
@@ -76,7 +76,7 @@ func (s *Service) GetInfo(context.Context, *basev1.GetInfoRequest) (*basev1.GetI
 	out := &basev1.GetInfoResponse{
 		Version: s.Version, Environment: s.Environment,
 		GoVersion: runtime.Version(), Os: runtime.GOOS, Arch: runtime.GOARCH,
-		Listen: s.Listen, AllowRemote: s.AllowRemote, Tls: s.TLS,
+		Listen: s.Listen, AllowRemote: s.AllowRemote, Tls: s.TLS, Public: s.Public,
 	}
 	if !s.Started.IsZero() {
 		out.StartedAt = s.Started.UTC().Format(time.RFC3339)

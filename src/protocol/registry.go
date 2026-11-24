@@ -52,6 +52,8 @@ type Options struct {
 	// Surfaces are added to the built-in ones. One with the name of a built-in surface
 	// replaces it.
 	Surfaces []Surface
+	// Public is the program's public mode, which GetInfo reports.
+	Public bool
 }
 
 // Local is one gRPC service that runs in this process, with no port.
@@ -144,7 +146,7 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 		Impl: &base.Service{
 			Version: opts.Version, Environment: opts.Environment, Backends: g.Backends,
 			Started: time.Now(), Listen: settings.Listen, AllowRemote: settings.AllowRemote,
-			TLS: settings.TLS.CertFile != "", Surfaces: g.surfaceList,
+			TLS: settings.TLS.CertFile != "", Surfaces: g.surfaceList, Public: opts.Public,
 		},
 		Files: files,
 	}}, opts.Local...)

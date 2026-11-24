@@ -89,6 +89,10 @@ message GetInfoResponse {
   bool tls = 11;
   // The surfaces that are on, by name, with the path each one is mounted at.
   repeated Surface surfaces = 12;
+  // Whether the gateway runs in public mode (the setting public, AHTO_PUBLIC): errors
+  // leave out what is only useful on the owner's own machine, such as DuckDB's message
+  // for a failed query.
+  bool public = 13;
 }
 
 // Surface is one way the gateway is reached: "mcp", "rest", "grpc" and so on.

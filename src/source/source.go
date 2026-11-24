@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -60,6 +61,9 @@ type Server struct {
 
 	// sync runs the add, sync and remove jobs and the sync schedule (src/syncer).
 	sync *syncer.Syncer
+
+	// public is public mode (SetPublic): a failed query says only its kind.
+	public atomic.Bool
 }
 
 // state is one manifest version of the lake and the engine over it.
@@ -102,6 +106,10 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 // AllowLocalFolders lets AddRepository crawl a folder on this machine. Off by default;
 // `ahto serve` turns it on unless the gateway accepts remote clients.
 func (s *Server) AllowLocalFolders(on bool) { s.sync.AllowLocal(on) }
+
+// SetPublic turns public mode on or off: in public mode a query DuckDB refuses is
+// answered with its kind only, not DuckDB's message and where it points.
+func (s *Server) SetPublic(on bool) { s.public.Store(on) }
 
 // Local is the server as a backend of the gateway.
 func (s *Server) Local() (protocol.Local, error) {

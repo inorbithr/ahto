@@ -923,6 +923,7 @@ func (e *Engine) LockDown(ctx context.Context) error {
 	for _, stmt := range []string{
 		"SET GLOBAL allowed_directories = [" + duckdb.QuoteText(e.dir+"/") + "]",
 		"SET GLOBAL enable_external_access = false",
+		duckdb.ErrorsAsJSON, // where an error of client SQL points (QueryError)
 		"SET GLOBAL lock_configuration = true",
 	} {
 		if _, err := e.db.ExecContext(ctx, stmt); err != nil {

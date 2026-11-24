@@ -224,10 +224,20 @@ type Result struct {
 func (e *Engine) SQL(ctx context.Context, q string, args ...any) (Result, error) {
 	rows, err := e.db.QueryContext(ctx, q, args...)
 	if err != nil {
-		return Result{}, err
+		return Result{}, dbError(err)
 	}
 	defer func() { _ = rows.Close() }()
-	return collect(rows)
+	res, err := collect(rows)
+	return res, dbError(err)
+}
+
+// dbError is a DuckDB error as a *duckdb.SQLError, which reads as DuckDB's own text when
+// the engine gives its errors as JSON (LockDown); any other error as it is.
+func dbError(err error) error {
+	if se, ok := duckdb.AsSQLError(err); ok {
+		return se
+	}
+	return err
 }
 
 // Operator is one node of a query profile, depth first from the root.

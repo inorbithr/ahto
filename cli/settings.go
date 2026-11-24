@@ -22,6 +22,11 @@ import (
 type Settings struct {
 	config.Config `yaml:",inline"`
 
+	// Public is public mode, for a gateway others reach: errors leave out what only
+	// helps on the owner's machine, such as DuckDB's text for a failed query. Off by
+	// default; AHTO_PUBLIC turns it on.
+	Public bool `yaml:"public"`
+
 	// Protocol is the gateway.
 	Protocol protocol.Settings `yaml:"protocol"`
 
@@ -76,6 +81,7 @@ func gateway(ctx context.Context, cmd *ucli.Command) (g *protocol.Gateway, start
 	// remote client can ask.
 	src.AllowLocalFolders(!cfg.Protocol.AllowRemote)
 	fns.AllowLocalFolders(!cfg.Protocol.AllowRemote)
+	src.SetPublic(cfg.Public)
 	local := make([]protocol.Local, 0, 2)
 	for _, l := range []func() (protocol.Local, error){src.Local, fns.Local} {
 		one, err := l()
@@ -89,6 +95,7 @@ func gateway(ctx context.Context, cmd *ucli.Command) (g *protocol.Gateway, start
 		Version:     cmd.Root().Version,
 		Environment: string(cfg.Env),
 		Logger:      log.Logger,
+		Public:      cfg.Public,
 		Local:       local,
 		Surfaces:    append(src.Surfaces(), fns.Surfaces()...),
 	})

@@ -279,6 +279,12 @@ Settings come from four places; a later one wins:
 3. `AHTO_*` variables (`log.level` is `AHTO_LOG_LEVEL`);
 4. flags.
 
+`public: true` (`AHTO_PUBLIC=true`) is public mode, for a gateway other people reach. A
+query DuckDB refuses then says only its kind (`the query does not parse (parser error)`),
+not DuckDB's message and where it points. Off by default, so on your own machine an error
+says what is wrong and at which character. `GET /v1/base/info` reports it as `public`.
+Email addresses are hidden from query answers in both modes.
+
 `ahto config` prints the result. The lake's section:
 
 ```yaml
