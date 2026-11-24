@@ -13,9 +13,8 @@ import { useLoad } from "../api.ts";
 import { formatCode, parentsOf, parseCode, shortRef } from "../code-route.ts";
 import { bytesText, whenText } from "../format.ts";
 import { Markdown } from "../markdown.tsx";
-import { cn } from "@inorbithr/ui/frame/cn";
 import { useNow, useReload } from "../pages.tsx";
-import { Card, EYEBROW, FIELD, Note, outlineButton, PageHead, Pill } from "../parts.tsx";
+import { Card, EYEBROW, Note, outlineButton, PageHead, Pill } from "../parts.tsx";
 import {
   commitOf,
   followLake,
@@ -232,7 +231,7 @@ function Crumbs({ repo, rev, path, view }: { repo: string; rev: string; path: st
 
 /** The typed ref: Enter goes to the same path at that ref. There is no list of refs, so HEAD and the
  *  default branch are offered and anything else is typed. */
-function RefForm({ repo, rev, path, view }: { repo: string; rev: string; path: string; view: CodeView }) {
+function RefForm({ repo, rev, path, view, commit }: { repo: string; rev: string; path: string; view: CodeView; commit?: string }) {
   const [value, setValue] = useState(rev || "HEAD");
   const repos = useSourceLoad(listRepositories, "repos");
   const branch = repos.data?.find((r) => r.name === repo)?.defaultBranch;
@@ -243,8 +242,12 @@ function RefForm({ repo, rev, path, view }: { repo: string; rev: string; path: s
     location.hash = formatCode({ view, repo, ref: ref === "HEAD" && !path && view === "tree" ? "" : ref, path });
   };
   return (
-    <form onSubmit={go} className="flex items-center gap-1.5" title="HEAD, a branch, a tag or a full commit id">
-      <GitBranch className="text-muted-foreground size-3.5 shrink-0" />
+    <form
+      onSubmit={go}
+      className="bg-background/70 focus-within:ring-ring/50 flex h-8 items-stretch overflow-hidden rounded-md border text-[12px] shadow-xs focus-within:ring-[3px]"
+      title="HEAD, a branch, a tag or a full commit id"
+    >
+      <GitBranch className="text-muted-foreground ml-2.5 size-3.5 shrink-0 self-center" />
       <input
         aria-label="Ref"
         list="code-refs"
@@ -252,14 +255,23 @@ function RefForm({ repo, rev, path, view }: { repo: string; rev: string; path: s
         onChange={(e) => setValue(e.target.value)}
         placeholder="HEAD, a branch, a tag or a commit"
         spellCheck={false}
-        className={cn(FIELD, "w-52 font-mono text-[12px]")}
+        className="w-40 min-w-0 bg-transparent px-2 font-mono outline-none"
       />
       <datalist id="code-refs">
         {offered.map((r) => (
           <option key={r} value={r} />
         ))}
       </datalist>
-      <button type="submit" className={outlineButton}>
+      {commit ? (
+        <a
+          href={formatCode({ view: "commit", repo, id: commit })}
+          className="text-muted-foreground hover:bg-accent hover:text-foreground flex items-center border-l px-2 font-mono transition-colors"
+          title={`Commit ${commit}: open it`}
+        >
+          {commit.slice(0, 7)}
+        </a>
+      ) : null}
+      <button type="submit" className="hover:bg-accent border-l px-3 text-[13px] font-medium transition-colors">
         Go
       </button>
     </form>
@@ -287,18 +299,11 @@ export function CodeHead({ repo, rev, path, view, commit }: { repo: string; rev:
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <RefForm repo={repo} rev={rev} path={path} view={view} />
+        <RefForm repo={repo} rev={rev} path={path} view={view} commit={commit} />
         {view !== "commits" ? (
           <a href={formatCode({ view: "commits", repo, ref: rev || "HEAD", path })} className={outlineButton} title={`The commits that changed ${path || "the repository"}`}>
             <History />
             History
-          </a>
-        ) : null}
-        {commit ? (
-          <a href={formatCode({ view: "commit", repo, id: commit })} className="hover:opacity-80" title={`Commit ${commit}: open it`}>
-            <Pill>
-              <span className="font-mono">{commit.slice(0, 12)}</span>
-            </Pill>
           </a>
         ) : null}
       </div>

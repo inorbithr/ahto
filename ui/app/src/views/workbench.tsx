@@ -17,11 +17,13 @@ import {
   GitCommitHorizontal,
   History,
   LayoutDashboard,
+  PanelRight,
   Play,
   Search,
   Settings,
   ShieldCheck,
   Shapes,
+  X,
 } from "lucide-react";
 import {
   createContext,
@@ -31,6 +33,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -48,6 +51,7 @@ import {
 } from "../code-route.ts";
 import { bytesText } from "../format.ts";
 import { ShellEnd, useNow } from "../pages.tsx";
+import { localStore } from "../local.ts";
 import { Dot, EYEBROW, Note, Pill } from "../parts.tsx";
 import {
   commitOf,
@@ -239,7 +243,8 @@ function Workbench({
       (location.hash = lensHref(id, repo, ref, route).replace(/^#/, "")),
     [repo, ref, route],
   );
-  const keys = useWorkbenchKeys(go);
+  const [inspector, toggleInspector] = useInspectorOpen();
+  const keys = useWorkbenchKeys(go, toggleInspector);
   const [left, setLeft] = useState<HTMLElement | null>(null);
   const [right, setRight] = useState<HTMLElement | null>(null);
   const [claims, setClaims] = useState({ left: 0, right: 0 });
@@ -258,7 +263,7 @@ function Workbench({
   return (
     <Slots.Provider value={slots}>
       <div className="grid h-full min-h-0 grid-cols-[56px_minmax(0,1fr)] grid-rows-[46px_minmax(0,1fr)_78px_28px]">
-        <TopBar here={here} branch={info?.defaultBranch} onFind={keys.open} />
+        <TopBar here={here} branch={info?.defaultBranch} onFind={keys.open} inspector={inspector} onInspector={toggleInspector} />
         <nav
           aria-label="Lenses"
           className="bg-card row-span-2 flex flex-col items-center gap-1 border-r py-2.5"
@@ -343,8 +348,20 @@ function Workbench({
           </main>
           <aside
             aria-label="Inspector"
-            className="bg-card hidden w-[332px] shrink-0 flex-col border-l xl:flex"
+            className={cn("bg-card hidden w-[332px] shrink-0 flex-col border-l", inspector && "xl:flex")}
           >
+            <div className="flex h-10 shrink-0 items-center justify-between border-b pr-2 pl-4">
+              <span className={EYEBROW}>Inspector</span>
+              <button
+                type="button"
+                onClick={toggleInspector}
+                title="Close (⌘J opens it again)"
+                aria-label="Close the inspector"
+                className="text-muted-foreground hover:bg-accent hover:text-foreground flex size-7 items-center justify-center rounded-md transition-colors"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
             {claims.right ? null : (
               <div className="min-h-0 flex-1 overflow-auto">
                 {commit ? <Inspector here={here} route={route} /> : null}
@@ -374,10 +391,14 @@ function TopBar({
   here,
   branch,
   onFind,
+  inspector,
+  onInspector,
 }: {
   here: At;
   branch?: string;
   onFind: () => void;
+  inspector: boolean;
+  onInspector: () => void;
 }) {
   const end = useContext(ShellEnd);
   const short = here.repo.replace(/^github\.com\//, "");
@@ -418,7 +439,22 @@ function TopBar({
           <kbd className="bg-muted rounded border px-1.5 font-mono text-[10px] leading-4">⌘K</kbd>
         </button>
       </div>
-      <div className="flex shrink-0 items-center gap-1.5">{end}</div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {end}
+        <button
+          type="button"
+          onClick={onInspector}
+          title={`${inspector ? "Hide" : "Show"} the inspector (⌘J)`}
+          aria-label={`${inspector ? "Hide" : "Show"} the inspector`}
+          aria-pressed={inspector}
+          className={cn(
+            "text-muted-foreground hover:bg-accent hover:text-foreground hidden size-8 items-center justify-center rounded-md transition-colors xl:flex",
+            inspector && "text-foreground",
+          )}
+        >
+          <PanelRight className="size-4" />
+        </button>
+      </div>
     </header>
   );
 }
@@ -596,16 +632,10 @@ function Inspector({ here, route }: { here: At; route: CodeRoute }) {
     <div>
       {file ? (
         <FileFacts here={here} path={file} lines={route.view === "blob" ? route.lines : undefined} />
-      ) : route.view === "overview" ? (
+      ) : (
         <Suspense fallback={<Sec title="Lately"><Note>Loading…</Note></Sec>}>
           <OverviewSide here={here} path={path} />
         </Suspense>
-      ) : (
-        <Sec title="Inspector">
-          <p className="truncate font-mono text-[12.5px]" title={path || here.repo}>
-            {path || here.repo}
-          </p>
-        </Sec>
       )}
       <PathPulse here={here} path={path} />
     </div>
@@ -973,9 +1003,21 @@ const monthLine = (m: Month) =>
  *  marker at now. The design canvas's time bar (v19): a 150px label block, 38px bars, year segments, a Now
  *  chip. Moving through time needs the history the lake does not hold yet; until then the bar reads, it
  *  does not travel. */
+/** The narrowest year segment that still prints its year: four mono digits at 10.5px and the 4px inset. */
+const YEAR_LABEL_PX = 34;
+
 function TimeBar({ here, lens, file }: { here: At; lens: LensId; file: boolean }) {
   const { months, error } = useMonths(here, here.path);
   const [hover, setHover] = useState<Month | null>(null);
+  const [wide, setWide] = useState(0);
+  const barsRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = barsRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(([e]) => setWide(e.contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [months]);
   const years = useMemo(() => {
     const out: { y: number; n: number }[] = [];
     for (const m of months ?? []) {
@@ -1021,7 +1063,7 @@ function TimeBar({ here, lens, file }: { here: At; lens: LensId; file: boolean }
           <Play className="size-3.5 fill-current" />
         </button>
       </div>
-      <div className="relative flex min-w-0 flex-1 flex-col justify-end">
+      <div ref={barsRef} className="relative flex min-w-0 flex-1 flex-col justify-end">
         {months?.length && months.some((m) => m.commits) ? (
           <>
             <Bars months={months} height={38} onHover={setHover} />
@@ -1029,10 +1071,12 @@ function TimeBar({ here, lens, file }: { here: At; lens: LensId; file: boolean }
               {years.map(({ y, n }) => (
                 <span
                   key={y}
-                  className="text-muted-foreground min-w-0 truncate border-l pl-1 font-mono text-[10.5px] leading-4"
+                  title={String(y)}
+                  className="text-muted-foreground min-w-0 overflow-hidden border-l pl-1 font-mono text-[10.5px] leading-4 whitespace-nowrap"
                   style={{ flex: n }}
                 >
-                  {y}
+                  {/* A year too short for its label (a first or last part-year, or a narrow window) keeps its tick only. */}
+                  {(wide * n) / months.length >= YEAR_LABEL_PX ? y : null}
                 </span>
               ))}
             </div>
@@ -1239,8 +1283,28 @@ function GoToFile({ here, onClose }: { here: At; onClose: () => void }) {
   );
 }
 
+const INSPECTOR_KEY = "ahto.workbench.inspector";
+
+/** Whether the inspector is open (⌘J or its X toggles it). Kept per viewer in this browser; open by default. */
+function useInspectorOpen() {
+  const [open, setOpen] = useState(() => localStore()?.getItem(INSPECTOR_KEY) !== "0");
+  const toggle = useCallback(
+    () =>
+      setOpen((o) => {
+        try {
+          localStore()?.setItem(INSPECTOR_KEY, o ? "0" : "1");
+        } catch {
+          /* blocked site data: it stays as it is for this page only */
+        }
+        return !o;
+      }),
+    [],
+  );
+  return [open, toggle] as const;
+}
+
 /** Go to file on ⌘K, ⌘P or `t`, and a lens on ⌥1 to ⌥7, in the order of the rail. */
-function useWorkbenchKeys(go: (lens: LensId) => void) {
+function useWorkbenchKeys(go: (lens: LensId) => void, toggleInspector: () => void) {
   const [finding, setFinding] = useState(false);
   useEffect(() => {
     const typing = (t: EventTarget | null) =>
@@ -1257,6 +1321,11 @@ function useWorkbenchKeys(go: (lens: LensId) => void) {
         setFinding(true);
         return;
       }
+      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "j") {
+        e.preventDefault();
+        toggleInspector();
+        return;
+      }
       // ⌥ digits type characters on a Mac keyboard, so the physical key (code) is read.
       const n = e.altKey && !mod ? /^Digit([1-7])$/.exec(e.code) : null;
       if (n && !typing(e.target)) {
@@ -1266,7 +1335,7 @@ function useWorkbenchKeys(go: (lens: LensId) => void) {
     };
     addEventListener("keydown", on);
     return () => removeEventListener("keydown", on);
-  }, [go]);
+  }, [go, toggleInspector]);
   return {
     finding,
     open: useCallback(() => setFinding(true), []),
