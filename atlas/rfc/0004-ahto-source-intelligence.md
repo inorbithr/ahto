@@ -1538,7 +1538,9 @@ verified; the Phase 1 hostile-repository tests include a local target with such 
   and a warning says to use config instead.
 - `lake.git.credentials` is a list of `{host, username, password}` where `password` is the
   existing `adapters.Secret` (`env` or `file`). Nothing secret is stored in the config file.
-- Git gets credentials through `GIT_ASKPASS` set to the ahto binary itself, with
+- Replaced on 2026-11-24 by an inline credential helper, see
+  [Logins for private remotes](#logins-for-private-remotes-built-2026-11-24). The first plan was:
+  Git gets credentials through `GIT_ASKPASS` set to the ahto binary itself, with
   `AHTO_ASKPASS_MODE=1` and the values in `AHTO_ASKPASS_USERNAME` and
   `AHTO_ASKPASS_PASSWORD` in the child environment only. `entrypoint/main.go` checks
   `AHTO_ASKPASS_MODE` before `cli.Run`, prints the username for a `Username` prompt and the
@@ -2861,3 +2863,107 @@ Planning, before the build:
 11. Record in RFC 0003 that decision 8 is replaced by the owner's cgo decision of 2026-11-23,
     if the build change has not already done so.
 12. Phase 2, then 3, 4 and 5, each starting with a dated section in this RFC.
+
+## Logins for private remotes (built 2026-11-24)
+
+### Asked
+
+The owner (2026-11-24), after a crawl of a private GitHub repository over https failed:
+"we need to make sure that users can somehow get permissions for this from github or gitlab
+or any other place like enterprise customers that have their own git itself", then "give
+developers ways to do the login properly. This will be open sourced so please get real".
+
+### Found
+
+- The cause: ahto runs `git` with `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`,
+  `GIT_TERMINAL_PROMPT=0` and `-c credential.helper=` (see Isolation above). That shuts out
+  every way git normally finds an https login: the user's credential helpers, the keychain,
+  `gh auth setup-git` and the prompt. ssh still worked, because `SSH_AUTH_SOCK` is kept; the
+  same repository crawled over ssh (snapshot `ed1277af739e`, 187 commits).
+- The askpass plan above was never built (no `src/git/askpass.go`, no check in
+  `entrypoint/main.go`), and `lake.git.credentials` had no field to hold a login.
+- Every major host takes a token as the https password: GitHub and GitHub Enterprise (any
+  user name; `x-access-token` for app tokens), GitLab and self-managed GitLab (`oauth2`, or
+  `gitlab-ci-token` for `CI_JOB_TOKEN`), Gitea, Forgejo and Azure DevOps (any user name),
+  Bitbucket (`x-token-auth` for access tokens, or the account name with an API token). The
+  token variables are the ones `gh`, `glab` and the CI systems set: `GH_TOKEN`,
+  `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN` with `GH_HOST`,
+  `GITLAB_TOKEN` with `GITLAB_HOST`, `CI_JOB_TOKEN` with `CI_SERVER_HOST`. From the gh and glab
+  manuals and the hosts' token documentation as planned on 2026-11-24; only GitHub was
+  checked live.
+- `git credential fill` reads the user's helpers without a prompt when
+  `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never` and `credential.interactive=false` are set;
+  `git config --get-urlmatch credential.helper <url>` says first whether any helper is set.
+
+### Decided
+
+1. **Look for a login only when a remote asks.** A public remote never touches a helper, a
+   keychain or `gh`. The runner tries an https or http call without a login, and only when
+   git's stderr says a login is needed (401, 403, "Authentication failed", "could not read
+   Username", or "repository not found", which GitHub answers for a private repository)
+   does it search. The login that works is kept on the runner for the rest of the crawl.
+2. **The order:** the URL's userinfo; `lake.git.credentials` (longest matching path first);
+   then, unless `lake.git.local_logins: false`, the token variables, the user's git
+   credential helpers, `gh auth token --hostname H`, `glab config get token --host H`. Config
+   comes before the machine so a server's own setting wins; the URL comes first because it
+   is the most specific thing the user typed. A login the remote refuses is skipped and the
+   next one is tried; a refused login is never sent again on that runner.
+3. **An inline credential helper instead of askpass.** `-c credential.helper=<shell
+   function>` with the login in `AHTO_GIT_HOST`, `AHTO_GIT_USERNAME` and `AHTO_GIT_PASSWORD`
+   in the child's environment. Why: askpass answers any prompt, so a redirect to another host
+   would get the token; the helper answers only `get`, and only when git asks for the
+   remote's own host. It needs no re-entry into the ahto binary, and the token is still
+   never on a command line.
+4. **ahto never writes to a helper by itself** and never calls `git credential reject`: a
+   refused token stays where the user keeps it. Only `ahto login --with-token` writes, with
+   `git credential approve`, and only when a helper is set up; without one it says which to
+   set up (osxkeychain, manager, libsecret, store).
+5. **Errors say what was tried and how to fix it.** `*LoginError` lists each source with
+   what it gave ("none set", "not installed", "not signed in to H", "refused by the
+   remote"), then the ways to sign in: `gh auth login` or `glab auth login` for those hosts,
+   `ahto login --with-token`, a `lake.git.credentials` entry, and the ssh address. It wraps
+   git's error, so the exit code is kept. An ssh failure gets a hint for publickey, host key
+   and not-found errors.
+6. **Secrets from a command.** `adapters.Secret` gained `command` (the first line of its
+   output, 30 s timeout, its output never in an error), for vaults and password managers.
+   One of `env`, `file`, `command` is allowed.
+
+### Built
+
+- `src/git/login.go`: `Login` (its `String` and `GoString` leave the password out), the
+  sources, `Settings.Logins` (an iterator of what each source gave), `StoreLogin`,
+  `NeedsLogin`, `LoginError`, `LoginAdvice`, `sshHint`.
+- `src/git/runner.go`: `Run` searches on a login failure, under a lock so concurrent calls
+  share one search; `Command` adds the helper and the login's environment; `LoginSource`.
+- `src/git/settings.go`: `local_logins` (default true) and `credentials` entries of `{host,
+  path, username, password}`, validated. `src/git/env.go`: `Target` carries scheme, host,
+  path and URL user; `src/crawl/plan.go` passes them.
+- `cli/login.go`: `ahto login <host or URL>` prints a source and result table (never a
+  token); with a repository URL it also runs `ls-remote` and says which source the remote
+  took; `--with-token` keeps a token from stdin; `--username`.
+- README: a "Private repositories" section, the config keys, and a corrected Security note.
+
+### Proof (2026-11-24)
+
+- `src/git/login_test.go` serves a bare repository through git-http-backend behind basic
+  auth, with HOME, the global git config and PATH replaced so no login on the test machine
+  is read. Cases: no login (the error lists the sources), a config entry matched by host and
+  path, a refused config login followed by the `store` helper (the refused token is sent
+  once only), URL userinfo, a fake `gh`, every source refused (no token in the error), local
+  logins off, `StoreLogin` with and without a helper, a call that needs no login finds none;
+  plus the token variables per host, `NeedsLogin` and `Login` printing. `go test
+  ./src/git/... ./src/adapters/... ./src/crawl/... ./cli/...` and `mise run lint` pass.
+- On a Mac with Git 2.56.1: `ahto login https://github.com/peerdns/peerd` reported that the
+  private repository takes the login from the git credential helper, and `ahto crawl
+  --all-branches https://github.com/peerdns/peerd` reached the same snapshot
+  (`ed1277af739e`, 7 refs) as the ssh crawl.
+
+### Not built
+
+- OAuth device flow sign-in (`ahto login` opening a browser). `gh auth login` and
+  `glab auth login` already do this and ahto reads their tokens.
+- Client certificates (mTLS) and custom CA bundles for self-managed hosts; `http.sslCAInfo`
+  is not passed through yet.
+- Not verified against real GitLab, Bitbucket, Gitea or Azure DevOps servers; their user
+  names come from their documentation.
+- On Windows the inline helper needs the shell that Git for Windows ships; not tested there.
