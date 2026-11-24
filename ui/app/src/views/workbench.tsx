@@ -321,16 +321,15 @@ function Workbench({
           find={`Search ${shortName(repo)}`}
           onFind={keys.open}
           inspector={{ open: inspector, toggle: toggleInspector }}
-          explorer={{ open: explorer, toggle: toggleExplorer }}
         />
       }
       rail={rail}
       railLabel="Lenses"
       foot={[SETTINGS]}
-      explorer={explorer}
+      explorer={{ open: explorer, toggle: toggleExplorer }}
       left={
         <>
-          <div className="flex h-10 shrink-0 items-center gap-2 pr-1.5 pl-3.5">
+          <div className="flex h-10 shrink-0 items-center gap-2 px-3.5">
             <span className={EYEBROW}>Explorer</span>
             {commit ? (
               <span
@@ -341,18 +340,6 @@ function Workbench({
                   shortRef(at)}
               </span>
             ) : null}
-            <button
-              type="button"
-              onClick={toggleExplorer}
-              title="Hide the explorer (⌘B shows it again)"
-              aria-label="Hide the explorer"
-              className={cn(
-                "text-muted-foreground hover:bg-accent hover:text-foreground flex size-7 shrink-0 items-center justify-center rounded-md transition-colors",
-                !commit && "ml-auto",
-              )}
-            >
-              <PanelLeftClose className="size-4" />
-            </button>
           </div>
           <div className="min-h-0 flex-1 overflow-auto pb-2">
             {commit ? (
@@ -455,7 +442,7 @@ export function Shell({
   railLabel,
   foot,
   left,
-  explorer = true,
+  explorer,
   inspector,
   time,
   status,
@@ -469,10 +456,11 @@ export function Shell({
   foot: RailItem[];
   /** The default left panel; a page's LeftPanel replaces it. None: the panel shows only when claimed. */
   left?: ReactNode;
-  /** Whether the left panel is open (⌘B, the top bar's toggle or the Explorer's own button). Closed, it is
-   *  hidden whatever fills it, the default panel or a lens's; a lens's panel stays mounted, so it comes back
-   *  as it was. */
-  explorer?: boolean;
+  /** Whether the left panel is open, and its toggle (⌘B, or the button at the top of the rail, beside the
+   *  panel it shows; owner, 2026-11-24: in the top bar's far right it was "contra intuitive"). Closed, the panel
+   *  is hidden whatever fills it, the default panel or a lens's; a lens's panel stays mounted, so it comes back
+   *  as it was. None: always open, with no toggle. */
+  explorer?: { open: boolean; toggle: () => void };
   /** The inspector, opened and closed by the person (⌘J). None: it shows only when a page claims it. */
   inspector?: { open: boolean; toggle: () => void; content: ReactNode };
   time?: ReactNode;
@@ -489,7 +477,8 @@ export function Shell({
     [],
   );
   const slots = useMemo(() => ({ el: { left: leftEl, right: rightEl }, claim }), [leftEl, rightEl, claim]);
-  const showLeft = explorer && (!!left || claims.left > 0);
+  const hasLeft = !!left || claims.left > 0;
+  const showLeft = (explorer?.open ?? true) && hasLeft;
   const showRight = inspector ? inspector.open : claims.right > 0;
   return (
     <Slots.Provider value={slots}>
@@ -504,6 +493,23 @@ export function Shell({
           aria-label={railLabel}
           className={cn("bg-card flex min-h-0 flex-col items-center gap-1 overflow-y-auto border-r py-2.5 [scrollbar-width:none]", !!time && "row-span-2")}
         >
+          {explorer && hasLeft ? (
+            // Where the panel can show (lg and up), as the panel toggle sits in Xcode's and VS Code's sidebar edge.
+            <div className="hidden flex-col items-center gap-1 lg:flex">
+              <button
+                type="button"
+                onClick={explorer.toggle}
+                title={`${explorer.open ? "Hide" : "Show"} the explorer (⌘B)`}
+                aria-label={`${explorer.open ? "Hide" : "Show"} the explorer`}
+                aria-pressed={explorer.open}
+                data-explorer-toggle
+                className={cn(RAIL_LINK, explorer.open && "text-foreground")}
+              >
+                {explorer.open ? <PanelLeftClose /> : <PanelLeft />}
+              </button>
+              <hr className="my-1.5 w-6 shrink-0 border-t" />
+            </div>
+          ) : null}
           {rail.map((item) => (
             <Fragment key={item.href + item.label}>
               {item.divider ? <hr className="my-1.5 w-6 shrink-0 border-t" /> : null}
@@ -566,14 +572,11 @@ export function TopBar({
   find,
   onFind,
   inspector,
-  explorer,
 }: {
   picker: ReactNode;
   find: string;
   onFind: () => void;
   inspector?: { open: boolean; toggle: () => void };
-  /** The left panel's toggle (⌘B), shown where the panel can show (lg and up). */
-  explorer?: { open: boolean; toggle: () => void };
 }) {
   const end = useContext(ShellEnd);
   return (
@@ -604,21 +607,6 @@ export function TopBar({
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         {end}
-        {explorer ? (
-          <button
-            type="button"
-            onClick={explorer.toggle}
-            title={`${explorer.open ? "Hide" : "Show"} the explorer (⌘B)`}
-            aria-label={`${explorer.open ? "Hide" : "Show"} the explorer`}
-            aria-pressed={explorer.open}
-            className={cn(
-              "text-muted-foreground hover:bg-accent hover:text-foreground hidden size-8 items-center justify-center rounded-md transition-colors lg:flex",
-              explorer.open && "text-foreground",
-            )}
-          >
-            <PanelLeft className="size-4" />
-          </button>
-        ) : null}
         {inspector ? (
           <button
             type="button"

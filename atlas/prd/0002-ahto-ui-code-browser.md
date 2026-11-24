@@ -2056,6 +2056,44 @@ Tested (2026-11-24):
   email, the inspector the same, and no page errors.
 - The helper probe (59 checks) still passes.
 
+### Chunk 34: one scroller in Peek, and the explorer's toggle at the top of the rail (2026-11-24)
+
+Asked (the owner, 2026-11-24, with screenshots of the helper's Peek on solgo `ir/root_test.go`, the top
+bar's right end and the lens rail): "why are there 2 vertical sliders? (b) that left side panel ... should
+not be here but [beside the rail] it's really contra intuitive to have it like this really"
+
+Found (2026-11-24, the code and `peek-rail-probe.mjs`):
+- `Peek` (canvas.tsx), used by the helper and the inspector, drew a box that scrolled vertically with
+  two `pre`s inside: the line numbers, and the code with `overflow-x-auto`. A `pre` that scrolls one way
+  scrolls the other too. Stretched to the box's height, the code scrolled vertically on its own, so
+  there were two vertical bars and the numbers drifted out of step with their lines.
+- The explorer's toggle (`PanelLeft`, ⌘B) sat at the far right of the top bar beside Help, away from
+  the panel it shows. The explorer's header had a second hide button (`PanelLeftClose`).
+- The Code view's own source pane (`code-file.tsx`) keeps its numbers `sticky left-0` in one scroller.
+
+Decided:
+- Peek has one scroller for both directions, with the numbers pinned at the left as in the Code view.
+- The toggle goes at the top of the lens rail, above a divider, next to the panel it opens and closes
+  (as at the sidebar edge in Xcode and VS Code). It shows only where the panel can show (lg and up) and
+  only when the page has a panel. It shows `PanelLeftClose` when the panel is open and `PanelLeft` when
+  it is closed. The top bar and the explorer header no longer have one, so there is one toggle plus ⌘B.
+
+Built:
+- `canvas.tsx` `Peek`: an `overflow-auto overscroll-contain` box around a `w-max min-w-full` row. The
+  gutter is `sticky left-0` on a solid `bg-muted`.
+- `workbench.tsx`: `Shell`'s `explorer` prop is now `{ open, toggle }`, and Shell draws the toggle in
+  the rail. `TopBar` no longer takes `explorer`. The explorer header's hide button is gone.
+
+Tested (2026-11-24):
+- tsc is clean and 149 unit tests pass (`ui:check`). `keel-check` passes.
+- `peek-rail-probe.mjs` at 1440 dark and 390 light (24 checks), all passing:
+  - Peek: one vertical scroller; 44 numbers for 44 lines; numbers level with their lines, still level
+    after scrolling down, and pinned at the left after scrolling sideways.
+  - Explorer: no toggle in the top bar. At 1440 the toggle is first in the rail, and two clicks hide
+    the panel and show it again. On a phone there is no toggle.
+  - No page errors.
+- The helper, canvas and signature probes still pass.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -2406,3 +2444,4 @@ move into Settings.
 - 2026-11-24, chunk 31: clicking a node on the canvas opens a helper beside it (a bottom sheet on a phone) with what the lake knows (kind, exported, lines, signature, doc, called by / calls / outside) and what to do (Open code, Peek, Callers, Calls, Both, Copy name and path, Fit, Fold, Remove); Esc or X hides it, a click or right-click brings it back; caller and callee building and call loading are shared with the inspector. 147 unit tests, the helper probe (59 checks) and the canvas probe pass in dark desktop and light phone.
 - 2026-11-24, chunk 32: opening a folder on the canvas puts its subfolders on the board as well as its files, so a repository whose root holds only folders (golang/example) is no longer a few unlinked files; 148 unit tests and the probes pass.
 - 2026-11-24, chunk 33: a long signature in the helper and the inspector shows one parameter per line (name, then muted type; on a phone the type goes under its name) with its result, with no clamp and no scroll inside the box; short ones stay on one line. 149 unit tests, the signature probe (25 checks) and the helper probe pass in dark desktop and light phone.
+- 2026-11-24, chunk 34: the helper's and inspector's Peek scrolls in one box (one vertical bar), with the line numbers pinned at the left and level with their lines; the explorer's toggle moved from the top bar's far right to the top of the lens rail, beside the panel, and the explorer header's duplicate hide button is gone. 149 unit tests, keel-check, the new peek-and-rail probe (24 checks) and the helper, canvas and signature probes pass in dark desktop and light phone.

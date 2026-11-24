@@ -2084,11 +2084,16 @@ function Peek({ repo, commit, path, from, to, max, box = "max-h-80" }: { repo: s
   if (!slice) return <p className="text-muted-foreground">This file is binary or too big to show here. Open it in Code.</p>;
   return (
     <>
-      <div className={cn("bg-muted/40 flex overflow-y-auto rounded-md border font-mono text-[11.5px] leading-[1.55]", box)} data-peek>
-        <pre aria-hidden className="text-muted-foreground shrink-0 border-r px-2 py-1.5 text-right select-none">{nums}</pre>
-        <pre className="min-w-0 flex-1 overflow-x-auto px-2.5 py-1.5">
-          <CodeText text={slice.text} lang={fileLang(path)} />
-        </pre>
+      {/* One box scrolls both ways: the numbers are pinned at the left edge, so they stay level with their lines
+          and in sight when a long line scrolls (owner, 2026-11-24: the code scrolled in its own box inside the
+          outer one, two vertical bars, the numbers out of step). */}
+      <div className={cn("bg-muted/40 overflow-auto overscroll-contain rounded-md border font-mono text-[11.5px] leading-[1.55]", box)} data-peek>
+        <div className="flex w-max min-w-full">
+          <pre aria-hidden className="bg-muted text-muted-foreground sticky left-0 z-[1] shrink-0 border-r px-2 py-1.5 text-right select-none">{nums}</pre>
+          <pre className="flex-1 px-2.5 py-1.5">
+            <CodeText text={slice.text} lang={fileLang(path)} />
+          </pre>
+        </div>
       </div>
       {slice.cut ? (
         <p className="text-muted-foreground mt-1.5 text-[11.5px]">
