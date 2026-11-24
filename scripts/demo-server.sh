@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# demo-server.sh sets up a read-only ahto demo on a fresh Ubuntu server, as root:
+# ahto serves the lake on 127.0.0.1:8080, Caddy serves the UI and sends /api/* to ahto,
+# ufw lets in ssh, http and https only. Run it again after a change; it overwrites its own
+# files. It expects the binary at /usr/local/bin/ahto and the built UI in /opt/ahto/ui
+# (atlas/studies/0007-demo-server.md).
+#
+#   scripts/demo-server.sh            # set up and (re)start
+#   DOMAIN=demo.example.org scripts/demo-server.sh   # Caddy gets a certificate for it
+set -euo pipefail
+
+[[ $(id -u) == 0 ]] || { echo "run as root" >&2; exit 1; }
+command -v ahto >/dev/null || { echo "no /usr/local/bin/ahto" >&2; exit 1; }
+site=${DOMAIN:-:80}
+
+apt-get install -y -qq caddy ufw git >/dev/null
+
+id ahto >/dev/null 2>&1 || useradd --system --home-dir /var/lib/ahto --create-home --shell /usr/sbin/nologin ahto
+install -d -o ahto -g ahto /var/lib/ahto/lake
+install -d /etc/ahto
+
+# Read-only: every rpc that changes the lake or runs code is denied, so it does not exist
+# on any surface. Public mode keeps DuckDB's error text to itself.
+cat >/etc/ahto/ahto.yaml <<'EOF'
+public: true
+log:
+  format: json
+lake:
+  dir: /var/lib/ahto/lake
+  lock_timeout: 6h
+  sync_interval: 1h
+  git:
+    allow_local: false
+    local_logins: false
+protocol:
+  listen: 127.0.0.1:8080
+  allow_remote: false
+  rpcs:
+    deny:
+      - source.AddRepository
+      - source.SyncRepository
+      - source.RemoveRepository
+      - source.SetSyncSchedule
+      - function.Add
+      - function.Remove
+      - function.Call
+EOF
+
+cat >/etc/systemd/system/ahto.service <<'EOF'
+[Unit]
+Description=ahto gateway (read-only demo)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ahto
+Group=ahto
+Environment=AHTO_ENV=production
+ExecStart=/usr/local/bin/ahto --config /etc/ahto/ahto.yaml serve
+Restart=always
+RestartSec=2
+MemoryMax=10G
+CPUWeight=50
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/ahto
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat >/etc/caddy/Caddyfile <<EOF
+$site {
+	encode zstd gzip
+	handle_path /api/* {
+		reverse_proxy 127.0.0.1:8080
+	}
+	handle {
+		root * /opt/ahto/ui
+		try_files {path} /index.html
+		file_server
+	}
+}
+EOF
+
+ufw allow OpenSSH >/dev/null
+ufw allow 80/tcp >/dev/null
+ufw allow 443/tcp >/dev/null
+ufw --force enable >/dev/null
+
+systemctl daemon-reload
+systemctl enable --now ahto >/dev/null
+systemctl restart ahto
+caddy validate --config /etc/caddy/Caddyfile >/dev/null
+systemctl enable caddy >/dev/null
+systemctl reload-or-restart caddy
+echo "ahto and caddy are up on $site"
