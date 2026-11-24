@@ -929,3 +929,143 @@ upstream.
 
 - Streaming job progress (clients poll for now).
 - CLI parity for sync and schedule (`ahto repo sync` and `ahto repo schedule`).
+
+## Built: one search over files, symbols, commits, people and code (2026-11-24)
+
+### Asked
+
+The workbench (ahto-ui) asked on 2026-11-24 for one search the UI can call while someone
+types:
+
+- `GET /v1/source/search`, matching every word of the text, ignoring case;
+- in one repository or all of them, for some kinds or all: files, symbols, commits, people
+  and lines of code;
+- up to a limit per kind (8 by default, 100 at most), and how many there are in all;
+- ranked exact, then prefix, then the start of a word, then anywhere; commits newest first;
+- each hit names its repository and commit;
+- people by name only, never an email;
+- lines of code with their path, line number, text and where the words matched;
+- well under 200 ms.
+
+### What existed (read 2026-11-24)
+
+- `FindFiles` (`src/query/find.go`, rpc `FindFiles`) finds files whose path holds the text
+  as one string, at any commit, in path order, with no rank.
+- `filesOf` gives the files of a tree; `chain` gives the first-parent history of a head;
+  `touching` gives the commits of that history with their authors. Search reuses all
+  three.
+- The `symbols` table comes from the parse step, so symbols are searchable only after
+  `syncer.Refresh` has run.
+- `blob_contents` only holds the files of the first crawl, so it cannot answer "which lines
+  hold this" for the current head.
+
+### Decided, and why
+
+- **One rpc, one group per kind.** The groups come in the order of `SearchKind`. Each says
+  its `total`, and `more` when that total is only a lower bound (git grep stopped early).
+- **Where it looks.** Each repository's default branch at its last snapshot: files and
+  symbols of its tree, commits and authors of its first-parent history.
+- **Rank.** `RankExact` 0, `RankPrefix` 1, `RankWord` 2, `RankAny` 3. A file is ranked on
+  its base name, a symbol on its name (or `container.name`), a person on their name.
+  The start of a word is after a character that is not a letter or a digit, or a step
+  from lower to upper case, so `conn` is a word start in `openConn` (`query.WordStart`).
+  - Commits are not ranked by words: a single word of 4 hex digits or more that starts a
+    commit id ranks that commit first. The rest are newest first.
+  - Lines of code are `RankWord` when every word starts a word in the line, `RankAny`
+    otherwise, then in path and line order.
+  - Across repositories, hits of one kind are merged by rank, then by their place in each
+    repository's answer, then by repository.
+- **No emails.** `SearchPeople` matches and groups by `author_name` only. Neither
+  `PersonHit` nor `CommitHit` has an email field, so a search cannot find or show anyone
+  by email. A line of code can still hold an email that is written in the repository's
+  own files; that text is already what `GetFile` shows.
+- **Code comes from git grep on the mirror** (`git.Runner.Grep`): fixed strings, ignoring
+  case, every word on the same line (`--and`), text files only (`-I`).
+  - It reads at most 1000 lines per repository, and runs at most 150 ms per repository.
+    Past either, the group answers what it found with `more` set.
+  - Each hit carries at most 400 code points of the line, around the first match, and
+    says `cut` when it was shortened. Ranges are in code points, end excluded, merged
+    where they touch. Invalid UTF-8 becomes U+FFFD before ranges are counted.
+- **Speed.**
+  - Each (repository, kind) runs as its own part, with up to 8 at once.
+  - The code matchers are compiled once per search, not per line, and only the lines that
+    are returned are built into hits.
+  - An answer is cached per snapshot like the other reads, except an answer git grep cut
+    short.
+- **Errors.** With one repository, any error fails the call. With all repositories, a
+  repository that fails is logged and left out, so one broken mirror does not hide the
+  rest.
+- **Limits.** A limit above 100 or below 0, or `SEARCH_KIND_UNSPECIFIED`, is refused (400).
+  An unknown repository is 404. Text with no words answers empty groups.
+
+### The rpc and route
+
+| Rpc | Route |
+|---|---|
+| `Search` | `GET /v1/source/search?text=&repo=&kinds=SEARCH_KIND_FILE&kinds=...&limit=` |
+
+- Messages: `SearchRequest`, `SearchResponse`, `SearchGroup` and `SearchHit`.
+- `SearchHit` carries `repo`, `commit` and one of `file`, `symbol`, `commit_hit`, `person`
+  and `code`.
+- Hit messages: `FileHit`, `SymbolHit`, `CommitHit`, `PersonHit`, `CodeHit` and
+  `TextRange`.
+
+### Measured (2026-11-24, the local lake of 2 repositories, Apple M4 Pro)
+
+- Before the parts ran in parallel, "e" took 234 ms and "a" 200 ms. Most of that was the
+  code kind (167 ms), which compiled a regexp for every line.
+- After the change, every cold search took 25 to 48 ms. The texts were e, a, i, o, func,
+  error, http, readme, "main test", context.Context and zzqqxx. A warm (cached) search
+  took 0.8 ms.
+- The counts did not change. For "e": FILE 84, SYMBOL 245, COMMIT 144, PERSON 17, CODE
+  1865 or more.
+- No author name in PERSON or COMMIT held an "@" for the texts e, a, com and gmail.
+
+### Files
+
+- New:
+  - `src/query/search.go`: `Words`, `WordStart`, the ranks, `SearchFiles`,
+    `SearchSymbols`, `SearchCommits` and `SearchPeople`;
+  - `src/git/grep.go`: `Runner.Grep`;
+  - `src/source/search.go`: the rpc, the parts, the merge and the code matcher;
+  - `src/source/search_test.go`.
+- Changed:
+  - `proto/ahto/source/v1/source.proto`, with the generated code;
+  - `src/source/source_test.go`: `serveLake` split so a test can serve a lake it parsed;
+  - `cli/cli_test.go`: the tool list.
+
+### Duplicates
+
+- `FindFiles` and `SearchFiles` both find files by path. They are not folded:
+  - `FindFiles` is a public rpc that matches the whole text as one string at any commit,
+    in path order;
+  - `SearchFiles` matches words at the head, ranked.
+  - Both already share `filesOf`. If `FindFiles` moves to word matching later, it should
+    call `SearchFiles`.
+- The first draft built code hits with a regexp per line, in its own function. That is now
+  the one `codeMatcher`.
+
+### Tests
+
+- `src/source/search_test.go` (`TestSearch`) uses a fixture of 4 commits by 3 authors with
+  emails, crawled, refreshed and served through the REST gateway:
+  - every kind, ranked: the file, symbol, commit, person and code groups, their totals,
+    and that the code lines equal what git grep finds;
+  - several words, chosen kinds, and the limit with `total`;
+  - no email anywhere in the answer, for texts that match the emails;
+  - a long line with non-ASCII text cut around its match, with ranges that point at the
+    match;
+  - the refusals: limit 101 or -1 and `SEARCH_KIND_UNSPECIFIED` (400), and an unknown
+    repository (404).
+- `TestCodeMatcher`: word starts across upper case non-ASCII letters, and invalid UTF-8.
+- On 2026-11-24, `mise run lint`, `lint:plain`, `test` and `test:plain` passed. `mise run
+  ci` fails only on `vuln`: GO-2026-6278, gorilla/websocket through the DuckDB driver,
+  which was already open.
+- The direct Go modules were checked against the proxy at 2026-11-24T11:17Z, and none had
+  an update.
+
+### Not built yet
+
+- Code search reads the head only; there is no search at another commit or branch.
+- No highlight ranges for file, symbol, commit or person hits; the UI marks those itself.
+- No regex or exact-phrase search.

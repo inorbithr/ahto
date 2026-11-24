@@ -192,7 +192,7 @@ func TestProtocolSection(t *testing.T) {
 	if got := strings.Join(names, ","); table.Server.Name != "ahto" || table.Server.Version != "test" || got != "base_check_update:,base_get_info:,base_list_services:,base_ping:Ping,"+
 		"source_add_repository:,source_find_files:,source_get_activity:,source_get_blame:,source_get_commit:,source_get_file:,source_get_sync_job:,source_get_syntax:,source_get_tree:,source_get_upkeep:,"+
 		"source_list_authors:,source_list_file_stats:,source_list_history:,source_list_repositories:,source_list_sync_jobs:,source_remove_repository:,source_resolve:,source_run_query:,"+
-		"source_set_sync_schedule:,source_sync_repository:,source_watch_snapshots:" {
+		"source_search:,source_set_sync_schedule:,source_sync_repository:,source_watch_snapshots:" {
 		t.Errorf("table: %+v, tools %s", table.Server, got)
 	}
 

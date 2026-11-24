@@ -6,8 +6,8 @@ syntax = "proto3";
 // job at a time, in the background, each sync as the repository's last crawl ran, and a
 // sync interval per repository that the server keeps while it runs.
 //
-// Every read rpc but ListRepositories, Resolve, GetUpkeep, RunQuery and WatchSnapshots takes a
-// full commit id, so its answer never changes: over REST it carries
+// Every read rpc but ListRepositories, Resolve, GetUpkeep, Search, RunQuery and
+// WatchSnapshots takes a full commit id, so its answer never changes: over REST it carries
 // `Cache-Control: public, max-age=31536000, immutable` and an ETag. Resolve turns a
 // branch, tag or HEAD into that commit id. File bytes are at /raw/v1/<repo>/blob/<oid>,
 // and the full answers of FindFiles, GetActivity, ListFileStats and RunQuery are Arrow
@@ -104,6 +104,16 @@ service SourceService {
   // moment, so it carries no immutable cache headers.
   rpc GetUpkeep(GetUpkeepRequest) returns (GetUpkeepResponse) {
     option (google.api.http) = {get: "/v1/source/upkeep"};
+  }
+
+  // Finds files, symbols, commits, people and lines of code that hold every word of a
+  // text, ignoring case, in one repository or in all of them. It reads each repository's
+  // default branch at its last snapshot: the files, the symbols and the lines of its tree,
+  // and the commits and authors of its first-parent history. It answers one group per
+  // kind, best first. People carry no email. Its answer changes with each crawl, so it
+  // carries no immutable cache headers.
+  rpc Search(SearchRequest) returns (SearchResponse) {
+    option (google.api.http) = {get: "/v1/source/search"};
   }
 
   // Runs one read-only SELECT (or WITH) statement over the views of the lake, one per
@@ -773,6 +783,132 @@ message GetUpkeepResponse {
   int32 authors = 4;
   // The moment measured from.
   google.protobuf.Timestamp as_of = 5;
+}
+
+// SearchKind is what Search finds.
+enum SearchKind {
+  SEARCH_KIND_UNSPECIFIED = 0;
+  // A file whose path holds the words.
+  SEARCH_KIND_FILE = 1;
+  // A declared symbol (a function, method, type, constant, variable or field) whose
+  // name, or container.name, holds the words.
+  SEARCH_KIND_SYMBOL = 2;
+  // A commit whose message holds the words, or whose id starts with the text.
+  SEARCH_KIND_COMMIT = 3;
+  // An author whose name holds the words.
+  SEARCH_KIND_PERSON = 4;
+  // A line of a text file that holds every word.
+  SEARCH_KIND_CODE = 5;
+}
+
+// SearchRequest is the input of Search.
+message SearchRequest {
+  // The words to find, separated by spaces, ignoring case. Every word must match. An empty
+  // text finds nothing.
+  string text = 1;
+  // The repository id or name. Empty searches every repository of the lake.
+  string repo = 2;
+  // The kinds to find. Empty finds every kind.
+  repeated SearchKind kinds = 3;
+  // The most hits of each kind: 8 when 0, at most 100.
+  int32 limit = 4;
+}
+
+// SearchResponse is the output of Search.
+message SearchResponse {
+  // One group per kind asked for, in the order of SearchKind.
+  repeated SearchGroup groups = 1;
+}
+
+// SearchGroup is the hits of one kind.
+message SearchGroup {
+  SearchKind kind = 1;
+  // How many hits there are in all. When more is true it is a lower bound: the search
+  // stopped counting.
+  int64 total = 2;
+  bool more = 3;
+  // The first hits, best first. A name is ranked by how the text matches it: the whole
+  // name, then its start, then the start of a word in it, then anywhere. Commits are
+  // newest first after a commit whose id starts with the text.
+  repeated SearchHit hits = 4;
+}
+
+// SearchHit is one thing Search found.
+message SearchHit {
+  // The repository's display name, such as "github.com/golang/go".
+  string repo = 1;
+  // The commit searched: the head of the default branch, a full id.
+  string commit = 2;
+  oneof hit {
+    FileHit file = 3;
+    SymbolHit symbol = 4;
+    CommitHit commit_hit = 5;
+    PersonHit person = 6;
+    CodeHit code = 7;
+  }
+}
+
+// FileHit is a file Search found.
+message FileHit {
+  // The full path.
+  string path = 1;
+  // The go-enry language, when known.
+  string language = 2;
+}
+
+// SymbolHit is a symbol Search found.
+message SymbolHit {
+  // The declared name.
+  string name = 1;
+  // function, method, type, interface, struct, constant, variable, field or
+  // interface_method.
+  string kind = 2;
+  // The receiver type of a method, the type of a field; empty otherwise.
+  string container = 3;
+  // The file it is declared in, and the line of its declaration, from 1.
+  string path = 4;
+  int32 start_line = 5;
+  // The parameters and results of a function or method, as written.
+  string signature = 6;
+}
+
+// CommitHit is a commit Search found.
+message CommitHit {
+  // The full commit id.
+  string oid = 1;
+  // The first line of the message.
+  string subject = 2;
+  string author_name = 3;
+  google.protobuf.Timestamp author_time = 4;
+}
+
+// PersonHit is an author Search found, by name. It never carries an email.
+message PersonHit {
+  string name = 1;
+  // How many first-parent commits of the default branch they authored.
+  int64 commits = 2;
+  // The author time of the last of them.
+  google.protobuf.Timestamp last_time = 3;
+}
+
+// CodeHit is a line of a file Search found.
+message CodeHit {
+  // The file, and the line, from 1.
+  string path = 1;
+  int32 line = 2;
+  // The line, without its line ending. A line longer than 400 characters is cut to the
+  // 400 around the first match, and cut says so.
+  string text = 3;
+  bool cut = 4;
+  // Where the words are in text, in Unicode code points (not bytes, not UTF-16 units),
+  // in order.
+  repeated TextRange ranges = 5;
+}
+
+// TextRange is a span of a text: from start, end excluded.
+message TextRange {
+  int32 start = 1;
+  int32 end = 2;
 }
 
 // RunQueryRequest is the input of RunQuery.

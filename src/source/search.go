@@ -1,0 +1,383 @@
+package source
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/0x19/ahto/src/git"
+	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
+	"github.com/0x19/ahto/src/query"
+)
+
+const (
+	// searchLimit and searchMaxLimit bound the hits of each kind.
+	searchLimit    = 8
+	searchMaxLimit = 100
+	// grepLines is the most lines git grep reads in one repository. More than that and the
+	// group says there are more.
+	grepLines = 1000
+	// grepBudget is how long git grep may run in one repository. The UI searches while
+	// someone types, so a slow grep answers what it found and says there is more.
+	grepBudget = 150 * time.Millisecond
+	// codeWidth is the most code points of a line a CodeHit carries.
+	codeWidth = 400
+)
+
+// searchKinds are every kind, in the order of SearchKind.
+var searchKinds = []sourcev1.SearchKind{
+	sourcev1.SearchKind_SEARCH_KIND_FILE, sourcev1.SearchKind_SEARCH_KIND_SYMBOL, sourcev1.SearchKind_SEARCH_KIND_COMMIT,
+	sourcev1.SearchKind_SEARCH_KIND_PERSON, sourcev1.SearchKind_SEARCH_KIND_CODE,
+}
+
+// found is one hit of one repository before the repositories are merged: rank, then pos
+// (its place in its repository's answer, or minus its author time for a commit).
+type found struct {
+	rank int
+	pos  int64
+	repo int
+	hit  *sourcev1.SearchHit
+}
+
+// group is what one kind found so far across repositories.
+type group struct {
+	total int64
+	more  bool
+	hits  []found
+}
+
+// Search finds what holds every word of the text in one repository or in all of them. It
+// is cached per snapshot like the other reads, except an answer git grep cut short.
+func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sourcev1.SearchResponse, error) {
+	limit := int(req.GetLimit())
+	if limit < 0 || limit > searchMaxLimit {
+		return nil, status.Errorf(codes.InvalidArgument, "limit %d is outside 0 to %d", limit, searchMaxLimit)
+	}
+	if limit == 0 {
+		limit = searchLimit
+	}
+	kinds := searchKinds
+	if len(req.GetKinds()) > 0 {
+		kinds = nil
+		for _, k := range searchKinds {
+			if slices.Contains(req.GetKinds(), k) {
+				kinds = append(kinds, k)
+			}
+		}
+		for _, k := range req.GetKinds() {
+			if !slices.Contains(searchKinds, k) {
+				return nil, status.Errorf(codes.InvalidArgument, "kind %s is not one Search finds", k)
+			}
+		}
+	}
+	words := query.Words(req.GetText())
+	empty := func() *sourcev1.SearchResponse {
+		out := &sourcev1.SearchResponse{}
+		for _, k := range kinds {
+			out.Groups = append(out.Groups, &sourcev1.SearchGroup{Kind: k})
+		}
+		return out
+	}
+	st, release, err := s.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	var repos []*query.Repo
+	if req.GetRepo() != "" {
+		r, err := st.repo(req.GetRepo())
+		if err != nil {
+			return nil, err
+		}
+		repos = []*query.Repo{r}
+	} else {
+		for _, row := range st.live {
+			if r, ok := st.repos[row.RepoID]; ok {
+				repos = append(repos, r)
+			}
+		}
+	}
+	if len(words) == 0 {
+		return empty(), nil
+	}
+	key, err := proto.MarshalOptions{Deterministic: true}.Marshal(req)
+	if err != nil {
+		return nil, grpcError(err)
+	}
+	k := "Search\x00" + string(key)
+	if v, ok := st.cache.get(k); ok {
+		return v.(*sourcev1.SearchResponse), nil
+	}
+	parts, err := s.searchParts(ctx, st, repos, words, kinds, limit)
+	if err != nil {
+		return nil, err
+	}
+	groups := map[sourcev1.SearchKind]*group{}
+	for _, kind := range kinds {
+		groups[kind] = &group{}
+	}
+	cut := false
+	for _, p := range parts {
+		g := groups[p.kind]
+		g.total += p.total
+		g.more = g.more || p.more
+		g.hits = append(g.hits, p.hits...)
+		cut = cut || p.short
+	}
+	out := &sourcev1.SearchResponse{}
+	for _, kind := range kinds {
+		g := groups[kind]
+		slices.SortStableFunc(g.hits, func(a, b found) int {
+			return cmp.Or(cmp.Compare(a.rank, b.rank), cmp.Compare(a.pos, b.pos), cmp.Compare(a.repo, b.repo))
+		})
+		sg := &sourcev1.SearchGroup{Kind: kind, Total: g.total, More: g.more}
+		for _, f := range g.hits[:min(limit, len(g.hits))] {
+			sg.Hits = append(sg.Hits, f.hit)
+		}
+		out.Groups = append(out.Groups, sg)
+	}
+	if !cut {
+		st.cache.add(k, out)
+	}
+	return out, nil
+}
+
+// searchWorkers is how many parts of a search (one kind in one repository) run at once.
+const searchWorkers = 8
+
+// part is what one kind found in one repository: short says git grep was cut short by
+// grepBudget.
+type part struct {
+	kind        sourcev1.SearchKind
+	repo        int
+	total       int64
+	more, short bool
+	hits        []found
+	err         error
+}
+
+// searchParts runs every kind in every repository at once, at most searchWorkers at a
+// time. In a search of all repositories one that cannot answer is left out; with one
+// repository, or once ctx ends, its error is the answer.
+func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo, words []string, kinds []sourcev1.SearchKind, limit int) ([]part, error) {
+	m := newCodeMatcher(words)
+	parts := make([]part, 0, len(repos)*len(kinds))
+	heads := make([]git.OID, len(repos))
+	failed := map[int]error{}
+	for i, r := range repos {
+		head, err := r.Head(ctx, "commit")
+		if err != nil {
+			failed[i] = err
+			continue
+		}
+		heads[i] = head
+		for _, kind := range kinds {
+			parts = append(parts, part{kind: kind, repo: i})
+		}
+	}
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, searchWorkers)
+	for i := range parts {
+		wg.Go(func() {
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			p := &parts[i]
+			p.err = s.searchPart(ctx, st, repos[p.repo], heads[p.repo], words, m, limit, p)
+		})
+	}
+	wg.Wait()
+	for _, p := range parts {
+		if p.err != nil && failed[p.repo] == nil {
+			failed[p.repo] = p.err
+		}
+	}
+	for i, err := range failed {
+		if ctx.Err() != nil || len(repos) == 1 {
+			return nil, grpcError(err)
+		}
+		// One repository that cannot answer does not fail a search of all of them.
+		s.logger.Warn().Err(err).Str("repo", repos[i].Row.RepoID).Msg("source: search skipped a repository")
+	}
+	return slices.DeleteFunc(parts, func(p part) bool { return failed[p.repo] != nil }), nil
+}
+
+// searchPart fills p with what p.kind finds in r's head.
+func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head git.OID, words []string, m *codeMatcher, limit int, p *part) error {
+	name, commit := r.Row.DisplayName, string(head)
+	add := func(rank int, pos int64, hit *sourcev1.SearchHit) {
+		hit.Repo, hit.Commit = name, commit
+		p.hits = append(p.hits, found{rank: rank, pos: pos, repo: p.repo, hit: hit})
+	}
+	switch p.kind {
+	case sourcev1.SearchKind_SEARCH_KIND_FILE:
+		hits, total, err := r.SearchFiles(ctx, head, words, limit)
+		if err != nil {
+			return err
+		}
+		p.total = total
+		for i, h := range hits {
+			add(h.Rank, int64(i), &sourcev1.SearchHit{Hit: &sourcev1.SearchHit_File{File: &sourcev1.FileHit{
+				Path: h.Path, Language: deref(h.Language)}}})
+		}
+	case sourcev1.SearchKind_SEARCH_KIND_SYMBOL:
+		hits, total, err := r.SearchSymbols(ctx, head, words, limit)
+		if err != nil {
+			return err
+		}
+		p.total = total
+		for i, h := range hits {
+			add(h.Rank, int64(i), &sourcev1.SearchHit{Hit: &sourcev1.SearchHit_Symbol{Symbol: &sourcev1.SymbolHit{
+				Name: h.Name, Kind: h.Kind, Container: deref(h.Container), Path: h.Path, StartLine: clamp32(int(h.StartLine)),
+				Signature: deref(h.Signature)}}})
+		}
+	case sourcev1.SearchKind_SEARCH_KIND_COMMIT:
+		hits, total, err := r.SearchCommits(ctx, head, words, limit)
+		if err != nil {
+			return err
+		}
+		p.total = total
+		for _, h := range hits {
+			var ts int64
+			if h.AuthorTS != nil {
+				ts = *h.AuthorTS
+			}
+			add(h.Rank, -ts, &sourcev1.SearchHit{Hit: &sourcev1.SearchHit_CommitHit{CommitHit: &sourcev1.CommitHit{
+				Oid: h.OID, Subject: deref(h.Subject), AuthorName: deref(h.Author), AuthorTime: unixTime(h.AuthorTS)}}})
+		}
+	case sourcev1.SearchKind_SEARCH_KIND_PERSON:
+		hits, total, err := r.SearchPeople(ctx, head, words, limit)
+		if err != nil {
+			return err
+		}
+		p.total = total
+		for i, h := range hits {
+			add(h.Rank, int64(i), &sourcev1.SearchHit{Hit: &sourcev1.SearchHit_Person{Person: &sourcev1.PersonHit{
+				Name: h.Name, Commits: h.Commits, LastTime: unixTime(h.LastTS)}}})
+		}
+	case sourcev1.SearchKind_SEARCH_KIND_CODE:
+		lines, more, short, err := s.grep(ctx, st, r, head, words)
+		if err != nil {
+			return err
+		}
+		p.total, p.more, p.short = int64(len(lines)), more, short
+		// Every line is ranked; only the best limit are cut and marked, as no more of
+		// this repository can be in the answer.
+		type ranked struct {
+			rank, pos int
+		}
+		order := make([]ranked, len(lines))
+		for i, l := range lines {
+			order[i] = ranked{m.rank(l.Text), i}
+		}
+		slices.SortStableFunc(order, func(a, b ranked) int { return cmp.Compare(a.rank, b.rank) })
+		for _, o := range order[:min(limit, len(order))] {
+			add(o.rank, int64(o.pos), &sourcev1.SearchHit{Hit: &sourcev1.SearchHit_Code{Code: m.hit(lines[o.pos])}})
+		}
+	}
+	return nil
+}
+
+// grep runs git grep on r's mirror within grepBudget. more says there are more lines than
+// it returned; short says that is because the budget ran out.
+func (s *Server) grep(ctx context.Context, st *state, r *query.Repo, head git.OID, words []string) (lines []git.GrepLine, more, short bool, err error) {
+	dir, err := st.lake.MirrorDir(r.Row.RepoID)
+	if err != nil {
+		return nil, false, false, err
+	}
+	gctx, cancel := context.WithTimeout(ctx, grepBudget)
+	defer cancel()
+	lines, full, err := s.runner.Grep(gctx, dir, head, words, grepLines)
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return nil, false, false, ctx.Err()
+	case err != nil && errors.Is(gctx.Err(), context.DeadlineExceeded):
+		return lines, true, true, nil
+	case err != nil:
+		// The git error names the mirror's directory: the log has it, the client not.
+		s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: git grep failed")
+		return nil, false, false, status.Errorf(codes.Internal, "git grep of %s failed on the mirror", r.Row.DisplayName)
+	}
+	return lines, full, false, nil
+}
+
+// codeMatcher finds the words of a search in the lines git grep found, compiled once
+// per search.
+type codeMatcher struct {
+	starts, words []*regexp.Regexp
+}
+
+func newCodeMatcher(words []string) *codeMatcher {
+	m := &codeMatcher{}
+	for _, w := range words {
+		m.starts = append(m.starts, regexp.MustCompile(query.WordStart(w)))
+		m.words = append(m.words, regexp.MustCompile(`(?i)`+regexp.QuoteMeta(w)))
+	}
+	return m
+}
+
+// rank is RankWord when every word starts a word of text, RankAny otherwise.
+func (m *codeMatcher) rank(text string) int {
+	for _, re := range m.starts {
+		if !re.MatchString(text) {
+			return query.RankAny
+		}
+	}
+	return query.RankWord
+}
+
+// hit is a line git grep found, with the ranges of the words in code points, cut to
+// codeWidth code points around the first match.
+func (m *codeMatcher) hit(l git.GrepLine) *sourcev1.CodeHit {
+	text := strings.ToValidUTF8(l.Text, "\uFFFD")
+	var ranges [][2]int
+	for _, re := range m.words {
+		for _, x := range re.FindAllStringIndex(text, -1) {
+			ranges = append(ranges, [2]int{utf8.RuneCountInString(text[:x[0]]), utf8.RuneCountInString(text[:x[1]])})
+		}
+	}
+	ranges = mergeRanges(ranges)
+	hit := &sourcev1.CodeHit{Path: strings.ToValidUTF8(l.Path, "\uFFFD"), Line: clamp32(l.Line)}
+	runes := []rune(text)
+	lo, hi := 0, len(runes)
+	if hi > codeWidth {
+		first := 0
+		if len(ranges) > 0 {
+			first = ranges[0][0]
+		}
+		lo = max(0, min(first-codeWidth/4, len(runes)-codeWidth))
+		hi = lo + codeWidth
+		hit.Cut = true
+	}
+	hit.Text = string(runes[lo:hi])
+	for _, r := range ranges {
+		a, b := max(r[0], lo)-lo, min(r[1], hi)-lo
+		if a < b {
+			hit.Ranges = append(hit.Ranges, &sourcev1.TextRange{Start: clamp32(a), End: clamp32(b)})
+		}
+	}
+	return hit
+}
+
+// mergeRanges sorts ranges and joins those that overlap or touch.
+func mergeRanges(ranges [][2]int) [][2]int {
+	slices.SortFunc(ranges, func(a, b [2]int) int { return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1])) })
+	var out [][2]int
+	for _, r := range ranges {
+		if n := len(out); n > 0 && r[0] <= out[n-1][1] {
+			out[n-1][1] = max(out[n-1][1], r[1])
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}

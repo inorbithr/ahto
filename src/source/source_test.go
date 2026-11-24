@@ -130,6 +130,12 @@ func serveLake(t *testing.T, w string, derive bool) *fixtureServer {
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
 	crawlInto(t, s, w, derive)
+	return serveSettings(t, w, s)
+}
+
+// serveSettings serves the lake of s, already crawled from w.
+func serveSettings(t *testing.T, w string, s lake.Settings) *fixtureServer {
+	t.Helper()
 	srv, err := New(s, "test", zerolog.Nop())
 	if err != nil {
 		t.Fatal(err)

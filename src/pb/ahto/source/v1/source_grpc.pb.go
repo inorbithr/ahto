@@ -10,8 +10,8 @@
 // job at a time, in the background, each sync as the repository's last crawl ran, and a
 // sync interval per repository that the server keeps while it runs.
 //
-// Every read rpc but ListRepositories, Resolve, GetUpkeep, RunQuery and WatchSnapshots takes a
-// full commit id, so its answer never changes: over REST it carries
+// Every read rpc but ListRepositories, Resolve, GetUpkeep, Search, RunQuery and
+// WatchSnapshots takes a full commit id, so its answer never changes: over REST it carries
 // `Cache-Control: public, max-age=31536000, immutable` and an ETag. Resolve turns a
 // branch, tag or HEAD into that commit id. File bytes are at /raw/v1/<repo>/blob/<oid>,
 // and the full answers of FindFiles, GetActivity, ListFileStats and RunQuery are Arrow
@@ -44,6 +44,7 @@ const (
 	SourceService_ListFileStats_FullMethodName    = "/ahto.source.v1.SourceService/ListFileStats"
 	SourceService_ListAuthors_FullMethodName      = "/ahto.source.v1.SourceService/ListAuthors"
 	SourceService_GetUpkeep_FullMethodName        = "/ahto.source.v1.SourceService/GetUpkeep"
+	SourceService_Search_FullMethodName           = "/ahto.source.v1.SourceService/Search"
 	SourceService_RunQuery_FullMethodName         = "/ahto.source.v1.SourceService/RunQuery"
 	SourceService_GetBlame_FullMethodName         = "/ahto.source.v1.SourceService/GetBlame"
 	SourceService_WatchSnapshots_FullMethodName   = "/ahto.source.v1.SourceService/WatchSnapshots"
@@ -108,6 +109,13 @@ type SourceServiceClient interface {
 	// (now by default). It counts the authors of ListAuthors. Its answer changes with the
 	// moment, so it carries no immutable cache headers.
 	GetUpkeep(ctx context.Context, in *GetUpkeepRequest, opts ...grpc.CallOption) (*GetUpkeepResponse, error)
+	// Finds files, symbols, commits, people and lines of code that hold every word of a
+	// text, ignoring case, in one repository or in all of them. It reads each repository's
+	// default branch at its last snapshot: the files, the symbols and the lines of its tree,
+	// and the commits and authors of its first-parent history. It answers one group per
+	// kind, best first. People carry no email. Its answer changes with each crawl, so it
+	// carries no immutable cache headers.
+	Search(ctx context.Context, in *SearchRequest, opts ...grpc.CallOption) (*SearchResponse, error)
 	// Runs one read-only SELECT (or WITH) statement over the views of the lake, one per
 	// table, as `ahto query sql` does, and returns its first rows as JSON values. Any other
 	// statement, or more than one, is refused. The rows are also at /arrow/v1/<repo>/query
@@ -271,6 +279,16 @@ func (c *sourceServiceClient) GetUpkeep(ctx context.Context, in *GetUpkeepReques
 	return out, nil
 }
 
+func (c *sourceServiceClient) Search(ctx context.Context, in *SearchRequest, opts ...grpc.CallOption) (*SearchResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SearchResponse)
+	err := c.cc.Invoke(ctx, SourceService_Search_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *sourceServiceClient) RunQuery(ctx context.Context, in *RunQueryRequest, opts ...grpc.CallOption) (*RunQueryResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(RunQueryResponse)
@@ -423,6 +441,13 @@ type SourceServiceServer interface {
 	// (now by default). It counts the authors of ListAuthors. Its answer changes with the
 	// moment, so it carries no immutable cache headers.
 	GetUpkeep(context.Context, *GetUpkeepRequest) (*GetUpkeepResponse, error)
+	// Finds files, symbols, commits, people and lines of code that hold every word of a
+	// text, ignoring case, in one repository or in all of them. It reads each repository's
+	// default branch at its last snapshot: the files, the symbols and the lines of its tree,
+	// and the commits and authors of its first-parent history. It answers one group per
+	// kind, best first. People carry no email. Its answer changes with each crawl, so it
+	// carries no immutable cache headers.
+	Search(context.Context, *SearchRequest) (*SearchResponse, error)
 	// Runs one read-only SELECT (or WITH) statement over the views of the lake, one per
 	// table, as `ahto query sql` does, and returns its first rows as JSON values. Any other
 	// statement, or more than one, is refused. The rows are also at /arrow/v1/<repo>/query
@@ -501,6 +526,9 @@ func (UnimplementedSourceServiceServer) ListAuthors(context.Context, *ListAuthor
 }
 func (UnimplementedSourceServiceServer) GetUpkeep(context.Context, *GetUpkeepRequest) (*GetUpkeepResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetUpkeep not implemented")
+}
+func (UnimplementedSourceServiceServer) Search(context.Context, *SearchRequest) (*SearchResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Search not implemented")
 }
 func (UnimplementedSourceServiceServer) RunQuery(context.Context, *RunQueryRequest) (*RunQueryResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RunQuery not implemented")
@@ -766,6 +794,24 @@ func _SourceService_GetUpkeep_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SourceService_Search_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SearchRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SourceServiceServer).Search(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SourceService_Search_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SourceServiceServer).Search(ctx, req.(*SearchRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _SourceService_RunQuery_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(RunQueryRequest)
 	if err := dec(in); err != nil {
@@ -975,6 +1021,10 @@ var SourceService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetUpkeep",
 			Handler:    _SourceService_GetUpkeep_Handler,
+		},
+		{
+			MethodName: "Search",
+			Handler:    _SourceService_Search_Handler,
 		},
 		{
 			MethodName: "RunQuery",

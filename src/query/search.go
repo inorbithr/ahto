@@ -1,0 +1,250 @@
+package query
+
+import (
+	"context"
+	"regexp"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/0x19/ahto/src/git"
+)
+
+// Search finds what holds every word of a text in one repository's head: files and
+// symbols of its tree, commits and authors of its first-parent history. The source
+// service merges the answers of each repository. Code lines are searched with git grep on
+// the mirror, outside the lake, because blob_contents only holds the first crawl's files.
+
+// Rank of a name against the text, best first: the whole name, its start, the start of a
+// word in it for every word, anywhere.
+const (
+	RankExact  = 0
+	RankPrefix = 1
+	RankWord   = 2
+	RankAny    = 3
+)
+
+// Words is text cut at white space, in lower case: what Search matches.
+func Words(text string) []string { return strings.Fields(strings.ToLower(text)) }
+
+// WordStart is an RE2 pattern for word at the start of a word: after a character that is
+// not a letter or a digit, or at a step from lower case to upper case (the Conn of
+// openConn), ignoring case for the rest.
+func WordStart(word string) string {
+	p := `(?:^|[^\pL\pN])(?i:` + regexp.QuoteMeta(word) + `)`
+	if r, n := utf8.DecodeRuneInString(word); unicode.IsLetter(r) && unicode.ToUpper(r) != r {
+		p += `|[\p{Ll}\pN]` + regexp.QuoteMeta(string(unicode.ToUpper(r))) + `(?i:` + regexp.QuoteMeta(word[n:]) + `)`
+	}
+	return p
+}
+
+// sqlArgs numbers the arguments of a statement as $1, $2 and so on, so a piece of SQL
+// can use an argument where it likes.
+type sqlArgs struct{ list []any }
+
+func (a *sqlArgs) add(v any) string {
+	a.list = append(a.list, v)
+	return "$" + strconv.Itoa(len(a.list))
+}
+
+// renumber puts the ? arguments of q, from filesOf or touching, into a.
+func (a *sqlArgs) renumber(q string, args []any) string {
+	var b strings.Builder
+	i := 0
+	for _, c := range q {
+		if c == '?' && i < len(args) {
+			b.WriteString(a.add(args[i]))
+			i++
+			continue
+		}
+		b.WriteRune(c)
+	}
+	return b.String()
+}
+
+// match is the condition that col (already in lower case) holds every word.
+func (a *sqlArgs) match(col string, words []string) string {
+	parts := make([]string, len(words))
+	for i, w := range words {
+		parts[i] = "contains(" + col + ", " + a.add(w) + ")"
+	}
+	return strings.Join(parts, " AND ")
+}
+
+// rank is the CASE of the Rank constants for name (as written) and full (in lower case,
+// the same as name or a longer form such as container.name).
+func (a *sqlArgs) rank(name, full string, words []string) string {
+	q := a.add(strings.Join(words, " "))
+	starts := make([]string, len(words))
+	for i, w := range words {
+		starts[i] = "regexp_matches(" + name + ", " + a.add(WordStart(w)) + ")"
+	}
+	return "CASE WHEN lower(" + name + ") = " + q + " OR " + full + " = " + q + " THEN 0" +
+		" WHEN starts_with(lower(" + name + "), " + q + ") OR starts_with(" + full + ", " + q + ") THEN 1" +
+		" WHEN " + strings.Join(starts, " AND ") + " THEN 2 ELSE 3 END"
+}
+
+// FileHit is a file Search found.
+type FileHit struct {
+	Path     string
+	Language *string
+	Rank     int
+}
+
+// SearchFiles is the first limit files of the head tree whose path holds every word,
+// best first, and how many there are.
+func (r *Repo) SearchFiles(ctx context.Context, head git.OID, words []string, limit int) ([]FileHit, int64, error) {
+	tree, from, err := r.filesOf(ctx, head)
+	if err != nil {
+		return nil, 0, err
+	}
+	a := &sqlArgs{}
+	from = a.renumber(from, []any{tree})
+	cond := a.match("lower(path)", words)
+	rank := a.rank("regexp_extract(path, '[^/]*$')", "lower(path)", words)
+	q := `WITH m AS (SELECT path, oid, mode, ` + rank + ` AS rank, count(*) OVER () AS total
+  FROM (SELECT path, oid, mode, kind FROM ` + from + `)
+  WHERE kind IN ('file', 'exec', 'symlink') AND path IS NOT NULL AND ` + cond + `
+  ORDER BY rank, length(path), path LIMIT ` + a.add(limit) + `)
+SELECT m.path, (SELECT any_value(v.language) FROM file_versions v WHERE v.path = m.path AND v.blob_oid = m.oid AND v.mode = m.mode), m.rank, m.total
+FROM m ORDER BY m.rank, length(m.path), m.path`
+	res, err := r.e.SQL(ctx, q, a.list...)
+	if err != nil {
+		return nil, 0, err
+	}
+	var total int64
+	out := make([]FileHit, 0, len(res.Rows))
+	for _, row := range res.Rows {
+		out = append(out, FileHit{Path: row[0].(string), Language: text(row[1]), Rank: int(*integer(row[2]))})
+		total = row[3].(int64)
+	}
+	return out, total, nil
+}
+
+// SymbolHit is a symbol Search found.
+type SymbolHit struct {
+	Name, Kind, Path     string
+	Container, Signature *string
+	StartLine            int64
+	Rank                 int
+}
+
+// SearchSymbols is the first limit symbols declared in the files of the head tree whose
+// name, or container.name, holds every word, best first (exported before not), and how
+// many there are.
+func (r *Repo) SearchSymbols(ctx context.Context, head git.OID, words []string, limit int) ([]SymbolHit, int64, error) {
+	tree, from, err := r.filesOf(ctx, head)
+	if err != nil {
+		return nil, 0, err
+	}
+	a := &sqlArgs{}
+	from = a.renumber(from, []any{tree})
+	full := "lower(coalesce(s.container || '.', '') || s.name)"
+	cond := a.match(full, words)
+	rank := a.rank("s.name", full, words)
+	q := `SELECT s.name, s.kind, s.container, f.path, s.start_line, s.signature, ` + rank + ` AS rank, count(*) OVER ()
+FROM (SELECT DISTINCT path, oid FROM ` + from + `) f JOIN symbols s ON s.blob_oid = f.oid
+WHERE f.path IS NOT NULL AND ` + cond + `
+ORDER BY rank, NOT s.exported, s.name, f.path, s.start_line LIMIT ` + a.add(limit)
+	res, err := r.e.SQL(ctx, q, a.list...)
+	if err != nil {
+		return nil, 0, err
+	}
+	var total int64
+	out := make([]SymbolHit, 0, len(res.Rows))
+	for _, row := range res.Rows {
+		out = append(out, SymbolHit{Name: row[0].(string), Kind: row[1].(string), Container: text(row[2]), Path: row[3].(string),
+			StartLine: *integer(row[4]), Signature: text(row[5]), Rank: int(*integer(row[6]))})
+		total = row[7].(int64)
+	}
+	return out, total, nil
+}
+
+// CommitHit is a commit Search found. Rank is RankExact for a commit whose id starts with
+// the text, RankAny otherwise.
+type CommitHit struct {
+	OID      string
+	Subject  *string
+	Author   *string
+	AuthorTS *int64
+	Rank     int
+}
+
+// hexID is whether text can be the start of a commit id: 4 hex digits or more.
+var hexID = regexp.MustCompile(`^[0-9a-f]{4,}$`)
+
+// SearchCommits is the first limit commits of the first-parent chain from head whose
+// message holds every word, or whose id starts with the text, newest first after the
+// latter, and how many there are.
+func (r *Repo) SearchCommits(ctx context.Context, head git.OID, words []string, limit int) ([]CommitHit, int64, error) {
+	ch, start, release, err := r.chain(ctx, head)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer release()
+	a := &sqlArgs{}
+	chain := a.renumber(`SELECT ch.pos, ch.commit_oid FROM fp_chain ch WHERE ch.chain = ? AND ch.pos >= ?`, []any{ch.id, start})
+	hex := ""
+	if len(words) == 1 && hexID.MatchString(words[0]) {
+		hex = words[0]
+	}
+	h := a.add(hex)
+	q := `SELECT commit_oid, subject, author_name, author_ts, rank, count(*) OVER () FROM (
+  SELECT DISTINCT ON (ch.pos) c.commit_oid, split_part(c.message, chr(10), 1) AS subject, c.author_name, c.author_ts, ch.pos,
+    CASE WHEN ` + h + ` <> '' AND starts_with(c.commit_oid, ` + h + `) THEN 0 ELSE 3 END AS rank
+  FROM (` + chain + `) ch JOIN commits c ON c.commit_oid = ch.commit_oid
+  WHERE (` + h + ` <> '' AND starts_with(c.commit_oid, ` + h + `)) OR (` + a.match("lower(c.message)", words) + `)
+  ORDER BY ch.pos)
+ORDER BY rank, pos LIMIT ` + a.add(limit)
+	res, err := r.e.SQL(ctx, q, a.list...)
+	if err != nil {
+		return nil, 0, err
+	}
+	var total int64
+	out := make([]CommitHit, 0, len(res.Rows))
+	for _, row := range res.Rows {
+		out = append(out, CommitHit{OID: row[0].(string), Subject: text(row[1]), Author: text(row[2]), AuthorTS: integer(row[3]), Rank: int(*integer(row[4]))})
+		total = row[5].(int64)
+	}
+	return out, total, nil
+}
+
+// PersonHit is an author Search found, by name: never an email.
+type PersonHit struct {
+	Name    string
+	Commits int64
+	LastTS  *int64
+	Rank    int
+}
+
+// SearchPeople is the first limit author names of the first-parent chain from head that
+// hold every word, best first, then by commits, and how many there are. It matches the
+// name only, never the email, so a search cannot find someone by their email.
+func (r *Repo) SearchPeople(ctx context.Context, head git.OID, words []string, limit int) ([]PersonHit, int64, error) {
+	ch, start, release, err := r.chain(ctx, head)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer release()
+	a := &sqlArgs{}
+	commits := a.renumber(r.touching(ch, start-1, ""))
+	cond := a.match("lower(author_name)", words)
+	rank := a.rank("author_name", "lower(author_name)", words)
+	q := `SELECT author_name, commits, last_ts, ` + rank + ` AS rank, count(*) OVER () FROM (
+  SELECT author_name, count(*) AS commits, max(author_ts) AS last_ts
+  FROM (` + commits + `) t(commit_oid, author_ts, author_name, subject, pos, author_email)
+  WHERE author_name IS NOT NULL AND ` + cond + ` GROUP BY author_name)
+ORDER BY rank, commits DESC, author_name LIMIT ` + a.add(limit)
+	res, err := r.e.SQL(ctx, q, a.list...)
+	if err != nil {
+		return nil, 0, err
+	}
+	var total int64
+	out := make([]PersonHit, 0, len(res.Rows))
+	for _, row := range res.Rows {
+		out = append(out, PersonHit{Name: row[0].(string), Commits: *integer(row[1]), LastTS: integer(row[2]), Rank: int(*integer(row[3]))})
+		total = row[4].(int64)
+	}
+	return out, total, nil
+}
