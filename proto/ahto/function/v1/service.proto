@@ -50,6 +50,14 @@ service FunctionService {
   rpc ListRuns(ListRunsRequest) returns (ListRunsResponse) {
     option (google.api.http) = {get: "/v1/functions/{name}/runs"};
   }
+  // Streams the runs of a function: first the runs ListRuns lists with reset set, then
+  // each new run as it finishes. When the function is replaced its runs start again, and
+  // the next message has reset set. The stream ends with NOT_FOUND when the function is
+  // removed. Over REST it is a server-sent event stream. It is declared before GetRun so
+  // that its route wins over runs/{id}.
+  rpc WatchRuns(WatchRunsRequest) returns (stream WatchRunsResponse) {
+    option (google.api.http) = {get: "/v1/functions/{name}/runs/watch"};
+  }
   // Gets one run of a function.
   rpc GetRun(GetRunRequest) returns (GetRunResponse) {
     option (google.api.http) = {get: "/v1/functions/{name}/runs/{id}"};
@@ -210,6 +218,20 @@ message ListRunsRequest {
 // ListRunsResponse is the output of ListRuns.
 message ListRunsResponse {
   repeated FunctionRun runs = 1;
+}
+
+// WatchRunsRequest is the input of WatchRuns.
+message WatchRunsRequest {
+  string name = 1;
+}
+
+// WatchRunsResponse is one change of the runs of a function.
+message WatchRunsResponse {
+  // Set on the first message and after a replace: runs is every run the server keeps,
+  // and a client replaces what it has.
+  bool reset = 1;
+  // The new runs, newest first; with reset, all of them.
+  repeated FunctionRun runs = 2;
 }
 
 // GetRunRequest is the input of GetRun.

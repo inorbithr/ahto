@@ -232,6 +232,43 @@ func TestWorkbenchMatchGit(t *testing.T) {
 			if resp.StatusCode != http.StatusOK || len(q.GetRows()) != 3 || !q.GetTruncated() {
 				t.Errorf("RunQuery limit 3: %d %s", resp.StatusCode, body)
 			}
+			// StreamQuery sends the same rows, chunk to a message, the columns on the first.
+			var parts []*sourcev1.StreamQueryResponse
+			end := sse(t, f.streamRoute(t, "/v1/source/query/stream", url.Values{
+				"sql": {"WITH c AS (SELECT commit_oid FROM commits) SELECT * FROM c ORDER BY 1"}, "limit": {"3"}, "chunk": {"2"},
+			}), func(data []byte) {
+				var m sourcev1.StreamQueryResponse
+				if err := protojson.Unmarshal(data, &m); err != nil {
+					t.Fatalf("StreamQuery: %v: %s", err, data)
+				}
+				parts = append(parts, &m)
+			})
+			if end != "end" || len(parts) != 2 || !slices.Equal(parts[0].GetColumns(), []string{"commit_oid"}) || len(parts[1].GetColumns()) != 0 ||
+				len(parts[0].GetRows()) != 2 || parts[0].GetSent() != 2 || parts[0].GetDone() ||
+				len(parts[1].GetRows()) != 1 || parts[1].GetSent() != 3 || !parts[1].GetTruncated() || !parts[1].GetDone() ||
+				!proto.Equal(parts[0].GetRows()[0], q.GetRows()[0]) || !proto.Equal(parts[1].GetRows()[0], q.GetRows()[2]) {
+				t.Errorf("StreamQuery limit 3 chunk 2: %s %v", end, parts)
+			}
+			parts = nil
+			end = sse(t, f.streamRoute(t, "/v1/source/query/stream", url.Values{"sql": {"SELECT count(*) AS n, author_email AS a FROM commits GROUP BY a"}}), func(data []byte) {
+				if bytes.Contains(data, []byte("@")) {
+					t.Errorf("StreamQuery sent an email address: %s", data)
+				}
+				var m sourcev1.StreamQueryResponse
+				_ = protojson.Unmarshal(data, &m)
+				parts = append(parts, &m)
+			})
+			if end != "end" || len(parts) != 1 || !parts[0].GetDone() || parts[0].GetTruncated() || len(parts[0].GetRows()) == 0 {
+				t.Errorf("StreamQuery in one message: %s %v", end, parts)
+			}
+			for _, sql := range []string{"DROP VIEW commits", "SELEC 1", "SELECT * FROM read_text('/etc/hosts')"} {
+				if resp, body := f.get(t, "/v1/source/query/stream?"+url.Values{"sql": {sql}}.Encode()); resp.StatusCode != http.StatusBadRequest {
+					t.Errorf("StreamQuery %q: %d %s", sql, resp.StatusCode, body)
+				}
+			}
+			if resp, body := f.get(t, "/v1/source/query/stream?"+url.Values{"sql": {"SELECT 1"}, "chunk": {"5001"}}.Encode()); resp.StatusCode != http.StatusBadRequest {
+				t.Errorf("StreamQuery chunk 5001: %d %s", resp.StatusCode, body)
+			}
 			// No email address leaves the server, by column, alias or SELECT *.
 			resp, _, body = f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "SELECT author_email AS a, list(committer_email) OVER () AS l, author_raw, * FROM commits"})
 			if resp.StatusCode != http.StatusOK || bytes.Contains(body, []byte("@")) || !bytes.Contains(body, []byte("[email hidden]")) {

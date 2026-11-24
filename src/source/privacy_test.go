@@ -37,6 +37,7 @@ func TestPublicHidesEmails(t *testing.T) {
 		"/v1/source/authors?" + url.Values{"repo": {repo}, "commit": {head}}.Encode(),
 		"/v1/source/upkeep?" + url.Values{"repo": {repo}, "commit": {head}}.Encode(),
 		"/v1/source/blame?" + url.Values{"repo": {repo}, "commit": {head}, "path": {"net/reconnect.go"}}.Encode(),
+		"/v1/source/query/stream?" + url.Values{"sql": {"SELECT * FROM commits"}}.Encode(),
 	}
 	leaks := []string{"secretmail", "hiddenhost", "signoff.example"}
 	get := func(route string) string {

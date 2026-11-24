@@ -1,7 +1,9 @@
 package source
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"fmt"
 	"maps"
 	"net/http"
@@ -49,6 +51,73 @@ func (f *fixtureServer) streamRoute(t *testing.T, route string, q url.Values) []
 		t.Fatalf("GET %s?%s: %d %s %s", route, q.Encode(), resp.StatusCode, resp.Header.Get("Content-Type"), body)
 	}
 	return body
+}
+
+// watchRoute GETs a route that streams without end and returns a function that reads the
+// next event: its name, with its data decoded into out when it is a message (out may be
+// nil), and the data. The stream closes when the test ends.
+func (f *fixtureServer) watchRoute(t *testing.T, route string, q url.Values) func(out proto.Message) (string, []byte) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.url+route+"?"+q.Encode(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "text/event-stream" {
+		t.Fatalf("GET %s: %d %s", route, resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	r := bufio.NewReader(resp.Body)
+	type event struct {
+		name string
+		data []byte
+		err  error
+	}
+	return func(out proto.Message) (string, []byte) {
+		t.Helper()
+		got := make(chan event, 1)
+		go func() {
+			var e event
+			for {
+				line, err := r.ReadBytes('\n')
+				if err != nil {
+					e.err = err
+					break
+				}
+				line = bytes.TrimRight(line, "\r\n")
+				switch {
+				case len(line) == 0 && e.name != "":
+					got <- e
+					return
+				case bytes.HasPrefix(line, []byte("event: ")):
+					e.name = string(line[len("event: "):])
+				case bytes.HasPrefix(line, []byte("data: ")):
+					e.data = line[len("data: "):]
+				}
+			}
+			got <- e
+		}()
+		select {
+		case e := <-got:
+			if e.name == "" {
+				t.Fatalf("%s ended: %v", route, e.err)
+			}
+			if e.name == "message" && out != nil {
+				if err := protojson.Unmarshal(e.data, out); err != nil {
+					t.Fatalf("%s: %v: %s", route, err, e.data)
+				}
+			}
+			return e.name, e.data
+		case <-time.After(20 * time.Second):
+			t.Fatalf("%s: no event in 20 s", route)
+		}
+		return "", nil
+	}
 }
 
 // StreamFileStats and StreamHistory over REST send what ListFileStats and ListHistory

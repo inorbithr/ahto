@@ -3,10 +3,13 @@ package source
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/0x19/ahto/src/lake"
@@ -82,21 +85,75 @@ func (s *Server) GetSyncJob(_ context.Context, req *sourcev1.GetSyncJobRequest) 
 // ListSyncJobs lists the jobs the server remembers, newest first, of one repository when
 // repo is set.
 func (s *Server) ListSyncJobs(ctx context.Context, req *sourcev1.ListSyncJobsRequest) (*sourcev1.ListSyncJobsResponse, error) {
-	id := req.GetRepo()
-	if id != "" {
-		row, err := s.sync.Find(ctx, id)
-		switch {
-		case err == nil:
-			id = row.RepoID
-		case !errors.Is(err, syncer.ErrNotFound):
-			return nil, grpcError(err)
-		}
+	id, err := s.jobsRepo(ctx, req.GetRepo())
+	if err != nil {
+		return nil, err
 	}
 	out := &sourcev1.ListSyncJobsResponse{}
 	for _, j := range s.sync.Jobs(id) {
 		out.Jobs = append(out.Jobs, syncJob(j))
 	}
 	return out, nil
+}
+
+// WatchSyncJobs streams the jobs ListSyncJobs lists, then what changes in them: each
+// message has the jobs that are new or changed and the ids of the jobs the server forgot.
+func (s *Server) WatchSyncJobs(req *sourcev1.WatchSyncJobsRequest, stream grpc.ServerStreamingServer[sourcev1.WatchSyncJobsResponse]) error {
+	ctx := stream.Context()
+	id, err := s.jobsRepo(ctx, req.GetRepo())
+	if err != nil {
+		return err
+	}
+	var seen map[string]*sourcev1.SyncJob
+	for {
+		// Changed is taken before Jobs, so a change between the two wakes the next round.
+		changed := s.sync.Changed()
+		jobs := s.sync.Jobs(id)
+		msg := &sourcev1.WatchSyncJobsResponse{Reset_: seen == nil}
+		now := make(map[string]*sourcev1.SyncJob, len(jobs))
+		for _, j := range jobs {
+			p := syncJob(j)
+			now[j.ID] = p
+			if msg.Reset_ || !proto.Equal(seen[j.ID], p) {
+				msg.Jobs = append(msg.Jobs, p)
+			}
+		}
+		for old := range seen {
+			if _, ok := now[old]; !ok {
+				msg.Removed = append(msg.Removed, old)
+			}
+		}
+		slices.Sort(msg.Removed)
+		seen = now
+		if msg.Reset_ || len(msg.Jobs) > 0 || len(msg.Removed) > 0 {
+			if err := stream.Send(msg); err != nil {
+				return err
+			}
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return nil
+		case <-s.ctx.Done():
+			return nil
+		}
+	}
+}
+
+// jobsRepo is the repository id the jobs of repo are kept under: repo itself when it is
+// empty or names no repository (an add job has no repository until its crawl starts).
+func (s *Server) jobsRepo(ctx context.Context, repo string) (string, error) {
+	if repo == "" {
+		return "", nil
+	}
+	row, err := s.sync.Find(ctx, repo)
+	switch {
+	case err == nil:
+		return row.RepoID, nil
+	case errors.Is(err, syncer.ErrNotFound):
+		return repo, nil
+	}
+	return "", grpcError(err)
 }
 
 // repository is a repository row with what the state and the syncer know of it; st may be

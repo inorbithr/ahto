@@ -10,9 +10,11 @@ import (
 	"reflect"
 	"time"
 
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -134,16 +136,9 @@ func (s *Server) GetBlame(ctx context.Context, req *sourcev1.GetBlameRequest) (*
 // RunQuery runs one read-only SELECT over the views of the lake. It is never cached, and
 // neither it nor the gateway logs the SQL.
 func (s *Server) RunQuery(ctx context.Context, req *sourcev1.RunQueryRequest) (*sourcev1.RunQueryResponse, error) {
-	var timeout time.Duration
-	if req.GetTimeout() != nil {
-		if err := req.GetTimeout().CheckValid(); err != nil {
-			return nil, status.Errorf(codes.InvalidArgument, "timeout: %v", err)
-		}
-		timeout = req.GetTimeout().AsDuration()
-	}
-	rows, timeout, err := query.SelectArgs(int(req.GetLimit()), timeout)
+	rows, timeout, err := selectArgs(req.GetLimit(), req.GetTimeout())
 	if err != nil {
-		return nil, grpcError(err)
+		return nil, err
 	}
 	st, release, err := s.acquire(ctx)
 	if err != nil {
@@ -158,13 +153,81 @@ func (s *Server) RunQuery(ctx context.Context, req *sourcev1.RunQueryRequest) (*
 	}
 	out := &sourcev1.RunQueryResponse{Columns: res.Columns, Truncated: truncated, Rows: make([]*structpb.ListValue, 0, len(res.Rows))}
 	for _, row := range res.Rows {
-		l := &structpb.ListValue{Values: make([]*structpb.Value, len(row))}
-		for i, v := range row {
-			l.Values[i] = jsonValue(v)
-		}
-		out.Rows = append(out.Rows, l)
+		out.Rows = append(out.Rows, listValue(row))
 	}
 	return out, nil
+}
+
+// StreamQuery streams the rows of one read-only SELECT as RunQuery runs it, chunk rows to
+// a message, as DuckDB reads them. Like RunQuery it is never cached and never logged.
+func (s *Server) StreamQuery(req *sourcev1.StreamQueryRequest, stream grpc.ServerStreamingServer[sourcev1.StreamQueryResponse]) error {
+	rows, timeout, err := selectArgs(req.GetLimit(), req.GetTimeout())
+	if err != nil {
+		return err
+	}
+	chunk, err := chunkArg(req.GetChunk(), 500, 5000)
+	if err != nil {
+		return err
+	}
+	ctx := stream.Context()
+	st, release, err := s.acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	msg := &sourcev1.StreamQueryResponse{}
+	var sendErr error
+	truncated, err := st.engine.SelectEach(ctx, req.GetSql(), rows, func(cols []string) error {
+		msg.Columns = cols
+		return nil
+	}, func(row []any) error {
+		msg.Rows = append(msg.Rows, listValue(row))
+		msg.Sent++
+		if len(msg.Rows) < chunk {
+			return nil
+		}
+		if sendErr = stream.Send(msg); sendErr != nil {
+			return sendErr
+		}
+		msg = &sourcev1.StreamQueryResponse{Sent: msg.Sent}
+		return s.ctx.Err()
+	})
+	switch {
+	case sendErr != nil:
+		return sendErr
+	case err != nil:
+		return s.queryError(ctx, err)
+	}
+	msg.Truncated, msg.Done = truncated, true
+	return stream.Send(msg)
+}
+
+// selectArgs are the row limit and the timeout of a query a client sends, checked as
+// query.SelectArgs checks them.
+func selectArgs(limit int32, d *durationpb.Duration) (int, time.Duration, error) {
+	var timeout time.Duration
+	if d != nil {
+		if err := d.CheckValid(); err != nil {
+			return 0, 0, status.Errorf(codes.InvalidArgument, "timeout: %v", err)
+		}
+		timeout = d.AsDuration()
+	}
+	rows, timeout, err := query.SelectArgs(int(limit), timeout)
+	if err != nil {
+		return 0, 0, grpcError(err)
+	}
+	return rows, timeout, nil
+}
+
+// listValue is one row of a query as a list of JSON values.
+func listValue(row []any) *structpb.ListValue {
+	l := &structpb.ListValue{Values: make([]*structpb.Value, len(row))}
+	for i, v := range row {
+		l.Values[i] = jsonValue(v)
+	}
+	return l
 }
 
 // queryError is the status of a failed query a client sent: the deadline when the

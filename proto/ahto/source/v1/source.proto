@@ -6,8 +6,8 @@ syntax = "proto3";
 // job at a time, in the background, each sync as the repository's last crawl ran, and a
 // sync interval per repository that the server keeps while it runs.
 //
-// Every read rpc but ListRepositories, Resolve, GetUpkeep, Search, RunQuery and
-// WatchSnapshots takes a full commit id, so its answer never changes: over REST it carries
+// Every read rpc but ListRepositories, Resolve, GetUpkeep, Search, RunQuery, StreamQuery
+// and the Watch rpcs takes a full commit id, so its answer never changes: over REST it carries
 // `Cache-Control: public, max-age=31536000, immutable` and an ETag. Resolve turns a
 // branch, tag or HEAD into that commit id. File bytes are at /raw/v1/<repo>/blob/<oid>,
 // and the full answers of FindFiles, GetActivity, ListFileStats and RunQuery are Arrow
@@ -175,6 +175,16 @@ service SourceService {
     option (google.api.http) = {get: "/v1/source/activity/stream"};
   }
 
+  // Streams the rows of one query, with the rules of RunQuery, as DuckDB reads them: the
+  // first message has the column names, and each message carries up to chunk rows and
+  // says how many were sent. The last message has done set, and truncated when the query
+  // has more rows than the limit. A query that fails is an error of the stream, as RunQuery
+  // says it. ahto never logs the SQL. Over REST it is a server-sent event stream:
+  // ?sql=<sql>&limit=<n>&timeout=10s.
+  rpc StreamQuery(StreamQueryRequest) returns (stream StreamQueryResponse) {
+    option (google.api.http) = {get: "/v1/source/query/stream"};
+  }
+
   // Adds a repository from a git URL, or from a folder on the machine the server runs on,
   // as `ahto crawl` does. It checks the input, queues the crawl and returns the job at
   // once; GetSyncJob follows it. A URL the lake has already syncs that repository. A folder
@@ -217,6 +227,15 @@ service SourceService {
       put: "/v1/source/repositories/{repo}/schedule"
       body: "*"
     };
+  }
+
+  // Streams the add and sync jobs the server remembers: first all of them with reset set,
+  // newest first, then a message each time jobs change, with the jobs that are new or
+  // changed and the ids of the jobs the server forgot. A running job changes with its
+  // step, at most about ten times a second. Over REST it is a server-sent event stream.
+  // It is declared before GetSyncJob so that its route wins over sync-jobs/{id}.
+  rpc WatchSyncJobs(WatchSyncJobsRequest) returns (stream WatchSyncJobsResponse) {
+    option (google.api.http) = {get: "/v1/source/sync-jobs/watch"};
   }
 
   // Returns one add or sync job: its state, its stage while it runs, and the counts of
@@ -353,6 +372,24 @@ message ListSyncJobsRequest {
 message ListSyncJobsResponse {
   // The jobs, newest first.
   repeated SyncJob jobs = 1;
+}
+
+// WatchSyncJobsRequest is the input of WatchSyncJobs.
+message WatchSyncJobsRequest {
+  // Keep the jobs of this repository: its id, or its name or identity key. Optional. An
+  // add job has no repository until its crawl starts, so it shows up then.
+  string repo = 1;
+}
+
+// WatchSyncJobsResponse is one change of the jobs WatchSyncJobs follows.
+message WatchSyncJobsResponse {
+  // Set on the first message: jobs is every job, and a client replaces what it has.
+  bool reset = 1;
+  // The jobs that are new or changed since the last message, newest first; with reset,
+  // all of them.
+  repeated SyncJob jobs = 2;
+  // The ids of the jobs the server forgot since the last message (it keeps the last 200).
+  repeated string removed = 3;
 }
 
 // SyncJob is one add or sync of a repository.
@@ -1182,6 +1219,32 @@ message RunQueryResponse {
   repeated google.protobuf.ListValue rows = 2;
   // Whether the query has more rows than the limit.
   bool truncated = 3;
+}
+
+// StreamQueryRequest is the input of StreamQuery.
+message StreamQueryRequest {
+  // One SELECT or WITH statement over the views of the lake, as RunQuery takes it.
+  string sql = 1;
+  // The most rows in the stream: 1000 when 0, at most 100000.
+  int32 limit = 2;
+  // How long the query may run, the whole stream included: 10 s when unset, at most 60 s.
+  google.protobuf.Duration timeout = 3;
+  // The most rows in one message: 500 when 0, at most 5000.
+  int32 chunk = 4;
+}
+
+// StreamQueryResponse is one part of the rows of StreamQuery.
+message StreamQueryResponse {
+  // The column names, on the first message only.
+  repeated string columns = 1;
+  // The next rows, each a list of JSON values in column order, encoded as RunQuery does.
+  repeated google.protobuf.ListValue rows = 2;
+  // How many rows were sent so far, these included.
+  int64 sent = 3;
+  // On the last message: whether the query has more rows than the limit.
+  bool truncated = 4;
+  // Set on the last message.
+  bool done = 5;
 }
 
 // QueryError is the error detail of a RunQuery or Arrow query that DuckDB refused, sent

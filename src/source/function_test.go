@@ -253,6 +253,20 @@ func TestFunctions(t *testing.T) {
 	}
 	f.call(t, http.MethodGet, "/v1/functions/todo_count/runs/999", nil, nil, http.StatusNotFound)
 
+	// WatchRuns sends the runs there are, then each new one, and ends with NOT_FOUND when
+	// the function is removed (below); its route is not GetRun's.
+	next := f.watchRoute(t, "/v1/functions/todo_count/runs/watch", nil)
+	var watched functionv1.WatchRunsResponse
+	if name, data := next(&watched); name != "message" || !watched.GetReset_() || len(watched.GetRuns()) != 3 || !proto.Equal(watched.GetRuns()[2], first) {
+		t.Fatalf("first watch message: %s %s", name, data)
+	}
+	f.call(t, http.MethodPost, "/v1/functions/todo_count/call",
+		&functionv1.CallRequest{Repository: "nope", Rows: rows}, &called, http.StatusOK)
+	if name, data := next(&watched); name != "message" || watched.GetReset_() || len(watched.GetRuns()) != 1 ||
+		!proto.Equal(watched.GetRuns()[0], called.GetRun()) || called.GetRun().GetId() != "4" {
+		t.Fatalf("watch message after a call: %s %s", name, data)
+	}
+
 	// A server that starts on the same folder loads the function.
 	again, err := function.NewServer(function.ServerOptions{Dir: dir, Logger: zerolog.Nop()})
 	if err != nil {
@@ -269,6 +283,9 @@ func TestFunctions(t *testing.T) {
 
 	// Remove.
 	f.call(t, http.MethodDelete, "/v1/functions/todo_count", nil, nil, http.StatusOK)
+	if name, data := next(nil); name != "error" || !bytes.Contains(data, []byte("not_found")) {
+		t.Fatalf("watch after remove: %s %s", name, data)
+	}
 	f.call(t, http.MethodGet, "/v1/functions/todo_count", nil, nil, http.StatusNotFound)
 	f.call(t, http.MethodDelete, "/v1/functions/todo_count", nil, nil, http.StatusNotFound)
 	if _, err := os.Stat(filepath.Join(dir, "todo_count")); !os.IsNotExist(err) {

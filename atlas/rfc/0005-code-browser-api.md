@@ -1566,4 +1566,69 @@ Tests (all pass, 2026-11-24, `CGO_ENABLED=1 go test -tags duckdb_arrow ./src/...
 - `TestPublicHidesEmails` also reads both streams in public mode.
 - `TestProtocolSection` lists the two new tools.
 
-Not done yet: StreamQuery, WatchSyncJobs and WatchFunctionRuns.
+StreamQuery, WatchSyncJobs and WatchRuns (asked for as WatchFunctionRuns) follow in the
+next section.
+
+## The last three streams: StreamQuery, WatchSyncJobs and WatchRuns (built 2026-11-24)
+
+Asked: steps 5 to 7 of the order agreed with the UI session. The query workbench showed
+nothing until RunQuery returned all its rows; the sync jobs panel and the function runs
+panel polled their list routes. The owner's rule: no refresh loops, stream the bytes.
+
+Found (2026-11-24):
+
+- `query.scan` already handed rows to a callback one at a time; only `collect` kept them.
+  So a stream needs no new reader, only a way to see the column names first.
+- Every change to a sync job goes through `Syncer.enqueue` or `Syncer.update`
+  (`src/syncer/jobs.go`), and every run of a function is recorded in one place in
+  `src/function/service.go`. One signal in each place covers all changes.
+- The REST routes match in proto order and the first match wins, so
+  `/v1/source/sync-jobs/watch` would have reached GetSyncJob with the id "watch", and
+  `/v1/functions/{name}/runs/watch` would have reached GetRun. Both watch rpcs are declared
+  before the get rpc.
+- A proto field named `reset` becomes `Reset_` in Go (it clashes with `Reset()`); the JSON
+  name stays `reset`.
+
+Decided and built:
+
+- `StreamQuery`, `GET /v1/source/query/stream` (tool `source_stream_query`): sql, limit
+  (1000 by default, at most 100000), timeout (10 s by default, at most 60 s), chunk (500
+  by default, at most 5000). The same checks as RunQuery, the same hidden email addresses,
+  never cached and never logged. The first message carries `columns`; each message carries
+  up to chunk `rows` and the running count `sent`; the last has `truncated` and `done`. A
+  query that does not parse or is not a single SELECT is a 400 before any row is sent.
+  - `Engine.SelectEach` (`src/query/workbench.go`) runs the query as Select does and hands
+    each row on without keeping it; `scan` takes an optional `head` callback for the
+    column names.
+  - Duplicates folded: RunQuery and StreamQuery share `selectArgs` (limit and timeout) and
+    `listValue` (one row as JSON values) in `src/source/workbench.go`.
+- `WatchSyncJobs`, `GET /v1/source/sync-jobs/watch` (tool `source_watch_sync_jobs`): repo
+  (optional, as ListSyncJobs). The first message has `reset` and every job ListSyncJobs
+  lists; after that each message has the jobs that are new or changed and, in `removed`,
+  the ids of jobs the server forgot. The stream does not end on its own.
+  - `Syncer.Changed()` returns a channel that is closed on the next change; the watcher
+    takes it before reading the jobs, so no change is missed between the two.
+  - Duplicate folded: ListSyncJobs and WatchSyncJobs share `jobsRepo`.
+- `WatchRuns` in `ahto.function.v1`, `GET /v1/functions/{name}/runs/watch` (tool
+  `function_watch_runs`): the first message has `reset` and the runs ListRuns lists, newest
+  first; then each new run as it is recorded. When the function is replaced the stream
+  sends all runs again with `reset`. When the function is removed the stream ends with
+  NOT_FOUND; when the server closes it ends without an error.
+  - `function.Server` has a `changed` channel, closed and replaced under its lock when a
+    function is loaded, added, replaced or removed, when a run is recorded, and on Close.
+
+Tests (all pass, 2026-11-24, `CGO_ENABLED=1 go test -tags duckdb_arrow ./src/... ./cli/...`):
+
+- `TestWorkbenchMatchGit`: StreamQuery with limit 3 and chunk 2 sends two messages with
+  the same rows as RunQuery, the columns only on the first, sent 2 then 3, truncated and
+  done on the last. A query over author emails sends no `@`. A DROP, a parse error, a file
+  read and chunk 5001 are each a 400.
+- `TestSyncRoutes`: a watch on the new repository sends `reset` with its add job; after a
+  sync it sends the sync job until the job is done, never `reset` again.
+- `TestFunctions`: a watch sends `reset` with the three runs; a call sends one message with
+  run 4; removing the function ends the stream with `not_found`. The two watch routes in
+  these tests also prove they do not reach GetSyncJob or GetRun.
+- `TestPublicHidesEmails` reads StreamQuery in public mode.
+- `TestProtocolSection` lists the three new tools.
+
+Not built: a watch for the repository list (the UI reads it with WatchSnapshots).

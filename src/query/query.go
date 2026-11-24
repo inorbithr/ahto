@@ -265,7 +265,7 @@ func (e *Engine) Each(ctx context.Context, q string, args []any, fn func(row []a
 		return dbError(err)
 	}
 	defer func() { _ = rows.Close() }()
-	_, err = scan(rows, fn)
+	_, err = scan(rows, nil, fn)
 	return dbError(err)
 }
 
@@ -367,7 +367,7 @@ func (e *Engine) Export(ctx context.Context, q, path, format, compression string
 
 func collect(rows *sql.Rows) (Result, error) {
 	var res Result
-	cols, err := scan(rows, func(row []any) error {
+	cols, err := scan(rows, nil, func(row []any) error {
 		res.Rows = append(res.Rows, row)
 		return nil
 	})
@@ -378,12 +378,17 @@ func collect(rows *sql.Rows) (Result, error) {
 	return res, nil
 }
 
-// scan hands fn each row of rows, each cell as database/sql scans it into any, and returns
-// the column names.
-func scan(rows *sql.Rows, fn func(row []any) error) ([]string, error) {
+// scan hands head the column names, when head is not nil, then fn each row of rows, each
+// cell as database/sql scans it into any, and returns the column names.
+func scan(rows *sql.Rows, head func(cols []string) error, fn func(row []any) error) ([]string, error) {
 	cols, err := rows.Columns()
 	if err != nil {
 		return nil, err
+	}
+	if head != nil {
+		if err := head(cols); err != nil {
+			return nil, err
+		}
 	}
 	for rows.Next() {
 		cells := make([]any, len(cols))

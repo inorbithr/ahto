@@ -28,13 +28,14 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	FunctionService_List_FullMethodName     = "/ahto.function.v1.FunctionService/List"
-	FunctionService_Get_FullMethodName      = "/ahto.function.v1.FunctionService/Get"
-	FunctionService_Add_FullMethodName      = "/ahto.function.v1.FunctionService/Add"
-	FunctionService_Remove_FullMethodName   = "/ahto.function.v1.FunctionService/Remove"
-	FunctionService_Call_FullMethodName     = "/ahto.function.v1.FunctionService/Call"
-	FunctionService_ListRuns_FullMethodName = "/ahto.function.v1.FunctionService/ListRuns"
-	FunctionService_GetRun_FullMethodName   = "/ahto.function.v1.FunctionService/GetRun"
+	FunctionService_List_FullMethodName      = "/ahto.function.v1.FunctionService/List"
+	FunctionService_Get_FullMethodName       = "/ahto.function.v1.FunctionService/Get"
+	FunctionService_Add_FullMethodName       = "/ahto.function.v1.FunctionService/Add"
+	FunctionService_Remove_FullMethodName    = "/ahto.function.v1.FunctionService/Remove"
+	FunctionService_Call_FullMethodName      = "/ahto.function.v1.FunctionService/Call"
+	FunctionService_ListRuns_FullMethodName  = "/ahto.function.v1.FunctionService/ListRuns"
+	FunctionService_WatchRuns_FullMethodName = "/ahto.function.v1.FunctionService/WatchRuns"
+	FunctionService_GetRun_FullMethodName    = "/ahto.function.v1.FunctionService/GetRun"
 )
 
 // FunctionServiceClient is the client API for FunctionService service.
@@ -57,6 +58,12 @@ type FunctionServiceClient interface {
 	Call(ctx context.Context, in *CallRequest, opts ...grpc.CallOption) (*CallResponse, error)
 	// Lists the last runs of a function, newest first.
 	ListRuns(ctx context.Context, in *ListRunsRequest, opts ...grpc.CallOption) (*ListRunsResponse, error)
+	// Streams the runs of a function: first the runs ListRuns lists with reset set, then
+	// each new run as it finishes. When the function is replaced its runs start again, and
+	// the next message has reset set. The stream ends with NOT_FOUND when the function is
+	// removed. Over REST it is a server-sent event stream. It is declared before GetRun so
+	// that its route wins over runs/{id}.
+	WatchRuns(ctx context.Context, in *WatchRunsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchRunsResponse], error)
 	// Gets one run of a function.
 	GetRun(ctx context.Context, in *GetRunRequest, opts ...grpc.CallOption) (*GetRunResponse, error)
 }
@@ -129,6 +136,25 @@ func (c *functionServiceClient) ListRuns(ctx context.Context, in *ListRunsReques
 	return out, nil
 }
 
+func (c *functionServiceClient) WatchRuns(ctx context.Context, in *WatchRunsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchRunsResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &FunctionService_ServiceDesc.Streams[0], FunctionService_WatchRuns_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WatchRunsRequest, WatchRunsResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type FunctionService_WatchRunsClient = grpc.ServerStreamingClient[WatchRunsResponse]
+
 func (c *functionServiceClient) GetRun(ctx context.Context, in *GetRunRequest, opts ...grpc.CallOption) (*GetRunResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetRunResponse)
@@ -159,6 +185,12 @@ type FunctionServiceServer interface {
 	Call(context.Context, *CallRequest) (*CallResponse, error)
 	// Lists the last runs of a function, newest first.
 	ListRuns(context.Context, *ListRunsRequest) (*ListRunsResponse, error)
+	// Streams the runs of a function: first the runs ListRuns lists with reset set, then
+	// each new run as it finishes. When the function is replaced its runs start again, and
+	// the next message has reset set. The stream ends with NOT_FOUND when the function is
+	// removed. Over REST it is a server-sent event stream. It is declared before GetRun so
+	// that its route wins over runs/{id}.
+	WatchRuns(*WatchRunsRequest, grpc.ServerStreamingServer[WatchRunsResponse]) error
 	// Gets one run of a function.
 	GetRun(context.Context, *GetRunRequest) (*GetRunResponse, error)
 	mustEmbedUnimplementedFunctionServiceServer()
@@ -188,6 +220,9 @@ func (UnimplementedFunctionServiceServer) Call(context.Context, *CallRequest) (*
 }
 func (UnimplementedFunctionServiceServer) ListRuns(context.Context, *ListRunsRequest) (*ListRunsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListRuns not implemented")
+}
+func (UnimplementedFunctionServiceServer) WatchRuns(*WatchRunsRequest, grpc.ServerStreamingServer[WatchRunsResponse]) error {
+	return status.Error(codes.Unimplemented, "method WatchRuns not implemented")
 }
 func (UnimplementedFunctionServiceServer) GetRun(context.Context, *GetRunRequest) (*GetRunResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetRun not implemented")
@@ -321,6 +356,17 @@ func _FunctionService_ListRuns_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _FunctionService_WatchRuns_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchRunsRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(FunctionServiceServer).WatchRuns(m, &grpc.GenericServerStream[WatchRunsRequest, WatchRunsResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type FunctionService_WatchRunsServer = grpc.ServerStreamingServer[WatchRunsResponse]
+
 func _FunctionService_GetRun_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetRunRequest)
 	if err := dec(in); err != nil {
@@ -375,6 +421,12 @@ var FunctionService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _FunctionService_GetRun_Handler,
 		},
 	},
-	Streams:  []grpc.StreamDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "WatchRuns",
+			Handler:       _FunctionService_WatchRuns_Handler,
+			ServerStreams: true,
+		},
+	},
 	Metadata: "ahto/function/v1/service.proto",
 }

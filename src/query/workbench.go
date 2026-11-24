@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -398,6 +399,42 @@ func (e *Engine) Select(ctx context.Context, sql string, rows int) (res Result, 
 	}
 	return res, truncated, nil
 }
+
+// SelectEach runs sql as Select checks it and hands head the column names, then fn each of
+// its first rows rows in order, keeping none, so a stream sends the first rows before
+// DuckDB has read the last; truncated is whether sql has more. An error from head or fn
+// stops the query and is returned as it is; a failure of sql itself is a *QueryError.
+func (e *Engine) SelectEach(ctx context.Context, sql string, rows int, head func(cols []string) error, fn func(row []any) error) (truncated bool, err error) {
+	q, c, at, err := e.limited(ctx, sql, rows+1)
+	if err != nil {
+		return false, err
+	}
+	res, err := e.db.QueryContext(ctx, q)
+	if err != nil {
+		return false, c.err(at, dbError(err))
+	}
+	defer func() { _ = res.Close() }()
+	var n int
+	var ours error
+	_, err = scan(res, func(cols []string) error { ours = head(cols); return ours }, func(row []any) error {
+		if n++; n > rows {
+			truncated = true
+			return errEnough
+		}
+		ours = fn(row)
+		return ours
+	})
+	switch {
+	case err == nil, errors.Is(err, errEnough):
+		return truncated, nil
+	case ours != nil:
+		return false, ours
+	}
+	return false, c.err(at, dbError(err))
+}
+
+// errEnough stops SelectEach at the row after its limit.
+var errEnough = errors.New("enough rows")
 
 // SelectArrow is the first rows rows of sql, as Select checks it, as Arrow record
 // batches; the caller releases the reader.

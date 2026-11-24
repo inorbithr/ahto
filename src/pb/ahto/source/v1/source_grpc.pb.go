@@ -10,8 +10,8 @@
 // job at a time, in the background, each sync as the repository's last crawl ran, and a
 // sync interval per repository that the server keeps while it runs.
 //
-// Every read rpc but ListRepositories, Resolve, GetUpkeep, Search, RunQuery and
-// WatchSnapshots takes a full commit id, so its answer never changes: over REST it carries
+// Every read rpc but ListRepositories, Resolve, GetUpkeep, Search, RunQuery, StreamQuery
+// and the Watch rpcs takes a full commit id, so its answer never changes: over REST it carries
 // `Cache-Control: public, max-age=31536000, immutable` and an ETag. Resolve turns a
 // branch, tag or HEAD into that commit id. File bytes are at /raw/v1/<repo>/blob/<oid>,
 // and the full answers of FindFiles, GetActivity, ListFileStats and RunQuery are Arrow
@@ -52,11 +52,13 @@ const (
 	SourceService_StreamHistory_FullMethodName    = "/ahto.source.v1.SourceService/StreamHistory"
 	SourceService_StreamTimeLapse_FullMethodName  = "/ahto.source.v1.SourceService/StreamTimeLapse"
 	SourceService_StreamActivity_FullMethodName   = "/ahto.source.v1.SourceService/StreamActivity"
+	SourceService_StreamQuery_FullMethodName      = "/ahto.source.v1.SourceService/StreamQuery"
 	SourceService_AddRepository_FullMethodName    = "/ahto.source.v1.SourceService/AddRepository"
 	SourceService_ListFolders_FullMethodName      = "/ahto.source.v1.SourceService/ListFolders"
 	SourceService_SyncRepository_FullMethodName   = "/ahto.source.v1.SourceService/SyncRepository"
 	SourceService_RemoveRepository_FullMethodName = "/ahto.source.v1.SourceService/RemoveRepository"
 	SourceService_SetSyncSchedule_FullMethodName  = "/ahto.source.v1.SourceService/SetSyncSchedule"
+	SourceService_WatchSyncJobs_FullMethodName    = "/ahto.source.v1.SourceService/WatchSyncJobs"
 	SourceService_GetSyncJob_FullMethodName       = "/ahto.source.v1.SourceService/GetSyncJob"
 	SourceService_ListSyncJobs_FullMethodName     = "/ahto.source.v1.SourceService/ListSyncJobs"
 )
@@ -156,6 +158,13 @@ type SourceServiceClient interface {
 	// with the buckets GetActivity answers for it. The last message has done set. Over REST
 	// it is a server-sent event stream; repeat paths in the query (?paths=a&paths=b).
 	StreamActivity(ctx context.Context, in *StreamActivityRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamActivityResponse], error)
+	// Streams the rows of one query, with the rules of RunQuery, as DuckDB reads them: the
+	// first message has the column names, and each message carries up to chunk rows and
+	// says how many were sent. The last message has done set, and truncated when the query
+	// has more rows than the limit. A query that fails is an error of the stream, as RunQuery
+	// says it. ahto never logs the SQL. Over REST it is a server-sent event stream:
+	// ?sql=<sql>&limit=<n>&timeout=10s.
+	StreamQuery(ctx context.Context, in *StreamQueryRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamQueryResponse], error)
 	// Adds a repository from a git URL, or from a folder on the machine the server runs on,
 	// as `ahto crawl` does. It checks the input, queues the crawl and returns the job at
 	// once; GetSyncJob follows it. A URL the lake has already syncs that repository. A folder
@@ -176,6 +185,12 @@ type SourceServiceClient interface {
 	// Sets how often the server syncs a repository while it runs: 0 turns it off, else from
 	// one minute to 30 days. ListRepositories reads it back with the next sync time.
 	SetSyncSchedule(ctx context.Context, in *SetSyncScheduleRequest, opts ...grpc.CallOption) (*SetSyncScheduleResponse, error)
+	// Streams the add and sync jobs the server remembers: first all of them with reset set,
+	// newest first, then a message each time jobs change, with the jobs that are new or
+	// changed and the ids of the jobs the server forgot. A running job changes with its
+	// step, at most about ten times a second. Over REST it is a server-sent event stream.
+	// It is declared before GetSyncJob so that its route wins over sync-jobs/{id}.
+	WatchSyncJobs(ctx context.Context, in *WatchSyncJobsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchSyncJobsResponse], error)
 	// Returns one add or sync job: its state, its stage while it runs, and the counts of
 	// the crawl when it is done. The server remembers the last 200 jobs until it restarts.
 	GetSyncJob(ctx context.Context, in *GetSyncJobRequest, opts ...grpc.CallOption) (*GetSyncJobResponse, error)
@@ -436,6 +451,25 @@ func (c *sourceServiceClient) StreamActivity(ctx context.Context, in *StreamActi
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type SourceService_StreamActivityClient = grpc.ServerStreamingClient[StreamActivityResponse]
 
+func (c *sourceServiceClient) StreamQuery(ctx context.Context, in *StreamQueryRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamQueryResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &SourceService_ServiceDesc.Streams[5], SourceService_StreamQuery_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[StreamQueryRequest, StreamQueryResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type SourceService_StreamQueryClient = grpc.ServerStreamingClient[StreamQueryResponse]
+
 func (c *sourceServiceClient) AddRepository(ctx context.Context, in *AddRepositoryRequest, opts ...grpc.CallOption) (*AddRepositoryResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(AddRepositoryResponse)
@@ -485,6 +519,25 @@ func (c *sourceServiceClient) SetSyncSchedule(ctx context.Context, in *SetSyncSc
 	}
 	return out, nil
 }
+
+func (c *sourceServiceClient) WatchSyncJobs(ctx context.Context, in *WatchSyncJobsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchSyncJobsResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &SourceService_ServiceDesc.Streams[6], SourceService_WatchSyncJobs_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WatchSyncJobsRequest, WatchSyncJobsResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type SourceService_WatchSyncJobsClient = grpc.ServerStreamingClient[WatchSyncJobsResponse]
 
 func (c *sourceServiceClient) GetSyncJob(ctx context.Context, in *GetSyncJobRequest, opts ...grpc.CallOption) (*GetSyncJobResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
@@ -601,6 +654,13 @@ type SourceServiceServer interface {
 	// with the buckets GetActivity answers for it. The last message has done set. Over REST
 	// it is a server-sent event stream; repeat paths in the query (?paths=a&paths=b).
 	StreamActivity(*StreamActivityRequest, grpc.ServerStreamingServer[StreamActivityResponse]) error
+	// Streams the rows of one query, with the rules of RunQuery, as DuckDB reads them: the
+	// first message has the column names, and each message carries up to chunk rows and
+	// says how many were sent. The last message has done set, and truncated when the query
+	// has more rows than the limit. A query that fails is an error of the stream, as RunQuery
+	// says it. ahto never logs the SQL. Over REST it is a server-sent event stream:
+	// ?sql=<sql>&limit=<n>&timeout=10s.
+	StreamQuery(*StreamQueryRequest, grpc.ServerStreamingServer[StreamQueryResponse]) error
 	// Adds a repository from a git URL, or from a folder on the machine the server runs on,
 	// as `ahto crawl` does. It checks the input, queues the crawl and returns the job at
 	// once; GetSyncJob follows it. A URL the lake has already syncs that repository. A folder
@@ -621,6 +681,12 @@ type SourceServiceServer interface {
 	// Sets how often the server syncs a repository while it runs: 0 turns it off, else from
 	// one minute to 30 days. ListRepositories reads it back with the next sync time.
 	SetSyncSchedule(context.Context, *SetSyncScheduleRequest) (*SetSyncScheduleResponse, error)
+	// Streams the add and sync jobs the server remembers: first all of them with reset set,
+	// newest first, then a message each time jobs change, with the jobs that are new or
+	// changed and the ids of the jobs the server forgot. A running job changes with its
+	// step, at most about ten times a second. Over REST it is a server-sent event stream.
+	// It is declared before GetSyncJob so that its route wins over sync-jobs/{id}.
+	WatchSyncJobs(*WatchSyncJobsRequest, grpc.ServerStreamingServer[WatchSyncJobsResponse]) error
 	// Returns one add or sync job: its state, its stage while it runs, and the counts of
 	// the crawl when it is done. The server remembers the last 200 jobs until it restarts.
 	GetSyncJob(context.Context, *GetSyncJobRequest) (*GetSyncJobResponse, error)
@@ -696,6 +762,9 @@ func (UnimplementedSourceServiceServer) StreamTimeLapse(*StreamTimeLapseRequest,
 func (UnimplementedSourceServiceServer) StreamActivity(*StreamActivityRequest, grpc.ServerStreamingServer[StreamActivityResponse]) error {
 	return status.Error(codes.Unimplemented, "method StreamActivity not implemented")
 }
+func (UnimplementedSourceServiceServer) StreamQuery(*StreamQueryRequest, grpc.ServerStreamingServer[StreamQueryResponse]) error {
+	return status.Error(codes.Unimplemented, "method StreamQuery not implemented")
+}
 func (UnimplementedSourceServiceServer) AddRepository(context.Context, *AddRepositoryRequest) (*AddRepositoryResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method AddRepository not implemented")
 }
@@ -710,6 +779,9 @@ func (UnimplementedSourceServiceServer) RemoveRepository(context.Context, *Remov
 }
 func (UnimplementedSourceServiceServer) SetSyncSchedule(context.Context, *SetSyncScheduleRequest) (*SetSyncScheduleResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetSyncSchedule not implemented")
+}
+func (UnimplementedSourceServiceServer) WatchSyncJobs(*WatchSyncJobsRequest, grpc.ServerStreamingServer[WatchSyncJobsResponse]) error {
+	return status.Error(codes.Unimplemented, "method WatchSyncJobs not implemented")
 }
 func (UnimplementedSourceServiceServer) GetSyncJob(context.Context, *GetSyncJobRequest) (*GetSyncJobResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetSyncJob not implemented")
@@ -1063,6 +1135,17 @@ func _SourceService_StreamActivity_Handler(srv interface{}, stream grpc.ServerSt
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type SourceService_StreamActivityServer = grpc.ServerStreamingServer[StreamActivityResponse]
 
+func _SourceService_StreamQuery_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(StreamQueryRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(SourceServiceServer).StreamQuery(m, &grpc.GenericServerStream[StreamQueryRequest, StreamQueryResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type SourceService_StreamQueryServer = grpc.ServerStreamingServer[StreamQueryResponse]
+
 func _SourceService_AddRepository_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(AddRepositoryRequest)
 	if err := dec(in); err != nil {
@@ -1152,6 +1235,17 @@ func _SourceService_SetSyncSchedule_Handler(srv interface{}, ctx context.Context
 	}
 	return interceptor(ctx, in, info, handler)
 }
+
+func _SourceService_WatchSyncJobs_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchSyncJobsRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(SourceServiceServer).WatchSyncJobs(m, &grpc.GenericServerStream[WatchSyncJobsRequest, WatchSyncJobsResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type SourceService_WatchSyncJobsServer = grpc.ServerStreamingServer[WatchSyncJobsResponse]
 
 func _SourceService_GetSyncJob_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetSyncJobRequest)
@@ -1309,6 +1403,16 @@ var SourceService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "StreamActivity",
 			Handler:       _SourceService_StreamActivity_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "StreamQuery",
+			Handler:       _SourceService_StreamQuery_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "WatchSyncJobs",
+			Handler:       _SourceService_WatchSyncJobs_Handler,
 			ServerStreams: true,
 		},
 	},

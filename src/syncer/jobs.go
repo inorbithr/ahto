@@ -136,6 +136,8 @@ type Syncer struct {
 	failed map[string]time.Time // repository id: the last scheduled sync that failed
 	queue  chan string
 	write  chan struct{} // the write slot: jobs and Remove take it in turn
+	// changed is closed, and replaced, each time a job is added, changes or is forgotten.
+	changed chan struct{}
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -156,7 +158,7 @@ func New(s lake.Settings, o Options) (*Syncer, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	y := &Syncer{settings: s, opt: o, sched: sched, jobs: map[string]*job{}, failed: map[string]time.Time{},
-		queue: make(chan string, maxQueued), write: make(chan struct{}, 1), ctx: ctx, cancel: cancel}
+		queue: make(chan string, maxQueued), write: make(chan struct{}, 1), changed: make(chan struct{}), ctx: ctx, cancel: cancel}
 	y.allowLocal.Store(o.AllowLocal)
 	return y, nil
 }
@@ -314,7 +316,22 @@ func (y *Syncer) enqueue(j *job) (Job, error) {
 	y.jobs[j.ID] = j
 	y.order = append(y.order, j.ID)
 	y.prune()
+	y.notify()
 	return j.Job, nil
+}
+
+// notify wakes every Changed waiter. y.mu is held.
+func (y *Syncer) notify() {
+	close(y.changed)
+	y.changed = make(chan struct{})
+}
+
+// Changed is closed the next time a job is added, changes or is forgotten; a watcher
+// takes it, reads Jobs, and waits on it.
+func (y *Syncer) Changed() <-chan struct{} {
+	y.mu.Lock()
+	defer y.mu.Unlock()
+	return y.changed
 }
 
 // prune forgets the oldest finished jobs beyond keepJobs. y.mu is held.
@@ -334,6 +351,7 @@ func (y *Syncer) update(j *job, f func(*job)) {
 	y.mu.Lock()
 	defer y.mu.Unlock()
 	f(j)
+	y.notify()
 }
 
 // run takes the write slot and the lake's write lock, crawls and refreshes.

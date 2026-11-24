@@ -455,6 +455,7 @@ function from a folder follows the same rule as AddRepository.
 | Call | `POST /v1/functions/{name}/call` | `function_call` |
 | ListRuns | `GET /v1/functions/{name}/runs` | `function_list_runs` |
 | GetRun | `GET /v1/functions/{name}/runs/{id}` | `function_get_run` |
+| WatchRuns | `GET /v1/functions/{name}/runs/watch` (stream) | `function_watch_runs` |
 
 - **Add** takes `folder` (a path on the server's machine, absolute or starting with `~/`)
   or `upload` (`manifest` and `module` bytes), and `replace`.
@@ -609,3 +610,10 @@ Proof (2026-11-24): `go test ./src/function ./src/source ./src/protocol` passed:
 unknown input type, a name twice), a Run with an int64 `blob_oid`, and the REST test now
 checks the 409 body is the plain message and that `inputs` is `blob_oid: varchar`.
 `mise run lint`: 0 issues.
+
+## WatchRuns (built 2026-11-24)
+
+The runs panel polled ListRuns. `WatchRuns` streams the runs instead: `reset` and the runs
+ListRuns lists, then each run as it is recorded, all runs again with `reset` after a
+replace, and NOT_FOUND when the function is removed. It is declared before GetRun because
+the first matching route wins. Details and tests are in RFC 0005, "The last three streams".

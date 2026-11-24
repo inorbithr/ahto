@@ -121,12 +121,29 @@ func TestSyncRoutes(t *testing.T) {
 		}
 	}
 
+	// WatchSyncJobs sends the jobs there are, then each change; its route is not GetSyncJob's.
+	next := f.watchRoute(t, "/v1/source/sync-jobs/watch", url.Values{"repo": {newID}})
+	var watched sourcev1.WatchSyncJobsResponse
+	if name, data := next(&watched); name != "message" || !watched.GetReset_() || len(watched.GetJobs()) != 1 ||
+		watched.GetJobs()[0].GetId() != added.GetJob().GetId() || watched.GetJobs()[0].GetState() != syncer.StateDone {
+		t.Fatalf("first watch message: %s %s", name, data)
+	}
+
 	var synced sourcev1.SyncRepositoryResponse
 	if code := f.send(t, http.MethodPost, "/v1/source/repositories/"+newID+"/sync", `{}`, &synced); code != http.StatusOK {
 		t.Fatalf("sync: %d", code)
 	}
 	if j := f.waitJob(t, synced.GetJob().GetId()); j.GetKind() != syncer.KindSync || j.GetResult().GetStatus() != "unchanged" {
 		t.Fatalf("sync with nothing new = %v", j)
+	}
+	for i := 0; ; i++ {
+		name, data := next(&watched)
+		if name != "message" || watched.GetReset_() || len(watched.GetRemoved()) != 0 || i == 50 {
+			t.Fatalf("watch message %d: %s %s", i, name, data)
+		}
+		if len(watched.GetJobs()) == 1 && watched.GetJobs()[0].GetId() == synced.GetJob().GetId() && watched.GetJobs()[0].GetState() == syncer.StateDone {
+			break
+		}
 	}
 	var jobs sourcev1.ListSyncJobsResponse
 	f.rest(t, "/v1/source/sync-jobs", url.Values{"repo": {newID}}, &jobs)

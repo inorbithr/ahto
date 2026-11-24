@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -61,6 +62,10 @@ type Server struct {
 	add sync.Mutex
 	mu  sync.RWMutex
 	fns map[string]*entry
+	// changed is closed, and replaced, each time a function is added, replaced or removed
+	// or records a run, and when the server closes; mu guards it and closed.
+	changed chan struct{}
+	closed  bool
 }
 
 // entry is a function the server keeps. Calls hold use for reading while they run, so a
@@ -84,7 +89,7 @@ func NewServer(opts ServerOptions) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{opts: opts, rt: rt, cache: cache, fns: map[string]*entry{}}, nil
+	return &Server{opts: opts, rt: rt, cache: cache, fns: map[string]*entry{}, changed: make(chan struct{})}, nil
 }
 
 // AllowLocalFolders lets Add take a folder on the server's machine. Turn it off while
@@ -129,6 +134,7 @@ func (s *Server) Start(ctx context.Context) {
 		}
 		s.mu.Lock()
 		s.fns[d.Name()] = &entry{fn: fn, added: added}
+		s.notify()
 		s.mu.Unlock()
 	}
 }
@@ -138,6 +144,8 @@ func (s *Server) Close(ctx context.Context) error {
 	s.mu.Lock()
 	fns := s.fns
 	s.fns = map[string]*entry{}
+	s.closed = true
+	s.notify()
 	s.mu.Unlock()
 	var errs []error
 	for _, e := range fns {
@@ -234,6 +242,7 @@ func (s *Server) Add(ctx context.Context, req *functionv1.AddRequest) (*function
 	e := &entry{fn: fn, added: time.Now()}
 	s.mu.Lock()
 	s.fns[m.Name] = e
+	s.notify()
 	s.mu.Unlock()
 	if old != nil {
 		old.use.Lock() // wait for its calls
@@ -319,6 +328,7 @@ func (s *Server) Remove(ctx context.Context, req *functionv1.RemoveRequest) (*fu
 	}
 	s.mu.Lock()
 	delete(s.fns, e.fn.Manifest.Name)
+	s.notify()
 	s.mu.Unlock()
 	e.use.Lock()
 	_ = e.fn.Close(context.WithoutCancel(ctx))
@@ -387,6 +397,9 @@ func (s *Server) Call(ctx context.Context, req *functionv1.CallRequest) (*functi
 	e.runsMu.Lock()
 	e.runs = append([]*functionv1.FunctionRun{run}, e.runs[:min(len(e.runs), MaxRuns-1)]...)
 	e.runsMu.Unlock()
+	s.mu.Lock()
+	s.notify()
+	s.mu.Unlock()
 	out.Run = run
 	return out, nil
 }
@@ -401,6 +414,62 @@ func (s *Server) ListRuns(_ context.Context, req *functionv1.ListRunsRequest) (*
 	runs := slices.Clone(e.runs)
 	e.runsMu.Unlock()
 	return &functionv1.ListRunsResponse{Runs: runs}, nil
+}
+
+// WatchRuns streams the runs of a function: first those ListRuns lists, then each run as
+// it is recorded; all of them again, with reset, when the function is replaced. It ends
+// with NOT_FOUND when the function is removed, and without an error when the server closes.
+func (s *Server) WatchRuns(req *functionv1.WatchRunsRequest, stream grpc.ServerStreamingServer[functionv1.WatchRunsResponse]) error {
+	ctx := stream.Context()
+	var cur *entry
+	var last uint64 // the id of the newest run sent
+	for {
+		s.mu.RLock()
+		changed, closed, e := s.changed, s.closed, s.fns[req.GetName()]
+		s.mu.RUnlock()
+		switch {
+		case closed:
+			return nil
+		case e == nil:
+			return status.Errorf(codes.NotFound, "no function %q", req.GetName())
+		}
+		e.runsMu.Lock()
+		runs := slices.Clone(e.runs)
+		e.runsMu.Unlock()
+		msg := &functionv1.WatchRunsResponse{Reset_: e != cur}
+		for _, r := range runs {
+			if !msg.Reset_ && runSeq(r) <= last {
+				break
+			}
+			msg.Runs = append(msg.Runs, r)
+		}
+		cur = e
+		if len(runs) > 0 {
+			last = runSeq(runs[0])
+		}
+		if msg.Reset_ || len(msg.Runs) > 0 {
+			if err := stream.Send(msg); err != nil {
+				return err
+			}
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return nil
+		}
+	}
+}
+
+// runSeq is the number of a run's id, which the server counts up.
+func runSeq(r *functionv1.FunctionRun) uint64 {
+	n, _ := strconv.ParseUint(r.GetId(), 10, 64)
+	return n
+}
+
+// notify wakes every WatchRuns. s.mu is held for writing.
+func (s *Server) notify() {
+	close(s.changed)
+	s.changed = make(chan struct{})
 }
 
 // GetRun gets one run of a function.
