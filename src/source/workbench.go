@@ -44,7 +44,7 @@ func (s *Server) ListFileStats(ctx context.Context, req *sourcev1.ListFileStatsR
 		for _, f := range files {
 			out.Files = append(out.Files, &sourcev1.FileStat{Path: f.Path, Kind: f.Kind, Size: f.Size, Lines: f.Lines,
 				Language: deref(f.Language), Commits: f.Commits, Authors: f.Authors, LastCommit: deref(f.LastCommit),
-				LastTime: unixTime(f.LastTime)})
+				LastTime: unixTime(f.LastTime), Role: f.Role})
 		}
 		return out, nil
 	})

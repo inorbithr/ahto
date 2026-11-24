@@ -17,8 +17,10 @@ import (
 
 // StatsQuery is every file of the tree of commit under path (all when empty), by path,
 // with its blob facts and its history along the first-parent chain up to commit. The
-// columns are path, kind, size, lines, language, commits, authors, last_commit and
-// last_time (the author time of the last change, Unix seconds). A path that is not valid
+// columns are path, kind, size, lines, language, commits, authors, last_commit,
+// last_time (the author time of the last change, Unix seconds) and role (src/filerole,
+// from file_versions or, for a lake crawled before the column, file_role(); NULL for a
+// gitlink). A path that is not valid
 // UTF-8 is left out; size and lines are NULL for a gitlink or a blob the lake does not
 // describe, commits 0 for a file whose changes are out of the lake.
 func (r *Repo) StatsQuery(ctx context.Context, commit git.OID, path string) (Named, error) {
@@ -53,7 +55,9 @@ WHERE ch.chain = ? AND ch.pos >= ? AND ` + xcond + ` GROUP BY x.path`
 	q := `WITH f AS (SELECT path, kind, mode, oid FROM ` + from + `),
 h AS (` + h + `)
 SELECT DISTINCT ON (f.path) f.path, f.kind, b.size, b.line_count AS lines, v.language,
-  coalesce(h.commits, 0) AS commits, coalesce(h.authors, 0) AS authors, h.last_commit, h.last_time
+  coalesce(h.commits, 0) AS commits, coalesce(h.authors, 0) AS authors, h.last_commit, h.last_time,
+  CASE WHEN f.kind IN ('file', 'exec', 'symlink') THEN
+    coalesce(v.role, file_role(f.path, coalesce(v.language, ''), coalesce(v.is_generated, false))) END AS role
 FROM f
 LEFT JOIN blobs b ON f.kind IN ('file', 'exec', 'symlink') AND b.blob_oid = f.oid
 LEFT JOIN file_versions v ON v.path = f.path AND v.blob_oid = f.oid AND v.mode = f.mode
@@ -73,6 +77,7 @@ type FileStat struct {
 	Commits, Authors int64
 	LastCommit       *string
 	LastTime         *int64
+	Role             string
 }
 
 // FileStats is the first limit rows of StatsQuery and how many there are in all.
@@ -92,9 +97,9 @@ func (r *Repo) FileStats(ctx context.Context, commit git.OID, path string, limit
 		out = append(out, FileStat{
 			Path: row[0].(string), Kind: row[1].(string), Size: integer(row[2]), Lines: integer(row[3]),
 			Language: text(row[4]), Commits: row[5].(int64), Authors: row[6].(int64),
-			LastCommit: text(row[7]), LastTime: integer(row[8]),
+			LastCommit: text(row[7]), LastTime: integer(row[8]), Role: roleOf(row[9]),
 		})
-		total = row[9].(int64)
+		total = row[10].(int64)
 	}
 	return out, total, nil
 }
@@ -273,4 +278,10 @@ func (e *Engine) SelectArrow(ctx context.Context, sql string, rows int) (array.R
 		return nil, err
 	}
 	return e.QueryArrow(ctx, q)
+}
+
+// roleOf is the role cell of a StatsQuery row, empty when NULL.
+func roleOf(v any) string {
+	s, _ := v.(string)
+	return s
 }

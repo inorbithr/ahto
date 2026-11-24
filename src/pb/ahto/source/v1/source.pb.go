@@ -1643,8 +1643,12 @@ type TreeEntry struct {
 	LastChange *CommitSummary `protobuf:"bytes,15,opt,name=last_change,json=lastChange,proto3" json:"last_change,omitempty"`
 	// How many first-parent commits up to the request's commit changed the entry, and
 	// how many distinct authors made them.
-	Commits       int64 `protobuf:"varint,16,opt,name=commits,proto3" json:"commits,omitempty"`
-	Authors       int64 `protobuf:"varint,17,opt,name=authors,proto3" json:"authors,omitempty"`
+	Commits int64 `protobuf:"varint,16,opt,name=commits,proto3" json:"commits,omitempty"`
+	Authors int64 `protobuf:"varint,17,opt,name=authors,proto3" json:"authors,omitempty"`
+	// The part the file plays in the repository: code, test, docs, config, build, ci,
+	// deploy, data, asset, generated, vendor or other. The crawl tags it (src/filerole);
+	// the first rule that holds wins, so a Dockerfile is build and a test's JSON is test.
+	Role          string `protobuf:"bytes,18,opt,name=role,proto3" json:"role,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1796,6 +1800,13 @@ func (x *TreeEntry) GetAuthors() int64 {
 		return x.Authors
 	}
 	return 0
+}
+
+func (x *TreeEntry) GetRole() string {
+	if x != nil {
+		return x.Role
+	}
+	return ""
 }
 
 // CommitSummary is a commit as a listing shows it.
@@ -3600,8 +3611,12 @@ type FileStat struct {
 	Commits int64 `protobuf:"varint,6,opt,name=commits,proto3" json:"commits,omitempty"`
 	Authors int64 `protobuf:"varint,7,opt,name=authors,proto3" json:"authors,omitempty"`
 	// The last of those commits and its author time; unset when commits is 0.
-	LastCommit    string                 `protobuf:"bytes,8,opt,name=last_commit,json=lastCommit,proto3" json:"last_commit,omitempty"`
-	LastTime      *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=last_time,json=lastTime,proto3" json:"last_time,omitempty"`
+	LastCommit string                 `protobuf:"bytes,8,opt,name=last_commit,json=lastCommit,proto3" json:"last_commit,omitempty"`
+	LastTime   *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=last_time,json=lastTime,proto3" json:"last_time,omitempty"`
+	// The part the file plays in the repository: code, test, docs, config, build, ci,
+	// deploy, data, asset, generated, vendor or other. The crawl tags it (src/filerole);
+	// the first rule that holds wins, so a Dockerfile is build and a test's JSON is test.
+	Role          string `protobuf:"bytes,10,opt,name=role,proto3" json:"role,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3697,6 +3712,13 @@ func (x *FileStat) GetLastTime() *timestamppb.Timestamp {
 		return x.LastTime
 	}
 	return nil
+}
+
+func (x *FileStat) GetRole() string {
+	if x != nil {
+		return x.Role
+	}
+	return ""
 }
 
 // ListAuthorsRequest is the input of ListAuthors.
@@ -5282,7 +5304,7 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x06commit\x18\x01 \x01(\tR\x06commit\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x12\n" +
 	"\x04tree\x18\x03 \x01(\tR\x04tree\x123\n" +
-	"\aentries\x18\x04 \x03(\v2\x19.ahto.source.v1.TreeEntryR\aentries\"\x87\x04\n" +
+	"\aentries\x18\x04 \x03(\v2\x19.ahto.source.v1.TreeEntryR\aentries\"\x9b\x04\n" +
 	"\tTreeEntry\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x12\n" +
@@ -5302,7 +5324,8 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\vlast_change\x18\x0f \x01(\v2\x1d.ahto.source.v1.CommitSummaryR\n" +
 	"lastChange\x12\x18\n" +
 	"\acommits\x18\x10 \x01(\x03R\acommits\x12\x18\n" +
-	"\aauthors\x18\x11 \x01(\x03R\aauthorsB\a\n" +
+	"\aauthors\x18\x11 \x01(\x03R\aauthors\x12\x12\n" +
+	"\x04role\x18\x12 \x01(\tR\x04roleB\a\n" +
 	"\x05_sizeB\b\n" +
 	"\x06_linesB\t\n" +
 	"\a_binary\"\x96\x01\n" +
@@ -5433,7 +5456,7 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x05limit\x18\x04 \x01(\x05R\x05limit\"]\n" +
 	"\x15ListFileStatsResponse\x12.\n" +
 	"\x05files\x18\x01 \x03(\v2\x18.ahto.source.v1.FileStatR\x05files\x12\x14\n" +
-	"\x05total\x18\x02 \x01(\x03R\x05total\"\xa3\x02\n" +
+	"\x05total\x18\x02 \x01(\x03R\x05total\"\xb7\x02\n" +
 	"\bFileStat\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x17\n" +
@@ -5444,7 +5467,9 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\aauthors\x18\a \x01(\x03R\aauthors\x12\x1f\n" +
 	"\vlast_commit\x18\b \x01(\tR\n" +
 	"lastCommit\x127\n" +
-	"\tlast_time\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\blastTimeB\a\n" +
+	"\tlast_time\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\blastTime\x12\x12\n" +
+	"\x04role\x18\n" +
+	" \x01(\tR\x04roleB\a\n" +
 	"\x05_sizeB\b\n" +
 	"\x06_lines\"T\n" +
 	"\x12ListAuthorsRequest\x12\x12\n" +

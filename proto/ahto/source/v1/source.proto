@@ -457,6 +457,10 @@ message TreeEntry {
   // how many distinct authors made them.
   int64 commits = 16;
   int64 authors = 17;
+  // The part the file plays in the repository: code, test, docs, config, build, ci,
+  // deploy, data, asset, generated, vendor or other. The crawl tags it (src/filerole);
+  // the first rule that holds wins, so a Dockerfile is build and a test's JSON is test.
+  string role = 18;
 }
 
 // CommitSummary is a commit as a listing shows it.
@@ -764,6 +768,10 @@ message FileStat {
   // The last of those commits and its author time; unset when commits is 0.
   string last_commit = 8;
   google.protobuf.Timestamp last_time = 9;
+  // The part the file plays in the repository: code, test, docs, config, build, ci,
+  // deploy, data, asset, generated, vendor or other. The crawl tags it (src/filerole);
+  // the first rule that holds wins, so a Dockerfile is build and a test's JSON is test.
+  string role = 10;
 }
 
 // ListAuthorsRequest is the input of ListAuthors.

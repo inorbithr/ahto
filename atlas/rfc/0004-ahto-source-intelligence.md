@@ -937,6 +937,7 @@ lineage.
 | language | VARCHAR | go-enry; NULL when unknown |
 | is_vendor, is_generated, is_test, is_documentation | BOOLEAN | go-enry |
 | symlink_target | VARCHAR | for `120000`, else NULL |
+| role | VARCHAR | `src/filerole`; NULL in a lake crawled before 2026-11-24, `file_role()` gives it |
 
 - Key (`path`, `blob_oid`, `mode`). Built from the new side of `changes` rows and from the
   whole tree of root commits.
@@ -2967,3 +2968,86 @@ developers ways to do the login properly. This will be open sourced so please ge
 - Not verified against real GitLab, Bitbucket, Gitea or Azure DevOps servers; their user
   names come from their documentation.
 - On Windows the inline helper needs the shell that Git for Windows ships; not tested there.
+
+## File roles at crawl time (built 2026-11-24)
+
+### Asked
+
+The owner, 2026-11-24, on the City view: the tagging is wrong; `devops/Dockerfile` lit
+up next to the `cmd` district chip. "We should properly tag the files when crawling";
+a Dockerfile is not code.
+
+### Found
+
+- Two separate problems. The City view (ahto-ui's code) puts each district's chip at the
+  front ground corner of the district, which falls in the street beside the next plot.
+  It also sorts files into code, docs, tests and config with path regexes in the browser,
+  and a Dockerfile fell into config.
+- The crawl wrote go-enry v2.9.6's language and four flags (`is_vendor`, `is_generated`,
+  `is_test`, `is_documentation`) and nothing that says what part a file plays.
+- go-enry's `IsVendor` also matches `.github/`, `testdata/`, `Jenkinsfile` and dotfiles
+  such as `.gitignore`. Taken alone, it would call CI and test files vendored.
+- `read_parquet(..., union_by_name = true)` makes a column missing from some files NULL.
+  A column missing from every file is absent from the view. A new column would therefore
+  break queries on every lake crawled before it.
+
+### Decided
+
+- One rule in Go, `filerole.Of(path, language, generated)`. The first case that holds
+  wins:
+  1. vendor directory;
+  2. generated;
+  3. ci;
+  4. test;
+  5. other go-enry vendor matches (not dotfiles or `.github/`);
+  6. build (Dockerfile, Containerfile, compose, Makefile, `*.mk`, Justfile, mise, Bazel,
+     CMake, Gradle and the like);
+  7. deploy (Terraform, Helm, Kubernetes, and `deploy/`, `devops/`, `infra/`, `ops/`
+     folders);
+  8. manifests (`go.mod`, `package.json`, lockfiles), counted as config;
+  9. docs;
+  10. asset;
+  11. config languages and dotfiles;
+  12. data;
+  13. code;
+  14. other.
+- The crawl writes it into `file_versions.role`.
+- The query engine registers the same rule as the SQL function
+  `file_role(path, language, generated)`. Code, SQL from `RunQuery` and the stats query
+  can all read a role from an older lake without a recrawl.
+- Every view now unions an empty, typed select of the full schema (`UNION ALL BY NAME`).
+  Every column of the schema is therefore always in the view, NULL where the files lack
+  it. This also covers the next added column.
+- The API carries the role: `FileStat.role = 10` (ListFileStats and the Arrow stats route)
+  and `TreeEntry.role = 18` (browse, computed from the entry's path, language and
+  generated flag). It is empty for a tree or a gitlink.
+- The UI reads the role and drops its regexes. The chip placement stays ahto-ui's fix.
+
+### Built
+
+- `src/filerole` (rule and table test).
+- `src/lake/schema.go` (`FileVersionRow.Role`).
+- `src/crawl/changes.go` (write it).
+- `src/query/query.go` (`file_role`, typed union in `view`).
+- `src/query/workbench.go` (`role` as the last stats column).
+- `src/query/browse.go` (`Entry.Role`).
+- `src/source` (both fields) and `proto/ahto/source/v1/source.proto`.
+- `path_changes` is unchanged: browse computes the role in Go from the facts it already
+  reads.
+
+### Proof
+
+- `TestOf`: 39 paths, including:
+  - `devops/Dockerfile` build;
+  - `devops/prometheus.yml` deploy;
+  - `.github/workflows/ci.yml` ci;
+  - `testdata/genesis.json` test;
+  - `go.mod` config;
+  - `cmd/peerd/main.go` code.
+- `TestChangesAndFileVersions`: a crawl stores build, docs, code and config for its paths.
+- `TestViewAddsMissingColumnsFileRole`: a parquet file without the column gives NULL, and
+  `file_role()` gives build.
+- `TestWorkbenchMatchGit`: every ListFileStats row and the Arrow stats route carry the
+  role.
+- `go test ./src/... ./cli/...` passes and `mise run lint` reports 0 issues
+  (2026-11-24).

@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/0x19/ahto/src/adapters/duckdb"
+	"github.com/0x19/ahto/src/filerole"
 	"github.com/0x19/ahto/src/git/gittest"
 	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
 )
@@ -146,8 +147,11 @@ func TestWorkbenchMatchGit(t *testing.T) {
 						if want := map[string]string{".go": "Go", ".md": "Markdown"}[s.GetPath()[strings.LastIndex(s.GetPath(), "."):]]; s.GetLanguage() != want {
 							t.Errorf("ListFileStats %s: language %q, want %q", s.GetPath(), s.GetLanguage(), want)
 						}
-						arrowWant = append(arrowWant, fmt.Sprintf("%s|%s|%d|%d|%s|%d|%d|%s|%d", s.GetPath(), s.GetKind(), s.GetSize(), s.GetLines(),
-							s.GetLanguage(), s.GetCommits(), s.GetAuthors(), s.GetLastCommit(), s.GetLastTime().GetSeconds()))
+						if want := filerole.Of(s.GetPath(), s.GetLanguage(), false); s.GetRole() != want || want == "" {
+							t.Errorf("ListFileStats %s: role %q, want %q", s.GetPath(), s.GetRole(), want)
+						}
+						arrowWant = append(arrowWant, fmt.Sprintf("%s|%s|%d|%d|%s|%d|%d|%s|%d|%s", s.GetPath(), s.GetKind(), s.GetSize(), s.GetLines(),
+							s.GetLanguage(), s.GetCommits(), s.GetAuthors(), s.GetLastCommit(), s.GetLastTime().GetSeconds(), s.GetRole()))
 					}
 					if !slices.Equal(rows, want) || got.GetTotal() != int64(len(want)) {
 						t.Errorf("ListFileStats %s %q: %d of %d\n%q\nwant\n%q", c[:7], dir, len(rows), got.GetTotal(), rows, want)

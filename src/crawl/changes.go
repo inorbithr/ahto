@@ -12,6 +12,7 @@ import (
 	"github.com/go-enry/go-enry/v2"
 	"github.com/go-enry/go-enry/v2/data"
 
+	"github.com/0x19/ahto/src/filerole"
 	"github.com/0x19/ahto/src/git"
 	"github.com/0x19/ahto/src/lake"
 )
@@ -202,13 +203,16 @@ func (c *crawler) writeFileVersion(blob git.OID, v pendingVersion, b []byte) err
 		IsTest: enry.IsTest(path), IsDocumentation: enry.IsDocumentation(path),
 	}
 	row.Path, row.PathRaw = lake.Text(v.path)
+	lang := ""
 	if v.mode == modeSymlink {
 		if b != nil && utf8.Valid(b) {
 			row.SymlinkTarget = lake.Ptr(string(b))
 		}
 	} else {
-		row.Language = lake.OptString(enry.GetLanguage(path, b))
+		lang = enry.GetLanguage(path, b)
+		row.Language = lake.OptString(lang)
 	}
+	row.Role = lake.Ptr(filerole.Of(path, lang, row.IsGenerated))
 	_, err := c.w.fileVersions.Write(row)
 	return err
 }

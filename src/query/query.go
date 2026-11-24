@@ -18,6 +18,7 @@ import (
 	driver "github.com/duckdb/duckdb-go/v2"
 
 	"github.com/0x19/ahto/src/adapters/duckdb"
+	"github.com/0x19/ahto/src/filerole"
 	"github.com/0x19/ahto/src/lake"
 )
 
@@ -99,6 +100,16 @@ func Open(ctx context.Context, l *lake.Lake) (*Engine, error) {
 	return open(ctx, l, false, "")
 }
 
+// functions are the Go functions every query may call.
+var functions = []duckdb.Function{
+	// file_role(path, language, generated) is the role src/filerole gives a file, the
+	// same the crawl writes into file_versions.role; it fills that column for a lake
+	// crawled before the column was. A NULL argument gives NULL.
+	duckdb.Scalar3("file_role", func(_ context.Context, path, language string, generated bool) (string, error) {
+		return filerole.Of(path, language, generated), nil
+	}),
+}
+
 // open is Open. With raw, each view has every row of its files: removed repositories are
 // not hidden and the latest tables keep their history, as storage gc needs. spill, when
 // set, is where DuckDB spills what does not fit in memory.
@@ -110,7 +121,7 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 	var s duckdb.Settings
 	s.SetDefaults()
 	s.TempDirectory = spill
-	db, err := duckdb.Open(ctx, s)
+	db, err := duckdb.OpenWith(ctx, s, duckdb.Options{Functions: functions})
 	if err != nil {
 		return nil, err
 	}
@@ -148,16 +159,17 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 
 // view is the CREATE VIEW statement of table t over files.
 func view(t, dir string, files []string, removed []string, raw bool) (string, error) {
+	cols, err := lake.Columns(t)
+	if err != nil {
+		return "", err
+	}
+	typed := make([]string, len(cols))
+	for i, c := range cols {
+		typed[i] = fmt.Sprintf("CAST(NULL AS %s) AS %s", c.Type, duckdb.QuoteName(c.Name))
+	}
+	empty := "SELECT " + strings.Join(typed, ", ") + " WHERE false"
 	if len(files) == 0 {
-		cols, err := lake.Columns(t)
-		if err != nil {
-			return "", err
-		}
-		sel := make([]string, len(cols))
-		for i, c := range cols {
-			sel[i] = fmt.Sprintf("CAST(NULL AS %s) AS %s", c.Type, duckdb.QuoteName(c.Name))
-		}
-		return fmt.Sprintf("CREATE VIEW %s AS SELECT %s WHERE false", duckdb.QuoteName(t), strings.Join(sel, ", ")), nil
+		return fmt.Sprintf("CREATE VIEW %s AS %s", duckdb.QuoteName(t), empty), nil
 	}
 	src := readParquet(dir, files, false)
 	sel := "*"
@@ -167,6 +179,10 @@ func view(t, dir string, files []string, removed []string, raw bool) (string, er
 		src = readParquet(dir, files, true)
 		sel, lt.order = "* EXCLUDE (filename, file_row_number)", "filename DESC, file_row_number DESC"
 	}
+	// A column added to the schema after these files were written (file_versions.role)
+	// is in none of them; the empty typed select gives it, as NULL, so every column of
+	// the schema is always in the view.
+	src = fmt.Sprintf("(SELECT * FROM %s UNION ALL BY NAME %s)", src, empty)
 	stmt := fmt.Sprintf("CREATE VIEW %s AS SELECT %s FROM %s", duckdb.QuoteName(t), sel, src)
 	if len(removed) > 0 && slices.Contains(repoTables, t) {
 		stmt += " WHERE repo_id NOT IN (" + strings.Join(removed, ", ") + ")"

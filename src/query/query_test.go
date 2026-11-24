@@ -146,3 +146,37 @@ func TestEmptyViewsLatestRowsMacros(t *testing.T) {
 		t.Errorf("head_files = %q, want %q", got, want)
 	}
 }
+
+// A lake crawled before file_versions.role existed has the column as NULL in the view, and
+// file_role() gives the role the crawl writes now.
+func TestViewAddsMissingColumnsFileRole(t *testing.T) {
+	dir := t.TempDir()
+	var s duckdb.Settings
+	s.SetDefaults()
+	db, err := duckdb.OpenWith(t.Context(), s, duckdb.Options{Functions: functions})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	old := filepath.Join(dir, "old.parquet")
+	if _, err := db.ExecContext(t.Context(), `COPY (SELECT 'devops/Dockerfile' AS path, 'b1' AS blob_oid, '100644' AS mode,
+		'Dockerfile' AS language, false AS is_vendor, false AS is_generated, false AS is_test, false AS is_documentation)
+		TO `+duckdb.QuoteText(old)+` (FORMAT parquet)`); err != nil {
+		t.Fatal(err)
+	}
+	stmt, err := view(lake.TableFileVersions, dir, []string{"old.parquet"}, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(t.Context(), stmt); err != nil {
+		t.Fatalf("%s: %v", stmt, err)
+	}
+	var role *string
+	var fallback string
+	if err := db.QueryRowContext(t.Context(), `SELECT role, file_role(path, language, is_generated) FROM file_versions`).Scan(&role, &fallback); err != nil {
+		t.Fatal(err)
+	}
+	if role != nil || fallback != "build" {
+		t.Errorf("role %v, file_role %q; want NULL and build", role, fallback)
+	}
+}

@@ -1,0 +1,107 @@
+// Package filerole tags a file with the part it plays in its repository: code, test,
+// docs, config, build, ci, deploy, data, asset, generated, vendor or other. The crawl
+// writes the tag into file_versions.role; the query engine computes it with the same rule
+// for rows an older crawl wrote, as the SQL function file_role(path, language, generated).
+package filerole
+
+import (
+	"path"
+	"regexp"
+	"strings"
+
+	"github.com/go-enry/go-enry/v2"
+)
+
+// The roles, from the first rule that holds to the last.
+const (
+	Vendor    = "vendor"    // a vendored or third-party copy (go-enry's vendor rules)
+	Generated = "generated" // generated code (go-enry reads the path and content)
+	CI        = "ci"        // a CI pipeline: .github/workflows, .gitlab-ci.yml, Jenkinsfile
+	Test      = "test"      // a test, its data or fixtures
+	Build     = "build"     // how the code is built and packaged: Dockerfile, Makefile, compose
+	Deploy    = "deploy"    // where it runs: Terraform, Helm, Kubernetes, deploy and devops folders
+	Docs      = "docs"      // prose: README, LICENSE, Markdown, docs folders
+	Config    = "config"    // settings and manifests: go.mod, package.json, YAML, TOML, dotfiles
+	Asset     = "asset"     // images, fonts, audio, video, PDFs
+	Data      = "data"      // data files: CSV, JSON lines, Parquet
+	Code      = "code"      // source in a programming or markup language
+	Other     = "other"     // anything else
+)
+
+// Roles lists every role in the order of the rules.
+var Roles = []string{Vendor, Generated, CI, Test, Build, Deploy, Docs, Config, Asset, Data, Code, Other}
+
+var (
+	vendorDir = regexp.MustCompile(`(?i)(^|/)(vendor|third[_-]?party|node_modules|bower_components|jspm_packages|\.yarn|Pods|Carthage)/`)
+	ciPath    = regexp.MustCompile(`(?i)(^|/)(\.github/(workflows|actions)/|\.gitlab-ci\.ya?ml$|\.gitlab/ci/|\.circleci/|` +
+		`\.buildkite/|\.travis\.ya?ml$|jenkinsfile$|azure-pipelines\.ya?ml$|bitbucket-pipelines\.ya?ml$|\.drone\.ya?ml$|` +
+		`\.woodpecker(/|\.ya?ml$)|cloudbuild\.ya?ml$|appveyor\.ya?ml$|\.github/dependabot\.ya?ml$|renovate\.json5?$)`)
+	testPath = regexp.MustCompile(`(?i)((^|/)(tests?|testdata|__tests__|__mocks__|specs?|e2e|fixtures)/|` +
+		`(^|/)[^/]+[._-](test|spec)s?\.[a-z0-9]+$|(^|/)test_[^/]+\.py$|(^|/)conftest\.py$)`)
+	buildName = regexp.MustCompile(`(?i)^(dockerfile([._-].*)?|.*\.dockerfile|containerfile([._-].*)?|\.dockerignore|` +
+		`(docker-)?compose([._-].*)?\.ya?ml|g?nu?makefile|makefile|.*\.mk|justfile|taskfile\.ya?ml|\.?mise\.toml|` +
+		`\.goreleaser\.ya?ml|build(\.bazel)?|workspace(\.bazel)?|module\.bazel|.*\.bzl|cmakelists\.txt|.*\.cmake|` +
+		`meson\.build|(build|settings)\.gradle(\.kts)?|pom\.xml|earthfile|vagrantfile|procfile|build\.rs|` +
+		`buf(\.gen|\.work)?\.ya?ml)$`)
+	buildLanguage = map[string]bool{"Dockerfile": true, "Makefile": true, "CMake": true, "Meson": true, "Starlark": true, "Earthly": true, "Just": true}
+	deployPath    = regexp.MustCompile(`(?i)(^|/)(deploy|deployments?|k8s|kubernetes|kustomize|helm|charts|terraform|ansible|` +
+		`infra|infrastructure|devops|ops|pulumi)/|(^|/)(chart\.ya?ml|kustomization\.ya?ml|.*\.tf|.*\.tfvars)$`)
+	deployLanguage = map[string]bool{"HCL": true, "Terraform Template": true}
+	docsName       = regexp.MustCompile(`(?i)^(readme|license|licence|copying|notice|authors|contributors|changelog|changes|` +
+		`history|security|code_of_conduct|contributing|patents|maintainers|codeowners)([._-].*)?$`)
+	configName = regexp.MustCompile(`(?i)^(go\.(mod|sum|work|work\.sum)|package(-lock)?\.json|yarn\.lock|pnpm-(lock|workspace)\.yaml|` +
+		`bun\.lockb?|cargo\.(toml|lock)|pyproject\.toml|setup\.(cfg|py)|requirements([._-].*)?\.txt|pipfile(\.lock)?|` +
+		`poetry\.lock|uv\.lock|gemfile(\.lock)?|composer\.(json|lock)|tsconfig([._-].*)?\.json|.*\.lock|` +
+		`\.env(\..*)?|.*\.(conf|cfg|ini|properties|editorconfig))$`)
+	configLanguage = map[string]bool{"JSON": true, "JSON with Comments": true, "JSON5": true, "TOML": true, "YAML": true,
+		"MiniYAML": true, "INI": true, "XML": true, "EditorConfig": true, "Ignore List": true, "Git Config": true,
+		"Git Attributes": true, "Dotenv": true, "Java Properties": true, "Nix": true}
+	assetExt = map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true, ".avif": true,
+		".ico": true, ".icns": true, ".bmp": true, ".tif": true, ".tiff": true, ".svg": true, ".psd": true, ".woff": true,
+		".woff2": true, ".ttf": true, ".otf": true, ".eot": true, ".mp3": true, ".wav": true, ".ogg": true, ".flac": true,
+		".mp4": true, ".webm": true, ".mov": true, ".pdf": true}
+	dataExt = map[string]bool{".csv": true, ".tsv": true, ".jsonl": true, ".ndjson": true, ".parquet": true,
+		".arrow": true, ".avro": true, ".sqlite": true, ".db": true, ".geojson": true, ".xlsx": true}
+	sqlLanguage = map[string]bool{"SQL": true, "PLpgSQL": true, "PLSQL": true, "TSQL": true, "SQLPL": true}
+)
+
+// Of is the role of the file at p (a path from the repository root, slash separated)
+// whose go-enry language is language ("" when none) and whose content go-enry called
+// generated. The first rule that holds wins, in the order of Roles.
+func Of(p, language string, generated bool) string {
+	base := path.Base(p)
+	ext := strings.ToLower(path.Ext(base))
+	typ := enry.GetLanguageType(language)
+	switch {
+	case vendorDir.MatchString(p):
+		return Vendor
+	case generated:
+		return Generated
+	case ciPath.MatchString(p):
+		return CI
+	case enry.IsTest(p) || testPath.MatchString(p):
+		return Test
+	case enry.IsVendor(p) && !enry.IsDotFile(p) && !strings.HasPrefix(p, ".github/"):
+		// go-enry's vendor rules also match .github/, testdata/ and dotfiles; those
+		// are placed by the rules above and below, the rest (minified copies,
+		// well-known libraries) are vendored.
+		return Vendor
+	case buildName.MatchString(base) || buildLanguage[language]:
+		return Build
+	case deployLanguage[language] || deployPath.MatchString(p) && !assetExt[ext]:
+		return Deploy
+	case configName.MatchString(base):
+		return Config
+	case docsName.MatchString(base) || enry.IsDocumentation(p) || typ == enry.Prose:
+		return Docs
+	case assetExt[ext]:
+		return Asset
+	case configLanguage[language] || enry.IsDotFile(p):
+		return Config
+	case dataExt[ext] || typ == enry.Data && !sqlLanguage[language]:
+		return Data
+	case typ == enry.Programming || typ == enry.Markup || sqlLanguage[language]:
+		return Code
+	}
+	return Other
+}

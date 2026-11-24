@@ -324,6 +324,7 @@ type FileVersionRow struct {
 	IsTest          bool    `parquet:"is_test" doc:"go-enry says the path is a test"`
 	IsDocumentation bool    `parquet:"is_documentation" doc:"go-enry says the path is documentation"`
 	SymlinkTarget   *string `parquet:"symlink_target,optional" doc:"the target of a symlink when valid UTF-8, else NULL"`
+	Role            *string `parquet:"role,optional" doc:"the part the file plays (src/filerole): code, test, docs, config, build, ci, deploy, data, asset, generated, vendor or other; NULL in a lake crawled before 2026-11-24, where file_role(path, language, is_generated) gives it"`
 }
 
 // SubmoduleRow is a row of submodules: one section of a .gitmodules blob.

@@ -19,7 +19,7 @@ func changeKey(r lake.ChangeRow) string {
 func versionKey(r lake.FileVersionRow) string { return *r.Path + " " + r.BlobOID + " " + r.Mode }
 
 // A crawl writes the changes of each commit against its first parent, a file version for
-// each new (path, blob, mode), the submodules of .gitmodules and the languages once; a
+// each new (path, blob, mode) with its role, the submodules of .gitmodules and the languages once; a
 // second crawl adds none of them.
 func TestChangesAndFileVersions(t *testing.T) {
 	src := fixture(t)
@@ -28,6 +28,7 @@ func TestChangesAndFileVersions(t *testing.T) {
 	gittest.Git(t, src, "checkout", "-q", "main")
 	gittest.Git(t, src, "merge", "-q", "--no-ff", "-m", "merge dev", "dev")
 	merge := gittest.Git(t, src, "rev-parse", "HEAD")
+	gittest.Commit(t, src, "devops/Dockerfile", "FROM scratch\n", "image")
 	gittest.Commit(t, src, ".gitmodules", "[submodule \"ext\"]\n\tpath = ext\n\turl = https://user:s3cret@example.com/ext.git\n", "modules")
 	root := gittest.Git(t, src, "rev-list", "--max-parents=0", "HEAD")
 
@@ -70,6 +71,11 @@ func TestChangesAndFileVersions(t *testing.T) {
 	}
 	if v := versions["dev.go"]; v.Language == nil || *v.Language != "Go" || v.IsVendor || v.IsTest {
 		t.Errorf("dev.go %+v", v)
+	}
+	for p, want := range map[string]string{"README.md": "docs", "dev.go": "code", "devops/Dockerfile": "build", ".gitmodules": "config"} {
+		if v := versions[p]; v.Role == nil || *v.Role != want {
+			t.Errorf("%s role %v, want %s", p, v.Role, want)
+		}
 	}
 	subs := rows[lake.SubmoduleRow](t, s, lake.TableSubmodules)
 	if len(subs) != 1 || subs[0].Name != "ext" || *subs[0].URL != "https://example.com/ext.git" {

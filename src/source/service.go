@@ -294,7 +294,7 @@ func treeEntry(e query.Entry) *sourcev1.TreeEntry {
 	out := &sourcev1.TreeEntry{Name: e.Name, Path: e.Path, Kind: e.Kind, Mode: e.Mode, Oid: e.OID,
 		Size: e.Size, Lines: e.Lines, Binary: e.Binary, Language: deref(e.Language),
 		Vendored: e.Vendored, Generated: e.Generated, Test: e.Test, Documentation: e.Documentation,
-		SymlinkTarget: deref(e.SymlinkTarget), Commits: e.Commits, Authors: e.Authors}
+		SymlinkTarget: deref(e.SymlinkTarget), Commits: e.Commits, Authors: e.Authors, Role: e.Role()}
 	if e.Last != nil {
 		out.LastChange = commitSummary(e.Last)
 	}

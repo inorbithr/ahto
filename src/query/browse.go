@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/0x19/ahto/src/adapters/duckdb"
+	"github.com/0x19/ahto/src/filerole"
 	"github.com/0x19/ahto/src/git"
 	"github.com/0x19/ahto/src/lake"
 )
@@ -732,6 +733,19 @@ func (r *Repo) entries(ctx context.Context, commit git.OID, o Object, only strin
 
 // blobKind is whether an entry of that kind names a blob.
 func blobKind(kind string) bool { return kind == "file" || kind == "exec" || kind == "symlink" }
+
+// Role is the part the entry plays in its repository (src/filerole), the same rule the
+// crawl writes into file_versions.role; empty for a tree or a gitlink.
+func (e Entry) Role() string {
+	if !blobKind(e.Kind) {
+		return ""
+	}
+	lang := ""
+	if e.Language != nil {
+		lang = *e.Language
+	}
+	return filerole.Of(e.Path, lang, e.Generated)
+}
 
 // facts lists the entries of the tree at prefix with their blob facts and path flags from
 // blobs and file_versions: all of them, only the one named only, or those named in names.
