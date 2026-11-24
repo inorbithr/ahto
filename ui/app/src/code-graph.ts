@@ -543,6 +543,21 @@ export function layoutBoard(
 
 // ── Picking ──────────────────────────────────────────────────────────────────
 
+/** A file the lake reads code from (symbols, calls, imports). */
+export const CODE_FILE = /\.(go|ts|tsx|js|jsx|mjs|py|rs|java|kt|swift|c|h|cc|cpp|hpp|rb|cs|php|scala|zig|proto|sql)$/;
+
+/** A folder's files worth a card: its code files, or every file when it holds no code. */
+export function worthFiles(files: readonly string[]): string[] {
+  const code = files.filter((f) => CODE_FILE.test(f));
+  return code.length ? code : [...files];
+}
+
+/** What a folder opens to: its subfolders, then the files worth a card, up to `max` cards. A repository's
+ *  root often holds only folders and a licence, so the folders come first. */
+export function folderItems(files: readonly string[], dirs: readonly string[], max = 48): { id: string }[] {
+  return [...dirs.map(pkgId), ...worthFiles(files).map(fileId)].slice(0, max).map((id) => ({ id }));
+}
+
 /** The symbols of a file worth a node when it is opened: its functions, types and methods, exported first,
  *  in file order, up to `max`. */
 export function pickSymbols(syms: readonly Sym[], max = 24): Sym[] {

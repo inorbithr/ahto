@@ -1,7 +1,7 @@
 // The Canvas lens: a diagram builder for the repository, after the Mac app's Canvas (iohr-mac src/canvas,
 // origin/main f2c70ed93: dagre layout, groups as frames, fold and open, pinned nodes kept; Explore → Code
 // palette). Click files in the explorer or search to put them on the board; double-click (or Enter) digs in:
-// a folder opens to its files, a file to its functions and types, a function to who calls it and what it
+// a folder opens to its folders and files, a file to its functions and types, a function to who calls it and what it
 // calls. Calls and imports between everything on the board are drawn from the lake (src/code-graph.ts) and
 // roll up to the nearest node on the board. The board is kept in this browser (localStorage) in the Mac's
 // iohr.canvas v3 shape. atlas/prd/0002-ahto-ui-code-browser.md, chunk 29. Written for ahto on 2026-11-24.
@@ -104,6 +104,8 @@ import {
   pkgId,
   placeHelper,
   clearOfSheet,
+  folderItems,
+  worthFiles,
   rankCalls,
   readBoard,
   refOf,
@@ -148,7 +150,6 @@ const ROWS = 20_000;
 const DIG_CALLS = 12;
 /** Files one folder opens to. */
 const DIG_FILES = 48;
-const CODE_FILE = /\.(go|ts|tsx|js|jsx|mjs|py|rs|java|kt|swift|c|h|cc|cpp|hpp|rb|cs|php|scala|zig|proto|sql)$/;
 
 type Tone = ReturnType<typeof toneOf>;
 type Look = { label: string; sub: string; tone: Tone; kind: string };
@@ -680,8 +681,8 @@ function CodeBoard({ here }: { here: At }) {
         try {
           const t = await getTree(repo, c.commit, r.dir);
           const files = t.entries.filter((e) => e.kind === "file" || e.kind === "exec").map((e) => e.path);
-          const code = files.filter((p) => CODE_FILE.test(p));
-          items = items.concat((code.length ? code : files).slice(0, DIG_FILES).map((p) => ({ id: fileId(p) })));
+          const dirs = t.entries.filter((e) => e.kind === "tree").map((e) => e.path);
+          items = items.concat(folderItems(files, dirs, DIG_FILES));
         } catch (e) {
           setFault(e instanceof Error ? e.message : String(e));
         } finally {
@@ -1167,7 +1168,7 @@ function CodeBoard({ here }: { here: At }) {
               <Network className="text-muted-foreground mx-auto mb-2 size-6" />
               <h2 className="text-[14px] font-semibold">Build a diagram of the code</h2>
               <p className="text-muted-foreground mt-1 text-[12.5px] text-pretty">
-                Click files in the explorer or search above to put them here. Double-click anything to dig in: a folder opens to its files, a file to its
+                Click files in the explorer or search above to put them here. Double-click anything to dig in: a folder opens to its folders and files, a file to its
                 functions, a function to who calls it and what it calls.
               </p>
               <button type="button" className="bg-foreground text-background mt-3 rounded-md px-3 py-1.5 text-[12.5px] font-medium" onClick={() => void dig(pkgId(here.path))}>
@@ -1855,7 +1856,7 @@ function HelperCard(p: HelperProps) {
           </>
         ) : r.kind === "file" || r.kind === "package" ? (
           <button type="button" className={ACT} title="Dig in (Enter or double-click)" onClick={() => void p.dig(item.id)} data-act="dig">
-            {r.kind === "file" ? "Open to its functions" : "Open to its files"} <span className={KEY_HINT}>↵</span>
+            {r.kind === "file" ? "Open to its functions" : "Open to its folders and files"} <span className={KEY_HINT}>↵</span>
           </button>
         ) : null}
       </div>
@@ -1914,7 +1915,7 @@ function Inspector(p: InspectorProps) {
   const look = lookOf(item, cache.syms, mod ?? "");
   const r = refOf(item.id);
   const holds = [...onBoard].some((id) => isUnder(id, item.id));
-  const digLabel = r.kind === "package" ? "Open to its files" : r.kind === "file" ? "Open to its functions" : r.kind === "symbol" ? "Show callers and calls" : null;
+  const digLabel = r.kind === "package" ? "Open to its folders and files" : r.kind === "file" ? "Open to its functions" : r.kind === "symbol" ? "Show callers and calls" : null;
   return (
     <div className="text-[12.5px]">
       <div className={cn("flex items-start gap-2.5 border-b px-4 py-3.5", `cv-${look.tone}`)}>
@@ -2234,8 +2235,7 @@ function PackageFacts(p: InspectorProps & { dir: string }) {
   }, [mod, ask, cache.commit, dir]);
   const imports = [...new Set((cache.edges.get(dir) ?? []).filter((e) => e.kind === "imports").map((e) => e.to))].sort();
   const files = tree?.files ?? [];
-  const code = files.filter((f) => CODE_FILE.test(f));
-  const fileItems = (code.length ? code : files).map((f) => ({ id: fileId(f) }));
+  const fileItems = worthFiles(files).map((f) => ({ id: fileId(f) }));
   return (
     <>
       <Sec title="Where">

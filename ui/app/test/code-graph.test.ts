@@ -22,6 +22,8 @@ import {
   parentId,
   patchItem,
   pickSymbols,
+  folderItems,
+  worthFiles,
   pkgId,
   readBoard,
   refOf,
@@ -278,6 +280,18 @@ test("the helper card sits under its node, else above, beside, and stays in the 
   assert.equal(placeHelper({ x: -400, y: 100, w: 200, h: 60 }, pane, card, pad), null);
   // A pane smaller than the card: pinned under the toolbar.
   assert.deepEqual(placeHelper({ x: 10, y: 70, w: 200, h: 60 }, { w: 330, h: 240 }, card, pad), { x: 8, y: 60 });
+});
+
+test("a folder opens to its subfolders and the files worth a card", () => {
+  // golang/example's root: folders and a licence, no code. The folders must come, or the board shows nothing.
+  const root = folderItems(["LICENSE", "README.md", "go.mod"], ["hello", "gotypes"]).map((i) => i.id);
+  assert.deepEqual(root, ["p:hello", "p:gotypes", "f:LICENSE", "f:README.md", "f:go.mod"]);
+  // A folder with code shows its code files only.
+  assert.deepEqual(worthFiles(["a.go", "README.md", "b_test.go"]), ["a.go", "b_test.go"]);
+  assert.deepEqual(folderItems(["a.go", "README.md"], ["sub"]).map((i) => i.id), ["p:sub", "f:a.go"]);
+  // Capped, folders first.
+  assert.equal(folderItems(["a.go", "b.go"], ["x", "y"], 3).length, 3);
+  assert.deepEqual(folderItems([], []), []);
 });
 
 test("on a phone the view moves so the node is not behind the helper's sheet", () => {

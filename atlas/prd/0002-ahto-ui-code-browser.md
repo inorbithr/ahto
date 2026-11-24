@@ -1987,6 +1987,37 @@ Tested (2026-11-24):
 - `canvas-probe.mjs` still passes. On a phone it now closes the file's sheet before tapping a
   function behind it, as a person would.
 
+### Chunk 32: a folder opens to its subfolders too (2026-11-24)
+
+Asked (the owner, 2026-11-24, with a screenshot of golang/example's Canvas showing one "(root)" card
+marked "+5"): "I DO NOT see … any diagrams any more what is going on?!"
+
+Found (2026-11-24, `empty-probe.mjs` against the live lake):
+- The owner's board in their browser holds just the root folder, folded. The "+5" means it holds five
+  cards that are hidden. Folding is kept in the board in localStorage, so it survives a restart.
+- Unfolded, those five are LICENSE, PATENTS, README.md, go.mod and go.sum. Opening a folder put only
+  its files on the board, never its subfolders. golang/example's root holds nine folders and no code,
+  so the board showed five unlinked files and nothing to dig into. peerd's root gave main.go and
+  tools.go only. This has been so since chunk 29; the helper (chunk 31) did not change it.
+
+Decided:
+- A folder opens to its subfolders first, then its code files, or every file when it holds no code,
+  up to 48 cards. Imports between the folders are drawn as before. The button and the empty board say
+  "Open to its folders and files".
+
+Built:
+- `src/code-graph.ts`: `CODE_FILE`, which moved here from canvas.tsx, plus `worthFiles` and
+  `folderItems`.
+- `canvas.tsx`: `dig` and the folder inspector's "Add all" both use them.
+
+Tested (2026-11-24):
+- tsc is clean; 148 unit tests pass, among them a new one for golang/example's root.
+- `ui:check` and `keel-check` pass.
+- `empty-probe.mjs` on a fresh board:
+  - golang/example opens to (root), its 9 folders and the 5 files.
+  - peerd opens to (root), its 11 folders and main.go and tools.go, with 2 import lines.
+- The helper probe (59 checks) and the canvas probe still pass at 1440 dark and 390 light.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -2335,3 +2366,4 @@ move into Settings.
 - 2026-11-24, chunk 29: the Canvas lens is a diagram builder after the Mac app's canvas (React Flow, dagre, frames, the v3 board and the Explore → Code palette): explorer clicks and search add files and folders, double-click or Enter digs from a folder to its files, a file to its functions and a function to its callers and calls, edges come from the lake's calls and imports and roll up to what is drawn, the selection's edges light above the frames, and unlinked files pack in rows. 139 unit tests and the canvas probe pass in dark desktop and light phone.
 - 2026-11-24, chunk 30: the canvas's steps are browser history (mouse back and forward, Back and Forward, ⌘Z and ⌘⇧Z stay in the lens; a swipe no longer leaves for another page), Hand (H, default) and Pointer (V) tools with Space for a moment's hand, a keys sheet (?), O / Shift-O / ⌘-click open the code, the inspector shows a symbol's or file's source with line numbers and no emails, and the Explorer hides by its button, the top bar or ⌘B. 142 unit tests and the canvas probe pass in dark desktop and light phone.
 - 2026-11-24, chunk 31: clicking a node on the canvas opens a helper beside it (a bottom sheet on a phone) with what the lake knows (kind, exported, lines, signature, doc, called by / calls / outside) and what to do (Open code, Peek, Callers, Calls, Both, Copy name and path, Fit, Fold, Remove); Esc or X hides it, a click or right-click brings it back; caller and callee building and call loading are shared with the inspector. 147 unit tests, the helper probe (59 checks) and the canvas probe pass in dark desktop and light phone.
+- 2026-11-24, chunk 32: opening a folder on the canvas puts its subfolders on the board as well as its files, so a repository whose root holds only folders (golang/example) is no longer a few unlinked files; 148 unit tests and the probes pass.
