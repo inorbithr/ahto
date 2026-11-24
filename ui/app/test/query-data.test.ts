@@ -1,7 +1,7 @@
 // The SQL designer's model in src/query-data.ts. Written for ahto on 2026-11-24.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EMPTY, STARTERS, explain, fits, joinsFor, maskRows, outputNames, parseSql, schemaOf, toSql, withFilter, withGroup, withPick, withSort, withTable, withoutTable, type Design } from "../src/query-data.ts";
+import { EMPTY, STARTERS, explain, fits, joinsFor, maskRows, outputNames, parseSql, schemaOf, settle, toSql, withFilter, withGroup, withPick, withSort, withTable, withoutTable, type Design } from "../src/query-data.ts";
 
 // The shape information_schema answers for a few of the lake's tables.
 const rows = [
@@ -98,16 +98,88 @@ test("parseSql reads simple hand edits and refuses what the builder cannot show"
   assert.deepEqual(t.filters, [{ table: "commits", column: "author_ts", op: "<", value: "2024-01-01" }]);
   assert.equal(t.limit, 0);
   for (const bad of [
-    "SELECT author_name FROM commits WHERE a = 1 OR b = 2",
     "SELECT author_name, count(*) FROM commits",
     "SELECT author_name, count(*) FROM commits GROUP BY author_name HAVING count(*) > 2",
-    "SELECT nope FROM commits",
+    "SELECT author_name, count(*) FROM commits GROUP BY message",
     "SELECT * FROM nowhere",
+    "SELECT * FROM commits c",
+    "SELECT * FROM commits LIMIT 5 OFFSET 10",
+    "SELECT * FROM commits ORDER BY 1 WHERE true",
+    "SELECT * FROM commits UNION SELECT * FROM commits",
+    "SELECT DISTINCT ON (author_name) * FROM commits",
     "WITH x AS (SELECT 1) SELECT * FROM x",
-    "SELECT author_name FROM commits ORDER BY message",
     "SELECT 'unterminated FROM commits",
+    "SELECT * FROM commits /* open",
   ])
     assert.equal(parseSql(bad, s), null, bad);
+});
+
+/** SQL as the builder writes it reads back to the same design, and that design writes the same SQL. */
+const roundTrip = (sql: string) => {
+  const d = parseSql(sql, s);
+  assert.ok(d, sql);
+  assert.equal(toSql(d, s), sql);
+  return d;
+};
+
+test("SELECT * with ORDER BY any column and LIMIT, built and read back", () => {
+  const d = withSort(s, EMPTY, { table: "commits", column: "author_ts" })!;
+  assert.deepEqual(d.picks, []);
+  const sql = toSql({ ...d, sorts: [{ ...d.sorts[0], desc: true }], limit: 20 }, s);
+  assert.equal(sql, "SELECT *\nFROM commits\nORDER BY author_ts DESC\nLIMIT 20");
+  assert.deepEqual(roundTrip(sql).sorts, [{ key: "", desc: true, ref: { table: "commits", column: "author_ts" } }]);
+  assert.deepEqual(explain(parseSql(sql, s)!).map((l) => l.text), ["Show every column.", "Read the rows of commits.", "Sort by author_ts, largest first.", "Stop after 20 rows."]);
+  // A sort under SELECT * goes with its table.
+  const j = withSort(s, d, { table: "changes", column: "path" })!;
+  assert.equal(j.joins[0].table, "changes");
+  assert.deepEqual(withoutTable(j, "changes").sorts, d.sorts);
+});
+
+test("a join with GROUP BY, DISTINCT, and GROUP BY ALL or by position", () => {
+  const d = roundTrip(
+    "SELECT changes.path,\n       count(*) AS commits\nFROM commits\nJOIN changes ON commits.commit_oid = changes.commit_oid\nWHERE commits.author_ts >= 1700000000\nGROUP BY changes.path\nORDER BY commits DESC\nLIMIT 10",
+  );
+  assert.equal(d.joins[0].table, "changes");
+  assert.deepEqual(d.sorts, [{ key: "commits", desc: true }]);
+  for (const g of ["ALL", "1", "path", "changes.path"])
+    assert.deepEqual(parseSql(`SELECT changes.path, count(*) FROM commits JOIN changes ON commits.commit_oid = changes.commit_oid GROUP BY ${g}`, s)?.picks.length, 2, g);
+  const u = roundTrip("SELECT DISTINCT author_name\nFROM commits\nORDER BY author_name\nLIMIT 100");
+  assert.equal(u.distinct, true);
+  assert.equal(explain(u)[0].clause, "SELECT DISTINCT");
+});
+
+test("free-form parts: an expression, a condition and a sort the builder has no control for are kept as written", () => {
+  const sql = [
+    "SELECT author_name,",
+    "       length(message) AS chars,",
+    "       CASE WHEN author_ts > 0 THEN 'new' ELSE 'old' END",
+    "FROM commits",
+    "WHERE message ILIKE '%fix%'\n  AND (author_name = 'a' OR author_name = 'b')\n  AND author_ts BETWEEN 1 AND 2",
+    "ORDER BY chars DESC, lower(author_name), author_ts DESC NULLS LAST",
+    "LIMIT 50",
+  ].join("\n");
+  const d = parseSql(sql, s)!;
+  assert.deepEqual(d.picks.map((p) => p.expr ?? p.column), ["author_name", "length(message)", "CASE WHEN author_ts > 0 THEN 'new' ELSE 'old' END"]);
+  assert.equal(d.picks[1].as, "chars");
+  assert.deepEqual(d.filters.map((f) => f.expr ?? f.op), ["contains", "(author_name = 'a' OR author_name = 'b')", "author_ts BETWEEN 1 AND 2"]);
+  assert.deepEqual(d.sorts, [
+    { key: "chars", desc: true },
+    { key: "", desc: false, expr: "lower(author_name)" },
+    { key: "", desc: false, expr: "author_ts DESC NULLS LAST" },
+  ]);
+  assert.equal(toSql(d, s), sql);
+  // A hand-written aggregate groups by the other columns.
+  const g = roundTrip("SELECT author_name,\n       max(length(message)) AS longest\nFROM commits\nGROUP BY author_name\nORDER BY longest DESC");
+  assert.equal(g.picks[1].expr, "max(length(message))");
+  // A whole WHERE with a top-level OR is one condition, bracketed once another is added beside it.
+  const o = parseSql("SELECT * FROM commits WHERE author_ts > 5 OR message = 'x'", s)!;
+  assert.deepEqual(o.filters.map((f) => f.expr), ["author_ts > 5 OR message = 'x'"]);
+  assert.match(toSql(withFilter(s, o, { table: "commits", column: "author_name" })!, s), /WHERE author_ts > 5 OR message = 'x'$/m);
+  const two = { ...o, filters: [...o.filters, { table: "commits", column: "author_name", op: "=" as const, value: "a" }] };
+  assert.match(toSql(two, s), /WHERE \(author_ts > 5 OR message = 'x'\)\n {2}AND author_name = 'a'/);
+  // An unknown column is the server's to report, not a reason to leave the builder.
+  assert.equal(parseSql("SELECT nope FROM commits", s)?.picks[0].expr, "nope");
+  assert.ok(fits(parseSql("SELECT nope FROM commits", s)!, s));
 });
 
 test("joinsFor and withTable suggest the shared keys, commit id first", () => {
@@ -180,4 +252,25 @@ test("dropping a column on a clause adds its table, and the column in the shape 
   assert.equal(o.joins[0].column, "commit_oid");
   assert.deepEqual(o.sorts, [{ key: "path", desc: false }]);
   assert.match(toSql(o, s), /ORDER BY changes\.path$/m);
+});
+
+test("settle: a grouped or DISTINCT answer sorts only by what it shows", () => {
+  // SELECT * FROM commits ORDER BY author_ts, then grouped by a joined column: the sort can no longer apply.
+  const star = withSort(s, withTable(s, EMPTY, "commits")!, { table: "commits", column: "author_ts" })!;
+  assert.deepEqual(star.sorts, [{ key: "", desc: false, ref: { table: "commits", column: "author_ts" } }]);
+  assert.deepEqual(settle(star), { design: star, dropped: [] });
+  const grouped = settle(withGroup(s, star, { table: "changes", column: "path" })!);
+  assert.deepEqual(grouped.dropped, ["author_ts"]);
+  assert.deepEqual(grouped.design.sorts, []);
+  assert.doesNotMatch(toSql(grouped.design, s), /ORDER BY/);
+  // Grouped by the very column it sorted on: the sort moves onto the shown key.
+  const byName = withSort(s, withTable(s, EMPTY, "commits")!, { table: "commits", column: "author_name" })!;
+  const kept = settle(withGroup(s, { ...byName, sorts: [{ ...byName.sorts[0], desc: true }] }, { table: "commits", column: "author_name" })!);
+  assert.deepEqual(kept.dropped, []);
+  assert.deepEqual(kept.design.sorts, [{ key: "author_name", desc: true }]);
+  assert.match(toSql(kept.design, s), /GROUP BY author_name\nORDER BY author_name DESC/);
+  // DISTINCT over chosen columns: the same rule; DISTINCT over SELECT * keeps any column sort.
+  const shown = withPick(s, star, { table: "commits", column: "message" })!;
+  assert.deepEqual(settle({ ...shown, distinct: true }).dropped, ["author_ts"]);
+  assert.deepEqual(settle({ ...star, distinct: true }).dropped, []);
 });

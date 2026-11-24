@@ -79,7 +79,9 @@ export const GRAIN_TEXT: Record<Exclude<Grain, "">, string> = {
   weekday: "day of the week",
 };
 
-export type Pick = { table: string; column: string; agg: Agg; grain: Grain; as?: string };
+/** A column of the answer. `expr` is a free-form SQL expression written by hand (table and column are then
+ *  empty); it is written as is, and it groups like a plain column unless it calls an aggregate. */
+export type Pick = { table: string; column: string; agg: Agg; grain: Grain; as?: string; expr?: string };
 export const OPS = ["=", "!=", ">", ">=", "<", "<=", "contains", "starts with", "is empty", "is set"] as const;
 export type Op = (typeof OPS)[number];
 export const OP_TEXT: Record<Op, string> = {
@@ -94,12 +96,23 @@ export const OP_TEXT: Record<Op, string> = {
   "is empty": "is empty",
   "is set": "is set",
 };
-export type Filter = { table: string; column: string; op: Op; value: string };
+/** A WHERE condition. `expr` is a free-form SQL condition written by hand (table and column are then empty). */
+export type Filter = { table: string; column: string; op: Op; value: string; expr?: string };
 export type Join = { table: string; left: { table: string; column: string }; column: string; outer: boolean };
-export type Sort = { key: string; desc: boolean };
-export type Design = { from: string; joins: Join[]; picks: Pick[]; filters: Filter[]; sorts: Sort[]; limit: number };
+/** An ORDER BY term: a column of the answer by its name (`key`), a column of a table that is not shown (`ref`,
+ *  as under SELECT *), or a free-form expression (`expr`). */
+export type Sort = { key: string; desc: boolean; ref?: { table: string; column: string }; expr?: string };
+export type Design = {
+  from: string;
+  distinct: boolean;
+  joins: Join[];
+  picks: Pick[];
+  filters: Filter[];
+  sorts: Sort[];
+  limit: number;
+};
 
-export const EMPTY: Readonly<Design> = { from: "", joins: [], picks: [], filters: [], sorts: [], limit: 100 };
+export const EMPTY: Readonly<Design> = { from: "", distinct: false, joins: [], picks: [], filters: [], sorts: [], limit: 100 };
 
 /** The operators that make sense for a column kind. */
 export function opsFor(k: Kind): Op[] {
@@ -133,6 +146,8 @@ export function outputNames(d: Design): string[] {
   });
 }
 function autoName(p: Pick, d: Design): string {
+  // DuckDB names an unaliased expression by its own text.
+  if (p.expr !== undefined) return p.expr.trim();
   if (p.grain) return p.grain;
   if (p.agg === "count" && p.column === "*") return "count";
   if (p.agg === "count_distinct") return `distinct_${p.column}`;
@@ -142,10 +157,16 @@ function autoName(p: Pick, d: Design): string {
   return twin ? `${p.table}_${p.column}` : p.column;
 }
 
+/** DuckDB's aggregate functions, as a hand-written expression calls them. A call with OVER is a window, not one. */
+const AGG_CALL =
+  /\b(count|count_star|sum|avg|mean|min|max|any_value|arg_max|arg_min|argmax|argmin|max_by|min_by|string_agg|group_concat|listagg|list|array_agg|median|mode|quantile|quantile_cont|quantile_disc|percentile_cont|percentile_disc|stddev|stddev_pop|stddev_samp|variance|var_pop|var_samp|bool_and|bool_or|bit_and|bit_or|first|last|product|histogram|approx_count_distinct|approx_quantile|entropy|kurtosis|skewness|corr|covar_pop|covar_samp|favg|fsum|sumkahan|bitstring_agg)\s*\(/i;
+export const isAggExpr = (e: string) => AGG_CALL.test(e) && !/\bover\s*\(/i.test(e);
+const isAgg = (p: Pick) => (p.expr !== undefined ? isAggExpr(p.expr) : !!p.agg);
+
 /** Whether the design needs a GROUP BY: an aggregate beside plain columns. */
-export const hasAgg = (d: Design) => d.picks.some((p) => p.agg);
+export const hasAgg = (d: Design) => d.picks.some(isAgg);
 /** The picks that become GROUP BY keys. */
-export const groupKeys = (d: Design) => (hasAgg(d) ? d.picks.filter((p) => !p.agg) : []);
+export const groupKeys = (d: Design) => (hasAgg(d) ? d.picks.filter((p) => !isAgg(p)) : []);
 
 // ── SQL ─────────────────────────────────────────────────────────────────────
 
@@ -153,6 +174,7 @@ const qualify = (d: Design) => d.joins.length > 0;
 const ref = (d: Design, table: string, column: string) => (qualify(d) ? `${ident(table)}.${ident(column)}` : ident(column));
 
 function pickExpr(d: Design, p: Pick): string {
+  if (p.expr !== undefined) return p.expr.trim();
   if (p.column === "*") return "count(*)";
   const r = ref(d, p.table, p.column);
   if (p.grain) return `strftime(to_timestamp(${r}), ${lit(GRAINS[p.grain])})`;
@@ -161,7 +183,12 @@ function pickExpr(d: Design, p: Pick): string {
   return r;
 }
 
-function filterSql(d: Design, s: Schema, f: Filter): string {
+function filterSql(d: Design, s: Schema, f: Filter, alone: boolean): string {
+  if (f.expr !== undefined) {
+    const e = f.expr.trim();
+    // Beside other conditions, a hand-written OR keeps its own meaning only inside brackets.
+    return !alone && hasTopLevel(e, "or") ? `(${e})` : e;
+  }
   const r = ref(d, f.table, f.column);
   const c = columnOf(s, f.table, f.column);
   const k = c ? kindOf(c) : "text";
@@ -188,34 +215,44 @@ export function toSql(d: Design, s: Schema): string {
   const cols = d.picks.length
     ? d.picks.map((p, i) => {
         const e = pickExpr(d, p);
-        const bare = !p.agg && !p.grain && names[i] === p.column;
+        const bare = p.expr !== undefined ? names[i] === e : !p.agg && !p.grain && names[i] === p.column;
         return bare ? e : `${e} AS ${ident(names[i])}`;
       })
     : ["*"];
-  const lines = [`SELECT ${cols.join(",\n       ")}`, `FROM ${ident(d.from)}`];
+  const lines = [`SELECT ${d.distinct ? "DISTINCT " : ""}${cols.join(",\n       ")}`, `FROM ${ident(d.from)}`];
   for (const j of d.joins)
     lines.push(
       `${j.outer ? "LEFT JOIN" : "JOIN"} ${ident(j.table)} ON ${ident(j.left.table)}.${ident(j.left.column)} = ${ident(j.table)}.${ident(j.column)}`,
     );
   // A filter still waiting for its value is left out until it has one.
   const filters = d.filters.filter(filterReady);
-  if (filters.length) lines.push(`WHERE ${filters.map((f) => filterSql(d, s, f)).join("\n  AND ")}`);
+  if (filters.length) lines.push(`WHERE ${filters.map((f) => filterSql(d, s, f, filters.length === 1)).join("\n  AND ")}`);
   const keys = groupKeys(d);
   if (keys.length) lines.push(`GROUP BY ${keys.map((p) => pickExpr(d, p)).join(", ")}`);
-  const sorts = d.sorts.filter((o) => names.includes(o.key));
-  if (sorts.length)
-    lines.push(
-      `ORDER BY ${sorts
-        .map((o) => {
-          const p = d.picks[names.indexOf(o.key)];
-          // A plain column sorts by its expression, so a joined name never reads as ambiguous.
-          const e = !p.agg && !p.grain ? pickExpr(d, p) : ident(o.key);
-          return `${e}${o.desc ? " DESC" : ""}`;
-        })
-        .join(", ")}`,
-    );
+  const sorts = liveSorts(d, names);
+  if (sorts.length) lines.push(`ORDER BY ${sorts.map((o) => `${sortExpr(d, o, names)}${o.desc ? " DESC" : ""}`).join(", ")}`);
   if (d.limit > 0) lines.push(`LIMIT ${d.limit}`);
   return lines.join("\n");
+}
+
+/** The sorts that say something: a hand expression, a table column, or a name the answer has. */
+const liveSorts = (d: Design, names: string[]) =>
+  d.sorts.filter((o) => (o.expr !== undefined ? o.expr.trim() !== "" : o.ref ? true : names.includes(o.key)));
+
+function sortExpr(d: Design, o: Sort, names: string[]): string {
+  if (o.expr !== undefined) return o.expr.trim();
+  if (o.ref) return ref(d, o.ref.table, o.ref.column);
+  const p = d.picks[names.indexOf(o.key)];
+  // A plain column sorts by its expression, so a joined name never reads as ambiguous; an unaliased hand
+  // expression sorts by its own text, which is also its name.
+  if (p.expr !== undefined) return o.key === p.expr.trim() ? o.key : ident(o.key);
+  return !p.agg && !p.grain ? pickExpr(d, p) : ident(o.key);
+}
+
+/** Whether `sql` has `word` (AND, OR) outside brackets and CASE, the way a WHERE clause would split on it. */
+function hasTopLevel(sql: string, word: string): boolean {
+  const t = lex(sql);
+  return !!t && splitTop(t, word).length > 1;
 }
 
 // ── plain words ─────────────────────────────────────────────────────────────
@@ -224,6 +261,7 @@ export type Line = { clause: string; text: string };
 const and = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
 function pickWords(p: Pick): string {
+  if (p.expr !== undefined) return p.as ? `${p.expr.trim()} (as ${p.as})` : p.expr.trim();
   if (p.column === "*") return "the number of rows";
   if (p.grain) return `the ${GRAIN_TEXT[p.grain]} of ${p.column}`;
   if (p.agg === "count") return `how many rows have ${p.column}`;
@@ -231,7 +269,9 @@ function pickWords(p: Pick): string {
   if (p.agg) return `the ${AGG_TEXT[p.agg]} ${p.column}`;
   return p.column;
 }
+const sortName = (o: Sort) => (o.expr !== undefined ? o.expr.trim() : o.ref ? o.ref.column : o.key);
 function filterWords(f: Filter): string {
+  if (f.expr !== undefined) return f.expr.trim() || "…";
   if (f.op === "is empty" || f.op === "is set") return `${f.column} ${f.op}`;
   return `${f.column} ${OP_TEXT[f.op]} ${f.value.trim() || "…"}`;
 }
@@ -240,7 +280,8 @@ function filterWords(f: Filter): string {
 export function explain(d: Design): Line[] {
   if (!d.from) return [];
   const out: Line[] = [];
-  out.push({ clause: "SELECT", text: d.picks.length ? `Show ${and(d.picks.map(pickWords))}.` : "Show every column." });
+  const once = d.distinct ? ", each different row once" : "";
+  out.push({ clause: d.distinct ? "SELECT DISTINCT" : "SELECT", text: d.picks.length ? `Show ${and(d.picks.map(pickWords))}${once}.` : `Show every column${once}.` });
   out.push({ clause: "FROM", text: `Read the rows of ${d.from}.` });
   for (const j of d.joins)
     out.push({
@@ -253,9 +294,9 @@ export function explain(d: Design): Line[] {
     out.push({ clause: "GROUP BY", text: `Put rows with the same ${and(keys.map((k) => pickWords(k).replace(/^the /, "")))} together: one answer row per group.` });
   else if (hasAgg(d)) out.push({ clause: "", text: "No grouping, so all the rows fold into one answer row." });
   const names = outputNames(d);
-  const sorts = d.sorts.filter((o) => names.includes(o.key));
+  const sorts = liveSorts(d, names);
   if (sorts.length)
-    out.push({ clause: "ORDER BY", text: `Sort by ${and(sorts.map((o) => `${o.key}, ${o.desc ? "largest first" : "smallest first"}`))}.` });
+    out.push({ clause: "ORDER BY", text: `Sort by ${and(sorts.map((o) => `${sortName(o)}, ${o.desc ? "largest first" : "smallest first"}`))}.` });
   if (d.limit > 0) out.push({ clause: "LIMIT", text: `Stop after ${d.limit} ${d.limit === 1 ? "row" : "rows"}.` });
   return out;
 }
@@ -309,7 +350,7 @@ export function withoutTable(d: Design, table: string): Design {
   const picks = d.picks.filter((p) => !gone.has(p.table));
   const next = { ...d, joins, picks, filters: d.filters.filter((f) => !gone.has(f.table)) };
   const names = outputNames(next);
-  return { ...next, sorts: d.sorts.filter((o) => names.includes(o.key)) };
+  return { ...next, sorts: d.sorts.filter((o) => o.expr !== undefined || (o.ref ? !gone.has(o.ref.table) : names.includes(o.key))) };
 }
 
 // ── dropping a column on a clause ───────────────────────────────────────────
@@ -343,25 +384,55 @@ export function withGroup(s: Schema, d: Design, r: Ref): Design | null {
   const grain: Grain = kindOf(c) === "time" ? "month" : "";
   const have = w.picks.some((p) => p.table === r.table && p.column === r.column && !p.agg && p.grain === grain);
   const picks = have ? [...w.picks] : [...w.picks, { table: r.table, column: r.column, agg: "" as Agg, grain }];
-  if (!picks.some((p) => p.agg)) picks.push({ table: "", column: "*", agg: "count", grain: "", as: "rows" });
+  if (!picks.some(isAgg)) picks.push({ table: "", column: "*", agg: "count", grain: "", as: "rows" });
   return { ...w, picks };
 }
 
-/** Sort by `r` (ORDER BY), showing it when it is not shown yet. */
+/** Sort by `r` (ORDER BY). Under SELECT * the column sorts as it is; otherwise it is shown first when it is not yet. */
 export function withSort(s: Schema, d: Design, r: Ref): Design | null {
+  const t = withTable(s, d, r.table);
+  if (!t || !columnOf(s, r.table, r.column)) return null;
+  if (!t.picks.length) {
+    const have = t.sorts.some((o) => o.ref?.table === r.table && o.ref.column === r.column);
+    return have ? t : { ...t, sorts: [...t.sorts, { key: "", desc: false, ref: { ...r } }] };
+  }
   const w = withPick(s, d, r);
   if (!w) return null;
   const key = outputNames(w)[plainAt(w, r)];
   return w.sorts.some((o) => o.key === key) ? w : { ...w, sorts: [...w.sorts, { key, desc: false }] };
 }
 
+/** The design with ORDER BY made to fit what SELECT returns. A grouped answer (or a DISTINCT one with its own columns)
+ *  can sort only by what it shows: a sort on a table column (`ref`, set under SELECT *) then sorts by the shown
+ *  plain column it names, or goes. `dropped` names the sorts that went, so the page can say why. */
+export function settle(d: Design): { design: Design; dropped: string[] } {
+  const strict = hasAgg(d) || (d.distinct && d.picks.length > 0);
+  if (!strict || !d.sorts.some((o) => o.ref)) return { design: d, dropped: [] };
+  const names = outputNames(d);
+  const dropped: string[] = [];
+  const sorts: Sort[] = [];
+  for (const o of d.sorts) {
+    if (!o.ref) {
+      sorts.push(o);
+      continue;
+    }
+    const i = plainAt(d, o.ref);
+    if (i >= 0 && !sorts.some((x) => !x.ref && x.expr === undefined && x.key === names[i])) sorts.push({ key: names[i], desc: o.desc });
+    else if (i < 0) dropped.push(o.ref.column);
+  }
+  return { design: { ...d, sorts }, dropped };
+}
+
 /** Whether a filter says enough to become SQL: a value, unless its operator needs none. */
-export const filterReady = (f: Filter) => f.op === "is empty" || f.op === "is set" || f.value.trim() !== "";
+export const filterReady = (f: Filter) =>
+  f.expr !== undefined ? f.expr.trim() !== "" : f.op === "is empty" || f.op === "is set" || f.value.trim() !== "";
 
 // ── reading SQL back ────────────────────────────────────────────────────────
 
-type Tok = { k: "id" | "qid" | "str" | "num" | "op"; v: string };
+/** A token and where it sits in the source (`at` up to `end`), so a hand-written part is kept as it was typed. */
+type Tok = { k: "id" | "qid" | "str" | "num" | "op"; v: string; at: number; end: number };
 
+/** SQL as tokens. Null only for an unterminated string or comment; any other character is an operator of its own. */
 function lex(sql: string): Tok[] | null {
   const out: Tok[] = [];
   let i = 0;
@@ -375,7 +446,14 @@ function lex(sql: string): Tok[] | null {
       while (i < sql.length && sql[i] !== "\n") i++;
       continue;
     }
+    if (c === "/" && sql[i + 1] === "*") {
+      const close = sql.indexOf("*/", i + 2);
+      if (close < 0) return null;
+      i = close + 2;
+      continue;
+    }
     if (c === "'" || c === '"') {
+      const at = i;
       let v = "";
       i++;
       for (;;) {
@@ -391,18 +469,57 @@ function lex(sql: string): Tok[] | null {
         }
         v += sql[i++];
       }
-      out.push({ k: c === "'" ? "str" : "qid", v });
+      out.push({ k: c === "'" ? "str" : "qid", v, at, end: i });
       continue;
     }
-    const m = /^(?:[A-Za-z_][A-Za-z0-9_]*|-?\d+(?:\.\d+)?|<>|!=|>=|<=|[=<>(),.*;])/.exec(sql.slice(i));
-    if (!m) return null;
-    const v = m[0];
-    out.push({ k: /^[A-Za-z_]/.test(v) ? "id" : /^-?\d/.test(v) ? "num" : "op", v });
+    const m = /^(?:[A-Za-z_][A-Za-z0-9_]*|-?\d+(?:\.\d+)?|<>|!=|>=|<=|.)/s.exec(sql.slice(i));
+    const v = m![0];
+    out.push({ k: /^[A-Za-z_]/.test(v) ? "id" : /^-?\d/.test(v) ? "num" : "op", v, at: i, end: i + v.length });
     i += v.length;
   }
   if (out.length && out[out.length - 1].v === ";") out.pop();
   return out;
 }
+
+const isWord = (x: Tok | undefined, w: string) => !!x && x.k === "id" && x.v.toLowerCase() === w;
+
+/** The tokens of [a, b) that sit outside every bracket and CASE … END. */
+function topLevel(t: Tok[], a = 0, b = t.length): number[] {
+  const out: number[] = [];
+  let depth = 0;
+  for (let i = a; i < b; i++) {
+    const x = t[i];
+    const open = (x.k === "op" && "([{".includes(x.v)) || isWord(x, "case");
+    const close = (x.k === "op" && ")]}".includes(x.v)) || (isWord(x, "end") && depth > 0);
+    if (close) depth--;
+    if (depth === 0 && !open && !close) out.push(i);
+    if (open) depth++;
+  }
+  return out;
+}
+
+/** [a, b) cut at each top-level comma, or keyword (AND, OR); the AND of a BETWEEN does not cut. */
+function splitTop(t: Tok[], sep: string, a = 0, b = t.length): [number, number][] {
+  const out: [number, number][] = [];
+  let start = a;
+  let between = 0;
+  for (const i of topLevel(t, a, b)) {
+    const x = t[i];
+    if (sep === "," ? x.k === "op" && x.v === "," : isWord(x, sep)) {
+      if (sep === "and" && between > 0) {
+        between--;
+        continue;
+      }
+      out.push([start, i]);
+      start = i + 1;
+    } else if (isWord(x, "between")) between++;
+  }
+  out.push([start, b]);
+  return out;
+}
+
+/** Two pieces of SQL that differ only in spacing and keyword case read the same. */
+const norm = (sql: string) => lex(sql)?.map((t) => `${t.k}:${t.k === "id" ? t.v.toLowerCase() : t.v}`).join(" ") ?? sql;
 
 class Reader {
   i = 0;
@@ -448,29 +565,31 @@ class Reader {
 }
 
 /**
- * Read SQL back into a design. Answers null for anything the builder cannot show (OR, HAVING, sub-queries, a
- * GROUP BY that is not the plain columns, an unknown table or column), so the editor says "edited by hand".
+ * Read SQL back into a design. Each part the builder has no control for (a CASE, a function, an OR) is kept as
+ * hand-written text in its clause, so free-form SQL still shows in the builder. Answers null only for the shapes it
+ * cannot hold at all (HAVING, WITH, UNION, OFFSET, sub-selects in FROM, a table alias, an unknown table, an aggregate
+ * beside plain columns with no GROUP BY), so the editor says "edited by hand".
  */
 export function parseSql(sql: string, s: Schema): Design | null {
   const toks = lex(sql);
   if (!toks || !toks.length) return null;
   const r = new Reader(toks);
   if (!r.eat("select")) return null;
-
-  // The select list is read as raw tokens first: its names resolve once FROM and the joins are known.
-  const start = r.i;
-  let depth = 0;
-  while (!r.done() && !(depth === 0 && r.is("from"))) {
-    const x = r.peek()!;
-    if (x.k === "op" && x.v === "(") depth++;
-    if (x.k === "op" && x.v === ")") depth--;
-    r.i++;
+  let distinct = false;
+  if (r.eat("distinct")) {
+    if (r.is("on")) return null;
+    distinct = true;
   }
-  const selectToks = toks.slice(start, r.i);
-  if (!r.eat("from")) return null;
+  // The select list is read once FROM and the joins are known, since its names resolve against them.
+  const selA = r.i;
+  const fromAt = topLevel(toks, selA).find((i) => isWord(toks[i], "from"));
+  if (fromAt === undefined || fromAt === selA) return null;
+  r.i = fromAt + 1;
   const from = r.name();
   if (!from || !s.some((t) => t.name === from)) return null;
-  const d: Design = { from, joins: [], picks: [], filters: [], sorts: [], limit: 0 };
+  const d: Design = { from, distinct, joins: [], picks: [], filters: [], sorts: [], limit: 0 };
+  const text = (a: number, b: number) => sql.slice(toks[a].at, toks[b - 1].end);
+  const sub = (a: number, b: number) => new Reader(toks.slice(a, b));
 
   const resolve = (table: string | null, column: string): Ref | null => {
     const tables = tablesOf(d);
@@ -513,20 +632,46 @@ export function parseSql(sql: string, s: Schema): Design | null {
     d.joins[d.joins.length - 1] = { table, left: other, column: mine.column, outer };
   }
 
-  // The select list.
-  if (!(selectToks.length === 1 && selectToks[0].v === "*")) {
-    const sr = new Reader(selectToks);
-    for (;;) {
+  // The clauses after FROM, each running to the next. One the builder has no place for, or one out of order, is
+  // SQL it cannot hold.
+  const ORDER = ["where", "group", "order", "limit"];
+  const STOP = new Set([...ORDER, "having", "offset", "union", "intersect", "except", "qualify", "window", "fetch"]);
+  const heads = topLevel(toks, r.i).filter((i) => STOP.has(toks[i].v.toLowerCase()) && toks[i].k === "id");
+  if (r.i < toks.length && heads[0] !== r.i) return null;
+  const clause: Record<string, [number, number]> = {};
+  let last = -1;
+  for (const [n, i] of heads.entries()) {
+    const w = toks[i].v.toLowerCase();
+    const at = ORDER.indexOf(w);
+    if (at <= last) return null;
+    last = at;
+    const body = w === "group" || w === "order" ? i + 2 : i + 1;
+    if (body > i + 1 && !isWord(toks[i + 1], "by")) return null;
+    const end = heads[n + 1] ?? toks.length;
+    if (body >= end) return null;
+    clause[w] = [body, end];
+  }
+
+  // SELECT: a column or aggregate the builder knows, else the expression as written.
+  if (!(fromAt - selA === 1 && toks[selA].v === "*")) {
+    for (const [a, b] of splitTop(toks, ",", selA, fromAt)) {
+      if (a >= b) return null;
+      const sr = sub(a, b);
       const p = readPick(sr, readRef);
-      if (!p) return null;
-      if (sr.eat("as")) {
-        const n = sr.name();
-        if (!n) return null;
-        p.as = n;
+      if (p && (sr.done() || (sr.eat("as") && (p.as = sr.name() ?? undefined) && sr.done()))) {
+        d.picks.push(p);
+        continue;
       }
-      d.picks.push(p);
-      if (sr.done()) break;
-      if (!sr.op(",")) return null;
+      const named = b - a >= 3 && isWord(toks[b - 2], "as") && (toks[b - 1].k === "id" || toks[b - 1].k === "qid");
+      const n = toks[b - 1];
+      d.picks.push({
+        table: "",
+        column: "",
+        agg: "",
+        grain: "",
+        expr: text(a, named ? b - 2 : b),
+        ...(named ? { as: n.k === "id" ? n.v.toLowerCase() : n.v } : {}),
+      });
     }
     // An alias that is just what the builder would call it stays implicit.
     const auto = outputNames({ ...d, picks: d.picks.map((p) => ({ ...p, as: undefined })) });
@@ -535,60 +680,92 @@ export function parseSql(sql: string, s: Schema): Design | null {
     });
   }
 
-  if (r.eat("where")) {
-    for (;;) {
-      const f = readFilter(r, readRef, s);
-      if (!f) return null;
-      d.filters.push(f);
-      if (!r.eat("and")) break;
+  // WHERE: each AND-ed condition the builder knows, else as written. A top-level OR keeps the clause whole.
+  if (clause.where) {
+    const [a, b] = clause.where;
+    const parts = splitTop(toks, "or", a, b).length > 1 ? [[a, b] as [number, number]] : splitTop(toks, "and", a, b);
+    for (const [x, y] of parts) {
+      if (x >= y) return null;
+      const fr = sub(x, y);
+      const f = readFilter(fr, readRef, s);
+      d.filters.push(f && fr.done() ? f : { table: "", column: "", op: "=", value: "", expr: text(x, y) });
     }
   }
 
-  if (r.eat("group")) {
-    if (!r.eat("by")) return null;
-    const keys: Pick[] = [];
-    for (;;) {
-      const p = readPick(r, readRef);
-      if (!p || p.agg) return null;
-      keys.push(p);
-      if (!r.op(",")) break;
+  // GROUP BY: the builder groups by every shown column that is not an aggregate, so the keys must be exactly those.
+  const keys = groupKeys(d);
+  if (clause.group) {
+    if (!keys.length) return null;
+    const [a, b] = clause.group;
+    if (!(b - a === 1 && isWord(toks[a], "all"))) {
+      const names = outputNames(d);
+      const hit = new Set<number>();
+      for (const [x, y] of splitTop(toks, ",", a, b)) {
+        if (x >= y) return null;
+        const t = toks[x];
+        const one = y - x === 1;
+        let i = -1;
+        if (one && t.k === "num" && /^\d+$/.test(t.v)) i = Number(t.v) - 1;
+        if (i < 0 && one && (t.k === "id" || t.k === "qid")) i = names.indexOf(t.k === "id" ? t.v.toLowerCase() : t.v);
+        if (i < 0) {
+          const gr = sub(x, y);
+          const p = readPick(gr, readRef);
+          if (p && gr.done()) i = d.picks.findIndex((q) => q.expr === undefined && q.table === p.table && q.column === p.column && q.grain === p.grain);
+        }
+        if (i < 0) i = d.picks.findIndex((q) => q.expr !== undefined && norm(q.expr) === norm(text(x, y)));
+        if (i < 0 || !keys.includes(d.picks[i])) return null;
+        hit.add(i);
+      }
+      if (hit.size !== keys.length) return null;
     }
-    const want = groupKeys(d);
-    const same = (a: Pick, b: Pick) => a.table === b.table && a.column === b.column && a.grain === b.grain;
-    if (keys.length !== want.length || !keys.every((k) => want.some((w) => same(k, w)))) return null;
-  } else if (groupKeys(d).length) return null;
+  } else if (keys.length) return null;
 
-  if (r.eat("order")) {
-    if (!r.eat("by")) return null;
+  // ORDER BY: a name the answer has, else a column of the tables, else the expression as written.
+  if (clause.order) {
     const names = outputNames(d);
-    for (;;) {
-      const at = r.i;
-      let key: string | null = null;
-      const p = readPick(r, readRef);
-      if (p) {
-        const i = d.picks.findIndex((q) => q.table === p.table && q.column === p.column && q.agg === p.agg && q.grain === p.grain);
-        if (i >= 0) key = names[i];
+    for (const [a, end] of splitTop(toks, ",", ...clause.order)) {
+      let b = end;
+      if (a >= b) return null;
+      const desc = isWord(toks[b - 1], "desc");
+      if (desc || isWord(toks[b - 1], "asc")) b--;
+      if (a >= b) return null;
+      const t = toks[a];
+      const one = b - a === 1;
+      const raw = text(a, b);
+      let key = "";
+      if (toks.slice(a, b).some((x) => isWord(x, "nulls"))) {
+        d.sorts.push({ key: "", desc: false, expr: text(a, end) });
+        continue;
+      }
+      if (one && (t.k === "id" || t.k === "qid") && names.includes(t.k === "id" ? t.v.toLowerCase() : t.v)) key = t.k === "id" ? t.v.toLowerCase() : t.v;
+      if (!key && one && t.k === "num" && /^\d+$/.test(t.v)) key = names[Number(t.v) - 1] ?? "";
+      if (!key) {
+        const pr = sub(a, b);
+        const p = readPick(pr, readRef);
+        if (p && pr.done()) {
+          const i = d.picks.findIndex((q) => q.expr === undefined && q.table === p.table && q.column === p.column && q.agg === p.agg && q.grain === p.grain);
+          if (i >= 0) key = names[i];
+          else if (!p.agg && !p.grain && p.column !== "*") {
+            d.sorts.push({ key: "", desc, ref: { table: p.table, column: p.column } });
+            continue;
+          }
+        }
       }
       if (!key) {
-        r.i = at;
-        const n = r.name();
-        if (n && names.includes(n)) key = n;
+        const i = d.picks.findIndex((q) => q.expr !== undefined && norm(q.expr) === norm(raw));
+        if (i >= 0) key = names[i];
       }
-      if (!key) return null;
-      const desc = r.eat("desc");
-      if (!desc) r.eat("asc");
-      d.sorts.push({ key, desc });
-      if (!r.op(",")) break;
+      d.sorts.push(key ? { key, desc } : { key: "", desc, expr: raw });
     }
   }
 
-  if (r.eat("limit")) {
-    const n = r.peek();
-    if (!n || n.k !== "num" || !/^\d+$/.test(n.v)) return null;
+  if (clause.limit) {
+    const [a, b] = clause.limit;
+    const n = toks[a];
+    if (b - a !== 1 || n.k !== "num" || !/^\d+$/.test(n.v)) return null;
     d.limit = Number(n.v);
-    r.i++;
   }
-  return r.done() ? d : null;
+  return d;
 }
 
 function readPick(r: Reader, readRef: (r: Reader) => Ref | null): Pick | null {
@@ -767,9 +944,26 @@ export const STARTERS: { title: string; hint: string; design: Design }[] = [
 /** Whether every table and column a design names is in the schema. */
 export function fits(d: Design, s: Schema): boolean {
   const refs = [
-    ...d.picks.filter((p) => p.column !== "*"),
-    ...d.filters,
+    // A hand-written part names what it likes; the server says when it is wrong.
+    ...d.picks.filter((p) => p.column !== "*" && p.expr === undefined),
+    ...d.filters.filter((f) => f.expr === undefined),
     ...d.joins.flatMap((j) => [j.left, { table: j.table, column: j.column }]),
+    ...d.sorts.flatMap((o) => (o.ref ? [o.ref] : [])),
   ];
   return !!s.find((t) => t.name === d.from) && refs.every((x) => !!columnOf(s, x.table, x.column));
+}
+
+/** Where `position` (a UTF-16 index into `sql`, as the lake's QueryError gives it) falls: its 1-based line and
+ *  column, the line's text, and the span to underline in that line (at least one character, never past its end).
+ *  Null when the position is outside the SQL. */
+export type Spot = { line: number; column: number; text: string; from: number; to: number };
+export function spotOf(sql: string, position: number, length = 0): Spot | null {
+  if (!Number.isInteger(position) || position < 0 || position > sql.length) return null;
+  const start = sql.lastIndexOf("\n", position - 1) + 1;
+  const nl = sql.indexOf("\n", start);
+  const end = nl < 0 ? sql.length : nl;
+  const line = sql.slice(0, start).split("\n").length;
+  const from = Math.min(position, end) - start;
+  const to = Math.max(from + 1, Math.min(position + Math.max(length, 1), end) - start);
+  return { line, column: from + 1, text: sql.slice(start, end), from, to };
 }

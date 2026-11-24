@@ -10,7 +10,6 @@ import {
   Folder,
   Pin,
   Plus,
-  Search,
   StickyNote,
   Trash2,
 } from "lucide-react";
@@ -76,7 +75,6 @@ import {
   NotYet,
   UPKEEP_DOT,
   UpkeepPill,
-  useFind,
   useMonths,
   type At,
 } from "./workbench.tsx";
@@ -1429,72 +1427,14 @@ function Security({ here }: { here: At }) {
 /** The SQL designer (views/query.tsx) loads with the lens, so its editor stays out of the first page load. */
 const QueryDesigner = lazy(() => import("./query.tsx").then((m) => ({ default: m.QueryDesigner })));
 
-/** Ask the lake: SQL over its tables (RunQuery), and the files whose path holds some text (FindFiles). Plain-language
- *  questions (views/search.tsx) open here with their SQL filled in. */
+/** Ask the lake: SQL over its tables (RunQuery). Plain-language questions (views/search.tsx) open here with
+ *  their SQL filled in; finding a file by its path is the finder's (⌘K or t), not this lens's. */
 function Query({ here }: { here: At }) {
-  const [text, setText] = useState("");
-  const r = useFind(here, text, 200);
   return (
-    <Frame here={here} lens="Query" meta="FindFiles · RunQuery">
-      <div className="flex flex-col gap-3.5">
-        <Suspense fallback={<Note>Loading the SQL designer…</Note>}>
-          <QueryDesigner />
-        </Suspense>
-        <Panel
-          title="Find files"
-          description={
-            r.data
-              ? `${num(Number(r.data.total))} ${Number(r.data.total) === 1 ? "file" : "files"}${Number(r.data.total) > r.data.files.length ? `, first ${r.data.files.length}` : ""}`
-              : "paths that contain the text"
-          }
-        >
-          <div className="px-3.5 pt-1 pb-2.5">
-            <label className="relative block">
-              <Search className="text-muted-foreground absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2" />
-              <input
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                placeholder="e.g. main.go, weave, _test"
-                className={cn(FIELD, "pl-8")}
-                aria-label="Find files"
-              />
-            </label>
-          </div>
-          {r.data ? (
-            <div className="max-h-[60vh] overflow-auto">
-              <table className={cn(GRID.table, "table-fixed")}>
-                <tbody>
-                  {r.data.files.map((f) => (
-                    <tr key={f.path}>
-                      <td className={cn(GRID.td, GRID.mono, "truncate")}>
-                        <a
-                          href={blobHref(here, f.path)}
-                          className="flex items-center gap-2 hover:underline"
-                          title={f.path}
-                        >
-                          <File className="text-muted-foreground size-3.5 shrink-0" />
-                          <span className="truncate">{f.path}</span>
-                        </a>
-                      </td>
-                      <td
-                        className={cn(
-                          GRID.td,
-                          GRID.mono,
-                          "text-muted-foreground w-[72px] text-right text-[11px]",
-                        )}
-                      >
-                        {f.kind}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <Note>{r.error ?? "Asking the lake…"}</Note>
-          )}
-        </Panel>
-      </div>
+    <Frame here={here} lens="Query" meta="RunQuery">
+      <Suspense fallback={<Note>Loading the SQL designer…</Note>}>
+        <QueryDesigner />
+      </Suspense>
     </Frame>
   );
 }

@@ -22,6 +22,8 @@ export type Info = {
   allow_remote: boolean;
   tls: boolean;
   surfaces: { name: string; path: string }[];
+  /** Public mode (AHTO_PUBLIC): failures come back as one generic line, without where or why. */
+  public?: boolean;
 };
 export type Backend = { name: string; address: string; services: string[]; ready: boolean; error: string };
 export type Services = { backends: Backend[] };
@@ -42,12 +44,37 @@ export async function callText(path: string, init?: RequestInit): Promise<string
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
-  constructor(message: string, status: number, code = "") {
+  /** Where and why a query failed, when the server said (proto ahto.source.v1.QueryError; never in public mode). */
+  readonly query?: QueryFault;
+  constructor(message: string, status: number, code = "", query?: QueryFault) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    this.query = query;
   }
+}
+
+/** A query the lake refused: DuckDB's kind (parser, binder, catalog, conversion …), its own line, and the spot in
+ *  the SQL as sent, a UTF-16 index (so a JS string index) with its length, 0 when unknown. No position when
+ *  DuckDB named none. */
+export type QueryFault = { kind: string; message: string; position?: number; length: number };
+
+const QUERY_ERROR = "ahto.source.v1.QueryError";
+
+/** The QueryError among a failure body's `details`, if one is there and well formed. */
+export function queryFault(details: unknown): QueryFault | undefined {
+  if (!Array.isArray(details)) return undefined;
+  for (const d of details as Record<string, unknown>[]) {
+    if (!d || typeof d !== "object" || typeof d["@type"] !== "string" || !d["@type"].endsWith(QUERY_ERROR)) continue;
+    const kind = typeof d.kind === "string" ? d.kind : "";
+    const message = typeof d.message === "string" ? d.message : "";
+    if (!kind && !message) continue;
+    const pos = typeof d.position === "number" && Number.isInteger(d.position) && d.position >= 0 ? d.position : undefined;
+    const length = typeof d.length === "number" && Number.isInteger(d.length) && d.length > 0 ? d.length : 0;
+    return { kind, message, position: pos, length };
+  }
+  return undefined;
 }
 
 /** The server's own line of a failure, without the gRPC wrapper ("rpc error: code = X desc = ") or the
@@ -60,15 +87,17 @@ async function send(path: string, init?: RequestInit): Promise<Response> {
   if (!res.ok) {
     let line = `${res.status} ${res.statusText}`.trim();
     let code = "";
+    let query: QueryFault | undefined;
     try {
-      const body = (await res.json()) as { error?: unknown; message?: unknown; code?: unknown };
+      const body = (await res.json()) as { error?: unknown; message?: unknown; code?: unknown; details?: unknown };
       const said = typeof body.error === "string" ? body.error : typeof body.message === "string" ? body.message : "";
       if (said) line = said;
       if (typeof body.code === "string") code = body.code;
+      query = queryFault(body.details);
     } catch {
       /* not JSON: the status says it */
     }
-    throw new ApiError(line, res.status, code);
+    throw new ApiError(line, res.status, code, query);
   }
   return res;
 }

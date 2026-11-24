@@ -1713,6 +1713,64 @@ Built (`views/home.tsx`):
 Tested (2026-11-24): tsc is clean. `home-probe.mjs` (scratchpad) passes in dark 1440×900 and light
 390×844: the new header, no "went through", no address, no sideways scroll, no page error.
 
+### Chunk 28: the SQL designer builds every clause, and says where a query fails (2026-11-24)
+
+Asked:
+- The owner, 2026-11-24, with two screenshots of the Query lens: the files search at the bottom is
+  "most likely not necessary"; build FROM, SELECT, WHERE, GROUP BY, ORDER BY and LIMIT properly,
+  with free form; "I cannot do select * from some table order by with limit and group by with
+  join"; a parse error says nothing of why or where, and that should be shown, with a public mode
+  in config that hides it.
+- "Make sure this is production ready … preview it yourself", and let the ahto agent build what
+  the server lacks rather than hack around it.
+
+Found:
+- The builder only offered columns dragged from the schema: no SELECT *, no ORDER BY without a
+  picked column, no free expression, no OR condition, no DISTINCT.
+- The server answered every bad query with one line ("the query does not parse"), no position.
+- "The files search at the bottom" read as the Query lens's Find files panel; finding files stays in
+  the finder (⌘K, ⌘P, t).
+
+Server side (ahto agent, 2026-11-24):
+- 0019639: a failing query is HTTP 400 with a `google.rpc` detail `ahto.source.v1.QueryError`
+  {kind, message, position (UTF-16), length}; with `public` set in config the message is generic and
+  the detail is left out; `/v1/base/info` says `public`.
+- 720f8ee: email addresses are hidden in query answers on the server too (the client `maskRows`
+  stays as a second guard).
+- a794739: AddRepository keeps an explicit 0 (sync off), used by chunk 26's follow-up.
+
+Decided:
+- Each clause has a + menu for a schema column and a free SQL part beside it: SELECT has
+  column, count rows, expression and "every column (*)"; WHERE has condition and SQL condition (a
+  free OR is bracketed when other conditions stand beside it); GROUP BY takes a column or an
+  expression; ORDER BY takes a column, any table column under SELECT *, or a free expression
+  (`count(*) DESC NULLS LAST`); LIMIT has 10, 100, 1,000, all, or a number; DISTINCT is a toggle.
+- A grouped or DISTINCT answer can sort only by what it shows. `settle()` moves a sort onto the
+  matching output column, or drops it and says so ("No longer sorted by author_ts: …"). The preview
+  found this: SELECT * ORDER BY author_ts, then a join and GROUP BY, gave a DuckDB binder error.
+- A failure shows its kind (parser, binder, catalog, …), the server's message, line and column, the
+  line with a caret, and underlines the span in the editor until the SQL changes. In public mode the
+  page shows the generic message and "This ahto runs in public mode, so the lake does not say where or why a
+  query failed."
+- The Find files panel is removed from the Query lens.
+
+Built:
+- `query-data.ts`: Pick, Filter and Sort take an optional free `expr`; Sort takes a `ref` under
+  SELECT *; `settle`, `spotOf` (position to line, column and span).
+- `api.ts`: `Info.public`, `ApiError.query` read by `queryFault(details)`.
+- `views/query.tsx`: the clause menus, the Failure panel, the editor underline; `views/lenses.tsx`
+  without Find files; `gen/ahto/source/v1/source_pb.ts` regenerated.
+
+Tested (2026-11-24): tsc is clean; 128 unit tests pass (`query-data.test.ts` with settle,
+`query-fault.test.ts` with 6 tests for the detail and the spot); `mise run ui:check` passes.
+`query-probe.mjs` (scratchpad) passes against the live lake on github.com/0x19/goesl in dark
+1440×900 and light 390×844: SELECT * ORDER BY author_ts LIMIT 10; a join on changes grouped by
+status with the dropped-sort note and no stale ORDER BY; a free expression, an OR condition, a free
+sort and DISTINCT; bad SQL. The error detail and public mode were checked with an intercepted
+response in the 0019639 shape, because the running gateway (started 14:40Z) is the older build that
+sends no detail; the live check needs the gateway restart. No email, no sideways scroll, no page
+error.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -2057,3 +2115,4 @@ move into Settings.
 - 2026-11-24, chunk 26: new repositories sync every 5 minutes by default (Add form on at 300 s; off falls back to the server default and says so, since AddRepository 0 now means default after 185baa6), Settings says "Sync is off" only for an explicit 0, and the Settings nav's active item uses the shared PICKED tint. tsc clean, 107 unit tests and the sync probe pass in dark and light phone.
 - 2026-11-24, chunk 27: the home page header says what ahto is, in the README's words ("ahto reads your Git repositories into a local data lake you can query with SQL"), and the empty-lake welcome likewise; no more "everything your code went through".
 - 2026-11-24, chunk 26 follow-up: with ahto's a794739 the Add form's off switch adds a repository with sync off (0 sent, presence kept by the optional field); the line under it says so.
+- 2026-11-24, chunk 28: the SQL designer builds every clause (SELECT * and expressions, WHERE with free OR, GROUP BY, ORDER BY any column or expression, LIMIT, DISTINCT, joins), a grouped or DISTINCT answer drops sorts it cannot keep and says so, the Find files panel left the Query lens, and a failing query shows its kind, line, column and underline from ahto's QueryError (0019639), generic in public mode. 128 unit tests and the query probe pass; the live error detail waits on the gateway restart.
