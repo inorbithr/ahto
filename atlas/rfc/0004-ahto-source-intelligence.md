@@ -1200,7 +1200,7 @@ and ahto's analysis version. A new grammar version re-analyzes only that languag
   data/<table>/<seq>-<run_id>-<i>.parquet   immutable data files
   index/<kind>-<format>-<seq>.seen          seen index files
   runs/<run_id>/            staging of a run in progress, and its log
-  tmp/                      scratch, and DuckDB's temp_directory for spills
+  tmp/                      scratch (query engines spill under the system temporary folder, see "Query engine spill folder")
 ```
 
 `lake.dir` defaults to `$XDG_DATA_HOME/ahto/lake`, else `$HOME/.local/share/ahto/lake`. The
@@ -3128,3 +3128,24 @@ overrides it.
   than one disk; until then it can keep them all in one lake.
 - `sync` and the server's scheduled syncs write the lake they serve. They do not move a
   repository to its location.
+
+## Query engine spill folder (fixed 2026-11-24)
+
+What broke: on the demo server (2026-11-24, after the d7aba7f roll) the time-lapse stream
+for golang/go at bucket month failed with `io error: Failed to create directory ".tmp":
+Read-only file system`. The query engine of the gateway (`query.Open`) and of derive was
+opened with no spill folder, so DuckDB used its own default, `.tmp` in the working
+directory. The service runs under systemd with `ProtectSystem=strict`, so the working
+directory `/` is read-only and any query too big for memory failed instead of spilling.
+The layout above names `tmp/` in the lake for spills, but nothing set it.
+
+Decided: an engine opened with no spill folder makes its own under the system temporary
+folder (`os.MkdirTemp("", "ahto-spill-")`) and removes it on Close. Not the lake's `tmp/`:
+lake recovery empties `tmp/` whenever a writer opens the lake, which would delete the
+spill files of a gateway query running at the same time. Storage gc still spills into its
+run folder, as before. Under systemd `PrivateTmp=true` gives the service its own writable
+`/tmp`.
+
+Proof: `TestEmptyViewsLatestRowsMacros` (src/query/query_test.go) checks that DuckDB's
+`temp_directory` is the engine's own folder under the system temporary folder, that two
+engines get different folders, and that Close removes it.

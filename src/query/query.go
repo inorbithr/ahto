@@ -6,8 +6,10 @@ package query
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -32,6 +34,9 @@ type Engine struct {
 	db  *duckdb.DB
 	m   lake.Manifest
 	dir string // the lake directory, absolute
+	// spill is the temporary spill folder open made, removed on Close; empty when the
+	// caller named one.
+	spill string
 	// derived is whether path_changes matches changes, so browse.go reads it.
 	derived bool
 
@@ -112,11 +117,21 @@ var functions = []duckdb.Function{
 
 // open is Open. With raw, each view has every row of its files: removed repositories are
 // not hidden and the latest tables keep their history, as storage gc needs. spill, when
-// set, is where DuckDB spills what does not fit in memory.
+// set, is where DuckDB spills what does not fit in memory. When it is empty the engine
+// spills into a folder of its own under the system temporary folder, removed on Close:
+// DuckDB's own default is .tmp in the working directory, which a service may not write
+// (systemd ProtectSystem=strict runs ahto serve in a read-only /).
 func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, error) {
 	dir, err := filepath.Abs(l.Dir())
 	if err != nil {
 		return nil, err
+	}
+	own := ""
+	if spill == "" {
+		if own, err = os.MkdirTemp("", "ahto-spill-"); err != nil {
+			return nil, fmt.Errorf("query: spill folder: %w", err)
+		}
+		spill = own
 	}
 	var s duckdb.Settings
 	s.SetDefaults()
@@ -124,9 +139,12 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 	s.MemoryLimit = l.Settings().Limits.QueryMemory
 	db, err := duckdb.OpenWith(ctx, s, duckdb.Options{Functions: functions})
 	if err != nil {
+		if own != "" {
+			_ = os.RemoveAll(own)
+		}
 		return nil, err
 	}
-	e := &Engine{db: db, m: l.Current(), dir: dir}
+	e := &Engine{db: db, m: l.Current(), dir: dir, spill: own}
 	e.derived = derived(e.m)
 	var removed []string
 	for id, st := range e.m.Repos {
@@ -143,7 +161,7 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 	for _, t := range lake.Tables {
 		stmt, err := view(t, dir, e.m.Files(t), removed, raw)
 		if err != nil {
-			_ = db.Close()
+			_ = e.Close()
 			return nil, err
 		}
 		stmts = append(stmts, stmt)
@@ -151,7 +169,7 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 	stmts = append(stmts, parseViews(dir, e.m)...)
 	for _, stmt := range append(stmts, macros...) {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
-			_ = db.Close()
+			_ = e.Close()
 			return nil, fmt.Errorf("query: %s: %w", strings.SplitN(stmt, " AS", 2)[0], err)
 		}
 	}
@@ -210,7 +228,13 @@ func readParquet(dir string, files []string, place bool) string {
 }
 
 // Close closes the database.
-func (e *Engine) Close() error { return e.db.Close() }
+func (e *Engine) Close() error {
+	err := e.db.Close()
+	if e.spill != "" {
+		err = errors.Join(err, os.RemoveAll(e.spill))
+	}
+	return err
+}
 
 // Result is the columns and rows of a query. Each cell is a value as database/sql scans
 // it into any.

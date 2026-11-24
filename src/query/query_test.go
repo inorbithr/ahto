@@ -1,6 +1,7 @@
 package query
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -113,6 +114,28 @@ func TestEmptyViewsLatestRowsMacros(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = e.Close() }()
+
+	// An engine opened with no spill folder spills into its own folder under the system
+	// temporary folder, not DuckDB's .tmp in the working directory, and Close removes it.
+	e2, err := Open(t.Context(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sr, err := e2.SQL(t.Context(), "SELECT current_setting('temp_directory')")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spill := e2.spill
+	if fi, err := os.Stat(spill); err != nil || !fi.IsDir() || filepath.Dir(spill) != filepath.Clean(os.TempDir()) || sr.Rows[0][0] != spill || spill == e.spill {
+		t.Fatalf("spill folder %q (DuckDB %v, first engine %q): %v", spill, sr.Rows[0][0], e.spill, err)
+	}
+	if err := e2.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(spill); !os.IsNotExist(err) {
+		t.Fatalf("spill folder %s after Close: %v", spill, err)
+	}
+
 	one := func(q string, args ...any) any {
 		t.Helper()
 		res, err := e.SQL(t.Context(), q, args...)
