@@ -24,23 +24,27 @@ import {
 } from "react";
 import { useLoad } from "../api.ts";
 import City from "./city.tsx";
-import { formatCode, sqlOf, type Lens } from "../code-route.ts";
+import { formatCode, monthOf, sqlOf, withMonth, type Lens } from "../code-route.ts";
 import { bytesText } from "../format.ts";
 import {
   Avatar,
   Dot,
   FIELD,
   GRID,
+  HOVER_PANEL,
   Note,
   outlineButton,
   Panel,
   personTone,
   Planned,
+  useHoverPanel,
 } from "../parts.tsx";
 import type { JsonValue } from "@bufbuild/protobuf";
 import {
   fileRows,
   getActivity,
+  getCommit,
+  historyBetween,
   listAuthors,
   runQuery,
   unserved,
@@ -254,30 +258,93 @@ type Tab = (typeof TABS)[number];
 
 const yearOf = (ms: number) => new Date(ms).getUTCFullYear();
 
+/** A GetCommit answer as the Overview counts it. */
+const changeOf = (c: Awaited<ReturnType<typeof getCommit>>): Change => ({
+  commit: c.commit,
+  author: c.author?.name || c.author?.email || "unknown",
+  time: c.author?.time ? timestampMs(c.author.time) : 0,
+  subject: c.message.split("\n")[0],
+  paths: c.changes.map((x) => x.path),
+});
+
 /** The commits from HEAD back as the Overview counts them; one walk, kept, shared by page and inspector. */
 export function useChanges(here: At) {
   const w = useLoad(
-    () =>
-      walkCommits(here.repo, here.commit).then(({ commits, cut }) => ({
-        cut,
-        changes: commits.map(
-          (c): Change => ({
-            commit: c.commit,
-            author: c.author?.name || c.author?.email || "unknown",
-            time: c.author?.time ? timestampMs(c.author.time) : 0,
-            subject: c.message.split("\n")[0],
-            paths: c.changes.map((x) => x.path),
-          }),
-        ),
-      })),
+    () => walkCommits(here.repo, here.commit).then(({ commits, cut }) => ({ cut, changes: commits.map(changeOf) })),
     `${here.repo}\u0000${here.commit}\u0000walk`,
   );
   return { changes: w.data?.changes ?? null, cut: !!w.data?.cut, error: w.error };
 }
 
+/** Changed files are read for at most this many of a month's commits; the rest list without a file count. */
+const MONTH_FILES = 300;
+
+/** Every commit of `here.path` in the month that starts at `month` (UTC), newest first: ListHistory paged
+ *  back from HEAD (so a month older than the 400-commit walk lists too), each with its files from GetCommit
+ *  (kept, so the walk's are free). Null while reading or with no month; `read` counts the history read. */
+function useMonthChanges(here: At, month: number | null) {
+  const [read, setRead] = useState(0);
+  const key = month === null ? "" : `${here.repo}\u0000${here.commit}\u0000${here.path}\u0000${month}`;
+  const r = useLoad(async (signal) => {
+    if (month === null) return { key, rows: [] as Change[] };
+    setRead(0);
+    const d = new Date(month);
+    const end = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
+    const list = await historyBetween(here.repo, here.commit, here.path, month, end, (n) => !signal.aborted && setRead(n));
+    const rows: Change[] = list.map((c) => ({
+      commit: c.commit,
+      author: c.author || "unknown",
+      time: c.authorTime ? timestampMs(c.authorTime) : 0,
+      subject: c.subject,
+      paths: [],
+    }));
+    for (let i = 0; i < Math.min(rows.length, MONTH_FILES) && !signal.aborted; i += 8) {
+      const got = await Promise.all(rows.slice(i, Math.min(i + 8, MONTH_FILES)).map((c) => getCommit(here.repo, c.commit).catch(() => null)));
+      got.forEach((g, j) => g && (rows[i + j] = changeOf(g)));
+    }
+    return { key, rows };
+  }, key);
+  const fresh = r.data?.key === key && month !== null;
+  return { rows: fresh ? r.data!.rows : null, read, error: month === null ? null : r.error };
+}
+
 function Overview({ here }: { here: At }) {
   const [tab, setTab] = useState<Tab>("Overview");
-  const [year, setYear] = useState<number | null>(null);
+  const [year, setYear] = useState<number | null>(() => {
+    const m = monthOf(location.hash);
+    return m === null ? null : yearOf(m);
+  });
+  // A picked month (?month=YYYY-MM) lists its commits; the grid, the time bar and Back set it.
+  const [month, setMonthState] = useState<number | null>(() => monthOf(location.hash));
+  useEffect(() => {
+    const read = () => {
+      const m = monthOf(location.hash);
+      setMonthState(m);
+      if (m !== null) {
+        setYear(yearOf(m));
+        setTab((t) => (t === "Overview" ? "Activity" : t));
+      }
+    };
+    read();
+    addEventListener("hashchange", read);
+    return () => removeEventListener("hashchange", read);
+  }, []);
+  /** Picks `m` (null for none) and keeps it in the address without a new history entry. */
+  const setMonth = (m: number | null) => {
+    setMonthState(m);
+    history.replaceState(history.state, "", withMonth(location.hash, m));
+  };
+  const pickMonth = (m: number) => {
+    if (m === month) return setMonth(null);
+    setMonth(m);
+    setYear(yearOf(m));
+    setTab((t) => (t === "Overview" ? "Activity" : t));
+  };
+  const pickYear = (y: number | null) => {
+    setYear(y);
+    if (month !== null) setMonth(null);
+  };
+  const picked = useMonthChanges(here, month);
   const { months: lakeMonths, now, error: aerr } = useMonths(here, here.path);
   const { files, cutText, error } = useFiles(here);
   const { changes, cut, error: werr } = useChanges(here);
@@ -286,7 +353,10 @@ function Overview({ here }: { here: At }) {
     () => (lakeMonths?.length || !changes ? lakeMonths : fillMonths(monthBuckets(changes, here.path), now)),
     [lakeMonths, changes, here.path, now],
   );
-  const scoped = useMemo(() => changes?.filter((c) => year === null || yearOf(c.time) === year) ?? null, [changes, year]);
+  const scoped = useMemo(
+    () => (month !== null ? picked.rows : (changes?.filter((c) => year === null || yearOf(c.time) === year) ?? null)),
+    [changes, year, month, picked.rows],
+  );
   const ch = useMemo(() => (scoped ? churn(scoped, here.path) : null), [scoped, here.path]);
   const groups = useMemo(() => (files ? groupUnder(files, here.path) : []), [files, here.path]);
   const langs = useMemo(() => (files ? languageMix(files) : []), [files]);
@@ -299,11 +369,13 @@ function Overview({ here }: { here: At }) {
 
   const lines = files?.reduce((n, f) => n + f.lines, 0) ?? 0;
   const size = files?.reduce((n, f) => n + f.size, 0) ?? 0;
-  const inScope = (months ?? []).filter((m) => year === null || yearOf(m.start) === year);
+  const inScope = (months ?? []).filter((m) => (month !== null ? m.start === month : year === null || yearOf(m.start) === year));
   const total = inScope.reduce((n, m) => n + m.commits, 0);
   const mine = changes?.filter((c) => touches(c, here.path)) ?? [];
   const first = !cut && mine.length ? mine[mine.length - 1].time : inScope.find((m) => m.commits)?.start;
-  const last = scoped?.find((c) => touches(c, here.path));
+  // A month's commits come from the path's own history, so each touches it even before its files are read.
+  const mineIn = (cs: Change[] | null) => (month !== null ? cs : (cs?.filter((c) => touches(c, here.path)) ?? null));
+  const last = mineIn(scoped)?.[0];
   const top = ch?.authors.slice(0, 6) ?? [];
   const folders = groups.filter((g) => g.folder).length;
   const dash = "…";
@@ -333,15 +405,25 @@ function Overview({ here }: { here: At }) {
             <button
               key={y ?? "all"}
               type="button"
-              onClick={() => setYear(y)}
+              onClick={() => pickYear(y)}
               className={cn(
                 "rounded-md border px-2.5 py-1 text-[12px] tabular-nums",
-                y === year ? "bg-foreground text-background border-foreground" : "text-muted-foreground hover:text-foreground",
+                y === year && month === null ? "bg-foreground text-background border-foreground" : "text-muted-foreground hover:text-foreground",
               )}
             >
               {y ?? "All time"}
             </button>
           ))}
+          {month !== null ? (
+            <button
+              type="button"
+              onClick={() => setMonth(null)}
+              aria-label={`Clear ${monthText(month)}`}
+              className="bg-foreground text-background border-foreground flex items-center gap-1 rounded-md border px-2.5 py-1 text-[12px] tabular-nums"
+            >
+              {monthText(month)} <span aria-hidden>×</span>
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -350,7 +432,7 @@ function Overview({ here }: { here: At }) {
           <Kpi
             k="Changes"
             v={months ? num(total) : dash}
-            sub={year !== null ? `in ${year}` : first !== undefined ? `since ${dayText(first)}` : undefined}
+            sub={month !== null ? `in ${monthText(month)}` : year !== null ? `in ${year}` : first !== undefined ? `since ${dayText(first)}` : undefined}
           />
           <Kpi
             k="People"
@@ -365,13 +447,23 @@ function Overview({ here }: { here: At }) {
             sub={last ? `${yearOf(last.time)} · ${last.author}` : undefined}
           />
         </div>
-        {error || aerr || werr ? <Note>{error ?? aerr ?? werr}</Note> : null}
-        {cut ? <Note>People, changes per file and Lately count the newest 400 commits.</Note> : null}
+        {error || aerr || werr || picked.error ? <Note>{error ?? aerr ?? werr ?? picked.error}</Note> : null}
+        {cut && month === null ? <Note>People, changes per file and Lately count the newest 400 commits.</Note> : null}
 
         {tab === "Overview" || tab === "Activity" ? (
           <div className={cn("grid gap-3.5", tab === "Overview" && "lg:grid-cols-[minmax(0,1.12fr)_minmax(0,1fr)]")}>
-            <WorkHeat months={months} year={year} />
-            {tab === "Overview" ? <Areas here={here} groups={groups} files={hot} /> : <CommitList here={here} changes={scoped} />}
+            <WorkHeat months={months} year={year} month={month} onMonth={pickMonth} onYear={pickYear} />
+            {tab === "Overview" ? (
+              <Areas here={here} groups={groups} files={hot} />
+            ) : (
+              <CommitList
+                here={here}
+                rows={mineIn(scoped)}
+                month={month}
+                counted={month !== null ? inScope[0]?.commits : undefined}
+                reading={picked.read}
+              />
+            )}
           </div>
         ) : null}
         {tab === "Overview" || tab === "Hot spots" ? (
@@ -402,47 +494,120 @@ function Overview({ here }: { here: At }) {
 
 const MONTH_INITIALS = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
 
-/** Commits per month as a years × months grid, the design's "When the work happened". */
-function WorkHeat({ months, year }: { months: Month[] | null; year: number | null }) {
+const monthLong = (ms: number) => new Date(ms).toLocaleDateString("en", { month: "long", year: "numeric", timeZone: "UTC" });
+const plural = (n: number, one: string, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
+
+/** Commits per month as a years × months grid, the design's "When the work happened". A month shows its
+ *  numbers on hover or focus and lists its commits on a click (`onMonth`); a year label picks the year. */
+function WorkHeat({
+  months,
+  year,
+  month,
+  onMonth,
+  onYear,
+}: {
+  months: Month[] | null;
+  year: number | null;
+  month: number | null;
+  onMonth: (m: number) => void;
+  onYear: (y: number | null) => void;
+}) {
+  const [hovered, setHovered] = useState<Month | null>(null);
+  const { open, box, show, close, enter, leave, style } = useHoverPanel(248, 140);
   if (!months) return <Panel title="When the work happened" description="changes per month" pad><Note>Reading the activity…</Note></Panel>;
-  const by = new Map(months.map((m) => [m.start, m.commits]));
+  const by = new Map(months.map((m) => [m.start, m]));
   const ys = [...new Set(months.map((m) => yearOf(m.start)))].sort((a, b) => a - b);
   const max = Math.max(1, ...months.map((m) => m.commits));
   const busiest = months.reduce<Month | null>((b, m) => (!b || m.commits > b.commits ? m : b), null);
+  const chosen = month === null ? null : (by.get(month) ?? { start: month, commits: 0, authors: 0 });
   const level = (n: number) => (n ? 22 + Math.round((n / max) * 70) : 0);
+  const numbers = (m: Month) => `${plural(m.commits, "change")}${m.authors ? ` by ${plural(m.authors, "person", "people")}` : ""}`;
   return (
-    <Panel title="When the work happened" description="changes per month" pad>
+    <Panel title="When the work happened" description="per month · click one" pad>
       {ys.length ? (
         <div className="space-y-3">
-          <div className="grid grid-cols-[36px_repeat(12,minmax(0,1fr))] gap-[3px] font-mono text-[10.5px]">
+          <div ref={box} className="grid grid-cols-[36px_repeat(12,minmax(0,1fr))] gap-[3px] font-mono text-[10.5px]">
             <span />
             {MONTH_INITIALS.map((m, i) => (
               <span key={i} className="text-muted-foreground text-center">{m}</span>
             ))}
             {ys.map((y) => (
               <div key={y} className={cn("contents", year !== null && y !== year && "[&>*]:opacity-35")}>
-                <span className="text-muted-foreground leading-[15px]">{y}</span>
+                <button
+                  type="button"
+                  onClick={() => onYear(y === year && month === null ? null : y)}
+                  className={cn("text-left leading-[15px] hover:underline", y === year ? "text-foreground font-semibold" : "text-muted-foreground hover:text-foreground")}
+                  aria-pressed={y === year}
+                  aria-label={y === year && month === null ? `Show all time` : `Show ${y}`}
+                >
+                  {y}
+                </button>
                 {MONTH_INITIALS.map((_, i) => {
-                  const n = by.get(Date.UTC(y, i, 1)) ?? 0;
+                  const start = Date.UTC(y, i, 1);
+                  const m = by.get(start) ?? { start, commits: 0, authors: 0 };
+                  const on = month === start;
                   return (
-                    <span
+                    <button
                       key={i}
-                      className={cn("h-[15px] rounded-[3px]", !n && "bg-muted/60")}
-                      style={n ? { background: `color-mix(in oklab, var(--tone-blue) ${level(n)}%, transparent)` } : undefined}
-                      title={`${monthText(Date.UTC(y, i, 1))}: ${n} changes`}
+                      type="button"
+                      data-month={new Date(start).toISOString().slice(0, 7)}
+                      aria-pressed={on}
+                      aria-label={`${monthLong(start)}: ${numbers(m)}${on ? ", picked" : ""}`}
+                      onClick={() => {
+                        close();
+                        onMonth(start);
+                      }}
+                      onPointerEnter={(e) => {
+                        setHovered(m);
+                        enter(e, e.currentTarget);
+                      }}
+                      onPointerLeave={leave}
+                      onFocus={(e) => {
+                        setHovered(m);
+                        if (e.currentTarget.matches(":focus-visible")) show("hover", e.currentTarget);
+                      }}
+                      onBlur={close}
+                      className={cn(
+                        "h-[15px] cursor-pointer rounded-[3px] outline-offset-1 transition-[filter] hover:brightness-125 focus-visible:outline-2 focus-visible:outline-[var(--brand-amber)]",
+                        !m.commits && "bg-muted/60 hover:bg-muted",
+                        on && "outline-foreground outline-2",
+                      )}
+                      style={m.commits ? { background: `color-mix(in oklab, var(--tone-blue) ${level(m.commits)}%, transparent)` } : undefined}
                     />
                   );
                 })}
               </div>
             ))}
           </div>
-          <div className="flex items-center gap-3 text-[12.5px]">
-            {busiest?.commits ? (
-              <span className="min-w-0 flex-1 truncate">
-                {new Date(busiest.start).toLocaleDateString("en", { month: "long", year: "numeric", timeZone: "UTC" })} is the busiest month:{" "}
-                <b>{num(busiest.commits)} changes.</b>
+          {open && style && hovered ? (
+            <div role="tooltip" style={style} className={cn(HOVER_PANEL, "pointer-events-none")}>
+              <p className="text-[13px] font-medium">{monthLong(hovered.start)}</p>
+              <p className="text-muted-foreground mt-0.5 text-[12.5px]">{numbers(hovered)}</p>
+              <p className="text-muted-foreground mt-1.5 text-[11.5px]">
+                {month === hovered.start ? "Picked · click to clear" : hovered.commits ? "Click to list its commits" : "Nothing changed this month"}
+              </p>
+            </div>
+          ) : null}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12.5px]">
+            {chosen ? (
+              <span className="min-w-0 flex-1">
+                <b>{monthLong(chosen.start)}:</b> {numbers(chosen)}.{" "}
+                <button type="button" onClick={() => onMonth(chosen.start)} className="text-muted-foreground hover:text-foreground underline underline-offset-2">
+                  Clear
+                </button>
               </span>
-            ) : <span className="flex-1" />}
+            ) : busiest?.commits ? (
+              <button
+                type="button"
+                onClick={() => onMonth(busiest.start)}
+                className="min-w-0 flex-1 text-left hover:underline"
+                title="List the busiest month's commits"
+              >
+                Busiest: {monthLong(busiest.start)}, <b>{plural(busiest.commits, "change")}</b>
+              </button>
+            ) : (
+              <span className="flex-1" />
+            )}
             <span className="text-muted-foreground flex items-center gap-1 text-[11.5px]">
               less
               {[0, 30, 55, 92].map((p) => (
@@ -578,28 +743,57 @@ function HotSpots({ here, rows, limit, all, onAll, empty }: { here: At; rows: Fi
 }
 
 /** The commits in the chosen time, newest first: the Activity tab's list beside the grid. */
-function CommitList({ here, changes }: { here: At; changes: Change[] | null }) {
-  const mine = changes?.filter((c) => touches(c, here.path)) ?? null;
+function CommitList({
+  here,
+  rows,
+  month = null,
+  counted,
+  reading = 0,
+}: {
+  here: At;
+  rows: Change[] | null;
+  /** The picked month: the rows are its commits, read from the path's history. */
+  month?: number | null;
+  /** The month's change count in the activity, to say when the history lists a different number. */
+  counted?: number;
+  reading?: number;
+}) {
+  const when = month === null ? "" : ` in ${monthLong(month)}`;
   return (
-    <Panel title="Changes" description={mine ? `${num(mine.length)} commits, newest first` : undefined}>
-      {!mine ? (
-        <div className="px-3.5 pb-3"><Note>Reading the commits…</Note></div>
+    <Panel title="Changes" description={rows ? `${plural(rows.length, "commit")}${when}, newest first` : undefined}>
+      {!rows ? (
+        <div className="px-3.5 pb-3">
+          <Note>{month === null ? "Reading the commits…" : `Reading ${monthLong(month)}'s commits…${reading ? ` ${num(reading)} read back from HEAD` : ""}`}</Note>
+        </div>
       ) : (
-        <ul className="max-h-[520px] overflow-auto">
-          {mine.map((c) => (
-            <li key={c.commit} className="flex items-start gap-3 border-t px-3.5 py-2.5">
-              <Avatar name={c.author} />
-              <div className="min-w-0 flex-1">
-                <a href={formatCode({ view: "commit", repo: here.repo, id: c.commit })} className="line-clamp-1 text-[13px] hover:underline" title={c.subject}>
-                  {c.subject}
-                </a>
-                <p className="text-muted-foreground font-mono text-[11.5px]">
-                  {c.commit.slice(0, 7)} · {dayText(c.time)} · {c.author}{c.paths.length ? ` · ${c.paths.length} ${c.paths.length === 1 ? "file" : "files"}` : ""}
-                </p>
-              </div>
-            </li>
-          ))}
-        </ul>
+        <>
+          {month !== null && counted !== undefined && counted !== rows.length ? (
+            <div className="px-3.5 pb-2.5">
+              <Note>
+                The activity counts {plural(counted, "change")} this month; the history from HEAD lists {plural(rows.length, "commit")}.
+              </Note>
+            </div>
+          ) : null}
+          {!rows.length ? (
+            <div className="px-3.5 pb-3"><Note>No commits{when}.</Note></div>
+          ) : (
+            <ul className="max-h-[520px] overflow-auto">
+              {rows.map((c) => (
+                <li key={c.commit} className="flex items-start gap-3 border-t px-3.5 py-2.5">
+                  <Avatar name={c.author} />
+                  <div className="min-w-0 flex-1">
+                    <a href={formatCode({ view: "commit", repo: here.repo, id: c.commit })} className="line-clamp-1 text-[13px] hover:underline" title={c.subject}>
+                      {c.subject}
+                    </a>
+                    <p className="text-muted-foreground font-mono text-[11.5px]">
+                      {c.commit.slice(0, 7)} · {dayText(c.time)} · {c.author}{c.paths.length ? ` · ${plural(c.paths.length, "file")}` : ""}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
       )}
     </Panel>
   );

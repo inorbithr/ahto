@@ -1,7 +1,8 @@
 // The code browser's routes in src/code-route.ts. Written for ahto on 2026-11-23.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatCode, isCommitId, parentsOf, parseCode, parseLines, pickLines, repoLinkOf, shortRef, type CodeRoute } from "../src/code-route.ts";
+import { formatCode, isCommitId, monthHref,
+  withMonth, monthOf, parentsOf, parseCode, parseLines, pickLines, repoLinkOf, shortRef, type CodeRoute } from "../src/code-route.ts";
 
 const REPO = "github.com/golang/example";
 const R = "github.com%2Fgolang%2Fexample";
@@ -97,4 +98,18 @@ test("repoLinkOf: a relative link in a Markdown file opens that file or folder a
   assert.equal(at("my%20file.md"), `#/code/${R}/blob/abc/gotypes/my%20file.md`);
   for (const no of ["", "#intro", "https://x", "//golang.org/x", "javascript:alert(1)", "mailto:a@b", "../../x", "%E0%A4%A"]) assert.equal(at(no), null, no);
   assert.equal(repoLinkOf(REPO, "abc", "README.md")("hello/"), `#/code/${R}/tree/abc/hello`);
+});
+
+test("monthHref and monthOf: a picked month travels in the Overview's address", () => {
+  const R = "github.com%2Fgolang%2Fexample";
+  const march = Date.UTC(2024, 2, 1);
+  assert.equal(monthHref("github.com/golang/example", "", "", march), `#/code/${R}?month=2024-03`);
+  assert.equal(monthHref("github.com/golang/example", "", "hello", null), `#/code/${R}/overview/HEAD/hello`);
+  assert.equal(monthHref("github.com/golang/example", "main", "", Date.UTC(2015, 11, 1)), `#/code/${R}/overview/main?month=2015-12`);
+  assert.equal(monthOf(monthHref("r", "", "", march)), march);
+  assert.equal(parseCode(monthHref("r", "", "a/b", march).slice("#/code/".length).split("?")[0])?.view, "overview");
+  // The grid keeps whatever address it is on and swaps only the month.
+  assert.equal(withMonth(`#/code/${R}/overview/HEAD/a?month=2015-12`, march), `#/code/${R}/overview/HEAD/a?month=2024-03`);
+  assert.equal(withMonth(`#/code/${R}?month=2015-12`, null), `#/code/${R}`);
+  for (const no of ["#/code/r", "#/code/r?month=", "#/code/r?month=2024-13", "#/code/r?month=2024-00", "#/code/r?month=24-03", "#/code/r?sql=x"]) assert.equal(monthOf(no), null, no);
 });

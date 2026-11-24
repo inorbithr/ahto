@@ -38,7 +38,6 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -49,6 +48,7 @@ import {
   formatCode,
   overviewOf,
   parentsOf,
+  monthHref,
   parseCode,
   shortRef,
   type AtRoute,
@@ -58,7 +58,7 @@ import {
 import { bytesText } from "../format.ts";
 import { ShellEnd, useNow } from "../pages.tsx";
 import { localStore } from "../local.ts";
-import { Dot, EYEBROW, Note, Pill, useDismiss, useSize } from "../parts.tsx";
+import { Dot, EYEBROW, HOVER_PANEL, Note, Pill, useDismiss, useHoverPanel, useSize } from "../parts.tsx";
 import {
   commitOf,
   findFiles,
@@ -309,7 +309,24 @@ function Workbench({
         toggle: toggleInspector,
         content: commit ? <Inspector here={here} route={route} /> : null,
       }}
-      time={commit ? <TimeBar here={here} lens={lens} file={!!blob} /> : <span />}
+      time={
+        commit ? (
+          <TimeBar
+            here={here}
+            lens={lens}
+            file={!!blob}
+            // A month opens the Overview of this folder (a file's own) with that month's commits listed; on
+            // the City the bar is "rebuild the city at", which needs each month's tree (not in the lake yet).
+            onPick={
+              lens === "city"
+                ? undefined
+                : (m) => (location.hash = monthHref(here.repo, placeOf(route).ref, folderOf(route), m.start))
+            }
+          />
+        ) : (
+          <span />
+        )
+      }
       status={<StatusBar here={here} lens={lens} branch={info?.defaultBranch} lake={repos} blob={blob} />}
       overlay={keys.finding && commit ? <GoToFile here={here} onClose={keys.close} /> : null}
       mainClass={wide && !blob ? "overflow-auto" : "overflow-hidden"}
@@ -1105,31 +1122,7 @@ export function upkeepWhy(u: ReturnType<typeof upkeep>, now: number): string {
  *  numbers it was judged on and the last 24 months of commits from the lake. */
 export function UpkeepPill({ months, now }: { months: Month[]; now: number }) {
   const u = upkeep(months, now);
-  const [open, setOpen] = useState<false | "hover" | "pinned">(false);
-  const [at, setAt] = useState<{ left: number; top?: number; bottom?: number; width: number } | null>(null);
-  const close = useCallback(() => setOpen(false), []);
-  const box = useDismiss<HTMLSpanElement>(open !== false, close);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  // The panel is fixed (an inspector's overflow cannot clip it), so a scroll or resize closes it.
-  useEffect(() => {
-    if (!open) return;
-    addEventListener("scroll", close, true);
-    addEventListener("resize", close);
-    return () => {
-      removeEventListener("scroll", close, true);
-      removeEventListener("resize", close);
-    };
-  }, [open, close]);
-  const show = (how: "hover" | "pinned") => {
-    clearTimeout(timer.current);
-    const r = box.current?.getBoundingClientRect();
-    if (r) {
-      const width = Math.min(336, innerWidth - 32);
-      const left = Math.min(Math.max(16, r.left), innerWidth - width - 16);
-      setAt(innerHeight - r.bottom < 380 && r.top > 380 ? { left, width, bottom: innerHeight - r.top + 6 } : { left, width, top: r.bottom + 6 });
-    }
-    setOpen(how);
-  };
+  const { open, box, show, close, enter, leave, style } = useHoverPanel<HTMLSpanElement>();
   const recent = months.slice(-24);
   const { slowing, unmaintained } = UPKEEP_MONTHS;
   const scale: [UpkeepState, string][] = [
@@ -1141,16 +1134,8 @@ export function UpkeepPill({ months, now }: { months: Month[]; now: number }) {
     <span
       ref={box}
       className="inline-flex"
-      onPointerEnter={(e) => {
-        if (e.pointerType !== "mouse") return;
-        clearTimeout(timer.current);
-        if (!open) timer.current = setTimeout(() => show("hover"), 120);
-      }}
-      onPointerLeave={(e) => {
-        if (e.pointerType !== "mouse") return;
-        clearTimeout(timer.current);
-        if (open !== "pinned") timer.current = setTimeout(close, 200);
-      }}
+      onPointerEnter={(e) => enter(e)}
+      onPointerLeave={leave}
     >
       <button
         type="button"
@@ -1165,12 +1150,12 @@ export function UpkeepPill({ months, now }: { months: Month[]; now: number }) {
           <Info className="size-3 opacity-70" />
         </Pill>
       </button>
-      {open && at ? (
+      {open && style ? (
         <div
           role="dialog"
           aria-label={`Why ${UPKEEP_TEXT[u.state]}`}
-          style={{ left: at.left, top: at.top, bottom: at.bottom, width: at.width }}
-          className="bg-background fixed z-50 rounded-xl border p-3 text-left font-sans shadow-lg"
+          style={style}
+          className={HOVER_PANEL}
         >
           <p className={EYEBROW}>Why “{UPKEEP_TEXT[u.state]}”</p>
           <p className="mt-1.5 text-[12.5px] leading-snug">{upkeepWhy(u, now)}</p>
@@ -1247,15 +1232,18 @@ function PathPulse({ here, path }: { here: At; path: string }) {
 }
 
 /** Commits per month as bars 1px apart; a month without commits is a 2px stub (the design canvas's time
- *  bar, v19). The hovered month says its numbers, in a tip or through `onHover`. */
+ *  bar, v19). The hovered month says its numbers, in a tip or through `onHover`; with `onPick` each month
+ *  is a button. */
 export function Bars({
   months,
   height,
   onHover,
+  onPick,
 }: {
   months: Month[];
   height: number;
   onHover?: (m: Month | null) => void;
+  onPick?: (m: Month) => void;
 }) {
   const [hover, setHover] = useState<number | null>(null);
   const max = Math.max(1, ...months.map((m) => m.commits));
@@ -1269,14 +1257,26 @@ export function Bars({
       <div
         className="flex items-end gap-px"
         style={{ height }}
-        role="img"
+        role={onPick ? "group" : "img"}
         aria-label="Commits per month"
         onMouseLeave={() => pick(null)}
       >
-        {months.map((m, i) => (
-          <div
+        {months.map((m, i) => {
+          const Col = onPick ? "button" : "div";
+          return (
+          <Col
             key={m.start}
-            className="flex h-full min-w-0 flex-1 items-end"
+            {...(onPick
+              ? {
+                  type: "button" as const,
+                  "aria-label": monthLine(m),
+                  "data-month": new Date(m.start).toISOString().slice(0, 7),
+                  onClick: () => onPick(m),
+                  onFocus: () => pick(i),
+                  onBlur: () => pick(null),
+                }
+              : {})}
+            className={cn("flex h-full min-w-0 flex-1 items-end", onPick && "cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--brand-amber)]")}
             onMouseEnter={() => pick(i)}
           >
             <div
@@ -1292,8 +1292,9 @@ export function Bars({
                 height: m.commits ? Math.max(3, (m.commits / max) * height) : 2,
               }}
             />
-          </div>
-        ))}
+          </Col>
+          );
+        })}
       </div>
       {!onHover && h ? (
         <div className="bg-popover text-popover-foreground pointer-events-none absolute -top-7 left-1/2 -translate-x-1/2 rounded-md border px-2 py-0.5 font-mono text-[11px] whitespace-nowrap shadow-sm">
@@ -1316,7 +1317,7 @@ const monthLine = (m: Month) =>
 /** The narrowest year segment that still prints its year: four mono digits at 10.5px and the 4px inset. */
 const YEAR_LABEL_PX = 34;
 
-function TimeBar({ here, lens, file }: { here: At; lens: LensId; file: boolean }) {
+function TimeBar({ here, lens, file, onPick }: { here: At; lens: LensId; file: boolean; onPick?: (m: Month) => void }) {
   const { months, error } = useMonths(here, here.path);
   const [hover, setHover] = useState<Month | null>(null);
   const { ref: barsRef, w: wide } = useSize();
@@ -1348,7 +1349,9 @@ function TimeBar({ here, lens, file }: { here: At; lens: LensId; file: boolean }
         >
           {hover
             ? monthLine(hover)
-            : `Now · ${here.commit.slice(0, 7)}`}
+            : onPick
+              ? "Click a month to list it"
+              : `Now · ${here.commit.slice(0, 7)}`}
         </span>
         <span className="text-muted-foreground truncate text-[10.5px]">
           {here.path || "whole repository"}
@@ -1368,7 +1371,7 @@ function TimeBar({ here, lens, file }: { here: At; lens: LensId; file: boolean }
       <div ref={barsRef} className="relative flex min-w-0 flex-1 flex-col justify-end">
         {months?.length && months.some((m) => m.commits) ? (
           <>
-            <Bars months={months} height={38} onHover={setHover} />
+            <Bars months={months} height={38} onHover={setHover} onPick={onPick} />
             <div className="mt-1 flex h-4">
               {years.map(({ y, n }) => (
                 <span

@@ -4,7 +4,7 @@
 // button follows sdk ui/src/app.tsx (not exported there).
 import { cn } from "@inorbithr/ui/frame/cn";
 import { initials } from "./format.ts";
-import { Component, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from "react";
+import { Component, useCallback, useEffect, useRef, useState, type ErrorInfo, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 
 /** An element's content size, kept current with a ResizeObserver. Give `ref` to the element; `el` is it once
  *  mounted (null before), so effects can attach to it. */
@@ -40,6 +40,62 @@ export function useDismiss<T extends HTMLElement = HTMLDivElement>(open: boolean
   }, [open, close]);
   return box;
 }
+
+/** Where a `useHoverPanel` panel sits: fixed, below its anchor or above it when there is no room below. */
+export type PanelAt = { left: number; top?: number; bottom?: number; width: number };
+
+/**
+ * A panel that opens on hover and pins on a click: the upkeep pill's "why" and the heat grid's month.
+ * Give `box` to the element that holds the anchor(s) and the panel, `enter`/`leave` to its mouse pointer
+ * events. The panel is fixed (an inspector's overflow cannot clip it), so a scroll or resize closes it, and
+ * so do a press outside `box`, Escape and moving to another page (`useDismiss`). A mouse opens it after
+ * 120 ms and leaving closes it after 200 ms; while it is open on hover, entering another anchor moves it there
+ * at once. Touch has no hover: a tap is the anchor's own click.
+ */
+export function useHoverPanel<T extends HTMLElement = HTMLDivElement>(width = 336, room = 380) {
+  const [open, setOpen] = useState<false | "hover" | "pinned">(false);
+  const [at, setAt] = useState<PanelAt | null>(null);
+  const close = useCallback(() => setOpen(false), []);
+  const box = useDismiss<T>(open !== false, close);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    if (!open) return;
+    addEventListener("scroll", close, true);
+    addEventListener("resize", close);
+    return () => {
+      removeEventListener("scroll", close, true);
+      removeEventListener("resize", close);
+    };
+  }, [open, close]);
+  /** Opens the panel at `anchor` (the box when none). */
+  const show = (how: "hover" | "pinned", anchor?: Element | null) => {
+    clearTimeout(timer.current);
+    const r = (anchor ?? box.current)?.getBoundingClientRect();
+    if (r) {
+      const w = Math.min(width, innerWidth - 32);
+      const left = Math.min(Math.max(16, r.left), innerWidth - w - 16);
+      setAt(innerHeight - r.bottom < room && r.top > room ? { left, width: w, bottom: innerHeight - r.top + 6 } : { left, width: w, top: r.bottom + 6 });
+    }
+    setOpen(how);
+  };
+  const enter = (e: RPointerEvent, anchor?: Element) => {
+    if (e.pointerType !== "mouse") return;
+    clearTimeout(timer.current);
+    if (!open) timer.current = setTimeout(() => show("hover", anchor), 120);
+    else if (anchor && open === "hover") show("hover", anchor);
+  };
+  const leave = (e: RPointerEvent) => {
+    if (e.pointerType !== "mouse") return;
+    clearTimeout(timer.current);
+    if (open !== "pinned") timer.current = setTimeout(close, 200);
+  };
+  const style = at ? { left: at.left, top: at.top, bottom: at.bottom, width: at.width } : undefined;
+  return { open, box, show, close, enter, leave, style };
+}
+
+/** The look of a `useHoverPanel` panel. */
+export const HOVER_PANEL = "bg-background fixed z-50 rounded-xl border p-3 text-left font-sans shadow-lg";
 
 /** The mono label above a panel or a table head. */
 export const EYEBROW = "text-muted-foreground font-mono text-[10.5px] tracking-[0.12em] uppercase";

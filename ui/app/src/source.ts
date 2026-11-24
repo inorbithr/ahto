@@ -243,6 +243,33 @@ export function addHistoryPage(prev: HistoryPages | null, page: ListHistoryRespo
   return { commits: [...(prev?.commits ?? []), ...page.commits.filter((c) => !seen.has(c.commit))], next: page.nextPageToken };
 }
 
+/** The commits of `path` made in [from, to) (author time, UTC ms), newest first: ListHistory paged back
+ *  from `commit`, 1000 at a time, until a page ends before `from`. `onRead` hears how many were read. */
+export async function historyBetween(
+  repo: string,
+  commit: string,
+  path: string,
+  from: number,
+  to: number,
+  onRead?: (n: number) => void,
+): Promise<CommitSummary[]> {
+  const out: CommitSummary[] = [];
+  let token = "";
+  let read = 0;
+  for (;;) {
+    const page = await listHistory(repo, commit, path, token, 1000);
+    read += page.commits.length;
+    onRead?.(read);
+    for (const c of page.commits) {
+      const t = c.authorTime ? timestampMs(c.authorTime) : 0;
+      if (t >= from && t < to) out.push(c);
+    }
+    const oldest = page.commits[page.commits.length - 1];
+    if (!page.nextPageToken || !oldest?.authorTime || timestampMs(oldest.authorTime) < from) return out;
+    token = page.nextPageToken;
+  }
+}
+
 export const getCommit = (repo: string, commit: string): Promise<GetCommitResponse> =>
   immutable(GetCommitResponseSchema, address("commit", { repo, commit }));
 

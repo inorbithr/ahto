@@ -929,6 +929,72 @@ Tests:
 - The probe passes in dark and light at 1440 px and at 390 px phone width. The shots were reviewed
   by eye.
 
+### Chunk 16: "When the work happened" and the time bar open a month's commits (2026-11-24)
+
+What was asked (2026-11-24, verbatim): "When the work happened in general I cannot hover over and
+cannot click to see more at all anywhere".
+
+What was found:
+- The heat grid on the Overview (`WorkHeat` in `views/lenses.tsx`) drew plain `div`s. A cell
+  only had a `title`, and nothing was clickable.
+- The bottom time bar (`Bars` in `views/workbench.tsx`) showed a month's numbers on hover, but a
+  click did nothing.
+- The Overview's commit list came from a walk of at most 400 commits back from HEAD (`useChanges`).
+  So a month older than the walk could never list its commits, even though the grid counted them
+  from the lake.
+
+What was decided and why:
+- A month is a button in both places. Hover (or keyboard focus) shows its numbers; a click picks it.
+- A picked month travels in the address as `?month=YYYY-MM` (`monthHref`, `withMonth` and `monthOf`
+  in `code-route.ts`). It survives a reload and can be shared. The router already cuts the query
+  before parsing, so the route does not change.
+- A picked month's commits come from the server's history (`ListHistory`), not the walk. A new
+  `historyBetween` in `source.ts` pages it 1000 at a time and keeps the commits in the month.
+  `getCommit` then fills in each commit's files, up to 300, 8 at a time. Any month is listed, and
+  nothing is guessed.
+- Picking a month opens the Activity tab and shows a "Sep 2025 ×" chip next to the year chips.
+  Clicking the same month again, the chip or "Clear" drops it.
+- A year label in the grid picks that year. The footer's "Busiest: <month>" is a button that picks
+  that month.
+- When the activity count for the month differs from the number of commits the history lists, the
+  page says both numbers. It does not explain the gap without evidence.
+- On a file, a time-bar month opens the folder's Overview with that month.
+- In the City lens the time bar stays as it was: there, a month will mean rebuilding the city at
+  that time, which needs each month's tree in the lake.
+
+What was built:
+- `parts.tsx` `useHoverPanel` and `HOVER_PANEL` are the shared hover-and-pin panel. It is fixed so
+  an overflow cannot clip it, and it closes on scroll, resize, an outside press or Escape.
+- `lenses.tsx`:
+  - `WorkHeat` cells and year labels are buttons with `aria-pressed` and labels;
+  - `useMonthChanges` loads the picked month;
+  - `changeOf` is shared by the walk and the month;
+  - `CommitList` shows "N commits in March 2024, newest first" and progress while it reads.
+- `workbench.tsx`: `Bars` takes `onPick`; `TimeBar` passes it everywhere but the City lens.
+
+Unified:
+- The upkeep pill's own hover, timer and placement code was folded into `useHoverPanel`. The pill
+  and the heat grid now share one implementation.
+- `changeOf` replaces the inline commit-to-change mapping.
+
+Tests:
+- `test/code-route.test.ts` covers `monthHref`, `withMonth` and `monthOf`, including bad months.
+  `mise run ui:check` passes 57 tests, `tsc` is clean and `mise run ui:build` is green.
+- A probe (`heat-probe.mjs`, in the session scratchpad) uses the running app on golang/example and
+  0x19/goesl:
+  - hovering a month shows "September 2025, 4 changes by 1 person", and moving to another month
+    follows;
+  - a click puts `?month=2025-09` in the address, opens Activity with the month's 4 commits, marks
+    the cell and shows the chip;
+  - the oldest month (July 2014) lists its commits from the history, and a reload keeps it;
+  - Clear, a year label and the busiest month (July 2023, 18 commits) work;
+  - a time-bar month on `hello/hello.go` opens `hello`'s Overview with that month marked;
+  - the upkeep pill still opens on hover and Escape closes it;
+  - a tap picks a month on a phone;
+  - the page throws no errors.
+- It passes in dark and light at 1440 px and at 390 px phone width. The shots were reviewed by eye,
+  and two hints that were cut off at desktop width were shortened.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -1233,3 +1299,7 @@ move into Settings.
 - 2026-11-24: chunk 15: Markdown renders setext and unspaced headings, wrapped links, entities and
   repository links. The Outline uses the renderer's headings and scrolls the rendered file. The
   owner's goesl `proposal.md` is checked live in dark, light and phone.
+- 2026-11-24: chunk 16: "When the work happened" and the time bar can be hovered and clicked. A
+  month opens its commits from the server's history, so any month works, not only the last 400
+  commits. The month is kept in the address. The upkeep pill and the grid share one hover panel.
+  Next: the UI for adding, syncing, scheduling and removing repositories (e5fb68b).

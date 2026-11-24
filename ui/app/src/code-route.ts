@@ -113,6 +113,21 @@ export const sqlHref =(repo: string, sql: string) =>
 /** The SQL a `sqlHref` carries, from a hash such as `#/code/r/query/HEAD?sql=…`. */
 export const sqlOf = (hash: string) => new URLSearchParams(hash.split("?")[1] ?? "").get("sql");
 
+/** The Overview of `path` with one month picked (`?month=2024-03`, the UTC month that starts at `month`),
+ *  or with none when `month` is null. Where a month in "When the work happened" or the time bar leads. */
+export const monthHref = (repo: string, ref: string, path: string, month: number | null) =>
+  withMonth(formatCode({ view: "overview", repo, ref: path && !ref ? "HEAD" : ref, path }), month);
+
+/** `hash` with its query replaced by `?month=YYYY-MM` (UTC), or by nothing when `month` is null. */
+export const withMonth = (hash: string, month: number | null) =>
+  `${hash.split("?")[0]}${month === null ? "" : `?month=${new Date(month).toISOString().slice(0, 7)}`}`;
+
+/** The month a `monthHref` carries, as the UTC time it starts; null when there is none or it is not a month. */
+export function monthOf(hash: string): number | null {
+  const m = /^(\d{4})-(\d{2})$/.exec(new URLSearchParams(hash.split("?")[1] ?? "").get("month") ?? "");
+  return m && +m[2] >= 1 && +m[2] <= 12 ? Date.UTC(+m[1], +m[2] - 1, 1) : null;
+}
+
 /** `refs/heads/main` is `main`, `refs/tags/v1` is `v1`; a full commit id is cut to 12. */
 export function shortRef(ref: string): string {
   if (isCommitId(ref)) return ref.slice(0, 12);
