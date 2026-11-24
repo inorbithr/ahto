@@ -168,3 +168,310 @@ export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>, key: strin
   }, [key, everyMs, nudge]);
   return { data, error, loading, reload: () => setNudge((n) => n + 1) };
 }
+
+// ── Streams ──────────────────────────────────────────────────────────────────
+// A server-streaming rpc goes over the gateway's WebSocket surface (/ws, src/protocol/ws.go): one socket per
+// tab, many calls on it at once, each its own id; a "cancel" frame stops one, and the server stops the work.
+// When the socket cannot open, the same call goes as server-sent events over its REST route
+// (src/protocol/http.go: events "message", "error", "end"), read with fetch so a failure keeps the server's
+// line. Plain `call` and `useLoad` stay for everything that is not a stream (owner, 2026-11-24).
+
+/** One server-streaming call. `rpc` is the gateway's name for it on /ws (its tool name, as
+ *  "source_watch_snapshots"); `path` is its REST route with the query, for the SSE fallback; `body` is the
+ *  request as protobuf JSON (snake case), sent on the socket, and as the POST body when `method` is POST. */
+export type StreamSpec = { rpc: string; path: string; body?: Record<string, unknown>; method?: "GET" | "POST" };
+
+/** How a stream went: over the socket, or the SSE fallback. */
+export type Transport = "ws" | "sse";
+
+/** A gateway Problem (src/protocol/problem.go) as an ApiError; status 0, since a frame carries none. */
+export function problemError(p: unknown): ApiError {
+  const o = (p && typeof p === "object" ? p : {}) as { code?: unknown; message?: unknown; details?: unknown };
+  const code = typeof o.code === "string" ? o.code : "";
+  return new ApiError(typeof o.message === "string" && o.message ? o.message : code || "the stream failed", 0, code, queryFault(o.details));
+}
+
+/** A stream that ended without its last frame: the connection went away. */
+export const dropped = () => new ApiError("the stream dropped", 0, "unavailable");
+
+const aborted = () => new DOMException("The operation was aborted.", "AbortError");
+
+/** The events in `buf` that are complete (ended by a blank line), and what is left over. Only `event`
+ *  and `data` lines are read; several data lines join with a newline, as the SSE spec says. */
+export function sseEvents(buf: string): { events: { event: string; data: string }[]; rest: string } {
+  const events: { event: string; data: string }[] = [];
+  const text = buf.replace(/\r\n?/g, "\n");
+  let at = 0;
+  for (let end = text.indexOf("\n\n"); end >= 0; end = text.indexOf("\n\n", at)) {
+    let event = "message";
+    const data: string[] = [];
+    for (const line of text.slice(at, end).split("\n")) {
+      const c = line.indexOf(":");
+      const field = c < 0 ? line : line.slice(0, c);
+      const value = c < 0 ? "" : line.slice(c + 1).replace(/^ /, "");
+      if (field === "event") event = value;
+      else if (field === "data") data.push(value);
+    }
+    if (data.length) events.push({ event, data: data.join("\n") });
+    at = end + 2;
+  }
+  return { events, rest: text.slice(at) };
+}
+
+/** The stream as server-sent events over its REST route. */
+export async function streamSSE(spec: StreamSpec, on: (m: unknown) => void, signal?: AbortSignal): Promise<void> {
+  const post = spec.method === "POST";
+  const res = await send(spec.path, {
+    method: post ? "POST" : "GET",
+    headers: { accept: "text/event-stream", ...(post ? { "content-type": "application/json" } : {}) },
+    body: post ? JSON.stringify(spec.body ?? {}) : undefined,
+    signal,
+  });
+  if (!res.body) throw dropped();
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) throw signal?.aborted ? aborted() : dropped();
+      const { events, rest } = sseEvents(buf + value);
+      buf = rest;
+      for (const e of events) {
+        if (e.event === "end") return;
+        if (e.event === "error") throw problemError(JSON.parse(e.data));
+        if (e.event === "message") on(JSON.parse(e.data));
+      }
+    }
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+}
+
+/** What the socket needs of a WebSocket; a test hands in its own. */
+export type SocketLike = {
+  readonly readyState: number;
+  onopen: ((e: unknown) => void) | null;
+  onmessage: ((e: { data: unknown }) => void) | null;
+  onerror: ((e: unknown) => void) | null;
+  onclose: ((e: unknown) => void) | null;
+  send(data: string): void;
+  close(): void;
+};
+
+type Open = { on: (m: unknown) => void; done: () => void; fail: (e: unknown) => void };
+
+/** The gateway refuses more open calls than this on one socket (MaxSocketCalls in src/protocol/ws.go);
+ *  a call past it waits here for a free slot instead. */
+export const SOCKET_CALLS = 64;
+
+/** The tab's one socket to /ws. Opened on the first call, closed `idleMs` after the last call ends; a socket
+ *  that would not open makes calls go as SSE for `downMs`, then the socket is tried again. */
+export class StreamSocket {
+  private ws: SocketLike | null = null;
+  private ready: Promise<SocketLike> | null = null;
+  private calls = new Map<string, Open>();
+  private waiting: (() => void)[] = [];
+  private seq = 0;
+  private idle: ReturnType<typeof setTimeout> | undefined;
+  private downUntil = 0;
+  private make: () => SocketLike;
+  private idleMs: number;
+  private downMs: number;
+  private now: () => number;
+  constructor(make: () => SocketLike, idleMs = 30_000, downMs = 30_000, now: () => number = Date.now) {
+    this.make = make;
+    this.idleMs = idleMs;
+    this.downMs = downMs;
+    this.now = now;
+  }
+
+  /** Whether the socket is believed usable now (it opened, or has not failed lately). */
+  get usable() {
+    return this.now() >= this.downUntil;
+  }
+
+  private open(): Promise<SocketLike> {
+    if (this.ready) return this.ready;
+    const ws = this.make();
+    this.ws = ws;
+    this.ready = new Promise<SocketLike>((resolve, reject) => {
+      let opened = false;
+      ws.onopen = () => {
+        opened = true;
+        resolve(ws);
+      };
+      ws.onmessage = (e) => this.frame(e.data);
+      ws.onerror = () => {};
+      ws.onclose = () => {
+        if (this.ws === ws) {
+          this.ws = null;
+          this.ready = null;
+        }
+        if (!opened) {
+          this.downUntil = this.now() + this.downMs;
+          reject(dropped());
+        }
+        const open = [...this.calls.values()];
+        this.calls.clear();
+        for (const c of open) c.fail(dropped());
+        for (const w of this.waiting.splice(0)) w();
+      };
+    });
+    return this.ready;
+  }
+
+  private frame(raw: unknown) {
+    let f: { type?: string; id?: string; body?: unknown; error?: unknown };
+    try {
+      f = JSON.parse(String(raw));
+    } catch {
+      return;
+    }
+    const c = f.id ? this.calls.get(f.id) : undefined;
+    if (!c) return; // a call we cancelled, or a refusal without an id
+    if (f.type === "data") c.on(f.body);
+    else if (f.type === "end" || f.type === "error") {
+      this.calls.delete(f.id!);
+      this.settle();
+      if (f.type === "end") c.done();
+      else c.fail(problemError(f.error));
+    }
+  }
+
+  /** A call ended: wake the calls waiting for a slot, and close the socket once nothing is open on it for
+   *  `idleMs`. */
+  private settle() {
+    clearTimeout(this.idle);
+    if (this.calls.size < SOCKET_CALLS) for (const w of this.waiting.splice(0)) w();
+    if (this.calls.size) return;
+    this.idle = setTimeout(() => {
+      if (this.calls.size || !this.ws) return;
+      const ws = this.ws;
+      this.ws = null;
+      this.ready = null;
+      ws.close();
+    }, this.idleMs);
+  }
+
+  /** One call on the socket. Rejects with a "dropped" ApiError when the socket will not open or goes away,
+   *  with a problem's ApiError when the server fails the call, and with an AbortError when `signal` stops it. */
+  async call(spec: StreamSpec, on: (m: unknown) => void, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) throw aborted();
+    clearTimeout(this.idle);
+    let ws: SocketLike;
+    for (;;) {
+      ws = await this.open();
+      if (signal?.aborted) {
+        this.settle();
+        throw aborted();
+      }
+      if (this.calls.size < SOCKET_CALLS) break;
+      await new Promise<void>((wake) => {
+        this.waiting.push(wake);
+        signal?.addEventListener("abort", () => wake(), { once: true });
+      });
+    }
+    if (this.ws !== ws) throw dropped(); // it closed between opening and this call
+    const id = `s${++this.seq}`;
+    return new Promise<void>((resolve, reject) => {
+      const stop = () => {
+        if (!this.calls.delete(id)) return;
+        try {
+          ws.send(JSON.stringify({ type: "cancel", id }));
+        } catch {
+          /* the socket is closing; the server stops the call with it */
+        }
+        this.settle();
+        reject(aborted());
+      };
+      signal?.addEventListener("abort", stop, { once: true });
+      const off = () => signal?.removeEventListener("abort", stop);
+      this.calls.set(id, {
+        on,
+        done: () => (off(), resolve()),
+        fail: (e) => (off(), reject(e)),
+      });
+      try {
+        ws.send(JSON.stringify({ type: "call", id, rpc: spec.rpc, body: spec.body ?? {} }));
+      } catch {
+        this.calls.delete(id);
+        off();
+        this.settle();
+        reject(dropped());
+      }
+    });
+  }
+}
+
+let socket: StreamSocket | null = null;
+const tabSocket = () =>
+  (socket ??= new StreamSocket(() => {
+    const u = new URL(`${API}/ws`, location.href);
+    u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
+    return new WebSocket(u) as unknown as SocketLike;
+  }));
+
+/** One server-streaming call: `on` hears each message as it arrives; resolves when the stream ends. Over the
+ *  tab's socket, or as SSE when the socket will not open (a call the socket dropped before its first message
+ *  is sent again as SSE). `signal` stops it, here and on the server. `via` hears which transport carried it. */
+export async function stream(spec: StreamSpec, on: (m: unknown) => void, signal?: AbortSignal, via?: (t: Transport) => void): Promise<void> {
+  const s = typeof WebSocket === "undefined" ? null : tabSocket();
+  if (s?.usable) {
+    let heard = false;
+    try {
+      via?.("ws");
+      return await s.call(spec, (m) => ((heard = true), on(m)), signal);
+    } catch (e) {
+      if (heard || !(e instanceof ApiError) || e.code !== "unavailable" || e.message !== dropped().message) throw e;
+    }
+  }
+  via?.("sse");
+  return streamSSE(spec, on, signal);
+}
+
+/** A load that grows as its stream arrives: `run` adds to the state with `add`; the page redraws at most once
+ *  a frame. Starts again from `start` when `key` changes; the last state stays shown meanwhile only when
+ *  `keep` says so. `done` is false until `run` resolves. */
+export function useStream<S>(
+  run: (add: (f: (s: S) => S) => void, signal: AbortSignal) => Promise<void>,
+  key: string,
+  start: () => S,
+) {
+  const [state, setState] = useState<{ key: string; data: S; done: boolean; error: string | null }>(() => ({ key, data: start(), done: false, error: null }));
+  const [nudge, setNudge] = useState(0);
+  const runner = useRef(run);
+  runner.current = run;
+  const starter = useRef(start);
+  starter.current = start;
+  useEffect(() => {
+    const ctl = new AbortController();
+    let data = starter.current();
+    let frame = 0;
+    const flush = () => {
+      frame = 0;
+      if (!ctl.signal.aborted) setState((s) => ({ ...s, key, data }));
+    };
+    setState({ key, data, done: false, error: null });
+    runner
+      .current((f) => {
+        data = f(data);
+        if (!frame) frame = requestAnimationFrame(flush);
+      }, ctl.signal)
+      .then(
+        () => {
+          if (frame) cancelAnimationFrame(frame);
+          if (!ctl.signal.aborted) setState({ key, data, done: true, error: null });
+        },
+        (e: unknown) => {
+          if (frame) cancelAnimationFrame(frame);
+          if (!ctl.signal.aborted) setState({ key, data, done: true, error: serverText(e) });
+        },
+      );
+    return () => {
+      ctl.abort();
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [key, nudge]);
+  const fresh = state.key === key;
+  return { data: fresh ? state.data : null, done: fresh && state.done, error: fresh ? state.error : null, reload: () => setNudge((n) => n + 1) };
+}

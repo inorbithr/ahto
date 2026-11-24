@@ -11,7 +11,7 @@
 // history page is the one exception that is not kept, since the lake indexes history after the commit.
 import { fromJson, toJson, type DescMessage, type JsonValue, type MessageShape } from "@bufbuild/protobuf";
 import { ListValueSchema, timestampMs } from "@bufbuild/protobuf/wkt";
-import { API, call, callText } from "./api.ts";
+import { API, call, callText, stream } from "./api.ts";
 import { isCommitId } from "./code-route.ts";
 import type { FileStat } from "./workbench-data.ts";
 import {
@@ -372,29 +372,26 @@ export function lakeMoved(prev: WatchSnapshotsResponse | undefined, next: WatchS
 /** Opens one stream: `on` gets each manifest, `fail` is called once when it drops; returns its close. */
 export type Connect = (on: (w: WatchSnapshotsResponse) => void, fail: () => void) => () => void;
 
-/** WatchSnapshots as server-sent events through /api. EventSource retries by itself without backoff,
- *  so any error closes it and `watchSnapshots` decides when to try again. */
+/** WatchSnapshots over the tab's stream (the /ws socket, or server-sent events when it will not open).
+ *  The stream never ends by itself, so an end or a failure is a drop and `watchSnapshots` decides when to
+ *  try again. */
 export const connectSnapshots: Connect = (on, fail) => {
-  const es = new EventSource(`${API}${address("snapshots/watch", {})}`);
-  let done = false;
-  es.onmessage = (e) => {
-    try {
-      on(parse(WatchSnapshotsResponseSchema, JSON.parse(e.data) as JsonValue));
-    } catch {
-      /* one bad event is skipped */
-    }
-  };
-  es.onerror = () => {
-    es.close();
-    if (!done) {
-      done = true;
-      fail();
-    }
-  };
-  return () => {
-    done = true;
-    es.close();
-  };
+  const ctl = new AbortController();
+  stream(
+    { rpc: "source_watch_snapshots", path: address("snapshots/watch", {}) },
+    (m) => {
+      try {
+        on(parse(WatchSnapshotsResponseSchema, m as JsonValue));
+      } catch {
+        /* one bad message is skipped */
+      }
+    },
+    ctl.signal,
+  ).then(
+    () => !ctl.signal.aborted && fail(),
+    () => !ctl.signal.aborted && fail(),
+  );
+  return () => ctl.abort();
 };
 
 /** The wait before reconnect number `attempt` (0 first): 1 s, 2 s, 4 s … up to 30 s. */

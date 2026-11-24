@@ -2229,6 +2229,88 @@ Tested (2026-11-24, against the running UI on :8081 and the gateway on :8080):
   - There is no sideways scroll and there are no page errors. The screenshots were looked at.
 - `keys-probe.mjs` now expects 23 rows. It, the helper, canvas, signature and peek-and-rail probes pass.
 
+### Chunk 37: one stream client for the site, WebSocket first with SSE behind it (2026-11-24)
+
+Asked (the owner, 2026-11-24):
+- "http refreshes are OUT OF the QUESTION everywhere... It needs to stream the bytes and you need to build
+  on the fly especially with time elapse and changes"
+- "Leave http alone as that needs to work so do not remove any http side ... on the site, please use
+  appropriate stuff and make sure our transports are workign. Speak with this with ahto and let him build
+  the go side you do changes on the localhost first then ... the 5.x server"
+
+Found (2026-11-24, the demo serving torvalds/linux at 8d7fe98, localhost, and `src/protocol/`):
+- The kernel lake is large: 26,066,309 rows in `path_changes` and 97,373 files at HEAD. Single unary calls
+  on the demo are fast (one curl each: ListFileStats root 1.0 s, GetActivity 0.2 s, ListHistory of 1000
+  0.5 s, ListAuthors 0.4 s, GetCommit 0.12 s, GetTree root 1.0 s). What makes the pages slow is the UI fanning
+  out over them:
+  - Overview's changes (`walkCommits`) call GetCommit up to 400 times, one after another.
+  - A month's commits (`historyBetween`) page ListHistory from HEAD back to the month.
+  - City and the file table stop at 1000 of the 97,373 files.
+  - Time-lapse Play moves to each bucket's commit and the whole view loads again at every step.
+  - Folder upkeep calls GetActivity once per folder.
+  - The lake page polls its jobs (1 s while one runs, else 10 s) and Functions polls its runs every 5 s.
+- The gateway already streams two ways, and both reach the browser:
+  - `/ws` (`src/protocol/ws.go`): JSON text frames `{type, id, rpc, body, error}`; the client sends `call`
+    and `cancel`, the server answers `data`* then `end`, or `error` with a Problem; every refusal carries
+    the call's id; at most 64 open calls per connection (`MaxSocketCalls`). The rpc is named by its tool
+    name (`source_watch_snapshots`); the full method name is not found.
+  - A server-streaming rpc on its REST route answers as server-sent events (`src/protocol/http.go`):
+    events `message`, `error` (a Problem) and `end`; a failure before the first message is a plain JSON
+    problem with its HTTP status.
+  - Measured with a Node WebSocket: through Vite on localhost the socket opens in 7 ms and the first
+    manifest arrives in 9 ms; through Caddy on the demo, 96 ms and 140 ms.
+- The site used one stream, WatchSnapshots, through `EventSource`; everything else is unary `call` plus
+  `useLoad`, some of it polling.
+- Node's type stripping (the unit tests) does not take constructor parameter properties.
+
+Decided:
+- One stream client, beside `call` in `src/api.ts`; HTTP and every unary route stay as they are.
+  - One WebSocket per tab to `/api/ws`, opened on the first stream and closed 30 s after the last one ends.
+    Calls share it by id. Leaving a page aborts its streams, which sends `cancel`, so the server stops the
+    work. Past 64 open calls, a call waits for a free slot instead of being refused.
+  - When the socket will not open, streams go as SSE over their REST route (read with `fetch`, so a
+    failure keeps the server's line and status) and the socket is tried again after 30 s. A call the socket
+    dropped before its first message is sent again as SSE; one that had messages fails, so a page never
+    shows a stream twice.
+  - A Problem becomes an `ApiError` with its code and query fault, as `call` does.
+- WatchSnapshots moves onto the client, so the live updates ride the same socket. `watchSnapshots`, its
+  backoff and `followLake` are unchanged.
+- The big reads need new server-streaming rpcs; the Go side is ahto's (owner). Asked of ahto on
+  2026-11-24 at 20:24Z, unary routes kept: StreamFileStats (every file, in chunks), StreamHistory (a time
+  window, newest first), StreamTimeLapse (oldest first, one frame of changes per bucket, so the UI keeps one
+  city and applies deltas), StreamActivity (many paths in one call), StreamQuery, and watches for sync jobs
+  and function runs. Every message carries progress, chunks are about 500 to 2000 rows, cancel stops the
+  work, and no stream carries emails. The pages move onto them as each one lands.
+- `useStream` is the hook those pages use: it grows the state as chunks arrive, draws at most once a frame,
+  and aborts when its key changes or the page goes away.
+
+Built:
+- `src/api.ts`: `stream`, `StreamSocket`, `streamSSE`, `sseEvents`, `problemError`, `SOCKET_CALLS` and
+  `useStream`.
+- `src/source.ts`: `connectSnapshots` calls `stream` (`source_watch_snapshots`) instead of `EventSource`.
+- `test/stream.test.ts`, 11 tests.
+
+Tested (2026-11-24, against the running UI on :8081 and the gateway on :8080):
+- tsc is clean and 162 unit tests pass, the 11 new ones among them:
+  - Two calls share a socket and hear only their own frames.
+  - Abort sends `cancel` and rejects as an AbortError; later frames are dropped.
+  - A drop fails every open call, and the next call opens a new socket.
+  - A socket that will not open is set aside for 30 s.
+  - The socket closes 30 s after the last call, and not while one is open.
+  - Past 64 calls a call waits, and aborting while it waits stops it.
+  - The SSE parser: split chunks, CRLF, several data lines.
+  - A Problem becomes an ApiError.
+  - `streamSSE` over a stubbed fetch: messages, the error event, a stream without `end`, an HTTP 404 with
+    the server's line, a POST body.
+  - The live tests of `watchSnapshots` and `followLake` pass unchanged.
+- A new `stream-probe.mjs` in Chrome:
+  - The page opens one socket to `/api/ws`, calls `source_watch_snapshots` on it and has the first manifest
+    in 127 to 164 ms. There is no SSE request while the socket works, and moving to another page keeps the
+    one socket.
+  - With `WebSocket` broken, the watch goes as SSE (200, `text/event-stream`).
+  - No page errors in either.
+- `keel-check` passes.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -2583,3 +2665,4 @@ move into Settings.
 - 2026-11-24, chunk 35: the canvas's keys sheet follows the Mac app's Keyboard page: a drawn Mac keyboard with the canvas's keys tinted, a row lighting its keys and a key marking its rows, two columns of 22 rows with keys as the SDK's caps, gestures as dashed chips and joining words muted; every key hint in the app (top bar, About, Settings, City, search, the helper) now uses one `KeyHint`. 151 unit tests, keel-check, the keys probe, the key-hint spots probe and the helper, canvas, signature and peek-and-rail probes pass.
 - 2026-11-24, chunk 36: the canvas opens with nothing selected (first open, reload, a saved board, Back into the lens), so the helper waits for a click; the canvas goes full screen from a toolbar button or ⇧F (Esc leaves), with the toolbar, helper, Peek and key sheet inside and the page's background. 151 unit tests, keel-check, the new open probe (28 checks) and the keys, helper, canvas, signature and peek-and-rail probes pass in dark desktop and light phone.
 - 2026-11-24, deploy: the demo (Caddy serving /opt/ahto/ui) serves the UI built from ee795e8 (index-Cccf27kG.js), copied by ahto with `UI=1 scripts/deploy.sh` at 20:13Z. The open probe, pointed at the demo's golang/go src/sort canvas, passed all 28 checks at 1440 dark and 390 light: nothing selected on open, full screen by button and ⇧F, no page errors.
+- 2026-11-24, chunk 37: one stream client beside `call`: a WebSocket per tab on the gateway's /ws, shared by id, cancel on leaving a page, at most 64 calls with the rest waiting, closed when idle; SSE over the REST route when the socket will not open. WatchSnapshots rides it. HTTP and the unary routes are unchanged. The streaming rpcs for the big reads are asked of ahto. 162 unit tests and the stream probe pass on localhost.
