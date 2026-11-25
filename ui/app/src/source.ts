@@ -846,6 +846,8 @@ export type FindingQuery = RepoAt & {
   directOnly?: boolean;
   ecosystem?: string;
   query?: string;
+  /** Finding kinds to keep (vulnerable_dependency, secret, …); none keeps every kind. */
+  kinds?: readonly string[];
   order?: string;
   pageSize?: number;
   pageToken?: string;
@@ -863,6 +865,7 @@ export const findingsAddress = (q: FindingQuery) =>
       direct_only: q.directOnly ? "true" : undefined,
       ecosystem: q.ecosystem,
       query: q.query?.trim(),
+      kinds: q.kinds?.length ? [...q.kinds] : undefined,
       order: q.order ? `FINDING_ORDER_${q.order.toUpperCase()}` : undefined,
       page_size: q.pageSize,
       page_token: q.pageToken,

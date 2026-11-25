@@ -6,7 +6,19 @@ import { cn } from "@inorbithr/ui/frame/cn";
 import { CircleCheck, GitBranch, Search, ShieldAlert, Wrench, X } from "lucide-react";
 import { withQuery } from "../code-route.ts";
 import { FIELD, GRID, Note, Panel, Seg, SwitchField } from "../parts.tsx";
-import { advisoryDots, int, severityCounts, severityKey, type SeverityKey } from "../security-data.ts";
+import {
+  CODE_KINDS,
+  FINDING_KINDS,
+  GRADED_KINDS,
+  advisoryDots,
+  folderCounts,
+  int,
+  kindCounts,
+  severityCounts,
+  severityKey,
+  valueCounts,
+  type SeverityKey,
+} from "../security-data.ts";
 import {
   dependenciesAddress,
   findingsAddress,
@@ -23,7 +35,7 @@ import {
 } from "../source.ts";
 import { blobHref, num } from "./lenses.tsx";
 import { Ids, KevMark, MoreFooter, SEV_OPTIONS, advisoryHref, ms, useHashQuery, useMore, useRead, useSearchText } from "./security-advisories.tsx";
-import { Epss, HBars, LEVEL_COLOR, SEV_COLOR, Scatter, SevBadge, SeverityBar, SeverityLegend, ShareRow, type HBar } from "./security-charts.tsx";
+import { Epss, HBars, LEVEL_COLOR, SEV_COLOR, Scatter, SevBadge, SeverityBar, SeverityLegend, ShareRow, TipRow, type HBar } from "./security-charts.tsx";
 import { dayText, type At } from "./workbench.tsx";
 
 const PAGE = 50;
@@ -48,7 +60,18 @@ export const useDependencies = (q: DependencyQuery | null) => useRead(q ? depend
 /** Every dependency with a known flaw (ahto counts them; a repository has a handful, so one page of 200). */
 export const vulnerableQuery = (here: At): DependencyQuery => ({ ...repoAt(here), vulnerableOnly: true, pageSize: 200 });
 
-const FINDING_KEYS = ["fq", "fsev", "fkev", "ffix", "fdirect", "feco", "forder"] as const;
+/** The findings the grade counts (every kind but the dangerous call), the likeliest exploited first: the Overview
+ *  and the summary read this one page, so their numbers are the grade's. */
+export const gradedQuery = (here: At): FindingQuery => ({ ...repoAt(here), kinds: GRADED_KINDS, order: "epss", pageSize: 200 });
+
+/** The kinds the address asks for: none given is the graded ones, "all" every kind, else that one kind. */
+export const kindsFrom = (fkind: string | null): readonly string[] | undefined =>
+  !fkind ? GRADED_KINDS : fkind === "all" ? undefined : [fkind];
+
+/** Whether the kinds include a dependency finding, the only kind that is direct or transitive. */
+export const hasDependencies = (kinds: readonly string[] | undefined) => !kinds || kinds.includes("vulnerable_dependency");
+
+const FINDING_KEYS = ["fq", "fsev", "fkev", "ffix", "fdirect", "feco", "forder", "fkind"] as const;
 const DEP_KEYS = ["dq", "deco", "ddirect", "dvuln"] as const;
 const none = (keys: readonly string[]) => Object.fromEntries(keys.map((k) => [k, null])) as Record<string, null>;
 
@@ -67,13 +90,17 @@ const ORDER_OPTIONS: [string, string, { title?: string }?][] = [
 
 /** The findings question the address asks for at `here`. */
 export function findingQueryFrom(here: At, p: URLSearchParams): FindingQuery {
+  const kinds = kindsFrom(p.get("fkind"));
+  // Direct only keeps dependency findings: a code finding is in the repository itself, not in a dependency.
+  const directOnly = p.get("fdirect") === "1" && hasDependencies(kinds);
   return {
     ...repoAt(here),
+    kinds: directOnly ? ["vulnerable_dependency"] : kinds,
     query: p.get("fq") ?? undefined,
     severityMin: p.get("fsev") ?? undefined,
     kevOnly: p.get("fkev") === "1",
     fixableOnly: p.get("ffix") === "1",
-    directOnly: p.get("fdirect") === "1",
+    directOnly,
     ecosystem: p.get("feco") ?? undefined,
     order: p.get("forder") || "epss",
     pageSize: PAGE,
@@ -94,13 +121,33 @@ function ShareButton({ on, onClick, children }: { on: boolean; onClick: () => vo
   );
 }
 
+/** Folders or files and how many findings each holds; a click searches for it, which keeps only those. */
+function TreeBars({ rows, empty, file, onPick }: { rows: readonly { value: string; count: number }[]; empty: boolean; file?: boolean; onPick: (v: string) => void }) {
+  if (empty) return <p className="text-muted-foreground pt-1 text-[12.5px]">Reading…</p>;
+  if (!rows.length) return <p className="text-muted-foreground pt-1 text-[12.5px]">None.</p>;
+  const bars: HBar[] = rows.map((r) => ({
+    key: r.value,
+    label: (
+      <span className="font-mono text-[11.5px]" title={r.value}>
+        {file ? r.value.split("/").pop() : r.value}
+      </span>
+    ),
+    value: r.count,
+    tip: <TipRow label={r.value} value={`${num(r.count)} ${r.count === 1 ? "finding" : "findings"}`} />,
+    onPick: () => onPick(r.value === "/" ? "" : r.value),
+  }));
+  return <HBars rows={bars} className="pt-1" />;
+}
+
 export function FindingsTab({ here }: { here: At }) {
   const { hash, params, set } = useHashQuery();
   const q = findingQueryFrom(here, params);
   const res = useFindings(q);
   const shown = res.data ?? res.last;
+  const fkind = params.get("fkind") ?? "";
+  const deps = hasDependencies(q.kinds);
   // How many of the same findings are in direct dependencies: ahto counts it when asked for direct only.
-  const direct = useFindings(q.directOnly ? null : { ...q, directOnly: true, order: undefined, pageSize: 1 });
+  const direct = useFindings(q.directOnly || !deps ? null : { ...q, kinds: ["vulnerable_dependency"], directOnly: true, order: undefined, pageSize: 1 });
   const m = useMore(findingsAddress(q), shown?.findings, res.data?.nextPageToken ?? "", (t) =>
     listFindings({ ...q, pageToken: t }).then((r) => ({ rows: r.findings, next: r.nextPageToken })),
   );
@@ -111,11 +158,23 @@ export function FindingsTab({ here }: { here: At }) {
   const counts = severityCounts(shown?.severities ?? []);
   const kev = int(shown?.kev);
   const fixable = int(shown?.fixable);
-  const directN = q.directOnly ? total : direct.data ? int(direct.data.total) : null;
   const { dots, missing } = advisoryDots(rows.map((f) => f.advisory));
-  const filtered = !!(q.query || q.severityMin || q.kevOnly || q.fixableOnly || q.directOnly || q.ecosystem);
+  const filtered = !!(q.query || q.severityMin || q.kevOnly || q.fixableOnly || q.directOnly || q.ecosystem || fkind);
   const ecos = (shown?.ecosystems ?? []).map((f) => f.value);
   if (q.ecosystem && !ecos.includes(q.ecosystem)) ecos.push(q.ecosystem);
+  // The kinds facet counts every kind whatever kind is picked, so the select can say what each holds.
+  const byKind = kindCounts(shown?.kinds ?? []);
+  const sum = (keys: readonly string[]) => keys.reduce((n, k) => n + (byKind[k] ?? 0), 0);
+  const counted = (n: number) => (shown ? ` (${num(n)})` : "");
+  // Exploited, fixed and direct are facts about a dependency's advisory, so they are shares of the dependency
+  // findings (the kinds facet keeps the other filters); a secret, a risky call or a sensitive file has none of
+  // them, and those views show where in the tree the findings are instead.
+  const depN = byKind.vulnerable_dependency ?? 0;
+  const advised = deps && (!shown || depN > 0 || !!(q.kevOnly || q.fixableOnly || q.directOnly));
+  const directN = q.directOnly ? depN : direct.data ? int(direct.data.total) : null;
+  const folders = advised ? [] : folderCounts(rows.map((f) => f.path)).slice(0, 8);
+  const files = advised ? [] : valueCounts(rows.map((f) => [f.path])).slice(0, 8);
+  const loaded = rows.length < total ? `in the ${num(rows.length)} loaded of ${num(total)}` : `in all ${num(total)}`;
 
   return (
     <div className="flex flex-col gap-3">
@@ -125,11 +184,22 @@ export function FindingsTab({ here }: { here: At }) {
           <input
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder="Package, CVE, GHSA or words"
+            placeholder="Package, CVE, GHSA, file or words"
             aria-label="Search findings"
             className={cn(FIELD, "h-8 w-full pl-8")}
           />
         </label>
+        <select aria-label="Kind" value={fkind} onChange={(e) => set({ fkind: e.target.value || null })} className={cn(FIELD, "h-8 w-auto max-w-[16rem] pr-7")}>
+          <option value="">Graded findings{counted(sum(GRADED_KINDS))}</option>
+          {FINDING_KINDS.filter((k) => byKind[k.key] || fkind === k.key).map((k) => (
+            <option key={k.key} value={k.key}>
+              {k.text}
+              {k.graded ? "" : ", not graded"}
+              {counted(byKind[k.key] ?? 0)}
+            </option>
+          ))}
+          <option value="all">Every kind{counted(sum(Object.keys(byKind)))}</option>
+        </select>
         {ecos.length > 1 || q.ecosystem ? (
           <select aria-label="Ecosystem" value={q.ecosystem ?? ""} onChange={(e) => set({ feco: e.target.value || null })} className={cn(FIELD, "h-8 w-auto max-w-[14rem] pr-7")}>
             <option value="">Every ecosystem</option>
@@ -141,9 +211,9 @@ export function FindingsTab({ here }: { here: At }) {
           </select>
         ) : null}
         <Seg label="Lowest severity" value={q.severityMin ?? ""} options={SEV_OPTIONS} onChange={(v) => set({ fsev: v || null })} />
-        <SwitchField on={!!q.kevOnly} label="Exploited (KEV)" onChange={(v) => set({ fkev: v ? "1" : null })} />
-        <SwitchField on={!!q.fixableOnly} label="Has a fix" onChange={(v) => set({ ffix: v ? "1" : null })} />
-        <SwitchField on={!!q.directOnly} label="Direct only" onChange={(v) => set({ fdirect: v ? "1" : null })} />
+        {advised || q.kevOnly ? <SwitchField on={!!q.kevOnly} label="Exploited (KEV)" onChange={(v) => set({ fkev: v ? "1" : null })} /> : null}
+        {advised || q.fixableOnly ? <SwitchField on={!!q.fixableOnly} label="Has a fix" onChange={(v) => set({ ffix: v ? "1" : null })} /> : null}
+        {deps ? <SwitchField on={!!q.directOnly} label="Direct only" onChange={(v) => set({ fdirect: v ? "1" : null })} /> : null}
         {filtered ? (
           <button
             type="button"
@@ -176,27 +246,39 @@ export function FindingsTab({ here }: { here: At }) {
             ) : null}
           </div>
         </Panel>
-        <Panel title="Exploited, fixable, direct" description="Click one to keep only those" pad>
-          <div className={cn("flex flex-col gap-2 pt-1", !res.data && "opacity-60")}>
-            <ShareButton on={!!q.kevOnly} onClick={() => set({ fkev: q.kevOnly ? null : "1" })}>
-              <ShareRow label="Exploited in the wild (KEV)" n={kev} of={total} color={LEVEL_COLOR.risk} icon={<ShieldAlert className="text-destructive size-3.5 shrink-0" />} />
-            </ShareButton>
-            <ShareButton on={!!q.fixableOnly} onClick={() => set({ ffix: q.fixableOnly ? null : "1" })}>
-              <ShareRow label="A fixed version exists" n={fixable} of={total} color={LEVEL_COLOR.good} icon={<Wrench className="text-success size-3.5 shrink-0" />} />
-            </ShareButton>
-            <ShareButton on={!!q.directOnly} onClick={() => set({ fdirect: q.directOnly ? null : "1" })}>
-              {directN === null ? (
-                <span className="text-muted-foreground text-[12.5px]">Direct dependencies: reading…</span>
-              ) : (
-                <ShareRow label="In a direct dependency" n={directN} of={total} color="var(--tone-blue)" icon={<GitBranch className="text-muted-foreground size-3.5 shrink-0" />} />
-              )}
-            </ShareButton>
-          </div>
-        </Panel>
-        <Panel title="Likelihood × severity map" description={`${dots.length} advisories of ${num(rows.length)} findings loaded`} pad>
-          <Scatter dots={dots} onPick={(id) => set({ id }, true)} height={200} />
-          {missing ? <p className="text-muted-foreground pt-1 text-[11.5px]">{num(missing)} without a CVSS score or an EPSS are not drawn.</p> : null}
-        </Panel>
+        {advised ? (
+          <Panel title="Exploited, fixable, direct" description={shown ? `Of the ${num(depN)} in dependencies; click one to keep only those` : "Click one to keep only those"} pad>
+            <div className={cn("flex flex-col gap-2 pt-1", !res.data && "opacity-60")}>
+              <ShareButton on={!!q.kevOnly} onClick={() => set({ fkev: q.kevOnly ? null : "1" })}>
+                <ShareRow label="Exploited in the wild (KEV)" n={kev} of={depN} color={LEVEL_COLOR.risk} icon={<ShieldAlert className="text-destructive size-3.5 shrink-0" />} />
+              </ShareButton>
+              <ShareButton on={!!q.fixableOnly} onClick={() => set({ ffix: q.fixableOnly ? null : "1" })}>
+                <ShareRow label="A fixed version exists" n={fixable} of={depN} color={LEVEL_COLOR.good} icon={<Wrench className="text-success size-3.5 shrink-0" />} />
+              </ShareButton>
+              <ShareButton on={!!q.directOnly} onClick={() => set({ fdirect: q.directOnly ? null : "1" })}>
+                {directN === null ? (
+                  <span className="text-muted-foreground text-[12.5px]">Direct dependencies: reading…</span>
+                ) : (
+                  <ShareRow label="In a direct dependency" n={directN} of={depN} color="var(--tone-blue)" icon={<GitBranch className="text-muted-foreground size-3.5 shrink-0" />} />
+                )}
+              </ShareButton>
+            </div>
+          </Panel>
+        ) : (
+          <Panel title="Folders" description={`Where they are, ${loaded}`} pad>
+            <TreeBars rows={folders} empty={!shown} onPick={setText} />
+          </Panel>
+        )}
+        {advised ? (
+          <Panel title="Likelihood × severity map" description={`${dots.length} of ${dots.length + missing} advisories drawn, from the ${num(rows.length)} findings loaded`} pad>
+            <Scatter dots={dots} onPick={(id) => set({ id }, true)} height={200} />
+            {missing ? <p className="text-muted-foreground pt-1 text-[11.5px]">{num(missing)} without a CVSS score or an EPSS are not drawn.</p> : null}
+          </Panel>
+        ) : (
+          <Panel title="Files" description={`The files with the most, ${loaded}`} pad>
+            <TreeBars rows={files} empty={!shown} file onPick={setText} />
+          </Panel>
+        )}
       </div>
 
       <Panel
@@ -204,18 +286,18 @@ export function FindingsTab({ here }: { here: At }) {
         description={shown ? `${num(rows.length)} of ${num(total)} shown` : undefined}
         aside={<Seg small={false} label="Order" value={q.order ?? "epss"} options={ORDER_OPTIONS} onChange={(v) => set({ forder: v === "epss" ? null : v })} />}
       >
-        {!shown && !res.error ? <Note>Reading the manifests at this commit…</Note> : null}
-        {shown && !rows.length ? <Note>{filtered ? "No finding matches these filters." : "No known flaw in this commit's dependencies."}</Note> : null}
+        {!shown && !res.error ? <Note>Reading this commit's manifests and code…</Note> : null}
+        {shown && !rows.length ? <Note>{filtered ? "No finding matches these filters." : "ahto found no graded flaw at this commit."}</Note> : null}
         {rows.length ? (
           <div className={cn("overflow-x-auto", !res.data && "opacity-60 transition-opacity")}>
             <table className={GRID.table}>
               <thead>
                 <tr>
                   <th className={GRID.th}>Severity</th>
-                  <th className={GRID.th}>Advisory</th>
-                  <th className={cn(GRID.th, "w-full")}>Package</th>
+                  <th className={GRID.th}>Finding</th>
+                  <th className={cn(GRID.th, "w-full")}>Where</th>
                   <th className={GRID.th}>Fix</th>
-                  <th className={cn(GRID.th, "hidden @2xl:table-cell")}>Dependency</th>
+                  <th className={cn(GRID.th, "hidden @2xl:table-cell")}>Found in</th>
                   <th className={cn(GRID.th, "hidden text-right @2xl:table-cell")}>EPSS</th>
                   <th className={cn(GRID.th, "hidden @4xl:table-cell")}>Exploited</th>
                   <th className={cn(GRID.th, "hidden text-right @5xl:table-cell")}>Published</th>
@@ -236,6 +318,7 @@ export function FindingsTab({ here }: { here: At }) {
 }
 
 function FindingRow({ f, here, hash }: { f: Finding; here: At; hash: string }) {
+  if (CODE_KINDS.includes(f.kind)) return <CodeFindingRow f={f} here={here} />;
   const a = f.advisory;
   const published = ms(a?.published);
   return (
@@ -284,6 +367,40 @@ function FindingRow({ f, here, hash }: { f: Finding; here: At; hash: string }) {
   );
 }
 
+/** A finding in the repository's own code (a secret, a sensitive file, a dangerous call): the rule's severity and
+ *  title, and the file and line it is on. Its fingerprint is ahto's to tell findings apart and is not shown. */
+function CodeFindingRow({ f, here }: { f: Finding; here: At }) {
+  const kind = FINDING_KINDS.find((k) => k.key === f.kind);
+  const where = f.line > 0 ? `${f.path}:${f.line}` : f.path;
+  return (
+    <tr className={GRID.row2}>
+      <td className={GRID.td}>
+        <SevBadge sev={severityKey(f.severity)} />
+      </td>
+      <td className={cn(GRID.td, "max-w-[13rem]")}>
+        <span className="flex flex-col gap-0.5 whitespace-normal">
+          <span className="text-[12.5px] font-medium">{f.title || kind?.text || f.kind}</span>
+          <span className="text-muted-foreground font-mono text-[11px]">{[f.ruleId, f.cwe].filter(Boolean).join(" · ")}</span>
+        </span>
+      </td>
+      <td className={cn(GRID.td, "max-w-0 min-w-[11rem]")}>
+        <a href={blobHref(here, f.path, f.line)} className="font-mono text-[12px] [overflow-wrap:anywhere] whitespace-normal hover:underline" title={`Open ${where}`}>
+          {where}
+        </a>
+        <span className="text-muted-foreground mt-1 block text-[11.5px]">
+          {kind ? `A ${kind.one}` : f.kind}
+          {kind && !kind.graded ? ", to review; not graded" : ""}
+        </span>
+      </td>
+      <td className={cn(GRID.td, "text-muted-foreground text-[11.5px]")}>{f.kind === "dangerous_call" ? "Review it" : f.kind === "secret" ? "Rotate, then remove" : "Remove it"}</td>
+      <td className={cn(GRID.td, "hidden text-[12px] @2xl:table-cell")}>The code</td>
+      <td className={cn(GRID.td, "text-muted-foreground hidden text-right @2xl:table-cell")}>—</td>
+      <td className={cn(GRID.td, "text-muted-foreground hidden @4xl:table-cell")}>—</td>
+      <td className={cn(GRID.td, "text-muted-foreground hidden text-right @5xl:table-cell")}>—</td>
+    </tr>
+  );
+}
+
 // ── Dependencies ────────────────────────────────────────────────────────────────────────────────────────
 
 /** The dependencies question the address asks for at `here`. */
@@ -300,15 +417,22 @@ export function dependencyQueryFrom(here: At, p: URLSearchParams): DependencyQue
 
 /** The dependencies with the most findings as bars, the colour their worst finding's severity. */
 export function vulnerableBars(deps: readonly Dependency[], hash: string, n = 8): HBar[] {
-  return [...deps]
+  const top = [...deps]
     .sort((a, b) => int(b.findings) - int(a.findings) || b.maxSeverity - a.maxSeverity || a.name.localeCompare(b.name))
-    .slice(0, n)
-    .map((d) => {
+    .slice(0, n);
+  // One package can be pinned at two versions (two manifests): name the version then, so the bars differ.
+  const twice = new Set(top.filter((d, i) => top.findIndex((e) => e.ecosystem === d.ecosystem && e.name === d.name) !== i).map((d) => `${d.ecosystem}:${d.name}`));
+  return top.map((d, i) => {
       const sev = severityKey(d.maxSeverity);
       const k = int(d.findings);
       return {
-        key: `${d.ecosystem}:${d.name}`,
-        label: <span className="font-mono">{d.name}</span>,
+        key: `${d.ecosystem}:${d.name}@${d.version}:${i}`,
+        label: (
+          <span className="font-mono">
+            {d.name}
+            {twice.has(`${d.ecosystem}:${d.name}`) ? <span className="text-muted-foreground">@{d.version}</span> : null}
+          </span>
+        ),
         value: k,
         color: SEV_COLOR[sev],
         tip: `${d.name}@${d.version}: ${num(k)} ${k === 1 ? "finding" : "findings"}, the worst ${sev}${d.kev ? ", exploited (KEV)" : ""}`,

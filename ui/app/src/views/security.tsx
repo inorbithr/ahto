@@ -18,14 +18,15 @@ import { Avatar, Dot, GRID, Note, Panel } from "../parts.tsx";
 import {
   busFactor,
   changeMap,
+  codeCheck,
   ecosystems,
   foldersLine,
+  gradedCount,
   heatLevel,
   int,
   maintenanceCheck,
   ownershipCheck,
   osvEcosystems,
-  pendingCheck,
   people,
   safety,
   type Check,
@@ -38,7 +39,7 @@ import { plural } from "./lake.tsx";
 import { blobHref, Frame, join, num, useFiles } from "./lenses.tsx";
 import { AdvisoriesTab, AdvisoryDrawer, ms, useHashQuery, useSources } from "./security-advisories.tsx";
 import { LEVEL_ICON, LEVEL_TEXT_CLASS } from "./security-charts.tsx";
-import { DependenciesTab, FindingsTab, useDependencies, usePosture, vulnerableQuery } from "./security-findings.tsx";
+import { DependenciesTab, FindingsTab, gradedQuery, useDependencies, useFindings, usePosture, vulnerableQuery } from "./security-findings.tsx";
 import { OverviewTab, PostureKpis, useChecks, Verdict } from "./security-overview.tsx";
 import { Bars, dayText, monthsOf, monthsText, monthText, NotYet, UPKEEP_DOT, upkeepWhy, useMonths, type At } from "./workbench.tsx";
 
@@ -143,7 +144,7 @@ function useSafety(here: At, now: number) {
     up.data
       ? ownershipCheck(busFactor(up.data.active), up.data.active.length)
       : { key: "ownership", name: "Ownership", level: "unchecked", answer: up.error ? "Could not ask" : "Reading…", why: up.error ?? "GetUpkeep for this path" },
-    pendingCheck("code", "Risky code", "committed secrets and dangerous calls: ahto's code scan is not built yet"),
+    codeCheck(p),
   ];
   const checks = useChecks(p, upkeepChecks, now);
   return { up, posture, p, state, checks, level: safety(checks).level };
@@ -153,12 +154,13 @@ function useSafety(here: At, now: number) {
 export function SecuritySummary({ here, now }: { here: At; now: number }) {
   const { posture, p, checks } = useSafety(here, now);
   const vuln = useDependencies(vulnerableQuery(here));
+  const graded = useFindings(gradedQuery(here));
   const base = formatCode({ view: "security", repo: here.repo, ref: here.ref || "HEAD", path: here.path });
   return (
     <div className="@container flex flex-col gap-3">
       {posture.error && !p ? <Note>ahto could not grade this commit: {posture.error}.</Note> : null}
       <Verdict posture={p} checks={checks} />
-      <PostureKpis posture={p} checks={checks} vulnDeps={vuln.data ? int(vuln.data.total) : null} now={now} base={base} />
+      <PostureKpis posture={p} graded={graded.data ?? null} checks={checks} vulnDeps={vuln.data ? int(vuln.data.total) : null} now={now} base={base} />
       <a href={base} className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 self-start text-[13px] font-medium">
         Open the Security lens for findings, dependencies, advisories and upkeep <ArrowRight className="size-3.5" aria-hidden />
       </a>
@@ -185,7 +187,7 @@ export default function Security({ here }: { here: At }) {
   const manifests = p ? p.manifests.length : (eco?.reduce((n, e) => n + e.files.length, 0) ?? 0);
 
   const counts: Partial<Record<Tab, number>> = {
-    findings: p ? int(p.findings) : undefined,
+    findings: p ? gradedCount(p) : undefined,
     dependencies: p?.dependencies ? int(p.dependencies.total) : undefined,
     sources: sources.data ? sources.data.sources.length : undefined,
   };

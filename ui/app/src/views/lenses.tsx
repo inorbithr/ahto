@@ -91,8 +91,8 @@ export default function Lenses({ lens, here }: { lens: Lens; here: At }) {
 }
 
 export { num };
-export const blobHref = (here: At, path: string) =>
-  formatCode({ view: "blob", repo: here.repo, ref: here.ref || "HEAD", path });
+export const blobHref = (here: At, path: string, line = 0) =>
+  formatCode({ view: "blob", repo: here.repo, ref: here.ref || "HEAD", path, lines: line > 0 ? { from: line, to: line } : undefined });
 export const join = (base: string, name: string) => (base ? `${base}/${name}` : name);
 
 /** Every file under the path with size and lines: ListFileStats, or GetTree walked while that is not served
