@@ -374,6 +374,10 @@ export const getUpkeep = async (repo: string, commit: string, path = "", asOf?: 
     await call<JsonValue>(address("upkeep", { repo, commit, path, as_of: asOf === undefined ? undefined : new Date(asOf).toISOString() })),
   );
 
+/** GetSchema (GET /v1/source/schema): the tables RunQuery reads, each column with its type and what it holds, as
+ *  JSON (the generated client predates the RPC; query-data.ts schemaOf reads it). */
+export const getSchema = (): Promise<JsonValue> => call<JsonValue>(address("schema", {}));
+
 /** One read-only SELECT or WITH over the lake's tables; the first `limit` rows as JSON values. Never kept:
  *  the tables move with every snapshot. */
 export async function runQuery(sql: string, limit = 1000, signal?: AbortSignal): Promise<{ columns: string[]; rows: JsonValue[][]; truncated: boolean }> {

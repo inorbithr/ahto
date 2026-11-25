@@ -29,7 +29,6 @@ import {
   GRAINS,
   HIDDEN,
   OP_TEXT,
-  SCHEMA_SQL,
   STARTERS,
   columnOf,
   explain,
@@ -65,7 +64,7 @@ import {
   type Ref,
   type Schema,
 } from "../query-data.ts";
-import { askQuery, runQuery, unserved, type QueryAnswer } from "../source.ts";
+import { askQuery, getSchema, unserved, type QueryAnswer } from "../source.ts";
 import { num } from "./lenses.tsx";
 import { NotYet } from "./workbench.tsx";
 
@@ -74,8 +73,8 @@ import { NotYet } from "./workbench.tsx";
 let schemaOnce: Promise<Schema> | null = null;
 /** The lake's tables and columns, asked once per page; asked again after a failure. */
 function loadSchema(): Promise<Schema> {
-  schemaOnce ??= runQuery(SCHEMA_SQL, 5000).then(
-    (r) => schemaOf(r.rows),
+  schemaOnce ??= getSchema().then(
+    (r) => schemaOf(r),
     (e: unknown) => {
       schemaOnce = null;
       throw e;
@@ -418,7 +417,7 @@ function Tables({
                           onDragEnd={() => onDrag(false)}
                           onClick={() => setTapped((x) => (x === key ? "" : key))}
                           aria-expanded={tapped === key}
-                          title={`${c.name} · ${c.type}. Drag it onto a clause, or tap for the choices.`}
+                          title={`${c.name} · ${c.type}${c.description ? `: ${c.description}` : ""}. Drag it onto a clause, or tap for the choices.`}
                           className={cn(
                             "hover:bg-accent/60 flex h-7 w-full cursor-grab items-center gap-1.5 pr-3 pl-7 text-left active:cursor-grabbing",
                             tapped === key && "bg-accent/60",
