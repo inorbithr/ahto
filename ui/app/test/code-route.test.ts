@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { formatCode, isCommitId, monthHref,
-  withMonth, monthOf, parentsOf, parseCode, queryOf, withQuery, parseLines, pickLines, repoLinkOf, shortRef, type CodeRoute } from "../src/code-route.ts";
+  withMonth, monthOf, parentsOf, parseCode, queryOf, withQuery, parseLines, pickLines, repoLinkOf, shortRef, switchRepoHref, type CodeRoute } from "../src/code-route.ts";
 
 const REPO = "github.com/golang/example";
 const R = "github.com%2Fgolang%2Fexample";
@@ -141,4 +141,16 @@ test("withQuery and queryOf: a lens's tab and open record travel in its address,
   assert.equal(withQuery(withQuery(h, { month: "2024-03" }), { tab: "overview" }), "#/code/r/security/HEAD?month=2024-03&tab=overview");
   assert.equal(withQuery(tab, { tab: null }), h);
   assert.equal(queryOf(h, "tab"), null);
+});
+
+test("switchRepoHref: picking another repository keeps the lens and its tab, drops what belongs to the old one", () => {
+  const O = "github.com%2Fo%2Fother";
+  assert.equal(switchRepoHref(`#/code/${R}/security/HEAD?tab=findings&fq=pion&id=GO-1`, "github.com/o/other"), `#/code/${O}/security/HEAD?tab=findings`);
+  assert.equal(switchRepoHref(`#/code/${R}/city/main/src`, "github.com/o/other"), `#/code/${O}/city/HEAD`);
+  assert.equal(switchRepoHref(`#/code/${R}/query/HEAD?sql=select%201`, "github.com/o/other"), `#/code/${O}/query/HEAD`);
+  assert.equal(switchRepoHref(`#/code/${R}/blob/main/a/b.go#L3`, "github.com/o/other"), `#/code/${O}/tree/HEAD`);
+  assert.equal(switchRepoHref(`#/code/${R}/commit/${"a".repeat(40)}`, "github.com/o/other"), `#/code/${O}/commits/HEAD`);
+  assert.equal(switchRepoHref(`#/code/${R}/overview/main/src?month=2024-03`, "github.com/o/other"), `#/code/${O}`);
+  assert.equal(switchRepoHref(`#/code/${R}`, "github.com/o/other"), `#/code/${O}`);
+  assert.equal(switchRepoHref("#/home", "github.com/o/other"), `#/code/${O}`);
 });

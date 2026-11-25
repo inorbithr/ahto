@@ -92,6 +92,21 @@ export function formatCode(r: CodeRoute): string {
 /** A repository's Overview at its default branch: where a repository name leads. */
 export const overviewOf = (repo: string) => formatCode({ view: "overview", repo, ref: "", path: "" });
 
+/** Where the repository picker leads from the page at `hash` when `repo` is picked: the same lens (and its
+ *  tab) in that repository at its default branch, so a switch on Security stays on Security. A folder or a
+ *  file opens the new repository's root folder, a commit or a history its history; the path, the ref and
+ *  the lens's filters and open record belong to the old repository and are dropped. Anywhere else, the
+ *  Overview. */
+export function switchRepoHref(hash: string, repo: string): string {
+  const m = /^#\/code\/([^?]*)(?:\?(.*))?$/.exec(hash);
+  const r = m ? parseCode(m[1], m[2] ?? "") : null;
+  if (!r || r.view === "repos" || r.view === "overview") return overviewOf(repo);
+  const view = r.view === "commit" ? "commits" : r.view === "blob" ? "tree" : r.view;
+  const href = formatCode({ view, repo, ref: "", path: "" });
+  const tab = (LENSES as readonly string[]).includes(view) ? queryOf(hash, "tab") : null;
+  return tab ? withQuery(href, { tab }) : href;
+}
+
 /** A relative link in a repository's Markdown file (`hello/`, `../go.mod`, `/LICENSE#L3`) as the code browser
  *  address it means, at the same ref, as forges read them: from the file's folder, or from the root with a
  *  leading `/`; a trailing `/` (or the root) is a folder. Null for anything else: a scheme, `//host`, `#anchor`,

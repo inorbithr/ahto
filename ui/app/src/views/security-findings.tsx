@@ -239,7 +239,7 @@ function FindingRow({ f, here, hash }: { f: Finding; here: At; hash: string }) {
   const a = f.advisory;
   const published = ms(a?.published);
   return (
-    <tr className="hover:bg-muted/30">
+    <tr className={GRID.row2}>
       <td className={GRID.td}>{a ? <SevBadge sev={severityKey(a.severity)} score={a.score} /> : <SevBadge sev="unknown" />}</td>
       <td className={cn(GRID.td, "max-w-[13rem]")}>
         {a ? <Ids a={a} href={advisoryHref(hash, a.id)} /> : <span className="font-mono text-[12px]">{f.kind}</span>}
@@ -251,7 +251,7 @@ function FindingRow({ f, here, hash }: { f: Finding; here: At; hash: string }) {
           </a>
           <span className="text-muted-foreground shrink-0">@{f.version}</span>
         </span>
-        <span className="text-muted-foreground line-clamp-1 text-[11.5px] whitespace-normal">{a?.summary || "No summary"}</span>
+        <span className="text-muted-foreground mt-1 line-clamp-1 text-[11.5px] whitespace-normal">{a?.summary || "No summary"}</span>
       </td>
       <td className={GRID.td}>
         {f.fixedVersion || f.fixedCommit ? (
@@ -263,7 +263,7 @@ function FindingRow({ f, here, hash }: { f: Finding; here: At; hash: string }) {
         )}
       </td>
       <td className={cn(GRID.td, "hidden @2xl:table-cell")}>
-        <span className="flex flex-col">
+        <span className="flex flex-col gap-1">
           <span className="text-[12px]">{f.direct ? "Direct" : "Transitive"}</span>
           <span className="text-muted-foreground flex gap-1.5 font-mono text-[11px]">
             {f.paths.slice(0, 2).map((p) => (

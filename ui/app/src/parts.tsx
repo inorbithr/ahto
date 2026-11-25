@@ -362,6 +362,8 @@ export const GRID = {
   th: "text-muted-foreground h-[30px] px-3 text-left text-[11px] font-semibold tracking-[0.06em] whitespace-nowrap uppercase first:pl-3.5 last:pr-3.5",
   td: "h-[34px] border-t px-3 whitespace-nowrap first:pl-3.5 last:pr-3.5",
   mono: "font-mono text-[12px]",
+  /** A row whose cells stack two lines (a name over its detail): room above and below, so the lines read apart. */
+  row2: "hover:bg-muted/30 [&>td]:py-2",
 } as const;
 
 /** Catches a page that throws while it draws, so one bad page shows what went wrong in place

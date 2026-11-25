@@ -55,6 +55,7 @@ import {
   formatCode,
   isCommitId,
   overviewOf,
+  switchRepoHref,
   parentsOf,
   monthHref,
   parseCode,
@@ -739,10 +740,20 @@ export function TopBar({
 const PICKER =
   "hover:bg-accent aria-expanded:bg-accent flex h-[30px] min-w-0 shrink items-center gap-2 rounded-lg border px-2.5 transition-colors";
 
-/** The top bar's picker: `label` on a button that opens the lake's repositories (each to its Overview,
+/** The top bar's picker: `label` on a button that opens the lake's repositories (each to `hrefOf` it, its Overview by default,
  *  `current` ticked), then All repositories and, where the add dialog lives, Add repository. Both the
  *  lake pages ("Local lake") and a repository's pages (its name and ref) use it. */
-export function RepoMenu({ label, current, onAdd }: { label: ReactNode; current?: string; onAdd?: () => void }) {
+export function RepoMenu({
+  label,
+  current,
+  onAdd,
+  hrefOf = overviewOf,
+}: {
+  label: ReactNode;
+  current?: string;
+  onAdd?: () => void;
+  hrefOf?: (repo: string) => string;
+}) {
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
   const box = useDismiss(open, close);
@@ -779,7 +790,7 @@ export function RepoMenu({ label, current, onAdd }: { label: ReactNode; current?
             <ul className="max-h-[50vh] overflow-y-auto">
               {repos.data.map((r) => (
                 <li key={r.name}>
-                  <a role="menuitem" href={overviewOf(r.name)} aria-current={r.name === current || undefined} className={ITEM}>
+                  <a role="menuitem" href={hrefOf(r.name)} aria-current={r.name === current || undefined} className={ITEM}>
                     <Dot tone="ok" className="size-1.5" />
                     <span className="min-w-0 flex-1 truncate font-medium">{shortName(r.name)}</span>
                     {r.defaultBranch ? (
@@ -819,6 +830,7 @@ function RepoPicker({ here, branch }: { here: At; branch?: string }) {
   return (
     <RepoMenu
       current={here.repo}
+      hrefOf={(repo) => switchRepoHref(location.hash, repo)}
       label={
         <>
           <Dot tone="ok" className="size-1.5" />

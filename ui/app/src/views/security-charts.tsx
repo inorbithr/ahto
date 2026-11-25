@@ -286,7 +286,7 @@ export function HBars({ rows, max, format = num, className }: { rows: readonly H
 export function Epss({ epss, percentile }: { epss?: number; percentile?: number }) {
   if (epss === undefined) return <span className="text-muted-foreground">—</span>;
   return (
-    <span className="inline-flex flex-col items-end leading-tight" title="EPSS: the chance of exploitation in the next 30 days, and its rank among all scored CVEs">
+    <span className="inline-flex flex-col items-end gap-1 leading-tight" title="EPSS: the chance of exploitation in the next 30 days, and its rank among all scored CVEs">
       <span className="font-mono text-[12px] tabular-nums">{pctText(epss)}</span>
       {percentile !== undefined ? (
         <span className={cn("font-mono text-[11px] tabular-nums", percentile >= 0.9 ? "text-destructive" : "text-muted-foreground")}>top {pctText(Math.max(0.001, 1 - percentile))}</span>

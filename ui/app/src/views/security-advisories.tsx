@@ -180,7 +180,7 @@ export function KevMark({ short }: { short?: boolean }) {
 /** An advisory's id and, when it has another, its CVE. */
 export function Ids({ a, href }: { a: Advisory; href: string }) {
   return (
-    <span className="flex min-w-0 flex-col">
+    <span className="flex min-w-0 flex-col gap-1">
       <a href={href} className="truncate font-mono text-[12px] font-medium hover:underline">
         {a.id}
       </a>
@@ -439,7 +439,7 @@ export function AdvisoriesTab({ own }: { own: readonly string[] }) {
               </thead>
               <tbody>
                 {rows.map((a) => (
-                  <tr key={a.id} className="hover:bg-muted/30">
+                  <tr key={a.id} className={GRID.row2}>
                     <td className={GRID.td}>
                       <SevBadge sev={severityKey(a.severity)} score={a.score} />
                     </td>
@@ -448,7 +448,7 @@ export function AdvisoriesTab({ own }: { own: readonly string[] }) {
                     </td>
                     <td className={cn(GRID.td, "max-w-0 whitespace-normal")}>
                       <span className="line-clamp-1 text-[12.5px]">{a.summary || "No summary"}</span>
-                      <span className="text-muted-foreground line-clamp-1 font-mono text-[11px]">
+                      <span className="text-muted-foreground mt-1 line-clamp-1 font-mono text-[11px]">
                         {[a.ecosystems.join(", "), what(a)].filter(Boolean).join(" · ")}
                       </span>
                     </td>
