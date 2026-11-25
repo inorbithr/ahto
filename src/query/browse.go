@@ -10,9 +10,11 @@ import (
 	"time"
 
 	"github.com/0x19/ahto/src/adapters/duckdb"
+	"github.com/0x19/ahto/src/filelist"
 	"github.com/0x19/ahto/src/filerole"
 	"github.com/0x19/ahto/src/git"
 	"github.com/0x19/ahto/src/lake"
+	"github.com/0x19/ahto/src/perf"
 )
 
 // The questions a code browser asks of one repository (atlas/rfc/0005): resolve a ref,
@@ -60,7 +62,9 @@ type Repo struct {
 	g       *graph // the commit graph, loaded on the first walk (graph.go)
 	reached []*reached
 	chains  []*chain
-	listed  []*listing // the last trees find.go listed with git, newest last
+	listed  []listed // the last trees find.go listed with git into listed_files, newest last
+	// listMu lets one request at a time list a tree, so two never list the same one.
+	listMu sync.Mutex
 
 	// own is the relation of the repository's own rows of changes, found on first use
 	// (scope.go).
@@ -141,16 +145,57 @@ func (r *Repo) At(ctx context.Context, rev, to string) (git.OID, error) {
 		return "", err
 	}
 	if !ok {
-		if _, _, perr := git.ParseOID(rev); perr != nil {
-			return "", notFound("%q is not a ref of the last snapshot of %s nor a full object id", rev, r.Row.DisplayName)
+		if _, _, perr := git.ParseOID(rev); perr == nil {
+			return r.Peel(ctx, git.OID(strings.ToLower(rev)), to)
 		}
-		return r.Peel(ctx, git.OID(strings.ToLower(rev)), to)
+		if !isHexPrefix(rev) {
+			return "", notFound("%q is not a ref of the last snapshot of %s nor a commit id", rev, r.Row.DisplayName)
+		}
+		c, err := r.Expand(ctx, rev)
+		if err != nil {
+			return "", err
+		}
+		return r.Peel(ctx, c, to)
 	}
 	p, err := r.Peel(ctx, o, to)
 	if errors.Is(err, ErrNotInLake) {
 		return "", notFound("%s of %s points at %s, which was not crawled; crawl it (--branch, --tag, --all-branches) or name a crawled ref or commit id", rev, r.Row.DisplayName, o)
 	}
 	return p, err
+}
+
+// MinPrefix is the fewest hex digits Expand takes, as git's core.abbrev minimum.
+const MinPrefix = 4
+
+func isHexPrefix(s string) bool {
+	return len(s) >= MinPrefix && len(s) < 64 && strings.Trim(strings.ToLower(s), "0123456789abcdef") == ""
+}
+
+// Expand turns a commit id into a full one: a full id as it is, a prefix of at least
+// MinPrefix hex digits into the one commit of the repository that starts with it, as git
+// takes a short id. A prefix of two commits or of none is refused with what to do.
+func (r *Repo) Expand(ctx context.Context, id string) (git.OID, error) {
+	if id == "" {
+		return "", invalid("a commit id is needed; Resolve turns a branch, tag or HEAD into one")
+	}
+	if o, _, err := git.ParseOID(id); err == nil {
+		return o, nil
+	}
+	if !isHexPrefix(id) {
+		return "", invalid("commit %q is not a commit id (at least %d hex digits); Resolve turns a branch, tag or HEAD into one", id, MinPrefix)
+	}
+	p := strings.ToLower(id)
+	res, err := r.e.SQL(ctx, "SELECT commit_oid FROM repo_commits WHERE repo_id = ? AND starts_with(commit_oid, ?) LIMIT 2", r.Row.RepoID, p)
+	if err != nil {
+		return "", err
+	}
+	switch len(res.Rows) {
+	case 0:
+		return "", notFound("no commit of %s starts with %s", r.Row.DisplayName, p)
+	case 1:
+		return git.OID(res.Rows[0][0].(string)), nil
+	}
+	return "", invalid("%s names more than one commit of %s; give more digits", p, r.Row.DisplayName)
 }
 
 // Head is the snapshot's default branch peeled to to. The snapshot records every ref the
@@ -240,13 +285,7 @@ func pathFilter(col, path string) (string, []any) {
 }
 
 // File is a file of a tree as Files lists it.
-type File struct {
-	Path     *string
-	Mode     string
-	Kind     string
-	OID      string
-	Language *string
-}
+type File = filelist.File
 
 // Files lists every file under prefix (all when empty) of tree, by path, as
 // `git ls-tree -r` does.
@@ -256,9 +295,14 @@ func (r *Repo) Files(ctx context.Context, tree git.OID, prefix string) ([]File, 
 	if err != nil {
 		return nil, err
 	}
-	res, err := r.e.SQL(ctx, `SELECT f.path, f.mode, f.kind, f.oid, v.language
-FROM (SELECT path, mode, kind, oid FROM `+from+`) f LEFT JOIN file_versions v ON v.path = f.path AND v.blob_oid = f.oid AND v.mode = f.mode
-WHERE `+cond+` ORDER BY f.path`, append(files, args...)...)
+	q := `SELECT f.path, f.mode, f.kind, f.oid, v.language
+FROM (SELECT path, mode, kind, oid FROM ` + from + `) f LEFT JOIN file_versions v ON v.path = f.path AND v.blob_oid = f.oid AND v.mode = f.mode
+WHERE ` + cond + ` ORDER BY f.path`
+	defer perf.Span(ctx, "files.sql")()
+	if duckdb.ArrowBuilt {
+		return r.filesArrow(ctx, q, append(files, args...))
+	}
+	res, err := r.e.SQL(ctx, q, append(files, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -269,6 +313,41 @@ WHERE `+cond+` ORDER BY f.path`, append(files, args...)...)
 	return out, nil
 }
 
+// filesArrow runs Files' query q and reads its rows as Arrow batches, each text column
+// copied out in one piece (columnText): on golang/go's 16,514 files at one commit this
+// is a few hundred allocations, where the rows through database/sql were 163,000
+// (2026-11-25).
+func (r *Repo) filesArrow(ctx context.Context, q string, args []any) ([]File, error) {
+	rr, err := r.e.QueryArrow(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rr.Release()
+	var out []File
+	var cols [5][]string
+	for rr.Next() {
+		rec := rr.RecordBatch()
+		for c := range cols {
+			if cols[c], err = columnText(rec.Column(c)); err != nil {
+				return nil, err
+			}
+		}
+		paths, langs := rec.Column(0), rec.Column(4)
+		out = slices.Grow(out, len(cols[0]))
+		for i := range cols[0] {
+			f := File{Mode: cols[1][i], Kind: cols[2][i], OID: cols[3][i]}
+			if paths.IsValid(i) {
+				f.Path = &cols[0][i]
+			}
+			if langs.IsValid(i) {
+				f.Language = &cols[4][i]
+			}
+			out = append(out, f)
+		}
+	}
+	return out, rr.Err()
+}
+
 // CommitSummary is a commit as a history or a last change shows it.
 type CommitSummary struct {
 	Commit string
@@ -276,6 +355,8 @@ type CommitSummary struct {
 	AuthorTS *int64
 	Author   *string
 	Subject  *string
+	// AuthorEmail is set by History only, for the forge profile; the gateway never sends it.
+	AuthorEmail *string
 }
 
 // History is the commits of the first-parent chain from head that change path (a file
@@ -321,7 +402,9 @@ func (r *Repo) History(ctx context.Context, head git.OID, path, after string, li
 			next = commits[len(commits)-1].Commit
 			break
 		}
-		commits = append(commits, summary(row[0], row[1], row[2], row[3]))
+		c := summary(row[0], row[1], row[2], row[3])
+		c.AuthorEmail = text(row[5])
+		commits = append(commits, c)
 	}
 	return commits, next, nil
 }

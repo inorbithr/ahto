@@ -26,7 +26,7 @@ const arrowPath = "/arrow/v1/"
 var arrowRoutes = map[string]func(ctx context.Context, r *query.Repo, commit string, q url.Values) (query.Named, error){
 	// The files of FindFiles: path, kind, mode, oid.
 	"files": func(ctx context.Context, r *query.Repo, commit string, q url.Values) (query.Named, error) {
-		c, err := commitArg(commit)
+		c, err := commitArg(ctx, r, commit)
 		if err != nil {
 			return query.Named{}, err
 		}
@@ -35,7 +35,7 @@ var arrowRoutes = map[string]func(ctx context.Context, r *query.Repo, commit str
 	// The buckets of GetActivity: start (Unix seconds), commits, authors. Takes path,
 	// bucket, and since and until (RFC 3339 or Unix seconds).
 	"activity": func(ctx context.Context, r *query.Repo, commit string, q url.Values) (query.Named, error) {
-		c, err := commitArg(commit)
+		c, err := commitArg(ctx, r, commit)
 		if err != nil {
 			return query.Named{}, err
 		}
@@ -48,7 +48,7 @@ var arrowRoutes = map[string]func(ctx context.Context, r *query.Repo, commit str
 	// The files of ListFileStats, the code city: path, kind, size, lines, language,
 	// commits, authors, last_commit, last_time (Unix seconds).
 	"stats": func(ctx context.Context, r *query.Repo, commit string, q url.Values) (query.Named, error) {
-		c, err := commitArg(commit)
+		c, err := commitArg(ctx, r, commit)
 		if err != nil {
 			return query.Named{}, err
 		}

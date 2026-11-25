@@ -17,6 +17,7 @@ import (
 
 	"github.com/0x19/ahto/src/config"
 	"github.com/0x19/ahto/src/logger"
+	"github.com/0x19/ahto/src/perf"
 )
 
 // EnvPrefix starts every environment variable ahto reads.
@@ -36,6 +37,7 @@ func New(version string) *ucli.Command {
 		Version: version,
 		Flags:   Flags(o),
 		Before:  Before[Settings](o),
+		After:   After,
 		Commands: []*ucli.Command{
 			CrawlCommand(), LoginCommand(), DoctorCommand(), VersionCommand(),
 			ConfigCommand[Settings](), ServeCommand(), MCPToolsCommand(), MigrateCommand(),
@@ -67,6 +69,8 @@ func Flags(o Options) []ucli.Flag {
 		&ucli.StringFlag{Name: "log-level", Usage: "trace, debug, info, warn, error, fatal, panic or disabled (or " + p + "LOG_LEVEL)"},
 		&ucli.StringFlag{Name: "log-format", Usage: "console or json (or " + p + "LOG_FORMAT)"},
 		&ucli.StringFlag{Name: "lake", Usage: "the lake directory, lake.dir (or " + p + "LAKE_DIR)"},
+		&ucli.StringFlag{Name: "profile", Sources: ucli.EnvVars(p + "PROFILE"), Usage: "write Go profiles (cpu, allocs, heap, mutex, block, goroutine, trace) to this directory, and add \",report\" for a table of spans and allocations on stderr; \"report\" alone prints only the table (or " + p + "PROFILE)"},
+		&ucli.StringFlag{Name: "pprof-listen", Sources: ucli.EnvVars(p + "PPROF_LISTEN"), Usage: "serve net/http/pprof on this loopback address while the command runs, for example 127.0.0.1:6060 (or " + p + "PPROF_LISTEN)"},
 	}
 }
 
@@ -105,8 +109,43 @@ func Before[T any](o Options) ucli.BeforeFunc {
 			return cfg, err
 		})
 		ctx = config.WithContext(ctx, reload)
-		return config.WithContext(config.WithContext(ctx, base), cfg), nil
+		ctx = config.WithContext(config.WithContext(ctx, base), cfg)
+		return startPerf(ctx, cmd)
 	}
+}
+
+// perfKey holds the running perf.Session in the root command's Metadata, where After
+// finds it.
+const perfKey = "ahto.perf"
+
+// startPerf starts the perf session --profile and --pprof-listen ask for. It runs last
+// in Before, so nothing after it can fail and leave the session running.
+func startPerf(ctx context.Context, cmd *ucli.Command) (context.Context, error) {
+	root := cmd.Root()
+	o := perf.Parse(root.String("profile"), root.ErrWriter)
+	o.Listen = root.String("pprof-listen")
+	ctx, s, err := perf.Start(ctx, o)
+	if err != nil {
+		return ctx, err
+	}
+	if a := s.Addr(); a != "" {
+		log.Info().Str("addr", "http://"+a+"/debug/pprof/").Msg("pprof listening")
+	}
+	if root.Metadata == nil {
+		root.Metadata = map[string]any{}
+	}
+	root.Metadata[perfKey] = s
+	return ctx, nil
+}
+
+// After stops the perf session Before started, writing its profiles and report. It runs
+// also when the command failed.
+func After(_ context.Context, cmd *ucli.Command) error {
+	if s, ok := cmd.Root().Metadata[perfKey].(*perf.Session); ok {
+		delete(cmd.Root().Metadata, perfKey)
+		return s.Stop()
+	}
+	return nil
 }
 
 // Reload loads the settings again from the files, variables and flags Before read.

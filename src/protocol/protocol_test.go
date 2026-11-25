@@ -201,6 +201,10 @@ func TestMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tool := range list.Tools {
+		// Watch is a POST, but its rpc says NO_SIDE_EFFECTS, so a client may call it freely.
+		if tool.Name == "base_watch" && (!tool.Annotations.ReadOnlyHint || !tool.Annotations.IdempotentHint) {
+			t.Errorf("base_watch is not read-only: %+v", tool.Annotations)
+		}
 		if tool.Name != "base_ping" {
 			continue
 		}

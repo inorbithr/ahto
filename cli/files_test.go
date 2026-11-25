@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/0x19/ahto/src/filelist"
 	"github.com/0x19/ahto/src/git/gittest"
 )
 
@@ -172,7 +173,7 @@ func TestFilesHistoryMatchGitNetwork(t *testing.T) {
 // filesOf is ahto files as "mode oid path" lines.
 func filesOf(t *testing.T, ahto func(args ...string) string, args ...string) []string {
 	t.Helper()
-	var docs []fileDoc
+	var docs []filelist.File
 	if err := json.Unmarshal([]byte(ahto(append([]string{"files", "-o", "json"}, args...)...)), &docs); err != nil {
 		t.Fatal(err)
 	}

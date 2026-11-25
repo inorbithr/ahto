@@ -37,6 +37,17 @@ func (a *authServer) count(pw string) int {
 	return a.tries[pw]
 }
 
+// lastUser is the user name of the last request that sent a login. git may still be
+// talking to the server when a call returns, so it reads under the lock.
+func (a *authServer) lastUser() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.users) == 0 {
+		return ""
+	}
+	return a.users[len(a.users)-1]
+}
+
 func newAuthServer(t *testing.T) *authServer {
 	t.Helper()
 	gittest.RequireGit(t)
@@ -177,8 +188,8 @@ func TestLogin(t *testing.T) {
 		if got := r.LoginSource(); got != "lake.git.credentials[1]" {
 			t.Errorf("source = %q", got)
 		}
-		if a.users[len(a.users)-1] != DefaultUsername {
-			t.Errorf("user = %q, want %q", a.users[len(a.users)-1], DefaultUsername)
+		if a.lastUser() != DefaultUsername {
+			t.Errorf("user = %q, want %q", a.lastUser(), DefaultUsername)
 		}
 		// The login is kept: a second call sends it without asking again.
 		if _, err := r.LsRemote(t.Context(), a.url, []string{"HEAD"}); err != nil {
@@ -218,8 +229,8 @@ func TestLogin(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if r.LoginSource() != "the URL" || a.users[len(a.users)-1] != "bot" {
-			t.Errorf("source %q, user %q", r.LoginSource(), a.users[len(a.users)-1])
+		if r.LoginSource() != "the URL" || a.lastUser() != "bot" {
+			t.Errorf("source %q, user %q", r.LoginSource(), a.lastUser())
 		}
 	})
 
@@ -280,8 +291,8 @@ func TestLogin(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if r.LoginSource() != "git credential helper" || a.users[len(a.users)-1] != DefaultUsername {
-			t.Errorf("source %q, user %q", r.LoginSource(), a.users[len(a.users)-1])
+		if r.LoginSource() != "git credential helper" || a.lastUser() != DefaultUsername {
+			t.Errorf("source %q, user %q", r.LoginSource(), a.lastUser())
 		}
 	})
 

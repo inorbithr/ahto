@@ -517,3 +517,18 @@ prototype. Built in steps A to D in the order ahto-ui was given.
   (an earlier 0.23 s figure was measured on `/v1`, which serves the page, and is wrong). Memory after warm-up 1.4 GB, peak
   1.7 GB, under the 10 GB limit. ahto-ui told to handle the 503 and to use `StreamFindings`
   and `WatchSyncJobs` for live progress.
+- 2026-11-25: findings for the UI's Folders panel (ahto-ui, PR #3 chunk 57). Asked: (1) a
+  rule on code findings, (2) no `direct` on findings that are not dependencies, (3) a folder
+  facet on ListFindings that covers every match, not only the loaded page. Found: (1) code
+  findings already carry `rule_id` (field 18, such as `go-exec-variable`). `rule` (12) is
+  how versions were compared and stays empty for code, so the UI reads `rule_id`.
+  (2) Code and commit findings were built with `direct` true, so that `direct_only` kept
+  them. Decided and built: `direct` is now set only for a dependency named by a manifest.
+  `direct_only` drops only the dependencies that are not direct; the other kinds stay
+  (`FindingFilter.Keep`). (3) `ListFindingsResponse.folders` (field 12) counts findings per
+  top folder of their file, with every filter applied and the largest first. A code
+  finding uses its path; a dependency uses its first manifest; "." means a file at the root;
+  a commit finding is not counted (`topFolder`, `src/source/posture.go`). Proof:
+  `TestCodeFindings` in `src/source/codescan_test.go` checks `direct` false, the folders of
+  all eight findings and of the `sensitive_file` filter, and `direct_only` keeping the code
+  findings; `findings_test.go` checks `direct` false on a commit finding.

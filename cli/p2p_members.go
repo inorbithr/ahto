@@ -230,9 +230,9 @@ func p2pShowNetwork(ctx context.Context, cmd *ucli.Command) error {
 		return err
 	}
 	_, head := l.Head()
-	fmt.Fprintf(w, "network: %s\nca: %s\nfingerprint: %s\nentries: %d, head %s\nlog: %s\n\n", n.ID, l.CA(), l.Fingerprint(), l.Len(), head, logPath)
+	_, _ = fmt.Fprintf(w, "network: %s\nca: %s\nfingerprint: %s\nentries: %d, head %s\nlog: %s\n\n", n.ID, l.CA(), l.Fingerprint(), l.Len(), head, logPath)
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tPEER\tROLES\tEXPIRES\tSTATE")
+	_, _ = fmt.Fprintln(tw, "NAME\tPEER\tROLES\tEXPIRES\tSTATE")
 	now := time.Now()
 	for _, m := range l.Members() {
 		state := "live"
@@ -242,7 +242,7 @@ func p2pShowNetwork(ctx context.Context, cmd *ucli.Command) error {
 		case !m.Live(now):
 			state = "expired"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", m.Name, m.ID, strings.Join(m.Roles, ","), expiresText(m.Expires), state)
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", m.Name, m.ID, strings.Join(m.Roles, ","), expiresText(m.Expires), state)
 	}
 	return tw.Flush()
 }
@@ -286,20 +286,20 @@ func p2pPublish(ctx context.Context, cmd *ucli.Command) error {
 	if err != nil {
 		return err
 	}
-	defer nd.Close()
+	defer func() { _ = nd.Close() }()
 	errs := nd.Publish(ctx, targets)
 	w := cmd.Root().Writer
 	ok := 0
 	for i, err := range errs {
 		if err != nil {
-			fmt.Fprintf(w, "%s: %v\n", targets[i].ID, err)
+			_, _ = fmt.Fprintf(w, "%s: %v\n", targets[i].ID, err)
 			continue
 		}
 		ok++
-		fmt.Fprintf(w, "%s: ok\n", targets[i].ID)
+		_, _ = fmt.Fprintf(w, "%s: ok\n", targets[i].ID)
 	}
 	length, head := l.Head()
-	fmt.Fprintf(w, "log: %d entries, head %s, fingerprint %s\n", length, head, l.Fingerprint())
+	_, _ = fmt.Fprintf(w, "log: %d entries, head %s, fingerprint %s\n", length, head, l.Fingerprint())
 	if ok == 0 {
 		return fmt.Errorf("p2p publish: no peer took the log: %w", errors.Join(errs...))
 	}

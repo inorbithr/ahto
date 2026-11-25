@@ -216,9 +216,9 @@ type Upkeep struct {
 
 // UpkeepOf is the Upkeep at asOf of a path whose Authors are authors. A person who
 // committed under several emails is one author here: authors with the same name are
-// merged (see byName).
+// merged (see ByName).
 func UpkeepOf(authors []Owner, asOf time.Time) Upkeep {
-	authors = byName(authors)
+	authors = ByName(authors)
 	u := Upkeep{Active: []Owner{}, Authors: len(authors)}
 	since := asOf.AddDate(-1, 0, 0).Unix()
 	for _, a := range authors {
@@ -238,10 +238,10 @@ func UpkeepOf(authors []Owner, asOf time.Time) Upkeep {
 	return u
 }
 
-// byName merges the authors that share a name: commits summed, the earliest first and
+// ByName merges the authors that share a name: commits summed, the earliest first and
 // the latest last change, and the email of the one with the most commits. An author
 // without a name stays as it is. The most commits first, then by name.
-func byName(authors []Owner) []Owner {
+func ByName(authors []Owner) []Owner {
 	out := make([]Owner, 0, len(authors))
 	at := map[string]int{}
 	for _, a := range authors {
@@ -503,6 +503,9 @@ func (e *Engine) Select(ctx context.Context, sql string, rows int) (res Result, 
 func (e *Engine) SelectEach(ctx context.Context, sql string, rows int, head func(cols []string) error, fn func(row []any) error) (truncated bool, err error) {
 	q, c, at, err := e.limited(ctx, sql, rows+1)
 	if err != nil {
+		return false, err
+	}
+	if err := e.withMacros(ctx, q); err != nil {
 		return false, err
 	}
 	res, err := e.db.QueryContext(ctx, q)

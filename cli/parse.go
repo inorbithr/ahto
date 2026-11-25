@@ -70,7 +70,7 @@ func ParseCommand() *ucli.Command {
 // printParseStats prints what a parse run did: a line of counts, then the rows written
 // per table.
 func printParseStats(cmd *ucli.Command, st parse.Stats) error {
-	t := table{header: []string{"FIELD", "VALUE"}, rows: [][]string{
+	t := table{Header: []string{"FIELD", "VALUE"}, Rows: [][]string{
 		{"blobs", fmt.Sprint(st.Blobs)}, {"parsed", fmt.Sprint(st.Parsed)},
 		{"syntax_errors", fmt.Sprint(st.SyntaxErrors)}, {"skipped", fmt.Sprint(st.Skipped)}, {"reparsed", fmt.Sprint(st.Reparsed)},
 		{"bytes", fmt.Sprint(st.Bytes)}, {"syntax_nodes", fmt.Sprint(st.SyntaxNodes)},
@@ -78,7 +78,7 @@ func printParseStats(cmd *ucli.Command, st parse.Stats) error {
 	}}
 	for _, name := range lake.ParseTables {
 		if n, ok := st.Rows[name]; ok {
-			t.rows = append(t.rows, []string{"rows " + name, fmt.Sprint(n)})
+			t.Rows = append(t.Rows, []string{"rows " + name, fmt.Sprint(n)})
 		}
 	}
 	return printRecords(cmd, []parse.Stats{st}, st, t)
@@ -134,27 +134,27 @@ func inspectAST(ctx context.Context, cmd *ucli.Command, arg string) error {
 	}
 	d := astDoc{Commit: string(o.Commit), Path: o.Path, Blob: o.OID, Parser: syn.Parser, Status: syn.Status,
 		Error: syn.Error, Stored: syn.Stored, Nodes: make([]astNode, len(syn.Nodes))}
-	t := table{header: []string{"NODE", "PARENT", "KIND", "START", "END", "NAME"}}
+	t := table{Header: []string{"NODE", "PARENT", "KIND", "START", "END", "NAME"}}
 	for i, n := range syn.Nodes {
 		d.Nodes[i] = astNode{Kind: n.Kind, Parent: n.Parent, Depth: n.Depth, Start: n.Start, End: n.End}
 		if n.HasName {
 			d.Nodes[i].Name = &n.Name
 		}
-		t.rows = append(t.rows, []string{fmt.Sprint(i), fmt.Sprint(n.Parent), strings.Repeat("  ", int(n.Depth)) + n.Kind,
+		t.Rows = append(t.Rows, []string{fmt.Sprint(i), fmt.Sprint(n.Parent), strings.Repeat("  ", int(n.Depth)) + n.Kind,
 			fmt.Sprint(n.Start), fmt.Sprint(n.End), fmt.Sprintf("%q", n.Name)})
 		if !n.HasName {
-			t.rows[i][5] = ""
+			t.Rows[i][5] = ""
 		}
 	}
 	if cmd.String("output") != "text" {
 		return printRecords(cmd, d.Nodes, d, t)
 	}
-	head := table{header: []string{"FIELD", "VALUE"}, rows: [][]string{
+	head := table{Header: []string{"FIELD", "VALUE"}, Rows: [][]string{
 		{"commit", d.Commit}, {"path", d.Path}, {"blob", d.Blob}, {"parser", d.Parser},
 		{"status", d.Status}, {"stored", fmt.Sprint(d.Stored)},
 	}}
 	if d.Error != "" {
-		head.rows = append(head.rows, []string{"error", d.Error})
+		head.Rows = append(head.Rows, []string{"error", d.Error})
 	}
 	if err := printRecords(cmd, nil, nil, head); err != nil {
 		return err

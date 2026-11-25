@@ -1,0 +1,127 @@
+---
+kind: rfc
+number: 10
+title: Speed numbers as JSON for the site
+status: draft
+date: 2026-11-25
+public: false
+summary: "The speed pass writes one ahto.speed/v1 JSON file per machine (Mac and demo server); the site's Caddy templates read them per request, so the Speed section is always the last clean run."
+---
+
+## Asked
+
+The owner wants the Speed section of ahto.dev to show current numbers for both machines,
+the Mac and the demo server, not numbers copied by hand (relayed by the site session on
+2026-11-25). The site stays script-free: Caddy renders the section per request from JSON
+files next to the page, with `templates` and `readFile | fromJson`; a missing file falls
+back through `fileExists`, bad JSON renders empty, never a 500 (tested by the site session
+on Caddy 2.11.8).
+
+## Contract: `ahto.speed/v1`
+
+One file per machine: `mac.json` and `server.json` in `/srv/ahto-site/speed/` on the demo
+server.
+
+```json
+{
+  "schema": "ahto.speed/v1",
+  "machine": {"kind": "mac", "label": "Apple M4 Pro, 48 GB", "os": "macOS 27.0", "cpus": 14, "memory_gb": 48},
+  "measured_at": "2026-11-25T21:00:00Z",
+  "ahto": {"commit": "0123456789ab"},
+  "git_version": "2.52.0",
+  "repo": {"name": "golang/go", "commit": "4f55df07", "commits": 66000, "files": 15000},
+  "runs": 5,
+  "load_avg": 1.2,
+  "rows": {
+    "history_file": {
+      "median_s": 0.05, "min_s": 0.04, "max_s": 0.07,
+      "rows": 1234,
+      "command": "ahto history src/runtime/proc.go",
+      "git": {"median_s": 1.9, "min_s": 1.8, "max_s": 2.1, "command": "git log --follow --format=%H -- src/runtime/proc.go"}
+    }
+  }
+}
+```
+
+The values above are an example of the shape, not measurements.
+
+- `machine.kind` is `mac` or `server`. `label` is a generic hardware name ("Apple M4 Pro,
+  48 GB", "Cloud server, 8 vCPU, 16 GB"): never a hostname, an IP, a user name, a home path
+  or a provider plan.
+- `load_avg` is one number: the 1-minute load average at the start of the run.
+- `rows` is an object keyed by row id, so a Go template reads `rows.history_file.median_s`
+  without a loop. Each row has `median_s`, `min_s`, `max_s`, `rows` (an integer; the site
+  template formats the thousands itself), `command`, and `git` (the same numbers for the
+  plain git equivalent) or `null`.
+- `command` strings are shown on the page, so they are written as a person types them inside
+  the mirror (`git log --first-parent -- src/runtime/proc.go`): no absolute path, no
+  hostname, no IP.
+- `repos_cost` (optional) is keyed by repository name, with `bytes_on_disk` (that repo's
+  lake parquet bytes) and `peak_rss_bytes` (its first crawl). Left out when not measured.
+- The site ignores fields it does not know, shows "not measured yet" when a file is missing,
+  and does not serve `/speed/*.json` itself (it answers 404); the files are read by the
+  templates only.
+- `commits_authors_merges` also has `authors` (distinct author emails, a count only) and
+  `merges` (commits with more than one parent), added 2026-11-25 for the site's numbers.
+- Fixed row ids: `calls_by_package`, `commits_authors_merges`, `crawl_again`,
+  `crawl_first` (it also has `parquet_bytes` and `peak_rss_bytes`), `history_file`,
+  `author_commits`, `files_at_cached`, `files_at_cold`, `floor` (`query sql SELECT 1`).
+- A new field may be added in v1; a removed or renamed one is `ahto.speed/v2`.
+
+## Decided
+
+- The measuring script lives in the ahto repo and prints the JSON to stdout. Method and
+  first numbers: study 0008, section "Speed pass for the site, Mac and demo server".
+- The demo server runs it nightly at a quiet hour from a systemd timer, not after each
+  roll: the first-crawl row loads the machine for minutes. It writes `server.json.tmp`
+  and renames it over `server.json` only after a clean run, so the site never reads half a
+  file or a failed run.
+- The Mac runs the same script from launchd and copies `mac.json` to the server the way a
+  deploy reaches it (`scp` to a temporary name, then `mv`).
+- The site PR adds the `templates` matcher for `/index.html` to the site's Caddy file; the
+  backend session reloads Caddy when it deploys.
+
+## Built (2026-11-25)
+
+- `scripts/speed.sh` prints the document (method and numbers: study 0008, "Speed pass for
+  the site, Mac and demo server"). `LAKE` is required; the crawl source is remembered in
+  `<lake>/.speed-source` so a later run never downloads a second copy by mistake.
+- The first two files, measured on 2026-11-25, were copied to `/srv/ahto-site/speed/`
+  (`scp` to `.tmp`, then `mv`). Both were checked for hosts, addresses, paths and emails.
+
+- Nightly runs (added 2026-11-25):
+  - `scripts/speed-publish.sh` wraps `speed.sh`. It writes the document to a temporary file
+    in its cache folder and checks it with python3. It refuses a document when:
+    - the schema or `machine.kind` is wrong;
+    - a row other than `crawl_first` is null;
+    - a row or its git row has no median;
+    - it holds an IPv4 address, a `/Users/`, `/home/`, `/root/`, `/private/` or `/var/` path, or an `@`.
+  - After the check, a refused document leaves the old file in place. An accepted one is:
+    - with `OUT`: copied and renamed into place;
+    - with `DEST=user@host:path`: copied with `scp` to `path.tmp`, then moved with `mv` on the host.
+  - With `MAXLOAD`, it waits up to `WAIT` minutes for the 1-minute load to drop below it. If
+    the load stays high, it skips the run and keeps the last file.
+  - Tested with a stub `speed.sh`: a good document, a null median, an address in the
+    label, and a high load.
+- The demo server gets `ahto-speed.service` and `ahto-speed.timer` from
+  `scripts/demo-server.sh`:
+  - the job runs as the `ahto` user in a scratch lake in `/var/lib/ahto-speed`;
+  - the timer fires at 03:30 UTC, with up to 15 minutes of random delay;
+  - limits: `MemoryMax=5G`, a 2-hour timeout, and the system read-only except its two folders;
+  - `python3` and `time` are in the apt line;
+  - installed and started by hand on 2026-11-25.
+- On the Mac, `scripts/speed-mac-install.sh user@host` writes the launchd job
+  `dev.ahto.speed`:
+  - the job file is in `~/Library/LaunchAgents`, outside the repository, so the host never
+    reaches git;
+  - it runs at 03:00 local time, with `MAXLOAD=4` and `WAIT=150`;
+  - it crawls a local bare mirror of golang/go in `~/.cache/ahto-speed` (seeded once).
+
+## Not built yet
+
+- The Mac launchd job is written but not loaded. Loading it is a host change for the owner:
+  `scripts/speed-mac-install.sh root@<host>`.
+- The Caddy reload for the site's matcher stays with the site deploy. Until the matcher is
+  live, `/speed/*.json` is served publicly (checked 2026-11-25: 200). The content is
+  public-safe, so this is a tidiness gap, not a leak.
+- A site rsync with `--delete` must exclude `speed/`, or it removes the two files.

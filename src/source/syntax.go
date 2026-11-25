@@ -19,7 +19,7 @@ import (
 // path and commit that holds the same blob shares one copy of its nodes.
 func (s *Server) GetSyntax(ctx context.Context, req *sourcev1.GetSyntaxRequest) (*sourcev1.GetSyntaxResponse, error) {
 	return cached(ctx, s, "GetSyntax", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.GetSyntaxResponse, error) {
-		commit, err := commitArg(req.GetCommit())
+		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
 			return nil, err
 		}

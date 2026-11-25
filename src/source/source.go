@@ -12,7 +12,6 @@ package source
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -95,6 +94,9 @@ type state struct {
 	cache *lru
 	// lapses keeps whole time-lapses, the messages StreamTimeLapse sent (streams.go).
 	lapses *lru
+	// stats holds each repository's RepositoryStats for this state, by repository and month
+	// (repositories.go).
+	stats sync.Map
 }
 
 // New returns a server over the lake of s. It opens nothing until Start or the first
@@ -356,11 +358,13 @@ func grpcError(err error) error {
 	return status.Error(codes.Internal, err.Error())
 }
 
-// commitArg is a full commit id, as the rpcs whose answers never change take it.
-func commitArg(commit string) (git.OID, error) {
-	o, _, err := git.ParseOID(commit)
+// commitArg is the commit an rpc names: a full commit id, or a prefix of one commit of r
+// as git takes a short id (query.Repo.Expand). Branches and tags go through Resolve, so
+// an answer for a commit never changes.
+func commitArg(ctx context.Context, r *query.Repo, commit string) (git.OID, error) {
+	o, err := r.Expand(ctx, commit)
 	if err != nil {
-		return "", status.Error(codes.InvalidArgument, fmt.Sprintf("commit %q is not a full commit id; Resolve turns a branch, tag or HEAD into one", commit))
+		return "", grpcError(err)
 	}
 	return o, nil
 }

@@ -116,6 +116,33 @@ func Columns(table string) ([]Column, error) {
 	return out, nil
 }
 
+// TableSchema is a table and its columns.
+type TableSchema struct {
+	Name    string
+	Columns []Column
+}
+
+// Schema returns every table with its columns in Tables order, or the one table named;
+// an unknown name is an error that lists the tables.
+func Schema(table string) ([]TableSchema, error) {
+	names := Tables
+	if table != "" {
+		if _, ok := Rows[table]; !ok {
+			return nil, fmt.Errorf("no table %q; the tables are %s", table, strings.Join(Tables, ", "))
+		}
+		names = []string{table}
+	}
+	out := make([]TableSchema, 0, len(names))
+	for _, n := range names {
+		cols, err := Columns(n)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, TableSchema{Name: n, Columns: cols})
+	}
+	return out, nil
+}
+
 // Text applies the bytes rule: valid UTF-8 goes to the VARCHAR column, anything else to
 // the _raw BLOB column. Exactly one of the two is set.
 func Text(b []byte) (*string, []byte) {
