@@ -18,6 +18,17 @@ linters:
     generated: strict
     paths:
       - src/pb/ahto
+    rules:
+      # Tests write fixtures with the modes they test.
+      - path: _test\.go
+        linters: [gosec]
+      # ahto is a local tool: it reads the files its owner points it at (lake and cache).
+      - linters: [gosec]
+        text: G304
+      # Counts, line numbers, sizes and ids from git and DuckDB stay far inside the
+      # narrower type.
+      - linters: [gosec]
+        text: G115
 
 formatters:
   enable:
@@ -27,4 +38,6 @@ formatters:
       - src/pb/ahto
 
 run:
-  timeout: 5m
+  # Loading packages compiles DuckDB's cgo code; on a cold CI runner, next to vet and
+  # test, that took over 5m (2026-11-25).
+  timeout: 15m

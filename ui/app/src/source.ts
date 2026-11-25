@@ -78,6 +78,7 @@ import {
   type GetFileResponse,
   type GetTreeResponse,
   type ListHistoryResponse,
+  type ListRepositoriesResponse,
   type Repository,
   type ResolveResponse,
   type CommitSummary,
@@ -90,7 +91,7 @@ export type { ActivityBucket, CommitSummary, FileChange, FileMatch, Repository, 
 export type { FindFilesResponse, SearchResponse };
 export type { SearchGroup, SearchHit, TextRange } from "./gen/ahto/source/v1/source_pb.ts";
 export { SearchKind };
-export type { GetCommitResponse, GetFileResponse, GetTreeResponse, ListHistoryResponse, ResolveResponse };
+export type { GetCommitResponse, GetFileResponse, GetTreeResponse, ListHistoryResponse, ListRepositoriesResponse, ResolveResponse };
 export type { GetUpkeepResponse, ListAuthorsResponse, ListFoldersResponse, RunQueryResponse };
 export type { Owner } from "./gen/ahto/source/v1/source_pb.ts";
 
@@ -150,6 +151,32 @@ export function listRepositories(): Promise<Repository[]> {
   });
   return p;
 }
+
+/** A question to ListRepositories (ADR 0004): words in the name, the order (`name` when empty), the state
+ *  (`ok` or `needs_attention`, both when empty), whether each repository carries its `stats`, and the page. */
+export type RepoQuery = {
+  query?: string;
+  orderBy?: "" | "name" | "last_change" | "changes" | "size";
+  state?: "" | "ok" | "needs_attention";
+  stats?: boolean;
+  pageSize?: number;
+  pageToken?: string;
+};
+
+export const repositoriesAddress = (q: RepoQuery) =>
+  address("repositories", {
+    query: q.query?.trim(),
+    order_by: q.orderBy,
+    state: q.state,
+    stats: q.stats ? "true" : undefined,
+    page_size: q.pageSize,
+    page_token: q.pageToken,
+  });
+
+/** One page of repositories, with how many match (`totalSize`) and how many of the lake are in sync or need
+ *  attention. Never kept: a sync changes the answer. */
+export const listRepositoriesPage = async (q: RepoQuery, signal?: AbortSignal): Promise<ListRepositoriesResponse> =>
+  parse(ListRepositoriesResponseSchema, await call<JsonValue>(repositoriesAddress(q), { signal }));
 
 /** A branch, tag, HEAD ("" is HEAD) or full commit id, and a path in its tree ("" is the root),
  *  resolved once per tab until `forgetRefs`. */
@@ -394,18 +421,6 @@ export function listHistory(repo: string, commit: string, path: string, pageToke
   const p = immutable(ListHistoryResponseSchema, key);
   void p.then((h) => !h.commits.length && kept.get(key) === p && kept.delete(key), () => {});
   return p;
-}
-
-
-/** The history shown so far: every page's commits in order, and the token for the next page ("" when
- *  the last page is in). */
-export type HistoryPages = { commits: CommitSummary[]; next: string };
-
-/** `prev` with one more page after it; a commit already shown is not shown twice (a page boundary that
- *  moved under a newer snapshot). `null` starts afresh. */
-export function addHistoryPage(prev: HistoryPages | null, page: ListHistoryResponse): HistoryPages {
-  const seen = new Set(prev?.commits.map((c) => c.commit));
-  return { commits: [...(prev?.commits ?? []), ...page.commits.filter((c) => !seen.has(c.commit))], next: page.nextPageToken };
 }
 
 /** When the lake last said it does not serve StreamHistory: until then ListHistory pages answer, asked again a minute later. */

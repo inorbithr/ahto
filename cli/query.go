@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +15,7 @@ import (
 	"github.com/0x19/ahto/src/adapters"
 	"github.com/0x19/ahto/src/adapters/duckdb"
 	"github.com/0x19/ahto/src/lake"
+	"github.com/0x19/ahto/src/perf"
 	"github.com/0x19/ahto/src/query"
 )
 
@@ -94,23 +94,33 @@ func withEngine(ctx context.Context, fn func(*lake.Lake, *query.Engine) error) e
 // runSQL runs q and prints its last result.
 func runSQL(ctx context.Context, cmd *ucli.Command, q string) error {
 	return withEngine(ctx, func(_ *lake.Lake, e *query.Engine) error {
+		endSQL := perf.Span(ctx, "sql")
 		res, err := e.SQL(ctx, q)
+		endSQL()
 		if err != nil {
 			return err
 		}
-		t := table{header: res.Columns}
-		records := make([]map[string]any, 0, len(res.Rows))
-		for _, row := range res.Rows {
-			cells := make([]string, len(row))
-			rec := make(map[string]any, len(row))
-			for i, v := range row {
-				cells[i] = cell(v)
-				rec[res.Columns[i]] = v
+		defer perf.Span(ctx, "print")()
+		if !textOutput(cmd) {
+			records := make([]map[string]any, len(res.Rows))
+			for r, row := range res.Rows {
+				rec := make(map[string]any, len(row))
+				for i, v := range row {
+					rec[res.Columns[i]] = v
+				}
+				records[r] = rec
 			}
-			t.rows = append(t.rows, cells)
-			records = append(records, rec)
+			return printRecords(cmd, records, nil, table{})
 		}
-		return printRecords(cmd, records, nil, t)
+		t := newTable(len(res.Rows), res.Columns...)
+		for _, row := range res.Rows {
+			at := len(t.Cells)
+			for _, v := range row {
+				t.Cells = append(t.Cells, cell(v))
+			}
+			t.Rows = append(t.Rows, t.Cells[at:len(t.Cells):len(t.Cells)])
+		}
+		return printRecords(cmd, nil, nil, t)
 	})
 }
 
@@ -123,13 +133,13 @@ func queryExplain(ctx context.Context, cmd *ucli.Command) error {
 		if err != nil {
 			return err
 		}
-		t := table{header: []string{"OPERATOR", "ROWS", "SECONDS"}}
+		t := table{Header: []string{"OPERATOR", "ROWS", "SECONDS"}}
 		for _, op := range ops {
 			rows := "-"
 			if op.Rows >= 0 {
 				rows = fmt.Sprint(op.Rows)
 			}
-			t.rows = append(t.rows, []string{strings.Repeat("  ", op.Depth) + op.Name, rows, strconv.FormatFloat(op.Seconds, 'f', 6, 64)})
+			t.Rows = append(t.Rows, []string{strings.Repeat("  ", op.Depth) + op.Name, rows, strconv.FormatFloat(op.Seconds, 'f', 6, 64)})
 		}
 		return printRecords(cmd, ops, nil, t)
 	})
@@ -147,23 +157,16 @@ func querySchema(_ context.Context, cmd *ucli.Command) error {
 	if cmd.Args().Len() > 1 {
 		return errors.New("query schema takes at most one table")
 	}
-	tables := lake.Tables
-	if name := cmd.Args().First(); name != "" {
-		if !slices.Contains(lake.Tables, name) {
-			return fmt.Errorf("no table %q; the tables are %s", name, strings.Join(lake.Tables, ", "))
-		}
-		tables = []string{name}
+	tables, err := lake.Schema(cmd.Args().First())
+	if err != nil {
+		return err
 	}
 	docs := []columnDoc{}
-	t := table{header: []string{"TABLE", "COLUMN", "TYPE", "DESCRIPTION"}}
-	for _, name := range tables {
-		cols, err := lake.Columns(name)
-		if err != nil {
-			return err
-		}
-		for _, c := range cols {
-			docs = append(docs, columnDoc{Table: name, Column: c.Name, Type: c.Type, Description: c.Doc})
-			t.rows = append(t.rows, []string{name, c.Name, c.Type, c.Doc})
+	t := table{Header: []string{"TABLE", "COLUMN", "TYPE", "DESCRIPTION"}}
+	for _, ts := range tables {
+		for _, c := range ts.Columns {
+			docs = append(docs, columnDoc{Table: ts.Name, Column: c.Name, Type: c.Type, Description: c.Doc})
+			t.Rows = append(t.Rows, []string{ts.Name, c.Name, c.Type, c.Doc})
 		}
 	}
 	return printRecords(cmd, docs, nil, t)
@@ -199,10 +202,24 @@ func cell(v any) string {
 	switch x := v.(type) {
 	case nil:
 		return "NULL"
+	case string:
+		return x
 	case []byte:
-		return fmt.Sprintf("%q", x)
+		return strconv.Quote(string(x))
 	case time.Time:
 		return x.UTC().Format(time.RFC3339Nano)
+	case bool:
+		return strconv.FormatBool(x)
+	case int64:
+		return strconv.FormatInt(x, 10)
+	case int32:
+		return strconv.FormatInt(int64(x), 10)
+	case int:
+		return strconv.Itoa(x)
+	case uint64:
+		return strconv.FormatUint(x, 10)
+	case float64:
+		return strconv.FormatFloat(x, 'g', -1, 64)
 	}
 	return fmt.Sprint(v)
 }
@@ -214,9 +231,9 @@ func queryTables(ctx context.Context, cmd *ucli.Command) error {
 	}
 	defer func() { _ = l.Close() }()
 	tables := query.Tables(l.Current())
-	t := table{header: []string{"TABLE", "FILES", "ROWS", "BYTES"}}
+	t := table{Header: []string{"TABLE", "FILES", "ROWS", "BYTES"}}
 	for _, tb := range tables {
-		t.rows = append(t.rows, []string{tb.Name, fmt.Sprint(tb.Files), fmt.Sprint(tb.Rows), fmt.Sprint(tb.Bytes)})
+		t.Rows = append(t.Rows, []string{tb.Name, fmt.Sprint(tb.Files), fmt.Sprint(tb.Rows), fmt.Sprint(tb.Bytes)})
 	}
 	return printRecords(cmd, tables, nil, t)
 }

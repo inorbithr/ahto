@@ -3534,3 +3534,58 @@ move into Settings.
     - Code findings link to the file at their line (`blobHref` takes a line). Vulnerable-package bars label a repeated name with its version, which fixes a duplicate React key.
   - Server gaps sent to the ahto agent, not patched in the UI: code findings come with an empty `rule` and `direct: true`; Folders and Files count only the loaded page (50 of 7,706 dangerous calls) until ListFindings has a path facet. The two advisories behind the 10 dependency findings have no CVSS yet, so the likelihood map draws 0 of 2 and says so.
   - Tested: on the commit's own tree tsc is clean and 236 of 236 tests pass (folderOf, folderCounts, valueCounts, kindCounts, gradedCount, codeCheck). The probe sec57.mjs ran on :8095 against the demo API, on the Overview and on Findings for every kind, secrets and dangerous calls, in dark at 1440 and light at 390: no fingerprints, no addresses, no page errors, no horizontal overflow. One HTTP 500 seen once on the all-kinds page did not come back in two reruns with response logging.
+- 2026-11-25, chunk 61 (owner, about #/code: "consider there are thousands of repositories here... we are lacking search pagination", "I cannot unselect boxes", "selected dialog on the right is open immediately", and it is "missing hide close like … security has in top right corner"). What changed on the Repositories board (`LakeRepos` in views/lake.tsx):
+  - **Selection.** Nothing is selected at first; before, the first row was picked by default. A second click on the row, Escape (unless a dialog is open) or the inspector's X closes it. The inspector has the workbench's "Inspector" head with an X, both in the right panel and in the section below the table on narrow screens.
+  - **Search and paging.** A "Find a repository" field matches every word in the repository's name (`repoMatches` in lake-data.ts). Escape in the field clears it. The board shows 50 rows at a time (`REPO_PAGE`), with "Showing 50 of N" and a "Show 50 more" button. A new search, filter or sort starts again at the first page.
+  - **What is client-side, honestly.** All of this runs over the list the server sends. `ListRepositoriesRequest` is empty: no query, page_size, page_token or total. `readLake` still makes five calls per repository: CommitOf HEAD, GetActivity, ListAuthors, GetFileSummary and ListHistory. I asked the ahto session (64c5d108) for three things, and built no workaround meanwhile:
+    - query, page_size, page_token, order_by and state on `ListRepositories`;
+    - next_page_token, total_size and counts per state in its response;
+    - the board's per-row stats with each repository, or a batch call.
+  - **One close button.** `CloseButton` in parts.tsx is now the X for the Repositories inspector, the add-repository dialog and the add-function dialog. Two copies are left to fold: the workbench inspector's X (workbench.tsx, which has uncommitted work by someone else) and the advisory dialog's X (security-advisories.tsx, owned by the Security chunk).
+  - **Tested.**
+    - tsc 0; 239 tests pass, 3 of them new (test/repo-list.test.ts).
+    - Headless Chrome on :8095 (the public demo), at 1440 dark and 390 light: nothing selected at first; a pick opens the inspector; a second click, Escape and the X each close it; the search narrows the rows. No emails, no IP addresses, overflow 0, no console errors.
+    - A 1,500-repository test fixture (made-up scale.test names, injected by the test script only): 50 rows with "Showing 50 of 1,500", then 100 after "Show 50 more", and a two-word search finds the 2 matching rows.
+- 2026-11-25, chunk 63 (owner, about the public demo: "demo cannot create new functions that should be disabled", "this is horrible title and on demo, add repository should be disabled right?", "it is weird that outline is here instead of on the right side upper really", and the Functions inspector "cannot be removed"):
+  - **Read-only from the server, not a hostname check.** GetInfo now lists `denied_rpcs`, the full proto names the gateway refuses (ahto 7622239, live on demo.ahto.dev since 2026-11-25 20:22Z). `RPC`, `READ_ONLY` and `allowedBy` are in api.ts; `useAllowed(rpc)` and `ReadOnly` (a wrapper that carries the hover line) are in notifications.tsx. An older server that does not send the list allows everything, so a local ahto is unchanged.
+  - **What turns off.** Add repository (Home and Repositories), Sync, Remove and the sync schedule (Repositories inspector and Settings), Add function, Remove function and Run in Try it. Each control stays visible, disabled, with "This ahto is read-only: it does not take changes." on hover; Try it also says that runs are off there and to run ahto on your own machine.
+  - **Home's title** is now "Home".
+  - **Outline** moved to the top of the file inspector, above the file's facts.
+  - **Functions inspector** is closed at first and closes with Escape, its X or a second click on the row. Its head is `InspectorHead` in parts.tsx, shared with the Repositories inspector. The function detail's redesign (helpers, how-tos) is the next chunk.
+  - **Tested.**
+    - tsc 0; 235 of 235 UI tests on this branch's tree, 3 new (test/read-only.test.ts).
+    - Headless Chrome on :8095 against demo.ahto.dev at 1440 and 390, dark and light, once with the live server and once with a simulated list: every named write is off with its hover line, the Functions inspector starts closed and Escape closes it, the Outline sits at the top of the inspector at 1440; no page errors.
+- 2026-11-25, chunk 64. The owner asked (verbatim): "ListRepositories has no search or paging, and the UI makes five calls per repository. With thousands of repositories that breaks … we should in general have one source of the truth for paging where we can". This follows chunk 61, which did search and paging in the browser over the full list.
+  - **Found.**
+    - ahto 53872e0 gives every list RPC one paging rule (ADR 0004): `page_size` and `page_token` in, `next_page_token` and `total_size` out.
+    - On ListRepositories the same commit adds `query`, `order_by` (`name`, `last_change`, `changes`, `size`), `state` (`ok`, `needs_attention`) and `stats`. Each repository then carries its summary: head commit, changes per month, changes, people, top people, files, bytes, last change and last sync error. The response counts `ok_count` and `needs_attention_count` over the whole query, whatever `state` is.
+    - ahto b8bf302 adds `totals` (a `LakeTotals`).
+    - Both commits are on ahto's main and not pushed yet (2026-11-25, 64c5d108).
+    - The UI had three pagers:
+      - `useMore` and `MoreFooter` in security-advisories.tsx;
+      - `HistoryPages` and `addHistoryPage` in source.ts;
+      - the board's own slice of `REPO_PAGE` rows.
+    - The typing delay for search lived only in search.tsx, so the board could not reuse it.
+  - **Decided.**
+    - The board asks the server for one page at a time and never loads the full list.
+    - The browser keeps only the pages it has loaded, and drops a repeated row by its name. A repository added between two pages shifts the rest down by one, so the next page can repeat a row.
+    - The chips count from the server's counts. A lake older than this board sends no counts; it then shows its page as All.
+    - No fallback to the five calls per repository.
+  - **Built.**
+    - `src/paging.ts` holds the one pager: `useMore(key, first, firstNext, page, id?)`, plus `addPage` and `Page`. `MoreFooter` ("Showing N of M", "Load N more") and `useDebounced` are in parts.tsx.
+    - The board, Findings, Dependencies, Advisories and the code history all use the one pager. `HistoryPages`, `addHistoryPage`, `repoMatches` and search.tsx's own debounce are gone.
+    - `listRepositoriesPage(RepoQuery)` and `repositoriesAddress` are in source.ts. `LakeRepos` sends `query` (debounced 200 ms), `order_by`, `state`, `stats` and `page_size` 50. "Load more" sends `page_token`.
+    - `repoLineOf` in lake-data.ts turns a Repository with stats into a board row:
+      - with no snapshot yet, the row is "Not read yet" and says whether the first sync is running or failed, with the error;
+      - a failed sync over a good snapshot keeps its numbers and shows the error;
+      - a repository sent with no stats reads "Needs a newer ahto".
+    - The picked repository's inspector still reads that one repository in full (`loadRepoLake`), only when it is picked.
+  - **Still on the old path.** `useLake` (five calls per repository) still feeds Home, the status bar, Settings, the app's empty-lake check, search and the lens picker. They move to `totals` and the paged list once the generated `source_pb.ts` has `LakeTotals`, which was asked of the ahto session. The table scrolls sideways inside its box at 390 px, as before.
+  - **Behaviour to know.** Going back to a search or filter you already opened shows the pages loaded for it before, because the pager keeps rows per view.
+  - **Tested.**
+    - tsc 0 and 237 of 237 UI tests pass on this branch's tree with main merged in, 5 of them in test/repo-list.test.ts.
+    - Headless Chrome on :8091 against a local ahto at 53872e0 + b8bf302 (five repositories), with the page size briefly set to 2 to see the paging:
+      - first page 2 of 5, then Load more sent `page_token` and showed 4;
+      - "go" gave 2 of 3, "go ex" gave 1, a nonsense word gave none, and clearing the search brought all 5 back;
+      - Needs attention sent `state=needs_attention`, In sync sent `state=ok`, and name and size sorting sent `order_by`.
+    - Screenshots at 1440 and 390, dark and light, showed no page errors and no emails.

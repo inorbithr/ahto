@@ -37,7 +37,7 @@ func cvss3(vector string) (score float64, ok bool) {
 	c, ok5 := cia[m["C"]]
 	i, ok6 := cia[m["I"]]
 	a, ok7 := cia[m["A"]]
-	if !(ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7) {
+	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 || !ok7 {
 		return 0, false
 	}
 	iss := 1 - (1-c)*(1-i)*(1-a)

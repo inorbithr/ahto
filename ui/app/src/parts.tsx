@@ -4,8 +4,9 @@
 // button follows sdk ui/src/app.tsx (not exported there).
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Keys } from "@inorbithr/ui/frame/context-menu";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, X } from "lucide-react";
 import { hintParts, initials } from "./format.ts";
+import type { MoreState } from "./paging.ts";
 import { Component, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ErrorInfo, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 
 /** Whether a CSS media query matches now, kept current. `WIDE` is Tailwind's xl, where the workbench shows its
@@ -20,6 +21,16 @@ export function useMedia(query: string) {
     },
     () => matchMedia(query).matches,
   );
+}
+
+/** What was typed, `ms` after the typing stops (search boxes: one request per pause, not per key). */
+export function useDebounced(text: string, ms = 200) {
+  const [v, setV] = useState(text);
+  useEffect(() => {
+    const t = setTimeout(() => setV(text), ms);
+    return () => clearTimeout(t);
+  }, [text, ms]);
+  return v;
 }
 
 /** An element's content size, kept current with a ResizeObserver. Give `ref` to the element; `el` is it once
@@ -122,6 +133,70 @@ export const headerButton =
 /** An outlined small button, the look of the Mac's Button variant="outline" size="sm". */
 export const outlineButton =
   "bg-background hover:bg-accent hover:text-accent-foreground ring-ring inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border px-3 text-[13px] font-medium shadow-xs outline-none transition-colors focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50 [&>svg]:size-3.5";
+
+/** A list's footer for the one pager (paging.ts): "Showing X of Y" when the total is known, the next page's
+ *  button (`size` rows a page when known) and why the last page failed. Nothing when the list is all in. */
+export function MoreFooter({ m, shown, total, size, unit = "" }: { m: MoreState; shown?: number; total?: number; size?: number; unit?: string }) {
+  const counted = shown !== undefined && total !== undefined && total > shown;
+  if (!m.next && !m.error && !counted) return null;
+  const left = total !== undefined && shown !== undefined ? total - shown : undefined;
+  const n = size !== undefined && left !== undefined && left > 0 ? Math.min(size, left) : size;
+  return (
+    <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 border-t px-3.5 py-2.5 text-[12.5px]">
+      {counted ? (
+        <span className="text-muted-foreground tabular-nums">
+          Showing {shown.toLocaleString("en")} of {total.toLocaleString("en")}
+          {unit ? ` ${unit}` : ""}
+        </span>
+      ) : null}
+      {m.error ? <span className="text-destructive">Could not load more: {m.error}</span> : null}
+      {m.next ? (
+        <button type="button" disabled={m.busy} onClick={m.more} className={outlineButton}>
+          {m.busy ? "Loading…" : n ? `Load ${n.toLocaleString("en")} more` : "Load more"}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/** The X in a panel's or a dialog's top-right corner: the workbench inspector's (views/workbench.tsx),
+ *  the Repositories inspector's and the add dialog's (views/lake.tsx). `label` says what it closes. */
+export function CloseButton({ onClick, label = "Close", title, disabled }: { onClick: () => void; label?: string; title?: string; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title={title}
+      aria-label={label}
+      className="text-muted-foreground hover:bg-accent hover:text-foreground flex size-7 shrink-0 items-center justify-center rounded-md transition-colors disabled:opacity-50"
+    >
+      <X className="size-4" />
+    </button>
+  );
+}
+
+/** The sticky head of a page's own inspector, the one a picked row opens (Repositories, Functions): its
+ *  name and the X. Escape closes it too, unless a dialog or a text box has the key. */
+export function InspectorHead({ title = "Inspector", onClose }: { title?: string; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      if (document.querySelector("[role=dialog][aria-modal]")) return;
+      onClose();
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div className="bg-card sticky top-0 z-10 flex h-10 shrink-0 items-center justify-between border-b pr-2 pl-4">
+      <span className={EYEBROW}>{title}</span>
+      <CloseButton onClick={onClose} label={`Close the ${title.toLowerCase()}`} title="Close (Esc)" />
+    </div>
+  );
+}
 
 /** The filled small button: white on the dark page, dark on the light one (the design's `.btn.pri`). */
 export const primaryButton =

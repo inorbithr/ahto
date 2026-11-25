@@ -2,9 +2,7 @@ package source
 
 import (
 	"context"
-	"encoding/base64"
 	"slices"
-	"strconv"
 	"strings"
 
 	"google.golang.org/grpc"
@@ -94,14 +92,7 @@ func (x *Security) SyncAdvisories(req *securityv1.SyncAdvisoriesRequest, stream 
 }
 
 func (x *Security) SearchAdvisories(ctx context.Context, req *securityv1.SearchAdvisoriesRequest) (*securityv1.SearchAdvisoriesResponse, error) {
-	size := int(req.GetPageSize())
-	switch {
-	case size == 0:
-		size = 50
-	case size < 0 || size > 200:
-		return nil, status.Errorf(codes.InvalidArgument, "page_size %d is not 1 to 200", size)
-	}
-	offset, err := pageOffset(req.GetPageToken())
+	size, offset, err := pageArgs(req.GetPageSize(), req.GetPageToken(), 50, 200)
 	if err != nil {
 		return nil, err
 	}
@@ -137,24 +128,8 @@ func (x *Security) SearchAdvisories(ctx context.Context, req *securityv1.SearchA
 	for i := range page.Advisories {
 		out.Advisories = append(out.Advisories, advisoryMsg(&page.Advisories[i]))
 	}
-	if next := offset + len(page.Advisories); int64(next) < page.Total {
-		out.NextPageToken = base64.RawURLEncoding.EncodeToString([]byte("o" + strconv.Itoa(next)))
-	}
+	out.NextPageToken = nextToken(offset, len(page.Advisories), int(page.Total))
 	return out, nil
-}
-
-// pageOffset reads a next_page_token: the offset of the next page, opaque to clients.
-func pageOffset(token string) (int, error) {
-	if token == "" {
-		return 0, nil
-	}
-	b, err := base64.RawURLEncoding.DecodeString(token)
-	if err == nil && len(b) > 1 && b[0] == 'o' {
-		if n, err := strconv.Atoi(string(b[1:])); err == nil && n >= 0 {
-			return n, nil
-		}
-	}
-	return 0, status.Error(codes.InvalidArgument, "page_token is not one this server gave")
 }
 
 func (x *Security) GetAdvisory(ctx context.Context, req *securityv1.GetAdvisoryRequest) (*securityv1.GetAdvisoryResponse, error) {

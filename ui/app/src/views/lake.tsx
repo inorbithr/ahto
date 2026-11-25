@@ -17,6 +17,7 @@ import {
   Layers,
   LoaderCircle,
   Plus,
+  Search,
   Shapes,
   ShieldCheck,
   X,
@@ -32,7 +33,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { serverText, useLoad } from "../api.ts";
+import { RPC, READ_ONLY, serverText, useLoad } from "../api.ts";
 import { keepOpen } from "../watch.ts";
 import { BrowseButton, FolderBrowser } from "./folders.tsx";
 import { whenText } from "../format.ts";
@@ -87,18 +88,30 @@ import {
   totalsOf,
   troubleOf,
   type RepoLake,
+  repoLineOf,
+  type RepoLine,
 } from "../lake-data.ts";
-import { useNotifications } from "../notifications.tsx";
+import {
+  listRepositoriesPage,
+  type RepoQuery,
+  type Repository,
+} from "../source.ts";
+import { useMore } from "../paging.ts";
+import { ReadOnly, useAllowed, useNotifications } from "../notifications.tsx";
 import {
   Avatar,
+  CloseButton,
+  InspectorHead,
   CopyButton,
   Dot,
   EYEBROW,
+  MoreFooter,
   Note,
   outlineButton,
   primaryButton,
   Seg,
   Switch,
+  useDebounced,
   useMedia,
   WIDE,
 } from "../parts.tsx";
@@ -547,7 +560,10 @@ const jobsOf = (all: SyncJob[] | null, repo: string, id = "") =>
   (all ?? []).filter((j) => (id && j.repo === id) || j.repoName === repo);
 
 /** The job running for a repository: from the job list once it is in, else the one the lake listed with it. */
-const activeJob = (all: Jobs, r: RepoLake): SyncJob | undefined =>
+const activeJob = (
+  all: Jobs,
+  r: { repo: string; sync?: RepoSync },
+): SyncJob | undefined =>
   all.jobs
     ? jobsOf(all.jobs, r.repo, r.sync?.id).find(jobActive)
     : jobActive(r.sync?.job)
@@ -731,7 +747,8 @@ function AddRepositoryDialog({ start }: { start: string }) {
     allBranches: branches === "all",
     intervalSeconds: keep ? interval : 0,
   };
-  const blocked = !req.url || relative || (kind === "folder" && place.remote);
+  const canAdd = useAllowed(RPC.addRepository);
+  const blocked = !canAdd || !req.url || relative || (kind === "folder" && place.remote);
   const add = () => {
     if (blocked || sending) return;
     setSending(true);
@@ -765,14 +782,7 @@ function AddRepositoryDialog({ start }: { start: string }) {
       >
         <div className="flex items-center justify-between border-b px-5 py-3.5">
           <h2 className="text-[15px] font-semibold">Add a repository</h2>
-          <button
-            type="button"
-            onClick={closeAdd}
-            aria-label="Close"
-            className="text-muted-foreground hover:bg-accent hover:text-foreground flex size-7 items-center justify-center rounded-md"
-          >
-            <X className="size-4" />
-          </button>
+          <CloseButton onClick={closeAdd} />
         </div>
         {jobId ? (
           <div className="flex flex-col gap-4 px-5 py-5">
@@ -1027,6 +1037,7 @@ function AddRepositoryDialog({ start }: { start: string }) {
         <div className="flex items-center justify-end gap-2 border-t px-5 py-3.5">
           {!jobId ? (
             <>
+              {canAdd ? null : <span className="text-muted-foreground mr-auto text-[12px]">{READ_ONLY}</span>}
               <button type="button" onClick={closeAdd} className={BTN}>
                 Cancel
               </button>
@@ -1136,7 +1147,16 @@ export function Faces({
 }
 
 /** A repository's state: syncing now, not readable, its last sync failed, or read and in the lake. */
-export function RepoState({ r, job }: { r: RepoLake; job?: SyncJob }) {
+export function RepoState({
+  r,
+  job,
+}: {
+  r: Pick<RepoLake, "error" | "outdated" | "sync"> & {
+    syncError?: string;
+    unread?: boolean;
+  };
+  job?: SyncJob;
+}) {
   const trouble = troubleOf(r);
   return job ? (
     <span
@@ -1155,10 +1175,10 @@ export function RepoState({ r, job }: { r: RepoLake; job?: SyncJob }) {
     >
       <Dot tone={trouble.tone} className="size-1.5" /> {trouble.title}
     </span>
-  ) : r.sync?.lastStatus === "failed" ? (
+  ) : r.syncError || r.sync?.lastStatus === "failed" ? (
     <span
       className="text-warning flex items-center gap-1.5 text-[12px]"
-      title="The lake still holds what the last good sync read."
+      title={`${r.syncError ? r.syncError.replace(/\.?$/, ". ") : ""}The lake still holds what the last good sync read.`}
     >
       <Dot tone="warn" className="size-1.5" /> Last sync failed
     </span>
@@ -1170,7 +1190,7 @@ export function RepoState({ r, job }: { r: RepoLake; job?: SyncJob }) {
 }
 
 /** "github.com · master · 7f05d21". */
-export const whereText = (r: RepoLake) =>
+export const whereText = (r: Pick<RepoLake, "repo" | "branch" | "commit">) =>
   [
     hostOf(r.repo),
     shortRef(r.branch) || "no branch",
@@ -1183,46 +1203,93 @@ export const whereText = (r: RepoLake) =>
 
 type Filter = "all" | "ok" | "bad";
 type Sort = "last" | "name" | "changes" | "size";
-const SORTS: Record<Sort, [string, (a: RepoLake, b: RepoLake) => number]> = {
-  last: [
-    "last change",
-    (a, b) => (b.latest[0]?.time ?? 0) - (a.latest[0]?.time ?? 0),
-  ],
-  name: ["name", (a, b) => shortName(a.repo).localeCompare(shortName(b.repo))],
-  changes: ["changes", (a, b) => commitsIn(b.months) - commitsIn(a.months)],
-  size: ["size", (a, b) => b.bytes - a.bytes],
+/** The board's sorts and filters as ListRepositories' order_by and state (ADR 0004): the server sorts and
+ *  filters every repository, the board only shows pages of the answer. */
+const SORTS: Record<Sort, [string, NonNullable<RepoQuery["orderBy"]>]> = {
+  last: ["last change", "last_change"],
+  name: ["name", "name"],
+  changes: ["changes", "changes"],
+  size: ["size", "size"],
 };
+const STATES: Record<Filter, NonNullable<RepoQuery["state"]>> = {
+  all: "",
+  ok: "ok",
+  bad: "needs_attention",
+};
+/** Rows per page of the board. */
+export const REPO_PAGE = 50;
 
-/** The design's Repositories board: every repository in the lake as a table, with an inspector. */
+/** The design's Repositories board: the lake's repositories as a table, read a page at a time with their
+ *  stats (one ListRepositories call per page), searched, sorted and filtered by the server, with an
+ *  inspector for the one picked. */
 export function LakeRepos() {
-  const lake = useLake();
+  const canAdd = useAllowed(RPC.addRepository);
   useCodeReload();
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("last");
   const [picked, setPicked] = useState<string | null>(null);
-  const all = lake.data;
-  const rows = useMemo(
-    () =>
-      (all ?? [])
-        .filter((r) => filter === "all" || (filter === "bad") === !!r.error)
-        .sort(SORTS[sort][1]),
-    [all, filter, sort],
+  const [q, setQ] = useState("");
+  const query = useDebounced(q.trim());
+  const ask: RepoQuery = {
+    query,
+    orderBy: SORTS[sort][1],
+    state: STATES[filter],
+    stats: true,
+    pageSize: REPO_PAGE,
+  };
+  const view = `${query}\u0000${filter}\u0000${sort}`;
+  const first = useSourceLoad(
+    (signal) => listRepositoriesPage(ask, signal),
+    `repos\u0000${view}`,
   );
-  const selected = rows.find((r) => r.repo === picked) ?? rows[0];
-  const bad = all?.filter((r) => r.error).length ?? 0;
+  const page = first.data;
+  // The pages after the first; a new search, filter or sort starts again from its own first page.
+  const m = useMore(
+    view,
+    page?.repositories,
+    page?.nextPageToken ?? "",
+    (t) =>
+      listRepositoriesPage({ ...ask, pageToken: t }).then((r) => ({
+        rows: r.repositories,
+        next: r.nextPageToken,
+      })),
+    (r) => r.name,
+  );
+  const repos = page ? m.rows : null;
+  const rows = useMemo(() => repos?.map(repoLineOf) ?? null, [repos]);
+  // How many in each state, whatever the filter: the chips' counts. A lake older than the board sends
+  // none, and its page is then every repository.
+  const counted = !!page && page.okCount + page.needsAttentionCount > 0n;
+  const ok = counted ? Number(page.okCount) : undefined;
+  const bad = counted ? Number(page.needsAttentionCount) : undefined;
+  const total = page ? Number(page.totalSize) || page.repositories.length : 0;
+  // Nothing is selected until the person picks a row; picking it again, Escape or the inspector's X
+  // closes it. The inspector reads the picked repository in full.
+  const selected = picked
+    ? repos?.find((r) => r.name === picked)
+    : undefined;
+  const close = useCallback(() => setPicked(null), []);
   const jobs = useJobs();
   // Sync now, the schedule and Remove live in the inspector; where the workbench hides it (below xl) it is
   // shown under the table instead, and picking a row brings it into view.
   const wide = useMedia(WIDE);
   const pick = (repo: string) => {
-    setPicked(repo);
-    if (!wide)
+    const on = picked !== repo;
+    setPicked(on ? repo : null);
+    if (on && !wide)
       requestAnimationFrame(() =>
         document
           .getElementById("repo-inspector")
           ?.scrollIntoView({ block: "start", behavior: "smooth" }),
       );
   };
+  const inspector = selected ? (
+    <>
+      <InspectorHead onClose={close} />
+      <PickedRepo key={selected.name} r={selected} />
+    </>
+  ) : null;
+  const empty = !!page && !counted && !total && !query && filter === "all";
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-6 py-7">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -1235,15 +1302,17 @@ export function LakeRepos() {
             Every repository ahto keeps in this lake, with its whole history.
           </p>
         </div>
-        <button type="button" onClick={() => openAdd()} className={BTN_PRI}>
-          <Plus /> Add repository
-        </button>
+        <ReadOnly off={!canAdd}>
+          <button type="button" disabled={!canAdd} onClick={() => openAdd()} className={BTN_PRI}>
+            <Plus /> Add repository
+          </button>
+        </ReadOnly>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {(
           [
-            ["all", "All", all?.length],
-            ["ok", "In sync", all ? all.length - bad : undefined],
+            ["all", "All", counted ? ok! + bad! : page ? total : undefined],
+            ["ok", "In sync", ok],
             ["bad", "Needs attention", bad],
           ] as [Filter, string, number | undefined][]
         ).map(([id, text, n]) => (
@@ -1256,11 +1325,32 @@ export function LakeRepos() {
           >
             {text}
             {n !== undefined ? (
-              <span className="font-mono text-[11px] opacity-70">{n}</span>
+              <span className="font-mono text-[11px] opacity-70">
+                {n.toLocaleString("en")}
+              </span>
             ) : null}
           </button>
         ))}
-        <label className="text-muted-foreground relative ml-auto flex items-center text-[12.5px]">
+        <label className="text-muted-foreground relative order-first flex w-full min-w-0 items-center text-[12.5px] sm:order-none sm:ml-auto sm:w-auto">
+          <span className="sr-only">Find a repository by name</span>
+          <Search className="pointer-events-none absolute left-2.5 size-3.5" />
+          <input
+            type="search"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && q) {
+                e.preventDefault();
+                setQ("");
+              }
+            }}
+            placeholder="Find a repository"
+            spellCheck={false}
+            autoComplete="off"
+            className="bg-background hover:border-foreground/25 focus:border-foreground/40 text-foreground h-8 w-full min-w-0 rounded-full sm:h-7 sm:w-52 border pr-3 pl-7 outline-none"
+          />
+        </label>
+        <label className="text-muted-foreground relative flex items-center text-[12.5px]">
           <span className="sr-only">Sort by</span>
           <select
             value={sort}
@@ -1276,12 +1366,15 @@ export function LakeRepos() {
           <ChevronDown className="pointer-events-none absolute right-2.5 size-3.5" />
         </label>
       </div>
-      {lake.error ? (
-        <Note>The lake did not answer: {lake.error}</Note>
-      ) : !all ? (
-        <LakeLoading />
+      {first.error && !page ? (
+        <Note>The lake did not answer: {first.error}</Note>
+      ) : !rows ? (
+        <Note>Reading the lake…</Note>
       ) : (
-        <div className="bg-card overflow-x-auto rounded-xl border">
+        <div
+          className="bg-card overflow-x-auto rounded-xl border"
+          aria-busy={first.loading}
+        >
           <table className="w-full min-w-[860px] text-left text-[13px]">
             <thead className="text-muted-foreground border-b text-[11.5px]">
               <tr className="[&>th]:px-3 [&>th]:py-2.5 [&>th]:font-medium">
@@ -1301,7 +1394,7 @@ export function LakeRepos() {
                   key={r.repo}
                   r={r}
                   job={activeJob(jobs, r)}
-                  selected={r === selected}
+                  selected={r.repo === picked}
                   onPick={() => pick(r.repo)}
                 />
               ))}
@@ -1311,13 +1404,15 @@ export function LakeRepos() {
                     colSpan={8}
                     className="text-muted-foreground px-4 py-6 text-center"
                   >
-                    {all.length
-                      ? "No repository is in this state."
-                      : "The lake holds no repository yet."}
+                    {empty
+                      ? "The lake holds no repository yet."
+                      : query
+                        ? `No repository${filter === "all" ? "" : " in this state"} matches “${query}”.`
+                        : "No repository is in this state."}
                   </td>
                 </tr>
               ) : null}
-              <tr>
+              {canAdd ? <tr>
                 <td colSpan={8} className="p-2">
                   <button
                     type="button"
@@ -1328,9 +1423,16 @@ export function LakeRepos() {
                     URL or a folder
                   </button>
                 </td>
-              </tr>
+              </tr> : null}
             </tbody>
           </table>
+          <MoreFooter
+            m={m}
+            shown={rows.length}
+            total={total}
+            size={REPO_PAGE}
+            unit="repositories"
+          />
         </div>
       )}
       <p className="text-muted-foreground text-[12px]">
@@ -1340,19 +1442,29 @@ export function LakeRepos() {
       </p>
       {selected ? (
         wide ? (
-          <RightPanel>
-            <RepoInspector key={selected.repo} r={selected} />
-          </RightPanel>
+          <RightPanel>{inspector}</RightPanel>
         ) : (
           <section
             id="repo-inspector"
-            aria-label={`Selected: ${shortName(selected.repo)}`}
+            aria-label={`Selected: ${shortName(selected.name)}`}
             className="bg-card scroll-mt-20 overflow-hidden rounded-xl border"
           >
-            <RepoInspector key={selected.repo} r={selected} />
+            {inspector}
           </section>
         )
       ) : null}
+    </div>
+  );
+}
+
+/** The picked repository read in full (its months, people, files and latest changes) for the inspector. */
+function PickedRepo({ r }: { r: Repository }) {
+  const lake = useSourceLoad(() => loadRepoLake(r), `repo\u0000${r.name}`);
+  return lake.data ? (
+    <RepoInspector r={lake.data} />
+  ) : (
+    <div className="text-muted-foreground p-4 text-[13px]" role="status">
+      {lake.error ? `The lake did not answer: ${lake.error}` : "Reading the repository…"}
     </div>
   );
 }
@@ -1363,13 +1475,12 @@ function RepoRow({
   selected,
   onPick,
 }: {
-  r: RepoLake;
+  r: RepoLine;
   job?: SyncJob;
   selected: boolean;
   onPick: () => void;
 }) {
-  const last = r.latest[0];
-  const people = r.people ?? [];
+  const read = !r.error;
   return (
     <tr
       onClick={onPick}
@@ -1388,36 +1499,29 @@ function RepoRow({
           {whereText(r)}
         </div>
       </td>
-      <td>
-        {r.months.length ? (
-          <Spark values={r.months.slice(-36).map((m) => m.commits)} />
-        ) : null}
-      </td>
+      <td>{r.monthly.length ? <Spark values={r.monthly} /> : null}</td>
       <td className="text-right font-mono">
-        {r.error ? "–" : commitsIn(r.months).toLocaleString("en")}
+        {read ? r.changes.toLocaleString("en") : "–"}
       </td>
       <td>
-        {r.people ? (
-          <Faces
-            names={people.slice(0, 3).map((p) => p.name)}
-            total={people.length}
-          />
+        {read ? (
+          <Faces names={r.topPeople} total={r.people} />
         ) : (
           <span className="text-muted-foreground">–</span>
         )}
       </td>
       <td className="text-right font-mono">
-        {r.error ? "–" : r.filesTotal.toLocaleString("en")}
+        {read ? r.files.toLocaleString("en") : "–"}
       </td>
       <td className="text-right font-mono">
-        {r.error ? "–" : bytesText(r.bytes)}
+        {read ? bytesText(r.bytes) : "–"}
       </td>
       <td>
-        {last ? (
+        {r.last ? (
           <>
-            <div>{dayText(last.time)}</div>
+            <div>{dayText(r.last.time)}</div>
             <div className="text-muted-foreground text-[11.5px]">
-              {last.author}
+              {r.last.author}
             </div>
           </>
         ) : (
@@ -1466,6 +1570,9 @@ function RepoInspector({ r }: { r: RepoLake }) {
   const id = sync?.id || r.repo;
   const now = useNow(active ? 1000 : 30_000);
 
+  const canSync = useAllowed(RPC.syncRepository);
+  const canSchedule = useAllowed(RPC.setSyncSchedule);
+  const canRemove = useAllowed(RPC.removeRepository);
   const [asking, setAsking] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const syncNow = () => {
@@ -1529,14 +1636,16 @@ function RepoInspector({ r }: { r: RepoLake }) {
           <a href={overviewOf(r.repo)} className={BTN_PRI}>
             Open
           </a>
-          <button
-            type="button"
-            onClick={syncNow}
-            disabled={!!active || asking}
-            className={BTN}
-          >
-            {active ? "Syncing…" : asking ? "Asking…" : "Sync now"}
-          </button>
+          <ReadOnly off={!canSync}>
+            <button
+              type="button"
+              onClick={syncNow}
+              disabled={!canSync || !!active || asking}
+              className={BTN}
+            >
+              {active ? "Syncing…" : asking ? "Asking…" : "Sync now"}
+            </button>
+          </ReadOnly>
         </div>
         {syncError ? (
           <p
@@ -1560,7 +1669,7 @@ function RepoInspector({ r }: { r: RepoLake }) {
                   label="How often the server syncs it"
                   value={interval}
                   onChange={schedule}
-                  disabled={saving || !sync}
+                  disabled={!canSchedule || saving || !sync}
                 />,
               ],
               ["Next sync", nextText],
@@ -1732,6 +1841,8 @@ function RepoInspector({ r }: { r: RepoLake }) {
               </button>
             </div>
           </div>
+        ) : !canRemove ? (
+          <p className="text-muted-foreground text-[12px] leading-5">{READ_ONLY}</p>
         ) : (
           <div className="flex flex-col gap-1.5">
             <button
@@ -1982,6 +2093,7 @@ export function LensAtLake({
   lens: Lens | "history";
   title: string;
 }) {
+  const canAdd = useAllowed(RPC.addRepository);
   const repos = useRepos();
   const lake = useLake();
   const list = repos.data;
@@ -2037,13 +2149,16 @@ export function LensAtLake({
           </ul>
         </>
       ) : (
-        <button
-          type="button"
-          onClick={() => openAdd()}
-          className={cn(BTN_PRI, "self-start")}
-        >
-          <Plus /> Add repository
-        </button>
+        <ReadOnly off={!canAdd}>
+          <button
+            type="button"
+            disabled={!canAdd}
+            onClick={() => openAdd()}
+            className={cn(BTN_PRI, "self-start")}
+          >
+            <Plus /> Add repository
+          </button>
+        </ReadOnly>
       )}
       <nav
         aria-label="Other lenses"
@@ -2072,7 +2187,7 @@ export function LensAtLake({
 
 const LakePicker = () => (
   <RepoMenu
-    onAdd={() => openAdd()}
+    onAdd={useAllowed(RPC.addRepository) ? () => openAdd() : undefined}
     label={
       <>
         <Layers className="text-muted-foreground size-3.5 shrink-0" />

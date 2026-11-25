@@ -95,7 +95,7 @@ ORDER BY f.path`, args, func(row []any) error {
 	var mu sync.Mutex // cs and emit
 	var failed error
 	add := func(f *file, h secscan.Hit) {
-		x := Finding{Kind: h.Kind, Direct: true, Path: f.path, Line: h.Line, RuleID: h.RuleID, CWE: h.CWE, Title: h.Title, Fingerprint: h.Fingerprint}
+		x := Finding{Kind: h.Kind, Path: f.path, Line: h.Line, RuleID: h.RuleID, CWE: h.CWE, Title: h.Title, Fingerprint: h.Fingerprint}
 		x.Severity = h.Severity
 		if f.role == filerole.Test {
 			x.Severity = "low"

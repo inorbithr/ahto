@@ -7,11 +7,11 @@
 // search.ts. While a lake does not serve Search yet, files come from FindFiles in every repository instead.
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Braces, CircleHelp, File, FolderGit2, GitCommitHorizontal, Search, TerminalSquare, TextSearch } from "lucide-react";
-import { type FormEvent, useEffect, useId, useMemo, useState } from "react";
+import { type FormEvent, useId, useMemo, useState } from "react";
 import { formatCode, overviewOf, sqlHref } from "../code-route.ts";
 import { useLoad } from "../api.ts";
 import { hotSpotsOf, latestOf, mergePeople, peopleFrom, peopleOf, type Person, type RepoLake } from "../lake-data.ts";
-import { Avatar, KeyHint, Seg } from "../parts.tsx";
+import { Avatar, KeyHint, Seg, useDebounced } from "../parts.tsx";
 import { aboutPerson, countsText, lineAround, looksLikeSql, pathScore, questionsFor, score, splitPath, suggestions, type Count, type Question, type QuestionContext } from "../search.ts";
 import { SearchKind, findFiles, listAuthors, listRepositories, search, unserved, type SearchGroup, type SearchHit, type SearchResponse } from "../source.ts";
 import { useSourceLoad } from "./code.tsx";
@@ -21,16 +21,6 @@ import { Finder, Hits, dayText, shortName, useFind, useHitKeys, type At, type Fi
 /** Where a search looks: the whole lake, or one repository at `here` (its files first). `pages` are the app's
  *  pages at the lake, the lenses in a repository. */
 export type SearchScope = { here?: At; pages: RailItem[] };
-
-/** What was typed, `ms` after the typing stops. */
-function useDebounced(text: string, ms = 200) {
-  const [v, setV] = useState(text);
-  useEffect(() => {
-    const t = setTimeout(() => setV(text), ms);
-    return () => clearTimeout(t);
-  }, [text, ms]);
-  return v;
-}
 
 /** The questions' context and the repository Query opens at, from the lake: the repository changed last, the
  *  year of its last change and its busiest file. */

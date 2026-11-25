@@ -46,6 +46,7 @@ service BaseService {
   // Streams one tick per interval until the count is reached. Use it to check that
   // streaming works end to end.
   rpc Watch(WatchRequest) returns (stream WatchResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {
       post: "/v1/base/watch"
       body: "*"
@@ -106,6 +107,11 @@ message GetInfoResponse {
   // does not accept calls from other machines and is not in public mode. A client may
   // then call it "this machine" and show where it listens; otherwise it is a server.
   bool local = 14;
+  // The rpcs the gateway refuses on every surface (protocol.rpcs), by full proto name
+  // ("ahto.source.v1.SourceService.AddRepository"), sorted. Empty when it refuses none.
+  // A client hides or disables what calls them, such as adding a repository on a
+  // read-only demo.
+  repeated string denied_rpcs = 15;
 }
 
 // Surface is one way the gateway is reached: "mcp", "rest", "grpc" and so on.

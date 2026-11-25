@@ -2631,9 +2631,10 @@ type ListFindingsRequest struct {
 	SeverityMin Severity `protobuf:"varint,3,opt,name=severity_min,json=severityMin,proto3,enum=ahto.security.v1.Severity" json:"severity_min,omitempty"`
 	KevOnly     bool     `protobuf:"varint,4,opt,name=kev_only,json=kevOnly,proto3" json:"kev_only,omitempty"`
 	// Only findings with a fix known: a fixed version, or a fixed commit.
-	FixableOnly bool   `protobuf:"varint,5,opt,name=fixable_only,json=fixableOnly,proto3" json:"fixable_only,omitempty"`
-	DirectOnly  bool   `protobuf:"varint,6,opt,name=direct_only,json=directOnly,proto3" json:"direct_only,omitempty"`
-	Ecosystem   string `protobuf:"bytes,7,opt,name=ecosystem,proto3" json:"ecosystem,omitempty"`
+	FixableOnly bool `protobuf:"varint,5,opt,name=fixable_only,json=fixableOnly,proto3" json:"fixable_only,omitempty"`
+	// Leaves out the dependencies that are not direct; the other kinds stay.
+	DirectOnly bool   `protobuf:"varint,6,opt,name=direct_only,json=directOnly,proto3" json:"direct_only,omitempty"`
+	Ecosystem  string `protobuf:"bytes,7,opt,name=ecosystem,proto3" json:"ecosystem,omitempty"`
 	// Words that must all appear in the package, advisory ids or summary, ignoring case.
 	Query string       `protobuf:"bytes,8,opt,name=query,proto3" json:"query,omitempty"`
 	Order FindingOrder `protobuf:"varint,9,opt,name=order,proto3,enum=ahto.security.v1.FindingOrder" json:"order,omitempty"`
@@ -2783,8 +2784,8 @@ type Finding struct {
 	Version   string `protobuf:"bytes,7,opt,name=version,proto3" json:"version,omitempty"`
 	// The manifests that pin it.
 	Paths []string `protobuf:"bytes,8,rep,name=paths,proto3" json:"paths,omitempty"`
-	// Named by a manifest itself; always true for a commit finding, whose flaw is in the
-	// repository's own history.
+	// For a dependency: named by a manifest itself. Always false for the other kinds, whose
+	// flaw is in the repository's own history or code.
 	Direct bool `protobuf:"varint,9,opt,name=direct,proto3" json:"direct,omitempty"`
 	// The lowest version above it that fixes it; empty when none is known.
 	FixedVersion string `protobuf:"bytes,10,opt,name=fixed_version,json=fixedVersion,proto3" json:"fixed_version,omitempty"`
@@ -3010,7 +3011,11 @@ type ListFindingsResponse struct {
 	Fixable     int64    `protobuf:"varint,9,opt,name=fixable,proto3" json:"fixable,omitempty"`
 	ManifestSeq int64    `protobuf:"varint,10,opt,name=manifest_seq,json=manifestSeq,proto3" json:"manifest_seq,omitempty"`
 	// Per kind, with the other filters applied, every kind present.
-	Kinds         []*Facet `protobuf:"bytes,11,rep,name=kinds,proto3" json:"kinds,omitempty"`
+	Kinds []*Facet `protobuf:"bytes,11,rep,name=kinds,proto3" json:"kinds,omitempty"`
+	// With every filter applied, per top folder of the finding's file (a code finding's path,
+	// a dependency's first manifest), the largest first; "." for a file at the root. A commit
+	// finding has no file and is not counted.
+	Folders       []*Facet `protobuf:"bytes,12,rep,name=folders,proto3" json:"folders,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3118,6 +3123,13 @@ func (x *ListFindingsResponse) GetManifestSeq() int64 {
 func (x *ListFindingsResponse) GetKinds() []*Facet {
 	if x != nil {
 		return x.Kinds
+	}
+	return nil
+}
+
+func (x *ListFindingsResponse) GetFolders() []*Facet {
+	if x != nil {
+		return x.Folders
 	}
 	return nil
 }
@@ -3588,7 +3600,7 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\arule_id\x18\x12 \x01(\tR\x06ruleId\x12\x10\n" +
 	"\x03cwe\x18\x13 \x01(\tR\x03cwe\x12\x14\n" +
 	"\x05title\x18\x14 \x01(\tR\x05title\x12 \n" +
-	"\vfingerprint\x18\x15 \x01(\tR\vfingerprint\"\xa7\x03\n" +
+	"\vfingerprint\x18\x15 \x01(\tR\vfingerprint\"\xda\x03\n" +
 	"\x14ListFindingsResponse\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x125\n" +
@@ -3605,7 +3617,8 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\afixable\x18\t \x01(\x03R\afixable\x12!\n" +
 	"\fmanifest_seq\x18\n" +
 	" \x01(\x03R\vmanifestSeq\x12-\n" +
-	"\x05kinds\x18\v \x03(\v2\x17.ahto.security.v1.FacetR\x05kinds\"\xab\x02\n" +
+	"\x05kinds\x18\v \x03(\v2\x17.ahto.security.v1.FacetR\x05kinds\x121\n" +
+	"\afolders\x18\f \x03(\v2\x17.ahto.security.v1.FacetR\afolders\"\xab\x02\n" +
 	"\x15StreamFindingsRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12=\n" +
@@ -3764,30 +3777,31 @@ var file_ahto_security_v1_security_proto_depIdxs = []int32{
 	12, // 43: ahto.security.v1.ListFindingsResponse.severities:type_name -> ahto.security.v1.Facet
 	12, // 44: ahto.security.v1.ListFindingsResponse.ecosystems:type_name -> ahto.security.v1.Facet
 	12, // 45: ahto.security.v1.ListFindingsResponse.kinds:type_name -> ahto.security.v1.Facet
-	0,  // 46: ahto.security.v1.StreamFindingsRequest.severity_min:type_name -> ahto.security.v1.Severity
-	32, // 47: ahto.security.v1.StreamFindingsResponse.finding:type_name -> ahto.security.v1.Finding
-	27, // 48: ahto.security.v1.StreamFindingsResponse.code:type_name -> ahto.security.v1.CodeScan
-	5,  // 49: ahto.security.v1.SecurityService.GetSources:input_type -> ahto.security.v1.GetSourcesRequest
-	7,  // 50: ahto.security.v1.SecurityService.SyncAdvisories:input_type -> ahto.security.v1.SyncAdvisoriesRequest
-	10, // 51: ahto.security.v1.SecurityService.SearchAdvisories:input_type -> ahto.security.v1.SearchAdvisoriesRequest
-	14, // 52: ahto.security.v1.SecurityService.GetAdvisory:input_type -> ahto.security.v1.GetAdvisoryRequest
-	22, // 53: ahto.security.v1.SecurityService.GetPosture:input_type -> ahto.security.v1.GetPostureRequest
-	28, // 54: ahto.security.v1.SecurityService.ListDependencies:input_type -> ahto.security.v1.ListDependenciesRequest
-	31, // 55: ahto.security.v1.SecurityService.ListFindings:input_type -> ahto.security.v1.ListFindingsRequest
-	34, // 56: ahto.security.v1.SecurityService.StreamFindings:input_type -> ahto.security.v1.StreamFindingsRequest
-	6,  // 57: ahto.security.v1.SecurityService.GetSources:output_type -> ahto.security.v1.GetSourcesResponse
-	8,  // 58: ahto.security.v1.SecurityService.SyncAdvisories:output_type -> ahto.security.v1.SyncAdvisoriesResponse
-	13, // 59: ahto.security.v1.SecurityService.SearchAdvisories:output_type -> ahto.security.v1.SearchAdvisoriesResponse
-	21, // 60: ahto.security.v1.SecurityService.GetAdvisory:output_type -> ahto.security.v1.GetAdvisoryResponse
-	26, // 61: ahto.security.v1.SecurityService.GetPosture:output_type -> ahto.security.v1.GetPostureResponse
-	30, // 62: ahto.security.v1.SecurityService.ListDependencies:output_type -> ahto.security.v1.ListDependenciesResponse
-	33, // 63: ahto.security.v1.SecurityService.ListFindings:output_type -> ahto.security.v1.ListFindingsResponse
-	35, // 64: ahto.security.v1.SecurityService.StreamFindings:output_type -> ahto.security.v1.StreamFindingsResponse
-	57, // [57:65] is the sub-list for method output_type
-	49, // [49:57] is the sub-list for method input_type
-	49, // [49:49] is the sub-list for extension type_name
-	49, // [49:49] is the sub-list for extension extendee
-	0,  // [0:49] is the sub-list for field type_name
+	12, // 46: ahto.security.v1.ListFindingsResponse.folders:type_name -> ahto.security.v1.Facet
+	0,  // 47: ahto.security.v1.StreamFindingsRequest.severity_min:type_name -> ahto.security.v1.Severity
+	32, // 48: ahto.security.v1.StreamFindingsResponse.finding:type_name -> ahto.security.v1.Finding
+	27, // 49: ahto.security.v1.StreamFindingsResponse.code:type_name -> ahto.security.v1.CodeScan
+	5,  // 50: ahto.security.v1.SecurityService.GetSources:input_type -> ahto.security.v1.GetSourcesRequest
+	7,  // 51: ahto.security.v1.SecurityService.SyncAdvisories:input_type -> ahto.security.v1.SyncAdvisoriesRequest
+	10, // 52: ahto.security.v1.SecurityService.SearchAdvisories:input_type -> ahto.security.v1.SearchAdvisoriesRequest
+	14, // 53: ahto.security.v1.SecurityService.GetAdvisory:input_type -> ahto.security.v1.GetAdvisoryRequest
+	22, // 54: ahto.security.v1.SecurityService.GetPosture:input_type -> ahto.security.v1.GetPostureRequest
+	28, // 55: ahto.security.v1.SecurityService.ListDependencies:input_type -> ahto.security.v1.ListDependenciesRequest
+	31, // 56: ahto.security.v1.SecurityService.ListFindings:input_type -> ahto.security.v1.ListFindingsRequest
+	34, // 57: ahto.security.v1.SecurityService.StreamFindings:input_type -> ahto.security.v1.StreamFindingsRequest
+	6,  // 58: ahto.security.v1.SecurityService.GetSources:output_type -> ahto.security.v1.GetSourcesResponse
+	8,  // 59: ahto.security.v1.SecurityService.SyncAdvisories:output_type -> ahto.security.v1.SyncAdvisoriesResponse
+	13, // 60: ahto.security.v1.SecurityService.SearchAdvisories:output_type -> ahto.security.v1.SearchAdvisoriesResponse
+	21, // 61: ahto.security.v1.SecurityService.GetAdvisory:output_type -> ahto.security.v1.GetAdvisoryResponse
+	26, // 62: ahto.security.v1.SecurityService.GetPosture:output_type -> ahto.security.v1.GetPostureResponse
+	30, // 63: ahto.security.v1.SecurityService.ListDependencies:output_type -> ahto.security.v1.ListDependenciesResponse
+	33, // 64: ahto.security.v1.SecurityService.ListFindings:output_type -> ahto.security.v1.ListFindingsResponse
+	35, // 65: ahto.security.v1.SecurityService.StreamFindings:output_type -> ahto.security.v1.StreamFindingsResponse
+	58, // [58:66] is the sub-list for method output_type
+	50, // [50:58] is the sub-list for method input_type
+	50, // [50:50] is the sub-list for extension type_name
+	50, // [50:50] is the sub-list for extension extendee
+	0,  // [0:50] is the sub-list for field type_name
 }
 
 func init() { file_ahto_security_v1_security_proto_init() }

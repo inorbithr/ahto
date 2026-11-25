@@ -29,9 +29,9 @@ func VersionCommand() *ucli.Command {
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
 			cs := versions(ctx, cmd.Root().Version, cfg.Lake.Git)
-			t := table{header: []string{"COMPONENT", "VERSION"}}
+			t := table{Header: []string{"COMPONENT", "VERSION"}}
 			for _, c := range cs {
-				t.rows = append(t.rows, []string{c.Name, c.Version})
+				t.Rows = append(t.Rows, []string{c.Name, c.Version})
 			}
 			return printRecords(cmd, cs, nil, t)
 		},
