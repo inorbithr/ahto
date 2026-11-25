@@ -100,18 +100,12 @@ export function OverviewTab({
   const loaded = rows.length;
   const fTotal = int(findings.data?.total);
 
-  const s = safety(checks);
   const p = posture;
   const total = int(p?.findings);
   const counts = severityCounts(p?.bySeverity ?? []);
   const kev = int(p?.kev);
   const fixable = int(p?.fixable);
-  const deps = int(p?.dependencies?.total);
-  const direct = int(p?.dependencies?.direct);
   const vulnDeps = vuln.data ? int(vuln.data.total) : null;
-  const oldest = ms(p?.oldestOpenPublished);
-  const letter = p ? gradeLetter(p.grade) : "";
-  const gradeLevel = checks[0]?.level ?? "unchecked";
 
   if (postureError && !p) {
     return (
@@ -122,9 +116,6 @@ export function OverviewTab({
     );
   }
 
-  const severe = counts.critical + counts.high;
-  const severeLevel: Level | undefined = !p ? undefined : counts.critical ? "risk" : counts.high ? "watch" : "good";
-  const kevLevel: Level | undefined = !p ? undefined : kev ? "risk" : "good";
   const directFindings = rows.filter((f) => f.direct).length;
   const { dots, missing } = advisoryDots(rows.map((f) => f.advisory));
   const ages = ageBands(
@@ -154,86 +145,8 @@ export function OverviewTab({
 
   return (
     <div className="flex flex-col gap-3">
-      {/* The verdict: the grade, the safety level over every check, and each check's answer. */}
-      <section className="bg-card grid gap-4 rounded-xl border p-4 @2xl:grid-cols-[auto_minmax(0,1fr)] @5xl:grid-cols-[auto_minmax(0,1fr)_minmax(0,1.1fr)]">
-        <div className="flex items-center gap-4">
-          <GradeMark letter={letter} level={gradeLevel} size={84} />
-          <SafetyRing checks={checks} level={s.level} size={118} />
-        </div>
-        <div className="flex min-w-0 flex-col justify-center gap-1.5">
-          <span className={cn("flex items-center gap-1.5 text-[19px] leading-tight font-semibold", LEVEL_TEXT_CLASS[s.level])}>
-            <LevelIcon level={s.level} className="size-5" />
-            {verdict(s.level, s.counts)}
-          </span>
-          <span className="text-[13px] text-pretty">
-            {!p ? "Reading this commit's manifests…" : p.gradeReason ? `Grade ${letter || "–"}: ${p.gradeReason}.` : `Grade ${letter || "–"}.`}
-          </span>
-          <span className="text-muted-foreground text-[12px]">
-            {s.ran} of {s.total} checks ran · the level is the worst of them · {p?.commit ? <span className="font-mono">{p.commit.slice(0, 12)}</span> : "default branch"}
-          </span>
-        </div>
-        <ul className="flex flex-col divide-y rounded-lg border @2xl:col-span-2 @5xl:col-span-1">
-          {checks.map((c) => (
-            <li key={c.key} className="flex items-start gap-2.5 px-3 py-2">
-              <LevelIcon level={c.level} className={cn("mt-0.5 size-4 shrink-0", LEVEL_TEXT_CLASS[c.level])} />
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="flex items-baseline justify-between gap-2">
-                  <span className="text-[12.5px] font-medium">{c.name}</span>
-                  <span className={cn("shrink-0 text-[12px] font-medium", LEVEL_TEXT_CLASS[c.level])}>{c.answer}</span>
-                </span>
-                <span className="text-muted-foreground line-clamp-2 text-[11.5px] text-pretty">{c.why}</span>
-              </span>
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      {/* Six headline numbers, each with its status and a small chart. */}
-      <div className="grid gap-3 @lg:grid-cols-2 @3xl:grid-cols-3 @6xl:grid-cols-6">
-        <Kpi
-          label="Open findings"
-          value={p ? num(total) : "…"}
-          level={p ? gradeLevel : undefined}
-          sub={p ? `in ${num(int(p.advisories))} advisories` : "GetPosture"}
-          chart={p ? <SeverityBar counts={counts} height={8} what="findings" /> : null}
-          onOpen={go(findingsHref(hash, {}))}
-        />
-        <Kpi
-          label="Critical or high"
-          value={p ? num(severe) : "…"}
-          level={severeLevel}
-          sub={p ? `${num(counts.critical)} critical · ${num(counts.high)} high` : undefined}
-          chart={p ? <ShareBar n={severe} of={total} color="var(--sev-critical)" label="Critical or high" /> : null}
-          onOpen={go(findingsHref(hash, { fsev: "high" }))}
-        />
-        <Kpi
-          label="Exploited in the wild"
-          value={p ? num(kev) : "…"}
-          level={kevLevel}
-          sub={p ? (kev ? "in CISA's KEV catalog: patch these first" : "none in CISA's KEV catalog") : undefined}
-          chart={p ? <ShareBar n={kev} of={total} color={LEVEL_COLOR.risk} label="Exploited (KEV)" /> : null}
-          onOpen={go(findingsHref(hash, { fkev: "1" }))}
-        />
-        <Kpi
-          label="Fixable by upgrading"
-          value={p ? num(fixable) : "…"}
-          sub={p ? (total ? `${num(total - fixable)} have no fixed version yet` : "nothing to fix") : undefined}
-          chart={p ? <ShareBar n={fixable} of={total} color={LEVEL_COLOR.good} label="A fixed version exists" /> : null}
-          onOpen={go(findingsHref(hash, { ffix: "1" }))}
-        />
-        <Kpi
-          label="Flawed dependencies"
-          value={vulnDeps === null ? "…" : num(vulnDeps)}
-          sub={p ? `of ${num(deps)} · ${num(direct)} direct` : undefined}
-          chart={vulnDeps !== null && deps ? <ShareBar n={vulnDeps} of={deps} color="var(--sev-high)" label="Dependencies with a known flaw" /> : null}
-          onOpen={go(dependenciesHref(hash, { dvuln: "1" }))}
-        />
-        <Kpi
-          label="Oldest open flaw"
-          value={oldest === undefined ? (p ? "—" : "…") : ageText(now - oldest)}
-          sub={oldest === undefined ? (p && !total ? "no open flaw" : undefined) : `published ${dayText(oldest)}`}
-        />
-      </div>
+      <Verdict posture={p} checks={checks} />
+      <PostureKpis posture={p} checks={checks} vulnDeps={vulnDeps} now={now} base={hash} />
 
       {/* What, where, how likely. */}
       <div className="grid gap-3 @2xl:grid-cols-2 @2xl:[&>:nth-child(3)]:col-span-2 @5xl:[&>:nth-child(3)]:col-span-1 @5xl:grid-cols-3">
@@ -349,6 +262,122 @@ const ageText = (d: number) => {
   const days = Math.floor(d / DAY);
   return days >= 730 ? `${Math.floor(days / 365)} years` : days >= 60 ? `${Math.floor(days / 30)} months` : `${days} days`;
 };
+
+/** The verdict: the grade, the safety level over every check, and each check's answer. Shared by this tab and
+ *  the code lens's Security summary. */
+export function Verdict({ posture: p, checks }: { posture: GetPostureResponse | null; checks: readonly Check[] }) {
+  const s = safety(checks);
+  const letter = p ? gradeLetter(p.grade) : "";
+  return (
+    <section className="bg-card grid gap-4 rounded-xl border p-4 @2xl:grid-cols-[auto_minmax(0,1fr)] @5xl:grid-cols-[auto_minmax(0,1fr)_minmax(0,1.1fr)]">
+      <div className="flex items-center gap-4">
+        <GradeMark letter={letter} level={checks[0]?.level ?? "unchecked"} size={84} />
+        <SafetyRing checks={checks} level={s.level} size={118} />
+      </div>
+      <div className="flex min-w-0 flex-col justify-center gap-1.5">
+        <span className={cn("flex items-center gap-1.5 text-[19px] leading-tight font-semibold", LEVEL_TEXT_CLASS[s.level])}>
+          <LevelIcon level={s.level} className="size-5" />
+          {verdict(s.level, s.counts)}
+        </span>
+        <span className="text-[13px] text-pretty">
+          {!p ? "Reading this commit's manifests…" : p.gradeReason ? `Grade ${letter || "–"}: ${p.gradeReason}.` : `Grade ${letter || "–"}.`}
+        </span>
+        <span className="text-muted-foreground text-[12px]">
+          {s.ran} of {s.total} checks ran · the level is the worst of them · {p?.commit ? <span className="font-mono">{p.commit.slice(0, 12)}</span> : "default branch"}
+        </span>
+      </div>
+      <ul className="flex flex-col divide-y rounded-lg border @2xl:col-span-2 @5xl:col-span-1">
+        {checks.map((c) => (
+          <li key={c.key} className="flex items-start gap-2.5 px-3 py-2">
+            <LevelIcon level={c.level} className={cn("mt-0.5 size-4 shrink-0", LEVEL_TEXT_CLASS[c.level])} />
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="flex items-baseline justify-between gap-2">
+                <span className="text-[12.5px] font-medium">{c.name}</span>
+                <span className={cn("shrink-0 text-[12px] font-medium", LEVEL_TEXT_CLASS[c.level])}>{c.answer}</span>
+              </span>
+              <span className="text-muted-foreground line-clamp-2 text-[11.5px] text-pretty">{c.why}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** Six headline numbers, each with its status and a small chart; each opens the Findings or Dependencies tab
+ *  of the Security lens at `base` (a Security lens hash) with that number's filter. */
+export function PostureKpis({
+  posture: p,
+  checks,
+  vulnDeps,
+  now,
+  base,
+}: {
+  posture: GetPostureResponse | null;
+  checks: readonly Check[];
+  /** Dependencies with a known flaw, or null while ListDependencies is read. */
+  vulnDeps: number | null;
+  now: number;
+  base: string;
+}) {
+  const total = int(p?.findings);
+  const counts = severityCounts(p?.bySeverity ?? []);
+  const kev = int(p?.kev);
+  const fixable = int(p?.fixable);
+  const deps = int(p?.dependencies?.total);
+  const direct = int(p?.dependencies?.direct);
+  const oldest = ms(p?.oldestOpenPublished);
+  const severe = counts.critical + counts.high;
+  const severeLevel: Level | undefined = !p ? undefined : counts.critical ? "risk" : counts.high ? "watch" : "good";
+  const kevLevel: Level | undefined = !p ? undefined : kev ? "risk" : "good";
+  return (
+    <div className="grid gap-3 @lg:grid-cols-2 @3xl:grid-cols-3 @6xl:grid-cols-6">
+      <Kpi
+        label="Open findings"
+        value={p ? num(total) : "…"}
+        level={p ? (checks[0]?.level ?? "unchecked") : undefined}
+        sub={p ? `in ${num(int(p.advisories))} advisories` : "GetPosture"}
+        chart={p ? <SeverityBar counts={counts} height={8} what="findings" /> : null}
+        onOpen={go(findingsHref(base, {}))}
+      />
+      <Kpi
+        label="Critical or high"
+        value={p ? num(severe) : "…"}
+        level={severeLevel}
+        sub={p ? `${num(counts.critical)} critical · ${num(counts.high)} high` : undefined}
+        chart={p ? <ShareBar n={severe} of={total} color="var(--sev-critical)" label="Critical or high" /> : null}
+        onOpen={go(findingsHref(base, { fsev: "high" }))}
+      />
+      <Kpi
+        label="Exploited in the wild"
+        value={p ? num(kev) : "…"}
+        level={kevLevel}
+        sub={p ? (kev ? "in CISA's KEV catalog: patch these first" : "none in CISA's KEV catalog") : undefined}
+        chart={p ? <ShareBar n={kev} of={total} color={LEVEL_COLOR.risk} label="Exploited (KEV)" /> : null}
+        onOpen={go(findingsHref(base, { fkev: "1" }))}
+      />
+      <Kpi
+        label="Fixable by upgrading"
+        value={p ? num(fixable) : "…"}
+        sub={p ? (total ? `${num(total - fixable)} have no fixed version yet` : "nothing to fix") : undefined}
+        chart={p ? <ShareBar n={fixable} of={total} color={LEVEL_COLOR.good} label="A fixed version exists" /> : null}
+        onOpen={go(findingsHref(base, { ffix: "1" }))}
+      />
+      <Kpi
+        label="Flawed dependencies"
+        value={vulnDeps === null ? "…" : num(vulnDeps)}
+        sub={p ? `of ${num(deps)} · ${num(direct)} direct` : undefined}
+        chart={vulnDeps !== null && deps ? <ShareBar n={vulnDeps} of={deps} color="var(--sev-high)" label="Dependencies with a known flaw" /> : null}
+        onOpen={go(dependenciesHref(base, { dvuln: "1" }))}
+      />
+      <Kpi
+        label="Oldest open flaw"
+        value={oldest === undefined ? (p ? "—" : "…") : ageText(now - oldest)}
+        sub={oldest === undefined ? (p && !total ? "no open flaw" : undefined) : `published ${dayText(oldest)}`}
+      />
+    </div>
+  );
+}
 
 function verdict(level: Level, counts: Record<Level, number>) {
   if (level === "risk") return `At risk: ${counts.risk} ${counts.risk === 1 ? "check fails" : "checks fail"}`;

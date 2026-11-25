@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { initials } from "../src/format.ts";
-import { axisOf, clampFrom, slotCount, slotOf, slotStart, yearRows } from "../src/workbench-data.ts";
+import { axisOf, clampFrom, commitsIn, deltaText, liveMonths, periodsOf, slotCount, slotOf, slotStart, yearRows } from "../src/workbench-data.ts";
 import { add, baseOf, bucketText, childOf, churn, fillBuckets, fillMonths, fitScale, nextStop, rangeOf, rangeText, snap, startOf, stepsBetween, windowOf, groupUnder, languageMix, languageOf, monthBuckets, monthsBetween, outlineOf, roleCounts, roleLabel, stopAt, stopsOf, treemap, upkeep } from "../src/workbench-data.ts";
 
 const at = (s: string) => Date.parse(s);
@@ -289,4 +289,45 @@ test("yearRows folds runs of empty years into one row, keeps a lone empty year, 
     { year: 2009 },
   ]);
   assert.deepEqual(yearRows([]), []);
+});
+
+test("liveMonths leaves out a stray early start, keeps a project that really slept", () => {
+  const go = fillMonths([
+    { start: at("1972-07-01T00:00:00Z"), commits: 1, authors: 1 },
+    { start: at("1988-04-01T00:00:00Z"), commits: 1, authors: 1 },
+    { start: at("2008-03-01T00:00:00Z"), commits: 300, authors: 3 },
+    { start: at("2008-05-01T00:00:00Z"), commits: 200, authors: 3 },
+  ]);
+  const g = liveMonths(go);
+  assert.equal(new Date(g.months[0].start).toISOString().slice(0, 7), "2008-03");
+  assert.deepEqual(g.before, { commits: 2, from: at("1972-07-01T00:00:00Z"), to: at("1988-04-01T00:00:00Z") });
+  const slept = fillMonths([
+    { start: at("2010-01-01T00:00:00Z"), commits: 50, authors: 2 },
+    { start: at("2015-01-01T00:00:00Z"), commits: 60, authors: 2 },
+  ]);
+  assert.equal(liveMonths(slept).months.length, slept.length);
+  assert.equal(liveMonths(slept).before, null);
+  assert.deepEqual(liveMonths([]), { months: [], before: null });
+});
+
+test("periodsOf compares whole months only", () => {
+  const now = at("2026-11-25T12:00:00Z");
+  const iso = (p: [number, number]) => p.map((x) => new Date(x).toISOString().slice(0, 7)).join("..");
+  const all = periodsOf(null, null, now)!;
+  assert.equal(iso(all.cur), "2025-11..2026-11");
+  assert.equal(iso(all.prev), "2024-11..2025-11");
+  const y = periodsOf(2026, null, now)!;
+  assert.equal(iso(y.cur), "2026-01..2026-11");
+  assert.equal(iso(y.prev), "2025-01..2025-11");
+  assert.equal(y.label, "Jan–Oct vs Jan–Oct 2025");
+  assert.equal(periodsOf(2025, null, now)!.label, "vs 2024");
+  assert.equal(periodsOf(2026, null, at("2026-01-10T00:00:00Z")), null);
+  assert.equal(periodsOf(2026, null, at("2026-02-10T00:00:00Z"))!.label, "Jan vs Jan 2025");
+  assert.equal(periodsOf(null, at("2026-11-01T00:00:00Z"), now), null);
+  const m = periodsOf(null, at("2026-03-01T00:00:00Z"), now)!;
+  assert.equal(iso(m.prev), "2026-02..2026-03");
+  assert.equal(m.label, "vs Feb 2026");
+  const months = fillMonths([{ start: at("2026-01-01T00:00:00Z"), commits: 3, authors: 1 }, { start: at("2026-03-01T00:00:00Z"), commits: 4, authors: 1 }]);
+  assert.equal(commitsIn(months, at("2026-01-01T00:00:00Z"), at("2026-03-01T00:00:00Z")), 3);
+  assert.deepEqual([deltaText(12, 10), deltaText(9, 10), deltaText(5, 5), deltaText(3, 0), deltaText(0, 0)], ["↑ 20%", "↓ 10%", "no change", "new", ""]);
 });

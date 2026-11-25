@@ -287,6 +287,78 @@ export function monthsBetween(from: number, to: number): number {
   return Math.max(0, (b.getUTCFullYear() - a.getUTCFullYear()) * 12 + b.getUTCMonth() - a.getUTCMonth());
 }
 
+/** The months a trend chart draws and what it leaves out: everything before the latest run of `fold` or more
+ *  empty months, when what came before it is a stray `share` (1%) of the commits or less. golang/go has 4
+ *  commits dated 1972 to 1988 and 65,000 since 2008; drawn as they are, 36 flat years squash the real trend
+ *  into the last third of the chart. A project that really slept keeps its whole history. `months` is
+ *  continuous, as fillMonths gives it. */
+export function liveMonths(
+  months: Month[],
+  fold = 12,
+  share = 0.01,
+): { months: Month[]; before: { commits: number; from: number; to: number } | null } {
+  const total = months.reduce((n, m) => n + m.commits, 0);
+  let cut = 0;
+  let run = 0;
+  let sum = 0;
+  for (let i = 0; i < months.length; i++) {
+    if (months[i].commits) {
+      if (run >= fold && sum <= total * share) cut = i;
+      run = 0;
+    } else run++;
+    sum += months[i].commits;
+  }
+  if (!cut) return { months, before: null };
+  const busy = months.slice(0, cut).filter((m) => m.commits);
+  return {
+    months: months.slice(cut),
+    before: { commits: busy.reduce((n, m) => n + m.commits, 0), from: busy[0].start, to: busy[busy.length - 1].start },
+  };
+}
+
+/** Commits in the months that start in [from, to). */
+export const commitsIn = (months: Month[], from: number, to: number) =>
+  months.reduce((n, m) => (m.start >= from && m.start < to ? n + m.commits : n), 0);
+
+/** Two windows of whole months to compare, `from` included and `to` not, and how to say the second. */
+export type Periods = { cur: [number, number]; prev: [number, number]; label: string };
+
+const MONTH_SHORT = (ms: number) => new Date(ms).toLocaleDateString("en", { month: "short", timeZone: "UTC" });
+
+/** What the Overview's numbers compare against, in whole months only (a month still running would always
+ *  read as a drop): all time is the last 12 complete months against the 12 before; a past year against the
+ *  year before; the running year its complete months against the same months a year earlier; a past month
+ *  against the month before. Null when there is nothing whole to compare (January of the running year, the
+ *  running month, the future). */
+export function periodsOf(year: number | null, month: number | null, now: number): Periods | null {
+  const thisMonth = startOf(now, "month");
+  if (month !== null) {
+    const m = startOf(month, "month");
+    if (m >= thisMonth) return null;
+    const p = add(m, "month", -1);
+    return { cur: [m, add(m, "month", 1)], prev: [p, m], label: `vs ${MONTH_SHORT(p)} ${new Date(p).getUTCFullYear()}` };
+  }
+  if (year === null) {
+    const from = add(thisMonth, "month", -12);
+    return { cur: [from, thisMonth], prev: [add(thisMonth, "month", -24), from], label: "last 12 months vs the 12 before" };
+  }
+  const jan = Date.UTC(year, 0, 1);
+  const next = Date.UTC(year + 1, 0, 1);
+  const before = Date.UTC(year - 1, 0, 1);
+  if (next <= thisMonth) return { cur: [jan, next], prev: [before, jan], label: `vs ${year - 1}` };
+  if (thisMonth <= jan) return null;
+  const end = add(thisMonth, "month", -1);
+  const span = `${MONTH_SHORT(jan)}${end > jan ? `–${MONTH_SHORT(end)}` : ""}`;
+  return { cur: [jan, thisMonth], prev: [before, add(thisMonth, "month", -12)], label: `${span} vs ${span} ${year - 1}` };
+}
+
+/** "↑ 12%", "↓ 4%", "no change", "new" (from none) or "" when there is nothing to compare. */
+export function deltaText(cur: number, prev: number): string {
+  if (!prev) return cur ? "new" : "";
+  const p = Math.round(((cur - prev) / prev) * 100);
+  return p > 0 ? `↑ ${p}%` : p < 0 ? `↓ ${-p}%` : "no change";
+}
+
 export type UpkeepState = "active" | "slowing" | "unmaintained" | "unknown";
 
 /** Months without a commit at which a path reads as slowing, and as not maintained. PRD 0002's first cut,

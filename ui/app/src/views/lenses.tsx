@@ -18,10 +18,12 @@ import {
   type ReactNode,
 } from "react";
 import { useLoad } from "../api.ts";
+import { mergePeople, peopleFrom, type Person } from "../lake-data.ts";
 import { filesUnder, usePlay } from "../playback.ts";
+import { Kpi, Trend } from "./security-charts.tsx";
 import City from "./city.tsx";
 import { formatCode, monthOf, withMonth, type Lens } from "../code-route.ts";
-import { bytesText } from "../format.ts";
+import { bytesText, num } from "../format.ts";
 import {
   Avatar,
   GRID,
@@ -42,8 +44,14 @@ import {
   walkCommits,
 } from "../source.ts";
 import {
+  add,
   churn,
+  commitsIn,
+  deltaText,
   fillMonths,
+  liveMonths,
+  periodsOf,
+  startOf,
   yearRows,
   groupUnder,
   languageMix,
@@ -82,7 +90,7 @@ export default function Lenses({ lens, here }: { lens: Lens; here: At }) {
   }
 }
 
-export const num = (n: number) => n.toLocaleString("en");
+export { num };
 export const blobHref = (here: At, path: string) =>
   formatCode({ view: "blob", repo: here.repo, ref: here.ref || "HEAD", path });
 export const join = (base: string, name: string) => (base ? `${base}/${name}` : name);
@@ -113,44 +121,32 @@ export function useFiles(here: At) {
   };
 }
 
-type KpiTone = "ok" | "warn" | "bad" | "info";
-const KPI_TONE: Record<KpiTone, string> = {
-  ok: "text-success",
-  warn: "text-warning",
-  bad: "text-destructive",
-  info: "text-[var(--tone-blue)]",
-};
-
-/** One number, as on the design's Main screen: what it is, the value (colored by what it means), a quiet line. */
-function Kpi({
-  k,
-  v,
-  sub,
-  tone,
-}: {
-  k: string;
-  v: string;
-  sub?: string;
-  tone?: KpiTone;
-}) {
-  return (
-    <div className="bg-card flex min-w-0 flex-col rounded-xl border px-4 py-3.5">
-      <span className="text-muted-foreground text-[12.5px]">{k}</span>
-      <b
-        className={cn(
-          "mt-1 truncate text-[25px] leading-[1.15] font-semibold tracking-[-0.02em] tabular-nums",
-          tone && KPI_TONE[tone],
-        )}
-      >
-        {v}
-      </b>
-      {sub ? (
-        <span className="text-muted-foreground mt-1 truncate text-[12px]">
-          {sub}
-        </span>
-      ) : null}
-    </div>
+/** Everyone who committed to `path` from ListAuthors, merged by email and name, most commits first; merges are left
+ *  out. `since` and `until` (ms) make a window; while Play runs the window ends at its frame's month. `people` is
+ *  null while this window loads (`last` is the window before it, to show meanwhile) and when the lake does not serve
+ *  ListAuthors (`none`). Names only are ever shown: a Person's email is for merging. */
+export function usePeople(here: At, path: string, since?: number, until?: number, off = false) {
+  const end = usePlay()?.end;
+  const cap = end === undefined ? undefined : add(startOf(end - 1, "month"), "month", 1);
+  const to = cap === undefined ? until : until === undefined ? cap : Math.min(until, cap);
+  const key = off ? "" : `${here.repo}\u0000${here.commit}\u0000${path}\u0000${since ?? ""}\u0000${to ?? ""}\u0000people`;
+  const r = useLoad(
+    async () =>
+      off
+        ? { key, people: null }
+        : listAuthors(here.repo, here.commit, path, since, to).then(
+            (a) => ({ key, people: mergePeople(peopleFrom(a)) as Person[] | null }),
+            (e) => (unserved(e) ? { key, people: null } : Promise.reject(e)),
+          ),
+    key,
   );
+  const fresh = !off && r.data?.key === key;
+  return {
+    people: fresh ? r.data!.people : null,
+    last: off ? null : (r.data?.people ?? null),
+    none: fresh && r.data!.people === null,
+    error: off ? null : r.error,
+  };
 }
 
 export const SPLIT = "grid gap-3.5 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]";
@@ -244,7 +240,7 @@ const monthText = (ms: number) =>
 // hot spots come from the newest 400 commits with their files, one StreamHistory asking for paths (useChanges;
 // the GetCommit walk on a lake without it); the months from GetActivity.
 
-const TABS = ["Overview", "Activity", "Hot spots", "People"] as const;
+const TABS = ["Overview", "Activity", "Hot spots", "People", "Security"] as const;
 type Tab = (typeof TABS)[number];
 
 const yearOf = (ms: number) => new Date(ms).getUTCFullYear();
@@ -380,11 +376,60 @@ function Overview({ here }: { here: At }) {
   // A month's commits come from the path's own history, so each touches it even before its files are read.
   const mineIn = (cs: Change[] | null) => (month !== null ? cs : (cs?.filter((c) => touches(c, here.path)) ?? null));
   const last = mineIn(scoped)?.[0];
-  const top = ch?.authors.slice(0, 6) ?? [];
   const folders = groups.filter((g) => g.folder).length;
   const dash = "…";
   // GetCommit answers changes: [] until the lake has diffed the history; then no file has a change count.
   const undiffed = !!changes?.length && changes.every((c) => !c.paths.length);
+
+  // People over the whole scope from ListAuthors (merges left out), not the 400-commit walk; the walk's only on a
+  // lake that does not serve it. The two windows the numbers compare come from periodsOf: whole months only.
+  const win: [number | undefined, number | undefined] =
+    month !== null ? [month, add(month, "month", 1)] : year !== null ? [Date.UTC(year, 0, 1), Date.UTC(year + 1, 0, 1)] : [undefined, undefined];
+  const ppl = usePeople(here, here.path, ...win);
+  const periods = play ? null : periodsOf(year, month, now);
+  const pCur = usePeople(here, here.path, periods?.cur[0], periods?.cur[1], !periods);
+  const pPrev = usePeople(here, here.path, periods?.prev[0], periods?.prev[1], !periods);
+  const shownPeople = ppl.people ?? ppl.last;
+  const peopleN = ppl.none ? ch?.authors.length : shownPeople?.length;
+  const changeDelta = periods && months ? deltaText(commitsIn(months, ...periods.cur), commitsIn(months, ...periods.prev)) : "";
+  const peopleDelta = periods && pCur.people && pPrev.people ? deltaText(pCur.people.length, pPrev.people.length) : "";
+  const scopeText = month !== null ? `in ${monthText(month)}` : year !== null ? `in ${year}` : first !== undefined ? "all time" : undefined;
+
+  // The trend charts: all time from the first month that is not a stray (liveMonths), a year its twelve months.
+  const live = useMemo(() => (months ? liveMonths(months) : null), [months]);
+  const shown = useMemo(() => {
+    if (!months || !live) return null;
+    const y = month !== null ? yearOf(month) : year;
+    return y === null ? live.months : months.filter((m) => yearOf(m.start) === y);
+  }, [months, live, year, month]);
+  const spark = (pick: (m: Month) => number) =>
+    shown && shown.length > 1 ? <Trend bare height={36} what="" points={shown.slice(-24).map((m) => ({ start: m.start, value: pick(m) }))} /> : undefined;
+  const trends =
+    shown && shown.length > 1 ? (
+      <>
+        <div className="grid gap-3.5 @3xl:grid-cols-2">
+          <Panel title="Changes per month" description={`${plural(shown.reduce((n, m) => n + m.commits, 0), "commit")} · click a month`} pad>
+            <Trend what="Changes" points={shown.map((m) => ({ start: m.start, value: m.commits }))} picked={month} onPick={pickMonth} />
+          </Panel>
+          <Panel title="People per month" description="merges left out" pad>
+            <Trend
+              what="People"
+              color="var(--tone-violet)"
+              points={shown.map((m) => ({ start: m.start, value: m.authors }))}
+              picked={month}
+              onPick={pickMonth}
+            />
+          </Panel>
+        </div>
+        {year === null && month === null && live?.before ? (
+          <p className="text-muted-foreground -mt-1.5 text-[12px] text-pretty">
+            The charts start in {monthLong(live.months[0].start)}. {plural(live.before.commits, "earlier commit")}, dated {yearOf(live.before.from)}
+            {yearOf(live.before.to) !== yearOf(live.before.from) ? ` to ${yearOf(live.before.to)}` : ""} and followed by a gap of over a year, are
+            counted in the numbers above.
+          </p>
+        ) : null}
+      </>
+    ) : null;
 
   return (
     <div className="flex h-full flex-col overflow-auto">
@@ -431,43 +476,58 @@ function Overview({ here }: { here: At }) {
         </div>
       </div>
 
-      <div className="flex flex-col gap-3.5 px-5 py-4">
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+      <div className="@container flex flex-col gap-3.5 px-5 py-4">
+        {/* Sized by the pane, not the window: two wide tiles over three, or one row of five when there is room. */}
+        <div className="grid grid-cols-2 gap-3 @lg:grid-cols-6 @5xl:grid-cols-5">
           <Kpi
-            k="Changes"
-            v={months ? num(total) : dash}
-            sub={month !== null ? `in ${monthText(month)}` : year !== null ? `in ${year}` : first !== undefined ? `since ${dayText(first)}` : undefined}
+            className={WIDE}
+            label="Changes"
+            value={months ? num(total) : dash}
+            sub={<KpiSub scope={scopeText} delta={changeDelta} label={periods?.label} />}
+            chart={spark((m) => m.commits)}
           />
           <Kpi
-            k="People"
-            v={ch ? num(ch.authors.length) : dash}
-            sub={top.length ? `top ${top.length} wrote ${num(top.reduce((n, a) => n + a.changes, 0))} changes` : undefined}
+            className={WIDE}
+            label="People"
+            value={peopleN !== undefined ? <span className={cn(!ppl.people && !ppl.none && "opacity-50")}>{num(peopleN)}</span> : dash}
+            sub={
+              <KpiSub
+                scope={ppl.none ? "in the newest 400 commits" : `${scopeText ? `${scopeText} · ` : ""}merges left out`}
+                delta={peopleDelta}
+                label={periods?.label}
+              />
+            }
+            chart={spark((m) => m.authors)}
           />
-          <Kpi k="Files" v={files ? num(files.length) : dash} sub={files ? (folders ? `in ${num(folders)} folders` : "in this folder") : undefined} />
-          <Kpi k="Size" v={files ? bytesText(size) : dash} sub={`at ${(play?.commit ?? here.commit).slice(0, 7)}`} />
           <Kpi
-            k="Last change"
-            v={last ? new Date(last.time).toLocaleDateString("en", { month: "short", day: "numeric", timeZone: "UTC" }) : scoped ? "—" : dash}
+            className={NARROW}
+            label="Files"
+            value={files ? num(files.length) : dash}
+            sub={files ? (folders ? `in ${num(folders)} folders` : "in this folder") : undefined}
+          />
+          <Kpi className={NARROW} label="Size" value={files ? bytesText(size) : dash} sub={`at ${(play?.commit ?? here.commit).slice(0, 7)}`} />
+          <Kpi
+            className={cn(NARROW, "col-span-2")}
+            label="Last change"
+            value={last ? new Date(last.time).toLocaleDateString("en", { month: "short", day: "numeric", timeZone: "UTC" }) : scoped ? "—" : dash}
             sub={last ? `${yearOf(last.time)} · ${last.author}` : undefined}
           />
         </div>
-        {error || aerr || werr || picked.error ? <Note>{error ?? aerr ?? werr ?? picked.error}</Note> : null}
-        {cut && month === null ? <Note>People, changes per file and Lately count the newest 400 commits.</Note> : null}
+        {error || aerr || werr || picked.error || ppl.error ? <Note>{error ?? aerr ?? werr ?? picked.error ?? ppl.error}</Note> : null}
+        {cut && month === null && (tab === "Overview" || tab === "Hot spots") ? <Note>Hot spots and Lately count the newest 400 commits.</Note> : null}
 
-        {tab === "Overview" || tab === "Activity" ? (
-          <div className={cn("grid gap-3.5", tab === "Overview" && "lg:grid-cols-[minmax(0,1.12fr)_minmax(0,1fr)]")}>
+        {tab === "Overview" || tab === "Activity" ? trends : null}
+        {tab === "Overview" ? <Areas here={here} groups={groups} files={hot} /> : null}
+        {tab === "Activity" ? (
+          <div className="grid gap-3.5">
             <WorkHeat months={months} year={year} month={month} onMonth={pickMonth} onYear={pickYear} />
-            {tab === "Overview" ? (
-              <Areas here={here} groups={groups} files={hot} />
-            ) : (
-              <CommitList
-                here={here}
-                rows={mineIn(scoped)}
-                month={month}
-                counted={month !== null ? inScope[0]?.commits : undefined}
-                reading={picked.read}
-              />
-            )}
+            <CommitList
+              here={here}
+              rows={mineIn(scoped)}
+              month={month}
+              counted={month !== null ? inScope[0]?.commits : undefined}
+              reading={picked.read}
+            />
           </div>
         ) : null}
         {tab === "Overview" || tab === "Hot spots" ? (
@@ -490,9 +550,37 @@ function Overview({ here }: { here: At }) {
             </Panel>
           </div>
         ) : null}
-        {tab === "People" ? <PeopleTable authors={ch?.authors ?? null} /> : null}
+        {tab === "People" ? (
+          <PeopleTable people={ppl.people} none={ppl.none} scope={scopeText} walk={ch?.authors ?? null} />
+        ) : null}
+        {tab === "Security" ? (
+          <Suspense fallback={<Note>Loading…</Note>}>
+            <SecuritySummary here={here} now={now} />
+          </Suspense>
+        ) : null}
       </div>
     </div>
+  );
+}
+
+const SecuritySummary = lazy(() => import("./security.tsx").then((m) => ({ default: m.SecuritySummary })));
+
+/** A KPI's quiet lines: what it counts, then how it moved against the period before (neutral ink: a rise in
+ *  changes is neither good nor bad). */
+// The Overview's KPI tiles on a six-column grid: Changes and People take half a row, the other three a third.
+const WIDE = "@lg:col-span-3 @5xl:col-span-1";
+const NARROW = "@lg:col-span-2 @5xl:col-span-1";
+
+function KpiSub({ scope, delta, label }: { scope?: string; delta: string; label?: string }) {
+  return (
+    <>
+      {scope ? <span className="block">{scope}</span> : null}
+      {delta && label ? (
+        <span className="block">
+          <span className="text-foreground font-medium tabular-nums">{delta}</span> · {label}
+        </span>
+      ) : null}
+    </>
   );
 }
 
@@ -718,8 +806,9 @@ function HotSpots({ here, rows, limit, all, onAll, empty }: { here: At; rows: Fi
             <tr>
               <th className={GRID.th}>File</th>
               <th className={cn(GRID.th, "w-[34%]")}>Changes</th>
-              <th className={cn(GRID.th, "w-[120px]")}>Last change</th>
-              <th className={cn(GRID.th, "w-[190px]")}>Knows it best</th>
+              {/* A narrow pane keeps the file and its count: who knows it next, then when. */}
+              <th className={cn(GRID.th, "hidden w-[120px] @xl:table-cell")}>Last change</th>
+              <th className={cn(GRID.th, "hidden w-[190px] @md:table-cell")}>Knows it best</th>
             </tr>
           </thead>
           <tbody>
@@ -741,8 +830,8 @@ function HotSpots({ here, rows, limit, all, onAll, empty }: { here: At; rows: Fi
                       <span className="w-7 text-right font-mono text-[12px] tabular-nums">{f.changes}</span>
                     </div>
                   </td>
-                  <td className={cn(GRID.td, "text-muted-foreground")}>{dayText(f.last)}</td>
-                  <td className={GRID.td}>
+                  <td className={cn(GRID.td, "text-muted-foreground hidden @xl:table-cell")}>{dayText(f.last)}</td>
+                  <td className={cn(GRID.td, "hidden @md:table-cell")}>
                     <span className="flex min-w-0 items-center gap-2">
                       <Avatar name={f.owner} />
                       <span className="truncate">{f.owner}</span>
@@ -815,11 +904,70 @@ function CommitList({
   );
 }
 
-/** Everyone who changed something here, most changes first. */
-function PeopleTable({ authors }: { authors: AuthorChurn[] | null }) {
+/** At most this many people are listed; the rest are counted. */
+const PEOPLE_ROWS = 300;
+
+/** Everyone who committed here in the scope, from ListAuthors, most commits first: name, commits, first and last
+ *  commit. Names only, never an email. On a lake without ListAuthors, the walk's people (`walk`). */
+function PeopleTable({ people, none, scope, walk }: { people: Person[] | null; none: boolean; scope?: string; walk: AuthorChurn[] | null }) {
+  if (none) return <WalkPeople authors={walk} />;
+  const rows = people?.slice(0, PEOPLE_ROWS) ?? [];
+  const max = Math.max(1, ...rows.map((p) => p.commits));
+  return (
+    <Panel
+      title="People"
+      description={people ? `${plural(people.length, "person", "people")}${scope ? ` ${scope}` : ""} · most commits first · merges left out` : undefined}
+    >
+      {!people ? (
+        <div className="px-3.5 pb-3"><Note>Reading who committed…</Note></div>
+      ) : !people.length ? (
+        <div className="px-3.5 pb-3"><Note>Nobody committed here in this time.</Note></div>
+      ) : (
+        <table className={cn(GRID.table, "table-fixed")}>
+          <thead>
+            <tr>
+              <th className={GRID.th}>Person</th>
+              <th className={cn(GRID.th, "w-[38%]")}>Commits</th>
+              <th className={cn(GRID.th, "hidden w-[120px] sm:table-cell")}>First</th>
+              <th className={cn(GRID.th, "w-[110px]")}>Last</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((p, i) => (
+              <tr key={`${p.name}\u0000${i}`}>
+                <td className={GRID.td}>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Avatar name={p.name || "unknown"} />
+                    <span className="truncate">{p.name || "unknown"}</span>
+                  </span>
+                </td>
+                <td className={GRID.td}>
+                  <div className="flex items-center gap-3">
+                    <div className="bg-muted h-1.5 flex-1 overflow-hidden rounded-full">
+                      <div className="h-full rounded-full" style={{ width: `${(p.commits / max) * 100}%`, background: personTone(p.name) }} />
+                    </div>
+                    <span className="w-12 text-right font-mono text-[12px] tabular-nums">{num(p.commits)}</span>
+                  </div>
+                </td>
+                <td className={cn(GRID.td, "text-muted-foreground hidden sm:table-cell")}>{p.first ? dayText(p.first) : "—"}</td>
+                <td className={cn(GRID.td, "text-muted-foreground")}>{p.last ? dayText(p.last) : "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {people && people.length > PEOPLE_ROWS ? (
+        <p className="text-muted-foreground px-3.5 py-2.5 text-[12px]">and {plural(people.length - PEOPLE_ROWS, "more person", "more people")}</p>
+      ) : null}
+    </Panel>
+  );
+}
+
+/** The people of the newest 400 commits, for a lake that does not serve ListAuthors. */
+function WalkPeople({ authors }: { authors: AuthorChurn[] | null }) {
   const max = Math.max(1, ...(authors ?? []).map((a) => a.changes));
   return (
-    <Panel title="People" description={authors ? `${num(authors.length)} people · most changes first` : undefined}>
+    <Panel title="People" description={authors ? `${plural(authors.length, "person", "people")} in the newest 400 commits · most changes first` : undefined}>
       {!authors ? (
         <div className="px-3.5 pb-3"><Note>Reading the commits…</Note></div>
       ) : (
@@ -864,8 +1012,11 @@ function PeopleTable({ authors }: { authors: AuthorChurn[] | null }) {
 export function OverviewSide({ here, path }: { here: At; path: string }) {
   const { changes } = useChanges(here);
   const mine = useMemo(() => changes?.filter((c) => touches(c, path)) ?? null, [changes, path]);
-  const people = useMemo(() => (changes ? churn(changes, path).authors : null), [changes, path]);
-  const max = Math.max(1, ...(people ?? []).map((a) => a.changes));
+  // Everyone in the history from ListAuthors; the walk's people only on a lake without it.
+  const all = usePeople(here, path);
+  const walk = useMemo(() => (all.none && changes ? churn(changes, path).authors.map((a) => ({ name: a.name, commits: a.changes })) : null), [all.none, changes, path]);
+  const people = all.none ? walk : (all.people ?? all.last)?.map((p) => ({ name: p.name || "unknown", commits: p.commits })) ?? null;
+  const max = Math.max(1, ...(people ?? []).slice(0, 6).map((a) => a.commits));
   return (
     <>
       <Sec
@@ -896,19 +1047,24 @@ export function OverviewSide({ here, path }: { here: At; path: string }) {
           </ul>
         )}
       </Sec>
-      <Sec title="People" aside={people ? <span className="text-muted-foreground text-[11.5px]">{num(people.length)} in all</span> : undefined}>
-        {!people ? (
-          <Note>Reading the commits…</Note>
+      <Sec
+        title="People"
+        aside={people ? <span className="text-muted-foreground text-[11.5px]">{num(people.length)} {all.none ? "in the newest 400 commits" : "in all"}</span> : undefined}
+      >
+        {all.error ? (
+          <Note>{all.error}</Note>
+        ) : !people ? (
+          <Note>Reading who committed…</Note>
         ) : (
           <ul className="space-y-2.5">
-            {people.slice(0, 6).map((a) => (
-              <li key={a.name} className="flex items-center gap-2.5 text-[13px]">
+            {people.slice(0, 6).map((a, i) => (
+              <li key={`${a.name}\u0000${i}`} className="flex items-center gap-2.5 text-[13px]">
                 <Avatar name={a.name} size={20} />
                 <span className="w-[120px] min-w-0 truncate">{a.name}</span>
                 <span className="bg-muted h-1 flex-1 overflow-hidden rounded-full">
-                  <span className="block h-full rounded-full" style={{ width: `${(a.changes / max) * 100}%`, background: personTone(a.name) }} />
+                  <span className="block h-full rounded-full" style={{ width: `${(a.commits / max) * 100}%`, background: personTone(a.name) }} />
                 </span>
-                <span className="text-muted-foreground w-6 text-right font-mono text-[12px] tabular-nums">{a.changes}</span>
+                <span className="text-muted-foreground min-w-6 text-right font-mono text-[12px] tabular-nums">{num(a.commits)}</span>
               </li>
             ))}
           </ul>
@@ -929,35 +1085,12 @@ export function People({
   path: string;
   max?: number;
 }) {
-  const a = useLoad(
-    () =>
-      listAuthors(here.repo, here.commit, path).then(
-        (r) => r.authors,
-        (e) => (unserved(e) ? null : Promise.reject(e)),
-      ),
-    `${here.repo}\u0000${here.commit}\u0000${path}\u0000authors`,
-  );
+  // One person per email and name (mergePeople): the lake keeps a row per name and email, so someone who
+  // committed from two addresses would otherwise show twice.
+  const a = usePeople(here, path);
   if (a.error) return <Note>{a.error}</Note>;
-  if (a.loading && !a.data) return <Note>Reading who works here…</Note>;
-  // One person per name, as churn() counts them: the lake keeps a row per name and email, so someone who
-  // committed from two addresses would show twice.
-  const authors = a.data
-    ? [
-        ...a.data
-          .reduce((by, o) => {
-            const key = o.name || o.email;
-            const t = by.get(key);
-            const ms = o.lastTime ? timestampMs(o.lastTime) : 0;
-            if (!t) by.set(key, { key, name: o.name, email: o.email, commits: Number(o.commits), last: ms });
-            else {
-              t.commits += Number(o.commits);
-              t.last = Math.max(t.last, ms);
-            }
-            return by;
-          }, new Map<string, { key: string; name: string; email: string; commits: number; last: number }>())
-          .values(),
-      ].sort((x, y) => y.commits - x.commits || y.last - x.last)
-    : a.data;
+  if (!a.people && !a.none) return <Note>Reading who works here…</Note>;
+  const authors = a.people;
   if (!authors?.length)
     return (
       <NotYet
@@ -972,8 +1105,8 @@ export function People({
   const top = authors[0].commits || 1;
   return (
     <ul className="space-y-1.5 text-[12.5px]">
-      {authors.slice(0, max).map((o) => (
-        <li key={o.key} className="flex items-center gap-3">
+      {authors.slice(0, max).map((o, i) => (
+        <li key={`${o.name}\u0000${i}`} className="flex items-center gap-3">
           <span className="w-32 min-w-0 shrink-0 truncate">{o.name || "unknown"}</span>
           <span className="bg-muted h-1.5 min-w-6 flex-1 overflow-hidden rounded-full">
             <span
