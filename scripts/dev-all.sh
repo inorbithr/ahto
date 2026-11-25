@@ -16,7 +16,7 @@ done
 
 bin="${TMPDIR:-/tmp}/ahto-dev-gateway"
 echo "[dev] building the gateway"
-go build -o "$bin" ./entrypoint
+go build -o "$bin" ./entrypoint/engine
 
 gw="" ui=""
 stop() {

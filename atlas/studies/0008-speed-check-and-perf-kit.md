@@ -162,12 +162,76 @@ without the tag, lint with and without the tag, both test runs with the race det
 vuln ("No vulnerabilities found") and secrets ("no leaks found"). It has not run in
 GitHub's CI yet; that needs the push.
 
+## Beating `git ls-tree` (2026-11-25)
+
+**Asked.** The owner: "git ls-tree lists one tree in 0.024 s. Every ahto command first
+pays about 0.12 s to start the process, open DuckDB and set up the lake. I want ahto to
+win here", then "use pprof to measure below performances and if something can be
+optimized even more".
+
+**Found.** The span report (`--profile report`) on a cold `files --at` split the 0.12 s
+floor into process start and package init (go-enry and rs/xid, about 25 ms), opening
+DuckDB (about 11 ms) and `engine.views` (41 to 82 ms). `engine.views` was one
+`CREATE VIEW` per lake table plus four macros, and DuckDB binds each one when it is
+created, so it reads the footer of every Parquet file in the lake before the first
+query. No amount of trimming gets a process that links DuckDB down to 17 ms.
+
+**Decided and built.**
+
+1. **Two binaries.** `entrypoint/main.go` is now the `ahto` front: standard library only,
+   built with `CGO_ENABLED=0`. `entrypoint/engine/main.go` is `ahto-engine`, DuckDB and
+   every command. The front answers the plainest `files` form (global `--lake` and
+   `--env`, then `--repo`, `--at`, `-o` and one path prefix) from the lake's cache and
+   `exec`s the engine, with the same arguments and environment, for everything else.
+   `mise run build` and `mise run release` build and ship both, side by side.
+2. **A listing cache.** `src/filelist` (standard library only) saves each listing the
+   engine prints to `<lake>/cache/files/<key>`, keyed on `--repo` and `--at` as given and
+   stamped with the build's version, the lake id and the current manifest's name. Any
+   change to the three is a miss, so a crawl or a new build never serves a stale listing.
+   It keeps the newest 8. A build with version `dev` never uses the cache.
+3. **Front cuts from pprof.** The front turns the garbage collector off (it lives for a few
+   milliseconds; a 512 MiB memory limit stays as the guard) and `Load` slices the file it
+   read instead of copying each string (1.6 MB for golang/go).
+4. **Lazy views.** No `CREATE VIEW` at open. A DuckDB replacement scan maps a table name
+   to the same `SELECT` the view held, when a query first names it. The plan is the same
+   and filters are still pushed into the Parquet scan. `SHOW TABLES` no longer lists them.
+5. **Lazy macros.** The four macros (`files_at`, `commits_of`, `head_tree`, `head_files`)
+   are created in one batch on the first statement whose text names one (`withMacros` in
+   `src/query/query.go`), for `SQL`, `Each`, `Explain`, `Export`, `QueryArrow` and
+   `SelectEach`. Creating them binds their bodies, which read the footers of seven tables
+   (about 14 ms).
+
+**Numbers.** golang/go, 16,514 files at one commit, `dist/` binaries, median of 9 (git and
+cache hits) or 5 runs, 2026-11-25, load average 14 to 20:
+
+| Command | Before | After |
+|---|---|---|
+| `git ls-tree -r` (whole tree) | 16.6 to 17.1 ms | |
+| `ahto files --at`, cached | 180 ms | 10.7 to 10.9 ms |
+| `ahto files --at`, not cached | 180 ms | 132 to 134 ms |
+| `ahto history src/runtime/proc.go` | 200 ms | 142 to 146 ms |
+| `ahto query sql "SELECT 1"` (the floor) | 120 ms | 62 ms |
+
+Engine builds side by side on a cold `files --at <commit> src/net/http`, median of 5,
+three rounds: eager views 177 to 187 ms, lazy views 139 to 144 ms, lazy views and macros
+124 to 127 ms. With lazy macros `engine.views` takes 0.7 ms (was 12 to 17 ms with lazy
+views alone). The cold span report is now about 11 ms DuckDB open, 12 ms resolving
+`--at`, 19 ms `git ls-tree`, 4 ms loading the listed files, 20 ms of SQL and 1 ms saving
+the cache. The output of `files`, `history` and queries calling the macros is
+byte-identical to the eager build.
+
+**Proof.** `entrypoint/main_test.go` tests the front's parser (repeated flags, unknown
+`AHTO_*` variables, `--config`, a flag after the prefix, `-o=json`, `--env=x`, a `dev`
+build) and that its environments equal `config.Environments()`. `src/filelist` tests the
+round trip and every stamp miss. `TestEmptyViewsLatestRowsMacros` checks that no macro
+exists after `Open` and all four exist after a query calls one. `mise run ci` exits 0.
+
 ## Next
 
 - **Package init.** Load go-enry's tables on first use, and find out why rs/xid takes
-  14 ms at init. Together they are 25 ms of every command.
-- **`engine.views`.** This is 40 to 100 ms per command. Either create views only for the
-  tables a query names, or keep them in a persisted catalog.
+  14 ms at init. Together they are 25 ms of every engine command.
+- **A cache miss.** The rest of a cold `files --at` is `git ls-tree` (19 ms), resolving
+  `--at` (12 ms) and the SQL that joins languages (20 ms).
 - **`EachListed` in crawl and derive.** `crawl/treefiles.go` and `query/derive.go` still
   call `ListTree`.
 - **Gateway latency.** Measure the same queries through the gateway, where the engine

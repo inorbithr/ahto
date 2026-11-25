@@ -11,7 +11,7 @@ import (
 func tabwrite(t table) string {
 	var b bytes.Buffer
 	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
-	for _, row := range append([][]string{t.header}, t.rows...) {
+	for _, row := range append([][]string{t.Header}, t.Rows...) {
 		for i, c := range row {
 			if i > 0 {
 				_, _ = io.WriteString(tw, "\t")
@@ -26,9 +26,9 @@ func tabwrite(t table) string {
 
 func TestWriteTableMatchesTabwriter(t *testing.T) {
 	tb := newTable(3, "PATH", "MODE", "LANGUAGE")
-	tb.add("src/runtime/proc.go", "100644", "Go")
-	tb.add("šđčćž/ünïcode.md", "", "-")
-	tb.add("", "120000", "a much longer last cell than the header")
+	tb.Add("src/runtime/proc.go", "100644", "Go")
+	tb.Add("šđčćž/ünïcode.md", "", "-")
+	tb.Add("", "120000", "a much longer last cell than the header")
 	var b bytes.Buffer
 	if err := writeTable(&b, tb); err != nil {
 		t.Fatal(err)
@@ -37,15 +37,15 @@ func TestWriteTableMatchesTabwriter(t *testing.T) {
 		t.Fatalf("got\n%q\nwant\n%q", b.String(), want)
 	}
 	// add copies into one backing array: a later add must not change an earlier row
-	if tb.rows[0][0] != "src/runtime/proc.go" || len(tb.rows[0]) != 3 || cap(tb.rows[0]) != 3 {
-		t.Fatalf("row 0 = %q cap %d", tb.rows[0], cap(tb.rows[0]))
+	if tb.Rows[0][0] != "src/runtime/proc.go" || len(tb.Rows[0]) != 3 || cap(tb.Rows[0]) != 3 {
+		t.Fatalf("row 0 = %q cap %d", tb.Rows[0], cap(tb.Rows[0]))
 	}
 }
 
 func BenchmarkWriteTable(b *testing.B) {
 	tb := newTable(16_513, "PATH", "MODE", "KIND", "OID", "LANGUAGE")
 	for range 16_513 {
-		tb.add("src/cmd/compile/internal/ssa/rewriteAMD64.go", "100644", "file", "0123456789abcdef0123456789abcdef01234567", "Go")
+		tb.Add("src/cmd/compile/internal/ssa/rewriteAMD64.go", "100644", "file", "0123456789abcdef0123456789abcdef01234567", "Go")
 	}
 	b.ReportAllocs()
 	for b.Loop() {
@@ -56,7 +56,7 @@ func BenchmarkWriteTable(b *testing.B) {
 func BenchmarkTabwriter(b *testing.B) {
 	tb := newTable(16_513, "PATH", "MODE", "KIND", "OID", "LANGUAGE")
 	for range 16_513 {
-		tb.add("src/cmd/compile/internal/ssa/rewriteAMD64.go", "100644", "file", "0123456789abcdef0123456789abcdef01234567", "Go")
+		tb.Add("src/cmd/compile/internal/ssa/rewriteAMD64.go", "100644", "file", "0123456789abcdef0123456789abcdef01234567", "Go")
 	}
 	b.ReportAllocs()
 	for b.Loop() {

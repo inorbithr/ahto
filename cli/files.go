@@ -10,10 +10,12 @@ import (
 	ucli "github.com/urfave/cli/v3"
 
 	"github.com/0x19/ahto/src/crawl"
+	"github.com/0x19/ahto/src/filelist"
 	"github.com/0x19/ahto/src/git"
 	"github.com/0x19/ahto/src/lake"
 	"github.com/0x19/ahto/src/perf"
 	"github.com/0x19/ahto/src/query"
+	"github.com/0x19/ahto/src/records"
 )
 
 // repoFlag is --repo on the commands that read one repository.
@@ -117,14 +119,10 @@ func (s *scope) blob(ctx context.Context, oid string) ([]byte, error) {
 	return runner.Run(ctx, dir, nil, "cat-file", "blob", oid)
 }
 
-type fileDoc struct {
-	Path     *string `json:"path"`
-	Mode     string  `json:"mode"`
-	Kind     string  `json:"kind"`
-	OID      string  `json:"oid"`
-	Language *string `json:"language"`
-}
-
+// files lists the whole tree, saves the listing in the lake's cache for the `ahto` front
+// binary (entrypoint/main.go), then prints the files under the prefix. The front answers
+// the next call for the same --repo and --at from that cache while the lake publishes no
+// new manifest (atlas/studies/0008).
 func files(ctx context.Context, cmd *ucli.Command) error {
 	if cmd.Args().Len() > 1 {
 		return errors.New("files takes at most one path prefix")
@@ -141,28 +139,17 @@ func files(ctx context.Context, cmd *ucli.Command) error {
 		return err
 	}
 	endFiles := perf.Span(ctx, "files")
-	fs, err := s.repo.Files(ctx, tree, cmd.Args().First())
+	fs, err := s.repo.Files(ctx, tree, "")
 	endFiles()
 	if err != nil {
 		return err
 	}
+	endSave := perf.Span(ctx, "cache.save")
+	stamp := filelist.Stamp{Version: cmd.Root().Version, LakeID: s.lake.ID(), Manifest: s.lake.CurrentName()}
+	_ = filelist.Save(s.lake.Dir(), stamp, filelist.Key(cmd.String("repo"), cmd.String("at")), fs) // best effort
+	endSave()
 	defer perf.Span(ctx, "print")()
-	if !textOutput(cmd) {
-		docs := make([]fileDoc, len(fs))
-		for i, f := range fs {
-			docs[i] = fileDoc(f)
-		}
-		return printRecords(cmd, docs, nil, table{})
-	}
-	t := newTable(len(fs), "PATH", "MODE", "KIND", "OID", "LANGUAGE")
-	for _, f := range fs {
-		path := "NULL" // a name that is not UTF-8, as query prints it
-		if f.Path != nil {
-			path = *f.Path
-		}
-		t.add(path, f.Mode, f.Kind, f.OID, dash(deref(f.Language)))
-	}
-	return printRecords(cmd, nil, nil, t)
+	return filelist.Write(cmd.Root().Writer, cmd.String("output"), filelist.Filter(fs, cmd.Args().First()))
 }
 
 type historyDoc struct {
@@ -190,7 +177,7 @@ func history(ctx context.Context, cmd *ucli.Command) error {
 		return err
 	}
 	docs := make([]historyDoc, 0, len(commits))
-	t := table{header: []string{"COMMIT", "DATE", "AUTHOR", "SUBJECT"}}
+	t := table{Header: []string{"COMMIT", "DATE", "AUTHOR", "SUBJECT"}}
 	for _, c := range commits {
 		d := historyDoc(c)
 		docs = append(docs, d)
@@ -198,7 +185,7 @@ func history(ctx context.Context, cmd *ucli.Command) error {
 		if d.AuthorTS != nil {
 			date = time.Unix(*d.AuthorTS, 0).UTC().Format(time.RFC3339)
 		}
-		t.rows = append(t.rows, []string{d.Commit, date, dash(deref(d.Author)), deref(d.Subject)})
+		t.Rows = append(t.Rows, []string{d.Commit, date, records.Dash(deref(d.Author)), deref(d.Subject)})
 	}
 	return printRecords(cmd, docs, nil, t)
 }

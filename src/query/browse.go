@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/0x19/ahto/src/adapters/duckdb"
+	"github.com/0x19/ahto/src/filelist"
 	"github.com/0x19/ahto/src/filerole"
 	"github.com/0x19/ahto/src/git"
 	"github.com/0x19/ahto/src/lake"
@@ -243,13 +244,7 @@ func pathFilter(col, path string) (string, []any) {
 }
 
 // File is a file of a tree as Files lists it.
-type File struct {
-	Path     *string
-	Mode     string
-	Kind     string
-	OID      string
-	Language *string
-}
+type File = filelist.File
 
 // Files lists every file under prefix (all when empty) of tree, by path, as
 // `git ls-tree -r` does.

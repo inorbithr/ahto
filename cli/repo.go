@@ -14,6 +14,7 @@ import (
 	"github.com/0x19/ahto/src/crawl"
 	"github.com/0x19/ahto/src/lake"
 	"github.com/0x19/ahto/src/perf"
+	"github.com/0x19/ahto/src/records"
 )
 
 // RepoCommand returns the "repo" command group: list, show and rm (atlas/rfc/0004, CLI).
@@ -81,14 +82,14 @@ func repoList(ctx context.Context, cmd *ucli.Command) error {
 		return err
 	}
 	docs := []repoDoc{}
-	t := table{header: []string{"REPOSITORY", "ID", "FORMAT", "REMOTES", "SNAPSHOT", "REMOVED"}}
+	t := table{Header: []string{"REPOSITORY", "ID", "FORMAT", "REMOTES", "SNAPSHOT", "REMOVED"}}
 	for _, r := range c.Repos() {
 		if r.RemovedRun != nil && !cmd.Bool("all") {
 			continue
 		}
 		d := docOfRepo(c, l.Current(), r)
 		docs = append(docs, d)
-		t.rows = append(t.rows, []string{d.Name, d.RepoID, d.ObjectFormat, fmt.Sprint(d.Remotes), dash(short(d.LastSnapshot)), dash(short(d.RemovedRun))})
+		t.Rows = append(t.Rows, []string{d.Name, d.RepoID, d.ObjectFormat, fmt.Sprint(d.Remotes), records.Dash(short(d.LastSnapshot)), records.Dash(short(d.RemovedRun))})
 	}
 	return printRecords(cmd, docs, nil, t)
 }
@@ -148,9 +149,9 @@ func repoShow(ctx context.Context, cmd *ucli.Command) error {
 	slices.SortFunc(d.Runs, func(a, b lake.CrawlRunRow) int { return int(b.ManifestSeq - a.ManifestSeq) })
 	d.Runs = d.Runs[:min(len(d.Runs), lastRuns)]
 
-	t := table{header: []string{"KIND", "NAME", "OID", "SELECTED"}}
+	t := table{Header: []string{"KIND", "NAME", "OID", "SELECTED"}}
 	for _, ref := range d.Refs {
-		t.rows = append(t.rows, []string{"ref", refName(ref), ref.TargetOID, fmt.Sprint(ref.Selected)})
+		t.Rows = append(t.Rows, []string{"ref", refName(ref), ref.TargetOID, fmt.Sprint(ref.Selected)})
 	}
 	if cmd.String("output") != "text" {
 		return printRecords(cmd, d.Refs, d, t)
@@ -160,15 +161,15 @@ func repoShow(ctx context.Context, cmd *ucli.Command) error {
 	if removed == "" {
 		removed = "no"
 	}
-	info := table{header: []string{"repository", d.Name}, rows: [][]string{
+	info := table{Header: []string{"repository", d.Name}, Rows: [][]string{
 		{"id", d.RepoID},
 		{"identity key", d.IdentityKey},
 		{"object format", d.ObjectFormat},
-		{"last snapshot", dash(d.LastSnapshot)},
+		{"last snapshot", records.Dash(d.LastSnapshot)},
 		{"removed", removed},
 	}}
 	for _, u := range d.RemoteURLs {
-		info.rows = append(info.rows, []string{"remote", u})
+		info.Rows = append(info.Rows, []string{"remote", u})
 	}
 	if err := writeTable(w, info); err != nil {
 		return err
@@ -181,9 +182,9 @@ func repoShow(ctx context.Context, cmd *ucli.Command) error {
 	}
 	if len(d.Runs) > 0 {
 		_, _ = io.WriteString(w, "\n")
-		rt := table{header: []string{"RUN", "FINISHED", "STATUS", "COMMITS", "TREES", "BLOBS", "TAGS"}}
+		rt := table{Header: []string{"RUN", "FINISHED", "STATUS", "COMMITS", "TREES", "BLOBS", "TAGS"}}
 		for _, run := range d.Runs {
-			rt.rows = append(rt.rows, []string{run.RunID, time.UnixMicro(run.FinishedTS).UTC().Format(time.RFC3339), run.Status,
+			rt.Rows = append(rt.Rows, []string{run.RunID, time.UnixMicro(run.FinishedTS).UTC().Format(time.RFC3339), run.Status,
 				fmt.Sprint(run.NewCommits), fmt.Sprint(run.NewTrees), fmt.Sprint(run.NewBlobs), fmt.Sprint(run.NewTags)})
 		}
 		return writeTable(w, rt)
@@ -209,7 +210,7 @@ func repoRm(ctx context.Context, cmd *ucli.Command) error {
 		return err
 	}
 	d := docOfRepo(c, l.Current(), r)
-	t := table{header: []string{"REPOSITORY", "ID", "REMOVED"}, rows: [][]string{{d.Name, d.RepoID, d.RemovedRun}}}
+	t := table{Header: []string{"REPOSITORY", "ID", "REMOVED"}, Rows: [][]string{{d.Name, d.RepoID, d.RemovedRun}}}
 	return printRecords(cmd, []repoDoc{d}, d, t)
 }
 

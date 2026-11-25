@@ -52,6 +52,10 @@ type Engine struct {
 	listOnce sync.Once
 	listErr  error
 
+	// the macros, made before the first statement that names one.
+	macroOnce sync.Once
+	macroErr  error
+
 	// l is the lake, for the bare mirrors find.go lists old trees from.
 	l *lake.Lake
 	// git runs git ls-tree on a mirror, made on first use.
@@ -113,8 +117,41 @@ WHERE rc.repo_id = repo`,
 SELECT * FROM files_at(head_tree(repo))`,
 }
 
-// Open reads the lake's current manifest and creates the views and macros. A table with
-// no files has an empty view with its columns.
+// macroNames are the names of macros, in lower case.
+var macroNames = []string{"files_at", "commits_of", "head_tree", "head_files"}
+
+// withMacros creates the macros once per engine when q may call one: q holds the name of
+// a macro in any case (a name in a string or a comment creates them too, which is harmless).
+// DuckDB binds the body of a macro when it is created, which reads the files of every
+// table it names (tree_files, tree_entries, commits, refs and four more): about 14 ms of
+// every command at open, for macros most commands never call (atlas/studies/0008).
+// Statements run with no cancel, so a request that stops while they run does not leave
+// the engine without its macros.
+func (e *Engine) withMacros(ctx context.Context, q string) error {
+	lower := strings.ToLower(q)
+	if !slices.ContainsFunc(macroNames, func(n string) bool { return strings.Contains(lower, n) }) {
+		return nil
+	}
+	e.macroOnce.Do(func() {
+		ctx := context.WithoutCancel(ctx)
+		// One call runs them all: a call per statement cost about 1.5 ms each in cgo and
+		// DuckDB's per-call setup. Only when it fails, one at a time names the statement
+		// that did.
+		if _, err := e.db.ExecContext(ctx, strings.Join(macros, ";\n")); err == nil {
+			return
+		}
+		for _, stmt := range macros {
+			if _, err := e.db.ExecContext(ctx, "CREATE OR REPLACE"+strings.TrimPrefix(stmt, "CREATE")); err != nil {
+				e.macroErr = fmt.Errorf("query: %s: %w", strings.SplitN(stmt, " AS", 2)[0], err)
+				return
+			}
+		}
+	})
+	return e.macroErr
+}
+
+// Open reads the lake's current manifest and opens an engine over it. A table with no
+// files is an empty view with its columns.
 func Open(ctx context.Context, l *lake.Lake) (*Engine, error) {
 	return open(ctx, l, false, "")
 }
@@ -141,6 +178,29 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 	if err != nil {
 		return nil, err
 	}
+	m := l.Current()
+	var removed []string
+	for id, st := range m.Repos {
+		if st.Removed && !raw {
+			removed = append(removed, duckdb.QuoteText(id))
+		}
+	}
+	slices.Sort(removed)
+	// The lake's tables are views that are not in the catalog: a query that names one gets
+	// its select from the replacement scan, as query('<select>'), which DuckDB plans as the
+	// subquery itself. Creating them as views bound every one at open, reading the footer
+	// of each of their files: about 40 ms of a 0.19 s `ahto files` for tables that command
+	// never reads (atlas/studies/0008). A view is bound on every use anyway, so a query
+	// costs the same either way. The catalog does not list them (SHOW TABLES); Tables does.
+	views := make(map[string]string, len(lake.Tables)+1)
+	for _, t := range lake.Tables {
+		sel, err := view(t, dir, m.Files(t), removed, raw)
+		if err != nil {
+			return nil, err
+		}
+		views[t] = sel
+	}
+	views["syntax_tree"] = parseView(dir, m)
 	own := ""
 	if spill == "" {
 		if own, err = os.MkdirTemp("", "ahto-spill-"); err != nil {
@@ -153,7 +213,15 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 	s.TempDirectory = spill
 	s.MemoryLimit = l.Settings().Limits.QueryMemory
 	endDB := perf.Span(ctx, "engine.duckdb")
-	db, err := duckdb.OpenWith(ctx, s, duckdb.Options{Functions: functions})
+	db, err := duckdb.OpenWith(ctx, s, duckdb.Options{
+		Functions: functions,
+		ReplacementScan: func(name string) (string, []any, error) {
+			if sel, ok := views[strings.ToLower(name)]; ok {
+				return "query", []any{sel}, nil
+			}
+			return "", nil, nil
+		},
+	})
 	endDB()
 	if err != nil {
 		if own != "" {
@@ -161,46 +229,27 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 		}
 		return nil, err
 	}
-	e := &Engine{db: db, m: l.Current(), dir: dir, spill: own, l: l}
+	e := &Engine{db: db, m: m, dir: dir, spill: own, l: l}
 	e.derived = derived(e.m)
-	var removed []string
-	for id, st := range e.m.Repos {
-		if st.Removed && !raw {
-			removed = append(removed, duckdb.QuoteText(id))
-		}
-	}
-	slices.Sort(removed)
+	defer perf.Span(ctx, "engine.views")()
 	// A lake file never changes once written, so DuckDB may keep each file's footer (its
 	// row groups and their min and max) instead of reading it on every query. The setting
 	// is global and set once: a per-connection init statement fails after LockDown.
-	stmts := make([]string, 0, 1+len(lake.Tables)+len(macros))
 	// A join whose small side has up to this many rows becomes a filter on the scan of the
 	// big side, so a walk of a tree reads the row groups of its trees only (find.go dirsOf).
-	stmts = append(stmts, "SET GLOBAL parquet_metadata_cache = true", "SET GLOBAL dynamic_or_filter_threshold = 10000")
-	for _, t := range lake.Tables {
-		stmt, err := view(t, dir, e.m.Files(t), removed, raw)
-		if err != nil {
-			_ = e.Close()
-			return nil, err
-		}
-		stmts = append(stmts, stmt)
-	}
-	stmts = append(stmts, parseViews(dir, e.m)...)
-	defer perf.Span(ctx, "engine.views")()
-	for _, stmt := range append(stmts, macros...) {
-		if _, err := db.ExecContext(ctx, stmt); err != nil {
-			_ = e.Close()
-			return nil, fmt.Errorf("query: %s: %w", strings.SplitN(stmt, " AS", 2)[0], err)
-		}
+	// The macros come with the first statement that names one (withMacros).
+	if _, err := db.ExecContext(ctx, "SET GLOBAL parquet_metadata_cache = true;\nSET GLOBAL dynamic_or_filter_threshold = 10000"); err != nil {
+		_ = e.Close()
+		return nil, fmt.Errorf("query: settings: %w", err)
 	}
 	return e, nil
 }
 
-// view is the CREATE VIEW statement of table t over files.
+// view is the select of the view of table t over files.
 func view(t, dir string, files []string, removed []string, raw bool) (string, error) {
 	if len(files) == 0 {
 		src, err := relation(t, dir, nil, false)
-		return fmt.Sprintf("CREATE VIEW %s AS SELECT * FROM %s", duckdb.QuoteName(t), src), err
+		return "SELECT * FROM " + src, err
 	}
 	sel, place := "*", false
 	lt, isLatest := latest[t]
@@ -212,7 +261,7 @@ func view(t, dir string, files []string, removed []string, raw bool) (string, er
 	if err != nil {
 		return "", err
 	}
-	stmt := fmt.Sprintf("CREATE VIEW %s AS SELECT %s FROM %s", duckdb.QuoteName(t), sel, src)
+	stmt := fmt.Sprintf("SELECT %s FROM %s", sel, src)
 	if len(removed) > 0 && slices.Contains(repoTables, t) {
 		stmt += " WHERE repo_id NOT IN (" + strings.Join(removed, ", ") + ")"
 	}
@@ -278,6 +327,9 @@ type Result struct {
 // statements separated by semicolons: DuckDB runs them in order on one connection, and
 // the result is the last one's.
 func (e *Engine) SQL(ctx context.Context, q string, args ...any) (Result, error) {
+	if err := e.withMacros(ctx, q); err != nil {
+		return Result{}, err
+	}
 	rows, err := e.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return Result{}, dbError(err)
@@ -291,6 +343,9 @@ func (e *Engine) SQL(ctx context.Context, q string, args ...any) (Result, error)
 // so a stream can send the first rows before DuckDB has read the last. An error from fn
 // stops the query and is returned.
 func (e *Engine) Each(ctx context.Context, q string, args []any, fn func(row []any) error) error {
+	if err := e.withMacros(ctx, q); err != nil {
+		return err
+	}
 	rows, err := e.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return dbError(err)
@@ -325,6 +380,9 @@ type Operator struct {
 // the root, which holds the query's totals, then each operator, depth first. DuckDB keeps
 // no profile of a query it answers from Parquet metadata alone, such as a bare count(*).
 func (e *Engine) Explain(ctx context.Context, q string, args ...any) ([]Operator, error) {
+	if err := e.withMacros(ctx, q); err != nil {
+		return nil, err
+	}
 	info, err := e.db.Profile(ctx, q, args...)
 	if err != nil {
 		if strings.Contains(err.Error(), "no profiling information") {
@@ -384,6 +442,9 @@ func metricFloat(m map[string]string, keys ...string) float64 {
 // rows: an Arrow IPC stream for FormatArrow, else through DuckDB's COPY. compression is
 // one of adapters.ParquetCodecs, for parquet only.
 func (e *Engine) Export(ctx context.Context, q, path, format, compression string) (int64, error) {
+	if err := e.withMacros(ctx, q); err != nil {
+		return 0, err
+	}
 	if !slices.Contains(ExportFormats, format) {
 		return 0, fmt.Errorf("format %q is not one of %s", format, strings.Join(ExportFormats, ", "))
 	}

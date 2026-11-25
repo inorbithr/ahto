@@ -115,11 +115,11 @@ func runSQL(ctx context.Context, cmd *ucli.Command, q string) error {
 		}
 		t := newTable(len(res.Rows), res.Columns...)
 		for _, row := range res.Rows {
-			at := len(t.cells)
+			at := len(t.Cells)
 			for _, v := range row {
-				t.cells = append(t.cells, cell(v))
+				t.Cells = append(t.Cells, cell(v))
 			}
-			t.rows = append(t.rows, t.cells[at:len(t.cells):len(t.cells)])
+			t.Rows = append(t.Rows, t.Cells[at:len(t.Cells):len(t.Cells)])
 		}
 		return printRecords(cmd, nil, nil, t)
 	})
@@ -134,13 +134,13 @@ func queryExplain(ctx context.Context, cmd *ucli.Command) error {
 		if err != nil {
 			return err
 		}
-		t := table{header: []string{"OPERATOR", "ROWS", "SECONDS"}}
+		t := table{Header: []string{"OPERATOR", "ROWS", "SECONDS"}}
 		for _, op := range ops {
 			rows := "-"
 			if op.Rows >= 0 {
 				rows = fmt.Sprint(op.Rows)
 			}
-			t.rows = append(t.rows, []string{strings.Repeat("  ", op.Depth) + op.Name, rows, strconv.FormatFloat(op.Seconds, 'f', 6, 64)})
+			t.Rows = append(t.Rows, []string{strings.Repeat("  ", op.Depth) + op.Name, rows, strconv.FormatFloat(op.Seconds, 'f', 6, 64)})
 		}
 		return printRecords(cmd, ops, nil, t)
 	})
@@ -166,7 +166,7 @@ func querySchema(_ context.Context, cmd *ucli.Command) error {
 		tables = []string{name}
 	}
 	docs := []columnDoc{}
-	t := table{header: []string{"TABLE", "COLUMN", "TYPE", "DESCRIPTION"}}
+	t := table{Header: []string{"TABLE", "COLUMN", "TYPE", "DESCRIPTION"}}
 	for _, name := range tables {
 		cols, err := lake.Columns(name)
 		if err != nil {
@@ -174,7 +174,7 @@ func querySchema(_ context.Context, cmd *ucli.Command) error {
 		}
 		for _, c := range cols {
 			docs = append(docs, columnDoc{Table: name, Column: c.Name, Type: c.Type, Description: c.Doc})
-			t.rows = append(t.rows, []string{name, c.Name, c.Type, c.Doc})
+			t.Rows = append(t.Rows, []string{name, c.Name, c.Type, c.Doc})
 		}
 	}
 	return printRecords(cmd, docs, nil, t)
@@ -239,9 +239,9 @@ func queryTables(ctx context.Context, cmd *ucli.Command) error {
 	}
 	defer func() { _ = l.Close() }()
 	tables := query.Tables(l.Current())
-	t := table{header: []string{"TABLE", "FILES", "ROWS", "BYTES"}}
+	t := table{Header: []string{"TABLE", "FILES", "ROWS", "BYTES"}}
 	for _, tb := range tables {
-		t.rows = append(t.rows, []string{tb.Name, fmt.Sprint(tb.Files), fmt.Sprint(tb.Rows), fmt.Sprint(tb.Bytes)})
+		t.Rows = append(t.Rows, []string{tb.Name, fmt.Sprint(tb.Files), fmt.Sprint(tb.Rows), fmt.Sprint(tb.Bytes)})
 	}
 	return printRecords(cmd, tables, nil, t)
 }

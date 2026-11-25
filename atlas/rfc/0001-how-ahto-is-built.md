@@ -158,6 +158,16 @@ not signed and have no SBOM; govulncheck reports 1 vulnerability in a required m
 ahto's code does not call (not looked into); `go install github.com/0x19/ahto/entrypoint@latest`
 would name the binary `entrypoint`, so install with `mise run build`.
 
+### Revision of 2026-11-25: two binaries
+
+To answer `ahto files` faster than `git ls-tree` (study 0008), `entrypoint/` now holds two
+commands. `entrypoint/main.go` is the `ahto` front: standard library only, built with
+`CGO_ENABLED=0`; it answers a cached `files` listing and otherwise `exec`s the engine with
+the same arguments and environment. `entrypoint/engine/main.go` is `ahto-engine`: cgo,
+DuckDB and every command. `scripts/build.sh` builds both, with the same `main.version`,
+into `dist/ahto` and `dist/ahto-engine` (and `-<os>-<arch>` names for a release). The front
+finds the engine next to itself, also through a symlink, so both binaries ship side by side.
+
 ## Alternatives considered
 
 - (2026-11-23) A Makefile: does not install or pin the tools. mise does both.

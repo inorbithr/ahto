@@ -505,6 +505,9 @@ func (e *Engine) SelectEach(ctx context.Context, sql string, rows int, head func
 	if err != nil {
 		return false, err
 	}
+	if err := e.withMacros(ctx, q); err != nil {
+		return false, err
+	}
 	res, err := e.db.QueryContext(ctx, q)
 	if err != nil {
 		return false, c.err(at, dbError(err))

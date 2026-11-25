@@ -470,6 +470,9 @@ func (r *Repo) EachTimeLapse(ctx context.Context, head git.OID, path, bucket str
 // reader. It fails with duckdb.ErrArrowNotBuilt unless ahto is built with
 // -tags=duckdb_arrow, as scripts/build.sh and the mise tasks build it.
 func (e *Engine) QueryArrow(ctx context.Context, q string, args ...any) (array.RecordReader, error) {
+	if err := e.withMacros(ctx, q); err != nil {
+		return nil, err
+	}
 	r, err := e.db.QueryArrow(ctx, q, args...)
 	return r, dbError(err)
 }

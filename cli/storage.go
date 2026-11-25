@@ -12,6 +12,7 @@ import (
 
 	"github.com/0x19/ahto/src/lake"
 	"github.com/0x19/ahto/src/query"
+	"github.com/0x19/ahto/src/records"
 )
 
 // StorageCommand returns the "storage" command group (atlas/rfc/0004, CLI and
@@ -53,9 +54,9 @@ func StorageCommand() *ucli.Command {
 
 // printRewritten prints the tables compaction or gc rewrote.
 func printRewritten(cmd *ucli.Command, ws []query.Rewritten, doc any) error {
-	t := table{header: []string{"TABLE", "FILES BEFORE", "FILES AFTER", "ROWS BEFORE", "ROWS AFTER", "BYTES BEFORE", "BYTES AFTER"}}
+	t := table{Header: []string{"TABLE", "FILES BEFORE", "FILES AFTER", "ROWS BEFORE", "ROWS AFTER", "BYTES BEFORE", "BYTES AFTER"}}
 	for _, w := range ws {
-		t.rows = append(t.rows, []string{w.Table, fmt.Sprint(w.FilesBefore), fmt.Sprint(w.FilesAfter),
+		t.Rows = append(t.Rows, []string{w.Table, fmt.Sprint(w.FilesBefore), fmt.Sprint(w.FilesAfter),
 			fmt.Sprint(w.RowsBefore), fmt.Sprint(w.RowsAfter), fmt.Sprint(w.BytesBefore), fmt.Sprint(w.BytesAfter)})
 	}
 	return printRecords(cmd, ws, doc, t)
@@ -91,9 +92,9 @@ func storageDerive(ctx context.Context, cmd *ucli.Command) error {
 	if err != nil {
 		return err
 	}
-	t := table{header: []string{"TABLE", "ROWS WRITTEN", "REBUILT"}}
+	t := table{Header: []string{"TABLE", "ROWS WRITTEN", "REBUILT"}}
 	for _, d := range ds {
-		t.rows = append(t.rows, []string{d.Table, fmt.Sprint(d.Rows), fmt.Sprint(d.Rebuilt)})
+		t.Rows = append(t.Rows, []string{d.Table, fmt.Sprint(d.Rows), fmt.Sprint(d.Rebuilt)})
 	}
 	return printRecords(cmd, ds, nil, t)
 }
@@ -140,9 +141,9 @@ func storageVerify(ctx context.Context, cmd *ucli.Command) error {
 		c.Problems = []string{}
 	}
 	if cmd.String("output") != "text" {
-		t := table{header: []string{"PROBLEM"}}
+		t := table{Header: []string{"PROBLEM"}}
 		for _, s := range c.Problems {
-			t.rows = append(t.rows, []string{s})
+			t.Rows = append(t.Rows, []string{s})
 		}
 		if err := printRecords(cmd, c.Problems, c, t); err != nil {
 			return err
@@ -206,18 +207,18 @@ func storageStatus(ctx context.Context, cmd *ucli.Command) error {
 			d.SeenBytes += fi.Size()
 		}
 	}
-	t := table{header: []string{"TABLE", "FILES", "ROWS", "BYTES"}}
+	t := table{Header: []string{"TABLE", "FILES", "ROWS", "BYTES"}}
 	for _, tb := range d.Tables {
-		t.rows = append(t.rows, []string{tb.Name, fmt.Sprint(tb.Files), fmt.Sprint(tb.Rows), fmt.Sprint(tb.Bytes)})
+		t.Rows = append(t.Rows, []string{tb.Name, fmt.Sprint(tb.Files), fmt.Sprint(tb.Rows), fmt.Sprint(tb.Bytes)})
 	}
 	if cmd.String("output") != "text" {
 		return printRecords(cmd, d.Tables, d, t)
 	}
 	w := cmd.Root().Writer
-	info := table{header: []string{"lake", d.Dir}, rows: [][]string{
+	info := table{Header: []string{"lake", d.Dir}, Rows: [][]string{
 		{"lake id", d.LakeID},
 		{"schema version", fmt.Sprint(d.SchemaVersion)},
-		{"manifest", fmt.Sprintf("%d, written %s", d.ManifestSeq, dash(d.Updated))},
+		{"manifest", fmt.Sprintf("%d, written %s", d.ManifestSeq, records.Dash(d.Updated))},
 		{"repositories", fmt.Sprintf("%d, %d removed", d.Repositories, d.Removed)},
 		{"table files", fmt.Sprintf("%d files, %d bytes", d.Files, d.TableBytes)},
 		{"seen index", fmt.Sprintf("%d bytes", d.SeenBytes)},
