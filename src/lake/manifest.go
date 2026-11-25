@@ -11,6 +11,8 @@ import (
 	"path"
 	"strconv"
 	"strings"
+
+	"github.com/0x19/ahto/src/lake/lakedir"
 )
 
 // Format is the version of the lake's layout and manifest documents.
@@ -160,7 +162,7 @@ func decodeManifest(r io.Reader, lakeID string) (Manifest, error) {
 }
 
 // manifestName is the file name of manifest seq, inside manifest/.
-func manifestName(seq int64) string { return fmt.Sprintf("m-%08d.json", seq) }
+func manifestName(seq int64) string { return lakedir.ManifestName(seq) }
 
 // parseManifestName returns the sequence number of a manifest file name.
 func parseManifestName(name string) (int64, bool) {

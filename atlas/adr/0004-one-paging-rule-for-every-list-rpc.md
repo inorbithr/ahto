@@ -1,0 +1,65 @@
+---
+kind: adr
+number: 4
+title: One paging rule for every list rpc
+status: accepted
+date: 2026-11-25
+public: false
+summary: "Every list rpc that pages takes page_size and page_token and answers next_page_token, through one Go helper with one token codec, one size rule and one bad-token error; limit stays only where it was already public or where it caps a list that does not page."
+---
+
+## Context
+
+The owner asked for "one source of the truth for paging where we can" (relayed by the
+ahto-ui session on 2026-11-25). On that date the gateway had three ways to page:
+
+- `src/source/posture.go` and `src/source/security.go` (ListDependencies, ListFindings,
+  SearchAdvisories): `page_size` and `page_token`, the token an opaque base64 of `o` plus
+  an offset (`pageArgs`, `pageOffset`, `nextToken`, `page`). SearchAdvisories had its own
+  copy of the size check and of the token encoder.
+- `src/source/repositories.go` (ListRepositories): `page_size` and `page_token`, the token
+  the bare offset as a decimal string, its own size check and its own error text.
+- `src/source/service.go` (ListHistory): `limit` and `page_token`, the token a raw commit
+  id, the size check in `limitArg`.
+
+Three error texts for one mistake, two token formats a client could read and start to
+depend on, and a field named `limit` on one rpc and `page_size` on the others. Other rpcs
+take `limit` too (FindFiles, ListFileStats, Search, RunQuery, StreamQuery), but there it
+caps a list that has no next page; it is not paging.
+
+## Decision
+
+- An rpc that pages takes `page_size` and `page_token` and answers `next_page_token`
+  (empty on the last page), plus a total where it is cheap: `total_size` on new messages,
+  the existing `total` fields stay as they are.
+- One helper in `src/source/page.go` does it for every such rpc:
+  - one token codec: base64url (no padding) of a one-letter kind and a value, `o` and an
+    offset, `c` and a commit id. Clients treat it as opaque;
+  - one size rule, `sizeArg(field, n, def, max)`: 0 means the rpc's default, 1 to max is
+    taken, anything else is `invalid_argument` "`<field>` N is not 0 to MAX". Each rpc keeps
+    its own default and maximum;
+  - one error for a token this server did not give: `invalid_argument` "page_token is not
+    one this server gave".
+- `limit` stays as an alias only where it was already public: ListHistory gains
+  `page_size` (field 8), and `limit` keeps working (it is used when `page_size` is 0). A cap
+  that does not page (FindFiles, ListFileStats, Search) keeps `limit` and goes through the
+  same `sizeArg`. RunQuery and StreamQuery keep `query.SelectArgs`, which the CLI shares;
+  their `limit` caps a SQL result, not a list.
+
+## Consequences
+
+- One place to change how tokens look; the old decimal (ListRepositories) and raw-commit
+  (ListHistory) tokens are refused after this change. Clients only ever passed back the
+  token they were given, so a reload is all it costs.
+- ListRepositories with `page_size` 0 now means "up to 1000", not "all": the same rule as
+  the other lists. Lakes in use hold far fewer.
+- A new list rpc reuses the helper instead of writing its own; review checks that.
+
+## Status log
+
+- 2026-11-25: accepted and built (see the commit that adds `src/source/page.go`). Folded:
+  the second size check and token encoder in SearchAdvisories, the decimal token and size
+  check in ListRepositories, `limitArg` (ListHistory, FindFiles, ListFileStats) and the
+  limit check in Search. Proof: `src/source/page_test.go` (token round trip, foreign and
+  bad tokens refused, a walk of 5 rows by 2, size bounds and the error text), the existing
+  ListRepositories and SearchAdvisories bad-token tests, and `mise run ci`.

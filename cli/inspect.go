@@ -111,10 +111,10 @@ func printObject(ctx context.Context, cmd *ucli.Command, e *query.Engine, o git.
 	if res, err = e.SQL(ctx, fmt.Sprintf("SELECT * FROM %s WHERE %s = ? LIMIT 1", t[0], t[1]), string(o)); err != nil {
 		return err
 	}
-	out := table{header: []string{"FIELD", "VALUE"}, rows: [][]string{{"kind", d.Kind}}}
+	out := table{Header: []string{"FIELD", "VALUE"}, Rows: [][]string{{"kind", d.Kind}}}
 	for i, c := range res.Columns {
 		d.Object[c] = res.Rows[0][i]
-		out.rows = append(out.rows, []string{c, cell(res.Rows[0][i])})
+		out.Rows = append(out.Rows, []string{c, cell(res.Rows[0][i])})
 	}
 	switch d.Kind {
 	case "commit":
@@ -123,7 +123,7 @@ func printObject(ctx context.Context, cmd *ucli.Command, e *query.Engine, o git.
 		}
 		for _, r := range res.Rows {
 			d.Parents = append(d.Parents, r[0].(string))
-			out.rows = append(out.rows, []string{"parent", r[0].(string)})
+			out.Rows = append(out.Rows, []string{"parent", r[0].(string)})
 		}
 	case "tree":
 		if res, err = e.SQL(ctx, "SELECT mode, kind, target_oid, name, name_raw FROM tree_entries WHERE tree_oid = ? ORDER BY name, name_raw", string(o)); err != nil {
@@ -136,7 +136,7 @@ func printObject(ctx context.Context, cmd *ucli.Command, e *query.Engine, o git.
 			if en.Name == nil {
 				name = cell(r[4])
 			}
-			out.rows = append(out.rows, []string{"entry", en.Mode + " " + en.Kind + " " + en.OID + " " + name})
+			out.Rows = append(out.Rows, []string{"entry", en.Mode + " " + en.Kind + " " + en.OID + " " + name})
 		}
 	case "blob":
 		if res, err = e.SQL(ctx, "SELECT DISTINCT path FROM file_versions WHERE blob_oid = ? AND path IS NOT NULL ORDER BY path", string(o)); err != nil {
@@ -144,7 +144,7 @@ func printObject(ctx context.Context, cmd *ucli.Command, e *query.Engine, o git.
 		}
 		for _, r := range res.Rows {
 			d.Paths = append(d.Paths, r[0].(string))
-			out.rows = append(out.rows, []string{"path", r[0].(string)})
+			out.Rows = append(out.Rows, []string{"path", r[0].(string)})
 		}
 		if res, err = e.SQL(ctx, "SELECT text FROM blob_contents WHERE blob_oid = ? LIMIT 1", string(o)); err != nil {
 			return err
@@ -155,7 +155,7 @@ func printObject(ctx context.Context, cmd *ucli.Command, e *query.Engine, o git.
 	}
 	if cmd.String("output") != "text" || d.Text == nil {
 		if d.Text != nil {
-			out.rows = append(out.rows, []string{"text", *d.Text})
+			out.Rows = append(out.Rows, []string{"text", *d.Text})
 		}
 		return printRecords(cmd, []objectDoc{d}, d, out)
 	}

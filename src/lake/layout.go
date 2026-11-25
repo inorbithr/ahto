@@ -15,15 +15,16 @@ import (
 
 	"github.com/0x19/ahto/src/adapters"
 	"github.com/0x19/ahto/src/adapters/parquet"
+	"github.com/0x19/ahto/src/lake/lakedir"
 )
 
 // The lake's layout (atlas/rfc/0004, Storage layout). Every name is relative to the lake
 // directory, which is opened as an os.Root so no name can leave it.
 const (
-	markerFile  = "LAKE"
+	markerFile  = lakedir.Marker
 	lockFile    = "lock"
 	manifestDir = "manifest"
-	currentFile = "manifest/current"
+	currentFile = lakedir.Current
 	gitDir      = "git"
 	dataDir     = "data"
 	indexDir    = "index"
@@ -209,6 +210,15 @@ func (l *Lake) Settings() Settings { return l.settings }
 
 // Current is the manifest the lake was at when opened, or after the last publish.
 func (l *Lake) Current() Manifest { return l.current.clone() }
+
+// CurrentName is the file name of the manifest the lake was opened at, as
+// lakedir.Current names it; "" for a lake with none published yet.
+func (l *Lake) CurrentName() string {
+	if l.current.Seq == 0 {
+		return ""
+	}
+	return manifestName(l.current.Seq)
+}
 
 // Store is the lake directory as a Parquet store, for reading published files.
 func (l *Lake) Store() *parquet.Store { return l.store }

@@ -8,8 +8,8 @@ mise run ci           # check, then the build; the same thing the CI workflow ru
 mise run proto        # regenerate src/pb/ from proto/
 mise run compose:up   # local PostgreSQL and ClickHouse (see adapters.md)
 mise run test:adapters  # adapter tests against them
-mise run build        # dist/ahto
-mise run release      # dist/ahto-<os>-<arch> for linux and darwin, with SHA256SUMS
+mise run build        # dist/ahto and dist/ahto-engine (ship both, side by side)
+mise run release      # dist/ahto-<os>-<arch> and dist/ahto-engine-<os>-<arch> for linux and darwin, with SHA256SUMS
 ```
 
 The build uses cgo (`CGO_ENABLED=1`), for DuckDB and the native code to come, so it needs a
@@ -24,7 +24,7 @@ Protos live in `proto/` (buf). To add a package, add a file under `proto/` and r
 
 | Path | What is there |
 |---|---|
-| `entrypoint/` | `main.go` of the `ahto` command |
+| `entrypoint/` | `main.go` of the `ahto` front (standard library only: answers a cached `files` listing, runs the engine for the rest); `engine/main.go` of `ahto-engine`, every command |
 | `cli/` | The command line (urfave/cli v3): flags, config and logger wiring, commands |
 | `src/protocol/` | The gateway: catalog, surfaces, transcoding |
 | `src/base/` | The built-in `base` service |

@@ -81,7 +81,7 @@ func loginTarget(arg string) (git.Target, string, error) {
 
 func showLogins(ctx context.Context, cmd *ucli.Command, s git.Settings, t git.Target, repo string) error {
 	var rows []loginRow
-	tbl := table{header: []string{"SOURCE", "RESULT"}}
+	tbl := table{Header: []string{"SOURCE", "RESULT"}}
 	for f := range s.Logins(ctx, t) {
 		r := loginRow{Source: f.Source, Note: f.Note}
 		res := f.Note
@@ -90,7 +90,7 @@ func showLogins(ctx context.Context, cmd *ucli.Command, s git.Settings, t git.Ta
 			res = "a login for user " + f.Login.Username
 		}
 		rows = append(rows, r)
-		tbl.rows = append(tbl.rows, []string{f.Source, res})
+		tbl.Rows = append(tbl.Rows, []string{f.Source, res})
 	}
 	if err := printRecords(cmd, rows, nil, tbl); err != nil {
 		return err

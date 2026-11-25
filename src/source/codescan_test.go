@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -94,7 +95,7 @@ func TestCodeFindings(t *testing.T) {
 			t.Errorf("no finding %s among %v", id, slices.Sorted(maps.Keys(byID)))
 			continue
 		}
-		if x.GetSeverity() != sev || x.GetRuleId() == "" || x.GetCwe() == "" || x.GetTitle() == "" || !x.GetDirect() ||
+		if x.GetSeverity() != sev || x.GetRuleId() == "" || x.GetCwe() == "" || x.GetTitle() == "" || x.GetDirect() ||
 			x.GetAdvisory() != nil || (x.GetKind() == "secret") != strings.HasPrefix(x.GetFingerprint(), "sha256:") {
 			t.Errorf("%s = %v, want severity %v", id, x, sev)
 		}
@@ -106,12 +107,28 @@ func TestCodeFindings(t *testing.T) {
 		k[3].GetValue() != "dangerous_call" || k[3].GetCount() != 1 || k[4].GetValue() != "sensitive_file" || k[4].GetCount() != 2 {
 		t.Errorf("kinds = %v", k)
 	}
+	folders := func() (s []string) {
+		for _, x := range fl.GetFolders() {
+			s = append(s, x.GetValue()+"="+strconv.FormatInt(x.GetCount(), 10))
+		}
+		return s
+	}
+	if got := strings.Join(folders(), ","); got != ".=2,certs=2,config=2,auth=1,cmd=1" {
+		t.Errorf("folders = %s", got)
+	}
+	// direct_only leaves out only the dependencies that are not direct.
+	if err := protojson.Unmarshal(read("/v1/security/findings", url.Values{"repo": {repo}, "direct_only": {"true"}}), &fl); err != nil {
+		t.Fatal(err)
+	}
+	if fl.GetTotal() != int64(len(want)) {
+		t.Errorf("direct_only total = %d, want %d", fl.GetTotal(), len(want))
+	}
 
 	// A kind filter, and a word in the path.
 	if err := protojson.Unmarshal(read("/v1/security/findings", url.Values{"repo": {repo}, "kinds": {"sensitive_file"}}), &fl); err != nil {
 		t.Fatal(err)
 	}
-	if fl.GetTotal() != 2 || fl.GetKinds()[2].GetCount() != 5 {
+	if fl.GetTotal() != 2 || fl.GetKinds()[2].GetCount() != 5 || strings.Join(folders(), ",") != ".=1,certs=1" {
 		t.Errorf("sensitive files = %v", &fl)
 	}
 	if err := protojson.Unmarshal(read("/v1/security/findings", url.Values{"repo": {repo}, "query": {"settings.go"}, "severity_min": {"SEVERITY_HIGH"}}), &fl); err != nil {

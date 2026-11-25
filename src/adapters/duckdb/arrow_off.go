@@ -4,6 +4,7 @@ package duckdb
 
 import (
 	"context"
+	"database/sql"
 
 	"github.com/apache/arrow-go/v18/arrow/array"
 )
@@ -18,6 +19,19 @@ type Arrow struct{}
 
 // Close does nothing in this build.
 func (a *Arrow) Close() error { return nil }
+
+// Conn is nil in this build.
+func (a *Arrow) Conn() *sql.Conn { return nil }
+
+// QueryContext returns ErrArrowNotBuilt in this build.
+func (a *Arrow) QueryContext(context.Context, string, ...any) (array.RecordReader, error) {
+	return nil, ErrArrowNotBuilt
+}
+
+// RegisterView returns ErrArrowNotBuilt in this build.
+func (a *Arrow) RegisterView(array.RecordReader, string) (func(), error) {
+	return nil, ErrArrowNotBuilt
+}
 
 // Arrow returns ErrArrowNotBuilt in this build.
 func (db *DB) Arrow(context.Context) (*Arrow, error) { return nil, ErrArrowNotBuilt }

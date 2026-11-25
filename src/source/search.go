@@ -61,12 +61,9 @@ type group struct {
 // Search finds what holds every word of the text in one repository or in all of them. It
 // is cached per snapshot like the other reads, except an answer git grep cut short.
 func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sourcev1.SearchResponse, error) {
-	limit := int(req.GetLimit())
-	if limit < 0 || limit > searchMaxLimit {
-		return nil, status.Errorf(codes.InvalidArgument, "limit %d is outside 0 to %d", limit, searchMaxLimit)
-	}
-	if limit == 0 {
-		limit = searchLimit
+	limit, err := sizeArg("limit", req.GetLimit(), searchLimit, searchMaxLimit)
+	if err != nil {
+		return nil, err
 	}
 	kinds := searchKinds
 	if len(req.GetKinds()) > 0 {
@@ -265,7 +262,7 @@ func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head 
 		p.total = total
 		for i, h := range hits {
 			add(h.Rank, int64(i), &sourcev1.SearchHit{Hit: &sourcev1.SearchHit_Person{Person: &sourcev1.PersonHit{
-				Name: hidden(h.Name, hide), Commits: h.Commits, LastTime: unixTime(h.LastTS)}}})
+				Name: hidden(h.Name, hide), Commits: h.Commits, LastTime: unixTime(h.LastTS), Profile: profileOf(h.Name, h.Noreply)}}})
 		}
 	case sourcev1.SearchKind_SEARCH_KIND_CODE:
 		lines, more, short, err := s.grep(ctx, st, r, head, words)

@@ -97,8 +97,8 @@ func securitySync(ctx context.Context, cmd *ucli.Command) error {
 	defer func() { _ = l.Close() }()
 	status := newStatusWriter(cmd.Root().ErrWriter)
 	rep, err := advisory.Sync(ctx, l, advisory.Options{Feeds: feeds, Offline: cmd.Bool("offline"), Progress: func(p advisory.Progress) {
-		switch {
-		case p.Phase == "done":
+		switch p.Phase {
+		case "done":
 			line := fmt.Sprintf("%-14s %-9s %d records", p.Feed, p.Status, p.Records)
 			if p.Error != "" {
 				line += ": " + p.Error
@@ -119,15 +119,15 @@ func securitySync(ctx context.Context, cmd *ucli.Command) error {
 func securitySearch(ctx context.Context, cmd *ucli.Command) error {
 	s := query.AdvisorySearch{Query: strings.Join(cmd.Args().Slice(), " "), Ecosystem: cmd.String("ecosystem"),
 		Package: cmd.String("package"), SeverityMin: cmd.String("severity"), KEVOnly: cmd.Bool("kev"),
-		EPSSMin: cmd.Float("epss"), IncludeWithdrawn: cmd.Bool("withdrawn"), Order: cmd.String("order"), Limit: int(cmd.Int("limit"))}
+		EPSSMin: cmd.Float("epss"), IncludeWithdrawn: cmd.Bool("withdrawn"), Order: cmd.String("order"), Limit: cmd.Int("limit")}
 	return withEngine(ctx, func(_ *lake.Lake, e *query.Engine) error {
 		page, err := e.SearchAdvisories(ctx, s)
 		if err != nil {
 			return err
 		}
-		t := table{header: []string{"ID", "SEVERITY", "SCORE", "EPSS", "KEV", "MODIFIED", "PACKAGES", "SUMMARY"}}
+		t := table{Header: []string{"ID", "SEVERITY", "SCORE", "EPSS", "KEV", "MODIFIED", "PACKAGES", "SUMMARY"}}
 		for _, a := range page.Advisories {
-			t.rows = append(t.rows, []string{a.ID, a.Severity, optNum(a.Score, 1), optNum(a.EPSS, 3), yes(a.KEV),
+			t.Rows = append(t.Rows, []string{a.ID, a.Severity, optNum(a.Score, 1), optNum(a.EPSS, 3), yes(a.KEV),
 				day(a.ModifiedTS), clip(strings.Join(a.Packages, " "), 40), clip(a.Summary, 70)})
 		}
 		if err := printRecords(cmd, page.Advisories, page, t); err != nil {
@@ -152,10 +152,10 @@ func securityShow(ctx context.Context, cmd *ucli.Command) error {
 		if err != nil {
 			return err
 		}
-		t := table{header: []string{"FIELD", "VALUE"}}
+		t := table{Header: []string{"FIELD", "VALUE"}}
 		add := func(k, v string) {
 			if v != "" {
-				t.rows = append(t.rows, []string{k, v})
+				t.Rows = append(t.Rows, []string{k, v})
 			}
 		}
 		add("id", d.ID)
@@ -194,13 +194,13 @@ func securitySources(ctx context.Context, cmd *ucli.Command) error {
 		if err != nil {
 			return err
 		}
-		t := table{header: []string{"FEED", "STATUS", "RECORDS", "MB", "TOOK", "CHANGED", "ERROR"}}
+		t := table{Header: []string{"FEED", "STATUS", "RECORDS", "MB", "TOOK", "CHANGED", "ERROR"}}
 		for _, r := range rows {
 			msg := ""
 			if r.Error != nil {
 				msg = *r.Error
 			}
-			t.rows = append(t.rows, []string{r.Name, r.Status, strconv.FormatInt(r.Records, 10),
+			t.Rows = append(t.Rows, []string{r.Name, r.Status, strconv.FormatInt(r.Records, 10),
 				strconv.FormatFloat(float64(r.Bytes)/1e6, 'f', 1, 64), duration(time.Duration(r.Duration) * time.Microsecond),
 				day(r.Changed), msg})
 		}
@@ -289,8 +289,8 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 				d.Direct++
 			}
 		}
-		t := table{header: []string{"FIELD", "VALUE"}}
-		add := func(k, v string) { t.rows = append(t.rows, []string{k, v}) }
+		t := table{Header: []string{"FIELD", "VALUE"}}
+		add := func(k, v string) { t.Rows = append(t.Rows, []string{k, v}) }
 		add("repo", d.Repo)
 		add("commit", d.Commit)
 		add("grade", d.Grade+": "+d.Reason)
@@ -333,7 +333,7 @@ func securityDeps(ctx context.Context, cmd *ucli.Command) error {
 	words := cmd.Args().Slice()
 	return analyse(ctx, cmd, func(_ *scope, a *query.Analysis, _ scanFunc) error {
 		var rows []*query.Package
-		t := table{header: []string{"ECOSYSTEM", "NAME", "VERSION", "DIRECT", "FINDINGS", "WORST", "KEV", "PATHS"}}
+		t := table{Header: []string{"ECOSYSTEM", "NAME", "VERSION", "DIRECT", "FINDINGS", "WORST", "KEV", "PATHS"}}
 		for _, p := range a.Packages {
 			if (cmd.Bool("direct") && !p.Direct) || (cmd.Bool("vulnerable") && p.Findings == 0) || !query.HasWords(p.Name, words) {
 				continue
@@ -343,7 +343,7 @@ func securityDeps(ctx context.Context, cmd *ucli.Command) error {
 			if p.Findings > 0 {
 				n = strconv.FormatInt(p.Findings, 10)
 			}
-			t.rows = append(t.rows, []string{p.Ecosystem, p.Name, p.Version, yes(p.Direct), n, p.Worst, yes(p.KEV),
+			t.Rows = append(t.Rows, []string{p.Ecosystem, p.Name, p.Version, yes(p.Direct), n, p.Worst, yes(p.KEV),
 				clip(strings.Join(p.Paths, " "), 50)})
 		}
 		return printRecords(cmd, rows, rows, t)
@@ -371,13 +371,13 @@ func securityFindings(ctx context.Context, cmd *ucli.Command) error {
 			a = a.WithCode(cs)
 		}
 		var rows []query.Finding
-		t := table{header: findingHeader}
+		t := table{Header: findingHeader}
 		for _, f := range a.Findings {
 			if !ff.Keep(&f) || !ff.KeepKind(&f) {
 				continue
 			}
 			rows = append(rows, f)
-			t.rows = append(t.rows, findingRow(&f))
+			t.Rows = append(t.Rows, findingRow(&f))
 		}
 		return printRecords(cmd, rows, rows, t)
 	})

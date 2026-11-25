@@ -2016,3 +2016,93 @@ active in 2024.
 - GetUpkeep counts one author per name. At `as_of` 2025-01-01 for `kernel/bpf` it says 353
   authors, 102 active; git by name says 360 and 101. The difference is people with two
   names on one email: ahto groups by email first and keeps the smaller name.
+
+## The Repositories board and forge profiles (built 2026-11-25)
+
+### Asked
+
+ahto-ui (2026-11-25, PRD 0002 chunk 61): a Repositories board where `ListRepositories`
+takes a page size and token, a query, an order (name, last change, changes, size) and a
+state (ok, needs attention), and gives per-row stats on request. The same day ahto-ui also
+asked for a forge profile (forge, login, url, bot) on owners, people hits, commit summaries
+and blame commits. The profile comes only from forge noreply addresses and bot names. It is
+never guessed from a name, and no email ever reaches the UI.
+
+### Decided
+
+- **Board.** The rows are the live repositories, in name order. A query keeps the names
+  that hold every word, ignoring case. A row needs attention when it has no snapshot or its
+  last finished sync job failed. `ok_count` and `needs_attention_count` are counted before
+  the state filter, so the chips keep their numbers while one of them is picked.
+  `total_size` is counted after both filters. The page token is a plain offset. It is
+  checked against the list, and a bad one is `InvalidArgument`.
+- **Stats.** Each repository's stats are read once per lake state and calendar month:
+  head, 36 monthly commit counts, changes, people, the top three names, files, bytes, and
+  the last change's time and author. They live in a `sync.Map` on the state, so a new crawl
+  starts a fresh map and a new month starts fresh keys. A read survives a cancelled caller.
+  The warm-up after each state reads every repository's stats before the security posture,
+  so the first board load does not pay for them. Orders other than name read the stats of
+  every row first, four at a time. A row without stats sorts last.
+- **Profile.** GitHub `ID+login@` or `login@users.noreply.github.com`, and GitLab
+  `ID-login@users.noreply.gitlab.com` (a GitLab address without the ID gives nothing). A
+  GitHub `[bot]` login links to `github.com/apps/<app>`. `bot` is set for a login or name
+  that ends in `[bot]`, or is bors, dependabot or github-actions. With neither a login nor a
+  bot, the field stays empty. People search carries the noreply address of each person
+  inside the query layer only (`PersonHit.Noreply`); commit summaries carry
+  `AuthorEmail` from History, and the CLI's history output does not print it.
+
+### Built
+
+- `src/source/repositories.go` (new; the old `ListRepositories` left `service.go`),
+  `state.stats` in `source.go`, and the stats warm-up in `posture.go`.
+- `src/source/profile.go` (new), used by `owners()` and the blame commits
+  (`workbench.go`), `PersonHit` (`search.go`) and `commitSummary` (`service.go`).
+- `src/query`: `ByName` exported; `CommitSummary.AuthorEmail` set by History;
+  `PersonHit.Noreply` selected by SearchPeople.
+
+### Proof
+
+- `TestListRepositoriesBoard` (two fixture repositories): query words, state counts, size
+  pages of one with the token, the changes order, the stats of one repository against git
+  (head, 36 months, 3 changes, 2 people, 2 files, 20 bytes, last author and time), and the
+  bad requests.
+- `TestProfileOf`: GitHub with and without the ID, upper case, a GitHub App bot, GitLab with
+  and without the ID, a bad login, bots by name only, and a normal address that gives
+  nothing.
+- `mise run ci` passed on 2026-11-25.
+
+### Lake totals (added 2026-11-25)
+
+Asked: ahto-ui (2026-11-25) wanted lake-wide numbers for the board's header (changes,
+people, files, bytes, first and last change) over every repository that matches, not just
+the page. It also noted that the `page_size` comment still said "0 means all of them",
+which contradicts ADR 0004.
+
+Decided:
+- `ListRepositoriesRequest.totals` (field 7) fills `ListRepositoriesResponse.totals`, a
+  `LakeTotals` message with these fields: `changes`, `people`, `files`, `bytes`,
+  `first_change_time`, `last_change_time` and `repositories`.
+- It is a separate flag, not part of `stats`, because it reads the stats of every matching
+  repository. A client asks for it once, not on every page. The reads go through the same
+  per-state, per-month cache as the board rows, so they cost nothing after the warm-up.
+- A person is counted once per name across all the repositories. That is the same rule
+  `ByName` applies inside one repository. An author with no name counts once per
+  repository. No name and no email leaves the server.
+- `first_change_time` is the earliest author time of any author (`Owner.First`).
+  `last_change_time` is the newest head commit's author time.
+- A repository whose stats cannot be read is left out, and `repositories` says how many
+  repositories were counted.
+- The `page_size` comment now says that 0 means up to 1000.
+
+Built:
+- `proto/ahto/source/v1/source.proto` and the regenerated `src/pb`.
+- `src/source/repositories.go`:
+  - `totals()`;
+  - `everyRow()`, used by both the sort and the totals;
+  - `repoStats` now carries `firstTS`, `names` and `nameless`.
+
+Proof: `TestListRepositoriesBoard` now checks:
+- the totals of both repositories, asked with a page of one: 2 repositories, 4 changes, 2
+  people, 3 files, 4116 bytes, first change 2025-01-15;
+- the totals of a query that matches beta only;
+- that a request without `totals` gets no totals.

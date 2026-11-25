@@ -17,11 +17,36 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # A cold run compiles DuckDB's cgo packages for vet, lint and test at once.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # gitleaks reads the history
           persist-credentials: false
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      # Modules, Go's build cache and golangci-lint's cache, so a warm run does not
+      # compile DuckDB again. Restored here and saved below even when a gate fails: a
+      # plain actions/cache saves only after a green job, so a red main never warmed it
+      # and golangci-lint kept timing out loading packages (runs of 2026-11-25).
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          restore-keys: go-${{ runner.os }}-
+      # Compile every package once, both builds, before vet, lint and test start at the
+      # same time and each compile DuckDB's cgo code on their own.
+      - run: mise exec -- go build ./... && mise exec -- go build -tags duckdb_arrow ./...
       - run: mise run ci
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'mise.toml') }}

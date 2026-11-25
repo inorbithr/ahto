@@ -6,14 +6,13 @@ package lake
 import (
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"time"
 
 	"github.com/0x19/ahto/src/adapters/parquet"
 	"github.com/0x19/ahto/src/git"
+	"github.com/0x19/ahto/src/lake/lakedir"
 )
 
 // Settings are the lake section of the config.
@@ -131,15 +130,7 @@ const SchemaVersion = 1
 
 // DefaultDir is the lake directory when the config names none: $XDG_DATA_HOME/ahto/lake,
 // else $HOME/.local/share/ahto/lake; "" when neither is set.
-func DefaultDir() string {
-	if d := os.Getenv("XDG_DATA_HOME"); d != "" && filepath.IsAbs(d) {
-		return filepath.Join(d, "ahto", "lake")
-	}
-	if h, err := os.UserHomeDir(); err == nil && h != "" {
-		return filepath.Join(h, ".local", "share", "ahto", "lake")
-	}
-	return ""
-}
+func DefaultDir() string { return lakedir.Default() }
 
 // SetDefaults fills the settings ahto starts from.
 func (s *Settings) SetDefaults() {

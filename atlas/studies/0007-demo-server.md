@@ -281,6 +281,66 @@ report came through ahto-ui.
 
    The label should say merges are left out. That is ahto-ui's work.
 
+## php-src and node (2026-11-25)
+
+Asked by ahto-ui on behalf of the site: add php/php-src and nodejs/node, default branches,
+read only, and report each first crawl time and the Home numbers.
+
+The disk was checked first: 230 GB free, 21% used. Both crawls ran one after the other,
+each with `crawl --lock-timeout 6h` under `/usr/bin/time -v`:
+
+| Repository | First crawl | Peak resident | Exit |
+|---|---|---|---|
+| php/php-src | 10m51s | 2.99 GB | 0 |
+| nodejs/node | 6m42s | 3.24 GB | 0 |
+
+The lake went from 50.2 GB to 57.2 GB.
+
+The Home numbers below were read over HTTPS from the public gateway. They use the same
+calls Home makes (`ui/app/src/lake-data.ts`):
+
+- `resolve` for HEAD;
+- `files/summary` for files and bytes;
+- `activity` by month for changes.
+
+MB is 2^20 bytes, as `ui/app/src/format.ts` prints it.
+
+| Repository | Changes | Files | Size |
+|---|---|---|---|
+| golang/go | 65,304 | 16,642 | 152.5 MB |
+| nodejs/node | 46,484 | 57,503 | 703.9 MB |
+| php/php-src | 83,380 | 28,974 | 143.2 MB |
+| rust-lang/rust | 45,565 | 64,914 | 222.0 MB |
+| torvalds/linux | 77,703 | 97,393 | 1,600.0 MB |
+| lake, 5 repositories | 318,436 | 265,426 | 2,821.6 MB |
+
+The City lens loads for both. `files/stats/stream` answered 200 with no error events:
+
+- php-src: 28,974 files in 1.9 s;
+- node: 57,503 files in 1.9 s.
+
+Both counts match the file summary.
+
+## API and UI roll from main and the open UI branches (2026-11-25)
+
+**Asked.** The owner, after pushing main at 875a0ed: push the UI and the API side, "basically
+push the demo.ahto.dev too".
+
+**Found.** The UI work sits on three open, pushed branches (`feat/ui-timebar-ux`,
+`feat/ui-repo-list`, `feat/ui-overview-tabs`, PRs #2 to #4), each 6 commits behind main.
+None of them changes `proto/`, `src/`, `cli/` or `entrypoint/`. Merged together onto main, they
+conflict only in the PRD text and in the generated `security_pb.ts`.
+
+**Built.** In a throwaway clone (the checkout and its branches untouched): main plus the
+three branches, taking main's `ui/app/src/gen` and PRD. `tsc --noEmit` and `vite build`
+pass, and the UI tests pass, 239 of 239. `UI=1 scripts/deploy.sh` from that clone; the
+server code is main's, and the version shows the merge commit, f519ae9.
+
+**Proof on https://demo.ahto.dev.** The page loads bundle `index-Cq6c0dce.js`. ListFindings
+on golang/go with `kinds=dangerous_call` answers in 0.53 s: total 7,706, folders src=7146,
+test=545, misc=15. The first finding has `rule_id` go-tls-insecure-skip-verify and
+`direct` false.
+
 ## Not done
 
 - The UI side of the demo bug report above: Query lens scoping, Overview people from

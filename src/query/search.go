@@ -216,6 +216,9 @@ type PersonHit struct {
 	Commits int64
 	LastTS  *int64
 	Rank    int
+	// Noreply is a forge noreply address the name committed with (GitHub or GitLab), for
+	// the forge profile; empty when none. The gateway never sends it.
+	Noreply string
 }
 
 // SearchPeople is the first limit author names of the first-parent chain from head that
@@ -231,8 +234,9 @@ func (r *Repo) SearchPeople(ctx context.Context, head git.OID, words []string, l
 	commits := a.renumber(r.touching(ch, start-1, ""))
 	cond := a.match("lower(author_name)", words)
 	rank := a.rank("author_name", "lower(author_name)", words)
-	q := `SELECT author_name, commits, last_ts, ` + rank + ` AS rank, count(*) OVER () FROM (
-  SELECT author_name, count(*) AS commits, max(author_ts) AS last_ts
+	q := `SELECT author_name, commits, last_ts, ` + rank + ` AS rank, count(*) OVER (), noreply FROM (
+  SELECT author_name, count(*) AS commits, max(author_ts) AS last_ts,
+    max(author_email) FILTER (WHERE author_email LIKE '%@users.noreply.github.com' OR author_email LIKE '%@users.noreply.gitlab.com') AS noreply
   FROM (` + commits + `) t(commit_oid, author_ts, author_name, subject, pos, author_email)
   WHERE author_name IS NOT NULL AND ` + cond + ` GROUP BY author_name)
 ORDER BY rank, commits DESC, author_name LIMIT ` + a.add(limit)
@@ -243,7 +247,7 @@ ORDER BY rank, commits DESC, author_name LIMIT ` + a.add(limit)
 	var total int64
 	out := make([]PersonHit, 0, len(res.Rows))
 	for _, row := range res.Rows {
-		out = append(out, PersonHit{Name: row[0].(string), Commits: *integer(row[1]), LastTS: integer(row[2]), Rank: int(*integer(row[3]))})
+		out = append(out, PersonHit{Name: row[0].(string), Commits: *integer(row[1]), LastTS: integer(row[2]), Rank: int(*integer(row[3])), Noreply: deref(text(row[5]))})
 		total = row[4].(int64)
 	}
 	return out, total, nil
