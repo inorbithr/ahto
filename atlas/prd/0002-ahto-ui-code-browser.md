@@ -3522,3 +3522,37 @@ move into Settings.
   - **Tested.**
     - tsc 0; 235 of 235 UI tests on this branch's tree, 3 new (test/read-only.test.ts).
     - Headless Chrome on :8095 against demo.ahto.dev at 1440 and 390, dark and light, once with the live server and once with a simulated list: every named write is off with its hover line, the Functions inspector starts closed and Escape closes it, the Outline sits at the top of the inspector at 1440; no page errors.
+- 2026-11-25, chunk 64. The owner asked (verbatim): "ListRepositories has no search or paging, and the UI makes five calls per repository. With thousands of repositories that breaks … we should in general have one source of the truth for paging where we can". This follows chunk 61, which did search and paging in the browser over the full list.
+  - **Found.**
+    - ahto 53872e0 gives every list RPC one paging rule (ADR 0004): `page_size` and `page_token` in, `next_page_token` and `total_size` out.
+    - On ListRepositories the same commit adds `query`, `order_by` (`name`, `last_change`, `changes`, `size`), `state` (`ok`, `needs_attention`) and `stats`. Each repository then carries its summary: head commit, changes per month, changes, people, top people, files, bytes, last change and last sync error. The response counts `ok_count` and `needs_attention_count` over the whole query, whatever `state` is.
+    - ahto b8bf302 adds `totals` (a `LakeTotals`).
+    - Both commits are on ahto's main and not pushed yet (2026-11-25, 64c5d108).
+    - The UI had three pagers:
+      - `useMore` and `MoreFooter` in security-advisories.tsx;
+      - `HistoryPages` and `addHistoryPage` in source.ts;
+      - the board's own slice of `REPO_PAGE` rows.
+    - The typing delay for search lived only in search.tsx, so the board could not reuse it.
+  - **Decided.**
+    - The board asks the server for one page at a time and never loads the full list.
+    - The browser keeps only the pages it has loaded, and drops a repeated row by its name. A repository added between two pages shifts the rest down by one, so the next page can repeat a row.
+    - The chips count from the server's counts. A lake older than this board sends no counts; it then shows its page as All.
+    - No fallback to the five calls per repository.
+  - **Built.**
+    - `src/paging.ts` holds the one pager: `useMore(key, first, firstNext, page, id?)`, plus `addPage` and `Page`. `MoreFooter` ("Showing N of M", "Load N more") and `useDebounced` are in parts.tsx.
+    - The board, Findings, Dependencies, Advisories and the code history all use the one pager. `HistoryPages`, `addHistoryPage`, `repoMatches` and search.tsx's own debounce are gone.
+    - `listRepositoriesPage(RepoQuery)` and `repositoriesAddress` are in source.ts. `LakeRepos` sends `query` (debounced 200 ms), `order_by`, `state`, `stats` and `page_size` 50. "Load more" sends `page_token`.
+    - `repoLineOf` in lake-data.ts turns a Repository with stats into a board row:
+      - with no snapshot yet, the row is "Not read yet" and says whether the first sync is running or failed, with the error;
+      - a failed sync over a good snapshot keeps its numbers and shows the error;
+      - a repository sent with no stats reads "Needs a newer ahto".
+    - The picked repository's inspector still reads that one repository in full (`loadRepoLake`), only when it is picked.
+  - **Still on the old path.** `useLake` (five calls per repository) still feeds Home, the status bar, Settings, the app's empty-lake check, search and the lens picker. They move to `totals` and the paged list once the generated `source_pb.ts` has `LakeTotals`, which was asked of the ahto session. The table scrolls sideways inside its box at 390 px, as before.
+  - **Behaviour to know.** Going back to a search or filter you already opened shows the pages loaded for it before, because the pager keeps rows per view.
+  - **Tested.**
+    - tsc 0; all UI tests pass on this branch's tree, 5 of them in test/repo-list.test.ts.
+    - Headless Chrome on :8091 against a local ahto at 53872e0 + b8bf302 (five repositories), with the page size briefly set to 2 to see the paging:
+      - first page 2 of 5, then Load more sent `page_token` and showed 4;
+      - "go" gave 2 of 3, "go ex" gave 1, a nonsense word gave none, and clearing the search brought all 5 back;
+      - Needs attention sent `state=needs_attention`, In sync sent `state=ok`, and name and size sorting sent `order_by`.
+    - Screenshots at 1440 and 390, dark and light, showed no page errors and no emails.
