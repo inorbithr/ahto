@@ -11,7 +11,9 @@ set -euo pipefail
 
 [[ $(id -u) == 0 ]] || { echo "run as root" >&2; exit 1; }
 command -v ahto >/dev/null || { echo "no /usr/local/bin/ahto" >&2; exit 1; }
-site=${DOMAIN:-:80}
+site=${DOMAIN:+https://$DOMAIN and }http://:80
+named=
+[[ -n ${DOMAIN:-} ]] && named=$(printf '%s {\n\timport demo\n}\n' "$DOMAIN")$'\n'
 
 apt-get install -y -qq caddy ufw git >/dev/null
 
@@ -29,6 +31,9 @@ lake:
   dir: /var/lib/ahto/lake
   lock_timeout: 6h
   sync_interval: 1h
+  # DuckDB's share of the 10G the unit allows; the rest is git, parsing and the gateway.
+  limits:
+    query_memory: 4GB
   git:
     allow_local: false
     local_logins: false
@@ -73,8 +78,10 @@ ReadWritePaths=/var/lib/ahto
 WantedBy=multi-user.target
 EOF
 
+# With DOMAIN, Caddy gets a certificate for it and serves it on 443; plain :80 keeps
+# answering for the address and any other name, so the demo stays reachable by IP.
 cat >/etc/caddy/Caddyfile <<EOF
-$site {
+(demo) {
 	encode zstd gzip
 	handle_path /api/* {
 		reverse_proxy 127.0.0.1:8080
@@ -84,6 +91,9 @@ $site {
 		try_files {path} /index.html
 		file_server
 	}
+}
+${named}:80 {
+	import demo
 }
 EOF
 

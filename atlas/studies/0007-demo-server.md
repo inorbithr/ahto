@@ -54,7 +54,10 @@ get it working on it".
 - `public: true` and `AHTO_ENV=production`; `lake.git.allow_local: false` and
   `local_logins: false`, because the server crawls public repositories only.
 - Plain HTTP on :80 until there is a domain. `DOMAIN=<name> scripts/demo-server.sh`
-  then turns on Caddy's automatic HTTPS.
+  then turns on Caddy's automatic HTTPS: a site for the name, which gets its own Let's
+  Encrypt certificate and serves it on 443, next to the plain `:80` site, which keeps the
+  demo reachable by its address. Both sites share one `(demo)` snippet, so the routes are
+  written once.
 - `lake.sync_interval: 1h` and `lock_timeout: 6h`, so the server's sync waits for a crawl
   instead of failing.
 - A CPX42 is enough to start with. The numbers below decide whether it stays enough.
@@ -200,9 +203,29 @@ the gateway now drops every email address before it answers:
 `TestPublicHidesEmails` (`src/source/privacy_test.go`) asks all seven routes in and out of
 public mode and fails on any address. File contents are not masked: the source is public.
 
+## Domain and HTTPS (2026-11-25)
+
+The demo got a domain behind Cloudflare's proxy. Over plain HTTP it answered 200, but
+HTTPS answered Cloudflare 521: the zone's SSL mode makes Cloudflare dial the origin on
+443, and Caddy served `:80` only. The script was rerun with `DOMAIN=<name>`:
+
+- Caddy passed the HTTP-01 challenge through the Cloudflare proxy on 80 (Let's Encrypt
+  dialed in through Cloudflare's addresses), obtained the certificate within about 8
+  seconds and listens on 443. Port 443 was already open upstream.
+- Checked on 2026-11-25 from outside: HTTPS through Cloudflare 200 for the UI and for
+  `/api/v1/functions`; plain HTTP on the name answers 308 to HTTPS; the origin straight on
+  443 with the name verifies the chain (curl verify result 0); plain HTTP by address 200.
+- Because the origin certificate is a public one that verifies, the zone can use Full
+  (strict). A Cloudflare Origin CA certificate is not needed. It would only help if the
+  HTTP-01 challenge stopped passing, for example if the zone ever redirected port 80 to
+  HTTPS before it reached the origin.
+- Flexible mode must not be used: Cloudflare would dial port 80 and Caddy's redirect to
+  HTTPS would loop.
+- The rerun also wrote `limits.query_memory: 4GB` back into the script's config, the
+  value the server already had, so a rerun no longer drops it.
+
 ## Not done
 
-- A domain and HTTPS. That needs port 443 open in Hetzner's firewall too.
 - The UI's read-only mode, which hides settings and edit controls. That is ahto-ui's
   work.
 - A memory and time limit per SQL query.
