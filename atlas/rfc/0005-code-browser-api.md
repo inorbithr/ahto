@@ -1830,3 +1830,120 @@ sends 154,784 bytes.
 On the demo (db1b6b0, 2026-11-25, default top of 10, first call then cached): linux (97,393
 files, 6,337 folders) 2,330 bytes in 2.4 s, then 1 ms; rust 2,496 bytes in 1.1 s; go
 2,405 bytes in 0.7 s. StreamFileStats sent 23.8 MB, 16.6 MB and 4.0 MB for the same three.
+
+## Upkeep at a past moment, StreamUpkeep, and file lists of old trees without the recursive walk (built 2026-11-25)
+
+### Asked
+
+ahto-ui, 2026-11-25: two bugs in GetUpkeep and a stream for the upkeep board.
+- `as_of` in the past still counted the changes made after it, so a folder idle in 2019
+  showed as kept up.
+- One person who committed under two emails was two authors, so `active_authors` was too
+  high on every large repository.
+- The board asks GetUpkeep once per folder; on linux that is 24 calls for the top level
+  alone. They asked for one stream instead.
+
+While measuring posture at linux `v6.0` for the security board the same day, the gateway
+on the demo was stopped by the kernel's OOM killer (11:27:48 UTC, 10 GB, the unit's
+MemoryMax), with `lake.limits.query_memory` at 4 GB.
+
+### Found
+
+- `Upkeep` read every change of the path up to the commit, whatever `as_of` said.
+- The owners query groups by email (by name only when the email is empty), which is right
+  for ListAuthors and wrong for "how many people still keep this up".
+- The OOM: every file list of a commit whose root tree is not in `tree_files` (only the
+  trees of ref tips are) went through the `files_at` macro, a `WITH RECURSIVE` walk that
+  joins `tree_entries` (798,741,884 rows on the demo). DuckDB does not hold that join to
+  `memory_limit`: in a scope with `MemoryMax=5G` it passed 5 GB in 5.36 s at linux `v6.0`.
+  FindFiles, SearchFiles, SearchSymbols, the manifests of the vulnerability scan, StatsQuery
+  and the Files of the browser all used it at an old commit.
+- The same tree walked one level at a time, each level one query that joins the level's
+  tree ids, as an unnested `VARCHAR[]`, to `tree_entries`, measured on the demo at linux
+  `v6.0` (2026-11-25), about 340 MB at every step:
+
+  | step | time |
+  |---|---|
+  | one tree | 0.37 s |
+  | level 2 (603 trees) | 0.55 s |
+  | level 3, nested IN | 3.25 s |
+  | level 4, nested IN | 9.78 s |
+  | level 3, literal IN | 1.03 s |
+  | level 3, unnest join | 2.78 s |
+  | level 3, unnest join with `dynamic_or_filter_threshold = 10000` | 0.86 s |
+
+  The setting lets DuckDB turn a small join side into a filter on the scan, so it skips
+  the Parquet row groups that hold none of the ids. duckdb-go v2.20001.0 binds a Go slice
+  as a LIST parameter.
+- The public SQL workbench could still call `files_at` on any tree, or write its own
+  recursive walk, and stop the service the same way.
+- After the walk shipped, it was still the slow part on linux (measured on the server,
+  2026-11-25): listing v6.1 took 28 s, one scan of `tree_entries` (799 million rows) per
+  level, and posture at v6.0 and v5.0 still timed out at 30 s, with v4.0 at 22 s and about
+  5 GB of memory. `git ls-tree -r -z --full-tree` on the repo's bare mirror lists v6.1 in
+  1.23 s and 465 MB, and v5.1 in 0.54 s. Every crawled repo has its mirror in the lake.
+
+### Decided
+
+- `Upkeep(commit, path, as_of)` counts only the changes authored at or before `as_of`
+  (one second past it, as author times are whole seconds).
+- `UpkeepOf` merges authors by name (trimmed); the merged author has the summed commits,
+  the first and last change of both, and the email with the most commits. ListAuthors is
+  unchanged.
+- `rpc StreamUpkeep` on SourceService, `GET /v1/source/upkeep/stream`, tool
+  `source_stream_upkeep`: repo, commit, up to 1000 `paths`, `as_of`; one message per path
+  with the GetUpkeepResponse, `sent`, `total`, and `done` on the last. Over REST it is a
+  server-sent event stream with repeated `paths=`.
+- No file list in Go runs `files_at` any more. `filesOf(commit)` and `filesIn(tree)` give
+  `tree_files WHERE tree_oid = ?` when the tree is there, and otherwise walk the directories
+  in Go (`dirsOf`, `src/query/find.go`), one query per level, at most 200,000 directories
+  (more is invalid_argument), then list the files with one join of all directories. The
+  engine sets `dynamic_or_filter_threshold = 10000` when it opens.
+- Between the two, a tree that is not in `tree_files` is listed by `git ls-tree` from the
+  repo's bare mirror (the existing `git.Runner.ListTree`), passed to DuckDB as four
+  unnested `VARCHAR[]` parameters (path, mode, kind, oid). Each `Repo` keeps its last four
+  listings. A path that is not valid UTF-8 is left out, as the crawl does. Only a repo with
+  no mirror on disk falls back to the level walk.
+- Client SQL (the SQL workbench, its stream, Arrow, functions) refuses `WITH RECURSIVE`
+  and `files_at`, found in DuckDB's own parse tree (`json_serialize_sql`), so case,
+  spacing and nesting do not matter and the words inside a string literal do. `head_files`
+  stays. The local `ahto query` commands still run both. The macro is kept for them.
+
+### Built
+
+- `src/query/workbench.go`: `Upkeep`, `authorsIn`, `byName`, `owners` with a Range; the
+  two refusals in `readOnly`.
+- `src/query/find.go`: `filesOf`, `filesIn`, `dirsOf`, `MaxDirs`; the callers in
+  `search.go`, `vulnerable.go`, `workbench.go` and `browse.go` take `(from, args)`.
+- `src/query/query.go`: the engine setting; the engine keeps the lake and makes one
+  `git.Runner` on first use.
+- `src/query/find.go`: `Repo.list`, `listing`, `keepListed`; `filesIn` tries `tree_files`,
+  then the mirror, then `dirsOf`.
+- `src/source/workbench.go` and `streams.go`: GetUpkeep calls `Upkeep`; StreamUpkeep.
+- `proto/ahto/source/v1/source.proto` and the generated Go and TypeScript.
+
+### Proof
+
+- `TestTreeFilesAtTips` (`src/query/derive_test.go`): FindQuery at a commit that is no
+  ref tip has neither `tree_files`, `files_at` nor `RECURSIVE` in its SQL, and FindFiles
+  there equals `git ls-tree -r` with nested folders four deep: first from the mirror's
+  listing (and a second time from the kept listing), then, with the mirror removed, from
+  the level walk.
+- On the server, linux, 2026-11-25 (version fa335e1 plus this change), find with no text
+  and posture, first call:
+
+  | Tag | Find before | Find after | Posture before | Posture after |
+  |---|---|---|---|---|
+  | v6.1 | 28 s | 1.25 s | | 3.73 s |
+  | v6.0 | | 0.58 s | 504 at 30 s | 3.41 s |
+  | v5.1 | 28 s | 0.32 s | | 2.96 s |
+  | v5.0 | | 0.44 s | 504 at 30 s | 3.45 s |
+  | v4.0 | | 0.67 s | 22 s | 2.21 s |
+  | v3.0 | | 0.40 s | | 1.53 s |
+
+  The service's memory peak over these calls was 1.23 GB, down from about 5 to 7.5 GB.
+- `TestSelectReadOnly`: four spellings of a recursive walk and of `files_at` are
+  ErrInvalid; the same words inside a string and `head_files` run.
+- `TestUpkeepOf`, `TestWorkbenchMatchGit` and the StreamUpkeep test in
+  `src/source/streams_test.go`: `as_of` before a change does not count it, two emails with
+  one name are one active author, and the stream equals GetUpkeep per path.

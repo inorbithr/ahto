@@ -96,28 +96,31 @@ func (s *Server) ListAuthors(ctx context.Context, req *sourcev1.ListAuthorsReque
 	})
 }
 
-// GetUpkeep says whether a path is still kept up, from the authors ListAuthors lists.
+// GetUpkeep says whether a path is still kept up at as_of: only the changes authored at
+// or before as_of count, and an author's emails are one author (query.Repo.Upkeep). Without
+// as_of it is now, to the minute, so the answer is cached like the others for that minute.
 func (s *Server) GetUpkeep(ctx context.Context, req *sourcev1.GetUpkeepRequest) (*sourcev1.GetUpkeepResponse, error) {
-	asOf := time.Now().UTC().Truncate(time.Second)
+	asOf := time.Now().UTC().Truncate(time.Minute)
 	if req.GetAsOf() != nil {
 		if err := req.GetAsOf().CheckValid(); err != nil {
 			return nil, status.Errorf(codes.InvalidArgument, "as_of: %v", err)
 		}
 		asOf = req.GetAsOf().AsTime()
 	}
-	authors, err := s.ListAuthors(ctx, &sourcev1.ListAuthorsRequest{Repo: req.GetRepo(), Commit: req.GetCommit(), Path: req.GetPath()})
-	if err != nil {
-		return nil, err
-	}
-	in := make([]query.Owner, 0, len(authors.GetAuthors()))
-	for _, a := range authors.GetAuthors() {
-		in = append(in, query.Owner{Name: &a.Name, Email: &a.Email, Commits: a.GetCommits(),
-			First: unix(a.GetFirstTime()), Last: unix(a.GetLastTime())})
-	}
-	u := query.UpkeepOf(in, asOf)
-	out := &sourcev1.GetUpkeepResponse{LastChange: unixTime(u.Last), MonthsIdle: lake.Int32(u.MonthsIdle),
-		ActiveAuthors: owners(u.Active, s.public.Load()), Authors: lake.Int32(u.Authors), AsOf: timestamppb.New(asOf)}
-	return out, nil
+	key := proto.CloneOf(req)
+	key.AsOf = timestamppb.New(asOf)
+	return cached(ctx, s, "GetUpkeep", req.GetRepo(), key, func(st *state, r *query.Repo) (*sourcev1.GetUpkeepResponse, error) {
+		commit, err := commitArg(req.GetCommit())
+		if err != nil {
+			return nil, err
+		}
+		u, err := r.Upkeep(ctx, commit, req.GetPath(), asOf)
+		if err != nil {
+			return nil, err
+		}
+		return &sourcev1.GetUpkeepResponse{LastChange: unixTime(u.Last), MonthsIdle: lake.Int32(u.MonthsIdle),
+			ActiveAuthors: owners(u.Active, s.public.Load()), Authors: lake.Int32(u.Authors), AsOf: timestamppb.New(asOf)}, nil
+	})
 }
 
 // GetBlame blames a file at a commit with git on the repository's mirror. The answer is
@@ -317,15 +320,6 @@ func unixTime(ts *int64) *timestamppb.Timestamp {
 		return nil
 	}
 	return timestamppb.New(time.Unix(*ts, 0))
-}
-
-// unix is a timestamp in Unix seconds, nil for nil.
-func unix(t *timestamppb.Timestamp) *int64 {
-	if t == nil {
-		return nil
-	}
-	u := t.AsTime().Unix()
-	return &u
 }
 
 // maxExact is the largest integer a JSON number holds exactly.

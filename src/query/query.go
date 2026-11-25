@@ -21,6 +21,7 @@ import (
 
 	"github.com/0x19/ahto/src/adapters/duckdb"
 	"github.com/0x19/ahto/src/filerole"
+	"github.com/0x19/ahto/src/git"
 	"github.com/0x19/ahto/src/lake"
 )
 
@@ -44,6 +45,13 @@ type Engine struct {
 	chainSeq  atomic.Int64
 	chainOnce sync.Once
 	chainErr  error
+
+	// l is the lake, for the bare mirrors find.go lists old trees from.
+	l *lake.Lake
+	// git runs git ls-tree on a mirror, made on first use.
+	gitOnce sync.Once
+	git     *git.Runner
+	gitErr  error
 }
 
 // latest are the tables that keep the history of a row: their view has the latest row
@@ -144,7 +152,7 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 		}
 		return nil, err
 	}
-	e := &Engine{db: db, m: l.Current(), dir: dir, spill: own}
+	e := &Engine{db: db, m: l.Current(), dir: dir, spill: own, l: l}
 	e.derived = derived(e.m)
 	var removed []string
 	for id, st := range e.m.Repos {
@@ -157,7 +165,9 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 	// row groups and their min and max) instead of reading it on every query. The setting
 	// is global and set once: a per-connection init statement fails after LockDown.
 	stmts := make([]string, 0, 1+len(lake.Tables)+len(macros))
-	stmts = append(stmts, "SET GLOBAL parquet_metadata_cache = true")
+	// A join whose small side has up to this many rows becomes a filter on the scan of the
+	// big side, so a walk of a tree reads the row groups of its trees only (find.go dirsOf).
+	stmts = append(stmts, "SET GLOBAL parquet_metadata_cache = true", "SET GLOBAL dynamic_or_filter_threshold = 10000")
 	for _, t := range lake.Tables {
 		stmt, err := view(t, dir, e.m.Files(t), removed, raw)
 		if err != nil {

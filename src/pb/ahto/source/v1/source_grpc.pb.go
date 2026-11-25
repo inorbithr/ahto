@@ -53,6 +53,7 @@ const (
 	SourceService_StreamHistory_FullMethodName    = "/ahto.source.v1.SourceService/StreamHistory"
 	SourceService_StreamTimeLapse_FullMethodName  = "/ahto.source.v1.SourceService/StreamTimeLapse"
 	SourceService_StreamActivity_FullMethodName   = "/ahto.source.v1.SourceService/StreamActivity"
+	SourceService_StreamUpkeep_FullMethodName     = "/ahto.source.v1.SourceService/StreamUpkeep"
 	SourceService_StreamQuery_FullMethodName      = "/ahto.source.v1.SourceService/StreamQuery"
 	SourceService_AddRepository_FullMethodName    = "/ahto.source.v1.SourceService/AddRepository"
 	SourceService_ListFolders_FullMethodName      = "/ahto.source.v1.SourceService/ListFolders"
@@ -118,8 +119,9 @@ type SourceServiceClient interface {
 	ListAuthors(ctx context.Context, in *ListAuthorsRequest, opts ...grpc.CallOption) (*ListAuthorsResponse, error)
 	// Says whether a file or a directory is still kept up: its last change, the whole
 	// months since, and the authors who changed it in the twelve months before a moment
-	// (now by default). It counts the authors of ListAuthors. Its answer changes with the
-	// moment, so it carries no immutable cache headers.
+	// (now by default). Only the changes authored at or before that moment count, and one
+	// person with several emails is one author (merged by name, the email they used most).
+	// Its answer changes with the moment, so it carries no immutable cache headers.
 	GetUpkeep(ctx context.Context, in *GetUpkeepRequest, opts ...grpc.CallOption) (*GetUpkeepResponse, error)
 	// Finds files, symbols, commits, people and lines of code that hold every word of a
 	// text, ignoring case, in one repository or in all of them. It reads each repository's
@@ -163,6 +165,11 @@ type SourceServiceClient interface {
 	// with the buckets GetActivity answers for it. The last message has done set. Over REST
 	// it is a server-sent event stream; repeat paths in the query (?paths=a&paths=b).
 	StreamActivity(ctx context.Context, in *StreamActivityRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamActivityResponse], error)
+	// Streams the upkeep of several paths, one message per path in the order asked, each
+	// the answer GetUpkeep gives for it, all measured from one moment. The last message has
+	// done set. Over REST it is a server-sent event stream; repeat paths in the query
+	// (?paths=a&paths=b).
+	StreamUpkeep(ctx context.Context, in *StreamUpkeepRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamUpkeepResponse], error)
 	// Streams the rows of one query, with the rules of RunQuery, as DuckDB reads them: the
 	// first message has the column names, and each message carries up to chunk rows and
 	// says how many were sent. The last message has done set, and truncated when the query
@@ -466,9 +473,28 @@ func (c *sourceServiceClient) StreamActivity(ctx context.Context, in *StreamActi
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type SourceService_StreamActivityClient = grpc.ServerStreamingClient[StreamActivityResponse]
 
+func (c *sourceServiceClient) StreamUpkeep(ctx context.Context, in *StreamUpkeepRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamUpkeepResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &SourceService_ServiceDesc.Streams[5], SourceService_StreamUpkeep_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[StreamUpkeepRequest, StreamUpkeepResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type SourceService_StreamUpkeepClient = grpc.ServerStreamingClient[StreamUpkeepResponse]
+
 func (c *sourceServiceClient) StreamQuery(ctx context.Context, in *StreamQueryRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamQueryResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &SourceService_ServiceDesc.Streams[5], SourceService_StreamQuery_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &SourceService_ServiceDesc.Streams[6], SourceService_StreamQuery_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -537,7 +563,7 @@ func (c *sourceServiceClient) SetSyncSchedule(ctx context.Context, in *SetSyncSc
 
 func (c *sourceServiceClient) WatchSyncJobs(ctx context.Context, in *WatchSyncJobsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchSyncJobsResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &SourceService_ServiceDesc.Streams[6], SourceService_WatchSyncJobs_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &SourceService_ServiceDesc.Streams[7], SourceService_WatchSyncJobs_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -628,8 +654,9 @@ type SourceServiceServer interface {
 	ListAuthors(context.Context, *ListAuthorsRequest) (*ListAuthorsResponse, error)
 	// Says whether a file or a directory is still kept up: its last change, the whole
 	// months since, and the authors who changed it in the twelve months before a moment
-	// (now by default). It counts the authors of ListAuthors. Its answer changes with the
-	// moment, so it carries no immutable cache headers.
+	// (now by default). Only the changes authored at or before that moment count, and one
+	// person with several emails is one author (merged by name, the email they used most).
+	// Its answer changes with the moment, so it carries no immutable cache headers.
 	GetUpkeep(context.Context, *GetUpkeepRequest) (*GetUpkeepResponse, error)
 	// Finds files, symbols, commits, people and lines of code that hold every word of a
 	// text, ignoring case, in one repository or in all of them. It reads each repository's
@@ -673,6 +700,11 @@ type SourceServiceServer interface {
 	// with the buckets GetActivity answers for it. The last message has done set. Over REST
 	// it is a server-sent event stream; repeat paths in the query (?paths=a&paths=b).
 	StreamActivity(*StreamActivityRequest, grpc.ServerStreamingServer[StreamActivityResponse]) error
+	// Streams the upkeep of several paths, one message per path in the order asked, each
+	// the answer GetUpkeep gives for it, all measured from one moment. The last message has
+	// done set. Over REST it is a server-sent event stream; repeat paths in the query
+	// (?paths=a&paths=b).
+	StreamUpkeep(*StreamUpkeepRequest, grpc.ServerStreamingServer[StreamUpkeepResponse]) error
 	// Streams the rows of one query, with the rules of RunQuery, as DuckDB reads them: the
 	// first message has the column names, and each message carries up to chunk rows and
 	// says how many were sent. The last message has done set, and truncated when the query
@@ -783,6 +815,9 @@ func (UnimplementedSourceServiceServer) StreamTimeLapse(*StreamTimeLapseRequest,
 }
 func (UnimplementedSourceServiceServer) StreamActivity(*StreamActivityRequest, grpc.ServerStreamingServer[StreamActivityResponse]) error {
 	return status.Error(codes.Unimplemented, "method StreamActivity not implemented")
+}
+func (UnimplementedSourceServiceServer) StreamUpkeep(*StreamUpkeepRequest, grpc.ServerStreamingServer[StreamUpkeepResponse]) error {
+	return status.Error(codes.Unimplemented, "method StreamUpkeep not implemented")
 }
 func (UnimplementedSourceServiceServer) StreamQuery(*StreamQueryRequest, grpc.ServerStreamingServer[StreamQueryResponse]) error {
 	return status.Error(codes.Unimplemented, "method StreamQuery not implemented")
@@ -1175,6 +1210,17 @@ func _SourceService_StreamActivity_Handler(srv interface{}, stream grpc.ServerSt
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type SourceService_StreamActivityServer = grpc.ServerStreamingServer[StreamActivityResponse]
 
+func _SourceService_StreamUpkeep_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(StreamUpkeepRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(SourceServiceServer).StreamUpkeep(m, &grpc.GenericServerStream[StreamUpkeepRequest, StreamUpkeepResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type SourceService_StreamUpkeepServer = grpc.ServerStreamingServer[StreamUpkeepResponse]
+
 func _SourceService_StreamQuery_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(StreamQueryRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -1447,6 +1493,11 @@ var SourceService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "StreamActivity",
 			Handler:       _SourceService_StreamActivity_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "StreamUpkeep",
+			Handler:       _SourceService_StreamUpkeep_Handler,
 			ServerStreams: true,
 		},
 		{

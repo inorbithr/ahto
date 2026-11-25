@@ -3,6 +3,7 @@ package query
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -34,31 +35,146 @@ func nothing() {}
 // path; every file when text is empty. The columns are path, kind, mode and oid, as
 // files_at has them.
 func (r *Repo) FindQuery(ctx context.Context, commit git.OID, text string) (Named, error) {
-	tree, from, err := r.filesOf(ctx, commit)
+	from, args, err := r.filesOf(ctx, commit)
 	if err != nil {
 		return Named{}, err
 	}
 	return Named{SQL: `SELECT path, kind, mode, oid FROM (SELECT path, kind, mode, oid FROM ` + from + `)
-WHERE ? = '' OR contains(lower(path), lower(?)) ORDER BY path`, Args: []any{tree, text, text}, Release: nothing}, nil
+WHERE ? = '' OR contains(lower(path), lower(?)) ORDER BY path`, Args: append(args, text, text), Release: nothing}, nil
 }
 
-// filesOf is the root tree of commit and the FROM clause of its files, with the columns
-// of tree_files and the tree as its one argument.
-func (r *Repo) filesOf(ctx context.Context, commit git.OID) (tree, from string, err error) {
-	if tree, err = r.commitTree(ctx, commit); err != nil {
-		return "", "", err
+// filesOf is the FROM clause of the files of commit's root tree, with the columns of
+// tree_files, and its arguments.
+func (r *Repo) filesOf(ctx context.Context, commit git.OID) (from string, args []any, err error) {
+	tree, err := r.commitTree(ctx, commit)
+	if err != nil {
+		return "", nil, err
 	}
-	// files_at plans its walk of tree_entries even when tree_files has the root, and that
-	// scan of every tree entry is most of its time (2.1 s of 2.1 s on golang/go,
-	// 2026-11-23): read tree_files alone when it has the root (0.1 s).
+	return r.filesIn(ctx, tree)
+}
+
+// filesIn is the FROM clause of every file under the root tree tree, with the columns of
+// tree_files, and its arguments: tree_files when it has the tree (a head), else the
+// files `git ls-tree -r` lists from the repository's mirror, else (no mirror) the
+// entries of the directories dirsOf walks to.
+//
+// It never runs files_at's recursive walk: DuckDB holds that join's whole build side,
+// and on torvalds/linux (799 million tree entries) it took more than 5 GB within 5 s at
+// v6.0 and the kernel killed the gateway (2026-11-25). Read tree_files alone when it has
+// the root, too: files_at plans its walk even then (2.1 s against 0.1 s on golang/go,
+// 2026-11-23). The level walk is slow on linux too, 28 s to list v6.1 (a scan of
+// tree_entries per level), where git ls-tree takes 1.2 s and 0.5 GB (2026-11-25).
+func (r *Repo) filesIn(ctx context.Context, tree string) (string, []any, error) {
 	res, err := r.e.SQL(ctx, `SELECT EXISTS (SELECT 1 FROM tree_files WHERE tree_oid = ?)`, tree)
 	if err != nil {
-		return "", "", err
+		return "", nil, err
 	}
 	if res.Rows[0][0].(bool) {
-		return tree, "tree_files WHERE tree_oid = ?", nil
+		return "tree_files WHERE tree_oid = ?", []any{tree}, nil
 	}
-	return tree, "files_at(?)", nil
+	l, err := r.list(ctx, tree)
+	if err != nil {
+		return "", nil, err
+	}
+	if l != nil {
+		return `(SELECT unnest(?::VARCHAR[]) AS path, unnest(?::VARCHAR[]) AS mode, unnest(?::VARCHAR[]) AS kind,
+unnest(?::VARCHAR[]) AS oid)`, []any{l.paths, l.modes, l.kinds, l.oids}, nil
+	}
+	oids, prefixes, err := r.dirsOf(ctx, tree)
+	if err != nil {
+		return "", nil, err
+	}
+	return `(SELECT d.prefix || e.name AS path, e.mode, e.kind, e.target_oid AS oid
+FROM (SELECT unnest(?::VARCHAR[]) AS tree_oid, unnest(?::VARCHAR[]) AS prefix) d
+JOIN tree_entries e ON e.tree_oid = d.tree_oid WHERE e.kind <> 'tree')`, []any{oids, prefixes}, nil
+}
+
+// listing is a root tree's files as git ls-tree -r lists them, as columns.
+type listing struct {
+	tree                       string
+	paths, modes, kinds, oids []string
+}
+
+// keepListed is how many listings a Repo keeps, so a search typed letter by letter at
+// an old commit lists its tree once; linux v6.1 is 78,700 files, about 15 MB.
+const keepListed = 4
+
+// list is the files under the root tree tree from the repository's bare mirror, or nil
+// when the lake has no mirror of it. A path that is not valid UTF-8 is left out, as
+// the views give it no path.
+func (r *Repo) list(ctx context.Context, tree string) (*listing, error) {
+	r.mu.Lock()
+	for _, l := range r.listed {
+		if l.tree == tree {
+			r.mu.Unlock()
+			return l, nil
+		}
+	}
+	r.mu.Unlock()
+	dir, err := r.e.l.MirrorDir(r.Row.RepoID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	r.e.gitOnce.Do(func() { r.e.git, r.e.gitErr = git.NewRunner(r.e.l.Settings().Git, git.Target{}) })
+	if r.e.gitErr != nil {
+		return nil, r.e.gitErr
+	}
+	files, err := r.e.git.ListTree(ctx, dir, git.OID(tree))
+	if err != nil {
+		return nil, fmt.Errorf("query: listing tree %s: %w", tree, err)
+	}
+	l := &listing{tree: tree, paths: make([]string, 0, len(files)), modes: make([]string, 0, len(files)),
+		kinds: make([]string, 0, len(files)), oids: make([]string, 0, len(files))}
+	for _, f := range files {
+		p, _ := lake.Text(f.Path)
+		if p == nil {
+			continue
+		}
+		l.paths, l.modes = append(l.paths, *p), append(l.modes, f.Mode)
+		l.kinds, l.oids = append(l.kinds, f.Kind()), append(l.oids, string(f.OID))
+	}
+	r.mu.Lock()
+	r.listed = append(r.listed, l)
+	if len(r.listed) > keepListed {
+		r.listed = slices.Delete(r.listed, 0, 1)
+	}
+	r.mu.Unlock()
+	return l, nil
+}
+
+// MaxDirs is the most directories dirsOf walks to under one root tree; torvalds/linux
+// has about 5,000.
+const MaxDirs = 200_000
+
+// dirsOf is every directory under the root tree root, itself included, as its tree and
+// its path with a trailing slash ("" for the root), one query per level. Each level is a
+// short list joined to tree_entries, which DuckDB turns into a filter on the scan
+// (dynamic_or_filter_threshold, set in Open): 0.86 s for the 603 trees of level three of
+// linux v6.0, against 2.8 s without (2026-11-25). A directory whose name is not valid
+// UTF-8 has no path, so the files below it are left out.
+func (r *Repo) dirsOf(ctx context.Context, root string) (oids, prefixes []string, err error) {
+	oids, prefixes = []string{root}, []string{""}
+	for lo := 0; lo < len(oids); {
+		hi := len(oids)
+		res, err := r.e.SQL(ctx, `SELECT e.target_oid, d.prefix || e.name || '/'
+FROM (SELECT unnest(?::VARCHAR[]) AS tree_oid, unnest(?::VARCHAR[]) AS prefix) d
+JOIN tree_entries e ON e.tree_oid = d.tree_oid
+WHERE e.kind = 'tree' AND e.name IS NOT NULL`, oids[lo:hi], prefixes[lo:hi])
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, row := range res.Rows {
+			oids, prefixes = append(oids, row[0].(string)), append(prefixes, row[1].(string))
+		}
+		if len(oids) > MaxDirs {
+			return nil, nil, fmt.Errorf("query: tree %s has more than %d directories: %w", root, MaxDirs, ErrInvalid)
+		}
+		lo = hi
+	}
+	return oids, prefixes, nil
 }
 
 // Match is a file FindFiles found.

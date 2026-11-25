@@ -95,12 +95,12 @@ type FileHit struct {
 // SearchFiles is the first limit files of the head tree whose path holds every word,
 // best first, and how many there are.
 func (r *Repo) SearchFiles(ctx context.Context, head git.OID, words []string, limit int) ([]FileHit, int64, error) {
-	tree, from, err := r.filesOf(ctx, head)
+	from, files, err := r.filesOf(ctx, head)
 	if err != nil {
 		return nil, 0, err
 	}
 	a := &sqlArgs{}
-	from = a.renumber(from, []any{tree})
+	from = a.renumber(from, files)
 	cond := a.match("lower(path)", words)
 	rank := a.rank("regexp_extract(path, '[^/]*$')", "lower(path)", words)
 	q := `WITH m AS (SELECT path, oid, mode, ` + rank + ` AS rank, count(*) OVER () AS total
@@ -134,12 +134,12 @@ type SymbolHit struct {
 // name, or container.name, holds every word, best first (exported before not), and how
 // many there are.
 func (r *Repo) SearchSymbols(ctx context.Context, head git.OID, words []string, limit int) ([]SymbolHit, int64, error) {
-	tree, from, err := r.filesOf(ctx, head)
+	from, files, err := r.filesOf(ctx, head)
 	if err != nil {
 		return nil, 0, err
 	}
 	a := &sqlArgs{}
-	from = a.renumber(from, []any{tree})
+	from = a.renumber(from, files)
 	full := "lower(coalesce(s.container || '.', '') || s.name)"
 	cond := a.match(full, words)
 	rank := a.rank("s.name", full, words)

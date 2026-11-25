@@ -107,8 +107,9 @@ service SourceService {
 
   // Says whether a file or a directory is still kept up: its last change, the whole
   // months since, and the authors who changed it in the twelve months before a moment
-  // (now by default). It counts the authors of ListAuthors. Its answer changes with the
-  // moment, so it carries no immutable cache headers.
+  // (now by default). Only the changes authored at or before that moment count, and one
+  // person with several emails is one author (merged by name, the email they used most).
+  // Its answer changes with the moment, so it carries no immutable cache headers.
   rpc GetUpkeep(GetUpkeepRequest) returns (GetUpkeepResponse) {
     option (google.api.http) = {get: "/v1/source/upkeep"};
   }
@@ -180,6 +181,14 @@ service SourceService {
   // it is a server-sent event stream; repeat paths in the query (?paths=a&paths=b).
   rpc StreamActivity(StreamActivityRequest) returns (stream StreamActivityResponse) {
     option (google.api.http) = {get: "/v1/source/activity/stream"};
+  }
+
+  // Streams the upkeep of several paths, one message per path in the order asked, each
+  // the answer GetUpkeep gives for it, all measured from one moment. The last message has
+  // done set. Over REST it is a server-sent event stream; repeat paths in the query
+  // (?paths=a&paths=b).
+  rpc StreamUpkeep(StreamUpkeepRequest) returns (stream StreamUpkeepResponse) {
+    option (google.api.http) = {get: "/v1/source/upkeep/stream"};
   }
 
   // Streams the rows of one query, with the rules of RunQuery, as DuckDB reads them: the
@@ -851,6 +860,30 @@ message StreamActivityResponse {
   bool done = 5;
 }
 
+// StreamUpkeepRequest is the input of StreamUpkeep.
+message StreamUpkeepRequest {
+  // The repository id or name. Optional when the lake has one repository.
+  string repo = 1;
+  // A full commit id to walk from; Resolve gives it.
+  string commit = 2;
+  // Files or directories, at most 1000. None is the root alone.
+  repeated string paths = 3;
+  // The moment every path is measured from, as in GetUpkeep; now when unset.
+  google.protobuf.Timestamp as_of = 4;
+}
+
+// StreamUpkeepResponse is the upkeep of one path of StreamUpkeep.
+message StreamUpkeepResponse {
+  string path = 1;
+  // What GetUpkeep answers for the path.
+  GetUpkeepResponse upkeep = 2;
+  // The paths sent so far, this one included, and how many were asked.
+  int64 sent = 3;
+  int64 total = 4;
+  // Set on the last message.
+  bool done = 5;
+}
+
 // GetCommitRequest is the input of GetCommit.
 message GetCommitRequest {
   // The repository id or name. Optional when the lake has one repository.
@@ -1102,7 +1135,8 @@ message GetUpkeepRequest {
   string commit = 2;
   // A file or a directory. Empty is the whole repository.
   string path = 3;
-  // The moment to measure from; now when unset.
+  // The moment to measure from; now when unset (rounded down to the minute). Changes
+  // authored after it are not counted.
   google.protobuf.Timestamp as_of = 4;
 }
 
@@ -1115,7 +1149,7 @@ message GetUpkeepResponse {
   // The authors whose last change is in the twelve months before as_of, the most commits
   // first.
   repeated Owner active_authors = 3;
-  // How many authors changed the path in all.
+  // How many authors changed the path up to as_of, one per name.
   int32 authors = 4;
   // The moment measured from.
   google.protobuf.Timestamp as_of = 5;

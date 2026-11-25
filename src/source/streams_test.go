@@ -490,11 +490,33 @@ func TestStreamTimeLapse(t *testing.T) {
 			if end != "end" || i != len(paths) {
 				t.Errorf("activity: end %q after %d messages", end, i)
 			}
+
+			// StreamUpkeep equals GetUpkeep per path at the same moment.
+			asOf := "2026-02-01T00:00:00Z"
+			body = f.streamRoute(t, "/v1/source/upkeep/stream", url.Values{"commit": {head}, "paths": paths, "as_of": {asOf}})
+			i = 0
+			end = sse(t, body, func(data []byte) {
+				m := &sourcev1.StreamUpkeepResponse{}
+				if err := protojson.Unmarshal(data, m); err != nil {
+					t.Fatal(err)
+				}
+				var want sourcev1.GetUpkeepResponse
+				f.rest(t, "/v1/source/upkeep", url.Values{"commit": {head}, "path": {paths[i]}, "as_of": {asOf}}, &want)
+				if m.GetPath() != paths[i] || !proto.Equal(m.GetUpkeep(), &want) || m.GetSent() != int64(i+1) ||
+					m.GetTotal() != int64(len(paths)) || m.GetDone() != (i == len(paths)-1) {
+					t.Errorf("upkeep %d: %v; GetUpkeep %v", i, m, &want)
+				}
+				i++
+			})
+			if end != "end" || i != len(paths) {
+				t.Errorf("upkeep: end %q after %d messages", end, i)
+			}
 			many := url.Values{"commit": {head}, "paths": make([]string, maxActivityPaths+1)}
 			for _, route := range []string{
 				"/v1/source/timelapse/stream?" + url.Values{"commit": {head}, "bucket": {"fortnight"}}.Encode(),
 				"/v1/source/activity/stream?" + url.Values{"commit": {head}, "bucket": {"fortnight"}}.Encode(),
 				"/v1/source/activity/stream?" + many.Encode(),
+				"/v1/source/upkeep/stream?" + many.Encode(),
 			} {
 				if resp, body := f.get(t, route); resp.StatusCode != http.StatusBadRequest {
 					t.Errorf("%s: %d %s, want 400", route[:40], resp.StatusCode, body)

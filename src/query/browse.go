@@ -59,6 +59,7 @@ type Repo struct {
 	mu     sync.Mutex
 	first  map[string]string // commit to first parent, loaded on the first walk
 	chains []*chain
+	listed []*listing // the last trees find.go listed with git, newest last
 
 	// own is the relation of the repository's own rows of changes, found on first use
 	// (scope.go).
@@ -250,9 +251,13 @@ type File struct {
 // `git ls-tree -r` does.
 func (r *Repo) Files(ctx context.Context, tree git.OID, prefix string) ([]File, error) {
 	cond, args := pathFilter("f.path", prefix)
+	from, files, err := r.filesIn(ctx, string(tree))
+	if err != nil {
+		return nil, err
+	}
 	res, err := r.e.SQL(ctx, `SELECT f.path, f.mode, f.kind, f.oid, v.language
-FROM files_at(?) f LEFT JOIN file_versions v ON v.path = f.path AND v.blob_oid = f.oid AND v.mode = f.mode
-WHERE `+cond+` ORDER BY f.path`, append([]any{string(tree)}, args...)...)
+FROM (SELECT path, mode, kind, oid FROM `+from+`) f LEFT JOIN file_versions v ON v.path = f.path AND v.blob_oid = f.oid AND v.mode = f.mode
+WHERE `+cond+` ORDER BY f.path`, append(files, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -701,7 +706,7 @@ func (r *Repo) File(ctx context.Context, commit git.OID, path string) (FileInfo,
 	}
 	touched := `SELECT DISTINCT x.commit_oid FROM ` + changes + ` x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid
 WHERE ch.chain = $1 AND ch.pos >= $2 AND x.path = $3`
-	if info.Owners, err = r.owners(ctx, ch, start, path, topN); err != nil {
+	if info.Owners, err = r.owners(ctx, ch, start, path, topN, Range{}); err != nil {
 		return FileInfo{}, err
 	}
 	res, err := r.e.SQL(ctx, `WITH t AS (`+touched+`)

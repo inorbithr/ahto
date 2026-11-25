@@ -1,10 +1,12 @@
 package query
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -33,7 +35,7 @@ func (r *Repo) StatsQuery(ctx context.Context, commit git.OID, path string) (Nam
 	if err != nil {
 		return Named{}, err
 	}
-	tree, from, err := r.filesOf(ctx, commit)
+	from, files, err := r.filesOf(ctx, commit)
 	if err != nil {
 		return Named{}, err
 	}
@@ -69,7 +71,7 @@ LEFT JOIN file_versions v ON v.path = f.path AND v.blob_oid = f.oid AND v.mode =
 LEFT JOIN h ON h.path = f.path
 WHERE f.path IS NOT NULL AND ` + fcond + `
 ORDER BY f.path`
-	args := append([]any{tree, ch.id, start}, xargs...)
+	args := append(append(files, ch.id, start), xargs...)
 	return Named{SQL: q, Args: append(args, fargs...), Release: release}, nil
 }
 
@@ -169,11 +171,11 @@ ORDER BY tp.commits DESC, tp.path`
 }
 
 // owners is the authors of the commits of chain ch from position start on that change
-// path (a file or a directory; every commit when empty), the most commits first, the
-// first limit of them (all when 0). An author is one email, or one name when the email
-// is empty. File, Authors and Upkeep count them here.
-func (r *Repo) owners(ctx context.Context, ch *chain, start int, path string, limit int) ([]Owner, error) {
-	q, args := r.touching(ch, start-1, path)
+// path (a file or a directory; every commit when empty) with an author time in rg, the
+// most commits first, the first limit of them (all when 0). An author is one email, or
+// one name when the email is empty. File, Authors and Upkeep count them here.
+func (r *Repo) owners(ctx context.Context, ch *chain, start int, path string, limit int, rg Range) ([]Owner, error) {
+	q, args := r.touchingIn(ch, start-1, path, rg)
 	q = `SELECT min(t.author_name), min(t.author_email), count(*) AS n, min(t.author_ts), max(t.author_ts)
 FROM (` + q + `) t(commit_oid, author_ts, author_name, subject, pos, author_email)
 GROUP BY coalesce(t.author_email, t.author_name)
@@ -196,6 +198,22 @@ ORDER BY n DESC, 1, 2`
 // that change path (a file or a directory; the whole repository when empty), the most
 // commits first, with the author times of their first and last such commit.
 func (r *Repo) Authors(ctx context.Context, commit git.OID, path string) ([]Owner, error) {
+	return r.authorsIn(ctx, commit, path, Range{})
+}
+
+// Upkeep is the Upkeep of path at asOf along the first-parent history up to commit. Only
+// the changes authored at or before asOf count, so an asOf before the commit sees the path
+// as it was then.
+func (r *Repo) Upkeep(ctx context.Context, commit git.OID, path string, asOf time.Time) (Upkeep, error) {
+	authors, err := r.authorsIn(ctx, commit, path, Range{Until: time.Unix(asOf.Unix()+1, 0)})
+	if err != nil {
+		return Upkeep{}, err
+	}
+	return UpkeepOf(authors, asOf), nil
+}
+
+// authorsIn is Authors with only the commits whose author time is in rg.
+func (r *Repo) authorsIn(ctx context.Context, commit git.OID, path string, rg Range) ([]Owner, error) {
 	path, err := cleanPath(path)
 	if err != nil {
 		return nil, err
@@ -208,7 +226,7 @@ func (r *Repo) Authors(ctx context.Context, commit git.OID, path string) ([]Owne
 		return nil, err
 	}
 	defer release()
-	return r.owners(ctx, ch, start, path, 0)
+	return r.owners(ctx, ch, start, path, 0, rg)
 }
 
 // Upkeep is whether a path is still kept up at a moment, from Authors.
@@ -224,8 +242,11 @@ type Upkeep struct {
 	Authors int
 }
 
-// UpkeepOf is the Upkeep at asOf of a path whose Authors are authors.
+// UpkeepOf is the Upkeep at asOf of a path whose Authors are authors. A person who
+// committed under several emails is one author here: authors with the same name are
+// merged (see byName).
 func UpkeepOf(authors []Owner, asOf time.Time) Upkeep {
+	authors = byName(authors)
 	u := Upkeep{Active: []Owner{}, Authors: len(authors)}
 	since := asOf.AddDate(-1, 0, 0).Unix()
 	for _, a := range authors {
@@ -243,6 +264,50 @@ func UpkeepOf(authors []Owner, asOf time.Time) Upkeep {
 		u.MonthsIdle = monthsBetween(time.Unix(*u.Last, 0).UTC(), asOf.UTC())
 	}
 	return u
+}
+
+// byName merges the authors that share a name: commits summed, the earliest first and
+// the latest last change, and the email of the one with the most commits. An author
+// without a name stays as it is. The most commits first, then by name.
+func byName(authors []Owner) []Owner {
+	out := make([]Owner, 0, len(authors))
+	at := map[string]int{}
+	for _, a := range authors {
+		name := ""
+		if a.Name != nil {
+			name = strings.TrimSpace(*a.Name)
+		}
+		i, ok := at[name]
+		if name == "" || !ok {
+			if name != "" {
+				at[name] = len(out)
+			}
+			out = append(out, a)
+			continue
+		}
+		m := &out[i]
+		if a.Commits > m.Commits {
+			m.Email = a.Email
+		}
+		m.Commits += a.Commits
+		if a.First != nil && (m.First == nil || *a.First < *m.First) {
+			m.First = a.First
+		}
+		if a.Last != nil && (m.Last == nil || *a.Last > *m.Last) {
+			m.Last = a.Last
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Owner) int {
+		return cmp.Or(cmp.Compare(b.Commits, a.Commits), cmp.Compare(deref(a.Name), deref(b.Name)))
+	})
+	return out
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 // monthsBetween is the whole calendar months from a to b, 0 when b is not after a.
@@ -279,7 +344,8 @@ func (e *Engine) readOnly(ctx context.Context, sql string) (clientSQL, error) {
 	}
 	res, err := e.SQL(ctx, `SELECT coalesce((j->>'error')::BOOLEAN, false), coalesce(j->>'error_type', ''),
   coalesce(json_array_length(j->'statements'), 0), coalesce(j->>'error_message', ''),
-  coalesce(j->>'position', ''), coalesce(j->>'location', '')
+  coalesce(j->>'position', ''), coalesce(j->>'location', ''),
+  contains(j::VARCHAR, '"RECURSIVE_CTE_NODE"'), contains(j::VARCHAR, '"function_name":"files_at"')
 FROM (SELECT json_serialize_sql(?::VARCHAR) AS j)`, body)
 	if err != nil {
 		return c, err
@@ -294,6 +360,13 @@ FROM (SELECT json_serialize_sql(?::VARCHAR) AS j)`, body)
 		return c, c.err(0, &duckdb.SQLError{Kind: kind, Message: r[3].(string), Position: at, Length: length})
 	case n != 1:
 		return c, invalid("the query holds %d statements: only one SELECT or WITH statement runs", n)
+	case r[6].(bool):
+		// DuckDB does not hold a recursive join to memory_limit: files_at's walk took more
+		// than 5 GB in 5 s on a linux v6.0 tree (2026-11-25) and the kernel stopped the
+		// service. A JSON string literal escapes its quotes, so text in sql cannot match.
+		return c, invalid("the query holds WITH RECURSIVE: client SQL does not run recursive queries")
+	case r[7].(bool):
+		return c, invalid("the query calls files_at: client SQL does not run its tree walk; use head_files(repo_id) or the files API at a commit")
 	}
 	return c, nil
 }

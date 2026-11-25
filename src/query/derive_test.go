@@ -1,6 +1,7 @@
 package query
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/0x19/ahto/src/adapters/duckdb"
 	"github.com/0x19/ahto/src/crawl"
+	"github.com/0x19/ahto/src/git"
 	"github.com/0x19/ahto/src/git/gittest"
 	"github.com/0x19/ahto/src/lake"
 )
@@ -151,6 +153,7 @@ func TestTreeFilesAtTips(t *testing.T) {
 	gittest.Commit(t, src, "d/e/c.txt", "three\n", "three")
 	gittest.Commit(t, src, "x y.txt", "four\n", "four")
 	gittest.Git(t, src, "tag", "-a", "-m", "v1", "v1", "HEAD~1")
+	gittest.Commit(t, src, "d/e/f/g.txt", "five\n", "five") // side~1 is now no tip
 	gittest.Git(t, src, "switch", "-")
 	var s lake.Settings
 	s.SetDefaults()
@@ -217,4 +220,51 @@ func TestTreeFilesAtTips(t *testing.T) {
 			t.Errorf("FindFiles at %s\n%q (%d)\nwant\n%q", rev, paths, total, ls)
 		}
 	}
+
+	// A commit whose root tree is not in tree_files is listed by git ls-tree from the
+	// mirror, and without a mirror by the level walk in Go; never by files_at's recursive
+	// CTE (which ran out of memory on old linux trees, 2026-11-25).
+	old := git.OID(gittest.Git(t, src, "rev-parse", "side~1"))
+	ls := gittest.LsTree(t, src, "side~1")
+	slices.Sort(ls)
+	check := func(r *Repo, want, not string) {
+		t.Helper()
+		n, err := r.FindQuery(t.Context(), old, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(n.SQL, want) || strings.Contains(n.SQL, not) || strings.Contains(n.SQL, "files_at") ||
+			strings.Contains(strings.ToUpper(n.SQL), "RECURSIVE") || strings.Contains(n.SQL, "tree_files") {
+			t.Errorf("FindQuery at side~1 does not read %s alone:\n%s", want, n.SQL)
+		}
+		got, total, err := r.FindFiles(t.Context(), old, "", 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var paths []string
+		for _, m := range got {
+			paths = append(paths, m.Mode+" "+m.OID+" "+*m.Path)
+		}
+		slices.Sort(paths)
+		if !slices.Equal(paths, ls) || total != int64(len(ls)) {
+			t.Errorf("FindFiles at side~1 from %s\n%q (%d)\nwant\n%q", want, paths, total, ls)
+		}
+	}
+	check(r, "unnest(?::VARCHAR[]) AS path", "tree_entries")
+	if len(r.listed) != 1 {
+		t.Errorf("%d trees listed, want 1", len(r.listed))
+	}
+	check(r, "unnest(?::VARCHAR[]) AS path", "tree_entries") // from the kept listing
+	mirror, err := l.MirrorDir(res.RepoID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(mirror); err != nil {
+		t.Fatal(err)
+	}
+	walked, err := e.Repo(lake.RepositoryRow{RepoID: res.RepoID, DisplayName: res.Repository})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(walked, "JOIN tree_entries", "AS mode, unnest")
 }

@@ -25,14 +25,14 @@ type ManifestFile struct {
 // Manifests lists the manifests, lockfiles and project files at commit, by path, at most
 // MaxManifests of them; the bool says whether there were more.
 func (r *Repo) Manifests(ctx context.Context, commit git.OID) ([]ManifestFile, bool, error) {
-	tree, from, err := r.filesOf(ctx, commit)
+	from, files, err := r.filesOf(ctx, commit)
 	if err != nil {
 		return nil, false, err
 	}
 	var out []ManifestFile
 	err = r.e.Each(ctx, `SELECT path, oid FROM (SELECT path, kind, oid FROM `+from+`)
 WHERE kind IN ('file', 'exec') AND path IS NOT NULL AND regexp_matches(regexp_extract(path, '[^/]*$'), ?)
-ORDER BY path LIMIT ?`, []any{tree, deps.NamePattern, MaxManifests + 1}, func(row []any) error {
+ORDER BY path LIMIT ?`, append(files, deps.NamePattern, MaxManifests+1), func(row []any) error {
 		out = append(out, ManifestFile{Path: row[0].(string), OID: git.OID(row[1].(string))})
 		return nil
 	})

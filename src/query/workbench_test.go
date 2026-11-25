@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -60,6 +61,9 @@ func TestSelectReadOnly(t *testing.T) {
 		{"SELECT commit_oid FROM commits -- a trailing comment", 1, 1, true},
 		{"FROM range(5)", 5, 5, false},
 		{"SELECT * FROM range(5) UNION ALL SELECT 9", 3, 3, true},
+		// The words of the refusals below inside a string are text, not a walk.
+		{`SELECT '"RECURSIVE_CTE_NODE" "function_name":"files_at" WITH RECURSIVE files_at('''')'`, 10, 1, false},
+		{"SELECT count(*) FROM head_files((SELECT repo_id FROM repositories))", 10, 1, false},
 	} {
 		res, truncated, err := e.Select(t.Context(), tc.sql, tc.rows)
 		if err != nil || len(res.Rows) != tc.want || truncated != tc.truncated {
@@ -72,6 +76,11 @@ func TestSelectReadOnly(t *testing.T) {
 		"COPY (SELECT 1) TO 'x.csv'", "SELEC 1", "SELECT 1; DROP VIEW commits",
 		"INSTALL httpfs", "LOAD httpfs", "EXPORT DATABASE 'x'", "CALL pragma_version()",
 		"SELECT 1) UNION (SELECT 2", "SELECT 1 /*", "SELECT 1); DROP VIEW commits; SELECT (1",
+		// A recursive walk is not held to memory_limit (2026-11-25), however it is spelled.
+		"WITH RECURSIVE w(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM w WHERE x < 3) SELECT * FROM w",
+		"SELECT * FROM (WITH RECURSIVE w(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM w) SELECT x FROM w) LIMIT 1",
+		"SELECT * FROM files_at((SELECT tree_oid FROM commits LIMIT 1))",
+		"SELECT count(*) FROM commits WHERE EXISTS (SELECT 1 FROM FILES_AT(tree_oid))",
 	} {
 		_, _, err := e.Select(t.Context(), sql, 10)
 		if !errors.Is(err, ErrInvalid) {
@@ -189,6 +198,22 @@ func TestUpkeepOf(t *testing.T) {
 	}
 	if u := UpkeepOf(nil, asOf); u.Last != nil || u.MonthsIdle != 0 || u.Active == nil {
 		t.Errorf("UpkeepOf(nil) = %+v", u)
+	}
+
+	// One person with two emails is one author: commits summed, the widest span, the
+	// email they used most. An author without a name is never merged.
+	str := func(s string) *string { return &s }
+	ana1 := Owner{Name: str("Ana"), Email: str("ana@work"), Commits: 2, First: at("2025-01-01"), Last: at("2026-06-01")}
+	ana2 := Owner{Name: str("Ana"), Email: str("ana@home"), Commits: 5, First: at("2024-01-01"), Last: at("2026-02-01")}
+	bo := Owner{Name: str("Bo"), Email: str("bo@x"), Commits: 6, First: at("2026-01-01"), Last: at("2026-01-02")}
+	u = UpkeepOf([]Owner{bo, ana1, ana2, {Email: str("x@a"), Commits: 1, Last: at("2026-05-01")}, {Email: str("x@b"), Commits: 1, Last: at("2026-05-01")}}, asOf)
+	var got []string
+	for _, o := range u.Active {
+		got = append(got, fmt.Sprintf("%s|%s|%d", deref(o.Name), deref(o.Email), o.Commits))
+	}
+	want := []string{"Ana|ana@home|7", "Bo|bo@x|6", "|x@a|1", "|x@b|1"}
+	if u.Authors != 4 || !slices.Equal(got, want) || *u.Active[0].First != *ana2.First || *u.Active[0].Last != *ana1.Last {
+		t.Errorf("UpkeepOf by name = %d authors %q, want %q", u.Authors, got, want)
 	}
 	for _, tc := range []struct {
 		a, b string

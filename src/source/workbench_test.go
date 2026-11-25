@@ -35,6 +35,13 @@ type gitAuthor struct {
 // commits first, then by name and email.
 func gitAuthors(t *testing.T, w, commit, p string) []gitAuthor {
 	t.Helper()
+	return gitAuthorsUntil(t, w, commit, p, 1<<62, false)
+}
+
+// gitAuthorsUntil is gitAuthors over the commits authored at or before until (Unix
+// seconds), one author per name instead of per email when byName.
+func gitAuthorsUntil(t *testing.T, w, commit, p string, until int64, byName bool) []gitAuthor {
+	t.Helper()
 	args := []string{"log", "--no-renames", "--first-parent", "--format=%at|%an|%ae", commit}
 	if p != "" {
 		args = append(args, "--", p)
@@ -46,10 +53,17 @@ func gitAuthors(t *testing.T, w, commit, p string) []gitAuthor {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a := by[f[2]]
+		if ts > until {
+			continue
+		}
+		key := f[2]
+		if byName {
+			key = f[1]
+		}
+		a := by[key]
 		if a == nil {
 			a = &gitAuthor{name: f[1], email: f[2], first: ts, last: ts}
-			by[f[2]] = a
+			by[key] = a
 		}
 		a.n++
 		a.first, a.last = min(a.first, ts), max(a.last, ts)
@@ -120,6 +134,7 @@ func TestWorkbenchMatchGit(t *testing.T) {
 			var repos sourcev1.ListRepositoriesResponse
 			f.rest(t, "/v1/source/repositories", nil, &repos)
 			repo := url.PathEscape(repos.GetRepositories()[0].GetId())
+			later := 0 // upkeep checks whose as_of falls before some of the changes
 			for _, c := range commits {
 				for _, dir := range []string{"", "src", "docs/guide.md", "nothing"} {
 					var want []string
@@ -211,20 +226,33 @@ func TestWorkbenchMatchGit(t *testing.T) {
 						t.Errorf("ListAuthors %s %q:\n%q\nwant\n%q", c[:7], p, rows, wantRows)
 					}
 
-					// GetUpkeep a year and a half after the first commit of the path.
+					// GetUpkeep three months after the first commit of the path, inside the
+					// fixture's half year: only the changes authored by then count, one
+					// author per name.
 					if len(want) == 0 {
 						continue
 					}
-					var last, first int64
+					var first int64
 					for _, a := range want {
-						last = max(last, a.last)
 						first = cmp.Or(min(first, a.first), a.first)
 					}
-					asOf := time.Unix(first, 0).UTC().AddDate(1, 6, 0)
+					asOf := time.Unix(first, 0).UTC().AddDate(0, 3, 0)
+					upto := gitAuthorsUntil(t, w, c, p, asOf.Unix(), true)
+					commitsIn := func(as []gitAuthor) (n int) {
+						for _, a := range as {
+							n += a.n
+						}
+						return n
+					}
+					if commitsIn(upto) < commitsIn(want) {
+						later++
+					}
+					var last int64
 					var wantActive []string
-					for _, a := range want {
+					for _, a := range upto {
+						last = max(last, a.last)
 						if a.last >= asOf.AddDate(-1, 0, 0).Unix() {
-							wantActive = append(wantActive, a.email)
+							wantActive = append(wantActive, a.name)
 						}
 					}
 					months := 0
@@ -235,13 +263,16 @@ func TestWorkbenchMatchGit(t *testing.T) {
 					resp = f.rest(t, "/v1/source/upkeep", url.Values{"commit": {c}, "path": {p}, "as_of": {asOf.Format(time.RFC3339)}}, &up)
 					var active []string
 					for _, a := range up.GetActiveAuthors() {
-						active = append(active, a.GetEmail())
+						active = append(active, a.GetName())
 					}
 					if up.GetLastChange().GetSeconds() != last || int(up.GetMonthsIdle()) != months || !slices.Equal(active, wantActive) ||
-						int(up.GetAuthors()) != len(want) || !up.GetAsOf().AsTime().Equal(asOf) || resp.Header.Get("Cache-Control") == immutable {
+						int(up.GetAuthors()) != len(upto) || !up.GetAsOf().AsTime().Equal(asOf) || resp.Header.Get("Cache-Control") == immutable {
 						t.Errorf("GetUpkeep %s %q at %s: %v; want last %d, %d months, active %q", c[:7], p, asOf, &up, last, months, wantActive)
 					}
 				}
+			}
+			if later == 0 {
+				t.Error("GetUpkeep: no check had changes after as_of")
 			}
 			// Without as_of the moment is now.
 			var up sourcev1.GetUpkeepResponse

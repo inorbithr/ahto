@@ -32,6 +32,7 @@ func TestPublicHidesEmails(t *testing.T) {
 		"/v1/source/history/stream?" + url.Values{"repo": {repo}, "commit": {head}}.Encode(),
 		"/v1/source/timelapse/stream?" + url.Values{"repo": {repo}, "commit": {head}, "bucket": {"day"}}.Encode(),
 		"/v1/source/activity/stream?" + url.Values{"repo": {repo}, "commit": {head}, "paths": {"", "net"}}.Encode(),
+		"/v1/source/upkeep/stream?" + url.Values{"repo": {repo}, "commit": {head}, "paths": {"", "net"}}.Encode(),
 		"/v1/source/tree?" + url.Values{"repo": {repo}, "commit": {head}, "path": {"net"}}.Encode(),
 		"/v1/source/file?" + url.Values{"repo": {repo}, "commit": {head}, "path": {"net/openConn.go"}}.Encode(),
 		"/v1/source/authors?" + url.Values{"repo": {repo}, "commit": {head}}.Encode(),

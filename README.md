@@ -94,7 +94,11 @@ Four macros save the joins most questions need:
 | `commits_of(repo_id)` | the commits a repository reaches | the columns of `commits` |
 
 `kind` is `file`, `exec`, `symlink`, `gitlink` or `other`; `oid` is the blob, or the commit
-of a gitlink; `path` is NULL when it is not valid UTF-8. For example:
+of a gitlink; `path` is NULL when it is not valid UTF-8. SQL sent to the gateway (the SQL
+workbench, functions, Arrow) refuses `files_at` and `WITH RECURSIVE`: DuckDB does not hold
+a recursive walk to the memory limit, and one old linux tree took more than 5 GB in 5
+seconds. Use `head_files`, or the files API at a commit, which walks one level per query.
+The local `ahto query` commands still run them. For example:
 
 ```sh
 ahto query sql "select path from head_files((select repo_id from repositories limit 1))

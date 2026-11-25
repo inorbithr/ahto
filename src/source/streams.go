@@ -293,18 +293,26 @@ func (s *Server) StreamTimeLapse(req *sourcev1.StreamTimeLapseRequest, stream gr
 	return nil
 }
 
-// maxActivityPaths is the most paths one StreamActivity asks for.
+// maxActivityPaths is the most paths one StreamActivity or StreamUpkeep asks for.
 const maxActivityPaths = 1000
+
+// streamPaths checks the paths of a stream over several paths; none is the root alone.
+func streamPaths(paths []string) ([]string, error) {
+	if len(paths) > maxActivityPaths {
+		return nil, status.Errorf(codes.InvalidArgument, "%d paths; at most %d", len(paths), maxActivityPaths)
+	}
+	if len(paths) == 0 {
+		return []string{""}, nil
+	}
+	return paths, nil
+}
 
 // StreamActivity streams the activity of several paths, one message per path, each the
 // answer GetActivity gives for it (and keeps in its cache).
 func (s *Server) StreamActivity(req *sourcev1.StreamActivityRequest, stream grpc.ServerStreamingServer[sourcev1.StreamActivityResponse]) error {
-	paths := req.GetPaths()
-	if len(paths) > maxActivityPaths {
-		return status.Errorf(codes.InvalidArgument, "%d paths; at most %d", len(paths), maxActivityPaths)
-	}
-	if len(paths) == 0 {
-		paths = []string{""}
+	paths, err := streamPaths(req.GetPaths())
+	if err != nil {
+		return err
 	}
 	ctx := stream.Context()
 	for i, p := range paths {
@@ -314,6 +322,34 @@ func (s *Server) StreamActivity(req *sourcev1.StreamActivityRequest, stream grpc
 			return err
 		}
 		if err := stream.Send(&sourcev1.StreamActivityResponse{Path: p, Buckets: a.GetBuckets(), Sent: int64(i + 1),
+			Total: int64(len(paths)), Done: i == len(paths)-1}); err != nil {
+			return err
+		}
+		if err := s.ctx.Err(); err != nil {
+			return grpcError(err)
+		}
+	}
+	return nil
+}
+
+// StreamUpkeep streams the upkeep of several paths, one message per path, each the answer
+// GetUpkeep gives for it (and keeps in its cache), all at one moment.
+func (s *Server) StreamUpkeep(req *sourcev1.StreamUpkeepRequest, stream grpc.ServerStreamingServer[sourcev1.StreamUpkeepResponse]) error {
+	paths, err := streamPaths(req.GetPaths())
+	if err != nil {
+		return err
+	}
+	asOf := req.GetAsOf()
+	if asOf == nil {
+		asOf = timestamppb.New(time.Now().UTC().Truncate(time.Minute))
+	}
+	ctx := stream.Context()
+	for i, p := range paths {
+		u, err := s.GetUpkeep(ctx, &sourcev1.GetUpkeepRequest{Repo: req.GetRepo(), Commit: req.GetCommit(), Path: p, AsOf: asOf})
+		if err != nil {
+			return err
+		}
+		if err := stream.Send(&sourcev1.StreamUpkeepResponse{Path: p, Upkeep: u, Sent: int64(i + 1),
 			Total: int64(len(paths)), Done: i == len(paths)-1}); err != nil {
 			return err
 		}
