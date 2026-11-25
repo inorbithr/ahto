@@ -162,8 +162,21 @@ cat >/etc/caddy/Caddyfile <<EOF
 	handle_path /api/* {
 		reverse_proxy 127.0.0.1:8080
 	}
+	# Hashed chunks never change, so they are cached for good; a missing one is a 404, not
+	# index.html, so an old tab fails cleanly and reloads (deploy.sh keeps old chunks 7 days).
+	handle /assets/* {
+		root * /opt/ahto/ui
+		@asset file
+		header @asset Cache-Control "public, max-age=31536000, immutable"
+		# Said outright, or the proxy in front adds its own 4-hour default to the 404.
+		@missing not file
+		header @missing Cache-Control "no-store"
+		file_server
+	}
+	# index.html and the other files are checked on every load, so a deploy shows at once.
 	handle {
 		root * /opt/ahto/ui
+		header Cache-Control "no-cache"
 		try_files {path} /index.html
 		file_server
 	}

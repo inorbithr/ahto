@@ -20,7 +20,12 @@ rsync -az --delete \
 if [[ ${UI:-} == 1 ]]; then
 	ui=${UI_DIST:-ui/app/dist}
 	[[ -f $ui/index.html ]] || { echo "no $ui/index.html; build the UI first" >&2; exit 1; }
-	rsync -az --delete "$ui/" "$host:/opt/ahto/ui/"
+	# Hashed chunks first and without --delete, so a tab still running the last build can
+	# load its lazy chunks; then index.html and the rest. Chunks no build has sent for 7 days
+	# are pruned (rsync -a gives every sent file the build's time).
+	rsync -az "$ui/assets/" "$host:/opt/ahto/ui/assets/"
+	rsync -az --delete --exclude /assets "$ui/" "$host:/opt/ahto/ui/"
+	ssh "$host" "find /opt/ahto/ui/assets -type f -mtime +7 -delete"
 fi
 
 ssh "$host" "set -e

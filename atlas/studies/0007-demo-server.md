@@ -87,6 +87,22 @@ a scratch folder, reusing `ui/app/node_modules` because the lockfile matched HEA
 `UI=1 UI_DIST=<export>/ui/app/dist scripts/deploy.sh` sent it. The demo answered 200 for
 the UI and for `/api/v1/source/repositories?totals=true`.
 
+UI chunks across deploys (asked by the UI session, 2026-11-25). A tab still running the
+last build loads its lazy chunks by name, and the old `rsync --delete` had removed them, so
+Caddy's fallback answered with `index.html` and the import failed with a MIME error.
+- `deploy.sh` sends `assets/` first and without `--delete`, then `index.html` and the
+  rest with `--delete` (excluding `assets/`). On the server it then deletes chunks older
+  than 7 days. `rsync -a` gives each sent file the build's time, so a chunk that no build
+  has sent for a week goes.
+- Caddy serves `/assets/*` from its own `handle`, with no fallback. A file that exists
+  gets `Cache-Control: public, max-age=31536000, immutable`. A missing one is a 404 with
+  `no-store`; without it, Cloudflare added its 4-hour default to the 404.
+- Every other path, including `index.html` and the SPA fallback, gets `no-cache`, so a
+  deploy shows on the next load.
+- Checked on demo.ahto.dev the same day: an existing chunk gave 200 immutable;
+  `/assets/gone-zz9.js` gave 404 no-store; `/` and `/code/x` gave 200 `text/html` with
+  no-cache; the API answered 200.
+
 The demo crawls run as the `ahto` user in the transient unit `ahto-crawl-demo`, one after
 another: linux, then go, then rust. Each one writes `/usr/bin/time -v` and the lake size
 next to the lake.
