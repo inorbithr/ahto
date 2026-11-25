@@ -91,7 +91,7 @@ JOIN tree_entries e ON e.tree_oid = d.tree_oid WHERE e.kind <> 'tree')`, []any{o
 
 // listing is a root tree's files as git ls-tree -r lists them, as columns.
 type listing struct {
-	tree                       string
+	tree                      string
 	paths, modes, kinds, oids []string
 }
 
