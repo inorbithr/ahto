@@ -54,6 +54,7 @@ import {
   WatchSyncJobsResponseSchema,
   StreamQueryResponseSchema,
   type StreamQueryResponse,
+  StreamHistoryResponseSchema,
   StreamTimeLapseResponseSchema,
   type StreamTimeLapseResponse,
   type GetCommitResponse,
@@ -118,6 +119,7 @@ export function clearSourceCache() {
   searchUnservedAt = 0;
   activityStreamUnservedAt = 0;
   fileStatsStreamUnservedAt = 0;
+  historyStreamUnservedAt = 0;
 }
 
 /** Every repository in the lake, asked once and shared until `forgetRefs`. */
@@ -367,8 +369,14 @@ export function addHistoryPage(prev: HistoryPages | null, page: ListHistoryRespo
   return { commits: [...(prev?.commits ?? []), ...page.commits.filter((c) => !seen.has(c.commit))], next: page.nextPageToken };
 }
 
-/** The commits of `path` made in [from, to) (author time, UTC ms), newest first: ListHistory paged back
- *  from `commit`, 1000 at a time, until a page ends before `from`. `onRead` hears how many were read. */
+/** When the lake last said it does not serve StreamHistory: until then ListHistory pages answer, asked again a minute later. */
+let historyStreamUnservedAt = 0;
+
+/** The commits of `path` made in [from, to) (author time, UTC ms), newest first: one StreamHistory over the tab's
+ *  stream with the window as since and until (an open end is left out), kept by its address like ListHistory's
+ *  pages, and like them not kept when empty (the lake may index that history later). One shared read, so no
+ *  caller's signal stops it; a stream that ends before its last message fails and is not kept. A lake without
+ *  the stream answers through `historyPages`. `onRead` hears how many commits were read. */
 export async function historyBetween(
   repo: string,
   commit: string,
@@ -377,6 +385,39 @@ export async function historyBetween(
   to: number,
   onRead?: (n: number) => void,
 ): Promise<CommitSummary[]> {
+  if (Date.now() - historyStreamUnservedAt > SEARCH_RETRY_MS) {
+    const q: Record<string, string> = { repo, commit, path: historyPath(path) };
+    if (from > 0 && Number.isFinite(from)) q.since = new Date(from).toISOString();
+    if (Number.isFinite(to)) q.until = new Date(to).toISOString();
+    const key = address("history/stream", q);
+    const p = once(key, async () => {
+      const out: CommitSummary[] = [];
+      let done = false;
+      await streamOf({ rpc: "source_stream_history", path: key, body: q }, StreamHistoryResponseSchema, (m) => {
+        for (const c of m.commits) if (c.commit) out.push(c.commit);
+        onRead?.(out.length);
+        done ||= m.done;
+      }, new AbortController().signal);
+      if (!done) throw new Error(`the history stream ended after ${out.length} commits, before its last message`);
+      return out;
+    });
+    void p.then((cs) => !cs.length && kept.get(key) === p && kept.delete(key), () => {});
+    const got = await p.catch((e: unknown) => {
+      if (!unserved(e)) throw e;
+      historyStreamUnservedAt = Date.now();
+      return null;
+    });
+    if (got) {
+      onRead?.(got.length);
+      return got;
+    }
+  }
+  return historyPages(repo, commit, path, from, to, onRead);
+}
+
+/** historyBetween on a lake without StreamHistory: ListHistory paged back from `commit`, 1000 at a time, until a
+ *  page ends before `from`. */
+async function historyPages(repo: string, commit: string, path: string, from: number, to: number, onRead?: (n: number) => void): Promise<CommitSummary[]> {
   const out: CommitSummary[] = [];
   let token = "";
   let read = 0;

@@ -1702,8 +1702,8 @@ function TimeBar({
     setLastPick(null);
   }, [here.repo]);
 
-  // The path's commits at the tip, read once per tip and path (ListHistory, 1000 a page); its stops at the
-  // scale shown.
+  // The path's commits at the tip, read once per tip and path (one StreamHistory; ListHistory 1000 a page on a
+  // lake without it); its stops at the scale shown.
   const history = useRef<{ key: string; p: Promise<{ commit: string; time: number }[]> } | null>(null);
   const stopsFor = useCallback((): Promise<Stop[]> => {
     if (!tip) return Promise.resolve([]);

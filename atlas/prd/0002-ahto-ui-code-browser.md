@@ -2754,6 +2754,60 @@ One page load per run, no emails on the page or on the socket, no page errors (t
 the one the probe made), no "first … of" cut note. The GetCommit walk is still there: 45 to 175 `source/commit`
 GETs per page, waiting on ahto's paths. `tsc` clean, 191 of 191 unit tests, keel-check exit 0.
 
+### Chunk 45: history windows read in one StreamHistory (2026-11-25)
+
+Asked (the owner, 2026-11-25, the fourth row of the same list):
+- "History views → StreamHistory": a path's commits in one stream, where the page paged ListHistory.
+
+Found (2026-11-25, `src/` at 17dc9f9, gateway 127.0.0.1:8090 at 9629120):
+- One function pages history back: `historyBetween` (source.ts), ListHistory 1,000 commits a page until a page
+  ends before the window. Two views use it: the Overview's picked month (`useMonthChanges`, lenses.tsx) and the
+  Timeline's stops for Play on file lenses (`stopsFor`, workbench.tsx). There was no second copy.
+- The other ListHistory callers ask one short page each: the History list (50 a page, the next on "more",
+  code-history.tsx), the file page (1 or 2 commits), the workbench's Lately (8) and the Lake page (the latest
+  per repository). Those stay on ListHistory: one read each, sized to what is shown.
+- ahto serves `StreamHistory` (`GET /v1/source/history/stream`, rpc `source_stream_history`): `repo`, a full
+  `commit`, `path`, an author-time window `since`/`until` (RFC 3339; since inclusive, until exclusive, as
+  ListHistory) and `chunk` (500 by default). On unpackdev/solgo, March 2024 answered 17 commits in one message,
+  the same 17 as ListHistory with the same window. Each commit carries `changed`, `added` and `deleted` counts,
+  not the paths, so the month list still reads each row's files from GetCommit (up to 300, 8 at a time). The
+  answers carry author names, not emails.
+
+Decided:
+- `historyBetween` asks one StreamHistory with the window (an open end is left out of the address and the body)
+  and keeps the answer by its address, so the Timeline and a month opened again cost nothing. An empty answer is
+  not kept, as ListHistory's empty pages are not (the lake may index that history later). A stream that ends
+  before `done` fails and is not kept.
+- A lake without the stream (`unserved`) pages ListHistory as before (`historyPages`) and is not asked for the
+  stream again for a minute (`SEARCH_RETRY_MS`).
+- The per-row GetCommit stays until ahto adds changed paths to StreamHistory (asked in chunk 44).
+
+Built:
+- `ui/app/src/source.ts`: `historyBetween` stream first; the ListHistory paging moved to `historyPages`;
+  `clearSourceCache` also forgets when the history stream was last unserved.
+- `ui/app/src/views/workbench.tsx`: the Timeline's comment says what it reads.
+- `ui/app/test/history-stream.test.ts` (new, 4 tests):
+  - the window's commits over two messages, newest first, with `onRead` hearing the count, and a second ask free;
+  - an open window leaves since and until out, the root is ".", and an empty answer is asked again;
+  - a stream that ends before `done` fails and is not kept;
+  - the ListHistory fallback, paging until the window's start, which skips the stream on the next ask.
+
+Tested (2026-11-25, localhost, Vite :8091 on gateway 127.0.0.1:8090 at 9629120, the chunk 44 probe opening the
+Overview of unpackdev/solgo with `?month=2024-03` and waiting for its Changes header):
+
+| Run | History reads for the month | Seen |
+|---|---|---|
+| dark 1440 | 1 `source_stream_history` over /ws (since 2024-03-01, until 2024-04-01, 2 messages) | "17 commits in March 2024, newest first" at 0.34 s, each row with its file count |
+| light 390 | the same | the same at 0.28 s |
+| socket off, the stream answering 404 "no route matches the path" | `history/stream` once over SSE, then 1 ListHistory page | the same at 0.30 s |
+
+The 4 ListHistory GETs in every run belong to the Lake page's latest commit per repository. On solgo the month
+was one ListHistory page before too (175 commits); the stream saves a read per 1,000 commits on a longer history,
+and the answer is kept for the Timeline. The per-row GetCommit reads (76 to 175 `source/commit` per page with the
+walk) wait on ahto's paths. The Timeline's Play stops were tested by the unit tests, not in the browser. One page
+load per run, no emails on the page or on the socket, no page errors (the 404 in the fallback run is the one the
+probe made). `tsc` clean, 195 of 195 unit tests, keel-check exit 0.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -3116,3 +3170,4 @@ move into Settings.
 - 2026-11-25, chunk 42: the Query view shows its rows as StreamQuery sends them (one socket call, 500 rows a message, the count running in the Answer header), RunQuery on a lake without it, and a refused query still marks where DuckDB points; one copy of the parse-or-stop stream (`streamOf`) for watches, Play and the query. Next: StreamActivity, then the 400 one-by-one commit reads, then StreamHistory.
 - 2026-11-25, chunk 43: the Security lens reads its folders' activity in one StreamActivity over the tab's socket (24 paths, one call, where it made 24 GetActivity reads), each answer kept for GetActivity so an opened folder is not asked again; GetActivity path by path on a lake without the stream. Next: the 400 one-by-one commit reads, then StreamHistory.
 - 2026-11-25, chunk 44: every file table (City, Treemap, Who owns what, the Overview's Files, the file lenses, the Lake page) reads all of a folder's files in one StreamFileStats over the tab's socket (975 files in 2 messages on solgo, kept so the next table is free), where it read ListFileStats (cut at 1,000) or walked GetTree; ListFileStats then the walk on a lake without it. The per-commit GetCommit walk (up to 400) waits on ahto adding changed paths to StreamHistory. Next: StreamHistory for the history views.
+- 2026-11-25, chunk 45: a picked month on the Overview and the Timeline's Play stops read a path's commits in one StreamHistory over the tab's socket with the window as since and until (17 commits for March 2024 on solgo, one message), kept so the next ask is free; ListHistory pages on a lake without it. All four rows of the owner's list now stream. The per-commit GetCommit reads for changed paths wait on ahto adding paths to StreamHistory.
