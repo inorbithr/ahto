@@ -1826,3 +1826,7 @@ sums, the folder count and the top 2 of ListFileStats's rows, which the same tes
 against git ls-tree and git log. Local gateway on 2026-11-25, unpackdev/solgo at HEAD (975
 files): 1,287 bytes in 50 ms, then under 1 ms from the cache, where the Arrow stats route
 sends 154,784 bytes.
+
+On the demo (db1b6b0, 2026-11-25, default top of 10, first call then cached): linux (97,393
+files, 6,337 folders) 2,330 bytes in 2.4 s, then 1 ms; rust 2,496 bytes in 1.1 s; go
+2,405 bytes in 0.7 s. StreamFileStats sent 23.8 MB, 16.6 MB and 4.0 MB for the same three.

@@ -400,4 +400,5 @@ WatchStatus carries the same GetInfoResponse, so it gets both changes.
 Proof: `TestGetInfoBuildAndRuntime` (`src/base/base_test.go`) checks `local` for
 localhost, ::1, an empty host, 0.0.0.0, loopback with allow_remote, and loopback in public
 mode, and checks that public mode leaves `listen` empty. The local gateway on 8090 answers
-`local: true`.
+`local: true`; the demo (db1b6b0, 2026-11-25) answers `public: true`, `local: false` and an
+empty `listen`.
