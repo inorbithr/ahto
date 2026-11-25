@@ -89,6 +89,7 @@ import {
   bucketText,
   fillBuckets,
   fillMonths,
+  monthsAsOf,
   fitScale,
   groupScale,
   languageOf,
@@ -1285,15 +1286,15 @@ const KIND_TONE: Record<string, string> = {
 export function useMonths(here: At, path: string) {
   const now = useNow();
   const { buckets, error } = useActivity(here, path, "month");
-  // While Play runs the months end at its frame: the history so far, nothing after it.
+  // While Play runs the months end at its frame, and upkeep is judged there (monthsAsOf).
   const play = usePlay();
-  const until = play ? play.start : now;
+  const start = play?.start;
   const end = play?.end;
-  const months = useMemo(
-    () => (buckets ? fillMonths(end === undefined ? buckets : buckets.filter((b) => b.start < end), until) : null),
-    [buckets, until, end],
+  const at = useMemo(
+    () => (buckets ? monthsAsOf(buckets, now, start === undefined || end === undefined ? null : { start, end }) : null),
+    [buckets, now, start, end],
   );
-  return { months, error, now };
+  return { months: at?.months ?? null, asOf: at?.asOf ?? now, error, now };
 }
 
 /** A path's activity per `scale` bucket from GetActivity, only the buckets with commits, oldest first; null
@@ -1446,10 +1447,10 @@ export function UpkeepPill({ months, now }: { months: Month[]; now: number }) {
 export const UPKEEP_DOT = { active: "ok", slowing: "warn", unmaintained: "bad", unknown: "idle" } as const;
 
 function PathPulse({ here, path }: { here: At; path: string }) {
-  const { months, error, now } = useMonths(here, path);
+  const { months, error, asOf } = useMonths(here, path);
   if (error) return <Note>{error}</Note>;
   if (!months) return null;
-  const u = upkeep(months, now);
+  const u = upkeep(months, asOf);
   const total = months.reduce((n, m) => n + m.commits, 0);
   const rows: [string, ReactNode][] = [["Commits", total.toLocaleString("en")]];
   if (u.last !== undefined)
@@ -1457,7 +1458,7 @@ function PathPulse({ here, path }: { here: At; path: string }) {
   if (u.state !== "unknown") rows.push(["Idle", `${u.idle} mo`]);
   rows.push(["Last 12 months", `${u.lastYear} commits`]);
   return (
-    <Sec title="Upkeep" aside={<UpkeepPill months={months} now={now} />}>
+    <Sec title="Upkeep" aside={<UpkeepPill months={months} now={asOf} />}>
       <Kv rows={rows} />
       {total ? (
         <div className="mt-3">

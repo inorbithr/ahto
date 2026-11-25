@@ -345,7 +345,7 @@ function Overview({ here }: { here: At }) {
     if (month !== null) setMonth(null);
   };
   const picked = useMonthChanges(here, month);
-  const { months: lakeMonths, now, error: aerr } = useMonths(here, here.path);
+  const { months: lakeMonths, now, asOf, error: aerr } = useMonths(here, here.path);
   const { files, cutText, error } = useFiles(here);
   const { changes, cut, error: werr } = useChanges(here);
   // The lake's months for the repository; under a folder GetActivity answers empty, so the walk's.
@@ -448,7 +448,7 @@ function Overview({ here }: { here: At }) {
           </button>
         ))}
         {here.path ? <span className="text-muted-foreground mb-2.5 ml-2 truncate font-mono text-[12px]">{here.path}/</span> : null}
-        {lakeMonths?.length ? <span className="mb-2 ml-2"><UpkeepPill months={lakeMonths} now={now} /></span> : null}
+        {lakeMonths?.length ? <span className="mb-2 ml-2"><UpkeepPill months={lakeMonths} now={asOf} /></span> : null}
         <div className="mb-1.5 ml-auto flex items-center gap-1.5">
           {[null, ...years.slice(0, 3)].map((y) => (
             <button

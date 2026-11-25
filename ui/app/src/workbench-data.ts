@@ -249,6 +249,14 @@ export function fillMonths(buckets: Bucket[], until?: number): Month[] {
   return fillBuckets(buckets, "month", first, stepsBetween(first, last, "month") + 1);
 }
 
+/** A path's months up to `asOf`, and `asOf` itself. While Play runs that is its frame: the history so far,
+ *  nothing after it, judged at the frame's moment, so golang/go in 2010 reads as maintained when 2010 had
+ *  commits rather than as idle since then (owner, 2026-11-25). Otherwise it is now. */
+export function monthsAsOf(buckets: Bucket[], now: number, play?: { start: number; end: number } | null): { months: Month[]; asOf: number } {
+  if (!play) return { months: fillMonths(buckets, now), asOf: now };
+  return { months: fillMonths(buckets.filter((b) => b.start < play.end), play.start), asOf: play.start };
+}
+
 /** A heatmap row: a year, or a run of years with no commits folded into one line. */
 export type YearRow = { year: number } | { from: number; to: number };
 
