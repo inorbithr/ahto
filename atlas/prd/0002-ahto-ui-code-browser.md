@@ -2937,6 +2937,59 @@ keel-check exit 0. One earlier run also read `source/resolve` 8 times and `sourc
 playing: a gateway crawl bumped `manifest_seq`. Next chunk re-reads them only when a repository's snapshot
 changes, and replaces the 10-second `base/info` and `base/services` poll with ahto's WatchStatus.
 
+### Chunk 48: the lake reads a summary per repository, a preloader that says what it reads, and a nicer picker (2026-11-25)
+
+Asked (owner, 2026-11-25): Home on the demo is slow on reload and only says "reading the lake"; redesign it with a
+preloader that shows what it is loading and how long is left. The History "Which repository?" page must be "much
+much nicer". A card on localhost said "Needs attention": what does it mean? Then: make that error not misleading,
+and nicer. No hacks when the server lacks something: ahto builds it.
+
+Found:
+
+- The lake read every file of every repository (StreamFileStats) to show five numbers and ten hot spots: up to
+  44 MB on linux. ahto added `source.GetFileSummary` (db1b6b0): files, bytes, lines, folders and the top files by
+  commits for one commit, about 2.4 KB (linux 2,330 B, 2.4 s cold, 1 ms cached; ahto's numbers, 2026-11-25),
+  cached as immutable per commit.
+- The status bar's "This Mac" was a guess from the address. ahto added `local` to base info: true only on a
+  loopback listen, not public, no remote access; public mode answers an empty `listen`.
+- "Needs attention" on localhost: the owner's gateway on :8080 ran an ahto older than db1b6b0, so
+  `/v1/source/files/summary` answered 404 "no route matches the path". The repository was fine. After the
+  owner restarted it the cards read normally. ahto suggested falling back to StreamFileStats on a 404; not done,
+  per the owner's no-hacks rule.
+
+Decided: the lake reads GetFileSummary only. A gateway without it shows an amber "Needs a newer ahto" with what
+to do (restart ahto on its latest build); any other failure shows a red "Could not be read" with the server's
+words. The time left comes only from what the last load took in this browser, and says nothing once exceeded:
+no guessed estimate.
+
+Built:
+
+- `ui/app/src/source.ts`: `getFileSummary(repo, commit, path, top)` (immutable, cached per commit).
+- `ui/app/src/api.ts`: `Info.local`.
+- `ui/app/src/lake-data.ts`: `RepoLake` carries `filesTotal`, `bytes`, `lines`, `folders`, `top` (was every
+  file); `LakeLoad` follows each read as it starts and ends; `repoDone`, `timeLeft` (from the last time only);
+  `troubleOf` (warn for an older ahto, bad otherwise). `sizeOf` and `foldersOf` are gone.
+- `ui/app/src/views/lake.tsx`: the preloader lists each repository with its reads (head, history, people,
+  files) as they run and end, and the time left when known; the picker's cards show the 36-month line,
+  people, state, files and size, the branch and Open History; `TroubleNote` in the card and the inspector;
+  the status bar says "This Mac · <listen>" only when `local`, else "Server". The card row wraps at phone width.
+- `ui/app/src/views/home.tsx`, `settings.tsx`, `format.ts` (`msText`): the same loader and words.
+- Tests: `ui/app/test/lake-load.test.ts` (new: the load's lifecycle, reads done, time left with and without a
+  last time), `ui/app/test/lake-data.test.ts` (summary fields; `troubleOf`).
+
+Tested (2026-11-25, localhost; Vite :8091 against ahto's gateway :8090 at db1b6b0, Vite :8092 against the
+owner's :8080; puppeteer, 4 public repositories):
+
+| Run | Waiting cards shown | Done | Emails on the page | Page errors |
+|---|---|---|---|---|
+| Picker :8091, dark 1440 | about 3 s | about 4 s | 0 | 0 |
+| Picker :8091, light 390 | about 3 s | about 4 s | 0 | 0 |
+| Picker :8092, light 1440 | yes | 39 s | 0 | 16 HTTP 500 while :8080 restarted (Vite: ECONNREFUSED) |
+| Picker :8092, dark 390 | yes | yes | 0 | 0 |
+
+`tsc` clean, 211 of 211 unit tests, keel-check exit 0. Next: WatchStatus in place of the 10-second
+`base/info` poll, and re-reading a repository only when its snapshot changes.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -3302,3 +3355,4 @@ move into Settings.
 - 2026-11-25, chunk 45: a picked month on the Overview and the Timeline's Play stops read a path's commits in one StreamHistory over the tab's socket with the window as since and until (17 commits for March 2024 on solgo, one message), kept so the next ask is free; ListHistory pages on a lake without it. All four rows of the owner's list now stream. The per-commit GetCommit reads for changed paths wait on ahto adding paths to StreamHistory.
 - 2026-11-25, chunk 46: the Overview (hot spots, people, recent commits), a picked month and the City's fallback read each commit's changed files in one StreamHistory with `paths` (175 commits with their files in one call on solgo, stopped at 400 on a longer history), where they read 45 to 175 GetCommit one by one; the GetCommit walk on a lake without paths. Next: the Arrow time-lapse for Play.
 - 2026-11-25, chunk 47: the Timeline's Play reads its time-lapse as Arrow over the tab's socket (ahto's `format: "arrow"`: bucket messages as JSON, rows as binary IPC frames; 166 KB where the JSON form is 486 KB by month on solgo, 262 KB against 1,011 KB by day, frames identical), read by a dependency-free incremental Arrow reader; the JSON stream when the gateway refuses the format.
+- 2026-11-25, chunk 48: the lake reads one GetFileSummary per repository (about 2.4 KB, where StreamFileStats sent every file, up to 44 MB on linux); the preloader lists each repository's reads as they run and gives the time left only from the last load in this browser; the picker cards are redesigned; a gateway older than the page shows an amber "Needs a newer ahto" with what to do, never a fallback; "This Mac" only when base info says `local`.

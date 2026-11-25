@@ -3,12 +3,33 @@
 // files and its latest commits), and the lake's totals, hot spots, people and latest changes added up from
 // those. Written for ahto on 2026-11-24. Every number is the lake's own; nothing is estimated.
 import { timestampMs } from "@bufbuild/protobuf/wkt";
-import { commitOf, fileRows, getActivity, listAuthors, listHistory, unserved, type ListAuthorsResponse, type Repository } from "./source.ts";
+import {
+  commitOf,
+  getActivity,
+  getFileSummary,
+  listAuthors,
+  listHistory,
+  unserved,
+  type ListAuthorsResponse,
+  type Repository,
+} from "./source.ts";
 import { syncOf, type RepoSync } from "./sync.ts";
 import { fillMonths, type FileStat, type Month } from "./workbench-data.ts";
 
-export type Person = { name: string; email: string; commits: number; first?: number; last?: number };
-export type Latest = { repo: string; commit: string; author: string; time: number; subject: string };
+export type Person = {
+  name: string;
+  email: string;
+  commits: number;
+  first?: number;
+  last?: number;
+};
+export type Latest = {
+  repo: string;
+  commit: string;
+  author: string;
+  time: number;
+  subject: string;
+};
 
 /** One repository of the lake, at its default branch. `error` when it could not be read; `people` is null
  *  while the lake does not serve ListAuthors. */
@@ -19,17 +40,25 @@ export type RepoLake = {
   commit: string;
   months: Month[];
   people: Person[] | null;
-  files: FileStat[];
+  /** Its files, their bytes and lines, and the folders that hold them, as GetFileSummary added them up. */
   filesTotal: number;
-  /** More files exist than `files` holds (ListFileStats answers at most 1000), so sizes are a floor. */
-  cut?: boolean;
+  bytes: number;
+  lines: number;
+  folders: number;
+  /** The files changed most, most first (GetFileSummary's `top`). */
+  top: FileStat[];
   latest: Latest[];
   error?: string;
+  /** The gateway does not serve a read the page needs (it is older than the page): nothing is wrong with the
+   *  repository, ahto needs its latest build. */
+  outdated?: boolean;
   /** Its sync schedule, last and next sync and running job, as ListRepositories gave them. */
   sync?: RepoSync;
 };
 
 const LATEST = 8;
+/** The files changed most kept per repository: Home shows the lake's top five, so ten each is enough. */
+const TOP = 10;
 
 /** ListAuthors' answer as people. */
 export const peopleFrom = (r: ListAuthorsResponse): Person[] =>
@@ -41,28 +70,58 @@ export const peopleFrom = (r: ListAuthorsResponse): Person[] =>
     last: o.lastTime ? timestampMs(o.lastTime) : undefined,
   }));
 
-/** Reads one repository: HEAD, then its months, people, files and latest commits together. */
-export async function loadRepoLake(r: Repository, now = Date.now()): Promise<RepoLake> {
-  const base = { repo: r.name, branch: r.defaultBranch, format: r.objectFormat, sync: syncOf(r) };
+/** Reads one repository: HEAD, then its months, people, files summary and latest commits together. `load` follows each read. */
+export async function loadRepoLake(
+  r: Repository,
+  now = Date.now(),
+  load?: LakeLoad,
+): Promise<RepoLake> {
+  const base = {
+    repo: r.name,
+    branch: r.defaultBranch,
+    format: r.objectFormat,
+    sync: syncOf(r),
+  };
+  const step = <T>(s: Step, p: () => Promise<T>) =>
+    load ? load.step(r.name, s, p) : p();
   try {
-    const commit = await commitOf(r.name, "HEAD");
+    const commit = await step("head", () => commitOf(r.name, "HEAD"));
     const [activity, authors, files, history] = await Promise.all([
-      getActivity(r.name, commit, "", "month"),
-      listAuthors(r.name, commit).catch((e: unknown) => (unserved(e) ? null : Promise.reject(e))),
-      fileRows(r.name, commit),
-      listHistory(r.name, commit, "", "", LATEST),
+      step("months", () => getActivity(r.name, commit, "", "month")),
+      step("people", () =>
+        listAuthors(r.name, commit).catch((e: unknown) =>
+          unserved(e) ? null : Promise.reject(e),
+        ),
+      ),
+      step("files", () => getFileSummary(r.name, commit, "", TOP)),
+      step("latest", () => listHistory(r.name, commit, "", "", LATEST)),
     ]);
     return {
       ...base,
       commit,
       months: fillMonths(
-        activity.map((b) => ({ start: b.start ? timestampMs(b.start) : 0, commits: Number(b.commits), authors: Number(b.authors) })),
+        activity.map((b) => ({
+          start: b.start ? timestampMs(b.start) : 0,
+          commits: Number(b.commits),
+          authors: Number(b.authors),
+        })),
         now,
       ),
       people: authors ? peopleFrom(authors) : null,
-      files: files.files,
-      filesTotal: files.total,
-      cut: files.cut,
+      filesTotal: Number(files.files),
+      bytes: Number(files.bytes),
+      lines: Number(files.lines),
+      folders: Number(files.folders),
+      top: files.top.map((f) => ({
+        path: f.path,
+        size: Number(f.size ?? 0n),
+        lines: Number(f.lines ?? 0n),
+        language: f.language,
+        commits: Number(f.commits),
+        authors: Number(f.authors),
+        last: f.lastTime ? timestampMs(f.lastTime) : undefined,
+        ...(f.role ? { role: f.role } : {}),
+      })),
       latest: history.commits.map((c) => ({
         repo: r.name,
         commit: c.commit,
@@ -72,26 +131,199 @@ export async function loadRepoLake(r: Repository, now = Date.now()): Promise<Rep
       })),
     };
   } catch (e) {
-    return { ...base, commit: "", months: [], people: null, files: [], filesTotal: 0, latest: [], error: e instanceof Error ? e.message : String(e) };
+    return {
+      ...base,
+      commit: "",
+      months: [],
+      people: null,
+      filesTotal: 0,
+      bytes: 0,
+      lines: 0,
+      folders: 0,
+      top: [],
+      latest: [],
+      error: e instanceof Error ? e.message : String(e),
+      ...(unserved(e) ? { outdated: true } : {}),
+    };
   }
 }
 
-export const commitsIn = (months: { commits: number }[]) => months.reduce((n, m) => n + m.commits, 0);
-export const sizeOf = (files: FileStat[]) => files.reduce((n, f) => n + f.size, 0);
+// ── The lake as it loads ────────────────────────────────────────────────────
 
-/** The folders that hold `files`, every level counted once. */
-export function foldersOf(files: { path: string }[]): number {
-  const seen = new Set<string>();
-  for (const f of files) {
-    const parts = f.path.split("/");
-    for (let i = 1; i < parts.length; i++) seen.add(parts.slice(0, i).join("/"));
+/** The reads of one repository, in the order the preloader shows them. */
+export const STEPS = ["head", "months", "people", "files", "latest"] as const;
+export type Step = (typeof STEPS)[number];
+/** One read: when it started and ended (ms), and whether it failed. */
+export type StepLoad = { start?: number; end?: number; failed?: boolean };
+/** One repository as it loads; `took` is how long it took the last time it loaded whole. `done` is what it holds. */
+export type RepoLoad = {
+  repo: string;
+  branch: string;
+  start: number;
+  end?: number;
+  took?: number;
+  steps: Record<Step, StepLoad>;
+  done?: {
+    changes: number;
+    people: number | null;
+    files: number;
+    error?: string;
+  };
+};
+/** The whole load: started, the repositories listed (at `listed`), and each repository's reads. */
+export type LakeLoadView = {
+  start: number;
+  listed?: number;
+  end?: number;
+  error?: string;
+  took?: number;
+  repos: RepoLoad[];
+};
+
+/** Follows a lake load read by read, for the preloader: an external store (subscribe and a snapshot that
+ *  changes only when something happened). `took` is what each repository took the last time, keyed by name, and
+ *  "*" for the whole lake; `clock` is for tests. */
+export class LakeLoad {
+  private view: LakeLoadView;
+  private subs = new Set<() => void>();
+  private took: Record<string, number>;
+  private clock: () => number;
+  constructor(
+    took: Record<string, number> = {},
+    clock: () => number = Date.now,
+  ) {
+    this.took = took;
+    this.clock = clock;
+    this.view = { start: clock(), took: took["*"], repos: [] };
   }
-  return seen.size;
+  subscribe = (f: () => void) => (
+    this.subs.add(f),
+    () => void this.subs.delete(f)
+  );
+  snapshot = () => this.view;
+  private set(change: (v: LakeLoadView) => LakeLoadView) {
+    this.view = change(this.view);
+    for (const f of this.subs) f();
+  }
+  private repo(name: string, change: (r: RepoLoad) => RepoLoad) {
+    this.set((v) => ({
+      ...v,
+      repos: v.repos.map((r) => (r.repo === name ? change(r) : r)),
+    }));
+  }
+  /** ListRepositories answered. */
+  listed(rs: { name: string; defaultBranch: string }[]) {
+    const now = this.clock();
+    const steps = Object.fromEntries(STEPS.map((s) => [s, {}])) as Record<
+      Step,
+      StepLoad
+    >;
+    this.set((v) => ({
+      ...v,
+      listed: now,
+      repos: rs.map((r) => ({
+        repo: r.name,
+        branch: r.defaultBranch,
+        start: now,
+        took: this.took[r.name],
+        steps,
+      })),
+    }));
+  }
+  /** Runs one read of a repository, noting when it starts and ends. */
+  step<T>(repo: string, s: Step, read: () => Promise<T>): Promise<T> {
+    const at = (p: Partial<StepLoad>) =>
+      this.repo(repo, (r) => ({
+        ...r,
+        steps: { ...r.steps, [s]: { ...r.steps[s], ...p } },
+      }));
+    at({ start: this.clock() });
+    return read().then(
+      (x) => (at({ end: this.clock() }), x),
+      (e: unknown) => (
+        at({ end: this.clock(), failed: true }),
+        Promise.reject(e)
+      ),
+    );
+  }
+  /** One repository is read whole (or failed). Gives how long it took, to remember. */
+  finish(x: RepoLake): number {
+    const end = this.clock();
+    let took = 0;
+    this.repo(x.repo, (r) => {
+      took = end - r.start;
+      return {
+        ...r,
+        end,
+        done: {
+          changes: commitsIn(x.months),
+          people: x.people ? x.people.length : null,
+          files: x.filesTotal,
+          error: x.error,
+        },
+      };
+    });
+    return took;
+  }
+  /** The whole lake is read (or ListRepositories failed). Gives how long it took. */
+  end(error?: string): number {
+    const end = this.clock();
+    this.set((v) => ({ ...v, end, error }));
+    return end - this.view.start;
+  }
 }
+
+/** How far a repository's load is: its reads done, 0 to 1. */
+export function repoDone(r: RepoLoad): number {
+  if (r.end !== undefined) return 1;
+  return (
+    STEPS.filter((s) => r.steps[s].end !== undefined).length / STEPS.length
+  );
+}
+
+/** The ms left before the lake is read, from what was measured: what each repository took the last time it loaded
+ *  in this browser. Null when some repository has no last time, or has already taken longer: the preloader says it
+ *  is measuring rather than guess. */
+export function timeLeft(v: LakeLoadView, now: number): number | null {
+  if (v.end !== undefined) return 0;
+  if (v.listed === undefined)
+    return v.took !== undefined && now - v.start < v.took
+      ? v.took - (now - v.start)
+      : null;
+  let most = 0;
+  for (const r of v.repos) {
+    if (r.end !== undefined) continue;
+    if (r.took === undefined || now - r.start >= r.took) return null;
+    most = Math.max(most, r.took - (now - r.start));
+  }
+  return most;
+}
+
+/** What went wrong reading a repository, in words for its card: an older gateway is a warning with what to do,
+ *  anything else is the server's own line. Null when it was read. */
+export type RepoTrouble = { tone: "warn" | "bad"; title: string; text: string };
+export function troubleOf(
+  r: Pick<RepoLake, "error" | "outdated">,
+): RepoTrouble | null {
+  if (!r.error) return null;
+  if (r.outdated)
+    return {
+      tone: "warn",
+      title: "Needs a newer ahto",
+      text: "This ahto is older than the page and does not serve every read it needs yet. Restart ahto on its latest build and the numbers come back; the repository itself is fine.",
+    };
+  return { tone: "bad", title: "Could not be read", text: r.error };
+}
+
+export const commitsIn = (months: { commits: number }[]) =>
+  months.reduce((n, m) => n + m.commits, 0);
 
 /** The month with the most commits, the earliest of equals. */
 export function busiest(months: Month[]): Month | undefined {
-  return months.reduce<Month | undefined>((b, m) => (m.commits > (b?.commits ?? 0) ? m : b), undefined);
+  return months.reduce<Month | undefined>(
+    (b, m) => (m.commits > (b?.commits ?? 0) ? m : b),
+    undefined,
+  );
 }
 
 /** Everyone across the repositories, most commits first. Null when no repository has its people. */
@@ -126,17 +358,23 @@ export function mergePeople(people: Person[]): Person[] {
       into = one;
       add(into, p);
       // This row joins two people seen apart (one by its email, one by its name): fold the second into the first.
-      const two = [email ? byEmail.get(email) : undefined, byName.get(name)].find((x) => x && x !== one);
+      const two = [
+        email ? byEmail.get(email) : undefined,
+        byName.get(name),
+      ].find((x) => x && x !== one);
       if (two) {
         add(into, two);
         groups.splice(groups.indexOf(two), 1);
-        for (const m of [byEmail, byName]) for (const [k, v] of m) if (v === two) m.set(k, into);
+        for (const m of [byEmail, byName])
+          for (const [k, v] of m) if (v === two) m.set(k, into);
       }
     }
     if (email) byEmail.set(email, into);
     byName.set(name, into);
   }
-  return groups.sort((a, b) => b.commits - a.commits || a.name.localeCompare(b.name));
+  return groups.sort(
+    (a, b) => b.commits - a.commits || a.name.localeCompare(b.name),
+  );
 }
 
 /** The latest commits across the repositories, newest first. */
@@ -146,22 +384,53 @@ export const latestOf = (repos: RepoLake[], n = LATEST): Latest[] =>
     .sort((a, b) => b.time - a.time)
     .slice(0, n);
 
-export type HotSpot = { repo: string; path: string; commits: number; authors: number; last?: number };
+export type HotSpot = {
+  repo: string;
+  path: string;
+  commits: number;
+  authors: number;
+  last?: number;
+};
 
-/** The files changed most often across the repositories (ListFileStats' counts), most first. */
+/** The files changed most often across the repositories (each one's GetFileSummary top), most first. */
 export const hotSpotsOf = (repos: RepoLake[], n = 6): HotSpot[] =>
   repos
-    .flatMap((r) => r.files.filter((f) => (f.commits ?? 0) > 0).map((f) => ({ repo: r.repo, path: f.path, commits: f.commits!, authors: f.authors ?? 0, last: f.last })))
-    .sort((a, b) => b.commits - a.commits || (b.last ?? 0) - (a.last ?? 0) || a.path.localeCompare(b.path))
+    .flatMap((r) =>
+      r.top
+        .filter((f) => (f.commits ?? 0) > 0)
+        .map((f) => ({
+          repo: r.repo,
+          path: f.path,
+          commits: f.commits!,
+          authors: f.authors ?? 0,
+          last: f.last,
+        })),
+    )
+    .sort(
+      (a, b) =>
+        b.commits - a.commits ||
+        (b.last ?? 0) - (a.last ?? 0) ||
+        a.path.localeCompare(b.path),
+    )
     .slice(0, n);
 
 /** When a repository (or the lake) began and last changed, from its people, else from its months. */
-export function spanOf(repos: RepoLake[]): { first?: number; last?: number; lastBy?: string } {
+export function spanOf(repos: RepoLake[]): {
+  first?: number;
+  last?: number;
+  lastBy?: string;
+} {
   const people = repos.flatMap((r) => r.people ?? []);
-  const firsts = people.map((p) => p.first).filter((t): t is number => t !== undefined);
+  const firsts = people
+    .map((p) => p.first)
+    .filter((t): t is number => t !== undefined);
   const months = repos.flatMap((r) => r.months.filter((m) => m.commits > 0));
   const newest = latestOf(repos, 1)[0];
-  const first = firsts.length ? Math.min(...firsts) : months.length ? Math.min(...months.map((m) => m.start)) : undefined;
+  const first = firsts.length
+    ? Math.min(...firsts)
+    : months.length
+      ? Math.min(...months.map((m) => m.start))
+      : undefined;
   return { first, last: newest?.time || undefined, lastBy: newest?.author };
 }
 
@@ -183,10 +452,11 @@ export function totalsOf(repos: RepoLake[]): LakeTotals {
     changes: repos.reduce((n, r) => n + commitsIn(r.months), 0),
     people: peopleOf(repos)?.length ?? null,
     files: repos.reduce((n, r) => n + r.filesTotal, 0),
-    size: repos.reduce((n, r) => n + sizeOf(r.files), 0),
+    size: repos.reduce((n, r) => n + r.bytes, 0),
     ...spanOf(repos),
   };
 }
 
 /** Where a repository comes from, as the design writes it: its host, or "this Mac" for a folder. */
-export const hostOf = (repo: string) => (/^[\w.-]+\.[a-z]{2,}\//i.test(repo) ? repo.split("/")[0] : "this Mac");
+export const hostOf = (repo: string) =>
+  /^[\w.-]+\.[a-z]{2,}\//i.test(repo) ? repo.split("/")[0] : "this Mac";

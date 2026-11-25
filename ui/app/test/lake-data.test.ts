@@ -1,7 +1,7 @@
 // The lake's totals in src/lake-data.ts. Written for ahto on 2026-11-24.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { busiest, foldersOf, hostOf, hotSpotsOf, latestOf, mergePeople, peopleOf, totalsOf, type RepoLake } from "../src/lake-data.ts";
+import { busiest, hostOf, hotSpotsOf, latestOf, mergePeople, peopleOf, totalsOf, troubleOf, type RepoLake } from "../src/lake-data.ts";
 
 const at = (s: string) => Date.parse(s);
 
@@ -12,8 +12,11 @@ const repo = (name: string, over: Partial<RepoLake> = {}): RepoLake => ({
   commit: "c".repeat(40),
   months: [],
   people: [],
-  files: [],
   filesTotal: 0,
+  bytes: 0,
+  lines: 0,
+  folders: 0,
+  top: [],
   latest: [],
   ...over,
 });
@@ -27,19 +30,22 @@ const a = repo("github.com/a/one", {
     { name: "Ana", email: "ana@x.org", commits: 6, first: at("2024-01-03T00:00:00Z"), last: at("2024-02-20T00:00:00Z") },
     { name: "Bo", email: "bo@x.org", commits: 2, first: at("2024-01-05T00:00:00Z"), last: at("2024-01-06T00:00:00Z") },
   ],
-  files: [
+  top: [
     { path: "go.mod", size: 100, lines: 5, commits: 4, authors: 2, last: at("2024-02-01T00:00:00Z") },
     { path: "cmd/run/main.go", size: 900, lines: 40, commits: 7, authors: 1, last: at("2024-02-20T00:00:00Z") },
     { path: "cmd/tool/x.go", size: 0, lines: 0, commits: 0 },
   ],
   filesTotal: 3,
+  bytes: 1000,
+  folders: 3,
   latest: [{ repo: "github.com/a/one", commit: "1", author: "Ana", time: at("2024-02-20T00:00:00Z"), subject: "run: faster" }],
 });
 const b = repo("/Users/me/two", {
   months: [{ start: at("2023-06-01T00:00:00Z"), commits: 2, authors: 1 }],
   people: [{ name: "Ana B", email: "ANA@x.org", commits: 2, first: at("2023-06-10T00:00:00Z"), last: at("2023-06-11T00:00:00Z") }],
-  files: [{ path: "README", size: 50, lines: 2, commits: 7, authors: 1, last: at("2023-06-11T00:00:00Z") }],
+  top: [{ path: "README", size: 50, lines: 2, commits: 7, authors: 1, last: at("2023-06-11T00:00:00Z") }],
   filesTotal: 1,
+  bytes: 50,
   latest: [{ repo: "/Users/me/two", commit: "2", author: "Ana B", time: at("2023-06-11T00:00:00Z"), subject: "start" }],
 });
 
@@ -93,11 +99,6 @@ test("latestOf is newest first across repositories", () => {
   assert.deepEqual(latestOf([b, a]).map((l) => l.commit), ["1", "2"]);
 });
 
-test("foldersOf counts every folder level once", () => {
-  assert.equal(foldersOf(a.files), 3);
-  assert.equal(foldersOf([{ path: "README" }]), 0);
-});
-
 test("busiest is the month with most commits", () => {
   assert.equal(busiest(a.months)?.commits, 5);
   assert.equal(busiest([]), undefined);
@@ -106,4 +107,13 @@ test("busiest is the month with most commits", () => {
 test("hostOf names the host of a URL repository and this Mac for a folder", () => {
   assert.equal(hostOf("github.com/golang/example"), "github.com");
   assert.equal(hostOf("/Users/me/two"), "this Mac");
+});
+
+test("troubleOf: an older ahto is a gentle note with what to do; any other failure says what the server said", () => {
+  assert.equal(troubleOf({}), null);
+  const old = troubleOf({ error: "no route matches the path", outdated: true });
+  assert.equal(old?.tone, "warn");
+  assert.equal(old?.title, "Needs a newer ahto");
+  assert.match(old?.text ?? "", /Restart ahto/);
+  assert.deepEqual(troubleOf({ error: "permission denied" }), { tone: "bad", title: "Could not be read", text: "permission denied" });
 });

@@ -5,10 +5,33 @@
 // Repositories table with its inspector, the add dialog and the lenses opened from the lake.
 // Written for ahto on 2026-11-24 (chunk 10), rebuilt the same day for the lake pages. Every number comes
 // from the lake (lake-data.ts); controls the lake has no call for yet are shown disabled and say so.
-import { ChevronDown, FolderGit2, Layers, Plus, X } from "lucide-react";
+import {
+  ArrowRight,
+  Building2,
+  Check,
+  ChevronDown,
+  Circle,
+  Database,
+  FolderGit2,
+  GitBranch,
+  Layers,
+  LoaderCircle,
+  Plus,
+  Shapes,
+  ShieldCheck,
+  X,
+} from "lucide-react";
 import { cn } from "@inorbithr/ui/frame/cn";
 import { timestampMs } from "@bufbuild/protobuf/wkt";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { serverText, useLoad } from "../api.ts";
 import { keepOpen } from "../watch.ts";
 import { BrowseButton, FolderBrowser } from "./folders.tsx";
@@ -46,21 +69,44 @@ import {
   type RepoSync,
 } from "../sync.ts";
 import { formatCode, overviewOf, shortRef, type Lens } from "../code-route.ts";
-import { bytesText } from "../format.ts";
+import { bytesText, msText } from "../format.ts";
+import { localStore } from "../local.ts";
 import {
   busiest,
   commitsIn,
-  foldersOf,
   hostOf,
+  LakeLoad,
   loadRepoLake,
-  sizeOf,
+  repoDone,
+  STEPS,
+  timeLeft,
+  type LakeLoadView,
+  type RepoLoad,
+  type Step,
   spanOf,
   totalsOf,
+  troubleOf,
   type RepoLake,
 } from "../lake-data.ts";
 import { useNotifications } from "../notifications.tsx";
-import { Avatar, CopyButton, Dot, EYEBROW, Note, outlineButton, primaryButton, Seg, Switch, useMedia, WIDE } from "../parts.tsx";
-import { listRepositories, sourceGeneration, subscribeSource } from "../source.ts";
+import {
+  Avatar,
+  CopyButton,
+  Dot,
+  EYEBROW,
+  Note,
+  outlineButton,
+  primaryButton,
+  Seg,
+  Switch,
+  useMedia,
+  WIDE,
+} from "../parts.tsx";
+import {
+  listRepositories,
+  sourceGeneration,
+  subscribeSource,
+} from "../source.ts";
 import { SearchDialog } from "./search.tsx";
 import { useCodeReload, useSourceLoad } from "./code.tsx";
 import {
@@ -79,8 +125,14 @@ import {
 } from "./workbench.tsx";
 
 const useRepos = () => useSourceLoad(listRepositories, "repos");
-export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
-const monthText = (ms: number) => new Date(ms).toLocaleDateString("en", { month: "long", year: "numeric", timeZone: "UTC" });
+export const plural = (n: number, one: string, many = `${one}s`) =>
+  `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
+const monthText = (ms: number) =>
+  new Date(ms).toLocaleDateString("en", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
 
 /** The design's buttons: `.btn`, and `.btn.pri` (white on the dark page). */
 export const BTN = outlineButton;
@@ -89,20 +141,66 @@ export const BTN_PRI = primaryButton;
 export const CHIP =
   "bg-muted/40 hover:border-foreground/25 aria-pressed:bg-accent aria-pressed:text-foreground text-muted-foreground inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-[12.5px] transition-colors";
 
-
 // ── The lake, read once for every page ──────────────────────────────────────
 
-let lakeCache: { gen: number; p: Promise<RepoLake[]> } | null = null;
+let lakeCache: { gen: number; p: Promise<RepoLake[]>; load: LakeLoad } | null =
+  null;
+
+/** This browser's note of how long each repository, and the whole lake ("*"), took to read the last time: the
+ *  preloader's estimate until the files stream gives a rate. */
+export const TOOK_KEY = "ahto.lake.took";
+function tookRead(): Record<string, number> {
+  try {
+    const v: unknown = JSON.parse(localStore()?.getItem(TOOK_KEY) ?? "{}");
+    return v && typeof v === "object"
+      ? Object.fromEntries(
+          Object.entries(v).filter(([, n]) => typeof n === "number" && n > 0),
+        )
+      : {};
+  } catch {
+    return {};
+  }
+}
+function tookWrite(name: string, ms: number) {
+  try {
+    localStore()?.setItem(
+      TOOK_KEY,
+      JSON.stringify({ ...tookRead(), [name]: Math.round(ms) }),
+    );
+  } catch {
+    /* no room: the next load measures again */
+  }
+}
 
 /** Every repository read at its default branch, shared by Home, Repositories and the status bar, and read
- *  again when the lake moves (`refreshSource` bumps the generation). A failed read is not kept. */
+ *  again when the lake moves (`refreshSource` bumps the generation). A failed read is not kept. `load` follows
+ *  it read by read for the preloader. */
 function readLake(gen: number): Promise<RepoLake[]> {
   if (lakeCache?.gen !== gen) {
-    const p = listRepositories().then((rs) => Promise.all(rs.map((r) => loadRepoLake(r))));
-    p.catch(() => {
-      if (lakeCache?.p === p) lakeCache = null;
+    const load = new LakeLoad(tookRead());
+    const p = listRepositories().then((rs) => {
+      load.listed(rs);
+      return Promise.all(
+        rs.map((r) =>
+          loadRepoLake(r, Date.now(), load).then((x) => {
+            const took = load.finish(x);
+            if (!x.error) tookWrite(x.repo, took);
+            return x;
+          }),
+        ),
+      );
     });
-    lakeCache = { gen, p };
+    p.then(
+      (rs) => {
+        const took = load.end();
+        if (rs.length && !rs.some((r) => r.error)) tookWrite("*", took);
+      },
+      (e: unknown) => {
+        load.end(e instanceof Error ? e.message : String(e));
+        if (lakeCache?.p === p) lakeCache = null;
+      },
+    );
+    lakeCache = { gen, p, load };
   }
   return lakeCache.p;
 }
@@ -110,6 +208,224 @@ function readLake(gen: number): Promise<RepoLake[]> {
 export function useLake() {
   const gen = useSyncExternalStore(subscribeSource, sourceGeneration);
   return useLoad(() => readLake(gen), `lake\u0000${gen}`);
+}
+
+const still = () => () => {};
+const none = () => null;
+/** The lake's load as it goes, read by read; null when no load of this generation has started. */
+export function useLakeLoad(): LakeLoadView | null {
+  const gen = useSyncExternalStore(subscribeSource, sourceGeneration);
+  const load = lakeCache?.gen === gen ? lakeCache.load : null;
+  return useSyncExternalStore(
+    load ? load.subscribe : still,
+    load ? load.snapshot : none,
+  );
+}
+
+// ── The preloader: the lake's load, read by read ────────────────────────────
+
+// Short enough for five in a row at 720 px; the title says the whole read.
+const STEP_TEXT: Record<Step, [string, string]> = {
+  head: ["Head", "The default branch's head"],
+  months: ["Months", "Changes by month"],
+  people: ["People", "The people who made changes"],
+  files: [
+    "Files",
+    "Its files, bytes, lines and folders added up, and the files changed most",
+  ],
+  latest: ["Latest", "The latest changes"],
+};
+const stepMs = (ms: number) => (ms < 100 ? "<0.1 s" : msText(ms));
+
+/** A read's mark: waiting, running, done or failed. */
+function StepMark({
+  s,
+}: {
+  s: { start?: number; end?: number; failed?: boolean };
+}) {
+  if (s.failed)
+    return (
+      <X
+        className="size-3.5 shrink-0 text-[var(--tone-red)]"
+        aria-label="failed"
+      />
+    );
+  if (s.end)
+    return (
+      <Check
+        className="size-3.5 shrink-0 text-[var(--tone-green)]"
+        aria-label="done"
+      />
+    );
+  if (s.start)
+    return (
+      <LoaderCircle
+        className="size-3.5 shrink-0 animate-spin text-[var(--tone-blue)]"
+        aria-label="reading"
+      />
+    );
+  return (
+    <Circle
+      className="text-muted-foreground/50 size-3.5 shrink-0"
+      aria-label="waiting"
+    />
+  );
+}
+
+/** A thin bar, `value` 0 to 1. */
+function LoadBar({ value, className }: { value: number; className?: string }) {
+  return (
+    <span
+      className={cn(
+        "bg-muted block h-1 overflow-hidden rounded-full",
+        className,
+      )}
+    >
+      <span
+        className="block h-full rounded-full bg-[var(--tone-blue)] transition-[width] duration-300"
+        style={{
+          width: `${Math.round(Math.max(0, Math.min(1, value)) * 100)}%`,
+        }}
+      />
+    </span>
+  );
+}
+
+/** One repository as it loads: each read with its mark and time, and what the repository holds once it is read. */
+function RepoLoadRow({ r, now }: { r: RepoLoad; now: number }) {
+  const left = r.end
+    ? null
+    : timeLeft({ start: r.start, listed: r.start, repos: [r] }, now);
+  return (
+    <li className="flex flex-col gap-2.5 px-4 py-3.5">
+      <div className="flex min-w-0 items-center gap-2">
+        <FolderGit2 className="text-muted-foreground size-4 shrink-0" />
+        <span className="truncate text-[14px] font-semibold">
+          {shortName(r.repo)}
+        </span>
+        <span className="text-muted-foreground shrink-0 font-mono text-[11.5px]">
+          {shortRef(r.branch)}
+        </span>
+        <span className="text-muted-foreground ml-auto shrink-0 font-mono text-[11.5px]">
+          {r.done?.error ? (
+            <span className="text-[var(--tone-red)]">could not be read</span>
+          ) : r.end ? (
+            <span className="text-foreground">
+              read in {msText(r.end - r.start)}
+            </span>
+          ) : left !== null ? (
+            `about ${msText(left)} left`
+          ) : (
+            `${msText(now - r.start)} so far`
+          )}
+        </span>
+      </div>
+      <LoadBar value={repoDone(r)} />
+      <ul className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[12px] sm:grid-cols-5">
+        {STEPS.map((s) => {
+          const st = r.steps[s];
+          return (
+            <li
+              key={s}
+              title={STEP_TEXT[s][1]}
+              className={cn(
+                "flex min-w-0 items-center gap-1.5",
+                !st.start && "text-muted-foreground",
+              )}
+            >
+              <StepMark s={st} />
+              <span className="truncate">{STEP_TEXT[s][0]}</span>
+              <span className="text-muted-foreground ml-auto shrink-0 font-mono text-[11px] sm:ml-1">
+                {st.end ? stepMs(st.end - (st.start ?? st.end)) : ""}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {r.done && !r.done.error ? (
+        <p className="text-muted-foreground font-mono text-[11.5px]">
+          {[
+            plural(r.done.changes, "change"),
+            r.done.people !== null
+              ? plural(r.done.people, "person", "people")
+              : "",
+            plural(r.done.files, "file"),
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+      ) : null}
+    </li>
+  );
+}
+
+/** What a page shows while the lake loads: every repository and each of its reads as it starts and ends, and the
+ *  time left from what was measured (what the last load took in this browser); it says it is measuring rather than
+ *  guess. Home and Repositories show it. */
+export function LakeLoading() {
+  const v = useLakeLoad();
+  const now = useNow(200);
+  if (!v) return <Note>Reading the lake…</Note>;
+  const left = timeLeft(v, now);
+  const reads = v.repos.length * STEPS.length;
+  const readsDone = v.repos.reduce(
+    (n, r) => n + STEPS.filter((s) => r.steps[s].end).length,
+    0,
+  );
+  const share = v.repos.length
+    ? v.repos.reduce((n, r) => n + repoDone(r), 0) / v.repos.length
+    : 0;
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+      className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 py-8 sm:px-6 sm:py-12"
+    >
+      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+        <div className="min-w-0">
+          <div className={EYEBROW}>Local lake</div>
+          <h1 className="mt-1.5 flex items-center gap-2.5 text-[22px] font-semibold tracking-[-0.02em]">
+            <LoaderCircle className="size-5 animate-spin text-[var(--tone-blue)]" />{" "}
+            Reading the lake
+          </h1>
+          <p className="text-muted-foreground mt-1 text-[13px]">
+            {!v.listed
+              ? "Listing the repositories…"
+              : [
+                  plural(v.repos.length, "repository", "repositories"),
+                  `${readsDone} of ${reads} reads done`,
+                ].join(" · ")}
+          </p>
+        </div>
+        <div className="text-right">
+          <div className="font-mono text-[20px] font-semibold tabular-nums">
+            {left !== null ? `~${msText(left)}` : msText(now - v.start)}
+          </div>
+          <div className="text-muted-foreground text-[12px]">
+            {left !== null ? "left" : "so far, measuring the time left"}
+            {v.took ? ` · last time ${msText(v.took)}` : ""}
+          </div>
+        </div>
+      </div>
+      <LoadBar value={v.listed ? share : 0} className="h-1.5" />
+      <ul className="bg-card divide-y overflow-hidden rounded-xl border">
+        {v.listed ? (
+          v.repos.map((r) => <RepoLoadRow key={r.repo} r={r} now={now} />)
+        ) : (
+          <li className="text-muted-foreground flex items-center gap-2 px-4 py-3.5 text-[13px]">
+            <LoaderCircle className="size-3.5 animate-spin text-[var(--tone-blue)]" />{" "}
+            Asking the lake which repositories it holds
+          </li>
+        )}
+      </ul>
+      <p className="text-muted-foreground text-[12px] leading-normal">
+        Each repository is read at its default branch: its head, its changes by
+        month, its people, its files and its latest changes. The time left comes
+        from how long the last read took in this browser.
+      </p>
+    </div>
+  );
 }
 
 // ── The add and sync jobs, followed for every page ──────────────────────────
@@ -162,10 +478,15 @@ function watchJobs() {
     connectSyncJobs(""),
     (m) => {
       const ended = noteJobs(m.jobs);
-      setJobs({ jobs: foldJobs(jobs.jobs, m), error: null, ended: jobs.ended + ended });
+      setJobs({
+        jobs: foldJobs(jobs.jobs, m),
+        error: null,
+        ended: jobs.ended + ended,
+      });
     },
     {
-      onState: (s, e) => s === "retrying" && setJobs({ ...jobs, error: serverText(e) }),
+      onState: (s, e) =>
+        s === "retrying" && setJobs({ ...jobs, error: serverText(e) }),
       onUnserved: () => {
         jobWatch = null;
         void pollJobs();
@@ -189,7 +510,8 @@ async function pollJobs() {
     next = { ...jobs, error: serverText(e) };
   }
   setJobs(next);
-  if (jobListeners.size) jobTimer = setTimeout(pollJobs, next.jobs?.some(jobActive) ? 1000 : 10_000);
+  if (jobListeners.size)
+    jobTimer = setTimeout(pollJobs, next.jobs?.some(jobActive) ? 1000 : 10_000);
 }
 
 function subscribeJobs(on: () => void) {
@@ -213,35 +535,64 @@ export const useJobs = () => useSyncExternalStore(subscribeJobs, () => jobs);
 export function followJob(j: SyncJob) {
   wasActive.add(j.id);
   known.add(j.id);
-  setJobs({ ...jobs, jobs: [j, ...(jobs.jobs ?? []).filter((o) => o.id !== j.id)] });
+  setJobs({
+    ...jobs,
+    jobs: [j, ...(jobs.jobs ?? []).filter((o) => o.id !== j.id)],
+  });
   if (!jobWatch) void pollJobs();
 }
 
 /** A repository's jobs, by its id, or by its name for an add whose crawl has started. */
-const jobsOf = (all: SyncJob[] | null, repo: string, id = "") => (all ?? []).filter((j) => (id && j.repo === id) || j.repoName === repo);
+const jobsOf = (all: SyncJob[] | null, repo: string, id = "") =>
+  (all ?? []).filter((j) => (id && j.repo === id) || j.repoName === repo);
 
 /** The job running for a repository: from the job list once it is in, else the one the lake listed with it. */
 const activeJob = (all: Jobs, r: RepoLake): SyncJob | undefined =>
-  all.jobs ? jobsOf(all.jobs, r.repo, r.sync?.id).find(jobActive) : jobActive(r.sync?.job) ? r.sync?.job : undefined;
+  all.jobs
+    ? jobsOf(all.jobs, r.repo, r.sync?.id).find(jobActive)
+    : jobActive(r.sync?.job)
+      ? r.sync?.job
+      : undefined;
 
 /** Where a job is: its stage in words, the time it has run, and a bar over the steps while it runs. */
 export function JobProgress({ job }: { job: SyncJob }) {
   const active = jobActive(job);
   const now = useNow(active ? 1000 : 0);
   const from = job.startTime ?? job.queueTime;
-  const secs = active ? (from ? (now - timestampMs(from)) / 1000 : null) : jobSeconds(job);
+  const secs = active
+    ? from
+      ? (now - timestampMs(from)) / 1000
+      : null
+    : jobSeconds(job);
   const at = stageIndex(job);
   return (
     <div className="flex flex-col gap-1.5" role="status">
       <div className="flex items-center gap-2 text-[12.5px]">
-        <Dot tone={active ? "running" : job.state === "failed" ? "bad" : "ok"} className="size-1.5" />
+        <Dot
+          tone={active ? "running" : job.state === "failed" ? "bad" : "ok"}
+          className="size-1.5"
+        />
         <span className="font-medium">{stageText(job)}</span>
-        {secs !== null && secs >= 1 ? <span className="text-muted-foreground ml-auto font-mono text-[11.5px]">{spanText(secs)}</span> : null}
+        {secs !== null && secs >= 1 ? (
+          <span className="text-muted-foreground ml-auto font-mono text-[11.5px]">
+            {spanText(secs)}
+          </span>
+        ) : null}
       </div>
       {active ? (
         <div className="flex gap-1" aria-hidden>
           {STAGES.map((s, i) => (
-            <span key={s} className={cn("h-1 flex-1 rounded-full", i < at ? "bg-[var(--tone-blue)]" : i === at ? "animate-pulse bg-[var(--tone-blue)]" : "bg-muted")} />
+            <span
+              key={s}
+              className={cn(
+                "h-1 flex-1 rounded-full",
+                i < at
+                  ? "bg-[var(--tone-blue)]"
+                  : i === at
+                    ? "animate-pulse bg-[var(--tone-blue)]"
+                    : "bg-muted",
+              )}
+            />
           ))}
         </div>
       ) : null}
@@ -250,7 +601,19 @@ export function JobProgress({ job }: { job: SyncJob }) {
 }
 
 /** How often the server syncs a repository, as a select; `off` offers Off too. */
-export function IntervalSelect({ value, onChange, disabled, label, off = true }: { value: number; onChange: (s: number) => void; disabled?: boolean; label: string; off?: boolean }) {
+export function IntervalSelect({
+  value,
+  onChange,
+  disabled,
+  label,
+  off = true,
+}: {
+  value: number;
+  onChange: (s: number) => void;
+  disabled?: boolean;
+  label: string;
+  off?: boolean;
+}) {
   return (
     <label className="relative inline-flex items-center">
       <span className="sr-only">{label}</span>
@@ -293,14 +656,29 @@ const useAdding = () =>
     () => adding,
   );
 
-export const PLACEHOLDER = { url: "https://github.com/owner/repository.git", folder: "/Users/you/code/repository" } as const;
+export const PLACEHOLDER = {
+  url: "https://github.com/owner/repository.git",
+  folder: "/Users/you/code/repository",
+} as const;
 
 /** Where the server reads a folder and signs in to Git: this Mac, or the machine it runs on. */
 function useServerPlace() {
   const info = useNotifications().gateway.data?.info;
   const remote = info?.allow_remote === true;
-  const machine = remote ? "the server's machine" : info?.os === "darwin" ? "this Mac" : "this machine";
-  return { remote, machine, folder: remote ? "Folder on the server" : info?.os === "darwin" ? "Folder on this Mac" : "Folder on this machine" };
+  const machine = remote
+    ? "the server's machine"
+    : info?.os === "darwin"
+      ? "this Mac"
+      : "this machine";
+  return {
+    remote,
+    machine,
+    folder: remote
+      ? "Folder on the server"
+      : info?.os === "darwin"
+        ? "Folder on this Mac"
+        : "Folder on this machine",
+  };
 }
 
 /** The design's AddRepository board: where the repository is, how much history, which branches and tags,
@@ -308,11 +686,15 @@ function useServerPlace() {
  *  the end, and the server keeps going when the dialog is closed. */
 function AddRepositoryDialog({ start }: { start: string }) {
   const place = useServerPlace();
-  const [picked, setPicked] = useState<"url" | "folder">(start ? kindOf(start) : "url");
+  const [picked, setPicked] = useState<"url" | "folder">(
+    start ? kindOf(start) : "url",
+  );
   const [source, setSource] = useState(start);
   const [history, setHistory] = useState<"all" | "recent">("all");
   const [depth, setDepth] = useState(500);
-  const [branches, setBranches] = useState<"default" | "all" | "chosen">("default");
+  const [branches, setBranches] = useState<"default" | "all" | "chosen">(
+    "default",
+  );
   const [branchText, setBranchText] = useState("");
   const [tagText, setTagText] = useState("");
   // On by default: since 185baa6 the server syncs a repository with no interval of its own on the lake's
@@ -367,44 +749,78 @@ function AddRepositoryDialog({ start }: { start: string }) {
     setSource("");
     setError(null);
   };
-  const field = "bg-background h-9 w-full min-w-0 rounded-lg border px-3 text-[13px] outline-none focus-visible:border-foreground/40";
+  const field =
+    "bg-background h-9 w-full min-w-0 rounded-lg border px-3 text-[13px] outline-none focus-visible:border-foreground/40";
   const name = job?.repoName || job?.input || req.url;
   return (
     <div
       className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 px-4 pt-[10vh] pb-8"
       onPointerDown={(e) => e.target === e.currentTarget && closeAdd()}
     >
-      <div role="dialog" aria-modal aria-label="Add a repository" className="bg-card w-full max-w-[560px] overflow-hidden rounded-[14px] border shadow-2xl">
+      <div
+        role="dialog"
+        aria-modal
+        aria-label="Add a repository"
+        className="bg-card w-full max-w-[560px] overflow-hidden rounded-[14px] border shadow-2xl"
+      >
         <div className="flex items-center justify-between border-b px-5 py-3.5">
           <h2 className="text-[15px] font-semibold">Add a repository</h2>
-          <button type="button" onClick={closeAdd} aria-label="Close" className="text-muted-foreground hover:bg-accent hover:text-foreground flex size-7 items-center justify-center rounded-md">
+          <button
+            type="button"
+            onClick={closeAdd}
+            aria-label="Close"
+            className="text-muted-foreground hover:bg-accent hover:text-foreground flex size-7 items-center justify-center rounded-md"
+          >
             <X className="size-4" />
           </button>
         </div>
         {jobId ? (
           <div className="flex flex-col gap-4 px-5 py-5">
             <div>
-              <div className="truncate font-mono text-[13px] font-medium" title={name}>
+              <div
+                className="truncate font-mono text-[13px] font-medium"
+                title={name}
+              >
                 {name}
               </div>
               {job?.kind === "sync" ? (
-                <p className="text-muted-foreground mt-1 text-[12.5px]">The lake has this repository already, so the server is syncing it instead.</p>
+                <p className="text-muted-foreground mt-1 text-[12.5px]">
+                  The lake has this repository already, so the server is syncing
+                  it instead.
+                </p>
               ) : null}
             </div>
-            {job ? <JobProgress job={job} /> : <p className="text-muted-foreground text-[12.5px]">Asking the server how far it is…</p>}
+            {job ? (
+              <JobProgress job={job} />
+            ) : (
+              <p className="text-muted-foreground text-[12.5px]">
+                Asking the server how far it is…
+              </p>
+            )}
             {jobActive(job) ? (
               <p className="text-muted-foreground text-[12px] leading-5">
-                You can close this: the server keeps going, and Repositories and the status bar show how far it is.
+                You can close this: the server keeps going, and Repositories and
+                the status bar show how far it is.
               </p>
             ) : job?.state === "done" ? (
               <div className="text-[12.5px] leading-5">
                 <p>{resultText(job.result)}</p>
-                {job.result?.warning ? <p className="text-muted-foreground mt-1">{serverText(job.result.warning)}</p> : null}
+                {job.result?.warning ? (
+                  <p className="text-muted-foreground mt-1">
+                    {serverText(job.result.warning)}
+                  </p>
+                ) : null}
               </div>
             ) : job?.state === "failed" ? (
-              <p className="text-destructive text-[12.5px] leading-5">{serverText(job.error)}</p>
+              <p className="text-destructive text-[12.5px] leading-5">
+                {serverText(job.error)}
+              </p>
             ) : null}
-            {all.error ? <p className="text-muted-foreground text-[12px]">The job list did not answer: {all.error}. Trying again.</p> : null}
+            {all.error ? (
+              <p className="text-muted-foreground text-[12px]">
+                The job list did not answer: {all.error}. Trying again.
+              </p>
+            ) : null}
           </div>
         ) : (
           <form
@@ -443,7 +859,13 @@ function AddRepositoryDialog({ start }: { start: string }) {
                     autoCorrect="off"
                     className={cn(field, "flex-1 font-mono text-[12.5px]")}
                   />
-                  {canBrowse ? <BrowseButton open={browsing} onToggle={() => setBrowsing((b) => !b)} controls="add-folder-browser" /> : null}
+                  {canBrowse ? (
+                    <BrowseButton
+                      open={browsing}
+                      onToggle={() => setBrowsing((b) => !b)}
+                      controls="add-folder-browser"
+                    />
+                  ) : null}
                 </div>
               </div>
               {canBrowse && browsing ? (
@@ -464,13 +886,18 @@ function AddRepositoryDialog({ start }: { start: string }) {
               ) : null}
               {kind === "folder" && place.remote ? (
                 <p className="text-destructive text-[12px] leading-5">
-                  This server accepts other machines, so it adds from Git URLs only: a folder would be read on the server&apos;s disk.
+                  This server accepts other machines, so it adds from Git URLs
+                  only: a folder would be read on the server&apos;s disk.
                 </p>
               ) : relative ? (
-                <p className="text-destructive text-[12px] leading-5">Write a folder from the root (/Users/…) or from your home (~/…).</p>
+                <p className="text-destructive text-[12px] leading-5">
+                  Write a folder from the root (/Users/…) or from your home
+                  (~/…).
+                </p>
               ) : (
                 <p className="text-muted-foreground text-[12px] leading-5">
-                  Public repositories need nothing else. For a private one, ahto uses the Git sign-in {place.machine} already has.
+                  Public repositories need nothing else. For a private one, ahto
+                  uses the Git sign-in {place.machine} already has.
                 </p>
               )}
             </div>
@@ -493,7 +920,11 @@ function AddRepositoryDialog({ start }: { start: string }) {
                       type="number"
                       min={1}
                       value={depth}
-                      onChange={(e) => setDepth(Math.max(1, Math.floor(Number(e.target.value) || 1)))}
+                      onChange={(e) =>
+                        setDepth(
+                          Math.max(1, Math.floor(Number(e.target.value) || 1)),
+                        )
+                      }
                       className={cn(field, "h-8 w-24 font-mono")}
                       aria-label="Commits per branch"
                     />
@@ -518,21 +949,38 @@ function AddRepositoryDialog({ start }: { start: string }) {
                 <div className="grid gap-2 sm:grid-cols-2">
                   <label className="flex flex-col gap-1 text-[12px]">
                     <span className="text-muted-foreground">Branches</span>
-                    <input value={branchText} onChange={(e) => setBranchText(e.target.value)} placeholder="main, release/*" spellCheck={false} className={cn(field, "font-mono text-[12.5px]")} />
+                    <input
+                      value={branchText}
+                      onChange={(e) => setBranchText(e.target.value)}
+                      placeholder="main, release/*"
+                      spellCheck={false}
+                      className={cn(field, "font-mono text-[12.5px]")}
+                    />
                   </label>
                   <label className="flex flex-col gap-1 text-[12px]">
                     <span className="text-muted-foreground">Tags</span>
-                    <input value={tagText} onChange={(e) => setTagText(e.target.value)} placeholder="v1.*" spellCheck={false} className={cn(field, "font-mono text-[12.5px]")} />
+                    <input
+                      value={tagText}
+                      onChange={(e) => setTagText(e.target.value)}
+                      placeholder="v1.*"
+                      spellCheck={false}
+                      className={cn(field, "font-mono text-[12.5px]")}
+                    />
                   </label>
                   <p className="text-muted-foreground text-[12px] leading-5 sm:col-span-2">
-                    Names or patterns, split by commas. {req.branches.length || req.tags.length ? "" : "With none, the default branch is read."}
+                    Names or patterns, split by commas.{" "}
+                    {req.branches.length || req.tags.length
+                      ? ""
+                      : "With none, the default branch is read."}
                   </p>
                 </div>
               ) : null}
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span>
-                <span className="block text-[13px] font-medium">Keep it in sync</span>
+                <span className="block text-[13px] font-medium">
+                  Keep it in sync
+                </span>
                 <span className="text-muted-foreground block text-[12px]">
                   {keep
                     ? "The server reads new commits on this schedule."
@@ -540,22 +988,39 @@ function AddRepositoryDialog({ start }: { start: string }) {
                 </span>
               </span>
               <span className="flex items-center gap-2">
-                {keep ? <IntervalSelect label="How often" value={interval} onChange={setInterval_} off={false} /> : null}
+                {keep ? (
+                  <IntervalSelect
+                    label="How often"
+                    value={interval}
+                    onChange={setInterval_}
+                    off={false}
+                  />
+                ) : null}
                 <Switch on={keep} label="Keep it in sync" onChange={setKeep} />
               </span>
             </div>
             {error ? (
-              <p role="alert" className="text-destructive text-[12.5px] leading-5">
+              <p
+                role="alert"
+                className="text-destructive text-[12.5px] leading-5"
+              >
                 {error}
               </p>
             ) : null}
             <details className="group text-[12px]">
-              <summary className="text-muted-foreground hover:text-foreground cursor-pointer select-none">Or add it from a terminal on {place.machine}</summary>
+              <summary className="text-muted-foreground hover:text-foreground cursor-pointer select-none">
+                Or add it from a terminal on {place.machine}
+              </summary>
               <div className="bg-background mt-2 flex items-center gap-2 rounded-lg border p-3">
-                <code className="min-w-0 flex-1 overflow-x-auto font-mono text-[12px] whitespace-nowrap">{crawlCommand(req)}</code>
+                <code className="min-w-0 flex-1 overflow-x-auto font-mono text-[12px] whitespace-nowrap">
+                  {crawlCommand(req)}
+                </code>
                 <CopyButton text={crawlCommand(req)} />
               </div>
-              <p className="text-muted-foreground mt-1.5">It follows this form: the same history, branches, tags and sync schedule.</p>
+              <p className="text-muted-foreground mt-1.5">
+                It follows this form: the same history, branches, tags and sync
+                schedule.
+              </p>
             </details>
           </form>
         )}
@@ -565,7 +1030,12 @@ function AddRepositoryDialog({ start }: { start: string }) {
               <button type="button" onClick={closeAdd} className={BTN}>
                 Cancel
               </button>
-              <button type="submit" form="add-repository" disabled={blocked || sending} className={BTN_PRI}>
+              <button
+                type="submit"
+                form="add-repository"
+                disabled={blocked || sending}
+                className={BTN_PRI}
+              >
                 {sending ? "Adding…" : "Add and read history"}
               </button>
             </>
@@ -574,7 +1044,11 @@ function AddRepositoryDialog({ start }: { start: string }) {
               <button type="button" onClick={closeAdd} className={BTN}>
                 Close
               </button>
-              <button type="button" onClick={() => setJobId(null)} className={BTN_PRI}>
+              <button
+                type="button"
+                onClick={() => setJobId(null)}
+                className={BTN_PRI}
+              >
                 Back
               </button>
             </>
@@ -600,23 +1074,53 @@ function AddRepositoryDialog({ start }: { start: string }) {
   );
 }
 
-
 // ── Pieces Home and Repositories share ──────────────────────────────────────
 
 /** The design's sparkline: commits per month as one line, scaled to the busiest month. */
-export function Spark({ values, className }: { values: number[]; className?: string }) {
+export function Spark({
+  values,
+  className,
+}: {
+  values: number[];
+  className?: string;
+}) {
   const max = Math.max(1, ...values);
   const step = values.length > 1 ? 100 / (values.length - 1) : 100;
-  const points = values.map((v, i) => `${(i * step).toFixed(2)},${(22 - (v / max) * 20).toFixed(2)}`).join(" ");
+  const points = values
+    .map(
+      (v, i) => `${(i * step).toFixed(2)},${(22 - (v / max) * 20).toFixed(2)}`,
+    )
+    .join(" ");
   return (
-    <svg viewBox="0 0 100 24" preserveAspectRatio="none" className={cn("h-6 w-full", className)} role="img" aria-label="Commits per month">
-      <polyline points={points} fill="none" stroke="var(--tone-blue)" strokeWidth={1.5} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+    <svg
+      viewBox="0 0 100 24"
+      preserveAspectRatio="none"
+      className={cn("h-6 w-full", className)}
+      role="img"
+      aria-label="Commits per month"
+    >
+      <polyline
+        points={points}
+        fill="none"
+        stroke="var(--tone-blue)"
+        strokeWidth={1.5}
+        strokeLinejoin="round"
+        vectorEffect="non-scaling-stroke"
+      />
     </svg>
   );
 }
 
 /** A few faces, overlapping, and how many people in all. */
-export function Faces({ names, total, size = 20 }: { names: string[]; total: number; size?: number }) {
+export function Faces({
+  names,
+  total,
+  size = 20,
+}: {
+  names: string[];
+  total: number;
+  size?: number;
+}) {
   return (
     <span className="flex items-center gap-2">
       <span className="flex -space-x-1.5 [&>span]:ring-2 [&>span]:ring-[var(--card)]">
@@ -624,23 +1128,38 @@ export function Faces({ names, total, size = 20 }: { names: string[]; total: num
           <Avatar key={n} name={n} size={size} />
         ))}
       </span>
-      <span className="text-muted-foreground font-mono text-[12px]">{total.toLocaleString("en")}</span>
+      <span className="text-muted-foreground font-mono text-[12px]">
+        {total.toLocaleString("en")}
+      </span>
     </span>
   );
 }
 
 /** A repository's state: syncing now, not readable, its last sync failed, or read and in the lake. */
 export function RepoState({ r, job }: { r: RepoLake; job?: SyncJob }) {
+  const trouble = troubleOf(r);
   return job ? (
-    <span className="flex items-center gap-1.5 text-[12px] whitespace-nowrap" role="status">
+    <span
+      className="flex items-center gap-1.5 text-[12px] whitespace-nowrap"
+      role="status"
+    >
       <Dot tone="running" className="size-1.5" /> Syncing · {stageText(job)}
     </span>
-  ) : r.error ? (
-    <span className="text-destructive flex items-center gap-1.5 text-[12px]" title={r.error}>
-      <Dot tone="bad" className="size-1.5" /> Needs attention
+  ) : trouble ? (
+    <span
+      className={cn(
+        "flex items-center gap-1.5 text-[12px] whitespace-nowrap",
+        trouble.tone === "warn" ? "text-warning" : "text-destructive",
+      )}
+      title={trouble.text}
+    >
+      <Dot tone={trouble.tone} className="size-1.5" /> {trouble.title}
     </span>
   ) : r.sync?.lastStatus === "failed" ? (
-    <span className="text-warning flex items-center gap-1.5 text-[12px]" title="The lake still holds what the last good sync read.">
+    <span
+      className="text-warning flex items-center gap-1.5 text-[12px]"
+      title="The lake still holds what the last good sync read."
+    >
       <Dot tone="warn" className="size-1.5" /> Last sync failed
     </span>
   ) : (
@@ -652,17 +1171,26 @@ export function RepoState({ r, job }: { r: RepoLake; job?: SyncJob }) {
 
 /** "github.com · master · 7f05d21". */
 export const whereText = (r: RepoLake) =>
-  [hostOf(r.repo), shortRef(r.branch) || "no branch", r.commit ? r.commit.slice(0, 7) : ""].filter(Boolean).join(" · ");
+  [
+    hostOf(r.repo),
+    shortRef(r.branch) || "no branch",
+    r.commit ? r.commit.slice(0, 7) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
 // ── #/code: the repositories ────────────────────────────────────────────────
 
 type Filter = "all" | "ok" | "bad";
 type Sort = "last" | "name" | "changes" | "size";
 const SORTS: Record<Sort, [string, (a: RepoLake, b: RepoLake) => number]> = {
-  last: ["last change", (a, b) => (b.latest[0]?.time ?? 0) - (a.latest[0]?.time ?? 0)],
+  last: [
+    "last change",
+    (a, b) => (b.latest[0]?.time ?? 0) - (a.latest[0]?.time ?? 0),
+  ],
   name: ["name", (a, b) => shortName(a.repo).localeCompare(shortName(b.repo))],
   changes: ["changes", (a, b) => commitsIn(b.months) - commitsIn(a.months)],
-  size: ["size", (a, b) => sizeOf(b.files) - sizeOf(a.files)],
+  size: ["size", (a, b) => b.bytes - a.bytes],
 };
 
 /** The design's Repositories board: every repository in the lake as a table, with an inspector. */
@@ -674,7 +1202,10 @@ export function LakeRepos() {
   const [picked, setPicked] = useState<string | null>(null);
   const all = lake.data;
   const rows = useMemo(
-    () => (all ?? []).filter((r) => filter === "all" || (filter === "bad") === !!r.error).sort(SORTS[sort][1]),
+    () =>
+      (all ?? [])
+        .filter((r) => filter === "all" || (filter === "bad") === !!r.error)
+        .sort(SORTS[sort][1]),
     [all, filter, sort],
   );
   const selected = rows.find((r) => r.repo === picked) ?? rows[0];
@@ -685,15 +1216,24 @@ export function LakeRepos() {
   const wide = useMedia(WIDE);
   const pick = (repo: string) => {
     setPicked(repo);
-    if (!wide) requestAnimationFrame(() => document.getElementById("repo-inspector")?.scrollIntoView({ block: "start", behavior: "smooth" }));
+    if (!wide)
+      requestAnimationFrame(() =>
+        document
+          .getElementById("repo-inspector")
+          ?.scrollIntoView({ block: "start", behavior: "smooth" }),
+      );
   };
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-6 py-7">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <div className={EYEBROW}>Local lake</div>
-          <h1 className="mt-1 text-[24px] font-semibold tracking-[-0.01em]">Repositories</h1>
-          <p className="text-muted-foreground mt-1 text-[13.5px]">Every repository ahto keeps in this lake, with its whole history.</p>
+          <h1 className="mt-1 text-[24px] font-semibold tracking-[-0.01em]">
+            Repositories
+          </h1>
+          <p className="text-muted-foreground mt-1 text-[13.5px]">
+            Every repository ahto keeps in this lake, with its whole history.
+          </p>
         </div>
         <button type="button" onClick={() => openAdd()} className={BTN_PRI}>
           <Plus /> Add repository
@@ -707,9 +1247,17 @@ export function LakeRepos() {
             ["bad", "Needs attention", bad],
           ] as [Filter, string, number | undefined][]
         ).map(([id, text, n]) => (
-          <button key={id} type="button" aria-pressed={filter === id} onClick={() => setFilter(id)} className={CHIP}>
+          <button
+            key={id}
+            type="button"
+            aria-pressed={filter === id}
+            onClick={() => setFilter(id)}
+            className={CHIP}
+          >
             {text}
-            {n !== undefined ? <span className="font-mono text-[11px] opacity-70">{n}</span> : null}
+            {n !== undefined ? (
+              <span className="font-mono text-[11px] opacity-70">{n}</span>
+            ) : null}
           </button>
         ))}
         <label className="text-muted-foreground relative ml-auto flex items-center text-[12.5px]">
@@ -731,7 +1279,7 @@ export function LakeRepos() {
       {lake.error ? (
         <Note>The lake did not answer: {lake.error}</Note>
       ) : !all ? (
-        <Note>Reading the lake…</Note>
+        <LakeLoading />
       ) : (
         <div className="bg-card overflow-x-auto rounded-xl border">
           <table className="w-full min-w-[860px] text-left text-[13px]">
@@ -749,12 +1297,23 @@ export function LakeRepos() {
             </thead>
             <tbody>
               {rows.map((r) => (
-                <RepoRow key={r.repo} r={r} job={activeJob(jobs, r)} selected={r === selected} onPick={() => pick(r.repo)} />
+                <RepoRow
+                  key={r.repo}
+                  r={r}
+                  job={activeJob(jobs, r)}
+                  selected={r === selected}
+                  onPick={() => pick(r.repo)}
+                />
               ))}
               {!rows.length ? (
                 <tr>
-                  <td colSpan={8} className="text-muted-foreground px-4 py-6 text-center">
-                    {all.length ? "No repository is in this state." : "The lake holds no repository yet."}
+                  <td
+                    colSpan={8}
+                    className="text-muted-foreground px-4 py-6 text-center"
+                  >
+                    {all.length
+                      ? "No repository is in this state."
+                      : "The lake holds no repository yet."}
                   </td>
                 </tr>
               ) : null}
@@ -765,7 +1324,8 @@ export function LakeRepos() {
                     onClick={() => openAdd()}
                     className="text-muted-foreground hover:border-foreground/25 hover:text-foreground flex w-full items-center justify-center gap-2 rounded-lg border border-dashed py-3 text-[13px] transition-colors"
                   >
-                    <Plus className="size-3.5" /> Add another repository: a Git URL or a folder
+                    <Plus className="size-3.5" /> Add another repository: a Git
+                    URL or a folder
                   </button>
                 </td>
               </tr>
@@ -774,8 +1334,9 @@ export function LakeRepos() {
         </div>
       )}
       <p className="text-muted-foreground text-[12px]">
-        A repository being added or synced shows how far it is in the State column, in its inspector and in the status bar; the lake reads it again when the
-        sync ends.
+        A repository being added or synced shows how far it is in the State
+        column, in its inspector and in the status bar; the lake reads it again
+        when the sync ends.
       </p>
       {selected ? (
         wide ? (
@@ -783,7 +1344,11 @@ export function LakeRepos() {
             <RepoInspector key={selected.repo} r={selected} />
           </RightPanel>
         ) : (
-          <section id="repo-inspector" aria-label={`Selected: ${shortName(selected.repo)}`} className="bg-card scroll-mt-20 overflow-hidden rounded-xl border">
+          <section
+            id="repo-inspector"
+            aria-label={`Selected: ${shortName(selected.repo)}`}
+            className="bg-card scroll-mt-20 overflow-hidden rounded-xl border"
+          >
             <RepoInspector key={selected.repo} r={selected} />
           </section>
         )
@@ -792,7 +1357,17 @@ export function LakeRepos() {
   );
 }
 
-function RepoRow({ r, job, selected, onPick }: { r: RepoLake; job?: SyncJob; selected: boolean; onPick: () => void }) {
+function RepoRow({
+  r,
+  job,
+  selected,
+  onPick,
+}: {
+  r: RepoLake;
+  job?: SyncJob;
+  selected: boolean;
+  onPick: () => void;
+}) {
   const last = r.latest[0];
   const people = r.people ?? [];
   return (
@@ -802,23 +1377,48 @@ function RepoRow({ r, job, selected, onPick }: { r: RepoLake; job?: SyncJob; sel
       className="hover:bg-accent/50 aria-selected:bg-accent/70 cursor-pointer border-b last:border-b-0 [&>td]:px-3 [&>td]:py-3"
     >
       <td className="pl-4!">
-        <a href={overviewOf(r.repo)} onClick={(e) => e.stopPropagation()} className="font-semibold hover:underline">
+        <a
+          href={overviewOf(r.repo)}
+          onClick={(e) => e.stopPropagation()}
+          className="font-semibold hover:underline"
+        >
           {shortName(r.repo)}
         </a>
-        <div className="text-muted-foreground mt-0.5 font-mono text-[11px]">{whereText(r)}</div>
+        <div className="text-muted-foreground mt-0.5 font-mono text-[11px]">
+          {whereText(r)}
+        </div>
       </td>
-      <td>{r.months.length ? <Spark values={r.months.slice(-36).map((m) => m.commits)} /> : null}</td>
-      <td className="text-right font-mono">{r.error ? "–" : commitsIn(r.months).toLocaleString("en")}</td>
-      <td>{r.people ? <Faces names={people.slice(0, 3).map((p) => p.name)} total={people.length} /> : <span className="text-muted-foreground">–</span>}</td>
-      <td className="text-right font-mono">{r.error ? "–" : r.filesTotal.toLocaleString("en")}</td>
-      <td className="text-right font-mono" title={r.cut ? "At least: more files than the lake listed" : undefined}>
-        {r.error ? "–" : `${r.cut ? "≥ " : ""}${bytesText(sizeOf(r.files))}`}
+      <td>
+        {r.months.length ? (
+          <Spark values={r.months.slice(-36).map((m) => m.commits)} />
+        ) : null}
+      </td>
+      <td className="text-right font-mono">
+        {r.error ? "–" : commitsIn(r.months).toLocaleString("en")}
+      </td>
+      <td>
+        {r.people ? (
+          <Faces
+            names={people.slice(0, 3).map((p) => p.name)}
+            total={people.length}
+          />
+        ) : (
+          <span className="text-muted-foreground">–</span>
+        )}
+      </td>
+      <td className="text-right font-mono">
+        {r.error ? "–" : r.filesTotal.toLocaleString("en")}
+      </td>
+      <td className="text-right font-mono">
+        {r.error ? "–" : bytesText(r.bytes)}
       </td>
       <td>
         {last ? (
           <>
             <div>{dayText(last.time)}</div>
-            <div className="text-muted-foreground text-[11.5px]">{last.author}</div>
+            <div className="text-muted-foreground text-[11.5px]">
+              {last.author}
+            </div>
           </>
         ) : (
           <span className="text-muted-foreground">–</span>
@@ -832,8 +1432,16 @@ function RepoRow({ r, job, selected, onPick }: { r: RepoLake; job?: SyncJob; sel
 }
 
 /** A sync's last status in words (the lake's last_sync_status, or how a job ended). */
-const lastWord = (status: string) => ({ published: "updated", unchanged: "nothing new", failed: "failed" })[status] ?? status;
-const jobWord = (j: SyncJob) => (j.state === "failed" ? "failed" : j.result?.status === "unchanged" ? "nothing new" : "updated");
+const lastWord = (status: string) =>
+  ({ published: "updated", unchanged: "nothing new", failed: "failed" })[
+    status
+  ] ?? status;
+const jobWord = (j: SyncJob) =>
+  j.state === "failed"
+    ? "failed"
+    : j.result?.status === "unchanged"
+      ? "nothing new"
+      : "updated";
 
 /** The Repositories inspector: the selected repository with Sync now, its sync (schedule, last and next
  *  sync, the running job and the last few), its source, what the lake holds of it, who knows it best, and
@@ -847,7 +1455,10 @@ function RepoInspector({ r }: { r: RepoLake }) {
   const mine = jobsOf(all.jobs, r.repo, r.sync?.id);
   const active = activeJob(all, r);
   const [sync, setSync] = useState<RepoSync | undefined>(r.sync);
-  const fresh = useLoad(() => listRepositories(), `sync\u0000${r.repo}\u0000${all.ended}`);
+  const fresh = useLoad(
+    () => listRepositories(),
+    `sync\u0000${r.repo}\u0000${all.ended}`,
+  );
   useEffect(() => {
     const one = fresh.data?.find((x) => x.name === r.repo);
     if (one) setSync(syncOf(one));
@@ -894,13 +1505,23 @@ function RepoInspector({ r }: { r: RepoLake }) {
   const lastJob = ended[0];
   const fromJob = !!lastJob && jobTime(lastJob) >= (sync?.last ?? 0);
   const lastAt = fromJob ? jobTime(lastJob) : sync?.last;
-  const lastText = lastAt ? `${whenText(lastAt, now)} · ${fromJob ? jobWord(lastJob) : lastWord(sync?.lastStatus ?? "")}` : "Not since the lake started keeping times";
+  const lastText = lastAt
+    ? `${whenText(lastAt, now)} · ${fromJob ? jobWord(lastJob) : lastWord(sync?.lastStatus ?? "")}`
+    : "Not since the lake started keeping times";
   const interval = sync?.interval ?? 0;
-  const nextText = !interval ? "Off" : sync?.next ? untilText(sync.next, now) : active ? "after this sync ends" : "–";
+  const nextText = !interval
+    ? "Off"
+    : sync?.next
+      ? untilText(sync.next, now)
+      : active
+        ? "after this sync ends"
+        : "–";
   return (
     <>
       <Sec title="Selected">
-        <div className="text-[15px] font-semibold break-all">{shortName(r.repo)}</div>
+        <div className="text-[15px] font-semibold break-all">
+          {shortName(r.repo)}
+        </div>
         <div className="mt-1.5">
           <RepoState r={r} job={active} />
         </div>
@@ -908,12 +1529,20 @@ function RepoInspector({ r }: { r: RepoLake }) {
           <a href={overviewOf(r.repo)} className={BTN_PRI}>
             Open
           </a>
-          <button type="button" onClick={syncNow} disabled={!!active || asking} className={BTN}>
+          <button
+            type="button"
+            onClick={syncNow}
+            disabled={!!active || asking}
+            className={BTN}
+          >
             {active ? "Syncing…" : asking ? "Asking…" : "Sync now"}
           </button>
         </div>
         {syncError ? (
-          <p role="alert" className="text-destructive mt-2 text-[12px] leading-5">
+          <p
+            role="alert"
+            className="text-destructive mt-2 text-[12px] leading-5"
+          >
             {syncError}
           </p>
         ) : null}
@@ -926,7 +1555,13 @@ function RepoInspector({ r }: { r: RepoLake }) {
               ["Last sync", lastText],
               [
                 "Schedule",
-                <IntervalSelect key="schedule" label="How often the server syncs it" value={interval} onChange={schedule} disabled={saving || !sync} />,
+                <IntervalSelect
+                  key="schedule"
+                  label="How often the server syncs it"
+                  value={interval}
+                  onChange={schedule}
+                  disabled={saving || !sync}
+                />,
               ],
               ["Next sync", nextText],
             ]}
@@ -937,17 +1572,40 @@ function RepoInspector({ r }: { r: RepoLake }) {
             </p>
           ) : null}
           {ended.length ? (
-            <ul className="flex flex-col gap-1.5 border-t pt-3" aria-label="Recent syncs">
+            <ul
+              className="flex flex-col gap-1.5 border-t pt-3"
+              aria-label="Recent syncs"
+            >
               {ended.slice(0, 5).map((j) => {
-                const said = j.state === "failed" ? serverText(j.error) : resultText(j.result);
+                const said =
+                  j.state === "failed"
+                    ? serverText(j.error)
+                    : resultText(j.result);
                 return (
-                  <li key={j.id} className="flex items-center gap-2 text-[12px]">
-                    <Dot tone={j.state === "failed" ? "bad" : "ok"} className="size-1.5" />
-                    <span className="shrink-0">{j.kind === "add" ? "Added" : j.trigger === "schedule" ? "On schedule" : "On request"}</span>
-                    <span className="text-muted-foreground min-w-0 flex-1 truncate" title={said}>
+                  <li
+                    key={j.id}
+                    className="flex items-center gap-2 text-[12px]"
+                  >
+                    <Dot
+                      tone={j.state === "failed" ? "bad" : "ok"}
+                      className="size-1.5"
+                    />
+                    <span className="shrink-0">
+                      {j.kind === "add"
+                        ? "Added"
+                        : j.trigger === "schedule"
+                          ? "On schedule"
+                          : "On request"}
+                    </span>
+                    <span
+                      className="text-muted-foreground min-w-0 flex-1 truncate"
+                      title={said}
+                    >
                       {said}
                     </span>
-                    <span className="text-muted-foreground shrink-0 font-mono text-[11px]">{whenText(jobTime(j), now)}</span>
+                    <span className="text-muted-foreground shrink-0 font-mono text-[11px]">
+                      {whenText(jobTime(j), now)}
+                    </span>
                   </li>
                 );
               })}
@@ -958,23 +1616,56 @@ function RepoInspector({ r }: { r: RepoLake }) {
       <Sec title="Source">
         <Kv
           rows={[
-            [folder ? "Folder" : "Remote", <span title={r.repo}>{r.repo}</span>],
+            [
+              folder ? "Folder" : "Remote",
+              <span title={r.repo}>{r.repo}</span>,
+            ],
             ["Branch", shortRef(r.branch) || "none"],
-            ["Head", r.commit ? <span title={r.commit}>{r.commit.slice(0, 7)}</span> : "–"],
-            ["Hashes", r.format === "sha256" ? "SHA-256" : r.format === "sha1" ? "SHA-1" : r.format || "–"],
+            [
+              "Head",
+              r.commit ? (
+                <span title={r.commit}>{r.commit.slice(0, 7)}</span>
+              ) : (
+                "–"
+              ),
+            ],
+            [
+              "Hashes",
+              r.format === "sha256"
+                ? "SHA-256"
+                : r.format === "sha1"
+                  ? "SHA-1"
+                  : r.format || "–",
+            ],
           ]}
         />
       </Sec>
       <Sec title="In the lake">
         {r.error ? (
-          <p className="text-destructive text-[12.5px]">{r.error}</p>
+          <TroubleNote r={r} />
         ) : (
           <Kv
             rows={[
-              ["History", span.first && span.last ? `${dayText(span.first)} to ${dayText(span.last)}` : "–"],
-              ["Changes", `${commitsIn(r.months).toLocaleString("en")}${r.people ? ` by ${plural(people.length, "person", "people")}` : ""}`],
-              ["Files", `${r.filesTotal.toLocaleString("en")} in ${plural(foldersOf(r.files), "folder")} · ${r.cut ? "≥ " : ""}${bytesText(sizeOf(r.files))}`],
-              ["Busiest", peak ? `${monthText(peak.start)}, ${plural(peak.commits, "change")}` : "–"],
+              [
+                "History",
+                span.first && span.last
+                  ? `${dayText(span.first)} to ${dayText(span.last)}`
+                  : "–",
+              ],
+              [
+                "Changes",
+                `${commitsIn(r.months).toLocaleString("en")}${r.people ? ` by ${plural(people.length, "person", "people")}` : ""}`,
+              ],
+              [
+                "Files",
+                `${r.filesTotal.toLocaleString("en")} in ${plural(r.folders, "folder")} · ${bytesText(r.bytes)}`,
+              ],
+              [
+                "Busiest",
+                peak
+                  ? `${monthText(peak.start)}, ${plural(peak.commits, "change")}`
+                  : "–",
+              ],
             ]}
           />
         )}
@@ -983,10 +1674,15 @@ function RepoInspector({ r }: { r: RepoLake }) {
         <Sec title="Knows it best">
           <ul className="flex flex-col gap-2">
             {people.slice(0, 3).map((p) => (
-              <li key={p.email || p.name} className="flex items-center gap-2.5 text-[12.5px]">
+              <li
+                key={p.email || p.name}
+                className="flex items-center gap-2.5 text-[12.5px]"
+              >
                 <Avatar name={p.name} />
                 <span className="min-w-0 flex-1 truncate">{p.name}</span>
-                <span className="text-muted-foreground font-mono text-[11.5px]">{plural(p.commits, "change")}</span>
+                <span className="text-muted-foreground font-mono text-[11.5px]">
+                  {plural(p.commits, "change")}
+                </span>
               </li>
             ))}
           </ul>
@@ -994,25 +1690,43 @@ function RepoInspector({ r }: { r: RepoLake }) {
       ) : null}
       <Sec title="Manage">
         {removing ? (
-          <div role="alertdialog" aria-label={`Remove ${shortName(r.repo)}`} className="border-destructive/40 flex flex-col gap-2.5 rounded-lg border p-3">
+          <div
+            role="alertdialog"
+            aria-label={`Remove ${shortName(r.repo)}`}
+            className="border-destructive/40 flex flex-col gap-2.5 rounded-lg border p-3"
+          >
             <p className="text-[12.5px] leading-5">
-              Remove <span className="font-semibold">{shortName(r.repo)}</span> from the lake? Its pages and lenses go, and so does its schedule. What
-              it read stays in the lake&apos;s files until <code className="font-mono text-[11.5px]">ahto storage gc</code>; adding it again reads it anew.
+              Remove <span className="font-semibold">{shortName(r.repo)}</span>{" "}
+              from the lake? Its pages and lenses go, and so does its schedule.
+              What it read stays in the lake&apos;s files until{" "}
+              <code className="font-mono text-[11.5px]">ahto storage gc</code>;
+              adding it again reads it anew.
             </p>
             {removeError ? (
-              <p role="alert" className="text-destructive text-[12px] leading-5">
+              <p
+                role="alert"
+                className="text-destructive text-[12px] leading-5"
+              >
                 {removeError}
               </p>
             ) : null}
             <div className="flex gap-2">
-              <button type="button" onClick={() => setRemoving(null)} disabled={removing === "busy"} className={BTN}>
+              <button
+                type="button"
+                onClick={() => setRemoving(null)}
+                disabled={removing === "busy"}
+                className={BTN}
+              >
                 Keep it
               </button>
               <button
                 type="button"
                 onClick={remove}
                 disabled={removing === "busy"}
-                className={cn(BTN, "border-destructive/50 text-destructive hover:bg-destructive/10")}
+                className={cn(
+                  BTN,
+                  "border-destructive/50 text-destructive hover:bg-destructive/10",
+                )}
               >
                 {removing === "busy" ? "Removing…" : "Remove"}
               </button>
@@ -1020,10 +1734,19 @@ function RepoInspector({ r }: { r: RepoLake }) {
           </div>
         ) : (
           <div className="flex flex-col gap-1.5">
-            <button type="button" onClick={() => setRemoving("ask")} disabled={!!active} className={cn(BTN, "text-destructive justify-start")}>
+            <button
+              type="button"
+              onClick={() => setRemoving("ask")}
+              disabled={!!active}
+              className={cn(BTN, "text-destructive justify-start")}
+            >
               Remove from the lake
             </button>
-            {active ? <p className="text-muted-foreground text-[11.5px]">Wait for the sync to end to remove it.</p> : null}
+            {active ? (
+              <p className="text-muted-foreground text-[11.5px]">
+                Wait for the sync to end to remove it.
+              </p>
+            ) : null}
           </div>
         )}
       </Sec>
@@ -1035,44 +1758,312 @@ function RepoInspector({ r }: { r: RepoLake }) {
 
 /** The address of a lens at a repository's default branch; History is its commits. */
 export const lensAt = (lens: Lens | "history", repo: string) =>
-  lens === "history" ? formatCode({ view: "commits", repo, ref: "HEAD", path: "" }) : formatCode({ view: lens, repo, ref: "HEAD", path: "" });
+  lens === "history"
+    ? formatCode({ view: "commits", repo, ref: "HEAD", path: "" })
+    : formatCode({ view: lens, repo, ref: "HEAD", path: "" });
+
+/** The lenses besides the code, as Home's tiles and the picker show them: id, name, what it does, its icon. */
+export const LENS_TILES: [Lens | "history", string, string, ReactNode][] = [
+  [
+    "history",
+    "History",
+    "Every change as a graph, with its diff.",
+    <GitBranch className="size-4 text-[var(--tone-blue)]" />,
+  ],
+  [
+    "query",
+    "Query",
+    "Ask the lake in SQL and see the rows.",
+    <Database className="size-4 text-[var(--brand-amber)]" />,
+  ],
+  [
+    "city",
+    "City",
+    "The code as a city you travel through time.",
+    <Building2 className="size-4 text-[var(--tone-violet)]" />,
+  ],
+  [
+    "security",
+    "Security",
+    "Known vulnerabilities and upkeep.",
+    <ShieldCheck className="size-4 text-[var(--tone-green)]" />,
+  ],
+  [
+    "canvas",
+    "Canvas",
+    "Pin files, people and commits on a board.",
+    <Shapes className="size-4" />,
+  ],
+];
+
+export const CARD = "bg-card rounded-xl border";
+const monthShort = (ms: number) =>
+  new Date(ms).toLocaleDateString("en", {
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+
+/** What opening a card does, under it: the branch it opens at and the lens's name. */
+function CardAction({ branch, action }: { branch: string; action: string }) {
+  return (
+    <span className="text-muted-foreground flex items-center gap-1.5 border-t pt-2.5 text-[12px]">
+      <GitBranch className="size-3.5 shrink-0" />
+      <span className="truncate font-mono text-[11.5px]">
+        {shortRef(branch)}
+      </span>
+      <span className="text-foreground ml-auto flex shrink-0 items-center gap-1 font-medium">
+        {action}
+        <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
+      </span>
+    </span>
+  );
+}
+
+/** A repository as the design's card: its changes over the last 36 months, its people and what it holds. Home
+ *  opens its overview; a lens's picker opens the lens there and says so under it (`action`). */
+export function RepoCard({
+  r,
+  href = overviewOf(r.repo),
+  action,
+}: {
+  r: RepoLake;
+  href?: string;
+  action?: string;
+}) {
+  const months = r.months.slice(-36);
+  const people = r.people ?? [];
+  return (
+    <a
+      href={href}
+      className={cn(
+        CARD,
+        "group hover:border-foreground/25 flex min-w-0 flex-col gap-2.5 px-4 py-3.5 transition-colors",
+      )}
+    >
+      <span className="flex items-center gap-2">
+        <span className="truncate text-[14px] font-semibold">
+          {shortName(r.repo)}
+        </span>
+        <span className="text-muted-foreground ml-auto shrink-0 font-mono text-[11.5px]">
+          {r.error ? "" : plural(commitsIn(r.months), "change")}
+        </span>
+      </span>
+      {months.length ? (
+        <>
+          <Spark values={months.map((m) => m.commits)} className="h-8" />
+          <span className="text-muted-foreground flex justify-between font-mono text-[11px]">
+            <span>{monthShort(months[0].start)}</span>
+            <span>last {months.length} months</span>
+            <span>{monthShort(months[months.length - 1].start)}</span>
+          </span>
+        </>
+      ) : null}
+      {r.error ? (
+        <TroubleNote r={r} />
+      ) : (
+        <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px]">
+          {r.people ? (
+            <Faces
+              names={people.slice(0, 4).map((p) => p.name)}
+              total={people.length}
+            />
+          ) : null}
+          <span className="shrink-0 whitespace-nowrap">
+            <RepoState r={r} />
+          </span>
+          <span className="text-muted-foreground ml-auto font-mono text-[11px] whitespace-nowrap">
+            {`${plural(r.filesTotal, "file")} · ${bytesText(r.bytes)}`}
+          </span>
+        </span>
+      )}
+      {action ? <CardAction branch={r.branch} action={action} /> : null}
+    </a>
+  );
+}
+
+/** Why a repository has no numbers, and what to do, inside its card or inspector. */
+function TroubleNote({ r }: { r: RepoLake }) {
+  const t = troubleOf(r);
+  if (!t) return null;
+  return (
+    <span
+      className={cn(
+        "flex flex-col gap-1 rounded-lg border px-3 py-2.5 text-[12.5px] leading-normal",
+        t.tone === "warn"
+          ? "border-warning/30 bg-warning/[0.06]"
+          : "border-destructive/30 bg-destructive/[0.06]",
+      )}
+    >
+      <span
+        className={cn(
+          "flex items-center gap-1.5 font-medium",
+          t.tone === "warn" ? "text-warning" : "text-destructive",
+        )}
+      >
+        <Dot tone={t.tone} className="size-1.5" /> {t.title}
+      </span>
+      <span className="text-muted-foreground">{t.text}</span>
+    </span>
+  );
+}
+
+/** A repository's card while the lake is still read: its name and branch are known and it opens already; the
+ *  numbers come when the lake is read (`reading`), or not at all when the lake could not be read. */
+function RepoCardWaiting({
+  name,
+  branch,
+  href,
+  action,
+  reading,
+}: {
+  name: string;
+  branch: string;
+  href: string;
+  action: string;
+  reading: boolean;
+}) {
+  return (
+    <a
+      href={href}
+      className={cn(
+        CARD,
+        "group hover:border-foreground/25 flex min-w-0 flex-col gap-2.5 px-4 py-3.5 transition-colors",
+      )}
+    >
+      <span className="truncate text-[14px] font-semibold">
+        {shortName(name)}
+      </span>
+      {reading ? (
+        <span aria-hidden className="flex flex-col gap-2.5">
+          <span className="bg-muted/70 h-8 animate-pulse rounded-md" />
+          <span className="bg-muted/70 h-3 w-2/3 animate-pulse rounded" />
+        </span>
+      ) : null}
+      <CardAction branch={branch} action={action} />
+    </a>
+  );
+}
+
+/** A line over the picker while the lake is read: the cards open already, their numbers are on the way. */
+function LakeReadingLine() {
+  const v = useLakeLoad();
+  const now = useNow(250);
+  const left = v ? timeLeft(v, now) : null;
+  return (
+    <p
+      role="status"
+      className="text-muted-foreground flex items-center gap-2 text-[12.5px]"
+    >
+      <LoaderCircle className="size-3.5 shrink-0 animate-spin text-[var(--tone-blue)]" />
+      <span>
+        Reading each repository&apos;s numbers
+        {v ? (
+          <span className="font-mono text-[11.5px]">
+            {" "}
+            ·{" "}
+            {left !== null && left > 0
+              ? `~${msText(left)} left`
+              : `${msText(now - v.start)} so far`}
+          </span>
+        ) : null}
+        . The cards open already.
+      </span>
+    </p>
+  );
+}
 
 /** History, Query, City, Security or Canvas from the lake's rail: with one repository it opens there; with
- *  more it asks which. */
-export function LensAtLake({ lens, title }: { lens: Lens | "history"; title: string }) {
+ *  more it asks which, each repository as Home's card. */
+export function LensAtLake({
+  lens,
+  title,
+}: {
+  lens: Lens | "history";
+  title: string;
+}) {
   const repos = useRepos();
+  const lake = useLake();
   const list = repos.data;
   useEffect(() => {
     if (list?.length === 1) location.replace(lensAt(lens, list[0].name));
   }, [list, lens]);
   if (repos.error) return <Note>The lake did not answer: {repos.error}</Note>;
   if (!list || list.length === 1) return <Note>Opening {title}…</Note>;
+  const tile = LENS_TILES.find(([id]) => id === lens);
+  const action = `Open ${title}`;
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-6 py-10">
-      <div>
-        <div className={EYEBROW}>{title}</div>
-        <h1 className="mt-1 text-[22px] font-semibold">{list.length ? "Which repository?" : "Add a repository first"}</h1>
-        <p className="text-muted-foreground mt-1 text-[13.5px]">
-          {list.length ? `${title} looks at one repository at a time.` : `${title} reads a repository from the lake, and the lake is empty.`}
-        </p>
-      </div>
+    <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 py-8 sm:px-6 sm:py-10">
+      <header className="flex items-start gap-3.5">
+        <span className="bg-muted/50 grid size-10 shrink-0 place-items-center rounded-lg border [&>svg]:size-5">
+          {tile?.[3]}
+        </span>
+        <div className="min-w-0">
+          <div className={EYEBROW}>{title}</div>
+          <h1 className="mt-1 text-[22px] leading-tight font-semibold">
+            {list.length ? "Which repository?" : "Add a repository first"}
+          </h1>
+          <p className="text-muted-foreground mt-1.5 text-[13.5px] leading-normal">
+            {tile ? `${tile[2]} ` : ""}
+            {list.length
+              ? `${title} looks at one repository at a time, at its default branch; ${plural(list.length, "repository", "repositories")} are in the lake.`
+              : `${title} reads a repository from the lake, and the lake is empty.`}
+          </p>
+        </div>
+      </header>
       {list.length ? (
-        <ul className="bg-card divide-y overflow-hidden rounded-xl border">
-          {list.map((r) => (
-            <li key={r.id}>
-              <a href={lensAt(lens, r.name)} className="hover:bg-accent flex items-center gap-3 px-4 py-3 transition-colors">
-                <FolderGit2 className="text-muted-foreground size-4" />
-                <span className="font-semibold">{shortName(r.name)}</span>
-                <span className="text-muted-foreground ml-auto font-mono text-[11.5px]">{shortRef(r.defaultBranch)}</span>
-              </a>
-            </li>
-          ))}
-        </ul>
+        <>
+          {!lake.data && !lake.error ? <LakeReadingLine /> : null}
+          <ul className="grid gap-3 sm:grid-cols-2">
+            {list.map((r) => {
+              const read = lake.data?.find((x) => x.repo === r.name);
+              const href = lensAt(lens, r.name);
+              return (
+                <li key={r.id} className="flex min-w-0 flex-col [&>a]:flex-1">
+                  {read ? (
+                    <RepoCard r={read} href={href} action={action} />
+                  ) : (
+                    <RepoCardWaiting
+                      name={r.name}
+                      branch={shortRef(r.defaultBranch)}
+                      href={href}
+                      action={action}
+                      reading={!lake.data && !lake.error}
+                    />
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </>
       ) : (
-        <button type="button" onClick={() => openAdd()} className={cn(BTN_PRI, "self-start")}>
+        <button
+          type="button"
+          onClick={() => openAdd()}
+          className={cn(BTN_PRI, "self-start")}
+        >
           <Plus /> Add repository
         </button>
       )}
+      <nav
+        aria-label="Other lenses"
+        className="flex flex-wrap items-center gap-2 border-t pt-4 text-[12.5px]"
+      >
+        <span className="text-muted-foreground mr-1">Or look another way:</span>
+        {LENS_TILES.filter(([id]) => id !== lens).map(
+          ([id, name, text, icon]) => (
+            <a
+              key={id}
+              href={`#/${id}`}
+              title={text}
+              className="hover:bg-accent flex items-center gap-1.5 rounded-full border px-2.5 py-1 transition-colors [&>svg]:size-3.5"
+            >
+              {icon}
+              {name}
+            </a>
+          ),
+        )}
+      </nav>
     </div>
   );
 }
@@ -1094,7 +2085,7 @@ const LakePicker = () => (
 /** The lake's status bar, as the design writes it: its state and totals, and where the gateway listens. */
 function LakeStatus() {
   const lake = useLake();
-  const listen = useNotifications().gateway.data?.info.listen;
+  const info = useNotifications().gateway.data?.info;
   const t = lake.data ? totalsOf(lake.data) : null;
   const bad = lake.data?.filter((r) => r.error).length ?? 0;
   const running = useJobs().jobs?.filter(jobActive) ?? [];
@@ -1110,10 +2101,15 @@ function LakeStatus() {
               : "lake in sync"}
       </LakeDot>
       {running.length ? (
-        <a href="#/code" className="hover:text-foreground flex min-w-0 items-center gap-1.5" role="status">
+        <a
+          href="#/code"
+          className="hover:text-foreground flex min-w-0 items-center gap-1.5"
+          role="status"
+        >
           <Dot tone="running" className="size-1.5" />
           <span className="truncate">
-            Syncing {shortName(running[0].repoName || running[0].input)} · {stageText(running[0]).toLowerCase()}
+            Syncing {shortName(running[0].repoName || running[0].input)} ·{" "}
+            {stageText(running[0]).toLowerCase()}
             {running.length > 1 ? ` · ${running.length - 1} more` : ""}
           </span>
         </a>
@@ -1122,13 +2118,23 @@ function LakeStatus() {
         <>
           <span>{plural(t.repos, "repository", "repositories")}</span>
           <span className="max-md:hidden">{plural(t.changes, "change")}</span>
-          {t.people !== null ? <span className="max-md:hidden">{plural(t.people, "person", "people")}</span> : null}
+          {t.people !== null ? (
+            <span className="max-md:hidden">
+              {plural(t.people, "person", "people")}
+            </span>
+          ) : null}
           <span className="max-lg:hidden">{plural(t.files, "file")}</span>
           <span className="max-lg:hidden">{bytesText(t.size)}</span>
         </>
       ) : null}
-      <a href="#/settings?pane=about" className="hover:text-foreground ml-auto" title="Settings › About and system">
-        This Mac{listen ? ` · ${listen}` : ""}
+      <a
+        href="#/settings?pane=about"
+        className="hover:text-foreground ml-auto"
+        title="Settings › About and system"
+      >
+        {info?.local
+          ? `This Mac${info.listen ? ` · ${info.listen}` : ""}`
+          : "Server"}
       </a>
     </StatusFooter>
   );
@@ -1149,12 +2155,22 @@ export function LakeShell({
 }) {
   const add = useAdding();
   const keys = useWorkbenchKeys(
-    useCallback((i: number) => rail[i] && (location.hash = rail[i].href.replace(/^#/, "")), [rail]),
+    useCallback(
+      (i: number) =>
+        rail[i] && (location.hash = rail[i].href.replace(/^#/, "")),
+      [rail],
+    ),
     rail.length,
   );
   return (
     <Shell
-      top={<TopBar picker={<LakePicker />} find="Search the lake" onFind={keys.open} />}
+      top={
+        <TopBar
+          picker={<LakePicker />}
+          find="Search the lake"
+          onFind={keys.open}
+        />
+      }
       rail={rail}
       railLabel="Pages"
       foot={foot}
@@ -1163,7 +2179,10 @@ export function LakeShell({
         add ? (
           <AddRepositoryDialog key={add.source} start={add.source} />
         ) : keys.finding ? (
-          <SearchDialog scope={{ pages: [...rail, ...foot] }} onClose={keys.close} />
+          <SearchDialog
+            scope={{ pages: [...rail, ...foot] }}
+            onClose={keys.close}
+          />
         ) : null
       }
       mainClass={mainClass}

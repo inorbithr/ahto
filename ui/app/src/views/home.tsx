@@ -5,29 +5,26 @@
 // (lake-data.ts, read once by useLake). Rewritten on 2026-11-24; it was the gateway's health page, which
 // is now Settings › About and system.
 import { cn } from "@inorbithr/ui/frame/cn";
-import { Building2, Database, GitBranch, Lock, Play, Plus, Shapes, ShieldCheck } from "lucide-react";
+import { Lock, Play, Plus } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
-import { formatCode, overviewOf } from "../code-route.ts";
-import { bytesText } from "../format.ts";
-import { commitsIn, hotSpotsOf, latestOf, peopleOf, sizeOf, totalsOf, type RepoLake } from "../lake-data.ts";
+import { formatCode } from "../code-route.ts";
+import { hotSpotsOf, latestOf, peopleOf, totalsOf, type RepoLake } from "../lake-data.ts";
 import { Avatar, EYEBROW, Note, Seg } from "../parts.tsx";
 import { refreshSource } from "../source.ts";
 import { useReload } from "../pages.tsx";
 import { kindOf } from "../sync.ts";
-import { BTN, BTN_PRI, CHIP, Faces, RepoState, Spark, openAdd, plural, useLake } from "./lake.tsx";
+import { BTN, BTN_PRI, CARD, CHIP, LakeLoading, LENS_TILES, RepoCard, openAdd, plural, useLake } from "./lake.tsx";
 import { LakeSearch } from "./search.tsx";
 import { dayText, shortName } from "./workbench.tsx";
 
 /** A small public repository to try ahto on. */
 const EXAMPLE = "https://github.com/golang/example.git";
-const monthShort = (ms: number) => new Date(ms).toLocaleDateString("en", { month: "short", year: "numeric", timeZone: "UTC" });
-const CARD = "bg-card rounded-xl border";
 
 export function HomePage() {
   const lake = useLake();
   useReload(refreshSource, "Read the lake again");
   if (lake.error) return <Note>The lake did not answer: {lake.error}</Note>;
-  if (!lake.data) return <Note>Reading the lake…</Note>;
+  if (!lake.data) return <LakeLoading />;
   return lake.data.length ? <Filled repos={lake.data} /> : <Welcome />;
 }
 
@@ -294,50 +291,11 @@ function Filled({ repos }: { repos: RepoLake[] }) {
   );
 }
 
-const LENS_TILES: [string, string, string, ReactNode][] = [
-  ["history", "History", "Every change as a graph, with its diff.", <GitBranch className="size-4 text-[var(--tone-blue)]" />],
-  ["query", "Query", "Ask the lake in SQL and see the rows.", <Database className="size-4 text-[var(--brand-amber)]" />],
-  ["city", "City", "The code as a city you travel through time.", <Building2 className="size-4 text-[var(--tone-violet)]" />],
-  ["security", "Security", "Known vulnerabilities and upkeep.", <ShieldCheck className="size-4 text-[var(--tone-green)]" />],
-  ["canvas", "Canvas", "Pin files, people and commits on a board.", <Shapes className="size-4" />],
-];
-
 /** A share of the largest, as the design's thin bar. */
 function Bar({ value }: { value: number }) {
   return (
     <span className="bg-muted h-1.5 flex-1 overflow-hidden rounded-full">
       <span className="block h-full rounded-full bg-[var(--tone-blue)]" style={{ width: `${Math.max(2, Math.min(1, value) * 100)}%` }} />
     </span>
-  );
-}
-
-/** A repository as the design's card: its changes over the last 36 months, its people and what it holds. */
-function RepoCard({ r }: { r: RepoLake }) {
-  const months = r.months.slice(-36);
-  const people = r.people ?? [];
-  return (
-    <a href={overviewOf(r.repo)} className={cn(CARD, "hover:border-foreground/25 flex min-w-0 flex-col gap-2.5 px-4 py-3.5 transition-colors")}>
-      <span className="flex items-center gap-2">
-        <span className="truncate text-[14px] font-semibold">{shortName(r.repo)}</span>
-        <span className="text-muted-foreground ml-auto shrink-0 font-mono text-[11.5px]">{r.error ? "" : plural(commitsIn(r.months), "change")}</span>
-      </span>
-      {months.length ? (
-        <>
-          <Spark values={months.map((m) => m.commits)} className="h-8" />
-          <span className="text-muted-foreground flex justify-between font-mono text-[11px]">
-            <span>{monthShort(months[0].start)}</span>
-            <span>last {months.length} months</span>
-            <span>{monthShort(months[months.length - 1].start)}</span>
-          </span>
-        </>
-      ) : null}
-      <span className="flex items-center gap-2.5 text-[12px]">
-        {r.people ? <Faces names={people.slice(0, 4).map((p) => p.name)} total={people.length} /> : null}
-        <RepoState r={r} />
-        <span className="text-muted-foreground ml-auto truncate font-mono text-[11px]">
-          {r.error ? "" : `${plural(r.filesTotal, "file")} · ${r.cut ? "≥ " : ""}${bytesText(sizeOf(r.files))}`}
-        </span>
-      </span>
-    </a>
   );
 }

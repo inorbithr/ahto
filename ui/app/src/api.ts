@@ -25,6 +25,9 @@ export type Info = {
   surfaces: { name: string; path: string }[];
   /** Public mode (AHTO_PUBLIC): failures come back as one generic line, without where or why. */
   public?: boolean;
+  /** The gateway is this machine's own: it listens on loopback, with allow_remote and public off. Only then is
+   *  `listen` worth showing as "This Mac"; elsewhere it is a server. Older gateways leave it out. */
+  local?: boolean;
 };
 export type Backend = { name: string; address: string; services: string[]; ready: boolean; error: string };
 export type Services = { backends: Backend[] };

@@ -25,6 +25,16 @@ export function bytesText(n: number): string {
   return `${(n / (1 << 20)).toFixed(1).replace(/\.0$/, "")} MB`;
 }
 
+/** A short duration: "0.4 s", "7.8 s", "42 s", "1 min 12 s". */
+export function msText(ms: number): string {
+  const s = Math.max(0, ms) / 1000;
+  if (s < 9.95) return `${s.toFixed(1)} s`;
+  if (s < 59.5) return `${Math.round(s)} s`;
+  const m = Math.floor(Math.round(s) / 60);
+  const r = Math.round(s) % 60;
+  return r ? `${m} min ${r} s` : `${m} min`;
+}
+
 /** `agoText` within two days, the day (2026-11-23, UTC) before that. */
 export const whenText = (at: number, now = Date.now()) => (now - at < 48 * 3600_000 ? agoText(at, now) : new Date(at).toISOString().slice(0, 10));
 

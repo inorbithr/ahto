@@ -25,11 +25,11 @@ import { Card, Dot, FIELD, GLASS, KeyHint, PICKED, PageHead, Pill, Seg, Switch, 
 import { ALL, EXTRA, type Pane, type PaneId, type SettingRow, matchesQuery, rowsFor, same, show, yamlOf } from "../settings-data.ts";
 import { THEME_KEY, setTheme, useTheme } from "../theme.ts";
 import { AboutCard, AboutSystem } from "./about.tsx";
-import { IntervalSelect, openAdd, plural, useLake } from "./lake.tsx";
+import { IntervalSelect, openAdd, plural, TOOK_KEY, useLake } from "./lake.tsx";
 import { shortName } from "./workbench.tsx";
 
-/** What Reset layout clears: the keys devmode.ts, theme.ts and views/workbench.tsx write. */
-const KEYS = ["ahto.devmode", THEME_KEY, "ahto.workbench.inspector"];
+/** What Reset layout clears: the keys devmode.ts, theme.ts, views/workbench.tsx and the lake's preloader write. */
+const KEYS = ["ahto.devmode", THEME_KEY, "ahto.workbench.inspector", TOOK_KEY];
 /** Keys the old sidebar wrote (removed 2026-11-24); Reset still clears them. */
 const OLD_KEYS = ["ahto.nav.v1", "ahto.sidebar"];
 
@@ -471,7 +471,7 @@ function InterfacePane() {
         <div className="min-w-0 flex-1">
           <p className="text-[13.5px] font-medium">Reset the layout</p>
           <p className="text-muted-foreground text-[12.5px]">
-            Puts the theme, Developer mode and the workbench's inspector (⌘J) back to how they start.
+            Puts the theme, Developer mode and the workbench's inspector (⌘J) back to how they start, and forgets how long the lake took to read.
           </p>
           <p className="text-muted-foreground mt-1 font-mono text-[11px]">{KEYS.join(", ")}</p>
         </div>

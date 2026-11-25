@@ -28,6 +28,8 @@ import {
   type SyncJob,
   FindFilesResponseSchema,
   GetActivityResponseSchema,
+  GetFileSummaryResponseSchema,
+  type GetFileSummaryResponse,
   type GetActivityResponse,
   StreamActivityResponseSchema,
   GetUpkeepResponseSchema,
@@ -164,6 +166,12 @@ export const getTree = (repo: string, commit: string, path: string): Promise<Get
 
 export const getFile = (repo: string, commit: string, path: string): Promise<GetFileResponse> =>
   immutable(GetFileResponseSchema, address("file", { repo, commit, path }));
+
+/** Every file under `path` at `commit` added up (files, bytes, lines, the folders that hold them) with the `top`
+ *  files changed most (at most 50), in one answer of a few KB: what StreamFileStats' every row was read for on
+ *  Home. Kept by its address, like the lake keeps it per commit. */
+export const getFileSummary = (repo: string, commit: string, path = "", top = 10): Promise<GetFileSummaryResponse> =>
+  immutable(GetFileSummaryResponseSchema, address("files/summary", { repo, commit, path, top }));
 
 /** How wide one activity bucket is, in UTC. */
 export type Bucket = "hour" | "day" | "week" | "month" | "year";
