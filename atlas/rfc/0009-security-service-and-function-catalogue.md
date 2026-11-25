@@ -509,3 +509,10 @@ prototype. Built in steps A to D in the order ahto-ui was given.
   `sensitive_file` findings from the files at the commit (no secret value ever returned),
   `StreamFindings` (SSE on REST, MCP `security_stream_findings`), `code` in posture, and
   `ahto security findings --stream`. Not deployed by this session.
+- 2026-11-25: F built and deployed (4802b27, demo at 14:01Z): shared runs and warm-up. Warm-up
+  took 3.8 s for golang/go, 11.2 s for rust-lang/rust and 45.4 s for torvalds/linux. During
+  the linux warm-up three concurrent posture calls got 503 "still reading" at 29 s instead of
+  504; after it, the same three calls took 36 to 43 ms on the server, and posture, findings
+  and dependencies took about 0.23 s each through https. Memory after warm-up 1.4 GB, peak
+  1.7 GB, under the 10 GB limit. ahto-ui told to handle the 503 and to use `StreamFindings`
+  and `WatchSyncJobs` for live progress.
