@@ -137,6 +137,20 @@ export function monthOf(hash: string): number | null {
   return m && +m[2] >= 1 && +m[2] <= 12 ? Date.UTC(+m[1], +m[2] - 1, 1) : null;
 }
 
+/** One value from a hash's query (`#/code/r/security/HEAD?tab=advisories&id=GO-2025-1` → `queryOf(h, "tab")`). */
+export const queryOf = (hash: string, key: string) => new URLSearchParams(hash.split("?")[1] ?? "").get(key);
+
+/** `hash` with these query values set (null or "" removes one), the others kept in their order. Where a lens's
+ *  tab, filters and open record live, so a link or a reload lands on the same view. */
+export function withQuery(hash: string, patch: Record<string, string | null | undefined>): string {
+  const [path, query = ""] = hash.split("?");
+  const q = new URLSearchParams(query);
+  for (const [k, v] of Object.entries(patch)) if (v === null || v === undefined || v === "") q.delete(k);
+  else q.set(k, v);
+  const s = q.toString();
+  return s ? `${path}?${s}` : path;
+}
+
 /** `refs/heads/main` is `main`, `refs/tags/v1` is `v1`; a full commit id is cut to 12. */
 export function shortRef(ref: string): string {
   if (isCommitId(ref)) return ref.slice(0, 12);

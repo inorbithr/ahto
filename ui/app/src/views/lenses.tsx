@@ -164,6 +164,7 @@ export function Frame({
   badge,
   meta,
   fill,
+  tabs,
   children,
 }: {
   here: At;
@@ -171,12 +172,15 @@ export function Frame({
   badge?: ReactNode;
   meta?: ReactNode;
   fill?: boolean;
+  /** A row of tabs under the breadcrumb bar, sticky with it (Security, chunk 50). */
+  tabs?: ReactNode;
   children: ReactNode;
 }) {
   const parts = here.path ? here.path.split("/") : [];
   return (
     <div className={cn("flex h-full flex-col", !fill && "overflow-auto")}>
-      <div className="bg-background top-0 z-10 flex min-h-10 shrink-0 sm:sticky flex-wrap items-center gap-x-2.5 gap-y-1 border-b px-5 py-2.5 text-[12.5px]">
+      <div className="bg-background top-0 z-10 shrink-0 sm:sticky">
+      <div className="flex min-h-10 flex-wrap items-center gap-x-2.5 gap-y-1 border-b px-5 py-2.5 text-[12.5px]">
         <span className="text-muted-foreground">{here.repo}</span>
         {parts.map((p, i) => (
           <span key={i} className="text-muted-foreground contents">
@@ -202,6 +206,8 @@ export function Frame({
             {meta}
           </span>
         ) : null}
+      </div>
+      {tabs}
       </div>
       <div
         className={cn(

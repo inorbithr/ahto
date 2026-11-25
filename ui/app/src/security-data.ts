@@ -133,3 +133,292 @@ export function foldersLine(states: readonly UpkeepState[]): string {
     .map((s) => `${n.get(s)} ${UPKEEP_TEXT[s].toLowerCase()}`)
     .join(" · ");
 }
+
+// ── Advisories (ahto's SecurityService, chunk 50) ─────────────────────────────────────────────────────────
+
+/** The OSV ecosystem name for each manifest ecosystem above: what SearchAdvisories filters on. */
+export const OSV_ECOSYSTEM: Record<string, string> = {
+  "Go modules": "Go",
+  npm: "npm",
+  "crates.io": "crates.io",
+  PyPI: "PyPI",
+  RubyGems: "RubyGems",
+  Maven: "Maven",
+  Packagist: "Packagist",
+  pub: "Pub",
+  SwiftPM: "SwiftURL",
+  Hex: "Hex",
+};
+
+/** The OSV ecosystems the project itself uses: manifest ecosystems with at least one file outside fixtures
+ *  and vendored copies, the most files first, each once. */
+export const osvEcosystems = (eco: readonly Ecosystem[]): string[] => [
+  ...new Set(eco.filter((e) => e.files.length > e.aside).map((e) => OSV_ECOSYSTEM[e.name]).filter((n): n is string => !!n)),
+];
+
+export type SeverityKey = "critical" | "high" | "medium" | "low" | "none" | "unknown";
+/** Worst first, as the facets come and as the charts stack them. */
+export const SEVERITIES: readonly SeverityKey[] = ["critical", "high", "medium", "low", "none", "unknown"];
+export const SEVERITY_TEXT: Record<SeverityKey, string> = {
+  critical: "Critical",
+  high: "High",
+  medium: "Medium",
+  low: "Low",
+  none: "None",
+  unknown: "Not rated",
+};
+const SEVERITY_BY_NUMBER: Record<number, SeverityKey> = { 6: "critical", 5: "high", 4: "medium", 3: "low", 2: "none" };
+/** ahto.security.v1.Severity (UNKNOWN 1 … CRITICAL 6) as a key; UNSPECIFIED and UNKNOWN are "unknown". */
+export const severityKey = (n: number): SeverityKey => SEVERITY_BY_NUMBER[n] ?? "unknown";
+
+/** An int64 from the API (bigint after parsing, a string in JSON) as a number. */
+export const int = (v: bigint | string | number | undefined | null): number => (v === undefined || v === null || v === "" ? 0 : Number(v));
+
+/** The severity facet as counts by key, every key present (0 when the facet left it out). */
+export function severityCounts(facets: readonly { value: string; count: bigint | string | number }[]): Record<SeverityKey, number> {
+  const out = Object.fromEntries(SEVERITIES.map((k) => [k, 0])) as Record<SeverityKey, number>;
+  for (const f of facets) {
+    const k = f.value.toLowerCase() as SeverityKey;
+    if (k in out) out[k] += int(f.count);
+  }
+  return out;
+}
+
+export type CvssMetric = { key: string; name: string; value: string; text: string; worst: boolean };
+type MetricSpec = { name: string; values: Record<string, string>; worst: string };
+const IMPACT = { H: "High", L: "Low", N: "None" };
+const CVSS3: Record<string, MetricSpec> = {
+  AV: { name: "Attack vector", values: { N: "Network", A: "Adjacent", L: "Local", P: "Physical" }, worst: "N" },
+  AC: { name: "Attack complexity", values: { L: "Low", H: "High" }, worst: "L" },
+  PR: { name: "Privileges required", values: { N: "None", L: "Low", H: "High" }, worst: "N" },
+  UI: { name: "User interaction", values: { N: "None", R: "Required" }, worst: "N" },
+  S: { name: "Scope", values: { U: "Unchanged", C: "Changed" }, worst: "C" },
+  C: { name: "Confidentiality", values: IMPACT, worst: "H" },
+  I: { name: "Integrity", values: IMPACT, worst: "H" },
+  A: { name: "Availability", values: IMPACT, worst: "H" },
+};
+const CVSS4: Record<string, MetricSpec> = {
+  AV: CVSS3.AV,
+  AC: CVSS3.AC,
+  AT: { name: "Attack requirements", values: { N: "None", P: "Present" }, worst: "N" },
+  PR: CVSS3.PR,
+  UI: { name: "User interaction", values: { N: "None", P: "Passive", A: "Active" }, worst: "N" },
+  VC: { name: "Confidentiality", values: IMPACT, worst: "H" },
+  VI: { name: "Integrity", values: IMPACT, worst: "H" },
+  VA: { name: "Availability", values: IMPACT, worst: "H" },
+  SC: { name: "Next systems: confidentiality", values: IMPACT, worst: "H" },
+  SI: { name: "Next systems: integrity", values: IMPACT, worst: "H" },
+  SA: { name: "Next systems: availability", values: IMPACT, worst: "H" },
+};
+
+/** A CVSS v3.x or v4.0 vector's base metrics in the order the vector gives them, each with its name, its
+ *  value in words and whether it is the worst value (what makes the advisory easy to exploit or costly).
+ *  Metrics outside the base set are left out; null when the text is not a CVSS vector. */
+export function parseCvss(vector: string): { version: string; metrics: CvssMetric[] } | null {
+  const m = /^CVSS:(3\.[01]|4\.0)\/(.+)$/.exec(vector.trim());
+  if (!m) return null;
+  const spec = m[1] === "4.0" ? CVSS4 : CVSS3;
+  const metrics: CvssMetric[] = [];
+  for (const part of m[2].split("/")) {
+    const [key, value] = part.split(":");
+    const s = spec[key];
+    if (!s || !value || !(value in s.values)) continue;
+    metrics.push({ key, name: s.name, value, text: s.values[value], worst: value === s.worst });
+  }
+  return metrics.length ? { version: m[1], metrics } : null;
+}
+
+// ── The safety level ────────────────────────────────────────────────────────────────────────────────────
+
+export type Level = "risk" | "watch" | "good" | "unchecked";
+/** Worst first. */
+export const LEVELS: readonly Level[] = ["risk", "watch", "good", "unchecked"];
+export const LEVEL_TEXT: Record<Level, string> = { risk: "At risk", watch: "Needs attention", good: "Looks safe", unchecked: "Not checked yet" };
+
+/** One check behind the safety level: its answer in a few words and why. */
+export type Check = { key: string; name: string; level: Level; answer: string; why: string };
+
+/** The safety level: the worst level among the checks that ran ("unchecked" when none did), how many ran
+ *  of how many there are, and how many checks are at each level. */
+export function safety(checks: readonly Check[]): { level: Level; ran: number; total: number; counts: Record<Level, number> } {
+  const counts: Record<Level, number> = { risk: 0, watch: 0, good: 0, unchecked: 0 };
+  for (const c of checks) counts[c.level]++;
+  const level = LEVELS.find((l) => l !== "unchecked" && counts[l] > 0) ?? "unchecked";
+  return { level, ran: checks.length - counts.unchecked, total: checks.length, counts };
+}
+
+/** Maintenance from the path's upkeep (null while it is read). */
+export function maintenanceCheck(state: UpkeepState | null, why: string): Check {
+  const level: Level = state === "unmaintained" ? "risk" : state === "slowing" ? "watch" : state === "active" ? "good" : "unchecked";
+  return { key: "maintenance", name: "Maintenance", level, answer: state ? UPKEEP_TEXT[state] : "Reading…", why };
+}
+
+/** Ownership from the bus factor of the last 12 months: one person making half of the changes or more needs
+ *  attention; nobody changing it is not judged here (maintenance says so). */
+export function ownershipCheck(bus: { n: number; total: number; top: number }, active: number): Check {
+  if (!bus.total) return { key: "ownership", name: "Ownership", level: "unchecked", answer: "No changes in 12 months", why: "nobody to judge: maintenance covers it" };
+  const level: Level = bus.n === 1 ? "watch" : "good";
+  const answer = bus.n === 1 ? (active === 1 ? "One person" : `Bus factor 1 of ${active}`) : `Bus factor ${bus.n} of ${active}`;
+  const why =
+    bus.n === 1
+      ? `${Math.round(bus.top * 100)}% of the year's commits come from one person`
+      : `${bus.n} people make half of the year's commits`;
+  return { key: "ownership", name: "Ownership", level, answer, why };
+}
+
+const DAY = 86_400_000;
+/** Whether the advisory data can be trusted: every feed synced without an error and none older than 7 days
+ *  (older than 30 days is at risk). `fetched` is each feed's last sync, ms. */
+export function feedsCheck(feeds: readonly { name: string; status: string; fetched?: number }[], now: number): Check {
+  const base = { key: "feeds", name: "Advisory data" };
+  if (!feeds.length) return { ...base, level: "unchecked", answer: "No feeds synced", why: "ahto has not synced OSV, KEV or EPSS yet" };
+  const failed = feeds.filter((f) => f.status !== "ok");
+  const oldest = Math.min(...feeds.map((f) => f.fetched ?? 0));
+  const age = now - oldest;
+  const days = Math.floor(age / DAY);
+  const level: Level = age > 30 * DAY ? "risk" : failed.length || age > 7 * DAY ? "watch" : "good";
+  const answer = failed.length ? `${failed.length} of ${feeds.length} feeds failed` : days >= 1 ? `Oldest feed ${days} d old` : `${feeds.length} feeds fresh`;
+  const why = failed.length
+    ? `failed: ${failed.map((f) => f.name).join(", ")}`
+    : `${feeds.length} feeds synced, the oldest ${days >= 1 ? `${days} days` : "less than a day"} ago`;
+  return { ...base, level, answer, why };
+}
+
+/** A check ahto cannot answer yet: shown in the safety level as not checked, with what it waits for. */
+export const pendingCheck = (key: string, name: string, why: string): Check => ({ key, name, level: "unchecked", answer: "Not checked yet", why });
+
+/** GetPosture's grade (the proto enum's number) as its letter; "" when not graded. ahto grades F for any
+ *  known-exploited finding, E for a critical, D high, C medium, B the rest, A none. */
+export const gradeLetter = (n: number): string => ["", "A", "B", "C", "D", "E", "F"][n] ?? "";
+
+/** The repository's own flaws from its posture (null while it is read or when ahto has none): its grade's
+ *  level, A and B good, C and D needing attention, E and F at risk. */
+export function findingsCheck(p: { grade: number; gradeReason: string; findings: number; kev: number; fixable: number } | null): Check {
+  const base = { key: "vulns", name: "Known vulnerabilities" };
+  const g = p ? gradeLetter(p.grade) : "";
+  if (!p || !g) return { ...base, level: "unchecked", answer: p ? "Not graded" : "Reading…", why: p?.gradeReason || "ahto reads the manifests at this commit" };
+  const level: Level = g === "E" || g === "F" ? "risk" : g === "C" || g === "D" ? "watch" : "good";
+  const answer = !p.findings ? "No known flaws" : p.kev ? `${p.findings} findings, ${p.kev} exploited` : `${p.findings} findings`;
+  const why = [`grade ${g}: ${p.gradeReason}`, p.findings ? `${p.fixable} of ${p.findings} have a fixed version` : ""].filter(Boolean).join(" · ");
+  return { ...base, level, answer, why };
+}
+
+/** A month facet (value "YYYY-MM") as the month's start, ms UTC, and its count; junk values left out. */
+export function monthFacets(facets: readonly { value: string; count: bigint | string | number }[]): { start: number; count: number }[] {
+  const out: { start: number; count: number }[] = [];
+  for (const f of facets) {
+    const m = /^(\d{4})-(\d{2})$/.exec(f.value);
+    if (m) out.push({ start: Date.UTC(Number(m[1]), Number(m[2]) - 1, 1), count: int(f.count) });
+  }
+  return out;
+}
+
+/** The served `epss_buckets` facet (keys "0-0.01", "0.01-0.1", "0.1-0.5", "0.5-1") as rows, the likeliest
+ *  first, every band present (0 when the answer left one out); unknown keys are dropped. */
+export const EPSS_BUCKETS = [
+  { key: "0.5-1", label: "50% or more" },
+  { key: "0.1-0.5", label: "10 – 50%" },
+  { key: "0.01-0.1", label: "1 – 10%" },
+  { key: "0-0.01", label: "Under 1%" },
+] as const;
+export function epssBucketRows(facets: readonly { value: string; count: bigint | string | number }[]): { key: string; label: string; n: number }[] {
+  const by = new Map(facets.map((f) => [f.value, int(f.count)]));
+  return EPSS_BUCKETS.map((b) => ({ key: b.key, label: b.label, n: by.get(b.key) ?? 0 }));
+}
+
+// ── Exploit likelihood × severity ───────────────────────────────────────────────────────────────────────
+
+/** The EPSS bands the risk matrix shows, the likeliest first: their floor as SearchAdvisories' `epss_min`. */
+export const EPSS_FLOORS = [0.9, 0.5, 0.1] as const;
+export const EPSS_BAND_TEXT = ["≥ 90%", "50 – 90%", "10 – 50%"] as const;
+
+/** The matrix's rows from the severity facets of one search per floor (`cumulative[i]` answers
+ *  `epss_min = EPSS_FLOORS[i]`, so each holds the ones above it): each band is its floor's counts less the
+ *  floor above's, never below 0 (the feeds may move between the calls). */
+export function epssBands(cumulative: readonly Record<SeverityKey, number>[]): Record<SeverityKey, number>[] {
+  return cumulative.map((c, i) => {
+    const above = cumulative[i - 1];
+    return Object.fromEntries(SEVERITIES.map((k) => [k, Math.max(0, c[k] - (above?.[k] ?? 0))])) as Record<SeverityKey, number>;
+  });
+}
+
+// ── An advisory's affected ranges ───────────────────────────────────────────────────────────────────────
+
+/** One affected span of an OSV range: from `introduced` ("0" is from the start) to the version or commit
+ *  that fixed it, or the last one known affected, or open when nothing ends it. */
+export type Span = { from: string; to: string; end: "fixed" | "last_affected" | "limit" | "open" };
+
+/** An OSV range's events (introduced, fixed, last_affected, limit, in order) as spans. An end with no
+ *  introduced before it starts from the beginning. */
+export function rangeSpans(events: readonly { kind: string; value: string }[]): Span[] {
+  const out: Span[] = [];
+  let from: string | null = null;
+  for (const e of events) {
+    const kind = e.kind.toLowerCase();
+    if (kind === "introduced") {
+      if (from !== null) out.push({ from, to: "", end: "open" });
+      from = e.value;
+    } else if (kind === "fixed" || kind === "last_affected" || kind === "limit") {
+      out.push({ from: from ?? "0", to: e.value, end: kind });
+      from = null;
+    }
+  }
+  if (from !== null) out.push({ from, to: "", end: "open" });
+  return out;
+}
+
+/** A link only when it is http(s): an advisory's references come from the feeds, never trusted as code. */
+export const safeUrl = (url: string): string | null => (/^https?:\/\/[^\s]+$/i.test(url.trim()) ? url.trim() : null);
+
+// ── Open findings: how old, which weaknesses ────────────────────────────────────────────────────────────
+
+/** The age bands of open flaws, by when their advisory was published (the newest band first). */
+export const AGE_BANDS = [
+  { key: "30d", label: "< 30 days", max: 30 },
+  { key: "90d", label: "30 – 90 days", max: 90 },
+  { key: "1y", label: "3 – 12 months", max: 365 },
+  { key: "2y", label: "1 – 2 years", max: 730 },
+  { key: "old", label: "> 2 years", max: Infinity },
+] as const;
+
+/** How many of the loaded findings fall in each age band at `now` (`published` in ms; an unknown date is
+ *  counted aside as `unknown`). */
+export function ageBands(published: readonly (number | undefined)[], now: number): { bands: { key: string; label: string; count: number }[]; unknown: number } {
+  const bands = AGE_BANDS.map((b) => ({ key: b.key, label: b.label, count: 0 }));
+  let unknown = 0;
+  for (const p of published) {
+    if (p === undefined || !Number.isFinite(p)) {
+      unknown++;
+      continue;
+    }
+    const days = Math.max(0, (now - p) / 86_400_000);
+    bands[AGE_BANDS.findIndex((b) => days < b.max)].count++;
+  }
+  return { bands, unknown };
+}
+
+/** Each weakness (CWE) and how many of the given advisories name it, the most first, ties by id. */
+export function cweCounts(cwes: readonly (readonly string[])[]): { value: string; count: number }[] {
+  const n = new Map<string, number>();
+  for (const list of cwes) for (const c of new Set(list)) if (c) n.set(c, (n.get(c) ?? 0) + 1);
+  return [...n].map(([value, count]) => ({ value, count })).sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
+}
+
+/** The advisories as scatter points, the EPSS percentile across (its rank among all scored CVEs: the raw
+ *  probability is under 1% for most, which would pile every dot on the left edge) and the CVSS base score up,
+ *  each advisory once (several findings can carry the same one, in another package or path); `p` keeps the
+ *  probability for the tooltip. `missing` counts the distinct ones without both numbers. */
+export function advisoryDots(
+  advisories: readonly ({ id: string; score?: number; epss?: number; epssPercentile?: number; severity: number; summary: string; kev: boolean } | undefined)[],
+): { dots: { id: string; x: number; p: number; y: number; sev: SeverityKey; label: string; kev: boolean }[]; missing: number } {
+  const seen = new Set<string>();
+  const dots: { id: string; x: number; p: number; y: number; sev: SeverityKey; label: string; kev: boolean }[] = [];
+  let missing = 0;
+  for (const a of advisories) {
+    if (!a || seen.has(a.id)) continue;
+    seen.add(a.id);
+    if (a.score === undefined || a.epss === undefined || a.epssPercentile === undefined) missing++;
+    else dots.push({ id: a.id, x: a.epssPercentile, p: a.epss, y: a.score, sev: severityKey(a.severity), label: a.summary || a.id, kev: a.kev });
+  }
+  return { dots, missing };
+}

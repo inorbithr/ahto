@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { formatCode, isCommitId, monthHref,
-  withMonth, monthOf, parentsOf, parseCode, parseLines, pickLines, repoLinkOf, shortRef, type CodeRoute } from "../src/code-route.ts";
+  withMonth, monthOf, parentsOf, parseCode, queryOf, withQuery, parseLines, pickLines, repoLinkOf, shortRef, type CodeRoute } from "../src/code-route.ts";
 
 const REPO = "github.com/golang/example";
 const R = "github.com%2Fgolang%2Fexample";
@@ -128,4 +128,17 @@ test("monthHref and monthOf: a picked month travels in the Overview's address", 
   assert.equal(withMonth(`#/code/${R}/overview/HEAD/a?month=2015-12`, march), `#/code/${R}/overview/HEAD/a?month=2024-03`);
   assert.equal(withMonth(`#/code/${R}?month=2015-12`, null), `#/code/${R}`);
   for (const no of ["#/code/r", "#/code/r?month=", "#/code/r?month=2024-13", "#/code/r?month=2024-00", "#/code/r?month=24-03", "#/code/r?sql=x"]) assert.equal(monthOf(no), null, no);
+});
+
+test("withQuery and queryOf: a lens's tab and open record travel in its address, other values kept", () => {
+  const h = "#/code/r/security/HEAD";
+  const tab = withQuery(h, { tab: "advisories" });
+  assert.equal(tab, "#/code/r/security/HEAD?tab=advisories");
+  const open = withQuery(tab, { id: "GO-2025-4272", q: "temporal gin" });
+  assert.equal(queryOf(open, "id"), "GO-2025-4272");
+  assert.equal(queryOf(open, "q"), "temporal gin");
+  assert.equal(withQuery(open, { id: null, q: "" }), tab);
+  assert.equal(withQuery(withQuery(h, { month: "2024-03" }), { tab: "overview" }), "#/code/r/security/HEAD?month=2024-03&tab=overview");
+  assert.equal(withQuery(tab, { tab: null }), h);
+  assert.equal(queryOf(h, "tab"), null);
 });

@@ -2,7 +2,34 @@
 // folders' upkeep in one line; and the one idle-months rule (workbench-data.ts upkeepState).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { busFactor, changeMap, ecosystems, foldersLine, heatLevel, people } from "../src/security-data.ts";
+import {
+  advisoryDots,
+  ageBands,
+  busFactor,
+  cweCounts,
+  changeMap,
+  ecosystems,
+  epssBands,
+  feedsCheck,
+  findingsCheck,
+  foldersLine,
+  gradeLetter,
+  monthFacets,
+  epssBucketRows,
+  heatLevel,
+  int,
+  maintenanceCheck,
+  osvEcosystems,
+  ownershipCheck,
+  parseCvss,
+  pendingCheck,
+  rangeSpans,
+  safeUrl,
+  people,
+  safety,
+  severityCounts,
+  severityKey,
+} from "../src/security-data.ts";
 import { upkeepState } from "../src/workbench-data.ts";
 
 test("ecosystems: manifests by ecosystem, the project's own first, fixtures and vendored copies counted aside", () => {
@@ -75,4 +102,118 @@ test("changeMap: each folder's commits per month over the span ending this month
 
 test("upkeepState:under 6 months maintained, 6 to 18 slowing, 18 and more not maintained", () => {
   assert.deepEqual([0, 5, 6, 17, 18, 24].map(upkeepState), ["active", "active", "slowing", "slowing", "unmaintained", "unmaintained"]);
+});
+
+test("osvEcosystems: the OSV names of the project's own manifest ecosystems, fixtures-only ones left out", () => {
+  const got = osvEcosystems(
+    ecosystems([
+      { path: "go.mod", lines: 20 },
+      { path: "web/node_modules/x/package.json", lines: 5 },
+      { path: "Cargo.toml", lines: 9 },
+      { path: "Package.swift", lines: 9 },
+    ]),
+  );
+  assert.deepEqual(got, ["crates.io", "Go", "SwiftURL"]); // ecosystems() order: most own files, then by name
+});
+
+test("severity: the enum as a key, the facet as counts with every key, int64 strings as numbers", () => {
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 9].map(severityKey), ["unknown", "unknown", "none", "low", "medium", "high", "critical", "unknown"]);
+  assert.deepEqual(severityCounts([{ value: "critical", count: "555" }, { value: "HIGH", count: 18n }, { value: "bogus", count: 3 }]), {
+    critical: 555, high: 18, medium: 0, low: 0, none: 0, unknown: 0,
+  });
+  assert.deepEqual([int("310209"), int(15n), int(undefined), int("")], [310209, 15, 0, 0]);
+});
+
+test("parseCvss: v3.1 and v4.0 base metrics in words, the worst values flagged, junk refused", () => {
+  const v3 = parseCvss("CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:L/A:N");
+  assert.equal(v3?.version, "3.1");
+  assert.deepEqual(v3?.metrics.map((m) => [m.key, m.text, m.worst]), [
+    ["AV", "Network", true], ["AC", "Low", true], ["PR", "None", true], ["UI", "Required", false],
+    ["S", "Unchanged", false], ["C", "High", true], ["I", "Low", false], ["A", "None", false],
+  ]);
+  const v4 = parseCvss("CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:P/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/E:A");
+  assert.equal(v4?.metrics.length, 11);
+  assert.deepEqual(v4?.metrics.find((m) => m.key === "UI"), { key: "UI", name: "User interaction", value: "P", text: "Passive", worst: false });
+  assert.equal(parseCvss(""), null);
+  assert.equal(parseCvss("AV:N/AC:L"), null);
+  assert.equal(parseCvss("CVSS:3.1/XX:Q"), null);
+});
+
+test("safety: the worst level of the checks that ran, unchecked when none ran", () => {
+  const now = Date.UTC(2026, 10, 25);
+  const day = 86_400_000;
+  const feeds = feedsCheck([{ name: "osv:Go", status: "ok", fetched: now - day / 2 }, { name: "kev", status: "ok", fetched: now - 2 * day }], now);
+  assert.deepEqual([feeds.level, feeds.answer], ["good", "Oldest feed 2 d old"]);
+  assert.equal(feedsCheck([{ name: "kev", status: "error", fetched: now }], now).level, "watch");
+  assert.equal(feedsCheck([{ name: "kev", status: "ok", fetched: now - 8 * day }], now).level, "watch");
+  assert.equal(feedsCheck([{ name: "kev", status: "ok", fetched: now - 31 * day }], now).level, "risk");
+  assert.equal(feedsCheck([], now).level, "unchecked");
+  assert.deepEqual([null, "unknown", "active", "slowing", "unmaintained"].map((s) => maintenanceCheck(s as never, "").level), ["unchecked", "unchecked", "good", "watch", "risk"]);
+  assert.equal(ownershipCheck({ n: 0, total: 0, top: 0 }, 0).level, "unchecked");
+  assert.deepEqual([ownershipCheck({ n: 1, total: 10, top: 0.6 }, 3).level, ownershipCheck({ n: 2, total: 10, top: 0.3 }, 4).level], ["watch", "good"]);
+  const unchecked = { key: "vulns", name: "Vulnerabilities", level: "unchecked" as const, answer: "", why: "" };
+  assert.deepEqual(safety([unchecked]), { level: "unchecked", ran: 0, total: 1, counts: { risk: 0, watch: 0, good: 0, unchecked: 1 } });
+  const s = safety([feeds, maintenanceCheck("slowing", ""), unchecked]);
+  assert.deepEqual([s.level, s.ran, s.total], ["watch", 2, 3]);
+});
+
+test("epssBands: each EPSS band is its floor's counts less the floor above's, never below 0", () => {
+  const z = { critical: 0, high: 0, medium: 0, low: 0, none: 0, unknown: 0 };
+  const got = epssBands([
+    { ...z, critical: 4, high: 4, unknown: 7 },
+    { ...z, critical: 20, high: 3, unknown: 30 },
+    { ...z, critical: 33, high: 39, unknown: 78 },
+  ]);
+  assert.deepEqual(got.map((r) => [r.critical, r.high, r.unknown]), [[4, 4, 7], [16, 0, 23], [13, 36, 48]]);
+  assert.equal(pendingCheck("vulns", "Known vulnerabilities", "waits").level, "unchecked");
+});
+
+test("findingsCheck: the posture's grade as a level, A and B good, C and D watch, E and F at risk", () => {
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 9].map(gradeLetter), ["", "A", "B", "C", "D", "E", "F", ""]);
+  const p = (grade: number, findings = 0, kev = 0) => ({ grade, gradeReason: "why", findings, kev, fixable: 1 });
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 0].map((g) => findingsCheck(p(g)).level), ["good", "good", "watch", "watch", "risk", "risk", "unchecked"]);
+  assert.equal(findingsCheck(null).level, "unchecked");
+  assert.deepEqual([findingsCheck(p(6, 10, 2)).answer, findingsCheck(p(1)).answer], ["10 findings, 2 exploited", "No known flaws"]);
+  assert.equal(findingsCheck(p(5, 4)).why, "grade E: why · 1 of 4 have a fixed version");
+  assert.deepEqual(monthFacets([{ value: "2023-12", count: "38" }, { value: "junk", count: 1 }, { value: "2024-01", count: 2n }]), [
+    { start: Date.UTC(2023, 11, 1), count: 38 },
+    { start: Date.UTC(2024, 0, 1), count: 2 },
+  ]);
+});
+
+test("epssBucketRows: likeliest first, every band present, unknown keys dropped", () => {
+  const rows = epssBucketRows([{ value: "0-0.01", count: "7447" }, { value: "0.5-1", count: 77n }, { value: "junk", count: 3 }]);
+  assert.deepEqual(rows.map((r) => [r.key, r.n]), [["0.5-1", 77], ["0.1-0.5", 0], ["0.01-0.1", 0], ["0-0.01", 7447]]);
+});
+
+test("rangeSpans: introduced to fixed, last affected or open; an end with no start starts at 0", () => {
+  const ev = (kind: string, value: string) => ({ kind, value });
+  assert.deepEqual(rangeSpans([ev("introduced", "0"), ev("fixed", "1.2.3"), ev("introduced", "2.0.0"), ev("last_affected", "2.1.0"), ev("introduced", "3.0.0")]), [
+    { from: "0", to: "1.2.3", end: "fixed" },
+    { from: "2.0.0", to: "2.1.0", end: "last_affected" },
+    { from: "3.0.0", to: "", end: "open" },
+  ]);
+  assert.deepEqual(rangeSpans([ev("FIXED", "abc")]), [{ from: "0", to: "abc", end: "fixed" }]);
+  assert.deepEqual(rangeSpans([]), []);
+  assert.deepEqual([safeUrl(" https://osv.dev/x "), safeUrl("javascript:alert(1)"), safeUrl("http://a b")], ["https://osv.dev/x", null, null]);
+});
+
+test("ageBands and cweCounts: open flaws by age band at now, unknown dates aside; weaknesses counted once per advisory", () => {
+  const now = Date.UTC(2026, 10, 25);
+  const d = (days: number) => now - days * 86_400_000;
+  const got = ageBands([d(1), d(29), d(30), d(200), d(400), d(800), d(3000), undefined, Number.NaN, now + 5_000], now);
+  assert.deepEqual(got.bands.map((b) => b.count), [3, 1, 1, 1, 2]);
+  assert.equal(got.unknown, 2);
+  assert.deepEqual(cweCounts([["CWE-79", "CWE-79", "CWE-20"], ["CWE-20"], [], ["CWE-400", ""]]), [
+    { value: "CWE-20", count: 2 },
+    { value: "CWE-400", count: 1 },
+    { value: "CWE-79", count: 1 },
+  ]);
+});
+
+test("advisoryDots: each advisory once, those without a score or an EPSS counted aside", () => {
+  const a = (id: string, score?: number, epss?: number, epssPercentile?: number) => ({ id, score, epss, epssPercentile, severity: 6, summary: "", kev: id === "B" });
+  const got = advisoryDots([a("A", 9.1, 0.07, 0.93), a("A", 9.1, 0.07, 0.93), a("B", 7, 0.5, 0.99), a("C", undefined, 0.1, 0.9), a("C"), a("D", 5, 0.01), undefined]);
+  assert.deepEqual(got.dots.map((d) => [d.id, d.x, d.p, d.y, d.sev, d.label, d.kev]), [["A", 0.93, 0.07, 9.1, "critical", "A", false], ["B", 0.99, 0.5, 7, "critical", "B", true]]);
+  assert.equal(got.missing, 2, "C has no score, D no percentile");
 });

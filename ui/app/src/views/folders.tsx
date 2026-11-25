@@ -9,7 +9,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ApiError, trackRead } from "../api.ts";
 import { listFolders, type ListFoldersResponse } from "../source.ts";
 import { folderCrumbs, isFolder, parentPath, shortPath } from "../sync.ts";
-import { outlineButton, Pill, primaryButton, Switch } from "../parts.tsx";
+import { outlineButton, Pill, primaryButton, SwitchField } from "../parts.tsx";
 
 /** Opens and closes the panel; it sits after the folder field, with the panel below the field's row. */
 export function BrowseButton({ open, onToggle, controls }: { open: boolean; onToggle: () => void; controls: string }) {
@@ -172,10 +172,7 @@ export function FolderBrowser({
           autoCorrect="off"
           className="placeholder:text-muted-foreground/70 h-7 min-w-0 flex-1 basis-40 bg-transparent text-[12.5px] outline-none"
         />
-        <label className="text-muted-foreground flex cursor-pointer items-center gap-2 text-[12px]">
-          <Switch small on={hidden} label="Show hidden folders" onChange={setHidden} />
-          <span aria-hidden>Hidden</span>
-        </label>
+        <SwitchField on={hidden} label="Show hidden folders" text="Hidden" onChange={setHidden} />
       </div>
       <p aria-live="polite" className="sr-only">
         {loading ? "Loading folders" : res ? `${shortPath(res.path, home)}: ${shown.length} folders${res.repository ? ", a Git repository" : ""}` : ""}

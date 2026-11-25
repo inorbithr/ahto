@@ -188,6 +188,17 @@ export function Switch({
   );
 }
 
+/** A small switch with its words beside it, for a filter row; clicking the words flips it. `text` is the
+ *  visible word when it should be shorter than the spoken `label`. */
+export function SwitchField({ on, label, text, onChange }: { on: boolean; label: string; text?: string; onChange: (v: boolean) => void }) {
+  return (
+    <label className={cn("flex cursor-pointer items-center gap-2 text-[12px] whitespace-nowrap", on ? "text-foreground" : "text-muted-foreground hover:text-foreground")}>
+      <Switch small on={on} label={label} onChange={onChange} />
+      <span aria-hidden>{text ?? label}</span>
+    </label>
+  );
+}
+
 /** A glass panel on the canvas. Copied from eye (ui/app/src/charts.tsx, 2026-11-23). */
 export const GLASS = "bg-card/80! backdrop-blur-md shadow-sm";
 
@@ -323,7 +334,11 @@ export function Panel({
           <h2 className="shrink-0 text-[13px] font-semibold">{title}</h2>
           {description || aside ? (
             <div className="text-muted-foreground flex min-w-0 items-baseline gap-2 text-[12px]">
-              {description ? <span className="truncate">{description}</span> : null}
+              {description ? (
+                <span className="truncate" title={typeof description === "string" ? description : undefined}>
+                  {description}
+                </span>
+              ) : null}
               {aside}
             </div>
           ) : null}

@@ -3057,6 +3057,80 @@ Tested (2026-11-25, localhost; Vite :8091 against ahto's gateway :8090, puppetee
 severity bar from SearchAdvisories' facets, an advisory drawer from GetAdvisory; after B, a GetPosture header,
 an EPSS by CVSS matrix with KEV marked, the open findings' age, and dependencies by ecosystem.
 
+### Chunk 50: the Security page gets tabs, a safety verdict at the top and served charts (2026-11-25)
+
+Asked (owner, 2026-11-25): "we need more charts on the top … proper CHARTS that would say safety level … when I
+look at this page I immediately see if something is wrong". The page "does not have tabs, subpages and technical
+depth". Earlier the same day: enterprise-grade charts for security engineers, in the theme's chart style.
+
+Found:
+
+- ahto's steps A and B went live on :8090 the same day (message from 64c5d108, 2026-11-25): GetPosture,
+  ListFindings, ListDependencies, SearchAdvisories with facets, GetAdvisory and GetSources. Every facet that
+  SearchAdvisories serves (ecosystems, severities, KEV, `published_by_month`, `kev_by_month` over 36 months,
+  `epss_buckets`, CWEs) has every filter applied, so the page charts the whole catalogue, not the rows it loaded.
+- solgo at HEAD: 63 findings, all with a fixed version, 28 of them in direct dependencies, none in KEV; 103
+  dependencies in one manifest, 12 with a known flaw; grade E. The whole catalogue: 310,209 advisories, 140 in
+  KEV. EPSS bands: 586 at 50% or more, 778 at 10–50%, 10,798 at 1–10%, 44,270 under 1%. One month published
+  142,671 advisories (a bulk import upstream). This is real and is drawn as it is.
+- The first Advisories scatter plotted the loaded page. Because the page is sorted by EPSS, every dot sat at
+  the 100th percentile and the chart said nothing.
+- `cn` (`@inorbithr/ui/frame/cn`) is clsx only and does not merge Tailwind classes. A `whitespace-normal` after
+  `GRID.td`'s `whitespace-nowrap` loses, so long package names and pseudo-versions ran over the next columns.
+- Duplicates: `SwitchField` was written twice, in `folders.tsx` and the Security page, and is now one copy in
+  `parts.tsx`. A second private `Kpi` lives in `lenses.tsx`; it is reported here, not folded in yet. `plural`
+  is reused from `lake.tsx`.
+
+Decided:
+
+- Six tabs, each with its own address (`?tab=`, parsed and built in `code-route.ts`): Overview, Findings,
+  Dependencies, Advisories, Maintenance and Sources.
+- The top of Overview answers "is something wrong" first. It shows a grade letter (A–E from the posture), a ring
+  of the five checks (known vulnerabilities, maintenance, ownership, risky code, advisory data), a one-line
+  verdict ("At risk: 2 checks fail") and the checks as rows, each with its reason. A check ahto cannot run yet
+  says "Not checked yet" and never counts as passed. KPI tiles sit under it: open findings, critical or high,
+  exploited in the wild, fixable by upgrading, flawed dependencies and the oldest open flaw. Each tile carries its
+  own level.
+- Overview charts: findings by severity, packages with the most findings, fixable and by whom, a likelihood ×
+  severity map (EPSS percentile against CVSS, KEV marked), how long flaws stay open (age bands), weaknesses by
+  CWE, "fix these first", exposure by ecosystem, and the threat landscape (advisories and KEV per month, EPSS ×
+  severity, the likeliest to be exploited, the newest known exploited).
+- The Advisories tab draws only served facets: a severity bar, EPSS bands (the top two in the risk colour),
+  published per month and added to CISA KEV per month. The loaded-page scatter is gone. The table opens a drawer
+  from GetAdvisory (affected ranges, references, details).
+- Charts are hand-built SVG in one module (`security-charts.tsx`) with one hover tip, one severity palette and
+  one level palette. The browser only counts or sorts rows it was served, in pure tested helpers
+  (`security-data.ts`). It computes nothing that ahto should serve.
+- Tables: long names wrap inside an inner span with a minimum width. The package column takes the spare width
+  (`max-w-0` with `min-w-[11rem]`; min-width wins), so tables fit their box at 1280 and 1440 and scroll inside it
+  on phones. The month chart's right padding grows with the peak's label, so "142,671" is not clipped.
+- No emails anywhere (people by name only). Strings such as `crypto@0.21.0` are package versions, not emails.
+
+Built:
+
+- `ui/app/src/views/security.tsx` (tabs, Maintenance, Sources), `security-overview.tsx`,
+  `security-findings.tsx` (Findings and Dependencies), `security-advisories.tsx`, `security-charts.tsx`
+  (`HBars`, `Columns`, `Scatter`, `RiskMatrix`, `SeverityBar`, `SafetyRing`, `GradeMark`, `Meter`, `Epss`,
+  `Kpi`, `useTip`).
+- `ui/app/src/security-data.ts`: the posture checks (`safety`, `maintenanceCheck`, `ownershipCheck`,
+  `feedsCheck`, `findingsCheck`, `gradeLetter`), `severityCounts`, `parseCvss`, `monthFacets`,
+  `epssBucketRows`, `epssBands`, `ageBands`, `cweCounts`, `advisoryDots`, `rangeSpans` and `safeUrl`.
+- `ui/app/src/source.ts`: the SecurityService client. `ui/app/src/gen/ahto/security/` is regenerated with
+  `mise run ui:proto`.
+- `parts.tsx`: `SwitchField`, shared with `folders.tsx`.
+
+Tested (2026-11-25, localhost; Vite :8091 against ahto's gateway :8090, puppeteer, solgo, all six tabs and the
+advisory drawer):
+
+| Run | Tabs | Horizontal page scroll | Tables fit their box | Emails | Page errors |
+|---|---|---|---|---|---|
+| dark 1440 | 6 + drawer | no | yes (Findings 754 of 754 px) | 0 | 0 |
+| light 1280 | 6 + drawer | no | yes (594 of 594 px) | 0 | 0 |
+| light 390 | 6 + drawer | no | scroll inside the box | 0 | 0 |
+
+The month chart's peak label is fully visible. `tsc` is clean. 228 of 228 unit tests pass (11 new). During one
+dark run, ahto restarted :8090 (12:14Z), which caused a few 500s; the run that followed had none.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -3424,3 +3498,4 @@ move into Settings.
 - 2026-11-25, chunk 47: the Timeline's Play reads its time-lapse as Arrow over the tab's socket (ahto's `format: "arrow"`: bucket messages as JSON, rows as binary IPC frames; 166 KB where the JSON form is 486 KB by month on solgo, 262 KB against 1,011 KB by day, frames identical), read by a dependency-free incremental Arrow reader; the JSON stream when the gateway refuses the format.
 - 2026-11-25, chunk 48: the lake reads one GetFileSummary per repository (about 2.4 KB, where StreamFileStats sent every file, up to 44 MB on linux); the preloader lists each repository's reads as they run and gives the time left only from the last load in this browser; the picker cards are redesigned; a gateway older than the page shows an amber "Needs a newer ahto" with what to do, never a fallback; "This Mac" only when base info says `local`.
 - 2026-11-25, chunk 49: the Security posture lens answers three of its questions from live data (upkeep with a 12-month activity chart, people merged by name and the bus factor; dependency manifests by ecosystem; folders), shows the advisory checks as "coming" until ahto marks them LIVE, and adds a folders-by-month change map (one hue, square-root steps, the window ends at the latest change when the last 24 months are empty, the tip in the footer so phones keep it); 217 of 217 tests.
+- 2026-11-25, chunk 50: the Security page has six tabs with their own addresses (Overview, Findings, Dependencies, Advisories, Maintenance, Sources); Overview opens on a grade, a ring of the five checks and a one-line verdict, with KPI tiles that each carry a level, then the severity, package, fix, likelihood × severity, age, CWE and ecosystem charts and the threat landscape; Advisories draws only served facets (EPSS bands, published and KEV per month), replacing a scatter of the loaded page; long names and pseudo-versions wrap and the tables fit their box (`cn` does not merge Tailwind classes); `SwitchField` is one copy in `parts.tsx`; 228 of 228 tests.

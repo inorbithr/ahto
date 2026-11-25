@@ -1,0 +1,511 @@
+// The Security lens's own-repository tabs (atlas/prd/0002, chunk 50): the findings (a known flaw in a package
+// version this commit's manifests pin) and the dependencies, both read by ahto through SecurityService at one
+// commit. Filters live in the address with their own names (f… for findings, d… for dependencies), so a link
+// opens the same view; the charts are over what ahto answered, and every number is ahto's.
+import { cn } from "@inorbithr/ui/frame/cn";
+import { CircleCheck, GitBranch, Search, ShieldAlert, Wrench, X } from "lucide-react";
+import { withQuery } from "../code-route.ts";
+import { FIELD, GRID, Note, Panel, Seg, SwitchField } from "../parts.tsx";
+import { advisoryDots, int, severityCounts, severityKey, type SeverityKey } from "../security-data.ts";
+import {
+  dependenciesAddress,
+  findingsAddress,
+  getPosture,
+  listDependencies,
+  listFindings,
+  postureAddress,
+  type Dependency,
+  type DependencyQuery,
+  type Finding,
+  type FindingQuery,
+  type GetPostureResponse,
+  type RepoAt,
+} from "../source.ts";
+import { blobHref, num } from "./lenses.tsx";
+import { Ids, KevMark, MoreFooter, SEV_OPTIONS, advisoryHref, ms, useHashQuery, useMore, useRead, useSearchText } from "./security-advisories.tsx";
+import { Epss, HBars, LEVEL_COLOR, SEV_COLOR, Scatter, SevBadge, SeverityBar, SeverityLegend, ShareRow, type HBar } from "./security-charts.tsx";
+import { dayText, type At } from "./workbench.tsx";
+
+const PAGE = 50;
+
+// ── Reads ───────────────────────────────────────────────────────────────────────────────────────────────
+
+/** The repository and commit the lens is at; no commit is the default branch head. */
+export const repoAt = (here: At): RepoAt => ({ repo: here.repo, commit: here.commit || undefined });
+
+/** GetPosture at `here`. */
+export function usePosture(here: At) {
+  const q = repoAt(here);
+  return useRead<GetPostureResponse>(postureAddress(q), () => getPosture(q));
+}
+
+/** ListFindings for `q` (null asks nothing). */
+export const useFindings = (q: FindingQuery | null) => useRead(q ? findingsAddress(q) : "", q ? () => listFindings(q) : null);
+
+/** ListDependencies for `q` (null asks nothing). */
+export const useDependencies = (q: DependencyQuery | null) => useRead(q ? dependenciesAddress(q) : "", q ? () => listDependencies(q) : null);
+
+/** Every dependency with a known flaw (ahto counts them; a repository has a handful, so one page of 200). */
+export const vulnerableQuery = (here: At): DependencyQuery => ({ ...repoAt(here), vulnerableOnly: true, pageSize: 200 });
+
+const FINDING_KEYS = ["fq", "fsev", "fkev", "ffix", "fdirect", "feco", "forder"] as const;
+const DEP_KEYS = ["dq", "deco", "ddirect", "dvuln"] as const;
+const none = (keys: readonly string[]) => Object.fromEntries(keys.map((k) => [k, null])) as Record<string, null>;
+
+/** The Findings tab with only `patch`'s filters (the other findings filters cleared, no advisory open). */
+export const findingsHref = (hash: string, patch: Record<string, string>) => withQuery(hash, { tab: "findings", id: null, ...none(FINDING_KEYS), ...patch });
+/** The Dependencies tab with only `patch`'s filters. */
+export const dependenciesHref = (hash: string, patch: Record<string, string>) => withQuery(hash, { tab: "dependencies", id: null, ...none(DEP_KEYS), ...patch });
+
+// ── Findings ────────────────────────────────────────────────────────────────────────────────────────────
+
+const ORDER_OPTIONS: [string, string, { title?: string }?][] = [
+  ["epss", "Exploit likelihood", { title: "Highest EPSS first" }],
+  ["published", "Newest", { title: "The newest advisory first" }],
+  ["package", "Package", { title: "By package name" }],
+];
+
+/** The findings question the address asks for at `here`. */
+export function findingQueryFrom(here: At, p: URLSearchParams): FindingQuery {
+  return {
+    ...repoAt(here),
+    query: p.get("fq") ?? undefined,
+    severityMin: p.get("fsev") ?? undefined,
+    kevOnly: p.get("fkev") === "1",
+    fixableOnly: p.get("ffix") === "1",
+    directOnly: p.get("fdirect") === "1",
+    ecosystem: p.get("feco") ?? undefined,
+    order: p.get("forder") || "epss",
+    pageSize: PAGE,
+  };
+}
+
+/** A part of the findings that toggles its filter when clicked. */
+function ShareButton({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onClick}
+      className={cn("hover:bg-muted/50 rounded-lg border px-2.5 py-2 text-left transition-colors", on && "border-foreground/30 bg-muted/40")}
+    >
+      {children}
+    </button>
+  );
+}
+
+export function FindingsTab({ here }: { here: At }) {
+  const { hash, params, set } = useHashQuery();
+  const q = findingQueryFrom(here, params);
+  const res = useFindings(q);
+  const shown = res.data ?? res.last;
+  // How many of the same findings are in direct dependencies: ahto counts it when asked for direct only.
+  const direct = useFindings(q.directOnly ? null : { ...q, directOnly: true, order: undefined, pageSize: 1 });
+  const m = useMore(findingsAddress(q), shown?.findings, res.data?.nextPageToken ?? "", (t) =>
+    listFindings({ ...q, pageToken: t }).then((r) => ({ rows: r.findings, next: r.nextPageToken })),
+  );
+  const rows = m.rows;
+  const [text, setText] = useSearchText("fq", params, set);
+
+  const total = int(shown?.total);
+  const counts = severityCounts(shown?.severities ?? []);
+  const kev = int(shown?.kev);
+  const fixable = int(shown?.fixable);
+  const directN = q.directOnly ? total : direct.data ? int(direct.data.total) : null;
+  const { dots, missing } = advisoryDots(rows.map((f) => f.advisory));
+  const filtered = !!(q.query || q.severityMin || q.kevOnly || q.fixableOnly || q.directOnly || q.ecosystem);
+  const ecos = (shown?.ecosystems ?? []).map((f) => f.value);
+  if (q.ecosystem && !ecos.includes(q.ecosystem)) ecos.push(q.ecosystem);
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="relative min-w-[14rem] flex-1 @xl:max-w-sm">
+          <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2" />
+          <input
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="Package, CVE, GHSA or words"
+            aria-label="Search findings"
+            className={cn(FIELD, "h-8 w-full pl-8")}
+          />
+        </label>
+        {ecos.length > 1 || q.ecosystem ? (
+          <select aria-label="Ecosystem" value={q.ecosystem ?? ""} onChange={(e) => set({ feco: e.target.value || null })} className={cn(FIELD, "h-8 w-auto max-w-[14rem] pr-7")}>
+            <option value="">Every ecosystem</option>
+            {ecos.map((e) => (
+              <option key={e} value={e}>
+                {e}
+              </option>
+            ))}
+          </select>
+        ) : null}
+        <Seg label="Lowest severity" value={q.severityMin ?? ""} options={SEV_OPTIONS} onChange={(v) => set({ fsev: v || null })} />
+        <SwitchField on={!!q.kevOnly} label="Exploited (KEV)" onChange={(v) => set({ fkev: v ? "1" : null })} />
+        <SwitchField on={!!q.fixableOnly} label="Has a fix" onChange={(v) => set({ ffix: v ? "1" : null })} />
+        <SwitchField on={!!q.directOnly} label="Direct only" onChange={(v) => set({ fdirect: v ? "1" : null })} />
+        {filtered ? (
+          <button
+            type="button"
+            onClick={() => {
+              setText("");
+              set({ ...none(FINDING_KEYS), forder: params.get("forder") });
+            }}
+            className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-[12px]"
+          >
+            <X className="size-3.5" /> Clear filters
+          </button>
+        ) : null}
+      </div>
+
+      {res.error && !shown ? (
+        <Panel title="Findings" pad>
+          <p className="text-[13px]">ahto could not read this commit's findings: {res.error}</p>
+        </Panel>
+      ) : null}
+
+      <div className="grid gap-3 @2xl:grid-cols-2 @2xl:[&>:nth-child(3)]:col-span-2 @5xl:[&>:nth-child(3)]:col-span-1 @5xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.25fr)]">
+        <Panel title="Severity" description={shown ? `${num(total)} ${filtered ? "matching" : ""} findings`.replace("  ", " ") : "Reading…"} pad>
+          <div className={cn("flex flex-col gap-3 pt-1", !res.data && "opacity-60")}>
+            <SeverityBar counts={counts} height={14} what="findings" />
+            <SeverityLegend counts={counts} onPick={(k: SeverityKey) => (k === "none" || k === "unknown" ? undefined : set({ fsev: k }))} />
+            {counts.unknown ? (
+              <p className="text-muted-foreground text-[11.5px] text-pretty">
+                {num(counts.unknown)} have no severity in their advisory yet (the feed has not scored them); they are still flaws.
+              </p>
+            ) : null}
+          </div>
+        </Panel>
+        <Panel title="Exploited, fixable, direct" description="Click one to keep only those" pad>
+          <div className={cn("flex flex-col gap-2 pt-1", !res.data && "opacity-60")}>
+            <ShareButton on={!!q.kevOnly} onClick={() => set({ fkev: q.kevOnly ? null : "1" })}>
+              <ShareRow label="Exploited in the wild (KEV)" n={kev} of={total} color={LEVEL_COLOR.risk} icon={<ShieldAlert className="text-destructive size-3.5 shrink-0" />} />
+            </ShareButton>
+            <ShareButton on={!!q.fixableOnly} onClick={() => set({ ffix: q.fixableOnly ? null : "1" })}>
+              <ShareRow label="A fixed version exists" n={fixable} of={total} color={LEVEL_COLOR.good} icon={<Wrench className="text-success size-3.5 shrink-0" />} />
+            </ShareButton>
+            <ShareButton on={!!q.directOnly} onClick={() => set({ fdirect: q.directOnly ? null : "1" })}>
+              {directN === null ? (
+                <span className="text-muted-foreground text-[12.5px]">Direct dependencies: reading…</span>
+              ) : (
+                <ShareRow label="In a direct dependency" n={directN} of={total} color="var(--tone-blue)" icon={<GitBranch className="text-muted-foreground size-3.5 shrink-0" />} />
+              )}
+            </ShareButton>
+          </div>
+        </Panel>
+        <Panel title="Likelihood × severity map" description={`${dots.length} advisories of ${num(rows.length)} findings loaded`} pad>
+          <Scatter dots={dots} onPick={(id) => set({ id }, true)} height={200} />
+          {missing ? <p className="text-muted-foreground pt-1 text-[11.5px]">{num(missing)} without a CVSS score or an EPSS are not drawn.</p> : null}
+        </Panel>
+      </div>
+
+      <Panel
+        title="Findings"
+        description={shown ? `${num(rows.length)} of ${num(total)} shown` : undefined}
+        aside={<Seg small={false} label="Order" value={q.order ?? "epss"} options={ORDER_OPTIONS} onChange={(v) => set({ forder: v === "epss" ? null : v })} />}
+      >
+        {!shown && !res.error ? <Note>Reading the manifests at this commit…</Note> : null}
+        {shown && !rows.length ? <Note>{filtered ? "No finding matches these filters." : "No known flaw in this commit's dependencies."}</Note> : null}
+        {rows.length ? (
+          <div className={cn("overflow-x-auto", !res.data && "opacity-60 transition-opacity")}>
+            <table className={GRID.table}>
+              <thead>
+                <tr>
+                  <th className={GRID.th}>Severity</th>
+                  <th className={GRID.th}>Advisory</th>
+                  <th className={cn(GRID.th, "w-full")}>Package</th>
+                  <th className={GRID.th}>Fix</th>
+                  <th className={cn(GRID.th, "hidden @2xl:table-cell")}>Dependency</th>
+                  <th className={cn(GRID.th, "hidden text-right @2xl:table-cell")}>EPSS</th>
+                  <th className={cn(GRID.th, "hidden @4xl:table-cell")}>Exploited</th>
+                  <th className={cn(GRID.th, "hidden text-right @5xl:table-cell")}>Published</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((f) => (
+                  <FindingRow key={f.id} f={f} here={here} hash={hash} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+        <MoreFooter m={m} size={PAGE} />
+      </Panel>
+    </div>
+  );
+}
+
+function FindingRow({ f, here, hash }: { f: Finding; here: At; hash: string }) {
+  const a = f.advisory;
+  const published = ms(a?.published);
+  return (
+    <tr className="hover:bg-muted/30">
+      <td className={GRID.td}>{a ? <SevBadge sev={severityKey(a.severity)} score={a.score} /> : <SevBadge sev="unknown" />}</td>
+      <td className={cn(GRID.td, "max-w-[13rem]")}>
+        {a ? <Ids a={a} href={advisoryHref(hash, a.id)} /> : <span className="font-mono text-[12px]">{f.kind}</span>}
+      </td>
+      <td className={cn(GRID.td, "max-w-0 min-w-[11rem]")}>
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-1 font-mono text-[12px] whitespace-normal">
+          <a href={dependenciesHref(hash, { dq: f.package })} className="font-medium [overflow-wrap:anywhere] hover:underline" title={`${f.package} in Dependencies`}>
+            {f.package}
+          </a>
+          <span className="text-muted-foreground shrink-0">@{f.version}</span>
+        </span>
+        <span className="text-muted-foreground line-clamp-1 text-[11.5px] whitespace-normal">{a?.summary || "No summary"}</span>
+      </td>
+      <td className={GRID.td}>
+        {f.fixedVersion || f.fixedCommit ? (
+          <span className="text-success inline-flex items-center gap-1 font-mono text-[11.5px]" title="Upgrade to this version or later">
+            <Wrench className="size-3" />→ {f.fixedVersion || f.fixedCommit.slice(0, 12)}
+          </span>
+        ) : (
+          <span className="text-muted-foreground text-[11.5px]">No fix yet</span>
+        )}
+      </td>
+      <td className={cn(GRID.td, "hidden @2xl:table-cell")}>
+        <span className="flex flex-col">
+          <span className="text-[12px]">{f.direct ? "Direct" : "Transitive"}</span>
+          <span className="text-muted-foreground flex gap-1.5 font-mono text-[11px]">
+            {f.paths.slice(0, 2).map((p) => (
+              <a key={p} href={blobHref(here, p)} className="hover:text-foreground truncate hover:underline">
+                {p}
+              </a>
+            ))}
+            {f.paths.length > 2 ? <span>+{f.paths.length - 2}</span> : null}
+          </span>
+        </span>
+      </td>
+      <td className={cn(GRID.td, "hidden text-right @2xl:table-cell")}>
+        <Epss epss={a?.epss} percentile={a?.epssPercentile} />
+      </td>
+      <td className={cn(GRID.td, "hidden @4xl:table-cell")}>{a?.kev ? <KevMark short /> : <span className="text-muted-foreground">—</span>}</td>
+      <td className={cn(GRID.td, "text-muted-foreground hidden text-right font-mono text-[11.5px] @5xl:table-cell")}>{published !== undefined ? dayText(published) : "—"}</td>
+    </tr>
+  );
+}
+
+// ── Dependencies ────────────────────────────────────────────────────────────────────────────────────────
+
+/** The dependencies question the address asks for at `here`. */
+export function dependencyQueryFrom(here: At, p: URLSearchParams): DependencyQuery {
+  return {
+    ...repoAt(here),
+    query: p.get("dq") ?? undefined,
+    ecosystem: p.get("deco") ?? undefined,
+    directOnly: p.get("ddirect") === "1",
+    vulnerableOnly: p.get("dvuln") === "1",
+    pageSize: PAGE,
+  };
+}
+
+/** The dependencies with the most findings as bars, the colour their worst finding's severity. */
+export function vulnerableBars(deps: readonly Dependency[], hash: string, n = 8): HBar[] {
+  return [...deps]
+    .sort((a, b) => int(b.findings) - int(a.findings) || b.maxSeverity - a.maxSeverity || a.name.localeCompare(b.name))
+    .slice(0, n)
+    .map((d) => {
+      const sev = severityKey(d.maxSeverity);
+      const k = int(d.findings);
+      return {
+        key: `${d.ecosystem}:${d.name}`,
+        label: <span className="font-mono">{d.name}</span>,
+        value: k,
+        color: SEV_COLOR[sev],
+        tip: `${d.name}@${d.version}: ${num(k)} ${k === 1 ? "finding" : "findings"}, the worst ${sev}${d.kev ? ", exploited (KEV)" : ""}`,
+        onPick: () => {
+          location.hash = findingsHref(hash, { fq: d.name });
+        },
+      };
+    });
+}
+
+export function DependenciesTab({ here, posture }: { here: At; posture: GetPostureResponse | null }) {
+  const { hash, params, set } = useHashQuery();
+  const q = dependencyQueryFrom(here, params);
+  const res = useDependencies(q);
+  const shown = res.data ?? res.last;
+  const vuln = useDependencies(vulnerableQuery(here));
+  const m = useMore(dependenciesAddress(q), shown?.dependencies, res.data?.nextPageToken ?? "", (t) =>
+    listDependencies({ ...q, pageToken: t }).then((r) => ({ rows: r.dependencies, next: r.nextPageToken })),
+  );
+  const rows = m.rows;
+  const [text, setText] = useSearchText("dq", params, set);
+
+  const all = posture?.dependencies;
+  const total = int(all?.total);
+  const directN = int(all?.direct);
+  const vulnN = vuln.data ? int(vuln.data.total) : null;
+  const ecoFacets = all?.byEcosystem ?? [];
+  const ecoBars: HBar[] = ecoFacets
+    .map((f) => ({ name: f.value, n: int(f.count) }))
+    .sort((a, b) => b.n - a.n)
+    .slice(0, 8)
+    .map(({ name, n }) => ({
+      key: name,
+      label: name,
+      value: n,
+      strong: q.ecosystem === name,
+      tip: `${num(n)} ${n === 1 ? "dependency" : "dependencies"} in ${name}${q.ecosystem ? "" : " (click to keep only these)"}`,
+      onPick: () => set({ deco: q.ecosystem === name ? null : name }),
+    }));
+  const worst = vulnerableBars(vuln.data?.dependencies ?? [], hash);
+  const filtered = !!(q.query || q.ecosystem || q.directOnly || q.vulnerableOnly);
+  const ecos = ecoFacets.map((f) => f.value);
+  if (q.ecosystem && !ecos.includes(q.ecosystem)) ecos.push(q.ecosystem);
+  const manifests = posture?.manifests ?? [];
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="relative min-w-[14rem] flex-1 @xl:max-w-sm">
+          <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2" />
+          <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Package name" aria-label="Search dependencies" className={cn(FIELD, "h-8 w-full pl-8")} />
+        </label>
+        {ecos.length > 1 || q.ecosystem ? (
+          <select aria-label="Ecosystem" value={q.ecosystem ?? ""} onChange={(e) => set({ deco: e.target.value || null })} className={cn(FIELD, "h-8 w-auto max-w-[14rem] pr-7")}>
+            <option value="">Every ecosystem</option>
+            {ecos.map((e) => (
+              <option key={e} value={e}>
+                {e}
+              </option>
+            ))}
+          </select>
+        ) : null}
+        <SwitchField on={!!q.directOnly} label="Direct only" onChange={(v) => set({ ddirect: v ? "1" : null })} />
+        <SwitchField on={!!q.vulnerableOnly} label="With known flaws" onChange={(v) => set({ dvuln: v ? "1" : null })} />
+        {filtered ? (
+          <button
+            type="button"
+            onClick={() => {
+              setText("");
+              set(none(DEP_KEYS));
+            }}
+            className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 text-[12px]"
+          >
+            <X className="size-3.5" /> Clear filters
+          </button>
+        ) : null}
+      </div>
+
+      <div className="grid gap-3 @2xl:grid-cols-2 @2xl:[&>:nth-child(3)]:col-span-2 @5xl:[&>:nth-child(3)]:col-span-1 @5xl:grid-cols-3">
+        <Panel title="What this commit pulls in" description={all ? `${num(total)} dependencies` : "Reading…"} pad>
+          <div className="flex flex-col gap-2.5 pt-1">
+            <ShareRow label="Direct (named in a manifest)" n={directN} of={total} color="var(--tone-blue)" icon={<GitBranch className="text-muted-foreground size-3.5 shrink-0" />} />
+            <ShareRow label="Transitive (pulled in by others)" n={Math.max(0, total - directN)} of={total} color="var(--tone-blue)" />
+            {vulnN === null ? (
+              <span className="text-muted-foreground text-[12px]">{vuln.error ? `Flawed dependencies: ${vuln.error}` : "Counting flawed dependencies…"}</span>
+            ) : (
+              <ShareRow label="With a known flaw" n={vulnN} of={total} color={vulnN ? LEVEL_COLOR.risk : LEVEL_COLOR.good} icon={vulnN ? <ShieldAlert className="text-destructive size-3.5 shrink-0" /> : <CircleCheck className="text-success size-3.5 shrink-0" />} />
+            )}
+          </div>
+        </Panel>
+        <Panel title="By ecosystem" description={q.ecosystem ? `Only ${q.ecosystem}` : "Click one to keep only it"} pad>
+          {ecoBars.length ? <HBars rows={ecoBars} className="pt-1" /> : <p className="text-muted-foreground py-4 text-[12.5px]">{all ? "No dependencies read." : "Reading…"}</p>}
+        </Panel>
+        <Panel title="Most findings" description="Click for its findings" pad>
+          {worst.length ? (
+            <HBars rows={worst} className="pt-1" />
+          ) : (
+            <p className="text-muted-foreground py-4 text-[12.5px]">{vuln.data ? "No dependency has a known flaw." : vuln.error ? vuln.error : "Reading…"}</p>
+          )}
+        </Panel>
+      </div>
+
+      <Panel title="Dependencies" description={shown ? `${num(rows.length)} of ${num(int(shown.total))} shown` : undefined}>
+        {res.error && !shown ? <Note>ahto could not list the dependencies: {res.error}</Note> : null}
+        {!shown && !res.error ? <Note>Reading the manifests at this commit…</Note> : null}
+        {shown && !rows.length ? <Note>{filtered ? "No dependency matches these filters." : "No dependency in this commit's manifests."}</Note> : null}
+        {rows.length ? (
+          <div className={cn("overflow-x-auto", !res.data && "opacity-60 transition-opacity")}>
+            <table className={GRID.table}>
+              <thead>
+                <tr>
+                  <th className={cn(GRID.th, "w-full")}>Package</th>
+                  <th className={GRID.th}>Version</th>
+                  <th className={cn(GRID.th, "hidden @xl:table-cell")}>Kind</th>
+                  <th className={GRID.th}>Findings</th>
+                  <th className={cn(GRID.th, "hidden @2xl:table-cell")}>Ecosystem</th>
+                  <th className={cn(GRID.th, "hidden @4xl:table-cell")}>Manifest</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((d) => {
+                  const k = int(d.findings);
+                  return (
+                    <tr key={`${d.ecosystem}:${d.name}@${d.version}`} className="hover:bg-muted/30">
+                      <td className={cn(GRID.td, "font-mono text-[12px]")}>
+                        <span className="block min-w-[12rem] whitespace-normal [overflow-wrap:anywhere]">{d.name}</span>
+                      </td>
+                      <td className={cn(GRID.td, "text-muted-foreground max-w-[11rem] font-mono text-[11.5px]")}>
+                        <span className="block min-w-[9rem] whitespace-normal [overflow-wrap:anywhere]">{d.version || "—"}</span>
+                      </td>
+                      <td className={cn(GRID.td, "hidden text-[12px] @xl:table-cell")}>{d.direct ? "Direct" : "Transitive"}</td>
+                      <td className={GRID.td}>
+                        {k ? (
+                          <a href={findingsHref(hash, { fq: d.name })} className="inline-flex items-center gap-1.5 hover:underline">
+                            <SevBadge sev={severityKey(d.maxSeverity)} />
+                            <span className="font-mono text-[12px] tabular-nums">{num(k)}</span>
+                            {d.kev ? <KevMark short /> : null}
+                          </a>
+                        ) : (
+                          <span className="text-muted-foreground inline-flex items-center gap-1 text-[11.5px]">
+                            <CircleCheck className="size-3" /> None known
+                          </span>
+                        )}
+                      </td>
+                      <td className={cn(GRID.td, "hidden text-[12px] @2xl:table-cell")}>{d.ecosystem}</td>
+                      <td className={cn(GRID.td, "text-muted-foreground hidden font-mono text-[11px] @4xl:table-cell")}>
+                        {d.paths.slice(0, 2).map((p) => (
+                          <a key={p} href={blobHref(here, p)} className="hover:text-foreground mr-1.5 hover:underline">
+                            {p}
+                          </a>
+                        ))}
+                        {d.paths.length > 2 ? `+${d.paths.length - 2}` : null}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+        <MoreFooter m={m} size={PAGE} />
+      </Panel>
+
+      <Panel title="Manifests" description={posture ? `${num(manifests.length)} read at this commit${posture.manifestsTruncated ? " (more not read)" : ""}` : "Reading…"}>
+        {manifests.length ? (
+          <div className="overflow-x-auto">
+            <table className={GRID.table}>
+              <thead>
+                <tr>
+                  <th className={cn(GRID.th, "w-full")}>File</th>
+                  <th className={GRID.th}>Ecosystem</th>
+                  <th className={cn(GRID.th, "text-right")}>Dependencies</th>
+                  <th className={cn(GRID.th, "hidden @2xl:table-cell")}>Read</th>
+                </tr>
+              </thead>
+              <tbody>
+                {manifests.map((mf) => (
+                  <tr key={mf.path} className="hover:bg-muted/30">
+                    <td className={cn(GRID.td, "max-w-0 truncate font-mono text-[12px]")}>
+                      <a href={blobHref(here, mf.path)} className="hover:underline">
+                        {mf.path}
+                      </a>
+                    </td>
+                    <td className={cn(GRID.td, "text-[12px]")}>{mf.ecosystem}</td>
+                    <td className={cn(GRID.td, "text-right font-mono text-[12px] tabular-nums")}>{num(int(mf.dependencies))}</td>
+                    <td className={cn(GRID.td, "hidden text-[12px] @2xl:table-cell")}>
+                      {mf.error ? <span className="text-destructive">{mf.error}</span> : <span className="text-success inline-flex items-center gap-1"><CircleCheck className="size-3" /> Parsed</span>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <Note>{posture ? "ahto found no manifest it reads at this commit (go.mod, package-lock.json, Cargo.lock and the like)." : "Reading…"}</Note>
+        )}
+      </Panel>
+    </div>
+  );
+}

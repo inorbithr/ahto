@@ -13,6 +13,20 @@ import { create, toJson, type DescMessage, type JsonValue, type MessageShape } f
 import { ListValueSchema, timestampMs } from "@bufbuild/protobuf/wkt";
 import { API, call, callText, parse, streamBytes, streamOf, unserved } from "./api.ts";
 import { ArrowLapse, type LapseBuffer } from "./playback.ts";
+import {
+  GetAdvisoryResponseSchema,
+  GetPostureResponseSchema,
+  GetSourcesResponseSchema,
+  ListDependenciesResponseSchema,
+  ListFindingsResponseSchema,
+  SearchAdvisoriesResponseSchema,
+  type GetAdvisoryResponse,
+  type GetPostureResponse,
+  type GetSourcesResponse,
+  type ListDependenciesResponse,
+  type ListFindingsResponse,
+  type SearchAdvisoriesResponse,
+} from "./gen/ahto/security/v1/security_pb.ts";
 import { backoffMs, connectWatch, keepOpen, type Connect as WatchConnect, type KeepOpen } from "./watch.ts";
 import { isCommitId } from "./code-route.ts";
 import type { Change, FileStat } from "./workbench-data.ts";
@@ -81,14 +95,14 @@ export type { GetUpkeepResponse, ListAuthorsResponse, ListFoldersResponse, RunQu
 export type { Owner } from "./gen/ahto/source/v1/source_pb.ts";
 
 
-/** `/v1/source/tree?repo=...&commit=...`; empty values are left out. */
-export function address(rpc: string, q: Record<string, string | number | string[] | undefined>): string {
+/** `/v1/source/tree?repo=...&commit=...` (or another service's, `/v1/security/advisories?...`); empty values are left out. */
+export function address(rpc: string, q: Record<string, string | number | string[] | undefined>, service = "source"): string {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(q))
     if (Array.isArray(v)) for (const x of v) p.append(k, x);
     else if (v !== undefined && v !== "") p.set(k, String(v));
   const s = p.toString();
-  return `/v1/source/${rpc}${s ? `?${s}` : ""}`;
+  return `/v1/${service}/${rpc}${s ? `?${s}` : ""}`;
 }
 
 /** Immutable answers by address, and texts from /raw by blob id. A failed request is not kept. */
@@ -757,3 +771,123 @@ export async function listSyncJobs(repo = "", signal?: AbortSignal): Promise<Syn
  *  changed jobs and the removed ids as they happen. It never ends by itself (`keepOpen` it). */
 export const connectSyncJobs = (repo: string): WatchConnect<WatchSyncJobsResponse> =>
   connectWatch({ rpc: "source_watch_sync_jobs", path: address("sync-jobs/watch", { repo }), body: { repo } }, WatchSyncJobsResponseSchema);
+
+// ahto's SecurityService (proto/ahto/security/v1, RFC 0009): the advisory feeds kept in the lake (OSV, CISA KEV,
+// EPSS) and the search over them. Never kept: every sync moves them. Read-only; the page never syncs.
+export type { Advisory, Facet, GetAdvisoryResponse, GetSourcesResponse, SearchAdvisoriesResponse, Source as AdvisorySource } from "./gen/ahto/security/v1/security_pb.ts";
+
+/** A SearchAdvisories question; empty fields are left out. `severityMin` and `order` are the enum names'
+ *  tails ("high", "epss"). */
+export type AdvisoryQuery = {
+  query?: string;
+  ecosystem?: string;
+  package?: string;
+  severityMin?: string;
+  kevOnly?: boolean;
+  epssMin?: number;
+  order?: string;
+  pageSize?: number;
+  pageToken?: string;
+};
+
+export const getSources = async (signal?: AbortSignal): Promise<GetSourcesResponse> =>
+  parse(GetSourcesResponseSchema, await call<JsonValue>(address("sources", {}, "security"), { signal }));
+
+export const advisoriesAddress = (q: AdvisoryQuery) =>
+  address(
+    "advisories",
+    {
+      query: q.query?.trim(),
+      ecosystem: q.ecosystem,
+      package: q.package,
+      severity_min: q.severityMin ? `SEVERITY_${q.severityMin.toUpperCase()}` : undefined,
+      kev_only: q.kevOnly ? "true" : undefined,
+      epss_min: q.epssMin ? q.epssMin : undefined,
+      order: q.order ? `ORDER_${q.order.toUpperCase()}` : undefined,
+      page_size: q.pageSize,
+      page_token: q.pageToken,
+    },
+    "security",
+  );
+
+export const searchAdvisories = async (q: AdvisoryQuery, signal?: AbortSignal): Promise<SearchAdvisoriesResponse> =>
+  parse(SearchAdvisoriesResponseSchema, await call<JsonValue>(advisoriesAddress(q), { signal }));
+
+export const getAdvisory = async (id: string, signal?: AbortSignal): Promise<GetAdvisoryResponse> =>
+  parse(GetAdvisoryResponseSchema, await call<JsonValue>(`/v1/security/advisories/${encodeURIComponent(id)}`, { signal }));
+
+// A repository's own security (chunk 50): its grade, the findings (a flaw in a package version its manifests
+// pin) and the dependencies, all read by ahto at one commit; an empty commit is the default branch head.
+export type { Dependency, Exposure, Finding, GetPostureResponse, ListDependenciesResponse, ListFindingsResponse, Manifest } from "./gen/ahto/security/v1/security_pb.ts";
+
+/** The repository and commit a posture question is about. */
+export type RepoAt = { repo: string; commit?: string };
+
+export const postureAddress = (q: RepoAt) => address("posture", { repo: q.repo, commit: q.commit }, "security");
+
+export const getPosture = async (q: RepoAt, signal?: AbortSignal): Promise<GetPostureResponse> =>
+  parse(GetPostureResponseSchema, await call<JsonValue>(postureAddress(q), { signal }));
+
+/** A ListFindings question; empty fields are left out; `severityMin` and `order` are the enum names' tails. */
+export type FindingQuery = RepoAt & {
+  severityMin?: string;
+  kevOnly?: boolean;
+  fixableOnly?: boolean;
+  directOnly?: boolean;
+  ecosystem?: string;
+  query?: string;
+  order?: string;
+  pageSize?: number;
+  pageToken?: string;
+};
+
+export const findingsAddress = (q: FindingQuery) =>
+  address(
+    "findings",
+    {
+      repo: q.repo,
+      commit: q.commit,
+      severity_min: q.severityMin ? `SEVERITY_${q.severityMin.toUpperCase()}` : undefined,
+      kev_only: q.kevOnly ? "true" : undefined,
+      fixable_only: q.fixableOnly ? "true" : undefined,
+      direct_only: q.directOnly ? "true" : undefined,
+      ecosystem: q.ecosystem,
+      query: q.query?.trim(),
+      order: q.order ? `FINDING_ORDER_${q.order.toUpperCase()}` : undefined,
+      page_size: q.pageSize,
+      page_token: q.pageToken,
+    },
+    "security",
+  );
+
+export const listFindings = async (q: FindingQuery, signal?: AbortSignal): Promise<ListFindingsResponse> =>
+  parse(ListFindingsResponseSchema, await call<JsonValue>(findingsAddress(q), { signal }));
+
+/** A ListDependencies question; empty fields are left out. */
+export type DependencyQuery = RepoAt & {
+  ecosystem?: string;
+  query?: string;
+  directOnly?: boolean;
+  vulnerableOnly?: boolean;
+  pageSize?: number;
+  pageToken?: string;
+};
+
+export const dependenciesAddress = (q: DependencyQuery) =>
+  address(
+    "dependencies",
+    {
+      repo: q.repo,
+      commit: q.commit,
+      ecosystem: q.ecosystem,
+      query: q.query?.trim(),
+      direct_only: q.directOnly ? "true" : undefined,
+      vulnerable_only: q.vulnerableOnly ? "true" : undefined,
+      page_size: q.pageSize,
+      page_token: q.pageToken,
+    },
+    "security",
+  );
+
+export const listDependencies = async (q: DependencyQuery, signal?: AbortSignal): Promise<ListDependenciesResponse> =>
+  parse(ListDependenciesResponseSchema, await call<JsonValue>(dependenciesAddress(q), { signal }));

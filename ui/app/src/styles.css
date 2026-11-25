@@ -5,6 +5,27 @@
 @import "@inorbithr/ui/frame/tokens.css";
 @source "../node_modules/@inorbithr/ui/lib/frame";
 
+/* Advisory severity (the Security lens, chunk 50): an ordinal ramp in one red hue, the worst the strongest;
+   "none" and "not rated" are neutral grays. Validated with the dataviz validator (--ordinal): light against
+   #ffffff, dark against the card #171717, where the order flips so critical is the brightest. */
+:root {
+  --sev-critical: #8e1b1b;
+  --sev-high: #c8372d;
+  --sev-medium: #e4705c;
+  --sev-low: #efa594;
+  --sev-none: #dcdbd7;
+  --sev-unknown: #bdbcb7;
+}
+html.dark,
+.dark-island {
+  --sev-critical: #ff9a88;
+  --sev-high: #e8604f;
+  --sev-medium: #b8443a;
+  --sev-low: #8c3530;
+  --sev-none: #2f2e2c;
+  --sev-unknown: #4a4946;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
