@@ -24,6 +24,7 @@ const (
 type Feed struct {
 	Name    string // osv:<ecosystem>, kev or epss
 	URL     string
+	Mirror  string // asked when URL fails; the same file published elsewhere by the same owner
 	Kind    Kind
 	Default bool // synced when no feed is named
 }
@@ -39,7 +40,8 @@ func osv(ecosystem string, def bool) Feed {
 var Feeds = []Feed{
 	osv("Go", true), osv("crates.io", true), osv("PyPI", true), osv("Maven", true),
 	osv("npm", true), osv("Linux", true),
-	{Name: "kev", URL: "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json", Kind: KEV, Default: true},
+	{Name: "kev", URL: "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json",
+		Mirror: "https://raw.githubusercontent.com/cisagov/kev-data/develop/known_exploited_vulnerabilities.json", Kind: KEV, Default: true},
 	{Name: "epss", URL: "https://epss.empiricalsecurity.com/epss_scores-current.csv.gz", Kind: EPSS, Default: true},
 	osv("GIT", false), osv("RubyGems", false), osv("Packagist", false), osv("NuGet", false),
 	osv("Hex", false), osv("Pub", false), osv("Debian", false), osv("Alpine", false),

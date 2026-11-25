@@ -42,7 +42,7 @@ func local(dir string, f Feed) (copyOf, bool) {
 		return copyOf{}, false
 	}
 	var m cached
-	if json.Unmarshal(b, &m) != nil || m.URL != f.URL {
+	if json.Unmarshal(b, &m) != nil || (m.URL != f.URL && (f.Mirror == "" || m.URL != f.Mirror)) {
 		return copyOf{}, false
 	}
 	if _, err := os.Stat(base + ".data"); err != nil {
@@ -53,12 +53,20 @@ func local(dir string, f Feed) (copyOf, bool) {
 
 // fetch downloads f into dir, asking with the ETag of the copy kept there. A 304 keeps the
 // copy (unchanged); any failure keeps it too (failed, with the error), so a sync never
-// loses a feed it read before. Only a canceled context fails the sync itself.
+// loses a feed it read before. Only a canceled context fails the sync itself. When URL
+// fails and f has a Mirror, the mirror is asked next; the copy records which one answered.
 func fetch(ctx context.Context, client *http.Client, dir string, f Feed, now time.Time) (copyOf, error) {
 	old, have := local(dir, f)
-	got, err := download(ctx, client, dir, f, old.meta.ETag, have, now)
+	got, err := download(ctx, client, dir, f, f.URL, etagFor(old, have, f.URL), have, now)
 	if err == nil {
 		return got, nil
+	}
+	if f.Mirror != "" && ctx.Err() == nil {
+		got, merr := download(ctx, client, dir, f, f.Mirror, etagFor(old, have, f.Mirror), have, now)
+		if merr == nil {
+			return got, nil
+		}
+		err = fmt.Errorf("%w; mirror: %w", err, merr)
 	}
 	if ctx.Err() != nil {
 		return copyOf{}, ctx.Err()
@@ -70,8 +78,17 @@ func fetch(ctx context.Context, client *http.Client, dir string, f Feed, now tim
 	return old, nil
 }
 
-func download(ctx context.Context, client *http.Client, dir string, f Feed, etag string, have bool, now time.Time) (copyOf, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.URL, nil)
+// etagFor is the ETag to ask url with: the kept copy's, when that copy came from url.
+func etagFor(c copyOf, have bool, url string) string {
+	if have && c.meta.URL == url {
+		return c.meta.ETag
+	}
+	return ""
+}
+
+// download asks url for f and keeps what it answers in dir, recording url as its source.
+func download(ctx context.Context, client *http.Client, dir string, f Feed, url, etag string, have bool, now time.Time) (copyOf, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return copyOf{}, err
 	}
@@ -91,7 +108,7 @@ func download(ctx context.Context, client *http.Client, dir string, f Feed, etag
 		c.meta.Fetched = now.UnixMicro()
 		return c, writeMeta(base, c.meta)
 	case resp.StatusCode != http.StatusOK:
-		return copyOf{}, fmt.Errorf("%s: %s", f.URL, resp.Status)
+		return copyOf{}, fmt.Errorf("%s: %s", url, resp.Status)
 	}
 	tmp, err := os.CreateTemp(dir, fileName(f)+".*.part")
 	if err != nil {
@@ -105,7 +122,7 @@ func download(ctx context.Context, client *http.Client, dir string, f Feed, etag
 		err = cerr
 	}
 	if err == nil && resp.ContentLength > 0 && n != resp.ContentLength {
-		err = fmt.Errorf("%s: got %d of %d bytes", f.URL, n, resp.ContentLength)
+		err = fmt.Errorf("%s: got %d of %d bytes", url, n, resp.ContentLength)
 	}
 	if err == nil {
 		err = os.Rename(tmp.Name(), base+".data")
@@ -114,7 +131,7 @@ func download(ctx context.Context, client *http.Client, dir string, f Feed, etag
 		_ = os.Remove(tmp.Name())
 		return copyOf{}, err
 	}
-	m := cached{URL: f.URL, ETag: resp.Header.Get("ETag"), Changed: now.UnixMicro(), Fetched: now.UnixMicro(), Bytes: n}
+	m := cached{URL: url, ETag: resp.Header.Get("ETag"), Changed: now.UnixMicro(), Fetched: now.UnixMicro(), Bytes: n}
 	return copyOf{path: base + ".data", meta: m, status: "ok"}, writeMeta(base, m)
 }
 

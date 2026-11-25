@@ -1,6 +1,7 @@
 package advisory
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -185,7 +186,7 @@ func Sync(ctx context.Context, l *lake.Lake, o Options) (Report, error) {
 			}
 		}
 		row := lake.AdvisorySourceRow{
-			Name: f.Name, URL: f.URL, ETag: c.meta.ETag, Fetched: c.meta.Fetched, Changed: c.meta.Changed,
+			Name: f.Name, URL: cmp.Or(c.meta.URL, f.URL), ETag: c.meta.ETag, Fetched: c.meta.Fetched, Changed: c.meta.Changed,
 			Bytes: c.meta.Bytes, Records: n, Status: c.status, Duration: now().Sub(start).Microseconds(),
 		}
 		if c.err != nil {

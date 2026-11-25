@@ -268,6 +268,21 @@ func TestSync(t *testing.T) {
 	if got := sqlRows(t, l, `select (select count(*) from advisories), (select count(*) from epss), (select count(*) from advisory_sources)`); fmt.Sprint(got) != "[[2 2 4]]" {
 		t.Errorf("after a one feed sync %v", got)
 	}
+
+	// The feed's own URL refuses (as cisa.gov refuses some hosts): the mirror answers, the
+	// source row names it, and the next sync asks the mirror with its ETag and gets a 304.
+	kev := feeds[2]
+	kev.URL, kev.Mirror = srv.URL+"/kev-refused.json", srv.URL+"/kev-mirror.json"
+	srv.bodies["/kev-mirror.json"] = []byte(kevJSON)
+	for i, want := range []string{"ok", "unchanged"} {
+		if _, err := Sync(t.Context(), l, Options{Feeds: []Feed{kev}, Client: srv.Client()}); err != nil {
+			t.Fatal(err)
+		}
+		if got := sqlRows(t, l, `select status, url, records from advisory_sources where name = 'kev'`); fmt.Sprint(got) !=
+			fmt.Sprintf("[[%s %s 1]]", want, kev.Mirror) {
+			t.Errorf("sync %d through the mirror: %v", i, got)
+		}
+	}
 }
 
 // TestSearchAndDetail reads the synced tables back through the query engine: an empty lake

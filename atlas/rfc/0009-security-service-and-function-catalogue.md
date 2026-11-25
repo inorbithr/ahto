@@ -66,6 +66,14 @@ can be checked against the lake's own history with no version guessing.
 - Nothing calls the network while a page loads: every answer is a DuckDB query over Parquet.
 - Feeds: OSV per ecosystem (Go, crates.io, PyPI, npm, Maven, Linux by default; `all` adds the
   rest, GIT included), CISA KEV, FIRST EPSS. `ahto security sync --help` lists them.
+- A feed may name a mirror, asked when its own URL fails. KEV has one: CISA publishes the same
+  catalog in its GitHub repository `cisagov/kev-data`. Found 2026-11-25: cisa.gov answers 403
+  to the hosted server's address while the Mac gets 200, and the GitHub copy answers 200 from
+  both. The source row names the URL that answered, and the next sync asks that URL with its
+  ETag.
+- On a server, run the CLI sync as the service's user (`runuser -u ahto -- ahto security
+  sync`). A sync run as root on 2026-11-25 left the new manifest unreadable to the service,
+  which kept serving the run before it until the files were given back.
 
 Measured on the development Mac, 2026-11-25, default feeds over the network: 314,438
 advisories (257 duplicates across feeds) in 1 min 42 s, of which npm is 233k records, 222 MB
