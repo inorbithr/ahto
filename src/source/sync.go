@@ -90,7 +90,7 @@ func (s *Server) ListSyncJobs(ctx context.Context, req *sourcev1.ListSyncJobsReq
 		return nil, err
 	}
 	out := &sourcev1.ListSyncJobsResponse{}
-	for _, j := range s.sync.Jobs(id) {
+	for _, j := range syncer.Recent(s.sync.Jobs(id), int(req.GetPerRepo())) {
 		out.Jobs = append(out.Jobs, syncJob(j))
 	}
 	return out, nil
@@ -108,7 +108,7 @@ func (s *Server) WatchSyncJobs(req *sourcev1.WatchSyncJobsRequest, stream grpc.S
 	for {
 		// Changed is taken before Jobs, so a change between the two wakes the next round.
 		changed := s.sync.Changed()
-		jobs := s.sync.Jobs(id)
+		jobs := syncer.Recent(s.sync.Jobs(id), int(req.GetPerRepo()))
 		msg := &sourcev1.WatchSyncJobsResponse{Reset_: seen == nil}
 		now := make(map[string]*sourcev1.SyncJob, len(jobs))
 		for _, j := range jobs {

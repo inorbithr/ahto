@@ -75,8 +75,8 @@ func baseRpcs(t *testing.T) map[string]Rpc {
 
 func TestRpcsBindAndSchema(t *testing.T) {
 	rpcs := baseRpcs(t)
-	if len(rpcs) != 5 {
-		t.Fatalf("rpcs: %d, want 5", len(rpcs))
+	if len(rpcs) != 6 {
+		t.Fatalf("rpcs: %d, want 6", len(rpcs))
 	}
 	ping, watch := rpcs["base_ping"], rpcs["base_watch"]
 	if ping.FullMethod() != "/ahto.base.v1.BaseService/Ping" || ping.Streaming() || ping.Comment == "" {

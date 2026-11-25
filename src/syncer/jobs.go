@@ -524,6 +524,31 @@ func (y *Syncer) Jobs(repo string) []Job {
 	return out
 }
 
+// Recent keeps of jobs, newest first as Jobs gives them, the active ones and the last n
+// finished ones of each repository; an add with no repository yet counts under its input.
+// n of 0 or less keeps them all.
+func Recent(jobs []Job, n int) []Job {
+	if n <= 0 {
+		return jobs
+	}
+	done := map[string]int{}
+	out := make([]Job, 0, len(jobs))
+	for _, j := range jobs {
+		key := j.Repo
+		if key == "" {
+			key = "\x00" + j.Input
+		}
+		if !j.Active() {
+			if done[key] >= n {
+				continue
+			}
+			done[key]++
+		}
+		out = append(out, j)
+	}
+	return out
+}
+
 // ActiveJob is the job waiting or running for a repository id.
 func (y *Syncer) ActiveJob(repoID string) (Job, bool) {
 	y.mu.Lock()

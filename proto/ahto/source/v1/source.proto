@@ -366,6 +366,9 @@ message GetSyncJobResponse {
 message ListSyncJobsRequest {
   // Keep the jobs of this repository: its id, or its name or identity key. Optional.
   string repo = 1;
+  // Keep, for each repository, its queued and running jobs and its last per_repo finished
+  // ones (an add with no repository yet counts under its input). 0 keeps every job.
+  int32 per_repo = 2;
 }
 
 // ListSyncJobsResponse is the output of ListSyncJobs.
@@ -379,6 +382,10 @@ message WatchSyncJobsRequest {
   // Keep the jobs of this repository: its id, or its name or identity key. Optional. An
   // add job has no repository until its crawl starts, so it shows up then.
   string repo = 1;
+  // Keep, for each repository, its queued and running jobs and its last per_repo finished
+  // ones (an add with no repository yet counts under its input). 0 keeps every job.
+  // A job that leaves that window, as newer ones finish, is in removed.
+  int32 per_repo = 2;
 }
 
 // WatchSyncJobsResponse is one change of the jobs WatchSyncJobs follows.

@@ -35,6 +35,14 @@ service BaseService {
     option (google.api.http) = {get: "/v1/base/update"};
   }
 
+  // Streams the status of the gateway: first GetInfo and ListServices as one message,
+  // then the whole status again each time it changes, such as a backend that gets ready or
+  // fails. The gateway compares once a second in the process and sends only a change. It
+  // never ends; a surface without streaming gets what protocol.streams collects.
+  rpc WatchStatus(WatchStatusRequest) returns (stream WatchStatusResponse) {
+    option (google.api.http) = {get: "/v1/base/status/watch"};
+  }
+
   // Streams one tick per interval until the count is reached. Use it to check that
   // streaming works end to end.
   rpc Watch(WatchRequest) returns (stream WatchResponse) {
@@ -140,6 +148,17 @@ message WatchResponse {
   int32 sequence = 1;
   // Server time of the tick, RFC 3339 in UTC.
   string time = 2;
+}
+
+// WatchStatusRequest is the input of WatchStatus.
+message WatchStatusRequest {}
+
+// WatchStatusResponse is the whole status of the gateway, sent first and on each change.
+message WatchStatusResponse {
+  // What GetInfo answers.
+  GetInfoResponse info = 1;
+  // What ListServices answers.
+  repeated Backend backends = 2;
 }
 
 // CheckUpdateRequest is the input of CheckUpdate.

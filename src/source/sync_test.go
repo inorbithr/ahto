@@ -150,6 +150,17 @@ func TestSyncRoutes(t *testing.T) {
 	if len(jobs.GetJobs()) != 2 || jobs.GetJobs()[0].GetKind() != syncer.KindSync {
 		t.Fatalf("jobs of the new repository, newest first = %v", jobs.GetJobs())
 	}
+	// per_repo keeps the last finished job: the list and a new watch's first message have the
+	// sync alone, and the first watch, which keeps them all, still has both.
+	f.rest(t, "/v1/source/sync-jobs", url.Values{"repo": {newID}, "per_repo": {"1"}}, &jobs)
+	if len(jobs.GetJobs()) != 1 || jobs.GetJobs()[0].GetId() != synced.GetJob().GetId() {
+		t.Fatalf("jobs with per_repo 1 = %v", jobs.GetJobs())
+	}
+	recent := f.watchRoute(t, "/v1/source/sync-jobs/watch", url.Values{"repo": {newID}, "per_repo": {"1"}})
+	if name, data := recent(&watched); name != "message" || !watched.GetReset_() || len(watched.GetJobs()) != 1 ||
+		watched.GetJobs()[0].GetId() != synced.GetJob().GetId() {
+		t.Fatalf("first watch message with per_repo 1: %s %s", name, data)
+	}
 
 	var removed sourcev1.RemoveRepositoryResponse
 	if code := f.send(t, http.MethodDelete, "/v1/source/repositories/"+newID, "", &removed); code != http.StatusOK || removed.GetId() != newID {

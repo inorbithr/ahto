@@ -189,7 +189,7 @@ func TestMCP(t *testing.T) {
 	session := connect(t, url)
 
 	// A denied tool is not listed and cannot be called.
-	if got := strings.Join(toolNames(t, session), ","); got != "base_check_update,base_list_services,base_ping,base_watch" {
+	if got := strings.Join(toolNames(t, session), ","); got != "base_check_update,base_list_services,base_ping,base_watch,base_watch_status" {
 		t.Errorf("tools: %s", got)
 	}
 	if _, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "base_get_info"}); err == nil {

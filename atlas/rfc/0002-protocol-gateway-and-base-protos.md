@@ -348,3 +348,33 @@ one long run of paragraphs. Decided: same facts, new order. It now opens with wh
 then a quick start, the surface table, one short section per surface, configuration, use as
 a module, security, development and a layout table. Checked on 2026-11-23 against the code
 and a running gateway: the REST stream example, the MQTT topics and the stream limits.
+
+## Addition: WatchStatus, the gateway status as a stream (2026-11-25)
+
+Asked (ahto-ui, 2026-11-25 07:44): the last thing on a timer in the UI is the gateway
+status, `notifications.tsx` reading `base/info` and `base/services` every 10 s. They asked
+for a watch that sends the whole status first and then each change.
+
+Found: `GetInfo` is fixed for the life of the process. What changes is
+`Gateway.Backends()` (`src/protocol/registry.go`): a backend's readiness comes from its
+descriptors and its gRPC connection state. A table rebuild can also change it. No single
+event says "the status changed".
+
+Decided: a new rpc on BaseService, `WatchStatus` (`GET /v1/base/status/watch`, tool
+`base_watch_status`). Each message is the whole status: `info` (the GetInfoResponse) and
+`backends` (what ListServices answers). It is a few hundred bytes, so a diff would cost
+more than it saves. The service builds the status in the process once a second
+(`Service.StatusEvery`, default `DefaultStatusEvery`) and sends only when it differs from
+the last one sent (`proto.Equal`). So a client gets a push within a second and makes no
+HTTP request of its own. The stream never ends; MCP, JSON-RPC and GraphQL get what
+`protocol.streams` collects, as with every other watch. It shows exactly what GetInfo and
+ListServices show, so public mode is unchanged.
+
+Built: `proto/ahto/base/v1/base.proto` (rpc, `WatchStatusRequest`, `WatchStatusResponse`),
+`src/base/base.go` (`WatchStatus`), `src/base/status_test.go`.
+
+Proof: `TestWatchStatus` sends info and backends first, then nothing for 30 ms while
+nothing changes. When a backend fails it sends the whole status again with that backend not
+ready, and it ends with no error when the caller goes away (run with `-race`). The MCP tool
+list test in `src/protocol/protocol_test.go` now lists `base_watch_status`.
+

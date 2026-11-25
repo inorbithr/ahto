@@ -844,7 +844,10 @@ func (x *GetSyncJobResponse) GetJob() *SyncJob {
 type ListSyncJobsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Keep the jobs of this repository: its id, or its name or identity key. Optional.
-	Repo          string `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
+	Repo string `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
+	// Keep, for each repository, its queued and running jobs and its last per_repo finished
+	// ones (an add with no repository yet counts under its input). 0 keeps every job.
+	PerRepo       int32 `protobuf:"varint,2,opt,name=per_repo,json=perRepo,proto3" json:"per_repo,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -884,6 +887,13 @@ func (x *ListSyncJobsRequest) GetRepo() string {
 		return x.Repo
 	}
 	return ""
+}
+
+func (x *ListSyncJobsRequest) GetPerRepo() int32 {
+	if x != nil {
+		return x.PerRepo
+	}
+	return 0
 }
 
 // ListSyncJobsResponse is the output of ListSyncJobs.
@@ -937,7 +947,11 @@ type WatchSyncJobsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Keep the jobs of this repository: its id, or its name or identity key. Optional. An
 	// add job has no repository until its crawl starts, so it shows up then.
-	Repo          string `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
+	Repo string `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
+	// Keep, for each repository, its queued and running jobs and its last per_repo finished
+	// ones (an add with no repository yet counts under its input). 0 keeps every job.
+	// A job that leaves that window, as newer ones finish, is in removed.
+	PerRepo       int32 `protobuf:"varint,2,opt,name=per_repo,json=perRepo,proto3" json:"per_repo,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -977,6 +991,13 @@ func (x *WatchSyncJobsRequest) GetRepo() string {
 		return x.Repo
 	}
 	return ""
+}
+
+func (x *WatchSyncJobsRequest) GetPerRepo() int32 {
+	if x != nil {
+		return x.PerRepo
+	}
+	return 0
 }
 
 // WatchSyncJobsResponse is one change of the jobs WatchSyncJobs follows.
@@ -6670,13 +6691,15 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x11GetSyncJobRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"?\n" +
 	"\x12GetSyncJobResponse\x12)\n" +
-	"\x03job\x18\x01 \x01(\v2\x17.ahto.source.v1.SyncJobR\x03job\")\n" +
+	"\x03job\x18\x01 \x01(\v2\x17.ahto.source.v1.SyncJobR\x03job\"D\n" +
 	"\x13ListSyncJobsRequest\x12\x12\n" +
-	"\x04repo\x18\x01 \x01(\tR\x04repo\"C\n" +
+	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x19\n" +
+	"\bper_repo\x18\x02 \x01(\x05R\aperRepo\"C\n" +
 	"\x14ListSyncJobsResponse\x12+\n" +
-	"\x04jobs\x18\x01 \x03(\v2\x17.ahto.source.v1.SyncJobR\x04jobs\"*\n" +
+	"\x04jobs\x18\x01 \x03(\v2\x17.ahto.source.v1.SyncJobR\x04jobs\"E\n" +
 	"\x14WatchSyncJobsRequest\x12\x12\n" +
-	"\x04repo\x18\x01 \x01(\tR\x04repo\"t\n" +
+	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x19\n" +
+	"\bper_repo\x18\x02 \x01(\x05R\aperRepo\"t\n" +
 	"\x15WatchSyncJobsResponse\x12\x14\n" +
 	"\x05reset\x18\x01 \x01(\bR\x05reset\x12+\n" +
 	"\x04jobs\x18\x02 \x03(\v2\x17.ahto.source.v1.SyncJobR\x04jobs\x12\x18\n" +

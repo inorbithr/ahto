@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	basev1 "github.com/0x19/ahto/src/pb/ahto/base/v1"
 )
@@ -24,6 +25,8 @@ const (
 	MaxWatchCount        = 100
 	DefaultWatchInterval = 100 * time.Millisecond
 	MaxWatchInterval     = 10 * time.Second
+	// DefaultStatusEvery is how often WatchStatus compares the status.
+	DefaultStatusEvery = time.Second
 )
 
 // Service is the BaseService server.
@@ -41,6 +44,9 @@ type Service struct {
 	Surfaces                 func() []*basev1.Surface
 	// Backends answers ListServices. Nil means no backends.
 	Backends func() []*basev1.Backend
+	// StatusEvery is how often WatchStatus compares the status. Zero means
+	// DefaultStatusEvery.
+	StatusEvery time.Duration
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
 	// UpdateAPI and HTTP are where and how CheckUpdate asks; empty means the UpdateAPI
@@ -136,4 +142,39 @@ func (s *Service) Watch(req *basev1.WatchRequest, stream grpc.ServerStreamingSer
 		}
 	}
 	return nil
+}
+
+// WatchStatus sends the status of the gateway, GetInfo and ListServices together, then
+// the whole status again each time it changes. It ends when the caller goes away.
+func (s *Service) WatchStatus(_ *basev1.WatchStatusRequest, stream grpc.ServerStreamingServer[basev1.WatchStatusResponse]) error {
+	ctx := stream.Context()
+	every := s.StatusEvery
+	if every <= 0 {
+		every = DefaultStatusEvery
+	}
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	var last *basev1.WatchStatusResponse
+	for {
+		info, err := s.GetInfo(ctx, &basev1.GetInfoRequest{})
+		if err != nil {
+			return err
+		}
+		list, err := s.ListServices(ctx, &basev1.ListServicesRequest{})
+		if err != nil {
+			return err
+		}
+		msg := &basev1.WatchStatusResponse{Info: info, Backends: list.GetBackends()}
+		if last == nil || !proto.Equal(last, msg) {
+			if err := stream.Send(msg); err != nil {
+				return err
+			}
+			last = msg
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-tick.C:
+		}
+	}
 }

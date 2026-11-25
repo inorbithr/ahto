@@ -26,6 +26,7 @@ const (
 	BaseService_GetInfo_FullMethodName      = "/ahto.base.v1.BaseService/GetInfo"
 	BaseService_ListServices_FullMethodName = "/ahto.base.v1.BaseService/ListServices"
 	BaseService_CheckUpdate_FullMethodName  = "/ahto.base.v1.BaseService/CheckUpdate"
+	BaseService_WatchStatus_FullMethodName  = "/ahto.base.v1.BaseService/WatchStatus"
 	BaseService_Watch_FullMethodName        = "/ahto.base.v1.BaseService/Watch"
 )
 
@@ -48,6 +49,11 @@ type BaseServiceClient interface {
 	// an hour and answers from that until then. Without network, or while the repository is
 	// not public, it answers the error, not a failure.
 	CheckUpdate(ctx context.Context, in *CheckUpdateRequest, opts ...grpc.CallOption) (*CheckUpdateResponse, error)
+	// Streams the status of the gateway: first GetInfo and ListServices as one message,
+	// then the whole status again each time it changes, such as a backend that gets ready or
+	// fails. The gateway compares once a second in the process and sends only a change. It
+	// never ends; a surface without streaming gets what protocol.streams collects.
+	WatchStatus(ctx context.Context, in *WatchStatusRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchStatusResponse], error)
 	// Streams one tick per interval until the count is reached. Use it to check that
 	// streaming works end to end.
 	Watch(ctx context.Context, in *WatchRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchResponse], error)
@@ -101,9 +107,28 @@ func (c *baseServiceClient) CheckUpdate(ctx context.Context, in *CheckUpdateRequ
 	return out, nil
 }
 
+func (c *baseServiceClient) WatchStatus(ctx context.Context, in *WatchStatusRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchStatusResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &BaseService_ServiceDesc.Streams[0], BaseService_WatchStatus_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WatchStatusRequest, WatchStatusResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type BaseService_WatchStatusClient = grpc.ServerStreamingClient[WatchStatusResponse]
+
 func (c *baseServiceClient) Watch(ctx context.Context, in *WatchRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &BaseService_ServiceDesc.Streams[0], BaseService_Watch_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &BaseService_ServiceDesc.Streams[1], BaseService_Watch_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -139,6 +164,11 @@ type BaseServiceServer interface {
 	// an hour and answers from that until then. Without network, or while the repository is
 	// not public, it answers the error, not a failure.
 	CheckUpdate(context.Context, *CheckUpdateRequest) (*CheckUpdateResponse, error)
+	// Streams the status of the gateway: first GetInfo and ListServices as one message,
+	// then the whole status again each time it changes, such as a backend that gets ready or
+	// fails. The gateway compares once a second in the process and sends only a change. It
+	// never ends; a surface without streaming gets what protocol.streams collects.
+	WatchStatus(*WatchStatusRequest, grpc.ServerStreamingServer[WatchStatusResponse]) error
 	// Streams one tick per interval until the count is reached. Use it to check that
 	// streaming works end to end.
 	Watch(*WatchRequest, grpc.ServerStreamingServer[WatchResponse]) error
@@ -163,6 +193,9 @@ func (UnimplementedBaseServiceServer) ListServices(context.Context, *ListService
 }
 func (UnimplementedBaseServiceServer) CheckUpdate(context.Context, *CheckUpdateRequest) (*CheckUpdateResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CheckUpdate not implemented")
+}
+func (UnimplementedBaseServiceServer) WatchStatus(*WatchStatusRequest, grpc.ServerStreamingServer[WatchStatusResponse]) error {
+	return status.Error(codes.Unimplemented, "method WatchStatus not implemented")
 }
 func (UnimplementedBaseServiceServer) Watch(*WatchRequest, grpc.ServerStreamingServer[WatchResponse]) error {
 	return status.Error(codes.Unimplemented, "method Watch not implemented")
@@ -260,6 +293,17 @@ func _BaseService_CheckUpdate_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _BaseService_WatchStatus_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchStatusRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(BaseServiceServer).WatchStatus(m, &grpc.GenericServerStream[WatchStatusRequest, WatchStatusResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type BaseService_WatchStatusServer = grpc.ServerStreamingServer[WatchStatusResponse]
+
 func _BaseService_Watch_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(WatchRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -296,6 +340,11 @@ var BaseService_ServiceDesc = grpc.ServiceDesc{
 		},
 	},
 	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "WatchStatus",
+			Handler:       _BaseService_WatchStatus_Handler,
+			ServerStreams: true,
+		},
 		{
 			StreamName:    "Watch",
 			Handler:       _BaseService_Watch_Handler,

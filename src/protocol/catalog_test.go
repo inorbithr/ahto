@@ -81,7 +81,7 @@ func rpc(t *testing.T, url, body string) (int, string) {
 
 func TestCatalog(t *testing.T) {
 	g, _ := serve(t, Settings{})
-	if len(g.Rpcs()) != 5 {
+	if len(g.Rpcs()) != 6 {
 		t.Errorf("rpcs: %d", len(g.Rpcs()))
 	}
 	// An rpc answers to its canonical name, its short name and its tool name.
@@ -128,7 +128,7 @@ func TestPolicy(t *testing.T) {
 			t.Errorf("GET %s: %d %s", path, code, body)
 		}
 	}
-	if got := strings.Join(toolNames(t, connect(t, url)), ","); got != "base_check_update,base_ping" {
+	if got := strings.Join(toolNames(t, connect(t, url)), ","); got != "base_check_update,base_ping,base_watch_status" {
 		t.Errorf("tools: %s", got)
 	}
 	if _, body := rpc(t, url, `{"jsonrpc":"2.0","id":1,"method":"base.GetInfo"}`); !strings.Contains(body, `"code":-32601`) {
@@ -344,7 +344,7 @@ func TestOpenAPI(t *testing.T) {
 			}
 		}
 	}
-	if routes != 6 || len(ids) != routes {
+	if routes != 7 || len(ids) != routes {
 		t.Errorf("routes: %d, operations: %d", routes, len(ids))
 	}
 	if p := doc.Paths["/v1/base/ping"]["get"].Parameters; len(p) != 1 || p[0].Name != "message" || p[0].In != "query" {

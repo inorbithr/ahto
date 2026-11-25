@@ -1766,3 +1766,34 @@ against its first parent, kept under the path and sorted, with `paths_cut` false
 no `paths` in the request the head commit has no paths; with `ChangePaths` set to 1,
 every commit has one path and the commits that changed more than one have `paths_cut`.
 
+## Recent jobs on ListSyncJobs and WatchSyncJobs, and why manifest_seq moves (2026-11-25)
+
+Asked (ahto-ui, 2026-11-25 07:44):
+1. WatchSyncJobs' first message was 135,697 bytes for 4 repositories, because it sends
+   every job the server keeps (up to 200). They asked for a limit, or for only the last N
+   jobs per repository plus the active ones.
+2. An unchanged sync of golang/example moved `manifest_seq` twice (2061, 2062), and each
+   move makes every open page read the repositories again. Is that expected?
+
+Decided and built for 1: `int32 per_repo = 2` on both `ListSyncJobsRequest` and
+`WatchSyncJobsRequest`, the same field on both for parity. It keeps each repository's queued
+and running jobs and its last `per_repo` finished ones. An add job that has no repository
+yet counts under its input. 0 keeps every job, as before. `syncer.Recent` in
+`src/syncer/jobs.go` does the cut, and both rpcs use it. On the watch, the cut is made each
+round before the diff. So when a newer job finishes and pushes an old one out of the window,
+the old one's id is in `removed`, and the client's list stays the window.
+
+Found for 2 (`src/crawl/crawl.go`, "Step 4"): every crawl run publishes a manifest,
+unchanged ones too, to record its `crawl_runs` row. With `--sync-every`, the sequence moves
+about 3 times a minute across the repositories. 2061 and 2062 were two runs of two different
+repositories, read from `crawl_runs` by `manifest_seq`. Derive and parse do not publish when
+there is nothing new. The server is unchanged: a publish with the same snapshots can still
+change the parse and derived tables. The advice to the UI is to read the repositories again
+only when the set of (repository, snapshot) pairs in a WatchSnapshots message changes.
+
+Proof: `TestRecent` (`src/syncer/recent_test.go`) checks the cut with mixed repositories,
+an add with no repository, and active jobs between finished ones, for 0, 1 and 2. The route
+test in `src/source/sync_test.go` asks ListSyncJobs and a new WatchSyncJobs with
+`per_repo=1` after an add and a sync of one repository. Each answers with the sync alone,
+while the watch with no `per_repo` still had both.
+
