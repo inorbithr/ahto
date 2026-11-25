@@ -2582,6 +2582,66 @@ One page load per run and no page errors (the two 404s are the ones the test mad
 `base/info` and `base/services` every 10 s (the gateway status). `tsc` clean, 179 of 179 unit tests,
 keel-check exit 0.
 
+### Chunk 42: the Query view shows rows as StreamQuery sends them (2026-11-25)
+
+Asked (the owner, 2026-11-25, of the list of reads still not streamed that chunk 41 ended with):
+- "you working on these?" The first row was the Query view: it waited for the whole result, where
+  StreamQuery could send the rows as they come.
+
+Found (2026-11-25, `src/views/query.tsx`, `src/source.ts`, `src/api.ts` and `src/watch.ts` at 1163a77,
+gateway 127.0.0.1:8090 at 9629120):
+- The Query view ran its SQL through `runQuery` (RunQuery, one POST) and showed nothing until all of it came
+  back. The page header named RunQuery.
+- ahto serves `StreamQuery` (`GET /v1/source/query/stream`, rpc `source_stream_query`): the columns in the
+  first message, the rows in chunks (500 by default), `sent` so far, and `truncated` and `done` in the last.
+  `curl` on `SELECT 1 AS n` answered one SSE message and `end`. A refused query fails with the same
+  `QueryError` detail as RunQuery, over both the socket and SSE.
+- The parse-each-message-and-stop-on-a-bad-one wrapper existed twice, in `connectWatch` (watch.ts) and in
+  `streamTimeLapse` (source.ts).
+- Not changed in this chunk but seen by the probe: the Overview inspector's Lately and People read every
+  commit of the 400-commit walk one by one (`walkCommits`, GetCommit each): 31 to 175 GETs on this lake's
+  unpackdev/solgo. That is the "up to 400 separate reads" row, for a later chunk.
+
+Decided:
+- The Query view streams. Rows show as they arrive, drawn at most once per frame, with "N rows so far ·
+  running…" in the Answer header until the last message. The answer dims only until the first message.
+- A lake that does not serve StreamQuery (`unserved`) answers through RunQuery, and is not asked for the
+  stream again for a minute (`SEARCH_RETRY_MS`, as search does). A refused query never falls back: it fails
+  with where DuckDB points, as before.
+- The schema load (5,000 rows of `information_schema.columns`) and the canvas lens stay on RunQuery: they need
+  the whole answer before they draw anything.
+- `useStream` (api.ts) was not used: its error is a string, which loses the `QueryFault` the editor marks.
+- One copy of the parse-or-stop stream: `streamOf` in api.ts, used by watches, Play's time-lapse and the query.
+
+Built:
+- `ui/app/src/api.ts`: `streamOf` (a stream rpc parsed into its message type; a message that does not parse
+  stops the stream and rejects with why).
+- `ui/app/src/watch.ts`: `connectWatch` on `streamOf`.
+- `ui/app/src/source.ts`: `streamTimeLapse` on `streamOf`; `QueryAnswer`, `foldQuery` (columns from the first
+  message, rows added in order, `truncated` and `done` from the last), `askQuery` (StreamQuery, or RunQuery
+  when unserved).
+- `ui/app/src/views/query.tsx`: `useRun` on `askQuery`, rows batched per animation frame; the Answer header's
+  running count and "Asking the lake…".
+- `ui/app/src/views/lenses.tsx`: the Query lens header names StreamQuery.
+- `ui/app/test/query-stream.test.ts` (new, 4 tests: the fold, the stream heard message by message with the
+  SQL in the route, a refused query's fault with no RunQuery after it, and the RunQuery fallback that skips
+  the stream on the next ask).
+
+Tested (2026-11-25, localhost, Vite :8091 on gateway 127.0.0.1:8090 at 9629120, a headless Chrome probe
+opening the Query view with the SQL in the address, recording /ws calls and HTTP reads, and reading the
+Answer header every 50 ms):
+
+| Query, scheme, width | Calls for the answer | Messages | Seen |
+|---|---|---|---|
+| `SELECT name, kind, signature FROM symbols ORDER BY name`, dark, 1440 | 1 `source_stream_query` over /ws, 0 `query` POSTs | 500 rows, 500 rows, done (13.7 KB, 14.5 KB, 100 B) | "running…", then 1,000 rows, the first 1,000 only, 45 ms |
+| the same, light 1440, dark 390, light 390 | 1 over /ws each | the same | 1,000 rows in 30 to 44 ms |
+| the same, socket off, StreamQuery answering 404 "no route matches the path" | `query/stream` once, then 1 POST `query` | one whole answer | 1,000 rows, 64 ms |
+| `SELECT path, name FROM symbols` (no such column) | 1 over /ws | one error with the QueryError detail | "Binder error at line 1, column 8", the caret and the editor's underline under `path` |
+
+One page load per run, no emails on the page, and no page errors (the 404 in the fallback run is the one the
+probe made). The one other `query` POST in each run is the schema load. `tsc` clean, 183 of 183 unit tests,
+keel-check exit 0.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -2941,3 +3001,4 @@ move into Settings.
 - 2026-11-24, chunk 39: Browse… beside the folder fields (Add repository and Add function) lists the server's folders through ListFolders (b00abe2): crumbs, Up, Home, a filter, hidden folders, Git marked, the keyboard, and a half-typed path opens its parent; the Add dialog lets only a repository be chosen. The crawl command under the Add form now follows the sync schedule (`--sync-every`). tsc clean, 168 of 168 tests, a 51-check probe in dark and light at 1440 and 390.
 - 2026-11-25, chunk 40: Play reads one TimeLapse (StreamTimeLapse over the tab's socket, SSE when it will not open) and applies each bucket's changes in the client: the tree, the listing, the City and the Overview redraw in place, the address never changes and nothing is read per stop; pausing lands on the frame's commit. File lenses keep the stop-to-stop Play; a gateway without the stream falls back to it. Arrow frames asked of ahto. tsc clean, 174 of 174 tests, a Chrome probe in dark and light at 1440 and 390.
 - 2026-11-25, chunk 41: the sync jobs (every page's status bar, the Repositories panel, the Sync pane) follow WatchSyncJobs and a function's Runs follow WatchRuns over the tab's socket, one copy of the reconnect logic (`src/watch.ts`) for these and WatchSnapshots; a sync or a run shows within a second with no timed read, and a gateway without the watches reads on the old timer. The gateway status still reads every 10 s until ahto has a watch for it.
+- 2026-11-25, chunk 42: the Query view shows its rows as StreamQuery sends them (one socket call, 500 rows a message, the count running in the Answer header), RunQuery on a lake without it, and a refused query still marks where DuckDB points; one copy of the parse-or-stop stream (`streamOf`) for watches, Play and the query. Next: StreamActivity, then the 400 one-by-one commit reads, then StreamHistory.

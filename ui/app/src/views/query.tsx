@@ -65,7 +65,7 @@ import {
   type Ref,
   type Schema,
 } from "../query-data.ts";
-import { runQuery, unserved } from "../source.ts";
+import { askQuery, runQuery, unserved, type QueryAnswer } from "../source.ts";
 import { num } from "./lenses.tsx";
 import { NotYet } from "./workbench.tsx";
 
@@ -100,9 +100,9 @@ function useSchema(): SchemaState {
 
 // ── running ─────────────────────────────────────────────────────────────────
 
-type Answer = Awaited<ReturnType<typeof runQuery>>;
-/** One run: the SQL as sent, and its answer or its failure; `fault` is where and why, when the lake said. */
-type Run = { busy: boolean; sql?: string; out?: Answer; error?: string; fault?: QueryFault; off?: boolean; ms?: number };
+/** One run: the SQL as sent, and its answer or its failure; `fault` is where and why, when the lake said. `live`
+ *  while this run's rows are arriving (StreamQuery); `out` is the last run's answer while a new one has none yet. */
+type Run = { busy: boolean; live?: boolean; sql?: string; out?: QueryAnswer; error?: string; fault?: QueryFault; off?: boolean; ms?: number };
 
 /** At most this many rows come back to the page; the SQL's own LIMIT may ask for fewer. */
 const ROWS = 1000;
@@ -116,12 +116,25 @@ function useRun() {
     ctl.current?.abort();
     const c = (ctl.current = new AbortController());
     const t0 = performance.now();
-    setRun((r) => ({ ...r, busy: true }));
-    runQuery(sql, ROWS, c.signal).then(
-      (out) => !c.signal.aborted && setRun({ busy: false, sql, out, ms: performance.now() - t0 }),
-      (e: unknown) =>
-        !c.signal.aborted &&
-        setRun({ busy: false, sql, off: unserved(e), error: e instanceof Error ? e.message : "failed", fault: e instanceof ApiError ? e.query : undefined }),
+    setRun((r) => ({ ...r, busy: true, live: false }));
+    // The rows so far are drawn at most once a frame, however fast the messages come.
+    let part: QueryAnswer | null = null;
+    let frame = 0;
+    const draw = () => {
+      frame = 0;
+      if (part && !c.signal.aborted) setRun({ busy: true, live: true, sql, out: part, ms: performance.now() - t0 });
+    };
+    c.signal.addEventListener("abort", () => cancelAnimationFrame(frame), { once: true });
+    askQuery(sql, ROWS, (a) => ((part = a), frame || (frame = requestAnimationFrame(draw))), c.signal).then(
+      (out) => {
+        cancelAnimationFrame(frame);
+        if (!c.signal.aborted) setRun({ busy: false, sql, out, ms: performance.now() - t0 });
+      },
+      (e: unknown) => {
+        cancelAnimationFrame(frame);
+        if (!c.signal.aborted)
+          setRun({ busy: false, sql, off: unserved(e), error: e instanceof Error ? e.message : "failed", fault: e instanceof ApiError ? e.query : undefined });
+      },
     );
   }, []);
   return [run, go] as const;
@@ -1263,7 +1276,9 @@ function Results({ run }: { run: Run }) {
       title="Answer"
       description={
         out && !run.error
-          ? `${num(rows.length)} ${rows.length === 1 ? "row" : "rows"}${out.truncated ? `, the first ${num(rows.length)} only` : ""} · ${Math.round(run.ms ?? 0)} ms${run.busy ? " · running…" : ""}`
+          ? run.live
+            ? `${num(rows.length)} ${rows.length === 1 ? "row" : "rows"} so far · ${Math.round(run.ms ?? 0)} ms · running…`
+            : `${num(rows.length)} ${rows.length === 1 ? "row" : "rows"}${out.truncated ? `, the first ${num(rows.length)} only` : ""} · ${Math.round(run.ms ?? 0)} ms${run.busy ? " · running…" : ""}`
           : run.busy
             ? "running…"
             : undefined
@@ -1273,10 +1288,12 @@ function Results({ run }: { run: Run }) {
         <Failure run={run} />
       ) : !out ? (
         <Note>{run.busy ? "Asking the lake…" : "Run the SQL to see its answer here."}</Note>
+      ) : !rows.length && run.live ? (
+        <Note>Asking the lake…</Note>
       ) : !rows.length ? (
         <Note>No rows answer this. Loosen a filter in WHERE, or join with LEFT JOIN.</Note>
       ) : (
-        <div className={cn("max-h-[60vh] overflow-auto transition-opacity", run.busy && "opacity-60")}>
+        <div className={cn("max-h-[60vh] overflow-auto transition-opacity", run.busy && !run.live && "opacity-60")}>
           <table className={GRID.table}>
             <thead className="bg-card sticky top-0 z-10 shadow-[inset_0_-1px_0_var(--border)]">
               <tr>

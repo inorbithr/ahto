@@ -2,9 +2,9 @@
 // the tab's stream (`stream` in api.ts: the /ws socket, or SSE), opened again after a drop with a growing wait,
 // and given up only when the gateway does not serve it, so the caller can read it another way. One copy of the
 // reconnect logic for every watch (it was WatchSnapshots' alone until chunk 41, 2026-11-25).
-import type { DescMessage, JsonValue, MessageShape } from "@bufbuild/protobuf";
+import type { DescMessage, MessageShape } from "@bufbuild/protobuf";
 import { useEffect, useRef, useState } from "react";
-import { parse, serverText, stream, unserved, type StreamSpec } from "./api.ts";
+import { serverText, streamOf, unserved, type StreamSpec } from "./api.ts";
 
 /** Opens one stream: `on` gets each message, `fail` is called once when it drops (with why, when known);
  *  returns its close. */
@@ -16,21 +16,7 @@ export type Connect<T> = (on: (m: T) => void, fail: (e?: unknown) => void) => ()
 export function connectWatch<D extends DescMessage>(spec: StreamSpec, schema: D): Connect<MessageShape<D>> {
   return (on, fail) => {
     const ctl = new AbortController();
-    let bad: unknown = null;
-    stream(
-      spec,
-      (m) => {
-        if (bad) return;
-        try {
-          on(parse(schema, m as JsonValue));
-        } catch (e) {
-          bad = e;
-          ctl.abort();
-          fail(e);
-        }
-      },
-      ctl.signal,
-    ).then(
+    streamOf(spec, schema, on, ctl.signal).then(
       () => !ctl.signal.aborted && fail(new Error("the stream ended")),
       (e: unknown) => !ctl.signal.aborted && fail(e),
     );

@@ -1429,11 +1429,12 @@ function Security({ here }: { here: At }) {
 /** The SQL designer (views/query.tsx) loads with the lens, so its editor stays out of the first page load. */
 const QueryDesigner = lazy(() => import("./query.tsx").then((m) => ({ default: m.QueryDesigner })));
 
-/** Ask the lake: SQL over its tables (RunQuery). Plain-language questions (views/search.tsx) open here with
- *  their SQL filled in; finding a file by its path is the finder's (⌘K or t), not this lens's. */
+/** Ask the lake: SQL over its tables, the rows shown as StreamQuery sends them (RunQuery on a lake without it).
+ *  Plain-language questions (views/search.tsx) open here with their SQL filled in; finding a file by its path
+ *  is the finder's (⌘K or t), not this lens's. */
 function Query({ here }: { here: At }) {
   return (
-    <Frame here={here} lens="Query" meta="RunQuery">
+    <Frame here={here} lens="Query" meta="StreamQuery">
       <Suspense fallback={<Note>Loading the SQL designer…</Note>}>
         <QueryDesigner />
       </Suspense>

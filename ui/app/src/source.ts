@@ -11,7 +11,7 @@
 // history page is the one exception that is not kept, since the lake indexes history after the commit.
 import { toJson, type DescMessage, type JsonValue, type MessageShape } from "@bufbuild/protobuf";
 import { ListValueSchema, timestampMs } from "@bufbuild/protobuf/wkt";
-import { API, call, callText, parse, stream, unserved } from "./api.ts";
+import { API, call, callText, parse, streamOf, unserved } from "./api.ts";
 import { backoffMs, connectWatch, keepOpen, type Connect as WatchConnect, type KeepOpen } from "./watch.ts";
 import { isCommitId } from "./code-route.ts";
 import type { FileStat } from "./workbench-data.ts";
@@ -48,6 +48,8 @@ import {
   ResolveResponseSchema,
   WatchSnapshotsResponseSchema,
   WatchSyncJobsResponseSchema,
+  StreamQueryResponseSchema,
+  type StreamQueryResponse,
   StreamTimeLapseResponseSchema,
   type StreamTimeLapseResponse,
   type GetCommitResponse,
@@ -388,32 +390,49 @@ export function streamTimeLapse(
   on: (m: StreamTimeLapseResponse) => void,
   signal: AbortSignal,
 ): Promise<void> {
-  const ctl = new AbortController();
-  const stop = () => ctl.abort();
-  signal.addEventListener("abort", stop, { once: true });
-  let bad: unknown = null;
   // The same request both ways: the SSE fallback reads the query, the tab's socket the body.
   const q = { repo, commit, bucket };
-  return stream(
-    { rpc: "source_stream_time_lapse", path: address("timelapse/stream", q), body: q },
-    (m) => {
-      if (bad) return;
-      try {
-        on(parse(StreamTimeLapseResponseSchema, m as JsonValue));
-      } catch (e) {
-        bad = e;
-        ctl.abort();
-      }
-    },
-    ctl.signal,
-  )
-    .catch((e: unknown) => {
-      if (!bad) throw e;
-    })
-    .then(() => {
-      if (bad) throw bad instanceof Error ? bad : new Error(String(bad));
-    })
-    .finally(() => signal.removeEventListener("abort", stop));
+  return streamOf({ rpc: "source_stream_time_lapse", path: address("timelapse/stream", q), body: q }, StreamTimeLapseResponseSchema, on, signal);
+}
+
+/** A query's answer as it grows: the columns, the rows so far, and on the last message whether the limit cut
+ *  it (`truncated`) and that it is whole (`done`). */
+export type QueryAnswer = { columns: string[]; rows: JsonValue[][]; truncated: boolean; done: boolean };
+
+/** One StreamQuery message added to the answer so far (null before the first). Pure; a new answer each time. */
+export function foldQuery(a: QueryAnswer | null, m: StreamQueryResponse): QueryAnswer {
+  const rows = m.rows.map((l) => toJson(ListValueSchema, l) as JsonValue[]);
+  return {
+    columns: m.columns.length ? m.columns : (a?.columns ?? []),
+    rows: a ? a.rows.concat(rows) : rows,
+    truncated: m.truncated,
+    done: m.done,
+  };
+}
+
+/** When the lake last said it does not serve StreamQuery: until then RunQuery answers, asked again a minute later. */
+let queryStreamUnservedAt = 0;
+
+/** One read-only SELECT or WITH, its rows as DuckDB reads them (StreamQuery over the tab's stream): `on` hears the
+ *  answer so far after each message; resolves with the whole one. A lake without StreamQuery answers through
+ *  RunQuery, all at once. Fails as RunQuery does (an ApiError with the QueryFault when the lake says where). */
+export async function askQuery(sql: string, limit: number, on: (a: QueryAnswer) => void, signal: AbortSignal): Promise<QueryAnswer> {
+  if (Date.now() - queryStreamUnservedAt > SEARCH_RETRY_MS) {
+    let a: QueryAnswer | null = null;
+    // The SSE fallback carries the SQL in its query, as the route takes it; the socket sends it in the body.
+    const q = { sql, limit };
+    try {
+      await streamOf({ rpc: "source_stream_query", path: address("query/stream", q), body: q }, StreamQueryResponseSchema, (m) => on((a = foldQuery(a, m))), signal);
+      if (!a) throw new Error("the query stream ended before its first message");
+      return a;
+    } catch (e) {
+      if (a || !unserved(e)) throw e;
+      queryStreamUnservedAt = Date.now();
+    }
+  }
+  const whole = { ...(await runQuery(sql, limit, signal)), done: true };
+  on(whole);
+  return whole;
 }
 
 export { backoffMs };

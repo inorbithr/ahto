@@ -2,7 +2,7 @@
 // gateway's own: GET /healthz and GET /readyz (src/protocol/http.go), and the base service's REST routes
 // GET /v1/base/info and GET /v1/base/services (proto/ahto/base/v1/base.proto). `call` and `useLoad` follow
 // eye's (ui/app/src/api.ts, 2026-11-23), cut down: no live topics, only an optional poll.
-import { fromJson, type DescMessage, type JsonValue } from "@bufbuild/protobuf";
+import { fromJson, type DescMessage, type JsonValue, type MessageShape } from "@bufbuild/protobuf";
 import { useEffect, useRef, useState } from "react";
 
 export const API = "/api";
@@ -481,6 +481,41 @@ export async function stream(spec: StreamSpec, on: (m: unknown) => void, signal?
   }
   via?.("sse");
   return streamSSE(spec, on, signal);
+}
+
+/** `stream`, each message parsed with `schema`. A message that does not parse ends the stream with that error,
+ *  since a missed message would leave every later one wrong (a time-lapse frame, a watch's change, query rows). */
+export function streamOf<D extends DescMessage>(
+  spec: StreamSpec,
+  schema: D,
+  on: (m: MessageShape<D>) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  const ctl = new AbortController();
+  const stop = () => ctl.abort();
+  if (signal.aborted) ctl.abort();
+  else signal.addEventListener("abort", stop, { once: true });
+  let bad: unknown = null;
+  return stream(
+    spec,
+    (m) => {
+      if (bad) return;
+      try {
+        on(parse(schema, m as JsonValue));
+      } catch (e) {
+        bad = e;
+        ctl.abort();
+      }
+    },
+    ctl.signal,
+  )
+    .catch((e: unknown) => {
+      if (!bad) throw e;
+    })
+    .then(() => {
+      if (bad) throw bad instanceof Error ? bad : new Error(String(bad));
+    })
+    .finally(() => signal.removeEventListener("abort", stop));
 }
 
 /** A load that grows as its stream arrives: `run` adds to the state with `add`; the page redraws at most once
