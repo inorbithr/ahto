@@ -6,6 +6,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -115,7 +116,7 @@ func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sour
 	if err != nil {
 		return nil, grpcError(err)
 	}
-	k := "Search\x00" + string(key)
+	k := "Search\x00" + strconv.FormatBool(s.public.Load()) + "\x00" + string(key)
 	if v, ok := st.cache.get(k); ok {
 		return v.(*sourcev1.SearchResponse), nil
 	}
@@ -214,6 +215,7 @@ func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo
 
 // searchPart fills p with what p.kind finds in r's head.
 func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head git.OID, words []string, m *codeMatcher, limit int, p *part) error {
+	hide := s.public.Load()
 	name, commit := r.Row.DisplayName, string(head)
 	add := func(rank int, pos int64, hit *sourcev1.SearchHit) {
 		hit.Repo, hit.Commit = name, commit
@@ -253,7 +255,7 @@ func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head 
 				ts = *h.AuthorTS
 			}
 			add(h.Rank, -ts, &sourcev1.SearchHit{Hit: &sourcev1.SearchHit_CommitHit{CommitHit: &sourcev1.CommitHit{
-				Oid: h.OID, Subject: deref(h.Subject), AuthorName: deref(h.Author), AuthorTime: unixTime(h.AuthorTS)}}})
+				Oid: h.OID, Subject: hidden(deref(h.Subject), hide), AuthorName: hidden(deref(h.Author), hide), AuthorTime: unixTime(h.AuthorTS)}}})
 		}
 	case sourcev1.SearchKind_SEARCH_KIND_PERSON:
 		hits, total, err := r.SearchPeople(ctx, head, words, limit)
@@ -263,7 +265,7 @@ func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head 
 		p.total = total
 		for i, h := range hits {
 			add(h.Rank, int64(i), &sourcev1.SearchHit{Hit: &sourcev1.SearchHit_Person{Person: &sourcev1.PersonHit{
-				Name: h.Name, Commits: h.Commits, LastTime: unixTime(h.LastTS)}}})
+				Name: hidden(h.Name, hide), Commits: h.Commits, LastTime: unixTime(h.LastTS)}}})
 		}
 	case sourcev1.SearchKind_SEARCH_KIND_CODE:
 		lines, more, short, err := s.grep(ctx, st, r, head, words)

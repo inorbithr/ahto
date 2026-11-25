@@ -306,11 +306,12 @@ func treeEntry(e query.Entry, hide bool) *sourcev1.TreeEntry {
 }
 
 // The helpers below take hide, public mode: an email address never leaves the gateway
-// then. A signature or an owner has no email, and a message or a subject has each
-// address replaced by query.HiddenEmail (study 0007, 2026-11-24).
+// then. A signature or an owner has no email, and a message, a subject or a name has
+// each address replaced by query.HiddenEmail (study 0007, 2026-11-24): some authors put
+// their address in the name field, and git keeps it (2026-11-25).
 
 func commitSummary(c *query.CommitSummary, hide bool) *sourcev1.CommitSummary {
-	out := &sourcev1.CommitSummary{Commit: c.Commit, Author: deref(c.Author), Subject: hidden(deref(c.Subject), hide)}
+	out := &sourcev1.CommitSummary{Commit: c.Commit, Author: hidden(deref(c.Author), hide), Subject: hidden(deref(c.Subject), hide)}
 	if c.AuthorTS != nil {
 		out.AuthorTime = timestamppb.New(time.Unix(*c.AuthorTS, 0))
 	}
@@ -318,7 +319,7 @@ func commitSummary(c *query.CommitSummary, hide bool) *sourcev1.CommitSummary {
 }
 
 func signature(sig query.Signature, hide bool) *sourcev1.Signature {
-	out := &sourcev1.Signature{Name: deref(sig.Name)}
+	out := &sourcev1.Signature{Name: hidden(deref(sig.Name), hide)}
 	if !hide {
 		out.Email = deref(sig.Email)
 	}

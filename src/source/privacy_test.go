@@ -21,12 +21,19 @@ func TestPublicHidesEmails(t *testing.T) {
 		t.Fatal(err)
 	}
 	gittest.Git(t, w, "commit", "-q", "-am", "net: trim\n\nSigned-off-by: Di <di@signoff.example>", "--author", "Di <di@signoff.example>")
+	// Some authors put an address in the name field too, and git keeps it (2026-11-25).
+	if err := os.WriteFile(filepath.Join(w, "net", "openConn.go"), []byte("package net\n\nvar x = 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, w, "commit", "-q", "-am", "net: tidy for namemail@inname.example", "--author", "namemail@inname.example <nm@inname.example>")
 	f := serve(t, w)
 	var repos sourcev1.ListRepositoriesResponse
 	f.rest(t, "/v1/source/repositories", nil, &repos)
 	repo := repos.GetRepositories()[0].GetId()
 	head := gittest.Git(t, w, "rev-parse", "HEAD")
+	di := gittest.Git(t, w, "rev-parse", "HEAD~1")
 	routes := []string{
+		"/v1/source/commit?" + url.Values{"repo": {repo}, "commit": {di}}.Encode(),
 		"/v1/source/commit?" + url.Values{"repo": {repo}, "commit": {head}}.Encode(),
 		"/v1/source/history?" + url.Values{"repo": {repo}, "commit": {head}}.Encode(),
 		"/v1/source/history/stream?" + url.Values{"repo": {repo}, "commit": {head}}.Encode(),
@@ -38,9 +45,11 @@ func TestPublicHidesEmails(t *testing.T) {
 		"/v1/source/authors?" + url.Values{"repo": {repo}, "commit": {head}}.Encode(),
 		"/v1/source/upkeep?" + url.Values{"repo": {repo}, "commit": {head}}.Encode(),
 		"/v1/source/blame?" + url.Values{"repo": {repo}, "commit": {head}, "path": {"net/reconnect.go"}}.Encode(),
+		"/v1/source/search?" + url.Values{"text": {"tidy"}}.Encode(),
+		"/v1/source/search?" + url.Values{"text": {"namemail"}}.Encode(),
 		"/v1/source/query/stream?" + url.Values{"sql": {"SELECT * FROM commits"}}.Encode(),
 	}
-	leaks := []string{"secretmail", "hiddenhost", "signoff.example"}
+	leaks := []string{"secretmail", "hiddenhost", "signoff.example", "inname.example"}
 	get := func(route string) string {
 		t.Helper()
 		resp, body := f.get(t, route)
