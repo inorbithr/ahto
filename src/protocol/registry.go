@@ -54,6 +54,9 @@ type Options struct {
 	Surfaces []Surface
 	// Public is the program's public mode, which GetInfo reports.
 	Public bool
+	// Binary are the rpcs that also answer in a binary format on the WebSocket surface,
+	// for a call frame that asks for it (binary.go).
+	Binary []Binary
 }
 
 // Local is one gRPC service that runs in this process, with no port.

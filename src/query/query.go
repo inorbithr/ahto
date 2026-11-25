@@ -178,6 +178,36 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 
 // view is the CREATE VIEW statement of table t over files.
 func view(t, dir string, files []string, removed []string, raw bool) (string, error) {
+	if len(files) == 0 {
+		src, err := relation(t, dir, nil, false)
+		return fmt.Sprintf("CREATE VIEW %s AS SELECT * FROM %s", duckdb.QuoteName(t), src), err
+	}
+	sel, place := "*", false
+	lt, isLatest := latest[t]
+	isLatest = isLatest && !raw
+	if isLatest && lt.order == "" {
+		sel, place, lt.order = "* EXCLUDE (filename, file_row_number)", true, "filename DESC, file_row_number DESC"
+	}
+	src, err := relation(t, dir, files, place)
+	if err != nil {
+		return "", err
+	}
+	stmt := fmt.Sprintf("CREATE VIEW %s AS SELECT %s FROM %s", duckdb.QuoteName(t), sel, src)
+	if len(removed) > 0 && slices.Contains(repoTables, t) {
+		stmt += " WHERE repo_id NOT IN (" + strings.Join(removed, ", ") + ")"
+	}
+	if isLatest {
+		stmt += fmt.Sprintf(" QUALIFY row_number() OVER (PARTITION BY %s ORDER BY %s) = 1", lt.key, lt.order)
+	}
+	return stmt, nil
+}
+
+// relation is the rows of table t in files (paths relative to the lake directory dir) as
+// a parenthesised select, with place as readParquet has it. A column added to the schema
+// after these files were written (file_versions.role) is in none of them; the empty typed
+// select gives it, as NULL, so every column of the schema is always there. With no files
+// it is that empty select alone.
+func relation(t, dir string, files []string, place bool) (string, error) {
 	cols, err := lake.Columns(t)
 	if err != nil {
 		return "", err
@@ -188,28 +218,9 @@ func view(t, dir string, files []string, removed []string, raw bool) (string, er
 	}
 	empty := "SELECT " + strings.Join(typed, ", ") + " WHERE false"
 	if len(files) == 0 {
-		return fmt.Sprintf("CREATE VIEW %s AS %s", duckdb.QuoteName(t), empty), nil
+		return "(" + empty + ")", nil
 	}
-	src := readParquet(dir, files, false)
-	sel := "*"
-	lt, isLatest := latest[t]
-	isLatest = isLatest && !raw
-	if isLatest && lt.order == "" {
-		src = readParquet(dir, files, true)
-		sel, lt.order = "* EXCLUDE (filename, file_row_number)", "filename DESC, file_row_number DESC"
-	}
-	// A column added to the schema after these files were written (file_versions.role)
-	// is in none of them; the empty typed select gives it, as NULL, so every column of
-	// the schema is always in the view.
-	src = fmt.Sprintf("(SELECT * FROM %s UNION ALL BY NAME %s)", src, empty)
-	stmt := fmt.Sprintf("CREATE VIEW %s AS SELECT %s FROM %s", duckdb.QuoteName(t), sel, src)
-	if len(removed) > 0 && slices.Contains(repoTables, t) {
-		stmt += " WHERE repo_id NOT IN (" + strings.Join(removed, ", ") + ")"
-	}
-	if isLatest {
-		stmt += fmt.Sprintf(" QUALIFY row_number() OVER (PARTITION BY %s ORDER BY %s) = 1", lt.key, lt.order)
-	}
-	return stmt, nil
+	return fmt.Sprintf("(SELECT * FROM %s UNION ALL BY NAME %s)", readParquet(dir, files, place), empty), nil
 }
 
 // readParquet is the read_parquet call over files, paths relative to the lake directory

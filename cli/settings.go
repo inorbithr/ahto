@@ -104,6 +104,7 @@ func gateway(ctx context.Context, cmd *ucli.Command) (g *protocol.Gateway, start
 		Public:      cfg.Public,
 		Local:       local,
 		Surfaces:    append(src.Surfaces(), fns.Surfaces()...),
+		Binary:      src.Binaries(),
 	})
 	if err != nil {
 		closeBack()

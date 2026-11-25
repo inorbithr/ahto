@@ -1,13 +1,17 @@
 package source
 
 import (
+	"context"
+	"fmt"
 	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/0x19/ahto/src/git"
 	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
 	"github.com/0x19/ahto/src/query"
 )
@@ -109,7 +113,7 @@ func (s *Server) StreamHistory(req *sourcev1.StreamHistoryRequest, stream grpc.S
 		for i := range commits {
 			ids[i] = commits[i].Commit
 		}
-		counts, err := r.ChangeCounts(ctx, ids)
+		counts, err := r.ChangeCounts(ctx, ids, req.GetPaths(), req.GetPath())
 		if err != nil {
 			return grpcError(err)
 		}
@@ -117,7 +121,7 @@ func (s *Server) StreamHistory(req *sourcev1.StreamHistoryRequest, stream grpc.S
 		for i := range commits {
 			n := counts[commits[i].Commit]
 			msg.Commits = append(msg.Commits, &sourcev1.HistoryCommit{Commit: commitSummary(&commits[i], hide),
-				Changed: n.Changed, Added: n.Added, Deleted: n.Deleted})
+				Changed: n.Changed, Added: n.Added, Deleted: n.Deleted, Paths: n.Paths, PathsCut: n.Cut})
 		}
 		sent += int64(len(commits))
 		msg.Sent = sent
@@ -135,63 +139,158 @@ func (s *Server) StreamHistory(req *sourcev1.StreamHistoryRequest, stream grpc.S
 // in parts. A variable so a test can make parts small.
 var lapsePart = 2000
 
-// StreamTimeLapse streams the time-lapse of a path: one frame per bucket, oldest first,
-// each with what the bucket changed.
-func (s *Server) StreamTimeLapse(req *sourcev1.StreamTimeLapseRequest, stream grpc.ServerStreamingServer[sourcev1.StreamTimeLapseResponse]) error {
-	part := lapsePart
+// lapseFirst is how many frames StreamTimeLapse reads before the rest, so the first
+// frames of a long history arrive before the rest is read. A variable for the tests.
+var lapseFirst int64 = 16
+
+// lapseEntries is how many whole time-lapses a state keeps, and lapseKept the most
+// changes one may hold to be kept (golang/go by month has 166,281, 2026-11-25).
+const (
+	lapseEntries = 16
+	lapseKept    = 1_000_000
+)
+
+// lapseCall is what both answers of a time-lapse need, StreamTimeLapse and its Arrow
+// form (lapse_arrow.go): the state, the repository, the arguments and the key of the
+// answer in st.lapses. release gives back the state.
+type lapseCall struct {
+	st      *state
+	release func()
+	r       *query.Repo
+	commit  git.OID
+	rg      query.Range
+	key     string
+}
+
+// lapseCall reads req for an answer in format. from_commit becomes the start of the
+// window, the author time of that commit.
+func (s *Server) lapseCall(ctx context.Context, req *sourcev1.StreamTimeLapseRequest, format string) (*lapseCall, error) {
 	commit, err := commitArg(req.GetCommit())
 	if err != nil {
-		return err
+		return nil, err
 	}
 	rg, err := rangeArg(req.GetSince(), req.GetUntil())
 	if err != nil {
-		return err
+		return nil, err
 	}
-	ctx := stream.Context()
+	var from git.OID
+	if req.GetFromCommit() != "" {
+		if req.GetSince() != nil {
+			return nil, status.Error(codes.InvalidArgument, "from_commit and since both start the window; give one")
+		}
+		if from, err = commitArg(req.GetFromCommit()); err != nil {
+			return nil, err
+		}
+	}
+	key, err := proto.MarshalOptions{Deterministic: true}.Marshal(req)
+	if err != nil {
+		return nil, grpcError(err)
+	}
 	st, release, err := s.acquire(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer release()
 	r, err := st.repo(req.GetRepo())
+	if err == nil && from != "" {
+		var c query.Commit
+		if c, err = r.Commit(ctx, from); err != nil {
+			err = grpcError(err)
+		} else if c.Author.TS == nil {
+			err = status.Errorf(codes.InvalidArgument, "from_commit %s has no author time", from)
+		} else {
+			rg.Since = time.Unix(*c.Author.TS, 0)
+		}
+	}
+	if err != nil {
+		release()
+		return nil, err
+	}
+	// lapsePart and lapseFirst are in the key only for the tests, which change them.
+	k := fmt.Sprint(format, "\x00", r.Row.RepoID, "\x00", lapsePart, "\x00", lapseFirst, "\x00", string(key))
+	return &lapseCall{st: st, release: release, r: r, commit: commit, rg: rg, key: k}, nil
+}
+
+// StreamTimeLapse streams the time-lapse of a path: one frame per bucket, oldest first,
+// each with what the bucket changed. It reads the first lapseFirst frames, then the rest;
+// a time-lapse sent once is kept and sent again from memory for the same manifest.
+func (s *Server) StreamTimeLapse(req *sourcev1.StreamTimeLapseRequest, stream grpc.ServerStreamingServer[sourcev1.StreamTimeLapseResponse]) error {
+	part := lapsePart
+	ctx := stream.Context()
+	lc, err := s.lapseCall(ctx, req, "json")
 	if err != nil {
 		return err
 	}
-	// msg is the part being filled; it is sent when full, or when the next row starts a
-	// new frame (then with frame_end set).
+	defer lc.release()
+	st, r, commit, rg, k := lc.st, lc.r, lc.commit, lc.rg, lc.key
+	if v, ok := st.lapses.get(k); ok {
+		for _, msg := range v.([]*sourcev1.StreamTimeLapseResponse) {
+			if err := stream.Send(msg); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	// msg is the part being filled; it is sent when full, at the end of its frame (then
+	// with frame_end set) or at the end. sent keeps every message for the cache.
 	var msg *sourcev1.StreamTimeLapseResponse
-	send := func(end bool) error {
-		msg.FrameEnd = end
+	var sent []*sourcev1.StreamTimeLapseResponse
+	changes := 0
+	send := func(end, done bool) error {
+		msg.FrameEnd, msg.Done = end, done
 		if err := stream.Send(msg); err != nil {
 			return err
 		}
+		if changes <= lapseKept {
+			sent = append(sent, msg)
+		}
+		msg = nil
 		return s.ctx.Err()
 	}
-	err = r.EachTimeLapse(ctx, commit, req.GetPath(), req.GetBucket(), rg, func(row query.TimeLapseRow) error {
-		if msg != nil && (msg.Frame != row.Frame || len(msg.Changes) == part) {
-			if err := send(msg.Frame != row.Frame); err != nil {
-				return err
+	var frames int64
+	each := func(fr query.Frames) error {
+		return r.EachTimeLapse(ctx, commit, req.GetPath(), req.GetBucket(), rg, fr, func(row query.TimeLapseRow) error {
+			frames = row.Frames
+			if msg != nil && (msg.Frame != row.Frame || len(msg.Changes) == part) {
+				if err := send(msg.Frame != row.Frame, false); err != nil {
+					return err
+				}
 			}
-			msg = nil
-		}
-		if msg == nil {
-			msg = &sourcev1.StreamTimeLapseResponse{Start: timestamppb.New(time.Unix(row.Start, 0)), Commit: row.Commit,
-				Commits: row.Commits, Authors: row.Authors, Frame: row.Frame, Frames: row.Frames, Changes: []*sourcev1.TimeLapseChange{}}
-		}
-		if c := row.Change; c != nil {
-			msg.Changes = append(msg.Changes, &sourcev1.TimeLapseChange{Path: c.Path, Status: c.Status, Size: c.Size,
-				Lines: c.Lines, Language: c.Language, Role: c.Role})
-		}
-		return nil
-	})
-	if err != nil {
+			if msg == nil {
+				msg = &sourcev1.StreamTimeLapseResponse{Start: timestamppb.New(time.Unix(row.Start, 0)), Commit: row.Commit,
+					Commits: row.Commits, Authors: row.Authors, Frame: row.Frame, Frames: row.Frames, Changes: []*sourcev1.TimeLapseChange{}}
+			}
+			if c := row.Change; c != nil {
+				changes++
+				msg.Changes = append(msg.Changes, &sourcev1.TimeLapseChange{Path: c.Path, Status: c.Status, Size: c.Size,
+					Lines: c.Lines, Language: c.Language, Role: c.Role})
+			}
+			return nil
+		})
+	}
+	if err := each(query.Frames{Last: lapseFirst}); err != nil {
 		return grpcError(err)
 	}
-	if msg == nil {
-		return stream.Send(&sourcev1.StreamTimeLapseResponse{Done: true})
+	if frames > lapseFirst {
+		// The first window ends at a frame's end, so its last frame goes out now.
+		if err := send(true, false); err != nil {
+			return err
+		}
+		if err := each(query.Frames{First: lapseFirst + 1}); err != nil {
+			return grpcError(err)
+		}
 	}
-	msg.Done = true
-	return send(true)
+	if msg == nil {
+		msg = &sourcev1.StreamTimeLapseResponse{}
+		if err := send(false, true); err != nil {
+			return err
+		}
+	} else if err := send(true, true); err != nil {
+		return err
+	}
+	if changes <= lapseKept {
+		st.lapses.add(k, sent)
+	}
+	return nil
 }
 
 // maxActivityPaths is the most paths one StreamActivity asks for.

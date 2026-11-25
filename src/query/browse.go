@@ -59,6 +59,11 @@ type Repo struct {
 	mu     sync.Mutex
 	first  map[string]string // commit to first parent, loaded on the first walk
 	chains []*chain
+
+	// own is the relation of the repository's own rows of changes, found on first use
+	// (scope.go).
+	ownMu sync.Mutex
+	own   map[string]string
 }
 
 // chain is a first-parent chain held in the engine's fp_chain table: oids[0] is its head
@@ -319,11 +324,20 @@ func (r *Repo) History(ctx context.Context, head git.OID, path, after string, li
 // lists them, and how many of those it added and deleted.
 type ChangeCount struct {
 	Changed, Added, Deleted int64
+	// Paths are the changed paths under the path ChangeCounts was given, sorted, at
+	// most ChangePaths when it was asked for them; Cut says there were more.
+	Paths []string
+	Cut   bool
 }
 
+// ChangePaths is the most paths a ChangeCount carries. A variable for the tests.
+var ChangePaths = 1000
+
 // ChangeCounts is the ChangeCount of each of commits that the lake holds changes for.
-// changes is sorted by commit, so this reads only the row groups of those commits.
-func (r *Repo) ChangeCounts(ctx context.Context, commits []string) (map[string]ChangeCount, error) {
+// changes is sorted by commit, so this reads only the row groups of those commits. With
+// paths, each count also has the paths it changed under under (a file or a directory, the
+// root when empty).
+func (r *Repo) ChangeCounts(ctx context.Context, commits []string, paths bool, under string) (map[string]ChangeCount, error) {
 	out := make(map[string]ChangeCount, len(commits))
 	if len(commits) == 0 {
 		return out, nil
@@ -332,11 +346,26 @@ func (r *Repo) ChangeCounts(ctx context.Context, commits []string) (map[string]C
 	for i, c := range commits {
 		args[i] = c
 	}
-	q := `SELECT commit_oid, count(*), count(*) FILTER (WHERE status = 'A'), count(*) FILTER (WHERE status = 'D')
+	list := ", NULL, 0"
+	if paths {
+		cond, condArgs := pathFilter("path", under)
+		list = ", list_slice(list(DISTINCT path ORDER BY path) FILTER (WHERE path IS NOT NULL AND " + cond + "), 1, ?)" +
+			", count(DISTINCT path) FILTER (WHERE path IS NOT NULL AND " + cond + ")"
+		args = append(append(append(condArgs, ChangePaths), condArgs...), args...)
+	}
+	q := `SELECT commit_oid, count(*), count(*) FILTER (WHERE status = 'A'), count(*) FILTER (WHERE status = 'D')` + list + `
 FROM (SELECT DISTINCT commit_oid, status, path, path_raw FROM changes WHERE commit_oid IN (?` + strings.Repeat(", ?", len(commits)-1) + `))
 GROUP BY commit_oid`
 	err := r.e.Each(ctx, q, args, func(row []any) error {
-		out[row[0].(string)] = ChangeCount{Changed: row[1].(int64), Added: row[2].(int64), Deleted: row[3].(int64)}
+		n := ChangeCount{Changed: row[1].(int64), Added: row[2].(int64), Deleted: row[3].(int64)}
+		if l, ok := row[4].([]any); ok {
+			n.Paths = make([]string, 0, len(l))
+			for _, p := range l {
+				n.Paths = append(n.Paths, p.(string))
+			}
+			n.Cut = row[5].(int64) > int64(len(l))
+		}
+		out[row[0].(string)] = n
 		return nil
 	})
 	return out, err

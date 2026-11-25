@@ -12,6 +12,7 @@ import (
 	"github.com/0x19/ahto/src/adapters/arrow"
 	"github.com/0x19/ahto/src/adapters/duckdb"
 	"github.com/0x19/ahto/src/git"
+	"github.com/0x19/ahto/src/lake"
 )
 
 // The bulk questions of atlas/rfc/0005, chunk 2: find a file in a tree and the activity
@@ -176,19 +177,30 @@ func (r *Repo) Activity(ctx context.Context, head git.OID, path, bucket string, 
 // last change (M or T). A path added and deleted inside one bucket is left out. size,
 // lines, language and role are those of the blob at the bucket's end, as StatsQuery
 // gives them; a deleted path has only a role, from its path.
-func (r *Repo) TimeLapseQuery(ctx context.Context, head git.OID, path, bucket string, rg Range) (Named, error) {
+func (r *Repo) TimeLapseQuery(ctx context.Context, head git.OID, path, bucket string, rg Range, fr Frames) (Named, error) {
 	t, args, release, err := r.bucketed(ctx, head, path, bucket, rg)
 	if err != nil {
+		return Named{}, err
+	}
+	changes, err := r.ownRows(ctx, lake.TableChanges)
+	if err != nil {
+		release()
 		return Named{}, err
 	}
 	path, _ = cleanPath(path)
 	cond, cargs := pathFilter("path", path)
 	// c drops the rows the lake holds twice; a commit changes a path once against its
-	// first parent, so first and last are well defined per bucket.
+	// first parent, so first and last are well defined per bucket. c, b and v read only the
+	// rows of the commits in t and the blobs in y: without the IN filters DuckDB reads and
+	// deduplicates every changes row of every repository first (6.3 s against 1.3 s for
+	// golang/go by month, measured 2026-11-24), and c reads only the repository's own lake
+	// files (scope.go). p is the frames asked for; frame and frames count all of them.
 	q := `WITH t AS (` + t + `),
 s AS (SELECT start, arg_min(commit_oid, pos) AS commit, count(*) AS commits, count(DISTINCT author_email) AS authors,
   row_number() OVER (ORDER BY start) AS frame, count(*) OVER () AS frames FROM t GROUP BY start),
-c AS (SELECT DISTINCT commit_oid, status, path, new_oid, new_mode FROM changes WHERE path IS NOT NULL AND ` + cond + `),
+p AS (SELECT * FROM s WHERE frame >= ? AND (? = 0 OR frame <= ?)),
+c AS (SELECT DISTINCT commit_oid, status, path, new_oid, new_mode FROM ` + changes + ` ch
+  WHERE commit_oid IN (SELECT commit_oid FROM t WHERE start IN (SELECT start FROM p)) AND path IS NOT NULL AND ` + cond + `),
 x AS (SELECT t.start, c.path, arg_max(c.status, t.pos) AS first, arg_min(c.status, t.pos) AS last,
   arg_min(c.new_oid, t.pos) AS oid, arg_min(c.new_mode, t.pos) AS mode
   FROM c JOIN t ON t.commit_oid = c.commit_oid GROUP BY t.start, c.path),
@@ -199,11 +211,19 @@ SELECT DISTINCT ON (s.start, y.path) s.start, s.commit, s.commits, s.authors, s.
   y.path, y.status, b.size, b.line_count, v.language,
   CASE WHEN y.status = 'D' THEN file_role(y.path, '', false)
     WHEN y.mode <> '160000' THEN coalesce(v.role, file_role(y.path, coalesce(v.language, ''), coalesce(v.is_generated, false))) END
-FROM s LEFT JOIN y ON y.start = s.start
-LEFT JOIN blobs b ON y.status <> 'D' AND y.mode <> '160000' AND b.blob_oid = y.oid
-LEFT JOIN file_versions v ON y.status <> 'D' AND v.path = y.path AND v.blob_oid = y.oid AND v.mode = y.mode
+FROM p s LEFT JOIN y ON y.start = s.start
+LEFT JOIN (SELECT * FROM blobs WHERE blob_oid IN (SELECT oid FROM y)) b ON y.status <> 'D' AND y.mode <> '160000' AND b.blob_oid = y.oid
+LEFT JOIN (SELECT * FROM file_versions WHERE blob_oid IN (SELECT oid FROM y)) v ON y.status <> 'D' AND v.path = y.path AND v.blob_oid = y.oid AND v.mode = y.mode
 ORDER BY s.start, y.path`
+	args = append(args, max(fr.First, 1), fr.Last, fr.Last)
 	return Named{SQL: q, Args: append(args, cargs...), Release: release}, nil
+}
+
+// Frames is the frames of a time-lapse to read, First to Last, counted from 1. A zero
+// First is 1 and a zero Last is the last frame. A window of frames reads the changes of
+// its buckets only, so the first frames of a long history arrive before the rest is read.
+type Frames struct {
+	First, Last int64
 }
 
 // TimeLapseRow is a row of TimeLapseQuery.
@@ -223,8 +243,8 @@ type LapseChange struct {
 }
 
 // EachTimeLapse hands fn the rows of TimeLapseQuery one at a time, in its order.
-func (r *Repo) EachTimeLapse(ctx context.Context, head git.OID, path, bucket string, rg Range, fn func(TimeLapseRow) error) error {
-	n, err := r.TimeLapseQuery(ctx, head, path, bucket, rg)
+func (r *Repo) EachTimeLapse(ctx context.Context, head git.OID, path, bucket string, rg Range, fr Frames, fn func(TimeLapseRow) error) error {
+	n, err := r.TimeLapseQuery(ctx, head, path, bucket, rg, fr)
 	if err != nil {
 		return err
 	}

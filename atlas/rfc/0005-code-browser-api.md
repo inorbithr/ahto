@@ -1632,3 +1632,137 @@ Tests (all pass, 2026-11-24, `CGO_ENABLED=1 go test -tags duckdb_arrow ./src/...
 - `TestProtocolSection` lists the three new tools.
 
 Not built: a watch for the repository list (the UI reads it with WatchSnapshots).
+
+## Arrow on /ws for the time-lapse, and from_commit (built 2026-11-25)
+
+Asked (owner through the UI session, 2026-11-24, "speak with ahto about arrow or however
+we can do it to be really really fast"): the golang/go month time-lapse took 6.7 s. The
+UI session asked to measure where the time goes (query, encode, wire, bytes), with goals
+of a first frame under 150 ms, every frame under 1 s on the server and a few MB on the
+wire; a binary Arrow answer on /ws, opt-in per call, with JSON kept for SSE, REST and MCP;
+a start for the range by commit; and whether a better route than Arrow exists.
+
+Found:
+
+- golang/go month on the demo server, 2026-11-25, before: 6.3 s of SQL, then 18,987,892
+  bytes of JSON in 234 messages (2,267,276 gzipped). The SQL was the cost, not the encode.
+- The views span every repository's lake files and `changes` is sorted by commit_oid, a
+  hash, so Parquet min and max never skip a file: one 2,000-row window of golang/go read
+  1.4 GB of other repositories' changes (2026-11-24).
+- Narrowing `changes` to the files that hold a commit of the repository is the gain.
+  Narrowing commits as well left a 16-frame window at 319 ms against 310 ms, and blobs and
+  file_versions sit in 12 and 13 of 17 files, so only `changes` is narrowed.
+- arrow-go's `array.String.Value` returns a string that points into the batch's memory.
+  The bucket's commit id outlived its batch and came out as garbage, then as "contains
+  invalid UTF-8" in the proto encoder. Whatever outlives a batch takes `strings.Clone`.
+
+Decided and built:
+
+- `format` is a field of the WebSocket call frame (`{type:"call", id, rpc, format, body}`),
+  not of the request body, so the request message stays the same on every surface. No
+  format or `"json"` is the rpc's own answer; a format the rpc lacks is InvalidArgument.
+  A program gives binary answers with `protocol.Options.Binary` (`src/protocol/binary.go`):
+  the rpc, the format name and a Serve function that writes bytes and sends messages.
+- A binary frame is `[u16 big-endian length of id][id, UTF-8][bytes]`; `Flush` sends what
+  was written as one frame, `Send` flushes first and then sends a JSON data frame, so the
+  order is kept. The call ends with the usual end frame and logs as a relayed call does,
+  with the format.
+- The time-lapse in Arrow (`src/source/lapse_arrow.go`): each bucket is a JSON data frame,
+  a StreamTimeLapseResponse with no changes and frame_end true; the changes are one Arrow
+  IPC stream with dictionary deltas, cut into binary frames that hold whole messages. The
+  buckets of a record batch go before it. Columns: bucket u32 (the frame number), path
+  dict<i32,utf8>, status dict<i8,utf8>, size u64, lines u32, language and role
+  dict<i16,utf8> (null when empty). The first 16 frames are one batch; the rest go in
+  batches of about 16,384 rows cut at a bucket's end. The encoder reads DuckDB's Arrow
+  batches as columns and appends to builders, with no message per change. The answer is
+  kept in the same LRU as the JSON answer, under its own key, as its pieces.
+- The encoder is separate from `src/adapters/arrow` (WriteIPC, used by /arrow/v1) because
+  it needs dictionary deltas and bucket frames between record batches. File stats and
+  query on /ws can reuse WriteIPC when they get an Arrow form.
+- `from_commit = 7` on StreamTimeLapseRequest: the window starts at that commit's author
+  time. It is refused with `since` (both start the window); `until` still applies.
+  StreamTimeLapse and the Arrow form share `lapseCall` (`src/source/streams.go`) for the
+  checks, the range and the cache key.
+- The query side: `Repo.ownRows` (`src/query/scope.go`) finds, once per engine, the lake
+  files of `changes` that hold a commit of the repository; `relation` (`src/query/query.go`)
+  is folded out of the view builder so the narrowed relation and the views build the same
+  way.
+- A better route than Arrow? permessage-deflate on the JSON gets about 8x on the wire (the
+  measured gzip above) but the browser still parses 19 MB of JSON. Arrow with dictionaries
+  is about as small and decodes as typed arrays, so Arrow, opt-in, and JSON stays the
+  default.
+
+Measured:
+
+- golang/go month on the demo, 2026-11-25, after the query rework: build 400 to 600 ms,
+  first window (16 frames, 2,974 rows) 285 to 320 ms, frames 17 on 1.12 to 1.27 s, a
+  single pass of all 166,281 rows 0.98 to 1.17 s; a repeat comes from memory.
+- Local :8090 over /ws, 2026-11-25 (`wsarrow.mjs`, cold then cached):
+
+  | repository, bucket | Arrow bytes (text + binary) | JSON bytes | Arrow time | JSON time |
+  |---|---|---|---|---|
+  | solgo, month | 2,227 + 165,834 | 486,052 | 114 ms, 6 ms | 108 ms |
+  | solgo, day | 14,761 + 261,923 | 1,010,792 | 181 ms (first frame 36 ms), 6 ms | 193 ms |
+  | peerd, month | 685 + 38,610 | 82,155 | 60 ms, 6 ms | 40 ms |
+  | peerd, day | 4,864 + 66,595 | 186,058 | 76 ms, 6 ms | 76 ms |
+
+Tests (2026-11-25, `CGO_ENABLED=1 go test -tags duckdb_arrow ./src/... ./cli/...`):
+
+- `TestWebSocketBinary`: binary frames carry the call id, data frames keep their order
+  between them, a format the rpc lacks is invalid_argument, `"json"` is the JSON answer.
+- `TestStreamTimeLapse`: for every bucket and path it already checks, the Arrow answer read
+  back with `ipc.NewReader` has the schema, every bucket before its rows, and the same
+  buckets and changes as the JSON answer. from_commit gives the same answer as the
+  matching since, for day and month; from_commit with since, and a bad from_commit, are
+  400.
+
+Not built:
+
+- A first frame under 150 ms cold for golang/go. It needs a per-repository index of blob
+  stats (size, lines, language, role per path and blob) so a window reads no blobs or
+  file_versions files.
+- Arrow on /ws for StreamFileStats and StreamQuery.
+
+## Changed paths on StreamHistory (built 2026-11-25)
+
+### Asked
+
+ahto-ui, 2026-11-25: the Overview, the City and the hot spots list each commit's changed
+paths, and today get them with one GetCommit read per commit, 45 to 400 reads for a
+screen. They asked for an opt-in `bool paths` on StreamHistoryRequest that fills a
+`repeated string paths` on HistoryCommit, with a cap and a `paths_cut` flag.
+
+They also said `GET /v1/source/authors` answers 404 on the local 8090 build. On the build
+of 2026-11-25 it answers 200 when given a commit (`repo`, `commit` as a full id, optional
+`path`) and 400 without one; the 404 was an older binary.
+
+### Decided
+
+- One more field on the stream we have, not a new rpc: `bool paths = 7` on
+  StreamHistoryRequest, `repeated string paths = 5` and `bool paths_cut = 6` on
+  HistoryCommit. Without `paths` the answer is as before, with no paths.
+- The paths are the commit's changes against its first parent under the request's path
+  (the path itself or below it; every path at the root), sorted, unique, at most
+  `query.ChangePaths` (1000). `paths_cut` says the commit changed more paths under the
+  request's path than were sent. The counts (changed, added, deleted) stay those of the
+  whole commit, as before.
+- Built into the query we already ran for the counts: `Repo.ChangeCounts` takes
+  `paths` and `under` and adds a sorted `list(DISTINCT path)` with the same path filter
+  (`pathFilter`) the other path questions use, cut with `list_slice`, and a count to set
+  the cut flag. One query per page of commits, as before; no read per commit.
+
+### Built
+
+- `proto/ahto/source/v1/source.proto`: the three fields; regenerated.
+- `src/query/browse.go`: `ChangeCount` gains `Paths` and `Cut`; `ChangeCounts(ctx,
+  commits, paths, under)`; `ChangePaths = 1000`.
+- `src/source/streams.go`: StreamHistory passes `paths` and `path` and fills the fields.
+
+### Proof
+
+`TestStreams` (src/source/streams_test.go), on the fixture repository, under "", "src"
+and "docs": every commit's paths equal `git diff-tree -r --no-renames --name-status`
+against its first parent, kept under the path and sorted, with `paths_cut` false; with
+no `paths` in the request the head commit has no paths; with `ChangePaths` set to 1,
+every commit has one path and the commits that changed more than one have `paths_cut`.
+

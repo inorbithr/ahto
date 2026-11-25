@@ -85,6 +85,8 @@ type state struct {
 	gone  chan struct{}
 	users sync.WaitGroup
 	cache *lru
+	// lapses keeps whole time-lapses, the messages StreamTimeLapse sent (streams.go).
+	lapses *lru
 }
 
 // New returns a server over the lake of s. It opens nothing until Start or the first
@@ -200,7 +202,7 @@ func (s *Server) open(ctx context.Context) (*state, error) {
 		_ = l.Close()
 		return nil, nil
 	}
-	st := &state{seq: m.Seq, lakeID: m.LakeID, lake: l, repos: map[string]*query.Repo{}, gone: make(chan struct{}), cache: newLRU(cacheEntries)}
+	st := &state{seq: m.Seq, lakeID: m.LakeID, lake: l, repos: map[string]*query.Repo{}, gone: make(chan struct{}), cache: newLRU(cacheEntries), lapses: newLRU(lapseEntries)}
 	fail := func(err error) (*state, error) {
 		if st.engine != nil {
 			_ = st.engine.Close()

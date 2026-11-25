@@ -16,11 +16,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/0x19/ahto/src/git/gittest"
 	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
+	"github.com/0x19/ahto/src/protocol"
 	"github.com/0x19/ahto/src/query"
 )
 
@@ -166,7 +170,7 @@ func TestStreams(t *testing.T) {
 				var page sourcev1.ListHistoryResponse
 				f.rest(t, "/v1/source/history", url.Values{"commit": {head}, "path": {dir}, "limit": {"1000"}}, &page)
 				want = page.GetCommits()
-				body := f.streamRoute(t, "/v1/source/history/stream", url.Values{"commit": {head}, "path": {dir}, "chunk": {"4"}})
+				body := f.streamRoute(t, "/v1/source/history/stream", url.Values{"commit": {head}, "path": {dir}, "chunk": {"4"}, "paths": {"true"}})
 				var got []*sourcev1.HistoryCommit
 				var last *sourcev1.StreamHistoryResponse
 				end := sse(t, body, func(data []byte) {
@@ -192,9 +196,13 @@ func TestStreams(t *testing.T) {
 						args = []string{"diff-tree", "-r", "--no-renames", "--name-status", parents[1], c}
 					}
 					var n, a, d int64
+					paths := []string{}
 					for _, l := range strings.Split(gittest.Git(t, w, args...), "\n") {
 						if l == "" {
 							continue
+						}
+						if p := l[strings.IndexByte(l, '\t')+1:]; dir == "" || p == dir || strings.HasPrefix(p, dir+"/") {
+							paths = append(paths, p)
 						}
 						n++
 						switch l[0] {
@@ -203,6 +211,10 @@ func TestStreams(t *testing.T) {
 						case 'D':
 							d++
 						}
+					}
+					slices.Sort(paths)
+					if fmt.Sprint(h.GetPaths()) != fmt.Sprint(paths) || h.GetPathsCut() {
+						t.Errorf("commit %s under %q: paths %q cut %v; git %q", c, dir, h.GetPaths(), h.GetPathsCut(), paths)
 					}
 					if h.GetChanged() != n || h.GetAdded() != a || h.GetDeleted() != d {
 						t.Errorf("commit %s: changed %d added %d deleted %d; git %d %d %d", c, h.GetChanged(), h.GetAdded(), h.GetDeleted(), n, a, d)
@@ -218,8 +230,28 @@ func TestStreams(t *testing.T) {
 					}
 				}
 			})
-			if h := first.GetCommits()[0]; h.GetCommit().GetCommit() != head || h.GetDeleted() != 1 || h.GetChanged() != 1 {
-				t.Errorf("the head deletes one file: %v", h)
+			if h := first.GetCommits()[0]; h.GetCommit().GetCommit() != head || h.GetDeleted() != 1 || h.GetChanged() != 1 || h.GetPaths() != nil {
+				t.Errorf("the head deletes one file, and no paths unless asked: %v", h)
+			}
+			// More paths than ChangePaths: the first ones by path, and paths_cut.
+			query.ChangePaths = 1
+			cut := 0
+			sse(t, f.streamRoute(t, "/v1/source/history/stream", url.Values{"commit": {head}, "paths": {"true"}}), func(data []byte) {
+				m := &sourcev1.StreamHistoryResponse{}
+				if err := protojson.Unmarshal(data, m); err != nil {
+					t.Fatal(err)
+				}
+				for _, h := range m.GetCommits() {
+					if want := h.GetChanged() > 1; len(h.GetPaths()) != 1 || h.GetPathsCut() != want {
+						t.Errorf("one path at most: %v", h)
+					} else if want {
+						cut++
+					}
+				}
+			})
+			query.ChangePaths = 1000
+			if cut == 0 {
+				t.Error("no commit of the fixture changes more than one path")
 			}
 			for _, route := range []string{"/v1/source/files/stats/stream?chunk=5001&commit=" + head, "/v1/source/history/stream?chunk=-1&commit=" + head} {
 				if resp, body := f.get(t, route); resp.StatusCode != http.StatusBadRequest {
@@ -389,16 +421,50 @@ func TestStreamTimeLapse(t *testing.T) {
 		t.Run(fmt.Sprintf("derived=%v", derive), func(t *testing.T) {
 			for _, part := range []int{2000, 1} {
 				lapsePart = part
-				for _, p := range []string{"", "src", "docs/guide.md", "nothing"} {
-					for _, bucket := range []string{"month", "day"} {
-						want, got := lapse(p, bucket), stream(f, p, bucket)
-						if fmt.Sprint(got) != fmt.Sprint(want) {
-							t.Errorf("part %d, %q %s:\n%v\nwant\n%v", part, p, bucket, got, want)
+				// A first window of one frame reads the rest in a second window; 16
+				// reads these few frames in one. The second pass of each is from memory.
+				for _, first := range []int64{16, 1, 1} {
+					lapseFirst = first
+					for _, p := range []string{"", "src", "docs/guide.md", "nothing"} {
+						for _, bucket := range []string{"month", "day"} {
+							want, got := lapse(p, bucket), stream(f, p, bucket)
+							if fmt.Sprint(got) != fmt.Sprint(want) {
+								t.Errorf("part %d, first %d, %q %s:\n%v\nwant\n%v", part, first, p, bucket, got, want)
+							}
+							if got := arrowLapse(t, f, &sourcev1.StreamTimeLapseRequest{Commit: head, Path: p, Bucket: bucket}); fmt.Sprint(got) != fmt.Sprint(want) {
+								t.Errorf("arrow, first %d, %q %s:\n%v\nwant\n%v", first, p, bucket, got, want)
+							}
 						}
 					}
 				}
 			}
-			lapsePart = 2000
+			lapsePart, lapseFirst = 2000, 16
+			// from_commit starts the window at the commit's author time, as since does.
+			from := gittest.Git(t, w, "rev-parse", "HEAD~1")
+			at, err := strconv.ParseInt(gittest.Git(t, w, "log", "-1", "--format=%at", from), 10, 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			since := time.Unix(at, 0).UTC().Format(time.RFC3339)
+			for _, bucket := range []string{"day", "month"} {
+				a := f.streamRoute(t, "/v1/source/timelapse/stream", url.Values{"commit": {head}, "bucket": {bucket}, "from_commit": {from}})
+				b := f.streamRoute(t, "/v1/source/timelapse/stream", url.Values{"commit": {head}, "bucket": {bucket}, "since": {since}})
+				if !bytes.Equal(a, b) || !bytes.Contains(a, []byte(head)) {
+					t.Errorf("from_commit %s:\n%s\nsince:\n%s", bucket, a, b)
+				}
+				arrowFrom := arrowLapse(t, f, &sourcev1.StreamTimeLapseRequest{Commit: head, Bucket: bucket, FromCommit: from})
+				if fmt.Sprint(arrowFrom) == "[]" {
+					t.Errorf("arrow from_commit %s: nothing", bucket)
+				}
+			}
+			for _, q := range []url.Values{
+				{"commit": {head}, "bucket": {"day"}, "from_commit": {from}, "since": {since}},
+				{"commit": {head}, "bucket": {"day"}, "from_commit": {"zz"}},
+			} {
+				if resp, body := f.get(t, "/v1/source/timelapse/stream?"+q.Encode()); resp.StatusCode != http.StatusBadRequest {
+					t.Errorf("%v: %d %s, want 400", q, resp.StatusCode, body)
+				}
+			}
 			// The last day: scratch.txt came and went; the guide was deleted and came back.
 			day := stream(f, "", "day")
 			if got := strings.Join(day[len(day)-1][1:], ","); got != "M docs/guide.md 6,A src/new.go 23" {
@@ -448,4 +514,101 @@ func slicesEqual[T proto.Message](a, b []T) bool {
 		}
 	}
 	return true
+}
+
+// arrowLapse reads the Arrow form of a time-lapse as TestStreamTimeLapse's lapse writes
+// git's, checking that each bucket's data frame comes before the binary frame of its
+// changes.
+func arrowLapse(t *testing.T, f *fixtureServer, req *sourcev1.StreamTimeLapseRequest) [][]string {
+	t.Helper()
+	var bin []protocol.Binary
+	for _, b := range f.srv.Binaries() {
+		if b.Rpc == sourcev1.SourceService_StreamTimeLapse_FullMethodName && b.Format == FormatArrow {
+			bin = append(bin, b)
+		}
+	}
+	if len(bin) != 1 {
+		t.Fatalf("%d arrow time-lapse binaries", len(bin))
+	}
+	out := &recordOut{}
+	if err := bin[0].Serve(t.Context(), req, out); err != nil {
+		t.Fatal(err)
+	}
+	if err := out.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	var lines [][]string
+	for i, m := range out.msgs {
+		if len(m.GetChanges()) != 0 || !m.GetFrameEnd() || m.GetFrame() != int64(i+1) || m.GetFrames() != int64(len(out.msgs)) {
+			t.Errorf("bucket %d: %v", i, m)
+		}
+		lines = append(lines, []string{fmt.Sprintf("%d %d %d %s", m.GetStart().AsTime().Unix(), m.GetCommits(), m.GetAuthors(), m.GetCommit())})
+	}
+	rd, err := ipc.NewReader(&out.ipc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rd.Release()
+	if !rd.Schema().Equal(lapseSchema) {
+		t.Errorf("schema %v", rd.Schema())
+	}
+	name := func(a arrow.Array, i int) string {
+		d := a.(*array.Dictionary)
+		if d.IsNull(i) {
+			return ""
+		}
+		return d.Dictionary().(*array.String).Value(d.GetValueIndex(i))
+	}
+	batch := 0
+	for rd.Next() {
+		rec := rd.RecordBatch()
+		if batch >= len(out.before) {
+			t.Fatalf("%d record batches in %d binary frames", batch+1, len(out.before))
+		}
+		for i := range int(rec.NumRows()) {
+			b := int(rec.Column(0).(*array.Uint32).Value(i))
+			if b < 1 || b > out.before[batch] {
+				t.Fatalf("batch %d: bucket %d, %d buckets sent before it", batch, b, out.before[batch])
+			}
+			path, st := name(rec.Column(1), i), name(rec.Column(2), i)
+			size := "-"
+			if sz := rec.Column(3).(*array.Uint64); !sz.IsNull(i) {
+				size = strconv.FormatUint(sz.Value(i), 10)
+			}
+			if st != "D" && (rec.Column(4).IsNull(i) || name(rec.Column(5), i) == "" && strings.HasSuffix(path, ".go")) || name(rec.Column(6), i) == "" {
+				t.Errorf("arrow change %s lacks lines, language or role", path)
+			}
+			lines[b-1] = append(lines[b-1], fmt.Sprintf("%s %s %s", st, path, size))
+		}
+		batch++
+	}
+	if err := rd.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return lines
+}
+
+// recordOut is a protocol.BinaryOut that keeps what a Binary sends: the messages, the
+// binary frames joined as one IPC stream, and per binary frame the messages before it.
+type recordOut struct {
+	buf, ipc bytes.Buffer
+	msgs     []*sourcev1.StreamTimeLapseResponse
+	before   []int
+}
+
+func (o *recordOut) Write(p []byte) (int, error) { return o.buf.Write(p) }
+
+func (o *recordOut) Flush() error {
+	if o.buf.Len() > 0 {
+		o.before = append(o.before, len(o.msgs))
+		o.ipc.Write(o.buf.Bytes())
+		o.buf.Reset()
+	}
+	return nil
+}
+
+func (o *recordOut) Send(m proto.Message) error {
+	_ = o.Flush()
+	o.msgs = append(o.msgs, m.(*sourcev1.StreamTimeLapseResponse))
+	return nil
 }

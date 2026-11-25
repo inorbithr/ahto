@@ -725,6 +725,8 @@ message StreamHistoryRequest {
   google.protobuf.Timestamp until = 5;
   // The most commits in one message: 500 when 0, at most 2000.
   int32 chunk = 6;
+  // Also send each commit's changed paths under path (HistoryCommit.paths).
+  bool paths = 7;
 }
 
 // HistoryCommit is a commit of StreamHistory with how much it changed.
@@ -735,6 +737,10 @@ message HistoryCommit {
   int64 changed = 2;
   int64 added = 3;
   int64 deleted = 4;
+  // With paths in the request: the paths the commit changed against its first parent
+  // under the request's path, sorted, at most 1000. paths_cut says there were more.
+  repeated string paths = 5;
+  bool paths_cut = 6;
 }
 
 // StreamHistoryResponse is one message of StreamHistory.
@@ -761,6 +767,9 @@ message StreamTimeLapseRequest {
   // The window on author time, as in GetActivity. Open when unset.
   google.protobuf.Timestamp since = 5;
   google.protobuf.Timestamp until = 6;
+  // A full commit id of the history: the time-lapse starts at its author time, as since
+  // does, so a client can go on from a commit it has. Not together with since.
+  string from_commit = 7;
 }
 
 // TimeLapseChange is one path a bucket changed, with its net status over the bucket.

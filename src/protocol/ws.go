@@ -33,12 +33,18 @@ const (
 // message as Body, and may send "cancel" with the same id. The server answers every
 // call with zero or more "data" frames, then one "end" or one "error". Many calls run
 // on one connection at the same time; a server stream is not cut by protocol.streams.
+//
+// A call may name a Format, such as "arrow", that a program gave the rpc (Binary). The
+// answer then also has binary frames, [u16 big-endian length of id][id][bytes]; what the
+// bytes and the data frames hold is the Binary's to say. A format the rpc lacks is
+// refused.
 type Frame struct {
-	Type  string          `json:"type"`
-	ID    string          `json:"id,omitempty"`
-	Rpc   string          `json:"rpc,omitempty"`
-	Body  json.RawMessage `json:"body,omitempty"`
-	Error *Problem        `json:"error,omitempty"`
+	Type   string          `json:"type"`
+	ID     string          `json:"id,omitempty"`
+	Rpc    string          `json:"rpc,omitempty"`
+	Format string          `json:"format,omitempty"`
+	Body   json.RawMessage `json:"body,omitempty"`
+	Error  *Problem        `json:"error,omitempty"`
 }
 
 // wsHandler serves the WebSocket surface.
@@ -69,6 +75,13 @@ func (g *Gateway) wsHandler() http.Handler {
 		send := func(f Frame) bool {
 			raw, err := json.Marshal(f)
 			return err == nil && c.Write(ctx, websocket.MessageText, raw) == nil
+		}
+		write := func(bin bool, p []byte) bool {
+			kind := websocket.MessageText
+			if bin {
+				kind = websocket.MessageBinary
+			}
+			return c.Write(ctx, kind, p) == nil
 		}
 		refuse := func(id string, code codes.Code, msg string) {
 			p := FromError(status.Error(code, msg))
@@ -102,6 +115,13 @@ func (g *Gateway) wsHandler() http.Handler {
 					refuse(f.ID, codes.NotFound, "no rpc has the name "+f.Rpc)
 					continue
 				}
+				var bin Binary
+				if f.Format != "" && f.Format != "json" {
+					if bin, ok = g.binaryFor(rpc, f.Format); !ok {
+						refuse(f.ID, codes.InvalidArgument, f.Rpc+" has no format "+f.Format)
+						continue
+					}
+				}
 				req, err := Decode(rpc, f.Body)
 				if err != nil {
 					p := FromError(err)
@@ -128,9 +148,14 @@ func (g *Gateway) wsHandler() http.Handler {
 				wg.Add(1)
 				go func() {
 					defer wg.Done()
-					err := g.relay(cctx, SurfaceWS, rpc, req, func(out []byte) bool {
-						return send(Frame{Type: FrameData, ID: f.ID, Body: out})
-					})
+					var err error
+					if bin.Serve != nil {
+						err = g.serveBinary(cctx, bin, rpc, req, &wsBinary{id: f.ID, write: write})
+					} else {
+						err = g.relay(cctx, SurfaceWS, rpc, req, func(out []byte) bool {
+							return send(Frame{Type: FrameData, ID: f.ID, Body: out})
+						})
+					}
 					// The id is free before the last frame goes out, so the client can reuse it.
 					mu.Lock()
 					delete(calls, f.ID)

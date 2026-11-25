@@ -2939,7 +2939,9 @@ type StreamHistoryRequest struct {
 	Since *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=since,proto3" json:"since,omitempty"`
 	Until *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=until,proto3" json:"until,omitempty"`
 	// The most commits in one message: 500 when 0, at most 2000.
-	Chunk         int32 `protobuf:"varint,6,opt,name=chunk,proto3" json:"chunk,omitempty"`
+	Chunk int32 `protobuf:"varint,6,opt,name=chunk,proto3" json:"chunk,omitempty"`
+	// Also send each commit's changed paths under path (HistoryCommit.paths).
+	Paths         bool `protobuf:"varint,7,opt,name=paths,proto3" json:"paths,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3016,15 +3018,26 @@ func (x *StreamHistoryRequest) GetChunk() int32 {
 	return 0
 }
 
+func (x *StreamHistoryRequest) GetPaths() bool {
+	if x != nil {
+		return x.Paths
+	}
+	return false
+}
+
 // HistoryCommit is a commit of StreamHistory with how much it changed.
 type HistoryCommit struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Commit *CommitSummary         `protobuf:"bytes,1,opt,name=commit,proto3" json:"commit,omitempty"`
 	// The files the commit changed against its first parent, and how many of them it
 	// added and deleted. A root commit counts against the empty tree.
-	Changed       int64 `protobuf:"varint,2,opt,name=changed,proto3" json:"changed,omitempty"`
-	Added         int64 `protobuf:"varint,3,opt,name=added,proto3" json:"added,omitempty"`
-	Deleted       int64 `protobuf:"varint,4,opt,name=deleted,proto3" json:"deleted,omitempty"`
+	Changed int64 `protobuf:"varint,2,opt,name=changed,proto3" json:"changed,omitempty"`
+	Added   int64 `protobuf:"varint,3,opt,name=added,proto3" json:"added,omitempty"`
+	Deleted int64 `protobuf:"varint,4,opt,name=deleted,proto3" json:"deleted,omitempty"`
+	// With paths in the request: the paths the commit changed against its first parent
+	// under the request's path, sorted, at most 1000. paths_cut says there were more.
+	Paths         []string `protobuf:"bytes,5,rep,name=paths,proto3" json:"paths,omitempty"`
+	PathsCut      bool     `protobuf:"varint,6,opt,name=paths_cut,json=pathsCut,proto3" json:"paths_cut,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3085,6 +3098,20 @@ func (x *HistoryCommit) GetDeleted() int64 {
 		return x.Deleted
 	}
 	return 0
+}
+
+func (x *HistoryCommit) GetPaths() []string {
+	if x != nil {
+		return x.Paths
+	}
+	return nil
+}
+
+func (x *HistoryCommit) GetPathsCut() bool {
+	if x != nil {
+		return x.PathsCut
+	}
+	return false
 }
 
 // StreamHistoryResponse is one message of StreamHistory.
@@ -3164,8 +3191,11 @@ type StreamTimeLapseRequest struct {
 	// empty.
 	Bucket string `protobuf:"bytes,4,opt,name=bucket,proto3" json:"bucket,omitempty"`
 	// The window on author time, as in GetActivity. Open when unset.
-	Since         *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=since,proto3" json:"since,omitempty"`
-	Until         *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=until,proto3" json:"until,omitempty"`
+	Since *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=since,proto3" json:"since,omitempty"`
+	Until *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=until,proto3" json:"until,omitempty"`
+	// A full commit id of the history: the time-lapse starts at its author time, as since
+	// does, so a client can go on from a commit it has. Not together with since.
+	FromCommit    string `protobuf:"bytes,7,opt,name=from_commit,json=fromCommit,proto3" json:"from_commit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3240,6 +3270,13 @@ func (x *StreamTimeLapseRequest) GetUntil() *timestamppb.Timestamp {
 		return x.Until
 	}
 	return nil
+}
+
+func (x *StreamTimeLapseRequest) GetFromCommit() string {
+	if x != nil {
+		return x.FromCommit
+	}
+	return ""
 }
 
 // TimeLapseChange is one path a bucket changed, with its net status over the bucket.
@@ -6810,30 +6847,35 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x05until\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\x05until\"v\n" +
 	"\x13ListHistoryResponse\x127\n" +
 	"\acommits\x18\x01 \x03(\v2\x1d.ahto.source.v1.CommitSummaryR\acommits\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xd0\x01\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xe6\x01\n" +
 	"\x14StreamHistoryRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12\x12\n" +
 	"\x04path\x18\x03 \x01(\tR\x04path\x120\n" +
 	"\x05since\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\x120\n" +
 	"\x05until\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x05until\x12\x14\n" +
-	"\x05chunk\x18\x06 \x01(\x05R\x05chunk\"\x90\x01\n" +
+	"\x05chunk\x18\x06 \x01(\x05R\x05chunk\x12\x14\n" +
+	"\x05paths\x18\a \x01(\bR\x05paths\"\xc3\x01\n" +
 	"\rHistoryCommit\x125\n" +
 	"\x06commit\x18\x01 \x01(\v2\x1d.ahto.source.v1.CommitSummaryR\x06commit\x12\x18\n" +
 	"\achanged\x18\x02 \x01(\x03R\achanged\x12\x14\n" +
 	"\x05added\x18\x03 \x01(\x03R\x05added\x12\x18\n" +
-	"\adeleted\x18\x04 \x01(\x03R\adeleted\"x\n" +
+	"\adeleted\x18\x04 \x01(\x03R\adeleted\x12\x14\n" +
+	"\x05paths\x18\x05 \x03(\tR\x05paths\x12\x1b\n" +
+	"\tpaths_cut\x18\x06 \x01(\bR\bpathsCut\"x\n" +
 	"\x15StreamHistoryResponse\x127\n" +
 	"\acommits\x18\x01 \x03(\v2\x1d.ahto.source.v1.HistoryCommitR\acommits\x12\x12\n" +
 	"\x04sent\x18\x02 \x01(\x03R\x04sent\x12\x12\n" +
-	"\x04done\x18\x03 \x01(\bR\x04done\"\xd4\x01\n" +
+	"\x04done\x18\x03 \x01(\bR\x04done\"\xf5\x01\n" +
 	"\x16StreamTimeLapseRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12\x12\n" +
 	"\x04path\x18\x03 \x01(\tR\x04path\x12\x16\n" +
 	"\x06bucket\x18\x04 \x01(\tR\x06bucket\x120\n" +
 	"\x05since\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\x120\n" +
-	"\x05until\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x05until\"\xb4\x01\n" +
+	"\x05until\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x05until\x12\x1f\n" +
+	"\vfrom_commit\x18\a \x01(\tR\n" +
+	"fromCommit\"\xb4\x01\n" +
 	"\x0fTimeLapseChange\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\x12\x17\n" +
