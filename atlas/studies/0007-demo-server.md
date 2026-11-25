@@ -224,6 +224,24 @@ HTTPS answered Cloudflare 521: the zone's SSL mode makes Cloudflare dial the ori
 - The rerun also wrote `limits.query_memory: 4GB` back into the script's config, the
   value the server already had, so a rerun no longer drops it.
 
+## Advisory feeds on a timer (2026-11-25)
+
+Asked by the owner: does the server keep its security data fresh? Found: the
+repositories sync every hour on the lake's schedule (go, rust and linux all synced within
+the last hour), but the advisory feeds (OSV for Go, crates.io, Linux, npm, PyPI and Maven,
+plus CISA KEV and EPSS) had been fetched once, by hand, at 10:35Z and had nothing to
+refresh them. Worse, `security.SyncAdvisories` was not in the deny list, so any visitor
+could make the server download several hundred MB with one POST to
+`/v1/security/sync`.
+
+Built: the script denies `security.SyncAdvisories`, and a systemd timer
+(`ahto-advisories.timer`, 10 minutes after boot, then every 6 hours) runs
+`ahto security sync` as the ahto user with `MemoryMax=3G`. The CLI waits for the lake lock
+like a crawl, and the gateway picks up the new manifest by itself. The first run took 30
+seconds of wall time and peaked at 0.9 GB of memory. Afterwards every feed showed a
+fetch time of 13:52Z, the POST answered 404 and `/openapi.json` no longer lists the
+route.
+
 ## Not done
 
 - The UI's read-only mode, which hides settings and edit controls. That is ahto-ui's

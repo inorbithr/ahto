@@ -51,6 +51,8 @@ protocol:
       - function.Add
       - function.Remove
       - function.Call
+      # The feeds download hundreds of MB; the timer below refreshes them, not visitors.
+      - security.SyncAdvisories
 EOF
 
 cat >/etc/systemd/system/ahto.service <<'EOF'
@@ -76,6 +78,41 @@ ReadWritePaths=/var/lib/ahto
 
 [Install]
 WantedBy=multi-user.target
+EOF
+
+# The advisory feeds (OSV, KEV, EPSS) are refreshed by a timer through the CLI, which
+# waits for the lake lock like a crawl; the gateway picks up the new manifest itself.
+cat >/etc/systemd/system/ahto-advisories.service <<'EOF'
+[Unit]
+Description=ahto advisory feeds refresh
+After=network-online.target ahto.service
+
+[Service]
+Type=oneshot
+User=ahto
+Group=ahto
+Environment=AHTO_ENV=production
+ExecStart=/usr/local/bin/ahto --config /etc/ahto/ahto.yaml --log-level error security sync
+MemoryMax=3G
+CPUWeight=20
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/ahto
+EOF
+
+cat >/etc/systemd/system/ahto-advisories.timer <<'EOF'
+[Unit]
+Description=refresh the ahto advisory feeds every 6 hours
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=6h
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target
 EOF
 
 # With DOMAIN, Caddy gets a certificate for it and serves it on 443; plain :80 keeps
@@ -105,6 +142,7 @@ ufw --force enable >/dev/null
 systemctl daemon-reload
 systemctl enable --now ahto >/dev/null
 systemctl restart ahto
+systemctl enable --now ahto-advisories.timer >/dev/null
 caddy validate --config /etc/caddy/Caddyfile >/dev/null
 systemctl enable caddy >/dev/null
 systemctl reload-or-restart caddy
