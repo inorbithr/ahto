@@ -24,14 +24,12 @@ import { formatCode, monthOf, withMonth, type Lens } from "../code-route.ts";
 import { bytesText } from "../format.ts";
 import {
   Avatar,
-  Dot,
   GRID,
   HOVER_PANEL,
   Note,
   Panel,
   personTone,
   PICKED,
-  Planned,
   useHoverPanel,
 } from "../parts.tsx";
 import {
@@ -40,10 +38,8 @@ import {
   getCommit,
   historyBetween,
   listAuthors,
-  streamActivity,
   unserved,
   walkCommits,
-  type ActivityBucket,
 } from "../source.ts";
 import {
   churn,
@@ -54,8 +50,6 @@ import {
   touches,
   treemap,
   under,
-  upkeep,
-  UPKEEP_TEXT,
   type AuthorChurn,
   type Change,
   type FileChurn,
@@ -65,10 +59,8 @@ import {
 } from "../workbench-data.ts";
 import {
   dayText,
-  monthsOf,
   Sec,
   NotYet,
-  UPKEEP_DOT,
   UpkeepPill,
   useMonths,
   type At,
@@ -127,12 +119,6 @@ const KPI_TONE: Record<KpiTone, string> = {
   bad: "text-destructive",
   info: "text-[var(--tone-blue)]",
 };
-const STATE_KPI = {
-  active: "ok",
-  slowing: "warn",
-  unmaintained: "bad",
-  unknown: undefined,
-} as const;
 
 /** One number, as on the design's Main screen: what it is, the value (colored by what it means), a quiet line. */
 function Kpi({
@@ -166,14 +152,13 @@ function Kpi({
   );
 }
 
-const KPIS = "grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6";
-const SPLIT = "grid gap-3.5 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]";
-const COLUMN = "flex min-w-0 flex-col gap-3.5";
+export const SPLIT = "grid gap-3.5 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]";
+export const COLUMN = "flex min-w-0 flex-col gap-3.5";
 
 /** A lens's page: the breadcrumb bar (repo / path / lens, a badge, quiet facts on the right) over the body,
  *  as on the design canvas. `fill` lets the body take the height left (City, Canvas); otherwise the lens
  *  scrolls in the centre pane under its sticky header (the workbench's main does not scroll for a lens). */
-function Frame({
+export function Frame({
   here,
   lens,
   badge,
@@ -1124,317 +1109,15 @@ function LangMix({
 
 // ── Security ────────────────────────────────────────────────────────────────
 
-/** Files that name a project's dependencies, by name. Seen in the tree, not yet read. */
-const MANIFESTS = new Set([
-  "go.mod",
-  "package.json",
-  "Cargo.toml",
-  "requirements.txt",
-  "pyproject.toml",
-  "Gemfile",
-  "pom.xml",
-  "build.gradle",
-  "composer.json",
-  "pubspec.yaml",
-  "Package.swift",
-  "mix.exs",
-]);
-
-/** Each folder's upkeep from its activity, every folder in one StreamActivity (not one GetActivity per row,
- *  chunk 43). Null while the folders (`paths`, null until the tree is read) or their activity are read, so an
- *  answer for other folders is never shown against these. A folder the lake has no history for is null; on
- *  2026-11-23 every subpath answered empty, so the columns hide then. A stream that fails leaves every folder
- *  null, as an empty answer does. */
-function useFolderUpkeep(here: At, paths: string[] | null, now: number) {
-  const key = `${here.repo}\u0000${here.commit}\u0000folders\u0000${paths ? paths.join("\u0000") : "reading"}`;
-  const a = useLoad(
-    async (signal) =>
-      paths && {
-        key,
-        rows: await streamActivity(here.repo, here.commit, paths, "month", signal).catch(() => [] as ActivityBucket[][]),
-      },
-    key,
-  );
-  return useMemo(() => {
-    if (!paths || a.data?.key !== key) return null;
-    const rows = a.data.rows;
-    const out = new Map<string, ReturnType<typeof upkeep> | null>();
-    paths.forEach((p, i) => {
-      const u = upkeep(monthsOf(rows[i] ?? [], now), now);
-      out.set(p, u.state === "unknown" ? null : u);
-    });
-    return out;
-  }, [a.data, key, now, paths]);
-}
+/** The Security posture lens (views/security.tsx) loads with the lens, so its code stays out of the first
+ *  page load. It draws its own Frame: the header's pill and counts come from its data. */
+const SecurityPosture = lazy(() => import("./security.tsx"));
 
 function Security({ here }: { here: At }) {
-  const { months, now } = useMonths(here, here.path);
-  const { files } = useFiles(here);
-  const folders = useMemo(
-    () =>
-      files
-        ? groupUnder(files, here.path)
-            .filter((g) => g.folder)
-            .slice(0, 24)
-        : [],
-    [files, here.path],
-  );
-  const paths = useMemo(
-    () => folders.map((g) => join(here.path, g.name)),
-    [folders, here.path],
-  );
-  const per = useFolderUpkeep(here, files ? paths : null, now);
-  const manifests = useMemo(
-    () =>
-      (files ?? []).filter((f) => MANIFESTS.has(f.path.split("/").pop() ?? "")),
-    [files],
-  );
-  const u = months ? upkeep(months, now) : null;
-  const total = months?.reduce((n, m) => n + m.commits, 0) ?? 0;
-  const lines = files?.reduce((n, f) => n + f.lines, 0) ?? 0;
-  const known = per ? [...per.values()].filter((x) => x !== null) : [];
-  const history = known.length > 0;
-  const maxIdle = Math.max(12, ...known.map((x) => x!.idle));
-  const dash = "—";
   return (
-    <Frame
-      here={here}
-      lens="Security posture"
-      badge={months ? <UpkeepPill months={months} now={now} /> : null}
-      meta={
-        files
-          ? `${num(folders.length)} folders · ${num(manifests.length)} manifests · ${num(files.length)} files`
-          : null
-      }
-    >
-      <div className={KPIS}>
-        <Kpi
-          k="Upkeep"
-          v={u ? UPKEEP_TEXT[u.state] : dash}
-          tone={u ? STATE_KPI[u.state] : undefined}
-          sub={
-            u && u.state !== "unknown"
-              ? `${u.idle} mo since the last commit`
-              : "no commits for this path"
-          }
-        />
-        <Kpi k="Last 12 months" v={u ? num(u.lastYear) : dash} sub="commits" />
-        <Kpi
-          k="Commits"
-          v={months ? num(total) : dash}
-          tone="info"
-          sub="in the lake"
-        />
-        <Kpi
-          k="Folders"
-          v={files ? num(folders.length) : dash}
-          sub={per ? `${known.length} with history` : "reading history…"}
-          tone={per && !history ? "warn" : undefined}
-        />
-        <Kpi
-          k="Manifests"
-          v={files ? num(manifests.length) : dash}
-          sub="versions not parsed yet"
-        />
-        <Kpi
-          k="Files"
-          v={files ? num(files.length) : dash}
-          sub={files ? `${num(lines)} lines` : undefined}
-        />
-      </div>
-      <div className={SPLIT}>
-        <div className={COLUMN}>
-          <Panel
-            title="Folders"
-            description={
-              history ? "upkeep from each folder's own commits" : undefined
-            }
-            aside={
-              per && !history ? (
-                <Planned title="GetActivity answers empty for every subpath (2026-11-23)">
-                  per-folder history not in the lake yet
-                </Planned>
-              ) : null
-            }
-          >
-            {!files ? (
-              <Note>Walking the folders…</Note>
-            ) : !folders.length ? (
-              <Note>No folders here.</Note>
-            ) : (
-              <table className={GRID.table}>
-                <thead>
-                  <tr>
-                    <th className={GRID.th}>Folder</th>
-                    <th className={cn(GRID.th, "text-right")}>Files</th>
-                    <th className={cn(GRID.th, "text-right")}>Lines</th>
-                    {history ? (
-                      <th className={cn(GRID.th, "text-right")}>Last commit</th>
-                    ) : null}
-                    {history ? (
-                      <th className={cn(GRID.th, "text-right")}>Idle</th>
-                    ) : null}
-                  </tr>
-                </thead>
-                <tbody>
-                  {folders.map((g, i) => {
-                    const f = per?.get(paths[i]) ?? null;
-                    return (
-                      <tr key={g.name}>
-                        <td className={GRID.td}>
-                          <a
-                            href={formatCode({
-                              view: "security",
-                              repo: here.repo,
-                              ref: here.ref || "HEAD",
-                              path: paths[i],
-                            })}
-                            className="flex items-center gap-2 hover:underline"
-                          >
-                            <Dot
-                              tone={f ? UPKEEP_DOT[f.state] : "idle"}
-                              className="size-[7px]"
-                              title={
-                                f
-                                  ? UPKEEP_TEXT[f.state]
-                                  : "no history in the lake"
-                              }
-                            />
-                            <span className="truncate font-mono text-[12px]">
-                              {g.name}/
-                            </span>
-                          </a>
-                        </td>
-                        <td
-                          className={cn(
-                            GRID.td,
-                            GRID.mono,
-                            "text-muted-foreground text-right",
-                          )}
-                        >
-                          {num(g.files)}
-                        </td>
-                        <td className={cn(GRID.td, GRID.mono, "text-right")}>
-                          {num(g.lines)}
-                        </td>
-                        {history ? (
-                          <td
-                            className={cn(
-                              GRID.td,
-                              GRID.mono,
-                              "text-muted-foreground text-right",
-                            )}
-                          >
-                            {f?.last !== undefined ? monthText(f.last) : dash}
-                          </td>
-                        ) : null}
-                        {history ? (
-                          <td className={cn(GRID.td, GRID.mono, "text-right")}>
-                            {f ? `${f.idle} mo` : dash}
-                          </td>
-                        ) : null}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )}
-          </Panel>
-          {history ? (
-            <Panel
-              title="Upkeep"
-              description="months since each folder's last commit"
-              pad
-            >
-              <div className="flex flex-col gap-2 pt-1">
-                {folders.map((g, i) => {
-                  const f = per?.get(paths[i]);
-                  if (!f) return null;
-                  return (
-                    <div
-                      key={g.name}
-                      className="grid grid-cols-[150px_1fr_120px] items-center gap-3 text-[12px]"
-                    >
-                      <span className="truncate font-mono">{g.name}/</span>
-                      <div className="flex h-2 justify-end overflow-hidden rounded-[2px] bg-[#1f1f1f]">
-                        <div
-                          className={cn(
-                            "h-full rounded-[2px]",
-                            f.state === "active"
-                              ? "bg-success"
-                              : f.state === "slowing"
-                                ? "bg-warning"
-                                : "bg-destructive",
-                          )}
-                          style={{
-                            width: `${Math.max(2, (f.idle / maxIdle) * 100)}%`,
-                          }}
-                        />
-                      </div>
-                      <span className="text-muted-foreground text-right font-mono text-[11px]">
-                        {f.last !== undefined ? monthText(f.last) : dash} ·{" "}
-                        {f.idle} mo idle
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </Panel>
-          ) : null}
-        </div>
-        <div className={COLUMN}>
-          <Panel
-            title="Dependencies"
-            description="manifest files in the tree"
-            aside={<Planned>versions and licences</Planned>}
-          >
-            {!files ? (
-              <Note>Walking the folders…</Note>
-            ) : manifests.length ? (
-              <table className={GRID.table}>
-                <thead>
-                  <tr>
-                    <th className={GRID.th}>Manifest</th>
-                    <th className={cn(GRID.th, "text-right")}>Lines</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {manifests.map((m) => (
-                    <tr key={m.path}>
-                      <td className={cn(GRID.td, GRID.mono)}>
-                        <a
-                          href={blobHref(here, m.path)}
-                          className="hover:underline"
-                        >
-                          {m.path}
-                        </a>
-                      </td>
-                      <td
-                        className={cn(
-                          GRID.td,
-                          GRID.mono,
-                          "text-muted-foreground text-right",
-                        )}
-                      >
-                        {num(m.lines)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : (
-              <Note>No manifest files here.</Note>
-            )}
-          </Panel>
-          <Panel title="Known vulnerabilities" aside={<Planned />} pad>
-            <NotYet
-              what="Advisories against the dependencies"
-              by="Comes with an advisory feed (OSV) joined to the dependencies table the lake will parse from the manifests."
-            />
-          </Panel>
-        </div>
-      </div>
-    </Frame>
+    <Suspense fallback={<Note>Loading the security posture…</Note>}>
+      <SecurityPosture here={here} />
+    </Suspense>
   );
 }
 

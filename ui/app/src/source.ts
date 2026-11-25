@@ -314,9 +314,14 @@ export async function fileRows(repo: string, commit: string, path = ""): Promise
 export const listAuthors = (repo: string, commit: string, path = ""): Promise<ListAuthorsResponse> =>
   immutable(ListAuthorsResponseSchema, address("authors", { repo, commit, path }));
 
-/** Is `path` still kept up, measured from now: never kept, since the answer moves with the clock. */
-export const getUpkeep = async (repo: string, commit: string, path = ""): Promise<GetUpkeepResponse> =>
-  parse(GetUpkeepResponseSchema, await call<JsonValue>(address("upkeep", { repo, commit, path })));
+/** Is `path` still kept up, measured from now (or `asOf`, a Play frame's end): never kept, since the answer
+ *  moves with the clock. Pass the frame's own commit with `asOf`: on 2026-11-25 the server still counted
+ *  changes after `asOf` when the commit was newer. */
+export const getUpkeep = async (repo: string, commit: string, path = "", asOf?: number): Promise<GetUpkeepResponse> =>
+  parse(
+    GetUpkeepResponseSchema,
+    await call<JsonValue>(address("upkeep", { repo, commit, path, as_of: asOf === undefined ? undefined : new Date(asOf).toISOString() })),
+  );
 
 /** One read-only SELECT or WITH over the lake's tables; the first `limit` rows as JSON values. Never kept:
  *  the tables move with every snapshot. */

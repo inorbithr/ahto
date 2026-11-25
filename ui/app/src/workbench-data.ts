@@ -216,9 +216,13 @@ export function upkeep(
   const last = active[active.length - 1].start;
   const idle = monthsBetween(last, now);
   const lastYear = months.filter((m) => monthsBetween(m.start, now) < 12).reduce((n, m) => n + m.commits, 0);
-  const state = idle < UPKEEP_MONTHS.slowing ? "active" : idle < UPKEEP_MONTHS.unmaintained ? "slowing" : "unmaintained";
-  return { state, idle, lastYear, total, last };
+  return { state: upkeepState(idle), idle, lastYear, total, last };
 }
+
+/** The verdict for whole months without a change (UPKEEP_MONTHS); the one rule for the months counted here
+ *  and for GetUpkeep's months_idle (the server counts calendar months the same way). */
+export const upkeepState = (idle: number): Exclude<UpkeepState, "unknown"> =>
+  idle < UPKEEP_MONTHS.slowing ? "active" : idle < UPKEEP_MONTHS.unmaintained ? "slowing" : "unmaintained";
 
 export const UPKEEP_TEXT: Record<UpkeepState, string> = {
   active: "Maintained",

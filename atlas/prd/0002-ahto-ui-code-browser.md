@@ -2990,6 +2990,73 @@ owner's :8080; puppeteer, 4 public repositories):
 `tsc` clean, 211 of 211 unit tests, keel-check exit 0. Next: WatchStatus in place of the 10-second
 `base/info` poll, and re-reading a repository only when its snapshot changes.
 
+### Chunk 49: the Security posture lens answers from live data, with an upkeep panel and a change map (2026-11-25)
+
+Asked (owner, 2026-11-25, with a screenshot of the old Security lens): "this is really really bad"; ask ahto
+about the plan they had just agreed, and make the page helpful: "we can do amazing things now that GitHub would
+only wish to have". Then: add practical, enterprise-grade charts for security engineers, using the theme's
+charts.
+
+Found:
+
+- The old lens (inside `views/lenses.tsx`) was a list of placeholders. Nothing about advisories, dependencies
+  or findings existed on the server.
+- ahto's plan (message from 64c5d108, 2026-11-25; atlas/rfc/0009): a `SecurityService` with GetPosture,
+  ListDependencies, ListFindings and StreamFindings, SearchAdvisories, GetAdvisory, GetSources and
+  SyncAdvisories. OSV, CISA KEV and EPSS are kept as Parquet in the lake and joined in DuckDB. It ships in
+  steps: A (advisories and sources), B (dependencies, findings, posture), C (vulnerable commits for linux, go
+  and rust), D (secrets, dangerous calls, sensitive files, the stream). The rule: build only on what ahto marks
+  LIVE. At the time of writing only SourceService was live (GetUpkeep, ListFolders, ListAuthors, FindFiles,
+  GetFileSummary). ahto's follow-up the same day put A on :8090 within hours and B after A. It also noted two
+  GetUpkeep bugs, to fix after B: `as_of` does not bound changes when the commit is newer, and authors are not
+  merged by name.
+- GetUpkeep counts each person once per email, and the page never shows emails, so the same name could appear
+  twice.
+
+Decided:
+
+- The page asks six questions as cards. Three are answered now from live data: is it maintained, who keeps
+  it, and what does it depend on. Four show as dashed "coming" cards until ahto marks them LIVE: known
+  vulnerabilities, is this commit affected, risky code, and advisory data. No numbers are invented.
+- Upkeep: GetUpkeep's verdict uses one rule, `upkeepState`: under 6 idle months is maintained, 6 to 18 is
+  slowing, 18 or more is not maintained. The same rule serves the workbench's own count. Next to the verdict
+  sit a 12-month activity bar chart and the people, merged by name, with a share bar and the bus factor (the
+  fewest people who made half of the commits).
+- Dependencies: manifests found in the tree by file name, grouped by ecosystem; fixtures and vendored copies
+  are counted aside. Versions come from ListDependencies once B is live.
+- Folders: full width, each with its upkeep verdict.
+- Change map (the chart asked for): a heat map of folders by month in its own full-width panel. It uses one hue
+  (`--tone-blue`) on a square-root scale in 4 steps, so one busy month does not wash out the rest. The window is
+  24 months ending now. When nothing changed in that window, it ends at the latest change instead, and the
+  header says so ("the last 24 months with a change"); otherwise peerd's map would be empty. The tip (folder,
+  month, commits) sits in the footer, not the header, so phones do not cut it off; a tap sets it too. On
+  phones each name sits above its cells. Each row has an `aria-label` with its total.
+- `monthText` and `monthsText` are exported from `workbench.tsx` and reused, not copied.
+
+Built:
+
+- `ui/app/src/views/security.tsx` (new; lazy-loaded from `lenses.tsx`, which lost the old placeholder lens):
+  `Question` cards, `Coming`, `UpkeepPanel` (`Activity`, `PersonRow`), `FoldersPanel`, `ChangeMap`,
+  `DependenciesPanel`.
+- `ui/app/src/security-data.ts` (new, pure): `ecosystems`, `people`, `busFactor`, `foldersLine`, `changeMap`,
+  `heatLevel`.
+- `ui/app/src/source.ts`: `getUpkeep(..., asOf)`.
+- `ui/app/src/workbench-data.ts`: `upkeepState`.
+- Tests: `ui/app/test/security-data.test.ts` (new; six tests, covering the one idle-months rule and the change
+  map's window and shade steps).
+
+Tested (2026-11-25, localhost; Vite :8091 against ahto's gateway :8090, puppeteer, public repositories):
+
+| Run | Ready | Folders | Change map hover tip | Horizontal scroll | Emails | Page errors |
+|---|---|---|---|---|---|---|
+| peerd, dark 1440 | 0.93 s | 11 | "pkg/ · Oct 2024 · 78 commits" (window Dec 2022 – Nov 2024) | no | 0 | 0 |
+| solgo, light 390 | 0.62 s | 24 | "data/ · Jul 2023 · 12 commits" (tap) | no | 0 | 0 |
+| golang/example, dark 1280 | 0.89 s | 9 | "internal/ · Sep 2025 · 4 commits" | no | 0 | 0 |
+
+`tsc` clean, 217 of 217 unit tests. Next, as ahto marks each step LIVE: data freshness from GetSources, a
+severity bar from SearchAdvisories' facets, an advisory drawer from GetAdvisory; after B, a GetPosture header,
+an EPSS by CVSS matrix with KEV marked, the open findings' age, and dependencies by ecosystem.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -3356,3 +3423,4 @@ move into Settings.
 - 2026-11-25, chunk 46: the Overview (hot spots, people, recent commits), a picked month and the City's fallback read each commit's changed files in one StreamHistory with `paths` (175 commits with their files in one call on solgo, stopped at 400 on a longer history), where they read 45 to 175 GetCommit one by one; the GetCommit walk on a lake without paths. Next: the Arrow time-lapse for Play.
 - 2026-11-25, chunk 47: the Timeline's Play reads its time-lapse as Arrow over the tab's socket (ahto's `format: "arrow"`: bucket messages as JSON, rows as binary IPC frames; 166 KB where the JSON form is 486 KB by month on solgo, 262 KB against 1,011 KB by day, frames identical), read by a dependency-free incremental Arrow reader; the JSON stream when the gateway refuses the format.
 - 2026-11-25, chunk 48: the lake reads one GetFileSummary per repository (about 2.4 KB, where StreamFileStats sent every file, up to 44 MB on linux); the preloader lists each repository's reads as they run and gives the time left only from the last load in this browser; the picker cards are redesigned; a gateway older than the page shows an amber "Needs a newer ahto" with what to do, never a fallback; "This Mac" only when base info says `local`.
+- 2026-11-25, chunk 49: the Security posture lens answers three of its questions from live data (upkeep with a 12-month activity chart, people merged by name and the bus factor; dependency manifests by ecosystem; folders), shows the advisory checks as "coming" until ahto marks them LIVE, and adds a folders-by-month change map (one hue, square-root steps, the window ends at the latest change when the last 24 months are empty, the tip in the footer so phones keep it); 217 of 217 tests.

@@ -1312,9 +1312,9 @@ export const UPKEEP_TONE = {
   unknown: "muted",
 } as const;
 
-const monthText = (ms: number) =>
+export const monthText = (ms: number) =>
   new Date(ms).toLocaleString("en", { month: "short", year: "numeric", timeZone: "UTC" });
-const monthsText = (n: number) => `${n} ${n === 1 ? "month" : "months"}`;
+export const monthsText = (n: number) => `${n} ${n === 1 ? "month" : "months"}`;
 
 /** Why the pill says what it says, in one sentence quoting the rule (UPKEEP_MONTHS). */
 export function upkeepWhy(u: ReturnType<typeof upkeep>, now: number): string {
