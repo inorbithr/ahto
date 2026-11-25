@@ -311,6 +311,9 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 			code += ", stopped at a bound: more not read"
 		}
 		add("code", code)
+		for _, c := range cs.Counted {
+			add("counted", fmt.Sprintf("%s %d (documented %d, in tests %d)", c.RuleID, c.Count, c.Documented, c.InTests))
+		}
 		for _, m := range a.Manifests {
 			v := m.Ecosystem + " " + m.Path + ": " + strconv.Itoa(m.Dependencies) + " packages"
 			if m.Error != "" {

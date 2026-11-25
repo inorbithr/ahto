@@ -28,11 +28,30 @@ const (
 
 // CodeScan is what a scan of a commit's files found.
 type CodeScan struct {
-	Files     int       `json:"files"`     // read and scanned
-	Skipped   int       `json:"skipped"`   // not read: vendored, binary, an asset, minified or too big
-	Bytes     int64     `json:"bytes"`     // read
-	Truncated bool      `json:"truncated"` // a bound stopped the scan; some files were not read
-	Findings  []Finding `json:"-"`
+	Files     int   `json:"files"`     // read and scanned
+	Skipped   int   `json:"skipped"`   // not read: vendored, binary, an asset, minified or too big
+	Bytes     int64 `json:"bytes"`     // read
+	Truncated bool  `json:"truncated"` // a bound stopped the scan; some files were not read
+	// Counted are the code signals that are counted, not listed: the audit rules (unsafe
+	// blocks, transmute, Go's unsafe) that mark where to look rather than a fault, and
+	// dangerous calls in tests. Most used rule first.
+	Counted  []CodeCount `json:"counted,omitempty"`
+	Findings []Finding   `json:"-"`
+}
+
+// CodeCount is how often one counted rule matched in a commit's files.
+type CodeCount struct {
+	RuleID     string `json:"rule_id"`
+	Title      string `json:"title"`
+	CWE        string `json:"cwe,omitempty"`
+	Count      int    `json:"count"`
+	Documented int    `json:"documented,omitempty"` // with the safety comment its language asks for
+	InTests    int    `json:"in_tests,omitempty"`   // in a test file or a test region
+}
+
+// counted says whether a hit in a file of role is counted rather than listed.
+func counted(h secscan.Hit, role string) bool {
+	return h.Audit || h.Kind == secscan.KindDangerous && (h.InTest || role == filerole.Test)
 }
 
 // WantsCode says whether kinds (empty for all) asks for a kind the code scan finds.
@@ -94,7 +113,25 @@ ORDER BY f.path`, args, func(row []any) error {
 	cs := &CodeScan{}
 	var mu sync.Mutex // cs and emit
 	var failed error
+	counts := map[string]*CodeCount{}
 	add := func(f *file, h secscan.Hit) {
+		if counted(h, f.role) {
+			mu.Lock()
+			defer mu.Unlock()
+			c := counts[h.RuleID]
+			if c == nil {
+				c = &CodeCount{RuleID: h.RuleID, Title: h.Title, CWE: h.CWE}
+				counts[h.RuleID] = c
+			}
+			c.Count++
+			if h.Documented {
+				c.Documented++
+			}
+			if h.InTest || f.role == filerole.Test {
+				c.InTests++
+			}
+			return
+		}
 		x := Finding{Kind: h.Kind, Path: f.path, Line: h.Line, RuleID: h.RuleID, CWE: h.CWE, Title: h.Title, Fingerprint: h.Fingerprint}
 		x.Severity = h.Severity
 		if f.role == filerole.Test {
@@ -174,6 +211,12 @@ ORDER BY f.path`, args, func(row []any) error {
 		return nil, ctx.Err()
 	}
 	slices.SortFunc(cs.Findings, CompareRisk)
+	for _, c := range counts {
+		cs.Counted = append(cs.Counted, *c)
+	}
+	slices.SortFunc(cs.Counted, func(a, b CodeCount) int {
+		return cmp.Or(cmp.Compare(b.Count, a.Count), strings.Compare(a.RuleID, b.RuleID))
+	})
 	return cs, nil
 }
 

@@ -38,6 +38,15 @@ type Hit struct {
 	// Fingerprint identifies a secret without holding it: "sha256:" and 16 hex digits.
 	// Empty for the other kinds.
 	Fingerprint string
+	// Audit marks code a reviewer reads, not a flaw: an unsafe block, a transmute, Go's
+	// unsafe package. It is counted, not listed, and does not count toward MaxHitsPerFile.
+	Audit bool
+	// Documented says the code's safety is written down (a SAFETY comment on the line, above
+	// it, or on its unsafe block or function). Rust audit hits only.
+	Documented bool
+	// InTest says the line is test code by the language's own marks (Rust's #[cfg(test)]
+	// and #[test]); a file that is a test by its path is the caller's to judge.
+	InTest bool
 }
 
 // secretRule finds one kind of secret. The regular expressions, keywords and entropy
@@ -53,6 +62,41 @@ type secretRule struct {
 	// value: a password a person chose can be short enough to guess from its hash.
 	byName bool
 	files  func(p string) bool // only files this holds for; nil for all
+	// pair is the second half a hit needs near it (group 1 of the expression); the
+	// fingerprint covers both, and the generic rule counts neither again.
+	pair *regexp.Regexp
+}
+
+// awsSecretKey is an AWS secret access key: exactly 40 base64 characters.
+var awsSecretKey = regexp.MustCompile(`(?:^|[^A-Za-z0-9/+])([A-Za-z0-9/+]{40})(?:[^A-Za-z0-9/+=]|$)`)
+
+// awsPairLines is how many lines before and after a key id its secret key may be.
+const awsPairLines = 5
+
+// pairValue says whether v can be the secret half of a pair: random, with both cases, and
+// not a stand-in.
+func pairValue(v string) bool {
+	return strings.ContainsAny(v, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") && strings.ContainsAny(v, "abcdefghijklmnopqrstuvwxyz") &&
+		Entropy(v) > 4 && !placeholder(v)
+}
+
+// mixed says whether a value assigned to a secret's name looks made, not named: two of
+// lower case, upper case and digits, or a symbol. "access_token_name" is a name.
+func mixed(v string) bool {
+	var lower, upper, digit bool
+	for _, c := range v {
+		switch {
+		case 'a' <= c && c <= 'z':
+			lower = true
+		case 'A' <= c && c <= 'Z':
+			upper = true
+		case '0' <= c && c <= '9':
+			digit = true
+		case c != '_' && c != '-' && c != '.':
+			return true
+		}
+	}
+	return lower && upper || lower && digit || upper && digit
 }
 
 const (
@@ -61,10 +105,11 @@ const (
 )
 
 var secretRules = []secretRule{
-	// gitleaks aws-access-token. An access key id is not the secret key, but it is never
-	// written alone.
-	{id: "aws-access-key-id", title: "AWS access key id", cwe: cweHardCoded, severity: "high",
-		keywords: []string{"a3t", "akia", "asia", "abia", "acca"}, entropy: 3,
+	// gitleaks aws-access-token, paired: a key id alone signs nothing and is in docs, test
+	// fixtures and SDK samples by the thousand, so a hit needs its secret access key (40
+	// base64 characters) within awsPairLines lines of it.
+	{id: "aws-access-key", title: "AWS access key with its secret key", cwe: cweHardCoded, severity: "critical",
+		keywords: []string{"a3t", "akia", "asia", "abia", "acca"}, entropy: 3, pair: awsSecretKey,
 		re: regexp.MustCompile(`\b((?:A3T[A-Z0-9]|AKIA|ASIA|ABIA|ACCA)[A-Z2-7]{16})\b`)},
 	// gitleaks github-pat, github-oauth, github-app-token and github-fine-grained-pat.
 	{id: "github-pat", title: "GitHub personal access token", cwe: cweHardCoded, severity: "critical",
@@ -106,6 +151,32 @@ var secretRules = []secretRule{
 			"[ \\t]*[=:][ \\t]*([^\\s`'\"#]{8,200})[ \\t]*$")},
 }
 
+// notSecretName says whether a name the generic rule matched says by its last word that it
+// holds something next to a secret, not the secret: AWS_ACCESS_KEY_ID, tokenName,
+// secret-path, API_KEY_HEADER. A key id goes out with every use of its key; the
+// aws-access-key rule reports one only with its secret beside it.
+func notSecretName(name string) bool {
+	last := name
+	if i := strings.LastIndexAny(name, "_.-"); i >= 0 {
+		last = name[i+1:]
+	} else {
+		for i := len(name) - 1; i > 0; i-- { // camelCase: the last capital after a small letter starts the word
+			if name[i] >= 'A' && name[i] <= 'Z' && name[i-1] >= 'a' && name[i-1] <= 'z' {
+				last = name[i:]
+				break
+			}
+		}
+	}
+	if last == name {
+		return false
+	}
+	switch strings.ToLower(last) {
+	case "id", "ids", "name", "names", "path", "file", "header", "type", "len", "length", "field", "url", "uri", "env", "var", "prefix":
+		return true
+	}
+	return false
+}
+
 // configFile says whether p is a config or env file, where values are written bare.
 func configFile(p string) bool {
 	base := strings.ToLower(path.Base(p))
@@ -118,10 +189,11 @@ func configFile(p string) bool {
 
 // placeholder says whether a matched value is a stand-in, not a secret: AWS' documented
 // example keys end in EXAMPLE (gitleaks allows them too), and templates and docs fill
-// values with x, *, <name>, ${VAR} or {{ var }}.
+// values with x, *, <name>, ${VAR} or {{ var }}, or say they are fake.
 func placeholder(v string) bool {
 	l := strings.ToLower(v)
-	for _, s := range []string{"example", "xxxx", "****", "<", "${", "{{", "%s", "your", "changeme", "placeholder", "dummy", "redacted"} {
+	for _, s := range []string{"example", "xxxx", "****", "<", "${", "{{", "%s", "your", "changeme", "placeholder", "dummy", "redacted",
+		"fake", "sample", "mock", "notreal"} {
 		if strings.Contains(l, s) {
 			return true
 		}
@@ -167,9 +239,15 @@ type callRule struct {
 	exts                     []string // the file extensions it reads
 	keyword                  string   // a literal the line must hold, for speed
 	re                       *regexp.Regexp
-	not                      *regexp.Regexp         // a line that also matches this is not a hit
-	file                     *regexp.Regexp         // the file must also match this
-	check                    func(rest string) bool // the text after the match must pass this
+	file                     *regexp.Regexp // the file must also match this
+	// raw rules match the line as written, at a string's opening quote: an import path.
+	raw bool
+	// audit hits are code a reviewer reads, not flaws: counted, not listed (Hit.Audit).
+	audit bool
+	// check reads the call's arguments (re ends at its opening parenthesis), or with
+	// assign the right side of the assignment as argument 0; false drops the hit.
+	check  func(call) bool
+	assign bool
 }
 
 var (
@@ -182,111 +260,64 @@ var (
 
 var callRules = []callRule{
 	// Go, after gosec.
-	{id: "go-unsafe", title: "unsafe package: memory safety is off (gosec G103)", cwe: "CWE-242", severity: "low", exts: goExt,
-		keyword: "unsafe.", re: regexp.MustCompile(`\bunsafe\.(?:Pointer|Slice|SliceData|String|StringData|Add|Offsetof|Sizeof|Alignof)\b`)},
+	{id: "go-unsafe", title: "unsafe package: memory safety is off (gosec G103)", cwe: "CWE-242", severity: "low", exts: goExt, audit: true,
+		keyword: "unsafe.", re: regexp.MustCompile(`\bunsafe\.(?:Pointer|Slice|SliceData|String|StringData|Add)\b`)},
 	{id: "go-exec-variable", title: "exec.Command with a non-constant argument: command injection (gosec G204)", cwe: "CWE-78", severity: "medium",
-		exts: goExt, keyword: "exec.Command", re: regexp.MustCompile(`\bexec\.Command(Context)?\(`), check: goExecVariable},
-	{id: "go-weak-hash-md5", title: "crypto/md5 is a broken hash (gosec G401, G501)", cwe: "CWE-328", severity: "low", exts: goExt,
+		exts: goExt, keyword: "exec.Command", re: regexp.MustCompile(`\bexec\.Command(Context)?\(`), check: anyVariable},
+	{id: "go-weak-hash-md5", title: "crypto/md5 is a broken hash (gosec G401, G501)", cwe: "CWE-328", severity: "low", exts: goExt, raw: true,
 		keyword: "crypto/md5", re: regexp.MustCompile(`"crypto/md5"`)},
-	{id: "go-weak-hash-sha1", title: "crypto/sha1 is a broken hash (gosec G401, G505)", cwe: "CWE-328", severity: "low", exts: goExt,
+	{id: "go-weak-hash-sha1", title: "crypto/sha1 is a broken hash (gosec G401, G505)", cwe: "CWE-328", severity: "low", exts: goExt, raw: true,
 		keyword: "crypto/sha1", re: regexp.MustCompile(`"crypto/sha1"`)},
 	{id: "go-tls-insecure-skip-verify", title: "TLS certificate checks turned off (gosec G402)", cwe: "CWE-295", severity: "high", exts: goExt,
 		keyword: "InsecureSkipVerify", re: regexp.MustCompile(`\bInsecureSkipVerify\s*:\s*true\b`)},
 	{id: "go-math-rand-secret", title: "math/rand in code that makes tokens or secrets: predictable (gosec G404)", cwe: "CWE-338", severity: "medium",
-		exts: goExt, keyword: "math/rand", re: regexp.MustCompile(`"math/rand(?:/v2)?"`),
+		exts: goExt, raw: true, keyword: "math/rand", re: regexp.MustCompile(`"math/rand(?:/v2)?"`),
 		file: regexp.MustCompile(`(?i)\b\w*(?:token|secret|password|passwd|nonce|salt|session|apikey|api_key)\w*\b`)},
-	// C and C++, after flawfinder.
-	{id: "c-strcpy", title: "strcpy: no bound on the copy", cwe: "CWE-120", severity: "medium", exts: cExt, keyword: "strcpy",
-		re: regexp.MustCompile(`\bstrcpy\s*\(`)},
-	{id: "c-strcat", title: "strcat: no bound on the copy", cwe: "CWE-120", severity: "medium", exts: cExt, keyword: "strcat",
-		re: regexp.MustCompile(`\bstrcat\s*\(`)},
-	{id: "c-sprintf", title: "sprintf: no bound on the output", cwe: "CWE-120", severity: "medium", exts: cExt, keyword: "sprintf",
-		re: regexp.MustCompile(`\bv?sprintf\s*\(`)},
+	// C and C++, after flawfinder, which also rates a constant argument lower: a constant
+	// source of strcpy has a known length, a constant format of sprintf with no %s a known
+	// longest output, a constant command of system no injection.
+	{id: "c-strcpy", title: "strcpy of a variable: no bound on the copy", cwe: "CWE-120", severity: "medium", exts: cExt, keyword: "strcpy",
+		re: regexp.MustCompile(`\bstrcpy\s*\(`), check: variableArg(1)},
+	{id: "c-strcat", title: "strcat of a variable: no bound on the copy", cwe: "CWE-120", severity: "medium", exts: cExt, keyword: "strcat",
+		re: regexp.MustCompile(`\bstrcat\s*\(`), check: variableArg(1)},
+	{id: "c-sprintf", title: "sprintf with a variable format or %s: no bound on the output", cwe: "CWE-120", severity: "medium", exts: cExt,
+		keyword: "sprintf", re: regexp.MustCompile(`\bv?sprintf\s*\(`), check: sprintfUnbounded},
 	{id: "c-gets", title: "gets: always unbounded, removed from C11", cwe: "CWE-242", severity: "high", exts: cExt, keyword: "gets",
 		re: regexp.MustCompile(`(?:^|[^\w.>])gets\s*\(`)},
-	{id: "c-system", title: "system: runs a shell", cwe: "CWE-78", severity: "medium", exts: cExt, keyword: "system",
-		re: regexp.MustCompile(`(?:^|[^\w.>])system\s*\(`)},
-	{id: "c-popen", title: "popen: runs a shell", cwe: "CWE-78", severity: "medium", exts: cExt, keyword: "popen",
-		re: regexp.MustCompile(`(?:^|[^\w.>])popen\s*\(`)},
-	// Rust.
-	{id: "rust-unsafe-block", title: "unsafe block: memory safety is off", cwe: "CWE-242", severity: "low", exts: rustExt, keyword: "unsafe",
+	{id: "c-system", title: "system with a variable command: runs a shell", cwe: "CWE-78", severity: "medium", exts: cExt, keyword: "system",
+		re: regexp.MustCompile(`(?:^|[^\w.>:])system\s*\(`), check: variableArg(0)},
+	{id: "c-popen", title: "popen with a variable command: runs a shell", cwe: "CWE-78", severity: "medium", exts: cExt, keyword: "popen",
+		re: regexp.MustCompile(`(?:^|[^\w.>:])popen\s*\(`), check: variableArg(0)},
+	// Rust: an unsafe block or a transmute is how Rust says "a person checked this", and
+	// the Rust project asks for a SAFETY comment on each. They are counted, with how many
+	// are documented and how many are tests, not listed as flaws.
+	{id: "rust-unsafe-block", title: "unsafe block", cwe: "CWE-242", severity: "low", exts: rustExt, keyword: "unsafe", audit: true,
 		re: regexp.MustCompile(`\bunsafe\s*\{`)},
 	{id: "rust-transmute", title: "mem::transmute: reinterprets bits as another type", cwe: "CWE-843", severity: "medium", exts: rustExt,
-		keyword: "transmute", re: regexp.MustCompile(`\bmem::transmute\b|\btransmute\s*(?:::<[^>]*>)?\s*\(`)},
-	// Python, after bandit.
-	{id: "py-eval", title: "eval runs a string as code (bandit B307)", cwe: "CWE-95", severity: "high", exts: pythonExt, keyword: "eval",
-		re: regexp.MustCompile(`(?:^|[^\w.])eval\s*\(`)},
-	{id: "py-exec", title: "exec runs a string as code (bandit B102)", cwe: "CWE-95", severity: "high", exts: pythonExt, keyword: "exec",
-		re: regexp.MustCompile(`(?:^|[^\w.])exec\s*\(`)},
+		keyword: "transmute", audit: true, re: regexp.MustCompile(`\btransmute(?:_copy)?\s*(?:::\s*<.*?>)?\s*\(`)},
+	// Python, after bandit; a constant argument is not code from outside.
+	{id: "py-eval", title: "eval of a variable runs it as code (bandit B307)", cwe: "CWE-95", severity: "high", exts: pythonExt, keyword: "eval",
+		re: regexp.MustCompile(`(?:^|[^\w.])eval\s*\(`), check: variableArg(0)},
+	{id: "py-exec", title: "exec of a variable runs it as code (bandit B102)", cwe: "CWE-95", severity: "high", exts: pythonExt, keyword: "exec",
+		re: regexp.MustCompile(`(?:^|[^\w.])exec\s*\(`), check: variableArg(0)},
 	{id: "py-pickle-load", title: "pickle loads run code from the data (bandit B301)", cwe: "CWE-502", severity: "high", exts: pythonExt,
 		keyword: "pickle", re: regexp.MustCompile(`\b(?:c?[pP]ickle|_pickle|dill)\.loads?\s*\(`)},
-	{id: "py-subprocess-shell", title: "subprocess with shell=True: command injection (bandit B602)", cwe: "CWE-78", severity: "high",
-		exts: pythonExt, keyword: "shell", re: regexp.MustCompile(`\bsubprocess\.\w+\s*\(.*\bshell\s*=\s*True\b`)},
-	{id: "py-yaml-load", title: "yaml.load without a Loader builds any object (bandit B506)", cwe: "CWE-502", severity: "medium",
-		exts: pythonExt, keyword: "yaml.load", re: regexp.MustCompile(`\byaml\.load\s*\(`), not: regexp.MustCompile(`Loader\s*=`)},
+	{id: "py-subprocess-shell", title: "subprocess with shell=True and a variable command: command injection (bandit B602)", cwe: "CWE-78",
+		severity: "high", exts: pythonExt, keyword: "subprocess", re: regexp.MustCompile(`\bsubprocess\.\w+\s*\(`), check: subprocessShell},
+	{id: "py-yaml-load", title: "yaml.load without a safe Loader builds any object (bandit B506)", cwe: "CWE-502", severity: "medium",
+		exts: pythonExt, keyword: "yaml.load", re: regexp.MustCompile(`\byaml\.load\s*\(`), check: yamlUnsafeLoader},
 	// JavaScript and TypeScript, after eslint-plugin-security and react/no-danger.
-	{id: "js-eval", title: "eval runs a string as code", cwe: "CWE-95", severity: "high", exts: jsExt, keyword: "eval",
-		re: regexp.MustCompile(`(?:^|[^\w.$])eval\s*\(`)},
-	{id: "js-new-function", title: "new Function runs a string as code", cwe: "CWE-95", severity: "medium", exts: jsExt, keyword: "Function",
-		re: regexp.MustCompile(`\bnew\s+Function\s*\(`)},
-	{id: "js-child-process-exec", title: "child_process exec runs a shell: command injection", cwe: "CWE-78", severity: "high", exts: jsExt,
-		keyword: "exec", re: regexp.MustCompile(`(?:child_process\.|\bcp\.|(?:^|[^\w.$]))exec(?:Sync)?\s*\(`),
-		file: regexp.MustCompile(`child_process`)},
-	{id: "js-inner-html", title: "innerHTML assignment: cross-site scripting", cwe: "CWE-79", severity: "medium", exts: jsExt,
-		keyword: "HTML", re: regexp.MustCompile(`\.(?:inner|outer)HTML\s*\+?=[^=]`)},
+	{id: "js-eval", title: "eval of a variable runs it as code", cwe: "CWE-95", severity: "high", exts: jsExt, keyword: "eval",
+		re: regexp.MustCompile(`(?:^|[^\w.$])eval\s*\(`), check: variableArg(0)},
+	{id: "js-new-function", title: "new Function from a variable runs it as code", cwe: "CWE-95", severity: "medium", exts: jsExt,
+		keyword: "Function", re: regexp.MustCompile(`\bnew\s+Function\s*\(`), check: anyVariable},
+	{id: "js-child-process-exec", title: "child_process exec of a variable runs a shell: command injection", cwe: "CWE-78", severity: "high",
+		exts: jsExt, keyword: "exec", re: regexp.MustCompile(`(?:child_process\.|\bcp\.|(?:^|[^\w.$]))exec(?:Sync)?\s*\(`),
+		file: regexp.MustCompile(`child_process`), check: variableArg(0)},
+	{id: "js-inner-html", title: "innerHTML set from a variable: cross-site scripting", cwe: "CWE-79", severity: "medium", exts: jsExt,
+		keyword: "HTML", re: regexp.MustCompile(`\.(?:inner|outer)HTML\s*\+?=[^=]`), assign: true, check: variableArg(0)},
 	{id: "js-dangerously-set-inner-html", title: "dangerouslySetInnerHTML: cross-site scripting", cwe: "CWE-79", severity: "medium",
 		exts: jsExt, keyword: "dangerouslySetInnerHTML", re: regexp.MustCompile(`\bdangerouslySetInnerHTML\b`)},
-}
-
-// goExecVariable says whether the arguments after exec.Command( hold one that is not a
-// string literal; rest starts with "Context" for exec.CommandContext, whose first argument
-// is the context. A call that runs on to the next line is judged by what this line has.
-func goExecVariable(rest string) bool {
-	ctx := strings.HasPrefix(rest, "Context(")
-	_, rest, _ = strings.Cut(rest, "(")
-	var args []string
-	depth, start, quote := 0, 0, byte(0)
-	end := len(rest)
-loop:
-	for i := 0; i < len(rest); i++ {
-		c := rest[i]
-		switch {
-		case quote != 0:
-			if c == '\\' && quote == '"' {
-				i++
-			} else if c == quote {
-				quote = 0
-			}
-		case c == '"' || c == '`':
-			quote = c
-		case c == '(' || c == '[' || c == '{':
-			depth++
-		case c == ')' || c == ']' || c == '}':
-			if depth == 0 {
-				end = i
-				break loop
-			}
-			depth--
-		case c == ',' && depth == 0:
-			args = append(args, rest[start:i])
-			start = i + 1
-		}
-	}
-	args = append(args, rest[start:end])
-	if ctx && len(args) > 0 {
-		args = args[1:]
-	}
-	for _, a := range args {
-		a = strings.TrimSpace(a)
-		if a == "" {
-			continue
-		}
-		quoted := len(a) >= 2 && (a[0] == '"' || a[0] == '`') && a[len(a)-1] == a[0]
-		if !quoted {
-			return true
-		}
-	}
-	return false
 }
 
 // sensitiveRule is a file that should not be in a repository: keys, credentials and state
@@ -365,7 +396,15 @@ func Scan(p string, data []byte) []Hit {
 		}
 		return lines.line(off)
 	}
-	full := func() bool { return len(hits) >= MaxHitsPerFile }
+	// The cap counts listed hits; audit hits are counted by the caller, all of them.
+	listed := 0
+	full := func() bool { return listed >= MaxHitsPerFile }
+	add := func(h Hit) {
+		hits = append(hits, h)
+		if !h.Audit {
+			listed++
+		}
+	}
 
 	var spans [][2]int // the secrets of the specific rules, which the generic rule does not count again
 	for _, r := range secretRules {
@@ -381,21 +420,31 @@ func Scan(p string, data []byte) []Hit {
 			if r.byName && len(m) >= 6 && m[4] >= 0 {
 				name, v = v, string(data[m[4]:m[5]])
 			}
-			if placeholder(v) || (r.entropy > 0 && Entropy(v) < r.entropy) {
+			if placeholder(v) || (r.entropy > 0 && Entropy(v) < r.entropy) || (r.byName && (!mixed(v) || notSecretName(name))) {
 				continue
 			}
 			if r.byName {
 				if overlaps(spans, m[4], m[5]) {
 					continue
 				}
-			} else {
-				spans = append(spans, [2]int{m[0], m[1]})
 			}
 			fp := fingerprint(r.id, v)
 			if r.byName {
 				fp = fingerprint(r.id, p, strings.ToLower(name))
 			}
-			hits = append(hits, Hit{Kind: KindSecret, RuleID: r.id, Title: r.title, CWE: r.cwe, Severity: r.severity,
+			if r.pair != nil {
+				at := lineOf(m[0]) // builds lines
+				second, ok := pairNear(r.pair, data, at, lines)
+				if !ok {
+					continue
+				}
+				spans = append(spans, second)
+				fp = fingerprint(r.id, v, string(data[second[0]:second[1]]))
+			}
+			if !r.byName {
+				spans = append(spans, [2]int{m[0], m[1]})
+			}
+			add(Hit{Kind: KindSecret, RuleID: r.id, Title: r.title, CWE: r.cwe, Severity: r.severity,
 				Line: lineOf(m[0]), Fingerprint: fp})
 			if full() {
 				break
@@ -410,9 +459,7 @@ func Scan(p string, data []byte) []Hit {
 	}
 
 	ext := strings.ToLower(path.Ext(p))
-	if ext == ".go" && strings.HasSuffix(p, "_test.go") {
-		return hits // tests call what code should not, on purpose
-	}
+	goTest := ext == ".go" && strings.HasSuffix(p, "_test.go") // tests call what code should not, on purpose
 	var rules []*callRule
 	for i := range callRules {
 		r := &callRules[i]
@@ -420,39 +467,80 @@ func Scan(p string, data []byte) []Hit {
 			rules = append(rules, r)
 		}
 	}
-	if len(rules) > 0 {
-		hash := contains(pythonExt, ext) // # starts a comment
-		n := 0
-		for line := range bytes.Lines(data) {
-			n++
-			if full() {
-				break
-			}
-			t := bytes.TrimSpace(line)
-			if bytes.HasPrefix(t, []byte("//")) || bytes.HasPrefix(t, []byte("/*")) || bytes.HasPrefix(t, []byte("*")) ||
-				(hash && bytes.HasPrefix(t, []byte("#"))) {
+	if len(rules) == 0 {
+		return hits
+	}
+	// masked has comments and the contents of strings blanked, code only comments; both
+	// keep every offset and newline of data, so a line is the same span in all three.
+	l := langOf(ext)
+	masked, code := mask(data, l, false), mask(data, l, true)
+	if lines == nil {
+		lines = newLineIndex(data)
+	}
+	var rust *rustLines
+	for k, from := range lines.starts {
+		to := len(data)
+		if k+1 < len(lines.starts) {
+			to = lines.starts[k+1]
+		}
+		line := masked[from:to]
+		for _, r := range rules {
+			if !r.audit && full() { // audit hits are counted, all of them
 				continue
 			}
-			for _, r := range rules {
-				if !bytes.Contains(line, []byte(r.keyword)) {
-					continue
-				}
-				loc := r.re.FindIndex(line)
-				if loc == nil || (r.not != nil && r.not.Match(line)) {
-					continue
-				}
-				if r.check != nil {
-					// The text from the name of the call: "Command(..." or "CommandContext(...".
-					i := bytes.Index(line[loc[0]:], []byte("Command"))
-					if i < 0 || !r.check(string(line[loc[0]+i+len("Command"):])) {
-						continue
-					}
-				}
-				hits = append(hits, Hit{Kind: KindDangerous, RuleID: r.id, Title: r.title, CWE: r.cwe, Severity: r.severity, Line: n})
+			src := line
+			if r.raw {
+				src = data[from:to]
 			}
+			if !bytes.Contains(src, []byte(r.keyword)) {
+				continue
+			}
+			loc := r.re.FindIndex(src)
+			if loc == nil || (r.raw && masked[from+loc[0]] != '"') {
+				continue // a raw match must start a string, not sit in a comment or another string
+			}
+			if r.check != nil {
+				var c call
+				if r.assign {
+					rhs, closed := statement(code[from+loc[1]-1:min(len(code), from+loc[1]-1+maxCallBytes)], l)
+					c = call{name: string(src[loc[0]:loc[1]]), args: []string{rhs}, closed: closed, lang: l}
+				} else {
+					c = parseCall(string(src[loc[0]:loc[1]]), code[from+loc[1]:min(len(code), from+loc[1]+maxCallBytes)], l)
+				}
+				if !r.check(c) {
+					continue
+				}
+			}
+			h := Hit{Kind: KindDangerous, RuleID: r.id, Title: r.title, CWE: r.cwe, Severity: r.severity, Line: k + 1, Audit: r.audit, InTest: goTest}
+			if l == langRust {
+				if rust == nil {
+					rust = newRustLines(data, code)
+				}
+				if k < len(rust.test) {
+					h.InTest = rust.test[k]
+					h.Documented = r.audit && rust.documented(r.id, k)
+				}
+			}
+			add(h)
 		}
 	}
 	return hits
+}
+
+// pairNear finds the second half of a pair within awsPairLines lines of line at (1-based):
+// the first match of re whose group 1 can be a secret, as its span in data.
+func pairNear(re *regexp.Regexp, data []byte, at int, lines *lineIndex) ([2]int, bool) {
+	from := lines.starts[max(0, at-1-awsPairLines)]
+	to := len(data)
+	if end := at + awsPairLines; end < len(lines.starts) {
+		to = lines.starts[end]
+	}
+	for _, m := range re.FindAllSubmatchIndex(data[from:to], -1) {
+		if v := string(data[from+m[2] : from+m[3]]); pairValue(v) {
+			return [2]int{from + m[2], from + m[3]}, true
+		}
+	}
+	return [2]int{}, false
 }
 
 func overlaps(spans [][2]int, from, to int) bool {

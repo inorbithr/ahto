@@ -64,10 +64,11 @@ type Server struct {
 	// public is public mode (SetPublic): a failed query says only its kind.
 	public atomic.Bool
 
-	// flights are the shared analyses and code scans (flight.go); codes keeps the code
-	// scans across manifests, since a commit's files never change.
+	// flights are the shared analyses and code scans (flight.go); kept keeps the answers
+	// that depend on a commit or a snapshot only (code scans, security analyses,
+	// repository stats) across manifests, since neither ever changes.
 	flights flights
-	codes   *lru
+	kept    *lru
 	// warming is on under `ahto serve` (Start): each new manifest gets the security
 	// analysis and code scan of every repository's head before a visitor asks.
 	warming atomic.Bool
@@ -86,6 +87,9 @@ type state struct {
 	live []lake.RepositoryRow
 	// last is the latest crawl run of each repository, by id.
 	last map[string]lake.CrawlRunRow
+	// feeds names the advisory, KEV and EPSS files of the manifest (feedsOf): a security
+	// analysis depends on them and on the commit only.
+	feeds string
 	// err is why there is no engine, such as lake.ErrNoLake.
 	err error
 	// gone is closed when a newer state replaces this one.
@@ -94,9 +98,6 @@ type state struct {
 	cache *lru
 	// lapses keeps whole time-lapses, the messages StreamTimeLapse sent (streams.go).
 	lapses *lru
-	// stats holds each repository's RepositoryStats for this state, by repository and month
-	// (repositories.go).
-	stats sync.Map
 }
 
 // New returns a server over the lake of s. It opens nothing until Start or the first
@@ -112,7 +113,7 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Server{settings: s, version: version, logger: logger, runner: runner, ctx: ctx, cancel: cancel,
-		blobs: blobs{held: map[string]*heldStream{}}, sync: y, codes: newLRU(codeScans)}, nil
+		blobs: blobs{held: map[string]*heldStream{}}, sync: y, kept: newLRU(keptEntries)}, nil
 }
 
 // AllowLocalFolders lets AddRepository crawl a folder on this machine. Off by default;
@@ -216,7 +217,7 @@ func (s *Server) open(ctx context.Context) (*state, error) {
 		_ = l.Close()
 		return nil, nil
 	}
-	st := &state{seq: m.Seq, lakeID: m.LakeID, lake: l, repos: map[string]*query.Repo{}, gone: make(chan struct{}), cache: newLRU(cacheEntries), lapses: newLRU(lapseEntries)}
+	st := &state{seq: m.Seq, lakeID: m.LakeID, lake: l, repos: map[string]*query.Repo{}, gone: make(chan struct{}), cache: newLRU(cacheEntries), lapses: newLRU(lapseEntries), feeds: feedsOf(m)}
 	fail := func(err error) (*state, error) {
 		if st.engine != nil {
 			_ = st.engine.Close()

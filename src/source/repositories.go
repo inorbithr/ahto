@@ -186,14 +186,16 @@ type repoStats struct {
 	nameless int64
 }
 
-// statsEntry is one repository's stats in a state, read once.
+// statsEntry is one repository's stats at one snapshot, read once.
 type statsEntry struct {
 	once  sync.Once
 	stats *repoStats
 }
 
-// repoStats is the stats of a repository in st for the current month, read once per state
-// and month; nil when the repository has no snapshot or its stats cannot be read.
+// repoStats is the stats of a repository in st for the current month, read once per
+// snapshot and month and kept across manifests (Server.kept); nil when the repository has
+// no snapshot or its stats cannot be read. A failed read is dropped, so the next call
+// tries again.
 func (s *Server) repoStats(ctx context.Context, st *state, repo string) *repoStats {
 	r, ok := st.repos[repo]
 	if !ok {
@@ -201,14 +203,15 @@ func (s *Server) repoStats(ctx context.Context, st *state, repo string) *repoSta
 	}
 	now := time.Now().UTC()
 	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
-	v, _ := st.stats.LoadOrStore(repo+"\x00"+month.Format("2006-01"), &statsEntry{})
-	e := v.(*statsEntry)
+	key := "stats\x00" + repo + "\x00" + r.Snapshot + "\x00" + month.Format("2006-01")
+	e := s.kept.getOrAdd(key, func() any { return &statsEntry{} }).(*statsEntry)
 	e.once.Do(func() {
 		start := time.Now()
 		var err error
 		// The stats outlive this call: a cancelled caller must not keep a half read.
 		if e.stats, err = readStats(context.WithoutCancel(ctx), r, month); err != nil {
 			s.logger.Warn().Err(err).Str("repo", r.Row.DisplayName).Msg("source: repository stats")
+			s.kept.del(key)
 			return
 		}
 		s.logger.Debug().Str("repo", r.Row.DisplayName).Dur("took", time.Since(start)).Msg("source: repository stats")

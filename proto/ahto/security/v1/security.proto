@@ -432,6 +432,23 @@ message CodeScan {
   int64 bytes = 3;
   // A bound (200,000 files or 2 GiB) stopped the scan; some files were not read.
   bool truncated = 4;
+  // Code signals counted, not listed as findings: the audit rules (Rust unsafe blocks and
+  // transmute, Go's unsafe) that mark code to review rather than a fault, and dangerous
+  // calls in tests. Most matched rule first.
+  repeated CodeCount counted = 5;
+}
+
+// CodeCount is how often one counted rule matched in a commit's files.
+message CodeCount {
+  string rule_id = 1;
+  string title = 2;
+  string cwe = 3;
+  int64 count = 4;
+  // Matches with the safety comment the language asks for (Rust: a SAFETY comment above
+  // an unsafe block, a Safety section in an unsafe function's documentation).
+  int64 documented = 5;
+  // Matches in a test file or a test region (#[cfg(test)], #[test]).
+  int64 in_tests = 6;
 }
 
 message ListDependenciesRequest {

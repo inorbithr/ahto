@@ -37,7 +37,7 @@ var (
 		`\.buildkite/|\.travis\.ya?ml$|jenkinsfile$|azure-pipelines\.ya?ml$|bitbucket-pipelines\.ya?ml$|\.drone\.ya?ml$|` +
 		`\.woodpecker(/|\.ya?ml$)|cloudbuild\.ya?ml$|appveyor\.ya?ml$|\.github/dependabot\.ya?ml$|renovate\.json5?$)`)
 	testPath = regexp.MustCompile(`(?i)((^|/)(tests?|testdata|__tests__|__mocks__|specs?|e2e|fixtures)/|` +
-		`(^|/)[^/]+[._-](test|spec)s?\.[a-z0-9]+$|(^|/)test_[^/]+\.py$|(^|/)conftest\.py$)`)
+		`(^|/)[^/]+[._-](test|spec)s?\.[a-z0-9]+$|(^|/)test_[^/]+\.py$|(^|/)conftest\.py$|(^|/)tests\.(rs|py)$)`)
 	buildName = regexp.MustCompile(`(?i)^(dockerfile([._-].*)?|.*\.dockerfile|containerfile([._-].*)?|\.dockerignore|` +
 		`(docker-)?compose([._-].*)?\.ya?ml|g?nu?makefile|makefile|.*\.mk|justfile|taskfile\.ya?ml|\.?mise\.toml|` +
 		`\.goreleaser\.ya?ml|build(\.bazel)?|workspace(\.bazel)?|module\.bazel|.*\.bzl|cmakelists\.txt|.*\.cmake|` +

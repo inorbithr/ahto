@@ -11,7 +11,8 @@ import "strings"
 func Fake() map[string]string {
 	body := strings.Repeat("MIIEvQIBADANBgkqhkiG9w0BAQEFAASC", 3)
 	return map[string]string{
-		"aws-access-key-id":       "AK" + "IA" + "Q3ZRBN4W7XKT2LMJ",
+		"aws-access-key":          "AK" + "IA" + "Q3ZRBN4W7XKT2LMJ",
+		"aws-secret-access-key":   "wJ8rXq" + "2LmN5t" + "Vb7KcZ9" + "pYh3Fd6" + "Gs1Ra4W" + "e0Tu8Io",
 		"github-pat":              "gh" + "p_" + "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z5A",
 		"github-oauth":            "gh" + "o_" + "Zq8Wx7Ec6Rv5Tb4Yn3Um2Ik1Ol0Pa9Sd8Fg7H",
 		"github-fine-grained-pat": "github" + "_pat_" + "11ABCDEFG0" + strings.Repeat("aZ9bY8cX7dW6", 6) + "eV5fU4gT3h",

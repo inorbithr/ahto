@@ -722,4 +722,35 @@ func TestContentTypeETagLRU(t *testing.T) {
 	if v, ok := c.get("a"); !ok || v != 1 {
 		t.Error("the LRU dropped a recent entry")
 	}
+	made := 0
+	mk := func() any { made++; return made }
+	first, again := c.getOrAdd("d", mk), c.getOrAdd("d", mk)
+	if first != 1 || again != 1 || made != 1 {
+		t.Errorf("getOrAdd made %d values, want 1", made)
+	}
+	c.del("d")
+	if _, ok := c.get("d"); ok {
+		t.Error("del kept the entry")
+	}
+}
+
+// TestFeedsOf: a security analysis is kept across manifests by commit and feeds, so the
+// feeds key moves with the advisory, KEV and EPSS files and with nothing else.
+func TestFeedsOf(t *testing.T) {
+	m := lake.Manifest{Tables: map[string][]lake.File{
+		"advisories": {{Path: "a1"}}, "kev": {{Path: "k1"}}, "epss": {{Path: "e1"}}, "commits": {{Path: "c1"}},
+	}}
+	base := feedsOf(m)
+	m.Tables["commits"] = append(m.Tables["commits"], lake.File{Path: "c2"})
+	if feedsOf(m) != base {
+		t.Error("a new commits file changed the feeds key")
+	}
+	for _, table := range []string{"advisory_versions", "kev", "epss"} {
+		m.Tables[table] = append(m.Tables[table], lake.File{Path: table + "-new"})
+		if next := feedsOf(m); next == base {
+			t.Errorf("a new %s file kept the feeds key", table)
+		} else {
+			base = next
+		}
+	}
 }

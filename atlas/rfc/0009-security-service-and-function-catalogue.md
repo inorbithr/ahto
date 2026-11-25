@@ -261,7 +261,7 @@ Built in step D (2026-11-25): code findings and `StreamFindings`.
     (eval, new Function, child_process.exec) and React's `react/no-danger`
     (dangerouslySetInnerHTML), plus innerHTML assignment. Rust: `unsafe` blocks and
     `mem::transmute`.
-- Rules (`src/secscan`): 12 secret rules (aws-access-key-id, github-pat, github-oauth,
+- Rules (`src/secscan`): 12 secret rules (aws-access-key, a key id with its secret key within 5 lines, github-pat, github-oauth,
   github-app-token, github-fine-grained-pat, private-key, slack-bot-token, slack-user-token,
   slack-app-token, slack-webhook-url, google-api-key, generic-secret in two forms) plus
   npmrc-auth-token in `.npmrc` files, 24 dangerous-call rules (go-exec-variable, go-unsafe,
@@ -464,6 +464,73 @@ measurements are in the status log.
 **Not built:** posture timeline as a stream; a progress count inside one analysis (it reports
 phases, not percent).
 
+### G. Smarter code scan (2026-11-25)
+
+**Asked (owner, 2026-11-25):** the Security page of rust-lang/rust on the demo showed
+18,053 findings, grade E: "that we found this many bugs? or are we doing something off?",
+then "make this things much smarter".
+
+**Found** (read-only GET of the demo posture, 2026-11-25): 17,952 `dangerous_call`
+findings, almost all `rust-unsafe-block` and `rust-transmute`; 26 `secret` findings, all
+AWS key ids without a secret key (the key id ships with every use of a key, in CI files and
+docs); 75 `vulnerable_dependency` findings, which are real. By severity: 2 critical, 34
+high, 1,420 medium, 16,566 low, 31 unknown. Something was off: an `unsafe` block in a
+systems language is how the language is written, not a bug, and half of them were in tests.
+The scanner also read calls in comments and strings, flagged constant arguments
+(`strcpy(b, "hello")`), cut calls at the end of a line, and took `use std::mem::transmute`
+for a call.
+
+**Decided, and why:**
+
+- An AWS key id is reported only with its 40-character secret key within 5 lines
+  (`aws-access-key`, `pairNear`); the fingerprint covers both. A key id alone grants nothing.
+- The generic secret rule drops a name whose last word says it holds something next to a
+  secret, not the secret: `_ID`, `Name`, `Path`, `Header`, `Type`, `Url` and the like
+  (`notSecretName`). `CACHES_AWS_ACCESS_KEY_ID: <key id>` in a CI file is no finding.
+- Audit rules (`go-unsafe`, `rust-unsafe-block`, `rust-transmute`) are counted, not listed:
+  they say where to look, not what is wrong. Dangerous calls in tests are counted too: a
+  test file (`filerole.Test`, now with `tests.rs` and `tests.py`), a Go `_test.go` file, or
+  a Rust test region (`#[cfg(test)]` module, `#[test]` function). Secrets in tests stay
+  listed, at low, because a real key in a test is still a leak.
+- Each count says how many are documented (a `// SAFETY:` comment or a `# Safety` doc
+  section above, the Rust convention) and how many are in tests.
+- Calls are read on masked source (comments and strings blanked, offsets kept, per
+  language), across lines (up to 2,000 bytes), and each rule checks its arguments: a
+  constant (literal, constant name, format without `%s`) is no finding, as flawfinder and
+  gosec rate them. An f-string or a template with `${...}` is not constant. Imports
+  (`use ...::transmute`) are not calls.
+
+**Built:**
+
+- `src/secscan/code.go` (new): `mask`, `parseCall`, the constant checks, `statement` for
+  assignments, `rustLines` (test regions and SAFETY comments).
+- `src/secscan/secscan.go`: `Hit.Audit`, `Hit.Documented`, `Hit.InTest`; the AWS pair rule;
+  `notSecretName`; `MaxHitsPerFile` counts listed hits only, so audit hits are counted whole.
+- `src/query/codescan.go`: `CodeScan.Counted []CodeCount` (rule, title, CWE, count,
+  documented, in tests), largest first; counted hits are not findings.
+- `proto/ahto/security/v1/security.proto`: `CodeScan.counted` (field 5) and
+  `message CodeCount`; `src/source/posture.go` maps it; `ahto security` prints a `counted`
+  row per rule.
+
+**Proof:**
+
+- Tests: `TestDangerousCalls` (comments, strings, constants, f-strings, templates, calls over
+  several lines, imports), `TestRustAudit` (documented, test regions, 120 audit hits not
+  capped), `TestGoTestFile`, `TestNotSecretName` (with a lone key id in a CI file), the AWS
+  pair cases, and `TestCodeFindings` in `src/source` (counted
+  `rust-unsafe-block` 2, 1 documented; `go-exec-variable` 1 in tests; the key pair in a test
+  file listed at low). `mise run ci` passes.
+- Measured on a shallow clone of rust-lang/rust (2026-11-25, 64,681 files, local run of the
+  same list and count logic): 23 listed findings, down from 17,978 code findings on the
+  demo. The 23: 18 `js-inner-html` in rustdoc's `main.js` (templates with interpolation),
+  3 `js-eval` in the rustdoc-js tester, 2 `js-child-process-exec` in the rust-analyzer
+  extension. Counted: `rust-unsafe-block` 18,833 (3,517 documented, 8,744 in tests),
+  `rust-transmute` 9,715 (153 documented, 6,020 in tests). The demo numbers after deploy are
+  in the status log.
+
+**Not built:** a data-flow check (whether outside input reaches the call); the UI for the
+counts (ahto-ui owns it, told 2026-11-25).
+
 ## Alternatives considered
 
 - Querying OSV's API per package on every page load: a network call per request, rate limits,
@@ -532,3 +599,7 @@ prototype. Built in steps A to D in the order ahto-ui was given.
   `TestCodeFindings` in `src/source/codescan_test.go` checks `direct` false, the folders of
   all eight findings and of the `sensitive_file` filter, and `direct_only` keeping the code
   findings; `findings_test.go` checks `direct` false on a commit finding.
+- 2026-11-25: section G built: AWS key ids only with their secret key, `_ID` names dropped
+  from the generic rule, audit rules and calls in tests counted not listed (`CodeScan.counted`),
+  calls read on masked source with constant checks, Rust test regions and SAFETY comments.
+  rust-lang/rust: 17,978 code findings on the demo before, 23 listed in the local measurement.

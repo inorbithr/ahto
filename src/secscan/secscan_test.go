@@ -10,7 +10,8 @@ import (
 func TestSecrets(t *testing.T) {
 	fake := secscantest.Fake()
 	src := "package main\n\n" +
-		"const aws = \"" + fake["aws-access-key-id"] + "\"\n" +
+		"const aws = \"" + fake["aws-access-key"] + "\"\n" +
+		"const awsSecret = \"" + fake["aws-secret-access-key"] + "\"\n" +
 		"var gh = \"" + fake["github-pat"] + "\"\n" +
 		"var gho = \"" + fake["github-oauth"] + "\"\n" +
 		"var fine = \"" + fake["github-fine-grained-pat"] + "\"\n" +
@@ -34,8 +35,8 @@ func TestSecrets(t *testing.T) {
 		}
 		got[h.RuleID] = h
 	}
-	lines := map[string]int{"aws-access-key-id": 3, "github-pat": 4, "github-oauth": 5, "github-fine-grained-pat": 6,
-		"private-key": 7, "slack-bot-token": 11, "google-api-key": 12, "generic-secret": 13}
+	lines := map[string]int{"aws-access-key": 3, "github-pat": 5, "github-oauth": 6, "github-fine-grained-pat": 7,
+		"private-key": 8, "slack-bot-token": 12, "google-api-key": 13, "generic-secret": 14}
 	for id, line := range lines {
 		h, ok := got[id]
 		if !ok {
@@ -60,6 +61,14 @@ func TestSecrets(t *testing.T) {
 	again := Scan("other.py", []byte("TOKEN = '"+fake["github-pat"]+"'\n"))
 	if len(again) != 1 || again[0].Fingerprint != got["github-pat"].Fingerprint {
 		t.Errorf("the same token elsewhere = %+v", again)
+	}
+	// An AWS key id alone signs nothing: docs and SDK samples hold them by the thousand.
+	if alone := Scan("docs.go", []byte("const id = \""+fake["aws-access-key"]+"\"\n\n\n\n\n\n\n\nconst s = \""+fake["aws-secret-access-key"]+"\"\n")); len(alone) != 0 {
+		t.Errorf("a key id with its secret 8 lines away = %+v", alone)
+	}
+	// A name assigned a name is not a secret.
+	if named := Scan("c.go", []byte("var accessToken = \"access_token_header_name\"\n")); len(named) != 0 {
+		t.Errorf("a secret's name assigned a name = %+v", named)
 	}
 	moved := Scan("b.go", []byte("var dbPassword = \""+fake["generic-secret"]+"\"\n"))
 	if len(moved) != 1 || moved[0].Fingerprint == got["generic-secret"].Fingerprint {
@@ -112,8 +121,8 @@ func run(name string) {
 }
 `, []string{"go-weak-hash-md5", "go-weak-hash-sha1", "go-math-rand-secret", "go-exec-variable", "go-exec-variable", "go-unsafe", "go-tls-insecure-skip-verify"}},
 		{"rand.go", "package x\nimport \"math/rand\"\nfunc roll() int { return rand.Intn(6) }\n", nil},
-		{"x_test.go", "package x\nimport \"crypto/md5\"\n", nil},
-		{"src/a.c", "int main(void) {\n  char b[8];\n  strcpy(b, argv[1]);\n  strcat(b, s);\n  sprintf(b, \"%d\", n);\n  gets(b);\n  fgets(b, 8, f);\n  system(cmd);\n  popen(cmd, \"r\");\n  /* strcpy(a, b) */\n  my_system(x);\n}\n",
+		{"x_test.go", "package x\nimport \"crypto/md5\"\n", []string{"go-weak-hash-md5"}}, // counted as in tests, not listed
+		{"src/a.c", "int main(void) {\n  char b[8];\n  strcpy(b, argv[1]);\n  strcat(b, s);\n  sprintf(b, \"%s\", n);\n  gets(b);\n  fgets(b, 8, f);\n  system(cmd);\n  popen(cmd, \"r\");\n  /* strcpy(a, b) */\n  my_system(x);\n}\n",
 			[]string{"c-strcpy", "c-strcat", "c-sprintf", "c-gets", "c-system", "c-popen"}},
 		{"src/lib.rs", "fn f() {\n    unsafe { ptr.read() }\n    let x: u32 = std::mem::transmute(y);\n    // unsafe { }\n}\n",
 			[]string{"rust-unsafe-block", "rust-transmute"}},
@@ -122,6 +131,20 @@ func run(name string) {
 		{"web/app.ts", "import { exec } from 'child_process'\nconst x = eval(s)\nconst f = new Function('a', body)\nexec(cmd)\nel.innerHTML = html\nif (el.innerHTML == '') {}\nconst m = /a/.exec(s)\nreturn <div dangerouslySetInnerHTML={{__html: h}} />\n",
 			[]string{"js-eval", "js-new-function", "js-child-process-exec", "js-inner-html", "js-dangerously-set-inner-html"}},
 		{"web/re.js", "const m = re.exec(s)\nconst n = exec(s)\n", nil},
+		// A call named in a comment, a string or a doc string is not a call.
+		{"app2.py", "\"\"\"\nUse eval(s) with care.\n\"\"\"\nlog('eval(s) refused')\nx = 1  # eval(s)\n", nil},
+		{"b.c", "/* system(cmd);\n   strcpy(a, b); */\nputs(\"system(cmd)\");\n// popen(cmd, \"r\")\n", nil},
+		// Constant arguments: no outside input reaches the call.
+		{"c.c", "strcpy(b, \"hello\");\nstrcat(b, VERSION_STRING);\nsprintf(b, \"%d-%02x\", n, m);\nsystem(\"clear\");\nsprintf(b, fmt, n);\nsnprintf(b, 8, \"%s\", s);\n",
+			[]string{"c-sprintf"}},
+		{"d.py", "eval('1 + 2')\nexec(r'print(1)')\nsubprocess.run('ls -l', shell=True)\nsubprocess.run(f'ls {d}', shell=True)\nyaml.load(f, yaml.CSafeLoader)\nyaml.load(f, Loader=yaml.Loader)\n",
+			[]string{"py-subprocess-shell", "py-yaml-load"}},
+		{"e.js", "el.innerHTML = '';\nel.innerHTML = '<b>' + 'x' + '</b>';\nel.innerHTML = `<i>${name}</i>`;\nconst g = eval('1')\n", []string{"js-inner-html"}},
+		// A call over several lines is read whole.
+		{"f.go", "package f\nfunc g() {\n\texec.Command(\n\t\t\"git\",\n\t\t\"log\",\n\t)\n\texec.Command(\n\t\t\"git\",\n\t\targ,\n\t)\n}\n",
+			[]string{"go-exec-variable"}},
+		// Importing transmute is not calling it.
+		{"g.rs", "use std::mem::transmute;\nuse core::mem;\n", nil},
 	}
 	for _, c := range cases {
 		hits := Scan(c.path, []byte(c.src))
@@ -175,5 +198,86 @@ func TestCap(t *testing.T) {
 	src := strings.Repeat("x = eval(s)\n", 500)
 	if n := len(Scan("a.py", []byte(src))); n != MaxHitsPerFile {
 		t.Errorf("hits = %d", n)
+	}
+}
+
+func TestGoTestFile(t *testing.T) {
+	hits := Scan("cmd/run_test.go", []byte("package main\nfunc probe(name string) { _ = exec.Command(name).Run() }\n"))
+	if len(hits) != 1 || !hits[0].InTest || hits[0].RuleID != "go-exec-variable" {
+		t.Errorf("a call in a Go test file = %+v, want one go-exec-variable in a test", hits)
+	}
+}
+
+func TestNotSecretName(t *testing.T) {
+	for name, want := range map[string]bool{"CACHES_AWS_ACCESS_KEY_ID": true, "accessKeyId": true, "token-name": true,
+		"API_KEY_HEADER": true, "SECRET_PATH": true, "DB_PASSWORD": false, "apiKey": false, "id": false, "secret": false,
+		"github.token": false} {
+		if got := notSecretName(name); got != want {
+			t.Errorf("notSecretName(%q) = %v, want %v", name, got, want)
+		}
+	}
+	// A key id alone in a config file, without its secret, is no finding of any rule.
+	key := secscantest.Fake()["aws-access-key"]
+	if hits := Scan("ci/jobs.yml", []byte("env:\n  CACHES_AWS_ACCESS_KEY_ID: "+key+"\n  AWS_REGION: us-west-1\n")); len(hits) != 0 {
+		t.Errorf("a lone key id = %+v", hits)
+	}
+}
+
+func TestRustAudit(t *testing.T) {
+	src := `use std::mem;
+
+/// Reads it.
+///
+/// # Safety
+///
+/// p must be valid.
+pub unsafe fn read(p: *const u8) -> u8 {
+    let x: u32 = mem::transmute(*p as u32);
+    *p
+}
+
+fn f(p: *const u8) {
+    // SAFETY: p is checked above.
+    let a = unsafe { *p };
+    let b = unsafe { *p };
+    let c = unsafe {
+        mem::transmute::<u8, i8>(*p)
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn t() {
+        unsafe { std::ptr::null::<u8>().read() };
+    }
+}
+`
+	type want struct {
+		id               string
+		line             int
+		documented, test bool
+	}
+	wants := []want{
+		{"rust-transmute", 9, true, false},      // in a documented unsafe fn
+		{"rust-unsafe-block", 15, true, false},  // SAFETY above
+		{"rust-unsafe-block", 16, false, false}, // none
+		{"rust-unsafe-block", 17, false, false},
+		{"rust-transmute", 18, false, false}, // in an undocumented block
+		{"rust-unsafe-block", 26, false, true},
+	}
+	hits := Scan("src/lib.rs", []byte(src))
+	if len(hits) != len(wants) {
+		t.Fatalf("hits = %+v", hits)
+	}
+	for i, w := range wants {
+		h := hits[i]
+		if h.RuleID != w.id || h.Line != w.line || h.Documented != w.documented || h.InTest != w.test || !h.Audit {
+			t.Errorf("hit %d = %+v, want %+v", i, h, w)
+		}
+	}
+	// Audit hits are not capped: they are counted, all of them.
+	if n := len(Scan("a.rs", []byte(strings.Repeat("unsafe { f() };\n", 120)))); n != 120 {
+		t.Errorf("audit hits = %d, want 120", n)
 	}
 }

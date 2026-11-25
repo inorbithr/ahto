@@ -1,6 +1,7 @@
 package source
 
 import (
+	"fmt"
 	"maps"
 	"net/http"
 	"net/url"
@@ -34,7 +35,10 @@ func TestCodeFindings(t *testing.T) {
 		"func run(name string) { _ = exec.Command(name, \"-v\").Run() }\n", "run")
 	gittest.Commit(t, w, ".env", "DB_HOST=localhost\nDB_PASSWORD="+fake["generic-secret"]+"\n", "env")
 	gittest.Commit(t, w, "certs/server.pem", fake["private-key"]+"\n", "cert")
-	gittest.Commit(t, w, "auth/auth_test.go", "package auth\n\nconst key = \""+fake["aws-access-key-id"]+"\"\n", "test key")
+	gittest.Commit(t, w, "auth/auth_test.go", "package auth\n\nconst key = \""+fake["aws-access-key"]+"\"\nconst secret = \""+fake["aws-secret-access-key"]+"\"\n", "test key")
+	// Counted, not listed: an unsafe block (one documented), and a dangerous call in a test.
+	gittest.Commit(t, w, "src/lib.rs", "fn f(p: *const u8) -> u8 {\n    // SAFETY: p is valid.\n    let a = unsafe { *p };\n    unsafe { *p }\n}\n", "unsafe")
+	gittest.Commit(t, w, "cmd/run_test.go", "package main\n\nimport \"os/exec\"\n\nfunc probe(name string) { _ = exec.Command(name).Run() }\n", "test call")
 	gittest.Commit(t, w, "vendor/example.com/lib/lib.go", "package lib\n\nconst k = \""+fake["google-api-key"]+"\"\n", "vendored")
 	gittest.Git(t, w, "tag", "v1") // the crawl takes every tag
 	osvFeed(t, "osv:GIT", map[string]string{"a.json": `{"id":"GIT-2026-0100","modified":"2026-11-01T10:00:00Z",
@@ -84,7 +88,7 @@ func TestCodeFindings(t *testing.T) {
 		"secret:generic-secret:config/settings.go:4":   securityv1.Severity_SEVERITY_MEDIUM,
 		"secret:generic-secret:.env:2":                 securityv1.Severity_SEVERITY_MEDIUM,
 		"secret:private-key:certs/server.pem:1":        securityv1.Severity_SEVERITY_CRITICAL,
-		"secret:aws-access-key-id:auth/auth_test.go:3": securityv1.Severity_SEVERITY_LOW, // a test file's
+		"secret:aws-access-key:auth/auth_test.go:3":    securityv1.Severity_SEVERITY_LOW, // a test file's
 		"dangerous_call:go-exec-variable:cmd/run.go:5": securityv1.Severity_SEVERITY_MEDIUM,
 		"sensitive_file:env-file:.env":                 securityv1.Severity_SEVERITY_HIGH,
 		"sensitive_file:pem-file:certs/server.pem":     securityv1.Severity_SEVERITY_MEDIUM,
@@ -144,8 +148,15 @@ func TestCodeFindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	if p.GetGrade() != securityv1.Grade_GRADE_E || p.GetFindings() != int64(len(want)) || p.GetAdvisories() != 0 ||
-		len(p.GetByKind()) != 5 || p.GetCode().GetFiles() < 4 || p.GetCode().GetSkipped() < 1 || p.GetCode().GetTruncated() {
+		len(p.GetByKind()) != 5 || p.GetCode().GetFiles() < 6 || p.GetCode().GetSkipped() < 1 || p.GetCode().GetTruncated() {
 		t.Errorf("posture = %v", &p)
+	}
+	counted := map[string]string{}
+	for _, c := range p.GetCode().GetCounted() {
+		counted[c.GetRuleId()] = fmt.Sprintf("%d/%d/%d", c.GetCount(), c.GetDocumented(), c.GetInTests())
+	}
+	if want := map[string]string{"rust-unsafe-block": "2/1/0", "go-exec-variable": "1/0/1"}; !maps.Equal(counted, want) {
+		t.Errorf("counted = %v, want %v", counted, want)
 	}
 
 	// The stream sends the same findings, then the last message.

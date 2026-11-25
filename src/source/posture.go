@@ -3,6 +3,8 @@ package source
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"slices"
 	"strings"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/0x19/ahto/src/deps"
 	"github.com/0x19/ahto/src/git"
+	"github.com/0x19/ahto/src/lake"
 	securityv1 "github.com/0x19/ahto/src/pb/ahto/security/v1"
 	"github.com/0x19/ahto/src/query"
 )
@@ -43,8 +46,8 @@ func (x *Security) analyse(ctx context.Context, repo, rev string) (*analysis, in
 	if err != nil {
 		return nil, 0, grpcError(err)
 	}
-	key := "security.analysis\x00" + r.Row.RepoID + "\x00" + string(commit)
-	if v, ok := st.cache.get(key); ok {
+	key := "security.analysis\x00" + r.Row.RepoID + "\x00" + string(commit) + "\x00" + st.feeds
+	if v, ok := x.s.kept.get(key); ok {
 		return v.(*analysis), st.seq, nil
 	}
 	st.users.Add(1)
@@ -55,7 +58,7 @@ func (x *Security) analyse(ctx context.Context, repo, rev string) (*analysis, in
 			return nil, grpcError(err)
 		}
 		return &analysis{Analysis: qa, repo: r.Row.DisplayName}, nil
-	}, func(v any) { st.cache.add(key, v) })
+	}, func(v any) { x.s.kept.add(key, v) })
 	if !started {
 		st.users.Done()
 	}
@@ -81,7 +84,7 @@ func (x *Security) codeScan(ctx context.Context, repo string, commit git.OID, ca
 		return nil, err
 	}
 	key := "security.code\x00" + r.Row.RepoID + "\x00" + string(commit)
-	if v, ok := x.s.codes.get(key); ok {
+	if v, ok := x.s.kept.get(key); ok {
 		cs := v.(*query.CodeScan)
 		for _, f := range cs.Findings {
 			if emit == nil {
@@ -105,7 +108,7 @@ func (x *Security) codeScan(ctx context.Context, repo string, commit git.OID, ca
 			return nil, grpcError(err)
 		}
 		return cs, nil
-	}, func(v any) { x.s.codes.add(key, v) })
+	}, func(v any) { x.s.kept.add(key, v) })
 	if !started {
 		st.users.Done()
 	}
@@ -122,8 +125,10 @@ func (x *Security) codeScan(ctx context.Context, repo string, commit git.OID, ca
 
 // warm reads the stats of every repository (the Repositories board), then the security
 // analysis and the code scan of every repository's head, on a new manifest, one repository
-// at a time, so the first visitor finds them done. It stops when a newer manifest replaces
-// st; that one warms itself.
+// at a time, so the first visitor finds them done. A repository whose snapshot an earlier
+// manifest already warmed is skipped: a scheduled sync that finds nothing new still
+// publishes a manifest, and all three answers live in Server.kept. It stops when a newer
+// manifest replaces st; that one warms itself.
 func (s *Server) warm(st *state) {
 	for _, row := range st.live {
 		select {
@@ -144,13 +149,21 @@ func (s *Server) warm(st *state) {
 			return
 		default:
 		}
-		if _, ok := st.repos[row.RepoID]; !ok {
+		r, ok := st.repos[row.RepoID]
+		if !ok {
+			continue
+		}
+		done := "warm\x00" + row.RepoID + "\x00" + r.Snapshot + "\x00" + st.feeds
+		if _, ok := s.kept.get(done); ok {
 			continue
 		}
 		start := time.Now()
 		a, _, err := x.analyse(s.ctx, row.RepoID, "")
 		if err == nil {
 			_, err = x.codeScan(s.ctx, row.RepoID, a.Commit, false, nil)
+		}
+		if err == nil {
+			s.kept.add(done, true)
 		}
 		ev := s.logger.Info()
 		if err != nil {
@@ -160,12 +173,37 @@ func (s *Server) warm(st *state) {
 	}
 }
 
+// feedsOf names the advisory, KEV and EPSS files of m, the tables a security analysis
+// matches dependencies against: a hash of their paths, which change with every write.
+func feedsOf(m lake.Manifest) string {
+	var names []string
+	for t := range m.Tables {
+		if strings.HasPrefix(t, "advisor") || t == "kev" || t == "epss" {
+			names = append(names, t)
+		}
+	}
+	slices.Sort(names)
+	h := sha256.New()
+	for _, t := range names {
+		h.Write([]byte(t + "\x00"))
+		for _, f := range m.Tables[t] {
+			h.Write([]byte(f.Path + "\x00"))
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil)[:8])
+}
+
 // codeMsg is what a code scan read, nil when none ran.
 func codeMsg(cs *query.CodeScan) *securityv1.CodeScan {
 	if cs == nil {
 		return nil
 	}
-	return &securityv1.CodeScan{Files: int64(cs.Files), Skipped: int64(cs.Skipped), Bytes: cs.Bytes, Truncated: cs.Truncated}
+	out := &securityv1.CodeScan{Files: int64(cs.Files), Skipped: int64(cs.Skipped), Bytes: cs.Bytes, Truncated: cs.Truncated}
+	for _, c := range cs.Counted {
+		out.Counted = append(out.Counted, &securityv1.CodeCount{RuleId: c.RuleID, Title: c.Title, Cwe: c.CWE,
+			Count: int64(c.Count), Documented: int64(c.Documented), InTests: int64(c.InTests)})
+	}
+	return out
 }
 
 // StreamFindings sends the findings ListFindings lists, as they are found: the advisory

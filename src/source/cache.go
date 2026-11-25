@@ -15,8 +15,11 @@ import (
 // the state.
 const cacheEntries = 1024
 
-// codeScans is how many code scans the server keeps across manifests (Server.codes).
-const codeScans = 64
+// keptEntries is how many answers the server keeps across manifests (Server.kept): code
+// scans and security analyses by commit, repository stats by snapshot. A new manifest
+// that leaves a repository's snapshot as it was (a sync that found nothing new) reads
+// none of them again.
+const keptEntries = 256
 
 // lru is a cache of answers that drops the least recently used.
 type lru struct {
@@ -46,9 +49,37 @@ func (c *lru) get(key string) (any, bool) {
 	return el.Value.(*lruItem).val, true
 }
 
+// getOrAdd is the value of key, mk's value added first when there is none.
+func (c *lru) getOrAdd(key string, mk func() any) any {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.items[key]; ok {
+		c.order.MoveToFront(el)
+		return el.Value.(*lruItem).val
+	}
+	v := mk()
+	c.put(key, v)
+	return v
+}
+
+// del drops key.
+func (c *lru) del(key string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.items[key]; ok {
+		c.order.Remove(el)
+		delete(c.items, key)
+	}
+}
+
 func (c *lru) add(key string, val any) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.put(key, val)
+}
+
+// put is add with c.mu held.
+func (c *lru) put(key string, val any) {
 	if el, ok := c.items[key]; ok {
 		el.Value.(*lruItem).val = val
 		c.order.MoveToFront(el)
