@@ -166,6 +166,35 @@ func TestWorkbenchMatchGit(t *testing.T) {
 						}
 					}
 					checkArrow(t, f, "/arrow/v1/"+repo+"/stats?"+q.Encode(), arrowWant)
+
+					// GetFileSummary is the sums of the same rows, the folders below dir and
+					// the top 2 by commits, then path.
+					var sum sourcev1.GetFileSummaryResponse
+					if resp := f.rest(t, "/v1/source/files/summary", url.Values{"commit": {c}, "path": {dir}, "top": {"2"}}, &sum); resp.Header.Get("Cache-Control") != immutable {
+						t.Errorf("GetFileSummary %q: Cache-Control %q", dir, resp.Header.Get("Cache-Control"))
+					}
+					var bytes, lines int64
+					folders := map[string]bool{}
+					files := slices.Clone(got.GetFiles())
+					for _, s := range files {
+						bytes, lines = bytes+s.GetSize(), lines+s.GetLines()
+						for i, ch := range s.GetPath() {
+							if ch == '/' && i > len(dir) {
+								folders[s.GetPath()[:i]] = true
+							}
+						}
+					}
+					slices.SortStableFunc(files, func(a, b *sourcev1.FileStat) int { return cmp.Compare(b.GetCommits(), a.GetCommits()) })
+					files = files[:min(2, len(files))]
+					if sum.GetFiles() != int64(len(want)) || sum.GetBytes() != bytes || sum.GetLines() != lines || sum.GetFolders() != int64(len(folders)) ||
+						len(sum.GetTop()) != len(files) {
+						t.Errorf("GetFileSummary %s %q: %v, want %d files %d bytes %d lines %d folders", c[:7], dir, &sum, len(want), bytes, lines, len(folders))
+					}
+					for i := range sum.GetTop() {
+						if !proto.Equal(sum.GetTop()[i], files[i]) {
+							t.Errorf("GetFileSummary %q top %d: %v, want %v", dir, i, sum.GetTop()[i], files[i])
+						}
+					}
 				}
 				for _, p := range []string{"", "src", "src/main.go", "README.md", "nothing"} {
 					want := gitAuthors(t, w, c, p)

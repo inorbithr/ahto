@@ -42,6 +42,7 @@ const (
 	SourceService_FindFiles_FullMethodName        = "/ahto.source.v1.SourceService/FindFiles"
 	SourceService_GetActivity_FullMethodName      = "/ahto.source.v1.SourceService/GetActivity"
 	SourceService_ListFileStats_FullMethodName    = "/ahto.source.v1.SourceService/ListFileStats"
+	SourceService_GetFileSummary_FullMethodName   = "/ahto.source.v1.SourceService/GetFileSummary"
 	SourceService_ListAuthors_FullMethodName      = "/ahto.source.v1.SourceService/ListAuthors"
 	SourceService_GetUpkeep_FullMethodName        = "/ahto.source.v1.SourceService/GetUpkeep"
 	SourceService_Search_FullMethodName           = "/ahto.source.v1.SourceService/Search"
@@ -107,6 +108,10 @@ type SourceServiceClient interface {
 	// commits changed it, by how many authors, and its last change. It is the data of the
 	// code city; every row is at /arrow/v1/<repo>/stats as Arrow.
 	ListFileStats(ctx context.Context, in *ListFileStatsRequest, opts ...grpc.CallOption) (*ListFileStatsResponse, error)
+	// Sums up the files of the tree of a commit under a path, as ListFileStats lists them:
+	// how many files, bytes, lines and folders there are, and the files changed by the
+	// most commits. For a page that shows totals, without sending every file.
+	GetFileSummary(ctx context.Context, in *GetFileSummaryRequest, opts ...grpc.CallOption) (*GetFileSummaryResponse, error)
 	// Lists every author of the commits that change a file or a directory along the
 	// first-parent history of a commit, the most commits first, with the author times of
 	// their first and last such commit.
@@ -300,6 +305,16 @@ func (c *sourceServiceClient) ListFileStats(ctx context.Context, in *ListFileSta
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListFileStatsResponse)
 	err := c.cc.Invoke(ctx, SourceService_ListFileStats_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *sourceServiceClient) GetFileSummary(ctx context.Context, in *GetFileSummaryRequest, opts ...grpc.CallOption) (*GetFileSummaryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetFileSummaryResponse)
+	err := c.cc.Invoke(ctx, SourceService_GetFileSummary_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -603,6 +618,10 @@ type SourceServiceServer interface {
 	// commits changed it, by how many authors, and its last change. It is the data of the
 	// code city; every row is at /arrow/v1/<repo>/stats as Arrow.
 	ListFileStats(context.Context, *ListFileStatsRequest) (*ListFileStatsResponse, error)
+	// Sums up the files of the tree of a commit under a path, as ListFileStats lists them:
+	// how many files, bytes, lines and folders there are, and the files changed by the
+	// most commits. For a page that shows totals, without sending every file.
+	GetFileSummary(context.Context, *GetFileSummaryRequest) (*GetFileSummaryResponse, error)
 	// Lists every author of the commits that change a file or a directory along the
 	// first-parent history of a commit, the most commits first, with the author times of
 	// their first and last such commit.
@@ -731,6 +750,9 @@ func (UnimplementedSourceServiceServer) GetActivity(context.Context, *GetActivit
 }
 func (UnimplementedSourceServiceServer) ListFileStats(context.Context, *ListFileStatsRequest) (*ListFileStatsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListFileStats not implemented")
+}
+func (UnimplementedSourceServiceServer) GetFileSummary(context.Context, *GetFileSummaryRequest) (*GetFileSummaryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetFileSummary not implemented")
 }
 func (UnimplementedSourceServiceServer) ListAuthors(context.Context, *ListAuthorsRequest) (*ListAuthorsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListAuthors not implemented")
@@ -986,6 +1008,24 @@ func _SourceService_ListFileStats_Handler(srv interface{}, ctx context.Context, 
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(SourceServiceServer).ListFileStats(ctx, req.(*ListFileStatsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SourceService_GetFileSummary_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetFileSummaryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SourceServiceServer).GetFileSummary(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SourceService_GetFileSummary_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SourceServiceServer).GetFileSummary(ctx, req.(*GetFileSummaryRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1329,6 +1369,10 @@ var SourceService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListFileStats",
 			Handler:    _SourceService_ListFileStats_Handler,
+		},
+		{
+			MethodName: "GetFileSummary",
+			Handler:    _SourceService_GetFileSummary_Handler,
 		},
 		{
 			MethodName: "ListAuthors",

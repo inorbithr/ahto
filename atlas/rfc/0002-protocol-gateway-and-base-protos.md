@@ -378,3 +378,26 @@ nothing changes. When a backend fails it sends the whole status again with that 
 ready, and it ends with no error when the caller goes away (run with `-race`). The MCP tool
 list test in `src/protocol/protocol_test.go` now lists `base_watch_status`.
 
+## Addition: local on GetInfo, and no listen address in public mode (2026-11-25)
+
+Asked (ahto-ui, 2026-11-25 09:27): the demo's status bar said "This Mac · 127.0.0.1:8080"
+from `base/info`'s `listen`. On a server that is wrong, and it shows an address inside the
+server. They asked whether info can say if the gateway is local.
+
+Found: `public` was already on GetInfoResponse (field 13). It is true on the demo, but it
+does not answer the question on its own: a gateway with `allow_remote` on a LAN is not
+public, and it is not on the viewer's machine either.
+
+Decided and built (`proto/ahto/base/v1/base.proto`, `src/base/base.go`):
+- `bool local = 14`: true when the gateway listens on a loopback address (127.0.0.0/8, ::1
+  or localhost), `allow_remote` is off, and public mode is off. Only then may a client say
+  "this machine" and show where it listens; otherwise it is a server.
+- In public mode `listen` is empty. The address is inside the server, and the owner's rule
+  is that nothing private shows on the site.
+
+WatchStatus carries the same GetInfoResponse, so it gets both changes.
+
+Proof: `TestGetInfoBuildAndRuntime` (`src/base/base_test.go`) checks `local` for
+localhost, ::1, an empty host, 0.0.0.0, loopback with allow_remote, and loopback in public
+mode, and checks that public mode leaves `listen` empty. The local gateway on 8090 answers
+`local: true`.

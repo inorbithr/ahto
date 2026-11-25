@@ -1797,3 +1797,32 @@ test in `src/source/sync_test.go` asks ListSyncJobs and a new WatchSyncJobs with
 `per_repo=1` after an add and a sync of one repository. Each answers with the sync alone,
 while the watch with no `per_repo` still had both.
 
+## GetFileSummary: the totals of a commit without every file (built 2026-11-25)
+
+Asked (ahto-ui, 2026-11-25 09:27): Home took 7.8 s to load on the demo, because it read
+StreamFileStats for every file of every repository: 44 MB on the socket (linux 23.8 MB,
+rust 16.6 MB, go 4.0 MB). Home and Repositories only need the totals per (repository,
+commit, path) and the few files changed most often.
+
+Found: the totals are sums over the rows of `StatsQuery` (`src/query/workbench.go`), which
+ListFileStats, StreamFileStats and the Arrow stats route already share. A commit is
+immutable, so the answer never changes for a full commit id.
+
+Decided and built: `rpc GetFileSummary` on SourceService, `GET /v1/source/files/summary`,
+tool `source_get_file_summary`.
+- Request: `repo`, `commit` (full id), `path` (empty for every file), `top` (10 when 0, at
+  most 50; more is invalid_argument).
+- Response: `files` (ListFileStats's total), `bytes` and `lines` (sums where the lake knows
+  them), `folders` (the folders below `path` that hold a file, `path` itself left out) and
+  `top`, the top files by commits, then by path, as the same `FileStat` the other rpcs send.
+- `Repo.FileSummary` runs one query: StatsQuery as a materialized CTE, then the sums, the
+  folder count (every proper prefix of a path deeper than `path`) and the top rows. The rows
+  are read by `fileStatRow`, now shared with `EachFileStat`. The handler uses `cached`, and
+  the route is in `immutableRoutes`, so it carries the immutable Cache-Control and an ETag.
+
+Proof: `TestWorkbenchMatchGit` (`src/source/workbench_test.go`) checks, for three commits
+and four paths, from the base tables and from the read models, that the summary equals the
+sums, the folder count and the top 2 of ListFileStats's rows, which the same test checks
+against git ls-tree and git log. Local gateway on 2026-11-25, unpackdev/solgo at HEAD (975
+files): 1,287 bytes in 50 ms, then under 1 ms from the cache, where the Arrow stats route
+sends 154,784 bytes.

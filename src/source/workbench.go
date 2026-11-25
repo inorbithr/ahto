@@ -51,6 +51,36 @@ func (s *Server) ListFileStats(ctx context.Context, req *sourcev1.ListFileStatsR
 	})
 }
 
+// GetFileSummary sums up the files of a commit under a path.
+func (s *Server) GetFileSummary(ctx context.Context, req *sourcev1.GetFileSummaryRequest) (*sourcev1.GetFileSummaryResponse, error) {
+	top := int(req.GetTop())
+	switch {
+	case top == 0:
+		top = defaultTop
+	case top < 0 || top > maxTop:
+		return nil, status.Errorf(codes.InvalidArgument, "top %d is outside 0 to %d", top, maxTop)
+	}
+	return cached(ctx, s, "GetFileSummary", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.GetFileSummaryResponse, error) {
+		commit, err := commitArg(req.GetCommit())
+		if err != nil {
+			return nil, err
+		}
+		sum, err := r.FileSummary(ctx, commit, req.GetPath(), top)
+		if err != nil {
+			return nil, err
+		}
+		out := &sourcev1.GetFileSummaryResponse{Files: sum.Files, Bytes: sum.Bytes, Lines: sum.Lines, Folders: sum.Folders,
+			Top: make([]*sourcev1.FileStat, 0, len(sum.Top))}
+		for _, f := range sum.Top {
+			out.Top = append(out.Top, fileStat(f))
+		}
+		return out, nil
+	})
+}
+
+// defaultTop and maxTop bound GetFileSummary's top.
+const defaultTop, maxTop = 10, 50
+
 // ListAuthors lists the authors of the commits that change a path.
 func (s *Server) ListAuthors(ctx context.Context, req *sourcev1.ListAuthorsRequest) (*sourcev1.ListAuthorsResponse, error) {
 	return cached(ctx, s, "ListAuthors", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.ListAuthorsResponse, error) {

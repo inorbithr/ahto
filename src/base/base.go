@@ -5,6 +5,7 @@ package base
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"runtime"
 	"runtime/debug"
@@ -83,6 +84,10 @@ func (s *Service) GetInfo(context.Context, *basev1.GetInfoRequest) (*basev1.GetI
 		Version: s.Version, Environment: s.Environment,
 		GoVersion: runtime.Version(), Os: runtime.GOOS, Arch: runtime.GOARCH,
 		Listen: s.Listen, AllowRemote: s.AllowRemote, Tls: s.TLS, Public: s.Public,
+		Local: !s.Public && !s.AllowRemote && loopback(s.Listen),
+	}
+	if s.Public {
+		out.Listen = ""
 	}
 	if !s.Started.IsZero() {
 		out.StartedAt = s.Started.UTC().Format(time.RFC3339)
@@ -101,6 +106,20 @@ func (s *Service) GetInfo(context.Context, *basev1.GetInfoRequest) (*basev1.GetI
 		out.Surfaces = s.Surfaces()
 	}
 	return out, nil
+}
+
+// loopback says whether listen, host:port, names a loopback host. An empty host
+// listens on every address.
+func loopback(listen string) bool {
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil {
+		host = listen
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // ListServices returns the backends of the gateway and whether each is ready.

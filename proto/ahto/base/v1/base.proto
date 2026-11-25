@@ -89,7 +89,8 @@ message GetInfoResponse {
   // leave them out, and the version then carries the commit.
   string commit = 7;
   string build_time = 8;
-  // The address the gateway listens on, host:port (protocol.listen).
+  // The address the gateway listens on, host:port (protocol.listen). Empty in public
+  // mode, where it is an address inside the server, not one a visitor can use.
   string listen = 9;
   // Whether the gateway accepts calls from other machines (protocol.allow_remote).
   bool allow_remote = 10;
@@ -101,6 +102,10 @@ message GetInfoResponse {
   // leave out what is only useful on the owner's own machine, such as DuckDB's message
   // for a failed query.
   bool public = 13;
+  // Whether the gateway only answers this machine: it listens on a loopback address,
+  // does not accept calls from other machines and is not in public mode. A client may
+  // then call it "this machine" and show where it listens; otherwise it is a server.
+  bool local = 14;
 }
 
 // Surface is one way the gateway is reached: "mcp", "rest", "grpc" and so on.

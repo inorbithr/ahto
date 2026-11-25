@@ -91,6 +91,13 @@ service SourceService {
     option (google.api.http) = {get: "/v1/source/files/stats"};
   }
 
+  // Sums up the files of the tree of a commit under a path, as ListFileStats lists them:
+  // how many files, bytes, lines and folders there are, and the files changed by the
+  // most commits. For a page that shows totals, without sending every file.
+  rpc GetFileSummary(GetFileSummaryRequest) returns (GetFileSummaryResponse) {
+    option (google.api.http) = {get: "/v1/source/files/summary"};
+  }
+
   // Lists every author of the commits that change a file or a directory along the
   // first-parent history of a commit, the most commits first, with the author times of
   // their first and last such commit.
@@ -994,6 +1001,31 @@ message ListFileStatsResponse {
   repeated FileStat files = 1;
   // How many files there are under the path in all.
   int64 total = 2;
+}
+
+// GetFileSummaryRequest is the input of GetFileSummary.
+message GetFileSummaryRequest {
+  // The repository id or name. Optional when the lake has one repository.
+  string repo = 1;
+  // A full commit id; Resolve gives it.
+  string commit = 2;
+  // A directory to sum up the files under. Empty sums up every file.
+  string path = 3;
+  // How many of the files changed most often to send: 10 when 0, at most 50.
+  int32 top = 4;
+}
+
+// GetFileSummaryResponse is the output of GetFileSummary.
+message GetFileSummaryResponse {
+  // How many files there are under the path: ListFileStats's total.
+  int64 files = 1;
+  // The sum of their sizes and of their lines, where the lake knows them.
+  int64 bytes = 2;
+  int64 lines = 3;
+  // How many folders hold them under the path, the path itself left out.
+  int64 folders = 4;
+  // The files changed by the most commits, the most first, then by path.
+  repeated FileStat top = 5;
 }
 
 // FileStat is a file of the tree of a commit with its history counts.

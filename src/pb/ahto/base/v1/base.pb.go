@@ -183,7 +183,8 @@ type GetInfoResponse struct {
 	// leave them out, and the version then carries the commit.
 	Commit    string `protobuf:"bytes,7,opt,name=commit,proto3" json:"commit,omitempty"`
 	BuildTime string `protobuf:"bytes,8,opt,name=build_time,json=buildTime,proto3" json:"build_time,omitempty"`
-	// The address the gateway listens on, host:port (protocol.listen).
+	// The address the gateway listens on, host:port (protocol.listen). Empty in public
+	// mode, where it is an address inside the server, not one a visitor can use.
 	Listen string `protobuf:"bytes,9,opt,name=listen,proto3" json:"listen,omitempty"`
 	// Whether the gateway accepts calls from other machines (protocol.allow_remote).
 	AllowRemote bool `protobuf:"varint,10,opt,name=allow_remote,json=allowRemote,proto3" json:"allow_remote,omitempty"`
@@ -194,7 +195,11 @@ type GetInfoResponse struct {
 	// Whether the gateway runs in public mode (the setting public, AHTO_PUBLIC): errors
 	// leave out what is only useful on the owner's own machine, such as DuckDB's message
 	// for a failed query.
-	Public        bool `protobuf:"varint,13,opt,name=public,proto3" json:"public,omitempty"`
+	Public bool `protobuf:"varint,13,opt,name=public,proto3" json:"public,omitempty"`
+	// Whether the gateway only answers this machine: it listens on a loopback address,
+	// does not accept calls from other machines and is not in public mode. A client may
+	// then call it "this machine" and show where it listens; otherwise it is a server.
+	Local         bool `protobuf:"varint,14,opt,name=local,proto3" json:"local,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -316,6 +321,13 @@ func (x *GetInfoResponse) GetSurfaces() []*Surface {
 func (x *GetInfoResponse) GetPublic() bool {
 	if x != nil {
 		return x.Public
+	}
+	return false
+}
+
+func (x *GetInfoResponse) GetLocal() bool {
+	if x != nil {
+		return x.Local
 	}
 	return false
 }
@@ -909,7 +921,7 @@ const file_ahto_base_v1_base_proto_rawDesc = "" +
 	"\fPingResponse\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
 	"\x04time\x18\x02 \x01(\tR\x04time\"\x10\n" +
-	"\x0eGetInfoRequest\"\xfe\x02\n" +
+	"\x0eGetInfoRequest\"\x94\x03\n" +
 	"\x0fGetInfoResponse\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12 \n" +
 	"\venvironment\x18\x02 \x01(\tR\venvironment\x12\x1d\n" +
@@ -927,7 +939,8 @@ const file_ahto_base_v1_base_proto_rawDesc = "" +
 	" \x01(\bR\vallowRemote\x12\x10\n" +
 	"\x03tls\x18\v \x01(\bR\x03tls\x121\n" +
 	"\bsurfaces\x18\f \x03(\v2\x15.ahto.base.v1.SurfaceR\bsurfaces\x12\x16\n" +
-	"\x06public\x18\r \x01(\bR\x06public\"1\n" +
+	"\x06public\x18\r \x01(\bR\x06public\x12\x14\n" +
+	"\x05local\x18\x0e \x01(\bR\x05local\"1\n" +
 	"\aSurface\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\"\x15\n" +

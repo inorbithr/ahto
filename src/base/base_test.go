@@ -53,6 +53,32 @@ func TestGetInfoBuildAndRuntime(t *testing.T) {
 		t.Errorf("surfaces: %v", got)
 	}
 
+	if !info.GetLocal() {
+		t.Error("a loopback gateway that refuses other machines is local")
+	}
+
+	// local: loopback only, no remote calls, not public. Public mode hides the listen
+	// address, which is inside the server.
+	for _, c := range []struct {
+		s     *Service
+		local bool
+	}{
+		{&Service{Listen: "localhost:8080"}, true},
+		{&Service{Listen: "[::1]:8080"}, true},
+		{&Service{Listen: ":8080"}, false},
+		{&Service{Listen: "0.0.0.0:8080"}, false},
+		{&Service{Listen: "127.0.0.1:8080", AllowRemote: true}, false},
+		{&Service{Listen: "127.0.0.1:8080", Public: true}, false},
+	} {
+		got, _ := c.s.GetInfo(t.Context(), &basev1.GetInfoRequest{})
+		if got.GetLocal() != c.local {
+			t.Errorf("%+v: local = %v", c.s.Listen, got.GetLocal())
+		}
+		if c.s.Public && got.GetListen() != "" {
+			t.Errorf("public mode shows listen %q", got.GetListen())
+		}
+	}
+
 	// No start time and no surfaces: both are left out, not invented.
 	empty, _ := (&Service{}).GetInfo(t.Context(), &basev1.GetInfoRequest{})
 	if empty.GetStartedAt() != "" || len(empty.GetSurfaces()) != 0 {

@@ -109,12 +109,63 @@ func (r *Repo) EachFileStat(ctx context.Context, commit git.OID, path string, li
 		q, args = q+" LIMIT ?", append(args, limit)
 	}
 	return r.e.Each(ctx, q, args, func(row []any) error {
-		return fn(FileStat{
-			Path: row[0].(string), Kind: row[1].(string), Size: integer(row[2]), Lines: integer(row[3]),
-			Language: text(row[4]), Commits: row[5].(int64), Authors: row[6].(int64),
-			LastCommit: text(row[7]), LastTime: integer(row[8]), Role: str(row[9]),
-		}, row[10].(int64))
+		return fn(fileStatRow(row), row[10].(int64))
 	})
+}
+
+// fileStatRow reads the ten columns of StatsQuery at the start of row.
+func fileStatRow(row []any) FileStat {
+	return FileStat{
+		Path: row[0].(string), Kind: row[1].(string), Size: integer(row[2]), Lines: integer(row[3]),
+		Language: text(row[4]), Commits: row[5].(int64), Authors: row[6].(int64),
+		LastCommit: text(row[7]), LastTime: integer(row[8]), Role: str(row[9]),
+	}
+}
+
+// FileSummary is the totals of the rows of StatsQuery and the top of them by commits.
+type FileSummary struct {
+	Files, Bytes, Lines, Folders int64
+	Top                          []FileStat
+}
+
+// FileSummary sums up the rows of StatsQuery for commit and path in one query: how many
+// files, the sum of their sizes and lines, how many folders hold them below path, and
+// the top files by commits, the most first, then by path.
+func (r *Repo) FileSummary(ctx context.Context, commit git.OID, path string, top int) (FileSummary, error) {
+	clean, err := cleanPath(path)
+	if err != nil {
+		return FileSummary{}, err
+	}
+	depth := 0
+	if clean != "" {
+		depth = strings.Count(clean, "/") + 1
+	}
+	n, err := r.StatsQuery(ctx, commit, path)
+	if err != nil {
+		return FileSummary{}, err
+	}
+	defer n.Release()
+	// A folder is a proper prefix of a file's path, deeper than path.
+	q := `WITH s AS MATERIALIZED (` + n.SQL + `),
+t AS (SELECT count(*) AS files, CAST(coalesce(sum(size), 0) AS BIGINT) AS bytes,
+  CAST(coalesce(sum(lines), 0) AS BIGINT) AS lines FROM s),
+d AS (SELECT count(DISTINCT array_to_string(parts[1:k], '/')) AS folders
+  FROM (SELECT parts, unnest(range(? + 1, len(parts))) AS k FROM (SELECT string_split(path, '/') AS parts FROM s))),
+tp AS (SELECT * FROM s ORDER BY commits DESC, path LIMIT ?)
+SELECT tp.*, t.files, t.bytes, t.lines, d.folders FROM t CROSS JOIN d LEFT JOIN tp ON true
+ORDER BY tp.commits DESC, tp.path`
+	res, err := r.e.SQL(ctx, q, append(n.Args, depth, top)...)
+	if err != nil {
+		return FileSummary{}, err
+	}
+	var out FileSummary
+	for _, row := range res.Rows {
+		out.Files, out.Bytes, out.Lines, out.Folders = row[10].(int64), row[11].(int64), row[12].(int64), row[13].(int64)
+		if row[0] != nil {
+			out.Top = append(out.Top, fileStatRow(row))
+		}
+	}
+	return out, nil
 }
 
 // owners is the authors of the commits of chain ch from position start on that change
