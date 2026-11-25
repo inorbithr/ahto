@@ -15,10 +15,10 @@ import { formatCode, isCommitId } from "../code-route.ts";
 import { parseCommitMessage, pullRequestUrl } from "../commit-message.ts";
 import { Markdown } from "../markdown.tsx";
 import type { Signature } from "../gen/ahto/source/v1/source_pb.ts";
-import { whenText } from "../format.ts";
+import { monthRuns, whenText } from "../format.ts";
 import { useNow } from "../pages.tsx";
 import { useMore } from "../paging.ts";
-import { Card, Facts, MoreFooter, Note, outlineButton, PageHead, Pill } from "../parts.tsx";
+import { Avatar, Card, Facts, MoreFooter, Note, outlineButton, PageHead, Pill } from "../parts.tsx";
 import { commitOf, getCommit, HISTORY_PAGE, listHistory, resolve, type FileChange } from "../source.ts";
 import { CodeHead, useCodeReload, useSourceLoad } from "./code.tsx";
 
@@ -62,37 +62,84 @@ export function HistoryView({ repo, rev, path }: { repo: string; rev: string; pa
             </a>
           ) : null
         }
-        bodyClass="px-2 pb-2"
+        bodyClass="px-3 pb-3 sm:px-4 sm:pb-4"
       >
         {load.error ? (
           <Note>{load.error}</Note>
         ) : !commits ? (
-          <Note>Reading the history…</Note>
+          <HistorySkeleton />
         ) : !commits.length ? (
           <Note>No history in the lake for this path yet. The crawler records which commits changed which files; it appears here once it has.</Note>
         ) : (
-          <ol className="flex flex-col">
-            {commits.map((c) => (
-              <li key={c.commit} className="hover:bg-muted/50 flex min-w-0 items-baseline gap-3 rounded-md px-2 py-1.5 text-[13px]">
-                <a href={formatCode({ view: "commit", repo, id: c.commit })} className={`shrink-0 font-mono text-[12px] ${link}`} title={c.commit}>
-                  {short(c.commit)}
-                </a>
-                <a href={formatCode({ view: "commit", repo, id: c.commit })} className={`min-w-0 flex-1 truncate ${link}`} title={c.subject}>
-                  {c.subject || <span className="text-muted-foreground">(no subject)</span>}
-                </a>
-                <span className="text-muted-foreground max-w-[30%] shrink-0 truncate text-[12.5px] max-sm:hidden">{c.author}</span>
-                <span
-                  className="text-muted-foreground w-20 shrink-0 text-right text-[12px] tabular-nums"
-                  title={c.authorTime ? new Date(timestampMs(c.authorTime)).toLocaleString() : undefined}
-                >
-                  {c.authorTime ? whenText(timestampMs(c.authorTime), now) : ""}
-                </span>
-              </li>
+          <div className="overflow-hidden rounded-lg border">
+            {monthRuns(commits, (c) => (c.authorTime ? timestampMs(c.authorTime) : undefined)).map((run, i) => (
+              <section key={`${i}\u0000${run.month}`} aria-label={run.month} className={i ? "border-t" : undefined}>
+                <h3 className="bg-muted/40 text-muted-foreground flex items-center gap-2 border-b px-3 py-1.5 text-[12px] font-medium">
+                  <GitCommitHorizontal className="size-3.5" aria-hidden />
+                  {run.month}
+                  <span className="tabular-nums opacity-70">· {run.rows.length.toLocaleString("en")}</span>
+                </h3>
+                <ol className="divide-y">
+                  {run.rows.map((c) => {
+                    const href = formatCode({ view: "commit", repo, id: c.commit });
+                    const ms = c.authorTime ? timestampMs(c.authorTime) : 0;
+                    return (
+                      <li key={c.commit} className="hover:bg-muted/40 flex min-w-0 items-center gap-3 px-3 py-2.5 transition-colors">
+                        <Avatar name={c.author || "?"} size={28} />
+                        <div className="min-w-0 flex-1">
+                          <a href={href} className={`block text-[13.5px] font-medium break-words max-sm:line-clamp-2 sm:truncate ${link}`} title={c.subject}>
+                            {c.subject || <span className="text-muted-foreground font-normal">(no subject)</span>}
+                          </a>
+                          <div className="text-muted-foreground mt-0.5 flex min-w-0 items-center gap-1.5 text-[12px]">
+                            <span className="truncate">{c.author || "unknown author"}</span>
+                            {ms ? (
+                              <>
+                                <span aria-hidden>·</span>
+                                <span className="shrink-0 tabular-nums" title={new Date(ms).toLocaleString()}>
+                                  {whenText(ms, now)}
+                                </span>
+                              </>
+                            ) : null}
+                          </div>
+                        </div>
+                        <a
+                          href={href}
+                          className="text-muted-foreground hover:text-foreground hover:bg-muted shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[11.5px] transition-colors max-sm:hidden"
+                          title={c.commit}
+                        >
+                          {short(c.commit)}
+                        </a>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </section>
             ))}
-          </ol>
+          </div>
         )}
         {commits?.length ? <MoreFooter m={m} size={HISTORY_PAGE} /> : null}
       </Card>
+    </div>
+  );
+}
+
+/** Rows shaped like the history while it loads, so the page does not jump when it arrives. */
+function HistorySkeleton() {
+  return (
+    <div role="status" aria-label="Reading the history" className="flex flex-col gap-2">
+      <div className="bg-muted mb-0.5 ml-1 h-3 w-28 animate-pulse rounded" />
+      <ol className="divide-y overflow-hidden rounded-lg border">
+        {[72, 54, 64, 46, 58, 40].map((w, i) => (
+          <li key={i} className="flex items-center gap-3 px-3 py-2.5">
+            <span className="bg-muted size-7 shrink-0 animate-pulse rounded-full" />
+            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+              <span className="bg-muted h-3.5 animate-pulse rounded" style={{ width: `${w}%` }} />
+              <span className="bg-muted h-3 w-32 animate-pulse rounded" />
+            </div>
+            <span className="bg-muted h-5 w-16 shrink-0 animate-pulse rounded-md" />
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }
