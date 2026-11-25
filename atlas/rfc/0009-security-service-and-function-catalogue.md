@@ -603,3 +603,10 @@ prototype. Built in steps A to D in the order ahto-ui was given.
   from the generic rule, audit rules and calls in tests counted not listed (`CodeScan.counted`),
   calls read on masked source with constant checks, Rust test regions and SAFETY comments.
   rust-lang/rust: 17,978 code findings on the demo before, 23 listed in the local measurement.
+- 2026-11-26: G built and deployed (a3ceb23): the smarter code scan. rust-lang/rust on the
+  demo (read-only GET of the posture, commit 42e0b13): 98 findings, down from 18,053: 75
+  `vulnerable_dependency`, 23 `dangerous_call`, 0 `secret`. Counted, not listed:
+  `rust-unsafe-block` 18,833 (3,517 documented, 8,744 in tests) and `rust-transmute` 9,715
+  (153 documented, 6,020 in tests). The grade stays E: it comes from the dependency
+  advisories, 2 of them critical, which are real. Same commit: answers kept across manifests
+  (study 0015).
