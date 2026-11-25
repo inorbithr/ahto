@@ -41,6 +41,20 @@ service SecurityService {
   rpc GetAdvisory(GetAdvisoryRequest) returns (GetAdvisoryResponse) {
     option (google.api.http) = {get: "/v1/security/advisories/{id}"};
   }
+  // How safe a repository is at a commit: its findings by severity, a grade, its
+  // dependencies, its manifests, and what the advisories say of the packages it uses.
+  rpc GetPosture(GetPostureRequest) returns (GetPostureResponse) {
+    option (google.api.http) = {get: "/v1/security/posture"};
+  }
+  // Lists the packages a repository's manifests and lockfiles pin at a commit.
+  rpc ListDependencies(ListDependenciesRequest) returns (ListDependenciesResponse) {
+    option (google.api.http) = {get: "/v1/security/dependencies"};
+  }
+  // Lists what is wrong in a repository at a commit, riskiest first: today a dependency
+  // pinned at a version an advisory says is affected.
+  rpc ListFindings(ListFindingsRequest) returns (ListFindingsResponse) {
+    option (google.api.http) = {get: "/v1/security/findings"};
+  }
 }
 
 // Severity is a rating: the feed's own (GitHub's, for the ecosystems it reviews), else
@@ -218,6 +232,16 @@ message SearchAdvisoriesResponse {
   int64 kev = 6;
   // The lake manifest the answer was read from.
   int64 manifest_seq = 7;
+  // Results per month (value YYYY-MM) of publication, over the 36 months up to the
+  // current one in UTC, oldest first, every month present, with every filter applied.
+  repeated Facet published_by_month = 8;
+  // Results per month (value YYYY-MM) their CVE was added to CISA KEV, the same months.
+  repeated Facet kev_by_month = 9;
+  // Results per EPSS range of their CVE: 0-0.01, 0.01-0.1, 0.1-0.5 and 0.5-1 (the last
+  // closed), every key present, in that order; results without an EPSS are not counted.
+  repeated Facet epss_buckets = 10;
+  // The ten weaknesses (CWE ids) the results name most, the most first.
+  repeated Facet cwes = 11;
 }
 
 message GetAdvisoryRequest {
@@ -297,4 +321,203 @@ message GetAdvisoryResponse {
   // Set when its CVE is in KEV.
   Kev kev_entry = 6;
   repeated CommitInLake commits = 7;
+}
+
+// Grade is a repository's safety level at a glance, from its worst finding.
+enum Grade {
+  GRADE_UNSPECIFIED = 0;
+  // No finding.
+  GRADE_A = 1;
+  // Only low, none or unknown findings.
+  GRADE_B = 2;
+  // A medium finding at worst.
+  GRADE_C = 3;
+  // A high finding at worst.
+  GRADE_D = 4;
+  // A critical finding.
+  GRADE_E = 5;
+  // A finding whose CVE is known exploited (in KEV), whatever its severity.
+  GRADE_F = 6;
+}
+
+message GetPostureRequest {
+  // The repository, as the source service names it.
+  string repo = 1;
+  // A full commit id or a ref (branch or tag); empty means the default branch head.
+  string commit = 2;
+}
+
+// Manifest is one manifest or lockfile read at the commit.
+message Manifest {
+  string path = 1;
+  string ecosystem = 2;
+  // Packages it pins.
+  int64 dependencies = 3;
+  // Why it could not be read; empty when it was.
+  string error = 4;
+}
+
+// Exposure is what the advisories say of the packages a repository uses in one ecosystem,
+// at any version: flaws (advisories folded by alias, not withdrawn) that name one of them.
+message Exposure {
+  string ecosystem = 1;
+  // Distinct packages the repository uses in it.
+  int64 packages = 2;
+  // Flaws that name one of them.
+  int64 advisories = 3;
+  // Per severity, every key present (critical, high, medium, low, none, unknown).
+  repeated Facet by_severity = 4;
+  // Of them, known exploited.
+  int64 kev = 5;
+}
+
+// DependencyCounts counts the distinct packages (ecosystem, name and version).
+message DependencyCounts {
+  int64 total = 1;
+  // Named by a manifest itself, not only pulled in by another package.
+  int64 direct = 2;
+  repeated Facet by_ecosystem = 3;
+}
+
+message GetPostureResponse {
+  string repo = 1;
+  // The full commit id read.
+  string commit = 2;
+  Grade grade = 3;
+  // Why the grade, in words.
+  string grade_reason = 4;
+  // Findings, one per flaw and package version.
+  int64 findings = 5;
+  // Findings per severity, every key present (critical, high, medium, low, none, unknown).
+  repeated Facet by_severity = 6;
+  // Findings whose CVE is in KEV.
+  int64 kev = 7;
+  // Findings with a fixed version known.
+  int64 fixable = 8;
+  // Distinct advisories (after folding) among the findings.
+  int64 advisories = 9;
+  // When the oldest advisory among the findings was published: how long a known flaw has
+  // been left open.
+  google.protobuf.Timestamp oldest_open_published = 10;
+  DependencyCounts dependencies = 11;
+  repeated Exposure exposure = 12;
+  repeated Manifest manifests = 13;
+  // More manifests than the server reads (5000); the rest were not read.
+  bool manifests_truncated = 14;
+  // The lake manifest the advisories were read from.
+  int64 manifest_seq = 15;
+}
+
+message ListDependenciesRequest {
+  string repo = 1;
+  // A full commit id or a ref; empty means the default branch head.
+  string commit = 2;
+  // Only this ecosystem, such as "Go" or "npm".
+  string ecosystem = 3;
+  // Words that must all appear in the package name, ignoring case.
+  string query = 4;
+  bool direct_only = 5;
+  // Only packages with a finding.
+  bool vulnerable_only = 6;
+  // At most this many, 1 to 1000; 0 means 200.
+  int32 page_size = 7;
+  string page_token = 8;
+}
+
+// Dependency is one package at one version that the repository pins.
+message Dependency {
+  string ecosystem = 1;
+  string name = 2;
+  string version = 3;
+  bool direct = 4;
+  // The manifests that pin it.
+  repeated string paths = 5;
+  // Its findings.
+  int64 findings = 6;
+  // The worst of them; unspecified when none.
+  Severity max_severity = 7;
+  // Whether one of them is known exploited.
+  bool kev = 8;
+}
+
+message ListDependenciesResponse {
+  string repo = 1;
+  string commit = 2;
+  repeated Dependency dependencies = 3;
+  // All that match, over every page.
+  int64 total = 4;
+  string next_page_token = 5;
+  // Per ecosystem, with the other filters applied.
+  repeated Facet ecosystems = 6;
+}
+
+// FindingOrder is how findings are sorted.
+enum FindingOrder {
+  // Riskiest first: known exploited, then severity, then EPSS, then score.
+  FINDING_ORDER_UNSPECIFIED = 0;
+  // Highest EPSS first.
+  FINDING_ORDER_EPSS = 1;
+  // Oldest published first: left open the longest.
+  FINDING_ORDER_PUBLISHED = 2;
+  // By ecosystem, package and version.
+  FINDING_ORDER_PACKAGE = 3;
+}
+
+message ListFindingsRequest {
+  string repo = 1;
+  // A full commit id or a ref; empty means the default branch head.
+  string commit = 2;
+  // Only this severity and above.
+  Severity severity_min = 3;
+  bool kev_only = 4;
+  // Only findings with a fixed version known.
+  bool fixable_only = 5;
+  bool direct_only = 6;
+  string ecosystem = 7;
+  // Words that must all appear in the package, advisory ids or summary, ignoring case.
+  string query = 8;
+  FindingOrder order = 9;
+  // At most this many, 1 to 500; 0 means 100.
+  int32 page_size = 10;
+  string page_token = 11;
+}
+
+// Finding is one thing wrong in a repository at a commit.
+message Finding {
+  // Stable for the same flaw, package and version: kind, advisory id, ecosystem, package
+  // and version joined.
+  string id = 1;
+  // vulnerable_dependency today.
+  string kind = 2;
+  // The advisory that describes the flaw best (severity, score, KEV, EPSS, published).
+  Advisory advisory = 3;
+  // Ids of the other advisories of the same flaw.
+  repeated string also = 4;
+  string ecosystem = 5;
+  string package = 6;
+  string version = 7;
+  // The manifests that pin it.
+  repeated string paths = 8;
+  bool direct = 9;
+  // The lowest version above it that fixes it; empty when none is known.
+  string fixed_version = 10;
+  // The commit that fixes it, for findings in source; empty for a dependency.
+  string fixed_commit = 11;
+  // How versions were compared: semver, pep440 or generic.
+  string rule = 12;
+}
+
+message ListFindingsResponse {
+  string repo = 1;
+  string commit = 2;
+  repeated Finding findings = 3;
+  int64 total = 4;
+  string next_page_token = 5;
+  // With the filters applied: per severity (every key present), per ecosystem, and how
+  // many are known exploited and fixable.
+  repeated Facet severities = 6;
+  repeated Facet ecosystems = 7;
+  int64 kev = 8;
+  int64 fixable = 9;
+  int64 manifest_seq = 10;
 }

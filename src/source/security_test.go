@@ -9,12 +9,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/0x19/ahto/src/advisory"
+	"github.com/0x19/ahto/src/git/gittest"
 	"github.com/0x19/ahto/src/lake"
 	securityv1 "github.com/0x19/ahto/src/pb/ahto/security/v1"
+	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
 	"github.com/0x19/ahto/src/protocol"
 )
 
@@ -29,7 +32,8 @@ func TestSecurityRoutes(t *testing.T) {
 "severity":[{"type":"CVSS_V3","score":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"}],
 "affected":[{"package":{"ecosystem":"Go","name":"example.com/fetch"},
  "ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"1.4.2"}]}]}],
-"references":[{"type":"FIX","url":"https://github.com/example/fetch/commit/0123456789abcdef0123456789abcdef01234567"}]}`))
+"references":[{"type":"FIX","url":"https://github.com/example/fetch/commit/0123456789abcdef0123456789abcdef01234567"}],
+"database_specific":{"cwe_ids":["CWE-22"]}}`))
 	if err := z.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -53,6 +57,7 @@ func TestSecurityRoutes(t *testing.T) {
 	t.Cleanup(func() { advisory.Feeds = saved })
 
 	w0 := fixture(t)
+	gittest.Commit(t, w0, "go.mod", "module x\n\ngo 1.25\n\nrequire (\n\texample.com/fetch v1.4.0\n\texample.com/safe v0.2.0 // indirect\n)\n", "deps")
 	var s lake.Settings
 	s.SetDefaults()
 	s.Dir = filepath.Join(t.TempDir(), "lake")
@@ -113,6 +118,31 @@ func TestSecurityRoutes(t *testing.T) {
 	if page.GetTotal() != 1 || page.GetKev() != 1 || len(page.GetAdvisories()) != 1 || page.GetNextPageToken() != "" {
 		t.Fatalf("search = %v", &page)
 	}
+	// The chart facets count every result, every month and EPSS key present.
+	month := func(fs []*securityv1.Facet, m string) int64 {
+		for _, f := range fs {
+			if f.GetValue() == m {
+				return f.GetCount()
+			}
+		}
+		return -1
+	}
+	if n := len(page.GetPublishedByMonth()); n != 36 || len(page.GetKevByMonth()) != 36 {
+		t.Fatalf("months = %d, %d", n, len(page.GetKevByMonth()))
+	}
+	if last := page.GetPublishedByMonth()[35].GetValue(); last != time.Now().UTC().Format("2006-01") {
+		t.Fatalf("the last month is %s", last)
+	}
+	if time.Now().Year() < 2029 && (month(page.GetPublishedByMonth(), "2026-10") != 1 || month(page.GetKevByMonth(), "2026-11") != 1 ||
+		month(page.GetKevByMonth(), "2026-10") != 0) {
+		t.Fatalf("by month = %v / %v", page.GetPublishedByMonth(), page.GetKevByMonth())
+	}
+	if e := page.GetEpssBuckets(); len(e) != 4 || e[0].GetValue() != "0-0.01" || e[3].GetValue() != "0.5-1" || e[0].GetCount() != 0 {
+		t.Fatalf("epss buckets = %v", e)
+	}
+	if c := page.GetCwes(); len(c) != 1 || c[0].GetValue() != "CWE-22" || c[0].GetCount() != 1 {
+		t.Fatalf("cwes = %v", c)
+	}
 	a := page.GetAdvisories()[0]
 	if a.GetId() != "GO-2026-0001" || a.GetSeverity() != securityv1.Severity_SEVERITY_HIGH || a.GetScore() != 7.5 ||
 		!a.GetKev() || a.GetPublished().AsTime().Format("2006-01-02") != "2026-10-30" || a.Epss != nil {
@@ -135,6 +165,43 @@ func TestSecurityRoutes(t *testing.T) {
 	}
 	if code, body := f.get(t, "/v1/security/advisories/GO-1999-0000"); code.StatusCode != http.StatusNotFound {
 		t.Fatalf("a missing advisory: %d %s", code.StatusCode, body)
+	}
+
+	// Posture, dependencies and findings of the repository at its head.
+	var repos sourcev1.ListRepositoriesResponse
+	f.rest(t, "/v1/source/repositories", nil, &repos)
+	repo := repos.GetRepositories()[0].GetId()
+	var p securityv1.GetPostureResponse
+	f.rest(t, "/v1/security/posture", url.Values{"repo": {repo}}, &p)
+	if p.GetGrade() != securityv1.Grade_GRADE_F || p.GetFindings() != 1 || p.GetKev() != 1 || p.GetFixable() != 1 ||
+		len(p.GetBySeverity()) != 6 || p.GetBySeverity()[1].GetValue() != "high" || p.GetBySeverity()[1].GetCount() != 1 ||
+		p.GetDependencies().GetTotal() != 2 || p.GetDependencies().GetDirect() != 1 || len(p.GetManifests()) != 1 ||
+		p.GetOldestOpenPublished().AsTime().Format("2006-01-02") != "2026-10-30" || len(p.GetExposure()) != 1 ||
+		p.GetExposure()[0].GetAdvisories() != 1 || p.GetCommit() == "" {
+		t.Fatalf("posture = %v", &p)
+	}
+	var dl securityv1.ListDependenciesResponse
+	f.rest(t, "/v1/security/dependencies", url.Values{"repo": {repo}, "vulnerable_only": {"true"}}, &dl)
+	if dl.GetTotal() != 1 || dl.GetDependencies()[0].GetName() != "example.com/fetch" || !dl.GetDependencies()[0].GetKev() ||
+		dl.GetDependencies()[0].GetMaxSeverity() != securityv1.Severity_SEVERITY_HIGH {
+		t.Fatalf("vulnerable dependencies = %v", &dl)
+	}
+	f.rest(t, "/v1/security/dependencies", url.Values{"repo": {repo}, "page_size": {"1"}}, &dl)
+	if dl.GetTotal() != 2 || len(dl.GetDependencies()) != 1 || dl.GetNextPageToken() == "" {
+		t.Fatalf("dependency page = %v", &dl)
+	}
+	var fl securityv1.ListFindingsResponse
+	f.rest(t, "/v1/security/findings", url.Values{"repo": {repo}, "query": {"traversal"}}, &fl)
+	if fl.GetTotal() != 1 || fl.GetKev() != 1 {
+		t.Fatalf("findings = %v", &fl)
+	}
+	if x := fl.GetFindings()[0]; x.GetFixedVersion() != "1.4.2" || x.GetVersion() != "1.4.0" || !x.GetDirect() ||
+		x.GetAdvisory().GetId() != "GO-2026-0001" || x.GetKind() != "vulnerable_dependency" || x.GetPaths()[0] != "go.mod" {
+		t.Fatalf("finding = %v", x)
+	}
+	f.rest(t, "/v1/security/findings", url.Values{"repo": {repo}, "severity_min": {"SEVERITY_CRITICAL"}}, &fl)
+	if fl.GetTotal() != 0 || len(fl.GetSeverities()) != 6 {
+		t.Fatalf("critical findings = %v", &fl)
 	}
 
 	f.rest(t, "/v1/security/sources", nil, &src)

@@ -10,7 +10,6 @@ import (
 
 	"github.com/0x19/ahto/src/config"
 	"github.com/0x19/ahto/src/crawl"
-	"github.com/0x19/ahto/src/git"
 	"github.com/0x19/ahto/src/lake"
 	"github.com/0x19/ahto/src/parse"
 )
@@ -129,17 +128,7 @@ func inspectAST(ctx context.Context, cmd *ucli.Command, arg string) error {
 	if !parse.Supported(o.Path) {
 		return fmt.Errorf("%s is not a Go file; ahto parses Go only", o.Path)
 	}
-	syn, err := parse.Load(ctx, s.engine, o.OID, func() ([]byte, error) {
-		dir, err := s.lake.MirrorDir(s.repo.Row.RepoID)
-		if err != nil {
-			return nil, err
-		}
-		runner, err := git.NewRunner(s.lake.Settings().Git, git.Target{})
-		if err != nil {
-			return nil, err
-		}
-		return runner.Run(ctx, dir, nil, "cat-file", "blob", o.OID)
-	})
+	syn, err := parse.Load(ctx, s.engine, o.OID, func() ([]byte, error) { return s.blob(ctx, o.OID) })
 	if err != nil {
 		return err
 	}

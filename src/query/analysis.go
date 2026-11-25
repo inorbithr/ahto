@@ -1,0 +1,203 @@
+package query
+
+import (
+	"cmp"
+	"context"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/0x19/ahto/src/deps"
+	"github.com/0x19/ahto/src/git"
+)
+
+// Analysis is what is known of a repository's packages at one commit: the manifests read,
+// the packages they pin and the advisories that affect them (atlas/rfc/0009).
+type Analysis struct {
+	Commit    git.OID
+	Manifests []ManifestStatus
+	Truncated bool       // more manifests than MaxManifests; the rest were not read
+	Packages  []*Package // by ecosystem, name and version
+	Findings  []Finding  // riskiest first
+	Exposure  []Exposure // per ecosystem the manifests use
+}
+
+// ManifestStatus is one manifest or lockfile read: how many packages it gave, or why none.
+type ManifestStatus struct {
+	Path, Ecosystem string
+	Dependencies    int
+	Error           string
+}
+
+// Package is one package at one version, over every manifest that pins it.
+type Package struct {
+	Ecosystem, Name, Version string
+	Paths                    []string
+	Direct                   bool
+	Findings                 int64
+	Worst                    string // the worst severity of its findings; empty when none
+	KEV                      bool
+}
+
+// Analyse reads the manifests of the repository at commit with read (a blob by its id),
+// parses the packages they pin and matches them against the advisories. A manifest that
+// cannot be read or parsed is listed with its error; the others still count.
+func (r *Repo) Analyse(ctx context.Context, commit git.OID, read func(git.OID) ([]byte, error)) (*Analysis, error) {
+	files, truncated, err := r.Manifests(ctx, commit)
+	if err != nil {
+		return nil, err
+	}
+	a := &Analysis{Commit: commit, Truncated: truncated}
+	oids := make(map[string]git.OID, len(files))
+	for _, f := range files {
+		oids[f.Path] = f.OID
+	}
+	siblings := map[string][]byte{} // read once, for every lockfile of a directory
+	var all []deps.Dependency
+	for _, f := range files {
+		eco, ok := deps.Kind(f.Path)
+		if !ok || deps.Skip(f.Path) {
+			continue
+		}
+		m := ManifestStatus{Path: f.Path, Ecosystem: eco}
+		data, err := read(f.OID)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			m.Error = "not read: " + err.Error()
+			a.Manifests = append(a.Manifests, m)
+			continue
+		}
+		dir := path.Dir(f.Path)
+		sib := func(name string) []byte {
+			p := path.Join(dir, name)
+			if b, ok := siblings[p]; ok {
+				return b
+			}
+			oid, ok := oids[p]
+			if !ok {
+				return nil
+			}
+			b, err := read(oid)
+			if err != nil {
+				b = nil
+			}
+			siblings[p] = b
+			return b
+		}
+		ds, err := deps.Parse(f.Path, data, sib)
+		if err != nil {
+			m.Error = err.Error()
+		}
+		m.Dependencies = len(ds)
+		a.Manifests = append(a.Manifests, m)
+		all = append(all, ds...)
+	}
+
+	if a.Findings, a.Exposure, err = r.e.MatchDependencies(ctx, all); err != nil {
+		return nil, err
+	}
+	type key struct{ eco, name, version string }
+	rows := map[key]*Package{}
+	for _, d := range all {
+		k := key{d.Ecosystem, d.Name, d.Version}
+		p := rows[k]
+		if p == nil {
+			p = &Package{Ecosystem: d.Ecosystem, Name: d.Name, Version: d.Version}
+			rows[k] = p
+			a.Packages = append(a.Packages, p)
+		}
+		if !slices.Contains(p.Paths, d.Path) {
+			p.Paths = append(p.Paths, d.Path)
+		}
+		p.Direct = p.Direct || d.Direct
+	}
+	for _, f := range a.Findings {
+		p := rows[key{f.Ecosystem, f.Package, f.Version}]
+		if p == nil {
+			continue
+		}
+		p.Findings++
+		p.KEV = p.KEV || f.KEV
+		if p.Worst == "" || SeverityRank(f.Severity) < SeverityRank(p.Worst) {
+			p.Worst = f.Severity
+		}
+	}
+	slices.SortFunc(a.Packages, func(x, y *Package) int {
+		return cmp.Or(strings.Compare(x.Ecosystem, y.Ecosystem), strings.Compare(x.Name, y.Name),
+			deps.Compare(x.Ecosystem, x.Version, y.Version))
+	})
+	for _, p := range a.Packages {
+		slices.Sort(p.Paths)
+	}
+	return a, nil
+}
+
+// Grade is the safety level from the worst finding: F when one is known exploited (CISA
+// KEV), then E to B by severity (critical, high, medium, the rest), A when there is none.
+// The reason says it in words.
+func (a *Analysis) Grade() (grade, reason string) {
+	if len(a.Findings) == 0 {
+		if len(a.Manifests) == 0 {
+			return "A", "no manifest or lockfile at this commit, so no package to check"
+		}
+		return "A", "no known vulnerable version among " + strconv.Itoa(len(a.Packages)) + " packages"
+	}
+	kev, worst := 0, ""
+	for _, f := range a.Findings {
+		if f.KEV {
+			kev++
+		}
+		if worst == "" || SeverityRank(f.Severity) < SeverityRank(worst) {
+			worst = f.Severity
+		}
+	}
+	n := strconv.Itoa(len(a.Findings))
+	switch {
+	case kev > 0:
+		return "F", strconv.Itoa(kev) + " of " + n + " findings are known exploited (CISA KEV)"
+	case worst == "critical":
+		return "E", n + " findings, the worst critical"
+	case worst == "high":
+		return "D", n + " findings, the worst high"
+	case worst == "medium":
+		return "C", n + " findings, the worst medium"
+	}
+	return "B", n + " findings, none above low"
+}
+
+// FindingFilter keeps the findings a reader asked for. The ecosystem is not in it: the
+// lists count the ecosystems before they narrow to one.
+type FindingFilter struct {
+	SeverityMin                      string // this severity and above; empty for all
+	KEVOnly, FixableOnly, DirectOnly bool
+	Query                            string // words, all of which are in the package, ids or summary
+}
+
+// Keep says whether f passes.
+func (ff FindingFilter) Keep(f *Finding) bool {
+	if ff.SeverityMin != "" && SeverityRank(f.Severity) > SeverityRank(ff.SeverityMin) {
+		return false
+	}
+	if (ff.KEVOnly && !f.KEV) || (ff.FixableOnly && f.Fixed == "") || (ff.DirectOnly && !f.Direct) {
+		return false
+	}
+	if words := strings.Fields(ff.Query); len(words) > 0 {
+		text := strings.Join(append([]string{f.Package, f.ID, f.CVE, f.Summary}, append(f.Aliases, f.Also...)...), " ")
+		return HasWords(text, words)
+	}
+	return true
+}
+
+// HasWords says whether every word is in s, ignoring case.
+func HasWords(s string, words []string) bool {
+	s = strings.ToLower(s)
+	for _, w := range words {
+		if !strings.Contains(s, strings.ToLower(w)) {
+			return false
+		}
+	}
+	return true
+}

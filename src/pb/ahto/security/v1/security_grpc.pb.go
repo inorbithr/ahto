@@ -34,6 +34,9 @@ const (
 	SecurityService_SyncAdvisories_FullMethodName   = "/ahto.security.v1.SecurityService/SyncAdvisories"
 	SecurityService_SearchAdvisories_FullMethodName = "/ahto.security.v1.SecurityService/SearchAdvisories"
 	SecurityService_GetAdvisory_FullMethodName      = "/ahto.security.v1.SecurityService/GetAdvisory"
+	SecurityService_GetPosture_FullMethodName       = "/ahto.security.v1.SecurityService/GetPosture"
+	SecurityService_ListDependencies_FullMethodName = "/ahto.security.v1.SecurityService/ListDependencies"
+	SecurityService_ListFindings_FullMethodName     = "/ahto.security.v1.SecurityService/ListFindings"
 )
 
 // SecurityServiceClient is the client API for SecurityService service.
@@ -53,6 +56,14 @@ type SecurityServiceClient interface {
 	// Gets one advisory by its id or any alias, with its affected ranges, references, the
 	// KEV entry and EPSS score of its CVE, and the lake repositories that hold its commits.
 	GetAdvisory(ctx context.Context, in *GetAdvisoryRequest, opts ...grpc.CallOption) (*GetAdvisoryResponse, error)
+	// How safe a repository is at a commit: its findings by severity, a grade, its
+	// dependencies, its manifests, and what the advisories say of the packages it uses.
+	GetPosture(ctx context.Context, in *GetPostureRequest, opts ...grpc.CallOption) (*GetPostureResponse, error)
+	// Lists the packages a repository's manifests and lockfiles pin at a commit.
+	ListDependencies(ctx context.Context, in *ListDependenciesRequest, opts ...grpc.CallOption) (*ListDependenciesResponse, error)
+	// Lists what is wrong in a repository at a commit, riskiest first: today a dependency
+	// pinned at a version an advisory says is affected.
+	ListFindings(ctx context.Context, in *ListFindingsRequest, opts ...grpc.CallOption) (*ListFindingsResponse, error)
 }
 
 type securityServiceClient struct {
@@ -112,6 +123,36 @@ func (c *securityServiceClient) GetAdvisory(ctx context.Context, in *GetAdvisory
 	return out, nil
 }
 
+func (c *securityServiceClient) GetPosture(ctx context.Context, in *GetPostureRequest, opts ...grpc.CallOption) (*GetPostureResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetPostureResponse)
+	err := c.cc.Invoke(ctx, SecurityService_GetPosture_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *securityServiceClient) ListDependencies(ctx context.Context, in *ListDependenciesRequest, opts ...grpc.CallOption) (*ListDependenciesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListDependenciesResponse)
+	err := c.cc.Invoke(ctx, SecurityService_ListDependencies_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *securityServiceClient) ListFindings(ctx context.Context, in *ListFindingsRequest, opts ...grpc.CallOption) (*ListFindingsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListFindingsResponse)
+	err := c.cc.Invoke(ctx, SecurityService_ListFindings_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SecurityServiceServer is the server API for SecurityService service.
 // All implementations must embed UnimplementedSecurityServiceServer
 // for forward compatibility.
@@ -129,6 +170,14 @@ type SecurityServiceServer interface {
 	// Gets one advisory by its id or any alias, with its affected ranges, references, the
 	// KEV entry and EPSS score of its CVE, and the lake repositories that hold its commits.
 	GetAdvisory(context.Context, *GetAdvisoryRequest) (*GetAdvisoryResponse, error)
+	// How safe a repository is at a commit: its findings by severity, a grade, its
+	// dependencies, its manifests, and what the advisories say of the packages it uses.
+	GetPosture(context.Context, *GetPostureRequest) (*GetPostureResponse, error)
+	// Lists the packages a repository's manifests and lockfiles pin at a commit.
+	ListDependencies(context.Context, *ListDependenciesRequest) (*ListDependenciesResponse, error)
+	// Lists what is wrong in a repository at a commit, riskiest first: today a dependency
+	// pinned at a version an advisory says is affected.
+	ListFindings(context.Context, *ListFindingsRequest) (*ListFindingsResponse, error)
 	mustEmbedUnimplementedSecurityServiceServer()
 }
 
@@ -150,6 +199,15 @@ func (UnimplementedSecurityServiceServer) SearchAdvisories(context.Context, *Sea
 }
 func (UnimplementedSecurityServiceServer) GetAdvisory(context.Context, *GetAdvisoryRequest) (*GetAdvisoryResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetAdvisory not implemented")
+}
+func (UnimplementedSecurityServiceServer) GetPosture(context.Context, *GetPostureRequest) (*GetPostureResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetPosture not implemented")
+}
+func (UnimplementedSecurityServiceServer) ListDependencies(context.Context, *ListDependenciesRequest) (*ListDependenciesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListDependencies not implemented")
+}
+func (UnimplementedSecurityServiceServer) ListFindings(context.Context, *ListFindingsRequest) (*ListFindingsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListFindings not implemented")
 }
 func (UnimplementedSecurityServiceServer) mustEmbedUnimplementedSecurityServiceServer() {}
 func (UnimplementedSecurityServiceServer) testEmbeddedByValue()                         {}
@@ -237,6 +295,60 @@ func _SecurityService_GetAdvisory_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SecurityService_GetPosture_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetPostureRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SecurityServiceServer).GetPosture(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SecurityService_GetPosture_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SecurityServiceServer).GetPosture(ctx, req.(*GetPostureRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SecurityService_ListDependencies_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListDependenciesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SecurityServiceServer).ListDependencies(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SecurityService_ListDependencies_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SecurityServiceServer).ListDependencies(ctx, req.(*ListDependenciesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SecurityService_ListFindings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListFindingsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SecurityServiceServer).ListFindings(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SecurityService_ListFindings_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SecurityServiceServer).ListFindings(ctx, req.(*ListFindingsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // SecurityService_ServiceDesc is the grpc.ServiceDesc for SecurityService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -255,6 +367,18 @@ var SecurityService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetAdvisory",
 			Handler:    _SecurityService_GetAdvisory_Handler,
+		},
+		{
+			MethodName: "GetPosture",
+			Handler:    _SecurityService_GetPosture_Handler,
+		},
+		{
+			MethodName: "ListDependencies",
+			Handler:    _SecurityService_ListDependencies_Handler,
+		},
+		{
+			MethodName: "ListFindings",
+			Handler:    _SecurityService_ListFindings_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

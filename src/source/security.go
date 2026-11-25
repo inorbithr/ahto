@@ -131,7 +131,9 @@ func (x *Security) SearchAdvisories(ctx context.Context, req *securityv1.SearchA
 		return nil, grpcError(err)
 	}
 	out := &securityv1.SearchAdvisoriesResponse{Total: page.Total, Kev: page.KEV, ManifestSeq: st.seq,
-		Ecosystems: facets(page.Ecosystems), Severities: facets(page.Severities)}
+		Ecosystems: facets(page.Ecosystems), Severities: facets(page.Severities),
+		PublishedByMonth: facets(page.PublishedByMonth), KevByMonth: facets(page.KEVByMonth),
+		EpssBuckets: facets(page.EPSSBuckets), Cwes: facets(page.CWEs)}
 	for i := range page.Advisories {
 		out.Advisories = append(out.Advisories, advisoryMsg(&page.Advisories[i]))
 	}

@@ -131,6 +131,41 @@ Proof: `src/source/security_test.go` (`TestSecurityRoutes`: a sync over the REST
 two fixture feeds, then search, facets, paging, detail by alias, the refusals) and
 `cli/security_test.go` (`TestSecurityCommand`), plus `src/advisory` and `src/lake` tests.
 
+Built in step B (2026-11-25), deployed to the demo server the same day:
+
+| rpc | REST | notes |
+| --- | --- | --- |
+| `ListDependencies` | `GET /v1/security/dependencies` | `repo`, `commit`, `ecosystem`, `query`, `direct_only`, `vulnerable_only`; each dependency with its manifest paths, finding count, worst severity and KEV |
+| `ListFindings` | `GET /v1/security/findings` | `vulnerable_dependency` findings: the advisory (CVSS, EPSS, percentile, published, KEV, CWEs), the package and version, `fixed_version` or `fixed_commit`, the rule versions were compared by (`semver`, `pep440` or `generic`); filters `severity_min`, `kev_only`, `fixable_only`, `direct_only`, `ecosystem`, `query`; facets by severity (six fixed keys) and ecosystem |
+| `GetPosture` | `GET /v1/security/posture` | a grade (F: any KEV, E: a critical, D: a high, C: a medium, B: any other finding, A: none) with its reason, findings by severity, KEV, fixable, oldest open published, dependencies total, direct and by ecosystem, the manifests read and their errors, and `exposure` |
+
+- What was asked (ahto-ui, 2026-11-25 10:15Z and 10:37Z): a safety level at a glance and the
+  counts the Security page charts read, all computed on the server.
+- How it works: `src/deps` parses go.mod, go.sum, Cargo.lock, package-lock.json,
+  requirements.txt and poetry.lock from the lake's blobs at the commit;
+  `src/query/vulnerable.go` compares each dependency against the advisories of its ecosystem
+  (SEMVER and ECOSYSTEM ranges, then the explicit version list); `src/query/analysis.go`
+  keeps one analysis per repository and commit, so posture, findings and dependencies share it.
+- `exposure` answers "what exists for packages you use": per ecosystem the manifests use, the
+  number of packages, the advisories that name any of them at any version, those by severity,
+  and KEV. It is not a finding; it is the context for one.
+- `SearchAdvisories` gained four facets over the same filtered set as the page, so charts never
+  count a page sample: `published_by_month` and `kev_by_month` (the last 36 months up to the
+  current UTC month, oldest first, every month present with zero when empty; KEV by the
+  catalogue's `date_added`), `epss_buckets` (always the four buckets 0-0.01, 0.01-0.1, 0.1-0.5,
+  0.5-1, advisories without an EPSS not counted) and `cwes` (top 10, most first).
+- CLI: `ahto security posture|deps|findings` over the same code, with the same output formats;
+  the MCP surface lists `security_get_posture`, `security_list_dependencies` and
+  `security_list_findings`.
+- Measured on the demo server (2026-11-25): golang/go posture in 0.25 s (GRADE_B, 10
+  findings, x/mod 0.14.0 with a fix in 0.40.0); rust-lang/rust GRADE_E with 75 findings over
+  2045 dependencies (484 direct); the Go advisory facets over 9892 advisories.
+- Known gap: Go advisories without a CVSS vector (most GO- ids) have severity `unknown`; the
+  grade counts them under B.
+- Proof: `TestSecurityRoutes` gained the facet checks (36 months, the month of a fixture
+  advisory, the KEV month, the four EPSS buckets, the CWE from `database_specific.cwe_ids`);
+  `cli/security_test.go` covers the three new commands; the full suite passes.
+
 ### D. Function catalogue
 
 - A function has a kind: `wasm` (uploaded, as today) or `builtin` (SQL defined in Go, shipped
@@ -178,3 +213,6 @@ prototype. Built in steps A to D in the order ahto-ui was given.
 - 2026-11-25: opened; plan sent to ahto-ui.
 - 2026-11-25: step A built: lake tables, sync, SecurityService search, detail, sources and
   sync stream, CLI `ahto security`; LIVE on the local gateway for ahto-ui.
+- 2026-11-25: step B built and deployed: dependencies, `vulnerable_dependency` findings,
+  posture with grade and exposure, and four new advisory facets; ahto-ui told with examples.
+  Next: the GetUpkeep fixes and StreamUpkeep ahto-ui asked for, then C and D.

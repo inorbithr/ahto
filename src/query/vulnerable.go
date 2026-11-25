@@ -1,0 +1,434 @@
+package query
+
+import (
+	"cmp"
+	"context"
+	"slices"
+	"strings"
+
+	"github.com/0x19/ahto/src/deps"
+	"github.com/0x19/ahto/src/git"
+)
+
+// Step B of atlas/rfc/0009: the dependencies a repository's manifests pin at a commit,
+// matched against the advisory ranges in the lake.
+
+// MaxManifests is the most manifest and project files Manifests lists at one commit.
+const MaxManifests = 5000
+
+// ManifestFile is a file at a commit whose base name deps.NamePattern matches.
+type ManifestFile struct {
+	Path string
+	OID  git.OID
+}
+
+// Manifests lists the manifests, lockfiles and project files at commit, by path, at most
+// MaxManifests of them; the bool says whether there were more.
+func (r *Repo) Manifests(ctx context.Context, commit git.OID) ([]ManifestFile, bool, error) {
+	tree, from, err := r.filesOf(ctx, commit)
+	if err != nil {
+		return nil, false, err
+	}
+	var out []ManifestFile
+	err = r.e.Each(ctx, `SELECT path, oid FROM (SELECT path, kind, oid FROM `+from+`)
+WHERE kind IN ('file', 'exec') AND path IS NOT NULL AND regexp_matches(regexp_extract(path, '[^/]*$'), ?)
+ORDER BY path LIMIT ?`, []any{tree, deps.NamePattern, MaxManifests + 1}, func(row []any) error {
+		out = append(out, ManifestFile{Path: row[0].(string), OID: git.OID(row[1].(string))})
+		return nil
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	if len(out) > MaxManifests {
+		return out[:MaxManifests], true, nil
+	}
+	return out, false, nil
+}
+
+// Finding is one flaw that affects a package version the repository depends on: the
+// advisory that describes it best, with the others that describe the same flaw folded in.
+type Finding struct {
+	Advisory
+	// Also are the ids of the other advisories of the same flaw (sharing an id or alias).
+	Also      []string `json:"also,omitempty"`
+	Ecosystem string   `json:"ecosystem"`
+	Package   string   `json:"package"`
+	Version   string   `json:"version"`
+	// Paths are the manifests that pin this version; Direct is true when one of them
+	// names the package itself.
+	Paths  []string `json:"paths"`
+	Direct bool     `json:"direct"`
+	// Fixed is the lowest version above Version that the advisories say fixes it.
+	Fixed string `json:"fixed_version,omitempty"`
+	// Rule is how versions were compared: semver, pep440 or generic.
+	Rule string `json:"rule"`
+}
+
+// Exposure is what the advisories say about the packages a repository uses in one
+// ecosystem, at any version: how many flaws (advisories folded by alias, not withdrawn)
+// name one of them, per severity, and how many are known exploited.
+type Exposure struct {
+	Ecosystem  string  `json:"ecosystem"`
+	Packages   int64   `json:"packages"`
+	Advisories int64   `json:"advisories"`
+	KEV        int64   `json:"kev"`
+	Severities []Count `json:"severities"`
+}
+
+// affectedEntry is one affected package of an advisory as the matcher reads it.
+type affectedEntry struct {
+	eco, pkg string
+	ranges   map[int64]*deps.Range
+	versions []string
+}
+
+// MatchDependencies matches ds against the advisories in the lake. A package pinned by
+// several manifests at one version is one dependency. Findings come riskiest first: known
+// exploited, then by severity, then by EPSS.
+func (e *Engine) MatchDependencies(ctx context.Context, ds []deps.Dependency) ([]Finding, []Exposure, error) {
+	type depKey struct{ eco, name, version string }
+	type depVal struct {
+		paths  []string
+		direct bool
+	}
+	uses := map[depKey]*depVal{}
+	names := map[[2]string]bool{} // ecosystem and normal name
+	var keys []string
+	for _, d := range ds {
+		k := depKey{d.Ecosystem, d.Name, d.Version}
+		v, ok := uses[k]
+		if !ok {
+			v = &depVal{}
+			uses[k] = v
+		}
+		if !slices.Contains(v.paths, d.Path) {
+			v.paths = append(v.paths, d.Path)
+		}
+		v.direct = v.direct || d.Direct
+		n := [2]string{d.Ecosystem, deps.NormalName(d.Ecosystem, d.Name)}
+		if !names[n] {
+			names[n] = true
+			keys = append(keys, d.Ecosystem+"\t"+strings.ToLower(n[1]))
+		}
+	}
+	if len(keys) == 0 {
+		return nil, nil, nil
+	}
+
+	// The range events and explicit versions of every advisory that names one of the
+	// packages, compared without case (PyPI names as PEP 503 has them); the exact name is
+	// checked below. GIT ranges are commits, step C.
+	q := `WITH k AS (SELECT split_part(x, chr(9), 1) AS eco, split_part(x, chr(9), 2) AS pkg
+  FROM (SELECT unnest(string_split(?, chr(10))) AS x)),
+ev AS (SELECT advisory_id, affected_idx, range_idx, idx, ecosystem, package, range_type, event, value, NULL AS version
+  FROM advisory_events WHERE range_type <> 'GIT' AND ecosystem IN (SELECT eco FROM k)
+  UNION ALL SELECT advisory_id, affected_idx, NULL, NULL, ecosystem, package, NULL, NULL, NULL, version
+  FROM advisory_versions WHERE ecosystem IN (SELECT eco FROM k))
+SELECT ev.advisory_id, ev.affected_idx, ev.range_idx, ev.ecosystem, ev.package, ev.range_type, ev.event, ev.value, ev.version
+FROM ev JOIN k ON k.eco = ev.ecosystem
+  AND k.pkg = CASE WHEN ev.ecosystem = 'PyPI' THEN regexp_replace(lower(ev.package), '[-_.]+', '-', 'g') ELSE lower(ev.package) END
+ORDER BY ev.advisory_id, ev.affected_idx, ev.range_idx NULLS LAST, ev.idx`
+	byAdv := map[string]map[int64]*affectedEntry{}
+	err := e.Each(ctx, q, []any{strings.Join(keys, "\n")}, func(r []any) error {
+		eco, pkg := str(r[3]), str(r[4])
+		if !names[[2]string{eco, deps.NormalName(eco, pkg)}] {
+			return nil
+		}
+		id := r[0].(string)
+		m := byAdv[id]
+		if m == nil {
+			m = map[int64]*affectedEntry{}
+			byAdv[id] = m
+		}
+		ai := asInt64(r[1])
+		a := m[ai]
+		if a == nil {
+			a = &affectedEntry{eco: eco, pkg: pkg, ranges: map[int64]*deps.Range{}}
+			m[ai] = a
+		}
+		if v := str(r[8]); v != "" {
+			a.versions = append(a.versions, v)
+			return nil
+		}
+		ri := asInt64(r[2])
+		rg := a.ranges[ri]
+		if rg == nil {
+			rg = &deps.Range{Type: str(r[5])}
+			a.ranges[ri] = rg
+		}
+		rg.Events = append(rg.Events, deps.Event{Kind: str(r[6]), Value: str(r[7])})
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(byAdv) == 0 {
+		return nil, exposures(names, nil, nil, aliasGroups{}), nil
+	}
+
+	// The facts of those advisories, without the withdrawn ones.
+	ids := make([]string, 0, len(byAdv))
+	for id := range byAdv {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	facts := map[string]Advisory{}
+	err = e.Each(ctx, "SELECT "+advisoryCols+" FROM ("+advisoryBase+`)
+WHERE withdrawn_ts IS NULL AND advisory_id IN (SELECT unnest(string_split(?, ' ')))`, []any{strings.Join(ids, " ")},
+		func(r []any) error {
+			a := advisoryRow(r)
+			facts[a.ID] = a
+			return nil
+		})
+	if err != nil {
+		return nil, nil, err
+	}
+
+	// One flaw is often in several feeds (a GO- and a GHSA- advisory of one CVE): fold the
+	// advisories that share an id or an alias, and let the best described one speak.
+	groups := foldAliases(facts)
+
+	// Per dependency and flaw: affected or not, and the lowest fix any advisory names.
+	type hit struct {
+		fixed string
+		ids   []string
+	}
+	type named struct {
+		id string
+		a  *affectedEntry
+	}
+	byName := map[[2]string][]named{} // ecosystem and normal name, ids in order
+	for _, id := range ids {
+		if _, ok := facts[id]; !ok {
+			continue
+		}
+		for _, ai := range sortedKeys(byAdv[id]) {
+			a := byAdv[id][ai]
+			n := [2]string{a.eco, deps.NormalName(a.eco, a.pkg)}
+			byName[n] = append(byName[n], named{id, a})
+		}
+	}
+	var out []Finding
+	depKeys := make([]depKey, 0, len(uses))
+	for k := range uses {
+		depKeys = append(depKeys, k)
+	}
+	slices.SortFunc(depKeys, func(a, b depKey) int {
+		return cmp.Or(strings.Compare(a.eco, b.eco), strings.Compare(a.name, b.name), strings.Compare(a.version, b.version))
+	})
+	for _, k := range depKeys {
+		hits := map[string]*hit{} // by group root
+		var roots []string
+		for _, n := range byName[[2]string{k.eco, deps.NormalName(k.eco, k.name)}] {
+			id, a := n.id, n.a
+			ranges := make([]deps.Range, 0, len(a.ranges))
+			for _, ri := range sortedKeys(a.ranges) {
+				ranges = append(ranges, *a.ranges[ri])
+			}
+			ok, fixed := deps.Affected(k.eco, k.version, ranges, a.versions)
+			if !ok {
+				continue
+			}
+			root := groups.root[id]
+			h := hits[root]
+			if h == nil {
+				h = &hit{}
+				hits[root] = h
+				roots = append(roots, root)
+			}
+			if !slices.Contains(h.ids, id) {
+				h.ids = append(h.ids, id)
+			}
+			if fixed != "" && (h.fixed == "" || deps.Compare(k.eco, fixed, h.fixed) < 0) {
+				h.fixed = fixed
+			}
+		}
+		u := uses[k]
+		for _, root := range roots {
+			h := hits[root]
+			f := Finding{Advisory: groups.best[root], Ecosystem: k.eco, Package: k.name, Version: k.version,
+				Paths: slices.Sorted(slices.Values(u.paths)), Direct: u.direct, Fixed: h.fixed, Rule: deps.Rule(k.eco)}
+			f.KEV, f.EPSS, f.Percentile = groups.kev[root], groups.epss[root], groups.pct[root]
+			for _, id := range groups.members[root] {
+				if id != f.ID {
+					f.Also = append(f.Also, id)
+				}
+			}
+			out = append(out, f)
+		}
+	}
+	slices.SortStableFunc(out, CompareRisk)
+	return out, exposures(names, byAdv, facts, groups), nil
+}
+
+// CompareRisk orders findings riskiest first: known exploited, then severity, then EPSS,
+// then score, then by package and id.
+func CompareRisk(a, b Finding) int {
+	ep := func(f Finding) float64 {
+		if f.EPSS == nil {
+			return -1
+		}
+		return *f.EPSS
+	}
+	sc := func(f Finding) float64 {
+		if f.Score == nil {
+			return -1
+		}
+		return *f.Score
+	}
+	kev := func(f Finding) int {
+		if f.KEV {
+			return 1
+		}
+		return 0
+	}
+	return cmp.Or(cmp.Compare(kev(b), kev(a)), cmp.Compare(SeverityRank(a.Severity), SeverityRank(b.Severity)),
+		cmp.Compare(ep(b), ep(a)), cmp.Compare(sc(b), sc(a)), strings.Compare(a.Ecosystem, b.Ecosystem),
+		strings.Compare(a.Package, b.Package), strings.Compare(a.Version, b.Version), strings.Compare(a.ID, b.ID))
+}
+
+// SeverityRank is the place of s in Severities, 0 for critical; an unknown name ranks last.
+func SeverityRank(s string) int {
+	if i := slices.Index(Severities, s); i >= 0 {
+		return i
+	}
+	return len(Severities) - 1
+}
+
+// aliasGroups are advisories folded by shared ids and aliases: each id's root, and per
+// root its members (sorted), the advisory that speaks for them and what any of them says
+// of exploitation.
+type aliasGroups struct {
+	root    map[string]string
+	members map[string][]string
+	best    map[string]Advisory
+	kev     map[string]bool
+	epss    map[string]*float64
+	pct     map[string]*float64
+}
+
+// foldAliases groups the advisories of facts that share an id or alias (union-find). The
+// best described advisory of a group has the highest severity, then a score, then the
+// highest score, then KEV, then the lowest id.
+func foldAliases(facts map[string]Advisory) aliasGroups {
+	parent := map[string]string{}
+	var find func(string) string
+	find = func(x string) string {
+		p, ok := parent[x]
+		if !ok || p == x {
+			parent[x] = x
+			return x
+		}
+		r := find(p)
+		parent[x] = r
+		return r
+	}
+	union := func(a, b string) {
+		ra, rb := find(a), find(b)
+		if ra != rb {
+			parent[max(ra, rb)] = min(ra, rb)
+		}
+	}
+	for id, a := range facts {
+		find(id)
+		for _, al := range a.Aliases {
+			union(id, al)
+		}
+		if a.CVE != "" {
+			union(id, a.CVE)
+		}
+	}
+	g := aliasGroups{root: map[string]string{}, members: map[string][]string{}, best: map[string]Advisory{},
+		kev: map[string]bool{}, epss: map[string]*float64{}, pct: map[string]*float64{}}
+	ids := slices.Sorted(func(yield func(string) bool) {
+		for id := range facts {
+			if !yield(id) {
+				return
+			}
+		}
+	})
+	for _, id := range ids {
+		a := facts[id]
+		r := find(id)
+		g.root[id] = r
+		g.members[r] = append(g.members[r], id)
+		if b, ok := g.best[r]; !ok || better(a, b) {
+			g.best[r] = a
+		}
+		g.kev[r] = g.kev[r] || a.KEV
+		if a.EPSS != nil && (g.epss[r] == nil || *a.EPSS > *g.epss[r]) {
+			g.epss[r], g.pct[r] = a.EPSS, a.Percentile
+		}
+	}
+	return g
+}
+
+// better says whether a describes a flaw better than b.
+func better(a, b Advisory) bool {
+	if c := cmp.Compare(SeverityRank(a.Severity), SeverityRank(b.Severity)); c != 0 {
+		return c < 0
+	}
+	if (a.Score == nil) != (b.Score == nil) {
+		return a.Score != nil
+	}
+	if a.Score != nil && *a.Score != *b.Score {
+		return *a.Score > *b.Score
+	}
+	if a.KEV != b.KEV {
+		return a.KEV
+	}
+	return a.ID < b.ID
+}
+
+// exposures counts, per ecosystem the dependencies use, the flaws that name one of their
+// packages at any version, with every severity of Severities in order.
+func exposures(names map[[2]string]bool, byAdv map[string]map[int64]*affectedEntry, facts map[string]Advisory, g aliasGroups) []Exposure {
+	pkgs := map[string]int64{}
+	for n := range names {
+		pkgs[n[0]]++
+	}
+	flaws := map[string]map[string]bool{} // ecosystem to roots
+	for id, m := range byAdv {
+		if _, ok := facts[id]; !ok {
+			continue
+		}
+		for _, a := range m {
+			if flaws[a.eco] == nil {
+				flaws[a.eco] = map[string]bool{}
+			}
+			flaws[a.eco][g.root[id]] = true
+		}
+	}
+	var out []Exposure
+	for _, eco := range slices.Sorted(func(yield func(string) bool) {
+		for e := range pkgs {
+			if !yield(e) {
+				return
+			}
+		}
+	}) {
+		x := Exposure{Ecosystem: eco, Packages: pkgs[eco]}
+		sev := map[string]int64{}
+		for root := range flaws[eco] {
+			x.Advisories++
+			if g.kev[root] {
+				x.KEV++
+			}
+			sev[g.best[root].Severity]++
+		}
+		for _, s := range Severities {
+			x.Severities = append(x.Severities, Count{s, sev[s]})
+		}
+		out = append(out, x)
+	}
+	return out
+}
+
+func sortedKeys[V any](m map[int64]V) []int64 {
+	out := make([]int64, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}

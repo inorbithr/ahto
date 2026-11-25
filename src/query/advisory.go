@@ -1,10 +1,12 @@
 package query
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/0x19/ahto/src/lake"
 )
@@ -80,7 +82,21 @@ type AdvisoryPage struct {
 	// every one of Severities in that order.
 	Ecosystems []Count `json:"ecosystems"`
 	Severities []Count `json:"severities"`
+	// PublishedByMonth and KEVByMonth are the results per month (YYYY-MM) of publication
+	// and of their CVE's addition to KEV, over the FacetMonths months up to the current
+	// one, oldest first, every month present. EPSSBuckets are the results per EPSS range
+	// of their CVE, every one of EPSSBuckets present; CWEs the ten weaknesses named most.
+	PublishedByMonth []Count `json:"published_by_month"`
+	KEVByMonth       []Count `json:"kev_by_month"`
+	EPSSBuckets      []Count `json:"epss_buckets"`
+	CWEs             []Count `json:"cwes"`
 }
+
+// FacetMonths is how many months the month facets of a search cover.
+const FacetMonths = 36
+
+// EPSSBuckets are the EPSS ranges of a search's facet: [0,0.01), [0.01,0.1), [0.1,0.5) and [0.5,1].
+var EPSSBuckets = []string{"0-0.01", "0.01-0.1", "0.1-0.5", "0.5-1"}
 
 // advisoryCols are the columns of an Advisory, over the CTE a of searchSQL.
 const advisoryCols = `advisory_id, aliases, cve, summary, severity, score, vector, published_ts, modified_ts,
@@ -187,9 +203,19 @@ func (e *Engine) SearchAdvisories(ctx context.Context, s AdvisorySearch) (Adviso
 	facets := cte + `SELECT 'total', '', count(*) FROM a
 		UNION ALL SELECT 'kev', '', count(*) FROM a WHERE kev
 		UNION ALL SELECT 'severity', severity, count(*) FROM a GROUP BY severity
-		UNION ALL SELECT 'ecosystem', eco, count(*) FROM (SELECT unnest(string_split(ecosystems, ' ')) AS eco FROM a) WHERE eco <> '' GROUP BY eco`
-	sev := map[string]int64{}
-	err = e.Each(ctx, facets, args, func(r []any) error {
+		UNION ALL SELECT 'ecosystem', eco, count(*) FROM (SELECT unnest(string_split(ecosystems, ' ')) AS eco FROM a) WHERE eco <> '' GROUP BY eco
+		UNION ALL SELECT 'published', strftime(make_timestamp(published_ts), '%Y-%m') AS m, count(*) FROM a
+			WHERE published_ts >= ? GROUP BY m
+		UNION ALL SELECT 'kev_added', left(k.date_added, 7) AS m, count(DISTINCT a.advisory_id) FROM a JOIN kev k ON k.cve = a.cve
+			WHERE k.date_added >= ? GROUP BY m
+		UNION ALL SELECT 'epss', CASE WHEN epss < 0.01 THEN '0-0.01' WHEN epss < 0.1 THEN '0.01-0.1'
+			WHEN epss < 0.5 THEN '0.1-0.5' ELSE '0.5-1' END AS b, count(*) FROM a WHERE epss IS NOT NULL GROUP BY b
+		UNION ALL (SELECT 'cwe', cwe, count(*) AS n FROM (SELECT unnest(string_split(cwes, ' ')) AS cwe FROM a)
+			WHERE cwe <> '' GROUP BY cwe ORDER BY n DESC, cwe LIMIT 10)`
+	months := facetMonths(time.Now())
+	first, _ := time.Parse("2006-01", months[0])
+	sev, pub, added, epss := map[string]int64{}, map[string]int64{}, map[string]int64{}, map[string]int64{}
+	err = e.Each(ctx, facets, append(slices.Clone(args), first.UnixMicro(), months[0]), func(r []any) error {
 		n := asInt64(r[2])
 		switch r[0].(string) {
 		case "total":
@@ -200,6 +226,14 @@ func (e *Engine) SearchAdvisories(ctx context.Context, s AdvisorySearch) (Adviso
 			sev[r[1].(string)] = n
 		case "ecosystem":
 			page.Ecosystems = append(page.Ecosystems, Count{r[1].(string), n})
+		case "published":
+			pub[r[1].(string)] = n
+		case "kev_added":
+			added[r[1].(string)] = n
+		case "epss":
+			epss[r[1].(string)] = n
+		case "cwe":
+			page.CWEs = append(page.CWEs, Count{r[1].(string), n})
 		}
 		return nil
 	})
@@ -209,6 +243,16 @@ func (e *Engine) SearchAdvisories(ctx context.Context, s AdvisorySearch) (Adviso
 	for _, s := range Severities {
 		page.Severities = append(page.Severities, Count{s, sev[s]})
 	}
+	for _, m := range months {
+		page.PublishedByMonth = append(page.PublishedByMonth, Count{m, pub[m]})
+		page.KEVByMonth = append(page.KEVByMonth, Count{m, added[m]})
+	}
+	for _, b := range EPSSBuckets {
+		page.EPSSBuckets = append(page.EPSSBuckets, Count{b, epss[b]})
+	}
+	slices.SortFunc(page.CWEs, func(a, b Count) int {
+		return cmp.Or(cmp.Compare(b.Count, a.Count), strings.Compare(a.Value, b.Value))
+	})
 	slices.SortFunc(page.Ecosystems, func(a, b Count) int {
 		if a.Count != b.Count {
 			return int(b.Count - a.Count)
@@ -216,6 +260,17 @@ func (e *Engine) SearchAdvisories(ctx context.Context, s AdvisorySearch) (Adviso
 		return strings.Compare(a.Value, b.Value)
 	})
 	return page, nil
+}
+
+// facetMonths are the FacetMonths months (YYYY-MM) up to the one of now in UTC, oldest first.
+func facetMonths(now time.Time) []string {
+	now = now.UTC()
+	first := time.Date(now.Year(), now.Month()-FacetMonths+1, 1, 0, 0, 0, 0, time.UTC)
+	out := make([]string, FacetMonths)
+	for i := range out {
+		out[i] = first.AddDate(0, i, 0).Format("2006-01")
+	}
+	return out
 }
 
 // advisoryRow reads one row of advisoryCols.

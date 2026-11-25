@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	ucli "github.com/urfave/cli/v3"
 
 	"github.com/0x19/ahto/src/advisory"
+	"github.com/0x19/ahto/src/git"
 	"github.com/0x19/ahto/src/lake"
 	"github.com/0x19/ahto/src/query"
 )
@@ -52,6 +54,27 @@ func SecurityCommand() *ucli.Command {
 			{
 				Name: "sources", Usage: "the feeds of the last sync and how each went",
 				Flags: []ucli.Flag{outputFlag()}, Action: securitySources,
+			},
+			{
+				Name: "posture", Usage: "a repository's safety level at a commit: grade, findings by severity, packages, manifests",
+				Flags: []ucli.Flag{repoFlag(), atFlag(), outputFlag()}, Action: securityPosture,
+			},
+			{
+				Name: "deps", Usage: "the packages a repository's manifests and lockfiles pin at a commit", ArgsUsage: "[words]",
+				Flags: []ucli.Flag{repoFlag(), atFlag(), outputFlag(),
+					&ucli.BoolFlag{Name: "direct", Usage: "only packages a manifest names itself"},
+					&ucli.BoolFlag{Name: "vulnerable", Usage: "only packages with a finding"},
+				},
+				Action: securityDeps,
+			},
+			{
+				Name: "findings", Usage: "the advisories that affect a repository's packages at a commit, riskiest first", ArgsUsage: "[words]",
+				Flags: []ucli.Flag{repoFlag(), atFlag(), outputFlag(),
+					&ucli.StringFlag{Name: "severity", Usage: "this severity and above: " + strings.Join(query.Severities, ", ")},
+					&ucli.BoolFlag{Name: "kev", Usage: "only CVEs in CISA's Known Exploited Vulnerabilities catalog"},
+					&ucli.BoolFlag{Name: "fixable", Usage: "only findings with a fixed version"},
+				},
+				Action: securityFindings,
 			},
 		},
 	}
@@ -177,6 +200,140 @@ func securitySources(ctx context.Context, cmd *ucli.Command) error {
 				day(r.Changed), msg})
 		}
 		return printRecords(cmd, rows, nil, t)
+	})
+}
+
+// atFlag is --at on the commands that read one commit.
+func atFlag() ucli.Flag {
+	return &ucli.StringFlag{Name: "at", Usage: "HEAD, a ref of the last snapshot or a commit or tag id; default as for files"}
+}
+
+// analyse opens --repo and reads its packages and findings at --at.
+func analyse(ctx context.Context, cmd *ucli.Command, f func(*scope, *query.Analysis) error) error {
+	s, err := openScope(ctx, cmd)
+	if err != nil {
+		return err
+	}
+	defer s.close()
+	commit, err := s.at(ctx, cmd.String("at"), "commit")
+	if err != nil {
+		return err
+	}
+	a, err := s.repo.Analyse(ctx, commit, func(oid git.OID) ([]byte, error) { return s.blob(ctx, string(oid)) })
+	if err != nil {
+		return err
+	}
+	return f(s, a)
+}
+
+type postureDoc struct {
+	Repo       string                 `json:"repo"`
+	Commit     string                 `json:"commit"`
+	Grade      string                 `json:"grade"`
+	Reason     string                 `json:"grade_reason"`
+	Findings   int                    `json:"findings"`
+	BySeverity map[string]int         `json:"by_severity"`
+	KEV        int                    `json:"kev"`
+	Fixable    int                    `json:"fixable"`
+	Packages   int                    `json:"packages"`
+	Direct     int                    `json:"direct"`
+	Manifests  []query.ManifestStatus `json:"manifests"`
+	Truncated  bool                   `json:"manifests_truncated"`
+	Exposure   []query.Exposure       `json:"exposure"`
+}
+
+func securityPosture(ctx context.Context, cmd *ucli.Command) error {
+	return analyse(ctx, cmd, func(s *scope, a *query.Analysis) error {
+		d := postureDoc{Repo: s.repo.Row.DisplayName, Commit: string(a.Commit), Findings: len(a.Findings),
+			BySeverity: map[string]int{}, Packages: len(a.Packages), Manifests: a.Manifests, Truncated: a.Truncated,
+			Exposure: a.Exposure}
+		d.Grade, d.Reason = a.Grade()
+		for _, sev := range query.Severities {
+			d.BySeverity[sev] = 0
+		}
+		for _, f := range a.Findings {
+			d.BySeverity[f.Severity]++
+			if f.KEV {
+				d.KEV++
+			}
+			if f.Fixed != "" {
+				d.Fixable++
+			}
+		}
+		for _, p := range a.Packages {
+			if p.Direct {
+				d.Direct++
+			}
+		}
+		t := table{header: []string{"FIELD", "VALUE"}}
+		add := func(k, v string) { t.rows = append(t.rows, []string{k, v}) }
+		add("repo", d.Repo)
+		add("commit", d.Commit)
+		add("grade", d.Grade+": "+d.Reason)
+		var sev []string
+		for _, s := range query.Severities {
+			sev = append(sev, s+" "+strconv.Itoa(d.BySeverity[s]))
+		}
+		add("findings", strconv.Itoa(d.Findings)+" ("+strings.Join(sev, ", ")+"), kev "+strconv.Itoa(d.KEV)+
+			", fixable "+strconv.Itoa(d.Fixable))
+		add("packages", strconv.Itoa(d.Packages)+", direct "+strconv.Itoa(d.Direct))
+		for _, m := range a.Manifests {
+			v := m.Ecosystem + " " + m.Path + ": " + strconv.Itoa(m.Dependencies) + " packages"
+			if m.Error != "" {
+				v += ", " + m.Error
+			}
+			add("manifest", v)
+		}
+		if a.Truncated {
+			add("manifest", "more not read")
+		}
+		for _, e := range a.Exposure {
+			add("exposure", e.Ecosystem+": "+strconv.FormatInt(e.Advisories, 10)+" advisories for "+
+				strconv.FormatInt(e.Packages, 10)+" packages, kev "+strconv.FormatInt(e.KEV, 10))
+		}
+		return printRecords(cmd, []postureDoc{d}, d, t)
+	})
+}
+
+func securityDeps(ctx context.Context, cmd *ucli.Command) error {
+	words := cmd.Args().Slice()
+	return analyse(ctx, cmd, func(_ *scope, a *query.Analysis) error {
+		var rows []*query.Package
+		t := table{header: []string{"ECOSYSTEM", "NAME", "VERSION", "DIRECT", "FINDINGS", "WORST", "KEV", "PATHS"}}
+		for _, p := range a.Packages {
+			if (cmd.Bool("direct") && !p.Direct) || (cmd.Bool("vulnerable") && p.Findings == 0) || !query.HasWords(p.Name, words) {
+				continue
+			}
+			rows = append(rows, p)
+			n := ""
+			if p.Findings > 0 {
+				n = strconv.FormatInt(p.Findings, 10)
+			}
+			t.rows = append(t.rows, []string{p.Ecosystem, p.Name, p.Version, yes(p.Direct), n, p.Worst, yes(p.KEV),
+				clip(strings.Join(p.Paths, " "), 50)})
+		}
+		return printRecords(cmd, rows, rows, t)
+	})
+}
+
+func securityFindings(ctx context.Context, cmd *ucli.Command) error {
+	ff := query.FindingFilter{SeverityMin: cmd.String("severity"), KEVOnly: cmd.Bool("kev"), FixableOnly: cmd.Bool("fixable"),
+		Query: strings.Join(cmd.Args().Slice(), " ")}
+	if ff.SeverityMin != "" && !slices.Contains(query.Severities, ff.SeverityMin) {
+		return fmt.Errorf("--severity %q is not one of %s", ff.SeverityMin, strings.Join(query.Severities, ", "))
+	}
+	return analyse(ctx, cmd, func(_ *scope, a *query.Analysis) error {
+		var rows []query.Finding
+		t := table{header: []string{"ID", "SEVERITY", "EPSS", "KEV", "PACKAGE", "VERSION", "FIXED", "DIRECT", "SUMMARY"}}
+		for _, f := range a.Findings {
+			if !ff.Keep(&f) {
+				continue
+			}
+			rows = append(rows, f)
+			t.rows = append(t.rows, []string{f.ID, f.Severity, optNum(f.EPSS, 3), yes(f.KEV), f.Ecosystem + " " + f.Package,
+				f.Version, f.Fixed, yes(f.Direct), clip(f.Summary, 60)})
+		}
+		return printRecords(cmd, rows, rows, t)
 	})
 }
 

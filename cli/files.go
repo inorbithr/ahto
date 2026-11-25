@@ -101,6 +101,19 @@ func (s *scope) at(ctx context.Context, at, to string) (git.OID, error) {
 	return o, nil
 }
 
+// blob reads one object of the repository's mirror by its id.
+func (s *scope) blob(ctx context.Context, oid string) ([]byte, error) {
+	dir, err := s.lake.MirrorDir(s.repo.Row.RepoID)
+	if err != nil {
+		return nil, err
+	}
+	runner, err := git.NewRunner(s.lake.Settings().Git, git.Target{})
+	if err != nil {
+		return nil, err
+	}
+	return runner.Run(ctx, dir, nil, "cat-file", "blob", oid)
+}
+
 type fileDoc struct {
 	Path     *string `json:"path"`
 	Mode     string  `json:"mode"`
