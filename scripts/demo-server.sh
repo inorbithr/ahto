@@ -132,7 +132,10 @@ cat >/etc/caddy/Caddyfile <<EOF
 ${named}:80 {
 	import demo
 }
+# Other sites on this host (the ahto.dev front page) drop a file here.
+import /etc/caddy/sites/*
 EOF
+mkdir -p /etc/caddy/sites
 
 ufw allow OpenSSH >/dev/null
 ufw allow 80/tcp >/dev/null
