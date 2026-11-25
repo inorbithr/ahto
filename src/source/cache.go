@@ -15,6 +15,9 @@ import (
 // the state.
 const cacheEntries = 1024
 
+// codeScans is how many code scans the server keeps across manifests (Server.codes).
+const codeScans = 64
+
 // lru is a cache of answers that drops the least recently used.
 type lru struct {
 	mu    sync.Mutex

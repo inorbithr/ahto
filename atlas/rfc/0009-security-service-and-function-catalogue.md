@@ -416,6 +416,54 @@ Every new rpc is on all the gateway's surfaces (Connect, gRPC, REST, MCP). Lists
 tokens; findings also stream. The CLI gets `ahto security` and `ahto function` commands over
 the same rpcs.
 
+### F. Shared runs and warm-up (2026-11-25)
+
+**Asked (owner, 2026-11-25):** the demo's linux security page said "ahto could not grade this
+commit: 504"; the owner also found the site slow and wanted live progress for syncs and scans.
+
+**Found (2026-11-25, demo server journal and CLI):**
+
+- The gateway gives every unary call 30 s (`src/protocol/config.go` `DefaultTimeout`) and maps
+  a deadline to HTTP 504 (`src/protocol/problem.go`). The journal showed the posture calls for
+  linux ending `deadline_exceeded` at 30000 ms.
+- `ahto security posture --repo <linux>` on the server took 21.8 s alone. The security page
+  sends three calls at once (posture, findings, dependencies); each ran the same analysis on
+  its own, so together they passed 30 s, and a caller that gave up threw its work away.
+- Results were kept only in the per-manifest cache, and a new manifest comes every hour (repo
+  sync) and every 6 hours (advisories), so the first visitor after each paid the full cost.
+- Step D made `GetPosture` always scan the code at the commit, which on linux is the heaviest
+  part the first time.
+
+**Decided and built:**
+
+- Shared runs (`src/source/flight.go`): one computation per key; later callers join it and see
+  what it found so far, then what it finds next. It runs on the server's context with a
+  15-minute bound, not the caller's, so it finishes and is kept even when the visitor leaves.
+- A unary caller gives up one second before its deadline with `Unavailable` (HTTP 503):
+  "ahto is still reading <repo> at <commit>; the work goes on and is kept, ask again in a
+  minute". A client retries or shows that the work is under way; it is not an error page.
+- The analysis keeps using the per-manifest cache (it depends on the advisories). The code
+  scan depends only on the commit, so it is kept in a server-level cache of 64 entries that
+  survives manifest changes.
+- Warm-up: under `serve`, every new manifest (and the first one at start) analyses and scans
+  each repository's head, one repository at a time, before visitors ask. A newer manifest
+  stops the old warm-up. The journal logs `source: security warmed` with the time taken.
+- `StreamFindings` follows the shared code scan, so a streaming client sees code findings as
+  they are found even when another caller started the scan.
+
+**Live progress:** the streams already exist and are what the UI should use: `WatchSyncJobs`
+(each running job's step with done, total and git's own progress line), `WatchSnapshots`,
+and `StreamFindings` (SSE at `GET /v1/security/findings/stream`, phases advisories, code,
+done). ahto-ui owns wiring them into the pages.
+
+**Proof:** `src/source/flight_test.go` (two callers share one run; a caller with a short
+deadline gets `Unavailable`; a follower sees items found before and after it joined; the
+result is kept once; a later call starts again), with `-race`; the full suite. Server
+measurements are in the status log.
+
+**Not built:** posture timeline as a stream; a progress count inside one analysis (it reports
+phases, not percent).
+
 ## Alternatives considered
 
 - Querying OSV's API per package on every page load: a network call per request, rate limits,

@@ -4,9 +4,11 @@ import (
 	"cmp"
 	"context"
 	"encoding/base64"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -27,7 +29,8 @@ type analysis struct {
 }
 
 // analyse is the analysis of repo at rev (a full id, a ref, or empty for the default
-// branch head), read once per commit and lake manifest. seq is that manifest.
+// branch head), read once per commit and lake manifest and shared by the calls that ask
+// at the same time (flight.go). seq is that manifest.
 func (x *Security) analyse(ctx context.Context, repo, rev string) (*analysis, int64, error) {
 	st, release, err := x.s.acquire(ctx)
 	if err != nil {
@@ -46,19 +49,29 @@ func (x *Security) analyse(ctx context.Context, repo, rev string) (*analysis, in
 	if v, ok := st.cache.get(key); ok {
 		return v.(*analysis), st.seq, nil
 	}
-	qa, err := r.Analyse(ctx, commit, func(oid git.OID) ([]byte, error) { return x.s.blob(ctx, repo, oid) })
-	if err != nil {
-		return nil, 0, grpcError(err)
+	st.users.Add(1)
+	f, started := x.s.do(fmt.Sprint(key, "\x00", st.seq), func(ctx context.Context, _ *flight) (any, error) {
+		defer st.users.Done()
+		qa, err := r.Analyse(ctx, commit, func(oid git.OID) ([]byte, error) { return x.s.blob(ctx, repo, oid) })
+		if err != nil {
+			return nil, grpcError(err)
+		}
+		return &analysis{Analysis: qa, repo: r.Row.DisplayName}, nil
+	}, func(v any) { st.cache.add(key, v) })
+	if !started {
+		st.users.Done()
 	}
-	a := &analysis{Analysis: qa, repo: r.Row.DisplayName}
-	st.cache.add(key, a)
-	return a, st.seq, nil
+	v, err := f.wait(ctx, r.Row.DisplayName+" at "+string(commit)[:12], nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	return v.(*analysis), st.seq, nil
 }
 
-// codeScan is the code scan of repo at commit (query.Repo.ScanCode), kept in the state's
-// cache as the analysis is. emit, when not nil, gets each finding as it is found, or each
-// one kept when the scan is cached. cachedOnly returns the kept scan, nil when there is
-// none, and scans nothing.
+// codeScan is the code scan of repo at commit (query.Repo.ScanCode). It is kept across
+// manifests, since a commit's files never change, and shared by the calls that ask at the
+// same time. emit, when not nil, gets each finding as it is found, those found before the
+// call first. cachedOnly returns the kept scan, nil when there is none, and scans nothing.
 func (x *Security) codeScan(ctx context.Context, repo string, commit git.OID, cachedOnly bool, emit func(query.Finding) error) (*query.CodeScan, error) {
 	st, release, err := x.s.acquire(ctx)
 	if err != nil {
@@ -70,7 +83,7 @@ func (x *Security) codeScan(ctx context.Context, repo string, commit git.OID, ca
 		return nil, err
 	}
 	key := "security.code\x00" + r.Row.RepoID + "\x00" + string(commit)
-	if v, ok := st.cache.get(key); ok {
+	if v, ok := x.s.codes.get(key); ok {
 		cs := v.(*query.CodeScan)
 		for _, f := range cs.Findings {
 			if emit == nil {
@@ -85,12 +98,57 @@ func (x *Security) codeScan(ctx context.Context, repo string, commit git.OID, ca
 	if cachedOnly {
 		return nil, nil
 	}
-	cs, err := r.ScanCode(ctx, commit, func(oid git.OID) ([]byte, error) { return x.s.blob(ctx, repo, oid) }, emit)
-	if err != nil {
-		return nil, grpcError(err)
+	st.users.Add(1)
+	f, started := x.s.do(key, func(ctx context.Context, f *flight) (any, error) {
+		defer st.users.Done()
+		cs, err := r.ScanCode(ctx, commit, func(oid git.OID) ([]byte, error) { return x.s.blob(ctx, repo, oid) },
+			func(q query.Finding) error { return f.emit(q) })
+		if err != nil {
+			return nil, grpcError(err)
+		}
+		return cs, nil
+	}, func(v any) { x.s.codes.add(key, v) })
+	if !started {
+		st.users.Done()
 	}
-	st.cache.add(key, cs)
-	return cs, nil
+	var follow func(any) error
+	if emit != nil {
+		follow = func(v any) error { return emit(v.(query.Finding)) }
+	}
+	v, err := f.wait(ctx, r.Row.DisplayName+" at "+string(commit)[:12], follow)
+	if err != nil {
+		return nil, err
+	}
+	return v.(*query.CodeScan), nil
+}
+
+// warm reads the security analysis and the code scan of every repository's head on a new
+// manifest, one repository at a time, so the first visitor finds them done. It stops when
+// a newer manifest replaces st; that one warms itself.
+func (s *Server) warm(st *state) {
+	x := &Security{s: s}
+	for _, row := range st.live {
+		select {
+		case <-st.gone:
+			return
+		case <-s.ctx.Done():
+			return
+		default:
+		}
+		if _, ok := st.repos[row.RepoID]; !ok {
+			continue
+		}
+		start := time.Now()
+		a, _, err := x.analyse(s.ctx, row.RepoID, "")
+		if err == nil {
+			_, err = x.codeScan(s.ctx, row.RepoID, a.Commit, false, nil)
+		}
+		ev := s.logger.Info()
+		if err != nil {
+			ev = s.logger.Warn().Err(err)
+		}
+		ev.Str("repo", row.DisplayName).Int64("manifest_seq", st.seq).Dur("took", time.Since(start)).Msg("source: security warmed")
+	}
 }
 
 // codeMsg is what a code scan read, nil when none ran.

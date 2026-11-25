@@ -64,6 +64,14 @@ type Server struct {
 
 	// public is public mode (SetPublic): a failed query says only its kind.
 	public atomic.Bool
+
+	// flights are the shared analyses and code scans (flight.go); codes keeps the code
+	// scans across manifests, since a commit's files never change.
+	flights flights
+	codes   *lru
+	// warming is on under `ahto serve` (Start): each new manifest gets the security
+	// analysis and code scan of every repository's head before a visitor asks.
+	warming atomic.Bool
 }
 
 // state is one manifest version of the lake and the engine over it.
@@ -102,7 +110,7 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Server{settings: s, version: version, logger: logger, runner: runner, ctx: ctx, cancel: cancel,
-		blobs: blobs{held: map[string]*heldStream{}}, sync: y}, nil
+		blobs: blobs{held: map[string]*heldStream{}}, sync: y, codes: newLRU(codeScans)}, nil
 }
 
 // AllowLocalFolders lets AddRepository crawl a folder on this machine. Off by default;
@@ -131,6 +139,7 @@ func (s *Server) Surfaces() []protocol.Surface {
 // A lake that is missing or fails to open is logged; the calls answer Unavailable until
 // a crawl makes it.
 func (s *Server) Start() {
+	s.warming.Store(true)
 	_ = s.refresh(s.ctx)
 	s.sync.Start()
 	s.poll.Add(1)
@@ -186,6 +195,9 @@ func (s *Server) refresh(ctx context.Context) error {
 	if st != nil {
 		s.swap(st)
 		s.logger.Info().Int64("manifest_seq", st.seq).Int("repositories", len(st.repos)).Msg("source: serving a new manifest")
+		if s.warming.Load() {
+			go s.warm(st)
+		}
 	}
 	return nil
 }
