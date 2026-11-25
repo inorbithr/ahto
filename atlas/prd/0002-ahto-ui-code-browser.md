@@ -3513,3 +3513,12 @@ move into Settings.
     - tsc 0; 239 tests pass, 3 of them new (test/repo-list.test.ts).
     - Headless Chrome on :8095 (the public demo), at 1440 dark and 390 light: nothing selected at first; a pick opens the inspector; a second click, Escape and the X each close it; the search narrows the rows. No emails, no IP addresses, overflow 0, no console errors.
     - A 1,500-repository test fixture (made-up scale.test names, injected by the test script only): 50 rows with "Showing 50 of 1,500", then 100 after "Show 50 more", and a two-word search finds the 2 matching rows.
+- 2026-11-25, chunk 63 (owner, about the public demo: "demo cannot create new functions that should be disabled", "this is horrible title and on demo, add repository should be disabled right?", "it is weird that outline is here instead of on the right side upper really", and the Functions inspector "cannot be removed"):
+  - **Read-only from the server, not a hostname check.** GetInfo now lists `denied_rpcs`, the full proto names the gateway refuses (ahto 7622239, live on demo.ahto.dev since 2026-11-25 20:22Z). `RPC`, `READ_ONLY` and `allowedBy` are in api.ts; `useAllowed(rpc)` and `ReadOnly` (a wrapper that carries the hover line) are in notifications.tsx. An older server that does not send the list allows everything, so a local ahto is unchanged.
+  - **What turns off.** Add repository (Home and Repositories), Sync, Remove and the sync schedule (Repositories inspector and Settings), Add function, Remove function and Run in Try it. Each control stays visible, disabled, with "This ahto is read-only: it does not take changes." on hover; Try it also says that runs are off there and to run ahto on your own machine.
+  - **Home's title** is now "Home".
+  - **Outline** moved to the top of the file inspector, above the file's facts.
+  - **Functions inspector** is closed at first and closes with Escape, its X or a second click on the row. Its head is `InspectorHead` in parts.tsx, shared with the Repositories inspector. The function detail's redesign (helpers, how-tos) is the next chunk.
+  - **Tested.**
+    - tsc 0; 235 of 235 UI tests on this branch's tree, 3 new (test/read-only.test.ts).
+    - Headless Chrome on :8095 against demo.ahto.dev at 1440 and 390, dark and light, once with the live server and once with a simulated list: every named write is off with its hover line, the Functions inspector starts closed and Escape closes it, the Outline sits at the top of the inspector at 1440; no page errors.

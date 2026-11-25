@@ -140,6 +140,28 @@ export function CloseButton({ onClick, label = "Close", title, disabled }: { onC
   );
 }
 
+/** The sticky head of a page's own inspector, the one a picked row opens (Repositories, Functions): its
+ *  name and the X. Escape closes it too, unless a dialog or a text box has the key. */
+export function InspectorHead({ title = "Inspector", onClose }: { title?: string; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      if (document.querySelector("[role=dialog][aria-modal]")) return;
+      onClose();
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div className="bg-card sticky top-0 z-10 flex h-10 shrink-0 items-center justify-between border-b pr-2 pl-4">
+      <span className={EYEBROW}>{title}</span>
+      <CloseButton onClick={onClose} label={`Close the ${title.toLowerCase()}`} title="Close (Esc)" />
+    </div>
+  );
+}
+
 /** The filled small button: white on the dark page, dark on the light one (the design's `.btn.pri`). */
 export const primaryButton =
   "bg-foreground text-background hover:bg-foreground/90 inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 text-[13px] font-medium shadow-xs transition-colors disabled:pointer-events-none disabled:opacity-50 [&>svg]:size-3.5";

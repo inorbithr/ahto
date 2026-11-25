@@ -28,6 +28,9 @@ export type Info = {
   /** The gateway is this machine's own: it listens on loopback, with allow_remote and public off. Only then is
    *  `listen` worth showing as "This Mac"; elsewhere it is a server. Older gateways leave it out. */
   local?: boolean;
+  /** The rpcs the gateway refuses, by full proto name (RPC below), sorted. The read-only demo refuses adding,
+   *  syncing and removing repositories and functions. Older gateways leave it out: they refuse none. */
+  denied_rpcs?: string[];
 };
 export type Backend = { name: string; address: string; services: string[]; ready: boolean; error: string };
 export type Services = { backends: Backend[] };
@@ -132,6 +135,27 @@ export type Update = {
   error: string;
 };
 export const getUpdate = (refresh = false, signal?: AbortSignal) => call<Update>(`/v1/base/update${refresh ? "?refresh=true" : ""}`, { signal });
+
+// ── What this gateway takes ─────────────────────────────────────────────────
+// The writes a page offers, by the full proto name GetInfoResponse.denied_rpcs lists. The public demo is
+// read-only (scripts/demo-server.sh, protocol.rpcs.deny), so its Add repository and Add function are off;
+// pages ask `useAllowed` (notifications.tsx), which reads the info the app already polls.
+
+export const RPC = {
+  addRepository: "ahto.source.v1.SourceService.AddRepository",
+  syncRepository: "ahto.source.v1.SourceService.SyncRepository",
+  removeRepository: "ahto.source.v1.SourceService.RemoveRepository",
+  setSyncSchedule: "ahto.source.v1.SourceService.SetSyncSchedule",
+  addFunction: "ahto.function.v1.FunctionService.Add",
+  removeFunction: "ahto.function.v1.FunctionService.Remove",
+  callFunction: "ahto.function.v1.FunctionService.Call",
+} as const;
+
+/** The line a turned-off write shows on hover. */
+export const READ_ONLY = "This ahto is read-only: it does not take changes.";
+
+/** Whether the gateway takes `rpc`. True until it answers, and on gateways that do not list what they refuse. */
+export const allowedBy = (info: Info | null | undefined, rpc: string) => !info?.denied_rpcs?.includes(rpc);
 
 /** Everything Home shows, in one go. */
 export type Gateway = { health: Health; info: Info; services: Services; at: number };

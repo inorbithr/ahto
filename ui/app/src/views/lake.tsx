@@ -33,7 +33,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { serverText, useLoad } from "../api.ts";
+import { RPC, READ_ONLY, serverText, useLoad } from "../api.ts";
 import { keepOpen } from "../watch.ts";
 import { BrowseButton, FolderBrowser } from "./folders.tsx";
 import { whenText } from "../format.ts";
@@ -91,10 +91,11 @@ import {
   repoMatches,
   REPO_PAGE,
 } from "../lake-data.ts";
-import { useNotifications } from "../notifications.tsx";
+import { ReadOnly, useAllowed, useNotifications } from "../notifications.tsx";
 import {
   Avatar,
   CloseButton,
+  InspectorHead,
   CopyButton,
   Dot,
   EYEBROW,
@@ -735,7 +736,8 @@ function AddRepositoryDialog({ start }: { start: string }) {
     allBranches: branches === "all",
     intervalSeconds: keep ? interval : 0,
   };
-  const blocked = !req.url || relative || (kind === "folder" && place.remote);
+  const canAdd = useAllowed(RPC.addRepository);
+  const blocked = !canAdd || !req.url || relative || (kind === "folder" && place.remote);
   const add = () => {
     if (blocked || sending) return;
     setSending(true);
@@ -1024,6 +1026,7 @@ function AddRepositoryDialog({ start }: { start: string }) {
         <div className="flex items-center justify-end gap-2 border-t px-5 py-3.5">
           {!jobId ? (
             <>
+              {canAdd ? null : <span className="text-muted-foreground mr-auto text-[12px]">{READ_ONLY}</span>}
               <button type="button" onClick={closeAdd} className={BTN}>
                 Cancel
               </button>
@@ -1192,6 +1195,7 @@ const SORTS: Record<Sort, [string, (a: RepoLake, b: RepoLake) => number]> = {
 
 /** The design's Repositories board: every repository in the lake as a table, with an inspector. */
 export function LakeRepos() {
+  const canAdd = useAllowed(RPC.addRepository);
   const lake = useLake();
   useCodeReload();
   const [filter, setFilter] = useState<Filter>("all");
@@ -1219,16 +1223,6 @@ export function LakeRepos() {
   // closes it.
   const selected = picked ? rows.find((r) => r.repo === picked) : undefined;
   const close = useCallback(() => setPicked(null), []);
-  useEffect(() => {
-    if (!picked) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      if (document.querySelector("[role=dialog][aria-modal]")) return;
-      close();
-    };
-    addEventListener("keydown", onKey);
-    return () => removeEventListener("keydown", onKey);
-  }, [picked, close]);
   const bad = all?.filter((r) => r.error).length ?? 0;
   const jobs = useJobs();
   // Sync now, the schedule and Remove live in the inspector; where the workbench hides it (below xl) it is
@@ -1246,14 +1240,7 @@ export function LakeRepos() {
   };
   const inspector = selected ? (
     <>
-      <div className="bg-card sticky top-0 z-10 flex h-10 shrink-0 items-center justify-between border-b pr-2 pl-4">
-        <span className={EYEBROW}>Inspector</span>
-        <CloseButton
-          onClick={close}
-          label="Close the inspector"
-          title="Close (Esc)"
-        />
-      </div>
+      <InspectorHead onClose={close} />
       <RepoInspector key={selected.repo} r={selected} />
     </>
   ) : null;
@@ -1269,9 +1256,11 @@ export function LakeRepos() {
             Every repository ahto keeps in this lake, with its whole history.
           </p>
         </div>
-        <button type="button" onClick={() => openAdd()} className={BTN_PRI}>
-          <Plus /> Add repository
-        </button>
+        <ReadOnly off={!canAdd}>
+          <button type="button" disabled={!canAdd} onClick={() => openAdd()} className={BTN_PRI}>
+            <Plus /> Add repository
+          </button>
+        </ReadOnly>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {(
@@ -1395,7 +1384,7 @@ export function LakeRepos() {
                   </td>
                 </tr>
               ) : null}
-              <tr>
+              {canAdd ? <tr>
                 <td colSpan={8} className="p-2">
                   <button
                     type="button"
@@ -1406,7 +1395,7 @@ export function LakeRepos() {
                     URL or a folder
                   </button>
                 </td>
-              </tr>
+              </tr> : null}
             </tbody>
           </table>
         </div>
@@ -1542,6 +1531,9 @@ function RepoInspector({ r }: { r: RepoLake }) {
   const id = sync?.id || r.repo;
   const now = useNow(active ? 1000 : 30_000);
 
+  const canSync = useAllowed(RPC.syncRepository);
+  const canSchedule = useAllowed(RPC.setSyncSchedule);
+  const canRemove = useAllowed(RPC.removeRepository);
   const [asking, setAsking] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const syncNow = () => {
@@ -1605,14 +1597,16 @@ function RepoInspector({ r }: { r: RepoLake }) {
           <a href={overviewOf(r.repo)} className={BTN_PRI}>
             Open
           </a>
-          <button
-            type="button"
-            onClick={syncNow}
-            disabled={!!active || asking}
-            className={BTN}
-          >
-            {active ? "Syncing…" : asking ? "Asking…" : "Sync now"}
-          </button>
+          <ReadOnly off={!canSync}>
+            <button
+              type="button"
+              onClick={syncNow}
+              disabled={!canSync || !!active || asking}
+              className={BTN}
+            >
+              {active ? "Syncing…" : asking ? "Asking…" : "Sync now"}
+            </button>
+          </ReadOnly>
         </div>
         {syncError ? (
           <p
@@ -1636,7 +1630,7 @@ function RepoInspector({ r }: { r: RepoLake }) {
                   label="How often the server syncs it"
                   value={interval}
                   onChange={schedule}
-                  disabled={saving || !sync}
+                  disabled={!canSchedule || saving || !sync}
                 />,
               ],
               ["Next sync", nextText],
@@ -1808,6 +1802,8 @@ function RepoInspector({ r }: { r: RepoLake }) {
               </button>
             </div>
           </div>
+        ) : !canRemove ? (
+          <p className="text-muted-foreground text-[12px] leading-5">{READ_ONLY}</p>
         ) : (
           <div className="flex flex-col gap-1.5">
             <button
@@ -2058,6 +2054,7 @@ export function LensAtLake({
   lens: Lens | "history";
   title: string;
 }) {
+  const canAdd = useAllowed(RPC.addRepository);
   const repos = useRepos();
   const lake = useLake();
   const list = repos.data;
@@ -2113,13 +2110,16 @@ export function LensAtLake({
           </ul>
         </>
       ) : (
-        <button
-          type="button"
-          onClick={() => openAdd()}
-          className={cn(BTN_PRI, "self-start")}
-        >
-          <Plus /> Add repository
-        </button>
+        <ReadOnly off={!canAdd}>
+          <button
+            type="button"
+            disabled={!canAdd}
+            onClick={() => openAdd()}
+            className={cn(BTN_PRI, "self-start")}
+          >
+            <Plus /> Add repository
+          </button>
+        </ReadOnly>
       )}
       <nav
         aria-label="Other lenses"
@@ -2148,7 +2148,7 @@ export function LensAtLake({
 
 const LakePicker = () => (
   <RepoMenu
-    onAdd={() => openAdd()}
+    onAdd={useAllowed(RPC.addRepository) ? () => openAdd() : undefined}
     label={
       <>
         <Layers className="text-muted-foreground size-3.5 shrink-0" />
