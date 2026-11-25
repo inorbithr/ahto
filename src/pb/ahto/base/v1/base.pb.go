@@ -199,7 +199,12 @@ type GetInfoResponse struct {
 	// Whether the gateway only answers this machine: it listens on a loopback address,
 	// does not accept calls from other machines and is not in public mode. A client may
 	// then call it "this machine" and show where it listens; otherwise it is a server.
-	Local         bool `protobuf:"varint,14,opt,name=local,proto3" json:"local,omitempty"`
+	Local bool `protobuf:"varint,14,opt,name=local,proto3" json:"local,omitempty"`
+	// The rpcs the gateway refuses on every surface (protocol.rpcs), by full proto name
+	// ("ahto.source.v1.SourceService.AddRepository"), sorted. Empty when it refuses none.
+	// A client hides or disables what calls them, such as adding a repository on a
+	// read-only demo.
+	DeniedRpcs    []string `protobuf:"bytes,15,rep,name=denied_rpcs,json=deniedRpcs,proto3" json:"denied_rpcs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -330,6 +335,13 @@ func (x *GetInfoResponse) GetLocal() bool {
 		return x.Local
 	}
 	return false
+}
+
+func (x *GetInfoResponse) GetDeniedRpcs() []string {
+	if x != nil {
+		return x.DeniedRpcs
+	}
+	return nil
 }
 
 // Surface is one way the gateway is reached: "mcp", "rest", "grpc" and so on.
@@ -921,7 +933,7 @@ const file_ahto_base_v1_base_proto_rawDesc = "" +
 	"\fPingResponse\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
 	"\x04time\x18\x02 \x01(\tR\x04time\"\x10\n" +
-	"\x0eGetInfoRequest\"\x94\x03\n" +
+	"\x0eGetInfoRequest\"\xb5\x03\n" +
 	"\x0fGetInfoResponse\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12 \n" +
 	"\venvironment\x18\x02 \x01(\tR\venvironment\x12\x1d\n" +
@@ -940,7 +952,9 @@ const file_ahto_base_v1_base_proto_rawDesc = "" +
 	"\x03tls\x18\v \x01(\bR\x03tls\x121\n" +
 	"\bsurfaces\x18\f \x03(\v2\x15.ahto.base.v1.SurfaceR\bsurfaces\x12\x16\n" +
 	"\x06public\x18\r \x01(\bR\x06public\x12\x14\n" +
-	"\x05local\x18\x0e \x01(\bR\x05local\"1\n" +
+	"\x05local\x18\x0e \x01(\bR\x05local\x12\x1f\n" +
+	"\vdenied_rpcs\x18\x0f \x03(\tR\n" +
+	"deniedRpcs\"1\n" +
 	"\aSurface\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\"\x15\n" +

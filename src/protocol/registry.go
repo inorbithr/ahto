@@ -106,6 +106,7 @@ type backend struct {
 // table is one consistent view of the backends: surfaces load it once per request.
 type table struct {
 	rpcs     []*transcode.Rpc          // the rpcs protocol.rpcs lets through
+	denied   []string                  // the full proto names of those it refuses, sorted
 	names    map[string]*transcode.Rpc // by canonical, short and tool name
 	tools    []*mcp.Tool               // the listed tools, by name
 	backends []backendStatus
@@ -150,6 +151,7 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 			Version: opts.Version, Environment: opts.Environment, Backends: g.Backends,
 			Started: time.Now(), Listen: settings.Listen, AllowRemote: settings.AllowRemote,
 			TLS: settings.TLS.CertFile != "", Surfaces: g.surfaceList, Public: opts.Public,
+			Denied: g.Denied,
 		},
 		Files: files,
 	}}, opts.Local...)
@@ -314,6 +316,7 @@ func (g *Gateway) load(ctx context.Context) {
 		if !g.settings.Rpcs.Allows(rpc.Name, rpc.Short, rpc.Tool) {
 			delete(byName, rpc.Tool)
 			delete(byName, rpc.Name)
+			t.denied = append(t.denied, string(rpc.Method.FullName()))
 			continue
 		}
 		if rpc.Short != "" {
@@ -322,9 +325,18 @@ func (g *Gateway) load(ctx context.Context) {
 		t.methods[rpc.FullMethod()] = rpc
 		t.rpcs = append(t.rpcs, rpc)
 	}
+	slices.Sort(t.denied)
 	g.buildMCP(t)
 	g.buildGraphQL(t)
 	g.table.Store(t)
+}
+
+// Denied returns the full proto names of the rpcs protocol.rpcs refuses, sorted.
+func (g *Gateway) Denied() []string {
+	if t := g.table.Load(); t != nil {
+		return t.denied
+	}
+	return nil
 }
 
 // Backends reports every backend and whether it is ready: its descriptors are loaded
