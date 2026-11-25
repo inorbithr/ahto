@@ -5,6 +5,8 @@
 #
 #   scripts/deploy.sh root@<host>         source, build, restart ahto
 #   UI=1 scripts/deploy.sh root@<host>    the built UI in ui/app/dist too
+#   UI=1 UI_DIST=<dir> scripts/deploy.sh root@<host>   a UI built elsewhere (for example from
+#                                         a clean export of the pushed commit)
 set -euo pipefail
 
 host=${1:?usage: scripts/deploy.sh <user@host>}
@@ -16,8 +18,9 @@ rsync -az --delete \
 	./ "$host:/opt/ahto/src/"
 
 if [[ ${UI:-} == 1 ]]; then
-	[[ -f ui/app/dist/index.html ]] || { echo "no ui/app/dist; build the UI first" >&2; exit 1; }
-	rsync -az --delete ui/app/dist/ "$host:/opt/ahto/ui/"
+	ui=${UI_DIST:-ui/app/dist}
+	[[ -f $ui/index.html ]] || { echo "no $ui/index.html; build the UI first" >&2; exit 1; }
+	rsync -az --delete "$ui/" "$host:/opt/ahto/ui/"
 fi
 
 ssh "$host" "set -e

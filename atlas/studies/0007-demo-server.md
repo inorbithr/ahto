@@ -80,6 +80,13 @@ the checkout, builds with cgo and the `duckdb_arrow` tag on the server, swaps th
 restarts `ahto` and prints `systemctl is-active`. `UI=1` sends the built UI too. The host
 is an argument and is never written in the repository.
 
+`UI_DIST=<dir>` (added 2026-11-25) sends a UI built somewhere else. It exists because the
+UI session keeps uncommitted work in `ui/`, and a build from that tree would ship it.
+After the owner pushed b8bf302, the UI was built from a clean `git archive HEAD` export in
+a scratch folder, reusing `ui/app/node_modules` because the lockfile matched HEAD. Then
+`UI=1 UI_DIST=<export>/ui/app/dist scripts/deploy.sh` sent it. The demo answered 200 for
+the UI and for `/api/v1/source/repositories?totals=true`.
+
 The demo crawls run as the `ahto` user in the transient unit `ahto-crawl-demo`, one after
 another: linux, then go, then rust. Each one writes `/usr/bin/time -v` and the lake size
 next to the lake.
