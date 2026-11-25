@@ -41,6 +41,21 @@ export function msText(ms: number): string {
 /** `agoText` within two days, the day (2026-11-23, UTC) before that. */
 export const whenText = (at: number, now = Date.now()) => (now - at < 48 * 3600_000 ? agoText(at, now) : new Date(at).toISOString().slice(0, 10));
 
+/** Rows in runs of one month ("November 2026", UTC), in the order given: a list that is not strictly by
+ *  date (history follows the graph, not the clock) starts a new run when the month changes, so no row
+ *  moves. A row without a time joins the run before it ("Undated" when it comes first). */
+export function monthRuns<T>(rows: readonly T[], at: (row: T) => number | undefined): { month: string; rows: T[] }[] {
+  const runs: { month: string; rows: T[] }[] = [];
+  for (const row of rows) {
+    const ms = at(row);
+    const month = ms === undefined ? runs.at(-1)?.month ?? "Undated" : new Date(ms).toLocaleDateString("en", { month: "long", year: "numeric", timeZone: "UTC" });
+    const last = runs.at(-1);
+    if (last?.month === month) last.rows.push(row);
+    else runs.push({ month, rows: [row] });
+  }
+  return runs;
+}
+
 /** One piece of a written shortcut: keys drawn as keycaps, a mouse or trackpad gesture, or a joining word. */
 export type HintPart = { keys: string } | { mouse: string } | { word: string };
 const JOINERS = new Set(["or", "to", "and", "then", "·"]);

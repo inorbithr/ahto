@@ -1,7 +1,7 @@
 // The text helpers in src/format.ts. Written for ahto on 2026-11-23.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agoText, boardKeys, bytesText, hintParts, initials, textLines, whenText } from "../src/format.ts";
+import { agoText, boardKeys, bytesText, hintParts, initials, monthRuns, textLines, whenText } from "../src/format.ts";
 
 test("initials: two words, one word, nothing", () => {
   assert.equal(initials("Nevio Vesic"), "NV");
@@ -56,4 +56,16 @@ test("boardKeys: the physical keys a shortcut uses, each once", () => {
   assert.deepEqual(boardKeys("scroll or ← ↑ ↓ →"), ["←", "↑", "↓", "→"]);
   assert.deepEqual(boardKeys("Space"), ["Space"]);
   assert.deepEqual(boardKeys("mouse back or swipe"), []);
+});
+
+test("monthRuns: consecutive months, an out-of-order row starts a new run, an undated row joins the run before", () => {
+  const at = (d: string | null) => (d ? Date.parse(`${d}T12:00:00Z`) : undefined);
+  const rows = ["2020-03-02", "2020-03-01", null, "2019-04-21", "2020-02-10", "2020-02-01"];
+  const runs = monthRuns(rows, at);
+  assert.deepEqual(
+    runs.map((r) => [r.month, r.rows.length]),
+    [["March 2020", 3], ["April 2019", 1], ["February 2020", 2]],
+  );
+  assert.deepEqual(monthRuns([null], at), [{ month: "Undated", rows: [null] }]);
+  assert.deepEqual(monthRuns([], at), []);
 });

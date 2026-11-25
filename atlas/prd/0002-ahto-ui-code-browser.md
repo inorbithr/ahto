@@ -3610,3 +3610,11 @@ move into Settings.
   - **Tested.**
     - tsc 0; 252/252 UI tests (the schema tests now feed GetSchema's shape, plus a new test for answers in the wrong shape).
     - Headless Chrome on :8091 against the local lake: "34 in the lake", the starter questions are back, and no emails show (1440 and 390, dark and light).
+- 2026-11-25, chunk 67 (owner, on the demo's file history: "looks awfull"). The History page was one dense table of 8-character ids, and it showed an empty card while loading. Study 0013 has the before and after.
+  - **Month runs.** `format.ts` `monthRuns()` groups commits by month in the order the graph gives. A row out of date order starts a new run, so nothing moves.
+  - **Rows.** One bordered list. Each month is a muted band with its count. Each row has the author's `Avatar`, the subject, "author · when", and the id as a mono pill on the right, with dividers and padding between rows.
+    - On phones the subject wraps to two lines and the pill is hidden.
+  - **Loading.** Skeleton rows of the same shape replace "Reading the history…".
+  - **Tested.**
+    - tsc 0; 253/253 UI tests, 1 new (`monthRuns` in test/format.test.ts).
+    - Headless Chrome on :8095 against the demo API, `src/aliased_buffer.h` (33 commits), at 1440 and 390 px, dark and light: months banded, no horizontal scroll, and no emails. The skeleton was shot on `src/node.cc` before its answer arrived.
