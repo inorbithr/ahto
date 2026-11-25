@@ -2642,6 +2642,62 @@ One page load per run, no emails on the page, and no page errors (the 404 in the
 probe made). The one other `query` POST in each run is the schema load. `tsc` clean, 183 of 183 unit tests,
 keel-check exit 0.
 
+### Chunk 43: the Security lens reads every folder's activity in one StreamActivity (2026-11-25)
+
+Asked (the owner, 2026-11-25, the second row of the same list):
+- "Activity charts → StreamActivity": one call for many paths' activity, where the page asked GetActivity
+  once per path.
+
+Found (2026-11-25, `src/` at 2c5883a, gateway 127.0.0.1:8090 at 9629120):
+- Three places call GetActivity. Only one asks many paths of one commit: the Security lens's Folders table
+  (`useFolderUpkeep`, lenses.tsx), one GetActivity per folder, up to 24. The Lake page asks one per
+  repository (StreamActivity takes one repository) and the workbench's chart asks one path. Those two stay
+  on GetActivity.
+- ahto serves `StreamActivity` (`GET /v1/source/activity/stream`, rpc `source_stream_activity`, listed in
+  `cli/cli_test.go`). It takes `paths` repeated in the query (at most 1,000) and answers one message per path,
+  in the order asked, `done` on the last. `curl` on unpackdev/solgo for the root, `ast` and a missing path
+  answered three messages and `end` in 37 ms; the missing path had no buckets. The commit must be a full id,
+  not HEAD.
+- The Folders table could briefly show "0 with history" and the "not in the lake yet" note before the tree
+  was read: with no folders yet, the read answered at once with nothing. On a folder change it could also
+  briefly show the last folders' answer against the new ones. Both are fixed here.
+
+Decided:
+- `streamActivity` (source.ts) asks every path the page does not have yet in one StreamActivity, and keeps
+  each non-empty answer as GetActivity's own. A folder opened next is not asked again, and a path already
+  kept is not streamed. GetActivity's key and path rule ("/a/" is "a", "." is the root) are one copy shared
+  by both.
+- A lake without the stream (`unserved`) answers path by path through GetActivity, as before, and is not asked
+  for the stream again for a minute (`SEARCH_RETRY_MS`). A stream that fails after its first message fails;
+  it is not read again path by path.
+- The Folders table waits for the tree (`paths` is null until then) and shows only an answer for the folders
+  it lists (the answer carries its key).
+
+Built:
+- `ui/app/src/source.ts`: `streamActivity`; `activityPath` and `activityKey`, shared with `getActivity`.
+- `ui/app/src/views/lenses.tsx`: `useFolderUpkeep` on `streamActivity`, keyed by its folders; Security passes
+  no folders until the tree is read.
+- `ui/app/test/activity-stream.test.ts` (new, 4 tests):
+  - one call, with the answers in the order asked and the root as an empty path, after which GetActivity of a
+    streamed path is free;
+  - a kept path is not streamed;
+  - a stream that fails midway fails;
+  - the GetActivity fallback, which skips the stream on the next ask.
+
+Tested (2026-11-25, localhost, Vite :8091 on gateway 127.0.0.1:8090 at 9629120, a headless Chrome probe
+opening `#/code/github.com/unpackdev/solgo/security/HEAD`, recording /ws calls and HTTP reads, and reading
+the Folders KPI every 50 ms):
+
+| Run | Activity calls | Seen |
+|---|---|---|
+| dark 1440 | 1 `source_stream_activity` (24 paths, 25 messages) over /ws, 4 GetActivity GETs | "24 with history" at its first showing; every folder row has its last commit and idle months |
+| light 1440, dark 390, light 390 | the same | the same, 0.26 to 0.49 s after the page opened |
+| socket off, StreamActivity answering 404 "no route matches the path" | `activity/stream` once, then 28 GetActivity GETs (24 folders and the 4 others) | "24 with history" |
+
+Before this chunk the same page made 28 GetActivity GETs. The 4 left belong to other parts of the page that
+read one path each. One page load per run, no emails on the page, and no page errors (the 404 in the fallback
+run is the one the probe made). `tsc` clean, 187 of 187 unit tests, keel-check exit 0.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -3002,3 +3058,4 @@ move into Settings.
 - 2026-11-25, chunk 40: Play reads one TimeLapse (StreamTimeLapse over the tab's socket, SSE when it will not open) and applies each bucket's changes in the client: the tree, the listing, the City and the Overview redraw in place, the address never changes and nothing is read per stop; pausing lands on the frame's commit. File lenses keep the stop-to-stop Play; a gateway without the stream falls back to it. Arrow frames asked of ahto. tsc clean, 174 of 174 tests, a Chrome probe in dark and light at 1440 and 390.
 - 2026-11-25, chunk 41: the sync jobs (every page's status bar, the Repositories panel, the Sync pane) follow WatchSyncJobs and a function's Runs follow WatchRuns over the tab's socket, one copy of the reconnect logic (`src/watch.ts`) for these and WatchSnapshots; a sync or a run shows within a second with no timed read, and a gateway without the watches reads on the old timer. The gateway status still reads every 10 s until ahto has a watch for it.
 - 2026-11-25, chunk 42: the Query view shows its rows as StreamQuery sends them (one socket call, 500 rows a message, the count running in the Answer header), RunQuery on a lake without it, and a refused query still marks where DuckDB points; one copy of the parse-or-stop stream (`streamOf`) for watches, Play and the query. Next: StreamActivity, then the 400 one-by-one commit reads, then StreamHistory.
+- 2026-11-25, chunk 43: the Security lens reads its folders' activity in one StreamActivity over the tab's socket (24 paths, one call, where it made 24 GetActivity reads), each answer kept for GetActivity so an opened folder is not asked again; GetActivity path by path on a lake without the stream. Next: the 400 one-by-one commit reads, then StreamHistory.

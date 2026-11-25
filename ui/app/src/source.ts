@@ -9,7 +9,7 @@
 // `refreshSource` (Reload, or a new snapshot from WatchSnapshots) forgets them and bumps the generation
 // the pages key their loads on. The immutable answers are never dropped (2026-11-23, chunk 4); an empty
 // history page is the one exception that is not kept, since the lake indexes history after the commit.
-import { toJson, type DescMessage, type JsonValue, type MessageShape } from "@bufbuild/protobuf";
+import { create, toJson, type DescMessage, type JsonValue, type MessageShape } from "@bufbuild/protobuf";
 import { ListValueSchema, timestampMs } from "@bufbuild/protobuf/wkt";
 import { API, call, callText, parse, streamOf, unserved } from "./api.ts";
 import { backoffMs, connectWatch, keepOpen, type Connect as WatchConnect, type KeepOpen } from "./watch.ts";
@@ -27,6 +27,8 @@ import {
   type SyncJob,
   FindFilesResponseSchema,
   GetActivityResponseSchema,
+  type GetActivityResponse,
+  StreamActivityResponseSchema,
   GetUpkeepResponseSchema,
   ListAuthorsResponseSchema,
   ListFileStatsResponseSchema,
@@ -162,10 +164,59 @@ export type Bucket = "hour" | "day" | "week" | "month" | "year";
  *  whole repository. GetActivity wants the root as an empty path (ListHistory wants "."). An empty
  *  answer is not kept, for the same reason as an empty history page. */
 export function getActivity(repo: string, commit: string, path = "", bucket: Bucket = "month"): Promise<ActivityBucket[]> {
-  const key = address("activity", { repo, commit, path: path.replace(/^\/+|\/+$/g, "").replace(/^\.$/, ""), bucket });
+  const key = activityKey(repo, commit, path, bucket);
   const p = immutable(GetActivityResponseSchema, key).then((r) => r.buckets);
   p.then((b) => b.length || kept.delete(key), () => {});
   return p;
+}
+
+/** GetActivity wants the root as an empty path; "/a/" and "a" are one path. */
+const activityPath = (path: string) => path.replace(/^\/+|\/+$/g, "").replace(/^\.$/, "");
+const activityKey = (repo: string, commit: string, path: string, bucket: Bucket) => address("activity", { repo, commit, path: activityPath(path), bucket });
+
+/** When the lake last said it does not serve StreamActivity: until then GetActivity answers, asked again a minute later. */
+let activityStreamUnservedAt = 0;
+/** StreamActivity takes at most this many paths in one call. */
+const ACTIVITY_STREAM_MAX = 1000;
+
+/** The activity of many paths of one commit (StreamActivity over the tab's stream, one call where GetActivity is one
+ *  per path): resolves with each path's buckets, in the order asked. Each answer is kept as GetActivity's own, so a
+ *  path opened next is not asked again, and a path already kept is not streamed. A lake without StreamActivity
+ *  answers path by path through GetActivity; a path that fails there has no buckets. */
+export async function streamActivity(repo: string, commit: string, paths: string[], bucket: Bucket, signal: AbortSignal): Promise<ActivityBucket[][]> {
+  const got = new Map<string, ActivityBucket[]>();
+  const ask: string[] = [];
+  await Promise.all(
+    [...new Set(paths.map(activityPath))].map(async (p) => {
+      const had = kept.get(activityKey(repo, commit, p, bucket)) as Promise<GetActivityResponse> | undefined;
+      const r = had && (await had.catch(() => null));
+      if (r) got.set(p, r.buckets);
+      else ask.push(p);
+    }),
+  );
+  if (ask.length && Date.now() - activityStreamUnservedAt > SEARCH_RETRY_MS) {
+    let heard = false;
+    try {
+      for (let i = 0; i < ask.length; i += ACTIVITY_STREAM_MAX) {
+        // The SSE fallback carries the paths in its query, repeated, as the route takes them; the socket sends them in the body.
+        const q = { repo, commit, paths: ask.slice(i, i + ACTIVITY_STREAM_MAX), bucket };
+        await streamOf({ rpc: "source_stream_activity", path: address("activity/stream", q), body: q }, StreamActivityResponseSchema, (m) => {
+          heard = true;
+          got.set(m.path, m.buckets);
+          if (m.buckets.length) kept.set(activityKey(repo, commit, m.path, bucket), Promise.resolve(create(GetActivityResponseSchema, { buckets: m.buckets })));
+        }, signal);
+      }
+    } catch (e) {
+      if (heard || !unserved(e)) throw e;
+      activityStreamUnservedAt = Date.now();
+    }
+  }
+  const left = ask.filter((p) => !got.has(p));
+  if (left.length && !signal.aborted) {
+    const each = await Promise.all(left.map((p) => getActivity(repo, commit, p, bucket).catch(() => [])));
+    left.forEach((p, i) => got.set(p, each[i]));
+  }
+  return paths.map((p) => got.get(activityPath(p)) ?? []);
 }
 
 /** Every file under `path` at `commit`, with its size and lines, read folder by folder through GetTree

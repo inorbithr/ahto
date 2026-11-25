@@ -36,12 +36,13 @@ import {
 } from "../parts.tsx";
 import {
   fileRows,
-  getActivity,
   getCommit,
   historyBetween,
   listAuthors,
+  streamActivity,
   unserved,
   walkCommits,
+  type ActivityBucket,
 } from "../source.ts";
 import {
   churn,
@@ -1130,27 +1131,31 @@ const MANIFESTS = new Set([
   "mix.exs",
 ]);
 
-/** Each folder's upkeep from its own GetActivity, read in one go (not one hook per row). A folder the lake
- *  has no history for is null; on 2026-11-23 every subpath answered empty, so the columns hide then. */
-function useFolderUpkeep(here: At, paths: string[], now: number) {
+/** Each folder's upkeep from its activity, every folder in one StreamActivity (not one GetActivity per row,
+ *  chunk 43). Null while the folders (`paths`, null until the tree is read) or their activity are read, so an
+ *  answer for other folders is never shown against these. A folder the lake has no history for is null; on
+ *  2026-11-23 every subpath answered empty, so the columns hide then. A stream that fails leaves every folder
+ *  null, as an empty answer does. */
+function useFolderUpkeep(here: At, paths: string[] | null, now: number) {
+  const key = `${here.repo}\u0000${here.commit}\u0000folders\u0000${paths ? paths.join("\u0000") : "reading"}`;
   const a = useLoad(
-    () =>
-      Promise.all(
-        paths.map((p) =>
-          getActivity(here.repo, here.commit, p, "month").catch(() => []),
-        ),
-      ),
-    `${here.repo}\u0000${here.commit}\u0000folders\u0000${paths.join("\u0000")}`,
+    async (signal) =>
+      paths && {
+        key,
+        rows: await streamActivity(here.repo, here.commit, paths, "month", signal).catch(() => [] as ActivityBucket[][]),
+      },
+    key,
   );
   return useMemo(() => {
-    if (!a.data) return null;
+    if (!paths || a.data?.key !== key) return null;
+    const rows = a.data.rows;
     const out = new Map<string, ReturnType<typeof upkeep> | null>();
     paths.forEach((p, i) => {
-      const u = upkeep(monthsOf(a.data![i] ?? [], now), now);
+      const u = upkeep(monthsOf(rows[i] ?? [], now), now);
       out.set(p, u.state === "unknown" ? null : u);
     });
     return out;
-  }, [a.data, now, paths]);
+  }, [a.data, key, now, paths]);
 }
 
 function Security({ here }: { here: At }) {
@@ -1169,7 +1174,7 @@ function Security({ here }: { here: At }) {
     () => folders.map((g) => join(here.path, g.name)),
     [folders, here.path],
   );
-  const per = useFolderUpkeep(here, paths, now);
+  const per = useFolderUpkeep(here, files ? paths : null, now);
   const manifests = useMemo(
     () =>
       (files ?? []).filter((f) => MANIFESTS.has(f.path.split("/").pop() ?? "")),
