@@ -58,6 +58,8 @@ import {
   switchRepoHref,
   parentsOf,
   monthHref,
+  monthOf,
+  withMonth,
   parseCode,
   shortRef,
   type AtRoute,
@@ -107,6 +109,11 @@ import {
   baseOf,
   windowOf,
   clampFrom,
+  axisOf,
+  slotOf,
+  slotStart,
+  slotCount,
+  type Slot,
   SCALES,
   type Bucket,
   type Range,
@@ -1472,16 +1479,23 @@ export function Bars({
   scale = "month",
   range = null,
   onRange,
+  picked = null,
+  onClear,
 }: {
-  months: Bucket[];
+  /** The buckets, and any folded stretches without commits between them (see `fillBuckets`). */
+  months: Slot[];
   height: number;
-  onHover?: (m: Bucket | null) => void;
+  onHover?: (m: Slot | null) => void;
   onPick?: (m: Bucket, shift: boolean) => void;
   /** The bucket shown now (the time bar playing), drawn like a hovered one. */
   current?: number;
   scale?: Scale;
   range?: Range | null;
   onRange?: (r: Range) => void;
+  /** The start of the bucket picked (the month listed), drawn pressed; picking it again lets it go. */
+  picked?: number | null;
+  /** Clears `range`, from a × on its band. */
+  onClear?: () => void;
 }) {
   const [hover, setHover] = useState<number | null>(null);
   const [preview, setPreview] = useState<Range | null>(null);
@@ -1500,7 +1514,16 @@ export function Bars({
     const r = box.current!.getBoundingClientRect();
     return Math.max(0, Math.min(months.length - 1, Math.floor(((x - r.left) / r.width) * months.length)));
   };
-  const spanOf = (a: number, b: number) => rangeOf(months[a].start, months[b].start, scale);
+  // A slot's end: a folded stretch ends where it does, a bucket one step on.
+  const end = (m: Slot) => (m.gap ? m.gap.to : add(m.start, scale, 1));
+  // The time the slots from `a` to `b` cover; a drag that ends on a folded stretch stops at the bucket beside it.
+  const spanOf = (a: number, b: number): Range => {
+    let lo = Math.min(a, b);
+    let hi = Math.max(a, b);
+    if (months[lo].gap && lo < hi) lo++;
+    if (months[hi].gap && hi > lo) hi--;
+    return { from: months[lo].start, to: end(months[hi]) };
+  };
   // A drag ends wherever the pointer is let go, on the bars or not.
   useEffect(() => {
     if (!onRange) return;
@@ -1523,12 +1546,13 @@ export function Bars({
     };
   });
   const shown = preview ?? range;
-  const inside = (m: Bucket) => !shown || (m.start >= shown.from && m.start < shown.to);
+  const inside = (m: Slot) => !shown || (m.start < shown.to && end(m) > shown.from);
   let band: { left: number; width: number } | null = null;
   if (shown && months.length) {
-    const i0 = Math.max(0, stepsBetween(months[0].start, shown.from, scale));
-    const i1 = Math.min(months.length - 1, stepsBetween(months[0].start, shown.to - 1, scale));
-    if (i0 <= i1) band = { left: (i0 / months.length) * 100, width: ((i1 - i0 + 1) / months.length) * 100 };
+    const i0 = months.findIndex((m) => end(m) > shown.from);
+    let i1 = months.length - 1;
+    while (i1 >= 0 && months[i1].start >= shown.to) i1--;
+    if (i0 >= 0 && i0 <= i1) band = { left: (i0 / months.length) * 100, width: ((i1 - i0 + 1) / months.length) * 100 };
   }
   return (
     <div className="relative">
@@ -1537,11 +1561,24 @@ export function Bars({
           className="pointer-events-none absolute inset-y-0 rounded-[2px] border-x border-[var(--brand-amber)] bg-[var(--brand-amber)]/10"
           style={{ left: `${band.left}%`, width: `${band.width}%` }}
           data-time-range
-        />
+        >
+          {onClear && range && !preview ? (
+            <button
+              type="button"
+              onClick={onClear}
+              aria-label="Clear the range"
+              title="Clear the range (Esc)"
+              className="bg-background pointer-events-auto absolute -top-2 -right-2 z-10 flex size-4 items-center justify-center rounded-full border border-[var(--brand-amber)] text-[var(--brand-amber)] shadow-sm hover:bg-[var(--brand-amber)] hover:text-white"
+              data-time-range-clear
+            >
+              <X className="size-2.5" strokeWidth={3} />
+            </button>
+          ) : null}
+        </div>
       ) : null}
       <div
         ref={box}
-        className={cn("relative flex items-end gap-px", onRange && "touch-none select-none")}
+        className={cn("relative flex items-end", onRange && "touch-none select-none")}
         style={{ height }}
         role={onPick ? "group" : "img"}
         aria-label={`Commits per ${scale}`}
@@ -1570,8 +1607,22 @@ export function Bars({
         }
       >
         {months.map((m, i) => {
+          if (m.gap)
+            // A folded stretch without commits: a dashed mark, not a bucket to pick.
+            return (
+              <div
+                key={m.start}
+                className="flex h-full min-w-0 flex-1 items-end justify-center"
+                title={bucketLine(m, scale)}
+                data-gap={rangeText(m.gap, scale)}
+                onMouseEnter={() => pick(i)}
+              >
+                <div className={cn("border-muted-foreground/50 h-3/5 w-0 border-l border-dashed", !inside(m) && "opacity-35")} />
+              </div>
+            );
           const Col = onPick ? "button" : "div";
           const label = bucketText(m.start, scale);
+          const isPicked = picked != null && m.start === picked;
           return (
             <Col
               key={m.start}
@@ -1579,6 +1630,7 @@ export function Bars({
                 ? {
                     type: "button" as const,
                     "aria-label": bucketLine(m, scale),
+                    "aria-pressed": isPicked,
                     "data-bucket": label,
                     ...(scale === "month" ? { "data-month": label } : {}),
                     ...(range ? { "data-in-range": inside(m) } : {}),
@@ -1589,17 +1641,22 @@ export function Bars({
                     onBlur: () => pick(null),
                   }
                 : {})}
-              className={cn("flex h-full min-w-0 flex-1 items-end", onPick && "cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--brand-amber)]")}
+              className={cn(
+                "flex h-full min-w-0 flex-1 items-end justify-center",
+                onPick && "cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--brand-amber)]",
+              )}
               onMouseEnter={() => pick(i)}
             >
+              {/* The column is the whole slot, so there is no dead gap to miss; the bar keeps 1px of air. */}
               <div
                 className={cn(
-                  "w-full rounded-[1px] transition-opacity",
+                  "w-[calc(100%-1px)] rounded-[1px] transition-opacity",
                   !m.commits
                     ? "bg-border"
-                    : hover === i || current === i
+                    : hover === i || current === i || isPicked
                       ? "bg-[var(--brand-amber)]"
                       : "bg-[var(--tone-blue)]/80",
+                  isPicked && "ring-1 ring-[var(--brand-amber)] ring-offset-1 ring-offset-[var(--background)]",
                   !inside(m) && "opacity-35",
                 )}
                 style={{
@@ -1620,7 +1677,10 @@ export function Bars({
 }
 
 const plural = (n: number, one: string) => `${n.toLocaleString()} ${n === 1 ? one : `${one}s`}`;
-const bucketLine = (m: Bucket, scale: Scale) => `${bucketText(m.start, scale)} · ${plural(m.commits, "commit")} · ${plural(m.authors, "author")}`;
+const bucketLine = (m: Slot, scale: Scale) =>
+  m.gap
+    ? `No commits ${rangeText(m.gap, scale)} · ${plural(stepsBetween(m.gap.from, m.gap.to, scale), scale)}`
+    : `${bucketText(m.start, scale)} · ${plural(m.commits, "commit")} · ${plural(m.authors, "author")}`;
 
 // ── The time bar and the status bar ─────────────────────────────────────────
 
@@ -1629,7 +1689,7 @@ const SPEED_KEY = "ahto.timebar.speed";
 /** The longest Play waits for a stop's view to draw before it moves on anyway. */
 const PLAY_DRAW_CAP_MS = 10_000;
 /** The narrowest a bar gets before the time bar shows a window of them, with ‹ › to move it. */
-const BAR_MIN_PX = 4;
+const BAR_MIN_PX = 6;
 /** The time bar's scales, as words. */
 const SCALE_TEXT: Record<Scale, [short: string, bar: string]> = { year: ["Y", "a year"], month: ["M", "a month"], day: ["D", "a day"], hour: ["H", "an hour"] };
 
@@ -1682,7 +1742,7 @@ function TimeBar({
     () => (away ? getCommit(here.repo, here.ref).then((c) => (c.author?.time ? timestampMs(c.author.time) : null)) : Promise.resolve(null)),
     `${here.repo}\u0000${away ? here.ref : ""}\u0000time`,
   );
-  const [hover, setHover] = useState<Bucket | null>(null);
+  const [hover, setHover] = useState<Slot | null>(null);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeedState] = useState<PlaySpeed>(() => {
     try {
@@ -1734,27 +1794,56 @@ function TimeBar({
 
   // The time you are at: the bucket Play shows, or the commit you are at (null at the tip).
   const when = shown ? shown.start : away ? (at.data ?? null) : null;
-  // The window of buckets the bars show.
-  const first = buckets?.[0]?.start;
+  // The bars' axis (long runs with no commits fold into one slot) and the window of it they show.
   const last = buckets?.length ? Math.max(now, buckets[buckets.length - 1].start) : now;
+  const axis = useMemo(() => (buckets?.length ? axisOf(buckets, scale, last) : null), [buckets, scale, startOf(last, scale)]); // eslint-disable-line react-hooks/exhaustive-deps
   const cap = wide ? Math.max(8, Math.floor(wide / BAR_MIN_PX)) : Infinity;
   const win = useMemo(() => {
-    if (first === undefined) return null;
-    const total = stepsBetween(first, last, scale) + 1;
+    if (!axis) return null;
     const anchor = shown || away ? (when ?? undefined) : buckets![buckets!.length - 1].start;
-    const auto = windowOf({ first, last, scale, cap, range, anchor });
-    const from = pan === null ? auto.from : clampFrom(pan, startOf(first, scale), total, auto.n, scale);
-    return { from, n: auto.n, total, first: startOf(first, scale) };
-  }, [first, last, scale, cap, range, pan, away, when]); // eslint-disable-line react-hooks/exhaustive-deps
-  const months = useMemo(() => (buckets && win ? fillBuckets(buckets, scale, win.from, win.n) : null), [buckets, win, scale]);
+    const auto = windowOf({ axis, cap, range, anchor });
+    const from = pan === null ? auto.from : clampFrom(axis, pan, auto.n);
+    return { from, n: auto.n, at: slotOf(axis, from), total: slotCount(axis) };
+  }, [axis, cap, range, pan, away, when]); // eslint-disable-line react-hooks/exhaustive-deps
+  const months = useMemo(() => (buckets && axis && win ? fillBuckets(buckets, scale, win.from, win.n, axis.gaps) : null), [buckets, axis, win, scale]);
   // Playing past the window's edge turns the page, leaving the bucket you are at near its left.
   useEffect(() => {
-    if (!win || when == null) return;
-    const k = stepsBetween(win.from, when, scale);
-    if (k < 0 || k >= win.n) setPan(add(when, scale, -Math.floor(win.n / 5)));
+    if (!win || !axis || when == null) return;
+    const k = slotOf(axis, when) - win.at;
+    if (k < 0 || k >= win.n) setPan(slotStart(axis, slotOf(axis, when) - Math.floor(win.n / 5)));
   }, [when]); // eslint-disable-line react-hooks/exhaustive-deps
-  const panBy = (k: number) => win && setPan(clampFrom(add(win.from, scale, k), win.first, win.total, win.n, scale));
+  const panBy = (k: number) => win && axis && setPan(clampFrom(axis, slotStart(axis, Math.max(0, win.at + k)), win.n));
+  // The wheel or a sideways swipe moves the window with the pointer: a bar's width of scroll, one slot.
   const wheel = useRef(0);
+  const onWheel = (e: React.WheelEvent) => {
+    if (!win || win.total <= win.n || !wide) return;
+    const px = wide / win.n;
+    wheel.current += (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) * (e.deltaMode === 1 ? 16 : 1);
+    const k = Math.trunc(wheel.current / px);
+    if (!k) return;
+    wheel.current -= k * px;
+    panBy(Math.max(-Math.ceil(win.n / 4), Math.min(Math.ceil(win.n / 4), k)));
+  };
+  // The month listed (the address's ?month=), drawn pressed on its bar; picking it again lets it go.
+  const [picked, setPicked] = useState<number | null>(() => monthOf(location.hash));
+  useEffect(() => {
+    const on = () => setPicked(monthOf(location.hash));
+    window.addEventListener("hashchange", on);
+    return () => window.removeEventListener("hashchange", on);
+  }, []);
+  // Esc lets the range go (not while typing, nor while a dialog has it).
+  useEffect(() => {
+    if (!range) return;
+    const on = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.closest("[role=dialog]"))) return;
+      setRange(null);
+      setNote(null);
+    };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, [range]);
 
   // Playing: at each stop, wait, then go to the next one (a file's stop that deletes it is skipped); after
   // the last, back to where Play began, or, with a range, pause at its last. Anywhere else you go (a click,
@@ -1811,8 +1900,12 @@ function TimeBar({
       unlisten = null;
       if (gone) return;
       let i = nextStep(feed.lapse, c.index + 1, here.path, { range, after: c.index < 0 ? c.after : null });
-      // Play at the range's end plays it again from its start.
-      if (i === "end" && c.index < 0 && range && c.after != null) i = nextStep(feed.lapse, 0, here.path, { range });
+      // Play from past the range (at its end, or a range picked behind where you paused) plays it from its
+      // start; one picked while playing, ahead or behind, is played from its start too.
+      if (i === "end" && range) {
+        const t = c.index >= 0 ? feed.lapse.frames[c.index].start : c.after;
+        if (t != null && (t < range.from || t >= range.to || c.index < 0)) i = nextStep(feed.lapse, 0, here.path, { range });
+      }
       if (i === "wait") {
         if (!feed.error) {
           setReading(feed.lapse.frames.length);
@@ -1884,8 +1977,9 @@ function TimeBar({
         let i: number;
         if (range) {
           i = nextStop(all, was, range);
-          // Play at the range's end plays it again from its start.
-          if (fresh.current && i >= all.length) i = nextStop(all, -1, range);
+          // Play at the range's end plays it again from its start, as does a range picked away from where you are.
+          const outside = was >= 0 && (all[was].time < range.from || all[was].time >= range.to);
+          if ((fresh.current || outside) && i >= all.length) i = nextStop(all, -1, range);
         } else {
           const when = at.data;
           i = !away ? 0 : was >= 0 ? was + 1 : when != null ? all.findIndex((s) => s.time > when) : 0;
@@ -1970,6 +2064,10 @@ function TimeBar({
       (e: unknown) => setFailed(e instanceof Error ? e.message : String(e)),
     );
   };
+  const clearRange = () => {
+    setRange(null);
+    setNote(null);
+  };
   const select = (r: Range) => {
     setRange(r);
     setNote(null);
@@ -1977,10 +2075,19 @@ function TimeBar({
   };
   const pickBar = (m: Bucket, shift: boolean) => {
     if (shift && lastPick !== null) return select(rangeOf(lastPick, m.start, scale));
-    setLastPick(m.start);
     if (win) setPan(win.from); // the bars stay where they are under the pointer
-    if (lens === "city" || file || scale !== "month" || !onPick) rebuild(m);
-    else onPick(m);
+    const listing = !(lens === "city" || file || scale !== "month" || !onPick);
+    // The bar picked already, picked again, lets it go: the month's list closes, a past view goes back to now.
+    const again = listing ? picked === m.start : away && !playing && when != null && startOf(when, scale) === m.start;
+    if (again) {
+      setLastPick(null);
+      if (listing) location.hash = withMonth(location.hash, null);
+      else toNow();
+      return;
+    }
+    setLastPick(m.start);
+    if (listing) onPick!(m);
+    else rebuild(m);
   };
   const toScale = (s: Scale) => {
     if (s === scale) return;
@@ -1994,11 +2101,13 @@ function TimeBar({
 
   // The labels under the bars: each year's, month's or day's span (a year's bars are their own).
   const groups = useMemo(() => {
-    const out: { key: number; text: string; n: number }[] = [];
+    // A folded stretch is a part of its own, unlabelled; the label after it starts afresh.
+    const out: { key: number; text: string; n: number; gap?: boolean }[] = [];
     const g = scale === "year" ? null : groupScale(scale);
     for (const m of months ?? []) {
       const key = g ? startOf(m.start, g) : m.start;
-      if (out.at(-1)?.key === key) out[out.length - 1].n++;
+      if (m.gap) out.push({ key, text: "", n: 1, gap: true });
+      else if (out.at(-1)?.key === key && !out.at(-1)?.gap) out[out.length - 1].n++;
       else out.push({ key, text: bucketText(key, g ?? "year"), n: 1 });
     }
     return out;
@@ -2008,9 +2117,9 @@ function TimeBar({
     if (!months?.length || !win) return -1;
     const t = shown || away ? when : now;
     if (t == null) return -1;
-    const k = stepsBetween(win.from, t, scale);
-    return k >= 0 && k < months.length ? k : -1;
-  }, [months, win, shown, away, when, now, scale]);
+    const k = axis ? slotOf(axis, t) - win.at : -1;
+    return k >= 0 && k < months.length && !months[k].gap ? k : -1;
+  }, [months, win, axis, shown, away, when, now]);
   const atText = when != null ? bucketText(when, scale) : "";
   const hasBars = !!buckets?.some((m) => m.commits);
   const inRange = range ? (buckets ?? []).filter((b) => b.start >= range.from && b.start < range.to).reduce((n, b) => n + b.commits, 0) : 0;
@@ -2098,7 +2207,7 @@ function TimeBar({
           <button
             type="button"
             onClick={() => panBy(-Math.max(1, Math.floor(win.n / 2)))}
-            disabled={win.from <= win.first}
+            disabled={win.at <= 0}
             aria-label={`Earlier ${scale}s`}
             title={`Earlier ${scale}s`}
             className={cn(btn, "mb-5 h-[38px] w-4 shrink-0 border-0")}
@@ -2109,13 +2218,7 @@ function TimeBar({
         <div
           ref={barsRef}
           className="relative flex min-w-0 flex-1 flex-col justify-end self-stretch"
-          onWheel={(e) => {
-            if (!win || win.total <= win.n) return;
-            wheel.current += Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-            if (Math.abs(wheel.current) < 40) return;
-            panBy(Math.sign(wheel.current) * Math.max(1, Math.round(win.n / 20)));
-            wheel.current = 0;
-          }}
+          onWheel={onWheel}
         >
           {months && hasBars ? (
             <>
@@ -2128,13 +2231,18 @@ function TimeBar({
                 scale={scale}
                 range={range}
                 onRange={select}
+                picked={lens !== "city" && !file && scale === "month" && onPick ? picked : null}
+                onClear={clearRange}
               />
               <div className="mt-1 flex h-4">
-                {groups.map(({ key, text, n }) => (
+                {groups.map(({ key, text, n, gap }, i) => (
                   <span
-                    key={key}
-                    title={text}
-                    className="text-muted-foreground min-w-0 overflow-hidden border-l pl-1 font-mono text-[10.5px] leading-4 whitespace-nowrap"
+                    key={`${key}-${i}`}
+                    title={text || undefined}
+                    className={cn(
+                      "text-muted-foreground min-w-0 overflow-hidden font-mono text-[10.5px] leading-4 whitespace-nowrap",
+                      !gap && "border-l pl-1",
+                    )}
                     style={{ flex: n }}
                   >
                     {/* A span too short for its label (a first or last part, or a narrow window) keeps its tick only. */}
@@ -2161,7 +2269,7 @@ function TimeBar({
           <button
             type="button"
             onClick={() => panBy(Math.max(1, Math.floor(win.n / 2)))}
-            disabled={add(win.from, scale, win.n) > last}
+            disabled={win.at + win.n >= win.total}
             aria-label={`Later ${scale}s`}
             title={`Later ${scale}s`}
             className={cn(btn, "mb-5 h-[38px] w-4 shrink-0 border-0")}
@@ -2184,10 +2292,7 @@ function TimeBar({
           </button>
           <button
             type="button"
-            onClick={() => {
-              setRange(null);
-              setNote(null);
-            }}
+            onClick={clearRange}
             aria-label="Clear the range"
             title="Clear the range"
             className={cn(btn, "size-6")}

@@ -86,3 +86,9 @@ test("a badge with an empty link shows its text; `//host` is https; a relative l
 test("the contents give each heading its file line, past front matter, in lists and quotes", () => {
   assert.deepEqual(toc("---\ntitle: T\n---\n# One\n\n- item\n\n  ## In item\n\n> ### Quoted\n"), ["h1 One 4", "h2 In item 8", "h3 Quoted 10"]);
 });
+
+test("breaks keeps each line break inside a paragraph, as GitHub shows an advisory; without it lines join", () => {
+  const text = "Intro.\n\n**Type:** weak RNG\n**Fix:** crypto/rand\n<script>x</script>";
+  assert.equal(renderMarkdown(text, undefined, { breaks: true }).html, "<p>Intro.</p>\n<p><strong>Type:</strong> weak RNG\n<br>\n<strong>Fix:</strong> crypto/rand\n<br>\n&lt;script&gt;x&lt;/script&gt;</p>");
+  assert.doesNotMatch(renderMarkdown(text).html, /<br>/);
+});

@@ -49,7 +49,7 @@ function frontOf(text: string): { front: [string, string][]; body: string; lines
 }
 
 /** `line0`: the file line before the body (front matter); `link`: where a relative link leads. */
-type Ctx = { toc: TocEntry[]; seen: Map<string, number>; line0: number; link?: LinkTo };
+type Ctx = { toc: TocEntry[]; seen: Map<string, number>; line0: number; link?: LinkTo; breaks?: boolean };
 
 const INLINE = new RegExp(
   [
@@ -149,7 +149,8 @@ function heading(depth: number, text: string, c: Ctx, at: number): string {
 }
 
 /** A paragraph: its lines read as one run, so a link or code span may wrap; a line ending in two spaces or
- *  a backslash breaks (CommonMark 6.7); "Source: url" under a role line is a quiet mono note. */
+ *  a backslash breaks (CommonMark 6.7), and with `breaks` every line does (GitHub's comment and advisory text);
+ *  "Source: url" under a role line is a quiet mono note. */
 function paragraph(lines: string[], c: Ctx): string {
   const parts: string[] = [];
   let run: string[] = [];
@@ -164,7 +165,7 @@ function paragraph(lines: string[], c: Ctx): string {
       parts.push(`<span class="md-source">${inline(l, c.link)}</span>`);
       return;
     }
-    const brk = k < lines.length - 1 && /(?: {2,}|\\)$/.test(raw);
+    const brk = k < lines.length - 1 && (c.breaks || /(?: {2,}|\\)$/.test(raw));
     run.push(brk ? l.replace(/\\$/, "") : l);
     if (brk) {
       flush();
@@ -336,9 +337,10 @@ const fence = (info: string, text: string) => {
   return codeBlock(info || lang || "text", info || lang || "", coloured(lang, text));
 };
 
-/** A Markdown file as safe HTML, its contents and its front matter. See the module comment for the rules. */
-export function renderMarkdown(text: string, link?: LinkTo): Rendered {
+/** A Markdown file as safe HTML, its contents and its front matter. See the module comment for the rules.
+ *  `breaks` keeps each line break inside a paragraph, as GitHub shows comments and advisories. */
+export function renderMarkdown(text: string, link?: LinkTo, opts: { breaks?: boolean } = {}): Rendered {
   const { front, body, lines } = frontOf(text);
-  const c: Ctx = { toc: [], seen: new Map(), line0: lines, link };
+  const c: Ctx = { toc: [], seen: new Map(), line0: lines, link, breaks: opts.breaks };
   return { html: blocks(body.split("\n"), c).join("\n"), toc: c.toc, front };
 }

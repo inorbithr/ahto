@@ -87,9 +87,10 @@ export type MarkdownAt = { repo: string; ref: string; path: string };
 
 /**
  * A Markdown file in InOrbit's prose style. `front` "hide" drops the front matter block. `line` (a `#L` of the
- * file, as the Outline links) scrolls to the heading that starts the section holding that line.
+ * file, as the Outline links) scrolls to the heading that starts the section holding that line. `breaks` keeps each
+ * line break, for text written on GitHub (a security advisory).
  */
-export function Markdown({ text, front = "facts", className, at, line }: { text: string; front?: "facts" | "hide"; className?: string; at?: MarkdownAt; line?: number }) {
+export function Markdown({ text, front = "facts", className, at, line, breaks }: { text: string; front?: "facts" | "hide"; className?: string; at?: MarkdownAt; line?: number; breaks?: boolean }) {
   // Fences draw plain first; each language that loads redraws the file coloured.
   const langs = useMemo(() => fenceLangs(text), [text]);
   const [loaded, setLoaded] = useState(0);
@@ -102,7 +103,7 @@ export function Markdown({ text, front = "facts", className, at, line }: { text:
   }, [langs]);
   // `loaded` is a dependency only to redraw once a fence language is in.
   const { repo, ref, path } = at ?? {};
-  const r = useMemo(() => renderMarkdown(text, repo && ref ? repoLinkOf(repo, ref, path ?? "") : undefined), [text, loaded, repo, ref, path]);
+  const r = useMemo(() => renderMarkdown(text, repo && ref ? repoLinkOf(repo, ref, path ?? "") : undefined, { breaks }), [text, loaded, repo, ref, path, breaks]);
   const box = useRef<HTMLDivElement>(null);
   const target = line ? r.toc.filter((t) => t.line <= line).pop()?.id : undefined;
   useEffect(() => {

@@ -44,6 +44,7 @@ import {
 import {
   churn,
   fillMonths,
+  yearRows,
   groupUnder,
   languageMix,
   monthBuckets,
@@ -519,7 +520,7 @@ function WorkHeat({
   const { open, box, show, close, enter, leave, style } = useHoverPanel(248, 140);
   if (!months) return <Panel title="When the work happened" description="changes per month" pad><Note>Reading the activity…</Note></Panel>;
   const by = new Map(months.map((m) => [m.start, m]));
-  const ys = [...new Set(months.map((m) => yearOf(m.start)))].sort((a, b) => a - b);
+  const rows = yearRows(months);
   const max = Math.max(1, ...months.map((m) => m.commits));
   const busiest = months.reduce<Month | null>((b, m) => (!b || m.commits > b.commits ? m : b), null);
   const chosen = month === null ? null : (by.get(month) ?? { start: month, commits: 0, authors: 0 });
@@ -527,60 +528,72 @@ function WorkHeat({
   const numbers = (m: Month) => `${plural(m.commits, "change")}${m.authors ? ` by ${plural(m.authors, "person", "people")}` : ""}`;
   return (
     <Panel title="When the work happened" description="per month · click one" pad>
-      {ys.length ? (
+      {rows.length ? (
         <div className="space-y-3">
           <div ref={box} className="grid grid-cols-[36px_repeat(12,minmax(0,1fr))] gap-[3px] font-mono text-[10.5px]">
             <span />
             {MONTH_INITIALS.map((m, i) => (
               <span key={i} className="text-muted-foreground text-center">{m}</span>
             ))}
-            {ys.map((y) => (
-              <div key={y} className={cn("contents", year !== null && y !== year && "[&>*]:opacity-35")}>
-                <button
-                  type="button"
-                  onClick={() => onYear(y === year && month === null ? null : y)}
-                  className={cn("text-left leading-[15px] hover:underline", y === year ? "text-foreground font-semibold" : "text-muted-foreground hover:text-foreground")}
-                  aria-pressed={y === year}
-                  aria-label={y === year && month === null ? `Show all time` : `Show ${y}`}
+            {rows.map((r) =>
+              "from" in r ? (
+                <div
+                  key={`gap-${r.from}`}
+                  data-year-gap={`${r.from}-${r.to}`}
+                  className={cn("text-muted-foreground col-span-full flex items-center gap-2 py-0.5 leading-[15px]", year !== null && "opacity-35")}
                 >
-                  {y}
-                </button>
-                {MONTH_INITIALS.map((_, i) => {
-                  const start = Date.UTC(y, i, 1);
-                  const m = by.get(start) ?? { start, commits: 0, authors: 0 };
-                  const on = month === start;
-                  return (
+                  <span className="shrink-0">{r.from}–{r.to}</span>
+                  <span className="border-border h-0 flex-1 border-t border-dashed" />
+                  <span className="shrink-0 font-sans text-[11px]">no changes in {r.to - r.from + 1} years</span>
+                </div>
+              ) : (
+                  <div key={r.year} className={cn("contents", year !== null && r.year !== year && "[&>*]:opacity-35")}>
                     <button
-                      key={i}
                       type="button"
-                      data-month={new Date(start).toISOString().slice(0, 7)}
-                      aria-pressed={on}
-                      aria-label={`${monthLong(start)}: ${numbers(m)}${on ? ", picked" : ""}`}
-                      onClick={() => {
-                        close();
-                        onMonth(start);
-                      }}
-                      onPointerEnter={(e) => {
-                        setHovered(m);
-                        enter(e, e.currentTarget);
-                      }}
-                      onPointerLeave={leave}
-                      onFocus={(e) => {
-                        setHovered(m);
-                        if (e.currentTarget.matches(":focus-visible")) show("hover", e.currentTarget);
-                      }}
-                      onBlur={close}
-                      className={cn(
-                        "h-[15px] cursor-pointer rounded-[3px] outline-offset-1 transition-[filter] hover:brightness-125 focus-visible:outline-2 focus-visible:outline-[var(--brand-amber)]",
-                        !m.commits && "bg-muted/60 hover:bg-muted",
-                        on && "outline-foreground outline-2",
-                      )}
-                      style={m.commits ? { background: `color-mix(in oklab, var(--tone-blue) ${level(m.commits)}%, transparent)` } : undefined}
-                    />
-                  );
-                })}
-              </div>
-            ))}
+                      onClick={() => onYear(r.year === year && month === null ? null : r.year)}
+                      className={cn("text-left leading-[15px] hover:underline", r.year === year ? "text-foreground font-semibold" : "text-muted-foreground hover:text-foreground")}
+                      aria-pressed={r.year === year}
+                      aria-label={r.year === year && month === null ? `Show all time` : `Show ${r.year}`}
+                    >
+                      {r.year}
+                    </button>
+                    {MONTH_INITIALS.map((_, i) => {
+                      const start = Date.UTC(r.year, i, 1);
+                      const m = by.get(start) ?? { start, commits: 0, authors: 0 };
+                      const on = month === start;
+                      return (
+                        <button
+                          key={i}
+                          type="button"
+                          data-month={new Date(start).toISOString().slice(0, 7)}
+                          aria-pressed={on}
+                          aria-label={`${monthLong(start)}: ${numbers(m)}${on ? ", picked" : ""}`}
+                          onClick={() => {
+                            close();
+                            onMonth(start);
+                          }}
+                          onPointerEnter={(e) => {
+                            setHovered(m);
+                            enter(e, e.currentTarget);
+                          }}
+                          onPointerLeave={leave}
+                          onFocus={(e) => {
+                            setHovered(m);
+                            if (e.currentTarget.matches(":focus-visible")) show("hover", e.currentTarget);
+                          }}
+                          onBlur={close}
+                          className={cn(
+                            "h-[15px] cursor-pointer rounded-[3px] outline-offset-1 transition-[filter] hover:brightness-125 focus-visible:outline-2 focus-visible:outline-[var(--brand-amber)]",
+                            !m.commits && "bg-muted/60 hover:bg-muted",
+                            on && "outline-foreground outline-2",
+                          )}
+                          style={m.commits ? { background: `color-mix(in oklab, var(--tone-blue) ${level(m.commits)}%, transparent)` } : undefined}
+                        />
+                      );
+                    })}
+                  </div>
+              ),
+            )}
           </div>
           {open && style && hovered ? (
             <div role="tooltip" style={style} className={cn(HOVER_PANEL, "pointer-events-none")}>

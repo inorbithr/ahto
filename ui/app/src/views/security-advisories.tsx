@@ -8,6 +8,7 @@ import { ExternalLink, Search, ShieldAlert, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useLoad } from "../api.ts";
+import { Markdown } from "../markdown.tsx";
 import { formatCode, withQuery } from "../code-route.ts";
 import { CopyButton, FIELD, Facts, GRID, Note, Panel, Seg, SwitchField } from "../parts.tsx";
 import { epssBucketRows, int, monthFacets, parseCvss, rangeSpans, safeUrl, severityCounts, severityKey, type SeverityKey, type Span } from "../security-data.ts";
@@ -722,6 +723,14 @@ function References({ refs }: { refs: GetAdvisoryResponse["references"] }) {
   );
 }
 
+/** The advisory text up to about `max` characters, cut at the last paragraph break so a list or a fence is not split. */
+function cutAt(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = text.slice(0, max);
+  const at = head.lastIndexOf("\n\n");
+  return `${(at > max / 2 ? head.slice(0, at) : head).trimEnd()} …`;
+}
+
 function Details({ text }: { text: string }) {
   const [all, setAll] = useState(false);
   if (!text.trim()) return null;
@@ -729,7 +738,7 @@ function Details({ text }: { text: string }) {
   return (
     <section className={SECTION}>
       <h3 className={H}>Details</h3>
-      <p className="text-[12.5px] leading-relaxed break-words whitespace-pre-wrap">{long && !all ? `${text.slice(0, 1400)}…` : text}</p>
+      <Markdown text={long && !all ? cutAt(text, 1400) : text} front="hide" breaks className="md-compact" />
       {long ? (
         <button type="button" onClick={() => setAll((v) => !v)} className="text-muted-foreground hover:text-foreground self-start text-[12px]">
           {all ? "Show less" : "Show all"}
