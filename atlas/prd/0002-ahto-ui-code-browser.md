@@ -3618,3 +3618,22 @@ move into Settings.
   - **Tested.**
     - tsc 0; 253/253 UI tests, 1 new (`monthRuns` in test/format.test.ts).
     - Headless Chrome on :8095 against the demo API, `src/aliased_buffer.h` (33 commits), at 1440 and 390 px, dark and light: months banded, no horizontal scroll, and no emails. The skeleton was shot on `src/node.cc` before its answer arrived.
+- 2026-11-25, chunk 68 (owner, on a nodejs/node folder: "we need more spaces between file and directories … Readme is down bellow … it's just not usable"). Study 0014 has the before and after.
+  - **List.** `Listing` in code.tsx is now a bordered section, not a 13 px table.
+    - A head bar shows the latest commit: `Avatar`, `PersonName`, the subject, the short id, when, and "N folders, M files".
+    - Rows have dividers and `py-2.5`. Each row has the name, the last change's subject under it, when, the size and the lines.
+    - On phones, when moves under the subject and lines are hidden.
+    - `ListingSkeleton` replaces "Reading the folder…".
+  - **README beside the list.** `FolderView` is an `@container`.
+    - From a 68rem pane, the README is the second column and is `sticky`.
+    - Below that, one `grid-cols-1` column keeps the list within its pane.
+  - **Reference links.** `markdown-render.ts` resolves `[t][l]`, `[t][]` and `[t]` from `[l]: url "title"` definitions.
+    - Fenced code, footnotes and image references stay as they are.
+    - Definition lines become empty lines, so toc line numbers hold.
+  - **Profile links.** `PersonName` (parts.tsx) links a person to their GitHub or GitLab profile through `profileUrl` (format.ts). It links only to the forge's own host, and only when the URL has no query. The folder head bar and the History rows use it.
+  - **Not built.** The branch, tag and release switcher waits for `ListRefs` in the engine (asked of the ahto agent). The typed ref box stays.
+  - **Tested.**
+    - tsc 0; 256/256 UI tests, 3 new (`profileUrl`, reference links, and definitions in fences with toc lines).
+    - Headless Chrome on :8095 against the demo API, `src` and `src/api`:
+      - at 1440 and 390 px, dark and light: one column, no horizontal scroll, and no emails;
+      - at 2200 px: the README stands beside the list, with its links rendered.

@@ -92,3 +92,30 @@ test("breaks keeps each line break inside a paragraph, as GitHub shows an adviso
   assert.equal(renderMarkdown(text, undefined, { breaks: true }).html, "<p>Intro.</p>\n<p><strong>Type:</strong> weak RNG\n<br>\n<strong>Fix:</strong> crypto/rand\n<br>\n&lt;script&gt;x&lt;/script&gt;</p>");
   assert.doesNotMatch(renderMarkdown(text).html, /<br>/);
 });
+
+test("reference links: [text][label], [text][] and [text] link to their definition, which is not shown", () => {
+  const h = html(
+    [
+      "See the [C++ coding style][] and [the docs][Docs] or [N-API].",
+      "A box [x], a [missing][nope] one and an image ![alt][docs] stay text.",
+      "",
+      "[C++ coding style]: https://example.com/style \"Style\"",
+      "[docs]: <https://example.com/docs>",
+      "[n-api]: https://example.com/napi",
+      "[^1]: a footnote stays",
+    ].join("\n"),
+  );
+  assert.match(h, /<a href="https:\/\/example\.com\/style" title="Style"[^>]*>C\+\+ coding style<\/a>/);
+  assert.match(h, /<a href="https:\/\/example\.com\/docs"[^>]*>the docs<\/a>/);
+  assert.match(h, /<a href="https:\/\/example\.com\/napi"[^>]*>N-API<\/a>/);
+  assert.match(h, /A box \[x\], a \[missing\]\[nope\] one and an image !\[alt\]\[docs\] stay text\./);
+  assert.doesNotMatch(h, /example\.com\/style&quot;|\]: https/);
+  assert.match(h, /\[\^1\]: a footnote stays/);
+});
+
+test("a definition inside fenced code is code, and headings keep their line numbers", () => {
+  const r = renderMarkdown(["```", "[a]: https://example.com/a", "```", "[a]", "", "# Title"].join("\n"));
+  assert.match(r.html, /\[a\]: https:\/\/example\.com\/a/);
+  assert.doesNotMatch(r.html, /<a href="https:\/\/example\.com\/a"/);
+  assert.equal(r.toc[0].line, 6);
+});

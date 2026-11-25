@@ -15,7 +15,7 @@ import { formatCode, parentsOf, parseCode, shortRef } from "../code-route.ts";
 import { bytesText, whenText } from "../format.ts";
 import { Markdown } from "../markdown.tsx";
 import { useNow, useReload } from "../pages.tsx";
-import { Card, EYEBROW, Note, outlineButton, Pill } from "../parts.tsx";
+import { Avatar, Card, EYEBROW, Note, outlineButton, PersonName, Pill } from "../parts.tsx";
 import {
   commitOf,
   followLake,
@@ -259,51 +259,89 @@ function FolderView({ repo, rev, path }: { repo: string; rev: string; path: stri
   const play = usePlay();
   const entries = useMemo(() => (play ? sortEntries(entriesAt(play.files, path) ?? []) : base), [play, path, base]);
   const readme = readmeOf(base);
+  // With a README the files and the README stand side by side when the page's own pane is wide (68rem, a
+  // container query: the explorer and inspector take room the window's width does not show), the README
+  // held in view while the files scroll; narrower, the README follows the files.
   return (
-    <div className="flex flex-col gap-4">
+    <div className="@container flex flex-col gap-4">
       <CodeHead repo={repo} rev={rev} path={path} view="tree" commit={play?.commit ?? d?.commit} />
-      <Card bodyClass="px-2 py-1">
-        {load.error ? (
-          <Note>{load.error}</Note>
-        ) : !d ? (
-          <Note>Reading the folder…</Note>
-        ) : (
-          <Listing repo={repo} rev={play?.commit ?? at} path={path} entries={entries} />
-        )}
-      </Card>
-      {d && readme ? <Readme key={readme.path} repo={repo} commit={d.commit} entry={readme} /> : null}
+      <div className={d && readme ? "grid grid-cols-1 items-start gap-4 @min-[68rem]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]" : "contents"}>
+        <section className="bg-card text-card-foreground overflow-hidden rounded-xl border shadow-xs">
+          {load.error ? (
+            <div className="p-4">
+              <Note>{load.error}</Note>
+            </div>
+          ) : !d ? (
+            <ListingSkeleton />
+          ) : (
+            <Listing repo={repo} rev={play?.commit ?? at} path={path} entries={entries} />
+          )}
+        </section>
+        {d && readme ? <Readme key={readme.path} repo={repo} commit={d.commit} entry={readme} /> : null}
+      </div>
     </div>
   );
 }
 
+/** The newest of the entries' last changes: the last commit that changed this folder. */
+const newestChange = (entries: TreeEntry[]) =>
+  entries.reduce<TreeEntry["lastChange"]>((best, e) => {
+    const c = e.lastChange;
+    return c?.authorTime && (!best?.authorTime || timestampMs(c.authorTime) > timestampMs(best.authorTime)) ? c : best;
+  }, undefined);
+
+const countText = (n: number, one: string, many: string) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
+
+/** The folder: a head with its last commit and its counts, then one row a name, with dividers. Each row
+ *  shows the name and the subject of the commit that last changed it, and on the right when, the size and
+ *  the lines. */
 function Listing({ repo, rev, path, entries }: { repo: string; rev: string; path: string; entries: TreeEntry[] }) {
   const now = useNow();
-  const row = "hover:bg-muted/50 rounded-md";
+  const last = newestChange(entries);
+  const folders = entries.filter((e) => e.kind === "tree").length;
+  const row = "hover:bg-muted/40 flex min-w-0 items-center gap-3 px-4 py-2.5 transition-colors";
   return (
-    <table className="w-full table-fixed text-left text-[13px]">
-      <colgroup>
-        <col />
-        <col className="w-[38%] max-md:hidden" />
-        <col className="w-20" />
-        <col className="w-24 max-sm:hidden" />
-      </colgroup>
-      <tbody>
-        {path ? (
-          <tr className={row}>
-            <td className="py-1.5 pl-2" colSpan={4}>
-              <a href={formatCode({ view: "tree", repo, ref: rev, path: parentsOf(path).at(-1) ?? "" })} className={`text-muted-foreground flex items-center gap-2 ${link}`}>
-                <CornerLeftUp className="size-4" />
-                ..
+    <div className="text-[13px]">
+      <div className="bg-muted/40 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-2.5">
+        {last ? (
+          <span className="flex min-w-0 flex-1 basis-64 items-center gap-2.5">
+            <Avatar name={last.author || last.profile?.login || "?"} size={22} />
+            <PersonName name={last.author} profile={last.profile} className="shrink-0 font-medium" />
+            <a href={formatCode({ view: "commit", repo, id: last.commit })} className={`text-muted-foreground min-w-0 truncate ${link}`} title={last.subject}>
+              {last.subject}
+            </a>
+          </span>
+        ) : (
+          <span className="flex-1" />
+        )}
+        <span className="text-muted-foreground flex shrink-0 items-center gap-2 text-[12px]">
+          {last ? (
+            <>
+              <a href={formatCode({ view: "commit", repo, id: last.commit })} className="hover:text-foreground font-mono" title={`Commit ${last.commit}`}>
+                {last.commit.slice(0, 7)}
               </a>
-            </td>
-          </tr>
+              {last.authorTime ? <span>· {whenText(timestampMs(last.authorTime), now)}</span> : null}
+              <span>·</span>
+            </>
+          ) : null}
+          <span>
+            {countText(folders, "folder", "folders")}, {countText(entries.length - folders, "file", "files")}
+          </span>
+        </span>
+      </div>
+      <ol className="divide-y">
+        {path ? (
+          <li>
+            <a href={formatCode({ view: "tree", repo, ref: rev, path: parentsOf(path).at(-1) ?? "" })} className={`${row} text-muted-foreground`} title="The folder above">
+              <CornerLeftUp className="size-4 shrink-0" />
+              ..
+            </a>
+          </li>
         ) : null}
         {!entries.length ? (
-          <tr>
-            <td colSpan={4}>
-              <Note>This folder is empty.</Note>
-            </td>
-          </tr>
+          <li className="p-4">
+            <Note>This folder is empty.</Note>
+          </li>
         ) : null}
         {entries.map((e) => {
           const href =
@@ -312,18 +350,20 @@ function Listing({ repo, rev, path, entries }: { repo: string; rev: string; path
               : e.kind === "gitlink"
                 ? null
                 : formatCode({ view: "blob", repo, ref: rev, path: e.path });
-          const when = e.lastChange?.authorTime ? whenText(timestampMs(e.lastChange.authorTime), now) : "";
+          const c = e.lastChange;
+          const when = c?.authorTime ? whenText(timestampMs(c.authorTime), now) : "";
+          const lines = e.binary ? "binary" : linesText(e.lines);
           return (
-            <tr key={e.path} className={row}>
-              <td className="py-1.5 pl-2">
+            <li key={e.path} className={row}>
+              <span className="text-muted-foreground flex size-4 shrink-0 items-center justify-center [&>svg]:size-4">{iconOf(e)}</span>
+              <span className="min-w-0 flex-1">
                 <span className="flex min-w-0 items-center gap-2">
-                  <span className="text-muted-foreground flex size-4 shrink-0 items-center justify-center [&>svg]:size-4">{iconOf(e)}</span>
                   {href ? (
-                    <a href={href} className={`truncate ${link}`} title={e.path}>
+                    <a href={href} className={`truncate font-medium ${link}`} title={e.path}>
                       {e.name}
                     </a>
                   ) : (
-                    <span className="truncate" title={`A submodule at ${e.oid}`}>
+                    <span className="truncate font-medium" title={`A submodule at ${e.oid}`}>
                       {e.name}
                     </span>
                   )}
@@ -331,21 +371,49 @@ function Listing({ repo, rev, path, entries }: { repo: string; rev: string; path
                   {e.generated ? <Pill>generated</Pill> : null}
                   {e.vendored ? <Pill>vendored</Pill> : null}
                 </span>
-              </td>
-              <td className="text-muted-foreground truncate py-1.5 pr-3 text-[12.5px] max-md:hidden" title={e.lastChange ? `${e.lastChange.subject}, ${e.lastChange.author}` : undefined}>
-                {e.lastChange ? (
-                  <>
-                    {e.lastChange.subject} <span className="text-muted-foreground/70">{when}</span>
-                  </>
+                {c ? (
+                  <a
+                    href={formatCode({ view: "commit", repo, id: c.commit })}
+                    className="text-muted-foreground hover:text-foreground mt-0.5 block truncate text-[12px]"
+                    title={`${c.subject}, ${c.author}`}
+                  >
+                    {c.subject}
+                    <span className="sm:hidden"> · {when}</span>
+                  </a>
                 ) : null}
-              </td>
-              <td className="text-muted-foreground py-1.5 pr-3 text-right font-mono text-[11.5px] tabular-nums">{e.size !== undefined ? bytesText(Number(e.size)) : ""}</td>
-              <td className="text-muted-foreground py-1.5 pr-2 text-right font-mono text-[11.5px] tabular-nums max-sm:hidden">{e.binary ? "binary" : linesText(e.lines)}</td>
-            </tr>
+              </span>
+              <span className="text-muted-foreground w-20 shrink-0 text-right text-[12px] max-sm:hidden">{when}</span>
+              <span className="text-muted-foreground w-20 shrink-0 text-right font-mono text-[11.5px] leading-tight tabular-nums">
+                {e.size !== undefined ? bytesText(Number(e.size)) : ""}
+                {lines ? <span className="text-muted-foreground/70 mt-0.5 block max-sm:hidden">{lines}</span> : null}
+              </span>
+            </li>
           );
         })}
-      </tbody>
-    </table>
+      </ol>
+    </div>
+  );
+}
+
+/** Rows of the listing's shape while the folder is read, so the page does not jump. */
+function ListingSkeleton() {
+  return (
+    <div role="status" aria-label="Reading the folder" className="divide-y">
+      <div className="bg-muted/40 flex items-center gap-2.5 px-4 py-3">
+        <span className="bg-muted size-[22px] animate-pulse rounded-full" />
+        <span className="bg-muted h-3 w-56 animate-pulse rounded" />
+      </div>
+      {Array.from({ length: 8 }, (_, i) => (
+        <div key={i} className="flex items-center gap-3 px-4 py-3">
+          <span className="bg-muted size-4 animate-pulse rounded" />
+          <span className="flex-1 space-y-1.5">
+            <span className="bg-muted block h-3 animate-pulse rounded" style={{ width: `${20 + ((i * 37) % 30)}%` }} />
+            <span className="bg-muted/70 block h-2.5 animate-pulse rounded" style={{ width: `${35 + ((i * 53) % 35)}%` }} />
+          </span>
+          <span className="bg-muted h-3 w-14 animate-pulse rounded" />
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -364,7 +432,8 @@ function Readme({ repo, commit, entry }: { repo: string; commit: string; entry: 
           {entry.name}
         </span>
       }
-      bodyClass="px-5 pb-5"
+      bodyClass="px-5 pb-5 sm:px-6 sm:pb-6"
+      className="@min-[68rem]:sticky @min-[68rem]:top-4 @min-[68rem]:max-h-[calc(100dvh-2rem)] @min-[68rem]:overflow-auto"
     >
       {big ? (
         <Note>

@@ -56,6 +56,15 @@ export function monthRuns<T>(rows: readonly T[], at: (row: T) => number | undefi
   return runs;
 }
 
+const FORGE_HOSTS: Record<string, string> = { github: "https://github.com/", gitlab: "https://gitlab.com/" };
+
+/** A person's page on their forge, only when the lake knew the account (a noreply email, never a guess
+ *  from a name) and the address is that forge's own; anything else is no link. */
+export function profileUrl(p: { forge: string; login: string; url: string } | undefined): string | undefined {
+  const host = p && FORGE_HOSTS[p.forge];
+  return host && p.login && p.url.startsWith(host) && !p.url.slice(host.length).includes("?") ? p.url : undefined;
+}
+
 /** One piece of a written shortcut: keys drawn as keycaps, a mouse or trackpad gesture, or a joining word. */
 export type HintPart = { keys: string } | { mouse: string } | { word: string };
 const JOINERS = new Set(["or", "to", "and", "then", "·"]);

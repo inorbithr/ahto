@@ -5,7 +5,7 @@
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Keys } from "@inorbithr/ui/frame/context-menu";
 import { Check, Copy, X } from "lucide-react";
-import { hintParts, initials } from "./format.ts";
+import { hintParts, initials, profileUrl } from "./format.ts";
 import { isStaleBuild } from "./new-build.ts";
 import type { MoreState } from "./paging.ts";
 import { Component, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ErrorInfo, type PointerEvent as RPointerEvent, type ReactNode } from "react";
@@ -503,6 +503,19 @@ export function Avatar({ name, size = 22 }: { name: string; size?: number }) {
     >
       {initials(name)}
     </span>
+  );
+}
+
+/** A person's name, linked to their GitHub or GitLab page when the lake knows the account (`profileUrl`). */
+export function PersonName({ name, profile, className }: { name: string; profile?: { forge: string; login: string; url: string }; className?: string }) {
+  const url = profileUrl(profile);
+  const text = name || profile?.login || "unknown author";
+  return url ? (
+    <a href={url} target="_blank" rel="noreferrer noopener" className={cn("hover:text-foreground underline-offset-2 hover:underline", className)} title={`${profile!.login} on ${profile!.forge === "gitlab" ? "GitLab" : "GitHub"}`}>
+      {text}
+    </a>
+  ) : (
+    <span className={className}>{text}</span>
   );
 }
 

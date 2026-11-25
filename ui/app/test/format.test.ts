@@ -1,7 +1,19 @@
 // The text helpers in src/format.ts. Written for ahto on 2026-11-23.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agoText, boardKeys, bytesText, hintParts, initials, monthRuns, textLines, whenText } from "../src/format.ts";
+import { agoText, boardKeys, bytesText, hintParts, initials, monthRuns, profileUrl, textLines, whenText } from "../src/format.ts";
+
+test("profileUrl: only a known account on its own forge's host", () => {
+  assert.equal(profileUrl({ forge: "github", login: "octo", url: "https://github.com/octo" }), "https://github.com/octo");
+  assert.equal(profileUrl({ forge: "gitlab", login: "lab", url: "https://gitlab.com/lab" }), "https://gitlab.com/lab");
+  assert.equal(profileUrl(undefined), undefined);
+  assert.equal(profileUrl({ forge: "", login: "", url: "" }), undefined);
+  assert.equal(profileUrl({ forge: "github", login: "", url: "https://github.com/octo" }), undefined);
+  assert.equal(profileUrl({ forge: "github", login: "octo", url: "https://evil.example/octo" }), undefined);
+  assert.equal(profileUrl({ forge: "github", login: "octo", url: "https://github.com.evil.example/octo" }), undefined);
+  assert.equal(profileUrl({ forge: "gitlab", login: "octo", url: "https://github.com/octo" }), undefined);
+  assert.equal(profileUrl({ forge: "github", login: "octo", url: "https://github.com/octo?tab=x" }), undefined);
+});
 
 test("initials: two words, one word, nothing", () => {
   assert.equal(initials("Nevio Vesic"), "NV");
