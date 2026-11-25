@@ -12,6 +12,7 @@ import (
 	"github.com/0x19/ahto/src/crawl"
 	"github.com/0x19/ahto/src/git"
 	"github.com/0x19/ahto/src/lake"
+	"github.com/0x19/ahto/src/perf"
 	"github.com/0x19/ahto/src/query"
 )
 
@@ -71,7 +72,9 @@ func openScope(ctx context.Context, cmd *ucli.Command) (*scope, error) {
 		return nil, err
 	}
 	s := &scope{lake: l}
+	endCat := perf.Span(ctx, "catalog")
 	c, err := crawl.LoadCatalog(l)
+	endCat()
 	if err != nil {
 		s.close()
 		return nil, err
@@ -131,25 +134,35 @@ func files(ctx context.Context, cmd *ucli.Command) error {
 		return err
 	}
 	defer s.close()
+	endAt := perf.Span(ctx, "at")
 	tree, err := s.at(ctx, cmd.String("at"), "tree")
+	endAt()
 	if err != nil {
 		return err
 	}
+	endFiles := perf.Span(ctx, "files")
 	fs, err := s.repo.Files(ctx, tree, cmd.Args().First())
+	endFiles()
 	if err != nil {
 		return err
 	}
-	docs := make([]fileDoc, 0, len(fs))
-	t := table{header: []string{"PATH", "MODE", "KIND", "OID", "LANGUAGE"}}
+	defer perf.Span(ctx, "print")()
+	if !textOutput(cmd) {
+		docs := make([]fileDoc, len(fs))
+		for i, f := range fs {
+			docs[i] = fileDoc(f)
+		}
+		return printRecords(cmd, docs, nil, table{})
+	}
+	t := newTable(len(fs), "PATH", "MODE", "KIND", "OID", "LANGUAGE")
 	for _, f := range fs {
-		docs = append(docs, fileDoc(f))
 		path := "NULL" // a name that is not UTF-8, as query prints it
 		if f.Path != nil {
 			path = *f.Path
 		}
-		t.rows = append(t.rows, []string{path, f.Mode, f.Kind, f.OID, dash(deref(f.Language))})
+		t.add(path, f.Mode, f.Kind, f.OID, dash(deref(f.Language)))
 	}
-	return printRecords(cmd, docs, nil, t)
+	return printRecords(cmd, nil, nil, t)
 }
 
 type historyDoc struct {

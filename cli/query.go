@@ -16,6 +16,7 @@ import (
 	"github.com/0x19/ahto/src/adapters"
 	"github.com/0x19/ahto/src/adapters/duckdb"
 	"github.com/0x19/ahto/src/lake"
+	"github.com/0x19/ahto/src/perf"
 	"github.com/0x19/ahto/src/query"
 )
 
@@ -94,23 +95,33 @@ func withEngine(ctx context.Context, fn func(*lake.Lake, *query.Engine) error) e
 // runSQL runs q and prints its last result.
 func runSQL(ctx context.Context, cmd *ucli.Command, q string) error {
 	return withEngine(ctx, func(_ *lake.Lake, e *query.Engine) error {
+		endSQL := perf.Span(ctx, "sql")
 		res, err := e.SQL(ctx, q)
+		endSQL()
 		if err != nil {
 			return err
 		}
-		t := table{header: res.Columns}
-		records := make([]map[string]any, 0, len(res.Rows))
-		for _, row := range res.Rows {
-			cells := make([]string, len(row))
-			rec := make(map[string]any, len(row))
-			for i, v := range row {
-				cells[i] = cell(v)
-				rec[res.Columns[i]] = v
+		defer perf.Span(ctx, "print")()
+		if !textOutput(cmd) {
+			records := make([]map[string]any, len(res.Rows))
+			for r, row := range res.Rows {
+				rec := make(map[string]any, len(row))
+				for i, v := range row {
+					rec[res.Columns[i]] = v
+				}
+				records[r] = rec
 			}
-			t.rows = append(t.rows, cells)
-			records = append(records, rec)
+			return printRecords(cmd, records, nil, table{})
 		}
-		return printRecords(cmd, records, nil, t)
+		t := newTable(len(res.Rows), res.Columns...)
+		for _, row := range res.Rows {
+			at := len(t.cells)
+			for _, v := range row {
+				t.cells = append(t.cells, cell(v))
+			}
+			t.rows = append(t.rows, t.cells[at:len(t.cells):len(t.cells)])
+		}
+		return printRecords(cmd, nil, nil, t)
 	})
 }
 
@@ -199,10 +210,24 @@ func cell(v any) string {
 	switch x := v.(type) {
 	case nil:
 		return "NULL"
+	case string:
+		return x
 	case []byte:
-		return fmt.Sprintf("%q", x)
+		return strconv.Quote(string(x))
 	case time.Time:
 		return x.UTC().Format(time.RFC3339Nano)
+	case bool:
+		return strconv.FormatBool(x)
+	case int64:
+		return strconv.FormatInt(x, 10)
+	case int32:
+		return strconv.FormatInt(int64(x), 10)
+	case int:
+		return strconv.Itoa(x)
+	case uint64:
+		return strconv.FormatUint(x, 10)
+	case float64:
+		return strconv.FormatFloat(x, 'g', -1, 64)
 	}
 	return fmt.Sprint(v)
 }

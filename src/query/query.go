@@ -23,6 +23,7 @@ import (
 	"github.com/0x19/ahto/src/filerole"
 	"github.com/0x19/ahto/src/git"
 	"github.com/0x19/ahto/src/lake"
+	"github.com/0x19/ahto/src/perf"
 )
 
 // repoTables are the tables with a repo_id column; their views hide removed repositories.
@@ -45,6 +46,11 @@ type Engine struct {
 	chainSeq  atomic.Int64
 	chainOnce sync.Once
 	chainErr  error
+
+	// listed_files, the trees find.go lists with git, made on first use.
+	listSeq  atomic.Int64
+	listOnce sync.Once
+	listErr  error
 
 	// l is the lake, for the bare mirrors find.go lists old trees from.
 	l *lake.Lake
@@ -130,6 +136,7 @@ var functions = []duckdb.Function{
 // DuckDB's own default is .tmp in the working directory, which a service may not write
 // (systemd ProtectSystem=strict runs ahto serve in a read-only /).
 func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, error) {
+	defer perf.Span(ctx, "engine.open")()
 	dir, err := filepath.Abs(l.Dir())
 	if err != nil {
 		return nil, err
@@ -145,7 +152,9 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 	s.SetDefaults()
 	s.TempDirectory = spill
 	s.MemoryLimit = l.Settings().Limits.QueryMemory
+	endDB := perf.Span(ctx, "engine.duckdb")
 	db, err := duckdb.OpenWith(ctx, s, duckdb.Options{Functions: functions})
+	endDB()
 	if err != nil {
 		if own != "" {
 			_ = os.RemoveAll(own)
@@ -177,6 +186,7 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 		stmts = append(stmts, stmt)
 	}
 	stmts = append(stmts, parseViews(dir, e.m)...)
+	defer perf.Span(ctx, "engine.views")()
 	for _, stmt := range append(stmts, macros...) {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
 			_ = e.Close()

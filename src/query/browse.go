@@ -13,6 +13,7 @@ import (
 	"github.com/0x19/ahto/src/filerole"
 	"github.com/0x19/ahto/src/git"
 	"github.com/0x19/ahto/src/lake"
+	"github.com/0x19/ahto/src/perf"
 )
 
 // The questions a code browser asks of one repository (atlas/rfc/0005): resolve a ref,
@@ -60,7 +61,9 @@ type Repo struct {
 	g       *graph // the commit graph, loaded on the first walk (graph.go)
 	reached []*reached
 	chains  []*chain
-	listed  []*listing // the last trees find.go listed with git, newest last
+	listed  []listed // the last trees find.go listed with git into listed_files, newest last
+	// listMu lets one request at a time list a tree, so two never list the same one.
+	listMu sync.Mutex
 
 	// own is the relation of the repository's own rows of changes, found on first use
 	// (scope.go).
@@ -256,9 +259,14 @@ func (r *Repo) Files(ctx context.Context, tree git.OID, prefix string) ([]File, 
 	if err != nil {
 		return nil, err
 	}
-	res, err := r.e.SQL(ctx, `SELECT f.path, f.mode, f.kind, f.oid, v.language
-FROM (SELECT path, mode, kind, oid FROM `+from+`) f LEFT JOIN file_versions v ON v.path = f.path AND v.blob_oid = f.oid AND v.mode = f.mode
-WHERE `+cond+` ORDER BY f.path`, append(files, args...)...)
+	q := `SELECT f.path, f.mode, f.kind, f.oid, v.language
+FROM (SELECT path, mode, kind, oid FROM ` + from + `) f LEFT JOIN file_versions v ON v.path = f.path AND v.blob_oid = f.oid AND v.mode = f.mode
+WHERE ` + cond + ` ORDER BY f.path`
+	defer perf.Span(ctx, "files.sql")()
+	if duckdb.ArrowBuilt {
+		return r.filesArrow(ctx, q, append(files, args...))
+	}
+	res, err := r.e.SQL(ctx, q, append(files, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -267,6 +275,41 @@ WHERE `+cond+` ORDER BY f.path`, append(files, args...)...)
 		out = append(out, File{Path: text(row[0]), Mode: row[1].(string), Kind: row[2].(string), OID: row[3].(string), Language: text(row[4])})
 	}
 	return out, nil
+}
+
+// filesArrow runs Files' query q and reads its rows as Arrow batches, each text column
+// copied out in one piece (columnText): on golang/go's 16,514 files at one commit this
+// is a few hundred allocations, where the rows through database/sql were 163,000
+// (2026-11-25).
+func (r *Repo) filesArrow(ctx context.Context, q string, args []any) ([]File, error) {
+	rr, err := r.e.QueryArrow(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rr.Release()
+	var out []File
+	var cols [5][]string
+	for rr.Next() {
+		rec := rr.RecordBatch()
+		for c := range cols {
+			if cols[c], err = columnText(rec.Column(c)); err != nil {
+				return nil, err
+			}
+		}
+		paths, langs := rec.Column(0), rec.Column(4)
+		out = slices.Grow(out, len(cols[0]))
+		for i := range cols[0] {
+			f := File{Mode: cols[1][i], Kind: cols[2][i], OID: cols[3][i]}
+			if paths.IsValid(i) {
+				f.Path = &cols[0][i]
+			}
+			if langs.IsValid(i) {
+				f.Language = &cols[4][i]
+			}
+			out = append(out, f)
+		}
+	}
+	return out, rr.Err()
 }
 
 // CommitSummary is a commit as a history or a last change shows it.

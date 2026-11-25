@@ -13,6 +13,7 @@ import (
 	"github.com/0x19/ahto/src/config"
 	"github.com/0x19/ahto/src/crawl"
 	"github.com/0x19/ahto/src/lake"
+	"github.com/0x19/ahto/src/perf"
 )
 
 // RepoCommand returns the "repo" command group: list, show and rm (atlas/rfc/0004, CLI).
@@ -43,6 +44,7 @@ func RepoCommand() *ucli.Command {
 
 // openLake opens the lake of the command's settings.
 func openLake(ctx context.Context, mode lake.Mode) (*lake.Lake, error) {
+	defer perf.Span(ctx, "lake.open")()
 	cfg, _ := config.FromContext[Settings](ctx)
 	return lake.Open(ctx, cfg.Lake, mode)
 }

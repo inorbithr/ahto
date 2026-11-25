@@ -7,13 +7,18 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"unicode/utf8"
 
+	goarrow "github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/apache/arrow-go/v18/arrow/memory"
 
 	"github.com/0x19/ahto/src/adapters/arrow"
 	"github.com/0x19/ahto/src/adapters/duckdb"
 	"github.com/0x19/ahto/src/git"
 	"github.com/0x19/ahto/src/lake"
+	"github.com/0x19/ahto/src/perf"
 )
 
 // The bulk questions of atlas/rfc/0005, chunk 2: find a file in a tree and the activity
@@ -72,13 +77,12 @@ func (r *Repo) filesIn(ctx context.Context, tree string) (string, []any, error) 
 	if res.Rows[0][0].(bool) {
 		return "tree_files WHERE tree_oid = ?", []any{tree}, nil
 	}
-	l, err := r.list(ctx, tree)
+	id, ok, err := r.list(ctx, tree)
 	if err != nil {
 		return "", nil, err
 	}
-	if l != nil {
-		return `(SELECT unnest(?::VARCHAR[]) AS path, unnest(?::VARCHAR[]) AS mode, unnest(?::VARCHAR[]) AS kind,
-unnest(?::VARCHAR[]) AS oid)`, []any{l.paths, l.modes, l.kinds, l.oids}, nil
+	if ok {
+		return "(SELECT path, mode, kind, oid FROM listed_files WHERE list = ?)", []any{id}, nil
 	}
 	oids, prefixes, err := r.dirsOf(ctx, tree)
 	if err != nil {
@@ -89,60 +93,146 @@ FROM (SELECT unnest(?::VARCHAR[]) AS tree_oid, unnest(?::VARCHAR[]) AS prefix) d
 JOIN tree_entries e ON e.tree_oid = d.tree_oid WHERE e.kind <> 'tree')`, []any{oids, prefixes}, nil
 }
 
-// listing is a root tree's files as git ls-tree -r lists them, as columns.
-type listing struct {
-	tree                      string
-	paths, modes, kinds, oids []string
+// listed is a root tree git listed into listed_files, under the listing id list.
+type listed struct {
+	tree string
+	list int64
 }
 
-// keepListed is how many listings a Repo keeps, so a search typed letter by letter at
-// an old commit lists its tree once; linux v6.1 is 78,700 files, about 15 MB.
-const keepListed = 4
+// keepListed is how many listings a Repo keeps in listed_files, so a search typed letter
+// by letter at an old commit lists its tree once; linux v6.1 is 78,700 files. A query
+// reads its listing soon after filesIn names it; keeping eight lets seven other trees be
+// listed in between before its rows go.
+const keepListed = 8
 
-// list is the files under the root tree tree from the repository's bare mirror, or nil
-// when the lake has no mirror of it. A path that is not valid UTF-8 is left out, as
-// the views give it no path.
-func (r *Repo) list(ctx context.Context, tree string) (*listing, error) {
+// listedSchema is the columns a listing is built in: those of tree_files.
+var listedSchema = goarrow.NewSchema([]goarrow.Field{
+	{Name: "path", Type: goarrow.BinaryTypes.String},
+	{Name: "mode", Type: goarrow.BinaryTypes.String},
+	{Name: "kind", Type: goarrow.BinaryTypes.String},
+	{Name: "oid", Type: goarrow.BinaryTypes.String},
+}, nil)
+
+// list lists the files under the root tree tree from the repository's bare mirror into
+// listed_files and returns the listing id; ok is false when the lake has no mirror of it.
+// A path that is not valid UTF-8 is left out, as the views give it no path.
+//
+// The listing goes from git's output into Arrow columns and from them into DuckDB, with
+// no Go string per file: binding the files as four VARCHAR[] arguments instead was 197,000
+// of the 652,000 allocations of `files --at` on golang/go (2026-11-25).
+func (r *Repo) list(ctx context.Context, tree string) (id int64, ok bool, err error) {
+	r.listMu.Lock()
+	defer r.listMu.Unlock()
 	r.mu.Lock()
 	for _, l := range r.listed {
 		if l.tree == tree {
 			r.mu.Unlock()
-			return l, nil
+			return l.list, true, nil
 		}
 	}
 	r.mu.Unlock()
 	dir, err := r.e.l.MirrorDir(r.Row.RepoID)
 	if err != nil {
-		return nil, err
+		return 0, false, err
 	}
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return 0, false, nil
 	}
 	r.e.gitOnce.Do(func() { r.e.git, r.e.gitErr = git.NewRunner(r.e.l.Settings().Git, git.Target{}) })
 	if r.e.gitErr != nil {
-		return nil, r.e.gitErr
+		return 0, false, r.e.gitErr
 	}
-	files, err := r.e.git.ListTree(ctx, dir, git.OID(tree))
-	if err != nil {
-		return nil, fmt.Errorf("query: listing tree %s: %w", tree, err)
+	if err := r.e.listedFiles(ctx); err != nil {
+		return 0, false, err
 	}
-	l := &listing{tree: tree, paths: make([]string, 0, len(files)), modes: make([]string, 0, len(files)),
-		kinds: make([]string, 0, len(files)), oids: make([]string, 0, len(files))}
-	for _, f := range files {
-		p, _ := lake.Text(f.Path)
-		if p == nil {
-			continue
+
+	b := array.NewRecordBuilder(memory.DefaultAllocator, listedSchema)
+	defer b.Release()
+	paths, modes := b.Field(0).(*array.StringBuilder), b.Field(1).(*array.StringBuilder)
+	kinds, oids := b.Field(2).(*array.StringBuilder), b.Field(3).(*array.StringBuilder)
+	endLs := perf.Span(ctx, "git.ls-tree")
+	err = r.e.git.EachListed(ctx, dir, git.OID(tree), func(f git.Listed) error {
+		if !utf8.Valid(f.Path) {
+			return nil
 		}
-		l.paths, l.modes = append(l.paths, *p), append(l.modes, f.Mode)
-		l.kinds, l.oids = append(l.kinds, f.Kind()), append(l.oids, string(f.OID))
+		paths.BinaryBuilder.Append(f.Path)
+		modes.BinaryBuilder.Append(f.Mode)
+		kinds.Append(f.Kind())
+		oids.BinaryBuilder.Append(f.OID)
+		return nil
+	})
+	endLs()
+	if err != nil {
+		return 0, false, fmt.Errorf("query: listing tree %s: %w", tree, err)
+	}
+	rec := b.NewRecordBatch()
+	defer rec.Release()
+
+	id = r.e.listSeq.Add(1)
+	endIn := perf.Span(ctx, "listed_files.insert")
+	err = r.e.insertListing(ctx, id, rec)
+	endIn()
+	if err != nil {
+		_, _ = r.e.db.ExecContext(context.WithoutCancel(ctx), "DELETE FROM listed_files WHERE list = ?", id)
+		return 0, false, err
 	}
 	r.mu.Lock()
-	r.listed = append(r.listed, l)
-	if len(r.listed) > keepListed {
+	defer r.mu.Unlock()
+	r.listed = append(r.listed, listed{tree: tree, list: id})
+	for len(r.listed) > keepListed {
+		if _, err := r.e.db.ExecContext(ctx, "DELETE FROM listed_files WHERE list = ?", r.listed[0].list); err != nil {
+			break
+		}
 		r.listed = slices.Delete(r.listed, 0, 1)
 	}
-	r.mu.Unlock()
-	return l, nil
+	return id, true, nil
+}
+
+// listedFiles creates the listed_files table once per engine.
+func (e *Engine) listedFiles(ctx context.Context) error {
+	e.listOnce.Do(func() {
+		_, e.listErr = e.db.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS listed_files (list BIGINT, path VARCHAR, mode VARCHAR, kind VARCHAR, oid VARCHAR)")
+	})
+	return e.listErr
+}
+
+// insertListing writes rec's files into listed_files as the listing id: through a view of
+// the Arrow batch when the build has DuckDB's Arrow interface, which copies no value in
+// Go, else row by row through an appender.
+func (e *Engine) insertListing(ctx context.Context, id int64, rec goarrow.RecordBatch) error {
+	if !duckdb.ArrowBuilt {
+		cols := make([]*array.String, rec.NumCols())
+		for i := range cols {
+			cols[i] = rec.Column(i).(*array.String)
+		}
+		rows := make([][]any, rec.NumRows())
+		for i := range rows {
+			rows[i] = []any{id, cols[0].Value(i), cols[1].Value(i), cols[2].Value(i), cols[3].Value(i)}
+		}
+		_, err := e.db.AppendRows(ctx, "", "listed_files", rows)
+		return err
+	}
+	a, err := e.db.Arrow(ctx)
+	if err != nil {
+		return err
+	}
+	defer a.Close()
+	rr, err := array.NewRecordReader(listedSchema, []goarrow.RecordBatch{rec})
+	if err != nil {
+		return err
+	}
+	defer rr.Release()
+	view := "listed_files_" + strconv.FormatInt(id, 10)
+	release, err := a.RegisterView(rr, view)
+	if err != nil {
+		return err
+	}
+	defer release()
+	_, err = a.Conn().ExecContext(ctx, `INSERT INTO listed_files SELECT ?, path, mode, kind, oid FROM "`+view+`"`, id)
+	// The view is a temporary one of this connection; it goes before the connection
+	// goes back to the pool.
+	_, derr := a.Conn().ExecContext(context.WithoutCancel(ctx), `DROP VIEW IF EXISTS "`+view+`"`)
+	return errors.Join(err, derr)
 }
 
 // MaxDirs is the most directories dirsOf walks to under one root tree; torvalds/linux
