@@ -498,6 +498,7 @@ message ListFindingsRequest {
   bool kev_only = 4;
   // Only findings with a fix known: a fixed version, or a fixed commit.
   bool fixable_only = 5;
+  // Leaves out the dependencies that are not direct; the other kinds stay.
   bool direct_only = 6;
   string ecosystem = 7;
   // Words that must all appear in the package, advisory ids or summary, ignoring case.
@@ -532,8 +533,8 @@ message Finding {
   string version = 7;
   // The manifests that pin it.
   repeated string paths = 8;
-  // Named by a manifest itself; always true for a commit finding, whose flaw is in the
-  // repository's own history.
+  // For a dependency: named by a manifest itself. Always false for the other kinds, whose
+  // flaw is in the repository's own history or code.
   bool direct = 9;
   // The lowest version above it that fixes it; empty when none is known.
   string fixed_version = 10;
@@ -580,6 +581,10 @@ message ListFindingsResponse {
   int64 manifest_seq = 10;
   // Per kind, with the other filters applied, every kind present.
   repeated Facet kinds = 11;
+  // With every filter applied, per top folder of the finding's file (a code finding's path,
+  // a dependency's first manifest), the largest first; "." for a file at the root. A commit
+  // finding has no file and is not counted.
+  repeated Facet folders = 12;
 }
 
 message StreamFindingsRequest {

@@ -331,7 +331,7 @@ func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFinding
 	}
 	a = &analysis{Analysis: a.WithCode(cs), repo: a.repo}
 	out := &securityv1.ListFindingsResponse{Repo: a.repo, Commit: string(a.Commit), ManifestSeq: seq}
-	bySev, byEco, byKind := map[string]int64{}, map[string]int64{}, map[string]int64{}
+	bySev, byEco, byKind, byDir := map[string]int64{}, map[string]int64{}, map[string]int64{}, map[string]int64{}
 	var match []query.Finding
 	for _, f := range a.Findings {
 		if !ff.Keep(&f) {
@@ -354,6 +354,9 @@ func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFinding
 		if f.Fixable() {
 			out.Fixable++
 		}
+		if dir, ok := topFolder(&f); ok {
+			byDir[dir]++
+		}
 		match = append(match, f)
 	}
 	switch req.GetOrder() {
@@ -368,6 +371,7 @@ func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFinding
 		})
 	}
 	out.Severities, out.Ecosystems, out.Kinds, out.Total = severityFacets(bySev), countFacets(byEco), kindFacets(byKind), int64(len(match))
+	out.Folders = countFacets(byDir)
 	for _, f := range page(match, offset, size) {
 		out.Findings = append(out.Findings, findingMsg(&f))
 	}
@@ -411,6 +415,22 @@ func kindFacets(m map[string]int64) []*securityv1.Facet {
 		out[i] = &securityv1.Facet{Value: k, Count: m[k]}
 	}
 	return out
+}
+
+// topFolder is the first folder of a finding's file (a code finding's path, a dependency's
+// first manifest), "." for a file at the root; false for a finding without a file.
+func topFolder(f *query.Finding) (string, bool) {
+	p := f.Path
+	if p == "" && len(f.Paths) > 0 {
+		p = f.Paths[0]
+	}
+	if p == "" {
+		return "", false
+	}
+	if dir, _, ok := strings.Cut(strings.TrimPrefix(p, "/"), "/"); ok {
+		return dir, true
+	}
+	return ".", true
 }
 
 // cmpDesc orders known values high to low, absent ones last.

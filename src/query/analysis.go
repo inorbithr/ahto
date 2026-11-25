@@ -224,7 +224,7 @@ func (ff FindingFilter) Keep(f *Finding) bool {
 	if ff.SeverityMin != "" && SeverityRank(f.Severity) > SeverityRank(ff.SeverityMin) {
 		return false
 	}
-	if (ff.KEVOnly && !f.KEV) || (ff.FixableOnly && !f.Fixable()) || (ff.DirectOnly && !f.Direct) {
+	if (ff.KEVOnly && !f.KEV) || (ff.FixableOnly && !f.Fixable()) || (ff.DirectOnly && f.Kind == KindDependency && !f.Direct) {
 		return false
 	}
 	if words := strings.Fields(ff.Query); len(words) > 0 {

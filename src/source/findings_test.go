@@ -107,7 +107,7 @@ func TestCommitFindings(t *testing.T) {
 	x := fl.GetFindings()[0]
 	if x.GetKind() != "vulnerable_commit" || x.GetId() != "vulnerable_commit:GIT-2026-0001" ||
 		x.GetIntroducedCommit() != c1 || x.GetFixedCommit() != s1 || len(x.GetFixedCommits()) != 2 ||
-		x.GetFixedCommits()[1] != missing || x.GetRule() != "git" || x.GetEcosystem() != "GIT" || !x.GetDirect() ||
+		x.GetFixedCommits()[1] != missing || x.GetRule() != "git" || x.GetEcosystem() != "GIT" || x.GetDirect() ||
 		x.GetAdvisory().GetSeverity() != securityv1.Severity_SEVERITY_CRITICAL {
 		t.Fatalf("finding = %v", x)
 	}
