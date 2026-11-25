@@ -30,7 +30,7 @@ import (
 
 // ListFileStats lists the files of a commit with their history counts.
 func (s *Server) ListFileStats(ctx context.Context, req *sourcev1.ListFileStatsRequest) (*sourcev1.ListFileStatsResponse, error) {
-	limit, err := limitArg(req.GetLimit())
+	limit, err := sizeArg("limit", req.GetLimit(), defaultLimit, maxLimit)
 	if err != nil {
 		return nil, err
 	}

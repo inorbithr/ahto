@@ -3195,13 +3195,15 @@ type ListHistoryRequest struct {
 	Path string `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
 	// The next_page_token of the previous page. Empty for the first page.
 	PageToken string `protobuf:"bytes,4,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
-	// The most commits in the page: 50 when 0, at most 1000.
+	// The same as page_size, kept for clients that already send it; used when page_size is 0.
 	Limit int32 `protobuf:"varint,5,opt,name=limit,proto3" json:"limit,omitempty"`
 	// List only the commits whose author time is at or after since. Open when unset.
 	Since *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=since,proto3" json:"since,omitempty"`
 	// List only the commits whose author time is before until. Open when unset. With
 	// since, the window is half-open, [since, until), and until must be after since.
-	Until         *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=until,proto3" json:"until,omitempty"`
+	Until *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=until,proto3" json:"until,omitempty"`
+	// The most commits in the page: 50 when 0, at most 1000.
+	PageSize      int32 `protobuf:"varint,8,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3283,6 +3285,13 @@ func (x *ListHistoryRequest) GetUntil() *timestamppb.Timestamp {
 		return x.Until
 	}
 	return nil
+}
+
+func (x *ListHistoryRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
 }
 
 // ListHistoryResponse is the output of ListHistory.
@@ -7854,7 +7863,7 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x05start\x18\x04 \x01(\x05R\x05start\x12\x10\n" +
 	"\x03end\x18\x05 \x01(\x05R\x03end\x12\x12\n" +
 	"\x04name\x18\x06 \x01(\tR\x04name\x12\x19\n" +
-	"\bname_raw\x18\a \x01(\fR\anameRaw\"\xed\x01\n" +
+	"\bname_raw\x18\a \x01(\fR\anameRaw\"\x8a\x02\n" +
 	"\x12ListHistoryRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12\x12\n" +
@@ -7863,7 +7872,8 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"page_token\x18\x04 \x01(\tR\tpageToken\x12\x14\n" +
 	"\x05limit\x18\x05 \x01(\x05R\x05limit\x120\n" +
 	"\x05since\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\x120\n" +
-	"\x05until\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\x05until\"v\n" +
+	"\x05until\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\x05until\x12\x1b\n" +
+	"\tpage_size\x18\b \x01(\x05R\bpageSize\"v\n" +
 	"\x13ListHistoryResponse\x127\n" +
 	"\acommits\x18\x01 \x03(\v2\x1d.ahto.source.v1.CommitSummaryR\acommits\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xe6\x01\n" +

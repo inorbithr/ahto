@@ -79,7 +79,16 @@ The values above are an example of the shape, not measurements.
 - The site PR adds the `templates` matcher for `/index.html` to the site's Caddy file; the
   backend session reloads Caddy when it deploys.
 
+## Built (2026-11-25)
+
+- `scripts/speed.sh` prints the document (method and numbers: study 0008, "Speed pass for
+  the site, Mac and demo server"). `LAKE` is required; the crawl source is remembered in
+  `<lake>/.speed-source` so a later run never downloads a second copy by mistake.
+- The first two files, measured on 2026-11-25, were copied to `/srv/ahto-site/speed/`
+  (`scp` to `.tmp`, then `mv`). Both were checked for hosts, addresses, paths and emails.
+
 ## Not built yet
 
-The script, the timer, the launchd job and the Caddy reload. They land with the speed pass
-and are recorded here when they do.
+The nightly systemd timer, the Mac launchd job and the Caddy reload. Until the site's
+matcher is live, `/speed/*.json` is served publicly (checked 2026-11-25: 200); the
+content is public-safe, so this is a tidiness gap, not a leak.

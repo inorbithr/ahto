@@ -117,7 +117,15 @@ func RawURL(repo, oid, path string) string {
 
 // ListHistory lists the first-parent commits that change a path, a page at a time.
 func (s *Server) ListHistory(ctx context.Context, req *sourcev1.ListHistoryRequest) (*sourcev1.ListHistoryResponse, error) {
-	limit, err := limitArg(req.GetLimit())
+	field, n := "page_size", req.GetPageSize()
+	if n == 0 {
+		field, n = "limit", req.GetLimit()
+	}
+	limit, err := sizeArg(field, n, defaultLimit, maxLimit)
+	if err != nil {
+		return nil, err
+	}
+	after, err := decodeToken(tokenCommit, req.GetPageToken())
 	if err != nil {
 		return nil, err
 	}
@@ -130,9 +138,12 @@ func (s *Server) ListHistory(ctx context.Context, req *sourcev1.ListHistoryReque
 		if err != nil {
 			return nil, err
 		}
-		commits, next, err := r.History(ctx, commit, req.GetPath(), req.GetPageToken(), limit, rg)
+		commits, next, err := r.History(ctx, commit, req.GetPath(), after, limit, rg)
 		if err != nil {
 			return nil, err
+		}
+		if next != "" {
+			next = encodeToken(tokenCommit, next)
 		}
 		out := &sourcev1.ListHistoryResponse{NextPageToken: next, Commits: make([]*sourcev1.CommitSummary, 0, len(commits))}
 		for i := range commits {
@@ -166,7 +177,7 @@ func (s *Server) GetCommit(ctx context.Context, req *sourcev1.GetCommitRequest) 
 
 // FindFiles finds the files of a commit whose path holds a text.
 func (s *Server) FindFiles(ctx context.Context, req *sourcev1.FindFilesRequest) (*sourcev1.FindFilesResponse, error) {
-	limit, err := limitArg(req.GetLimit())
+	limit, err := sizeArg("limit", req.GetLimit(), defaultLimit, maxLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -227,17 +238,6 @@ func rangeArg(since, until *timestamppb.Timestamp) (query.Range, error) {
 		*e.to = e.ts.AsTime()
 	}
 	return rg, nil
-}
-
-// limitArg is the size of a page: defaultLimit for 0, at most maxLimit.
-func limitArg(limit int32) (int, error) {
-	switch {
-	case limit == 0:
-		return defaultLimit, nil
-	case limit < 0 || limit > maxLimit:
-		return 0, status.Errorf(codes.InvalidArgument, "limit %d is outside 0 to %d", limit, maxLimit)
-	}
-	return int(limit), nil
 }
 
 // WatchSnapshots sends the state of the lake, then again after each publish.

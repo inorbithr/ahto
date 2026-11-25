@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -42,9 +41,9 @@ func (s *Server) ListRepositories(ctx context.Context, req *sourcev1.ListReposit
 	if !slices.Contains(repoStates, state) {
 		return nil, status.Errorf(codes.InvalidArgument, "state %q is not ok or needs_attention", state)
 	}
-	size := int(req.GetPageSize())
-	if size < 0 || size > maxLimit {
-		return nil, status.Errorf(codes.InvalidArgument, "page_size %d is not between 0 and %d", size, maxLimit)
+	size, from, err := pageArgs(req.GetPageSize(), req.GetPageToken(), maxLimit, maxLimit)
+	if err != nil {
+		return nil, err
 	}
 	st, release, err := s.acquire(ctx)
 	if err != nil {
@@ -120,19 +119,11 @@ func (s *Server) ListRepositories(ctx context.Context, req *sourcev1.ListReposit
 		})
 	}
 
-	from := 0
-	if t := req.GetPageToken(); t != "" {
-		n, err := strconv.Atoi(t)
-		if err != nil || n < 0 || n > len(rows) {
-			return nil, status.Errorf(codes.InvalidArgument, "page_token %q is not one this list gave", t)
-		}
-		from = n
+	if from > len(rows) {
+		return nil, errToken
 	}
-	to := len(rows)
-	if size > 0 && from+size < to {
-		to = from + size
-		out.NextPageToken = strconv.Itoa(to)
-	}
+	to := min(from+size, len(rows))
+	out.NextPageToken = nextToken(from, size, len(rows))
 	page := make([]int, 0, to-from)
 	for i := from; i < to; i++ {
 		page = append(page, i)

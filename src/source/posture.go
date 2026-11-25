@@ -3,10 +3,8 @@ package source
 import (
 	"cmp"
 	"context"
-	"encoding/base64"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -465,32 +463,4 @@ func countFacets(m map[string]int64) []*securityv1.Facet {
 		return cmp.Or(cmp.Compare(b.Count, a.Count), strings.Compare(a.Value, b.Value))
 	})
 	return out
-}
-
-// pageArgs reads a page size (0 means def, at most max) and a page token.
-func pageArgs(size int32, token string, def, max int) (int, int, error) {
-	n := int(size)
-	switch {
-	case n == 0:
-		n = def
-	case n < 0 || n > max:
-		return 0, 0, status.Errorf(codes.InvalidArgument, "page_size %d is not 1 to %d", n, max)
-	}
-	offset, err := pageOffset(token)
-	return n, offset, err
-}
-
-func page[T any](s []T, offset, size int) []T {
-	if offset >= len(s) {
-		return nil
-	}
-	return s[offset:min(offset+size, len(s))]
-}
-
-// nextToken is the page token after a page, empty on the last.
-func nextToken(offset, size, total int) string {
-	if next := offset + size; next < total {
-		return base64.RawURLEncoding.EncodeToString([]byte("o" + strconv.Itoa(next)))
-	}
-	return ""
 }
