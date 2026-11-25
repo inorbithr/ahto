@@ -5259,7 +5259,14 @@ type ListAuthorsRequest struct {
 	// A full commit id to walk from; Resolve gives it.
 	Commit string `protobuf:"bytes,2,opt,name=commit,proto3" json:"commit,omitempty"`
 	// A file or a directory. Empty counts every commit.
-	Path          string `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
+	Path string `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
+	// Count only the commits whose author time is at or after since. Open when unset.
+	// Unlike ListHistory this is the full history, not the first-parent chain, so a
+	// repository that lands every change through a merge bot still lists its people.
+	Since *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=since,proto3" json:"since,omitempty"`
+	// Count only the commits whose author time is before until. Open when unset. With
+	// since, the window is half-open, [since, until), and until must be after since.
+	Until         *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=until,proto3" json:"until,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5313,6 +5320,20 @@ func (x *ListAuthorsRequest) GetPath() string {
 		return x.Path
 	}
 	return ""
+}
+
+func (x *ListAuthorsRequest) GetSince() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Since
+	}
+	return nil
+}
+
+func (x *ListAuthorsRequest) GetUntil() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Until
+	}
+	return nil
 }
 
 // ListAuthorsResponse is the output of ListAuthors.
@@ -7351,11 +7372,13 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x05files\x18\x01 \x03(\v2\x18.ahto.source.v1.FileStatR\x05files\x12\x12\n" +
 	"\x04sent\x18\x02 \x01(\x03R\x04sent\x12\x14\n" +
 	"\x05total\x18\x03 \x01(\x03R\x05total\x12\x12\n" +
-	"\x04done\x18\x04 \x01(\bR\x04done\"T\n" +
+	"\x04done\x18\x04 \x01(\bR\x04done\"\xb8\x01\n" +
 	"\x12ListAuthorsRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12\x12\n" +
-	"\x04path\x18\x03 \x01(\tR\x04path\"F\n" +
+	"\x04path\x18\x03 \x01(\tR\x04path\x120\n" +
+	"\x05since\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\x120\n" +
+	"\x05until\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x05until\"F\n" +
 	"\x13ListAuthorsResponse\x12/\n" +
 	"\aauthors\x18\x01 \x03(\v2\x15.ahto.source.v1.OwnerR\aauthors\"\x83\x01\n" +
 	"\x10GetUpkeepRequest\x12\x12\n" +
@@ -7683,97 +7706,99 @@ var file_ahto_source_v1_source_proto_depIdxs = []int32{
 	66,  // 53: ahto.source.v1.GetFileSummaryResponse.top:type_name -> ahto.source.v1.FileStat
 	92,  // 54: ahto.source.v1.FileStat.last_time:type_name -> google.protobuf.Timestamp
 	66,  // 55: ahto.source.v1.StreamFileStatsResponse.files:type_name -> ahto.source.v1.FileStat
-	32,  // 56: ahto.source.v1.ListAuthorsResponse.authors:type_name -> ahto.source.v1.Owner
-	92,  // 57: ahto.source.v1.GetUpkeepRequest.as_of:type_name -> google.protobuf.Timestamp
-	92,  // 58: ahto.source.v1.GetUpkeepResponse.last_change:type_name -> google.protobuf.Timestamp
-	32,  // 59: ahto.source.v1.GetUpkeepResponse.active_authors:type_name -> ahto.source.v1.Owner
-	92,  // 60: ahto.source.v1.GetUpkeepResponse.as_of:type_name -> google.protobuf.Timestamp
-	0,   // 61: ahto.source.v1.SearchRequest.kinds:type_name -> ahto.source.v1.SearchKind
-	75,  // 62: ahto.source.v1.SearchResponse.groups:type_name -> ahto.source.v1.SearchGroup
-	0,   // 63: ahto.source.v1.SearchGroup.kind:type_name -> ahto.source.v1.SearchKind
-	76,  // 64: ahto.source.v1.SearchGroup.hits:type_name -> ahto.source.v1.SearchHit
-	77,  // 65: ahto.source.v1.SearchHit.file:type_name -> ahto.source.v1.FileHit
-	78,  // 66: ahto.source.v1.SearchHit.symbol:type_name -> ahto.source.v1.SymbolHit
-	79,  // 67: ahto.source.v1.SearchHit.commit_hit:type_name -> ahto.source.v1.CommitHit
-	80,  // 68: ahto.source.v1.SearchHit.person:type_name -> ahto.source.v1.PersonHit
-	81,  // 69: ahto.source.v1.SearchHit.code:type_name -> ahto.source.v1.CodeHit
-	92,  // 70: ahto.source.v1.CommitHit.author_time:type_name -> google.protobuf.Timestamp
-	92,  // 71: ahto.source.v1.PersonHit.last_time:type_name -> google.protobuf.Timestamp
-	82,  // 72: ahto.source.v1.CodeHit.ranges:type_name -> ahto.source.v1.TextRange
-	93,  // 73: ahto.source.v1.RunQueryRequest.timeout:type_name -> google.protobuf.Duration
-	94,  // 74: ahto.source.v1.RunQueryResponse.rows:type_name -> google.protobuf.ListValue
-	93,  // 75: ahto.source.v1.StreamQueryRequest.timeout:type_name -> google.protobuf.Duration
-	94,  // 76: ahto.source.v1.StreamQueryResponse.rows:type_name -> google.protobuf.ListValue
-	90,  // 77: ahto.source.v1.GetBlameResponse.hunks:type_name -> ahto.source.v1.BlameHunk
-	91,  // 78: ahto.source.v1.GetBlameResponse.commits:type_name -> ahto.source.v1.BlameCommit
-	92,  // 79: ahto.source.v1.BlameCommit.author_time:type_name -> google.protobuf.Timestamp
-	21,  // 80: ahto.source.v1.SourceService.ListRepositories:input_type -> ahto.source.v1.ListRepositoriesRequest
-	24,  // 81: ahto.source.v1.SourceService.Resolve:input_type -> ahto.source.v1.ResolveRequest
-	26,  // 82: ahto.source.v1.SourceService.GetTree:input_type -> ahto.source.v1.GetTreeRequest
-	30,  // 83: ahto.source.v1.SourceService.GetFile:input_type -> ahto.source.v1.GetFileRequest
-	34,  // 84: ahto.source.v1.SourceService.GetSyntax:input_type -> ahto.source.v1.GetSyntaxRequest
-	37,  // 85: ahto.source.v1.SourceService.ListHistory:input_type -> ahto.source.v1.ListHistoryRequest
-	49,  // 86: ahto.source.v1.SourceService.GetCommit:input_type -> ahto.source.v1.GetCommitRequest
-	56,  // 87: ahto.source.v1.SourceService.FindFiles:input_type -> ahto.source.v1.FindFilesRequest
-	59,  // 88: ahto.source.v1.SourceService.GetActivity:input_type -> ahto.source.v1.GetActivityRequest
-	62,  // 89: ahto.source.v1.SourceService.ListFileStats:input_type -> ahto.source.v1.ListFileStatsRequest
-	64,  // 90: ahto.source.v1.SourceService.GetFileSummary:input_type -> ahto.source.v1.GetFileSummaryRequest
-	69,  // 91: ahto.source.v1.SourceService.ListAuthors:input_type -> ahto.source.v1.ListAuthorsRequest
-	71,  // 92: ahto.source.v1.SourceService.GetUpkeep:input_type -> ahto.source.v1.GetUpkeepRequest
-	73,  // 93: ahto.source.v1.SourceService.Search:input_type -> ahto.source.v1.SearchRequest
-	83,  // 94: ahto.source.v1.SourceService.RunQuery:input_type -> ahto.source.v1.RunQueryRequest
-	88,  // 95: ahto.source.v1.SourceService.GetBlame:input_type -> ahto.source.v1.GetBlameRequest
-	53,  // 96: ahto.source.v1.SourceService.WatchSnapshots:input_type -> ahto.source.v1.WatchSnapshotsRequest
-	67,  // 97: ahto.source.v1.SourceService.StreamFileStats:input_type -> ahto.source.v1.StreamFileStatsRequest
-	39,  // 98: ahto.source.v1.SourceService.StreamHistory:input_type -> ahto.source.v1.StreamHistoryRequest
-	42,  // 99: ahto.source.v1.SourceService.StreamTimeLapse:input_type -> ahto.source.v1.StreamTimeLapseRequest
-	45,  // 100: ahto.source.v1.SourceService.StreamActivity:input_type -> ahto.source.v1.StreamActivityRequest
-	47,  // 101: ahto.source.v1.SourceService.StreamUpkeep:input_type -> ahto.source.v1.StreamUpkeepRequest
-	85,  // 102: ahto.source.v1.SourceService.StreamQuery:input_type -> ahto.source.v1.StreamQueryRequest
-	1,   // 103: ahto.source.v1.SourceService.AddRepository:input_type -> ahto.source.v1.AddRepositoryRequest
-	2,   // 104: ahto.source.v1.SourceService.ListFolders:input_type -> ahto.source.v1.ListFoldersRequest
-	6,   // 105: ahto.source.v1.SourceService.SyncRepository:input_type -> ahto.source.v1.SyncRepositoryRequest
-	8,   // 106: ahto.source.v1.SourceService.RemoveRepository:input_type -> ahto.source.v1.RemoveRepositoryRequest
-	10,  // 107: ahto.source.v1.SourceService.SetSyncSchedule:input_type -> ahto.source.v1.SetSyncScheduleRequest
-	16,  // 108: ahto.source.v1.SourceService.WatchSyncJobs:input_type -> ahto.source.v1.WatchSyncJobsRequest
-	12,  // 109: ahto.source.v1.SourceService.GetSyncJob:input_type -> ahto.source.v1.GetSyncJobRequest
-	14,  // 110: ahto.source.v1.SourceService.ListSyncJobs:input_type -> ahto.source.v1.ListSyncJobsRequest
-	22,  // 111: ahto.source.v1.SourceService.ListRepositories:output_type -> ahto.source.v1.ListRepositoriesResponse
-	25,  // 112: ahto.source.v1.SourceService.Resolve:output_type -> ahto.source.v1.ResolveResponse
-	27,  // 113: ahto.source.v1.SourceService.GetTree:output_type -> ahto.source.v1.GetTreeResponse
-	31,  // 114: ahto.source.v1.SourceService.GetFile:output_type -> ahto.source.v1.GetFileResponse
-	35,  // 115: ahto.source.v1.SourceService.GetSyntax:output_type -> ahto.source.v1.GetSyntaxResponse
-	38,  // 116: ahto.source.v1.SourceService.ListHistory:output_type -> ahto.source.v1.ListHistoryResponse
-	50,  // 117: ahto.source.v1.SourceService.GetCommit:output_type -> ahto.source.v1.GetCommitResponse
-	57,  // 118: ahto.source.v1.SourceService.FindFiles:output_type -> ahto.source.v1.FindFilesResponse
-	60,  // 119: ahto.source.v1.SourceService.GetActivity:output_type -> ahto.source.v1.GetActivityResponse
-	63,  // 120: ahto.source.v1.SourceService.ListFileStats:output_type -> ahto.source.v1.ListFileStatsResponse
-	65,  // 121: ahto.source.v1.SourceService.GetFileSummary:output_type -> ahto.source.v1.GetFileSummaryResponse
-	70,  // 122: ahto.source.v1.SourceService.ListAuthors:output_type -> ahto.source.v1.ListAuthorsResponse
-	72,  // 123: ahto.source.v1.SourceService.GetUpkeep:output_type -> ahto.source.v1.GetUpkeepResponse
-	74,  // 124: ahto.source.v1.SourceService.Search:output_type -> ahto.source.v1.SearchResponse
-	84,  // 125: ahto.source.v1.SourceService.RunQuery:output_type -> ahto.source.v1.RunQueryResponse
-	89,  // 126: ahto.source.v1.SourceService.GetBlame:output_type -> ahto.source.v1.GetBlameResponse
-	54,  // 127: ahto.source.v1.SourceService.WatchSnapshots:output_type -> ahto.source.v1.WatchSnapshotsResponse
-	68,  // 128: ahto.source.v1.SourceService.StreamFileStats:output_type -> ahto.source.v1.StreamFileStatsResponse
-	41,  // 129: ahto.source.v1.SourceService.StreamHistory:output_type -> ahto.source.v1.StreamHistoryResponse
-	44,  // 130: ahto.source.v1.SourceService.StreamTimeLapse:output_type -> ahto.source.v1.StreamTimeLapseResponse
-	46,  // 131: ahto.source.v1.SourceService.StreamActivity:output_type -> ahto.source.v1.StreamActivityResponse
-	48,  // 132: ahto.source.v1.SourceService.StreamUpkeep:output_type -> ahto.source.v1.StreamUpkeepResponse
-	86,  // 133: ahto.source.v1.SourceService.StreamQuery:output_type -> ahto.source.v1.StreamQueryResponse
-	5,   // 134: ahto.source.v1.SourceService.AddRepository:output_type -> ahto.source.v1.AddRepositoryResponse
-	3,   // 135: ahto.source.v1.SourceService.ListFolders:output_type -> ahto.source.v1.ListFoldersResponse
-	7,   // 136: ahto.source.v1.SourceService.SyncRepository:output_type -> ahto.source.v1.SyncRepositoryResponse
-	9,   // 137: ahto.source.v1.SourceService.RemoveRepository:output_type -> ahto.source.v1.RemoveRepositoryResponse
-	11,  // 138: ahto.source.v1.SourceService.SetSyncSchedule:output_type -> ahto.source.v1.SetSyncScheduleResponse
-	17,  // 139: ahto.source.v1.SourceService.WatchSyncJobs:output_type -> ahto.source.v1.WatchSyncJobsResponse
-	13,  // 140: ahto.source.v1.SourceService.GetSyncJob:output_type -> ahto.source.v1.GetSyncJobResponse
-	15,  // 141: ahto.source.v1.SourceService.ListSyncJobs:output_type -> ahto.source.v1.ListSyncJobsResponse
-	111, // [111:142] is the sub-list for method output_type
-	80,  // [80:111] is the sub-list for method input_type
-	80,  // [80:80] is the sub-list for extension type_name
-	80,  // [80:80] is the sub-list for extension extendee
-	0,   // [0:80] is the sub-list for field type_name
+	92,  // 56: ahto.source.v1.ListAuthorsRequest.since:type_name -> google.protobuf.Timestamp
+	92,  // 57: ahto.source.v1.ListAuthorsRequest.until:type_name -> google.protobuf.Timestamp
+	32,  // 58: ahto.source.v1.ListAuthorsResponse.authors:type_name -> ahto.source.v1.Owner
+	92,  // 59: ahto.source.v1.GetUpkeepRequest.as_of:type_name -> google.protobuf.Timestamp
+	92,  // 60: ahto.source.v1.GetUpkeepResponse.last_change:type_name -> google.protobuf.Timestamp
+	32,  // 61: ahto.source.v1.GetUpkeepResponse.active_authors:type_name -> ahto.source.v1.Owner
+	92,  // 62: ahto.source.v1.GetUpkeepResponse.as_of:type_name -> google.protobuf.Timestamp
+	0,   // 63: ahto.source.v1.SearchRequest.kinds:type_name -> ahto.source.v1.SearchKind
+	75,  // 64: ahto.source.v1.SearchResponse.groups:type_name -> ahto.source.v1.SearchGroup
+	0,   // 65: ahto.source.v1.SearchGroup.kind:type_name -> ahto.source.v1.SearchKind
+	76,  // 66: ahto.source.v1.SearchGroup.hits:type_name -> ahto.source.v1.SearchHit
+	77,  // 67: ahto.source.v1.SearchHit.file:type_name -> ahto.source.v1.FileHit
+	78,  // 68: ahto.source.v1.SearchHit.symbol:type_name -> ahto.source.v1.SymbolHit
+	79,  // 69: ahto.source.v1.SearchHit.commit_hit:type_name -> ahto.source.v1.CommitHit
+	80,  // 70: ahto.source.v1.SearchHit.person:type_name -> ahto.source.v1.PersonHit
+	81,  // 71: ahto.source.v1.SearchHit.code:type_name -> ahto.source.v1.CodeHit
+	92,  // 72: ahto.source.v1.CommitHit.author_time:type_name -> google.protobuf.Timestamp
+	92,  // 73: ahto.source.v1.PersonHit.last_time:type_name -> google.protobuf.Timestamp
+	82,  // 74: ahto.source.v1.CodeHit.ranges:type_name -> ahto.source.v1.TextRange
+	93,  // 75: ahto.source.v1.RunQueryRequest.timeout:type_name -> google.protobuf.Duration
+	94,  // 76: ahto.source.v1.RunQueryResponse.rows:type_name -> google.protobuf.ListValue
+	93,  // 77: ahto.source.v1.StreamQueryRequest.timeout:type_name -> google.protobuf.Duration
+	94,  // 78: ahto.source.v1.StreamQueryResponse.rows:type_name -> google.protobuf.ListValue
+	90,  // 79: ahto.source.v1.GetBlameResponse.hunks:type_name -> ahto.source.v1.BlameHunk
+	91,  // 80: ahto.source.v1.GetBlameResponse.commits:type_name -> ahto.source.v1.BlameCommit
+	92,  // 81: ahto.source.v1.BlameCommit.author_time:type_name -> google.protobuf.Timestamp
+	21,  // 82: ahto.source.v1.SourceService.ListRepositories:input_type -> ahto.source.v1.ListRepositoriesRequest
+	24,  // 83: ahto.source.v1.SourceService.Resolve:input_type -> ahto.source.v1.ResolveRequest
+	26,  // 84: ahto.source.v1.SourceService.GetTree:input_type -> ahto.source.v1.GetTreeRequest
+	30,  // 85: ahto.source.v1.SourceService.GetFile:input_type -> ahto.source.v1.GetFileRequest
+	34,  // 86: ahto.source.v1.SourceService.GetSyntax:input_type -> ahto.source.v1.GetSyntaxRequest
+	37,  // 87: ahto.source.v1.SourceService.ListHistory:input_type -> ahto.source.v1.ListHistoryRequest
+	49,  // 88: ahto.source.v1.SourceService.GetCommit:input_type -> ahto.source.v1.GetCommitRequest
+	56,  // 89: ahto.source.v1.SourceService.FindFiles:input_type -> ahto.source.v1.FindFilesRequest
+	59,  // 90: ahto.source.v1.SourceService.GetActivity:input_type -> ahto.source.v1.GetActivityRequest
+	62,  // 91: ahto.source.v1.SourceService.ListFileStats:input_type -> ahto.source.v1.ListFileStatsRequest
+	64,  // 92: ahto.source.v1.SourceService.GetFileSummary:input_type -> ahto.source.v1.GetFileSummaryRequest
+	69,  // 93: ahto.source.v1.SourceService.ListAuthors:input_type -> ahto.source.v1.ListAuthorsRequest
+	71,  // 94: ahto.source.v1.SourceService.GetUpkeep:input_type -> ahto.source.v1.GetUpkeepRequest
+	73,  // 95: ahto.source.v1.SourceService.Search:input_type -> ahto.source.v1.SearchRequest
+	83,  // 96: ahto.source.v1.SourceService.RunQuery:input_type -> ahto.source.v1.RunQueryRequest
+	88,  // 97: ahto.source.v1.SourceService.GetBlame:input_type -> ahto.source.v1.GetBlameRequest
+	53,  // 98: ahto.source.v1.SourceService.WatchSnapshots:input_type -> ahto.source.v1.WatchSnapshotsRequest
+	67,  // 99: ahto.source.v1.SourceService.StreamFileStats:input_type -> ahto.source.v1.StreamFileStatsRequest
+	39,  // 100: ahto.source.v1.SourceService.StreamHistory:input_type -> ahto.source.v1.StreamHistoryRequest
+	42,  // 101: ahto.source.v1.SourceService.StreamTimeLapse:input_type -> ahto.source.v1.StreamTimeLapseRequest
+	45,  // 102: ahto.source.v1.SourceService.StreamActivity:input_type -> ahto.source.v1.StreamActivityRequest
+	47,  // 103: ahto.source.v1.SourceService.StreamUpkeep:input_type -> ahto.source.v1.StreamUpkeepRequest
+	85,  // 104: ahto.source.v1.SourceService.StreamQuery:input_type -> ahto.source.v1.StreamQueryRequest
+	1,   // 105: ahto.source.v1.SourceService.AddRepository:input_type -> ahto.source.v1.AddRepositoryRequest
+	2,   // 106: ahto.source.v1.SourceService.ListFolders:input_type -> ahto.source.v1.ListFoldersRequest
+	6,   // 107: ahto.source.v1.SourceService.SyncRepository:input_type -> ahto.source.v1.SyncRepositoryRequest
+	8,   // 108: ahto.source.v1.SourceService.RemoveRepository:input_type -> ahto.source.v1.RemoveRepositoryRequest
+	10,  // 109: ahto.source.v1.SourceService.SetSyncSchedule:input_type -> ahto.source.v1.SetSyncScheduleRequest
+	16,  // 110: ahto.source.v1.SourceService.WatchSyncJobs:input_type -> ahto.source.v1.WatchSyncJobsRequest
+	12,  // 111: ahto.source.v1.SourceService.GetSyncJob:input_type -> ahto.source.v1.GetSyncJobRequest
+	14,  // 112: ahto.source.v1.SourceService.ListSyncJobs:input_type -> ahto.source.v1.ListSyncJobsRequest
+	22,  // 113: ahto.source.v1.SourceService.ListRepositories:output_type -> ahto.source.v1.ListRepositoriesResponse
+	25,  // 114: ahto.source.v1.SourceService.Resolve:output_type -> ahto.source.v1.ResolveResponse
+	27,  // 115: ahto.source.v1.SourceService.GetTree:output_type -> ahto.source.v1.GetTreeResponse
+	31,  // 116: ahto.source.v1.SourceService.GetFile:output_type -> ahto.source.v1.GetFileResponse
+	35,  // 117: ahto.source.v1.SourceService.GetSyntax:output_type -> ahto.source.v1.GetSyntaxResponse
+	38,  // 118: ahto.source.v1.SourceService.ListHistory:output_type -> ahto.source.v1.ListHistoryResponse
+	50,  // 119: ahto.source.v1.SourceService.GetCommit:output_type -> ahto.source.v1.GetCommitResponse
+	57,  // 120: ahto.source.v1.SourceService.FindFiles:output_type -> ahto.source.v1.FindFilesResponse
+	60,  // 121: ahto.source.v1.SourceService.GetActivity:output_type -> ahto.source.v1.GetActivityResponse
+	63,  // 122: ahto.source.v1.SourceService.ListFileStats:output_type -> ahto.source.v1.ListFileStatsResponse
+	65,  // 123: ahto.source.v1.SourceService.GetFileSummary:output_type -> ahto.source.v1.GetFileSummaryResponse
+	70,  // 124: ahto.source.v1.SourceService.ListAuthors:output_type -> ahto.source.v1.ListAuthorsResponse
+	72,  // 125: ahto.source.v1.SourceService.GetUpkeep:output_type -> ahto.source.v1.GetUpkeepResponse
+	74,  // 126: ahto.source.v1.SourceService.Search:output_type -> ahto.source.v1.SearchResponse
+	84,  // 127: ahto.source.v1.SourceService.RunQuery:output_type -> ahto.source.v1.RunQueryResponse
+	89,  // 128: ahto.source.v1.SourceService.GetBlame:output_type -> ahto.source.v1.GetBlameResponse
+	54,  // 129: ahto.source.v1.SourceService.WatchSnapshots:output_type -> ahto.source.v1.WatchSnapshotsResponse
+	68,  // 130: ahto.source.v1.SourceService.StreamFileStats:output_type -> ahto.source.v1.StreamFileStatsResponse
+	41,  // 131: ahto.source.v1.SourceService.StreamHistory:output_type -> ahto.source.v1.StreamHistoryResponse
+	44,  // 132: ahto.source.v1.SourceService.StreamTimeLapse:output_type -> ahto.source.v1.StreamTimeLapseResponse
+	46,  // 133: ahto.source.v1.SourceService.StreamActivity:output_type -> ahto.source.v1.StreamActivityResponse
+	48,  // 134: ahto.source.v1.SourceService.StreamUpkeep:output_type -> ahto.source.v1.StreamUpkeepResponse
+	86,  // 135: ahto.source.v1.SourceService.StreamQuery:output_type -> ahto.source.v1.StreamQueryResponse
+	5,   // 136: ahto.source.v1.SourceService.AddRepository:output_type -> ahto.source.v1.AddRepositoryResponse
+	3,   // 137: ahto.source.v1.SourceService.ListFolders:output_type -> ahto.source.v1.ListFoldersResponse
+	7,   // 138: ahto.source.v1.SourceService.SyncRepository:output_type -> ahto.source.v1.SyncRepositoryResponse
+	9,   // 139: ahto.source.v1.SourceService.RemoveRepository:output_type -> ahto.source.v1.RemoveRepositoryResponse
+	11,  // 140: ahto.source.v1.SourceService.SetSyncSchedule:output_type -> ahto.source.v1.SetSyncScheduleResponse
+	17,  // 141: ahto.source.v1.SourceService.WatchSyncJobs:output_type -> ahto.source.v1.WatchSyncJobsResponse
+	13,  // 142: ahto.source.v1.SourceService.GetSyncJob:output_type -> ahto.source.v1.GetSyncJobResponse
+	15,  // 143: ahto.source.v1.SourceService.ListSyncJobs:output_type -> ahto.source.v1.ListSyncJobsResponse
+	113, // [113:144] is the sub-list for method output_type
+	82,  // [82:113] is the sub-list for method input_type
+	82,  // [82:82] is the sub-list for extension type_name
+	82,  // [82:82] is the sub-list for extension extendee
+	0,   // [0:82] is the sub-list for field type_name
 }
 
 func init() { file_ahto_source_v1_source_proto_init() }

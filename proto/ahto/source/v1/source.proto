@@ -1118,6 +1118,13 @@ message ListAuthorsRequest {
   string commit = 2;
   // A file or a directory. Empty counts every commit.
   string path = 3;
+  // Count only the commits whose author time is at or after since. Open when unset.
+  // Unlike ListHistory this is the full history, not the first-parent chain, so a
+  // repository that lands every change through a merge bot still lists its people.
+  google.protobuf.Timestamp since = 4;
+  // Count only the commits whose author time is before until. Open when unset. With
+  // since, the window is half-open, [since, until), and until must be after since.
+  google.protobuf.Timestamp until = 5;
 }
 
 // ListAuthorsResponse is the output of ListAuthors.

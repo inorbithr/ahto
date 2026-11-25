@@ -35,12 +35,12 @@ type gitAuthor struct {
 // commits first, then by name and email.
 func gitAuthors(t *testing.T, w, commit, p string) []gitAuthor {
 	t.Helper()
-	return gitAuthorsUntil(t, w, commit, p, 1<<62, false)
+	return gitAuthorsIn(t, w, commit, p, -1<<62, 1<<62, false)
 }
 
-// gitAuthorsUntil is gitAuthors over the commits authored at or before until (Unix
+// gitAuthorsIn is gitAuthors over the commits authored in [since, until) (Unix
 // seconds), one author per name instead of per email when byName.
-func gitAuthorsUntil(t *testing.T, w, commit, p string, until int64, byName bool) []gitAuthor {
+func gitAuthorsIn(t *testing.T, w, commit, p string, since, until int64, byName bool) []gitAuthor {
 	t.Helper()
 	args := []string{"log", "--no-renames", "--no-merges", "--full-history", "--format=%at|%an|%ae", commit}
 	if p != "" {
@@ -53,7 +53,7 @@ func gitAuthorsUntil(t *testing.T, w, commit, p string, until int64, byName bool
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ts > until {
+		if ts < since || ts >= until {
 			continue
 		}
 		key := f[2]
@@ -231,6 +231,28 @@ func TestWorkbenchMatchGit(t *testing.T) {
 					if c == chain[0] && p == "" && !slices.ContainsFunc(got.GetAuthors(), func(a *sourcev1.Owner) bool { return a.GetName() == "side" && a.GetCommits() == 5 }) {
 						t.Errorf("ListAuthors at the head leaves out the side branch's author: %q", rows)
 					}
+					// since and until keep the middle third of the path's history, half-open.
+					if c == chain[0] && len(want) > 0 {
+						lo, hi := want[0].first, want[0].last
+						for _, a := range want {
+							lo, hi = min(lo, a.first), max(hi, a.last)
+						}
+						since, until := lo+(hi-lo)/3, lo+2*(hi-lo)/3
+						in := gitAuthorsIn(t, w, c, p, since, until, false)
+						var got sourcev1.ListAuthorsResponse
+						f.rest(t, "/v1/source/authors", url.Values{"commit": {c}, "path": {p},
+							"since": {time.Unix(since, 0).UTC().Format(time.RFC3339)}, "until": {time.Unix(until, 0).UTC().Format(time.RFC3339)}}, &got)
+						var rows, wantRows []string
+						for _, a := range got.GetAuthors() {
+							rows = append(rows, fmt.Sprintf("%s|%s|%d|%d|%d", a.GetName(), a.GetEmail(), a.GetCommits(), a.GetFirstTime().GetSeconds(), a.GetLastTime().GetSeconds()))
+						}
+						for _, a := range in {
+							wantRows = append(wantRows, fmt.Sprintf("%s|%s|%d|%d|%d", a.name, a.email, a.n, a.first, a.last))
+						}
+						if !slices.Equal(rows, wantRows) || len(in) == len(want) && in[0].n == want[0].n {
+							t.Errorf("ListAuthors %q in [%d, %d):\n%q\nwant\n%q", p, since, until, rows, wantRows)
+						}
+					}
 
 					// GetUpkeep three months after the first commit of the path, inside the
 					// fixture's half year: only the changes authored by then count, one
@@ -243,7 +265,7 @@ func TestWorkbenchMatchGit(t *testing.T) {
 						first = cmp.Or(min(first, a.first), a.first)
 					}
 					asOf := time.Unix(first, 0).UTC().AddDate(0, 3, 0)
-					upto := gitAuthorsUntil(t, w, c, p, asOf.Unix(), true)
+					upto := gitAuthorsIn(t, w, c, p, -1<<62, asOf.Unix()+1, true)
 					commitsIn := func(as []gitAuthor) (n int) {
 						for _, a := range as {
 							n += a.n

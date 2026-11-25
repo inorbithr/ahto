@@ -175,22 +175,22 @@ ORDER BY tp.commits DESC, tp.path`
 // --no-merges --full-history counts them: the most commits first, with the author times of
 // their first and last such commit.
 func (r *Repo) Authors(ctx context.Context, commit git.OID, path string) ([]Owner, error) {
-	return r.authorsIn(ctx, commit, path, Range{})
+	return r.AuthorsIn(ctx, commit, path, Range{})
 }
 
 // Upkeep is the Upkeep of path at asOf from the history up to commit, as Authors. Only
 // the changes authored at or before asOf count, so an asOf before the commit sees the path
 // as it was then.
 func (r *Repo) Upkeep(ctx context.Context, commit git.OID, path string, asOf time.Time) (Upkeep, error) {
-	authors, err := r.authorsIn(ctx, commit, path, Range{Until: time.Unix(asOf.Unix()+1, 0)})
+	authors, err := r.AuthorsIn(ctx, commit, path, Range{Until: time.Unix(asOf.Unix()+1, 0)})
 	if err != nil {
 		return Upkeep{}, err
 	}
 	return UpkeepOf(authors, asOf), nil
 }
 
-// authorsIn is Authors with only the commits whose author time is in rg.
-func (r *Repo) authorsIn(ctx context.Context, commit git.OID, path string, rg Range) ([]Owner, error) {
+// AuthorsIn is Authors with only the commits whose author time is in rg.
+func (r *Repo) AuthorsIn(ctx context.Context, commit git.OID, path string, rg Range) ([]Owner, error) {
 	path, err := cleanPath(path)
 	if err != nil {
 		return nil, err

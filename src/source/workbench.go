@@ -88,7 +88,11 @@ func (s *Server) ListAuthors(ctx context.Context, req *sourcev1.ListAuthorsReque
 		if err != nil {
 			return nil, err
 		}
-		authors, err := r.Authors(ctx, commit, req.GetPath())
+		rg, err := rangeArg(req.GetSince(), req.GetUntil())
+		if err != nil {
+			return nil, err
+		}
+		authors, err := r.AuthorsIn(ctx, commit, req.GetPath(), rg)
 		if err != nil {
 			return nil, err
 		}
