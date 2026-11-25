@@ -6,6 +6,7 @@ import { cn } from "@inorbithr/ui/frame/cn";
 import { Keys } from "@inorbithr/ui/frame/context-menu";
 import { Check, Copy, X } from "lucide-react";
 import { hintParts, initials } from "./format.ts";
+import { isStaleBuild } from "./new-build.ts";
 import type { MoreState } from "./paging.ts";
 import { Component, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ErrorInfo, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 
@@ -459,6 +460,20 @@ export class PageBoundary extends Component<{ children: ReactNode; at?: string }
   render() {
     const { err } = this.state;
     if (!err) return this.props.children;
+    if (isStaleBuild(err))
+      return (
+        <div role="alert" className="mx-auto w-full max-w-xl px-6 py-10">
+          <div className="border-border bg-card rounded-xl border p-5">
+            <div className="text-foreground text-[14px] font-medium">ahto was updated</div>
+            <p className="text-muted-foreground mt-1 text-[12.5px]">
+              A new version went out after this tab opened. Reload to get it; you stay on this page.
+            </p>
+            <button type="button" className={cn(outlineButton, "mt-3")} onClick={() => location.reload()}>
+              Reload
+            </button>
+          </div>
+        </div>
+      );
     return (
       <div role="alert" className="mx-auto w-full max-w-xl px-6 py-10">
         <div className="border-border bg-card rounded-xl border p-5">
