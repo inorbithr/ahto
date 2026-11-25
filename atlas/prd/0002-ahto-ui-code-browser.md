@@ -3601,3 +3601,12 @@ move into Settings.
     - A production build served locally, with a simulated deploy under an open tab (chunks renamed, old ones gone), then the history route:
       - main 718dbb1 showed the owner's error;
       - with the fix the tab reloaded once, into the new build, on the same route, with no page errors.
+- 2026-11-25, chunk 66 (owner, on the local Query page showing "1 in the lake", only `fp_chain`: "it had much much more in the past, now all of that is gone"). The engine's lazy views (91ac13b) took the lake's tables out of `information_schema`, which the page read. Study 0012 has the cause and the evidence.
+  - **Schema from GetSchema.**
+    - `source.ts` `getSchema()` calls `GET /v1/source/schema`.
+    - `query-data.ts` `schemaOf()` reads its JSON in the lake's order. It skips anything not in that shape and still drops `*_email` and `*_raw` columns.
+    - `SCHEMA_SQL` is gone.
+    - The Tables panel's column tooltips show each column's description.
+  - **Tested.**
+    - tsc 0; 252/252 UI tests (the schema tests now feed GetSchema's shape, plus a new test for answers in the wrong shape).
+    - Headless Chrome on :8091 against the local lake: "34 in the lake", the starter questions are back, and no emails show (1440 and 390, dark and light).

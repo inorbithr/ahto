@@ -2,30 +2,38 @@
 // A Design is what the visual builder holds: FROM, joins, the picked columns, filters, sorts and a limit. toSql
 // writes it as SQL, explain says each clause in one plain line, and parseSql reads back the SQL the builder writes
 // (and simple hand edits in the same shape), so the editor and the builder stay in step; anything else is
-// "edited by hand" (parseSql answers null). The schema comes from the lake itself (information_schema through
-// RunQuery), never a list kept here. Pure: no React, no fetch, so node --test runs it.
+// "edited by hand" (parseSql answers null). The schema comes from the lake itself (GetSchema,
+// GET /v1/source/schema), never a list kept here. Not information_schema: since the engine's lazy views (91ac13b,
+// 2026-11-25) the lake's tables are not in DuckDB's catalog, which then lists only fp_chain. Pure: no React, no
+// fetch, so node --test runs it.
 
-export type Column = { name: string; type: string };
+export type Column = { name: string; type: string; description?: string };
 export type Table = { name: string; columns: Column[] };
 export type Schema = Table[];
-
-/** The lake's tables and columns, read through RunQuery. One statement, so RunQuery takes it. */
-export const SCHEMA_SQL =
-  "SELECT table_name, column_name, data_type FROM information_schema.columns ORDER BY table_name, ordinal_position";
 
 /** Columns that hold a person's email, or the raw header bytes that carry it. The site never shows them. */
 export const isPrivate = (column: string) => /(^|_)email$|_raw$/.test(column);
 
-/** The schema from SCHEMA_SQL's rows, without the private columns. */
-export function schemaOf(rows: readonly (readonly unknown[])[]): Schema {
-  const by = new Map<string, Column[]>();
-  for (const [t, c, ty] of rows) {
-    if (typeof t !== "string" || typeof c !== "string" || isPrivate(c)) continue;
-    const cols = by.get(t) ?? [];
-    cols.push({ name: c, type: String(ty ?? "") });
-    by.set(t, cols);
+const str = (v: unknown) => (typeof v === "string" ? v : "");
+const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+
+/** The schema from GetSchema's JSON ({tables: [{name, columns: [{name, type, description}]}]}), in the lake's
+ *  order, without the private columns. Anything not in that shape is skipped. */
+export function schemaOf(answer: unknown): Schema {
+  const out: Schema = [];
+  for (const t of list((answer as { tables?: unknown } | null)?.tables)) {
+    const name = str((t as { name?: unknown }).name);
+    if (!name) continue;
+    const columns: Column[] = [];
+    for (const c of list((t as { columns?: unknown }).columns)) {
+      const col = c as { name?: unknown; type?: unknown; description?: unknown };
+      const n = str(col.name);
+      if (!n || isPrivate(n)) continue;
+      columns.push({ name: n, type: str(col.type), ...(str(col.description) ? { description: str(col.description) } : {}) });
+    }
+    out.push({ name, columns });
   }
-  return [...by].map(([name, columns]) => ({ name, columns }));
+  return out;
 }
 
 const EMAIL = /[^\s<>()"',;:@]+@[^\s<>()"',;:@]+\.[a-z]{2,}/gi;

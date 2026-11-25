@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EMPTY, STARTERS, explain, fits, joinsFor, maskRows, outputNames, parseSql, schemaOf, settle, toSql, withFilter, withGroup, withPick, withSort, withTable, withoutTable, type Design } from "../src/query-data.ts";
 
-// The shape information_schema answers for a few of the lake's tables.
+// A few of the lake's tables as [table, column, type]; asJson gives them GetSchema's shape.
 const rows = [
   ["commits", "commit_oid", "VARCHAR"],
   ["commits", "tree_oid", "VARCHAR"],
@@ -26,12 +26,27 @@ const rows = [
   ["symbols", "exported", "BOOLEAN"],
   ["languages", "language", "VARCHAR"],
 ];
-const s = schemaOf(rows);
+/** GET /v1/source/schema's JSON for [table, column, type] rows, tables in first-seen order. */
+const asJson = (rs: string[][]) => {
+  const by = new Map<string, { name: string; type: string; description: string }[]>();
+  for (const [t, c, ty] of rs) by.set(t, [...(by.get(t) ?? []), { name: c, type: ty, description: `${c} of ${t}` }]);
+  return { tables: [...by].map(([name, columns]) => ({ name, columns })) };
+};
+const s = schemaOf(asJson(rows));
 
-test("schemaOf groups by table and drops the private columns", () => {
+test("schemaOf reads GetSchema's tables in order, keeps descriptions and drops the private columns", () => {
   const c = s.find((t) => t.name === "commits")!;
   assert.deepEqual(c.columns.map((x) => x.name), ["commit_oid", "tree_oid", "author_name", "author_ts", "message"]);
-  assert.equal(s.length, 7);
+  assert.equal(c.columns[0].description, "commit_oid of commits");
+  assert.deepEqual(s.map((t) => t.name), ["commits", "changes", "file_versions", "blobs", "path_changes", "symbols", "languages"]);
+});
+
+test("schemaOf skips what is not GetSchema's shape", () => {
+  assert.deepEqual(schemaOf(null), []);
+  assert.deepEqual(schemaOf({ columns: ["table_name"], rows: [["fp_chain", "chain", "BIGINT"]] }), []);
+  assert.deepEqual(schemaOf({ tables: [{ name: "" }, { name: "t", columns: [{ name: 3 }, { name: "a", type: "INT" }] }] }), [
+    { name: "t", columns: [{ name: "a", type: "INT" }] },
+  ]);
 });
 
 test("maskRows hides private columns and emails inside text", () => {
@@ -79,7 +94,7 @@ test("toSql: joins qualify names; filters write the right literal per kind", () 
 });
 
 test("every starter fits the schema it was written for and reads back to itself", () => {
-  const all = schemaOf([...rows, ["symbols", "x", "INT"]]);
+  const all = schemaOf(asJson([...rows, ["symbols", "x", "INT"]]));
   for (const st of STARTERS) {
     assert.ok(fits(st.design, all), st.title);
     assert.deepEqual(parseSql(toSql(st.design, all), all), st.design, st.title);
