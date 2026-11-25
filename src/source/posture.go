@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -54,6 +55,91 @@ func (x *Security) analyse(ctx context.Context, repo, rev string) (*analysis, in
 	return a, st.seq, nil
 }
 
+// codeScan is the code scan of repo at commit (query.Repo.ScanCode), kept in the state's
+// cache as the analysis is. emit, when not nil, gets each finding as it is found, or each
+// one kept when the scan is cached. cachedOnly returns the kept scan, nil when there is
+// none, and scans nothing.
+func (x *Security) codeScan(ctx context.Context, repo string, commit git.OID, cachedOnly bool, emit func(query.Finding) error) (*query.CodeScan, error) {
+	st, release, err := x.s.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	r, err := st.repo(repo)
+	if err != nil {
+		return nil, err
+	}
+	key := "security.code\x00" + r.Row.RepoID + "\x00" + string(commit)
+	if v, ok := st.cache.get(key); ok {
+		cs := v.(*query.CodeScan)
+		for _, f := range cs.Findings {
+			if emit == nil {
+				break
+			}
+			if err := emit(f); err != nil {
+				return nil, err
+			}
+		}
+		return cs, nil
+	}
+	if cachedOnly {
+		return nil, nil
+	}
+	cs, err := r.ScanCode(ctx, commit, func(oid git.OID) ([]byte, error) { return x.s.blob(ctx, repo, oid) }, emit)
+	if err != nil {
+		return nil, grpcError(err)
+	}
+	st.cache.add(key, cs)
+	return cs, nil
+}
+
+// codeMsg is what a code scan read, nil when none ran.
+func codeMsg(cs *query.CodeScan) *securityv1.CodeScan {
+	if cs == nil {
+		return nil
+	}
+	return &securityv1.CodeScan{Files: int64(cs.Files), Skipped: int64(cs.Skipped), Bytes: cs.Bytes, Truncated: cs.Truncated}
+}
+
+// StreamFindings sends the findings ListFindings lists, as they are found: the advisory
+// findings first, then each code finding while the files are scanned (or at once from the
+// cache), then a last message with the commit and what the scan read.
+func (x *Security) StreamFindings(req *securityv1.StreamFindingsRequest, stream grpc.ServerStreamingServer[securityv1.StreamFindingsResponse]) error {
+	ctx := stream.Context()
+	ff, err := findingFilter(&securityv1.ListFindingsRequest{SeverityMin: req.GetSeverityMin(), KevOnly: req.GetKevOnly(),
+		FixableOnly: req.GetFixableOnly(), DirectOnly: req.GetDirectOnly(), Query: req.GetQuery(), Kinds: req.GetKinds()})
+	if err != nil {
+		return err
+	}
+	a, _, err := x.analyse(ctx, req.GetRepo(), req.GetCommit())
+	if err != nil {
+		return err
+	}
+	var sent int64
+	send := func(f *query.Finding, phase string) error {
+		if !ff.Keep(f) || !ff.KeepKind(f) || (req.GetEcosystem() != "" && !strings.EqualFold(req.GetEcosystem(), f.Ecosystem)) {
+			return nil
+		}
+		sent++
+		return stream.Send(&securityv1.StreamFindingsResponse{Finding: findingMsg(f), Phase: phase, Sent: sent})
+	}
+	for i := range a.Findings {
+		if err := send(&a.Findings[i], "advisories"); err != nil {
+			return err
+		}
+	}
+	last := &securityv1.StreamFindingsResponse{Phase: "done", Repo: a.repo, Commit: string(a.Commit)}
+	if query.WantsCode(ff.Kinds) {
+		cs, err := x.codeScan(ctx, req.GetRepo(), a.Commit, false, func(f query.Finding) error { return send(&f, "code") })
+		if err != nil {
+			return err
+		}
+		last.Code = codeMsg(cs)
+	}
+	last.Sent = sent
+	return stream.Send(last)
+}
+
 // grades maps query.Analysis.Grade to the enum.
 var grades = map[string]securityv1.Grade{"A": securityv1.Grade_GRADE_A, "B": securityv1.Grade_GRADE_B,
 	"C": securityv1.Grade_GRADE_C, "D": securityv1.Grade_GRADE_D, "E": securityv1.Grade_GRADE_E, "F": securityv1.Grade_GRADE_F}
@@ -64,7 +150,12 @@ func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureReq
 	if err != nil {
 		return nil, err
 	}
-	out := &securityv1.GetPostureResponse{Repo: a.repo, Commit: string(a.Commit), Findings: int64(len(a.Findings)),
+	cs, err := x.codeScan(ctx, req.GetRepo(), a.Commit, false, nil)
+	if err != nil {
+		return nil, err
+	}
+	a = &analysis{Analysis: a.WithCode(cs), repo: a.repo}
+	out := &securityv1.GetPostureResponse{Code: codeMsg(cs), Repo: a.repo, Commit: string(a.Commit), Findings: int64(len(a.Findings)),
 		ManifestsTruncated: a.Truncated, ManifestSeq: seq}
 	g, reason := a.Grade()
 	out.Grade, out.GradeReason = grades[g], reason
@@ -78,7 +169,9 @@ func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureReq
 	for _, f := range a.Findings {
 		bySev[f.Severity]++
 		byKind[f.Kind]++
-		ids[f.ID] = true
+		if f.ID != "" {
+			ids[f.ID] = true
+		}
 		if f.KEV {
 			out.Kev++
 		}
@@ -161,6 +254,13 @@ func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFinding
 	if err != nil {
 		return nil, err
 	}
+	// The code scan reads every file: it runs when a code kind is asked, and otherwise counts
+	// in the kind facets only when it is already done.
+	cs, err := x.codeScan(ctx, req.GetRepo(), a.Commit, !query.WantsCode(ff.Kinds), nil)
+	if err != nil {
+		return nil, err
+	}
+	a = &analysis{Analysis: a.WithCode(cs), repo: a.repo}
 	out := &securityv1.ListFindingsResponse{Repo: a.repo, Commit: string(a.Commit), ManifestSeq: seq}
 	bySev, byEco, byKind := map[string]int64{}, map[string]int64{}, map[string]int64{}
 	var match []query.Finding
@@ -169,7 +269,7 @@ func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFinding
 			continue
 		}
 		ecoOK := req.GetEcosystem() == "" || strings.EqualFold(req.GetEcosystem(), f.Ecosystem)
-		if ff.KeepKind(&f) {
+		if ff.KeepKind(&f) && f.Ecosystem != "" { // a code finding has none
 			byEco[f.Ecosystem]++
 		}
 		if ecoOK {
@@ -220,23 +320,17 @@ func findingFilter(req *securityv1.ListFindingsRequest) (query.FindingFilter, er
 	return ff, nil
 }
 
-// findingMsg is a finding as the API sends it. Its id is stable for the same flaw and
-// place, so a reader can track it across commits.
+// findingMsg is a finding as the API sends it, its id from query.Finding.Key.
 func findingMsg(f *query.Finding) *securityv1.Finding {
-	m := &securityv1.Finding{Kind: f.Kind, Also: f.Also, Ecosystem: f.Ecosystem, Package: f.Package,
+	m := &securityv1.Finding{Id: f.Key(), Kind: f.Kind, Also: f.Also, Ecosystem: f.Ecosystem, Package: f.Package,
 		Version: f.Version, Paths: f.Paths, Direct: f.Direct, FixedVersion: f.Fixed, Rule: f.Rule,
-		IntroducedCommit: f.Introduced, FixedCommits: f.FixedCommits}
+		IntroducedCommit: f.Introduced, FixedCommits: f.FixedCommits, Severity: severityEnum(f.Severity),
+		Path: f.Path, Line: int32(f.Line), RuleId: f.RuleID, Cwe: f.CWE, Title: f.Title, Fingerprint: f.Fingerprint}
 	if f.ID != "" {
 		m.Advisory = advisoryMsg(&f.Advisory)
 	}
-	switch f.Kind {
-	case query.KindCommit:
-		m.Id = f.Kind + ":" + f.ID
-		if len(f.FixedCommits) > 0 {
-			m.FixedCommit = f.FixedCommits[0]
-		}
-	default:
-		m.Id = f.Kind + ":" + f.ID + ":" + f.Ecosystem + ":" + f.Package + "@" + f.Version
+	if f.Kind == query.KindCommit && len(f.FixedCommits) > 0 {
+		m.FixedCommit = f.FixedCommits[0]
 	}
 	return m
 }

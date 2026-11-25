@@ -22,6 +22,7 @@ type Analysis struct {
 	Packages  []*Package // by ecosystem, name and version
 	Findings  []Finding  // riskiest first
 	Exposure  []Exposure // per ecosystem the manifests use
+	Code      *CodeScan  // the code scan whose findings are among Findings; nil when none ran
 }
 
 // ManifestStatus is one manifest or lockfile read: how many packages it gave, or why none.
@@ -146,16 +147,23 @@ func (r *Repo) Analyse(ctx context.Context, commit git.OID, read func(git.OID) (
 
 // Grade is the safety level from the worst finding: F when one is known exploited (CISA
 // KEV), then E to B by severity (critical, high, medium, the rest), A when there is none.
-// The reason says it in words.
+// The reason says it in words. A dangerous call is listed but not graded: it is a call that
+// is often a flaw, not a flaw found, and most large C projects call strcpy somewhere.
 func (a *Analysis) Grade() (grade, reason string) {
-	if len(a.Findings) == 0 {
+	var graded []Finding
+	for _, f := range a.Findings {
+		if f.Kind != KindDangerous {
+			graded = append(graded, f)
+		}
+	}
+	if len(graded) == 0 {
 		if len(a.Manifests) == 0 {
 			return "A", "no manifest or lockfile at this commit, so no package to check"
 		}
 		return "A", "no known vulnerable version among " + strconv.Itoa(len(a.Packages)) + " packages"
 	}
 	kev, worst := 0, ""
-	for _, f := range a.Findings {
+	for _, f := range graded {
 		if f.KEV {
 			kev++
 		}
@@ -163,7 +171,7 @@ func (a *Analysis) Grade() (grade, reason string) {
 			worst = f.Severity
 		}
 	}
-	n := strconv.Itoa(len(a.Findings))
+	n := strconv.Itoa(len(graded))
 	switch {
 	case kev > 0:
 		return "F", strconv.Itoa(kev) + " of " + n + " findings are known exploited (CISA KEV)"
@@ -194,6 +202,22 @@ func (ff FindingFilter) KeepKind(f *Finding) bool {
 
 // Fixable says whether a fix is known: a fixed version, or a fixed commit.
 func (f *Finding) Fixable() bool { return f.Fixed != "" || len(f.FixedCommits) > 0 }
+
+// Key is the finding's id as the API and the CLI show it, stable for the same flaw and
+// place so a reader can track it across commits: the advisory and package, the advisory
+// alone for a commit, the rule, path and line for a secret or a call (a secret's
+// fingerprint also follows it when its line moves), the rule and path for a file.
+func (f *Finding) Key() string {
+	switch f.Kind {
+	case KindSecret, KindDangerous:
+		return f.Kind + ":" + f.RuleID + ":" + f.Path + ":" + strconv.Itoa(f.Line)
+	case KindSensitive:
+		return f.Kind + ":" + f.RuleID + ":" + f.Path
+	case KindCommit:
+		return f.Kind + ":" + f.ID
+	}
+	return f.Kind + ":" + f.ID + ":" + f.Ecosystem + ":" + f.Package + "@" + f.Version
+}
 
 // Keep says whether f passes.
 func (ff FindingFilter) Keep(f *Finding) bool {

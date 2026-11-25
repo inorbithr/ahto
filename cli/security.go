@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"encoding/csv"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -68,12 +70,14 @@ func SecurityCommand() *ucli.Command {
 				Action: securityDeps,
 			},
 			{
-				Name: "findings", Usage: "the advisories that affect a repository at a commit, by its packages and by its commits, riskiest first", ArgsUsage: "[words]",
+				Name: "findings", Usage: "what puts a repository at risk at a commit, riskiest first: advisories by its packages and commits, " +
+					"secrets, dangerous calls and sensitive files in its code", ArgsUsage: "[words]",
 				Flags: []ucli.Flag{repoFlag(), atFlag(), outputFlag(),
 					&ucli.StringFlag{Name: "severity", Usage: "this severity and above: " + strings.Join(query.Severities, ", ")},
 					&ucli.BoolFlag{Name: "kev", Usage: "only CVEs in CISA's Known Exploited Vulnerabilities catalog"},
 					&ucli.BoolFlag{Name: "fixable", Usage: "only findings with a known fix: a fixed version or a fixed commit"},
 					&ucli.StringSliceFlag{Name: "kind", Usage: "only this kind of finding: " + strings.Join(query.Kinds, ", ") + "; repeat for more"},
+					&ucli.BoolFlag{Name: "stream", Usage: "print each finding as it is found, the advisories' then the code scan's; json prints one per line"},
 				},
 				Action: securityFindings,
 			},
@@ -209,8 +213,13 @@ func atFlag() ucli.Flag {
 	return &ucli.StringFlag{Name: "at", Usage: "HEAD, a ref of the last snapshot or a commit or tag id; default as for files"}
 }
 
-// analyse opens --repo and reads its packages and findings at --at.
-func analyse(ctx context.Context, cmd *ucli.Command, f func(*scope, *query.Analysis) error) error {
+// scanFunc scans the analysed commit's files for code signals (query.ScanCode), giving
+// each finding to emit, when not nil, as it is found.
+type scanFunc func(emit func(query.Finding) error) (*query.CodeScan, error)
+
+// analyse opens --repo and reads its packages and findings at --at; f may also scan the
+// commit's files with scan.
+func analyse(ctx context.Context, cmd *ucli.Command, f func(*scope, *query.Analysis, scanFunc) error) error {
 	s, err := openScope(ctx, cmd)
 	if err != nil {
 		return err
@@ -220,11 +229,14 @@ func analyse(ctx context.Context, cmd *ucli.Command, f func(*scope, *query.Analy
 	if err != nil {
 		return err
 	}
-	a, err := s.repo.Analyse(ctx, commit, func(oid git.OID) ([]byte, error) { return s.blob(ctx, string(oid)) })
+	read := func(oid git.OID) ([]byte, error) { return s.blob(ctx, string(oid)) }
+	a, err := s.repo.Analyse(ctx, commit, read)
 	if err != nil {
 		return err
 	}
-	return f(s, a)
+	return f(s, a, func(emit func(query.Finding) error) (*query.CodeScan, error) {
+		return s.repo.ScanCode(ctx, commit, read, emit)
+	})
 }
 
 type postureDoc struct {
@@ -242,11 +254,17 @@ type postureDoc struct {
 	Manifests  []query.ManifestStatus `json:"manifests"`
 	Truncated  bool                   `json:"manifests_truncated"`
 	Exposure   []query.Exposure       `json:"exposure"`
+	Code       *query.CodeScan        `json:"code"`
 }
 
 func securityPosture(ctx context.Context, cmd *ucli.Command) error {
-	return analyse(ctx, cmd, func(s *scope, a *query.Analysis) error {
-		d := postureDoc{Repo: s.repo.Row.DisplayName, Commit: string(a.Commit), Findings: len(a.Findings),
+	return analyse(ctx, cmd, func(s *scope, a *query.Analysis, scan scanFunc) error {
+		cs, err := scan(nil)
+		if err != nil {
+			return err
+		}
+		a = a.WithCode(cs)
+		d := postureDoc{Repo: s.repo.Row.DisplayName, Commit: string(a.Commit), Findings: len(a.Findings), Code: cs,
 			BySeverity: map[string]int{}, ByKind: map[string]int{}, Packages: len(a.Packages), Manifests: a.Manifests, Truncated: a.Truncated,
 			Exposure: a.Exposure}
 		d.Grade, d.Reason = a.Grade()
@@ -288,6 +306,11 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 		}
 		add("kinds", strings.Join(kinds, ", "))
 		add("packages", strconv.Itoa(d.Packages)+", direct "+strconv.Itoa(d.Direct))
+		code := strconv.Itoa(cs.Files) + " files read (" + strconv.FormatInt(cs.Bytes, 10) + " bytes), " + strconv.Itoa(cs.Skipped) + " skipped"
+		if cs.Truncated {
+			code += ", stopped at a bound: more not read"
+		}
+		add("code", code)
 		for _, m := range a.Manifests {
 			v := m.Ecosystem + " " + m.Path + ": " + strconv.Itoa(m.Dependencies) + " packages"
 			if m.Error != "" {
@@ -308,7 +331,7 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 
 func securityDeps(ctx context.Context, cmd *ucli.Command) error {
 	words := cmd.Args().Slice()
-	return analyse(ctx, cmd, func(_ *scope, a *query.Analysis) error {
+	return analyse(ctx, cmd, func(_ *scope, a *query.Analysis, _ scanFunc) error {
 		var rows []*query.Package
 		t := table{header: []string{"ECOSYSTEM", "NAME", "VERSION", "DIRECT", "FINDINGS", "WORST", "KEV", "PATHS"}}
 		for _, p := range a.Packages {
@@ -336,26 +359,109 @@ func securityFindings(ctx context.Context, cmd *ucli.Command) error {
 	if ff.SeverityMin != "" && !slices.Contains(query.Severities, ff.SeverityMin) {
 		return fmt.Errorf("--severity %q is not one of %s", ff.SeverityMin, strings.Join(query.Severities, ", "))
 	}
-	return analyse(ctx, cmd, func(_ *scope, a *query.Analysis) error {
+	return analyse(ctx, cmd, func(_ *scope, a *query.Analysis, scan scanFunc) error {
+		if cmd.Bool("stream") {
+			return streamFindings(cmd, a, scan, ff)
+		}
+		if query.WantsCode(ff.Kinds) {
+			cs, err := scan(nil)
+			if err != nil {
+				return err
+			}
+			a = a.WithCode(cs)
+		}
 		var rows []query.Finding
-		t := table{header: []string{"ID", "SEVERITY", "EPSS", "KEV", "PACKAGE", "VERSION", "FIXED", "DIRECT", "SUMMARY"}}
+		t := table{header: findingHeader}
 		for _, f := range a.Findings {
 			if !ff.Keep(&f) || !ff.KeepKind(&f) {
 				continue
 			}
 			rows = append(rows, f)
-			pkg, version, fixed := f.Ecosystem+" "+f.Package, f.Version, f.Fixed
-			if f.Kind == query.KindCommit { // the range's commits, short
-				pkg, version, fixed = strings.TrimSpace(f.Ecosystem+" "+f.Package), "since "+short(f.Introduced), ""
-				if len(f.FixedCommits) > 0 {
-					fixed = short(f.FixedCommits[0])
-				}
-			}
-			t.rows = append(t.rows, []string{f.ID, f.Severity, optNum(f.EPSS, 3), yes(f.KEV), pkg,
-				version, fixed, yes(f.Direct), clip(f.Summary, 60)})
+			t.rows = append(t.rows, findingRow(&f))
 		}
 		return printRecords(cmd, rows, rows, t)
 	})
+}
+
+// findingHeader and findingRow are a finding as a table row: an advisory's id, package and
+// versions; a code signal's rule, path:line and CWE.
+var findingHeader = []string{"ID", "SEVERITY", "EPSS", "KEV", "WHERE", "VERSION/CWE", "FIXED", "DIRECT", "SUMMARY"}
+
+func findingRow(f *query.Finding) []string {
+	id, where, version, fixed, summary := f.ID, f.Ecosystem+" "+f.Package, f.Version, f.Fixed, f.Summary
+	switch f.Kind {
+	case query.KindCommit: // the range's commits, short
+		where, version, fixed = strings.TrimSpace(f.Ecosystem+" "+f.Package), "since "+short(f.Introduced), ""
+		if len(f.FixedCommits) > 0 {
+			fixed = short(f.FixedCommits[0])
+		}
+	case query.KindSecret, query.KindDangerous, query.KindSensitive:
+		id, where, version, summary = f.RuleID, f.Path, f.CWE, f.Title
+		if f.Line > 0 {
+			where += ":" + strconv.Itoa(f.Line)
+		}
+	}
+	return []string{id, f.Severity, optNum(f.EPSS, 3), yes(f.KEV), where, version, fixed, yes(f.Direct), clip(summary, 60)}
+}
+
+// streamFindings prints each finding as it is found, as StreamFindings sends them: the
+// advisories' first, then the code scan's. json and jsonl print one finding per line;
+// text prints unaligned rows, then what the scan read.
+func streamFindings(cmd *ucli.Command, a *query.Analysis, scan scanFunc, ff query.FindingFilter) error {
+	w := cmd.Root().Writer
+	format := cmd.String("output")
+	enc, cw := json.NewEncoder(w), csv.NewWriter(w)
+	n := 0
+	out := func(f query.Finding) error {
+		if !ff.Keep(&f) || !ff.KeepKind(&f) {
+			return nil
+		}
+		n++
+		switch format {
+		case "json", "jsonl":
+			return enc.Encode(f)
+		case "csv":
+			_ = cw.Write(findingRow(&f))
+			cw.Flush()
+			return cw.Error()
+		}
+		row := findingRow(&f)
+		for i, c := range row {
+			if c == "" {
+				row[i] = "-"
+			}
+		}
+		_, err := fmt.Fprintln(w, strings.Join(row, "  "))
+		return err
+	}
+	switch format {
+	case "csv":
+		_ = cw.Write(findingHeader)
+	case "text":
+		_, _ = fmt.Fprintln(w, strings.Join(findingHeader, "  "))
+	}
+	for _, f := range a.Findings {
+		if err := out(f); err != nil {
+			return err
+		}
+	}
+	if !query.WantsCode(ff.Kinds) {
+		cw.Flush()
+		return cw.Error()
+	}
+	cs, err := scan(out)
+	if err != nil {
+		return err
+	}
+	cw.Flush()
+	if format == "text" {
+		more := ""
+		if cs.Truncated {
+			more = ", stopped at a bound: more not read"
+		}
+		_, err = fmt.Fprintf(w, "%d findings; code: %d files read, %d skipped%s\n", n, cs.Files, cs.Skipped, more)
+	}
+	return err
 }
 
 func optNum(v *float64, prec int) string {

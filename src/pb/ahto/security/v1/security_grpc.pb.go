@@ -37,6 +37,7 @@ const (
 	SecurityService_GetPosture_FullMethodName       = "/ahto.security.v1.SecurityService/GetPosture"
 	SecurityService_ListDependencies_FullMethodName = "/ahto.security.v1.SecurityService/ListDependencies"
 	SecurityService_ListFindings_FullMethodName     = "/ahto.security.v1.SecurityService/ListFindings"
+	SecurityService_StreamFindings_FullMethodName   = "/ahto.security.v1.SecurityService/StreamFindings"
 )
 
 // SecurityServiceClient is the client API for SecurityService service.
@@ -65,6 +66,11 @@ type SecurityServiceClient interface {
 	// a version an advisory says is affected (vulnerable_dependency), or the commit itself
 	// inside an advisory's GIT range (vulnerable_commit).
 	ListFindings(ctx context.Context, in *ListFindingsRequest, opts ...grpc.CallOption) (*ListFindingsResponse, error)
+	// Sends the findings of a repository at a commit as they are found, with the filters of
+	// ListFindings: the advisory findings first, then the code findings as the files are
+	// scanned, then a last message with phase done and the counts. Over REST it is a
+	// server-sent event stream.
+	StreamFindings(ctx context.Context, in *StreamFindingsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamFindingsResponse], error)
 }
 
 type securityServiceClient struct {
@@ -154,6 +160,25 @@ func (c *securityServiceClient) ListFindings(ctx context.Context, in *ListFindin
 	return out, nil
 }
 
+func (c *securityServiceClient) StreamFindings(ctx context.Context, in *StreamFindingsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamFindingsResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &SecurityService_ServiceDesc.Streams[1], SecurityService_StreamFindings_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[StreamFindingsRequest, StreamFindingsResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type SecurityService_StreamFindingsClient = grpc.ServerStreamingClient[StreamFindingsResponse]
+
 // SecurityServiceServer is the server API for SecurityService service.
 // All implementations must embed UnimplementedSecurityServiceServer
 // for forward compatibility.
@@ -180,6 +205,11 @@ type SecurityServiceServer interface {
 	// a version an advisory says is affected (vulnerable_dependency), or the commit itself
 	// inside an advisory's GIT range (vulnerable_commit).
 	ListFindings(context.Context, *ListFindingsRequest) (*ListFindingsResponse, error)
+	// Sends the findings of a repository at a commit as they are found, with the filters of
+	// ListFindings: the advisory findings first, then the code findings as the files are
+	// scanned, then a last message with phase done and the counts. Over REST it is a
+	// server-sent event stream.
+	StreamFindings(*StreamFindingsRequest, grpc.ServerStreamingServer[StreamFindingsResponse]) error
 	mustEmbedUnimplementedSecurityServiceServer()
 }
 
@@ -210,6 +240,9 @@ func (UnimplementedSecurityServiceServer) ListDependencies(context.Context, *Lis
 }
 func (UnimplementedSecurityServiceServer) ListFindings(context.Context, *ListFindingsRequest) (*ListFindingsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListFindings not implemented")
+}
+func (UnimplementedSecurityServiceServer) StreamFindings(*StreamFindingsRequest, grpc.ServerStreamingServer[StreamFindingsResponse]) error {
+	return status.Error(codes.Unimplemented, "method StreamFindings not implemented")
 }
 func (UnimplementedSecurityServiceServer) mustEmbedUnimplementedSecurityServiceServer() {}
 func (UnimplementedSecurityServiceServer) testEmbeddedByValue()                         {}
@@ -351,6 +384,17 @@ func _SecurityService_ListFindings_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SecurityService_StreamFindings_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(StreamFindingsRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(SecurityServiceServer).StreamFindings(m, &grpc.GenericServerStream[StreamFindingsRequest, StreamFindingsResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type SecurityService_StreamFindingsServer = grpc.ServerStreamingServer[StreamFindingsResponse]
+
 // SecurityService_ServiceDesc is the grpc.ServiceDesc for SecurityService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -387,6 +431,11 @@ var SecurityService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "SyncAdvisories",
 			Handler:       _SecurityService_SyncAdvisories_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "StreamFindings",
+			Handler:       _SecurityService_StreamFindings_Handler,
 			ServerStreams: true,
 		},
 	},

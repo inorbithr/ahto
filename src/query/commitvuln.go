@@ -7,19 +7,27 @@ import (
 	"strings"
 
 	"github.com/0x19/ahto/src/git"
+	"github.com/0x19/ahto/src/secscan"
 )
 
 // Step C of atlas/rfc/0009: advisories whose affected ranges are commits (OSV GIT ranges),
 // matched against the commits a repository's chosen commit reaches.
 
-// The kinds of finding, in Finding.Kind.
+// The kinds of finding, in Finding.Kind: advisories that affect a dependency or the commit,
+// and the code signals of step D (src/secscan).
 const (
 	KindDependency = "vulnerable_dependency"
 	KindCommit     = "vulnerable_commit"
+	KindSecret     = secscan.KindSecret
+	KindDangerous  = secscan.KindDangerous
+	KindSensitive  = secscan.KindSensitive
 )
 
 // Kinds lists the kinds of finding.
-var Kinds = []string{KindDependency, KindCommit}
+var Kinds = []string{KindDependency, KindCommit, KindSecret, KindDangerous, KindSensitive}
+
+// CodeKinds are the kinds a code scan (ScanCode) finds.
+var CodeKinds = []string{KindSecret, KindDangerous, KindSensitive}
 
 // CheckKinds says which of kinds is not a kind of finding.
 func CheckKinds(kinds []string) error {

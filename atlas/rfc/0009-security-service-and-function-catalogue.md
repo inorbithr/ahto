@@ -236,6 +236,110 @@ Built in step C (2026-11-25): `vulnerable_commit` findings.
   `GET /v1/security/findings?repo=<linux repo id>&kinds=vulnerable_commit` twice (the first
   answer loads the commit graph and one reach set; the second is the cached analysis).
 
+Built in step D (2026-11-25): code findings and `StreamFindings`.
+
+- What was asked (coordinator brief, 2026-11-25): three new finding kinds read from the files
+  of the chosen commit: `secret` (AWS access key ids, GitHub tokens, private key PEM blocks,
+  Slack tokens, Google API keys, generic high-entropy assignments; a curated gitleaks-style
+  rule list with sources; never the value, only the rule, path, line and a hashed
+  fingerprint), `dangerous_call` (per language: Go, C, Rust, Python, JS/TS, each with a CWE and
+  a severity) and `sensitive_file` (.env, id_rsa, *.pem and the like). Files come through the
+  git and lake readers; binary, vendored and huge files are skipped; bytes are bounded; the scan
+  is cached per repository and commit. Plus `StreamFindings`, a server stream with the
+  `ListFindings` filters, SSE on REST, on every surface, and matching CLI flags.
+- Sources read (2026-11-25):
+  - gitleaks' rule set, https://raw.githubusercontent.com/gitleaks/gitleaks/master/config/gitleaks.toml
+    (MIT): the token prefixes and lengths of `aws-access-key-id` (AKIA, ASIA and the other
+    four-letter prefixes), `github-pat` (ghp_), `github-oauth` (gho_), `github-app-token`
+    (ghu_, ghs_), `github-fine-grained-pat` (github_pat_), the Slack bot, user, app and webhook
+    forms, `google-api-key` (AIza and 35 characters), the PEM private key header, and the
+    entropy idea behind `generic-secret`. Each rule in `src/secscan/secscan.go` names its source.
+  - Dangerous calls and their CWEs: gosec (G103 unsafe, G204 exec with a variable, G401, G501 and
+    G505 MD5 and SHA-1, G402 InsecureSkipVerify, G404 math/rand), bandit
+    (B102 exec, B301 pickle, B307 eval, B506 yaml.load, B602 subprocess with shell=True),
+    flawfinder (strcpy, strcat, sprintf, gets, system, popen), eslint-plugin-security
+    (eval, new Function, child_process.exec) and React's `react/no-danger`
+    (dangerouslySetInnerHTML), plus innerHTML assignment. Rust: `unsafe` blocks and
+    `mem::transmute`.
+- Rules (`src/secscan`): 12 secret rules (aws-access-key-id, github-pat, github-oauth,
+  github-app-token, github-fine-grained-pat, private-key, slack-bot-token, slack-user-token,
+  slack-app-token, slack-webhook-url, google-api-key, generic-secret in two forms) plus
+  npmrc-auth-token in `.npmrc` files, 24 dangerous-call rules (go-exec-variable, go-unsafe,
+  go-tls-insecure-skip-verify, go-weak-hash-md5, go-weak-hash-sha1, go-math-rand-secret,
+  c-strcpy, c-strcat, c-sprintf, c-gets, c-system, c-popen, rust-unsafe-block,
+  rust-transmute, py-eval, py-exec, py-pickle-load, py-subprocess-shell, py-yaml-load, js-eval,
+  js-new-function, js-child-process-exec, js-inner-html, js-dangerously-set-inner-html) and
+  the sensitive-file names (env-file, ssh-private-key, pem-file, pkcs12-file, java-keystore,
+  credentials-json, terraform-state, wp-config and the like). A test helper,
+  `src/secscan/secscantest`, builds the fake secrets at run time from parts, so no
+  secret-shaped string is in the repository, and `Leaks` checks any text for them.
+- Decided, and why:
+  - A secret is never returned or stored. A finding holds the rule, path, line, CWE (798 for
+    secrets) and `fingerprint` ("sha256:" and 16 hex digits of the rule, path and matched
+    text), which follows a secret when its line moves without saying what it is. The site is
+    public, so the value must not leave the scanner.
+  - `dangerous_call` is listed but not graded: it is a call that is often a flaw, not a flaw
+    found, and most large C projects call strcpy somewhere. Secrets and sensitive files are
+    graded (a critical secret gives E).
+  - Vendored files and assets are skipped and counted in `skipped`, with binary blobs, minified
+    files and files above 1 MiB. A finding in a test file (`filerole.Test`) is low: a fixture,
+    not a leak. Vendor and test come from `src/filerole`, the same rules the lake's `role`
+    column uses.
+  - Bounds: 1 MiB per file, 200,000 files, 2 GiB in all; `truncated` says a bound stopped the
+    scan. At most 50 hits per file.
+  - The scan result is cached per repository and commit beside the analysis, and dropped when
+    the lake's manifest changes. A stream of a cached scan replays the kept findings.
+  - `ListFindings` and `StreamFindings` scan only when a code kind is asked for (no kind
+    filter, or one of `secret`, `dangerous_call`, `sensitive_file`), so a kernel
+    `vulnerable_commit` list never reads the kernel's files. `GetPosture` always scans, since
+    the grade needs the secrets.
+  - Code findings are `direct` (they are in the repository's own code). Their id is
+    `kind:rule:path:line` (a file finding drops the line), from `query.Finding.Key`, which the
+    API and the CLI share.
+- API (Connect, gRPC, REST, MCP from the same proto):
+  - `Finding` gained `severity` (15, the finding's own, since a code finding has no
+    advisory), `path` (16), `line` (17), `rule_id` (18), `cwe` (19), `title` (20) and
+    `fingerprint` (21, secrets only).
+  - `CodeScan` (`files`, `skipped`, `bytes`, `truncated`); `GetPostureResponse.code` (17).
+  - `StreamFindings`, `GET /v1/security/findings/stream` (SSE), takes the `ListFindings`
+    filters. It sends the advisory findings first (phase `advisories`), then each code finding
+    as the scan finds it (phase `code`), then a last message (phase `done`) with the repo,
+    commit, the `CodeScan` and the number `sent`. An unknown kind is 400. MCP tool:
+    `security_stream_findings`.
+  - CLI: `ahto security findings --kind secret|dangerous_call|sensitive_file` (repeatable)
+    and `--stream` (rows as they are found; with `-o json` or `jsonl` one finding per line,
+    then a line with the counts in text). The table gained WHERE (path:line) and VERSION/CWE
+    columns; `ahto security posture` prints a `code` row (files read, bytes, skipped, and
+    whether a bound stopped it), and its JSON has `code`.
+- Proof:
+  - `src/source/codescan_test.go` (`TestCodeFindings`): a repository with a GitHub token and a
+    generic password in a Go file, a `.env`, a private key in `certs/server.pem`, an AWS key in
+    a `_test.go` file, a vendored Google key and an `exec.Command(name)`; over REST the eight
+    findings with their ids and severities (the test one low, the vendored one absent and
+    counted as skipped), the kind facet, the kind filter, a word in the path, posture grade E
+    with `code`, the SSE stream sending the same ids and its `done` message, and a stream of
+    advisory kinds that scans nothing. Every body is checked with `secscantest.Leaks`.
+  - `src/secscan/secscan_test.go`: every rule fires on its fake, the fingerprint never holds
+    the value, the per-file cap, and lines that look alike but are not secrets.
+  - `cli/security_test.go`: `findings --kind secret`, `--stream` as text and jsonl, posture
+    `code.files`, none printing the secret.
+  - The group `./src/source/ ./src/advisory/ ./src/query/ ./src/secscan/ ./cli/...` passes
+    (source 149 s, cli 31 s); gofmt and vet are clean.
+  - The ahto repository itself (186 commits, crawled into a scratch lake, at 9e0c573,
+    2026-11-25): `ahto security posture` in 4.3 s: grade B, 27 findings (2 high, 10 medium,
+    15 low; 1 secret, 26 dangerous calls), 537 files read (5,678,574 bytes), 4 skipped;
+    `findings --stream` in 5.5 s. The one secret is a generic password in
+    `src/git/login_test.go`, low as a test file. Worth a look: `go-tls-insecure-skip-verify`
+    (high) in `src/protocol/mqtt.go` and `src/protocol/ws.go`. 10 `go-unsafe` hits are in
+    generated `*.pb.go` files.
+- Known gaps: generated files are not told apart yet (the files query does not read
+  `is_generated`, so `*.pb.go` `unsafe` hits show, as low); test helpers outside `_test` files
+  (`gittest.go`, `functiontest.go`) are not downgraded; one rule may report a secret twice on
+  one line in rare forms; the first `GetPosture` on a large repository reads all its files
+  (bounded at 2 GiB), so it is slow once, then cached. Not measured here: the time on the Linux
+  lake; on the demo server, time `GET /v1/security/findings?repo=<linux repo id>&kinds=secret`
+  twice.
+
 ### D. Function catalogue
 
 - A function has a kind: `wasm` (uploaded, as today) or `builtin` (SQL defined in Go, shipped
@@ -353,3 +457,7 @@ prototype. Built in steps A to D in the order ahto-ui was given.
   `kinds` filter and facet, `by_kind` in posture, `ahto security findings --kind`.
 - 2026-11-25: function catalogue (D) built: 19 built-ins, search with facets, the uncapped
   Arrow route `/arrow/fn/v1/<name>`, and `ahto function list|call`.
+- 2026-11-25: step D of the SecurityService built: `secret`, `dangerous_call` and
+  `sensitive_file` findings from the files at the commit (no secret value ever returned),
+  `StreamFindings` (SSE on REST, MCP `security_stream_findings`), `code` in posture, and
+  `ahto security findings --stream`. Not deployed by this session.

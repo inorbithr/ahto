@@ -111,7 +111,7 @@ func TestCommitFindings(t *testing.T) {
 		x.GetAdvisory().GetSeverity() != securityv1.Severity_SEVERITY_CRITICAL {
 		t.Fatalf("finding = %v", x)
 	}
-	if k := fl.GetKinds(); len(k) != 2 || k[0].GetValue() != "vulnerable_dependency" || k[0].GetCount() != 0 ||
+	if k := fl.GetKinds(); len(k) != 5 || k[0].GetValue() != "vulnerable_dependency" || k[0].GetCount() != 0 ||
 		k[1].GetValue() != "vulnerable_commit" || k[1].GetCount() != 1 || fl.GetFixable() != 1 {
 		t.Fatalf("kinds = %v, fixable %d", k, fl.GetFixable())
 	}
@@ -137,7 +137,7 @@ func TestCommitFindings(t *testing.T) {
 
 	var p securityv1.GetPostureResponse
 	f.rest(t, "/v1/security/posture", url.Values{"repo": {repo}}, &p)
-	if p.GetGrade() != securityv1.Grade_GRADE_E || p.GetFindings() != 1 || p.GetFixable() != 1 || len(p.GetByKind()) != 2 ||
+	if p.GetGrade() != securityv1.Grade_GRADE_E || p.GetFindings() != 1 || p.GetFixable() != 1 || len(p.GetByKind()) != 5 ||
 		p.GetByKind()[1].GetCount() != 1 || p.GetAdvisories() != 1 {
 		t.Fatalf("posture = %v", &p)
 	}

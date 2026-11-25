@@ -1,0 +1,196 @@
+package query
+
+import (
+	"cmp"
+	"context"
+	"path"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/0x19/ahto/src/filerole"
+	"github.com/0x19/ahto/src/git"
+	"github.com/0x19/ahto/src/secscan"
+)
+
+// Step D of atlas/rfc/0009: the code signals of a commit's files (src/secscan): secrets,
+// dangerous calls and sensitive files.
+
+// The bounds of a code scan. A file above MaxCodeFileBytes is not read (generated code,
+// data, minified bundles); the scan stops at MaxCodeFiles files or MaxCodeBytes bytes read
+// and says it is Truncated. torvalds/linux at v6.12 is about 88,000 files and 1.4 GB.
+const (
+	MaxCodeFileBytes = 1 << 20
+	MaxCodeFiles     = 200_000
+	MaxCodeBytes     = 2 << 30
+)
+
+// CodeScan is what a scan of a commit's files found.
+type CodeScan struct {
+	Files     int       `json:"files"`     // read and scanned
+	Skipped   int       `json:"skipped"`   // not read: vendored, binary, an asset, minified or too big
+	Bytes     int64     `json:"bytes"`     // read
+	Truncated bool      `json:"truncated"` // a bound stopped the scan; some files were not read
+	Findings  []Finding `json:"-"`
+}
+
+// WantsCode says whether kinds (empty for all) asks for a kind the code scan finds.
+func WantsCode(kinds []string) bool {
+	return len(kinds) == 0 || slices.ContainsFunc(kinds, func(k string) bool { return slices.Contains(CodeKinds, k) })
+}
+
+// skipRead says whether a file is not worth reading for code signals: a vendored copy
+// (another project's code, scanned there), an asset, a minified bundle or a source map.
+func skipRead(p, role string) bool {
+	if role == filerole.Vendor || role == filerole.Asset {
+		return true
+	}
+	l := strings.ToLower(p)
+	return strings.HasSuffix(l, ".min.js") || strings.HasSuffix(l, ".min.css") || strings.HasSuffix(l, ".map") ||
+		strings.HasSuffix(l, ".lock") || path.Base(l) == "package-lock.json"
+}
+
+// ScanCode reads the files of the repository at commit with read (a blob by its id) and
+// finds their code signals. emit, when not nil, gets each finding as it is found, one at a
+// time; an error from it stops the scan. One reader feeds workers that scan in parallel,
+// since the blobs come through one stream. A finding in a test file (filerole.Test) is
+// low: tests and fixtures hold fake keys and call what code should not on purpose. A code
+// finding is Direct: it is in the repository's own files, not a dependency's.
+func (r *Repo) ScanCode(ctx context.Context, commit git.OID, read func(git.OID) ([]byte, error), emit func(Finding) error) (*CodeScan, error) {
+	from, args, err := r.filesOf(ctx, commit)
+	if err != nil {
+		return nil, err
+	}
+	type file struct {
+		path, role string
+		oid        git.OID
+		size       int64 // -1 when the lake does not know it
+		binary     bool
+		data       []byte
+	}
+	var files []file
+	err = r.e.Each(ctx, `WITH f AS (SELECT path, oid FROM (SELECT path, kind, oid FROM `+from+`)
+  WHERE kind IN ('file', 'exec') AND path IS NOT NULL)
+SELECT f.path, f.oid, b.size, b.is_binary FROM f
+LEFT JOIN (SELECT blob_oid, any_value(size) AS size, any_value(is_binary) AS is_binary FROM blobs
+  WHERE blob_oid IN (SELECT oid FROM f) GROUP BY blob_oid) b ON b.blob_oid = f.oid
+ORDER BY f.path`, args, func(row []any) error {
+		f := file{path: str(row[0]), oid: git.OID(str(row[1])), size: -1}
+		if row[2] != nil {
+			f.size = asInt64(row[2])
+		}
+		f.binary, _ = row[3].(bool)
+		f.role = filerole.Of(f.path, "", false)
+		files = append(files, f)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cs := &CodeScan{}
+	var mu sync.Mutex // cs and emit
+	var failed error
+	add := func(f *file, h secscan.Hit) {
+		x := Finding{Kind: h.Kind, Direct: true, Path: f.path, Line: h.Line, RuleID: h.RuleID, CWE: h.CWE, Title: h.Title, Fingerprint: h.Fingerprint}
+		x.Severity = h.Severity
+		if f.role == filerole.Test {
+			x.Severity = "low"
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		cs.Findings = append(cs.Findings, x)
+		if emit != nil && failed == nil {
+			if err := emit(x); err != nil {
+				failed = err
+				cancel()
+			}
+		}
+	}
+
+	work := make(chan *file, 64)
+	var wg sync.WaitGroup
+	for range max(1, runtime.GOMAXPROCS(0)-1) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for f := range work {
+				for _, h := range secscan.Scan(f.path, f.data) {
+					add(f, h)
+				}
+				f.data = nil
+			}
+		}()
+	}
+	for i := range files {
+		f := &files[i]
+		if ctx.Err() != nil {
+			break
+		}
+		if f.role == filerole.Vendor {
+			cs.Skipped++
+			continue // a vendored copy's key or call belongs to the project it came from
+		}
+		if h, ok := secscan.Path(f.path); ok {
+			add(f, h)
+		}
+		if skipRead(f.path, f.role) || f.binary || f.size > MaxCodeFileBytes {
+			cs.Skipped++
+			continue
+		}
+		if cs.Files >= MaxCodeFiles || cs.Bytes >= MaxCodeBytes {
+			cs.Truncated = true
+			break
+		}
+		data, err := read(f.oid)
+		if err != nil {
+			if ctx.Err() != nil {
+				break
+			}
+			cs.Skipped++ // a submodule's file, or a blob the mirror lost
+			continue
+		}
+		if len(data) > MaxCodeFileBytes || secscan.Binary(data) {
+			cs.Skipped++
+			continue
+		}
+		cs.Files++
+		cs.Bytes += int64(len(data))
+		f.data = data
+		select {
+		case work <- f:
+		case <-ctx.Done():
+		}
+	}
+	close(work)
+	wg.Wait()
+	switch {
+	case failed != nil:
+		return nil, failed
+	case ctx.Err() != nil:
+		return nil, ctx.Err()
+	}
+	slices.SortFunc(cs.Findings, CompareRisk)
+	return cs, nil
+}
+
+// WithCode is a copy of a with the findings of the code scan c among its own, riskiest
+// first.
+func (a *Analysis) WithCode(c *CodeScan) *Analysis {
+	b := *a
+	b.Code = c
+	if c != nil && len(c.Findings) > 0 {
+		b.Findings = slices.Concat(a.Findings, c.Findings)
+		slices.SortStableFunc(b.Findings, CompareRisk)
+	}
+	return &b
+}
+
+// compareCode orders code findings of the same risk by where they are.
+func compareCode(a, b Finding) int {
+	return cmp.Or(strings.Compare(a.Kind, b.Kind), strings.Compare(a.Path, b.Path), cmp.Compare(a.Line, b.Line),
+		strings.Compare(a.RuleID, b.RuleID))
+}

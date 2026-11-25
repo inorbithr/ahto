@@ -56,6 +56,13 @@ service SecurityService {
   rpc ListFindings(ListFindingsRequest) returns (ListFindingsResponse) {
     option (google.api.http) = {get: "/v1/security/findings"};
   }
+  // Sends the findings of a repository at a commit as they are found, with the filters of
+  // ListFindings: the advisory findings first, then the code findings as the files are
+  // scanned, then a last message with phase done and the counts. Over REST it is a
+  // server-sent event stream.
+  rpc StreamFindings(StreamFindingsRequest) returns (stream StreamFindingsResponse) {
+    option (google.api.http) = {get: "/v1/security/findings/stream"};
+  }
 }
 
 // Severity is a rating: the feed's own (GitHub's, for the ecosystems it reviews), else
@@ -407,8 +414,24 @@ message GetPostureResponse {
   bool manifests_truncated = 14;
   // The lake manifest the advisories were read from.
   int64 manifest_seq = 15;
-  // Findings per kind, every kind present (vulnerable_dependency, vulnerable_commit).
+  // Findings per kind, every kind present (vulnerable_dependency, vulnerable_commit,
+  // secret, dangerous_call, sensitive_file).
   repeated Facet by_kind = 16;
+  // The scan of the files for code findings. Dangerous calls are counted in findings but
+  // not graded: a call that is often a flaw is not a flaw found.
+  CodeScan code = 17;
+}
+
+// CodeScan is how a scan of a commit's files for code findings went.
+message CodeScan {
+  // Files read and scanned.
+  int64 files = 1;
+  // Files not read: vendored, binary, an asset, minified, or above 1 MiB.
+  int64 skipped = 2;
+  // Bytes read.
+  int64 bytes = 3;
+  // A bound (200,000 files or 2 GiB) stopped the scan; some files were not read.
+  bool truncated = 4;
 }
 
 message ListDependenciesRequest {
@@ -483,18 +506,22 @@ message ListFindingsRequest {
   // At most this many, 1 to 500; 0 means 100.
   int32 page_size = 10;
   string page_token = 11;
-  // Only these kinds (vulnerable_dependency, vulnerable_commit); empty means all.
+  // Only these kinds (vulnerable_dependency, vulnerable_commit, secret, dangerous_call,
+  // sensitive_file); empty means all. The files are scanned only when a code kind is asked.
   repeated string kinds = 12;
 }
 
 // Finding is one thing wrong in a repository at a commit.
 message Finding {
   // Stable for the same flaw and place: for a dependency the kind, advisory id, ecosystem,
-  // package and version joined; for a commit the kind and advisory id.
+  // package and version joined; for a commit the kind and advisory id; for a secret or a
+  // dangerous call the kind, rule, path and line; for a sensitive file the kind, rule and
+  // path.
   string id = 1;
-  // vulnerable_dependency or vulnerable_commit.
+  // vulnerable_dependency, vulnerable_commit, secret, dangerous_call or sensitive_file.
   string kind = 2;
-  // The advisory that describes the flaw best (severity, score, KEV, EPSS, published).
+  // The advisory that describes the flaw best (severity, score, KEV, EPSS, published);
+  // not set for a code finding (secret, dangerous_call, sensitive_file).
   Advisory advisory = 3;
   // Ids of the other advisories of the same flaw.
   repeated string also = 4;
@@ -521,6 +548,21 @@ message Finding {
   // For a commit finding: every commit the advisory says fixes it (one per stable branch
   // for the kernel), none reachable from the commit read; the ones the lake holds first.
   repeated string fixed_commits = 14;
+  // The severity of every kind: the advisory's for an advisory finding, the rule's for a
+  // code finding (low in a test file).
+  Severity severity = 15;
+  // For a code finding: the file, from the repository root, and the 1-based line (0 for a
+  // finding on the whole file).
+  string path = 16;
+  int32 line = 17;
+  // For a code finding: the rule that found it, its CWE (such as CWE-798) and title.
+  string rule_id = 18;
+  string cwe = 19;
+  string title = 20;
+  // For a secret: "sha256:" and 16 hex digits that identify it without holding it. The
+  // same token in two files has one fingerprint; a password assigned by name is hashed with
+  // its name and file, never its value. The secret itself is never stored or sent.
+  string fingerprint = 21;
 }
 
 message ListFindingsResponse {
@@ -538,4 +580,36 @@ message ListFindingsResponse {
   int64 manifest_seq = 10;
   // Per kind, with the other filters applied, every kind present.
   repeated Facet kinds = 11;
+}
+
+message StreamFindingsRequest {
+  string repo = 1;
+  // A full commit id or a ref; empty means the default branch head.
+  string commit = 2;
+  // The filters of ListFindingsRequest.
+  Severity severity_min = 3;
+  bool kev_only = 4;
+  bool fixable_only = 5;
+  bool direct_only = 6;
+  string ecosystem = 7;
+  string query = 8;
+  // Only these kinds; empty means all. The files are scanned only when a code kind is
+  // asked.
+  repeated string kinds = 9;
+}
+
+// StreamFindingsResponse is one finding, or, with phase done, the end of the stream.
+message StreamFindingsResponse {
+  // Set on every message but the last.
+  Finding finding = 1;
+  // advisories while the advisory findings are sent, code while the files are scanned,
+  // done on the last message.
+  string phase = 2;
+  // The findings sent so far.
+  int64 sent = 3;
+  // On the last message: the repository, the commit read, and the code scan (not set
+  // when no code kind was asked).
+  string repo = 4;
+  string commit = 5;
+  CodeScan code = 6;
 }

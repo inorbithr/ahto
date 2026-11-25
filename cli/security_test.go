@@ -12,6 +12,7 @@ import (
 
 	"github.com/0x19/ahto/src/advisory"
 	"github.com/0x19/ahto/src/git/gittest"
+	"github.com/0x19/ahto/src/secscan/secscantest"
 )
 
 // TestSecurityCommand syncs an OSV and a KEV feed into an empty lake, then searches it and shows one
@@ -95,6 +96,40 @@ func TestSecurityCommand(t *testing.T) {
 	}
 	if out := ahto("security", "findings", "--kev", "nothing-like-this"); strings.Contains(out, "GO-2026-0001") {
 		t.Fatalf("findings with words that match nothing: %s", out)
+	}
+	// Code findings: a planted fake secret and a dangerous call, listed, streamed and
+	// counted, and no output holds the secret.
+	fake := secscantest.Fake()
+	gittest.Commit(t, work, "config/settings.go", "package config\n\nconst token = \""+fake["github-pat"]+"\"\n", "settings")
+	gittest.Commit(t, work, "cmd/run.go", "package main\n\nimport \"os/exec\"\n\nfunc run(name string) { _ = exec.Command(name).Run() }\n", "run")
+	ahto("crawl", work)
+	read := func(args ...string) string {
+		t.Helper()
+		out := ahto(args...)
+		if id := secscantest.Leaks(out); id != "" {
+			t.Fatalf("%v prints the %s secret: %s", args, id, out)
+		}
+		return out
+	}
+	if out := read("security", "findings", "--kind", "secret"); !strings.Contains(out, "github-pat") || !strings.Contains(out, "config/settings.go:3") ||
+		!strings.Contains(out, "CWE-798") || strings.Contains(out, "GO-2026-0001") {
+		t.Fatalf("secret findings: %s", out)
+	}
+	if out := read("security", "findings", "--stream"); !strings.Contains(out, "GO-2026-0001") || !strings.Contains(out, "go-exec-variable") ||
+		!strings.Contains(out, "cmd/run.go:5") || !strings.Contains(out, "3 findings; code: ") {
+		t.Fatalf("streamed findings: %s", out)
+	}
+	if out := read("security", "findings", "--stream", "-o", "jsonl", "--kind", "dangerous_call"); strings.Count(out, "\n") != 1 ||
+		!strings.Contains(out, `"rule_id":"go-exec-variable"`) {
+		t.Fatalf("streamed jsonl: %s", out)
+	}
+	var withCode struct {
+		Grade string
+		Code  struct{ Files, Skipped int }
+	}
+	out = read("security", "posture", "-o", "json")
+	if err := json.Unmarshal([]byte(out), &withCode); err != nil || withCode.Grade != "F" || withCode.Code.Files != 3 {
+		t.Fatalf("posture with code (%v): %s", err, out)
 	}
 	if _, err := runCLI(t, "", "--lake", filepath.Join(t.TempDir(), "x"), "security", "findings", "--severity", "bad"); err == nil {
 		t.Fatal("a bad severity was taken")

@@ -306,7 +306,7 @@ func CompareRisk(a, b Finding) int {
 	}
 	return cmp.Or(cmp.Compare(kev(b), kev(a)), cmp.Compare(SeverityRank(a.Severity), SeverityRank(b.Severity)),
 		cmp.Compare(ep(b), ep(a)), cmp.Compare(sc(b), sc(a)), strings.Compare(a.Ecosystem, b.Ecosystem),
-		strings.Compare(a.Package, b.Package), strings.Compare(a.Version, b.Version), strings.Compare(a.ID, b.ID))
+		strings.Compare(a.Package, b.Package), strings.Compare(a.Version, b.Version), strings.Compare(a.ID, b.ID), compareCode(a, b))
 }
 
 // SeverityRank is the place of s in Severities, 0 for critical; an unknown name ranks last.
