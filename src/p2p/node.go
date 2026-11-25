@@ -26,6 +26,7 @@ import (
 	quic "github.com/libp2p/go-libp2p/p2p/transport/quic"
 	"github.com/libp2p/go-libp2p/p2p/transport/tcp"
 	ma "github.com/multiformats/go-multiaddr"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 )
 
@@ -37,7 +38,10 @@ const EnforceEvery = 30 * time.Second
 
 // Node is a running libp2p host in one network.
 type Node struct {
-	s     Settings
+	s Settings
+	// lg is the process logger when the node was made. Its goroutines log through it, never
+	// through the global, which a later logger.Setup replaces.
+	lg    zerolog.Logger
 	n     Network
 	h     host.Host
 	g     *gater
@@ -180,7 +184,7 @@ func New(s Settings, n Network) (*Node, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	nd := &Node{
 		s: s, n: n, h: h, g: g, sub: sub, done: make(chan struct{}), boot: map[peer.ID]bool{},
-		log: l, ctx: ctx, cancel: cancel,
+		log: l, ctx: ctx, cancel: cancel, lg: log.Logger,
 	}
 	if l != nil {
 		nd.saved = l.Len()
@@ -213,7 +217,7 @@ func (nd *Node) watch() {
 			nd.mu.Lock()
 			nd.reach = e.Reachability
 			nd.mu.Unlock()
-			log.Info().Str("network", nd.n.ID).Str("reachability", e.Reachability.String()).Msg("p2p: reachability")
+			nd.lg.Info().Str("network", nd.n.ID).Str("reachability", e.Reachability.String()).Msg("p2p: reachability")
 		case event.EvtPeerConnectednessChanged:
 			// The side that dialed asks for the log, so each new connection syncs once.
 			if nd.log != nil && e.Connectedness == network.Connected && nd.dialed(e.Peer) {
@@ -247,12 +251,12 @@ func (nd *Node) goSync(id peer.ID) {
 }
 
 func (nd *Node) syncFailed(id peer.ID, err error) {
-	ev := log.Debug()
+	ev := nd.lg.Debug()
 	if errors.Is(err, ErrFork) {
 		// Two validly signed histories: the CA key signed both. Keep ours and say so.
-		ev = log.Error().Bool("incident", true)
+		ev = nd.lg.Error().Bool("incident", true)
 	} else if errors.Is(err, ErrBadEntry) || errors.Is(err, ErrGap) {
-		ev = log.Warn()
+		ev = nd.lg.Warn()
 	}
 	ev.Err(err).Str("network", nd.n.ID).Str("peer", id.String()).Msg("p2p: membership sync")
 }
@@ -289,7 +293,7 @@ func (nd *Node) handleSync(st network.Stream) {
 // log no longer allows and passes the entries on to every other connected peer.
 func (nd *Node) changed(from peer.ID) {
 	n, head := nd.log.Head()
-	log.Info().Str("network", nd.n.ID).Uint64("entries", n).Str("head", short(head)).Msg("p2p: membership log updated")
+	nd.lg.Info().Str("network", nd.n.ID).Uint64("entries", n).Str("head", short(head)).Msg("p2p: membership log updated")
 	nd.enforce()
 	for _, id := range nd.h.Network().Peers() {
 		if id != from {
@@ -362,7 +366,7 @@ func (nd *Node) enforce() []peer.ID {
 		if !p.Allowed(id) {
 			_ = nd.h.Network().ClosePeer(id)
 			cut = append(cut, id)
-			log.Info().Str("network", nd.n.ID).Str("peer", id.String()).Msg("p2p: disconnected, no longer allowed")
+			nd.lg.Info().Str("network", nd.n.ID).Str("peer", id.String()).Msg("p2p: disconnected, no longer allowed")
 		}
 	}
 	return cut
@@ -412,7 +416,7 @@ func (nd *Node) Start(ctx context.Context) error {
 			nd.mu.Unlock()
 			if err != nil {
 				errs[i] = fmt.Errorf("bootstrap %s: %w", ai.ID, err)
-				log.Warn().Err(err).Str("network", nd.n.ID).Str("peer", ai.ID.String()).Msg("p2p: bootstrap did not answer")
+				nd.lg.Warn().Err(err).Str("network", nd.n.ID).Str("peer", ai.ID.String()).Msg("p2p: bootstrap did not answer")
 			}
 		})
 	}
@@ -503,7 +507,7 @@ func (nd *Node) Peers() []PeerInfo {
 // returns the peers it disconnected.
 func (nd *Node) SetPeers(n Network) []peer.ID {
 	if n.ID != nd.n.ID {
-		log.Warn().Str("network", nd.n.ID).Str("new", n.ID).Msg("p2p: the network id changed; restart to apply it")
+		nd.lg.Warn().Str("network", nd.n.ID).Str("new", n.ID).Msg("p2p: the network id changed; restart to apply it")
 		return nil
 	}
 	nd.g.policy.Store(NewPolicy(nd.h.ID(), n, nd.log))

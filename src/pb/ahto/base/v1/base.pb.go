@@ -989,14 +989,14 @@ const file_ahto_base_v1_base_proto_rawDesc = "" +
 	"\x05known\x18\x05 \x01(\bR\x05known\x12\x18\n" +
 	"\ainstall\x18\x06 \x01(\tR\ainstall\x12!\n" +
 	"\fchecked_time\x18\a \x01(\tR\vcheckedTime\x12\x14\n" +
-	"\x05error\x18\b \x01(\tR\x05error2\xf5\x04\n" +
+	"\x05error\x18\b \x01(\tR\x05error2\xf8\x04\n" +
 	"\vBaseService\x12T\n" +
 	"\x04Ping\x12\x19.ahto.base.v1.PingRequest\x1a\x1a.ahto.base.v1.PingResponse\"\x15\x82\xd3\xe4\x93\x02\x0f\x12\r/v1/base/ping\x12]\n" +
 	"\aGetInfo\x12\x1c.ahto.base.v1.GetInfoRequest\x1a\x1d.ahto.base.v1.GetInfoResponse\"\x15\x82\xd3\xe4\x93\x02\x0f\x12\r/v1/base/info\x12p\n" +
 	"\fListServices\x12!.ahto.base.v1.ListServicesRequest\x1a\".ahto.base.v1.ListServicesResponse\"\x19\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/base/services\x12k\n" +
 	"\vCheckUpdate\x12 .ahto.base.v1.CheckUpdateRequest\x1a!.ahto.base.v1.CheckUpdateResponse\"\x17\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/base/update\x12s\n" +
-	"\vWatchStatus\x12 .ahto.base.v1.WatchStatusRequest\x1a!.ahto.base.v1.WatchStatusResponse\"\x1d\x82\xd3\xe4\x93\x02\x17\x12\x15/v1/base/status/watch0\x01\x12]\n" +
-	"\x05Watch\x12\x1a.ahto.base.v1.WatchRequest\x1a\x1b.ahto.base.v1.WatchResponse\"\x19\x82\xd3\xe4\x93\x02\x13:\x01*\"\x0e/v1/base/watch0\x01B1Z/github.com/0x19/ahto/src/pb/ahto/base/v1;basev1b\x06proto3"
+	"\vWatchStatus\x12 .ahto.base.v1.WatchStatusRequest\x1a!.ahto.base.v1.WatchStatusResponse\"\x1d\x82\xd3\xe4\x93\x02\x17\x12\x15/v1/base/status/watch0\x01\x12`\n" +
+	"\x05Watch\x12\x1a.ahto.base.v1.WatchRequest\x1a\x1b.ahto.base.v1.WatchResponse\"\x1c\x82\xd3\xe4\x93\x02\x13:\x01*\"\x0e/v1/base/watch\x90\x02\x010\x01B1Z/github.com/0x19/ahto/src/pb/ahto/base/v1;basev1b\x06proto3"
 
 var (
 	file_ahto_base_v1_base_proto_rawDescOnce sync.Once

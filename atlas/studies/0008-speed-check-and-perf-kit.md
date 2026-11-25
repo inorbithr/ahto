@@ -162,6 +162,17 @@ without the tag, lint with and without the tag, both test runs with the race det
 vuln ("No vulnerabilities found") and secrets ("no leaks found"). It has not run in
 GitHub's CI yet; that needs the push.
 
+**Follow-up, the same day.** The UI session reported lint still timing out after the
+push. `actions/cache` saves only at the end of a green job, so a red main never stored a
+cache and every run started cold. Now the workflow restores the cache, builds both tag sets
+once (`go build ./...` and `go build -tags duckdb_arrow ./...`) so lint, vet and the tests
+find DuckDB already compiled, runs `mise run ci`, and saves the cache in a separate step
+with `if: always()` whenever the restore missed. The first run after the push is still
+cold but leaves a warm cache even if a check fails. The same local run found a data race
+in `TestP2PMembersCommands`: a P2P node's goroutines logged through zerolog's global
+logger while the next CLI command replaced it in `logger.Setup`. Each node now keeps the
+logger it was made with (`Node.lg`, `src/p2p/node.go`). Recorded in study 0009 too.
+
 ## Beating `git ls-tree` (2026-11-25)
 
 **Asked.** The owner: "git ls-tree lists one tree in 0.024 s. Every ahto command first
@@ -225,6 +236,149 @@ byte-identical to the eager build.
 build) and that its environments equal `config.Environments()`. `src/filelist` tests the
 round trip and every stamp miss. `TestEmptyViewsLatestRowsMacros` checks that no macro
 exists after `Open` and all four exist after a query calls one. `mise run ci` exits 0.
+
+## Speed pass for the site, Mac and demo server (2026-11-25)
+
+**Asked.** One measuring pass for the Speed section of the site, on the owner's Mac and on
+the demo server, with the git equivalent next to each ahto number. Every number had to
+be measured (none estimated), as the median of 5 runs, on golang/go pinned at
+`4f55df07`. The site reads one JSON file per machine (schema `ahto.speed/v1`, rows keyed
+by id).
+
+**Built.** `scripts/speed.sh` measures every row and prints the JSON on stdout. It
+replaces the one-off bench script of the first site measurement (a scratchpad `run.sh`,
+never committed). It reuses that script's queries and git commands, so the numbers
+compare. The JSON holds no host name, address, path or email; the author row shows
+`<author>`. Settings are `LAKE` (required), `AHTO`, `SOURCE`, `PIN`, `RUNS`, `CRAWL`,
+`AUTHOR`, `KIND` and `LABEL`, all described in the script's header. The first crawl writes its
+source to `<lake>/.speed-source`, and later runs use it as the default. Crawling another
+source adds a second repository to the lake, and then `history` asks for `--repo`.
+
+### Machines
+
+| | Mac | Demo server |
+|---|---|---|
+| Label | Apple M4 Pro, 48 GB | Cloud server, 8 vCPU, 16 GB |
+| CPUs, memory | 14, 48 GiB | 8 vCPU, 15.2 GiB visible |
+| OS | macOS 27.0.1 | Ubuntu 26.04.1 LTS, Linux 7.0.0-44-generic |
+| git | 2.56.1 | 2.53.0 |
+| ahto | `7622239-dirty` | `7622239-dirty` |
+| Started (UTC) | 2026-11-25 20:42:38 | 2026-11-25 20:43:33 |
+| Load average, start / end (1 min) | 19.72 / 37.76 | 0.14 / 4.72 |
+| First crawl from | a local bare mirror of golang/go | github.com/golang/go |
+
+The demo server is a Hetzner CPX42 (8 vCPU, 16 GB). The kernel shows 15.2 GiB. The
+site label says only "Cloud server". The run there used `nice -n 10`, in a scratch
+directory with its own lake. It did not touch the running service, its lake or its config, and the
+directory was deleted afterwards. Both builds come from the same checkout: HEAD
+`7622239` plus another session's uncommitted work in the same tree. The Mac used
+`mise run build`. The server used `scripts/deploy.sh`'s two `go build` lines (native
+linux/amd64, `-tags duckdb_arrow` for the engine), writing to the scratch directory.
+
+### Numbers
+
+golang/go at `4f55df07`: 68,999 commits, 16,513 files at the commit, 59,145,220 call rows.
+Each cell is the median of 5 fresh processes, with the fastest and slowest in brackets, in
+seconds. The first crawl is one run.
+
+| Row | Mac ahto | Mac git | Server ahto | Server git |
+|---|---|---|---|---|
+| Go calls by package (top 5 of 59,145,220 rows) | 0.107 (0.101 to 0.116) | | 0.143 (0.137 to 0.150) | |
+| Commits, authors, merges (over 68,999 commits) | 0.072 (0.070 to 0.074) | | 0.102 (0.100 to 0.106) | |
+| Crawl again, nothing new | 0.267 (0.254 to 0.290) | | 0.936 (0.928 to 1.062) | |
+| First crawl | 190.81 | | 289.81 | |
+| History of `src/runtime/proc.go` (777 commits) | 0.263 (0.228 to 0.277) | 1.221 (0.972 to 2.382) | 0.361 (0.340 to 0.398) | 1.428 (1.391 to 1.458) |
+| Same file, `git log --follow` (808 commits) | | 1.468 (1.141 to 1.971) | | 1.688 (1.606 to 2.022) |
+| One author's commits (7,580 rows) | 0.105 (0.103 to 0.112) | 0.472 (0.469 to 0.479) | 0.188 (0.176 to 0.223) | 0.757 (0.724 to 0.909) |
+| `files --at`, cached (16,513 files) | 0.0108 (0.0104 to 0.0113) | 0.0201 (0.0193 to 0.0204) | 0.0178 (0.0148 to 0.0182) | 0.0198 (0.0188 to 0.0202) |
+| `files --at`, not cached | 0.131 (0.129 to 0.139) | 0.0201 | 0.217 (0.205 to 0.234) | 0.0198 |
+| `query sql "SELECT 1"` (the floor) | 0.069 (0.068 to 0.103) | | 0.099 (0.084 to 0.102) | |
+
+| First crawl | Mac | Server |
+|---|---|---|
+| Wall time | 190.81 s | 289.81 s |
+| Peak RSS | 4,573,642,752 bytes (4.26 GiB) | 2,498,830,336 bytes (2.33 GiB) |
+| Parquet in the lake | 5,538,629,641 bytes (5.16 GiB) | 5,538,349,582 bytes (5.16 GiB) |
+
+The row counts match git on both machines: 777 for the history (first parent, no
+renames), 7,580 for the author and 16,513 for the listing. The listing also beats
+`git ls-tree -r` on the server, but only just: 17.8 ms against 19.8 ms. On the Mac it is
+about twice as fast.
+
+### Method
+
+- Every number is a fresh process, start-up included, timed by one perl process
+  (`Time::HiRes` around `system`) with output sent to `/dev/null`. The median, min and max
+  come from 5 runs; every run is in `runs_s` in the JSON.
+- git reads the lake's own bare mirror (`git -C <mirror>`), with `GIT_CONFIG_GLOBAL=/dev/null`.
+  The ahto commands run with `--lake <lake> --log-level error`, except the cached listing.
+- The first crawl is `ahto crawl --commit 4f55df07... --baseline none <source>` on an
+  empty lake, timed with `/usr/bin/time -lp` (macOS) or GNU `/usr/bin/time -f '%e %M'`
+  (Linux). Peak RSS is that tool's maximum resident set of the crawl process. The front
+  `exec`s the engine, so it is the engine's. git child processes are not added in. The Parquet size is the sum of
+  every `*.parquet` file under the lake.
+- "Crawl again" is the same crawl command, run 5 times on the crawled lake.
+- "Not cached" is `ahto --log-level error files --at <commit>`. Any flag other than
+  `--lake`, `--env`, `--repo`, `--at` and `-o` makes the front hand the command to the
+  engine. The engine lists the tree every time: it writes the listing cache but never
+  reads it. "Cached" is the plain `ahto --lake <lake> files --at <commit>`, after one run
+  that fills the cache.
+- No config file was loaded on either machine: the CLI has no default config paths.
+- The author is the lake's most frequent `author_email`. It is the same 7,580-commit author as
+  in the first site measurement, and the script never prints it.
+
+### Commands
+
+As the JSON shows them, with the lake and mirror paths left out:
+
+```sh
+ahto query sql "select import_path, count(*) as calls from calls where import_path is not null group by 1 order by 2 desc limit 5"
+ahto query sql "select count(*) as commits, count(distinct author_email) as authors, count(*) filter (where parent_count > 1) as merges from commits"
+ahto crawl --commit 4f55df07 --baseline none https://github.com/golang/go   # server; <mirror> on the Mac
+ahto history --at 4f55df07 src/runtime/proc.go
+git log --no-renames --first-parent --format=%H 4f55df07 -- src/runtime/proc.go
+git log --follow --format=%H 4f55df07 -- src/runtime/proc.go
+ahto query sql "SELECT commit_oid, author_ts, message FROM commits WHERE author_email = '<author>' ORDER BY author_ts DESC"
+git log --author=<author> --format='%H %at %s' 4f55df07
+ahto files --at 4f55df07                       # cached
+ahto --log-level error files --at 4f55df07     # not cached
+git ls-tree -r 4f55df07
+ahto query sql "SELECT 1"
+```
+
+The runs: `LAKE=<scratch> SOURCE=<mirror> AHTO=<build>/ahto LABEL="Apple M4 Pro, 48 GB" scripts/speed.sh`
+on the Mac, and `nice -n 10 env LAKE=<scratch> AHTO=<build>/ahto LABEL="cloud server, 8 vCPU, 16 GB" scripts/speed.sh`
+on the server.
+
+The site then changed the JSON contract: no `rows_text`, `load_avg` as the one-minute
+load at the start, the commit written short in commands, the label "Cloud server", and a
+`repos_cost` object. The script was changed to match and checked on the server lake with
+`CRAWL=0 RUNS=1`. The two measured files were converted to the new contract without
+measuring again. Every number and row count is unchanged.
+
+### What could not be measured, or does not compare
+
+- **The Mac's first crawl did not use the network.** The brief ruled out a fresh
+  multi-GB clone over the office uplink, so the Mac crawled the local bare mirror from the first site
+  measurement. Its 190.81 s has no download in it. Its 0.267 s "crawl again" asks a local
+  repository rather than GitHub, so neither compares with the server or with the first site
+  measurement (213 s and 0.90 s). One later check run of the script on the Mac did fetch golang/go
+  from GitHub, because `SOURCE` was not set. That run is not in any number. The script now
+  remembers its source, so it cannot happen again.
+- **The Mac was busy.** Other sessions were building and testing: the load average was
+  19.72 at the start and 37.76 at the end, on 14 cores. The Mac numbers are an upper
+  bound. The server was idle (0.14 at the start). Its 4.72 at the end is the crawl itself.
+- **The build is not a commit.** `7622239-dirty` includes another session's uncommitted
+  changes. Measuring the plain commit would need a clean worktree, and this project works
+  in place on `main`.
+- **Peak RSS differs by machine.** It was 4.26 GiB on the Mac and 2.33 GiB on the server, with the same
+  Parquet. The likely reason is that DuckDB sizes its memory limit (`query_memory` 50%)
+  and threads to the machine. This was not measured further.
+- **`git log --follow` is not what `ahto history` does.** `ahto history` lists the 777
+  first-parent commits that changed the path, as `--no-renames --first-parent` does.
+  `--follow` also follows the file back through its rename from `proc.c`, which gives 808.
+  Both are in the JSON (`git` and `git_follow`), and the like-for-like pair is first-parent.
+- **The gateway was not measured.** Every number is a fresh CLI process.
 
 ## Next
 

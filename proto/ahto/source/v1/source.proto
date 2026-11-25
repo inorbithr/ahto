@@ -45,7 +45,9 @@ service SourceService {
   }
 
   // Returns one file at a commit: the fields of its tree entry, the authors who changed
-  // it most and the files most often changed with it. The bytes are at raw_url.
+  // it most and the files most often changed with it. The bytes are at raw_url; with
+  // content set the text is in the answer too, whole or a range of lines, so a client
+  // that cannot fetch a URL (an MCP tool call) still reads the file. Use it to read code.
   rpc GetFile(GetFileRequest) returns (GetFileResponse) {
     option (google.api.http) = {get: "/v1/source/file"};
   }
@@ -132,10 +134,19 @@ service SourceService {
   // INVALID_ARGUMENT; unless the gateway runs in public mode (GetInfo.public) the message
   // is DuckDB's and the error carries a QueryError detail with where it points.
   rpc RunQuery(RunQueryRequest) returns (RunQueryResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {
       post: "/v1/source/query"
       body: "*"
     };
+  }
+
+  // Lists the tables RunQuery and StreamQuery read, with each column, its SQL type and
+  // what it holds, as `ahto query schema` prints them; table names one. Read it before
+  // writing SQL. Commits, trees and blobs are shared by every repository; repo_commits,
+  // refs and snapshots say which repository has them.
+  rpc GetSchema(GetSchemaRequest) returns (GetSchemaResponse) {
+    option (google.api.http) = {get: "/v1/source/schema"};
   }
 
   // Says which commit last changed each line of a file at a commit, as
@@ -689,6 +700,12 @@ message GetFileRequest {
   string commit = 2;
   // The path of a file, symlink or submodule.
   string path = 3;
+  // Put the text of the file in the answer (text). A binary file answers binary instead.
+  bool content = 4;
+  // With content: the first and the last line to return, from 1, both included. 0 means
+  // the first line and the last line.
+  int32 start_line = 5;
+  int32 end_line = 6;
 }
 
 // GetFileResponse is the output of GetFile.
@@ -702,6 +719,14 @@ message GetFileResponse {
   repeated CoChange co_changes = 4;
   // Where the bytes are: /raw/v1/<repo>/blob/<oid>?path=<path>. Empty for a gitlink.
   string raw_url = 5;
+  // With content: the lines asked for, at most 256 KiB of them. Empty for a binary file.
+  string text = 6;
+  // With content: whether the file is binary (a NUL in its first 8000 bytes).
+  bool binary = 7;
+  // With content: the number of lines in the whole file.
+  int32 total_lines = 8;
+  // With content: whether text stops before end_line because of the 256 KiB cap.
+  bool truncated = 9;
 }
 
 // Owner is an author of a file.
@@ -1381,6 +1406,34 @@ message RunQueryResponse {
   repeated google.protobuf.ListValue rows = 2;
   // Whether the query has more rows than the limit.
   bool truncated = 3;
+}
+
+// GetSchemaRequest is the input of GetSchema.
+message GetSchemaRequest {
+  // One table by name. Empty lists every table.
+  string table = 1;
+}
+
+// GetSchemaResponse is the output of GetSchema.
+message GetSchemaResponse {
+  // The tables, in the order of the lake.
+  repeated SchemaTable tables = 1;
+}
+
+// SchemaTable is a table of the lake.
+message SchemaTable {
+  // The name to use in SQL.
+  string name = 1;
+  // Its columns, in order.
+  repeated SchemaColumn columns = 2;
+}
+
+// SchemaColumn is a column of a table.
+message SchemaColumn {
+  // The name, the SQL type (VARCHAR, BIGINT, TIMESTAMP and so on) and what it holds.
+  string name = 1;
+  string type = 2;
+  string description = 3;
 }
 
 // StreamQueryRequest is the input of StreamQuery.

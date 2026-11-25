@@ -46,6 +46,7 @@ service BaseService {
   // Streams one tick per interval until the count is reached. Use it to check that
   // streaming works end to end.
   rpc Watch(WatchRequest) returns (stream WatchResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {
       post: "/v1/base/watch"
       body: "*"

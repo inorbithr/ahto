@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -158,23 +157,16 @@ func querySchema(_ context.Context, cmd *ucli.Command) error {
 	if cmd.Args().Len() > 1 {
 		return errors.New("query schema takes at most one table")
 	}
-	tables := lake.Tables
-	if name := cmd.Args().First(); name != "" {
-		if !slices.Contains(lake.Tables, name) {
-			return fmt.Errorf("no table %q; the tables are %s", name, strings.Join(lake.Tables, ", "))
-		}
-		tables = []string{name}
+	tables, err := lake.Schema(cmd.Args().First())
+	if err != nil {
+		return err
 	}
 	docs := []columnDoc{}
 	t := table{Header: []string{"TABLE", "COLUMN", "TYPE", "DESCRIPTION"}}
-	for _, name := range tables {
-		cols, err := lake.Columns(name)
-		if err != nil {
-			return err
-		}
-		for _, c := range cols {
-			docs = append(docs, columnDoc{Table: name, Column: c.Name, Type: c.Type, Description: c.Doc})
-			t.Rows = append(t.Rows, []string{name, c.Name, c.Type, c.Doc})
+	for _, ts := range tables {
+		for _, c := range ts.Columns {
+			docs = append(docs, columnDoc{Table: ts.Name, Column: c.Name, Type: c.Type, Description: c.Doc})
+			t.Rows = append(t.Rows, []string{ts.Name, c.Name, c.Type, c.Doc})
 		}
 	}
 	return printRecords(cmd, docs, nil, t)

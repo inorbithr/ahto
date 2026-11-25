@@ -47,6 +47,7 @@ const (
 	SourceService_GetUpkeep_FullMethodName        = "/ahto.source.v1.SourceService/GetUpkeep"
 	SourceService_Search_FullMethodName           = "/ahto.source.v1.SourceService/Search"
 	SourceService_RunQuery_FullMethodName         = "/ahto.source.v1.SourceService/RunQuery"
+	SourceService_GetSchema_FullMethodName        = "/ahto.source.v1.SourceService/GetSchema"
 	SourceService_GetBlame_FullMethodName         = "/ahto.source.v1.SourceService/GetBlame"
 	SourceService_WatchSnapshots_FullMethodName   = "/ahto.source.v1.SourceService/WatchSnapshots"
 	SourceService_StreamFileStats_FullMethodName  = "/ahto.source.v1.SourceService/StreamFileStats"
@@ -84,7 +85,9 @@ type SourceServiceClient interface {
 	// commits and authors that changed it and the last of those commits.
 	GetTree(ctx context.Context, in *GetTreeRequest, opts ...grpc.CallOption) (*GetTreeResponse, error)
 	// Returns one file at a commit: the fields of its tree entry, the authors who changed
-	// it most and the files most often changed with it. The bytes are at raw_url.
+	// it most and the files most often changed with it. The bytes are at raw_url; with
+	// content set the text is in the answer too, whole or a range of lines, so a client
+	// that cannot fetch a URL (an MCP tool call) still reads the file. Use it to read code.
 	GetFile(ctx context.Context, in *GetFileRequest, opts ...grpc.CallOption) (*GetFileResponse, error)
 	// Returns the syntax tree of a Go file at a commit, every go/ast node in preorder with
 	// its byte span: from the syntax_nodes table when `ahto parse` stored the blob's nodes,
@@ -138,6 +141,11 @@ type SourceServiceClient interface {
 	// INVALID_ARGUMENT; unless the gateway runs in public mode (GetInfo.public) the message
 	// is DuckDB's and the error carries a QueryError detail with where it points.
 	RunQuery(ctx context.Context, in *RunQueryRequest, opts ...grpc.CallOption) (*RunQueryResponse, error)
+	// Lists the tables RunQuery and StreamQuery read, with each column, its SQL type and
+	// what it holds, as `ahto query schema` prints them; table names one. Read it before
+	// writing SQL. Commits, trees and blobs are shared by every repository; repo_commits,
+	// refs and snapshots say which repository has them.
+	GetSchema(ctx context.Context, in *GetSchemaRequest, opts ...grpc.CallOption) (*GetSchemaResponse, error)
 	// Says which commit last changed each line of a file at a commit, as
 	// `git blame --porcelain` does on the repository's mirror: the runs of lines (hunks) in
 	// file order and each commit they name once. Lines carried across a rename keep the path
@@ -363,6 +371,16 @@ func (c *sourceServiceClient) RunQuery(ctx context.Context, in *RunQueryRequest,
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(RunQueryResponse)
 	err := c.cc.Invoke(ctx, SourceService_RunQuery_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *sourceServiceClient) GetSchema(ctx context.Context, in *GetSchemaRequest, opts ...grpc.CallOption) (*GetSchemaResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetSchemaResponse)
+	err := c.cc.Invoke(ctx, SourceService_GetSchema_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -620,7 +638,9 @@ type SourceServiceServer interface {
 	// commits and authors that changed it and the last of those commits.
 	GetTree(context.Context, *GetTreeRequest) (*GetTreeResponse, error)
 	// Returns one file at a commit: the fields of its tree entry, the authors who changed
-	// it most and the files most often changed with it. The bytes are at raw_url.
+	// it most and the files most often changed with it. The bytes are at raw_url; with
+	// content set the text is in the answer too, whole or a range of lines, so a client
+	// that cannot fetch a URL (an MCP tool call) still reads the file. Use it to read code.
 	GetFile(context.Context, *GetFileRequest) (*GetFileResponse, error)
 	// Returns the syntax tree of a Go file at a commit, every go/ast node in preorder with
 	// its byte span: from the syntax_nodes table when `ahto parse` stored the blob's nodes,
@@ -674,6 +694,11 @@ type SourceServiceServer interface {
 	// INVALID_ARGUMENT; unless the gateway runs in public mode (GetInfo.public) the message
 	// is DuckDB's and the error carries a QueryError detail with where it points.
 	RunQuery(context.Context, *RunQueryRequest) (*RunQueryResponse, error)
+	// Lists the tables RunQuery and StreamQuery read, with each column, its SQL type and
+	// what it holds, as `ahto query schema` prints them; table names one. Read it before
+	// writing SQL. Commits, trees and blobs are shared by every repository; repo_commits,
+	// refs and snapshots say which repository has them.
+	GetSchema(context.Context, *GetSchemaRequest) (*GetSchemaResponse, error)
 	// Says which commit last changed each line of a file at a commit, as
 	// `git blame --porcelain` does on the repository's mirror: the runs of lines (hunks) in
 	// file order and each commit they name once. Lines carried across a rename keep the path
@@ -799,6 +824,9 @@ func (UnimplementedSourceServiceServer) Search(context.Context, *SearchRequest) 
 }
 func (UnimplementedSourceServiceServer) RunQuery(context.Context, *RunQueryRequest) (*RunQueryResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RunQuery not implemented")
+}
+func (UnimplementedSourceServiceServer) GetSchema(context.Context, *GetSchemaRequest) (*GetSchemaResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetSchema not implemented")
 }
 func (UnimplementedSourceServiceServer) GetBlame(context.Context, *GetBlameRequest) (*GetBlameResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetBlame not implemented")
@@ -1139,6 +1167,24 @@ func _SourceService_RunQuery_Handler(srv interface{}, ctx context.Context, dec f
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SourceService_GetSchema_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetSchemaRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SourceServiceServer).GetSchema(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SourceService_GetSchema_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SourceServiceServer).GetSchema(ctx, req.(*GetSchemaRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _SourceService_GetBlame_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetBlameRequest)
 	if err := dec(in); err != nil {
@@ -1437,6 +1483,10 @@ var SourceService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RunQuery",
 			Handler:    _SourceService_RunQuery_Handler,
+		},
+		{
+			MethodName: "GetSchema",
+			Handler:    _SourceService_GetSchema_Handler,
 		},
 		{
 			MethodName: "GetBlame",
