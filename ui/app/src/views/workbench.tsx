@@ -1781,7 +1781,7 @@ function TimeBar({
     }
     if (away && at.data == null && !at.error) return; // the time of the commit you are at, to start after
     landing.current++;
-    const feed = lapseFeed(lapseKey, (on, signal) => streamTimeLapse(here.repo, tip.commit, scale, on, signal));
+    const feed = lapseFeed(lapseKey, (lapse, tell, signal) => streamTimeLapse(here.repo, tip.commit, scale, lapse, tell, signal));
     if (fresh.current || cursor.current?.key !== lapseKey) cursor.current = { key: lapseKey, index: -1, files: null, after: away ? (at.data ?? null) : null };
     fresh.current = false;
     const c = cursor.current;

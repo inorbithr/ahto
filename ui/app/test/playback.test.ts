@@ -130,9 +130,9 @@ test("playingAt says the frame's commit, bucket and files; filesUnder narrows th
 test("lapseFeed reads once per key, keeps the last two, and drops a failed or short one so the next Play reads again", async () => {
   forgetFeeds();
   let reads = 0;
-  const ok: LapseConnect = async (on) => {
+  const ok: LapseConnect = async (lapse, tell) => {
     reads++;
-    for (const m of sample()) on(m);
+    for (const m of sample()) if (lapse.add(m)) tell();
   };
   const a = lapseFeed("a", ok);
   await new Promise((r) => setTimeout(r, 0));
@@ -143,9 +143,9 @@ test("lapseFeed reads once per key, keeps the last two, and drops a failed or sh
   assert.equal(reads, 1);
 
   let heard = 0;
-  const short: LapseConnect = async (on) => {
+  const short: LapseConnect = async (lapse, tell) => {
     reads++;
-    on(sample()[0]);
+    if (lapse.add(sample()[0])) tell();
   };
   const s = lapseFeed("s", short);
   s.listen(() => heard++);
@@ -155,7 +155,7 @@ test("lapseFeed reads once per key, keeps the last two, and drops a failed or sh
   assert.notEqual(lapseFeed("s", ok), s, "a failed TimeLapse is read again");
 
   let aborted = false;
-  const hang: LapseConnect = (_on, signal) => new Promise((r) => signal.addEventListener("abort", () => ((aborted = true), r()), { once: true }));
+  const hang: LapseConnect = (_lapse, _tell, signal) => new Promise((r) => signal.addEventListener("abort", () => ((aborted = true), r()), { once: true }));
   lapseFeed("h", hang); // kept: s, h (a, the oldest used, is dropped)
   lapseFeed("x", ok); // kept: h, x
   assert.equal(aborted, false);

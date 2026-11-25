@@ -87,7 +87,7 @@ export const parse = <D extends DescMessage>(schema: D, json: JsonValue) => from
 /** The gateway answers this for a route or rpc it does not serve yet (an rpc of a backend that has not rolled
  *  out): "no route matches" over HTTP (src/protocol/http.go), "no rpc has the name" over /ws
  *  (src/protocol/ws.go). Only then does the UI read it another way. */
-export const unserved = (e: unknown) => /no route matches|no rpc has the name/i.test(e instanceof Error ? e.message : String(e));
+export const unserved = (e: unknown) => /no route matches|no rpc has the name|has no format/i.test(e instanceof Error ? e.message : String(e));
 
 export const serverText = (e: unknown) =>
   (e instanceof Error ? e.message : String(e)).replace(/^rpc error: code = \w+ desc = /, "").replace(/^invalid: /, "");
@@ -233,7 +233,7 @@ export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>, key: strin
 /** One server-streaming call. `rpc` is the gateway's name for it on /ws (its tool name, as
  *  "source_watch_snapshots"); `path` is its REST route with the query, for the SSE fallback; `body` is the
  *  request as protobuf JSON (snake case), sent on the socket, and as the POST body when `method` is POST. */
-export type StreamSpec = { rpc: string; path: string; body?: Record<string, unknown>; method?: "GET" | "POST" };
+export type StreamSpec = { rpc: string; path: string; body?: Record<string, unknown>; method?: "GET" | "POST"; format?: string };
 
 /** How a stream went: over the socket, or the SSE fallback. */
 export type Transport = "ws" | "sse";
@@ -247,6 +247,7 @@ export function problemError(p: unknown): ApiError {
 
 /** A stream that ended without its last frame: the connection went away. */
 export const dropped = () => new ApiError("the stream dropped", 0, "unavailable");
+const isDropped = (e: unknown) => e instanceof ApiError && e.code === "unavailable" && e.message === dropped().message;
 
 const aborted = () => new DOMException("The operation was aborted.", "AbortError");
 
@@ -304,6 +305,7 @@ export async function streamSSE(spec: StreamSpec, on: (m: unknown) => void, sign
 /** What the socket needs of a WebSocket; a test hands in its own. */
 export type SocketLike = {
   readonly readyState: number;
+  binaryType?: string;
   onopen: ((e: unknown) => void) | null;
   onmessage: ((e: { data: unknown }) => void) | null;
   onerror: ((e: unknown) => void) | null;
@@ -312,7 +314,16 @@ export type SocketLike = {
   close(): void;
 };
 
-type Open = { on: (m: unknown) => void; done: () => void; fail: (e: unknown) => void };
+type Open = { on: (m: unknown) => void; bytes?: (b: Uint8Array) => void; done: () => void; fail: (e: unknown) => void };
+
+/** A binary frame's call id and payload: [u16 big-endian id length][id, UTF-8][payload] (src/protocol/ws.go). */
+export function binaryFrame(raw: ArrayBuffer | ArrayBufferView): { id: string; payload: Uint8Array } | null {
+  const u = raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+  if (u.byteLength < 2) return null;
+  const n = (u[0] << 8) | u[1];
+  if (u.byteLength < 2 + n) return null;
+  return { id: new TextDecoder().decode(u.subarray(2, 2 + n)), payload: u.subarray(2 + n) };
+}
 
 /** The gateway refuses more open calls than this on one socket (MaxSocketCalls in src/protocol/ws.go);
  *  a call past it waits here for a free slot instead. */
@@ -375,6 +386,17 @@ export class StreamSocket {
   }
 
   private frame(raw: unknown) {
+    if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw)) {
+      const b = binaryFrame(raw);
+      const c = b ? this.calls.get(b.id) : undefined;
+      if (!b || !c) return;
+      if (c.bytes) return c.bytes(b.payload);
+      // Bytes this call cannot read: end it rather than leave its answer with a hole.
+      this.calls.delete(b.id);
+      this.cancel(b.id);
+      this.settle();
+      return c.fail(new ApiError("the stream sent bytes this call does not read", 0, "internal"));
+    }
     let f: { type?: string; id?: string; body?: unknown; error?: unknown };
     try {
       f = JSON.parse(String(raw));
@@ -389,6 +411,15 @@ export class StreamSocket {
       this.settle();
       if (f.type === "end") c.done();
       else c.fail(problemError(f.error));
+    }
+  }
+
+  /** Asks the server to stop call `id`. */
+  private cancel(id: string) {
+    try {
+      this.ws?.send(JSON.stringify({ type: "cancel", id }));
+    } catch {
+      /* the socket is closing; the server stops the call with it */
     }
   }
 
@@ -408,8 +439,9 @@ export class StreamSocket {
   }
 
   /** One call on the socket. Rejects with a "dropped" ApiError when the socket will not open or goes away,
-   *  with a problem's ApiError when the server fails the call, and with an AbortError when `signal` stops it. */
-  async call(spec: StreamSpec, on: (m: unknown) => void, signal?: AbortSignal): Promise<void> {
+   *  with a problem's ApiError when the server fails the call, and with an AbortError when `signal` stops it.
+   *  `bytes` hears the call's binary frames (a `format` such as "arrow"); without it a binary frame fails the call. */
+  async call(spec: StreamSpec, on: (m: unknown) => void, signal?: AbortSignal, bytes?: (b: Uint8Array) => void): Promise<void> {
     if (signal?.aborted) throw aborted();
     clearTimeout(this.idle);
     let ws: SocketLike;
@@ -430,11 +462,7 @@ export class StreamSocket {
     return new Promise<void>((resolve, reject) => {
       const stop = () => {
         if (!this.calls.delete(id)) return;
-        try {
-          ws.send(JSON.stringify({ type: "cancel", id }));
-        } catch {
-          /* the socket is closing; the server stops the call with it */
-        }
+        this.cancel(id);
         this.settle();
         reject(aborted());
       };
@@ -442,11 +470,12 @@ export class StreamSocket {
       const off = () => signal?.removeEventListener("abort", stop);
       this.calls.set(id, {
         on,
+        bytes,
         done: () => (off(), resolve()),
         fail: (e) => (off(), reject(e)),
       });
       try {
-        ws.send(JSON.stringify({ type: "call", id, rpc: spec.rpc, body: spec.body ?? {} }));
+        ws.send(JSON.stringify({ type: "call", id, rpc: spec.rpc, ...(spec.format ? { format: spec.format } : {}), body: spec.body ?? {} }));
       } catch {
         this.calls.delete(id);
         off();
@@ -462,7 +491,9 @@ const tabSocket = () =>
   (socket ??= new StreamSocket(() => {
     const u = new URL(`${API}/ws`, location.href);
     u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
-    return new WebSocket(u) as unknown as SocketLike;
+    const ws = new WebSocket(u);
+    ws.binaryType = "arraybuffer"; // binary frames (Arrow) read synchronously, in order with the text ones
+    return ws as unknown as SocketLike;
   }));
 
 /** One server-streaming call: `on` hears each message as it arrives; resolves when the stream ends. Over the
@@ -476,11 +507,28 @@ export async function stream(spec: StreamSpec, on: (m: unknown) => void, signal?
       via?.("ws");
       return await s.call(spec, (m) => ((heard = true), on(m)), signal);
     } catch (e) {
-      if (heard || !(e instanceof ApiError) || e.code !== "unavailable" || e.message !== dropped().message) throw e;
+      if (heard || !isDropped(e)) throw e;
     }
   }
   via?.("sse");
   return streamSSE(spec, on, signal);
+}
+
+/** One call in a binary `spec.format` (as "arrow"), which only the socket carries: `on` hears its JSON
+ *  messages and `bytes` its binary frames, in the order they were sent. Resolves true when the stream ended,
+ *  false when the socket could not carry it (it will not open, or dropped the call before its first frame), so
+ *  the caller asks for the JSON form instead. */
+export async function streamBytes(spec: StreamSpec, on: (m: unknown) => void, bytes: (b: Uint8Array) => void, signal: AbortSignal): Promise<boolean> {
+  const s = typeof WebSocket === "undefined" ? null : tabSocket();
+  if (!s?.usable) return false;
+  let heard = false;
+  try {
+    await s.call(spec, (m) => ((heard = true), on(m)), signal, (b) => ((heard = true), bytes(b)));
+    return true;
+  } catch (e) {
+    if (heard || !isDropped(e)) throw e;
+    return false;
+  }
 }
 
 /** `stream`, each message parsed with `schema`. A message that does not parse ends the stream with that error,

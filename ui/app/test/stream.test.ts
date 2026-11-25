@@ -3,7 +3,7 @@
 // and a stubbed fetch; no network. Written for the owner's streaming ask on 2026-11-24.
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { ApiError, problemError, SOCKET_CALLS, sseEvents, StreamSocket, streamSSE, type SocketLike } from "../src/api.ts";
+import { ApiError, binaryFrame, problemError, SOCKET_CALLS, sseEvents, StreamSocket, streamSSE, type SocketLike } from "../src/api.ts";
 
 /** A socket the test drives: `open()` opens it, `frame()` delivers a server frame, `drop()` closes it. */
 function fakeSocket() {
@@ -34,6 +34,16 @@ function fakeSocket() {
     make,
     open: () => last().onopen?.({}),
     frame: (f: Record<string, unknown>) => last().onmessage?.({ data: JSON.stringify(f) }),
+    /** A binary frame for call `id`: [u16 id length][id][payload], as an ArrayBuffer like a browser gives it. */
+    bin: (id: string, payload: number[]) => {
+      const idb = new TextEncoder().encode(id);
+      const u = new Uint8Array(2 + idb.length + payload.length);
+      u[0] = idb.length >> 8;
+      u[1] = idb.length & 0xff;
+      u.set(idb, 2);
+      u.set(payload, 2 + idb.length);
+      last().onmessage?.({ data: u.buffer });
+    },
     drop: () => last().onclose?.({}),
     fail: () => (last().onerror?.({}), last().onclose?.({})),
   };
@@ -65,6 +75,43 @@ test("two calls share one socket and each hears only its own frames", async () =
   f.frame({ type: "error", id: cb.id, error: { code: "invalid_argument", message: "no such path" } });
   await assert.rejects(pb, (e: unknown) => e instanceof ApiError && e.code === "invalid_argument" && e.message === "no such path");
   assert.deepEqual(b, [{ n: 2 }]);
+});
+
+test("binaryFrame reads the call id and payload, and refuses a frame too short for its id", () => {
+  const u = new Uint8Array([0, 2, 0x73, 0x31, 9, 8, 7]);
+  const b = binaryFrame(u.buffer);
+  assert.equal(b?.id, "s1");
+  assert.deepEqual([...b!.payload], [9, 8, 7]);
+  assert.deepEqual([...binaryFrame(u.subarray(0, 4))!.payload], []);
+  assert.equal(binaryFrame(new Uint8Array([0, 5, 0x73])), null);
+  assert.equal(binaryFrame(new Uint8Array([0])), null);
+});
+
+test("a call with a format sends it on the frame and hears its JSON and binary frames in order", async () => {
+  const f = fakeSocket();
+  const s = new StreamSocket(f.make, 60_000);
+  const heard: unknown[] = [];
+  const p = s.call({ ...SPEC, rpc: "source_stream_time_lapse", format: "arrow", body: { repo: "r" } }, (m) => heard.push(m), undefined, (b) => heard.push([...b]));
+  const other: unknown[] = [];
+  const q = s.call(SPEC, (m) => other.push(m));
+  f.open();
+  await tick();
+  const [c, d] = f.made[0].sent;
+  assert.deepEqual(c, { type: "call", id: c.id, rpc: "source_stream_time_lapse", format: "arrow", body: { repo: "r" } });
+  assert.equal("format" in d, false);
+  f.frame({ type: "data", id: c.id, body: { frame: 1 } });
+  f.bin(c.id as string, [1, 2]);
+  f.bin("s99", [5]); // a call that is not open: ignored
+  f.frame({ type: "data", id: c.id, body: { frame: 2 } });
+  f.bin(c.id as string, [3]);
+  f.frame({ type: "end", id: c.id });
+  await p;
+  assert.deepEqual(heard, [{ frame: 1 }, [1, 2], { frame: 2 }, [3]]);
+  // Bytes for a call that does not read them end it, and the server is told to stop.
+  f.bin(d.id as string, [4]);
+  await assert.rejects(q, (e: unknown) => e instanceof ApiError && e.code === "internal");
+  assert.deepEqual(f.made[0].sent.at(-1), { type: "cancel", id: d.id });
+  assert.deepEqual(other, []);
 });
 
 test("abort sends cancel, rejects as AbortError, and later frames for it are ignored", async () => {

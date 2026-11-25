@@ -11,7 +11,8 @@
 // history page is the one exception that is not kept, since the lake indexes history after the commit.
 import { create, toJson, type DescMessage, type JsonValue, type MessageShape } from "@bufbuild/protobuf";
 import { ListValueSchema, timestampMs } from "@bufbuild/protobuf/wkt";
-import { API, call, callText, parse, streamOf, unserved } from "./api.ts";
+import { API, call, callText, parse, streamBytes, streamOf, unserved } from "./api.ts";
+import { ArrowLapse, type LapseBuffer } from "./playback.ts";
 import { backoffMs, connectWatch, keepOpen, type Connect as WatchConnect, type KeepOpen } from "./watch.ts";
 import { isCommitId } from "./code-route.ts";
 import type { Change, FileStat } from "./workbench-data.ts";
@@ -57,7 +58,6 @@ import {
   type StreamQueryResponse,
   StreamHistoryResponseSchema,
   StreamTimeLapseResponseSchema,
-  type StreamTimeLapseResponse,
   type GetCommitResponse,
   type GetFileResponse,
   type GetTreeResponse,
@@ -121,6 +121,7 @@ export function clearSourceCache() {
   activityStreamUnservedAt = 0;
   fileStatsStreamUnservedAt = 0;
   historyStreamUnservedAt = 0;
+  timeLapseArrowUnservedAt = 0;
 }
 
 /** Every repository in the lake, asked once and shared until `forgetRefs`. */
@@ -553,19 +554,54 @@ export type Connect = WatchConnect<WatchSnapshotsResponse>;
 /** WatchSnapshots over the tab's stream (the /ws socket, or server-sent events when it will not open). */
 export const connectSnapshots: Connect = connectWatch({ rpc: "source_watch_snapshots", path: address("snapshots/watch", {}) }, WatchSnapshotsResponseSchema);
 
-/** StreamTimeLapse for the whole repository at `commit` over the tab's stream: per `bucket` with changes, the
- *  paths it changed with their size, lines, language and role after it. Resolves when the stream ends; a
- *  message that does not parse ends it with an error, since a missed frame would leave every later one wrong. */
-export function streamTimeLapse(
-  repo: string,
-  commit: string,
-  bucket: string,
-  on: (m: StreamTimeLapseResponse) => void,
-  signal: AbortSignal,
-): Promise<void> {
-  // The same request both ways: the SSE fallback reads the query, the tab's socket the body.
+let timeLapseArrowUnservedAt = 0;
+
+/** StreamTimeLapse for the whole repository at `commit` into `lapse`, calling `tell` when frames are whole: per
+ *  `bucket` with changes, the paths it changed with their size, lines, language and role after it. Asked in the
+ *  Arrow form on the tab's socket (a third of the JSON's bytes); as JSON, on the socket or as SSE, when the
+ *  socket cannot carry it or the gateway has no Arrow form (then not asked for a minute). Resolves when the
+ *  stream ends; a message or batch that does not read ends it with an error, since a missed frame would leave
+ *  every later one wrong. */
+export async function streamTimeLapse(repo: string, commit: string, bucket: string, lapse: LapseBuffer, tell: () => void, signal: AbortSignal): Promise<void> {
+  // The same request every way: the SSE fallback reads the query, the tab's socket the body.
   const q = { repo, commit, bucket };
-  return streamOf({ rpc: "source_stream_time_lapse", path: address("timelapse/stream", q), body: q }, StreamTimeLapseResponseSchema, on, signal);
+  const spec = { rpc: "source_stream_time_lapse", path: address("timelapse/stream", q), body: q };
+  if (Date.now() - timeLapseArrowUnservedAt > SEARCH_RETRY_MS) {
+    const arrow = new ArrowLapse(lapse);
+    const ctl = new AbortController();
+    const stop = () => ctl.abort();
+    if (signal.aborted) ctl.abort();
+    else signal.addEventListener("abort", stop, { once: true });
+    let bad: unknown = null;
+    const read = (step: () => boolean) => {
+      if (bad) return;
+      try {
+        if (step()) tell();
+      } catch (e) {
+        bad = e;
+        ctl.abort();
+      }
+    };
+    try {
+      const carried = await streamBytes(
+        { ...spec, format: "arrow" },
+        (m) => read(() => arrow.bucket(parse(StreamTimeLapseResponseSchema, m as JsonValue))),
+        (b) => read(() => arrow.bytes(b)),
+        ctl.signal,
+      );
+      if (carried) {
+        if (arrow.end()) tell();
+        return;
+      }
+    } catch (e) {
+      if (bad) throw bad;
+      if (!unserved(e)) throw e;
+      timeLapseArrowUnservedAt = Date.now();
+    } finally {
+      signal.removeEventListener("abort", stop);
+    }
+  }
+  return streamOf(spec, StreamTimeLapseResponseSchema, (m) => lapse.add(m) && tell(), signal);
 }
 
 /** A query's answer as it grows: the columns, the rows so far, and on the last message whether the limit cut

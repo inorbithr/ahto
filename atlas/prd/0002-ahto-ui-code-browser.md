@@ -2862,6 +2862,81 @@ page or on the socket, no page errors (the 404 in the fallback run is the probe'
 tests, keel-check exit 0. ListAuthors answers carry `email`; the UI uses it only as a React key and to merge one
 person's names, never on screen.
 
+### Chunk 47: the Timeline's Play reads its time-lapse as Arrow over the socket (2026-11-25)
+
+Asked (the owner, 2026-11-25):
+- "when I hit play bellow at commits per month and timeline I am not seeing PAGE RELOADING but actually using ws
+  sse or whatever else arrow yeah arrow to stream". Then: "speak with ahto about arrow or however we can do it to
+  be really really fast". No hacks where the backend is missing something: ahto builds the Go side.
+
+Found (2026-11-25, `src/` at d82f3b9, gateway 127.0.0.1:8080; ahto's dev gateway on :8090 was down all chunk):
+- Play already streamed StreamTimeLapse over /ws as JSON, one message per bucket with its changes. On solgo the
+  JSON answer is 486 KB by month and 1,011 KB by day.
+- ahto's d82f3b9 serves the same rpc with `format: "arrow"` on the call frame. The gateway then sends each
+  bucket's message as JSON with `changes: []` and `frame_end: true`, and the rows as binary frames
+  (`[u16 BE id length][call id][Arrow IPC bytes]`): one schema, dictionary batches, record batches of whole
+  buckets in order, and the 8-byte end-of-stream marker. Columns: `bucket`, `path` (dictionary), `status`
+  (dictionary), `size`, `lines`, `language` (dictionary), `role` (dictionary). A gateway that does not know the
+  format refuses with "has no format arrow".
+- Each bucket's message comes before its rows; a batch holds the rows of whole buckets. Seen by day: 16 bucket
+  messages, a batch, 51 more, a batch, the marker.
+- The UI had no binary frames on the socket (`binaryType` unset) and no Arrow reader. The npm `apache-arrow`
+  package is large for one reader of seven columns, so the reader is written for what the gateway sends.
+
+Decided:
+- A dependency-free incremental Arrow IPC stream reader (`arrow-ipc.ts`): it takes bytes in any pieces, reads
+  the schema, dictionaries (with deltas) and record batches of int and dictionary-encoded utf8 columns, and
+  throws on anything it cannot read, so a wrong frame is never shown.
+- `ArrowLapse` builds the same `LapseBuffer` frames the JSON form builds: a bucket message waits until its rows
+  have come; when a batch is read every bucket up to its last is whole (one with no rows among them too) and is
+  put; the rest are put at the end. Rows for a bucket not yet heard, or a stream that ends without its marker,
+  fail the read.
+- Arrow is asked first. The JSON form stays as the fallback when the gateway refuses the format (not asked again
+  for a minute) or the tab has no usable socket. A JSON-form answer passing through `ArrowLapse` still works.
+- The socket routes binary frames to the call that asked for them; bytes for a call that has no reader cancel
+  that call and fail it as `internal`.
+
+Built:
+- `ui/app/src/arrow-ipc.ts` (new): `ArrowStreamReader` (`push(bytes)` gives batches, `fields`, `ended`).
+- `ui/app/src/api.ts`: `binaryFrame`, the socket in `arraybuffer` mode, `format` on the call frame, binary frames
+  to the call's reader, `streamBytes`, "has no format" counted as unserved.
+- `ui/app/src/playback.ts`: `ArrowLapse`; `LapseConnect` now gets the buffer, so a connect can fill it itself.
+- `ui/app/src/source.ts`: `streamTimeLapse` (Arrow first, JSON after a refusal).
+- `ui/app/src/views/workbench.tsx`: the Timeline's feed uses `streamTimeLapse`.
+- `ui/app/test/fixtures/time-lapse-abi.json` (new): a real StreamTimeLapse of the public solgo folder `abi` by
+  month, in both forms (4 buckets, 74 rows, no emails).
+- `ui/app/test/arrow-lapse.test.ts` (new, 6 tests): the reader's schema and rows equal the JSON form; the same
+  rows whatever the bytes are cut into (1, 7, 4,096); junk throws; `ArrowLapse` frames equal the JSON form's,
+  whole and in 7-byte pieces; a later bucket with no rows is put empty at the end; the JSON form passes through;
+  rows before their bucket and a cut stream fail.
+- `ui/app/test/stream.test.ts`: 2 more tests (`binaryFrame`; a call with a format hears its JSON and binary frames
+  in order, bytes for an unknown id are ignored, bytes for a call without a reader fail it and send `cancel`).
+- `ui/app/test/playback.test.ts`: the connects take the buffer.
+
+Tested (2026-11-25, localhost, gateway 127.0.0.1:8080 at d82f3b9, unpackdev/solgo at b654332):
+
+Arrow against JSON, the whole repository, decoded whole and in 7-byte pieces:
+
+| Bucket | Arrow | JSON | Batches | Rows | Frames | Frames that differ |
+|---|---|---|---|---|---|---|
+| month | 165,816 B | 486 KB | 1 | 3,590 | 10 | 0 |
+| day | 261,896 B | 1,011 KB | 2 | 7,248 | 67 | 0 |
+
+Play on Vite :8092 (puppeteer, hit Play and watched to the end):
+
+| Run | On the socket | Seen while playing |
+|---|---|---|
+| Overview, dark 1440 | 1 `source_stream_time_lapse` with `format: "arrow"`; 11 text frames (2,172 B), 2 binary frames (165,824 B) | 7 statuses, 6 sizes, 6 trees |
+| Overview, light 390 | the same | the same |
+| Tree, dark 1440 | the same | 7 statuses, 5 trees |
+| Tree, light 390 | the same | the same |
+
+Every run: the address never changed, no page loads, no emails on the page or on the socket, no page errors, 3
+reads while playing (the time-lapse, `base/info`, `base/services`). `tsc` clean, 206 of 206 unit tests,
+keel-check exit 0. One earlier run also read `source/resolve` 8 times and `source/repositories` twice while
+playing: a gateway crawl bumped `manifest_seq`. Next chunk re-reads them only when a repository's snapshot
+changes, and replaces the 10-second `base/info` and `base/services` poll with ahto's WatchStatus.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -3226,3 +3301,4 @@ move into Settings.
 - 2026-11-25, chunk 44: every file table (City, Treemap, Who owns what, the Overview's Files, the file lenses, the Lake page) reads all of a folder's files in one StreamFileStats over the tab's socket (975 files in 2 messages on solgo, kept so the next table is free), where it read ListFileStats (cut at 1,000) or walked GetTree; ListFileStats then the walk on a lake without it. The per-commit GetCommit walk (up to 400) waits on ahto adding changed paths to StreamHistory. Next: StreamHistory for the history views.
 - 2026-11-25, chunk 45: a picked month on the Overview and the Timeline's Play stops read a path's commits in one StreamHistory over the tab's socket with the window as since and until (17 commits for March 2024 on solgo, one message), kept so the next ask is free; ListHistory pages on a lake without it. All four rows of the owner's list now stream. The per-commit GetCommit reads for changed paths wait on ahto adding paths to StreamHistory.
 - 2026-11-25, chunk 46: the Overview (hot spots, people, recent commits), a picked month and the City's fallback read each commit's changed files in one StreamHistory with `paths` (175 commits with their files in one call on solgo, stopped at 400 on a longer history), where they read 45 to 175 GetCommit one by one; the GetCommit walk on a lake without paths. Next: the Arrow time-lapse for Play.
+- 2026-11-25, chunk 47: the Timeline's Play reads its time-lapse as Arrow over the tab's socket (ahto's `format: "arrow"`: bucket messages as JSON, rows as binary IPC frames; 166 KB where the JSON form is 486 KB by month on solgo, 262 KB against 1,011 KB by day, frames identical), read by a dependency-free incremental Arrow reader; the JSON stream when the gateway refuses the format.
