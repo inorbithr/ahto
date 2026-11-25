@@ -40,7 +40,7 @@ import {
   type FunctionRun,
 } from "../functions.ts";
 import { useNow, useReload } from "../pages.tsx";
-import { CopyButton, Dot, EYEBROW, Note, Pill, Seg, Switch } from "../parts.tsx";
+import { CloseButton, CopyButton, Dot, EYEBROW, Note, Pill, Seg, Switch } from "../parts.tsx";
 import { commitOf, listRepositories, walkFiles } from "../source.ts";
 import { BrowseButton, FolderBrowser } from "./folders.tsx";
 import { BTN, BTN_PRI, plural } from "./lake.tsx";
@@ -1128,15 +1128,7 @@ function AddFunctionDialog({ replace }: { replace?: string }) {
       <div role="dialog" aria-modal aria-label={title} className="bg-card text-foreground w-full max-w-[560px] overflow-hidden rounded-[14px] border shadow-2xl">
         <div className="flex items-center justify-between border-b px-5 py-3.5">
           <h2 className="text-[15px] font-semibold">{title}</h2>
-          <button
-            type="button"
-            onClick={closeAddFunction}
-            disabled={busy}
-            aria-label="Close"
-            className="text-muted-foreground hover:bg-accent hover:text-foreground flex size-7 items-center justify-center rounded-md"
-          >
-            <X className="size-4" />
-          </button>
+          <CloseButton onClick={closeAddFunction} disabled={busy} />
         </div>
         <div className="flex flex-col gap-5 px-5 py-5">
           {folderOk ? (

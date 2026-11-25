@@ -17,6 +17,7 @@ import {
   Layers,
   LoaderCircle,
   Plus,
+  Search,
   Shapes,
   ShieldCheck,
   X,
@@ -87,10 +88,13 @@ import {
   totalsOf,
   troubleOf,
   type RepoLake,
+  repoMatches,
+  REPO_PAGE,
 } from "../lake-data.ts";
 import { useNotifications } from "../notifications.tsx";
 import {
   Avatar,
+  CloseButton,
   CopyButton,
   Dot,
   EYEBROW,
@@ -765,14 +769,7 @@ function AddRepositoryDialog({ start }: { start: string }) {
       >
         <div className="flex items-center justify-between border-b px-5 py-3.5">
           <h2 className="text-[15px] font-semibold">Add a repository</h2>
-          <button
-            type="button"
-            onClick={closeAdd}
-            aria-label="Close"
-            className="text-muted-foreground hover:bg-accent hover:text-foreground flex size-7 items-center justify-center rounded-md"
-          >
-            <X className="size-4" />
-          </button>
+          <CloseButton onClick={closeAdd} />
         </div>
         {jobId ? (
           <div className="flex flex-col gap-4 px-5 py-5">
@@ -1200,29 +1197,66 @@ export function LakeRepos() {
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("last");
   const [picked, setPicked] = useState<string | null>(null);
+  const [q, setQ] = useState("");
   const all = lake.data;
   const rows = useMemo(
     () =>
       (all ?? [])
-        .filter((r) => filter === "all" || (filter === "bad") === !!r.error)
+        .filter(
+          (r) =>
+            (filter === "all" || (filter === "bad") === !!r.error) &&
+            repoMatches(r.repo, q),
+        )
         .sort(SORTS[sort][1]),
-    [all, filter, sort],
+    [all, filter, sort, q],
   );
-  const selected = rows.find((r) => r.repo === picked) ?? rows[0];
+  // The board shows REPO_PAGE rows at first and REPO_PAGE more on "Show more"; a new search, filter or
+  // sort starts again at the first page. The server sends the whole list (ListRepositories has no paging).
+  const view = `${q}\u0000${filter}\u0000${sort}`;
+  const [more, setMore] = useState({ view, n: REPO_PAGE });
+  const shown = more.view === view ? more.n : REPO_PAGE;
+  // Nothing is selected until the person picks a row; picking it again, Escape or the inspector's X
+  // closes it.
+  const selected = picked ? rows.find((r) => r.repo === picked) : undefined;
+  const close = useCallback(() => setPicked(null), []);
+  useEffect(() => {
+    if (!picked) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (document.querySelector("[role=dialog][aria-modal]")) return;
+      close();
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, [picked, close]);
   const bad = all?.filter((r) => r.error).length ?? 0;
   const jobs = useJobs();
   // Sync now, the schedule and Remove live in the inspector; where the workbench hides it (below xl) it is
   // shown under the table instead, and picking a row brings it into view.
   const wide = useMedia(WIDE);
   const pick = (repo: string) => {
-    setPicked(repo);
-    if (!wide)
+    const on = picked !== repo;
+    setPicked(on ? repo : null);
+    if (on && !wide)
       requestAnimationFrame(() =>
         document
           .getElementById("repo-inspector")
           ?.scrollIntoView({ block: "start", behavior: "smooth" }),
       );
   };
+  const inspector = selected ? (
+    <>
+      <div className="bg-card sticky top-0 z-10 flex h-10 shrink-0 items-center justify-between border-b pr-2 pl-4">
+        <span className={EYEBROW}>Inspector</span>
+        <CloseButton
+          onClick={close}
+          label="Close the inspector"
+          title="Close (Esc)"
+        />
+      </div>
+      <RepoInspector key={selected.repo} r={selected} />
+    </>
+  ) : null;
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-6 py-7">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -1260,7 +1294,26 @@ export function LakeRepos() {
             ) : null}
           </button>
         ))}
-        <label className="text-muted-foreground relative ml-auto flex items-center text-[12.5px]">
+        <label className="text-muted-foreground relative order-first flex w-full min-w-0 items-center text-[12.5px] sm:order-none sm:ml-auto sm:w-auto">
+          <span className="sr-only">Find a repository by name</span>
+          <Search className="pointer-events-none absolute left-2.5 size-3.5" />
+          <input
+            type="search"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && q) {
+                e.preventDefault();
+                setQ("");
+              }
+            }}
+            placeholder="Find a repository"
+            spellCheck={false}
+            autoComplete="off"
+            className="bg-background hover:border-foreground/25 focus:border-foreground/40 text-foreground h-8 w-full min-w-0 rounded-full sm:h-7 sm:w-52 border pr-3 pl-7 outline-none"
+          />
+        </label>
+        <label className="text-muted-foreground relative flex items-center text-[12.5px]">
           <span className="sr-only">Sort by</span>
           <select
             value={sort}
@@ -1296,7 +1349,7 @@ export function LakeRepos() {
               </tr>
             </thead>
             <tbody>
-              {rows.map((r) => (
+              {rows.slice(0, shown).map((r) => (
                 <RepoRow
                   key={r.repo}
                   r={r}
@@ -1311,9 +1364,34 @@ export function LakeRepos() {
                     colSpan={8}
                     className="text-muted-foreground px-4 py-6 text-center"
                   >
-                    {all.length
-                      ? "No repository is in this state."
-                      : "The lake holds no repository yet."}
+                    {!all.length
+                      ? "The lake holds no repository yet."
+                      : q.trim()
+                        ? `No repository${filter === "all" ? "" : " in this state"} matches \u201c${q.trim()}\u201d.`
+                        : "No repository is in this state."}
+                  </td>
+                </tr>
+              ) : null}
+              {rows.length > shown ? (
+                <tr className="border-b">
+                  <td colSpan={8} className="px-4 py-2.5">
+                    <div className="text-muted-foreground flex items-center justify-between gap-3 text-[12.5px]">
+                      <span>
+                        Showing {shown.toLocaleString("en")} of{" "}
+                        {rows.length.toLocaleString("en")}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setMore({ view, n: shown + REPO_PAGE })}
+                        className={CHIP}
+                      >
+                        Show{" "}
+                        {Math.min(REPO_PAGE, rows.length - shown).toLocaleString(
+                          "en",
+                        )}{" "}
+                        more
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ) : null}
@@ -1340,16 +1418,14 @@ export function LakeRepos() {
       </p>
       {selected ? (
         wide ? (
-          <RightPanel>
-            <RepoInspector key={selected.repo} r={selected} />
-          </RightPanel>
+          <RightPanel>{inspector}</RightPanel>
         ) : (
           <section
             id="repo-inspector"
             aria-label={`Selected: ${shortName(selected.repo)}`}
             className="bg-card scroll-mt-20 overflow-hidden rounded-xl border"
           >
-            <RepoInspector key={selected.repo} r={selected} />
+            {inspector}
           </section>
         )
       ) : null}

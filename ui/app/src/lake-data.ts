@@ -460,3 +460,18 @@ export function totalsOf(repos: RepoLake[]): LakeTotals {
 /** Where a repository comes from, as the design writes it: its host, or "this Mac" for a folder. */
 export const hostOf = (repo: string) =>
   /^[\w.-]+\.[a-z]{2,}\//i.test(repo) ? repo.split("/")[0] : "this Mac";
+
+/** Whether a repository's name matches what the person typed in the Repositories search: every word of
+ *  `q`, in any order and any case, is somewhere in the name (host and path, "github.com/golang/go"). An
+ *  empty `q` matches every repository. Client-side over the list the server sent: ListRepositories has no
+ *  query or paging yet (asked of the server on 2026-11-25, PRD 0002 chunk 61). */
+export function repoMatches(repo: string, q: string): boolean {
+  const name = repo.toLowerCase();
+  return q
+    .toLowerCase()
+    .split(/\s+/)
+    .every((w) => !w || name.includes(w));
+}
+
+/** How many rows the Repositories board shows at first, and how many more each "Show more" adds. */
+export const REPO_PAGE = 50;
