@@ -2070,3 +2070,39 @@ never guessed from a name, and no email ever reaches the UI.
   and without the ID, a bad login, bots by name only, and a normal address that gives
   nothing.
 - `mise run ci` passed on 2026-11-25.
+
+### Lake totals (added 2026-11-25)
+
+Asked: ahto-ui (2026-11-25) wanted lake-wide numbers for the board's header (changes,
+people, files, bytes, first and last change) over every repository that matches, not just
+the page. It also noted that the `page_size` comment still said "0 means all of them",
+which contradicts ADR 0004.
+
+Decided:
+- `ListRepositoriesRequest.totals` (field 7) fills `ListRepositoriesResponse.totals`, a
+  `LakeTotals` message with these fields: `changes`, `people`, `files`, `bytes`,
+  `first_change_time`, `last_change_time` and `repositories`.
+- It is a separate flag, not part of `stats`, because it reads the stats of every matching
+  repository. A client asks for it once, not on every page. The reads go through the same
+  per-state, per-month cache as the board rows, so they cost nothing after the warm-up.
+- A person is counted once per name across all the repositories. That is the same rule
+  `ByName` applies inside one repository. An author with no name counts once per
+  repository. No name and no email leaves the server.
+- `first_change_time` is the earliest author time of any author (`Owner.First`).
+  `last_change_time` is the newest head commit's author time.
+- A repository whose stats cannot be read is left out, and `repositories` says how many
+  repositories were counted.
+- The `page_size` comment now says that 0 means up to 1000.
+
+Built:
+- `proto/ahto/source/v1/source.proto` and the regenerated `src/pb`.
+- `src/source/repositories.go`:
+  - `totals()`;
+  - `everyRow()`, used by both the sort and the totals;
+  - `repoStats` now carries `firstTS`, `names` and `nameless`.
+
+Proof: `TestListRepositoriesBoard` now checks:
+- the totals of both repositories, asked with a page of one: 2 repositories, 4 changes, 2
+  people, 3 files, 4116 bytes, first change 2025-01-15;
+- the totals of a query that matches beta only;
+- that a request without `totals` gets no totals.

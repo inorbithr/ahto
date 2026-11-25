@@ -15,7 +15,7 @@ site=${DOMAIN:+https://$DOMAIN and }http://:80
 named=
 [[ -n ${DOMAIN:-} ]] && named=$(printf '%s {\n\timport demo\n}\n' "$DOMAIN")$'\n'
 
-apt-get install -y -qq caddy ufw git >/dev/null
+apt-get install -y -qq caddy ufw git time python3 >/dev/null
 
 id ahto >/dev/null 2>&1 || useradd --system --home-dir /var/lib/ahto --create-home --shell /usr/sbin/nologin ahto
 install -d -o ahto -g ahto /var/lib/ahto/lake
@@ -115,6 +115,45 @@ RandomizedDelaySec=10min
 WantedBy=timers.target
 EOF
 
+# The site's Speed numbers for this machine (atlas/rfc/0010): a nightly speed pass on a
+# scratch lake of its own, crawled from GitHub each night, written to server.json only
+# after a clean run. It runs the scripts deploy.sh sent and the binary it built.
+install -d -o ahto -g ahto /var/lib/ahto-speed
+install -d -o ahto -g ahto -m 755 /srv/ahto-site/speed
+cat >/etc/systemd/system/ahto-speed.service <<'EOF'
+[Unit]
+Description=ahto speed pass for the site
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ahto
+Group=ahto
+Environment=HOME=/var/lib/ahto-speed HOME_DIR=/var/lib/ahto-speed
+Environment=AHTO=/usr/local/bin/ahto OUT=/srv/ahto-site/speed/server.json
+ExecStart=/opt/ahto/src/scripts/speed-publish.sh
+TimeoutStartSec=2h
+MemoryMax=5G
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/ahto-speed /srv/ahto-site/speed
+EOF
+
+cat >/etc/systemd/system/ahto-speed.timer <<'EOF'
+[Unit]
+Description=run the ahto speed pass every night at a quiet hour
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 UTC
+RandomizedDelaySec=15min
+
+[Install]
+WantedBy=timers.target
+EOF
+
 # With DOMAIN, Caddy gets a certificate for it and serves it on 443; plain :80 keeps
 # answering for the address and any other name, so the demo stays reachable by IP.
 cat >/etc/caddy/Caddyfile <<EOF
@@ -146,6 +185,7 @@ systemctl daemon-reload
 systemctl enable --now ahto >/dev/null
 systemctl restart ahto
 systemctl enable --now ahto-advisories.timer >/dev/null
+systemctl enable --now ahto-speed.timer >/dev/null
 caddy validate --config /etc/caddy/Caddyfile >/dev/null
 systemctl enable caddy >/dev/null
 systemctl reload-or-restart caddy

@@ -364,7 +364,6 @@ function Workbench({
               <Note>{head.error}</Note>
             ) : null}
           </div>
-          {blob && commit ? <Outline here={here} path={blob.path} lines={blob.lines} /> : null}
         </>
       }
       inspector={{
@@ -1039,7 +1038,10 @@ function Inspector({ here, route }: { here: At; route: CodeRoute }) {
   return (
     <div>
       {file ? (
-        <FileFacts here={here} path={file} lines={route.view === "blob" ? route.lines : undefined} />
+        <>
+          <Outline here={here} path={file} lines={route.view === "blob" ? route.lines : undefined} />
+          <FileFacts here={here} path={file} lines={route.view === "blob" ? route.lines : undefined} />
+        </>
       ) : (
         <Suspense fallback={<Sec title="Lately"><Note>Loading…</Note></Sec>}>
           <OverviewSide here={here} path={path} />
@@ -1219,8 +1221,9 @@ function FileFacts({ here, path, lines }: { here: At; path: string; lines?: Line
   );
 }
 
-/** The design's Outline under the Explorer: what the open file declares, each a link to its line; the
- *  declaration holding the selected line is marked. */
+/** The Outline at the top of the inspector: what the open file declares (a README's headings, a Go file's
+ *  funcs and types), each a link to its line; the declaration holding the selected line is marked. It sat
+ *  under the Explorer until the owner asked for it on the right, at the top (2026-11-25). */
 function Outline({ here, path, lines }: { here: At; path: string; lines?: Lines }) {
   const lang = languageOf(path);
   const t = useLoad(
@@ -1233,18 +1236,18 @@ function Outline({ here, path, lines }: { here: At; path: string; lines?: Lines 
   let mark = -1;
   syms.forEach((s, i) => at && s.line <= at && (mark = i));
   return (
-    <div className="flex max-h-[42%] min-h-0 shrink-0 flex-col border-t">
-      <div className="flex h-9 shrink-0 items-center justify-between px-3.5">
-        <span className={EYEBROW}>Outline</span>
+    <section className="flex flex-col border-b py-2" aria-label="Outline">
+      <div className="flex h-8 shrink-0 items-center justify-between gap-2 px-4">
+        <h3 className="text-muted-foreground text-[10.5px] font-semibold tracking-[0.09em] uppercase">Outline</h3>
         <span className="text-muted-foreground truncate font-mono text-[10.5px]">{path.split("/").pop()}</span>
       </div>
-      <ul className="min-h-0 flex-1 overflow-auto pb-2">
+      <ul className="max-h-[38vh] overflow-auto">
         {syms.map((s, i) => (
           <li key={`${s.line} ${s.name}`}>
             <a
               href={formatCode({ view: "blob", repo: here.repo, ref: here.ref || "HEAD", path, lines: { from: s.line, to: s.line } })}
               className={cn(
-                "grid h-[26px] grid-cols-[40px_1fr_auto] items-center gap-1.5 px-3.5 font-mono text-[12px]",
+                "grid h-[26px] grid-cols-[40px_1fr_auto] items-center gap-1.5 px-4 font-mono text-[12px]",
                 i === mark ? "bg-accent text-foreground" : "hover:bg-accent/60",
               )}
             >
@@ -1257,7 +1260,7 @@ function Outline({ here, path, lines }: { here: At; path: string; lines?: Lines 
           </li>
         ))}
       </ul>
-    </div>
+    </section>
   );
 }
 

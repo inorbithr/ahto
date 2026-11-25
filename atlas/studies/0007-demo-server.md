@@ -321,6 +321,26 @@ The City lens loads for both. `files/stats/stream` answered 200 with no error ev
 
 Both counts match the file summary.
 
+## API and UI roll from main and the open UI branches (2026-11-25)
+
+**Asked.** The owner, after pushing main at 875a0ed: push the UI and the API side, "basically
+push the demo.ahto.dev too".
+
+**Found.** The UI work sits on three open, pushed branches (`feat/ui-timebar-ux`,
+`feat/ui-repo-list`, `feat/ui-overview-tabs`, PRs #2 to #4), each 6 commits behind main.
+None of them changes `proto/`, `src/`, `cli/` or `entrypoint/`. Merged together onto main, they
+conflict only in the PRD text and in the generated `security_pb.ts`.
+
+**Built.** In a throwaway clone (the checkout and its branches untouched): main plus the
+three branches, taking main's `ui/app/src/gen` and PRD. `tsc --noEmit` and `vite build`
+pass, and the UI tests pass, 239 of 239. `UI=1 scripts/deploy.sh` from that clone; the
+server code is main's, and the version shows the merge commit, f519ae9.
+
+**Proof on https://demo.ahto.dev.** The page loads bundle `index-Cq6c0dce.js`. ListFindings
+on golang/go with `kinds=dangerous_call` answers in 0.53 s: total 7,706, folders src=7146,
+test=545, misc=15. The first finding has `rule_id` go-tls-insecure-skip-verify and
+`direct` false.
+
 ## Not done
 
 - The UI side of the demo bug report above: Query lens scoping, Overview people from

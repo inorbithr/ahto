@@ -143,6 +143,17 @@ func TestPolicy(t *testing.T) {
 		t.Errorf("openapi: %s", doc)
 	}
 
+	// GetInfo names what protocol.rpcs refuses, so a client can disable it; what only
+	// MCP refuses is not among them.
+	_, url = serve(t, Settings{Rpcs: Policy{Deny: []string{"base_list_*", "base.Watch*"}}, MCP: MCP{Deny: []string{"base_ping"}}})
+	want := `"denied_rpcs":["ahto.base.v1.BaseService.ListServices","ahto.base.v1.BaseService.Watch","ahto.base.v1.BaseService.WatchStatus"]`
+	if _, body := do(t, "GET", url+"/v1/base/info", ""); !strings.Contains(body, want) {
+		t.Errorf("info: %s", body)
+	}
+	if _, body := do(t, "GET", url+"/v1/base/info", ""); strings.Contains(body, "Ping") {
+		t.Errorf("an rpc only MCP refuses is listed: %s", body)
+	}
+
 	for name, s := range map[string]Settings{
 		"bad glob":      {Rpcs: Policy{Allow: []string{"[a"}}},
 		"stream items":  {Streams: Streams{MaxItems: -1}},

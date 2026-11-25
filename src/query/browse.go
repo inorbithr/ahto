@@ -145,16 +145,57 @@ func (r *Repo) At(ctx context.Context, rev, to string) (git.OID, error) {
 		return "", err
 	}
 	if !ok {
-		if _, _, perr := git.ParseOID(rev); perr != nil {
-			return "", notFound("%q is not a ref of the last snapshot of %s nor a full object id", rev, r.Row.DisplayName)
+		if _, _, perr := git.ParseOID(rev); perr == nil {
+			return r.Peel(ctx, git.OID(strings.ToLower(rev)), to)
 		}
-		return r.Peel(ctx, git.OID(strings.ToLower(rev)), to)
+		if !isHexPrefix(rev) {
+			return "", notFound("%q is not a ref of the last snapshot of %s nor a commit id", rev, r.Row.DisplayName)
+		}
+		c, err := r.Expand(ctx, rev)
+		if err != nil {
+			return "", err
+		}
+		return r.Peel(ctx, c, to)
 	}
 	p, err := r.Peel(ctx, o, to)
 	if errors.Is(err, ErrNotInLake) {
 		return "", notFound("%s of %s points at %s, which was not crawled; crawl it (--branch, --tag, --all-branches) or name a crawled ref or commit id", rev, r.Row.DisplayName, o)
 	}
 	return p, err
+}
+
+// MinPrefix is the fewest hex digits Expand takes, as git's core.abbrev minimum.
+const MinPrefix = 4
+
+func isHexPrefix(s string) bool {
+	return len(s) >= MinPrefix && len(s) < 64 && strings.Trim(strings.ToLower(s), "0123456789abcdef") == ""
+}
+
+// Expand turns a commit id into a full one: a full id as it is, a prefix of at least
+// MinPrefix hex digits into the one commit of the repository that starts with it, as git
+// takes a short id. A prefix of two commits or of none is refused with what to do.
+func (r *Repo) Expand(ctx context.Context, id string) (git.OID, error) {
+	if id == "" {
+		return "", invalid("a commit id is needed; Resolve turns a branch, tag or HEAD into one")
+	}
+	if o, _, err := git.ParseOID(id); err == nil {
+		return o, nil
+	}
+	if !isHexPrefix(id) {
+		return "", invalid("commit %q is not a commit id (at least %d hex digits); Resolve turns a branch, tag or HEAD into one", id, MinPrefix)
+	}
+	p := strings.ToLower(id)
+	res, err := r.e.SQL(ctx, "SELECT commit_oid FROM repo_commits WHERE repo_id = ? AND starts_with(commit_oid, ?) LIMIT 2", r.Row.RepoID, p)
+	if err != nil {
+		return "", err
+	}
+	switch len(res.Rows) {
+	case 0:
+		return "", notFound("no commit of %s starts with %s", r.Row.DisplayName, p)
+	case 1:
+		return git.OID(res.Rows[0][0].(string)), nil
+	}
+	return "", invalid("%s names more than one commit of %s; give more digits", p, r.Row.DisplayName)
 }
 
 // Head is the snapshot's default branch peeled to to. The snapshot records every ref the

@@ -6,9 +6,9 @@
 // Written for ahto on 2026-11-24. Every number comes from the server (functions.ts); nothing is invented.
 import { cn } from "@inorbithr/ui/frame/cn";
 import { ArrowLeft, ChevronDown, ChevronRight, FileCode, LoaderCircle, Package, Play, Plus, Replace, SquareFunction, Trash2, Upload, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ApiError, getInfo, useLoad } from "../api.ts";
+import { ApiError, READ_ONLY, RPC, useLoad } from "../api.ts";
 import { useWatch } from "../watch.ts";
 import { agoText, bytesText, whenText } from "../format.ts";
 import {
@@ -40,7 +40,8 @@ import {
   type FunctionRun,
 } from "../functions.ts";
 import { useNow, useReload } from "../pages.tsx";
-import { CopyButton, Dot, EYEBROW, Note, Pill, Seg, Switch } from "../parts.tsx";
+import { CloseButton, CopyButton, Dot, EYEBROW, InspectorHead, Note, Pill, Seg, Switch } from "../parts.tsx";
+import { ReadOnly, useAllowed, useNotifications } from "../notifications.tsx";
 import { commitOf, listRepositories, walkFiles } from "../source.ts";
 import { BrowseButton, FolderBrowser } from "./folders.tsx";
 import { BTN, BTN_PRI, plural } from "./lake.tsx";
@@ -108,7 +109,10 @@ function FunctionList() {
   useReload(fns.reload);
   const [picked, setPicked] = useState<string | null>(null);
   const list = useMemo(() => [...(fns.data ?? [])].sort((a, b) => a.name.localeCompare(b.name)), [fns.data]);
-  const selected = list.find((f) => f.name === picked) ?? list[0];
+  // Nothing is selected until a row is picked; picking it again, Escape or the inspector's X closes it.
+  const selected = picked ? list.find((f) => f.name === picked) : undefined;
+  const close = useCallback(() => setPicked(null), []);
+  const canAdd = useAllowed(RPC.addFunction);
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-6 py-7 max-sm:px-4">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -120,9 +124,11 @@ function FunctionList() {
             it writes and what it may touch.
           </p>
         </div>
-        <button type="button" onClick={() => openAddFunction()} className={BTN_PRI}>
-          <Plus /> Add function
-        </button>
+        <ReadOnly off={!canAdd}>
+          <button type="button" disabled={!canAdd} onClick={() => openAddFunction()} className={BTN_PRI}>
+            <Plus /> Add function
+          </button>
+        </ReadOnly>
       </div>
       {fns.error ? (
         <div className={CARD}>
@@ -150,9 +156,9 @@ function FunctionList() {
             </thead>
             <tbody>
               {list.map((f) => (
-                <FunctionRow key={f.name} f={f} selected={f === selected} onPick={() => setPicked(f.name)} />
+                <FunctionRow key={f.name} f={f} selected={f === selected} onPick={() => setPicked(f === selected ? null : f.name)} />
               ))}
-              <tr>
+              {canAdd ? <tr>
                 <td colSpan={7} className="p-2">
                   <button
                     type="button"
@@ -162,7 +168,7 @@ function FunctionList() {
                     <Plus className="size-3.5" /> Add another function: its function.yaml and .wasm module
                   </button>
                 </td>
-              </tr>
+              </tr> : null}
             </tbody>
           </table>
         </div>
@@ -174,6 +180,7 @@ function FunctionList() {
       ) : null}
       {selected ? (
         <RightPanel>
+          <InspectorHead onClose={close} />
           <Sec title="Selected">
             <div className="flex items-center gap-2 text-[15px] font-semibold">
               <SquareFunction className="text-muted-foreground size-4 shrink-0" />
@@ -184,9 +191,11 @@ function FunctionList() {
               <a href={functionAt(selected.name)} className={BTN_PRI}>
                 <Play /> Open and try
               </a>
-              <button type="button" onClick={() => openAddFunction(selected.name)} className={BTN}>
-                <Replace /> Replace
-              </button>
+              {canAdd ? (
+                <button type="button" onClick={() => openAddFunction(selected.name)} className={BTN}>
+                  <Replace /> Replace
+                </button>
+              ) : null}
             </div>
           </Sec>
           <Manifest f={selected} />
@@ -278,6 +287,7 @@ function takesText(f: FunctionInfo): string {
 }
 
 function EmptyFunctions() {
+  const canAdd = useAllowed(RPC.addFunction);
   return (
     <div className={cn(CARD, "flex flex-col gap-4 px-5 py-6")}>
       <div>
@@ -292,9 +302,11 @@ function EmptyFunctions() {
         <CopyButton text={BUILD} />
       </div>
       <div>
-        <button type="button" onClick={() => openAddFunction()} className={BTN_PRI}>
-          <Plus /> Add function
-        </button>
+        <ReadOnly off={!canAdd}>
+          <button type="button" disabled={!canAdd} onClick={() => openAddFunction()} className={BTN_PRI}>
+            <Plus /> Add function
+          </button>
+        </ReadOnly>
       </div>
     </div>
   );
@@ -374,6 +386,8 @@ function Manifest({ f }: { f: FunctionInfo }) {
 // ── One function ──────────────────────────────────────────────────────────────
 
 function FunctionDetail({ name }: { name: string }) {
+  const canAdd = useAllowed(RPC.addFunction);
+  const canRemove = useAllowed(RPC.removeFunction);
   // A missing function is an answer, not an error: the page says so and links back.
   const fn = useLoad(
     (s) =>
@@ -438,12 +452,16 @@ function FunctionDetail({ name }: { name: string }) {
               <span className="font-mono text-[12.5px]">{f.outputTable || "rows to the caller"}</span>
             </p>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => openAddFunction(f.name)} className={BTN}>
-              <Replace /> Replace
-            </button>
-            <RemoveButton name={f.name} />
-          </div>
+          {canAdd || canRemove ? (
+            <div className="flex flex-wrap gap-2">
+              {canAdd ? (
+                <button type="button" onClick={() => openAddFunction(f.name)} className={BTN}>
+                  <Replace /> Replace
+                </button>
+              ) : null}
+              {canRemove ? <RemoveButton name={f.name} /> : null}
+            </div>
+          ) : null}
         </div>
       </div>
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
@@ -547,6 +565,7 @@ function TryIt({ f, onRan }: { f: FunctionInfo; onRan: (runId: string | undefine
   const [filled, setFilled] = useState<Filled | null>(null);
   const [filling, setFilling] = useState(false);
   const [running, setRunning] = useState(false);
+  const canCall = useAllowed(RPC.callFunction);
   const [result, setResult] = useState<{ res: CallResponse; sent: Record<string, string[]> } | null>(null);
   const [failed, setFailed] = useState<unknown>(null);
   const ctl = useRef<AbortController | null>(null);
@@ -775,10 +794,13 @@ function TryIt({ f, onRan }: { f: FunctionInfo; onRan: (runId: string | undefine
         </div>
 
         <div className="flex flex-wrap items-center gap-3 border-t pt-4">
-          <button type="button" onClick={run} disabled={!at || running} className={BTN_PRI}>
-            {running ? <LoaderCircle className="animate-spin" /> : <Play />}
-            {running ? "Running…" : `Run on ${plural(cols.length ? used.length : 0, "row")}`}
-          </button>
+          <ReadOnly off={!canCall}>
+            <button type="button" onClick={run} disabled={!canCall || !at || running} className={BTN_PRI}>
+              {running ? <LoaderCircle className="animate-spin" /> : <Play />}
+              {running ? "Running…" : `Run on ${plural(cols.length ? used.length : 0, "row")}`}
+            </button>
+          </ReadOnly>
+          {!canCall ? <span className="text-muted-foreground text-[12px]">{READ_ONLY} Runs are off here; run ahto on your own machine to try it.</span> : null}
           {!at && repos.data ? <span className="text-muted-foreground text-[12px]">Add a repository to the lake first: a call reads from one.</span> : null}
         </div>
         {failed ? <Refusal error={failed} /> : null}
@@ -1060,9 +1082,10 @@ async function readModule(file: File): Promise<Picked> {
 }
 
 function AddFunctionDialog({ replace }: { replace?: string }) {
-  const info = useLoad(getInfo, "info");
+  const info = useNotifications().gateway.data?.info;
+  const canAdd = useAllowed(RPC.addFunction);
   const fns = useLoad(listFunctions, "functions-in-dialog");
-  const folderOk = !!info.data && !info.data.allow_remote;
+  const folderOk = !!info && !info.allow_remote;
   const [mode, setMode] = useState<"upload" | "folder">("upload");
   const [manifest, setManifest] = useState<Picked | null>(null);
   const [module, setModule] = useState<Picked | null>(null);
@@ -1128,15 +1151,7 @@ function AddFunctionDialog({ replace }: { replace?: string }) {
       <div role="dialog" aria-modal aria-label={title} className="bg-card text-foreground w-full max-w-[560px] overflow-hidden rounded-[14px] border shadow-2xl">
         <div className="flex items-center justify-between border-b px-5 py-3.5">
           <h2 className="text-[15px] font-semibold">{title}</h2>
-          <button
-            type="button"
-            onClick={closeAddFunction}
-            disabled={busy}
-            aria-label="Close"
-            className="text-muted-foreground hover:bg-accent hover:text-foreground flex size-7 items-center justify-center rounded-md"
-          >
-            <X className="size-4" />
-          </button>
+          <CloseButton onClick={closeAddFunction} disabled={busy} />
         </div>
         <div className="flex flex-col gap-5 px-5 py-5">
           {folderOk ? (
@@ -1273,12 +1288,12 @@ function AddFunctionDialog({ replace }: { replace?: string }) {
           ) : null}
         </div>
         <div className="flex items-center justify-between gap-2 border-t px-5 py-3.5">
-          <span className="text-muted-foreground text-[11.5px] max-sm:hidden">The server checks and compiles the module before it keeps it.</span>
+          <span className="text-muted-foreground text-[11.5px] max-sm:hidden">{canAdd ? "The server checks and compiles the module before it keeps it." : READ_ONLY}</span>
           <div className="ml-auto flex gap-2">
             <button type="button" onClick={closeAddFunction} disabled={busy} className={BTN}>
               Cancel
             </button>
-            <button type="button" onClick={() => void send()} disabled={!ready || busy} className={BTN_PRI}>
+            <button type="button" onClick={() => void send()} disabled={!canAdd || !ready || busy} className={BTN_PRI}>
               {busy ? <LoaderCircle className="animate-spin" /> : <Upload />}
               {busy ? "Adding…" : swap && (taken || replace) ? "Replace" : "Add"}
             </button>

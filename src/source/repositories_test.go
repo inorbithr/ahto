@@ -99,6 +99,21 @@ func TestListRepositoriesBoard(t *testing.T) {
 		t.Errorf("alpha-svc stats: %v", st)
 	}
 
+	// Totals cover every repository that matches, not only the page; people once per name.
+	tot := list(&sourcev1.ListRepositoriesRequest{PageSize: 1, Totals: true}).GetTotals()
+	if tot.GetRepositories() != 2 || tot.GetChanges() != 4 || tot.GetPeople() != 2 || tot.GetFiles() != 3 || tot.GetBytes() != 4116 ||
+		!tot.GetFirstChangeTime().AsTime().Equal(time.Date(2025, 1, 15, 10, 0, 0, 0, time.UTC)) ||
+		!tot.GetLastChangeTime().AsTime().After(tot.GetFirstChangeTime().AsTime()) {
+		t.Errorf("totals: %v", tot)
+	}
+	if tot := list(&sourcev1.ListRepositoriesRequest{Query: "beta", Totals: true}).GetTotals(); tot.GetRepositories() != 1 ||
+		tot.GetChanges() != 1 || tot.GetPeople() != 1 || tot.GetBytes() != 4096 {
+		t.Errorf("totals for beta: %v", tot)
+	}
+	if all.GetTotals() != nil {
+		t.Errorf("totals without asking: %v", all.GetTotals())
+	}
+
 	for _, bad := range []*sourcev1.ListRepositoriesRequest{
 		{OrderBy: "stars"}, {State: "broken"}, {PageSize: -1}, {PageSize: maxLimit + 1}, {PageToken: "x"}, {PageToken: "3"},
 	} {

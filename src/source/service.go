@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/0x19/ahto/src/git"
 	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
 	"github.com/0x19/ahto/src/query"
 )
@@ -43,7 +44,7 @@ func (s *Server) Resolve(ctx context.Context, req *sourcev1.ResolveRequest) (*so
 // GetTree lists a directory at a commit.
 func (s *Server) GetTree(ctx context.Context, req *sourcev1.GetTreeRequest) (*sourcev1.GetTreeResponse, error) {
 	return cached(ctx, s, "GetTree", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.GetTreeResponse, error) {
-		commit, err := commitArg(req.GetCommit())
+		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
 			return nil, err
 		}
@@ -59,10 +60,32 @@ func (s *Server) GetTree(ctx context.Context, req *sourcev1.GetTreeRequest) (*so
 	})
 }
 
-// GetFile returns a file at a commit with its owners and co-changes.
+// GetFile returns a file at a commit with its owners and co-changes, and with content set
+// its text, whole or a range of lines.
 func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*sourcev1.GetFileResponse, error) {
+	start, end := int(req.GetStartLine()), int(req.GetEndLine())
+	if start < 0 || end < 0 || (end > 0 && start > end) {
+		return nil, status.Errorf(codes.InvalidArgument, "lines %d to %d are not a range; they count from 1 and 0 means the first or the last", start, end)
+	}
+	out, err := s.file(ctx, req)
+	if err != nil || !req.GetContent() || out.GetRawUrl() == "" {
+		return out, err
+	}
+	data, err := s.blob(ctx, req.GetRepo(), git.OID(out.GetEntry().GetOid()))
+	if err != nil {
+		return nil, err
+	}
+	out = proto.CloneOf(out) // the cached answer is shared
+	out.Text, out.Binary, out.TotalLines, out.Truncated = fileText(data, start, end)
+	if start > int(out.GetTotalLines()) && !out.GetBinary() {
+		return nil, status.Errorf(codes.InvalidArgument, "start_line %d is past the last line, %d", start, out.GetTotalLines())
+	}
+	return out, nil
+}
+
+func (s *Server) file(ctx context.Context, req *sourcev1.GetFileRequest) (*sourcev1.GetFileResponse, error) {
 	return cached(ctx, s, "GetFile", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.GetFileResponse, error) {
-		commit, err := commitArg(req.GetCommit())
+		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
 			return nil, err
 		}
@@ -94,12 +117,20 @@ func RawURL(repo, oid, path string) string {
 
 // ListHistory lists the first-parent commits that change a path, a page at a time.
 func (s *Server) ListHistory(ctx context.Context, req *sourcev1.ListHistoryRequest) (*sourcev1.ListHistoryResponse, error) {
-	limit, err := limitArg(req.GetLimit())
+	field, n := "page_size", req.GetPageSize()
+	if n == 0 {
+		field, n = "limit", req.GetLimit()
+	}
+	limit, err := sizeArg(field, n, defaultLimit, maxLimit)
+	if err != nil {
+		return nil, err
+	}
+	after, err := decodeToken(tokenCommit, req.GetPageToken())
 	if err != nil {
 		return nil, err
 	}
 	return cached(ctx, s, "ListHistory", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.ListHistoryResponse, error) {
-		commit, err := commitArg(req.GetCommit())
+		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
 			return nil, err
 		}
@@ -107,9 +138,12 @@ func (s *Server) ListHistory(ctx context.Context, req *sourcev1.ListHistoryReque
 		if err != nil {
 			return nil, err
 		}
-		commits, next, err := r.History(ctx, commit, req.GetPath(), req.GetPageToken(), limit, rg)
+		commits, next, err := r.History(ctx, commit, req.GetPath(), after, limit, rg)
 		if err != nil {
 			return nil, err
+		}
+		if next != "" {
+			next = encodeToken(tokenCommit, next)
 		}
 		out := &sourcev1.ListHistoryResponse{NextPageToken: next, Commits: make([]*sourcev1.CommitSummary, 0, len(commits))}
 		for i := range commits {
@@ -122,7 +156,7 @@ func (s *Server) ListHistory(ctx context.Context, req *sourcev1.ListHistoryReque
 // GetCommit returns a commit and its changes against its first parent.
 func (s *Server) GetCommit(ctx context.Context, req *sourcev1.GetCommitRequest) (*sourcev1.GetCommitResponse, error) {
 	return cached(ctx, s, "GetCommit", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.GetCommitResponse, error) {
-		commit, err := commitArg(req.GetCommit())
+		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
 			return nil, err
 		}
@@ -143,12 +177,12 @@ func (s *Server) GetCommit(ctx context.Context, req *sourcev1.GetCommitRequest) 
 
 // FindFiles finds the files of a commit whose path holds a text.
 func (s *Server) FindFiles(ctx context.Context, req *sourcev1.FindFilesRequest) (*sourcev1.FindFilesResponse, error) {
-	limit, err := limitArg(req.GetLimit())
+	limit, err := sizeArg("limit", req.GetLimit(), defaultLimit, maxLimit)
 	if err != nil {
 		return nil, err
 	}
 	return cached(ctx, s, "FindFiles", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.FindFilesResponse, error) {
-		commit, err := commitArg(req.GetCommit())
+		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
 			return nil, err
 		}
@@ -167,7 +201,7 @@ func (s *Server) FindFiles(ctx context.Context, req *sourcev1.FindFilesRequest) 
 // GetActivity counts the commits and authors that change a path per bucket of time.
 func (s *Server) GetActivity(ctx context.Context, req *sourcev1.GetActivityRequest) (*sourcev1.GetActivityResponse, error) {
 	return cached(ctx, s, "GetActivity", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.GetActivityResponse, error) {
-		commit, err := commitArg(req.GetCommit())
+		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
 			return nil, err
 		}
@@ -204,17 +238,6 @@ func rangeArg(since, until *timestamppb.Timestamp) (query.Range, error) {
 		*e.to = e.ts.AsTime()
 	}
 	return rg, nil
-}
-
-// limitArg is the size of a page: defaultLimit for 0, at most maxLimit.
-func limitArg(limit int32) (int, error) {
-	switch {
-	case limit == 0:
-		return defaultLimit, nil
-	case limit < 0 || limit > maxLimit:
-		return 0, status.Errorf(codes.InvalidArgument, "limit %d is outside 0 to %d", limit, maxLimit)
-	}
-	return int(limit), nil
 }
 
 // WatchSnapshots sends the state of the lake, then again after each publish.

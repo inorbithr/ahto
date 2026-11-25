@@ -9,7 +9,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { createPortal } from "react-dom";
 import { useLoad } from "../api.ts";
 import { formatCode, withQuery } from "../code-route.ts";
-import { CopyButton, FIELD, Facts, GRID, Note, Panel, Seg, SwitchField } from "../parts.tsx";
+import { CopyButton, FIELD, Facts, GRID, MoreFooter, Note, Panel, Seg, SwitchField } from "../parts.tsx";
+import { useMore } from "../paging.ts";
 import { epssBucketRows, int, monthFacets, parseCvss, rangeSpans, safeUrl, severityCounts, severityKey, type SeverityKey, type Span } from "../security-data.ts";
 import {
   advisoriesAddress,
@@ -119,40 +120,6 @@ export const useAdvisories = (q: AdvisoryQuery | null) => useRead(q ? advisories
 export function useSources() {
   const r = useLoad((s) => abortable(cached("sources", () => getSources()), s), "sources");
   return { data: r.data as GetSourcesResponse | null, error: r.error };
-}
-
-/** A table's further pages after the first answer (`first`, `firstNext`) for the question `key`: `rows` is
- *  every row so far, `more()` reads the next page. A new question starts again from its own first page. */
-export function useMore<T>(key: string, first: readonly T[] | undefined, firstNext: string, page: (token: string) => Promise<{ rows: T[]; next: string }>) {
-  const [m, setM] = useState<{ key: string; rows: T[]; next: string; busy: boolean; error: string | null } | null>(null);
-  const extra = m?.key === key ? m : null;
-  const rows = useMemo(() => [...(first ?? []), ...(extra?.rows ?? [])], [first, extra]);
-  const next = extra ? extra.next : firstNext;
-  const more = () => {
-    if (!next || extra?.busy) return;
-    const base = extra ?? { key, rows: [] as T[], next, busy: false, error: null };
-    setM({ ...base, busy: true });
-    page(next).then(
-      (r) => setM((x) => (x && x.key !== key ? x : { key, rows: [...base.rows, ...r.rows], next: r.next, busy: false, error: null })),
-      (e: unknown) => setM((x) => (x && x.key !== key ? x : { ...base, busy: false, error: e instanceof Error ? e.message : "failed" })),
-    );
-  };
-  return { rows, next, busy: !!extra?.busy, error: extra?.error ?? null, more };
-}
-
-/** A table's footer: the next page's button and why the last one failed. */
-export function MoreFooter({ m, size }: { m: ReturnType<typeof useMore<unknown>>; size: number }) {
-  if (!m.next && !m.error) return null;
-  return (
-    <div className="flex items-center justify-center gap-3 border-t px-3.5 py-2.5">
-      {m.error ? <span className="text-destructive text-[12px]">Could not load more: {m.error}</span> : null}
-      {m.next ? (
-        <button type="button" disabled={m.busy} onClick={m.more} className="hover:bg-muted/50 rounded-md border px-3 py-1 text-[12.5px] disabled:opacity-50">
-          {m.busy ? "Loading…" : `Load ${size} more`}
-        </button>
-      ) : null}
-    </div>
-  );
 }
 
 function useAdvisory(id: string) {
