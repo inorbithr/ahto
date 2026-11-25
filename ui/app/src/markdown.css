@@ -219,3 +219,12 @@
 /* A squash merge's folded commits (code-history.tsx): one line each, close together. */
 .md-squashed .md-prose li { margin: 0.1em 0; }
 .md-squashed .md-prose ol { padding-left: 2.2em; }
+
+/* A short Markdown text inside a panel (a security advisory's details): the panel's 12.5px body, headings one step
+   above it and no rule over a section. */
+.md-compact .md-prose { font-size: 12.5px; line-height: 1.6; }
+.md-compact .md-prose h1,
+.md-compact .md-prose h2,
+.md-compact .md-prose h3,
+.md-compact .md-prose h4 { margin: 1em 0 0.35em; padding-top: 0; border-top: 0; font-size: 13px; letter-spacing: 0; }
+.md-compact .md-prose .md-anchor { display: none; }

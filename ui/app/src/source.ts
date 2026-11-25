@@ -351,9 +351,19 @@ export async function fileRows(repo: string, commit: string, path = ""): Promise
   return { files, total: files.length, cut: w.cut, from: "walk" };
 }
 
-/** Everyone whose commits change `path` along the history of `commit`, the most commits first. */
-export const listAuthors = (repo: string, commit: string, path = ""): Promise<ListAuthorsResponse> =>
-  immutable(ListAuthorsResponseSchema, address("authors", { repo, commit, path }));
+/** Everyone whose commits change `path` along the history of `commit`, the most commits first; with `since`
+ *  and `until` (epoch ms, until exclusive) only the commits authored in that window. Merges are left out. */
+export const listAuthors = (repo: string, commit: string, path = "", since?: number, until?: number): Promise<ListAuthorsResponse> =>
+  immutable(
+    ListAuthorsResponseSchema,
+    address("authors", {
+      repo,
+      commit,
+      path,
+      since: since === undefined ? undefined : new Date(since).toISOString(),
+      until: until === undefined ? undefined : new Date(until).toISOString(),
+    }),
+  );
 
 /** Is `path` still kept up, measured from now (or `asOf`, a Play frame's end): never kept, since the answer
  *  moves with the clock. Pass the frame's own commit with `asOf`: on 2026-11-25 the server still counted
@@ -851,6 +861,8 @@ export type FindingQuery = RepoAt & {
   directOnly?: boolean;
   ecosystem?: string;
   query?: string;
+  /** Finding kinds to keep (vulnerable_dependency, secret, …); none keeps every kind. */
+  kinds?: readonly string[];
   order?: string;
   pageSize?: number;
   pageToken?: string;
@@ -868,6 +880,7 @@ export const findingsAddress = (q: FindingQuery) =>
       direct_only: q.directOnly ? "true" : undefined,
       ecosystem: q.ecosystem,
       query: q.query?.trim(),
+      kinds: q.kinds?.length ? [...q.kinds] : undefined,
       order: q.order ? `FINDING_ORDER_${q.order.toUpperCase()}` : undefined,
       page_size: q.pageSize,
       page_token: q.pageToken,

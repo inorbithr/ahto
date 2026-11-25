@@ -4,11 +4,11 @@
 // hover tooltip (a tap on a phone) through useTip, and its numbers are also written as text or a table.
 import { cn } from "@inorbithr/ui/frame/cn";
 import { CircleHelp, ShieldAlert, ShieldCheck, ShieldQuestion, TriangleAlert } from "lucide-react";
-import { useEffect, useState, type PointerEvent as RPointerEvent, type ReactNode } from "react";
+import { useEffect, useId, useState, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useSize } from "../parts.tsx";
 import { heatLevel, LEVEL_TEXT, SEVERITIES, SEVERITY_TEXT, type Check, type Level, type SeverityKey } from "../security-data.ts";
-import { num } from "./lenses.tsx";
+import { num } from "../format.ts";
 
 export const SEV_COLOR: Record<SeverityKey, string> = {
   critical: "var(--sev-critical)",
@@ -514,6 +514,166 @@ export function Columns({
     </div>
   );
 }
+
+/** A round top for a y axis: 1, 2 or 5 times a power of ten, at or above `n`. */
+const niceMax = (n: number) => {
+  if (n <= 1) return 1;
+  const p = 10 ** Math.floor(Math.log10(n));
+  return ([1, 2, 5, 10].find((k) => k * p >= n) ?? 10) * p;
+};
+
+/** One number per month over time as a line over a soft area, Grafana's time series: a recessive grid at
+ *  zero, half and the top with their values, the years (or the months, for two years or fewer) under it,
+ *  and a crosshair with the month and its value under the pointer. A click (or Enter on the focused chart,
+ *  arrows to move) hands the month to `onPick`; `picked` draws that month as a band. `bare` is the KPI
+ *  tiles' sparkline: the same line and hover, no grid, no labels. A single series needs no legend; the
+ *  panel's title names it. */
+export function Trend({
+  points,
+  what,
+  value = num,
+  color = "var(--tone-blue)",
+  height = 168,
+  bare = false,
+  picked = null,
+  onPick,
+}: {
+  points: readonly { start: number; value: number }[];
+  what: string;
+  value?: (n: number) => string;
+  color?: string;
+  height?: number;
+  bare?: boolean;
+  picked?: number | null;
+  onPick?: (start: number) => void;
+}) {
+  const tip = useTip();
+  const box = useSize();
+  const gid = `trend${useId().replace(/[^\w-]/g, "")}`;
+  const [hi, setHi] = useState<number | null>(null);
+  const w = Math.max(bare ? 60 : 200, box.w);
+  const top = niceMax(Math.max(0, ...points.map((p) => p.value)));
+  const pad = bare ? { l: 1, r: 1, t: 3, b: 2 } : { l: 10 + num(top).length * 6.2, r: 8, t: 10, b: 20 };
+  const iw = w - pad.l - pad.r;
+  const ih = height - pad.t - pad.b;
+  const n = points.length;
+  const X = (i: number) => pad.l + (n <= 1 ? iw / 2 : (i / (n - 1)) * iw);
+  const Y = (v: number) => pad.t + (1 - v / top) * ih;
+  const line = points.map((p, i) => `${i ? "L" : "M"}${X(i).toFixed(1)},${Y(p.value).toFixed(1)}`).join("");
+  const area = n > 1 ? `${line}L${X(n - 1).toFixed(1)},${Y(0)}L${X(0).toFixed(1)},${Y(0)}Z` : "";
+  const few = n <= 24;
+  // Ticks under the chart: every month when few, else each January, thinned to one per 44 px at least.
+  const ticks = bare
+    ? []
+    : points
+        .map((p, i) => ({ i, d: new Date(p.start) }))
+        .filter(({ d }) => few || d.getUTCMonth() === 0)
+        .filter((_, k, all) => k % Math.max(1, Math.ceil((all.length * 44) / Math.max(1, iw))) === 0);
+  const pick = picked === null ? -1 : points.findIndex((p) => p.start === picked);
+  const slot = n > 1 ? iw / (n - 1) : iw;
+  const body = (i: number) => <TipRow color={color} label={MONTH_FMT.format(points[i].start)} value={value(points[i].value)} />;
+  const at = (clientX: number, el: Element) => {
+    const r = el.getBoundingClientRect();
+    return Math.max(0, Math.min(n - 1, Math.round(((clientX - r.left - pad.l) / Math.max(1, iw)) * (n - 1))));
+  };
+  return (
+    <div ref={box.ref} className="w-full">
+      {box.w > 0 && n ? (
+        <svg
+          width={w}
+          height={height}
+          role="img"
+          aria-label={`${what} per month, ${n} months${n ? `, from ${MONTH_FMT.format(points[0].start)} to ${MONTH_FMT.format(points[n - 1].start)}` : ""}`}
+          tabIndex={bare ? undefined : 0}
+          className={cn("block outline-none", onPick && "cursor-pointer", !bare && "focus-visible:ring-ring rounded-md focus-visible:ring-2")}
+          onKeyDown={(e) => {
+            if (bare) return;
+            const k = e.key;
+            if (k === "ArrowLeft" || k === "ArrowRight") {
+              e.preventDefault();
+              const i = Math.max(0, Math.min(n - 1, (hi ?? (pick >= 0 ? pick : n - 1)) + (k === "ArrowLeft" ? -1 : 1)));
+              setHi(i);
+              const r = e.currentTarget.getBoundingClientRect();
+              tip.on(body(i)).onFocus({ currentTarget: { getBoundingClientRect: () => ({ left: r.left + X(i) - 0.5, width: 1, bottom: r.top + Y(points[i].value) }) } as unknown as Element });
+            } else if (k === "Enter" && hi !== null && onPick) onPick(points[hi].start);
+            else if (k === "Escape") setHi(null);
+          }}
+          onBlur={() => {
+            setHi(null);
+            tip.on(null).onBlur();
+          }}
+        >
+          <defs>
+            <linearGradient id={gid} x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0%" stopColor={color} stopOpacity={bare ? 0.28 : 0.32} />
+              <stop offset="100%" stopColor={color} stopOpacity={0.02} />
+            </linearGradient>
+          </defs>
+          {bare
+            ? null
+            : [0, top / 2, top].map((v) => (
+                <g key={v}>
+                  <line x1={pad.l} x2={w - pad.r} y1={Y(v)} y2={Y(v)} stroke="var(--border)" strokeDasharray={v ? "2 3" : undefined} />
+                  <text x={pad.l - 6} y={Y(v) + 3.5} textAnchor="end" className="fill-[var(--muted-foreground)] font-mono text-[10px]">
+                    {num(Math.round(v))}
+                  </text>
+                </g>
+              ))}
+          {pick >= 0 ? (
+            <rect x={X(pick) - Math.max(3, slot / 2)} y={pad.t} width={Math.max(6, slot)} height={ih} rx={3} fill={color} fillOpacity={0.14} stroke={color} strokeOpacity={0.5} />
+          ) : null}
+          {area ? <path d={area} fill={`url(#${gid})`} /> : null}
+          {n > 1 ? (
+            <path d={line} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+          ) : (
+            <circle cx={X(0)} cy={Y(points[0].value)} r={4} fill={color} />
+          )}
+          {ticks.map(({ i, d }) => (
+            <text key={i} x={X(i)} y={height - 5} textAnchor="middle" className="fill-[var(--muted-foreground)] font-mono text-[10px]">
+              {few ? MONTH_SHORT.format(d) : d.getUTCFullYear()}
+            </text>
+          ))}
+          {hi !== null ? (
+            <g className="pointer-events-none">
+              <line x1={X(hi)} x2={X(hi)} y1={pad.t} y2={pad.t + ih} stroke="var(--muted-foreground)" strokeOpacity={0.6} strokeDasharray={bare ? undefined : "3 3"} />
+              <circle cx={X(hi)} cy={Y(points[hi].value)} r={bare ? 3 : 4} fill={color} stroke="var(--card)" strokeWidth={2} />
+            </g>
+          ) : null}
+          <rect
+            x={0}
+            y={0}
+            width={w}
+            height={height}
+            fill="transparent"
+            data-tipmark=""
+            onPointerMove={(e) => {
+              const i = at(e.clientX, e.currentTarget);
+              setHi(i);
+              tip.on(body(i)).onPointerMove(e);
+            }}
+            onPointerLeave={(e) => {
+              setHi(null);
+              tip.on(null).onPointerLeave(e);
+            }}
+            onPointerDown={(e) => {
+              const i = at(e.clientX, e.currentTarget);
+              if (e.pointerType !== "mouse") {
+                setHi(i);
+                tip.on(body(i)).onPointerDown(e);
+              }
+            }}
+            onClick={(e) => onPick?.(points[at(e.clientX, e.currentTarget)].start)}
+          />
+        </svg>
+      ) : (
+        <div style={{ height }} />
+      )}
+      {tip.layer}
+    </div>
+  );
+}
+
+const MONTH_SHORT = new Intl.DateTimeFormat("en", { month: "short", timeZone: "UTC" });
 
 // ── Grade and shares ────────────────────────────────────────────────────────────────────────────────────
 

@@ -12,14 +12,18 @@ import { Note, Panel } from "../parts.tsx";
 import {
   advisoryDots,
   ageBands,
-  cweCounts,
+  CODE_KINDS,
+  valueCounts,
   EPSS_BAND_TEXT,
   EPSS_FLOORS,
   epssBands,
   feedsCheck,
+  FINDING_KINDS,
   findingsCheck,
   gradeLetter,
+  gradedCount,
   int,
+  kindCounts,
   LEVEL_TEXT,
   monthFacets,
   safety,
@@ -29,7 +33,7 @@ import {
   type Level,
   type SeverityKey,
 } from "../security-data.ts";
-import type { Finding, GetPostureResponse } from "../source.ts";
+import type { Finding, GetPostureResponse, ListFindingsResponse } from "../source.ts";
 import { num } from "./lenses.tsx";
 import { AdvisoryRows, advisoryHref, KevMark, ms, useAdvisories, useHashQuery, useSources } from "./security-advisories.tsx";
 import {
@@ -52,7 +56,7 @@ import {
   ShareRow,
   type HBar,
 } from "./security-charts.tsx";
-import { dependenciesHref, findingsHref, repoAt, useDependencies, useFindings, vulnerableBars, vulnerableQuery } from "./security-findings.tsx";
+import { dependenciesHref, findingsHref, gradedQuery, useDependencies, useFindings, vulnerableBars, vulnerableQuery } from "./security-findings.tsx";
 import { dayText, type At } from "./workbench.tsx";
 
 const DAY = 86_400_000;
@@ -62,7 +66,7 @@ const go = (href: string) => () => {
 
 /** The posture's numbers for the checks, or null while it is read. */
 const postureNumbers = (p: GetPostureResponse | null) =>
-  p && { grade: p.grade, gradeReason: p.gradeReason, findings: int(p.findings), kev: int(p.kev), fixable: int(p.fixable) };
+  p && { grade: p.grade, gradeReason: p.gradeReason, findings: gradedCount(p), kev: int(p.kev), fixable: int(p.fixable) };
 
 /** The safety level's checks this tab answers itself (the repository's flaws, the advisory data), after the
  *  ones the lens passes in (maintenance, ownership, the code scan). */
@@ -92,26 +96,23 @@ export function OverviewTab({
   fallback: ReactNode;
 }) {
   const { hash, set } = useHashQuery();
-  // The findings behind the charts: the likeliest to be exploited first, as many as one read gives.
-  const fq = { ...repoAt(here), order: "epss", pageSize: 200 };
-  const findings = useFindings(fq);
+  // The findings the grade counts, the likeliest to be exploited first, as many as one read gives: its totals and
+  // severities are the grade's numbers (the posture's own count also holds the dangerous calls, which are not graded).
+  const findings = useFindings(gradedQuery(here));
   const vuln = useDependencies(vulnerableQuery(here));
-  const rows = findings.data?.findings ?? [];
+  const graded = findings.data;
+  const rows = graded?.findings ?? [];
+  // The charts on advisories and dependencies read the advisory findings; a code finding has neither.
+  const advised = rows.filter((f) => !CODE_KINDS.includes(f.kind));
+  const depRows = rows.filter((f) => f.kind === "vulnerable_dependency");
   const loaded = rows.length;
-  const fTotal = int(findings.data?.total);
+  const total = int(graded?.total);
+  const counts = severityCounts(graded?.severities ?? []);
+  const kev = int(graded?.kev);
+  const fixable = int(graded?.fixable);
 
-  const s = safety(checks);
   const p = posture;
-  const total = int(p?.findings);
-  const counts = severityCounts(p?.bySeverity ?? []);
-  const kev = int(p?.kev);
-  const fixable = int(p?.fixable);
-  const deps = int(p?.dependencies?.total);
-  const direct = int(p?.dependencies?.direct);
   const vulnDeps = vuln.data ? int(vuln.data.total) : null;
-  const oldest = ms(p?.oldestOpenPublished);
-  const letter = p ? gradeLetter(p.grade) : "";
-  const gradeLevel = checks[0]?.level ?? "unchecked";
 
   if (postureError && !p) {
     return (
@@ -122,13 +123,10 @@ export function OverviewTab({
     );
   }
 
-  const severe = counts.critical + counts.high;
-  const severeLevel: Level | undefined = !p ? undefined : counts.critical ? "risk" : counts.high ? "watch" : "good";
-  const kevLevel: Level | undefined = !p ? undefined : kev ? "risk" : "good";
-  const directFindings = rows.filter((f) => f.direct).length;
-  const { dots, missing } = advisoryDots(rows.map((f) => f.advisory));
+  const directFindings = depRows.filter((f) => f.direct).length;
+  const { dots, missing } = advisoryDots(advised.map((f) => f.advisory));
   const ages = ageBands(
-    unique(rows).map((f) => ms(f.advisory?.published)),
+    unique(advised).map((f) => ms(f.advisory?.published)),
     now,
   );
   const ageBars: HBar[] = ages.bands.map((b, i) => ({
@@ -139,7 +137,7 @@ export function OverviewTab({
     color: `color-mix(in oklab, var(--destructive) ${40 + i * 15}%, var(--muted))`,
     tip: `${num(b.count)} open ${b.count === 1 ? "advisory" : "advisories"} published ${b.label} ago`,
   }));
-  const cwes = cweCounts(unique(rows).map((f) => f.advisory?.cwes ?? [])).slice(0, 8);
+  const cwes = valueCounts(unique(advised).map((f) => f.advisory?.cwes ?? [])).slice(0, 8);
   const cweBars: HBar[] = cwes.map((c) => ({
     key: c.value,
     label: <span className="font-mono">{c.value}</span>,
@@ -148,101 +146,54 @@ export function OverviewTab({
     onPick: go(findingsHref(hash, { fq: c.value })),
   }));
   const worst = vulnerableBars(vuln.data?.dependencies ?? [], hash);
-  const top = unique(rows).slice(0, 6);
+  const top = unique(advised).slice(0, 6);
   const exposure = [...(p?.exposure ?? [])].sort((a, b) => int(b.advisories) - int(a.advisories));
-  const partial = loaded < fTotal ? `the first ${num(loaded)} of ${num(fTotal)} findings` : `all ${num(loaded)} findings`;
+  const partial = loaded < total ? `the first ${num(loaded)} of ${num(total)} findings` : `all ${num(loaded)} findings`;
+  // What kind each graded finding is, over the posture's count of every kind; dangerous calls are a line apart, as
+  // they are many, often fine, and not graded.
+  const byKind = kindCounts(p?.byKind ?? []);
+  const kindBars: HBar[] = FINDING_KINDS.filter((k) => k.graded && byKind[k.key]).map((k) => ({
+    key: k.key,
+    label: k.text,
+    value: byKind[k.key] ?? 0,
+    tip: `${num(byKind[k.key] ?? 0)} ${k.text.toLowerCase()}, graded`,
+    onPick: go(findingsHref(hash, { fkind: k.key })),
+  }));
+  const calls = byKind.dangerous_call ?? 0;
+  const scanned = int(p?.code?.files);
+  const skipped = int(p?.code?.skipped);
 
   return (
     <div className="flex flex-col gap-3">
-      {/* The verdict: the grade, the safety level over every check, and each check's answer. */}
-      <section className="bg-card grid gap-4 rounded-xl border p-4 @2xl:grid-cols-[auto_minmax(0,1fr)] @5xl:grid-cols-[auto_minmax(0,1fr)_minmax(0,1.1fr)]">
-        <div className="flex items-center gap-4">
-          <GradeMark letter={letter} level={gradeLevel} size={84} />
-          <SafetyRing checks={checks} level={s.level} size={118} />
-        </div>
-        <div className="flex min-w-0 flex-col justify-center gap-1.5">
-          <span className={cn("flex items-center gap-1.5 text-[19px] leading-tight font-semibold", LEVEL_TEXT_CLASS[s.level])}>
-            <LevelIcon level={s.level} className="size-5" />
-            {verdict(s.level, s.counts)}
-          </span>
-          <span className="text-[13px] text-pretty">
-            {!p ? "Reading this commit's manifests…" : p.gradeReason ? `Grade ${letter || "–"}: ${p.gradeReason}.` : `Grade ${letter || "–"}.`}
-          </span>
-          <span className="text-muted-foreground text-[12px]">
-            {s.ran} of {s.total} checks ran · the level is the worst of them · {p?.commit ? <span className="font-mono">{p.commit.slice(0, 12)}</span> : "default branch"}
-          </span>
-        </div>
-        <ul className="flex flex-col divide-y rounded-lg border @2xl:col-span-2 @5xl:col-span-1">
-          {checks.map((c) => (
-            <li key={c.key} className="flex items-start gap-2.5 px-3 py-2">
-              <LevelIcon level={c.level} className={cn("mt-0.5 size-4 shrink-0", LEVEL_TEXT_CLASS[c.level])} />
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="flex items-baseline justify-between gap-2">
-                  <span className="text-[12.5px] font-medium">{c.name}</span>
-                  <span className={cn("shrink-0 text-[12px] font-medium", LEVEL_TEXT_CLASS[c.level])}>{c.answer}</span>
-                </span>
-                <span className="text-muted-foreground line-clamp-2 text-[11.5px] text-pretty">{c.why}</span>
-              </span>
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      {/* Six headline numbers, each with its status and a small chart. */}
-      <div className="grid gap-3 @lg:grid-cols-2 @3xl:grid-cols-3 @6xl:grid-cols-6">
-        <Kpi
-          label="Open findings"
-          value={p ? num(total) : "…"}
-          level={p ? gradeLevel : undefined}
-          sub={p ? `in ${num(int(p.advisories))} advisories` : "GetPosture"}
-          chart={p ? <SeverityBar counts={counts} height={8} what="findings" /> : null}
-          onOpen={go(findingsHref(hash, {}))}
-        />
-        <Kpi
-          label="Critical or high"
-          value={p ? num(severe) : "…"}
-          level={severeLevel}
-          sub={p ? `${num(counts.critical)} critical · ${num(counts.high)} high` : undefined}
-          chart={p ? <ShareBar n={severe} of={total} color="var(--sev-critical)" label="Critical or high" /> : null}
-          onOpen={go(findingsHref(hash, { fsev: "high" }))}
-        />
-        <Kpi
-          label="Exploited in the wild"
-          value={p ? num(kev) : "…"}
-          level={kevLevel}
-          sub={p ? (kev ? "in CISA's KEV catalog: patch these first" : "none in CISA's KEV catalog") : undefined}
-          chart={p ? <ShareBar n={kev} of={total} color={LEVEL_COLOR.risk} label="Exploited (KEV)" /> : null}
-          onOpen={go(findingsHref(hash, { fkev: "1" }))}
-        />
-        <Kpi
-          label="Fixable by upgrading"
-          value={p ? num(fixable) : "…"}
-          sub={p ? (total ? `${num(total - fixable)} have no fixed version yet` : "nothing to fix") : undefined}
-          chart={p ? <ShareBar n={fixable} of={total} color={LEVEL_COLOR.good} label="A fixed version exists" /> : null}
-          onOpen={go(findingsHref(hash, { ffix: "1" }))}
-        />
-        <Kpi
-          label="Flawed dependencies"
-          value={vulnDeps === null ? "…" : num(vulnDeps)}
-          sub={p ? `of ${num(deps)} · ${num(direct)} direct` : undefined}
-          chart={vulnDeps !== null && deps ? <ShareBar n={vulnDeps} of={deps} color="var(--sev-high)" label="Dependencies with a known flaw" /> : null}
-          onOpen={go(dependenciesHref(hash, { dvuln: "1" }))}
-        />
-        <Kpi
-          label="Oldest open flaw"
-          value={oldest === undefined ? (p ? "—" : "…") : ageText(now - oldest)}
-          sub={oldest === undefined ? (p && !total ? "no open flaw" : undefined) : `published ${dayText(oldest)}`}
-        />
-      </div>
+      <Verdict posture={p} checks={checks} />
+      <PostureKpis posture={p} graded={graded ?? null} checks={checks} vulnDeps={vulnDeps} now={now} base={hash} />
 
       {/* What, where, how likely. */}
-      <div className="grid gap-3 @2xl:grid-cols-2 @2xl:[&>:nth-child(3)]:col-span-2 @5xl:[&>:nth-child(3)]:col-span-1 @5xl:grid-cols-3">
-        <Panel title="Findings by severity" description={p ? `${num(total)} open at this commit` : "Reading…"} pad>
-          <div className={cn("flex flex-col gap-3 pt-1", !p && "opacity-60")}>
+      <div className="grid gap-3 @2xl:grid-cols-2 @6xl:grid-cols-4">
+        <Panel title="Findings by severity" description={graded ? `${num(total)} graded at this commit` : "Reading…"} pad>
+          <div className={cn("flex flex-col gap-3 pt-1", !graded && "opacity-60")}>
             <SeverityBar counts={counts} height={16} what="findings" />
             <SeverityLegend counts={counts} onPick={(k: SeverityKey) => (k === "none" || k === "unknown" ? undefined : (location.hash = findingsHref(hash, { fsev: k })))} />
             {counts.unknown ? <p className="text-muted-foreground text-[11.5px] text-pretty">{num(counts.unknown)} not scored by their feed yet: still flaws, read them.</p> : null}
           </div>
+        </Panel>
+        <Panel title="Findings by kind" description="Click for those findings" pad>
+          {kindBars.length ? (
+            <HBars rows={kindBars} className="pt-1" />
+          ) : (
+            <p className="text-muted-foreground py-6 text-center text-[12.5px]">{p ? "No graded finding." : "Reading…"}</p>
+          )}
+          {calls ? (
+            <a href={findingsHref(hash, { fkind: "dangerous_call" })} className="text-muted-foreground hover:text-foreground mt-2 flex items-center gap-1 text-[11.5px]">
+              {num(calls)} dangerous {calls === 1 ? "call" : "calls"} to review, not graded <ArrowRight className="size-3" />
+            </a>
+          ) : null}
+          {scanned ? (
+            <Scope>
+              Code: {num(scanned)} files read{skipped ? `, ${num(skipped)} skipped (binary or too big)` : ""}
+              {p?.code?.truncated ? "; the scan stopped at its bound" : ""}.
+            </Scope>
+          ) : null}
         </Panel>
         <Panel title="Packages with the most findings" description="Click for its findings" pad>
           {worst.length ? (
@@ -255,8 +206,8 @@ export function OverviewTab({
           <div className={cn("flex flex-col gap-2.5 pt-1", !findings.data && "opacity-60")}>
             <ShareRow label="A fixed version exists" n={fixable} of={total} color={LEVEL_COLOR.good} icon={<Wrench className="text-success size-3.5 shrink-0" />} />
             <ShareRow label="Exploited (KEV)" n={kev} of={total} color={LEVEL_COLOR.risk} icon={<ShieldAlert className="text-destructive size-3.5 shrink-0" />} />
-            <ShareRow label="In a direct dependency (yours to bump)" n={directFindings} of={loaded} color="var(--tone-blue)" icon={<GitBranch className="text-muted-foreground size-3.5 shrink-0" />} />
-            <ShareRow label="In a transitive one (bump its parent)" n={loaded - directFindings} of={loaded} color="var(--tone-blue)" />
+            <ShareRow label="In a direct dependency (yours to bump)" n={directFindings} of={depRows.length} color="var(--tone-blue)" icon={<GitBranch className="text-muted-foreground size-3.5 shrink-0" />} />
+            <ShareRow label="In a transitive one (bump its parent)" n={depRows.length - directFindings} of={depRows.length} color="var(--tone-blue)" />
           </div>
         </Panel>
       </div>
@@ -298,7 +249,7 @@ export function OverviewTab({
               ))}
             </ul>
           ) : (
-            <Note>{findings.data ? "No known flaw in this commit's dependencies." : findings.error ? `ahto could not list the findings: ${findings.error}` : "Reading…"}</Note>
+            <Note>{findings.data ? "No advisory on this commit's dependencies." : findings.error ? `ahto could not list the findings: ${findings.error}` : "Reading…"}</Note>
           )}
         </Panel>
         <Panel title="Exposure by ecosystem" description="Packages this commit uses, and the advisories on them" pad>
@@ -349,6 +300,129 @@ const ageText = (d: number) => {
   const days = Math.floor(d / DAY);
   return days >= 730 ? `${Math.floor(days / 365)} years` : days >= 60 ? `${Math.floor(days / 30)} months` : `${days} days`;
 };
+
+/** The verdict: the grade, the safety level over every check, and each check's answer. Shared by this tab and
+ *  the code lens's Security summary. */
+export function Verdict({ posture: p, checks }: { posture: GetPostureResponse | null; checks: readonly Check[] }) {
+  const s = safety(checks);
+  const letter = p ? gradeLetter(p.grade) : "";
+  return (
+    <section className="bg-card grid gap-4 rounded-xl border p-4 @2xl:grid-cols-[auto_minmax(0,1fr)] @5xl:grid-cols-[auto_minmax(0,1fr)_minmax(0,1.1fr)]">
+      <div className="flex items-center gap-4">
+        <GradeMark letter={letter} level={checks[0]?.level ?? "unchecked"} size={84} />
+        <SafetyRing checks={checks} level={s.level} size={118} />
+      </div>
+      <div className="flex min-w-0 flex-col justify-center gap-1.5">
+        <span className={cn("flex items-center gap-1.5 text-[19px] leading-tight font-semibold", LEVEL_TEXT_CLASS[s.level])}>
+          <LevelIcon level={s.level} className="size-5" />
+          {verdict(s.level, s.counts)}
+        </span>
+        <span className="text-[13px] text-pretty">
+          {!p ? "Reading this commit's manifests…" : p.gradeReason ? `Grade ${letter || "–"}: ${p.gradeReason}.` : `Grade ${letter || "–"}.`}
+        </span>
+        <span className="text-muted-foreground text-[12px]">
+          {s.ran} of {s.total} checks ran · the level is the worst of them · {p?.commit ? <span className="font-mono">{p.commit.slice(0, 12)}</span> : "default branch"}
+        </span>
+      </div>
+      <ul className="flex flex-col divide-y rounded-lg border @2xl:col-span-2 @5xl:col-span-1">
+        {checks.map((c) => (
+          <li key={c.key} className="flex items-start gap-2.5 px-3 py-2">
+            <LevelIcon level={c.level} className={cn("mt-0.5 size-4 shrink-0", LEVEL_TEXT_CLASS[c.level])} />
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="flex items-baseline justify-between gap-2">
+                <span className="text-[12.5px] font-medium">{c.name}</span>
+                <span className={cn("shrink-0 text-[12px] font-medium", LEVEL_TEXT_CLASS[c.level])}>{c.answer}</span>
+              </span>
+              <span className="text-muted-foreground line-clamp-2 text-[11.5px] text-pretty">{c.why}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** Six headline numbers, each with its status and a small chart; each opens the Findings or Dependencies tab
+ *  of the Security lens at `base` (a Security lens hash) with that number's filter. */
+export function PostureKpis({
+  posture: p,
+  graded,
+  checks,
+  vulnDeps,
+  now,
+  base,
+}: {
+  posture: GetPostureResponse | null;
+  /** The graded findings read (ListFindings over the graded kinds): its totals are the grade's numbers. */
+  graded: ListFindingsResponse | null;
+  checks: readonly Check[];
+  /** Dependencies with a known flaw, or null while ListDependencies is read. */
+  vulnDeps: number | null;
+  now: number;
+  base: string;
+}) {
+  // The finding numbers are the graded ones; the posture's own count also holds the dangerous calls.
+  const g = graded;
+  const total = int(g?.total);
+  const counts = severityCounts(g?.severities ?? []);
+  const kev = int(g?.kev);
+  const fixable = int(g?.fixable);
+  const byKind = kindCounts(p?.byKind ?? []);
+  const inDeps = byKind.vulnerable_dependency ?? 0;
+  const deps = int(p?.dependencies?.total);
+  const direct = int(p?.dependencies?.direct);
+  const oldest = ms(p?.oldestOpenPublished);
+  const severe = counts.critical + counts.high;
+  const severeLevel: Level | undefined = !g ? undefined : counts.critical ? "risk" : counts.high ? "watch" : "good";
+  const kevLevel: Level | undefined = !g ? undefined : kev ? "risk" : "good";
+  return (
+    <div className="grid gap-3 @lg:grid-cols-2 @3xl:grid-cols-3 @6xl:grid-cols-6">
+      <Kpi
+        label="Open findings"
+        value={g ? num(total) : "…"}
+        level={g && p ? (checks[0]?.level ?? "unchecked") : undefined}
+        sub={g && p ? `${num(inDeps)} in dependencies · ${num(Math.max(0, total - inDeps))} in the code` : "ListFindings"}
+        chart={g ? <SeverityBar counts={counts} height={8} what="findings" /> : null}
+        onOpen={go(findingsHref(base, {}))}
+      />
+      <Kpi
+        label="Critical or high"
+        value={g ? num(severe) : "…"}
+        level={severeLevel}
+        sub={g ? `${num(counts.critical)} critical · ${num(counts.high)} high` : undefined}
+        chart={g ? <ShareBar n={severe} of={total} color="var(--sev-critical)" label="Critical or high" /> : null}
+        onOpen={go(findingsHref(base, { fsev: "high" }))}
+      />
+      <Kpi
+        label="Exploited in the wild"
+        value={g ? num(kev) : "…"}
+        level={kevLevel}
+        sub={g ? (kev ? "in CISA's KEV catalog: patch these first" : "none in CISA's KEV catalog") : undefined}
+        chart={g ? <ShareBar n={kev} of={total} color={LEVEL_COLOR.risk} label="Exploited (KEV)" /> : null}
+        onOpen={go(findingsHref(base, { fkev: "1" }))}
+      />
+      <Kpi
+        label="Fixable by upgrading"
+        value={g ? num(fixable) : "…"}
+        sub={g && p ? (inDeps ? `of ${num(inDeps)} in dependencies; ${num(Math.max(0, inDeps - fixable))} have no fixed version yet` : "no flawed dependency") : undefined}
+        chart={g && p ? <ShareBar n={fixable} of={inDeps} color={LEVEL_COLOR.good} label="A fixed version exists" /> : null}
+        onOpen={go(findingsHref(base, { ffix: "1" }))}
+      />
+      <Kpi
+        label="Flawed dependencies"
+        value={vulnDeps === null ? "…" : num(vulnDeps)}
+        sub={p ? `of ${num(deps)} · ${num(direct)} direct` : undefined}
+        chart={vulnDeps !== null && deps ? <ShareBar n={vulnDeps} of={deps} color="var(--sev-high)" label="Dependencies with a known flaw" /> : null}
+        onOpen={go(dependenciesHref(base, { dvuln: "1" }))}
+      />
+      <Kpi
+        label="Oldest open flaw"
+        value={oldest === undefined ? (p ? "—" : "…") : ageText(now - oldest)}
+        sub={oldest === undefined ? (p && !total ? "no open flaw" : undefined) : `published ${dayText(oldest)}`}
+      />
+    </div>
+  );
+}
 
 function verdict(level: Level, counts: Record<Level, number>) {
   if (level === "risk") return `At risk: ${counts.risk} ${counts.risk === 1 ? "check fails" : "checks fail"}`;
