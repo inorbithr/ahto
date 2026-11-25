@@ -2,6 +2,7 @@
 // gateway's own: GET /healthz and GET /readyz (src/protocol/http.go), and the base service's REST routes
 // GET /v1/base/info and GET /v1/base/services (proto/ahto/base/v1/base.proto). `call` and `useLoad` follow
 // eye's (ui/app/src/api.ts, 2026-11-23), cut down: no live topics, only an optional poll.
+import { fromJson, type DescMessage, type JsonValue } from "@bufbuild/protobuf";
 import { useEffect, useRef, useState } from "react";
 
 export const API = "/api";
@@ -79,6 +80,15 @@ export function queryFault(details: unknown): QueryFault | undefined {
 
 /** The server's own line of a failure, without the gRPC wrapper ("rpc error: code = X desc = ") or the
  *  lake's "invalid: " lead the gateway passes through (both seen on 2026-11-24). */
+/** A gateway answer as its message. The server may be newer than this UI: a field it adds is skipped, not an
+ *  error. */
+export const parse = <D extends DescMessage>(schema: D, json: JsonValue) => fromJson(schema, json, { ignoreUnknownFields: true });
+
+/** The gateway answers this for a route or rpc it does not serve yet (an rpc of a backend that has not rolled
+ *  out): "no route matches" over HTTP (src/protocol/http.go), "no rpc has the name" over /ws
+ *  (src/protocol/ws.go). Only then does the UI read it another way. */
+export const unserved = (e: unknown) => /no route matches|no rpc has the name/i.test(e instanceof Error ? e.message : String(e));
+
 export const serverText = (e: unknown) =>
   (e instanceof Error ? e.message : String(e)).replace(/^rpc error: code = \w+ desc = /, "").replace(/^invalid: /, "");
 

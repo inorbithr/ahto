@@ -2512,6 +2512,76 @@ a headless Chrome probe sampling every 0.5 s for 8 s, then pausing):
 
 No page errors in any run. `tsc` clean, 174 of 174 unit tests.
 
+### Chunk 41: sync jobs and function runs arrive over watches, not polls (2026-11-25)
+
+Asked (the owner, 2026-11-25):
+- "ok i still see that we have refreshes of the page instead of wss or sse on the site. Where can we use SSE
+  and WS to speed things up and create proper real time app?"
+
+Found (2026-11-25, `src/views/lake.tsx`, `src/views/functions.tsx`, `src/notifications.tsx`, `src/source.ts`
+and `src/functions.ts` at e2a5f45, localhost, gateway 127.0.0.1:8090 at 9629120):
+- Three things still read on a timer: the sync jobs (`pollJobs`, every 1 s while a job runs and every 10 s
+  otherwise, on every page because the status bar shows them), a function's runs (`useLoad(listRuns, …, 5000)`
+  on its page) and the gateway status (`useLoad(getGateway, "gateway", 10_000)` in notifications.tsx:67).
+  The lake itself already followed WatchSnapshots (chunk 37).
+- ahto's 9629120 serves two watches for the first two: `WatchSyncJobs` (`GET /v1/source/sync-jobs/watch`,
+  rpc `source_watch_sync_jobs`: the whole list with `reset`, then each new or changed job, and the ids
+  removed) and `WatchRuns` (`GET /v1/functions/{name}/runs/watch`, rpc `function_watch_runs`: the kept runs
+  with `reset`, newest first, then each new run; a replace starts over with `reset`, a remove ends it with
+  not_found). Neither ends by itself. There is no watch for the gateway status.
+- The reconnect logic (a growing wait, start over once a message arrives, stop when unserved) lived in
+  `watchSnapshots` alone, and `parse` and `unserved` had a copy in source.ts and one in functions.ts.
+- What the site still does on 5.x is older: the demo runs 87504d0, before chunk 40's streamed Play, and the
+  owner's :8081 talked to a gateway on :8080 that served no streams until it was updated during this chunk.
+- WatchSyncJobs' first message holds every job the server keeps: 135,697 bytes for this lake's 4
+  repositories. An unchanged sync of golang/example moved the manifest twice (2061, 2062), so the pages read
+  the repository list again twice.
+
+Decided:
+- One copy of a watch kept open, `keepOpen` in `src/watch.ts`, for WatchSnapshots, WatchSyncJobs and
+  WatchRuns. A message that does not parse drops the stream, so the next open starts with the whole state
+  (`reset`) rather than missing a change.
+- A gateway without a watch (`unserved`: no such route or rpc) reads the old way on the old timer: the jobs
+  every 1 s or 10 s, the runs every 5 s. Any other drop is retried, and the page says why while it waits.
+- The jobs are one store for the whole tab (the status bar, the Repositories panel and the Sync pane share it),
+  so one watch per tab, not per component. Ending a job that wrote something still reads the lake again.
+- The function list's last run stays one read per row when the list opens: a watch per row would hold one
+  socket call per function (the socket allows 64), and nothing on the list polls.
+- The gateway status keeps its 10 s read until ahto has a watch for it (asked 2026-11-25).
+- Not in this chunk, each a later one: StreamQuery for the Query view, StreamActivity, StreamFileStats for the
+  file tables (up to 400 unary reads), StreamHistory for the history lenses, and Arrow frames (asked of ahto
+  2026-11-24, no answer yet).
+
+Built:
+- `ui/app/src/watch.ts` (new): `connectWatch` (a watch rpc over the tab's stream, parsed), `keepOpen`,
+  `backoffMs`, `useWatch` (a page's watch with a fold, and the timed read while unserved).
+- `ui/app/src/api.ts`: `parse` and `unserved`, one copy each (removed from source.ts and functions.ts).
+- `ui/app/src/source.ts`: `watchSnapshots` on `keepOpen`; `connectSyncJobs`.
+- `ui/app/src/sync.ts`: `foldJobs` (reset replaces; a change in place; a new job first; removed ids go).
+- `ui/app/src/views/lake.tsx`: the job store follows WatchSyncJobs (`watchJobs`), `pollJobs` only when
+  unserved; `noteJobs` is the one count of ended jobs for both.
+- `ui/app/src/functions.ts`: `connectRuns`, `foldRuns` (a new run first, once, at most 50 kept).
+- `ui/app/src/views/functions.tsx`: the Runs card on `useWatch`; Try it reads again only when not live.
+- `ui/app/test/watch.test.ts` (new, 5 tests); `ui/app/src/gen/` regenerated (`mise run ui:proto`).
+
+Tested (2026-11-25, localhost, Vite :8091 on gateway 127.0.0.1:8090 at 9629120, a headless Chrome probe
+recording /ws calls and HTTP reads for 12 to 30 s, a change made on the server halfway):
+
+| Page, scheme, width | Change made | Reads for it while open | Seen |
+|---|---|---|---|
+| Repositories, dark, 1440 | sync golang/example | 1 `source_watch_sync_jobs` over /ws, 0 `sync-jobs` reads | 8 job messages from the POST on; the address and page never reload |
+| Repositories, dark, 390 | sync golang/example | 1 over /ws, 0 reads | running at +0.1 s, done "unchanged" at +1.9 s |
+| Repositories, light, 390 | none (a scheduled sync ran) | 1 over /ws, 0 reads | the scheduled job's 9 messages |
+| todo_count, dark, 1440 | call it | 1 `function_watch_runs`, 0 `runs` reads | Runs 0 to 1 in the same second |
+| todo_count, light, 1440 and 390 | call it | 1 over /ws, 0 reads | Runs 1 to 2, 2 to 3 |
+| Repositories, socket off, the watch answering 404 "no route matches the path" | none | the watch once, then `sync-jobs` at 0.1, 10.2, 20.2 s | the old timer |
+| todo_count, the same | call it | the watch once, then `runs` at 0.1, 5.1, 10.1, 15.1 s | Runs 3 to 4 at the next read |
+| the owner's :8081 (gateway :8080, updated meanwhile) | none | both watches over /ws | live |
+
+One page load per run and no page errors (the two 404s are the ones the test made). Still on a timer:
+`base/info` and `base/services` every 10 s (the gateway status). `tsc` clean, 179 of 179 unit tests,
+keel-check exit 0.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -2870,3 +2940,4 @@ move into Settings.
 - 2026-11-24, chunk 38: the rail and the lens rail show a tooltip (the name, its ⌥ key and a line on what the page is for) after 300 ms on hover and at once on keyboard focus, swapping at once between icons; the explorer toggle has one too. Play runs at 1×, 2×, 5× or 10×, kept in this browser; each stop holds once its view has drawn, so fast-forward never skips a frame. 166 unit tests and a 24-check Chrome probe pass in dark and light.
 - 2026-11-24, chunk 39: Browse… beside the folder fields (Add repository and Add function) lists the server's folders through ListFolders (b00abe2): crumbs, Up, Home, a filter, hidden folders, Git marked, the keyboard, and a half-typed path opens its parent; the Add dialog lets only a repository be chosen. The crawl command under the Add form now follows the sync schedule (`--sync-every`). tsc clean, 168 of 168 tests, a 51-check probe in dark and light at 1440 and 390.
 - 2026-11-25, chunk 40: Play reads one TimeLapse (StreamTimeLapse over the tab's socket, SSE when it will not open) and applies each bucket's changes in the client: the tree, the listing, the City and the Overview redraw in place, the address never changes and nothing is read per stop; pausing lands on the frame's commit. File lenses keep the stop-to-stop Play; a gateway without the stream falls back to it. Arrow frames asked of ahto. tsc clean, 174 of 174 tests, a Chrome probe in dark and light at 1440 and 390.
+- 2026-11-25, chunk 41: the sync jobs (every page's status bar, the Repositories panel, the Sync pane) follow WatchSyncJobs and a function's Runs follow WatchRuns over the tab's socket, one copy of the reconnect logic (`src/watch.ts`) for these and WatchSnapshots; a sync or a run shows within a second with no timed read, and a gateway without the watches reads on the old timer. The gateway status still reads every 10 s until ahto has a watch for it.

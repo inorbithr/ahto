@@ -9,9 +9,10 @@
 // `refreshSource` (Reload, or a new snapshot from WatchSnapshots) forgets them and bumps the generation
 // the pages key their loads on. The immutable answers are never dropped (2026-11-23, chunk 4); an empty
 // history page is the one exception that is not kept, since the lake indexes history after the commit.
-import { fromJson, toJson, type DescMessage, type JsonValue, type MessageShape } from "@bufbuild/protobuf";
+import { toJson, type DescMessage, type JsonValue, type MessageShape } from "@bufbuild/protobuf";
 import { ListValueSchema, timestampMs } from "@bufbuild/protobuf/wkt";
-import { API, call, callText, stream } from "./api.ts";
+import { API, call, callText, parse, stream, unserved } from "./api.ts";
+import { backoffMs, connectWatch, keepOpen, type Connect as WatchConnect, type KeepOpen } from "./watch.ts";
 import { isCommitId } from "./code-route.ts";
 import type { FileStat } from "./workbench-data.ts";
 import {
@@ -46,6 +47,7 @@ import {
   ListRepositoriesResponseSchema,
   ResolveResponseSchema,
   WatchSnapshotsResponseSchema,
+  WatchSyncJobsResponseSchema,
   StreamTimeLapseResponseSchema,
   type StreamTimeLapseResponse,
   type GetCommitResponse,
@@ -57,9 +59,10 @@ import {
   type CommitSummary,
   type TreeEntry,
   type WatchSnapshotsResponse,
+  type WatchSyncJobsResponse,
 } from "./gen/ahto/source/v1/source_pb.ts";
 
-export type { ActivityBucket, CommitSummary, FileChange, FileMatch, Repository, SyncJob, SyncResult, TreeEntry } from "./gen/ahto/source/v1/source_pb.ts";
+export type { ActivityBucket, CommitSummary, FileChange, FileMatch, Repository, SyncJob, SyncResult, TreeEntry, WatchSyncJobsResponse } from "./gen/ahto/source/v1/source_pb.ts";
 export type { FindFilesResponse, SearchResponse };
 export type { SearchGroup, SearchHit, TextRange } from "./gen/ahto/source/v1/source_pb.ts";
 export { SearchKind };
@@ -67,8 +70,6 @@ export type { GetCommitResponse, GetFileResponse, GetTreeResponse, ListHistoryRe
 export type { GetUpkeepResponse, ListAuthorsResponse, ListFoldersResponse, RunQueryResponse };
 export type { Owner } from "./gen/ahto/source/v1/source_pb.ts";
 
-/** The server may be newer than this UI: a field it adds is skipped, not an error. */
-const parse = <D extends DescMessage>(schema: D, json: JsonValue) => fromJson(schema, json, { ignoreUnknownFields: true });
 
 /** `/v1/source/tree?repo=...&commit=...`; empty values are left out. */
 export function address(rpc: string, q: Record<string, string | number | string[] | undefined>): string {
@@ -185,9 +186,7 @@ export async function walkFiles(repo: string, commit: string, path = "", maxFold
   return { files, folders, cut: queue.length > 0 };
 }
 
-/** The server answers this for a route it does not serve yet: an RPC asked of the backend that has not
- *  rolled out. Only then does the UI fall back to what it derives itself. */
-export const unserved = (e: unknown) => /no route matches|no rpc has the name/i.test(e instanceof Error ? e.message : String(e));
+export { unserved };
 
 /** The files under `path` at `commit` for the workbench: ListFileStats (one answer, at most 1000 files,
  *  with language and history counts), or the GetTree walk while that route is not served. `cut` says
@@ -373,30 +372,11 @@ export function lakeMoved(prev: WatchSnapshotsResponse | undefined, next: WatchS
   return next.repositories.length !== before.size || next.repositories.some((r) => before.get(r.repo) !== r.snapshot);
 }
 
-/** Opens one stream: `on` gets each manifest, `fail` is called once when it drops; returns its close. */
-export type Connect = (on: (w: WatchSnapshotsResponse) => void, fail: () => void) => () => void;
+/** Opens one WatchSnapshots: `on` gets each manifest, `fail` is called once when it drops; returns its close. */
+export type Connect = WatchConnect<WatchSnapshotsResponse>;
 
-/** WatchSnapshots over the tab's stream (the /ws socket, or server-sent events when it will not open).
- *  The stream never ends by itself, so an end or a failure is a drop and `watchSnapshots` decides when to
- *  try again. */
-export const connectSnapshots: Connect = (on, fail) => {
-  const ctl = new AbortController();
-  stream(
-    { rpc: "source_watch_snapshots", path: address("snapshots/watch", {}) },
-    (m) => {
-      try {
-        on(parse(WatchSnapshotsResponseSchema, m as JsonValue));
-      } catch {
-        /* one bad message is skipped */
-      }
-    },
-    ctl.signal,
-  ).then(
-    () => !ctl.signal.aborted && fail(),
-    () => !ctl.signal.aborted && fail(),
-  );
-  return () => ctl.abort();
-};
+/** WatchSnapshots over the tab's stream (the /ws socket, or server-sent events when it will not open). */
+export const connectSnapshots: Connect = connectWatch({ rpc: "source_watch_snapshots", path: address("snapshots/watch", {}) }, WatchSnapshotsResponseSchema);
 
 /** StreamTimeLapse for the whole repository at `commit` over the tab's stream: per `bucket` with changes, the
  *  paths it changed with their size, lines, language and role after it. Resolves when the stream ends; a
@@ -436,50 +416,13 @@ export function streamTimeLapse(
     .finally(() => signal.removeEventListener("abort", stop));
 }
 
-/** The wait before reconnect number `attempt` (0 first): 1 s, 2 s, 4 s … up to 30 s. */
-export const backoffMs = (attempt: number) => Math.min(30_000, 1000 * 2 ** Math.min(attempt, 15));
+export { backoffMs };
 
-export type WatchOptions = {
-  connect?: Connect;
-  /** "live" once a manifest arrives, "retrying" while it waits to reconnect. */
-  onState?: (s: "live" | "retrying") => void;
-  wait?: (ms: number, then: () => void) => () => void;
-};
+export type WatchOptions = KeepOpen & { connect?: Connect };
 
-/** WatchSnapshots, kept open: `on` gets each manifest. A dropped stream is opened again after
- *  `backoffMs`, which starts over once a manifest arrives. Returns the stop function. */
-export function watchSnapshots(on: (w: WatchSnapshotsResponse) => void, opts: WatchOptions = {}): () => void {
-  const connect = opts.connect ?? connectSnapshots;
-  const wait =
-    opts.wait ??
-    ((ms, then) => {
-      const t = setTimeout(then, ms);
-      return () => clearTimeout(t);
-    });
-  let attempt = 0;
-  let stopped = false;
-  let close: () => void = () => {};
-  const open = () => {
-    if (stopped) return;
-    close = connect(
-      (w) => {
-        attempt = 0;
-        opts.onState?.("live");
-        on(w);
-      },
-      () => {
-        if (stopped) return;
-        opts.onState?.("retrying");
-        close = wait(backoffMs(attempt++), open);
-      },
-    );
-  };
-  open();
-  return () => {
-    stopped = true;
-    close();
-  };
-}
+/** WatchSnapshots, kept open (`keepOpen`): `on` gets each manifest. Returns the stop function. */
+export const watchSnapshots = (on: (w: WatchSnapshotsResponse) => void, opts: WatchOptions = {}): (() => void) =>
+  keepOpen(opts.connect ?? connectSnapshots, on, opts);
 
 /** Watch the lake and `refreshSource` when it moves; `moved` hears each move. Returns the stop function. */
 export function followLake(moved?: (w: WatchSnapshotsResponse) => void, opts: WatchOptions = {}): () => void {
@@ -568,3 +511,8 @@ export async function getSyncJob(id: string, signal?: AbortSignal): Promise<Sync
 export async function listSyncJobs(repo = "", signal?: AbortSignal): Promise<SyncJob[]> {
   return parse(ListSyncJobsResponseSchema, await call<JsonValue>(address("sync-jobs", { repo }), { signal })).jobs;
 }
+
+/** WatchSyncJobs over the tab's stream, of `repo` or all: the whole list first (`reset`), then the new and
+ *  changed jobs and the removed ids as they happen. It never ends by itself (`keepOpen` it). */
+export const connectSyncJobs = (repo: string): WatchConnect<WatchSyncJobsResponse> =>
+  connectWatch({ rpc: "source_watch_sync_jobs", path: address("sync-jobs/watch", { repo }), body: { repo } }, WatchSyncJobsResponseSchema);

@@ -10,11 +10,13 @@ import { cn } from "@inorbithr/ui/frame/cn";
 import { timestampMs } from "@bufbuild/protobuf/wkt";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { serverText, useLoad } from "../api.ts";
+import { keepOpen } from "../watch.ts";
 import { BrowseButton, FolderBrowser } from "./folders.tsx";
 import { whenText } from "../format.ts";
 import { useNow } from "../pages.tsx";
 import {
   addRepository,
+  connectSyncJobs,
   listSyncJobs,
   refreshSource,
   removeRepository,
@@ -25,6 +27,7 @@ import {
 } from "../source.ts";
 import {
   crawlCommand,
+  foldJobs,
   intervalChoices,
   intervalText,
   jobActive,
@@ -116,6 +119,8 @@ let jobs: Jobs = { jobs: null, error: null, ended: 0 };
 const jobListeners = new Set<() => void>();
 let jobTimer: ReturnType<typeof setTimeout> | undefined;
 let jobCtl: AbortController | null = null;
+/** The open WatchSyncJobs, or null while polling (a gateway without the watch) or when no page shows jobs. */
+let jobWatch: (() => void) | null = null;
 /** Jobs seen waiting or running, and every job seen at all once the first list is in: a job that ends,
  *  or one that came and went between two looks, is told apart from the ones that had ended before. */
 const wasActive = new Set<string>();
@@ -127,8 +132,50 @@ const setJobs = (next: Jobs) => {
   jobListeners.forEach((on) => on());
 };
 
-/** Lists the jobs, then looks again in 1 s while one is waiting or running, else in 10 s. A job that ends
- *  having written something new reads the lake again (`refreshSource`). */
+/** Notes the jobs in `seen` (all of them, or the ones that changed): how many ended since they were last
+ *  seen, and whether one that ended wrote something new, which reads the lake again (`refreshSource`). */
+function noteJobs(seen: SyncJob[]): number {
+  let moved = false;
+  let ended = 0;
+  for (const j of seen) {
+    const was = wasActive.has(j.id) || (primed && !known.has(j.id));
+    known.add(j.id);
+    if (jobActive(j)) {
+      wasActive.add(j.id);
+      continue;
+    }
+    wasActive.delete(j.id);
+    if (!was) continue;
+    ended++;
+    if (j.state === "done" && j.result?.status !== "unchanged") moved = true;
+  }
+  primed = true;
+  if (moved) refreshSource();
+  return ended;
+}
+
+/** The jobs as WatchSyncJobs tells them: the whole list first, then each change as it happens. On a gateway
+ *  without the watch, `pollJobs` instead. */
+function watchJobs() {
+  jobWatch?.();
+  jobWatch = keepOpen(
+    connectSyncJobs(""),
+    (m) => {
+      const ended = noteJobs(m.jobs);
+      setJobs({ jobs: foldJobs(jobs.jobs, m), error: null, ended: jobs.ended + ended });
+    },
+    {
+      onState: (s, e) => s === "retrying" && setJobs({ ...jobs, error: serverText(e) }),
+      onUnserved: () => {
+        jobWatch = null;
+        void pollJobs();
+      },
+    },
+  );
+}
+
+/** Lists the jobs, then looks again in 1 s while one is waiting or running, else in 10 s: for a gateway
+ *  without WatchSyncJobs. */
 async function pollJobs() {
   clearTimeout(jobTimer);
   jobCtl?.abort();
@@ -136,23 +183,7 @@ async function pollJobs() {
   let next = jobs;
   try {
     const list = await listSyncJobs("", ctl.signal);
-    let moved = false;
-    let ended = 0;
-    for (const j of list) {
-      const seen = wasActive.has(j.id) || (primed && !known.has(j.id));
-      known.add(j.id);
-      if (jobActive(j)) {
-        wasActive.add(j.id);
-        continue;
-      }
-      wasActive.delete(j.id);
-      if (!seen) continue;
-      ended++;
-      if (j.state === "done" && j.result?.status !== "unchanged") moved = true;
-    }
-    primed = true;
-    next = { jobs: list, error: null, ended: jobs.ended + ended };
-    if (moved) refreshSource();
+    next = { jobs: list, error: null, ended: jobs.ended + noteJobs(list) };
   } catch (e) {
     if (ctl.signal.aborted) return;
     next = { ...jobs, error: serverText(e) };
@@ -163,10 +194,12 @@ async function pollJobs() {
 
 function subscribeJobs(on: () => void) {
   jobListeners.add(on);
-  if (jobListeners.size === 1) void pollJobs();
+  if (jobListeners.size === 1) watchJobs();
   return () => {
     jobListeners.delete(on);
     if (jobListeners.size) return;
+    jobWatch?.();
+    jobWatch = null;
     clearTimeout(jobTimer);
     jobCtl?.abort();
   };
@@ -175,12 +208,13 @@ function subscribeJobs(on: () => void) {
 /** The jobs the server remembers (its last 200), newest first, kept current while a page shows them. */
 export const useJobs = () => useSyncExternalStore(subscribeJobs, () => jobs);
 
-/** A job the server just queued: shown at once, and followed from here. */
+/** A job the server just queued: shown at once, and followed from here (the watch tells its changes; a
+ *  polling list looks again now). */
 export function followJob(j: SyncJob) {
   wasActive.add(j.id);
   known.add(j.id);
   setJobs({ ...jobs, jobs: [j, ...(jobs.jobs ?? []).filter((o) => o.id !== j.id)] });
-  void pollJobs();
+  if (!jobWatch) void pollJobs();
 }
 
 /** A repository's jobs, by its id, or by its name for an add whose crawl has started. */

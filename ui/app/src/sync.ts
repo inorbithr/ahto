@@ -3,7 +3,7 @@
 // The calls themselves are in source.ts. Written for ahto on 2026-11-24 (atlas/prd/0002, chunk 20).
 import { timestampMs } from "@bufbuild/protobuf/wkt";
 import { ApiError, serverText } from "./api.ts";
-import type { AddRequest, Repository, SyncJob, SyncResult } from "./source.ts";
+import type { AddRequest, Repository, SyncJob, SyncResult, WatchSyncJobsResponse } from "./source.ts";
 
 /** SetSyncSchedule's bounds: 0 is off, else one minute to 30 days. */
 export const MIN_INTERVAL = 60;
@@ -184,4 +184,15 @@ export function crawlCommand(o: Pick<AddRequest, "url" | "depth" | "branches" | 
   words.push("--sync-every", goDuration(o.intervalSeconds));
   words.push(o.url.trim() ? shellWord(o.url.trim()) : "<url or folder>");
   return words.join(" ");
+}
+
+/** The job list after one WatchSyncJobs message: the whole list on `reset`, else the new and changed jobs put
+ *  in (a new one first, as the list is newest first) and the removed ones taken out. */
+export function foldJobs(list: SyncJob[] | null, m: WatchSyncJobsResponse): SyncJob[] {
+  if (m.reset) return m.jobs;
+  const changed = new Map(m.jobs.map((j) => [j.id, j]));
+  const gone = new Set(m.removed);
+  const kept = (list ?? []).filter((j) => !gone.has(j.id)).map((j) => changed.get(j.id) ?? j);
+  const have = new Set(kept.map((j) => j.id));
+  return [...m.jobs.filter((j) => !have.has(j.id)), ...kept];
 }

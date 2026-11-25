@@ -9,6 +9,7 @@ import { ArrowLeft, ChevronDown, ChevronRight, FileCode, LoaderCircle, Package, 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ApiError, getInfo, useLoad } from "../api.ts";
+import { useWatch } from "../watch.ts";
 import { agoText, bytesText, whenText } from "../format.ts";
 import {
   addFunction,
@@ -20,6 +21,8 @@ import {
   getFunction,
   inputBatch,
   listFunctions,
+  connectRuns,
+  foldRuns,
   listRuns,
   matchFiles,
   refusalText,
@@ -383,7 +386,8 @@ function FunctionDetail({ name }: { name: string }) {
       ),
     name,
   );
-  const runs = useLoad((s) => listRuns(name, s), `runs\u0000${name}`, 5000);
+  // WatchRuns: a run shows as it ends; a gateway without the watch is read every 5 s instead.
+  const runs = useWatch(() => connectRuns(name), foldRuns, (s) => listRuns(name, s), `runs\u0000${name}`, 5000);
   useReload(() => {
     fn.reload();
     runs.reload();
@@ -447,7 +451,7 @@ function FunctionDetail({ name }: { name: string }) {
           <TryIt
             f={f}
             onRan={(id) => {
-              runs.reload();
+              if (!runs.live) runs.reload();
               if (id) setOpen(id);
             }}
           />

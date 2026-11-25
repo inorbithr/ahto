@@ -9,9 +9,10 @@
 //
 // The pure helpers below (rows in and out, labels, error words, the blob match) are tested in
 // test/functions.test.ts.
-import { fromJson, type DescMessage, type JsonValue } from "@bufbuild/protobuf";
+import type { JsonValue } from "@bufbuild/protobuf";
 import { timestampMs } from "@bufbuild/protobuf/wkt";
-import { ApiError, call } from "./api.ts";
+import { ApiError, call, parse } from "./api.ts";
+import { connectWatch, type Connect } from "./watch.ts";
 import {
   ColumnType,
   ColumnTypeSchema,
@@ -27,16 +28,17 @@ import {
   GetRunResponseSchema,
   ListResponseSchema,
   ListRunsResponseSchema,
+  WatchRunsResponseSchema,
   type AddResponse,
   type CallResponse,
   type FunctionInfo,
   type FunctionRun,
+  type WatchRunsResponse,
 } from "./gen/ahto/function/v1/service_pb.ts";
 
 export { ColumnType, Trigger };
 export type { AddResponse, Batch, CallResponse, Column, FnError, FunctionInfo, FunctionRun };
 
-const parse = <D extends DescMessage>(schema: D, json: JsonValue) => fromJson(schema, json, { ignoreUnknownFields: true });
 const at = (name: string) => `/v1/functions/${encodeURIComponent(name)}`;
 
 /** The server keeps the last runs of each function in memory: this many, lost when it restarts. */
@@ -99,6 +101,18 @@ export async function callFunction(name: string, input: CallInput, signal?: Abor
 
 export const listRuns = async (name: string, signal?: AbortSignal): Promise<FunctionRun[]> =>
   parse(ListRunsResponseSchema, await call<JsonValue>(`${at(name)}/runs`, { signal })).runs;
+
+/** WatchRuns over the tab's stream: the runs kept, newest first (`reset`), then each new run as it ends. It
+ *  starts over after a replace and drops with not_found when the function is removed. */
+export const connectRuns = (name: string): Connect<WatchRunsResponse> =>
+  connectWatch({ rpc: "function_watch_runs", path: `${at(name)}/runs/watch`, body: { name } }, WatchRunsResponseSchema);
+
+/** The runs after one WatchRuns message: all of them on `reset`, else the new ones first, at most `RUNS_KEPT`. */
+export function foldRuns(runs: FunctionRun[] | null, m: WatchRunsResponse): FunctionRun[] {
+  if (m.reset) return m.runs;
+  const fresh = new Set(m.runs.map((r) => r.id));
+  return [...m.runs, ...(runs ?? []).filter((r) => !fresh.has(r.id))].slice(0, RUNS_KEPT);
+}
 
 export async function getRun(name: string, id: string, signal?: AbortSignal): Promise<FunctionRun> {
   const r = parse(GetRunResponseSchema, await call<JsonValue>(`${at(name)}/runs/${encodeURIComponent(id)}`, { signal })).run;
