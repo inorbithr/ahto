@@ -170,38 +170,15 @@ ORDER BY tp.commits DESC, tp.path`
 	return out, nil
 }
 
-// owners is the authors of the commits of chain ch from position start on that change
-// path (a file or a directory; every commit when empty) with an author time in rg, the
-// most commits first, the first limit of them (all when 0). An author is one email, or
-// one name when the email is empty. File, Authors and Upkeep count them here.
-func (r *Repo) owners(ctx context.Context, ch *chain, start int, path string, limit int, rg Range) ([]Owner, error) {
-	q, args := r.touchingIn(ch, start-1, path, rg)
-	q = `SELECT min(t.author_name), min(t.author_email), count(*) AS n, min(t.author_ts), max(t.author_ts)
-FROM (` + q + `) t(commit_oid, author_ts, author_name, subject, pos, author_email)
-GROUP BY coalesce(t.author_email, t.author_name)
-ORDER BY n DESC, 1, 2`
-	if limit > 0 {
-		q += fmt.Sprintf(" LIMIT %d", limit)
-	}
-	res, err := r.e.SQL(ctx, q, args...)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]Owner, 0, len(res.Rows))
-	for _, row := range res.Rows {
-		out = append(out, Owner{Name: text(row[0]), Email: text(row[1]), Commits: row[2].(int64), First: integer(row[3]), Last: integer(row[4])})
-	}
-	return out, nil
-}
-
-// Authors is every author of the commits along the first-parent history up to commit
-// that change path (a file or a directory; the whole repository when empty), the most
-// commits first, with the author times of their first and last such commit.
+// Authors is every author of the commits reachable from commit that change path (a file
+// or a directory; the whole repository when empty), merges left out, as git log
+// --no-merges --full-history counts them: the most commits first, with the author times of
+// their first and last such commit.
 func (r *Repo) Authors(ctx context.Context, commit git.OID, path string) ([]Owner, error) {
 	return r.authorsIn(ctx, commit, path, Range{})
 }
 
-// Upkeep is the Upkeep of path at asOf along the first-parent history up to commit. Only
+// Upkeep is the Upkeep of path at asOf from the history up to commit, as Authors. Only
 // the changes authored at or before asOf count, so an asOf before the commit sees the path
 // as it was then.
 func (r *Repo) Upkeep(ctx context.Context, commit git.OID, path string, asOf time.Time) (Upkeep, error) {
@@ -221,12 +198,7 @@ func (r *Repo) authorsIn(ctx context.Context, commit git.OID, path string, rg Ra
 	if _, err := r.commitTree(ctx, commit); err != nil {
 		return nil, err
 	}
-	ch, start, release, err := r.chain(ctx, commit)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	return r.owners(ctx, ch, start, path, 0, rg)
+	return r.owners(ctx, commit, path, 0, rg)
 }
 
 // Upkeep is whether a path is still kept up at a moment, from Authors.

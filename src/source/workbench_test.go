@@ -24,14 +24,14 @@ import (
 	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
 )
 
-// gitAuthor is an author as `git log --first-parent` counts them for a path.
+// gitAuthor is an author as `git log --no-merges --full-history` counts them for a path.
 type gitAuthor struct {
 	name, email string
 	n           int
 	first, last int64
 }
 
-// gitAuthors is ListAuthors as `git log --first-parent` counts it: by email, the most
+// gitAuthors is ListAuthors as `git log --no-merges --full-history` counts it: by email, the most
 // commits first, then by name and email.
 func gitAuthors(t *testing.T, w, commit, p string) []gitAuthor {
 	t.Helper()
@@ -42,7 +42,7 @@ func gitAuthors(t *testing.T, w, commit, p string) []gitAuthor {
 // seconds), one author per name instead of per email when byName.
 func gitAuthorsUntil(t *testing.T, w, commit, p string, until int64, byName bool) []gitAuthor {
 	t.Helper()
-	args := []string{"log", "--no-renames", "--first-parent", "--format=%at|%an|%ae", commit}
+	args := []string{"log", "--no-renames", "--no-merges", "--full-history", "--format=%at|%an|%ae", commit}
 	if p != "" {
 		args = append(args, "--", p)
 	}
@@ -116,7 +116,8 @@ func (f *fixtureServer) runQuery(t *testing.T, req *sourcev1.RunQueryRequest) (a
 }
 
 // ListFileStats equals git ls-tree and git log --first-parent per file, ListAuthors and
-// GetUpkeep equal git log --first-parent per author, from the base tables and from the
+// GetUpkeep equal git log --no-merges --full-history per author (the side branch's author
+// counts), from the base tables and from the
 // read models, and the Arrow stats route streams the rows of ListFileStats. RunQuery
 // runs one SELECT, cuts it to its limit, refuses anything else and stops at its timeout,
 // over REST and Arrow.
@@ -224,6 +225,11 @@ func TestWorkbenchMatchGit(t *testing.T) {
 					}
 					if !slices.Equal(rows, wantRows) || resp.Header.Get("Cache-Control") != immutable {
 						t.Errorf("ListAuthors %s %q:\n%q\nwant\n%q", c[:7], p, rows, wantRows)
+					}
+					// The side branch's commits are not on the first-parent chain; its
+					// author counts all the same.
+					if c == chain[0] && p == "" && !slices.ContainsFunc(got.GetAuthors(), func(a *sourcev1.Owner) bool { return a.GetName() == "side" && a.GetCommits() == 5 }) {
+						t.Errorf("ListAuthors at the head leaves out the side branch's author: %q", rows)
 					}
 
 					// GetUpkeep three months after the first commit of the path, inside the

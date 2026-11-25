@@ -56,10 +56,11 @@ type Repo struct {
 	// Snapshot is the id of the repository's last snapshot.
 	Snapshot string
 
-	mu     sync.Mutex
-	first  map[string]string // commit to first parent, loaded on the first walk
-	chains []*chain
-	listed []*listing // the last trees find.go listed with git, newest last
+	mu      sync.Mutex
+	g       *graph // the commit graph, loaded on the first walk (graph.go)
+	reached []*reached
+	chains  []*chain
+	listed  []*listing // the last trees find.go listed with git, newest last
 
 	// own is the relation of the repository's own rows of changes, found on first use
 	// (scope.go).
@@ -458,26 +459,21 @@ func (r *Repo) chain(ctx context.Context, head git.OID) (*chain, int, func(), er
 			return c, p, r.releaser(c), nil
 		}
 	}
-	if r.first == nil {
-		res, err := r.e.SQL(ctx, `SELECT p.commit_oid, p.parent_oid FROM commit_parents p
-JOIN repo_commits rc ON rc.commit_oid = p.commit_oid WHERE rc.repo_id = ? AND p.idx = 0`, r.Row.RepoID)
-		if err != nil {
-			return nil, 0, nil, err
-		}
-		first := make(map[string]string, len(res.Rows))
-		for _, row := range res.Rows {
-			first[row[0].(string)] = row[1].(string)
-		}
-		r.first = first
+	g, err := r.graphLocked(ctx)
+	if err != nil {
+		return nil, 0, nil, err
 	}
 	// The first-parent chain from the head, as far as the lake has parents.
-	c := &chain{id: r.e.chainSeq.Add(1), pos: map[string]int{}, refs: 1}
-	for o, ok := string(head), true; ok && len(c.oids) <= len(r.first); o, ok = r.first[o] {
-		if _, seen := c.pos[o]; seen {
-			break
+	c := &chain{id: r.e.chainSeq.Add(1), pos: map[string]int{string(head): 0}, oids: []string{string(head)}, refs: 1}
+	if id, ok := g.ids[string(head)]; ok {
+		for id = g.first[id]; id >= 0; id = g.first[id] {
+			o := g.oids[id]
+			if _, seen := c.pos[o]; seen {
+				break
+			}
+			c.pos[o] = len(c.oids)
+			c.oids = append(c.oids, o)
 		}
-		c.pos[o] = len(c.oids)
-		c.oids = append(c.oids, o)
 	}
 	if err := r.e.fpChain(ctx); err != nil {
 		return nil, 0, nil, err
@@ -706,7 +702,7 @@ func (r *Repo) File(ctx context.Context, commit git.OID, path string) (FileInfo,
 	}
 	touched := `SELECT DISTINCT x.commit_oid FROM ` + changes + ` x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid
 WHERE ch.chain = $1 AND ch.pos >= $2 AND x.path = $3`
-	if info.Owners, err = r.owners(ctx, ch, start, path, topN, Range{}); err != nil {
+	if info.Owners, err = r.owners(ctx, commit, path, topN, Range{}); err != nil {
 		return FileInfo{}, err
 	}
 	res, err := r.e.SQL(ctx, `WITH t AS (`+touched+`)

@@ -1947,3 +1947,72 @@ MemoryMax), with `lake.limits.query_memory` at 4 GB.
 - `TestUpkeepOf`, `TestWorkbenchMatchGit` and the StreamUpkeep test in
   `src/source/streams_test.go`: `as_of` before a change does not count it, two emails with
   one name are one active author, and the stream equals GetUpkeep per path.
+
+## Authors count every commit reachable from the head, not only the first-parent chain (built 2026-11-25)
+
+### Asked
+
+The site's GetUpkeep and ListAuthors answers for linux looked wrong while the security
+views were built against them (2026-11-25): `kernel/bpf` showed 5 authors, 2 of them
+active in 2024.
+
+### Found
+
+- `owners` (File, Authors and Upkeep) counted the commits of the first-parent chain from
+  the head that changed the path. On a repository that takes work through merges, that
+  chain is mostly the merges: linux has 77,727 first-parent commits out of about 1.5
+  million, and a merge's change against its first parent is its whole side branch, so the
+  person who merged was the author of nearly everything.
+- Asking git per request is too slow on linux without a commit-graph file (server,
+  2026-11-25): `git log --no-merges` for `kernel/bpf` took 2.49 s and 1.9 GB, `mm` 4.35 s,
+  `MAINTAINERS` 10.2 s and 3 GB, the whole repository 21 s.
+- The `Repo` already loaded every commit's first parent into a `map[string]string` for
+  `chain`; the other parents were never loaded.
+
+### Decided
+
+- An author's commits are the commits reachable from the head that change the path, merges
+  left out: what `git log --no-merges --full-history -- <path>` lists. `--full-history`
+  because ahto keeps no history simplification; without it git can drop a side branch whose
+  change a merge did not keep.
+- One graph per repository in Go (`src/query/graph.go`): every commit an int32 id, its
+  first parent in a slice, the other parents of merges in a map. It replaces the
+  first-parent map (one load, not two), and `chain` walks it.
+- `reach(head)` is a bitset of the commits reachable from the head, from a depth-first
+  walk; the last 8 heads are kept. DuckDB streams the commits that changed the path (root:
+  the repository's commits; derived: `path_changes`; base: `changes`), and Go keeps the
+  reachable non-merge ones, each once, and groups them by email, or by name when the email
+  is empty, as the SQL did.
+- Activity, History and co-changes stay on the first-parent chain: they are the history of
+  the branch, not who wrote the code.
+
+### Built
+
+- `src/query/graph.go`: `graph`, `graphLocked`, `reach` and `owners(ctx, head, path,
+  limit, rg)`.
+- `src/query/browse.go`: `Repo` holds the graph and the kept reach sets; `chain` walks the
+  graph; File passes the commit to `owners`.
+- `src/query/workbench.go`: the SQL `owners` is gone; `authorsIn` no longer builds a chain.
+
+### Proof
+
+- `TestWorkbenchMatchGit` (`src/source/workbench_test.go`) now compares ListAuthors and
+  GetUpkeep with `git log --no-merges --full-history`, and checks that the fixture's
+  side-branch author (5 commits merged without fast-forward) counts at the head; the
+  first-parent code leaves that author out. The full suite
+  (`go test -tags duckdb_arrow ./src/... ./cli/...`) passed on 2026-11-25.
+- Server, linux at 4dce97c6, 2026-11-25:
+
+  | Path | git (emails, commits) | ahto (authors, commits) | First call | Repeated |
+  |---|---|---|---|---|
+  | kernel/bpf | 552, 4,743 | 552, 4,743 | 2.63 s (graph load) | 0.002 to 0.14 s |
+  | mm | 2,438, 25,836 | 2,439, 25,836 | 0.34 s | |
+  | MAINTAINERS | | 3,938, 13,131 | 0.12 s | |
+  | whole repo | commits 1,394,473 | 41,914, 1,394,473 | 3.21 s | |
+
+  The service's memory peak was 1.56 GB. One `mm` commit has neither an author name nor an
+  email in the lake (an ident the crawl does not parse), so it is a group of its own: the
+  one author more than git.
+- GetUpkeep counts one author per name. At `as_of` 2025-01-01 for `kernel/bpf` it says 353
+  authors, 102 active; git by name says 360 and 101. The difference is people with two
+  names on one email: ahto groups by email first and keeps the smaller name.
