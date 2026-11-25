@@ -4,7 +4,7 @@
 // building, and the picked building in the inspector (its facts, why it stands out, who built it, where to go).
 // Moved here from views/lenses.tsx on 2026-11-23. Every number is from the lake: lines and bytes from
 // ListFileStats or the GetTree walk; commits, last change and owner per file from ListFileStats when it
-// answers, else from the shared commit walk the Overview reads too (useChanges, the newest 400 commits).
+// answers, else from the newest 400 commits the Overview reads too (useChanges: one StreamHistory with paths).
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Maximize2, Minus, Plus, RotateCw, Search, X } from "lucide-react";
 import {

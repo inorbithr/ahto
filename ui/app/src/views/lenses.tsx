@@ -35,6 +35,7 @@ import {
   useHoverPanel,
 } from "../parts.tsx";
 import {
+  changesBetween,
   fileRows,
   getCommit,
   historyBetween,
@@ -248,8 +249,8 @@ const monthText = (ms: number) =>
 // ── Overview ────────────────────────────────────────────────────────────────
 // The design canvas's Main screen (d-Main): tabs and year chips, five numbers, when the work happened, the
 // areas, the hot spots; the inspector beside it holds Lately and People (OverviewSide). Changes, people and
-// hot spots come from the commits walked back from HEAD (walkCommits) while ListHistory answers empty and
-// ListAuthors and ListFileStats are not served; the months from GetActivity.
+// hot spots come from the newest 400 commits with their files, one StreamHistory asking for paths (useChanges;
+// the GetCommit walk on a lake without it); the months from GetActivity.
 
 const TABS = ["Overview", "Activity", "Hot spots", "People"] as const;
 type Tab = (typeof TABS)[number];
@@ -265,10 +266,14 @@ const changeOf = (c: Awaited<ReturnType<typeof getCommit>>): Change => ({
   paths: c.changes.map((x) => x.path),
 });
 
-/** The commits from HEAD back as the Overview counts them; one walk, kept, shared by page and inspector. */
+/** The newest WALK commits from HEAD as the Overview counts them, each with its files: one StreamHistory asking for
+ *  paths, kept, shared by page and inspector; on a lake that cannot say the paths, the GetCommit walk. */
+const WALK = 400;
 export function useChanges(here: At) {
   const w = useLoad(
-    () => walkCommits(here.repo, here.commit).then(({ commits, cut }) => ({ cut, changes: commits.map(changeOf) })),
+    async () =>
+      (await changesBetween(here.repo, here.commit, "", 0, Infinity, WALK)) ??
+      walkCommits(here.repo, here.commit, WALK).then(({ commits, cut }) => ({ cut, changes: commits.map(changeOf) })),
     `${here.repo}\u0000${here.commit}\u0000walk`,
   );
   // While Play runs, the commits up to the end of its frame.
@@ -281,8 +286,9 @@ export function useChanges(here: At) {
 /** Changed files are read for at most this many of a month's commits; the rest list without a file count. */
 const MONTH_FILES = 300;
 
-/** Every commit of `here.path` in the month that starts at `month` (UTC), newest first: ListHistory paged
- *  back from HEAD (so a month older than the 400-commit walk lists too), each with its files from GetCommit
+/** Every commit of `here.path` in the month that starts at `month` (UTC), newest first, with its files: one
+ *  StreamHistory for the month asking for paths (so a month older than the 400-commit walk lists too). On a lake
+ *  that cannot say the paths, the month's history and the files from GetCommit for its first MONTH_FILES commits
  *  (kept, so the walk's are free). Null while reading or with no month; `read` counts the history read. */
 function useMonthChanges(here: At, month: number | null) {
   const [read, setRead] = useState(0);
@@ -292,7 +298,10 @@ function useMonthChanges(here: At, month: number | null) {
     setRead(0);
     const d = new Date(month);
     const end = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
-    const list = await historyBetween(here.repo, here.commit, here.path, month, end, (n) => !signal.aborted && setRead(n));
+    const heard = (n: number) => !signal.aborted && setRead(n);
+    const pathed = await changesBetween(here.repo, here.commit, here.path, month, end, Infinity, heard);
+    if (pathed) return { key, rows: pathed.changes };
+    const list = await historyBetween(here.repo, here.commit, here.path, month, end, heard);
     const rows: Change[] = list.map((c) => ({
       commit: c.commit,
       author: c.author || "unknown",

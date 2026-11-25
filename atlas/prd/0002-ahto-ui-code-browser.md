@@ -2808,6 +2808,60 @@ walk) wait on ahto's paths. The Timeline's Play stops were tested by the unit te
 load per run, no emails on the page or on the socket, no page errors (the 404 in the fallback run is the one the
 probe made). `tsc` clean, 195 of 195 unit tests, keel-check exit 0.
 
+### Chunk 46: changed files read in one StreamHistory with paths (2026-11-25)
+
+Asked (the owner, 2026-11-25, "continue"):
+- Finish the History row: the pages that list each commit's files still read one GetCommit per commit after
+  chunk 45. Use ahto's changed paths on StreamHistory and the stream for everything the page shows.
+
+Found (2026-11-25, `src/` at d82f3b9, gateway 127.0.0.1:8090):
+- ahto's d82f3b9 adds `paths` (a boolean) to StreamHistory. With it each `HistoryCommit` carries `paths` (the
+  files changed against the first parent, under the request path, sorted, at most 1,000) and `paths_cut`; the
+  `changed`/`added`/`deleted` counts stay whole-commit. Over /ws the body carries `paths: true`; over SSE the
+  address carries `paths=true`. On unpackdev/solgo all 175 commits with their paths came in 480 KB.
+- Three views read the files of each commit one GetCommit at a time: the Overview's hot spots and people and
+  the City's fallback (`useChanges`, the newest 400 commits through `walkCommits`), and the Overview's picked
+  month (`useMonthChanges`, up to 300 rows). The probes counted 45 to 175 `source/commit` GETs per page.
+- The UI already has the shape these views use: `Change` (`workbench-data.ts`), built by `changeOf` from a
+  GetCommit answer. No second copy was made; the duplicate declaration I had started in `source.ts` was removed.
+
+Decided:
+- One private `historyStream` in `source.ts` serves both `historyBetween` (counts only) and the new
+  `changesBetween` (with paths). Each is kept by its own address, so a month and the full history are separate
+  answers and a second open is free.
+- `changesBetween` takes a `max`: the Overview stops at 400 commits by closing the stream (an abort), and says
+  the list was cut, as the walk did. A read without `max` waits for `done`; a stream that ends before it fails.
+- It answers null, and the view falls back to the GetCommit walk, when the lake does not serve the stream
+  (`unserved`, not asked again for a minute) or is older than `paths` (no commit carries paths or `paths_cut`
+  while some commit changed files). A window whose only commits changed nothing is still a good answer.
+- The walk and the per-row GetCommit stay as that fallback; they are not asked when the stream answers.
+
+Built:
+- `ui/app/src/source.ts`: `historyStream` (shared, with `paths` and `max`), `historyBetween` on it,
+  `changesBetween` (new, returns `Change` rows and `cut`).
+- `ui/app/src/views/lenses.tsx`: `useChanges` and `useMonthChanges` ask `changesBetween` first; the header
+  comment says what they read.
+- `ui/app/src/views/city.tsx`: the header comment.
+- `ui/app/test/history-stream.test.ts`: 3 more tests (7 in all):
+  - with `paths` the changes come with their files, a second ask is free and the plain history is its own read;
+  - `max` 2 cuts the list (newest two) and a read without `max` has all three;
+  - an older gateway and an unserved stream answer null; a lone commit that changed nothing is kept.
+
+Tested (2026-11-25, localhost, Vite :8091 on gateway 127.0.0.1:8090 at d82f3b9, unpackdev/solgo, the chunk 44
+probe):
+
+| Run | Reads | Seen |
+|---|---|---|
+| City, dark 1440 | 1 `source_stream_history` over /ws with `paths: true`, 0 `source/commit` | 975 files at 0.46 s |
+| Overview, light 1440 | the same | hot spots, people and per-commit file counts at 0.39 s |
+| Month 2024-03, dark 390 and 1440 | 2 `source_stream_history` (the month and the full history), 0 `source/commit` | "17 commits in March 2024, newest first" at 0.29 to 0.32 s, each row with its file count (20 files, 33 files, ...) |
+| Overview, socket off, the stream answering 404 | `history/stream` once over SSE, then 175 `source/commit` | the same page at 2.40 s |
+
+Before this chunk the same pages read 45 to 175 `source/commit` each. One page load per run, no emails on the
+page or on the socket, no page errors (the 404 in the fallback run is the probe's). `tsc` clean, 198 of 198 unit
+tests, keel-check exit 0. ListAuthors answers carry `email`; the UI uses it only as a React key and to merge one
+person's names, never on screen.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -3171,3 +3225,4 @@ move into Settings.
 - 2026-11-25, chunk 43: the Security lens reads its folders' activity in one StreamActivity over the tab's socket (24 paths, one call, where it made 24 GetActivity reads), each answer kept for GetActivity so an opened folder is not asked again; GetActivity path by path on a lake without the stream. Next: the 400 one-by-one commit reads, then StreamHistory.
 - 2026-11-25, chunk 44: every file table (City, Treemap, Who owns what, the Overview's Files, the file lenses, the Lake page) reads all of a folder's files in one StreamFileStats over the tab's socket (975 files in 2 messages on solgo, kept so the next table is free), where it read ListFileStats (cut at 1,000) or walked GetTree; ListFileStats then the walk on a lake without it. The per-commit GetCommit walk (up to 400) waits on ahto adding changed paths to StreamHistory. Next: StreamHistory for the history views.
 - 2026-11-25, chunk 45: a picked month on the Overview and the Timeline's Play stops read a path's commits in one StreamHistory over the tab's socket with the window as since and until (17 commits for March 2024 on solgo, one message), kept so the next ask is free; ListHistory pages on a lake without it. All four rows of the owner's list now stream. The per-commit GetCommit reads for changed paths wait on ahto adding paths to StreamHistory.
+- 2026-11-25, chunk 46: the Overview (hot spots, people, recent commits), a picked month and the City's fallback read each commit's changed files in one StreamHistory with `paths` (175 commits with their files in one call on solgo, stopped at 400 on a longer history), where they read 45 to 175 GetCommit one by one; the GetCommit walk on a lake without paths. Next: the Arrow time-lapse for Play.

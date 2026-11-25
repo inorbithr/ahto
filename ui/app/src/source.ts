@@ -14,7 +14,7 @@ import { ListValueSchema, timestampMs } from "@bufbuild/protobuf/wkt";
 import { API, call, callText, parse, streamOf, unserved } from "./api.ts";
 import { backoffMs, connectWatch, keepOpen, type Connect as WatchConnect, type KeepOpen } from "./watch.ts";
 import { isCommitId } from "./code-route.ts";
-import type { FileStat } from "./workbench-data.ts";
+import type { Change, FileStat } from "./workbench-data.ts";
 import {
   AddRepositoryResponseSchema,
   ListFoldersResponseSchema,
@@ -34,6 +34,7 @@ import {
   ListFileStatsResponseSchema,
   type ListFileStatsResponse,
   StreamFileStatsResponseSchema,
+  type HistoryCommit,
   RunQueryResponseSchema,
   SearchKind,
   SearchKindSchema,
@@ -385,34 +386,82 @@ export async function historyBetween(
   to: number,
   onRead?: (n: number) => void,
 ): Promise<CommitSummary[]> {
-  if (Date.now() - historyStreamUnservedAt > SEARCH_RETRY_MS) {
-    const q: Record<string, string> = { repo, commit, path: historyPath(path) };
-    if (from > 0 && Number.isFinite(from)) q.since = new Date(from).toISOString();
-    if (Number.isFinite(to)) q.until = new Date(to).toISOString();
-    const key = address("history/stream", q);
-    const p = once(key, async () => {
-      const out: CommitSummary[] = [];
-      let done = false;
-      await streamOf({ rpc: "source_stream_history", path: key, body: q }, StreamHistoryResponseSchema, (m) => {
-        for (const c of m.commits) if (c.commit) out.push(c.commit);
+  const got = await historyStream(repo, commit, path, from, to, false, Infinity, onRead);
+  return got ? got.commits.flatMap((h) => (h.commit ? [h.commit] : [])) : historyPages(repo, commit, path, from, to, onRead);
+}
+
+/** The commits of `path` made in [from, to), newest first, at most `max`, each with the files it changed: one
+ *  StreamHistory asking for paths (kept like historyBetween's), read until `max` commits are in (`cut` says older
+ *  ones exist). Null when the lake cannot say the paths, because it does not serve the stream or is older than
+ *  paths (every commit that changed something came without them): the caller reads the files commit by commit. */
+export async function changesBetween(
+  repo: string,
+  commit: string,
+  path: string,
+  from: number,
+  to: number,
+  max = Infinity,
+  onRead?: (n: number) => void,
+): Promise<{ changes: Change[]; cut: boolean } | null> {
+  const got = await historyStream(repo, commit, path, from, to, true, max, onRead);
+  if (!got || (!got.commits.some((h) => h.paths.length || h.pathsCut) && got.commits.some((h) => h.changed > 0n))) return null;
+  const changes = got.commits.flatMap((h) =>
+    h.commit
+      ? [{ commit: h.commit.commit, author: h.commit.author || "unknown", time: h.commit.authorTime ? timestampMs(h.commit.authorTime) : 0, subject: h.commit.subject, paths: h.paths }]
+      : [],
+  );
+  return { changes, cut: got.cut };
+}
+
+/** One StreamHistory read over the tab's stream, the window as since and until (an open end left out), every
+ *  message's commits in order, kept by its address and not kept when empty (the lake may index that history
+ *  later). One shared read, so no caller's signal stops it; it stops itself once `max` commits are in (`cut`), and
+ *  a stream that ends before its last message otherwise fails and is not kept. Null on a lake without the
+ *  stream, which is then not asked for a minute. */
+async function historyStream(
+  repo: string,
+  commit: string,
+  path: string,
+  from: number,
+  to: number,
+  paths: boolean,
+  max: number,
+  onRead?: (n: number) => void,
+): Promise<{ commits: HistoryCommit[]; cut: boolean } | null> {
+  if (Date.now() - historyStreamUnservedAt <= SEARCH_RETRY_MS) return null;
+  const q: Record<string, string | boolean> = { repo, commit, path: historyPath(path) };
+  if (from > 0 && Number.isFinite(from)) q.since = new Date(from).toISOString();
+  if (Number.isFinite(to)) q.until = new Date(to).toISOString();
+  if (paths) q.paths = true;
+  const url = address("history/stream", { ...q, paths: paths ? "true" : undefined });
+  const key = Number.isFinite(max) ? `${url}\u0000${max}` : url;
+  const p = once(key, async () => {
+    const out: HistoryCommit[] = [];
+    let seen = 0;
+    let done = false;
+    const stop = new AbortController();
+    try {
+      await streamOf({ rpc: "source_stream_history", path: url, body: q }, StreamHistoryResponseSchema, (m) => {
+        for (const c of m.commits) if (++seen <= max) out.push(c);
         onRead?.(out.length);
         done ||= m.done;
-      }, new AbortController().signal);
-      if (!done) throw new Error(`the history stream ended after ${out.length} commits, before its last message`);
-      return out;
-    });
-    void p.then((cs) => !cs.length && kept.get(key) === p && kept.delete(key), () => {});
-    const got = await p.catch((e: unknown) => {
-      if (!unserved(e)) throw e;
-      historyStreamUnservedAt = Date.now();
-      return null;
-    });
-    if (got) {
-      onRead?.(got.length);
-      return got;
+        if (!done && seen >= max) stop.abort();
+      }, stop.signal);
+    } catch (e) {
+      if (!stop.signal.aborted) throw e;
+      return { commits: out, cut: true };
     }
-  }
-  return historyPages(repo, commit, path, from, to, onRead);
+    if (!done) throw new Error(`the history stream ended after ${out.length} commits, before its last message`);
+    return { commits: out, cut: seen > out.length };
+  });
+  void p.then((h) => !h.commits.length && kept.get(key) === p && kept.delete(key), () => {});
+  const got = await p.catch((e: unknown) => {
+    if (!unserved(e)) throw e;
+    historyStreamUnservedAt = Date.now();
+    return null;
+  });
+  if (got) onRead?.(got.commits.length);
+  return got;
 }
 
 /** historyBetween on a lake without StreamHistory: ListHistory paged back from `commit`, 1000 at a time, until a

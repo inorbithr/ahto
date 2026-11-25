@@ -4,7 +4,7 @@
 // fetch; no network. Written for the owner's real-time ask on 2026-11-25 (atlas/prd/0002, chunk 45).
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import { clearSourceCache, historyBetween } from "../src/source.ts";
+import { changesBetween, clearSourceCache, historyBetween } from "../src/source.ts";
 
 (globalThis as { WebSocket?: unknown }).WebSocket = undefined;
 
@@ -77,4 +77,53 @@ test("historyBetween: a lake without StreamHistory pages ListHistory, and is not
   asked = [];
   await historyBetween("github.com/x/y", C, "b", MAR, APR);
   assert.deepEqual(asked, ["history?path=b&limit=1000", "history?path=b&page_token=p2&limit=1000"]);
+});
+
+// Each commit's files in the same read (changesBetween, chunk 46): StreamHistory asking for paths, read until `max`,
+// and null when the lake cannot say the paths, so the views read them commit by commit as before.
+const pathed = (i: number, day: number, paths: string[], cut = false) => ({ ...hc(i, day), paths, paths_cut: cut });
+
+test("changesBetween: one StreamHistory with paths=true gives every commit with its files, kept apart from the plain read", async () => {
+  answer = () =>
+    sse([
+      ["message", { commits: [pathed(2, 20, ["src/a.go", "src/b.go"]), pathed(1, 2, ["src/a.go"], true)], sent: "2", done: true }],
+      ["end", {}],
+    ]);
+  const got = await changesBetween("github.com/x/y", C, "src", MAR, APR);
+  assert.deepEqual(got, {
+    cut: false,
+    changes: [
+      { commit: "0".repeat(39) + "2", author: "A", time: Date.UTC(2024, 2, 20), subject: "s2", paths: ["src/a.go", "src/b.go"] },
+      { commit: "0".repeat(39) + "1", author: "A", time: Date.UTC(2024, 2, 2), subject: "s1", paths: ["src/a.go"] },
+    ],
+  });
+  await changesBetween("github.com/x/y", C, "src", MAR, APR);
+  await historyBetween("github.com/x/y", C, "src", MAR, APR);
+  assert.deepEqual(asked, [
+    "history/stream?path=src&since=2024-03-01T00:00:00.000Z&until=2024-04-01T00:00:00.000Z&paths=true",
+    "history/stream?path=src&since=2024-03-01T00:00:00.000Z&until=2024-04-01T00:00:00.000Z",
+  ]);
+});
+
+test("changesBetween: `max` stops the read once that many commits are in, and says older ones exist", async () => {
+  answer = () =>
+    sse([
+      ["message", { commits: [pathed(3, 30, ["a"]), pathed(2, 20, ["b"])], sent: "2" }],
+      ["message", { commits: [pathed(1, 2, ["c"])], sent: "3", done: true }],
+      ["end", {}],
+    ]);
+  const got = await changesBetween("github.com/x/y", C, "", 0, Infinity, 2);
+  assert.equal(got?.cut, true);
+  assert.deepEqual(got?.changes.map((c) => c.subject), ["s3", "s2"]);
+  const all = await changesBetween("github.com/x/y", C, "", 0, Infinity);
+  assert.deepEqual([all?.cut, all?.changes.length], [false, 3]);
+});
+
+test("changesBetween: null on a gateway older than paths, and on a lake without the stream", async () => {
+  answer = () => sse([["message", { commits: [hc(2, 20), { ...hc(1, 2), changed: "0" }], sent: "2", done: true }], ["end", {}]]);
+  assert.equal(await changesBetween("github.com/x/y", C, "", MAR, APR), null);
+  answer = () => sse([["message", { commits: [{ ...hc(1, 2), changed: "0" }], sent: "1", done: true }], ["end", {}]]);
+  assert.deepEqual((await changesBetween("github.com/x/y", C, "e", MAR, APR))?.changes.map((c) => c.paths), [[]]);
+  answer = () => unservedRoute();
+  assert.equal(await changesBetween("github.com/x/y", C, "d", MAR, APR), null);
 });
