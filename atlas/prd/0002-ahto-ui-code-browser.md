@@ -3550,7 +3550,7 @@ move into Settings.
   - **Still on the old path.** `useLake` (five calls per repository) still feeds Home, the status bar, Settings, the app's empty-lake check, search and the lens picker. They move to `totals` and the paged list once the generated `source_pb.ts` has `LakeTotals`, which was asked of the ahto session. The table scrolls sideways inside its box at 390 px, as before.
   - **Behaviour to know.** Going back to a search or filter you already opened shows the pages loaded for it before, because the pager keeps rows per view.
   - **Tested.**
-    - tsc 0; all UI tests pass on this branch's tree, 5 of them in test/repo-list.test.ts.
+    - tsc 0 and 237 of 237 UI tests pass on this branch's tree with main merged in, 5 of them in test/repo-list.test.ts.
     - Headless Chrome on :8091 against a local ahto at 53872e0 + b8bf302 (five repositories), with the page size briefly set to 2 to see the paging:
       - first page 2 of 5, then Load more sent `page_token` and showed 4;
       - "go" gave 2 of 3, "go ex" gave 1, a nonsense word gave none, and clearing the search brought all 5 back;
