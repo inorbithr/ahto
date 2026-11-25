@@ -193,6 +193,9 @@ test("history: the root is asked as '.', a page by its token, a page with commit
 
 test("fileRows reads ListFileStats when served and walks GetTree when the route is not there; runQuery gives rows as JSON", async () => {
   const notServed = () => new Response(JSON.stringify({ code: "not_found", message: "no route matches the path" }), { status: 404 });
+  // StreamFileStats is asked first, over SSE here (test/file-stats-stream.test.ts covers it served); this lake has not got it.
+  const socket = (globalThis as { WebSocket?: unknown }).WebSocket;
+  (globalThis as { WebSocket?: unknown }).WebSocket = undefined;
   const walk = globalThis.fetch;
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
@@ -211,6 +214,7 @@ test("fileRows reads ListFileStats when served and walks GetTree when the route 
   clearSourceCache();
   globalThis.fetch = (async (input: string | URL | Request) => {
     const url = String(input);
+    if (url.startsWith("/api/v1/source/files/stats/stream")) return notServed();
     const body = url.startsWith("/api/v1/source/files/stats")
       ? { files: [{ path: "hello/go.mod", kind: "file", size: "44", lines: "4", language: "Go Module", commits: "2", authors: "1", last_time: "2026-11-20T10:00:00Z" }], total: "3" }
       : { columns: ["n", "who"], rows: [[3, "Gopher"], [null, { a: 1 }]], truncated: true };
@@ -222,6 +226,7 @@ test("fileRows reads ListFileStats when served and walks GetTree when the route 
   assert.deepEqual(stats.files[0], { path: "hello/go.mod", size: 44, lines: 4, language: "Go Module", commits: 2, authors: 1, last: Date.UTC(2026, 10, 20, 10) });
   const q = await runQuery("SELECT 1");
   assert.deepEqual(q, { columns: ["n", "who"], rows: [[3, "Gopher"], [null, { a: 1 }]], truncated: true });
+  (globalThis as { WebSocket?: unknown }).WebSocket = socket;
 });
 
 test("search: kinds go as repeated enum names, hits parse by kind, nothing is kept", async () => {

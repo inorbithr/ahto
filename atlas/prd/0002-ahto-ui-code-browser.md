@@ -2698,6 +2698,62 @@ Before this chunk the same page made 28 GetActivity GETs. The 4 left belong to o
 read one path each. One page load per run, no emails on the page, and no page errors (the 404 in the fallback
 run is the one the probe made). `tsc` clean, 187 of 187 unit tests, keel-check exit 0.
 
+### Chunk 44: file tables read every file in one StreamFileStats (2026-11-25)
+
+Asked (the owner, 2026-11-25, the third row of the same list):
+- "File tables (up to 400 separate reads) → StreamFileStats": one call for every file's row, where the page
+  read ListFileStats (at most 1,000 files) or walked GetTree folder by folder (up to 400 reads).
+
+Found (2026-11-25, `src/` at 17dc9f9, gateway 127.0.0.1:8090 at 9629120):
+- One function feeds every file table: `fileRows` (source.ts). It is used by the City, the Treemap, Who owns
+  what, the Overview's Files card, the file lenses (`useFiles`, lenses.tsx) and the Lake page (one per
+  repository, lake-data.ts). There was no second copy to fold in.
+- ahto serves `StreamFileStats` (`GET /v1/source/files/stats/stream`, rpc `source_stream_file_stats`). It takes
+  `repo`, a full `commit`, `path` and `chunk` (2,000 by default, at most 5,000) and answers `files`, a running
+  `sent`, `total` and `done` on the last message. `curl` on unpackdev/solgo answered 975 files and total 975 in
+  two messages. The rows carry no author emails: a FileStat has counts and a last time, not people.
+- The Functions page's `walkFiles` (functions.tsx) still walks GetTree because it needs each blob's `oid`,
+  which a FileStat does not carry. It is left as it is.
+- The commit reads left on these pages are not file reads. The Overview, the City's time strip and the hot
+  spots read GetCommit once per commit (`walkCommits`, up to 400: 45 to 175 on solgo) for each commit's
+  changed paths. StreamHistory (`history/stream`) answers 175 commits in one message, but with counts only
+  (`changed`, `added`, `deleted`), no paths, so it cannot replace that walk yet. ListAuthors answers 404 on
+  this gateway.
+
+Decided:
+- `fileRows` asks StreamFileStats first and keeps the whole answer, so the next table on the same folder and
+  commit costs nothing. A stream that ends before `done` fails and is not kept.
+- A lake without the stream (`unserved`) answers through ListFileStats (1,000 files, marked cut past that), then
+  through the GetTree walk, as before, and is not asked for the stream again for a minute (`SEARCH_RETRY_MS`).
+- Asked ahto (2026-11-25) for an opt-in `paths` on StreamHistoryRequest that fills each HistoryCommit's changed
+  paths (or a StreamChanges rpc), so that one StreamHistory call can replace the GetCommit walk. ListAuthors'
+  404 was reported in the same message. No answer yet. The walk stays until then.
+
+Built:
+- `ui/app/src/source.ts`: `streamFileStats` (StreamFileStats over the tab's socket, SSE when it will not open,
+  through `streamOf`); `fileRows` stream first, then ListFileStats, then the walk; `clearSourceCache` also
+  forgets when the stream and StreamActivity were last unserved.
+- `ui/app/test/file-stats-stream.test.ts` (new, 4 tests):
+  - 1,200 files over two messages, past ListFileStats' 1,000, with a second ask free;
+  - a stream that ends before `done` fails and is not kept;
+  - the ListFileStats fallback, which skips the stream on the next ask;
+  - the tree walk when neither is served.
+- `ui/app/test/source.test.ts`: the ListFileStats test turns the socket off and answers the stream with 404.
+
+Tested (2026-11-25, localhost, Vite :8091 on gateway 127.0.0.1:8090 at 9629120, a headless Chrome probe on
+unpackdev/solgo recording /ws calls and HTTP reads and waiting for "975" on the page):
+
+| Run | File reads | Seen |
+|---|---|---|
+| City, dark 1440 | 4 `source_stream_file_stats` over /ws (one per repository for the Lake status, 8 messages), 0 ListFileStats | "The tallest of 975 buildings" at 0.32 s |
+| City, light 390 | the same | "975 files" at 0.24 s |
+| City, socket off, the stream answering 404 "no route matches the path" | `files/stats/stream` once over SSE, then 4 ListFileStats GETs | 975 buildings at 0.28 s |
+| Overview, dark 1440 and light 390 | 4 `source_stream_file_stats`, 0 ListFileStats | Files 975 in 28 folders, at 0.18 s |
+
+One page load per run, no emails on the page or on the socket, no page errors (the 404 in the fallback run is
+the one the probe made), no "first … of" cut note. The GetCommit walk is still there: 45 to 175 `source/commit`
+GETs per page, waiting on ahto's paths. `tsc` clean, 191 of 191 unit tests, keel-check exit 0.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -3059,3 +3115,4 @@ move into Settings.
 - 2026-11-25, chunk 41: the sync jobs (every page's status bar, the Repositories panel, the Sync pane) follow WatchSyncJobs and a function's Runs follow WatchRuns over the tab's socket, one copy of the reconnect logic (`src/watch.ts`) for these and WatchSnapshots; a sync or a run shows within a second with no timed read, and a gateway without the watches reads on the old timer. The gateway status still reads every 10 s until ahto has a watch for it.
 - 2026-11-25, chunk 42: the Query view shows its rows as StreamQuery sends them (one socket call, 500 rows a message, the count running in the Answer header), RunQuery on a lake without it, and a refused query still marks where DuckDB points; one copy of the parse-or-stop stream (`streamOf`) for watches, Play and the query. Next: StreamActivity, then the 400 one-by-one commit reads, then StreamHistory.
 - 2026-11-25, chunk 43: the Security lens reads its folders' activity in one StreamActivity over the tab's socket (24 paths, one call, where it made 24 GetActivity reads), each answer kept for GetActivity so an opened folder is not asked again; GetActivity path by path on a lake without the stream. Next: the 400 one-by-one commit reads, then StreamHistory.
+- 2026-11-25, chunk 44: every file table (City, Treemap, Who owns what, the Overview's Files, the file lenses, the Lake page) reads all of a folder's files in one StreamFileStats over the tab's socket (975 files in 2 messages on solgo, kept so the next table is free), where it read ListFileStats (cut at 1,000) or walked GetTree; ListFileStats then the walk on a lake without it. The per-commit GetCommit walk (up to 400) waits on ahto adding changed paths to StreamHistory. Next: StreamHistory for the history views.

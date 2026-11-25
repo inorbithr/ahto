@@ -32,6 +32,8 @@ import {
   GetUpkeepResponseSchema,
   ListAuthorsResponseSchema,
   ListFileStatsResponseSchema,
+  type ListFileStatsResponse,
+  StreamFileStatsResponseSchema,
   RunQueryResponseSchema,
   SearchKind,
   SearchKindSchema,
@@ -114,6 +116,8 @@ export function clearSourceCache() {
   refs.clear();
   repositories = null;
   searchUnservedAt = 0;
+  activityStreamUnservedAt = 0;
+  fileStatsStreamUnservedAt = 0;
 }
 
 /** Every repository in the lake, asked once and shared until `forgetRefs`. */
@@ -241,12 +245,40 @@ export async function walkFiles(repo: string, commit: string, path = "", maxFold
 
 export { unserved };
 
-/** The files under `path` at `commit` for the workbench: ListFileStats (one answer, at most 1000 files,
- *  with language and history counts), or the GetTree walk while that route is not served. `cut` says
- *  that more files exist than the answer holds. */
+/** When the lake last said it does not serve StreamFileStats: until then ListFileStats answers, asked again a minute later. */
+let fileStatsStreamUnservedAt = 0;
+
+/** Every file under `path` at `commit` with ListFileStats' fields, in one StreamFileStats over the tab's stream
+ *  (ListFileStats stops at 1000 files), kept by its address like an immutable answer. One shared read, so no
+ *  caller's signal stops it. A stream that ends before its last message fails and is not kept. */
+const streamFileStats = (repo: string, commit: string, path: string): Promise<ListFileStatsResponse> =>
+  once(address("files/stats/stream", { repo, commit, path }), async () => {
+    const q = { repo, commit, path };
+    const files: ListFileStatsResponse["files"] = [];
+    let total = 0n;
+    let done = false;
+    await streamOf({ rpc: "source_stream_file_stats", path: address("files/stats/stream", q), body: q }, StreamFileStatsResponseSchema, (m) => {
+      files.push(...m.files);
+      total = m.total;
+      done ||= m.done;
+    }, new AbortController().signal);
+    if (!done) throw new Error(`the file stats stream ended after ${files.length} files, before its last message`);
+    return create(ListFileStatsResponseSchema, { files, total: total > BigInt(files.length) ? total : BigInt(files.length) });
+  });
+
+/** The files under `path` at `commit` for the workbench, with language and history counts: StreamFileStats
+ *  (every file, one call), else ListFileStats (one answer, at most 1000 files), else the GetTree walk, as the
+ *  lake serves them. `cut` says that more files exist than the answer holds. */
 export async function fileRows(repo: string, commit: string, path = ""): Promise<{ files: FileStat[]; total: number; cut: boolean; from: "stats" | "walk" }> {
   try {
-    const r = await immutable(ListFileStatsResponseSchema, address("files/stats", { repo, commit, path, limit: 1000 }));
+    let r: ListFileStatsResponse | null = null;
+    if (Date.now() - fileStatsStreamUnservedAt > SEARCH_RETRY_MS)
+      r = await streamFileStats(repo, commit, path).catch((e: unknown) => {
+        if (!unserved(e)) throw e;
+        fileStatsStreamUnservedAt = Date.now();
+        return null;
+      });
+    r ??= await immutable(ListFileStatsResponseSchema, address("files/stats", { repo, commit, path, limit: 1000 }));
     const files = r.files.map((f) => ({
       path: f.path,
       size: Number(f.size ?? 0n),
