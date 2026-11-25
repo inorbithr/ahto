@@ -61,6 +61,8 @@ The values above are an example of the shape, not measurements.
 - The site ignores fields it does not know, shows "not measured yet" when a file is missing,
   and does not serve `/speed/*.json` itself (it answers 404); the files are read by the
   templates only.
+- `commits_authors_merges` also has `authors` (distinct author emails, a count only) and
+  `merges` (commits with more than one parent), added 2026-11-25 for the site's numbers.
 - Fixed row ids: `calls_by_package`, `commits_authors_merges`, `crawl_again`,
   `crawl_first` (it also has `parquet_bytes` and `peak_rss_bytes`), `history_file`,
   `author_commits`, `files_at_cached`, `files_at_cold`, `floor` (`query sql SELECT 1`).
@@ -87,8 +89,39 @@ The values above are an example of the shape, not measurements.
 - The first two files, measured on 2026-11-25, were copied to `/srv/ahto-site/speed/`
   (`scp` to `.tmp`, then `mv`). Both were checked for hosts, addresses, paths and emails.
 
+- Nightly runs (added 2026-11-25):
+  - `scripts/speed-publish.sh` wraps `speed.sh`. It writes the document to a temporary file
+    in its cache folder and checks it with python3. It refuses a document when:
+    - the schema or `machine.kind` is wrong;
+    - a row other than `crawl_first` is null;
+    - a row or its git row has no median;
+    - it holds an IPv4 address, a `/Users/`, `/home/`, `/root/`, `/private/` or `/var/` path, or an `@`.
+  - After the check, a refused document leaves the old file in place. An accepted one is:
+    - with `OUT`: copied and renamed into place;
+    - with `DEST=user@host:path`: copied with `scp` to `path.tmp`, then moved with `mv` on the host.
+  - With `MAXLOAD`, it waits up to `WAIT` minutes for the 1-minute load to drop below it. If
+    the load stays high, it skips the run and keeps the last file.
+  - Tested with a stub `speed.sh`: a good document, a null median, an address in the
+    label, and a high load.
+- The demo server gets `ahto-speed.service` and `ahto-speed.timer` from
+  `scripts/demo-server.sh`:
+  - the job runs as the `ahto` user in a scratch lake in `/var/lib/ahto-speed`;
+  - the timer fires at 03:30 UTC, with up to 15 minutes of random delay;
+  - limits: `MemoryMax=5G`, a 2-hour timeout, and the system read-only except its two folders;
+  - `python3` and `time` are in the apt line;
+  - installed and started by hand on 2026-11-25.
+- On the Mac, `scripts/speed-mac-install.sh user@host` writes the launchd job
+  `dev.ahto.speed`:
+  - the job file is in `~/Library/LaunchAgents`, outside the repository, so the host never
+    reaches git;
+  - it runs at 03:00 local time, with `MAXLOAD=4` and `WAIT=150`;
+  - it crawls a local bare mirror of golang/go in `~/.cache/ahto-speed` (seeded once).
+
 ## Not built yet
 
-The nightly systemd timer, the Mac launchd job and the Caddy reload. Until the site's
-matcher is live, `/speed/*.json` is served publicly (checked 2026-11-25: 200); the
-content is public-safe, so this is a tidiness gap, not a leak.
+- The Mac launchd job is written but not loaded. Loading it is a host change for the owner:
+  `scripts/speed-mac-install.sh root@<host>`.
+- The Caddy reload for the site's matcher stays with the site deploy. Until the matcher is
+  live, `/speed/*.json` is served publicly (checked 2026-11-25: 200). The content is
+  public-safe, so this is a tidiness gap, not a leak.
+- A site rsync with `--delete` must exclude `speed/`, or it removes the two files.

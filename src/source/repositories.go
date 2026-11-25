@@ -98,11 +98,7 @@ func (s *Server) ListRepositories(ctx context.Context, req *sourcev1.ListReposit
 		wg.Wait()
 	}
 	if order != "" && order != "name" {
-		every := make([]int, len(rows))
-		for i := range rows {
-			every[i] = i
-		}
-		statsOf(every)
+		statsOf(everyRow(len(rows)))
 		// A repository without stats goes last; ties go by name (st.live is by name).
 		slices.SortStableFunc(rows, func(a, b row) int {
 			if a.stats == nil || b.stats == nil {
@@ -130,6 +126,14 @@ func (s *Server) ListRepositories(ctx context.Context, req *sourcev1.ListReposit
 	}
 	if req.GetStats() {
 		statsOf(page)
+	}
+	if req.GetTotals() {
+		statsOf(everyRow(len(rows)))
+		got := make([]*repoStats, len(rows))
+		for i := range rows {
+			got[i] = rows[i].stats
+		}
+		out.Totals = totals(got)
 	}
 	hide := s.public.Load()
 	for _, i := range page {
@@ -175,6 +179,11 @@ type repoStats struct {
 	bytes      int64
 	lastTS     int64
 	lastAuthor string
+	// firstTS is the author time of the earliest change, 0 when unknown; names is every
+	// author's name, one each, and nameless how many authors have none, for LakeTotals.
+	firstTS  int64
+	names    []string
+	nameless int64
 }
 
 // statsEntry is one repository's stats in a state, read once.
@@ -236,8 +245,17 @@ func readStats(ctx context.Context, r *query.Repo, month time.Time) (*repoStats,
 	people := query.ByName(authors)
 	out.people = int64(len(people))
 	for _, p := range people {
-		if name := strings.TrimSpace(deref(p.Name)); name != "" && len(out.top) < 3 {
+		name := strings.TrimSpace(deref(p.Name))
+		if name == "" {
+			out.nameless++
+		} else {
+			out.names = append(out.names, name)
+		}
+		if name != "" && len(out.top) < 3 {
 			out.top = append(out.top, name)
+		}
+		if p.First != nil && (out.firstTS == 0 || *p.First < out.firstTS) {
+			out.firstTS = *p.First
 		}
 	}
 	fs, err := r.FileSummary(ctx, head, "", 0)
@@ -273,6 +291,48 @@ func (x *repoStats) message(hide bool) *sourcev1.RepositoryStats {
 		out.LastChangeTime = timestamppb.New(time.Unix(x.lastTS, 0))
 	}
 	return out
+}
+
+// totals sums the stats of the repositories that have them; people are counted once per
+// name across all of them.
+func totals(stats []*repoStats) *sourcev1.LakeTotals {
+	out := &sourcev1.LakeTotals{}
+	names := map[string]struct{}{}
+	var first, last int64
+	for _, x := range stats {
+		if x == nil {
+			continue
+		}
+		out.Repositories++
+		out.Changes += x.changes
+		out.Files += x.files
+		out.Bytes += x.bytes
+		out.People += x.nameless
+		for _, n := range x.names {
+			names[n] = struct{}{}
+		}
+		if x.firstTS != 0 && (first == 0 || x.firstTS < first) {
+			first = x.firstTS
+		}
+		last = max(last, x.lastTS)
+	}
+	out.People += int64(len(names))
+	if first != 0 {
+		out.FirstChangeTime = timestamppb.New(time.Unix(first, 0))
+	}
+	if last != 0 {
+		out.LastChangeTime = timestamppb.New(time.Unix(last, 0))
+	}
+	return out
+}
+
+// everyRow is the indexes 0 to n-1.
+func everyRow(n int) []int {
+	idx := make([]int, n)
+	for i := range idx {
+		idx[i] = i
+	}
+	return idx
 }
 
 // all reports whether f holds for every element of xs.

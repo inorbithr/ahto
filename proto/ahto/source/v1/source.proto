@@ -491,7 +491,7 @@ message SyncResult {
 message ListRepositoriesRequest {
   // Words that must all appear in the name, ignoring case.
   string query = 1;
-  // At most this many, 0 to 1000; 0 means all of them.
+  // At most this many, 0 to 1000; 0 means up to 1000 (ADR 0004).
   int32 page_size = 2;
   // The next_page_token of the previous page. Empty for the first page.
   string page_token = 3;
@@ -504,6 +504,9 @@ message ListRepositoriesRequest {
   string state = 5;
   // Fill Repository.stats on the repositories of the page.
   bool stats = 6;
+  // Fill ListRepositoriesResponse.totals: reads the stats of every repository that
+  // matches, not only the page, so ask for it once rather than on every page.
+  bool totals = 7;
 }
 
 // ListRepositoriesResponse is the output of ListRepositories.
@@ -517,6 +520,26 @@ message ListRepositoriesResponse {
   // How many repositories match query in each state, whatever state asks.
   int64 ok_count = 4;
   int64 needs_attention_count = 5;
+  // The sums over every repository that matches query and state, when totals is asked.
+  LakeTotals totals = 6;
+}
+
+// LakeTotals sums up the repositories a ListRepositories call matches, each at the head of
+// its default branch. A repository whose stats cannot be read is left out.
+message LakeTotals {
+  // The commits reachable from each head, merges left out, added up.
+  int64 changes = 1;
+  // How many people authored them, one per name across every repository. Never a name
+  // or an email.
+  int64 people = 2;
+  // The files and their bytes at each head, added up.
+  int64 files = 3;
+  int64 bytes = 4;
+  // The author time of the earliest and of the latest change in any of them.
+  google.protobuf.Timestamp first_change_time = 5;
+  google.protobuf.Timestamp last_change_time = 6;
+  // How many repositories the sums cover.
+  int64 repositories = 7;
 }
 
 // RepositoryStats sums up a repository at the head of its default branch.

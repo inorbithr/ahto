@@ -145,8 +145,10 @@ calls_by_package=$(row "$(sql "select count(*) from calls")" "ahto query sql \"$
 
 say "commits_authors_merges"
 q_cam="select count(*) as commits, count(distinct author_email) as authors, count(*) filter (where parent_count > 1) as merges from commits"
+IFS=, read -r _ cam_authors cam_merges <<<"$(sql "$q_cam")"
 commits_authors_merges=$(row "$commits" "ahto query sql \"$q_cam\"" null \
-	"$(timing "$A" --lake "$L" --log-level error query sql "$q_cam")")
+	"$(timing "$A" --lake "$L" --log-level error query sql "$q_cam")" \
+	",\"authors\":$(num "$cam_authors"),\"merges\":$(num "$cam_merges")")
 
 say "crawl_again"
 crawl_again=$(row "" "$crawl_shown" null "$(timing "${crawl[@]}")" ",\"remote\":$(js "$remote")")
