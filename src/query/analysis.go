@@ -13,7 +13,8 @@ import (
 )
 
 // Analysis is what is known of a repository's packages at one commit: the manifests read,
-// the packages they pin and the advisories that affect them (atlas/rfc/0009).
+// the packages they pin and the advisories that affect them, by package version or by the
+// commit itself (GIT ranges) (atlas/rfc/0009).
 type Analysis struct {
 	Commit    git.OID
 	Manifests []ManifestStatus
@@ -41,7 +42,7 @@ type Package struct {
 }
 
 // Analyse reads the manifests of the repository at commit with read (a blob by its id),
-// parses the packages they pin and matches them against the advisories. A manifest that
+// parses the packages they pin and matches them, and the commit, against the advisories. A manifest that
 // cannot be read or parsed is listed with its error; the others still count.
 func (r *Repo) Analyse(ctx context.Context, commit git.OID, read func(git.OID) ([]byte, error)) (*Analysis, error) {
 	files, truncated, err := r.Manifests(ctx, commit)
@@ -98,6 +99,14 @@ func (r *Repo) Analyse(ctx context.Context, commit git.OID, read func(git.OID) (
 
 	if a.Findings, a.Exposure, err = r.e.MatchDependencies(ctx, all); err != nil {
 		return nil, err
+	}
+	commits, err := r.MatchCommits(ctx, commit)
+	if err != nil {
+		return nil, err
+	}
+	if len(commits) > 0 {
+		a.Findings = append(a.Findings, commits...)
+		slices.SortStableFunc(a.Findings, CompareRisk)
 	}
 	type key struct{ eco, name, version string }
 	rows := map[key]*Package{}
@@ -168,24 +177,34 @@ func (a *Analysis) Grade() (grade, reason string) {
 	return "B", n + " findings, none above low"
 }
 
-// FindingFilter keeps the findings a reader asked for. The ecosystem is not in it: the
-// lists count the ecosystems before they narrow to one.
+// FindingFilter keeps the findings a reader asked for. The ecosystem is not in it, and
+// Keep does not check Kinds (KeepKind does): the lists count the ecosystems and kinds
+// before they narrow to them.
 type FindingFilter struct {
 	SeverityMin                      string // this severity and above; empty for all
 	KEVOnly, FixableOnly, DirectOnly bool
-	Query                            string // words, all of which are in the package, ids or summary
+	Query                            string   // words, all of which are in the package, ids or summary
+	Kinds                            []string // these kinds of finding only; empty for all
 }
+
+// KeepKind says whether f is of a kind ff asks for.
+func (ff FindingFilter) KeepKind(f *Finding) bool {
+	return len(ff.Kinds) == 0 || slices.Contains(ff.Kinds, f.Kind)
+}
+
+// Fixable says whether a fix is known: a fixed version, or a fixed commit.
+func (f *Finding) Fixable() bool { return f.Fixed != "" || len(f.FixedCommits) > 0 }
 
 // Keep says whether f passes.
 func (ff FindingFilter) Keep(f *Finding) bool {
 	if ff.SeverityMin != "" && SeverityRank(f.Severity) > SeverityRank(ff.SeverityMin) {
 		return false
 	}
-	if (ff.KEVOnly && !f.KEV) || (ff.FixableOnly && f.Fixed == "") || (ff.DirectOnly && !f.Direct) {
+	if (ff.KEVOnly && !f.KEV) || (ff.FixableOnly && !f.Fixable()) || (ff.DirectOnly && !f.Direct) {
 		return false
 	}
 	if words := strings.Fields(ff.Query); len(words) > 0 {
-		text := strings.Join(append([]string{f.Package, f.ID, f.CVE, f.Summary}, append(f.Aliases, f.Also...)...), " ")
+		text := strings.Join(append([]string{f.Package, f.ID, f.CVE, f.Summary, f.RuleID, f.Title, f.Path}, append(f.Aliases, f.Also...)...), " ")
 		return HasWords(text, words)
 	}
 	return true

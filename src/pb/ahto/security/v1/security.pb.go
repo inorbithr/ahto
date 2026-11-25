@@ -2074,13 +2074,13 @@ type GetPostureResponse struct {
 	Grade  Grade  `protobuf:"varint,3,opt,name=grade,proto3,enum=ahto.security.v1.Grade" json:"grade,omitempty"`
 	// Why the grade, in words.
 	GradeReason string `protobuf:"bytes,4,opt,name=grade_reason,json=gradeReason,proto3" json:"grade_reason,omitempty"`
-	// Findings, one per flaw and package version.
+	// Findings, one per flaw and package version, or per flaw for the commit itself.
 	Findings int64 `protobuf:"varint,5,opt,name=findings,proto3" json:"findings,omitempty"`
 	// Findings per severity, every key present (critical, high, medium, low, none, unknown).
 	BySeverity []*Facet `protobuf:"bytes,6,rep,name=by_severity,json=bySeverity,proto3" json:"by_severity,omitempty"`
 	// Findings whose CVE is in KEV.
 	Kev int64 `protobuf:"varint,7,opt,name=kev,proto3" json:"kev,omitempty"`
-	// Findings with a fixed version known.
+	// Findings with a fix known: a fixed version, or a fixed commit.
 	Fixable int64 `protobuf:"varint,8,opt,name=fixable,proto3" json:"fixable,omitempty"`
 	// Distinct advisories (after folding) among the findings.
 	Advisories int64 `protobuf:"varint,9,opt,name=advisories,proto3" json:"advisories,omitempty"`
@@ -2093,7 +2093,9 @@ type GetPostureResponse struct {
 	// More manifests than the server reads (5000); the rest were not read.
 	ManifestsTruncated bool `protobuf:"varint,14,opt,name=manifests_truncated,json=manifestsTruncated,proto3" json:"manifests_truncated,omitempty"`
 	// The lake manifest the advisories were read from.
-	ManifestSeq   int64 `protobuf:"varint,15,opt,name=manifest_seq,json=manifestSeq,proto3" json:"manifest_seq,omitempty"`
+	ManifestSeq int64 `protobuf:"varint,15,opt,name=manifest_seq,json=manifestSeq,proto3" json:"manifest_seq,omitempty"`
+	// Findings per kind, every kind present (vulnerable_dependency, vulnerable_commit).
+	ByKind        []*Facet `protobuf:"bytes,16,rep,name=by_kind,json=byKind,proto3" json:"by_kind,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2231,6 +2233,13 @@ func (x *GetPostureResponse) GetManifestSeq() int64 {
 		return x.ManifestSeq
 	}
 	return 0
+}
+
+func (x *GetPostureResponse) GetByKind() []*Facet {
+	if x != nil {
+		return x.ByKind
+	}
+	return nil
 }
 
 type ListDependenciesRequest struct {
@@ -2537,7 +2546,7 @@ type ListFindingsRequest struct {
 	// Only this severity and above.
 	SeverityMin Severity `protobuf:"varint,3,opt,name=severity_min,json=severityMin,proto3,enum=ahto.security.v1.Severity" json:"severity_min,omitempty"`
 	KevOnly     bool     `protobuf:"varint,4,opt,name=kev_only,json=kevOnly,proto3" json:"kev_only,omitempty"`
-	// Only findings with a fixed version known.
+	// Only findings with a fix known: a fixed version, or a fixed commit.
 	FixableOnly bool   `protobuf:"varint,5,opt,name=fixable_only,json=fixableOnly,proto3" json:"fixable_only,omitempty"`
 	DirectOnly  bool   `protobuf:"varint,6,opt,name=direct_only,json=directOnly,proto3" json:"direct_only,omitempty"`
 	Ecosystem   string `protobuf:"bytes,7,opt,name=ecosystem,proto3" json:"ecosystem,omitempty"`
@@ -2545,8 +2554,10 @@ type ListFindingsRequest struct {
 	Query string       `protobuf:"bytes,8,opt,name=query,proto3" json:"query,omitempty"`
 	Order FindingOrder `protobuf:"varint,9,opt,name=order,proto3,enum=ahto.security.v1.FindingOrder" json:"order,omitempty"`
 	// At most this many, 1 to 500; 0 means 100.
-	PageSize      int32  `protobuf:"varint,10,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
-	PageToken     string `protobuf:"bytes,11,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	PageSize  int32  `protobuf:"varint,10,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	PageToken string `protobuf:"bytes,11,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	// Only these kinds (vulnerable_dependency, vulnerable_commit); empty means all.
+	Kinds         []string `protobuf:"bytes,12,rep,name=kinds,proto3" json:"kinds,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2658,30 +2669,48 @@ func (x *ListFindingsRequest) GetPageToken() string {
 	return ""
 }
 
+func (x *ListFindingsRequest) GetKinds() []string {
+	if x != nil {
+		return x.Kinds
+	}
+	return nil
+}
+
 // Finding is one thing wrong in a repository at a commit.
 type Finding struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Stable for the same flaw, package and version: kind, advisory id, ecosystem, package
-	// and version joined.
+	// Stable for the same flaw and place: for a dependency the kind, advisory id, ecosystem,
+	// package and version joined; for a commit the kind and advisory id.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// vulnerable_dependency today.
+	// vulnerable_dependency or vulnerable_commit.
 	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
 	// The advisory that describes the flaw best (severity, score, KEV, EPSS, published).
 	Advisory *Advisory `protobuf:"bytes,3,opt,name=advisory,proto3" json:"advisory,omitempty"`
 	// Ids of the other advisories of the same flaw.
-	Also      []string `protobuf:"bytes,4,rep,name=also,proto3" json:"also,omitempty"`
-	Ecosystem string   `protobuf:"bytes,5,opt,name=ecosystem,proto3" json:"ecosystem,omitempty"`
-	Package   string   `protobuf:"bytes,6,opt,name=package,proto3" json:"package,omitempty"`
-	Version   string   `protobuf:"bytes,7,opt,name=version,proto3" json:"version,omitempty"`
+	Also []string `protobuf:"bytes,4,rep,name=also,proto3" json:"also,omitempty"`
+	// For a commit, the ecosystem and package of the advisory's affected entry; empty, or
+	// GIT, when the range names only a repository.
+	Ecosystem string `protobuf:"bytes,5,opt,name=ecosystem,proto3" json:"ecosystem,omitempty"`
+	Package   string `protobuf:"bytes,6,opt,name=package,proto3" json:"package,omitempty"`
+	Version   string `protobuf:"bytes,7,opt,name=version,proto3" json:"version,omitempty"`
 	// The manifests that pin it.
-	Paths  []string `protobuf:"bytes,8,rep,name=paths,proto3" json:"paths,omitempty"`
-	Direct bool     `protobuf:"varint,9,opt,name=direct,proto3" json:"direct,omitempty"`
+	Paths []string `protobuf:"bytes,8,rep,name=paths,proto3" json:"paths,omitempty"`
+	// Named by a manifest itself; always true for a commit finding, whose flaw is in the
+	// repository's own history.
+	Direct bool `protobuf:"varint,9,opt,name=direct,proto3" json:"direct,omitempty"`
 	// The lowest version above it that fixes it; empty when none is known.
 	FixedVersion string `protobuf:"bytes,10,opt,name=fixed_version,json=fixedVersion,proto3" json:"fixed_version,omitempty"`
-	// The commit that fixes it, for findings in source; empty for a dependency.
+	// The commit that fixes it, for a commit finding: the first of fixed_commits; empty for a
+	// dependency.
 	FixedCommit string `protobuf:"bytes,11,opt,name=fixed_commit,json=fixedCommit,proto3" json:"fixed_commit,omitempty"`
-	// How versions were compared: semver, pep440 or generic.
-	Rule          string `protobuf:"bytes,12,opt,name=rule,proto3" json:"rule,omitempty"`
+	// How versions were compared: semver, pep440 or generic; git for a commit finding.
+	Rule string `protobuf:"bytes,12,opt,name=rule,proto3" json:"rule,omitempty"`
+	// For a commit finding: the commit the range says brought the flaw in, reachable from the
+	// commit read ("0" when the range starts at the beginning of history).
+	IntroducedCommit string `protobuf:"bytes,13,opt,name=introduced_commit,json=introducedCommit,proto3" json:"introduced_commit,omitempty"`
+	// For a commit finding: every commit the advisory says fixes it (one per stable branch
+	// for the kernel), none reachable from the commit read; the ones the lake holds first.
+	FixedCommits  []string `protobuf:"bytes,14,rep,name=fixed_commits,json=fixedCommits,proto3" json:"fixed_commits,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2800,6 +2829,20 @@ func (x *Finding) GetRule() string {
 	return ""
 }
 
+func (x *Finding) GetIntroducedCommit() string {
+	if x != nil {
+		return x.IntroducedCommit
+	}
+	return ""
+}
+
+func (x *Finding) GetFixedCommits() []string {
+	if x != nil {
+		return x.FixedCommits
+	}
+	return nil
+}
+
 type ListFindingsResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Repo          string                 `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
@@ -2809,11 +2852,13 @@ type ListFindingsResponse struct {
 	NextPageToken string                 `protobuf:"bytes,5,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
 	// With the filters applied: per severity (every key present), per ecosystem, and how
 	// many are known exploited and fixable.
-	Severities    []*Facet `protobuf:"bytes,6,rep,name=severities,proto3" json:"severities,omitempty"`
-	Ecosystems    []*Facet `protobuf:"bytes,7,rep,name=ecosystems,proto3" json:"ecosystems,omitempty"`
-	Kev           int64    `protobuf:"varint,8,opt,name=kev,proto3" json:"kev,omitempty"`
-	Fixable       int64    `protobuf:"varint,9,opt,name=fixable,proto3" json:"fixable,omitempty"`
-	ManifestSeq   int64    `protobuf:"varint,10,opt,name=manifest_seq,json=manifestSeq,proto3" json:"manifest_seq,omitempty"`
+	Severities  []*Facet `protobuf:"bytes,6,rep,name=severities,proto3" json:"severities,omitempty"`
+	Ecosystems  []*Facet `protobuf:"bytes,7,rep,name=ecosystems,proto3" json:"ecosystems,omitempty"`
+	Kev         int64    `protobuf:"varint,8,opt,name=kev,proto3" json:"kev,omitempty"`
+	Fixable     int64    `protobuf:"varint,9,opt,name=fixable,proto3" json:"fixable,omitempty"`
+	ManifestSeq int64    `protobuf:"varint,10,opt,name=manifest_seq,json=manifestSeq,proto3" json:"manifest_seq,omitempty"`
+	// Per kind, with the other filters applied, every kind present.
+	Kinds         []*Facet `protobuf:"bytes,11,rep,name=kinds,proto3" json:"kinds,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2916,6 +2961,13 @@ func (x *ListFindingsResponse) GetManifestSeq() int64 {
 		return x.ManifestSeq
 	}
 	return 0
+}
+
+func (x *ListFindingsResponse) GetKinds() []*Facet {
+	if x != nil {
+		return x.Kinds
+	}
+	return nil
 }
 
 var File_ahto_security_v1_security_proto protoreflect.FileDescriptor
@@ -3085,7 +3137,7 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\x10DependencyCounts\x12\x14\n" +
 	"\x05total\x18\x01 \x01(\x03R\x05total\x12\x16\n" +
 	"\x06direct\x18\x02 \x01(\x03R\x06direct\x12:\n" +
-	"\fby_ecosystem\x18\x03 \x03(\v2\x17.ahto.security.v1.FacetR\vbyEcosystem\"\x92\x05\n" +
+	"\fby_ecosystem\x18\x03 \x03(\v2\x17.ahto.security.v1.FacetR\vbyEcosystem\"\xc4\x05\n" +
 	"\x12GetPostureResponse\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12-\n" +
@@ -3105,7 +3157,8 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\bexposure\x18\f \x03(\v2\x1a.ahto.security.v1.ExposureR\bexposure\x128\n" +
 	"\tmanifests\x18\r \x03(\v2\x1a.ahto.security.v1.ManifestR\tmanifests\x12/\n" +
 	"\x13manifests_truncated\x18\x0e \x01(\bR\x12manifestsTruncated\x12!\n" +
-	"\fmanifest_seq\x18\x0f \x01(\x03R\vmanifestSeq\"\xff\x01\n" +
+	"\fmanifest_seq\x18\x0f \x01(\x03R\vmanifestSeq\x120\n" +
+	"\aby_kind\x18\x10 \x03(\v2\x17.ahto.security.v1.FacetR\x06byKind\"\xff\x01\n" +
 	"\x17ListDependenciesRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12\x1c\n" +
@@ -3135,7 +3188,7 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\x0fnext_page_token\x18\x05 \x01(\tR\rnextPageToken\x127\n" +
 	"\n" +
 	"ecosystems\x18\x06 \x03(\v2\x17.ahto.security.v1.FacetR\n" +
-	"ecosystems\"\x85\x03\n" +
+	"ecosystems\"\x9b\x03\n" +
 	"\x13ListFindingsRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12=\n" +
@@ -3150,7 +3203,8 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\tpage_size\x18\n" +
 	" \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\v \x01(\tR\tpageToken\"\xd5\x02\n" +
+	"page_token\x18\v \x01(\tR\tpageToken\x12\x14\n" +
+	"\x05kinds\x18\f \x03(\tR\x05kinds\"\xa7\x03\n" +
 	"\aFinding\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x126\n" +
@@ -3164,7 +3218,9 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\rfixed_version\x18\n" +
 	" \x01(\tR\ffixedVersion\x12!\n" +
 	"\ffixed_commit\x18\v \x01(\tR\vfixedCommit\x12\x12\n" +
-	"\x04rule\x18\f \x01(\tR\x04rule\"\xf8\x02\n" +
+	"\x04rule\x18\f \x01(\tR\x04rule\x12+\n" +
+	"\x11introduced_commit\x18\r \x01(\tR\x10introducedCommit\x12#\n" +
+	"\rfixed_commits\x18\x0e \x03(\tR\ffixedCommits\"\xa7\x03\n" +
 	"\x14ListFindingsResponse\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x125\n" +
@@ -3180,7 +3236,8 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\x03kev\x18\b \x01(\x03R\x03kev\x12\x18\n" +
 	"\afixable\x18\t \x01(\x03R\afixable\x12!\n" +
 	"\fmanifest_seq\x18\n" +
-	" \x01(\x03R\vmanifestSeq*\x9e\x01\n" +
+	" \x01(\x03R\vmanifestSeq\x12-\n" +
+	"\x05kinds\x18\v \x03(\v2\x17.ahto.security.v1.FacetR\x05kinds*\x9e\x01\n" +
 	"\bSeverity\x12\x18\n" +
 	"\x14SEVERITY_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10SEVERITY_UNKNOWN\x10\x01\x12\x11\n" +
@@ -3304,34 +3361,36 @@ var file_ahto_security_v1_security_proto_depIdxs = []int32{
 	25, // 30: ahto.security.v1.GetPostureResponse.dependencies:type_name -> ahto.security.v1.DependencyCounts
 	24, // 31: ahto.security.v1.GetPostureResponse.exposure:type_name -> ahto.security.v1.Exposure
 	23, // 32: ahto.security.v1.GetPostureResponse.manifests:type_name -> ahto.security.v1.Manifest
-	0,  // 33: ahto.security.v1.Dependency.max_severity:type_name -> ahto.security.v1.Severity
-	28, // 34: ahto.security.v1.ListDependenciesResponse.dependencies:type_name -> ahto.security.v1.Dependency
-	12, // 35: ahto.security.v1.ListDependenciesResponse.ecosystems:type_name -> ahto.security.v1.Facet
-	0,  // 36: ahto.security.v1.ListFindingsRequest.severity_min:type_name -> ahto.security.v1.Severity
-	3,  // 37: ahto.security.v1.ListFindingsRequest.order:type_name -> ahto.security.v1.FindingOrder
-	11, // 38: ahto.security.v1.Finding.advisory:type_name -> ahto.security.v1.Advisory
-	31, // 39: ahto.security.v1.ListFindingsResponse.findings:type_name -> ahto.security.v1.Finding
-	12, // 40: ahto.security.v1.ListFindingsResponse.severities:type_name -> ahto.security.v1.Facet
-	12, // 41: ahto.security.v1.ListFindingsResponse.ecosystems:type_name -> ahto.security.v1.Facet
-	5,  // 42: ahto.security.v1.SecurityService.GetSources:input_type -> ahto.security.v1.GetSourcesRequest
-	7,  // 43: ahto.security.v1.SecurityService.SyncAdvisories:input_type -> ahto.security.v1.SyncAdvisoriesRequest
-	10, // 44: ahto.security.v1.SecurityService.SearchAdvisories:input_type -> ahto.security.v1.SearchAdvisoriesRequest
-	14, // 45: ahto.security.v1.SecurityService.GetAdvisory:input_type -> ahto.security.v1.GetAdvisoryRequest
-	22, // 46: ahto.security.v1.SecurityService.GetPosture:input_type -> ahto.security.v1.GetPostureRequest
-	27, // 47: ahto.security.v1.SecurityService.ListDependencies:input_type -> ahto.security.v1.ListDependenciesRequest
-	30, // 48: ahto.security.v1.SecurityService.ListFindings:input_type -> ahto.security.v1.ListFindingsRequest
-	6,  // 49: ahto.security.v1.SecurityService.GetSources:output_type -> ahto.security.v1.GetSourcesResponse
-	8,  // 50: ahto.security.v1.SecurityService.SyncAdvisories:output_type -> ahto.security.v1.SyncAdvisoriesResponse
-	13, // 51: ahto.security.v1.SecurityService.SearchAdvisories:output_type -> ahto.security.v1.SearchAdvisoriesResponse
-	21, // 52: ahto.security.v1.SecurityService.GetAdvisory:output_type -> ahto.security.v1.GetAdvisoryResponse
-	26, // 53: ahto.security.v1.SecurityService.GetPosture:output_type -> ahto.security.v1.GetPostureResponse
-	29, // 54: ahto.security.v1.SecurityService.ListDependencies:output_type -> ahto.security.v1.ListDependenciesResponse
-	32, // 55: ahto.security.v1.SecurityService.ListFindings:output_type -> ahto.security.v1.ListFindingsResponse
-	49, // [49:56] is the sub-list for method output_type
-	42, // [42:49] is the sub-list for method input_type
-	42, // [42:42] is the sub-list for extension type_name
-	42, // [42:42] is the sub-list for extension extendee
-	0,  // [0:42] is the sub-list for field type_name
+	12, // 33: ahto.security.v1.GetPostureResponse.by_kind:type_name -> ahto.security.v1.Facet
+	0,  // 34: ahto.security.v1.Dependency.max_severity:type_name -> ahto.security.v1.Severity
+	28, // 35: ahto.security.v1.ListDependenciesResponse.dependencies:type_name -> ahto.security.v1.Dependency
+	12, // 36: ahto.security.v1.ListDependenciesResponse.ecosystems:type_name -> ahto.security.v1.Facet
+	0,  // 37: ahto.security.v1.ListFindingsRequest.severity_min:type_name -> ahto.security.v1.Severity
+	3,  // 38: ahto.security.v1.ListFindingsRequest.order:type_name -> ahto.security.v1.FindingOrder
+	11, // 39: ahto.security.v1.Finding.advisory:type_name -> ahto.security.v1.Advisory
+	31, // 40: ahto.security.v1.ListFindingsResponse.findings:type_name -> ahto.security.v1.Finding
+	12, // 41: ahto.security.v1.ListFindingsResponse.severities:type_name -> ahto.security.v1.Facet
+	12, // 42: ahto.security.v1.ListFindingsResponse.ecosystems:type_name -> ahto.security.v1.Facet
+	12, // 43: ahto.security.v1.ListFindingsResponse.kinds:type_name -> ahto.security.v1.Facet
+	5,  // 44: ahto.security.v1.SecurityService.GetSources:input_type -> ahto.security.v1.GetSourcesRequest
+	7,  // 45: ahto.security.v1.SecurityService.SyncAdvisories:input_type -> ahto.security.v1.SyncAdvisoriesRequest
+	10, // 46: ahto.security.v1.SecurityService.SearchAdvisories:input_type -> ahto.security.v1.SearchAdvisoriesRequest
+	14, // 47: ahto.security.v1.SecurityService.GetAdvisory:input_type -> ahto.security.v1.GetAdvisoryRequest
+	22, // 48: ahto.security.v1.SecurityService.GetPosture:input_type -> ahto.security.v1.GetPostureRequest
+	27, // 49: ahto.security.v1.SecurityService.ListDependencies:input_type -> ahto.security.v1.ListDependenciesRequest
+	30, // 50: ahto.security.v1.SecurityService.ListFindings:input_type -> ahto.security.v1.ListFindingsRequest
+	6,  // 51: ahto.security.v1.SecurityService.GetSources:output_type -> ahto.security.v1.GetSourcesResponse
+	8,  // 52: ahto.security.v1.SecurityService.SyncAdvisories:output_type -> ahto.security.v1.SyncAdvisoriesResponse
+	13, // 53: ahto.security.v1.SecurityService.SearchAdvisories:output_type -> ahto.security.v1.SearchAdvisoriesResponse
+	21, // 54: ahto.security.v1.SecurityService.GetAdvisory:output_type -> ahto.security.v1.GetAdvisoryResponse
+	26, // 55: ahto.security.v1.SecurityService.GetPosture:output_type -> ahto.security.v1.GetPostureResponse
+	29, // 56: ahto.security.v1.SecurityService.ListDependencies:output_type -> ahto.security.v1.ListDependenciesResponse
+	32, // 57: ahto.security.v1.SecurityService.ListFindings:output_type -> ahto.security.v1.ListFindingsResponse
+	51, // [51:58] is the sub-list for method output_type
+	44, // [44:51] is the sub-list for method input_type
+	44, // [44:44] is the sub-list for extension type_name
+	44, // [44:44] is the sub-list for extension extendee
+	0,  // [0:44] is the sub-list for field type_name
 }
 
 func init() { file_ahto_security_v1_security_proto_init() }

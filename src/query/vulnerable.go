@@ -45,9 +45,13 @@ ORDER BY path LIMIT ?`, append(files, deps.NamePattern, MaxManifests+1), func(ro
 	return out, false, nil
 }
 
-// Finding is one flaw that affects a package version the repository depends on: the
-// advisory that describes it best, with the others that describe the same flaw folded in.
+// Finding is one thing wrong at a commit. Kind says which: a vulnerable dependency (a
+// package version an advisory affects) or a vulnerable commit (a GIT range of an advisory
+// holds the commit), each the advisory that describes the flaw best with the others of the
+// same flaw folded in; or a code signal (a secret, a dangerous call, a sensitive file),
+// which has no advisory but a rule, a path and a line.
 type Finding struct {
+	Kind string `json:"kind"`
 	Advisory
 	// Also are the ids of the other advisories of the same flaw (sharing an id or alias).
 	Also      []string `json:"also,omitempty"`
@@ -62,6 +66,31 @@ type Finding struct {
 	Fixed string `json:"fixed_version,omitempty"`
 	// Rule is how versions were compared: semver, pep440 or generic.
 	Rule string `json:"rule"`
+	// Introduced is the commit a GIT range says brought the flaw in ("0" for the start of
+	// history); FixedCommits are the commits it says fix it, the ones the lake has first.
+	Introduced   string   `json:"introduced_commit,omitempty"`
+	FixedCommits []string `json:"fixed_commits,omitempty"`
+	// The code signals: where (Path, Line, 1-based), which rule (RuleID, with its CWE and
+	// Title), and for a secret a Fingerprint (a hash, never the value).
+	Path        string `json:"path,omitempty"`
+	Line        int    `json:"line,omitempty"`
+	RuleID      string `json:"rule_id,omitempty"`
+	CWE         string `json:"cwe,omitempty"`
+	Title       string `json:"title,omitempty"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+}
+
+// advisoryFacts are the advisories of ids, by id, without the withdrawn ones.
+func (e *Engine) advisoryFacts(ctx context.Context, ids []string) (map[string]Advisory, error) {
+	facts := map[string]Advisory{}
+	err := e.Each(ctx, "SELECT "+advisoryCols+" FROM ("+advisoryBase+`)
+WHERE withdrawn_ts IS NULL AND advisory_id IN (SELECT unnest(string_split(?, ' ')))`, []any{strings.Join(ids, " ")},
+		func(r []any) error {
+			a := advisoryRow(r)
+			facts[a.ID] = a
+			return nil
+		})
+	return facts, err
 }
 
 // Exposure is what the advisories say about the packages a repository uses in one
@@ -172,14 +201,7 @@ ORDER BY ev.advisory_id, ev.affected_idx, ev.range_idx NULLS LAST, ev.idx`
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
-	facts := map[string]Advisory{}
-	err = e.Each(ctx, "SELECT "+advisoryCols+" FROM ("+advisoryBase+`)
-WHERE withdrawn_ts IS NULL AND advisory_id IN (SELECT unnest(string_split(?, ' ')))`, []any{strings.Join(ids, " ")},
-		func(r []any) error {
-			a := advisoryRow(r)
-			facts[a.ID] = a
-			return nil
-		})
+	facts, err := e.advisoryFacts(ctx, ids)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -246,7 +268,7 @@ WHERE withdrawn_ts IS NULL AND advisory_id IN (SELECT unnest(string_split(?, ' '
 		u := uses[k]
 		for _, root := range roots {
 			h := hits[root]
-			f := Finding{Advisory: groups.best[root], Ecosystem: k.eco, Package: k.name, Version: k.version,
+			f := Finding{Kind: KindDependency, Advisory: groups.best[root], Ecosystem: k.eco, Package: k.name, Version: k.version,
 				Paths: slices.Sorted(slices.Values(u.paths)), Direct: u.direct, Fixed: h.fixed, Rule: deps.Rule(k.eco)}
 			f.KEV, f.EPSS, f.Percentile = groups.kev[root], groups.epss[root], groups.pct[root]
 			for _, id := range groups.members[root] {

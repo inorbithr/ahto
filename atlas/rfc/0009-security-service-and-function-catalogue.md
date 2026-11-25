@@ -166,6 +166,76 @@ Built in step B (2026-11-25), deployed to the demo server the same day:
   advisory, the KEV month, the four EPSS buckets, the CWE from `database_specific.cwe_ids`);
   `cli/security_test.go` covers the three new commands; the full suite passes.
 
+Built in step C (2026-11-25): `vulnerable_commit` findings.
+
+- What was asked (coordinator brief, 2026-11-25): use the GIT ranges of OSV advisories to say
+  whether the chosen commit of a repository is affected, for the Linux kernel (the stable tree
+  or torvalds/linux), Go (golang/go and Go modules) and Rust (rust-lang/rust and crates); match
+  a range to a repository by its normalised URL, reuse the commit graph's reach sets, add the
+  kind to `ListFindings` and to the `GetPosture` counts, and keep it fast.
+- Source of truth for the range rules: the OSV schema, https://ossf.github.io/osv-schema/,
+  checked 2026-11-25. For a GIT range, `introduced` "0" means the start of history; a commit
+  is affected when it reaches an introduced commit and reaches no `fixed` commit; a
+  `last_affected` commit is affected itself and the commits after it are not; `limit` events
+  bound the range to the commits a limit commit reaches.
+- What the local feeds hold (2026-11-25): `osv:Linux` has about 42 thousand GIT ranges, all on
+  `https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git` (written with and without
+  a trailing slash); `osv:PyPI` has a few; `osv:Go` and `osv:crates.io` have none. GIT ranges
+  for golang/go and rust-lang/rust come only from the opt-in `osv:GIT` feed (224 MB), so the
+  Go and Rust repositories get commit findings only after `ahto security sync osv:GIT`.
+- How it works (`src/query/commitvuln.go`, `Repo.MatchCommits`):
+  - The repository's keys are its own identity key and the identity key of every remote it was
+    fetched from (`git.NormalizeURL`), lower cased. Mirrors fold to one key: the stable tree,
+    linux-stable, linux-stable-rc, linux-2.6, torvalds/linux on git.kernel.org,
+    kernel.googlesource.com and GitHub, and gregkh/linux on GitHub are all "linux";
+    `go.googlesource.com/X` is `github.com/golang/X`. A crawl of torvalds/linux from GitHub so
+    matches the kernel CNA's ranges on the stable tree, whose commits it holds.
+  - SQL picks the distinct GIT range URLs first (a few hundred strings), Go keeps those whose key
+    is the repository's, and only their events are read. Then ONE reach set of the chosen
+    commit (`Repo.reach`, the bitset already used by owners and upkeep, at most 8 kept per
+    repository) decides every range: an event commit counts only when the lake has it and the
+    chosen commit reaches it. A fixed commit the lake does not have is not in this history, so
+    it fixes nothing here. A `limit` range walks the limit commit's own reach set, which is rare.
+  - One finding per advisory, however many of its ranges hold the commit; advisories of one flaw
+    fold by alias as dependency findings do (`foldAliases`), with the KEV, EPSS and severity of
+    the best of them.
+  - A finding carries `kind` `vulnerable_commit`, the advisory (severity, CVSS, EPSS, KEV),
+    `introduced_commit` (the reached introducing commit, or "0"), `fixed_commits` (every fixed
+    commit of the matched ranges, those the lake has first, so the first is the way out on
+    another branch) and `fixed_commit` (the first of them). `rule` is `git`, `direct` is true,
+    `ecosystem` is the range's own (Linux, Go, crates.io) or `GIT` for a bare repository range.
+    Its id is `vulnerable_commit:<advisory id>`.
+- API (Connect, gRPC, REST, MCP from the same proto):
+  - `Finding` gained `introduced_commit` (13) and `fixed_commits` (14).
+  - `ListFindingsRequest.kinds` (12, repeated; REST `?kinds=vulnerable_commit`), an unknown kind
+    is 400; `ListFindingsResponse.kinds` (11) counts each kind before the kind filter, every
+    kind present with zero.
+  - `GetPostureResponse.by_kind` (16); `fixable` counts a fixed version or a fixed commit.
+  - CLI: `ahto security findings --kind vulnerable_commit` (repeat for more; the table shows
+    "since <introduced>" and the first fixed commit), and `ahto security posture` prints the
+    kinds row. One check (`query.CheckKinds`) serves the CLI and the server.
+- Decided:
+  - The grade counts both kinds: a critical kernel CVE open at the commit is a critical finding.
+  - Events of a range are taken as sets, not in order: a range that is fixed and then
+    introduced again in the same events list is read as fixed when the fix is reached. The OSV
+    records seen so far use one introduced and one fixed per range; a re-introduction is a new
+    range.
+  - The commit finding is not tied to a file or package: kernel ranges name commits only.
+- Proof: `src/source/findings_test.go` (`TestCommitFindings`): a fixture repository with a
+  main line and a tagged stable branch, five GIT advisories served as an OSV feed and synced
+  over the REST stream. At the head: exactly one finding (fixed only on stable and by a commit
+  the lake does not have; its `fixed_commits` list the stable fix first), the advisory of
+  another repository, the one fixed on main and the one introduced only on stable are not
+  findings; at the first commit: three findings, `introduced_commit` "0" for the
+  `last_affected` range; the kind facet, the 400 for an unknown kind, and posture grade E with
+  `by_kind` and `fixable` 1. `src/query/commitvuln_test.go` checks the URL keys (kernel mirrors,
+  GitHub scp form, go.googlesource.com, case). The group `./src/source/ ./src/advisory/
+  ./src/query/ ./cli/...` passes (source 155 s, query 12 s, cli 32 s).
+- Not measured here: the time on the real Linux lake. On the demo server, after
+  `runuser -u ahto -- ahto security sync`, time
+  `GET /v1/security/findings?repo=<linux repo id>&kinds=vulnerable_commit` twice (the first
+  answer loads the commit graph and one reach set; the second is the cached analysis).
+
 ### D. Function catalogue
 
 - A function has a kind: `wasm` (uploaded, as today) or `builtin` (SQL defined in Go, shipped
@@ -200,8 +270,9 @@ the same rpcs.
 ## Open questions
 
 - How often the demo syncs (proposed: every 6 hours, on a server timer).
-- Whether `vulnerable_commit` should also walk the GIT ecosystem for repositories that are not
-  the kernel (it is opt in because of its size).
+- Whether the demo syncs the opt-in `osv:GIT` feed (224 MB). Step C matches GIT ranges for
+  every repository; without that feed only the kernel (and a few PyPI projects) get commit
+  findings.
 
 ## Decision
 
@@ -216,3 +287,6 @@ prototype. Built in steps A to D in the order ahto-ui was given.
 - 2026-11-25: step B built and deployed: dependencies, `vulnerable_dependency` findings,
   posture with grade and exposure, and four new advisory facets; ahto-ui told with examples.
   Next: the GetUpkeep fixes and StreamUpkeep ahto-ui asked for, then C and D.
+- 2026-11-25: step C built: `vulnerable_commit` findings from OSV GIT ranges, matched by
+  repository URL (kernel mirrors folded) against one reach set of the chosen commit; the
+  `kinds` filter and facet, `by_kind` in posture, `ahto security findings --kind`.

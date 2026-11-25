@@ -50,8 +50,9 @@ service SecurityService {
   rpc ListDependencies(ListDependenciesRequest) returns (ListDependenciesResponse) {
     option (google.api.http) = {get: "/v1/security/dependencies"};
   }
-  // Lists what is wrong in a repository at a commit, riskiest first: today a dependency
-  // pinned at a version an advisory says is affected.
+  // Lists what is wrong in a repository at a commit, riskiest first: a dependency pinned at
+  // a version an advisory says is affected (vulnerable_dependency), or the commit itself
+  // inside an advisory's GIT range (vulnerable_commit).
   rpc ListFindings(ListFindingsRequest) returns (ListFindingsResponse) {
     option (google.api.http) = {get: "/v1/security/findings"};
   }
@@ -386,13 +387,13 @@ message GetPostureResponse {
   Grade grade = 3;
   // Why the grade, in words.
   string grade_reason = 4;
-  // Findings, one per flaw and package version.
+  // Findings, one per flaw and package version, or per flaw for the commit itself.
   int64 findings = 5;
   // Findings per severity, every key present (critical, high, medium, low, none, unknown).
   repeated Facet by_severity = 6;
   // Findings whose CVE is in KEV.
   int64 kev = 7;
-  // Findings with a fixed version known.
+  // Findings with a fix known: a fixed version, or a fixed commit.
   int64 fixable = 8;
   // Distinct advisories (after folding) among the findings.
   int64 advisories = 9;
@@ -406,6 +407,8 @@ message GetPostureResponse {
   bool manifests_truncated = 14;
   // The lake manifest the advisories were read from.
   int64 manifest_seq = 15;
+  // Findings per kind, every kind present (vulnerable_dependency, vulnerable_commit).
+  repeated Facet by_kind = 16;
 }
 
 message ListDependenciesRequest {
@@ -470,7 +473,7 @@ message ListFindingsRequest {
   // Only this severity and above.
   Severity severity_min = 3;
   bool kev_only = 4;
-  // Only findings with a fixed version known.
+  // Only findings with a fix known: a fixed version, or a fixed commit.
   bool fixable_only = 5;
   bool direct_only = 6;
   string ecosystem = 7;
@@ -480,31 +483,44 @@ message ListFindingsRequest {
   // At most this many, 1 to 500; 0 means 100.
   int32 page_size = 10;
   string page_token = 11;
+  // Only these kinds (vulnerable_dependency, vulnerable_commit); empty means all.
+  repeated string kinds = 12;
 }
 
 // Finding is one thing wrong in a repository at a commit.
 message Finding {
-  // Stable for the same flaw, package and version: kind, advisory id, ecosystem, package
-  // and version joined.
+  // Stable for the same flaw and place: for a dependency the kind, advisory id, ecosystem,
+  // package and version joined; for a commit the kind and advisory id.
   string id = 1;
-  // vulnerable_dependency today.
+  // vulnerable_dependency or vulnerable_commit.
   string kind = 2;
   // The advisory that describes the flaw best (severity, score, KEV, EPSS, published).
   Advisory advisory = 3;
   // Ids of the other advisories of the same flaw.
   repeated string also = 4;
+  // For a commit, the ecosystem and package of the advisory's affected entry; empty, or
+  // GIT, when the range names only a repository.
   string ecosystem = 5;
   string package = 6;
   string version = 7;
   // The manifests that pin it.
   repeated string paths = 8;
+  // Named by a manifest itself; always true for a commit finding, whose flaw is in the
+  // repository's own history.
   bool direct = 9;
   // The lowest version above it that fixes it; empty when none is known.
   string fixed_version = 10;
-  // The commit that fixes it, for findings in source; empty for a dependency.
+  // The commit that fixes it, for a commit finding: the first of fixed_commits; empty for a
+  // dependency.
   string fixed_commit = 11;
-  // How versions were compared: semver, pep440 or generic.
+  // How versions were compared: semver, pep440 or generic; git for a commit finding.
   string rule = 12;
+  // For a commit finding: the commit the range says brought the flaw in, reachable from the
+  // commit read ("0" when the range starts at the beginning of history).
+  string introduced_commit = 13;
+  // For a commit finding: every commit the advisory says fixes it (one per stable branch
+  // for the kernel), none reachable from the commit read; the ones the lake holds first.
+  repeated string fixed_commits = 14;
 }
 
 message ListFindingsResponse {
@@ -520,4 +536,6 @@ message ListFindingsResponse {
   int64 kev = 8;
   int64 fixable = 9;
   int64 manifest_seq = 10;
+  // Per kind, with the other filters applied, every kind present.
+  repeated Facet kinds = 11;
 }

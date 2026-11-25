@@ -68,11 +68,12 @@ func SecurityCommand() *ucli.Command {
 				Action: securityDeps,
 			},
 			{
-				Name: "findings", Usage: "the advisories that affect a repository's packages at a commit, riskiest first", ArgsUsage: "[words]",
+				Name: "findings", Usage: "the advisories that affect a repository at a commit, by its packages and by its commits, riskiest first", ArgsUsage: "[words]",
 				Flags: []ucli.Flag{repoFlag(), atFlag(), outputFlag(),
 					&ucli.StringFlag{Name: "severity", Usage: "this severity and above: " + strings.Join(query.Severities, ", ")},
 					&ucli.BoolFlag{Name: "kev", Usage: "only CVEs in CISA's Known Exploited Vulnerabilities catalog"},
-					&ucli.BoolFlag{Name: "fixable", Usage: "only findings with a fixed version"},
+					&ucli.BoolFlag{Name: "fixable", Usage: "only findings with a known fix: a fixed version or a fixed commit"},
+					&ucli.StringSliceFlag{Name: "kind", Usage: "only this kind of finding: " + strings.Join(query.Kinds, ", ") + "; repeat for more"},
 				},
 				Action: securityFindings,
 			},
@@ -233,6 +234,7 @@ type postureDoc struct {
 	Reason     string                 `json:"grade_reason"`
 	Findings   int                    `json:"findings"`
 	BySeverity map[string]int         `json:"by_severity"`
+	ByKind     map[string]int         `json:"by_kind"`
 	KEV        int                    `json:"kev"`
 	Fixable    int                    `json:"fixable"`
 	Packages   int                    `json:"packages"`
@@ -245,20 +247,24 @@ type postureDoc struct {
 func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 	return analyse(ctx, cmd, func(s *scope, a *query.Analysis) error {
 		d := postureDoc{Repo: s.repo.Row.DisplayName, Commit: string(a.Commit), Findings: len(a.Findings),
-			BySeverity: map[string]int{}, Packages: len(a.Packages), Manifests: a.Manifests, Truncated: a.Truncated,
+			BySeverity: map[string]int{}, ByKind: map[string]int{}, Packages: len(a.Packages), Manifests: a.Manifests, Truncated: a.Truncated,
 			Exposure: a.Exposure}
 		d.Grade, d.Reason = a.Grade()
 		for _, sev := range query.Severities {
 			d.BySeverity[sev] = 0
+		}
+		for _, k := range query.Kinds {
+			d.ByKind[k] = 0
 		}
 		for _, f := range a.Findings {
 			d.BySeverity[f.Severity]++
 			if f.KEV {
 				d.KEV++
 			}
-			if f.Fixed != "" {
+			if f.Fixable() {
 				d.Fixable++
 			}
+			d.ByKind[f.Kind]++
 		}
 		for _, p := range a.Packages {
 			if p.Direct {
@@ -276,6 +282,11 @@ func securityPosture(ctx context.Context, cmd *ucli.Command) error {
 		}
 		add("findings", strconv.Itoa(d.Findings)+" ("+strings.Join(sev, ", ")+"), kev "+strconv.Itoa(d.KEV)+
 			", fixable "+strconv.Itoa(d.Fixable))
+		var kinds []string
+		for _, k := range query.Kinds {
+			kinds = append(kinds, k+" "+strconv.Itoa(d.ByKind[k]))
+		}
+		add("kinds", strings.Join(kinds, ", "))
 		add("packages", strconv.Itoa(d.Packages)+", direct "+strconv.Itoa(d.Direct))
 		for _, m := range a.Manifests {
 			v := m.Ecosystem + " " + m.Path + ": " + strconv.Itoa(m.Dependencies) + " packages"
@@ -318,7 +329,10 @@ func securityDeps(ctx context.Context, cmd *ucli.Command) error {
 
 func securityFindings(ctx context.Context, cmd *ucli.Command) error {
 	ff := query.FindingFilter{SeverityMin: cmd.String("severity"), KEVOnly: cmd.Bool("kev"), FixableOnly: cmd.Bool("fixable"),
-		Query: strings.Join(cmd.Args().Slice(), " ")}
+		Kinds: cmd.StringSlice("kind"), Query: strings.Join(cmd.Args().Slice(), " ")}
+	if err := query.CheckKinds(ff.Kinds); err != nil {
+		return fmt.Errorf("--kind: %w", err)
+	}
 	if ff.SeverityMin != "" && !slices.Contains(query.Severities, ff.SeverityMin) {
 		return fmt.Errorf("--severity %q is not one of %s", ff.SeverityMin, strings.Join(query.Severities, ", "))
 	}
@@ -326,12 +340,19 @@ func securityFindings(ctx context.Context, cmd *ucli.Command) error {
 		var rows []query.Finding
 		t := table{header: []string{"ID", "SEVERITY", "EPSS", "KEV", "PACKAGE", "VERSION", "FIXED", "DIRECT", "SUMMARY"}}
 		for _, f := range a.Findings {
-			if !ff.Keep(&f) {
+			if !ff.Keep(&f) || !ff.KeepKind(&f) {
 				continue
 			}
 			rows = append(rows, f)
-			t.rows = append(t.rows, []string{f.ID, f.Severity, optNum(f.EPSS, 3), yes(f.KEV), f.Ecosystem + " " + f.Package,
-				f.Version, f.Fixed, yes(f.Direct), clip(f.Summary, 60)})
+			pkg, version, fixed := f.Ecosystem+" "+f.Package, f.Version, f.Fixed
+			if f.Kind == query.KindCommit { // the range's commits, short
+				pkg, version, fixed = strings.TrimSpace(f.Ecosystem+" "+f.Package), "since "+short(f.Introduced), ""
+				if len(f.FixedCommits) > 0 {
+					fixed = short(f.FixedCommits[0])
+				}
+			}
+			t.rows = append(t.rows, []string{f.ID, f.Severity, optNum(f.EPSS, 3), yes(f.KEV), pkg,
+				version, fixed, yes(f.Direct), clip(f.Summary, 60)})
 		}
 		return printRecords(cmd, rows, rows, t)
 	})

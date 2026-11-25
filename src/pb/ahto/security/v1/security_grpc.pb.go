@@ -61,8 +61,9 @@ type SecurityServiceClient interface {
 	GetPosture(ctx context.Context, in *GetPostureRequest, opts ...grpc.CallOption) (*GetPostureResponse, error)
 	// Lists the packages a repository's manifests and lockfiles pin at a commit.
 	ListDependencies(ctx context.Context, in *ListDependenciesRequest, opts ...grpc.CallOption) (*ListDependenciesResponse, error)
-	// Lists what is wrong in a repository at a commit, riskiest first: today a dependency
-	// pinned at a version an advisory says is affected.
+	// Lists what is wrong in a repository at a commit, riskiest first: a dependency pinned at
+	// a version an advisory says is affected (vulnerable_dependency), or the commit itself
+	// inside an advisory's GIT range (vulnerable_commit).
 	ListFindings(ctx context.Context, in *ListFindingsRequest, opts ...grpc.CallOption) (*ListFindingsResponse, error)
 }
 
@@ -175,8 +176,9 @@ type SecurityServiceServer interface {
 	GetPosture(context.Context, *GetPostureRequest) (*GetPostureResponse, error)
 	// Lists the packages a repository's manifests and lockfiles pin at a commit.
 	ListDependencies(context.Context, *ListDependenciesRequest) (*ListDependenciesResponse, error)
-	// Lists what is wrong in a repository at a commit, riskiest first: today a dependency
-	// pinned at a version an advisory says is affected.
+	// Lists what is wrong in a repository at a commit, riskiest first: a dependency pinned at
+	// a version an advisory says is affected (vulnerable_dependency), or the commit itself
+	// inside an advisory's GIT range (vulnerable_commit).
 	ListFindings(context.Context, *ListFindingsRequest) (*ListFindingsResponse, error)
 	mustEmbedUnimplementedSecurityServiceServer()
 }

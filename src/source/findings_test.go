@@ -1,0 +1,144 @@
+package source
+
+import (
+	"archive/zip"
+	"bytes"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/0x19/ahto/src/advisory"
+	"github.com/0x19/ahto/src/git/gittest"
+	"github.com/0x19/ahto/src/lake"
+	securityv1 "github.com/0x19/ahto/src/pb/ahto/security/v1"
+	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
+	"github.com/0x19/ahto/src/protocol"
+)
+
+// osvFeed serves records as one OSV zip feed in place of advisory.Feeds for the test.
+func osvFeed(t *testing.T, name string, records map[string]string) {
+	t.Helper()
+	var zb bytes.Buffer
+	z := zip.NewWriter(&zb)
+	for file, rec := range records {
+		w, _ := z.Create(file)
+		_, _ = w.Write([]byte(rec))
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	feeds := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(zb.Bytes()) }))
+	t.Cleanup(feeds.Close)
+	saved := advisory.Feeds
+	advisory.Feeds = []advisory.Feed{{Name: name, URL: feeds.URL + "/feed.zip", Kind: advisory.OSV, Default: true}}
+	t.Cleanup(func() { advisory.Feeds = saved })
+}
+
+// TestCommitFindings matches advisories whose ranges are commits (OSV GIT ranges) against
+// a repository with a stable branch: introduced and fixed on the branch read, fixed only
+// on another branch, fixed by a commit the lake does not have, last_affected, another
+// repository's range, and a range that starts on the other branch.
+func TestCommitFindings(t *testing.T) {
+	w0 := gittest.Init(t)
+	c1 := gittest.Commit(t, w0, "a.c", "int a;\n", "one")
+	gittest.Git(t, w0, "tag", "v1") // the crawl takes every tag
+	gittest.Git(t, w0, "checkout", "-q", "-b", "stable")
+	s1 := gittest.Commit(t, w0, "a.c", "int a = 0;\n", "fix on stable")
+	gittest.Git(t, w0, "tag", "v1.0.1")
+	gittest.Git(t, w0, "checkout", "-q", "main")
+	c2 := gittest.Commit(t, w0, "b.c", "int b;\n", "two")
+	c3 := gittest.Commit(t, w0, "c.c", "int c;\n", "three")
+	repoURL := "file://" + w0
+	missing := strings.Repeat("d", 40)
+	rec := func(id, sev, repo, events string) string {
+		return `{"id":"` + id + `","aliases":["CVE-` + id[4:] + `"],"summary":"flaw ` + id + `",
+"modified":"2026-11-01T10:00:00Z","published":"2026-10-30T09:00:00Z",
+"severity":[{"type":"CVSS_V3","score":"` + sev + `"}],
+"affected":[{"ranges":[{"type":"GIT","repo":"` + repo + `","events":[` + events + `]}]}]}`
+	}
+	crit := "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+	low := "CVSS:3.1/AV:L/AC:H/PR:H/UI:R/S:U/C:L/I:N/A:N"
+	osvFeed(t, "osv:GIT", map[string]string{
+		// Fixed only on stable, and by a commit the lake does not have: open on main.
+		"a.json": rec("GIT-2026-0001", crit, repoURL, `{"introduced":"`+c1+`"},{"fixed":"`+missing+`"},{"fixed":"`+s1+`"}`),
+		// Fixed on main by c2: open at c1 only.
+		"b.json": rec("GIT-2026-0002", low, repoURL+"/", `{"introduced":"`+c1+`"},{"fixed":"`+c2+`"}`),
+		// From the start up to c1: open at c1 only.
+		"c.json": rec("GIT-2026-0003", low, repoURL, `{"introduced":"0"},{"last_affected":"`+c1+`"}`),
+		// Another repository.
+		"d.json": rec("GIT-2026-0004", crit, "https://github.com/example/other", `{"introduced":"0"}`),
+		// Introduced on stable only: never on main.
+		"e.json": rec("GIT-2026-0005", crit, repoURL, `{"introduced":"`+s1+`"}`),
+	})
+
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, w0, false)
+	f := serveWith(t, w0, s, func(src *Server) ([]protocol.Local, []protocol.Surface) {
+		local, err := src.Security().Local()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []protocol.Local{local}, nil
+	})
+	if code, body := f.sendAs(t, http.MethodPost, "/v1/security/sync", "application/json", []byte(`{}`)); code != http.StatusOK {
+		t.Fatalf("sync: %d %s", code, body)
+	}
+	var repos sourcev1.ListRepositoriesResponse
+	f.rest(t, "/v1/source/repositories", nil, &repos)
+	repo := repos.GetRepositories()[0].GetId()
+
+	var fl securityv1.ListFindingsResponse
+	ids := func() []string {
+		var out []string
+		for _, x := range fl.GetFindings() {
+			out = append(out, x.GetAdvisory().GetId())
+		}
+		return out
+	}
+	f.rest(t, "/v1/security/findings", url.Values{"repo": {repo}}, &fl)
+	if fl.GetTotal() != 1 || fl.GetCommit() != c3 {
+		t.Fatalf("findings at the head = %v %v", ids(), &fl)
+	}
+	x := fl.GetFindings()[0]
+	if x.GetKind() != "vulnerable_commit" || x.GetId() != "vulnerable_commit:GIT-2026-0001" ||
+		x.GetIntroducedCommit() != c1 || x.GetFixedCommit() != s1 || len(x.GetFixedCommits()) != 2 ||
+		x.GetFixedCommits()[1] != missing || x.GetRule() != "git" || x.GetEcosystem() != "GIT" || !x.GetDirect() ||
+		x.GetAdvisory().GetSeverity() != securityv1.Severity_SEVERITY_CRITICAL {
+		t.Fatalf("finding = %v", x)
+	}
+	if k := fl.GetKinds(); len(k) != 2 || k[0].GetValue() != "vulnerable_dependency" || k[0].GetCount() != 0 ||
+		k[1].GetValue() != "vulnerable_commit" || k[1].GetCount() != 1 || fl.GetFixable() != 1 {
+		t.Fatalf("kinds = %v, fixable %d", k, fl.GetFixable())
+	}
+
+	f.rest(t, "/v1/security/findings", url.Values{"repo": {repo}, "commit": {c1}}, &fl)
+	if got := strings.Join(ids(), " "); fl.GetTotal() != 3 || !strings.Contains(got, "GIT-2026-0001") ||
+		!strings.Contains(got, "GIT-2026-0002") || !strings.Contains(got, "GIT-2026-0003") {
+		t.Fatalf("findings at c1 = %s", got)
+	}
+	for _, x := range fl.GetFindings() {
+		if x.GetAdvisory().GetId() == "GIT-2026-0003" && (x.GetIntroducedCommit() != "0" || x.GetFixedCommit() != "") {
+			t.Fatalf("from the start = %v", x)
+		}
+	}
+	// The kind filter narrows, and its facet counts before it narrows.
+	f.rest(t, "/v1/security/findings", url.Values{"repo": {repo}, "commit": {c1}, "kinds": {"vulnerable_dependency"}}, &fl)
+	if fl.GetTotal() != 0 || fl.GetKinds()[1].GetCount() != 3 {
+		t.Fatalf("dependency findings at c1 = %v", &fl)
+	}
+	if code, body := f.get(t, "/v1/security/findings?repo="+url.QueryEscape(repo)+"&kinds=nope"); code.StatusCode != http.StatusBadRequest {
+		t.Fatalf("an unknown kind: %d %s", code.StatusCode, body)
+	}
+
+	var p securityv1.GetPostureResponse
+	f.rest(t, "/v1/security/posture", url.Values{"repo": {repo}}, &p)
+	if p.GetGrade() != securityv1.Grade_GRADE_E || p.GetFindings() != 1 || p.GetFixable() != 1 || len(p.GetByKind()) != 2 ||
+		p.GetByKind()[1].GetCount() != 1 || p.GetAdvisories() != 1 {
+		t.Fatalf("posture = %v", &p)
+	}
+}

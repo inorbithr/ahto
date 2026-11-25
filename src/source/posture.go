@@ -72,23 +72,24 @@ func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureReq
 		out.Manifests = append(out.Manifests, &securityv1.Manifest{Path: m.Path, Ecosystem: m.Ecosystem,
 			Dependencies: int64(m.Dependencies), Error: m.Error})
 	}
-	bySev := map[string]int64{}
+	bySev, byKind := map[string]int64{}, map[string]int64{}
 	ids := map[string]bool{}
 	var oldest *int64
 	for _, f := range a.Findings {
 		bySev[f.Severity]++
+		byKind[f.Kind]++
 		ids[f.ID] = true
 		if f.KEV {
 			out.Kev++
 		}
-		if f.Fixed != "" {
+		if f.Fixable() {
 			out.Fixable++
 		}
 		if p := f.PublishedTS; p != nil && (oldest == nil || *p < *oldest) {
 			oldest = p
 		}
 	}
-	out.BySeverity = severityFacets(bySev)
+	out.BySeverity, out.ByKind = severityFacets(bySev), kindFacets(byKind)
 	out.Advisories = int64(len(ids))
 	out.OldestOpenPublished = microsOpt(oldest)
 	dc := &securityv1.DependencyCounts{Total: int64(len(a.Packages))}
@@ -156,27 +157,32 @@ func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFinding
 	if err != nil {
 		return nil, err
 	}
-	ff := query.FindingFilter{KEVOnly: req.GetKevOnly(), FixableOnly: req.GetFixableOnly(),
-		DirectOnly: req.GetDirectOnly(), Query: req.GetQuery()}
-	if v := req.GetSeverityMin(); v != securityv1.Severity_SEVERITY_UNSPECIFIED {
-		ff.SeverityMin = severityName(v)
+	ff, err := findingFilter(req)
+	if err != nil {
+		return nil, err
 	}
 	out := &securityv1.ListFindingsResponse{Repo: a.repo, Commit: string(a.Commit), ManifestSeq: seq}
-	bySev, byEco := map[string]int64{}, map[string]int64{}
+	bySev, byEco, byKind := map[string]int64{}, map[string]int64{}, map[string]int64{}
 	var match []query.Finding
 	for _, f := range a.Findings {
 		if !ff.Keep(&f) {
 			continue
 		}
-		byEco[f.Ecosystem]++
-		if e := req.GetEcosystem(); e != "" && !strings.EqualFold(e, f.Ecosystem) {
+		ecoOK := req.GetEcosystem() == "" || strings.EqualFold(req.GetEcosystem(), f.Ecosystem)
+		if ff.KeepKind(&f) {
+			byEco[f.Ecosystem]++
+		}
+		if ecoOK {
+			byKind[f.Kind]++
+		}
+		if !ecoOK || !ff.KeepKind(&f) {
 			continue
 		}
 		bySev[f.Severity]++
 		if f.KEV {
 			out.Kev++
 		}
-		if f.Fixed != "" {
+		if f.Fixable() {
 			out.Fixable++
 		}
 		match = append(match, f)
@@ -192,7 +198,7 @@ func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFinding
 				deps.Compare(x.Ecosystem, x.Version, y.Version))
 		})
 	}
-	out.Severities, out.Ecosystems, out.Total = severityFacets(bySev), countFacets(byEco), int64(len(match))
+	out.Severities, out.Ecosystems, out.Kinds, out.Total = severityFacets(bySev), countFacets(byEco), kindFacets(byKind), int64(len(match))
 	for _, f := range page(match, offset, size) {
 		out.Findings = append(out.Findings, findingMsg(&f))
 	}
@@ -200,10 +206,48 @@ func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFinding
 	return out, nil
 }
 
+// findingFilter reads the filters ListFindings and StreamFindings share, but the ecosystem.
+func findingFilter(req *securityv1.ListFindingsRequest) (query.FindingFilter, error) {
+	ff := query.FindingFilter{KEVOnly: req.GetKevOnly(), FixableOnly: req.GetFixableOnly(),
+		DirectOnly: req.GetDirectOnly(), Query: req.GetQuery()}
+	if v := req.GetSeverityMin(); v != securityv1.Severity_SEVERITY_UNSPECIFIED {
+		ff.SeverityMin = severityName(v)
+	}
+	if err := query.CheckKinds(req.GetKinds()); err != nil {
+		return ff, status.Error(codes.InvalidArgument, err.Error())
+	}
+	ff.Kinds = req.GetKinds()
+	return ff, nil
+}
+
+// findingMsg is a finding as the API sends it. Its id is stable for the same flaw and
+// place, so a reader can track it across commits.
 func findingMsg(f *query.Finding) *securityv1.Finding {
-	return &securityv1.Finding{Id: "vulnerable_dependency:" + f.ID + ":" + f.Ecosystem + ":" + f.Package + "@" + f.Version,
-		Kind: "vulnerable_dependency", Advisory: advisoryMsg(&f.Advisory), Also: f.Also, Ecosystem: f.Ecosystem,
-		Package: f.Package, Version: f.Version, Paths: f.Paths, Direct: f.Direct, FixedVersion: f.Fixed, Rule: f.Rule}
+	m := &securityv1.Finding{Kind: f.Kind, Also: f.Also, Ecosystem: f.Ecosystem, Package: f.Package,
+		Version: f.Version, Paths: f.Paths, Direct: f.Direct, FixedVersion: f.Fixed, Rule: f.Rule,
+		IntroducedCommit: f.Introduced, FixedCommits: f.FixedCommits}
+	if f.ID != "" {
+		m.Advisory = advisoryMsg(&f.Advisory)
+	}
+	switch f.Kind {
+	case query.KindCommit:
+		m.Id = f.Kind + ":" + f.ID
+		if len(f.FixedCommits) > 0 {
+			m.FixedCommit = f.FixedCommits[0]
+		}
+	default:
+		m.Id = f.Kind + ":" + f.ID + ":" + f.Ecosystem + ":" + f.Package + "@" + f.Version
+	}
+	return m
+}
+
+// kindFacets counts per kind of finding with every kind present, in query.Kinds order.
+func kindFacets(m map[string]int64) []*securityv1.Facet {
+	out := make([]*securityv1.Facet, len(query.Kinds))
+	for i, k := range query.Kinds {
+		out[i] = &securityv1.Facet{Value: k, Count: m[k]}
+	}
+	return out
 }
 
 // cmpDesc orders known values high to low, absent ones last.
