@@ -78,6 +78,34 @@ func (s *Server) raw(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
 }
 
+// maxText is the most text GetFile puts in an answer; the rest is at raw_url.
+const maxText = 256 << 10
+
+// fileText is lines start to end of data (from 1, both included, 0 for the first or the
+// last), at most maxText bytes of whole lines. Data with a NUL in its first 8000 bytes is
+// binary and has no text, as git decides.
+func fileText(data []byte, start, end int) (text string, binary bool, total int32, truncated bool) {
+	if bytes.IndexByte(data[:min(len(data), 8000)], 0) >= 0 {
+		return "", true, 0, false
+	}
+	lines := bytes.SplitAfter(data, []byte("\n"))
+	if n := len(lines); len(lines[n-1]) == 0 {
+		lines = lines[:n-1]
+	}
+	start = max(start, 1)
+	if end < 1 || end > len(lines) {
+		end = len(lines)
+	}
+	var b strings.Builder
+	for i := start; i <= end; i++ {
+		if b.Len()+len(lines[i-1]) > maxText {
+			return b.String(), false, int32(len(lines)), true //nolint:gosec // a blob has fewer lines than int32
+		}
+		b.Write(lines[i-1])
+	}
+	return b.String(), false, int32(len(lines)), false //nolint:gosec // a blob has fewer lines than int32
+}
+
 // blob reads a blob of a repository through the repository's held cat-file stream.
 func (s *Server) blob(ctx context.Context, repo string, oid git.OID) ([]byte, error) {
 	st, release, err := s.acquire(ctx)

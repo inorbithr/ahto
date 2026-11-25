@@ -402,3 +402,33 @@ localhost, ::1, an empty host, 0.0.0.0, loopback with allow_remote, and loopback
 mode, and checks that public mode leaves `listen` empty. The local gateway on 8090 answers
 `local: true`; the demo (db1b6b0, 2026-11-25) answers `public: true`, `local: false` and an
 empty `listen`.
+
+## Addition: denied_rpcs on GetInfo (2026-11-25)
+
+Asked (ahto-ui, 2026-11-25 20:01, for the owner's ask that adding a repository is off on
+the demo): a field on GetInfoResponse that lists what `protocol.rpcs.deny` refuses, so the
+UI can hide or disable the controls that call those rpcs instead of showing a button that
+fails.
+
+Found: the gateway already decides this per rpc in `src/protocol/registry.go` when it
+builds its table (the `Policy` globs match the canonical, short and tool names), but it
+kept no list of what it refused. Nothing a client could read said what was denied.
+
+Decided and built:
+- `repeated string denied_rpcs = 15` on GetInfoResponse (`proto/ahto/base/v1/base.proto`):
+  full proto names such as `ahto.source.v1.SourceService.AddRepository`, sorted, empty when
+  nothing is denied. Full names, not tool names, because they are the same on every surface.
+- The table keeps the denied names as it builds (`registry.go`), sorted once;
+  `Gateway.Denied()` reads them from the current table, so a reload changes the answer.
+  `base.Service.Denied` is a func, like `Surfaces`, called on every GetInfo.
+- Only `protocol.rpcs` counts. `protocol.mcp` allow and deny narrow MCP alone, and the rpc
+  still answers on REST and gRPC, so it is not listed.
+- WatchStatus carries GetInfoResponse, so a stream sees the list too.
+
+Not built here: the UI's TypeScript for base. `ui/app/buf.gen.yaml` generates source,
+function and security only; ahto-ui adds base there and runs `mise run ui:proto`.
+
+Proof: `TestPolicy` (`src/protocol/catalog_test.go`) denies `base_list_*` and `base.Watch*`
+through `protocol.rpcs` and `base_ping` through `protocol.mcp`, and checks that
+`/v1/base/info` answers exactly ListServices, Watch and WatchStatus, sorted, without Ping.
+`mise run ci` passed on 2026-11-25.

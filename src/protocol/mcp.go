@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"google.golang.org/protobuf/types/descriptorpb"
 
 	"github.com/0x19/ahto/src/protocol/transcode"
 )
@@ -41,7 +42,8 @@ func (g *Gateway) tool(rpc *transcode.Rpc) *mcp.Tool {
 		InputSchema: transcode.Schema(rpc.Method.Input()),
 		Annotations: &mcp.ToolAnnotations{
 			Title:           over.Title,
-			ReadOnlyHint:    len(rpc.Bindings) > 0 && rpc.Bindings[0].Verb == http.MethodGet,
+			ReadOnlyHint:    readOnly(rpc),
+			IdempotentHint:  readOnly(rpc) || level(rpc) == descriptorpb.MethodOptions_IDEMPOTENT,
 			DestructiveHint: over.Destructive,
 		},
 	}
@@ -102,4 +104,18 @@ func toolError(err error) *mcp.CallToolResult {
 		Content: []mcp.Content{&mcp.TextContent{Text: string(FromError(err).JSON())}},
 		IsError: true,
 	}
+}
+
+// readOnly says whether an rpc changes nothing: a GET binding, or the proto option
+// idempotency_level = NO_SIDE_EFFECTS on a read sent as POST (RunQuery, a stream).
+func readOnly(rpc *transcode.Rpc) bool {
+	if len(rpc.Bindings) > 0 && rpc.Bindings[0].Verb == http.MethodGet {
+		return true
+	}
+	return level(rpc) == descriptorpb.MethodOptions_NO_SIDE_EFFECTS
+}
+
+func level(rpc *transcode.Rpc) descriptorpb.MethodOptions_IdempotencyLevel {
+	opts, _ := rpc.Method.Options().(*descriptorpb.MethodOptions)
+	return opts.GetIdempotencyLevel()
 }

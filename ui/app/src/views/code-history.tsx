@@ -17,8 +17,9 @@ import { Markdown } from "../markdown.tsx";
 import type { Signature } from "../gen/ahto/source/v1/source_pb.ts";
 import { whenText } from "../format.ts";
 import { useNow } from "../pages.tsx";
-import { Card, Facts, Note, outlineButton, PageHead, Pill } from "../parts.tsx";
-import { addHistoryPage, commitOf, getCommit, listHistory, resolve, type FileChange, type HistoryPages } from "../source.ts";
+import { useMore } from "../paging.ts";
+import { Card, Facts, MoreFooter, Note, outlineButton, PageHead, Pill } from "../parts.tsx";
+import { commitOf, getCommit, HISTORY_PAGE, listHistory, resolve, type FileChange } from "../source.ts";
 import { CodeHead, useCodeReload, useSourceLoad } from "./code.tsx";
 
 const link = "hover:underline underline-offset-2";
@@ -31,30 +32,21 @@ export function HistoryView({ repo, rev, path }: { repo: string; rev: string; pa
   const load = useSourceLoad(
     async () => {
       const [commit, kind] = await Promise.all([commitOf(repo, at), resolve(repo, at, path).then((r) => r.kind, () => "")]);
-      return { commit, kind, pages: addHistoryPage(null, await listHistory(repo, commit, path)) };
+      return { commit, kind, first: await listHistory(repo, commit, path) };
     },
     `history\u0000${repo}\u0000${at}\u0000${path}`,
   );
   useCodeReload(repo);
   // Pages after the first, for the commit the first page was read at; a new first page drops them.
-  const [more, setMore] = useState<{ commit: string; pages: HistoryPages } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [moreError, setMoreError] = useState<string | null>(null);
   const d = load.data;
-  const pages = d && more?.commit === d.commit ? more.pages : d?.pages;
-  const loadMore = async () => {
-    if (!d || !pages?.next) return;
-    setBusy(true);
-    setMoreError(null);
-    try {
-      const page = await listHistory(repo, d.commit, path, pages.next);
-      setMore({ commit: d.commit, pages: addHistoryPage(pages, page) });
-    } catch (e) {
-      setMoreError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const m = useMore(
+    `${repo}\u0000${d?.commit ?? ""}\u0000${path}`,
+    d?.first.commits,
+    d?.first.nextPageToken ?? "",
+    (t) => listHistory(repo, d?.commit ?? "", path, t).then((r) => ({ rows: r.commits, next: r.nextPageToken })),
+    (c) => c.commit,
+  );
+  const commits = d ? m.rows : null;
   // tree, file, exec, symlink or gitlink (Resolve); a path gone at this ref has no browse link.
   const browse = d?.kind === "tree" || (d && !path) ? "tree" : d?.kind === "file" || d?.kind === "exec" || d?.kind === "symlink" ? "blob" : null;
   return (
@@ -62,7 +54,7 @@ export function HistoryView({ repo, rev, path }: { repo: string; rev: string; pa
       <CodeHead repo={repo} rev={rev} path={path} view="commits" commit={d?.commit} />
       <Card
         title={path ? <span className="font-mono">{path}</span> : "Every commit"}
-        description={pages ? `${pages.commits.length.toLocaleString("en")}${pages.next ? "+" : ""} ${pages.commits.length === 1 ? "commit" : "commits"}, newest first` : undefined}
+        description={commits ? `${commits.length.toLocaleString("en")}${m.next ? "+" : ""} ${commits.length === 1 ? "commit" : "commits"}, newest first` : undefined}
         aside={
           browse ? (
             <a href={formatCode({ view: browse, repo, ref: at, path })} className={outlineButton}>
@@ -74,13 +66,13 @@ export function HistoryView({ repo, rev, path }: { repo: string; rev: string; pa
       >
         {load.error ? (
           <Note>{load.error}</Note>
-        ) : !pages ? (
+        ) : !commits ? (
           <Note>Reading the history…</Note>
-        ) : !pages.commits.length ? (
+        ) : !commits.length ? (
           <Note>No history in the lake for this path yet. The crawler records which commits changed which files; it appears here once it has.</Note>
         ) : (
           <ol className="flex flex-col">
-            {pages.commits.map((c) => (
+            {commits.map((c) => (
               <li key={c.commit} className="hover:bg-muted/50 flex min-w-0 items-baseline gap-3 rounded-md px-2 py-1.5 text-[13px]">
                 <a href={formatCode({ view: "commit", repo, id: c.commit })} className={`shrink-0 font-mono text-[12px] ${link}`} title={c.commit}>
                   {short(c.commit)}
@@ -99,14 +91,7 @@ export function HistoryView({ repo, rev, path }: { repo: string; rev: string; pa
             ))}
           </ol>
         )}
-        {pages?.next ? (
-          <div className="flex flex-col items-center gap-1 pt-2">
-            <button type="button" className={outlineButton} disabled={busy} onClick={() => void loadMore()}>
-              {busy ? "Loading…" : "Load more"}
-            </button>
-            {moreError ? <p className="text-destructive text-[12.5px]">{moreError}</p> : null}
-          </div>
-        ) : null}
+        {commits?.length ? <MoreFooter m={m} size={HISTORY_PAGE} /> : null}
       </Card>
     </div>
   );

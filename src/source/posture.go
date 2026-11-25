@@ -3,10 +3,8 @@ package source
 import (
 	"cmp"
 	"context"
-	"encoding/base64"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -122,10 +120,21 @@ func (x *Security) codeScan(ctx context.Context, repo string, commit git.OID, ca
 	return v.(*query.CodeScan), nil
 }
 
-// warm reads the security analysis and the code scan of every repository's head on a new
-// manifest, one repository at a time, so the first visitor finds them done. It stops when
-// a newer manifest replaces st; that one warms itself.
+// warm reads the stats of every repository (the Repositories board), then the security
+// analysis and the code scan of every repository's head, on a new manifest, one repository
+// at a time, so the first visitor finds them done. It stops when a newer manifest replaces
+// st; that one warms itself.
 func (s *Server) warm(st *state) {
+	for _, row := range st.live {
+		select {
+		case <-st.gone:
+			return
+		case <-s.ctx.Done():
+			return
+		default:
+		}
+		s.repoStats(s.ctx, st, row.RepoID)
+	}
 	x := &Security{s: s}
 	for _, row := range st.live {
 		select {
@@ -320,7 +329,7 @@ func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFinding
 	}
 	a = &analysis{Analysis: a.WithCode(cs), repo: a.repo}
 	out := &securityv1.ListFindingsResponse{Repo: a.repo, Commit: string(a.Commit), ManifestSeq: seq}
-	bySev, byEco, byKind := map[string]int64{}, map[string]int64{}, map[string]int64{}
+	bySev, byEco, byKind, byDir := map[string]int64{}, map[string]int64{}, map[string]int64{}, map[string]int64{}
 	var match []query.Finding
 	for _, f := range a.Findings {
 		if !ff.Keep(&f) {
@@ -343,6 +352,9 @@ func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFinding
 		if f.Fixable() {
 			out.Fixable++
 		}
+		if dir, ok := topFolder(&f); ok {
+			byDir[dir]++
+		}
 		match = append(match, f)
 	}
 	switch req.GetOrder() {
@@ -357,6 +369,7 @@ func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFinding
 		})
 	}
 	out.Severities, out.Ecosystems, out.Kinds, out.Total = severityFacets(bySev), countFacets(byEco), kindFacets(byKind), int64(len(match))
+	out.Folders = countFacets(byDir)
 	for _, f := range page(match, offset, size) {
 		out.Findings = append(out.Findings, findingMsg(&f))
 	}
@@ -402,6 +415,22 @@ func kindFacets(m map[string]int64) []*securityv1.Facet {
 	return out
 }
 
+// topFolder is the first folder of a finding's file (a code finding's path, a dependency's
+// first manifest), "." for a file at the root; false for a finding without a file.
+func topFolder(f *query.Finding) (string, bool) {
+	p := f.Path
+	if p == "" && len(f.Paths) > 0 {
+		p = f.Paths[0]
+	}
+	if p == "" {
+		return "", false
+	}
+	if dir, _, ok := strings.Cut(strings.TrimPrefix(p, "/"), "/"); ok {
+		return dir, true
+	}
+	return ".", true
+}
+
 // cmpDesc orders known values high to low, absent ones last.
 func cmpDesc[T cmp.Ordered](a, b *T) int {
 	switch {
@@ -434,32 +463,4 @@ func countFacets(m map[string]int64) []*securityv1.Facet {
 		return cmp.Or(cmp.Compare(b.Count, a.Count), strings.Compare(a.Value, b.Value))
 	})
 	return out
-}
-
-// pageArgs reads a page size (0 means def, at most max) and a page token.
-func pageArgs(size int32, token string, def, max int) (int, int, error) {
-	n := int(size)
-	switch {
-	case n == 0:
-		n = def
-	case n < 0 || n > max:
-		return 0, 0, status.Errorf(codes.InvalidArgument, "page_size %d is not 1 to %d", n, max)
-	}
-	offset, err := pageOffset(token)
-	return n, offset, err
-}
-
-func page[T any](s []T, offset, size int) []T {
-	if offset >= len(s) {
-		return nil
-	}
-	return s[offset:min(offset+size, len(s))]
-}
-
-// nextToken is the page token after a page, empty on the last.
-func nextToken(offset, size, total int) string {
-	if next := offset + size; next < total {
-		return base64.RawURLEncoding.EncodeToString([]byte("o" + strconv.Itoa(next)))
-	}
-	return ""
 }

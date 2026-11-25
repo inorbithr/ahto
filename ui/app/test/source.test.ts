@@ -3,8 +3,8 @@
 // Written for ahto on 2026-11-23.
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
+import { addPage } from "../src/paging.ts";
 import {
-  addHistoryPage,
   fileRows,
   runQuery,
   search,
@@ -182,9 +182,10 @@ test("history: the root is asked as '.', a page by its token, a page with commit
   await listHistory(REPO, C, "");
   assert.match(asked[2], /path=\.&/);
   assert.equal(asked.length, 4, "an empty page is asked again: the lake may fill it later");
-  const pages = addHistoryPage(addHistoryPage(null, first), second);
+  const page = (r: typeof first) => ({ rows: r.commits, next: r.nextPageToken });
+  const pages = addPage(addPage([], page(first), (c) => c.commit).rows, page(second), (c) => c.commit);
   assert.deepEqual(
-    pages.commits.map((c) => c.subject),
+    pages.rows.map((c) => c.subject),
     ["change 1", "change 2", "change 3"],
     "a commit on both pages is shown once",
   );

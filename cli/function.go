@@ -51,13 +51,13 @@ func FunctionCommand() *ucli.Command {
 					if err != nil {
 						return err
 					}
-					t := table{header: []string{"NAME", "KIND", "CATEGORY", "TITLE", "PARAMS"}}
+					t := table{Header: []string{"NAME", "KIND", "CATEGORY", "TITLE", "PARAMS"}}
 					for _, f := range out.GetFunctions() {
 						params := make([]string, 0, len(f.GetParams()))
 						for _, p := range f.GetParams() {
 							params = append(params, p.GetName())
 						}
-						t.rows = append(t.rows, []string{f.GetName(), f.GetKind(), f.GetCategory(), clip(f.GetTitle(), 60), strings.Join(params, ",")})
+						t.Rows = append(t.Rows, []string{f.GetName(), f.GetKind(), f.GetCategory(), clip(f.GetTitle(), 60), strings.Join(params, ",")})
 					}
 					return printRecords(cmd, out.GetFunctions(), out, t)
 				})
@@ -182,7 +182,7 @@ func printReader(cmd *ucli.Command, rr array.RecordReader) error {
 	var (
 		cw  *csv.Writer
 		enc = json.NewEncoder(w)
-		t   = table{header: header}
+		t   = table{Header: header}
 		all = []map[string]any{}
 	)
 	if format == "csv" {
@@ -218,7 +218,7 @@ func printReader(cmd *ucli.Command, rr array.RecordReader) error {
 				if format == "csv" {
 					_ = cw.Write(row)
 				} else {
-					t.rows = append(t.rows, row)
+					t.Rows = append(t.Rows, row)
 				}
 			}
 		}

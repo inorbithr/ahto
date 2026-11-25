@@ -1,0 +1,353 @@
+package source
+
+import (
+	"cmp"
+	"context"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/0x19/ahto/src/lake"
+	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
+	"github.com/0x19/ahto/src/query"
+)
+
+// statsMonths is how many calendar months RepositoryStats.monthly_commits holds.
+const statsMonths = 36
+
+// statsWorkers is how many repositories ListRepositories reads the stats of at once when
+// it orders by a stat.
+const statsWorkers = 4
+
+// The orders and states of ListRepositoriesRequest.
+var (
+	repoOrders = []string{"", "name", "last_change", "changes", "size"}
+	repoStates = []string{"", "ok", "needs_attention"}
+)
+
+// ListRepositories lists the repositories that are not removed: those whose name holds
+// every word of the query and that are in the state asked, in the order asked, a page at
+// a time, with the stats of each when asked (PRD 0002, the Repositories board).
+func (s *Server) ListRepositories(ctx context.Context, req *sourcev1.ListRepositoriesRequest) (*sourcev1.ListRepositoriesResponse, error) {
+	order, state := req.GetOrderBy(), req.GetState()
+	if !slices.Contains(repoOrders, order) {
+		return nil, status.Errorf(codes.InvalidArgument, "order_by %q is not one of name, last_change, changes or size", order)
+	}
+	if !slices.Contains(repoStates, state) {
+		return nil, status.Errorf(codes.InvalidArgument, "state %q is not ok or needs_attention", state)
+	}
+	size, from, err := pageArgs(req.GetPageSize(), req.GetPageToken(), maxLimit, maxLimit)
+	if err != nil {
+		return nil, err
+	}
+	st, release, err := s.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	type row struct {
+		lake.RepositoryRow
+		lastError string
+		stats     *repoStats
+	}
+	words := strings.Fields(strings.ToLower(req.GetQuery()))
+	out := &sourcev1.ListRepositoriesResponse{}
+	var rows []row
+	for _, r := range st.live {
+		name := strings.ToLower(r.DisplayName)
+		if !all(words, func(w string) bool { return strings.Contains(name, w) }) {
+			continue
+		}
+		x := row{RepositoryRow: r, lastError: s.lastError(r.RepoID)}
+		_, snap := st.repos[r.RepoID]
+		attention := !snap || x.lastError != ""
+		if attention {
+			out.NeedsAttentionCount++
+		} else {
+			out.OkCount++
+		}
+		if (state == "ok" && attention) || (state == "needs_attention" && !attention) {
+			continue
+		}
+		rows = append(rows, x)
+	}
+	out.TotalSize = int64(len(rows))
+
+	// statsOf reads the stats of rows[i], several at once; a repository whose stats cannot
+	// be read is listed without them.
+	statsOf := func(idx []int) {
+		var wg sync.WaitGroup
+		sem := make(chan struct{}, statsWorkers)
+		for _, i := range idx {
+			if rows[i].stats != nil {
+				continue
+			}
+			wg.Add(1)
+			sem <- struct{}{}
+			go func() {
+				defer func() { <-sem; wg.Done() }()
+				rows[i].stats = s.repoStats(ctx, st, rows[i].RepoID)
+			}()
+		}
+		wg.Wait()
+	}
+	if order != "" && order != "name" {
+		statsOf(everyRow(len(rows)))
+		// A repository without stats goes last; ties go by name (st.live is by name).
+		slices.SortStableFunc(rows, func(a, b row) int {
+			if a.stats == nil || b.stats == nil {
+				return cmp.Compare(boolInt(a.stats == nil), boolInt(b.stats == nil))
+			}
+			switch order {
+			case "last_change":
+				return cmp.Compare(b.stats.lastTS, a.stats.lastTS)
+			case "changes":
+				return cmp.Compare(b.stats.changes, a.stats.changes)
+			default:
+				return cmp.Compare(b.stats.bytes, a.stats.bytes)
+			}
+		})
+	}
+
+	if from > len(rows) {
+		return nil, errToken
+	}
+	to := min(from+size, len(rows))
+	out.NextPageToken = nextToken(from, size, len(rows))
+	page := make([]int, 0, to-from)
+	for i := from; i < to; i++ {
+		page = append(page, i)
+	}
+	if req.GetStats() {
+		statsOf(page)
+	}
+	if req.GetTotals() {
+		statsOf(everyRow(len(rows)))
+		got := make([]*repoStats, len(rows))
+		for i := range rows {
+			got[i] = rows[i].stats
+		}
+		out.Totals = totals(got)
+	}
+	hide := s.public.Load()
+	for _, i := range page {
+		repo, err := s.repository(ctx, st, rows[i].RepositoryRow)
+		if err != nil {
+			return nil, grpcError(err)
+		}
+		if req.GetStats() {
+			repo.Stats = rows[i].stats.message(hide)
+			if repo.Stats == nil {
+				repo.Stats = &sourcev1.RepositoryStats{}
+			}
+			repo.Stats.LastError = rows[i].lastError
+		}
+		out.Repositories = append(out.Repositories, repo)
+	}
+	return out, nil
+}
+
+// lastError is the error of the repository's last sync job that ended, when it failed.
+func (s *Server) lastError(repo string) string {
+	for _, j := range s.sync.Jobs(repo) { // newest first
+		switch j.State {
+		case "failed":
+			return j.Error
+		case "done":
+			return ""
+		}
+	}
+	return ""
+}
+
+// repoStats is what RepositoryStats says of a repository, before public mode hides
+// anything.
+type repoStats struct {
+	head       string
+	firstMonth time.Time
+	monthly    []int64
+	changes    int64
+	people     int64
+	top        []string
+	files      int64
+	bytes      int64
+	lastTS     int64
+	lastAuthor string
+	// firstTS is the author time of the earliest change, 0 when unknown; names is every
+	// author's name, one each, and nameless how many authors have none, for LakeTotals.
+	firstTS  int64
+	names    []string
+	nameless int64
+}
+
+// statsEntry is one repository's stats in a state, read once.
+type statsEntry struct {
+	once  sync.Once
+	stats *repoStats
+}
+
+// repoStats is the stats of a repository in st for the current month, read once per state
+// and month; nil when the repository has no snapshot or its stats cannot be read.
+func (s *Server) repoStats(ctx context.Context, st *state, repo string) *repoStats {
+	r, ok := st.repos[repo]
+	if !ok {
+		return nil
+	}
+	now := time.Now().UTC()
+	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	v, _ := st.stats.LoadOrStore(repo+"\x00"+month.Format("2006-01"), &statsEntry{})
+	e := v.(*statsEntry)
+	e.once.Do(func() {
+		start := time.Now()
+		var err error
+		// The stats outlive this call: a cancelled caller must not keep a half read.
+		if e.stats, err = readStats(context.WithoutCancel(ctx), r, month); err != nil {
+			s.logger.Warn().Err(err).Str("repo", r.Row.DisplayName).Msg("source: repository stats")
+			return
+		}
+		s.logger.Debug().Str("repo", r.Row.DisplayName).Dur("took", time.Since(start)).Msg("source: repository stats")
+	})
+	return e.stats
+}
+
+// readStats reads the stats of r at its head, with monthly commits up to month.
+func readStats(ctx context.Context, r *query.Repo, month time.Time) (*repoStats, error) {
+	o, err := r.Resolve(ctx, "HEAD", "")
+	if err != nil {
+		return nil, err
+	}
+	head := o.Commit
+	out := &repoStats{head: string(head), firstMonth: month.AddDate(0, 1-statsMonths, 0), monthly: make([]int64, statsMonths)}
+	buckets, err := r.Activity(ctx, head, "", "month", query.Range{Since: out.firstMonth})
+	if err != nil {
+		return nil, err
+	}
+	for _, b := range buckets {
+		t := time.Unix(b.Start, 0).UTC()
+		i := (t.Year()-out.firstMonth.Year())*12 + int(t.Month()-out.firstMonth.Month())
+		if i >= 0 && i < statsMonths {
+			out.monthly[i] += b.Commits
+		}
+	}
+	authors, err := r.AuthorsIn(ctx, head, "", query.Range{})
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range authors {
+		out.changes += a.Commits
+	}
+	people := query.ByName(authors)
+	out.people = int64(len(people))
+	for _, p := range people {
+		name := strings.TrimSpace(deref(p.Name))
+		if name == "" {
+			out.nameless++
+		} else {
+			out.names = append(out.names, name)
+		}
+		if name != "" && len(out.top) < 3 {
+			out.top = append(out.top, name)
+		}
+		if p.First != nil && (out.firstTS == 0 || *p.First < out.firstTS) {
+			out.firstTS = *p.First
+		}
+	}
+	fs, err := r.FileSummary(ctx, head, "", 0)
+	if err != nil {
+		return nil, err
+	}
+	out.files, out.bytes = fs.Files, fs.Bytes
+	last, _, err := r.History(ctx, head, "", "", 1, query.Range{})
+	if err != nil {
+		return nil, err
+	}
+	if len(last) > 0 {
+		if last[0].AuthorTS != nil {
+			out.lastTS = *last[0].AuthorTS
+		}
+		out.lastAuthor = deref(last[0].Author)
+	}
+	return out, nil
+}
+
+// message is the stats as RepositoryStats, names with their emails hidden when hide; nil
+// for nil.
+func (x *repoStats) message(hide bool) *sourcev1.RepositoryStats {
+	if x == nil {
+		return nil
+	}
+	out := &sourcev1.RepositoryStats{HeadCommit: x.head, MonthlyCommits: x.monthly, FirstMonth: x.firstMonth.Format("2006-01"),
+		Changes: x.changes, People: x.people, Files: x.files, Bytes: x.bytes, LastChangeAuthor: hidden(x.lastAuthor, hide)}
+	for _, name := range x.top {
+		out.TopPeople = append(out.TopPeople, hidden(name, hide))
+	}
+	if x.lastTS != 0 {
+		out.LastChangeTime = timestamppb.New(time.Unix(x.lastTS, 0))
+	}
+	return out
+}
+
+// totals sums the stats of the repositories that have them; people are counted once per
+// name across all of them.
+func totals(stats []*repoStats) *sourcev1.LakeTotals {
+	out := &sourcev1.LakeTotals{}
+	names := map[string]struct{}{}
+	var first, last int64
+	for _, x := range stats {
+		if x == nil {
+			continue
+		}
+		out.Repositories++
+		out.Changes += x.changes
+		out.Files += x.files
+		out.Bytes += x.bytes
+		out.People += x.nameless
+		for _, n := range x.names {
+			names[n] = struct{}{}
+		}
+		if x.firstTS != 0 && (first == 0 || x.firstTS < first) {
+			first = x.firstTS
+		}
+		last = max(last, x.lastTS)
+	}
+	out.People += int64(len(names))
+	if first != 0 {
+		out.FirstChangeTime = timestamppb.New(time.Unix(first, 0))
+	}
+	if last != 0 {
+		out.LastChangeTime = timestamppb.New(time.Unix(last, 0))
+	}
+	return out
+}
+
+// everyRow is the indexes 0 to n-1.
+func everyRow(n int) []int {
+	idx := make([]int, n)
+	for i := range idx {
+		idx[i] = i
+	}
+	return idx
+}
+
+// all reports whether f holds for every element of xs.
+func all[T any](xs []T, f func(T) bool) bool {
+	for _, x := range xs {
+		if !f(x) {
+			return false
+		}
+	}
+	return true
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}

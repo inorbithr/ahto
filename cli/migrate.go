@@ -32,21 +32,21 @@ func MigrateCommand() *ucli.Command {
 				Usage:     "list every migration of each adapter and whether it ran",
 				ArgsUsage: "[adapter ...]",
 				Action: func(ctx context.Context, cmd *ucli.Command) error {
-					t := table{header: []string{"ADAPTER", "KIND", "MIGRATION", "STATE", "APPLIED"}}
+					t := table{Header: []string{"ADAPTER", "KIND", "MIGRATION", "STATE", "APPLIED"}}
 					err := withAdapters(func(ctx context.Context, _ io.Writer, m *adapters.Migrator, kind string) error {
 						st, err := m.Status(ctx)
 						if err != nil {
 							return err
 						}
 						if len(st) == 0 {
-							t.rows = append(t.rows, []string{m.Name(), kind, "-", "no migrations", "-"})
+							t.Rows = append(t.Rows, []string{m.Name(), kind, "-", "no migrations", "-"})
 						}
 						for _, s := range st {
 							state, at := "pending", "-"
 							if s.Applied {
 								state, at = "applied", s.AppliedAt.UTC().Format(time.RFC3339)
 							}
-							t.rows = append(t.rows, []string{m.Name(), kind, s.Name, state, at})
+							t.Rows = append(t.Rows, []string{m.Name(), kind, s.Name, state, at})
 						}
 						return nil
 					})(ctx, cmd)

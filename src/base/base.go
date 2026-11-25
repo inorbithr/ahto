@@ -43,6 +43,8 @@ type Service struct {
 	Listen                   string
 	AllowRemote, TLS, Public bool
 	Surfaces                 func() []*basev1.Surface
+	// Denied lists the rpcs the gateway refuses, for GetInfo. Nil means none.
+	Denied func() []string
 	// Backends answers ListServices. Nil means no backends.
 	Backends func() []*basev1.Backend
 	// StatusEvery is how often WatchStatus compares the status. Zero means
@@ -104,6 +106,9 @@ func (s *Service) GetInfo(context.Context, *basev1.GetInfoRequest) (*basev1.GetI
 	}
 	if s.Surfaces != nil {
 		out.Surfaces = s.Surfaces()
+	}
+	if s.Denied != nil {
+		out.DeniedRpcs = s.Denied()
 	}
 	return out, nil
 }

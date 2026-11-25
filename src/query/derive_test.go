@@ -250,11 +250,11 @@ func TestTreeFilesAtTips(t *testing.T) {
 			t.Errorf("FindFiles at side~1 from %s\n%q (%d)\nwant\n%q", want, paths, total, ls)
 		}
 	}
-	check(r, "unnest(?::VARCHAR[]) AS path", "tree_entries")
+	check(r, "FROM listed_files WHERE list = ?", "tree_entries")
 	if len(r.listed) != 1 {
 		t.Errorf("%d trees listed, want 1", len(r.listed))
 	}
-	check(r, "unnest(?::VARCHAR[]) AS path", "tree_entries") // from the kept listing
+	check(r, "FROM listed_files WHERE list = ?", "tree_entries") // from the kept listing
 	mirror, err := l.MirrorDir(res.RepoID)
 	if err != nil {
 		t.Fatal(err)

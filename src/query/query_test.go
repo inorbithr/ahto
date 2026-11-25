@@ -144,6 +144,12 @@ func TestEmptyViewsLatestRowsMacros(t *testing.T) {
 		}
 		return res.Rows[0][0]
 	}
+	// Open makes no macro; the first statement that names one makes them all. (The name is
+	// built in SQL here, so this check does not make them itself.)
+	const macroCount = "SELECT count(*) FROM duckdb_functions() WHERE function_name IN ('files' || '_at', 'commits' || '_of', 'head' || '_tree', 'head' || '_files')"
+	if n := one(macroCount); n != int64(0) {
+		t.Errorf("%v macros after Open, want 0", n)
+	}
 	// The engine takes lake.limits.query_memory.
 	if v := one("SELECT current_setting('memory_limit')"); v != "2.0 GiB" {
 		t.Errorf("memory_limit = %v, want 2.0 GiB", v)
@@ -173,6 +179,9 @@ func TestEmptyViewsLatestRowsMacros(t *testing.T) {
 	if got := one("SELECT string_agg(path || ' ' || oid, chr(10) ORDER BY path) FROM head_files(?)", repo); got != want {
 		t.Errorf("head_files = %q, want %q", got, want)
 	}
+	if n := one(macroCount); n != int64(4) {
+		t.Errorf("%v macros after a query called one, want 4", n)
+	}
 }
 
 // A lake crawled before file_versions.role existed has the column as NULL in the view, and
@@ -192,10 +201,11 @@ func TestViewAddsMissingColumnsFileRole(t *testing.T) {
 		TO `+duckdb.QuoteText(old)+` (FORMAT parquet)`); err != nil {
 		t.Fatal(err)
 	}
-	stmt, err := view(lake.TableFileVersions, dir, []string{"old.parquet"}, nil, true)
+	sel, err := view(lake.TableFileVersions, dir, []string{"old.parquet"}, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	stmt := "CREATE VIEW file_versions AS " + sel
 	if _, err := db.ExecContext(t.Context(), stmt); err != nil {
 		t.Fatalf("%s: %v", stmt, err)
 	}

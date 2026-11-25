@@ -205,7 +205,7 @@ func TestBuiltinArrowRoute(t *testing.T) {
 	s := builtinServer(t)
 	get := func(method, target string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
-		s.arrow(w, httptest.NewRequest(method, target, nil))
+		s.arrow(w, httptest.NewRequestWithContext(context.Background(), method, target, nil))
 		return w
 	}
 	// Past MaxBuiltinRows: the route streams every row.

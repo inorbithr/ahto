@@ -281,7 +281,8 @@ loop:
 		if a == "" {
 			continue
 		}
-		if !(len(a) >= 2 && (a[0] == '"' || a[0] == '`') && a[len(a)-1] == a[0]) {
+		quoted := len(a) >= 2 && (a[0] == '"' || a[0] == '`') && a[len(a)-1] == a[0]
+		if !quoted {
 			return true
 		}
 	}
