@@ -1,0 +1,425 @@
+package source
+
+import (
+	"context"
+	"net/url"
+	"strconv"
+
+	"github.com/apache/arrow-go/v18/arrow/array"
+
+	"github.com/0x19/ahto/src/function"
+	"github.com/0x19/ahto/src/git"
+	"github.com/0x19/ahto/src/query"
+)
+
+// Builtins are the functions the server ships over the lake (atlas/rfc/0009, part D).
+// Each reads one repository at one commit (the head when the call names none) and
+// answers its rows as Arrow, so a Call pages them into a Batch and the Arrow route
+// streams them. None answers an email: a text that may hold one has it masked.
+func (s *Server) Builtins() []function.Builtin {
+	return []function.Builtin{
+		// Observability: the files of the tree and their history, from StatsQuery.
+		s.lake(function.Builtin{
+			Name: "hot_files", Title: "Hot files", Category: function.CategoryObservability, Pure: true,
+			Description: "The files changed most often along the first-parent history. Churn is where bugs and reviews cluster.",
+			Tags:        []string{"churn", "hotspot", "risk"},
+			Params:      []function.Param{pathParam, limitParam(50)},
+			Columns: []function.Col{{Name: "path", Type: function.Text}, {Name: "language", Type: function.Text}, {Name: "role", Type: function.Text},
+				{Name: "commits", Type: function.Int, Description: "first-parent commits that changed the file"},
+				{Name: "authors", Type: function.Int, Description: "distinct authors of those commits"},
+				{Name: "lines", Type: function.Int}, {Name: "last_time", Type: function.Int, Description: "author time of the last change, Unix seconds"}},
+		}, overStats(func(c function.BuiltinCall) (string, []any) {
+			return `SELECT path, language, role, commits, authors, lines, last_time FROM s WHERE commits > 0
+ORDER BY commits DESC, path LIMIT ` + limit(c), nil
+		})),
+		s.lake(function.Builtin{
+			Name: "stale_files", Title: "Stale files", Category: function.CategoryObservability, Pure: true,
+			Description: "Source files nobody has changed for the longest time, generated and vendored files left out. Old code no one remembers is where upgrades break.",
+			Tags:        []string{"age", "maintenance", "abandoned"},
+			Params:      []function.Param{pathParam, limitParam(50)},
+			Columns: []function.Col{{Name: "path", Type: function.Text}, {Name: "language", Type: function.Text}, {Name: "role", Type: function.Text},
+				{Name: "lines", Type: function.Int}, {Name: "commits", Type: function.Int},
+				{Name: "last_commit", Type: function.Text}, {Name: "last_time", Type: function.Int, Description: "author time of the last change, Unix seconds"}},
+		}, overStats(func(c function.BuiltinCall) (string, []any) {
+			return `SELECT path, language, role, lines, commits, last_commit, last_time FROM s
+WHERE kind IN ('file', 'exec') AND last_time IS NOT NULL AND coalesce(role, '') NOT IN ('generated', 'vendor')
+ORDER BY last_time, path LIMIT ` + limit(c), nil
+		})),
+		s.lake(function.Builtin{
+			Name: "lone_maintainer", Title: "Files with one author", Category: function.CategoryObservability, Pure: true,
+			Description: "Files that changed several times but only ever by one person: the bus factor of the code, biggest first.",
+			Tags:        []string{"bus-factor", "ownership", "knowledge", "risk"},
+			Params: []function.Param{pathParam, {Name: "min_commits", Type: function.ParamInt, Default: "3", Min: 1, Max: 100000,
+				Description: "the fewest commits a file needs to count"}, limitParam(50)},
+			Columns: []function.Col{{Name: "path", Type: function.Text}, {Name: "language", Type: function.Text}, {Name: "lines", Type: function.Int},
+				{Name: "commits", Type: function.Int}, {Name: "last_time", Type: function.Int}},
+		}, overStats(func(c function.BuiltinCall) (string, []any) {
+			return `SELECT path, language, lines, commits, last_time FROM s
+WHERE authors = 1 AND commits >= ` + strconv.Itoa(c.Int("min_commits")) + ` AND kind IN ('file', 'exec')
+ORDER BY lines DESC NULLS LAST, path LIMIT ` + limit(c), nil
+		})),
+		s.lake(function.Builtin{
+			Name: "largest_files", Title: "Largest files", Category: function.CategoryObservability, Pure: true,
+			Description: "The biggest files of the tree by bytes, with their lines and role.",
+			Tags:        []string{"size", "bloat"},
+			Params:      []function.Param{pathParam, limitParam(50)},
+			Columns: []function.Col{{Name: "path", Type: function.Text}, {Name: "language", Type: function.Text}, {Name: "role", Type: function.Text},
+				{Name: "size", Type: function.Int, Description: "bytes"}, {Name: "lines", Type: function.Int}},
+		}, overStats(func(c function.BuiltinCall) (string, []any) {
+			return `SELECT path, language, role, size, lines FROM s WHERE size IS NOT NULL ORDER BY size DESC, path LIMIT ` + limit(c), nil
+		})),
+		s.lake(function.Builtin{
+			Name: "language_breakdown", Title: "Languages", Category: function.CategoryObservability, Pure: true,
+			Description: "Files, lines and bytes per language under a path.",
+			Tags:        []string{"languages", "inventory", "size"},
+			Params:      []function.Param{pathParam},
+			Columns: []function.Col{{Name: "language", Type: function.Text}, {Name: "files", Type: function.Int},
+				{Name: "lines", Type: function.Int}, {Name: "bytes", Type: function.Int}},
+		}, overStats(func(function.BuiltinCall) (string, []any) {
+			return `SELECT coalesce(language, '(unknown)') AS language, count(*) AS files, sum(coalesce(lines, 0))::BIGINT AS lines,
+  sum(coalesce(size, 0))::BIGINT AS bytes
+FROM s WHERE kind IN ('file', 'exec') GROUP BY 1 ORDER BY lines DESC, files DESC, language`, nil
+		})),
+		s.lake(function.Builtin{
+			Name: "role_breakdown", Title: "File roles", Category: function.CategoryObservability, Pure: true,
+			Description: "Files and lines per role: code, test, docs, config, build, deploy, ci, generated, vendor and the rest. Shows the test and docs share at a glance.",
+			Tags:        []string{"tests", "docs", "inventory", "ratio"},
+			Params:      []function.Param{pathParam},
+			Columns:     []function.Col{{Name: "role", Type: function.Text}, {Name: "files", Type: function.Int}, {Name: "lines", Type: function.Int}},
+		}, overStats(func(function.BuiltinCall) (string, []any) {
+			return `SELECT coalesce(role, 'other') AS role, count(*) AS files, sum(coalesce(lines, 0))::BIGINT AS lines
+FROM s WHERE kind IN ('file', 'exec', 'symlink') GROUP BY 1 ORDER BY files DESC, role`, nil
+		})),
+		s.lake(function.Builtin{
+			Name: "directory_churn", Title: "Churn per directory", Category: function.CategoryObservability, Pure: true,
+			Description: "Per directory at a depth: files, lines, the changes to its files and when it last changed. Finds the busy subsystems.",
+			Tags:        []string{"churn", "subsystem", "hotspot"},
+			Params: []function.Param{pathParam, {Name: "depth", Type: function.ParamInt, Default: "1", Min: 1, Max: 12,
+				Description: "how many path segments name a directory"}, limitParam(100)},
+			Columns: []function.Col{{Name: "dir", Type: function.Text}, {Name: "files", Type: function.Int}, {Name: "lines", Type: function.Int},
+				{Name: "changes", Type: function.Int, Description: "the commits of its files, summed"},
+				{Name: "max_authors", Type: function.Int, Description: "the most authors one file has"}, {Name: "last_time", Type: function.Int}},
+		}, overStats(func(c function.BuiltinCall) (string, []any) {
+			d := strconv.Itoa(c.Int("depth"))
+			return `SELECT CASE WHEN len(string_split(path, '/')) > ` + d + ` THEN array_to_string(string_split(path, '/')[1:` + d + `], '/') ELSE '.' END AS dir,
+  count(*) AS files, sum(coalesce(lines, 0))::BIGINT AS lines, sum(commits)::BIGINT AS changes, max(authors) AS max_authors, max(last_time) AS last_time
+FROM s WHERE kind IN ('file', 'exec') GROUP BY 1 ORDER BY changes DESC, dir LIMIT ` + limit(c), nil
+		})),
+
+		// History.
+		s.lake(function.Builtin{
+			Name: "activity", Title: "Commit activity", Category: function.CategoryHistory, Pure: true,
+			Description: "Commits and distinct authors per hour, day, week, month or year along the first-parent history, oldest first.",
+			Tags:        []string{"commits", "cadence", "timeline", "velocity"},
+			Params: []function.Param{pathParam,
+				{Name: "bucket", Type: function.ParamChoice, Default: "month", Choices: query.Buckets, Description: "the span each row counts"},
+				{Name: "since", Type: function.ParamString, Description: "RFC 3339 or Unix seconds; empty is open"},
+				{Name: "until", Type: function.ParamString, Description: "RFC 3339 or Unix seconds; empty is open"}},
+			Columns: []function.Col{{Name: "start", Type: function.Int, Description: "the bucket's first second, Unix seconds"},
+				{Name: "commits", Type: function.Int}, {Name: "authors", Type: function.Int}},
+		}, func(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall) (query.Named, error) {
+			rg, err := rangeParams(url.Values{"since": {call.Args["since"]}, "until": {call.Args["until"]}})
+			if err != nil {
+				return query.Named{}, err
+			}
+			return r.ActivityQuery(ctx, c, call.Args["path"], call.Args["bucket"], rg)
+		}),
+
+		// Security: the advisories of the lake against this repository.
+		s.lake(securityFixes("security_fix_commits", "Security fix commits",
+			"Commits of this repository that an advisory (OSV, with CISA KEV and EPSS) names as its fix, known-exploited and highest score first. Every commit the lake holds for the repository counts.",
+			false), fixCommits(false)),
+		s.lake(securityFixes("known_exploited_fixes", "Fixes of known-exploited bugs",
+			"Commits of this repository that fix a vulnerability on the CISA Known Exploited Vulnerabilities list. A branch or release without them is exposed to attacks seen in the wild.",
+			true), fixCommits(true)),
+		s.lake(function.Builtin{
+			Name: "binary_files", Title: "Binary files", Category: function.CategorySecurity, Pure: true,
+			Description: "Files whose content holds a NUL byte, biggest first. Binaries in a source tree cannot be reviewed and have hidden backdoors before.",
+			Tags:        []string{"binary", "supply-chain", "review"},
+			Params:      []function.Param{pathParam, limitParam(100)},
+			Columns:     []function.Col{{Name: "path", Type: function.Text}, {Name: "size", Type: function.Int, Description: "bytes"}},
+		}, overFiles(func(c function.BuiltinCall) (string, []any) {
+			return `SELECT DISTINCT ON (f.path) f.path, b.size FROM f JOIN blobs b ON b.blob_oid = f.oid
+WHERE f.kind IN ('file', 'exec') AND b.is_binary ORDER BY b.size DESC, f.path LIMIT ` + limit(c), nil
+		})),
+
+		// Quality: what the parsers took out of the source (Go today).
+		s.lake(function.Builtin{
+			Name: "todo_comments", Title: "TODO comments", Category: function.CategoryQuality,
+			Description: "TODO, FIXME, HACK and XXX comments in parsed source, with their line. Emails in the text are masked.",
+			Tags:        []string{"todo", "fixme", "debt", "comments"},
+			Params: []function.Param{pathParam, {Name: "tag", Type: function.ParamChoice, Default: "any",
+				Choices: []string{"any", "TODO", "FIXME", "HACK", "XXX"}, Description: "only this marker"}, limitParam(200)},
+			Columns: []function.Col{{Name: "path", Type: function.Text}, {Name: "line", Type: function.Int},
+				{Name: "tag", Type: function.Text}, {Name: "text", Type: function.Text, Description: "the comment, at most 300 characters"}},
+		}, overFiles(func(c function.BuiltinCall) (string, []any) {
+			return `SELECT path, line, tag, text FROM (
+  SELECT f.path, c.start_line::BIGINT AS line, regexp_extract(c.text, '\b(TODO|FIXME|HACK|XXX)\b', 1) AS tag,
+    left(regexp_replace(trim(c.text), '` + emailPattern + `', '<email>', 'g'), 300) AS text
+  FROM f JOIN comments c ON c.blob_oid = f.oid
+  WHERE f.kind IN ('file', 'exec') AND NOT c.directive AND regexp_matches(c.text, '\b(TODO|FIXME|HACK|XXX)\b'))
+WHERE ? = 'any' OR tag = ? ORDER BY path, line LIMIT ` + limit(c), []any{c.Args["tag"], c.Args["tag"]}
+		})),
+		s.lake(function.Builtin{
+			Name: "parse_errors", Title: "Files that do not parse", Category: function.CategoryQuality,
+			Description: "Source files the parser reported syntax errors for, most errors first, with the first error.",
+			Tags:        []string{"syntax", "broken", "parse"},
+			Params:      []function.Param{pathParam, limitParam(100)},
+			Columns: []function.Col{{Name: "path", Type: function.Text}, {Name: "language", Type: function.Text},
+				{Name: "errors", Type: function.Int}, {Name: "error", Type: function.Text}},
+		}, overFiles(func(c function.BuiltinCall) (string, []any) {
+			// parse_status is by blob: every empty file shares one blob, so the row only
+			// counts for a path of the parser's language. The latest run decides, so a
+			// file a later run parsed is left out.
+			return `SELECT path, language, errors, error FROM (
+  SELECT f.path, p.language, p.status, p.errors::BIGINT AS errors, regexp_replace(coalesce(p.error, ''), '` + emailPattern + `', '<email>', 'g') AS error
+  FROM f JOIN file_versions v ON v.path = f.path AND v.blob_oid = f.oid AND v.mode = f.mode
+  JOIN parse_status p ON p.blob_oid = f.oid AND p.language = v.language
+  QUALIFY row_number() OVER (PARTITION BY f.path ORDER BY p.run_id DESC) = 1)
+WHERE status = 'syntax_error' ORDER BY errors DESC, path LIMIT ` + limit(c), nil
+		})),
+		s.lake(function.Builtin{
+			Name: "exported_api", Title: "Exported API", Category: function.CategoryQuality,
+			Description: "The exported functions, methods, types, constants and variables of parsed source, and whether each has a doc comment. documented=no lists the public API with no docs.",
+			Tags:        []string{"api", "docs", "undocumented", "symbols"},
+			Params: []function.Param{pathParam,
+				{Name: "documented", Type: function.ParamChoice, Default: "any", Choices: []string{"any", "yes", "no"}, Description: "only documented or undocumented ones"},
+				limitParam(500)},
+			Columns: []function.Col{{Name: "path", Type: function.Text}, {Name: "kind", Type: function.Text}, {Name: "name", Type: function.Text},
+				{Name: "container", Type: function.Text, Description: "the receiver of a method, the type of a field"},
+				{Name: "line", Type: function.Int}, {Name: "documented", Type: function.Bool}},
+		}, overFiles(func(c function.BuiltinCall) (string, []any) {
+			return `SELECT f.path, s.kind, s.name, s.container, s.start_line::BIGINT AS line, s.doc IS NOT NULL AS documented
+FROM f JOIN symbols s ON s.blob_oid = f.oid
+WHERE s.exported AND s.kind <> 'field' AND (? = 'any' OR (s.doc IS NOT NULL) = (? = 'yes'))
+ORDER BY f.path, s.start_line LIMIT ` + limit(c), []any{c.Args["documented"], c.Args["documented"]}
+		})),
+		s.lake(function.Builtin{
+			Name: "largest_functions", Title: "Longest functions", Category: function.CategoryQuality,
+			Description: "Functions and methods by their length in lines, longest first. Long functions are hard to review and test.",
+			Tags:        []string{"complexity", "size", "refactor"},
+			Params:      []function.Param{pathParam, limitParam(100)},
+			Columns: []function.Col{{Name: "path", Type: function.Text}, {Name: "name", Type: function.Text}, {Name: "container", Type: function.Text},
+				{Name: "line", Type: function.Int}, {Name: "lines", Type: function.Int}},
+		}, overFiles(func(c function.BuiltinCall) (string, []any) {
+			return `SELECT f.path, s.name, s.container, s.start_line::BIGINT AS line, (s.end_line - s.start_line + 1)::BIGINT AS lines
+FROM f JOIN symbols s ON s.blob_oid = f.oid WHERE s.kind IN ('function', 'method')
+ORDER BY lines DESC, f.path, line LIMIT ` + limit(c), nil
+		})),
+		s.lake(function.Builtin{
+			Name: "duplicate_functions", Title: "Duplicated functions", Category: function.CategoryQuality,
+			Description: "Functions and methods whose bodies are the same, whitespace aside, in more than one place. A bug fixed in one copy stays in the others.",
+			Tags:        []string{"duplicate", "copy-paste", "clone", "refactor"},
+			Params: []function.Param{pathParam, {Name: "min_lines", Type: function.ParamInt, Default: "5", Min: 1, Max: 10000,
+				Description: "the shortest body that counts"}, limitParam(100)},
+			Columns: []function.Col{{Name: "body_hash", Type: function.Text}, {Name: "copies", Type: function.Int}, {Name: "lines", Type: function.Int},
+				{Name: "places", Type: function.Text, Description: "path:line name of the first 20 copies"}},
+		}, overFiles(func(c function.BuiltinCall) (string, []any) {
+			return `SELECT s.body_hash, count(*) AS copies, max(s.end_line - s.start_line + 1)::BIGINT AS lines,
+  array_to_string(list(f.path || ':' || s.start_line || ' ' || s.name ORDER BY f.path, s.start_line)[1:20], ', ') AS places
+FROM f JOIN symbols s ON s.blob_oid = f.oid
+WHERE s.kind IN ('function', 'method') AND s.body_hash IS NOT NULL AND s.end_line - s.start_line + 1 >= ` + strconv.Itoa(c.Int("min_lines")) + `
+GROUP BY s.body_hash HAVING count(*) > 1 ORDER BY copies * lines DESC, s.body_hash LIMIT ` + limit(c), nil
+		})),
+
+		// Dependencies.
+		s.lake(function.Builtin{
+			Name: "top_imports", Title: "Most imported packages", Category: function.CategoryDependencies,
+			Description: "The packages parsed source imports, by how many files import each. stdlib tells the standard library (no dot in the first path element) from the rest.",
+			Tags:        []string{"imports", "packages", "third-party"},
+			Params: []function.Param{pathParam,
+				{Name: "scope", Type: function.ParamChoice, Default: "all", Choices: []string{"all", "external", "stdlib"}, Description: "which imports"},
+				limitParam(100)},
+			Columns: []function.Col{{Name: "import", Type: function.Text}, {Name: "stdlib", Type: function.Bool}, {Name: "files", Type: function.Int}},
+		}, overFiles(func(c function.BuiltinCall) (string, []any) {
+			return `SELECT import, stdlib, files FROM (
+  SELECT i.path AS import, NOT contains(split_part(i.path, '/', 1), '.') AS stdlib, count(DISTINCT f.path) AS files
+  FROM f JOIN imports i ON i.blob_oid = f.oid GROUP BY 1, 2)
+WHERE ? = 'all' OR stdlib = (? = 'stdlib') ORDER BY files DESC, import LIMIT ` + limit(c), []any{c.Args["scope"], c.Args["scope"]}
+		})),
+		s.lake(function.Builtin{
+			Name: "import_users", Title: "Who imports a package", Category: function.CategoryDependencies,
+			Description: "The files that import a package or one under it, such as crypto/md5, unsafe or a vulnerable module, with the line.",
+			Tags:        []string{"imports", "usage", "blast-radius", "security"},
+			Params: []function.Param{{Name: "import", Type: function.ParamString, Required: true, Description: "the import path"},
+				pathParam, limitParam(500)},
+			Columns: []function.Col{{Name: "path", Type: function.Text}, {Name: "import", Type: function.Text},
+				{Name: "alias", Type: function.Text}, {Name: "line", Type: function.Int}},
+		}, overFiles(func(c function.BuiltinCall) (string, []any) {
+			return `SELECT f.path, i.path AS import, i.alias, i.start_line::BIGINT AS line FROM f JOIN imports i ON i.blob_oid = f.oid
+WHERE i.path = ? OR starts_with(i.path, ? || '/') ORDER BY f.path, line LIMIT ` + limit(c), []any{c.Args["import"], c.Args["import"]}
+		})),
+		s.lake(function.Builtin{
+			Name: "submodules", Title: "Submodules", Category: function.CategoryDependencies, Pure: true,
+			Description: "The git submodules of the tree: the path, the commit it pins and the URL .gitmodules gives, with any user and password taken out.",
+			Tags:        []string{"gitlink", "vendored", "supply-chain"},
+			Params:      []function.Param{pathParam},
+			Columns: []function.Col{{Name: "path", Type: function.Text}, {Name: "commit_oid", Type: function.Text},
+				{Name: "url", Type: function.Text}, {Name: "branch", Type: function.Text}},
+		}, overFiles(func(function.BuiltinCall) (string, []any) {
+			return `SELECT DISTINCT ON (f.path) f.path, f.oid AS commit_oid, regexp_replace(m.url, '://[^/@]*@', '://') AS url, m.branch
+FROM f LEFT JOIN submodules m ON m.path = f.path
+  AND m.gitmodules_blob_oid IN (SELECT oid FROM f WHERE path = '.gitmodules')
+WHERE f.kind = 'gitlink' ORDER BY f.path`, nil
+		})),
+	}
+}
+
+// emailPattern matches an email address, for regexp_replace over a text that may hold one.
+const emailPattern = `[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`
+
+// pathParam is the directory or file a built-in reads under.
+var pathParam = function.Param{Name: "path", Type: function.ParamPath, Description: "a directory or file; empty is the whole tree"}
+
+// limitParam is the most rows a built-in answers, def by default.
+func limitParam(def int) function.Param {
+	return function.Param{Name: "limit", Type: function.ParamInt, Default: strconv.Itoa(def), Min: 1, Max: function.MaxBuiltinRows,
+		Description: "the most rows"}
+}
+
+// limit is the limit param as SQL. It is a checked int, so it is safe in the text.
+func limit(c function.BuiltinCall) string { return strconv.Itoa(c.Int("limit")) }
+
+// lakeQuery is the query of a built-in at a resolved commit.
+type lakeQuery func(ctx context.Context, r *query.Repo, commit git.OID, call function.BuiltinCall) (query.Named, error)
+
+// lake makes b run q: it holds the lake state, resolves the repository and the commit
+// (the head when the call names none), and answers the rows as Arrow. Releasing the
+// reader frees the query and the state.
+func (s *Server) lake(b function.Builtin, q lakeQuery) function.Builtin {
+	b.Run = func(ctx context.Context, call function.BuiltinCall) (_ array.RecordReader, err error) {
+		st, release, err := s.acquire(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer func() {
+			if err != nil {
+				release()
+			}
+		}()
+		r, err := st.repo(call.Repository)
+		if err != nil {
+			return nil, err
+		}
+		c, err := r.At(ctx, call.Commit, "commit")
+		if err != nil {
+			return nil, grpcError(err)
+		}
+		n, err := q(ctx, r, c, call)
+		if err != nil {
+			return nil, grpcError(err)
+		}
+		rr, err := r.Arrow(ctx, n)
+		if err != nil {
+			n.Release()
+			return nil, s.queryError(ctx, err)
+		}
+		return &heldReader{RecordReader: rr, done: func() { n.Release(); release() }}, nil
+	}
+	return b
+}
+
+// overStats is a query over StatsQuery at the path param, as the table s.
+func overStats(sel func(function.BuiltinCall) (string, []any)) lakeQuery {
+	return func(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall) (query.Named, error) {
+		n, err := r.StatsQuery(ctx, c, call.Args["path"])
+		if err != nil {
+			return query.Named{}, err
+		}
+		sql, args := sel(call)
+		return with("s", n, sql, args), nil
+	}
+}
+
+// overFiles is a query over the files of the tree (path, kind, mode, oid) under the path
+// param, as the table f.
+func overFiles(sel func(function.BuiltinCall) (string, []any)) lakeQuery {
+	return func(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall) (query.Named, error) {
+		n, err := r.FindQuery(ctx, c, "")
+		if err != nil {
+			return query.Named{}, err
+		}
+		p := call.Args["path"]
+		n.SQL = `SELECT * FROM (` + n.SQL + `) WHERE ? = '' OR path = ? OR starts_with(path, ? || '/')`
+		n.Args = append(n.Args, p, p, p)
+		sql, args := sel(call)
+		return with("f", n, sql, args), nil
+	}
+}
+
+// with puts n as the table name in front of the query sel and its args.
+func with(name string, n query.Named, sel string, args []any) query.Named {
+	n.SQL = "WITH " + name + " AS (" + n.SQL + ")\n" + sel
+	n.Args = append(n.Args, args...)
+	return n
+}
+
+// securityFixes is the description of a fix-commit built-in.
+func securityFixes(name, title, desc string, kevOnly bool) function.Builtin {
+	params := []function.Param{{Name: "severity", Type: function.ParamChoice, Default: "any",
+		Choices: []string{"any", "low", "medium", "high", "critical"}, Description: "the lowest severity"}}
+	if !kevOnly {
+		params = append(params, function.Param{Name: "kev", Type: function.ParamChoice, Default: "any", Choices: []string{"any", "only"},
+			Description: "only known-exploited ones"})
+	}
+	tags := []string{"cve", "advisory", "osv", "kev", "epss", "patch"}
+	if kevOnly {
+		tags = append(tags, "exploited", "cisa")
+	}
+	return function.Builtin{
+		Name: name, Title: title, Description: desc, Category: function.CategorySecurity, Tags: tags,
+		Params: append(params, limitParam(200)),
+		Columns: []function.Col{{Name: "commit_oid", Type: function.Text}, {Name: "advisory_id", Type: function.Text},
+			{Name: "cve", Type: function.Text}, {Name: "severity", Type: function.Text},
+			{Name: "score", Type: function.Float, Description: "CVSS base score"},
+			{Name: "kev", Type: function.Bool, Description: "on the CISA KEV list"},
+			{Name: "epss", Type: function.Float, Description: "chance of exploitation in the next 30 days"},
+			{Name: "summary", Type: function.Text}, {Name: "author_time", Type: function.Int, Description: "Unix seconds"},
+			{Name: "subject", Type: function.Text, Description: "the first line of the commit message"}},
+	}
+}
+
+// fixCommits joins the fix commits advisories name (whole or abbreviated ids) with the
+// commits the repository reaches.
+func fixCommits(kevOnly bool) lakeQuery {
+	return func(_ context.Context, r *query.Repo, _ git.OID, c function.BuiltinCall) (query.Named, error) {
+		kev := c.Args["kev"]
+		if kevOnly {
+			kev = "only"
+		}
+		return query.Named{SQL: `WITH x AS (
+  SELECT DISTINCT advisory_id, lower(commit) AS commit FROM advisory_refs WHERE commit IS NOT NULL AND length(commit) >= 7),
+rc AS (SELECT commit_oid FROM repo_commits WHERE repo_id = ?),
+a AS (` + advisoryRanked + `)
+SELECT rc.commit_oid, a.advisory_id, a.cve, a.severity, a.score, a.kev, a.epss, a.summary, c.author_ts AS author_time,
+  split_part(coalesce(c.message, ''), chr(10), 1) AS subject
+FROM x JOIN rc ON left(rc.commit_oid, 7) = left(x.commit, 7) AND starts_with(rc.commit_oid, x.commit)
+JOIN a ON a.advisory_id = x.advisory_id
+LEFT JOIN commits c ON c.commit_oid = rc.commit_oid
+WHERE a.withdrawn_ts IS NULL AND a.rank >= ? AND (? <> 'only' OR a.kev)
+QUALIFY row_number() OVER (PARTITION BY rc.commit_oid, a.advisory_id ORDER BY c.author_ts) = 1
+ORDER BY a.kev DESC, a.score DESC NULLS LAST, a.epss DESC NULLS LAST, rc.commit_oid LIMIT ` + limit(c),
+			Args: []any{r.Row.RepoID, severityRank(c.Args["severity"]), kev}, Release: func() {}}, nil
+	}
+}
+
+// advisoryRanked is the advisories with their KEV flag, EPSS and a rank of the severity.
+const advisoryRanked = `SELECT a.advisory_id, a.cve, a.severity, a.score, a.summary, a.withdrawn_ts,
+  k.cve IS NOT NULL AS kev, e.epss,
+  CASE a.severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END AS rank
+FROM advisories a LEFT JOIN (SELECT DISTINCT cve FROM kev) k ON k.cve = a.cve LEFT JOIN epss e ON e.cve = a.cve`
+
+// severityRank is the rank of the lowest severity a call asks for; any is 0.
+func severityRank(s string) int {
+	switch s {
+	case "critical":
+		return 4
+	case "high":
+		return 3
+	case "medium":
+		return 2
+	case "low":
+		return 1
+	}
+	return 0
+}

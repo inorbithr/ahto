@@ -24,7 +24,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file ahto/function/v1/service.proto.
  */
 export const file_ahto_function_v1_service: GenFile = /*@__PURE__*/
-  fileDesc("Ch5haHRvL2Z1bmN0aW9uL3YxL3NlcnZpY2UucHJvdG8SEGFodG8uZnVuY3Rpb24udjEiyAMKDEZ1bmN0aW9uSW5mbxIMCgRuYW1lGAEgASgJEg8KB3ZlcnNpb24YAiABKAkSKgoHdHJpZ2dlchgDIAEoDjIZLmFodG8uZnVuY3Rpb24udjEuVHJpZ2dlchIVCg1pbnB1dF9jb2x1bW5zGAQgAygJEhcKD21hdGNoX2xhbmd1YWdlcxgFIAMoCRITCgttYXRjaF9wYXRocxgGIAMoCRIXCg9tYXRjaF9tYXhfYnl0ZXMYByABKAMSFAoMb3V0cHV0X3RhYmxlGAggASgJEjYKDm91dHB1dF9jb2x1bW5zGAkgAygLMh4uYWh0by5mdW5jdGlvbi52MS5PdXRwdXRDb2x1bW4SDgoGZ3JhbnRzGAogAygJEhQKDG1lbW9yeV9ieXRlcxgLIAEoAxITCgtkZWFkbGluZV9tcxgMIAEoAxISCgpiYXRjaF9yb3dzGA0gASgFEhQKDG1vZHVsZV9ieXRlcxgOIAEoAxIsCghhZGRlZF9hdBgPIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoGaW5wdXRzGBAgAygLMh4uYWh0by5mdW5jdGlvbi52MS5PdXRwdXRDb2x1bW4iSAoMT3V0cHV0Q29sdW1uEgwKBG5hbWUYASABKAkSKgoEdHlwZRgCIAEoDjIcLmFodG8uZnVuY3Rpb24udjEuQ29sdW1uVHlwZSINCgtMaXN0UmVxdWVzdCJBCgxMaXN0UmVzcG9uc2USMQoJZnVuY3Rpb25zGAEgAygLMh4uYWh0by5mdW5jdGlvbi52MS5GdW5jdGlvbkluZm8iGgoKR2V0UmVxdWVzdBIMCgRuYW1lGAEgASgJIj8KC0dldFJlc3BvbnNlEjAKCGZ1bmN0aW9uGAEgASgLMh4uYWh0by5mdW5jdGlvbi52MS5GdW5jdGlvbkluZm8iKgoGVXBsb2FkEhAKCG1hbmlmZXN0GAEgASgMEg4KBm1vZHVsZRgCIAEoDCJlCgpBZGRSZXF1ZXN0EhAKBmZvbGRlchgBIAEoCUgAEioKBnVwbG9hZBgCIAEoCzIYLmFodG8uZnVuY3Rpb24udjEuVXBsb2FkSAASDwoHcmVwbGFjZRgDIAEoCEIICgZzb3VyY2UiUQoLQWRkUmVzcG9uc2USMAoIZnVuY3Rpb24YASABKAsyHi5haHRvLmZ1bmN0aW9uLnYxLkZ1bmN0aW9uSW5mbxIQCghyZXBsYWNlZBgCIAEoCCIdCg1SZW1vdmVSZXF1ZXN0EgwKBG5hbWUYASABKAkiEAoOUmVtb3ZlUmVzcG9uc2Ui3QEKC0NhbGxSZXF1ZXN0EgwKBG5hbWUYASABKAkSEgoKcmVwb3NpdG9yeRgCIAEoCRISCgpjb21taXRfb2lkGAMgASgJEjUKBGFyZ3MYBCADKAsyJy5haHRvLmZ1bmN0aW9uLnYxLkNhbGxSZXF1ZXN0LkFyZ3NFbnRyeRIlCgRyb3dzGAUgASgLMhcuYWh0by5mdW5jdGlvbi52MS5CYXRjaBINCgVpbnB1dBgGIAEoDBorCglBcmdzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASKnAQoMQ2FsbFJlc3BvbnNlEiUKBHJvd3MYASABKAsyFy5haHRvLmZ1bmN0aW9uLnYxLkJhdGNoEgwKBGxvZ3MYAiADKAkSJgoFZXJyb3IYAyABKAsyFy5haHRvLmZ1bmN0aW9uLnYxLkVycm9yEg4KBmNhY2hlZBgEIAEoCBIqCgNydW4YBSABKAsyHS5haHRvLmZ1bmN0aW9uLnYxLkZ1bmN0aW9uUnVuIo4CCgtGdW5jdGlvblJ1bhIKCgJpZBgBIAEoCRIQCghmdW5jdGlvbhgCIAEoCRIPCgd2ZXJzaW9uGAMgASgJEg4KBnN0YXR1cxgEIAEoCRImCgVlcnJvchgFIAEoCzIXLmFodG8uZnVuY3Rpb24udjEuRXJyb3ISDAoEbG9ncxgGIAMoCRIPCgdyb3dzX2luGAcgASgDEhAKCHJvd3Nfb3V0GAggASgDEg4KBmNhY2hlZBgJIAEoCBIuCgpzdGFydGVkX2F0GAogASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgtkdXJhdGlvbl9tcxgLIAEoAxISCgpyZXBvc2l0b3J5GAwgASgJIh8KD0xpc3RSdW5zUmVxdWVzdBIMCgRuYW1lGAEgASgJIj8KEExpc3RSdW5zUmVzcG9uc2USKwoEcnVucxgBIAMoCzIdLmFodG8uZnVuY3Rpb24udjEuRnVuY3Rpb25SdW4iIAoQV2F0Y2hSdW5zUmVxdWVzdBIMCgRuYW1lGAEgASgJIk8KEVdhdGNoUnVuc1Jlc3BvbnNlEg0KBXJlc2V0GAEgASgIEisKBHJ1bnMYAiADKAsyHS5haHRvLmZ1bmN0aW9uLnYxLkZ1bmN0aW9uUnVuIikKDUdldFJ1blJlcXVlc3QSDAoEbmFtZRgBIAEoCRIKCgJpZBgCIAEoCSI8Cg5HZXRSdW5SZXNwb25zZRIqCgNydW4YASABKAsyHS5haHRvLmZ1bmN0aW9uLnYxLkZ1bmN0aW9uUnVuMvMGCg9GdW5jdGlvblNlcnZpY2USXAoETGlzdBIdLmFodG8uZnVuY3Rpb24udjEuTGlzdFJlcXVlc3QaHi5haHRvLmZ1bmN0aW9uLnYxLkxpc3RSZXNwb25zZSIVgtPkkwIPEg0vdjEvZnVuY3Rpb25zEmAKA0dldBIcLmFodG8uZnVuY3Rpb24udjEuR2V0UmVxdWVzdBodLmFodG8uZnVuY3Rpb24udjEuR2V0UmVzcG9uc2UiHILT5JMCFhIUL3YxL2Z1bmN0aW9ucy97bmFtZX0SXAoDQWRkEhwuYWh0by5mdW5jdGlvbi52MS5BZGRSZXF1ZXN0Gh0uYWh0by5mdW5jdGlvbi52MS5BZGRSZXNwb25zZSIYgtPkkwISOgEqIg0vdjEvZnVuY3Rpb25zEmkKBlJlbW92ZRIfLmFodG8uZnVuY3Rpb24udjEuUmVtb3ZlUmVxdWVzdBogLmFodG8uZnVuY3Rpb24udjEuUmVtb3ZlUmVzcG9uc2UiHILT5JMCFioUL3YxL2Z1bmN0aW9ucy97bmFtZX0SawoEQ2FsbBIdLmFodG8uZnVuY3Rpb24udjEuQ2FsbFJlcXVlc3QaHi5haHRvLmZ1bmN0aW9uLnYxLkNhbGxSZXNwb25zZSIkgtPkkwIeOgEqIhkvdjEvZnVuY3Rpb25zL3tuYW1lfS9jYWxsEnQKCExpc3RSdW5zEiEuYWh0by5mdW5jdGlvbi52MS5MaXN0UnVuc1JlcXVlc3QaIi5haHRvLmZ1bmN0aW9uLnYxLkxpc3RSdW5zUmVzcG9uc2UiIYLT5JMCGxIZL3YxL2Z1bmN0aW9ucy97bmFtZX0vcnVucxJ/CglXYXRjaFJ1bnMSIi5haHRvLmZ1bmN0aW9uLnYxLldhdGNoUnVuc1JlcXVlc3QaIy5haHRvLmZ1bmN0aW9uLnYxLldhdGNoUnVuc1Jlc3BvbnNlIieC0+STAiESHy92MS9mdW5jdGlvbnMve25hbWV9L3J1bnMvd2F0Y2gwARJzCgZHZXRSdW4SHy5haHRvLmZ1bmN0aW9uLnYxLkdldFJ1blJlcXVlc3QaIC5haHRvLmZ1bmN0aW9uLnYxLkdldFJ1blJlc3BvbnNlIiaC0+STAiASHi92MS9mdW5jdGlvbnMve25hbWV9L3J1bnMve2lkfUI5WjdnaXRodWIuY29tLzB4MTkvYWh0by9zcmMvcGIvYWh0by9mdW5jdGlvbi92MTtmdW5jdGlvbnYxYgZwcm90bzM", [file_ahto_function_v1_function, file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("Ch5haHRvL2Z1bmN0aW9uL3YxL3NlcnZpY2UucHJvdG8SEGFodG8uZnVuY3Rpb24udjEiwwQKDEZ1bmN0aW9uSW5mbxIMCgRuYW1lGAEgASgJEg8KB3ZlcnNpb24YAiABKAkSKgoHdHJpZ2dlchgDIAEoDjIZLmFodG8uZnVuY3Rpb24udjEuVHJpZ2dlchIVCg1pbnB1dF9jb2x1bW5zGAQgAygJEhcKD21hdGNoX2xhbmd1YWdlcxgFIAMoCRITCgttYXRjaF9wYXRocxgGIAMoCRIXCg9tYXRjaF9tYXhfYnl0ZXMYByABKAMSFAoMb3V0cHV0X3RhYmxlGAggASgJEjYKDm91dHB1dF9jb2x1bW5zGAkgAygLMh4uYWh0by5mdW5jdGlvbi52MS5PdXRwdXRDb2x1bW4SDgoGZ3JhbnRzGAogAygJEhQKDG1lbW9yeV9ieXRlcxgLIAEoAxITCgtkZWFkbGluZV9tcxgMIAEoAxISCgpiYXRjaF9yb3dzGA0gASgFEhQKDG1vZHVsZV9ieXRlcxgOIAEoAxIsCghhZGRlZF9hdBgPIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoGaW5wdXRzGBAgAygLMh4uYWh0by5mdW5jdGlvbi52MS5PdXRwdXRDb2x1bW4SDAoEa2luZBgRIAEoCRIQCghjYXRlZ29yeRgSIAEoCRIMCgR0YWdzGBMgAygJEg0KBXRpdGxlGBQgASgJEhMKC2Rlc2NyaXB0aW9uGBUgASgJEicKBnBhcmFtcxgWIAMoCzIXLmFodG8uZnVuY3Rpb24udjEuUGFyYW0ibAoFUGFyYW0SDAoEbmFtZRgBIAEoCRIMCgR0eXBlGAIgASgJEhMKC2Rlc2NyaXB0aW9uGAMgASgJEg8KB2RlZmF1bHQYBCABKAkSEAoIcmVxdWlyZWQYBSABKAgSDwoHY2hvaWNlcxgGIAMoCSJdCgxPdXRwdXRDb2x1bW4SDAoEbmFtZRgBIAEoCRIqCgR0eXBlGAIgASgOMhwuYWh0by5mdW5jdGlvbi52MS5Db2x1bW5UeXBlEhMKC2Rlc2NyaXB0aW9uGAMgASgJIkkKC0xpc3RSZXF1ZXN0Eg0KBXF1ZXJ5GAEgASgJEhAKCGNhdGVnb3J5GAIgASgJEgwKBGtpbmQYAyABKAkSCwoDdGFnGAQgASgJImoKDExpc3RSZXNwb25zZRIxCglmdW5jdGlvbnMYASADKAsyHi5haHRvLmZ1bmN0aW9uLnYxLkZ1bmN0aW9uSW5mbxInCgZmYWNldHMYAiADKAsyFy5haHRvLmZ1bmN0aW9uLnYxLkZhY2V0IjQKBUZhY2V0Eg0KBWZpZWxkGAEgASgJEg0KBXZhbHVlGAIgASgJEg0KBWNvdW50GAMgASgFIhoKCkdldFJlcXVlc3QSDAoEbmFtZRgBIAEoCSI/CgtHZXRSZXNwb25zZRIwCghmdW5jdGlvbhgBIAEoCzIeLmFodG8uZnVuY3Rpb24udjEuRnVuY3Rpb25JbmZvIioKBlVwbG9hZBIQCghtYW5pZmVzdBgBIAEoDBIOCgZtb2R1bGUYAiABKAwiZQoKQWRkUmVxdWVzdBIQCgZmb2xkZXIYASABKAlIABIqCgZ1cGxvYWQYAiABKAsyGC5haHRvLmZ1bmN0aW9uLnYxLlVwbG9hZEgAEg8KB3JlcGxhY2UYAyABKAhCCAoGc291cmNlIlEKC0FkZFJlc3BvbnNlEjAKCGZ1bmN0aW9uGAEgASgLMh4uYWh0by5mdW5jdGlvbi52MS5GdW5jdGlvbkluZm8SEAoIcmVwbGFjZWQYAiABKAgiHQoNUmVtb3ZlUmVxdWVzdBIMCgRuYW1lGAEgASgJIhAKDlJlbW92ZVJlc3BvbnNlIt0BCgtDYWxsUmVxdWVzdBIMCgRuYW1lGAEgASgJEhIKCnJlcG9zaXRvcnkYAiABKAkSEgoKY29tbWl0X29pZBgDIAEoCRI1CgRhcmdzGAQgAygLMicuYWh0by5mdW5jdGlvbi52MS5DYWxsUmVxdWVzdC5BcmdzRW50cnkSJQoEcm93cxgFIAEoCzIXLmFodG8uZnVuY3Rpb24udjEuQmF0Y2gSDQoFaW5wdXQYBiABKAwaKwoJQXJnc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEipwEKDENhbGxSZXNwb25zZRIlCgRyb3dzGAEgASgLMhcuYWh0by5mdW5jdGlvbi52MS5CYXRjaBIMCgRsb2dzGAIgAygJEiYKBWVycm9yGAMgASgLMhcuYWh0by5mdW5jdGlvbi52MS5FcnJvchIOCgZjYWNoZWQYBCABKAgSKgoDcnVuGAUgASgLMh0uYWh0by5mdW5jdGlvbi52MS5GdW5jdGlvblJ1biKOAgoLRnVuY3Rpb25SdW4SCgoCaWQYASABKAkSEAoIZnVuY3Rpb24YAiABKAkSDwoHdmVyc2lvbhgDIAEoCRIOCgZzdGF0dXMYBCABKAkSJgoFZXJyb3IYBSABKAsyFy5haHRvLmZ1bmN0aW9uLnYxLkVycm9yEgwKBGxvZ3MYBiADKAkSDwoHcm93c19pbhgHIAEoAxIQCghyb3dzX291dBgIIAEoAxIOCgZjYWNoZWQYCSABKAgSLgoKc3RhcnRlZF9hdBgKIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEwoLZHVyYXRpb25fbXMYCyABKAMSEgoKcmVwb3NpdG9yeRgMIAEoCSIfCg9MaXN0UnVuc1JlcXVlc3QSDAoEbmFtZRgBIAEoCSI/ChBMaXN0UnVuc1Jlc3BvbnNlEisKBHJ1bnMYASADKAsyHS5haHRvLmZ1bmN0aW9uLnYxLkZ1bmN0aW9uUnVuIiAKEFdhdGNoUnVuc1JlcXVlc3QSDAoEbmFtZRgBIAEoCSJPChFXYXRjaFJ1bnNSZXNwb25zZRINCgVyZXNldBgBIAEoCBIrCgRydW5zGAIgAygLMh0uYWh0by5mdW5jdGlvbi52MS5GdW5jdGlvblJ1biIpCg1HZXRSdW5SZXF1ZXN0EgwKBG5hbWUYASABKAkSCgoCaWQYAiABKAkiPAoOR2V0UnVuUmVzcG9uc2USKgoDcnVuGAEgASgLMh0uYWh0by5mdW5jdGlvbi52MS5GdW5jdGlvblJ1bjLzBgoPRnVuY3Rpb25TZXJ2aWNlElwKBExpc3QSHS5haHRvLmZ1bmN0aW9uLnYxLkxpc3RSZXF1ZXN0Gh4uYWh0by5mdW5jdGlvbi52MS5MaXN0UmVzcG9uc2UiFYLT5JMCDxINL3YxL2Z1bmN0aW9ucxJgCgNHZXQSHC5haHRvLmZ1bmN0aW9uLnYxLkdldFJlcXVlc3QaHS5haHRvLmZ1bmN0aW9uLnYxLkdldFJlc3BvbnNlIhyC0+STAhYSFC92MS9mdW5jdGlvbnMve25hbWV9ElwKA0FkZBIcLmFodG8uZnVuY3Rpb24udjEuQWRkUmVxdWVzdBodLmFodG8uZnVuY3Rpb24udjEuQWRkUmVzcG9uc2UiGILT5JMCEjoBKiINL3YxL2Z1bmN0aW9ucxJpCgZSZW1vdmUSHy5haHRvLmZ1bmN0aW9uLnYxLlJlbW92ZVJlcXVlc3QaIC5haHRvLmZ1bmN0aW9uLnYxLlJlbW92ZVJlc3BvbnNlIhyC0+STAhYqFC92MS9mdW5jdGlvbnMve25hbWV9EmsKBENhbGwSHS5haHRvLmZ1bmN0aW9uLnYxLkNhbGxSZXF1ZXN0Gh4uYWh0by5mdW5jdGlvbi52MS5DYWxsUmVzcG9uc2UiJILT5JMCHjoBKiIZL3YxL2Z1bmN0aW9ucy97bmFtZX0vY2FsbBJ0CghMaXN0UnVucxIhLmFodG8uZnVuY3Rpb24udjEuTGlzdFJ1bnNSZXF1ZXN0GiIuYWh0by5mdW5jdGlvbi52MS5MaXN0UnVuc1Jlc3BvbnNlIiGC0+STAhsSGS92MS9mdW5jdGlvbnMve25hbWV9L3J1bnMSfwoJV2F0Y2hSdW5zEiIuYWh0by5mdW5jdGlvbi52MS5XYXRjaFJ1bnNSZXF1ZXN0GiMuYWh0by5mdW5jdGlvbi52MS5XYXRjaFJ1bnNSZXNwb25zZSIngtPkkwIhEh8vdjEvZnVuY3Rpb25zL3tuYW1lfS9ydW5zL3dhdGNoMAEScwoGR2V0UnVuEh8uYWh0by5mdW5jdGlvbi52MS5HZXRSdW5SZXF1ZXN0GiAuYWh0by5mdW5jdGlvbi52MS5HZXRSdW5SZXNwb25zZSImgtPkkwIgEh4vdjEvZnVuY3Rpb25zL3tuYW1lfS9ydW5zL3tpZH1COVo3Z2l0aHViLmNvbS8weDE5L2FodG8vc3JjL3BiL2FodG8vZnVuY3Rpb24vdjE7ZnVuY3Rpb252MWIGcHJvdG8z", [file_ahto_function_v1_function, file_google_api_annotations, file_google_protobuf_timestamp]);
 
 /**
  * FunctionInfo is a function the server keeps, as its manifest says.
@@ -138,6 +138,49 @@ export type FunctionInfo = Message<"ahto.function.v1.FunctionInfo"> & {
    * @generated from field: repeated ahto.function.v1.OutputColumn inputs = 16;
    */
   inputs: OutputColumn[];
+
+  /**
+   * "wasm" for a module someone added, "builtin" for one the server ships. A built-in
+   * reads the lake itself: a Call gives it the repository, the commit and args, never
+   * rows. It cannot be removed or replaced.
+   *
+   * @generated from field: string kind = 17;
+   */
+  kind: string;
+
+  /**
+   * The group it belongs to: "observability", "security", "quality", "dependencies"
+   * or "history". Empty for a wasm function.
+   *
+   * @generated from field: string category = 18;
+   */
+  category: string;
+
+  /**
+   * Words a search matches, like "kev" or "ownership".
+   *
+   * @generated from field: repeated string tags = 19;
+   */
+  tags: string[];
+
+  /**
+   * A short title and a sentence or two on what it answers.
+   *
+   * @generated from field: string title = 20;
+   */
+  title: string;
+
+  /**
+   * @generated from field: string description = 21;
+   */
+  description: string;
+
+  /**
+   * The args a Call takes, in order.
+   *
+   * @generated from field: repeated ahto.function.v1.Param params = 22;
+   */
+  params: Param[];
 };
 
 /**
@@ -146,6 +189,56 @@ export type FunctionInfo = Message<"ahto.function.v1.FunctionInfo"> & {
  */
 export const FunctionInfoSchema: GenMessage<FunctionInfo> = /*@__PURE__*/
   messageDesc(file_ahto_function_v1_service, 0);
+
+/**
+ * Param is one named argument of a function.
+ *
+ * @generated from message ahto.function.v1.Param
+ */
+export type Param = Message<"ahto.function.v1.Param"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * "string", "int", "path" or "choice".
+   *
+   * @generated from field: string type = 2;
+   */
+  type: string;
+
+  /**
+   * @generated from field: string description = 3;
+   */
+  description: string;
+
+  /**
+   * The value used when the Call leaves it out.
+   *
+   * @generated from field: string default = 4;
+   */
+  default: string;
+
+  /**
+   * @generated from field: bool required = 5;
+   */
+  required: boolean;
+
+  /**
+   * The values a choice takes.
+   *
+   * @generated from field: repeated string choices = 6;
+   */
+  choices: string[];
+};
+
+/**
+ * Describes the message ahto.function.v1.Param.
+ * Use `create(ParamSchema)` to create a new message.
+ */
+export const ParamSchema: GenMessage<Param> = /*@__PURE__*/
+  messageDesc(file_ahto_function_v1_service, 1);
 
 /**
  * OutputColumn is a named, typed column: one a function writes, or one it reads
@@ -163,6 +256,13 @@ export type OutputColumn = Message<"ahto.function.v1.OutputColumn"> & {
    * @generated from field: ahto.function.v1.ColumnType type = 2;
    */
   type: ColumnType;
+
+  /**
+   * What the column holds, for a built-in.
+   *
+   * @generated from field: string description = 3;
+   */
+  description: string;
 };
 
 /**
@@ -170,14 +270,42 @@ export type OutputColumn = Message<"ahto.function.v1.OutputColumn"> & {
  * Use `create(OutputColumnSchema)` to create a new message.
  */
 export const OutputColumnSchema: GenMessage<OutputColumn> = /*@__PURE__*/
-  messageDesc(file_ahto_function_v1_service, 1);
+  messageDesc(file_ahto_function_v1_service, 2);
 
 /**
- * ListRequest is the input of List.
+ * ListRequest is the input of List. Every filter is optional; they combine with AND.
  *
  * @generated from message ahto.function.v1.ListRequest
  */
 export type ListRequest = Message<"ahto.function.v1.ListRequest"> & {
+  /**
+   * Words matched without case against the name, title, description, category and
+   * tags. Every word must match.
+   *
+   * @generated from field: string query = 1;
+   */
+  query: string;
+
+  /**
+   * Only this category.
+   *
+   * @generated from field: string category = 2;
+   */
+  category: string;
+
+  /**
+   * Only "wasm" or "builtin".
+   *
+   * @generated from field: string kind = 3;
+   */
+  kind: string;
+
+  /**
+   * Only functions with this tag.
+   *
+   * @generated from field: string tag = 4;
+   */
+  tag: string;
 };
 
 /**
@@ -185,7 +313,7 @@ export type ListRequest = Message<"ahto.function.v1.ListRequest"> & {
  * Use `create(ListRequestSchema)` to create a new message.
  */
 export const ListRequestSchema: GenMessage<ListRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_function_v1_service, 2);
+  messageDesc(file_ahto_function_v1_service, 3);
 
 /**
  * ListResponse is the output of List.
@@ -197,6 +325,14 @@ export type ListResponse = Message<"ahto.function.v1.ListResponse"> & {
    * @generated from field: repeated ahto.function.v1.FunctionInfo functions = 1;
    */
   functions: FunctionInfo[];
+
+  /**
+   * The counts per category, kind and tag over the functions the query matches, before
+   * the category, kind and tag filters, so a client can draw its filter chips.
+   *
+   * @generated from field: repeated ahto.function.v1.Facet facets = 2;
+   */
+  facets: Facet[];
 };
 
 /**
@@ -204,7 +340,38 @@ export type ListResponse = Message<"ahto.function.v1.ListResponse"> & {
  * Use `create(ListResponseSchema)` to create a new message.
  */
 export const ListResponseSchema: GenMessage<ListResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_function_v1_service, 3);
+  messageDesc(file_ahto_function_v1_service, 4);
+
+/**
+ * Facet is how many functions have one value of one field.
+ *
+ * @generated from message ahto.function.v1.Facet
+ */
+export type Facet = Message<"ahto.function.v1.Facet"> & {
+  /**
+   * "category", "kind" or "tag".
+   *
+   * @generated from field: string field = 1;
+   */
+  field: string;
+
+  /**
+   * @generated from field: string value = 2;
+   */
+  value: string;
+
+  /**
+   * @generated from field: int32 count = 3;
+   */
+  count: number;
+};
+
+/**
+ * Describes the message ahto.function.v1.Facet.
+ * Use `create(FacetSchema)` to create a new message.
+ */
+export const FacetSchema: GenMessage<Facet> = /*@__PURE__*/
+  messageDesc(file_ahto_function_v1_service, 5);
 
 /**
  * GetRequest is the input of Get.
@@ -223,7 +390,7 @@ export type GetRequest = Message<"ahto.function.v1.GetRequest"> & {
  * Use `create(GetRequestSchema)` to create a new message.
  */
 export const GetRequestSchema: GenMessage<GetRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_function_v1_service, 4);
+  messageDesc(file_ahto_function_v1_service, 6);
 
 /**
  * GetResponse is the output of Get.
@@ -242,7 +409,7 @@ export type GetResponse = Message<"ahto.function.v1.GetResponse"> & {
  * Use `create(GetResponseSchema)` to create a new message.
  */
 export const GetResponseSchema: GenMessage<GetResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_function_v1_service, 5);
+  messageDesc(file_ahto_function_v1_service, 7);
 
 /**
  * Upload is a function sent in the request.
@@ -270,7 +437,7 @@ export type Upload = Message<"ahto.function.v1.Upload"> & {
  * Use `create(UploadSchema)` to create a new message.
  */
 export const UploadSchema: GenMessage<Upload> = /*@__PURE__*/
-  messageDesc(file_ahto_function_v1_service, 6);
+  messageDesc(file_ahto_function_v1_service, 8);
 
 /**
  * AddRequest is the input of Add.
@@ -314,7 +481,7 @@ export type AddRequest = Message<"ahto.function.v1.AddRequest"> & {
  * Use `create(AddRequestSchema)` to create a new message.
  */
 export const AddRequestSchema: GenMessage<AddRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_function_v1_service, 7);
+  messageDesc(file_ahto_function_v1_service, 9);
 
 /**
  * AddResponse is the output of Add.
@@ -340,7 +507,7 @@ export type AddResponse = Message<"ahto.function.v1.AddResponse"> & {
  * Use `create(AddResponseSchema)` to create a new message.
  */
 export const AddResponseSchema: GenMessage<AddResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_function_v1_service, 8);
+  messageDesc(file_ahto_function_v1_service, 10);
 
 /**
  * RemoveRequest is the input of Remove.
@@ -359,7 +526,7 @@ export type RemoveRequest = Message<"ahto.function.v1.RemoveRequest"> & {
  * Use `create(RemoveRequestSchema)` to create a new message.
  */
 export const RemoveRequestSchema: GenMessage<RemoveRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_function_v1_service, 9);
+  messageDesc(file_ahto_function_v1_service, 11);
 
 /**
  * RemoveResponse is the output of Remove.
@@ -374,7 +541,7 @@ export type RemoveResponse = Message<"ahto.function.v1.RemoveResponse"> & {
  * Use `create(RemoveResponseSchema)` to create a new message.
  */
 export const RemoveResponseSchema: GenMessage<RemoveResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_function_v1_service, 10);
+  messageDesc(file_ahto_function_v1_service, 12);
 
 /**
  * CallRequest is the input of Call.
@@ -428,7 +595,7 @@ export type CallRequest = Message<"ahto.function.v1.CallRequest"> & {
  * Use `create(CallRequestSchema)` to create a new message.
  */
 export const CallRequestSchema: GenMessage<CallRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_function_v1_service, 11);
+  messageDesc(file_ahto_function_v1_service, 13);
 
 /**
  * CallResponse is the output of Call.
@@ -477,7 +644,7 @@ export type CallResponse = Message<"ahto.function.v1.CallResponse"> & {
  * Use `create(CallResponseSchema)` to create a new message.
  */
 export const CallResponseSchema: GenMessage<CallResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_function_v1_service, 12);
+  messageDesc(file_ahto_function_v1_service, 14);
 
 /**
  * FunctionRun is one call of a function, kept in memory for the last runs.
@@ -557,7 +724,7 @@ export type FunctionRun = Message<"ahto.function.v1.FunctionRun"> & {
  * Use `create(FunctionRunSchema)` to create a new message.
  */
 export const FunctionRunSchema: GenMessage<FunctionRun> = /*@__PURE__*/
-  messageDesc(file_ahto_function_v1_service, 13);
+  messageDesc(file_ahto_function_v1_service, 15);
 
 /**
  * ListRunsRequest is the input of ListRuns.
@@ -576,7 +743,7 @@ export type ListRunsRequest = Message<"ahto.function.v1.ListRunsRequest"> & {
  * Use `create(ListRunsRequestSchema)` to create a new message.
  */
 export const ListRunsRequestSchema: GenMessage<ListRunsRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_function_v1_service, 14);
+  messageDesc(file_ahto_function_v1_service, 16);
 
 /**
  * ListRunsResponse is the output of ListRuns.
@@ -595,7 +762,7 @@ export type ListRunsResponse = Message<"ahto.function.v1.ListRunsResponse"> & {
  * Use `create(ListRunsResponseSchema)` to create a new message.
  */
 export const ListRunsResponseSchema: GenMessage<ListRunsResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_function_v1_service, 15);
+  messageDesc(file_ahto_function_v1_service, 17);
 
 /**
  * WatchRunsRequest is the input of WatchRuns.
@@ -614,7 +781,7 @@ export type WatchRunsRequest = Message<"ahto.function.v1.WatchRunsRequest"> & {
  * Use `create(WatchRunsRequestSchema)` to create a new message.
  */
 export const WatchRunsRequestSchema: GenMessage<WatchRunsRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_function_v1_service, 16);
+  messageDesc(file_ahto_function_v1_service, 18);
 
 /**
  * WatchRunsResponse is one change of the runs of a function.
@@ -643,7 +810,7 @@ export type WatchRunsResponse = Message<"ahto.function.v1.WatchRunsResponse"> & 
  * Use `create(WatchRunsResponseSchema)` to create a new message.
  */
 export const WatchRunsResponseSchema: GenMessage<WatchRunsResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_function_v1_service, 17);
+  messageDesc(file_ahto_function_v1_service, 19);
 
 /**
  * GetRunRequest is the input of GetRun.
@@ -667,7 +834,7 @@ export type GetRunRequest = Message<"ahto.function.v1.GetRunRequest"> & {
  * Use `create(GetRunRequestSchema)` to create a new message.
  */
 export const GetRunRequestSchema: GenMessage<GetRunRequest> = /*@__PURE__*/
-  messageDesc(file_ahto_function_v1_service, 18);
+  messageDesc(file_ahto_function_v1_service, 20);
 
 /**
  * GetRunResponse is the output of GetRun.
@@ -686,7 +853,7 @@ export type GetRunResponse = Message<"ahto.function.v1.GetRunResponse"> & {
  * Use `create(GetRunResponseSchema)` to create a new message.
  */
 export const GetRunResponseSchema: GenMessage<GetRunResponse> = /*@__PURE__*/
-  messageDesc(file_ahto_function_v1_service, 19);
+  messageDesc(file_ahto_function_v1_service, 21);
 
 /**
  * FunctionService lists, adds, removes and calls functions, and keeps their last runs.

@@ -6,14 +6,23 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/0x19/ahto/src/adapters/arrow"
 	functionv1 "github.com/0x19/ahto/src/pb/ahto/function/v1"
 	"github.com/0x19/ahto/src/protocol"
 )
+
+// SurfaceArrow is the name of the Arrow surface of built-ins under protocol.surfaces.
+const SurfaceArrow = "function-arrow"
+
+// arrowPath is where the Arrow surface of built-ins sits.
+const arrowPath = "/arrow/fn/v1/"
 
 // SurfaceUpload is the name of the upload surface under protocol.surfaces.
 const SurfaceUpload = "function-upload"
@@ -21,7 +30,7 @@ const SurfaceUpload = "function-upload"
 // maxManifestBytes is the largest function.yaml the upload surface reads.
 const maxManifestBytes = 1 << 20
 
-// Surfaces returns the upload surface. It sits on the route of Add, POST /v1/functions,
+// Surfaces returns the upload surface and the Arrow surface of built-ins. It sits on the route of Add, POST /v1/functions,
 // and takes a multipart/form-data body with the parts "manifest" (function.yaml),
 // "module" (the WebAssembly file) and, if wanted, "replace" ("true"). A module may be up
 // to MaxModuleBytes, past the gateway's protocol.MaxBodyBytes. It calls Add through the
@@ -50,7 +59,7 @@ func (s *Server) Surfaces() []protocol.Surface {
 			}
 			protocol.WriteJSON(w, http.StatusOK, out)
 		})
-	})}
+	}), protocol.NewSurface(SurfaceArrow, arrowPath, func(*protocol.Gateway) http.Handler { return http.HandlerFunc(s.arrow) })}
 }
 
 // upload reads the parts of a multipart Add and calls Add.
@@ -122,4 +131,62 @@ func readErr(err error) error {
 		return err
 	}
 	return status.Error(codes.InvalidArgument, err.Error())
+}
+
+// arrow streams every row of a built-in as an Arrow IPC stream, with no MaxBuiltinRows
+// cap: GET /arrow/fn/v1/<name>?repository=<repo>&commit=<id>&<arg>=<value>... Every
+// query parameter but repository and commit is an arg. A run is recorded as a Call's.
+func (s *Server) arrow(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		protocol.Problem{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed", Message: "the route does not take " + r.Method}.Write(w)
+		return
+	}
+	name, err := url.PathUnescape(strings.Trim(r.URL.EscapedPath(), "/"))
+	if err != nil || name == "" || strings.Contains(name, "/") {
+		protocol.FromError(status.Error(codes.NotFound, "the path is not "+arrowPath+"<function>")).Write(w)
+		return
+	}
+	q := r.URL.Query()
+	args := map[string]string{}
+	for k, v := range q {
+		if k != "repository" && k != "commit" && len(v) > 0 {
+			args[k] = v[len(v)-1]
+		}
+	}
+	rows, err := s.Stream(r.Context(), name, q.Get("repository"), q.Get("commit"), args)
+	if err != nil {
+		protocol.FromError(err).Write(w)
+		return
+	}
+	defer rows.Release()
+	w.Header().Set("Content-Type", arrow.ContentType)
+	w.Header().Set("Cache-Control", "no-store")
+	cw := &wroteWriter{ResponseWriter: w}
+	if _, err := arrow.WriteIPC(cw, rows); err != nil {
+		if !cw.wrote {
+			protocol.FromError(builtinError(r.Context(), err)).Write(w)
+			return
+		}
+		// The status and some bytes are sent: the client sees a stream cut short.
+		s.opts.Logger.Warn().Err(err).Str("function", name).Msg("function: an Arrow stream failed after it started")
+	}
+}
+
+// wroteWriter notes whether anything was written, so an error before the first byte
+// can still be a problem answer.
+type wroteWriter struct {
+	http.ResponseWriter
+	wrote bool
+}
+
+func (w *wroteWriter) Write(b []byte) (int, error) {
+	w.wrote = true
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *wroteWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
 }

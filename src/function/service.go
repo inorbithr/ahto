@@ -46,6 +46,9 @@ type ServerOptions struct {
 	// CompileDir keeps compiled modules on disk across processes; "" keeps them in memory.
 	CompileDir string
 	Logger     zerolog.Logger
+	// Builtins are the functions the server ships (builtin.go). Their names are taken: Add
+	// refuses them and Remove cannot remove them.
+	Builtins []Builtin
 }
 
 // Server keeps the functions of Dir, compiled, and serves FunctionService.
@@ -57,6 +60,8 @@ type Server struct {
 	cache      *MemoryCache
 	allowLocal atomic.Bool
 	seq        atomic.Uint64
+
+	builtinCache *batchCache
 
 	// add makes Add and Remove one at a time, so the folders and the map agree.
 	add sync.Mutex
@@ -71,9 +76,11 @@ type Server struct {
 // entry is a function the server keeps. Calls hold use for reading while they run, so a
 // remove or replace closes the module only once they are done.
 type entry struct {
-	fn    *Function
-	added time.Time
-	use   sync.RWMutex
+	fn *Function
+	// builtin is set for a built-in; fn is then nil.
+	builtin *Builtin
+	added   time.Time
+	use     sync.RWMutex
 
 	runsMu sync.Mutex
 	runs   []*functionv1.FunctionRun // newest first
@@ -89,7 +96,15 @@ func NewServer(opts ServerOptions) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{opts: opts, rt: rt, cache: cache, fns: map[string]*entry{}, changed: make(chan struct{})}, nil
+	s := &Server{opts: opts, rt: rt, cache: cache, builtinCache: newBatchCache(256), fns: map[string]*entry{}, changed: make(chan struct{})}
+	for i := range opts.Builtins {
+		b := &opts.Builtins[i]
+		if !nameRE.MatchString(b.Name) || s.fns[b.Name] != nil {
+			return nil, fmt.Errorf("function: the built-in name %q is not valid or is taken twice", b.Name)
+		}
+		s.fns[b.Name] = &entry{builtin: b, added: time.Now()}
+	}
+	return s, nil
 }
 
 // AllowLocalFolders lets Add take a folder on the server's machine. Turn it off while
@@ -128,6 +143,11 @@ func (s *Server) Start(ctx context.Context) {
 			s.opts.Logger.Warn().Err(err).Str("function", d.Name()).Msg("function: not loaded")
 			continue
 		}
+		if b := s.builtinNamed(d.Name()); b {
+			s.opts.Logger.Warn().Str("function", d.Name()).Msg("function: not loaded; a built-in has the name")
+			_ = fn.Close(ctx)
+			continue
+		}
 		added := time.Now()
 		if st, err := os.Stat(filepath.Join(dir, ManifestFile)); err == nil {
 			added = st.ModTime()
@@ -149,6 +169,9 @@ func (s *Server) Close(ctx context.Context) error {
 	s.mu.Unlock()
 	var errs []error
 	for _, e := range fns {
+		if e.fn == nil {
+			continue
+		}
 		e.use.Lock()
 		errs = append(errs, e.fn.Close(ctx))
 		e.use.Unlock()
@@ -168,16 +191,31 @@ func (s *Server) get(name string) (*entry, error) {
 	return e, nil
 }
 
-// List lists the functions, by name.
-func (s *Server) List(context.Context, *functionv1.ListRequest) (*functionv1.ListResponse, error) {
+// builtinNamed says whether a built-in has the name.
+func (s *Server) builtinNamed(name string) bool {
+	return slices.ContainsFunc(s.opts.Builtins, func(b Builtin) bool { return b.Name == name })
+}
+
+// List lists the functions, by name, that match the request's filters, with the facets
+// of those that match its query.
+func (s *Server) List(_ context.Context, req *functionv1.ListRequest) (*functionv1.ListResponse, error) {
 	s.mu.RLock()
-	out := make([]*functionv1.FunctionInfo, 0, len(s.fns))
+	all := make([]*functionv1.FunctionInfo, 0, len(s.fns))
 	for _, e := range s.fns {
-		out = append(out, info(e))
+		all = append(all, info(e))
 	}
 	s.mu.RUnlock()
-	slices.SortFunc(out, func(a, b *functionv1.FunctionInfo) int { return compare(a.GetName(), b.GetName()) })
-	return &functionv1.ListResponse{Functions: out}, nil
+	found := slices.DeleteFunc(all, func(f *functionv1.FunctionInfo) bool { return !matches(f, req.GetQuery()) })
+	resp := &functionv1.ListResponse{Facets: facets(found)}
+	for _, f := range found {
+		if (req.GetCategory() == "" || f.GetCategory() == req.GetCategory()) &&
+			(req.GetKind() == "" || f.GetKind() == req.GetKind()) &&
+			(req.GetTag() == "" || slices.Contains(f.GetTags(), req.GetTag())) {
+			resp.Functions = append(resp.Functions, f)
+		}
+	}
+	slices.SortFunc(resp.Functions, func(a, b *functionv1.FunctionInfo) int { return compare(a.GetName(), b.GetName()) })
+	return resp, nil
 }
 
 func compare(a, b string) int {
@@ -222,6 +260,9 @@ func (s *Server) Add(ctx context.Context, req *functionv1.AddRequest) (*function
 	m, err := ParseManifest(manifest)
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	if s.builtinNamed(m.Name) {
+		return nil, status.Errorf(codes.AlreadyExists, "%q is a built-in function; give yours another name", m.Name)
 	}
 	fn, err := s.rt.Compile(ctx, m, module)
 	if err != nil {
@@ -323,6 +364,9 @@ func (s *Server) Remove(ctx context.Context, req *functionv1.RemoveRequest) (*fu
 	if err != nil {
 		return nil, err
 	}
+	if e.builtin != nil {
+		return nil, status.Errorf(codes.FailedPrecondition, "%q is a built-in function; it cannot be removed", req.GetName())
+	}
 	if err := os.RemoveAll(filepath.Join(s.opts.Dir, e.fn.Manifest.Name)); err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
 	}
@@ -341,6 +385,9 @@ func (s *Server) Call(ctx context.Context, req *functionv1.CallRequest) (*functi
 	e, err := s.get(req.GetName())
 	if err != nil {
 		return nil, err
+	}
+	if e.builtin != nil {
+		return s.callBuiltin(ctx, e, req)
 	}
 	input := req.GetInput()
 	var rowsIn int64
@@ -394,14 +441,21 @@ func (s *Server) Call(ctx context.Context, req *functionv1.CallRequest) (*functi
 	if run.Error != nil {
 		run.Status = "failed"
 	}
+	s.record(e, run)
+	out.Run = run
+	return out, nil
+}
+
+// record keeps a run of e and wakes every WatchRuns.
+func (s *Server) record(e *entry, run *functionv1.FunctionRun) {
 	e.runsMu.Lock()
 	e.runs = append([]*functionv1.FunctionRun{run}, e.runs[:min(len(e.runs), MaxRuns-1)]...)
 	e.runsMu.Unlock()
 	s.mu.Lock()
-	s.notify()
+	if !s.closed {
+		s.notify()
+	}
 	s.mu.Unlock()
-	out.Run = run
-	return out, nil
 }
 
 // ListRuns lists the last runs of a function, newest first.
@@ -509,8 +563,12 @@ func closing(ctx context.Context, fn *Function, code codes.Code, msg string) err
 
 // info is what Get says of a function.
 func info(e *entry) *functionv1.FunctionInfo {
+	if e.builtin != nil {
+		return builtinInfo(e.builtin)
+	}
 	m := e.fn.Manifest
 	return &functionv1.FunctionInfo{
+		Kind: KindWASM, Title: m.Name,
 		Name: m.Name, Version: e.fn.Version, Trigger: m.TriggerOf(), Inputs: columnInfo(m.Input.Columns),
 		InputColumns: m.Input.Columns.Names(), MatchLanguages: m.Input.Match.Language, MatchPaths: m.Input.Match.Paths,
 		MatchMaxBytes: int64(m.Input.Match.MaxBytes), OutputTable: m.Output.Table, OutputColumns: columnInfo(m.Output.Columns),

@@ -66,7 +66,21 @@ type FunctionInfo struct {
 	AddedAt *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=added_at,json=addedAt,proto3" json:"added_at,omitempty"`
 	// The input columns with their types, in order. A Call sends each column with this
 	// type. A manifest that lists names only (columns: [blob_oid]) makes each varchar.
-	Inputs        []*OutputColumn `protobuf:"bytes,16,rep,name=inputs,proto3" json:"inputs,omitempty"`
+	Inputs []*OutputColumn `protobuf:"bytes,16,rep,name=inputs,proto3" json:"inputs,omitempty"`
+	// "wasm" for a module someone added, "builtin" for one the server ships. A built-in
+	// reads the lake itself: a Call gives it the repository, the commit and args, never
+	// rows. It cannot be removed or replaced.
+	Kind string `protobuf:"bytes,17,opt,name=kind,proto3" json:"kind,omitempty"`
+	// The group it belongs to: "observability", "security", "quality", "dependencies"
+	// or "history". Empty for a wasm function.
+	Category string `protobuf:"bytes,18,opt,name=category,proto3" json:"category,omitempty"`
+	// Words a search matches, like "kev" or "ownership".
+	Tags []string `protobuf:"bytes,19,rep,name=tags,proto3" json:"tags,omitempty"`
+	// A short title and a sentence or two on what it answers.
+	Title       string `protobuf:"bytes,20,opt,name=title,proto3" json:"title,omitempty"`
+	Description string `protobuf:"bytes,21,opt,name=description,proto3" json:"description,omitempty"`
+	// The args a Call takes, in order.
+	Params        []*Param `protobuf:"bytes,22,rep,name=params,proto3" json:"params,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -213,19 +227,151 @@ func (x *FunctionInfo) GetInputs() []*OutputColumn {
 	return nil
 }
 
+func (x *FunctionInfo) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *FunctionInfo) GetCategory() string {
+	if x != nil {
+		return x.Category
+	}
+	return ""
+}
+
+func (x *FunctionInfo) GetTags() []string {
+	if x != nil {
+		return x.Tags
+	}
+	return nil
+}
+
+func (x *FunctionInfo) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *FunctionInfo) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *FunctionInfo) GetParams() []*Param {
+	if x != nil {
+		return x.Params
+	}
+	return nil
+}
+
+// Param is one named argument of a function.
+type Param struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// "string", "int", "path" or "choice".
+	Type        string `protobuf:"bytes,2,opt,name=type,proto3" json:"type,omitempty"`
+	Description string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
+	// The value used when the Call leaves it out.
+	Default  string `protobuf:"bytes,4,opt,name=default,proto3" json:"default,omitempty"`
+	Required bool   `protobuf:"varint,5,opt,name=required,proto3" json:"required,omitempty"`
+	// The values a choice takes.
+	Choices       []string `protobuf:"bytes,6,rep,name=choices,proto3" json:"choices,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Param) Reset() {
+	*x = Param{}
+	mi := &file_ahto_function_v1_service_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Param) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Param) ProtoMessage() {}
+
+func (x *Param) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_function_v1_service_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Param.ProtoReflect.Descriptor instead.
+func (*Param) Descriptor() ([]byte, []int) {
+	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *Param) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Param) GetType() string {
+	if x != nil {
+		return x.Type
+	}
+	return ""
+}
+
+func (x *Param) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *Param) GetDefault() string {
+	if x != nil {
+		return x.Default
+	}
+	return ""
+}
+
+func (x *Param) GetRequired() bool {
+	if x != nil {
+		return x.Required
+	}
+	return false
+}
+
+func (x *Param) GetChoices() []string {
+	if x != nil {
+		return x.Choices
+	}
+	return nil
+}
+
 // OutputColumn is a named, typed column: one a function writes, or one it reads
 // (FunctionInfo.inputs).
 type OutputColumn struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Type          ColumnType             `protobuf:"varint,2,opt,name=type,proto3,enum=ahto.function.v1.ColumnType" json:"type,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Type  ColumnType             `protobuf:"varint,2,opt,name=type,proto3,enum=ahto.function.v1.ColumnType" json:"type,omitempty"`
+	// What the column holds, for a built-in.
+	Description   string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *OutputColumn) Reset() {
 	*x = OutputColumn{}
-	mi := &file_ahto_function_v1_service_proto_msgTypes[1]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -237,7 +383,7 @@ func (x *OutputColumn) String() string {
 func (*OutputColumn) ProtoMessage() {}
 
 func (x *OutputColumn) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_function_v1_service_proto_msgTypes[1]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -250,7 +396,7 @@ func (x *OutputColumn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OutputColumn.ProtoReflect.Descriptor instead.
 func (*OutputColumn) Descriptor() ([]byte, []int) {
-	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{1}
+	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *OutputColumn) GetName() string {
@@ -267,16 +413,32 @@ func (x *OutputColumn) GetType() ColumnType {
 	return ColumnType_COLUMN_TYPE_UNSPECIFIED
 }
 
-// ListRequest is the input of List.
+func (x *OutputColumn) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+// ListRequest is the input of List. Every filter is optional; they combine with AND.
 type ListRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Words matched without case against the name, title, description, category and
+	// tags. Every word must match.
+	Query string `protobuf:"bytes,1,opt,name=query,proto3" json:"query,omitempty"`
+	// Only this category.
+	Category string `protobuf:"bytes,2,opt,name=category,proto3" json:"category,omitempty"`
+	// Only "wasm" or "builtin".
+	Kind string `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
+	// Only functions with this tag.
+	Tag           string `protobuf:"bytes,4,opt,name=tag,proto3" json:"tag,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ListRequest) Reset() {
 	*x = ListRequest{}
-	mi := &file_ahto_function_v1_service_proto_msgTypes[2]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -288,7 +450,7 @@ func (x *ListRequest) String() string {
 func (*ListRequest) ProtoMessage() {}
 
 func (x *ListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_function_v1_service_proto_msgTypes[2]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -301,20 +463,51 @@ func (x *ListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRequest.ProtoReflect.Descriptor instead.
 func (*ListRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{2}
+	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *ListRequest) GetQuery() string {
+	if x != nil {
+		return x.Query
+	}
+	return ""
+}
+
+func (x *ListRequest) GetCategory() string {
+	if x != nil {
+		return x.Category
+	}
+	return ""
+}
+
+func (x *ListRequest) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *ListRequest) GetTag() string {
+	if x != nil {
+		return x.Tag
+	}
+	return ""
 }
 
 // ListResponse is the output of List.
 type ListResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Functions     []*FunctionInfo        `protobuf:"bytes,1,rep,name=functions,proto3" json:"functions,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Functions []*FunctionInfo        `protobuf:"bytes,1,rep,name=functions,proto3" json:"functions,omitempty"`
+	// The counts per category, kind and tag over the functions the query matches, before
+	// the category, kind and tag filters, so a client can draw its filter chips.
+	Facets        []*Facet `protobuf:"bytes,2,rep,name=facets,proto3" json:"facets,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ListResponse) Reset() {
 	*x = ListResponse{}
-	mi := &file_ahto_function_v1_service_proto_msgTypes[3]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -326,7 +519,7 @@ func (x *ListResponse) String() string {
 func (*ListResponse) ProtoMessage() {}
 
 func (x *ListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_function_v1_service_proto_msgTypes[3]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -339,7 +532,7 @@ func (x *ListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListResponse.ProtoReflect.Descriptor instead.
 func (*ListResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{3}
+	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *ListResponse) GetFunctions() []*FunctionInfo {
@@ -347,6 +540,75 @@ func (x *ListResponse) GetFunctions() []*FunctionInfo {
 		return x.Functions
 	}
 	return nil
+}
+
+func (x *ListResponse) GetFacets() []*Facet {
+	if x != nil {
+		return x.Facets
+	}
+	return nil
+}
+
+// Facet is how many functions have one value of one field.
+type Facet struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// "category", "kind" or "tag".
+	Field         string `protobuf:"bytes,1,opt,name=field,proto3" json:"field,omitempty"`
+	Value         string `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	Count         int32  `protobuf:"varint,3,opt,name=count,proto3" json:"count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Facet) Reset() {
+	*x = Facet{}
+	mi := &file_ahto_function_v1_service_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Facet) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Facet) ProtoMessage() {}
+
+func (x *Facet) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_function_v1_service_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Facet.ProtoReflect.Descriptor instead.
+func (*Facet) Descriptor() ([]byte, []int) {
+	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *Facet) GetField() string {
+	if x != nil {
+		return x.Field
+	}
+	return ""
+}
+
+func (x *Facet) GetValue() string {
+	if x != nil {
+		return x.Value
+	}
+	return ""
+}
+
+func (x *Facet) GetCount() int32 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
 }
 
 // GetRequest is the input of Get.
@@ -359,7 +621,7 @@ type GetRequest struct {
 
 func (x *GetRequest) Reset() {
 	*x = GetRequest{}
-	mi := &file_ahto_function_v1_service_proto_msgTypes[4]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -371,7 +633,7 @@ func (x *GetRequest) String() string {
 func (*GetRequest) ProtoMessage() {}
 
 func (x *GetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_function_v1_service_proto_msgTypes[4]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -384,7 +646,7 @@ func (x *GetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRequest.ProtoReflect.Descriptor instead.
 func (*GetRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{4}
+	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *GetRequest) GetName() string {
@@ -404,7 +666,7 @@ type GetResponse struct {
 
 func (x *GetResponse) Reset() {
 	*x = GetResponse{}
-	mi := &file_ahto_function_v1_service_proto_msgTypes[5]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -416,7 +678,7 @@ func (x *GetResponse) String() string {
 func (*GetResponse) ProtoMessage() {}
 
 func (x *GetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_function_v1_service_proto_msgTypes[5]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -429,7 +691,7 @@ func (x *GetResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetResponse.ProtoReflect.Descriptor instead.
 func (*GetResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{5}
+	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *GetResponse) GetFunction() *FunctionInfo {
@@ -452,7 +714,7 @@ type Upload struct {
 
 func (x *Upload) Reset() {
 	*x = Upload{}
-	mi := &file_ahto_function_v1_service_proto_msgTypes[6]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -464,7 +726,7 @@ func (x *Upload) String() string {
 func (*Upload) ProtoMessage() {}
 
 func (x *Upload) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_function_v1_service_proto_msgTypes[6]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -477,7 +739,7 @@ func (x *Upload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Upload.ProtoReflect.Descriptor instead.
 func (*Upload) Descriptor() ([]byte, []int) {
-	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{6}
+	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *Upload) GetManifest() []byte {
@@ -510,7 +772,7 @@ type AddRequest struct {
 
 func (x *AddRequest) Reset() {
 	*x = AddRequest{}
-	mi := &file_ahto_function_v1_service_proto_msgTypes[7]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -522,7 +784,7 @@ func (x *AddRequest) String() string {
 func (*AddRequest) ProtoMessage() {}
 
 func (x *AddRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_function_v1_service_proto_msgTypes[7]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -535,7 +797,7 @@ func (x *AddRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddRequest.ProtoReflect.Descriptor instead.
 func (*AddRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{7}
+	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *AddRequest) GetSource() isAddRequest_Source {
@@ -602,7 +864,7 @@ type AddResponse struct {
 
 func (x *AddResponse) Reset() {
 	*x = AddResponse{}
-	mi := &file_ahto_function_v1_service_proto_msgTypes[8]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -614,7 +876,7 @@ func (x *AddResponse) String() string {
 func (*AddResponse) ProtoMessage() {}
 
 func (x *AddResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_function_v1_service_proto_msgTypes[8]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -627,7 +889,7 @@ func (x *AddResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddResponse.ProtoReflect.Descriptor instead.
 func (*AddResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{8}
+	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *AddResponse) GetFunction() *FunctionInfo {
@@ -654,7 +916,7 @@ type RemoveRequest struct {
 
 func (x *RemoveRequest) Reset() {
 	*x = RemoveRequest{}
-	mi := &file_ahto_function_v1_service_proto_msgTypes[9]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -666,7 +928,7 @@ func (x *RemoveRequest) String() string {
 func (*RemoveRequest) ProtoMessage() {}
 
 func (x *RemoveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_function_v1_service_proto_msgTypes[9]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -679,7 +941,7 @@ func (x *RemoveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveRequest.ProtoReflect.Descriptor instead.
 func (*RemoveRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{9}
+	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *RemoveRequest) GetName() string {
@@ -698,7 +960,7 @@ type RemoveResponse struct {
 
 func (x *RemoveResponse) Reset() {
 	*x = RemoveResponse{}
-	mi := &file_ahto_function_v1_service_proto_msgTypes[10]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -710,7 +972,7 @@ func (x *RemoveResponse) String() string {
 func (*RemoveResponse) ProtoMessage() {}
 
 func (x *RemoveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_function_v1_service_proto_msgTypes[10]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -723,7 +985,7 @@ func (x *RemoveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveResponse.ProtoReflect.Descriptor instead.
 func (*RemoveResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{10}
+	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{12}
 }
 
 // CallRequest is the input of Call.
@@ -746,7 +1008,7 @@ type CallRequest struct {
 
 func (x *CallRequest) Reset() {
 	*x = CallRequest{}
-	mi := &file_ahto_function_v1_service_proto_msgTypes[11]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -758,7 +1020,7 @@ func (x *CallRequest) String() string {
 func (*CallRequest) ProtoMessage() {}
 
 func (x *CallRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_function_v1_service_proto_msgTypes[11]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -771,7 +1033,7 @@ func (x *CallRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallRequest.ProtoReflect.Descriptor instead.
 func (*CallRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{11}
+	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *CallRequest) GetName() string {
@@ -835,7 +1097,7 @@ type CallResponse struct {
 
 func (x *CallResponse) Reset() {
 	*x = CallResponse{}
-	mi := &file_ahto_function_v1_service_proto_msgTypes[12]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -847,7 +1109,7 @@ func (x *CallResponse) String() string {
 func (*CallResponse) ProtoMessage() {}
 
 func (x *CallResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_function_v1_service_proto_msgTypes[12]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -860,7 +1122,7 @@ func (x *CallResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallResponse.ProtoReflect.Descriptor instead.
 func (*CallResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{12}
+	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *CallResponse) GetRows() *Batch {
@@ -922,7 +1184,7 @@ type FunctionRun struct {
 
 func (x *FunctionRun) Reset() {
 	*x = FunctionRun{}
-	mi := &file_ahto_function_v1_service_proto_msgTypes[13]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -934,7 +1196,7 @@ func (x *FunctionRun) String() string {
 func (*FunctionRun) ProtoMessage() {}
 
 func (x *FunctionRun) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_function_v1_service_proto_msgTypes[13]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -947,7 +1209,7 @@ func (x *FunctionRun) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FunctionRun.ProtoReflect.Descriptor instead.
 func (*FunctionRun) Descriptor() ([]byte, []int) {
-	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{13}
+	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *FunctionRun) GetId() string {
@@ -1044,7 +1306,7 @@ type ListRunsRequest struct {
 
 func (x *ListRunsRequest) Reset() {
 	*x = ListRunsRequest{}
-	mi := &file_ahto_function_v1_service_proto_msgTypes[14]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1056,7 +1318,7 @@ func (x *ListRunsRequest) String() string {
 func (*ListRunsRequest) ProtoMessage() {}
 
 func (x *ListRunsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_function_v1_service_proto_msgTypes[14]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1069,7 +1331,7 @@ func (x *ListRunsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRunsRequest.ProtoReflect.Descriptor instead.
 func (*ListRunsRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{14}
+	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ListRunsRequest) GetName() string {
@@ -1089,7 +1351,7 @@ type ListRunsResponse struct {
 
 func (x *ListRunsResponse) Reset() {
 	*x = ListRunsResponse{}
-	mi := &file_ahto_function_v1_service_proto_msgTypes[15]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1101,7 +1363,7 @@ func (x *ListRunsResponse) String() string {
 func (*ListRunsResponse) ProtoMessage() {}
 
 func (x *ListRunsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_function_v1_service_proto_msgTypes[15]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1114,7 +1376,7 @@ func (x *ListRunsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRunsResponse.ProtoReflect.Descriptor instead.
 func (*ListRunsResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{15}
+	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ListRunsResponse) GetRuns() []*FunctionRun {
@@ -1134,7 +1396,7 @@ type WatchRunsRequest struct {
 
 func (x *WatchRunsRequest) Reset() {
 	*x = WatchRunsRequest{}
-	mi := &file_ahto_function_v1_service_proto_msgTypes[16]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1146,7 +1408,7 @@ func (x *WatchRunsRequest) String() string {
 func (*WatchRunsRequest) ProtoMessage() {}
 
 func (x *WatchRunsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_function_v1_service_proto_msgTypes[16]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1159,7 +1421,7 @@ func (x *WatchRunsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchRunsRequest.ProtoReflect.Descriptor instead.
 func (*WatchRunsRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{16}
+	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *WatchRunsRequest) GetName() string {
@@ -1183,7 +1445,7 @@ type WatchRunsResponse struct {
 
 func (x *WatchRunsResponse) Reset() {
 	*x = WatchRunsResponse{}
-	mi := &file_ahto_function_v1_service_proto_msgTypes[17]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1195,7 +1457,7 @@ func (x *WatchRunsResponse) String() string {
 func (*WatchRunsResponse) ProtoMessage() {}
 
 func (x *WatchRunsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_function_v1_service_proto_msgTypes[17]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1208,7 +1470,7 @@ func (x *WatchRunsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchRunsResponse.ProtoReflect.Descriptor instead.
 func (*WatchRunsResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{17}
+	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *WatchRunsResponse) GetReset_() bool {
@@ -1236,7 +1498,7 @@ type GetRunRequest struct {
 
 func (x *GetRunRequest) Reset() {
 	*x = GetRunRequest{}
-	mi := &file_ahto_function_v1_service_proto_msgTypes[18]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1248,7 +1510,7 @@ func (x *GetRunRequest) String() string {
 func (*GetRunRequest) ProtoMessage() {}
 
 func (x *GetRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_function_v1_service_proto_msgTypes[18]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1261,7 +1523,7 @@ func (x *GetRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRunRequest.ProtoReflect.Descriptor instead.
 func (*GetRunRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{18}
+	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *GetRunRequest) GetName() string {
@@ -1288,7 +1550,7 @@ type GetRunResponse struct {
 
 func (x *GetRunResponse) Reset() {
 	*x = GetRunResponse{}
-	mi := &file_ahto_function_v1_service_proto_msgTypes[19]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1300,7 +1562,7 @@ func (x *GetRunResponse) String() string {
 func (*GetRunResponse) ProtoMessage() {}
 
 func (x *GetRunResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_function_v1_service_proto_msgTypes[19]
+	mi := &file_ahto_function_v1_service_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1313,7 +1575,7 @@ func (x *GetRunResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRunResponse.ProtoReflect.Descriptor instead.
 func (*GetRunResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{19}
+	return file_ahto_function_v1_service_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *GetRunResponse) GetRun() *FunctionRun {
@@ -1327,7 +1589,7 @@ var File_ahto_function_v1_service_proto protoreflect.FileDescriptor
 
 const file_ahto_function_v1_service_proto_rawDesc = "" +
 	"\n" +
-	"\x1eahto/function/v1/service.proto\x12\x10ahto.function.v1\x1a\x1fahto/function/v1/function.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xff\x04\n" +
+	"\x1eahto/function/v1/service.proto\x12\x10ahto.function.v1\x1a\x1fahto/function/v1/function.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xac\x06\n" +
 	"\fFunctionInfo\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x123\n" +
@@ -1348,13 +1610,36 @@ const file_ahto_function_v1_service_proto_rawDesc = "" +
 	"batch_rows\x18\r \x01(\x05R\tbatchRows\x12!\n" +
 	"\fmodule_bytes\x18\x0e \x01(\x03R\vmoduleBytes\x125\n" +
 	"\badded_at\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\aaddedAt\x126\n" +
-	"\x06inputs\x18\x10 \x03(\v2\x1e.ahto.function.v1.OutputColumnR\x06inputs\"T\n" +
+	"\x06inputs\x18\x10 \x03(\v2\x1e.ahto.function.v1.OutputColumnR\x06inputs\x12\x12\n" +
+	"\x04kind\x18\x11 \x01(\tR\x04kind\x12\x1a\n" +
+	"\bcategory\x18\x12 \x01(\tR\bcategory\x12\x12\n" +
+	"\x04tags\x18\x13 \x03(\tR\x04tags\x12\x14\n" +
+	"\x05title\x18\x14 \x01(\tR\x05title\x12 \n" +
+	"\vdescription\x18\x15 \x01(\tR\vdescription\x12/\n" +
+	"\x06params\x18\x16 \x03(\v2\x17.ahto.function.v1.ParamR\x06params\"\xa1\x01\n" +
+	"\x05Param\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
+	"\x04type\x18\x02 \x01(\tR\x04type\x12 \n" +
+	"\vdescription\x18\x03 \x01(\tR\vdescription\x12\x18\n" +
+	"\adefault\x18\x04 \x01(\tR\adefault\x12\x1a\n" +
+	"\brequired\x18\x05 \x01(\bR\brequired\x12\x18\n" +
+	"\achoices\x18\x06 \x03(\tR\achoices\"v\n" +
 	"\fOutputColumn\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x120\n" +
-	"\x04type\x18\x02 \x01(\x0e2\x1c.ahto.function.v1.ColumnTypeR\x04type\"\r\n" +
-	"\vListRequest\"L\n" +
+	"\x04type\x18\x02 \x01(\x0e2\x1c.ahto.function.v1.ColumnTypeR\x04type\x12 \n" +
+	"\vdescription\x18\x03 \x01(\tR\vdescription\"e\n" +
+	"\vListRequest\x12\x14\n" +
+	"\x05query\x18\x01 \x01(\tR\x05query\x12\x1a\n" +
+	"\bcategory\x18\x02 \x01(\tR\bcategory\x12\x12\n" +
+	"\x04kind\x18\x03 \x01(\tR\x04kind\x12\x10\n" +
+	"\x03tag\x18\x04 \x01(\tR\x03tag\"}\n" +
 	"\fListResponse\x12<\n" +
-	"\tfunctions\x18\x01 \x03(\v2\x1e.ahto.function.v1.FunctionInfoR\tfunctions\" \n" +
+	"\tfunctions\x18\x01 \x03(\v2\x1e.ahto.function.v1.FunctionInfoR\tfunctions\x12/\n" +
+	"\x06facets\x18\x02 \x03(\v2\x17.ahto.function.v1.FacetR\x06facets\"I\n" +
+	"\x05Facet\x12\x14\n" +
+	"\x05field\x18\x01 \x01(\tR\x05field\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value\x12\x14\n" +
+	"\x05count\x18\x03 \x01(\x05R\x05count\" \n" +
 	"\n" +
 	"GetRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\"I\n" +
@@ -1448,76 +1733,80 @@ func file_ahto_function_v1_service_proto_rawDescGZIP() []byte {
 	return file_ahto_function_v1_service_proto_rawDescData
 }
 
-var file_ahto_function_v1_service_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_ahto_function_v1_service_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
 var file_ahto_function_v1_service_proto_goTypes = []any{
 	(*FunctionInfo)(nil),          // 0: ahto.function.v1.FunctionInfo
-	(*OutputColumn)(nil),          // 1: ahto.function.v1.OutputColumn
-	(*ListRequest)(nil),           // 2: ahto.function.v1.ListRequest
-	(*ListResponse)(nil),          // 3: ahto.function.v1.ListResponse
-	(*GetRequest)(nil),            // 4: ahto.function.v1.GetRequest
-	(*GetResponse)(nil),           // 5: ahto.function.v1.GetResponse
-	(*Upload)(nil),                // 6: ahto.function.v1.Upload
-	(*AddRequest)(nil),            // 7: ahto.function.v1.AddRequest
-	(*AddResponse)(nil),           // 8: ahto.function.v1.AddResponse
-	(*RemoveRequest)(nil),         // 9: ahto.function.v1.RemoveRequest
-	(*RemoveResponse)(nil),        // 10: ahto.function.v1.RemoveResponse
-	(*CallRequest)(nil),           // 11: ahto.function.v1.CallRequest
-	(*CallResponse)(nil),          // 12: ahto.function.v1.CallResponse
-	(*FunctionRun)(nil),           // 13: ahto.function.v1.FunctionRun
-	(*ListRunsRequest)(nil),       // 14: ahto.function.v1.ListRunsRequest
-	(*ListRunsResponse)(nil),      // 15: ahto.function.v1.ListRunsResponse
-	(*WatchRunsRequest)(nil),      // 16: ahto.function.v1.WatchRunsRequest
-	(*WatchRunsResponse)(nil),     // 17: ahto.function.v1.WatchRunsResponse
-	(*GetRunRequest)(nil),         // 18: ahto.function.v1.GetRunRequest
-	(*GetRunResponse)(nil),        // 19: ahto.function.v1.GetRunResponse
-	nil,                           // 20: ahto.function.v1.CallRequest.ArgsEntry
-	(Trigger)(0),                  // 21: ahto.function.v1.Trigger
-	(*timestamppb.Timestamp)(nil), // 22: google.protobuf.Timestamp
-	(ColumnType)(0),               // 23: ahto.function.v1.ColumnType
-	(*Batch)(nil),                 // 24: ahto.function.v1.Batch
-	(*Error)(nil),                 // 25: ahto.function.v1.Error
+	(*Param)(nil),                 // 1: ahto.function.v1.Param
+	(*OutputColumn)(nil),          // 2: ahto.function.v1.OutputColumn
+	(*ListRequest)(nil),           // 3: ahto.function.v1.ListRequest
+	(*ListResponse)(nil),          // 4: ahto.function.v1.ListResponse
+	(*Facet)(nil),                 // 5: ahto.function.v1.Facet
+	(*GetRequest)(nil),            // 6: ahto.function.v1.GetRequest
+	(*GetResponse)(nil),           // 7: ahto.function.v1.GetResponse
+	(*Upload)(nil),                // 8: ahto.function.v1.Upload
+	(*AddRequest)(nil),            // 9: ahto.function.v1.AddRequest
+	(*AddResponse)(nil),           // 10: ahto.function.v1.AddResponse
+	(*RemoveRequest)(nil),         // 11: ahto.function.v1.RemoveRequest
+	(*RemoveResponse)(nil),        // 12: ahto.function.v1.RemoveResponse
+	(*CallRequest)(nil),           // 13: ahto.function.v1.CallRequest
+	(*CallResponse)(nil),          // 14: ahto.function.v1.CallResponse
+	(*FunctionRun)(nil),           // 15: ahto.function.v1.FunctionRun
+	(*ListRunsRequest)(nil),       // 16: ahto.function.v1.ListRunsRequest
+	(*ListRunsResponse)(nil),      // 17: ahto.function.v1.ListRunsResponse
+	(*WatchRunsRequest)(nil),      // 18: ahto.function.v1.WatchRunsRequest
+	(*WatchRunsResponse)(nil),     // 19: ahto.function.v1.WatchRunsResponse
+	(*GetRunRequest)(nil),         // 20: ahto.function.v1.GetRunRequest
+	(*GetRunResponse)(nil),        // 21: ahto.function.v1.GetRunResponse
+	nil,                           // 22: ahto.function.v1.CallRequest.ArgsEntry
+	(Trigger)(0),                  // 23: ahto.function.v1.Trigger
+	(*timestamppb.Timestamp)(nil), // 24: google.protobuf.Timestamp
+	(ColumnType)(0),               // 25: ahto.function.v1.ColumnType
+	(*Batch)(nil),                 // 26: ahto.function.v1.Batch
+	(*Error)(nil),                 // 27: ahto.function.v1.Error
 }
 var file_ahto_function_v1_service_proto_depIdxs = []int32{
-	21, // 0: ahto.function.v1.FunctionInfo.trigger:type_name -> ahto.function.v1.Trigger
-	1,  // 1: ahto.function.v1.FunctionInfo.output_columns:type_name -> ahto.function.v1.OutputColumn
-	22, // 2: ahto.function.v1.FunctionInfo.added_at:type_name -> google.protobuf.Timestamp
-	1,  // 3: ahto.function.v1.FunctionInfo.inputs:type_name -> ahto.function.v1.OutputColumn
-	23, // 4: ahto.function.v1.OutputColumn.type:type_name -> ahto.function.v1.ColumnType
-	0,  // 5: ahto.function.v1.ListResponse.functions:type_name -> ahto.function.v1.FunctionInfo
-	0,  // 6: ahto.function.v1.GetResponse.function:type_name -> ahto.function.v1.FunctionInfo
-	6,  // 7: ahto.function.v1.AddRequest.upload:type_name -> ahto.function.v1.Upload
-	0,  // 8: ahto.function.v1.AddResponse.function:type_name -> ahto.function.v1.FunctionInfo
-	20, // 9: ahto.function.v1.CallRequest.args:type_name -> ahto.function.v1.CallRequest.ArgsEntry
-	24, // 10: ahto.function.v1.CallRequest.rows:type_name -> ahto.function.v1.Batch
-	24, // 11: ahto.function.v1.CallResponse.rows:type_name -> ahto.function.v1.Batch
-	25, // 12: ahto.function.v1.CallResponse.error:type_name -> ahto.function.v1.Error
-	13, // 13: ahto.function.v1.CallResponse.run:type_name -> ahto.function.v1.FunctionRun
-	25, // 14: ahto.function.v1.FunctionRun.error:type_name -> ahto.function.v1.Error
-	22, // 15: ahto.function.v1.FunctionRun.started_at:type_name -> google.protobuf.Timestamp
-	13, // 16: ahto.function.v1.ListRunsResponse.runs:type_name -> ahto.function.v1.FunctionRun
-	13, // 17: ahto.function.v1.WatchRunsResponse.runs:type_name -> ahto.function.v1.FunctionRun
-	13, // 18: ahto.function.v1.GetRunResponse.run:type_name -> ahto.function.v1.FunctionRun
-	2,  // 19: ahto.function.v1.FunctionService.List:input_type -> ahto.function.v1.ListRequest
-	4,  // 20: ahto.function.v1.FunctionService.Get:input_type -> ahto.function.v1.GetRequest
-	7,  // 21: ahto.function.v1.FunctionService.Add:input_type -> ahto.function.v1.AddRequest
-	9,  // 22: ahto.function.v1.FunctionService.Remove:input_type -> ahto.function.v1.RemoveRequest
-	11, // 23: ahto.function.v1.FunctionService.Call:input_type -> ahto.function.v1.CallRequest
-	14, // 24: ahto.function.v1.FunctionService.ListRuns:input_type -> ahto.function.v1.ListRunsRequest
-	16, // 25: ahto.function.v1.FunctionService.WatchRuns:input_type -> ahto.function.v1.WatchRunsRequest
-	18, // 26: ahto.function.v1.FunctionService.GetRun:input_type -> ahto.function.v1.GetRunRequest
-	3,  // 27: ahto.function.v1.FunctionService.List:output_type -> ahto.function.v1.ListResponse
-	5,  // 28: ahto.function.v1.FunctionService.Get:output_type -> ahto.function.v1.GetResponse
-	8,  // 29: ahto.function.v1.FunctionService.Add:output_type -> ahto.function.v1.AddResponse
-	10, // 30: ahto.function.v1.FunctionService.Remove:output_type -> ahto.function.v1.RemoveResponse
-	12, // 31: ahto.function.v1.FunctionService.Call:output_type -> ahto.function.v1.CallResponse
-	15, // 32: ahto.function.v1.FunctionService.ListRuns:output_type -> ahto.function.v1.ListRunsResponse
-	17, // 33: ahto.function.v1.FunctionService.WatchRuns:output_type -> ahto.function.v1.WatchRunsResponse
-	19, // 34: ahto.function.v1.FunctionService.GetRun:output_type -> ahto.function.v1.GetRunResponse
-	27, // [27:35] is the sub-list for method output_type
-	19, // [19:27] is the sub-list for method input_type
-	19, // [19:19] is the sub-list for extension type_name
-	19, // [19:19] is the sub-list for extension extendee
-	0,  // [0:19] is the sub-list for field type_name
+	23, // 0: ahto.function.v1.FunctionInfo.trigger:type_name -> ahto.function.v1.Trigger
+	2,  // 1: ahto.function.v1.FunctionInfo.output_columns:type_name -> ahto.function.v1.OutputColumn
+	24, // 2: ahto.function.v1.FunctionInfo.added_at:type_name -> google.protobuf.Timestamp
+	2,  // 3: ahto.function.v1.FunctionInfo.inputs:type_name -> ahto.function.v1.OutputColumn
+	1,  // 4: ahto.function.v1.FunctionInfo.params:type_name -> ahto.function.v1.Param
+	25, // 5: ahto.function.v1.OutputColumn.type:type_name -> ahto.function.v1.ColumnType
+	0,  // 6: ahto.function.v1.ListResponse.functions:type_name -> ahto.function.v1.FunctionInfo
+	5,  // 7: ahto.function.v1.ListResponse.facets:type_name -> ahto.function.v1.Facet
+	0,  // 8: ahto.function.v1.GetResponse.function:type_name -> ahto.function.v1.FunctionInfo
+	8,  // 9: ahto.function.v1.AddRequest.upload:type_name -> ahto.function.v1.Upload
+	0,  // 10: ahto.function.v1.AddResponse.function:type_name -> ahto.function.v1.FunctionInfo
+	22, // 11: ahto.function.v1.CallRequest.args:type_name -> ahto.function.v1.CallRequest.ArgsEntry
+	26, // 12: ahto.function.v1.CallRequest.rows:type_name -> ahto.function.v1.Batch
+	26, // 13: ahto.function.v1.CallResponse.rows:type_name -> ahto.function.v1.Batch
+	27, // 14: ahto.function.v1.CallResponse.error:type_name -> ahto.function.v1.Error
+	15, // 15: ahto.function.v1.CallResponse.run:type_name -> ahto.function.v1.FunctionRun
+	27, // 16: ahto.function.v1.FunctionRun.error:type_name -> ahto.function.v1.Error
+	24, // 17: ahto.function.v1.FunctionRun.started_at:type_name -> google.protobuf.Timestamp
+	15, // 18: ahto.function.v1.ListRunsResponse.runs:type_name -> ahto.function.v1.FunctionRun
+	15, // 19: ahto.function.v1.WatchRunsResponse.runs:type_name -> ahto.function.v1.FunctionRun
+	15, // 20: ahto.function.v1.GetRunResponse.run:type_name -> ahto.function.v1.FunctionRun
+	3,  // 21: ahto.function.v1.FunctionService.List:input_type -> ahto.function.v1.ListRequest
+	6,  // 22: ahto.function.v1.FunctionService.Get:input_type -> ahto.function.v1.GetRequest
+	9,  // 23: ahto.function.v1.FunctionService.Add:input_type -> ahto.function.v1.AddRequest
+	11, // 24: ahto.function.v1.FunctionService.Remove:input_type -> ahto.function.v1.RemoveRequest
+	13, // 25: ahto.function.v1.FunctionService.Call:input_type -> ahto.function.v1.CallRequest
+	16, // 26: ahto.function.v1.FunctionService.ListRuns:input_type -> ahto.function.v1.ListRunsRequest
+	18, // 27: ahto.function.v1.FunctionService.WatchRuns:input_type -> ahto.function.v1.WatchRunsRequest
+	20, // 28: ahto.function.v1.FunctionService.GetRun:input_type -> ahto.function.v1.GetRunRequest
+	4,  // 29: ahto.function.v1.FunctionService.List:output_type -> ahto.function.v1.ListResponse
+	7,  // 30: ahto.function.v1.FunctionService.Get:output_type -> ahto.function.v1.GetResponse
+	10, // 31: ahto.function.v1.FunctionService.Add:output_type -> ahto.function.v1.AddResponse
+	12, // 32: ahto.function.v1.FunctionService.Remove:output_type -> ahto.function.v1.RemoveResponse
+	14, // 33: ahto.function.v1.FunctionService.Call:output_type -> ahto.function.v1.CallResponse
+	17, // 34: ahto.function.v1.FunctionService.ListRuns:output_type -> ahto.function.v1.ListRunsResponse
+	19, // 35: ahto.function.v1.FunctionService.WatchRuns:output_type -> ahto.function.v1.WatchRunsResponse
+	21, // 36: ahto.function.v1.FunctionService.GetRun:output_type -> ahto.function.v1.GetRunResponse
+	29, // [29:37] is the sub-list for method output_type
+	21, // [21:29] is the sub-list for method input_type
+	21, // [21:21] is the sub-list for extension type_name
+	21, // [21:21] is the sub-list for extension extendee
+	0,  // [0:21] is the sub-list for field type_name
 }
 
 func init() { file_ahto_function_v1_service_proto_init() }
@@ -1526,7 +1815,7 @@ func file_ahto_function_v1_service_proto_init() {
 		return
 	}
 	file_ahto_function_v1_function_proto_init()
-	file_ahto_function_v1_service_proto_msgTypes[7].OneofWrappers = []any{
+	file_ahto_function_v1_service_proto_msgTypes[9].OneofWrappers = []any{
 		(*AddRequest_Folder)(nil),
 		(*AddRequest_Upload)(nil),
 	}
@@ -1536,7 +1825,7 @@ func file_ahto_function_v1_service_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ahto_function_v1_service_proto_rawDesc), len(file_ahto_function_v1_service_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   21,
+			NumMessages:   23,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

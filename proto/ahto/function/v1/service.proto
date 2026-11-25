@@ -98,6 +98,33 @@ message FunctionInfo {
   // The input columns with their types, in order. A Call sends each column with this
   // type. A manifest that lists names only (columns: [blob_oid]) makes each varchar.
   repeated OutputColumn inputs = 16;
+  // "wasm" for a module someone added, "builtin" for one the server ships. A built-in
+  // reads the lake itself: a Call gives it the repository, the commit and args, never
+  // rows. It cannot be removed or replaced.
+  string kind = 17;
+  // The group it belongs to: "observability", "security", "quality", "dependencies"
+  // or "history". Empty for a wasm function.
+  string category = 18;
+  // Words a search matches, like "kev" or "ownership".
+  repeated string tags = 19;
+  // A short title and a sentence or two on what it answers.
+  string title = 20;
+  string description = 21;
+  // The args a Call takes, in order.
+  repeated Param params = 22;
+}
+
+// Param is one named argument of a function.
+message Param {
+  string name = 1;
+  // "string", "int", "path" or "choice".
+  string type = 2;
+  string description = 3;
+  // The value used when the Call leaves it out.
+  string default = 4;
+  bool required = 5;
+  // The values a choice takes.
+  repeated string choices = 6;
 }
 
 // OutputColumn is a named, typed column: one a function writes, or one it reads
@@ -105,14 +132,37 @@ message FunctionInfo {
 message OutputColumn {
   string name = 1;
   ColumnType type = 2;
+  // What the column holds, for a built-in.
+  string description = 3;
 }
 
-// ListRequest is the input of List.
-message ListRequest {}
+// ListRequest is the input of List. Every filter is optional; they combine with AND.
+message ListRequest {
+  // Words matched without case against the name, title, description, category and
+  // tags. Every word must match.
+  string query = 1;
+  // Only this category.
+  string category = 2;
+  // Only "wasm" or "builtin".
+  string kind = 3;
+  // Only functions with this tag.
+  string tag = 4;
+}
 
 // ListResponse is the output of List.
 message ListResponse {
   repeated FunctionInfo functions = 1;
+  // The counts per category, kind and tag over the functions the query matches, before
+  // the category, kind and tag filters, so a client can draw its filter chips.
+  repeated Facet facets = 2;
+}
+
+// Facet is how many functions have one value of one field.
+message Facet {
+  // "category", "kind" or "tag".
+  string field = 1;
+  string value = 2;
+  int32 count = 3;
 }
 
 // GetRequest is the input of Get.

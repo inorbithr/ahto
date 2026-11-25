@@ -64,25 +64,10 @@ func gateway(ctx context.Context, cmd *ucli.Command) (g *protocol.Gateway, start
 	if cmd.IsSet("listen") {
 		cfg.Protocol.Listen = cmd.String("listen")
 	}
-	src, err := source.New(cfg.Lake, cmd.Root().Version, log.Logger)
+	src, fns, closeBack, err := backends(ctx, cmd, cfg)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	lakeDir := cfg.Lake.Dir
-	if lakeDir == "" {
-		lakeDir = lake.DefaultDir()
-	}
-	fns, err := function.NewServer(function.ServerOptions{
-		Dir:    filepath.Join(lakeDir, "functions"),
-		Blobs:  src.FunctionBlobs(),
-		SQL:    src.FunctionSQL(),
-		Logger: log.Logger,
-	})
-	if err != nil {
-		_ = src.Close()
-		return nil, nil, nil, err
-	}
-	closeBack := func() { _ = fns.Close(context.WithoutCancel(ctx)); _ = src.Close() }
 	// AddRepository and function Add may read a folder on this machine only while no
 	// remote client can ask.
 	src.AllowLocalFolders(!cfg.Protocol.AllowRemote)
@@ -112,6 +97,32 @@ func gateway(ctx context.Context, cmd *ucli.Command) (g *protocol.Gateway, start
 	}
 	start = func() { src.Start(); fns.Start(ctx) }
 	return g, start, func() { g.Close(); closeBack() }, nil
+}
+
+// backends opens the source service over the lake and the function service over its
+// functions folder, with the built-ins of the source service. The gateway serves both;
+// `ahto function` calls the function service in this process. closeBack closes both.
+func backends(ctx context.Context, cmd *ucli.Command, cfg Settings) (src *source.Server, fns *function.Server, closeBack func(), err error) {
+	src, err = source.New(cfg.Lake, cmd.Root().Version, log.Logger)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	lakeDir := cfg.Lake.Dir
+	if lakeDir == "" {
+		lakeDir = lake.DefaultDir()
+	}
+	fns, err = function.NewServer(function.ServerOptions{
+		Dir:      filepath.Join(lakeDir, "functions"),
+		Blobs:    src.FunctionBlobs(),
+		SQL:      src.FunctionSQL(),
+		Builtins: src.Builtins(),
+		Logger:   log.Logger,
+	})
+	if err != nil {
+		_ = src.Close()
+		return nil, nil, nil, err
+	}
+	return src, fns, func() { _ = fns.Close(context.WithoutCancel(ctx)); _ = src.Close() }, nil
 }
 
 // ServeCommand returns the "serve" command, which runs the gateway until interrupted.

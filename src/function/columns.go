@@ -3,6 +3,7 @@ package function
 import (
 	"bytes"
 	"fmt"
+	"strings"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -75,7 +76,9 @@ func appendValue(col *functionv1.Column, a arrow.Array, i int) {
 		s := ""
 		if !null {
 			if sl, ok := a.(array.StringLike); ok {
-				s = sl.Value(i)
+				// Value points into the record's buffer, which is freed when the record
+				// is released, before the Batch is sent: copy it.
+				s = strings.Clone(sl.Value(i))
 			} else {
 				s = a.ValueStr(i)
 			}
@@ -115,6 +118,7 @@ func appendValue(col *functionv1.Column, a arrow.Array, i int) {
 			case *array.FixedSizeBinary:
 				v = a.Value(i)
 			}
+			v = bytes.Clone(v)
 		}
 		col.Blobs = append(col.Blobs, v)
 	}

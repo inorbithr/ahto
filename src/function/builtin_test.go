@@ -1,0 +1,255 @@
+package function
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/apache/arrow-go/v18/arrow/memory"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	ahtoarrow "github.com/0x19/ahto/src/adapters/arrow"
+	functionv1 "github.com/0x19/ahto/src/pb/ahto/function/v1"
+)
+
+// poison is an allocator that overwrites a buffer when it is freed, as a C allocator
+// that reuses memory would: a string still pointing into a released record reads as
+// garbage instead of passing by luck.
+type poison struct{ memory.GoAllocator }
+
+func (p *poison) Free(b []byte) {
+	for i := range b {
+		b[i] = 0xEE
+	}
+	p.GoAllocator.Free(b)
+}
+
+// words is a built-in that answers n rows of "word-<i>", two rows per record, each
+// record from the poisoning allocator.
+func words() Builtin {
+	return Builtin{
+		Name: "words", Title: "Words", Description: "numbered words for tests", Category: CategoryQuality, Tags: []string{"test"},
+		Params: []Param{
+			{Name: "n", Type: ParamInt, Default: "3", Min: 1, Max: 20000},
+			{Name: "mode", Type: ParamChoice, Choices: []string{"a", "b"}},
+		},
+		Columns: []Col{{Name: "word", Type: Text}, {Name: "i", Type: Int}},
+		Pure:    true,
+		Run: func(_ context.Context, call BuiltinCall) (array.RecordReader, error) {
+			alloc := &poison{}
+			schema := arrow.NewSchema([]arrow.Field{{Name: "word", Type: arrow.BinaryTypes.String}, {Name: "i", Type: arrow.PrimitiveTypes.Int64}}, nil)
+			var recs []arrow.RecordBatch
+			for start := 0; start < call.Int("n"); start += 2 {
+				b := array.NewRecordBuilder(alloc, schema)
+				for i := start; i < min(start+2, call.Int("n")); i++ {
+					b.Field(0).(*array.StringBuilder).Append(fmt.Sprintf("word-%d", i))
+					b.Field(1).(*array.Int64Builder).Append(int64(i))
+				}
+				recs = append(recs, b.NewRecordBatch())
+				b.Release()
+			}
+			rr, err := array.NewRecordReader(schema, recs)
+			for _, r := range recs {
+				r.Release()
+			}
+			return rr, err
+		},
+	}
+}
+
+func builtinServer(t *testing.T) *Server {
+	t.Helper()
+	other := words()
+	other.Name, other.Category, other.Tags, other.Title = "other", CategorySecurity, nil, "Other things"
+	s, err := NewServer(ServerOptions{Dir: t.TempDir(), Builtins: []Builtin{words(), other}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close(context.Background()) })
+	return s
+}
+
+func code(err error) codes.Code { return status.Code(err) }
+
+func TestBuiltinList(t *testing.T) {
+	ctx := context.Background()
+	s := builtinServer(t)
+	names := func(req *functionv1.ListRequest) string {
+		out, err := s.List(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var n []string
+		for _, f := range out.GetFunctions() {
+			n = append(n, f.GetName())
+		}
+		return strings.Join(n, ",")
+	}
+	for _, c := range []struct {
+		req  *functionv1.ListRequest
+		want string
+	}{
+		{&functionv1.ListRequest{}, "other,words"},
+		{&functionv1.ListRequest{Query: "numbered"}, "other,words"},
+		{&functionv1.ListRequest{Query: "other things"}, "other"},
+		{&functionv1.ListRequest{Category: CategorySecurity}, "other"},
+		{&functionv1.ListRequest{Kind: KindBuiltin}, "other,words"},
+		{&functionv1.ListRequest{Kind: KindWASM}, ""},
+		{&functionv1.ListRequest{Tag: "test"}, "words"},
+	} {
+		if got := names(c.req); got != c.want {
+			t.Errorf("List(%v) = %q, want %q", c.req, got, c.want)
+		}
+	}
+	// Facets count what the query matches, before the category, kind and tag filters.
+	out, _ := s.List(ctx, &functionv1.ListRequest{Category: CategorySecurity})
+	counts := map[string]int32{}
+	for _, f := range out.GetFacets() {
+		counts[f.GetField()+"="+f.GetValue()] = f.GetCount()
+	}
+	if counts["category="+CategorySecurity] != 1 || counts["category="+CategoryQuality] != 1 || counts["kind="+KindBuiltin] != 2 {
+		t.Errorf("facets = %v", counts)
+	}
+}
+
+func TestBuiltinCall(t *testing.T) {
+	ctx := context.Background()
+	s := builtinServer(t)
+	commit := strings.Repeat("ab", 20)
+	call := func(args map[string]string, at string) (*functionv1.CallResponse, error) {
+		return s.Call(ctx, &functionv1.CallRequest{Name: "words", Repository: "r", CommitOid: at, Args: args})
+	}
+	out, err := call(map[string]string{"n": "7"}, commit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Seven rows over four released records: every string must still read as written.
+	col := out.GetRows().GetColumns()[0]
+	if len(col.GetStrings()) != 7 {
+		t.Fatalf("rows = %d, want 7", len(col.GetStrings()))
+	}
+	for i, w := range col.GetStrings() {
+		if w != "word-"+strconv.Itoa(i) {
+			t.Fatalf("row %d = %q: a string kept pointing into a released record", i, w)
+		}
+	}
+	if out.GetCached() {
+		t.Error("the first call is cached")
+	}
+	if again, _ := call(map[string]string{"n": "7"}, commit); !again.GetCached() {
+		t.Error("a pure built-in at a full commit is not cached")
+	}
+	if again, _ := call(map[string]string{"n": "7"}, "main"); again.GetCached() {
+		t.Error("a call at a ref is cached")
+	}
+
+	// More rows than a Call answers: cut, with a log line, and not cached.
+	big, err := call(map[string]string{"n": strconv.Itoa(MaxBuiltinRows + 5)}, commit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(big.GetRows().GetColumns()[0].GetStrings()); n != MaxBuiltinRows || len(big.GetLogs()) != 1 {
+		t.Errorf("rows = %d logs = %v, want %d and one log", n, big.GetLogs(), MaxBuiltinRows)
+	}
+
+	for _, c := range []struct {
+		name string
+		req  *functionv1.CallRequest
+		want codes.Code
+	}{
+		{"no repository", &functionv1.CallRequest{Name: "words"}, codes.InvalidArgument},
+		{"unknown arg", &functionv1.CallRequest{Name: "words", Repository: "r", Args: map[string]string{"x": "1"}}, codes.InvalidArgument},
+		{"not a number", &functionv1.CallRequest{Name: "words", Repository: "r", Args: map[string]string{"n": "many"}}, codes.InvalidArgument},
+		{"out of bounds", &functionv1.CallRequest{Name: "words", Repository: "r", Args: map[string]string{"n": "0"}}, codes.InvalidArgument},
+		{"not a choice", &functionv1.CallRequest{Name: "words", Repository: "r", Args: map[string]string{"mode": "c"}}, codes.InvalidArgument},
+		{"rows given", &functionv1.CallRequest{Name: "words", Repository: "r", Input: []byte("a")}, codes.InvalidArgument},
+		{"unknown function", &functionv1.CallRequest{Name: "nope", Repository: "r"}, codes.NotFound},
+	} {
+		if _, err := s.Call(ctx, c.req); code(err) != c.want {
+			t.Errorf("%s: %v, want %s", c.name, err, c.want)
+		}
+	}
+}
+
+func TestBuiltinGuards(t *testing.T) {
+	ctx := context.Background()
+	s := builtinServer(t)
+	if _, err := s.Remove(ctx, &functionv1.RemoveRequest{Name: "words"}); code(err) != codes.FailedPrecondition {
+		t.Errorf("Remove of a built-in: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(exampleTC, ManifestFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := bytes.Replace(data, []byte("name: todo_count"), []byte("name: words"), 1)
+	_, err = s.Add(ctx, &functionv1.AddRequest{Source: &functionv1.AddRequest_Upload{Upload: &functionv1.Upload{Manifest: m, Module: []byte("\x00asm")}}})
+	if code(err) != codes.AlreadyExists {
+		t.Errorf("Add under a built-in's name: %v", err)
+	}
+	if _, err := NewServer(ServerOptions{Dir: t.TempDir(), Builtins: []Builtin{words(), words()}}); err == nil {
+		t.Error("two built-ins of one name are taken")
+	}
+}
+
+func TestBuiltinArrowRoute(t *testing.T) {
+	s := builtinServer(t)
+	get := func(method, target string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		s.arrow(w, httptest.NewRequest(method, target, nil))
+		return w
+	}
+	// Past MaxBuiltinRows: the route streams every row.
+	n := MaxBuiltinRows + 3
+	w := get(http.MethodGet, "/words?repository=r&n="+strconv.Itoa(n))
+	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != ahtoarrow.ContentType {
+		t.Fatalf("status %d type %q: %s", w.Code, w.Header().Get("Content-Type"), w.Body.String())
+	}
+	rr, err := ahtoarrow.ReadIPC(w.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rr.Release()
+	rows := 0
+	for rr.Next() {
+		rec := rr.RecordBatch()
+		col := rec.Column(0).(*array.String)
+		for i := range col.Len() {
+			if col.Value(i) != "word-"+strconv.Itoa(rows) {
+				t.Fatalf("row %d = %q", rows, col.Value(i))
+			}
+			rows++
+		}
+	}
+	if rows != n {
+		t.Errorf("rows = %d, want %d", rows, n)
+	}
+	runs, _ := s.ListRuns(context.Background(), &functionv1.ListRunsRequest{Name: "words"})
+	if len(runs.GetRuns()) != 1 || runs.GetRuns()[0].GetRowsOut() != int64(n) {
+		t.Errorf("runs = %v, want one run of %d rows", runs.GetRuns(), n)
+	}
+
+	for _, c := range []struct {
+		method, target string
+		want           int
+	}{
+		{http.MethodPost, "/words?repository=r", http.StatusMethodNotAllowed},
+		{http.MethodGet, "/nope?repository=r", http.StatusNotFound},
+		{http.MethodGet, "/words", http.StatusBadRequest},
+		{http.MethodGet, "/words?repository=r&n=x", http.StatusBadRequest},
+		{http.MethodGet, "/a/b", http.StatusNotFound},
+	} {
+		if w := get(c.method, c.target); w.Code != c.want {
+			t.Errorf("%s %s = %d, want %d: %s", c.method, c.target, w.Code, c.want, w.Body.String())
+		}
+	}
+}

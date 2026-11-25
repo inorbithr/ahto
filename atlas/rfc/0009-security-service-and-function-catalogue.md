@@ -245,6 +245,67 @@ Built in step C (2026-11-25): `vulnerable_commit` findings.
 - `Call` runs a built-in function with bound parameters (never string formatting) and caches
   the answer when a commit is given.
 
+**Asked (owner, 2026-11-25):** "I want to show much more functions on the site, and want to
+have proper search ... functions that are really helpful in terms of observability, security
+and what not", then "ok we need to get functions now working".
+
+**Found (code read 2026-11-25):** the function service (`src/function`) only ran uploaded wasm
+modules; `List` had no search; the site had one example function (`todo_count`). The lake
+already holds what useful functions need: file stats per commit, the history, the parse
+tables (functions, imports, comments, errors) and the advisory tables of steps A to C.
+
+**Decided:**
+
+- A built-in is a Go value (`function.Builtin`): name, title, description, category, tags,
+  typed parameters (string, int with bounds, path, choice) and output columns, and a `Run`
+  that answers an Arrow `RecordReader`. The source service owns them
+  (`src/source/builtins.go`) because it owns the lake; the function service only lists,
+  checks and runs them. Its arguments are checked against the parameters before `Run`
+  (unknown name, bad int, out of bounds, not a choice: `InvalidArgument`), and SQL takes them
+  as bound values.
+- One name space: `Add` refuses a built-in's name, `Remove` refuses a built-in, and two
+  built-ins of one name stop the server from starting.
+- `List` searches words in the name, title, description and tags, filters by category, kind
+  and tag, and answers facets counted over the words before the other filters, so the site
+  shows how many each filter would leave.
+- `Call` answers at most 10,000 rows (`MaxBuiltinRows`) and says in its logs when it cut. A
+  pure built-in called at a full commit id is cached; at a ref it is not, because a ref moves.
+  Every row goes through `Stream` instead: the HTTP route `GET /arrow/fn/v1/<name>?repository=
+  ...&commit=...&<param>=...` writes an Arrow IPC stream as the batches come, with no cap, and
+  records the run with its row count. This is the fast path for the site and the CLI.
+- No built-in answers an author's email, and error text has emails masked (the owner: "NONE
+  OF THE PRIVATE STUFF SHOULD BE DISPLAYED ON THE SITE").
+- `ahto function list [words] --category --kind --tag` and `ahto function call <name>
+  [key=value...] --repo --at -o text|csv|json|jsonl` run the same service in the CLI process,
+  opened by the same `backends` helper as the gateway (`cli/settings.go`). A built-in goes
+  through `Stream`, so csv and jsonl print row by row; `--repo` may be left out when the lake
+  has one repository, as for `ahto files`.
+
+**Built (2026-11-25):** 19 built-ins in five categories. Observability: `hot_files`,
+`stale_files`, `lone_maintainer`, `largest_files`, `language_breakdown`, `role_breakdown`,
+`directory_churn`. History: `activity`. Security: `binary_files`, `security_fix_commits`,
+`known_exploited_fixes`. Quality: `todo_comments`, `parse_errors`, `exported_api`,
+`largest_functions`, `duplicate_functions`. Dependencies: `top_imports`, `import_users`,
+`submodules`. Proto: `Function` gains kind, category, tags, params and columns; `ListRequest`
+gains query, category, kind and tag; `ListResponse` gains facets.
+
+**Bugs found while building (2026-11-25):**
+
+- Arrow strings are views into the record's buffer. The column conversion
+  (`src/function/columns.go`) kept them after the record was released, and the CLI's text and
+  json output kept rows until the end the same way: the values came out as garbage or NUL
+  bytes. Fixed with `strings.Clone` and `bytes.Clone`. The test built-in `words` uses an
+  allocator that overwrites freed buffers, so the bug fails the test instead of passing by
+  luck; removing the clone in `columns.go` makes `TestBuiltinCall` fail with `"\xee\xee..."`,
+  and the first run of `TestFunctionCommand` caught the json case.
+- `parse_errors` treated an empty error blob as an error; it now needs a non-empty message.
+
+**Proof (2026-11-25):** `src/function/builtin_test.go` (list filters and facets; call checks,
+cache and cut; name guards; the Arrow route streams `MaxBuiltinRows + 3` rows intact and
+records one run) and `cli/function_test.go` (list by category and words; `largest_files` as
+csv and json on the only repository; clean errors for an unknown function and bad
+arguments). On the local lake `ahto function list` shows the 19 built-ins and `todo_count`.
+
 ### E. Transports
 
 Every new rpc is on all the gateway's surfaces (Connect, gRPC, REST, MCP). Lists page with
@@ -290,3 +351,5 @@ prototype. Built in steps A to D in the order ahto-ui was given.
 - 2026-11-25: step C built: `vulnerable_commit` findings from OSV GIT ranges, matched by
   repository URL (kernel mirrors folded) against one reach set of the chosen commit; the
   `kinds` filter and facet, `by_kind` in posture, `ahto security findings --kind`.
+- 2026-11-25: function catalogue (D) built: 19 built-ins, search with facets, the uncapped
+  Arrow route `/arrow/fn/v1/<name>`, and `ahto function list|call`.
