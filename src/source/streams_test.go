@@ -22,6 +22,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/0x19/ahto/src/adapters/duckdb"
 	"github.com/0x19/ahto/src/git/gittest"
 	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
 	"github.com/0x19/ahto/src/protocol"
@@ -431,6 +432,9 @@ func TestStreamTimeLapse(t *testing.T) {
 							if fmt.Sprint(got) != fmt.Sprint(want) {
 								t.Errorf("part %d, first %d, %q %s:\n%v\nwant\n%v", part, first, p, bucket, got, want)
 							}
+							if !duckdb.ArrowBuilt {
+								continue // the Arrow binary answers Unimplemented without the tag
+							}
 							if got := arrowLapse(t, f, &sourcev1.StreamTimeLapseRequest{Commit: head, Path: p, Bucket: bucket}); fmt.Sprint(got) != fmt.Sprint(want) {
 								t.Errorf("arrow, first %d, %q %s:\n%v\nwant\n%v", first, p, bucket, got, want)
 							}
@@ -452,9 +456,10 @@ func TestStreamTimeLapse(t *testing.T) {
 				if !bytes.Equal(a, b) || !bytes.Contains(a, []byte(head)) {
 					t.Errorf("from_commit %s:\n%s\nsince:\n%s", bucket, a, b)
 				}
-				arrowFrom := arrowLapse(t, f, &sourcev1.StreamTimeLapseRequest{Commit: head, Bucket: bucket, FromCommit: from})
-				if fmt.Sprint(arrowFrom) == "[]" {
-					t.Errorf("arrow from_commit %s: nothing", bucket)
+				if duckdb.ArrowBuilt {
+					if arrowFrom := arrowLapse(t, f, &sourcev1.StreamTimeLapseRequest{Commit: head, Bucket: bucket, FromCommit: from}); fmt.Sprint(arrowFrom) == "[]" {
+						t.Errorf("arrow from_commit %s: nothing", bucket)
+					}
 				}
 			}
 			for _, q := range []url.Values{

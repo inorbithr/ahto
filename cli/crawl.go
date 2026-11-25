@@ -16,6 +16,7 @@ import (
 	"github.com/0x19/ahto/src/crawl"
 	"github.com/0x19/ahto/src/git"
 	"github.com/0x19/ahto/src/lake"
+	"github.com/0x19/ahto/src/records"
 	"github.com/0x19/ahto/src/syncer"
 )
 
@@ -176,9 +177,9 @@ func runCrawl(ctx context.Context, cmd *ucli.Command, s lake.Settings, inputs []
 		// leaves them behind until ahto storage derive or ahto parse runs.
 		syncer.Refresh(ctx, l, syncer.RefreshOptions{NoParse: cmd.Bool("no-parse"), NoSyntaxNodes: cmd.Bool("no-syntax-nodes"), Progress: view.report}, log.Logger)
 		view.close()
-		t := table{header: []string{"REPOSITORY", "STATUS", "REFS", "COMMITS", "TREES", "BLOBS", "TAGS", "SNAPSHOT", "RUN"}}
+		t := table{Header: []string{"REPOSITORY", "STATUS", "REFS", "COMMITS", "TREES", "BLOBS", "TAGS", "SNAPSHOT", "RUN"}}
 		for _, r := range results {
-			t.rows = append(t.rows, []string{r.Repository, r.Status, fmt.Sprint(r.RefsSelected), fmt.Sprint(r.NewCommits),
+			t.Rows = append(t.Rows, []string{r.Repository, r.Status, fmt.Sprint(r.RefsSelected), fmt.Sprint(r.NewCommits),
 				fmt.Sprint(r.NewTrees), fmt.Sprint(r.NewBlobs), fmt.Sprint(r.NewTags), short(r.SnapshotID), r.RunID})
 		}
 		if err := printRecords(cmd, results, nil, t); err != nil {
@@ -277,7 +278,7 @@ func nonNil[T any](s []T) []T {
 func printPlans(cmd *ucli.Command, plans []crawl.Plan) error {
 	var docs []planDoc
 	var rows []planRow
-	t := table{header: []string{"REPOSITORY", "KIND", "NAME", "OID", "PEELED"}}
+	t := table{Header: []string{"REPOSITORY", "KIND", "NAME", "OID", "PEELED"}}
 	for _, p := range plans {
 		d := docOf(p)
 		docs = append(docs, d)
@@ -289,7 +290,7 @@ func printPlans(cmd *ucli.Command, plans []crawl.Plan) error {
 		}
 	}
 	for _, r := range rows {
-		t.rows = append(t.rows, []string{r.Repository, r.Kind, r.Name, string(r.OID), string(r.Peeled)})
+		t.Rows = append(t.Rows, []string{r.Repository, r.Kind, r.Name, string(r.OID), string(r.Peeled)})
 	}
 	if cmd.String("output") != "text" {
 		return printRecords(cmd, rows, docs, t)
@@ -320,7 +321,7 @@ func printPlanText(w io.Writer, d planDoc) error {
 	if baseline == "" {
 		baseline = "none"
 	}
-	info := table{rows: [][]string{
+	info := table{Rows: [][]string{
 		{"repository", d.Repository},
 		{"fetch url", d.FetchURL},
 		{"git", d.Git},
@@ -331,7 +332,7 @@ func printPlanText(w io.Writer, d planDoc) error {
 		{"baseline", baseline},
 		{"plan", "dry run: nothing fetched, nothing written"},
 	}}
-	info.header, info.rows = info.rows[0], info.rows[1:]
+	info.Header, info.Rows = info.Rows[0], info.Rows[1:]
 	if err := writeTable(w, info); err != nil {
 		return err
 	}
@@ -339,19 +340,12 @@ func printPlanText(w io.Writer, d planDoc) error {
 		return nil
 	}
 	_, _ = io.WriteString(w, "\n")
-	t := table{header: []string{"KIND", "NAME", "OID", "PEELED"}}
+	t := table{Header: []string{"KIND", "NAME", "OID", "PEELED"}}
 	for _, r := range d.Refs {
-		t.rows = append(t.rows, []string{"ref", r.Name, string(r.OID), dash(string(r.Peeled))})
+		t.Rows = append(t.Rows, []string{"ref", r.Name, string(r.OID), records.Dash(string(r.Peeled))})
 	}
 	for _, c := range d.Commits {
-		t.rows = append(t.rows, []string{"commit", "-", string(c), "-"})
+		t.Rows = append(t.Rows, []string{"commit", "-", string(c), "-"})
 	}
 	return writeTable(w, t)
-}
-
-func dash(s string) string {
-	if s == "" {
-		return "-"
-	}
-	return s
 }

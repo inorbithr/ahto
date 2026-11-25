@@ -490,7 +490,7 @@ func parseGemfileLock(data []byte, _ Sibling) ([]Dependency, error) {
 		out[i].Direct = direct[out[i].Name]
 	}
 	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("Gemfile.lock: %w", err)
+		return nil, fmt.Errorf("parse Gemfile.lock: %w", err)
 	}
 	return out, nil
 }

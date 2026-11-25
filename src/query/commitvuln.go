@@ -250,7 +250,7 @@ ORDER BY advisory_id, affected_idx, range_idx, idx`, []any{strings.Join(urls, " 
 				eco = "GIT"
 			}
 			f = &Finding{Kind: KindCommit, Advisory: groups.best[root], Ecosystem: eco, Package: h.pkg,
-				Introduced: h.introduced, Rule: "git", Direct: true}
+				Introduced: h.introduced, Rule: "git"}
 			f.KEV, f.EPSS, f.Percentile = groups.kev[root], groups.epss[root], groups.pct[root]
 			for _, m := range groups.members[root] {
 				if m != f.ID {

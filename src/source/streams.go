@@ -38,10 +38,6 @@ func (s *Server) StreamFileStats(req *sourcev1.StreamFileStatsRequest, stream gr
 	if err != nil {
 		return err
 	}
-	commit, err := commitArg(req.GetCommit())
-	if err != nil {
-		return err
-	}
 	ctx := stream.Context()
 	st, release, err := s.acquire(ctx)
 	if err != nil {
@@ -49,6 +45,10 @@ func (s *Server) StreamFileStats(req *sourcev1.StreamFileStatsRequest, stream gr
 	}
 	defer release()
 	r, err := st.repo(req.GetRepo())
+	if err != nil {
+		return err
+	}
+	commit, err := commitArg(ctx, r, req.GetCommit())
 	if err != nil {
 		return err
 	}
@@ -80,10 +80,6 @@ func (s *Server) StreamHistory(req *sourcev1.StreamHistoryRequest, stream grpc.S
 	if err != nil {
 		return err
 	}
-	commit, err := commitArg(req.GetCommit())
-	if err != nil {
-		return err
-	}
 	rg, err := rangeArg(req.GetSince(), req.GetUntil())
 	if err != nil {
 		return err
@@ -95,6 +91,10 @@ func (s *Server) StreamHistory(req *sourcev1.StreamHistoryRequest, stream grpc.S
 	}
 	defer release()
 	r, err := st.repo(req.GetRepo())
+	if err != nil {
+		return err
+	}
+	commit, err := commitArg(ctx, r, req.GetCommit())
 	if err != nil {
 		return err
 	}
@@ -165,22 +165,12 @@ type lapseCall struct {
 // lapseCall reads req for an answer in format. from_commit becomes the start of the
 // window, the author time of that commit.
 func (s *Server) lapseCall(ctx context.Context, req *sourcev1.StreamTimeLapseRequest, format string) (*lapseCall, error) {
-	commit, err := commitArg(req.GetCommit())
-	if err != nil {
-		return nil, err
-	}
 	rg, err := rangeArg(req.GetSince(), req.GetUntil())
 	if err != nil {
 		return nil, err
 	}
-	var from git.OID
-	if req.GetFromCommit() != "" {
-		if req.GetSince() != nil {
-			return nil, status.Error(codes.InvalidArgument, "from_commit and since both start the window; give one")
-		}
-		if from, err = commitArg(req.GetFromCommit()); err != nil {
-			return nil, err
-		}
+	if req.GetFromCommit() != "" && req.GetSince() != nil {
+		return nil, status.Error(codes.InvalidArgument, "from_commit and since both start the window; give one")
 	}
 	key, err := proto.MarshalOptions{Deterministic: true}.Marshal(req)
 	if err != nil {
@@ -191,6 +181,13 @@ func (s *Server) lapseCall(ctx context.Context, req *sourcev1.StreamTimeLapseReq
 		return nil, err
 	}
 	r, err := st.repo(req.GetRepo())
+	var commit, from git.OID
+	if err == nil {
+		commit, err = commitArg(ctx, r, req.GetCommit())
+	}
+	if err == nil && req.GetFromCommit() != "" {
+		from, err = commitArg(ctx, r, req.GetFromCommit())
+	}
 	if err == nil && from != "" {
 		var c query.Commit
 		if c, err = r.Commit(ctx, from); err != nil {

@@ -30,12 +30,12 @@ import (
 
 // ListFileStats lists the files of a commit with their history counts.
 func (s *Server) ListFileStats(ctx context.Context, req *sourcev1.ListFileStatsRequest) (*sourcev1.ListFileStatsResponse, error) {
-	limit, err := limitArg(req.GetLimit())
+	limit, err := sizeArg("limit", req.GetLimit(), defaultLimit, maxLimit)
 	if err != nil {
 		return nil, err
 	}
 	return cached(ctx, s, "ListFileStats", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.ListFileStatsResponse, error) {
-		commit, err := commitArg(req.GetCommit())
+		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
 			return nil, err
 		}
@@ -61,7 +61,7 @@ func (s *Server) GetFileSummary(ctx context.Context, req *sourcev1.GetFileSummar
 		return nil, status.Errorf(codes.InvalidArgument, "top %d is outside 0 to %d", top, maxTop)
 	}
 	return cached(ctx, s, "GetFileSummary", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.GetFileSummaryResponse, error) {
-		commit, err := commitArg(req.GetCommit())
+		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
 			return nil, err
 		}
@@ -84,7 +84,7 @@ const defaultTop, maxTop = 10, 50
 // ListAuthors lists the authors of the commits that change a path.
 func (s *Server) ListAuthors(ctx context.Context, req *sourcev1.ListAuthorsRequest) (*sourcev1.ListAuthorsResponse, error) {
 	return cached(ctx, s, "ListAuthors", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.ListAuthorsResponse, error) {
-		commit, err := commitArg(req.GetCommit())
+		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
 			return nil, err
 		}
@@ -114,7 +114,7 @@ func (s *Server) GetUpkeep(ctx context.Context, req *sourcev1.GetUpkeepRequest) 
 	key := proto.CloneOf(req)
 	key.AsOf = timestamppb.New(asOf)
 	return cached(ctx, s, "GetUpkeep", req.GetRepo(), key, func(st *state, r *query.Repo) (*sourcev1.GetUpkeepResponse, error) {
-		commit, err := commitArg(req.GetCommit())
+		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
 			return nil, err
 		}
@@ -131,7 +131,7 @@ func (s *Server) GetUpkeep(ctx context.Context, req *sourcev1.GetUpkeepRequest) 
 // cached like the lake's, since the commit fixes it.
 func (s *Server) GetBlame(ctx context.Context, req *sourcev1.GetBlameRequest) (*sourcev1.GetBlameResponse, error) {
 	return cached(ctx, s, "GetBlame", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.GetBlameResponse, error) {
-		commit, err := commitArg(req.GetCommit())
+		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
 			return nil, err
 		}
@@ -164,10 +164,28 @@ func (s *Server) GetBlame(ctx context.Context, req *sourcev1.GetBlameRequest) (*
 		for _, c := range b.Commits {
 			out.Commits = append(out.Commits, &sourcev1.BlameCommit{Commit: string(c.OID), Author: hidden(c.Author, hide), Email: email(c.AuthorEmail, hide),
 				AuthorTime: timestamppb.New(time.Unix(c.AuthorTime, 0)), Subject: hidden(c.Summary, hide), Boundary: c.Boundary,
-				Previous: string(c.Previous), PreviousPath: c.PreviousPath})
+				Previous: string(c.Previous), PreviousPath: c.PreviousPath, Profile: profileOf(c.Author, c.AuthorEmail)})
 		}
 		return out, nil
 	})
+}
+
+// GetSchema lists the tables RunQuery reads with their columns (lake.Schema). It needs no
+// lake: the schema is the code's.
+func (s *Server) GetSchema(_ context.Context, req *sourcev1.GetSchemaRequest) (*sourcev1.GetSchemaResponse, error) {
+	tables, err := lake.Schema(req.GetTable())
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	out := &sourcev1.GetSchemaResponse{}
+	for _, t := range tables {
+		st := &sourcev1.SchemaTable{Name: t.Name}
+		for _, c := range t.Columns {
+			st.Columns = append(st.Columns, &sourcev1.SchemaColumn{Name: c.Name, Type: c.Type, Description: c.Doc})
+		}
+		out.Tables = append(out.Tables, st)
+	}
+	return out, nil
 }
 
 // RunQuery runs one read-only SELECT over the views of the lake. It is never cached, and
@@ -305,7 +323,7 @@ func owners(in []query.Owner, hide bool) []*sourcev1.Owner {
 	out := make([]*sourcev1.Owner, 0, len(in))
 	for _, o := range in {
 		out = append(out, &sourcev1.Owner{Name: hidden(deref(o.Name), hide), Email: email(deref(o.Email), hide), Commits: o.Commits,
-			FirstTime: unixTime(o.First), LastTime: unixTime(o.Last)})
+			FirstTime: unixTime(o.First), LastTime: unixTime(o.Last), Profile: profileOf(deref(o.Name), deref(o.Email))})
 	}
 	return out
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -70,7 +71,9 @@ func (c *Catalog) Remotes(repoID string) []lake.RemoteRow {
 }
 
 // Find returns the repository that name names: its id, or its display name when exactly
-// one repository that is not removed has it.
+// one repository that is not removed has it. A name that is not a whole display name may
+// be its end, as owner/name or a URL is: github.com/owner/name is found by owner/name and
+// by https://github.com/owner/name.git.
 func (c *Catalog) Find(name string) (lake.RepositoryRow, error) {
 	if r, ok := c.repos[name]; ok {
 		return r, nil
@@ -81,9 +84,17 @@ func (c *Catalog) Find(name string) (lake.RepositoryRow, error) {
 			found = append(found, r)
 		}
 	}
+	if tail := nameTail(name); len(found) == 0 && tail != "" {
+		for _, r := range c.Repos() {
+			d := strings.ToLower(r.DisplayName)
+			if r.RemovedRun == nil && (d == tail || strings.HasSuffix(d, "/"+tail)) {
+				found = append(found, r)
+			}
+		}
+	}
 	switch len(found) {
 	case 0:
-		return lake.RepositoryRow{}, fmt.Errorf("no repository %q in the lake; `ahto repo list` lists them", name)
+		return lake.RepositoryRow{}, fmt.Errorf("no repository %q in the lake; `ahto repo list` or ListRepositories lists them", name)
 	case 1:
 		return found[0], nil
 	}
@@ -224,4 +235,17 @@ func Remove(ctx context.Context, l *lake.Lake, name string) (lake.RepositoryRow,
 		return repo, fmt.Errorf("repository %s removed, but its mirror was not deleted: %w", repo.RepoID, err)
 	}
 	return repo, nil
+}
+
+// nameTail is name as the end of a display name: lower case, without a scheme, a user,
+// a trailing slash or .git.
+func nameTail(name string) string {
+	n := strings.ToLower(strings.TrimSpace(name))
+	if _, rest, ok := strings.Cut(n, "://"); ok {
+		n = rest
+	}
+	if _, rest, ok := strings.Cut(n, "@"); ok {
+		n = strings.Replace(rest, ":", "/", 1)
+	}
+	return strings.TrimSuffix(strings.Trim(n, "/"), ".git")
 }

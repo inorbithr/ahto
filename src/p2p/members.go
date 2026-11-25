@@ -274,7 +274,7 @@ func (l *Log) append(e Entry) (bool, error) {
 		return false, fmt.Errorf("%w: got %d, want %d", ErrGap, e.Index, n)
 	}
 	if err := l.check(e); err != nil {
-		return false, fmt.Errorf("%w %d: %v", ErrBadEntry, e.Index, err)
+		return false, fmt.Errorf("%w %d: %w", ErrBadEntry, e.Index, err)
 	}
 	l.entries = append(l.entries, e)
 	l.hashes = append(l.hashes, e.hash())

@@ -24,7 +24,8 @@ option go_package = "github.com/0x19/ahto/src/pb/ahto/source/v1;sourcev1";
 // SourceService reads the repositories, trees, files and history of the lake.
 service SourceService {
   // Lists the repositories of the lake that are not removed, with their default branch
-  // and last snapshot.
+  // and last snapshot: a page at a time, by name or by a stat, filtered by name and state,
+  // with the stats of each when asked.
   rpc ListRepositories(ListRepositoriesRequest) returns (ListRepositoriesResponse) {
     option (google.api.http) = {get: "/v1/source/repositories"};
   }
@@ -44,7 +45,9 @@ service SourceService {
   }
 
   // Returns one file at a commit: the fields of its tree entry, the authors who changed
-  // it most and the files most often changed with it. The bytes are at raw_url.
+  // it most and the files most often changed with it. The bytes are at raw_url; with
+  // content set the text is in the answer too, whole or a range of lines, so a client
+  // that cannot fetch a URL (an MCP tool call) still reads the file. Use it to read code.
   rpc GetFile(GetFileRequest) returns (GetFileResponse) {
     option (google.api.http) = {get: "/v1/source/file"};
   }
@@ -131,10 +134,19 @@ service SourceService {
   // INVALID_ARGUMENT; unless the gateway runs in public mode (GetInfo.public) the message
   // is DuckDB's and the error carries a QueryError detail with where it points.
   rpc RunQuery(RunQueryRequest) returns (RunQueryResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {
       post: "/v1/source/query"
       body: "*"
     };
+  }
+
+  // Lists the tables RunQuery and StreamQuery read, with each column, its SQL type and
+  // what it holds, as `ahto query schema` prints them; table names one. Read it before
+  // writing SQL. Commits, trees and blobs are shared by every repository; repo_commits,
+  // refs and snapshots say which repository has them.
+  rpc GetSchema(GetSchemaRequest) returns (GetSchemaResponse) {
+    option (google.api.http) = {get: "/v1/source/schema"};
   }
 
   // Says which commit last changed each line of a file at a commit, as
@@ -474,13 +486,85 @@ message SyncResult {
   string warning = 11;
 }
 
-// ListRepositoriesRequest is the input of ListRepositories.
-message ListRepositoriesRequest {}
+// ListRepositoriesRequest is the input of ListRepositories. Every field is optional: the
+// empty request lists every repository, by name, in one page without stats.
+message ListRepositoriesRequest {
+  // Words that must all appear in the name, ignoring case.
+  string query = 1;
+  // At most this many, 0 to 1000; 0 means up to 1000 (ADR 0004).
+  int32 page_size = 2;
+  // The next_page_token of the previous page. Empty for the first page.
+  string page_token = 3;
+  // name (A to Z), last_change (the newest first), changes (the most first) or size (the
+  // most bytes first). Empty is name. Each order breaks ties by name. Any order but name
+  // reads the stats of every repository that matches.
+  string order_by = 4;
+  // ok or needs_attention; empty is both. needs_attention is a repository with no
+  // snapshot yet or whose last sync job failed.
+  string state = 5;
+  // Fill Repository.stats on the repositories of the page.
+  bool stats = 6;
+  // Fill ListRepositoriesResponse.totals: reads the stats of every repository that
+  // matches, not only the page, so ask for it once rather than on every page.
+  bool totals = 7;
+}
 
 // ListRepositoriesResponse is the output of ListRepositories.
 message ListRepositoriesResponse {
-  // The repositories, by name.
+  // The repositories of the page, in order_by order.
   repeated Repository repositories = 1;
+  // Pass it as page_token for the next page. Empty on the last page.
+  string next_page_token = 2;
+  // How many repositories match query and state, over every page.
+  int64 total_size = 3;
+  // How many repositories match query in each state, whatever state asks.
+  int64 ok_count = 4;
+  int64 needs_attention_count = 5;
+  // The sums over every repository that matches query and state, when totals is asked.
+  LakeTotals totals = 6;
+}
+
+// LakeTotals sums up the repositories a ListRepositories call matches, each at the head of
+// its default branch. A repository whose stats cannot be read is left out.
+message LakeTotals {
+  // The commits reachable from each head, merges left out, added up.
+  int64 changes = 1;
+  // How many people authored them, one per name across every repository. Never a name
+  // or an email.
+  int64 people = 2;
+  // The files and their bytes at each head, added up.
+  int64 files = 3;
+  int64 bytes = 4;
+  // The author time of the earliest and of the latest change in any of them.
+  google.protobuf.Timestamp first_change_time = 5;
+  google.protobuf.Timestamp last_change_time = 6;
+  // How many repositories the sums cover.
+  int64 repositories = 7;
+}
+
+// RepositoryStats sums up a repository at the head of its default branch.
+message RepositoryStats {
+  // The commit at the head of the default branch.
+  string head_commit = 1;
+  // First-parent commits per calendar month (UTC), 36 months, the oldest first; the last
+  // is the current month.
+  repeated int64 monthly_commits = 2;
+  // The month of monthly_commits[0], such as "2023-12".
+  string first_month = 3;
+  // The commits reachable from the head, merges left out.
+  int64 changes = 4;
+  // How many people authored them, one per name, and the names of the three with the
+  // most commits. Never an email.
+  int64 people = 5;
+  repeated string top_people = 6;
+  // The files at the head and the sum of their sizes.
+  int64 files = 7;
+  int64 bytes = 8;
+  // The author time and author name of the head commit.
+  google.protobuf.Timestamp last_change_time = 9;
+  string last_change_author = 10;
+  // The error of the last sync job when it failed; empty otherwise.
+  string last_error = 11;
 }
 
 // Repository is a repository of the lake.
@@ -509,6 +593,8 @@ message Repository {
   google.protobuf.Timestamp next_sync_time = 10;
   // The add or sync job waiting or running for it, if any.
   SyncJob sync_job = 11;
+  // The stats, when ListRepositories was asked for them.
+  RepositoryStats stats = 12;
 }
 
 // ResolveRequest is the input of Resolve.
@@ -610,6 +696,23 @@ message CommitSummary {
   string author = 3;
   // The first line of the message.
   string subject = 4;
+  // The author's account on the forge, when known.
+  Profile profile = 5;
+}
+
+// Profile is a person's account on a forge, such as GitHub. It is known only from a
+// forge's noreply email (ID+login@users.noreply.github.com, login@users.noreply.github.com
+// or ID-login@users.noreply.gitlab.com) or a bot's, never guessed from a name, and never
+// carries the email it came from.
+message Profile {
+  // github or gitlab.
+  string forge = 1;
+  // The account name, such as "octocat" or "dependabot[bot]".
+  string login = 2;
+  // The account's page, such as "https://github.com/octocat".
+  string url = 3;
+  // Whether the account is a bot: a login ending in [bot], or a known bot.
+  bool bot = 4;
 }
 
 // GetFileRequest is the input of GetFile.
@@ -620,6 +723,12 @@ message GetFileRequest {
   string commit = 2;
   // The path of a file, symlink or submodule.
   string path = 3;
+  // Put the text of the file in the answer (text). A binary file answers binary instead.
+  bool content = 4;
+  // With content: the first and the last line to return, from 1, both included. 0 means
+  // the first line and the last line.
+  int32 start_line = 5;
+  int32 end_line = 6;
 }
 
 // GetFileResponse is the output of GetFile.
@@ -633,6 +742,14 @@ message GetFileResponse {
   repeated CoChange co_changes = 4;
   // Where the bytes are: /raw/v1/<repo>/blob/<oid>?path=<path>. Empty for a gitlink.
   string raw_url = 5;
+  // With content: the lines asked for, at most 256 KiB of them. Empty for a binary file.
+  string text = 6;
+  // With content: whether the file is binary (a NUL in its first 8000 bytes).
+  bool binary = 7;
+  // With content: the number of lines in the whole file.
+  int32 total_lines = 8;
+  // With content: whether text stops before end_line because of the 256 KiB cap.
+  bool truncated = 9;
 }
 
 // Owner is an author of a file.
@@ -645,6 +762,8 @@ message Owner {
   // The author times of the first and the last of those commits.
   google.protobuf.Timestamp first_time = 4;
   google.protobuf.Timestamp last_time = 5;
+  // The author's account on the forge, when known.
+  Profile profile = 6;
 }
 
 // CoChange is a file changed in the same commits as another.
@@ -717,13 +836,15 @@ message ListHistoryRequest {
   string path = 3;
   // The next_page_token of the previous page. Empty for the first page.
   string page_token = 4;
-  // The most commits in the page: 50 when 0, at most 1000.
+  // The same as page_size, kept for clients that already send it; used when page_size is 0.
   int32 limit = 5;
   // List only the commits whose author time is at or after since. Open when unset.
   google.protobuf.Timestamp since = 6;
   // List only the commits whose author time is before until. Open when unset. With
   // since, the window is half-open, [since, until), and until must be after since.
   google.protobuf.Timestamp until = 7;
+  // The most commits in the page: 50 when 0, at most 1000.
+  int32 page_size = 8;
 }
 
 // ListHistoryResponse is the output of ListHistory.
@@ -1266,6 +1387,8 @@ message PersonHit {
   int64 commits = 2;
   // The author time of the last of them.
   google.protobuf.Timestamp last_time = 3;
+  // Their account on the forge, when known.
+  Profile profile = 4;
 }
 
 // CodeHit is a line of a file Search found.
@@ -1308,6 +1431,34 @@ message RunQueryResponse {
   repeated google.protobuf.ListValue rows = 2;
   // Whether the query has more rows than the limit.
   bool truncated = 3;
+}
+
+// GetSchemaRequest is the input of GetSchema.
+message GetSchemaRequest {
+  // One table by name. Empty lists every table.
+  string table = 1;
+}
+
+// GetSchemaResponse is the output of GetSchema.
+message GetSchemaResponse {
+  // The tables, in the order of the lake.
+  repeated SchemaTable tables = 1;
+}
+
+// SchemaTable is a table of the lake.
+message SchemaTable {
+  // The name to use in SQL.
+  string name = 1;
+  // Its columns, in order.
+  repeated SchemaColumn columns = 2;
+}
+
+// SchemaColumn is a column of a table.
+message SchemaColumn {
+  // The name, the SQL type (VARCHAR, BIGINT, TIMESTAMP and so on) and what it holds.
+  string name = 1;
+  string type = 2;
+  string description = 3;
 }
 
 // StreamQueryRequest is the input of StreamQuery.
@@ -1400,4 +1551,6 @@ message BlameCommit {
   // the lines.
   string previous = 7;
   string previous_path = 8;
+  // The author's account on the forge, when known.
+  Profile profile = 9;
 }

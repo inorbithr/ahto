@@ -343,9 +343,30 @@ func treeHistoryMatchGit(t *testing.T, f *fixtureServer) {
 			t.Errorf("Resolve %q: %v %v, want %s", rev, r, err, want)
 		}
 	}
-	for _, bad := range []string{"main", head[:12], ""} {
+	// a short id is a prefix of one commit of the repository, as git takes it
+	if tr, err := f.srv.GetTree(ctx, &sourcev1.GetTreeRequest{Commit: strings.ToUpper(head[:7])}); err != nil || tr.GetCommit() != head {
+		t.Errorf("GetTree with a short id: %v %v, want %s", tr.GetCommit(), err, head)
+	}
+	if _, err := f.srv.GetTree(ctx, &sourcev1.GetTreeRequest{Commit: "0000000"}); status.Code(err) != codes.NotFound {
+		t.Errorf("GetTree with a prefix of no commit: %v, want NotFound", err)
+	}
+	for _, bad := range []string{"main", head[:3], "", "xyz1234"} {
 		if _, err := f.srv.GetTree(ctx, &sourcev1.GetTreeRequest{Commit: bad}); status.Code(err) != codes.InvalidArgument {
 			t.Errorf("GetTree with commit %q: %v, want InvalidArgument", bad, err)
+		}
+	}
+	// with content set GetFile carries the text, whole or a range of lines
+	file, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Commit: head[:10], Path: "README.md", Content: true})
+	if want := gittest.Git(t, f.w, "show", head+":README.md"); err != nil || strings.TrimSpace(file.GetText()) != want ||
+		file.GetTotalLines() != 1 || file.GetBinary() || file.GetTruncated() || file.GetCommit() != head {
+		t.Errorf("GetFile with content: %q %d %v, want %q", file.GetText(), file.GetTotalLines(), err, want)
+	}
+	if bare, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Commit: head, Path: "README.md"}); err != nil || bare.GetText() != "" || bare.GetRawUrl() == "" {
+		t.Errorf("GetFile without content: %v %v, want no text and a raw_url", bare, err)
+	}
+	for _, r := range [][2]int32{{2, 0}, {-1, 0}, {3, 2}} {
+		if _, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Commit: head, Path: "README.md", Content: true, StartLine: r[0], EndLine: r[1]}); status.Code(err) != codes.InvalidArgument {
+			t.Errorf("GetFile lines %v: %v, want InvalidArgument", r, err)
 		}
 	}
 	if _, err := f.srv.GetTree(ctx, &sourcev1.GetTreeRequest{Commit: head, Path: "no/such"}); status.Code(err) != codes.NotFound {

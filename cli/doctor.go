@@ -33,10 +33,10 @@ func DoctorCommand() *ucli.Command {
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
 			checks := doctor(ctx, cfg.Lake)
-			t := table{header: []string{"CHECK", "RESULT", "DETAIL"}}
+			t := table{Header: []string{"CHECK", "RESULT", "DETAIL"}}
 			failed := 0
 			for _, c := range checks {
-				t.rows = append(t.rows, []string{c.Name, string(c.Level), c.Message})
+				t.Rows = append(t.Rows, []string{c.Name, string(c.Level), c.Message})
 				if c.Level == git.CheckError {
 					failed++
 				}

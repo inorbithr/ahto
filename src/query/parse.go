@@ -34,28 +34,27 @@ var syntaxTreeColumns = []lake.Column{
 	{Name: "name_raw", Type: "BLOB"}, {Name: "start_byte", Type: "BIGINT"}, {Name: "end_byte", Type: "BIGINT"},
 }
 
-// parseViews are the views over the parsing tables that need the files of the manifest.
-// syntax_tree gives syntax_nodes back its absolute form: node_idx is the row's place in
-// its blob (row order, file by file), parent_idx is node_idx minus parent_delta (NULL for
-// the root), and start_byte is the running sum of start_delta.
-func parseViews(dir string, m lake.Manifest) []string {
+// parseView is the select of the syntax_tree view, which gives syntax_nodes back its
+// absolute form: node_idx is the row's place in its blob (row order, file by file),
+// parent_idx is node_idx minus parent_delta (NULL for the root), and start_byte is the
+// running sum of start_delta.
+func parseView(dir string, m lake.Manifest) string {
 	files := m.Files(lake.TableSyntaxNodes)
 	if len(files) == 0 {
 		sel := make([]string, len(syntaxTreeColumns))
 		for i, c := range syntaxTreeColumns {
 			sel[i] = fmt.Sprintf("CAST(NULL AS %s) AS %s", c.Type, duckdb.QuoteName(c.Name))
 		}
-		return []string{"CREATE VIEW syntax_tree AS SELECT " + strings.Join(sel, ", ") + " WHERE false"}
+		return "SELECT " + strings.Join(sel, ", ") + " WHERE false"
 	}
-	return []string{`CREATE VIEW syntax_tree AS
-SELECT blob_oid, node_idx, CASE WHEN parent_delta = 0 THEN NULL ELSE node_idx - parent_delta END AS parent_idx,
+	return `SELECT blob_oid, node_idx, CASE WHEN parent_delta = 0 THEN NULL ELSE node_idx - parent_delta END AS parent_idx,
   depth, kind, name, name_raw, start_byte, start_byte + len AS end_byte
 FROM (
   SELECT blob_oid, parent_delta, depth, kind, name, name_raw, len,
     row_number() OVER w - 1 AS node_idx,
     CAST(sum(start_delta) OVER (w ROWS UNBOUNDED PRECEDING) AS BIGINT) AS start_byte
   FROM ` + readParquet(dir, files, true) + `
-  WINDOW w AS (PARTITION BY blob_oid ORDER BY filename, file_row_number))`}
+  WINDOW w AS (PARTITION BY blob_oid ORDER BY filename, file_row_number))`
 }
 
 // Supersede drops from the parsing tables every row the lake holds for the blobs oids,

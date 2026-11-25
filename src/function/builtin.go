@@ -342,7 +342,7 @@ func (r *countingReader) Release() {
 	r.refs--
 	r.mu.Unlock()
 	if last {
-		r.once.Do(func() { r.done(r.rows, r.RecordReader.Err()) })
+		r.once.Do(func() { r.done(r.rows, r.Err()) })
 	}
 	r.RecordReader.Release()
 }
