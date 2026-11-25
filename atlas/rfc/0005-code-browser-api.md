@@ -615,7 +615,7 @@ rule).
 | Rpc | REST | Takes | Gives |
 |---|---|---|---|
 | `ListFileStats` | `GET /v1/source/files/stats` | repo, commit, path, limit | `files` (path, kind, size, lines, language, commits, authors, last_commit, last_time), `total` |
-| `ListAuthors` | `GET /v1/source/authors` | repo, commit, path | `authors` (name, email, commits, first_time, last_time) |
+| `ListAuthors` | `GET /v1/source/authors` | repo, commit, path, since, until (half-open, added 2026-11-25) | `authors` (name, email, commits, first_time, last_time) |
 | `GetUpkeep` | `GET /v1/source/upkeep` | repo, commit, path, as_of | last_change, months_idle, active_authors, authors, as_of |
 | `GetBlame` | `GET /v1/source/blame` | repo, commit, path | `hunks` (commit, path, original_line, line, lines), `commits` (commit, author, email, author_time, subject, boundary, previous, previous_path) |
 | `RunQuery` | `POST /v1/source/query` | sql, limit, timeout | columns, rows (JSON values), truncated |

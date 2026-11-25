@@ -242,8 +242,49 @@ seconds of wall time and peaked at 0.9 GB of memory. Afterwards every feed showe
 fetch time of 13:52Z, the POST answered 404 and `/openapi.json` no longer lists the
 route.
 
+## Demo bug report from the site screenshots (2026-11-25)
+
+The ahto-site session, while taking screenshots of the demo, reported four issues. The
+report came through ahto-ui.
+
+1. **The golang/go Query lens gave lake-wide numbers.** The monthly commits query showed
+   15,558 commits and 2,290 people for 2026-09, which is all three repositories. This is
+   how the lake works: only `repositories`, `remotes`, `crawl_runs`, `ref_updates` and
+   `repo_commits` carry a repository id, while `commits`, `trees` and `blobs` are
+   addressed by content and shared across repositories. A query scoped to one
+   repository uses the existing macros `commits_of('<repo_id>')`, `head_tree`,
+   `head_files` and `files_at`, or joins `repo_commits`. The fix is in the lens, so it
+   went to ahto-ui. The server did not change.
+2. **rust-lang/rust Overview showed 1 person, bors, with 400 commits.** The Overview
+   counts the newest 400 commits of the first-parent walk (StreamHistory), and rust
+   lands every change through its merge bot, so all 400 are bors merges. The fix is to
+   use ListAuthors, which counts the full history with merges left out (git log
+   `--no-merges --full-history`). It now takes a `since` and `until` window
+   (half-open, fields 4 and 5). Checked on the demo with 3db3485: rust since 2026-08-25
+   lists 540 people, and the top one has 396 commits. The UI switch went to ahto-ui.
+3. **The golang/go Security lens printed 2 email addresses.** Two holes in public mode:
+   - git keeps an address typed into the author name field, and that name was sent as
+     it was;
+   - search keyed its own answer cache without public mode, so a hit cached before
+     the switch kept its address.
+
+   Both are fixed in 35c397c: names go through `query.HideEmails` too, and the search
+   cache key includes public mode. `TestPublicHidesEmails` now has an author whose name
+   is an address and two search routes. Checked on the demo: golang/go ListAuthors (2,998
+   people) and a search for `golang.org` contain no address. The only "@" left is a name
+   with no domain, "Qingwei Li@WSL".
+4. **Home showed linux with 41,914 people against 41,943 in the lake.** Both numbers are
+   right. Checked on the demo:
+   - 41,943 is everyone who authored a commit;
+   - 41,914 is ListAuthors, which leaves merges out;
+   - 29 linux people authored only merges.
+
+   The label should say merges are left out. That is ahto-ui's work.
+
 ## Not done
 
+- The UI side of the demo bug report above: Query lens scoping, Overview people from
+  ListAuthors with `since`, and the "merges left out" label.
 - The UI's read-only mode, which hides settings and edit controls. That is ahto-ui's
   work.
 - A memory and time limit per SQL query.
