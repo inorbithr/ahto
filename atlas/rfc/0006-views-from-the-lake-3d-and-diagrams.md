@@ -514,3 +514,36 @@ this pass.
 
 Not fixed: a few faint dashes remain along the far seams near the rim.
 
+### City on torvalds/linux is slow (2026-11-25)
+
+Asked (owner, 2026-11-25): the City lens of torvalds/linux at HEAD is "extremely slow".
+
+Found, with the demo at HEAD 4dce97c6 (97,393 files):
+
+- Data is not the bottleneck. `StreamFileStats` answers in 1.6 to 1.9 s on the server and in
+  2.15 s through `https://demo.ahto.dev/api/v1` (2.7 MB with zstd, 23.7 MB raw). The lens reads
+  the newest 400 commits with `StreamHistory` (paths on) and cancels it at 400. The cancel
+  frame reaches the server, and the first 500 commits take 0.5 s. A full walk without a stop
+  takes 75 s and 74 MB, so the stop matters.
+- The layout costs 2 s in the browser. `layoutCity` (ui/app/src/views/city.tsx) groups files by
+  folder with `by.set(key, [...(by.get(key) ?? []), f])`. That copies the folder's array once
+  per file, which is quadratic: drivers/ alone has tens of thousands of files. In Node 24 on
+  the real file list this step takes 2,044 ms, and `push` takes 4 ms. It runs again whenever
+  the height or a Show toggle changes, because `city` is memoised on `shown` and the height.
+- Not measured, but likely to cost more (the Chrome extension was not connected, so there is no
+  browser profile):
+  - Every hover and every pointer move during a drag re-renders all 1,200 buildings (up to
+    3,600 polygons with their point strings) and re-sorts `order`.
+  - Decoding 97k file rows with protobuf `fromJson` also takes time.
+
+Decided: these are client fixes and belong to ahto-ui (ui/ is theirs), so they were handed over
+on 2026-11-25. The fixes:
+
+- group with `push`;
+- memoise `order` and the building polygons on `city`, `turn` and `flat`, so a hover only
+  restyles one building;
+- move the hover to a pointer handler on the svg instead of one per building.
+
+No change to the Go side: the file list arrives in about 2 s for the largest repository we
+host. A folder-level aggregate from the server stays an option if the 2 s ever matters.
+

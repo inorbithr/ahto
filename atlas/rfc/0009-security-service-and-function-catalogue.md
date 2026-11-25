@@ -513,6 +513,7 @@ prototype. Built in steps A to D in the order ahto-ui was given.
   took 3.8 s for golang/go, 11.2 s for rust-lang/rust and 45.4 s for torvalds/linux. During
   the linux warm-up three concurrent posture calls got 503 "still reading" at 29 s instead of
   504; after it, the same three calls took 36 to 43 ms on the server, and posture, findings
-  and dependencies took about 0.23 s each through https. Memory after warm-up 1.4 GB, peak
+  and dependencies took 0.41 s, 0.28 s and 0.26 s through `https://demo.ahto.dev/api/v1`
+  (an earlier 0.23 s figure was measured on `/v1`, which serves the page, and is wrong). Memory after warm-up 1.4 GB, peak
   1.7 GB, under the 10 GB limit. ahto-ui told to handle the 503 and to use `StreamFindings`
   and `WatchSyncJobs` for live progress.
