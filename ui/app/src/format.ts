@@ -9,6 +9,9 @@ export const initials = (name: string) =>
     .map((w) => w[0]?.toUpperCase())
     .join("") || "?";
 
+/** A count with thousands separators: "65,304". */
+export const num = (n: number) => n.toLocaleString("en");
+
 /** "just now", "12 s ago", "3 min ago", "2 h ago" from epoch milliseconds. */
 export function agoText(at: number, now = Date.now()): string {
   const s = Math.max(0, Math.round((now - at) / 1000));

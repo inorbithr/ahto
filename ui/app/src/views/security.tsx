@@ -8,6 +8,7 @@
 // People are shown by name only: GetUpkeep carries emails and they never reach the page.
 import { timestampMs } from "@bufbuild/protobuf/wkt";
 import { cn } from "@inorbithr/ui/frame/cn";
+import { ArrowRight } from "lucide-react";
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { useLoad } from "../api.ts";
 import { formatCode, withQuery } from "../code-route.ts";
@@ -17,14 +18,15 @@ import { Avatar, Dot, GRID, Note, Panel } from "../parts.tsx";
 import {
   busFactor,
   changeMap,
+  codeCheck,
   ecosystems,
   foldersLine,
+  gradedCount,
   heatLevel,
   int,
   maintenanceCheck,
   ownershipCheck,
   osvEcosystems,
-  pendingCheck,
   people,
   safety,
   type Check,
@@ -37,8 +39,8 @@ import { plural } from "./lake.tsx";
 import { blobHref, Frame, join, num, useFiles } from "./lenses.tsx";
 import { AdvisoriesTab, AdvisoryDrawer, ms, useHashQuery, useSources } from "./security-advisories.tsx";
 import { LEVEL_ICON, LEVEL_TEXT_CLASS } from "./security-charts.tsx";
-import { DependenciesTab, FindingsTab, usePosture } from "./security-findings.tsx";
-import { OverviewTab, useChecks } from "./security-overview.tsx";
+import { DependenciesTab, FindingsTab, gradedQuery, useDependencies, useFindings, usePosture, vulnerableQuery } from "./security-findings.tsx";
+import { OverviewTab, PostureKpis, useChecks, Verdict } from "./security-overview.tsx";
 import { Bars, dayText, monthsOf, monthsText, monthText, NotYet, UPKEEP_DOT, upkeepWhy, useMonths, type At } from "./workbench.tsx";
 
 /** GetUpkeep for the path at the shown commit, or at a Play frame (its own commit, judged at its end). Null
@@ -121,24 +123,13 @@ const TAB_TEXT: Record<Tab, string> = {
 };
 const tabOf = (v: string | null): Tab => (TABS as readonly string[]).includes(v ?? "") ? (v as Tab) : "overview";
 
-export default function Security({ here }: { here: At }) {
-  const { hash, params } = useHashQuery();
-  const tab = tabOf(params.get("tab"));
-  const { months, now } = useMonths(here, here.path);
-  const { files, cut, cutText } = useFiles(here);
+/** The safety level at the shown commit (or Play frame): the posture, the upkeep, and every check over them.
+ *  Shared by the lens and the code lens's Security summary, so both say the same thing. */
+function useSafety(here: At, now: number) {
   const up = useUpkeep(here);
   const posture = usePosture(here);
-  const sources = useSources();
-  const folders = useMemo(() => (files ? groupUnder(files, here.path).filter((g) => g.folder).slice(0, 24) : []), [files, here.path]);
-  const paths = useMemo(() => folders.map((g) => join(here.path, g.name)), [folders, here.path]);
-  // The folders' activity is one stream: read it only when the Maintenance tab shows it.
-  const fu = useFolderUpkeep(here, files && tab === "maintenance" ? paths : null, now);
-  const eco = useMemo(() => (files ? ecosystems(files) : null), [files]);
-
   const state: UpkeepState | null = up.data ? (up.data.last === undefined ? "unknown" : upkeepState(up.data.idle)) : null;
-  const where = here.path ? `${here.path}/` : "this repository";
   const p = posture.data;
-
   const upkeepChecks: Check[] = [
     maintenanceCheck(
       state,
@@ -153,16 +144,50 @@ export default function Security({ here }: { here: At }) {
     up.data
       ? ownershipCheck(busFactor(up.data.active), up.data.active.length)
       : { key: "ownership", name: "Ownership", level: "unchecked", answer: up.error ? "Could not ask" : "Reading…", why: up.error ?? "GetUpkeep for this path" },
-    pendingCheck("code", "Risky code", "committed secrets and dangerous calls: ahto's code scan is not built yet"),
+    codeCheck(p),
   ];
   const checks = useChecks(p, upkeepChecks, now);
-  const level = safety(checks).level;
+  return { up, posture, p, state, checks, level: safety(checks).level };
+}
+
+/** The code lens's Security tab: the Security lens's verdict and headline numbers, each opening the lens. */
+export function SecuritySummary({ here, now }: { here: At; now: number }) {
+  const { posture, p, checks } = useSafety(here, now);
+  const vuln = useDependencies(vulnerableQuery(here));
+  const graded = useFindings(gradedQuery(here));
+  const base = formatCode({ view: "security", repo: here.repo, ref: here.ref || "HEAD", path: here.path });
+  return (
+    <div className="@container flex flex-col gap-3">
+      {posture.error && !p ? <Note>ahto could not grade this commit: {posture.error}.</Note> : null}
+      <Verdict posture={p} checks={checks} />
+      <PostureKpis posture={p} graded={graded.data ?? null} checks={checks} vulnDeps={vuln.data ? int(vuln.data.total) : null} now={now} base={base} />
+      <a href={base} className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 self-start text-[13px] font-medium">
+        Open the Security lens for findings, dependencies, advisories and upkeep <ArrowRight className="size-3.5" aria-hidden />
+      </a>
+    </div>
+  );
+}
+
+export default function Security({ here }: { here: At }) {
+  const { hash, params } = useHashQuery();
+  const tab = tabOf(params.get("tab"));
+  const { months, now } = useMonths(here, here.path);
+  const { files, cut, cutText } = useFiles(here);
+  const sources = useSources();
+  const folders = useMemo(() => (files ? groupUnder(files, here.path).filter((g) => g.folder).slice(0, 24) : []), [files, here.path]);
+  const paths = useMemo(() => folders.map((g) => join(here.path, g.name)), [folders, here.path]);
+  // The folders' activity is one stream: read it only when the Maintenance tab shows it.
+  const fu = useFolderUpkeep(here, files && tab === "maintenance" ? paths : null, now);
+  const eco = useMemo(() => (files ? ecosystems(files) : null), [files]);
+
+  const { up, posture, p, state, checks, level } = useSafety(here, now);
+  const where = here.path ? `${here.path}/` : "this repository";
   const LevelIcon = LEVEL_ICON[level];
   const own = p?.exposure.length ? p.exposure.map((e) => e.ecosystem) : osvEcosystems(eco ?? []);
   const manifests = p ? p.manifests.length : (eco?.reduce((n, e) => n + e.files.length, 0) ?? 0);
 
   const counts: Partial<Record<Tab, number>> = {
-    findings: p ? int(p.findings) : undefined,
+    findings: p ? gradedCount(p) : undefined,
     dependencies: p?.dependencies ? int(p.dependencies.total) : undefined,
     sources: sources.data ? sources.data.sources.length : undefined,
   };

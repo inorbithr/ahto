@@ -291,15 +291,76 @@ export const pendingCheck = (key: string, name: string, why: string): Check => (
  *  known-exploited finding, E for a critical, D high, C medium, B the rest, A none. */
 export const gradeLetter = (n: number): string => ["", "A", "B", "C", "D", "E", "F"][n] ?? "";
 
+/** The kinds of finding ahto reports, in the order the UI lists them. A dangerous call is listed but not
+ *  graded: it is a call that is often a flaw, not a flaw found (src/query/analysis.go, Grade). */
+export const FINDING_KINDS = [
+  { key: "vulnerable_dependency", text: "Vulnerable dependencies", one: "vulnerable dependency", graded: true },
+  { key: "vulnerable_commit", text: "Vulnerable commits", one: "vulnerable commit", graded: true },
+  { key: "secret", text: "Secrets", one: "secret", graded: true },
+  { key: "sensitive_file", text: "Sensitive files", one: "sensitive file", graded: true },
+  { key: "dangerous_call", text: "Dangerous calls", one: "dangerous call", graded: false },
+] as const;
+
+/** The kinds the grade counts: every kind but the dangerous call. */
+export const GRADED_KINDS: readonly string[] = FINDING_KINDS.filter((k) => k.graded).map((k) => k.key);
+
+/** Kinds found in the code itself (a file and line), not in a dependency or a commit. */
+export const CODE_KINDS: readonly string[] = ["secret", "dangerous_call", "sensitive_file"];
+
+export const kindText = (key: string): string => FINDING_KINDS.find((k) => k.key === key)?.text ?? key;
+
+/** A kind facet (GetPosture by_kind, ListFindings kinds) as a count per kind key; a missing kind is 0. */
+export function kindCounts(facets: readonly { value: string; count: bigint | string | number }[]): Record<string, number> {
+  const out: Record<string, number> = Object.fromEntries(FINDING_KINDS.map((k) => [k.key, 0]));
+  for (const f of facets) out[f.value] = (out[f.value] ?? 0) + int(f.count);
+  return out;
+}
+
+/** The findings the grade counts: all of them but the dangerous calls, as the server grades. */
+export const gradedCount = (p: { findings: bigint | string | number; byKind: readonly { value: string; count: bigint | string | number }[] }): number =>
+  Math.max(0, int(p.findings) - (kindCounts(p.byKind).dangerous_call ?? 0));
+
 /** The repository's own flaws from its posture (null while it is read or when ahto has none): its grade's
- *  level, A and B good, C and D needing attention, E and F at risk. */
+ *  level, A and B good, C and D needing attention, E and F at risk. `findings` is the graded count. */
 export function findingsCheck(p: { grade: number; gradeReason: string; findings: number; kev: number; fixable: number } | null): Check {
-  const base = { key: "vulns", name: "Known vulnerabilities" };
+  const base = { key: "vulns", name: "Graded findings" };
   const g = p ? gradeLetter(p.grade) : "";
   if (!p || !g) return { ...base, level: "unchecked", answer: p ? "Not graded" : "Reading…", why: p?.gradeReason || "ahto reads the manifests at this commit" };
   const level: Level = g === "E" || g === "F" ? "risk" : g === "C" || g === "D" ? "watch" : "good";
-  const answer = !p.findings ? "No known flaws" : p.kev ? `${p.findings} findings, ${p.kev} exploited` : `${p.findings} findings`;
-  const why = [`grade ${g}: ${p.gradeReason}`, p.findings ? `${p.fixable} of ${p.findings} have a fixed version` : ""].filter(Boolean).join(" · ");
+  const answer = !p.findings ? "No known flaws" : p.kev ? `${p.findings.toLocaleString("en")} findings, ${p.kev} exploited` : `${p.findings.toLocaleString("en")} findings`;
+  const why = [`grade ${g}: ${p.gradeReason}`, p.fixable ? `${p.fixable.toLocaleString("en")} have a known fix` : ""].filter(Boolean).join(" · ");
+  return { ...base, level, answer, why };
+}
+
+const counted = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
+
+/** What ahto's code scan found at this commit: committed secrets put it at risk, sensitive files (keys,
+ *  credential stores) or a scan that stopped at its bound need attention. Dangerous calls are counted for review
+ *  but do not set the level, as they do not set the grade. Unchecked until the scan has read a file. */
+export function codeCheck(
+  p: {
+    byKind: readonly { value: string; count: bigint | string | number }[];
+    code?: { files: bigint | string | number; skipped: bigint | string | number; truncated: boolean };
+  } | null,
+): Check {
+  const base = { key: "code", name: "Risky code" };
+  if (!p) return { ...base, level: "unchecked", answer: "Reading…", why: "ahto scans the code at this commit" };
+  const code = p.code;
+  const files = int(code?.files);
+  if (!code || !files) return { ...base, level: "unchecked", answer: "Not checked yet", why: "ahto's code scan has not read this commit" };
+  const k = kindCounts(p.byKind);
+  const secrets = k.secret ?? 0;
+  const sensitive = k.sensitive_file ?? 0;
+  const calls = k.dangerous_call ?? 0;
+  const level: Level = secrets ? "risk" : sensitive || code.truncated ? "watch" : "good";
+  const found = [secrets ? counted(secrets, "secret") : "", sensitive ? counted(sensitive, "sensitive file") : ""].filter(Boolean);
+  const answer = found.length ? found.join(", ") : "No secrets found";
+  const skipped = int(code.skipped);
+  const why = [
+    calls ? `${counted(calls, "dangerous call")} to review, not graded` : "",
+    `${counted(files, "file")} scanned${skipped ? `, ${skipped.toLocaleString("en")} skipped` : ""}`,
+    code.truncated ? "the scan stopped at its bound, so some files were not read" : "",
+  ].filter(Boolean).join(" · ");
   return { ...base, level, answer, why };
 }
 
@@ -397,11 +458,31 @@ export function ageBands(published: readonly (number | undefined)[], now: number
   return { bands, unknown };
 }
 
-/** Each weakness (CWE) and how many of the given advisories name it, the most first, ties by id. */
-export function cweCounts(cwes: readonly (readonly string[])[]): { value: string; count: number }[] {
+/** Each value and how many of the given lists name it (a weakness per advisory, a folder per finding), each
+ *  list counted once per value; the most first, ties by value; empty values are left out. */
+export function valueCounts(lists: readonly (readonly string[])[]): { value: string; count: number }[] {
   const n = new Map<string, number>();
-  for (const list of cwes) for (const c of new Set(list)) if (c) n.set(c, (n.get(c) ?? 0) + 1);
+  for (const list of lists) for (const c of new Set(list)) if (c) n.set(c, (n.get(c) ?? 0) + 1);
   return [...n].map(([value, count]) => ({ value, count })).sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
+}
+
+/** The folder a file is in, at most `depth` levels down from the root; a file at the root is "/". */
+export function folderOf(path: string, depth = 2): string {
+  const parts = path.split("/").filter(Boolean).slice(0, -1);
+  return parts.length ? parts.slice(0, depth).join("/") : "/";
+}
+
+/** The paths' folders and how many of the paths are in each (a path per finding), two levels down, or deeper (up to five) while one
+ *  folder holds them all, so the bars say something: thirty-eight secrets all in src/crypto are told apart
+ *  by src/crypto/ecdh, src/crypto/x509 and so on. */
+export function folderCounts(paths: readonly string[]): { value: string; count: number }[] {
+  let got = valueCounts(paths.map((p) => [folderOf(p)]));
+  for (let depth = 3; depth <= 5 && got.length === 1 && got[0].value !== "/"; depth++) {
+    const deeper = valueCounts(paths.map((p) => [folderOf(p, depth)]));
+    if (deeper.length === 1 && deeper[0].value === got[0].value) break;
+    got = deeper;
+  }
+  return got;
 }
 
 /** The advisories as scatter points, the EPSS percentile across (its rank among all scored CVEs: the raw

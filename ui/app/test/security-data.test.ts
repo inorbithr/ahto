@@ -4,9 +4,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   advisoryDots,
+  codeCheck,
+  gradedCount,
+  kindCounts,
   ageBands,
   busFactor,
-  cweCounts,
+  valueCounts,
+  folderCounts,
+  folderOf,
   changeMap,
   ecosystems,
   epssBands,
@@ -174,7 +179,7 @@ test("findingsCheck: the posture's grade as a level, A and B good, C and D watch
   assert.deepEqual([1, 2, 3, 4, 5, 6, 0].map((g) => findingsCheck(p(g)).level), ["good", "good", "watch", "watch", "risk", "risk", "unchecked"]);
   assert.equal(findingsCheck(null).level, "unchecked");
   assert.deepEqual([findingsCheck(p(6, 10, 2)).answer, findingsCheck(p(1)).answer], ["10 findings, 2 exploited", "No known flaws"]);
-  assert.equal(findingsCheck(p(5, 4)).why, "grade E: why · 1 of 4 have a fixed version");
+  assert.equal(findingsCheck(p(5, 4)).why, "grade E: why · 1 have a known fix");
   assert.deepEqual(monthFacets([{ value: "2023-12", count: "38" }, { value: "junk", count: 1 }, { value: "2024-01", count: 2n }]), [
     { start: Date.UTC(2023, 11, 1), count: 38 },
     { start: Date.UTC(2024, 0, 1), count: 2 },
@@ -198,16 +203,30 @@ test("rangeSpans: introduced to fixed, last affected or open; an end with no sta
   assert.deepEqual([safeUrl(" https://osv.dev/x "), safeUrl("javascript:alert(1)"), safeUrl("http://a b")], ["https://osv.dev/x", null, null]);
 });
 
-test("ageBands and cweCounts: open flaws by age band at now, unknown dates aside; weaknesses counted once per advisory", () => {
+test("ageBands and valueCounts: open flaws by age band at now, unknown dates aside; weaknesses counted once per advisory", () => {
   const now = Date.UTC(2026, 10, 25);
   const d = (days: number) => now - days * 86_400_000;
   const got = ageBands([d(1), d(29), d(30), d(200), d(400), d(800), d(3000), undefined, Number.NaN, now + 5_000], now);
   assert.deepEqual(got.bands.map((b) => b.count), [3, 1, 1, 1, 2]);
   assert.equal(got.unknown, 2);
-  assert.deepEqual(cweCounts([["CWE-79", "CWE-79", "CWE-20"], ["CWE-20"], [], ["CWE-400", ""]]), [
+  assert.deepEqual(valueCounts([["CWE-79", "CWE-79", "CWE-20"], ["CWE-20"], [], ["CWE-400", ""]]), [
     { value: "CWE-20", count: 2 },
     { value: "CWE-400", count: 1 },
     { value: "CWE-79", count: 1 },
+  ]);
+  assert.deepEqual(
+    ["src/crypto/x509/key.pem", "src/a.go", "go.mod", "/x/y/z/w.go", ""].map((p) => folderOf(p)),
+    ["src/crypto", "src", "/", "x/y", "/"],
+  );
+  // All in src/crypto: one level deeper tells them apart; a lone deep file stops where the path ends.
+  assert.deepEqual(folderCounts(["src/crypto/ecdh/a_test.go", "src/crypto/ecdh/b.go", "src/crypto/x509/k.pem"]), [
+    { value: "src/crypto/ecdh", count: 2 },
+    { value: "src/crypto/x509", count: 1 },
+  ]);
+  assert.deepEqual(folderCounts(["a/b/c.go", "a/b/d.go"]), [{ value: "a/b", count: 2 }]);
+  assert.deepEqual(folderCounts(["src/a.go", "misc/b.go"]), [
+    { value: "misc", count: 1 },
+    { value: "src", count: 1 },
   ]);
 });
 
@@ -216,4 +235,25 @@ test("advisoryDots: each advisory once, those without a score or an EPSS counted
   const got = advisoryDots([a("A", 9.1, 0.07, 0.93), a("A", 9.1, 0.07, 0.93), a("B", 7, 0.5, 0.99), a("C", undefined, 0.1, 0.9), a("C"), a("D", 5, 0.01), undefined]);
   assert.deepEqual(got.dots.map((d) => [d.id, d.x, d.p, d.y, d.sev, d.label, d.kev]), [["A", 0.93, 0.07, 9.1, "critical", "A", false], ["B", 0.99, 0.5, 7, "critical", "B", true]]);
   assert.equal(got.missing, 2, "C has no score, D no percentile");
+});
+
+test("kindCounts and gradedCount: every kind present, dangerous calls left out of the graded count", () => {
+  const byKind = [{ value: "secret", count: "38" }, { value: "dangerous_call", count: 7706n }, { value: "vulnerable_dependency", count: 10 }, { value: "sensitive_file", count: 31 }];
+  const k = kindCounts(byKind);
+  assert.deepEqual([k.secret, k.dangerous_call, k.vulnerable_dependency, k.sensitive_file, k.vulnerable_commit], [38, 7706, 10, 31, 0]);
+  assert.equal(gradedCount({ findings: 7785n, byKind }), 79);
+  assert.equal(gradedCount({ findings: 3, byKind: [{ value: "dangerous_call", count: 9 }] }), 0);
+});
+
+test("codeCheck: secrets at risk, sensitive files or a stopped scan to watch, dangerous calls never set the level", () => {
+  const code = (files: number, truncated = false) => ({ files, skipped: 2, truncated });
+  assert.equal(codeCheck(null).level, "unchecked");
+  assert.equal(codeCheck({ byKind: [] }).answer, "Not checked yet");
+  const risk = codeCheck({ byKind: [{ value: "secret", count: 2 }, { value: "dangerous_call", count: 5 }], code: code(100) });
+  assert.deepEqual([risk.level, risk.answer, risk.why], ["risk", "2 secrets", "5 dangerous calls to review, not graded · 100 files scanned, 2 skipped"]);
+  assert.equal(codeCheck({ byKind: [{ value: "sensitive_file", count: 1 }], code: code(1) }).answer, "1 sensitive file");
+  assert.equal(codeCheck({ byKind: [{ value: "sensitive_file", count: 1 }], code: code(1) }).level, "watch");
+  assert.equal(codeCheck({ byKind: [], code: code(4, true) }).level, "watch");
+  const calls = codeCheck({ byKind: [{ value: "dangerous_call", count: 7706 }], code: code(14683) });
+  assert.deepEqual([calls.level, calls.answer], ["good", "No secrets found"]);
 });

@@ -86,41 +86,100 @@ export function fitScale(range: Range, cap: number, scales: readonly Scale[] = S
   return fits.at(-1) ?? scales[0];
 }
 
-/** The window the bars show, as its first bucket and how many: all of `first` to `last` when it fits in
+/** The time bar's axis: every `scale` bucket from the first with commits (`first`) to `last` (now, or the
+ *  newest commit), one slot each, except that each long run of buckets with no commits (`gaps`, `from`
+ *  included, `to` not) takes one slot. So golang/go's 1972 and 1988 commits do not leave 35 years of empty bars. */
+export type Axis = { scale: Scale; first: number; last: number; gaps: Range[] };
+
+/** How many empty buckets in a row fold into one slot on the time bar, by scale. */
+export const FOLD_AT: Record<Scale, number> = { year: 3, month: 12, day: 30, hour: 48 };
+
+/** The axis of the lake's `buckets` (only those with commits count) up to `last`, folding runs of at least
+ *  `fold` empty buckets, the run up to `last` too. */
+export function axisOf(buckets: Bucket[], scale: Scale, last: number, fold = FOLD_AT[scale]): Axis {
+  const busy = [...new Set(buckets.filter((b) => b.commits > 0).map((b) => startOf(b.start, scale)))].sort((a, b) => a - b);
+  const end = Math.max(startOf(last, scale), busy.at(-1) ?? -Infinity);
+  if (!busy.length) return { scale, first: end, last: end, gaps: [] };
+  const marks = busy.at(-1)! < end ? [...busy, end] : busy;
+  const gaps: Range[] = [];
+  for (let i = 1; i < marks.length; i++)
+    if (stepsBetween(marks[i - 1], marks[i], scale) - 1 >= fold) gaps.push({ from: add(marks[i - 1], scale, 1), to: marks[i] });
+  return { scale, first: busy[0], last: end, gaps };
+}
+
+/** The slot of the bucket holding `t` on `axis` (0 is `first`; negative before it); a time inside a gap is
+ *  that gap's slot. */
+export function slotOf(axis: Axis, t: number): number {
+  const { scale } = axis;
+  const s = startOf(t, scale);
+  let k = stepsBetween(axis.first, s, scale);
+  for (const g of axis.gaps) {
+    if (s < g.from) break;
+    if (s < g.to) return k - stepsBetween(g.from, s, scale);
+    k -= stepsBetween(g.from, g.to, scale) - 1;
+  }
+  return k;
+}
+
+/** Where slot `i` of `axis` starts (a gap's slot starts at the gap); slot `i + 1`'s start is where `i` ends. */
+export function slotStart(axis: Axis, i: number): number {
+  const { scale } = axis;
+  let t = axis.first;
+  let k = 0;
+  for (const g of axis.gaps) {
+    const before = stepsBetween(t, g.from, scale);
+    if (i < k + before) break;
+    if (i === k + before) return g.from;
+    k += before + 1;
+    t = g.to;
+  }
+  return add(t, scale, i - k);
+}
+
+/** How many slots `axis` has. */
+export const slotCount = (axis: Axis) => slotOf(axis, axis.last) + 1;
+
+/** The window the bars show, as its first slot's start and how many slots: the whole axis when it fits in
  *  `cap` bars; else `cap` bars around `range` (from its start when it is wider), else ending at `anchor` (the
- *  bucket you are at, or now). Never before `first` or past `last`. */
-export function windowOf(o: { first: number; last: number; scale: Scale; cap: number; range?: Range | null; anchor?: number }): {
-  from: number;
-  n: number;
-} {
-  const { scale } = o;
+ *  bucket you are at, or now). Never before the axis's first slot or past its last. */
+export function windowOf(o: { axis: Axis; cap: number; range?: Range | null; anchor?: number }): { from: number; n: number } {
+  const { axis } = o;
   const cap = Math.max(1, Math.floor(o.cap));
-  const first = startOf(o.first, scale);
-  const total = stepsBetween(first, o.last, scale) + 1;
-  if (total <= cap) return { from: first, n: total };
-  let from: number;
+  const total = slotCount(axis);
+  if (total <= cap) return { from: axis.first, n: total };
+  let k: number;
   if (o.range) {
-    const wide = stepsBetween(o.range.from, o.range.to - 1, scale) + 1;
-    from = wide >= cap ? startOf(o.range.from, scale) : add(o.range.from, scale, -Math.floor((cap - wide) / 2));
-  } else from = add(o.anchor ?? o.last, scale, -(cap - 1));
-  return { from: clampFrom(from, first, total, cap, scale), n: cap };
+    const a = slotOf(axis, o.range.from);
+    const wide = slotOf(axis, o.range.to - 1) - a + 1;
+    k = wide >= cap ? a : a - Math.floor((cap - wide) / 2);
+  } else k = slotOf(axis, o.anchor ?? axis.last) - (cap - 1);
+  return { from: slotStart(axis, Math.max(0, Math.min(total - cap, k))), n: cap };
 }
 
-/** A window's first bucket `from` kept so that its `cap` bars stay within the `total` from `first`. */
-export function clampFrom(from: number, first: number, total: number, cap: number, scale: Scale): number {
-  const k = Math.max(0, Math.min(total - cap, stepsBetween(first, from, scale)));
-  return add(first, scale, k);
+/** A window that starts at the slot holding `from`, moved so that its `n` slots stay on `axis`. */
+export function clampFrom(axis: Axis, from: number, n: number): number {
+  return slotStart(axis, Math.max(0, Math.min(slotCount(axis) - n, slotOf(axis, from))));
 }
 
-/** The lake's buckets (only those with commits) as `n` continuous buckets of `scale` from `from`, empty ones
- *  as zeros. */
-export function fillBuckets(buckets: Bucket[], scale: Scale, from: number, n: number): Bucket[] {
+/** A bar on the time bar: a bucket, or a run of empty buckets folded into one (`gap`). */
+export type Slot = Bucket & { gap?: Range };
+
+/** The lake's buckets (only those with commits) as `n` slots of `scale` from `from`, empty buckets as zeros
+ *  and each of `gaps` as one empty slot. */
+export function fillBuckets(buckets: Bucket[], scale: Scale, from: number, n: number, gaps: readonly Range[] = []): Slot[] {
   const by = new Map<number, Bucket>();
   for (const b of buckets) by.set(startOf(b.start, scale), b);
-  const out: Bucket[] = [];
-  for (let i = 0, t = startOf(from, scale); i < n; i++, t = add(t, scale, 1)) {
+  const out: Slot[] = [];
+  for (let t = startOf(from, scale); out.length < n; ) {
+    const g = gaps.find((g) => t >= g.from && t < g.to);
+    if (g) {
+      out.push({ start: g.from, commits: 0, authors: 0, gap: g });
+      t = g.to;
+      continue;
+    }
     const b = by.get(t);
     out.push({ start: t, commits: b?.commits ?? 0, authors: b?.authors ?? 0 });
+    t = add(t, scale, 1);
   }
   return out;
 }
@@ -190,11 +249,114 @@ export function fillMonths(buckets: Bucket[], until?: number): Month[] {
   return fillBuckets(buckets, "month", first, stepsBetween(first, last, "month") + 1);
 }
 
+/** A heatmap row: a year, or a run of years with no commits folded into one line. */
+export type YearRow = { year: number } | { from: number; to: number };
+
+/** The heatmap's rows, oldest first: one per year that has months, with every run of `fold` or more years
+ *  without a single commit folded into one row. golang/go has commits dated 1972, 1974 and 1988 (its
+ *  history starts with the "hello, world" programs it came from), so without this the map is 30 empty rows. */
+export function yearRows(months: Month[], fold = 2): YearRow[] {
+  const busy = new Map<number, number>();
+  for (const m of months) {
+    const y = new Date(m.start).getUTCFullYear();
+    busy.set(y, (busy.get(y) ?? 0) + m.commits);
+  }
+  const ys = [...busy.keys()].sort((a, b) => a - b);
+  if (!ys.length) return [];
+  const rows: YearRow[] = [];
+  let run: number[] = [];
+  const flush = () => {
+    if (run.length >= fold) rows.push({ from: run[0], to: run[run.length - 1] });
+    else for (const y of run) rows.push({ year: y });
+    run = [];
+  };
+  for (let y = ys[0]; y <= ys[ys.length - 1]; y++) {
+    if (busy.get(y)) {
+      flush();
+      rows.push({ year: y });
+    } else run.push(y);
+  }
+  flush();
+  return rows;
+}
+
 /** Whole months from `from` to `to`. */
 export function monthsBetween(from: number, to: number): number {
   const a = new Date(from);
   const b = new Date(to);
   return Math.max(0, (b.getUTCFullYear() - a.getUTCFullYear()) * 12 + b.getUTCMonth() - a.getUTCMonth());
+}
+
+/** The months a trend chart draws and what it leaves out: everything before the latest run of `fold` or more
+ *  empty months, when what came before it is a stray `share` (1%) of the commits or less. golang/go has 4
+ *  commits dated 1972 to 1988 and 65,000 since 2008; drawn as they are, 36 flat years squash the real trend
+ *  into the last third of the chart. A project that really slept keeps its whole history. `months` is
+ *  continuous, as fillMonths gives it. */
+export function liveMonths(
+  months: Month[],
+  fold = 12,
+  share = 0.01,
+): { months: Month[]; before: { commits: number; from: number; to: number } | null } {
+  const total = months.reduce((n, m) => n + m.commits, 0);
+  let cut = 0;
+  let run = 0;
+  let sum = 0;
+  for (let i = 0; i < months.length; i++) {
+    if (months[i].commits) {
+      if (run >= fold && sum <= total * share) cut = i;
+      run = 0;
+    } else run++;
+    sum += months[i].commits;
+  }
+  if (!cut) return { months, before: null };
+  const busy = months.slice(0, cut).filter((m) => m.commits);
+  return {
+    months: months.slice(cut),
+    before: { commits: busy.reduce((n, m) => n + m.commits, 0), from: busy[0].start, to: busy[busy.length - 1].start },
+  };
+}
+
+/** Commits in the months that start in [from, to). */
+export const commitsIn = (months: Month[], from: number, to: number) =>
+  months.reduce((n, m) => (m.start >= from && m.start < to ? n + m.commits : n), 0);
+
+/** Two windows of whole months to compare, `from` included and `to` not, and how to say the second. */
+export type Periods = { cur: [number, number]; prev: [number, number]; label: string };
+
+const MONTH_SHORT = (ms: number) => new Date(ms).toLocaleDateString("en", { month: "short", timeZone: "UTC" });
+
+/** What the Overview's numbers compare against, in whole months only (a month still running would always
+ *  read as a drop): all time is the last 12 complete months against the 12 before; a past year against the
+ *  year before; the running year its complete months against the same months a year earlier; a past month
+ *  against the month before. Null when there is nothing whole to compare (January of the running year, the
+ *  running month, the future). */
+export function periodsOf(year: number | null, month: number | null, now: number): Periods | null {
+  const thisMonth = startOf(now, "month");
+  if (month !== null) {
+    const m = startOf(month, "month");
+    if (m >= thisMonth) return null;
+    const p = add(m, "month", -1);
+    return { cur: [m, add(m, "month", 1)], prev: [p, m], label: `vs ${MONTH_SHORT(p)} ${new Date(p).getUTCFullYear()}` };
+  }
+  if (year === null) {
+    const from = add(thisMonth, "month", -12);
+    return { cur: [from, thisMonth], prev: [add(thisMonth, "month", -24), from], label: "last 12 months vs the 12 before" };
+  }
+  const jan = Date.UTC(year, 0, 1);
+  const next = Date.UTC(year + 1, 0, 1);
+  const before = Date.UTC(year - 1, 0, 1);
+  if (next <= thisMonth) return { cur: [jan, next], prev: [before, jan], label: `vs ${year - 1}` };
+  if (thisMonth <= jan) return null;
+  const end = add(thisMonth, "month", -1);
+  const span = `${MONTH_SHORT(jan)}${end > jan ? `–${MONTH_SHORT(end)}` : ""}`;
+  return { cur: [jan, thisMonth], prev: [before, add(thisMonth, "month", -12)], label: `${span} vs ${span} ${year - 1}` };
+}
+
+/** "↑ 12%", "↓ 4%", "no change", "new" (from none) or "" when there is nothing to compare. */
+export function deltaText(cur: number, prev: number): string {
+  if (!prev) return cur ? "new" : "";
+  const p = Math.round(((cur - prev) / prev) * 100);
+  return p > 0 ? `↑ ${p}%` : p < 0 ? `↓ ${-p}%` : "no change";
 }
 
 export type UpkeepState = "active" | "slowing" | "unmaintained" | "unknown";
