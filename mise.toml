@@ -202,8 +202,8 @@ dir = "ui/app"
 run = "pnpm dev"
 
 [tasks."dev:all"]
-description = "Start the gateway and the UI together (stop both with Ctrl-C)"
-depends = ["dev", "ui:dev"]
+description = "Start the gateway, wait for /healthz, then the UI against it (stop both with Ctrl-C). Flags after -- go to serve, e.g. mise run dev:all -- --listen 127.0.0.1:9090"
+run = "scripts/dev-all.sh"
 
 [tasks."ui:build"]
 description = "Typecheck and build the UI into ui/app/dist"
