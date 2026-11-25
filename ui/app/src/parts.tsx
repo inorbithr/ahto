@@ -4,7 +4,7 @@
 // button follows sdk ui/src/app.tsx (not exported there).
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Keys } from "@inorbithr/ui/frame/context-menu";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, X } from "lucide-react";
 import { hintParts, initials } from "./format.ts";
 import { Component, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ErrorInfo, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 
@@ -122,6 +122,23 @@ export const headerButton =
 /** An outlined small button, the look of the Mac's Button variant="outline" size="sm". */
 export const outlineButton =
   "bg-background hover:bg-accent hover:text-accent-foreground ring-ring inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border px-3 text-[13px] font-medium shadow-xs outline-none transition-colors focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50 [&>svg]:size-3.5";
+
+/** The X in a panel's or a dialog's top-right corner: the workbench inspector's (views/workbench.tsx),
+ *  the Repositories inspector's and the add dialog's (views/lake.tsx). `label` says what it closes. */
+export function CloseButton({ onClick, label = "Close", title, disabled }: { onClick: () => void; label?: string; title?: string; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title={title}
+      aria-label={label}
+      className="text-muted-foreground hover:bg-accent hover:text-foreground flex size-7 shrink-0 items-center justify-center rounded-md transition-colors disabled:opacity-50"
+    >
+      <X className="size-4" />
+    </button>
+  );
+}
 
 /** The filled small button: white on the dark page, dark on the light one (the design's `.btn.pri`). */
 export const primaryButton =
