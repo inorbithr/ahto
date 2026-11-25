@@ -24,7 +24,8 @@ option go_package = "github.com/0x19/ahto/src/pb/ahto/source/v1;sourcev1";
 // SourceService reads the repositories, trees, files and history of the lake.
 service SourceService {
   // Lists the repositories of the lake that are not removed, with their default branch
-  // and last snapshot.
+  // and last snapshot: a page at a time, by name or by a stat, filtered by name and state,
+  // with the stats of each when asked.
   rpc ListRepositories(ListRepositoriesRequest) returns (ListRepositoriesResponse) {
     option (google.api.http) = {get: "/v1/source/repositories"};
   }
@@ -474,13 +475,62 @@ message SyncResult {
   string warning = 11;
 }
 
-// ListRepositoriesRequest is the input of ListRepositories.
-message ListRepositoriesRequest {}
+// ListRepositoriesRequest is the input of ListRepositories. Every field is optional: the
+// empty request lists every repository, by name, in one page without stats.
+message ListRepositoriesRequest {
+  // Words that must all appear in the name, ignoring case.
+  string query = 1;
+  // At most this many, 0 to 1000; 0 means all of them.
+  int32 page_size = 2;
+  // The next_page_token of the previous page. Empty for the first page.
+  string page_token = 3;
+  // name (A to Z), last_change (the newest first), changes (the most first) or size (the
+  // most bytes first). Empty is name. Each order breaks ties by name. Any order but name
+  // reads the stats of every repository that matches.
+  string order_by = 4;
+  // ok or needs_attention; empty is both. needs_attention is a repository with no
+  // snapshot yet or whose last sync job failed.
+  string state = 5;
+  // Fill Repository.stats on the repositories of the page.
+  bool stats = 6;
+}
 
 // ListRepositoriesResponse is the output of ListRepositories.
 message ListRepositoriesResponse {
-  // The repositories, by name.
+  // The repositories of the page, in order_by order.
   repeated Repository repositories = 1;
+  // Pass it as page_token for the next page. Empty on the last page.
+  string next_page_token = 2;
+  // How many repositories match query and state, over every page.
+  int64 total_size = 3;
+  // How many repositories match query in each state, whatever state asks.
+  int64 ok_count = 4;
+  int64 needs_attention_count = 5;
+}
+
+// RepositoryStats sums up a repository at the head of its default branch.
+message RepositoryStats {
+  // The commit at the head of the default branch.
+  string head_commit = 1;
+  // First-parent commits per calendar month (UTC), 36 months, the oldest first; the last
+  // is the current month.
+  repeated int64 monthly_commits = 2;
+  // The month of monthly_commits[0], such as "2023-12".
+  string first_month = 3;
+  // The commits reachable from the head, merges left out.
+  int64 changes = 4;
+  // How many people authored them, one per name, and the names of the three with the
+  // most commits. Never an email.
+  int64 people = 5;
+  repeated string top_people = 6;
+  // The files at the head and the sum of their sizes.
+  int64 files = 7;
+  int64 bytes = 8;
+  // The author time and author name of the head commit.
+  google.protobuf.Timestamp last_change_time = 9;
+  string last_change_author = 10;
+  // The error of the last sync job when it failed; empty otherwise.
+  string last_error = 11;
 }
 
 // Repository is a repository of the lake.
@@ -509,6 +559,8 @@ message Repository {
   google.protobuf.Timestamp next_sync_time = 10;
   // The add or sync job waiting or running for it, if any.
   SyncJob sync_job = 11;
+  // The stats, when ListRepositories was asked for them.
+  RepositoryStats stats = 12;
 }
 
 // ResolveRequest is the input of Resolve.
@@ -610,6 +662,23 @@ message CommitSummary {
   string author = 3;
   // The first line of the message.
   string subject = 4;
+  // The author's account on the forge, when known.
+  Profile profile = 5;
+}
+
+// Profile is a person's account on a forge, such as GitHub. It is known only from a
+// forge's noreply email (ID+login@users.noreply.github.com, login@users.noreply.github.com
+// or ID-login@users.noreply.gitlab.com) or a bot's, never guessed from a name, and never
+// carries the email it came from.
+message Profile {
+  // github or gitlab.
+  string forge = 1;
+  // The account name, such as "octocat" or "dependabot[bot]".
+  string login = 2;
+  // The account's page, such as "https://github.com/octocat".
+  string url = 3;
+  // Whether the account is a bot: a login ending in [bot], or a known bot.
+  bool bot = 4;
 }
 
 // GetFileRequest is the input of GetFile.
@@ -645,6 +714,8 @@ message Owner {
   // The author times of the first and the last of those commits.
   google.protobuf.Timestamp first_time = 4;
   google.protobuf.Timestamp last_time = 5;
+  // The author's account on the forge, when known.
+  Profile profile = 6;
 }
 
 // CoChange is a file changed in the same commits as another.
@@ -1266,6 +1337,8 @@ message PersonHit {
   int64 commits = 2;
   // The author time of the last of them.
   google.protobuf.Timestamp last_time = 3;
+  // Their account on the forge, when known.
+  Profile profile = 4;
 }
 
 // CodeHit is a line of a file Search found.
@@ -1400,4 +1473,6 @@ message BlameCommit {
   // the lines.
   string previous = 7;
   string previous_path = 8;
+  // The author's account on the forge, when known.
+  Profile profile = 9;
 }

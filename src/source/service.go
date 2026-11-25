@@ -22,24 +22,6 @@ const (
 	maxLimit     = 1000
 )
 
-// ListRepositories lists the repositories that are not removed, by name.
-func (s *Server) ListRepositories(ctx context.Context, _ *sourcev1.ListRepositoriesRequest) (*sourcev1.ListRepositoriesResponse, error) {
-	st, release, err := s.acquire(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	out := &sourcev1.ListRepositoriesResponse{}
-	for _, row := range st.live {
-		repo, err := s.repository(ctx, st, row)
-		if err != nil {
-			return nil, grpcError(err)
-		}
-		out.Repositories = append(out.Repositories, repo)
-	}
-	return out, nil
-}
-
 // Resolve turns a rev and a path into a commit id and what the path names.
 func (s *Server) Resolve(ctx context.Context, req *sourcev1.ResolveRequest) (*sourcev1.ResolveResponse, error) {
 	st, release, err := s.acquire(ctx)
@@ -311,7 +293,7 @@ func treeEntry(e query.Entry, hide bool) *sourcev1.TreeEntry {
 // their address in the name field, and git keeps it (2026-11-25).
 
 func commitSummary(c *query.CommitSummary, hide bool) *sourcev1.CommitSummary {
-	out := &sourcev1.CommitSummary{Commit: c.Commit, Author: hidden(deref(c.Author), hide), Subject: hidden(deref(c.Subject), hide)}
+	out := &sourcev1.CommitSummary{Commit: c.Commit, Author: hidden(deref(c.Author), hide), Subject: hidden(deref(c.Subject), hide), Profile: profileOf(deref(c.Author), deref(c.AuthorEmail))}
 	if c.AuthorTS != nil {
 		out.AuthorTime = timestamppb.New(time.Unix(*c.AuthorTS, 0))
 	}

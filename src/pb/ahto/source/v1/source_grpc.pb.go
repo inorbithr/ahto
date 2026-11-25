@@ -72,7 +72,8 @@ const (
 // SourceService reads the repositories, trees, files and history of the lake.
 type SourceServiceClient interface {
 	// Lists the repositories of the lake that are not removed, with their default branch
-	// and last snapshot.
+	// and last snapshot: a page at a time, by name or by a stat, filtered by name and state,
+	// with the stats of each when asked.
 	ListRepositories(ctx context.Context, in *ListRepositoriesRequest, opts ...grpc.CallOption) (*ListRepositoriesResponse, error)
 	// Resolves a branch, a tag, HEAD or an object id of a repository, and a path in it, to
 	// the commit id, the id of what the path names, its kind and the snapshot. Call it once
@@ -607,7 +608,8 @@ func (c *sourceServiceClient) ListSyncJobs(ctx context.Context, in *ListSyncJobs
 // SourceService reads the repositories, trees, files and history of the lake.
 type SourceServiceServer interface {
 	// Lists the repositories of the lake that are not removed, with their default branch
-	// and last snapshot.
+	// and last snapshot: a page at a time, by name or by a stat, filtered by name and state,
+	// with the stats of each when asked.
 	ListRepositories(context.Context, *ListRepositoriesRequest) (*ListRepositoriesResponse, error)
 	// Resolves a branch, a tag, HEAD or an object id of a repository, and a path in it, to
 	// the commit id, the id of what the path names, its kind and the snapshot. Call it once

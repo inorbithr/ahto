@@ -164,7 +164,7 @@ func (s *Server) GetBlame(ctx context.Context, req *sourcev1.GetBlameRequest) (*
 		for _, c := range b.Commits {
 			out.Commits = append(out.Commits, &sourcev1.BlameCommit{Commit: string(c.OID), Author: hidden(c.Author, hide), Email: email(c.AuthorEmail, hide),
 				AuthorTime: timestamppb.New(time.Unix(c.AuthorTime, 0)), Subject: hidden(c.Summary, hide), Boundary: c.Boundary,
-				Previous: string(c.Previous), PreviousPath: c.PreviousPath})
+				Previous: string(c.Previous), PreviousPath: c.PreviousPath, Profile: profileOf(c.Author, c.AuthorEmail)})
 		}
 		return out, nil
 	})
@@ -305,7 +305,7 @@ func owners(in []query.Owner, hide bool) []*sourcev1.Owner {
 	out := make([]*sourcev1.Owner, 0, len(in))
 	for _, o := range in {
 		out = append(out, &sourcev1.Owner{Name: hidden(deref(o.Name), hide), Email: email(deref(o.Email), hide), Commits: o.Commits,
-			FirstTime: unixTime(o.First), LastTime: unixTime(o.Last)})
+			FirstTime: unixTime(o.First), LastTime: unixTime(o.Last), Profile: profileOf(deref(o.Name), deref(o.Email))})
 	}
 	return out
 }

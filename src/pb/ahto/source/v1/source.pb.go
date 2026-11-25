@@ -1433,9 +1433,25 @@ func (x *SyncResult) GetWarning() string {
 	return ""
 }
 
-// ListRepositoriesRequest is the input of ListRepositories.
+// ListRepositoriesRequest is the input of ListRepositories. Every field is optional: the
+// empty request lists every repository, by name, in one page without stats.
 type ListRepositoriesRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Words that must all appear in the name, ignoring case.
+	Query string `protobuf:"bytes,1,opt,name=query,proto3" json:"query,omitempty"`
+	// At most this many, 0 to 1000; 0 means all of them.
+	PageSize int32 `protobuf:"varint,2,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	// The next_page_token of the previous page. Empty for the first page.
+	PageToken string `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	// name (A to Z), last_change (the newest first), changes (the most first) or size (the
+	// most bytes first). Empty is name. Each order breaks ties by name. Any order but name
+	// reads the stats of every repository that matches.
+	OrderBy string `protobuf:"bytes,4,opt,name=order_by,json=orderBy,proto3" json:"order_by,omitempty"`
+	// ok or needs_attention; empty is both. needs_attention is a repository with no
+	// snapshot yet or whose last sync job failed.
+	State string `protobuf:"bytes,5,opt,name=state,proto3" json:"state,omitempty"`
+	// Fill Repository.stats on the repositories of the page.
+	Stats         bool `protobuf:"varint,6,opt,name=stats,proto3" json:"stats,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1470,13 +1486,62 @@ func (*ListRepositoriesRequest) Descriptor() ([]byte, []int) {
 	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{20}
 }
 
+func (x *ListRepositoriesRequest) GetQuery() string {
+	if x != nil {
+		return x.Query
+	}
+	return ""
+}
+
+func (x *ListRepositoriesRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListRepositoriesRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+func (x *ListRepositoriesRequest) GetOrderBy() string {
+	if x != nil {
+		return x.OrderBy
+	}
+	return ""
+}
+
+func (x *ListRepositoriesRequest) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *ListRepositoriesRequest) GetStats() bool {
+	if x != nil {
+		return x.Stats
+	}
+	return false
+}
+
 // ListRepositoriesResponse is the output of ListRepositories.
 type ListRepositoriesResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The repositories, by name.
-	Repositories  []*Repository `protobuf:"bytes,1,rep,name=repositories,proto3" json:"repositories,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// The repositories of the page, in order_by order.
+	Repositories []*Repository `protobuf:"bytes,1,rep,name=repositories,proto3" json:"repositories,omitempty"`
+	// Pass it as page_token for the next page. Empty on the last page.
+	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	// How many repositories match query and state, over every page.
+	TotalSize int64 `protobuf:"varint,3,opt,name=total_size,json=totalSize,proto3" json:"total_size,omitempty"`
+	// How many repositories match query in each state, whatever state asks.
+	OkCount             int64 `protobuf:"varint,4,opt,name=ok_count,json=okCount,proto3" json:"ok_count,omitempty"`
+	NeedsAttentionCount int64 `protobuf:"varint,5,opt,name=needs_attention_count,json=needsAttentionCount,proto3" json:"needs_attention_count,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *ListRepositoriesResponse) Reset() {
@@ -1516,6 +1581,169 @@ func (x *ListRepositoriesResponse) GetRepositories() []*Repository {
 	return nil
 }
 
+func (x *ListRepositoriesResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
+func (x *ListRepositoriesResponse) GetTotalSize() int64 {
+	if x != nil {
+		return x.TotalSize
+	}
+	return 0
+}
+
+func (x *ListRepositoriesResponse) GetOkCount() int64 {
+	if x != nil {
+		return x.OkCount
+	}
+	return 0
+}
+
+func (x *ListRepositoriesResponse) GetNeedsAttentionCount() int64 {
+	if x != nil {
+		return x.NeedsAttentionCount
+	}
+	return 0
+}
+
+// RepositoryStats sums up a repository at the head of its default branch.
+type RepositoryStats struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The commit at the head of the default branch.
+	HeadCommit string `protobuf:"bytes,1,opt,name=head_commit,json=headCommit,proto3" json:"head_commit,omitempty"`
+	// First-parent commits per calendar month (UTC), 36 months, the oldest first; the last
+	// is the current month.
+	MonthlyCommits []int64 `protobuf:"varint,2,rep,packed,name=monthly_commits,json=monthlyCommits,proto3" json:"monthly_commits,omitempty"`
+	// The month of monthly_commits[0], such as "2023-12".
+	FirstMonth string `protobuf:"bytes,3,opt,name=first_month,json=firstMonth,proto3" json:"first_month,omitempty"`
+	// The commits reachable from the head, merges left out.
+	Changes int64 `protobuf:"varint,4,opt,name=changes,proto3" json:"changes,omitempty"`
+	// How many people authored them, one per name, and the names of the three with the
+	// most commits. Never an email.
+	People    int64    `protobuf:"varint,5,opt,name=people,proto3" json:"people,omitempty"`
+	TopPeople []string `protobuf:"bytes,6,rep,name=top_people,json=topPeople,proto3" json:"top_people,omitempty"`
+	// The files at the head and the sum of their sizes.
+	Files int64 `protobuf:"varint,7,opt,name=files,proto3" json:"files,omitempty"`
+	Bytes int64 `protobuf:"varint,8,opt,name=bytes,proto3" json:"bytes,omitempty"`
+	// The author time and author name of the head commit.
+	LastChangeTime   *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=last_change_time,json=lastChangeTime,proto3" json:"last_change_time,omitempty"`
+	LastChangeAuthor string                 `protobuf:"bytes,10,opt,name=last_change_author,json=lastChangeAuthor,proto3" json:"last_change_author,omitempty"`
+	// The error of the last sync job when it failed; empty otherwise.
+	LastError     string `protobuf:"bytes,11,opt,name=last_error,json=lastError,proto3" json:"last_error,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RepositoryStats) Reset() {
+	*x = RepositoryStats{}
+	mi := &file_ahto_source_v1_source_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RepositoryStats) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RepositoryStats) ProtoMessage() {}
+
+func (x *RepositoryStats) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_source_v1_source_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RepositoryStats.ProtoReflect.Descriptor instead.
+func (*RepositoryStats) Descriptor() ([]byte, []int) {
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *RepositoryStats) GetHeadCommit() string {
+	if x != nil {
+		return x.HeadCommit
+	}
+	return ""
+}
+
+func (x *RepositoryStats) GetMonthlyCommits() []int64 {
+	if x != nil {
+		return x.MonthlyCommits
+	}
+	return nil
+}
+
+func (x *RepositoryStats) GetFirstMonth() string {
+	if x != nil {
+		return x.FirstMonth
+	}
+	return ""
+}
+
+func (x *RepositoryStats) GetChanges() int64 {
+	if x != nil {
+		return x.Changes
+	}
+	return 0
+}
+
+func (x *RepositoryStats) GetPeople() int64 {
+	if x != nil {
+		return x.People
+	}
+	return 0
+}
+
+func (x *RepositoryStats) GetTopPeople() []string {
+	if x != nil {
+		return x.TopPeople
+	}
+	return nil
+}
+
+func (x *RepositoryStats) GetFiles() int64 {
+	if x != nil {
+		return x.Files
+	}
+	return 0
+}
+
+func (x *RepositoryStats) GetBytes() int64 {
+	if x != nil {
+		return x.Bytes
+	}
+	return 0
+}
+
+func (x *RepositoryStats) GetLastChangeTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LastChangeTime
+	}
+	return nil
+}
+
+func (x *RepositoryStats) GetLastChangeAuthor() string {
+	if x != nil {
+		return x.LastChangeAuthor
+	}
+	return ""
+}
+
+func (x *RepositoryStats) GetLastError() string {
+	if x != nil {
+		return x.LastError
+	}
+	return ""
+}
+
 // Repository is a repository of the lake.
 type Repository struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1542,14 +1770,16 @@ type Repository struct {
 	// the sync is due and starts within the next half minute.
 	NextSyncTime *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=next_sync_time,json=nextSyncTime,proto3" json:"next_sync_time,omitempty"`
 	// The add or sync job waiting or running for it, if any.
-	SyncJob       *SyncJob `protobuf:"bytes,11,opt,name=sync_job,json=syncJob,proto3" json:"sync_job,omitempty"`
+	SyncJob *SyncJob `protobuf:"bytes,11,opt,name=sync_job,json=syncJob,proto3" json:"sync_job,omitempty"`
+	// The stats, when ListRepositories was asked for them.
+	Stats         *RepositoryStats `protobuf:"bytes,12,opt,name=stats,proto3" json:"stats,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Repository) Reset() {
 	*x = Repository{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[22]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1561,7 +1791,7 @@ func (x *Repository) String() string {
 func (*Repository) ProtoMessage() {}
 
 func (x *Repository) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[22]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1574,7 +1804,7 @@ func (x *Repository) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Repository.ProtoReflect.Descriptor instead.
 func (*Repository) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{22}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *Repository) GetId() string {
@@ -1654,6 +1884,13 @@ func (x *Repository) GetSyncJob() *SyncJob {
 	return nil
 }
 
+func (x *Repository) GetStats() *RepositoryStats {
+	if x != nil {
+		return x.Stats
+	}
+	return nil
+}
+
 // ResolveRequest is the input of Resolve.
 type ResolveRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1670,7 +1907,7 @@ type ResolveRequest struct {
 
 func (x *ResolveRequest) Reset() {
 	*x = ResolveRequest{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[23]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1682,7 +1919,7 @@ func (x *ResolveRequest) String() string {
 func (*ResolveRequest) ProtoMessage() {}
 
 func (x *ResolveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[23]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1695,7 +1932,7 @@ func (x *ResolveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveRequest.ProtoReflect.Descriptor instead.
 func (*ResolveRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{23}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *ResolveRequest) GetRepo() string {
@@ -1743,7 +1980,7 @@ type ResolveResponse struct {
 
 func (x *ResolveResponse) Reset() {
 	*x = ResolveResponse{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[24]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1755,7 +1992,7 @@ func (x *ResolveResponse) String() string {
 func (*ResolveResponse) ProtoMessage() {}
 
 func (x *ResolveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[24]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1768,7 +2005,7 @@ func (x *ResolveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveResponse.ProtoReflect.Descriptor instead.
 func (*ResolveResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{24}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ResolveResponse) GetRepo() string {
@@ -1835,7 +2072,7 @@ type GetTreeRequest struct {
 
 func (x *GetTreeRequest) Reset() {
 	*x = GetTreeRequest{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[25]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1847,7 +2084,7 @@ func (x *GetTreeRequest) String() string {
 func (*GetTreeRequest) ProtoMessage() {}
 
 func (x *GetTreeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[25]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1860,7 +2097,7 @@ func (x *GetTreeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTreeRequest.ProtoReflect.Descriptor instead.
 func (*GetTreeRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{25}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *GetTreeRequest) GetRepo() string {
@@ -1900,7 +2137,7 @@ type GetTreeResponse struct {
 
 func (x *GetTreeResponse) Reset() {
 	*x = GetTreeResponse{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[26]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1912,7 +2149,7 @@ func (x *GetTreeResponse) String() string {
 func (*GetTreeResponse) ProtoMessage() {}
 
 func (x *GetTreeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[26]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1925,7 +2162,7 @@ func (x *GetTreeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTreeResponse.ProtoReflect.Descriptor instead.
 func (*GetTreeResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{26}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *GetTreeResponse) GetCommit() string {
@@ -1999,7 +2236,7 @@ type TreeEntry struct {
 
 func (x *TreeEntry) Reset() {
 	*x = TreeEntry{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[27]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2011,7 +2248,7 @@ func (x *TreeEntry) String() string {
 func (*TreeEntry) ProtoMessage() {}
 
 func (x *TreeEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[27]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2024,7 +2261,7 @@ func (x *TreeEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TreeEntry.ProtoReflect.Descriptor instead.
 func (*TreeEntry) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{27}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *TreeEntry) GetName() string {
@@ -2163,14 +2400,16 @@ type CommitSummary struct {
 	// The author's name.
 	Author string `protobuf:"bytes,3,opt,name=author,proto3" json:"author,omitempty"`
 	// The first line of the message.
-	Subject       string `protobuf:"bytes,4,opt,name=subject,proto3" json:"subject,omitempty"`
+	Subject string `protobuf:"bytes,4,opt,name=subject,proto3" json:"subject,omitempty"`
+	// The author's account on the forge, when known.
+	Profile       *Profile `protobuf:"bytes,5,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CommitSummary) Reset() {
 	*x = CommitSummary{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[28]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2182,7 +2421,7 @@ func (x *CommitSummary) String() string {
 func (*CommitSummary) ProtoMessage() {}
 
 func (x *CommitSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[28]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2195,7 +2434,7 @@ func (x *CommitSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitSummary.ProtoReflect.Descriptor instead.
 func (*CommitSummary) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{28}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *CommitSummary) GetCommit() string {
@@ -2226,6 +2465,89 @@ func (x *CommitSummary) GetSubject() string {
 	return ""
 }
 
+func (x *CommitSummary) GetProfile() *Profile {
+	if x != nil {
+		return x.Profile
+	}
+	return nil
+}
+
+// Profile is a person's account on a forge, such as GitHub. It is known only from a
+// forge's noreply email (ID+login@users.noreply.github.com, login@users.noreply.github.com
+// or ID-login@users.noreply.gitlab.com) or a bot's, never guessed from a name, and never
+// carries the email it came from.
+type Profile struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// github or gitlab.
+	Forge string `protobuf:"bytes,1,opt,name=forge,proto3" json:"forge,omitempty"`
+	// The account name, such as "octocat" or "dependabot[bot]".
+	Login string `protobuf:"bytes,2,opt,name=login,proto3" json:"login,omitempty"`
+	// The account's page, such as "https://github.com/octocat".
+	Url string `protobuf:"bytes,3,opt,name=url,proto3" json:"url,omitempty"`
+	// Whether the account is a bot: a login ending in [bot], or a known bot.
+	Bot           bool `protobuf:"varint,4,opt,name=bot,proto3" json:"bot,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Profile) Reset() {
+	*x = Profile{}
+	mi := &file_ahto_source_v1_source_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Profile) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Profile) ProtoMessage() {}
+
+func (x *Profile) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_source_v1_source_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Profile.ProtoReflect.Descriptor instead.
+func (*Profile) Descriptor() ([]byte, []int) {
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *Profile) GetForge() string {
+	if x != nil {
+		return x.Forge
+	}
+	return ""
+}
+
+func (x *Profile) GetLogin() string {
+	if x != nil {
+		return x.Login
+	}
+	return ""
+}
+
+func (x *Profile) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+func (x *Profile) GetBot() bool {
+	if x != nil {
+		return x.Bot
+	}
+	return false
+}
+
 // GetFileRequest is the input of GetFile.
 type GetFileRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -2241,7 +2563,7 @@ type GetFileRequest struct {
 
 func (x *GetFileRequest) Reset() {
 	*x = GetFileRequest{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[29]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2253,7 +2575,7 @@ func (x *GetFileRequest) String() string {
 func (*GetFileRequest) ProtoMessage() {}
 
 func (x *GetFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[29]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2266,7 +2588,7 @@ func (x *GetFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetFileRequest.ProtoReflect.Descriptor instead.
 func (*GetFileRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{29}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *GetFileRequest) GetRepo() string {
@@ -2308,7 +2630,7 @@ type GetFileResponse struct {
 
 func (x *GetFileResponse) Reset() {
 	*x = GetFileResponse{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[30]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2320,7 +2642,7 @@ func (x *GetFileResponse) String() string {
 func (*GetFileResponse) ProtoMessage() {}
 
 func (x *GetFileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[30]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2333,7 +2655,7 @@ func (x *GetFileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetFileResponse.ProtoReflect.Descriptor instead.
 func (*GetFileResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{30}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *GetFileResponse) GetCommit() string {
@@ -2380,15 +2702,17 @@ type Owner struct {
 	// The number of first-parent commits by the author that changed the file.
 	Commits int64 `protobuf:"varint,3,opt,name=commits,proto3" json:"commits,omitempty"`
 	// The author times of the first and the last of those commits.
-	FirstTime     *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=first_time,json=firstTime,proto3" json:"first_time,omitempty"`
-	LastTime      *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=last_time,json=lastTime,proto3" json:"last_time,omitempty"`
+	FirstTime *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=first_time,json=firstTime,proto3" json:"first_time,omitempty"`
+	LastTime  *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=last_time,json=lastTime,proto3" json:"last_time,omitempty"`
+	// The author's account on the forge, when known.
+	Profile       *Profile `protobuf:"bytes,6,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Owner) Reset() {
 	*x = Owner{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[31]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2400,7 +2724,7 @@ func (x *Owner) String() string {
 func (*Owner) ProtoMessage() {}
 
 func (x *Owner) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[31]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2413,7 +2737,7 @@ func (x *Owner) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Owner.ProtoReflect.Descriptor instead.
 func (*Owner) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{31}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *Owner) GetName() string {
@@ -2451,6 +2775,13 @@ func (x *Owner) GetLastTime() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Owner) GetProfile() *Profile {
+	if x != nil {
+		return x.Profile
+	}
+	return nil
+}
+
 // CoChange is a file changed in the same commits as another.
 type CoChange struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -2464,7 +2795,7 @@ type CoChange struct {
 
 func (x *CoChange) Reset() {
 	*x = CoChange{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[32]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2476,7 +2807,7 @@ func (x *CoChange) String() string {
 func (*CoChange) ProtoMessage() {}
 
 func (x *CoChange) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[32]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2489,7 +2820,7 @@ func (x *CoChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CoChange.ProtoReflect.Descriptor instead.
 func (*CoChange) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{32}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *CoChange) GetPath() string {
@@ -2521,7 +2852,7 @@ type GetSyntaxRequest struct {
 
 func (x *GetSyntaxRequest) Reset() {
 	*x = GetSyntaxRequest{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[33]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2533,7 +2864,7 @@ func (x *GetSyntaxRequest) String() string {
 func (*GetSyntaxRequest) ProtoMessage() {}
 
 func (x *GetSyntaxRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[33]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2546,7 +2877,7 @@ func (x *GetSyntaxRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSyntaxRequest.ProtoReflect.Descriptor instead.
 func (*GetSyntaxRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{33}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *GetSyntaxRequest) GetRepo() string {
@@ -2598,7 +2929,7 @@ type GetSyntaxResponse struct {
 
 func (x *GetSyntaxResponse) Reset() {
 	*x = GetSyntaxResponse{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[34]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2610,7 +2941,7 @@ func (x *GetSyntaxResponse) String() string {
 func (*GetSyntaxResponse) ProtoMessage() {}
 
 func (x *GetSyntaxResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[34]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2623,7 +2954,7 @@ func (x *GetSyntaxResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSyntaxResponse.ProtoReflect.Descriptor instead.
 func (*GetSyntaxResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{34}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *GetSyntaxResponse) GetCommit() string {
@@ -2712,7 +3043,7 @@ type SyntaxNode struct {
 
 func (x *SyntaxNode) Reset() {
 	*x = SyntaxNode{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[35]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2724,7 +3055,7 @@ func (x *SyntaxNode) String() string {
 func (*SyntaxNode) ProtoMessage() {}
 
 func (x *SyntaxNode) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[35]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2737,7 +3068,7 @@ func (x *SyntaxNode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SyntaxNode.ProtoReflect.Descriptor instead.
 func (*SyntaxNode) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{35}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *SyntaxNode) GetKind() string {
@@ -2814,7 +3145,7 @@ type ListHistoryRequest struct {
 
 func (x *ListHistoryRequest) Reset() {
 	*x = ListHistoryRequest{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[36]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2826,7 +3157,7 @@ func (x *ListHistoryRequest) String() string {
 func (*ListHistoryRequest) ProtoMessage() {}
 
 func (x *ListHistoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[36]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2839,7 +3170,7 @@ func (x *ListHistoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListHistoryRequest.ProtoReflect.Descriptor instead.
 func (*ListHistoryRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{36}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *ListHistoryRequest) GetRepo() string {
@@ -2904,7 +3235,7 @@ type ListHistoryResponse struct {
 
 func (x *ListHistoryResponse) Reset() {
 	*x = ListHistoryResponse{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[37]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2916,7 +3247,7 @@ func (x *ListHistoryResponse) String() string {
 func (*ListHistoryResponse) ProtoMessage() {}
 
 func (x *ListHistoryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[37]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2929,7 +3260,7 @@ func (x *ListHistoryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListHistoryResponse.ProtoReflect.Descriptor instead.
 func (*ListHistoryResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{37}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *ListHistoryResponse) GetCommits() []*CommitSummary {
@@ -2969,7 +3300,7 @@ type StreamHistoryRequest struct {
 
 func (x *StreamHistoryRequest) Reset() {
 	*x = StreamHistoryRequest{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[38]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2981,7 +3312,7 @@ func (x *StreamHistoryRequest) String() string {
 func (*StreamHistoryRequest) ProtoMessage() {}
 
 func (x *StreamHistoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[38]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2994,7 +3325,7 @@ func (x *StreamHistoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamHistoryRequest.ProtoReflect.Descriptor instead.
 func (*StreamHistoryRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{38}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *StreamHistoryRequest) GetRepo() string {
@@ -3065,7 +3396,7 @@ type HistoryCommit struct {
 
 func (x *HistoryCommit) Reset() {
 	*x = HistoryCommit{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[39]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3077,7 +3408,7 @@ func (x *HistoryCommit) String() string {
 func (*HistoryCommit) ProtoMessage() {}
 
 func (x *HistoryCommit) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[39]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3090,7 +3421,7 @@ func (x *HistoryCommit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HistoryCommit.ProtoReflect.Descriptor instead.
 func (*HistoryCommit) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{39}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *HistoryCommit) GetCommit() *CommitSummary {
@@ -3150,7 +3481,7 @@ type StreamHistoryResponse struct {
 
 func (x *StreamHistoryResponse) Reset() {
 	*x = StreamHistoryResponse{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[40]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3162,7 +3493,7 @@ func (x *StreamHistoryResponse) String() string {
 func (*StreamHistoryResponse) ProtoMessage() {}
 
 func (x *StreamHistoryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[40]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3175,7 +3506,7 @@ func (x *StreamHistoryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamHistoryResponse.ProtoReflect.Descriptor instead.
 func (*StreamHistoryResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{40}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *StreamHistoryResponse) GetCommits() []*HistoryCommit {
@@ -3223,7 +3554,7 @@ type StreamTimeLapseRequest struct {
 
 func (x *StreamTimeLapseRequest) Reset() {
 	*x = StreamTimeLapseRequest{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[41]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3235,7 +3566,7 @@ func (x *StreamTimeLapseRequest) String() string {
 func (*StreamTimeLapseRequest) ProtoMessage() {}
 
 func (x *StreamTimeLapseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[41]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3248,7 +3579,7 @@ func (x *StreamTimeLapseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamTimeLapseRequest.ProtoReflect.Descriptor instead.
 func (*StreamTimeLapseRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{41}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *StreamTimeLapseRequest) GetRepo() string {
@@ -3322,7 +3653,7 @@ type TimeLapseChange struct {
 
 func (x *TimeLapseChange) Reset() {
 	*x = TimeLapseChange{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[42]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3334,7 +3665,7 @@ func (x *TimeLapseChange) String() string {
 func (*TimeLapseChange) ProtoMessage() {}
 
 func (x *TimeLapseChange) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[42]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3347,7 +3678,7 @@ func (x *TimeLapseChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TimeLapseChange.ProtoReflect.Descriptor instead.
 func (*TimeLapseChange) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{42}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *TimeLapseChange) GetPath() string {
@@ -3419,7 +3750,7 @@ type StreamTimeLapseResponse struct {
 
 func (x *StreamTimeLapseResponse) Reset() {
 	*x = StreamTimeLapseResponse{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[43]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3431,7 +3762,7 @@ func (x *StreamTimeLapseResponse) String() string {
 func (*StreamTimeLapseResponse) ProtoMessage() {}
 
 func (x *StreamTimeLapseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[43]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3444,7 +3775,7 @@ func (x *StreamTimeLapseResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamTimeLapseResponse.ProtoReflect.Descriptor instead.
 func (*StreamTimeLapseResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{43}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *StreamTimeLapseResponse) GetStart() *timestamppb.Timestamp {
@@ -3529,7 +3860,7 @@ type StreamActivityRequest struct {
 
 func (x *StreamActivityRequest) Reset() {
 	*x = StreamActivityRequest{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[44]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3541,7 +3872,7 @@ func (x *StreamActivityRequest) String() string {
 func (*StreamActivityRequest) ProtoMessage() {}
 
 func (x *StreamActivityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[44]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3554,7 +3885,7 @@ func (x *StreamActivityRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamActivityRequest.ProtoReflect.Descriptor instead.
 func (*StreamActivityRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{44}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *StreamActivityRequest) GetRepo() string {
@@ -3616,7 +3947,7 @@ type StreamActivityResponse struct {
 
 func (x *StreamActivityResponse) Reset() {
 	*x = StreamActivityResponse{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[45]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3628,7 +3959,7 @@ func (x *StreamActivityResponse) String() string {
 func (*StreamActivityResponse) ProtoMessage() {}
 
 func (x *StreamActivityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[45]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3641,7 +3972,7 @@ func (x *StreamActivityResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamActivityResponse.ProtoReflect.Descriptor instead.
 func (*StreamActivityResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{45}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *StreamActivityResponse) GetPath() string {
@@ -3696,7 +4027,7 @@ type StreamUpkeepRequest struct {
 
 func (x *StreamUpkeepRequest) Reset() {
 	*x = StreamUpkeepRequest{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[46]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3708,7 +4039,7 @@ func (x *StreamUpkeepRequest) String() string {
 func (*StreamUpkeepRequest) ProtoMessage() {}
 
 func (x *StreamUpkeepRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[46]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3721,7 +4052,7 @@ func (x *StreamUpkeepRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamUpkeepRequest.ProtoReflect.Descriptor instead.
 func (*StreamUpkeepRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{46}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *StreamUpkeepRequest) GetRepo() string {
@@ -3769,7 +4100,7 @@ type StreamUpkeepResponse struct {
 
 func (x *StreamUpkeepResponse) Reset() {
 	*x = StreamUpkeepResponse{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[47]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3781,7 +4112,7 @@ func (x *StreamUpkeepResponse) String() string {
 func (*StreamUpkeepResponse) ProtoMessage() {}
 
 func (x *StreamUpkeepResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[47]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3794,7 +4125,7 @@ func (x *StreamUpkeepResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamUpkeepResponse.ProtoReflect.Descriptor instead.
 func (*StreamUpkeepResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{47}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *StreamUpkeepResponse) GetPath() string {
@@ -3845,7 +4176,7 @@ type GetCommitRequest struct {
 
 func (x *GetCommitRequest) Reset() {
 	*x = GetCommitRequest{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[48]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3857,7 +4188,7 @@ func (x *GetCommitRequest) String() string {
 func (*GetCommitRequest) ProtoMessage() {}
 
 func (x *GetCommitRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[48]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3870,7 +4201,7 @@ func (x *GetCommitRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetCommitRequest.ProtoReflect.Descriptor instead.
 func (*GetCommitRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{48}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *GetCommitRequest) GetRepo() string {
@@ -3908,7 +4239,7 @@ type GetCommitResponse struct {
 
 func (x *GetCommitResponse) Reset() {
 	*x = GetCommitResponse{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[49]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3920,7 +4251,7 @@ func (x *GetCommitResponse) String() string {
 func (*GetCommitResponse) ProtoMessage() {}
 
 func (x *GetCommitResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[49]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3933,7 +4264,7 @@ func (x *GetCommitResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetCommitResponse.ProtoReflect.Descriptor instead.
 func (*GetCommitResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{49}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *GetCommitResponse) GetCommit() string {
@@ -4001,7 +4332,7 @@ type Signature struct {
 
 func (x *Signature) Reset() {
 	*x = Signature{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[50]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4013,7 +4344,7 @@ func (x *Signature) String() string {
 func (*Signature) ProtoMessage() {}
 
 func (x *Signature) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[50]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4026,7 +4357,7 @@ func (x *Signature) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Signature.ProtoReflect.Descriptor instead.
 func (*Signature) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{50}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *Signature) GetName() string {
@@ -4075,7 +4406,7 @@ type FileChange struct {
 
 func (x *FileChange) Reset() {
 	*x = FileChange{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[51]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4087,7 +4418,7 @@ func (x *FileChange) String() string {
 func (*FileChange) ProtoMessage() {}
 
 func (x *FileChange) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[51]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4100,7 +4431,7 @@ func (x *FileChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileChange.ProtoReflect.Descriptor instead.
 func (*FileChange) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{51}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *FileChange) GetStatus() string {
@@ -4154,7 +4485,7 @@ type WatchSnapshotsRequest struct {
 
 func (x *WatchSnapshotsRequest) Reset() {
 	*x = WatchSnapshotsRequest{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[52]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4166,7 +4497,7 @@ func (x *WatchSnapshotsRequest) String() string {
 func (*WatchSnapshotsRequest) ProtoMessage() {}
 
 func (x *WatchSnapshotsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[52]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4179,7 +4510,7 @@ func (x *WatchSnapshotsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchSnapshotsRequest.ProtoReflect.Descriptor instead.
 func (*WatchSnapshotsRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{52}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{54}
 }
 
 // WatchSnapshotsResponse is the state of the lake at one manifest version.
@@ -4195,7 +4526,7 @@ type WatchSnapshotsResponse struct {
 
 func (x *WatchSnapshotsResponse) Reset() {
 	*x = WatchSnapshotsResponse{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[53]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4207,7 +4538,7 @@ func (x *WatchSnapshotsResponse) String() string {
 func (*WatchSnapshotsResponse) ProtoMessage() {}
 
 func (x *WatchSnapshotsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[53]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4220,7 +4551,7 @@ func (x *WatchSnapshotsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchSnapshotsResponse.ProtoReflect.Descriptor instead.
 func (*WatchSnapshotsResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{53}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *WatchSnapshotsResponse) GetManifestSeq() int64 {
@@ -4250,7 +4581,7 @@ type RepositorySnapshot struct {
 
 func (x *RepositorySnapshot) Reset() {
 	*x = RepositorySnapshot{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[54]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4262,7 +4593,7 @@ func (x *RepositorySnapshot) String() string {
 func (*RepositorySnapshot) ProtoMessage() {}
 
 func (x *RepositorySnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[54]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4275,7 +4606,7 @@ func (x *RepositorySnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RepositorySnapshot.ProtoReflect.Descriptor instead.
 func (*RepositorySnapshot) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{54}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *RepositorySnapshot) GetRepo() string {
@@ -4309,7 +4640,7 @@ type FindFilesRequest struct {
 
 func (x *FindFilesRequest) Reset() {
 	*x = FindFilesRequest{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[55]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4321,7 +4652,7 @@ func (x *FindFilesRequest) String() string {
 func (*FindFilesRequest) ProtoMessage() {}
 
 func (x *FindFilesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[55]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4334,7 +4665,7 @@ func (x *FindFilesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FindFilesRequest.ProtoReflect.Descriptor instead.
 func (*FindFilesRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{55}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *FindFilesRequest) GetRepo() string {
@@ -4378,7 +4709,7 @@ type FindFilesResponse struct {
 
 func (x *FindFilesResponse) Reset() {
 	*x = FindFilesResponse{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[56]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4390,7 +4721,7 @@ func (x *FindFilesResponse) String() string {
 func (*FindFilesResponse) ProtoMessage() {}
 
 func (x *FindFilesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[56]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4403,7 +4734,7 @@ func (x *FindFilesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FindFilesResponse.ProtoReflect.Descriptor instead.
 func (*FindFilesResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{56}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *FindFilesResponse) GetFiles() []*FileMatch {
@@ -4437,7 +4768,7 @@ type FileMatch struct {
 
 func (x *FileMatch) Reset() {
 	*x = FileMatch{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[57]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4449,7 +4780,7 @@ func (x *FileMatch) String() string {
 func (*FileMatch) ProtoMessage() {}
 
 func (x *FileMatch) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[57]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4462,7 +4793,7 @@ func (x *FileMatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileMatch.ProtoReflect.Descriptor instead.
 func (*FileMatch) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{57}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *FileMatch) GetPath() string {
@@ -4515,7 +4846,7 @@ type GetActivityRequest struct {
 
 func (x *GetActivityRequest) Reset() {
 	*x = GetActivityRequest{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[58]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4527,7 +4858,7 @@ func (x *GetActivityRequest) String() string {
 func (*GetActivityRequest) ProtoMessage() {}
 
 func (x *GetActivityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[58]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4540,7 +4871,7 @@ func (x *GetActivityRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetActivityRequest.ProtoReflect.Descriptor instead.
 func (*GetActivityRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{58}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *GetActivityRequest) GetRepo() string {
@@ -4596,7 +4927,7 @@ type GetActivityResponse struct {
 
 func (x *GetActivityResponse) Reset() {
 	*x = GetActivityResponse{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[59]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4608,7 +4939,7 @@ func (x *GetActivityResponse) String() string {
 func (*GetActivityResponse) ProtoMessage() {}
 
 func (x *GetActivityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[59]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4621,7 +4952,7 @@ func (x *GetActivityResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetActivityResponse.ProtoReflect.Descriptor instead.
 func (*GetActivityResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{59}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *GetActivityResponse) GetBuckets() []*ActivityBucket {
@@ -4646,7 +4977,7 @@ type ActivityBucket struct {
 
 func (x *ActivityBucket) Reset() {
 	*x = ActivityBucket{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[60]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4658,7 +4989,7 @@ func (x *ActivityBucket) String() string {
 func (*ActivityBucket) ProtoMessage() {}
 
 func (x *ActivityBucket) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[60]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4671,7 +5002,7 @@ func (x *ActivityBucket) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivityBucket.ProtoReflect.Descriptor instead.
 func (*ActivityBucket) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{60}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *ActivityBucket) GetStart() *timestamppb.Timestamp {
@@ -4712,7 +5043,7 @@ type ListFileStatsRequest struct {
 
 func (x *ListFileStatsRequest) Reset() {
 	*x = ListFileStatsRequest{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[61]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4724,7 +5055,7 @@ func (x *ListFileStatsRequest) String() string {
 func (*ListFileStatsRequest) ProtoMessage() {}
 
 func (x *ListFileStatsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[61]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4737,7 +5068,7 @@ func (x *ListFileStatsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFileStatsRequest.ProtoReflect.Descriptor instead.
 func (*ListFileStatsRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{61}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *ListFileStatsRequest) GetRepo() string {
@@ -4781,7 +5112,7 @@ type ListFileStatsResponse struct {
 
 func (x *ListFileStatsResponse) Reset() {
 	*x = ListFileStatsResponse{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[62]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4793,7 +5124,7 @@ func (x *ListFileStatsResponse) String() string {
 func (*ListFileStatsResponse) ProtoMessage() {}
 
 func (x *ListFileStatsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[62]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4806,7 +5137,7 @@ func (x *ListFileStatsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFileStatsResponse.ProtoReflect.Descriptor instead.
 func (*ListFileStatsResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{62}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *ListFileStatsResponse) GetFiles() []*FileStat {
@@ -4840,7 +5171,7 @@ type GetFileSummaryRequest struct {
 
 func (x *GetFileSummaryRequest) Reset() {
 	*x = GetFileSummaryRequest{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[63]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4852,7 +5183,7 @@ func (x *GetFileSummaryRequest) String() string {
 func (*GetFileSummaryRequest) ProtoMessage() {}
 
 func (x *GetFileSummaryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[63]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4865,7 +5196,7 @@ func (x *GetFileSummaryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetFileSummaryRequest.ProtoReflect.Descriptor instead.
 func (*GetFileSummaryRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{63}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *GetFileSummaryRequest) GetRepo() string {
@@ -4914,7 +5245,7 @@ type GetFileSummaryResponse struct {
 
 func (x *GetFileSummaryResponse) Reset() {
 	*x = GetFileSummaryResponse{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[64]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4926,7 +5257,7 @@ func (x *GetFileSummaryResponse) String() string {
 func (*GetFileSummaryResponse) ProtoMessage() {}
 
 func (x *GetFileSummaryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[64]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4939,7 +5270,7 @@ func (x *GetFileSummaryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetFileSummaryResponse.ProtoReflect.Descriptor instead.
 func (*GetFileSummaryResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{64}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *GetFileSummaryResponse) GetFiles() int64 {
@@ -5007,7 +5338,7 @@ type FileStat struct {
 
 func (x *FileStat) Reset() {
 	*x = FileStat{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[65]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5019,7 +5350,7 @@ func (x *FileStat) String() string {
 func (*FileStat) ProtoMessage() {}
 
 func (x *FileStat) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[65]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5032,7 +5363,7 @@ func (x *FileStat) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileStat.ProtoReflect.Descriptor instead.
 func (*FileStat) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{65}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *FileStat) GetPath() string {
@@ -5122,7 +5453,7 @@ type StreamFileStatsRequest struct {
 
 func (x *StreamFileStatsRequest) Reset() {
 	*x = StreamFileStatsRequest{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[66]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5134,7 +5465,7 @@ func (x *StreamFileStatsRequest) String() string {
 func (*StreamFileStatsRequest) ProtoMessage() {}
 
 func (x *StreamFileStatsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[66]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5147,7 +5478,7 @@ func (x *StreamFileStatsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamFileStatsRequest.ProtoReflect.Descriptor instead.
 func (*StreamFileStatsRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{66}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *StreamFileStatsRequest) GetRepo() string {
@@ -5195,7 +5526,7 @@ type StreamFileStatsResponse struct {
 
 func (x *StreamFileStatsResponse) Reset() {
 	*x = StreamFileStatsResponse{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[67]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5207,7 +5538,7 @@ func (x *StreamFileStatsResponse) String() string {
 func (*StreamFileStatsResponse) ProtoMessage() {}
 
 func (x *StreamFileStatsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[67]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5220,7 +5551,7 @@ func (x *StreamFileStatsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamFileStatsResponse.ProtoReflect.Descriptor instead.
 func (*StreamFileStatsResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{67}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *StreamFileStatsResponse) GetFiles() []*FileStat {
@@ -5273,7 +5604,7 @@ type ListAuthorsRequest struct {
 
 func (x *ListAuthorsRequest) Reset() {
 	*x = ListAuthorsRequest{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[68]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5285,7 +5616,7 @@ func (x *ListAuthorsRequest) String() string {
 func (*ListAuthorsRequest) ProtoMessage() {}
 
 func (x *ListAuthorsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[68]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5298,7 +5629,7 @@ func (x *ListAuthorsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAuthorsRequest.ProtoReflect.Descriptor instead.
 func (*ListAuthorsRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{68}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *ListAuthorsRequest) GetRepo() string {
@@ -5348,7 +5679,7 @@ type ListAuthorsResponse struct {
 
 func (x *ListAuthorsResponse) Reset() {
 	*x = ListAuthorsResponse{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[69]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5360,7 +5691,7 @@ func (x *ListAuthorsResponse) String() string {
 func (*ListAuthorsResponse) ProtoMessage() {}
 
 func (x *ListAuthorsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[69]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5373,7 +5704,7 @@ func (x *ListAuthorsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAuthorsResponse.ProtoReflect.Descriptor instead.
 func (*ListAuthorsResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{69}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *ListAuthorsResponse) GetAuthors() []*Owner {
@@ -5401,7 +5732,7 @@ type GetUpkeepRequest struct {
 
 func (x *GetUpkeepRequest) Reset() {
 	*x = GetUpkeepRequest{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[70]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5413,7 +5744,7 @@ func (x *GetUpkeepRequest) String() string {
 func (*GetUpkeepRequest) ProtoMessage() {}
 
 func (x *GetUpkeepRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[70]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5426,7 +5757,7 @@ func (x *GetUpkeepRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetUpkeepRequest.ProtoReflect.Descriptor instead.
 func (*GetUpkeepRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{70}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *GetUpkeepRequest) GetRepo() string {
@@ -5477,7 +5808,7 @@ type GetUpkeepResponse struct {
 
 func (x *GetUpkeepResponse) Reset() {
 	*x = GetUpkeepResponse{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[71]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5489,7 +5820,7 @@ func (x *GetUpkeepResponse) String() string {
 func (*GetUpkeepResponse) ProtoMessage() {}
 
 func (x *GetUpkeepResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[71]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5502,7 +5833,7 @@ func (x *GetUpkeepResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetUpkeepResponse.ProtoReflect.Descriptor instead.
 func (*GetUpkeepResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{71}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *GetUpkeepResponse) GetLastChange() *timestamppb.Timestamp {
@@ -5558,7 +5889,7 @@ type SearchRequest struct {
 
 func (x *SearchRequest) Reset() {
 	*x = SearchRequest{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[72]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5570,7 +5901,7 @@ func (x *SearchRequest) String() string {
 func (*SearchRequest) ProtoMessage() {}
 
 func (x *SearchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[72]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5583,7 +5914,7 @@ func (x *SearchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchRequest.ProtoReflect.Descriptor instead.
 func (*SearchRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{72}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *SearchRequest) GetText() string {
@@ -5625,7 +5956,7 @@ type SearchResponse struct {
 
 func (x *SearchResponse) Reset() {
 	*x = SearchResponse{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[73]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5637,7 +5968,7 @@ func (x *SearchResponse) String() string {
 func (*SearchResponse) ProtoMessage() {}
 
 func (x *SearchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[73]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5650,7 +5981,7 @@ func (x *SearchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchResponse.ProtoReflect.Descriptor instead.
 func (*SearchResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{73}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *SearchResponse) GetGroups() []*SearchGroup {
@@ -5678,7 +6009,7 @@ type SearchGroup struct {
 
 func (x *SearchGroup) Reset() {
 	*x = SearchGroup{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[74]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5690,7 +6021,7 @@ func (x *SearchGroup) String() string {
 func (*SearchGroup) ProtoMessage() {}
 
 func (x *SearchGroup) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[74]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5703,7 +6034,7 @@ func (x *SearchGroup) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchGroup.ProtoReflect.Descriptor instead.
 func (*SearchGroup) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{74}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *SearchGroup) GetKind() SearchKind {
@@ -5755,7 +6086,7 @@ type SearchHit struct {
 
 func (x *SearchHit) Reset() {
 	*x = SearchHit{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[75]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5767,7 +6098,7 @@ func (x *SearchHit) String() string {
 func (*SearchHit) ProtoMessage() {}
 
 func (x *SearchHit) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[75]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5780,7 +6111,7 @@ func (x *SearchHit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchHit.ProtoReflect.Descriptor instead.
 func (*SearchHit) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{75}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *SearchHit) GetRepo() string {
@@ -5896,7 +6227,7 @@ type FileHit struct {
 
 func (x *FileHit) Reset() {
 	*x = FileHit{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[76]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5908,7 +6239,7 @@ func (x *FileHit) String() string {
 func (*FileHit) ProtoMessage() {}
 
 func (x *FileHit) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[76]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5921,7 +6252,7 @@ func (x *FileHit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileHit.ProtoReflect.Descriptor instead.
 func (*FileHit) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{76}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *FileHit) GetPath() string {
@@ -5959,7 +6290,7 @@ type SymbolHit struct {
 
 func (x *SymbolHit) Reset() {
 	*x = SymbolHit{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[77]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5971,7 +6302,7 @@ func (x *SymbolHit) String() string {
 func (*SymbolHit) ProtoMessage() {}
 
 func (x *SymbolHit) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[77]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5984,7 +6315,7 @@ func (x *SymbolHit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SymbolHit.ProtoReflect.Descriptor instead.
 func (*SymbolHit) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{77}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *SymbolHit) GetName() string {
@@ -6044,7 +6375,7 @@ type CommitHit struct {
 
 func (x *CommitHit) Reset() {
 	*x = CommitHit{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[78]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6056,7 +6387,7 @@ func (x *CommitHit) String() string {
 func (*CommitHit) ProtoMessage() {}
 
 func (x *CommitHit) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[78]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6069,7 +6400,7 @@ func (x *CommitHit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitHit.ProtoReflect.Descriptor instead.
 func (*CommitHit) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{78}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *CommitHit) GetOid() string {
@@ -6107,14 +6438,16 @@ type PersonHit struct {
 	// How many first-parent commits of the default branch they authored.
 	Commits int64 `protobuf:"varint,2,opt,name=commits,proto3" json:"commits,omitempty"`
 	// The author time of the last of them.
-	LastTime      *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=last_time,json=lastTime,proto3" json:"last_time,omitempty"`
+	LastTime *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=last_time,json=lastTime,proto3" json:"last_time,omitempty"`
+	// Their account on the forge, when known.
+	Profile       *Profile `protobuf:"bytes,4,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PersonHit) Reset() {
 	*x = PersonHit{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[79]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6126,7 +6459,7 @@ func (x *PersonHit) String() string {
 func (*PersonHit) ProtoMessage() {}
 
 func (x *PersonHit) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[79]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6139,7 +6472,7 @@ func (x *PersonHit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PersonHit.ProtoReflect.Descriptor instead.
 func (*PersonHit) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{79}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *PersonHit) GetName() string {
@@ -6163,6 +6496,13 @@ func (x *PersonHit) GetLastTime() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *PersonHit) GetProfile() *Profile {
+	if x != nil {
+		return x.Profile
+	}
+	return nil
+}
+
 // CodeHit is a line of a file Search found.
 type CodeHit struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -6182,7 +6522,7 @@ type CodeHit struct {
 
 func (x *CodeHit) Reset() {
 	*x = CodeHit{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[80]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6194,7 +6534,7 @@ func (x *CodeHit) String() string {
 func (*CodeHit) ProtoMessage() {}
 
 func (x *CodeHit) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[80]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6207,7 +6547,7 @@ func (x *CodeHit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CodeHit.ProtoReflect.Descriptor instead.
 func (*CodeHit) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{80}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *CodeHit) GetPath() string {
@@ -6256,7 +6596,7 @@ type TextRange struct {
 
 func (x *TextRange) Reset() {
 	*x = TextRange{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[81]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6268,7 +6608,7 @@ func (x *TextRange) String() string {
 func (*TextRange) ProtoMessage() {}
 
 func (x *TextRange) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[81]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6281,7 +6621,7 @@ func (x *TextRange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TextRange.ProtoReflect.Descriptor instead.
 func (*TextRange) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{81}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *TextRange) GetStart() int32 {
@@ -6314,7 +6654,7 @@ type RunQueryRequest struct {
 
 func (x *RunQueryRequest) Reset() {
 	*x = RunQueryRequest{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[82]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6326,7 +6666,7 @@ func (x *RunQueryRequest) String() string {
 func (*RunQueryRequest) ProtoMessage() {}
 
 func (x *RunQueryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[82]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6339,7 +6679,7 @@ func (x *RunQueryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunQueryRequest.ProtoReflect.Descriptor instead.
 func (*RunQueryRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{82}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *RunQueryRequest) GetSql() string {
@@ -6379,7 +6719,7 @@ type RunQueryResponse struct {
 
 func (x *RunQueryResponse) Reset() {
 	*x = RunQueryResponse{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[83]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6391,7 +6731,7 @@ func (x *RunQueryResponse) String() string {
 func (*RunQueryResponse) ProtoMessage() {}
 
 func (x *RunQueryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[83]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6404,7 +6744,7 @@ func (x *RunQueryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunQueryResponse.ProtoReflect.Descriptor instead.
 func (*RunQueryResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{83}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *RunQueryResponse) GetColumns() []string {
@@ -6445,7 +6785,7 @@ type StreamQueryRequest struct {
 
 func (x *StreamQueryRequest) Reset() {
 	*x = StreamQueryRequest{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[84]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6457,7 +6797,7 @@ func (x *StreamQueryRequest) String() string {
 func (*StreamQueryRequest) ProtoMessage() {}
 
 func (x *StreamQueryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[84]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6470,7 +6810,7 @@ func (x *StreamQueryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamQueryRequest.ProtoReflect.Descriptor instead.
 func (*StreamQueryRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{84}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *StreamQueryRequest) GetSql() string {
@@ -6520,7 +6860,7 @@ type StreamQueryResponse struct {
 
 func (x *StreamQueryResponse) Reset() {
 	*x = StreamQueryResponse{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[85]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6532,7 +6872,7 @@ func (x *StreamQueryResponse) String() string {
 func (*StreamQueryResponse) ProtoMessage() {}
 
 func (x *StreamQueryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[85]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6545,7 +6885,7 @@ func (x *StreamQueryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamQueryResponse.ProtoReflect.Descriptor instead.
 func (*StreamQueryResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{85}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *StreamQueryResponse) GetColumns() []string {
@@ -6602,7 +6942,7 @@ type QueryError struct {
 
 func (x *QueryError) Reset() {
 	*x = QueryError{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[86]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6614,7 +6954,7 @@ func (x *QueryError) String() string {
 func (*QueryError) ProtoMessage() {}
 
 func (x *QueryError) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[86]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6627,7 +6967,7 @@ func (x *QueryError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryError.ProtoReflect.Descriptor instead.
 func (*QueryError) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{86}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *QueryError) GetKind() string {
@@ -6673,7 +7013,7 @@ type GetBlameRequest struct {
 
 func (x *GetBlameRequest) Reset() {
 	*x = GetBlameRequest{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[87]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6685,7 +7025,7 @@ func (x *GetBlameRequest) String() string {
 func (*GetBlameRequest) ProtoMessage() {}
 
 func (x *GetBlameRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[87]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6698,7 +7038,7 @@ func (x *GetBlameRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetBlameRequest.ProtoReflect.Descriptor instead.
 func (*GetBlameRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{87}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *GetBlameRequest) GetRepo() string {
@@ -6735,7 +7075,7 @@ type GetBlameResponse struct {
 
 func (x *GetBlameResponse) Reset() {
 	*x = GetBlameResponse{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[88]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6747,7 +7087,7 @@ func (x *GetBlameResponse) String() string {
 func (*GetBlameResponse) ProtoMessage() {}
 
 func (x *GetBlameResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[88]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6760,7 +7100,7 @@ func (x *GetBlameResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetBlameResponse.ProtoReflect.Descriptor instead.
 func (*GetBlameResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{88}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *GetBlameResponse) GetHunks() []*BlameHunk {
@@ -6796,7 +7136,7 @@ type BlameHunk struct {
 
 func (x *BlameHunk) Reset() {
 	*x = BlameHunk{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[89]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6808,7 +7148,7 @@ func (x *BlameHunk) String() string {
 func (*BlameHunk) ProtoMessage() {}
 
 func (x *BlameHunk) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[89]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6821,7 +7161,7 @@ func (x *BlameHunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BlameHunk.ProtoReflect.Descriptor instead.
 func (*BlameHunk) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{89}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *BlameHunk) GetCommit() string {
@@ -6876,15 +7216,17 @@ type BlameCommit struct {
 	Boundary bool `protobuf:"varint,6,opt,name=boundary,proto3" json:"boundary,omitempty"`
 	// The parent the lines came from and their path there; empty for a commit that added
 	// the lines.
-	Previous      string `protobuf:"bytes,7,opt,name=previous,proto3" json:"previous,omitempty"`
-	PreviousPath  string `protobuf:"bytes,8,opt,name=previous_path,json=previousPath,proto3" json:"previous_path,omitempty"`
+	Previous     string `protobuf:"bytes,7,opt,name=previous,proto3" json:"previous,omitempty"`
+	PreviousPath string `protobuf:"bytes,8,opt,name=previous_path,json=previousPath,proto3" json:"previous_path,omitempty"`
+	// The author's account on the forge, when known.
+	Profile       *Profile `protobuf:"bytes,9,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BlameCommit) Reset() {
 	*x = BlameCommit{}
-	mi := &file_ahto_source_v1_source_proto_msgTypes[90]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6896,7 +7238,7 @@ func (x *BlameCommit) String() string {
 func (*BlameCommit) ProtoMessage() {}
 
 func (x *BlameCommit) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_source_v1_source_proto_msgTypes[90]
+	mi := &file_ahto_source_v1_source_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6909,7 +7251,7 @@ func (x *BlameCommit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BlameCommit.ProtoReflect.Descriptor instead.
 func (*BlameCommit) Descriptor() ([]byte, []int) {
-	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{90}
+	return file_ahto_source_v1_source_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *BlameCommit) GetCommit() string {
@@ -6966,6 +7308,13 @@ func (x *BlameCommit) GetPreviousPath() string {
 		return x.PreviousPath
 	}
 	return ""
+}
+
+func (x *BlameCommit) GetProfile() *Profile {
+	if x != nil {
+		return x.Profile
+	}
+	return nil
 }
 
 var File_ahto_source_v1_source_proto protoreflect.FileDescriptor
@@ -7075,10 +7424,39 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"newChanges\x12*\n" +
 	"\x11new_file_versions\x18\n" +
 	" \x01(\x03R\x0fnewFileVersions\x12\x18\n" +
-	"\awarning\x18\v \x01(\tR\awarning\"\x19\n" +
-	"\x17ListRepositoriesRequest\"Z\n" +
+	"\awarning\x18\v \x01(\tR\awarning\"\xb2\x01\n" +
+	"\x17ListRepositoriesRequest\x12\x14\n" +
+	"\x05query\x18\x01 \x01(\tR\x05query\x12\x1b\n" +
+	"\tpage_size\x18\x02 \x01(\x05R\bpageSize\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\x03 \x01(\tR\tpageToken\x12\x19\n" +
+	"\border_by\x18\x04 \x01(\tR\aorderBy\x12\x14\n" +
+	"\x05state\x18\x05 \x01(\tR\x05state\x12\x14\n" +
+	"\x05stats\x18\x06 \x01(\bR\x05stats\"\xf0\x01\n" +
 	"\x18ListRepositoriesResponse\x12>\n" +
-	"\frepositories\x18\x01 \x03(\v2\x1a.ahto.source.v1.RepositoryR\frepositories\"\xda\x03\n" +
+	"\frepositories\x18\x01 \x03(\v2\x1a.ahto.source.v1.RepositoryR\frepositories\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x12\x1d\n" +
+	"\n" +
+	"total_size\x18\x03 \x01(\x03R\ttotalSize\x12\x19\n" +
+	"\bok_count\x18\x04 \x01(\x03R\aokCount\x122\n" +
+	"\x15needs_attention_count\x18\x05 \x01(\x03R\x13needsAttentionCount\"\x8c\x03\n" +
+	"\x0fRepositoryStats\x12\x1f\n" +
+	"\vhead_commit\x18\x01 \x01(\tR\n" +
+	"headCommit\x12'\n" +
+	"\x0fmonthly_commits\x18\x02 \x03(\x03R\x0emonthlyCommits\x12\x1f\n" +
+	"\vfirst_month\x18\x03 \x01(\tR\n" +
+	"firstMonth\x12\x18\n" +
+	"\achanges\x18\x04 \x01(\x03R\achanges\x12\x16\n" +
+	"\x06people\x18\x05 \x01(\x03R\x06people\x12\x1d\n" +
+	"\n" +
+	"top_people\x18\x06 \x03(\tR\ttopPeople\x12\x14\n" +
+	"\x05files\x18\a \x01(\x03R\x05files\x12\x14\n" +
+	"\x05bytes\x18\b \x01(\x03R\x05bytes\x12D\n" +
+	"\x10last_change_time\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\x0elastChangeTime\x12,\n" +
+	"\x12last_change_author\x18\n" +
+	" \x01(\tR\x10lastChangeAuthor\x12\x1d\n" +
+	"\n" +
+	"last_error\x18\v \x01(\tR\tlastError\"\x91\x04\n" +
 	"\n" +
 	"Repository\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
@@ -7092,7 +7470,8 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x10last_sync_status\x18\t \x01(\tR\x0elastSyncStatus\x12@\n" +
 	"\x0enext_sync_time\x18\n" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\fnextSyncTime\x122\n" +
-	"\bsync_job\x18\v \x01(\v2\x17.ahto.source.v1.SyncJobR\asyncJob\"J\n" +
+	"\bsync_job\x18\v \x01(\v2\x17.ahto.source.v1.SyncJobR\asyncJob\x125\n" +
+	"\x05stats\x18\f \x01(\v2\x1f.ahto.source.v1.RepositoryStatsR\x05stats\"J\n" +
 	"\x0eResolveRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x10\n" +
 	"\x03rev\x18\x02 \x01(\tR\x03rev\x12\x12\n" +
@@ -7137,13 +7516,19 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x04role\x18\x12 \x01(\tR\x04roleB\a\n" +
 	"\x05_sizeB\b\n" +
 	"\x06_linesB\t\n" +
-	"\a_binary\"\x96\x01\n" +
+	"\a_binary\"\xc9\x01\n" +
 	"\rCommitSummary\x12\x16\n" +
 	"\x06commit\x18\x01 \x01(\tR\x06commit\x12;\n" +
 	"\vauthor_time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"authorTime\x12\x16\n" +
 	"\x06author\x18\x03 \x01(\tR\x06author\x12\x18\n" +
-	"\asubject\x18\x04 \x01(\tR\asubject\"P\n" +
+	"\asubject\x18\x04 \x01(\tR\asubject\x121\n" +
+	"\aprofile\x18\x05 \x01(\v2\x17.ahto.source.v1.ProfileR\aprofile\"Y\n" +
+	"\aProfile\x12\x14\n" +
+	"\x05forge\x18\x01 \x01(\tR\x05forge\x12\x14\n" +
+	"\x05login\x18\x02 \x01(\tR\x05login\x12\x10\n" +
+	"\x03url\x18\x03 \x01(\tR\x03url\x12\x10\n" +
+	"\x03bot\x18\x04 \x01(\bR\x03bot\"P\n" +
 	"\x0eGetFileRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12\x12\n" +
@@ -7154,14 +7539,15 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x06owners\x18\x03 \x03(\v2\x15.ahto.source.v1.OwnerR\x06owners\x127\n" +
 	"\n" +
 	"co_changes\x18\x04 \x03(\v2\x18.ahto.source.v1.CoChangeR\tcoChanges\x12\x17\n" +
-	"\araw_url\x18\x05 \x01(\tR\x06rawUrl\"\xbf\x01\n" +
+	"\araw_url\x18\x05 \x01(\tR\x06rawUrl\"\xf2\x01\n" +
 	"\x05Owner\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05email\x18\x02 \x01(\tR\x05email\x12\x18\n" +
 	"\acommits\x18\x03 \x01(\x03R\acommits\x129\n" +
 	"\n" +
 	"first_time\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tfirstTime\x127\n" +
-	"\tlast_time\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\blastTime\"8\n" +
+	"\tlast_time\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\blastTime\x121\n" +
+	"\aprofile\x18\x06 \x01(\v2\x17.ahto.source.v1.ProfileR\aprofile\"8\n" +
 	"\bCoChange\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x18\n" +
 	"\acommits\x18\x02 \x01(\x03R\acommits\"R\n" +
@@ -7433,11 +7819,12 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\vauthor_name\x18\x03 \x01(\tR\n" +
 	"authorName\x12;\n" +
 	"\vauthor_time\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"authorTime\"r\n" +
+	"authorTime\"\xa5\x01\n" +
 	"\tPersonHit\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\acommits\x18\x02 \x01(\x03R\acommits\x127\n" +
-	"\tlast_time\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\blastTime\"\x8a\x01\n" +
+	"\tlast_time\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\blastTime\x121\n" +
+	"\aprofile\x18\x04 \x01(\v2\x17.ahto.source.v1.ProfileR\aprofile\"\x8a\x01\n" +
 	"\aCodeHit\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
 	"\x04line\x18\x02 \x01(\x05R\x04line\x12\x12\n" +
@@ -7485,7 +7872,7 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12#\n" +
 	"\roriginal_line\x18\x03 \x01(\x05R\foriginalLine\x12\x12\n" +
 	"\x04line\x18\x04 \x01(\x05R\x04line\x12\x14\n" +
-	"\x05lines\x18\x05 \x01(\x05R\x05lines\"\x87\x02\n" +
+	"\x05lines\x18\x05 \x01(\x05R\x05lines\"\xba\x02\n" +
 	"\vBlameCommit\x12\x16\n" +
 	"\x06commit\x18\x01 \x01(\tR\x06commit\x12\x16\n" +
 	"\x06author\x18\x02 \x01(\tR\x06author\x12\x14\n" +
@@ -7495,7 +7882,8 @@ const file_ahto_source_v1_source_proto_rawDesc = "" +
 	"\asubject\x18\x05 \x01(\tR\asubject\x12\x1a\n" +
 	"\bboundary\x18\x06 \x01(\bR\bboundary\x12\x1a\n" +
 	"\bprevious\x18\a \x01(\tR\bprevious\x12#\n" +
-	"\rprevious_path\x18\b \x01(\tR\fpreviousPath*\x9d\x01\n" +
+	"\rprevious_path\x18\b \x01(\tR\fpreviousPath\x121\n" +
+	"\aprofile\x18\t \x01(\v2\x17.ahto.source.v1.ProfileR\aprofile*\x9d\x01\n" +
 	"\n" +
 	"SearchKind\x12\x1b\n" +
 	"\x17SEARCH_KIND_UNSPECIFIED\x10\x00\x12\x14\n" +
@@ -7551,7 +7939,7 @@ func file_ahto_source_v1_source_proto_rawDescGZIP() []byte {
 }
 
 var file_ahto_source_v1_source_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_ahto_source_v1_source_proto_msgTypes = make([]protoimpl.MessageInfo, 91)
+var file_ahto_source_v1_source_proto_msgTypes = make([]protoimpl.MessageInfo, 93)
 var file_ahto_source_v1_source_proto_goTypes = []any{
 	(SearchKind)(0),                  // 0: ahto.source.v1.SearchKind
 	(*AddRepositoryRequest)(nil),     // 1: ahto.source.v1.AddRepositoryRequest
@@ -7576,229 +7964,237 @@ var file_ahto_source_v1_source_proto_goTypes = []any{
 	(*SyncResult)(nil),               // 20: ahto.source.v1.SyncResult
 	(*ListRepositoriesRequest)(nil),  // 21: ahto.source.v1.ListRepositoriesRequest
 	(*ListRepositoriesResponse)(nil), // 22: ahto.source.v1.ListRepositoriesResponse
-	(*Repository)(nil),               // 23: ahto.source.v1.Repository
-	(*ResolveRequest)(nil),           // 24: ahto.source.v1.ResolveRequest
-	(*ResolveResponse)(nil),          // 25: ahto.source.v1.ResolveResponse
-	(*GetTreeRequest)(nil),           // 26: ahto.source.v1.GetTreeRequest
-	(*GetTreeResponse)(nil),          // 27: ahto.source.v1.GetTreeResponse
-	(*TreeEntry)(nil),                // 28: ahto.source.v1.TreeEntry
-	(*CommitSummary)(nil),            // 29: ahto.source.v1.CommitSummary
-	(*GetFileRequest)(nil),           // 30: ahto.source.v1.GetFileRequest
-	(*GetFileResponse)(nil),          // 31: ahto.source.v1.GetFileResponse
-	(*Owner)(nil),                    // 32: ahto.source.v1.Owner
-	(*CoChange)(nil),                 // 33: ahto.source.v1.CoChange
-	(*GetSyntaxRequest)(nil),         // 34: ahto.source.v1.GetSyntaxRequest
-	(*GetSyntaxResponse)(nil),        // 35: ahto.source.v1.GetSyntaxResponse
-	(*SyntaxNode)(nil),               // 36: ahto.source.v1.SyntaxNode
-	(*ListHistoryRequest)(nil),       // 37: ahto.source.v1.ListHistoryRequest
-	(*ListHistoryResponse)(nil),      // 38: ahto.source.v1.ListHistoryResponse
-	(*StreamHistoryRequest)(nil),     // 39: ahto.source.v1.StreamHistoryRequest
-	(*HistoryCommit)(nil),            // 40: ahto.source.v1.HistoryCommit
-	(*StreamHistoryResponse)(nil),    // 41: ahto.source.v1.StreamHistoryResponse
-	(*StreamTimeLapseRequest)(nil),   // 42: ahto.source.v1.StreamTimeLapseRequest
-	(*TimeLapseChange)(nil),          // 43: ahto.source.v1.TimeLapseChange
-	(*StreamTimeLapseResponse)(nil),  // 44: ahto.source.v1.StreamTimeLapseResponse
-	(*StreamActivityRequest)(nil),    // 45: ahto.source.v1.StreamActivityRequest
-	(*StreamActivityResponse)(nil),   // 46: ahto.source.v1.StreamActivityResponse
-	(*StreamUpkeepRequest)(nil),      // 47: ahto.source.v1.StreamUpkeepRequest
-	(*StreamUpkeepResponse)(nil),     // 48: ahto.source.v1.StreamUpkeepResponse
-	(*GetCommitRequest)(nil),         // 49: ahto.source.v1.GetCommitRequest
-	(*GetCommitResponse)(nil),        // 50: ahto.source.v1.GetCommitResponse
-	(*Signature)(nil),                // 51: ahto.source.v1.Signature
-	(*FileChange)(nil),               // 52: ahto.source.v1.FileChange
-	(*WatchSnapshotsRequest)(nil),    // 53: ahto.source.v1.WatchSnapshotsRequest
-	(*WatchSnapshotsResponse)(nil),   // 54: ahto.source.v1.WatchSnapshotsResponse
-	(*RepositorySnapshot)(nil),       // 55: ahto.source.v1.RepositorySnapshot
-	(*FindFilesRequest)(nil),         // 56: ahto.source.v1.FindFilesRequest
-	(*FindFilesResponse)(nil),        // 57: ahto.source.v1.FindFilesResponse
-	(*FileMatch)(nil),                // 58: ahto.source.v1.FileMatch
-	(*GetActivityRequest)(nil),       // 59: ahto.source.v1.GetActivityRequest
-	(*GetActivityResponse)(nil),      // 60: ahto.source.v1.GetActivityResponse
-	(*ActivityBucket)(nil),           // 61: ahto.source.v1.ActivityBucket
-	(*ListFileStatsRequest)(nil),     // 62: ahto.source.v1.ListFileStatsRequest
-	(*ListFileStatsResponse)(nil),    // 63: ahto.source.v1.ListFileStatsResponse
-	(*GetFileSummaryRequest)(nil),    // 64: ahto.source.v1.GetFileSummaryRequest
-	(*GetFileSummaryResponse)(nil),   // 65: ahto.source.v1.GetFileSummaryResponse
-	(*FileStat)(nil),                 // 66: ahto.source.v1.FileStat
-	(*StreamFileStatsRequest)(nil),   // 67: ahto.source.v1.StreamFileStatsRequest
-	(*StreamFileStatsResponse)(nil),  // 68: ahto.source.v1.StreamFileStatsResponse
-	(*ListAuthorsRequest)(nil),       // 69: ahto.source.v1.ListAuthorsRequest
-	(*ListAuthorsResponse)(nil),      // 70: ahto.source.v1.ListAuthorsResponse
-	(*GetUpkeepRequest)(nil),         // 71: ahto.source.v1.GetUpkeepRequest
-	(*GetUpkeepResponse)(nil),        // 72: ahto.source.v1.GetUpkeepResponse
-	(*SearchRequest)(nil),            // 73: ahto.source.v1.SearchRequest
-	(*SearchResponse)(nil),           // 74: ahto.source.v1.SearchResponse
-	(*SearchGroup)(nil),              // 75: ahto.source.v1.SearchGroup
-	(*SearchHit)(nil),                // 76: ahto.source.v1.SearchHit
-	(*FileHit)(nil),                  // 77: ahto.source.v1.FileHit
-	(*SymbolHit)(nil),                // 78: ahto.source.v1.SymbolHit
-	(*CommitHit)(nil),                // 79: ahto.source.v1.CommitHit
-	(*PersonHit)(nil),                // 80: ahto.source.v1.PersonHit
-	(*CodeHit)(nil),                  // 81: ahto.source.v1.CodeHit
-	(*TextRange)(nil),                // 82: ahto.source.v1.TextRange
-	(*RunQueryRequest)(nil),          // 83: ahto.source.v1.RunQueryRequest
-	(*RunQueryResponse)(nil),         // 84: ahto.source.v1.RunQueryResponse
-	(*StreamQueryRequest)(nil),       // 85: ahto.source.v1.StreamQueryRequest
-	(*StreamQueryResponse)(nil),      // 86: ahto.source.v1.StreamQueryResponse
-	(*QueryError)(nil),               // 87: ahto.source.v1.QueryError
-	(*GetBlameRequest)(nil),          // 88: ahto.source.v1.GetBlameRequest
-	(*GetBlameResponse)(nil),         // 89: ahto.source.v1.GetBlameResponse
-	(*BlameHunk)(nil),                // 90: ahto.source.v1.BlameHunk
-	(*BlameCommit)(nil),              // 91: ahto.source.v1.BlameCommit
-	(*timestamppb.Timestamp)(nil),    // 92: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),      // 93: google.protobuf.Duration
-	(*structpb.ListValue)(nil),       // 94: google.protobuf.ListValue
+	(*RepositoryStats)(nil),          // 23: ahto.source.v1.RepositoryStats
+	(*Repository)(nil),               // 24: ahto.source.v1.Repository
+	(*ResolveRequest)(nil),           // 25: ahto.source.v1.ResolveRequest
+	(*ResolveResponse)(nil),          // 26: ahto.source.v1.ResolveResponse
+	(*GetTreeRequest)(nil),           // 27: ahto.source.v1.GetTreeRequest
+	(*GetTreeResponse)(nil),          // 28: ahto.source.v1.GetTreeResponse
+	(*TreeEntry)(nil),                // 29: ahto.source.v1.TreeEntry
+	(*CommitSummary)(nil),            // 30: ahto.source.v1.CommitSummary
+	(*Profile)(nil),                  // 31: ahto.source.v1.Profile
+	(*GetFileRequest)(nil),           // 32: ahto.source.v1.GetFileRequest
+	(*GetFileResponse)(nil),          // 33: ahto.source.v1.GetFileResponse
+	(*Owner)(nil),                    // 34: ahto.source.v1.Owner
+	(*CoChange)(nil),                 // 35: ahto.source.v1.CoChange
+	(*GetSyntaxRequest)(nil),         // 36: ahto.source.v1.GetSyntaxRequest
+	(*GetSyntaxResponse)(nil),        // 37: ahto.source.v1.GetSyntaxResponse
+	(*SyntaxNode)(nil),               // 38: ahto.source.v1.SyntaxNode
+	(*ListHistoryRequest)(nil),       // 39: ahto.source.v1.ListHistoryRequest
+	(*ListHistoryResponse)(nil),      // 40: ahto.source.v1.ListHistoryResponse
+	(*StreamHistoryRequest)(nil),     // 41: ahto.source.v1.StreamHistoryRequest
+	(*HistoryCommit)(nil),            // 42: ahto.source.v1.HistoryCommit
+	(*StreamHistoryResponse)(nil),    // 43: ahto.source.v1.StreamHistoryResponse
+	(*StreamTimeLapseRequest)(nil),   // 44: ahto.source.v1.StreamTimeLapseRequest
+	(*TimeLapseChange)(nil),          // 45: ahto.source.v1.TimeLapseChange
+	(*StreamTimeLapseResponse)(nil),  // 46: ahto.source.v1.StreamTimeLapseResponse
+	(*StreamActivityRequest)(nil),    // 47: ahto.source.v1.StreamActivityRequest
+	(*StreamActivityResponse)(nil),   // 48: ahto.source.v1.StreamActivityResponse
+	(*StreamUpkeepRequest)(nil),      // 49: ahto.source.v1.StreamUpkeepRequest
+	(*StreamUpkeepResponse)(nil),     // 50: ahto.source.v1.StreamUpkeepResponse
+	(*GetCommitRequest)(nil),         // 51: ahto.source.v1.GetCommitRequest
+	(*GetCommitResponse)(nil),        // 52: ahto.source.v1.GetCommitResponse
+	(*Signature)(nil),                // 53: ahto.source.v1.Signature
+	(*FileChange)(nil),               // 54: ahto.source.v1.FileChange
+	(*WatchSnapshotsRequest)(nil),    // 55: ahto.source.v1.WatchSnapshotsRequest
+	(*WatchSnapshotsResponse)(nil),   // 56: ahto.source.v1.WatchSnapshotsResponse
+	(*RepositorySnapshot)(nil),       // 57: ahto.source.v1.RepositorySnapshot
+	(*FindFilesRequest)(nil),         // 58: ahto.source.v1.FindFilesRequest
+	(*FindFilesResponse)(nil),        // 59: ahto.source.v1.FindFilesResponse
+	(*FileMatch)(nil),                // 60: ahto.source.v1.FileMatch
+	(*GetActivityRequest)(nil),       // 61: ahto.source.v1.GetActivityRequest
+	(*GetActivityResponse)(nil),      // 62: ahto.source.v1.GetActivityResponse
+	(*ActivityBucket)(nil),           // 63: ahto.source.v1.ActivityBucket
+	(*ListFileStatsRequest)(nil),     // 64: ahto.source.v1.ListFileStatsRequest
+	(*ListFileStatsResponse)(nil),    // 65: ahto.source.v1.ListFileStatsResponse
+	(*GetFileSummaryRequest)(nil),    // 66: ahto.source.v1.GetFileSummaryRequest
+	(*GetFileSummaryResponse)(nil),   // 67: ahto.source.v1.GetFileSummaryResponse
+	(*FileStat)(nil),                 // 68: ahto.source.v1.FileStat
+	(*StreamFileStatsRequest)(nil),   // 69: ahto.source.v1.StreamFileStatsRequest
+	(*StreamFileStatsResponse)(nil),  // 70: ahto.source.v1.StreamFileStatsResponse
+	(*ListAuthorsRequest)(nil),       // 71: ahto.source.v1.ListAuthorsRequest
+	(*ListAuthorsResponse)(nil),      // 72: ahto.source.v1.ListAuthorsResponse
+	(*GetUpkeepRequest)(nil),         // 73: ahto.source.v1.GetUpkeepRequest
+	(*GetUpkeepResponse)(nil),        // 74: ahto.source.v1.GetUpkeepResponse
+	(*SearchRequest)(nil),            // 75: ahto.source.v1.SearchRequest
+	(*SearchResponse)(nil),           // 76: ahto.source.v1.SearchResponse
+	(*SearchGroup)(nil),              // 77: ahto.source.v1.SearchGroup
+	(*SearchHit)(nil),                // 78: ahto.source.v1.SearchHit
+	(*FileHit)(nil),                  // 79: ahto.source.v1.FileHit
+	(*SymbolHit)(nil),                // 80: ahto.source.v1.SymbolHit
+	(*CommitHit)(nil),                // 81: ahto.source.v1.CommitHit
+	(*PersonHit)(nil),                // 82: ahto.source.v1.PersonHit
+	(*CodeHit)(nil),                  // 83: ahto.source.v1.CodeHit
+	(*TextRange)(nil),                // 84: ahto.source.v1.TextRange
+	(*RunQueryRequest)(nil),          // 85: ahto.source.v1.RunQueryRequest
+	(*RunQueryResponse)(nil),         // 86: ahto.source.v1.RunQueryResponse
+	(*StreamQueryRequest)(nil),       // 87: ahto.source.v1.StreamQueryRequest
+	(*StreamQueryResponse)(nil),      // 88: ahto.source.v1.StreamQueryResponse
+	(*QueryError)(nil),               // 89: ahto.source.v1.QueryError
+	(*GetBlameRequest)(nil),          // 90: ahto.source.v1.GetBlameRequest
+	(*GetBlameResponse)(nil),         // 91: ahto.source.v1.GetBlameResponse
+	(*BlameHunk)(nil),                // 92: ahto.source.v1.BlameHunk
+	(*BlameCommit)(nil),              // 93: ahto.source.v1.BlameCommit
+	(*timestamppb.Timestamp)(nil),    // 94: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),      // 95: google.protobuf.Duration
+	(*structpb.ListValue)(nil),       // 96: google.protobuf.ListValue
 }
 var file_ahto_source_v1_source_proto_depIdxs = []int32{
 	4,   // 0: ahto.source.v1.ListFoldersResponse.folders:type_name -> ahto.source.v1.Folder
 	18,  // 1: ahto.source.v1.AddRepositoryResponse.job:type_name -> ahto.source.v1.SyncJob
 	18,  // 2: ahto.source.v1.SyncRepositoryResponse.job:type_name -> ahto.source.v1.SyncJob
-	23,  // 3: ahto.source.v1.SetSyncScheduleResponse.repository:type_name -> ahto.source.v1.Repository
+	24,  // 3: ahto.source.v1.SetSyncScheduleResponse.repository:type_name -> ahto.source.v1.Repository
 	18,  // 4: ahto.source.v1.GetSyncJobResponse.job:type_name -> ahto.source.v1.SyncJob
 	18,  // 5: ahto.source.v1.ListSyncJobsResponse.jobs:type_name -> ahto.source.v1.SyncJob
 	18,  // 6: ahto.source.v1.WatchSyncJobsResponse.jobs:type_name -> ahto.source.v1.SyncJob
-	92,  // 7: ahto.source.v1.SyncJob.queue_time:type_name -> google.protobuf.Timestamp
-	92,  // 8: ahto.source.v1.SyncJob.start_time:type_name -> google.protobuf.Timestamp
-	92,  // 9: ahto.source.v1.SyncJob.finish_time:type_name -> google.protobuf.Timestamp
+	94,  // 7: ahto.source.v1.SyncJob.queue_time:type_name -> google.protobuf.Timestamp
+	94,  // 8: ahto.source.v1.SyncJob.start_time:type_name -> google.protobuf.Timestamp
+	94,  // 9: ahto.source.v1.SyncJob.finish_time:type_name -> google.protobuf.Timestamp
 	20,  // 10: ahto.source.v1.SyncJob.result:type_name -> ahto.source.v1.SyncResult
 	19,  // 11: ahto.source.v1.SyncJob.step:type_name -> ahto.source.v1.SyncStep
-	92,  // 12: ahto.source.v1.SyncStep.start_time:type_name -> google.protobuf.Timestamp
-	23,  // 13: ahto.source.v1.ListRepositoriesResponse.repositories:type_name -> ahto.source.v1.Repository
-	92,  // 14: ahto.source.v1.Repository.last_sync_time:type_name -> google.protobuf.Timestamp
-	92,  // 15: ahto.source.v1.Repository.next_sync_time:type_name -> google.protobuf.Timestamp
-	18,  // 16: ahto.source.v1.Repository.sync_job:type_name -> ahto.source.v1.SyncJob
-	28,  // 17: ahto.source.v1.GetTreeResponse.entries:type_name -> ahto.source.v1.TreeEntry
-	29,  // 18: ahto.source.v1.TreeEntry.last_change:type_name -> ahto.source.v1.CommitSummary
-	92,  // 19: ahto.source.v1.CommitSummary.author_time:type_name -> google.protobuf.Timestamp
-	28,  // 20: ahto.source.v1.GetFileResponse.entry:type_name -> ahto.source.v1.TreeEntry
-	32,  // 21: ahto.source.v1.GetFileResponse.owners:type_name -> ahto.source.v1.Owner
-	33,  // 22: ahto.source.v1.GetFileResponse.co_changes:type_name -> ahto.source.v1.CoChange
-	92,  // 23: ahto.source.v1.Owner.first_time:type_name -> google.protobuf.Timestamp
-	92,  // 24: ahto.source.v1.Owner.last_time:type_name -> google.protobuf.Timestamp
-	36,  // 25: ahto.source.v1.GetSyntaxResponse.nodes:type_name -> ahto.source.v1.SyntaxNode
-	92,  // 26: ahto.source.v1.ListHistoryRequest.since:type_name -> google.protobuf.Timestamp
-	92,  // 27: ahto.source.v1.ListHistoryRequest.until:type_name -> google.protobuf.Timestamp
-	29,  // 28: ahto.source.v1.ListHistoryResponse.commits:type_name -> ahto.source.v1.CommitSummary
-	92,  // 29: ahto.source.v1.StreamHistoryRequest.since:type_name -> google.protobuf.Timestamp
-	92,  // 30: ahto.source.v1.StreamHistoryRequest.until:type_name -> google.protobuf.Timestamp
-	29,  // 31: ahto.source.v1.HistoryCommit.commit:type_name -> ahto.source.v1.CommitSummary
-	40,  // 32: ahto.source.v1.StreamHistoryResponse.commits:type_name -> ahto.source.v1.HistoryCommit
-	92,  // 33: ahto.source.v1.StreamTimeLapseRequest.since:type_name -> google.protobuf.Timestamp
-	92,  // 34: ahto.source.v1.StreamTimeLapseRequest.until:type_name -> google.protobuf.Timestamp
-	92,  // 35: ahto.source.v1.StreamTimeLapseResponse.start:type_name -> google.protobuf.Timestamp
-	43,  // 36: ahto.source.v1.StreamTimeLapseResponse.changes:type_name -> ahto.source.v1.TimeLapseChange
-	92,  // 37: ahto.source.v1.StreamActivityRequest.since:type_name -> google.protobuf.Timestamp
-	92,  // 38: ahto.source.v1.StreamActivityRequest.until:type_name -> google.protobuf.Timestamp
-	61,  // 39: ahto.source.v1.StreamActivityResponse.buckets:type_name -> ahto.source.v1.ActivityBucket
-	92,  // 40: ahto.source.v1.StreamUpkeepRequest.as_of:type_name -> google.protobuf.Timestamp
-	72,  // 41: ahto.source.v1.StreamUpkeepResponse.upkeep:type_name -> ahto.source.v1.GetUpkeepResponse
-	51,  // 42: ahto.source.v1.GetCommitResponse.author:type_name -> ahto.source.v1.Signature
-	51,  // 43: ahto.source.v1.GetCommitResponse.committer:type_name -> ahto.source.v1.Signature
-	52,  // 44: ahto.source.v1.GetCommitResponse.changes:type_name -> ahto.source.v1.FileChange
-	92,  // 45: ahto.source.v1.Signature.time:type_name -> google.protobuf.Timestamp
-	55,  // 46: ahto.source.v1.WatchSnapshotsResponse.repositories:type_name -> ahto.source.v1.RepositorySnapshot
-	58,  // 47: ahto.source.v1.FindFilesResponse.files:type_name -> ahto.source.v1.FileMatch
-	92,  // 48: ahto.source.v1.GetActivityRequest.since:type_name -> google.protobuf.Timestamp
-	92,  // 49: ahto.source.v1.GetActivityRequest.until:type_name -> google.protobuf.Timestamp
-	61,  // 50: ahto.source.v1.GetActivityResponse.buckets:type_name -> ahto.source.v1.ActivityBucket
-	92,  // 51: ahto.source.v1.ActivityBucket.start:type_name -> google.protobuf.Timestamp
-	66,  // 52: ahto.source.v1.ListFileStatsResponse.files:type_name -> ahto.source.v1.FileStat
-	66,  // 53: ahto.source.v1.GetFileSummaryResponse.top:type_name -> ahto.source.v1.FileStat
-	92,  // 54: ahto.source.v1.FileStat.last_time:type_name -> google.protobuf.Timestamp
-	66,  // 55: ahto.source.v1.StreamFileStatsResponse.files:type_name -> ahto.source.v1.FileStat
-	92,  // 56: ahto.source.v1.ListAuthorsRequest.since:type_name -> google.protobuf.Timestamp
-	92,  // 57: ahto.source.v1.ListAuthorsRequest.until:type_name -> google.protobuf.Timestamp
-	32,  // 58: ahto.source.v1.ListAuthorsResponse.authors:type_name -> ahto.source.v1.Owner
-	92,  // 59: ahto.source.v1.GetUpkeepRequest.as_of:type_name -> google.protobuf.Timestamp
-	92,  // 60: ahto.source.v1.GetUpkeepResponse.last_change:type_name -> google.protobuf.Timestamp
-	32,  // 61: ahto.source.v1.GetUpkeepResponse.active_authors:type_name -> ahto.source.v1.Owner
-	92,  // 62: ahto.source.v1.GetUpkeepResponse.as_of:type_name -> google.protobuf.Timestamp
-	0,   // 63: ahto.source.v1.SearchRequest.kinds:type_name -> ahto.source.v1.SearchKind
-	75,  // 64: ahto.source.v1.SearchResponse.groups:type_name -> ahto.source.v1.SearchGroup
-	0,   // 65: ahto.source.v1.SearchGroup.kind:type_name -> ahto.source.v1.SearchKind
-	76,  // 66: ahto.source.v1.SearchGroup.hits:type_name -> ahto.source.v1.SearchHit
-	77,  // 67: ahto.source.v1.SearchHit.file:type_name -> ahto.source.v1.FileHit
-	78,  // 68: ahto.source.v1.SearchHit.symbol:type_name -> ahto.source.v1.SymbolHit
-	79,  // 69: ahto.source.v1.SearchHit.commit_hit:type_name -> ahto.source.v1.CommitHit
-	80,  // 70: ahto.source.v1.SearchHit.person:type_name -> ahto.source.v1.PersonHit
-	81,  // 71: ahto.source.v1.SearchHit.code:type_name -> ahto.source.v1.CodeHit
-	92,  // 72: ahto.source.v1.CommitHit.author_time:type_name -> google.protobuf.Timestamp
-	92,  // 73: ahto.source.v1.PersonHit.last_time:type_name -> google.protobuf.Timestamp
-	82,  // 74: ahto.source.v1.CodeHit.ranges:type_name -> ahto.source.v1.TextRange
-	93,  // 75: ahto.source.v1.RunQueryRequest.timeout:type_name -> google.protobuf.Duration
-	94,  // 76: ahto.source.v1.RunQueryResponse.rows:type_name -> google.protobuf.ListValue
-	93,  // 77: ahto.source.v1.StreamQueryRequest.timeout:type_name -> google.protobuf.Duration
-	94,  // 78: ahto.source.v1.StreamQueryResponse.rows:type_name -> google.protobuf.ListValue
-	90,  // 79: ahto.source.v1.GetBlameResponse.hunks:type_name -> ahto.source.v1.BlameHunk
-	91,  // 80: ahto.source.v1.GetBlameResponse.commits:type_name -> ahto.source.v1.BlameCommit
-	92,  // 81: ahto.source.v1.BlameCommit.author_time:type_name -> google.protobuf.Timestamp
-	21,  // 82: ahto.source.v1.SourceService.ListRepositories:input_type -> ahto.source.v1.ListRepositoriesRequest
-	24,  // 83: ahto.source.v1.SourceService.Resolve:input_type -> ahto.source.v1.ResolveRequest
-	26,  // 84: ahto.source.v1.SourceService.GetTree:input_type -> ahto.source.v1.GetTreeRequest
-	30,  // 85: ahto.source.v1.SourceService.GetFile:input_type -> ahto.source.v1.GetFileRequest
-	34,  // 86: ahto.source.v1.SourceService.GetSyntax:input_type -> ahto.source.v1.GetSyntaxRequest
-	37,  // 87: ahto.source.v1.SourceService.ListHistory:input_type -> ahto.source.v1.ListHistoryRequest
-	49,  // 88: ahto.source.v1.SourceService.GetCommit:input_type -> ahto.source.v1.GetCommitRequest
-	56,  // 89: ahto.source.v1.SourceService.FindFiles:input_type -> ahto.source.v1.FindFilesRequest
-	59,  // 90: ahto.source.v1.SourceService.GetActivity:input_type -> ahto.source.v1.GetActivityRequest
-	62,  // 91: ahto.source.v1.SourceService.ListFileStats:input_type -> ahto.source.v1.ListFileStatsRequest
-	64,  // 92: ahto.source.v1.SourceService.GetFileSummary:input_type -> ahto.source.v1.GetFileSummaryRequest
-	69,  // 93: ahto.source.v1.SourceService.ListAuthors:input_type -> ahto.source.v1.ListAuthorsRequest
-	71,  // 94: ahto.source.v1.SourceService.GetUpkeep:input_type -> ahto.source.v1.GetUpkeepRequest
-	73,  // 95: ahto.source.v1.SourceService.Search:input_type -> ahto.source.v1.SearchRequest
-	83,  // 96: ahto.source.v1.SourceService.RunQuery:input_type -> ahto.source.v1.RunQueryRequest
-	88,  // 97: ahto.source.v1.SourceService.GetBlame:input_type -> ahto.source.v1.GetBlameRequest
-	53,  // 98: ahto.source.v1.SourceService.WatchSnapshots:input_type -> ahto.source.v1.WatchSnapshotsRequest
-	67,  // 99: ahto.source.v1.SourceService.StreamFileStats:input_type -> ahto.source.v1.StreamFileStatsRequest
-	39,  // 100: ahto.source.v1.SourceService.StreamHistory:input_type -> ahto.source.v1.StreamHistoryRequest
-	42,  // 101: ahto.source.v1.SourceService.StreamTimeLapse:input_type -> ahto.source.v1.StreamTimeLapseRequest
-	45,  // 102: ahto.source.v1.SourceService.StreamActivity:input_type -> ahto.source.v1.StreamActivityRequest
-	47,  // 103: ahto.source.v1.SourceService.StreamUpkeep:input_type -> ahto.source.v1.StreamUpkeepRequest
-	85,  // 104: ahto.source.v1.SourceService.StreamQuery:input_type -> ahto.source.v1.StreamQueryRequest
-	1,   // 105: ahto.source.v1.SourceService.AddRepository:input_type -> ahto.source.v1.AddRepositoryRequest
-	2,   // 106: ahto.source.v1.SourceService.ListFolders:input_type -> ahto.source.v1.ListFoldersRequest
-	6,   // 107: ahto.source.v1.SourceService.SyncRepository:input_type -> ahto.source.v1.SyncRepositoryRequest
-	8,   // 108: ahto.source.v1.SourceService.RemoveRepository:input_type -> ahto.source.v1.RemoveRepositoryRequest
-	10,  // 109: ahto.source.v1.SourceService.SetSyncSchedule:input_type -> ahto.source.v1.SetSyncScheduleRequest
-	16,  // 110: ahto.source.v1.SourceService.WatchSyncJobs:input_type -> ahto.source.v1.WatchSyncJobsRequest
-	12,  // 111: ahto.source.v1.SourceService.GetSyncJob:input_type -> ahto.source.v1.GetSyncJobRequest
-	14,  // 112: ahto.source.v1.SourceService.ListSyncJobs:input_type -> ahto.source.v1.ListSyncJobsRequest
-	22,  // 113: ahto.source.v1.SourceService.ListRepositories:output_type -> ahto.source.v1.ListRepositoriesResponse
-	25,  // 114: ahto.source.v1.SourceService.Resolve:output_type -> ahto.source.v1.ResolveResponse
-	27,  // 115: ahto.source.v1.SourceService.GetTree:output_type -> ahto.source.v1.GetTreeResponse
-	31,  // 116: ahto.source.v1.SourceService.GetFile:output_type -> ahto.source.v1.GetFileResponse
-	35,  // 117: ahto.source.v1.SourceService.GetSyntax:output_type -> ahto.source.v1.GetSyntaxResponse
-	38,  // 118: ahto.source.v1.SourceService.ListHistory:output_type -> ahto.source.v1.ListHistoryResponse
-	50,  // 119: ahto.source.v1.SourceService.GetCommit:output_type -> ahto.source.v1.GetCommitResponse
-	57,  // 120: ahto.source.v1.SourceService.FindFiles:output_type -> ahto.source.v1.FindFilesResponse
-	60,  // 121: ahto.source.v1.SourceService.GetActivity:output_type -> ahto.source.v1.GetActivityResponse
-	63,  // 122: ahto.source.v1.SourceService.ListFileStats:output_type -> ahto.source.v1.ListFileStatsResponse
-	65,  // 123: ahto.source.v1.SourceService.GetFileSummary:output_type -> ahto.source.v1.GetFileSummaryResponse
-	70,  // 124: ahto.source.v1.SourceService.ListAuthors:output_type -> ahto.source.v1.ListAuthorsResponse
-	72,  // 125: ahto.source.v1.SourceService.GetUpkeep:output_type -> ahto.source.v1.GetUpkeepResponse
-	74,  // 126: ahto.source.v1.SourceService.Search:output_type -> ahto.source.v1.SearchResponse
-	84,  // 127: ahto.source.v1.SourceService.RunQuery:output_type -> ahto.source.v1.RunQueryResponse
-	89,  // 128: ahto.source.v1.SourceService.GetBlame:output_type -> ahto.source.v1.GetBlameResponse
-	54,  // 129: ahto.source.v1.SourceService.WatchSnapshots:output_type -> ahto.source.v1.WatchSnapshotsResponse
-	68,  // 130: ahto.source.v1.SourceService.StreamFileStats:output_type -> ahto.source.v1.StreamFileStatsResponse
-	41,  // 131: ahto.source.v1.SourceService.StreamHistory:output_type -> ahto.source.v1.StreamHistoryResponse
-	44,  // 132: ahto.source.v1.SourceService.StreamTimeLapse:output_type -> ahto.source.v1.StreamTimeLapseResponse
-	46,  // 133: ahto.source.v1.SourceService.StreamActivity:output_type -> ahto.source.v1.StreamActivityResponse
-	48,  // 134: ahto.source.v1.SourceService.StreamUpkeep:output_type -> ahto.source.v1.StreamUpkeepResponse
-	86,  // 135: ahto.source.v1.SourceService.StreamQuery:output_type -> ahto.source.v1.StreamQueryResponse
-	5,   // 136: ahto.source.v1.SourceService.AddRepository:output_type -> ahto.source.v1.AddRepositoryResponse
-	3,   // 137: ahto.source.v1.SourceService.ListFolders:output_type -> ahto.source.v1.ListFoldersResponse
-	7,   // 138: ahto.source.v1.SourceService.SyncRepository:output_type -> ahto.source.v1.SyncRepositoryResponse
-	9,   // 139: ahto.source.v1.SourceService.RemoveRepository:output_type -> ahto.source.v1.RemoveRepositoryResponse
-	11,  // 140: ahto.source.v1.SourceService.SetSyncSchedule:output_type -> ahto.source.v1.SetSyncScheduleResponse
-	17,  // 141: ahto.source.v1.SourceService.WatchSyncJobs:output_type -> ahto.source.v1.WatchSyncJobsResponse
-	13,  // 142: ahto.source.v1.SourceService.GetSyncJob:output_type -> ahto.source.v1.GetSyncJobResponse
-	15,  // 143: ahto.source.v1.SourceService.ListSyncJobs:output_type -> ahto.source.v1.ListSyncJobsResponse
-	113, // [113:144] is the sub-list for method output_type
-	82,  // [82:113] is the sub-list for method input_type
-	82,  // [82:82] is the sub-list for extension type_name
-	82,  // [82:82] is the sub-list for extension extendee
-	0,   // [0:82] is the sub-list for field type_name
+	94,  // 12: ahto.source.v1.SyncStep.start_time:type_name -> google.protobuf.Timestamp
+	24,  // 13: ahto.source.v1.ListRepositoriesResponse.repositories:type_name -> ahto.source.v1.Repository
+	94,  // 14: ahto.source.v1.RepositoryStats.last_change_time:type_name -> google.protobuf.Timestamp
+	94,  // 15: ahto.source.v1.Repository.last_sync_time:type_name -> google.protobuf.Timestamp
+	94,  // 16: ahto.source.v1.Repository.next_sync_time:type_name -> google.protobuf.Timestamp
+	18,  // 17: ahto.source.v1.Repository.sync_job:type_name -> ahto.source.v1.SyncJob
+	23,  // 18: ahto.source.v1.Repository.stats:type_name -> ahto.source.v1.RepositoryStats
+	29,  // 19: ahto.source.v1.GetTreeResponse.entries:type_name -> ahto.source.v1.TreeEntry
+	30,  // 20: ahto.source.v1.TreeEntry.last_change:type_name -> ahto.source.v1.CommitSummary
+	94,  // 21: ahto.source.v1.CommitSummary.author_time:type_name -> google.protobuf.Timestamp
+	31,  // 22: ahto.source.v1.CommitSummary.profile:type_name -> ahto.source.v1.Profile
+	29,  // 23: ahto.source.v1.GetFileResponse.entry:type_name -> ahto.source.v1.TreeEntry
+	34,  // 24: ahto.source.v1.GetFileResponse.owners:type_name -> ahto.source.v1.Owner
+	35,  // 25: ahto.source.v1.GetFileResponse.co_changes:type_name -> ahto.source.v1.CoChange
+	94,  // 26: ahto.source.v1.Owner.first_time:type_name -> google.protobuf.Timestamp
+	94,  // 27: ahto.source.v1.Owner.last_time:type_name -> google.protobuf.Timestamp
+	31,  // 28: ahto.source.v1.Owner.profile:type_name -> ahto.source.v1.Profile
+	38,  // 29: ahto.source.v1.GetSyntaxResponse.nodes:type_name -> ahto.source.v1.SyntaxNode
+	94,  // 30: ahto.source.v1.ListHistoryRequest.since:type_name -> google.protobuf.Timestamp
+	94,  // 31: ahto.source.v1.ListHistoryRequest.until:type_name -> google.protobuf.Timestamp
+	30,  // 32: ahto.source.v1.ListHistoryResponse.commits:type_name -> ahto.source.v1.CommitSummary
+	94,  // 33: ahto.source.v1.StreamHistoryRequest.since:type_name -> google.protobuf.Timestamp
+	94,  // 34: ahto.source.v1.StreamHistoryRequest.until:type_name -> google.protobuf.Timestamp
+	30,  // 35: ahto.source.v1.HistoryCommit.commit:type_name -> ahto.source.v1.CommitSummary
+	42,  // 36: ahto.source.v1.StreamHistoryResponse.commits:type_name -> ahto.source.v1.HistoryCommit
+	94,  // 37: ahto.source.v1.StreamTimeLapseRequest.since:type_name -> google.protobuf.Timestamp
+	94,  // 38: ahto.source.v1.StreamTimeLapseRequest.until:type_name -> google.protobuf.Timestamp
+	94,  // 39: ahto.source.v1.StreamTimeLapseResponse.start:type_name -> google.protobuf.Timestamp
+	45,  // 40: ahto.source.v1.StreamTimeLapseResponse.changes:type_name -> ahto.source.v1.TimeLapseChange
+	94,  // 41: ahto.source.v1.StreamActivityRequest.since:type_name -> google.protobuf.Timestamp
+	94,  // 42: ahto.source.v1.StreamActivityRequest.until:type_name -> google.protobuf.Timestamp
+	63,  // 43: ahto.source.v1.StreamActivityResponse.buckets:type_name -> ahto.source.v1.ActivityBucket
+	94,  // 44: ahto.source.v1.StreamUpkeepRequest.as_of:type_name -> google.protobuf.Timestamp
+	74,  // 45: ahto.source.v1.StreamUpkeepResponse.upkeep:type_name -> ahto.source.v1.GetUpkeepResponse
+	53,  // 46: ahto.source.v1.GetCommitResponse.author:type_name -> ahto.source.v1.Signature
+	53,  // 47: ahto.source.v1.GetCommitResponse.committer:type_name -> ahto.source.v1.Signature
+	54,  // 48: ahto.source.v1.GetCommitResponse.changes:type_name -> ahto.source.v1.FileChange
+	94,  // 49: ahto.source.v1.Signature.time:type_name -> google.protobuf.Timestamp
+	57,  // 50: ahto.source.v1.WatchSnapshotsResponse.repositories:type_name -> ahto.source.v1.RepositorySnapshot
+	60,  // 51: ahto.source.v1.FindFilesResponse.files:type_name -> ahto.source.v1.FileMatch
+	94,  // 52: ahto.source.v1.GetActivityRequest.since:type_name -> google.protobuf.Timestamp
+	94,  // 53: ahto.source.v1.GetActivityRequest.until:type_name -> google.protobuf.Timestamp
+	63,  // 54: ahto.source.v1.GetActivityResponse.buckets:type_name -> ahto.source.v1.ActivityBucket
+	94,  // 55: ahto.source.v1.ActivityBucket.start:type_name -> google.protobuf.Timestamp
+	68,  // 56: ahto.source.v1.ListFileStatsResponse.files:type_name -> ahto.source.v1.FileStat
+	68,  // 57: ahto.source.v1.GetFileSummaryResponse.top:type_name -> ahto.source.v1.FileStat
+	94,  // 58: ahto.source.v1.FileStat.last_time:type_name -> google.protobuf.Timestamp
+	68,  // 59: ahto.source.v1.StreamFileStatsResponse.files:type_name -> ahto.source.v1.FileStat
+	94,  // 60: ahto.source.v1.ListAuthorsRequest.since:type_name -> google.protobuf.Timestamp
+	94,  // 61: ahto.source.v1.ListAuthorsRequest.until:type_name -> google.protobuf.Timestamp
+	34,  // 62: ahto.source.v1.ListAuthorsResponse.authors:type_name -> ahto.source.v1.Owner
+	94,  // 63: ahto.source.v1.GetUpkeepRequest.as_of:type_name -> google.protobuf.Timestamp
+	94,  // 64: ahto.source.v1.GetUpkeepResponse.last_change:type_name -> google.protobuf.Timestamp
+	34,  // 65: ahto.source.v1.GetUpkeepResponse.active_authors:type_name -> ahto.source.v1.Owner
+	94,  // 66: ahto.source.v1.GetUpkeepResponse.as_of:type_name -> google.protobuf.Timestamp
+	0,   // 67: ahto.source.v1.SearchRequest.kinds:type_name -> ahto.source.v1.SearchKind
+	77,  // 68: ahto.source.v1.SearchResponse.groups:type_name -> ahto.source.v1.SearchGroup
+	0,   // 69: ahto.source.v1.SearchGroup.kind:type_name -> ahto.source.v1.SearchKind
+	78,  // 70: ahto.source.v1.SearchGroup.hits:type_name -> ahto.source.v1.SearchHit
+	79,  // 71: ahto.source.v1.SearchHit.file:type_name -> ahto.source.v1.FileHit
+	80,  // 72: ahto.source.v1.SearchHit.symbol:type_name -> ahto.source.v1.SymbolHit
+	81,  // 73: ahto.source.v1.SearchHit.commit_hit:type_name -> ahto.source.v1.CommitHit
+	82,  // 74: ahto.source.v1.SearchHit.person:type_name -> ahto.source.v1.PersonHit
+	83,  // 75: ahto.source.v1.SearchHit.code:type_name -> ahto.source.v1.CodeHit
+	94,  // 76: ahto.source.v1.CommitHit.author_time:type_name -> google.protobuf.Timestamp
+	94,  // 77: ahto.source.v1.PersonHit.last_time:type_name -> google.protobuf.Timestamp
+	31,  // 78: ahto.source.v1.PersonHit.profile:type_name -> ahto.source.v1.Profile
+	84,  // 79: ahto.source.v1.CodeHit.ranges:type_name -> ahto.source.v1.TextRange
+	95,  // 80: ahto.source.v1.RunQueryRequest.timeout:type_name -> google.protobuf.Duration
+	96,  // 81: ahto.source.v1.RunQueryResponse.rows:type_name -> google.protobuf.ListValue
+	95,  // 82: ahto.source.v1.StreamQueryRequest.timeout:type_name -> google.protobuf.Duration
+	96,  // 83: ahto.source.v1.StreamQueryResponse.rows:type_name -> google.protobuf.ListValue
+	92,  // 84: ahto.source.v1.GetBlameResponse.hunks:type_name -> ahto.source.v1.BlameHunk
+	93,  // 85: ahto.source.v1.GetBlameResponse.commits:type_name -> ahto.source.v1.BlameCommit
+	94,  // 86: ahto.source.v1.BlameCommit.author_time:type_name -> google.protobuf.Timestamp
+	31,  // 87: ahto.source.v1.BlameCommit.profile:type_name -> ahto.source.v1.Profile
+	21,  // 88: ahto.source.v1.SourceService.ListRepositories:input_type -> ahto.source.v1.ListRepositoriesRequest
+	25,  // 89: ahto.source.v1.SourceService.Resolve:input_type -> ahto.source.v1.ResolveRequest
+	27,  // 90: ahto.source.v1.SourceService.GetTree:input_type -> ahto.source.v1.GetTreeRequest
+	32,  // 91: ahto.source.v1.SourceService.GetFile:input_type -> ahto.source.v1.GetFileRequest
+	36,  // 92: ahto.source.v1.SourceService.GetSyntax:input_type -> ahto.source.v1.GetSyntaxRequest
+	39,  // 93: ahto.source.v1.SourceService.ListHistory:input_type -> ahto.source.v1.ListHistoryRequest
+	51,  // 94: ahto.source.v1.SourceService.GetCommit:input_type -> ahto.source.v1.GetCommitRequest
+	58,  // 95: ahto.source.v1.SourceService.FindFiles:input_type -> ahto.source.v1.FindFilesRequest
+	61,  // 96: ahto.source.v1.SourceService.GetActivity:input_type -> ahto.source.v1.GetActivityRequest
+	64,  // 97: ahto.source.v1.SourceService.ListFileStats:input_type -> ahto.source.v1.ListFileStatsRequest
+	66,  // 98: ahto.source.v1.SourceService.GetFileSummary:input_type -> ahto.source.v1.GetFileSummaryRequest
+	71,  // 99: ahto.source.v1.SourceService.ListAuthors:input_type -> ahto.source.v1.ListAuthorsRequest
+	73,  // 100: ahto.source.v1.SourceService.GetUpkeep:input_type -> ahto.source.v1.GetUpkeepRequest
+	75,  // 101: ahto.source.v1.SourceService.Search:input_type -> ahto.source.v1.SearchRequest
+	85,  // 102: ahto.source.v1.SourceService.RunQuery:input_type -> ahto.source.v1.RunQueryRequest
+	90,  // 103: ahto.source.v1.SourceService.GetBlame:input_type -> ahto.source.v1.GetBlameRequest
+	55,  // 104: ahto.source.v1.SourceService.WatchSnapshots:input_type -> ahto.source.v1.WatchSnapshotsRequest
+	69,  // 105: ahto.source.v1.SourceService.StreamFileStats:input_type -> ahto.source.v1.StreamFileStatsRequest
+	41,  // 106: ahto.source.v1.SourceService.StreamHistory:input_type -> ahto.source.v1.StreamHistoryRequest
+	44,  // 107: ahto.source.v1.SourceService.StreamTimeLapse:input_type -> ahto.source.v1.StreamTimeLapseRequest
+	47,  // 108: ahto.source.v1.SourceService.StreamActivity:input_type -> ahto.source.v1.StreamActivityRequest
+	49,  // 109: ahto.source.v1.SourceService.StreamUpkeep:input_type -> ahto.source.v1.StreamUpkeepRequest
+	87,  // 110: ahto.source.v1.SourceService.StreamQuery:input_type -> ahto.source.v1.StreamQueryRequest
+	1,   // 111: ahto.source.v1.SourceService.AddRepository:input_type -> ahto.source.v1.AddRepositoryRequest
+	2,   // 112: ahto.source.v1.SourceService.ListFolders:input_type -> ahto.source.v1.ListFoldersRequest
+	6,   // 113: ahto.source.v1.SourceService.SyncRepository:input_type -> ahto.source.v1.SyncRepositoryRequest
+	8,   // 114: ahto.source.v1.SourceService.RemoveRepository:input_type -> ahto.source.v1.RemoveRepositoryRequest
+	10,  // 115: ahto.source.v1.SourceService.SetSyncSchedule:input_type -> ahto.source.v1.SetSyncScheduleRequest
+	16,  // 116: ahto.source.v1.SourceService.WatchSyncJobs:input_type -> ahto.source.v1.WatchSyncJobsRequest
+	12,  // 117: ahto.source.v1.SourceService.GetSyncJob:input_type -> ahto.source.v1.GetSyncJobRequest
+	14,  // 118: ahto.source.v1.SourceService.ListSyncJobs:input_type -> ahto.source.v1.ListSyncJobsRequest
+	22,  // 119: ahto.source.v1.SourceService.ListRepositories:output_type -> ahto.source.v1.ListRepositoriesResponse
+	26,  // 120: ahto.source.v1.SourceService.Resolve:output_type -> ahto.source.v1.ResolveResponse
+	28,  // 121: ahto.source.v1.SourceService.GetTree:output_type -> ahto.source.v1.GetTreeResponse
+	33,  // 122: ahto.source.v1.SourceService.GetFile:output_type -> ahto.source.v1.GetFileResponse
+	37,  // 123: ahto.source.v1.SourceService.GetSyntax:output_type -> ahto.source.v1.GetSyntaxResponse
+	40,  // 124: ahto.source.v1.SourceService.ListHistory:output_type -> ahto.source.v1.ListHistoryResponse
+	52,  // 125: ahto.source.v1.SourceService.GetCommit:output_type -> ahto.source.v1.GetCommitResponse
+	59,  // 126: ahto.source.v1.SourceService.FindFiles:output_type -> ahto.source.v1.FindFilesResponse
+	62,  // 127: ahto.source.v1.SourceService.GetActivity:output_type -> ahto.source.v1.GetActivityResponse
+	65,  // 128: ahto.source.v1.SourceService.ListFileStats:output_type -> ahto.source.v1.ListFileStatsResponse
+	67,  // 129: ahto.source.v1.SourceService.GetFileSummary:output_type -> ahto.source.v1.GetFileSummaryResponse
+	72,  // 130: ahto.source.v1.SourceService.ListAuthors:output_type -> ahto.source.v1.ListAuthorsResponse
+	74,  // 131: ahto.source.v1.SourceService.GetUpkeep:output_type -> ahto.source.v1.GetUpkeepResponse
+	76,  // 132: ahto.source.v1.SourceService.Search:output_type -> ahto.source.v1.SearchResponse
+	86,  // 133: ahto.source.v1.SourceService.RunQuery:output_type -> ahto.source.v1.RunQueryResponse
+	91,  // 134: ahto.source.v1.SourceService.GetBlame:output_type -> ahto.source.v1.GetBlameResponse
+	56,  // 135: ahto.source.v1.SourceService.WatchSnapshots:output_type -> ahto.source.v1.WatchSnapshotsResponse
+	70,  // 136: ahto.source.v1.SourceService.StreamFileStats:output_type -> ahto.source.v1.StreamFileStatsResponse
+	43,  // 137: ahto.source.v1.SourceService.StreamHistory:output_type -> ahto.source.v1.StreamHistoryResponse
+	46,  // 138: ahto.source.v1.SourceService.StreamTimeLapse:output_type -> ahto.source.v1.StreamTimeLapseResponse
+	48,  // 139: ahto.source.v1.SourceService.StreamActivity:output_type -> ahto.source.v1.StreamActivityResponse
+	50,  // 140: ahto.source.v1.SourceService.StreamUpkeep:output_type -> ahto.source.v1.StreamUpkeepResponse
+	88,  // 141: ahto.source.v1.SourceService.StreamQuery:output_type -> ahto.source.v1.StreamQueryResponse
+	5,   // 142: ahto.source.v1.SourceService.AddRepository:output_type -> ahto.source.v1.AddRepositoryResponse
+	3,   // 143: ahto.source.v1.SourceService.ListFolders:output_type -> ahto.source.v1.ListFoldersResponse
+	7,   // 144: ahto.source.v1.SourceService.SyncRepository:output_type -> ahto.source.v1.SyncRepositoryResponse
+	9,   // 145: ahto.source.v1.SourceService.RemoveRepository:output_type -> ahto.source.v1.RemoveRepositoryResponse
+	11,  // 146: ahto.source.v1.SourceService.SetSyncSchedule:output_type -> ahto.source.v1.SetSyncScheduleResponse
+	17,  // 147: ahto.source.v1.SourceService.WatchSyncJobs:output_type -> ahto.source.v1.WatchSyncJobsResponse
+	13,  // 148: ahto.source.v1.SourceService.GetSyncJob:output_type -> ahto.source.v1.GetSyncJobResponse
+	15,  // 149: ahto.source.v1.SourceService.ListSyncJobs:output_type -> ahto.source.v1.ListSyncJobsResponse
+	119, // [119:150] is the sub-list for method output_type
+	88,  // [88:119] is the sub-list for method input_type
+	88,  // [88:88] is the sub-list for extension type_name
+	88,  // [88:88] is the sub-list for extension extendee
+	0,   // [0:88] is the sub-list for field type_name
 }
 
 func init() { file_ahto_source_v1_source_proto_init() }
@@ -7807,24 +8203,24 @@ func file_ahto_source_v1_source_proto_init() {
 		return
 	}
 	file_ahto_source_v1_source_proto_msgTypes[0].OneofWrappers = []any{}
-	file_ahto_source_v1_source_proto_msgTypes[27].OneofWrappers = []any{}
-	file_ahto_source_v1_source_proto_msgTypes[42].OneofWrappers = []any{}
-	file_ahto_source_v1_source_proto_msgTypes[65].OneofWrappers = []any{}
-	file_ahto_source_v1_source_proto_msgTypes[75].OneofWrappers = []any{
+	file_ahto_source_v1_source_proto_msgTypes[28].OneofWrappers = []any{}
+	file_ahto_source_v1_source_proto_msgTypes[44].OneofWrappers = []any{}
+	file_ahto_source_v1_source_proto_msgTypes[67].OneofWrappers = []any{}
+	file_ahto_source_v1_source_proto_msgTypes[77].OneofWrappers = []any{
 		(*SearchHit_File)(nil),
 		(*SearchHit_Symbol)(nil),
 		(*SearchHit_CommitHit)(nil),
 		(*SearchHit_Person)(nil),
 		(*SearchHit_Code)(nil),
 	}
-	file_ahto_source_v1_source_proto_msgTypes[86].OneofWrappers = []any{}
+	file_ahto_source_v1_source_proto_msgTypes[88].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ahto_source_v1_source_proto_rawDesc), len(file_ahto_source_v1_source_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   91,
+			NumMessages:   93,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

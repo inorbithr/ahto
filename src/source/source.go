@@ -95,6 +95,9 @@ type state struct {
 	cache *lru
 	// lapses keeps whole time-lapses, the messages StreamTimeLapse sent (streams.go).
 	lapses *lru
+	// stats holds each repository's RepositoryStats for this state, by repository and month
+	// (repositories.go).
+	stats sync.Map
 }
 
 // New returns a server over the lake of s. It opens nothing until Start or the first

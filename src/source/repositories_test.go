@@ -1,0 +1,109 @@
+package source
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/0x19/ahto/src/git/gittest"
+	"github.com/0x19/ahto/src/lake"
+	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
+)
+
+// The Repositories board: a query on the name, the orders, the pages, the state counts and
+// the stats of each row, with public mode hiding emails in names.
+func TestListRepositoriesBoard(t *testing.T) {
+	root := t.TempDir()
+	repo := func(name string) string {
+		dir := filepath.Join(root, name)
+		gittest.Git(t, "", "init", "-q", "-b", "main", dir)
+		return dir
+	}
+	// alpha-svc: three changes by two people, one of them a year before the others.
+	alpha := repo("alpha-svc")
+	gittest.Commit(t, alpha, "a.go", "package a\n", "one")
+	gittest.Commit(t, alpha, "b.go", "package a\n", "two")
+	gittest.Git(t, alpha, "commit", "-q", "--allow-empty", "-m", "three", "--author=Ann Lee <ann@example.com>", "--date=2025-01-15T10:00:00Z")
+	gittest.Git(t, alpha, "tag", "v1")
+	// beta-web: one change with a big file.
+	beta := repo("beta-web")
+	gittest.Commit(t, beta, "big.txt", strings.Repeat("x", 4096), "big")
+	gittest.Git(t, beta, "tag", "v1")
+
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, alpha, false)
+	crawlInto(t, s, beta, true)
+	f := serveSettings(t, alpha, s)
+	ctx := t.Context()
+	list := func(req *sourcev1.ListRepositoriesRequest) *sourcev1.ListRepositoriesResponse {
+		t.Helper()
+		out, err := f.srv.ListRepositories(ctx, req)
+		if err != nil {
+			t.Fatalf("ListRepositories(%v): %v", req, err)
+		}
+		return out
+	}
+	names := func(out *sourcev1.ListRepositoriesResponse) (n []string) {
+		for _, r := range out.GetRepositories() {
+			n = append(n, filepath.Base(r.GetName()))
+		}
+		return n
+	}
+
+	all := list(&sourcev1.ListRepositoriesRequest{})
+	if got := names(all); strings.Join(got, ",") != "alpha-svc,beta-web" || all.GetTotalSize() != 2 || all.GetOkCount() != 2 ||
+		all.GetNeedsAttentionCount() != 0 || all.GetNextPageToken() != "" || all.GetRepositories()[0].GetStats() != nil {
+		t.Fatalf("empty request: %v (%v)", got, all)
+	}
+	if got := names(list(&sourcev1.ListRepositoriesRequest{Query: "WEB  beta"})); strings.Join(got, ",") != "beta-web" {
+		t.Errorf("query \"WEB  beta\": %v, want beta-web", got)
+	}
+	if out := list(&sourcev1.ListRepositoriesRequest{Query: "alpha web"}); len(out.GetRepositories()) != 0 || out.GetOkCount() != 0 {
+		t.Errorf("query \"alpha web\": %v, want none", out)
+	}
+	if out := list(&sourcev1.ListRepositoriesRequest{State: "needs_attention"}); len(out.GetRepositories()) != 0 || out.GetOkCount() != 2 {
+		t.Errorf("state needs_attention: %v, want no rows and ok_count 2", out)
+	}
+
+	// Pages of one, by size: beta-web is bigger.
+	p1 := list(&sourcev1.ListRepositoriesRequest{OrderBy: "size", PageSize: 1, Stats: true})
+	if got := names(p1); strings.Join(got, ",") != "beta-web" || p1.GetNextPageToken() == "" || p1.GetTotalSize() != 2 {
+		t.Fatalf("size page 1: %v (%v)", got, p1)
+	}
+	p2 := list(&sourcev1.ListRepositoriesRequest{OrderBy: "size", PageSize: 1, PageToken: p1.GetNextPageToken(), Stats: true})
+	if got := names(p2); strings.Join(got, ",") != "alpha-svc" || p2.GetNextPageToken() != "" {
+		t.Fatalf("size page 2: %v (%v)", got, p2)
+	}
+	if got := names(list(&sourcev1.ListRepositoriesRequest{OrderBy: "changes"})); strings.Join(got, ",") != "alpha-svc,beta-web" {
+		t.Errorf("order changes: %v", got)
+	}
+
+	st := p2.GetRepositories()[0].GetStats()
+	head := gittest.Git(t, alpha, "rev-parse", "HEAD")
+	now := time.Now().UTC()
+	first := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, 1-statsMonths, 0)
+	var sum int64
+	for _, n := range st.GetMonthlyCommits() {
+		sum += n
+	}
+	if st.GetHeadCommit() != head || len(st.GetMonthlyCommits()) != statsMonths || st.GetFirstMonth() != first.Format("2006-01") ||
+		sum != 3 || st.GetChanges() != 3 || st.GetPeople() != 2 || strings.Join(st.GetTopPeople(), ",") != "ahto test,Ann Lee" ||
+		st.GetFiles() != 2 || st.GetBytes() != 20 || st.GetLastChangeAuthor() != "Ann Lee" ||
+		!st.GetLastChangeTime().AsTime().Equal(time.Date(2025, 1, 15, 10, 0, 0, 0, time.UTC)) || st.GetLastError() != "" {
+		t.Errorf("alpha-svc stats: %v", st)
+	}
+
+	for _, bad := range []*sourcev1.ListRepositoriesRequest{
+		{OrderBy: "stars"}, {State: "broken"}, {PageSize: -1}, {PageSize: maxLimit + 1}, {PageToken: "x"}, {PageToken: "3"},
+	} {
+		if _, err := f.srv.ListRepositories(ctx, bad); status.Code(err) != codes.InvalidArgument {
+			t.Errorf("ListRepositories(%v): %v, want InvalidArgument", bad, err)
+		}
+	}
+}

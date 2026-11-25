@@ -122,10 +122,21 @@ func (x *Security) codeScan(ctx context.Context, repo string, commit git.OID, ca
 	return v.(*query.CodeScan), nil
 }
 
-// warm reads the security analysis and the code scan of every repository's head on a new
-// manifest, one repository at a time, so the first visitor finds them done. It stops when
-// a newer manifest replaces st; that one warms itself.
+// warm reads the stats of every repository (the Repositories board), then the security
+// analysis and the code scan of every repository's head, on a new manifest, one repository
+// at a time, so the first visitor finds them done. It stops when a newer manifest replaces
+// st; that one warms itself.
 func (s *Server) warm(st *state) {
+	for _, row := range st.live {
+		select {
+		case <-st.gone:
+			return
+		case <-s.ctx.Done():
+			return
+		default:
+		}
+		s.repoStats(s.ctx, st, row.RepoID)
+	}
 	x := &Security{s: s}
 	for _, row := range st.live {
 		select {

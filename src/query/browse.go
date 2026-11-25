@@ -314,6 +314,8 @@ type CommitSummary struct {
 	AuthorTS *int64
 	Author   *string
 	Subject  *string
+	// AuthorEmail is set by History only, for the forge profile; the gateway never sends it.
+	AuthorEmail *string
 }
 
 // History is the commits of the first-parent chain from head that change path (a file
@@ -359,7 +361,9 @@ func (r *Repo) History(ctx context.Context, head git.OID, path, after string, li
 			next = commits[len(commits)-1].Commit
 			break
 		}
-		commits = append(commits, summary(row[0], row[1], row[2], row[3]))
+		c := summary(row[0], row[1], row[2], row[3])
+		c.AuthorEmail = text(row[5])
+		commits = append(commits, c)
 	}
 	return commits, next, nil
 }

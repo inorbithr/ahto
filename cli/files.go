@@ -179,7 +179,7 @@ func history(ctx context.Context, cmd *ucli.Command) error {
 	docs := make([]historyDoc, 0, len(commits))
 	t := table{Header: []string{"COMMIT", "DATE", "AUTHOR", "SUBJECT"}}
 	for _, c := range commits {
-		d := historyDoc(c)
+		d := historyDoc{Commit: c.Commit, AuthorTS: c.AuthorTS, Author: c.Author, Subject: c.Subject}
 		docs = append(docs, d)
 		date := "-"
 		if d.AuthorTS != nil {
