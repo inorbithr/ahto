@@ -6,7 +6,7 @@
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Bell } from "lucide-react";
 import { createContext, type ReactNode, useCallback, useContext, useState } from "react";
-import { getGateway, useLoad, type Gateway } from "./api.ts";
+import { allowedBy, getGateway, READ_ONLY, useLoad, type Gateway } from "./api.ts";
 import { useDismiss } from "./parts.tsx";
 
 /** A step a person takes: a link, or a handler. */
@@ -72,6 +72,20 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
 
 /** The one list. */
 export const useNotifications = () => useContext(Ctx);
+
+/** Whether the gateway takes `rpc` (api.ts RPC): false on the read-only demo for its writes. */
+export const useAllowed = (rpc: string) => allowedBy(useNotifications().gateway.data?.info, rpc);
+
+/** Around a write the gateway refuses: the button inside is off (its `disabled`), and since an off button takes
+ *  no hover, this says why. Leaves `children` alone where the write is allowed. */
+export function ReadOnly({ off, children }: { off: boolean; children: ReactNode }) {
+  if (!off) return children;
+  return (
+    <span title={READ_ONLY} className="inline-flex cursor-not-allowed">
+      {children}
+    </span>
+  );
+}
 
 /** The bell in the top bar: everything that waits on the person, with its action, from any page. */
 export function NotifyBell() {

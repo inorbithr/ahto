@@ -10,6 +10,8 @@ import { type FormEvent, type ReactNode, useState } from "react";
 import { formatCode } from "../code-route.ts";
 import { hotSpotsOf, latestOf, peopleOf, totalsOf, type RepoLake } from "../lake-data.ts";
 import { Avatar, EYEBROW, Note, Seg } from "../parts.tsx";
+import { RPC } from "../api.ts";
+import { ReadOnly, useAllowed, useNotifications } from "../notifications.tsx";
 import { refreshSource } from "../source.ts";
 import { useReload } from "../pages.tsx";
 import { kindOf } from "../sync.ts";
@@ -37,6 +39,7 @@ const STEPS: [string, string][] = [
 ];
 
 function Welcome() {
+  const canAdd = useAllowed(RPC.addRepository);
   const [kind, setKind] = useState<"url" | "folder">("url");
   const [source, setSource] = useState("");
   const submit = (e: FormEvent) => {
@@ -80,15 +83,19 @@ function Welcome() {
               autoFocus
               className="bg-background focus:border-foreground/40 focus:ring-ring/30 h-[42px] min-w-0 flex-1 rounded-lg border px-3.5 font-mono text-[13.5px] outline-none focus:ring-3"
             />
-            <button type="submit" className={cn(BTN_PRI, "h-[42px] px-[18px]")}>
-              Add repository
-            </button>
+            <ReadOnly off={!canAdd}>
+              <button type="submit" disabled={!canAdd} className={cn(BTN_PRI, "h-[42px] px-[18px]")}>
+                Add repository
+              </button>
+            </ReadOnly>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
             <span className="text-muted-foreground">No repository at hand?</span>
-            <button type="button" onClick={() => openAdd(EXAMPLE)} className={CHIP}>
-              <Play className="size-3" /> Try golang/example
-            </button>
+            <ReadOnly off={!canAdd}>
+              <button type="button" disabled={!canAdd} onClick={() => openAdd(EXAMPLE)} className={cn(CHIP, "disabled:opacity-50")}>
+                <Play className="size-3" /> Try golang/example
+              </button>
+            </ReadOnly>
             <span className="text-muted-foreground">a small public repository</span>
           </div>
         </form>
@@ -139,6 +146,9 @@ function Head({ children, href, link }: { children: ReactNode; href?: string; li
 }
 
 function Filled({ repos }: { repos: RepoLake[] }) {
+  const canAdd = useAllowed(RPC.addRepository);
+  // "This machine" only where the gateway is this machine's own (GetInfoResponse.local); the demo is a server.
+  const local = useNotifications().gateway.data?.info?.local !== false;
   const t = totalsOf(repos);
   const people = peopleOf(repos);
   const latest = latestOf(repos, 6);
@@ -156,17 +166,21 @@ function Filled({ repos }: { repos: RepoLake[] }) {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
           <div className={EYEBROW}>Local lake</div>
-          <h1 className="mt-1.5 text-[24px] font-semibold tracking-[-0.02em] text-balance">ahto reads your Git repositories into a local data lake you can query with SQL</h1>
-          <p className="text-muted-foreground mt-1 text-[13.5px]">Every commit, file and change, kept on this machine. Browse it here or ask in SQL.</p>
+          <h1 className="mt-1 text-[24px] font-semibold tracking-[-0.01em]">Home</h1>
+          <p className="text-muted-foreground mt-1 text-[13.5px]">
+            Every commit, file and change, kept {local ? "on this machine" : "on this server"}. Browse it here or ask it in SQL.
+          </p>
           <p className="text-muted-foreground mt-1.5 text-[13.5px]">{line}</p>
         </div>
         <div className="flex shrink-0 gap-2">
           <a href="#/code" className={BTN}>
             All repositories
           </a>
-          <button type="button" onClick={() => openAdd()} className={BTN_PRI}>
-            <Plus /> Add repository
-          </button>
+          <ReadOnly off={!canAdd}>
+            <button type="button" disabled={!canAdd} onClick={() => openAdd()} className={BTN_PRI}>
+              <Plus /> Add repository
+            </button>
+          </ReadOnly>
         </div>
       </div>
 
@@ -181,6 +195,7 @@ function Filled({ repos }: { repos: RepoLake[] }) {
             {repos.slice(0, 3).map((r) => (
               <RepoCard key={r.repo} r={r} />
             ))}
+            {canAdd ? (
             <button
               type="button"
               onClick={() => openAdd()}
@@ -192,6 +207,7 @@ function Filled({ repos }: { repos: RepoLake[] }) {
               <span className="text-foreground font-semibold">Add a repository</span>
               <span className="text-[12px] leading-normal">A Git URL or a folder on this machine. ahto reads its whole history into the lake.</span>
             </button>
+            ) : null}
           </div>
 
           <Head>Look at it another way</Head>

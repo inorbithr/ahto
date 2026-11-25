@@ -303,9 +303,10 @@ export function timeLeft(v: LakeLoadView, now: number): number | null {
  *  anything else is the server's own line. Null when it was read. */
 export type RepoTrouble = { tone: "warn" | "bad"; title: string; text: string };
 export function troubleOf(
-  r: Pick<RepoLake, "error" | "outdated">,
+  r: Pick<RepoLake, "error" | "outdated"> & { unread?: boolean },
 ): RepoTrouble | null {
   if (!r.error) return null;
+  if (r.unread) return { tone: "warn", title: "Not read yet", text: r.error };
   if (r.outdated)
     return {
       tone: "warn",
@@ -461,17 +462,71 @@ export function totalsOf(repos: RepoLake[]): LakeTotals {
 export const hostOf = (repo: string) =>
   /^[\w.-]+\.[a-z]{2,}\//i.test(repo) ? repo.split("/")[0] : "this Mac";
 
-/** Whether a repository's name matches what the person typed in the Repositories search: every word of
- *  `q`, in any order and any case, is somewhere in the name (host and path, "github.com/golang/go"). An
- *  empty `q` matches every repository. Client-side over the list the server sent: ListRepositories has no
- *  query or paging yet (asked of the server on 2026-11-25, PRD 0002 chunk 61). */
-export function repoMatches(repo: string, q: string): boolean {
-  const name = repo.toLowerCase();
-  return q
-    .toLowerCase()
-    .split(/\s+/)
-    .every((w) => !w || name.includes(w));
-}
+/** One row of the Repositories board, from ListRepositories with `stats` (ADR 0004): one paged call for a
+ *  page of rows instead of five reads per repository. `error` and `outdated` mean what they mean on
+ *  RepoLake; a lake older than the board sends no stats, which reads as "Needs a newer ahto". */
+export type RepoLine = {
+  repo: string;
+  branch: string;
+  /** The head of the default branch; "" before the first crawl. */
+  commit: string;
+  /** First-parent commits per month, the last 36, oldest first, ending this month. */
+  monthly: number[];
+  /** The month of `monthly[0]`, "2023-12". */
+  firstMonth: string;
+  changes: number;
+  people: number;
+  /** The three people with the most commits, by name (never an email). */
+  topPeople: string[];
+  files: number;
+  bytes: number;
+  last?: { time: number; author: string };
+  /** Why the last sync failed; "" when it did not. */
+  syncError: string;
+  sync: RepoSync;
+  error?: string;
+  outdated?: boolean;
+  /** No snapshot yet: its first sync has not finished, or failed (`error` says which). */
+  unread?: boolean;
+};
 
-/** How many rows the Repositories board shows at first, and how many more each "Show more" adds. */
-export const REPO_PAGE = 50;
+export function repoLineOf(r: Repository): RepoLine {
+  const base = { repo: r.name, branch: r.defaultBranch, sync: syncOf(r) };
+  const s = r.stats;
+  if (!s)
+    return {
+      ...base,
+      commit: "",
+      monthly: [],
+      firstMonth: "",
+      changes: 0,
+      people: 0,
+      topPeople: [],
+      files: 0,
+      bytes: 0,
+      syncError: "",
+      error: "ListRepositories sent no stats",
+      outdated: true,
+    };
+  return {
+    ...base,
+    commit: s.headCommit,
+    monthly: s.monthlyCommits.map(Number),
+    firstMonth: s.firstMonth,
+    changes: Number(s.changes),
+    people: Number(s.people),
+    topPeople: s.topPeople,
+    files: Number(s.files),
+    bytes: Number(s.bytes),
+    ...(s.lastChangeTime ? { last: { time: timestampMs(s.lastChangeTime), author: s.lastChangeAuthor } } : {}),
+    syncError: s.lastError,
+    ...(s.headCommit
+      ? {}
+      : {
+          error: s.lastError
+            ? `Its first sync failed: ${s.lastError}`
+            : "The lake holds no snapshot of it yet: its first sync has not finished.",
+          unread: true,
+        }),
+  };
+}

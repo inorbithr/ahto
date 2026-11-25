@@ -5,7 +5,7 @@
 import { cn } from "@inorbithr/ui/frame/cn";
 import { CircleCheck, GitBranch, Search, ShieldAlert, Wrench, X } from "lucide-react";
 import { withQuery } from "../code-route.ts";
-import { FIELD, GRID, Note, Panel, Seg, SwitchField } from "../parts.tsx";
+import { FIELD, GRID, MoreFooter, Note, Panel, Seg, SwitchField } from "../parts.tsx";
 import { advisoryDots, int, severityCounts, severityKey, type SeverityKey } from "../security-data.ts";
 import {
   dependenciesAddress,
@@ -22,7 +22,8 @@ import {
   type RepoAt,
 } from "../source.ts";
 import { blobHref, num } from "./lenses.tsx";
-import { Ids, KevMark, MoreFooter, SEV_OPTIONS, advisoryHref, ms, useHashQuery, useMore, useRead, useSearchText } from "./security-advisories.tsx";
+import { Ids, KevMark, SEV_OPTIONS, advisoryHref, ms, useHashQuery, useRead, useSearchText } from "./security-advisories.tsx";
+import { useMore } from "../paging.ts";
 import { Epss, HBars, LEVEL_COLOR, SEV_COLOR, Scatter, SevBadge, SeverityBar, SeverityLegend, ShareRow, type HBar } from "./security-charts.tsx";
 import { dayText, type At } from "./workbench.tsx";
 

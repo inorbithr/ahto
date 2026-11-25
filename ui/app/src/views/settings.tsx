@@ -13,14 +13,14 @@ import { CircleAlert, Code, Database, FileCode, Info, Layers, Monitor, Network, 
 import { type ComponentType, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { Gateway } from "../api.ts";
 import { SIMPLE_MODE, setDevMode, useDevMode } from "../devmode.ts";
-import { serverText } from "../api.ts";
+import { READ_ONLY, RPC, serverText } from "../api.ts";
 import { bytesText } from "../format.ts";
 import { type RepoLake, totalsOf } from "../lake-data.ts";
 import { useNow } from "../pages.tsx";
 import { setSyncSchedule } from "../source.ts";
 import { syncOf, untilText } from "../sync.ts";
 import { NeedsYou } from "../needs-you.tsx";
-import { type Need, useNotifications } from "../notifications.tsx";
+import { type Need, useAllowed, useNotifications } from "../notifications.tsx";
 import { Card, Dot, FIELD, GLASS, KeyHint, PICKED, PageHead, Pill, Seg, Switch, outlineButton } from "../parts.tsx";
 import { ALL, EXTRA, type Pane, type PaneId, type SettingRow, matchesQuery, rowsFor, same, show, yamlOf } from "../settings-data.ts";
 import { THEME_KEY, setTheme, useTheme } from "../theme.ts";
@@ -348,6 +348,7 @@ function ScheduleRow({ r }: { r: RepoLake }) {
   const [sync, setSync] = useState(r.sync);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const can = useAllowed(RPC.setSyncSchedule);
   const now = useNow();
   const change = (seconds: number) => {
     setBusy(true);
@@ -360,10 +361,10 @@ function ScheduleRow({ r }: { r: RepoLake }) {
   // Since 185baa6 a repository with no interval of its own lists the lake default (5 minutes), so 0 here
   // is an explicit off set through SetSyncSchedule.
   const interval = sync?.interval ?? 0;
-  const desc = error ?? (!interval ? "Sync is off for this repository; it is read only when asked." : sync?.next ? `Next sync ${untilText(sync.next, now)}.` : "Next sync after the current one.");
+  const desc = error ?? (!can ? READ_ONLY : !interval ? "Sync is off for this repository; it is read only when asked." : sync?.next ? `Next sync ${untilText(sync.next, now)}.` : "Next sync after the current one.");
   return (
     <LiveRow label={shortName(r.repo)} desc={error ? <span className="text-destructive">{error}</span> : desc}>
-      <IntervalSelect label={`How often ${shortName(r.repo)} syncs`} value={interval} onChange={change} disabled={busy || !sync} />
+      <IntervalSelect label={`How often ${shortName(r.repo)} syncs`} value={interval} onChange={change} disabled={!can || busy || !sync} />
     </LiveRow>
   );
 }
