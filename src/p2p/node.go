@@ -197,7 +197,7 @@ func LoadPSK(path string) (pnet.PSK, error) {
 	if err != nil {
 		return nil, fmt.Errorf("p2p: psk: %w", err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	psk, err := pnet.DecodeV1PSK(f)
 	if err != nil {
 		return nil, fmt.Errorf("p2p: psk %s: %w", path, err)

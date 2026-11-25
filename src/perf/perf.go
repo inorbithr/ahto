@@ -81,7 +81,7 @@ func Start(ctx context.Context, o Options) (context.Context, *Session, error) {
 		runtime.SetBlockProfileRate(br)
 	}
 	if o.Dir != "" {
-		if err := os.MkdirAll(o.Dir, 0o755); err != nil {
+		if err := os.MkdirAll(o.Dir, 0o750); err != nil {
 			return ctx, s, fmt.Errorf("perf: %w", err)
 		}
 		var err error
@@ -136,7 +136,7 @@ func (s *Session) listen(addr string) error {
 	if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
 		return fmt.Errorf("perf: --pprof-listen %q is not a loopback address; reach a remote one through an SSH tunnel", addr)
 	}
-	s.ln, err = net.Listen("tcp", addr)
+	s.ln, err = new(net.ListenConfig).Listen(context.Background(), "tcp", addr)
 	if err != nil {
 		return fmt.Errorf("perf: %w", err)
 	}
@@ -235,4 +235,3 @@ func Parse(v string, report io.Writer) Options {
 	}
 	return o
 }
-

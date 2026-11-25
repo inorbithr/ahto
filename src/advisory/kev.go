@@ -88,7 +88,7 @@ func readEPSS(path string) ([]lake.EPSSRow, error) {
 	r.ReuseRecord = true
 	head, err := r.Read()
 	if err != nil || len(head) < 3 || head[0] != "cve" || head[1] != "epss" || head[2] != "percentile" {
-		return nil, fmt.Errorf("epss: unexpected header %q (%v)", head, err)
+		return nil, fmt.Errorf("epss: unexpected header %q (%w)", head, err)
 	}
 	out := make([]lake.EPSSRow, 0, 1<<18)
 	for {

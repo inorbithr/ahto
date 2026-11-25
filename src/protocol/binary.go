@@ -99,7 +99,7 @@ func (o *wsBinary) Send(m proto.Message) error {
 func generated(req proto.Message) (proto.Message, error) {
 	mt, err := protoregistry.GlobalTypes.FindMessageByName(req.ProtoReflect().Descriptor().FullName())
 	if err != nil {
-		return req, nil
+		return req, nil //nolint:nilerr // no generated type: the request is used as it is
 	}
 	out := mt.New().Interface()
 	if reflect.TypeOf(out) == reflect.TypeOf(req) {

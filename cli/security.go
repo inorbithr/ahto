@@ -97,8 +97,8 @@ func securitySync(ctx context.Context, cmd *ucli.Command) error {
 	defer func() { _ = l.Close() }()
 	status := newStatusWriter(cmd.Root().ErrWriter)
 	rep, err := advisory.Sync(ctx, l, advisory.Options{Feeds: feeds, Offline: cmd.Bool("offline"), Progress: func(p advisory.Progress) {
-		switch {
-		case p.Phase == "done":
+		switch p.Phase {
+		case "done":
 			line := fmt.Sprintf("%-14s %-9s %d records", p.Feed, p.Status, p.Records)
 			if p.Error != "" {
 				line += ": " + p.Error
@@ -119,7 +119,7 @@ func securitySync(ctx context.Context, cmd *ucli.Command) error {
 func securitySearch(ctx context.Context, cmd *ucli.Command) error {
 	s := query.AdvisorySearch{Query: strings.Join(cmd.Args().Slice(), " "), Ecosystem: cmd.String("ecosystem"),
 		Package: cmd.String("package"), SeverityMin: cmd.String("severity"), KEVOnly: cmd.Bool("kev"),
-		EPSSMin: cmd.Float("epss"), IncludeWithdrawn: cmd.Bool("withdrawn"), Order: cmd.String("order"), Limit: int(cmd.Int("limit"))}
+		EPSSMin: cmd.Float("epss"), IncludeWithdrawn: cmd.Bool("withdrawn"), Order: cmd.String("order"), Limit: cmd.Int("limit")}
 	return withEngine(ctx, func(_ *lake.Lake, e *query.Engine) error {
 		page, err := e.SearchAdvisories(ctx, s)
 		if err != nil {

@@ -106,7 +106,7 @@ func Sync(ctx context.Context, l *lake.Lake, o Options) (Report, error) {
 		want, _ = Select(nil)
 	}
 	dir := l.FeedDir()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return Report{}, err
 	}
 	// The named feeds, then the known feeds read before and not named now.

@@ -119,13 +119,13 @@ func (r *Recorder) WriteReport(w io.Writer) error {
 		width = max(width, 2*s.Depth+len(s.Name))
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
-	fmt.Fprintf(tw, "%-*s\tstart ms\twall ms\t%% \tallocs\tbytes\t\n", width, "span")
+	_, _ = fmt.Fprintf(tw, "%-*s\tstart ms\twall ms\t%% \tallocs\tbytes\t\n", width, "span")
 	for _, s := range rs {
 		name := fmt.Sprintf("%*s%-*s", 2*s.Depth, "", width-2*s.Depth, s.Name)
-		fmt.Fprintf(tw, "%s\t%.1f\t%.1f\t%.0f%%\t%d\t%s\t\n", name, ms(s.Start), ms(s.Wall),
+		_, _ = fmt.Fprintf(tw, "%s\t%.1f\t%.1f\t%.0f%%\t%d\t%s\t\n", name, ms(s.Start), ms(s.Wall),
 			100*float64(s.Wall)/float64(max(total, 1)), s.Allocs, byteSize(s.Bytes))
 	}
-	fmt.Fprintf(tw, "%-*s\t\t%.1f\t100%%\t%d\t%s\t\n", width, "total", ms(total), c.objects-r.base.objects, byteSize(c.bytes-r.base.bytes))
+	_, _ = fmt.Fprintf(tw, "%-*s\t\t%.1f\t100%%\t%d\t%s\t\n", width, "total", ms(total), c.objects-r.base.objects, byteSize(c.bytes-r.base.bytes))
 	if err := tw.Flush(); err != nil {
 		return err
 	}

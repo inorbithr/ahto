@@ -120,6 +120,48 @@ of what remains is go-enry's package init and pprof itself.
 ahto still loses to `git ls-tree` (0.024 s) at listing one tree from a cold start. Each
 command pays the 0.12 s floor before it does anything.
 
+## CI lint timeout (2026-11-25)
+
+**Asked.** The UI session reported that CI's Go lint timed out on main (run
+45652639788) and on its PR #2 (run 45660322142), with "context loading failed ...
+context deadline exceeded". The lint task and `mise.toml` are this session's.
+
+**Found.**
+
+- Every CI run on main since at least run 45568982048 failed the same way. On a cold
+  runner, golangci-lint loads packages by compiling DuckDB's cgo code while vet and the
+  tests compile it too, and that took longer than golangci-lint's default 5m timeout.
+  Locally, with a warm cache, lint takes about 10 s.
+- When lint failed, mise stopped the other tasks, so the timeout hid four more problems:
+  1. 36 lint findings, 7 of them from the perf commit above (errcheck, errorlint, gosec,
+     nilerr, noctx, staticcheck, unconvert).
+  2. `govulncheck` found two reachable bugs in modules libp2p pulls in: GO-2026-6165 in
+     `pion/dtls/v3` v3.1.2 and GO-2026-6163 in `pion/stun/v3` v3.1.1. Both are panics on
+     crafted network input, reachable from `p2p.Node.Sync`.
+  3. A data race in `TestLogin`: the test read the auth server's user list without its
+     lock while git was still talking to the server.
+  4. `TestStreamTimeLapse` called the Arrow binary in the build without
+     `-tags=duckdb_arrow` (the `test:plain` task), where it answers Unimplemented.
+
+**Decided and built.**
+
+- `.golangci.yml`: `run.timeout: 15m`. `.github/workflows/ci.yml`: the job may run 30
+  minutes, and `actions/cache` v6.1.0 (pinned by commit) keeps Go's module cache, Go's
+  build cache and golangci-lint's cache, keyed on `go.sum` and `mise.toml`. A warm run
+  does not compile DuckDB again.
+- Each finding is fixed in code, except three narrow exclusions in `.golangci.yml`, each
+  with its reason: gosec in tests (fixtures use the modes they test), G304 (ahto reads
+  the files its owner points it at) and G115 (counts, line numbers and sizes from git
+  and DuckDB stay inside the narrower types).
+- `pion/dtls/v3` to v3.1.16 and `pion/stun/v3` to v3.1.7, their latest versions.
+- `TestLogin` reads the last user under the lock. `TestStreamTimeLapse` checks the Arrow
+  binary only when `duckdb.ArrowBuilt` is true, as `checkArrow` already does.
+
+**Proof.** `mise run ci` exits 0 locally: fmt, tidy, mod verify, proto, vet with and
+without the tag, lint with and without the tag, both test runs with the race detector,
+vuln ("No vulnerabilities found") and secrets ("no leaks found"). It has not run in
+GitHub's CI yet; that needs the push.
+
 ## Next
 
 - **Package init.** Load go-enry's tables on first use, and find out why rs/xid takes

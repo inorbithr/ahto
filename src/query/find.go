@@ -216,7 +216,7 @@ func (e *Engine) insertListing(ctx context.Context, id int64, rec goarrow.Record
 	if err != nil {
 		return err
 	}
-	defer a.Close()
+	defer func() { _ = a.Close() }()
 	rr, err := array.NewRecordReader(listedSchema, []goarrow.RecordBatch{rec})
 	if err != nil {
 		return err
