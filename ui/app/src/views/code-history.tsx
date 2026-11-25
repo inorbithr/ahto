@@ -18,7 +18,7 @@ import type { Signature } from "../gen/ahto/source/v1/source_pb.ts";
 import { monthRuns, whenText } from "../format.ts";
 import { useNow } from "../pages.tsx";
 import { useMore } from "../paging.ts";
-import { Avatar, Card, Facts, MoreFooter, Note, outlineButton, PageHead, Pill } from "../parts.tsx";
+import { Avatar, Card, Facts, MoreFooter, Note, outlineButton, PageHead, PersonName, Pill } from "../parts.tsx";
 import { commitOf, getCommit, HISTORY_PAGE, listHistory, resolve, type FileChange } from "../source.ts";
 import { CodeHead, useCodeReload, useSourceLoad } from "./code.tsx";
 
@@ -91,7 +91,7 @@ export function HistoryView({ repo, rev, path }: { repo: string; rev: string; pa
                             {c.subject || <span className="text-muted-foreground font-normal">(no subject)</span>}
                           </a>
                           <div className="text-muted-foreground mt-0.5 flex min-w-0 items-center gap-1.5 text-[12px]">
-                            <span className="truncate">{c.author || "unknown author"}</span>
+                            <PersonName name={c.author} profile={c.profile} className="truncate" />
                             {ms ? (
                               <>
                                 <span aria-hidden>·</span>

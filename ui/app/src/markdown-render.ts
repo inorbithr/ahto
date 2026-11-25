@@ -66,9 +66,14 @@ const INLINE = new RegExp(
     "(https?:\\/\\/[^\\s<>()\"']+[^\\s<>()\"'.,;:!?])", // 14 a bare link
     "\\\\([\\\\`*_\\[\\]#>~|!-])", // 15 a backslash escape: the character as written
     ENTITY.source, // 16 an entity (&mdash; &#8212;): kept as written, the browser shows its character
+    "\\[([^\\]]+)\\](?:\\[([^\\]]*)\\])?", // 17 text, 18 label: a reference link, [text][label], [text][] or [text]
   ].join("|"),
   "g",
 );
+
+type Ref = { href: string; title: string };
+/** The current file's link reference definitions, set by `renderMarkdown` for the one synchronous render. */
+let refs = new Map<string, Ref>();
 
 const external = (href: string, inner: string, title = "") => `<a href="${esc(href)}"${title} target="_blank" data-external="1" rel="noopener noreferrer nofollow">${inner}</a>`;
 
@@ -102,7 +107,17 @@ function inline(s: string, link: LinkTo | undefined, inLink = false): string {
     else if (m[12] !== undefined) out += `<kbd>${esc(m[13])}</kbd>`;
     else if (m[15] !== undefined) out += esc(m[15]);
     else if (m[16] !== undefined) out += m[0];
-    else out += inLink ? esc(m[14]) : external(m[14], esc(m[14]));
+    else if (m[17] !== undefined) {
+      // A reference to a definition the file holds; anything else ([x], [ ], a bracket in prose, an image's
+      // `![alt][ref]`, a link inside a link) is its text, read on from just after the "[".
+      const ref = refs.get(refLabel(m[18] || m[17]));
+      if (s[m.index - 1] === "!") out += esc(m[0]); // images are never fetched; its text, whole
+      else if (ref && !inLink) out += linkHtml(ref.href, inline(m[17], link, true), ref.title ? ` title="${esc(ref.title)}"` : "", link);
+      else {
+        out += "[";
+        last = re.lastIndex = m.index + 1;
+      }
+    } else out += inLink ? esc(m[14]) : external(m[14], esc(m[14]));
   }
   return out + esc(s.slice(last));
 }
@@ -342,5 +357,40 @@ const fence = (info: string, text: string) => {
 export function renderMarkdown(text: string, link?: LinkTo, opts: { breaks?: boolean } = {}): Rendered {
   const { front, body, lines } = frontOf(text);
   const c: Ctx = { toc: [], seen: new Map(), line0: lines, link, breaks: opts.breaks };
-  return { html: blocks(body.split("\n"), c).join("\n"), toc: c.toc, front };
+  const [rest, defs] = definitionsOf(body.split("\n"));
+  const outer = refs;
+  refs = defs;
+  try {
+    return { html: blocks(rest, c).join("\n"), toc: c.toc, front };
+  } finally {
+    refs = outer;
+  }
+}
+
+/** A link reference definition, `[label]: href "title"` (CommonMark 4.7; the title in "", '' or ()). */
+const DEFINITION = /^ {0,3}\[([^\]]+)\]:\s*<?([^\s>]*)>?(?:\s+(?:"([^"]*)"|'([^']*)'|\(([^)]*)\)))?\s*$/;
+const refLabel = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
+
+/** The definitions out of the lines, each made an empty line so every other line keeps its number (the
+ *  contents link headings by line). Lines in fenced code are not read. The first definition of a label wins. */
+function definitionsOf(lines: string[]): [string[], Map<string, Ref>] {
+  const defs = new Map<string, Ref>();
+  let fence = "";
+  const rest = lines.map((l) => {
+    const f = FENCE.exec(l);
+    if (fence) {
+      if (f && f[1][0] === fence[0] && f[1].length >= fence.length && !f[2].trim()) fence = "";
+      return l;
+    }
+    if (f) {
+      fence = f[1];
+      return l;
+    }
+    const d = DEFINITION.exec(l);
+    if (!d || /^\^/.test(d[1])) return l; // `[^1]: …` is a footnote, not a link
+    const label = refLabel(d[1]);
+    if (!defs.has(label)) defs.set(label, { href: d[2], title: d[3] ?? d[4] ?? d[5] ?? "" });
+    return "";
+  });
+  return [rest, defs];
 }
