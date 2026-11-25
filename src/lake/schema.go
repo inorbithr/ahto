@@ -106,6 +106,8 @@ func Columns(table string) ([]Column, error) {
 			typ = "SMALLINT"
 		case reflect.Bool:
 			typ = "BOOLEAN"
+		case reflect.Float64:
+			typ = "DOUBLE"
 		default:
 			return nil, fmt.Errorf("lake: %s.%s has Go type %s", table, name, f.Type)
 		}

@@ -24,7 +24,7 @@ func settings(t *testing.T) Settings {
 	return s
 }
 
-func openWrite(t *testing.T, s Settings) *Lake {
+func OpenWrite(t *testing.T, s Settings) *Lake {
 	t.Helper()
 	l, err := Open(t.Context(), s, Write)
 	if err != nil {
@@ -94,7 +94,7 @@ func TestLakeSettings(t *testing.T) {
 // blocked.
 func TestLockExclusive(t *testing.T) {
 	s := settings(t)
-	l := openWrite(t, s)
+	l := OpenWrite(t, s)
 	if _, err := Open(t.Context(), s, Write); !errors.Is(err, ErrLocked) {
 		t.Fatalf("second writer: %v", err)
 	}
@@ -130,7 +130,7 @@ func TestLockExclusive(t *testing.T) {
 func TestPublishCrash(t *testing.T) {
 	for step := stepData; step <= stepCleanup; step++ {
 		s := settings(t)
-		l := openWrite(t, s)
+		l := OpenWrite(t, s)
 		if err := publishRows(t, l, 3); err != nil {
 			t.Fatal(err)
 		}
@@ -148,7 +148,7 @@ func TestPublishCrash(t *testing.T) {
 		}
 		_ = l.Close()
 
-		l = openWrite(t, s)
+		l = OpenWrite(t, s)
 		m := l.Current()
 		want := int64(3)
 		if step == stepCleanup {
@@ -176,7 +176,7 @@ func TestPublishCrash(t *testing.T) {
 // manifest/current is rebuilt and a manifest above current is dropped.
 func TestRecoverDeletesOrphans(t *testing.T) {
 	s := settings(t)
-	l := openWrite(t, s)
+	l := OpenWrite(t, s)
 	for range 3 {
 		if err := publishRows(t, l, 2); err != nil {
 			t.Fatal(err)
@@ -210,7 +210,7 @@ func TestRecoverDeletesOrphans(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	l = openWrite(t, s)
+	l = OpenWrite(t, s)
 	defer func() { _ = l.Close() }()
 	if got := l.Current(); got.Seq != m.Seq || got.Rows("commits") != 6 {
 		t.Errorf("after recovery: seq %d, %d rows; want seq %d, 6 rows", got.Seq, got.Rows("commits"), m.Seq)
@@ -233,7 +233,7 @@ func TestRecoverDeletesOrphans(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = l.Close()
-	l = openWrite(t, s)
+	l = OpenWrite(t, s)
 	if _, err := os.Stat(uncommitted); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("uncommitted manifest kept: %v", err)
 	}
@@ -242,7 +242,7 @@ func TestRecoverDeletesOrphans(t *testing.T) {
 // A manifest whose checksum, format or lake id is wrong is refused.
 func TestManifestChecksum(t *testing.T) {
 	s := settings(t)
-	l := openWrite(t, s)
+	l := OpenWrite(t, s)
 	if err := publishRows(t, l, 1); err != nil {
 		t.Fatal(err)
 	}

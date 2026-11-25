@@ -1,0 +1,172 @@
+---
+kind: rfc
+number: 9
+title: Security service and function catalogue
+status: accepted
+date: 2026-11-25
+public: false
+summary: "A SecurityService that syncs public advisory feeds (OSV, CISA KEV, EPSS) into the lake as Parquet and matches them against the commits, dependencies and code of every repository, plus a searchable catalogue of built-in functions for observability and security."
+---
+
+## Problem
+
+Asked (owner, 2026-11-25): "I want to show much more functions on the site, and want to have
+proper search ... our security is really really weak. We are not checking online sources
+building proper solution to automatically understand when there's a source code issue that
+needs to be fixed ... figure out issues in kernel or go or rust or whatever ... go very deep
+and do like major enterprises require. And pay attention to the vast speed so ensure that all
+of our protocol/transports are created accordingly".
+
+ahto-ui asked the same day for the plan behind the Security posture lens (Upkeep, Folders,
+Dependencies, Known vulnerabilities), whose vulnerability panel says "designed, not built".
+
+What existed on 2026-11-25:
+
+- `FunctionService` (src/function, RFC 0008 era): WebAssembly functions uploaded by a person,
+  `List` with no filter, `Call` with args, runs and a run stream. No built-in functions, no
+  search, no categories.
+- `SourceService.GetUpkeep`, `ListFolders`, `ListAuthors`, `FindFiles`, `GetFileSummary`: the
+  upkeep half of the lens.
+- Nothing read an advisory feed. The lake holds commits, trees, blobs, the parse tables
+  (symbols, imports, calls, comments) and a partial `blob_contents`.
+- The query engine is locked after it opens (`LockDown` in src/query/browse.go:
+  `allowed_directories` is the lake folder, `enable_external_access = false`,
+  `lock_configuration = true`). Any new table must live under the lake folder and its view
+  must be made when the engine opens.
+
+## Sources checked (2026-11-25)
+
+| Source | What | Size (bulk) |
+| --- | --- | --- |
+| OSV `osv-vulnerabilities.storage.googleapis.com/<ecosystem>/all.zip` | advisories per ecosystem, OSV schema 1.x | Go 13.1 MB, crates.io 4.0 MB, PyPI 38 MB, Maven 10.6 MB, npm 222 MB, Linux 60 MB, GIT 224 MB, Debian 85 MB |
+| OSV `Linux` ecosystem | the kernel CNA's CVEs with `GIT` ranges on the kernel tree (introduced and fixed commit ids) | in the 60 MB above |
+| CISA KEV `known_exploited_vulnerabilities.json` | CVEs exploited in the wild | about 1.5 MB, last modified 2026-11-24 |
+| FIRST EPSS `epss.empiricalsecurity.com/epss_scores-current.csv.gz` | the chance a CVE is exploited in the next 30 days | about 2 MB |
+
+OSV is the one feed that names both package versions (SEMVER and ECOSYSTEM ranges) and
+commits (GIT ranges), which is what "issues in kernel or go or rust" needs: a commit range
+can be checked against the lake's own history with no version guessing.
+
+## Proposal
+
+### A. Advisory store (`src/advisory`, built 2026-11-25)
+
+- `ahto security sync [feed...]` and `SyncAdvisories` (a server stream, refused in public
+  mode) download the feeds, parse them as a stream and write seven lake tables in ONE lake
+  run: `advisories`, `advisory_versions`, `advisory_events` (range events, GIT commits
+  included), `advisory_refs` (with the commit a FIX or PATCH link names), `kev`, `epss` and
+  `advisory_sources` (feed, URL, status, records, bytes, took, error). The run's manifest
+  change replaces exactly these tables (`lake.AdvisoryTables`), so a reader sees the old set
+  or the new one, never half, and the source server's syncer copies them like a crawl.
+- Each feed keeps its last download, so `--offline` (and a feed that fails) reuses it; one
+  failing feed is reported in `advisory_sources` and does not stop the others.
+- The query engine has a typed empty view for each table before the first sync. After a sync
+  the source server refreshes its engine in place: the next call sees the new tables with no
+  restart.
+- Nothing calls the network while a page loads: every answer is a DuckDB query over Parquet.
+- Feeds: OSV per ecosystem (Go, crates.io, PyPI, npm, Maven, Linux by default; `all` adds the
+  rest, GIT included), CISA KEV, FIRST EPSS. `ahto security sync --help` lists them.
+
+Measured on the development Mac, 2026-11-25, default feeds over the network: 314,438
+advisories (257 duplicates across feeds) in 1 min 42 s, of which npm is 233k records, 222 MB
+and 72 s; EPSS adds 411,908 scores. Over REST on the local gateway, a filtered search answers
+in 27 to 50 ms, an unfiltered first page with facets over all 314k in 103 ms, and a kernel
+advisory's detail in 205 ms.
+
+Limits of step A, said to ahto-ui with the plan:
+
+- The Go feed carries almost no severity; those advisories are `unknown` unless an alias
+  brings a score.
+- CVSS v4 vectors are kept but not scored; the score comes from a v3 vector when one exists.
+- npm and PyPI ranges will be matched as semver in step B, which is close but not their own
+  version rules.
+
+### B. Matching
+
+- `vulnerable_commit`: an advisory with a `GIT` range applies to a repository when one of its
+  event commits is in that repository's `repo_commits`. For the chosen commit, ahto takes the
+  set of commits it reaches (`git rev-list`, cached per repository and commit) and reports the
+  advisory as affecting it when an introducing commit (or "0") is reachable and no fixing
+  commit is. This works for the kernel with no version parsing.
+- `vulnerable_dependency`: manifests at the chosen commit (go.mod, Cargo.lock,
+  package-lock.json, requirements.txt, poetry.lock) are parsed into dependencies and compared
+  against SEMVER and ECOSYSTEM ranges of the matching ecosystem.
+- Every finding carries severity (CVSS when given), KEV and EPSS, and the fixed version or
+  commit.
+- Code signals: `secret` (rules over `blob_contents`, the value always masked), `dangerous_call`
+  (from `calls`), `sensitive_file` (paths and modes from `tree_files`).
+
+### C. SecurityService (`proto/ahto/security/v1`)
+
+`GetSources`, `SyncAdvisories` (stream, refused in public mode), `SearchAdvisories`,
+`GetAdvisory`, `ListDependencies`, `ListFindings`, `StreamFindings`, `GetPosture`. Answers for
+a fixed commit and a fixed advisory generation are cached as immutable, like SourceService.
+
+Built in step A (2026-11-25), served by the source server on its lake and engine
+(`src/source/security.go`) and on every surface of the gateway:
+
+| rpc | REST | notes |
+| --- | --- | --- |
+| `GetSources` | `GET /v1/security/sources` | feeds of the last sync, the manifest seq, the known feed names |
+| `SyncAdvisories` | `POST /v1/security/sync` (SSE) | one message per feed step, then `done` with the report |
+| `SearchAdvisories` | `GET /v1/security/advisories` | `query`, `ecosystem`, `package`, `severity_min`, `kev_only`, `epss_min`, `include_withdrawn`, `order`; `page_size` 1 to 200 (default 50) and an opaque `page_token`; facets by ecosystem and by severity (every severity key, zero counts included); total and KEV count |
+| `GetAdvisory` | `GET /v1/security/advisories/{id}` | by id or alias: ranges, references with their commit, the KEV entry, and the commits of the lake it names |
+
+Errors: an unknown feed, a bad page size or page token is 400; a missing advisory is 404; a
+sync in public mode is 403. A sync waits its turn behind a running crawl for the write slot, then
+for the lake lock up to the syncer's `LockWait`.
+
+The CLI has `ahto security sync|search|show|sources` over the same query code, with
+`-o text|json|jsonl|csv`.
+
+Proof: `src/source/security_test.go` (`TestSecurityRoutes`: a sync over the REST stream from
+two fixture feeds, then search, facets, paging, detail by alias, the refusals) and
+`cli/security_test.go` (`TestSecurityCommand`), plus `src/advisory` and `src/lake` tests.
+
+### D. Function catalogue
+
+- A function has a kind: `wasm` (uploaded, as today) or `builtin` (SQL defined in Go, shipped
+  with ahto). A built-in function has a category (observability, security, quality,
+  dependencies), tags, typed parameters (repo, commit, path, limit) and its output columns.
+- `List` takes `query`, `category`, `kind` and `tag` and answers facets, so the site can search.
+- `Call` runs a built-in function with bound parameters (never string formatting) and caches
+  the answer when a commit is given.
+
+### E. Transports
+
+Every new rpc is on all the gateway's surfaces (Connect, gRPC, REST, MCP). Lists page with
+tokens; findings also stream. The CLI gets `ahto security` and `ahto function` commands over
+the same rpcs.
+
+## Alternatives considered
+
+- Querying OSV's API per package on every page load: a network call per request, rate limits,
+  and nothing for GIT ranges at scale. Rejected for the bulk download.
+- NVD's JSON feeds directly: OSV already converts them (the GIT ecosystem) and adds the kernel
+  CNA's commit ranges. NVD may be added later for CPE matching.
+- Writing advisories into DuckDB tables: the engine is opened read only on Parquet and locked;
+  Parquet generations keep the lake's model and let a reader keep its generation.
+
+## Trade-offs
+
+- A full OSV sync of the ecosystems listed is about 360 MB of downloads; the default set is
+  Go, crates.io, PyPI, Maven, npm, Linux, plus KEV and EPSS. GIT (224 MB) is opt in.
+- Version matching for npm and PyPI is approximate where their own version rules differ from
+  semver; findings say which rule matched.
+
+## Open questions
+
+- How often the demo syncs (proposed: every 6 hours, on a server timer).
+- Whether `vulnerable_commit` should also walk the GIT ecosystem for repositories that are not
+  the kernel (it is opt in because of its size).
+
+## Decision
+
+Accepted 2026-11-25 by the session building it, under the owner's "just do it" for this
+prototype. Built in steps A to D in the order ahto-ui was given.
+
+## Status log
+
+- 2026-11-25: opened; plan sent to ahto-ui.
+- 2026-11-25: step A built: lake tables, sync, SecurityService search, detail, sources and
+  sync stream, CLI `ahto security`; LIVE on the local gateway for ahto-ui.

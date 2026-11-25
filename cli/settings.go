@@ -88,8 +88,8 @@ func gateway(ctx context.Context, cmd *ucli.Command) (g *protocol.Gateway, start
 	src.AllowLocalFolders(!cfg.Protocol.AllowRemote)
 	fns.AllowLocalFolders(!cfg.Protocol.AllowRemote)
 	src.SetPublic(cfg.Public)
-	local := make([]protocol.Local, 0, 2)
-	for _, l := range []func() (protocol.Local, error){src.Local, fns.Local} {
+	local := make([]protocol.Local, 0, 3)
+	for _, l := range []func() (protocol.Local, error){src.Local, src.Security().Local, fns.Local} {
 		one, err := l()
 		if err != nil {
 			closeBack()

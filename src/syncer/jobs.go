@@ -392,7 +392,7 @@ func (y *Syncer) run(id string) {
 }
 
 func (y *Syncer) crawl(j *job) (crawl.Result, error) {
-	l, release, err := y.openWrite(y.ctx)
+	l, release, err := y.OpenWrite(y.ctx)
 	if err != nil {
 		return crawl.Result{}, err
 	}
@@ -429,9 +429,10 @@ func (y *Syncer) crawl(j *job) (crawl.Result, error) {
 	return Run(y.ctx, l, in, o, RefreshOptions{Progress: progress}, y.opt.Logger)
 }
 
-// openWrite takes the write slot, then the lake's write lock, waiting up to LockWait for
-// another process that holds it.
-func (y *Syncer) openWrite(ctx context.Context) (*lake.Lake, func(), error) {
+// OpenWrite opens the lake for writing: it takes the write slot, then the lake's write
+// lock, waiting up to LockWait for another process that holds it. Jobs outside the
+// syncer, such as an advisory sync, use it to wait their turn with the crawls.
+func (y *Syncer) OpenWrite(ctx context.Context) (*lake.Lake, func(), error) {
 	select {
 	case y.write <- struct{}{}:
 	case <-ctx.Done():
@@ -463,7 +464,7 @@ func (y *Syncer) openWrite(ctx context.Context) (*lake.Lake, func(), error) {
 // schedule. It waits for the running job. Jobs of the repository still queued fail when
 // they start.
 func (y *Syncer) Remove(ctx context.Context, name string) (lake.RepositoryRow, error) {
-	l, release, err := y.openWrite(ctx)
+	l, release, err := y.OpenWrite(ctx)
 	if errors.Is(err, lake.ErrNoLake) {
 		return lake.RepositoryRow{}, fmt.Errorf("%w: the lake has no repositories yet", ErrNotFound)
 	}

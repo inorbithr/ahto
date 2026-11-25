@@ -1,0 +1,300 @@
+syntax = "proto3";
+
+// The security service: public vulnerability data kept in the lake and, later, what it
+// finds in the repositories the lake holds (atlas/rfc/0009).
+//
+// The advisories come from public feeds: OSV (osv.dev) for Go, crates.io, Linux and the
+// other ecosystems, CISA's Known Exploited Vulnerabilities catalog (KEV) and FIRST's
+// Exploit Prediction Scoring System (EPSS). A sync downloads them and replaces the
+// advisory tables of the lake in one run, so every server that reads the lake sees the
+// new data at once, and the tables can be queried with SQL like any other.
+//
+// There is no sign-in. A sync writes the lake, so it is refused in public mode.
+package ahto.security.v1;
+
+import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/0x19/ahto/src/pb/ahto/security/v1;securityv1";
+
+// SecurityService searches and syncs the advisories.
+service SecurityService {
+  // Lists the feeds of the last sync and how each went.
+  rpc GetSources(GetSourcesRequest) returns (GetSourcesResponse) {
+    option (google.api.http) = {get: "/v1/security/sources"};
+  }
+  // Downloads the feeds and replaces the advisory tables, streaming progress as it goes.
+  // The last message has report set. Refused in public mode. Over REST it is a
+  // server-sent event stream.
+  rpc SyncAdvisories(SyncAdvisoriesRequest) returns (stream SyncAdvisoriesResponse) {
+    option (google.api.http) = {
+      post: "/v1/security/sync"
+      body: "*"
+    };
+  }
+  // Searches the advisories: words, ids, packages, filters, facets and pages.
+  rpc SearchAdvisories(SearchAdvisoriesRequest) returns (SearchAdvisoriesResponse) {
+    option (google.api.http) = {get: "/v1/security/advisories"};
+  }
+  // Gets one advisory by its id or any alias, with its affected ranges, references, the
+  // KEV entry and EPSS score of its CVE, and the lake repositories that hold its commits.
+  rpc GetAdvisory(GetAdvisoryRequest) returns (GetAdvisoryResponse) {
+    option (google.api.http) = {get: "/v1/security/advisories/{id}"};
+  }
+}
+
+// Severity is a rating: the feed's own (GitHub's, for the ecosystems it reviews), else
+// the one its CVSS v3 score falls in.
+enum Severity {
+  // Not set; in a filter, any severity.
+  SEVERITY_UNSPECIFIED = 0;
+  // No rating and no score the server can compute (a CVSS v4 vector alone, or none).
+  SEVERITY_UNKNOWN = 1;
+  // A CVSS score of 0.
+  SEVERITY_NONE = 2;
+  // 0.1 to 3.9.
+  SEVERITY_LOW = 3;
+  // 4.0 to 6.9; GitHub's "moderate".
+  SEVERITY_MEDIUM = 4;
+  // 7.0 to 8.9.
+  SEVERITY_HIGH = 5;
+  // 9.0 to 10.0.
+  SEVERITY_CRITICAL = 6;
+}
+
+// Source is one feed as the last sync left it.
+message Source {
+  // The feed, such as "osv:Go", "kev" or "epss".
+  string name = 1;
+  // Where it is downloaded from.
+  string url = 2;
+  // ok, unchanged (the feed answered 304 Not Modified) or failed (the copy before is kept).
+  string status = 3;
+  // Why it failed; empty otherwise.
+  string error = 4;
+  // Rows it gave: advisories, KEV entries or EPSS scores.
+  int64 records = 5;
+  // The downloaded size.
+  int64 bytes = 6;
+  // When the copy read was last checked with the feed.
+  google.protobuf.Timestamp fetched = 7;
+  // When the copy read was downloaded.
+  google.protobuf.Timestamp changed = 8;
+  // Time to fetch and read it.
+  int64 duration_ms = 9;
+}
+
+message GetSourcesRequest {}
+
+message GetSourcesResponse {
+  // The feeds by name. Empty before the first sync.
+  repeated Source sources = 1;
+  // The lake manifest the answer was read from.
+  int64 manifest_seq = 2;
+  // The feeds a sync can name.
+  repeated string known = 3;
+}
+
+message SyncAdvisoriesRequest {
+  // Feeds to download, by name or by ecosystem ("Go", "osv:Go", "kev"); empty means the
+  // defaults. Feeds synced before and not named are read again from their kept copy.
+  repeated string feeds = 1;
+  // Read only the kept copies; download nothing.
+  bool offline = 2;
+}
+
+message SyncAdvisoriesResponse {
+  // The feed this step is about.
+  string feed = 1;
+  // fetch, read or done.
+  string phase = 2;
+  // Rows read so far.
+  int64 records = 3;
+  // When done: ok, unchanged or failed.
+  string status = 4;
+  // When failed: why.
+  string error = 5;
+  // Set on the last message only.
+  SyncReport report = 6;
+}
+
+// SyncReport is what a sync did.
+message SyncReport {
+  // Advisories written, after duplicates.
+  int64 advisories = 1;
+  // Records an earlier feed already gave (one advisory in two ecosystems).
+  int64 duplicates = 2;
+  // Records that did not decode.
+  int64 skipped = 3;
+  // The manifest the sync published.
+  int64 manifest_seq = 4;
+  repeated Source sources = 5;
+}
+
+// Order is how search results are sorted.
+enum Order {
+  // Exact id or alias matches first, then the newest.
+  ORDER_UNSPECIFIED = 0;
+  // Last modified first.
+  ORDER_MODIFIED = 1;
+  // Highest CVSS score first, unscored last.
+  ORDER_SCORE = 2;
+  // Highest EPSS first, unscored last.
+  ORDER_EPSS = 3;
+  // Last published first.
+  ORDER_PUBLISHED = 4;
+}
+
+message SearchAdvisoriesRequest {
+  // Words that must all appear in the id, aliases, summary or package names, ignoring
+  // case. An id or alias such as "CVE-2024-1086" or "GO-2025-4272" matches it exactly.
+  string query = 1;
+  // Only advisories of this ecosystem, such as "Go", "crates.io" or "Linux".
+  string ecosystem = 2;
+  // Only advisories that name this package exactly.
+  string package = 3;
+  // Only this severity and above; unknown is below low.
+  Severity severity_min = 4;
+  // Only advisories whose CVE is in CISA's KEV catalog.
+  bool kev_only = 5;
+  // Also withdrawn advisories.
+  bool include_withdrawn = 6;
+  Order order = 7;
+  // At most this many, 1 to 200; 0 means 50.
+  int32 page_size = 8;
+  // The next_page_token of the answer before.
+  string page_token = 9;
+  // Only advisories with an EPSS score at least this, 0 to 1.
+  double epss_min = 10;
+}
+
+// Advisory is one advisory as a search lists it.
+message Advisory {
+  // The OSV id, such as "GO-2025-4272", "RUSTSEC-2024-0001" or "CVE-2024-1086".
+  string id = 1;
+  // Other ids of the same issue (CVE, GHSA).
+  repeated string aliases = 2;
+  // The CVE id among the id and aliases; empty when there is none.
+  string cve = 3;
+  string summary = 4;
+  Severity severity = 5;
+  // The CVSS base score, 0 to 10; absent when unknown.
+  optional double score = 6;
+  // The CVSS vector the feed gives; empty when none.
+  string vector = 7;
+  google.protobuf.Timestamp published = 8;
+  google.protobuf.Timestamp modified = 9;
+  // Set when the advisory was withdrawn.
+  google.protobuf.Timestamp withdrawn = 10;
+  // Whether its CVE is in CISA's KEV catalog.
+  bool kev = 11;
+  // The chance its CVE is exploited in the next 30 days, 0 to 1; absent when unscored.
+  optional double epss = 12;
+  // Its EPSS rank among all scored CVEs, 0 to 1; absent when unscored.
+  optional double epss_percentile = 13;
+  repeated string ecosystems = 14;
+  repeated string packages = 15;
+  repeated string cwes = 16;
+  // The feed it came from, such as "osv:Go".
+  string feed = 17;
+}
+
+// Facet is how many results have one value of a field.
+message Facet {
+  string value = 1;
+  int64 count = 2;
+}
+
+message SearchAdvisoriesResponse {
+  repeated Advisory advisories = 1;
+  // All results, over every page.
+  int64 total = 2;
+  // Pass it as page_token for the next page; empty on the last.
+  string next_page_token = 3;
+  // Results per ecosystem and per severity (critical, high, medium, low, none, unknown;
+  // every key present), with every filter applied; and how many are in KEV.
+  repeated Facet ecosystems = 4;
+  repeated Facet severities = 5;
+  int64 kev = 6;
+  // The lake manifest the answer was read from.
+  int64 manifest_seq = 7;
+}
+
+message GetAdvisoryRequest {
+  // An id or an alias.
+  string id = 1;
+}
+
+// Event is one point of an affected range.
+message Event {
+  // introduced, fixed, last_affected or limit.
+  string kind = 1;
+  // A version, a commit id, or "0" for the beginning of history.
+  string value = 2;
+}
+
+// Range is one affected range.
+message Range {
+  // GIT, SEMVER or ECOSYSTEM.
+  string type = 1;
+  // The repository URL of a GIT range.
+  string repo = 2;
+  repeated Event events = 3;
+}
+
+// Affected is one affected package.
+message Affected {
+  // Empty for a bare GIT range.
+  string ecosystem = 1;
+  string package = 2;
+  string purl = 3;
+  repeated Range ranges = 4;
+  // Affected versions listed by name.
+  repeated string versions = 5;
+}
+
+message Reference {
+  // ADVISORY, ARTICLE, FIX, PACKAGE, REPORT, WEB and the other OSV types.
+  string type = 1;
+  string url = 2;
+  // The commit id a fix link names; empty when none.
+  string commit = 3;
+}
+
+// Kev is a CVE's entry in CISA's KEV catalog.
+message Kev {
+  string vendor = 1;
+  string product = 2;
+  string name = 3;
+  string description = 4;
+  string required_action = 5;
+  // YYYY-MM-DD.
+  string date_added = 6;
+  // YYYY-MM-DD.
+  string due_date = 7;
+  // Known when it is used in ransomware campaigns, else Unknown.
+  string ransomware = 8;
+}
+
+// CommitInLake is a commit an advisory names (a fix, or a range event) that a lake
+// repository holds.
+message CommitInLake {
+  string repo = 1;
+  // The full commit id.
+  string commit = 2;
+  // fix (a reference), introduced, fixed or last_affected (a GIT range).
+  string role = 3;
+}
+
+message GetAdvisoryResponse {
+  Advisory advisory = 1;
+  // The long description, Markdown.
+  string details = 2;
+  repeated Affected affected = 3;
+  repeated Reference references = 4;
+  // Ids of related issues.
+  repeated string related = 5;
+  // Set when its CVE is in KEV.
+  Kev kev_entry = 6;
+  repeated CommitInLake commits = 7;
+}
