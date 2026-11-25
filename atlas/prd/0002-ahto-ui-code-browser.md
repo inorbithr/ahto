@@ -3590,3 +3590,14 @@ move into Settings.
       - "go" gave 2 of 3, "go ex" gave 1, a nonsense word gave none, and clearing the search brought all 5 back;
       - Needs attention sent `state=needs_attention`, In sync sent `state=ok`, and name and size sorting sent `order_by`.
     - Screenshots at 1440 and 390, dark and light, showed no page errors and no emails.
+- 2026-11-25, chunk 65 (owner, on the demo's file history: "Failed to fetch dynamically imported module …code-history-CMQMA_38.js"). A tab opened before a deploy asked for a chunk the deploy had removed. Study 0011 has the cause and the evidence.
+  - **Reload into the new build.** `ui/app/src/new-build.ts`:
+    - `isStaleBuild(err)` recognises the error.
+    - `reloadForNewBuild()` reloads at most once a minute, using sessionStorage `ahto:new-build-reload`, so a server that is down does not loop.
+    - `main.tsx` calls it on Vite's `vite:preloadError`. The hash route is kept.
+  - **When it cannot reload,** `PageBoundary` in parts.tsx shows "ahto was updated" and a Reload button instead of the raw error.
+  - **Tested.**
+    - tsc 0; 251/251 UI tests, 3 new (test/new-build.test.ts).
+    - A production build served locally, with a simulated deploy under an open tab (chunks renamed, old ones gone), then the history route:
+      - main 718dbb1 showed the owner's error;
+      - with the fix the tab reloaded once, into the new build, on the same route, with no page errors.
