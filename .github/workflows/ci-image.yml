@@ -1,0 +1,70 @@
+# Builds the image the CI job runs in (ci/Dockerfile) and pushes it to
+# ghcr.io/<owner>/<repo>/ci as :main and :sha-<commit>. It rebuilds when the tools, the
+# modules or the image change, and weekly, so the warm caches stay near main and a CI run's
+# cache delta stays small (ci/cache-delta.sh).
+# Actions are pinned to commits (tags read 2026-11-26).
+name: ci-image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ci/Dockerfile
+      - ci/cache-delta.sh
+      - .dockerignore
+      - go.mod
+      - go.sum
+      - mise.toml
+      - mise.lock
+      - .golangci.yml
+      - .github/workflows/ci-image.yml
+  schedule:
+    - cron: "17 3 * * 1" # Mondays 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ci-image
+  cancel-in-progress: true
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    # The last layer runs the whole check gate cold, DuckDB's cgo build included.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the mtime step and gitleaks read the history
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # ghcr wants a lowercase repository name; the short commit names the :sha- tag.
+      - id: name
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          echo "image=ghcr.io/${REPO,,}/ci" >>"$GITHUB_OUTPUT"
+          echo "short=${GITHUB_SHA::7}" >>"$GITHUB_OUTPUT"
+      # zstd layers pull and unpack faster than gzip. The registry cache keeps every layer
+      # (mode=max), so a change to the source does not install the tools again.
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ci/Dockerfile
+          platforms: linux/amd64
+          tags: |
+            ${{ steps.name.outputs.image }}:main
+            ${{ steps.name.outputs.image }}:sha-${{ steps.name.outputs.short }}
+          outputs: type=registry,compression=zstd,force-compression=true,oci-mediatypes=true
+          cache-from: type=registry,ref=${{ steps.name.outputs.image }}:buildcache
+          cache-to: type=registry,ref=${{ steps.name.outputs.image }}:buildcache,mode=max,oci-mediatypes=true,image-manifest=true
+          secrets: |
+            github_token=${{ secrets.GITHUB_TOKEN }}

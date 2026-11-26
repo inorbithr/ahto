@@ -1,0 +1,243 @@
+package check
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/0x19/ahto/src/cas"
+	"github.com/0x19/ahto/src/git/gittest"
+)
+
+// fixture is a repository with a.go, b.txt and docs/x.md committed, a checks file and a
+// store outside the work tree.
+func fixture(t *testing.T, checks string) (*Repo, *File) {
+	t.Helper()
+	dir := gittest.Init(t)
+	gittest.Commit(t, dir, "a.go", "package a\n", "a")
+	gittest.Commit(t, dir, "b.txt", "b\n", "b")
+	gittest.Commit(t, dir, "docs/x.md", "# x\n", "docs")
+	p := filepath.Join(t.TempDir(), "checks.json")
+	if err := os.WriteFile(p, []byte(checks), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := cas.Open(t.TempDir(), cas.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Repo{Dir: dir, Store: st}, f
+}
+
+const basic = `{
+  "groups": {"code": [".", ":!docs"]},
+  "checks": [
+    {"name": "code", "run": "echo ran-code >> ../log", "inputs": ["@code"], "needs": ["go"]},
+    {"name": "docs", "run": "echo ran-docs >> ../log", "inputs": ["docs"]},
+    {"name": "bad", "run": "echo broken; exit 3", "inputs": ["b.txt"], "needs": ["lint"]}
+  ]
+}`
+
+func run(t *testing.T, r *Repo, f *File, names ...string) map[string]Result {
+	t.Helper()
+	checks, err := f.Select(names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	res, err := r.Run(t.Context(), f, checks, 4, &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := map[string]Result{}
+	for _, x := range res {
+		m[x.Name] = x
+	}
+	return m
+}
+
+func write(t *testing.T, r *Repo, name, s string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(r.Dir, name), []byte(s), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLoadRejects(t *testing.T) {
+	for name, body := range map[string]string{
+		"unknown field": `{"checks":[{"name":"a","run":"x","inputs":["."],"bogus":1}]}`,
+		"no run":        `{"checks":[{"name":"a","inputs":["."]}]}`,
+		"duplicate":     `{"checks":[{"name":"a","run":"x","inputs":["."]},{"name":"a","run":"y","inputs":["."]}]}`,
+		"no inputs":     `{"checks":[{"name":"a","run":"x"}]}`,
+		"bad salt":      `{"checks":[{"name":"a","run":"x","inputs":["."],"salt":"hourly"}]}`,
+		"no group":      `{"checks":[{"name":"a","run":"x","inputs":["@nope"]}]}`,
+		"bad after":     `{"checks":[{"name":"a","run":"x","inputs":["."],"after":["b"]}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "c.json")
+			if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Load(p); err == nil {
+				t.Fatal("Load accepted it")
+			}
+		})
+	}
+}
+
+// One flow over the life of a verdict: a pass is stored and reused, a failure is not,
+// an edit to an input misses only the checks that read it, and an uncommitted edit
+// runs the check without storing it.
+func TestRunCachesPasses(t *testing.T) {
+	r, f := fixture(t, basic)
+
+	got := run(t, r, f)
+	if got["code"].Outcome != "pass" || !got["code"].Stored || got["docs"].Outcome != "pass" {
+		t.Fatalf("first run: %+v", got)
+	}
+	if got["bad"].Outcome != "fail" || got["bad"].Stored {
+		t.Fatalf("a failure: %+v", got["bad"])
+	}
+
+	got = run(t, r, f)
+	if got["code"].Outcome != "cached" || got["docs"].Outcome != "cached" || got["bad"].Outcome != "fail" {
+		t.Fatalf("second run: %+v", got)
+	}
+
+	gittest.Commit(t, r.Dir, "docs/x.md", "# changed\n", "docs again")
+	got = run(t, r, f)
+	if got["code"].Outcome != "cached" || got["docs"].Outcome != "pass" {
+		t.Fatalf("after a docs commit: %+v", got)
+	}
+
+	write(t, r, "a.go", "package a // dirty\n")
+	got = run(t, r, f, "code")
+	if got["code"].Outcome != "pass" || got["code"].Stored {
+		t.Fatalf("dirty input: %+v", got["code"])
+	}
+	gittest.Git(t, r.Dir, "checkout", "--", "a.go")
+	if got = run(t, r, f, "code"); got["code"].Outcome != "cached" {
+		t.Fatalf("clean again: %+v", got["code"])
+	}
+
+	// An untracked file inside the inputs also makes the check dirty.
+	write(t, r, "new.go", "package a\n")
+	st, err := r.State(t.Context(), f, f.Checks[0])
+	if err != nil || st.Clean || st.Hit != nil {
+		t.Fatalf("untracked input: %+v %v", st, err)
+	}
+
+	log, _ := os.ReadFile(filepath.Join(filepath.Dir(r.Dir), "log"))
+	if n := strings.Count(string(log), "ran-code"); n != 2 {
+		t.Fatalf("code ran %d times, want 2:\n%s", n, log)
+	}
+}
+
+func TestKeyChangesWithCommandAndSalt(t *testing.T) {
+	r, f := fixture(t, basic)
+	ctx := t.Context()
+	key := func(c Check) string {
+		st, err := r.State(ctx, f, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Key
+	}
+	c := f.Checks[1]
+	base := key(c)
+	if key(c) != base {
+		t.Fatal("the key is not stable")
+	}
+	changed := c
+	changed.Run += " -v"
+	if key(changed) == base {
+		t.Fatal("a new command kept the key")
+	}
+
+	day := time.Date(2026, 11, 26, 23, 0, 0, 0, time.UTC)
+	r.Now = func() time.Time { return day }
+	daily := c
+	daily.Salt = "daily"
+	today := key(daily)
+	r.Now = func() time.Time { return day.Add(2 * time.Hour) }
+	if key(daily) == today {
+		t.Fatal("a daily check kept its key the next day")
+	}
+
+	commit := c
+	commit.Salt = "commit"
+	before := key(commit)
+	gittest.Commit(t, r.Dir, "b.txt", "b2\n", "b2")
+	if key(commit) == before {
+		t.Fatal("a commit-salted check kept its key on a new commit")
+	}
+	r.Now = nil
+}
+
+func TestAfterOrders(t *testing.T) {
+	r, f := fixture(t, `{"checks":[
+	  {"name":"second","run":"sleep 0.2; echo second >> ../order","inputs":["a.go"],"after":["first"]},
+	  {"name":"first","run":"sleep 0.4; echo first >> ../order","inputs":["b.txt"]}
+	]}`)
+	run(t, r, f)
+	b, _ := os.ReadFile(filepath.Join(filepath.Dir(r.Dir), "order"))
+	if string(b) != "first\nsecond\n" {
+		t.Fatalf("order %q", b)
+	}
+	// A check whose After is cached does not wait for it.
+	gittest.Commit(t, r.Dir, "a.go", "package a // 2\n", "a2")
+	if got := run(t, r, f); got["first"].Outcome != "cached" || got["second"].Outcome != "pass" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestPlanOutput(t *testing.T) {
+	r, f := fixture(t, basic)
+	run(t, r, f, "code")
+	p, err := r.Plan(t.Context(), f, f.Checks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "misses=docs bad\nneeds=lint\nneed_go=false\nneed_lint=true\n"
+	if got := p.GitHubOutput(f); got != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestMtimeSetsCommitTimes(t *testing.T) {
+	r, _ := fixture(t, basic)
+	p := filepath.Join(r.Dir, "a.go")
+	now := time.Now()
+	if err := os.Chtimes(p, now, now); err != nil {
+		t.Fatal(err)
+	}
+	n, err := r.Mtime(t.Context())
+	if err != nil || n != 3 {
+		t.Fatalf("Mtime = %d, %v", n, err)
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// gittest commits at a fixed date.
+	if want := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC); !fi.ModTime().Equal(want) {
+		t.Fatalf("mtime %s, want %s", fi.ModTime().UTC(), want)
+	}
+}
+
+func TestMainHelpAndErrors(t *testing.T) {
+	var out, errOut bytes.Buffer
+	if code := Main(context.Background(), nil, &out, &errOut); code != 0 || !strings.Contains(out.String(), "ahto check run") {
+		t.Fatalf("help: %d %q", code, out.String())
+	}
+	if code := Main(context.Background(), []string{"nope"}, &out, &errOut); code == 0 {
+		t.Fatal("an unknown subcommand passed")
+	}
+}

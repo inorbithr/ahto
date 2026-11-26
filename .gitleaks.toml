@@ -8,3 +8,9 @@ useDefault = true
 [[allowlists]]
 description = "the gitignored .env of the local compose servers"
 paths = ['''^\.env$''']
+
+# .cache holds build output and `ahto check`'s verdicts, whose "key" field is a SHA-256
+# the generic-api-key rule takes for a secret. It is in .gitignore too.
+[[allowlists]]
+description = "the gitignored .cache of builds and ahto check verdicts"
+paths = ['''^\.cache/''']

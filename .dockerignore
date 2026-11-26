@@ -1,0 +1,17 @@
+# The build context of ci/Dockerfile is the repository root, .git included (the mtime
+# step and gitleaks read the history). These stay out: what .gitignore ignores, that is
+# build output, installed packages, editor state and local secrets.
+.env
+.env.*
+!.env.example
+local.yaml
+coverage.out
+**/.DS_Store
+/ahto
+dist/
+ui/app/dist/
+**/node_modules/
+**/*.tsbuildinfo
+.idea/
+.claude/settings.local.json
+.inorbit/project.toml

@@ -13,14 +13,18 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"strings"
+	"syscall"
 
+	"github.com/0x19/ahto/src/check"
 	"github.com/0x19/ahto/src/filelist"
 	"github.com/0x19/ahto/src/lake/lakedir"
 	"github.com/0x19/ahto/src/records"
@@ -40,6 +44,14 @@ func main() {
 	// listing reaches.
 	debug.SetGCPercent(-1)
 	debug.SetMemoryLimit(512 << 20)
+	// `ahto check` needs no DuckDB, so CI runs it from this binary without building the
+	// engine (src/check).
+	if len(os.Args) > 1 && os.Args[1] == "check" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		code := check.Main(ctx, os.Args[2:], os.Stdout, os.Stderr)
+		stop()
+		os.Exit(code)
+	}
 	if req, ok := parse(os.Args[1:], os.Environ()); ok {
 		if done, err := answer(req); done {
 			if err != nil {

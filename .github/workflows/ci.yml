@@ -1,4 +1,7 @@
-# Runs the same gates as `mise run ci` on every push to main and every pull request.
+# Runs the gates of `mise run ci` on every push to main and every pull request, through
+# `ahto check` (src/check, ci/checks.json): a check whose inputs are the same as at its
+# last pass is skipped, so a change to the docs or the UI runs no Go check at all, and a
+# Go change reruns only the checks that read Go. Verdicts live in .cache/ahto-check.
 # Actions are pinned to commits (tags read 2026-11-23).
 name: ci
 
@@ -22,19 +25,33 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # gitleaks reads the history
+          fetch-depth: 0 # gitleaks and `ahto check mtime` read the history
           persist-credentials: false
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
-      # Modules, Go's build cache and golangci-lint's cache, so a warm run does not
-      # compile DuckDB again. Restored here and saved below even when a gate fails: a
-      # plain actions/cache saves only after a green job, so a red main never warmed it
-      # and golangci-lint kept timing out loading packages (runs of 2026-11-25).
-      # A cache key is written once and never replaced, so the key ends in the commit:
-      # each run saves what it built, and the next restores the newest entry by prefix.
-      # With a key of go.sum and mise.toml alone the save was skipped on every exact hit,
-      # and the cache stayed as first written on 2026-11-25 (fixed 2026-11-26). Only a
-      # rerun of the same commit hits exactly, and then there is nothing new to save.
+      # The verdicts: one small file per passed check key. Saved by commit like the Go
+      # cache below, so the next run restores the newest by prefix.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/ahto-check
+          key: ahto-check-${{ github.sha }}
+          restore-keys: ahto-check-
+      # The front of ahto links only the standard library and ahto's small packages, so it
+      # builds in seconds with no module download and no cgo. `check mtime` sets each
+      # tracked file to its last commit's time, so Go's test cache, which keys the files a
+      # test opens by size and mtime, hits across runs. `check plan` says which checks will
+      # run and which caches they need.
+      - id: plan
+        run: |
+          CGO_ENABLED=0 mise exec -- go build -o .cache/bin/ahto ./entrypoint
+          .cache/bin/ahto check mtime
+          .cache/bin/ahto check plan
+      # Modules, Go's build cache and golangci-lint's cache, restored only when a check
+      # that will run needs them (two minutes of download a fully cached run skips).
+      # Saved below even when a gate fails: a plain actions/cache saves only after a green
+      # job, so a red main never warmed it (runs of 2026-11-25). A key is written once, so
+      # it ends in the commit; the next run restores the newest entry by prefix.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.plan.outputs.need_go == 'true'
         id: cache
         with:
           path: |
@@ -47,13 +64,20 @@ jobs:
             go-${{ runner.os }}-
       # Compile every package once, both builds, before vet, lint and test start at the
       # same time and each compile DuckDB's cgo code on their own.
-      - run: mise exec -- go build ./... && mise exec -- go build -tags duckdb_arrow ./...
-      - run: mise run ci
+      - if: steps.plan.outputs.need_go == 'true'
+        run: mise exec -- go build ./... && mise exec -- go build -tags duckdb_arrow ./...
+      # The gate and the release build of `mise run ci` (the build is the check "build").
+      - run: .cache/bin/ahto check run
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: always() && steps.cache.outputs.cache-hit != 'true'
+        if: always() && steps.plan.outputs.need_go == 'true' && steps.cache.outputs.cache-hit != 'true'
         with:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
             ~/.cache/golangci-lint
           key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'mise.toml') }}-${{ github.sha }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always()
+        with:
+          path: .cache/ahto-check
+          key: ahto-check-${{ github.sha }}

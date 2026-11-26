@@ -1,0 +1,116 @@
+---
+kind: rfc
+number: 15
+title: "ahto check: cached CI verdicts, warm caches and a CI image"
+status: accepted
+date: 2026-11-26
+public: false
+summary: "`ahto check` keys each CI check on the git index entries of the files it reads plus its command, tools and salt, stores passes in the local content-addressed store, and CI restores those verdicts, Go's caches only when a check that runs needs them, and later a prebuilt image with warm caches."
+---
+
+## Asked
+
+Owner, 2026-11-26: CI takes about 10 minutes ("still slow as shit"). Build the `ahto check`
+that study 0018 proposed, add more layers of cache (Go caches, a Docker base image, cache
+whatever can be cached), and use ahto itself to speed CI up.
+
+## Found (CI run of 2026-11-26, 10 min 16 s)
+
+| Step | Time |
+|---|---|
+| Restore the Go cache (about 1 GB) | 2 min 10 s |
+| `mise run ci` | 6 min 15 s |
+| Save the Go cache | 1 min 8 s |
+
+Inside `mise run ci`: test 361 s, test:plain 271 s, lint 99 s, test:noir 97 s, vuln 67 s,
+mod:verify 64 s, running side by side. Study 0018 found that 82% of package checks over the
+last 60 main commits had unchanged inputs, and that every test reran because the test tasks
+passed `-count=1` and `-shuffle=on`, which turn Go's test cache off.
+
+## Decided
+
+1. **`ahto check` (src/check).** `ci/checks.json` lists each check: a name, the command
+   (`mise run <task>`), the inputs as git pathspecs (named groups such as `@go` reuse a
+   list), the caches it needs (`go`, `lint`), an optional `after` order and an optional
+   salt (`daily` for vuln, whose database changes without a commit; `commit` for the
+   secrets scan, which reads the history).
+2. **The key** is the SHA-256 of the check's definition, the platform and the salt, then
+   `git ls-files -s` over its inputs: blob ids straight from the index, so a key costs
+   milliseconds and needs no file reads. Tool versions are in the key through `mise.toml`
+   and `mise.lock`, which are inputs of every Go check.
+3. **Only passes are stored**, in the content-addressed store of RFC 0013 (`src/cas`,
+   default `.cache/ahto-check`, 64 MiB cap). A check whose inputs have uncommitted or
+   untracked changes runs and stores nothing, so a local verdict never covers code that
+   is not committed.
+4. **The front answers it.** `ahto check` is dispatched in `entrypoint/main.go` before
+   anything else. The front links only the standard library and small ahto packages, so
+   CI builds it in about 4 s with no module download and no cgo (measured with an empty
+   module cache and `GOPROXY=off`). `ahto check` in the engine (cli/check.go) is the same
+   code.
+5. **Go's test cache works again.** `-count=1` and `-shuffle=on` left `test`, `test:plain`
+   and `test:noir`; `test:fresh` keeps them for a run that must not use the cache. Go keys
+   a file a test opens by its size and mtime, and a fresh checkout gives every file the
+   checkout time, so `ahto check mtime` sets each tracked file to its last commit's time
+   first.
+6. **CI (.github/workflows/ci.yml):** restore the verdicts (key `ahto-check-<sha>`, newest
+   by prefix), build the front, `check mtime`, `check plan` (writes `need_go` and
+   `need_lint` to the step outputs), restore Go's caches only when a check that runs needs
+   them, `ahto check run`, save both caches even when a check fails. The release build
+   (`scripts/build.sh`) is the check `build`, so it is cached too. Pull request caches
+   are scoped to their branch by GitHub, so a PR never writes a verdict main reads.
+7. **CI image (ci/Dockerfile, .github/workflows/ci-image.yml):** Ubuntu 24.04 by digest,
+   mise and every tool of mise.toml, and Go's module, build and lint caches warmed at the
+   commit it was built from, pushed to the repository's GitHub container registry on
+   changes to tools or modules and weekly. A job in it saves only the cache entries the
+   image lacks (`ci/cache-delta.sh`), so the per-run save is small. ci.yml moves into the
+   image once the first image is published; until then it runs on the plain runner.
+
+## Proof (2026-11-26, on the Mac, a clone of main plus this change)
+
+| Run | What changed | Result | Time |
+|---|---|---|---|
+| 1 | Go and CI files since the last verdicts | 3 cached, 13 passed, 0 failed | 4 min 51 s |
+| 2 | nothing | 16 cached, 0 passed, 0 failed | 0.36 s |
+
+- **Run 1:** `check mtime` set the times of 741 files in 0.63 s. The time is almost all
+  `src/source`: 272 s under `test` and 231 s under `test:plain`, run side by side. The
+  next largest is `cli` at 52 s.
+- **What a run skips:** a docs or UI commit runs no Go check at all, because their inputs
+  are not in `@go`. Before this change, every push took 10 minutes.
+- **Two failures in an earlier trial were the machine:**
+  - The `src/source` git fixtures failed while the Mac's disk was filling up. Both tests
+    pass when run side by side.
+  - gitleaks flagged the verdict files themselves, because a verdict's `key` field is a
+    SHA-256. `.gitleaks.toml` now skips the gitignored `.cache/`.
+
+**The CI image, built locally on arm64:**
+
+- **Size:** 9.43 GB unpacked, 1.93 GB compressed. Inside it: Go's build cache 3.7 GB,
+  modules 2.2 GB, mise tools 449 MB.
+- **Build time:** about 18 minutes cold, mostly warming the caches.
+- **Speed:** `mise run ci` from a clean clone inside it passed in 358 s with no cache
+  download. The plain runner spent 2 min 10 s restoring caches and 1 min 8 s saving them
+  around its 6 min 15 s run.
+- **Delta:** the run left 1.2 GB of Go cache to save. It is that large because the image
+  did not yet hold the race test builds; `--continue-on-error` in the warm step fixes that
+  on the next build.
+- `ci/cache-delta.sh` was tested with macOS and GNU tools.
+
+## Not built yet
+
+- Splitting `src/source`'s tests. They are 4 to 5 of the 5 minutes of a Go change and the
+  next target.
+- The job in the CI image (needs the first published image). The recipe:
+  - Run in `ghcr.io/<repository>/ci:main` with `packages: read`.
+  - Drop mise-action, the `~/go` cache and the warm `go build` step.
+  - Restore `/opt/ci/stage` by `go.sum`, `mise.toml` and the commit. Copy it in with
+    `ci/cache-delta.sh restore`, and save only the new files with `cache-delta.sh save`.
+- Two duplicates found on the way:
+  - `scripts/deploy.sh` repeats the two `go build` lines of `scripts/build.sh`.
+  - ci.yml's warm `go build` step overlaps the image's warm-up. It goes when the job
+    moves into the image.
+- Per-package keys inside a check (study 0018's 82% figure is per package; today a Go
+  change reruns the whole `test` task, though Go's restored test cache skips the
+  unchanged packages inside it).
+- `ahto cas gocacheprog` (RFC 0013) as Go's cache in CI, and sharing verdicts between
+  members over P2P.

@@ -1,0 +1,34 @@
+{
+  "groups": {
+    "go": [
+      ".",
+      ":(exclude)ui",
+      ":(exclude)atlas",
+      ":(exclude)docs",
+      ":(exclude).inorbit",
+      ":(exclude).claude",
+      ":(exclude).github",
+      ":(exclude)ci",
+      ":(exclude,glob)*.md"
+    ],
+    "proto": ["proto", "src/pb", "mise.toml", "mise.lock"]
+  },
+  "checks": [
+    {"name": "fmt:check", "run": "mise run fmt:check", "inputs": ["@go"]},
+    {"name": "tidy:check", "run": "mise run tidy:check", "inputs": ["@go"], "needs": ["go"]},
+    {"name": "mod:verify", "run": "mise run mod:verify", "inputs": ["go.mod", "go.sum", "mise.toml", "mise.lock"], "needs": ["go"]},
+    {"name": "proto:lint", "run": "mise run proto:lint", "inputs": ["@proto"]},
+    {"name": "proto:check", "run": "mise run proto:check", "inputs": ["@proto"]},
+    {"name": "vet", "run": "mise run vet", "inputs": ["@go"], "needs": ["go"]},
+    {"name": "vet:plain", "run": "mise run vet:plain", "inputs": ["@go"], "needs": ["go"]},
+    {"name": "lint", "run": "mise run lint", "inputs": ["@go"], "needs": ["go", "lint"]},
+    {"name": "lint:plain", "run": "mise run lint:plain", "inputs": ["@go"], "needs": ["go", "lint"], "after": ["lint"]},
+    {"name": "lint:noir", "run": "mise run lint:noir", "inputs": ["@go"], "needs": ["go", "lint"], "after": ["lint", "lint:plain"]},
+    {"name": "test", "run": "mise run test", "inputs": ["@go"], "needs": ["go"]},
+    {"name": "test:plain", "run": "mise run test:plain", "inputs": ["@go"], "needs": ["go"]},
+    {"name": "test:noir", "run": "mise run test:noir", "inputs": ["@go"], "needs": ["go"]},
+    {"name": "vuln", "run": "mise run vuln", "inputs": ["@go"], "needs": ["go"], "salt": "daily"},
+    {"name": "build", "run": "scripts/build.sh", "inputs": ["@go"], "needs": ["go"]},
+    {"name": "secrets","run": "mise run secrets", "inputs": ["."], "salt": "commit"}
+  ]
+}
