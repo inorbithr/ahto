@@ -15,14 +15,23 @@ import (
 // templateVar matches a variable of a google.api.http path, "{name}" or "{name=shelves/*}".
 var templateVar = regexp.MustCompile(`\{([^}=]+)(=[^}]*)?\}`)
 
+// restPrefix is the path the REST surface is mounted at, without the trailing "/".
+func (g *Gateway) restPrefix() string {
+	at, _ := g.mounted(SurfaceREST)
+	return strings.TrimSuffix(at, "/")
+}
+
+// restPath is the OpenAPI path of a route: the prefix, then the template with each
+// variable as "{name}".
+func restPath(prefix string, b transcode.Binding) string {
+	return prefix + templateVar.ReplaceAllString(b.Template.String(), "{$1}")
+}
+
 // OpenAPI returns the OpenAPI 3.1 document of the REST surface: one operation per
 // google.api.http route of the catalog, with the same JSON Schemas the MCP tools use.
 // Paths carry the prefix the REST surface is mounted at.
 func (g *Gateway) OpenAPI() map[string]any {
-	prefix := ""
-	if at, ok := g.mounted(SurfaceREST); ok {
-		prefix = strings.TrimSuffix(at, "/")
-	}
+	prefix := g.restPrefix()
 	problem := map[string]any{"$ref": "#/components/schemas/Problem"}
 	failed := map[string]any{
 		"description": "the call failed",
@@ -77,7 +86,7 @@ func (g *Gateway) OpenAPI() map[string]any {
 			}
 			op["responses"] = map[string]any{"200": ok, "default": failed}
 
-			path := prefix + templateVar.ReplaceAllString(b.Template.String(), "{$1}")
+			path := restPath(prefix, b)
 			item, _ := paths[path].(map[string]any)
 			if item == nil {
 				item = map[string]any{}
@@ -114,7 +123,13 @@ func (g *Gateway) openapiHandler() http.Handler {
 			writeProblem(w, Problem{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed", Message: "the document takes GET"})
 			return
 		}
-		out, err := json.Marshal(g.OpenAPI())
+		doc := g.OpenAPI()
+		// Behind a proxy that mounts the gateway under a path, a client resolves the
+		// paths against it (atlas/rfc/0012).
+		if p := ForwardedPrefix(r); p != "" {
+			doc["servers"] = []any{map[string]any{"url": p}}
+		}
+		out, err := json.Marshal(doc)
 		if err != nil {
 			writeProblem(w, FromError(err))
 			return

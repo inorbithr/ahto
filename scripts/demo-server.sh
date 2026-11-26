@@ -159,8 +159,12 @@ EOF
 cat >/etc/caddy/Caddyfile <<EOF
 (demo) {
 	encode zstd gzip
+	# The prefix tells ahto where it is mounted, so /api/openapi.json, /api/llms.txt and
+	# /api/agent name paths that resolve here (atlas/rfc/0012).
 	handle_path /api/* {
-		reverse_proxy 127.0.0.1:8080
+		reverse_proxy 127.0.0.1:8080 {
+			header_up X-Forwarded-Prefix /api
+		}
 	}
 	# Hashed chunks never change, so they are cached for good; a missing one is a 404, not
 	# index.html, so an old tab fails cleanly and reloads (deploy.sh keeps old chunks 7 days).

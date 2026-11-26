@@ -26,6 +26,7 @@ description: How and where ahto is deployed - the public demo (demo.ahto.dev) an
   - It installs Caddy and ufw.
   - It creates the `ahto` user and writes `/etc/ahto/ahto.yaml` with `public: true`.
   - ahto listens on 127.0.0.1:8080. Caddy serves the UI and proxies `/api/*` to ahto.
+  - The proxy sends `X-Forwarded-Prefix /api`, so `/api/openapi.json`, `/api/llms.txt` and `/api/agent` give paths that resolve behind Caddy (`atlas/rfc/0012`). `deploy.sh` does not rewrite the Caddyfile: after a change to the Caddy block in `demo-server.sh`, the ahto session applies it on the server by hand (back up `/etc/caddy/Caddyfile`, edit, `caddy validate`, `systemctl reload caddy`, check both sites).
 - The ahto session runs every later deploy from this checkout. It rsyncs the source to `/opt/ahto/src`, builds there, and restarts ahto:
   - `scripts/deploy.sh root@<host>`: source only.
   - `UI=1 scripts/deploy.sh root@<host>`: also ships `ui/app/dist`.

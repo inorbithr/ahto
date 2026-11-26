@@ -69,6 +69,9 @@ func (g *Gateway) Surfaces() []Mounted {
 		NewSurface(SurfaceWS, "/ws", (*Gateway).wsHandler),
 		NewSurface(SurfaceGraphQL, "/graphql", (*Gateway).graphqlHandler),
 		NewSurface(SurfaceMQTT, "/mqtt", (*Gateway).mqttHandler),
+		NewSurface(SurfaceLLMs, "/llms.txt", func(g *Gateway) http.Handler { return g.llmsHandler(false) }),
+		NewSurface(SurfaceLLMsFull, "/llms-full.txt", func(g *Gateway) http.Handler { return g.llmsHandler(true) }),
+		NewSurface(SurfaceAgent, "/agent", (*Gateway).agentHandler),
 		NewSurface(SurfaceREST, "/", (*Gateway).restHandler),
 	}
 	for _, s := range g.opts.Surfaces {

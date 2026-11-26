@@ -22,9 +22,25 @@ Every surface serves the same catalog of rpcs, on the same port.
 | `ws` | `/ws` | WebSocket with JSON frames; many calls on one connection |
 | `graphql` | `/graphql` | GraphQL over POST |
 | `mqtt` | `/mqtt` | MQTT 3.1.1 and 5 over WebSocket; request and reply topics |
+| `llms` | `/llms.txt` | A short Markdown guide for agents: the surfaces, examples, one line per call |
+| `llms-full` | `/llms-full.txt` | The same with each call's comment and fields; `?backend=` keeps one backend |
+| `agent` | `/agent` | The same guide as an HTML page with no JavaScript |
 | `grpc` | any path | gRPC on the same port (HTTP/2, plaintext or TLS) |
 
 Two more paths: `/healthz` says the process is up, and `/readyz` lists the backends.
+
+### Pages for agents
+
+`/llms.txt`, `/llms-full.txt` and `/agent` are built on each request from the live catalog,
+so a denied rpc is on none of them and a moved surface shows its new path. Behind a proxy
+that mounts the gateway under a path, send that path in `X-Forwarded-Prefix` (for example
+`/api`): these pages put it in front of every path, and `/openapi.json` names it in
+`servers`. A prefix that is not one to four plain path segments is ignored.
+
+```sh
+curl 127.0.0.1:8080/llms.txt
+curl '127.0.0.1:8080/llms-full.txt?backend=base'
+```
 
 Each surface can be turned off or moved to another path in the configuration.
 
