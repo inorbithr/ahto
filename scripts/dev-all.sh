@@ -16,7 +16,7 @@ done
 
 bin="${TMPDIR:-/tmp}/ahto-dev-gateway"
 echo "[dev] building the gateway"
-# No DWARF: the link takes half as long (mise.toml, run tasks).
+# No DWARF: the link takes half as long, as with go run (atlas/studies/0019, backlog 0009).
 go build -ldflags=-w -o "$bin" ./entrypoint/engine
 
 gw="" ui=""

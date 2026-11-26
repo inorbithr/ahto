@@ -29,6 +29,12 @@ description: How ahto's GitHub CI is built, why it is slow, and how to read a re
 - **The slowest packages.** cli 80.6 s, src/adapters/parquet 24.8 s, src/advisory 7.1 s.
 - **A red main makes every PR red.** Check main's last run before blaming a PR.
 
+## Local edit loop (measured 2026-11-26)
+
+- Writing DWARF is about half of the engine's link: a real code edit relinks in about 6.7 s with it, 3.1 s without (`atlas/studies/0019-distributed-go-compilation.md`, backlog 0009).
+- `go run` (the `mise run` tasks) and `go test` already link without DWARF. `scripts/build.sh` uses `-s -w`. `scripts/dev-all.sh` uses `-ldflags=-w`. A hand `go build` of the engine should add `-ldflags=-w` unless a debugger needs the binary.
+- `-linkmode=external` does not help. Do not put `-w` in GOFLAGS: an IDE or dlv under the mise env would lose its debug info.
+
 ## `ahto check` (proposed, not built)
 
 - On the last 60 main commits, 82% of package checks had unchanged inputs: the package's folders, the folders it imports, `go.sum` and `mise.toml`. Those checks could reuse the stored verdict.

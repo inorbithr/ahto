@@ -163,9 +163,60 @@ Engine (cgo), n=5, medians with min and max:
 
 ## In ahto
 
-- Nothing built here. Gaps 1, 2, 4 and 5 are on this session's later list; they wait for the
-  result of R&D experiment 0002.
+- Gap 1 (parse a snapshot without its history) is done: commit 3687d35, section below.
+- Gap 2 (a tree index for tags) is done behind a setting: commit 223d5a3 plus a fix, section
+  below.
+- Backlog 0009 (faster link) gave a quick win: `scripts/dev-all.sh` links without DWARF (the
+  `go run` tasks already did), section below.
+- Gaps 4 and 5 (one content-addressed store, peer content fetch) wait for the result of R&D
+  experiment 0002, which the R&D session runs in loopback mode.
 
 ## Follow-up: parse on a shallow snapshot (2026-11-26)
 
 A `--depth 1` crawl parsed 0 blobs: `candidatesQuery` in `src/parse/run.go` read only `file_versions`, which a shallow crawl does not fill. It now also takes the `.go` blobs of `tree_files` (written by Derive for every crawled ref tip) that no `file_versions` row has, so a fully crawled lake gives the same candidates as before. A blob taken from `tree_files` has no scan, so it is never marked generated. Test: `TestRunShallowSnapshot` in `src/parse/run_test.go`.
+
+## Follow-up: tree_files for tags (2026-11-26)
+
+- **Asked.** Gap 2: an analysis pinned to a release tag found no `tree_files` rows, because Derive
+  wrote them for selected refs and the head tree only.
+- **Built (commit 223d5a3, from the R&D session).** A setting `lake.derive.tag_trees` (off by
+  default). When on, Derive also lists the root tree of every tag the crawl did not select,
+  when the lake already has the commit it points at (an annotated tag by its peeled id). A
+  release tag is usually reachable from a branch, so no fetch is needed. Test:
+  `TestTreeFilesOfUnselectedTags` in `src/query/derive_test.go`.
+- **Found in review.** A fork's tag can point at a commit the lake has from another
+  repository, while the fork's own mirror lacks it: the crawl does not fetch an unselected
+  tag. `git ls-tree` then fails with "not a tree object", and that error stopped the whole
+  Derive, on every later sync.
+- **Fixed.** The roots query carries a third column, true when only an unselected tag asked
+  for the root. When `ls-tree` fails on such a root, Derive skips it and goes on; a failure on
+  a selected ref or a head tree still stops Derive, as before. Test:
+  `TestTagTreesSkipCommitMissingFromMirror` (a fork reset behind its source, with a tag on a
+  commit only the source crawl fetched). It fails without the fix and passes with it.
+
+## Follow-up: backlog 0009, a faster link (2026-11-26)
+
+- **Asked.** Backlog 0009: cut the engine's code-edit wall by at least 25% with a binary that
+  behaves the same.
+- **Measured.** One real code edit in `src/parse`, warm cache, n=3 per flag set, load1 10 to 14,
+  engine with `-tags duckdb_arrow`:
+
+  | Link flags | Edit to binary |
+  |---|---|
+  | default (with DWARF) | 6.50 to 6.94 s |
+  | `-w` (no DWARF) | 3.07 to 3.19 s |
+  | `-s -w` | 2.87 to 3.53 s |
+  | `-linkmode=external` | 6.6 to 8.0 s |
+  | `-linkmode=external -w` | 3.1 to 5.3 s |
+
+- **Found.** Writing DWARF is about half the link. The external linker gives no gain. The go
+  command already links without DWARF for `go run` (`cmd/go/internal/run/run.go` sets
+  `OmitDebug`, which `work/gc.go` turns into `-s -w`) and for `go test` when it does not keep
+  the binary (`test/test.go`). So the `mise run` tasks were already on the fast path, and
+  `scripts/build.sh` already used `-s -w`. Only a plain `go build` paid the full link:
+  `scripts/dev-all.sh` and a developer's own builds.
+- **Decided and built.** `scripts/dev-all.sh` builds with `-ldflags=-w`: an edit goes from about
+  6.7 s to 3.1 s there, which passes 0009's bar. Commit 7b9a32b first also added `-w` to the
+  `go run` tasks; that was a no-op and was taken out again the same day. `-w` is not put in
+  `GOFLAGS`, so an IDE or a debugger running under the mise environment keeps its debug info.
+  A developer who builds the engine by hand gets the same gain with `go build -ldflags=-w`.
