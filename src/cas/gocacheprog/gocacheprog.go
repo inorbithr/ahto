@@ -81,8 +81,7 @@ func Serve(ctx context.Context, s *cas.Store, in io.Reader, out io.Writer) (Stat
 	dec := json.NewDecoder(bufio.NewReaderSize(in, 1<<20))
 	var wg sync.WaitGroup
 	var protoErr error
-	closed := false
-	for !closed {
+	for {
 		var rq Request
 		if err := dec.Decode(&rq); err != nil {
 			if !errors.Is(err, io.EOF) {
@@ -101,7 +100,6 @@ func Serve(ctx context.Context, s *cas.Store, in io.Reader, out io.Writer) (Stat
 			wg.Wait()
 			h.releaseAll()
 			send(Response{ID: rq.ID})
-			closed = true
 			break
 		}
 		wg.Add(1)

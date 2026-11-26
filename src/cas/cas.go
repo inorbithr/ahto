@@ -104,7 +104,7 @@ func Open(dir string, o Options) (*Store, error) {
 		o.MaxBytes = DefaultMaxBytes
 	}
 	for _, d := range []string{"cas", "ac", "tmp"} {
-		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o750); err != nil {
 			return nil, fmt.Errorf("cas: %w", err)
 		}
 	}
@@ -120,18 +120,10 @@ func Open(dir string, o Options) (*Store, error) {
 		mod    time.Time
 	}
 	var blobs []blob
-	err := filepath.WalkDir(filepath.Join(dir, "cas"), func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		info, err := d.Info()
-		if err != nil {
-			return nil //nolint:nilerr // vanished while we walked
-		}
-		if name := d.Name(); Valid(name) && filepath.Base(filepath.Dir(p)) == name[:2] {
+	err := eachFile(filepath.Join(dir, "cas"), func(_, name string, info fs.FileInfo) {
+		if Valid(name) {
 			blobs = append(blobs, blob{name, info.Size(), info.ModTime()})
 		}
-		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("cas: %w", err)
@@ -212,7 +204,7 @@ func (s *Store) put(ctx context.Context, r io.Reader, want string, pin bool) (st
 		s.forgetLocked(d) // indexed but gone from disk: write it again
 	}
 	dst := s.blobPath(d)
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
 		return "", n, nil, fmt.Errorf("cas: %w", err)
 	}
 	if err := os.Rename(f.Name(), dst); err != nil {
@@ -370,7 +362,7 @@ func (s *Store) writeFile(path string, data []byte) error {
 		_ = os.Remove(f.Name())
 		return fmt.Errorf("cas: write %s: %w", filepath.Base(path), errors.Join(werr, cerr))
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		_ = os.Remove(f.Name())
 		return fmt.Errorf("cas: %w", err)
 	}
@@ -478,18 +470,40 @@ func (s *Store) evictLocked() {
 
 // dropOrphanBindings removes bindings whose blob is not held, at Open.
 func (s *Store) dropOrphanBindings() {
-	_ = filepath.WalkDir(filepath.Join(s.dir, "ac"), func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil //nolint:nilerr // best effort
-		}
-		b, rerr := os.ReadFile(p)
+	_ = eachFile(filepath.Join(s.dir, "ac"), func(p, _ string, _ fs.FileInfo) {
+		b, rerr := os.ReadFile(p) //nolint:gosec // a path the store built from its own directory listing
 		cur := string(b)
 		_, held := s.index.Peek(cur)
 		if rerr != nil || !Valid(cur) || !held {
 			_ = os.Remove(p)
 		}
-		return nil
 	})
+}
+
+// eachFile calls fn for every regular file in the two-level layout root/ab/<name>. A file
+// or directory that vanishes while it is listed is skipped.
+func eachFile(root string, fn func(path, name string, info fs.FileInfo)) error {
+	shards, err := os.ReadDir(root)
+	if err != nil {
+		return err
+	}
+	for _, sh := range shards {
+		if !sh.IsDir() {
+			continue
+		}
+		ents, err := os.ReadDir(filepath.Join(root, sh.Name()))
+		if err != nil {
+			continue
+		}
+		for _, e := range ents {
+			info, err := e.Info()
+			if err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			fn(filepath.Join(root, sh.Name(), e.Name()), e.Name(), info)
+		}
+	}
+	return nil
 }
 
 // ctxReader stops a long read when ctx is done.
