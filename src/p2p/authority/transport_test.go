@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,22 +28,31 @@ type member struct {
 	tr   *raft.NetworkTransport
 	g    *Group
 	log  *p2p.LogV2
+	le   *Lease
+	off  atomic.Int64 // added to the member's clock
 	once sync.Once
 }
+
+// testL is the lease term in tests.
+const testL = 2 * time.Second
 
 // kill stops the member as a crash would look to its peers.
 func (m *member) kill() {
 	m.once.Do(func() {
+		_ = m.nd.Close()
+		if m.le != nil {
+			m.le.Close()
+		}
 		if m.g != nil {
 			_ = m.g.Close()
 			_ = m.tr.Close()
 		}
-		_ = m.nd.Close()
 	})
 }
 
 // cluster starts n nodes on one list network that admits all of them, and an authority
-// group of the first voters. The rest are admitted peers outside the voter set.
+// group of the first voters, each holding a lease on its own clock. The rest are admitted
+// peers outside the voter set.
 func cluster(tb testing.TB, n, voters int) (p2p.Network, []*member) {
 	tb.Helper()
 	off := false
@@ -102,6 +112,7 @@ func cluster(tb testing.TB, n, voters int) (p2p.Network, []*member) {
 		if m.g, err = Open(tb.TempDir(), conf, m.tr, servers, m.log); err != nil {
 			tb.Fatal(err)
 		}
+		m.le = StartLease(m.g, ly, testL, func() time.Duration { return Boottime() + time.Duration(m.off.Load()) })
 	}
 	return net, ms
 }
@@ -169,8 +180,8 @@ func TestGroupOverLibp2p(t *testing.T) {
 	}
 }
 
-// A peer the gater admits but that is not a voter gets no authority stream: its stream is
-// reset before Raft reads a byte, while a voter's stays open.
+// A peer the gater admits but that is not a voter gets no authority or lease stream: it is
+// reset before Raft or the lease reads a byte, while a voter's stays open.
 func TestNonVoterRefused(t *testing.T) {
 	net, ms := cluster(t, 3, 2)
 	leader(t, ms[:2]...)
@@ -178,8 +189,10 @@ func TestNonVoterRefused(t *testing.T) {
 	if err := talk(ms[1], ms[0], Protocol(net.ID)); !errors.As(err, &timeout) || !timeout.Timeout() {
 		t.Fatalf("a voter's stream: %v, want it open until the deadline", err)
 	}
-	if err := talk(ms[2], ms[0], Protocol(net.ID)); !errors.Is(err, network.ErrReset) {
-		t.Fatalf("a non-voter's stream: %v, want a reset", err)
+	for _, p := range []protocol.ID{Protocol(net.ID), LeaseProtocol(net.ID)} {
+		if err := talk(ms[2], ms[0], p); !errors.Is(err, network.ErrReset) {
+			t.Fatalf("a non-voter's %s stream: %v, want a reset", p, err)
+		}
 	}
 }
 

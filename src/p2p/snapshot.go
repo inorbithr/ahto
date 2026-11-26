@@ -320,6 +320,21 @@ func (l *LogV2) Head() [32]byte {
 	return l.head
 }
 
+// HeadAt is the head after the first n entries, and false when the log is shorter.
+func (l *LogV2) HeadAt(n uint64) (h [32]byte, ok bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	switch {
+	case n > uint64(len(l.raws)):
+		return h, false
+	case n == uint64(len(l.raws)):
+		return l.head, true
+	case n > 0:
+		return sha256.Sum256(l.raws[n-1]), true
+	}
+	return h, true
+}
+
 // Append adds raw when it is the next entry and checks, with the contract of Log.Append:
 // false and no error for one already held, ErrFork for a different signed one at a held
 // index, ErrGap past the next index, ErrBadEntry for one that fails a check. The log keeps
