@@ -32,6 +32,7 @@ import {
   Panel,
   personTone,
   PICKED,
+  PersonName,
   useHoverPanel,
 } from "../parts.tsx";
 import {
@@ -1107,7 +1108,7 @@ export function People({
     <ul className="space-y-1.5 text-[12.5px]">
       {authors.slice(0, max).map((o, i) => (
         <li key={`${o.name}\u0000${i}`} className="flex items-center gap-3">
-          <span className="w-32 min-w-0 shrink-0 truncate">{o.name || "unknown"}</span>
+          <PersonName {...o} at={here.repo} className="w-32 shrink-0" />
           <span className="bg-muted h-1.5 min-w-6 flex-1 overflow-hidden rounded-full">
             <span
               className="bg-primary/70 block h-full"

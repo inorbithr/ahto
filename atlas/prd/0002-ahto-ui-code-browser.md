@@ -3664,3 +3664,18 @@ move into Settings.
     - Headless Chrome, Settings › About:
       - :8095 against the demo API (public): no button, the row reads "Not checked…", no request to `/base/update`, and no `0x19` in the page;
       - :8091 against a private stand-in gateway on :8090 (`public: false`): the button is there, one `/base/update` request, and "Up to date · checked just now".
+- 2026-11-26, chunk 58 (owner, 2026-11-25: "we should be able to click on people and see the people like pointing to their github profile for now", "github gitlab if it's gitlab"; and 2026-11-26, with a screenshot of Home's People list: "so many untagged people what the fuck is going on").
+  - **The fault, in two places.**
+    - Engine: `owners()` in src/query/graph.go picked an author's name and email with `minText`, so an empty name won and the person's row went blank. The ahto agent fixed it in 64ba82f (a blank name or email no longer wins or merges authors). That fix is on main but not yet on demo.ahto.dev, so the demo still serves nameless rows.
+    - UI: `mergePeople` in lake-data.ts joined every author with an empty name into one row, so Home showed one "?" person with 19,699 commits across the lake.
+  - **The fix in the UI.**
+    - `mergePeople` never joins on a blank name; an author with no name joins others only by a real email. It also keeps the first forge profile it sees. `peopleOf` records the repository each person commits to most (`repo`).
+    - `PersonName` in parts.tsx takes `at` (a repository). With it, the name is a button: hover shows a card and a click pins it. The card holds the avatar, the GitHub or GitLab account the engine matched (link, and "bot" for bots) or "No GitHub or GitLab account matched", commits, first and last commit, and two "Ask the lake" questions (`aboutPerson` from search.ts) that open in that person's main repository. An author git recorded without a name reads "no name in git", and the card says why it cannot be asked about by name.
+    - The card is used on Home's People list, the People lens panel, file history and the code view's last-change line. Search matches people by name and by forge login and skips nameless ones.
+  - **Tested.**
+    - tsc 0; 273/273 UI tests. New in test/lake-data.test.ts: nameless authors stay apart and the first profile is kept; `peopleOf` keeps the person's main repository.
+    - Headless Chrome on :8095 against the demo API, at 1440 and 390 in light and dark:
+      - the "?" row is gone: nameless authors are separate rows (the largest has 9,683 commits) and read "no name in git";
+      - Ralf Jung's card shows 9,157 commits from 2015-07-08 to 2026-11-24, and its questions open in rust-lang/rust;
+      - no sideways page scroll, and no email on the page.
+  - **Not verified.** The demo serves few forge profiles today, so a GitHub link was checked only in the unit test. Once 64ba82f is deployed, the nameless rows should take their names; recheck then.

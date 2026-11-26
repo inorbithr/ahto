@@ -16,12 +16,17 @@ import {
 import { syncOf, type RepoSync } from "./sync.ts";
 import { fillMonths, type FileStat, type Month } from "./workbench-data.ts";
 
+/** A forge account the engine matched to an author (GitHub or GitLab), when it found one. */
+export type Profile = { forge: string; login: string; url: string; bot?: boolean };
 export type Person = {
   name: string;
   email: string;
   commits: number;
   first?: number;
   last?: number;
+  profile?: Profile;
+  /** The repository this person commits to most, when they come from several (`peopleOf`). */
+  repo?: string;
 };
 export type Latest = {
   repo: string;
@@ -68,6 +73,7 @@ export const peopleFrom = (r: ListAuthorsResponse): Person[] =>
     commits: Number(o.commits),
     first: o.firstTime ? timestampMs(o.firstTime) : undefined,
     last: o.lastTime ? timestampMs(o.lastTime) : undefined,
+    profile: o.profile?.login ? { forge: o.profile.forge, login: o.profile.login, url: o.profile.url, bot: o.profile.bot } : undefined,
   }));
 
 /** Reads one repository: HEAD, then its months, people, files summary and latest commits together. `load` follows each read. */
@@ -330,12 +336,17 @@ export function busiest(months: Month[]): Month | undefined {
 /** Everyone across the repositories, most commits first. Null when no repository has its people. */
 export function peopleOf(repos: RepoLake[]): Person[] | null {
   if (!repos.some((r) => r.people)) return null;
-  return mergePeople(repos.flatMap((r) => r.people ?? []));
+  // Biggest rows first, so each merged person keeps the repository (and the name) they commit to most.
+  return mergePeople(
+    repos.flatMap((r) => (r.people ?? []).map((p) => ({ ...p, repo: r.repo }))).sort((a, b) => b.commits - a.commits),
+  );
 }
 
 /** One person per email and per name, most commits first. One email is one person; and since the UI shows people
  *  by name only (never an email) and the lake's questions ask by author_name, one name with two emails is one
- *  row too, not two that look the same. The first name seen is the one shown. */
+ *  row too, not two that look the same. The first name seen is the one shown, and the first forge profile seen is
+ *  kept. A blank name joins nobody: authors git recorded with no name stay apart (on the public demo they have
+ *  no email either, so nothing says they are one person). */
 export function mergePeople(people: Person[]): Person[] {
   const groups: Person[] = [];
   const byEmail = new Map<string, Person>();
@@ -346,11 +357,12 @@ export function mergePeople(people: Person[]): Person[] {
     into.last = Math.max(into.last ?? -Infinity, p.last ?? -Infinity);
     if (!Number.isFinite(into.first)) into.first = undefined;
     if (!Number.isFinite(into.last)) into.last = undefined;
+    into.profile ??= p.profile;
   };
   for (const p of people) {
     const email = p.email.trim().toLowerCase();
     const name = p.name.trim().toLowerCase();
-    const one = (email && byEmail.get(email)) || byName.get(name);
+    const one = (email && byEmail.get(email)) || (name ? byName.get(name) : undefined);
     let into: Person;
     if (!one) {
       into = { ...p };
@@ -361,7 +373,7 @@ export function mergePeople(people: Person[]): Person[] {
       // This row joins two people seen apart (one by its email, one by its name): fold the second into the first.
       const two = [
         email ? byEmail.get(email) : undefined,
-        byName.get(name),
+        name ? byName.get(name) : undefined,
       ].find((x) => x && x !== one);
       if (two) {
         add(into, two);
@@ -371,7 +383,7 @@ export function mergePeople(people: Person[]): Person[] {
       }
     }
     if (email) byEmail.set(email, into);
-    byName.set(name, into);
+    if (name) byName.set(name, into);
   }
   return groups.sort(
     (a, b) => b.commits - a.commits || a.name.localeCompare(b.name),
