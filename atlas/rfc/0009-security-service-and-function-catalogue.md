@@ -610,3 +610,36 @@ prototype. Built in steps A to D in the order ahto-ui was given.
   (153 documented, 6,020 in tests). The grade stays E: it comes from the dependency
   advisories, 2 of them critical, which are real. Same commit: answers kept across manifests
   (study 0015).
+- 2026-11-26: built-in Calls on a public gateway; see the section below.
+
+## Addition: built-in Calls on a public gateway (2026-11-26)
+
+Asked (ahto-ui, 2026-11-26): a public gateway should run `FunctionService.Call` for a
+function of kind `builtin` and keep refusing `wasm` and any other kind.
+
+Found: public mode itself never refused Call. The demo refused it through
+`protocol.rpcs.deny` (`function.Call` in `scripts/demo-server.sh`), which drops the rpc
+from every surface for every function, so `denied_rpcs` listed it. The deny list matches
+rpc names only and cannot look at the function a request names. The Arrow route
+`/arrow/fn/v1/<name>` (`Server.Stream`) is not an rpc and already ran built-ins on the demo.
+
+Decided and built:
+- `function.Server.SetPublic`, set from `public` beside `source.Server.SetPublic`
+  (`cli/settings.go`). In public mode `Call` runs a built-in as before and refuses every
+  other kind with `PERMISSION_DENIED` (HTTP 403, the shape of the public-mode refusal of
+  `SyncAdvisories`), before the module is touched. A built-in runs only the server's own
+  queries and answers no email; a wasm module runs code someone added.
+- `function.Call` leaves the demo's deny list, so `denied_rpcs` no longer lists it and
+  stays truthful. No new field: a client reads `GetInfo.public` and `FunctionInfo.kind`
+  and offers Call on a public gateway for `kind == "builtin"` only. An operator who keeps
+  `function.Call` in the deny list still refuses every kind, and `denied_rpcs` says so. The
+  proto comments on `public` and on `Call` say this.
+- Not changed: `ahto function call` runs in its own process outside public mode.
+
+Proof: `TestPublicCall` (`src/function/builtin_test.go`) adds the `todo_count` wasm example
+next to a built-in, turns public mode on and checks that the built-in answers its rows and
+the wasm Call is `PERMISSION_DENIED`, then that the wasm Call runs with public mode off. It
+failed before the change (the wasm Call answered).
+
+Deploy: the demo's `/etc/ahto/ahto.yaml` still holds `function.Call` until
+`scripts/demo-server.sh` runs again or the line is removed there, and the new binary is in.
