@@ -186,9 +186,12 @@ func TestMembers(t *testing.T) {
 	if nb.Log().Fingerprint() != l.Fingerprint() {
 		t.Errorf("fingerprint %s, want %s", nb.Log().Fingerprint(), l.Fingerprint())
 	}
-	if _, err := os.Stat(sb.LogPath(net)); err != nil {
-		t.Errorf("b did not save the log: %v", err)
-	}
+	// B takes entries in memory as they arrive and saves the file after the sync ends,
+	// so the file is awaited too, not read the moment the count matches.
+	eventually(t, "b saves the log", func() bool {
+		on, err := ReadEntries(sb.LogPath(net))
+		return err == nil && uint64(len(on)) == l.Len()
+	})
 
 	// C knows only B; B admits it from the log it fetched.
 	onB := net
