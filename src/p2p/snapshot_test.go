@@ -248,3 +248,26 @@ func TestAuthorizeConcurrent(t *testing.T) {
 		t.Fatal("allowed after revoke")
 	}
 }
+
+// Concurrent Adds must each take the next index: every one succeeds and the chain verifies.
+func TestAddConcurrent(t *testing.T) {
+	f := newV2(t)
+	var wg sync.WaitGroup
+	errs := make([]error, 8)
+	for i := range errs {
+		wg.Go(func() {
+			_, errs[i] = f.log.Add(f.admin, Draft{Kind: KindPerson, F: [][]byte{{byte(i)}, []byte("x")}})
+		})
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "log.v2")
+	if err := f.log.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := LoadLogV2(path, "acme", nil); err != nil || l.Len() != 2+8 {
+		t.Fatalf("the chain does not load: %v", err)
+	}
+}

@@ -303,12 +303,16 @@ func (l *LogV2) Head() [32]byte {
 // index, ErrGap past the next index, ErrBadEntry for one that fails a check. The log keeps
 // raw; the caller must not change it.
 func (l *LogV2) Append(raw []byte) (bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.append(raw)
+}
+
+func (l *LogV2) append(raw []byte) (bool, error) {
 	e, err := ParseV2(raw)
 	if err != nil {
 		return false, fmt.Errorf("%w: %w", ErrBadEntry, err)
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
 	n := uint64(len(l.raws))
 	switch {
 	case e.Index < n:
@@ -346,19 +350,19 @@ func (l *LogV2) take(e EntryV2, h [32]byte) error {
 }
 
 // Add signs d as the next entry with key and appends it, filling index, prev, signer and,
-// when zero, the time.
+// when zero, the time. The lock spans the signing, so concurrent Adds chain one after
+// another, and the log's one digest is never shared.
 func (l *LogV2) Add(key crypto.Signer, d Draft) ([]byte, error) {
-	l.mu.Lock()
-	n, head := uint64(len(l.raws)), l.head
-	l.mu.Unlock()
 	if d.Time == 0 {
 		d.Time = uint64(time.Now().Unix())
 	}
-	raw, err := l.dom.seal(key, n, head, d)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	raw, err := l.dom.seal(key, uint64(len(l.raws)), l.head, d)
 	if err != nil {
 		return nil, err
 	}
-	_, err = l.Append(raw)
+	_, err = l.append(raw)
 	return raw, err
 }
 
