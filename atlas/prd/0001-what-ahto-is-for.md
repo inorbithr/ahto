@@ -39,7 +39,10 @@ scripts that are slow on a large repository and give a coding agent nothing to c
 ## Out of scope
 
 - Hosting other people's code. The public demo is the one hosted instance, in public mode.
-- Authentication on the gateway (the owner's call): it listens on 127.0.0.1 only.
+- Standard sign-in (passwords, accounts at a provider) on the gateway. Until 2026-11-26 there
+  was no authentication at all: the gateway listens on 127.0.0.1 only, and a loopback caller
+  still needs no sign-in. Since 2026-11-26 (the owner's call) members networks get their own
+  key-based identity and sessions, designed in RFC 0014.
 
 ## Success
 
@@ -51,3 +54,6 @@ scripts that are slow on a large repository and give a coding agent nothing to c
 
 - 2026-11-22: project made from the `blank` template by `iohr project init`.
 - 2026-11-26: the stub replaced with what ahto is for, from the README and ahto.dev.
+- 2026-11-26: the owner lifted the earlier no-authentication limit for the P2P path. Members
+  networks get key-based identity (RFC 0014, "completely enterprise", sessions never log
+  out); it is not a standard sign-in, and the local gateway stays without one.
