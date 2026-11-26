@@ -352,8 +352,8 @@ p2p:
   is down, guardians and rehearsal, migrating from v1.
 - `docs/gateway.md`: the identity service and default deny.
 - This RFC gets a "Built" section after each chunk.
-- PRD 0001: its out-of-scope entry for gateway authentication gets a pointer to this RFC
-  when chunk d ships.
+- PRD 0001: done on 2026-11-26. Its out-of-scope entry now names this RFC for members
+  networks and keeps the loopback gateway without sign-in.
 
 ## Chunks, each with its grouped tests
 
