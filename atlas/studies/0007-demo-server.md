@@ -464,6 +464,13 @@ the same way, and could take the serving process with it.
 **ahto.dev.** `mise run check` passed 37 of 37 on ahto-site main (f883255) and its build was
 clean, but the upload to `/srv/ahto-site` was denied to the agent. The owner runs it.
 
+**e235453, the same evening.** ahto-ui asked for the docs inside the app (#21) on the
+demo. `UI=1 scripts/deploy.sh` from a clean clone at e235453, 19:2x UTC. The UI dist was
+grepped first: no `0x19`, company emails, provider names, secrets or real addresses, only
+`git@github.com`, `/Users/you` and an icon path that looks like an address. The live page
+loads the same `index-BsLWRH7L.js` as the build, and `/`, `/docs`, `/llms.txt`,
+`/api/healthz` answer 200 with version e235453.
+
 ## Not done
 
 - A memory limit for `ahto parse` (or a parse in batches) so a full parse of the demo's
