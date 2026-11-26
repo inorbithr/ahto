@@ -18,7 +18,7 @@ import (
 )
 
 // RoleSet is a set of application roles, one bit each. What a bit means is the network's
-// method table (LogV2.Methods), not this code.
+// method table (the methods NewLogV2 takes), not this code.
 type RoleSet uint32
 
 // Grant is what a snapshot says about one peer or credential.
@@ -256,11 +256,8 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 // LogV2 is a network's binary membership log. Appending is serialized; reading the
 // snapshot is not. Entries are kept as the bytes they arrived in.
 type LogV2 struct {
-	// Methods names the roles each method needs, set before the first Append and never
-	// changed; a method it does not name is denied.
-	Methods map[string]RoleSet
-
 	mu      sync.Mutex
+	methods map[string]RoleSet // the roles each method needs; a method it does not name is denied
 	network string
 	dom     *domainV2
 	raws    [][]byte
@@ -270,9 +267,10 @@ type LogV2 struct {
 }
 
 // NewLogV2 is an empty log of network. ca is the tagged CA key the genesis must carry, or
-// nil to take the first genesis's.
-func NewLogV2(network string, ca []byte) *LogV2 {
-	return &LogV2{network: network, dom: newDomainV2(network), st: state{
+// nil to take the first genesis's; methods names the roles each method needs and is never
+// changed after.
+func NewLogV2(network string, ca []byte, methods map[string]RoleSet) *LogV2 {
+	return &LogV2{methods: methods, network: network, dom: newDomainV2(network), st: state{
 		ca: ca, admins: map[string]bool{}, who: map[string]*principal{}, peers: map[peer.ID]*binding{},
 		creds: map[string]*binding{}, idle: map[string]uint64{},
 	}}
@@ -332,7 +330,7 @@ func (l *LogV2) append(raw []byte) (bool, error) {
 	if err := l.take(e, sha256.Sum256(raw)); err != nil {
 		return false, err
 	}
-	l.snap.Store(l.st.snapshot(l.Methods))
+	l.snap.Store(l.st.snapshot(l.methods))
 	return true, nil
 }
 
@@ -369,15 +367,15 @@ func (l *LogV2) Add(key crypto.Signer, d Draft) ([]byte, error) {
 // LoadLogV2 reads a log file of u32-length-framed entries and checks every one. The
 // signatures, the slow part, are verified on every core; applying stays in order. A
 // missing file is an empty log.
-func LoadLogV2(path, network string, ca []byte) (*LogV2, error) {
+func LoadLogV2(path, network string, ca []byte, methods map[string]RoleSet) (*LogV2, error) {
+	l := NewLogV2(network, ca, methods)
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return NewLogV2(network, ca), nil
+		return l, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	l := NewLogV2(network, ca)
 	if err := l.load(b); err != nil {
 		return nil, fmt.Errorf("p2p: %s: %w", path, err)
 	}
@@ -432,7 +430,7 @@ func (l *LogV2) load(b []byte) error {
 		}
 	}
 	if len(raws) > 0 {
-		l.snap.Store(l.st.snapshot(l.Methods))
+		l.snap.Store(l.st.snapshot(l.methods))
 	}
 	return nil
 }

@@ -40,7 +40,7 @@ func TestSnapshotAuthorize(t *testing.T) {
 		t.Fatal("an unknown peer is allowed")
 	}
 	var nilSnap *Snapshot
-	if nilSnap.Authorize(id, "read") || NewLogV2("acme", nil).Authorize(id, "read") {
+	if nilSnap.Authorize(id, "read") || NewLogV2("acme", nil, testMethods).Authorize(id, "read") {
 		t.Fatal("no snapshot must deny")
 	}
 	if n := testing.AllocsPerRun(1000, func() { _ = s.Authorize(id, "read") }); n != 0 {
@@ -78,7 +78,7 @@ func TestRevokeSwapsSnapshot(t *testing.T) {
 	// A revoke naming a stale admission ends nothing: re-admit, then replay the old revoke.
 	f.add(t, f.admin, Draft{Kind: KindAdmit, F: [][]byte{[]byte(id), []byte("laptop"), []byte("p1")}, Expires: 1}) // new hash
 	f.add(t, f.admin, Draft{Kind: KindRevokeNode, F: [][]byte{[]byte(id), hashOf(adm)}})
-	if f.log.Snapshot().peers[id].Live != true {
+	if g, _ := f.log.Snapshot().Lookup(id); !g.Live {
 		t.Fatal("a stale revoke ended the new admission")
 	}
 }
@@ -164,7 +164,7 @@ func TestSignerRules(t *testing.T) {
 
 func TestAppendContract(t *testing.T) {
 	f, _, _ := admitted(t)
-	g := NewLogV2("acme", nil)
+	g := NewLogV2("acme", nil, testMethods)
 	for _, r := range f.log.raws {
 		if ok, err := g.Append(r); !ok || err != nil {
 			t.Fatalf("append: %v %v", ok, err)
@@ -176,7 +176,7 @@ func TestAppendContract(t *testing.T) {
 	if _, err := g.Append(f.log.raws[len(f.log.raws)-1][:10]); !errors.Is(err, ErrBadEntry) {
 		t.Fatalf("a short entry: %v", err)
 	}
-	h := NewLogV2("acme", nil)
+	h := NewLogV2("acme", nil, testMethods)
 	if _, err := h.Append(f.log.raws[2]); !errors.Is(err, ErrGap) {
 		t.Fatalf("a gap: %v", err)
 	}
@@ -185,7 +185,7 @@ func TestAppendContract(t *testing.T) {
 	if _, err := g.Append(fork); !errors.Is(err, ErrFork) {
 		t.Fatalf("a fork: %v", err)
 	}
-	if _, err := NewLogV2("other", nil).Append(f.log.raws[0]); !errors.Is(err, ErrBadEntry) {
+	if _, err := NewLogV2("other", nil, testMethods).Append(f.log.raws[0]); !errors.Is(err, ErrBadEntry) {
 		t.Fatalf("another network: %v", err)
 	}
 }
@@ -196,16 +196,14 @@ func TestSaveLoad(t *testing.T) {
 	if err := f.log.Save(path); err != nil {
 		t.Fatal(err)
 	}
-	l, err := LoadLogV2(path, "acme", nil)
+	l, err := LoadLogV2(path, "acme", nil, testMethods)
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.Methods = f.log.Methods
-	l.snap.Store(l.st.snapshot(l.Methods))
 	if l.Len() != f.log.Len() || l.Head() != f.log.Head() || !l.Authorize(id, "read") {
 		t.Fatal("the loaded log differs")
 	}
-	if l2, err := LoadLogV2(filepath.Join(t.TempDir(), "none"), "acme", nil); err != nil || l2.Len() != 0 {
+	if l2, err := LoadLogV2(filepath.Join(t.TempDir(), "none"), "acme", nil, testMethods); err != nil || l2.Len() != 0 {
 		t.Fatal("a missing file is not an empty log")
 	}
 	b, _ := os.ReadFile(path)
@@ -216,7 +214,7 @@ func TestSaveLoad(t *testing.T) {
 		if err := os.WriteFile(bad, c, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := LoadLogV2(bad, "acme", nil); err == nil {
+		if _, err := LoadLogV2(bad, "acme", nil, testMethods); err == nil {
 			t.Fatalf("a file with byte %d flipped loaded", i)
 		}
 	}
@@ -224,10 +222,10 @@ func TestSaveLoad(t *testing.T) {
 	if err := os.WriteFile(trunc, b[:len(b)-1], 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadLogV2(trunc, "acme", nil); err == nil {
+	if _, err := LoadLogV2(trunc, "acme", nil, testMethods); err == nil {
 		t.Fatal("a truncated file loaded")
 	}
-	if _, err := LoadLogV2(path, "other", nil); err == nil {
+	if _, err := LoadLogV2(path, "other", nil, testMethods); err == nil {
 		t.Fatal("a file loaded in another network")
 	}
 }
@@ -267,7 +265,7 @@ func TestAddConcurrent(t *testing.T) {
 	if err := f.log.Save(path); err != nil {
 		t.Fatal(err)
 	}
-	if l, err := LoadLogV2(path, "acme", nil); err != nil || l.Len() != 2+8 {
+	if l, err := LoadLogV2(path, "acme", nil, testMethods); err != nil || l.Len() != 2+8 {
 		t.Fatalf("the chain does not load: %v", err)
 	}
 }

@@ -17,6 +17,8 @@ const (
 	roleAdmin RoleSet = 2
 )
 
+var testMethods = map[string]RoleSet{"read": roleRead, "admin": roleRead | roleAdmin}
+
 // v2Fixture is a log with a genesis signed by an ed25519 CA, a P-256 admin it delegated to,
 // and the method table the tests use.
 type v2Fixture struct {
@@ -35,8 +37,7 @@ func newV2(t testing.TB) *v2Fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &v2Fixture{log: NewLogV2("acme", nil), ca: ca, admin: admin}
-	f.log.Methods = map[string]RoleSet{"read": roleRead, "admin": roleRead | roleAdmin}
+	f := &v2Fixture{log: NewLogV2("acme", nil, testMethods), ca: ca, admin: admin}
 	caKey, _ := KeyV2(ca)
 	adminKey, _ := KeyV2(admin)
 	f.add(t, ca, Draft{Kind: KindGenesis, F: [][]byte{caKey}})
@@ -167,7 +168,7 @@ func FuzzParseV2(f *testing.F) {
 		}
 		_ = dom.verify(e)
 		// A fresh log must refuse it or take it, never panic.
-		l := NewLogV2("acme", nil)
+		l := NewLogV2("acme", nil, testMethods)
 		_, _ = l.Append(b)
 	})
 }

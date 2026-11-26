@@ -22,7 +22,7 @@ func v2File(tb testing.TB, n int) (path string, probe peer.ID) {
 		tb.Fatal(err)
 	}
 	caKey, _ := KeyV2(ca)
-	l := NewLogV2("acme", nil)
+	l := NewLogV2("acme", nil, testMethods)
 	now := uint64(time.Now().Unix())
 	put := func(d Draft) []byte {
 		d.Time = now
@@ -107,12 +107,10 @@ func BenchmarkParseVerifyV2(b *testing.B) {
 
 func BenchmarkAuthorizeV2(b *testing.B) {
 	path, probe := v2File(b, 1000)
-	l, err := LoadLogV2(path, "acme", nil)
+	l, err := LoadLogV2(path, "acme", nil, testMethods)
 	if err != nil {
 		b.Fatal(err)
 	}
-	l.Methods = map[string]RoleSet{"read": roleRead}
-	l.snap.Store(l.st.snapshot(l.Methods))
 	s := l.Snapshot()
 	if !s.Authorize(probe, "read") {
 		b.Fatal("the probe is denied")
@@ -127,7 +125,7 @@ func benchLoadV2(b *testing.B, n int) {
 	f := cachedV2(b, n)
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := LoadLogV2(f.path, "acme", nil); err != nil {
+		if _, err := LoadLogV2(f.path, "acme", nil, testMethods); err != nil {
 			b.Fatal(err)
 		}
 	}
