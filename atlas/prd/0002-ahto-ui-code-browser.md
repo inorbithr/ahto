@@ -3679,3 +3679,40 @@ move into Settings.
       - Ralf Jung's card shows 9,157 commits from 2015-07-08 to 2026-11-24, and its questions open in rust-lang/rust;
       - no sideways page scroll, and no email on the page.
   - **Not verified.** The demo serves few forge profiles today, so a GitHub link was checked only in the unit test. Once 64ba82f is deployed, the nameless rows should take their names; recheck then.
+- 2026-11-26, chunk 72 (owner, 2026-11-25: "when you enter function, the design needs to be much better, we need designer and helper and how tos and things like that as well there"; and 2026-11-26, on `#/functions/activity`: "why am I not seeing anything here yet?").
+  - **The fault.** The list and the detail page treated every function as a WebAssembly module. A built-in (version "builtin", kind "builtin", triggered by a call) showed "Run on 0 rows", "Add an argument", and Replace and Remove, which it cannot use. The page also ignored the title, description, category, tags and parameters the server sends. A built-in takes a repository, a commit and its parameters, never rows, so the page could not run it.
+  - **What was built.**
+    - **List.** Category chips with counts ("All", then each category, with "Added here" last), filled from `FunctionInfo.category`. Built-in rows show the name, a "Built in" pill, the title, and parameters → output columns. A "Design your own" button sits next to Add. The inspector for a built-in shows what it answers, its parameters and its output columns, instead of a manifest.
+    - **Built-in detail page.** The title, name, description, category and tags. "Try it" holds:
+      - a repository and an optional branch, tag or commit;
+      - one field per parameter: a list for a choice, digits for an int, typed text for a path or string, each with a placeholder for the default and its description;
+      - parameter checks from `argsFrom`;
+      - Run, through `FunctionService.Call` with repository, commit and args;
+      - the result table;
+      - "Call it yourself", the same request as curl, fetch, Go and JSON-RPC (`RequestCode` from the API docs).
+
+      The aside lists the facts, parameters and output columns, and says the function cannot be replaced or removed. When the server denies Call, Run is read-only and says so; the request sample stays.
+    - **Designer** (`#/functions/design-your-own`, function-designer.tsx), a form for the manifest:
+      - inputs: trigger, name, the blob match (languages, paths, largest file), input and output columns, grants, memory, deadline and rows per batch;
+      - three starters;
+      - the same checks the server runs when a function is added (`manifestProblems`);
+      - a live `function.yaml` and `main.go` to copy or save;
+      - a five-step how-to: shape, write, build with `GOOS=wasip1 GOARCH=wasm`, add, and call it (with a sample request).
+
+      Nothing is sent from the page.
+    - **Shared pieces.** `useRepos` and `RepoAt` are now the one repository picker for both try panels. `OutputColumns`, `ParamList` and `BuiltinFacts` serve the inspector and the aside. `FIELD_LG`, `CARD`, `fenced` and `RequestCode` are exported rather than copied.
+  - **The engine side.** The ahto agent reports that `FunctionService.Call` now runs a built-in on a public gateway and refuses a wasm function with PERMISSION_DENIED. GetInfo will stop listing `function.Call` among the denied RPCs once that ships, so the demo's Run turns on without a UI change.
+  - **Tested.**
+    - tsc 0; 278/278 UI tests.
+    - Headless Chrome on the owner's :8081 (a local lake): `activity` on golang/example with bucket=year ran, giving run 1, 9 rows in 109 ms, with the request sample matching.
+    - :8095 against the demo API: Run is read-only with the note.
+    - The list, the detail page and the designer at 1440 (light and dark) and 390: no sideways page scroll and no email. "RFC 3339" on the page is the date format, from the server's own parameter text.
+    - One fix during the preview: the designer's output-column type list ran past its card.
+    - At 390 the five-trigger switch scrolls inside its own box.
+  - **Not verified.**
+    - A run on demo.ahto.dev, until the engine change deploys.
+    - :8091's private stand-in on :8090 was down, so the private-gateway run used the owner's :8081.
+  - **Duplicates noted, not folded yet.**
+    - `Kv` (workbench) and `Facts` (parts);
+    - docs-api's `ParamField` and the new parameter field;
+    - functions.tsx's `BUILD` line and the designer's build step.

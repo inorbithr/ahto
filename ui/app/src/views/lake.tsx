@@ -767,8 +767,6 @@ function AddRepositoryDialog({ start }: { start: string }) {
     setSource("");
     setError(null);
   };
-  const field =
-    "bg-background h-9 w-full min-w-0 rounded-lg border px-3 text-[13px] outline-none focus-visible:border-foreground/40";
   const name = job?.repoName || job?.input || req.url;
   return (
     <div
@@ -868,7 +866,7 @@ function AddRepositoryDialog({ start }: { start: string }) {
                     spellCheck={false}
                     autoCapitalize="off"
                     autoCorrect="off"
-                    className={cn(field, "flex-1 font-mono text-[12.5px]")}
+                    className={cn(FIELD_LG, "flex-1 font-mono text-[12.5px]")}
                   />
                   {canBrowse ? (
                     <BrowseButton
@@ -936,7 +934,7 @@ function AddRepositoryDialog({ start }: { start: string }) {
                           Math.max(1, Math.floor(Number(e.target.value) || 1)),
                         )
                       }
-                      className={cn(field, "h-8 w-24 font-mono")}
+                      className={cn(FIELD_LG, "h-8 w-24 font-mono")}
                       aria-label="Commits per branch"
                     />
                     commits of each branch
@@ -965,7 +963,7 @@ function AddRepositoryDialog({ start }: { start: string }) {
                       onChange={(e) => setBranchText(e.target.value)}
                       placeholder="main, release/*"
                       spellCheck={false}
-                      className={cn(field, "font-mono text-[12.5px]")}
+                      className={cn(FIELD_LG, "font-mono text-[12.5px]")}
                     />
                   </label>
                   <label className="flex flex-col gap-1 text-[12px]">
@@ -975,7 +973,7 @@ function AddRepositoryDialog({ start }: { start: string }) {
                       onChange={(e) => setTagText(e.target.value)}
                       placeholder="v1.*"
                       spellCheck={false}
-                      className={cn(field, "font-mono text-[12.5px]")}
+                      className={cn(FIELD_LG, "font-mono text-[12.5px]")}
                     />
                   </label>
                   <p className="text-muted-foreground text-[12px] leading-5 sm:col-span-2">
@@ -1909,6 +1907,8 @@ export const LENS_TILES: [Lens | "history", string, string, ReactNode][] = [
 ];
 
 export const CARD = "bg-card rounded-xl border";
+/** A full-height text field or select (h-9), as the Add dialogs and the Functions page use it. */
+export const FIELD_LG = "bg-background h-9 w-full min-w-0 rounded-lg border px-3 text-[13px] outline-none focus-visible:border-foreground/40";
 const monthShort = (ms: number) =>
   new Date(ms).toLocaleDateString("en", {
     month: "short",
