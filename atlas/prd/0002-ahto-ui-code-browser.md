@@ -3131,6 +3131,43 @@ advisory drawer):
 The month chart's peak label is fully visible. `tsc` is clean. 228 of 228 unit tests pass (11 new). During one
 dark run, ahto restarted :8090 (12:14Z), which caused a few 500s; the run that followed had none.
 
+### Chunk 51: the docs live inside the app (2026-11-26)
+
+**Asked** (owner, 2026-11-26), about two screenshots of /docs: "current docs that are built are really
+awful … whole design is impractical and awful and looks like a first version", pointing at the
+"Open the app" button on top. A follow-up asked to model the docs on docs.inorbit.hr and
+developers.inorbit.hr.
+
+**Found:**
+- The docs had their own header, with a "← Open the app" button that sent you out of the app.
+- The overview showed three door cards, then Guides and Reference lists that repeated the sidebar.
+- InOrbit's docs, read in their source and on the live developers site:
+  - a top bar with the product logo, section tabs (Guides, API reference), search with a shortcut and status;
+  - a numbered "start" path that leads the landing page;
+  - a sidebar for each section.
+
+**Built** (`ui/app/src/views/docs.tsx`; `app.tsx` exports `PAGES` and `SIMPLE`):
+- The docs use the app's own page switcher (Home, Repositories, Settings), with Docs shown as current.
+  The page list is reused, not copied.
+- A second row switches between Guides and API reference. The sidebar shows only that section.
+- The overview has a title, a line of summary and three numbered steps: Install, Crawl a repository and
+  Ask a question. Each links to its heading in Getting started. Then come the API explorer and the
+  agent links, then the README intro. The `Door` and `PageList` parts were removed.
+- Search with "/", the page outline, previous and next links, the Markdown link and the mobile menu
+  all stay.
+
+**Tests:**
+- `tsc` is clean, and 278 of 278 UI tests pass.
+- Overview, a guide and the explorer were checked at 1440 light, 1440 dark and 390. Sideways overflow
+  is 0 px in all nine.
+
+**Not done yet:**
+- A Docs tab in the app's own top bar; there is only the book icon.
+- A theme toggle in the docs bar.
+- A restyled API reference.
+- The page groups come from the docs content, which the engine side owns. Getting started currently
+  sits under Reference.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout

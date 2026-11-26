@@ -62,7 +62,7 @@ type PageDef = {
 
 /** Every page, by the id in `#/<id>`. Add a page here and in NAV (or SIMPLE) to show it. The lenses
  *  (History to Canvas) belong to a repository: at the lake they open at the only one, or ask which. */
-const PAGES: Record<string, PageDef> = {
+export const PAGES: Record<string, PageDef> = {
   home: { title: "Home", hint: "Where to start: what ahto does and what is in the lake", icon: <House />, fit: "self", render: () => <HomePage /> },
   code: { title: "Repositories", hint: "Every repository in the lake: add one, sync it, open it", icon: <FolderGit2 />, fit: "full", render: ({ rest, params }) => <WorkbenchPage rest={rest} query={params.toString()} /> },
   functions: { title: "Functions", hint: "Small WebAssembly programs that read the lake and give back rows", icon: <SquareFunction />, fit: "self", render: ({ rest }) => <FunctionsPage rest={rest} /> },
@@ -100,7 +100,7 @@ const DevSwitch = ({ on }: { on: boolean }) => (
 );
 
 /** Simple mode's top bar (Developer mode off): these pages; the others still open by address. */
-const SIMPLE = ["home", "code", "settings"];
+export const SIMPLE = ["home", "code", "settings"];
 
 /** Simple mode's Developer switch: the whole pill turns it on. */
 const DevPill = () => (
