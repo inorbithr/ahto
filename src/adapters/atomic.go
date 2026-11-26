@@ -1,14 +1,16 @@
 package adapters
 
 import (
+	"crypto/rand"
 	"errors"
 	"os"
 	"path"
 )
 
-// AtomicFile is a file written as name+".tmp" that appears under name only at Commit,
-// so a reader never sees it half written. The lake's manifests and seen indexes and the
-// parquet adapter's files are all written through it.
+// AtomicFile is a file written under a temporary name that appears under name only at
+// Commit, so a reader never sees it half written. The temporary name is unique, so two
+// writers of one name never share it; the last Commit wins. It ends in ".tmp", which
+// recovery removes. The lake, the parquet adapter and the membership log write through it.
 type AtomicFile struct {
 	*os.File
 	root      *os.Root
@@ -18,12 +20,25 @@ type AtomicFile struct {
 
 // CreateAtomic starts the file name in root.
 func CreateAtomic(root *os.Root, name string) (*AtomicFile, error) {
-	tmp := name + ".tmp"
-	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o640)
+	tmp := name + "." + rand.Text() + ".tmp"
+	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return nil, err
 	}
 	return &AtomicFile{File: f, root: root, name: name, tmp: tmp}, nil
+}
+
+// WriteAtomic writes b to name in root through an AtomicFile.
+func WriteAtomic(root *os.Root, name string, b []byte) error {
+	f, err := CreateAtomic(root, name)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(b); err != nil {
+		_ = f.Abort()
+		return err
+	}
+	return f.Commit()
 }
 
 // Commit syncs the file, closes it, renames it to its name and syncs the directory, so

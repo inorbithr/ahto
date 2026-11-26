@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/0x19/ahto/src/adapters"
 	"github.com/google/uuid"
 )
 
@@ -193,7 +194,7 @@ func (r *Run) Publish(ctx context.Context, c ManifestChange) error {
 		next.Seen[key] = dst
 	}
 	for d := range dirs {
-		if err := syncDir(root, d); err != nil {
+		if err := adapters.SyncDir(root, d); err != nil {
 			return fmt.Errorf("lake: %w", err)
 		}
 	}
@@ -211,14 +212,14 @@ func (r *Run) Publish(ctx context.Context, c ManifestChange) error {
 	if err != nil {
 		return fmt.Errorf("lake: %w", err)
 	}
-	if err := writeFileSync(root, path.Join(manifestDir, manifestName(next.Seq)), b); err != nil {
+	if err := adapters.WriteAtomic(root, path.Join(manifestDir, manifestName(next.Seq)), b); err != nil {
 		return fmt.Errorf("lake: %w", err)
 	}
 
 	if err := step(stepCurrent); err != nil {
 		return err
 	}
-	if err := writeFileSync(root, currentFile, []byte(manifestName(next.Seq)+"\n")); err != nil {
+	if err := adapters.WriteAtomic(root, currentFile, []byte(manifestName(next.Seq)+"\n")); err != nil {
 		return fmt.Errorf("lake: %w", err)
 	}
 	next.Checksum, _ = next.sum()

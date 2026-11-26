@@ -477,13 +477,5 @@ func writeFile(path string, b []byte) error {
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	f, err := adapters.CreateAtomic(root, filepath.Base(path))
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(b); err != nil {
-		_ = f.Abort()
-		return err
-	}
-	return f.Commit()
+	return adapters.WriteAtomic(root, filepath.Base(path), b)
 }

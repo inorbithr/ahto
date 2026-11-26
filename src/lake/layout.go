@@ -140,7 +140,7 @@ func (l *Lake) readMarker() error {
 		}
 		b, err = json.Marshal(marker{LakeID: id.String(), Format: Format})
 		if err == nil {
-			err = writeFileSync(l.root, markerFile, append(b, '\n'))
+			err = adapters.WriteAtomic(l.root, markerFile, append(b, '\n'))
 		}
 	}
 	if errors.Is(err, fs.ErrNotExist) {
@@ -232,20 +232,3 @@ func (l *Lake) MirrorDir(repoID string) (string, error) {
 	}
 	return path.Join(l.root.Name(), gitDir, repoID+".git"), nil
 }
-
-// writeFileSync writes name through adapters.AtomicFile: a temporary file, synced and
-// renamed over name, then the directory synced.
-func writeFileSync(root *os.Root, name string, b []byte) error {
-	f, err := adapters.CreateAtomic(root, name)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(b); err != nil {
-		_ = f.Abort()
-		return err
-	}
-	return f.Commit()
-}
-
-// syncDir fsyncs a directory so a rename in it survives a power loss.
-func syncDir(root *os.Root, dir string) error { return adapters.SyncDir(root, dir) }

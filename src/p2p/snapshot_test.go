@@ -329,3 +329,28 @@ func TestAddConcurrent(t *testing.T) {
 		t.Fatalf("the chain does not load: %v", err)
 	}
 }
+
+// TestSaveConcurrent: the node and the admin CLI may save one log at once; each save
+// must succeed, every result must load, and the file stays private to its owner.
+func TestSaveConcurrent(t *testing.T) {
+	f, _, _ := admitted(t)
+	path := filepath.Join(t.TempDir(), "log.v2")
+	for range 100 {
+		var wg sync.WaitGroup
+		errs := make([]error, 2)
+		for i := range errs {
+			wg.Go(func() { errs[i] = f.log.Save(path) })
+		}
+		wg.Wait()
+		if err := errors.Join(errs...); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadLogV2(path, "acme", nil, testMethods); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v, %v: want 0600", fi.Mode().Perm(), err)
+	}
+}
+
