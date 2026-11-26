@@ -87,6 +87,29 @@ export function ReadOnly({ off, children }: { off: boolean; children: ReactNode 
   );
 }
 
+/** The gateway's state in a top bar (the app's and the docs'): a green pill while it answers. */
+export function GatewayStatus() {
+  const { gateway } = useNotifications();
+  const up = !gateway.error && !!gateway.data;
+  return (
+    <span
+      role="status"
+      aria-label={up ? "gateway up" : "gateway down"}
+      title={up ? "The gateway answers on /api" : (gateway.error ?? "Checking the gateway")}
+      className={cn(
+        "flex h-7 items-center gap-1.5 rounded-full border px-2.5 font-mono text-[10.5px] tracking-[0.12em] uppercase",
+        up ? "border-success/30 bg-success/8 text-foreground/80" : "border-border text-muted-foreground",
+      )}
+    >
+      <span className="relative flex size-1.5">
+        {up ? <span className="bg-success absolute inset-0 animate-ping rounded-full opacity-60 motion-reduce:hidden" /> : null}
+        <span className={cn("relative size-1.5 rounded-full", up ? "bg-success" : "bg-muted-foreground/50")} />
+      </span>
+      <span className="max-sm:hidden">{up ? "up" : "down"}</span>
+    </span>
+  );
+}
+
 /** The bell in the top bar: everything that waits on the person, with its action, from any page. */
 export function NotifyBell() {
   const { needs } = useNotifications();

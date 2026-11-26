@@ -1,7 +1,9 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { readFileSync } from "node:fs";
-import { defineConfig } from "vite";
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { defineConfig, type Plugin } from "vite";
+import { docMdUrl, llmsFull, llmsTxt, splitDocs, type DocPage } from "./src/docs-data.ts";
 
 // Copied from eye (ui/app/vite.config.ts, 2026-11-23). The ahto gateway (`mise run dev`) listens on
 // 127.0.0.1:8080 and has no /api prefix: REST owns "/". The dev server forwards /api to it with the
@@ -11,8 +13,71 @@ const port = Number(process.env.AHTO_UI_PORT ?? 8081);
 // The About page shows the UI's own version and when it was built (src/env.d.ts declares them).
 const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version?: string };
 
+// The docs at /docs (atlas/prd/0003): the repository's README and docs/*.md, split into pages at build time with
+// the private blocks left out. The app imports them as `virtual:ahto-docs`; agents read the same pages as plain
+// Markdown at /docs/<slug>.md, listed in /llms.txt and joined in /llms-full.txt. The dev server answers those
+// addresses itself; a build writes them as files next to index.html.
+const repo = fileURLToPath(new URL("../../", import.meta.url));
+const docsDir = `${repo}docs/`;
+const docSources = () => [
+  { file: "README.md", text: readFileSync(`${repo}README.md`, "utf8") },
+  ...readdirSync(docsDir)
+    .filter((f) => f.endsWith(".md"))
+    .sort()
+    .map((f) => ({ file: `docs/${f}`, text: readFileSync(docsDir + f, "utf8") })),
+];
+
+function ahtoDocs(): Plugin {
+  const id = "virtual:ahto-docs";
+  let cache: DocPage[] | undefined;
+  const pages = () => (cache ??= splitDocs(docSources()));
+  // Every file the docs serve as text, by its address.
+  const files = () => {
+    const p = pages();
+    const out = new Map<string, string>([
+      ["/llms.txt", llmsTxt(p)],
+      ["/llms-full.txt", llmsFull(p)],
+    ]);
+    for (const page of p) out.set(docMdUrl(page.slug), page.text);
+    return out;
+  };
+  const isSource = (f: string) => f === `${repo}README.md` || (f.startsWith(docsDir) && f.endsWith(".md"));
+  return {
+    name: "ahto-docs",
+    resolveId: (s) => (s === id ? `\0${id}` : undefined),
+    load(s) {
+      if (s !== `\0${id}`) return;
+      this.addWatchFile(`${repo}README.md`);
+      for (const f of readdirSync(docsDir)) if (f.endsWith(".md")) this.addWatchFile(docsDir + f);
+      return `export const pages = ${JSON.stringify(pages())};`;
+    },
+    configureServer(server) {
+      server.watcher.add([`${repo}README.md`, docsDir]);
+      const changed = (f: string) => {
+        if (!isSource(f)) return;
+        cache = undefined;
+        const mod = server.moduleGraph.getModuleById(`\0${id}`);
+        if (mod) void server.reloadModule(mod);
+      };
+      server.watcher.on("change", changed);
+      server.watcher.on("add", changed);
+      server.watcher.on("unlink", changed);
+      server.middlewares.use((req, res, next) => {
+        const path = (req.url ?? "").split("?")[0];
+        const text = path === "/llms.txt" || path === "/llms-full.txt" || /^\/docs\/[a-z0-9-]+\.md$/.test(path) ? files().get(path) : undefined;
+        if (text === undefined) return next();
+        res.setHeader("content-type", `${path.endsWith(".md") ? "text/markdown" : "text/plain"}; charset=utf-8`);
+        res.end(text);
+      });
+    },
+    generateBundle() {
+      for (const [path, text] of files()) this.emitFile({ type: "asset", fileName: path.slice(1), source: text });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), ahtoDocs()],
   define: {
     __UI_VERSION__: JSON.stringify(pkg.version ?? "0.0.0"),
     __UI_BUILT_AT__: JSON.stringify(new Date().toISOString()),
