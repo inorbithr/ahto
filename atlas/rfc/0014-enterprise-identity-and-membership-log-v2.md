@@ -432,6 +432,64 @@ post-quantum key exchange", under review.
   Time is within noise. TLS costs about 135 kB and 830 allocations more, once per
   connection.
 
+## Built: chunk c1 (2026-11-26)
+
+On branch `raft-group`, stacked on `log-v2`. Four commits: "refactor(p2p): shared frame
+helpers; LogV2 Encode and Restore", "feat(authority): file-backed Raft log, stable and
+snapshot stores", "feat(authority): FSM over the membership log" and "feat(authority): a
+group of one voter". Not yet reviewed. The libp2p StreamLayer, the leases and the 3-node
+failover are chunk c2.
+
+- `hashicorp/raft` v1.8.0 is the only new direct dependency. Its six indirect ones come
+  from `go mod tidy`: go-hclog, go-metrics, go-msgpack/v2, go-immutable-radix, golang-lru
+  and fatih/color.
+- `src/p2p/frame.go` holds the one u32 length frame (`AppendFrame`, `NextFrame`,
+  `ReadFrame`). `LogV2`'s loader now uses it, and so do the new stores. `LogV2` gains
+  `Encode`, the byte form `Save` writes, and `Restore`, which loads and verifies it into a
+  new log and swaps that log in whole, so a failed `Restore` changes nothing.
+- `src/p2p/authority/store.go` is Raft's log and stable store, in two files:
+  - `raft.log` holds framed records. Each batch is written once and synced once.
+  - On open, a torn tail is cut away. Any other damage, including a gap in the indexes,
+    is an error.
+  - `DeleteRange` handles a prefix (after a snapshot), a suffix (on a conflict) or the
+    whole log. It rewrites the file through `adapters.WriteAtomic`.
+  - `raft.stable` holds the term and vote. It is rewritten whole on every `Set`.
+  - After a failed write, the store refuses all further writes.
+- `src/p2p/authority/snapshots.go` is the snapshot store:
+  - Each snapshot is one `CreateAtomic` file whose first frame is the JSON metadata.
+  - The newest two are kept.
+  - On open, leftover `.tmp` files are removed.
+  - `Close` is idempotent, because Raft closes a sink again after `Persist`.
+- `src/p2p/authority/fsm.go`:
+  - `Apply` sends a committed frame through `LogV2.Append` and returns its error as the
+    response. The error is deterministic, so every voter gets the same one.
+  - `Snapshot` and `Restore` use the same bytes as `Save` and the loader.
+- `src/p2p/authority/group.go` opens one node's group. It bootstraps on first start, lets
+  a later start find its existing state and keeps the snapshots in their own directory.
+  - `TestGroupOfOneRestart` runs on `raft.NewInmemTransport`. The node elects itself,
+    applies the four frames that grant a node, snapshots halfway and compacts.
+  - After a restart, the snapshot restore plus the log replay rebuild the same log, and
+    the grant authorizes.
+- `Authorize` is unchanged: lock-free and 0-alloc. `BenchmarkAuthorizeV2`, Apple M4 Pro,
+  5 runs:
+
+| When | Time | Memory | Allocations |
+|---|---|---|---|
+| Before (base `log-v2`) | 12.2–22.6 ns/op | 0 B/op | 0/op |
+| After | 12.2–12.3 ns/op | 0 B/op | 0/op |
+
+  The 22.6 ns before was the first, warm-up run; the other four were 12.2–17.1.
+
+Known costs, accepted for one membership log:
+- `FSM.Snapshot` encodes the whole log under its lock, which is O(n).
+- Compaction rewrites the log file.
+- The logs held in memory are bounded by `TrailingLogs`.
+
+Duplicates found and left for a follow-up:
+- Temp-file-plus-rename writers that bypass `adapters.AtomicFile` in `cas`, `settings`,
+  `filelist`, `syncer/schedule`, `query/find`, `advisory/fetch` and `function/service`.
+- Raft's own `FileSnapshotStore`, which we do not use.
+
 ## Risks
 
 - The log, leases and quorums are our own security code. Keep them small, fuzz the parser,
