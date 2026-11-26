@@ -1,0 +1,83 @@
+---
+kind: study
+number: 18
+title: CI speed and ahto check
+status: running
+date: 2026-11-26
+public: false
+summary: "A CI run on ahto takes about 10 minutes because the Go cache is frozen and every test reruns, while 82% of package checks over the last 60 main commits had unchanged inputs and could reuse a stored verdict."
+---
+
+## The question
+
+Two questions:
+- Why does ahto's GitHub CI take about 10 minutes per PR?
+- Can ahto itself skip the checks whose inputs did not change, on GitHub as well as on a laptop?
+
+Both are the owner's, asked on 2026-11-26.
+
+## What we believed
+
+- That most PRs touch a small part of the tree.
+- That CI reruns everything anyway.
+- I also first believed that the cache saved only when a run passed. That was wrong; see Result.
+
+## Method
+
+1. **The workflow.** I read `.github/workflows/ci.yml` (one job, `check`) and the `ci` tasks in `mise.toml`.
+2. **Per-task times.** I took them from the log of the main run at 09:24 UTC on 2026-11-26.
+3. **The skippable share.** For each of the last 60 first-parent commits on main, I took every one of the 45 Go packages and compared a key against the same key on the parent commit. The key is:
+   - the git tree id of the package's folder;
+   - the tree ids of the folders of every in-module package it imports, transitively, test imports included;
+   - the blob ids of `go.sum` and `mise.toml`.
+
+   The import graph is today's, from `go list`. The script is `skipcount.py` in the session scratchpad. It runs only `git ls-tree` and `git rev-parse`.
+
+## Result
+
+**Where the time goes:**
+
+| Task | Time |
+|---|---|
+| vet | about 8 min |
+| test | about 10 min |
+| lint | about 10 min |
+| vuln | about 1.5 min |
+| mod:verify | about 1 min |
+
+The slowest test packages are cli (80.6 s), src/adapters/parquet (24.8 s) and src/advisory (7.1 s).
+
+**Why it is slow:**
+
+- **The cache is frozen.** The save step runs only when the restore was not an exact hit. The key is `go.sum` plus `mise.toml`, so the cache stays as first written (2026-11-25, about 977 MB), and every change to Go code is compiled cold.
+- **Tests always rerun.** `-count=1` turns off Go's test result cache. `-race` rebuilds everything, the cgo DuckDB included, and the warm-up `go build` doesn't use `-race`.
+- **A red main makes every PR red.** On 2026-11-26 main failed one errcheck in `src/git/catfile.go`. The ahto agent fixed it in 783d55b.
+
+**What could be skipped:**
+
+- 2218 of 2700 package checks (82%) had the same key as on the parent commit.
+- In 31 of the 60 commits, every package could have been skipped.
+- In 6 commits, none could, because `go.sum` or `mise.toml` changed.
+
+## What it means
+
+Proposed design, not built yet. The Go and CI files belong to the ahto agent.
+
+1. **`ahto check`** computes the key for each check: the task definition, the tool versions, and the tree ids of the folders the check reads. Git already has those ids, so computing a key costs milliseconds and needs nothing installed.
+2. **Matching keys are skipped.** When a key matches a stored verdict, the check is skipped and the verdict reused. Only the changed packages run, through the same `go test` and `golangci-lint` commands as today.
+3. **On GitHub,** the verdicts are a small file stored as an Actions cache entry:
+   - key `ahto-check-<sha>`, with restore-keys `ahto-check-`;
+   - runs on main write it;
+   - PR runs restore main's entry, check only what differs, and never write a shared verdict.
+4. **Hidden inputs** (files and env vars a test reads at run time) come from Go's own test-cache record. If a check's inputs are unknown, it runs.
+5. **Cheap fixes until then:**
+   - save the Go cache under a key that changes per run, with restore-keys falling back to the last one;
+   - drop `-count=1` where tests do not depend on outside state.
+
+Open questions:
+- How much of lint's 10 minutes can be cut per package?
+- Whether `-race` should run on main only.
+
+Next steps:
+- Write an RFC with the ahto agent.
+- Measure one PR with the cheap fixes.
