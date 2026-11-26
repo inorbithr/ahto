@@ -116,16 +116,17 @@ func NewCert(network string, epoch uint64, notAfter int64, keys []byte) ([]byte,
 	return append(append(b, byte(len(keys)/keySize)), keys...), nil
 }
 
-// Next is the body of c's renewal: the next epoch, the same network and keys, lasting t from
-// now, EpochLifetime when t is 0. A t past MaxEpochLifetime is refused.
-func (c Cert) Next(t time.Duration, now time.Time) ([]byte, error) {
+// Next is the body of c's renewal: the next epoch, the same network and keys, ending t after
+// c ends, EpochLifetime when t is 0. It reads no clock, so a retried renewal is the same bytes
+// and a guardian that locked them signs again. A t past MaxEpochLifetime is refused.
+func (c Cert) Next(t time.Duration) ([]byte, error) {
 	if t == 0 {
 		t = EpochLifetime
 	}
 	if t < 0 || t > MaxEpochLifetime {
 		return nil, fmt.Errorf("%w: lifetime %v is past %v", ErrCert, t, MaxEpochLifetime)
 	}
-	return NewCert(string(c.Network), c.Epoch+1, now.Add(t).Unix(), c.Keys)
+	return NewCert(string(c.Network), c.Epoch+1, c.NotAfter+int64(t/time.Second), c.Keys)
 }
 
 // SignedCert is body behind its signer bitmap and signatures; sigs[i] is guardian i's, nil

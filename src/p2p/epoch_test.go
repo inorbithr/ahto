@@ -90,16 +90,18 @@ func TestCertNext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := time.Unix(1000, 0)
-	b, err := c.Next(0, now)
+	b, err := c.Next(0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	n, _, err := ParseCert(b)
-	if err != nil || n.Epoch != 2 || n.NotAfter != now.Add(EpochLifetime).Unix() || !bytes.Equal(n.Keys, c.Keys) {
+	if err != nil || n.Epoch != 2 || n.NotAfter != 100+int64(EpochLifetime/time.Second) || !bytes.Equal(n.Keys, c.Keys) {
 		t.Fatalf("next %+v, %v", n, err)
 	}
-	if _, err := c.Next(MaxEpochLifetime+time.Second, now); !errors.Is(err, ErrCert) {
+	if again, _ := c.Next(0); !bytes.Equal(again, b) {
+		t.Fatal("a retried renewal is not the same body")
+	}
+	if _, err := c.Next(MaxEpochLifetime + time.Second); !errors.Is(err, ErrCert) {
 		t.Fatalf("a lifetime past 7 days: %v", err)
 	}
 }

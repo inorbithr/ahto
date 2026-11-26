@@ -126,14 +126,31 @@ func TestRenewalKeepsLeases(t *testing.T) {
 	}
 
 	now := time.Now()
-	body, err := l.log.Snapshot().Cert().Next(0, now)
+	old := l.log.Snapshot().Cert()
+	body, err := old.Next(0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	sigs := make([][]byte, len(guardians))
-	for i := range 3 {
-		if sigs[i], err = NewGuardian(openRoot(t, t.TempDir()), "acme", guardians[i]).Sign(body, now); err != nil {
+	gs := make([]*Guardian, 3)
+	for i := range gs {
+		gs[i] = NewGuardian(openRoot(t, t.TempDir()), "acme", guardians[i])
+		if sigs[i], err = gs[i].Sign(body, now); err != nil {
 			t.Fatal(err)
+		}
+	}
+	// A proposer that lost its answers and retries later builds the same body, and the
+	// guardian that locked epoch 2 signs it again rather than refusing a conflict.
+	retry, err := old.Next(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(retry, body) {
+		t.Fatal("a retried renewal is not the same body")
+	}
+	for _, g := range gs {
+		if _, err := g.Sign(retry, time.Now()); err != nil {
+			t.Fatalf("a retried renewal: %v", err)
 		}
 	}
 	lost := make(chan *member, len(ms))
@@ -154,7 +171,7 @@ func TestRenewalKeepsLeases(t *testing.T) {
 	if m, ok := <-lost; ok {
 		t.Fatalf("%s lost its lease during the renewal", m.nd.ID())
 	}
-	want := now.Add(p2p.EpochLifetime).Unix()
+	want := old.NotAfter + int64(p2p.EpochLifetime/time.Second)
 	for _, m := range ms {
 		if c := m.log.Snapshot().Cert(); c.Epoch != 2 || c.NotAfter != want {
 			t.Fatalf("after the renewal: epoch %d, not_after %d, want 2 and %d", c.Epoch, c.NotAfter, want)
