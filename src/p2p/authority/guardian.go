@@ -48,7 +48,7 @@ func (g *Guardian) Sign(b []byte, now time.Time) ([]byte, error) {
 		return nil, fmt.Errorf("%w: bytes after the body", p2p.ErrCert)
 	case string(c.Network) != g.network || c.Epoch == 0:
 		return nil, fmt.Errorf("%w: network or epoch", p2p.ErrCert)
-	case c.NotAfter <= now.Unix() || c.NotAfter > now.Add(p2p.MaxEpochLifetime+p2p.WallSkew).Unix():
+	case !c.Fresh(now.Unix()):
 		return nil, fmt.Errorf("%w: not_after %d", p2p.ErrCert, c.NotAfter)
 	}
 	body, err := p2p.NewCert(g.network, c.Epoch, c.NotAfter, c.Keys)

@@ -130,13 +130,9 @@ func (le *Lease) renew() error {
 	if !le.ly.voter(id) {
 		return fmt.Errorf("%w: leader %s is not a voter", ErrRefused, id)
 	}
-	pub, err := id.ExtractPublicKey()
-	if err != nil {
-		return err
-	}
-	raw, err := pub.Raw()
-	if err != nil {
-		return err
+	key, ok := p2p.IDKey(id)
+	if !ok {
+		return fmt.Errorf("authority: leader %s has no Ed25519 key", id)
 	}
 	var nonce [nonceLen]byte
 	_, _ = rand.Read(nonce[:])
@@ -150,7 +146,7 @@ func (le *Lease) renew() error {
 	if err != nil {
 		return err
 	}
-	return le.take(ans, id, raw, nonce[:], sent)
+	return le.take(ans, id, ed25519.PublicKey(key), nonce[:], sent)
 }
 
 // take checks ans, signed by the leader id with key, against this node's certificate, log

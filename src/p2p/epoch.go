@@ -147,9 +147,25 @@ func SignedCert(body []byte, sigs [][]byte) []byte {
 // bytes holding the protobuf public key, type 1, 32 bytes of key.
 const idPrefix = "\x00\x24\x08\x01\x12\x20"
 
+// IDKey is the raw Ed25519 key a peer ID holds, false for a peer ID of any other key. It
+// allocates nothing.
+func IDKey(id peer.ID) (string, bool) {
+	if len(id) != len(idPrefix)+keySize || id[:len(idPrefix)] != idPrefix {
+		return "", false
+	}
+	return string(id[len(idPrefix):]), true
+}
+
 // Holds reports whether id is the peer ID of one of c's group keys. It allocates nothing.
 func (c Cert) Holds(id peer.ID) bool {
-	return len(id) == len(idPrefix)+keySize && id[:len(idPrefix)] == idPrefix && hasKey(c.Keys, string(id[len(idPrefix):]))
+	k, ok := IDKey(id)
+	return ok && hasKey(c.Keys, k)
+}
+
+// Fresh reports whether c's not_after is after t, unix seconds, and no more than
+// MaxEpochLifetime plus WallSkew past it: the window a guardian signs and the log installs.
+func (c Cert) Fresh(t int64) bool {
+	return c.NotAfter > t && c.NotAfter <= t+int64((MaxEpochLifetime+WallSkew)/time.Second)
 }
 
 // hasKey reports whether key, 32 raw bytes, is one of keys, 32 bytes each back to back.

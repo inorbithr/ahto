@@ -3,6 +3,7 @@ package p2p
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/binary"
 	"errors"
 	"testing"
@@ -111,6 +112,31 @@ func TestCertHolds(t *testing.T) {
 	}
 	if !c.Holds(peerOf(t, groupKey(2))) || c.Holds(peerOf(t, groupKey(3))) || c.Holds(randomID(t)) || (Cert{}).Holds(peerOf(t, groupKey(1))) {
 		t.Fatal("Holds")
+	}
+	if k, ok := IDKey(peerOf(t, groupKey(2))); !ok || k != string(groupKey(2).Public().(ed25519.PublicKey)) {
+		t.Fatal("IDKey of an Ed25519 peer")
+	}
+	_, secp, err := crypto.GenerateSecp256k1Key(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := peer.IDFromPublicKey(secp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := IDKey(other); ok {
+		t.Fatal("IDKey of a peer ID that holds no Ed25519 key")
+	}
+}
+
+// Fresh is the not_after window both the guardian and the log check: (t, t + T max + ε].
+func TestCertFresh(t *testing.T) {
+	const at = 1_000_000
+	top := at + int64((MaxEpochLifetime+WallSkew)/time.Second)
+	for na, want := range map[int64]bool{at - 1: false, at: false, at + 1: true, top: true, top + 1: false} {
+		if (Cert{NotAfter: na}).Fresh(at) != want {
+			t.Errorf("not_after %d at %d: want %v", na, at, want)
+		}
 	}
 }
 

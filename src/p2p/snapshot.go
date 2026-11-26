@@ -226,8 +226,8 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		if c.Epoch != s.cert.Epoch+1 {
 			return fmt.Errorf("epoch %d does not follow %d", c.Epoch, s.cert.Epoch)
 		}
-		if t := int64(e.Time); c.NotAfter <= t || c.NotAfter > t+int64((MaxEpochLifetime+WallSkew)/time.Second) {
-			return fmt.Errorf("not_after %d is outside (%d, %d + T max]", c.NotAfter, t, t)
+		if !c.Fresh(int64(e.Time)) {
+			return fmt.Errorf("not_after %d is outside (%d, %d + T max]", c.NotAfter, e.Time, e.Time)
 		}
 		if e.Signer[0] != KeyEd25519 || !hasKey(c.Keys, string(e.Signer[1:])) {
 			return errors.New("the certificate is not proposed by one of its group")
