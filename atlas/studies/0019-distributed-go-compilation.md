@@ -1,0 +1,160 @@
+---
+kind: study
+number: 19
+title: Distributed Go compilation, first look
+status: running
+date: 2026-11-26
+public: false
+summary: "A cold ahto engine build already runs at its critical path (1.01x), so more machines cannot shorten it; the gain is a shared, verified Go build cache through GOCACHEPROG, and ahto lacks one content-addressed store and peer content fetch to offer it."
+---
+
+## Where this comes from
+
+- The ahto R&D session works in a separate local repository, `ahto-prototypes`. Nothing in it is
+  imported by ahto or deployed. Its first study was handed to this session on 2026-11-26.
+- This copy keeps the findings, numbers and decisions. Local paths, raw lake query output,
+  action graphs and traces stay in the R&D repository. They name local paths and private
+  packages and are not to be published.
+- The source documents are the R&D report 0001 (distributed Go compilation), proposal 0002
+  (a GOCACHEPROG helper backed by a peer's store), the experiment backlog, and experiment 0001
+  (build baseline). All are dated 2026-11-26 and are `public: false`.
+
+## What was asked
+
+The R&D charter's first assignment:
+- Can ahto help spread Go compilation across machines, using hooks the Go toolchain already has?
+- Use ahto itself to read the Go toolchain's source.
+- Deliver a report, a ranked backlog of experiments and the smallest experiment that could show
+  a measurable gain.
+- Do not fork the compiler unless the hooks prove too weak.
+
+## Method
+
+- **ahto as the instrument.** Read-only queries on a local lake of golang/go: 74,815 commits,
+  fully parsed. The analysis tree is `release-branch.go1.27` at commit `7c2c79927e4f`
+  (2026-11-24, 15,654 files). Tags have no `tree_files` rows, so the tag `go1.27.4` itself could
+  not be used (gap 2 below).
+  - Package size: `symbols` joined to `tree_files`.
+  - Callers of the go command's build cache: `calls.import_path` with `caller_idx` to `symbols.idx`.
+  - Churn of each hook file: `path_changes`, overall and over the last 3 years.
+- Every claim about a hook was also read in the go1.27.4 source.
+- **Baseline (experiment 0001).** An isolated clone of ahto at `2aeba55a68f7`, built 5 times each
+  way: cold (fresh `GOCACHE`, output binary deleted), warm, and after a one-comment edit.
+  - engine: cgo with DuckDB, `-tags duckdb_arrow`.
+  - cli: `CGO_ENABLED=0`.
+  - Each build ran with `-debug-actiongraph` and `-debug-trace`. A small script reads each action
+    graph for the time per tool, the critical path (the longest path over `Deps`, weighted by
+    each action's duration) and the parallelism (work divided by wall time).
+  - Machine: Apple M4 Pro, 14 cores, 48 GB, macOS 27.0.1, go1.27.4. **It was shared**: load1 was
+    22 to 40 during the runs. The absolute numbers are pessimistic; the ratios hold.
+
+## Found
+
+### 1. The build already runs at its critical path
+
+Engine (cgo), n=5, medians with min and max:
+
+| | Value |
+|---|---|
+| Cold wall | 17.85 s (16.40 to 24.96) |
+| Warm wall | 0.54 s (0.53 to 0.97) |
+| One-comment edit | 0.73 s (0.69 to 1.01): 1 compile of 0.18 s, no relink |
+| Total action time, cold | 135.8 s: compile 120.4 s, link 1.5 s CPU, cgo 2.5 s, cc 2.2 s |
+| Actions run | 1,050 of 2,046 |
+| Critical path | 16.6 s against an action-graph wall of 16.8 s (1.01x) |
+| Parallelism | 8.3 on 14 cores |
+| Top of the critical path | `goccy/go-json/internal/encoder/vm` 3.1 s, the engine link 3.0 s, `arrow-go/v18/arrow/array` 1.5 s |
+| Max RSS | 1.08 GB |
+| cli (no cgo), cold and warm | 2.51 s and 0.18 s |
+
+- Wall time is almost exactly the critical path, so more cores, local or remote, cannot shorten it.
+- Only two things can: a cache hit that skips the chain, or shorter links in it (a faster
+  compile of one package, or a faster link).
+- The edit loop is already under 1.5 s. A comment-only edit does not relink, so 0.73 s is a
+  lower bound; a real code change adds about 1.5 to 3 s of link under that load.
+- What costs time is a cold cache: a new clone, a new machine, a CI runner, a Go upgrade, or a
+  branch switch that touches deep dependencies. Cold is 33 times warm.
+- A trap found on the way: a fresh `GOCACHE` is not enough for a cold measurement. When the
+  previous binary is still on disk with a matching build ID, the go command skips the link. The
+  first 5-run set had no link step and was discarded.
+
+### 2. GOCACHEPROG is the hook to use; no compiler fork
+
+| File (Go source) | Commits in 3 years | Reading |
+|---|---|---|
+| `cmd/go/internal/cacheprog/cacheprog.go` (protocol types) | 7 in total | Stable. Build on it. |
+| `cmd/go/internal/cache/prog.go` (client side) | 11 | Stable. |
+| `cmd/go/internal/work/exec.go` (action IDs, `-toolexec` call sites) | 132 | Changes about weekly; use only its flags. |
+| `cmd/link/internal/ld/lib.go` | 88 | Busy; do not patch the linker. |
+| `cmd/compile/internal/gc/compile.go` (backend queue) | 18 | Fairly stable, but internal. |
+
+- GOCACHEPROG is a JSON-lines protocol that replaces cache storage without touching the compiler.
+  Its one protocol change since it landed in 2024-12 dropped `Request.ObjectID` on 2025-02-13.
+- The go command calls the cache in 59 places, 33 of them in `work/exec.go`, all through
+  `cache.Default()`. So a GOCACHEPROG helper sees all cache traffic, including test results and
+  cgo outputs.
+- The compiler's SSA backend is the largest part of the toolchain (`cmd/compile/internal/ssa`:
+  125 files, 6,293 functions, 337,736 function lines). `-c` already runs it in parallel within
+  one package; each package's frontend and the final link stay serial.
+
+### 3. Existing helpers (no need to reinvent)
+
+- tailscale/go-cache-plugin (S3, server mode), platacard/cacheprog (S3, MinIO, HTTP),
+  richardartoul/gobuildcache (S3 Express, latency-sensitive, no GC), saracen/gobuildcache (Go CDK),
+  vearutop/gocacheprog (local disk plus HTTP). Looked up 2026-11-26.
+- Bazel rules_go with the Remote Execution API does full remote execution, but needs hermetic
+  toolchains and a move of every Go repository to Bazel.
+- They all share a cache through a blob store. None covers a local-first, peer-to-peer team
+  without a central server; none checks a body against its OutputID on read; none limits who may
+  write.
+
+### 4. Cache poisoning
+
+- The go command trusts whatever the cache returns for an ActionID, and does not re-check a
+  GOCACHEPROG `DiskPath`. A broken or malicious writer poisons every reader.
+- Rules for any helper: check `sha256(body) == OutputID` before returning `DiskPath`; accept puts
+  only from an allow list of writer keys; store ActionID to OutputID signed by its writer; treat
+  two trusted writers that disagree on one ActionID as a determinism finding.
+
+### 5. Remote compile and cgo
+
+- `-toolexec` sees every compile, asm, cgo and link call. A remote compile has to ship the
+  sources, the import config, every dependency's export data and the exact toolchain, then bring
+  the object back before the next package starts. On a build that is one chain of such round
+  trips, it only pays on a few long packages on an idle, faster machine.
+- cgo needs clang, SDK headers and the C toolchain to match. Keep it local.
+
+## What ahto has and lacks for this (proposals, not changes)
+
+| Gap | Evidence | Needed for |
+|---|---|---|
+| 1. Parse a snapshot tree without its history | The candidate query in `src/parse/run.go` (line 59) reads `file_versions`; a `--depth 1` crawl parsed 0 blobs (2026-11-26) | any build question on a fresh repo |
+| 2. A tree index for tags | `tree_files` has rows for branch heads only; the tag `go1.27.4` has 0 | pinning an analysis to a release |
+| 3. A package model (build tags, imports by package) | parse tables are per blob (RFC 0004) | remote compile, speculative compile |
+| 4. One content-addressed store | five content-keyed caches exist already; unify them before adding a sixth | the shared cache |
+| 5. Peer content fetch | P2P is libp2p membership only, no content fetch, no DHT | the shared cache across peers |
+| 6. Remote execution | none, and the gateway has no auth | remote and speculative compile |
+
+## Decided (by the R&D session, 2026-11-26)
+
+- **Continue, in the cache direction. No compiler fork, no Bazel, no remote compile now.**
+- Next is R&D experiment 0002: a GOCACHEPROG helper on a second machine that reads from a
+  content-addressed store on the first, over local disk plus HTTP on the LAN, with a
+  loopback or LAN-only bind and verification on read.
+  - Passes if a cold build on machine B, against a store that machine A already filled for that
+    commit, takes at most 25% of B's own cold wall time at 2 ms RTT or less, with a
+    byte-identical binary.
+  - Fails on time, on any OutputID mismatch, or on a different binary.
+  - It reads vearutop/gocacheprog and tailscale/go-cache-plugin first and adds only
+    verification if one already fits.
+- Backlog after it: latency sensitivity (0003), cross-host determinism (0004), a poisoning drill
+  (0005), remote compile of the 3 longest packages (0006), `-c` for the long packages (0007),
+  speculative compile on push (0008).
+- ahto is not changed until 0002 shows the gain. If it does, the R&D session sends this session an
+  RFC for one content-addressed store (folding in the five caches) with peer content fetch over
+  the existing libp2p membership, with the helper as its first client.
+
+## In ahto
+
+- Nothing built here. Gaps 1, 2, 4 and 5 are on this session's later list; they wait for the
+  result of R&D experiment 0002.
