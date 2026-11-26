@@ -28,16 +28,20 @@ Status: a prototype. Commands, tables and settings can change.
 
 ## Install
 
-There is no packaged release yet. Build it from source:
+There is no packaged release yet, and the source is not public yet. Build it from a checkout
+of the source:
 
 <!-- private:start -->
 ```sh
 git clone https://github.com/0x19/ahto && cd ahto
+```
+<!-- private:end -->
+
+```sh
 mise install          # Go and the build tools at the pinned versions (https://mise.jdx.dev)
 mise run build        # writes dist/ahto
 ./dist/ahto doctor    # checks Git, the lake directory and DuckDB
 ```
-<!-- private:end -->
 
 You need Git 2.42.0 or newer on your `PATH` and a C compiler (the build uses cgo for
 DuckDB). `ahto doctor` says what is missing or too old.

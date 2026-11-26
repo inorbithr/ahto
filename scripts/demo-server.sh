@@ -177,6 +177,21 @@ cat >/etc/caddy/Caddyfile <<EOF
 		header @missing Cache-Control "no-store"
 		file_server
 	}
+	# The docs as Markdown and the text files for agents (ui/app dist): a missing one is a 404,
+	# not index.html, and .md goes out as text/markdown (Caddy sends no type for it).
+	@text path /docs/*.md /llms.txt /llms-full.txt
+	handle @text {
+		root * /opt/ahto/ui
+		header Cache-Control "no-cache"
+		@md {
+			path /docs/*.md
+			file
+		}
+		header @md Content-Type "text/markdown; charset=utf-8"
+		@missing not file
+		header @missing Cache-Control "no-store"
+		file_server
+	}
 	# index.html and the other files are checked on every load, so a deploy shows at once.
 	handle {
 		root * /opt/ahto/ui

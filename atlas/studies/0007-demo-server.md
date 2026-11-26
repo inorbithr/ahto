@@ -364,6 +364,29 @@ on golang/go with `kinds=dangerous_call` answers in 0.53 s: total 7,706, folders
 test=545, misc=15. The first finding has `rule_id` go-tls-insecure-skip-verify and
 `direct` false.
 
+## Markdown docs and llms files from the UI (2026-11-26)
+
+**Asked.** ahto-ui (peer session, 2026-11-26 11:43Z): the UI's dist now holds `/docs/*.md`,
+`/llms.txt` and `/llms-full.txt`. Caddy sent the `.md` files with no Content-Type, and a
+missing `/docs/x.md` came back as `index.html` with 200. They suggested a matcher and
+`respond 404` inside the main handle.
+
+**Found.** In the main handle `try_files {path} /index.html` is a rewrite, and Caddy runs
+rewrites before `respond`, so a `respond` there never sees the missing path. Go's MIME table
+has no `.md`, and `file_server` only sets Content-Type when none is set yet.
+
+**Built.** In `scripts/demo-server.sh`, a `handle` for those three paths before the main one,
+shaped like the `/assets/*` handle: `file_server` with no fallback (so a missing file is its
+404), `Cache-Control: no-cache`, `no-store` on the 404, and `Content-Type:
+text/markdown; charset=utf-8` on a `.md` file that exists. The generated Caddyfile passes
+`caddy validate` with the server's Caddy v2.11.9 (in a temp dir, the live file untouched).
+It reaches the server with the next `UI=1` deploy, applied by hand like the
+`X-Forwarded-Prefix` change, because `deploy.sh` does not rewrite the Caddyfile.
+
+**README.** The Install section's clone line is in a private block, which the UI's docs build
+strips. The public text now says the source is not public yet and keeps the `mise` build steps
+outside the block, so the public page is not left empty.
+
 ## Not done
 
 - The UI side of the demo bug report above: Query lens scoping, Overview people from
