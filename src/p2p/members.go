@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/0x19/ahto/src/adapters"
 	"github.com/0x19/ahto/src/internal/digest"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -464,27 +465,25 @@ func (l *Log) Save(path string) error {
 	return writeFile(path, buf.Bytes())
 }
 
-// writeFile writes b to path through a temporary file so a reader never sees half of it.
+// writeFile writes b to path through adapters.AtomicFile, so a reader never sees half of
+// it and the file and its rename survive a power loss.
 func writeFile(path string, b []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	f, err := adapters.CreateAtomic(root, filepath.Base(path))
 	if err != nil {
 		return err
 	}
 	if _, err := f.Write(b); err != nil {
-		_ = f.Close()
-		_ = os.Remove(f.Name())
+		_ = f.Abort()
 		return err
 	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(f.Name())
-		return err
-	}
-	if err := os.Rename(f.Name(), path); err != nil {
-		_ = os.Remove(f.Name())
-		return err
-	}
-	return nil
+	return f.Commit()
 }
