@@ -99,6 +99,11 @@ wait_for = ["lint"]
 env = { GOFLAGS = "-mod=readonly" }
 run = "golangci-lint run ./src/adapters/..."
 
+[tasks."lint:noir"]
+description = "golangci-lint of src/parse with the noir tag (the GPL-3.0 Noir grammar, never in a release build; ADR 0006)"
+wait_for = ["lint", "lint:plain"]
+run = "golangci-lint run --build-tags duckdb_arrow,noir ./src/parse/..."
+
 [tasks.tidy]
 description = "go mod tidy"
 env = { GOFLAGS = "" }
@@ -150,6 +155,13 @@ run = "go test -race -count=1 -shuffle=on ./..."
 [tasks."test:plain"]
 description = "The tests whose answers depend on the duckdb_arrow tag, without it: Arrow is ErrArrowNotBuilt and /arrow answers 501"
 run = "go test -race -count=1 -shuffle=on -tags= ./src/adapters/... ./src/source/..."
+
+[tasks."test:noir"]
+description = "src/parse with the noir tag: vet, then the tests, Noir included (ADR 0006)"
+run = [
+  "go vet -tags=duckdb_arrow,noir ./src/parse/...",
+  "go test -race -count=1 -shuffle=on -tags=duckdb_arrow,noir ./src/parse/...",
+]
 
 [tasks."test:cover"]
 description = "All tests with coverage; writes coverage.out and prints the total"
@@ -230,7 +242,7 @@ run = "buf generate"
 
 [tasks.check]
 description = "Everything a change must pass: format, tidy, vet, lint, tests, vulnerabilities, secrets"
-depends = ["fmt:check", "tidy:check", "mod:verify", "proto:lint", "proto:check", "vet", "vet:plain", "lint", "lint:plain", "test", "test:plain", "vuln", "secrets"]
+depends = ["fmt:check", "tidy:check", "mod:verify", "proto:lint", "proto:check", "vet", "vet:plain", "lint", "lint:plain", "lint:noir", "test", "test:plain", "test:noir", "vuln", "secrets"]
 
 [tasks.ci]
 description = "What a CI job runs: the check gate, then the build"

@@ -21,10 +21,7 @@ import (
 
 // treeSitterLanguages are the languages parsed through a tree-sitter grammar, with their
 // go-enry names.
-var treeSitterLanguages = []string{
-	"Rust", "C", "C++", "PHP", "JavaScript", "TypeScript", "TSX", "Python", "Java",
-	"Solidity", "Cairo", "FunC", "Noir", "Circom", "Tact", "Move", "Sway",
-}
+var treeSitterLanguages = grammarNames()
 
 // grammar is one tree-sitter language: its node kind and field names by id, a pool of
 // parsers, and the rules that turn its tree into rows.

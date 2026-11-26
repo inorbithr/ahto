@@ -2612,8 +2612,9 @@ We need major blockchain languages as well to be supported".
   `parse` never picked them.
 - Circom's grammar puts the space before a name inside the name node, so `Multiplier` was
   stored as ` Multiplier` and a call to it did not resolve.
-- ahto has no LICENSE file yet. Noir's grammar is GPL-3.0. Linking it into a binary that is
-  given to others puts the whole binary under GPL-3.0.
+- Noir's grammar is GPL-3.0. Linking it into a binary that is given to others puts the whole
+  binary under GPL-3.0. (ahto had no LICENSE file then; it is Apache-2.0 since 2026-11-26,
+  ADR 0006.)
 
 **Decided.**
 
@@ -2626,14 +2627,15 @@ We need major blockchain languages as well to be supported".
 - Trim names in the shared `text` helper, not only in Circom.
 - A reference with a qualified name (`a.b.c`) that does not resolve falls back to its last
   part, as the Rust path already did. This now applies to every language.
-- Keep Noir in for the prototype. Before ahto ships a binary to anyone, either ahto takes a
-  GPL-3.0 compatible licence or Noir is removed (one line in `treesitter_lang.go`, the folder
-  and the golden).
+- Noir (updated 2026-11-26, ADR 0006): ahto is Apache-2.0, and Noir compiles only with
+  `-tags noir` (`src/parse/treesitter_noir.go`). No release build sets the tag, and
+  `mise run test:noir` and `lint:noir` keep the tagged build tested.
 
 **Built.**
 
 - `src/parse/treesitter_chain.go`: one visitor per language (`solidityVisit`, `cairoVisit`,
-  `funcVisit`, `tactVisit`, `moveVisit`, `noirVisit`, `circomVisit`, `swayVisit`). Two shared
+  `funcVisit`, `tactVisit`, `moveVisit`, `circomVisit`, `swayVisit`; `noirVisit` is in
+  `treesitter_noir.go` since ADR 0006). Two shared
   helpers were added to the tree walker: `nameOf` (the first child of one of the given kinds)
   and `kidsOf` (all children of a kind).
 - `src/parse/languages.go`: `.sol`, `.cairo`, `.fc`, `.func`, `.tact`, `.move`, `.nr`,
@@ -2660,7 +2662,7 @@ We need major blockchain languages as well to be supported".
 
 - Vyper, Clarity and Aiken (no usable grammar).
 - A Move type ref in a function signature is owned by the module, not the function.
-- The Noir licence question (see Decided). It must be answered before any release.
+- Noir in the default build: it waits for a permissive Noir grammar (ADR 0006).
 
 ### Built (live crawl progress, 2026-11-24)
 

@@ -1,0 +1,23 @@
+ahto
+Copyright 2026 The ahto authors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party grammars
+--------------------
+
+ahto parses smart-contract languages with tree-sitter grammars. Vendored C copies live in
+third_party/treesitter/<name>, each with its upstream LICENSE file; the others are Go modules.
+
+  Solidity  github.com/JoranHonig/tree-sitter-solidity            MIT, Copyright (c) 2020 Joran Honig
+  Cairo     github.com/starkware-libs/tree-sitter-cairo           Apache-2.0
+  Sway      github.com/fuellabs/tree-sitter-sway                  Apache-2.0
+  Circom    github.com/Decurity/tree-sitter-circom                MIT, Copyright (c) 2024 Decurity
+  FunC      github.com/tree-sitter-grammars/tree-sitter-func      MIT, Copyright (c) 2021 akifoq
+  Tact      github.com/tact-lang/tree-sitter-tact (Go module)     MIT, Copyright (c) 2023 Novus Nota
+  Move      github.com/aptos-labs/tree-sitter-move-on-aptos       Apache-2.0, Copyright Aptos Foundation
+            (Go module)
+
+Noir: github.com/hhamud/tree-sitter-noir is GPL-3.0. Its source is in third_party/treesitter/noir
+but it is compiled only with the build tag `noir`. No release build sets that tag, so the
+binaries ahto ships contain no GPL code. A binary built with -tags noir is a GPL-3.0 work.

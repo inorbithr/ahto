@@ -26,7 +26,6 @@ var tsBroken = map[string]string{
 	"Solidity":   "contract A { function f( { }\n",
 	"Cairo":      "fn main( { let x = ; }\n",
 	"FunC":       "int f( { return 1 }\n",
-	"Noir":       "fn main( { let x = ; }\n",
 	"Circom":     "template A( { signal input a }\n",
 	"Tact":       "contract A { fun f( { }\n",
 	"Move":       "module 0x1::m { fun f( { } \n",
@@ -295,31 +294,6 @@ global int counter;
 
 int helper(int v) method_id {
   return v * 2;
-}
-`},
-	{"Noir", `use dep::std::hash::pedersen_hash;
-use crate::utils::{add, Point as P};
-
-global MAX: u32 = 10;
-
-/// A point.
-pub struct Point { x: Field, y: Field }
-
-trait Shape {
-    fn area(self) -> Field;
-}
-
-impl Shape for Point {
-    fn area(self) -> Field { helper(self.x) }
-}
-
-// helper doubles.
-pub fn helper(v: Field) -> Field { v * 2 }
-
-fn main(x: Field, y: pub Field) {
-    let h = pedersen_hash([x, y]);
-    assert(h != 0);
-    std::println(add(x, y));
 }
 `},
 	{"Circom", `pragma circom 2.1.6;

@@ -23,7 +23,6 @@ import (
 	"github.com/0x19/ahto/third_party/treesitter/cairo"
 	"github.com/0x19/ahto/third_party/treesitter/circom"
 	"github.com/0x19/ahto/third_party/treesitter/func"
-	"github.com/0x19/ahto/third_party/treesitter/noir"
 	"github.com/0x19/ahto/third_party/treesitter/solidity"
 	"github.com/0x19/ahto/third_party/treesitter/sway"
 )
@@ -39,8 +38,10 @@ type grammarSpec struct {
 
 const tsOrg = "github.com/tree-sitter/"
 
+// grammarSpecs are the grammars of this build: the built-in ones, then the optional ones that
+// a build tag adds (optionalGrammars; Noir with -tags noir, see treesitter_noir.go).
 func grammarSpecs() []grammarSpec {
-	return []grammarSpec{
+	return append([]grammarSpec{
 		{"Rust", tsOrg + "tree-sitter-rust", "", tsrust.Language(), rustVisit},
 		{"C", tsOrg + "tree-sitter-c", "", tsc.Language(), cVisit},
 		{"C++", tsOrg + "tree-sitter-cpp", "", tscpp.Language(), cVisit},
@@ -53,12 +54,21 @@ func grammarSpecs() []grammarSpec {
 		{"Solidity", tssolidity.Module, tssolidity.Version, tssolidity.Language(), solidityVisit},
 		{"Cairo", tscairo.Module, tscairo.Version, tscairo.Language(), cairoVisit},
 		{"FunC", tsfunc.Module, tsfunc.Version, tsfunc.Language(), funcVisit},
-		{"Noir", tsnoir.Module, tsnoir.Version, tsnoir.Language(), noirVisit},
 		{"Circom", tscircom.Module, tscircom.Version, tscircom.Language(), circomVisit},
 		{"Tact", "github.com/tact-lang/tree-sitter-tact", "", tstact.Language(), tactVisit},
 		{"Move", "github.com/aptos-labs/tree-sitter-move-on-aptos", "", tsmove.Language(), moveVisit},
 		{"Sway", tssway.Module, tssway.Version, tssway.Language(), swayVisit},
+	}, optionalGrammars...)
+}
+
+// grammarNames are the go-enry names of grammarSpecs, in order.
+func grammarNames() []string {
+	specs := grammarSpecs()
+	names := make([]string, len(specs))
+	for i, s := range specs {
+		names[i] = s.name
 	}
+	return names
 }
 
 // member is the context inside a type's body.

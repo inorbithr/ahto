@@ -366,3 +366,10 @@ To report a vulnerability, see `SECURITY.md`.
   adapters, and migrations.
 - [docs/development.md](docs/development.md): building, testing and the repository layout.
 - [atlas/](atlas/): design documents, with what was asked, found, decided and built.
+
+## Licence
+
+ahto is licensed under the [Apache License 2.0](LICENSE). [NOTICE](NOTICE) lists the
+third-party grammars and their licences. The Noir grammar is GPL-3.0, so it is compiled only
+with `-tags noir`, and the binaries ahto ships do not include it
+([ADR 0006](atlas/adr/0006-ahto-is-apache-2-0-noir-only-behind-a-build-tag.md)).
