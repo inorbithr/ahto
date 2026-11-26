@@ -5,7 +5,9 @@
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Keys } from "@inorbithr/ui/frame/context-menu";
 import { Check, Copy, X } from "lucide-react";
-import { hintParts, initials, profileUrl } from "./format.ts";
+import { hintParts, initials, num, profileUrl, whenText } from "./format.ts";
+import { sqlHref } from "./code-route.ts";
+import { aboutPerson } from "./search.ts";
 import { isStaleBuild } from "./new-build.ts";
 import type { MoreState } from "./paging.ts";
 import { Component, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ErrorInfo, type PointerEvent as RPointerEvent, type ReactNode } from "react";
@@ -506,16 +508,92 @@ export function Avatar({ name, size = 22 }: { name: string; size?: number }) {
   );
 }
 
-/** A person's name, linked to their GitHub or GitLab page when the lake knows the account (`profileUrl`). */
-export function PersonName({ name, profile, className }: { name: string; profile?: { forge: string; login: string; url: string }; className?: string }) {
+/** What a person card can say about someone; every field but the name is optional. */
+export type PersonFacts = { name: string; profile?: { forge: string; login: string; url: string; bot?: boolean }; commits?: number; first?: number; last?: number };
+
+const forgeName = (forge: string) => (forge === "gitlab" ? "GitLab" : "GitHub");
+const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+/**
+ * A person's name. Without `at` it is the name alone, linked to their GitHub or GitLab page when the lake knows the
+ * account (`profileUrl`). With `at` (the repository the lake's questions open in) the name is a button: hovering
+ * shows the person card and clicking pins it, with their commits, first and last commit, the account when there is
+ * one, and the two questions the lake can answer about them (`aboutPerson`). An author git recorded with no name is
+ * shown as such, and gets no questions: the lake asks by name.
+ */
+export function PersonName({ name, profile, className, at, commits, first, last, now = Date.now() }: PersonFacts & { className?: string; at?: string; now?: number }) {
   const url = profileUrl(profile);
-  const text = name || profile?.login || "unknown author";
-  return url ? (
-    <a href={url} target="_blank" rel="noreferrer noopener" className={cn("hover:text-foreground underline-offset-2 hover:underline", className)} title={`${profile!.login} on ${profile!.forge === "gitlab" ? "GitLab" : "GitHub"}`}>
-      {text}
-    </a>
-  ) : (
-    <span className={className}>{text}</span>
+  const nameless = !name.trim();
+  const text = nameless ? (profile?.login ?? "no name in git") : name;
+  const { open, box, show, close, enter, leave, style } = useHoverPanel<HTMLSpanElement>(296, 300);
+  if (at === undefined)
+    return url ? (
+      <a href={url} target="_blank" rel="noreferrer noopener" className={cn("hover:text-foreground underline-offset-2 hover:underline", className)} title={`${profile!.login} on ${forgeName(profile!.forge)}`}>
+        {text}
+      </a>
+    ) : (
+      <span className={cn(nameless && !profile && "italic", className)}>{text}</span>
+    );
+  const questions = nameless ? [] : aboutPerson(name);
+  const facts: [string, ReactNode][] = [];
+  if (commits !== undefined) facts.push(["Commits", num(commits)]);
+  if (first !== undefined) facts.push(["First commit", day(first)]);
+  if (last !== undefined) facts.push(["Last commit", whenText(last, now)]);
+  return (
+    <span ref={box} className={cn("inline-flex min-w-0", className)} onPointerEnter={(e) => enter(e)} onPointerLeave={leave}>
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open !== false}
+        onClick={(e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          if (open === "pinned") close();
+          else show("pinned");
+        }}
+        className={cn(
+          "focus-visible:ring-ring/50 hover:text-foreground min-w-0 cursor-pointer truncate rounded-sm text-left underline-offset-2 outline-none hover:underline focus-visible:ring-[3px]",
+          nameless && !profile && "text-muted-foreground italic",
+        )}
+      >
+        {text}
+      </button>
+      {open && style ? (
+        <div role="dialog" aria-label={nameless ? "An author with no name" : name} style={style} className={cn(HOVER_PANEL, "cursor-default whitespace-normal")} onClick={(e) => e.stopPropagation()}>
+          <div className="flex items-center gap-2.5">
+            <Avatar name={name} size={32} />
+            <div className="min-w-0">
+              <p className={cn("truncate text-[14px] font-semibold", nameless && "text-muted-foreground font-normal italic")}>{nameless ? "No name in git" : name}</p>
+              {url ? (
+                <a href={url} target="_blank" rel="noreferrer noopener" className="text-muted-foreground hover:text-foreground block truncate font-mono text-[11.5px] underline-offset-2 hover:underline">
+                  {profile!.login} on {forgeName(profile!.forge)}
+                  {profile!.bot ? " · bot" : ""} ↗
+                </a>
+              ) : (
+                <p className="text-muted-foreground text-[11.5px]">No GitHub or GitLab account matched</p>
+              )}
+            </div>
+          </div>
+          {facts.length ? <div className="mt-3"><Facts rows={facts} /></div> : null}
+          {questions.length ? (
+            <div className="mt-3 border-t pt-2.5">
+              <p className={EYEBROW}>Ask the lake</p>
+              <ul className="mt-1.5 space-y-0.5">
+                {questions.map((q) => (
+                  <li key={q.key}>
+                    <a href={sqlHref(at, q.sql)} onClick={close} className="hover:bg-accent -mx-1.5 block rounded-md px-1.5 py-1 text-[12.5px] leading-snug">
+                      {q.label} <span className="text-muted-foreground">→</span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : nameless ? (
+            <p className="text-muted-foreground mt-3 border-t pt-2.5 text-[12px] leading-snug">Git recorded these commits with no author name, so the lake cannot ask about them by name.</p>
+          ) : null}
+        </div>
+      ) : null}
+    </span>
   );
 }
 

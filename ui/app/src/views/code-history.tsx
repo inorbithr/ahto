@@ -91,7 +91,7 @@ export function HistoryView({ repo, rev, path }: { repo: string; rev: string; pa
                             {c.subject || <span className="text-muted-foreground font-normal">(no subject)</span>}
                           </a>
                           <div className="text-muted-foreground mt-0.5 flex min-w-0 items-center gap-1.5 text-[12px]">
-                            <PersonName name={c.author} profile={c.profile} className="truncate" />
+                            <PersonName name={c.author} profile={c.profile} at={repo} className="truncate" />
                             {ms ? (
                               <>
                                 <span aria-hidden>·</span>

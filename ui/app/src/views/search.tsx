@@ -106,10 +106,10 @@ const questionHit = (at: string, q: Question): Hit => ({
 
 const personHit = (at: string, p: Person, sc: number): Hit => ({
   key: `person:${p.name}`,
-  href: sqlHref(at, aboutPerson(p.name)[0]!.sql),
+  href: sqlHref(p.repo ?? at, aboutPerson(p.name)[0]!.sql),
   icon: <Avatar name={p.name} size={16} />,
   name: p.name,
-  sub: `${plural(p.commits, "commit")}${p.last ? ` · last ${dayText(p.last)}` : ""}`,
+  sub: `${p.profile ? `${p.profile.login} · ` : ""}${plural(p.commits, "commit")}${p.last ? ` · last ${dayText(p.last)}` : ""}`,
   score: sc,
 });
 
@@ -237,7 +237,8 @@ export function useSearch(text: string, scope: SearchScope) {
 
     const peopleHits: Hit[] = t
       ? (people ?? [])
-          .map((p) => personHit(at, p, score(p.name, t)))
+          .filter((p) => p.name.trim())
+          .map((p) => personHit(at, p, Math.max(score(p.name, t), p.profile ? score(p.profile.login, t) : 0)))
           .filter((h) => h.score > 0)
           .sort((a, b) => b.score - a.score)
           .slice(0, 5)
