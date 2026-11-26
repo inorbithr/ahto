@@ -41,6 +41,8 @@ description: How and where ahto is deployed - the public demo (demo.ahto.dev) an
 - The live files are in `/srv/ahto-site`. The live speed numbers are in `/srv/ahto-site/speed/` and are written on the server. **Never delete `/srv/ahto-site/speed`.**
   - Send `dist/assets` without `--delete` first.
   - Then send the rest with `--delete --exclude /assets --exclude /speed`.
+  - The Mac's rsync is openrsync. It has no `--chown` and no `--chmod`, and it would leave the Mac's uid on the files. Send with `rsync -rlt`, then on the server run `find /srv/ahto-site -path /srv/ahto-site/speed -prune -o -exec chown root:root {} +`. `speed/` stays owned by `ahto:ahto`.
+  - Deploy from a fresh clone of ahto-site `main` in the scratchpad, never from the shared `../ahto-site` checkout.
 - The Caddy site file is `deploy/ahto.dev.caddy`, imported from `/etc/caddy/sites/`. Run `caddy validate --config /etc/caddy/Caddyfile` before `systemctl reload caddy`.
 - **The page needs Caddy 2.7.0 or later** for the `readFile` template function, which Caddy added in v2.7.0. It isn't in v2.6.2 or v2.6.4.
   - Since 2026-11-26 the server runs Caddy v2.11.9 from the official Caddy apt repository. Before that it ran Ubuntu's 2.6.2, where the page answered 500.

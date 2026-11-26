@@ -3326,3 +3326,36 @@ behaviour is unchanged.
 
 Proof: the pinned golangci-lint 2.15.0 reports 0 issues; `go test -race -count=2 ./src/git/...`
 passes.
+
+## Cat-file stream timeout per round (fixed 2026-11-26)
+
+What broke: on 2026-11-26 the server parse after the batch 1 languages died at exactly one
+hour. Every cat-file process got SIGTERM. `OpenStream` ran git under
+`r.Command(ctx, ...)`, where the runner's timeout (`DefaultTimeout = time.Hour`,
+`src/git/settings.go`) bounds the whole command. A stream is read at the pace of its
+consumer. Parsing a large repository keeps one stream open for hours, so the timeout cut a
+healthy stream mid-parse.
+
+Decided: the runner's timeout bounds each round (up to 1,000 objects, `flushEvery`) and the
+wait between rounds, not the stream's whole life. A stream that does nothing for that long
+is still stopped, so a stuck git or a consumer that never comes back cannot hold a process
+forever. One timeout setting serves both. A second setting was rejected: nobody needs a
+different value today.
+
+Built (490445f):
+- `OpenStream` uses `context.WithCancel` and a `time.AfterFunc(r.timeout)` timer that marks
+  the stream timed out and cancels it.
+- `round` resets the timer before it sends commands. A reset after the timer fired does not
+  bring git back, and the round fails on its first read.
+- `Close` stops the timer. On a timeout it reports "a round did not start or finish within
+  <timeout>", wrapping `context.DeadlineExceeded`. `fail` keeps git's stderr and the timeout
+  together, so the reason is not lost behind "signal: terminated".
+
+Proof:
+- `TestStreamTimeoutPerRound` (`src/git/objects_test.go`), with Timeout = 1 s:
+  - a stream read every 250 ms for 2 s succeeds;
+  - a stream idle for 1.5 s fails with `context.DeadlineExceeded` and "within 1s".
+- `go test -race -count=1 -shuffle=on ./src/git/... ./src/parse/... ./src/crawl/... ./src/source/...`
+  passes. golangci-lint on `src/git` reports 0 issues.
+- Deployed to the demo server at 490445f on 2026-11-26. The server parse was restarted there
+  (see the handoff for its result).
