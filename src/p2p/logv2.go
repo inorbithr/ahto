@@ -174,6 +174,10 @@ func (d *domainV2) digest(body []byte) []byte {
 	return d.h.Sum(d.sum[:0])
 }
 
+// p256HalfN bounds s: of a P-256 signature's two forms, (r, s) and (r, n-s), only the low
+// one is valid, so every entry has exactly one encoding and a re-signed twin cannot fork.
+var p256HalfN = new(big.Int).Rsh(elliptic.P256().Params().N, 1)
+
 // verify checks e's signature against its own signer key.
 func (d *domainV2) verify(e EntryV2) error {
 	dg := d.digest(e.body)
@@ -189,7 +193,7 @@ func (d *domainV2) verify(e EntryV2) error {
 			return fmt.Errorf("p2p: signer: %w", err)
 		}
 		r, s := new(big.Int).SetBytes(e.Sig[:32]), new(big.Int).SetBytes(e.Sig[32:])
-		if ecdsa.Verify(pub, dg, r, s) {
+		if s.Cmp(p256HalfN) <= 0 && ecdsa.Verify(pub, dg, r, s) {
 			return nil
 		}
 	}
@@ -250,6 +254,9 @@ func (d *domainV2) seal(k crypto.Signer, index uint64, prev [32]byte, dr Draft) 
 		r, s, err := ecdsa.Sign(rand.Reader, k, dg)
 		if err != nil {
 			return nil, err
+		}
+		if s.Cmp(p256HalfN) > 0 {
+			s.Sub(elliptic.P256().Params().N, s)
 		}
 		var sig [sigLen]byte
 		r.FillBytes(sig[:32])

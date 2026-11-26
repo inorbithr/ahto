@@ -8,6 +8,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"math/big"
 	"testing"
 )
 
@@ -169,4 +170,22 @@ func FuzzParseV2(f *testing.F) {
 		l := NewLogV2("acme", nil)
 		_, _ = l.Append(b)
 	})
+}
+
+// A P-256 signature has a twin, (r, n-s), that verifies the same body. Only the low-s one is
+// valid, or anyone could re-sign a held entry into different bytes and make a false fork.
+func TestV2P256HighSRejected(t *testing.T) {
+	f := newV2(t)
+	raw := f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("p1"), []byte("Ada")}})
+	b := bytes.Clone(raw)
+	sig := b[len(b)-sigLen:]
+	s := new(big.Int).SetBytes(sig[32:])
+	new(big.Int).Sub(elliptic.P256().Params().N, s).FillBytes(sig[32:])
+	e, err := ParseV2(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if newDomainV2("acme").verify(e) == nil {
+		t.Fatal("the high-s twin of a P-256 signature verifies")
+	}
 }
