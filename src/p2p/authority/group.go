@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/hashicorp/raft"
@@ -23,6 +24,7 @@ type Group struct {
 	store          *Store
 	log            *p2p.LogV2
 	stop, done     chan struct{}
+	closed         sync.Once
 }
 
 // Open starts the group stored in dir with log as its FSM. A new dir is bootstrapped with
@@ -111,24 +113,25 @@ func (g *Group) start(conf *raft.Config, trans raft.Transport, voters []raft.Ser
 	return err
 }
 
-// Close shuts the group down and closes its files.
-func (g *Group) Close() error {
-	var err error
-	if g.Raft != nil {
-		err = g.Shutdown().Error()
-	}
-	if g.stop != nil {
-		close(g.stop)
-		<-g.done
-	}
-	if g.store != nil {
-		err = errors.Join(err, g.store.Close())
-	}
-	for _, r := range []*os.Root{g.snapRoot, g.root} {
-		if r != nil {
-			err = errors.Join(err, r.Close())
+// Close shuts the group down and closes its files. A second call does nothing.
+func (g *Group) Close() (err error) {
+	g.closed.Do(func() {
+		if g.Raft != nil {
+			err = g.Shutdown().Error()
 		}
-	}
+		if g.stop != nil {
+			close(g.stop)
+			<-g.done
+		}
+		if g.store != nil {
+			err = errors.Join(err, g.store.Close())
+		}
+		for _, r := range []*os.Root{g.snapRoot, g.root} {
+			if r != nil {
+				err = errors.Join(err, r.Close())
+			}
+		}
+	})
 	return err
 }
 

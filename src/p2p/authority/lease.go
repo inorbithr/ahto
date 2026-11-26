@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -47,16 +48,17 @@ var ErrRefused = errors.New("authority: lease answer refused")
 // no lease survives a restart. As leader it answers voters' renewals.
 // Each round also cuts the authority streams of peers the certificate no longer names.
 type Lease struct {
-	g     *Group
-	ly    *Layer
-	key   crypto.PrivKey
-	l     time.Duration
-	clock func() time.Duration
-	self  peer.ID
-	seq   uint64 // the highest seq taken; only the renew loop touches it
-	grant atomic.Pointer[grant]
-	stop  chan struct{}
-	done  chan struct{}
+	g      *Group
+	ly     *Layer
+	key    crypto.PrivKey
+	l      time.Duration
+	clock  func() time.Duration
+	self   peer.ID
+	seq    uint64 // the highest seq taken; only the renew loop touches it
+	grant  atomic.Pointer[grant]
+	stop   chan struct{}
+	done   chan struct{}
+	closed sync.Once
 }
 
 // grant is one taken answer: the term's end on the lease clock, the certificate epoch it
@@ -93,11 +95,14 @@ func (le *Lease) Leased() bool {
 		(c.Epoch == 0 || time.Now().Add(p2p.WallSkew).Unix() < c.NotAfter)
 }
 
-// Close stops renewing and answering; the lease runs out on its own.
+// Close stops renewing and answering; the lease runs out on its own. A second call does
+// nothing.
 func (le *Lease) Close() {
-	le.ly.h.RemoveStreamHandler(p2p.Proto(le.ly.network, "lease"))
-	close(le.stop)
-	<-le.done
+	le.closed.Do(func() {
+		le.ly.h.RemoveStreamHandler(p2p.Proto(le.ly.network, "lease"))
+		close(le.stop)
+		<-le.done
+	})
 }
 
 func (le *Lease) run() {

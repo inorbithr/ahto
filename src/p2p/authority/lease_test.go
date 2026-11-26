@@ -130,6 +130,19 @@ func TestLeaseWokenLaptop(t *testing.T) {
 	}
 }
 
+// A lease and a group close twice without a panic, so a shutdown path and a deferred
+// cleanup can both call Close.
+func TestCloseTwice(t *testing.T) {
+	_, ms := cluster(t, 1, 1)
+	m := ms[0]
+	for range 2 {
+		m.le.Close()
+		if err := m.g.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // A group of one leases itself. A lease answer is taken only as signed, for this node's
 // network, epoch and current nonce, with a head this node applied at that seq and not
 // behind one it took: a flipped byte, another signer, a replay and a forked head are refused.
