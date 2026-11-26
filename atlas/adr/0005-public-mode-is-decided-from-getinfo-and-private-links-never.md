@@ -1,0 +1,35 @@
+---
+kind: adr
+number: 5
+title: Public mode is decided from GetInfo and private links never ship in the bundle
+status: accepted
+date: 2026-11-26
+public: false
+summary: "The UI learns whether a server is public only from GetInfo.public, and private values (repository URLs, hosts, emails) are never in UI source, because anything in source ships in the bundle."
+---
+
+## Context
+
+- The owner's rule: nothing private may show on the public demo.
+- The server enforces public mode:
+  - `GetInfo` empties `listen` (RFC 0002, 2026-11-25);
+  - `GET /v1/base/update` answers 403 (e6186c4);
+  - settings saves are refused (RFC 0011).
+- The UI still leaked, in two ways (Study 0017):
+  - a `REPO` constant linked the private repository and was compiled into the bundle;
+  - About asked for the update check that the public server refuses.
+
+## Decision
+
+1. The UI decides "public" from `GetInfo.public` only. A view that behaves differently on a public server waits for `GetInfo`, then branches.
+2. Private values never go into UI source: no repository URLs, hosts or emails. Hiding them behind a public check is not enough, because a constant ships in the bundle either way. A private server that needs such a value gets it from the gateway at run time.
+
+## Consequences
+
+- Easier: one source of truth for public mode, and the server already owns it. Checking a build is a plain text search of `dist/` for `0x19`, `pages.dev` and `@`.
+- Harder: a view that needs to know whether the server is public renders a waiting state until `GetInfo` answers.
+- Links that private users found handy, such as the repository link on About, are gone. If they come back, the gateway serves them, never the bundle.
+
+## Status log
+
+- 2026-11-26: opened and accepted with PR #13 (Study 0017; PRD 0002, chunks 70 and 71).

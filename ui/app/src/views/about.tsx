@@ -11,8 +11,6 @@ import { agoText } from "../format.ts";
 import { Card, CopyButton, Dot, Facts, GLASS, KeyHint, Note, Pill, outlineButton } from "../parts.tsx";
 import { SURFACES } from "../settings-data.ts";
 
-export const REPO = "https://github.com/0x19/ahto";
-
 const mono = (v: ReactNode) => <span className="font-mono text-[12.5px]">{v}</span>;
 
 /** The started time and how long ago, or what is known instead. */
@@ -103,7 +101,12 @@ export function AboutCard({ g, error }: { g: Gateway | null; error: string | nul
       .catch((e: unknown) => setUpdateError(serverText(e)))
       .finally(() => setChecking(false));
   };
-  useEffect(() => check(false), []);
+  // A public server refuses the update check (403, no GitHub call), so the page never asks it.
+  const known = !!i;
+  const pub = i?.public === true;
+  useEffect(() => {
+    if (known && !pub) check(false);
+  }, [known, pub]);
   return (
     <Card
       className={GLASS}
@@ -119,15 +122,26 @@ export function AboutCard({ g, error }: { g: Gateway | null; error: string | nul
       aside={
         <span className="flex flex-wrap gap-2">
           <CopyButton text={detailsOf(g)} label="Copy details for a bug report" />
-          <button type="button" className={outlineButton} onClick={() => check(true)} disabled={checking} title="Ask GitHub for the latest commit now">
-            <RefreshCw className={cn(checking && "animate-spin")} /> {checking ? "Checking…" : "Check for updates"}
-          </button>
+          {known && !pub ? (
+            <button type="button" className={outlineButton} onClick={() => check(true)} disabled={checking} title="Ask GitHub for the latest commit now">
+              <RefreshCw className={cn(checking && "animate-spin")} /> {checking ? "Checking…" : "Check for updates"}
+            </button>
+          ) : null}
         </span>
       }
     >
       <Facts
         rows={[
-          ["Updates", <UpdateLine key="update" u={update} error={updateError} />],
+          [
+            "Updates",
+            !known ? (
+              mono(wait)
+            ) : pub ? (
+              <span key="update" className="text-muted-foreground">Not checked: this is a public, read-only server.</span>
+            ) : (
+              <UpdateLine key="update" u={update} error={updateError} />
+            ),
+          ],
           ["Version", mono(i?.version || wait)],
           ["Running since", started(i?.started_at || undefined, error)],
           ["Built with", mono(i ? `${i.go_version} · ${i.os}/${i.arch}` : wait)],
@@ -273,19 +287,12 @@ export function AboutSystem({ g, error }: { g: Gateway | null; error: string | n
         />
       </Card>
 
-      <Card className={GLASS} title="Links and licences">
+      {/* The repository is private: no link to it, here or anywhere in the bundle the demo serves. */}
+      <Card className={GLASS} title="Docs and licences">
         <ul className="flex flex-col gap-1.5 text-[13px]">
-          <li>
-            <a href={REPO} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 hover:underline">
-              <ExternalLink className="size-3.5" /> The repository
-              <span className="text-muted-foreground font-mono text-[12px]">github.com/0x19/ahto</span>
-            </a>
-          </li>
-          <li>
-            <a href={`${REPO}/tree/main/atlas`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 hover:underline">
-              <BookOpen className="size-3.5" /> The docs: PRDs, RFCs, ADRs and studies
-              <span className="text-muted-foreground font-mono text-[12px]">atlas/</span>
-            </a>
+          <li className="inline-flex items-center gap-1.5">
+            <BookOpen className="size-3.5" /> The PRDs, RFCs, ADRs and studies are in the repository's
+            <span className="text-muted-foreground font-mono text-[12px]">atlas/</span> folder.
           </li>
           <li className="text-muted-foreground">
             Third-party licences are listed in the repository's <span className="font-mono text-[12px]">go.mod</span> and{" "}
