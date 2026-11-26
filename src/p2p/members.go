@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/ed25519"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -133,11 +132,6 @@ func NewLog(network string, ca ed25519.PublicKey) *Log {
 		l.ca = FormatCA(ca)
 	}
 	return l
-}
-
-// FormatCA writes a public key the way the config and the log hold it.
-func FormatCA(pub ed25519.PublicKey) string {
-	return "ed25519:" + base64.StdEncoding.EncodeToString(pub)
 }
 
 // PublicCA is the "ed25519:<base64>" public key of a private key.

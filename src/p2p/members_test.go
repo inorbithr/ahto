@@ -285,3 +285,15 @@ func TestPSK(t *testing.T) {
 		t.Errorf("a missing psk: %v", err)
 	}
 }
+
+// A stored "ed25519:<base64>" value parses to the same bytes and formats back unchanged.
+func TestCAStringRoundTrip(t *testing.T) {
+	const stored = "ed25519:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+	pub, err := ParseCA(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pub[1] != 1 || pub[31] != 31 || FormatCA(pub) != stored {
+		t.Fatalf("round trip gave %q", FormatCA(pub))
+	}
+}

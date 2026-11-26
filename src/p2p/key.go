@@ -74,6 +74,11 @@ func LoadKey(path string, create bool) (crypto.PrivKey, peer.ID, error) {
 	return k, id, err
 }
 
+// FormatCA writes a public key the way the config and the log hold it.
+func FormatCA(pub ed25519.PublicKey) string {
+	return "ed25519:" + base64.StdEncoding.EncodeToString(pub)
+}
+
 // ParseCA reads an organization CA public key written "ed25519:<base64>".
 func ParseCA(s string) (ed25519.PublicKey, error) {
 	alg, b64, ok := strings.Cut(s, ":")
