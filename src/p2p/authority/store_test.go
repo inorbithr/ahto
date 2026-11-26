@@ -5,12 +5,15 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/raft"
+
+	"github.com/0x19/ahto/src/p2p"
 )
 
-func openRoot(t *testing.T, dir string) *os.Root {
+func openRoot(t testing.TB, dir string) *os.Root {
 	t.Helper()
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -20,7 +23,7 @@ func openRoot(t *testing.T, dir string) *os.Root {
 	return root
 }
 
-func openStore(t *testing.T, root *os.Root) *Store {
+func openStore(t testing.TB, root *os.Root) *Store {
 	t.Helper()
 	s, err := OpenStore(root)
 	if err != nil {
@@ -137,7 +140,18 @@ func TestStoreTornTail(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, tail := range [][]byte{{0}, {0, 0, 0, 40, 1, 2, 3}} {
+	next := p2p.AppendFrame(nil, appendRecord(nil, logs(5, 5)[0]))
+	torn := bytes.Clone(next)
+	torn[len(torn)-1] ^= 1 // the length made it to disk, the last byte did not
+	for name, tail := range map[string][]byte{
+		"one byte":           {0},
+		"a short frame":      {0, 0, 0, 40, 1, 2, 3},
+		"half a record":      next[:len(next)/2],
+		"zeros, half record": append(make([]byte, 4096), next[:len(next)/2]...),
+		"a torn body":        torn,
+		"a frame, no record": {0, 0, 0, 2, 9, 9},
+		"a block of zeros":   make([]byte, 4096),
+	} {
 		f, err := root.OpenFile(logFile, os.O_WRONLY|os.O_APPEND, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -147,24 +161,24 @@ func TestStoreTornTail(t *testing.T) {
 		s = openStore(t, root)
 		checkLogs(t, s, 1, 4)
 		if b, _ := root.ReadFile(logFile); !bytes.Equal(b, whole) {
-			t.Fatalf("torn tail %v kept: %d bytes, want %d", tail, len(b), len(whole))
+			t.Fatalf("%s kept: %d bytes, want %d", name, len(b), len(whole))
 		}
 		_ = s.Close()
 	}
 
 	s = openStore(t, root)
-	if err := s.StoreLogs(logs(5, 5)); err != nil {
+	if err := s.StoreLogs(logs(5, 6)); err != nil {
 		t.Fatal(err)
 	}
 	_ = s.Close()
-	checkLogs(t, openStore(t, root), 1, 5)
+	checkLogs(t, openStore(t, root), 1, 6)
 
-	// A whole frame that is not a record is corruption, not a torn tail.
-	f, _ := root.OpenFile(logFile, os.O_WRONLY|os.O_APPEND, 0)
-	_, _ = f.Write([]byte{0, 0, 0, 2, 9, 9})
-	_ = f.Close()
-	if _, err := OpenStore(root); err == nil {
-		t.Fatal("a corrupt record opened")
+	// A bad record with a good one after it is damage, not a torn tail.
+	b, _ := root.ReadFile(logFile)
+	b[len(whole)+len(next)-1] ^= 1 // the last byte of record 5
+	_ = root.WriteFile(logFile, b, 0o600)
+	if _, err := OpenStore(root); err == nil || !strings.Contains(err.Error(), "followed by a good one") {
+		t.Fatalf("damage before a good record: %v", err)
 	}
 	// A stable file is written whole, so any damage is corruption.
 	_ = root.WriteFile(logFile, whole, 0o600)

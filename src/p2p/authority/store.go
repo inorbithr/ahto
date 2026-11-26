@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io/fs"
 	"maps"
 	"os"
@@ -23,15 +24,18 @@ const (
 	logFile    = "raft.log"
 	stableFile = "raft.stable"
 	maxRecord  = 1 << 24 // a v2 entry, a cluster configuration: far less
-	recHdr     = 8 + 8 + 1 + 4
+	recHdr     = 4 + 8 + 8 + 1 + 4
 )
 
-// errNotFound is the missing-key error Raft matches by its text.
-var errNotFound = errors.New("not found")
+var (
+	// errNotFound is the missing-key error Raft matches by its text.
+	errNotFound = errors.New("not found")
+	crcTable    = crc32.MakeTable(crc32.Castagnoli)
+)
 
-// Store is Raft's log and stable store. The log is a file of framed records, appended and
-// synced once per batch, and held in memory as a contiguous run; a torn tail is cut on
-// open. The stable keys are one file, rewritten whole on each Set. Deleting logs, which
+// Store is Raft's log and stable store. The log is a file of framed, checksummed records,
+// appended and synced once per batch, and held in memory as a contiguous run; a torn tail
+// is cut on open. The stable keys are one file, rewritten whole on each Set. Deleting logs, which
 // Raft does after a snapshot or on a conflict, rewrites the log file.
 type Store struct {
 	mu       sync.Mutex
@@ -55,6 +59,9 @@ func OpenStore(root *os.Root) (*Store, error) {
 	return s, nil
 }
 
+// loadLog reads the log up to the first bad record. A power loss mid-batch leaves a torn
+// tail, cut short or zero-filled, with no good record after it: that tail is truncated
+// away. A good record after a bad one is damage, and the store refuses to open.
 func (s *Store) loadLog() error {
 	b, err := s.root.ReadFile(logFile)
 	missing := errors.Is(err, fs.ErrNotExist)
@@ -63,31 +70,35 @@ func (s *Store) loadLog() error {
 	}
 	rest := b
 	for len(rest) > 0 {
-		rec, r, err := p2p.NextFrame(rest, maxRecord)
-		if errors.Is(err, p2p.ErrShortFrame) {
-			break // a torn tail: the batch was never acknowledged
-		}
+		l, r, err := nextRecord(rest)
 		if err != nil {
-			return err
-		}
-		l, err := parseRecord(rec)
-		if err != nil {
-			return err
+			break
 		}
 		if len(s.logs) > 0 && l.Index != s.logs[len(s.logs)-1].Index+1 {
 			return fmt.Errorf("log %d follows %d", l.Index, s.logs[len(s.logs)-1].Index)
 		}
 		s.logs, rest = append(s.logs, l), r
 	}
-	if missing || len(rest) > 0 {
-		if err := adapters.WriteAtomic(s.root, logFile, b[:len(b)-len(rest)]); err != nil {
-			return err
+	good := int64(len(b) - len(rest))
+	for i := range rest {
+		if _, _, err := nextRecord(rest[i:]); err == nil {
+			return fmt.Errorf("bad record at byte %d is followed by a good one at byte %d", good, good+int64(i))
 		}
 	}
-	s.f, err = s.root.OpenFile(logFile, os.O_WRONLY|os.O_APPEND, 0)
+	if s.f, err = s.root.OpenFile(logFile, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600); err != nil {
+		return err
+	}
+	switch {
+	case len(rest) > 0:
+		err = errors.Join(s.f.Truncate(good), s.f.Sync())
+	case missing:
+		err = adapters.SyncDir(s.root, ".")
+	}
+	if err != nil {
+		_ = s.f.Close()
+	}
 	return err
 }
-
 func (s *Store) loadStable() error {
 	b, err := s.root.ReadFile(stableFile)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -103,28 +114,40 @@ func (s *Store) loadStable() error {
 	return err
 }
 
-// appendRecord encodes l as index, term, type, data length, data, extensions.
+// appendRecord encodes l as the CRC-32C of the rest, then index, term, type, data length,
+// data, extensions.
 func appendRecord(b []byte, l *raft.Log) []byte {
+	at := len(b)
+	b = binary.BigEndian.AppendUint32(b, 0)
 	b = binary.BigEndian.AppendUint64(b, l.Index)
 	b = binary.BigEndian.AppendUint64(b, l.Term)
 	b = append(b, byte(l.Type))
 	b = binary.BigEndian.AppendUint32(b, uint32(len(l.Data)))
-	return append(append(b, l.Data...), l.Extensions...)
+	b = append(append(b, l.Data...), l.Extensions...)
+	binary.BigEndian.PutUint32(b[at:], crc32.Checksum(b[at+4:], crcTable))
+	return b
 }
 
-func parseRecord(b []byte) (raft.Log, error) {
-	if len(b) < recHdr || uint64(binary.BigEndian.Uint32(b[17:])) > uint64(len(b)-recHdr) {
-		return raft.Log{}, errors.New("bad record")
+// nextRecord splits the first record off b; any frame that is not a whole record whose
+// checksum matches is an error.
+func nextRecord(b []byte) (raft.Log, []byte, error) {
+	rec, rest, err := p2p.NextFrame(b, maxRecord)
+	if err != nil {
+		return raft.Log{}, nil, err
 	}
-	l := raft.Log{Index: binary.BigEndian.Uint64(b), Term: binary.BigEndian.Uint64(b[8:]), Type: raft.LogType(b[16])}
-	end := recHdr + int(binary.BigEndian.Uint32(b[17:]))
+	if len(rec) < recHdr || binary.BigEndian.Uint32(rec) != crc32.Checksum(rec[4:], crcTable) ||
+		uint64(binary.BigEndian.Uint32(rec[21:])) > uint64(len(rec)-recHdr) {
+		return raft.Log{}, nil, errors.New("bad record")
+	}
+	l := raft.Log{Index: binary.BigEndian.Uint64(rec[4:]), Term: binary.BigEndian.Uint64(rec[12:]), Type: raft.LogType(rec[20])}
+	end := recHdr + int(binary.BigEndian.Uint32(rec[21:]))
 	if end > recHdr {
-		l.Data = b[recHdr:end:end]
+		l.Data = rec[recHdr:end:end]
 	}
-	if end < len(b) {
-		l.Extensions = b[end:]
+	if end < len(rec) {
+		l.Extensions = rec[end:]
 	}
-	return l, nil
+	return l, rest, nil
 }
 
 // FirstIndex is the index of the first log, 0 when there is none.

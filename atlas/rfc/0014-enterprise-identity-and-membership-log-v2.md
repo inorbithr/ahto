@@ -448,9 +448,17 @@ failover are chunk c2.
   `Encode`, the byte form `Save` writes, and `Restore`, which loads and verifies it into a
   new log and swaps that log in whole, so a failed `Restore` changes nothing.
 - `src/p2p/authority/store.go` is Raft's log and stable store, in two files:
-  - `raft.log` holds framed records. Each batch is written once and synced once.
-  - On open, a torn tail is cut away. Any other damage, including a gap in the indexes,
-    is an error.
+  - `raft.log` holds framed records. Each batch is written once and synced once. A
+    record is `u32 crc`, `u64 index`, `u64 term`, `u8 type`, `u32 data length`, the data
+    and the extensions; `crc` is the CRC-32C (Castagnoli, `hash/crc32`) of every byte
+    after it. The checksum lives in the record, not in the frame: `LogV2` entries are
+    signed and hash-chained, and every other framed file is written whole through
+    `adapters.AtomicFile`, so only this append-only file can tear.
+  - On open, the store reads up to the first bad record: cut short, zero-filled, or
+    with a checksum that does not match. If no good record starts anywhere after it,
+    that tail is a write that was never acknowledged, and the file is truncated there
+    and synced. A good record after a bad one is damage, and the open fails, naming
+    both offsets. A gap in the indexes is also an error.
   - `DeleteRange` handles a prefix (after a snapshot), a suffix (on a conflict) or the
     whole log. It rewrites the file through `adapters.WriteAtomic`.
   - `raft.stable` holds the term and vote. It is rewritten whole on every `Set`.
