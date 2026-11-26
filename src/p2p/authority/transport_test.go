@@ -1,0 +1,225 @@
+package authority
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/hashicorp/raft"
+	"github.com/libp2p/go-libp2p/core/network"
+	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/core/peerstore"
+	"github.com/libp2p/go-libp2p/core/protocol"
+
+	"github.com/0x19/ahto/src/p2p"
+)
+
+// member is one node of a test group on a real libp2p host on loopback.
+type member struct {
+	nd   *p2p.Node
+	ly   *Layer
+	tr   *raft.NetworkTransport
+	g    *Group
+	log  *p2p.LogV2
+	once sync.Once
+}
+
+// kill stops the member as a crash would look to its peers.
+func (m *member) kill() {
+	m.once.Do(func() {
+		if m.g != nil {
+			_ = m.g.Close()
+			_ = m.tr.Close()
+		}
+		_ = m.nd.Close()
+	})
+}
+
+// cluster starts n nodes on one list network that admits all of them, and an authority
+// group of the first voters. The rest are admitted peers outside the voter set.
+func cluster(tb testing.TB, n, voters int) (p2p.Network, []*member) {
+	tb.Helper()
+	off := false
+	net := p2p.Network{ID: "acme", KeyFile: "acme.key"}
+	ss := make([]p2p.Settings, n)
+	for i := range ss {
+		ss[i] = p2p.Settings{Enabled: true, Mode: p2p.ModeServer, Dir: tb.TempDir(),
+			Listen: []string{"/ip4/127.0.0.1/tcp/0"}, NAT: p2p.NAT{PortMap: &off, AutoNAT: &off, HolePunching: &off}}
+		_, id, err := p2p.LoadKey(ss[i].KeyPath(net), true)
+		if err != nil {
+			tb.Fatal(err)
+		}
+		net.Peers = append(net.Peers, p2p.Peer{ID: id.String(), Name: fmt.Sprint(i)})
+	}
+	ms := make([]*member, n)
+	for i, s := range ss {
+		s.Networks = []p2p.Network{net}
+		s.SetDefaults()
+		if err := s.Validate(); err != nil {
+			tb.Fatal(err)
+		}
+		nd, err := p2p.New(s, s.Networks[0])
+		if err != nil {
+			tb.Fatal(err)
+		}
+		ms[i] = &member{nd: nd}
+		tb.Cleanup(ms[i].kill)
+	}
+	var servers []raft.Server
+	for i, m := range ms {
+		for _, o := range ms {
+			if o != m {
+				m.nd.Host().Peerstore().AddAddrs(o.nd.ID(), o.nd.Self().Listen, peerstore.PermanentAddrTTL)
+			}
+		}
+		if i < voters {
+			servers = append(servers, raft.Server{ID: raft.ServerID(m.nd.ID().String()), Address: raft.ServerAddress(m.nd.ID().String())})
+		}
+	}
+	ids := make([]peer.ID, voters)
+	for i := range ids {
+		ids[i] = ms[i].nd.ID()
+	}
+	for _, m := range ms[:voters] {
+		ly, err := Listen(m.nd.Host(), net.ID, Voters(ids...))
+		if err != nil {
+			tb.Fatal(err)
+		}
+		conf := raft.DefaultConfig()
+		conf.LocalID = raft.ServerID(m.nd.ID().String())
+		conf.HeartbeatTimeout = 150 * time.Millisecond
+		conf.ElectionTimeout = 150 * time.Millisecond
+		conf.LeaderLeaseTimeout = 100 * time.Millisecond
+		conf.CommitTimeout = 5 * time.Millisecond
+		conf.LogOutput = io.Discard
+		m.ly, m.tr, m.log = ly, raft.NewNetworkTransport(ly, 3, 2*time.Second, io.Discard), p2p.NewLogV2("acme", nil, methods)
+		if m.g, err = Open(tb.TempDir(), conf, m.tr, servers, m.log); err != nil {
+			tb.Fatal(err)
+		}
+	}
+	return net, ms
+}
+
+// leader waits for one of ms to lead and returns it.
+func leader(tb testing.TB, ms ...*member) *member {
+	tb.Helper()
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		for _, m := range ms {
+			if m.g.State() == raft.Leader {
+				return m
+			}
+		}
+	}
+	tb.Fatal("no leader")
+	return nil
+}
+
+// apply commits fr on m, the leader.
+func apply(tb testing.TB, m *member, fr ...[]byte) {
+	tb.Helper()
+	for i, f := range fr {
+		fut := m.g.Apply(f, 2*time.Second)
+		if err := fut.Error(); err != nil {
+			tb.Fatalf("apply %d: %v", i, err)
+		}
+		if r := fut.Response(); r != nil {
+			tb.Fatalf("apply %d: %v", i, r)
+		}
+	}
+}
+
+// converge waits for every member to hold want's log.
+func converge(t *testing.T, want *p2p.LogV2, ms ...*member) {
+	t.Helper()
+	for _, m := range ms {
+		for end := time.Now().Add(5 * time.Second); m.log.Len() < want.Len() && time.Now().Before(end); {
+			time.Sleep(5 * time.Millisecond)
+		}
+		sameLog(t, m.log, want)
+	}
+}
+
+// Three voters over libp2p elect a leader and commit; every one applies the same log.
+// A group of one commits too.
+func TestGroupOverLibp2p(t *testing.T) {
+	for _, n := range []int{3, 1} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			fr, id := frames(t)
+			_, ms := cluster(t, n, n)
+			apply(t, leader(t, ms...), fr...)
+			want := p2p.NewLogV2("acme", nil, methods)
+			for _, f := range fr {
+				if _, err := want.Append(f); err != nil {
+					t.Fatal(err)
+				}
+			}
+			converge(t, want, ms...)
+			for _, m := range ms {
+				if !m.log.Authorize(id, "read") {
+					t.Fatal("the granted node is denied")
+				}
+			}
+		})
+	}
+}
+
+// A peer the gater admits but that is not a voter gets no authority stream: its stream is
+// reset before Raft reads a byte, while a voter's stays open.
+func TestNonVoterRefused(t *testing.T) {
+	net, ms := cluster(t, 3, 2)
+	leader(t, ms[:2]...)
+	var timeout interface{ Timeout() bool }
+	if err := talk(ms[1], ms[0], Protocol(net.ID)); !errors.As(err, &timeout) || !timeout.Timeout() {
+		t.Fatalf("a voter's stream: %v, want it open until the deadline", err)
+	}
+	if err := talk(ms[2], ms[0], Protocol(net.ID)); !errors.Is(err, network.ErrReset) {
+		t.Fatalf("a non-voter's stream: %v, want a reset", err)
+	}
+}
+
+// talk opens a stream from a to b on p, writes a byte and reads, for half a second.
+func talk(a, b *member, p protocol.ID) error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	s, err := a.nd.Host().NewStream(ctx, b.nd.ID(), p)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = s.Reset() }()
+	_ = s.SetDeadline(time.Now().Add(500 * time.Millisecond))
+	if _, err := s.Write([]byte{0}); err != nil {
+		return err
+	}
+	_, err = s.Read(make([]byte, 1))
+	return err
+}
+
+// BenchmarkCommit3 is one entry committed by three voters over libp2p on loopback,
+// measured at the leader from Apply to its commit.
+func BenchmarkCommit3(b *testing.B) {
+	_, ca, _ := ed25519.GenerateKey(rand.Reader)
+	caKey, _ := p2p.KeyV2(ca)
+	src := p2p.NewLogV2("acme", nil, methods)
+	fr := make([][]byte, b.N+1)
+	for i := range fr {
+		d := p2p.Draft{Kind: p2p.KindPerson, F: [][]byte{fmt.Appendf(nil, "p%d", i), []byte("person")}}
+		if i == 0 {
+			d = p2p.Draft{Kind: p2p.KindGenesis, F: [][]byte{caKey}}
+		}
+		var err error
+		if fr[i], err = src.Add(ca, d); err != nil {
+			b.Fatal(err)
+		}
+	}
+	_, ms := cluster(b, 3, 3)
+	l := leader(b, ms...)
+	apply(b, l, fr[0])
+	b.ResetTimer()
+	apply(b, l, fr[1:]...)
+}

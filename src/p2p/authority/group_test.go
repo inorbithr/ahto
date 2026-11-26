@@ -22,7 +22,7 @@ func openGroup(t *testing.T, dir string, log *p2p.LogV2) *Group {
 	conf.TrailingLogs = 1
 	conf.LogOutput = io.Discard
 	_, trans := raft.NewInmemTransport("a")
-	g, err := Open(dir, conf, trans, log)
+	g, err := Open(dir, conf, trans, []raft.Server{{ID: "a", Address: trans.LocalAddr()}}, log)
 	if err != nil {
 		t.Fatal(err)
 	}

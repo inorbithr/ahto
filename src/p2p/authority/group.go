@@ -15,20 +15,21 @@ type Group struct {
 	*raft.Raft
 	root, snapRoot *os.Root
 	store          *Store
+	log            *p2p.LogV2
 }
 
-// Open starts the group stored in dir with log as its FSM. A new dir is bootstrapped as a
-// group of one voter, this node; a stored one restores its latest snapshot and log. log
-// must be empty: Raft replays into it.
-func Open(dir string, conf *raft.Config, trans raft.Transport, log *p2p.LogV2) (*Group, error) {
+// Open starts the group stored in dir with log as its FSM. A new dir is bootstrapped with
+// voters, the same list on every voter; a stored one restores its latest snapshot and log.
+// log must be empty: Raft replays into it.
+func Open(dir string, conf *raft.Config, trans raft.Transport, voters []raft.Server, log *p2p.LogV2) (*Group, error) {
 	if err := os.MkdirAll(filepath.Join(dir, "snapshots"), 0o700); err != nil {
 		return nil, err
 	}
-	g := &Group{}
+	g := &Group{log: log}
 	var err error
 	if g.root, err = os.OpenRoot(dir); err == nil {
 		if g.snapRoot, err = g.root.OpenRoot("snapshots"); err == nil {
-			err = g.start(conf, trans, log)
+			err = g.start(conf, trans, voters)
 		}
 	}
 	if err != nil {
@@ -37,7 +38,7 @@ func Open(dir string, conf *raft.Config, trans raft.Transport, log *p2p.LogV2) (
 	return g, nil
 }
 
-func (g *Group) start(conf *raft.Config, trans raft.Transport, log *p2p.LogV2) error {
+func (g *Group) start(conf *raft.Config, trans raft.Transport, voters []raft.Server) error {
 	snaps, err := OpenSnapshots(g.snapRoot)
 	if err != nil {
 		return err
@@ -45,12 +46,11 @@ func (g *Group) start(conf *raft.Config, trans raft.Transport, log *p2p.LogV2) e
 	if g.store, err = OpenStore(g.root); err != nil {
 		return err
 	}
-	voters := raft.Configuration{Servers: []raft.Server{{ID: conf.LocalID, Address: trans.LocalAddr()}}}
-	err = raft.BootstrapCluster(conf, g.store, g.store, snaps, trans, voters)
+	err = raft.BootstrapCluster(conf, g.store, g.store, snaps, trans, raft.Configuration{Servers: voters})
 	if err != nil && !errors.Is(err, raft.ErrCantBootstrap) {
 		return err
 	}
-	g.Raft, err = raft.NewRaft(conf, FSM{Log: log}, g.store, g.store, snaps, trans)
+	g.Raft, err = raft.NewRaft(conf, FSM{Log: g.log}, g.store, g.store, snaps, trans)
 	return err
 }
 
