@@ -47,11 +47,11 @@ var ErrRefused = errors.New("authority: lease answer refused")
 // no lease survives a restart. As leader it answers voters' renewals.
 // Each round also cuts the authority streams of peers the certificate no longer names.
 type Lease struct {
-	g        *Group
-	ly       *Layer
-	key      crypto.PrivKey
-	l        time.Duration
-	clock    func() time.Duration
+	g     *Group
+	ly    *Layer
+	key   crypto.PrivKey
+	l     time.Duration
+	clock func() time.Duration
 	self  peer.ID
 	seq   uint64 // the highest seq taken; only the renew loop touches it
 	grant atomic.Pointer[grant]
