@@ -150,9 +150,7 @@ func TestRenewalKeepsLeases(t *testing.T) {
 		}
 		close(lost)
 	}()
-	if err := l.g.Add(nodeKey(t, l), p2p.Draft{Kind: p2p.KindEpoch, F: [][]byte{p2p.SignedCert(body, sigs)}}, time.Second); err != nil {
-		t.Fatal(err)
-	}
+	propose(t, l, nodeKey(t, l), p2p.SignedCert(body, sigs))
 	if m, ok := <-lost; ok {
 		t.Fatalf("%s lost its lease during the renewal", m.nd.ID())
 	}

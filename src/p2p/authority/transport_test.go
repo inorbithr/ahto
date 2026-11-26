@@ -24,14 +24,15 @@ import (
 
 // member is one node of a test group on a real libp2p host on loopback.
 type member struct {
-	nd   *p2p.Node
-	ly   *Layer
-	tr   *raft.NetworkTransport
-	g    *Group
-	log  *p2p.LogV2
-	le   *Lease
-	off  atomic.Int64 // added to the member's clock
-	once sync.Once
+	nd     *p2p.Node
+	ly     *Layer
+	tr     *raft.NetworkTransport
+	g      *Group
+	log    *p2p.LogV2
+	le     *Lease
+	off    atomic.Int64 // added to the member's clock
+	once   sync.Once
+	voters []*member // the cluster's voters, m among them
 }
 
 // testL is the lease term in tests.
@@ -98,6 +99,7 @@ func cluster(tb testing.TB, n, voters int) (p2p.Network, []*member) {
 		ids[i] = ms[i].nd.ID()
 	}
 	for _, m := range ms[:voters] {
+		m.voters = ms[:voters]
 		m.log = p2p.NewLogV2("acme", nil, methods)
 		ly, err := Listen(m.nd.Host(), net.ID, m.log, ids...)
 		if err != nil {
@@ -133,18 +135,39 @@ func leader(tb testing.TB, ms ...*member) *member {
 	return nil
 }
 
-// apply commits fr on m, the leader.
+// apply commits fr on m, the leader. A frame whose commit is lost with the lead is sent
+// again through the voter m then follows: a frame already in the log is taken as a no-op.
 func apply(tb testing.TB, m *member, fr ...[]byte) {
 	tb.Helper()
 	for i, f := range fr {
-		fut := m.g.Apply(f, 2*time.Second)
-		if err := fut.Error(); err != nil {
-			tb.Fatalf("apply %d: %v", i, err)
-		}
-		if r := fut.Response(); r != nil {
-			tb.Fatalf("apply %d: %v", i, r)
+		for err := m.g.commit(f, 2*time.Second); err != nil; err = m.g.commit(f, 2*time.Second) {
+			if !lostLead(err) {
+				tb.Fatalf("apply %d: %v", i, err)
+			}
+			m = follows(tb, m)
 		}
 	}
+}
+
+// lostLead reports whether err is a commit that failed because its node lost the lead, the
+// entry committed or not.
+func lostLead(err error) bool {
+	return errors.Is(err, raft.ErrLeadershipLost) || errors.Is(err, raft.ErrNotLeader)
+}
+
+// follows waits for m to hear of a voter that leads and returns it, m itself included.
+func follows(tb testing.TB, m *member) *member {
+	tb.Helper()
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		addr, _ := m.g.LeaderWithID()
+		for _, o := range m.voters {
+			if string(addr) == o.nd.ID().String() && o.g.State() == raft.Leader {
+				return o
+			}
+		}
+	}
+	tb.Fatal("no leader")
+	return nil
 }
 
 // converge waits for every member to hold want's log.
@@ -198,13 +221,36 @@ func TestNonVoterRefused(t *testing.T) {
 	}
 }
 
+// propose commits the signed certificate c through l, the leader, proposed by key. One
+// whose commit is lost with the lead is looked for on the voter l then follows, once that
+// voter has applied all it committed, and proposed again only if it is not there.
+func propose(tb testing.TB, l *member, key ed25519.PrivateKey, c []byte) {
+	tb.Helper()
+	want, _, err := p2p.ParseCert(c)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	for {
+		err := l.g.Add(key, p2p.Draft{Kind: p2p.KindEpoch, F: [][]byte{c}}, time.Second)
+		if err == nil {
+			return
+		}
+		if !lostLead(err) {
+			tb.Fatal(err)
+		}
+		for l = follows(tb, l); lostLead(l.g.Barrier(time.Second).Error()); l = follows(tb, l) {
+		}
+		if l.log.Snapshot().Cert().Epoch == want.Epoch {
+			return
+		}
+	}
+}
+
 // install commits a certificate of epoch, lasting until notAfter, for the group ms, proposed
 // by the first of ms through l, and waits for every member of all to hold it.
 func install(t testing.TB, l *member, epoch uint64, notAfter int64, all []*member, ms ...*member) {
 	t.Helper()
-	if err := l.g.Add(nodeKey(t, ms[0]), p2p.Draft{Kind: p2p.KindEpoch, F: [][]byte{cert(t, epoch, notAfter, ms...)}}, time.Second); err != nil {
-		t.Fatal(err)
-	}
+	propose(t, l, nodeKey(t, ms[0]), cert(t, epoch, notAfter, ms...))
 	for _, m := range all {
 		for end := time.Now().Add(5 * time.Second); m.log.Snapshot().Cert().Epoch != epoch; time.Sleep(5 * time.Millisecond) {
 			if time.Now().After(end) {

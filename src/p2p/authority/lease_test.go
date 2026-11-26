@@ -88,15 +88,17 @@ func TestLeasePartition(t *testing.T) {
 	old := leader(t, ms...)
 	leased(t, ms...)
 	rest := others(old, ms)
-	cut := time.Now()
 	partition(n, old, rest...)
+	cut := old.le.clock() // no answer sent from here on can be signed: its barrier has no quorum
 	if err := old.g.Apply(fr[0], testL/4).Error(); err == nil {
 		t.Fatal("the minority committed")
 	}
 	apply(t, leader(t, rest...), fr...)
-	time.Sleep(time.Until(cut.Add(testL + 20*time.Millisecond)))
+	for old.le.clock() < cut+testL {
+		time.Sleep(5 * time.Millisecond)
+	}
 	if old.le.Leased() {
-		t.Fatalf("the minority holds a lease %v after the cut", time.Since(cut))
+		t.Fatalf("the minority holds a lease %v after the cut", old.le.clock()-cut)
 	}
 	for _, m := range rest {
 		if !m.le.Leased() {
@@ -111,11 +113,21 @@ func TestLeaseWokenLaptop(t *testing.T) {
 	_, ms := cluster(t, 3, 3)
 	leased(t, ms...)
 	m := others(leader(t, ms...), ms)[0]
+	le := m.le
+	le.Close() // the renewals run by hand, so none lands between the jump and the check
+	m.le = nil
 	m.off.Add(int64(testL + time.Second))
-	if m.le.Leased() {
+	if le.Leased() {
 		t.Fatal("a lease outlived the sleep")
 	}
-	leased(t, m)
+	for end := time.Now().Add(5 * time.Second); le.renew() != nil; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("no renewal after the wake")
+		}
+	}
+	if !le.Leased() {
+		t.Fatal("no lease after a renewal")
+	}
 }
 
 // A group of one leases itself. A lease answer is taken only as signed, for this node's
