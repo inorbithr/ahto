@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/libp2p/go-libp2p/core/peer"
 )
@@ -149,6 +150,45 @@ func TestMinReaderBlocks(t *testing.T) {
 	f.add(t, f.admin, Draft{Kind: KindMinReader, Arg: ReaderVersion + 1})
 	if f.log.Authorize(id, "read") {
 		t.Fatal("a log needing a newer reader still authorizes")
+	}
+}
+
+// A policy entry sets a profile's idle expiry and the network's outage policy: 0 is
+// fail_closed, 1 to 60 serves the last verified snapshot that many minutes. Anything else,
+// and an entry without the outage byte, is refused and changes nothing.
+func TestPolicyOutage(t *testing.T) {
+	f, _, _ := admitted(t)
+	if d := f.log.Snapshot().Outage(); d != 0 {
+		t.Fatalf("outage %v before any policy, want fail_closed", d)
+	}
+	for _, tc := range []struct {
+		f1   []byte
+		want time.Duration
+	}{{[]byte{15}, 15 * time.Minute}, {[]byte{60}, time.Hour}, {[]byte{0}, 0}, {[]byte{1}, time.Minute}} {
+		f.add(t, f.admin, Draft{Kind: KindPolicy, Arg: 3600, F: [][]byte{[]byte("enterprise"), tc.f1}})
+		if d := f.log.Snapshot().Outage(); d != tc.want {
+			t.Fatalf("outage %v for %v, want %v", d, tc.f1, tc.want)
+		}
+	}
+	if v, ok := f.log.Snapshot().Idle("enterprise"); !ok || v != 3600 {
+		t.Fatalf("idle %d %v", v, ok)
+	}
+	for _, fs := range [][][]byte{
+		{[]byte("enterprise"), {61}}, {[]byte("enterprise"), {255}}, {[]byte("enterprise"), nil},
+		{[]byte("enterprise"), {0, 15}}, {[]byte("enterprise")}, {nil, {15}},
+	} {
+		if _, err := f.log.Add(f.admin, Draft{Kind: KindPolicy, Arg: 60, F: fs}); !errors.Is(err, ErrBadEntry) {
+			t.Fatalf("policy %v: %v", fs, err)
+		}
+	}
+	if d := f.log.Snapshot().Outage(); d != time.Minute {
+		t.Fatalf("a refused policy changed the outage to %v", d)
+	}
+	if v, _ := f.log.Snapshot().Idle("enterprise"); v != 3600 {
+		t.Fatalf("a refused policy changed the idle expiry to %d", v)
+	}
+	if (*Snapshot)(nil).Outage() != 0 {
+		t.Fatal("no snapshot serves")
 	}
 }
 

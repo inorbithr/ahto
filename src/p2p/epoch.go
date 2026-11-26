@@ -35,6 +35,9 @@ const (
 	MaxEpochLifetime = 7 * 24 * time.Hour
 	// WallSkew is ε, how far apart the wall clocks of a network's nodes may be.
 	WallSkew = 5 * time.Minute
+	// MaxOutage is the longest a network may serve its last verified snapshot without a
+	// lease (serve_last_verified).
+	MaxOutage = 60 * time.Minute
 )
 
 // ErrCert is a certificate that does not verify.

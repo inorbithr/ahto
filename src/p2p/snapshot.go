@@ -40,6 +40,7 @@ type Snapshot struct {
 	cert    Cert
 	guards  []byte // the genesis's guardian keys, 32 bytes each
 	k       int    // how many guardians sign a certificate
+	outage  time.Duration
 }
 
 // Guardians is the genesis's guardian keys, 32 bytes each back to back, and how many of them
@@ -67,6 +68,16 @@ func (s *Snapshot) Lookup(id peer.ID) (Grant, bool) {
 	}
 	g, ok := s.peers[id]
 	return g, ok
+}
+
+// Outage is how long remote calls go on against the last verified snapshot once the
+// lease is lost: 0 is fail_closed, the default; otherwise serve_last_verified for up to
+// MaxOutage. No snapshot is fail_closed.
+func (s *Snapshot) Outage() time.Duration {
+	if s == nil {
+		return 0
+	}
+	return s.outage
 }
 
 // Idle is the idle expiry in seconds a session profile policy sets. No snapshot sets none.
@@ -136,6 +147,7 @@ type state struct {
 	peers     map[peer.ID]*binding
 	creds     map[string]*binding
 	idle      map[string]uint64
+	outage    byte // minutes, from the last policy entry
 	minReader uint64
 	time      uint64 // the last taken entry's time; the next is no earlier
 }
@@ -166,7 +178,8 @@ func earliest(a, b uint64) int64 {
 }
 
 func (s *state) snapshot(need map[string]RoleSet) *Snapshot {
-	n := &Snapshot{blocked: s.minReader > ReaderVersion, need: need, cert: s.cert, guards: s.guardians, k: s.threshold}
+	n := &Snapshot{blocked: s.minReader > ReaderVersion, need: need, cert: s.cert, guards: s.guardians, k: s.threshold,
+		outage: time.Duration(s.outage) * time.Minute}
 	n.idle = make(map[string]uint64, len(s.idle))
 	for k, v := range s.idle {
 		n.idle[k] = v
@@ -322,10 +335,10 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 			return errors.New("the checkpoint holds no state hash")
 		}
 	case KindPolicy:
-		if len(f0) == 0 {
-			return errors.New("no profile name")
+		if len(f0) == 0 || len(f1) != 1 || time.Duration(f1[0])*time.Minute > MaxOutage {
+			return errors.New("no profile name, or an outage that is not 0 to 60 minutes")
 		}
-		s.idle[string(f0)] = e.Arg
+		s.idle[string(f0)], s.outage = e.Arg, f1[0]
 	}
 	return nil
 }

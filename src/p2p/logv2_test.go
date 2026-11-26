@@ -165,6 +165,7 @@ func FuzzParseV2(f *testing.F) {
 	node := []byte(randomID(f))
 	fx.person(f, "p1", node)
 	fx.add(f, fx.admin, Draft{Kind: KindRevokeNode, F: [][]byte{node, make([]byte, 32)}})
+	fx.add(f, fx.admin, Draft{Kind: KindPolicy, Arg: 3600, F: [][]byte{[]byte("enterprise"), {15}}})
 	for _, r := range fx.log.raws {
 		f.Add(r)
 	}

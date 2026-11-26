@@ -39,7 +39,7 @@ const (
 	KindRevokeNode       = 9  // F0 peer, F1 admission hash
 	KindMinReader        = 10 // arg the lowest reader version that may authorize
 	KindCheckpoint       = 11 // F0 hash of the authorization state; the head is prev
-	KindPolicy           = 12 // F0 session profile name; arg idle expiry in seconds
+	KindPolicy           = 12 // F0 session profile name, F1 one byte of outage minutes; arg idle expiry in seconds
 	KindDelegate         = 13 // F0 admin key the CA lets sign entries
 	KindUndelegate       = 14 // F0 admin key the CA takes back
 	KindEpoch            = 15 // F0 an epoch certificate; signed by one of its group keys
@@ -73,7 +73,7 @@ const (
 var fieldCount = [...]int{
 	KindGenesis: 2, KindAdmit: 3, KindPerson: 2, KindCredential: 2, KindGrant: 1,
 	KindUngrant: 1, KindRevokePerson: 2, KindRevokeCredential: 2, KindRevokeNode: 2,
-	KindMinReader: 0, KindCheckpoint: 1, KindPolicy: 1, KindDelegate: 1, KindUndelegate: 1,
+	KindMinReader: 0, KindCheckpoint: 1, KindPolicy: 2, KindDelegate: 1, KindUndelegate: 1,
 	KindEpoch: 1,
 }
 
