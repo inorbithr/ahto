@@ -5,11 +5,16 @@ description: How and where ahto is deployed - the public demo (demo.ahto.dev) an
 
 # Deploying ahto
 
-## The host is never written down
+## Only the ahto session deploys (owner, 2026-11-26)
 
-- The demo server's address is passed as an argument and never written to a file, commit, message, or skill. That's the owner's rule, and `scripts/deploy.sh` follows it.
-- If you don't have the address, ask the owner to run the command with `! <command>`. The ahto agent won't share it either.
-- When you have it, keep it in a shell variable only, and mask IPs in anything you print. Never read `~/.ssh/config`.
+- **The demo server's address stays with the ahto session.**
+  - It never enters any other session, in any form: not as a shell variable, not in a message, file, commit, or skill.
+  - Don't ask for it and don't look for it. Never read `~/.ssh/config`.
+  - Mask IPs in anything you print.
+- **Every other session sends its deploys to the ahto session** with `iohr-agents send <ahto session> "..."`. Run `iohr-agents list` to find it: it's the session in `~/development/projects/ahto`.
+  - **Demo UI:** name the commit on ahto's `main` to ship. The ahto session builds it and runs `UI=1 scripts/deploy.sh`.
+  - **ahto.dev site:** it deploys only from ahto-site's `main`. Merge the change there first, then ask the ahto session to deploy it.
+- **Upgrading Caddy, or any other package on the server, is the owner's job, not an agent's.** Write down the version needed and the feature it's needed for, and the owner does it.
 
 ## The demo server (demo.ahto.dev)
 
@@ -18,7 +23,7 @@ description: How and where ahto is deployed - the public demo (demo.ahto.dev) an
   - It installs Caddy and ufw.
   - It creates the `ahto` user and writes `/etc/ahto/ahto.yaml` with `public: true`.
   - ahto listens on 127.0.0.1:8080. Caddy serves the UI and proxies `/api/*` to ahto.
-- Every later deploy runs from this checkout. It rsyncs the source to `/opt/ahto/src`, builds there, and restarts ahto:
+- The ahto session runs every later deploy from this checkout. It rsyncs the source to `/opt/ahto/src`, builds there, and restarts ahto:
   - `scripts/deploy.sh root@<host>`: source only.
   - `UI=1 scripts/deploy.sh root@<host>`: also ships `ui/app/dist`.
   - `UI=1 UI_DIST=<dir> scripts/deploy.sh root@<host>`: ships a UI you built elsewhere. Prefer a clean `git archive` export of the pushed commit, because the shared checkout carries other people's edits.
@@ -32,10 +37,12 @@ description: How and where ahto is deployed - the public demo (demo.ahto.dev) an
   - Send `dist/assets` without `--delete` first.
   - Then send the rest with `--delete --exclude /assets --exclude /speed`.
 - The Caddy site file is `deploy/ahto.dev.caddy`, imported from `/etc/caddy/sites/`. Run `caddy validate --config /etc/caddy/Caddyfile` before `systemctl reload caddy`.
-- The page uses Caddy's `readFile` template, which needs Caddy 2.7 or later. The Ubuntu package is 2.6.2, where the page answers 500.
-  - Upgrade from the official Caddy apt repository (the cloudsmith stable repo).
-  - Check that `caddy version` is 2.7 or later before you ship a page that uses `readFile`.
+- **The page needs Caddy 2.7.0 or later** for the `readFile` template function, which Caddy added in v2.7.0. It isn't in v2.6.2 or v2.6.4.
+  - The server has Ubuntu's Caddy 2.6.2, where the page answers 500.
+  - The owner upgrades Caddy from the official Caddy apt repository.
+  - Before deploying a page that uses `readFile`, the ahto session checks that `caddy version` reports 2.7.0 or later.
 - Plan and history: `../ahto-site/atlas/prd/0001-ahto-dev-front-page-and-demo-hosting.md`.
+- The decision record: `../ahto-site/atlas/adr/0001-ahto-dev-renders-live-speed-numbers-with-caddy-templates.md`.
 
 ## After every deploy
 
