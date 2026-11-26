@@ -262,3 +262,10 @@ func BenchmarkFront(b *testing.B) {
 		})
 	}
 }
+
+// TestKeyPinned: listings are cached on disk by this key, so its bytes must not move.
+func TestKeyPinned(t *testing.T) {
+	if got, want := Key("github.com/o/r", "main"), "351cde8ad4e6a5fe2b3208afba472ef6"; got != want {
+		t.Errorf("Key = %s, want %s", got, want)
+	}
+}

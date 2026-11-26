@@ -1,10 +1,9 @@
 package source
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"net/http"
 
+	"github.com/0x19/ahto/src/internal/digest"
 	lrucache "github.com/0x19/ahto/src/internal/lru"
 	"github.com/0x19/ahto/src/protocol"
 )
@@ -81,8 +80,7 @@ func (s *Server) etag(r *http.Request) string {
 	if st := s.peek(); st != nil {
 		lakeID = st.lakeID
 	}
-	sum := sha256.Sum256([]byte(s.version + "\x00" + lakeID + "\x00" + r.URL.RequestURI()))
-	return `"` + hex.EncodeToString(sum[:16]) + `"`
+	return `"` + digest.Hex(16, []byte(s.version+"\x00"+lakeID+"\x00"+r.URL.RequestURI())) + `"`
 }
 
 // cacheWriter adds the cache headers to a 200 answer only, so an error is never cached.

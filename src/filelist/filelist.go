@@ -7,8 +7,6 @@ package filelist
 import (
 	"bytes"
 	"cmp"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,6 +16,7 @@ import (
 	"strings"
 	"unsafe"
 
+	"github.com/0x19/ahto/src/internal/digest"
 	"github.com/0x19/ahto/src/lake/lakedir"
 	"github.com/0x19/ahto/src/records"
 )
@@ -124,8 +123,7 @@ var ErrMiss = errors.New("filelist: not cached")
 
 // Key names the listing of `files --repo repo --at at`, the flags as given.
 func Key(repo, at string) string {
-	sum := sha256.Sum256([]byte("ahto-files\x00" + repo + "\x00" + at))
-	return hex.EncodeToString(sum[:16])
+	return digest.Hex(16, []byte("ahto-files\x00"+repo+"\x00"+at))
 }
 
 // Path is the cache file of key in the lake in dir.

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -19,6 +18,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	ahtoarrow "github.com/0x19/ahto/src/adapters/arrow"
+	"github.com/0x19/ahto/src/internal/digest"
 	functionv1 "github.com/0x19/ahto/src/pb/ahto/function/v1"
 )
 
@@ -362,17 +362,13 @@ func argsDigest(args map[string]string) string {
 		return ""
 	}
 	b, _ := proto.MarshalOptions{Deterministic: true}.Marshal(&functionv1.RunRequest{Args: args})
-	sum := sha256.Sum256(b)
-	return "sha256:" + hex.EncodeToString(sum[:])
+	return "sha256:" + digest.Hex(0, b)
 }
 
 // requestDigest is the input id of a run that is not keyed by rows.
 func requestDigest(tmpl *functionv1.RunRequest, input []byte) string {
 	b, _ := proto.MarshalOptions{Deterministic: true}.Marshal(tmpl)
-	h := sha256.New()
-	h.Write(b)
-	h.Write(input)
-	return "sha256:" + hex.EncodeToString(h.Sum(nil))
+	return "sha256:" + digest.Hex(0, b, input)
 }
 
 // concat joins records of one schema into one.
