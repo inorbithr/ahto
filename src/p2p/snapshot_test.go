@@ -1,6 +1,10 @@
 package p2p
 
 import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"os"
@@ -205,6 +209,29 @@ func TestAppendContract(t *testing.T) {
 	}
 	if _, err := NewLogV2("other", nil, testMethods).Append(f.log.raws[0]); !errors.Is(err, ErrBadEntry) {
 		t.Fatalf("another network: %v", err)
+	}
+}
+
+// A fork is judged by the admins in force at its index, not by today's.
+func TestForkUsesAdminsAtIndex(t *testing.T) {
+	f, _, _ := admitted(t)
+	late, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lateKey, _ := KeyV2(late)
+	adminKey, _ := KeyV2(f.admin)
+	f.add(t, f.ca, Draft{Kind: KindDelegate, F: [][]byte{lateKey}})
+	f.add(t, f.ca, Draft{Kind: KindUndelegate, F: [][]byte{adminKey}})
+	forkAt2 := func(key crypto.Signer) []byte {
+		raw, _ := f.log.dom.seal(key, 2, sha256.Sum256(f.log.raws[1]), Draft{Kind: KindPerson, Time: 5, F: [][]byte{[]byte("z"), []byte("z")}})
+		return raw
+	}
+	if _, err := f.log.Append(forkAt2(f.admin)); !errors.Is(err, ErrFork) {
+		t.Fatalf("a fork by the admin of that time: %v", err)
+	}
+	if _, err := f.log.Append(forkAt2(late)); !errors.Is(err, ErrBadEntry) {
+		t.Fatalf("a fork by a key delegated later: %v", err)
 	}
 }
 

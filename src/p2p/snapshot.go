@@ -106,12 +106,30 @@ type binding struct {
 
 type state struct {
 	ca        []byte
-	admins    map[string]bool
+	admins    map[string][]uint64 // per key, the indices at which it became an admin or stopped
 	who       map[string]*principal
 	peers     map[peer.ID]*binding
 	creds     map[string]*binding
 	idle      map[string]uint64
 	minReader uint64
+}
+
+// adminAt reports whether key was an admin for entry i: an odd count of flips before i.
+func (s *state) adminAt(key []byte, i uint64) bool {
+	n := 0
+	for _, at := range s.admins[string(key)] {
+		if at < i {
+			n++
+		}
+	}
+	return n%2 == 1
+}
+
+// setAdmin makes key an admin, or no longer one, from the entry after i on.
+func (s *state) setAdmin(key []byte, i uint64, on bool) {
+	if f := s.admins[string(key)]; (len(f)%2 == 1) != on {
+		s.admins[string(key)] = append(f, i)
+	}
 }
 
 func earliest(a, b uint64) int64 {
@@ -150,7 +168,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 	if e.Time == 0 {
 		return errors.New("no time")
 	}
-	if e.Kind != KindGenesis && !s.admins[string(e.Signer)] {
+	if e.Kind != KindGenesis && !s.adminAt(e.Signer, e.Index) {
 		return errors.New("the signer is not the CA or a key it delegated")
 	}
 	if !knownKind(e.Kind) {
@@ -172,7 +190,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 			return errors.New("the genesis names another CA than this node's config")
 		}
 		s.ca = f0
-		s.admins[string(f0)] = true
+		s.setAdmin(f0, 0, true)
 	case KindDelegate, KindUndelegate:
 		if !bytes.Equal(e.Signer, s.ca) {
 			return errors.New("only the CA delegates")
@@ -180,11 +198,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		if !validKey(f0) || bytes.Equal(f0, s.ca) {
 			return errors.New("the admin key is not a key, or is the CA's own")
 		}
-		if e.Kind == KindDelegate {
-			s.admins[string(f0)] = true
-		} else {
-			delete(s.admins, string(f0))
-		}
+		s.setAdmin(f0, e.Index, e.Kind == KindDelegate)
 	case KindAdmit:
 		if _, err := peer.IDFromBytes(f0); err != nil {
 			return fmt.Errorf("peer: %w", err)
@@ -280,7 +294,7 @@ type LogV2 struct {
 // changed after.
 func NewLogV2(network string, ca []byte, methods map[string]RoleSet) *LogV2 {
 	return &LogV2{methods: methods, network: network, dom: newDomainV2(network), st: state{
-		ca: ca, admins: map[string]bool{}, who: map[string]*principal{}, peers: map[peer.ID]*binding{},
+		ca: ca, admins: map[string][]uint64{}, who: map[string]*principal{}, peers: map[peer.ID]*binding{},
 		creds: map[string]*binding{}, idle: map[string]uint64{},
 	}}
 }
@@ -326,7 +340,7 @@ func (l *LogV2) append(raw []byte) (bool, error) {
 		if sha256.Sum256(raw) == sha256.Sum256(l.raws[e.Index]) {
 			return false, nil
 		}
-		if l.dom.verify(e) != nil || !l.st.admins[string(e.Signer)] {
+		if l.dom.verify(e) != nil || !l.st.adminAt(e.Signer, e.Index) {
 			return false, fmt.Errorf("%w: entry %d differs from ours and is not signed by an admin", ErrBadEntry, e.Index)
 		}
 		return false, fmt.Errorf("%w: entry %d", ErrFork, e.Index)
