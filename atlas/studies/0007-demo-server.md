@@ -441,8 +441,33 @@ commits: 2 commits as Ann, 1 with a blank name and Ann's email, two with a name 
 email, and 1 with neither. Without the fix it fails with `["||3" "|ann@example.com|3"]`.
 With the fix the authors are `Ann|ann@example.com|3`, `Bo||1`, `Cy||1` and `||1`.
 
+## UI and engine at 7594126, and the parse killed for memory (2026-11-26)
+
+**Asked.** Owner: deploy everything once main was pushed (7594126). ahto-ui waited on #18
+and #20 (the functions UI) and on `function.Call` leaving the demo's deny list, which the
+built-in Call (6143ea3) made safe to allow.
+
+**Done.** `UI=1 scripts/deploy.sh` from a clean clone of main finished at 18:36 UTC and
+printed `ahto version 7594126`. It is the first deploy of the one binary (atlas/adr/0008):
+it installs `dist/ahto` and removes `/usr/local/bin/ahto-engine`, and the systemd unit only
+starts `/usr/local/bin/ahto`. The UI dist was grepped first: only placeholder emails, test
+addresses and `/Users/you` examples. `- function.Call` was removed from the server's config
+(backup `ahto.yaml.bak-20261126T183639Z`) and ahto restarted. `/healthz`, `/v1/base/info`
+and, through Caddy, `/` and `/api/v1/base/info` answered 200 with version 7594126.
+
+**Found.** The full `ahto parse` started before the deploy did not finish: the kernel
+killed it for memory at 18:33:58 UTC, after 3 h 16 min at about 8.6 GB. Its log is empty,
+so there are no row counts. The restart then cancelled the parse the service had queued
+("list the blobs to parse: context canceled"). Running it again as it is would be killed
+the same way, and could take the serving process with it.
+
+**ahto.dev.** `mise run check` passed 37 of 37 on ahto-site main (f883255) and its build was
+clean, but the upload to `/srv/ahto-site` was denied to the agent. The owner runs it.
+
 ## Not done
 
+- A memory limit for `ahto parse` (or a parse in batches) so a full parse of the demo's
+  repositories finishes; until then the code views of the newest commits stay empty.
 - The UI side of the demo bug report above: Query lens scoping, Overview people from
   ListAuthors with `since`, and the "merges left out" label.
 - The UI's read-only mode, which hides settings and edit controls. That is ahto-ui's
