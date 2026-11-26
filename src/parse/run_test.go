@@ -296,3 +296,49 @@ func TestReparse(t *testing.T) {
 		t.Errorf("--rebuild --repo: bad.go run %s (was %s), main.go run %s (was %s)", runs(badBlob), badRun, runs(mainBlob), mainRun)
 	}
 }
+
+// A shallow crawl (--depth 1) writes no file_versions, so the Go blobs of the snapshot
+// come from tree_files, which Derive writes for every crawled ref tip.
+func TestRunShallowSnapshot(t *testing.T) {
+	src := gittest.Init(t)
+	gittest.Commit(t, src, "old.go", "package old\n\nfunc Old() {}\n", "old")
+	gittest.Commit(t, src, "main.go", mainGo, "main")
+	gittest.Commit(t, src, "copy/main.go", mainGo, "the same blob at a second path")
+	gittest.Commit(t, src, "README.md", "# not Go\n", "readme")
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	l, err := lake.Open(t.Context(), s, lake.Write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	in, err := crawl.ResolveInputs(s, []string{"file://" + src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := crawl.Crawl(t.Context(), l, in[0], crawl.Options{Depth: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if n := rows(t, l, `SELECT count(*) FROM file_versions`)[0][0]; n != int64(0) {
+		t.Fatalf("a shallow crawl wrote %v file_versions", n)
+	}
+	if _, err := query.Derive(t.Context(), l); err != nil {
+		t.Fatal(err)
+	}
+	st, err := parse.Run(t.Context(), l, parse.RunOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Blobs != 2 || st.Parsed != 2 {
+		t.Fatalf("stats %+v", st)
+	}
+	syms := rows(t, l, `SELECT s.name FROM symbols s JOIN tree_files f ON f.oid = s.blob_oid
+WHERE f.path = 'main.go' ORDER BY s.idx`)
+	if len(syms) != 3 || syms[1][0] != "Shout" {
+		t.Errorf("symbols %v", syms)
+	}
+	if st, err = parse.Run(t.Context(), l, parse.RunOptions{}); err != nil || st.Blobs != 0 {
+		t.Fatalf("second run %+v %v", st, err)
+	}
+}

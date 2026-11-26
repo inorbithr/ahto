@@ -165,3 +165,7 @@ Engine (cgo), n=5, medians with min and max:
 
 - Nothing built here. Gaps 1, 2, 4 and 5 are on this session's later list; they wait for the
   result of R&D experiment 0002.
+
+## Follow-up: parse on a shallow snapshot (2026-11-26)
+
+A `--depth 1` crawl parsed 0 blobs: `candidatesQuery` in `src/parse/run.go` read only `file_versions`, which a shallow crawl does not fill. It now also takes the `.go` blobs of `tree_files` (written by Derive for every crawled ref tip) that no `file_versions` row has, so a fully crawled lake gives the same candidates as before. A blob taken from `tree_files` has no scan, so it is never marked generated. Test: `TestRunShallowSnapshot` in `src/parse/run_test.go`.

@@ -49,15 +49,22 @@ type Stats struct {
 }
 
 // candidatesQuery is the Go blobs of the lake: a blob any file version names as Go, with
-// mode a regular file. A blob is generated when any path that holds it is. version is the
-// highest extraction version parse_status holds for the blob (the " v<n>" that ends
-// parse_status.parser, 0 when it has none), NULL when it has no row.
+// mode a regular file, and a blob a tree_files row names with a .go path that no file
+// version has: a shallow crawl (--depth) writes no file_versions, so its snapshot is
+// read from the trees of the crawled refs. A blob is generated when any path that holds
+// it is (a tree_files blob has no scan, so never). version is the highest extraction
+// version parse_status holds for the blob (the " v<n>" that ends parse_status.parser, 0
+// when it has none), NULL when it has no row.
 const candidatesQuery = `WITH p AS (
   SELECT blob_oid, max(coalesce(TRY_CAST(regexp_extract(parser, ' v([0-9]+)$', 1) AS BIGINT), 0)) AS version
-  FROM parse_status GROUP BY blob_oid)
+  FROM parse_status GROUP BY blob_oid),
+g AS (
+  SELECT blob_oid, is_generated FROM file_versions WHERE language = 'Go' AND mode IN ('100644', '100755')
+  UNION ALL
+  SELECT oid, false FROM tree_files
+  WHERE path LIKE '%.go' AND mode IN ('100644', '100755') AND oid NOT IN (SELECT blob_oid FROM file_versions))
 SELECT v.blob_oid, any_value(b.size) AS size, bool_or(v.is_generated) AS generated, any_value(p.version) AS version
-FROM file_versions v JOIN blobs b ON b.blob_oid = v.blob_oid LEFT JOIN p ON p.blob_oid = v.blob_oid
-WHERE v.language = 'Go' AND v.mode IN ('100644', '100755')
+FROM g v JOIN blobs b ON b.blob_oid = v.blob_oid LEFT JOIN p ON p.blob_oid = v.blob_oid
 GROUP BY v.blob_oid ORDER BY v.blob_oid`
 
 type candidate struct {
