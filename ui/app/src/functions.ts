@@ -33,11 +33,13 @@ import {
   type CallResponse,
   type FunctionInfo,
   type FunctionRun,
+  type Param,
   type WatchRunsResponse,
 } from "./gen/ahto/function/v1/service_pb.ts";
+import type { Operation } from "./openapi.ts";
 
 export { ColumnType, Trigger };
-export type { AddResponse, Batch, CallResponse, Column, FnError, FunctionInfo, FunctionRun };
+export type { AddResponse, Batch, CallResponse, Column, FnError, FunctionInfo, FunctionRun, Param };
 
 const at = (name: string) => `/v1/functions/${encodeURIComponent(name)}`;
 
@@ -82,12 +84,35 @@ export const removeFunction = (name: string) => call<JsonValue>(at(name), { meth
 
 export type CallInput = { repository: string; commit?: string; args?: Record<string, string>; rows?: Batch | null };
 
-/** Calls a function over rows. A function that fails still answers 200, with `error` set and a failed run. */
-export async function callFunction(name: string, input: CallInput, signal?: AbortSignal): Promise<CallResponse> {
+/** A Call's JSON body, as callFunction sends it and the request samples show it. */
+export function callBody(input: CallInput): Record<string, JsonValue> {
   const body: Record<string, JsonValue> = { repository: input.repository };
   if (input.commit) body.commit_oid = input.commit;
   if (input.args && Object.keys(input.args).length) body.args = input.args;
   if (input.rows) body.rows = batchJson(input.rows);
+  return body;
+}
+
+/** FunctionService.Call as the API explorer describes a route, so a function's Try it shows the same request
+ *  as code (RequestCode in views/docs-api.tsx). Written out here because a gateway that refuses Call, like
+ *  the public demo, leaves it out of its OpenAPI document. */
+export const CALL_OP: Operation = {
+  method: "POST",
+  path: "/v1/functions/{name}/call",
+  tag: "function",
+  name: "Call",
+  canonical: "function.FunctionService.Call",
+  short: "function.Call",
+  tool: "function_call",
+  full: "ahto.function.v1.FunctionService.Call",
+  description: "Runs a function once and answers with its rows.",
+  params: [{ in: "path", name: "name", required: true, schema: { type: "string" } }],
+  stream: false,
+};
+
+/** Calls a function over rows. A function that fails still answers 200, with `error` set and a failed run. */
+export async function callFunction(name: string, input: CallInput, signal?: AbortSignal): Promise<CallResponse> {
+  const body = callBody(input);
   return parse(
     CallResponseSchema,
     await call<JsonValue>(`${at(name)}/call`, {
@@ -319,4 +344,203 @@ export function matchFiles(f: Pick<FunctionInfo, "matchLanguages" | "matchPaths"
       (!max || e.size <= max) &&
       (!f.matchPaths.length || f.matchPaths.some((p) => pathMatches(p, e.path))),
   );
+}
+
+// ——— Built-ins and their params ———
+
+/** A built-in is SQL the server ships, not a module: it takes a repository, a commit and args, never rows,
+ *  and cannot be replaced or removed. */
+export const isBuiltin = (f: Pick<FunctionInfo, "kind">) => f.kind === "builtin";
+
+/** The args a params form sends: each value trimmed, an empty optional one left out so the server's default
+ *  applies, and what is wrong with the rest (a missing required value, an int that is not one, a choice
+ *  that is not offered). */
+export function argsFrom(params: Param[], values: Record<string, string>): { args: Record<string, string>; problems: string[] } {
+  const args: Record<string, string> = {};
+  const problems: string[] = [];
+  for (const p of params) {
+    const v = (values[p.name] ?? "").trim();
+    if (!v) {
+      if (p.required) problems.push(`${p.name} is needed`);
+      continue;
+    }
+    if (p.type === "int" && !/^-?\d+$/.test(v)) problems.push(`${p.name} wants a whole number`);
+    else if (p.type === "choice" && p.choices.length && !p.choices.includes(v)) problems.push(`${p.name} wants one of ${p.choices.join(", ")}`);
+    args[p.name] = v;
+  }
+  return { args, problems };
+}
+
+// ——— The manifest designer ———
+// A function.yaml built from a form, checked the way the server checks it on Add (src/function/manifest.go,
+// check), so a mistake shows while it is typed. The server checks it again when the function is added.
+
+export const TRIGGER_WORDS = ["on_blob", "on_commit", "on_snapshot", "on_view", "on_call"] as const;
+export type TriggerWord = (typeof TRIGGER_WORDS)[number];
+export const COLUMN_TYPES = ["varchar", "int32", "int64", "float64", "boolean", "blob"] as const;
+export type ColumnWord = (typeof COLUMN_TYPES)[number];
+export const GRANT_WORDS = ["blobs", "sql"] as const;
+export type GrantWord = (typeof GRANT_WORDS)[number];
+/** The limits a form offers: the server's defaults first (64MiB, 5s), all inside what it allows. */
+export const MEMORY_CHOICES = ["64MiB", "16MiB", "128MiB", "256MiB", "512MiB", "1GiB"];
+export const DEADLINE_CHOICES = ["5s", "1s", "30s", "1m", "5m", "10m"];
+
+export type ManifestColumn = { name: string; type: ColumnWord };
+export type ManifestSpec = {
+  name: string;
+  trigger: TriggerWord;
+  /** on_blob only: languages and path globs, comma separated, and a size such as 1MiB. */
+  languages: string;
+  paths: string;
+  maxBytes: string;
+  /** Input column names; the lake fills them as text. */
+  input: string[];
+  output: ManifestColumn[];
+  grants: GrantWord[];
+  memory: string;
+  deadline: string;
+  batchRows: string;
+};
+
+/** The column that keys each row: blob_oid for on_blob, commit_oid for on_commit (manifest.go, IDColumn). */
+export const idColumn = (t: TriggerWord) => (t === "on_blob" ? "blob_oid" : t === "on_commit" ? "commit_oid" : "");
+
+/** A first manifest for a trigger: the key column in and out, and one count, as todo_count does. */
+export function starterSpec(trigger: TriggerWord = "on_blob", name = "my_function"): ManifestSpec {
+  const id = idColumn(trigger);
+  return {
+    name,
+    trigger,
+    languages: trigger === "on_blob" ? "go" : "",
+    paths: "",
+    maxBytes: trigger === "on_blob" ? "1MiB" : "",
+    input: id ? [id] : [],
+    output: [...(id ? [{ name: id, type: "varchar" as const }] : []), { name: "count", type: "int64" }],
+    grants: trigger === "on_blob" ? ["blobs"] : trigger === "on_call" ? ["sql"] : [],
+    memory: MEMORY_CHOICES[0]!,
+    deadline: DEADLINE_CHOICES[0]!,
+    batchRows: "4096",
+  };
+}
+
+const NAME = /^[a-z][a-z0-9_]{0,62}$/;
+const list = (s: string) =>
+  s
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+const twice = (xs: string[]) => xs.find((x, i) => xs.indexOf(x) !== i);
+
+/** A size as the manifest writes it: bytes, or a number with KiB, MiB or GiB (manifest.go, ParseBytes). */
+export function parseBytes(s: string): number | null {
+  const m = /^(\d+)\s*(KiB|MiB|GiB)?$/.exec(s.trim());
+  if (!m) return null;
+  return Number(m[1]) * ({ KiB: 1 << 10, MiB: 1 << 20, GiB: 1 << 30 }[m[2] ?? ""] ?? 1);
+}
+
+/** What the server would refuse in this manifest, in its own words where it has them. */
+export function manifestProblems(m: ManifestSpec): string[] {
+  const bad: string[] = [];
+  if (!NAME.test(m.name)) bad.push("The name wants lower case letters, digits and _, starting with a letter.");
+  if (m.trigger === "on_blob") {
+    if (m.maxBytes.trim() && parseBytes(m.maxBytes) === null) bad.push("The size limit wants bytes, or a number with KiB, MiB or GiB.");
+    for (const p of list(m.paths)) if ((p.match(/\[/g)?.length ?? 0) !== (p.match(/\]/g)?.length ?? 0)) bad.push(`The path pattern “${p}” has an unclosed [.`);
+  }
+  const inputs = m.input.map((c) => c.trim()).filter(Boolean);
+  for (const c of inputs) if (!NAME.test(c)) bad.push(`The input column “${c}” wants lower case letters, digits and _.`);
+  const dupIn = twice(inputs);
+  if (dupIn) bad.push(`The input column ${dupIn} is named twice.`);
+  const outs = m.output.map((c) => c.name.trim());
+  if (!outs.some(Boolean)) bad.push("It needs at least one output column.");
+  for (const c of outs) if (c && !NAME.test(c)) bad.push(`The output column “${c}” wants lower case letters, digits and _.`);
+  if (outs.some((c) => !c)) bad.push("An output column has no name.");
+  const dupOut = twice(outs.filter(Boolean));
+  if (dupOut) bad.push(`The output column ${dupOut} is named twice.`);
+  const id = idColumn(m.trigger);
+  if (id) {
+    if (!inputs.includes(id)) bad.push(`An ${m.trigger} function reads ${id}: add it to the input columns.`);
+    if (!m.output.some((c) => c.name.trim() === id && c.type === "varchar")) bad.push(`An ${m.trigger} function writes ${id} as varchar, so each row maps to its input.`);
+  }
+  const rows = Number(m.batchRows);
+  if (!/^\d+$/.test(m.batchRows.trim()) || rows < 1 || rows > 1 << 20) bad.push("Rows per batch wants a whole number from 1 to 1048576.");
+  return bad;
+}
+
+/** The manifest as function.yaml. The output table is left to its default, fn_<name>. */
+export function manifestYaml(m: ManifestSpec): string {
+  const flow = (xs: string[]) => `[${xs.join(", ")}]`;
+  const lines = [`name: ${m.name}`, `module: ${m.name}.wasm`, `trigger: ${m.trigger}`];
+  const match: string[] = [];
+  if (m.trigger === "on_blob") {
+    if (list(m.languages).length) match.push(`language: ${flow(list(m.languages))}`);
+    if (list(m.paths).length) match.push(`paths: ${flow(list(m.paths).map((p) => JSON.stringify(p)))}`);
+    if (m.maxBytes.trim()) match.push(`max_bytes: ${m.maxBytes.trim()}`);
+  }
+  const inputs = m.input.map((c) => c.trim()).filter(Boolean);
+  if (match.length || inputs.length) {
+    lines.push("input:");
+    if (match.length) lines.push(`  match: { ${match.join(", ")} }`);
+    if (inputs.length) lines.push(`  columns: ${flow(inputs)}`);
+  }
+  lines.push("output:", `  columns: { ${m.output.map((c) => `${c.name.trim()}: ${c.type}`).join(", ")} }`);
+  if (m.grants.length) lines.push(`grants: ${flow(m.grants)}`);
+  lines.push(`limits: { memory: ${m.memory}, deadline_per_batch: ${m.deadline}, batch_rows: ${m.batchRows.trim()} }`);
+  return lines.join("\n") + "\n";
+}
+
+const GO_ADD: Record<ColumnWord, [string, string]> = {
+  varchar: ["AddStrings", "[]string"],
+  int32: ["AddInt32", "[]int64"],
+  int64: ["AddInt64", "[]int64"],
+  float64: ["AddFloat64", "[]float64"],
+  boolean: ["AddBool", "[]bool"],
+  blob: ["AddBlob", "[][]byte"],
+};
+
+/** A main.go to start from: it reads the input rows, fills one slice per output column and returns them. The
+ *  guest package lives in ahto's source (src/function/guest); its import path is the reader's own. */
+export function goStarter(m: ManifestSpec): string {
+  const id = idColumn(m.trigger);
+  const outs = m.output.filter((c) => c.name.trim());
+  const goName = (s: string) => s.replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase());
+  const body: string[] = [];
+  for (const c of outs) body.push(`\tvar ${goName(c.name)} ${GO_ADD[c.type][1]}`);
+  if (id) {
+    body.push(`\tfor _, ${goName(id)}In := range req.Rows.Strings(${JSON.stringify(id)}) {`);
+    if (m.grants.includes("blobs") && id === "blob_oid") {
+      body.push("\t\tdata, err := host.ReadBlob(blobOidIn)", "\t\tif err != nil {", "\t\t\treturn nil, err", "\t\t}", "\t\t_ = data // look at the file's bytes here");
+    }
+    for (const c of outs) {
+      const v = c.name === id ? `${goName(id)}In` : { varchar: `""`, int32: "0", int64: "0", float64: "0", boolean: "false", blob: "nil" }[c.type];
+      body.push(`\t\t${goName(c.name)} = append(${goName(c.name)}, ${v})`);
+    }
+    body.push("\t}");
+  } else {
+    if (m.grants.includes("sql")) {
+      body.push('\trows, err := host.Query("SELECT count(*) AS n FROM commits", 1)', "\tif err != nil {", "\t\treturn nil, err", "\t}", '\thost.Log("%d rows", rows.Ints("n"))');
+    }
+    body.push(`\thost.Log("called on %s at %s with %v", req.Repository, req.CommitOID, req.Args)`);
+  }
+  const ret = outs.map((c) => `\t\t${GO_ADD[c.type][0]}(${JSON.stringify(c.name)}, ${goName(c.name)})`);
+  return [
+    `// Command ${m.name} is a function over the lake. Build it with`,
+    "//",
+    `//\tGOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -o ${m.name}.wasm .`,
+    "package main",
+    "",
+    "import (",
+    "\t// The guest package in ahto's source (src/function/guest), under your checkout's module path.",
+    '\t"<ahto module>/src/function/guest"',
+    ")",
+    "",
+    "func init() { guest.Handle(run) }",
+    "",
+    "func run(req *guest.Request, host guest.Host) (*guest.Batch, error) {",
+    ...body,
+    `\treturn new(guest.Batch).${ret.length ? "\n" + ret.join(".\n") : ""}, nil`,
+    "}",
+    "",
+    "func main() {}",
+    "",
+  ].join("\n");
 }
