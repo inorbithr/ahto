@@ -169,7 +169,7 @@ Engine (cgo), n=5, medians with min and max:
 - Backlog 0009 (faster link) gave a quick win: `scripts/dev-all.sh` links without DWARF (the
   `go run` tasks already did), section below.
 - Gaps 4 and 5 (one content-addressed store, peer content fetch) wait for R&D experiment 0002
-  on two real machines. Its loopback run passed (section at the end).
+  on two real machines. Its loopback run passed, 0003 showed prefetch fixes the delay, and the design is RFC 0013 (sections at the end).
 
 ## Follow-up: parse on a shallow snapshot (2026-11-26)
 
@@ -252,3 +252,16 @@ A `--depth 1` crawl parsed 0 blobs: `candidatesQuery` in `src/parse/run.go` read
     an identity per peer and signed bindings (section 4 above).
 - **Next.** A real two-machine run, which needs a second machine. Gaps 4 and 5 (one store, peer
   content fetch) are still waiting for that run.
+
+## Experiment 0003 result, loopback (2026-11-26)
+
+- **What ran.** Same setup as 0002 (one Mac, injected delay). It compared per-key gets with one
+  round trip per get plus a prefetch from a manifest keyed by commit, platform, toolchain and
+  flags.
+- **Numbers.** Median cold engine build at 2, 10 and 20 ms: per-key 3.37, 8.93 and 14.72 s
+  (4.4 times from 2 to 20 ms); one round trip with a 32-wide prefetch 3.25, 2.79 and 3.51 s
+  (1.08 times); 128-wide 3.11, 3.51 and 2.91 s. Same binary sha256 in every build, 0 verify
+  failures.
+- **Cause.** In-flight lookups are bounded by `-p`, and per-key gets need two round trips each.
+- **Not checked.** A real LAN, and prefetch waste when a build drifts from its manifest.
+- **Next.** The design is RFC 0013 (`atlas/rfc/0013-one-content-addressed-store-and-peer-fetch.md`).
