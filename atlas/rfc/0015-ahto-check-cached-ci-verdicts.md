@@ -65,6 +65,11 @@ passed `-count=1` and `-shuffle=on`, which turn Go's test cache off.
    changes to tools or modules and weekly. A job in it saves only the cache entries the
    image lacks (`ci/cache-delta.sh`), so the per-run save is small. ci.yml moves into the
    image once the first image is published; until then it runs on the plain runner.
+   The first image was published on 2026-11-26 (run 45870816688, 40 min, from 17:48 to
+   18:28 UTC), and ci.yml moved into it the same day: `container:` with `packages: read`,
+   no mise-action, no `~/go` cache and no warm `go build` step. The cache delta lives in
+   `/opt/ci/stage`, keyed by `go.sum`, `mise.toml` and the commit, restored and saved by
+   the image's own `/opt/ci/cache-delta.sh`.
 
 ## Proof (2026-11-26, on the Mac, a clone of main plus this change)
 
@@ -110,16 +115,15 @@ passed `-count=1` and `-shuffle=on`, which turn Go's test cache off.
 
 - Splitting `src/source`'s tests. They are 4 to 5 of the 5 minutes of a Go change and the
   next target.
-- The job in the CI image (needs the first published image). The recipe:
-  - Run in `ghcr.io/<repository>/ci:main` with `packages: read`.
-  - Drop mise-action, the `~/go` cache and the warm `go build` step.
-  - Restore `/opt/ci/stage` by `go.sum`, `mise.toml` and the commit. Copy it in with
-    `ci/cache-delta.sh restore`, and save only the new files with `cache-delta.sh save`.
+- Proof of the job in the image: built 2026-11-26 and checked with actionlint, but no run
+  on GitHub yet (it runs on the next push). The module cache is not in the delta: a run
+  after a `go.sum` change downloads the new modules until the image is rebuilt, which that
+  change triggers.
 - Two duplicates found on the way:
   - `scripts/deploy.sh` repeated the two `go build` lines of `scripts/build.sh`. Folded
     2026-11-26: it runs `scripts/build.sh` (atlas/adr/0008).
-  - ci.yml's warm `go build` step overlaps the image's warm-up. It goes when the job
-    moves into the image.
+  - ci.yml's warm `go build` step overlapped the image's warm-up. Removed 2026-11-26 with
+    the move into the image.
 - Per-package keys inside a check (study 0018's 82% figure is per package; today a Go
   change reruns the whole `test` task, though Go's restored test cache skips the
   unchanged packages inside it).
