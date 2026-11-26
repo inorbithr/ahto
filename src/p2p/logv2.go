@@ -14,7 +14,8 @@ import (
 	"math/big"
 )
 
-// The binary membership log, version 2 (research 0004, "Protocol rule"). One entry is
+// The binary membership log, version 2 (RFC 0008, "Membership log v2 format"; the design
+// is RFC 0014, proposed). One entry is
 //
 //	ver kind flags | index time expires arg (8 each, big endian) | prev (32) | n |
 //	n x (len u16, bytes) | key type, signer key | signature (64)

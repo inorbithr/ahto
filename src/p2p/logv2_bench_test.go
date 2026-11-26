@@ -121,6 +121,9 @@ func BenchmarkAuthorizeV2(b *testing.B) {
 	}
 }
 
+// benchLoadV2 loads a v2 file. Most of the speed-up over v1 at the default -cpu comes from
+// verifying signatures in parallel, not from the format: at -cpu 1, 10k entries take about
+// 283 ms against 332 ms for v1. The format's own gain is memory, about ten times less.
 func benchLoadV2(b *testing.B, n int) {
 	f := cachedV2(b, n)
 	b.ReportAllocs()
