@@ -272,7 +272,7 @@ func TestCertVoterSet(t *testing.T) {
 	if err := talk(out, l, p2p.Proto(net.ID, "authority")); !errors.As(err, &timeout) {
 		t.Fatalf("a bootstrap voter before the certificate: %v, want it open", err)
 	}
-	install(t, l, 1, time.Now().Add(time.Hour).Unix(), ms, l, in)
+	install(t, l, 1, time.Now().Add(time.Hour).Unix(), []*member{l, in}, l, in) // out may be cut before it hears of its removal
 	for _, p := range []protocol.ID{p2p.Proto(net.ID, "authority"), p2p.Proto(net.ID, "lease")} {
 		if err := talk(out, l, p); !errors.Is(err, network.ErrReset) {
 			t.Fatalf("a voter the certificate leaves out, on %s: %v, want a reset", p, err)
