@@ -41,8 +41,8 @@ description: How and where ahto is deployed - the public demo (demo.ahto.dev) an
   - Then send the rest with `--delete --exclude /assets --exclude /speed`.
 - The Caddy site file is `deploy/ahto.dev.caddy`, imported from `/etc/caddy/sites/`. Run `caddy validate --config /etc/caddy/Caddyfile` before `systemctl reload caddy`.
 - **The page needs Caddy 2.7.0 or later** for the `readFile` template function, which Caddy added in v2.7.0. It isn't in v2.6.2 or v2.6.4.
-  - The server has Ubuntu's Caddy 2.6.2, where the page answers 500.
-  - The ahto session upgrades Caddy from the official Caddy apt repository.
+  - Since 2026-11-26 the server runs Caddy v2.11.9 from the official Caddy apt repository. Before that it ran Ubuntu's 2.6.2, where the page answered 500.
+  - The ahto session does later Caddy upgrades from that repository.
   - Before deploying a page that uses `readFile`, the ahto session checks that `caddy version` reports 2.7.0 or later.
 - Plan and history: `../ahto-site/atlas/prd/0001-ahto-dev-front-page-and-demo-hosting.md`.
 - The decision record: `../ahto-site/atlas/adr/0001-ahto-dev-renders-live-speed-numbers-with-caddy-templates.md`.
