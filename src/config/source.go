@@ -53,28 +53,36 @@ func (f Func) Layers(ctx context.Context, req Request) ([]Layer, error) { return
 // A layer that names an environment in its "env" key is refused when another
 // environment is selected.
 func Load[T any](ctx context.Context, env Environment, sources ...Source) (T, error) {
+	cfg, _, err := load[T](ctx, env, sources)
+	return cfg, err
+}
+
+// load is Load that also returns the layers it applied, in order.
+func load[T any](ctx context.Context, env Environment, sources []Source) (T, []Layer, error) {
 	var zero, cfg T
 	if d, ok := any(&cfg).(interface{ SetDefaults(Environment) }); ok {
 		d.SetDefaults(env)
 	}
-	req := Request{Env: env, Keys: keys(reflect.TypeFor[T](), nil, 0)}
+	req := Request{Env: env, Keys: keys(reflect.TypeFor[T]())}
+	var applied []Layer
 	for _, s := range sources {
 		layers, err := s.Layers(ctx, req)
 		if err != nil {
-			return zero, fmt.Errorf("config: %w", err)
+			return zero, nil, fmt.Errorf("config: %w", err)
 		}
 		for _, l := range layers {
 			if err := apply(&cfg, env, l.Data); err != nil {
-				return zero, fmt.Errorf("config: %s: %w", l.Name, err)
+				return zero, nil, fmt.Errorf("config: %s: %w", l.Name, err)
 			}
+			applied = append(applied, l)
 		}
 	}
 	if v, ok := any(&cfg).(interface{ Validate() error }); ok {
 		if err := v.Validate(); err != nil {
-			return zero, err
+			return zero, nil, err
 		}
 	}
-	return cfg, nil
+	return cfg, applied, nil
 }
 
 func apply(cfg any, env Environment, data []byte) error {
@@ -235,9 +243,20 @@ func Env(prefix string, lookup func(string) (string, bool)) Source {
 
 var textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
 
-// keys lists the path of every setting of t, following the yaml tags the
-// decoder follows.
-func keys(t reflect.Type, prefix []string, depth int) [][]string {
+// keys lists the path of every setting of t.
+func keys(t reflect.Type) [][]string {
+	fs := fields(t, nil, 0)
+	out := make([][]string, len(fs))
+	for i, f := range fs {
+		out[i] = f.Path
+	}
+	return out
+}
+
+// fields lists every setting of t, following the yaml tags the decoder follows.
+// A map, a list or a type that reads itself from text is one setting.
+func fields(t reflect.Type, prefix []string, depth int) []Field {
+	leaf := t
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
@@ -245,9 +264,9 @@ func keys(t reflect.Type, prefix []string, depth int) [][]string {
 		if len(prefix) == 0 {
 			return nil
 		}
-		return [][]string{prefix}
+		return []Field{{Path: prefix, Type: leaf}}
 	}
-	var out [][]string
+	var out []Field
 	for f := range t.Fields() {
 		if !f.IsExported() {
 			continue
@@ -263,7 +282,7 @@ func keys(t reflect.Type, prefix []string, depth int) [][]string {
 			}
 			path = append(append([]string{}, prefix...), name)
 		}
-		out = append(out, keys(f.Type, path, depth+1)...)
+		out = append(out, fields(f.Type, path, depth+1)...)
 	}
 	return out
 }

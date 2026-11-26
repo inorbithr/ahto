@@ -1,0 +1,136 @@
+---
+kind: rfc
+number: 11
+title: Settings saved from the UI
+status: accepted
+date: 2026-11-26
+public: false
+summary: "The gateway lists every setting with its value, default and source (GET /v1/settings) and saves changes to one saved settings file (POST /v1/settings); log level and format apply at once, the rest after a restart, and a public gateway refuses every save."
+---
+
+## Asked
+
+Owner, 2026-11-25: load the settings on the settings page (`#/settings?pane=gateway`)
+from the running gateway, and make a change "actually stick and be saved". Saves are off
+in demo mode and on everywhere else. Also: the settings page is badly sorted and grouped,
+and its help text is too long. "Used by", "As the running gateway reports it" and
+"Change it" should be a small note that is closed by default.
+
+## Found (code read 2026-11-26)
+
+- The settings page (`ui/app/src/views/settings.tsx`) is a table built into the UI. Its rows are fixed. Only a few
+  are live, and only through `GET /v1/base/info`: `public`, `allow_remote`, TLS and the
+  surfaces (comment at line 8, help text at lines 584 to 591). Nothing is saved: each row
+  says which config key or `AHTO_*` variable to change by hand.
+- Settings load from these layers, a later one wins: the defaults of the environment, the
+  `--config`/`AHTO_CONFIG` files, `AHTO_*` variables, then flags (`cli/cli.go`, README
+  "Configuration"). Nothing kept which layer set a key.
+- An `AHTO_*` variable sets a scalar only: a list cannot be given that way (`src/config`).
+- The gateway has no sign-in. `public: true` is the mode for a gateway that other people
+  reach, such as the demo server (README "Configuration").
+- `logger.Setup` replaces the global logger. That makes `log.level` and `log.format`
+  safe to change while the gateway runs. Every other key is read once at start: listeners,
+  the lake, adapters and peers.
+
+## Decided
+
+1. **One saved settings file, as one more config layer.** It is read after the config
+   files and before the `AHTO_*` variables and the flags. `AHTO_SETTINGS_FILE` names it.
+   Otherwise it is `$XDG_CONFIG_HOME/ahto/settings.yaml`, then
+   `~/.config/ahto/settings.yaml`. A save writes only this file, never the config files,
+   so a hand-written config is never rewritten. A key set by a variable or a flag would
+   override the saved value, so it is locked and the row says which variable or flag sets it.
+2. **A new service, `ahto.settings.v1.SettingsService`**, on the gateway like the other
+   services. So it is gRPC, Connect, REST (`GET` and `POST /v1/settings`) and two MCP
+   tools (`settings_list_settings`, `settings_update_settings`).
+   - **ListSettings** answers every key with:
+     - the value in effect, and the value the files give now;
+     - the default;
+     - the source: default, file, saved, environment or flag;
+     - its variable;
+     - whether a change applies live or after a restart;
+     - whether it is editable, and why not.
+   - **UpdateSettings** works in this order:
+     1. Checks all values together by loading them as the program would. One bad value
+        saves nothing.
+     2. Writes the file in one step with mode 0600. Taking the last key out removes the file.
+     3. Applies the live keys.
+3. **Live keys:** `log.level` and `log.format`. Every other key is saved and marked
+   pending, and the list says `restart_needed`. Restarting from the UI was not built.
+4. **Locked, with a reason:**
+   - `env`.
+   - `public`: saving it from the page would lock the page.
+   - `protocol.allow_remote`: there is no sign-in, so opening the gateway to the network
+     needs a hand edit.
+   - Keys a variable or a flag sets.
+   - Secrets: keys ending in password, secret, token, dsn or ssh_command. These are shown
+     only as `sha256:` plus 12 hex characters.
+   - Maps (adapters, locations): these are shown as "{N entries}" and edited in the config
+     file.
+5. **Public mode is read only.** UpdateSettings answers FailedPrecondition, the list says
+   `writable: false` with the reason, and file paths are left out of every answer. The demo
+   server runs public, so saves are off there. That is the "disable saves in demo mode" asked for.
+
+## Alternatives considered
+
+- **Rewrite the config file that set the key.** This would lose its comments and layout,
+  and it could be a shared `base.yaml`. Rejected.
+- **Keep settings in the lake (DuckDB).** The settings are needed before the lake opens,
+  and the lake is per location. Rejected.
+- **Watch the files and reload everything live.** Listeners, the lake and adapters would
+  each need their own reload path. Deferred.
+
+## Built
+
+- `proto/ahto/settings/v1/settings.proto`, generated into `src/pb/ahto/settings/v1`.
+- `src/config/trace.go`:
+  - `Trace[T]`: the load plus, for each key, its value, default and the layer that set it.
+  - `Fields`.
+  - `Text`: a value on one line of YAML.
+  - `TextSource` and `Optional`: layers.
+  - `Edit`: set or unset dotted keys in a YAML document.
+- `src/config/source.go`: `load` returns its layers.
+- `src/settings`: the service.
+- `cli/cli.go`:
+  - `layers()` is the one place the sources are built. The program's load and the tracer
+    both use it, so the list always matches what the program read.
+  - `SavedFile`.
+  - `Tracer` in the context.
+- `cli/settings.go`: the service on the gateway, its Apply (the logger) and the locked keys.
+
+## Proof
+
+- `src/settings/settings_test.go`:
+  - a list with sources and locks;
+  - a secret shown as a fingerprint;
+  - one bad value saves nothing;
+  - refusals: a key set by a variable, a secret, an unknown key, `env`, an empty request;
+  - a live save against a restart save;
+  - file mode 0600;
+  - unset removes the file;
+  - public mode refuses saves and hides paths.
+- `cli/settings_test.go`, through the gateway's REST router as `ahto serve` builds it:
+  - `--listen` and `--lake` show as flag;
+  - `public`, `env` and `protocol.allow_remote` are locked;
+  - a POST applies `log.level` to the running logger and marks
+    `protocol.streams.max_items` for a restart;
+  - a bad level answers 400;
+  - the next start reads the saved file, with source saved and nothing pending;
+  - with `AHTO_PUBLIC=true` the list is not writable and no file is written.
+- `mise run ci` passes.
+
+## Not built yet
+
+- More live keys, for example sync schedules and MCP tool titles.
+- Restarting the gateway from the UI.
+- Watching the files for changes.
+- Setting a list through a variable.
+- Editing maps from the UI.
+- The UI side: the ahto-ui session does it. It fetches `GET /v1/settings`, joins rows by
+  key, regroups and shortens the panes, puts "Used by / Source / Change it" in a closed
+  note, and adds edit and save controls that are turned off with `read_only_reason`, plus
+  a restart badge.
+
+## Status log
+
+- 2026-11-26: opened, decided and built (backend); UI handed to ahto-ui.

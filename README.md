@@ -275,13 +275,22 @@ code 75, or first waits as long as `--lock-timeout` says.
 
 ## Configuration
 
-Settings come from four places; a later one wins:
+Settings come from five places; a later one wins:
 
 1. the defaults of the environment (`development`, `test`, `staging`, `production`; `--env`);
 2. YAML files (`--config`, repeatable; a directory is read as `base.yaml`,
    `<environment>.yaml`, `local.yaml`);
-3. `AHTO_*` variables (`log.level` is `AHTO_LOG_LEVEL`);
-4. flags.
+3. the saved settings file (`AHTO_SETTINGS_FILE`, else `~/.config/ahto/settings.yaml`), which
+   the settings page writes;
+4. `AHTO_*` variables (`log.level` is `AHTO_LOG_LEVEL`);
+5. flags.
+
+`GET /v1/settings` lists every setting with its value, default and source. `POST
+/v1/settings` with `{"values": {"log.level": "debug"}}` saves to the saved file. All the
+values are checked first, and one bad value saves nothing. `log.level` and `log.format`
+apply at once. Every other key applies after a restart. A key that a variable or a flag
+sets is locked, and so are `env`, `public`, `protocol.allow_remote`, secrets and maps.
+A public gateway refuses every save ([RFC 0011](atlas/rfc/0011-settings-saved-from-the-ui.md)).
 
 `public: true` (`AHTO_PUBLIC=true`) is public mode, for a gateway other people reach. A
 query DuckDB refuses then says only its kind (`the query does not parse (parser error)`),

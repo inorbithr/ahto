@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
@@ -80,7 +81,8 @@ func Flags(o Options) []ucli.Flag {
 // struct that embeds it inline.
 //
 // Settings are resolved in this order, later wins: T's defaults for the
-// environment, o.Paths, --config paths, variables, global flags, o.Sources.
+// environment, o.Paths, --config paths, the saved file (SavedFile), variables,
+// global flags, o.Sources.
 //
 // The context also holds a Reload[T] that loads the settings again from the same
 // places, for a server told to reload (SIGHUP).
@@ -109,6 +111,17 @@ func Before[T any](o Options) ucli.BeforeFunc {
 			return cfg, err
 		})
 		ctx = config.WithContext(ctx, reload)
+		ctx = config.WithContext(ctx, Tracer{
+			SavedFile: SavedFile(o.EnvPrefix, base.Env),
+			Trace: func(ctx context.Context, candidate []byte, extra ...config.Source) ([]config.Traced, error) {
+				env, sources, _, err := layers(cmd, o, candidate)
+				if err != nil {
+					return nil, err
+				}
+				_, traced, err := config.Trace[T](ctx, env, append(sources, extra...)...)
+				return traced, err
+			},
+		})
 		ctx = config.WithContext(config.WithContext(ctx, base), cfg)
 		return startPerf(ctx, cmd)
 	}
@@ -154,39 +167,85 @@ type Reload[T any] func(ctx context.Context) (T, error)
 // load resolves the settings of type T and returns the config paths it read.
 func load[T any](ctx context.Context, cmd *ucli.Command, o Options) (T, []string, error) {
 	var zero T
-	{
-		env, err := config.EnvironmentFrom(o.EnvPrefix, nil)
-		if cmd.IsSet("env") {
-			env, err = config.ParseEnvironment(cmd.String("env"))
-		}
-		if err != nil {
-			return zero, nil, err
-		}
-
-		paths := append([]string{}, o.Paths...)
-		if given := cmd.StringSlice("config"); len(given) > 0 {
-			paths = append(paths, given...)
-		} else {
-			paths = append(paths, filepath.SplitList(os.Getenv(o.EnvPrefix+"CONFIG"))...)
-		}
-		var sources []config.Source
-		for _, p := range paths {
-			sources = append(sources, config.Path(p))
-		}
-		flags := map[string]any{}
-		for flag, key := range map[string]string{"log-level": "log.level", "log-format": "log.format", "lake": "lake.dir"} {
-			if cmd.IsSet(flag) {
-				flags[key] = cmd.String(flag)
-			}
-		}
-		sources = append(sources, config.Env(o.EnvPrefix, nil), config.Values("flags", flags))
-		if o.Sources != nil {
-			sources = append(sources, o.Sources(cmd)...)
-		}
-
-		cfg, err := config.Load[T](ctx, env, sources...)
-		return cfg, paths, err
+	env, sources, paths, err := layers(cmd, o, nil)
+	if err != nil {
+		return zero, nil, err
 	}
+	cfg, err := config.Load[T](ctx, env, sources...)
+	return cfg, paths, err
+}
+
+// Tracer loads the settings again from the same places Before read them and says, for
+// each, where it came from (the settings service, src/settings).
+type Tracer struct {
+	// SavedFile is the saved settings file; empty when there is none.
+	SavedFile string
+	// Trace loads them. A non-nil candidate is read as the saved file's text; extra are
+	// sources applied last, such as a command's own flags.
+	Trace func(ctx context.Context, candidate []byte, extra ...config.Source) ([]config.Traced, error)
+}
+
+// layers lists the sources of the settings, in order, later wins: o.Paths, --config
+// paths, the saved file, variables, global flags, o.Sources. A non-nil candidate is
+// read as the saved file's text instead of the file.
+func layers(cmd *ucli.Command, o Options, candidate []byte) (config.Environment, []config.Source, []string, error) {
+	env, err := config.EnvironmentFrom(o.EnvPrefix, nil)
+	if cmd.IsSet("env") {
+		env, err = config.ParseEnvironment(cmd.String("env"))
+	}
+	if err != nil {
+		return env, nil, nil, err
+	}
+
+	paths := append([]string{}, o.Paths...)
+	if given := cmd.StringSlice("config"); len(given) > 0 {
+		paths = append(paths, given...)
+	} else {
+		paths = append(paths, filepath.SplitList(os.Getenv(o.EnvPrefix+"CONFIG"))...)
+	}
+	var sources []config.Source
+	for _, p := range paths {
+		sources = append(sources, config.Path(p))
+	}
+	saved := SavedFile(o.EnvPrefix, env)
+	if candidate != nil {
+		sources = append(sources, config.TextSource(saved, candidate))
+	} else {
+		sources = append(sources, config.Optional(saved))
+	}
+	flags := map[string]any{}
+	for flag, key := range map[string]string{"log-level": "log.level", "log-format": "log.format", "lake": "lake.dir"} {
+		if cmd.IsSet(flag) {
+			flags[key] = cmd.String(flag)
+		}
+	}
+	sources = append(sources, config.Env(o.EnvPrefix, nil), config.Values("flags", flags))
+	if o.Sources != nil {
+		sources = append(sources, o.Sources(cmd)...)
+	}
+	return env, sources, paths, nil
+}
+
+// SavedFile is the file the settings service saves to: <prefix>SETTINGS_FILE when set,
+// else settings.yaml in the program's folder of the user config directory
+// (~/.config/ahto/settings.yaml). The test environment has none unless the variable
+// names one, so a test never reads a person's saved settings.
+func SavedFile(prefix string, env config.Environment) string {
+	if p := os.Getenv(prefix + "SETTINGS_FILE"); p != "" {
+		return p
+	}
+	if env == config.Test {
+		return ""
+	}
+	dir := os.Getenv("XDG_CONFIG_HOME")
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		dir = filepath.Join(home, ".config")
+	}
+	return filepath.Join(dir, strings.ToLower(strings.TrimSuffix(prefix, "_")), "settings.yaml")
 }
 
 // ConfigCommand returns the "config" command, which prints the settings of

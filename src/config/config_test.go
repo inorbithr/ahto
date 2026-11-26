@@ -188,3 +188,63 @@ func TestLoadRefuses(t *testing.T) {
 		t.Error("text accepted for a number")
 	}
 }
+
+// Trace says which layer set each key; Edit and Optional make the saved file.
+func TestTraceEditOptional(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	saved := filepath.Join(dir, "settings.yaml")
+	files := writeFiles(t, dir, map[string]string{"base.yaml": "http:\n  addr: 0.0.0.0:9000\npeers: [a, b]\n"})
+	env := Env("AHTO_", lookup(map[string]string{"AHTO_HTTP_MAX_CONNS": "7"}))
+
+	// No saved file yet: Optional adds nothing.
+	_, traced, err := Trace[serviceA](ctx, Development, File(filepath.Join(files, "base.yaml")), Optional(saved), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Traced{}
+	for _, tr := range traced {
+		got[tr.Key()] = tr
+	}
+	for key, want := range map[string][3]string{ // value, default, layer
+		"http.addr":         {"0.0.0.0:9000", "127.0.0.1:8080", filepath.Join(files, "base.yaml")},
+		"http.max_conns":    {"7", "100", "environment AHTO_*"},
+		"http.read_timeout": {"5s", "5s", ""},
+		"peers":             {"[a, b]", "[]", filepath.Join(files, "base.yaml")},
+	} {
+		tr := got[key]
+		if g := [3]string{Text(tr.Value), Text(tr.Default), tr.Layer}; g != want {
+			t.Errorf("%s = %q, want %q", key, g, want)
+		}
+	}
+	if k := got["peers"].Kind(); k != List || !got["peers"].Plain() {
+		t.Errorf("peers kind %s plain %v", k, got["peers"].Plain())
+	}
+
+	// Edit writes keys into the saved file and takes them out again.
+	data, err := Edit(nil, map[string]any{"http.addr": "127.0.0.1:7000", "http.tls": true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(saved, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, traced, err := Trace[serviceA](ctx, Development, File(filepath.Join(files, "base.yaml")), Optional(saved), env)
+	if err != nil || cfg.HTTP.Addr != "127.0.0.1:7000" || !cfg.HTTP.TLS {
+		t.Fatalf("saved: %+v, %v", cfg.HTTP, err)
+	}
+	for _, tr := range traced {
+		if tr.Key() == "http.addr" && tr.Layer != saved {
+			t.Errorf("http.addr layer %q", tr.Layer)
+		}
+	}
+	data, err = Edit(data, nil, []string{"http.addr", "http.tls"})
+	if err != nil || data != nil {
+		t.Errorf("reset all = %q, %v", data, err)
+	}
+
+	// A bad value in candidate text is refused before it is saved.
+	if _, _, err := Trace[serviceA](ctx, Development, TextSource("saved", []byte("http:\n  max_conns: 0\n"))); err == nil {
+		t.Error("max_conns 0 accepted")
+	}
+}

@@ -1,0 +1,93 @@
+syntax = "proto3";
+
+// The settings service: every setting of the running gateway with the value in effect,
+// where it came from, and saving changes (atlas/rfc/0011-settings-saved-from-the-ui.md).
+//
+// Settings load in this order, later wins: the defaults of the environment, the config
+// files (--config, AHTO_CONFIG), the saved file, AHTO_ variables, flags. UpdateSettings
+// writes the saved file only, so a key that a variable or a flag sets cannot be changed
+// here. There is no sign-in: a public gateway (public: true) refuses UpdateSettings.
+package ahto.settings.v1;
+
+import "google/api/annotations.proto";
+
+option go_package = "github.com/0x19/ahto/src/pb/ahto/settings/v1;settingsv1";
+
+// SettingsService lists the settings and saves changes to them.
+service SettingsService {
+  // Lists every setting: the value in effect, the value the files give now, its default,
+  // where it came from, and whether a change applies at once or after a restart.
+  rpc ListSettings(ListSettingsRequest) returns (ListSettingsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/settings"};
+  }
+  // Saves values to the saved file and applies the ones that change while the gateway
+  // runs. All the values are checked together first; one bad value saves nothing.
+  rpc UpdateSettings(UpdateSettingsRequest) returns (UpdateSettingsResponse) {
+    option (google.api.http) = {
+      post: "/v1/settings"
+      body: "*"
+    };
+  }
+}
+
+message ListSettingsRequest {}
+
+message ListSettingsResponse {
+  repeated Setting settings = 1;
+  // Whether UpdateSettings may save here.
+  bool writable = 2;
+  // Why it may not, when writable is false: public mode, no saved file.
+  string read_only_reason = 3;
+  // The saved file. Empty in public mode.
+  string saved_file = 4;
+  // Whether a saved value waits for a restart (some setting has pending set).
+  bool restart_needed = 5;
+}
+
+// Setting is one key of the config file.
+message Setting {
+  // The key path, for example protocol.listen.
+  string key = 1;
+  // The value in effect, as YAML text: 127.0.0.1:8080, true, 5m0s, [a, b].
+  string value = 2;
+  // The value the files and variables give now. It differs from value when a change
+  // waits for a restart (pending).
+  string next_value = 3;
+  string default_value = 4;
+  // Where next_value comes from: default, file, saved, environment or flag.
+  string source = 5;
+  // The file it was read from, for file and saved. Empty in public mode.
+  string source_file = 6;
+  // The variable that sets it, for example AHTO_PROTOCOL_LISTEN.
+  string env = 7;
+  // When a change takes effect: live (at once) or restart.
+  string apply = 8;
+  // Whether UpdateSettings may change it on a writable gateway.
+  bool editable = 9;
+  // Why it may not, when editable is false.
+  string locked_reason = 10;
+  // The value holds a secret: value, next_value and default_value are a fingerprint.
+  bool secret = 11;
+  // A saved value waits for a restart.
+  bool pending = 12;
+  // The YAML kind of the value: scalar, list or map. Only scalars and lists of scalars
+  // are editable.
+  string kind = 13;
+}
+
+message UpdateSettingsRequest {
+  // New values by key, as YAML text, read the way the config file reads them.
+  map<string, string> values = 1;
+  // Keys to take out of the saved file, so the files below it and the default apply.
+  repeated string unset = 2;
+}
+
+message UpdateSettingsResponse {
+  // Every setting after the save, as ListSettings answers.
+  ListSettingsResponse settings = 1;
+  // The keys whose change is in effect now.
+  repeated string applied = 2;
+  // The keys whose change waits for a restart.
+  repeated string restart = 3;
+}

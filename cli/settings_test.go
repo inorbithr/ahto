@@ -1,0 +1,176 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
+	ucli "github.com/urfave/cli/v3"
+)
+
+// TestMain keeps every test of the package away from a person's saved settings.
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "ahto-cli-test-")
+	if err != nil {
+		panic(err)
+	}
+	_ = os.Setenv("XDG_CONFIG_HOME", dir)
+	_ = os.Unsetenv(EnvPrefix + "SETTINGS_FILE")
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+// The gateway answers with the proto field names.
+type settingRow struct {
+	Key          string `json:"key"`
+	Value        string `json:"value"`
+	NextValue    string `json:"next_value"`
+	Source       string `json:"source"`
+	LockedReason string `json:"locked_reason"`
+	Editable     bool   `json:"editable"`
+	Pending      bool   `json:"pending"`
+}
+
+type settingsList struct {
+	Settings       []settingRow `json:"settings"`
+	Writable       bool         `json:"writable"`
+	ReadOnlyReason string       `json:"read_only_reason"`
+	RestartNeeded  bool         `json:"restart_needed"`
+}
+
+func (l settingsList) get(key string) settingRow {
+	for _, r := range l.Settings {
+		if r.Key == key {
+			return r
+		}
+	}
+	return settingRow{}
+}
+
+// serveSettings runs the command line with the gateway built as `ahto serve` builds it
+// and hands its router to check.
+func serveSettings(t *testing.T, args []string, check func(h http.Handler)) {
+	t.Helper()
+	o := Options{EnvPrefix: EnvPrefix}
+	cmd := &ucli.Command{
+		Name: "ahto", Flags: append(Flags(o), &ucli.StringFlag{Name: "listen"}), Before: Before[Settings](o),
+		Writer: &bytes.Buffer{}, ErrWriter: &bytes.Buffer{},
+		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			g, _, closeAll, err := gateway(ctx, cmd)
+			if err != nil {
+				return err
+			}
+			defer closeAll()
+			check(g.Router())
+			return nil
+		},
+	}
+	if err := cmd.Run(t.Context(), append([]string{"ahto", "--lake", t.TempDir()}, args...)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func call(t *testing.T, h http.Handler, method, body string, out any) int {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), method, "http://127.0.0.1/v1/settings", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if out != nil && rec.Code == http.StatusOK {
+		if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
+			t.Fatalf("%s: %v: %s", method, err, rec.Body)
+		}
+	}
+	return rec.Code
+}
+
+func TestSettingsSavedFromTheGateway(t *testing.T) {
+	saved := filepath.Join(t.TempDir(), "ahto", "settings.yaml")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	t.Setenv(EnvPrefix+"ENV", "development")
+	t.Setenv(EnvPrefix+"PUBLIC", "")
+	t.Setenv(EnvPrefix+"LOG_LEVEL", "")
+	defer func(l zerolog.Logger) { log.Logger = l }(log.Logger)
+
+	serveSettings(t, []string{"--listen", "127.0.0.1:0"}, func(h http.Handler) {
+		var list settingsList
+		if code := call(t, h, http.MethodGet, "", &list); code != http.StatusOK || !list.Writable {
+			t.Fatalf("list: %d writable %v (%s)", code, list.Writable, list.ReadOnlyReason)
+		}
+		if l := list.get("protocol.listen"); l.Source != "flag" || l.Editable {
+			t.Errorf("--listen shown as %+v", l)
+		}
+		if l := list.get("lake.dir"); l.Source != "flag" {
+			t.Errorf("--lake shown as %+v", l)
+		}
+		for _, key := range []string{"public", "env", "protocol.allow_remote"} {
+			if l := list.get(key); l.Editable || l.LockedReason == "" {
+				t.Errorf("%s not locked: %+v", key, l)
+			}
+		}
+
+		var resp struct {
+			Settings settingsList `json:"settings"`
+			Applied  []string     `json:"applied"`
+			Restart  []string     `json:"restart"`
+		}
+		body := `{"values": {"log.level": "error", "protocol.streams.max_items": "2048"}}`
+		if code := call(t, h, http.MethodPost, body, &resp); code != http.StatusOK {
+			t.Fatalf("save: %d", code)
+		}
+		if fmt.Sprint(resp.Applied, resp.Restart) != "[log.level] [protocol.streams.max_items]" || !resp.Settings.RestartNeeded {
+			t.Errorf("applied %v restart %v restart_needed %v", resp.Applied, resp.Restart, resp.Settings.RestartNeeded)
+		}
+		if got := log.Logger.GetLevel(); got != zerolog.ErrorLevel {
+			t.Errorf("log level now %v, want error", got)
+		}
+		if code := call(t, h, http.MethodPost, `{"values": {"log.level": "loud"}}`, nil); code != http.StatusBadRequest {
+			t.Errorf("bad level answered %d", code)
+		}
+	})
+	data, err := os.ReadFile(saved)
+	if err != nil || !strings.Contains(string(data), "level: error") {
+		t.Fatalf("saved file: %q, %v", data, err)
+	}
+
+	// The next start reads the saved file: nothing pending, source saved.
+	serveSettings(t, nil, func(h http.Handler) {
+		var list settingsList
+		call(t, h, http.MethodGet, "", &list)
+		if l := list.get("protocol.streams.max_items"); l.Source != "saved" || l.Value != "2048" || l.Pending {
+			t.Errorf("after restart: %+v", l)
+		}
+		if list.RestartNeeded {
+			t.Error("restart still needed after a restart")
+		}
+	})
+}
+
+func TestSettingsReadOnlyWhenPublic(t *testing.T) {
+	saved := filepath.Join(t.TempDir(), "settings.yaml")
+	t.Setenv(EnvPrefix+"SETTINGS_FILE", saved)
+	t.Setenv(EnvPrefix+"ENV", "development")
+	t.Setenv(EnvPrefix+"PUBLIC", "true")
+	serveSettings(t, nil, func(h http.Handler) {
+		var list settingsList
+		if code := call(t, h, http.MethodGet, "", &list); code != http.StatusOK || list.Writable || list.ReadOnlyReason == "" {
+			t.Fatalf("public list: %d %+v", code, list.ReadOnlyReason)
+		}
+		if code := call(t, h, http.MethodPost, `{"values": {"log.level": "debug"}}`, nil); code == http.StatusOK {
+			t.Error("a public gateway saved a setting")
+		}
+	})
+	if _, err := os.Stat(saved); !os.IsNotExist(err) {
+		t.Errorf("public gateway wrote %s: %v", saved, err)
+	}
+}

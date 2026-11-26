@@ -13,8 +13,10 @@ import (
 	"github.com/0x19/ahto/src/config"
 	"github.com/0x19/ahto/src/function"
 	"github.com/0x19/ahto/src/lake"
+	"github.com/0x19/ahto/src/logger"
 	"github.com/0x19/ahto/src/p2p"
 	"github.com/0x19/ahto/src/protocol"
+	"github.com/0x19/ahto/src/settings"
 	"github.com/0x19/ahto/src/source"
 )
 
@@ -73,8 +75,13 @@ func gateway(ctx context.Context, cmd *ucli.Command) (g *protocol.Gateway, start
 	src.AllowLocalFolders(!cfg.Protocol.AllowRemote)
 	fns.AllowLocalFolders(!cfg.Protocol.AllowRemote)
 	src.SetPublic(cfg.Public)
-	local := make([]protocol.Local, 0, 3)
-	for _, l := range []func() (protocol.Local, error){src.Local, src.Security().Local, fns.Local} {
+	set, err := settingsService(ctx, cmd, cfg)
+	if err != nil {
+		closeBack()
+		return nil, nil, nil, err
+	}
+	local := make([]protocol.Local, 0, 4)
+	for _, l := range []func() (protocol.Local, error){src.Local, src.Security().Local, fns.Local, set.Local} {
 		one, err := l()
 		if err != nil {
 			closeBack()
@@ -97,6 +104,56 @@ func gateway(ctx context.Context, cmd *ucli.Command) (g *protocol.Gateway, start
 	}
 	start = func() { src.Start(); fns.Start(ctx) }
 	return g, start, func() { g.Close(); closeBack() }, nil
+}
+
+// liveSettings are the keys a saved change applies to while the gateway runs. Every
+// other key waits for a restart.
+var liveSettings = []string{"log.level", "log.format"}
+
+// settingsService lists the settings the gateway runs with and saves changes to the
+// saved file (src/settings). A public gateway lists them read only.
+func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings) (*settings.Server, error) {
+	tracer, ok := config.FromContext[Tracer](ctx)
+	if !ok {
+		return nil, errors.New("cli: no settings tracer in the context")
+	}
+	var extra []config.Source
+	if cmd.IsSet("listen") {
+		extra = append(extra, config.Values("flags", map[string]any{"protocol.listen": cmd.String("listen")}))
+	}
+	trace := func(ctx context.Context, candidate []byte) ([]config.Traced, error) {
+		return tracer.Trace(ctx, candidate, extra...)
+	}
+	running, err := trace(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	out := cmd.Root().ErrWriter
+	return settings.New(settings.Options{
+		Trace:     trace,
+		Running:   running,
+		SavedFile: tracer.SavedFile,
+		Public:    cfg.Public,
+		EnvPrefix: EnvPrefix,
+		Live:      liveSettings,
+		Apply: func(_ context.Context, traced []config.Traced) error {
+			o := logger.Options{Level: cfg.Log.Level, Format: cfg.Log.Format, Output: out}
+			for _, t := range traced {
+				switch t.Key() {
+				case "log.level":
+					o.Level = config.Text(t.Value)
+				case "log.format":
+					o.Format = config.Text(t.Value)
+				}
+			}
+			return logger.Setup(o)
+		},
+		Locked: map[string]string{
+			"env":                   "chosen by " + EnvPrefix + "ENV or --env",
+			"public":                "set it in the config file or " + EnvPrefix + "PUBLIC: saving it here would lock these settings",
+			"protocol.allow_remote": "set it in the config file or " + EnvPrefix + "PROTOCOL_ALLOW_REMOTE: there is no sign-in",
+		},
+	})
 }
 
 // backends opens the source service over the lake and the function service over its
