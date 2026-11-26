@@ -52,7 +52,7 @@ func admit(t *testing.T, l *Log, key crypto.PrivKey, id peer.ID, name string) En
 	return e
 }
 
-func randomID(t *testing.T) peer.ID {
+func randomID(t testing.TB) peer.ID {
 	t.Helper()
 	_, pub, err := crypto.GenerateEd25519Key(rand.Reader)
 	if err != nil {

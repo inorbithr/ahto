@@ -452,8 +452,7 @@ func LoadLog(path, network string, ca ed25519.PublicKey) (*Log, error) {
 	return l, nil
 }
 
-// Save writes the log to path, one JSON entry per line, through a temporary file so a
-// reader never sees half of it.
+// Save writes the log to path, one JSON entry per line.
 func (l *Log) Save(path string) error {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -462,6 +461,11 @@ func (l *Log) Save(path string) error {
 			return err
 		}
 	}
+	return writeFile(path, buf.Bytes())
+}
+
+// writeFile writes b to path through a temporary file so a reader never sees half of it.
+func writeFile(path string, b []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -469,7 +473,7 @@ func (l *Log) Save(path string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(buf.Bytes()); err != nil {
+	if _, err := f.Write(b); err != nil {
 		_ = f.Close()
 		_ = os.Remove(f.Name())
 		return err
