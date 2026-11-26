@@ -600,6 +600,110 @@ Next chunk:
 - Authority status in `WatchStatus`.
 - The failover time with Raft's default timeouts is measured in chunk e.
 
+## Built: chunk c3 (2026-11-26)
+
+On branch `raft-c3`, stacked on chunk c2 (a0d2287). Four commits:
+"feat(p2p): epoch certificates signed by k of n guardians from genesis" (8edb315),
+"feat(authority): sign an entry into the log through the group" (af46414),
+"feat(authority): the voter set and lease epoch from the current certificate" (7af7ea5) and
+"feat(authority): guardians co-sign one certificate body per epoch" (46aa67c). Not yet
+reviewed. No new dependency.
+
+- `src/p2p/epoch.go` is the epoch certificate:
+  - The layout is `ahto-epc`, version, epoch, not_after (unix seconds), the network, n
+    Ed25519 group keys, a 32-bit signer bitmap, and one signature per set bit in bit order.
+  - `ParseCert` reads the fields in place. `VerifyCert` checks the network, that at least
+    k bits are set, that no bit names a guardian past n, that nothing trails, and every
+    signature over the body exactly as received. Nothing is re-encoded.
+  - Bit i is guardian i of the genesis, so one guardian cannot count twice.
+  - The genesis now carries the guardians' keys (field 1) and k (its argument). The c2
+    genesis without them is refused.
+  - `Cert.Next` is the renewal body: epoch + 1, the same network and keys, not_after =
+    now + T. T is 24 h by default; a T past 7 days is refused.
+  - `Cert.Holds(id)` compares a peer ID with the group keys without decoding it.
+- A certificate enters the log as a `KindEpoch` entry. It is applied only when it verifies
+  against the genesis guardians, is exactly the next epoch, is proposed by one of the
+  keys it names, and its not_after is after the entry's own time and no further than
+  7 days + ε past it. The bounds use the entry's time, so every replay decides alike. A
+  restore rebuilds it.
+- `Group.Add` signs a draft against the current head and applies it through Raft, so a
+  node can propose a certificate.
+- The voter set is the current certificate, read through the log's snapshot pointer, for
+  both the authority and the lease protocol. Before the first certificate it is the
+  bootstrap list. `Voters(ids...)` is deleted; `Listen` takes the log and the bootstrap
+  IDs.
+- The lease:
+  - A lease answer carries the leader's certificate epoch, and a voter takes only its own.
+  - Each lease keeps the not_after of the certificate it was taken under.
+  - `Leased()` is the c2 check plus `wall clock + ε < not_after`, with ε = 5 min.
+- Clocks: the lease term still runs on the suspend-aware monotonic clock. not_after is
+  an absolute time that every node has to agree on, so only the wall clock can compare
+  against it. Adding ε means a node whose clock is up to ε slow still stops by the true
+  not_after; a fast node stops up to ε early. Both reads are lock-free, and the check
+  allocates nothing.
+- `src/p2p/authority/guardian.go` is the guardian:
+  - `Sign(body, now)` reads the fields from the tagged body and signs the body it encodes
+    from them. It never signs a digest or bytes it cannot read.
+  - It refuses another network, epoch 0, and a not_after already past or further than
+    7 days + ε.
+  - The first body for an epoch is locked in the file `epoch-<n>`, written through
+    `adapters.WriteAtomic` before the signature leaves. The same body signs again.
+  - A different body for the same epoch is saved as `epoch-<n>.conflict` and refused with
+    `ErrConflict`, also after a restart. The lock file and the conflict file together are
+    the proof.
+  - There is no co-sign RPC yet. A guardian is `Sign` plus the verify path.
+
+Tests, all on real libp2p hosts as in c2, all pass with `-count=3` and `-race -count=2`:
+- k of n verifies. Refused: k − 1 signatures, a forged signature, a duplicate signer, a
+  bit past n, the wrong network, a trailing byte, no signers, and every truncation.
+- A `KindEpoch` entry is refused for epoch 2 first, from a key outside the group, from the
+  CA, already past not_after, past T max, or with 2 of 4 guardians; epoch 1 again is
+  refused once installed.
+- A guardian refuses a second body for an epoch, keeps it as proof, and still refuses it
+  after a restart, while the first signs again.
+- A bootstrap voter that the certificate leaves out gets a reset on both protocols; a
+  member it names does not.
+- A lease answer from before a new epoch is refused; a fresh one is taken.
+- With not_after inside ε, every node of a 3-node group stops holding a lease within
+  2 L, while the leader still answers.
+- Renewing a 3-node group to epoch 2, signed by three guardians from the current body,
+  keeps every lease held for 1.5 L, and every lease then carries the new not_after.
+- A group of one installs a certificate and leases under it. The c2 tests pass.
+
+Benchmarks, Apple M4 Pro, 3 runs each:
+
+| Benchmark | Time | Memory | Allocations |
+|---|---|---|---|
+| `BenchmarkVerifyCert`: 3 of 4 guardian signatures | 81.3–82.4 µs/op | 0 B/op | 0/op |
+| `BenchmarkCertHolds`: a peer ID against 3 keys | 3.0–4.2 ns/op | 0 B/op | 0/op |
+| `BenchmarkVoter`: the layer's voter check | 5.6–8.5 ns/op | 0 B/op | 0/op |
+| `BenchmarkLeased`: monotonic term and wall clock | 83–166 ns/op | 0 B/op | 0/op |
+
+`Leased` is two clock reads; it runs while the benchmark's group keeps renewing, so the
+time is noisy.
+
+Known costs and risks, accepted:
+- At epoch 0 the bootstrap voters hold leases with no not_after.
+- Only the voter set follows the certificate. Raft's own configuration (`AddVoter`,
+  `RemoveServer`) is not changed when the group changes.
+- A certificate must fit a log field (1024 bytes): 22 group keys with 4 guardian
+  signatures, 24 with 3.
+- `Group.Add` signs and then applies. Two proposals at once can meet a moved head; the
+  loser gets `ErrGap` or `ErrBadEntry` and signs again.
+- During a renewal, an answer from the other epoch is refused and costs one L/16 retry.
+- The answer's epoch and seq are not read in one atomic step. A race costs a retry.
+- A differing `KindEpoch` entry at the same position is reported as `ErrBadEntry`, not
+  `ErrFork`.
+- `TestLeaseWokenLaptop` failed once in a loaded run and not in later runs.
+
+Duplicates folded: the test cert helper builds on `certBody`. Left: `testGuardians` exists
+in both the `p2p` and the `authority` test packages, which cannot share test code.
+
+Next chunk:
+- The guardian co-sign RPC.
+- The `serve_last_verified` outage policy and authority status in `WatchStatus`.
+- Raft configuration changes that follow the certificate.
+
 ## Risks
 
 - The log, leases and quorums are our own security code. Keep them small, fuzz the parser,
