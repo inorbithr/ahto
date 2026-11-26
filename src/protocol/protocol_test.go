@@ -118,6 +118,27 @@ func TestSettings(t *testing.T) {
 	}
 }
 
+// The guard decides from the socket peer, not from a Host header the caller chooses.
+func TestGuardPeer(t *testing.T) {
+	g, _ := serve(t, Settings{})
+	for peer, want := range map[string]int{"127.0.0.1:5000": 200, "[::1]:5000": 200, "192.0.2.1:1234": 403} {
+		req := httptest.NewRequestWithContext(t.Context(), "GET", "http://localhost:8080/healthz", nil)
+		req.RemoteAddr = peer
+		rec := httptest.NewRecorder()
+		g.Router().ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("peer %s: %d, want %d", peer, rec.Code, want)
+		}
+	}
+	remote, _ := serve(t, Settings{AllowRemote: true, Listen: "0.0.0.0:8080"})
+	req := httptest.NewRequestWithContext(t.Context(), "GET", "http://example.test/healthz", nil)
+	rec := httptest.NewRecorder()
+	remote.Router().ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Errorf("allow_remote: %d, want 200", rec.Code)
+	}
+}
+
 func TestREST(t *testing.T) {
 	_, url := serve(t, Settings{})
 

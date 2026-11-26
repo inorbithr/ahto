@@ -59,13 +59,14 @@ func (g *Gateway) Router() http.Handler {
 
 // guard refuses requests that did not start on this machine, unless allow_remote is
 // set. A page on another site can make the browser call a loopback address (DNS
-// rebinding, cross-site requests); the Host and Origin headers give that away. This is
+// rebinding, cross-site requests); the Host and Origin headers give that away. The
+// socket peer must be loopback too: a Host header is the caller's to choose. This is
 // not authentication.
 func (g *Gateway) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !g.settings.AllowRemote {
 			origin := r.Header.Get("Origin")
-			if !loopbackHost(r.Host) || (origin != "" && !loopbackOrigin(origin)) {
+			if !loopbackHost(r.RemoteAddr) || !loopbackHost(r.Host) || (origin != "" && !loopbackOrigin(origin)) {
 				writeProblem(w, FromError(status.Error(codes.PermissionDenied, "the request did not come from this machine; set protocol.allow_remote to accept it")))
 				return
 			}
