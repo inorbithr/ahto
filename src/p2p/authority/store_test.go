@@ -231,3 +231,21 @@ func TestSnapshotsRoundTrip(t *testing.T) {
 		t.Fatalf("open: %+v %q", meta, b)
 	}
 }
+
+func TestStoreSetFailsWhole(t *testing.T) {
+	dir := t.TempDir()
+	s := openStore(t, openRoot(t, dir))
+	if err := s.SetUint64([]byte("term"), 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o500); err != nil { // no new files: the write fails
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if err := s.SetUint64([]byte("term"), 2); err == nil {
+		t.Skip("the directory is still writable, as it is for root")
+	}
+	if v, err := s.GetUint64([]byte("term")); err != nil || v != 1 {
+		t.Fatalf("after a failed Set: term %d, %v; want 1, the value on disk", v, err)
+	}
+}

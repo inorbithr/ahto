@@ -264,16 +264,21 @@ func (s *Store) DeleteRange(lo, hi uint64) error {
 // snapshot instead of leaving one.
 func (s *Store) IsMonotonic() bool { return true }
 
-// Set stores a stable key and rewrites the stable file.
+// Set stores a stable key: it rewrites the stable file, then, if that worked, memory.
 func (s *Store) Set(key, val []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.stable[string(key)] = slices.Clone(val)
+	next := maps.Clone(s.stable)
+	next[string(key)] = slices.Clone(val)
 	var b []byte
-	for _, k := range slices.Sorted(maps.Keys(s.stable)) {
-		b = p2p.AppendFrame(p2p.AppendFrame(b, []byte(k)), s.stable[k])
+	for _, k := range slices.Sorted(maps.Keys(next)) {
+		b = p2p.AppendFrame(p2p.AppendFrame(b, []byte(k)), next[k])
 	}
-	return adapters.WriteAtomic(s.root, stableFile, b)
+	if err := adapters.WriteAtomic(s.root, stableFile, b); err != nil {
+		return err
+	}
+	s.stable = next
+	return nil
 }
 
 // Get is a stable key's value; a missing key is an error whose text is "not found".
