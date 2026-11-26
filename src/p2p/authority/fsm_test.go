@@ -39,14 +39,11 @@ func genesis(caKey []byte) p2p.Draft {
 // guardians 0 to 2.
 func cert(tb testing.TB, epoch uint64, notAfter int64, ms ...*member) []byte {
 	tb.Helper()
-	var keys []byte
-	for _, m := range ms {
-		keys = append(keys, nodeKey(tb, m).Public().(ed25519.PublicKey)...)
+	keys := make([]ed25519.PrivateKey, len(ms))
+	for i, m := range ms {
+		keys[i] = nodeKey(tb, m)
 	}
-	body, err := p2p.NewCert("acme", epoch, notAfter, keys)
-	if err != nil {
-		tb.Fatal(err)
-	}
+	body := certBody(tb, "acme", epoch, notAfter, keys...)
 	sigs := make([][]byte, len(guardians))
 	for i := range 3 {
 		sigs[i] = ed25519.Sign(guardians[i], body)

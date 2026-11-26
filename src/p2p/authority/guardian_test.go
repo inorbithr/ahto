@@ -1,0 +1,127 @@
+package authority
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/0x19/ahto/src/p2p"
+)
+
+func certBody(t testing.TB, network string, epoch uint64, notAfter int64, keys ...ed25519.PrivateKey) []byte {
+	t.Helper()
+	var raw []byte
+	for _, k := range keys {
+		raw = append(raw, k.Public().(ed25519.PublicKey)...)
+	}
+	b, err := p2p.NewCert(network, epoch, notAfter, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// A guardian signs one body per epoch; a second is refused, kept as proof, and still refused
+// after a restart, while the first signs again.
+func TestGuardianLock(t *testing.T) {
+	dir, now := t.TempDir(), time.Now()
+	na := now.Add(time.Hour).Unix()
+	first := certBody(t, "acme", 2, na, guardians[0], guardians[1])
+	second := certBody(t, "acme", 2, na, guardians[0], guardians[2])
+
+	g := NewGuardian(openRoot(t, dir), "acme", guardians[0])
+	sig, err := g.Sign(first, now)
+	if err != nil || !ed25519.Verify(guardians[0].Public().(ed25519.PublicKey), first, sig) {
+		t.Fatalf("first: %v", err)
+	}
+	if _, err := g.Sign(second, now); !errors.Is(err, ErrConflict) {
+		t.Fatalf("second: %v", err)
+	}
+
+	g = NewGuardian(openRoot(t, dir), "acme", guardians[0])
+	if _, err := g.Sign(second, now); !errors.Is(err, ErrConflict) {
+		t.Fatalf("second after a restart: %v", err)
+	}
+	if again, err := g.Sign(first, now); err != nil || !bytes.Equal(again, sig) {
+		t.Fatalf("first again: %v", err)
+	}
+	if proof, err := g.root.ReadFile("epoch-2.conflict"); err != nil || !bytes.Equal(proof, second) {
+		t.Fatalf("proof: %v", err)
+	}
+	if _, err := g.Sign(certBody(t, "acme", 3, na, guardians[0]), now); err != nil {
+		t.Fatalf("the next epoch: %v", err)
+	}
+
+	digest := sha256.Sum256(first)
+	for name, b := range map[string][]byte{
+		"a digest":         digest[:],
+		"another network":  certBody(t, "evil", 4, na, guardians[0]),
+		"epoch 0":          certBody(t, "acme", 0, na, guardians[0]),
+		"not_after past":   certBody(t, "acme", 4, now.Unix(), guardians[0]),
+		"past T max":       certBody(t, "acme", 4, now.Add(p2p.MaxEpochLifetime+p2p.WallSkew).Unix()+1, guardians[0]),
+		"a signed cert":    p2p.SignedCert(first, [][]byte{sig}),
+		"a truncated body": first[:len(first)-1],
+	} {
+		if _, err := g.Sign(b, now); !errors.Is(err, p2p.ErrCert) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// Renewing to the next epoch, signed by guardians from the current certificate's body, keeps
+// every lease of a 3-node group held throughout.
+func TestRenewalKeepsLeases(t *testing.T) {
+	fr, _ := frames(t)
+	_, ms := cluster(t, 3, 3)
+	l := leader(t, ms...)
+	apply(t, l, fr...)
+	install(t, l, 1, time.Now().Add(time.Hour).Unix(), ms, ms...)
+	for _, m := range ms {
+		for end := time.Now().Add(5 * time.Second); !m.le.Leased() || m.le.notAfter.Load() > time.Now().Add(2*time.Hour).Unix(); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatal("no lease under epoch 1")
+			}
+		}
+	}
+
+	now := time.Now()
+	body, err := l.log.Snapshot().Cert().Next(0, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sigs := make([][]byte, len(guardians))
+	for i := range 3 {
+		if sigs[i], err = NewGuardian(openRoot(t, t.TempDir()), "acme", guardians[i]).Sign(body, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lost := make(chan *member, len(ms))
+	end := now.Add(testL * 3 / 2)
+	go func() {
+		for time.Now().Before(end) {
+			for _, m := range ms {
+				if !m.le.Leased() {
+					lost <- m
+					return
+				}
+			}
+			time.Sleep(time.Millisecond)
+		}
+		close(lost)
+	}()
+	if err := l.g.Add(nodeKey(t, l), p2p.Draft{Kind: p2p.KindEpoch, F: [][]byte{p2p.SignedCert(body, sigs)}}, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if m, ok := <-lost; ok {
+		t.Fatalf("%s lost its lease during the renewal", m.nd.ID())
+	}
+	want := now.Add(p2p.EpochLifetime).Unix()
+	for _, m := range ms {
+		if c := m.log.Snapshot().Cert(); c.Epoch != 2 || m.le.notAfter.Load() != want {
+			t.Fatalf("after the renewal: epoch %d, lease not_after %d, want 2 and %d", c.Epoch, m.le.notAfter.Load(), want)
+		}
+	}
+}
