@@ -203,9 +203,16 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		if s.ca != nil && !bytes.Equal(f0, s.ca) {
 			return errors.New("the genesis names another CA than this node's config")
 		}
-		n := len(f1) / keySize
-		if n == 0 || n > maxGuardians || len(f1)%keySize != 0 || e.Arg == 0 || e.Arg > uint64(n) {
+		// Any two quorums of k share a guardian only when 2k > n, so two certificates of one
+		// epoch cannot both be signed by honest guardians who each sign once.
+		n := uint64(len(f1) / keySize)
+		if n == 0 || n > maxGuardians || len(f1)%keySize != 0 || e.Arg > n || 2*e.Arg <= n {
 			return fmt.Errorf("the genesis names %d bytes of guardians and a threshold of %d", len(f1), e.Arg)
+		}
+		for i := keySize; i < len(f1); i += keySize {
+			if hasKey(f1[:i], string(f1[i:i+keySize])) {
+				return fmt.Errorf("the genesis names guardian %d twice", i/keySize)
+			}
 		}
 		s.ca, s.guardians, s.threshold = f0, f1, int(e.Arg)
 		s.setAdmin(f0, 0, true)
@@ -222,7 +229,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		if t := int64(e.Time); c.NotAfter <= t || c.NotAfter > t+int64((MaxEpochLifetime+WallSkew)/time.Second) {
 			return fmt.Errorf("not_after %d is outside (%d, %d + T max]", c.NotAfter, t, t)
 		}
-		if e.Signer[0] != KeyEd25519 || !c.hasKey(string(e.Signer[1:])) {
+		if e.Signer[0] != KeyEd25519 || !hasKey(c.Keys, string(e.Signer[1:])) {
 			return errors.New("the certificate is not proposed by one of its group")
 		}
 		s.cert = c

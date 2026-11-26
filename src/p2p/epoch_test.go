@@ -171,7 +171,11 @@ func TestGenesisGuardians(t *testing.T) {
 	_, ca, _ := ed25519.GenerateKey(nil)
 	caKey, _ := KeyV2(ca)
 	_, gpub := testGuardians(2)
+	_, gpub4 := testGuardians(4)
 	for name, d := range map[string]Draft{
+		"k half n":           {Kind: KindGenesis, Arg: 2, F: [][]byte{caKey, gpub4}},
+		"k 1 of 2":           {Kind: KindGenesis, Arg: 1, F: [][]byte{caKey, gpub}},
+		"a key twice":        {Kind: KindGenesis, Arg: 2, F: [][]byte{caKey, append(gpub[:keySize:keySize], gpub[:keySize]...)}},
 		"no guardians":       {Kind: KindGenesis, Arg: 1, F: [][]byte{caKey, nil}},
 		"k 0":                {Kind: KindGenesis, Arg: 0, F: [][]byte{caKey, gpub}},
 		"k past n":           {Kind: KindGenesis, Arg: 3, F: [][]byte{caKey, gpub}},

@@ -149,12 +149,12 @@ const idPrefix = "\x00\x24\x08\x01\x12\x20"
 
 // Holds reports whether id is the peer ID of one of c's group keys. It allocates nothing.
 func (c Cert) Holds(id peer.ID) bool {
-	return len(id) == len(idPrefix)+keySize && id[:len(idPrefix)] == idPrefix && c.hasKey(string(id[len(idPrefix):]))
+	return len(id) == len(idPrefix)+keySize && id[:len(idPrefix)] == idPrefix && hasKey(c.Keys, string(id[len(idPrefix):]))
 }
 
-// hasKey reports whether key, 32 raw bytes, is one of c's group keys.
-func (c Cert) hasKey(key string) bool {
-	for k := c.Keys; len(k) >= keySize; k = k[keySize:] {
+// hasKey reports whether key, 32 raw bytes, is one of keys, 32 bytes each back to back.
+func hasKey(keys []byte, key string) bool {
+	for k := keys; len(k) >= keySize; k = k[keySize:] {
 		if string(k[:keySize]) == key {
 			return true
 		}
