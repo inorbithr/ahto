@@ -186,10 +186,10 @@ func TestNonVoterRefused(t *testing.T) {
 	net, ms := cluster(t, 3, 2)
 	leader(t, ms[:2]...)
 	var timeout interface{ Timeout() bool }
-	if err := talk(ms[1], ms[0], Protocol(net.ID)); !errors.As(err, &timeout) || !timeout.Timeout() {
+	if err := talk(ms[1], ms[0], p2p.Proto(net.ID, "authority")); !errors.As(err, &timeout) || !timeout.Timeout() {
 		t.Fatalf("a voter's stream: %v, want it open until the deadline", err)
 	}
-	for _, p := range []protocol.ID{Protocol(net.ID), LeaseProtocol(net.ID)} {
+	for _, p := range []protocol.ID{p2p.Proto(net.ID, "authority"), p2p.Proto(net.ID, "lease")} {
 		if err := talk(ms[2], ms[0], p); !errors.Is(err, network.ErrReset) {
 			t.Fatalf("a non-voter's %s stream: %v, want a reset", p, err)
 		}

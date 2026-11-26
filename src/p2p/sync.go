@@ -17,9 +17,9 @@ const SyncTimeout = 30 * time.Second
 // syncLimit is the most one side reads in an exchange.
 const syncLimit = 16 << 20
 
-// MembersProtocol is the stream protocol that exchanges the membership log of network id.
-func MembersProtocol(id string) protocol.ID {
-	return protocol.ID("/ahto/" + id + "/members/1.0.0")
+// Proto is the stream protocol name ("members", "authority", "lease") on network.
+func Proto(network, name string) protocol.ID {
+	return protocol.ID("/ahto/" + network + "/" + name + "/1.0.0")
 }
 
 // syncHead opens an exchange: how long the sender's log is and the hash of its last

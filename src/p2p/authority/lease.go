@@ -14,7 +14,6 @@ import (
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
-	"github.com/libp2p/go-libp2p/core/protocol"
 
 	"github.com/0x19/ahto/src/p2p"
 )
@@ -40,11 +39,6 @@ const (
 
 // ErrRefused is a lease answer this node does not take.
 var ErrRefused = errors.New("authority: lease answer refused")
-
-// LeaseProtocol is the lease protocol on network.
-func LeaseProtocol(network string) protocol.ID {
-	return protocol.ID("/ahto/" + network + "/lease/1.0.0")
-}
 
 // Lease is this node's lease. It renews from the leader every L/2, and holds while the
 // clock is less than L past the moment the nonce of the last taken answer was sent. It
@@ -73,7 +67,7 @@ func StartLease(g *Group, ly *Layer, l time.Duration, clock func() time.Duration
 	}
 	le := &Lease{g: g, ly: ly, key: ly.h.Peerstore().PrivKey(ly.h.ID()), l: l, clock: clock,
 		stop: make(chan struct{}), done: make(chan struct{})}
-	ly.h.SetStreamHandler(LeaseProtocol(ly.network), le.handle)
+	ly.h.SetStreamHandler(p2p.Proto(ly.network, "lease"), le.handle)
 	go le.run()
 	return le
 }
@@ -83,7 +77,7 @@ func (le *Lease) Leased() bool { return le.clock() < time.Duration(le.until.Load
 
 // Close stops renewing and answering; the lease runs out on its own.
 func (le *Lease) Close() {
-	le.ly.h.RemoveStreamHandler(LeaseProtocol(le.ly.network))
+	le.ly.h.RemoveStreamHandler(p2p.Proto(le.ly.network, "lease"))
 	close(le.stop)
 	<-le.done
 }
@@ -168,7 +162,7 @@ func (le *Lease) applied(seq uint64, head []byte) error {
 func (le *Lease) ask(id peer.ID, nonce []byte) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), le.l/4)
 	defer cancel()
-	s, err := le.ly.h.NewStream(ctx, id, LeaseProtocol(le.ly.network))
+	s, err := le.ly.h.NewStream(ctx, id, p2p.Proto(le.ly.network, "lease"))
 	if err != nil {
 		return nil, err
 	}

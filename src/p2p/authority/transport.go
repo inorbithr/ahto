@@ -5,21 +5,16 @@ import (
 	"net"
 	"time"
 
+	"github.com/0x19/ahto/src/p2p"
 	"github.com/hashicorp/raft"
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
-	"github.com/libp2p/go-libp2p/core/protocol"
 	"github.com/libp2p/go-libp2p/p2p/net/gostream"
 )
 
-// Protocol is the authority group's Raft protocol on network.
-func Protocol(network string) protocol.ID {
-	return protocol.ID("/ahto/" + network + "/authority/1.0.0")
-}
-
-// Layer is Raft's stream layer over libp2p, for raft.NewNetworkTransport: a stream on
-// Protocol is a connection and a peer ID is a server address. Only voters get a stream.
+// Layer is Raft's stream layer over libp2p, for raft.NewNetworkTransport: a stream on the
+// authority protocol is a connection and a peer ID is a server address. Only voters get one.
 type Layer struct {
 	net.Listener
 	h       host.Host
@@ -30,7 +25,7 @@ type Layer struct {
 // Listen opens the layer on h. voter says whether a peer is in the group's voter set; it is
 // the one place that decides who may speak for the group, here and on the lease protocol.
 func Listen(h host.Host, network string, voter func(peer.ID) bool) (*Layer, error) {
-	ln, err := gostream.Listen(h, Protocol(network))
+	ln, err := gostream.Listen(h, p2p.Proto(network, "authority"))
 	if err != nil {
 		return nil, err
 	}
@@ -69,5 +64,5 @@ func (l *Layer) Dial(address raft.ServerAddress, timeout time.Duration) (net.Con
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	return gostream.Dial(ctx, l.h, id, Protocol(l.network))
+	return gostream.Dial(ctx, l.h, id, p2p.Proto(l.network, "authority"))
 }
