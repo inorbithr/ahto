@@ -75,7 +75,9 @@ func TestCasGoCacheProg(t *testing.T) {
 func TestCasGoCacheProgNeedsDir(t *testing.T) {
 	p2pEnv(t)
 	t.Setenv(EnvPrefix+"CAS_DIR", "x")
-	os.Unsetenv(EnvPrefix + "CAS_DIR")
+	if err := os.Unsetenv(EnvPrefix + "CAS_DIR"); err != nil { // Setenv first, so the test restores it
+		t.Fatal(err)
+	}
 	cfgPath := filepath.Join(t.TempDir(), "ahto.yaml")
 	writeConfig(t, cfgPath, "{}\n")
 	var out, errOut bytes.Buffer

@@ -67,7 +67,8 @@ func (s *session) call(rq Request, body []byte) Response {
 	rq.ID = s.next
 	_ = s.enc.Encode(rq)
 	if rq.BodySize > 0 {
-		_ = s.enc.Encode(body) // []byte encodes as a base64 string
+		_, _ = io.WriteString(s.in, "\n") // go writes an empty line before a body
+		_ = s.enc.Encode(body)            // []byte encodes as a base64 string
 	}
 	r := s.read()
 	if r.ID != rq.ID {

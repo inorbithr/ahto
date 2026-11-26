@@ -17,6 +17,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -78,12 +79,12 @@ func Serve(ctx context.Context, s *cas.Store, in io.Reader, out io.Writer) (Stat
 	h.send = send
 	send(Response{KnownCommands: []string{"get", "put", "close"}})
 
-	dec := json.NewDecoder(bufio.NewReaderSize(in, 1<<20))
+	br := bufio.NewReaderSize(in, 1<<20)
 	var wg sync.WaitGroup
 	var protoErr error
 	for {
 		var rq Request
-		if err := dec.Decode(&rq); err != nil {
+		if err := readJSON(br, &rq); err != nil {
 			if !errors.Is(err, io.EOF) {
 				protoErr = fmt.Errorf("gocacheprog: decode request: %w", err)
 			}
@@ -91,7 +92,8 @@ func Serve(ctx context.Context, s *cas.Store, in io.Reader, out io.Writer) (Stat
 		}
 		var body []byte
 		if rq.Command == "put" && rq.BodySize > 0 {
-			if err := dec.Decode(&body); err != nil { // the base64 string on the next line
+			var err error
+			if body, err = readBody(br, rq.BodySize); err != nil { // the base64 string on the next line
 				protoErr = fmt.Errorf("gocacheprog: decode body: %w", err)
 				break
 			}
@@ -223,4 +225,59 @@ func (h *handler) put(ctx context.Context, rq Request, body []byte) {
 	path := h.s.File(d) // just written and pinned: no second read to check it
 	h.hold(release)
 	h.send(Response{ID: rq.ID, DiskPath: path})
+}
+
+// readLine returns the next non-blank line; io.EOF only when no line is left.
+func readLine(br *bufio.Reader) ([]byte, error) {
+	for {
+		line, err := br.ReadBytes('\n')
+		if t := bytes.TrimSpace(line); len(t) > 0 {
+			return t, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+}
+
+func readJSON(br *bufio.Reader, v any) error {
+	line, err := readLine(br)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(line, v)
+}
+
+// readBody reads the base64 JSON string of a put of n bytes. go writes it with no escapes,
+// so it is read into one buffer sized for it and decoded in place: no scan by the JSON
+// decoder and no second copy of a megabyte. A string with an escape goes through the JSON
+// decoder.
+func readBody(br *bufio.Reader, n int64) ([]byte, error) {
+	for { // go ends each request with an empty line before the body
+		c, err := br.Peek(1)
+		if err != nil || (c[0] != '\n' && c[0] != '\r') {
+			break
+		}
+		_, _ = br.Discard(1)
+	}
+	line := make([]byte, 0, base64.StdEncoding.EncodedLen(int(min(n, 1<<30)))+4)
+	for {
+		chunk, err := br.ReadSlice('\n')
+		line = append(line, chunk...)
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if err != nil && !errors.Is(err, io.EOF) {
+			return nil, err
+		}
+		break
+	}
+	line = bytes.TrimSpace(line)
+	if len(line) < 2 || line[0] != '"' || line[len(line)-1] != '"' || bytes.IndexByte(line, '\\') >= 0 {
+		var body []byte
+		return body, json.Unmarshal(line, &body)
+	}
+	src := line[1 : len(line)-1]
+	m, err := base64.StdEncoding.Decode(src, src)
+	return src[:m], err
 }
