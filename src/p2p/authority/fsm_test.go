@@ -61,9 +61,9 @@ func nodeKey(tb testing.TB, m *member) ed25519.PrivateKey {
 	return raw
 }
 
-// frames signs a genesis, a person, a node admitted for the person and a read grant, and
-// returns them in order with the node's ID.
-func frames(t testing.TB) ([][]byte, peer.ID) {
+// frames signs a genesis, a person, a node admitted for the person, a read grant and then
+// extra, and returns them in order with the node's ID.
+func frames(t testing.TB, extra ...p2p.Draft) ([][]byte, peer.ID) {
 	t.Helper()
 	_, ca, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -74,12 +74,12 @@ func frames(t testing.TB) ([][]byte, peer.ID) {
 	id, _ := peer.IDFromPublicKey(pub)
 	src := p2p.NewLogV2("acme", nil, methods)
 	var out [][]byte
-	for _, d := range []p2p.Draft{
+	for _, d := range append([]p2p.Draft{
 		genesis(caKey),
 		{Kind: p2p.KindPerson, F: [][]byte{[]byte("ana"), []byte("person")}},
 		{Kind: p2p.KindAdmit, F: [][]byte{[]byte(id), []byte("node"), []byte("ana")}},
 		{Kind: p2p.KindGrant, Arg: 1, F: [][]byte{[]byte("ana")}},
-	} {
+	}, extra...) {
 		raw, err := src.Add(ca, d)
 		if err != nil {
 			t.Fatal(err)

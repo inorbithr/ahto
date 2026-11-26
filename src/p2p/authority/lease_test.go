@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -307,6 +308,67 @@ func TestLeaseNotAfter(t *testing.T) {
 	}
 }
 
+// policy is an outage policy entry of minutes; 0 is fail_closed.
+func policy(minutes byte) p2p.Draft {
+	return p2p.Draft{Kind: p2p.KindPolicy, Arg: 3600, F: [][]byte{[]byte("team"), {minutes}}}
+}
+
+// Under fail_closed a node stops serving the moment its lease ends. Under
+// serve_last_verified it serves its last verified log for the policy's minutes past the end
+// and then stops, and never past not_after less ε. A node with no log is off.
+func TestLeaseServing(t *testing.T) {
+	for _, minutes := range []byte{0, 1} {
+		t.Run(fmt.Sprint(minutes), func(t *testing.T) {
+			fr, _ := frames(t, policy(minutes))
+			_, ms := cluster(t, 1, 1)
+			m := ms[0]
+			leased(t, m)
+			if st := m.le.Status(); st.State != StateOff {
+				t.Fatalf("no log: %+v", st)
+			}
+			apply(t, m, fr...)
+			install(t, m, 1, time.Now().Add(time.Hour).Unix(), ms, m)
+			for end := time.Now().Add(5 * time.Second); grantEpoch(m) != 1 || !m.le.Leased(); time.Sleep(5 * time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatal("no lease under the certificate")
+				}
+			}
+			le := m.le
+			le.Close() // no renewal lands between a clock jump and the check
+			m.le = nil
+			out := time.Duration(minutes) * time.Minute
+			st := le.Status()
+			if !le.Serving() || st.State != StateLeased || st.Epoch != 1 || st.Outage != out || st.Seq != m.log.Len() ||
+				st.Head != m.log.Head() || st.LastVerified.IsZero() || !st.ServeUntil.Equal(st.LeaseEnd.Add(out)) {
+				t.Fatalf("leased: serving %v, %+v", le.Serving(), st)
+			}
+			m.off.Add(int64(testL + time.Second))
+			if want := minutes > 0; le.Leased() || le.Serving() != want {
+				t.Fatalf("past the term: leased %v, serving %v, want %v", le.Leased(), le.Serving(), want)
+			}
+			if minutes == 0 {
+				if st := le.Status(); st.State != StateReconnecting || !st.ServeUntil.Equal(st.LeaseEnd) {
+					t.Fatalf("fail_closed: %+v", st)
+				}
+				return
+			}
+			if st := le.Status(); st.State != StateServingLastVerified || !time.Now().Before(st.ServeUntil) {
+				t.Fatalf("serving the last verified log: %+v", st)
+			}
+			m.off.Add(int64(out))
+			if le.Serving() || le.Status().State != StateReconnecting {
+				t.Fatal("served past the outage")
+			}
+			m.off.Add(-int64(out))
+			notAfter := time.Now().Add(p2p.WallSkew - time.Minute)
+			install(t, m, 2, notAfter.Unix(), ms, m)
+			if st := le.Status(); le.Serving() || st.State != StateReconnecting || st.ServeUntil.After(notAfter.Add(-p2p.WallSkew)) {
+				t.Fatalf("served past not_after: %+v", st)
+			}
+		})
+	}
+}
+
 // grantEpoch is the certificate epoch of m's last taken lease answer, or 0 before one.
 func grantEpoch(m *member) uint64 {
 	if g := m.le.grant.Load(); g != nil {
@@ -315,10 +377,10 @@ func grantEpoch(m *member) uint64 {
 	return 0
 }
 
-// BenchmarkLeased is the lease check under a certificate: the monotonic term and the wall
-// clock against not_after.
+// BenchmarkLeased is the lease and serving checks under a certificate and a
+// serve_last_verified policy: the monotonic term and the wall clock against not_after.
 func BenchmarkLeased(b *testing.B) {
-	fr, _ := frames(b)
+	fr, _ := frames(b, policy(15))
 	_, ms := cluster(b, 1, 1)
 	m := leader(b, ms...)
 	apply(b, m, fr...)
@@ -328,10 +390,14 @@ func BenchmarkLeased(b *testing.B) {
 			b.Fatal("no lease under the certificate")
 		}
 	}
-	b.ReportAllocs()
-	for b.Loop() {
-		if !m.le.Leased() {
-			b.Fatal("not leased")
-		}
+	for name, f := range map[string]func() bool{"Leased": m.le.Leased, "Serving": m.le.Serving} {
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if !f() {
+					b.Fatal("not leased")
+				}
+			}
+		})
 	}
 }

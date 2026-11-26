@@ -45,7 +45,9 @@ var ErrRefused = errors.New("authority: lease answer refused")
 // clock is less than L past the moment the nonce of the last taken answer was sent, the
 // current certificate is the one it was taken under or the next, names both its leader and
 // this node, and the wall clock plus WallSkew is before its not_after. It starts empty, so
-// no lease survives a restart. As leader it answers voters' renewals.
+// no lease survives a restart. Under a serve_last_verified policy the node goes on serving
+// its last verified log for the policy's minutes past the term. As leader it answers
+// voters' renewals.
 // Each round also cuts the authority streams of peers the certificate no longer names.
 type Lease struct {
 	g      *Group
@@ -62,11 +64,12 @@ type Lease struct {
 }
 
 // grant is one taken answer: the term's end on the lease clock, the certificate epoch it
-// was taken under and the leader that signed it.
+// was taken under, the leader that signed it and the wall time it was taken.
 type grant struct {
 	until  time.Duration
 	epoch  uint64
 	leader peer.ID
+	at     time.Time
 }
 
 // StartLease answers renewals on ly's host and starts renewing. l is the lease term,
@@ -89,10 +92,83 @@ func StartLease(g *Group, ly *Layer, l time.Duration, clock func() time.Duration
 // clock; not_after is a wall time, so it is compared with the wall clock moved ε ahead: a
 // node whose clock is up to ε behind still stops by the true not_after. Before the first
 // certificate nothing clips the term. It takes no lock and allocates nothing.
-func (le *Lease) Leased() bool {
-	g, c := le.grant.Load(), le.g.log.Snapshot().Cert()
-	return g != nil && le.clock() < g.until && c.Epoch-g.epoch <= 1 && le.ly.holds(c, g.leader) && le.ly.holds(c, le.self) &&
+func (le *Lease) Leased() bool { return le.holds(le.grant.Load(), le.g.log.Snapshot(), 0) }
+
+// Serving reports whether this node may serve its last verified log: while it is leased,
+// and under a serve_last_verified policy for the policy's minutes past the end of its last
+// lease. Every other check of Leased holds, so nothing is served past not_after less ε.
+// Under fail_closed it is Leased. It takes no lock and allocates nothing.
+func (le *Lease) Serving() bool {
+	s := le.g.log.Snapshot()
+	return le.holds(le.grant.Load(), s, s.Outage())
+}
+
+// holds reports whether the grant g holds under the snapshot s for extra past its term.
+func (le *Lease) holds(g *grant, s *p2p.Snapshot, extra time.Duration) bool {
+	c := s.Cert()
+	return g != nil && le.clock() < g.until+extra && c.Epoch-g.epoch <= 1 && le.ly.holds(c, g.leader) && le.ly.holds(c, le.self) &&
 		(c.Epoch == 0 || time.Now().Add(p2p.WallSkew).Unix() < c.NotAfter)
+}
+
+// LeaseState is what a node does with a call that needs the log, in the order of the
+// proto's LeaseState.
+type LeaseState uint8
+
+const (
+	StateLeased              LeaseState = iota + 1 // serves
+	StateReconnecting                              // no lease: calls wait for one
+	StateServingLastVerified                       // no lease, serves its last verified log
+	StateOff                                       // the network has no v2 log
+)
+
+// Status is a lease as a client reads it. Times are wall times; a zero time is none.
+// LeaseEnd and ServeUntil are cut at not_after less ε.
+type Status struct {
+	State        LeaseState
+	LeaseEnd     time.Time // the end of the last lease taken
+	LastVerified time.Time // when that lease was taken
+	ServeUntil   time.Time // the end of serving the last verified log; LeaseEnd under fail_closed
+	Epoch        uint64
+	NotAfter     time.Time // the certificate's, zero before the first
+	Seq          uint64    // the head of this node's log
+	Head         [32]byte
+	Outage       time.Duration // the outage policy: 0 is fail_closed, else serve_last_verified
+}
+
+// Status is this node's lease now.
+func (le *Lease) Status() Status {
+	g, s := le.grant.Load(), le.g.log.Snapshot()
+	c := s.Cert()
+	st := Status{State: StateReconnecting, Epoch: c.Epoch, Seq: le.g.log.Len(), Outage: s.Outage()}
+	st.Head, _ = le.g.log.HeadAt(st.Seq)
+	switch {
+	case s == nil:
+		st.State = StateOff
+	case le.holds(g, s, 0):
+		st.State = StateLeased
+	case le.holds(g, s, st.Outage):
+		st.State = StateServingLastVerified
+	}
+	if g == nil {
+		return st
+	}
+	st.LastVerified = g.at
+	st.LeaseEnd = time.Now().Add(g.until - le.clock())
+	st.ServeUntil = st.LeaseEnd.Add(st.Outage)
+	if c.Epoch > 0 {
+		st.NotAfter = time.Unix(c.NotAfter, 0)
+		end := st.NotAfter.Add(-p2p.WallSkew)
+		st.LeaseEnd, st.ServeUntil = earlier(st.LeaseEnd, end), earlier(st.ServeUntil, end)
+	}
+	return st
+}
+
+// earlier is the earlier of a and b.
+func earlier(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
 }
 
 // Close stops renewing and answering; the lease runs out on its own. A second call does
@@ -166,7 +242,7 @@ func (le *Lease) take(ans []byte, id peer.ID, key ed25519.PublicKey, nonce []byt
 		return err
 	}
 	le.seq = seq
-	le.grant.Store(&grant{until: sent + le.l, epoch: c.Epoch, leader: id})
+	le.grant.Store(&grant{until: sent + le.l, epoch: c.Epoch, leader: id, at: time.Now()})
 	return nil
 }
 
