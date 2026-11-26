@@ -397,6 +397,15 @@ sites 200; `/docs`, `/docs/api/base/Ping`, `/llms.txt`, `/llms-full.txt` and `/a
 chunks it names and the served Markdown pass the same greps. The new Caddy handle is waiting on
 the owner's script; until then `/docs/nope.md` is still `index.html` with 200.
 
+**Live (2026-11-26 ~12:35Z).** The classifier refused my ssh edit of the live Caddyfile twice,
+so the owner ran the script (backup, insert before the main handle, `caddy validate`, reload).
+Checks afterwards: `/docs/nope.md` 404; `/assets/nope.js` 404; `/docs/install.md` 200
+`text/markdown`; `/llms.txt`, `/llms-full.txt` 200 `text/plain`; `/docs`, `/docs/api/base/Ping`
+and `/` 200 `text/html`; `/api/openapi.json` 200; ahto.dev 200. The docs 404 carries
+`Cache-Control: no-cache`, not `no-store`: the handle-wide header wins over the `@missing` one.
+Both tell the proxy in front not to add its 4-hour default, so the result is the same and the
+handle stays as it is.
+
 **README.** The Install section's clone line is in a private block, which the UI's docs build
 strips. The public text now says the source is not public yet and keeps the `mise` build steps
 outside the block, so the public page is not left empty.
