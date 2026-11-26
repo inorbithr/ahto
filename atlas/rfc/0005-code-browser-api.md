@@ -2106,3 +2106,71 @@ Proof: `TestListRepositoriesBoard` now checks:
   people, 3 files, 4116 bytes, first change 2025-01-15;
 - the totals of a query that matches beta only;
 - that a request without `totals` gets no totals.
+
+## Compressed Arrow (built 2026-11-26)
+
+Asked (2026-11-26, the ahto-ui session, after UI PR 0x19/ahto#12 and study 0016): the
+code city of a large repository waits seconds on `/arrow/v1/<repo>/stats`. The UI
+measured 14.6 MB in 3.7 to 4.3 s for the linux repository. The ask was to compress the
+Arrow routes (gzip, zstd when the client takes it) so that the edge passes the coding
+through, to cache them long, and, optionally, to turn on permessage-deflate on the
+WebSocket surface.
+
+Found (2026-11-26, read-only GETs on the demo, php-src `stats` at a full commit id):
+- 4,453,568 bytes in 1.74 s.
+- `content-type: application/vnd.apache.arrow.stream`, `cache-control: public,
+  max-age=31536000, immutable`, an ETag, `cf-cache-status: DYNAMIC`, and no
+  `content-encoding`. The edge and the reverse proxy compress the JSON routes but not
+  this content type, so the Arrow bytes reached the browser raw.
+- The long cache was already there: every Arrow route but `query` carries `immutable`
+  and an ETag since the surface was built.
+- The same stream compressed locally: gzip level 1 976,457 bytes, gzip level 5 908,674,
+  zstd level 1 829,934, zstd level 3 687,289. That is about 4.5 to 6.5 times smaller.
+- `github.com/coder/websocket` v1.8.15 (latest on the Go proxy on 2026-11-26) leaves
+  compression off unless `AcceptOptions.CompressionMode` asks for it.
+- `github.com/klauspost/compress` was already in the module graph (v1.20.4, indirect);
+  v1.20.5 is the latest on the Go proxy (2026-11-19).
+
+Decided:
+- The gateway compresses, not the edge. A setting at the edge would fix only the demo,
+  and a self-hosted gateway has no edge.
+- zstd when `Accept-Encoding` takes it (every current browser sends it over HTTPS),
+  otherwise gzip, otherwise none. A coding with `q=0` is refused. `*` and `x-gzip` count
+  as gzip. zstd runs at its default level with one goroutine per stream; gzip at its
+  default level. The coders are pooled because a zstd encoder holds megabytes of tables.
+- Each coding is its own representation. The ETag gets a `-zstd` or `-gzip` suffix and
+  every answer says `Vary: Accept-Encoding`. A cache never serves one coding under
+  another's tag, and a 304 needs the tag of the coding asked for.
+- The coding starts with the status line. An error answered before the stream starts
+  goes out plain JSON, as before.
+- `query` is compressed too, with `no-store` as before.
+- The WebSocket surface offers permessage-deflate without context takeover, so a
+  connection keeps no window between messages and its memory stays small. It is used
+  only when the client offers it. The MQTT-over-WebSocket listener is left as it was.
+
+Built:
+- `src/protocol/encode.go`: `Encoding` (reads `Accept-Encoding`), `EncodedETag`, and
+  `EncodedWriter`, which sets `Content-Encoding` and drops `Content-Length` when the
+  status is written (never on 204, 304 or 1xx), writes through a pooled coder, flushes
+  through it, and closes an empty but valid stream when nothing was written.
+- `src/source/arrow.go`: `files`, `activity` and `stats` write through `EncodedWriter`
+  with the coding's ETag. `query` writes through it too.
+- `src/protocol/ws.go`: `CompressionMode: websocket.CompressionNoContextTakeover`.
+- `go.mod`: `github.com/klauspost/compress` v1.20.5, now a direct module.
+
+Proof:
+- `TestEncoding`, `TestEncodedETag`, `TestEncodeRoundTrip` and `TestEncodeNoBody` in
+  `src/protocol/encode_test.go` cover:
+  - q-values, case and `*`;
+  - a 900 KB body that comes back byte for byte in both codings, written twice so the
+    second run takes a coder from the pool;
+  - an empty body that still decodes;
+  - no coding on 304 and 204.
+  The round trip found one bug before it shipped: a flush before the first write sent the
+  status without the coding. Fixed.
+- `checkArrowEncodings` in `src/source/find_test.go` runs for every Arrow route the
+  tests already check. For each of none, zstd, gzip, and zstd refused with `q=0`, it
+  checks `Content-Encoding` and `Vary`, decodes the body, compares the rows, gets a 304
+  on the coding's own ETag, and gets a 200 when the ETag belongs to another coding.
+- `mise run ci` passed on 2026-11-26 (lint, vet, the tests with and without the Arrow
+  tag, and the build).

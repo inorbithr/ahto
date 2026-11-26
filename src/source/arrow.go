@@ -101,7 +101,13 @@ func (s *Server) arrow(w http.ResponseWriter, r *http.Request) {
 		s.arrowQuery(w, r, repo)
 		return
 	}
-	etag := s.etag(r)
+	// The streams are large and compress about five times (sizes in atlas/rfc/0005,
+	// "Compressed Arrow"), and the edge in front does not compress Arrow, so the gateway
+	// does, with an ETag per coding.
+	enc := protocol.Encoding(r)
+	ew := protocol.Encode(w, enc)
+	defer func() { _ = ew.Close() }()
+	etag := protocol.EncodedETag(s.etag(r), enc)
 	if matchETag(r.Header.Get("If-None-Match"), etag) {
 		w.Header().Set("ETag", etag)
 		w.Header().Set("Cache-Control", immutable)
@@ -134,7 +140,7 @@ func (s *Server) arrow(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rows.Release()
 	w.Header().Set("Content-Type", arrow.ContentType)
-	cw := &cacheWriter{ResponseWriter: w, etag: etag}
+	cw := &cacheWriter{ResponseWriter: ew, etag: etag}
 	if _, err := arrow.WriteIPC(cw, rows); err != nil {
 		if !cw.wrote {
 			protocol.FromError(grpcError(err)).Write(w)
@@ -201,7 +207,9 @@ func (s *Server) arrowQuery(w http.ResponseWriter, r *http.Request, repo string)
 	defer rr.Release()
 	w.Header().Set("Content-Type", arrow.ContentType)
 	w.Header().Set("Cache-Control", "no-store")
-	if _, err := arrow.WriteIPC(w, rr); err != nil {
+	ew := protocol.Encode(w, protocol.Encoding(r))
+	defer func() { _ = ew.Close() }()
+	if _, err := arrow.WriteIPC(ew, rr); err != nil {
 		// The status is sent: the client sees a stream cut short. The error may quote the SQL.
 		s.logger.Warn().Str("path", r.URL.Path).Msg("source: an Arrow query stream failed after it started")
 	}

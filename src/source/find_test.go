@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -13,6 +14,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/klauspost/compress/gzip"
+	"github.com/klauspost/compress/zstd"
 
 	"github.com/0x19/ahto/src/adapters/arrow"
 	"github.com/0x19/ahto/src/adapters/duckdb"
@@ -275,5 +279,63 @@ func checkArrow(t *testing.T, f *fixtureServer, route string, want []string) {
 	}
 	if resp, _ := f.get(t, route, "If-None-Match", etag); resp.StatusCode != http.StatusNotModified {
 		t.Errorf("GET %s If-None-Match: %d", route, resp.StatusCode)
+	}
+	checkArrowEncodings(t, f, route, want)
+}
+
+// checkArrowEncodings asks for route in each coding: the bytes decode to the same rows,
+// each coding has its own ETag, and a 304 needs the ETag of the coding asked for.
+func checkArrowEncodings(t *testing.T, f *fixtureServer, route string, want []string) {
+	t.Helper()
+	etags := map[string]string{}
+	for _, c := range []struct{ accept, enc string }{
+		{"identity", ""},
+		{"gzip;q=0.5, zstd", "zstd"},
+		{"br, gzip", "gzip"},
+		{"zstd;q=0, gzip", "gzip"},
+	} {
+		resp, body := f.get(t, route, "Accept-Encoding", c.accept)
+		if got := resp.Header.Get("Content-Encoding"); resp.StatusCode != http.StatusOK || got != c.enc {
+			t.Fatalf("GET %s Accept-Encoding %q: %d, Content-Encoding %q, want %q", route, c.accept, resp.StatusCode, got, c.enc)
+		}
+		if !strings.Contains(resp.Header.Get("Vary"), "Accept-Encoding") {
+			t.Errorf("GET %s Accept-Encoding %q: no Vary: %v", route, c.accept, resp.Header)
+		}
+		var plain []byte
+		switch c.enc {
+		case "zstd":
+			d, err := zstd.NewReader(bytes.NewReader(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			plain, err = io.ReadAll(d)
+			d.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+		case "gzip":
+			d, err := gzip.NewReader(bytes.NewReader(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if plain, err = io.ReadAll(d); err != nil {
+				t.Fatal(err)
+			}
+		default:
+			plain = body
+		}
+		if got := arrowRows(t, plain); !slices.Equal(got, want) {
+			t.Errorf("GET %s Accept-Encoding %q: rows %q", route, c.accept, got)
+		}
+		etags[c.enc] = resp.Header.Get("ETag")
+		if r, _ := f.get(t, route, "Accept-Encoding", c.accept, "If-None-Match", etags[c.enc]); r.StatusCode != http.StatusNotModified {
+			t.Errorf("GET %s Accept-Encoding %q If-None-Match: %d", route, c.accept, r.StatusCode)
+		}
+	}
+	if len(etags) != 3 || etags[""] == etags["zstd"] || etags["zstd"] == etags["gzip"] {
+		t.Errorf("GET %s: one ETag per coding, got %v", route, etags)
+	}
+	if r, _ := f.get(t, route, "Accept-Encoding", "gzip", "If-None-Match", etags["zstd"]); r.StatusCode != http.StatusOK {
+		t.Errorf("GET %s: the zstd ETag answered a gzip request with %d", route, r.StatusCode)
 	}
 }
