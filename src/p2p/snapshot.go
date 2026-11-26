@@ -81,9 +81,11 @@ type principal struct {
 	exp   uint64
 }
 
-// binding ties a node or a credential to a principal.
+// binding ties a node or a credential to the principal it was made under. A principal
+// admitted again after a revoke is a new one, so the old bindings stay dead.
 type binding struct {
 	who       string
+	p         *principal
 	adm       [32]byte
 	live      bool
 	exp       uint64
@@ -113,24 +115,16 @@ func (s *state) snapshot(need map[string]RoleSet) *Snapshot {
 	for k, v := range s.idle {
 		n.idle[k] = v
 	}
-	grant := func(b *binding) (Grant, bool) {
-		p := s.who[b.who]
-		if p == nil {
-			return Grant{}, false
-		}
-		return Grant{Person: b.who, Roles: p.roles, Transport: b.transport, Expires: earliest(b.exp, p.exp), Live: b.live && p.live}, true
+	grant := func(b *binding) Grant {
+		return Grant{Person: b.who, Roles: b.p.roles, Transport: b.transport, Expires: earliest(b.exp, b.p.exp), Live: b.live && b.p.live}
 	}
 	n.peers = make(map[peer.ID]Grant, len(s.peers))
 	for id, b := range s.peers {
-		if g, ok := grant(b); ok {
-			n.peers[id] = g
-		}
+		n.peers[id] = grant(b)
 	}
 	n.creds = make(map[string]Grant, len(s.creds))
 	for k, b := range s.creds {
-		if g, ok := grant(b); ok {
-			n.creds[k] = g
-		}
+		n.creds[k] = grant(b)
 	}
 	return n
 }
@@ -190,10 +184,12 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		if who == "" {
 			who = string(f0) // a workload is its own principal
 			s.who[who] = &principal{adm: h, live: true, exp: e.Expires}
-		} else if s.who[who] == nil {
+		}
+		p := s.who[who]
+		if p == nil {
 			return errors.New("the person is not admitted")
 		}
-		s.peers[peer.ID(f0)] = &binding{who: who, adm: h, live: true, exp: e.Expires, transport: RoleSet(max(e.Arg, 1))}
+		s.peers[peer.ID(f0)] = &binding{who: who, p: p, adm: h, live: true, exp: e.Expires, transport: RoleSet(max(e.Arg, 1))}
 	case KindPerson:
 		if len(f0) == 0 {
 			return errors.New("no person id")
@@ -205,10 +201,11 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		p.adm, p.live, p.exp = h, true, e.Expires
 		s.who[string(f0)] = p
 	case KindCredential:
-		if s.who[string(f0)] == nil || !validKey(f1) {
+		p := s.who[string(f0)]
+		if p == nil || !validKey(f1) {
 			return errors.New("the person is not admitted, or the credential is not a key")
 		}
-		s.creds[string(f1)] = &binding{who: string(f0), adm: h, live: true, exp: e.Expires}
+		s.creds[string(f1)] = &binding{who: string(f0), p: p, adm: h, live: true, exp: e.Expires}
 	case KindGrant, KindUngrant:
 		p := s.who[string(f0)]
 		if p == nil || e.Arg>>32 != 0 {

@@ -85,10 +85,22 @@ func TestRevokeSwapsSnapshot(t *testing.T) {
 
 func TestRevokePersonEndsNodes(t *testing.T) {
 	f, id, _ := admitted(t)
+	cred := append([]byte{KeyEd25519}, make([]byte, 32)...)
+	f.add(t, f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte("p1"), cred}})
 	p := f.log.raws[2] // the person entry
 	f.add(t, f.admin, Draft{Kind: KindRevokePerson, F: [][]byte{[]byte("p1"), hashOf(p)}})
-	if f.log.Authorize(id, "read") {
-		t.Fatal("a node of a revoked person is allowed")
+	if f.log.Authorize(id, "read") || f.log.Snapshot().AuthorizeCredential(cred, "read") {
+		t.Fatal("a node or credential of a revoked person is allowed")
+	}
+	// Admitted again, the person starts with no bindings: the old ones stay dead.
+	f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("p1"), []byte("Ada")}})
+	f.add(t, f.admin, Draft{Kind: KindGrant, Arg: uint64(roleRead), F: [][]byte{[]byte("p1")}})
+	if f.log.Authorize(id, "read") || f.log.Snapshot().AuthorizeCredential(cred, "read") {
+		t.Fatal("a re-admitted person's old node or credential is allowed")
+	}
+	f.add(t, f.admin, Draft{Kind: KindAdmit, Arg: 1, F: [][]byte{[]byte(id), []byte("laptop"), []byte("p1")}})
+	if !f.log.Authorize(id, "read") {
+		t.Fatal("a node admitted again is denied")
 	}
 }
 
