@@ -45,6 +45,7 @@ var ErrRefused = errors.New("authority: lease answer refused")
 // clock is less than L past the moment the nonce of the last taken answer was sent, and the
 // wall clock plus WallSkew is before the not_after of the certificate it was taken under.
 // It starts empty, so no lease survives a restart. As leader it answers voters' renewals.
+// Each round also cuts the authority streams of peers the certificate no longer names.
 type Lease struct {
 	g        *Group
 	ly       *Layer
@@ -99,6 +100,7 @@ func (le *Lease) run() {
 			return
 		case <-t.C:
 		}
+		le.ly.cut()
 		if le.renew() == nil {
 			t.Reset(le.l / 2)
 		} else {

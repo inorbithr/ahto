@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -197,11 +198,11 @@ func TestNonVoterRefused(t *testing.T) {
 	}
 }
 
-// install commits a certificate of epoch, lasting until notAfter, for the group ms, on l,
-// and waits for every member of l's group to hold it.
+// install commits a certificate of epoch, lasting until notAfter, for the group ms, proposed
+// by the first of ms through l, and waits for every member of all to hold it.
 func install(t testing.TB, l *member, epoch uint64, notAfter int64, all []*member, ms ...*member) {
 	t.Helper()
-	if err := l.g.Add(nodeKey(t, l), p2p.Draft{Kind: p2p.KindEpoch, F: [][]byte{cert(t, epoch, notAfter, ms...)}}, time.Second); err != nil {
+	if err := l.g.Add(nodeKey(t, ms[0]), p2p.Draft{Kind: p2p.KindEpoch, F: [][]byte{cert(t, epoch, notAfter, ms...)}}, time.Second); err != nil {
 		t.Fatal(err)
 	}
 	for _, m := range all {
@@ -292,4 +293,58 @@ func BenchmarkCommit3(b *testing.B) {
 	apply(b, l, fr[0])
 	b.ResetTimer()
 	apply(b, l, fr[1:]...)
+}
+
+// streams are the open streams on p that m holds with from.
+func streams(m, from *member, p protocol.ID) []network.Stream {
+	var ss []network.Stream
+	for _, c := range m.nd.Host().Network().ConnsToPeer(from.nd.ID()) {
+		for _, s := range c.GetStreams() {
+			if s.Protocol() == p {
+				ss = append(ss, s)
+			}
+		}
+	}
+	return ss
+}
+
+// A certificate that leaves the leader out cuts it off within one renewal: the authority
+// streams it had open to the group are reset, no voter dials it again, and the two it names
+// elect among themselves.
+func TestRemovedLeader(t *testing.T) {
+	fr, _ := frames(t)
+	net, ms := cluster(t, 3, 3)
+	l := leader(t, ms...)
+	apply(t, l, fr...)
+	leased(t, ms...)
+	rest, p := others(l, ms), p2p.Proto(net.ID, "authority")
+	var open []network.Stream
+	for _, m := range rest {
+		open = append(open, streams(m, l, p)...)
+	}
+	if len(open) == 0 {
+		t.Fatal("no authority stream from the leader")
+	}
+	install(t, l, 1, time.Now().Add(time.Hour).Unix(), ms, rest...)
+	for end := time.Now().Add(testL); ; time.Sleep(5 * time.Millisecond) {
+		var left int
+		for _, m := range rest {
+			for _, s := range streams(m, l, p) {
+				if slices.ContainsFunc(open, func(o network.Stream) bool { return o.ID() == s.ID() }) {
+					left++
+				}
+			}
+		}
+		if left == 0 {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("%d of the removed leader's %d authority streams still open", left, len(open))
+		}
+	}
+	if c, err := rest[0].ly.Dial(raft.ServerAddress(l.nd.ID().String()), time.Second); err == nil {
+		_ = c.Close()
+		t.Fatal("a voter dialled the removed leader")
+	}
+	leader(t, rest...)
 }

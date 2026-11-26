@@ -2,6 +2,7 @@ package authority
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"slices"
 	"time"
@@ -38,11 +39,30 @@ func Listen(h host.Host, network string, log *p2p.LogV2, boot ...peer.ID) (*Laye
 // certificate, read through the log's snapshot pointer, or a bootstrap voter before the
 // first. It is the one place that decides who may speak for the group, here and on the
 // lease protocol, and it allocates nothing.
-func (l *Layer) voter(id peer.ID) bool {
-	if c := l.log.Snapshot().Cert(); c.Epoch > 0 {
+func (l *Layer) voter(id peer.ID) bool { return l.holds(l.log.Snapshot().Cert(), id) }
+
+// holds reports whether id is a voter under c.
+func (l *Layer) holds(c p2p.Cert, id peer.ID) bool {
+	if c.Epoch > 0 {
 		return c.Holds(id)
 	}
 	return slices.Contains(l.boot, id)
+}
+
+// cut resets every authority stream of a peer that is no longer a voter, so a certificate
+// that removes a voter ends the streams it holds, not only the ones it opens next.
+func (l *Layer) cut() {
+	p := p2p.Proto(l.network, "authority")
+	for _, c := range l.h.Network().Conns() {
+		if l.voter(c.RemotePeer()) {
+			continue
+		}
+		for _, s := range c.GetStreams() {
+			if s.Protocol() == p {
+				_ = s.Reset()
+			}
+		}
+	}
 }
 
 // Accept returns the next stream from a voter and resets every other one.
@@ -60,11 +80,14 @@ func (l *Layer) Accept() (net.Conn, error) {
 	}
 }
 
-// Dial opens a stream to the peer whose ID is address.
+// Dial opens a stream to the voter whose ID is address.
 func (l *Layer) Dial(address raft.ServerAddress, timeout time.Duration) (net.Conn, error) {
 	id, err := peer.Decode(string(address))
 	if err != nil {
 		return nil, err
+	}
+	if !l.voter(id) {
+		return nil, fmt.Errorf("authority: %s is not a voter", id)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
