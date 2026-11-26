@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"strings"
 
 	"github.com/0x19/ahto/src/git"
 )
@@ -150,7 +151,7 @@ WHERE c.commit_oid IN (SELECT commit_oid FROM changes WHERE ` + cond + `)` + in
 			return nil
 		}
 		seen[id>>6] |= 1 << (id & 63)
-		name, email := text(row[2]), text(row[3])
+		name, email := nonBlank(text(row[2])), nonBlank(text(row[3]))
 		key := "e" // one email, or one name when the email is empty
 		switch {
 		case email != nil:
@@ -192,6 +193,16 @@ func minText(a, b *string) *string {
 		return b
 	}
 	return a
+}
+
+// nonBlank is s, or nil when s holds only white space: git lets a commit carry an empty
+// author name or email, and a blank one must not win minText over a real one or key all
+// the blank emails together as one person.
+func nonBlank(s *string) *string {
+	if s == nil || strings.TrimSpace(*s) == "" {
+		return nil
+	}
+	return s
 }
 
 // cmpText orders as SQL's ORDER BY does by default in DuckDB: NULL last.

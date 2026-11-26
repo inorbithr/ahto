@@ -410,6 +410,37 @@ handle stays as it is.
 strips. The public text now says the source is not public yet and keeps the `mise` build steps
 outside the block, so the public page is not left empty.
 
+## Authors with an empty name (2026-11-26)
+
+**Asked.** ahto-ui reported that ListAuthors on the demo gives 18 authors an empty name.
+Linux has 17 of them, with 15,897 commits. php-src has 1, with 3,802 commits.
+
+**Found.** git lets a commit carry a blank author name or email. Old kernel and php-src
+commits do this, for example `author  <a@b>` or `author Name <>`. `owners()` in
+`src/query/graph.go` keys authors by email and keeps the smallest name with `minText`.
+`minText` skips NULL, but an empty string is not NULL. "" sorts before every real name, so
+one blank commit replaced that person's name. A blank email was also used as the key, so
+everyone without an email became one author.
+
+**Checked, same problem not present.**
+- `ByName` (`src/query/workbench.go`) already trims names and keeps nameless authors apart.
+- `SearchPeople` (`src/query/search.go`) matches words in the name, so a blank name never
+  matches.
+- The `any_value(author_name)` in `derive.go` is per commit.
+- The `arg_min` last-commit author in `browse.go` is one commit's own name.
+
+**Decided and built.** `nonBlank` turns a name or email that is only white space into
+nil before keying and `minText`. A person keeps their real name, and the author key falls
+back to the name when the email is blank. An author with no name on any commit stays
+nameless. There is no answer cache to bump: the in-memory caches are cleared on restart,
+and the ETag includes the build version. A browser that already holds an `immutable`
+/authors answer keeps it until its cache is cleared.
+
+**Proof.** `TestListAuthorsBlankIdent` (`src/source/workbench_test.go`) writes raw
+commits: 2 commits as Ann, 1 with a blank name and Ann's email, two with a name and a blank
+email, and 1 with neither. Without the fix it fails with `["||3" "|ann@example.com|3"]`.
+With the fix the authors are `Ann|ann@example.com|3`, `Bo||1`, `Cy||1` and `||1`.
+
 ## Not done
 
 - The UI side of the demo bug report above: Query lens scoping, Overview people from

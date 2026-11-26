@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -460,5 +462,46 @@ func TestWorkbenchMatchGit(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestListAuthorsBlankIdent proves a blank author name or email counts as none: git
+// lets a commit carry one (old kernel and php-src commits do), and it must neither take
+// the place of the person's real name nor key everyone without an email as one person.
+func TestListAuthorsBlankIdent(t *testing.T) {
+	w := gittest.Init(t)
+	const ts = "1767323045 +0000" // gittest's GIT_AUTHOR_DATE
+	write := func(n int) {
+		if err := os.WriteFile(filepath.Join(w, "a.txt"), fmt.Appendf(nil, "change %d\n", n), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gittest.Git(t, w, "add", "a.txt")
+	}
+	for n := range 2 {
+		write(n)
+		gittest.Git(t, w, "commit", "-q", "-m", "ann", "--author", "Ann <ann@example.com>")
+	}
+	// git commit refuses a blank ident, so these are written as raw objects.
+	for n, ident := range []string{" <ann@example.com>", "Bo <>", "Cy <>", "  <>"} {
+		write(10 + n)
+		raw := fmt.Sprintf("tree %s\nparent %s\nauthor %s %s\ncommitter c <c@example.com> %s\n\nraw %d\n",
+			gittest.Git(t, w, "write-tree"), gittest.Git(t, w, "rev-parse", "HEAD"), ident, ts, ts, n)
+		p := filepath.Join(t.TempDir(), "commit")
+		if err := os.WriteFile(p, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gittest.Git(t, w, "update-ref", "HEAD", gittest.Git(t, w, "hash-object", "-t", "commit", "-w", "--literally", p))
+	}
+	gittest.Git(t, w, "tag", "v1") // the crawl fetches the tags too
+	f := serveLake(t, w, false)
+	var got sourcev1.ListAuthorsResponse
+	f.rest(t, "/v1/source/authors", url.Values{"commit": {gittest.Git(t, w, "rev-parse", "HEAD")}}, &got)
+	var rows []string
+	for _, a := range got.GetAuthors() {
+		rows = append(rows, fmt.Sprintf("%s|%s|%d", a.GetName(), a.GetEmail(), a.GetCommits()))
+	}
+	// The last commit has neither a name nor an email: it stays one nameless author.
+	if want := []string{"Ann|ann@example.com|3", "Bo||1", "Cy||1", "||1"}; !slices.Equal(rows, want) {
+		t.Errorf("ListAuthors:\n%q\nwant\n%q", rows, want)
 	}
 }
