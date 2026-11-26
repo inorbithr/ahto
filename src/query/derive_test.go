@@ -332,3 +332,41 @@ func TestTreeFilesOfUnselectedTags(t *testing.T) {
 		_ = l.Close()
 	}
 }
+
+// A fork's tag can point at a commit the lake has from another repository while the fork's
+// own mirror lacks it (the crawl does not fetch an unselected tag). Its root is skipped, and
+// Derive still runs.
+func TestTagTreesSkipCommitMissingFromMirror(t *testing.T) {
+	src := gittest.Init(t)
+	gittest.Commit(t, src, "a.txt", "one\n", "one")
+	first := gittest.Git(t, src, "rev-parse", "HEAD")
+	gittest.Commit(t, src, "b.txt", "two\n", "two")
+	middle := gittest.Git(t, src, "rev-parse", "HEAD")
+	gittest.Commit(t, src, "c.txt", "three\n", "three")
+	fork := filepath.Join(t.TempDir(), "fork")
+	gittest.Git(t, src, "clone", "-q", src, fork)
+	gittest.Git(t, fork, "reset", "-q", "--hard", first)
+	gittest.Git(t, fork, "tag", "ahead", middle)
+
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	s.Derive.TagTrees = true
+	l, err := lake.Open(t.Context(), s, lake.Write)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	in, err := crawl.ResolveInputs(s, []string{fork, src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range in {
+		if _, err = crawl.Crawl(t.Context(), l, i, crawl.Options{Selection: crawl.Selection{AllBranches: true}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = Derive(t.Context(), l); err != nil {
+		t.Fatalf("Derive with a fork tag outside its mirror: %v", err)
+	}
+}

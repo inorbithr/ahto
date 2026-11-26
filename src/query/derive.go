@@ -81,25 +81,28 @@ func Derive(ctx context.Context, l *lake.Lake) ([]Derived, error) {
 // tipRootsQuery is the root trees tree_files does not have yet of every ref the last
 // snapshots %[1]s (pairs of snapshot and repository) selected, and of each repository's
 // head tree, with a repository whose mirror has the tree. An annotated tag is peeled.
-// %[2]s is "" or tagRootsQuery, the unselected tags (lake.derive.tag_trees).
+// %[2]s is "" or tagRootsQuery, the unselected tags (lake.derive.tag_trees). The third
+// column is true when only an unselected tag asked for the root.
 const tipRootsQuery = `WITH v(snap, repo) AS (VALUES %[1]s),
 roots AS (
-  SELECT c.tree_oid AS root, v.repo
+  SELECT c.tree_oid AS root, v.repo, false AS tag
   FROM v JOIN refs f ON f.snapshot_id = v.snap AND f.selected
   JOIN commits c ON c.commit_oid IN (coalesce(f.peeled_oid, f.fetched_oid), coalesce(f.peeled_oid, f.target_oid))
   UNION ALL
-  SELECT head_tree(v.repo), v.repo FROM v%[2]s)
-SELECT root, min(repo) FROM roots
+  SELECT head_tree(v.repo), v.repo, false FROM v%[2]s)
+SELECT root, min(repo), bool_and(tag) FROM roots
 WHERE root IS NOT NULL AND root NOT IN (SELECT tree_oid FROM tree_files)
 GROUP BY root ORDER BY root`
 
 // tagRootsQuery adds to tipRootsQuery the root tree of every tag of the last snapshots that
 // the crawl did not select, when the lake already has the commit it points at (an
 // annotated tag by its peeled id): a release tag is usually reachable from a branch, so no
-// fetch is needed. A tag whose commit the lake lacks is left out.
+// fetch is needed. A tag whose commit the lake lacks is left out. A tag whose commit the
+// lake has from another repository can be missing from this mirror: its ls-tree fails and
+// the root is skipped, so it does not stop Derive.
 const tagRootsQuery = `
   UNION ALL
-  SELECT c.tree_oid, v.repo
+  SELECT c.tree_oid, v.repo, true
   FROM v JOIN refs f ON f.snapshot_id = v.snap AND NOT f.selected AND f.name LIKE 'refs/tags/%%'
   JOIN commits c ON c.commit_oid = coalesce(f.peeled_oid, f.target_oid)`
 
@@ -152,6 +155,9 @@ func deriveTreeFiles(ctx context.Context, l *lake.Lake) (Derived, error) {
 			}
 			files, err := runner.ListTree(ctx, dir, root)
 			if err != nil {
+				if tagOnly, _ := row[2].(bool); tagOnly {
+					continue
+				}
 				return fmt.Errorf("query: listing tree %s: %w", root, err)
 			}
 			rows := make([]lake.TreeFileRow, len(files))
