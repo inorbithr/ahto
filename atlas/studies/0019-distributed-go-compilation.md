@@ -5,7 +5,7 @@ title: Distributed Go compilation, first look
 status: running
 date: 2026-11-26
 public: false
-summary: "A cold ahto engine build already runs at its critical path (1.01x), so more machines cannot shorten it; the gain is a shared, verified Go build cache through GOCACHEPROG, and ahto lacks one content-addressed store and peer content fetch to offer it."
+summary: "A cold ahto engine build (17.85 s) already runs at its critical path (1.01x), so more machines cannot shorten it; the gain is a shared, verified Go build cache through GOCACHEPROG, which ahto lacks the store and peer fetch to offer. A real code edit takes 3.7 s, half of it the link."
 ---
 
 ## Where this comes from
@@ -58,20 +58,25 @@ Engine (cgo), n=5, medians with min and max:
 |---|---|
 | Cold wall | 17.85 s (16.40 to 24.96) |
 | Warm wall | 0.54 s (0.53 to 0.97) |
-| One-comment edit | 0.73 s (0.69 to 1.01): 1 compile of 0.18 s, no relink |
+| One-comment edit | 0.73 s (0.69 to 1.01): 1 compile of 0.18 s, no relink (a best case) |
+| Real code edit (supplement, n=5, load1 17 to 38) | 3.73 s (3.10 to 4.30): 5 actions, compile about 0.9 s, link 1.8 s of linker CPU, critical path 3.2 s |
 | Total action time, cold | 135.8 s: compile 120.4 s, link 1.5 s CPU, cgo 2.5 s, cc 2.2 s |
 | Actions run | 1,050 of 2,046 |
 | Critical path | 16.6 s against an action-graph wall of 16.8 s (1.01x) |
 | Parallelism | 8.3 on 14 cores |
 | Top of the critical path | `goccy/go-json/internal/encoder/vm` 3.1 s, the engine link 3.0 s, `arrow-go/v18/arrow/array` 1.5 s |
 | Max RSS | 1.08 GB |
-| cli (no cgo), cold and warm | 2.51 s and 0.18 s |
+| cli (no cgo), cold and warm | 2.51 s and 0.18 s (its edit rows are a no-op: the cli does not import `src/parse`) |
 
 - Wall time is almost exactly the critical path, so more cores, local or remote, cannot shorten it.
 - Only two things can: a cache hit that skips the chain, or shorter links in it (a faster
   compile of one package, or a faster link).
-- The edit loop is already under 1.5 s. A comment-only edit does not relink, so 0.73 s is a
-  lower bound; a real code change adds about 1.5 to 3 s of link under that load.
+- The edit loop: a comment-only edit does not relink, so its 0.73 s is a best case. A later run
+  the same day changed one error string inside `parse.Run`, which is too large to inline. The
+  object changes but the export data does not, so one package recompiles and the binary
+  relinks. That real dev loop takes 3.73 s, and **the link is about half of it**. The cache does
+  not help there; a faster link would (backlog 0009). It is still a smaller cost than a cold
+  build (17.85 s; the supplement's cold median was 18.87 s, within the load noise).
 - What costs time is a cold cache: a new clone, a new machine, a CI runner, a Go upgrade, or a
   branch switch that touches deep dependencies. Cold is 33 times warm.
 - A trap found on the way: a fresh `GOCACHE` is not enough for a cold measurement. When the
@@ -149,7 +154,9 @@ Engine (cgo), n=5, medians with min and max:
     verification if one already fits.
 - Backlog after it: latency sensitivity (0003), cross-host determinism (0004), a poisoning drill
   (0005), remote compile of the 3 longest packages (0006), `-c` for the long packages (0007),
-  speculative compile on push (0008).
+  speculative compile on push (0008), and a faster link for the engine's dev loop (0009: the
+  internal linker against `-linkmode=external`, or a newer system linker for the cgo part, must
+  cut the code-edit wall by at least 25% with a binary that behaves the same).
 - ahto is not changed until 0002 shows the gain. If it does, the R&D session sends this session an
   RFC for one content-addressed store (folding in the five caches) with peer content fetch over
   the existing libp2p membership, with the helper as its first client.
