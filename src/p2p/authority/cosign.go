@@ -1,6 +1,7 @@
 package authority
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"errors"
@@ -18,7 +19,10 @@ import (
 //	request  u8 version | certificate body, as p2p.NewCert writes it
 //	answer   u8 status | [64] Ed25519 signature when the status is 0
 //
-// A guardian answers only the group's current voters and resets every other stream.
+// A guardian answers only the group's current voters and resets every other stream, and over
+// this protocol signs only the renewal of the certificate its node has installed, Next(0):
+// one voter alone cannot get a certificate for another group or another not_after signed.
+// A group change is signed by each guardian's owner through Guardian.Sign.
 const (
 	cosignVersion = 1
 	maxCosign     = 1 + 1024 // a signed certificate is one log field, 1024 bytes at most
@@ -27,9 +31,13 @@ const (
 
 // refusals are the co-sign statuses after 0, in the order a guardian's error is matched
 // against them; a status past them is a guardian that failed to sign.
-var refusals = [...]error{ErrConflict, ErrNetwork, ErrWindow, p2p.ErrCert}
+var refusals = [...]error{ErrConflict, ErrNetwork, ErrWindow, p2p.ErrCert, ErrRenewal}
 
-var errGuardian = errors.New("authority: the guardian failed to sign")
+var (
+	// ErrRenewal is a co-sign request for anything but the installed certificate's renewal.
+	ErrRenewal  = errors.New("authority: not the renewal of the installed certificate")
+	errGuardian = errors.New("authority: the guardian failed to sign")
+)
 
 // Serve answers co-sign requests from the voters of ly's group on ly's host until the
 // returned func stops it.
@@ -48,6 +56,9 @@ func (g *Guardian) Serve(ly *Layer) func() {
 		}
 		body, err := cosignBody(req)
 		var sig []byte
+		if err == nil {
+			err = renewal(ly, body)
+		}
 		if err == nil {
 			sig, err = g.Sign(body, time.Now())
 		}
@@ -68,6 +79,14 @@ func (g *Guardian) Serve(ly *Layer) func() {
 		_ = s.Close()
 	})
 	return func() { ly.h.RemoveStreamHandler(p) }
+}
+
+// renewal refuses a body other than the renewal of the certificate ly's node has installed.
+func renewal(ly *Layer, body []byte) error {
+	if want, err := ly.log.Snapshot().Cert().Next(0); err != nil || !bytes.Equal(body, want) {
+		return ErrRenewal
+	}
+	return nil
 }
 
 // cosignBody is the certificate body of a co-sign request, a slice of it. It allocates

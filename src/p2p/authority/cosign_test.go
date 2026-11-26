@@ -14,7 +14,7 @@ import (
 
 // The leader of a 5-voter group renews its certificate with the signatures of 3 of the 4
 // guardians, one of them offline, over the co-sign protocol; a retry of the same renewal is
-// signed again, a second body for the epoch is refused as a conflict, and a peer outside the
+// signed again, a body other than the renewal is refused and locks nothing, and a peer outside the
 // voter set gets no answer at all.
 func TestCosign(t *testing.T) {
 	fr, _ := frames(t)
@@ -35,9 +35,20 @@ func TestCosign(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := old.Next(time.Hour) // a second body for epoch 2, ending an hour later
+	// Not the renewal: one voter asks for epoch 2 naming a group of its own key alone, and
+	// for the right group ending an hour later. Neither is signed, and neither locks epoch 2.
+	takeover, err := p2p.NewCert("acme", 2, old.NotAfter+3600, old.Keys[:ed25519.PublicKeySize])
 	if err != nil {
 		t.Fatal(err)
+	}
+	later, err := old.Next(time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range [][]byte{takeover, later} {
+		if _, err := l.ly.Cosign(b, ids, 5*time.Second); !errors.Is(err, ErrRenewal) {
+			t.Fatalf("a body that is not the renewal: %v, want %v", err, ErrRenewal)
+		}
 	}
 	var c []byte
 	for range 2 { // the retry is the same body, and the guardians that locked it sign again
@@ -51,10 +62,6 @@ func TestCosign(t *testing.T) {
 	propose(t, l, nodeKey(t, l), c)
 	if e := l.log.Snapshot().Cert().Epoch; e != 2 {
 		t.Fatalf("epoch %d after the renewal, want 2", e)
-	}
-
-	if _, err := l.ly.Cosign(other, ids, 5*time.Second); !errors.Is(err, ErrConflict) {
-		t.Fatalf("a second body for epoch 2: %v, want %v", err, ErrConflict)
 	}
 
 	// The same client code on a node outside the voter set: the guardian resets the stream.

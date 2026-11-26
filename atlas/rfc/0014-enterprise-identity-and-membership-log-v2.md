@@ -757,11 +757,18 @@ Four commits on top of c3:
   `src/p2p/authority/cosign.go`, protocol `/ahto/<network>/cosign`, one round per stream,
   each message one frame:
   - Request: `u8 version | certificate body`, at most 1025 bytes. Answer: `u8 status |
-    [64] signature` when the status is 0; statuses 1–4 are `ErrConflict`, `ErrNetwork`,
-    `ErrWindow` and `p2p.ErrCert`; 5 is a guardian that failed.
+    [64] signature` when the status is 0; statuses 1–5 are `ErrConflict`, `ErrNetwork`,
+    `ErrWindow`, `p2p.ErrCert` and `ErrRenewal`; 6 is a guardian that failed.
   - `Guardian.Serve(layer)` answers only the voters of the layer's group (`Layer.voter`,
     the one voter check) and resets every other stream, so a non-voter learns nothing.
     Every stream has a 5 s deadline.
+  - Over this protocol a guardian signs only `Next(0)` of the certificate its own node has
+    installed, byte for byte, and refuses anything else with `ErrRenewal` before it takes
+    the epoch lock. Review fix: without it, one voter could get k guardians to sign a
+    certificate naming a group of its own keys, and could lock an epoch with a body no
+    other voter proposes. A group change or another lifetime is signed by each
+    guardian's owner through `Guardian.Sign`, never automatically (`TestCosign`: fails
+    without the check, a one-key group is signed).
   - `Layer.Cosign(body, guardians, timeout)` asks every guardian at once under one
     deadline, verifies each signature against the genesis key (`Snapshot.Guardians`) and
     assembles the certificate with `SignedCert` as soon as k verify.
