@@ -265,3 +265,21 @@ A `--depth 1` crawl parsed 0 blobs: `candidatesQuery` in `src/parse/run.go` read
 - **Cause.** In-flight lookups are bounded by `-p`, and per-key gets need two round trips each.
 - **Not checked.** A real LAN, and prefetch waste when a build drifts from its manifest.
 - **Next.** The design is RFC 0013 (`atlas/rfc/0013-one-content-addressed-store-and-peer-fetch.md`).
+
+## RFC 0013 phase 1 on main (2026-11-26)
+
+- **What landed.** The local store `src/cas` and the GOCACHEPROG helper
+  (`ahto cas gocacheprog --dir DIR`), as commits c803ef5 to b5e6a7a. The full `mise run ci`
+  passed on the rebased branch. Two lint fixes were found in review: gofmt in the helper's
+  test, and errcheck on `os.Unsetenv` in `cli/cas_test.go`.
+- **What it gives (one run each, core-125b's measurement in RFC 0013).** A cold build with
+  the helper took 28.8 s, against 23.0 s plain. With a warm store and an empty GOCACHE it
+  took 2.6 s, and the binary was byte-identical. So it helps only where GOCACHE starts empty:
+  CI, the server, a fresh clone. On a developer Mac with a warm GOCACHE it adds nothing yet.
+- **What is left for build speed, in order.**
+  1. Peer fetch, RFC 0013 phases 2 to 5. Without it the store helps only the machine that
+     filled it.
+  2. Batched gets or a manifest prefetch (backlog 0003). Per-key gets fell apart from 10 ms.
+  3. The 25% cold-build overhead of the helper. Measure it again with the in-place decode
+     (b5e6a7a) before changing anything.
+  4. A real two-machine LAN run, still not done.
