@@ -386,6 +386,17 @@ text/markdown; charset=utf-8` on a `.md` file that exists. The generated Caddyfi
 It reaches the server with the next `UI=1` deploy, applied by hand like the
 `X-Forwarded-Prefix` change, because `deploy.sh` does not rewrite the Caddyfile.
 
+**Shipped (2026-11-26).** After the owner merged the UI docs (PR #16, 16fba1e), a clean clone of
+main at 5faf7d5 went out with `UI=1`. UI typecheck and tests (272 of 272) and the build passed
+first, and the dist had no repository name, no preview links, no emails besides the generic
+`git@github.com:org/repo.git` example, and no address besides 127.0.0.1. The ahto.dev site
+(ahto-site PR #6, e145a83, docs links to the demo) went out the same hour from a clean clone,
+check 20 of 20, assets first without `--delete`, then the rest with `/speed` kept. Live checks: both
+sites 200; `/docs`, `/docs/api/base/Ping`, `/llms.txt`, `/llms-full.txt` and `/api/llms.txt` 200;
+`/docs/install.md` is `text/markdown`; `/api/v1/base/update` 403. The live page, its bundle, the
+chunks it names and the served Markdown pass the same greps. The new Caddy handle is waiting on
+the owner's script; until then `/docs/nope.md` is still `index.html` with 200.
+
 **README.** The Install section's clone line is in a private block, which the UI's docs build
 strips. The public text now says the source is not public yet and keeps the `mise` build steps
 outside the block, so the public page is not left empty.
