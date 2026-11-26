@@ -17,7 +17,7 @@ import (
 var methods = map[string]p2p.RoleSet{"read": 1}
 
 // guardianKeys are the 4 guardians every test network's genesis names, 3 of them to sign.
-var _, guardianKeys = testGuardians(4)
+var guardians, guardianKeys = testGuardians(4)
 
 // testGuardians is n guardian keys from fixed seeds and their public keys back to back.
 func testGuardians(n int) ([]ed25519.PrivateKey, []byte) {
@@ -33,6 +33,35 @@ func testGuardians(n int) ([]ed25519.PrivateKey, []byte) {
 // genesis is the genesis of a test network whose CA key is caKey.
 func genesis(caKey []byte) p2p.Draft {
 	return p2p.Draft{Kind: p2p.KindGenesis, Arg: 3, F: [][]byte{caKey, guardianKeys}}
+}
+
+// cert is a certificate of epoch, lasting until notAfter, whose group is ms, signed by
+// guardians 0 to 2.
+func cert(tb testing.TB, epoch uint64, notAfter int64, ms ...*member) []byte {
+	tb.Helper()
+	var keys []byte
+	for _, m := range ms {
+		keys = append(keys, nodeKey(tb, m).Public().(ed25519.PublicKey)...)
+	}
+	body, err := p2p.NewCert("acme", epoch, notAfter, keys)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	sigs := make([][]byte, len(guardians))
+	for i := range 3 {
+		sigs[i] = ed25519.Sign(guardians[i], body)
+	}
+	return p2p.SignedCert(body, sigs)
+}
+
+// nodeKey is m's libp2p key as an Ed25519 key.
+func nodeKey(tb testing.TB, m *member) ed25519.PrivateKey {
+	tb.Helper()
+	raw, err := m.nd.Host().Peerstore().PrivKey(m.nd.ID()).Raw()
+	if err != nil || len(raw) != ed25519.PrivateKeySize {
+		tb.Fatalf("node key: %v", err)
+	}
+	return raw
 }
 
 // frames signs a genesis, a person, a node admitted for the person and a read grant, and

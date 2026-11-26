@@ -1,9 +1,11 @@
 package authority
 
 import (
+	"crypto"
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/hashicorp/raft"
 
@@ -68,5 +70,21 @@ func (g *Group) Close() error {
 			err = errors.Join(err, r.Close())
 		}
 	}
+	return err
+}
+
+// Add signs d with key as the next entry of the log and commits it through the group, on
+// the leader. It answers the entry's refusal, or ErrGap when another entry committed first
+// and d must be signed again.
+func (g *Group) Add(key crypto.Signer, d p2p.Draft, timeout time.Duration) error {
+	raw, err := g.log.Seal(key, d)
+	if err != nil {
+		return err
+	}
+	f := g.Apply(raw, timeout)
+	if err := f.Error(); err != nil {
+		return err
+	}
+	err, _ = f.Response().(error)
 	return err
 }

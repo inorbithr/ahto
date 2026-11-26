@@ -1,6 +1,7 @@
 package authority
 
 import (
+	"errors"
 	"io"
 	"path/filepath"
 	"testing"
@@ -79,5 +80,27 @@ func TestGroupOfOneRestart(t *testing.T) {
 	sameLog(t, got, want)
 	if !got.Authorize(id, "read") {
 		t.Fatal("after the restart the granted node is denied")
+	}
+}
+
+// A member of the certificate's group signs it into the log through the group, and every
+// voter installs it; a certificate the log refuses comes back as the entry's refusal.
+func TestGroupAddCert(t *testing.T) {
+	fr, _ := frames(t)
+	_, ms := cluster(t, 3, 3)
+	l := leader(t, ms...)
+	apply(t, l, fr...)
+	notAfter := time.Now().Add(time.Hour).Unix()
+	if err := l.g.Add(nodeKey(t, l), p2p.Draft{Kind: p2p.KindEpoch, F: [][]byte{cert(t, 1, notAfter, ms...)}}, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	converge(t, l.log, ms...)
+	for _, m := range ms {
+		if c := m.log.Snapshot().Cert(); c.Epoch != 1 || c.NotAfter != notAfter {
+			t.Fatalf("cert %+v", c)
+		}
+	}
+	if err := l.g.Add(nodeKey(t, l), p2p.Draft{Kind: p2p.KindEpoch, F: [][]byte{cert(t, 1, notAfter, ms...)}}, time.Second); !errors.Is(err, p2p.ErrBadEntry) {
+		t.Fatalf("epoch 1 again: %v", err)
 	}
 }

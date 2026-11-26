@@ -425,17 +425,30 @@ func (l *LogV2) take(e EntryV2, h [32]byte) error {
 // when zero, the time. The lock spans the signing, so concurrent Adds chain one after
 // another, and the log's one digest is never shared.
 func (l *LogV2) Add(key crypto.Signer, d Draft) ([]byte, error) {
-	if d.Time == 0 {
-		d.Time = uint64(time.Now().Unix())
-	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	raw, err := l.dom.seal(key, uint64(len(l.raws)), l.head, d)
+	raw, err := l.seal(key, d)
 	if err != nil {
 		return nil, err
 	}
 	_, err = l.append(raw)
 	return bytes.Clone(raw), err
+}
+
+// Seal signs d as the next entry, as Add does, without appending it: for a log that only
+// takes entries through consensus, which proposes the result.
+func (l *LogV2) Seal(key crypto.Signer, d Draft) ([]byte, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.seal(key, d)
+}
+
+// seal is Add's signing. The caller holds the lock.
+func (l *LogV2) seal(key crypto.Signer, d Draft) ([]byte, error) {
+	if d.Time == 0 {
+		d.Time = uint64(time.Now().Unix())
+	}
+	return l.dom.seal(key, uint64(len(l.raws)), l.head, d)
 }
 
 // LoadLogV2 reads a log file of u32-length-framed entries and checks every one. The
