@@ -14,7 +14,10 @@ description: How and where ahto is deployed - the public demo (demo.ahto.dev) an
 - **Every other session sends its deploys to the ahto session** with `iohr-agents send <ahto session> "..."`. Run `iohr-agents list` to find it: it's the session in `~/development/projects/ahto`.
   - **Demo UI:** name the commit on ahto's `main` to ship. The ahto session builds it and runs `UI=1 scripts/deploy.sh`.
   - **ahto.dev site:** it deploys only from ahto-site's `main`. Merge the change there first, then ask the ahto session to deploy it.
-- **Upgrading Caddy, or any other package on the server, is the owner's job, not an agent's.** Write down the version needed and the feature it's needed for, and the owner does it.
+- **Server upgrades are the agents' job, not the owner's** (owner, 2026-11-26).
+  - When the server needs a package upgrade, such as Caddy, the ahto session does it.
+  - Before the upgrade, it backs up the config. After, it validates the config and checks both sites.
+  - Other sessions send the version and the feature it's needed for to the ahto session.
 
 ## The demo server (demo.ahto.dev)
 
@@ -39,7 +42,7 @@ description: How and where ahto is deployed - the public demo (demo.ahto.dev) an
 - The Caddy site file is `deploy/ahto.dev.caddy`, imported from `/etc/caddy/sites/`. Run `caddy validate --config /etc/caddy/Caddyfile` before `systemctl reload caddy`.
 - **The page needs Caddy 2.7.0 or later** for the `readFile` template function, which Caddy added in v2.7.0. It isn't in v2.6.2 or v2.6.4.
   - The server has Ubuntu's Caddy 2.6.2, where the page answers 500.
-  - The owner upgrades Caddy from the official Caddy apt repository.
+  - The ahto session upgrades Caddy from the official Caddy apt repository.
   - Before deploying a page that uses `readFile`, the ahto session checks that `caddy version` reports 2.7.0 or later.
 - Plan and history: `../ahto-site/atlas/prd/0001-ahto-dev-front-page-and-demo-hosting.md`.
 - The decision record: `../ahto-site/atlas/adr/0001-ahto-dev-renders-live-speed-numbers-with-caddy-templates.md`.
