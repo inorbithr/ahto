@@ -411,11 +411,12 @@ func (l *LogV2) load(b []byte) error {
 		if len(b) < 4 {
 			return errors.New("truncated frame")
 		}
-		n := int(binary.BigEndian.Uint32(b))
-		if n > maxEntry || 4+n > len(b) {
+		n := binary.BigEndian.Uint32(b) // bounded before int: on 32 bits it could go negative
+		if n > maxEntry || 4+int(n) > len(b) {
 			return errors.New("bad frame length")
 		}
-		raws, b = append(raws, b[4:4+n:4+n]), b[4+n:]
+		end := 4 + int(n)
+		raws, b = append(raws, b[4:end:end]), b[end:]
 	}
 	hashes := make([][32]byte, len(raws))
 	workers := min(runtime.GOMAXPROCS(0), max(len(raws)/64, 1))

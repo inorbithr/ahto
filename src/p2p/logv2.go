@@ -242,6 +242,9 @@ func (d *domainV2) seal(k crypto.Signer, index uint64, prev [32]byte, dr Draft) 
 	copy(b[35:], prev[:])
 	b[67] = byte(len(dr.F))
 	for _, f := range dr.F {
+		if len(f) > maxField {
+			return nil, errors.New("p2p: a field is too long")
+		}
 		b = binary.BigEndian.AppendUint16(b, uint16(len(f)))
 		b = append(b, f...)
 	}

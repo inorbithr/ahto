@@ -114,6 +114,9 @@ func TestV2Malformed(t *testing.T) {
 	if _, err := ParseV2(nil); err == nil {
 		t.Fatal("nil parsed")
 	}
+	if _, err := f.log.dom.seal(f.admin, 0, [32]byte{}, Draft{Kind: KindPerson, F: [][]byte{make([]byte, maxField+1), nil}}); err == nil {
+		t.Fatal("an oversize field sealed")
+	}
 }
 
 // Flipping any byte of an entry, in any bit, must stop it from verifying: the signature

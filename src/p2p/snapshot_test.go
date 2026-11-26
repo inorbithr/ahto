@@ -273,6 +273,21 @@ func TestSaveLoad(t *testing.T) {
 	if _, err := LoadLogV2(path, "other", nil, testMethods); err == nil {
 		t.Fatal("a file loaded in another network")
 	}
+	// A file cut at a frame boundary is a shorter log; cut anywhere else, it is refused.
+	ends, end := map[int]uint64{0: 0}, 0
+	for i, r := range f.log.raws {
+		end += 4 + len(r)
+		ends[end] = uint64(i + 1)
+	}
+	for cut := range len(b) {
+		if err := os.WriteFile(trunc, b[:cut], 0o600); err != nil {
+			t.Fatal(err)
+		}
+		l, err := LoadLogV2(trunc, "acme", nil, testMethods)
+		if n, ok := ends[cut]; ok != (err == nil) || ok && l.Len() != n {
+			t.Fatalf("a file cut at byte %d: %v", cut, err)
+		}
+	}
 }
 
 func TestAuthorizeConcurrent(t *testing.T) {
