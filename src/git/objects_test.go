@@ -2,6 +2,8 @@ package git
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/0x19/ahto/src/git/gittest"
 )
@@ -182,6 +185,54 @@ func TestStreamFlush(t *testing.T) {
 	}
 	if err := s.Each(t.Context(), slices.Values([]OID{all[0].OID}), nil, func(ObjectInfo, []byte) error { return nil }); err == nil {
 		t.Error("a closed stream read again")
+	}
+}
+
+// TestStreamTimeoutPerRound: the runner's timeout bounds each round, not the stream's
+// life (the server parse of 2026-11-26 died at exactly 1h on a stream read for longer),
+// and a stream left unused for longer than the timeout is stopped with that reason.
+func TestStreamTimeoutPerRound(t *testing.T) {
+	var set Settings
+	set.SetDefaults()
+	set.Timeout = time.Second
+	r, err := NewRunner(set, Target{Scheme: "file"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := gittest.Init(t)
+	if err := os.WriteFile(filepath.Join(work, "a"), []byte("a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, work, "add", ".")
+	gittest.Git(t, work, "commit", "-q", "-m", "one")
+	gitDir := filepath.Join(work, ".git")
+	all := objects(t, r, gitDir)
+	read := func(s *Stream) error {
+		return s.Each(t.Context(), oids(all), func(ObjectInfo) bool { return true }, func(ObjectInfo, []byte) error { return nil })
+	}
+
+	s, err := r.OpenStream(t.Context(), gitDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	start := time.Now()
+	for time.Since(start) < 2*set.Timeout {
+		if err := read(s); err != nil {
+			t.Fatalf("after %s: %v", time.Since(start).Round(time.Millisecond), err)
+		}
+		time.Sleep(set.Timeout / 4)
+	}
+
+	idle, err := r.OpenStream(t.Context(), gitDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = idle.Close() }()
+	time.Sleep(set.Timeout + set.Timeout/2)
+	err = read(idle)
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "within 1s") {
+		t.Errorf("idle stream: %v, want the timeout", err)
 	}
 }
 

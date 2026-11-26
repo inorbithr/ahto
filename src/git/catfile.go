@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"time"
 )
 
 // flushEvery is how many cat-file commands are sent before a flush (atlas/rfc/0004,
@@ -35,12 +37,17 @@ type Stream struct {
 	runner *Runner
 	buf    []byte
 	closed bool
+	// idle stops git when no round starts within the runner's timeout; timedOut says it did.
+	idle     *time.Timer
+	timedOut atomic.Bool
 }
 
-// OpenStream starts a cat-file stream on gitDir. It runs under the runner's timeout
-// until Close.
+// OpenStream starts a cat-file stream on gitDir. The runner's timeout bounds each round of
+// up to 1,000 objects and the wait between rounds, not the stream's whole life: a stream
+// read at the pace of its consumer can run for hours (the parse of a large repository did,
+// 2026-11-26), and a stream that sits unused that long is stopped.
 func (r *Runner) OpenStream(ctx context.Context, gitDir string) (*Stream, error) {
-	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	ctx, cancel := context.WithCancel(ctx)
 	args := []string{"cat-file", "--batch-command", "--buffer"}
 	cmd := r.Command(ctx, gitDir, args...)
 	stdin, err := cmd.StdinPipe()
@@ -59,6 +66,10 @@ func (r *Runner) OpenStream(ctx context.Context, gitDir string) (*Stream, error)
 		cancel()
 		return nil, r.wrap(ctx, err, "", args)
 	}
+	s.idle = time.AfterFunc(r.timeout, func() {
+		s.timedOut.Store(true)
+		cancel()
+	})
 	return s, nil
 }
 
@@ -139,6 +150,9 @@ func (s *Stream) round(ctx context.Context, verb string, ids []OID, read func(i 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// A round gets the whole timeout. Reset after the timer fired does not bring git back:
+	// the round then fails on its first read, with the timeout as the reason.
+	s.idle.Reset(s.runner.timeout)
 	// The writer sets werr, then closes done.
 	var werr error
 	done := make(chan struct{})
@@ -195,7 +209,10 @@ func (s *Stream) header(want OID) (ObjectInfo, error) {
 func (s *Stream) fail(err error) error {
 	cerr := s.Close()
 	if msg := strings.TrimSpace(s.stderr.String()); msg != "" {
-		return fmt.Errorf("%w: %s", err, Redact(msg))
+		err = fmt.Errorf("%w: %s", err, Redact(msg))
+		if !s.timedOut.Load() {
+			return err
+		}
 	}
 	if cerr != nil && !errors.Is(err, cerr) {
 		return fmt.Errorf("%w (%w)", err, cerr)
@@ -211,7 +228,11 @@ func (s *Stream) Close() error {
 	s.closed = true
 	_ = s.stdin.Close()
 	err := s.cmd.Wait()
+	s.idle.Stop()
 	s.cancel()
+	if s.timedOut.Load() {
+		err = fmt.Errorf("a round did not start or finish within %s: %w", s.runner.timeout, context.DeadlineExceeded)
+	}
 	if err != nil {
 		code := -1
 		if s.cmd.ProcessState != nil {
