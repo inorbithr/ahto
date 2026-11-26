@@ -78,7 +78,7 @@ service IdentityService {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/identity/persons/{id}"};
   }
-  // Device keys, passkeys and company sign-ins of the network or of one person.
+  // Device keys and passkeys of the network or of one person.
   rpc ListCredentials(ListCredentialsRequest) returns (ListCredentialsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/identity/credentials"};
@@ -252,7 +252,8 @@ message VerifySignInRequest {
     WebAuthnAssertion passkey = 3;
     // The code `ahto ui` prints after # in the address. It only attaches the owner
     // identity to a caller the gateway already sees on loopback; it never decides
-    // whether a caller is on loopback. Not accepted for reauthentication.
+    // whether a caller is on loopback. Not accepted for reauthentication, and refused
+    // whenever allow_remote is true.
     string one_time_code = 4;
   }
 }

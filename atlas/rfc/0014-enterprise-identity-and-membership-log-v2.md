@@ -92,7 +92,7 @@ under PRD 0001: members networks have key-based identity only.
 ## Decision
 
 - The membership log is the account system. No usernames and passwords in the gateway, and
-  no outside identity server in the path; company sign-in maps onto it.
+  no outside identity server in the path.
 - A Raft group orders the log: 3 or 5 nodes for a company, 1 node for personal use. We use
   `hashicorp/raft`. It brings the leader loop, membership changes and snapshots we would
   otherwise write ourselves on top of etcd's raft, at the same size. It is MPL-2.0; we use
@@ -244,13 +244,16 @@ u8    key_type    1 ed25519, 2 P-256
 ### Sessions
 
 - Sign-in: `CreateSignInChallenge` gives a 32-byte nonce (once, 5 min, bound to the
-  network fingerprint and the origin). A node holds at most 32 outstanding challenges per
-  network and refuses more until some expire. A device key signs `ahto/signin/v1\n
+  network fingerprint and the origin). The node keeps no state per challenge, so a caller
+  without a session cannot use anything up: the nonce is 8 random bytes, the expiry (8) and
+  an HMAC-SHA-256 with a node secret over the fingerprint, the origin, the random bytes and
+  the expiry, cut to 16 bytes. Only a sign-in that succeeds records its nonce, until it
+  expires, so each nonce counts once. A device key signs `ahto/signin/v1\n
   <fingerprint>\n<nonce>\n<origin>`; a passkey answers with a full WebAuthn assertion with
   user verification required (UV flag checked); the local UI uses the one-time code `ahto
   ui` puts after `#`. The code only attaches the owner identity to a caller already seen
-  on loopback; it never decides whether a caller is on loopback, and it cannot
-  reauthenticate a session.
+  on loopback; it never decides whether a caller is on loopback, it cannot
+  reauthenticate a session, and it is refused whenever `allow_remote` is true.
 - Adding a credential proves possession with its own text, so a sign-in signature cannot
   be replayed as one. `AddCredential` and `AcceptInvite` carry a device key's signature
   over, in order: the tag `ahto-poc` (8 bytes), the network fingerprint (32), the nonce
@@ -451,7 +454,6 @@ post-quantum key exchange", under review.
 ## Not in this plan
 
 - Usernames and passwords.
-- InOrbit as the identity provider (an optional link later, through a delegated key).
 - Company sign-in and provisioning (OIDC, SCIM): PRD 0001 keeps standard sign-in out of scope.
 - More than one network per node (the contract leaves room).
 - Names beyond the `names` policy value (the name directory is study 0004's later phase).

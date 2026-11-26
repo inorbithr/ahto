@@ -88,7 +88,7 @@ type IdentityServiceClient interface {
 	ListPersons(ctx context.Context, in *ListPersonsRequest, opts ...grpc.CallOption) (*ListPersonsResponse, error)
 	// One person with their roles.
 	GetPerson(ctx context.Context, in *GetPersonRequest, opts ...grpc.CallOption) (*GetPersonResponse, error)
-	// Device keys, passkeys and company sign-ins of the network or of one person.
+	// Device keys and passkeys of the network or of one person.
 	ListCredentials(ctx context.Context, in *ListCredentialsRequest, opts ...grpc.CallOption) (*ListCredentialsResponse, error)
 	// Adds a device key or a passkey to the signed-in person.
 	AddCredential(ctx context.Context, in *AddCredentialRequest, opts ...grpc.CallOption) (*AddCredentialResponse, error)
@@ -444,7 +444,7 @@ type IdentityServiceServer interface {
 	ListPersons(context.Context, *ListPersonsRequest) (*ListPersonsResponse, error)
 	// One person with their roles.
 	GetPerson(context.Context, *GetPersonRequest) (*GetPersonResponse, error)
-	// Device keys, passkeys and company sign-ins of the network or of one person.
+	// Device keys and passkeys of the network or of one person.
 	ListCredentials(context.Context, *ListCredentialsRequest) (*ListCredentialsResponse, error)
 	// Adds a device key or a passkey to the signed-in person.
 	AddCredential(context.Context, *AddCredentialRequest) (*AddCredentialResponse, error)

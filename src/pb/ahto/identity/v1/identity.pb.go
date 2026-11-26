@@ -935,7 +935,8 @@ type VerifySignInRequest_Passkey struct {
 type VerifySignInRequest_OneTimeCode struct {
 	// The code `ahto ui` prints after # in the address. It only attaches the owner
 	// identity to a caller the gateway already sees on loopback; it never decides
-	// whether a caller is on loopback. Not accepted for reauthentication.
+	// whether a caller is on loopback. Not accepted for reauthentication, and refused
+	// whenever allow_remote is true.
 	OneTimeCode string `protobuf:"bytes,4,opt,name=one_time_code,json=oneTimeCode,proto3,oneof"`
 }
 
