@@ -80,14 +80,15 @@ func (s *Snapshots) Create(version raft.SnapshotVersion, index, term uint64, cfg
 	return &sink{AtomicFile: f, meta: meta, snaps: s}, nil
 }
 
-// List is the snapshots, newest first.
+// List is the snapshots, newest first. One that does not open is skipped, as Raft's
+// FileSnapshotStore does, so Raft restores from an older one.
 func (s *Snapshots) List() ([]*raft.SnapshotMeta, error) {
 	ids, err := s.ids()
 	var out []*raft.SnapshotMeta
 	for _, id := range ids {
 		meta, rc, err := s.Open(id)
 		if err != nil {
-			return nil, err
+			continue
 		}
 		_ = rc.Close()
 		out = append(out, meta)

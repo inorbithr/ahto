@@ -3,6 +3,7 @@ package authority
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -247,5 +248,28 @@ func TestStoreSetFailsWhole(t *testing.T) {
 	}
 	if v, err := s.GetUint64([]byte("term")); err != nil || v != 1 {
 		t.Fatalf("after a failed Set: term %d, %v; want 1, the value on disk", v, err)
+	}
+}
+
+func TestSnapshotsSkipBadOnes(t *testing.T) {
+	root := openRoot(t, t.TempDir())
+	snaps, err := OpenSnapshots(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink, err := snaps.Create(1, 5, 2, raft.Configuration{}, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sink.Close(); err != nil {
+		t.Fatal(err)
+	}
+	bad := fmt.Sprintf("%020d-%020d.snap", 9, 2) // newer, and not a snapshot
+	if err := root.WriteFile(bad, []byte{0, 0, 0, 3, '{', '!', '}'}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	list, err := snaps.List()
+	if err != nil || len(list) != 1 || list[0].Index != 5 {
+		t.Fatalf("list %+v, %v; want the one good snapshot", list, err)
 	}
 }

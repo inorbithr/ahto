@@ -466,6 +466,8 @@ failover are chunk c2.
 - `src/p2p/authority/snapshots.go` is the snapshot store:
   - Each snapshot is one `CreateAtomic` file whose first frame is the JSON metadata.
   - The newest two are kept.
+  - `List` skips a snapshot that does not open, as Raft's `FileSnapshotStore` does, so
+    Raft falls back to an older one.
   - On open, leftover `.tmp` files are removed.
   - `Close` is idempotent, because Raft closes a sink again after `Persist`.
 - `src/p2p/authority/fsm.go`:
