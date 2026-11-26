@@ -1,0 +1,72 @@
+package authority
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+
+	"github.com/hashicorp/raft"
+
+	"github.com/0x19/ahto/src/p2p"
+)
+
+// Group is a running authority group whose FSM is a membership log.
+type Group struct {
+	*raft.Raft
+	root, snapRoot *os.Root
+	store          *Store
+}
+
+// Open starts the group stored in dir with log as its FSM. A new dir is bootstrapped as a
+// group of one voter, this node; a stored one restores its latest snapshot and log. log
+// must be empty: Raft replays into it.
+func Open(dir string, conf *raft.Config, trans raft.Transport, log *p2p.LogV2) (*Group, error) {
+	if err := os.MkdirAll(filepath.Join(dir, "snapshots"), 0o700); err != nil {
+		return nil, err
+	}
+	g := &Group{}
+	var err error
+	if g.root, err = os.OpenRoot(dir); err == nil {
+		if g.snapRoot, err = g.root.OpenRoot("snapshots"); err == nil {
+			err = g.start(conf, trans, log)
+		}
+	}
+	if err != nil {
+		return nil, errors.Join(err, g.Close())
+	}
+	return g, nil
+}
+
+func (g *Group) start(conf *raft.Config, trans raft.Transport, log *p2p.LogV2) error {
+	snaps, err := OpenSnapshots(g.snapRoot)
+	if err != nil {
+		return err
+	}
+	if g.store, err = OpenStore(g.root); err != nil {
+		return err
+	}
+	voters := raft.Configuration{Servers: []raft.Server{{ID: conf.LocalID, Address: trans.LocalAddr()}}}
+	err = raft.BootstrapCluster(conf, g.store, g.store, snaps, trans, voters)
+	if err != nil && !errors.Is(err, raft.ErrCantBootstrap) {
+		return err
+	}
+	g.Raft, err = raft.NewRaft(conf, FSM{Log: log}, g.store, g.store, snaps, trans)
+	return err
+}
+
+// Close shuts the group down and closes its files.
+func (g *Group) Close() error {
+	var err error
+	if g.Raft != nil {
+		err = g.Shutdown().Error()
+	}
+	if g.store != nil {
+		err = errors.Join(err, g.store.Close())
+	}
+	for _, r := range []*os.Root{g.snapRoot, g.root} {
+		if r != nil {
+			err = errors.Join(err, r.Close())
+		}
+	}
+	return err
+}
