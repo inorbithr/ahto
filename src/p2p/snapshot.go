@@ -39,11 +39,23 @@ type Snapshot struct {
 	need    map[string]RoleSet
 }
 
-// Lookup is the grant of a peer.
-func (s *Snapshot) Lookup(id peer.ID) (Grant, bool) { g, ok := s.peers[id]; return g, ok }
+// Lookup is the grant of a peer. No snapshot has none.
+func (s *Snapshot) Lookup(id peer.ID) (Grant, bool) {
+	if s == nil {
+		return Grant{}, false
+	}
+	g, ok := s.peers[id]
+	return g, ok
+}
 
-// Idle is the idle expiry in seconds a session profile policy sets.
-func (s *Snapshot) Idle(profile string) (uint64, bool) { v, ok := s.idle[profile]; return v, ok }
+// Idle is the idle expiry in seconds a session profile policy sets. No snapshot sets none.
+func (s *Snapshot) Idle(profile string) (uint64, bool) {
+	if s == nil {
+		return 0, false
+	}
+	v, ok := s.idle[profile]
+	return v, ok
+}
 
 // allows is the one rule: a live, unexpired grant holding every role the method needs. A
 // method the table does not name needs nothing and is denied.

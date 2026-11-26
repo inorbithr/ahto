@@ -43,6 +43,12 @@ func TestSnapshotAuthorize(t *testing.T) {
 	if nilSnap.Authorize(id, "read") || NewLogV2("acme", nil, testMethods).Authorize(id, "read") {
 		t.Fatal("no snapshot must deny")
 	}
+	if _, ok := nilSnap.Lookup(id); ok {
+		t.Fatal("no snapshot has a grant")
+	}
+	if _, ok := nilSnap.Idle("x"); ok {
+		t.Fatal("no snapshot has a policy")
+	}
 	if n := testing.AllocsPerRun(1000, func() { _ = s.Authorize(id, "read") }); n != 0 {
 		t.Fatalf("Authorize allocates %v", n)
 	}
