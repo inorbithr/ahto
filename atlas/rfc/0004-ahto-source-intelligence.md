@@ -12,7 +12,7 @@ summary: "A plan for ahto to crawl Git repositories with the git binary into a P
 
 ## What was asked
 
-The coordinator, 2026-11-23, passed on a brief for one planning document with 14 parts: an
+A brief of 2026-11-23 asked for one planning document with 14 parts: an
 assessment that marks every item as existing or proposed; default-branch and ref semantics
 (`--branch`, `--commit`, `--tag`, `--ref`, `--all-branches`, `--baseline=default|none|<ref>`),
 with branches never merged physically and the indexed data merged and deduplicated; complete
@@ -26,7 +26,7 @@ The brief requires five decisions to be explicit: Git access and the minimum Git
 cgo, folding the duplicates, where the lake config lives, and how `mcp` and `serve` relate to
 the existing `serve` and `mcp-tools`.
 
-Owner decision, relayed by the coordinator on 2026-11-23, recorded here as decided:
+Owner decision of 2026-11-23, recorded here as decided:
 
 1. The crawler runs the real `git` binary as a subprocess from Phase 1 on (`ls-remote
    --symref`, `fetch` into a bare mirror, `rev-list`, `cat-file --batch-command`,
@@ -39,7 +39,7 @@ Owner decision, relayed by the coordinator on 2026-11-23, recorded here as decid
 5. The minimum Git version goes into the Security and Phase 1 sections, with a `doctor`
    check.
 
-Owner decision on the build, relayed by the coordinator on 2026-11-23, recorded here as
+Owner decision on the build of 2026-11-23, recorded here as
 decided: from 2026-11-23 the ahto release builds use cgo (`scripts/build.sh` moves to
 `CGO_ENABLED=1`). The CLI links DuckDB directly, and native code such as eBPF is expected
 later. A static or `CGO_ENABLED=0` build is not a constraint of this plan. Cross builds need a

@@ -22,7 +22,7 @@ macos app please".
 So: study Explore (3D) and Canvas in the InOrbit macOS app, then plan how ahto builds 3D
 views and engineering diagrams from its lake. A plan, no code.
 
-## What exists in the macOS app (read 2026-11-23, `inorbithr/inorbit-desktop` origin/main f2c70ed93 of 2026-11-10)
+## What exists in the macOS app (read 2026-11-23, the macOS app's source as of 2026-11-10)
 
 ### Explore (3D)
 

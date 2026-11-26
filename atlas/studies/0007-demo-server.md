@@ -5,14 +5,14 @@ title: The demo server
 status: running
 date: 2026-11-24
 public: false
-summary: "A read-only ahto demo with the Linux kernel, Go and Rust on one Hetzner CPX42, and what the kernel crawl costs."
+summary: "A read-only ahto demo with the Linux kernel, Go and Rust on one 8-vCPU cloud server, and what the kernel crawl costs."
 ---
 
 ## Asked (owner, 2026-11-24)
 
 A demo server for ahto, "most likely with few big repositories like kernel, go, rust", where a
 visitor "cannot edit anything, see settings or things like that", and which hosts the site
-too. Is a Hetzner CPX42 enough? Then, with the server in hand: "setup the server and lets just
+too. Is an 8-vCPU, 16 GB cloud server enough? Then, with the server in hand: "setup the server and lets just
 get it working on it".
 
 ## Found
@@ -36,8 +36,8 @@ get it working on it".
   server.
 - Ports 80 and 443 are open in ufw, and Caddy answers on the server. From outside they
   time out, and tcpdump on the server sees no SYN. The block is upstream of the server,
-  most likely a Hetzner Cloud Firewall that allows only ssh. The owner opened port 80 in
-  the Hetzner console on 2026-11-24. After that, from outside: the UI 200, `base/info` 200,
+  most likely a provider firewall that allows only ssh. The owner opened port 80 in
+  the provider's console on 2026-11-24. After that, from outside: the UI 200, `base/info` 200,
   `ListRepositories` 200, and every write refused. Port 443 is still closed, which does
   not matter until there is a domain.
 
@@ -96,7 +96,7 @@ Caddy's fallback answered with `index.html` and the import failed with a MIME er
   has sent for a week goes.
 - Caddy serves `/assets/*` from its own `handle`, with no fallback. A file that exists
   gets `Cache-Control: public, max-age=31536000, immutable`. A missing one is a 404 with
-  `no-store`; without it, Cloudflare added its 4-hour default to the 404.
+  `no-store`; without it, the CDN added its 4-hour default to the 404.
 - Every other path, including `index.html` and the SPA fallback, gets `no-cache`, so a
   deploy shows on the next load.
 - Checked on demo.ahto.dev the same day: an existing chunk gave 200 immutable;
@@ -228,21 +228,21 @@ public mode and fails on any address. File contents are not masked: the source i
 
 ## Domain and HTTPS (2026-11-25)
 
-The demo got a domain behind Cloudflare's proxy. Over plain HTTP it answered 200, but
-HTTPS answered Cloudflare 521: the zone's SSL mode makes Cloudflare dial the origin on
+The demo got a domain behind a CDN proxy. Over plain HTTP it answered 200, but
+HTTPS answered 521 from the CDN: the zone's SSL mode makes the CDN dial the origin on
 443, and Caddy served `:80` only. The script was rerun with `DOMAIN=<name>`:
 
-- Caddy passed the HTTP-01 challenge through the Cloudflare proxy on 80 (Let's Encrypt
-  dialed in through Cloudflare's addresses), obtained the certificate within about 8
+- Caddy passed the HTTP-01 challenge through the CDN proxy on 80 (Let's Encrypt
+  dialed in through the CDN's addresses), obtained the certificate within about 8
   seconds and listens on 443. Port 443 was already open upstream.
-- Checked on 2026-11-25 from outside: HTTPS through Cloudflare 200 for the UI and for
+- Checked on 2026-11-25 from outside: HTTPS through the CDN 200 for the UI and for
   `/api/v1/functions`; plain HTTP on the name answers 308 to HTTPS; the origin straight on
   443 with the name verifies the chain (curl verify result 0); plain HTTP by address 200.
 - Because the origin certificate is a public one that verifies, the zone can use Full
-  (strict). A Cloudflare Origin CA certificate is not needed. It would only help if the
+  (strict). A CDN origin certificate is not needed. It would only help if the
   HTTP-01 challenge stopped passing, for example if the zone ever redirected port 80 to
   HTTPS before it reached the origin.
-- Flexible mode must not be used: Cloudflare would dial port 80 and Caddy's redirect to
+- Flexible mode must not be used: the CDN would dial port 80 and Caddy's redirect to
   HTTPS would loop.
 - The rerun also wrote `limits.query_memory: 4GB` back into the script's config, the
   value the server already had, so a rerun no longer drops it.

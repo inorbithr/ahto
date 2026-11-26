@@ -8,3 +8,5 @@ dist/
 local.yaml
 coverage.out
 .cache/
+# Agent skills and settings are per machine; they describe today's deploy, which will change (ADR 0007).
+.claude/

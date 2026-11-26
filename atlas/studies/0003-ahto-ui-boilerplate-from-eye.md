@@ -11,7 +11,7 @@ summary: "ahto now has a UI in ui/app that copies eye's shell (Frame, sidebar wi
 ## The question
 
 The owner, 2026-11-23: "deeply research eye's ui and layout. We need to clone it and create clean boilerplate
-that we can start via mise and stuff, we need to add it." eye is at `~/development/projects/eye`.
+that we can start via mise and stuff, we need to add it." eye is a sibling checkout.
 
 So: what is eye's UI shell, which parts of it are the shell and which are eye's own pages, and what is the
 smallest faithful copy that runs in ahto through mise and talks to the gateway?

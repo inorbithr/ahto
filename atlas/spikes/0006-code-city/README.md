@@ -237,7 +237,7 @@ inside of the rocky cone showed.
 
 ### Art pass (2026-11-24)
 
-What was asked (coordinator brief, then the owner on the first draft): space behind the island
+What was asked (brief, then the owner on the first draft): space behind the island
 at every hour, with stars, the galaxy band and a nebula, and day and night changing only the
 sun and the light; an island fitted to the city with the city framed in the middle; richer
 land (grass, forests, paths, a lake, a river, a waterfall with mist); layered rock with debris

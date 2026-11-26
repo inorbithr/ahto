@@ -10,7 +10,7 @@ summary: "`ahto check` keys each CI check on the git index entries of the files 
 
 ## Asked
 
-Owner, 2026-11-26: CI takes about 10 minutes ("still slow as shit"). Build the `ahto check`
+Owner, 2026-11-26: CI takes about 10 minutes, which is still too slow. Build the `ahto check`
 that study 0018 proposed, add more layers of cache (Go caches, a Docker base image, cache
 whatever can be cached), and use ahto itself to speed CI up.
 

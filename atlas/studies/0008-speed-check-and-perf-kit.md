@@ -267,7 +267,7 @@ source adds a second repository to the lake, and then `history` asks for `--repo
 | Load average, start / end (1 min) | 19.72 / 37.76 | 0.14 / 4.72 |
 | First crawl from | a local bare mirror of golang/go | github.com/golang/go |
 
-The demo server is a Hetzner CPX42 (8 vCPU, 16 GB). The kernel shows 15.2 GiB. The
+The demo server is a cloud server (8 vCPU, 16 GB). The kernel shows 15.2 GiB. The
 site label says only "Cloud server". The run there used `nice -n 10`, in a scratch
 directory with its own lake. It did not touch the running service, its lake or its config, and the
 directory was deleted afterwards. Both builds come from the same checkout: HEAD

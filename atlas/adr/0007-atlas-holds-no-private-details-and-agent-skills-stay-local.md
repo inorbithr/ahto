@@ -1,0 +1,61 @@
+---
+kind: adr
+number: 7
+title: Atlas holds no private details, and agent skills stay local
+status: accepted
+date: 2026-11-26
+public: false
+summary: "Atlas documents record what was asked and decided without profanity, local session ids, home paths, private repositories or hosting details, and the agent skills in .claude are kept on each machine, out of git, because they describe a deploy that will change."
+---
+
+## Asked
+
+Owner, 2026-11-26: go through every document in `atlas/` and remove anything that might be
+sensitive, remove the swearing the owner's quotes carried, and keep `.claude` with its skills
+only locally, because the deployment they describe will soon change to a production setup.
+
+## Found (2026-11-26, `git ls-files atlas`, 60 files)
+
+- **Profanity:** 4 lines, all owner quotes: RFC 0015 (1) and PRD 0002 (3).
+- **Local agent session ids:** 9 lines in PRD 0002.
+- **Home paths and private repositories:** paths under the home folder, and commits of the
+  macOS app's private repository, in PRD 0002 and RFC 0006.
+- **Hosting details:** the server provider, its firewall and the CDN's SSL setup, in
+  studies 0007 and 0008 and PRD 0002.
+- **Internal coordination wording:** "the coordinator" in RFC 0004, RFC 0009 and spike 0006.
+- **No emails, no real IP addresses and no secrets were found.** Every address-like match was
+  loopback or a version number. Every `@` was a sample (`ann@example.com`), a package version,
+  or a pattern such as `users.noreply.github.com`.
+- **`.claude/skills` was tracked:** 4 skills (ci, deploy, public safety, shipping a change).
+  `.claude` was already excluded from the `@go` inputs of `ci/checks.json`, so CI needs no
+  change.
+
+## Decided
+
+1. **Owner quotes with profanity become paraphrases** that keep the meaning ("the owner said
+   the select box looks bad"). They are no longer shown in quotation marks.
+2. **Session ids, home paths, private repository names and their commits are replaced** with
+   what they stand for: "the backend session", "the macOS app's source", "the brand's
+   `tokens.json`".
+3. **The server provider and the CDN are not named.** The facts that matter stay: the size of
+   the server, the firewall, and the TLS setup.
+4. **InOrbit and the public `@inorbithr/ui` package stay named.** ahto uses that brand and
+   that package. `0x19` stays where it is the Go module path or the string the public-safety
+   checks search for. `iohr` stays where it names the public CLI that made the template.
+5. **`.claude/` is in `.gitignore`.** The skills were removed from the index with
+   `git rm --cached`, so each machine keeps its copy on disk.
+6. **Git history is not rewritten.** Earlier commits still hold the old text. Removing it
+   would need a force push, which the repository's rules forbid. If the repository becomes
+   public, the owner decides whether to squash its history first.
+
+## Consequences
+
+- A new atlas document follows the same rules. Before a commit, search `atlas/` for swear
+  words, session ids, home paths, emails, IP addresses and the provider names.
+
+- `IO.md`, `coordination.toml`, `inorbit.toml`, `AGENTS.md` and `.inorbit/memory` sit outside
+  `atlas/` and still name internal tools. They were not part of this cleanup.
+
+## History
+
+- 2026-11-26: written and accepted. The cleanup was done in the same commit.
