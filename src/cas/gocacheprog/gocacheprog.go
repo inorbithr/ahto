@@ -220,12 +220,7 @@ func (h *handler) put(ctx context.Context, rq Request, body []byte) {
 		// built, so its own build goes on; later gets see the first binding.
 		h.conflicts.Add(1)
 	}
-	path, _, err := h.s.Path(ctx, d)
-	if err != nil {
-		release()
-		fail("put: %v", err)
-		return
-	}
+	path := h.s.File(d) // just written and pinned: no second read to check it
 	h.hold(release)
 	h.send(Response{ID: rq.ID, DiskPath: path})
 }

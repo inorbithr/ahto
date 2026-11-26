@@ -230,6 +230,10 @@ func (s *Store) Path(ctx context.Context, d string) (string, int64, error) {
 	return s.blobPath(d), n, nil
 }
 
+// File is the path blob d has in the store, with no check that it is there or intact. It
+// is for a caller that just put the blob and holds its pin; Path is the checked form.
+func (s *Store) File(d string) string { return s.blobPath(d) }
+
 // Get opens the blob d. The bytes were hashed first, on the same open file, so what the
 // reader yields is what the digest names. ErrNotFound and ErrCorrupt are misses.
 func (s *Store) Get(ctx context.Context, d string) (io.ReadCloser, int64, error) {
