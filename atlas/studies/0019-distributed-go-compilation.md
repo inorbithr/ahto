@@ -168,8 +168,8 @@ Engine (cgo), n=5, medians with min and max:
   below.
 - Backlog 0009 (faster link) gave a quick win: `scripts/dev-all.sh` links without DWARF (the
   `go run` tasks already did), section below.
-- Gaps 4 and 5 (one content-addressed store, peer content fetch) wait for the result of R&D
-  experiment 0002, which the R&D session runs in loopback mode.
+- Gaps 4 and 5 (one content-addressed store, peer content fetch) wait for R&D experiment 0002
+  on two real machines. Its loopback run passed (section at the end).
 
 ## Follow-up: parse on a shallow snapshot (2026-11-26)
 
@@ -220,3 +220,35 @@ A `--depth 1` crawl parsed 0 blobs: `candidatesQuery` in `src/parse/run.go` read
   `go run` tasks; that was a no-op and was taken out again the same day. `-w` is not put in
   `GOFLAGS`, so an IDE or a debugger running under the mise environment keeps its debug info.
   A developer who builds the engine by hand gets the same gain with `go build -ldflags=-w`.
+
+## Experiment 0002 result, loopback (2026-11-26)
+
+- **What ran.** The R&D session built a GOCACHEPROG helper that reads a content-addressed store
+  over HTTP, checks `sha256(body) == OutputID` on every get, and treats a mismatch as a miss.
+  Both "machines" were one Mac with the store on 127.0.0.1, and the helper injected network
+  delay itself. So this does not prove a LAN run.
+- **Numbers.** Median cold engine build 23.42 s locally, 4.89 s through a store another build
+  had filled: 21% (every pair 17 to 23%). With injected delay per get:
+
+  | Delay | Cold build through the store | Share of local cold |
+  |---|---|---|
+  | 0 ms | 2.74 s | 12% |
+  | 2 ms | 4.08 s | 17% |
+  | 10 ms | 9.26 s | 40% |
+  | 20 ms | 14.80 s | 63% |
+
+- **Verdict.** The pass bar (at most 25% at 2 ms RTT or less, byte-identical binary) holds: the
+  engine binary had the same sha256 in all 25 builds, with 0 verification failures. It fails
+  from about 10 ms, because the go command makes about 2,400 gets one after another, so the
+  wall grows linearly with delay. Next is prefetching or batched gets (backlog 0003).
+- **Found.**
+  - About 908 MB is fetched per cold engine build.
+  - The go command does not check the `DiskPath` body on a get; the helper has to.
+  - The link is never cached, so it is always paid locally (backlog 0009 still matters).
+  - 40 cgo lookups missed on the first run on the reading side only. Cause not verified.
+  - A tamper drill (10 flipped objects) was caught, treated as misses and rebuilt to the same
+    hash.
+  - A hash check does not stop a poisoned ActionID to OutputID binding. A real version needs
+    an identity per peer and signed bindings (section 4 above).
+- **Next.** A real two-machine run, which needs a second machine. Gaps 4 and 5 (one store, peer
+  content fetch) are still waiting for that run.
