@@ -1,0 +1,250 @@
+package p2p
+
+import (
+	"crypto/sha256"
+	"errors"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	"github.com/libp2p/go-libp2p/core/peer"
+)
+
+func hashOf(raw []byte) []byte { h := sha256.Sum256(raw); return h[:] }
+
+// admitted returns a fixture with one person, "p1", and one node of theirs holding read.
+func admitted(t testing.TB) (*v2Fixture, peer.ID, []byte) {
+	t.Helper()
+	f := newV2(t)
+	id := randomID(t)
+	f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("p1"), []byte("Ada")}})
+	adm := f.add(t, f.admin, Draft{Kind: KindAdmit, F: [][]byte{[]byte(id), []byte("laptop"), []byte("p1")}})
+	f.add(t, f.admin, Draft{Kind: KindGrant, Arg: uint64(roleRead), F: [][]byte{[]byte("p1")}})
+	return f, id, adm
+}
+
+func TestSnapshotAuthorize(t *testing.T) {
+	f, id, _ := admitted(t)
+	s := f.log.Snapshot()
+	if !s.Authorize(id, "read") {
+		t.Fatal("a granted role is denied")
+	}
+	if s.Authorize(id, "admin") {
+		t.Fatal("a role the person lacks is allowed")
+	}
+	if s.Authorize(id, "unknown") {
+		t.Fatal("a method outside the table is allowed")
+	}
+	if s.Authorize(randomID(t), "read") {
+		t.Fatal("an unknown peer is allowed")
+	}
+	var nilSnap *Snapshot
+	if nilSnap.Authorize(id, "read") || NewLogV2("acme", nil).Authorize(id, "read") {
+		t.Fatal("no snapshot must deny")
+	}
+	if n := testing.AllocsPerRun(1000, func() { _ = s.Authorize(id, "read") }); n != 0 {
+		t.Fatalf("Authorize allocates %v", n)
+	}
+}
+
+func TestSnapshotCredential(t *testing.T) {
+	f, _, _ := admitted(t)
+	key, _ := KeyV2(f.admin)
+	cred := f.add(t, f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte("p1"), key}})
+	if !f.log.Snapshot().AuthorizeCredential(key, "read") {
+		t.Fatal("a credential of a granted person is denied")
+	}
+	f.add(t, f.admin, Draft{Kind: KindRevokeCredential, F: [][]byte{key, hashOf(cred)}})
+	if f.log.Snapshot().AuthorizeCredential(key, "read") {
+		t.Fatal("a revoked credential is allowed")
+	}
+}
+
+func TestRevokeSwapsSnapshot(t *testing.T) {
+	f, id, adm := admitted(t)
+	old := f.log.Snapshot()
+	f.add(t, f.admin, Draft{Kind: KindRevokeNode, F: [][]byte{[]byte(id), hashOf(adm)}})
+	now := f.log.Snapshot()
+	if old == now {
+		t.Fatal("the snapshot was not swapped")
+	}
+	if !old.Authorize(id, "read") {
+		t.Fatal("a published snapshot changed under its reader")
+	}
+	if now.Authorize(id, "read") {
+		t.Fatal("a revoked node is allowed")
+	}
+	// A revoke naming a stale admission ends nothing: re-admit, then replay the old revoke.
+	f.add(t, f.admin, Draft{Kind: KindAdmit, F: [][]byte{[]byte(id), []byte("laptop"), []byte("p1")}, Expires: 1}) // new hash
+	f.add(t, f.admin, Draft{Kind: KindRevokeNode, F: [][]byte{[]byte(id), hashOf(adm)}})
+	if f.log.Snapshot().peers[id].Live != true {
+		t.Fatal("a stale revoke ended the new admission")
+	}
+}
+
+func TestRevokePersonEndsNodes(t *testing.T) {
+	f, id, _ := admitted(t)
+	p := f.log.raws[2] // the person entry
+	f.add(t, f.admin, Draft{Kind: KindRevokePerson, F: [][]byte{[]byte("p1"), hashOf(p)}})
+	if f.log.Authorize(id, "read") {
+		t.Fatal("a node of a revoked person is allowed")
+	}
+}
+
+func TestReadmissionWorks(t *testing.T) {
+	f, id, adm := admitted(t)
+	f.add(t, f.admin, Draft{Kind: KindRevokeNode, F: [][]byte{[]byte(id), hashOf(adm)}})
+	f.add(t, f.admin, Draft{Kind: KindAdmit, Arg: 1, F: [][]byte{[]byte(id), []byte("again"), []byte("p1")}})
+	if !f.log.Authorize(id, "read") {
+		t.Fatal("a re-admitted node is denied")
+	}
+}
+
+func TestUngrantAndExpiry(t *testing.T) {
+	f, id, _ := admitted(t)
+	f.add(t, f.admin, Draft{Kind: KindUngrant, Arg: uint64(roleRead), F: [][]byte{[]byte("p1")}})
+	if f.log.Authorize(id, "read") {
+		t.Fatal("an ungranted role is allowed")
+	}
+	g := newV2(t)
+	n := randomID(t)
+	g.add(t, g.admin, Draft{Kind: KindPerson, Expires: 1000, F: [][]byte{[]byte("p"), []byte("x")}})
+	g.add(t, g.admin, Draft{Kind: KindAdmit, F: [][]byte{[]byte(n), []byte("n"), []byte("p")}})
+	g.add(t, g.admin, Draft{Kind: KindGrant, Arg: uint64(roleRead), F: [][]byte{[]byte("p")}})
+	if g.log.Authorize(n, "read") {
+		t.Fatal("an expired person is allowed")
+	}
+}
+
+func TestMinReaderBlocks(t *testing.T) {
+	f, id, _ := admitted(t)
+	f.add(t, f.admin, Draft{Kind: KindMinReader, Arg: ReaderVersion})
+	if !f.log.Authorize(id, "read") {
+		t.Fatal("a min reader this code meets blocks")
+	}
+	f.add(t, f.admin, Draft{Kind: KindMinReader, Arg: ReaderVersion + 1})
+	if f.log.Authorize(id, "read") {
+		t.Fatal("a log needing a newer reader still authorizes")
+	}
+}
+
+func TestUnknownKinds(t *testing.T) {
+	f, id, _ := admitted(t)
+	n := f.log.Len()
+	if _, err := f.log.Add(f.admin, Draft{Kind: 99}); !errors.Is(err, ErrBadEntry) || !errors.Is(err, errCritical) {
+		t.Fatalf("a critical unknown kind: %v", err)
+	}
+	if f.log.Len() != n {
+		t.Fatal("a refused entry was kept")
+	}
+	if _, err := f.log.Add(f.admin, Draft{Kind: 99, Flags: FlagNonCritical, F: [][]byte{{1}}}); err != nil {
+		t.Fatalf("a non-critical unknown kind: %v", err)
+	}
+	if f.log.Len() != n+1 || !f.log.Authorize(id, "read") {
+		t.Fatal("skipping changed authorization")
+	}
+}
+
+func TestSignerRules(t *testing.T) {
+	f, _, _ := admitted(t)
+	other := newV2(t).admin
+	if _, err := f.log.Add(other, Draft{Kind: KindPerson, F: [][]byte{[]byte("x"), []byte("x")}}); err == nil {
+		t.Fatal("a stranger's entry was taken")
+	}
+	adminKey, _ := KeyV2(f.admin)
+	if _, err := f.log.Add(f.admin, Draft{Kind: KindDelegate, F: [][]byte{adminKey}}); err == nil {
+		t.Fatal("a delegated admin delegated")
+	}
+	f.add(t, f.ca, Draft{Kind: KindUndelegate, F: [][]byte{adminKey}})
+	if _, err := f.log.Add(f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("x"), []byte("x")}}); err == nil {
+		t.Fatal("an undelegated admin signed")
+	}
+}
+
+func TestAppendContract(t *testing.T) {
+	f, _, _ := admitted(t)
+	g := NewLogV2("acme", nil)
+	for _, r := range f.log.raws {
+		if ok, err := g.Append(r); !ok || err != nil {
+			t.Fatalf("append: %v %v", ok, err)
+		}
+	}
+	if ok, err := g.Append(f.log.raws[0]); ok || err != nil {
+		t.Fatalf("a held entry: %v %v", ok, err)
+	}
+	if _, err := g.Append(f.log.raws[len(f.log.raws)-1][:10]); !errors.Is(err, ErrBadEntry) {
+		t.Fatalf("a short entry: %v", err)
+	}
+	h := NewLogV2("acme", nil)
+	if _, err := h.Append(f.log.raws[2]); !errors.Is(err, ErrGap) {
+		t.Fatalf("a gap: %v", err)
+	}
+	// A different admin-signed entry at a held index is a fork.
+	fork, _ := f.log.dom.seal(f.admin, 2, sha256.Sum256(f.log.raws[1]), Draft{Kind: KindPerson, Time: 5, F: [][]byte{[]byte("z"), []byte("z")}})
+	if _, err := g.Append(fork); !errors.Is(err, ErrFork) {
+		t.Fatalf("a fork: %v", err)
+	}
+	if _, err := NewLogV2("other", nil).Append(f.log.raws[0]); !errors.Is(err, ErrBadEntry) {
+		t.Fatalf("another network: %v", err)
+	}
+}
+
+func TestSaveLoad(t *testing.T) {
+	f, id, _ := admitted(t)
+	path := filepath.Join(t.TempDir(), "sub", "log.v2")
+	if err := f.log.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	l, err := LoadLogV2(path, "acme", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Methods = f.log.Methods
+	l.snap.Store(l.st.snapshot(l.Methods))
+	if l.Len() != f.log.Len() || l.Head() != f.log.Head() || !l.Authorize(id, "read") {
+		t.Fatal("the loaded log differs")
+	}
+	if l2, err := LoadLogV2(filepath.Join(t.TempDir(), "none"), "acme", nil); err != nil || l2.Len() != 0 {
+		t.Fatal("a missing file is not an empty log")
+	}
+	b, _ := os.ReadFile(path)
+	for _, i := range []int{10, len(b) / 2, len(b) - 3} {
+		c := append([]byte(nil), b...)
+		c[i] ^= 1
+		bad := filepath.Join(t.TempDir(), "bad")
+		if err := os.WriteFile(bad, c, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadLogV2(bad, "acme", nil); err == nil {
+			t.Fatalf("a file with byte %d flipped loaded", i)
+		}
+	}
+	trunc := filepath.Join(t.TempDir(), "trunc")
+	if err := os.WriteFile(trunc, b[:len(b)-1], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadLogV2(trunc, "acme", nil); err == nil {
+		t.Fatal("a truncated file loaded")
+	}
+	if _, err := LoadLogV2(path, "other", nil); err == nil {
+		t.Fatal("a file loaded in another network")
+	}
+}
+
+func TestAuthorizeConcurrent(t *testing.T) {
+	f, id, adm := admitted(t)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for range 20000 {
+				f.log.Authorize(id, "read")
+			}
+		})
+	}
+	f.add(t, f.admin, Draft{Kind: KindRevokeNode, F: [][]byte{[]byte(id), hashOf(adm)}})
+	wg.Wait()
+	if f.log.Authorize(id, "read") {
+		t.Fatal("allowed after revoke")
+	}
+}

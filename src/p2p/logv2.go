@@ -1,0 +1,260 @@
+package p2p
+
+import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"hash"
+	"math/big"
+)
+
+// The binary membership log, version 2 (research 0004, "Protocol rule"). One entry is
+//
+//	ver kind flags | index time expires arg (8 each, big endian) | prev (32) | n |
+//	n x (len u16, bytes) | key type, signer key | signature (64)
+//
+// Every kind shares that layout, so a reader can step over a kind it does not know. The
+// signature covers digest(signContextV2 + network + 0 + every byte before it), so verifying
+// never re-encodes anything, and a signature means nothing in another network or format.
+// Variable fields are uint16 length-prefixed, not uvarint: a fixed two bytes parse with no
+// loop, and 64 KiB is far more than any field here needs (maxField is much lower).
+
+// Entry kinds. A reader refuses an unknown kind unless its entry sets FlagNonCritical.
+const (
+	KindGenesis          = 1  // F0 the CA key; entry 0 only, signed by that key
+	KindAdmit            = 2  // F0 peer, F1 name, F2 person ("" is a workload); arg transport roles
+	KindPerson           = 3  // F0 person id, F1 name
+	KindCredential       = 4  // F0 person id, F1 credential key
+	KindGrant            = 5  // F0 principal; arg role bits to add
+	KindUngrant          = 6  // F0 principal; arg role bits to remove
+	KindRevokePerson     = 7  // F0 person id, F1 hash of the admission entry it ends
+	KindRevokeCredential = 8  // F0 credential key, F1 admission hash
+	KindRevokeNode       = 9  // F0 peer, F1 admission hash
+	KindMinReader        = 10 // arg the lowest reader version that may authorize
+	KindCheckpoint       = 11 // F0 hash of the authorization state; the head is prev
+	KindPolicy           = 12 // F0 session profile name; arg idle expiry in seconds
+	KindDelegate         = 13 // F0 admin key the CA lets sign entries
+	KindUndelegate       = 14 // F0 admin key the CA takes back
+)
+
+// Key types of a signer or credential: one tag byte and a switch, no registry.
+const (
+	KeyEd25519 = 1 // 32 bytes, crypto/ed25519
+	KeyP256    = 2 // 65 bytes, uncompressed point, crypto/ecdsa; a signature is r || s
+)
+
+// FlagNonCritical on an entry of an unknown kind lets a reader skip it. Other bits are
+// reserved and must be zero.
+const FlagNonCritical = 1
+
+// ReaderVersion is the newest format this code reads; a log whose KindMinReader is above
+// it authorizes nothing here.
+const ReaderVersion = 2
+
+const (
+	signContextV2 = "ahto/members/v2\x00"
+	hdrLen        = 68
+	sigLen        = 64
+	maxFields     = 3
+	maxField      = 1024
+	maxEntry      = hdrLen + 1 + maxFields*(2+maxField) + 1 + 65 + sigLen
+)
+
+// fieldCount is how many fields each kind carries; a zero kind or one past the table is
+// unknown.
+var fieldCount = [...]int{
+	KindGenesis: 1, KindAdmit: 3, KindPerson: 2, KindCredential: 2, KindGrant: 1,
+	KindUngrant: 1, KindRevokePerson: 2, KindRevokeCredential: 2, KindRevokeNode: 2,
+	KindMinReader: 0, KindCheckpoint: 1, KindPolicy: 1, KindDelegate: 1, KindUndelegate: 1,
+}
+
+func knownKind(k byte) bool { return k != 0 && int(k) < len(fieldCount) }
+
+var errCritical = errors.New("p2p: unknown critical entry kind")
+
+// EntryV2 is a parsed entry: a view whose byte fields are subslices of Raw.
+type EntryV2 struct {
+	Raw     []byte
+	Kind    byte
+	Flags   byte
+	Index   uint64
+	Time    uint64 // unix seconds
+	Expires uint64 // unix seconds, 0 never
+	Arg     uint64
+	Prev    []byte
+	N       int
+	F       [maxFields][]byte
+	Signer  []byte // key type tag, then the key
+	Sig     []byte
+	body    []byte // what the signature covers
+}
+
+func keyLen(tag byte) int {
+	switch tag {
+	case KeyEd25519:
+		return ed25519.PublicKeySize
+	case KeyP256:
+		return 65
+	}
+	return 0
+}
+
+// validKey reports whether b is a type tag followed by a key of that type's size.
+func validKey(b []byte) bool { return len(b) > 0 && keyLen(b[0]) == len(b)-1 }
+
+// ParseV2 reads one entry without copying: a short, long, trailing or reserved-bit input
+// is refused. It does not check the signature.
+func ParseV2(b []byte) (EntryV2, error) {
+	var e EntryV2
+	if len(b) < hdrLen+1+sigLen || len(b) > maxEntry {
+		return e, fmt.Errorf("p2p: entry of %d bytes", len(b))
+	}
+	if b[0] != 2 {
+		return e, fmt.Errorf("p2p: entry version %d", b[0])
+	}
+	if b[2]&^FlagNonCritical != 0 {
+		return e, errors.New("p2p: reserved entry flags")
+	}
+	e.Raw, e.Kind, e.Flags = b, b[1], b[2]
+	e.Index = binary.BigEndian.Uint64(b[3:])
+	e.Time = binary.BigEndian.Uint64(b[11:])
+	e.Expires = binary.BigEndian.Uint64(b[19:])
+	e.Arg = binary.BigEndian.Uint64(b[27:])
+	e.Prev = b[35:67:67]
+	if e.N = int(b[67]); e.N > maxFields {
+		return e, errors.New("p2p: too many fields")
+	}
+	p := hdrLen
+	for i := 0; i < e.N; i++ {
+		if p+2 > len(b) {
+			return e, errors.New("p2p: truncated field")
+		}
+		n := int(binary.BigEndian.Uint16(b[p:]))
+		p += 2
+		if n > maxField || p+n > len(b) {
+			return e, errors.New("p2p: bad field length")
+		}
+		e.F[i] = b[p : p+n : p+n]
+		p += n
+	}
+	if p >= len(b) {
+		return e, errors.New("p2p: no signer")
+	}
+	kl := keyLen(b[p])
+	if kl == 0 || p+1+kl+sigLen != len(b) {
+		return e, errors.New("p2p: bad signer or trailing bytes")
+	}
+	e.Signer = b[p : p+1+kl : p+1+kl]
+	e.Sig = b[len(b)-sigLen:]
+	e.body = b[:len(b)-sigLen]
+	return e, nil
+}
+
+// domainV2 digests what a signature covers. One is not safe for concurrent use.
+type domainV2 struct {
+	h      hash.Hash
+	prefix []byte
+	sum    [sha256.Size]byte
+}
+
+func newDomainV2(network string) *domainV2 {
+	return &domainV2{h: sha256.New(), prefix: []byte(signContextV2 + network + "\x00")}
+}
+
+func (d *domainV2) digest(body []byte) []byte {
+	d.h.Reset()
+	d.h.Write(d.prefix)
+	d.h.Write(body)
+	return d.h.Sum(d.sum[:0])
+}
+
+// verify checks e's signature against its own signer key.
+func (d *domainV2) verify(e EntryV2) error {
+	dg := d.digest(e.body)
+	key := e.Signer[1:]
+	switch e.Signer[0] {
+	case KeyEd25519:
+		if ed25519.Verify(key, dg, e.Sig) {
+			return nil
+		}
+	case KeyP256:
+		pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), key)
+		if err != nil {
+			return fmt.Errorf("p2p: signer: %w", err)
+		}
+		r, s := new(big.Int).SetBytes(e.Sig[:32]), new(big.Int).SetBytes(e.Sig[32:])
+		if ecdsa.Verify(pub, dg, r, s) {
+			return nil
+		}
+	}
+	return errors.New("p2p: the signature does not match")
+}
+
+// Draft is what a caller chooses in an entry; the log sets index, prev and the signer.
+type Draft struct {
+	Kind    byte
+	Flags   byte
+	Time    uint64 // 0 is now
+	Expires uint64
+	Arg     uint64
+	F       [][]byte
+}
+
+// KeyV2 is a signer's public key with its type tag: 1 for ed25519, 2 for ECDSA on P-256.
+func KeyV2(k crypto.Signer) ([]byte, error) {
+	switch pub := k.Public().(type) {
+	case ed25519.PublicKey:
+		return append([]byte{KeyEd25519}, pub...), nil
+	case *ecdsa.PublicKey:
+		if pub.Curve == elliptic.P256() {
+			b, err := pub.Bytes()
+			return append([]byte{KeyP256}, b...), err
+		}
+	}
+	return nil, errors.New("p2p: the signer is neither ed25519 nor P-256")
+}
+
+// seal encodes d as entry index after prev, signed by k.
+func (d *domainV2) seal(k crypto.Signer, index uint64, prev [32]byte, dr Draft) ([]byte, error) {
+	signer, err := KeyV2(k)
+	if err != nil {
+		return nil, err
+	}
+	if len(dr.F) > maxFields {
+		return nil, errors.New("p2p: too many fields")
+	}
+	b := make([]byte, hdrLen, maxEntry)
+	b[0], b[1], b[2] = 2, dr.Kind, dr.Flags
+	binary.BigEndian.PutUint64(b[3:], index)
+	binary.BigEndian.PutUint64(b[11:], dr.Time)
+	binary.BigEndian.PutUint64(b[19:], dr.Expires)
+	binary.BigEndian.PutUint64(b[27:], dr.Arg)
+	copy(b[35:], prev[:])
+	b[67] = byte(len(dr.F))
+	for _, f := range dr.F {
+		b = binary.BigEndian.AppendUint16(b, uint16(len(f)))
+		b = append(b, f...)
+	}
+	b = append(b, signer...)
+	dg := d.digest(b)
+	switch k := k.(type) {
+	case ed25519.PrivateKey:
+		b = append(b, ed25519.Sign(k, dg)...)
+	case *ecdsa.PrivateKey:
+		r, s, err := ecdsa.Sign(rand.Reader, k, dg)
+		if err != nil {
+			return nil, err
+		}
+		var sig [sigLen]byte
+		r.FillBytes(sig[:32])
+		s.FillBytes(sig[32:])
+		b = append(b, sig[:]...)
+	}
+	return b, nil
+}

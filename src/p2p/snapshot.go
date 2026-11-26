@@ -1,0 +1,446 @@
+package p2p
+
+import (
+	"bytes"
+	"crypto"
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"runtime"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/libp2p/go-libp2p/core/peer"
+)
+
+// RoleSet is a set of application roles, one bit each. What a bit means is the network's
+// method table (LogV2.Methods), not this code.
+type RoleSet uint32
+
+// Grant is what a snapshot says about one peer or credential.
+type Grant struct {
+	Person    string  // the person id, or the peer's own id for a workload
+	Roles     RoleSet // application roles of the person
+	Transport RoleSet // transport roles of the node, bits of Roles (v1's list); 0 for a credential
+	Expires   int64   // unix seconds, 0 never; the earliest of the binding and the person
+	Live      bool    // admitted and not revoked, the person too
+}
+
+// Snapshot is an immutable view of who may do what, built from the applied entries.
+type Snapshot struct {
+	blocked bool // the log needs a newer reader: authorize nothing
+	peers   map[peer.ID]Grant
+	creds   map[string]Grant
+	idle    map[string]uint64
+	need    map[string]RoleSet
+}
+
+// Lookup is the grant of a peer.
+func (s *Snapshot) Lookup(id peer.ID) (Grant, bool) { g, ok := s.peers[id]; return g, ok }
+
+// Idle is the idle expiry in seconds a session profile policy sets.
+func (s *Snapshot) Idle(profile string) (uint64, bool) { v, ok := s.idle[profile]; return v, ok }
+
+// allows is the one rule: a live, unexpired grant holding every role the method needs. A
+// method the table does not name needs nothing and is denied.
+func (s *Snapshot) allows(g Grant, ok bool, method string) bool {
+	if !ok || s.blocked || !g.Live || (g.Expires != 0 && time.Now().Unix() >= g.Expires) {
+		return false
+	}
+	need := s.need[method]
+	return need != 0 && g.Roles&need == need
+}
+
+// Authorize reports whether peer may call method. It takes no lock and allocates nothing.
+func (s *Snapshot) Authorize(id peer.ID, method string) bool {
+	if s == nil {
+		return false
+	}
+	g, ok := s.peers[id]
+	return s.allows(g, ok, method)
+}
+
+// AuthorizeCredential is Authorize for a credential key (type tag, then key).
+func (s *Snapshot) AuthorizeCredential(key []byte, method string) bool {
+	if s == nil {
+		return false
+	}
+	g, ok := s.creds[string(key)]
+	return s.allows(g, ok, method)
+}
+
+// principal is a person, or a workload (keyed by its peer id).
+type principal struct {
+	adm   [32]byte // hash of the entry that admitted it; a revoke names this
+	live  bool
+	roles RoleSet
+	exp   uint64
+}
+
+// binding ties a node or a credential to a principal.
+type binding struct {
+	who       string
+	adm       [32]byte
+	live      bool
+	exp       uint64
+	transport RoleSet
+}
+
+type state struct {
+	ca        []byte
+	admins    map[string]bool
+	who       map[string]*principal
+	peers     map[peer.ID]*binding
+	creds     map[string]*binding
+	idle      map[string]uint64
+	minReader uint64
+}
+
+func earliest(a, b uint64) int64 {
+	if a == 0 || (b != 0 && b < a) {
+		a = b
+	}
+	return int64(a)
+}
+
+func (s *state) snapshot(need map[string]RoleSet) *Snapshot {
+	n := &Snapshot{blocked: s.minReader > ReaderVersion, need: need}
+	n.idle = make(map[string]uint64, len(s.idle))
+	for k, v := range s.idle {
+		n.idle[k] = v
+	}
+	grant := func(b *binding) (Grant, bool) {
+		p := s.who[b.who]
+		if p == nil {
+			return Grant{}, false
+		}
+		return Grant{Person: b.who, Roles: p.roles, Transport: b.transport, Expires: earliest(b.exp, p.exp), Live: b.live && p.live}, true
+	}
+	n.peers = make(map[peer.ID]Grant, len(s.peers))
+	for id, b := range s.peers {
+		if g, ok := grant(b); ok {
+			n.peers[id] = g
+		}
+	}
+	n.creds = make(map[string]Grant, len(s.creds))
+	for k, b := range s.creds {
+		if g, ok := grant(b); ok {
+			n.creds[k] = g
+		}
+	}
+	return n
+}
+
+// apply checks e against the state and applies it; a refused entry changes nothing. h is
+// the hash of e.Raw. The signature and the chain are the caller's.
+func (s *state) apply(e EntryV2, h [32]byte) error {
+	if (e.Index == 0) != (e.Kind == KindGenesis) {
+		return errors.New("the genesis is entry 0, and only entry 0")
+	}
+	if e.Time == 0 {
+		return errors.New("no time")
+	}
+	if e.Kind != KindGenesis && !s.admins[string(e.Signer)] {
+		return errors.New("the signer is not the CA or a key it delegated")
+	}
+	if !knownKind(e.Kind) {
+		if e.Flags&FlagNonCritical != 0 {
+			return nil
+		}
+		return errCritical
+	}
+	if e.N != fieldCount[e.Kind] {
+		return fmt.Errorf("kind %d has %d fields, want %d", e.Kind, e.N, fieldCount[e.Kind])
+	}
+	f0, f1 := e.F[0], e.F[1]
+	switch e.Kind {
+	case KindGenesis:
+		if !validKey(f0) || !bytes.Equal(f0, e.Signer) {
+			return errors.New("the genesis is signed by its own key")
+		}
+		if s.ca != nil && !bytes.Equal(f0, s.ca) {
+			return errors.New("the genesis names another CA than this node's config")
+		}
+		s.ca = f0
+		s.admins[string(f0)] = true
+	case KindDelegate, KindUndelegate:
+		if !bytes.Equal(e.Signer, s.ca) {
+			return errors.New("only the CA delegates")
+		}
+		if !validKey(f0) || bytes.Equal(f0, s.ca) {
+			return errors.New("the admin key is not a key, or is the CA's own")
+		}
+		if e.Kind == KindDelegate {
+			s.admins[string(f0)] = true
+		} else {
+			delete(s.admins, string(f0))
+		}
+	case KindAdmit:
+		if _, err := peer.IDFromBytes(f0); err != nil {
+			return fmt.Errorf("peer: %w", err)
+		}
+		if e.Arg>>len(Roles) != 0 {
+			return fmt.Errorf("transport roles %#x are not among %v", e.Arg, Roles)
+		}
+		who := string(e.F[2])
+		if who == "" {
+			who = string(f0) // a workload is its own principal
+			s.who[who] = &principal{adm: h, live: true, exp: e.Expires}
+		} else if s.who[who] == nil {
+			return errors.New("the person is not admitted")
+		}
+		s.peers[peer.ID(f0)] = &binding{who: who, adm: h, live: true, exp: e.Expires, transport: RoleSet(max(e.Arg, 1))}
+	case KindPerson:
+		if len(f0) == 0 {
+			return errors.New("no person id")
+		}
+		p := s.who[string(f0)]
+		if p == nil || !p.live {
+			p = &principal{}
+		}
+		p.adm, p.live, p.exp = h, true, e.Expires
+		s.who[string(f0)] = p
+	case KindCredential:
+		if s.who[string(f0)] == nil || !validKey(f1) {
+			return errors.New("the person is not admitted, or the credential is not a key")
+		}
+		s.creds[string(f1)] = &binding{who: string(f0), adm: h, live: true, exp: e.Expires}
+	case KindGrant, KindUngrant:
+		p := s.who[string(f0)]
+		if p == nil || e.Arg>>32 != 0 {
+			return errors.New("no such principal, or role bits past 32")
+		}
+		if e.Kind == KindGrant {
+			p.roles |= RoleSet(e.Arg)
+		} else {
+			p.roles &^= RoleSet(e.Arg)
+		}
+	case KindRevokePerson, KindRevokeCredential, KindRevokeNode:
+		if len(f1) != len(h) {
+			return errors.New("the revoke names no admission hash")
+		}
+		// A revoke of an admission that was since replaced ends nothing: the new one stands.
+		switch e.Kind {
+		case KindRevokePerson:
+			if p := s.who[string(f0)]; p != nil && bytes.Equal(p.adm[:], f1) {
+				p.live = false
+			}
+		case KindRevokeCredential:
+			if b := s.creds[string(f0)]; b != nil && bytes.Equal(b.adm[:], f1) {
+				b.live = false
+			}
+		default:
+			if b := s.peers[peer.ID(f0)]; b != nil && bytes.Equal(b.adm[:], f1) {
+				b.live = false
+			}
+		}
+	case KindMinReader:
+		s.minReader = max(s.minReader, e.Arg)
+	case KindCheckpoint:
+		if len(f0) != len(h) {
+			return errors.New("the checkpoint holds no state hash")
+		}
+	case KindPolicy:
+		if len(f0) == 0 {
+			return errors.New("no profile name")
+		}
+		s.idle[string(f0)] = e.Arg
+	}
+	return nil
+}
+
+// LogV2 is a network's binary membership log. Appending is serialized; reading the
+// snapshot is not. Entries are kept as the bytes they arrived in.
+type LogV2 struct {
+	// Methods names the roles each method needs, set before the first Append and never
+	// changed; a method it does not name is denied.
+	Methods map[string]RoleSet
+
+	mu      sync.Mutex
+	network string
+	dom     *domainV2
+	raws    [][]byte
+	head    [32]byte
+	st      state
+	snap    atomic.Pointer[Snapshot]
+}
+
+// NewLogV2 is an empty log of network. ca is the tagged CA key the genesis must carry, or
+// nil to take the first genesis's.
+func NewLogV2(network string, ca []byte) *LogV2 {
+	return &LogV2{network: network, dom: newDomainV2(network), st: state{
+		ca: ca, admins: map[string]bool{}, who: map[string]*principal{}, peers: map[peer.ID]*binding{},
+		creds: map[string]*binding{}, idle: map[string]uint64{},
+	}}
+}
+
+// Snapshot is the current authorization snapshot, nil while the log is empty.
+func (l *LogV2) Snapshot() *Snapshot { return l.snap.Load() }
+
+// Authorize is Snapshot().Authorize: lock-free, allocation-free, default deny.
+func (l *LogV2) Authorize(id peer.ID, method string) bool { return l.snap.Load().Authorize(id, method) }
+
+// Len is the number of entries.
+func (l *LogV2) Len() uint64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return uint64(len(l.raws))
+}
+
+// Head is the hash of the last entry, zero for an empty log.
+func (l *LogV2) Head() [32]byte {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.head
+}
+
+// Append adds raw when it is the next entry and checks, with the contract of Log.Append:
+// false and no error for one already held, ErrFork for a different signed one at a held
+// index, ErrGap past the next index, ErrBadEntry for one that fails a check. The log keeps
+// raw; the caller must not change it.
+func (l *LogV2) Append(raw []byte) (bool, error) {
+	e, err := ParseV2(raw)
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", ErrBadEntry, err)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := uint64(len(l.raws))
+	switch {
+	case e.Index < n:
+		if sha256.Sum256(raw) == sha256.Sum256(l.raws[e.Index]) {
+			return false, nil
+		}
+		if l.dom.verify(e) != nil || !l.st.admins[string(e.Signer)] {
+			return false, fmt.Errorf("%w: entry %d differs from ours and is not signed by an admin", ErrBadEntry, e.Index)
+		}
+		return false, fmt.Errorf("%w: entry %d", ErrFork, e.Index)
+	case e.Index > n:
+		return false, fmt.Errorf("%w: got %d, want %d", ErrGap, e.Index, n)
+	}
+	if err := l.dom.verify(e); err != nil {
+		return false, fmt.Errorf("%w %d: %w", ErrBadEntry, e.Index, err)
+	}
+	if err := l.take(e, sha256.Sum256(raw)); err != nil {
+		return false, err
+	}
+	l.snap.Store(l.st.snapshot(l.Methods))
+	return true, nil
+}
+
+// take chains and applies a verified entry. The caller holds the lock.
+func (l *LogV2) take(e EntryV2, h [32]byte) error {
+	if !bytes.Equal(e.Prev, l.head[:]) {
+		return fmt.Errorf("%w %d: prev does not match", ErrBadEntry, e.Index)
+	}
+	if err := l.st.apply(e, h); err != nil {
+		return fmt.Errorf("%w %d: %w", ErrBadEntry, e.Index, err)
+	}
+	l.raws = append(l.raws, e.Raw)
+	l.head = h
+	return nil
+}
+
+// Add signs d as the next entry with key and appends it, filling index, prev, signer and,
+// when zero, the time.
+func (l *LogV2) Add(key crypto.Signer, d Draft) ([]byte, error) {
+	l.mu.Lock()
+	n, head := uint64(len(l.raws)), l.head
+	l.mu.Unlock()
+	if d.Time == 0 {
+		d.Time = uint64(time.Now().Unix())
+	}
+	raw, err := l.dom.seal(key, n, head, d)
+	if err != nil {
+		return nil, err
+	}
+	_, err = l.Append(raw)
+	return raw, err
+}
+
+// LoadLogV2 reads a log file of u32-length-framed entries and checks every one. The
+// signatures, the slow part, are verified on every core; applying stays in order. A
+// missing file is an empty log.
+func LoadLogV2(path, network string, ca []byte) (*LogV2, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return NewLogV2(network, ca), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	l := NewLogV2(network, ca)
+	if err := l.load(b); err != nil {
+		return nil, fmt.Errorf("p2p: %s: %w", path, err)
+	}
+	return l, nil
+}
+
+func (l *LogV2) load(b []byte) error {
+	var raws [][]byte
+	for len(b) > 0 {
+		if len(b) < 4 {
+			return errors.New("truncated frame")
+		}
+		n := int(binary.BigEndian.Uint32(b))
+		if n > maxEntry || 4+n > len(b) {
+			return errors.New("bad frame length")
+		}
+		raws, b = append(raws, b[4:4+n:4+n]), b[4+n:]
+	}
+	hashes := make([][32]byte, len(raws))
+	workers := min(runtime.GOMAXPROCS(0), max(len(raws)/64, 1))
+	errs := make([]error, workers)
+	var wg sync.WaitGroup
+	for w := range workers {
+		wg.Go(func() {
+			dom := newDomainV2(l.network)
+			for i := w * len(raws) / workers; i < (w+1)*len(raws)/workers; i++ {
+				e, err := ParseV2(raws[i])
+				if err == nil {
+					err = dom.verify(e)
+				}
+				if err != nil {
+					errs[w] = fmt.Errorf("%w %d: %w", ErrBadEntry, i, err)
+					return
+				}
+				hashes[i] = sha256.Sum256(raws[i])
+			}
+		})
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for i, raw := range raws {
+		e, _ := ParseV2(raw)
+		if e.Index != uint64(len(l.raws)) {
+			return fmt.Errorf("%w: got %d, want %d", ErrGap, e.Index, len(l.raws))
+		}
+		if err := l.take(e, hashes[i]); err != nil {
+			return err
+		}
+	}
+	if len(raws) > 0 {
+		l.snap.Store(l.st.snapshot(l.Methods))
+	}
+	return nil
+}
+
+// Save writes the log to path, one u32-length-framed entry after another.
+func (l *LogV2) Save(path string) error {
+	l.mu.Lock()
+	var buf []byte
+	for _, r := range l.raws {
+		buf = binary.BigEndian.AppendUint32(buf, uint32(len(r)))
+		buf = append(buf, r...)
+	}
+	l.mu.Unlock()
+	return writeFile(path, buf)
+}

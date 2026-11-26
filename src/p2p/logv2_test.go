@@ -1,0 +1,172 @@
+package p2p
+
+import (
+	"bytes"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"testing"
+)
+
+const (
+	roleRead  RoleSet = 1
+	roleAdmin RoleSet = 2
+)
+
+// v2Fixture is a log with a genesis signed by an ed25519 CA, a P-256 admin it delegated to,
+// and the method table the tests use.
+type v2Fixture struct {
+	log   *LogV2
+	ca    ed25519.PrivateKey
+	admin *ecdsa.PrivateKey
+}
+
+func newV2(t testing.TB) *v2Fixture {
+	t.Helper()
+	_, ca, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &v2Fixture{log: NewLogV2("acme", nil), ca: ca, admin: admin}
+	f.log.Methods = map[string]RoleSet{"read": roleRead, "admin": roleRead | roleAdmin}
+	caKey, _ := KeyV2(ca)
+	adminKey, _ := KeyV2(admin)
+	f.add(t, ca, Draft{Kind: KindGenesis, F: [][]byte{caKey}})
+	f.add(t, ca, Draft{Kind: KindDelegate, F: [][]byte{adminKey}})
+	return f
+}
+
+func (f *v2Fixture) add(t testing.TB, key crypto.Signer, d Draft) []byte {
+	t.Helper()
+	raw, err := f.log.Add(key, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// person adds a person, a node of theirs and the read role, signed by the admin.
+func (f *v2Fixture) person(t testing.TB, id string, node []byte) {
+	t.Helper()
+	f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte(id), []byte("Ada")}})
+	f.add(t, f.admin, Draft{Kind: KindAdmit, F: [][]byte{node, []byte("laptop"), []byte(id)}})
+	f.add(t, f.admin, Draft{Kind: KindGrant, Arg: uint64(roleRead), F: [][]byte{[]byte(id)}})
+}
+
+func TestV2RoundTrip(t *testing.T) {
+	f := newV2(t)
+	node := []byte(randomID(t))
+	raw := f.add(t, f.admin, Draft{Kind: KindAdmit, Arg: 3, Expires: 4102444800, F: [][]byte{node, []byte("laptop"), nil}})
+	e, err := ParseV2(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Kind != KindAdmit || e.Index != 2 || e.Arg != 3 || e.Expires != 4102444800 || e.N != 3 ||
+		!bytes.Equal(e.F[0], node) || string(e.F[1]) != "laptop" || len(e.F[2]) != 0 || e.Signer[0] != KeyP256 || len(e.Sig) != sigLen {
+		t.Fatalf("parsed %+v", e)
+	}
+	if !bytes.Equal(e.Prev, f.log.raws[1][:0:0]) && sha256.Sum256(f.log.raws[1]) != [32]byte(e.Prev) {
+		t.Fatal("prev is not the hash of the entry before")
+	}
+	// The fields are views of the input, not copies.
+	raw[hdrLen+2] ^= 0xff
+	if e.F[0][0] == node[0] && bytes.Equal(e.F[0], node) {
+		t.Fatal("a field was copied")
+	}
+	if err := newDomainV2("acme").verify(e); err == nil {
+		t.Fatal("a changed byte still verifies")
+	}
+}
+
+func TestV2Malformed(t *testing.T) {
+	f := newV2(t)
+	raw := f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("p1"), []byte("Ada")}})
+	if _, err := ParseV2(raw); err != nil {
+		t.Fatal(err)
+	}
+	for n := range raw {
+		if _, err := ParseV2(raw[:n]); err == nil {
+			t.Fatalf("a %d-byte prefix parsed", n)
+		}
+	}
+	mut := func(name string, fn func(b []byte) []byte) {
+		t.Helper()
+		if _, err := ParseV2(fn(bytes.Clone(raw))); err == nil {
+			t.Errorf("%s parsed", name)
+		}
+	}
+	mut("trailing byte", func(b []byte) []byte { return append(b, 0) })
+	mut("version 1", func(b []byte) []byte { b[0] = 1; return b })
+	mut("reserved flag", func(b []byte) []byte { b[2] = 2; return b })
+	mut("four fields", func(b []byte) []byte { b[67] = 4; return b })
+	mut("field past the end", func(b []byte) []byte { b[hdrLen], b[hdrLen+1] = 0xff, 0xff; return b })
+	mut("oversize", func(b []byte) []byte { return append(b, make([]byte, maxEntry)...) })
+	mut("unknown key type", func(b []byte) []byte { b[len(b)-sigLen-66] = 9; return b })
+	if _, err := ParseV2(nil); err == nil {
+		t.Fatal("nil parsed")
+	}
+}
+
+// Flipping any byte of an entry, in any bit, must stop it from verifying: the signature
+// covers the exact bytes on the wire.
+func TestV2SignatureCoversEveryByte(t *testing.T) {
+	f := newV2(t)
+	for _, raw := range [][]byte{
+		f.log.raws[0], // ed25519 signer
+		f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("p1"), []byte("Ada")}}), // P-256 signer
+	} {
+		dom := newDomainV2("acme")
+		if e, err := ParseV2(raw); err != nil || dom.verify(e) != nil {
+			t.Fatalf("the original does not verify: %v", err)
+		}
+		for i := range raw {
+			for bit := byte(1); bit != 0; bit <<= 1 {
+				b := bytes.Clone(raw)
+				b[i] ^= bit
+				if e, err := ParseV2(b); err == nil && dom.verify(e) == nil {
+					t.Fatalf("flipping bit %#x of byte %d still verifies", bit, i)
+				}
+			}
+		}
+		if e, _ := ParseV2(raw); newDomainV2("other").verify(e) == nil {
+			t.Fatal("an entry verifies in another network")
+		}
+	}
+}
+
+func FuzzParseV2(f *testing.F) {
+	fx := newV2(f)
+	node := []byte(randomID(f))
+	fx.person(f, "p1", node)
+	fx.add(f, fx.admin, Draft{Kind: KindRevokeNode, F: [][]byte{node, make([]byte, 32)}})
+	for _, r := range fx.log.raws {
+		f.Add(r)
+	}
+	dom := newDomainV2("acme")
+	f.Fuzz(func(t *testing.T, b []byte) {
+		e, err := ParseV2(b)
+		if err != nil {
+			return
+		}
+		// Whatever parses is a view inside b, whose fields and signature are bounded.
+		if len(b) > maxEntry || e.N > maxFields || len(e.Sig) != sigLen || !validKey(e.Signer) {
+			t.Fatalf("parsed an out-of-bounds entry: %d bytes", len(b))
+		}
+		for i := 0; i < e.N; i++ {
+			if len(e.F[i]) > maxField {
+				t.Fatal("field too long")
+			}
+		}
+		_ = dom.verify(e)
+		// A fresh log must refuse it or take it, never panic.
+		l := NewLogV2("acme", nil)
+		_, _ = l.Append(b)
+	})
+}
