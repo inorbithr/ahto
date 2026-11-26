@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
@@ -354,3 +355,28 @@ func TestSaveConcurrent(t *testing.T) {
 	}
 }
 
+// TestOwnership: what Add returns and the methods table a log is given are the caller's;
+// changing them changes nothing in the log. A signer seal cannot sign with is refused,
+// not sealed unsigned.
+func TestOwnership(t *testing.T) {
+	f, id, _ := admitted(t)
+	raw := f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("p2"), []byte("Bo")}})
+	clear(raw)
+	path := filepath.Join(t.TempDir(), "log.v2")
+	if err := f.log.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	methods := maps.Clone(testMethods)
+	l, err := LoadLogV2(path, "acme", nil, methods)
+	if err != nil {
+		t.Fatalf("the log kept the bytes Add returned: %v", err)
+	}
+	methods["read"] = roleAdmin
+	if !l.Authorize(id, "read") {
+		t.Fatal("the log shares the caller's methods table")
+	}
+	type opaque struct{ crypto.Signer }
+	if _, err := f.log.Add(opaque{f.admin}, Draft{Kind: KindPerson, F: [][]byte{[]byte("p3"), []byte("Cy")}}); err == nil {
+		t.Fatal("seal accepted a signer it cannot sign with")
+	}
+}

@@ -266,6 +266,8 @@ func (d *domainV2) seal(k crypto.Signer, index uint64, prev [32]byte, dr Draft) 
 		r.FillBytes(sig[:32])
 		s.FillBytes(sig[32:])
 		b = append(b, sig[:]...)
+	default:
+		return nil, errors.New("p2p: seal signs with an ed25519 or P-256 private key only")
 	}
 	return b, nil
 }

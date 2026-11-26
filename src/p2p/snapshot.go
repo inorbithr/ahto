@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"runtime"
 	"sync"
@@ -293,7 +294,7 @@ type LogV2 struct {
 // nil to take the first genesis's; methods names the roles each method needs and is never
 // changed after.
 func NewLogV2(network string, ca []byte, methods map[string]RoleSet) *LogV2 {
-	return &LogV2{methods: methods, network: network, dom: newDomainV2(network), st: state{
+	return &LogV2{methods: maps.Clone(methods), network: network, dom: newDomainV2(network), st: state{
 		ca: ca, admins: map[string][]uint64{}, who: map[string]*principal{}, peers: map[peer.ID]*binding{},
 		creds: map[string]*binding{}, idle: map[string]uint64{},
 	}}
@@ -384,7 +385,7 @@ func (l *LogV2) Add(key crypto.Signer, d Draft) ([]byte, error) {
 		return nil, err
 	}
 	_, err = l.append(raw)
-	return raw, err
+	return bytes.Clone(raw), err
 }
 
 // LoadLogV2 reads a log file of u32-length-framed entries and checks every one. The
