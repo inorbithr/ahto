@@ -36,7 +36,7 @@ function Method({ m, className }: { m: Operation["method"]; className?: string }
 }
 
 /** A Markdown code fence around `text`, longer than any run of backquotes inside it. */
-const fenced = (lang: string, text: string) => {
+export const fenced = (lang: string, text: string) => {
   const run = Math.max(2, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
   const f = "`".repeat(run + 1);
   return `${f}${lang}\n${text}\n${f}`;
@@ -55,6 +55,25 @@ function sampleBase(info: Info | undefined): { base: string; rpc: string | null 
   const surface = info?.surfaces.find((s) => s.name === "jsonrpc")?.path;
   const base = info?.local && info.listen ? `${info.tls ? "https" : "http"}://${info.listen.replace(/^:/, "127.0.0.1:")}` : location.origin + API;
   return { base, rpc: surface ? base + surface : null };
+}
+
+/** The request as code: curl, fetch, Go and, when the gateway serves it, JSON-RPC. The explorer and a function's
+ *  Try it (views/functions.tsx) both show it. */
+export function RequestCode({ op, values, body }: { op: Operation; values: Values; body: unknown }) {
+  const info = useNotifications().gateway.data?.info;
+  const [lang, setLang] = useState("curl");
+  const { base, rpc } = sampleBase(info);
+  const code = samples(op, values, body, base, rpc ?? `${base}/rpc`).filter((s) => rpc || s.label !== "JSON-RPC");
+  const shown = code.find((c) => c.label === lang) ?? code[0]!;
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <div className="flex items-center justify-between gap-2">
+        <Seg label="The request as code" value={shown.label} options={code.map((c) => [c.label, c.label])} onChange={setLang} />
+      </div>
+      <Markdown text={fenced(shown.lang, shown.code)} front="hide" className="[&_pre]:max-h-80" />
+      {info && !info.local ? <p className="text-muted-foreground text-[12px]">The samples call this site's gateway at {base}.</p> : null}
+    </div>
+  );
 }
 
 // ── The index ────────────────────────────────────────────────────────────────
@@ -140,7 +159,6 @@ export function ApiOperation({ op }: { op: Operation }) {
   const [values, setValues] = useState<Values>({});
   const [text, setText] = useState(start);
   const [answer, setAnswer] = useState<Answer | null>(null);
-  const [lang, setLang] = useState("curl");
   const ctl = useRef<AbortController | null>(null);
   useEffect(() => () => ctl.current?.abort(), []);
 
@@ -156,10 +174,6 @@ export function ApiOperation({ op }: { op: Operation }) {
   const lacking = missing(op, values);
   const running = !!answer && !answer.done;
   const why = !allowed ? READ_ONLY : lacking.length ? `Fill in ${lacking.join(", ")}` : !parsed.ok ? "The body is not JSON" : "";
-
-  const { base, rpc } = sampleBase(info);
-  const code = samples(op, values, body, base, rpc ?? `${base}/rpc`).filter((s) => rpc || s.label !== "JSON-RPC");
-  const shown = code.find((c) => c.label === lang) ?? code[0];
 
   async function send() {
     if (why || running) return;
@@ -303,13 +317,7 @@ export function ApiOperation({ op }: { op: Operation }) {
         </div>
 
         <div className="flex min-w-0 flex-col gap-5 lg:sticky lg:top-6 lg:self-start">
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <Seg label="The request as code" value={shown.label} options={code.map((c) => [c.label, c.label])} onChange={setLang} />
-            </div>
-            <Markdown text={fenced(shown.lang, shown.code)} front="hide" className="[&_pre]:max-h-80" />
-            {info && !info.local ? <p className="text-muted-foreground text-[12px]">The samples call this site's gateway at {base}.</p> : null}
-          </div>
+          <RequestCode op={op} values={values} body={body} />
 
           <div className="flex flex-wrap items-center gap-2">
             <ReadOnly off={!allowed}>
