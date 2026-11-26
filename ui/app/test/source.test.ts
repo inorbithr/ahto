@@ -194,13 +194,14 @@ test("history: the root is asked as '.', a page by its token, a page with commit
 
 test("fileRows reads ListFileStats when served and walks GetTree when the route is not there; runQuery gives rows as JSON", async () => {
   const notServed = () => new Response(JSON.stringify({ code: "not_found", message: "no route matches the path" }), { status: 404 });
-  // StreamFileStats is asked first, over SSE here (test/file-stats-stream.test.ts covers it served); this lake has not got it.
+  // The Arrow stats and then StreamFileStats are asked first, over SSE here (test/file-stats-stream.test.ts covers both
+  // served); this lake has neither.
   const socket = (globalThis as { WebSocket?: unknown }).WebSocket;
   (globalThis as { WebSocket?: unknown }).WebSocket = undefined;
   const walk = globalThis.fetch;
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
-    if (url.startsWith("/api/v1/source/files/stats") || url === "/api/v1/source/query") return notServed();
+    if (url.startsWith("/api/arrow/") || url.startsWith("/api/v1/source/files/stats") || url === "/api/v1/source/query") return notServed();
     return walk(input, init);
   }) as typeof fetch;
   const walked = await fileRows(REPO, C, "hello");
@@ -215,7 +216,7 @@ test("fileRows reads ListFileStats when served and walks GetTree when the route 
   clearSourceCache();
   globalThis.fetch = (async (input: string | URL | Request) => {
     const url = String(input);
-    if (url.startsWith("/api/v1/source/files/stats/stream")) return notServed();
+    if (url.startsWith("/api/arrow/") || url.startsWith("/api/v1/source/files/stats/stream")) return notServed();
     const body = url.startsWith("/api/v1/source/files/stats")
       ? { files: [{ path: "hello/go.mod", kind: "file", size: "44", lines: "4", language: "Go Module", commits: "2", authors: "1", last_time: "2026-11-20T10:00:00Z" }], total: "3" }
       : { columns: ["n", "who"], rows: [[3, "Gopher"], [null, { a: 1 }]], truncated: true };

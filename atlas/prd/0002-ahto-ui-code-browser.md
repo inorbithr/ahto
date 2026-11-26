@@ -3637,3 +3637,17 @@ move into Settings.
     - Headless Chrome on :8095 against the demo API, `src` and `src/api`:
       - at 1440 and 390 px, dark and light: one column, no horizontal scroll, and no emails;
       - at 2200 px: the README stands beside the list, with its links rendered.
+- 2026-11-26, chunk 69 (owner: "loading sql designer is slow slow and as well loading the city if you look with kernel go … they are slow slow"). Study 0016 has the measurements.
+  - **Shell.** `app.tsx` reads only `useRepos()` (lake.tsx, one shared ListRepositories) to decide whether the lake is empty. It no longer loads every repository's totals before a page can start.
+  - **Arrow file stats.** `api.ts` `callBytes()` streams a binary answer; an answer of another content type counts as unserved.
+    - `source.ts` `arrowFileStats()` reads `GET /api/arrow/v1/<repo>/stats?commit=&path=` through `ArrowStreamReader`, and `arrowStatRows()` turns its batches into the same rows as ListFileStats (`last_time` in Unix seconds).
+    - `fileRows` asks Arrow first, then the WebSocket stream, then ListFileStats, then the walk. An unserved Arrow is not asked again within `SEARCH_RETRY_MS`; a stream cut before its end marker rejects and is not cached.
+  - **City layout.** `layoutCity` groups and takes the maximum in loops, not spreads of 97,398 values. The Districts columns are wide enough for Linux's drivers (38,199 files, 26,838,880 lines) and the name truncates instead.
+  - **Repository switch.** `workbench.tsx` keys the resolved commit by repository and ref, so the lenses no longer ask the new repository for the old commit while it resolves.
+  - **Asked of the engine.** Compress `/arrow/v1/` answers; Cloudflare passes them uncompressed (Linux 14.65 MB, about 3.0 MB gzipped).
+  - **Tested.**
+    - tsc 0; 259/259 UI tests, 3 new in test/file-stats-stream.test.ts against a real Arrow answer (fixtures `file-stats-lib-time.arrow` and `.json`): the same rows as ListFileStats read in 7-byte pieces, a cut stream rejected and not kept, and an HTML fallback counted as unserved.
+    - Headless Chrome on :8095 against the demo API:
+      - Linux Query: 45 → 20 requests; schema back at 0.91 s (was asked only at 2.1 s).
+      - Linux City: 23.7 MB of JSON in 4.7 s and 1.7 s of script → 14.66 MB of Arrow and 0.4 s of script; 97,398 buildings drawn, District counts readable.
+      - Linux → Go switch in the same page: no 404s (about 6 before); the Go Query renders.

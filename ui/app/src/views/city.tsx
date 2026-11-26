@@ -57,9 +57,14 @@ function layoutCity(
     const rest = base ? f.path.slice(base.length + 1) : f.path;
     const cut = rest.indexOf("/");
     const key = cut < 0 ? "\u0000loose" : rest.slice(0, cut);
-    by.set(key, [...(by.get(key) ?? []), f]);
+    // Linear on a big tree: copying the district's list for every file was quadratic (97k files on Linux).
+    const into = by.get(key);
+    if (into) into.push(f);
+    else by.set(key, [f]);
   }
-  const max = Math.max(1, ...files.map(value));
+  // A loop, not Math.max(...files): spreading 97k arguments can overflow the call stack.
+  let max = 1;
+  for (const f of files) max = Math.max(max, value(f));
   const districts: District[] = [];
   const buildings: Building[] = [];
   const loose = by.get("\u0000loose") ?? [];
@@ -264,8 +269,14 @@ export default function City({ here }: { here: At }) {
     [shown, here.path, h],
   );
   const lastRange = useMemo(() => {
-    const t = (files ?? []).map((f) => f.last ?? 0).filter(Boolean);
-    return t.length ? { min: Math.min(...t), max: Math.max(...t) } : null;
+    let min = Infinity;
+    let max = -Infinity;
+    for (const f of files ?? []) {
+      if (!f.last) continue;
+      if (f.last < min) min = f.last;
+      if (f.last > max) max = f.last;
+    }
+    return max >= min ? { min, max } : null;
   }, [files]);
   const owners = useMemo(() => {
     const by = new Map<string, { files: number; lines: number }>();
@@ -700,10 +711,11 @@ export default function City({ here }: { here: At }) {
                 >
                   <span className="size-2 shrink-0 rounded-[2px] bg-[var(--tone-blue)]" />
                   <span className="min-w-0 flex-1 truncate font-mono">{d.name}</span>
-                  <span className="text-muted-foreground w-8 text-right font-mono text-[11px] tabular-nums">
+                  {/* Wide enough for Linux's drivers (38,199 files, 26,838,880 lines); the name truncates instead. */}
+                  <span className="text-muted-foreground w-11 shrink-0 text-right font-mono text-[11px] tabular-nums">
                     {num(d.files)}
                   </span>
-                  <span className="text-muted-foreground w-12 text-right font-mono text-[11px] tabular-nums">
+                  <span className="text-muted-foreground w-[4.5rem] shrink-0 text-right font-mono text-[11px] tabular-nums">
                     {num(d.lines)}
                   </span>
                 </a>

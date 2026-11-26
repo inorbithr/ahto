@@ -46,6 +46,25 @@ export async function callText(path: string, init?: RequestInit): Promise<string
   return (await send(path, init)).text();
 }
 
+/** A binary body of media type `type` (an Arrow stream under /arrow/v1/), handed to `chunk` as it arrives, so
+ *  the caller reads it while the rest downloads. Fails the same way as `call`; an answer of another type (a
+ *  host that does not serve the route, such as a page's fallback) fails as unserved. */
+export async function callBytes(path: string, type: string, chunk: (b: Uint8Array) => void, init?: RequestInit): Promise<void> {
+  const res = await send(path, { ...init, headers: { accept: type, ...init?.headers } });
+  const got = res.headers.get("content-type") ?? "";
+  if (!got.startsWith(type)) {
+    await res.body?.cancel();
+    throw new ApiError(`no route matches ${path}: the answer is ${got || "untyped"}, not ${type}`, 404, "not_found");
+  }
+  if (!res.body) return chunk(new Uint8Array(await res.arrayBuffer()));
+  const r = res.body.getReader();
+  for (;;) {
+    const { done, value } = await r.read();
+    if (done) return;
+    chunk(value);
+  }
+}
+
 /** A failed call: the server's line as the message, with the HTTP status and the gateway's stable `code`
  *  (already_exists, not_found, invalid_argument, permission_denied …) when the body carried one. */
 export class ApiError extends Error {
