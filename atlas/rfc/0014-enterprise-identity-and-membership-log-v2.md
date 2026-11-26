@@ -653,7 +653,7 @@ On branch `raft-c3`, stacked on chunk c2 (992f7ab). Five commits built it:
   - A different body for the same epoch is saved as `epoch-<n>.conflict-<hash prefix>`
     and refused with `ErrConflict`, also after a restart. The lock file and the conflict
     files together are the proof.
-  - There is no co-sign RPC yet. A guardian is `Sign` plus the verify path.
+  - Chunk c4 (below) serves `Sign` to the group's voters over libp2p.
 
 Tests, all on real libp2p hosts as in c2, all pass with `-count=3` and `-race -count=2`:
 - k of n verifies. Refused: k − 1 signatures, a forged signature, a duplicate signer, a
@@ -686,8 +686,6 @@ time is noisy.
 
 Known costs and risks, accepted:
 - At epoch 0 the bootstrap voters hold leases with no not_after.
-- Only the voter set follows the certificate. Raft's own configuration (`AddVoter`,
-  `RemoveServer`) is not changed when the group changes.
 - A certificate must fit a log field (1024 bytes): 22 group keys with 4 guardian
   signatures, 24 with 3.
 - `Group.Add` signs and then applies. Two proposals at once can meet a moved head; the
@@ -696,13 +694,10 @@ Known costs and risks, accepted:
 - The answer's epoch and seq are not read in one atomic step. A race costs a retry.
 - A differing `KindEpoch` entry at the same position is reported as `ErrBadEntry`, not
   `ErrFork`.
-- A certificate's not_after is checked against the entry's time, which its proposer
-  picks without a bound. A backdated entry can commit an expired certificate. Not fixed in
-  c3: the apply needs a bound on entry time against the previous entry and the leader.
-- `Cert.Next` stamps `now` into the body, so a retried renewal is a new body, and
-  guardians that locked different bodies split under a lock that never ends. Planned: the
-  proposer persists one body per epoch and resends it; a lock gives way to a higher
-  installed epoch or expires.
+
+Three risks of this list were fixed in chunk c4: raft's configuration now follows the
+certificate, an entry's time is bounded, and a renewal body is a function of the current
+certificate.
 
 ### Review fixes (2026-11-26)
 
@@ -744,10 +739,97 @@ the `p2p` and the `authority` test packages, which cannot share test code; `test
 `certBody`, and the inline signing in the `authority` test `cert` beside `cosign`, for
 the same reason.
 
+### Built: chunk c4 (2026-11-26)
+
+Four commits on top of c3:
+- "fix(p2p): a renewal body is a function of the current certificate" (09e7816).
+  `Cert.Next(t)` is the next epoch, the same network and keys, ending t (24 h when 0) after
+  the current not_after. It reads no clock, so a retried renewal is the same bytes and a
+  guardian that locked them signs again. The c3 plan to persist one body per epoch is not
+  needed. A group change is a new body through `NewCert` with the new keys.
+- "fix(p2p): an entry's time is no earlier than the previous entry's" (b58d17c). The log
+  refuses an entry dated before the last taken one, so a backdated entry can no longer
+  commit a certificate that expired before the log's time. `Group.Add` refuses a time past
+  now + ε; the apply cannot read a clock and stay deterministic, so only the proposer
+  checks the upper bound. `Seal` dates an entry max(now, last), so one dated slightly ahead
+  does not block the next.
+- "feat(authority): guardians co-sign a renewal over libp2p" (3c95b49).
+  `src/p2p/authority/cosign.go`, protocol `/ahto/<network>/cosign`, one round per stream,
+  each message one frame:
+  - Request: `u8 version | certificate body`, at most 1025 bytes. Answer: `u8 status |
+    [64] signature` when the status is 0; statuses 1–4 are `ErrConflict`, `ErrNetwork`,
+    `ErrWindow` and `p2p.ErrCert`; 5 is a guardian that failed.
+  - `Guardian.Serve(layer)` answers only the voters of the layer's group (`Layer.voter`,
+    the one voter check) and resets every other stream, so a non-voter learns nothing.
+    Every stream has a 5 s deadline.
+  - `Layer.Cosign(body, guardians, timeout)` asks every guardian at once under one
+    deadline, verifies each signature against the genesis key (`Snapshot.Guardians`) and
+    assembles the certificate with `SignedCert` as soon as k verify.
+  - Parsing the request and the answer is a slice of the frame (`BenchmarkCosignParse`).
+- "feat(authority): raft's configuration follows the certificate" (897e2d6). Once per
+  heartbeat timeout the leader reads raft's committed configuration and makes one change
+  toward the installed certificate's group: it adds the first key raft lacks, else removes
+  the first server the certificate does not name. Adding first keeps the quorum's size
+  during a swap. Each step reads the configuration again, so it is idempotent and resumes
+  after a failover. `Open` with no voters joins when the leader adds it instead of
+  bootstrapping. `p2p.KeyID` is the inverse of `p2p.IDKey`.
+
+Tests, on real libp2p hosts, each failing before its change:
+- `TestCertNext` and `TestRenewalKeepsLeases`: a retried renewal is the same body, and
+  every guardian that locked it signs again.
+- `TestEpochEntry`: an epoch entry dated an hour back, whose certificate expired before
+  the previous entry's time, is refused. `TestGroupAddCert`: an entry past now + ε is
+  refused, and one dated a minute ahead does not block the next.
+- `TestCosign`: the leader of a 5-voter group collects 3 of 4 signatures with one
+  guardian's node killed, a retry is signed again, the certificate verifies and installs;
+  a second body for the same epoch comes back as `ErrConflict` through the RPC; the same
+  client code on a node outside the voter set gets its stream reset and no signature
+  (with the voter check removed it gets one).
+- `TestCertConfig`: a 3-node group renewed to a certificate that drops one voter and adds a
+  new node ends with raft's configuration equal to the certificate's group.
+
+Benchmarks, Apple M4 Pro, 3 runs each, before (c3 review fixes) and after:
+
+| Benchmark | Before | After | Memory | Allocations |
+|---|---|---|---|---|
+| `BenchmarkVerifyCert` | 80.9 µs/op | 81.2–81.6 µs/op | 0 B/op | 0/op |
+| `BenchmarkCertHolds` | 2.90 ns/op | 2.93–2.95 ns/op | 0 B/op | 0/op |
+| `BenchmarkVoter` | 6.1 ns/op | 6.5–7.2 ns/op | 0 B/op | 0/op |
+| `BenchmarkLeased` | 72 ns/op | 77–123 ns/op | 0 B/op | 0/op |
+| `BenchmarkCosignParse` (new) | | 1.8–2.6 ns/op | 0 B/op | 0/op |
+
+`Voter` and `Leased` run beside a live group; their spread is that group's background
+work, not the check.
+
+Known costs and risks, accepted:
+- A certificate that expired before it was renewed cannot be renewed with `Next`: the
+  body would end in the past. Recovery is a new body through `NewCert` signed by k
+  guardians, which is the same act as a group change.
+- An entry dated ahead within ε moves the log's time forward; every later entry carries at
+  least that time.
+- libp2p refuses a stream to its own host, so a guardian on the proposer's own node is not
+  asked; the proposer needs k guardians on other nodes. Signing in process is a later
+  change.
+- A guardian serves only on a node that runs the group's layer, because it checks voters
+  against the log. A guardian on a phone or a node outside the group needs the log
+  replicated to it or a voter list pushed to it.
+- The leader reconciles one change per heartbeat timeout; a swap of m keys takes about
+  2m timeouts. Adding a node that cannot be reached to a group of one or two stalls the
+  change until raft steps the leader down.
+- Nothing yet calls `Cosign` on a schedule: the leader does not renew on its own before
+  not_after.
+- An `epoch-<n>` lock stays on the guardian's disk after epoch n + 1 installs. It is
+  harmless: every epoch has its own file, and a guardian signs only epochs it is asked.
+
+Duplicates: none new. Left as in c3: `testGuardians` in both test packages, `testBody`
+and `certBody`, and the inline signing in the `authority` test `cert` beside the guardian.
+The test cluster's per-member start is now one `member.open`, shared with the joining
+node.
+
 Next chunk:
-- The guardian co-sign RPC.
+- The leader renews before not_after on its own: `Next`, `Cosign`, `Group.Add`.
+- A guardian in the proposer's process, and guardians outside the group.
 - The `serve_last_verified` outage policy and authority status in `WatchStatus`.
-- Raft configuration changes that follow the certificate.
 
 ## Risks
 
