@@ -9,6 +9,10 @@
       ":(exclude).claude",
       ":(exclude).github",
       ":(exclude)ci",
+      ":(exclude).gitignore",
+      ":(exclude).gitleaks.toml",
+      ":(exclude).dockerignore",
+      ":(exclude).env.example",
       ":(exclude,glob)*.md"
     ],
     "proto": ["proto", "src/pb", "mise.toml", "mise.lock"]

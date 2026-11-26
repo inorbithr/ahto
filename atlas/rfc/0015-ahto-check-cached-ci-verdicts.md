@@ -83,6 +83,15 @@ passed `-count=1` and `-shuffle=on`, which turn Go's test cache off.
   - gitleaks flagged the verdict files themselves, because a verdict's `key` field is a
     SHA-256. `.gitleaks.toml` now skips the gitignored `.cache/`.
 
+**On GitHub (2026-11-26):**
+
+- **First run (1aaf049):** 0 cached, 16 passed, `ahto check run` 7 min 5 s, 12 min 14 s in
+  all, slower than before because nothing was cached yet.
+- **A docs-only commit (0a2e905):** 3 cached, 13 passed, 7 min 23 s in all. 13 checks reran
+  because the commit also changed `.gitignore`, which was an input of `@go`. `@go` now leaves
+  out the root `.gitignore`, `.gitleaks.toml`, `.dockerignore` and `.env.example`: no Go
+  check reads them (the secrets check, whose input is `.`, still covers them).
+
 **The CI image, built locally on arm64:**
 
 - **Size:** 9.43 GB unpacked, 1.93 GB compressed. Inside it: Go's build cache 3.7 GB,
