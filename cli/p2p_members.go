@@ -248,7 +248,7 @@ func p2pShowNetwork(ctx context.Context, cmd *ucli.Command) error {
 
 // p2pPublish starts a client node with this machine's node key for the network and
 // trades the log with each target. A target lets the publisher in when the publisher is
-// a live member of its log or on its peer list.
+// a live member of its log (on a members network the peer list lets nobody in).
 func p2pPublish(ctx context.Context, cmd *ucli.Command) error {
 	s, n, err := p2pNetwork(ctx, cmd)
 	if err != nil {

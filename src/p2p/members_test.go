@@ -297,3 +297,38 @@ func TestCAStringRoundTrip(t *testing.T) {
 		t.Fatalf("round trip gave %q", FormatCA(pub))
 	}
 }
+
+// With a membership log the log alone decides: a peers entry says where to dial, it does
+// not let anyone in. Without a log the peers list is the allow list.
+func TestPolicyLogDecides(t *testing.T) {
+	key, _, l := testCA(t)
+	live, revoked, unlisted := keyFor(t, testSettings(t, ModeClient)), keyFor(t, testSettings(t, ModeClient)), keyFor(t, testSettings(t, ModeClient))
+	admit(t, l, key, live, "live")
+	admit(t, l, key, revoked, "revoked")
+	if _, err := l.Add(key, Entry{Action: ActRevoke, Peer: revoked.String()}); err != nil {
+		t.Fatal(err)
+	}
+	n := Network{ID: "acme", Peers: []Peer{{ID: live.String()}, {ID: revoked.String()}}}
+	self := keyFor(t, testSettings(t, ModeClient))
+
+	p := NewPolicy(self, n, l)
+	if !p.Allowed(live) || p.Allowed(revoked) {
+		t.Errorf("live %v, revoked %v; want true, false", p.Allowed(live), p.Allowed(revoked))
+	}
+	if p.Allowed(unlisted) {
+		t.Error("a peer the log does not name got in")
+	}
+	n.Peers = nil
+	if !NewPolicy(self, n, l).Allowed(live) {
+		t.Error("a live member needs no peers entry")
+	}
+	off := Network{ID: "acme", Peers: []Peer{{ID: live.String(), Enabled: off()}}}
+	if NewPolicy(self, off, l).Allowed(live) {
+		t.Error("a disabled peer got in")
+	}
+
+	n.Peers = []Peer{{ID: revoked.String()}}
+	if !NewPolicy(self, n, nil).Allowed(revoked) {
+		t.Error("without a log the peers list is the allow list")
+	}
+}

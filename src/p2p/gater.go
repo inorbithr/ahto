@@ -8,6 +8,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	ma "github.com/multiformats/go-multiaddr"
+	"github.com/rs/zerolog/log"
 )
 
 // Policy says which peers may connect to a node. It is built from one network's
@@ -31,6 +32,7 @@ func NewPolicy(self peer.ID, n Network, l *Log) *Policy {
 		disabled:  map[peer.ID]string{},
 		bootstrap: map[peer.ID]bool{},
 	}
+	var stale []string
 	for _, e := range n.Peers {
 		id, err := peer.Decode(e.ID)
 		if err != nil {
@@ -38,6 +40,9 @@ func NewPolicy(self peer.ID, n Network, l *Log) *Policy {
 		}
 		if e.On() {
 			p.enabled[id] = e.Name
+			if l != nil && !p.member(id) {
+				stale = append(stale, e.ID)
+			}
 		} else {
 			p.disabled[id] = e.Name
 		}
@@ -47,13 +52,23 @@ func NewPolicy(self peer.ID, n Network, l *Log) *Policy {
 			p.bootstrap[ai.ID] = true
 		}
 	}
+	if len(stale) > 0 {
+		log.Warn().Str("network", n.ID).Strs("peers", stale).Msg("p2p: listed peers are not live members of the log and are refused; the log decides")
+	}
 	return p
 }
 
-// Allowed reports whether peer id may connect, in this order: the peer list disables it,
-// no; the list enables it, yes; the membership log names it, yes while it is live (a
-// revoked or expired member is out even when it is a pinned bootstrap peer); a pinned
-// bootstrap peer, yes. Anyone else, no.
+// member reports whether the membership log names id as a live member.
+func (p *Policy) member(id peer.ID) bool {
+	m, ok := p.log.Member(id)
+	return ok && m.Live(time.Now())
+}
+
+// Allowed reports whether peer id may connect. The peer list disables it: no. On a
+// network with a membership log, the log alone decides (a peers entry only says where
+// to dial): a live member, yes; a revoked or expired one, no; a name the log does not
+// hold, yes only for a pinned bootstrap peer. Without a log the peer list is the allow
+// list: enabled, yes; a pinned bootstrap peer, yes; anyone else, no.
 func (p *Policy) Allowed(id peer.ID) bool {
 	if id == p.self {
 		return true
@@ -61,13 +76,12 @@ func (p *Policy) Allowed(id peer.ID) bool {
 	if _, off := p.disabled[id]; off {
 		return false
 	}
-	if _, on := p.enabled[id]; on {
-		return true
-	}
 	if p.log != nil {
 		if m, ok := p.log.Member(id); ok {
 			return m.Live(time.Now())
 		}
+	} else if _, on := p.enabled[id]; on {
+		return true
 	}
 	return p.bootstrap[id]
 }

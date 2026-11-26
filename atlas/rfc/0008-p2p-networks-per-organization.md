@@ -233,8 +233,10 @@ Each network in a node's config has its own peer list, and an `admission` mode:
 - `admission: list`: only peers enabled in the node's `peers` list, plus its pinned
   bootstrap peers, may connect. The CA log is not needed. This is a fully closed network that
   nobody joins unless the config names them. It is the default when `ca` is empty.
-- `admission: members`: peers enabled in `peers`, plus live members of the CA log. The
-  default when `ca` is set.
+- `admission: members`: the CA log alone decides (changed 2026-11-26): live members of the
+  log are let in, and a `peers` entry only says where to dial. A listed peer that is not
+  live in the log, revoked or never admitted, is refused, with one warning at load. Pinned
+  bootstrap peers still connect, so a node can fetch the log. The default when `ca` is set.
 - A peer with `enabled: false` is refused and its open connections are closed, in both
   modes, even when the CA admitted it and even when it is a bootstrap peer. A node can thus
   shut out one peer without waiting for the CA to revoke it.
@@ -588,7 +590,8 @@ Decided:
 
 - The CA key stays where `ca init` ran. Nodes hold only the `ca:` public key in their config.
 - The first time, the bootstrap node must already let the publisher in: copy the log file
-  to it, or put the admin node in its peer list. After that, any live member can publish.
+  to it, or pin the admin node as its bootstrap peer (a `peers` entry no longer lets it in
+  on a members network, 2026-11-26). After that, any live member can publish.
 - A node that has only the CA and its bootstrap pins fetches the log from them and writes it
   to its own `p2p.dir`, so it can admit others after a restart without the bootstrap.
 - `admission: members` with a `ca` now validates; without a `ca` it is refused with the hint

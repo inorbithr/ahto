@@ -27,8 +27,9 @@ const (
 	// AdmitList lets in only the peers enabled in the node's peer list and its pinned
 	// bootstrap peers.
 	AdmitList = "list"
-	// AdmitMembers also lets in live members of the organization's membership log, which
-	// the network's CA signs (members.go).
+	// AdmitMembers lets in the live members of the organization's membership log, which
+	// the network's CA signs (members.go), and its pinned bootstrap peers; the peer list
+	// then only names where to dial and who is disabled.
 	AdmitMembers = "members"
 )
 
@@ -96,7 +97,8 @@ type Network struct {
 	// Bootstrap are the peers dialed first, each a multiaddress ending in /p2p/<peer id>.
 	// They may connect unless the peer list disables them.
 	Bootstrap []string `yaml:"bootstrap"`
-	// Peers is this node's own list of who may connect. Reloaded on SIGHUP.
+	// Peers is this node's own list of who may connect, on a list network; on a members
+	// network the log decides and a peer here is only disabled or named. Reloaded on SIGHUP.
 	Peers []Peer `yaml:"peers"`
 }
 
