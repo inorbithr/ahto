@@ -617,3 +617,11 @@ The runs panel polled ListRuns. `WatchRuns` streams the runs instead: `reset` an
 ListRuns lists, then each run as it is recorded, all runs again with `reset` after a
 replace, and NOT_FOUND when the function is removed. It is declared before GetRun because
 the first matching route wins. Details and tests are in RFC 0005, "The last three streams".
+
+## Close waits for compiles (fixed 2026-11-26)
+
+- **Found.** CI run 45802232597 on 575c082 (2026-11-26) failed in `src/source` TestFunctions, in `test:plain` (`-race`). The first `POST /v1/functions` answered 504 after the gateway's 30 s default for one unary call: compiling the Go-built `todo_count` module with `-race` on a busy runner took longer. The test then failed, its cleanup closed the function runtime, and the Add still compiling on the server panicked in wazero (`assignment to entry in nil map`, `engine_cache.go:94`). Closing the shared compilation cache closes the engine under a running compile.
+- **Decided.** `Runtime.Close` marks the runtime closed, waits for the compiles that are running, then closes the runtimes and the cache. `Compile` after `Close` returns `ErrClosed`. A second `Close` does nothing. The 30 s product default stays. Only the source test gives the function service 5 minutes.
+- **Built.** `src/function/function.go` (`closed`, `compiling`, `ErrClosed`). Test `TestCloseDuringCompile` closes the runtime under four compiles. `src/source/function_test.go` sets `local.Timeout`.
+- **Proof.** `go test -race -tags= ./src/function/... ./src/source/...` passes. The tagged function tests pass. golangci-lint 2.15.0 reports 0 issues.
+- **Not done.** An Add of a large module on a slow server can still pass 30 s. If that happens in use, the function service should get its own `Timeout` in `Local()`.

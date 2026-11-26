@@ -54,7 +54,14 @@ type Runtime struct {
 	// runtimes holds one wazero runtime per memory limit, the unit wazero caps memory by.
 	// They share the compilation cache, so a module compiles once.
 	runtimes map[uint32]wazero.Runtime
+	// closed refuses new compiles; compiling counts the ones running, which Close waits
+	// for: wazero panics when its engine closes under a compile.
+	closed    bool
+	compiling sync.WaitGroup
 }
+
+// ErrClosed is the error of Compile after Close.
+var ErrClosed = errors.New("function: the runtime is closed")
 
 // New returns a Runtime. Close it when done.
 func New(opts Options) (*Runtime, error) {
@@ -71,8 +78,16 @@ func New(opts Options) (*Runtime, error) {
 	return &Runtime{opts: opts, cache: cache, runtimes: map[uint32]wazero.Runtime{}}, nil
 }
 
-// Close frees every compiled module.
+// Close waits for the compiles that are running, then frees every compiled module.
 func (r *Runtime) Close(ctx context.Context) error {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return nil
+	}
+	r.closed = true
+	r.mu.Unlock()
+	r.compiling.Wait()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var errs []error
@@ -84,10 +99,24 @@ func (r *Runtime) Close(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// runtime returns the wazero runtime for a memory limit in pages, making it once.
-func (r *Runtime) runtime(ctx context.Context, pages uint32) (wazero.Runtime, error) {
+// runtime returns the wazero runtime for a memory limit in pages, making it once, and
+// counts a compile until done is called.
+func (r *Runtime) runtime(ctx context.Context, pages uint32) (rt wazero.Runtime, done func(), err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.closed {
+		return nil, nil, ErrClosed
+	}
+	rt, err = r.runtimeLocked(ctx, pages)
+	if err != nil {
+		return nil, nil, err
+	}
+	r.compiling.Add(1)
+	return rt, r.compiling.Done, nil
+}
+
+// runtimeLocked is runtime with r.mu held.
+func (r *Runtime) runtimeLocked(ctx context.Context, pages uint32) (wazero.Runtime, error) {
 	if rt, ok := r.runtimes[pages]; ok {
 		return rt, nil
 	}
@@ -146,10 +175,11 @@ func (r *Runtime) Load(ctx context.Context, dir string) (*Function, error) {
 
 // Compile compiles a module for a checked manifest.
 func (r *Runtime) Compile(ctx context.Context, m *Manifest, module []byte) (*Function, error) {
-	rt, err := r.runtime(ctx, m.pages())
+	rt, done, err := r.runtime(ctx, m.pages())
 	if err != nil {
 		return nil, err
 	}
+	defer done()
 	compiled, err := rt.CompileModule(ctx, module)
 	if err != nil {
 		return nil, fmt.Errorf("function %s: compile: %w", m.Name, err)

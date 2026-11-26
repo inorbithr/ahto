@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -441,5 +442,38 @@ func TestBatchIPC(t *testing.T) {
 	// No input is no rows.
 	if empty, err := IPCToBatch(nil); err != nil || empty.GetRows() != 0 {
 		t.Fatalf("empty: %v %v", empty, err)
+	}
+}
+
+// Close waits for the compiles that are running and refuses new ones; wazero panicked
+// when its engine closed under a compile (CI, 2026-11-26).
+func TestCloseDuringCompile(t *testing.T) {
+	ctx := context.Background()
+	r, err := New(Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := manifest(t, probeManifest, nil)
+	mod := module(t, "./testdata/probe")
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			fn, err := r.Compile(ctx, m, mod)
+			if err == nil {
+				_ = fn.Close(ctx)
+			} else if !errors.Is(err, ErrClosed) {
+				t.Error(err)
+			}
+		})
+	}
+	if err := r.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	if _, err := r.Compile(ctx, m, mod); !errors.Is(err, ErrClosed) {
+		t.Fatalf("compile after close: %v, want ErrClosed", err)
+	}
+	if err := r.Close(ctx); err != nil {
+		t.Fatalf("second close: %v", err)
 	}
 }

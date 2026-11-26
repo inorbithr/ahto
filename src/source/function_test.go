@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -117,6 +118,9 @@ func TestFunctions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// Compiling a Go module with -race on a busy CI runner took over the 30 s default
+		// (2026-11-26).
+		local.Timeout = 5 * time.Minute
 		return []protocol.Local{local}, fns.Surfaces()
 	})
 	fns.Start(t.Context())
