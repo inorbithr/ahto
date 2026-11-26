@@ -139,31 +139,33 @@ func (s *Stream) round(ctx context.Context, verb string, ids []OID, read func(i 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	done := make(chan error, 1)
+	// The writer sets werr, then closes done.
+	var werr error
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		w := bufio.NewWriterSize(s.stdin, 1<<16)
 		for _, id := range ids {
-			if _, err := w.WriteString(verb + " " + string(id) + "\n"); err != nil {
-				done <- err
+			if _, werr = w.WriteString(verb + " " + string(id) + "\n"); werr != nil {
 				return
 			}
 		}
-		_, err := w.WriteString("flush\n")
-		if err == nil {
-			err = w.Flush()
+		if _, werr = w.WriteString("flush\n"); werr == nil {
+			werr = w.Flush()
 		}
-		done <- err
 	}()
 	for i := range ids {
 		if err := read(i); err != nil {
-			// Unblock the writer: git may have stopped reading.
+			// Unblock the writer: git may have stopped reading. The read error is the one to
+			// report; the writer's follows from it.
 			_ = s.Close()
 			<-done
 			return err
 		}
 	}
-	if err := <-done; err != nil {
-		return s.fail(fmt.Errorf("git: cat-file: writing commands: %w", err))
+	<-done
+	if werr != nil {
+		return s.fail(fmt.Errorf("git: cat-file: writing commands: %w", werr))
 	}
 	return nil
 }

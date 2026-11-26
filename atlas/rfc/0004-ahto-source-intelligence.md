@@ -3149,3 +3149,19 @@ run folder, as before. Under systemd `PrivateTmp=true` gives the service its own
 Proof: `TestEmptyViewsLatestRowsMacros` (src/query/query_test.go) checks that DuckDB's
 `temp_directory` is the engine's own folder under the system temporary folder, that two
 engines get different folders, and that Close removes it.
+
+## Cat-file writer handoff (fixed 2026-11-26)
+
+What broke: CI on main failed on every run from 2026-11-25 on one golangci-lint 2.15.0
+finding, errcheck at `src/git/catfile.go` on a bare `<-done`, where `done` was a
+`chan error` that carried the writer's error. The local `mise run ci` passed because an
+older golangci-lint (2.14.0) earlier on PATH shadowed the pinned one. Writing `_ = <-done`
+fails staticcheck S1005 instead.
+
+Decided: `round` keeps the writer goroutine, but `done` is now a `chan struct{}` that the
+writer closes after setting `werr`. On a read error the reader closes the stream, waits on
+`done` and reports the read error; otherwise it waits on `done` and reports `werr`. The
+behaviour is unchanged.
+
+Proof: the pinned golangci-lint 2.15.0 reports 0 issues; `go test -race -count=2 ./src/git/...`
+passes.
