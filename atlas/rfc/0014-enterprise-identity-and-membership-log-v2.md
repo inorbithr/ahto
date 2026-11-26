@@ -501,6 +501,105 @@ Duplicates found and left for a follow-up:
   `filelist`, `syncer/schedule`, `query/find`, `advisory/fetch` and `function/service`.
 - Raft's own `FileSnapshotStore`, which we do not use.
 
+## Built: chunk c2 (2026-11-26)
+
+On branch `raft-c2`, stacked on chunk c1 (7b8a178). Two commits: "feat(authority): Raft
+stream layer over libp2p, open to voters only" (f2ee6a6) and "feat(authority): leases on a
+suspend-aware clock" (c924e1e). Not yet reviewed. No new dependency: `golang.org/x/sys`,
+already pulled in by libp2p, moved from indirect to direct.
+
+- `src/p2p/authority/transport.go` is Raft's `StreamLayer` on libp2p, used with Raft's
+  `NetworkTransport`:
+  - It listens on `/ahto/<network>/authority/1.0.0` through libp2p's `gostream`, on the
+    node's own host, so the gater still admits the connection first.
+  - `Accept` resets the stream of any peer that is not a voter before Raft reads a byte.
+  - The voter set is a function, `Voters(ids...)` for now. The epoch certificate
+    replaces it in the next chunk without touching the layer.
+  - Raft's server IDs and addresses are the peer IDs in their text form.
+  - `Open` now takes the voters and bootstraps with them. Every voter bootstraps with the
+    same list.
+- `src/p2p/authority/lease.go` is the lease:
+  - Every L/2 (L is `LeaseTerm`, 10 s, and can be set), a voter sends `renew` with a fresh
+    16-byte nonce on `/ahto/<network>/lease/1.0.0`. It retries every L/16 after a failure.
+  - The leader runs a `Barrier`, then signs, with its Ed25519 node key, `ahto-lse`, the
+    version, the epoch, the seq, the head at that seq, the nonce and the network.
+  - The request and the answer are each one frame from `frame.go`. The answer is checked
+    as received: the fields are read in place and the signature is verified over the
+    received bytes, with nothing re-encoded.
+  - A voter takes an answer only for its own nonce, its network and epoch, and a head it
+    has itself applied at that seq. The seq must not be behind one it took before. A
+    leader that is the voter answers itself without a stream.
+  - The lease lasts until L after the nonce was sent, on the node's own clock.
+  - `Leased()` is one atomic load and a clock read, with no lock.
+  - A lease starts empty, so none survives a restart.
+- `src/p2p/authority/clock*.go` holds `Boottime`:
+  - On Linux it reads `CLOCK_BOOTTIME`. On Darwin it reads `CLOCK_MONOTONIC`, which is
+    `mach_continuous_time` and keeps counting through sleep. Go's own monotonic clock
+    stops during sleep.
+  - A failed read returns the end of time, so no lease holds.
+  - The lease takes its clock as a function, so a test can jump it.
+- `LogV2.HeadAt(n)` returns the head after the first n entries. The leader signs it, and
+  the voter compares it with its own.
+- Tests run on real libp2p hosts over TCP on loopback, with no mocks. They use L = 2 s and
+  150 ms Raft timeouts. All pass with `-count=3` and with `-race`.
+  - **Three nodes** elect a leader and commit, and every node applies the same log. A
+    group of one commits too.
+  - **Failover**: the leader is killed. For 1.5 L afterwards, every survivor keeps its
+    lease, and a new leader is up after 399 ms, within L/2 = 1 s.
+  - **Partition**: the leader is cut off from both others through the peer lists. It
+    cannot commit. The other two elect a leader and commit. L after the cut, the old
+    leader holds no lease and the other two still do.
+  - **Woken laptop**: a node's clock jumps L + 1 s. It holds no lease at once, and holds
+    one again after its next renewal.
+  - **Non-voter**: a peer the gater admits but that is not a voter gets a reset on both
+    the authority protocol and the lease protocol. A voter's stream stays open.
+  - **Forged or replayed answer**: an answer is refused if a byte is flipped, if another
+    key signed it, if it is replayed against a fresh nonce, if it names another network
+    or epoch, or if it is short. An answer the leader really signed is also refused if
+    its head is not this node's head at that seq, or if its seq is behind one already
+    taken.
+
+Benchmarks, Apple M4 Pro, 3 runs each:
+
+| Benchmark | Time | Memory | Allocations |
+|---|---|---|---|
+| `BenchmarkVerifyAnswer`: one lease answer checked | 35.2–50.1 µs/op | 0 B/op | 0/op |
+| `BenchmarkCommit3`: one entry committed by 3 voters on loopback | 11.3–12.4 ms/op | 22–34 KB/op | 287–297/op |
+| A group of one (measured once, not kept as a benchmark) | 3.76–3.82 ms/op | 2.1 KB/op | 27/op |
+
+- `VerifyAnswer` allocates nothing, the Ed25519 verify included. It runs while the
+  benchmark's own group keeps electing and renewing, so the time is noisy.
+- The commit time is mostly `fsync`. Go's `File.Sync` on Darwin is `F_FULLFSYNC`, and the
+  c1 store syncs every batch. A group of one is 3.8 ms on the same disk. The 3-voter
+  `Apply` is sequential, so it waits for the leader's sync and a follower's sync in turn.
+
+Known costs, accepted:
+- Each renewal is a `Barrier`, which is one Raft log entry. With n voters, that is n
+  entries every L/2.
+- The voter waits for its own apply by polling `HeadAt` every millisecond, for up to L/4.
+- The epoch is 0 until there are epoch certificates.
+- The lease is not yet clipped to the certificate's not_after.
+- The lease runs on its own protocol beside Raft's. That keeps Raft's transport
+  unchanged.
+- `Boottime` is defined for Linux and Darwin only, the two platforms that are built.
+
+Duplicates found and left for a follow-up:
+- `Protocol` and `LeaseProtocol` repeat the `"/ahto/" + id + ...` shape of
+  `p2p.MembersProtocol`. One helper for the protocol IDs would serve all three.
+- The test cluster setup in `transport_test.go` repeats `testSettings`, `keyFor` and
+  `start` from `src/p2p/p2p_test.go`. They live in another package's tests, so they cannot
+  be shared without an exported test helper.
+- `LogV2.Head()` is `HeadAt(Len())`.
+- From c1, still open: the temp-file writers that bypass `adapters.AtomicFile`, and Raft's
+  `FileSnapshotStore`.
+
+Next chunk:
+- Epoch certificates, the voter set taken from them, and the lease clipped to their
+  not_after.
+- The `serve_last_verified` outage policy.
+- Authority status in `WatchStatus`.
+- The failover time with Raft's default timeouts is measured in chunk e.
+
 ## Risks
 
 - The log, leases and quorums are our own security code. Keep them small, fuzz the parser,
