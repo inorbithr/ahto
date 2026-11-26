@@ -31,6 +31,9 @@ const README = "README.md";
 const SKIP = new Set(["contents", "more"]);
 /** The reference pages in reading order; any other docs/*.md follows by name. */
 const REFERENCE = ["gateway", "adapters", "development"];
+/** docs/*.md pages that belong under Start, beside the overview: the first thing a newcomer reads. */
+const START = new Set(["getting-started"]);
+const GROUP_ORDER: DocGroup[] = ["start", "guides", "reference"];
 
 /** Where a page lives in the app. */
 export const docUrl = (slug: string) => (slug ? `/docs/${slug}` : "/docs");
@@ -170,8 +173,11 @@ export function splitDocs(sources: DocSource[]): DocPage[] {
   for (const s of refs) {
     const text = s.text.trim();
     const title = text.match(/^#\s+(.+)$/m)?.[1].trim() ?? s.slug;
-    place(s.file, anchors(text), { slug: s.slug, title: plain(title), group: "reference", text, source: s.file });
+    const group: DocGroup = START.has(s.slug) ? "start" : "reference";
+    place(s.file, anchors(text), { slug: s.slug, title: plain(title), group, text, source: s.file });
   }
+  // Pages read in the sidebar's order (start, guides, reference), so a page's previous and next match it.
+  drafts.sort((a, b) => GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group));
 
   const slugs = new Set<string>();
   for (const d of drafts) {
