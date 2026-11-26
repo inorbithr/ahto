@@ -12,6 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	basev1 "github.com/0x19/ahto/src/pb/ahto/base/v1"
 )
 
@@ -34,7 +37,12 @@ const updateInstall = "git pull && mise run build"
 var commitPattern = regexp.MustCompile(`(?:^|-g|-\d{14}-)([0-9a-f]{7,40})$`)
 
 // CheckUpdate says whether the default branch on GitHub is ahead of the running build.
+// Public mode refuses it: any visitor could make the server call GitHub, and the answer
+// is about the server's build, which is not the visitor's to update.
 func (s *Service) CheckUpdate(ctx context.Context, req *basev1.CheckUpdateRequest) (*basev1.CheckUpdateResponse, error) {
+	if s.Public {
+		return nil, status.Error(codes.PermissionDenied, "public mode does not check for updates")
+	}
 	s.update.Lock()
 	defer s.update.Unlock()
 	now := s.clock()

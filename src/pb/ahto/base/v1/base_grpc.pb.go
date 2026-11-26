@@ -47,7 +47,8 @@ type BaseServiceClient interface {
 	// Says whether a newer ahto is published: the latest commit of the default branch on
 	// GitHub against the commit the running build was made from. It asks GitHub at most once
 	// an hour and answers from that until then. Without network, or while the repository is
-	// not public, it answers the error, not a failure.
+	// not public, it answers the error, not a failure. A gateway in public mode refuses it
+	// (PERMISSION_DENIED), so a visitor cannot make the server call GitHub.
 	CheckUpdate(ctx context.Context, in *CheckUpdateRequest, opts ...grpc.CallOption) (*CheckUpdateResponse, error)
 	// Streams the status of the gateway: first GetInfo and ListServices as one message,
 	// then the whole status again each time it changes, such as a backend that gets ready or
@@ -162,7 +163,8 @@ type BaseServiceServer interface {
 	// Says whether a newer ahto is published: the latest commit of the default branch on
 	// GitHub against the commit the running build was made from. It asks GitHub at most once
 	// an hour and answers from that until then. Without network, or while the repository is
-	// not public, it answers the error, not a failure.
+	// not public, it answers the error, not a failure. A gateway in public mode refuses it
+	// (PERMISSION_DENIED), so a visitor cannot make the server call GitHub.
 	CheckUpdate(context.Context, *CheckUpdateRequest) (*CheckUpdateResponse, error)
 	// Streams the status of the gateway: first GetInfo and ListServices as one message,
 	// then the whole status again each time it changes, such as a backend that gets ready or

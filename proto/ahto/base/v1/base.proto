@@ -30,7 +30,8 @@ service BaseService {
   // Says whether a newer ahto is published: the latest commit of the default branch on
   // GitHub against the commit the running build was made from. It asks GitHub at most once
   // an hour and answers from that until then. Without network, or while the repository is
-  // not public, it answers the error, not a failure.
+  // not public, it answers the error, not a failure. A gateway in public mode refuses it
+  // (PERMISSION_DENIED), so a visitor cannot make the server call GitHub.
   rpc CheckUpdate(CheckUpdateRequest) returns (CheckUpdateResponse) {
     option (google.api.http) = {get: "/v1/base/update"};
   }

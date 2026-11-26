@@ -8,6 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	basev1 "github.com/0x19/ahto/src/pb/ahto/base/v1"
 )
 
@@ -64,6 +67,19 @@ func TestCheckUpdate(t *testing.T) {
 		if out.GetKnown() != c.known || out.GetUpdateAvailable() != c.available {
 			t.Errorf("%s: known %v, update %v, error %q; want %v, %v", c.version, out.GetKnown(), out.GetUpdateAvailable(), out.GetError(), c.known, c.available)
 		}
+	}
+}
+
+// A public gateway never asks GitHub on a visitor's behalf.
+func TestCheckUpdatePublic(t *testing.T) {
+	api, hits := fakeGitHub(t, http.StatusOK)
+	s := &Service{Version: "b937550", UpdateAPI: api, Public: true}
+	_, err := s.CheckUpdate(t.Context(), &basev1.CheckUpdateRequest{Refresh: true})
+	if status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("public CheckUpdate: %v, want PermissionDenied", err)
+	}
+	if hits.Load() != 0 {
+		t.Errorf("public CheckUpdate asked GitHub %d times", hits.Load())
 	}
 }
 

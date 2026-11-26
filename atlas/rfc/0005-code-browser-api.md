@@ -2187,3 +2187,26 @@ Demo check (2026-11-26, after deploying 010a913; php-src `stats`, same commit as
   still waits for the query on the gateway. The time left is the query, not the
   transfer. Caching `/api/arrow/` at the edge (the answers are immutable per commit id)
   is a setting on the edge, not in this repository, and is not done.
+
+## Update check refused in public mode (built 2026-11-26)
+
+**Asked.** A peer session (ahto-1d, 2026-11-26) saw that "Check for updates" on the public
+demo makes the server call GitHub for anyone who presses it, and the answer only says the
+repository is private. Should `GET /v1/base/update` refuse in public mode?
+
+**Found.** `CheckUpdate` (`src/base/update.go`) had no public-mode check. It caches an answer
+for an hour, but `refresh=true` skips the cache, so any visitor could spend the server's 60
+unauthenticated GitHub requests an hour. Public mode already refuses what a visitor should
+not trigger with `PermissionDenied` (`src/source/security.go`, a sync).
+
+**Decided.** Refuse in public mode with `PermissionDenied` before the cache and before any
+network call, the same code the sync refusal uses. The build a demo runs is the server
+owner's to update, not the visitor's.
+
+**Built.** `src/base/update.go` (the check), `proto/ahto/base/v1/base.proto` (the rpc
+comment, regenerated with `mise run proto`).
+
+**Proof.** `src/base/update_test.go` `TestCheckUpdatePublic`: public mode with
+`refresh=true` answers `PermissionDenied` and the fake GitHub sees no request.
+`mise run ci` passed on 2026-11-26.
+
