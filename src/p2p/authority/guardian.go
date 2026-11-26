@@ -14,8 +14,12 @@ import (
 	"github.com/0x19/ahto/src/p2p"
 )
 
-// ErrConflict is a guardian asked to sign a second certificate for an epoch it has signed.
-var ErrConflict = errors.New("authority: a second certificate for a signed epoch")
+// A guardian's refusals. ErrNetwork and ErrWindow are kinds of p2p.ErrCert.
+var (
+	ErrConflict = errors.New("authority: a second certificate for a signed epoch")
+	ErrNetwork  = fmt.Errorf("%w: another network", p2p.ErrCert)
+	ErrWindow   = fmt.Errorf("%w: not_after outside the signing window", p2p.ErrCert)
+)
 
 // Guardian co-signs a network's epoch certificates (RFC 0014). It signs at most one body per
 // epoch: the first is locked in the file epoch-<n>, created exclusively and durably before
@@ -46,10 +50,12 @@ func (g *Guardian) Sign(b []byte, now time.Time) ([]byte, error) {
 		return nil, err
 	case len(rest) != 0:
 		return nil, fmt.Errorf("%w: bytes after the body", p2p.ErrCert)
-	case string(c.Network) != g.network || c.Epoch == 0:
-		return nil, fmt.Errorf("%w: network or epoch", p2p.ErrCert)
+	case string(c.Network) != g.network:
+		return nil, fmt.Errorf("%w: %q", ErrNetwork, c.Network)
+	case c.Epoch == 0:
+		return nil, fmt.Errorf("%w: epoch 0", p2p.ErrCert)
 	case !c.Fresh(now.Unix()):
-		return nil, fmt.Errorf("%w: not_after %d", p2p.ErrCert, c.NotAfter)
+		return nil, fmt.Errorf("%w: %d", ErrWindow, c.NotAfter)
 	}
 	body, err := p2p.NewCert(g.network, c.Epoch, c.NotAfter, c.Keys)
 	if err != nil {

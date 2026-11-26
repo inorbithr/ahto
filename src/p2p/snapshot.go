@@ -38,6 +38,17 @@ type Snapshot struct {
 	idle    map[string]uint64
 	need    map[string]RoleSet
 	cert    Cert
+	guards  []byte // the genesis's guardian keys, 32 bytes each
+	k       int    // how many guardians sign a certificate
+}
+
+// Guardians is the genesis's guardian keys, 32 bytes each back to back, and how many of them
+// sign a certificate; none before the genesis.
+func (s *Snapshot) Guardians() ([]byte, int) {
+	if s == nil {
+		return nil, 0
+	}
+	return s.guards, s.k
 }
 
 // Cert is the epoch certificate in force, the zero Cert before the first. No snapshot has
@@ -155,7 +166,7 @@ func earliest(a, b uint64) int64 {
 }
 
 func (s *state) snapshot(need map[string]RoleSet) *Snapshot {
-	n := &Snapshot{blocked: s.minReader > ReaderVersion, need: need, cert: s.cert}
+	n := &Snapshot{blocked: s.minReader > ReaderVersion, need: need, cert: s.cert, guards: s.guardians, k: s.threshold}
 	n.idle = make(map[string]uint64, len(s.idle))
 	for k, v := range s.idle {
 		n.idle[k] = v
