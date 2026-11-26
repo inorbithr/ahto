@@ -15,8 +15,12 @@ import {
   addFunction,
   addFunctionFolder,
   addedMs,
+  argsFrom,
   batchTable,
+  CALL_OP,
+  callBody,
   callFunction,
+  isBuiltin,
   failureText,
   getFunction,
   inputBatch,
@@ -38,13 +42,16 @@ import {
   type CallResponse,
   type FunctionInfo,
   type FunctionRun,
+  type Param as FnParam,
 } from "../functions.ts";
 import { useNow, useReload } from "../pages.tsx";
 import { CloseButton, CopyButton, Dot, EYEBROW, InspectorHead, Note, Pill, Seg, Switch } from "../parts.tsx";
 import { ReadOnly, useAllowed, useNotifications } from "../notifications.tsx";
 import { commitOf, listRepositories, walkFiles } from "../source.ts";
 import { BrowseButton, FolderBrowser } from "./folders.tsx";
-import { BTN, BTN_PRI, plural } from "./lake.tsx";
+import { RequestCode } from "./docs-api.tsx";
+import { DESIGN_NAME, FunctionDesigner } from "./function-designer.tsx";
+import { BTN, BTN_PRI, CARD, CHIP, FIELD_LG, plural } from "./lake.tsx";
 import { dayText, Kv, RightPanel, Sec, shortName } from "./workbench.tsx";
 
 /** The address of the list, or of one function. */
@@ -52,8 +59,6 @@ export const functionAt = (name?: string) => (name ? `#/functions/${encodeURICom
 
 /** How the module is built, as examples/functions/todo_count/function.yaml says. */
 const BUILD = "GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -o todo_count.wasm .";
-const FIELD_CLS = "bg-background h-9 w-full min-w-0 rounded-lg border px-3 text-[13px] outline-none focus-visible:border-foreground/40";
-const CARD = "bg-card rounded-xl border";
 /** How many matching files "Fill from repository" puts in the rows. */
 const FILL_ROWS = 25;
 /** How many output rows the result shows before it says how many more there are. */
@@ -75,7 +80,13 @@ export function FunctionsPage({ rest }: { rest: string }) {
   const stamp = useSyncExternalStore(subscribe, () => lastAdded?.at ?? 0);
   return (
     <>
-      {name ? <FunctionDetail key={`${name}\u0000${stamp}`} name={name} /> : <FunctionList key={stamp} />}
+      {name === DESIGN_NAME ? (
+        <FunctionDesigner onAdd={() => openAddFunction()} />
+      ) : name ? (
+        <FunctionDetail key={`${name}\u0000${stamp}`} name={name} />
+      ) : (
+        <FunctionList key={stamp} />
+      )}
       {adding ? createPortal(<AddFunctionDialog key={adding.replace ?? ""} replace={adding.replace} />, document.body) : null}
     </>
   );
@@ -108,7 +119,15 @@ function FunctionList() {
   const fns = useLoad(listFunctions, "functions");
   useReload(fns.reload);
   const [picked, setPicked] = useState<string | null>(null);
-  const list = useMemo(() => [...(fns.data ?? [])].sort((a, b) => a.name.localeCompare(b.name)), [fns.data]);
+  const [cat, setCat] = useState("");
+  const all = useMemo(() => [...(fns.data ?? [])].sort((a, b) => a.name.localeCompare(b.name)), [fns.data]);
+  const cats = useMemo(() => {
+    const n = new Map<string, number>();
+    for (const f of all) n.set(catOf(f), (n.get(catOf(f)) ?? 0) + 1);
+    // The built-in categories by name, then the functions added here.
+    return [...n].sort(([a], [b]) => (a === ADDED) !== (b === ADDED) ? (a === ADDED ? 1 : -1) : a.localeCompare(b));
+  }, [all]);
+  const list = cat ? all.filter((f) => catOf(f) === cat) : all;
   // Nothing is selected until a row is picked; picking it again, Escape or the inspector's X closes it.
   const selected = picked ? list.find((f) => f.name === picked) : undefined;
   const close = useCallback(() => setPicked(null), []);
@@ -119,17 +138,34 @@ function FunctionList() {
         <div>
           <div className={EYEBROW}>Local lake</div>
           <h1 className="mt-1 text-[24px] font-semibold tracking-[-0.01em]">Functions</h1>
-          <p className="text-muted-foreground mt-1 max-w-[62ch] text-[13.5px]">
-            Small WebAssembly programs that read the lake and give back rows. Each one is a function.yaml and its module; the manifest says what it reads, what
-            it writes and what it may touch.
+          <p className="text-muted-foreground mt-1 max-w-[66ch] text-[13.5px]">
+            Questions the lake answers and programs that read it. Built-in functions ship with ahto and answer from a repository and a commit; your own are
+            small WebAssembly modules with a function.yaml that says what they read, what they write and what they may touch.
           </p>
         </div>
-        <ReadOnly off={!canAdd}>
-          <button type="button" disabled={!canAdd} onClick={() => openAddFunction()} className={BTN_PRI}>
-            <Plus /> Add function
-          </button>
-        </ReadOnly>
+        <div className="flex flex-wrap gap-2">
+          <a href={functionAt(DESIGN_NAME)} className={BTN}>
+            <FileCode /> Design your own
+          </a>
+          <ReadOnly off={!canAdd}>
+            <button type="button" disabled={!canAdd} onClick={() => openAddFunction()} className={BTN_PRI}>
+              <Plus /> Add function
+            </button>
+          </ReadOnly>
+        </div>
       </div>
+      {cats.length > 1 ? (
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Category">
+          <button type="button" aria-pressed={!cat} onClick={() => setCat("")} className={CHIP}>
+            All <span className="text-muted-foreground ml-1 tabular-nums">{all.length}</span>
+          </button>
+          {cats.map(([c, n]) => (
+            <button key={c} type="button" aria-pressed={cat === c} onClick={() => setCat(cat === c ? "" : c)} className={CHIP}>
+              {c === ADDED ? "Added here" : capital(c)} <span className="text-muted-foreground ml-1 tabular-nums">{n}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
       {fns.error ? (
         <div className={CARD}>
           <Note>The server did not answer: {serverText(fns.error)}</Note>
@@ -184,35 +220,69 @@ function FunctionList() {
           <Sec title="Selected">
             <div className="flex items-center gap-2 text-[15px] font-semibold">
               <SquareFunction className="text-muted-foreground size-4 shrink-0" />
-              <span className="truncate">{selected.name}</span>
+              <span className="truncate">{isBuiltin(selected) ? selected.title || selected.name : selected.name}</span>
             </div>
-            <div className="text-muted-foreground mt-1 font-mono text-[11.5px]">{shortVersion(selected.version)}</div>
+            <div className="text-muted-foreground mt-1 font-mono text-[11.5px]">{isBuiltin(selected) ? selected.name : shortVersion(selected.version)}</div>
             <div className="mt-3 flex gap-2">
               <a href={functionAt(selected.name)} className={BTN_PRI}>
                 <Play /> Open and try
               </a>
-              {canAdd ? (
+              {canAdd && !isBuiltin(selected) ? (
                 <button type="button" onClick={() => openAddFunction(selected.name)} className={BTN}>
                   <Replace /> Replace
                 </button>
               ) : null}
             </div>
           </Sec>
-          <Manifest f={selected} />
+          {isBuiltin(selected) ? <BuiltinFacts f={selected} /> : <Manifest f={selected} />}
         </RightPanel>
       ) : null}
     </div>
   );
 }
 
+/** The list's category for a function: a built-in's own, or "added" for a module added to this lake. */
+const ADDED = "\u0000added";
+const catOf = (f: FunctionInfo) => (isBuiltin(f) ? f.category || "other" : ADDED);
+const capital = (s: string) => (s ? s[0]!.toUpperCase() + s.slice(1) : s);
+
 function FunctionRow({ f, selected, onPick }: { f: FunctionInfo; selected: boolean; onPick: () => void }) {
   const added = addedMs(f);
+  const row = "hover:bg-accent/50 aria-selected:bg-accent/70 cursor-pointer border-b last:border-b-0 [&>td]:px-3 [&>td]:py-3 [&>td]:align-top";
+  if (isBuiltin(f))
+    return (
+      <tr onClick={onPick} aria-selected={selected} className={row}>
+        <td className="pl-4!">
+          <span className="flex flex-wrap items-center gap-1.5">
+            <a href={functionAt(f.name)} onClick={(e) => e.stopPropagation()} className="font-mono text-[12.5px] font-semibold hover:underline">
+              {f.name}
+            </a>
+            <Pill>Built in</Pill>
+          </span>
+          {f.title ? <div className="text-muted-foreground mt-0.5 max-w-[34ch] text-[12px]">{f.title}</div> : null}
+        </td>
+        <td>
+          <div>{triggerText(f.trigger)}</div>
+          <div className="text-muted-foreground mt-0.5 font-mono text-[11px]">{triggerWord(f.trigger)}</div>
+        </td>
+        <td>
+          <div className="line-clamp-2 max-w-[38ch] font-mono text-[12px]">
+            {f.params.length ? f.params.map((p) => p.name).join(", ") : <span className="text-muted-foreground">no args</span>}
+            <span className="text-muted-foreground"> → </span>
+            {f.outputColumns.map((c) => c.name).join(", ") || <span className="text-muted-foreground">rows</span>}
+          </div>
+          {f.category ? <div className="text-muted-foreground mt-0.5 text-[11.5px]">{capital(f.category)}</div> : null}
+        </td>
+        <td className="text-muted-foreground">reads the lake</td>
+        <td className="text-muted-foreground text-right">built in</td>
+        <td className="text-muted-foreground">ships with ahto</td>
+        <td className="pr-4!">
+          <LastRun name={f.name} />
+        </td>
+      </tr>
+    );
   return (
-    <tr
-      onClick={onPick}
-      aria-selected={selected}
-      className="hover:bg-accent/50 aria-selected:bg-accent/70 cursor-pointer border-b last:border-b-0 [&>td]:px-3 [&>td]:py-3 [&>td]:align-top"
-    >
+    <tr onClick={onPick} aria-selected={selected} className={row}>
       <td className="pl-4!">
         <a href={functionAt(f.name)} onClick={(e) => e.stopPropagation()} className="font-semibold hover:underline">
           {f.name}
@@ -338,20 +408,7 @@ function Manifest({ f }: { f: FunctionInfo }) {
           The lake does not run functions on their trigger yet; for now they run when called.
         </p>
       </Sec>
-      <Sec title="Output columns" aside={<span className="text-muted-foreground font-mono text-[11px]">{f.outputColumns.length}</span>}>
-        {f.outputColumns.length ? (
-          <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-[7px] font-mono text-[12px]">
-            {f.outputColumns.map((c) => (
-              <div key={c.name} className="contents">
-                <dt className="min-w-0 truncate">{c.name}</dt>
-                <dd className="text-muted-foreground">{typeText(c.type)}</dd>
-              </div>
-            ))}
-          </dl>
-        ) : (
-          <p className="text-muted-foreground text-[12px]">The manifest names none.</p>
-        )}
-      </Sec>
+      <OutputColumns f={f} />
       <Sec title="Grants">
         <Grants grants={f.grants} />
         <p className="text-muted-foreground mt-2 text-[11.5px] leading-[1.45]">
@@ -378,6 +435,94 @@ function Manifest({ f }: { f: FunctionInfo }) {
         <div className="mt-2.5">
           <CopyButton text={f.version} label="Copy version" />
         </div>
+      </Sec>
+    </>
+  );
+}
+
+/** The columns each row it gives back holds, with what each means when the server says. */
+function OutputColumns({ f }: { f: FunctionInfo }) {
+  return (
+    <Sec title="Output columns" aside={<span className="text-muted-foreground font-mono text-[11px]">{f.outputColumns.length}</span>}>
+      {f.outputColumns.length ? (
+        <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-[7px] text-[12px]">
+          {f.outputColumns.map((c) => (
+            <div key={c.name} className="contents">
+              <dt className="min-w-0">
+                <span className="block truncate font-mono">{c.name}</span>
+                {c.description ? <span className="text-muted-foreground block text-[11.5px] leading-[1.4]">{c.description}</span> : null}
+              </dt>
+              <dd className="text-muted-foreground font-mono">{typeText(c.type)}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <p className="text-muted-foreground text-[12px]">{isBuiltin(f) ? "The server names none." : "The manifest names none."}</p>
+      )}
+    </Sec>
+  );
+}
+
+/** A built-in's parameters: name, type, whether it is needed or its default, its choices and what it means. */
+function ParamList({ params }: { params: FnParam[] }) {
+  if (!params.length) return <p className="text-muted-foreground text-[12px]">It takes none: a repository and a commit are enough.</p>;
+  return (
+    <ul className="flex flex-col gap-3 text-[12px]">
+      {params.map((p) => (
+        <li key={p.name} className="flex min-w-0 flex-col gap-1">
+          <span className="flex flex-wrap items-center gap-1.5">
+            <span className="font-mono font-medium">{p.name}</span>
+            <Pill square>{p.type}</Pill>
+            <span className="text-muted-foreground text-[11.5px]">
+              {p.required ? "required" : p.default ? (
+                <>
+                  default <span className="font-mono">{p.default}</span>
+                </>
+              ) : (
+                "optional"
+              )}
+            </span>
+          </span>
+          {p.choices.length ? <span className="text-muted-foreground font-mono text-[11.5px] break-words">{p.choices.join(" · ")}</span> : null}
+          {p.description ? <span className="text-muted-foreground leading-[1.45]">{p.description}</span> : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** What the server says of a built-in: what it answers, its parameters, its columns and what being built in means. */
+function BuiltinFacts({ f, about = true }: { f: FunctionInfo; about?: boolean }) {
+  return (
+    <>
+      <Sec title="What it answers">
+        {about && f.description ? <p className="mb-2.5 text-[12.5px] leading-[1.5]">{f.description}</p> : null}
+        <Kv
+          rows={[
+            ["Category", f.category ? capital(f.category) : "–"],
+            ["Kind", "Built in"],
+            ["Runs", <span title={triggerWord(f.trigger)}>{triggerText(f.trigger)}</span>],
+          ]}
+        />
+        {about && f.tags.length ? (
+          <div className="mt-2.5 flex flex-wrap gap-1">
+            {f.tags.map((t) => (
+              <Pill key={t} square>
+                {t}
+              </Pill>
+            ))}
+          </div>
+        ) : null}
+      </Sec>
+      <Sec title="Parameters" aside={<span className="text-muted-foreground font-mono text-[11px]">{f.params.length}</span>}>
+        <ParamList params={f.params} />
+      </Sec>
+      <OutputColumns f={f} />
+      <Sec title="Built in">
+        <p className="text-muted-foreground text-[12px] leading-[1.5]">
+          SQL the server ships with ahto. It reads the lake itself and takes a repository, a commit and these parameters, never rows. It cannot be replaced
+          or removed.
+        </p>
       </Sec>
     </>
   );
@@ -433,10 +578,38 @@ function FunctionDetail({ name }: { name: string }) {
       </div>
     );
   const fresh = lastAdded && lastAdded.name === f.name && Date.now() - lastAdded.at < 15_000 ? lastAdded : null;
+  const builtin = isBuiltin(f);
+  const ran = (id: string | undefined) => {
+    if (!runs.live) runs.reload();
+    if (id) setOpen(id);
+  };
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-6 py-7 max-sm:px-4">
       <div className="flex flex-col gap-3">
         {back}
+        {builtin ? (
+          <div className="min-w-0">
+            <div className={EYEBROW}>Built-in function{f.category ? ` · ${capital(f.category)}` : ""}</div>
+            <h1 className="mt-1 flex flex-wrap items-center gap-2.5 text-[24px] font-semibold tracking-[-0.01em]">
+              <span className="min-w-0">{f.title || f.name}</span>
+              {f.title ? (
+                <Pill square>
+                  <span className="font-mono">{f.name}</span>
+                </Pill>
+              ) : null}
+            </h1>
+            {f.description ? <p className="text-muted-foreground mt-1.5 max-w-[72ch] text-[13.5px] leading-[1.5]">{f.description}</p> : null}
+            {f.tags.length ? (
+              <div className="mt-2.5 flex flex-wrap gap-1">
+                {f.tags.map((t) => (
+                  <Pill key={t} square>
+                    {t}
+                  </Pill>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : (
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
             <div className={EYEBROW}>Function</div>
@@ -463,20 +636,15 @@ function FunctionDetail({ name }: { name: string }) {
             </div>
           ) : null}
         </div>
+        )}
       </div>
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
         <div className="flex min-w-0 flex-col gap-5">
-          <TryIt
-            f={f}
-            onRan={(id) => {
-              if (!runs.live) runs.reload();
-              if (id) setOpen(id);
-            }}
-          />
+          {builtin ? <BuiltinTry f={f} onRan={ran} /> : <TryIt f={f} onRan={ran} />}
           <Runs f={f} runs={runs.data} error={runs.error} open={open} setOpen={setOpen} />
         </div>
-        <aside className={cn(CARD, "h-fit overflow-hidden [&>section:last-child]:border-b-0")} aria-label="Manifest">
-          <Manifest f={f} />
+        <aside className={cn(CARD, "h-fit overflow-hidden [&>section:last-child]:border-b-0")} aria-label={builtin ? "About it" : "Manifest"}>
+          {builtin ? <BuiltinFacts f={f} about={false} /> : <Manifest f={f} />}
         </aside>
       </div>
     </div>
@@ -553,9 +721,178 @@ function valueFor(column: string, c: { path: string; oid: string; size: number; 
   }
 }
 
-function TryIt({ f, onRan }: { f: FunctionInfo; onRan: (runId: string | undefined) => void }) {
+/** The lake's repositories by name, for the repository picker. */
+function useRepos() {
   const repos = useLoad(() => listRepositories(), "repositories");
   const names = useMemo(() => (repos.data ?? []).map((r) => r.name).sort(), [repos.data]);
+  const empty = repos.error ? "The lake did not answer" : repos.data ? "The lake holds no repository" : "Reading…";
+  return { names, empty, loaded: !!repos.data };
+}
+type Repos = ReturnType<typeof useRepos>;
+
+/** Which repository a call reads, and optionally at which branch, tag or commit. */
+function RepoAt({ repos, at, rev, onRepo, onRev }: { repos: Repos; at: string; rev: string; onRepo: (n: string) => void; onRev: (v: string) => void }) {
+  return (
+    <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,220px)]">
+      <label className="flex min-w-0 flex-col gap-1.5">
+        <span className="text-[12.5px] font-medium">Repository</span>
+        <span className="relative flex items-center">
+          <select
+            value={at}
+            onChange={(e) => onRepo(e.target.value)}
+            disabled={!repos.names.length}
+            className={cn(FIELD_LG, "appearance-none pr-8 font-mono text-[12.5px]")}
+          >
+            {!repos.names.length ? <option value="">{repos.empty}</option> : null}
+            {repos.names.map((n) => (
+              <option key={n} value={n}>
+                {shortName(n)}
+              </option>
+            ))}
+          </select>
+          <ChevronDown className="text-muted-foreground pointer-events-none absolute right-2.5 size-3.5" />
+        </span>
+      </label>
+      <label className="flex min-w-0 flex-col gap-1.5">
+        <span className="text-[12.5px] font-medium">
+          At <span className="text-muted-foreground font-normal">(optional)</span>
+        </span>
+        <input
+          value={rev}
+          onChange={(e) => onRev(e.target.value)}
+          placeholder="default branch"
+          spellCheck={false}
+          aria-label="Branch, tag or commit"
+          className={cn(FIELD_LG, "font-mono text-[12.5px]")}
+        />
+      </label>
+    </div>
+  );
+}
+
+/** A built-in called from its page: a repository, a commit and its parameters, never rows. */
+function BuiltinTry({ f, onRan }: { f: FunctionInfo; onRan: (runId: string | undefined) => void }) {
+  const repos = useRepos();
+  const [repo, setRepo] = useState("");
+  const [rev, setRev] = useState("");
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [tried, setTried] = useState(false);
+  const [running, setRunning] = useState(false);
+  const canCall = useAllowed(RPC.callFunction);
+  const [res, setRes] = useState<CallResponse | null>(null);
+  const [failed, setFailed] = useState<unknown>(null);
+  const ctl = useRef<AbortController | null>(null);
+  useEffect(() => () => ctl.current?.abort(), []);
+  const at = repo || repos.names[0] || "";
+  const { args, problems } = argsFrom(f.params, values);
+  // The request shows a commit only when one is written out; a branch name is resolved when the page runs it.
+  const hex = /^[0-9a-f]{7,64}$/.test(rev.trim());
+
+  const run = async () => {
+    setTried(true);
+    if (!at || problems.length) return;
+    ctl.current?.abort();
+    const c = (ctl.current = new AbortController());
+    setRunning(true);
+    setFailed(null);
+    setRes(null);
+    try {
+      const commit = rev.trim() ? await commitOf(at, rev.trim()) : undefined;
+      const r = await callFunction(f.name, { repository: at, commit, args }, c.signal);
+      setRes(r);
+      onRan(r.run?.id);
+    } catch (e) {
+      if (!c.signal.aborted) setFailed(e);
+    } finally {
+      if (!c.signal.aborted) setRunning(false);
+    }
+  };
+
+  return (
+    <section className={CARD} aria-label="Try it">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
+        <h2 className="text-[14px] font-semibold">Try it</h2>
+        <span className="text-muted-foreground text-[12px]">Asks it once about a repository; the run is kept with the others.</span>
+      </div>
+      <div className="flex flex-col gap-4 px-4 py-4">
+        <RepoAt repos={repos} at={at} rev={rev} onRepo={setRepo} onRev={setRev} />
+        {f.params.length ? (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {f.params.map((p) => (
+              <ParamField key={p.name} p={p} value={values[p.name] ?? ""} onChange={(v) => setValues((x) => ({ ...x, [p.name]: v }))} />
+            ))}
+          </div>
+        ) : (
+          <p className="text-muted-foreground text-[12.5px]">It takes no parameters.</p>
+        )}
+        {tried && problems.length ? (
+          <ul role="alert" className="text-destructive list-disc pl-5 text-[12.5px]">
+            {problems.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+        ) : null}
+        <div className="flex flex-wrap items-center gap-3">
+          <ReadOnly off={!canCall}>
+            <button type="button" disabled={!canCall || !at || running} onClick={run} className={BTN_PRI}>
+              {running ? <LoaderCircle className="animate-spin" /> : <Play />} Run
+            </button>
+          </ReadOnly>
+          {!canCall ? (
+            <span className="text-muted-foreground text-[12px]">Runs are off on this public demo; run ahto on your own machine and send it the request below.</span>
+          ) : null}
+        </div>
+        {failed ? <Refusal error={failed} /> : null}
+        {res ? <CallResult res={res} sent={{}} paths={new Map()} /> : null}
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <span className="text-[12.5px] font-medium">Call it yourself</span>
+          <RequestCode op={CALL_OP} values={{ name: f.name }} body={callBody({ repository: at || "github.com/you/your-repo", commit: hex ? rev.trim() : undefined, args })} />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** One parameter of a built-in as a field: a choice is a list, a number takes digits, a path or text is typed. */
+function ParamField({ p, value, onChange }: { p: FnParam; value: string; onChange: (v: string) => void }) {
+  const id = `param-${p.name}`;
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <label htmlFor={id} className="flex flex-wrap items-baseline gap-1.5 text-[12.5px] font-medium">
+        <span className="font-mono">{p.name}</span>
+        <span className="text-muted-foreground text-[11.5px] font-normal">{p.required ? "required" : "optional"}</span>
+      </label>
+      {p.type === "choice" ? (
+        <span className="relative flex items-center">
+          <select id={id} value={value} onChange={(e) => onChange(e.target.value)} className={cn(FIELD_LG, "appearance-none pr-8 font-mono text-[12.5px]")}>
+            {!p.required || !p.choices.length ? <option value="">{p.default ? `default (${p.default})` : "any"}</option> : null}
+            {p.choices.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+          <ChevronDown className="text-muted-foreground pointer-events-none absolute right-2.5 size-3.5" />
+        </span>
+      ) : (
+        <input
+          id={id}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          inputMode={p.type === "int" ? "numeric" : undefined}
+          placeholder={p.default ? p.default : p.type === "path" ? "whole repository" : ""}
+          spellCheck={false}
+          className={cn(FIELD_LG, "font-mono text-[12.5px]")}
+        />
+      )}
+      {p.description ? <span className="text-muted-foreground text-[11.5px] leading-[1.45]">{p.description}</span> : null}
+    </div>
+  );
+}
+
+function TryIt({ f, onRan }: { f: FunctionInfo; onRan: (runId: string | undefined) => void }) {
+  const repos = useRepos();
+  const names = repos.names;
   const [repo, setRepo] = useState("");
   const [rev, setRev] = useState("");
   const cols = f.inputColumns;
@@ -632,43 +969,16 @@ function TryIt({ f, onRan }: { f: FunctionInfo; onRan: (runId: string | undefine
         <span className="text-muted-foreground text-[12px]">Calls it once on the rows below; the run is kept with the others.</span>
       </div>
       <div className="flex flex-col gap-4 px-4 py-4">
-        <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,220px)]">
-          <label className="flex min-w-0 flex-col gap-1.5">
-            <span className="text-[12.5px] font-medium">Repository</span>
-            <span className="relative flex items-center">
-              <select
-                value={at}
-                onChange={(e) => {
-                  setRepo(e.target.value);
-                  setFilled(null);
-                }}
-                disabled={!names.length}
-                className={cn(FIELD_CLS, "appearance-none pr-8 font-mono text-[12.5px]")}
-              >
-                {!names.length ? <option value="">{repos.error ? "The lake did not answer" : repos.data ? "The lake holds no repository" : "Reading…"}</option> : null}
-                {names.map((n) => (
-                  <option key={n} value={n}>
-                    {shortName(n)}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="text-muted-foreground pointer-events-none absolute right-2.5 size-3.5" />
-            </span>
-          </label>
-          <label className="flex min-w-0 flex-col gap-1.5">
-            <span className="text-[12.5px] font-medium">
-              At <span className="text-muted-foreground font-normal">(optional)</span>
-            </span>
-            <input
-              value={rev}
-              onChange={(e) => setRev(e.target.value)}
-              placeholder="default branch"
-              spellCheck={false}
-              aria-label="Branch, tag or commit"
-              className={cn(FIELD_CLS, "font-mono text-[12.5px]")}
-            />
-          </label>
-        </div>
+        <RepoAt
+          repos={repos}
+          at={at}
+          rev={rev}
+          onRepo={(n) => {
+            setRepo(n);
+            setFilled(null);
+          }}
+          onRev={setRev}
+        />
 
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -766,7 +1076,7 @@ function TryIt({ f, onRan }: { f: FunctionInfo; onRan: (runId: string | undefine
                 placeholder="key"
                 aria-label={`Argument ${i + 1} key`}
                 spellCheck={false}
-                className={cn(FIELD_CLS, "h-8 w-40 flex-none font-mono text-[12px]")}
+                className={cn(FIELD_LG, "h-8 w-40 flex-none font-mono text-[12px]")}
               />
               <input
                 value={v}
@@ -774,7 +1084,7 @@ function TryIt({ f, onRan }: { f: FunctionInfo; onRan: (runId: string | undefine
                 placeholder="value"
                 aria-label={`Argument ${i + 1} value`}
                 spellCheck={false}
-                className={cn(FIELD_CLS, "h-8 font-mono text-[12px]")}
+                className={cn(FIELD_LG, "h-8 font-mono text-[12px]")}
               />
               <button
                 type="button"
@@ -801,7 +1111,7 @@ function TryIt({ f, onRan }: { f: FunctionInfo; onRan: (runId: string | undefine
             </button>
           </ReadOnly>
           {!canCall ? <span className="text-muted-foreground text-[12px]">{READ_ONLY} Runs are off here; run ahto on your own machine to try it.</span> : null}
-          {!at && repos.data ? <span className="text-muted-foreground text-[12px]">Add a repository to the lake first: a call reads from one.</span> : null}
+          {!at && repos.loaded ? <span className="text-muted-foreground text-[12px]">Add a repository to the lake first: a call reads from one.</span> : null}
         </div>
         {failed ? <Refusal error={failed} /> : null}
         {result ? <CallResult res={result.res} sent={result.sent} paths={filled?.repo === at ? paths : new Map()} /> : null}
@@ -1226,7 +1536,7 @@ function AddFunctionDialog({ replace }: { replace?: string }) {
                   onChange={(e) => setFolder(e.target.value)}
                   placeholder="~/code/my-function"
                   spellCheck={false}
-                  className={cn(FIELD_CLS, "flex-1 font-mono text-[12.5px]")}
+                  className={cn(FIELD_LG, "flex-1 font-mono text-[12.5px]")}
                 />
                 <BrowseButton open={browsing} onToggle={() => setBrowsing((b) => !b)} controls="function-folder-browser" />
               </div>

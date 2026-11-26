@@ -5,7 +5,16 @@ import { fromJson } from "@bufbuild/protobuf";
 import { ApiError } from "../src/api.ts";
 import { BatchSchema } from "../src/gen/ahto/function/v1/function_pb.ts";
 import {
+  argsFrom,
   batchJson,
+  callBody,
+  CALL_OP,
+  goStarter,
+  isBuiltin,
+  manifestProblems,
+  manifestYaml,
+  parseBytes,
+  starterSpec,
   batchTable,
   ColumnType,
   failureText,
@@ -104,4 +113,73 @@ test("matchFiles: languages in any case, the size limit and the paths", () => {
   assert.deepEqual(matchFiles(f, files).map((e) => e.oid), ["1", "4"]);
   assert.deepEqual(matchFiles({ ...f, matchPaths: ["cmd/*"] }, files).map((e) => e.oid), ["4"]);
   assert.equal(matchFiles({ matchLanguages: [], matchPaths: [], matchMaxBytes: 0n }, files).length, 4);
+});
+
+test("argsFrom: trimmed, empty optional ones left to the server, and what is wrong with the rest", () => {
+  const params = [
+    { name: "path", type: "path", description: "", default: "", required: false, choices: [] },
+    { name: "limit", type: "int", description: "", default: "50", required: false, choices: [] },
+    { name: "bucket", type: "choice", description: "", default: "month", required: false, choices: ["week", "month"] },
+    { name: "import", type: "string", description: "", default: "", required: true, choices: [] },
+  ] as Parameters<typeof argsFrom>[0];
+  assert.deepEqual(argsFrom(params, { path: " src/ ", limit: "", bucket: "week", import: "fmt" }), { args: { path: "src/", bucket: "week", import: "fmt" }, problems: [] });
+  const bad = argsFrom(params, { limit: "5x", bucket: "day" });
+  assert.deepEqual(bad.problems, ["limit wants a whole number", "bucket wants one of week, month", "import is needed"]);
+  assert.ok(isBuiltin({ kind: "builtin" }) && !isBuiltin({ kind: "" }));
+});
+
+test("callBody and CALL_OP: the body callFunction sends and the route the samples show", () => {
+  assert.deepEqual(callBody({ repository: "github.com/a/b", args: { limit: "5" } }), { repository: "github.com/a/b", args: { limit: "5" } });
+  assert.deepEqual(callBody({ repository: "r", commit: "c", args: {} }), { repository: "r", commit_oid: "c" });
+  assert.equal(CALL_OP.path, "/v1/functions/{name}/call");
+  assert.equal(CALL_OP.method, "POST");
+});
+
+test("the designer's starter is a manifest the server takes, written like the todo_count example", () => {
+  const m = { ...starterSpec("on_blob", "todo_count"), languages: "go, rust, python" };
+  assert.deepEqual(manifestProblems(m), []);
+  assert.equal(
+    manifestYaml(m),
+    [
+      "name: todo_count",
+      "module: todo_count.wasm",
+      "trigger: on_blob",
+      "input:",
+      "  match: { language: [go, rust, python], max_bytes: 1MiB }",
+      "  columns: [blob_oid]",
+      "output:",
+      "  columns: { blob_oid: varchar, count: int64 }",
+      "grants: [blobs]",
+      "limits: { memory: 64MiB, deadline_per_batch: 5s, batch_rows: 4096 }",
+      "",
+    ].join("\n"),
+  );
+  for (const t of ["on_commit", "on_snapshot", "on_view", "on_call"] as const) assert.deepEqual(manifestProblems(starterSpec(t)), [], t);
+  assert.doesNotMatch(manifestYaml(starterSpec("on_call")), /input:|match/);
+});
+
+test("manifestProblems: what the server would refuse", () => {
+  const m = starterSpec("on_blob");
+  assert.match(manifestProblems({ ...m, name: "My-fn" }).join(), /lower case/);
+  assert.match(manifestProblems({ ...m, input: [] }).join(), /reads blob_oid/);
+  assert.match(manifestProblems({ ...m, output: [{ name: "blob_oid", type: "int64" }] }).join(), /writes blob_oid as varchar/);
+  assert.match(manifestProblems({ ...m, output: [] }).join(), /at least one output/);
+  assert.match(manifestProblems({ ...m, output: [...m.output, { name: "count", type: "int32" }] }).join(), /count is named twice/);
+  assert.match(manifestProblems({ ...m, batchRows: "0" }).join(), /1 to 1048576/);
+  assert.match(manifestProblems({ ...m, maxBytes: "1MB" }).join(), /KiB, MiB or GiB/);
+  assert.match(manifestProblems({ ...m, paths: "src/[a" }).join(), /unclosed/);
+  assert.equal(parseBytes("1MiB"), 1 << 20);
+  assert.equal(parseBytes("512"), 512);
+  assert.equal(parseBytes("1 GB"), null);
+});
+
+test("goStarter: reads the key column, a slice per output column, and the placeholder import", () => {
+  const go = goStarter(starterSpec("on_blob", "todo_count"));
+  assert.match(go, /guest\.Handle\(run\)/);
+  assert.match(go, /range req\.Rows\.Strings\("blob_oid"\)/);
+  assert.match(go, /host\.ReadBlob\(blobOidIn\)/);
+  assert.match(go, /AddStrings\("blob_oid", blobOid\)\.\n\t\tAddInt64\("count", count\), nil/);
+  assert.match(go, /"<ahto module>\/src\/function\/guest"/);
+  assert.doesNotMatch(go, /github\.com\/0x19/);
+  assert.match(goStarter(starterSpec("on_call")), /host\.Query/);
 });
