@@ -125,8 +125,10 @@ func New(s Settings, n Network) (*Node, error) {
 	opts := []libp2p.Option{
 		libp2p.Identity(key),
 		libp2p.Transport(tcp.NewTCPTransport),
-		libp2p.Security(noise.ID, noise.New),
+		// TLS 1.3 first: Go offers the post-quantum hybrid X25519MLKEM768 by default,
+		// which Noise cannot. Noise stays for peers that only speak it.
 		libp2p.Security(tls.ID, tls.New),
+		libp2p.Security(noise.ID, noise.New),
 		libp2p.Muxer(yamux.ID, yamux.DefaultTransport),
 		libp2p.ConnectionGater(g),
 		libp2p.ResourceManager(rm),

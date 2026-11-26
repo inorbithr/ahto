@@ -1,17 +1,28 @@
 package p2p
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
+	stdtls "crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
+	"math/big"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/libp2p/go-libp2p"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/libp2p/go-libp2p/core/pnet"
+	"github.com/libp2p/go-libp2p/p2p/security/noise"
+	tls "github.com/libp2p/go-libp2p/p2p/security/tls"
+	"github.com/libp2p/go-libp2p/p2p/transport/tcp"
 )
 
 // testCA is a CA key in its own directory and a log that holds only its genesis.
@@ -260,23 +271,37 @@ func TestMembers(t *testing.T) {
 	}
 }
 
-// Nodes that hold the same psk connect over TCP; a node without it cannot, even when
-// the peer list lets it in.
-func TestPSK(t *testing.T) {
+// writePSK gives every node's directory the same acme.psk.
+func writePSK(t *testing.T, ss ...Settings) {
+	t.Helper()
 	psk := "/key/swarm/psk/1.0.0/\n/base16/\n" + hex.EncodeToString(make([]byte, 32)) + "\n"
-	sa, sb, sc := testSettings(t, ModeServer), testSettings(t, ModeClient), testSettings(t, ModeClient)
-	b, c := keyFor(t, sb), keyFor(t, sc)
-	keyFor(t, sa)
-	for _, s := range []Settings{sa, sb} {
+	for _, s := range ss {
 		if err := os.WriteFile(filepath.Join(s.Dir, "acme.psk"), []byte(psk), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
+}
+
+// Nodes that hold the same psk connect over TCP; a node without it cannot, even when
+// the peer list lets it in.
+func TestPSK(t *testing.T) {
+	sa, sb, sc := testSettings(t, ModeServer), testSettings(t, ModeClient), testSettings(t, ModeClient)
+	b, c := keyFor(t, sb), keyFor(t, sc)
+	keyFor(t, sa)
+	writePSK(t, sa, sb)
 	sa.Listen = []string{"/ip4/127.0.0.1/tcp/0"}
 	na := start(t, sa, Network{ID: "acme", PSKFile: "acme.psk", Peers: []Peer{{ID: b.String()}, {ID: c.String()}}})
 	boot := []string{addr(t, na, "tcp")}
-	if err := start(t, sb, Network{ID: "acme", PSKFile: "acme.psk", Bootstrap: boot}).Start(t.Context()); err != nil {
+	nb := start(t, sb, Network{ID: "acme", PSKFile: "acme.psk", Bootstrap: boot})
+	if err := nb.Start(t.Context()); err != nil {
 		t.Errorf("same psk: %v", err)
+	}
+	// The link is TLS 1.3 (offered before Noise). libp2p does not expose the TLS state,
+	// so the key exchange is not observed here: TestTLSKeyExchange pins what Go negotiates
+	// for the config go-libp2p builds (MinVersion TLS 1.3, no CurvePreferences,
+	// p2p/security/tls/crypto.go), the hybrid X25519MLKEM768.
+	if cs := nb.Host().Network().ConnsToPeer(na.ID()); len(cs) == 0 || cs[0].ConnState().Security != tls.ID {
+		t.Errorf("security over the psk link: %v, want %s", cs, tls.ID)
 	}
 	if err := start(t, sc, Network{ID: "acme", Bootstrap: boot}).Start(t.Context()); err == nil {
 		t.Error("no psk got in")
@@ -330,5 +355,67 @@ func TestPolicyLogDecides(t *testing.T) {
 	n.Peers = []Peer{{ID: revoked.String()}}
 	if !NewPolicy(self, n, nil).Allowed(revoked) {
 		t.Error("without a log the peers list is the allow list")
+	}
+}
+
+// Go's default key exchange for a TLS 1.3 config with no CurvePreferences, the shape
+// go-libp2p's TLS transport uses, is the post-quantum hybrid X25519MLKEM768
+// (go.dev/issue/67061). A GODEBUG or a Go change that drops it fails here.
+func TestTLSKeyExchange(t *testing.T) {
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(1)}, &x509.Certificate{}, &k.PublicKey, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := stdtls.Certificate{Certificate: [][]byte{der}, PrivateKey: k}
+	sc, cc := net.Pipe()
+	t.Cleanup(func() { _ = sc.Close(); _ = cc.Close() })
+	go func() {
+		_ = stdtls.Server(sc, &stdtls.Config{MinVersion: stdtls.VersionTLS13, Certificates: []stdtls.Certificate{cert}}).HandshakeContext(t.Context())
+	}()
+	c := stdtls.Client(cc, &stdtls.Config{MinVersion: stdtls.VersionTLS13, InsecureSkipVerify: true})
+	if err := c.HandshakeContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.ConnectionState().CurveID; got != stdtls.X25519MLKEM768 {
+		t.Errorf("key exchange %v, want X25519MLKEM768", got)
+	}
+}
+
+// BenchmarkHandshake is the cost to set up one connection (dial, pnet, security, yamux)
+// with Noise and with TLS, over the psk, on loopback.
+func BenchmarkHandshake(b *testing.B) {
+	psk, err := pnet.DecodeV1PSK(strings.NewReader("/key/swarm/psk/1.0.0/\n/base16/\n" + hex.EncodeToString(make([]byte, 32)) + "\n"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	for name, sec := range map[string]libp2p.Option{
+		"noise": libp2p.Security(noise.ID, noise.New),
+		"tls":   libp2p.Security(tls.ID, tls.New),
+	} {
+		b.Run(name, func(b *testing.B) {
+			opts := []libp2p.Option{libp2p.Transport(tcp.NewTCPTransport), sec, libp2p.PrivateNetwork(psk), libp2p.NoListenAddrs}
+			srv, err := libp2p.New(append(opts, libp2p.ListenAddrStrings("/ip4/127.0.0.1/tcp/0"))...)
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer func() { _ = srv.Close() }()
+			cli, err := libp2p.New(opts...)
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer func() { _ = cli.Close() }()
+			info := peer.AddrInfo{ID: srv.ID(), Addrs: srv.Addrs()}
+			b.ReportAllocs()
+			for b.Loop() {
+				if err := cli.Connect(b.Context(), info); err != nil {
+					b.Fatal(err)
+				}
+				_ = cli.Network().ClosePeer(srv.ID())
+			}
+		})
 	}
 }
