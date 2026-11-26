@@ -36,7 +36,8 @@ func v2File(tb testing.TB, n int) (path string, probe peer.ID) {
 		}
 		return raw
 	}
-	put(Draft{Kind: KindGenesis, F: [][]byte{caKey}})
+	_, gpub := testGuardians(4)
+	put(Draft{Kind: KindGenesis, Arg: 3, F: [][]byte{caKey, gpub}})
 	for i := 0; len(l.raws) < n; i++ {
 		id := randomID(tb)
 		who := []byte{byte(i), byte(i >> 8), byte(i >> 16), 'p'}

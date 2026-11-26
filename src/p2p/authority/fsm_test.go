@@ -16,6 +16,25 @@ import (
 
 var methods = map[string]p2p.RoleSet{"read": 1}
 
+// guardianKeys are the 4 guardians every test network's genesis names, 3 of them to sign.
+var _, guardianKeys = testGuardians(4)
+
+// testGuardians is n guardian keys from fixed seeds and their public keys back to back.
+func testGuardians(n int) ([]ed25519.PrivateKey, []byte) {
+	var keys []ed25519.PrivateKey
+	var pub []byte
+	for i := range n {
+		k := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{byte(i + 1)}, ed25519.SeedSize))
+		keys, pub = append(keys, k), append(pub, k.Public().(ed25519.PublicKey)...)
+	}
+	return keys, pub
+}
+
+// genesis is the genesis of a test network whose CA key is caKey.
+func genesis(caKey []byte) p2p.Draft {
+	return p2p.Draft{Kind: p2p.KindGenesis, Arg: 3, F: [][]byte{caKey, guardianKeys}}
+}
+
 // frames signs a genesis, a person, a node admitted for the person and a read grant, and
 // returns them in order with the node's ID.
 func frames(t *testing.T) ([][]byte, peer.ID) {
@@ -30,7 +49,7 @@ func frames(t *testing.T) ([][]byte, peer.ID) {
 	src := p2p.NewLogV2("acme", nil, methods)
 	var out [][]byte
 	for _, d := range []p2p.Draft{
-		{Kind: p2p.KindGenesis, F: [][]byte{caKey}},
+		genesis(caKey),
 		{Kind: p2p.KindPerson, F: [][]byte{[]byte("ana"), []byte("person")}},
 		{Kind: p2p.KindAdmit, F: [][]byte{[]byte(id), []byte("node"), []byte("ana")}},
 		{Kind: p2p.KindGrant, Arg: 1, F: [][]byte{[]byte("ana")}},

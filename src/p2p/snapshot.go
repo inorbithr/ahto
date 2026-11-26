@@ -37,6 +37,16 @@ type Snapshot struct {
 	creds   map[string]Grant
 	idle    map[string]uint64
 	need    map[string]RoleSet
+	cert    Cert
+}
+
+// Cert is the epoch certificate in force, the zero Cert before the first. No snapshot has
+// none.
+func (s *Snapshot) Cert() Cert {
+	if s == nil {
+		return Cert{}
+	}
+	return s.cert
 }
 
 // Lookup is the grant of a peer. No snapshot has none.
@@ -105,7 +115,11 @@ type binding struct {
 }
 
 type state struct {
+	network   string
 	ca        []byte
+	guardians []byte // n x 32 Ed25519 keys, from the genesis
+	threshold int    // k of them sign an epoch certificate
+	cert      Cert
 	admins    map[string][]uint64 // per key, the indices at which it became an admin or stopped
 	who       map[string]*principal
 	peers     map[peer.ID]*binding
@@ -140,7 +154,7 @@ func earliest(a, b uint64) int64 {
 }
 
 func (s *state) snapshot(need map[string]RoleSet) *Snapshot {
-	n := &Snapshot{blocked: s.minReader > ReaderVersion, need: need}
+	n := &Snapshot{blocked: s.minReader > ReaderVersion, need: need, cert: s.cert}
 	n.idle = make(map[string]uint64, len(s.idle))
 	for k, v := range s.idle {
 		n.idle[k] = v
@@ -168,7 +182,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 	if e.Time == 0 {
 		return errors.New("no time")
 	}
-	if e.Kind != KindGenesis && !s.adminAt(e.Signer, e.Index) {
+	if e.Kind != KindGenesis && e.Kind != KindEpoch && !s.adminAt(e.Signer, e.Index) {
 		return errors.New("the signer is not the CA or a key it delegated")
 	}
 	if !knownKind(e.Kind) {
@@ -189,8 +203,29 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		if s.ca != nil && !bytes.Equal(f0, s.ca) {
 			return errors.New("the genesis names another CA than this node's config")
 		}
-		s.ca = f0
+		n := len(f1) / keySize
+		if n == 0 || n > maxGuardians || len(f1)%keySize != 0 || e.Arg == 0 || e.Arg > uint64(n) {
+			return fmt.Errorf("the genesis names %d bytes of guardians and a threshold of %d", len(f1), e.Arg)
+		}
+		s.ca, s.guardians, s.threshold = f0, f1, int(e.Arg)
 		s.setAdmin(f0, 0, true)
+	case KindEpoch:
+		// The group proposes its own certificate; the guardians' signatures are the authority.
+		// The bounds on not_after are the entry's own time, so replaying the log decides alike.
+		c, err := VerifyCert(f0, s.network, s.guardians, s.threshold)
+		if err != nil {
+			return err
+		}
+		if c.Epoch != s.cert.Epoch+1 {
+			return fmt.Errorf("epoch %d does not follow %d", c.Epoch, s.cert.Epoch)
+		}
+		if t := int64(e.Time); c.NotAfter <= t || c.NotAfter > t+int64((MaxEpochLifetime+WallSkew)/time.Second) {
+			return fmt.Errorf("not_after %d is outside (%d, %d + T max]", c.NotAfter, t, t)
+		}
+		if e.Signer[0] != KeyEd25519 || !c.hasKey(string(e.Signer[1:])) {
+			return errors.New("the certificate is not proposed by one of its group")
+		}
+		s.cert = c
 	case KindDelegate, KindUndelegate:
 		if !bytes.Equal(e.Signer, s.ca) {
 			return errors.New("only the CA delegates")
@@ -295,7 +330,7 @@ type LogV2 struct {
 // changed after.
 func NewLogV2(network string, ca []byte, methods map[string]RoleSet) *LogV2 {
 	return &LogV2{methods: maps.Clone(methods), network: network, ca: ca, dom: newDomainV2(network), st: state{
-		ca: ca, admins: map[string][]uint64{}, who: map[string]*principal{}, peers: map[peer.ID]*binding{},
+		network: network, ca: ca, admins: map[string][]uint64{}, who: map[string]*principal{}, peers: map[peer.ID]*binding{},
 		creds: map[string]*binding{}, idle: map[string]uint64{},
 	}}
 }

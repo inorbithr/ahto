@@ -223,7 +223,7 @@ func BenchmarkCommit3(b *testing.B) {
 	for i := range fr {
 		d := p2p.Draft{Kind: p2p.KindPerson, F: [][]byte{fmt.Appendf(nil, "p%d", i), []byte("person")}}
 		if i == 0 {
-			d = p2p.Draft{Kind: p2p.KindGenesis, F: [][]byte{caKey}}
+			d = genesis(caKey)
 		}
 		var err error
 		if fr[i], err = src.Add(ca, d); err != nil {

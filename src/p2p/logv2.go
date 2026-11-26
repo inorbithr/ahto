@@ -28,7 +28,7 @@ import (
 
 // Entry kinds. A reader refuses an unknown kind unless its entry sets FlagNonCritical.
 const (
-	KindGenesis          = 1  // F0 the CA key; entry 0 only, signed by that key
+	KindGenesis          = 1  // F0 the CA key, F1 the guardians' Ed25519 keys; arg k; entry 0 only, signed by the CA
 	KindAdmit            = 2  // F0 peer, F1 name, F2 person ("" is a workload); arg transport roles
 	KindPerson           = 3  // F0 person id, F1 name
 	KindCredential       = 4  // F0 person id, F1 credential key
@@ -42,6 +42,7 @@ const (
 	KindPolicy           = 12 // F0 session profile name; arg idle expiry in seconds
 	KindDelegate         = 13 // F0 admin key the CA lets sign entries
 	KindUndelegate       = 14 // F0 admin key the CA takes back
+	KindEpoch            = 15 // F0 an epoch certificate; signed by one of its group keys
 )
 
 // Key types of a signer or credential: one tag byte and a switch, no registry.
@@ -70,9 +71,10 @@ const (
 // fieldCount is how many fields each kind carries; a zero kind or one past the table is
 // unknown.
 var fieldCount = [...]int{
-	KindGenesis: 1, KindAdmit: 3, KindPerson: 2, KindCredential: 2, KindGrant: 1,
+	KindGenesis: 2, KindAdmit: 3, KindPerson: 2, KindCredential: 2, KindGrant: 1,
 	KindUngrant: 1, KindRevokePerson: 2, KindRevokeCredential: 2, KindRevokeNode: 2,
 	KindMinReader: 0, KindCheckpoint: 1, KindPolicy: 1, KindDelegate: 1, KindUndelegate: 1,
+	KindEpoch: 1,
 }
 
 func knownKind(k byte) bool { return k != 0 && int(k) < len(fieldCount) }

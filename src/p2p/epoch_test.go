@@ -1,0 +1,214 @@
+package p2p
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"encoding/binary"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/libp2p/go-libp2p/core/peer"
+)
+
+// cosign is body signed by the guardians at the given indices.
+func cosign(body []byte, guardians []ed25519.PrivateKey, by ...int) []byte {
+	sigs := make([][]byte, len(guardians))
+	for _, i := range by {
+		sigs[i] = ed25519.Sign(guardians[i], body)
+	}
+	return SignedCert(body, sigs)
+}
+
+// groupKey is a node's Ed25519 key from a fixed seed, raw.
+func groupKey(i byte) ed25519.PrivateKey {
+	return ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x80 | i}, ed25519.SeedSize))
+}
+
+func testBody(t testing.TB, network string, epoch uint64, notAfter int64, keys ...ed25519.PrivateKey) []byte {
+	t.Helper()
+	var raw []byte
+	for _, k := range keys {
+		raw = append(raw, k.Public().(ed25519.PublicKey)...)
+	}
+	b, err := NewCert(network, epoch, notAfter, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestCertVerify(t *testing.T) {
+	g, gpub := testGuardians(4)
+	body := testBody(t, "acme", 7, 4102444800, groupKey(1), groupKey(2))
+	good := cosign(body, g, 0, 2, 3)
+
+	c, err := VerifyCert(good, "acme", gpub, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Epoch != 7 || c.NotAfter != 4102444800 || string(c.Network) != "acme" || len(c.Keys) != 64 || !bytes.Equal(c.Body, body) {
+		t.Fatalf("parsed %+v", c)
+	}
+	if _, err := VerifyCert(cosign(body, g, 0, 1, 2, 3), "acme", gpub, 3); err != nil {
+		t.Fatalf("4 of 4 for k 3: %v", err)
+	}
+
+	forged := bytes.Clone(good)
+	forged[len(forged)-1] ^= 1
+	// Guardian 0 signs twice, in its own slot and in guardian 2's: two signers, not three.
+	twice := cosign(body, g, 0, 2, 3)
+	copy(twice[len(body)+4+64:], ed25519.Sign(g[0], body))
+	beyond := cosign(body, g, 0, 1, 2)
+	binary.BigEndian.PutUint32(beyond[len(body):], 1<<0|1<<1|1<<4) // no guardian 4
+	otherNet := cosign(testBody(t, "evil", 7, 4102444800, groupKey(1)), g, 0, 1, 2)
+	for name, b := range map[string][]byte{
+		"k-1 signatures":   cosign(body, g, 0, 3),
+		"forged signature": forged,
+		"duplicate signer": twice,
+		"bit past n":       beyond,
+		"wrong network":    otherNet,
+		"trailing byte":    append(bytes.Clone(good), 0),
+		"no signers":       cosign(body, g),
+	} {
+		if _, err := VerifyCert(b, "acme", gpub, 3); !errors.Is(err, ErrCert) {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+	for n := range len(good) {
+		if _, err := VerifyCert(good[:n], "acme", gpub, 3); !errors.Is(err, ErrCert) {
+			t.Fatalf("truncated to %d: got %v", n, err)
+		}
+	}
+}
+
+func TestCertNext(t *testing.T) {
+	g, gpub := testGuardians(1)
+	c, err := VerifyCert(cosign(testBody(t, "acme", 1, 100, groupKey(1)), g, 0), "acme", gpub, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(1000, 0)
+	b, err := c.Next(0, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, _, err := ParseCert(b)
+	if err != nil || n.Epoch != 2 || n.NotAfter != now.Add(EpochLifetime).Unix() || !bytes.Equal(n.Keys, c.Keys) {
+		t.Fatalf("next %+v, %v", n, err)
+	}
+	if _, err := c.Next(MaxEpochLifetime+time.Second, now); !errors.Is(err, ErrCert) {
+		t.Fatalf("a lifetime past 7 days: %v", err)
+	}
+}
+
+func TestCertHolds(t *testing.T) {
+	g, gpub := testGuardians(1)
+	c, err := VerifyCert(cosign(testBody(t, "acme", 1, 100, groupKey(1), groupKey(2)), g, 0), "acme", gpub, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Holds(peerOf(t, groupKey(2))) || c.Holds(peerOf(t, groupKey(3))) || c.Holds(randomID(t)) || (Cert{}).Holds(peerOf(t, groupKey(1))) {
+		t.Fatal("Holds")
+	}
+}
+
+func peerOf(t testing.TB, k ed25519.PrivateKey) peer.ID {
+	t.Helper()
+	pk, err := crypto.UnmarshalEd25519PrivateKey(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := peer.IDFromPrivateKey(pk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func TestEpochEntry(t *testing.T) {
+	f := newV2(t)
+	now := time.Now().Unix()
+	member, outsider := groupKey(1), groupKey(9)
+	cert := func(epoch uint64, notAfter int64) []byte {
+		return cosign(testBody(t, "acme", epoch, notAfter, member, groupKey(2)), f.guardians, 1, 2, 3)
+	}
+	refuse := func(name string, key ed25519.PrivateKey, c []byte) {
+		t.Helper()
+		if _, err := f.log.Add(key, Draft{Kind: KindEpoch, Time: uint64(now), F: [][]byte{c}}); !errors.Is(err, ErrBadEntry) {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+	refuse("epoch 2 first", member, cert(2, now+3600))
+	refuse("proposed by a key outside the group", outsider, cert(1, now+3600))
+	refuse("proposed by the CA", f.ca, cert(1, now+3600))
+	refuse("already past not_after", member, cert(1, now))
+	refuse("past T max", member, cert(1, now+int64((MaxEpochLifetime+WallSkew)/time.Second)+1))
+	refuse("2 of 4 guardians", member, cosign(testBody(t, "acme", 1, now+3600, member), f.guardians, 0, 1))
+	if f.log.Snapshot().Cert().Epoch != 0 {
+		t.Fatal("a refused certificate was installed")
+	}
+
+	f.add(t, member, Draft{Kind: KindEpoch, F: [][]byte{cert(1, now+3600)}})
+	refuse("epoch 1 again", member, cert(1, now+7200))
+	f.add(t, groupKey(2), Draft{Kind: KindEpoch, F: [][]byte{cert(2, now+7200)}})
+	if c := f.log.Snapshot().Cert(); c.Epoch != 2 || c.NotAfter != now+7200 || !c.Holds(peerOf(t, member)) {
+		t.Fatalf("cert %+v", c)
+	}
+
+	// The certificate is part of the log: a restore rebuilds it.
+	r := NewLogV2("acme", nil, testMethods)
+	if err := r.Restore(f.log.Encode()); err != nil {
+		t.Fatal(err)
+	}
+	if r.Snapshot().Cert().Epoch != 2 {
+		t.Fatal("restore lost the certificate")
+	}
+}
+
+func TestGenesisGuardians(t *testing.T) {
+	_, ca, _ := ed25519.GenerateKey(nil)
+	caKey, _ := KeyV2(ca)
+	_, gpub := testGuardians(2)
+	for name, d := range map[string]Draft{
+		"no guardians":       {Kind: KindGenesis, Arg: 1, F: [][]byte{caKey, nil}},
+		"k 0":                {Kind: KindGenesis, Arg: 0, F: [][]byte{caKey, gpub}},
+		"k past n":           {Kind: KindGenesis, Arg: 3, F: [][]byte{caKey, gpub}},
+		"a key cut short":    {Kind: KindGenesis, Arg: 1, F: [][]byte{caKey, gpub[:40]}},
+		"the c2 form, no F1": {Kind: KindGenesis, F: [][]byte{caKey}},
+	} {
+		if _, err := NewLogV2("acme", nil, testMethods).Add(ca, d); !errors.Is(err, ErrBadEntry) {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+	if _, err := NewLogV2("acme", nil, testMethods).Add(ca, Draft{Kind: KindGenesis, Arg: 2, F: [][]byte{caKey, gpub}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func BenchmarkVerifyCert(b *testing.B) {
+	g, gpub := testGuardians(4)
+	c := cosign(testBody(b, "acme", 7, 4102444800, groupKey(1), groupKey(2), groupKey(3)), g, 0, 2, 3)
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := VerifyCert(c, "acme", gpub, 3); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkCertHolds(b *testing.B) {
+	g, gpub := testGuardians(1)
+	c, err := VerifyCert(cosign(testBody(b, "acme", 7, 4102444800, groupKey(1), groupKey(2), groupKey(3)), g, 0), "acme", gpub, 1)
+	if err != nil {
+		b.Fatal(err)
+	}
+	id := peerOf(b, groupKey(3))
+	b.ReportAllocs()
+	for b.Loop() {
+		if !c.Holds(id) {
+			b.Fatal("not held")
+		}
+	}
+}

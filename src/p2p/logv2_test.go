@@ -19,12 +19,25 @@ const (
 
 var testMethods = map[string]RoleSet{"read": roleRead, "admin": roleRead | roleAdmin}
 
-// v2Fixture is a log with a genesis signed by an ed25519 CA, a P-256 admin it delegated to,
-// and the method table the tests use.
+// v2Fixture is a log with a genesis signed by an ed25519 CA naming 3 of 4 guardians, a P-256
+// admin it delegated to, and the method table the tests use.
 type v2Fixture struct {
-	log   *LogV2
-	ca    ed25519.PrivateKey
-	admin *ecdsa.PrivateKey
+	log       *LogV2
+	ca        ed25519.PrivateKey
+	admin     *ecdsa.PrivateKey
+	guardians []ed25519.PrivateKey
+	gpub      []byte
+}
+
+// testGuardians is n guardian keys from fixed seeds and their public keys back to back.
+func testGuardians(n int) ([]ed25519.PrivateKey, []byte) {
+	var keys []ed25519.PrivateKey
+	var pub []byte
+	for i := range n {
+		k := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{byte(i + 1)}, ed25519.SeedSize))
+		keys, pub = append(keys, k), append(pub, k.Public().(ed25519.PublicKey)...)
+	}
+	return keys, pub
 }
 
 func newV2(t testing.TB) *v2Fixture {
@@ -38,9 +51,10 @@ func newV2(t testing.TB) *v2Fixture {
 		t.Fatal(err)
 	}
 	f := &v2Fixture{log: NewLogV2("acme", nil, testMethods), ca: ca, admin: admin}
+	f.guardians, f.gpub = testGuardians(4)
 	caKey, _ := KeyV2(ca)
 	adminKey, _ := KeyV2(admin)
-	f.add(t, ca, Draft{Kind: KindGenesis, F: [][]byte{caKey}})
+	f.add(t, ca, Draft{Kind: KindGenesis, Arg: 3, F: [][]byte{caKey, f.gpub}})
 	f.add(t, ca, Draft{Kind: KindDelegate, F: [][]byte{adminKey}})
 	return f
 }
