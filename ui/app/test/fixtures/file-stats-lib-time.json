@@ -1,0 +1,52 @@
+{
+  "files": [
+    {
+      "path": "lib/time/README",
+      "kind": "file",
+      "size": "390",
+      "lines": "10",
+      "language": "",
+      "commits": "6",
+      "authors": "3",
+      "last_commit": "48dfddbab3569798267798a5d8828bf35355eb9d",
+      "last_time": "2021-08-15T01:57:33Z",
+      "role": "docs"
+    },
+    {
+      "path": "lib/time/mkzip.go",
+      "kind": "file",
+      "size": "2155",
+      "lines": "94",
+      "language": "Go",
+      "commits": "2",
+      "authors": "2",
+      "last_commit": "63c910a670731eee559f7264e5aaf4147094e550",
+      "last_time": "2024-03-03T03:49:32Z",
+      "role": "code"
+    },
+    {
+      "path": "lib/time/update.bash",
+      "kind": "exec",
+      "size": "2201",
+      "lines": "91",
+      "language": "Shell",
+      "commits": "55",
+      "authors": "15",
+      "last_commit": "f20c97b756352d6529d286b97c489a3cb9afcffd",
+      "last_time": "2026-07-08T19:02:18Z",
+      "role": "code"
+    },
+    {
+      "path": "lib/time/zoneinfo.zip",
+      "kind": "file",
+      "size": "408467",
+      "language": "",
+      "commits": "46",
+      "authors": "12",
+      "last_commit": "f20c97b756352d6529d286b97c489a3cb9afcffd",
+      "last_time": "2026-07-08T19:02:18Z",
+      "role": "other"
+    }
+  ],
+  "total": "4"
+}

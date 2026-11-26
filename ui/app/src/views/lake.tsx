@@ -137,7 +137,8 @@ import {
   type RailItem,
 } from "./workbench.tsx";
 
-const useRepos = () => useSourceLoad(listRepositories, "repos");
+/** The lake's repositories alone (one shared ListRepositories), for what needs no more than the list. */
+export const useRepos = () => useSourceLoad(listRepositories, "repos");
 export const plural = (n: number, one: string, many = `${one}s`) =>
   `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
 const monthText = (ms: number) =>

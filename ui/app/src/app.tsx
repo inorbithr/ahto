@@ -16,7 +16,7 @@ import { NotifyBell, useNotifications } from "./notifications.tsx";
 import { ActionsSlot, ShellEnd } from "./pages.tsx";
 import { PageBoundary, Switch } from "./parts.tsx";
 import { LakeLive } from "./views/code.tsx";
-import { LakeShell, LensAtLake, useLake } from "./views/lake.tsx";
+import { LakeShell, LensAtLake, useRepos } from "./views/lake.tsx";
 import { lensHint, WorkbenchPage, type RailItem } from "./views/workbench.tsx";
 import { FunctionsPage } from "./views/functions.tsx";
 import { HomePage } from "./views/home.tsx";
@@ -126,8 +126,10 @@ export function App() {
   useEffect(() => {
     if (MOVED[route.page]) location.replace(MOVED[route.page]);
   }, [route.page]);
-  // The lenses fade on the rail while the lake is empty: there is nothing to look at yet.
-  const empty = useLake().data?.length === 0;
+  // The lenses fade on the rail while the lake is empty: there is nothing to look at yet. The list alone says
+  // so; reading the whole lake here made every page, the City and Query too, wait behind five repositories'
+  // activity, authors and history (2026-11-26, PRD 0002 chunk 69).
+  const empty = useRepos().data?.length === 0;
   const params = route.params;
   const codeRoute = page === "code" ? parseCode(route.rest) : null;
   const notes = useNotifications();

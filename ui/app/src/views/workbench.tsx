@@ -293,10 +293,14 @@ function Workbench({
   const { repo } = route;
   const { ref, path } = placeOf(route);
   const at = ref || "HEAD";
-  const head = useSourceLoad(() => commitOf(repo, at), `${repo}\u0000${at}`);
+  const headKey = `${repo}\u0000${at}`;
+  const head = useSourceLoad(() => commitOf(repo, at).then((commit) => ({ key: headKey, commit })), headKey);
   const repos = useSourceLoad(listRepositories, "repos");
   const info = repos.data?.find((x) => x.name === repo);
-  const commit = head.data ?? "";
+  // useLoad keeps the last answer while a new key loads; on a repo or ref switch that answer is the old repo's
+  // commit, and every lens asked the new repo for it (a wave of 404s). Only this place's own commit counts
+  // (2026-11-26, PRD 0002 chunk 69).
+  const commit = head.data?.key === headKey ? head.data.commit : "";
   const lens = lensOf(route.view);
   const here: At = { repo, ref, path, commit };
   const go = useCallback(

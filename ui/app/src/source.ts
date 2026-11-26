@@ -11,7 +11,8 @@
 // history page is the one exception that is not kept, since the lake indexes history after the commit.
 import { create, toJson, type DescMessage, type JsonValue, type MessageShape } from "@bufbuild/protobuf";
 import { ListValueSchema, timestampMs } from "@bufbuild/protobuf/wkt";
-import { API, call, callText, parse, streamBytes, streamOf, unserved } from "./api.ts";
+import { API, call, callBytes, callText, parse, streamBytes, streamOf, unserved } from "./api.ts";
+import { ArrowStreamReader, type ArrowBatch } from "./arrow-ipc.ts";
 import { ArrowLapse, type LapseBuffer } from "./playback.ts";
 import {
   GetAdvisoryResponseSchema,
@@ -137,6 +138,7 @@ export function clearSourceCache() {
   searchUnservedAt = 0;
   activityStreamUnservedAt = 0;
   fileStatsStreamUnservedAt = 0;
+  fileStatsArrowUnservedAt = 0;
   historyStreamUnservedAt = 0;
   timeLapseArrowUnservedAt = 0;
 }
@@ -319,10 +321,74 @@ const streamFileStats = (repo: string, commit: string, path: string): Promise<Li
     return create(ListFileStatsResponseSchema, { files, total: total > BigInt(files.length) ? total : BigInt(files.length) });
   });
 
-/** The files under `path` at `commit` for the workbench, with language and history counts: StreamFileStats
- *  (every file, one call), else ListFileStats (one answer, at most 1000 files), else the GetTree walk, as the
- *  lake serves them. `cut` says that more files exist than the answer holds. */
+/** When the gateway last said it does not serve /arrow/v1/<repo>/stats: until then the stream answers. */
+let fileStatsArrowUnservedAt = 0;
+
+/** The workbench's row of one file. */
+const statRow = (f: ListFileStatsResponse["files"][number]): FileStat => ({
+  path: f.path,
+  size: Number(f.size ?? 0n),
+  lines: Number(f.lines ?? 0n),
+  language: f.language,
+  commits: Number(f.commits),
+  authors: Number(f.authors),
+  last: f.lastTime ? timestampMs(f.lastTime) : undefined,
+  ...(f.role ? { role: f.role } : {}),
+});
+
+/** The rows of the stats route's Arrow batches (src/source/arrow.go: path, kind, size, lines, language, commits,
+ *  authors, last_commit, last_time in Unix seconds, role), as `statRow` makes them from ListFileStats. */
+export function arrowStatRows(batches: ArrowBatch[], into: FileStat[] = []): FileStat[] {
+  for (const { length, columns: c } of batches) {
+    const { path, size, lines, language, commits, authors, last_time: last, role } = c;
+    if (!path) throw new Error("The file stats' Arrow rows have no path column.");
+    for (let i = 0; i < length; i++) {
+      const t = (last?.[i] as number | null) ?? 0;
+      const r = role?.[i] as string | null;
+      into.push({
+        path: path[i] as string,
+        size: (size?.[i] as number | null) ?? 0,
+        lines: (lines?.[i] as number | null) ?? 0,
+        language: (language?.[i] as string | null) ?? "",
+        commits: (commits?.[i] as number | null) ?? 0,
+        authors: (authors?.[i] as number | null) ?? 0,
+        last: t ? t * 1000 : undefined,
+        ...(r ? { role: r } : {}),
+      });
+    }
+  }
+  return into;
+}
+
+/** Every file under `path` at `commit` as Arrow from GET /arrow/v1/<repo>/stats: an immutable answer, so the
+ *  browser and the CDN keep it (a second visit of Linux's 97,000 files reads nothing), and it is about 60%
+ *  of the JSON stream's bytes and far cheaper to read. Read as it downloads; kept by its address. */
+const arrowFileStats = (repo: string, commit: string, path: string): Promise<FileStat[]> => {
+  const q = new URLSearchParams({ commit });
+  if (path) q.set("path", path);
+  const url = `/arrow/v1/${encodeURIComponent(repo)}/stats?${q}`;
+  return once(url, async () => {
+    const reader = new ArrowStreamReader();
+    const files: FileStat[] = [];
+    await callBytes(url, "application/vnd.apache.arrow.stream", (b) => arrowStatRows(reader.push(b), files));
+    if (!reader.ended) throw new Error(`the file stats' Arrow stream ended after ${files.length} files, before its end-of-stream marker`);
+    return files;
+  });
+};
+
+/** The files under `path` at `commit` for the workbench, with language and history counts: the Arrow stats
+ *  route (every file, cached by the browser), else StreamFileStats (every file, one call), else ListFileStats
+ *  (one answer, at most 1000 files), else the GetTree walk, as the lake serves them. `cut` says that more files
+ *  exist than the answer holds. */
 export async function fileRows(repo: string, commit: string, path = ""): Promise<{ files: FileStat[]; total: number; cut: boolean; from: "stats" | "walk" }> {
+  if (Date.now() - fileStatsArrowUnservedAt > SEARCH_RETRY_MS) {
+    const files = await arrowFileStats(repo, commit, path).catch((e: unknown) => {
+      if (!unserved(e)) throw e;
+      fileStatsArrowUnservedAt = Date.now();
+      return null;
+    });
+    if (files) return { files, total: files.length, cut: false, from: "stats" };
+  }
   try {
     let r: ListFileStatsResponse | null = null;
     if (Date.now() - fileStatsStreamUnservedAt > SEARCH_RETRY_MS)
@@ -332,16 +398,7 @@ export async function fileRows(repo: string, commit: string, path = ""): Promise
         return null;
       });
     r ??= await immutable(ListFileStatsResponseSchema, address("files/stats", { repo, commit, path, limit: 1000 }));
-    const files = r.files.map((f) => ({
-      path: f.path,
-      size: Number(f.size ?? 0n),
-      lines: Number(f.lines ?? 0n),
-      language: f.language,
-      commits: Number(f.commits),
-      authors: Number(f.authors),
-      last: f.lastTime ? timestampMs(f.lastTime) : undefined,
-      ...(f.role ? { role: f.role } : {}),
-    }));
+    const files = r.files.map(statRow);
     return { files, total: Number(r.total), cut: Number(r.total) > files.length, from: "stats" };
   } catch (e) {
     if (!unserved(e)) throw e;
