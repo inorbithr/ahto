@@ -8,6 +8,9 @@ syntax = "proto3";
 // network's authority and answer UNAVAILABLE while this node holds no lease. The session
 // secret never appears in a message: the gateway sets it as a cookie (HTTP) or as the
 // ahto-session metadata (gRPC). Lists page as ADR 0004 says.
+//
+// Only CreateSignInChallenge, VerifySignIn and AcceptInvite are callable without a
+// session. The server's `public: true` never opens any other method of this service.
 package ahto.identity.v1;
 
 import "google/api/annotations.proto";
@@ -242,9 +245,14 @@ message VerifySignInRequest {
   // The nonce from CreateSignInChallenge.
   bytes nonce = 1;
   oneof proof {
+    // With a session cookie present this must be a credential of that session's own
+    // person (reauthentication); any other is refused.
     KeySignature key = 2;
+    // The same rule applies to a passkey. WebAuthn user verification is required.
     WebAuthnAssertion passkey = 3;
-    // The code `ahto ui` prints after # in the address. Accepted on loopback only.
+    // The code `ahto ui` prints after # in the address. It only attaches the owner
+    // identity to a caller the gateway already sees on loopback; it never decides
+    // whether a caller is on loopback. Not accepted for reauthentication.
     string one_time_code = 4;
   }
 }
@@ -271,6 +279,8 @@ message VerifySignInResponse {
 
 // A signed-in browser or client on one node. Never in the log.
 message Session {
+  // A public handle: the hex SHA-256 of the session secret, never the secret itself.
+  // RevokeSession takes it.
   string id = 1;
   string person_id = 2;
   // The credential it was signed in with.
@@ -281,7 +291,8 @@ message Session {
   google.protobuf.Timestamp idle_expires_at = 6;
   // When it ends regardless of use. Empty under the personal profile.
   google.protobuf.Timestamp expires_at = 7;
-  // The idle limit passed: one passkey tap through VerifySignIn keeps this session.
+  // The idle limit passed: one tap with a credential of this session's own person,
+  // through VerifySignIn, keeps this session.
   bool needs_reauth = 8;
   // Whether this is the caller's own session.
   bool current = 9;
@@ -313,6 +324,7 @@ message ListSessionsResponse {
 }
 
 message RevokeSessionRequest {
+  // The session's id (its public handle).
   string id = 1;
 }
 
@@ -416,15 +428,15 @@ message Credential {
     // A node or device key; it also admits the device at the transport.
     KIND_DEVICE_KEY = 1;
     KIND_PASSKEY = 2;
-    // A company sign-in (OIDC issuer and subject).
-    KIND_OIDC = 3;
+    reserved 3;
+    reserved "KIND_OIDC";
   }
   string id = 1;
   string person_id = 2;
   Kind kind = 3;
   string label = 4;
   KeyType key_type = 5;
-  // The key's fingerprint; for OIDC the issuer host.
+  // The key's fingerprint.
   string fingerprint = 6;
   // Device keys only: the libp2p peer ID and what it may do on the transport.
   string peer_id = 7;
@@ -461,7 +473,9 @@ message NewCredential {
   }
 }
 
-// A device key and its signature over the current challenge's nonce.
+// A device key and its proof of possession: a signature over the text
+// "ahto/credential/v1\0" the RFC defines, which commits to the network, the nonce and
+// this public key. A sign-in signature is not accepted here, nor the other way round.
 message DeviceKey {
   KeyType key_type = 1;
   bytes public_key = 2;
@@ -526,8 +540,8 @@ message Invite {
   string id = 1;
   // The role the new person gets.
   Role role = 2;
-  // A note for the admins, such as who it is for.
-  string note = 3;
+  reserved 3;
+  reserved "note";
   string created_by_person_id = 4;
   google.protobuf.Timestamp created_at = 5;
   google.protobuf.Timestamp expires_at = 6;
@@ -537,8 +551,9 @@ message Invite {
 }
 
 message CreateInviteRequest {
+  reserved 2;
+  reserved "note";
   Role role = 1;
-  string note = 2;
   // How long it is valid; 0 means 7 days.
   google.protobuf.Duration ttl = 3;
 }
@@ -564,6 +579,7 @@ message ListInvitesResponse {
 }
 
 message AcceptInviteRequest {
+  // 256 random bits from crypto/rand, base64url; the log keeps only its hash.
   string token = 1;
   // The nonce from CreateSignInChallenge that the credential signed.
   bytes nonce = 2;
@@ -602,7 +618,8 @@ message RevokeRequest {
     string workload_id = 3;
     string invite_id = 4;
   }
-  // Why, in a few words. Kept in the log and the audit trail.
+  // Why, in a few words. Kept in the log and the audit trail, so it must not carry
+  // names or personal data.
   string reason = 5;
 }
 
@@ -645,7 +662,8 @@ message NetworkPolicy {
   // For OUTAGE_POLICY_SERVE_LAST_VERIFIED: 1 to 60; 0 means 15.
   int32 outage_minutes = 5;
   Names names = 6;
-  // How long an epoch certificate lasts (T); 0 means 24 hours.
+  // How long an epoch certificate lasts (T); 0 means 24 hours. At most 7 days; a larger
+  // value is refused.
   google.protobuf.Duration epoch_lifetime = 7;
 }
 
@@ -690,8 +708,11 @@ message QuorumRequest {
   }
   string id = 1;
   Kind kind = 2;
-  // What each guardian signs.
-  bytes digest = 3;
+  reserved 3;
+  reserved "digest";
+  // The exact tagged bytes each guardian signs. A guardian checks them and builds the
+  // digest itself; it never signs a digest it was handed.
+  bytes payload = 9;
   int32 threshold = 4;
   // Fingerprints of the guardians who have signed.
   repeated string signers = 5;
@@ -728,7 +749,7 @@ message StartRecoveryRehearsalResponse {
 
 message SignQuorumRequestRequest {
   string id = 1;
-  // The guardian's fingerprint and its signature over the request's digest.
+  // The guardian's fingerprint and its signature over the request's payload.
   string fingerprint = 2;
   bytes signature = 3;
 }

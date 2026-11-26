@@ -12,6 +12,9 @@
 // network's authority and answer UNAVAILABLE while this node holds no lease. The session
 // secret never appears in a message: the gateway sets it as a cookie (HTTP) or as the
 // ahto-session metadata (gRPC). Lists page as ADR 0004 says.
+//
+// Only CreateSignInChallenge, VerifySignIn and AcceptInvite are callable without a
+// session. The server's `public: true` never opens any other method of this service.
 
 package identityv1
 
@@ -365,8 +368,6 @@ const (
 	// A node or device key; it also admits the device at the transport.
 	Credential_KIND_DEVICE_KEY Credential_Kind = 1
 	Credential_KIND_PASSKEY    Credential_Kind = 2
-	// A company sign-in (OIDC issuer and subject).
-	Credential_KIND_OIDC Credential_Kind = 3
 )
 
 // Enum value maps for Credential_Kind.
@@ -375,13 +376,11 @@ var (
 		0: "KIND_UNSPECIFIED",
 		1: "KIND_DEVICE_KEY",
 		2: "KIND_PASSKEY",
-		3: "KIND_OIDC",
 	}
 	Credential_Kind_value = map[string]int32{
 		"KIND_UNSPECIFIED": 0,
 		"KIND_DEVICE_KEY":  1,
 		"KIND_PASSKEY":     2,
-		"KIND_OIDC":        3,
 	}
 )
 
@@ -923,15 +922,20 @@ type isVerifySignInRequest_Proof interface {
 }
 
 type VerifySignInRequest_Key struct {
+	// With a session cookie present this must be a credential of that session's own
+	// person (reauthentication); any other is refused.
 	Key *KeySignature `protobuf:"bytes,2,opt,name=key,proto3,oneof"`
 }
 
 type VerifySignInRequest_Passkey struct {
+	// The same rule applies to a passkey. WebAuthn user verification is required.
 	Passkey *WebAuthnAssertion `protobuf:"bytes,3,opt,name=passkey,proto3,oneof"`
 }
 
 type VerifySignInRequest_OneTimeCode struct {
-	// The code `ahto ui` prints after # in the address. Accepted on loopback only.
+	// The code `ahto ui` prints after # in the address. It only attaches the owner
+	// identity to a caller the gateway already sees on loopback; it never decides
+	// whether a caller is on loopback. Not accepted for reauthentication.
 	OneTimeCode string `protobuf:"bytes,4,opt,name=one_time_code,json=oneTimeCode,proto3,oneof"`
 }
 
@@ -1125,9 +1129,11 @@ func (x *VerifySignInResponse) GetPerson() *Person {
 
 // A signed-in browser or client on one node. Never in the log.
 type Session struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Id       string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	PersonId string                 `protobuf:"bytes,2,opt,name=person_id,json=personId,proto3" json:"person_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// A public handle: the hex SHA-256 of the session secret, never the secret itself.
+	// RevokeSession takes it.
+	Id       string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	PersonId string `protobuf:"bytes,2,opt,name=person_id,json=personId,proto3" json:"person_id,omitempty"`
 	// The credential it was signed in with.
 	CredentialId string                 `protobuf:"bytes,3,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
 	CreatedAt    *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
@@ -1136,7 +1142,8 @@ type Session struct {
 	IdleExpiresAt *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=idle_expires_at,json=idleExpiresAt,proto3" json:"idle_expires_at,omitempty"`
 	// When it ends regardless of use. Empty under the personal profile.
 	ExpiresAt *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
-	// The idle limit passed: one passkey tap through VerifySignIn keeps this session.
+	// The idle limit passed: one tap with a credential of this session's own person,
+	// through VerifySignIn, keeps this session.
 	NeedsReauth bool `protobuf:"varint,8,opt,name=needs_reauth,json=needsReauth,proto3" json:"needs_reauth,omitempty"`
 	// Whether this is the caller's own session.
 	Current bool `protobuf:"varint,9,opt,name=current,proto3" json:"current,omitempty"`
@@ -1459,8 +1466,9 @@ func (x *ListSessionsResponse) GetTotalSize() int64 {
 }
 
 type RevokeSessionRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The session's id (its public handle).
+	Id            string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2206,7 +2214,7 @@ type Credential struct {
 	Kind     Credential_Kind        `protobuf:"varint,3,opt,name=kind,proto3,enum=ahto.identity.v1.Credential_Kind" json:"kind,omitempty"`
 	Label    string                 `protobuf:"bytes,4,opt,name=label,proto3" json:"label,omitempty"`
 	KeyType  KeyType                `protobuf:"varint,5,opt,name=key_type,json=keyType,proto3,enum=ahto.identity.v1.KeyType" json:"key_type,omitempty"`
-	// The key's fingerprint; for OIDC the issuer host.
+	// The key's fingerprint.
 	Fingerprint string `protobuf:"bytes,6,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
 	// Device keys only: the libp2p peer ID and what it may do on the transport.
 	PeerId        string        `protobuf:"bytes,7,opt,name=peer_id,json=peerId,proto3" json:"peer_id,omitempty"`
@@ -2549,7 +2557,9 @@ func (*NewCredential_DeviceKey) isNewCredential_Key() {}
 
 func (*NewCredential_Passkey) isNewCredential_Key() {}
 
-// A device key and its signature over the current challenge's nonce.
+// A device key and its proof of possession: a signature over the text
+// "ahto/credential/v1\0" the RFC defines, which commits to the network, the nonce and
+// this public key. A sign-in signature is not accepted here, nor the other way round.
 type DeviceKey struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	KeyType       KeyType                `protobuf:"varint,1,opt,name=key_type,json=keyType,proto3,enum=ahto.identity.v1.KeyType" json:"key_type,omitempty"`
@@ -3093,9 +3103,7 @@ type Invite struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// The role the new person gets.
-	Role Role `protobuf:"varint,2,opt,name=role,proto3,enum=ahto.identity.v1.Role" json:"role,omitempty"`
-	// A note for the admins, such as who it is for.
-	Note              string                 `protobuf:"bytes,3,opt,name=note,proto3" json:"note,omitempty"`
+	Role              Role                   `protobuf:"varint,2,opt,name=role,proto3,enum=ahto.identity.v1.Role" json:"role,omitempty"`
 	CreatedByPersonId string                 `protobuf:"bytes,4,opt,name=created_by_person_id,json=createdByPersonId,proto3" json:"created_by_person_id,omitempty"`
 	CreatedAt         *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	ExpiresAt         *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
@@ -3150,13 +3158,6 @@ func (x *Invite) GetRole() Role {
 	return Role_ROLE_UNSPECIFIED
 }
 
-func (x *Invite) GetNote() string {
-	if x != nil {
-		return x.Note
-	}
-	return ""
-}
-
 func (x *Invite) GetCreatedByPersonId() string {
 	if x != nil {
 		return x.CreatedByPersonId
@@ -3195,7 +3196,6 @@ func (x *Invite) GetUsedByPersonId() string {
 type CreateInviteRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Role  Role                   `protobuf:"varint,1,opt,name=role,proto3,enum=ahto.identity.v1.Role" json:"role,omitempty"`
-	Note  string                 `protobuf:"bytes,2,opt,name=note,proto3" json:"note,omitempty"`
 	// How long it is valid; 0 means 7 days.
 	Ttl           *durationpb.Duration `protobuf:"bytes,3,opt,name=ttl,proto3" json:"ttl,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -3237,13 +3237,6 @@ func (x *CreateInviteRequest) GetRole() Role {
 		return x.Role
 	}
 	return Role_ROLE_UNSPECIFIED
-}
-
-func (x *CreateInviteRequest) GetNote() string {
-	if x != nil {
-		return x.Note
-	}
-	return ""
 }
 
 func (x *CreateInviteRequest) GetTtl() *durationpb.Duration {
@@ -3423,7 +3416,8 @@ func (x *ListInvitesResponse) GetTotalSize() int64 {
 
 type AcceptInviteRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Token string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	// 256 random bits from crypto/rand, base64url; the log keeps only its hash.
+	Token string `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
 	// The nonce from CreateSignInChallenge that the credential signed.
 	Nonce         []byte         `protobuf:"bytes,2,opt,name=nonce,proto3" json:"nonce,omitempty"`
 	DisplayName   string         `protobuf:"bytes,3,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
@@ -3738,7 +3732,8 @@ type RevokeRequest struct {
 	//	*RevokeRequest_WorkloadId
 	//	*RevokeRequest_InviteId
 	Target isRevokeRequest_Target `protobuf_oneof:"target"`
-	// Why, in a few words. Kept in the log and the audit trail.
+	// Why, in a few words. Kept in the log and the audit trail, so it must not carry
+	// names or personal data.
 	Reason        string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3908,7 +3903,8 @@ type NetworkPolicy struct {
 	// For OUTAGE_POLICY_SERVE_LAST_VERIFIED: 1 to 60; 0 means 15.
 	OutageMinutes int32               `protobuf:"varint,5,opt,name=outage_minutes,json=outageMinutes,proto3" json:"outage_minutes,omitempty"`
 	Names         NetworkPolicy_Names `protobuf:"varint,6,opt,name=names,proto3,enum=ahto.identity.v1.NetworkPolicy_Names" json:"names,omitempty"`
-	// How long an epoch certificate lasts (T); 0 means 24 hours.
+	// How long an epoch certificate lasts (T); 0 means 24 hours. At most 7 days; a larger
+	// value is refused.
 	EpochLifetime *durationpb.Duration `protobuf:"bytes,7,opt,name=epoch_lifetime,json=epochLifetime,proto3" json:"epoch_lifetime,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4245,8 +4241,9 @@ type QuorumRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Kind  QuorumRequest_Kind     `protobuf:"varint,2,opt,name=kind,proto3,enum=ahto.identity.v1.QuorumRequest_Kind" json:"kind,omitempty"`
-	// What each guardian signs.
-	Digest    []byte `protobuf:"bytes,3,opt,name=digest,proto3" json:"digest,omitempty"`
+	// The exact tagged bytes each guardian signs. A guardian checks them and builds the
+	// digest itself; it never signs a digest it was handed.
+	Payload   []byte `protobuf:"bytes,9,opt,name=payload,proto3" json:"payload,omitempty"`
 	Threshold int32  `protobuf:"varint,4,opt,name=threshold,proto3" json:"threshold,omitempty"`
 	// Fingerprints of the guardians who have signed.
 	Signers   []string               `protobuf:"bytes,5,rep,name=signers,proto3" json:"signers,omitempty"`
@@ -4302,9 +4299,9 @@ func (x *QuorumRequest) GetKind() QuorumRequest_Kind {
 	return QuorumRequest_KIND_UNSPECIFIED
 }
 
-func (x *QuorumRequest) GetDigest() []byte {
+func (x *QuorumRequest) GetPayload() []byte {
 	if x != nil {
-		return x.Digest
+		return x.Payload
 	}
 	return nil
 }
@@ -4628,7 +4625,7 @@ func (x *StartRecoveryRehearsalResponse) GetRequest() *QuorumRequest {
 type SignQuorumRequestRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// The guardian's fingerprint and its signature over the request's digest.
+	// The guardian's fingerprint and its signature over the request's payload.
 	Fingerprint   string `protobuf:"bytes,2,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
 	Signature     []byte `protobuf:"bytes,3,opt,name=signature,proto3" json:"signature,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -5207,7 +5204,7 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\x10GetPersonRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"E\n" +
 	"\x11GetPersonResponse\x120\n" +
-	"\x06person\x18\x01 \x01(\v2\x18.ahto.identity.v1.PersonR\x06person\"\xd3\x04\n" +
+	"\x06person\x18\x01 \x01(\v2\x18.ahto.identity.v1.PersonR\x06person\"\xd5\x04\n" +
 	"\n" +
 	"Credential\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
@@ -5224,12 +5221,11 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12<\n" +
 	"\flast_used_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"lastUsedAt\"R\n" +
+	"lastUsedAt\"T\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fKIND_DEVICE_KEY\x10\x01\x12\x10\n" +
-	"\fKIND_PASSKEY\x10\x02\x12\r\n" +
-	"\tKIND_OIDC\x10\x03\"q\n" +
+	"\fKIND_PASSKEY\x10\x02\"\x04\b\x03\x10\x03*\tKIND_OIDC\"q\n" +
 	"\x16ListCredentialsRequest\x12\x1b\n" +
 	"\tperson_id\x18\x01 \x01(\tR\bpersonId\x12\x1b\n" +
 	"\tpage_size\x18\x02 \x01(\x05R\bpageSize\x12\x1d\n" +
@@ -5288,22 +5284,20 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12F\n" +
 	"\x0etransport_role\x18\x03 \x01(\x0e2\x1f.ahto.identity.v1.TransportRoleR\rtransportRole\"O\n" +
 	"\x15AdmitWorkloadResponse\x126\n" +
-	"\bworkload\x18\x01 \x01(\v2\x1a.ahto.identity.v1.WorkloadR\bworkload\"\xd9\x02\n" +
+	"\bworkload\x18\x01 \x01(\v2\x1a.ahto.identity.v1.WorkloadR\bworkload\"\xd1\x02\n" +
 	"\x06Invite\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12*\n" +
-	"\x04role\x18\x02 \x01(\x0e2\x16.ahto.identity.v1.RoleR\x04role\x12\x12\n" +
-	"\x04note\x18\x03 \x01(\tR\x04note\x12/\n" +
+	"\x04role\x18\x02 \x01(\x0e2\x16.ahto.identity.v1.RoleR\x04role\x12/\n" +
 	"\x14created_by_person_id\x18\x04 \x01(\tR\x11createdByPersonId\x129\n" +
 	"\n" +
 	"created_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
 	"expires_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12-\n" +
 	"\x05state\x18\a \x01(\x0e2\x17.ahto.identity.v1.StateR\x05state\x12)\n" +
-	"\x11used_by_person_id\x18\b \x01(\tR\x0eusedByPersonId\"\x82\x01\n" +
+	"\x11used_by_person_id\x18\b \x01(\tR\x0eusedByPersonIdJ\x04\b\x03\x10\x04R\x04note\"z\n" +
 	"\x13CreateInviteRequest\x12*\n" +
-	"\x04role\x18\x01 \x01(\x0e2\x16.ahto.identity.v1.RoleR\x04role\x12\x12\n" +
-	"\x04note\x18\x02 \x01(\tR\x04note\x12+\n" +
-	"\x03ttl\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\x03ttl\"^\n" +
+	"\x04role\x18\x01 \x01(\x0e2\x16.ahto.identity.v1.RoleR\x04role\x12+\n" +
+	"\x03ttl\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\x03ttlJ\x04\b\x02\x10\x03R\x04note\"^\n" +
 	"\x14CreateInviteResponse\x120\n" +
 	"\x06invite\x18\x01 \x01(\v2\x18.ahto.identity.v1.InviteR\x06invite\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\"P\n" +
@@ -5375,11 +5369,11 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\n" +
 	"public_key\x18\x03 \x01(\fR\tpublicKey\x12 \n" +
 	"\vfingerprint\x18\x04 \x01(\tR\vfingerprint\x12@\n" +
-	"\x0elast_signed_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\flastSignedAt\"\xe8\x03\n" +
+	"\x0elast_signed_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\flastSignedAt\"\xf8\x03\n" +
 	"\rQuorumRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x128\n" +
-	"\x04kind\x18\x02 \x01(\x0e2$.ahto.identity.v1.QuorumRequest.KindR\x04kind\x12\x16\n" +
-	"\x06digest\x18\x03 \x01(\fR\x06digest\x12\x1c\n" +
+	"\x04kind\x18\x02 \x01(\x0e2$.ahto.identity.v1.QuorumRequest.KindR\x04kind\x12\x18\n" +
+	"\apayload\x18\t \x01(\fR\apayload\x12\x1c\n" +
 	"\tthreshold\x18\x04 \x01(\x05R\tthreshold\x12\x18\n" +
 	"\asigners\x18\x05 \x03(\tR\asigners\x12;\n" +
 	"\x05state\x18\x06 \x01(\x0e2%.ahto.identity.v1.QuorumRequest.StateR\x05state\x129\n" +
@@ -5397,7 +5391,7 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\n" +
 	"STATE_DONE\x10\x02\x12\x10\n" +
 	"\fSTATE_FAILED\x10\x03\x12\x11\n" +
-	"\rSTATE_EXPIRED\x10\x04\"\x16\n" +
+	"\rSTATE_EXPIRED\x10\x04J\x04\b\x03\x10\x04R\x06digest\"\x16\n" +
 	"\x14ListGuardiansRequest\"\xfd\x01\n" +
 	"\x15ListGuardiansResponse\x128\n" +
 	"\tguardians\x18\x01 \x03(\v2\x1a.ahto.identity.v1.GuardianR\tguardians\x12\x1c\n" +

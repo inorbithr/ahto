@@ -12,6 +12,9 @@
 // network's authority and answer UNAVAILABLE while this node holds no lease. The session
 // secret never appears in a message: the gateway sets it as a cookie (HTTP) or as the
 // ahto-session metadata (gRPC). Lists page as ADR 0004 says.
+//
+// Only CreateSignInChallenge, VerifySignIn and AcceptInvite are callable without a
+// session. The server's `public: true` never opens any other method of this service.
 
 package identityv1
 
