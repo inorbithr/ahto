@@ -74,7 +74,7 @@ ahto function call hot_files path=src/ limit=20
 
 A wasm function is a folder with a `function.yaml` and its module; `examples/functions`
 has one that counts TODO and FIXME per blob. The design is in
-[RFC 0007](../atlas/rfc/0007-functions-over-the-lake.md).
+[the functions design document](../atlas/rfc/0007-functions-over-the-lake.md).
 
 ## The tables
 

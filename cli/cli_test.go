@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -206,6 +208,54 @@ func TestProtocolSection(t *testing.T) {
 	}
 	if _, _, err := run(t, "--config", write("protocol:\n  nope: 1\n"), "config"); err == nil {
 		t.Error("an unknown protocol key passed")
+	}
+}
+
+// ahto serve --stdio speaks MCP on the command's reader and writer, one message per
+// line and nothing else on the writer, and stops when the reader closes. It binds no
+// port, so a config that listens beyond this machine still starts it.
+func TestServeStdio(t *testing.T) {
+	for _, k := range []string{"ENV", "CONFIG", "LOG_LEVEL", "LOG_FORMAT"} {
+		t.Setenv(EnvPrefix+k, "")
+	}
+	path := filepath.Join(t.TempDir(), "ahto.yaml")
+	body := "lake:\n  dir: " + filepath.Join(t.TempDir(), "lake") + "\nprotocol:\n  listen: 0.0.0.0:9\n  allow_remote: true\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	cmd := New("test")
+	cmd.Reader, cmd.Writer, cmd.ErrWriter = inR, outW, &bytes.Buffer{}
+	done := make(chan error, 1)
+	go func() {
+		done <- cmd.Run(t.Context(), []string{"ahto", "--config", path, "--log-level", "error", "serve", "--stdio"})
+		_ = inR.Close()
+		_ = outW.Close()
+	}()
+	// Write and read at once, and read to the end, so a command that does something else
+	// (prints help, say) fails the test instead of hanging it.
+	go func() {
+		_, _ = io.WriteString(inW, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`+"\n")
+	}()
+	out := bufio.NewReader(outR)
+	line, err := out.ReadBytes('\n')
+	go func() { _, _ = io.Copy(io.Discard, out) }()
+	if err != nil {
+		t.Fatalf("%v: %s", err, line)
+	}
+	var res struct {
+		ID     int
+		Result struct {
+			ServerInfo struct{ Name, Version string }
+		}
+	}
+	if err := json.Unmarshal(line, &res); err != nil || res.ID != 1 || res.Result.ServerInfo.Name != "ahto" || res.Result.ServerInfo.Version != "test" {
+		t.Errorf("initialize: %v: %s", err, line)
+	}
+	_ = inW.Close()
+	if err := <-done; err != nil {
+		t.Errorf("serve --stdio: %v", err)
 	}
 }
 

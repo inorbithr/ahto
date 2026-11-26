@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 
 	"github.com/rs/zerolog/log"
@@ -65,6 +66,11 @@ func gateway(ctx context.Context, cmd *ucli.Command) (g *protocol.Gateway, start
 	cfg, _ := config.FromContext[Settings](ctx)
 	if cmd.IsSet("listen") {
 		cfg.Protocol.Listen = cmd.String("listen")
+	}
+	// A stdio client is the process that started this one, and no port is bound: it has
+	// the rights of a loopback client, whatever the listen address and allow_remote say.
+	if cmd.IsSet("stdio") && cmd.Bool("stdio") {
+		cfg.Protocol.Listen, cfg.Protocol.AllowRemote = protocol.DefaultListen, false
 	}
 	src, fns, closeBack, err := backends(ctx, cmd, cfg)
 	if err != nil {
@@ -183,13 +189,15 @@ func backends(ctx context.Context, cmd *ucli.Command, cfg Settings) (src *source
 	return src, fns, func() { _ = fns.Close(context.WithoutCancel(ctx)); _ = src.Close() }, nil
 }
 
-// ServeCommand returns the "serve" command, which runs the gateway until interrupted.
+// ServeCommand returns the "serve" command, which runs the gateway until interrupted, or
+// with --stdio serves MCP to the process that started it.
 func ServeCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:  "serve",
 		Usage: "run the gateway: MCP, JSON-RPC, WebSocket, GraphQL, MQTT, gRPC, OpenAPI and the REST routes of every backend on one port, with no authentication",
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "listen", Usage: "host:port to bind (or protocol.listen; default " + protocol.DefaultListen + ")"},
+			&ucli.BoolFlag{Name: "stdio", Usage: "serve MCP over stdin and stdout instead of a port, until stdin closes; logs go to stderr"},
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			g, start, closeAll, err := gateway(ctx, cmd)
@@ -197,6 +205,17 @@ func ServeCommand() *ucli.Command {
 				return err
 			}
 			defer closeAll()
+			if cmd.Bool("stdio") {
+				start()
+				in, out := cmd.Root().Reader, cmd.Root().Writer
+				if in == nil {
+					in = os.Stdin
+				}
+				if out == nil {
+					out = os.Stdout
+				}
+				return g.ServeMCP(ctx, in, out)
+			}
 			stop, err := serveP2P(ctx)
 			if err != nil {
 				return err

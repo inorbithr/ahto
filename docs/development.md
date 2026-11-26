@@ -72,8 +72,5 @@ change here shows up there.
 | `compose.yaml` | Local PostgreSQL and ClickHouse |
 | `atlas/` | Design documents: what was asked, found, decided and built |
 
-How the project is built is in
-[RFC 0001](../atlas/rfc/0001-how-ahto-is-built.md), the gateway in
-[RFC 0002](../atlas/rfc/0002-protocol-gateway-and-base-protos.md), the adapters in
-[RFC 0003](../atlas/rfc/0003-storage-adapters.md), and parsing and the lake in
-[RFC 0004](../atlas/rfc/0004-ahto-source-intelligence.md).
+The design documents cover [how the project is built](../atlas/rfc/0001-how-ahto-is-built.md), [the gateway](../atlas/rfc/0002-protocol-gateway-and-base-protos.md),
+[the adapters](../atlas/rfc/0003-storage-adapters.md), and [parsing and the lake](../atlas/rfc/0004-ahto-source-intelligence.md).

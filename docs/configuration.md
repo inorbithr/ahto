@@ -24,8 +24,7 @@ Settings come from five places; a later one wins:
 values are checked first, and one bad value saves nothing. `log.level` and `log.format`
 apply at once; every other key applies after a restart. A key that a variable or a flag
 sets is locked, and so are `env`, `public`, `protocol.allow_remote`, secrets and maps. A
-public gateway refuses every save
-([RFC 0011](../atlas/rfc/0011-settings-saved-from-the-ui.md)).
+public gateway refuses every save ([the design](../atlas/rfc/0011-settings-saved-from-the-ui.md)).
 
 ## Public mode
 
@@ -88,4 +87,4 @@ engine, and at 80% a large derive could run the machine out of memory.
   [adapters](adapters.md).
 - `p2p`: the peer-to-peer node, off by default (`enabled: false`). It listens on port 4100
   over QUIC and TCP, and its networks and members are set with `ahto p2p`. The design is in
-  [RFC 0008](../atlas/rfc/0008-p2p-networks-per-organization.md).
+  [the peer-to-peer design document](../atlas/rfc/0008-p2p-networks-per-organization.md).

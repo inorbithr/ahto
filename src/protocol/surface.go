@@ -40,8 +40,10 @@ func NewSurface(name, path string, handler func(g *Gateway) http.Handler) Surfac
 
 // Names of the built-in surfaces.
 const (
-	SurfaceREST    = "rest"
-	SurfaceMCP     = "mcp"
+	SurfaceREST = "rest"
+	SurfaceMCP  = "mcp"
+	// SurfaceMCPSSE is MCP over HTTP with server-sent events, the 2024-11-05 transport.
+	SurfaceMCPSSE  = "mcp_sse"
 	SurfaceJSONRPC = "jsonrpc"
 	SurfaceOpenAPI = "openapi"
 	SurfaceWS      = "ws"
@@ -64,6 +66,7 @@ type Mounted struct {
 func (g *Gateway) Surfaces() []Mounted {
 	all := []Surface{
 		NewSurface(SurfaceMCP, "/mcp", (*Gateway).mcpHandler),
+		NewSurface(SurfaceMCPSSE, "/sse", (*Gateway).sseHandler),
 		NewSurface(SurfaceJSONRPC, "/rpc", (*Gateway).jsonrpcHandler),
 		NewSurface(SurfaceOpenAPI, "/openapi.json", (*Gateway).openapiHandler),
 		NewSurface(SurfaceWS, "/ws", (*Gateway).wsHandler),

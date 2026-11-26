@@ -251,11 +251,170 @@ func TestMCPStreamTimeout(t *testing.T) {
 	}
 }
 
+// stdio runs ServeMCP on a pair of pipes and returns the client's ends: what the
+// client writes and what it reads. Closing the writer ends the session.
+func stdio(t *testing.T, g *Gateway) (io.WriteCloser, io.ReadCloser, <-chan error) {
+	t.Helper()
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		done <- g.ServeMCP(t.Context(), inR, outW)
+		_ = outW.Close()
+	}()
+	t.Cleanup(func() { _ = inW.Close(); _ = outR.Close() })
+	return inW, outR, done
+}
+
+func TestMCPStdio(t *testing.T) {
+	g, _ := serve(t, Settings{MCP: MCP{Deny: []string{"base_get_*"}}})
+
+	// On the wire: one JSON-RPC message per line, in and out.
+	in, out, done := stdio(t, g)
+	if _, err := io.WriteString(in, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"raw","version":"1"}}}`+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(out).ReadString('\n')
+	var init struct {
+		ID     int `json:"id"`
+		Result struct {
+			ServerInfo   mcp.Implementation `json:"serverInfo"`
+			Capabilities struct {
+				Tools *struct {
+					ListChanged bool `json:"listChanged"`
+				} `json:"tools"`
+			} `json:"capabilities"`
+		} `json:"result"`
+	}
+	if err != nil || json.Unmarshal([]byte(line), &init) != nil || init.ID != 1 || init.Result.ServerInfo.Name != ServerName ||
+		init.Result.Capabilities.Tools == nil || !init.Result.Capabilities.Tools.ListChanged {
+		t.Fatalf("initialize line: %q, %v", line, err)
+	}
+	_ = in.Close()
+	if err := <-done; err != nil {
+		t.Errorf("session end: %v", err)
+	}
+
+	// Through the go-sdk client: the same tools and calls as over HTTP.
+	in, out, done = stdio(t, g)
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(t.Context(), &mcp.IOTransport{Reader: out, Writer: in}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(toolNames(t, session), ","); got != "base_check_update,base_list_services,base_ping,base_watch,base_watch_status" {
+		t.Errorf("tools: %s", got)
+	}
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "base_ping", Arguments: map[string]any{"message": "hi"}})
+	if err != nil || res.IsError || !strings.Contains(text(t, res), `"message":"hi"`) {
+		t.Fatalf("ping: %+v, %v", res, err)
+	}
+	if _, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "base_get_info"}); err == nil {
+		t.Error("a denied tool was callable")
+	}
+	_ = session.Close()
+	if err := <-done; err != nil {
+		t.Errorf("session end: %v", err)
+	}
+}
+
+func TestMCPSSE(t *testing.T) {
+	// The 2024-11-05 transport: a GET opens the event stream, calls are POSTed to the
+	// endpoint it names. Config can move it or turn it off like any surface.
+	_, url := serve(t, Settings{Surfaces: map[string]SurfaceSettings{SurfaceMCPSSE: {Path: "/legacy/sse"}}})
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(t.Context(), &mcp.SSEClientTransport{Endpoint: url + "/legacy/sse"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	if !strings.Contains(strings.Join(toolNames(t, session), ","), "base_ping") {
+		t.Error("tools lack base_ping")
+	}
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "base_ping", Arguments: map[string]any{"message": "hi"}})
+	if err != nil || res.IsError || !strings.Contains(text(t, res), `"message":"hi"`) {
+		t.Fatalf("ping: %+v, %v", res, err)
+	}
+
+	// The loopback guard holds on this surface as on the others.
+	if code, _ := do(t, "GET", url+"/legacy/sse", "", "Origin", "https://example.com"); code != http.StatusForbidden {
+		t.Errorf("foreign origin: %d", code)
+	}
+}
+
+func TestMCPToolsChange(t *testing.T) {
+	// A session that stays open (stdio, SSE) sees a backend whose tools load later and is
+	// told the list changed.
+	var lc net.ListenConfig
+	reserved, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := reserved.Addr().String()
+	_ = reserved.Close()
+	g, _ := serve(t, Settings{Services: map[string]Service{"late": {Address: addr}}})
+
+	in, out, _ := stdio(t, g)
+	changed := make(chan struct{}, 1)
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, &mcp.ClientOptions{
+		ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) {
+			select {
+			case changed <- struct{}{}:
+			default:
+			}
+		},
+	})
+	session, err := client.Connect(t.Context(), &mcp.IOTransport{Reader: out, Writer: in}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	if names := strings.Join(toolNames(t, session), ","); strings.Contains(names, "late_") {
+		t.Fatalf("tools of a backend that is down: %s", names)
+	}
+
+	reflectionServerAt(t, addr)
+	deadline := time.Now().Add(15 * time.Second)
+	loaded := func() bool {
+		for _, tool := range g.Tools() {
+			if tool.Name == "late_get_info" {
+				return true
+			}
+		}
+		return false
+	}
+	for !loaded() && time.Now().Before(deadline) {
+		g.mu.Lock()
+		g.lastTry = time.Time{}
+		g.mu.Unlock()
+		g.Refresh(t.Context())
+		time.Sleep(50 * time.Millisecond)
+	}
+	select {
+	case <-changed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no tools/list_changed")
+	}
+	if names := strings.Join(toolNames(t, session), ","); !strings.Contains(names, "late_get_info") || !strings.Contains(names, "base_get_info") {
+		t.Errorf("tools after the backend loaded: %s", names)
+	}
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "late_get_info"})
+	if err != nil || res.IsError || !strings.Contains(text(t, res), `"version":"remote"`) {
+		t.Errorf("late_get_info: %+v, %v", res, err)
+	}
+}
+
 // reflectionServer starts a gRPC server on loopback that describes itself through reflection.
 func reflectionServer(t *testing.T) string {
 	t.Helper()
+	return reflectionServerAt(t, "127.0.0.1:0")
+}
+
+// reflectionServerAt is reflectionServer on a given address.
+func reflectionServerAt(t *testing.T, addr string) string {
+	t.Helper()
 	var lc net.ListenConfig
-	lis, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	lis, err := lc.Listen(t.Context(), "tcp", addr)
 	if err != nil {
 		t.Fatal(err)
 	}

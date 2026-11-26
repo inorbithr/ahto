@@ -29,6 +29,7 @@ const MaxLocalMsgBytes = 80 << 20
 // and every surface that is on, at its path (see Surfaces). By default:
 //
 //	/mcp           MCP over streamable HTTP
+//	/sse           MCP over HTTP with server-sent events (the 2024-11-05 transport)
 //	/rpc           JSON-RPC 2.0
 //	/openapi.json  the OpenAPI document of the REST routes
 //	/ws            calls and streams as JSON frames over one WebSocket

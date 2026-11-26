@@ -215,7 +215,7 @@ func TestSurfaces(t *testing.T) {
 	for _, m := range g.Surfaces() {
 		names = append(names, m.Name()+"="+m.At)
 	}
-	if got := strings.Join(names, " "); got != "jsonrpc=/rpc openapi=/openapi.json ws=/ws graphql=/graphql mqtt=/mqtt llms=/llms.txt llms-full=/llms-full.txt agent=/agent rest=/api/ hello=/hello/" {
+	if got := strings.Join(names, " "); got != "mcp_sse=/sse jsonrpc=/rpc openapi=/openapi.json ws=/ws graphql=/graphql mqtt=/mqtt llms=/llms.txt llms-full=/llms-full.txt agent=/agent rest=/api/ hello=/hello/" {
 		t.Errorf("surfaces: %s", got)
 	}
 	for _, tc := range []struct {

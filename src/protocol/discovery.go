@@ -98,6 +98,7 @@ var surfaceWhat = map[string]string{
 	SurfaceOpenAPI:  "OpenAPI 3.1 document of the REST routes",
 	SurfaceJSONRPC:  `JSON-RPC 2.0 over POST; the method "` + DiscoverMethod + `" answers the OpenRPC document`,
 	SurfaceMCP:      "MCP over streamable HTTP; tools/list names every call",
+	SurfaceMCPSSE:   "MCP over HTTP with server-sent events (the 2024-11-05 transport); GET opens the stream",
 	SurfaceGraphQL:  "GraphQL over POST",
 	SurfaceWS:       "JSON-RPC over WebSocket, with server streams",
 	SurfaceMQTT:     "MQTT over WebSocket",

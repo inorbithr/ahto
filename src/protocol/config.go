@@ -1,8 +1,9 @@
 // Package protocol is the gateway: it puts every rpc of every registered gRPC backend
-// behind MCP (streamable HTTP at /mcp), REST (the google.api.http routes, with
-// server-sent events for streams), JSON-RPC 2.0 (at /rpc), WebSocket (at /ws), GraphQL
-// (at /graphql), MQTT over WebSocket (at /mqtt) and gRPC itself, and describes the
-// REST routes at /openapi.json. It is driven by protobuf descriptors, so a backend
+// behind MCP (streamable HTTP at /mcp, HTTP with server-sent events at /sse, and stdio
+// through Gateway.ServeMCP), REST (the google.api.http routes, with server-sent events
+// for streams), JSON-RPC 2.0 (at /rpc), WebSocket (at /ws), GraphQL (at /graphql), MQTT
+// over WebSocket (at /mqtt) and gRPC itself, and describes the REST routes at
+// /openapi.json. It is driven by protobuf descriptors, so a backend
 // needs no code here.
 //
 // Every rpc has one entry in the catalog (Gateway.Rpcs, Gateway.Lookup) and one call
@@ -59,8 +60,8 @@ type Settings struct {
 	// TLS serves HTTPS when set. Unset means plaintext HTTP, with HTTP/2 (h2c) for gRPC.
 	TLS TLS `yaml:"tls"`
 	// Surfaces turns a surface off or moves it, by surface name: "rest", "mcp",
-	// "jsonrpc", "openapi", "ws", "graphql", "mqtt", "grpc" (which has no path), or
-	// the name of one from Options.Surfaces.
+	// "mcp_sse", "jsonrpc", "openapi", "ws", "graphql", "mqtt", "grpc" (which has no
+	// path), or the name of one from Options.Surfaces.
 	Surfaces map[string]SurfaceSettings `yaml:"surfaces"`
 	// MCP configures the MCP surface.
 	MCP MCP `yaml:"mcp"`

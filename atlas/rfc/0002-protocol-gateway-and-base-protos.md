@@ -432,3 +432,87 @@ Proof: `TestPolicy` (`src/protocol/catalog_test.go`) denies `base_list_*` and `b
 through `protocol.rpcs` and `base_ping` through `protocol.mcp`, and checks that
 `/v1/base/info` answers exactly ListServices, Watch and WatchStatus, sorted, without Ping.
 `mise run ci` passed on 2026-11-25.
+
+## Addition: MCP over stdio and over HTTP with SSE (2026-11-26)
+
+### What was asked
+
+An MCP stdio transport that reuses the gateway's tool catalog and handlers, with no second
+MCP implementation, and a decision on the legacy HTTP+SSE transport of the 2024-11-05
+specification: build it if small, else record why not. Tests over in-process pipes that fail
+before and pass after: initialize, tools/list and one tools/call, over stdio and over SSE if
+built. The gateway and command docs cover the transports and give a stdio client config.
+
+### What was found (read 2026-11-26)
+
+- `src/protocol/mcp.go`: `buildMCP` made a new `mcp.Server` for every table, and the
+  streamable HTTP surface at `/mcp` is stateless, so no session outlived a request. A
+  session that stays open (stdio, SSE) would have kept the tools of the table it started on.
+- `cli/settings.go`: `ServeCommand` builds the gateway with `gateway()` and serves it on a
+  port with `protocol.Serve`; P2P starts there too.
+- github.com/modelcontextprotocol/go-sdk v1.8.0 (the latest on the Go proxy, already in
+  go.mod) ships both transports: `mcp.IOTransport` (one JSON-RPC message per line over a
+  reader and a writer) for `Server.Run`, and `mcp.NewSSEHandler` with `SSEOptions`
+  (`DisableLocalhostProtection`, `MaxRequestBodyBytes`). `Server.AddTool` and `RemoveTools`
+  send `notifications/tools/list_changed` to open sessions.
+- `protocol.Settings.Validate` refuses a listen address beyond loopback without
+  `allow_remote`, and `protocol.New` calls it.
+- The source intelligence RFC (0004) said a separate stdio MCP server was not planned. This
+  addition supersedes that line at the owner's ask; it is still the one server, not a
+  separate one.
+
+### What was decided, and why
+
+- One `mcp.Server` per gateway, made on the first table and kept; each new table adds its
+  tools and removes the ones that are gone. Streamable HTTP, SSE and stdio all serve that one
+  server, so there is one tool table, one handler per rpc (`g.call`, which goes through
+  `g.Call` with its allow and deny lists, timeouts and log line) and open sessions see a
+  backend that loads later. A receiving middleware calls `refreshSoon` on every message,
+  because a long session passes the HTTP guard once (SSE) or never (stdio).
+- stdio is `ahto serve --stdio`, not a new top-level command: it is the same gateway with a
+  different transport, and the command list in `cli/cli.go` belongs to other work. It binds
+  no port and starts no P2P node, serves one session and returns when stdin closes. Logs go
+  to stderr, so stdout carries only JSON-RPC. The client is the process that started ahto,
+  so it gets loopback rights: `--stdio` sets the listen address to the default loopback one
+  and `allow_remote` off, which also keeps a config that listens on 0.0.0.0 valid for it.
+- SSE is built, because the SDK's handler does the work and the change is a few lines. It is
+  its own surface, `mcp_sse` at `/sse`, so `protocol.surfaces` can turn it off or move it,
+  and it sits behind the same guard as every surface. The body limit is `MaxBodyBytes`, as
+  on REST. Clients that speak only the 2024-11-05 transport (some editors and older SDKs)
+  can then connect without a proxy.
+
+### What was built
+
+- `src/protocol/mcp.go`: the persistent server and middleware in `buildMCP`, `sseHandler`,
+  and `Gateway.ServeMCP(ctx, in, out)` over `mcp.IOTransport` (EOF is a clean end).
+- `src/protocol/registry.go`: the gateway keeps the server; `surface.go`: `SurfaceMCPSSE`
+  and its surface; `http.go`, `config.go`, `discovery.go`: the route list, package doc and
+  discovery text name `/sse`.
+- `cli/settings.go`: the `--stdio` flag on `serve` and the loopback rights in `gateway()`.
+- Docs: `docs/gateway.md` (a transports table, stdio behaviour and a client config),
+  `docs/commands.md` (`serve --stdio`). Internal document numbers were taken out of the prose
+  of `docs/*.md` and replaced with what the document is.
+
+### Proof (2026-11-26, macOS arm64, Go 1.27.4)
+
+- `TestMCPStdio` (`src/protocol/protocol_test.go`): an SDK client over in-process pipes to
+  `ServeMCP` runs initialize, tools/list and a tools/call of the reflection service.
+- `TestMCPSSE`: the same with the SDK's `SSEClientTransport` against `/sse`, mounted at a path
+  `protocol.surfaces` moved it to, so the path follows the config; a foreign Origin is refused.
+- `TestMCPToolsChange`: an open stdio session gets `notifications/tools/list_changed` and the
+  new tool when a backend's table changes.
+- `TestSurfaces` (`catalog_test.go`) lists `mcp_sse=/sse`.
+- `TestServeStdio` (`cli/cli_test.go`): `ahto serve --stdio` over pipes, with a config that
+  listens on 0.0.0.0 with `allow_remote`, answers initialize as server `ahto` and exits
+  cleanly when stdin closes. Against the previous `cli/settings.go` it fails with "flag
+  provided but not defined: -stdio"; the protocol tests did not compile or found no `/sse`
+  before the change.
+- `go test -race -count=1 ./src/protocol/... ./cli/...` passed (protocol 3.7s, transcode
+  1.4s, cli 32.1s); `golangci-lint run ./src/protocol/... ./cli/...` reported 0 issues.
+
+### Not built, and limits
+
+- No `ahto mcp` command of its own; `serve --stdio` covers it.
+- No authentication on any transport; stdio is only as safe as the process that starts ahto.
+- stdio starts no P2P node and serves one session per process.
+- SSE sessions last as long as their stream; nothing resumes a dropped one.

@@ -86,8 +86,9 @@ type Gateway struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 
-	mu      sync.Mutex // guards the mutable fields of the backends and lastTry
+	mu      sync.Mutex // guards the mutable fields of the backends, lastTry and mcp
 	lastTry time.Time
+	mcp     *mcp.Server // the one MCP server; set by the first load, read through the table
 	table   atomic.Pointer[table]
 }
 
@@ -111,7 +112,7 @@ type table struct {
 	tools    []*mcp.Tool               // the listed tools, by name
 	backends []backendStatus
 	failed   bool
-	mcp      *mcp.Server
+	mcp      *mcp.Server               // the gateway's, the same in every table
 	methods  map[string]*transcode.Rpc // by gRPC method path, "/pkg.Service/Method"
 	graphql  *graphql.Schema           // nil when the surface is off or the schema did not build
 }

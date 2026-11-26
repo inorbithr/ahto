@@ -30,10 +30,10 @@ each.
 
 | Command | What it does |
 |---|---|
-| `serve` | run the [gateway](gateway.md): MCP, REST, gRPC, JSON-RPC, GraphQL, WebSocket, MQTT and OpenAPI on one port, with the lake as the [source service](gateway.md#the-source-service) |
+| `serve` | run the [gateway](gateway.md): MCP, REST, gRPC, JSON-RPC, GraphQL, WebSocket, MQTT and OpenAPI on one port, with the lake as the [source service](gateway.md#the-source-service); `serve --stdio` serves the [MCP tools](gateway.md#mcp) over stdin and stdout instead, for a client that starts ahto itself |
 | `mcp-tools` | print the MCP tools the gateway would offer |
 | `migrate` | schema migrations of the configured databases ([adapters](adapters.md#migrations)) |
-| `p2p init`, `p2p id`, `p2p ca`, `p2p admit`, `p2p revoke`, `p2p network`, `p2p publish`, `p2p psk` | the peer-to-peer node: its key and peer ID, the network's CA, and who is a member ([RFC 0008](../atlas/rfc/0008-p2p-networks-per-organization.md)) |
+| `p2p init`, `p2p id`, `p2p ca`, `p2p admit`, `p2p revoke`, `p2p network`, `p2p publish`, `p2p psk` | the peer-to-peer node: its key and peer ID, the network's CA, and who is a member ([its design](../atlas/rfc/0008-p2p-networks-per-organization.md)) |
 
 ## Setup
 

@@ -16,6 +16,7 @@ Every surface serves the same catalog of rpcs, on the same port.
 | Surface | Path | What it is |
 |---|---|---|
 | `mcp` | `/mcp` | One MCP tool per rpc, named `<backend>_<method>` (streamable HTTP) |
+| `mcp_sse` | `/sse` | The same tools over HTTP with server-sent events, for older MCP clients |
 | `rest` | `/` | The `google.api.http` routes; a server stream is server-sent events |
 | `jsonrpc` | `/rpc` | JSON-RPC 2.0; `rpc.discover` answers an OpenRPC document |
 | `openapi` | `/openapi.json` | The OpenAPI 3.1 document of the REST routes |
@@ -147,11 +148,44 @@ Each rpc is one tool. Its description is the comment of the rpc in the proto fil
 input schema is built from the request message. A server stream is collected into one
 answer, up to the limits in `protocol.streams` or `protocol.mcp`.
 
+There is one MCP server with one tool table, reachable three ways:
+
+| Transport | How | For |
+|---|---|---|
+| Streamable HTTP | `/mcp` on the gateway's port | most clients; each request stands alone |
+| HTTP with server-sent events | `GET /sse` opens the stream, which names the URL to POST to | clients that only speak the older (2024-11-05) transport |
+| stdio | `ahto serve --stdio` | clients that start the server themselves |
+
+The two HTTP transports pass the same local-only check as every other surface, and either
+can be turned off or moved under `protocol.surfaces`. A session that stays open (stdio or
+SSE) is told with `notifications/tools/list_changed` when a backend that was down comes up
+and its tools appear.
+
+With `--stdio`, ahto reads one JSON-RPC message per line from stdin and writes its answers
+to stdout, and nothing else; logs go to stderr. It binds no port and does not start the
+peer-to-peer node. The client is the process that started it, so it has the rights of a
+loopback client even when `protocol.allow_remote` is set. It exits when stdin closes. A
+client config that starts it:
+
+```json
+{
+  "mcpServers": {
+    "ahto": {
+      "command": "ahto",
+      "args": ["serve", "--stdio"]
+    }
+  }
+}
+```
+
+Add `"--config", "/path/to/ahto.yaml"` before `"serve"` to use a config file other than the
+default one.
+
 ## The source service
 
 `ahto serve` also serves the lake (`--lake` or `lake.dir`) as `ahto.source.v1.SourceService`
-(`proto/ahto/source/v1/source.proto`, RFC 0005), for a code browser and for agents. It
-holds one DuckDB engine, opened read-only and locked down (RFC 0004), checks the lake's
+(`proto/ahto/source/v1/source.proto`), for a code browser and for agents. It
+holds one DuckDB engine, opened read-only and locked down, checks the lake's
 manifest every second and swaps to a new engine when a crawl or `storage gc` publishes;
 calls in flight finish on the old engine. With no lake the calls answer `Unavailable`
 until one appears.
@@ -235,8 +269,7 @@ mise tasks build with the tag.
 
 ### The workbench rpcs
 
-The developer workbench boards (PRD 0002) read five more rpcs (RFC 0005, section of
-2026-11-23):
+The developer workbench boards of the web app read five more rpcs:
 
 - `ListFileStats` lists the files of `commit` under `path`, by path, each with its kind,
   size, lines, language, and the first-parent commits that change it (`commits`, distinct
