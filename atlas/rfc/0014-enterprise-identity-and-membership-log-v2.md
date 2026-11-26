@@ -332,8 +332,9 @@ authority and answer `UNAVAILABLE` without a lease; reads answer from this node'
   authority.
 - Requests have no `network` field yet; the first build allows one network (RFC 0008).
   Adding it later, empty meaning the only network, breaks nothing.
-- Chunk c adds the authority status to `base.v1.WatchStatusResponse`, so the UI keeps one
-  live stream for "reconnecting".
+- Chunk d adds the authority status to `base.v1.WatchStatusResponse` and serves
+  `GetAuthorityStatus`, so the UI keeps one live stream for "reconnecting". Chunk c5 built
+  the status it reads (`Lease.Status`).
 
 ## Configuration
 
@@ -385,7 +386,7 @@ b. **Log v2 and objects.**
 
 c. **Authority group.**
    - Build: Raft over libp2p, the FSM, the file-backed stores, leases, epoch certificates and
-     their renewal, the outage policy, authority status in `WatchStatus`.
+     their renewal, the outage policy, the authority status as a Go struct.
    - Tests: 3 nodes elect a leader and commit; killing the leader keeps every lease; a
      partitioned minority cannot commit and its nodes stop remote calls after L; a woken
      laptop is expired; `serve_last_verified` stops after N minutes; a group of 1 works.
@@ -393,7 +394,8 @@ c. **Authority group.**
 
 d. **Sessions and sign-in RPCs.**
    - Build: `IdentityService` in the gateway, the principal in `Invoke`, default deny,
-     session store, profiles, the one-time code, WebAuthn verify.
+     session store, profiles, the one-time code, WebAuthn verify, `GetAuthorityStatus` and
+     the authority status in `WatchStatus`.
    - Tests: sign in with a device key and with a passkey; a replayed nonce and a wrong
      origin are refused; a session survives a restart; `enterprise` asks for the tap after
      1 h idle and keeps the session; a revoke cuts an open session at once; with no lease
@@ -816,15 +818,16 @@ Known costs and risks, accepted:
   least that time.
 - libp2p refuses a stream to its own host, so a guardian on the proposer's own node is not
   asked; the proposer needs k guardians on other nodes. Signing in process is a later
-  change.
+  change. Superseded in c5: `Cosign` asks the guardian in its own process in place.
 - A guardian serves only on a node that runs the group's layer, because it checks voters
   against the log. A guardian on a phone or a node outside the group needs the log
-  replicated to it or a voter list pushed to it.
+  replicated to it or a voter list pushed to it. Partly superseded in c5: the leader reaches
+  a guardian outside the group, which still needs a copy of the log.
 - The leader reconciles one change per heartbeat timeout; a swap of m keys takes about
   2m timeouts. Adding a node that cannot be reached to a group of one or two stalls the
   change until raft steps the leader down.
 - Nothing yet calls `Cosign` on a schedule: the leader does not renew on its own before
-  not_after.
+  not_after. Superseded in c5.
 - An `epoch-<n>` lock stays on the guardian's disk after epoch n + 1 installs. It is
   harmless: every epoch has its own file, and a guardian signs only epochs it is asked.
 
@@ -837,6 +840,117 @@ Next chunk:
 - The leader renews before not_after on its own: `Next`, `Cosign`, `Group.Add`.
 - A guardian in the proposer's process, and guardians outside the group.
 - The `serve_last_verified` outage policy and authority status in `WatchStatus`.
+
+## Built: chunk c5 (2026-11-26)
+
+Four commits on top of c4:
+- "fix(authority): closing a group or a lease twice does nothing" (e210639).
+  `Group.Close` and `Lease.Close` panicked on a second call, and a group closed its store
+  twice. Each now shuts down once.
+- "feat(p2p): the outage policy is a field of the policy entry" (fd89c3c). A policy entry
+  carries F1, one byte of outage minutes: 0 is `fail_closed`, 1 to 60 is
+  `serve_last_verified` for that many minutes (`p2p.MaxOutage`). A larger value or a missing
+  byte is refused. `Snapshot.Outage()` reads it; no policy and no snapshot are
+  `fail_closed`. The default of 15 minutes belongs to `SetNetworkPolicy` (chunk d); the
+  entry always names its minutes. Log v2 is not on main, so the format changes in place.
+- "feat(authority): serve the last verified log for the outage policy's minutes"
+  (381b02e).
+  - `Lease.Serving()` holds while the node is leased and, under `serve_last_verified`, for
+    the policy's minutes past the end of its last lease. It keeps every check of
+    `Leased()`, so nothing is served past not_after less ε. Both are one lock-free
+    predicate on the Boottime clock.
+  - `Lease.Status()` returns a `Status`: the state (`leased`, `reconnecting`,
+    `serving_last_verified`, `off`), the lease end, the last verified time, the serve-until
+    time, the epoch, not_after, the log head and the outage policy.
+- "feat(authority): the leader renews the certificate before not_after on its own"
+  (3dcdf8c).
+  - On each tick of `Group.run`, the leader renews once now + ε reaches not_after − T/2.
+    It builds `Cert.Next(0)`, collects k guardian signatures through `Cosign`, and adds the
+    epoch entry with `Group.Add`, signed by its node key. A failure retries on the next
+    tick with the same body, which every guardian that locked it signs again.
+  - `Group.Renew(layer, guardian)` turns it on. The guardian is the one in this process,
+    or nil.
+  - `Cosign` takes that guardian and asks it in place, because libp2p opens no stream to
+    its own host. It goes through the same checks as `Serve`: the renewal check and
+    `Guardian.Sign` are now one `Guardian.renew`. Every answer, local or remote, goes
+    through the same verification.
+  - A guardian outside the group is reached at the peer of its key (`p2p.KeyID`).
+
+Decisions:
+- The status is a Go struct now. The RPCs that carry it, `GetAuthorityStatus` and the
+  authority status in `WatchStatus`, come with `IdentityService` in chunk d. There is no
+  proto change in c5.
+- The renewal runs in `Group.run`, the loop that already follows the certificate, not in
+  `Lease.run`. Only the leader proposes, and `Group.run` already knows when it leads. No
+  new goroutine.
+- A local guardian is a parameter of `Cosign`, not a second code path. A switch picks
+  in place or over a stream.
+
+Tests, on real libp2p hosts, each failing before its change, each passing 20 runs in a row:
+- `TestCloseTwice`: a second `Close` of a lease and a group returns at once (panicked
+  before).
+- `TestPolicyOutage`: F1 sets the outage minutes; 61, 255, a missing byte and two bytes are
+  refused and leave the policy as it was; no policy and no snapshot are `fail_closed`.
+- `TestLeaseServing`: past the lease term, `fail_closed` stops serving and reports
+  `reconnecting`. `serve_last_verified` for 1 minute goes on serving and reports
+  `serving_last_verified` until the minute ends, then stops. The status fields match the
+  log.
+- `TestLeaderRenews`: 3 voters and one node outside the group; 3 guardians with k = 2,
+  on the leader's node, one other voter and the outside node. The certificate is due at
+  once. While only the leader's own guardian answers, the leader tries (a guardian locks
+  epoch 2) and gets no certificate. Once the outside guardian serves, epoch 2 installs on
+  every voter with not_after 24 h later, signed in process by the leader's guardian and
+  over a stream by the outside one. Renewal then stops: no
+  guardian locks epoch 3. It fails without the hook in `Group.run`, and fails without the
+  in-process guardian.
+
+Benchmarks, Apple M4 Pro, 3 runs each, before (c4) and after:
+
+| Benchmark | Before | After | Memory | Allocations |
+|---|---|---|---|---|
+| `BenchmarkVerifyCert` | 81.2–81.6 µs/op | 80.7–107.5 µs/op | 0 B/op | 0/op |
+| `BenchmarkCertHolds` | 2.93–2.95 ns/op | 2.94–4.77 ns/op | 0 B/op | 0/op |
+| `BenchmarkVoter` | 6.5–7.2 ns/op | 6.2–6.8 ns/op | 0 B/op | 0/op |
+| `BenchmarkLeased/Leased` | 77–123 ns/op | 73–95 ns/op | 0 B/op | 0/op |
+| `BenchmarkLeased/Serving` (new) | | 73–96 ns/op | 0 B/op | 0/op |
+| `BenchmarkCosignParse` | 1.8–2.6 ns/op | 1.8–1.9 ns/op | 0 B/op | 0/op |
+
+c5 does not change `VerifyCert` or `CertHolds`. The high end of each is the first run,
+which shared the machine with other builds; the other two runs match c4. `Serving` costs
+what `Leased` costs.
+
+Known costs and risks, accepted:
+- Nothing replicates the log to a guardian outside the group. It needs a copy to check
+  the renewal against; the test restores one by hand.
+- The renewal runs inside `Group.run`. A slow round, up to 5 s for `Cosign` and 5 s for
+  the entry, delays the next configuration step by as much. Both are once a day.
+- A certificate that expired before it was renewed still cannot be renewed with `Next`
+  (as in c4).
+- Renewal runs only after `Group.Renew`. No production code opens a group yet, so the
+  wiring comes with it.
+- While renewal is due, each tick builds a slice of guardian peers. It is not a hot path.
+- A guardian signs in process only when its own node leads. To sign for another leader it
+  must also `Serve`.
+- Under `serve_last_verified`, a revoke made during an outage waits for the lease to
+  return, as designed. The status says `serving_last_verified` so the UI can show it.
+
+Duplicates:
+- Folded: the renewal check and `Guardian.Sign` into `Guardian.renew`; the test
+  `nodeKey` into `hostKey`; the test `cert` into `certBy`, which takes the signers;
+  `frames` and `genesis` take the guardian keys and threshold; `install`'s wait into
+  `installed`.
+- Left: `testGuardians` in both test packages, and `testBody` beside `certBody` (as in
+  c4). The lease holds the node key as a libp2p key for signing lease requests, and the
+  renewer holds the same key as an Ed25519 key for signing log entries. They are two views
+  of one key for two signers.
+
+Next chunk:
+- Log sync to nodes outside the group, so an outside guardian and a phone verify against
+  the current log.
+- `IdentityService` (chunk d), with `GetAuthorityStatus` and the authority status in
+  `WatchStatus`, read from `Lease.Status`.
+- The production wiring: open the group, call `Group.Renew` with the node's guardian, and
+  gate remote calls on `Lease.Serving`.
 
 ## Risks
 
