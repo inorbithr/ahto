@@ -3,6 +3,7 @@ package authority
 import (
 	"crypto"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -75,8 +76,12 @@ func (g *Group) Close() error {
 
 // Add signs d with key as the next entry of the log and commits it through the group, on
 // the leader. It answers the entry's refusal, or ErrGap when another entry committed first
-// and d must be signed again.
+// and d must be signed again. A time past now and p2p.WallSkew is refused: the log takes no
+// entry dated before the last, so one dated ahead would hold back every entry after it.
 func (g *Group) Add(key crypto.Signer, d p2p.Draft, timeout time.Duration) error {
+	if d.Time > uint64(time.Now().Add(p2p.WallSkew).Unix()) {
+		return fmt.Errorf("%w: time %d is past now and %v", p2p.ErrBadEntry, d.Time, p2p.WallSkew)
+	}
 	raw, err := g.log.Seal(key, d)
 	if err != nil {
 		return err

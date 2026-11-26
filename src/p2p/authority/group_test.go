@@ -103,4 +103,19 @@ func TestGroupAddCert(t *testing.T) {
 	if err := l.g.Add(nodeKey(t, l), p2p.Draft{Kind: p2p.KindEpoch, F: [][]byte{cert(t, 1, notAfter, ms...)}}, time.Second); !errors.Is(err, p2p.ErrBadEntry) {
 		t.Fatalf("epoch 1 again: %v", err)
 	}
+
+	// The proposer bounds an entry's time by its clock, and an entry dated ahead within
+	// that bound does not hold back the next one sealed at now.
+	ahead := func(d time.Duration) p2p.Draft {
+		return p2p.Draft{Kind: p2p.KindEpoch, Time: uint64(time.Now().Add(d).Unix()), F: [][]byte{cert(t, 2, notAfter, ms...)}}
+	}
+	if err := l.g.Add(nodeKey(t, l), ahead(p2p.WallSkew+time.Minute), time.Second); !errors.Is(err, p2p.ErrBadEntry) {
+		t.Fatalf("an entry dated past the skew: %v", err)
+	}
+	if err := l.g.Add(nodeKey(t, l), ahead(time.Minute), time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.g.Add(nodeKey(t, l), p2p.Draft{Kind: p2p.KindEpoch, F: [][]byte{cert(t, 3, notAfter, ms...)}}, time.Second); err != nil {
+		t.Fatalf("an entry sealed at now after one dated ahead: %v", err)
+	}
 }

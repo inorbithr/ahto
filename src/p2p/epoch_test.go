@@ -174,6 +174,10 @@ func TestEpochEntry(t *testing.T) {
 	refuse("already past not_after", member, cert(1, now))
 	refuse("past T max", member, cert(1, now+int64((MaxEpochLifetime+WallSkew)/time.Second)+1))
 	refuse("2 of 4 guardians", member, cosign(testBody(t, "acme", 1, now+3600, member), f.guardians, 0, 1))
+	// Backdated behind the previous entry, an expired certificate would look fresh.
+	if _, err := f.log.Add(member, Draft{Kind: KindEpoch, Time: uint64(now - 3600), F: [][]byte{cert(1, now-60)}}); !errors.Is(err, ErrBadEntry) {
+		t.Errorf("a backdated entry: got %v", err)
+	}
 	if f.log.Snapshot().Cert().Epoch != 0 {
 		t.Fatal("a refused certificate was installed")
 	}

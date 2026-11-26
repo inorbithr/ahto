@@ -126,6 +126,7 @@ type state struct {
 	creds     map[string]*binding
 	idle      map[string]uint64
 	minReader uint64
+	time      uint64 // the last taken entry's time; the next is no earlier
 }
 
 // adminAt reports whether key was an admin for entry i: an odd count of flips before i.
@@ -179,8 +180,8 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 	if (e.Index == 0) != (e.Kind == KindGenesis) {
 		return errors.New("the genesis is entry 0, and only entry 0")
 	}
-	if e.Time == 0 {
-		return errors.New("no time")
+	if e.Time == 0 || e.Time < s.time {
+		return fmt.Errorf("time %d is zero or before the previous entry's %d", e.Time, s.time)
 	}
 	if e.Kind != KindGenesis && e.Kind != KindEpoch && !s.adminAt(e.Signer, e.Index) {
 		return errors.New("the signer is not the CA or a key it delegated")
@@ -423,6 +424,7 @@ func (l *LogV2) take(e EntryV2, h [32]byte) error {
 	if err := l.st.apply(e, h); err != nil {
 		return fmt.Errorf("%w %d: %w", ErrBadEntry, e.Index, err)
 	}
+	l.st.time = e.Time
 	l.raws = append(l.raws, e.Raw)
 	l.head = h
 	return nil
@@ -450,10 +452,11 @@ func (l *LogV2) Seal(key crypto.Signer, d Draft) ([]byte, error) {
 	return l.seal(key, d)
 }
 
-// seal is Add's signing. The caller holds the lock.
+// seal is Add's signing; a zero time is now, or the last entry's when that is later. The
+// caller holds the lock.
 func (l *LogV2) seal(key crypto.Signer, d Draft) ([]byte, error) {
 	if d.Time == 0 {
-		d.Time = uint64(time.Now().Unix())
+		d.Time = max(uint64(time.Now().Unix()), l.st.time)
 	}
 	return l.dom.seal(key, uint64(len(l.raws)), l.head, d)
 }
