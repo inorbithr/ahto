@@ -5,6 +5,8 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
+	"io/fs"
+	"sync"
 	"testing"
 	"time"
 
@@ -48,8 +50,19 @@ func TestGuardianLock(t *testing.T) {
 	if again, err := g.Sign(first, now); err != nil || !bytes.Equal(again, sig) {
 		t.Fatalf("first again: %v", err)
 	}
-	if proof, err := g.root.ReadFile("epoch-2.conflict"); err != nil || !bytes.Equal(proof, second) {
-		t.Fatalf("proof: %v", err)
+	third := certBody(t, "acme", 2, na, guardians[1], guardians[2])
+	if _, err := g.Sign(third, now); !errors.Is(err, ErrConflict) {
+		t.Fatalf("third: %v", err)
+	}
+	// Each refused body is kept as its own proof.
+	names, err := fs.Glob(g.root.FS(), "epoch-2.conflict*")
+	if err != nil || len(names) != 2 {
+		t.Fatalf("proofs %v: %v", names, err)
+	}
+	for _, n := range names {
+		if proof, err := g.root.ReadFile(n); err != nil || !bytes.Equal(proof, second) && !bytes.Equal(proof, third) {
+			t.Fatalf("proof %s: %v", n, err)
+		}
 	}
 	if _, err := g.Sign(certBody(t, "acme", 3, na, guardians[0]), now); err != nil {
 		t.Fatalf("the next epoch: %v", err)
@@ -67,6 +80,31 @@ func TestGuardianLock(t *testing.T) {
 	} {
 		if _, err := g.Sign(b, now); !errors.Is(err, p2p.ErrCert) {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// Two guardian processes on one lock directory, asked at once for two bodies of an epoch,
+// sign exactly one of them.
+func TestGuardianLockExclusive(t *testing.T) {
+	dir, now := t.TempDir(), time.Now()
+	na := now.Add(time.Hour).Unix()
+	gs := [2]*Guardian{NewGuardian(openRoot(t, dir), "acme", guardians[0]), NewGuardian(openRoot(t, dir), "acme", guardians[0])}
+	for epoch := uint64(1); epoch <= 50; epoch++ {
+		bodies := [2][]byte{certBody(t, "acme", epoch, na, guardians[0]), certBody(t, "acme", epoch, na, guardians[1])}
+		var errs [2]error
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		for i := range gs {
+			wg.Go(func() {
+				<-start
+				_, errs[i] = gs[i].Sign(bodies[i], now)
+			})
+		}
+		close(start)
+		wg.Wait()
+		if (errs[0] == nil) == (errs[1] == nil) {
+			t.Fatalf("epoch %d: %v, %v", epoch, errs[0], errs[1])
 		}
 	}
 }

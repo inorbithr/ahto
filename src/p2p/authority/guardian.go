@@ -3,11 +3,11 @@ package authority
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"sync"
 	"time"
 
 	"github.com/0x19/ahto/src/adapters"
@@ -18,11 +18,12 @@ import (
 var ErrConflict = errors.New("authority: a second certificate for a signed epoch")
 
 // Guardian co-signs a network's epoch certificates (RFC 0014). It signs at most one body per
-// epoch: the first is locked in the file epoch-<n>, written durably before the signature
-// leaves, and a different body for that epoch is kept beside it in epoch-<n>.conflict, as
-// proof, and refused. Asking again for the locked body signs it again.
+// epoch: the first is locked in the file epoch-<n>, created exclusively and durably before
+// the signature leaves, so of two guardian processes on one directory only one locks an
+// epoch. A different body for that epoch is refused and kept beside it, as proof, in
+// epoch-<n>.conflict-<hash prefix of the body>, one file per body. Asking again for the
+// locked body signs it again.
 type Guardian struct {
-	mu      sync.Mutex
 	root    *os.Root // which it does not own
 	network string
 	key     ed25519.PrivateKey
@@ -55,21 +56,21 @@ func (g *Guardian) Sign(b []byte, now time.Time) ([]byte, error) {
 		return nil, err
 	}
 
-	g.mu.Lock()
-	defer g.mu.Unlock()
 	lock := fmt.Sprintf("epoch-%d", c.Epoch)
-	switch held, err := g.root.ReadFile(lock); {
-	case errors.Is(err, fs.ErrNotExist):
-		if err := adapters.WriteAtomic(g.root, lock, body); err != nil {
+	if err := adapters.WriteOnce(g.root, lock, body); errors.Is(err, fs.ErrExist) {
+		held, err := g.root.ReadFile(lock)
+		if err != nil {
 			return nil, err
 		}
-	case err != nil:
+		if !bytes.Equal(held, body) {
+			sum := sha256.Sum256(body)
+			if err := adapters.WriteAtomic(g.root, fmt.Sprintf("%s.conflict-%x", lock, sum[:8]), body); err != nil {
+				return nil, err
+			}
+			return nil, fmt.Errorf("%w: epoch %d", ErrConflict, c.Epoch)
+		}
+	} else if err != nil {
 		return nil, err
-	case !bytes.Equal(held, body):
-		if err := adapters.WriteAtomic(g.root, lock+".conflict", body); err != nil {
-			return nil, err
-		}
-		return nil, fmt.Errorf("%w: epoch %d", ErrConflict, c.Epoch)
 	}
 	return ed25519.Sign(g.key, body), nil
 }

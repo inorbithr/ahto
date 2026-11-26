@@ -30,6 +30,15 @@ func CreateAtomic(root *os.Root, name string) (*AtomicFile, error) {
 
 // WriteAtomic writes b to name in root through an AtomicFile.
 func WriteAtomic(root *os.Root, name string, b []byte) error {
+	return write(root, name, b, (*AtomicFile).Commit)
+}
+
+// WriteOnce is WriteAtomic that refuses a name already there, with fs.ErrExist.
+func WriteOnce(root *os.Root, name string, b []byte) error {
+	return write(root, name, b, (*AtomicFile).CommitOnce)
+}
+
+func write(root *os.Root, name string, b []byte, commit func(*AtomicFile) error) error {
 	f, err := CreateAtomic(root, name)
 	if err != nil {
 		return err
@@ -38,12 +47,24 @@ func WriteAtomic(root *os.Root, name string, b []byte) error {
 		_ = f.Abort()
 		return err
 	}
-	return f.Commit()
+	return commit(f)
 }
 
 // Commit syncs the file, closes it, renames it to its name and syncs the directory, so
 // the rename survives a power loss. On an error the temporary file is removed.
-func (f *AtomicFile) Commit() (err error) {
+func (f *AtomicFile) Commit() error { return f.commit(f.root.Rename) }
+
+// CommitOnce is Commit through a hard link, which refuses a name already there with
+// fs.ErrExist where a rename replaces it: of two writers of one name, exactly one commits.
+func (f *AtomicFile) CommitOnce() error {
+	err := f.commit(f.root.Link)
+	if err == nil {
+		_ = f.root.Remove(f.tmp) // the name holds the file now; a leftover ".tmp" is recovery's
+	}
+	return err
+}
+
+func (f *AtomicFile) commit(place func(oldname, newname string) error) (err error) {
 	if f.done {
 		return errors.New("atomic file already finished")
 	}
@@ -60,7 +81,7 @@ func (f *AtomicFile) Commit() (err error) {
 	if err = f.Close(); err != nil {
 		return err
 	}
-	if err = f.root.Rename(f.tmp, f.name); err != nil {
+	if err = place(f.tmp, f.name); err != nil {
 		return err
 	}
 	return SyncDir(f.root, path.Dir(f.name))
