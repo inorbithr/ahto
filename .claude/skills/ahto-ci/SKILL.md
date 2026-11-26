@@ -8,9 +8,9 @@ description: How ahto's GitHub CI is built, why it is slow, and how to read a re
 - Workflow: `.github/workflows/ci.yml`. It has one job, `check`, on ubuntu-latest:
   1. checkout with `fetch-depth: 0`;
   2. mise-action;
-  3. restore the Go cache (`~/go/pkg/mod`, `~/.cache/go-build`, `~/.cache/golangci-lint`), keyed on `hashFiles('go.sum','mise.toml')`;
+  3. restore the Go cache (`~/go/pkg/mod`, `~/.cache/go-build`, `~/.cache/golangci-lint`), keyed on `hashFiles('go.sum','mise.toml')` plus the commit (`github.sha`), falling back by prefix to the newest entry;
   4. `go build ./...`, then `mise run ci`;
-  5. save the cache.
+  5. save the cache under that per-commit key, even when a gate fails.
 - `mise run ci` runs vet, lint, test, test:plain, vuln, mod:verify and the rest (see `mise.toml`). GOFLAGS is `-mod=readonly -tags=duckdb_arrow`.
 - Read a run with `gh run list --repo 0x19/ahto --limit 5`, `gh run view <id> --repo 0x19/ahto --log-failed`.
 - Who edits what: the ahto agent (Go, `.github/`, `mise.toml`) owns CI files. Send it your change instead of editing them yourself.
@@ -24,8 +24,8 @@ description: How ahto's GitHub CI is built, why it is slow, and how to read a re
 | lint | about 10 min |
 | vuln | about 1.5 min |
 
-- **The cache is frozen.** The save step skips on an exact key hit, so the cache stays as it was first written (2026-11-25, about 977 MB) until `go.sum` or `mise.toml` changes. Every later edit to Go code is rebuilt from scratch. It is *not* "saved only when a run passes".
-- **Tests always rerun.** `-count=1` turns off Go's test result cache, and `-race` rebuilds everything, the cgo DuckDB included. The warm-up `go build` doesn't use `-race`, so it doesn't help.
+- **The cache was frozen until 2026-11-26.** The key was only `go.sum` plus `mise.toml` and the save step skips on an exact hit, so the cache stayed as first written (2026-11-25, about 977 MB) and every edit to Go code was rebuilt from scratch. Since 5ea9279 the key ends in the commit, so each run saves what it built and the next run restores it (`atlas/rfc/0001-how-ahto-is-built.md`, "CI cache refreshed on every run"). The timings above are from before that fix. If runs are still slow, check that the restore step names the previous commit's key.
+- **Tests always rerun.** `-count=1` turns off Go's test result cache. The `-race` build of every package, the cgo DuckDB included, now comes from the saved cache; the warm-up `go build` doesn't use `-race`, so it doesn't help with that.
 - **The slowest packages.** cli 80.6 s, src/adapters/parquet 24.8 s, src/advisory 7.1 s.
 - **A red main makes every PR red.** Check main's last run before blaming a PR.
 
