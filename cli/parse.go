@@ -20,17 +20,18 @@ func noSyntaxNodesFlag() ucli.Flag {
 }
 
 // ParseCommand returns the "parse" command: the parse stage alone, which fills symbols,
-// imports, symbol_refs, calls, comments, syntax_nodes and parse_status from the Go blobs
-// that no run parsed yet, or an older parse.Version parsed (atlas/rfc/0004, Built (Phase 3
-// for Go)). --rebuild parses every Go blob again. A crawl runs it too.
+// imports, symbol_refs, calls, comments, syntax_nodes and parse_status from the blobs
+// of every language ahto parses (parse.Languages) that no run parsed yet, or an older
+// parse.Version parsed (atlas/rfc/0004). --rebuild parses every such blob again. A crawl runs
+// it too.
 func ParseCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:  "parse",
-		Usage: "parse the Go files of the lake that are not parsed yet, or that an older ahto parsed, into the parsing tables",
+		Usage: "parse the source files of the lake (Go and the tree-sitter languages) that are not parsed yet, or that an older ahto parsed, into the parsing tables",
 		Flags: []ucli.Flag{
 			&ucli.StringSliceFlag{Name: "repo", Usage: "a repository, an id or a name from `ahto repo list`; repeat for more; default every repository"},
 			noSyntaxNodesFlag(),
-			&ucli.BoolFlag{Name: "rebuild", Usage: "parse every Go file again, whatever ahto version parsed it, and drop the old rows: after a crash, on a lake that looks wrong, or to write the parsing tables anew"},
+			&ucli.BoolFlag{Name: "rebuild", Usage: "parse every source file again, whatever ahto version parsed it, and drop the old rows: after a crash, on a lake that looks wrong, or to write the parsing tables anew"},
 			&ucli.DurationFlag{Name: "lock-timeout", Usage: "how long to wait for another ahto process writing the lake (lake.lock_timeout)"},
 			outputFlag(),
 		},
@@ -106,7 +107,7 @@ type astNode struct {
 	Name   *string `json:"name,omitempty"`
 }
 
-// inspectAST prints the syntax tree of the Go file arg names, <ref>:<path>: from
+// inspectAST prints the syntax tree of the source file arg names, <ref>:<path>: from
 // syntax_nodes when the lake holds it, else parsed now from the mirror.
 func inspectAST(ctx context.Context, cmd *ucli.Command, arg string) error {
 	rev, p, ok := strings.Cut(arg, ":")

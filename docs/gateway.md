@@ -3,7 +3,7 @@
 `ahto serve` is a local gateway for gRPC services. Point it at one or more gRPC backends and
 it serves every rpc on one port as an MCP tool, a REST route, a JSON-RPC method, a GraphQL
 field, a WebSocket call, an MQTT topic and a gRPC method, with an OpenAPI document for the
-routes. There is no authentication; see the Security section of the [README](../README.md#security).
+routes. There is no authentication; see [security](security.md#how-ahto-keeps-itself-safe).
 
 With no configuration there are two backends, both inside the process. `base` has four rpcs
 (`Ping`, `GetInfo`, `ListServices`, `Watch`; see `proto/ahto/base/v1/base.proto`), enough to
@@ -185,8 +185,8 @@ curl '127.0.0.1:8080/v1/source/resolve?repo=github.com/golang/example&rev=master
 curl '127.0.0.1:8080/v1/source/tree?repo=github.com/golang/example&commit=<id>&path=hello'
 ```
 
-`GetSyntax` is the syntax tree of a Go file from `go/parser`, one node per `go/ast` node in
-preorder: its kind, its parent's index (`-1` for the root), depth, byte offsets and name.
+`GetSyntax` is the syntax tree of a source file in any [parsed language](parsing.md#languages)
+(`go/parser` for Go, tree-sitter for the rest), one node per syntax node in preorder: its kind, its parent's index (`-1` for the root), depth, byte offsets and name.
 It reads `syntax_nodes` when the parse stage stored the blob's nodes (`stored` is true),
 else parses the file now; the two answers are the same node for node. A file with syntax
 errors still has a tree, with `status` `syntax_error` and the first error.
@@ -279,7 +279,7 @@ curl -o rows.arrow --data-binary 'SELECT * FROM commits' '127.0.0.1:8080/arrow/v
 
 ## Configuration
 
-The settings layers are described in the [README](../README.md#configuration). The gateway's section:
+The settings layers are described in [configuration](configuration.md). The gateway's section:
 
 ```yaml
 protocol:

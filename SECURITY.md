@@ -2,15 +2,18 @@
 
 ## Reporting a vulnerability
 
-Please do not open a public issue for a vulnerability. Report it privately to:
-
-**CHANGE-ME: set a security contact before you publish this project**
+Please do not open a public issue for a vulnerability in ahto. Report it privately through
+the repository's security advisories ("Report a vulnerability" on the Security tab).
 
 Say what you found, how to reproduce it and what it affects. You will get an answer, and a
 fix or a plan, before anything is made public.
 
-## What this project keeps out of the repository
+## What ahto keeps out of the repository and the lake
 
-Secrets, tokens and customer data. Names of the variables a program reads are in
-`.env.example` where the template has one; the values are yours and stay on your machine
-or in your CI's secret store.
+- Secrets and tokens. A remote URL is never stored or logged with its password or token,
+  and a token reaches `git` only through the environment of that one process.
+- Passwords of the local databases. `.env.example` names the variables that `compose.yaml`
+  and the adapter tests read; the values stay in your `.env`, which is not in git.
+
+How ahto keeps itself safe while it runs (a cleaned `git` environment, a gateway that
+listens on 127.0.0.1 only, public mode) is in [docs/security.md](docs/security.md#how-ahto-keeps-itself-safe).

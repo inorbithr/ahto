@@ -2,38 +2,52 @@
 kind: prd
 number: 1
 title: What ahto is for
-status: draft
+status: accepted
 date: 2026-11-22
 public: false
-summary: The problem ahto solves, for whom, and how to tell it works. Stub.
+summary: Git analytics that runs on your machine, for people and their coding agents, with the whole history of a repository as tables on their own disk.
 remote_id: ldoc_01M81TZ9P455S76VGPX09JBN3K
 remote_version: 2
 remote_number: 1
 remote_sha: 8a2dd04c4f973befa4e3b4cb11b340a914a38a1f2d5bb5feffeda504b436a5b7
 ---
 
-Stub: a starter written by `iohr project init`. Replace it with your own text.
-
 ## Problem
 
-Say what is wrong today, and for whom, in plain words.
+Questions about a code base's history (who changed what, when, how it grew, where the risk
+is) need either a hosted service that takes a copy of the code, or a pile of `git log`
+scripts that are slow on a large repository and give a coding agent nothing to call.
 
 ## Users
 
-Who has the problem, and what they do about it now.
+- Engineers and leads who want answers about their own repositories without uploading them.
+- Coding agents that need the history, the symbols and the risk of a repository as tools.
+- Security people who want advisories, pinned packages and the code in one place.
 
 ## Goals
 
-What must be true when this is done. One line each.
+- One binary, no account and no server: the history of a repository as Parquet tables on
+  the user's disk, queried with SQL through the DuckDB engine inside it.
+- A second crawl adds only what is new, and a stopped crawl leaves the lake as it was.
+- Source files parsed into symbols, imports, calls and syntax trees, in the languages of
+  `docs/parsing.md`.
+- Advisories (OSV, CISA KEV, EPSS) next to the code, with the findings at any commit.
+- One local gateway for people, programs and agents: MCP, REST, gRPC, JSON-RPC, GraphQL,
+  WebSocket and MQTT.
+- A web app to look around: code browser, 3D city, canvas, SQL workbench, security pages.
 
 ## Out of scope
 
-What this will not do.
+- Hosting other people's code. The public demo is the one hosted instance, in public mode.
+- Authentication on the gateway (the owner's call): it listens on 127.0.0.1 only.
 
 ## Success
 
-How you will measure it. A number, not a feeling.
+- Large public repositories crawl, parse and answer in the demo: Linux, Go, Rust, PHP and
+  Node, 2.19 billion rows in 34 tables (demo.ahto.dev, 2026-11-26).
+- A repeated crawl of an unchanged repository reports `unchanged` with 0 new objects.
 
 ## Status log
 
-- 2026-11-22: project made from the `blank` template, go by `iohr project init`.
+- 2026-11-22: project made from the `blank` template by `iohr project init`.
+- 2026-11-26: the stub replaced with what ahto is for, from the README and ahto.dev.

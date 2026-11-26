@@ -14,9 +14,9 @@ import (
 	"github.com/0x19/ahto/src/query"
 )
 
-// GetSyntax returns the syntax tree of a Go file at a commit: from syntax_nodes when ahto
-// parse stored the blob's nodes, else parsed now from the bytes of the mirror
-// (atlas/rfc/0004, Built (Phase 3 for Go)). The tree is cached by blob as well, so every
+// GetSyntax returns the syntax tree of a source file at a commit, in any language ahto
+// parses: from syntax_nodes when ahto parse stored the blob's nodes, else parsed now from
+// the bytes of the mirror (atlas/rfc/0004). The tree is cached by blob as well, so every
 // path and commit that holds the same blob shares one copy of its nodes.
 func (s *Server) GetSyntax(ctx context.Context, req *sourcev1.GetSyntaxRequest) (*sourcev1.GetSyntaxResponse, error) {
 	return cached(ctx, s, "GetSyntax", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.GetSyntaxResponse, error) {

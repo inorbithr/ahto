@@ -1,0 +1,55 @@
+# Commands
+
+Every command of the `ahto` CLI on one page. `ahto <command> --help` shows the options of
+each.
+
+## The lake
+
+| Command | What it does |
+|---|---|
+| `crawl` | fetch repositories and add them to the lake, then derive the read models and parse the new source files ([getting started](getting-started.md#choosing-what-to-crawl)) |
+| `login` | show, check or keep the login for an https remote ([private repositories](private-repositories.md)) |
+| `parse` | parse the source files a crawl has not parsed yet; `--rebuild` parses them all again ([parsing](parsing.md)) |
+| `repo list`, `repo show`, `repo rm` | the repositories in the lake |
+| `storage status`, `storage compact`, `storage gc`, `storage derive`, `storage verify` | the lake on disk and its read models ([the lake](lake.md)) |
+
+## Asking questions
+
+| Command | What it does |
+|---|---|
+| `query sql`, `query file`, `query explain`, `query export` | SQL over the lake, a file of SQL, a query plan, and export to JSON, CSV, Parquet or Arrow ([querying](querying.md)) |
+| `query tables`, `query schema` | the tables with their files, rows and bytes, and their columns with what each means |
+| `files`, `history` | the files at a ref, and the commits that changed a path |
+| `inspect` | one commit, tree, blob or tag; `--ast <ref>:<path>` the syntax tree of a source file |
+| `function list`, `function call` | the built-in and WebAssembly functions over the lake, and running one ([querying](querying.md#functions)) |
+| `security sync`, `security sources` | download the OSV, CISA KEV and EPSS feeds into the lake, and how the last sync went ([security](security.md)) |
+| `security search`, `security show` | search the advisories, and one advisory with the lake commits it names |
+| `security posture`, `security deps`, `security findings` | a repository's grade, its pinned packages, and what puts it at risk at a commit |
+
+## Serving
+
+| Command | What it does |
+|---|---|
+| `serve` | run the [gateway](gateway.md): MCP, REST, gRPC, JSON-RPC, GraphQL, WebSocket, MQTT and OpenAPI on one port, with the lake as the [source service](gateway.md#the-source-service) |
+| `mcp-tools` | print the MCP tools the gateway would offer |
+| `migrate` | schema migrations of the configured databases ([adapters](adapters.md#migrations)) |
+| `p2p init`, `p2p id`, `p2p ca`, `p2p admit`, `p2p revoke`, `p2p network`, `p2p publish`, `p2p psk` | the peer-to-peer node: its key and peer ID, the network's CA, and who is a member ([RFC 0008](../atlas/rfc/0008-p2p-networks-per-organization.md)) |
+
+## Setup
+
+| Command | What it does |
+|---|---|
+| `doctor` | check Git, the lake and DuckDB |
+| `version` | the versions of ahto, Go, Git, DuckDB and the lake schema |
+| `config` | print the settings in effect ([configuration](configuration.md)) |
+
+## Global flags
+
+| Flag | What it does |
+|---|---|
+| `--lake <dir>` | the lake to use (`AHTO_LAKE_DIR`) |
+| `--config <file or dir>` | a YAML config, or a directory of them; repeat to layer (`AHTO_CONFIG`) |
+| `--env <name>` | `development`, `test`, `staging` or `production` (`AHTO_ENV`) |
+| `--profile <dir>` | write Go profiles (cpu, heap, trace and more) to this directory; `report` prints a table of spans |
+| `--log-level`, `--log-format` | how much to log, and as console text or JSON |
+| `--pprof-listen <addr>` | serve Go's pprof on this loopback address while the command runs |

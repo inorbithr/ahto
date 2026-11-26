@@ -19,6 +19,13 @@ description: What must never appear on the public demo or ahto.dev, and how to c
 2. **"Is this server public?" comes from `GetInfo.public` only.** A view that behaves differently on a public server waits for GetInfo first.
 3. **The server enforces public mode too.** `GetInfo` empties `listen`, `GET /v1/base/update` answers 403, and settings saves are refused. The UI must not offer anything the public server refuses.
 
+## Docs pages
+
+The web app's docs come from `README.md` and `docs/*.md`. A line between
+`<!-- private:start -->` and `<!-- private:end -->` never leaves the repository, and the UI
+build fails on a kept line that names the repository or a `pages.dev` host. Images and
+links to files that are not docs pages keep only their text.
+
 ## Check a build (run this before every deploy)
 
 ```sh

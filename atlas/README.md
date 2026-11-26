@@ -13,7 +13,8 @@ file, so it is versioned, reviewed and merged like code.
 | `models/` | 3D models, in glTF 2.0. Empty for now. |
 | `roles/` | The built-in InOrbit roles for this project: `security` and the engineer of its language. Each line names its source. |
 
-The files named `0001-...` are starters. Each says so in its first line. Replace their text.
+A new document starts as a stub that says so in its first line. Replace its text before you
+rely on it.
 
 Add a document with `iohr atlas new prd "Title"` (or `rfc`, `adr`, `study`). It takes the
 next free number.

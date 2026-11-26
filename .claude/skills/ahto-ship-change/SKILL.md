@@ -5,6 +5,15 @@ description: How to get a change into ahto's main from the shared checkout - bra
 
 # Shipping a change to ahto
 
+## Prototype phase: straight to main (owner, 2026-11-26)
+
+- While ahto is a prototype, the ahto session commits on `main` in the shared checkout,
+  staging only its own files. No branch, no PR, no worktree.
+- The guard blocks agents from pushing. The owner pushes with
+  `! cd ~/development/projects/ahto && git push origin main`.
+- Peer sessions (UI, core) still use a branch and a PR, or send the change to the ahto
+  session with `iohr-agents send`.
+
 ## The checkout is shared
 
 - The main ahto checkout stays on `main` and is shared with the ahto agent.
@@ -44,6 +53,7 @@ git push origin "$c:refs/heads/<branch>"; unset GIT_INDEX_FILE
 ## Before you say it's done
 
 - Test what you changed, in groups: UI with `npx tsc` and the UI tests; Go with targeted `go test`.
+- `README.md` and `docs/*.md` are also the web app's docs pages (`ui/app/src/docs-data.ts`). Keep the README short and the detail in `docs/`; put anything private (the clone URL, the repository name) between `<!-- private:start -->` and `<!-- private:end -->` lines, or the UI build fails. A README `##` section becomes a guide page, so its name must not repeat a `docs/` page name.
 - Preview UI changes in headless Chrome against both a public and a private gateway.
 - Write what was asked, found, decided and built into atlas.
 - `~/.inorbit/bin/keel-check` exits 0.

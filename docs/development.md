@@ -1,24 +1,45 @@
 # Development
 
+How to build and test ahto, and where its code lives.
+
 ```sh
-mise tasks            # list every task
-mise run test         # tests with the race detector
-mise run check        # format, tidy, protos, vet, lint, tests, vulnerabilities, secrets
-mise run ci           # check, then the build; the same thing the CI workflow runs
-mise run proto        # regenerate src/pb/ from proto/
-mise run compose:up   # local PostgreSQL and ClickHouse (see adapters.md)
+mise tasks              # list every task
+mise run build          # dist/ahto and dist/ahto-engine (ship both, side by side)
+mise run test           # tests with the race detector
+mise run check          # format, tidy, protos, vet, lint, tests, vulnerabilities, secrets
+mise run ci             # check, then the build; the same thing the CI workflow runs
+mise run proto          # regenerate src/pb/ from proto/
+mise run bench          # benchmarks with allocation counts
+mise run compose:up     # local PostgreSQL and ClickHouse (see adapters.md)
 mise run test:adapters  # adapter tests against them
-mise run build        # dist/ahto and dist/ahto-engine (ship both, side by side)
-mise run release      # dist/ahto-<os>-<arch> and dist/ahto-engine-<os>-<arch> for linux and darwin, with SHA256SUMS
+mise run release        # dist/ahto-<os>-<arch> and dist/ahto-engine-<os>-<arch> for linux and darwin, with SHA256SUMS
 ```
 
-The build uses cgo (`CGO_ENABLED=1`), for DuckDB and the native code to come, so it needs a
-C compiler. A target that is not this machine needs a C cross-compiler in `CC`, for example
-`CC="zig cc -target x86_64-linux-gnu" scripts/build.sh linux/amd64`; without one the script
-stops with that hint.
+The engine uses cgo (`CGO_ENABLED=1`) for DuckDB and the tree-sitter grammars, so the
+build needs a C compiler. A target that is not this machine needs a C cross-compiler in
+`CC`, for example `CC="zig cc -target x86_64-linux-gnu" scripts/build.sh linux/amd64`;
+without one the script stops with that hint. The `ahto` front binary uses the standard
+library only and builds without cgo.
 
 Protos live in `proto/` (buf). To add a package, add a file under `proto/` and run
 `mise run proto`.
+
+## The web app
+
+The web app is in `ui/app` (React, Vite, pnpm). The gateway does not serve it; in
+development Vite does, and sends `/api` to the gateway.
+
+```sh
+mise run ui:setup       # install its packages as pnpm-lock.yaml pins them, once
+mise run dev:all        # the gateway on 127.0.0.1:8080, then the UI on 127.0.0.1:8081
+mise run ui:dev         # the UI only, against a gateway already running (AHTO_UI_PORT, AHTO_API)
+mise run ui:check       # its typecheck and tests
+mise run ui:build       # build it into ui/app/dist
+mise run ui:proto       # regenerate its TypeScript from proto/ahto/source
+```
+
+The docs pages of the web app are built from `README.md` and the files of `docs/`, so a
+change here shows up there.
 
 ## Repository layout
 
@@ -26,18 +47,33 @@ Protos live in `proto/` (buf). To add a package, add a file under `proto/` and r
 |---|---|
 | `entrypoint/` | `main.go` of the `ahto` front (standard library only: answers a cached `files` listing, runs the engine for the rest); `engine/main.go` of `ahto-engine`, every command |
 | `cli/` | The command line (urfave/cli v3): flags, config and logger wiring, commands |
+| `src/crawl/`, `src/git/` | Crawling: ref selection, fetch and ingest, over the real `git` binary |
+| `src/lake/` | The lake: Parquet tables, the manifest, the writer lock, the mirrors, the read models |
+| `src/syncer/` | The steps after a crawl that `crawl` and `serve` share, and the periodic sync |
+| `src/parse/` | The parsing tables, with `go/parser` and the tree-sitter grammars |
+| `src/query/` | SQL over the lake with DuckDB, one view per table |
+| `src/function/` | Functions over the lake: the built-ins and WebAssembly modules run by wazero |
+| `src/advisory/`, `src/deps/`, `src/secscan/` | Security: the advisory feeds, manifests and lockfiles, and the code scan |
+| `src/filelist/`, `src/filerole/`, `src/records/` | The `files` listing and its cache, file roles, and the output formats |
 | `src/protocol/` | The gateway: catalog, surfaces, transcoding |
-| `src/base/` | The built-in `base` service |
+| `src/base/`, `src/source/`, `src/settings/` | The gateway's own services: base, the source service of the code browser, settings |
+| `src/p2p/` | The peer-to-peer node |
 | `src/adapters/` | Storage adapters: PostgreSQL, ClickHouse, DuckDB, Parquet |
-| `migrations/` | Schema migrations per adapter kind, embedded in the binary |
-| `src/config/` | Settings per environment, loaded in layers |
-| `src/logger/` | zerolog setup |
+| `src/config/`, `src/logger/`, `src/perf/` | Layered settings, zerolog, profiling |
+| `src/internal/` | Small shared helpers (`digest`, `lru`) |
 | `src/pb/` | Generated Go code and the embedded descriptor set |
 | `proto/` | Proto sources and buf configuration |
-| `scripts/`, `mise.toml` | Build script, pinned tools and tasks |
+| `migrations/` | Schema migrations per adapter kind, embedded in the binary |
+| `third_party/` | The vendored tree-sitter grammars and their licences |
+| `examples/` | A WebAssembly function to start from |
+| `ui/app/` | The web app |
+| `docs/` | These docs; also the docs pages of the web app |
+| `scripts/`, `mise.toml` | Build and dev scripts, pinned tools and tasks |
 | `compose.yaml` | Local PostgreSQL and ClickHouse |
 | `atlas/` | Design documents: what was asked, found, decided and built |
 
-The design of the gateway is in `atlas/rfc/0002-protocol-gateway-and-base-protos.md`, the
-adapters are in `atlas/rfc/0003-storage-adapters.md`, and how the project is built is in
-`atlas/rfc/0001-how-ahto-is-built.md`.
+How the project is built is in
+[RFC 0001](../atlas/rfc/0001-how-ahto-is-built.md), the gateway in
+[RFC 0002](../atlas/rfc/0002-protocol-gateway-and-base-protos.md), the adapters in
+[RFC 0003](../atlas/rfc/0003-storage-adapters.md), and parsing and the lake in
+[RFC 0004](../atlas/rfc/0004-ahto-source-intelligence.md).

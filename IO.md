@@ -2,14 +2,17 @@
 
 ## What this is
 
-(One or two sentences: what this project is for and who uses it.)
+ahto is Git analytics that runs on your machine: it reads repositories into a local lake of
+Parquet tables, queried with the DuckDB engine inside the binary, and serves it to people,
+programs and coding agents through one gateway. The public demo is demo.ahto.dev.
 
 ## Build and test
 
-- Test: `go test ./...`
+- `mise run build` writes `dist/ahto` and `dist/ahto-engine`.
+- `mise run test` runs the Go tests; `mise run ci` runs every gate the CI runs.
+- `mise run ui:check` checks the web app in `ui/app`.
+- More in `docs/development.md`.
 
 ## Working with iohr
 
-This project was made with `iohr-preview`. `iohr-preview memory recall "<topic>"` reads what the project remembers; `iohr-preview context` shows the IO.md files Io reads when you ask it a question with `?` or `??`.
-
-Files named IO.md (or io.md) in a folder apply to that folder and below; the nearest one wins. Keep them short: each is cut at 4 KiB.
+`iohr-preview memory recall "<topic>"` reads what the project remembers; `iohr-preview context` shows the IO.md files Io reads when you ask it a question with `?` or `??`. Files named IO.md (or io.md) apply to their folder and below; the nearest one wins. Keep them short: each is cut at 4 KiB.

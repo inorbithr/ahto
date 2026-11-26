@@ -1,0 +1,91 @@
+# Configuration
+
+ahto runs with no config file at all. This page says where settings come from, how the web
+app saves them, what public mode changes, and every key of the lake.
+
+## Where settings come from
+
+Settings come from five places; a later one wins:
+
+1. the defaults of the environment (`development`, `test`, `staging`, `production`; `--env`);
+2. YAML files (`--config`, repeatable; a directory is read as `base.yaml`,
+   `<environment>.yaml`, `local.yaml`);
+3. the saved settings file (`AHTO_SETTINGS_FILE`, else `~/.config/ahto/settings.yaml`), which
+   the settings page writes;
+4. `AHTO_*` variables (`log.level` is `AHTO_LOG_LEVEL`);
+5. flags.
+
+`ahto config` prints the result as YAML.
+
+## Saving settings from the web app
+
+`GET /v1/settings` lists every setting with its value, default and source. `POST
+/v1/settings` with `{"values": {"log.level": "debug"}}` saves to the saved file. All the
+values are checked first, and one bad value saves nothing. `log.level` and `log.format`
+apply at once; every other key applies after a restart. A key that a variable or a flag
+sets is locked, and so are `env`, `public`, `protocol.allow_remote`, secrets and maps. A
+public gateway refuses every save
+([RFC 0011](../atlas/rfc/0011-settings-saved-from-the-ui.md)).
+
+## Public mode
+
+`public: true` (`AHTO_PUBLIC=true`) is for a gateway other people reach. A query DuckDB
+refuses then says only its kind (`the query does not parse (parser error)`), not DuckDB's
+message and where it points, and the settings cannot be saved. It is off by default, so on
+your own machine an error says what is wrong and at which character. `GET /v1/base/info`
+reports it as `public`. Email addresses are hidden from query answers in both modes.
+
+## The lake
+
+[The lake](lake.md) explains `dir` and `locations`; [private repositories](private-repositories.md)
+explains `git.credentials`.
+
+```yaml
+lake:
+  dir: ~/.local/share/ahto/lake
+  locations: []            # other lakes for some repositories; the rest go to dir
+  lock_timeout: 0s         # wait this long for another writer; 0 fails at once
+  sync_interval: 5m        # the server syncs a repository with no interval of its own this often; 0 is off
+  git:
+    binary: git
+    timeout: 1h            # per git command
+    fsck: true             # check every fetched object
+    allow_http: false      # plain http:// remotes
+    allow_local: true      # local paths and file:// remotes
+    ssh_command: ""        # the ssh command for ssh remotes; empty is git's own
+    local_logins: true     # tokens from your environment, credential helpers, gh and glab
+    credentials: []        # logins for https remotes
+  limits:
+    blob_scan_bytes: 16777216    # larger blobs are recorded, not scanned (scanned=false)
+    max_refs: 100000             # a remote that advertises more fails the crawl
+    max_path_bytes: 4096         # a longer path is flagged
+    max_tree_entries: 1000000    # a larger tree fails the crawl
+    query_memory: 50%            # DuckDB's memory limit, as bytes or a share of RAM; empty is DuckDB's own
+  parquet:
+    compression: zstd            # none, snappy, gzip, zstd or lz4
+    row_group_rows: 122880       # the most rows in one row group
+    max_file_rows: 10000000      # a run starts a new file of a table after this many rows
+  content:
+    scope: baseline        # which files fill blob_contents: those in the baseline commit's tree, all or none
+    max_bytes: 1048576     # larger files are left out
+  parse:
+    enabled: true          # parse the new source files after each crawl; --no-parse skips it once
+    syntax_nodes: true     # store every syntax node in syntax_nodes; about 3.1 GB for golang/go
+    max_bytes: 4194304     # larger source files are skipped; at most 1 GiB
+    skip_generated: true   # skip generated source files
+  derive:
+    tag_trees: false       # also write tree_files for tags the crawl did not select, when their commit is in the lake
+```
+
+`query_memory` is 50% and not DuckDB's 80% because a crawl and the gateway each open an
+engine, and at 80% a large derive could run the machine out of memory.
+
+## The gateway, adapters and peers
+
+- `protocol`: the gateway's address, TLS, backends, allowed rpcs, streams, surfaces and MCP
+  tools, in [the gateway](gateway.md#configuration).
+- `adapters`: the PostgreSQL, ClickHouse, DuckDB and Parquet connections, in
+  [adapters](adapters.md).
+- `p2p`: the peer-to-peer node, off by default (`enabled: false`). It listens on port 4100
+  over QUIC and TCP, and its networks and members are set with `ahto p2p`. The design is in
+  [RFC 0008](../atlas/rfc/0008-p2p-networks-per-organization.md).

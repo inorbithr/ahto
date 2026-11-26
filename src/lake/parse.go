@@ -29,7 +29,7 @@ const (
 // or skipped. A blob with a row is in the seen index "parsed" and is not parsed again.
 type ParseStatusRow struct {
 	BlobOID    string  `parquet:"blob_oid" doc:"the blob"`
-	Language   string  `parquet:"language" doc:"the language it was parsed as, Go"`
+	Language   string  `parquet:"language" doc:"the language it was parsed as, a go-enry name such as Go, Rust or TypeScript"`
 	Parser     string  `parquet:"parser" doc:"the parser and ahto's extraction version, such as go/parser go1.27.4 v1 or tree-sitter v0.25.0 tree-sitter-rust v0.24.2 v1"`
 	Status     string  `parquet:"status,dict" doc:"ok, syntax_error, skipped_size or skipped_generated"`
 	Errors     int32   `parquet:"errors" doc:"syntax errors the parser reported; the rows hold what it recovered"`

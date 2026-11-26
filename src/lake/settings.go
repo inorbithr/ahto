@@ -91,10 +91,10 @@ type Content struct {
 	MaxBytes int64 `yaml:"max_bytes"`
 }
 
-// Parse says what the parse stage stores (atlas/rfc/0004, Built (Phase 3 for Go)).
+// Parse says what the parse stage stores (atlas/rfc/0004), for Go and the tree-sitter languages.
 type Parse struct {
 	// Enabled runs the parse stage after each crawl. Default true; false, or --no-parse for
-	// one crawl, leaves the new Go files unparsed until ahto parse, which runs either way.
+	// one crawl, leaves the new source files unparsed until ahto parse, which runs either way.
 	Enabled bool `yaml:"enabled"`
 	// SyntaxNodes stores every syntax node of every parsed blob in syntax_nodes. It is the
 	// largest table: 1.04 billion rows and 3.1 GB for the 191,272 distinct Go blobs of
