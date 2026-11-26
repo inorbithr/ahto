@@ -14,7 +14,6 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
 	ucli "github.com/urfave/cli/v3"
 
@@ -175,7 +174,7 @@ func p2pSign(ctx context.Context, cmd *ucli.Command, e p2p.Entry) error {
 		return err
 	}
 	keyPath := caKeyPath(cmd, s, n)
-	key, err := loadCAKey(keyPath)
+	key, _, err := p2p.LoadKey(keyPath, false)
 	if err != nil {
 		return err
 	}
@@ -355,14 +354,6 @@ func caKeyPath(cmd *ucli.Command, s p2p.Settings, n p2p.Network) string {
 		return p
 	}
 	return s.CAKeyPath(n)
-}
-
-func loadCAKey(path string) (crypto.PrivKey, error) {
-	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("p2p: no CA key at %s; run `ahto p2p ca init` there, or give --ca-key", path)
-	}
-	key, _, err := p2p.LoadKey(path, false)
-	return key, err
 }
 
 // openLog reads the local log, checked against the config's ca when it has one.

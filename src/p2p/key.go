@@ -39,7 +39,7 @@ func LoadKey(path string, create bool) (crypto.PrivKey, peer.ID, error) {
 		return k, id, err
 	case !errors.Is(err, fs.ErrNotExist) || !create:
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, "", fmt.Errorf("p2p: no key at %s; run `ahto p2p init`", path)
+			return nil, "", fmt.Errorf("p2p: no key at %s; run `ahto p2p init` (a CA key: `ahto p2p ca init`)", path)
 		}
 		return nil, "", err
 	}

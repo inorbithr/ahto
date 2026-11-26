@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
 )
 
@@ -225,5 +226,32 @@ func TestSettings(t *testing.T) {
 	s.Networks[0].Admission = AdmitList
 	if err := s.Validate(); err != nil {
 		t.Errorf("a CA network on the list: %v", err)
+	}
+}
+
+// A key written the way the first release wrote it (libp2p protobuf, 0600) loads for the
+// node and the CA alike, and a key others can read is refused.
+func TestLoadKeyReadsStoredFormat(t *testing.T) {
+	k, _, err := crypto.GenerateEd25519Key(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := crypto.MarshalPrivateKey(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := peer.IDFromPrivateKey(k)
+	path := filepath.Join(t.TempDir(), "acme.ca.key")
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, id, err := LoadKey(path, false); err != nil || id != want {
+		t.Fatalf("id %v, err %v; want %v", id, err, want)
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := LoadKey(path, false); err == nil {
+		t.Fatal("a key readable by others loaded")
 	}
 }
