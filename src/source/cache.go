@@ -1,12 +1,11 @@
 package source
 
 import (
-	"container/list"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
-	"sync"
 
+	lrucache "github.com/0x19/ahto/src/internal/lru"
 	"github.com/0x19/ahto/src/protocol"
 )
 
@@ -22,76 +21,19 @@ const cacheEntries = 1024
 const keptEntries = 256
 
 // lru is a cache of answers that drops the least recently used.
-type lru struct {
-	mu    sync.Mutex
-	max   int
-	order *list.List // front is the most recent
-	items map[string]*list.Element
-}
+type lru struct{ c *lrucache.Cache[any] }
 
-type lruItem struct {
-	key string
-	val any
-}
+func newLRU(n int) *lru { return &lru{c: lrucache.New[any](n)} }
 
-func newLRU(n int) *lru {
-	return &lru{max: n, order: list.New(), items: map[string]*list.Element{}}
-}
-
-func (c *lru) get(key string) (any, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	el, ok := c.items[key]
-	if !ok {
-		return nil, false
-	}
-	c.order.MoveToFront(el)
-	return el.Value.(*lruItem).val, true
-}
+func (c *lru) get(key string) (any, bool) { return c.c.Get(key) }
 
 // getOrAdd is the value of key, mk's value added first when there is none.
-func (c *lru) getOrAdd(key string, mk func() any) any {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if el, ok := c.items[key]; ok {
-		c.order.MoveToFront(el)
-		return el.Value.(*lruItem).val
-	}
-	v := mk()
-	c.put(key, v)
-	return v
-}
+func (c *lru) getOrAdd(key string, mk func() any) any { return c.c.GetOrAdd(key, mk) }
 
 // del drops key.
-func (c *lru) del(key string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if el, ok := c.items[key]; ok {
-		c.order.Remove(el)
-		delete(c.items, key)
-	}
-}
+func (c *lru) del(key string) { c.c.Del(key) }
 
-func (c *lru) add(key string, val any) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.put(key, val)
-}
-
-// put is add with c.mu held.
-func (c *lru) put(key string, val any) {
-	if el, ok := c.items[key]; ok {
-		el.Value.(*lruItem).val = val
-		c.order.MoveToFront(el)
-		return
-	}
-	c.items[key] = c.order.PushFront(&lruItem{key: key, val: val})
-	for c.order.Len() > c.max {
-		last := c.order.Back()
-		c.order.Remove(last)
-		delete(c.items, last.Value.(*lruItem).key)
-	}
-}
+func (c *lru) add(key string, val any) { c.c.Add(key, val) }
 
 // immutableRoutes are the REST routes whose answer never changes: they take a full
 // commit id. Resolve, ListRepositories, GetUpkeep (its answer moves with as_of),

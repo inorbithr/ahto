@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/0x19/ahto/src/internal/lru"
 	functionv1 "github.com/0x19/ahto/src/pb/ahto/function/v1"
 )
 
@@ -347,43 +348,24 @@ func (r *countingReader) Release() {
 	r.RecordReader.Release()
 }
 
-// batchCache keeps the answers of pure built-ins, the oldest out first.
-type batchCache struct {
-	mu    sync.Mutex
-	max   int
-	order []string
-	m     map[string]*functionv1.Batch
-}
+// batchCache keeps the answers of pure built-ins, the oldest out first: it reads with
+// Peek and adds with AddIfAbsent, so the order is the order of insertion.
+type batchCache struct{ c *lru.Cache[*functionv1.Batch] }
 
-func newBatchCache(max int) *batchCache {
-	return &batchCache{max: max, m: map[string]*functionv1.Batch{}}
-}
+func newBatchCache(max int) *batchCache { return &batchCache{c: lru.New[*functionv1.Batch](max)} }
 
 func (c *batchCache) get(key string) (*functionv1.Batch, bool) {
 	if key == "" {
 		return nil, false
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	b, ok := c.m[key]
-	return b, ok
+	return c.c.Peek(key)
 }
 
 func (c *batchCache) put(key string, b *functionv1.Batch) {
 	if key == "" {
 		return
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if _, ok := c.m[key]; ok {
-		return
-	}
-	if len(c.order) == c.max {
-		delete(c.m, c.order[0])
-		c.order = c.order[1:]
-	}
-	c.order = append(c.order, key)
-	c.m[key] = b
+	c.c.AddIfAbsent(key, b)
 }
 
 // builtinInfo is what Get says of a built-in.
