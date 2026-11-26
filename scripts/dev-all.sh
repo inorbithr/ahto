@@ -16,7 +16,8 @@ done
 
 bin="${TMPDIR:-/tmp}/ahto-dev-gateway"
 echo "[dev] building the gateway"
-go build -o "$bin" ./entrypoint/engine
+# No DWARF: the link takes half as long (mise.toml, run tasks).
+go build -ldflags=-w -o "$bin" ./entrypoint/engine
 
 gw="" ui=""
 stop() {

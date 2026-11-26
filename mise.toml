@@ -34,6 +34,9 @@ GOTOOLCHAIN = "local"
 GOFLAGS = "-mod=readonly -tags=duckdb_arrow"
 
 # ---- build and run ----
+# The run tasks link with -ldflags=-w: no DWARF halves the link of the engine on an edit
+# (6.7 s to 3.1 s, atlas/studies/0019 backlog 0009). go test already leaves it out; a
+# debugger (dlv) builds its own binary, so it keeps its debug info.
 
 [tasks.build]
 description = "Build dist/ahto and dist/ahto-engine for this machine (cgo, reproducible for a given C toolchain, version stamped)"
@@ -41,19 +44,19 @@ run = "scripts/build.sh"
 
 [tasks.run]
 description = "Run ahto from source: mise run run -- --env staging config"
-run = "go run ./entrypoint/engine"
+run = "go run -ldflags=-w ./entrypoint/engine"
 
 [tasks.dev]
 description = "Start the gateway on 127.0.0.1:8080 with debug logs (MCP at /mcp). Extra flags after --, e.g. mise run dev -- --listen 127.0.0.1:9090"
-run = "go run ./entrypoint/engine --env development --log-level debug serve"
+run = "go run -ldflags=-w ./entrypoint/engine --env development --log-level debug serve"
 
 [tasks.serve]
 description = "Start the gateway with the settings as they are (AHTO_* variables and config files apply)"
-run = "go run ./entrypoint/engine serve"
+run = "go run -ldflags=-w ./entrypoint/engine serve"
 
 [tasks."mcp:tools"]
 description = "Print the MCP tools the gateway would list, as JSON"
-run = "go run ./entrypoint/engine --log-level error mcp-tools"
+run = "go run -ldflags=-w ./entrypoint/engine --log-level error mcp-tools"
 
 [tasks."mcp:add"]
 description = "Register the running gateway in Claude Code as the MCP server \"ahto\""
