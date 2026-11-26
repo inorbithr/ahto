@@ -140,11 +140,59 @@ vearutop/gocacheprog (MIT, local daemon, preload, batched misses). The protocol 
 `cmd/go/internal/cacheprog` (`get`, `put`, `close`); `DiskPath` must stay a local file until
 `close`.
 
+## Phase 1, built (2026-11-26)
+
+What went in, one commit each: `digest.Reader` and `lru.Oldest` (the two pieces a byte-bounded
+store needs from the existing helpers); `src/cas` (the store); `src/cas/gocacheprog` and
+`ahto cas gocacheprog` (the protocol and the subcommand).
+
+- **Store.** `<dir>/cas/ab/<sha256>` blobs, `<dir>/ac/ab/<key>` bindings (the file holds the
+  64-hex output digest), `<dir>/tmp/` for writes. Every write is a temp file renamed into place.
+  The body of a put is hashed as it is written and refused if it is not the digest asked for;
+  every read hashes the file again, and a blob that fails is removed and is a miss
+  (`ErrCorrupt`), never a wrong answer. The first binding for a key wins; a second, different
+  digest is `ErrConflict` and counted, the same digest is a no-op, and a binding whose blob is
+  gone is a miss that may be bound again. `Open` clears `tmp/`, indexes blobs by file time (a
+  hit touches it, so recency survives a restart), drops bindings with no blob and evicts down
+  to the cap.
+- **Cap.** Least recently used first, by bytes (`lru.Cache` with `Oldest`, no second LRU).
+  A pinned blob is never evicted: a put hands out its blob pinned, and the helper holds the pin
+  until go sends `close`, which is the protocol's rule for `DiskPath`.
+- **Helper.** `ahto cas gocacheprog --dir DIR [--max-bytes N] [--stats FILE]` (env
+  `AHTO_CAS_DIR`, `AHTO_CAS_MAX_BYTES`). Stdout carries only the protocol; logs go to stderr.
+  It is a plain subcommand that does nothing unless invoked: ahto has no opt-in tag pattern for
+  commands, and `serve` does not touch it.
+- **Local equivalents of the remote tests.** Round trip through the store; a tampered or
+  truncated body is a miss and is rebuilt by the next put; a wrong OutputID is refused on put
+  and leaves nothing behind; a key is written once; a corrupt file on disk is a miss. Tests are
+  in `src/cas` (including a `-race` test with 16 goroutines under a tight cap) and
+  `src/cas/gocacheprog` (the protocol over pipes), plus `cli/cas_test.go` end to end.
+- **Gate, measured on this machine (2026-11-26).** The engine built three ways from one tree
+  (`-tags=duckdb_arrow -trimpath`, output deleted before each build): plain `go build`, cold
+  with the helper (fresh GOCACHE, empty store), warm with the helper (second fresh GOCACHE,
+  filled store). The three binaries have the same sha256. Cold 28.8 s (plain 23.0 s): 1466
+  gets, all misses, 3601 puts (2500 distinct blobs, 909 MB). Warm 2.6 s: 2467 gets, 2466 hits,
+  1 miss, 1 put. Single run each, not a benchmark; the cold run pays the helper's write cost.
+  The helper is the engine binary, because the `ahto` front only execs the engine.
+- **What the gate does not say.** The engine now links the new subcommand, so it is not
+  byte-identical to the engine of the commit before; the gate holds between builds of one tree.
+
+Duplicates found (read 2026-11-26), none moved in phase 1 (phase 4 moves them): the in-memory
+`lru.Cache` is the only LRU (function batches use it). Three places hash with `sha256.New`
+and write parts by hand where `digest.Tagged` would do: `source/posture.go` (advisory table
+digest), `crawl/crawl.go` (snapshot id), `lake/seen.go` (`FileVersionID`, a stable id, so
+changing it changes ids). Content-keyed caches that phase 4 would put on the store:
+`filelist` (listing key), `source/cache.go` (ETag), `function/run.go` and `function/builtin.go`
+(function output and batch keys).
+
 ## Not built and not verified
 
-- Nothing in this RFC is built yet; phase 1 starts after the duplicate folding lands.
+- Phase 1 is built (see "Phase 1, built" below); phases 2 to 5 are not.
 - No result on a real network: every number above is loopback with injected delay. Phase 2's
   gate needs a second machine.
 - Prefetch waste when a build drifts from its manifest is not measured.
 - Whether builds are byte-identical across different hosts is not checked (R&D experiment 0004).
 - Default byte cap and retention are a starting value, not measured.
+- The cold-build cost of the helper (28.8 s against 23.0 s plain) is one run; the helper
+  writes each blob through a temp file and a hash, and was not tuned.
+- Eviction under a real build's working set is not tried: the gate ran with the 20 GB default.
