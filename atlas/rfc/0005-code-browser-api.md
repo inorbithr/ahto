@@ -2174,3 +2174,16 @@ Proof:
   on the coding's own ETag, and gets a 200 when the ETag belongs to another coding.
 - `mise run ci` passed on 2026-11-26 (lint, vet, the tests with and without the Arrow
   tag, and the build).
+
+Demo check (2026-11-26, after deploying 010a913; php-src `stats`, same commit as above):
+- A browser-style `Accept-Encoding: gzip, deflate, br, zstd` now gets `content-encoding:
+  gzip`, 1,030,040 bytes instead of 4,453,568. The body decodes to the same 4,453,568
+  bytes. Time was 1.5 to 1.8 s, against 1.74 s before.
+- The edge sends `Accept-Encoding: gzip` to the origin whatever the client asked, so the
+  demo never serves zstd. A client that asks only for zstd or identity gets the bytes
+  decoded by the edge, with a weak ETag. zstd works where nothing rewrites the header,
+  such as a self-hosted gateway or a local run.
+- `cf-cache-status` stays `DYNAMIC`: the edge does not cache `/api`, so every cold load
+  still waits for the query on the gateway. The time left is the query, not the
+  transfer. Caching `/api/arrow/` at the edge (the answers are immutable per commit id)
+  is a setting on the edge, not in this repository, and is not done.
