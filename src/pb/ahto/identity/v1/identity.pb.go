@@ -2558,7 +2558,7 @@ func (*NewCredential_DeviceKey) isNewCredential_Key() {}
 func (*NewCredential_Passkey) isNewCredential_Key() {}
 
 // A device key and its proof of possession: a signature over the text
-// "ahto/credential/v1\0" the RFC defines, which commits to the network, the nonce and
+// "ahto-poc" the RFC defines byte by byte, which commits to the network, the nonce and
 // this public key. A sign-in signature is not accepted here, nor the other way round.
 type DeviceKey struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`

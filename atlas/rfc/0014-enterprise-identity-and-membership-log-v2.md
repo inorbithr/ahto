@@ -5,7 +5,7 @@ title: Enterprise identity and membership log v2
 status: proposed
 date: 2026-11-26
 public: false
-summary: "People sign in to an ahto network with a device key or a passkey and stay signed in. A Raft group of 3 or 5 nodes orders a binary, signed membership log (v2) of persons, credentials, workloads, grants and policy; every call is checked against it, default deny. Session profiles, company sign-in (OIDC, SCIM), audit export, post-quantum transport and a proof plan. RFC 0008 is v1."
+summary: "People sign in to an ahto network with a device key or a passkey and stay signed in. A Raft group of 3 or 5 nodes orders a binary, signed membership log (v2) of persons, credentials, workloads, grants and policy; every call is checked against it, default deny. Session profiles, audit export, post-quantum transport and a proof plan. RFC 0008 is v1."
 ---
 
 # Enterprise identity and membership log v2
@@ -29,7 +29,12 @@ PRD 0001 lists authentication on the gateway as out of scope. The owner's reques
 
 **Scope.** Identity and sessions apply only on members networks and only to callers that are
 not on loopback. A local gateway on loopback stays as PRD 0001 has it: no sign-in, and its
-calls never wait on the lease.
+calls never wait on the lease. Whether a caller is on loopback is decided from the socket
+peer (`r.RemoteAddr`), never from the `Host` header, which the caller chooses; the `Host`
+and `Origin` check stays as the DNS-rebinding defence. Behind a local reverse proxy every
+caller looks local, so when `allow_remote` is true no caller is exempt from sign-in,
+loopback included. Standard sign-in (passwords, accounts at a provider) is out of scope
+under PRD 0001: members networks have key-based identity only.
 
 ## What exists (read 2026-11-26)
 
@@ -101,7 +106,7 @@ calls never wait on the lease.
   signed by the group; verifying an entry costs one signature check instead of two.
 - Log v2 is a fixed binary format, signed over the exact bytes, parsed without copying.
 - Network-wide rules are signed policy entries in the log, so every node agrees. Node-local
-  things (is this node in the authority group, where audit files go, the OIDC client) are
+  things (is this node in the authority group, where audit files go) are
   config.
 - Every remote call is checked against the log, default deny on method and resource.
 - Sessions slide and survive restarts. Losing the authority shows "reconnecting" and never
@@ -115,7 +120,7 @@ calls never wait on the lease.
 | Word | Meaning |
 |---|---|
 | Person | A human, a stable ID. Has app roles. |
-| Credential | A key a person signs in with: a device key, a passkey, or (chunk f) an OIDC subject. |
+| Credential | A key a person signs in with: a device key or a passkey. |
 | Workload | A service principal, such as a build node. Never a person. |
 | Admission | A peer allowed at the transport. Built from live device credentials and workloads; no entry kind of its own. |
 | Session | A signed-in browser or client on one node. Local to that node, never in the log. |
@@ -169,10 +174,12 @@ u8    key_type    1 ed25519, 2 P-256
     AAGUID (passkeys).
   - `workload`: peer ID, transport role, owning person.
   - `grant`: principal, role, resource glob.
-  - `invite`: token hash, role, expiry.
+  - `invite`: token hash, role, expiry. The token is 256 bits from `crypto/rand`; only its
+    hash is logged. An invite has no note field.
   - `revoke`: the hash of the entry it ends (a person, credential, workload, grant or
     invite). A revoke names one generation, so a later re-admission is untouched.
-  - `policy`: session profile, outage mode and minutes, epoch lifetime T, names setting.
+  - `policy`: session profile, outage mode and minutes, epoch lifetime T (at most 7 days; a
+    larger value is refused), names setting.
   - `reader`: the minimum reader version. A node below it authorizes nothing.
   - `checkpoint`: every 1,000 entries, signed by the group: epoch, seq, head hash, and the
     hash of the full authorization snapshot.
@@ -207,7 +214,7 @@ u8    key_type    1 ed25519, 2 P-256
 - Raft's default timeouts elect a new leader in a few seconds, inside the L/2 margin, so a
   failover costs no node its lease. To be measured (chunk e).
 - **Epoch certificates** last T = 24 h by default, set per network in
-  `NetworkPolicy.epoch_lifetime`. Guardians' nodes co-sign the renewal when online if it
+  `NetworkPolicy.epoch_lifetime`, at most 7 days. Guardians' nodes co-sign the renewal when online if it
   matches their per-epoch lock. The Team page warns at T/2.
 - **Revocation bounds**, clocks within rate ρ and wall clocks within ε = 5 min:
   - a node that reaches the group: at once;
@@ -230,23 +237,38 @@ u8    key_type    1 ed25519, 2 P-256
   resource is the request's `repo` field where there is one; a method without one matches
   only grants with an empty resource.
 - The method and resource globs reuse `protocol.Policy.Allows()`; no second matcher.
-- `public: true` is unchanged: no sign-in, read-only.
+- `public: true` is unchanged: no sign-in, read-only methods of other services. It never
+  opens `IdentityService`: only `CreateSignInChallenge`, `VerifySignIn` and `AcceptInvite`
+  are callable without a session, a fixed list in the gateway; default deny covers the rest.
 
 ### Sessions
 
-- Sign-in: `CreateSignInChallenge` gives a nonce (once, 5 min, bound to the network
-  fingerprint and the origin). A device key signs `ahto/signin/v1\n<fingerprint>\n<nonce>\n
-  <origin>`; a passkey answers with a full WebAuthn assertion; the local UI uses the
-  one-time code `ahto ui` puts after `#`.
-- The session ID is 32 random bytes in an HttpOnly, SameSite=Strict cookie (Secure over
-  TLS); gRPC clients get it as `ahto-session` metadata. It never appears in a message. The
-  node stores its SHA-256 beside the credential it came from, so a restart, an upgrade or
-  waking from sleep keeps it.
+- Sign-in: `CreateSignInChallenge` gives a 32-byte nonce (once, 5 min, bound to the
+  network fingerprint and the origin). A node holds at most 32 outstanding challenges per
+  network and refuses more until some expire. A device key signs `ahto/signin/v1\n
+  <fingerprint>\n<nonce>\n<origin>`; a passkey answers with a full WebAuthn assertion with
+  user verification required (UV flag checked); the local UI uses the one-time code `ahto
+  ui` puts after `#`. The code only attaches the owner identity to a caller already seen
+  on loopback; it never decides whether a caller is on loopback, and it cannot
+  reauthenticate a session.
+- Adding a credential proves possession with its own text, so a sign-in signature cannot
+  be replayed as one. `AddCredential` and `AcceptInvite` carry a device key's signature
+  over, in order: the tag `ahto-poc` (8 bytes), the network fingerprint (32), the nonce
+  (32), the key type (1: 1 ed25519, 2 P-256), the public key as stored in the credential
+  entry. A passkey's registration challenge is the nonce, with user verification required.
+- The session secret is 32 random bytes in an HttpOnly, SameSite=Strict cookie (Secure
+  over TLS); gRPC clients get it as `ahto-session` metadata. It never appears in a
+  message. The node stores its SHA-256 beside the credential it came from, so a restart, an
+  upgrade or waking from sleep keeps it. `Session.id` is that SHA-256 (hex): a public
+  handle that `ListSessions` shows and `RevokeSession` takes, useless as a secret.
+- Reauthentication (a `VerifySignIn` with the session present) accepts only a credential of
+  that session's own person; any other credential is refused, so one person cannot renew
+  another's session.
 - Two profiles, a policy entry:
   - `personal` (default): 30 days idle, no absolute limit. The cookie is rewritten at most
     once a day.
   - `enterprise`: 24 h absolute, 1 h idle, per NIST AAL2. Reauthentication is one passkey or
-    Touch ID tap with the same session: never a full sign-in.
+    Touch ID tap of the session's own person with the same session: never a full sign-in.
 - Losing the lease pauses remote calls and the UI shows "reconnecting"; the same session
   carries on when the lease returns. Calls on loopback to one's own node never wait on the
   lease.
@@ -258,19 +280,11 @@ u8    key_type    1 ed25519, 2 P-256
 
 From study 0004, unchanged: `ahto p2p ca init` does not finish until a guardian set exists
 and a rehearsal has passed. 3 of 4 by default (2k − n > f). Each guardian keeps a durable
-lock per epoch and refuses a second digest; two digests signed by one guardian are kept as
+lock per epoch and refuses a second digest; a guardian rebuilds the digest itself from the
+exact tagged bytes in the `QuorumRequest` and never signs a digest it was handed; two digests signed by one guardian are kept as
 proof. A rehearsal signs under `ahto-reh` with a throwaway successor key, which real
 verification never accepts. Compromise recovery re-signs or drops everything made under the
 old key and revokes every session.
-
-### Company identity (chunk f)
-
-- OIDC sign-in (Entra ID, Okta): the gateway is the relying party. A `credential` entry of
-  kind `oidc` holds the hash of (issuer, subject) and maps it to a person. The redirect and
-  callback are HTTP routes on the gateway, not RPCs.
-- SCIM 2.0 (RFC 7644) deprovisioning: `active: false` or a delete of a user writes a
-  `revoke` of that person, authored by the authority's provisioning workload. Only the
-  Users resource, only deprovisioning; people are still added by invite or OIDC sign-in.
 
 ### Audit (chunk g)
 
@@ -309,6 +323,8 @@ authority and answer `UNAVAILABLE` without a lease; reads answer from this node'
   and rehearsals: completing a rehearsal is signing its request.
 - `AdmitWorkload` writes a `workload` entry: admins only, default deny. v1 admits migrate
   in as workloads.
+- `RevokeRequest.reason` is kept in the log and the audit trail, so it must not carry names
+  or personal data.
 - `RevokeSession` is separate from `Revoke`: a session is local to its node and needs no
   authority.
 - Requests have no `network` field yet; the first build allows one network (RFC 0008).
@@ -330,20 +346,11 @@ p2p:
       audit:
         file: ""                   # JSON-lines file for a SIEM shipper; empty: off
         retention: 8760h           # export files older than this are removed
-      oidc:                        # chunk f
-        issuer: ""
-        client_id: ""
-        client_secret_file: ""
-      scim:                        # chunk f
-        token_file: ""
 ```
 
 - Validation refuses to start, naming the field, when:
   - `authority.member` is set and this node's key is not in the current epoch certificate;
-  - `oidc.issuer` is not an https URL, or `client_id` is set without `client_secret_file`;
-  - `scim.token_file` is set without `oidc.issuer`;
   - `audit.retention` is under 24 h.
-- Secrets are files (mode 0600), never values in the config.
 - `networks` is a list, so these come from YAML, as in RFC 0008.
 
 ## Docs
@@ -395,8 +402,7 @@ e. **Proof.**
      benchmarks with pprof profiles kept in the repo; an outside review of the
      cryptography before any outside organization uses it.
 
-f. **OIDC and SCIM.** Tests: an Entra-shaped and an Okta-shaped ID token map to a person;
-   a SCIM deactivate writes a revoke and the session ends; a bad SCIM token is refused.
+f. Dropped (PRD 0001). The letters of the later chunks stay as they are.
 
 g. **Audit export.** Tests: events page per ADR 0004; export streams a range in order;
    no event carries request content; retention removes old files only.
@@ -446,7 +452,7 @@ post-quantum key exchange", under review.
 
 - Usernames and passwords.
 - InOrbit as the identity provider (an optional link later, through a delegated key).
-- SCIM provisioning beyond deprovisioning.
+- Company sign-in and provisioning (OIDC, SCIM): PRD 0001 keeps standard sign-in out of scope.
 - More than one network per node (the contract leaves room).
 - Names beyond the `names` policy value (the name directory is study 0004's later phase).
 - ML-DSA signatures (the key-type tag leaves room).
