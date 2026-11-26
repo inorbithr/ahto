@@ -101,10 +101,12 @@ Checked on 2026-11-26 against the public demo API:
 
 ## Open
 
-- The README's Install section ends at "Build it from source:" once the private block is stripped. Sent to the ahto
-  session on 2026-11-26.
-- Caddy: send `text/markdown` for `/docs/*.md`, and a 404 for a missing `.md` or `.txt` file. Sent to the ahto session
-  on 2026-11-26; it goes on the server with the next deploy.
+- The README's Install section ended at "Build it from source:" once the private block was stripped. The ahto session
+  added public `mise install`, `mise run build` and `ahto doctor` lines (its commit after 16fba1e). The fix is live on
+  the demo; on 2026-11-26 the commit was waiting to be pushed to main.
+- Caddy: `/docs/*.md` already goes out as `text/markdown` (the demo's Caddy types `.md` by itself). The 404 for a missing
+  `/docs/*.md` or llms file is not live yet: on 2026-11-26 `/docs/nope.md` still returned `index.html` with 200. The ahto
+  session owns the server change.
 
 ## Success
 
@@ -116,3 +118,13 @@ Checked on 2026-11-26 against the public demo API:
 
 - 2026-11-26: opened with `iohr atlas new`.
 - 2026-11-26: built and previewed. ahto-site PR #6 merged; the UI PR is open.
+- 2026-11-26: UI PR #16 merged (16fba1e). The ahto session deployed the demo with `UI=1` and deployed ahto.dev. Checked
+  live on https://demo.ahto.dev:
+  - `/docs`, `/docs/`, `/docs/api`, `/docs/install/` and `/docs/api/base/Ping` serve the app.
+  - In headless Chrome, Send on Ping answered 200 in 115 ms. There was no horizontal scroll at 1440 or 390, in light
+    or dark.
+  - `/llms.txt` and `/llms-full.txt` are `text/plain`, and `/docs/install.md` is `text/markdown`.
+  - The public-safety greps over the page, all 59 JS chunks and the served Markdown found no `0x19`, no `pages.dev`
+    and no emails. The only matches were the sample `git@github.com:org/repo.git` and `/Users/you/...`.
+  - ahto.dev links to `/docs`, `/docs/api`, `/docs/first-crawl` and `/docs/asking-questions` on the demo.
+  - Still open: the 404 for a missing `.md` (see Open).
