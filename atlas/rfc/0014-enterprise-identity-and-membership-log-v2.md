@@ -602,12 +602,13 @@ Next chunk:
 
 ## Built: chunk c3 (2026-11-26)
 
-On branch `raft-c3`, stacked on chunk c2 (a0d2287). Four commits:
-"feat(p2p): epoch certificates signed by k of n guardians from genesis" (8edb315),
-"feat(authority): sign an entry into the log through the group" (af46414),
-"feat(authority): the voter set and lease epoch from the current certificate" (7af7ea5) and
-"feat(authority): guardians co-sign one certificate body per epoch" (46aa67c). Not yet
-reviewed. No new dependency.
+On branch `raft-c3`, stacked on chunk c2 (992f7ab). Five commits built it:
+"feat(p2p): epoch certificates signed by k of n guardians from genesis" (7f8003b),
+"feat(authority): sign an entry into the log through the group" (afcf2f4),
+"feat(authority): the voter set and lease epoch from the current certificate" (d6b727f),
+"feat(authority): guardians co-sign one certificate body per epoch" (61d85ab) and
+"docs(rfc): RFC 0014 built: chunk c3" (67da8a9). The review fixes follow in
+"Review fixes" below. No new dependency.
 
 - `src/p2p/epoch.go` is the epoch certificate:
   - The layout is `ahto-epc`, version, epoch, not_after (unix seconds), the network, n
@@ -634,8 +635,9 @@ reviewed. No new dependency.
   IDs.
 - The lease:
   - A lease answer carries the leader's certificate epoch, and a voter takes only its own.
-  - Each lease keeps the not_after of the certificate it was taken under.
-  - `Leased()` is the c2 check plus `wall clock + ε < not_after`, with ε = 5 min.
+  - Each lease keeps the epoch and the leader it was taken under (review fixes below).
+  - `Leased()` is the c2 check plus `wall clock + ε < not_after` of the current
+    certificate, with ε = 5 min.
 - Clocks: the lease term still runs on the suspend-aware monotonic clock. not_after is
   an absolute time that every node has to agree on, so only the wall clock can compare
   against it. Adding ε means a node whose clock is up to ε slow still stops by the true
@@ -646,11 +648,11 @@ reviewed. No new dependency.
     from them. It never signs a digest or bytes it cannot read.
   - It refuses another network, epoch 0, and a not_after already past or further than
     7 days + ε.
-  - The first body for an epoch is locked in the file `epoch-<n>`, written through
-    `adapters.WriteAtomic` before the signature leaves. The same body signs again.
-  - A different body for the same epoch is saved as `epoch-<n>.conflict` and refused with
-    `ErrConflict`, also after a restart. The lock file and the conflict file together are
-    the proof.
+  - The first body for an epoch is locked in the file `epoch-<n>`, created exclusively
+    through `adapters.WriteOnce` before the signature leaves. The same body signs again.
+  - A different body for the same epoch is saved as `epoch-<n>.conflict-<hash prefix>`
+    and refused with `ErrConflict`, also after a restart. The lock file and the conflict
+    files together are the proof.
   - There is no co-sign RPC yet. A guardian is `Sign` plus the verify path.
 
 Tests, all on real libp2p hosts as in c2, all pass with `-count=3` and `-race -count=2`:
@@ -694,10 +696,53 @@ Known costs and risks, accepted:
 - The answer's epoch and seq are not read in one atomic step. A race costs a retry.
 - A differing `KindEpoch` entry at the same position is reported as `ErrBadEntry`, not
   `ErrFork`.
-- `TestLeaseWokenLaptop` failed once in a loaded run and not in later runs.
+- A certificate's not_after is checked against the entry's time, which its proposer
+  picks without a bound. A backdated entry can commit an expired certificate. Not fixed in
+  c3: the apply needs a bound on entry time against the previous entry and the leader.
+- `Cert.Next` stamps `now` into the body, so a retried renewal is a new body, and
+  guardians that locked different bodies split under a lock that never ends. Planned: the
+  proposer persists one body per epoch and resends it; a lock gives way to a higher
+  installed epoch or expires.
 
-Duplicates folded: the test cert helper builds on `certBody`. Left: `testGuardians` exists
-in both the `p2p` and the `authority` test packages, which cannot share test code.
+### Review fixes (2026-11-26)
+
+Eight commits after review:
+- "fix(p2p): a genesis needs a guardian quorum of 2k > n and distinct keys" (d848d2b).
+  Two quorums of k share a guardian only when 2k > n, so a genesis with k <= n/2 or one
+  guardian key twice is refused.
+- "fix(authority): a guardian locks an epoch exclusively and keeps every conflict"
+  (5b14efa). The lock is created through a hard link of the synced temporary file
+  (`adapters.WriteOnce`), which fails when the name exists, so two guardian processes on
+  one directory cannot both lock an epoch. Each refused body is kept as
+  `epoch-<n>.conflict-<hash prefix>`.
+- "fix(authority): a certificate that removes a voter cuts its authority streams"
+  (33c1e40). Each lease round resets the streams of peers the certificate no longer
+  names, and `Dial` refuses a non-voter.
+- "fix(authority): a lease holds only under its epoch, its leader and this node"
+  (3bd4f6f) and "style(authority): gofmt the lease fields" (5393311). A lease is one
+  atomic grant: term end, epoch and leader. `Leased` holds while the certificate is that
+  epoch or the next (so a renewal keeps leases) and names both the leader and this node.
+  A renewal refuses a leader the certificate does not name.
+- "refactor(p2p): one not_after window and one peer ID key reader" (22c9207).
+  `Cert.Fresh` is the window the guardian signs and the log installs; `p2p.IDKey` reads
+  the key in a peer ID for `Holds` and the lease renewal.
+- "refactor(authority): split the commit of a sealed entry out of Group.Add" (ad5a1d0)
+  and "test(authority): commits survive a leader change and lease tests run on the clock
+  seam" (a13ca51). The tests failed under load with "leadership lost while committing
+  log". They now follow the new leader and resend: a frame is a no-op when already there,
+  and a certificate is proposed again only if the new leader, after a barrier, lacks it.
+  The woken laptop test renews by hand, and the partition test waits on the member's own
+  clock instead of a sleep. Four parallel `-race` processes ran 96 of these runs clean.
+  At ten, elections themselves miss the 5 s bound, also at cluster start.
+
+Benchmarks after the fixes: `VerifyCert` 81.2–81.4 µs, `CertHolds` 2.9 ns, `Voter`
+6.0 ns, `Leased` 73–74 ns; all 0 B and 0 allocations.
+
+Duplicates folded: the test cert helper builds on `certBody`; the not_after window
+(`Cert.Fresh`); the peer ID key reader (`p2p.IDKey`). Left: `testGuardians` exists in both
+the `p2p` and the `authority` test packages, which cannot share test code; `testBody` and
+`certBody`, and the inline signing in the `authority` test `cert` beside `cosign`, for
+the same reason.
 
 Next chunk:
 - The guardian co-sign RPC.
