@@ -1,0 +1,782 @@
+syntax = "proto3";
+
+// The identity service: who may use an ahto network, how they sign in and stay signed
+// in, the authority that orders the membership log, guardians, network policy and the
+// audit trail (atlas/rfc/0014-enterprise-identity-and-membership-log-v2.md).
+//
+// Reads answer from this node's verified copy of the log. Writes go through the
+// network's authority and answer UNAVAILABLE while this node holds no lease. The session
+// secret never appears in a message: the gateway sets it as a cookie (HTTP) or as the
+// ahto-session metadata (gRPC). Lists page as ADR 0004 says.
+package ahto.identity.v1;
+
+import "google/api/annotations.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/0x19/ahto/src/pb/ahto/identity/v1;identityv1";
+
+// IdentityService signs people in and manages the members, roles and policy of a network.
+service IdentityService {
+  // Starts a sign-in: a one-time nonce, valid 5 minutes, bound to this network and the
+  // caller's origin. The device or passkey signs it and VerifySignIn checks it.
+  rpc CreateSignInChallenge(CreateSignInChallengeRequest) returns (CreateSignInChallengeResponse) {
+    option (google.api.http) = {
+      post: "/v1/identity/signin/challenge"
+      body: "*"
+    };
+  }
+  // Checks a signed challenge, a passkey assertion or the local one-time code and starts
+  // a session. With a session cookie present it renews that session instead: the one tap
+  // the enterprise profile asks for after an hour idle.
+  rpc VerifySignIn(VerifySignInRequest) returns (VerifySignInResponse) {
+    option (google.api.http) = {
+      post: "/v1/identity/signin"
+      body: "*"
+    };
+  }
+  // The caller's session and person. UNAUTHENTICATED when there is none.
+  rpc GetSession(GetSessionRequest) returns (GetSessionResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/identity/session"};
+  }
+  // Sessions on this node: the caller's own, or a person's for an admin.
+  rpc ListSessions(ListSessionsRequest) returns (ListSessionsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/identity/sessions"};
+  }
+  // Ends one session on this node. Needs no lease: sessions are local.
+  rpc RevokeSession(RevokeSessionRequest) returns (RevokeSessionResponse) {
+    option (google.api.http) = {
+      post: "/v1/identity/sessions/revoke"
+      body: "*"
+    };
+  }
+  // Ends the caller's session and clears the cookie.
+  rpc SignOut(SignOutRequest) returns (SignOutResponse) {
+    option (google.api.http) = {
+      post: "/v1/identity/signout"
+      body: "*"
+    };
+  }
+  // The network's authority as this node sees it: lease, epoch, group, outage policy.
+  // "Reconnecting" in the UI is lease_state RECONNECTING; nobody is signed out.
+  rpc GetAuthorityStatus(GetAuthorityStatusRequest) returns (GetAuthorityStatusResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/identity/authority"};
+  }
+  // People in the network.
+  rpc ListPersons(ListPersonsRequest) returns (ListPersonsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/identity/persons"};
+  }
+  // One person with their roles.
+  rpc GetPerson(GetPersonRequest) returns (GetPersonResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/identity/persons/{id}"};
+  }
+  // Device keys, passkeys and company sign-ins of the network or of one person.
+  rpc ListCredentials(ListCredentialsRequest) returns (ListCredentialsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/identity/credentials"};
+  }
+  // Adds a device key or a passkey to the signed-in person.
+  rpc AddCredential(AddCredentialRequest) returns (AddCredentialResponse) {
+    option (google.api.http) = {
+      post: "/v1/identity/credentials"
+      body: "*"
+    };
+  }
+  // Service principals, such as build nodes. A workload is never a person.
+  rpc ListWorkloads(ListWorkloadsRequest) returns (ListWorkloadsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/identity/workloads"};
+  }
+  // Creates an invite. The token is in this answer only; the log keeps its hash.
+  rpc CreateInvite(CreateInviteRequest) returns (CreateInviteResponse) {
+    option (google.api.http) = {
+      post: "/v1/identity/invites"
+      body: "*"
+    };
+  }
+  // Invites of the network, open and used.
+  rpc ListInvites(ListInvitesRequest) returns (ListInvitesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/identity/invites"};
+  }
+  // Joins with an invite: creates the person and their first credential and signs in.
+  rpc AcceptInvite(AcceptInviteRequest) returns (AcceptInviteResponse) {
+    option (google.api.http) = {
+      post: "/v1/identity/invites/accept"
+      body: "*"
+    };
+  }
+  // Grants a role to a person or a workload, optionally on resources that match a glob.
+  rpc GrantRole(GrantRoleRequest) returns (GrantRoleResponse) {
+    option (google.api.http) = {
+      post: "/v1/identity/roles/grant"
+      body: "*"
+    };
+  }
+  // Takes back a grant.
+  rpc RevokeRole(RevokeRoleRequest) returns (RevokeRoleResponse) {
+    option (google.api.http) = {
+      post: "/v1/identity/roles/revoke"
+      body: "*"
+    };
+  }
+  // Revokes a person, a credential, a workload or an invite. Open sessions and streams
+  // of what is revoked end at once on every node the authority reaches.
+  rpc Revoke(RevokeRequest) returns (RevokeResponse) {
+    option (google.api.http) = {
+      post: "/v1/identity/revoke"
+      body: "*"
+    };
+  }
+  // The network-wide rules: session profile, outage policy, names.
+  rpc GetNetworkPolicy(GetNetworkPolicyRequest) returns (GetNetworkPolicyResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/identity/policy"};
+  }
+  // Changes the network-wide rules. A field left UNSPECIFIED or zero keeps its value.
+  rpc SetNetworkPolicy(SetNetworkPolicyRequest) returns (SetNetworkPolicyResponse) {
+    option (google.api.http) = {
+      post: "/v1/identity/policy"
+      body: "*"
+    };
+  }
+  // The guardians who can recover the network, the threshold, the last rehearsal and the
+  // quorum requests still open.
+  rpc ListGuardians(ListGuardiansRequest) returns (ListGuardiansResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/identity/guardians"};
+  }
+  // Proposes a new guardian set. It applies once the current guardians sign the request.
+  rpc SetGuardians(SetGuardiansRequest) returns (SetGuardiansResponse) {
+    option (google.api.http) = {
+      post: "/v1/identity/guardians"
+      body: "*"
+    };
+  }
+  // Starts a recovery rehearsal: the guardians sign a throwaway successor, proving the
+  // network can be recovered. It passes once the threshold have signed.
+  rpc StartRecoveryRehearsal(StartRecoveryRehearsalRequest) returns (StartRecoveryRehearsalResponse) {
+    option (google.api.http) = {
+      post: "/v1/identity/guardians/rehearsal"
+      body: "*"
+    };
+  }
+  // Adds one guardian's signature to a quorum request (a guardian change or a rehearsal).
+  rpc SignQuorumRequest(SignQuorumRequestRequest) returns (SignQuorumRequestResponse) {
+    option (google.api.http) = {
+      post: "/v1/identity/quorum/{id}/sign"
+      body: "*"
+    };
+  }
+  // Audit events: who did what, with which outcome; never request content.
+  rpc ListAuditEvents(ListAuditEventsRequest) returns (ListAuditEventsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/identity/audit"};
+  }
+  // Streams the audit events of a time range in order, for a SIEM or an archive.
+  rpc ExportAuditEvents(ExportAuditEventsRequest) returns (stream ExportAuditEventsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/identity/audit/export"};
+  }
+}
+
+// The signature algorithm of a key. The numbers are the key-type tag of the log.
+enum KeyType {
+  KEY_TYPE_UNSPECIFIED = 0;
+  KEY_TYPE_ED25519 = 1;
+  KEY_TYPE_P256 = 2;
+}
+
+// A role in the network. The owner (the CA holder) is a flag on the person, not a role.
+enum Role {
+  ROLE_UNSPECIFIED = 0;
+  // Every method.
+  ROLE_ADMIN = 1;
+  // Read methods, and the member's own sessions and credentials.
+  ROLE_MEMBER = 2;
+}
+
+// What a peer may do on the transport, as in RFC 0008.
+enum TransportRole {
+  TRANSPORT_ROLE_UNSPECIFIED = 0;
+  TRANSPORT_ROLE_MEMBER = 1;
+  TRANSPORT_ROLE_BOOTSTRAP = 2;
+  TRANSPORT_ROLE_RELAY = 3;
+  TRANSPORT_ROLE_CLIENT = 4;
+}
+
+// Whether something in the log is still in force.
+enum State {
+  STATE_UNSPECIFIED = 0;
+  STATE_ACTIVE = 1;
+  STATE_REVOKED = 2;
+  STATE_EXPIRED = 3;
+}
+
+message CreateSignInChallengeRequest {}
+
+message CreateSignInChallengeResponse {
+  // What the device signs, with the network fingerprint and origin, under
+  // "ahto/signin/v1". For a passkey it is the WebAuthn challenge.
+  bytes nonce = 1;
+  google.protobuf.Timestamp expires_at = 2;
+  // The network's fingerprint, to show and to sign.
+  string network_fingerprint = 3;
+  // The WebAuthn relying party ID.
+  string rp_id = 4;
+}
+
+message VerifySignInRequest {
+  // The nonce from CreateSignInChallenge.
+  bytes nonce = 1;
+  oneof proof {
+    KeySignature key = 2;
+    WebAuthnAssertion passkey = 3;
+    // The code `ahto ui` prints after # in the address. Accepted on loopback only.
+    string one_time_code = 4;
+  }
+}
+
+// A device key's signature over the sign-in text.
+message KeySignature {
+  string credential_id = 1;
+  bytes signature = 2;
+}
+
+// A WebAuthn assertion, as the browser returns it.
+message WebAuthnAssertion {
+  string credential_id = 1;
+  bytes client_data_json = 2;
+  bytes authenticator_data = 3;
+  bytes signature = 4;
+  bytes user_handle = 5;
+}
+
+message VerifySignInResponse {
+  Session session = 1;
+  Person person = 2;
+}
+
+// A signed-in browser or client on one node. Never in the log.
+message Session {
+  string id = 1;
+  string person_id = 2;
+  // The credential it was signed in with.
+  string credential_id = 3;
+  google.protobuf.Timestamp created_at = 4;
+  google.protobuf.Timestamp last_used_at = 5;
+  // When it ends without use (idle limit).
+  google.protobuf.Timestamp idle_expires_at = 6;
+  // When it ends regardless of use. Empty under the personal profile.
+  google.protobuf.Timestamp expires_at = 7;
+  // The idle limit passed: one passkey tap through VerifySignIn keeps this session.
+  bool needs_reauth = 8;
+  // Whether this is the caller's own session.
+  bool current = 9;
+  // The browser or client, as its User-Agent names it.
+  string client = 10;
+}
+
+message GetSessionRequest {}
+
+message GetSessionResponse {
+  Session session = 1;
+  Person person = 2;
+}
+
+message ListSessionsRequest {
+  // Whose sessions; empty for the caller's own. Other people's need the admin role.
+  string person_id = 1;
+  // At most this many, 1 to 200; 0 means 50.
+  int32 page_size = 2;
+  // The next_page_token of the answer before.
+  string page_token = 3;
+}
+
+message ListSessionsResponse {
+  repeated Session sessions = 1;
+  // Pass it as page_token for the next page; empty on the last.
+  string next_page_token = 2;
+  int64 total_size = 3;
+}
+
+message RevokeSessionRequest {
+  string id = 1;
+}
+
+message RevokeSessionResponse {}
+
+message SignOutRequest {}
+
+message SignOutResponse {}
+
+message GetAuthorityStatusRequest {}
+
+message GetAuthorityStatusResponse {
+  // Whether this node holds a lease from the authority.
+  enum LeaseState {
+    LEASE_STATE_UNSPECIFIED = 0;
+    // Leased: remote calls are served.
+    LEASE_STATE_OK = 1;
+    // No lease; remote calls wait. Sessions stay; loopback calls go on.
+    LEASE_STATE_RECONNECTING = 2;
+    // No lease; remote calls go on against the last verified log until
+    // serve_last_verified_until.
+    LEASE_STATE_SERVING_LAST_VERIFIED = 3;
+    // The network has no v2 log: identity is off and the gateway works as before.
+    LEASE_STATE_OFF = 4;
+  }
+  LeaseState lease_state = 1;
+  google.protobuf.Timestamp lease_expires_at = 2;
+  // When the last lease answer was verified.
+  google.protobuf.Timestamp last_verified_at = 3;
+  google.protobuf.Timestamp serve_last_verified_until = 4;
+  uint64 epoch = 5;
+  // When the epoch certificate ends; the guardians renew it.
+  google.protobuf.Timestamp certificate_not_after = 6;
+  // The newest entry this node has applied.
+  uint64 head_seq = 7;
+  bytes head_hash = 8;
+  repeated AuthorityNode nodes = 9;
+  OutagePolicy outage = 10;
+}
+
+// One node of the authority group.
+message AuthorityNode {
+  string peer_id = 1;
+  bool leader = 2;
+  // Whether this node reaches it now.
+  bool reachable = 3;
+}
+
+// A human in the network.
+message Person {
+  string id = 1;
+  // The name shown, per the network's names policy. Empty where names are not shared.
+  string display_name = 2;
+  // The CA holder.
+  bool owner = 3;
+  repeated Grant grants = 4;
+  State state = 5;
+  google.protobuf.Timestamp created_at = 6;
+}
+
+// A role held by a person or a workload.
+message Grant {
+  // The hash of the grant entry; RevokeRole takes it.
+  string id = 1;
+  // A person or a workload id.
+  string principal_id = 2;
+  Role role = 3;
+  // A glob over the request's resource (a repo name); empty for the whole network.
+  string resource = 4;
+}
+
+message ListPersonsRequest {
+  // At most this many, 1 to 200; 0 means 50.
+  int32 page_size = 1;
+  // The next_page_token of the answer before.
+  string page_token = 2;
+  // Also revoked people.
+  bool include_revoked = 3;
+}
+
+message ListPersonsResponse {
+  repeated Person persons = 1;
+  // Pass it as page_token for the next page; empty on the last.
+  string next_page_token = 2;
+  int64 total_size = 3;
+}
+
+message GetPersonRequest {
+  string id = 1;
+}
+
+message GetPersonResponse {
+  Person person = 1;
+}
+
+// A key a person signs in with.
+message Credential {
+  // What kind of credential.
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    // A node or device key; it also admits the device at the transport.
+    KIND_DEVICE_KEY = 1;
+    KIND_PASSKEY = 2;
+    // A company sign-in (OIDC issuer and subject).
+    KIND_OIDC = 3;
+  }
+  string id = 1;
+  string person_id = 2;
+  Kind kind = 3;
+  string label = 4;
+  KeyType key_type = 5;
+  // The key's fingerprint; for OIDC the issuer host.
+  string fingerprint = 6;
+  // Device keys only: the libp2p peer ID and what it may do on the transport.
+  string peer_id = 7;
+  TransportRole transport_role = 8;
+  // Passkeys only: the authenticator model.
+  string aaguid = 9;
+  State state = 10;
+  google.protobuf.Timestamp created_at = 11;
+  google.protobuf.Timestamp last_used_at = 12;
+}
+
+message ListCredentialsRequest {
+  // Whose credentials; empty for the whole network.
+  string person_id = 1;
+  // At most this many, 1 to 200; 0 means 50.
+  int32 page_size = 2;
+  // The next_page_token of the answer before.
+  string page_token = 3;
+}
+
+message ListCredentialsResponse {
+  repeated Credential credentials = 1;
+  // Pass it as page_token for the next page; empty on the last.
+  string next_page_token = 2;
+  int64 total_size = 3;
+}
+
+// A credential being added, with proof that its holder has the key.
+message NewCredential {
+  string label = 1;
+  oneof key {
+    DeviceKey device_key = 2;
+    WebAuthnRegistration passkey = 3;
+  }
+}
+
+// A device key and its signature over the current challenge's nonce.
+message DeviceKey {
+  KeyType key_type = 1;
+  bytes public_key = 2;
+  bytes signature = 3;
+  TransportRole transport_role = 4;
+}
+
+// A WebAuthn registration, as the browser returns it.
+message WebAuthnRegistration {
+  bytes client_data_json = 1;
+  bytes attestation_object = 2;
+}
+
+message AddCredentialRequest {
+  // The nonce from CreateSignInChallenge that the new key signed.
+  bytes nonce = 1;
+  NewCredential credential = 2;
+}
+
+message AddCredentialResponse {
+  Credential credential = 1;
+}
+
+// A service principal admitted to the network.
+message Workload {
+  string id = 1;
+  string peer_id = 2;
+  string name = 3;
+  TransportRole transport_role = 4;
+  // The person who admitted it.
+  string owner_person_id = 5;
+  State state = 6;
+  repeated Grant grants = 7;
+  google.protobuf.Timestamp created_at = 8;
+}
+
+message ListWorkloadsRequest {
+  // At most this many, 1 to 200; 0 means 50.
+  int32 page_size = 1;
+  // The next_page_token of the answer before.
+  string page_token = 2;
+}
+
+message ListWorkloadsResponse {
+  repeated Workload workloads = 1;
+  // Pass it as page_token for the next page; empty on the last.
+  string next_page_token = 2;
+  int64 total_size = 3;
+}
+
+message Invite {
+  string id = 1;
+  // The role the new person gets.
+  Role role = 2;
+  // A note for the admins, such as who it is for.
+  string note = 3;
+  string created_by_person_id = 4;
+  google.protobuf.Timestamp created_at = 5;
+  google.protobuf.Timestamp expires_at = 6;
+  State state = 7;
+  // Who joined with it, once used.
+  string used_by_person_id = 8;
+}
+
+message CreateInviteRequest {
+  Role role = 1;
+  string note = 2;
+  // How long it is valid; 0 means 7 days.
+  google.protobuf.Duration ttl = 3;
+}
+
+message CreateInviteResponse {
+  Invite invite = 1;
+  // Shown once. Only its hash is kept.
+  string token = 2;
+}
+
+message ListInvitesRequest {
+  // At most this many, 1 to 200; 0 means 50.
+  int32 page_size = 1;
+  // The next_page_token of the answer before.
+  string page_token = 2;
+}
+
+message ListInvitesResponse {
+  repeated Invite invites = 1;
+  // Pass it as page_token for the next page; empty on the last.
+  string next_page_token = 2;
+  int64 total_size = 3;
+}
+
+message AcceptInviteRequest {
+  string token = 1;
+  // The nonce from CreateSignInChallenge that the credential signed.
+  bytes nonce = 2;
+  string display_name = 3;
+  NewCredential credential = 4;
+}
+
+message AcceptInviteResponse {
+  Person person = 1;
+  Session session = 2;
+}
+
+message GrantRoleRequest {
+  // A person or a workload id.
+  string principal_id = 1;
+  Role role = 2;
+  // A glob over the request's resource (a repo name); empty for the whole network.
+  string resource = 3;
+}
+
+message GrantRoleResponse {
+  Grant grant = 1;
+}
+
+message RevokeRoleRequest {
+  // The grant's id.
+  string grant_id = 1;
+}
+
+message RevokeRoleResponse {}
+
+message RevokeRequest {
+  oneof target {
+    string person_id = 1;
+    string credential_id = 2;
+    string workload_id = 3;
+    string invite_id = 4;
+  }
+  // Why, in a few words. Kept in the log and the audit trail.
+  string reason = 5;
+}
+
+message RevokeResponse {
+  // The log position of the revoke entry.
+  uint64 seq = 1;
+}
+
+// What a node does while it holds no lease.
+enum OutagePolicy {
+  OUTAGE_POLICY_UNSPECIFIED = 0;
+  // Remote calls stop until the lease returns. The default.
+  OUTAGE_POLICY_FAIL_CLOSED = 1;
+  // Remote calls go on against the last verified log for outage_minutes.
+  OUTAGE_POLICY_SERVE_LAST_VERIFIED = 2;
+}
+
+// The network-wide rules, signed into the log.
+message NetworkPolicy {
+  // How long sessions last.
+  enum SessionProfile {
+    SESSION_PROFILE_UNSPECIFIED = 0;
+    // 30 days idle, no absolute limit. The default.
+    SESSION_PROFILE_PERSONAL = 1;
+    // 24 hours absolute, 1 hour idle; renewing is one passkey tap.
+    SESSION_PROFILE_ENTERPRISE = 2;
+  }
+  // Who sees people's names.
+  enum Names {
+    NAMES_UNSPECIFIED = 0;
+    NAMES_SHARED = 1;
+    NAMES_ADMINS = 2;
+    NAMES_LOCAL = 3;
+  }
+  SessionProfile session_profile = 1;
+  // Output only: the limits the profile sets.
+  google.protobuf.Duration idle_timeout = 2;
+  google.protobuf.Duration absolute_timeout = 3;
+  OutagePolicy outage = 4;
+  // For OUTAGE_POLICY_SERVE_LAST_VERIFIED.
+  int32 outage_minutes = 5;
+  Names names = 6;
+}
+
+message GetNetworkPolicyRequest {}
+
+message GetNetworkPolicyResponse {
+  NetworkPolicy policy = 1;
+}
+
+message SetNetworkPolicyRequest {
+  NetworkPolicy policy = 1;
+}
+
+message SetNetworkPolicyResponse {
+  NetworkPolicy policy = 1;
+}
+
+// A key that can sign recovery and guardian changes.
+message Guardian {
+  string label = 1;
+  KeyType key_type = 2;
+  bytes public_key = 3;
+  // Output only.
+  string fingerprint = 4;
+  // Output only: the last time it signed a quorum request.
+  google.protobuf.Timestamp last_signed_at = 5;
+}
+
+// A change that needs the guardians' signatures: a new guardian set or a rehearsal.
+message QuorumRequest {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_GUARDIAN_CHANGE = 1;
+    KIND_REHEARSAL = 2;
+  }
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_OPEN = 1;
+    STATE_DONE = 2;
+    STATE_FAILED = 3;
+    STATE_EXPIRED = 4;
+  }
+  string id = 1;
+  Kind kind = 2;
+  // What each guardian signs.
+  bytes digest = 3;
+  int32 threshold = 4;
+  // Fingerprints of the guardians who have signed.
+  repeated string signers = 5;
+  State state = 6;
+  google.protobuf.Timestamp expires_at = 7;
+  // Why it failed.
+  string error = 8;
+}
+
+message ListGuardiansRequest {}
+
+message ListGuardiansResponse {
+  repeated Guardian guardians = 1;
+  int32 threshold = 2;
+  // When a rehearsal last passed. Empty: never.
+  google.protobuf.Timestamp last_rehearsal_at = 3;
+  repeated QuorumRequest open_requests = 4;
+}
+
+message SetGuardiansRequest {
+  repeated Guardian guardians = 1;
+  int32 threshold = 2;
+}
+
+message SetGuardiansResponse {
+  QuorumRequest request = 1;
+}
+
+message StartRecoveryRehearsalRequest {}
+
+message StartRecoveryRehearsalResponse {
+  QuorumRequest request = 1;
+}
+
+message SignQuorumRequestRequest {
+  string id = 1;
+  // The guardian's fingerprint and its signature over the request's digest.
+  string fingerprint = 2;
+  bytes signature = 3;
+}
+
+message SignQuorumRequestResponse {
+  QuorumRequest request = 1;
+}
+
+// One audited action. Who, what, outcome; never request content.
+message AuditEvent {
+  enum Outcome {
+    OUTCOME_UNSPECIFIED = 0;
+    OUTCOME_OK = 1;
+    OUTCOME_DENIED = 2;
+    OUTCOME_FAILED = 3;
+  }
+  // Where it is recorded.
+  enum Scope {
+    SCOPE_UNSPECIFIED = 0;
+    // In the membership log: every node has it.
+    SCOPE_NETWORK = 1;
+    // On this node only: sign-ins and sessions.
+    SCOPE_NODE = 2;
+  }
+  // The log position for network events; the node's own counter for node events.
+  uint64 seq = 1;
+  google.protobuf.Timestamp time = 2;
+  // What happened, such as "signin", "invite.accept", "grant", "revoke".
+  string action = 3;
+  string actor_person_id = 4;
+  string actor_credential_id = 5;
+  // The id the action was about.
+  string target = 6;
+  Outcome outcome = 7;
+  Scope scope = 8;
+  // The hash of the log entry, for network events.
+  bytes entry_hash = 9;
+}
+
+message ListAuditEventsRequest {
+  // Only this action.
+  string action = 1;
+  // Only actions by this person.
+  string person_id = 2;
+  google.protobuf.Timestamp since = 3;
+  google.protobuf.Timestamp until = 4;
+  // At most this many, 1 to 200; 0 means 50.
+  int32 page_size = 5;
+  // The next_page_token of the answer before.
+  string page_token = 6;
+}
+
+message ListAuditEventsResponse {
+  // Newest first.
+  repeated AuditEvent events = 1;
+  // Pass it as page_token for the next page; empty on the last.
+  string next_page_token = 2;
+  int64 total_size = 3;
+}
+
+message ExportAuditEventsRequest {
+  google.protobuf.Timestamp since = 1;
+  // Empty: up to now.
+  google.protobuf.Timestamp until = 2;
+}
+
+message ExportAuditEventsResponse {
+  // Oldest first.
+  AuditEvent event = 1;
+}
