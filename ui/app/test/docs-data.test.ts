@@ -1,0 +1,142 @@
+// The docs at /docs (src/docs-data.ts, atlas/prd/0003). Written for ahto on 2026-11-26.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { docMdUrl, docUrl, llmsFull, llmsTxt, rewriteLinks, splitDocs, stripPrivate, summaryOf } from "../src/docs-data.ts";
+
+const README = `# ahto
+
+ahto turns a repository into a lake you can ask. It is one binary.
+
+## Contents
+
+- [Install](#install)
+
+## Install
+
+Build it from source:
+
+<!-- private:start -->
+\`\`\`sh
+git clone https://example.invalid/secret/ahto
+\`\`\`
+<!-- private:end -->
+
+### Check
+
+See [the gateway](docs/gateway.md#the-source-service) and [Configuration](#configuration).
+
+## Configuration
+
+Settings come from \`ahto.yaml\`. Read [more](docs/gateway.md).
+
+\`\`\`md
+## Not a section
+[kept](#install)
+\`\`\`
+
+## More
+
+- [docs](docs/)
+`;
+
+const GATEWAY = `# The gateway
+
+The gateway serves [every surface](#surfaces): REST, gRPC and more.
+
+## Surfaces
+
+Back to [install](../README.md#install), [the overview](../README.md), [the code](../src/main.go) and [mail](mailto:x@example.invalid).
+
+## The source service
+
+Inline \`[not](a-link)\` stays.
+`;
+
+const pages = () =>
+  splitDocs([
+    { file: "README.md", text: README },
+    { file: "docs/gateway.md", text: GATEWAY },
+  ]);
+
+test("private blocks are dropped; a stray, nested, shared-line or unclosed marker fails", () => {
+  assert.equal(stripPrivate("a\n<!-- private:start -->\nb\n<!-- private:end -->\nc"), "a\nc");
+  assert.throws(() => stripPrivate("a\n<!-- private:end -->"), /no private:start/);
+  assert.throws(() => stripPrivate("<!-- private:start -->\n<!-- private:start -->"), /inside the one opened on line 1/);
+  assert.throws(() => stripPrivate("x <!-- private:start -->"), /a line of its own/);
+  assert.throws(() => stripPrivate("<!-- private:start -->\nb", "README.md"), /README.md:1: private block is not closed/);
+  // A line naming the private repository fails unless it is in a private block.
+  assert.throws(() => stripPrivate("a\ngit clone git@github.com:0x19/ahto.git", "README.md"), /README.md:2: names the private repository/);
+  assert.throws(() => stripPrivate("see https://ahto.pages.dev"), /names the private repository/);
+  assert.equal(stripPrivate("a\n<!-- private:start -->\ngithub.com/0x19/ahto\n<!-- private:end -->"), "a");
+});
+
+test("the README is the overview and one guide per section; docs files are the reference", () => {
+  const p = pages();
+  assert.deepEqual(
+    p.map((x) => [x.slug, x.group, x.title]),
+    [
+      ["", "start", "ahto"],
+      ["install", "guides", "Install"],
+      ["configuration", "guides", "Configuration"],
+      ["gateway", "reference", "The gateway"],
+    ],
+  );
+  const install = p[1].text;
+  assert.match(install, /^# Install\n/);
+  assert.match(install, /\n## Check\n/);
+  assert.doesNotMatch(install, /secret|private:/);
+  // A `##` inside a fence is not a section, and stays as written.
+  assert.match(p[2].text, /```md\n## Not a section\n\[kept\]\(#install\)\n```/);
+});
+
+test("links lead to the page that holds the heading; other repository files keep only their text", () => {
+  const [, install, config, gateway] = pages();
+  assert.match(install.text, /\[the gateway\]\(\/docs\/gateway#the-source-service\)/);
+  assert.match(install.text, /\[Configuration\]\(\/docs\/configuration\)/);
+  assert.match(config.text, /\[more\]\(\/docs\/gateway\)/);
+  assert.match(gateway.text, /\[every surface\]\(#surfaces\)/);
+  assert.match(gateway.text, /\[install\]\(\/docs\/install\)/);
+  assert.match(gateway.text, /\[the overview\]\(\/docs\)/);
+  assert.match(gateway.text, /, the code and mail\./);
+  assert.match(gateway.text, /`\[not\]\(a-link\)`/);
+});
+
+test("rewriteLinks keeps code fences and inline code as written", () => {
+  const out = rewriteLinks("[a](x) `[b](y)`\n```\n[c](z)\n```", (h) => (h === "x" ? "/docs/x" : null));
+  assert.equal(out, "[a](/docs/x) `[b](y)`\n```\n[c](z)\n```");
+});
+
+test("a summary is the first sentence under the title, or nothing when the page opens with code", () => {
+  assert.equal(summaryOf("# T\n\nThe **gateway** serves [REST](x), `gRPC`. More."), "The gateway serves REST, gRPC.");
+  assert.equal(summaryOf("# T\n\nBuild it from source:\n\n```sh\nmake\n```"), "Build it from source.");
+  assert.equal(summaryOf("# T\n\n```sh\nmake\n```\n\nLater prose."), "");
+  assert.equal(summaryOf("# T\n\n| a |\n|---|"), "");
+  assert.equal(summaryOf("# T\n\nCGO_ENABLED is set."), "CGO_ENABLED is set.");
+});
+
+test("two pages at one address, or a page at /docs/api, fail the build", () => {
+  assert.throws(() => splitDocs([{ file: "docs/api.md", text: "# API\n" }]), /\/docs\/api/);
+  assert.throws(
+    () =>
+      splitDocs([
+        { file: "README.md", text: "# a\n\n## Gateway\n" },
+        { file: "docs/gateway.md", text: "# g\n" },
+      ]),
+    /two docs pages would live at \/docs\/gateway/,
+  );
+});
+
+test("llms.txt lists each page's Markdown with its summary, and the API", () => {
+  const p = pages();
+  const txt = llmsTxt(p);
+  assert.match(txt, /^# ahto\n\n> ahto turns a repository into a lake you can ask\.\n/);
+  assert.match(txt, /- \[Install\]\(\/docs\/install\.md\): Build it from source\./);
+  assert.match(txt, /- \[The gateway\]\(\/docs\/gateway\.md\): The gateway serves every surface\.\n/);
+  assert.match(txt, /\(\/api\/openapi\.json\)/);
+  assert.match(txt, /\(\/docs\/api\)/);
+  assert.match(txt, /\(\/api\/llms\.txt\)/);
+  const full = llmsFull(p);
+  assert.match(full, /\(From \/docs\/install\)\n\n---\n\n# Configuration/);
+  assert.equal(docUrl(""), "/docs");
+  assert.equal(docMdUrl(""), "/docs/index.md");
+});

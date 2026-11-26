@@ -7,12 +7,12 @@
 // repository is the workbench (views/workbench.tsx) and every other page sits in the same window at the
 // lake level (views/lake.tsx): the top bar, the icon rail of these pages, the Repositories panel, the status bar.
 import { cn } from "@inorbithr/ui/frame/cn";
-import { Building2, Database, FolderGit2, History, House, LifeBuoy, Settings, Shapes, ShieldCheck, SquareFunction } from "lucide-react";
+import { BookOpen, Building2, Database, FolderGit2, History, House, LifeBuoy, Settings, Shapes, ShieldCheck, SquareFunction } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { AhtoLogo } from "./brand.tsx";
 import { parseCode } from "./code-route.ts";
 import { SIMPLE_MODE, setDevMode, useDevMode } from "./devmode.ts";
-import { NotifyBell, useNotifications } from "./notifications.tsx";
+import { GatewayStatus, NotifyBell, useNotifications } from "./notifications.tsx";
 import { ActionsSlot, ShellEnd } from "./pages.tsx";
 import { PageBoundary, Switch } from "./parts.tsx";
 import { LakeLive } from "./views/code.tsx";
@@ -133,8 +133,6 @@ export function App() {
   const params = route.params;
   const codeRoute = page === "code" ? parseCode(route.rest) : null;
   const notes = useNotifications();
-  const { gateway } = notes;
-  const up = !gateway.error && !!gateway.data;
 
   // The rail's badges count the same list the bell shows (notifications.tsx), per page.
   const navMark: Record<string, { badge?: number; title: string }> = Object.fromEntries(
@@ -185,23 +183,18 @@ export function App() {
       <LifeBuoy />
     </a>
   );
-  const status = (
-    <span
-      role="status"
-      aria-label={up ? "gateway up" : "gateway down"}
-      title={up ? "The gateway answers on /api" : (gateway.error ?? "Checking the gateway")}
-      className={cn(
-        "flex h-7 items-center gap-1.5 rounded-full border px-2.5 font-mono text-[10.5px] tracking-[0.12em] uppercase",
-        up ? "border-success/30 bg-success/8 text-foreground/80" : "border-border text-muted-foreground",
-      )}
+  // The docs (atlas/prd/0003) are their own page at /docs, outside the hash routes.
+  const docs = (
+    <a
+      href="/docs"
+      aria-label="Docs"
+      title="Docs: guides, reference and the API explorer"
+      className="focus-visible:ring-ring/50 text-muted-foreground hover:bg-muted hover:text-foreground grid size-8 place-items-center rounded-lg outline-none transition-colors focus-visible:ring-[3px] [&>svg]:size-4"
     >
-      <span className="relative flex size-1.5">
-        {up ? <span className="bg-success absolute inset-0 animate-ping rounded-full opacity-60 motion-reduce:hidden" /> : null}
-        <span className={cn("relative size-1.5 rounded-full", up ? "bg-success" : "bg-muted-foreground/50")} />
-      </span>
-      <span className="max-sm:hidden">{up ? "up" : "down"}</span>
-    </span>
+      <BookOpen />
+    </a>
   );
+  const status = <GatewayStatus />;
 
   // The controls at the end of the top bar, the same at a repository and at the lake.
   const end = (
@@ -210,6 +203,7 @@ export function App() {
       <LakeLive />
       {status}
       <NotifyBell />
+      {docs}
       {help}
       {SIMPLE_MODE ? <DevSwitch on /> : null}
     </>
@@ -295,6 +289,7 @@ export function App() {
               <LakeLive />
               {status}
               <NotifyBell />
+              {docs}
               {help}
               <DevPill />
             </div>

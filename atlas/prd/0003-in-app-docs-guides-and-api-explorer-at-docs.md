@@ -1,0 +1,118 @@
+---
+kind: prd
+number: 3
+title: In-app docs, guides and API explorer at /docs
+status: accepted
+date: 2026-11-26
+public: false
+summary: "Every ahto build serves its own docs at /docs: the README and docs/*.md as guides and reference, an API explorer that sends real requests to the gateway it runs next to, and llms.txt plus Markdown pages for agents."
+---
+
+## Asked
+
+The owner, 2026-11-26: serve something like developers.inorbit.hr on demo.ahto.dev/docs, so that people can
+(a) read the docs, (b) follow the guides, and (c) use an explorer that sends a request and shows the response.
+It has to work locally too, without going to ahto.dev, and agents need the full docs locally. Change ahto.dev
+first, then build the UI. The owner also asked whether this is good for SEO.
+
+## Problem
+
+The docs were in the repository's README and `docs/*.md`, which people outside the repository can't read. The
+API had only `openapi.json` and the gateway's `/agent` page, with no way to try a call from the app. Someone running
+ahto locally, or an agent working beside it, had to read source files to learn the API.
+
+## Users
+
+- People trying the public demo who want to know what it does and how to call it.
+- People running ahto on their own machine who need the guide for the build they have.
+- Agents that need the whole API and the guides as text.
+
+## Goals
+
+- `/docs` on every build (demo and local) shows the guides and reference from the README and `docs/*.md` of that build.
+- `/docs/api` lists every operation from the gateway's `openapi.json`. Each operation page has a form, a Send button,
+  the answer (JSON, a Problem or an SSE stream), and the same call as curl, fetch, Go and JSON-RPC.
+- Calls the gateway refuses (`info.denied_rpcs`, read-only mode) can't be sent, and the page says why.
+- Agents get `/llms.txt`, `/llms-full.txt` and `/docs/<page>.md`.
+- Nothing private reaches the public pages: no private blocks, no private repository name, no emails.
+
+## Found
+
+- developers.inorbit.hr (read 2026-11-26) is the owner's model: guides next to a reference where each operation
+  can be tried from the page.
+- The gateway already writes `openapi.json` with `servers: [{url: "/api"}]` and an `x-rpc` name per operation
+  (`src/protocol/openapi.go`). It leaves out the rpcs the deployment denies; on the demo that is 8 rpcs
+  (function Add, Call and Remove; security SyncAdvisories; source AddRepository, RemoveRepository, SetSyncSchedule
+  and SyncRepository). The demo lists 48 operations across base, function, security, settings and source
+  (checked against https://demo.ahto.dev/api on 2026-11-26).
+- `/api/v1/base/info` returns `denied_rpcs`, which the app already reads to hide refused actions.
+- The README marks lines that name the private repository with `<!-- private:start -->` and `<!-- private:end -->`
+  (commit 1e9f2bc, 2026-11-26).
+- The demo's Caddy answers every unknown path with `index.html` (`try_files {path} /index.html` in
+  `scripts/demo-server.sh`). Caddy 2.6.2 on a local copy of that block served `/docs`, `/docs/` and `/docs/install/` as
+  the app, but sent `.md` files with no Content-Type, and served a missing `.md` as `index.html` with 200.
+- SEO: a page that is built in JavaScript on the demo is a weak signal for search engines. Static HTML at
+  ahto.dev/docs, built from the same Markdown, would index better.
+
+## Decisions
+
+- The docs live at real paths (`/docs/...`) rather than in the app's hash routes, so a link, a search engine and
+  an agent all see one address per page (`src/nav.ts`).
+- Pages are built from the repository's own Markdown when the build runs (`ui/app/vite.config.ts`, `src/docs-data.ts`): the README
+  becomes the overview plus one guide per section, and each `docs/*.md` becomes a reference page. There is no
+  second copy of the text to keep current.
+- Private blocks are stripped when the build runs. A marker that isn't on a line of its own, nests or isn't closed fails
+  the build, and so does a kept line that names `0x19/` or `*.pages.dev`.
+- The explorer reads the live `openapi.json`, so it always matches the gateway it runs next to. It calls the API
+  from the page, on the same origin.
+- SEO: keep `/docs` in the app for people using the app, and add static HTML docs on ahto.dev/docs later, built
+  from the same Markdown. Agents use llms.txt and `/api/agent`.
+- ahto.dev links to the docs from the nav, the command cards, the call to action and the footer
+  (ahto-site PR #6, merged). Deploy it only once the demo serves `/docs`.
+
+## Built
+
+- `ui/app/src/docs-data.ts`: splits the README and docs into pages, strips private blocks and checks them,
+  rewrites links between pages, and writes llms.txt and llms-full.txt. Tests: `test/docs-data.test.ts`.
+- `ui/app/vite.config.ts`: builds the Markdown pages and the llms files, and serves them from the dev server.
+- `ui/app/src/openapi.ts`: operations from the spec, with their REST, rpc, JSON-RPC, MCP and gRPC names; URL and body
+  building; and the four code samples. An unfilled path parameter stays as `{name}` in a sample.
+  Tests: `test/openapi.test.ts`.
+- `ui/app/src/views/docs.tsx`: the docs page, with a sidebar, search, guides and reference, previous and next
+  links, and a link to each page's Markdown.
+- `ui/app/src/views/docs-api.tsx`: the API index and the operation pages. Each has a form built from the schema,
+  Send and Stop (Cmd+Enter sends), and the answer as status, time, size, a Problem box, JSON or SSE events
+  (up to 500).
+- `ui/app/src/nav.ts`: path routing for `/docs`. The top bar has a Docs button, and the About page's "Ways in" card
+  links to the explorer.
+
+Checked on 2026-11-26 against the public demo API:
+- tsc is clean, 272 of 272 tests pass, and `vite build` works.
+- Ping returned 200, a Watch stream gave 3 events and end, RunQuery showed a 400 Problem, and function/Get was
+  held with "Fill in name."
+- Pages were viewed in light and dark, at 1440 and 390 wide, with no horizontal scroll.
+- The only email-like string is the sample remote `git@github.com:org/repo.git`.
+
+## Out of scope
+
+- Static HTML docs on ahto.dev/docs (a follow-up, for SEO).
+- Signing in or sending keys from the explorer: it calls the gateway as the page does.
+- Docs for versions other than the one being served.
+
+## Open
+
+- The README's Install section ends at "Build it from source:" once the private block is stripped. Sent to the ahto
+  session on 2026-11-26.
+- Caddy: send `text/markdown` for `/docs/*.md`, and a 404 for a missing `.md` or `.txt` file. Sent to the ahto session
+  on 2026-11-26; it goes on the server with the next deploy.
+
+## Success
+
+- Every operation in the demo's `openapi.json` (48 on 2026-11-26) has a page at `/docs/api/...`, and each one that
+  is allowed can be sent from it.
+- Zero private strings in `dist/` (the `ahto-public-safety` greps) on every deploy.
+
+## Status log
+
+- 2026-11-26: opened with `iohr atlas new`.
+- 2026-11-26: built and previewed. ahto-site PR #6 merged; the UI PR is open.

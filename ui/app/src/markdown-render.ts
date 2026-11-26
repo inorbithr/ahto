@@ -2,11 +2,13 @@
 // front matter out. Split from markdown.tsx on 2026-11-24 so node tests can load it; the safety rules are in
 // the module comment of markdown.tsx.
 import { codeLines, fenceLang, pieceCss, type Lang } from "./code-highlight.ts";
+import { slugify } from "./slug.ts";
 
 /** A heading in the contents: `line` is its 1-based line in the file (the Outline links to it). */
 export type TocEntry = { level: number; id: string; title: string; line: number };
 export type Rendered = { html: string; toc: TocEntry[]; front: [string, string][] };
-/** Where a relative link in the file leads: an address of the app (`#/…`), or null to keep only its text. */
+/** Where a relative link in the file leads: an address of the app (`#/…`), a page of this site (`/docs/…`), or
+ *  null to keep only its text. */
 export type LinkTo = (href: string) => string | null;
 
 // ── Renderer ────────────────────────────────────────────────────────────────
@@ -26,7 +28,6 @@ const decode = (s: string) =>
     const n = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
     return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : "�";
   });
-const slugify = (text: string) => text.toLowerCase().replace(/[`[\]]/g, "").replace(/[^a-z0-9\s-]/g, "").trim().replace(/\s+/g, "-");
 
 const FRONT = /^---\n([\s\S]*?)\n---[ \t]*(?:\n|$)/;
 
@@ -84,7 +85,7 @@ function linkHtml(href: string, inner: string, title: string, link: LinkTo | und
   if (/^https?:\/\//i.test(href)) return external(href, inner, title);
   if (/^\/\/[^/\s]/.test(href)) return external(`https:${href}`, inner, title);
   const to = href && !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(href) ? link?.(href) : null;
-  return to && to.startsWith("#/") ? `<a href="${esc(to)}"${title}>${inner}</a>` : inner;
+  return to && /^(#\/|\/(?!\/)[A-Za-z0-9\-_.\/#]*$)/.test(to) ? `<a href="${esc(to)}"${title}>${inner}</a>` : inner;
 }
 
 function inline(s: string, link: LinkTo | undefined, inLink = false): string {

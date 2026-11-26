@@ -4,7 +4,7 @@
 // folded in here. The facts come from the gateway's GET /healthz, /v1/base/info and /v1/base/services, read
 // once for the whole app by notifications.tsx; the UI's version and build time are stamped by vite.config.ts.
 import { cn } from "@inorbithr/ui/frame/cn";
-import { BookOpen, ExternalLink, RefreshCw } from "lucide-react";
+import { BookOpen, RefreshCw } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { type Gateway, type Update, getUpdate, serverText } from "../api.ts";
 import { agoText } from "../format.ts";
@@ -237,8 +237,8 @@ export function AboutSystem({ g, error }: { g: Gateway | null; error: string | n
         description={`The same API, ${SURFACES.length} ways (protocol.surfaces). The ones that are off are dimmed.`}
         aside={
           on.has("openapi") ? (
-            <a href={`/api${on.get("openapi") || "/openapi.json"}`} target="_blank" rel="noreferrer" className={outlineButton}>
-              <ExternalLink /> Open the API reference
+            <a href="/docs/api" className={outlineButton}>
+              <BookOpen /> Open the API explorer
             </a>
           ) : null
         }
