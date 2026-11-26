@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/sha256"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -283,6 +282,7 @@ type LogV2 struct {
 	mu      sync.Mutex
 	methods map[string]RoleSet // the roles each method needs; a method it does not name is denied
 	network string
+	ca      []byte // the CA key the log was opened with, nil to take the genesis's
 	dom     *domainV2
 	raws    [][]byte
 	head    [32]byte
@@ -294,7 +294,7 @@ type LogV2 struct {
 // nil to take the first genesis's; methods names the roles each method needs and is never
 // changed after.
 func NewLogV2(network string, ca []byte, methods map[string]RoleSet) *LogV2 {
-	return &LogV2{methods: maps.Clone(methods), network: network, dom: newDomainV2(network), st: state{
+	return &LogV2{methods: maps.Clone(methods), network: network, ca: ca, dom: newDomainV2(network), st: state{
 		ca: ca, admins: map[string][]uint64{}, who: map[string]*principal{}, peers: map[peer.ID]*binding{},
 		creds: map[string]*binding{}, idle: map[string]uint64{},
 	}}
@@ -409,15 +409,11 @@ func LoadLogV2(path, network string, ca []byte, methods map[string]RoleSet) (*Lo
 func (l *LogV2) load(b []byte) error {
 	var raws [][]byte
 	for len(b) > 0 {
-		if len(b) < 4 {
-			return errors.New("truncated frame")
+		raw, rest, err := NextFrame(b, maxEntry)
+		if err != nil {
+			return err
 		}
-		n := binary.BigEndian.Uint32(b) // bounded before int: on 32 bits it could go negative
-		if n > maxEntry || 4+int(n) > len(b) {
-			return errors.New("bad frame length")
-		}
-		end := 4 + int(n)
-		raws, b = append(raws, b[4:end:end]), b[end:]
+		raws, b = append(raws, raw), rest
 	}
 	hashes := make([][32]byte, len(raws))
 	workers := min(runtime.GOMAXPROCS(0), max(len(raws)/64, 1))
@@ -461,13 +457,29 @@ func (l *LogV2) load(b []byte) error {
 }
 
 // Save writes the log to path, one u32-length-framed entry after another.
-func (l *LogV2) Save(path string) error {
+func (l *LogV2) Save(path string) error { return writeFile(path, l.Encode()) }
+
+// Encode is the log in its file form, one u32-length-framed entry after another.
+func (l *LogV2) Encode() []byte {
 	l.mu.Lock()
+	defer l.mu.Unlock()
 	var buf []byte
 	for _, r := range l.raws {
-		buf = binary.BigEndian.AppendUint32(buf, uint32(len(r)))
-		buf = append(buf, r...)
+		buf = AppendFrame(buf, r)
 	}
-	l.mu.Unlock()
-	return writeFile(path, buf)
+	return buf
+}
+
+// Restore replaces the log with b, a log in its file form, checked as LoadLogV2 checks a
+// file. On an error the log is unchanged. The log keeps b; the caller must not change it.
+func (l *LogV2) Restore(b []byte) error {
+	n := NewLogV2(l.network, l.ca, l.methods)
+	if err := n.load(b); err != nil {
+		return err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.raws, l.head, l.st = n.raws, n.head, n.st
+	l.snap.Store(n.snap.Load())
+	return nil
 }
