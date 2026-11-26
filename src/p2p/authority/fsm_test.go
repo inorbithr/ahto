@@ -30,23 +30,29 @@ func testGuardians(n int) ([]ed25519.PrivateKey, []byte) {
 	return keys, pub
 }
 
-// genesis is the genesis of a test network whose CA key is caKey.
-func genesis(caKey []byte) p2p.Draft {
-	return p2p.Draft{Kind: p2p.KindGenesis, Arg: 3, F: [][]byte{caKey, guardianKeys}}
+// genesis is the genesis of a test network whose CA key is caKey, naming the guardian keys
+// back to back, k of them to sign.
+func genesis(caKey, keys []byte, k uint64) p2p.Draft {
+	return p2p.Draft{Kind: p2p.KindGenesis, Arg: k, F: [][]byte{caKey, keys}}
 }
 
 // cert is a certificate of epoch, lasting until notAfter, whose group is ms, signed by
 // guardians 0 to 2.
 func cert(tb testing.TB, epoch uint64, notAfter int64, ms ...*member) []byte {
+	return certBy(tb, guardians[:3], epoch, notAfter, ms...)
+}
+
+// certBy is cert signed by signers, the genesis's first guardians in order.
+func certBy(tb testing.TB, signers []ed25519.PrivateKey, epoch uint64, notAfter int64, ms ...*member) []byte {
 	tb.Helper()
 	keys := make([]ed25519.PrivateKey, len(ms))
 	for i, m := range ms {
 		keys[i] = nodeKey(tb, m)
 	}
 	body := certBody(tb, "acme", epoch, notAfter, keys...)
-	sigs := make([][]byte, len(guardians))
-	for i := range 3 {
-		sigs[i] = ed25519.Sign(guardians[i], body)
+	sigs := make([][]byte, len(signers))
+	for i, g := range signers {
+		sigs[i] = ed25519.Sign(g, body)
 	}
 	return p2p.SignedCert(body, sigs)
 }
@@ -54,16 +60,22 @@ func cert(tb testing.TB, epoch uint64, notAfter int64, ms ...*member) []byte {
 // nodeKey is m's libp2p key as an Ed25519 key.
 func nodeKey(tb testing.TB, m *member) ed25519.PrivateKey {
 	tb.Helper()
-	raw, err := m.nd.Host().Peerstore().PrivKey(m.nd.ID()).Raw()
-	if err != nil || len(raw) != ed25519.PrivateKeySize {
+	key, err := hostKey(m.nd.Host())
+	if err != nil {
 		tb.Fatalf("node key: %v", err)
 	}
-	return raw
+	return key
 }
 
 // frames signs a genesis, a person, a node admitted for the person, a read grant and then
 // extra, and returns them in order with the node's ID.
 func frames(t testing.TB, extra ...p2p.Draft) ([][]byte, peer.ID) {
+	t.Helper()
+	return framesOf(t, guardianKeys, 3, extra...)
+}
+
+// framesOf is frames under a genesis naming the guardian keys, k of them to sign.
+func framesOf(t testing.TB, keys []byte, k uint64, extra ...p2p.Draft) ([][]byte, peer.ID) {
 	t.Helper()
 	_, ca, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -75,7 +87,7 @@ func frames(t testing.TB, extra ...p2p.Draft) ([][]byte, peer.ID) {
 	src := p2p.NewLogV2("acme", nil, methods)
 	var out [][]byte
 	for _, d := range append([]p2p.Draft{
-		genesis(caKey),
+		genesis(caKey, keys, k),
 		{Kind: p2p.KindPerson, F: [][]byte{[]byte("ana"), []byte("person")}},
 		{Kind: p2p.KindAdmit, F: [][]byte{[]byte(id), []byte("node"), []byte("ana")}},
 		{Kind: p2p.KindGrant, Arg: 1, F: [][]byte{[]byte("ana")}},

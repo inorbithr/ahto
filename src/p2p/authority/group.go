@@ -9,9 +9,11 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hashicorp/raft"
+	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/peer"
 
 	"github.com/0x19/ahto/src/p2p"
@@ -25,6 +27,15 @@ type Group struct {
 	log            *p2p.LogV2
 	stop, done     chan struct{}
 	closed         sync.Once
+	renewing       atomic.Pointer[renewer]
+}
+
+// renewer is what the leader renews the certificate with: the co-sign client, the node key
+// that signs the epoch entry, and the guardian in this process, nil when there is none.
+type renewer struct {
+	ly    *Layer
+	key   ed25519.PrivateKey
+	local *Guardian
 }
 
 // Open starts the group stored in dir with log as its FSM. A new dir is bootstrapped with
@@ -50,8 +61,31 @@ func Open(dir string, conf *raft.Config, trans raft.Transport, voters []raft.Ser
 	return g, nil
 }
 
+// Renew makes this node, while it leads, renew the certificate on its own before not_after:
+// see renew. ly is the node's layer, local the guardian in its process or nil.
+func (g *Group) Renew(ly *Layer, local *Guardian) error {
+	key, err := hostKey(ly.h)
+	if err != nil {
+		return err
+	}
+	g.renewing.Store(&renewer{ly: ly, key: key, local: local})
+	return nil
+}
+
+// hostKey is h's libp2p key as an Ed25519 key, the node key that signs log entries.
+func hostKey(h host.Host) (ed25519.PrivateKey, error) {
+	raw, err := h.Peerstore().PrivKey(h.ID()).Raw()
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) != ed25519.PrivateKeySize {
+		return nil, errors.New("authority: the node key is not Ed25519")
+	}
+	return raw, nil
+}
+
 // run brings raft's configuration to the certificate's group, one change per heartbeat
-// timeout, while this node leads.
+// timeout, and renews the certificate when it is due, while this node leads.
 func (g *Group) run(every time.Duration) {
 	defer close(g.done)
 	t := time.NewTicker(every)
@@ -63,9 +97,38 @@ func (g *Group) run(every time.Duration) {
 		case <-t.C:
 		}
 		if g.State() == raft.Leader {
-			_ = g.follow(g.log.Snapshot().Cert(), every)
+			c := g.log.Snapshot().Cert()
+			_ = g.follow(c, every)
+			if r := g.renewing.Load(); r != nil {
+				_ = g.renew(r, c)
+			}
 		}
 	}
+}
+
+// renew commits c's renewal, Next(0), once the wall clock moved p2p.WallSkew ahead reaches
+// half of p2p.EpochLifetime before c's not_after: it collects the genesis's k guardian
+// signatures, guardian i at the peer of its key, and adds the epoch entry signed by r's node
+// key. Before then, or before the first certificate, it does nothing. Any failure is
+// retried on the next tick with the same body, which a guardian that locked it signs again.
+func (g *Group) renew(r *renewer, c p2p.Cert) error {
+	if c.Epoch == 0 || time.Now().Add(p2p.WallSkew+p2p.EpochLifetime/2).Unix() < c.NotAfter {
+		return nil
+	}
+	body, err := c.Next(0)
+	if err != nil {
+		return err
+	}
+	keys, _ := g.log.Snapshot().Guardians()
+	ids := make([]peer.ID, len(keys)/ed25519.PublicKeySize)
+	for i := range ids {
+		ids[i] = p2p.KeyID(keys[i*ed25519.PublicKeySize : (i+1)*ed25519.PublicKeySize])
+	}
+	signed, err := r.ly.Cosign(body, ids, r.local, cosignWait)
+	if err != nil {
+		return err
+	}
+	return g.Add(r.key, p2p.Draft{Kind: p2p.KindEpoch, F: [][]byte{signed}}, cosignWait)
 }
 
 // follow makes one change toward a raft configuration of exactly c's group keys: it adds the

@@ -57,10 +57,7 @@ func (g *Guardian) Serve(ly *Layer) func() {
 		body, err := cosignBody(req)
 		var sig []byte
 		if err == nil {
-			err = renewal(ly, body)
-		}
-		if err == nil {
-			sig, err = g.Sign(body, time.Now())
+			sig, err = g.renew(ly, body)
 		}
 		st := byte(0)
 		if err != nil {
@@ -81,12 +78,13 @@ func (g *Guardian) Serve(ly *Layer) func() {
 	return func() { ly.h.RemoveStreamHandler(p) }
 }
 
-// renewal refuses a body other than the renewal of the certificate ly's node has installed.
-func renewal(ly *Layer, body []byte) error {
+// renew is the guardian's signature of body when body is the renewal of the certificate ly's
+// node has installed, ErrRenewal for any other body.
+func (g *Guardian) renew(ly *Layer, body []byte) ([]byte, error) {
 	if want, err := ly.log.Snapshot().Cert().Next(0); err != nil || !bytes.Equal(body, want) {
-		return ErrRenewal
+		return nil, ErrRenewal
 	}
-	return nil
+	return g.Sign(body, time.Now())
 }
 
 // cosignBody is the certificate body of a co-sign request, a slice of it. It allocates
@@ -112,8 +110,10 @@ func cosignAnswer(ans []byte) ([]byte, error) {
 
 // Cosign asks the guardians for their signatures of body all at once and returns the signed
 // certificate as soon as the genesis's k of them verify, or an error once timeout passes.
-// guardians[i] is the peer that serves guardian i, "" for one it cannot reach.
-func (l *Layer) Cosign(body []byte, guardians []peer.ID, timeout time.Duration) ([]byte, error) {
+// guardians[i] is the peer that serves guardian i, "" for one it cannot reach. local, when
+// not nil, is a guardian in this process: it signs in place, under the checks Serve makes,
+// since libp2p opens no stream to its own host.
+func (l *Layer) Cosign(body []byte, guardians []peer.ID, local *Guardian, timeout time.Duration) ([]byte, error) {
 	keys, k := l.log.Snapshot().Guardians()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -125,13 +125,23 @@ func (l *Layer) Cosign(body []byte, guardians []peer.ID, timeout time.Duration) 
 	answers := make(chan answer, len(guardians))
 	asked := 0
 	for i, id := range guardians {
-		if id != "" && (i+1)*ed25519.PublicKeySize <= len(keys) {
-			asked++
-			go func() {
-				sig, err := l.cosign(ctx, id, body)
-				answers <- answer{i, sig, err}
-			}()
+		if (i+1)*ed25519.PublicKeySize > len(keys) {
+			break
 		}
+		var ask func() ([]byte, error)
+		switch {
+		case local != nil && bytes.Equal(local.key[ed25519.SeedSize:], keys[i*ed25519.PublicKeySize:(i+1)*ed25519.PublicKeySize]):
+			ask = func() ([]byte, error) { return local.renew(l, body) }
+		case id != "":
+			ask = func() ([]byte, error) { return l.cosign(ctx, id, body) }
+		default:
+			continue
+		}
+		asked++
+		go func() {
+			sig, err := ask()
+			answers <- answer{i, sig, err}
+		}()
 	}
 	sigs, n := make([][]byte, len(keys)/ed25519.PublicKeySize), 0
 	var errs []error

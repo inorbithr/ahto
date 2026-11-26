@@ -258,8 +258,14 @@ func propose(tb testing.TB, l *member, key ed25519.PrivateKey, c []byte) {
 func install(t testing.TB, l *member, epoch uint64, notAfter int64, all []*member, ms ...*member) {
 	t.Helper()
 	propose(t, l, nodeKey(t, ms[0]), cert(t, epoch, notAfter, ms...))
+	installed(t, epoch, 5*time.Second, all...)
+}
+
+// installed waits up to wait for every member of all to hold the certificate of epoch.
+func installed(t testing.TB, epoch uint64, wait time.Duration, all ...*member) {
+	t.Helper()
 	for _, m := range all {
-		for end := time.Now().Add(5 * time.Second); m.log.Snapshot().Cert().Epoch != epoch; time.Sleep(5 * time.Millisecond) {
+		for end := time.Now().Add(wait); m.log.Snapshot().Cert().Epoch != epoch; time.Sleep(5 * time.Millisecond) {
 			if time.Now().After(end) {
 				t.Fatalf("epoch %d not installed", epoch)
 			}
@@ -369,7 +375,7 @@ func BenchmarkCommit3(b *testing.B) {
 	for i := range fr {
 		d := p2p.Draft{Kind: p2p.KindPerson, F: [][]byte{fmt.Appendf(nil, "p%d", i), []byte("person")}}
 		if i == 0 {
-			d = genesis(caKey)
+			d = genesis(caKey, guardianKeys, 3)
 		}
 		var err error
 		if fr[i], err = src.Add(ca, d); err != nil {
