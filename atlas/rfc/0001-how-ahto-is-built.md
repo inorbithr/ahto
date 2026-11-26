@@ -261,3 +261,23 @@ Every default the README states was checked against the code on 2026-11-23:
 `git.timeout` 1h (`src/git/settings.go`), `lake.lock_timeout` 0s, which fails at once with
 exit code 75 (`src/lake/settings.go`, `cli/crawl.go`), the default branch as the default
 selection, and the git environment (`src/git/env.go`: no hooks, no global or system config).
+
+## CI cache refreshed on every run (fixed 2026-11-26)
+
+Asked: ahto-ui reported on 2026-11-26 that CI's Go cache was frozen.
+
+Found: `.github/workflows/ci.yml` restored and saved the Go modules, Go's build cache and
+golangci-lint's cache under one key, `go-<os>-<hash of go.sum and mise.toml>`. A cache key on
+GitHub is written once and never replaced, and the save step skipped on an exact hit, so the
+cache stayed as first written on 2026-11-25. Every later change to Go code, and every `-race`
+test build of the cgo DuckDB, was compiled from scratch, about 14 minutes a run.
+
+Decided and built: the key ends in the commit (`...-${{ github.sha }}`). Restore matches by
+prefix, first the same go.sum and mise.toml, then any, and GitHub returns the newest entry.
+Each run saves what it built, even when a gate fails. Only a rerun of the same commit hits
+exactly, and it then has nothing new to save. GitHub evicts the oldest entries once a
+repository passes its cache quota, so the entries per commit do not pile up.
+
+Proof: `actionlint` passes on the workflow. Whether it worked shows on the run after the
+first one with the new key: the restore step names the previous commit's entry, and the
+build and test steps take minutes, not about 14.

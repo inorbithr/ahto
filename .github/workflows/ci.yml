@@ -29,6 +29,11 @@ jobs:
       # compile DuckDB again. Restored here and saved below even when a gate fails: a
       # plain actions/cache saves only after a green job, so a red main never warmed it
       # and golangci-lint kept timing out loading packages (runs of 2026-11-25).
+      # A cache key is written once and never replaced, so the key ends in the commit:
+      # each run saves what it built, and the next restores the newest entry by prefix.
+      # With a key of go.sum and mise.toml alone the save was skipped on every exact hit,
+      # and the cache stayed as first written on 2026-11-25 (fixed 2026-11-26). Only a
+      # rerun of the same commit hits exactly, and then there is nothing new to save.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: cache
         with:
@@ -36,8 +41,10 @@ jobs:
             ~/go/pkg/mod
             ~/.cache/go-build
             ~/.cache/golangci-lint
-          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'mise.toml') }}
-          restore-keys: go-${{ runner.os }}-
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'mise.toml') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ hashFiles('go.sum', 'mise.toml') }}-
+            go-${{ runner.os }}-
       # Compile every package once, both builds, before vet, lint and test start at the
       # same time and each compile DuckDB's cgo code on their own.
       - run: mise exec -- go build ./... && mise exec -- go build -tags duckdb_arrow ./...
@@ -49,4 +56,4 @@ jobs:
             ~/go/pkg/mod
             ~/.cache/go-build
             ~/.cache/golangci-lint
-          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'mise.toml') }}-${{ github.sha }}
