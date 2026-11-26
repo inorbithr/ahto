@@ -3651,3 +3651,8 @@ move into Settings.
       - Linux Query: 45 → 20 requests; schema back at 0.91 s (was asked only at 2.1 s).
       - Linux City: 23.7 MB of JSON in 4.7 s and 1.7 s of script → 14.66 MB of Arrow and 0.4 s of script; 97,398 buildings drawn, District counts readable.
       - Linux → Go switch in the same page: no 404s (about 6 before); the Go Query renders.
+- 2026-11-26, chunk 70 (owner: "NONE OF THE PRIVATE STUFF SHOULD BE DISPLAYED ON THE SITE AND BE REALLY CAREFUL"). Found while preparing the demo deploy.
+  - **The fault.** The About page's "Links and licences" card linked the repository and its `atlas/` folder on GitHub. The repository is private. The public demo showed the link, and the URL was also in the JS bundle the demo serves.
+  - **The fix.** `about.tsx` has no repository URL any more: the `REPO` constant is gone, and the card is now "Docs and licences" as plain text ("the PRDs, RFCs, ADRs and studies are in the repository's `atlas/` folder"). Hiding the card in public mode was not enough, because the bundle would still carry the URL.
+  - **Checked on the demo API (:8095, public mode).** Every Settings pane (lake, mode, general, gateway, backends, developer, about) was read as text. None shows the repository, a host address other than the 127.0.0.1 defaults, a path on the server, or an email. `GET /v1/base/update` returns only an error text, not the repository's name.
+  - **Tested.** tsc 0; 259/259 UI tests. Headless Chrome on :8095 against the demo API, About at 1440 px in dark and light: the card is plain text, with no links and no emails. `grep 0x19` over the built bundle finds nothing.
