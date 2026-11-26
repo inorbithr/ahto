@@ -178,7 +178,7 @@ cat >/etc/caddy/Caddyfile <<EOF
 		file_server
 	}
 	# The docs as Markdown and the text files for agents (ui/app dist): a missing one is a 404,
-	# not index.html, and .md goes out as text/markdown (Caddy sends no type for it).
+	# not index.html, and .md goes out as text/markdown.
 	@text path /docs/*.md /llms.txt /llms-full.txt
 	handle @text {
 		root * /opt/ahto/ui

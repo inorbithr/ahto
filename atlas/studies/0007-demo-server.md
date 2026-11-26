@@ -372,8 +372,11 @@ missing `/docs/x.md` came back as `index.html` with 200. They suggested a matche
 `respond 404` inside the main handle.
 
 **Found.** In the main handle `try_files {path} /index.html` is a rewrite, and Caddy runs
-rewrites before `respond`, so a `respond` there never sees the missing path. Go's MIME table
-has no `.md`, and `file_server` only sets Content-Type when none is set yet.
+rewrites before `respond`, so a `respond` there never sees the missing path. On the server's
+Caddy v2.11.9, `/docs/install.md` already came back as `text/markdown; charset=utf-8`
+(checked 2026-11-26 after the UI deploy); the missing type was Caddy 2.6.2's. A missing
+`/docs/nope.md` came back as `index.html` with 200. The explicit header stays, so the type does
+not depend on the server's MIME table; `file_server` only sets Content-Type when none is set.
 
 **Built.** In `scripts/demo-server.sh`, a `handle` for those three paths before the main one,
 shaped like the `/assets/*` handle: `file_server` with no fallback (so a missing file is its
