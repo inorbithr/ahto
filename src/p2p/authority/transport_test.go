@@ -97,7 +97,8 @@ func cluster(tb testing.TB, n, voters int) (p2p.Network, []*member) {
 		ids[i] = ms[i].nd.ID()
 	}
 	for _, m := range ms[:voters] {
-		ly, err := Listen(m.nd.Host(), net.ID, Voters(ids...))
+		m.log = p2p.NewLogV2("acme", nil, methods)
+		ly, err := Listen(m.nd.Host(), net.ID, m.log, ids...)
 		if err != nil {
 			tb.Fatal(err)
 		}
@@ -108,7 +109,7 @@ func cluster(tb testing.TB, n, voters int) (p2p.Network, []*member) {
 		conf.LeaderLeaseTimeout = 100 * time.Millisecond
 		conf.CommitTimeout = 5 * time.Millisecond
 		conf.LogOutput = io.Discard
-		m.ly, m.tr, m.log = ly, raft.NewNetworkTransport(ly, 3, 2*time.Second, io.Discard), p2p.NewLogV2("acme", nil, methods)
+		m.ly, m.tr = ly, raft.NewNetworkTransport(ly, 3, 2*time.Second, io.Discard)
 		if m.g, err = Open(tb.TempDir(), conf, m.tr, servers, m.log); err != nil {
 			tb.Fatal(err)
 		}
@@ -192,6 +193,62 @@ func TestNonVoterRefused(t *testing.T) {
 	for _, p := range []protocol.ID{p2p.Proto(net.ID, "authority"), p2p.Proto(net.ID, "lease")} {
 		if err := talk(ms[2], ms[0], p); !errors.Is(err, network.ErrReset) {
 			t.Fatalf("a non-voter's %s stream: %v, want a reset", p, err)
+		}
+	}
+}
+
+// install commits a certificate of epoch, lasting until notAfter, for the group ms, on l,
+// and waits for every member of l's group to hold it.
+func install(t testing.TB, l *member, epoch uint64, notAfter int64, all []*member, ms ...*member) {
+	t.Helper()
+	if err := l.g.Add(nodeKey(t, l), p2p.Draft{Kind: p2p.KindEpoch, F: [][]byte{cert(t, epoch, notAfter, ms...)}}, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range all {
+		for end := time.Now().Add(5 * time.Second); m.log.Snapshot().Cert().Epoch != epoch; time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("epoch %d not installed", epoch)
+			}
+		}
+	}
+}
+
+// Once a certificate is installed it is the voter set: a bootstrap voter it leaves out is
+// reset on the authority and the lease protocol, a member it names is not.
+func TestCertVoterSet(t *testing.T) {
+	fr, _ := frames(t)
+	net, ms := cluster(t, 3, 3)
+	l := leader(t, ms...)
+	apply(t, l, fr...)
+	in, out := others(l, ms)[0], others(l, ms)[1]
+	var timeout interface{ Timeout() bool }
+	if err := talk(out, l, p2p.Proto(net.ID, "authority")); !errors.As(err, &timeout) {
+		t.Fatalf("a bootstrap voter before the certificate: %v, want it open", err)
+	}
+	install(t, l, 1, time.Now().Add(time.Hour).Unix(), ms, l, in)
+	for _, p := range []protocol.ID{p2p.Proto(net.ID, "authority"), p2p.Proto(net.ID, "lease")} {
+		if err := talk(out, l, p); !errors.Is(err, network.ErrReset) {
+			t.Fatalf("a voter the certificate leaves out, on %s: %v, want a reset", p, err)
+		}
+		if err := talk(in, l, p); errors.Is(err, network.ErrReset) {
+			t.Fatalf("a voter the certificate names, on %s: reset", p)
+		}
+	}
+}
+
+// BenchmarkVoter is the voter check of an authority or lease stream against an installed
+// certificate of three keys.
+func BenchmarkVoter(b *testing.B) {
+	fr, _ := frames(b)
+	_, ms := cluster(b, 3, 3)
+	l := leader(b, ms...)
+	apply(b, l, fr...)
+	install(b, l, 1, time.Now().Add(time.Hour).Unix(), ms, ms...)
+	id := ms[2].nd.ID()
+	b.ReportAllocs()
+	for b.Loop() {
+		if !l.ly.voter(id) {
+			b.Fatal("not a voter")
 		}
 	}
 }

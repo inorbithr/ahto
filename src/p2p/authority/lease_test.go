@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -212,6 +213,84 @@ func BenchmarkVerifyAnswer(b *testing.B) {
 	for b.Loop() {
 		if _, _, err := verifyAnswer(ans, pub, "acme", 0, nonce); err != nil {
 			b.Fatal(err)
+		}
+	}
+}
+
+// A lease answer is taken only for this node's current epoch: one signed before a
+// certificate is refused once it is installed, and the term is clipped to not_after.
+func TestLeaseEpoch(t *testing.T) {
+	fr, _ := frames(t)
+	_, ms := cluster(t, 1, 1)
+	m := ms[0]
+	leased(t, m)
+	apply(t, m, fr...)
+	le := m.le
+	le.Close()
+	m.le = nil
+	pub := rawKey(t, m.nd.Host().Peerstore().PubKey(m.nd.ID()))
+	nonce := bytes.Repeat([]byte{7}, nonceLen)
+	old, err := le.answer(nonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notAfter := time.Now().Add(time.Hour).Unix()
+	install(t, m, 1, notAfter, ms, m)
+	if err := le.take(old, pub, nonce, le.clock()); !errors.Is(err, ErrRefused) {
+		t.Fatalf("an answer from epoch 0 in epoch 1: %v", err)
+	}
+	ans, err := le.answer(nonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := le.take(ans, pub, nonce, le.clock()); err != nil || !le.Leased() || le.notAfter.Load() != notAfter {
+		t.Fatalf("an answer of epoch 1: %v, leased %v", err, le.Leased())
+	}
+}
+
+// A certificate whose not_after is within ε of the wall clock holds no lease, though the
+// leader still answers and every renewal is taken.
+func TestLeaseNotAfter(t *testing.T) {
+	fr, _ := frames(t)
+	_, ms := cluster(t, 3, 3)
+	l := leader(t, ms...)
+	apply(t, l, fr...)
+	leased(t, ms...)
+	install(t, l, 1, time.Now().Add(p2p.WallSkew-time.Minute).Unix(), ms, ms...)
+	for _, m := range ms {
+		for end := time.Now().Add(2 * testL); m.le.Leased(); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatal("a lease past not_after")
+			}
+		}
+	}
+	nonce := bytes.Repeat([]byte{7}, nonceLen)
+	ans, err := l.le.answer(nonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := verifyAnswer(ans, rawKey(t, l.nd.Host().Peerstore().PubKey(l.nd.ID())), "acme", 1, nonce); err != nil {
+		t.Fatalf("the leader's answer: %v", err)
+	}
+}
+
+// BenchmarkLeased is the lease check under a certificate: the monotonic term and the wall
+// clock against not_after.
+func BenchmarkLeased(b *testing.B) {
+	fr, _ := frames(b)
+	_, ms := cluster(b, 1, 1)
+	m := leader(b, ms...)
+	apply(b, m, fr...)
+	install(b, m, 1, time.Now().Add(time.Hour).Unix(), ms, m)
+	for end := time.Now().Add(5 * time.Second); m.le.notAfter.Load() == math.MaxInt64 || !m.le.Leased(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			b.Fatal("no lease under the certificate")
+		}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if !m.le.Leased() {
+			b.Fatal("not leased")
 		}
 	}
 }

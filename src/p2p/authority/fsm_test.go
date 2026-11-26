@@ -66,7 +66,7 @@ func nodeKey(tb testing.TB, m *member) ed25519.PrivateKey {
 
 // frames signs a genesis, a person, a node admitted for the person and a read grant, and
 // returns them in order with the node's ID.
-func frames(t *testing.T) ([][]byte, peer.ID) {
+func frames(t testing.TB) ([][]byte, peer.ID) {
 	t.Helper()
 	_, ca, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {

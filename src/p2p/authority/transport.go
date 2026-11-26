@@ -3,6 +3,7 @@ package authority
 import (
 	"context"
 	"net"
+	"slices"
 	"time"
 
 	"github.com/0x19/ahto/src/p2p"
@@ -19,26 +20,29 @@ type Layer struct {
 	net.Listener
 	h       host.Host
 	network string
-	voter   func(peer.ID) bool
+	log     *p2p.LogV2
+	boot    []peer.ID
 }
 
-// Listen opens the layer on h. voter says whether a peer is in the group's voter set; it is
-// the one place that decides who may speak for the group, here and on the lease protocol.
-func Listen(h host.Host, network string, voter func(peer.ID) bool) (*Layer, error) {
+// Listen opens the layer on h for the group whose log is log. boot is the voter set until
+// the log holds an epoch certificate, the same list Raft is bootstrapped with.
+func Listen(h host.Host, network string, log *p2p.LogV2, boot ...peer.ID) (*Layer, error) {
 	ln, err := gostream.Listen(h, p2p.Proto(network, "authority"))
 	if err != nil {
 		return nil, err
 	}
-	return &Layer{Listener: ln, h: h, network: network, voter: voter}, nil
+	return &Layer{Listener: ln, h: h, network: network, log: log, boot: boot}, nil
 }
 
-// Voters is a voter func over a fixed set of peers.
-func Voters(ids ...peer.ID) func(peer.ID) bool {
-	set := make(map[peer.ID]bool, len(ids))
-	for _, id := range ids {
-		set[id] = true
+// voter reports whether id is in the group's voter set: a key of the current epoch
+// certificate, read through the log's snapshot pointer, or a bootstrap voter before the
+// first. It is the one place that decides who may speak for the group, here and on the
+// lease protocol, and it allocates nothing.
+func (l *Layer) voter(id peer.ID) bool {
+	if c := l.log.Snapshot().Cert(); c.Epoch > 0 {
+		return c.Holds(id)
 	}
-	return func(id peer.ID) bool { return set[id] }
+	return slices.Contains(l.boot, id)
 }
 
 // Accept returns the next stream from a voter and resets every other one.
