@@ -100,25 +100,32 @@ func cluster(tb testing.TB, n, voters int) (p2p.Network, []*member) {
 	}
 	for _, m := range ms[:voters] {
 		m.voters = ms[:voters]
-		m.log = p2p.NewLogV2("acme", nil, methods)
-		ly, err := Listen(m.nd.Host(), net.ID, m.log, ids...)
-		if err != nil {
-			tb.Fatal(err)
-		}
-		conf := raft.DefaultConfig()
-		conf.LocalID = raft.ServerID(m.nd.ID().String())
-		conf.HeartbeatTimeout = 150 * time.Millisecond
-		conf.ElectionTimeout = 150 * time.Millisecond
-		conf.LeaderLeaseTimeout = 100 * time.Millisecond
-		conf.CommitTimeout = 5 * time.Millisecond
-		conf.LogOutput = io.Discard
-		m.ly, m.tr = ly, raft.NewNetworkTransport(ly, 3, 2*time.Second, io.Discard)
-		if m.g, err = Open(tb.TempDir(), conf, m.tr, servers, m.log); err != nil {
-			tb.Fatal(err)
-		}
-		m.le = StartLease(m.g, ly, testL, func() time.Duration { return Boottime() + time.Duration(m.off.Load()) })
+		m.open(tb, net.ID, ids, servers)
 	}
 	return net, ms
+}
+
+// open starts m's layer, group and lease on network, with boot as the bootstrap voters,
+// bootstrapped with servers, or none for a member that joins once the leader adds it.
+func (m *member) open(tb testing.TB, network string, boot []peer.ID, servers []raft.Server) {
+	tb.Helper()
+	m.log = p2p.NewLogV2("acme", nil, methods)
+	ly, err := Listen(m.nd.Host(), network, m.log, boot...)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	conf := raft.DefaultConfig()
+	conf.LocalID = raft.ServerID(m.nd.ID().String())
+	conf.HeartbeatTimeout = 150 * time.Millisecond
+	conf.ElectionTimeout = 150 * time.Millisecond
+	conf.LeaderLeaseTimeout = 100 * time.Millisecond
+	conf.CommitTimeout = 5 * time.Millisecond
+	conf.LogOutput = io.Discard
+	m.ly, m.tr = ly, raft.NewNetworkTransport(ly, 3, 2*time.Second, io.Discard)
+	if m.g, err = Open(tb.TempDir(), conf, m.tr, servers, m.log); err != nil {
+		tb.Fatal(err)
+	}
+	m.le = StartLease(m.g, ly, testL, func() time.Duration { return Boottime() + time.Duration(m.off.Load()) })
 }
 
 // leader waits for one of ms to lead and returns it.
@@ -280,6 +287,41 @@ func TestCertVoterSet(t *testing.T) {
 		if err := talk(in, l, p); errors.Is(err, network.ErrReset) {
 			t.Fatalf("a voter the certificate names, on %s: reset", p)
 		}
+	}
+}
+
+// A 3-node group renewed to a certificate that swaps one voter for a new node ends with
+// raft's configuration equal to the certificate's group, and the new node replicates.
+func TestCertConfig(t *testing.T) {
+	fr, _ := frames(t)
+	net, ms := cluster(t, 4, 3)
+	ids := []peer.ID{ms[0].nd.ID(), ms[1].nd.ID(), ms[2].nd.ID()}
+	ms[3].open(t, net.ID, ids, nil)
+	l := leader(t, ms[:3]...)
+	apply(t, l, fr...)
+	install(t, l, 1, time.Now().Add(time.Hour).Unix(), ms[:3], ms[:3]...)
+	group := append(others(others(l, ms[:3])[0], ms[:3]), ms[3])
+	install(t, l, 2, time.Now().Add(time.Hour).Unix(), group, group...)
+
+	want := make([]string, len(group))
+	for i, m := range group {
+		want[i] = m.nd.ID().String()
+	}
+	slices.Sort(want)
+	var got []string
+	for end := time.Now().Add(10 * time.Second); !slices.Equal(got, want); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("raft's configuration is %v, want %v", got, want)
+		}
+		f := leader(t, group...).g.GetConfiguration()
+		if f.Error() != nil {
+			continue
+		}
+		got = got[:0]
+		for _, s := range f.Configuration().Servers {
+			got = append(got, string(s.ID))
+		}
+		slices.Sort(got)
 	}
 }
 

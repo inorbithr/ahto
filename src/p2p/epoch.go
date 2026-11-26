@@ -157,6 +157,9 @@ func IDKey(id peer.ID) (string, bool) {
 	return string(id[len(idPrefix):]), true
 }
 
+// KeyID is the peer ID of key, 32 raw Ed25519 bytes: the inverse of IDKey.
+func KeyID(key []byte) peer.ID { return peer.ID(idPrefix + string(key)) }
+
 // Holds reports whether id is the peer ID of one of c's group keys. It allocates nothing.
 func (c Cert) Holds(id peer.ID) bool {
 	k, ok := IDKey(id)
