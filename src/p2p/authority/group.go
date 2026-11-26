@@ -81,10 +81,15 @@ func (g *Group) Add(key crypto.Signer, d p2p.Draft, timeout time.Duration) error
 	if err != nil {
 		return err
 	}
+	return g.commit(raw, timeout)
+}
+
+// commit applies the sealed entry raw through the group and answers its refusal.
+func (g *Group) commit(raw []byte, timeout time.Duration) error {
 	f := g.Apply(raw, timeout)
 	if err := f.Error(); err != nil {
 		return err
 	}
-	err, _ = f.Response().(error)
+	err, _ := f.Response().(error)
 	return err
 }
