@@ -9,8 +9,6 @@ package settings
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -25,6 +23,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/0x19/ahto/src/config"
+	"github.com/0x19/ahto/src/internal/digest"
 	"github.com/0x19/ahto/src/pb"
 	settingsv1 "github.com/0x19/ahto/src/pb/ahto/settings/v1"
 	"github.com/0x19/ahto/src/protocol"
@@ -273,8 +272,7 @@ func (s *Server) show(t config.Traced, text string) string {
 	if !secret(t.Key()) || text == "" || text == "''" || text == `""` {
 		return text
 	}
-	sum := sha256.Sum256([]byte(text))
-	return "sha256:" + hex.EncodeToString(sum[:6])
+	return digest.Tagged(6, []byte(text))
 }
 
 // entries summarises a map: its values may hold addresses and passwords.

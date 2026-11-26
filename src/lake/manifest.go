@@ -1,8 +1,6 @@
 package lake
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/0x19/ahto/src/internal/digest"
 	"github.com/0x19/ahto/src/lake/lakedir"
 )
 
@@ -123,8 +122,7 @@ func (m Manifest) sum() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	h := sha256.Sum256(b)
-	return "sha256:" + hex.EncodeToString(h[:]), nil
+	return digest.Tagged(digest.Full, b), nil
 }
 
 // encode fills the checksum and returns the indented document.

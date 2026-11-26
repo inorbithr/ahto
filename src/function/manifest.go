@@ -1,8 +1,6 @@
 package function
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"path"
@@ -15,6 +13,7 @@ import (
 	"go.yaml.in/yaml/v4"
 
 	"github.com/0x19/ahto/src/function/guest"
+	"github.com/0x19/ahto/src/internal/digest"
 	functionv1 "github.com/0x19/ahto/src/pb/ahto/function/v1"
 )
 
@@ -376,6 +375,5 @@ func duplicate(s []string) string {
 
 // Version is a module's version: "sha256:" and the hex SHA-256 of its bytes.
 func Version(module []byte) string {
-	sum := sha256.Sum256(module)
-	return "sha256:" + hex.EncodeToString(sum[:])
+	return digest.Tagged(digest.Full, module)
 }

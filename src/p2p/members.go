@@ -4,9 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/ed25519"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/0x19/ahto/src/internal/digest"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
 )
@@ -81,8 +80,7 @@ func (e Entry) signed() []byte {
 
 func (e Entry) hash() string {
 	b, _ := json.Marshal(e)
-	h := sha256.Sum256(b)
-	return hex.EncodeToString(h[:])
+	return digest.Hex(digest.Full, b)
 }
 
 func (e Entry) verify() error {

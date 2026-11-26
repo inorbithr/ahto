@@ -362,13 +362,13 @@ func argsDigest(args map[string]string) string {
 		return ""
 	}
 	b, _ := proto.MarshalOptions{Deterministic: true}.Marshal(&functionv1.RunRequest{Args: args})
-	return "sha256:" + digest.Hex(0, b)
+	return digest.Tagged(digest.Full, b)
 }
 
 // requestDigest is the input id of a run that is not keyed by rows.
 func requestDigest(tmpl *functionv1.RunRequest, input []byte) string {
 	b, _ := proto.MarshalOptions{Deterministic: true}.Marshal(tmpl)
-	return "sha256:" + digest.Hex(0, b, input)
+	return digest.Tagged(digest.Full, b, input)
 }
 
 // concat joins records of one schema into one.

@@ -8,8 +8,12 @@ import (
 	"encoding/hex"
 )
 
+// Full is the size that keeps every byte of the sum.
+const Full = sha256.Size
+
 // Hex is the hex of the first size bytes of the sha256 of parts joined as they are, no
-// separator added. A size of 0 or more than 32 keeps all 32 bytes.
+// separator added. Callers pass Full for the whole sum; a size outside 1..Full is taken
+// as Full, so a mistake never cuts a key to nothing.
 func Hex(size int, parts ...[]byte) string {
 	h := sha256.New()
 	for _, p := range parts {
@@ -21,3 +25,7 @@ func Hex(size int, parts ...[]byte) string {
 	}
 	return hex.EncodeToString(sum[:size])
 }
+
+// Tagged is Hex with the "sha256:" prefix, the form the stored checksums, versions and
+// fingerprints carry.
+func Tagged(size int, parts ...[]byte) string { return "sha256:" + Hex(size, parts...) }

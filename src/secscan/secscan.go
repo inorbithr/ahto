@@ -7,12 +7,12 @@ package secscan
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"math"
 	"path"
 	"regexp"
 	"strings"
+
+	"github.com/0x19/ahto/src/internal/digest"
 )
 
 // The kinds of hit.
@@ -222,12 +222,11 @@ func Entropy(s string) float64 {
 
 // fingerprint hashes the parts, never returned, into a short stable id.
 func fingerprint(parts ...string) string {
-	h := sha256.New()
+	b := make([][]byte, 0, 2*len(parts))
 	for _, p := range parts {
-		h.Write([]byte(p))
-		h.Write([]byte{0})
+		b = append(b, []byte(p), []byte{0})
 	}
-	return "sha256:" + hex.EncodeToString(h.Sum(nil)[:8])
+	return digest.Tagged(8, b...)
 }
 
 // callRule finds one kind of dangerous call on a line of code. The CWEs follow gosec
