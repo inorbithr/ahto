@@ -113,6 +113,10 @@ run = "go mod tidy -diff"
 description = "Check the downloaded modules against go.sum"
 run = "go mod verify"
 
+[tasks.grammars]
+description = "Refresh the vendored tree-sitter grammars in third_party/treesitter to their newest commit (one with: mise run grammars <name>)"
+run = "scripts/grammars.sh"
+
 # ---- protos ----
 
 [tasks.proto]

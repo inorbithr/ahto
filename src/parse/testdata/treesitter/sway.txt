@@ -1,0 +1,20 @@
+sym 0 constant MAX in=- sig=-
+sym 1 struct Point in=- exported sig=- doc=A point.
+sym 2 field x in=Point sig=-
+sym 3 field y in=Point sig=-
+sym 4 interface Counter in=- exported sig=-
+sym 5 interface_method increment in=Counter exported sig=(amount: u64) -> u64
+sym 6 field count in=storage sig=-
+sym 7 method increment in=Contract sig=(amount: u64) -> u64
+sym 8 function helper in=- sig=(v: u64) -> u64 doc=helper doubles.
+imp std::hash::sha256 alias=- name=sha256
+imp ::utils::add alias=- name=add
+imp ::utils::Point alias=P name=P
+call read qual=storage.count path=- none target=- caller=7 args=0
+call helper qual=- path=- same_file target=8 caller=7 args=1
+call write qual=storage.count path=- none target=- caller=7 args=1
+call sha256 qual=- path=std::hash::sha256 import target=- caller=8 args=1
+ref Counter qual=- path=- same_file target=4 in=-
+ref Contract qual=- path=- none target=- in=-
+comment line line 8 owner=1
+comment line line 27 owner=8

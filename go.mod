@@ -5,6 +5,7 @@ go 1.27
 require (
 	github.com/ClickHouse/clickhouse-go/v2 v2.51.0
 	github.com/apache/arrow-go/v18 v18.9.0
+	github.com/aptos-labs/tree-sitter-move-on-aptos v0.0.0-20261123223516-1a2ad5fcdb97
 	github.com/coder/websocket v1.8.15
 	github.com/duckdb/duckdb-go/v2 v2.20001.0
 	github.com/go-enry/go-enry/v2 v2.9.6
@@ -22,6 +23,7 @@ require (
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/pressly/goose/v3 v3.30.2
 	github.com/rs/zerolog v1.35.1
+	github.com/tact-lang/tree-sitter-tact v1.6.0
 	github.com/tetratelabs/wazero v1.12.0
 	github.com/tree-sitter/go-tree-sitter v0.25.0
 	github.com/tree-sitter/tree-sitter-c v0.24.2

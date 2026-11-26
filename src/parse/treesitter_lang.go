@@ -16,26 +16,48 @@ import (
 	tspy "github.com/tree-sitter/tree-sitter-python/bindings/go"
 	tsrust "github.com/tree-sitter/tree-sitter-rust/bindings/go"
 	tsts "github.com/tree-sitter/tree-sitter-typescript/bindings/go"
+
+	tsmove "github.com/aptos-labs/tree-sitter-move-on-aptos/bindings/go"
+	tstact "github.com/tact-lang/tree-sitter-tact/bindings/go"
+
+	"github.com/0x19/ahto/third_party/treesitter/cairo"
+	"github.com/0x19/ahto/third_party/treesitter/circom"
+	"github.com/0x19/ahto/third_party/treesitter/func"
+	"github.com/0x19/ahto/third_party/treesitter/noir"
+	"github.com/0x19/ahto/third_party/treesitter/solidity"
+	"github.com/0x19/ahto/third_party/treesitter/sway"
 )
 
+// grammarSpec is one grammar: the language's go-enry name, the Go module the grammar comes
+// from, its version when the grammar is vendored under third_party (the build info has the
+// others'), and the rules of the language.
 type grammarSpec struct {
-	name   string
-	module string
-	ptr    unsafe.Pointer
-	visit  func(t *tsx, n *tsn, c tctx) (tctx, bool)
+	name, module, version string
+	ptr                   unsafe.Pointer
+	visit                 func(t *tsx, n *tsn, c tctx) (tctx, bool)
 }
+
+const tsOrg = "github.com/tree-sitter/"
 
 func grammarSpecs() []grammarSpec {
 	return []grammarSpec{
-		{"Rust", "tree-sitter-rust", tsrust.Language(), rustVisit},
-		{"C", "tree-sitter-c", tsc.Language(), cVisit},
-		{"C++", "tree-sitter-cpp", tscpp.Language(), cVisit},
-		{"PHP", "tree-sitter-php", tsphp.LanguagePHP(), phpVisit},
-		{"JavaScript", "tree-sitter-javascript", tsjs.Language(), jsVisit},
-		{"TypeScript", "tree-sitter-typescript", tsts.LanguageTypescript(), jsVisit},
-		{"TSX", "tree-sitter-typescript", tsts.LanguageTSX(), jsVisit},
-		{"Python", "tree-sitter-python", tspy.Language(), pyVisit},
-		{"Java", "tree-sitter-java", tsjava.Language(), javaVisit},
+		{"Rust", tsOrg + "tree-sitter-rust", "", tsrust.Language(), rustVisit},
+		{"C", tsOrg + "tree-sitter-c", "", tsc.Language(), cVisit},
+		{"C++", tsOrg + "tree-sitter-cpp", "", tscpp.Language(), cVisit},
+		{"PHP", tsOrg + "tree-sitter-php", "", tsphp.LanguagePHP(), phpVisit},
+		{"JavaScript", tsOrg + "tree-sitter-javascript", "", tsjs.Language(), jsVisit},
+		{"TypeScript", tsOrg + "tree-sitter-typescript", "", tsts.LanguageTypescript(), jsVisit},
+		{"TSX", tsOrg + "tree-sitter-typescript", "", tsts.LanguageTSX(), jsVisit},
+		{"Python", tsOrg + "tree-sitter-python", "", tspy.Language(), pyVisit},
+		{"Java", tsOrg + "tree-sitter-java", "", tsjava.Language(), javaVisit},
+		{"Solidity", tssolidity.Module, tssolidity.Version, tssolidity.Language(), solidityVisit},
+		{"Cairo", tscairo.Module, tscairo.Version, tscairo.Language(), cairoVisit},
+		{"FunC", tsfunc.Module, tsfunc.Version, tsfunc.Language(), funcVisit},
+		{"Noir", tsnoir.Module, tsnoir.Version, tsnoir.Language(), noirVisit},
+		{"Circom", tscircom.Module, tscircom.Version, tscircom.Language(), circomVisit},
+		{"Tact", "github.com/tact-lang/tree-sitter-tact", "", tstact.Language(), tactVisit},
+		{"Move", "github.com/aptos-labs/tree-sitter-move-on-aptos", "", tsmove.Language(), moveVisit},
+		{"Sway", tssway.Module, tssway.Version, tssway.Language(), swayVisit},
 	}
 }
 
@@ -113,19 +135,7 @@ func (t *tsx) typeRef(n *tsn, c tctx) {
 func rustVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 	switch n.kind {
 	case "function_item", "function_signature_item":
-		if c.fn >= 0 {
-			return c, true
-		}
-		kind := "function"
-		switch {
-		case c.iface && n.kind == "function_signature_item":
-			kind = "interface_method"
-		case c.class || c.iface:
-			kind = "method"
-		}
-		exported := n.kid("visibility_modifier") != nil || c.iface
-		idx := t.sym(kind, n.f("name"), n, memberContainer(c), exported, n.f("parameters"), n.f("return_type"), n.f("body"))
-		return inFn(c, idx), true
+		return t.rustFn(n, n, c), true
 	case "impl_item":
 		ty := n.f("type")
 		name := ty
@@ -213,6 +223,25 @@ func rustVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
 		return c, false
 	}
 	return c, true
+}
+
+// rustFn adds the function n, a function_item or function_signature_item whose name,
+// parameters and return type are fields of head (n itself in Rust and Sway, its function
+// child in Cairo), and is the context inside it.
+func (t *tsx) rustFn(n, head *tsn, c tctx) tctx {
+	if c.fn >= 0 {
+		return c
+	}
+	kind := "function"
+	switch {
+	case c.iface && n.kind == "function_signature_item":
+		kind = "interface_method"
+	case c.class || c.iface:
+		kind = "method"
+	}
+	exported := n.kid("visibility_modifier") != nil || c.iface
+	idx := t.sym(kind, head.f("name"), n, memberContainer(c), exported, head.f("parameters"), head.f("return_type"), n.f("body"))
+	return inFn(c, idx)
 }
 
 // rustUse adds the imports of one use tree under prefix.

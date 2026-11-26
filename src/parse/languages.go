@@ -19,6 +19,16 @@ var extensions = map[string]string{
 	".tsx": "TSX",
 	".py":  "Python", ".pyi": "Python",
 	".java": "Java",
+	// Blockchain languages. go-enry knows all of them but FunC; a file go-enry gives no
+	// language is parsed by its extension.
+	".sol":   "Solidity",
+	".cairo": "Cairo",
+	".fc":    "FunC", ".func": "FunC",
+	".nr":     "Noir",
+	".circom": "Circom",
+	".tact":   "Tact",
+	".move":   "Move",
+	".sw":     "Sway",
 }
 
 // LanguageOf is the language ahto parses the file at p as, by its extension, or "" when it

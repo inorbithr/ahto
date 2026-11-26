@@ -51,7 +51,8 @@ type Stats struct {
 }
 
 // candidatesQuery is the blobs of the lake in a language this build parses: a blob any
-// file version names as one of Languages(), with mode a regular file, and a blob a
+// file version names as one of Languages() (by its extension when go-enry gave it no
+// language, as for FunC), with mode a regular file, and a blob a
 // tree_files row names with a path of one of Extensions() that no file
 // version has: a shallow crawl (--depth) writes no file_versions, so its snapshot is
 // read from the trees of the crawled refs. A blob is generated when any path that holds
@@ -73,8 +74,11 @@ func candidatesQuery() string {
   SELECT blob_oid, max(coalesce(TRY_CAST(regexp_extract(parser, ' v([0-9]+)$', 1) AS BIGINT), 0)) AS version
   FROM parse_status GROUP BY blob_oid),
 g AS (
-  SELECT blob_oid, is_generated, language FROM file_versions
-  WHERE language IN (` + strings.Join(langs, ", ") + `) AND mode IN ('100644', '100755')
+  SELECT blob_oid, is_generated, language FROM (
+    SELECT blob_oid, is_generated, coalesce(language, ` + byExt + `) AS language
+    FROM (SELECT blob_oid, is_generated, language, lower(regexp_extract(path, '\.[^./]+$')) AS e FROM file_versions
+      WHERE mode IN ('100644', '100755')))
+  WHERE language IN (` + strings.Join(langs, ", ") + `)
   UNION ALL
   SELECT oid, false, ` + byExt + ` FROM (SELECT oid, lower(regexp_extract(path, '\.[^./]+$')) AS e FROM tree_files
     WHERE mode IN ('100644', '100755') AND oid NOT IN (SELECT blob_oid FROM file_versions))

@@ -1,0 +1,20 @@
+sym 0 type coin in=- exported sig=-
+sym 1 constant MAX in=- sig=-
+sym 2 struct Coin in=- sig=- doc=A coin.
+sym 3 field value in=Coin sig=-
+sym 4 function mint in=- exported sig=(account: &signer, value: u64): Coin
+sym 5 function helper in=- sig=(v: u64): u64
+sym 6 function transfer in=- exported sig=(from: &signer, to: address)
+imp std::signer alias=- name=signer
+imp aptos_framework::event alias=- name=event
+imp aptos_framework::event::EventHandle alias=EH name=EH
+call assert qual=- path=- predeclared target=- caller=4 args=2
+call address_of qual=signer path=std::signer import target=- caller=4 args=1
+call helper qual=- path=- same_file target=5 caller=4 args=1
+call borrow_global_mut qual=- path=- predeclared target=- caller=6 args=1
+call emit qual=event path=aptos_framework::event import target=- caller=6 args=1
+ref Coin qual=- path=- same_file target=2 in=0
+ref Coin qual=- path=- same_file target=2 in=0
+ref Coin qual=- path=- same_file target=2 in=0
+ref Coin qual=- path=- same_file target=2 in=0
+comment line line 7 owner=2

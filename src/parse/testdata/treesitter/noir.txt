@@ -1,0 +1,21 @@
+sym 0 constant MAX in=- sig=-
+sym 1 struct Point in=- exported sig=- doc=A point.
+sym 2 field x in=Point exported sig=-
+sym 3 field y in=Point exported sig=-
+sym 4 interface Shape in=- sig=-
+sym 5 interface_method area in=Shape exported sig=(self) -> Field
+sym 6 method area in=Point sig=(self) -> Field
+sym 7 function helper in=- exported sig=(v: Field) -> Field doc=helper doubles.
+sym 8 function main in=- sig=(x: Field, y: pub Field)
+imp dep::std::hash::pedersen_hash alias=- name=pedersen_hash
+imp crate::utils::add alias=- name=add
+imp crate::utils::Point alias=P name=P
+call helper qual=- path=- same_file target=7 caller=6 args=1
+call pedersen_hash qual=- path=dep::std::hash::pedersen_hash import target=- caller=8 args=1
+call assert qual=- path=- predeclared target=- caller=8 args=1
+call println qual=std path=- none target=- caller=8 args=1
+call add qual=- path=crate::utils::add import target=- caller=8 args=2
+ref Shape qual=- path=- same_file target=4 in=-
+ref Point qual=- path=- same_file target=1 in=-
+comment line line 6 owner=1
+comment line line 17 owner=7

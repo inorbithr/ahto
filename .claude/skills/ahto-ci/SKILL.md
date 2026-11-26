@@ -12,6 +12,7 @@ description: How ahto's GitHub CI is built, why it is slow, and how to read a re
   4. `go build ./...`, then `mise run ci`;
   5. save the cache under that per-commit key, even when a gate fails.
 - `mise run ci` runs vet, lint, test, test:plain, vuln, mod:verify and the rest (see `mise.toml`). GOFLAGS is `-mod=readonly -tags=duckdb_arrow`.
+- The tree-sitter grammars without a usable Go binding (Solidity, Cairo, FunC, Noir, Circom, Sway) are vendored C in `third_party/treesitter/<name>` and compile with cgo in every gate; `mise run grammars [name]` refreshes them from upstream (network), then regenerate the goldens with `AHTO_TS_UPDATE=1 go test ./src/parse/ -run TestTreeSitterLanguages`. Lint and gitleaks pass on them, so nothing excludes them (checked 2026-11-26).
 - Read a run with `gh run list --repo 0x19/ahto --limit 5`, `gh run view <id> --repo 0x19/ahto --log-failed`.
 - Who edits what: the ahto agent (Go, `.github/`, `mise.toml`) owns CI files. Send it your change instead of editing them yourself.
 

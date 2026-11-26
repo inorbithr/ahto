@@ -1,0 +1,36 @@
+sym 0 type Token in=- exported sig=- doc=A token.
+sym 1 constant MAX in=Token exported sig=-
+sym 2 field balances in=Token sig=-
+sym 3 type Transfer in=Token exported sig=-
+sym 4 type Insufficient in=Token exported sig=-
+sym 5 struct Point in=Token exported sig=-
+sym 6 field x in=Point exported sig=-
+sym 7 field y in=Point exported sig=-
+sym 8 type Color in=Token exported sig=-
+sym 9 method onlyPositive in=Token exported sig=(uint256 v)
+sym 10 method constructor in=Token exported sig=() Own(msg.sender)
+sym 11 method transfer in=Token exported sig=(address to, uint256 amount) external onlyPositive(amount) returns (bool) doc=Moves tokens.
+sym 12 method _move in=Token sig=(address a, address b, uint256 v) internal
+sym 13 interface IERC20 in=- exported sig=-
+sym 14 interface_method transfer in=IERC20 exported sig=(address to, uint256 amount) external returns (bool)
+sym 15 type Lib in=- exported sig=-
+sym 16 method check in=Lib sig=(address a) internal pure returns (bool)
+sym 17 function helper in=- exported sig=(uint x) pure returns (Token.Point memory)
+imp ./IERC20.sol alias=- name=*
+imp @openzeppelin/contracts/access/Ownable.sol#Ownable alias=Own name=Own
+imp @openzeppelin/contracts/access/Ownable.sol#Context alias=- name=Context
+imp ./Lib.sol alias=Lib name=Lib
+call require qual=- path=- predeclared target=- caller=9 args=2
+call Own qual=- path=@openzeppelin/contracts/access/Ownable.sol#Ownable import target=- caller=10 args=1
+call onlyPositive qual=- path=- same_file target=9 caller=11 args=1
+call Insufficient qual=- path=- same_file target=4 caller=11 args=1
+call _move qual=- path=- same_file target=12 caller=11 args=3
+call Transfer qual=- path=- same_file target=3 caller=11 args=3
+call check qual=Lib path=./Lib.sol import target=- caller=11 args=1
+call Point qual=Token path=- same_file target=5 caller=17 args=2
+ref IERC20 qual=- path=- same_file target=13 in=0
+ref Own qual=- path=@openzeppelin/contracts/access/Ownable.sol#Ownable import target=- in=0
+ref Point qual=Token path=- same_file target=5 in=17
+comment line line 1 owner=-
+comment line line 8 owner=0
+comment line line 23 owner=11

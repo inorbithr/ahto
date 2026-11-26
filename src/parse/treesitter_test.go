@@ -23,6 +23,14 @@ var tsBroken = map[string]string{
 	"Python":     "def f(:\n    pass\n",
 	"Java":       "class A { void f( }\n",
 	"PHP":        "<?php function f( { }\n",
+	"Solidity":   "contract A { function f( { }\n",
+	"Cairo":      "fn main( { let x = ; }\n",
+	"FunC":       "int f( { return 1 }\n",
+	"Noir":       "fn main( { let x = ; }\n",
+	"Circom":     "template A( { signal input a }\n",
+	"Tact":       "contract A { fun f( { }\n",
+	"Move":       "module 0x1::m { fun f( { } \n",
+	"Sway":       "contract;\nfn main( { let x = ; }\n",
 }
 
 // tsSamples are one small file per tree-sitter language. The rows each gives, one line per
@@ -196,6 +204,224 @@ class User extends Model implements HasName {
 interface HasName { public function getName(): string; }
 
 function helper($v) { return new User(); }
+`},
+	{"Solidity", `// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+import "./IERC20.sol";
+import {Ownable as Own, Context} from "@openzeppelin/contracts/access/Ownable.sol";
+import * as Lib from "./Lib.sol";
+
+/// A token.
+contract Token is IERC20, Own {
+    uint256 public constant MAX = 10;
+    mapping(address => uint256) private balances;
+
+    event Transfer(address indexed from, address indexed to, uint256 value);
+    error Insufficient(uint256 want);
+
+    struct Point { uint x; uint y; }
+    enum Color { Red, Green }
+
+    modifier onlyPositive(uint256 v) { require(v > 0, "zero"); _; }
+
+    constructor() Own(msg.sender) {}
+
+    /// Moves tokens.
+    function transfer(address to, uint256 amount) external onlyPositive(amount) returns (bool) {
+        if (balances[msg.sender] < amount) revert Insufficient(amount);
+        _move(msg.sender, to, amount);
+        emit Transfer(msg.sender, to, amount);
+        return Lib.check(to);
+    }
+
+    function _move(address a, address b, uint256 v) internal { balances[a] -= v; balances[b] += v; }
+}
+
+interface IERC20 { function transfer(address to, uint256 amount) external returns (bool); }
+
+library Lib { function check(address a) internal pure returns (bool) { return a != address(0); } }
+
+function helper(uint x) pure returns (Token.Point memory) { return Token.Point(x, x); }
+`},
+	{"Cairo", `use core::array::ArrayTrait;
+use starknet::{ContractAddress, get_caller_address as caller};
+
+const MAX: u32 = 10;
+
+/// A point.
+#[derive(Drop, Serde)]
+pub struct Point { x: u32, y: u32 }
+
+pub trait Shape<T> {
+    fn area(self: @T) -> u32;
+}
+
+impl PointShape of Shape<Point> {
+    fn area(self: @Point) -> u32 { helper(*self.x) }
+}
+
+// helper doubles.
+fn helper(v: u32) -> u32 {
+    let a: Array<ContractAddress> = ArrayTrait::new();
+    v * 2
+}
+
+#[starknet::contract]
+mod counter {
+    #[storage]
+    struct Storage { value: u32 }
+
+    #[external(v0)]
+    fn increase(ref self: ContractState) { self.value.write(super::helper(1)); caller(); }
+}
+`},
+	{"FunC", `#include "stdlib.fc";
+#include "imports/op-codes.fc";
+
+const int MAX = 10;
+global int counter;
+
+;; load_data reads the storage.
+(int, slice) load_data() inline {
+  slice ds = get_data().begin_parse();
+  return (ds~load_uint(64), ds);
+}
+
+() recv_internal(int balance, cell msg, slice body) impure {
+  var (n, s) = load_data();
+  helper(n);
+}
+
+int helper(int v) method_id {
+  return v * 2;
+}
+`},
+	{"Noir", `use dep::std::hash::pedersen_hash;
+use crate::utils::{add, Point as P};
+
+global MAX: u32 = 10;
+
+/// A point.
+pub struct Point { x: Field, y: Field }
+
+trait Shape {
+    fn area(self) -> Field;
+}
+
+impl Shape for Point {
+    fn area(self) -> Field { helper(self.x) }
+}
+
+// helper doubles.
+pub fn helper(v: Field) -> Field { v * 2 }
+
+fn main(x: Field, y: pub Field) {
+    let h = pedersen_hash([x, y]);
+    assert(h != 0);
+    std::println(add(x, y));
+}
+`},
+	{"Circom", `pragma circom 2.1.6;
+
+include "circomlib/circuits/poseidon.circom";
+include "./utils.circom";
+
+// Multiplier multiplies two signals.
+template Multiplier(n) {
+    signal input a;
+    signal input b;
+    signal output c;
+    component h = Poseidon(2);
+    c <== a * b;
+    h.inputs[0] <== helper(a);
+}
+
+function helper(x) {
+    return x * 2;
+}
+
+component main {public [a]} = Multiplier(2);
+`},
+	{"Tact", `import "@stdlib/deploy";
+import "./messages";
+
+const MAX: Int = 10;
+
+message Add { amount: Int as uint32; }
+
+struct Point { x: Int; y: Int; }
+
+/// A counter.
+contract Counter with Deployable {
+    value: Int as uint32 = 0;
+
+    init() { self.value = 0; }
+
+    receive(msg: Add) { self.value = self.value + helper(msg.amount); }
+
+    get fun value(): Int { return self.value; }
+}
+
+trait Ownable {
+    owner: Address;
+    fun requireOwner() { require(sender() == self.owner, "no"); }
+}
+
+fun helper(v: Int): Int { return min(v, MAX) * 2; }
+`},
+	{"Move", `module 0x1::coin {
+    use std::signer;
+    use aptos_framework::event::{Self, EventHandle as EH};
+
+    const MAX: u64 = 10;
+
+    /// A coin.
+    struct Coin has key, store { value: u64 }
+
+    public fun mint(account: &signer, value: u64): Coin {
+        assert!(value < MAX, 1);
+        let addr = signer::address_of(account);
+        helper(value);
+        Coin { value }
+    }
+
+    fun helper(v: u64): u64 { v * 2 }
+
+    public entry fun transfer(from: &signer, to: address) acquires Coin {
+        let c = borrow_global_mut<Coin>(to);
+        event::emit(c.value);
+    }
+}
+`},
+	{"Sway", `contract;
+
+use std::hash::sha256;
+use ::utils::{add, Point as P};
+
+const MAX: u64 = 10;
+
+/// A point.
+pub struct Point { x: u64, y: u64 }
+
+abi Counter {
+    #[storage(read, write)]
+    fn increment(amount: u64) -> u64;
+}
+
+storage { count: u64 = 0 }
+
+impl Counter for Contract {
+    #[storage(read, write)]
+    fn increment(amount: u64) -> u64 {
+        let c = storage.count.read() + helper(amount);
+        storage.count.write(c);
+        c
+    }
+}
+
+// helper doubles.
+fn helper(v: u64) -> u64 { sha256(v); v * 2 }
 `},
 }
 

@@ -2582,6 +2582,86 @@ The first batch: Rust, C, C++, PHP, JavaScript, TypeScript, TSX, Python and Java
   takes the parse run down.
 - The `index`, `code` and `search` commands; symbol lineage (Phase 5).
 
+### Built (blockchain languages, 2026-11-26)
+
+**Asked (owner, 2026-11-26).** "once the first batch of languages is finished, please continue
+with adding more languages inside. One of the language is solidity that I would love to add.
+We need major blockchain languages as well to be supported".
+
+**Found (2026-11-26).**
+
+- The smart contract languages in wide use, and their grammars:
+
+  | Language | Chain | Grammar | Version | Licence | How it is linked |
+  |---|---|---|---|---|---|
+  | Solidity | Ethereum and every EVM chain | JoranHonig/tree-sitter-solidity | v1.2.14-0.20260211092514-048fe686cb1f | MIT | vendored C |
+  | Cairo | Starknet | starkware-libs/tree-sitter-cairo | v0.0.0-20260723073934-638b096f2761 | Apache-2.0 | vendored C |
+  | FunC | TON | tree-sitter-grammars/tree-sitter-func | v1.0.1-0.20240427153908-f780ca55e65e | MIT | vendored C |
+  | Tact | TON | tact-lang/tree-sitter-tact | v1.6.0 | MIT | Go module |
+  | Move | Aptos and Sui | aptos-labs/tree-sitter-move-on-aptos | v0.0.0-20261123223516-1a2ad5fcdb97 | Apache-2.0 | Go module |
+  | Noir | Aztec and other zero knowledge chains | hhamud/tree-sitter-noir | v0.0.0-20260325141652-89cc4dbbfbc4 | GPL-3.0 | vendored C |
+  | Circom | zero knowledge circuits | Decurity/tree-sitter-circom | v0.0.0-20261018084425-75f447fd955e | MIT | vendored C |
+  | Sway | Fuel | fuellabs/tree-sitter-sway | v1.0.1-0.20250902062214-9b7845ce06ec | Apache-2.0 | vendored C |
+
+- Six of the eight have no Go binding that builds with go-tree-sitter v0.25.0. Their bindings
+  are missing, are for the old smacker API, or need generated files that are not in the
+  repository. Tact and Move have one, so they are plain Go modules.
+- Vyper, Clarity (Stacks) and Aiken (Cardano) have no grammar that parses their current
+  syntax. Rust programs (Solana, Near, Polkadot ink!) are already covered by the Rust parser.
+- go-enry knows no FunC, so `file_versions.language` is NULL for `.fc` and `.func` files, and
+  `parse` never picked them.
+- Circom's grammar puts the space before a name inside the name node, so `Multiplier` was
+  stored as ` Multiplier` and a call to it did not resolve.
+- ahto has no LICENSE file yet. Noir's grammar is GPL-3.0. Linking it into a binary that is
+  given to others puts the whole binary under GPL-3.0.
+
+**Decided.**
+
+- Vendor the six grammars without a usable binding as C sources in
+  `third_party/treesitter/<name>` (src, a small `binding.go` and the LICENSE). They are
+  about 10 MB. `scripts/grammars.sh` (`mise run grammars [name]`) refreshes them from upstream.
+- Reuse the existing visitors where the syntax is close. Cairo and Sway call `rustVisit` for
+  everything they share with Rust and handle only their own nodes.
+- When go-enry gives no language, `parse` falls back to the file extension.
+- Trim names in the shared `text` helper, not only in Circom.
+- A reference with a qualified name (`a.b.c`) that does not resolve falls back to its last
+  part, as the Rust path already did. This now applies to every language.
+- Keep Noir in for the prototype. Before ahto ships a binary to anyone, either ahto takes a
+  GPL-3.0 compatible licence or Noir is removed (one line in `treesitter_lang.go`, the folder
+  and the golden).
+
+**Built.**
+
+- `src/parse/treesitter_chain.go`: one visitor per language (`solidityVisit`, `cairoVisit`,
+  `funcVisit`, `tactVisit`, `moveVisit`, `noirVisit`, `circomVisit`, `swayVisit`). Two shared
+  helpers were added to the tree walker: `nameOf` (the first child of one of the given kinds)
+  and `kidsOf` (all children of a kind).
+- `src/parse/languages.go`: `.sol`, `.cairo`, `.fc`, `.func`, `.tact`, `.move`, `.nr`,
+  `.circom` and `.sw`.
+- `src/parse/run.go`: `candidatesQuery` uses the extension when the language is NULL.
+- `src/parse/treesitter.go`: `text` trims spaces; the qualified-name fallback in `finish`.
+- `mise.toml`: the `grammars` task. `.claude/skills/ahto-ci` names the vendored grammars.
+- Each language gives symbols (contracts, modules, structs, enums, events, functions,
+  constants and storage), imports, calls and type refs, with the doc comment and visibility
+  where the language has them.
+
+**Proof (2026-11-26).**
+
+- `TestTreeSitterLanguages` covers the eight new samples. The golden files are in
+  `src/parse/testdata/treesitter/`. The batch 1 goldens did not change when the fallback and
+  the trim went in.
+- `TestRunBlockchainLanguages` (`src/parse/run_chain_test.go`) crawls a repository with a
+  FunC file and a Solidity file. It checks that the FunC row has no language, that both blobs
+  are parsed, and that the symbols are `Token`, `helper` and `supply`.
+- golangci-lint and gitleaks pass on `third_party/`, so nothing excludes the vendored code.
+- `mise run ci` exit 0.
+
+**Not built.**
+
+- Vyper, Clarity and Aiken (no usable grammar).
+- A Move type ref in a function signature is owned by the module, not the function.
+- The Noir licence question (see Decided). It must be answered before any release.
+
 ### Built (live crawl progress, 2026-11-24)
 
 **Asked (owner, 2026-11-24).** A crawl of a large repository with `--all-branches` printed

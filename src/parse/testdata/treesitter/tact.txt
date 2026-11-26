@@ -1,0 +1,24 @@
+sym 0 constant MAX in=- exported sig=-
+sym 1 struct Add in=- exported sig=-
+sym 2 field amount in=Add exported sig=-
+sym 3 struct Point in=- exported sig=-
+sym 4 field x in=Point exported sig=-
+sym 5 field y in=Point exported sig=-
+sym 6 type Counter in=- exported sig=- doc=A counter.
+sym 7 field value in=Counter exported sig=-
+sym 8 method init in=Counter exported sig=()
+sym 9 method receive in=Counter exported sig=(msg: Add)
+sym 10 method value in=Counter exported sig=(): Int
+sym 11 interface Ownable in=- exported sig=-
+sym 12 field owner in=Ownable exported sig=-
+sym 13 method requireOwner in=Ownable exported sig=()
+sym 14 function helper in=- exported sig=(v: Int): Int
+imp @stdlib/deploy alias=- name=*
+imp ./messages alias=- name=*
+call helper qual=- path=- same_file target=14 caller=9 args=1
+call require qual=- path=- predeclared target=- caller=13 args=2
+call sender qual=- path=- predeclared target=- caller=13 args=0
+call min qual=- path=- predeclared target=- caller=14 args=2
+ref Deployable qual=- path=- none target=- in=-
+ref Add qual=- path=- same_file target=1 in=6
+comment line line 10 owner=6

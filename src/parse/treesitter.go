@@ -4,6 +4,7 @@ package parse
 
 import (
 	"fmt"
+	"path"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -20,7 +21,10 @@ import (
 
 // treeSitterLanguages are the languages parsed through a tree-sitter grammar, with their
 // go-enry names.
-var treeSitterLanguages = []string{"Rust", "C", "C++", "PHP", "JavaScript", "TypeScript", "TSX", "Python", "Java"}
+var treeSitterLanguages = []string{
+	"Rust", "C", "C++", "PHP", "JavaScript", "TypeScript", "TSX", "Python", "Java",
+	"Solidity", "Cairo", "FunC", "Noir", "Circom", "Tact", "Move", "Sway",
+}
 
 // grammar is one tree-sitter language: its node kind and field names by id, a pool of
 // parsers, and the rules that turn its tree into rows.
@@ -69,8 +73,11 @@ func loadGrammars() {
 			for i := 1; i < len(g.fields); i++ {
 				g.fields[i] = l.FieldNameForId(uint16(i)) //nolint:gosec // G115: as above
 			}
-			mod := "github.com/tree-sitter/" + spec.module
-			g.parser = core + " " + spec.module + " " + ver(mod) + " v" + fmt.Sprint(Version)
+			v := spec.version
+			if v == "" {
+				v = ver(spec.module)
+			}
+			g.parser = core + " " + path.Base(spec.module) + " " + v + " v" + fmt.Sprint(Version)
 			grammars[spec.name] = g
 		}
 	})
@@ -153,16 +160,32 @@ func (n *tsn) kid(kinds ...string) *tsn {
 }
 
 // has is whether n has a child, named or not, of kind.
-func (n *tsn) has(kind string) bool {
+func (n *tsn) has(kind string) bool { return n.tok(kind) != nil }
+
+// tok is the first child, named or not, of kind: a keyword such as constructor or "(".
+func (n *tsn) tok(kind string) *tsn {
 	if n == nil {
-		return false
+		return nil
 	}
 	for _, k := range n.kids {
 		if k.kind == kind {
-			return true
+			return k
 		}
 	}
-	return false
+	return nil
+}
+
+// count is the number of children of kind.
+func (n *tsn) count(kind string) int32 {
+	var c int32
+	if n != nil {
+		for _, k := range n.kids {
+			if k.kind == kind {
+				c++
+			}
+		}
+	}
+	return c
 }
 
 // namedKids counts the named children that are not comments.
@@ -380,7 +403,8 @@ func (t *tsx) text(n *tsn) string {
 	if n == nil {
 		return ""
 	}
-	return string(t.src[n.start:n.end])
+	// Some grammars (Circom) put the space before a name inside the name node.
+	return strings.TrimSpace(string(t.src[n.start:n.end]))
 }
 
 func (t *tsx) walk(n *tsn, c tctx) {
@@ -596,6 +620,11 @@ func (t *tsx) finish() {
 			} else if p, ok := t.imports[row.Name]; ok {
 				row.Resolution, row.ImportPath = "import", lake.Ptr(p)
 			}
+		default:
+			// A type declared inside another type of this file, named through it (Outer.Inner).
+			if idx, ok := t.methods[rr.qual+"\x00"+row.Name]; ok {
+				row.Resolution, row.TargetSymbolIdx = "same_file", lake.Ptr(idx)
+			}
 		}
 	}
 	t.docs()
@@ -711,7 +740,7 @@ func docLines(c string) []string {
 		}
 		return out
 	}
-	for _, p := range []string{"///", "//!", "//", "#"} {
+	for _, p := range []string{"///", "//!", "//", ";;", "#"} {
 		if strings.HasPrefix(c, p) {
 			c = c[len(p):]
 			break
@@ -806,6 +835,26 @@ var builtins = map[string]map[string]bool{
 	"JavaScript": jsBuiltins,
 	"TypeScript": jsBuiltins,
 	"TSX":        jsBuiltins,
+	"Solidity": set("require", "assert", "revert", "keccak256", "sha256", "ripemd160", "ecrecover",
+		"addmod", "mulmod", "selfdestruct", "blockhash", "blobhash", "gasleft", "payable", "address",
+		"type"),
+	"Cairo": set("assert", "panic", "panic_with_felt252", "println", "print", "format", "array",
+		"write", "writeln", "consteval_int", "get_dep_component", "get_dep_component_mut"),
+	"Sway":   set("require", "revert", "log", "msg_sender", "msg_amount", "msg_asset_id", "assert", "assert_eq", "assert_ne", "this_balance", "height", "timestamp"),
+	"Noir":   set("assert", "assert_eq", "println", "print", "std"),
+	"Circom": set("log", "assert"),
+	"FunC": set("get_data", "set_data", "begin_cell", "end_cell", "begin_parse", "end_parse",
+		"load_uint", "store_uint", "load_int", "store_int", "load_ref", "store_ref", "load_msg_addr",
+		"store_slice", "load_coins", "store_coins", "send_raw_message", "throw", "throw_if",
+		"throw_unless", "now", "my_address", "get_balance", "cell_hash", "slice_hash",
+		"check_signature", "accept_message", "commit", "dump_stack", "load_bits", "store_dict",
+		"load_dict", "slice_bits", "slice_refs", "slice_empty?", "null?", "touch"),
+	"Tact": set("require", "sender", "min", "max", "abs", "send", "reply", "emit", "now", "myAddress",
+		"myBalance", "context", "ton", "beginCell", "emptyCell", "contractAddress", "dump", "throw",
+		"sha256", "checkSignature", "pow", "random", "randomInt", "address", "newAddress",
+		"nativeThrowUnless", "nativeReserve", "forward", "notify", "cashback"),
+	"Move": set("borrow_global", "borrow_global_mut", "move_to", "move_from", "exists", "freeze",
+		"assert", "vector"),
 }
 
 func init() { builtins["C++"] = builtins["C"] }

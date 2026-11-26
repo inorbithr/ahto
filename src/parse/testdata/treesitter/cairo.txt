@@ -1,0 +1,31 @@
+sym 0 constant MAX in=- sig=-
+sym 1 struct Point in=- exported sig=- doc=A point.
+sym 2 field x in=Point sig=-
+sym 3 field y in=Point sig=-
+sym 4 interface Shape in=- exported sig=-
+sym 5 interface_method area in=Shape exported sig=(self: @T) -> u32
+sym 6 type PointShape in=- sig=-
+sym 7 method area in=PointShape sig=(self: @Point) -> u32
+sym 8 function helper in=- sig=(v: u32) -> u32 doc=helper doubles.
+sym 9 type counter in=- sig=-
+sym 10 struct Storage in=- sig=-
+sym 11 field value in=Storage sig=-
+sym 12 function increase in=- sig=(ref self: ContractState)
+imp core::array::ArrayTrait alias=- name=ArrayTrait
+imp starknet::ContractAddress alias=- name=ContractAddress
+imp starknet::get_caller_address alias=caller name=caller
+call helper qual=- path=- same_file target=8 caller=7 args=1
+call new qual=ArrayTrait path=core::array::ArrayTrait import target=- caller=8 args=0
+call write qual=self.value path=- none target=- caller=12 args=1
+call helper qual=super path=- none target=- caller=12 args=1
+call caller qual=- path=starknet::get_caller_address import target=- caller=12 args=0
+ref T qual=- path=- none target=- in=4
+ref T qual=- path=- none target=- in=4
+ref Shape qual=- path=- same_file target=4 in=6
+ref Point qual=- path=- same_file target=1 in=6
+ref Point qual=- path=- same_file target=1 in=6
+ref Array qual=- path=- none target=- in=8
+ref ContractAddress qual=- path=starknet::ContractAddress import target=- in=8
+ref ContractState qual=- path=- none target=- in=9
+comment line line 6 owner=1
+comment line line 18 owner=8

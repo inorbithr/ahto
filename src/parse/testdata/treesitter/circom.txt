@@ -1,0 +1,11 @@
+sym 0 type Multiplier in=- exported sig=(n) doc=Multiplier multiplies two signals.
+sym 1 field a in=Multiplier exported sig=-
+sym 2 field b in=Multiplier exported sig=-
+sym 3 field c in=Multiplier exported sig=-
+sym 4 function helper in=- exported sig=(x)
+imp circomlib/circuits/poseidon.circom alias=- name=*
+imp ./utils.circom alias=- name=*
+call Poseidon qual=- path=- none target=- caller=0 args=1
+call helper qual=- path=- same_file target=4 caller=0 args=1
+call Multiplier qual=- path=- same_file target=0 caller=- args=1
+comment line line 6 owner=0
