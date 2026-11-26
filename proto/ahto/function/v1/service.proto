@@ -39,7 +39,8 @@ service FunctionService {
     option (google.api.http) = {delete: "/v1/functions/{name}"};
   }
   // Calls a function over rows and answers its output rows. A function that fails is an
-  // answer with error set, not a failed call.
+  // answer with error set, not a failed call. A public gateway (GetInfo.public) calls
+  // built-ins only: any other kind is refused with PERMISSION_DENIED.
   rpc Call(CallRequest) returns (CallResponse) {
     option (google.api.http) = {
       post: "/v1/functions/{name}/call"

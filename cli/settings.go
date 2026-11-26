@@ -75,6 +75,7 @@ func gateway(ctx context.Context, cmd *ucli.Command) (g *protocol.Gateway, start
 	src.AllowLocalFolders(!cfg.Protocol.AllowRemote)
 	fns.AllowLocalFolders(!cfg.Protocol.AllowRemote)
 	src.SetPublic(cfg.Public)
+	fns.SetPublic(cfg.Public)
 	set, err := settingsService(ctx, cmd, cfg)
 	if err != nil {
 		closeBack()

@@ -201,6 +201,33 @@ func TestBuiltinGuards(t *testing.T) {
 	}
 }
 
+// A public gateway calls built-ins and refuses a wasm function, which runs code someone
+// added; outside public mode the wasm function runs.
+func TestPublicCall(t *testing.T) {
+	ctx := context.Background()
+	s := builtinServer(t)
+	m, err := os.ReadFile(filepath.Join(exampleTC, ManifestFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := &functionv1.AddRequest{Source: &functionv1.AddRequest_Upload{Upload: &functionv1.Upload{Manifest: m, Module: module(t, exampleTC)}}}
+	if _, err := s.Add(ctx, add); err != nil {
+		t.Fatal(err)
+	}
+	wasm := &functionv1.CallRequest{Name: "todo_count", Input: input(t, "a")}
+	s.SetPublic(true)
+	if out, err := s.Call(ctx, &functionv1.CallRequest{Name: "words", Repository: "r"}); err != nil || out.GetRows().GetRows() != 3 {
+		t.Errorf("built-in in public mode: %v %v", out, err)
+	}
+	if _, err := s.Call(ctx, wasm); code(err) != codes.PermissionDenied {
+		t.Errorf("wasm in public mode: %v, want PermissionDenied", err)
+	}
+	s.SetPublic(false)
+	if _, err := s.Call(ctx, wasm); err != nil {
+		t.Errorf("wasm outside public mode: %v", err)
+	}
+}
+
 func TestBuiltinArrowRoute(t *testing.T) {
 	s := builtinServer(t)
 	get := func(method, target string) *httptest.ResponseRecorder {

@@ -50,7 +50,7 @@ protocol:
       - source.SetSyncSchedule
       - function.Add
       - function.Remove
-      - function.Call
+      # function.Call stays: public mode runs built-ins and refuses wasm functions.
       # The feeds download hundreds of MB; the timer below refreshes them, not visitors.
       - security.SyncAdvisories
 EOF

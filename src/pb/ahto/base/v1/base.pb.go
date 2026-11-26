@@ -194,7 +194,9 @@ type GetInfoResponse struct {
 	Surfaces []*Surface `protobuf:"bytes,12,rep,name=surfaces,proto3" json:"surfaces,omitempty"`
 	// Whether the gateway runs in public mode (the setting public, AHTO_PUBLIC): errors
 	// leave out what is only useful on the owner's own machine, such as DuckDB's message
-	// for a failed query.
+	// for a failed query. FunctionService.Call then runs a function of kind "builtin" only
+	// and refuses any other kind (a "wasm" module) with PERMISSION_DENIED, unless
+	// denied_rpcs lists Call, which refuses every kind.
 	Public bool `protobuf:"varint,13,opt,name=public,proto3" json:"public,omitempty"`
 	// Whether the gateway only answers this machine: it listens on a loopback address,
 	// does not accept calls from other machines and is not in public mode. A client may

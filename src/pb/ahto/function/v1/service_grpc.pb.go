@@ -54,7 +54,8 @@ type FunctionServiceClient interface {
 	// Removes a function and its files. Its runs go with it.
 	Remove(ctx context.Context, in *RemoveRequest, opts ...grpc.CallOption) (*RemoveResponse, error)
 	// Calls a function over rows and answers its output rows. A function that fails is an
-	// answer with error set, not a failed call.
+	// answer with error set, not a failed call. A public gateway (GetInfo.public) calls
+	// built-ins only: any other kind is refused with PERMISSION_DENIED.
 	Call(ctx context.Context, in *CallRequest, opts ...grpc.CallOption) (*CallResponse, error)
 	// Lists the last runs of a function, newest first.
 	ListRuns(ctx context.Context, in *ListRunsRequest, opts ...grpc.CallOption) (*ListRunsResponse, error)
@@ -181,7 +182,8 @@ type FunctionServiceServer interface {
 	// Removes a function and its files. Its runs go with it.
 	Remove(context.Context, *RemoveRequest) (*RemoveResponse, error)
 	// Calls a function over rows and answers its output rows. A function that fails is an
-	// answer with error set, not a failed call.
+	// answer with error set, not a failed call. A public gateway (GetInfo.public) calls
+	// built-ins only: any other kind is refused with PERMISSION_DENIED.
 	Call(context.Context, *CallRequest) (*CallResponse, error)
 	// Lists the last runs of a function, newest first.
 	ListRuns(context.Context, *ListRunsRequest) (*ListRunsResponse, error)

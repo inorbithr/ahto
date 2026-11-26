@@ -59,7 +59,9 @@ type Server struct {
 	rt         *Runtime
 	cache      *MemoryCache
 	allowLocal atomic.Bool
-	seq        atomic.Uint64
+	// public is public mode (SetPublic): Call runs built-ins only.
+	public atomic.Bool
+	seq    atomic.Uint64
 
 	builtinCache *batchCache
 
@@ -110,6 +112,11 @@ func NewServer(opts ServerOptions) (*Server, error) {
 // AllowLocalFolders lets Add take a folder on the server's machine. Turn it off while
 // the gateway accepts remote clients: there is no sign-in.
 func (s *Server) AllowLocalFolders(on bool) { s.allowLocal.Store(on) }
+
+// SetPublic turns public mode on or off. In public mode Call runs a built-in (kind
+// builtin), which reads the lake with the server's own queries, and refuses every other
+// kind with PermissionDenied: a wasm module runs code someone added.
+func (s *Server) SetPublic(on bool) { s.public.Store(on) }
 
 // Local is the server as a backend of the gateway.
 func (s *Server) Local() (protocol.Local, error) {
@@ -388,6 +395,9 @@ func (s *Server) Call(ctx context.Context, req *functionv1.CallRequest) (*functi
 	}
 	if e.builtin != nil {
 		return s.callBuiltin(ctx, e, req)
+	}
+	if s.public.Load() {
+		return nil, status.Error(codes.PermissionDenied, "a wasm function runs code someone added, which public mode does not allow; built-ins run")
 	}
 	input := req.GetInput()
 	var rowsIn int64
