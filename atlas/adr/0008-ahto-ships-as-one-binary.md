@@ -1,11 +1,11 @@
 ---
 kind: adr
 number: 8
-title: ahto ships as one binary, and mise install builds it
+title: ahto ships as one binary, and mise install builds and installs it
 status: accepted
 date: 2026-11-26
 public: false
-summary: "ahto is one cgo binary again: the ahto-engine split of study 0008 is folded back into entrypoint/main.go, which still answers a cached `files` listing before DuckDB opens. CI keeps a standard-library `ahto check` in entrypoint/check, and the mise postinstall hook builds dist/ahto, so `mise install` is all a fresh clone needs."
+summary: "ahto is one cgo binary again: the ahto-engine split of study 0008 is folded back into entrypoint/main.go, which still answers a cached `files` listing before DuckDB opens. CI keeps a standard-library `ahto check` in entrypoint/check, and the mise postinstall hook builds dist/ahto and installs it as ~/.local/bin/ahto, so `mise install` is all a fresh clone needs."
 ---
 
 ## Asked
@@ -13,6 +13,10 @@ summary: "ahto is one cgo binary again: the ahto-engine split of study 0008 is f
 Owner, 2026-11-26, on the README quick start (`mise install && mise run build`, which wrote
 `dist/ahto` and `dist/ahto-engine`): merge the engine into one binary if possible, and make
 `mise install` all that is needed.
+
+
+Owner, 2026-11-26, the same day: `mise install` should also install ahto on the system, so
+`ahto` runs from any directory.
 
 ## Found
 
@@ -26,6 +30,10 @@ Owner, 2026-11-26, on the README quick start (`mise install && mise run build`, 
 - mise 2026.9.12 runs a `[hooks] postinstall` command after every `mise install`, also when
   every tool is already installed, with no experimental setting (tried in a scratch
   directory, 2026-11-26).
+- On the owner's Mac `~/.local/bin` is on `PATH` and owned by the user; `/usr/local/bin` is
+  owned by root, and a hook cannot ask for a sudo password. No `ahto` was on `PATH`.
+- The only script named install, `scripts/speed-mac-install.sh`, installs a launchd job, not
+  the binary, so there was nothing to extend.
 - Measured on an M-series Mac, 2026-11-26, one binary of 143 MB: `ahto --version` 40 ms,
   a cached `ahto files --repo github.com/golang/example` 40 ms, `ahto query sql "select 1"`
   60 ms, `scripts/build.sh` 6 s with a warm Go cache.
@@ -44,9 +52,18 @@ Owner, 2026-11-26, on the README quick start (`mise install && mise run build`, 
 3. **`mise install` builds ahto.** `mise.toml` has `[hooks] postinstall` that runs
    `scripts/build.sh` unless `CI` is set. GitHub Actions sets `CI`; the CI image sets it
    on its `mise install`, which runs before the source is copied in.
+   Since the same day the hook runs `scripts/install.sh` instead, see 5.
 4. **Deploy builds through `scripts/build.sh`** with `AHTO_VERSION` (the server copy has no
    `.git`), installs `dist/ahto` and removes the old `ahto-engine`. This removes the
    duplicate `go build` lines RFC 0015 listed.
+5. **`mise install` installs ahto for the user.** `scripts/install.sh` runs
+   `scripts/build.sh`, then copies `dist/ahto` to `$AHTO_BIN_DIR/ahto`, default
+   `~/.local/bin/ahto` (the XDG user binary directory, no root needed). The copy is written
+   under a temporary name and renamed over the old file, so a running ahto keeps its
+   binary. It never uses sudo: a directory it cannot write is an error that names
+   `AHTO_BIN_DIR`, and a directory not on `PATH` gets a note. `mise run install:global`
+   runs the same script after a change; `mise run build` still only writes `dist/ahto`.
+   The server keeps its own install step in `scripts/deploy.sh` (root, `/usr/local/bin`).
 
 ## Cost
 
@@ -65,3 +82,7 @@ Owner, 2026-11-26, on the README quick start (`mise install && mise run build`, 
   `dist/ahto files` ran.
 - `scripts/dev-all.sh`, which still built `./entrypoint/engine`, failed for the owner after
   the folder was removed; it builds `./entrypoint` now.
+- Install, 2026-11-26: `mise install` built and wrote `~/.local/bin/ahto`, and
+  `ahto --version` ran from `PATH`. `AHTO_BIN_DIR=<scratch dir> mise run install:global`
+  installed there and printed the PATH note. A read-only directory failed with the
+  AHTO_BIN_DIR message. `CI=true mise install` installed nothing.

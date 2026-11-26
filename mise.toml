@@ -2,7 +2,9 @@
 # check and release it. https://mise.jdx.dev
 #
 #   mise install     install the tools below (versions and checksums come from mise.lock),
-#                    then build dist/ahto (the postinstall hook; skipped when CI is set)
+#                    then build dist/ahto and install it as ~/.local/bin/ahto (the
+#                    postinstall hook; AHTO_BIN_DIR picks another directory; skipped
+#                    when CI is set)
 #   mise tasks       list the tasks
 #   mise run check   everything a change must pass before it is merged
 #
@@ -14,9 +16,10 @@ min_version = "2026.9.0"
 lockfile = true
 
 # `mise install` is all a fresh clone needs: after the tools it builds dist/ahto, the one
-# binary (atlas/adr/0008). CI and the CI image set CI and build through their checks.
+# binary, and installs it as ~/.local/bin/ahto (scripts/install.sh, atlas/adr/0008).
+# CI and the CI image set CI and build through their checks.
 [hooks]
-postinstall = "[ -n \"${CI:-}\" ] || scripts/build.sh"
+postinstall = "[ -n \"${CI:-}\" ] || scripts/install.sh"
 
 [tools]
 go = "1.27.4"
@@ -46,6 +49,10 @@ GOFLAGS = "-mod=readonly -tags=duckdb_arrow"
 [tasks.build]
 description = "Build dist/ahto for this machine, one binary (cgo, reproducible for a given C toolchain, version stamped)"
 run = "scripts/build.sh"
+
+[tasks."install:global"]
+description = "Build dist/ahto and install it as ~/.local/bin/ahto (AHTO_BIN_DIR picks another directory); mise install does this too"
+run = "scripts/install.sh"
 
 [tasks.run]
 description = "Run ahto from source: mise run run -- --env staging config"

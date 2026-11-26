@@ -4,7 +4,8 @@ How to build and test ahto, and where its code lives.
 
 ```sh
 mise tasks              # list every task
-mise run build          # dist/ahto, one binary (mise install runs it too)
+mise run build          # dist/ahto, one binary
+mise run install:global # dist/ahto, then ~/.local/bin/ahto (mise install runs it too)
 mise run test           # tests with the race detector
 mise run check          # format, tidy, protos, vet, lint, tests, vulnerabilities, secrets
 mise run ci             # check, then the build; the same thing the CI workflow runs

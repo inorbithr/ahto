@@ -8,7 +8,9 @@ programs and coding agents through one gateway. The public demo is demo.ahto.dev
 
 ## Build and test
 
-- `mise install` installs the tools and builds `dist/ahto`; `mise run build` builds it again.
+- `mise install` installs the tools, builds `dist/ahto` and installs it as `~/.local/bin/ahto`
+  (`AHTO_BIN_DIR` picks another directory); `mise run install:global` does it again,
+  `mise run build` only builds.
 - `mise run test` runs the Go tests; `mise run ci` runs every gate the CI runs.
 - `mise run ui:check` checks the web app in `ui/app`.
 - More in `docs/development.md`.

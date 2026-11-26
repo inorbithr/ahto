@@ -38,11 +38,11 @@ git clone https://github.com/0x19/ahto && cd ahto
 <!-- private:end -->
 
 ```sh
-mise install                                # the tools, then builds dist/ahto
-./dist/ahto crawl https://github.com/golang/example
-./dist/ahto query sql "select author_name, count(*) as commits
-                       from commits group by 1 order by 2 desc limit 10"
-./dist/ahto serve                           # the gateway on http://127.0.0.1:8080
+mise install                           # the tools, then builds ahto into ~/.local/bin
+ahto crawl https://github.com/golang/example
+ahto query sql "select author_name, count(*) as commits
+                from commits group by 1 order by 2 desc limit 10"
+ahto serve                             # the gateway on http://127.0.0.1:8080
 ```
 
 [Getting started](docs/getting-started.md) walks through it, with the web app and how to

@@ -15,15 +15,18 @@ git clone https://github.com/0x19/ahto && cd ahto
 <!-- private:end -->
 
 ```sh
-mise install          # Go and the build tools at the pinned versions, then dist/ahto (https://mise.jdx.dev)
-./dist/ahto doctor    # checks Git, the lake directory and DuckDB
+mise install    # Go and the build tools at the pinned versions, then ahto (https://mise.jdx.dev)
+ahto doctor     # checks Git, the lake directory and DuckDB
 ```
 
 You need Git 2.42.0 or newer on your `PATH` and a C compiler: ahto uses cgo for
 DuckDB and the tree-sitter grammars. `ahto doctor` says what is missing or too old.
 
-The build writes one binary, `dist/ahto`, with DuckDB and the parsers inside. `mise run
-build` builds it again after a change.
+The build writes one binary, `dist/ahto`, with DuckDB and the parsers inside, and copies
+it to `~/.local/bin/ahto` so `ahto` runs from any directory. Set `AHTO_BIN_DIR` to install
+it somewhere else; it never uses sudo, and it says so when the directory is not on your
+`PATH`. `mise run install:global` builds and installs it again after a change; `mise run
+build` only writes `dist/ahto`.
 
 ## First crawl
 
