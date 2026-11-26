@@ -81,20 +81,32 @@ func Derive(ctx context.Context, l *lake.Lake) ([]Derived, error) {
 // tipRootsQuery is the root trees tree_files does not have yet of every ref the last
 // snapshots %[1]s (pairs of snapshot and repository) selected, and of each repository's
 // head tree, with a repository whose mirror has the tree. An annotated tag is peeled.
+// %[2]s is "" or tagRootsQuery, the unselected tags (lake.derive.tag_trees).
 const tipRootsQuery = `WITH v(snap, repo) AS (VALUES %[1]s),
 roots AS (
   SELECT c.tree_oid AS root, v.repo
   FROM v JOIN refs f ON f.snapshot_id = v.snap AND f.selected
   JOIN commits c ON c.commit_oid IN (coalesce(f.peeled_oid, f.fetched_oid), coalesce(f.peeled_oid, f.target_oid))
   UNION ALL
-  SELECT head_tree(v.repo), v.repo FROM v)
+  SELECT head_tree(v.repo), v.repo FROM v%[2]s)
 SELECT root, min(repo) FROM roots
 WHERE root IS NOT NULL AND root NOT IN (SELECT tree_oid FROM tree_files)
 GROUP BY root ORDER BY root`
 
+// tagRootsQuery adds to tipRootsQuery the root tree of every tag of the last snapshots that
+// the crawl did not select, when the lake already has the commit it points at (an
+// annotated tag by its peeled id): a release tag is usually reachable from a branch, so no
+// fetch is needed. A tag whose commit the lake lacks is left out.
+const tagRootsQuery = `
+  UNION ALL
+  SELECT c.tree_oid, v.repo
+  FROM v JOIN refs f ON f.snapshot_id = v.snap AND NOT f.selected AND f.name LIKE 'refs/tags/%%'
+  JOIN commits c ON c.commit_oid = coalesce(f.peeled_oid, f.target_oid)`
+
 // deriveTreeFiles adds to tree_files the root tree of every ref tip the last crawl of
 // each repository selected (--branch, --tag, --ref, --all-branches) and of its head, once
-// per root tree, listing each one with git ls-tree in a mirror that has it. It is the one
+// per root tree, listing each one with git ls-tree in a mirror that has it. With
+// lake.derive.tag_trees it also does the tags the crawl did not select. It is the one
 // writer of tree_files.
 func deriveTreeFiles(ctx context.Context, l *lake.Lake) (Derived, error) {
 	d := Derived{Table: lake.TableTreeFiles}
@@ -113,7 +125,11 @@ func deriveTreeFiles(ctx context.Context, l *lake.Lake) (Derived, error) {
 	if err != nil {
 		return d, err
 	}
-	res, err := e.SQL(ctx, fmt.Sprintf(tipRootsQuery, strings.Join(pairs, ", ")))
+	var tags string
+	if l.Settings().Derive.TagTrees {
+		tags = tagRootsQuery
+	}
+	res, err := e.SQL(ctx, fmt.Sprintf(tipRootsQuery, strings.Join(pairs, ", "), tags))
 	_ = e.Close()
 	if err != nil || len(res.Rows) == 0 {
 		return d, err

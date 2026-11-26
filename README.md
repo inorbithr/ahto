@@ -337,6 +337,8 @@ lake:
     syntax_nodes: true     # store every syntax node in syntax_nodes; about 3.1 GB for golang/go
     max_bytes: 4194304     # larger Go files are skipped; at most 1 GiB
     skip_generated: true   # skip generated Go files
+  derive:
+    tag_trees: false       # also write tree_files for tags the crawl did not select, when their commit is in the lake; about 14,000 rows per golang/go tag
 ```
 
 The gateway's settings are in [docs/gateway.md](docs/gateway.md#configuration), and the

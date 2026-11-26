@@ -1,6 +1,7 @@
 package query
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -267,4 +268,67 @@ func TestTreeFilesAtTips(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(walked, "JOIN tree_entries", "AS mode, unnest")
+}
+
+// With lake.derive.tag_trees Derive also flattens the trees of tags the crawl did not
+// select, a lightweight and an annotated one, when their commits are in the lake; without
+// it they get no tree_files rows (atlas/studies/0019: a release could not be pinned).
+func TestTreeFilesOfUnselectedTags(t *testing.T) {
+	src := gittest.Init(t)
+	gittest.Commit(t, src, "a.txt", "one\n", "one")
+	gittest.Git(t, src, "tag", "light") // the first commit: not a tip of any branch
+	gittest.Commit(t, src, "d/b.txt", "two\n", "two")
+	gittest.Git(t, src, "tag", "-a", "-m", "v1", "v1")
+	gittest.Commit(t, src, "d/e/c.txt", "three\n", "three")
+	rows := func(l *lake.Lake, q string) []string {
+		t.Helper()
+		e, err := Open(t.Context(), l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = e.Close() }()
+		res, err := e.SQL(t.Context(), q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, r := range res.Rows {
+			out = append(out, fmt.Sprint(r[0]))
+		}
+		slices.Sort(out)
+		return out
+	}
+	for _, on := range []bool{false, true} {
+		var s lake.Settings
+		s.SetDefaults()
+		s.Dir = filepath.Join(t.TempDir(), "lake")
+		s.Derive.TagTrees = on
+		l, err := lake.Open(t.Context(), s, lake.Write)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in, err := crawl.ResolveInputs(s, []string{src})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = crawl.Crawl(t.Context(), l, in[0], crawl.Options{Selection: crawl.Selection{AllBranches: true}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = Derive(t.Context(), l); err != nil {
+			t.Fatal(err)
+		}
+		for _, tag := range []string{"light", "v1"} {
+			root := gittest.Git(t, src, "rev-parse", tag+"^{tree}")
+			got := rows(l, "SELECT mode || ' ' || oid || ' ' || path FROM tree_files WHERE tree_oid = "+duckdb.QuoteText(root))
+			want := gittest.LsTree(t, src, tag+"^{commit}")
+			slices.Sort(want)
+			if !on {
+				want = nil
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("tag_trees=%v: tree_files of %s\n%q\nwant\n%q", on, tag, got, want)
+			}
+		}
+		_ = l.Close()
+	}
 }

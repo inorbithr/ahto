@@ -34,6 +34,8 @@ type Settings struct {
 	Content Content `yaml:"content"`
 	// Parse says what ahto parse and the parse stage of a crawl store.
 	Parse Parse `yaml:"parse"`
+	// Derive says what the read models hold beyond the default.
+	Derive Derive `yaml:"derive"`
 	// LockTimeout is how long a writer waits for another ahto process to release the
 	// lake. Default 0: fail at once with ErrLocked.
 	LockTimeout time.Duration `yaml:"lock_timeout"`
@@ -41,6 +43,15 @@ type Settings struct {
 	// own (SetSyncSchedule sets one, 0 among them to turn it off). 0 turns the default off;
 	// else from MinSyncInterval to MaxSyncInterval. Default 5 minutes.
 	SyncInterval time.Duration `yaml:"sync_interval"`
+}
+
+// Derive says what query.Derive writes (atlas/rfc/0005).
+type Derive struct {
+	// TagTrees writes tree_files for every tag whose commit the lake has, also for tags the
+	// crawl did not select, so an analysis can be pinned to a release. Each distinct root
+	// tree is one git ls-tree and as many rows as the tree has files (about 14,000 for
+	// golang/go, 531 tags). Default false: only selected refs and each head get a tree.
+	TagTrees bool `yaml:"tag_trees"`
 }
 
 // Bounds of a sync interval; 0 means off.

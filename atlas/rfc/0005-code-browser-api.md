@@ -535,6 +535,12 @@ decided the same day (see RFC 0004, "Built (parse switches, reparse and rebuild,
 
 ### `tree_files` at every crawled ref tip
 
+- Tags (2026-11-26, study 0019): a tag the crawl did not select had no `tree_files` rows,
+  so golang/go (531 tags, 529 with their commit in the lake) could not be pinned to
+  `go1.27.4`. `lake.derive.tag_trees: true` (default false) adds those tags to the roots
+  above when the lake has the commit (annotated: its peeled id); nothing is fetched. Cost:
+  one `git ls-tree` per distinct root tree and about 14,000 rows per golang/go tag, so it
+  is off by default. Test: `TestTreeFilesOfUnselectedTags`.
 - `query.Derive` (`src/query/derive.go`) is the one writer of `tree_files`. It reads, from
   the last snapshot of each repository, the root tree of every ref the crawl selected
   (`--branch`, `--tag`, `--ref`, `--all-branches`; an annotated tag peeled) plus the head
