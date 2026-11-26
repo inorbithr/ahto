@@ -1,5 +1,5 @@
 // Copied from eye (ui/app/src/main.tsx, 2026-11-23).
-import { lazy, StrictMode, Suspense } from "react";
+import { lazy, StrictMode, Suspense, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { ContextMenuHost } from "@inorbithr/ui/frame/context-menu";
 import { App } from "./app.tsx";
@@ -10,17 +10,34 @@ import "./theme.ts";
 import { reloadForNewBuild } from "./new-build.ts";
 import { isDocsPath, useLocation } from "./nav.ts";
 
-// The docs (/docs, atlas/prd/0003) are their own page with their own code, loaded when first opened.
+// The docs (/docs, atlas/prd/0003) have their own code, loaded when first opened; they draw inside the app's
+// own window, its top bar and rail (owner, 2026-11-26).
 const DocsApp = lazy(() => import("./views/docs.tsx").then((m) => ({ default: m.DocsApp })));
 
-/** The app at "/", with its pages in the hash; the docs under /docs. */
+/** An app page's address under /docs (/docs#/home): from a rail link or ⌥ key, the search, the bell, or such a
+ *  link opened in a new tab. The app's address for it is /#/home. */
+const stray = (path: string) => isDocsPath(path) && location.hash.startsWith("#/");
+if (stray(location.pathname)) history.replaceState(null, "", "/" + location.hash);
+
+/** The app at "/", with its pages in the hash; the docs under /docs, in the same window. One App for both, so
+ *  moving between them keeps its state (the mode, the bell, the search). */
 function Root() {
   const { path } = useLocation();
-  if (!isDocsPath(path)) return <App />;
+  const away = stray(path);
+  useEffect(() => {
+    if (!away) return;
+    history.replaceState(null, "", "/" + location.hash);
+    dispatchEvent(new PopStateEvent("popstate"));
+  }, [away]);
+  if (!isDocsPath(path) || away) return <App />;
   return (
-    <Suspense fallback={<div className="bg-background h-dvh" />}>
-      <DocsApp />
-    </Suspense>
+    <App
+      docs={
+        <Suspense fallback={<div className="bg-background h-full" />}>
+          <DocsApp />
+        </Suspense>
+      }
+    />
   );
 }
 

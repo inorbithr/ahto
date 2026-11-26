@@ -274,7 +274,7 @@ What was asked (2026-11-23): the owner approved the canvas (v19): "now this is v
 all of this". They asked me to find the ahto backend session, tell it I am building the UI, and get
 its help with what is missing, and to "prototype fast".
 
-Talking to the backend: on 2026-11-23 at 20:20Z I sent session 64c5d108 (ahto API) six asks: per-file
+Talking to the backend: on 2026-11-23 at 20:20Z I sent the ahto API session six asks: per-file
 stats for the City, ListAuthors, GetUpkeep, RunQuery, GetBlame, and dependencies with vulnerabilities.
 It replied at 20:22Z that none of these exist yet. A backend agent is building them in that order in
 `src/` and `proto/ahto/source`, and it will send the exact RPC names when they land. Meanwhile it had
@@ -337,7 +337,7 @@ Known gaps:
 
 ### Chunk 6: keys, and the backend's new RPCs with fallbacks (2026-11-23, 15178b6 and 0d2decc)
 
-Asked: the owner said to build the approved canvas, to talk to the backend ahto session (64c5d108)
+Asked: the owner said to build the approved canvas, to talk to the backend ahto session
 so it fills what is missing, and then to keep improving the UI and UX. On 2026-11-23 the backend
 session added four RPCs to its working proto (`proto/ahto/source/v1/source.proto`, not committed yet):
 
@@ -450,7 +450,7 @@ What was built:
     lake does not report a sync time, so "in sync" would be invented.
 - `app.tsx`: `status`, `NotifyBell` and `help` are in the Frame actions in both modes.
 
-Found on the way (reported to the backend session, 64c5d108, 2026-11-23, no answer yet):
+Found on the way (reported to the backend session, 2026-11-23, no answer yet):
 GetActivity and ListHistory answer empty for every path but the root. The root has 76 commits on
 golang/example. Until that is fixed, the per-path pills say "unknown", and Recent commits and the
 folder history columns show their empty states.
@@ -501,7 +501,7 @@ What was found (2026-11-23):
   - GetCommit answers `changes: []` for every commit.
 - Hot spots and per-file owners are therefore empty. The page says "The lake has not diffed these
   commits yet", and Lately leaves out the file count rather than show "0 files".
-- The backend session (64c5d108) says the lake is backfilled and a restart on current main fills it.
+- The backend session says the lake is backfilled and a restart on current main fills it.
 - Stopping the server was refused by this session's permission check, so the restart is left to
   the owner.
 
@@ -522,7 +522,7 @@ Known gaps:
 
 ### Chunk 9: collapsible inspector, folder inspector, indented code (2026-11-24, c1b95cd)
 
-Asked by the owner on 2026-11-24, relayed by the backend session (64c5d108). They reviewed the
+Asked by the owner on 2026-11-24, relayed by the backend session. They reviewed the
 Code view on `golang/example` at 7f05d21, folder `gotypes`, and listed:
 - the inspector should collapse;
 - Upkeep should show real values;
@@ -1083,7 +1083,7 @@ results, and the footer's note goes.
 ### Chunk 18: the time bar plays, lenses scroll, and Search joins the search (2026-11-24)
 
 What was asked. The owner sent three things the same day:
-- A screenshot of the time bar on goesl's `client.go`: "this should play. Currently it does jack shit".
+- A screenshot of the time bar on goesl's `client.go`: the owner said it should play, and today it does nothing.
 - A screenshot of Overview's Hot spots tab cut off: "i cannot scroll this page at all".
 - The backend agent's report that the Search RPC is committed (f06c85b):
   - `GET /v1/source/search?text=&repo=&kinds=…&limit=`;
@@ -1400,7 +1400,7 @@ Open:
 
 Asked (owner, 2026-11-24, with a screenshot of the time bar): "I want to be able to specify timeline by
 month year day hour be able to select the timeframe and play just that timeframe". Mid-chunk, on the
-scale picker (a native select): "design of the slect box is fugly as fuck". Earlier rules still hold:
+scale picker (a native select): the owner said the select box looks bad. Earlier rules still hold:
 test it and preview it yourself, and no client-side hacks where the server lacks something; ahto builds
 it.
 
@@ -1784,7 +1784,7 @@ Asked:
   private data (author emails) anywhere on the page.
 
 Found (2026-11-24):
-- The Mac app (iohr-mac origin/main f2c70ed93, `src/canvas` and `src/components/explore`): React Flow
+- The Mac app (`src/canvas` and `src/components/explore`): React Flow
   with a dagre layout; groups drawn as frames with fold and open; pinned nodes keep their place
   through a relayout; a v3 board shape (`canvas_id`, `items`, `direction`); Explore → Code colours
   per kind: unit #64748b / #9aa7bd, file #94a3b8 / #c5ccd8, function #0284c7 / #4cc3ff, method
@@ -2099,7 +2099,7 @@ Tested (2026-11-24):
 Asked (the owner, 2026-11-24, with a screenshot of the canvas's "Keyboard and mouse" sheet): "this can be
 more beautiful look at keyboard or keyboards submenu link in macos app :)"
 
-Found (2026-11-24, the code, the SDK in `node_modules`, and iohr-mac `origin/main` f2c70ed93 of 2026-11-10):
+Found (2026-11-24, the code, the SDK in `node_modules`, and the macOS app's source):
 - `KeySheet` (canvas.tsx) was a plain two-column list. Each shortcut was written as text in one
   hand-styled `kbd` ("⇧⌘Z", "⌘ scroll or pinch"), so the keys, the gestures and words like "or" looked
   alike.
@@ -2177,7 +2177,7 @@ Asked (the owner, 2026-11-24):
   this is not good. it should not select anything"
 - "canvas is as well missing the full screen option."
 
-Found (2026-11-24, the code, and iohr-mac `origin/main` 41924bf28 of 2026-11-03):
+Found (2026-11-24, the code, and the macOS app's source):
 - Three paths in `canvas.tsx` selected a card on open, and a selected card shows the helper (chunk 31):
   - The mount restored the selection saved in the history entry (`st0.sel`), so a reload or Back into
     the lens brought the old selection back.
@@ -3001,7 +3001,7 @@ Found:
 
 - The old lens (inside `views/lenses.tsx`) was a list of placeholders. Nothing about advisories, dependencies
   or findings existed on the server.
-- ahto's plan (message from 64c5d108, 2026-11-25; atlas/rfc/0009): a `SecurityService` with GetPosture,
+- ahto's plan (message from the backend session, 2026-11-25; atlas/rfc/0009): a `SecurityService` with GetPosture,
   ListDependencies, ListFindings and StreamFindings, SearchAdvisories, GetAdvisory, GetSources and
   SyncAdvisories. OSV, CISA KEV and EPSS are kept as Parquet in the lake and joined in DuckDB. It ships in
   steps: A (advisories and sources), B (dependencies, findings, posture), C (vulnerable commits for linux, go
@@ -3065,7 +3065,7 @@ depth". Earlier the same day: enterprise-grade charts for security engineers, in
 
 Found:
 
-- ahto's steps A and B went live on :8090 the same day (message from 64c5d108, 2026-11-25): GetPosture,
+- ahto's steps A and B went live on :8090 the same day (message from the backend session, 2026-11-25): GetPosture,
   ListFindings, ListDependencies, SearchAdvisories with facets, GetAdvisory and GetSources. Every facet that
   SearchAdvisories serves (ecosystems, severities, KEV, `published_by_month`, `kev_by_month` over 36 months,
   `epss_buckets`, CWEs) has every filter applied, so the page charts the whole catalogue, not the rows it loaded.
@@ -3168,6 +3168,68 @@ developers.inorbit.hr.
 - The page groups come from the docs content, which the engine side owns. Getting started currently
   sits under Reference.
 
+### Chunk 52: one search, one sidebar, coloured code, every surface in the explorer, larger type (2026-11-26)
+
+**Asked** (owner, 2026-11-26, about two screenshots of chunk 51's docs bar and its search):
+- "we already have a global search that should support this and … guides and api reference can be
+  bellow so we drop this whole menu";
+- "it's missing everywhere syntax highlighting";
+- "api explored is stuck in waiting … missing like mqtt websocket and many other things that are
+  available in our access";
+- "can the font size on docs be larger please".
+
+**Found:**
+- The docs had a search of their own beside the app's ⌘K search, and a second bar for Guides and API
+  reference. That made two searches and two menus.
+- The shell grammar (`@codemirror/legacy-modes` shell) colours strings and comments, but only about
+  seventy known command names, so most `ahto …` lines showed plain.
+- The explorer's Send went over REST only. A watch's stream showed "waiting" until its first event, even
+  though its headers had already come.
+- The gateway also serves JSON-RPC, GraphQL, MCP, WebSocket and MQTT over WebSocket (docs/gateway.md). A
+  direct gateway also serves gRPC, whose surface path is "" (src/protocol/openapi.go).
+
+**Built:**
+- **One search.** `ui/app/src/docs-index.ts` indexes each page, its h2 and h3 headings, and each API
+  operation, scored on search.ts's scale. ⌘K (`views/search.tsx`) shows them as a Docs group. The index
+  loads once words are typed. `openHit` (`views/workbench.tsx`) opens /docs paths without a reload.
+  The docs-only search and the DocsBar are gone.
+- **One sidebar.** The sidebar lists Start, Guides and Reference, then API reference (the explorer and
+  each tag). On a phone, a sticky row holds the menu button and the page title.
+- **Coloured code.** `code-highlight-parse.ts` wraps the legacy shell mode, so these are coloured:
+  - the command in each position (line start, after `|`, `&&` or `$(`, and after a `$ ` prompt);
+  - flags, `$VAR`, `NAME=`, operators and URLs.
+
+  Checked in YAML, Go (loaded when first needed) and in the API samples.
+- **Every surface.** `ui/app/src/surface-call.ts` `sendOver` sends a request over each of these and
+  reports the same answer for all:
+  - REST, including server-sent events;
+  - JSON-RPC, GraphQL and MCP;
+  - the tab's WebSocket (`api.ts` `overSocket`, with no SSE fallback);
+  - MQTT 3.1.1 over WebSocket, through a small client (CONNECT, SUBSCRIBE, PUBLISH and DISCONNECT).
+
+  `openapi.ts` `samples()` writes curl, fetch, Go, JSON-RPC, GraphQL, WebSocket, MQTT and MCP, plus
+  `grpcurl` for a direct gateway. A stream shows as open once its headers come.
+- **Larger type.** `markdown.css` `.md-docs`:
+  - body text is 16 px with a line height of 1.75;
+  - headings are 32, 22 and 18 px;
+  - code is 13.5 px.
+
+  Every other docs text size went up one step.
+
+**Tests:**
+- `tsc` is clean, and the UI tests pass. Three test files are new: docs-index, surface-call and
+  code-highlight-shell.
+- These were checked against the public demo API (Vite on 127.0.0.1:8095), at 1440 light, 1440 dark
+  and 390:
+  - ⌘K "mqtt" lists the Gateway page's MQTT heading;
+  - GetInfo was sent and answered over REST, JSON-RPC, GraphQL, MCP, WebSocket and MQTT;
+  - shell, YAML and Go code is coloured.
+- The previews on 8091 and 8092 point at local gateways that were not running, so their pages failed.
+  That is not a code fault.
+
+**Not done yet:** gRPC from the browser. It is not a browser protocol, so its tab shows the `grpcurl`
+sample and sends over REST.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -3227,9 +3289,9 @@ The owner asked for every board to use the InOrbit admin kit.
 
 What was found (read 2026-11-23):
 
-- `~/development/inorbit/core/brand/tokens.json` and the brand README give the mark (the iO
+- The brand's `tokens.json` and its README give the mark (the iO
   glyph with its amber dot) and the amber accent `#ff9e1b`.
-- `core/ui/console/src/app/globals.css` and the `@inorbithr/ui` `tokens.css` give the dark admin
+- The console's `globals.css` and the `@inorbithr/ui` `tokens.css` give the dark admin
   palette: background `#0a0a0a`, panels `#171717`, raised `#1f1f1f`/`#262626`, borders
   `#262626`–`#404040`, text `#fafafa`, muted `#a1a1a1`, success `#2fbf86`, destructive `#ff6467`,
   and the chart blue ramp up to `#3987e5`. Fonts are Inter and Geist Mono.
@@ -3331,11 +3393,11 @@ The board now shows the real four steps and says so.
 What was asked: "what is missing is canvas idea remember the canvas from macos?" The owner wants the
 macOS app's canvas in the ahto workbench.
 
-What was found (read 2026-11-23 from `~/development/inorbit/iohr-mac`, origin/main):
+What was found (read 2026-11-23 from the macOS app's source):
 
 - `src/canvas/README.md` and PRD 0065: one JSON document per canvas, `schema: "iohr.canvas"`,
   `version: 3`, `canvas_id: cnv_…`, with `items`, `links` and `threads`. Files live in
-  `~/.inorbit/canvases/<id>.json` and boards open from a local DuckDB store (e9204db80). Saves use
+  a local canvases folder and boards open from a local DuckDB store (e9204db80). Saves use
   an optimistic `revision`; `style: "sketch"` draws it hand-drawn.
 - Item types: `document` (a live PRD/RFC/ADR/study from Decisions), `diagram`, `note` (with a
   tone: plain, amber, green, blue, violet, red; amber only for what needs the eye), `frame`,
@@ -3369,14 +3431,14 @@ scrubbing shows what changed since the board was made.
 Decided:
 
 - **One format, not two.** ahto boards are `iohr.canvas` v3 documents, so they open in the macOS app
-  and Decisions. Building a second canvas format would duplicate iohr-mac's; we extend it instead.
+  and Decisions. Building a second canvas format would duplicate the macOS app's; we extend it instead.
 - **New item types read live from the lake** at a pinned commit, as `document` cards read live
   from Decisions (designed, not built): `lake_file`, `lake_commit`, `lake_person`, `finding`,
   `lake_query` and `city`. Each card shows "changed since" when the lake moves past its pin.
 - **Open as canvas** works like the Mac's ask and plan canvases: the board starts from one object
   and what the lake links to it.
 
-What is needed to build it: the new item types agreed with iohr-mac (a schema change there, owned by
+What is needed to build it: the new item types agreed with the macOS app (a schema change there, owned by
 that project), a lake endpoint that resolves each type at a commit, the `changes` and
 `path_changes` rows, and stored govulncheck results for `finding` cards.
 
@@ -3537,7 +3599,7 @@ move into Settings.
 - 2026-11-25, chunk 49: the Security posture lens answers three of its questions from live data (upkeep with a 12-month activity chart, people merged by name and the bus factor; dependency manifests by ecosystem; folders), shows the advisory checks as "coming" until ahto marks them LIVE, and adds a folders-by-month change map (one hue, square-root steps, the window ends at the latest change when the last 24 months are empty, the tip in the footer so phones keep it); 217 of 217 tests.
 - 2026-11-25, chunk 50: the Security page has six tabs with their own addresses (Overview, Findings, Dependencies, Advisories, Maintenance, Sources); Overview opens on a grade, a ring of the five checks and a one-line verdict, with KPI tiles that each carry a level, then the severity, package, fix, likelihood × severity, age, CWE and ecosystem charts and the threat landscape; Advisories draws only served facets (EPSS bands, published and KEV per month), replacing a scatter of the loaded page; long names and pseudo-versions wrap and the tables fit their box (`cn` does not merge Tailwind classes); `SwitchField` is one copy in `parts.tsx`; 228 of 228 tests.
 - 2026-11-25, chunk 51 (owner, two screenshots: "make a bit more space between text it's hard to read"; switching the repository on Security "takes me to the repo overview instead of updating that page"): the Findings and Advisories rows get 8px above and below (`GRID.row2`) and 4px between a cell's two lines (id over CVE, package over summary, Direct over go.mod, EPSS over its rank); the top-bar picker now leads to the same lens and tab in the picked repository at its default branch (`switchRepoHref` in code-route.ts: a file or folder opens the new root folder, a commit its history, filters and the open record are dropped as they belong to the old repository; the lake page's picker still opens the Overview). Tested: tsc 0, 229 tests pass (8 new route cases), the preview on :8091 switched solgo Security → Findings to another repository's Security → Findings with its own counts and no errors; the Findings table still fits its 754 px box at 1440 and nothing scrolls the page at 390.
-- 2026-11-25, chunk 52: production front for the demo, with no UI code change. The owner asked whether the Cloudflare setup is right. The demo A record is proxied, which is right. https://demo.ahto.dev returned 521 because the origin had nothing on 443. The ahto session reran scripts/demo-server.sh with DOMAIN=demo.ahto.dev, so Caddy now has its own certificate on 443. Checked about 14:00 UTC: https / and /api/v1/functions both return 200, and http gives a 308 to https. The served bundle is index-CDakq0Ol.js (ba73f21). Headless Chrome found no page errors, emails, IP addresses or sync button. Open: the Add repository and Reload buttons on the public demo were asked of ahto. The ahto.dev front page lives in its own repo, ../ahto-site (atlas/prd/0001 there).
+- 2026-11-25, chunk 52: production front for the demo, with no UI code change. The owner asked whether the CDN setup is right. The demo A record is proxied, which is right. https://demo.ahto.dev returned 521 because the origin had nothing on 443. The ahto session reran scripts/demo-server.sh with DOMAIN=demo.ahto.dev, so Caddy now has its own certificate on 443. Checked about 14:00 UTC: https / and /api/v1/functions both return 200, and http gives a 308 to https. The served bundle is index-CDakq0Ol.js (ba73f21). Headless Chrome found no page errors, emails, IP addresses or sync button. Open: the Add repository and Reload buttons on the public demo were asked of ahto. The ahto.dev front page lives in its own repo, ../ahto-site (atlas/prd/0001 there).
 - 2026-11-25, chunk 62 (owner, screenshot: while playing golang/go's history the Overview said "Not maintained" in the past, "it should say that it's maintained"): during Play the months were cut at the frame but judged at today, so every past frame looked idle since then. `monthsAsOf` in workbench-data.ts now returns the months up to the frame and the moment to judge them at (the frame's start while Play runs, now otherwise); `useMonths` passes it on as `asOf`, and the Overview pill and the inspector's Upkeep judge at `asOf`. The time bar is unchanged; Security's summary and folder upkeep stay at the real now. Tested: tsc 0, 4 new cases in `test/upkeep-play.test.ts` (a 2012 frame reads Maintained with 0 months idle, a year frame counts its whole year, a frame after a long quiet spell still reads Not maintained, no Play is judged now), and the preview on :8095 against demo.ahto.dev played golang/go from 1972 to 2009-06: 30 of 30 frames read Maintained, 2008-03 showed 0 mo idle and 45 commits in the last 12 months, no page errors.
 - 2026-11-25, chunk 53. The owner sent a screenshot asking why golang/go's heatmap runs from 1972. Those years are real: golang/go keeps its four "hello, world" commits from before 2008: 1972-07 in B, 1974-01 in C, and two from 1988-04 in ANSI C. So the data stays. Each run of three or more empty years now folds into one row, for example "1975–1987, no changes in 13 years". The change is in `yearRows` in workbench-data.ts and the heatmap in lenses.tsx.
 - 2026-11-25, chunk 54 (the owner on the time bar: bars "sometimes hard to select", no way to "deselect the timeframe", scrolling, and Play after "pause and then I change and start again").
@@ -3575,7 +3637,7 @@ move into Settings.
 - 2026-11-25, chunk 61 (owner, about #/code: "consider there are thousands of repositories here... we are lacking search pagination", "I cannot unselect boxes", "selected dialog on the right is open immediately", and it is "missing hide close like … security has in top right corner"). What changed on the Repositories board (`LakeRepos` in views/lake.tsx):
   - **Selection.** Nothing is selected at first; before, the first row was picked by default. A second click on the row, Escape (unless a dialog is open) or the inspector's X closes it. The inspector has the workbench's "Inspector" head with an X, both in the right panel and in the section below the table on narrow screens.
   - **Search and paging.** A "Find a repository" field matches every word in the repository's name (`repoMatches` in lake-data.ts). Escape in the field clears it. The board shows 50 rows at a time (`REPO_PAGE`), with "Showing 50 of N" and a "Show 50 more" button. A new search, filter or sort starts again at the first page.
-  - **What is client-side, honestly.** All of this runs over the list the server sends. `ListRepositoriesRequest` is empty: no query, page_size, page_token or total. `readLake` still makes five calls per repository: CommitOf HEAD, GetActivity, ListAuthors, GetFileSummary and ListHistory. I asked the ahto session (64c5d108) for three things, and built no workaround meanwhile:
+  - **What is client-side, honestly.** All of this runs over the list the server sends. `ListRepositoriesRequest` is empty: no query, page_size, page_token or total. `readLake` still makes five calls per repository: CommitOf HEAD, GetActivity, ListAuthors, GetFileSummary and ListHistory. I asked the ahto session for three things, and built no workaround meanwhile:
     - query, page_size, page_token, order_by and state on `ListRepositories`;
     - next_page_token, total_size and counts per state in its response;
     - the board's per-row stats with each repository, or a batch call.
@@ -3598,7 +3660,7 @@ move into Settings.
     - ahto 53872e0 gives every list RPC one paging rule (ADR 0004): `page_size` and `page_token` in, `next_page_token` and `total_size` out.
     - On ListRepositories the same commit adds `query`, `order_by` (`name`, `last_change`, `changes`, `size`), `state` (`ok`, `needs_attention`) and `stats`. Each repository then carries its summary: head commit, changes per month, changes, people, top people, files, bytes, last change and last sync error. The response counts `ok_count` and `needs_attention_count` over the whole query, whatever `state` is.
     - ahto b8bf302 adds `totals` (a `LakeTotals`).
-    - Both commits are on ahto's main and not pushed yet (2026-11-25, 64c5d108).
+    - Both commits are on ahto's main and not pushed yet (2026-11-25).
     - The UI had three pagers:
       - `useMore` and `MoreFooter` in security-advisories.tsx;
       - `HistoryPages` and `addHistoryPage` in source.ts;
@@ -3681,7 +3743,7 @@ move into Settings.
     - `fileRows` asks Arrow first, then the WebSocket stream, then ListFileStats, then the walk. An unserved Arrow is not asked again within `SEARCH_RETRY_MS`; a stream cut before its end marker rejects and is not cached.
   - **City layout.** `layoutCity` groups and takes the maximum in loops, not spreads of 97,398 values. The Districts columns are wide enough for Linux's drivers (38,199 files, 26,838,880 lines) and the name truncates instead.
   - **Repository switch.** `workbench.tsx` keys the resolved commit by repository and ref, so the lenses no longer ask the new repository for the old commit while it resolves.
-  - **Asked of the engine.** Compress `/arrow/v1/` answers; Cloudflare passes them uncompressed (Linux 14.65 MB, about 3.0 MB gzipped).
+  - **Asked of the engine.** Compress `/arrow/v1/` answers; the CDN passes them uncompressed (Linux 14.65 MB, about 3.0 MB gzipped).
   - **Tested.**
     - tsc 0; 259/259 UI tests, 3 new in test/file-stats-stream.test.ts against a real Arrow answer (fixtures `file-stats-lib-time.arrow` and `.json`): the same rows as ListFileStats read in 7-byte pieces, a cut stream rejected and not kept, and an HTML fallback counted as unserved.
     - Headless Chrome on :8095 against the demo API:
@@ -3701,7 +3763,7 @@ move into Settings.
     - Headless Chrome, Settings › About:
       - :8095 against the demo API (public): no button, the row reads "Not checked…", no request to `/base/update`, and no `0x19` in the page;
       - :8091 against a private stand-in gateway on :8090 (`public: false`): the button is there, one `/base/update` request, and "Up to date · checked just now".
-- 2026-11-26, chunk 58 (owner, 2026-11-25: "we should be able to click on people and see the people like pointing to their github profile for now", "github gitlab if it's gitlab"; and 2026-11-26, with a screenshot of Home's People list: "so many untagged people what the fuck is going on").
+- 2026-11-26, chunk 58 (owner, 2026-11-25: "we should be able to click on people and see the people like pointing to their github profile for now", "github gitlab if it's gitlab"; and 2026-11-26, with a screenshot of Home's People list: the owner asked why so many people are untagged).
   - **The fault, in two places.**
     - Engine: `owners()` in src/query/graph.go picked an author's name and email with `minText`, so an empty name won and the person's row went blank. The ahto agent fixed it in 64ba82f (a blank name or email no longer wins or merges authors). That fix is on main but not yet on demo.ahto.dev, so the demo still serves nameless rows.
     - UI: `mergePeople` in lake-data.ts joined every author with an empty name into one row, so Home showed one "?" person with 19,699 commits across the lake.

@@ -67,6 +67,7 @@ import {
   type Lines,
 } from "../code-route.ts";
 import { bytesText } from "../format.ts";
+import { go, ownLink } from "../nav.ts";
 import { ShellEnd, useNow } from "../pages.tsx";
 import { localStore } from "../local.ts";
 import { Dot, EYEBROW, HOVER_PANEL, KeyHint, Note, PICKED, Pill, Seg, useDismiss, useHoverPanel, useSize } from "../parts.tsx";
@@ -2452,10 +2453,17 @@ export function useHitKeys(hits: FinderItem[]) {
       if (hits.length) setAt((i) => (i + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length);
     } else if (e.key === "Enter" && hits[at]) {
       e.preventDefault();
-      location.hash = hits[at].href.replace(/^#/, "");
+      openHit(hits[at].href);
     }
   };
   return { at: Math.min(at, Math.max(hits.length - 1, 0)), setAt, onKey };
+}
+
+/** Opens a hit: an app page by its hash (#/home), a docs page by its path (/docs/…, nav.ts) without loading
+ *  the page again. */
+export function openHit(href: string) {
+  if (href.startsWith("/")) go(href);
+  else location.hash = href.replace(/^#/, "");
 }
 
 /** `text` with the part that matches `q` marked. */
@@ -2505,6 +2513,12 @@ export function Hits({
             <a
               href={h.href}
               onPointerMove={() => i !== at && setAt(i)}
+              onClick={(e) => {
+                const to = ownLink(e);
+                if (!to) return;
+                e.preventDefault();
+                go(to);
+              }}
               className={cn(
                 "flex min-w-0 items-center gap-2.5 px-3 py-[7px] text-[13px] [&>svg]:text-muted-foreground [&>svg]:size-3.5 [&>svg]:shrink-0",
                 i === at && "bg-accent",
@@ -2546,7 +2560,11 @@ export function Finder({
   const { at, setAt, onKey } = useHitKeys(hits);
   useEffect(() => {
     addEventListener("hashchange", onClose);
-    return () => removeEventListener("hashchange", onClose);
+    addEventListener("popstate", onClose);
+    return () => {
+      removeEventListener("hashchange", onClose);
+      removeEventListener("popstate", onClose);
+    };
   }, [onClose]);
   return (
     <div

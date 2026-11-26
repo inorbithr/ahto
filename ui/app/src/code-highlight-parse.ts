@@ -45,7 +45,7 @@ async function packFor(f: Lang): Promise<Extension> {
     case "yaml":
       return stream((await import("@codemirror/legacy-modes/mode/yaml")).yaml);
     case "shell":
-      return stream((await import("@codemirror/legacy-modes/mode/shell")).shell);
+      return stream(shell((await import("@codemirror/legacy-modes/mode/shell")).shell));
     case "rust":
       return stream((await import("@codemirror/legacy-modes/mode/rust")).rust);
     case "python":
@@ -243,7 +243,73 @@ function makefile<T>(sh: StreamParser<T>): StreamParser<{ recipe: boolean; sh: T
   };
 }
 
-const TMPL_KEYWORD = /^(if|else|end|range|with|define|template|block|break|continue|nil|true|false|and|or|not|len|index|slice|print|printf|println|html|js|urlquery|call|eq|ne|lt|le|gt|ge)\b/;
+const SH_KEYWORD = /^(if|then|else|elif|fi|for|while|until|do|done|case|esac|in|function|select|return|exit|export|local|readonly|unset|set|source|\.)(?![\w./~@:+-])/;
+/** Words after which the next word is still a command: `sudo ahto`, `env X=1 go run`, `time make`. */
+const SH_PREFIX = /^(sudo|env|time|exec|nohup|xargs|command|builtin|watch|then|else|do|if|while|until|!)$/;
+
+/** A shell script or a terminal session (2026-11-26). The legacy mode colours strings and comments but leaves
+ *  most commands plain: it knows a fixed list of about seventy. This one knows where a command stands (a line's
+ *  start, after |, &&, ||, ;, $( and a `$ ` prompt) and colours it as a function, whatever its name, with
+ *  flags as properties, $VAR as constants, NAME= as definitions, operators and URLs. Strings, heredocs and
+ *  comments still come from the legacy mode, which keeps its own state for them. */
+function shell<T>(sh: StreamParser<T>): StreamParser<{ cmd: boolean; cont: boolean; assign: boolean; sh: T }> {
+  const open = (st: T) => ((st as { tokens?: unknown[] }).tokens?.length ?? 0) > 0;
+  return {
+    name: "shell",
+    startState: () => ({ cmd: true, cont: false, assign: false, sh: sh.startState!(2) }),
+    copyState: (st) => ({ ...st, sh: sh.copyState ? sh.copyState(st.sh) : { ...st.sh } }),
+    token(s, st) {
+      // Inside a string, a heredoc or a $( … ) the legacy mode owns the text.
+      if (open(st.sh)) return sh.token(s, st.sh);
+      if (s.sol()) {
+        st.cmd = !st.cont;
+        st.cont = false;
+        st.assign = false;
+        if (s.match(/^\s*[$%>❯]\s(?=\S)/)) return "meta";
+      }
+      if (s.eatSpace()) {
+        st.assign = false;
+        return null;
+      }
+      if (s.match(/^\\$/)) {
+        st.cont = true;
+        return "operator";
+      }
+      if (s.match(/^\\./)) return null;
+      if (s.match(/^(&&|\|\||\|&?|;;?|&(?!>)|\$\(|`|\(|\{(?=\s))/)) {
+        st.cmd = true;
+        return "operator";
+      }
+      if (s.match(/^(\d*>>?&?\d*|<<<|<|\)|\}(?=\s|;|$))/)) return "operator";
+      if (s.match(/^\$(\{[^}\s]*\}?|[A-Za-z_]\w*|[0-9@#?*!$-])/)) {
+        st.cmd = false;
+        return "variable-2";
+      }
+      if (s.match(/^(https?|ftp|wss?):\/\/[^\s'"`)<>]+/)) {
+        st.cmd = false;
+        return "link";
+      }
+      if (st.cmd && s.match(/^[A-Za-z_]\w*\+?=/)) {
+        st.assign = true;
+        return "def";
+      }
+      if (st.assign && s.match(/^[^\s'"`$\\;|&<>()]+/)) return "string";
+      if (st.cmd && s.match(SH_KEYWORD)) return "keyword";
+      if (st.cmd && s.match(/^[\w./~@:+%^,-][\w./~@:+%^,=-]*/)) {
+        st.cmd = SH_PREFIX.test(s.current());
+        return st.cmd ? "keyword" : "variableName.function";
+      }
+      if (s.match(/^--?[A-Za-z0-9][\w.-]*/)) return "attribute";
+      if (s.match(/^\d+(\.\d+)*(?![\w./:-])/)) return "number";
+      if (s.match(/^[\w./~@:+%^,=-]+/)) return null;
+      const style = sh.token(s, st.sh);
+      if (style !== "comment") st.cmd = false;
+      return style;
+    },
+  };
+}
+
+const TMPL_KEYWORD =/^(if|else|end|range|with|define|template|block|break|continue|nil|true|false|and|or|not|len|index|slice|print|printf|println|html|js|urlquery|call|eq|ne|lt|le|gt|ge)\b/;
 
 /** A Go template (text/template or html/template): {{ actions }} coloured, the text around them as HTML. The
  *  outer parser sees a line cut at the next {{, the way CodeMirror 5's multiplex mode did. */

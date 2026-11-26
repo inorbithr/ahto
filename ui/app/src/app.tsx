@@ -15,6 +15,7 @@ import { SIMPLE_MODE, setDevMode, useDevMode } from "./devmode.ts";
 import { GatewayStatus, NotifyBell, useNotifications } from "./notifications.tsx";
 import { ActionsSlot, ShellEnd } from "./pages.tsx";
 import { PageBoundary, Switch } from "./parts.tsx";
+import { go } from "./nav.ts";
 import { LakeLive } from "./views/code.tsx";
 import { LakeShell, LensAtLake, useRepos } from "./views/lake.tsx";
 import { lensHint, WorkbenchPage, type RailItem } from "./views/workbench.tsx";
@@ -41,8 +42,13 @@ function useRoute() {
   const [route, setRoute] = useState(read);
   useEffect(() => {
     const on = () => setRoute(read());
+    // popstate too: going between the docs (/docs) and the app (/#/home) changes the path, not only the hash.
     addEventListener("hashchange", on);
-    return () => removeEventListener("hashchange", on);
+    addEventListener("popstate", on);
+    return () => {
+      removeEventListener("hashchange", on);
+      removeEventListener("popstate", on);
+    };
   }, []);
   return route;
 }
@@ -118,20 +124,24 @@ const DevPill = () => (
   </button>
 );
 
-export function App() {
+/** The app. With `docs` (atlas/prd/0003, /docs and below) the docs fill the page's place, in the same top bar and
+ *  rail as every other page (owner, 2026-11-26: the docs had a top bar of their own); no page is current then. */
+export function App({ docs: docsPage }: { docs?: ReactNode } = {}) {
   const route = useRoute();
   const dev = useDevMode();
   const [actions, setActions] = useState<ReactNode>(null);
+  const inDocs = docsPage != null;
   const page = PAGES[route.page] ? route.page : "home";
   useEffect(() => {
-    if (MOVED[route.page]) location.replace(MOVED[route.page]);
-  }, [route.page]);
+    // Under /docs the hash is a heading's anchor (#help, #about), not a page.
+    if (!inDocs && MOVED[route.page]) location.replace(MOVED[route.page]);
+  }, [route.page, inDocs]);
   // The lenses fade on the rail while the lake is empty: there is nothing to look at yet. The list alone says
   // so; reading the whole lake here made every page, the City and Query too, wait behind five repositories'
   // activity, authors and history (2026-11-26, PRD 0002 chunk 69).
   const empty = useRepos().data?.length === 0;
   const params = route.params;
-  const codeRoute = page === "code" ? parseCode(route.rest) : null;
+  const codeRoute = page === "code" && !inDocs ? parseCode(route.rest) : null;
   const notes = useNotifications();
 
   // The rail's badges count the same list the bell shows (notifications.tsx), per page.
@@ -147,24 +157,26 @@ export function App() {
     hint: PAGES[id].hint ?? lensHint(id),
     note: navMark[id]?.title,
     icon: PAGES[id].icon,
-    active: page === id,
+    active: !inDocs && page === id,
     badge: navMark[id]?.badge,
     divider: id === "history",
     dim: empty && LENS_IDS.has(id),
   });
 
   const def = PAGES[page];
-  const fit = typeof def.fit === "function" ? def.fit(params) : def.fit;
+  const fit = inDocs ? "full" : typeof def.fit === "function" ? def.fit(params) : def.fit;
   // The page draws inside a boundary: a page that throws shows its error in place, not a white app. Within a page a new address (not its #L anchor) clears an error, so one in a folder or file does not stay
   // on the next; it does not remount the page (the workbench keeps its time bar playing, its tree and scroll).
-  const content = (
+  const content = inDocs ? (
+    docsPage
+  ) : (
     <PageBoundary key={page} at={route.rest.split("#")[0]}>
       {def.render({ params, rest: route.rest })}
     </PageBoundary>
   );
   const body = fit === "full" ? <div className="h-full">{content}</div> : content;
   // A new page mounts afresh. Add the params that should remount a page here, as eye does.
-  const bodyKey = page;
+  const bodyKey = inDocs ? "docs" : page;
 
   // Help is Settings › About and system (2026-11-24). The bell, the gateway's state and Help sit top right in both modes (owner, 2026-11-23: Developer mode
   // had lost them; eye's Frame actions carried only the page's actions and the switch).
@@ -183,13 +195,24 @@ export function App() {
       <LifeBuoy />
     </a>
   );
-  // The docs (atlas/prd/0003) are their own page at /docs, outside the hash routes.
+  // The docs (atlas/prd/0003) live at /docs, outside the hash routes; a plain click opens them without a reload.
   const docs = (
     <a
       href="/docs"
       aria-label="Docs"
       title="Docs: guides, reference and the API explorer"
-      className="focus-visible:ring-ring/50 text-muted-foreground hover:bg-muted hover:text-foreground grid size-8 place-items-center rounded-lg outline-none transition-colors focus-visible:ring-[3px] [&>svg]:size-4"
+      aria-current={inDocs ? "page" : undefined}
+      onClick={(e) => {
+        if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        go("/docs");
+      }}
+      className={cn(
+        "focus-visible:ring-ring/50 relative grid size-8 place-items-center rounded-lg outline-none transition-colors focus-visible:ring-[3px] [&>svg]:size-4",
+        inDocs
+          ? "bg-muted text-foreground [&>svg]:text-[var(--brand-amber)]"
+          : "text-muted-foreground hover:bg-muted hover:text-foreground",
+      )}
     >
       <BookOpen />
     </a>
@@ -248,10 +271,10 @@ export function App() {
                   <a
                     key={id}
                     href={`#/${id}`}
-                    aria-current={page === id ? "page" : undefined}
+                    aria-current={!inDocs && page === id ? "page" : undefined}
                     className={cn(
                       "focus-visible:ring-ring/50 relative flex h-8 flex-1 shrink-0 items-center justify-center gap-1.5 rounded-lg px-2 text-[13px] font-medium sm:px-3 sm:text-[13.5px] whitespace-nowrap transition-[color,background-color,box-shadow] duration-150 outline-none focus-visible:ring-[3px] sm:flex-none",
-                      page === id
+                      !inDocs && page === id
                         ? "bg-background text-foreground ring-border/60 shadow-xs ring-1"
                         : "text-muted-foreground hover:bg-background/50 hover:text-foreground",
                     )}
@@ -260,7 +283,7 @@ export function App() {
                       aria-hidden
                       className={cn(
                         "contents max-lg:[&>svg]:hidden [&>svg]:size-[15px]",
-                        page === id ? "[&>svg]:text-[var(--brand-amber)]" : "[&>svg]:opacity-70",
+                        !inDocs && page === id ? "[&>svg]:text-[var(--brand-amber)]" : "[&>svg]:opacity-70",
                       )}
                     >
                       {PAGES[id].icon}
@@ -274,7 +297,7 @@ export function App() {
                         {navMark[id].badge}
                       </span>
                     ) : null}
-                    {page === id ? (
+                    {!inDocs && page === id ? (
                       <span
                         aria-hidden
                         className="absolute inset-x-4 -bottom-px h-px rounded-full bg-[var(--brand-amber)] shadow-[0_0_6px_var(--brand-amber)]"
@@ -302,7 +325,7 @@ export function App() {
               }}
             />
           </header>
-          {SIMPLE.includes(page) ? null : (
+          {inDocs || SIMPLE.includes(page) ? null : (
             <p className="text-muted-foreground border-b px-4 py-2 text-[12.5px] sm:px-6">
               {PAGES[page].title} is a Developer page.{" "}
               <button type="button" onClick={() => setDevMode(true)} className="text-foreground underline underline-offset-2">
@@ -311,7 +334,7 @@ export function App() {
               for every page, with the repositories beside them.
             </p>
           )}
-          <main key={bodyKey} className="min-h-0 flex-1 overflow-y-auto">
+          <main key={bodyKey} className={cn("min-h-0 flex-1", inDocs ? "overflow-hidden" : "overflow-y-auto")}>
             {body}
           </main>
         </div>

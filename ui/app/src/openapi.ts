@@ -206,11 +206,53 @@ export function rpcParams(op: Operation, values: Values, body?: unknown): Record
 /** A shell word in single quotes. */
 export const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
-export type Sample = { label: string; lang: string; code: string };
+/** A way in the gateway answers on, as /v1/base/info lists it: "graphql" at "/graphql". */
+export type Surface = { name: string; path: string };
 
-/** The same request as curl, fetch, Go and JSON-RPC. `base` is where the REST routes are
- *  ("http://127.0.0.1:8080", or "https://demo.ahto.dev/api"), `rpc` the JSON-RPC endpoint. */
-export function samples(op: Operation, values: Values, body: unknown, base: string, rpc: string): Sample[] {
+/** `surface` stands for the protocol a Send goes over: the sample tab's own when it has one. */
+export type Sample = { label: string; lang: string; code: string; surface?: "rest" | "jsonrpc" | "graphql" | "ws" | "mqtt" | "mcp" | "grpc" };
+
+/** A JSON value as a GraphQL literal: strings quoted, numbers bare, objects `{k: v}`. Enums are String
+ *  on ahto's schema and int64 kinds are String too (OpenAPI types those as string already). */
+function gqlValue(v: unknown): string {
+  if (v === null || v === undefined) return "null";
+  if (Array.isArray(v)) return `[${v.map(gqlValue).join(", ")}]`;
+  if (typeof v === "object")
+    return `{${Object.entries(v as Record<string, unknown>)
+      .map(([k, x]) => `${k}: ${gqlValue(x)}`)
+      .join(", ")}}`;
+  return typeof v === "string" ? JSON.stringify(v) : String(v);
+}
+
+/** The fields to ask for: every scalar, enum and list of them; an object with fields asked for its own
+ *  (two levels down); a map or a plain message (Struct, Any) is a JSON scalar and asked for bare. */
+function gqlSelection(s: Schema | undefined, depth = 0): string {
+  const out: string[] = [];
+  for (const [k, v] of Object.entries(s?.properties ?? {})) {
+    const t = v.type === "array" ? (v.items ?? {}) : v;
+    if (t.type === "object" && t.properties && Object.keys(t.properties).length) {
+      if (depth >= 2) continue;
+      out.push(`${k} { ${gqlSelection(t, depth + 1) || "__typename"} }`);
+    } else out.push(k);
+  }
+  return out.join(" ");
+}
+
+/** The operation as one GraphQL document (docs/gateway.md, "GraphQL"): a GET rpc is a Query field,
+ *  every other a Mutation field, named by the tool name; its arguments are the request's top-level
+ *  fields; a stream answers what it collected as `{ items truncated reason }`. */
+export function gqlQuery(op: Operation, values: Values, body?: unknown): string {
+  const args = Object.entries(rpcParams(op, values, op.method === "GET" ? undefined : body));
+  const sel = gqlSelection(op.response) || "__typename";
+  const pick = op.stream ? `items { ${sel} } truncated reason` : sel;
+  const call = args.length ? `${op.tool}(${args.map(([k, v]) => `${k}: ${gqlValue(v)}`).join(", ")})` : op.tool;
+  return `${op.method === "GET" ? "query" : "mutation"} { ${call} { ${pick} } }`;
+}
+
+/** The same request as curl, fetch, Go and JSON-RPC, and over every other surface `surfaces` lists
+ *  (GraphQL, WebSocket, MQTT, MCP, gRPC). `base` is where the REST routes are ("http://127.0.0.1:8080",
+ *  or "https://demo.ahto.dev/api"), `rpc` the JSON-RPC endpoint. */
+export function samples(op: Operation, values: Values, body: unknown, base: string, rpc: string, surfaces: Surface[] = []): Sample[] {
   const url = base.replace(/\/$/, "") + buildUrl(op, values);
   const post = op.method !== "GET";
   const json = post ? JSON.stringify(body ?? {}) : "";
@@ -268,12 +310,114 @@ export function samples(op: Operation, values: Values, body: unknown, base: stri
   const call = JSON.stringify({ jsonrpc: "2.0", id: 1, method: op.short, params: rpcParams(op, values, post ? body : undefined) });
   const rpcCode = ["curl", "-H", shq("content-type: application/json"), "-d", shq(call), shq(rpc)].join(" ");
 
-  return [
-    { label: "curl", lang: "sh", code: curl.join(" ") },
-    { label: "fetch", lang: "js", code: fetchCode },
-    { label: "Go", lang: "go", code: goCode },
-    { label: "JSON-RPC", lang: "sh", code: op.stream ? `${rpcCode}\n# JSON-RPC answers a stream as one list, up to protocol.streams.max_items.` : rpcCode },
+  const out: Sample[] = [
+    { label: "curl", lang: "sh", code: curl.join(" "), surface: "rest" },
+    { label: "fetch", lang: "js", code: fetchCode, surface: "rest" },
+    { label: "Go", lang: "go", code: goCode, surface: "rest" },
+    {
+      label: "JSON-RPC",
+      lang: "sh",
+      code: op.stream ? `${rpcCode}\n# JSON-RPC answers a stream as one list, up to protocol.streams.max_items.` : rpcCode,
+      surface: "jsonrpc",
+    },
   ];
+  const root = base.replace(/\/$/, "");
+  const at = (name: string) => surfaces.find((s) => s.name === name)?.path;
+  const ws = (path: string) => root.replace(/^http/, "ws") + path;
+  const params = rpcParams(op, values, post ? body : undefined);
+
+  const gql = at("graphql");
+  if (gql) {
+    const q = JSON.stringify({ query: gqlQuery(op, values, body) });
+    const code = ["curl", "-H", shq("content-type: application/json"), "-d", shq(q), shq(root + gql)].join(" ");
+    out.push({
+      label: "GraphQL",
+      lang: "sh",
+      code: op.stream ? `${code}\n# GraphQL answers a stream with what it collected: items, and whether it stopped early.` : code,
+      surface: "graphql",
+    });
+  }
+  const sock = at("ws");
+  if (sock) {
+    const frame = JSON.stringify({ type: "call", id: "1", rpc: op.short, body: params });
+    out.push({
+      label: "WebSocket",
+      lang: "js",
+      code: [
+        `const ws = new WebSocket(${JSON.stringify(ws(sock))});`,
+        `ws.onopen = () => ws.send(JSON.stringify(${frame}));`,
+        "ws.onmessage = (e) => {",
+        "  const f = JSON.parse(e.data);",
+        `  if (f.type === "data") console.log(f.body); // one answer${op.stream ? ", as it comes" : ""}`,
+        '  else if (f.type === "error") console.error(f.error); // a Problem: code, message, details',
+        '  else if (f.type === "end") ws.close(); // the call is done',
+        "};",
+        `// ${op.stream ? 'Send {type: "cancel", id: "1"} to stop it. ' : ""}One socket runs up to 64 calls at once, each by its id.`,
+      ].join("\n"),
+      surface: "ws",
+    });
+  }
+  const mqtt = at("mqtt");
+  if (mqtt) {
+    const topic = `rpc/${op.short}`;
+    out.push({
+      label: "MQTT",
+      lang: "js",
+      code: [
+        'import mqtt from "mqtt"; // MQTT 3.1.1 or 5 over WebSocket',
+        "",
+        `const client = mqtt.connect(${JSON.stringify(ws(mqtt))});`,
+        'client.on("connect", () => {',
+        `  client.subscribe(${JSON.stringify(topic + "/+")}); // reply${op.stream ? ", end" : ""} and error`,
+        `  client.publish(${JSON.stringify(topic)}, JSON.stringify(${JSON.stringify(params)}));`,
+        "});",
+        'client.on("message", (topic, payload) => console.log(topic, payload.toString()));',
+        "// With MQTT 5 the answer goes to your response topic instead, with a status user property.",
+      ].join("\n"),
+      surface: "mqtt",
+    });
+  }
+  const mcp = at("mcp");
+  if (mcp) {
+    const call = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: op.tool, arguments: params } });
+    out.push({
+      label: "MCP",
+      lang: "sh",
+      code: [
+        ["curl", "-H", shq("content-type: application/json"), "-H", shq("accept: application/json, text/event-stream"), "-d", shq(call), shq(root + mcp)].join(" "),
+        "",
+        "# Or give it to an agent: every rpc is a tool.",
+        `claude mcp add --transport http ahto ${root + mcp}`,
+      ].join("\n"),
+      surface: "mcp",
+    });
+  }
+  // gRPC listens on the gateway's own port, not under a page's /api, and has no reflection: only for a
+  // gateway this sample can reach directly, with the .proto from ahto's proto/ folder.
+  if (at("grpc") !== undefined && op.full && /^https?:\/\/[^/]+$/.test(root)) {
+    const [pkg, method] = [op.full.slice(0, op.full.lastIndexOf(".")), op.full.slice(op.full.lastIndexOf(".") + 1)];
+    const dir = pkg.split(".").slice(0, -1).join("/");
+    const file = op.tag === "function" ? "service.proto" : `${op.tag}.proto`;
+    out.push({
+      label: "gRPC",
+      lang: "sh",
+      code: [
+        "# No reflection: grpcurl reads the service from its .proto.",
+        [
+          "grpcurl",
+          ...(root.startsWith("https") ? [] : ["-plaintext"]),
+          "-import-path proto",
+          `-proto ${dir}/${file}`,
+          "-d",
+          shq(JSON.stringify(params)),
+          root.replace(/^https?:\/\//, ""),
+          `${pkg}/${method}`,
+        ].join(" "),
+      ].join("\n"),
+      surface: "grpc",
+    });
+  }
+  return out;
 }
 
 /** A Go string literal: backquoted when it can be. */

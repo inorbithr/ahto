@@ -560,6 +560,13 @@ export async function stream(spec: StreamSpec, on: (m: unknown) => void, signal?
   return streamSSE(spec, on, signal);
 }
 
+/** One call over the tab's socket only, with no SSE fallback: the API explorer's WebSocket try, where the
+ *  surface is the point. Rejects with "dropped" when the socket will not open. */
+export function overSocket(spec: StreamSpec, on: (m: unknown) => void, signal?: AbortSignal): Promise<void> {
+  if (typeof WebSocket === "undefined") return Promise.reject(dropped());
+  return tabSocket().call(spec, on, signal);
+}
+
 /** One call in a binary `spec.format` (as "arrow"), which only the socket carries: `on` hears its JSON
  *  messages and `bytes` its binary frames, in the order they were sent. Resolves true when the stream ended,
  *  false when the socket could not carry it (it will not open, or dropped the call before its first frame), so
