@@ -94,6 +94,21 @@ func (c *Cache[V]) Del(key string) {
 	}
 }
 
+// Oldest calls fn for each entry from the least recent to the most recent until fn
+// returns false. fn runs with the lock held and must not call the cache. A caller that
+// bounds the cache by something other than the entry count (bytes) uses it to pick what
+// to Del.
+func (c *Cache[V]) Oldest(fn func(key string, val V) bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for el := c.order.Back(); el != nil; el = el.Prev() {
+		it := el.Value.(*item[V])
+		if !fn(it.key, it.val) {
+			return
+		}
+	}
+}
+
 // put is Add with c.mu held.
 func (c *Cache[V]) put(key string, val V) {
 	if el, ok := c.items[key]; ok {

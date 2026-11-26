@@ -6,6 +6,7 @@ package digest
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 )
 
 // Full is the size that keeps every byte of the sum.
@@ -29,3 +30,14 @@ func Hex(size int, parts ...[]byte) string {
 // Tagged is Hex with the "sha256:" prefix, the form the stored checksums, versions and
 // fingerprints carry.
 func Tagged(size int, parts ...[]byte) string { return "sha256:" + Hex(size, parts...) }
+
+// Reader is the full hex sha256 of everything r yields and the byte count, for a body
+// too large to hold in memory.
+func Reader(r io.Reader) (string, int64, error) {
+	h := sha256.New()
+	n, err := io.Copy(h, r)
+	if err != nil {
+		return "", n, err
+	}
+	return hex.EncodeToString(h.Sum(nil)), n, nil
+}

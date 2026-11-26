@@ -1,6 +1,9 @@
 package digest
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestHex(t *testing.T) {
 	const abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
@@ -29,5 +32,12 @@ func TestTagged(t *testing.T) {
 	}
 	if got, want := Tagged(6, []byte("abc")), "sha256:ba7816bf8f01"; got != want {
 		t.Errorf("cut: %s, want %s", got, want)
+	}
+}
+
+func TestReader(t *testing.T) {
+	got, n, err := Reader(strings.NewReader("abc"))
+	if err != nil || n != 3 || got != Hex(Full, []byte("abc")) {
+		t.Errorf("Reader: %s %d %v", got, n, err)
 	}
 }

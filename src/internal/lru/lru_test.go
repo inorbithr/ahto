@@ -114,3 +114,21 @@ func TestConcurrent(t *testing.T) {
 		t.Errorf("after races: items %d, list %d", len(c.items), c.order.Len())
 	}
 }
+
+func TestOldest(t *testing.T) {
+	c := New[int](10)
+	c.Add("a", 1)
+	c.Add("b", 2)
+	c.Add("c", 3)
+	c.Get("a") // a is now the most recent
+	var order string
+	c.Oldest(func(k string, _ int) bool { order += k; return true })
+	if order != "bca" {
+		t.Errorf("order %q, want bca", order)
+	}
+	order = ""
+	c.Oldest(func(k string, _ int) bool { order += k; return false })
+	if order != "b" {
+		t.Errorf("stop after one: %q", order)
+	}
+}
