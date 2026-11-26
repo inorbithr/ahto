@@ -172,7 +172,7 @@ func load(t *testing.T, l *lake.Lake, blob string, src []byte) *parse.Syntax {
 		t.Fatal(err)
 	}
 	defer func() { _ = e.Close() }()
-	syn, err := parse.Load(t.Context(), e, blob, func() ([]byte, error) {
+	syn, err := parse.Load(t.Context(), e, blob, parse.Language, func() ([]byte, error) {
 		if src == nil {
 			return nil, errors.New("read")
 		}

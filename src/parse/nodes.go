@@ -1,9 +1,12 @@
-// Package parse turns the Go blobs of the lake into the parsing tables (symbols, imports,
+// Package parse turns the source blobs of the lake into the parsing tables (symbols, imports,
 // symbol_refs, calls, comments, syntax_nodes and parse_status) and serves the syntax
-// tree of one file (atlas/rfc/0004, Built (Phase 3 for Go)).
+// tree of one file (atlas/rfc/0004, Built (Phase 3 for Go) and Built (Phase 3 for other
+// languages)).
 //
 // Go is parsed with the standard library's go/parser, with object resolution off: the
-// scope pass in golang.go resolves names for symbol_refs and calls.
+// scope pass in golang.go resolves names for symbol_refs and calls. The other languages
+// (Languages) are parsed with their tree-sitter grammars in process (treesitter.go, cgo
+// builds only), with the rules per language in treesitter_lang.go.
 package parse
 
 import (

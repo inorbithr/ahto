@@ -1,0 +1,22 @@
+sym 0 interface Store in=- exported sig=-
+sym 1 interface_method get in=Store exported sig=(key: string): Promise<Value>
+sym 2 field size in=Store exported sig=-
+sym 3 type Value in=- exported sig=-
+sym 4 type Color in=- sig=-
+sym 5 type Base in=- exported sig=-
+sym 6 field cache in=Base sig=-
+sym 7 method get in=Base exported sig=(key: string): Promise<Value>
+sym 8 method load in=Base exported sig=(key: string): Promise<Value>
+sym 9 field size in=Base exported sig=-
+sym 10 function open in=- sig=(p: Pool): Base
+imp ./db#Pool alias=- name=Pool
+call Map qual=- path=- predeclared target=- caller=- args=0
+call load qual=this path=- same_file target=8 caller=7 args=1
+call create qual=- path=- none target=- caller=10 args=1
+ref Value qual=- path=- same_file target=3 in=0
+ref Store qual=- path=- same_file target=0 in=5
+ref Value qual=- path=- same_file target=3 in=5
+ref Value qual=- path=- same_file target=3 in=5
+ref Value qual=- path=- same_file target=3 in=5
+ref Pool qual=- path=./db#Pool import target=- in=10
+ref Base qual=- path=- same_file target=5 in=10

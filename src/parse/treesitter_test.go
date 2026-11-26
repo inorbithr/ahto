@@ -1,0 +1,289 @@
+//go:build cgo
+
+package parse
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/0x19/ahto/src/lake"
+)
+
+// tsBroken is source per tree-sitter language that does not parse.
+var tsBroken = map[string]string{
+	"Rust":       "fn main( { let x = ; }\n",
+	"C":          "int main( { return 0 }\n",
+	"C++":        "class A { int x\n",
+	"JavaScript": "function f( { return 1 }\n",
+	"TypeScript": "function f(a: ): { }\n",
+	"TSX":        "const a = <div>;\n",
+	"Python":     "def f(:\n    pass\n",
+	"Java":       "class A { void f( }\n",
+	"PHP":        "<?php function f( { }\n",
+}
+
+// tsSamples are one small file per tree-sitter language. The rows each gives, one line per
+// row (see summarize), are in testdata/treesitter/<lang>.txt; AHTO_TS_UPDATE=1 rewrites
+// them.
+var tsSamples = []struct{ lang, src string }{
+	{"Rust", `use std::collections::HashMap;
+use crate::db::{self, Pool as P, query::*};
+extern crate serde;
+
+/// A point.
+#[derive(Debug)]
+pub struct Point { pub x: i32, y: i32 }
+
+pub trait Shape {
+    fn area(&self) -> f64;
+    fn name(&self) -> String { String::new() }
+}
+
+impl Shape for Point {
+    fn area(&self) -> f64 { helper(self.x) as f64 }
+}
+
+const MAX: usize = 10;
+
+// helper doubles.
+fn helper(v: i32) -> i32 {
+    let m: HashMap<String, Point> = HashMap::new();
+    println!("{}", v);
+    db::open(v);
+    v * 2
+}
+`},
+	{"C", `#include <stdio.h>
+#include "util/list.h"
+
+#define MAX 10
+#define SQR(x) ((x) * (x))
+
+/* A node. */
+struct node { int value; struct node *next; };
+
+typedef struct { int x; } point;
+
+static int count = 0;
+int area(point *p);
+
+// sum adds.
+int sum(struct node *n) {
+    int s = 0;
+    printf("%d", n->value);
+    return s + area(0) + n->ops->len(n);
+}
+`},
+	{"C++", `#include <vector>
+namespace geo {
+class Shape {
+ public:
+  virtual double area() const = 0;
+  int sides;
+};
+}
+
+/// Area of a circle.
+double geo::Shape::area() const { return std::sqrt(2.0) + helper(); }
+
+template <typename T> T twice(T v) { return v + v; }
+int main() { geo::Shape s; s.area(); return twice<int>(1); }
+`},
+	{"JavaScript", `import React, { useState as useS } from 'react';
+import * as path from "node:path";
+const fs = require('fs');
+export * from './util';
+
+/** Adds. */
+export function add(a, b) { return a + b; }
+
+export const double = (x) => add(x, x);
+
+class Counter extends Base {
+  #count = 0;
+  inc() { this.#count++; fs.readFileSync(path.join('a', 'b')); return new Map(); }
+}
+`},
+	{"TypeScript", `import { Pool } from './db';
+
+export interface Store {
+  get(key: string): Promise<Value>;
+  size: number;
+}
+
+export type Value = string | number;
+
+enum Color { Red, Green }
+
+export abstract class Base implements Store {
+  private cache: Map<string, Value> = new Map();
+  get(key: string): Promise<Value> { return this.load(key); }
+  abstract load(key: string): Promise<Value>;
+  size = 0;
+}
+
+function open(p: Pool): Base { return create(p); }
+`},
+	{"TSX", `import { h } from 'preact';
+export function App(props: Props) { return <div onClick={() => go(props)}>hi</div>; }
+`},
+	{"Python", `"""Module doc."""
+import os, sys as system
+from .db import Pool, query as q
+from typing import *
+
+MAX_SIZE = 10
+counter = 0
+
+# helper doubles.
+def helper(v):
+    return v * 2
+
+class Store(Base):
+    """A store."""
+    limit = 5
+
+    @property
+    def size(self):
+        return len(self.items) + helper(1)
+
+    def _load(self, key):
+        os.path.join(key, "x")
+        return self.size
+`},
+	{"Java", `package demo;
+
+import java.util.List;
+import java.util.*;
+
+/** A store. */
+public class Store implements Saver {
+    public static final int MAX = 10;
+    private List<String> items;
+
+    public Store() { this.items = new ArrayList<>(); }
+
+    public int size() { return items.size() + helper(1); }
+
+    private static int helper(int v) { return Math.abs(v); }
+}
+
+interface Saver {
+    void save(Store s);
+    default int count() { return 0; }
+}
+`},
+	{"PHP", `<?php
+namespace App\Models;
+
+use App\Db\Pool;
+use App\Util\{Str, Arr as A};
+require_once 'vendor/autoload.php';
+
+/** A user. */
+class User extends Model implements HasName {
+    private string $name;
+    const TABLE = 'users';
+
+    public function getName(): string { return Str::upper($this->name); }
+
+    protected function load(Pool $p) { return $p->query(helper(1)); }
+}
+
+interface HasName { public function getName(): string; }
+
+function helper($v) { return new User(); }
+`},
+}
+
+// summarize prints the tables of r, one line per row, the way tsSamples writes them.
+func summarize(r *Result) []string {
+	var out []string
+	ptr := func(p *string) string {
+		if p == nil {
+			return "-"
+		}
+		return *p
+	}
+	idx := func(p *int32) string {
+		if p == nil {
+			return "-"
+		}
+		return fmt.Sprint(*p)
+	}
+	for _, s := range r.Symbols {
+		exp := ""
+		if s.Exported {
+			exp = " exported"
+		}
+		doc := ""
+		if s.Doc != nil {
+			doc = " doc=" + strings.ReplaceAll(*s.Doc, "\n", `\n`)
+		}
+		out = append(out, fmt.Sprintf("sym %d %s %s in=%s%s sig=%s%s", s.Idx, s.Kind, s.Name, ptr(s.Container), exp, ptr(s.Signature), doc))
+	}
+	for _, i := range r.Imports {
+		out = append(out, fmt.Sprintf("imp %s alias=%s name=%s", i.Path, ptr(i.Alias), i.Name))
+	}
+	for _, c := range r.Calls {
+		out = append(out, fmt.Sprintf("call %s qual=%s path=%s %s target=%s caller=%s args=%d", c.Callee, ptr(c.Qualifier), ptr(c.ImportPath), c.Resolution, idx(c.TargetSymbolIdx), idx(c.CallerIdx), c.Args))
+	}
+	for _, f := range r.Refs {
+		out = append(out, fmt.Sprintf("ref %s qual=%s path=%s %s target=%s in=%s", f.Name, ptr(f.Qualifier), ptr(f.ImportPath), f.Resolution, idx(f.TargetSymbolIdx), idx(f.SymbolIdx)))
+	}
+	for _, c := range r.Comments {
+		out = append(out, fmt.Sprintf("comment %s line %d owner=%s", c.Kind, c.StartLine, idx(c.SymbolIdx)))
+	}
+	return out
+}
+
+func TestTreeSitterLanguages(t *testing.T) {
+	for _, s := range tsSamples {
+		t.Run(s.lang, func(t *testing.T) {
+			if !Parses(s.lang) {
+				t.Fatalf("%s is not parsed", s.lang)
+			}
+			r := Parse(s.lang, []byte(s.src), Options{Nodes: true, Tables: true})
+			if r.Status != lake.ParseOK {
+				t.Fatalf("status %s: %s", r.Status, r.Error)
+			}
+			if len(r.Nodes) == 0 || r.Nodes[0].Start != 0 || int(r.Nodes[0].End) != len(s.src) {
+				t.Fatalf("root node %+v", r.Nodes[:min(1, len(r.Nodes))])
+			}
+			if r.Errors != 0 || len(r.Symbols) == 0 || len(r.Imports) == 0 || len(r.Calls) == 0 {
+				t.Errorf("errors %d, %d symbols, %d imports, %d calls", r.Errors, len(r.Symbols), len(r.Imports), len(r.Calls))
+			}
+			got := strings.Join(summarize(r), "\n") + "\n"
+			golden := filepath.Join("testdata", "treesitter", strings.ReplaceAll(strings.ToLower(s.lang), "+", "p")+".txt")
+			if os.Getenv("AHTO_TS_UPDATE") != "" {
+				if err := os.MkdirAll(filepath.Dir(golden), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(golden, []byte(got), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want, err := os.ReadFile(golden)
+			if err != nil {
+				t.Fatalf("%v (AHTO_TS_UPDATE=1 writes it)", err)
+			}
+			if got != string(want) {
+				t.Errorf("rows differ from %s\ngot:\n%s\nwant:\n%s", golden, got, want)
+			}
+
+			bad := Parse(s.lang, []byte(tsBroken[s.lang]), Options{Nodes: true, Tables: true})
+			if bad.Status != lake.ParseSyntaxError || bad.Errors == 0 || bad.Error == "" {
+				t.Errorf("broken source: status %s, %d errors, %q", bad.Status, bad.Errors, bad.Error)
+			}
+		})
+	}
+	if ParserOf("Rust") == "" || !strings.Contains(ParserOf("Rust"), "tree-sitter-rust") {
+		t.Errorf("parser of Rust is %q", ParserOf("Rust"))
+	}
+	if LanguageOf("a/b.HPP") != "C++" || LanguageOf("x.tsx") != "TSX" || LanguageOf("x.md") != "" {
+		t.Error("LanguageOf maps extensions wrong")
+	}
+}

@@ -1,0 +1,18 @@
+sym 0 type User in=- exported sig=- doc=A user.
+sym 1 field name in=User sig=-
+sym 2 constant TABLE in=User exported sig=-
+sym 3 method getName in=User exported sig=(): string
+sym 4 method load in=User sig=(Pool $p)
+sym 5 interface HasName in=- exported sig=-
+sym 6 interface_method getName in=HasName exported sig=(): string
+sym 7 function helper in=- exported sig=($v)
+imp App\Db\Pool alias=- name=Pool
+imp App\Util\Str alias=- name=Str
+imp App\Util\Arr alias=A name=A
+imp vendor/autoload.php alias=- name=autoload
+call upper qual=Str path=App\Util\Str import target=- caller=3 args=1
+call query qual=$p path=- none target=- caller=4 args=1
+call helper qual=- path=- same_file target=7 caller=4 args=1
+call User qual=- path=- same_file target=0 caller=7 args=0
+ref Pool qual=- path=App\Db\Pool import target=- in=0
+comment block line 8 owner=0

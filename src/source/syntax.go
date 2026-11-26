@@ -2,6 +2,7 @@ package source
 
 import (
 	"context"
+	"strings"
 	"unicode/utf8"
 
 	"google.golang.org/grpc/codes"
@@ -30,19 +31,20 @@ func (s *Server) GetSyntax(ctx context.Context, req *sourcev1.GetSyntaxRequest) 
 		if o.Kind != "file" && o.Kind != "exec" {
 			return nil, status.Errorf(codes.InvalidArgument, "%s at %s is a %s, not a file", o.Path, commit, o.Kind)
 		}
-		if !parse.Supported(o.Path) {
-			return nil, status.Errorf(codes.FailedPrecondition, "%s is not a Go file; ahto parses Go only", o.Path)
+		lang := parse.LanguageOf(o.Path)
+		if lang == "" {
+			return nil, status.Errorf(codes.FailedPrecondition, "%s is not in a language ahto parses (%s)", o.Path, strings.Join(parse.Languages(), ", "))
 		}
-		key := "GetSyntax\x00blob\x00" + o.OID
+		key := "GetSyntax\x00blob\x00" + lang + "\x00" + o.OID
 		tree, ok := st.cache.get(key)
 		if !ok {
-			syn, err := parse.Load(ctx, st.engine, o.OID, func() ([]byte, error) {
+			syn, err := parse.Load(ctx, st.engine, o.OID, lang, func() ([]byte, error) {
 				return s.blob(ctx, r.Row.RepoID, git.OID(o.OID))
 			})
 			if err != nil {
 				return nil, err
 			}
-			tree = syntaxTree(o.OID, syn)
+			tree = syntaxTree(o.OID, lang, syn)
 			st.cache.add(key, tree)
 		}
 		t := tree.(*sourcev1.GetSyntaxResponse)
@@ -54,9 +56,9 @@ func (s *Server) GetSyntax(ctx context.Context, req *sourcev1.GetSyntaxRequest) 
 }
 
 // syntaxTree is the answer of GetSyntax for blob without its commit and path.
-func syntaxTree(blob string, syn *parse.Syntax) *sourcev1.GetSyntaxResponse {
+func syntaxTree(blob, lang string, syn *parse.Syntax) *sourcev1.GetSyntaxResponse {
 	out := &sourcev1.GetSyntaxResponse{
-		Blob: blob, Language: parse.Language, Parser: syn.Parser, Status: syn.Status, Error: syn.Error,
+		Blob: blob, Language: lang, Parser: syn.Parser, Status: syn.Status, Error: syn.Error,
 		Stored: syn.Stored, Nodes: make([]*sourcev1.SyntaxNode, len(syn.Nodes)),
 	}
 	for i, n := range syn.Nodes {

@@ -1,0 +1,15 @@
+sym 0 function add in=- exported sig=(a, b) doc=Adds.
+sym 1 function double in=- exported sig=(x)
+sym 2 type Counter in=- sig=-
+sym 3 field #count in=Counter sig=-
+sym 4 method inc in=Counter exported sig=()
+imp react alias=- name=React
+imp react#useState alias=useS name=useS
+imp node:path alias=path name=path
+imp fs alias=- name=fs
+imp ./util alias=- name=*
+call add qual=- path=- same_file target=0 caller=1 args=2
+call readFileSync qual=fs path=fs import target=- caller=4 args=1
+call join qual=path path=node:path import target=- caller=4 args=2
+call Map qual=- path=- predeclared target=- caller=4 args=0
+comment block line 6 owner=0

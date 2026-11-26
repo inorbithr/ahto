@@ -125,10 +125,11 @@ func inspectAST(ctx context.Context, cmd *ucli.Command, arg string) error {
 	if o.Kind != "file" && o.Kind != "exec" {
 		return fmt.Errorf("%s at %s is a %s, not a file", o.Path, o.Commit, o.Kind)
 	}
-	if !parse.Supported(o.Path) {
-		return fmt.Errorf("%s is not a Go file; ahto parses Go only", o.Path)
+	lang := parse.LanguageOf(o.Path)
+	if lang == "" {
+		return fmt.Errorf("%s is not in a language ahto parses (%s)", o.Path, strings.Join(parse.Languages(), ", "))
 	}
-	syn, err := parse.Load(ctx, s.engine, o.OID, func() ([]byte, error) { return s.blob(ctx, o.OID) })
+	syn, err := parse.Load(ctx, s.engine, o.OID, lang, func() ([]byte, error) { return s.blob(ctx, o.OID) })
 	if err != nil {
 		return err
 	}

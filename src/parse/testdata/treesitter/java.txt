@@ -1,0 +1,21 @@
+sym 0 type Store in=- exported sig=- doc=A store.
+sym 1 constant MAX in=Store exported sig=-
+sym 2 field items in=Store sig=-
+sym 3 method Store in=Store exported sig=()
+sym 4 method size in=Store exported sig=()
+sym 5 method helper in=Store sig=(int v)
+sym 6 interface Saver in=- sig=-
+sym 7 interface_method save in=Saver exported sig=(Store s)
+sym 8 method count in=Saver exported sig=()
+imp java.util.List alias=- name=List
+imp java.util.* alias=- name=*
+call ArrayList qual=- path=- none target=- caller=3 args=0
+call size qual=items path=- none target=- caller=4 args=0
+call helper qual=- path=- same_file target=5 caller=4 args=1
+call abs qual=Math path=- none target=- caller=5 args=1
+ref Saver qual=- path=- same_file target=6 in=0
+ref List qual=- path=java.util.List import target=- in=0
+ref String qual=- path=- none target=- in=0
+ref ArrayList qual=- path=- none target=- in=0
+ref Store qual=- path=- same_file target=0 in=6
+comment block line 6 owner=0

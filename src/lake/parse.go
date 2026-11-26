@@ -1,7 +1,7 @@
 package lake
 
-// The parsing tables (atlas/rfc/0004, Analysis tables and Built (Phase 3 for Go)). ahto
-// parse fills them from the Go blobs of the lake, once per distinct blob: every row is
+// The parsing tables (atlas/rfc/0004, Analysis tables and Built (Phase 3 for Go and for
+// other languages)). ahto parse fills them from the source blobs of the lake, once per distinct blob: every row is
 // keyed by blob_oid, whatever path or commit holds the blob. Spans are byte offsets into
 // the blob plus 1-based lines.
 
@@ -30,9 +30,9 @@ const (
 type ParseStatusRow struct {
 	BlobOID    string  `parquet:"blob_oid" doc:"the blob"`
 	Language   string  `parquet:"language" doc:"the language it was parsed as, Go"`
-	Parser     string  `parquet:"parser" doc:"the parser and ahto's extraction version, such as go/parser go1.27.4 v1"`
+	Parser     string  `parquet:"parser" doc:"the parser and ahto's extraction version, such as go/parser go1.27.4 v1 or tree-sitter v0.25.0 tree-sitter-rust v0.24.2 v1"`
 	Status     string  `parquet:"status,dict" doc:"ok, syntax_error, skipped_size or skipped_generated"`
-	Errors     int32   `parquet:"errors" doc:"syntax errors go/parser reported; the rows hold what it recovered"`
+	Errors     int32   `parquet:"errors" doc:"syntax errors the parser reported; the rows hold what it recovered"`
 	Error      *string `parquet:"error,optional" doc:"the first syntax error, else NULL"`
 	Bytes      int64   `parquet:"bytes" doc:"the blob's size"`
 	Nodes      int64   `parquet:"nodes" doc:"syntax nodes in the tree, 0 when skipped"`
@@ -47,13 +47,13 @@ type SymbolRow struct {
 	Idx           int32   `parquet:"idx,delta" doc:"the symbol's order in the file, from 0"`
 	Kind          string  `parquet:"kind,dict" doc:"function, method, type, interface, struct, constant, variable, field or interface_method"`
 	Name          string  `parquet:"name,dict" doc:"the declared name"`
-	Container     *string `parquet:"container,optional,dict" doc:"the receiver type of a method, the type of a field, else NULL"`
+	Container     *string `parquet:"container,optional,dict" doc:"the receiver type or class of a method, the type of a field, else NULL"`
 	StartByte     int32   `parquet:"start_byte,delta" doc:"start of the declaration, doc comment included"`
 	EndByte       int32   `parquet:"end_byte,delta" doc:"end of the declaration"`
 	StartLine     int32   `parquet:"start_line,delta" doc:"line of start_byte"`
 	EndLine       int32   `parquet:"end_line,delta" doc:"line of end_byte"`
 	NameStartByte int32   `parquet:"name_start_byte,delta" doc:"start of the name"`
-	Exported      bool    `parquet:"exported" doc:"the name starts with an upper-case letter"`
+	Exported      bool    `parquet:"exported" doc:"visible outside its file or package: Go upper-case, pub, export, public, not static or underscored, by language"`
 	Signature     *string `parquet:"signature,optional,dict" doc:"the parameters and results of a function or method as written, whitespace collapsed"`
 	BodyHash      *string `parquet:"body_hash,optional,dict" doc:"FNV-1a 64 of the body (function body, type, or values) with whitespace runs collapsed, hex"`
 	Doc           *string `parquet:"doc,optional,dict" doc:"the doc comment text, else NULL"`

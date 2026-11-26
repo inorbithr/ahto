@@ -308,7 +308,7 @@ proposed.
 | Seen index | proposed | `src/lake/seen.go`, Phase 1 |
 | Object tables (commits, trees, blobs, tags, ...) | proposed | Phase 1 |
 | changes, file_versions, languages, blob_contents, submodules | proposed | Phase 2 |
-| Parsing tables | built for Go, 2026-11-23 | `src/parse`, go/parser; other languages proposed |
+| Parsing tables | built for Go 2026-11-23; Rust, C, C++, PHP, JavaScript, TypeScript, TSX, Python, Java 2026-11-26 | `src/parse`: go/parser for Go, in-process tree-sitter (cgo) for the others; blockchain languages in progress |
 | change_renames, history rewrite handling at scale | proposed | Phase 4 |
 | symbol_lineage, call candidates view, SourceService | proposed | Phase 5 |
 | Protocol gateway, `protocol.Local` in-process services | existing | `src/protocol/registry.go`, reused in Phase 5 |
@@ -2503,6 +2503,85 @@ Tests (one group, `go test ./src/parse/ ./cli/`):
   <id> --lock-timeout 5s` keeps parse_status and empties syntax_nodes; a crawl with
   `lake.parse.enabled: false` parses nothing.
 
+### Built (Phase 3 for other languages, 2026-11-26)
+
+**Asked (owner, 2026-11-26).** The site's "Stored per language" table said "Not yet" for
+Rust, C/C++, PHP and JavaScript. The owner wants full parsing for them, not a placeholder.
+The first batch: Rust, C, C++, PHP, JavaScript, TypeScript, TSX, Python and Java.
+
+**Found (Go proxy and module source, 2026-11-26).**
+
+- `github.com/tree-sitter/go-tree-sitter` is at v0.25.0. That answers the open question of
+  decision 9: it loads the current grammars (ABI 14 and 15), and every grammar of the batch
+  publishes a Go binding under `bindings/go` in its own module. The versions taken are c
+  v0.24.2, cpp v0.23.4, java v0.23.5, javascript v0.25.0, php v0.25.2, python v0.25.0,
+  rust v0.24.2 and typescript v0.23.2, each the newest on the proxy.
+- The binding is cgo only. ahto's release binary is already cgo (DuckDB), but
+  `CGO_ENABLED=0 go build ./entrypoint` must keep working.
+- The grammars ship `tags.scm` queries. They cover definitions and calls, but not imports,
+  signatures, doc comments or refs in the shape of the existing tables.
+- The parsing tables and the parse run assumed Go in three places: the candidates query
+  (`language = 'Go'`, `.go` paths), the parser string, and `parse.Load` for the code view.
+
+**Decided.**
+
+- **Go node rules instead of `tags.scm`.** One extractor walks the tree and fills the same
+  six tables as Go: symbols, imports, calls, refs, comments and syntax nodes. Each language
+  adds a visit function of node rules (`src/parse/treesitter_lang.go`). This is a deviation
+  from decision 9, which named `tags.scm`. The queries give no imports, signatures or doc
+  ownership, and a second extraction path would duplicate the Go one.
+- **In-process, behind a build tag.** `treesitter.go` is `//go:build cgo`, and
+  `treesitter_off.go` is the stub. A build without cgo parses Go only and says so through
+  `Languages()`. No parse worker child process yet, which is also a deviation from the
+  Phase 3 plan. Each grammar keeps a pool of parsers, and every parse is bounded by the
+  existing `max_bytes` setting.
+- **One dispatch.** `Parse(lang, src, o)`, `ParserOf`, `LanguageOf`, `Parses`, `Languages()`
+  and `Extensions()` in `src/parse/languages.go` are the only entry points. `run.go`,
+  `cli/parse.go`, `source/syntax.go` (GetSyntax) and `parse.Load` call them. There is no
+  per-language branch outside `src/parse`.
+- **Language names are go-enry's** (`file_versions.language`). A blob go-enry did not label
+  but whose `tree_files` path has a known extension is a candidate too, by extension.
+- **The parser string names the grammar and its version** from the build info, for example
+  `tree-sitter v0.25.0 tree-sitter-rust v0.24.2 v1`. The trailing extraction version stays
+  `parse.Version`, so a grammar upgrade alone does not reparse; bumping `Version` does.
+- **syntax_nodes.kind** holds the grammar's node kind for these languages (such as
+  `function_item`), and `name` holds identifiers and literals. Error and missing nodes count
+  in `parse_status.errors`, and the status is `syntax_error` when there is at least one.
+
+**Built.**
+
+- `src/parse/languages.go`, `treesitter.go` (grammar loading, the parser pool, the tree
+  copy, the extractor helpers and doc comment ownership), `treesitter_lang.go` (the visits
+  for Rust, C and C++, PHP, JavaScript, TypeScript and TSX, Python and Java) and
+  `treesitter_off.go`.
+- `run.go` builds the candidates query from `Languages()` and `Extensions()`, and carries
+  each blob's language to the worker. The `parse_status` row gets the blob's language and
+  `ParserOf(lang)`.
+- `cli/parse.go` and `src/source/syntax.go` take any parsed language. The GetSyntax cache
+  key includes the language.
+- Fixed while testing: a line comment's trailing newline counted as the gap to the next
+  declaration, so a Rust `///` doc before `#[derive]` was lost; CommonJS
+  `const x = require('y')` gave both an import and a constant symbol, and now gives only
+  the import.
+
+**Proof (2026-11-26).**
+
+- `TestTreeSitterLanguages` (`src/parse/treesitter_test.go`, cgo only): one sample per
+  language. For each sample it checks that the language parses, that the status is ok, that
+  the root node spans the file, that there are no errors, and that symbols, imports and
+  calls are not empty. The rows match a golden file in `testdata/treesitter/`, which
+  `AHTO_TS_UPDATE=1` rewrites. A broken source per language gives `syntax_error` with an
+  error text. It also checks `ParserOf` and `LanguageOf`.
+- `mise run ci` exit 0 (fmt, lint, vet, tests and the build, with and without cgo).
+
+**Not built.**
+
+- Known gaps in the rows: JavaScript `extends Base` and PHP base clauses give no ref. A PHP
+  parameter type ref is owned by the class, not the method. Python gives no refs.
+- No parse worker child process, and no grammar crash isolation. A C crash in a grammar
+  takes the parse run down.
+- The `index`, `code` and `search` commands; symbol lineage (Phase 5).
+
 ### Built (live crawl progress, 2026-11-24)
 
 **Asked (owner, 2026-11-24).** A crawl of a large repository with `--all-branches` printed
@@ -2722,7 +2801,9 @@ Planning, before the build:
 
 ## Not built
 
-- Phase 3 after Go (2026-11-23): other languages (tree-sitter, decision 9); the `index`,
+- Phase 3 after Go (2026-11-23): other languages (tree-sitter, decision 9; the first batch
+  of nine was built on 2026-11-26, see
+  [Built: Phase 3 for other languages](#built-phase-3-for-other-languages-2026-11-26)); the `index`,
   `code` and `search` commands; the check against `go doc`; symbol lineage (Phase 5). The
   parse stage of golang/go peaks at 4.7 GB RSS. `lake.MirrorDir` gives a relative path for
   a relative `lake.dir`. `head_files` takes a repository id; a name returns no rows without

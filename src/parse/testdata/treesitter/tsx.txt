@@ -1,0 +1,4 @@
+sym 0 function App in=- exported sig=(props: Props)
+imp preact#h alias=- name=h
+call go qual=- path=- none target=- caller=0 args=1
+ref Props qual=- path=- none target=- in=0

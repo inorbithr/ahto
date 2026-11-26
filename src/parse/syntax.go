@@ -3,13 +3,12 @@ package parse
 import (
 	"context"
 	"fmt"
-	"path"
 
 	"github.com/0x19/ahto/src/lake"
 	"github.com/0x19/ahto/src/query"
 )
 
-// Syntax is the syntax tree of one Go blob.
+// Syntax is the syntax tree of one blob.
 type Syntax struct {
 	Nodes  []Node
 	Status string // lake.ParseOK or lake.ParseSyntaxError
@@ -20,8 +19,8 @@ type Syntax struct {
 }
 
 // Load is the syntax tree of blob: from syntax_tree when the lake holds its nodes, else
-// parsed from the bytes read gives.
-func Load(ctx context.Context, e *query.Engine, blob string, read func() ([]byte, error)) (*Syntax, error) {
+// parsed as lang from the bytes read gives.
+func Load(ctx context.Context, e *query.Engine, blob, lang string, read func() ([]byte, error)) (*Syntax, error) {
 	st, err := e.SQL(ctx, `SELECT status, error, parser FROM parse_status
 WHERE blob_oid = ? AND status IN ('ok', 'syntax_error') AND nodes > 0 LIMIT 1`, blob)
 	if err != nil {
@@ -61,13 +60,12 @@ FROM syntax_tree WHERE blob_oid = ? ORDER BY node_idx`, blob)
 	if err != nil {
 		return nil, err
 	}
-	r := Go(src, Options{Nodes: true})
-	return &Syntax{Nodes: r.Nodes, Status: r.Status, Error: r.Error, Parser: Parser}, nil
+	r := Parse(lang, src, Options{Nodes: true})
+	if r == nil {
+		return nil, fmt.Errorf("parse: %s is not a language this build parses", lang)
+	}
+	return &Syntax{Nodes: r.Nodes, Status: r.Status, Error: r.Error, Parser: ParserOf(lang)}, nil
 }
 
 // Parsed is whether status is of a blob that was parsed, not skipped.
 func Parsed(status string) bool { return status == lake.ParseOK || status == lake.ParseSyntaxError }
-
-// Supported is whether ahto parses the file at path p: a Go file, by its extension, so
-// the answer does not wait for the derive stage's language column.
-func Supported(p string) bool { return path.Ext(p) == ".go" }

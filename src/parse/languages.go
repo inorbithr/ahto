@@ -1,0 +1,74 @@
+package parse
+
+import (
+	"path"
+	"slices"
+	"strings"
+)
+
+// extensions maps a file extension to the go-enry name of its language, as
+// file_versions.language holds it, for the languages ahto parses.
+var extensions = map[string]string{
+	".go": "Go",
+	".rs": "Rust",
+	".c":  "C", ".h": "C",
+	".cc": "C++", ".cpp": "C++", ".cxx": "C++", ".c++": "C++", ".hh": "C++", ".hpp": "C++", ".hxx": "C++", ".h++": "C++",
+	".php": "PHP",
+	".js":  "JavaScript", ".mjs": "JavaScript", ".cjs": "JavaScript", ".jsx": "JavaScript",
+	".ts": "TypeScript", ".mts": "TypeScript", ".cts": "TypeScript",
+	".tsx": "TSX",
+	".py":  "Python", ".pyi": "Python",
+	".java": "Java",
+}
+
+// LanguageOf is the language ahto parses the file at p as, by its extension, or "" when it
+// parses none. A build without cgo parses Go only.
+func LanguageOf(p string) string {
+	lang := extensions[strings.ToLower(path.Ext(p))]
+	if !Parses(lang) {
+		return ""
+	}
+	return lang
+}
+
+// Supported is whether ahto parses the file at path p.
+func Supported(p string) bool { return LanguageOf(p) != "" }
+
+// Parses is whether this build parses lang, a go-enry language name.
+func Parses(lang string) bool { return lang == Language || slices.Contains(treeSitterLanguages, lang) }
+
+// Languages are the languages this build parses, Go first.
+func Languages() []string { return append([]string{Language}, treeSitterLanguages...) }
+
+// Extensions are the file extensions of the languages this build parses, sorted.
+func Extensions() []string {
+	var out []string
+	for ext, lang := range extensions {
+		if Parses(lang) {
+			out = append(out, ext)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// ParserOf names the parser of lang and the extraction version, as parse_status.parser
+// holds it; "" for a language this build does not parse.
+func ParserOf(lang string) string {
+	if lang == Language {
+		return Parser
+	}
+	return treeSitterParser(lang)
+}
+
+// Parse parses src as lang. Go goes through go/parser, the other languages through their
+// tree-sitter grammar. A language this build does not parse gives nil.
+func Parse(lang string, src []byte, o Options) *Result {
+	if lang == Language {
+		return Go(src, o)
+	}
+	if !Parses(lang) {
+		return nil
+	}
+	return treeSitter(lang, src, o)
+}

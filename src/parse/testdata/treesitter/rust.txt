@@ -1,0 +1,27 @@
+sym 0 struct Point in=- exported sig=- doc=A point.
+sym 1 field x in=Point exported sig=-
+sym 2 field y in=Point sig=-
+sym 3 interface Shape in=- exported sig=-
+sym 4 interface_method area in=Shape exported sig=(&self) -> f64
+sym 5 method name in=Shape exported sig=(&self) -> String
+sym 6 method area in=Point sig=(&self) -> f64
+sym 7 constant MAX in=- sig=-
+sym 8 function helper in=- sig=(v: i32) -> i32 doc=helper doubles.
+imp std::collections::HashMap alias=- name=HashMap
+imp crate::db alias=- name=db
+imp crate::db::Pool alias=P name=P
+imp crate::db::query alias=- name=*
+imp serde alias=- name=serde
+call new qual=String path=- none target=- caller=5 args=0
+call helper qual=- path=- same_file target=8 caller=6 args=1
+call new qual=HashMap path=std::collections::HashMap import target=- caller=8 args=0
+call println qual=- path=- predeclared target=- caller=8 args=0
+call open qual=db path=crate::db import target=- caller=8 args=1
+ref String qual=- path=- none target=- in=3
+ref Shape qual=- path=- same_file target=3 in=-
+ref Point qual=- path=- same_file target=0 in=-
+ref HashMap qual=- path=std::collections::HashMap import target=- in=8
+ref String qual=- path=- none target=- in=8
+ref Point qual=- path=- same_file target=0 in=8
+comment line line 5 owner=0
+comment line line 20 owner=8

@@ -1,0 +1,1037 @@
+//go:build cgo
+
+package parse
+
+import (
+	"path"
+	"strings"
+	"unicode"
+	"unsafe"
+
+	tsc "github.com/tree-sitter/tree-sitter-c/bindings/go"
+	tscpp "github.com/tree-sitter/tree-sitter-cpp/bindings/go"
+	tsjava "github.com/tree-sitter/tree-sitter-java/bindings/go"
+	tsjs "github.com/tree-sitter/tree-sitter-javascript/bindings/go"
+	tsphp "github.com/tree-sitter/tree-sitter-php/bindings/go"
+	tspy "github.com/tree-sitter/tree-sitter-python/bindings/go"
+	tsrust "github.com/tree-sitter/tree-sitter-rust/bindings/go"
+	tsts "github.com/tree-sitter/tree-sitter-typescript/bindings/go"
+)
+
+type grammarSpec struct {
+	name   string
+	module string
+	ptr    unsafe.Pointer
+	visit  func(t *tsx, n *tsn, c tctx) (tctx, bool)
+}
+
+func grammarSpecs() []grammarSpec {
+	return []grammarSpec{
+		{"Rust", "tree-sitter-rust", tsrust.Language(), rustVisit},
+		{"C", "tree-sitter-c", tsc.Language(), cVisit},
+		{"C++", "tree-sitter-cpp", tscpp.Language(), cVisit},
+		{"PHP", "tree-sitter-php", tsphp.LanguagePHP(), phpVisit},
+		{"JavaScript", "tree-sitter-javascript", tsjs.Language(), jsVisit},
+		{"TypeScript", "tree-sitter-typescript", tsts.LanguageTypescript(), jsVisit},
+		{"TSX", "tree-sitter-typescript", tsts.LanguageTSX(), jsVisit},
+		{"Python", "tree-sitter-python", tspy.Language(), pyVisit},
+		{"Java", "tree-sitter-java", tsjava.Language(), javaVisit},
+	}
+}
+
+// member is the context inside a type's body.
+func member(c tctx, idx int32, name string, iface bool) tctx {
+	c = enter(c, idx, false)
+	c.container, c.class, c.iface = name, true, iface
+	return c
+}
+
+// inFn is the context inside a function: nested functions are not symbols, and the calls
+// are the function's.
+func inFn(c tctx, idx int32) tctx {
+	c = enter(c, idx, true)
+	c.class, c.iface = false, false
+	return c
+}
+
+// memberContainer is the container a symbol of kind gets in c.
+func memberContainer(c tctx) string {
+	if c.class || c.iface {
+		return c.container
+	}
+	return ""
+}
+
+func lastSegment(s string, seps ...string) string {
+	for _, sep := range seps {
+		if i := strings.LastIndex(s, sep); i >= 0 {
+			s = s[i+len(sep):]
+		}
+	}
+	return s
+}
+
+func unquote(s string) string { return strings.Trim(s, "'\"`<> \t") }
+
+// baseName is the last element of an import path without its extension.
+func baseName(p string) string {
+	b := path.Base(strings.ReplaceAll(p, "\\", "/"))
+	return strings.TrimSuffix(b, path.Ext(b))
+}
+
+func argCount(n *tsn) int32 { return n.namedKids() }
+
+// typeRef adds the reference of a type name leaf n, named through the scope of its
+// parent when it is the name part of a qualified type.
+func (t *tsx) typeRef(n *tsn, c tctx) {
+	if n.field == "name" && n.parent != nil {
+		switch n.parent.kind {
+		case "scoped_type_identifier", "nested_type_identifier", "qualified_identifier":
+			qual := n.parent.f("path")
+			if qual == nil {
+				qual = n.parent.f("module")
+			}
+			if qual == nil {
+				qual = n.parent.f("scope")
+			}
+			t.ref(n, t.text(n), t.text(qual), c)
+		}
+		return
+	}
+	qual := ""
+	if p := n.parent; p != nil && p.kind == "scoped_type_identifier" && n.field == "" {
+		// Java writes a.B without fields: the scope is the first named child.
+		if first := firstNamed(p); first != nil && first != n {
+			qual = t.text(first)
+		}
+	}
+	t.ref(n, t.text(n), qual, c)
+}
+
+// ---- Rust ----
+
+func rustVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
+	switch n.kind {
+	case "function_item", "function_signature_item":
+		if c.fn >= 0 {
+			return c, true
+		}
+		kind := "function"
+		switch {
+		case c.iface && n.kind == "function_signature_item":
+			kind = "interface_method"
+		case c.class || c.iface:
+			kind = "method"
+		}
+		exported := n.kid("visibility_modifier") != nil || c.iface
+		idx := t.sym(kind, n.f("name"), n, memberContainer(c), exported, n.f("parameters"), n.f("return_type"), n.f("body"))
+		return inFn(c, idx), true
+	case "impl_item":
+		ty := n.f("type")
+		name := ty
+		for name != nil && (name.kind == "generic_type" || name.kind == "scoped_type_identifier") {
+			if name.kind == "generic_type" {
+				name = name.f("type")
+			} else {
+				name = name.f("name")
+			}
+		}
+		c2 := c
+		c2.container, c2.class, c2.iface = t.text(name), true, false
+		return c2, true
+	case "trait_item":
+		idx := t.sym("interface", n.f("name"), n, "", n.kid("visibility_modifier") != nil, nil, nil, n.f("body"))
+		return member(c, idx, t.text(n.f("name")), true), true
+	case "struct_item", "union_item":
+		idx := t.sym("struct", n.f("name"), n, "", n.kid("visibility_modifier") != nil, nil, nil, n.f("body"))
+		return member(c, idx, t.text(n.f("name")), false), true
+	case "enum_item":
+		idx := t.sym("type", n.f("name"), n, "", n.kid("visibility_modifier") != nil, nil, nil, n.f("body"))
+		return enter(c, idx, false), true
+	case "type_item":
+		if c.fn >= 0 {
+			return c, true
+		}
+		idx := t.sym("type", n.f("name"), n, memberContainer(c), n.kid("visibility_modifier") != nil || c.iface, nil, nil, n.f("type"))
+		return enter(c, idx, false), true
+	case "const_item", "static_item":
+		if c.fn >= 0 {
+			return c, true
+		}
+		kind := "constant"
+		if n.kind == "static_item" {
+			kind = "variable"
+		}
+		idx := t.sym(kind, n.f("name"), n, memberContainer(c), n.kid("visibility_modifier") != nil || c.iface, nil, nil, n.f("value"))
+		return enter(c, idx, false), true
+	case "field_declaration":
+		if c.class {
+			t.sym("field", n.f("name"), n, c.container, n.kid("visibility_modifier") != nil, nil, nil, n.f("type"))
+		}
+		return c, true
+	case "use_declaration":
+		t.rustUse(n.f("argument"), "")
+		return c, false
+	case "extern_crate_declaration":
+		name := t.text(n.f("name"))
+		alias := t.text(n.f("alias"))
+		bind := name
+		if alias != "" {
+			bind = alias
+		}
+		t.imp(n, name, alias, bind)
+		return c, false
+	case "call_expression":
+		fn := n.f("function")
+		if fn != nil && fn.kind == "generic_function" {
+			fn = fn.f("function")
+		}
+		callee, qual := "", ""
+		switch {
+		case fn == nil:
+		case fn.kind == "identifier":
+			callee = t.text(fn)
+		case fn.kind == "field_expression":
+			callee, qual = t.text(fn.f("field")), t.text(fn.f("value"))
+		case fn.kind == "scoped_identifier":
+			callee, qual = t.text(fn.f("name")), t.text(fn.f("path"))
+		}
+		t.call(n, callee, qual, argCount(n.f("arguments")), c)
+		return c, true
+	case "macro_invocation":
+		m := n.f("macro")
+		if m != nil && m.kind == "scoped_identifier" {
+			t.call(n, t.text(m.f("name")), t.text(m.f("path")), 0, c)
+		} else {
+			t.call(n, t.text(m), "", 0, c)
+		}
+		return c, true
+	case "type_identifier":
+		if n.field != "name" || n.parent.kind == "scoped_type_identifier" {
+			t.typeRef(n, c)
+		}
+		return c, false
+	}
+	return c, true
+}
+
+// rustUse adds the imports of one use tree under prefix.
+func (t *tsx) rustUse(n *tsn, prefix string) {
+	if n == nil {
+		return
+	}
+	join := func(s string) string {
+		switch {
+		case prefix == "":
+			return s
+		case s == "":
+			return prefix
+		}
+		return prefix + "::" + s
+	}
+	switch n.kind {
+	case "use_as_clause":
+		p := join(t.text(n.f("path")))
+		alias := t.text(n.f("alias"))
+		t.imp(n, p, alias, alias)
+	case "scoped_use_list":
+		t.rustUse(n.f("list"), join(t.text(n.f("path"))))
+	case "use_list":
+		for _, k := range n.kids {
+			if k.named && !isComment(k) {
+				t.rustUse(k, prefix)
+			}
+		}
+	case "use_wildcard":
+		p := prefix
+		if k := firstNamed(n); k != nil {
+			p = join(t.text(k))
+		}
+		t.imp(n, p, "", "*")
+	default:
+		p := join(t.text(n))
+		name := lastSegment(p, "::")
+		if name == "self" {
+			p = prefix
+			name = lastSegment(prefix, "::")
+		}
+		t.imp(n, p, "", name)
+	}
+}
+
+// ---- C and C++ ----
+
+// cName follows a declarator to the declared name. scope is the class of a qualified
+// name, fn the function declarator on the way.
+func cName(d *tsn) (name, scope, fn *tsn) {
+	for d != nil {
+		switch d.kind {
+		case "function_declarator":
+			if fn == nil {
+				fn = d
+			}
+			d = d.f("declarator")
+		case "pointer_declarator", "reference_declarator", "parenthesized_declarator", "array_declarator",
+			"init_declarator", "attributed_declarator", "abstract_pointer_declarator":
+			next := d.f("declarator")
+			if next == nil {
+				for _, k := range d.kids {
+					if k.named && (strings.HasSuffix(k.kind, "declarator") || strings.HasSuffix(k.kind, "identifier") ||
+						k.kind == "destructor_name" || k.kind == "operator_name") {
+						next = k
+					}
+				}
+			}
+			d = next
+		case "qualified_identifier":
+			scope = d.f("scope")
+			d = d.f("name")
+		case "template_function":
+			d = d.f("name")
+		case "identifier", "field_identifier", "type_identifier", "destructor_name", "operator_name":
+			return d, scope, fn
+		default:
+			return nil, nil, nil
+		}
+	}
+	return nil, nil, nil
+}
+
+func (t *tsx) scopeName(s *tsn) string {
+	if s == nil {
+		return ""
+	}
+	if s.kind == "template_type" {
+		s = s.f("name")
+	}
+	return lastSegment(t.text(s), "::")
+}
+
+func (t *tsx) cStatic(n *tsn) bool {
+	for _, k := range n.kids {
+		if k.kind == "storage_class_specifier" && t.text(k) == "static" {
+			return true
+		}
+	}
+	return false
+}
+
+func cVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
+	switch n.kind {
+	case "function_definition":
+		name, scope, fd := cName(n.f("declarator"))
+		if name == nil || c.fn >= 0 {
+			return c, true
+		}
+		kind, container := "function", ""
+		switch {
+		case scope != nil:
+			kind, container = "method", t.scopeName(scope)
+		case c.class:
+			kind, container = "method", c.container
+		}
+		idx := t.sym(kind, name, n, container, !t.cStatic(n), fd.f("parameters"), fd, n.f("body"))
+		c2 := inFn(c, idx)
+		if container != "" {
+			c2.container = container
+		}
+		return c2, true
+	case "declaration":
+		if c.fn >= 0 || c.class {
+			return c, true
+		}
+		for _, d := range n.fs("declarator") {
+			name, scope, fd := cName(d)
+			if name == nil || scope != nil {
+				continue
+			}
+			if fd != nil {
+				t.sym("function", name, n, "", !t.cStatic(n), fd.f("parameters"), fd, nil)
+			} else {
+				t.sym("variable", name, n, "", !t.cStatic(n), nil, nil, d.f("value"))
+			}
+		}
+		return c, true
+	case "field_declaration":
+		if !c.class {
+			return c, true
+		}
+		for _, d := range n.fs("declarator") {
+			name, _, fd := cName(d)
+			if fd != nil && (d.kind == "function_declarator") {
+				t.sym("method", name, n, c.container, true, fd.f("parameters"), fd, nil)
+			} else {
+				t.sym("field", name, n, c.container, true, nil, nil, n.f("type"))
+			}
+		}
+		return c, true
+	case "struct_specifier", "union_specifier", "class_specifier", "enum_specifier":
+		name, body := n.f("name"), n.f("body")
+		if body == nil {
+			if name != nil {
+				t.ref(name, t.text(name), "", c)
+			}
+			return c, false
+		}
+		kind := "struct"
+		if n.kind == "class_specifier" || n.kind == "enum_specifier" {
+			kind = "type"
+		}
+		if name == nil {
+			if n.parent != nil && n.parent.kind == "type_definition" {
+				if tn, _, _ := cName(n.parent.f("declarator")); tn != nil {
+					c2 := c
+					c2.container, c2.class, c2.iface = t.text(tn), n.kind != "enum_specifier", false
+					return c2, true
+				}
+			}
+			return c, true
+		}
+		idx := t.sym(kind, name, n, memberContainer(c), true, nil, nil, body)
+		if n.kind == "enum_specifier" {
+			return enter(c, idx, false), true
+		}
+		return member(c, idx, t.text(name), false), true
+	case "type_definition":
+		for _, d := range n.fs("declarator") {
+			if name, _, _ := cName(d); name != nil {
+				t.sym("type", name, n, memberContainer(c), true, nil, nil, n.f("type"))
+			}
+		}
+		t.walk(n.f("type"), c)
+		return c, false
+	case "alias_declaration":
+		t.sym("type", n.f("name"), n, memberContainer(c), true, nil, nil, n.f("type"))
+		return c, true
+	case "preproc_def":
+		t.sym("constant", n.f("name"), n, "", true, nil, nil, n.f("value"))
+		return c, false
+	case "preproc_function_def":
+		t.sym("function", n.f("name"), n, "", true, n.f("parameters"), nil, n.f("value"))
+		return c, false
+	case "preproc_include":
+		p := unquote(t.text(n.f("path")))
+		t.imp(n, p, "", baseName(p))
+		return c, false
+	case "call_expression":
+		fn := n.f("function")
+		callee, qual := "", ""
+		if fn != nil && fn.kind == "template_function" {
+			fn = fn.f("name")
+		}
+		switch {
+		case fn == nil:
+		case fn.kind == "identifier":
+			callee = t.text(fn)
+		case fn.kind == "field_expression":
+			callee, qual = t.text(fn.f("field")), t.text(fn.f("argument"))
+		case fn.kind == "qualified_identifier":
+			name, scope, _ := cName(fn)
+			callee = t.text(name)
+			if scope != nil {
+				qual = t.scopeName(scope)
+			}
+		}
+		t.call(n, callee, qual, argCount(n.f("arguments")), c)
+		return c, true
+	case "type_identifier":
+		if n.field != "name" || n.parent.kind == "qualified_identifier" {
+			t.typeRef(n, c)
+		}
+		return c, false
+	}
+	return c, true
+}
+
+// ---- JavaScript, TypeScript and TSX ----
+
+func exportedJS(n *tsn) bool {
+	for p := n.parent; p != nil; p = p.parent {
+		switch p.kind {
+		case "export_statement":
+			return true
+		case "lexical_declaration", "variable_declaration", "variable_declarator":
+			continue
+		}
+		return false
+	}
+	return false
+}
+
+func (t *tsx) privateMember(n *tsn) bool {
+	if name := n.f("name"); name != nil && name.kind == "private_property_identifier" {
+		return true
+	}
+	if name := n.f("property"); name != nil && name.kind == "private_property_identifier" {
+		return true
+	}
+	if m := n.kid("accessibility_modifier"); m != nil && t.text(m) != "public" {
+		return true
+	}
+	return false
+}
+
+func isFunctionValue(v *tsn) bool {
+	if v == nil {
+		return false
+	}
+	switch v.kind {
+	case "arrow_function", "function_expression", "function", "generator_function":
+		return true
+	}
+	return false
+}
+
+// isRequire is whether n is a CommonJS require() call with arguments.
+func (t *tsx) isRequire(n *tsn) bool {
+	if n == nil || n.kind != "call_expression" {
+		return false
+	}
+	fn := n.f("function")
+	return fn != nil && fn.kind == "identifier" && t.text(fn) == "require" && n.f("arguments") != nil
+}
+
+func jsVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
+	switch n.kind {
+	case "function_declaration", "generator_function_declaration", "function_signature":
+		if c.fn >= 0 {
+			return c, true
+		}
+		idx := t.sym("function", n.f("name"), n, "", exportedJS(n), n.f("parameters"), n.f("return_type"), n.f("body"))
+		return inFn(c, idx), true
+	case "class_declaration", "abstract_class_declaration":
+		if c.fn >= 0 {
+			return c, true
+		}
+		idx := t.sym("type", n.f("name"), n, "", exportedJS(n), nil, nil, n.f("body"))
+		return member(c, idx, t.text(n.f("name")), false), true
+	case "method_definition", "abstract_method_signature":
+		if !c.class {
+			return c, true
+		}
+		idx := t.sym("method", n.f("name"), n, c.container, !t.privateMember(n), n.f("parameters"), n.f("return_type"), n.f("body"))
+		c2 := inFn(c, idx)
+		c2.container = c.container
+		return c2, true
+	case "interface_declaration":
+		if c.fn >= 0 {
+			return c, true
+		}
+		idx := t.sym("interface", n.f("name"), n, "", exportedJS(n), nil, nil, n.f("body"))
+		return member(c, idx, t.text(n.f("name")), true), true
+	case "method_signature":
+		if c.iface {
+			t.sym("interface_method", n.f("name"), n, c.container, true, n.f("parameters"), n.f("return_type"), nil)
+		}
+		return c, true
+	case "property_signature":
+		if c.iface {
+			t.sym("field", n.f("name"), n, c.container, true, nil, nil, n.f("type"))
+		}
+		return c, true
+	case "type_alias_declaration":
+		if c.fn >= 0 {
+			return c, true
+		}
+		idx := t.sym("type", n.f("name"), n, "", exportedJS(n), nil, nil, n.f("value"))
+		return enter(c, idx, false), true
+	case "enum_declaration":
+		if c.fn >= 0 {
+			return c, true
+		}
+		idx := t.sym("type", n.f("name"), n, "", exportedJS(n), nil, nil, n.f("body"))
+		return enter(c, idx, false), true
+	case "public_field_definition", "field_definition":
+		if !c.class {
+			return c, true
+		}
+		name := n.f("name")
+		if name == nil {
+			name = n.f("property")
+		}
+		v := n.f("value")
+		if isFunctionValue(v) {
+			idx := t.sym("method", name, n, c.container, !t.privateMember(n), v.f("parameters"), v.f("return_type"), v.f("body"))
+			c2 := inFn(c, idx)
+			c2.container = c.container
+			return c2, true
+		}
+		t.sym("field", name, n, c.container, !t.privateMember(n), nil, nil, v)
+		return c, true
+	case "lexical_declaration", "variable_declaration":
+		if c.fn >= 0 || c.class {
+			return c, true
+		}
+		konst := n.has("const")
+		for _, d := range n.kids {
+			if d.kind != "variable_declarator" {
+				t.walk(d, c)
+				continue
+			}
+			name, v := d.f("name"), d.f("value")
+			if name == nil || name.kind != "identifier" {
+				t.walk(d, c)
+				continue
+			}
+			if isFunctionValue(v) {
+				idx := t.sym("function", name, n, "", exportedJS(n), v.f("parameters"), v.f("return_type"), v.f("body"))
+				t.walkKids(v, inFn(c, idx))
+				continue
+			}
+			if t.isRequire(v) {
+				// const fs = require('fs') is an import, written by the call_expression case.
+				t.walk(v, c)
+				continue
+			}
+			kind := "variable"
+			if konst {
+				kind = "constant"
+			}
+			idx := t.sym(kind, name, n, "", exportedJS(n), nil, nil, v)
+			t.walkKids(d, enter(c, idx, false))
+		}
+		return c, false
+	case "import_statement":
+		t.jsImport(n)
+		return c, false
+	case "export_statement":
+		if src := n.f("source"); src != nil {
+			t.imp(n, unquote(t.text(src)), "", "*")
+			return c, false
+		}
+		return c, true
+	case "call_expression":
+		fn := n.f("function")
+		args := n.f("arguments")
+		if t.isRequire(n) {
+			if s := args.kid("string"); s != nil {
+				p := unquote(t.text(s))
+				name := baseName(p)
+				if d := n.parent; d != nil && d.kind == "variable_declarator" {
+					if nm := d.f("name"); nm != nil && nm.kind == "identifier" {
+						name = t.text(nm)
+					}
+				}
+				t.imp(n, p, "", name)
+				return c, false
+			}
+		}
+		callee, qual := "", ""
+		switch {
+		case fn == nil:
+		case fn.kind == "identifier":
+			callee = t.text(fn)
+		case fn.kind == "member_expression":
+			callee, qual = t.text(fn.f("property")), t.text(fn.f("object"))
+		}
+		t.call(n, callee, qual, argCount(args), c)
+		return c, true
+	case "new_expression":
+		fn := n.f("constructor")
+		callee, qual := "", ""
+		switch {
+		case fn == nil:
+		case fn.kind == "identifier":
+			callee = t.text(fn)
+		case fn.kind == "member_expression":
+			callee, qual = t.text(fn.f("property")), t.text(fn.f("object"))
+		}
+		t.call(n, callee, qual, argCount(n.f("arguments")), c)
+		return c, true
+	case "type_identifier":
+		if n.field != "name" || n.parent.kind == "nested_type_identifier" {
+			t.typeRef(n, c)
+		}
+		return c, false
+	}
+	return c, true
+}
+
+func (t *tsx) jsImport(n *tsn) {
+	src := n.f("source")
+	if src == nil {
+		return
+	}
+	p := unquote(t.text(src))
+	clause := n.kid("import_clause")
+	if clause == nil {
+		t.imp(n, p, "", baseName(p))
+		return
+	}
+	for _, k := range clause.kids {
+		switch k.kind {
+		case "identifier":
+			t.imp(k, p, "", t.text(k))
+		case "namespace_import":
+			if id := k.kid("identifier"); id != nil {
+				t.imp(k, p, t.text(id), t.text(id))
+			}
+		case "named_imports":
+			for _, s := range k.kids {
+				if s.kind != "import_specifier" {
+					continue
+				}
+				name, alias := t.text(s.f("name")), t.text(s.f("alias"))
+				bind := name
+				if alias != "" {
+					bind = alias
+				}
+				t.imp(s, p+"#"+name, alias, bind)
+			}
+		}
+	}
+}
+
+// ---- Python ----
+
+func exportedPy(name string) bool {
+	return !strings.HasPrefix(name, "_") || (strings.HasPrefix(name, "__") && strings.HasSuffix(name, "__"))
+}
+
+func allCaps(s string) bool {
+	has := false
+	for _, r := range s {
+		if unicode.IsLower(r) {
+			return false
+		}
+		if unicode.IsUpper(r) {
+			has = true
+		}
+	}
+	return has
+}
+
+func pyDecl(n *tsn) *tsn {
+	if n.parent != nil && n.parent.kind == "decorated_definition" {
+		return n.parent
+	}
+	return n
+}
+
+func pyVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
+	switch n.kind {
+	case "function_definition":
+		if c.fn >= 0 {
+			return c, true
+		}
+		kind := "function"
+		if c.class {
+			kind = "method"
+		}
+		name := n.f("name")
+		idx := t.sym(kind, name, pyDecl(n), memberContainer(c), exportedPy(t.text(name)), n.f("parameters"), n.f("return_type"), n.f("body"))
+		c2 := inFn(c, idx)
+		c2.container = c.container
+		return c2, true
+	case "class_definition":
+		if c.fn >= 0 {
+			return c, true
+		}
+		name := n.f("name")
+		idx := t.sym("type", name, pyDecl(n), memberContainer(c), exportedPy(t.text(name)), nil, nil, n.f("body"))
+		return member(c, idx, t.text(name), false), true
+	case "assignment":
+		left := n.f("left")
+		if c.fn >= 0 || n.parent == nil || n.parent.kind != "expression_statement" || left == nil || left.kind != "identifier" {
+			return c, true
+		}
+		name := t.text(left)
+		kind := "variable"
+		switch {
+		case c.class:
+			kind = "field"
+		case allCaps(name):
+			kind = "constant"
+		}
+		idx := t.sym(kind, left, n.parent, memberContainer(c), exportedPy(name), nil, nil, n.f("right"))
+		return enter(c, idx, false), true
+	case "import_statement":
+		for _, k := range n.fs("name") {
+			switch k.kind {
+			case "dotted_name":
+				p := t.text(k)
+				t.imp(k, p, "", strings.SplitN(p, ".", 2)[0])
+			case "aliased_import":
+				alias := t.text(k.f("alias"))
+				t.imp(k, t.text(k.f("name")), alias, alias)
+			}
+		}
+		return c, false
+	case "import_from_statement":
+		mod := t.text(n.f("module_name"))
+		join := func(s string) string {
+			if strings.HasSuffix(mod, ".") {
+				return mod + s
+			}
+			return mod + "." + s
+		}
+		if w := n.kid("wildcard_import"); w != nil {
+			t.imp(n, mod, "", "*")
+		}
+		for _, k := range n.fs("name") {
+			switch k.kind {
+			case "dotted_name":
+				name := t.text(k)
+				t.imp(k, join(name), "", lastSegment(name, "."))
+			case "aliased_import":
+				alias := t.text(k.f("alias"))
+				t.imp(k, join(t.text(k.f("name"))), alias, alias)
+			}
+		}
+		return c, false
+	case "call":
+		fn := n.f("function")
+		callee, qual := "", ""
+		switch {
+		case fn == nil:
+		case fn.kind == "identifier":
+			callee = t.text(fn)
+		case fn.kind == "attribute":
+			callee, qual = t.text(fn.f("attribute")), t.text(fn.f("object"))
+		}
+		t.call(n, callee, qual, argCount(n.f("arguments")), c)
+		return c, true
+	}
+	return c, true
+}
+
+// ---- Java ----
+
+func (t *tsx) javaMod(n *tsn, mod string) bool {
+	m := n.kid("modifiers")
+	return m != nil && m.has(mod)
+}
+
+func javaVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
+	switch n.kind {
+	case "class_declaration", "enum_declaration", "record_declaration", "annotation_type_declaration", "interface_declaration":
+		if c.fn >= 0 {
+			return c, true
+		}
+		kind, iface := "type", n.kind == "interface_declaration" || n.kind == "annotation_type_declaration"
+		if n.kind == "interface_declaration" {
+			kind = "interface"
+		}
+		name := n.f("name")
+		idx := t.sym(kind, name, n, memberContainer(c), t.javaMod(n, "public") || c.iface, nil, nil, n.f("body"))
+		return member(c, idx, t.text(name), iface), true
+	case "method_declaration", "constructor_declaration", "annotation_type_element_declaration":
+		if !c.class || c.fn >= 0 {
+			return c, true
+		}
+		kind := "method"
+		if c.iface && n.f("body") == nil && !t.javaMod(n, "default") && !t.javaMod(n, "static") {
+			kind = "interface_method"
+		}
+		idx := t.sym(kind, n.f("name"), n, c.container, t.javaMod(n, "public") || c.iface, n.f("parameters"), nil, n.f("body"))
+		c2 := inFn(c, idx)
+		c2.container = c.container
+		return c2, true
+	case "field_declaration", "constant_declaration":
+		if !c.class || c.fn >= 0 {
+			return c, true
+		}
+		kind := "field"
+		if n.kind == "constant_declaration" || c.iface || (t.javaMod(n, "static") && t.javaMod(n, "final")) {
+			kind = "constant"
+		}
+		for _, d := range n.fs("declarator") {
+			t.sym(kind, d.f("name"), n, c.container, t.javaMod(n, "public") || c.iface, nil, nil, d.f("value"))
+		}
+		return c, true
+	case "import_declaration":
+		var p string
+		for _, k := range n.kids {
+			if k.kind == "scoped_identifier" || k.kind == "identifier" {
+				p = t.text(k)
+			}
+		}
+		if n.has("asterisk") {
+			t.imp(n, p+".*", "", "*")
+		} else {
+			t.imp(n, p, "", lastSegment(p, "."))
+		}
+		return c, false
+	case "package_declaration":
+		return c, false
+	case "method_invocation":
+		t.call(n, t.text(n.f("name")), t.text(n.f("object")), argCount(n.f("arguments")), c)
+		return c, true
+	case "object_creation_expression":
+		ty := n.f("type")
+		for ty != nil && ty.kind != "type_identifier" {
+			switch ty.kind {
+			case "generic_type":
+				ty = ty.kid("type_identifier", "scoped_type_identifier")
+			case "scoped_type_identifier":
+				var last *tsn
+				for _, k := range ty.kids {
+					if k.kind == "type_identifier" {
+						last = k
+					}
+				}
+				ty = last
+			default:
+				ty = nil
+			}
+		}
+		t.call(n, t.text(ty), "", argCount(n.f("arguments")), c)
+		return c, true
+	case "type_identifier":
+		if n.field != "name" {
+			t.typeRef(n, c)
+		}
+		return c, false
+	}
+	return c, true
+}
+
+// ---- PHP ----
+
+func (t *tsx) phpPrivate(n *tsn) bool {
+	for _, k := range n.kids {
+		if k.kind == "visibility_modifier" {
+			v := strings.ToLower(t.text(k))
+			if v == "private" || v == "protected" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// phpName splits a name or a qualified name into its last segment and the namespace
+// before it.
+func (t *tsx) phpName(n *tsn) (name, ns string) {
+	s := strings.TrimPrefix(t.text(n), "\\")
+	if i := strings.LastIndex(s, "\\"); i >= 0 {
+		return s[i+1:], s[:i]
+	}
+	return s, ""
+}
+
+func phpVisit(t *tsx, n *tsn, c tctx) (tctx, bool) {
+	switch n.kind {
+	case "function_definition":
+		if c.fn >= 0 {
+			return c, true
+		}
+		idx := t.sym("function", n.f("name"), n, "", true, n.f("parameters"), n.f("return_type"), n.f("body"))
+		return inFn(c, idx), true
+	case "class_declaration", "trait_declaration", "enum_declaration", "interface_declaration":
+		if c.fn >= 0 {
+			return c, true
+		}
+		kind := "type"
+		if n.kind == "interface_declaration" {
+			kind = "interface"
+		}
+		name := n.f("name")
+		idx := t.sym(kind, name, n, "", true, nil, nil, n.f("body"))
+		return member(c, idx, t.text(name), n.kind == "interface_declaration"), true
+	case "method_declaration":
+		if !c.class {
+			return c, true
+		}
+		kind := "method"
+		if c.iface && n.f("body") == nil {
+			kind = "interface_method"
+		}
+		idx := t.sym(kind, n.f("name"), n, c.container, !t.phpPrivate(n), n.f("parameters"), n.f("return_type"), n.f("body"))
+		c2 := inFn(c, idx)
+		c2.container = c.container
+		return c2, true
+	case "property_declaration":
+		if !c.class {
+			return c, true
+		}
+		for _, el := range n.kids {
+			if el.kind != "property_element" {
+				continue
+			}
+			v := el.f("name")
+			if v == nil {
+				v = el.kid("variable_name")
+			}
+			t.sym("field", v.kid("name"), n, c.container, !t.phpPrivate(n), nil, nil, el.f("default_value"))
+		}
+		return c, true
+	case "const_declaration":
+		if c.fn >= 0 {
+			return c, true
+		}
+		for _, el := range n.kids {
+			if el.kind == "const_element" {
+				t.sym("constant", el.kid("name"), n, memberContainer(c), !t.phpPrivate(n), nil, nil, el)
+			}
+		}
+		return c, true
+	case "namespace_use_declaration":
+		prefix := ""
+		if g := n.kid("namespace_use_group"); g != nil {
+			if ns := n.kid("namespace_name"); ns != nil {
+				prefix = strings.TrimPrefix(t.text(ns), "\\") + "\\"
+			}
+		}
+		var each func(k *tsn)
+		each = func(k *tsn) {
+			switch k.kind {
+			case "namespace_use_clause":
+				target := k.kid("qualified_name", "name")
+				if target == nil {
+					return
+				}
+				p := prefix + strings.TrimPrefix(t.text(target), "\\")
+				alias := t.text(k.f("alias"))
+				bind := alias
+				if bind == "" {
+					bind = lastSegment(p, "\\")
+				}
+				t.imp(k, p, alias, bind)
+			case "namespace_use_group":
+				for _, g := range k.kids {
+					each(g)
+				}
+			}
+		}
+		for _, k := range n.kids {
+			each(k)
+		}
+		return c, false
+	case "include_expression", "include_once_expression", "require_expression", "require_once_expression":
+		if s := n.kid("string", "encapsed_string"); s != nil {
+			p := unquote(t.text(s))
+			t.imp(n, p, "", baseName(p))
+			return c, false
+		}
+		return c, true
+	case "function_call_expression":
+		fn := n.f("function")
+		callee, qual := "", ""
+		if fn != nil && (fn.kind == "name" || fn.kind == "qualified_name") {
+			callee, qual = t.phpName(fn)
+		}
+		t.call(n, callee, qual, argCount(n.f("arguments")), c)
+		return c, true
+	case "member_call_expression", "nullsafe_member_call_expression":
+		t.call(n, t.text(n.f("name")), t.text(n.f("object")), argCount(n.f("arguments")), c)
+		return c, true
+	case "scoped_call_expression":
+		t.call(n, t.text(n.f("name")), t.text(n.f("scope")), argCount(n.f("arguments")), c)
+		return c, true
+	case "object_creation_expression":
+		callee := ""
+		if k := n.kid("name", "qualified_name"); k != nil {
+			callee, _ = t.phpName(k)
+		}
+		t.call(n, callee, "", argCount(n.kid("arguments")), c)
+		return c, true
+	case "named_type":
+		if k := n.kid("name", "qualified_name"); k != nil {
+			name, ns := t.phpName(k)
+			t.ref(n, name, ns, c)
+		}
+		return c, false
+	}
+	return c, true
+}

@@ -1,0 +1,16 @@
+sym 0 constant MAX_SIZE in=- exported sig=-
+sym 1 variable counter in=- exported sig=-
+sym 2 function helper in=- exported sig=(v) doc=helper doubles.
+sym 3 type Store in=- exported sig=- doc=A store.
+sym 4 field limit in=Store exported sig=-
+sym 5 method size in=Store exported sig=(self)
+sym 6 method _load in=Store sig=(self, key)
+imp os alias=- name=os
+imp sys alias=system name=system
+imp .db.Pool alias=- name=Pool
+imp .db.query alias=q name=q
+imp typing alias=- name=*
+call len qual=- path=- predeclared target=- caller=5 args=1
+call helper qual=- path=- same_file target=2 caller=5 args=1
+call join qual=os.path path=os import target=- caller=6 args=2
+comment line line 9 owner=2

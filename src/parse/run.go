@@ -9,9 +9,11 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/0x19/ahto/src/adapters/duckdb"
 	"github.com/0x19/ahto/src/git"
 	"github.com/0x19/ahto/src/lake"
 	"github.com/0x19/ahto/src/query"
@@ -48,35 +50,53 @@ type Stats struct {
 	SyntaxNodes  bool             `json:"syntax_nodes"` // whether syntax_nodes was written
 }
 
-// candidatesQuery is the Go blobs of the lake: a blob any file version names as Go, with
-// mode a regular file, and a blob a tree_files row names with a .go path that no file
+// candidatesQuery is the blobs of the lake in a language this build parses: a blob any
+// file version names as one of Languages(), with mode a regular file, and a blob a
+// tree_files row names with a path of one of Extensions() that no file
 // version has: a shallow crawl (--depth) writes no file_versions, so its snapshot is
 // read from the trees of the crawled refs. A blob is generated when any path that holds
 // it is (a tree_files blob has no scan, so never). version is the highest extraction
 // version parse_status holds for the blob (the " v<n>" that ends parse_status.parser, 0
 // when it has none), NULL when it has no row.
-const candidatesQuery = `WITH p AS (
+func candidatesQuery() string {
+	var langs, exts []string
+	for _, l := range Languages() {
+		langs = append(langs, duckdb.QuoteText(l))
+	}
+	byExt := "CASE"
+	for _, x := range Extensions() {
+		exts = append(exts, duckdb.QuoteText(x))
+		byExt += " WHEN e = " + duckdb.QuoteText(x) + " THEN " + duckdb.QuoteText(extensions[x])
+	}
+	byExt += " END"
+	return `WITH p AS (
   SELECT blob_oid, max(coalesce(TRY_CAST(regexp_extract(parser, ' v([0-9]+)$', 1) AS BIGINT), 0)) AS version
   FROM parse_status GROUP BY blob_oid),
 g AS (
-  SELECT blob_oid, is_generated FROM file_versions WHERE language = 'Go' AND mode IN ('100644', '100755')
+  SELECT blob_oid, is_generated, language FROM file_versions
+  WHERE language IN (` + strings.Join(langs, ", ") + `) AND mode IN ('100644', '100755')
   UNION ALL
-  SELECT oid, false FROM tree_files
-  WHERE path LIKE '%.go' AND mode IN ('100644', '100755') AND oid NOT IN (SELECT blob_oid FROM file_versions))
-SELECT v.blob_oid, any_value(b.size) AS size, bool_or(v.is_generated) AS generated, any_value(p.version) AS version
+  SELECT oid, false, ` + byExt + ` FROM (SELECT oid, lower(regexp_extract(path, '\.[^./]+$')) AS e FROM tree_files
+    WHERE mode IN ('100644', '100755') AND oid NOT IN (SELECT blob_oid FROM file_versions))
+  WHERE e IN (` + strings.Join(exts, ", ") + `))
+SELECT v.blob_oid, any_value(b.size) AS size, bool_or(v.is_generated) AS generated, any_value(p.version) AS version,
+  min(v.language) AS language
 FROM g v JOIN blobs b ON b.blob_oid = v.blob_oid LEFT JOIN p ON p.blob_oid = v.blob_oid
 GROUP BY v.blob_oid ORDER BY v.blob_oid`
+}
 
 type candidate struct {
 	oid       git.OID
 	size      int64
 	generated bool
-	stale     bool // parsed by an older Version
+	stale     bool   // parsed by an older Version
+	lang      string // the go-enry language it is parsed as
 }
 
 // job is one blob for a worker: its contents, or the status it is skipped with.
 type job struct {
 	oid    git.OID
+	lang   string
 	size   int64
 	src    []byte
 	status string // "" to parse
@@ -231,9 +251,9 @@ func candidates(ctx context.Context, l *lake.Lake) ([]candidate, error) {
 		return nil, err
 	}
 	defer func() { _ = e.Close() }()
-	res, err := e.SQL(ctx, candidatesQuery)
+	res, err := e.SQL(ctx, candidatesQuery())
 	if err != nil {
-		return nil, fmt.Errorf("parse: list Go blobs: %w", err)
+		return nil, fmt.Errorf("parse: list the blobs to parse: %w", err)
 	}
 	out := make([]candidate, 0, len(res.Rows))
 	for _, row := range res.Rows {
@@ -245,6 +265,7 @@ func candidates(ctx context.Context, l *lake.Lake) ([]candidate, error) {
 		if v, ok := row[3].(int64); ok {
 			c.stale = v < Version
 		}
+		c.lang, _ = row[4].(string)
 		out = append(out, c)
 	}
 	return out, nil
@@ -261,6 +282,7 @@ func formatOf(o git.OID) string {
 // them to the workers. A blob is read from the first repository that has it.
 func feed(ctx context.Context, l *lake.Lake, runner *git.Runner, repos []string, todo []candidate, set lake.Parse, jobs chan<- job, progress func(done, total int64)) error {
 	left := make(map[git.OID]candidate, len(todo))
+	langs := make(map[git.OID]string)
 	for _, c := range todo {
 		left[c.oid] = c
 	}
@@ -310,11 +332,12 @@ func feed(ctx context.Context, l *lake.Lake, runner *git.Runner, repos []string,
 			delete(left, id)
 			switch {
 			case c.size > set.MaxBytes:
-				err = send(job{oid: id, size: c.size, status: lake.ParseSkippedSize})
+				err = send(job{oid: id, lang: c.lang, size: c.size, status: lake.ParseSkippedSize})
 			case c.generated && set.SkipGenerated:
-				err = send(job{oid: id, size: c.size, status: lake.ParseSkippedGenerated})
+				err = send(job{oid: id, lang: c.lang, size: c.size, status: lake.ParseSkippedGenerated})
 			default:
 				read = append(read, id)
+				langs[id] = c.lang
 			}
 			if err != nil {
 				return err
@@ -328,7 +351,7 @@ func feed(ctx context.Context, l *lake.Lake, runner *git.Runner, repos []string,
 			return err
 		}
 		err = s.Each(ctx, slices.Values(read), func(git.ObjectInfo) bool { return true }, func(oi git.ObjectInfo, b []byte) error {
-			return send(job{oid: oi.OID, size: oi.Size, src: bytes.Clone(b)})
+			return send(job{oid: oi.OID, lang: langs[oi.OID], size: oi.Size, src: bytes.Clone(b)})
 		})
 		if cerr := s.Close(); err == nil {
 			err = cerr
@@ -398,10 +421,10 @@ func (w *worker) run(ctx context.Context, jobs <-chan job, cancel context.Cancel
 
 func (w *worker) one(j job) error {
 	blob := string(j.oid)
-	row := lake.ParseStatusRow{BlobOID: blob, Language: Language, Parser: Parser, Status: j.status, Bytes: j.size, RunID: w.runID}
+	row := lake.ParseStatusRow{BlobOID: blob, Language: j.lang, Parser: ParserOf(j.lang), Status: j.status, Bytes: j.size, RunID: w.runID}
 	w.stats.Blobs++
 	if j.status == "" {
-		res := Go(j.src, Options{Nodes: true, Tables: true})
+		res := Parse(j.lang, j.src, Options{Nodes: true, Tables: true})
 		row.Status, row.Errors, row.Nodes = res.Status, i32(res.Errors), int64(len(res.Nodes))
 		row.DurationUS = res.Duration.Microseconds()
 		if res.Error != "" {
