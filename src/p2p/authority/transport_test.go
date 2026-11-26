@@ -308,9 +308,9 @@ func streams(m, from *member, p protocol.ID) []network.Stream {
 	return ss
 }
 
-// A certificate that leaves the leader out cuts it off within one renewal: the authority
-// streams it had open to the group are reset, no voter dials it again, and the two it names
-// elect among themselves.
+// A certificate that leaves the leader out cuts it off within one renewal: it holds no lease,
+// the authority streams it had open to the group are reset, no voter dials it again, and the
+// two it names elect and lease among themselves.
 func TestRemovedLeader(t *testing.T) {
 	fr, _ := frames(t)
 	net, ms := cluster(t, 3, 3)
@@ -326,6 +326,11 @@ func TestRemovedLeader(t *testing.T) {
 		t.Fatal("no authority stream from the leader")
 	}
 	install(t, l, 1, time.Now().Add(time.Hour).Unix(), ms, rest...)
+	for end := time.Now().Add(testL / 2); l.le.Leased(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the removed leader still holds a lease")
+		}
+	}
 	for end := time.Now().Add(testL); ; time.Sleep(5 * time.Millisecond) {
 		var left int
 		for _, m := range rest {
@@ -347,4 +352,8 @@ func TestRemovedLeader(t *testing.T) {
 		t.Fatal("a voter dialled the removed leader")
 	}
 	leader(t, rest...)
+	leased(t, rest...)
+	if l.le.Leased() {
+		t.Fatal("the removed leader holds a lease")
+	}
 }

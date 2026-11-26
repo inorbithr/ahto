@@ -118,7 +118,7 @@ func TestRenewalKeepsLeases(t *testing.T) {
 	apply(t, l, fr...)
 	install(t, l, 1, time.Now().Add(time.Hour).Unix(), ms, ms...)
 	for _, m := range ms {
-		for end := time.Now().Add(5 * time.Second); !m.le.Leased() || m.le.notAfter.Load() > time.Now().Add(2*time.Hour).Unix(); time.Sleep(5 * time.Millisecond) {
+		for end := time.Now().Add(5 * time.Second); !m.le.Leased() || grantEpoch(m) != 1; time.Sleep(5 * time.Millisecond) {
 			if time.Now().After(end) {
 				t.Fatal("no lease under epoch 1")
 			}
@@ -158,8 +158,13 @@ func TestRenewalKeepsLeases(t *testing.T) {
 	}
 	want := now.Add(p2p.EpochLifetime).Unix()
 	for _, m := range ms {
-		if c := m.log.Snapshot().Cert(); c.Epoch != 2 || m.le.notAfter.Load() != want {
-			t.Fatalf("after the renewal: epoch %d, lease not_after %d, want 2 and %d", c.Epoch, m.le.notAfter.Load(), want)
+		if c := m.log.Snapshot().Cert(); c.Epoch != 2 || c.NotAfter != want {
+			t.Fatalf("after the renewal: epoch %d, not_after %d, want 2 and %d", c.Epoch, c.NotAfter, want)
+		}
+		for end := time.Now().Add(testL); !m.le.Leased() || grantEpoch(m) != 2; time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%s took no lease under epoch 2", m.nd.ID())
+			}
 		}
 	}
 }

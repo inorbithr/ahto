@@ -8,7 +8,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"math"
 	"sync/atomic"
 	"time"
 
@@ -42,9 +41,10 @@ const (
 var ErrRefused = errors.New("authority: lease answer refused")
 
 // Lease is this node's lease. It renews from the leader every L/2, and holds while the
-// clock is less than L past the moment the nonce of the last taken answer was sent, and the
-// wall clock plus WallSkew is before the not_after of the certificate it was taken under.
-// It starts empty, so no lease survives a restart. As leader it answers voters' renewals.
+// clock is less than L past the moment the nonce of the last taken answer was sent, the
+// current certificate is the one it was taken under or the next, names both its leader and
+// this node, and the wall clock plus WallSkew is before its not_after. It starts empty, so
+// no lease survives a restart. As leader it answers voters' renewals.
 // Each round also cuts the authority streams of peers the certificate no longer names.
 type Lease struct {
 	g        *Group
@@ -52,11 +52,19 @@ type Lease struct {
 	key      crypto.PrivKey
 	l        time.Duration
 	clock    func() time.Duration
-	seq      uint64       // the highest seq taken; only the renew loop touches it
-	until    atomic.Int64 // on clock
-	notAfter atomic.Int64 // unix seconds on the wall clock
-	stop     chan struct{}
-	done     chan struct{}
+	self  peer.ID
+	seq   uint64 // the highest seq taken; only the renew loop touches it
+	grant atomic.Pointer[grant]
+	stop  chan struct{}
+	done  chan struct{}
+}
+
+// grant is one taken answer: the term's end on the lease clock, the certificate epoch it
+// was taken under and the leader that signed it.
+type grant struct {
+	until  time.Duration
+	epoch  uint64
+	leader peer.ID
 }
 
 // StartLease answers renewals on ly's host and starts renewing. l is the lease term,
@@ -68,7 +76,7 @@ func StartLease(g *Group, ly *Layer, l time.Duration, clock func() time.Duration
 	if clock == nil {
 		clock = Boottime
 	}
-	le := &Lease{g: g, ly: ly, key: ly.h.Peerstore().PrivKey(ly.h.ID()), l: l, clock: clock,
+	le := &Lease{g: g, ly: ly, key: ly.h.Peerstore().PrivKey(ly.h.ID()), l: l, clock: clock, self: ly.h.ID(),
 		stop: make(chan struct{}), done: make(chan struct{})}
 	ly.h.SetStreamHandler(p2p.Proto(ly.network, "lease"), le.handle)
 	go le.run()
@@ -77,10 +85,12 @@ func StartLease(g *Group, ly *Layer, l time.Duration, clock func() time.Duration
 
 // Leased reports whether this node holds a lease now. The term runs on the monotonic
 // clock; not_after is a wall time, so it is compared with the wall clock moved ε ahead: a
-// node whose clock is up to ε behind still stops by the true not_after. It takes no lock
-// and allocates nothing.
+// node whose clock is up to ε behind still stops by the true not_after. Before the first
+// certificate nothing clips the term. It takes no lock and allocates nothing.
 func (le *Lease) Leased() bool {
-	return le.clock() < time.Duration(le.until.Load()) && time.Now().Add(p2p.WallSkew).Unix() < le.notAfter.Load()
+	g, c := le.grant.Load(), le.g.log.Snapshot().Cert()
+	return g != nil && le.clock() < g.until && c.Epoch-g.epoch <= 1 && le.ly.holds(c, g.leader) && le.ly.holds(c, le.self) &&
+		(c.Epoch == 0 || time.Now().Add(p2p.WallSkew).Unix() < c.NotAfter)
 }
 
 // Close stops renewing and answering; the lease runs out on its own.
@@ -109,12 +119,16 @@ func (le *Lease) run() {
 	}
 }
 
-// renew asks the leader, itself included, to sign a fresh nonce and takes the answer.
+// renew asks the leader, itself included, to sign a fresh nonce and takes the answer. A
+// leader that is not a voter is not asked.
 func (le *Lease) renew() error {
 	addr, _ := le.g.LeaderWithID()
 	id, err := peer.Decode(string(addr))
 	if err != nil {
 		return fmt.Errorf("authority: leader %q: %w", addr, err)
+	}
+	if !le.ly.voter(id) {
+		return fmt.Errorf("%w: leader %s is not a voter", ErrRefused, id)
 	}
 	pub, err := id.ExtractPublicKey()
 	if err != nil {
@@ -136,14 +150,14 @@ func (le *Lease) renew() error {
 	if err != nil {
 		return err
 	}
-	return le.take(ans, raw, nonce[:], sent)
+	return le.take(ans, id, raw, nonce[:], sent)
 }
 
-// take checks ans against this node's certificate, log and nonce, and holds the lease for
-// L past sent under that certificate. Before the first certificate nothing clips the term.
-func (le *Lease) take(ans []byte, leader ed25519.PublicKey, nonce []byte, sent time.Duration) error {
+// take checks ans, signed by the leader id with key, against this node's certificate, log
+// and nonce, and holds the lease for L past sent under that certificate.
+func (le *Lease) take(ans []byte, id peer.ID, key ed25519.PublicKey, nonce []byte, sent time.Duration) error {
 	c := le.g.log.Snapshot().Cert()
-	seq, head, err := verifyAnswer(ans, leader, le.ly.network, c.Epoch, nonce)
+	seq, head, err := verifyAnswer(ans, key, le.ly.network, c.Epoch, nonce)
 	if err != nil {
 		return err
 	}
@@ -151,11 +165,7 @@ func (le *Lease) take(ans []byte, leader ed25519.PublicKey, nonce []byte, sent t
 		return err
 	}
 	le.seq = seq
-	if c.Epoch == 0 {
-		c.NotAfter = math.MaxInt64
-	}
-	le.notAfter.Store(c.NotAfter)
-	le.until.Store(int64(sent + le.l))
+	le.grant.Store(&grant{until: sent + le.l, epoch: c.Epoch, leader: id})
 	return nil
 }
 

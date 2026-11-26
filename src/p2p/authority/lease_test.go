@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
-	"math"
 	"slices"
 	"testing"
 	"time"
@@ -218,7 +217,8 @@ func BenchmarkVerifyAnswer(b *testing.B) {
 }
 
 // A lease answer is taken only for this node's current epoch: one signed before a
-// certificate is refused once it is installed, and the term is clipped to not_after.
+// certificate is refused once it is installed. A lease taken holds through the next
+// certificate that names its leader and this node, so a renewal costs no lease, and not past it.
 func TestLeaseEpoch(t *testing.T) {
 	fr, _ := frames(t)
 	_, ms := cluster(t, 1, 1)
@@ -236,15 +236,23 @@ func TestLeaseEpoch(t *testing.T) {
 	}
 	notAfter := time.Now().Add(time.Hour).Unix()
 	install(t, m, 1, notAfter, ms, m)
-	if err := le.take(old, pub, nonce, le.clock()); !errors.Is(err, ErrRefused) {
+	if err := le.take(old, m.nd.ID(), pub, nonce, le.clock()); !errors.Is(err, ErrRefused) {
 		t.Fatalf("an answer from epoch 0 in epoch 1: %v", err)
 	}
 	ans, err := le.answer(nonce)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := le.take(ans, pub, nonce, le.clock()); err != nil || !le.Leased() || le.notAfter.Load() != notAfter {
+	if err := le.take(ans, m.nd.ID(), pub, nonce, le.clock()); err != nil || !le.Leased() {
 		t.Fatalf("an answer of epoch 1: %v, leased %v", err, le.Leased())
+	}
+	install(t, m, 2, notAfter, ms, m)
+	if !le.Leased() {
+		t.Fatal("a lease of epoch 1 lost at epoch 2, its leader still in the group")
+	}
+	install(t, m, 3, notAfter, ms, m)
+	if le.Leased() {
+		t.Fatal("a lease of epoch 1 holds at epoch 3")
 	}
 }
 
@@ -274,6 +282,14 @@ func TestLeaseNotAfter(t *testing.T) {
 	}
 }
 
+// grantEpoch is the certificate epoch of m's last taken lease answer, or 0 before one.
+func grantEpoch(m *member) uint64 {
+	if g := m.le.grant.Load(); g != nil {
+		return g.epoch
+	}
+	return 0
+}
+
 // BenchmarkLeased is the lease check under a certificate: the monotonic term and the wall
 // clock against not_after.
 func BenchmarkLeased(b *testing.B) {
@@ -282,7 +298,7 @@ func BenchmarkLeased(b *testing.B) {
 	m := leader(b, ms...)
 	apply(b, m, fr...)
 	install(b, m, 1, time.Now().Add(time.Hour).Unix(), ms, m)
-	for end := time.Now().Add(5 * time.Second); m.le.notAfter.Load() == math.MaxInt64 || !m.le.Leased(); time.Sleep(5 * time.Millisecond) {
+	for end := time.Now().Add(5 * time.Second); grantEpoch(m) != 1 || !m.le.Leased(); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(end) {
 			b.Fatal("no lease under the certificate")
 		}
