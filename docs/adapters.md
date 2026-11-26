@@ -72,6 +72,7 @@ db, err := postgres.Open(ctx, cfg.Postgres)
 
 Or with a named set, so the config decides how many there are and of which kind:
 
+<!-- private:start -->
 ```go
 import (
     "github.com/0x19/ahto/src/adapters"
@@ -88,6 +89,7 @@ set, err := cfg.Adapters.Open(ctx)        // opens and pings every one; closes a
 defer set.Close()
 db, err := adapters.As[*postgres.DB](set, "main")
 ```
+<!-- private:end -->
 
 ```yaml
 adapters:

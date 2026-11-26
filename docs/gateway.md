@@ -305,7 +305,7 @@ Keep the TLS key outside the repository; the config holds only its path.
 
 ## Extend the gateway from Go
 
-The repository root holds no `main` package, so `github.com/0x19/ahto` can be imported. A
+The repository root holds no `main` package, so the module can be imported. A
 program extends the gateway through `protocol.Options`:
 
 ```go
