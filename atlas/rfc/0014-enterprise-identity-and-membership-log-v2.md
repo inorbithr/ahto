@@ -1,0 +1,423 @@
+---
+kind: rfc
+number: 14
+title: Enterprise identity and membership log v2
+status: proposed
+date: 2026-11-26
+public: false
+summary: "People sign in to an ahto network with a device key or a passkey and stay signed in. A Raft group of 3 or 5 nodes orders a binary, signed membership log (v2) of persons, credentials, workloads, grants and policy; every call is checked against it, default deny. Session profiles, company sign-in (OIDC, SCIM), audit export, post-quantum transport and a proof plan. RFC 0008 is v1."
+---
+
+# Enterprise identity and membership log v2
+
+RFC 0008 is v1: one CA signs a JSON membership log of nodes, and the gateway has no
+sign-in. This RFC is v2. It adds people, sessions and a fault-tolerant authority, and it
+replaces the JSON log with a binary one. RFC 0008 stays accepted for what it built.
+
+## Asked (owner, 2026-11-26)
+
+- "Make it completely enterprise." The design study (0004, "P2P sign-in and teams") listed
+  what was missing; this RFC closes each gap.
+- Sessions never log the user out.
+- Protocols stay lightweight: a simple binary format, zero-copy, no allocations on the hot
+  path, proven with pprof.
+- Unify first; every line must be worth managing.
+
+## What exists (read 2026-11-26)
+
+- `src/p2p/members.go`: the v1 log. JSON lines, hash-chained, each entry signed over
+  `ahto/members/v1\n` plus a JSON re-marshal. Actions: genesis, admit, revoke, delegate,
+  undelegate. Roles `member`, `bootstrap`, `relay`, `client` are transport labels.
+- `src/p2p/sync.go`: the log syncs over `/ahto/<id>/members/1.0.0`.
+- `src/p2p/gater.go`: `Policy.Allowed` checks only that a peer is live. On this base an
+  enabled `peers:` entry still lets a peer in before the log is read; the unify branch
+  (`p2p-unify`, not merged into this base) makes the log alone decide.
+- `src/p2p/node.go`: TCP offered Noise before TLS. Changed by chunk a, below.
+- `src/protocol`: no sign-in. `Gateway.guard` is a loopback Host and Origin check that
+  `allow_remote` turns off. `public` and `denied_rpcs` apply to the whole server.
+  `protocol.Policy{Allow, Deny}` matches method globs with `Allows()`. `Gateway.Invoke` is
+  the single call path.
+- `src/source/page.go`: the one paging helper (ADR 0004).
+- `proto/ahto/base/v1`: `WatchStatus` streams the gateway's status to the UI.
+
+## What we found (researched 2026-11-26)
+
+- **Session limits.** NIST SP 800-63B-4, AAL2 reauthentication: the overall timeout
+  "SHOULD be no more than 24 hours" and the inactivity timeout "SHOULD be no more than 1
+  hour"; after inactivity, one factor plus the session secret may reauthenticate
+  (pages.nist.gov/800-63-4/sp800-63b/aal, final 2025-08-01, checked 2026-11-26). A 30-day
+  sliding session is fine for one person's own use and wrong for a company.
+- **Authority outage.** Tailscale keeps existing connections and cached firewall rules when
+  its coordination server is down; new devices, key refresh and revocation stop
+  (tailscale.com/docs/reference/coordination-server-down, checked 2026-11-26). That is the
+  model for the optional "serve last verified" mode.
+- **Post-quantum key exchange.** Go's `crypto/tls` prefers X25519MLKEM768 by default since
+  Go 1.24 (go.dev/issue/67061; `GODEBUG tlsmlkem=0` turns it off). In Go 1.27.4 the default
+  order is X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, then classical curves
+  (`crypto/tls/defaults.go`; MLKEM1024 alone is off by default). go-libp2p v0.52.0 sets only `MinVersion: TLS13`
+  (`p2p/security/tls/crypto.go`), so its TLS uses that default. Its QUIC transport uses the
+  same TLS identity, so QUIC connections were already post-quantum; only TCP, which
+  offered Noise first, was not.
+- **Domain separation under FIPS.** Go's `crypto/ed25519` refuses Ed25519ctx in FIPS
+  140-only mode (Go 1.27.4 source); plain Ed25519 is allowed. So the domain goes into the
+  signed bytes as a fixed tag, not into an Ed25519 context.
+- **Raft libraries.**
+  - `github.com/hashicorp/raft` v1.8.0 (2026-09-16), MPL-2.0, about 11,000 lines without
+    tests. It runs the whole loop: `NewRaft(config, fsm, logs, stable, snapshots,
+    transport)`, `Apply`, `Barrier`, `VerifyLeader`, `AddVoter`, `RemoveServer`,
+    `LeadershipTransfer`. Its `StreamLayer` is a listener plus a dialer, so it runs over a
+    libp2p stream. Dependencies: go-hclog, go-metrics, go-msgpack/v2.
+  - `go.etcd.io/raft/v3` v3.7.0 (2026-06-03), Apache-2.0, about the same size. Its README:
+    "minimalistic design philosophy by only implementing the core raft algorithm". We would
+    write the transport, storage, timers and the Ready loop ourselves.
+- **Prior design.** Study 0004 (2026-11-26) worked out leases, epoch certificates, guardian
+  quorums, checkpoints and sign-in over three review rounds. This RFC takes its decisions
+  and changes two: one signature per entry (see Log v2) and a group in place of one
+  sequencer.
+
+## Decision
+
+- The membership log is the account system. No usernames and passwords in the gateway, and
+  no outside identity server in the path; company sign-in maps onto it.
+- A Raft group orders the log: 3 or 5 nodes for a company, 1 node for personal use. We use
+  `hashicorp/raft`. It brings the leader loop, membership changes and snapshots we would
+  otherwise write ourselves on top of etcd's raft, at the same size. MPL-2.0 is file-level
+  copyleft: we use it unmodified, and any change to its files would have to be published.
+- Log v2 is a fixed binary format, signed over the exact bytes, parsed without copying.
+- Network-wide rules are signed policy entries in the log, so every node agrees. Node-local
+  things (is this node in the authority group, where audit files go, the OIDC client) are
+  config.
+- Every remote call is checked against the log, default deny on method and resource.
+- Sessions slide and survive restarts. Losing the authority shows "reconnecting" and never
+  signs anyone out.
+- One proto, `ahto.identity.v1.IdentityService`, is the contract the UI builds against.
+
+## Design
+
+### Words
+
+| Word | Meaning |
+|---|---|
+| Person | A human, a stable ID. Has app roles. |
+| Credential | A key a person signs in with: a device key, a passkey, or (chunk f) an OIDC subject. |
+| Workload | A service principal, such as a build node. Never a person. |
+| Admission | A peer allowed at the transport. Built from live device credentials and workloads; no entry kind of its own. |
+| Session | A signed-in browser or client on one node. Local to that node, never in the log. |
+| Authority | The Raft group that orders the log and answers leases. |
+| Guardians | k of n keys that sign epoch certificates, guardian changes and rekeys. 3 of 4 by default. |
+| Epoch certificate | {network, epoch, group keys, not_after}, signed by the guardians. |
+
+App roles (`admin`, `member`; `owner` is the CA holder) are kept apart from transport roles
+(`member`, `bootstrap`, `relay`, `client`).
+
+### Log v2
+
+Every entry is one frame. Integers are big-endian.
+
+```
+u32   length      bytes after this field
+[8]   tag         "ahto-lg2": the domain, part of the signed bytes
+u8    version     2
+u8    kind        below 0x80: critical; 0x80 and up: may be skipped
+u64   seq         position in the log, from 0
+u64   time        unix milliseconds, set by the author
+u64   expires     unix milliseconds, 0 for never
+[32]  prev        SHA-256 of the previous frame
+[32]  author      fingerprint of the signing key
+...   body        kind-specific fields, each u16 length + bytes
+u8    key_type    1 ed25519, 2 P-256
+[64]  signature   over every byte from tag to key_type
+```
+
+- **Domain separation.** Every signed object starts with its own 8-byte tag: `ahto-lg2`
+  (entry), `ahto-lse` (lease answer), `ahto-ckp` (checkpoint), `ahto-epc` (epoch
+  certificate), `ahto-reh` (rehearsal). The sign-in text starts with `ahto/signin/v1\n`.
+  No two prefixes match, so no signature is valid in two places. Ed25519 is plain
+  (allowed under FIPS); P-256 is ECDSA over SHA-256, with r and s as 32 bytes each.
+- **Zero-copy parse.** `Parse(b) (Entry, error)` returns subslices of `b`. Verify hashes or
+  signs the same subslice; nothing is re-encoded.
+- **One signature per entry: the author's.** The author proposes with its current `seq` and
+  `prev`. The leader commits it only if they match its head, else answers with the new head
+  and the author's node re-signs (no user action; writes are rare). The order is signed by
+  the group over (epoch, seq, head hash) in every lease answer and every checkpoint. A node
+  applies an entry only once a group-signed head covers it. Verifying an entry is one
+  signature check.
+- **Kinds** (all critical; the skippable range is reserved):
+  - `genesis`: network id, CA key, guardian set and threshold, first policy; optional v1
+    migration certificate.
+  - `epoch`: an epoch certificate with k guardian signatures and a signer bitmap.
+  - `guardians`: a new guardian set, signed by the current quorum.
+  - `rekey`: a new CA key, signed by the guardian quorum.
+  - `person`: a person ID, optional name hash, the invite it came from.
+  - `credential`: person, kind, key type, public key, transport role (device keys only),
+    AAGUID (passkeys).
+  - `workload`: peer ID, transport role, owning person.
+  - `grant`: principal, role, resource glob.
+  - `invite`: token hash, role, expiry.
+  - `revoke`: the hash of the entry it ends (a person, credential, workload, grant or
+    invite). A revoke names one generation, so a later re-admission is untouched.
+  - `policy`: session profile, outage mode and minutes, epoch lifetime T, names setting.
+  - `reader`: the minimum reader version. A node below it authorizes nothing.
+  - `checkpoint`: every 1,000 entries, signed by the group: epoch, seq, head hash, and the
+    hash of the full authorization snapshot.
+- An unknown critical kind stops the node from authorizing; it is never skipped.
+- A node keeps a high-water mark (epoch, seq, head) written with temp, fsync, rename, and
+  refuses anything older.
+- **Hot path.** The per-call check reads an atomic pointer to an immutable snapshot
+  (principal to person, roles, grants, live). A revoke builds a new snapshot, swaps it in
+  and closes the revoked streams.
+- **Sync.** `/ahto/<id>/members/2.0.0` carries frames. A node speaks both versions during
+  the move; v1 stays read-only once a network has migrated.
+- **v1 to v2.** The v1 CA signs {v1 genesis hash, v2 genesis hash}; one successor only.
+  Every live v1 admit becomes a workload in the v2 genesis. The CA holder becomes the owner
+  person.
+
+### Authority group
+
+- Raft over libp2p: a `StreamLayer` on `/ahto/<id>/authority/1.0.0`, open only to the
+  group's keys in the current epoch certificate. The leader is the sequencer.
+- The FSM applies v2 frames to the membership log. A Raft snapshot is a checkpoint
+  position. Raft's own log and stable store: our own append-only file of length-prefixed
+  records and a temp-fsync-rename file, so no database is added (open question below).
+- The epoch certificate names the group, not one key. A failover inside the group needs no
+  new certificate. Group changes (`AddVoter`, `RemoveServer`) need a new certificate.
+- **Leases.** Each node sends `renew(nonce)` every L/2, L = 10 s. The leader calls
+  `Barrier`, then signs {`ahto-lse`, network, epoch, seq, head hash, nonce}. The node
+  renews only if the nonce is its own and unused, it has applied that head, and the head
+  extends its history. The lease runs from the node's own suspend-aware clock
+  (`CLOCK_BOOTTIME`, `mach_continuous_time`) at the time it sent the nonce, so a laptop
+  that wakes is expired. No lease survives a restart. A lease is clipped to the
+  certificate's not_after.
+- Raft's default timeouts elect a new leader in a few seconds, inside the L/2 margin, so a
+  failover costs no node its lease. To be measured (chunk e).
+- **Epoch certificates** last T = 24 h by default (a policy value). Guardians' nodes co-sign
+  the renewal when online if it matches their per-epoch lock. The Team page warns at T/2.
+- **Revocation bounds**, clocks within rate ρ and wall clocks within ε = 5 min:
+  - a node that reaches the group: at once;
+  - a node that loses contact: L / (1 − ρ), about 10 s;
+  - a node cut off with a superseded or stolen group: T + ε.
+- **Outage policy** (a policy entry, per network):
+  - `fail_closed` (default): without a lease, remote calls stop.
+  - `serve_last_verified`: remote calls go on against the last verified snapshot for up to N
+    minutes, then stop. Revokes made meanwhile wait for the lease to return.
+- Personal use: a group of 1, the owner's node. The same code; Raft with one voter.
+
+### Authorization
+
+- `Gateway.Invoke` gets a principal (person or workload, credential, session) and checks the
+  snapshot for the method and its resource. Default deny: with no grant, nothing is allowed.
+  Today an empty `rpcs.allow` allows everything; v2 reverses that.
+- A grant is {principal, role, resource glob}. `admin` may call every method. `member` may
+  call read methods (`NO_SIDE_EFFECTS`) and manage its own sessions and credentials. The
+  resource is the request's `repo` field where there is one; a method without one matches
+  only grants with an empty resource.
+- The method and resource globs reuse `protocol.Policy.Allows()`; no second matcher.
+- `public: true` is unchanged: no sign-in, read-only.
+
+### Sessions
+
+- Sign-in: `CreateSignInChallenge` gives a nonce (once, 5 min, bound to the network
+  fingerprint and the origin). A device key signs `ahto/signin/v1\n<fingerprint>\n<nonce>\n
+  <origin>`; a passkey answers with a full WebAuthn assertion; the local UI uses the
+  one-time code `ahto ui` puts after `#`.
+- The session ID is 32 random bytes in an HttpOnly, SameSite=Strict cookie (Secure over
+  TLS); gRPC clients get it as `ahto-session` metadata. It never appears in a message. The
+  node stores its SHA-256 beside the credential it came from, so a restart, an upgrade or
+  waking from sleep keeps it.
+- Two profiles, a policy entry:
+  - `personal` (default): 30 days idle, no absolute limit. The cookie is rewritten at most
+    once a day.
+  - `enterprise`: 24 h absolute, 1 h idle, per NIST AAL2. Reauthentication is one passkey or
+    Touch ID tap with the same session: never a full sign-in.
+- Losing the lease pauses remote calls and the UI shows "reconnecting"; the same session
+  carries on when the lease returns. Calls on loopback to one's own node never wait on the
+  lease.
+- A session ends on sign-out, a revoke of its person or credential, its profile's limits, or
+  a compromise rekey (which revokes every session). Because every call reads the snapshot, a
+  long session costs no revocation speed.
+
+### Recovery
+
+From study 0004, unchanged: `ahto p2p ca init` does not finish until a guardian set exists
+and a rehearsal has passed. 3 of 4 by default (2k − n > f). Each guardian keeps a durable
+lock per epoch and refuses a second digest; two digests signed by one guardian are kept as
+proof. A rehearsal signs under `ahto-reh` with a throwaway successor key, which real
+verification never accepts. Compromise recovery re-signs or drops everything made under the
+old key and revokes every session.
+
+### Company identity (chunk f)
+
+- OIDC sign-in (Entra ID, Okta): the gateway is the relying party. A `credential` entry of
+  kind `oidc` holds the hash of (issuer, subject) and maps it to a person. The redirect and
+  callback are HTTP routes on the gateway, not RPCs.
+- SCIM 2.0 (RFC 7644) deprovisioning: `active: false` or a delete of a user writes a
+  `revoke` of that person, authored by the authority's provisioning workload. Only the
+  Users resource, only deprovisioning; people are still added by invite or OIDC sign-in.
+
+### Audit (chunk g)
+
+- The log is the audit trail for network-wide changes. Each node adds its own sign-in and
+  session events. Events say who, what, outcome; never request content.
+- `ListAuditEvents` pages per ADR 0004. `ExportAuditEvents` streams a range in order (SSE
+  over HTTP, one JSON object per event).
+- A node can also append events to a JSON-lines file for a SIEM shipper, with a retention
+  setting for those files. The log itself is never trimmed.
+
+### Hardware keys (chunk h)
+
+Node and device keys in the Secure Enclave or a TPM (P-256, key type 2), and an AAGUID
+allow-list policy that can refuse synced passkeys. The key-type tag leaves room for ML-DSA
+signatures later.
+
+### The contract
+
+`proto/ahto/identity/v1/identity.proto`, `IdentityService`. Writes go through the
+authority and answer `UNAVAILABLE` without a lease; reads answer from this node's snapshot.
+
+| Group | RPCs |
+|---|---|
+| Sign-in | `CreateSignInChallenge`, `VerifySignIn` (also the reauth tap) |
+| Sessions | `GetSession`, `ListSessions`, `RevokeSession`, `SignOut` |
+| Authority | `GetAuthorityStatus` |
+| People and keys | `ListPersons`, `GetPerson`, `ListCredentials`, `AddCredential`, `ListWorkloads` |
+| Invites | `CreateInvite`, `ListInvites`, `AcceptInvite` |
+| Roles | `GrantRole`, `RevokeRole` |
+| Revoke | `Revoke` (person, credential, workload or invite) |
+| Policy | `GetNetworkPolicy`, `SetNetworkPolicy` (session profile, outage mode, names) |
+| Guardians | `ListGuardians`, `SetGuardians`, `StartRecoveryRehearsal`, `SignQuorumRequest` |
+| Audit | `ListAuditEvents`, `ExportAuditEvents` |
+
+- One `QuorumRequest` message and one `SignQuorumRequest` RPC serve both guardian changes
+  and rehearsals: completing a rehearsal is signing its request.
+- `RevokeSession` is separate from `Revoke`: a session is local to its node and needs no
+  authority.
+- Requests have no `network` field yet; the first build allows one network (RFC 0008).
+  Adding it later, empty meaning the only network, breaks nothing.
+- Chunk c adds the authority status to `base.v1.WatchStatusResponse`, so the UI keeps one
+  live stream for "reconnecting".
+
+## Configuration
+
+Network-wide rules live in the log. Node-local settings, per network in `p2p.networks`:
+
+```yaml
+p2p:
+  networks:
+    - id: acme
+      authority:
+        member: false              # this node is in the network's authority group
+        dir: authority             # in p2p.dir: Raft's log, stable store and snapshots
+      audit:
+        file: ""                   # JSON-lines file for a SIEM shipper; empty: off
+        retention: 8760h           # export files older than this are removed
+      oidc:                        # chunk f
+        issuer: ""
+        client_id: ""
+        client_secret_file: ""
+      scim:                        # chunk f
+        token_file: ""
+```
+
+- Validation refuses to start, naming the field, when:
+  - `authority.member` is set and this node's key is not in the current epoch certificate;
+  - `oidc.issuer` is not an https URL, or `client_id` is set without `client_secret_file`;
+  - `scim.token_file` is set without `oidc.issuer`;
+  - `audit.retention` is under 24 h.
+- Secrets are files (mode 0600), never values in the config.
+- `networks` is a list, so these come from YAML, as in RFC 0008.
+
+## Docs
+
+- `docs/p2p.md`: people, sessions and profiles, the authority group and what to do when it
+  is down, guardians and rehearsal, migrating from v1.
+- `docs/gateway.md`: the identity service and default deny.
+- This RFC gets a "Built" section after each chunk.
+
+## Chunks, each with its grouped tests
+
+a. **Post-quantum transport.** Built, see below.
+
+b. **Log v2 and objects.**
+   - Build: the frame, `Parse`, verify, the kinds, the snapshot, the high-water mark, v1 to
+     v2 migration, sync 2.0.0, one key loader for ed25519 and P-256.
+   - Tests: a round trip of every kind; a flipped byte, a wrong prev, a wrong tag and a
+     signature from another domain are each refused; an unknown critical kind stops
+     authorization; a node below the reader version authorizes nothing; an older checkpoint
+     is refused; a v1 log migrates and keeps its admits; a fuzz test of `Parse`.
+   - Benchmarks (`-benchmem`, pprof): parse under 1 µs and 0 allocs; one verify about 50 µs;
+     the per-call check under 100 ns and 0 allocs; 100,000 entries from a checkpoint under
+     100 ms and under 10 MB; benchstat against the v1 JSON log.
+
+c. **Authority group.**
+   - Build: Raft over libp2p, the FSM, the file-backed stores, leases, epoch certificates and
+     their renewal, the outage policy, authority status in `WatchStatus`.
+   - Tests: 3 nodes elect a leader and commit; killing the leader keeps every lease; a
+     partitioned minority cannot commit and its nodes stop remote calls after L; a woken
+     laptop is expired; `serve_last_verified` stops after N minutes; a group of 1 works.
+   - Benchmarks: commit latency on 3 nodes; failover time; lease answers per second.
+
+d. **Sessions and sign-in RPCs.**
+   - Build: `IdentityService` in the gateway, the principal in `Invoke`, default deny,
+     session store, profiles, the one-time code, WebAuthn verify.
+   - Tests: sign in with a device key and with a passkey; a replayed nonce and a wrong
+     origin are refused; a session survives a restart; `enterprise` asks for the tap after
+     1 h idle and keeps the session; a revoke cuts an open session at once; with no lease
+     the session stays and loopback calls still work; a member cannot call a write method.
+
+e. **Proof.**
+   - A Go model test of the sequencer, leases and rekey that explores interleavings and
+     checks the revocation bounds; partition tests on real machines; the 100,000-entry
+     benchmarks with pprof profiles kept in the repo; an outside review of the
+     cryptography before any outside organization uses it.
+
+f. **OIDC and SCIM.** Tests: an Entra-shaped and an Okta-shaped ID token map to a person;
+   a SCIM deactivate writes a revoke and the session ends; a bad SCIM token is refused.
+
+g. **Audit export.** Tests: events page per ADR 0004; export streams a range in order;
+   no event carries request content; retention removes old files only.
+
+h. **Hardware keys.** Tests: a P-256 key from the Secure Enclave signs entries; the AAGUID
+   policy refuses an unlisted authenticator and a synced passkey when set.
+
+## Built: chunk a (2026-11-26)
+
+On branch `pq-transport`, commit e2eeaf3, "feat(p2p): offer TLS 1.3 before Noise for
+post-quantum key exchange", under review.
+
+- `src/p2p/node.go` offers TLS before Noise. TCP connections between ahto peers now
+  negotiate X25519MLKEM768. QUIC already did (see What we found).
+- `TestTLSKeyExchange` pins the negotiated group to X25519MLKEM768; `TestPSK` asserts
+  `/tls/1.0.0`; `BenchmarkHandshake` measures both.
+- Handshake cost over the PSK on loopback, `-benchmem`, Apple M4 Pro, 3 runs:
+
+| Security | Time | Memory | Allocations |
+|---|---|---|---|
+| Noise | 2.4–4.0 ms/op | ~106 kB/op | ~1,555/op |
+| TLS 1.3 | 3.1–3.9 ms/op | ~241 kB/op | ~2,385/op |
+
+  Time is within noise. TLS costs about 135 kB and 830 allocations more, once per
+  connection.
+
+## Risks
+
+- The log, leases and quorums are our own security code. Keep them small, fuzz the parser,
+  model-test the protocol and get an outside review (chunk e) before outside use.
+- A Raft dependency of about 11,000 lines. It is the most used Go Raft; we pin it and read
+  its release notes with each update.
+- Too few guardians online within T stops remote calls network-wide. The Team page warns at
+  T/2; T is a policy value.
+- `serve_last_verified` trades revocation speed for availability for up to N minutes. It is
+  off by default and the UI says so when it is on.
+- Restoring a whole node from an old backup is not detected locally; the fresh lease at
+  startup catches it.
+- `enterprise` asks for a tap every hour of idle time; without a passkey or Touch ID that
+  is a full sign-in. The Team page says so before the profile is switched.
+
+## Not in this plan
+
+- Usernames and passwords.
+- InOrbit as the identity provider (an optional link later, through a delegated key).
+- SCIM provisioning beyond deprovisioning.
+- More than one network per node (the contract leaves room).
+- Names beyond the `names` policy value (the name directory is study 0004's later phase).
+- ML-DSA signatures (the key-type tag leaves room).
