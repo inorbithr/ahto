@@ -7,7 +7,7 @@ description: How to get a change into ahto's main from the shared checkout - bra
 
 ## The checkout is shared
 
-- `/Users/nevio/development/projects/ahto` stays on `main` and is shared with the ahto agent.
+- The main ahto checkout stays on `main` and is shared with the ahto agent.
   - Never `git switch`, stash, or revert there.
   - Never create a worktree.
   - Never commit someone else's files.
