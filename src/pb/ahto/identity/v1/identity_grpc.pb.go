@@ -40,6 +40,7 @@ const (
 	IdentityService_ListCredentials_FullMethodName        = "/ahto.identity.v1.IdentityService/ListCredentials"
 	IdentityService_AddCredential_FullMethodName          = "/ahto.identity.v1.IdentityService/AddCredential"
 	IdentityService_ListWorkloads_FullMethodName          = "/ahto.identity.v1.IdentityService/ListWorkloads"
+	IdentityService_AdmitWorkload_FullMethodName          = "/ahto.identity.v1.IdentityService/AdmitWorkload"
 	IdentityService_CreateInvite_FullMethodName           = "/ahto.identity.v1.IdentityService/CreateInvite"
 	IdentityService_ListInvites_FullMethodName            = "/ahto.identity.v1.IdentityService/ListInvites"
 	IdentityService_AcceptInvite_FullMethodName           = "/ahto.identity.v1.IdentityService/AcceptInvite"
@@ -90,6 +91,8 @@ type IdentityServiceClient interface {
 	AddCredential(ctx context.Context, in *AddCredentialRequest, opts ...grpc.CallOption) (*AddCredentialResponse, error)
 	// Service principals, such as build nodes. A workload is never a person.
 	ListWorkloads(ctx context.Context, in *ListWorkloadsRequest, opts ...grpc.CallOption) (*ListWorkloadsResponse, error)
+	// Admits a service principal. Admins only; default deny.
+	AdmitWorkload(ctx context.Context, in *AdmitWorkloadRequest, opts ...grpc.CallOption) (*AdmitWorkloadResponse, error)
 	// Creates an invite. The token is in this answer only; the log keeps its hash.
 	CreateInvite(ctx context.Context, in *CreateInviteRequest, opts ...grpc.CallOption) (*CreateInviteResponse, error)
 	// Invites of the network, open and used.
@@ -245,6 +248,16 @@ func (c *identityServiceClient) ListWorkloads(ctx context.Context, in *ListWorkl
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListWorkloadsResponse)
 	err := c.cc.Invoke(ctx, IdentityService_ListWorkloads_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *identityServiceClient) AdmitWorkload(ctx context.Context, in *AdmitWorkloadRequest, opts ...grpc.CallOption) (*AdmitWorkloadResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AdmitWorkloadResponse)
+	err := c.cc.Invoke(ctx, IdentityService_AdmitWorkload_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -434,6 +447,8 @@ type IdentityServiceServer interface {
 	AddCredential(context.Context, *AddCredentialRequest) (*AddCredentialResponse, error)
 	// Service principals, such as build nodes. A workload is never a person.
 	ListWorkloads(context.Context, *ListWorkloadsRequest) (*ListWorkloadsResponse, error)
+	// Admits a service principal. Admins only; default deny.
+	AdmitWorkload(context.Context, *AdmitWorkloadRequest) (*AdmitWorkloadResponse, error)
 	// Creates an invite. The token is in this answer only; the log keeps its hash.
 	CreateInvite(context.Context, *CreateInviteRequest) (*CreateInviteResponse, error)
 	// Invites of the network, open and used.
@@ -510,6 +525,9 @@ func (UnimplementedIdentityServiceServer) AddCredential(context.Context, *AddCre
 }
 func (UnimplementedIdentityServiceServer) ListWorkloads(context.Context, *ListWorkloadsRequest) (*ListWorkloadsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListWorkloads not implemented")
+}
+func (UnimplementedIdentityServiceServer) AdmitWorkload(context.Context, *AdmitWorkloadRequest) (*AdmitWorkloadResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AdmitWorkload not implemented")
 }
 func (UnimplementedIdentityServiceServer) CreateInvite(context.Context, *CreateInviteRequest) (*CreateInviteResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateInvite not implemented")
@@ -786,6 +804,24 @@ func _IdentityService_ListWorkloads_Handler(srv interface{}, ctx context.Context
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(IdentityServiceServer).ListWorkloads(ctx, req.(*ListWorkloadsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _IdentityService_AdmitWorkload_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AdmitWorkloadRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IdentityServiceServer).AdmitWorkload(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IdentityService_AdmitWorkload_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IdentityServiceServer).AdmitWorkload(ctx, req.(*AdmitWorkloadRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1089,6 +1125,10 @@ var IdentityService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListWorkloads",
 			Handler:    _IdentityService_ListWorkloads_Handler,
+		},
+		{
+			MethodName: "AdmitWorkload",
+			Handler:    _IdentityService_AdmitWorkload_Handler,
 		},
 		{
 			MethodName: "CreateInvite",

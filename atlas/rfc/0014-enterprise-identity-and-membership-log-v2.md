@@ -16,12 +16,20 @@ replaces the JSON log with a binary one. RFC 0008 stays accepted for what it bui
 
 ## Asked (owner, 2026-11-26)
 
-- "Make it completely enterprise." The design study (0004, "P2P sign-in and teams") listed
-  what was missing; this RFC closes each gap.
-- Sessions never log the user out.
+PRD 0001 lists authentication on the gateway as out of scope. The owner's requests of
+2026-11-26 in this R&D work change that scope:
+
+- A design for P2P sign-in and teams (study 0004, "P2P sign-in and teams").
+- "Make it completely enterprise." Study 0004 listed what was missing; this RFC closes each
+  gap.
+- "Sessions must never log the user out."
 - Protocols stay lightweight: a simple binary format, zero-copy, no allocations on the hot
   path, proven with pprof.
 - Unify first; every line must be worth managing.
+
+**Scope.** Identity and sessions apply only on members networks and only to callers that are
+not on loopback. A local gateway on loopback stays as PRD 0001 has it: no sign-in, and its
+calls never wait on the lease.
 
 ## What exists (read 2026-11-26)
 
@@ -31,7 +39,8 @@ replaces the JSON log with a binary one. RFC 0008 stays accepted for what it bui
 - `src/p2p/sync.go`: the log syncs over `/ahto/<id>/members/1.0.0`.
 - `src/p2p/gater.go`: `Policy.Allowed` checks only that a peer is live. On this base an
   enabled `peers:` entry still lets a peer in before the log is read; the unify branch
-  (`p2p-unify`, not merged into this base) makes the log alone decide.
+  (`p2p-unify`, not merged into this base) makes the log alone decide. Chunk b depends on
+  it (c7000be).
 - `src/p2p/node.go`: TCP offered Noise before TLS. Changed by chunk a, below.
 - `src/protocol`: no sign-in. `Gateway.guard` is a loopback Host and Origin check that
   `allow_remote` turns off. `public` and `denied_rpcs` apply to the whole server.
@@ -81,8 +90,15 @@ replaces the JSON log with a binary one. RFC 0008 stays accepted for what it bui
   no outside identity server in the path; company sign-in maps onto it.
 - A Raft group orders the log: 3 or 5 nodes for a company, 1 node for personal use. We use
   `hashicorp/raft`. It brings the leader loop, membership changes and snapshots we would
-  otherwise write ourselves on top of etcd's raft, at the same size. MPL-2.0 is file-level
-  copyleft: we use it unmodified, and any change to its files would have to be published.
+  otherwise write ourselves on top of etcd's raft, at the same size. It is MPL-2.0; we use
+  it unmodified as a module (see Risks).
+- Raft's log, stable store and snapshots are our own small append-only file store. Chosen
+  because it adds no dependency: no bbolt, no new database. Reversible: it sits behind
+  Raft's store interfaces.
+- One signature per entry, the author's (changed from v1 by study 0004). The group binds the
+  order through the head it signs in every lease answer and every checkpoint. The guarantee
+  is the same as a second, leader signature on each entry, because a peer trusts only a head
+  signed by the group; verifying an entry costs one signature check instead of two.
 - Log v2 is a fixed binary format, signed over the exact bytes, parsed without copying.
 - Network-wide rules are signed policy entries in the log, so every node agrees. Node-local
   things (is this node in the authority group, where audit files go, the OIDC client) are
@@ -136,12 +152,12 @@ u8    key_type    1 ed25519, 2 P-256
   (allowed under FIPS); P-256 is ECDSA over SHA-256, with r and s as 32 bytes each.
 - **Zero-copy parse.** `Parse(b) (Entry, error)` returns subslices of `b`. Verify hashes or
   signs the same subslice; nothing is re-encoded.
-- **One signature per entry: the author's.** The author proposes with its current `seq` and
-  `prev`. The leader commits it only if they match its head, else answers with the new head
-  and the author's node re-signs (no user action; writes are rare). The order is signed by
-  the group over (epoch, seq, head hash) in every lease answer and every checkpoint. A node
-  applies an entry only once a group-signed head covers it. Verifying an entry is one
-  signature check.
+- **One signature per entry: the author's** (see Decision). The author proposes with its
+  current `seq` and `prev`. The leader commits it only if they match its head, else answers
+  with the new head and the author's node re-signs (no user action; writes are rare). The
+  order is signed by the group over (epoch, seq, head hash) in every lease answer and every
+  checkpoint. A node applies an entry only once a group-signed head covers it. Verifying an
+  entry is one signature check.
 - **Kinds** (all critical; the skippable range is reserved):
   - `genesis`: network id, CA key, guardian set and threshold, first policy; optional v1
     migration certificate.
@@ -177,8 +193,8 @@ u8    key_type    1 ed25519, 2 P-256
 - Raft over libp2p: a `StreamLayer` on `/ahto/<id>/authority/1.0.0`, open only to the
   group's keys in the current epoch certificate. The leader is the sequencer.
 - The FSM applies v2 frames to the membership log. A Raft snapshot is a checkpoint
-  position. Raft's own log and stable store: our own append-only file of length-prefixed
-  records and a temp-fsync-rename file, so no database is added (open question below).
+  position. Raft's stores are ours: `raft.LogStore`, `StableStore` and `SnapshotStore` on an
+  append-only file of length-prefixed records, reusing log v2's atomic `writeFile`.
 - The epoch certificate names the group, not one key. A failover inside the group needs no
   new certificate. Group changes (`AddVoter`, `RemoveServer`) need a new certificate.
 - **Leases.** Each node sends `renew(nonce)` every L/2, L = 10 s. The leader calls
@@ -190,16 +206,18 @@ u8    key_type    1 ed25519, 2 P-256
   certificate's not_after.
 - Raft's default timeouts elect a new leader in a few seconds, inside the L/2 margin, so a
   failover costs no node its lease. To be measured (chunk e).
-- **Epoch certificates** last T = 24 h by default (a policy value). Guardians' nodes co-sign
-  the renewal when online if it matches their per-epoch lock. The Team page warns at T/2.
+- **Epoch certificates** last T = 24 h by default, set per network in
+  `NetworkPolicy.epoch_lifetime`. Guardians' nodes co-sign the renewal when online if it
+  matches their per-epoch lock. The Team page warns at T/2.
 - **Revocation bounds**, clocks within rate ρ and wall clocks within ε = 5 min:
   - a node that reaches the group: at once;
   - a node that loses contact: L / (1 − ρ), about 10 s;
   - a node cut off with a superseded or stolen group: T + ε.
 - **Outage policy** (a policy entry, per network):
-  - `fail_closed` (default): without a lease, remote calls stop.
+  - `fail_closed` (the default in both profiles): without a lease, remote calls stop.
   - `serve_last_verified`: remote calls go on against the last verified snapshot for up to N
-    minutes, then stop. Revokes made meanwhile wait for the lease to return.
+    minutes (1 to 60, default 15), then stop. Revokes made meanwhile wait for the lease to
+    return.
 - Personal use: a group of 1, the owner's node. The same code; Raft with one voter.
 
 ### Authorization
@@ -279,7 +297,7 @@ authority and answer `UNAVAILABLE` without a lease; reads answer from this node'
 | Sign-in | `CreateSignInChallenge`, `VerifySignIn` (also the reauth tap) |
 | Sessions | `GetSession`, `ListSessions`, `RevokeSession`, `SignOut` |
 | Authority | `GetAuthorityStatus` |
-| People and keys | `ListPersons`, `GetPerson`, `ListCredentials`, `AddCredential`, `ListWorkloads` |
+| People and keys | `ListPersons`, `GetPerson`, `ListCredentials`, `AddCredential`, `ListWorkloads`, `AdmitWorkload` |
 | Invites | `CreateInvite`, `ListInvites`, `AcceptInvite` |
 | Roles | `GrantRole`, `RevokeRole` |
 | Revoke | `Revoke` (person, credential, workload or invite) |
@@ -289,6 +307,8 @@ authority and answer `UNAVAILABLE` without a lease; reads answer from this node'
 
 - One `QuorumRequest` message and one `SignQuorumRequest` RPC serve both guardian changes
   and rehearsals: completing a rehearsal is signing its request.
+- `AdmitWorkload` writes a `workload` entry: admins only, default deny. v1 admits migrate
+  in as workloads.
 - `RevokeSession` is separate from `Revoke`: a session is local to its node and needs no
   authority.
 - Requests have no `network` field yet; the first build allows one network (RFC 0008).
@@ -332,8 +352,13 @@ p2p:
   is down, guardians and rehearsal, migrating from v1.
 - `docs/gateway.md`: the identity service and default deny.
 - This RFC gets a "Built" section after each chunk.
+- PRD 0001: its out-of-scope entry for gateway authentication gets a pointer to this RFC
+  when chunk d ships.
 
 ## Chunks, each with its grouped tests
+
+Landing order: `p2p-unify`, then `log-v2`, then `identity-contract`. Chunk b depends on
+`p2p-unify` (c7000be).
 
 a. **Post-quantum transport.** Built, see below.
 
@@ -404,10 +429,14 @@ post-quantum key exchange", under review.
   model-test the protocol and get an outside review (chunk e) before outside use.
 - A Raft dependency of about 11,000 lines. It is the most used Go Raft; we pin it and read
   its release notes with each update.
+- Licence: `hashicorp/raft` v1.8.0 (2026-09-16) is MPL-2.0 (GitHub API, checked
+  2026-11-26). We use it unmodified as a Go module; MPL-2.0 §3.3 allows that inside a larger
+  Apache-2.0 work. Fixes go upstream; we never fork or copy its files. An outside legal
+  review comes before the first enterprise customer.
 - Too few guardians online within T stops remote calls network-wide. The Team page warns at
   T/2; T is a policy value.
 - `serve_last_verified` trades revocation speed for availability for up to N minutes. It is
-  off by default and the UI says so when it is on.
+  off by default, N is at most 60, and the UI says so when it is on.
 - Restoring a whole node from an old backup is not detected locally; the fresh lease at
   startup catches it.
 - `enterprise` asks for a tap every hour of idle time; without a passkey or Touch ID that

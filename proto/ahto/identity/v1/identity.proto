@@ -92,6 +92,13 @@ service IdentityService {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/identity/workloads"};
   }
+  // Admits a service principal. Admins only; default deny.
+  rpc AdmitWorkload(AdmitWorkloadRequest) returns (AdmitWorkloadResponse) {
+    option (google.api.http) = {
+      post: "/v1/identity/workloads"
+      body: "*"
+    };
+  }
   // Creates an invite. The token is in this answer only; the log keeps its hash.
   rpc CreateInvite(CreateInviteRequest) returns (CreateInviteResponse) {
     option (google.api.http) = {
@@ -505,6 +512,16 @@ message ListWorkloadsResponse {
   int64 total_size = 3;
 }
 
+message AdmitWorkloadRequest {
+  string peer_id = 1;
+  string name = 2;
+  TransportRole transport_role = 3;
+}
+
+message AdmitWorkloadResponse {
+  Workload workload = 1;
+}
+
 message Invite {
   string id = 1;
   // The role the new person gets.
@@ -597,7 +614,7 @@ message RevokeResponse {
 // What a node does while it holds no lease.
 enum OutagePolicy {
   OUTAGE_POLICY_UNSPECIFIED = 0;
-  // Remote calls stop until the lease returns. The default.
+  // Remote calls stop until the lease returns. The default in both profiles.
   OUTAGE_POLICY_FAIL_CLOSED = 1;
   // Remote calls go on against the last verified log for outage_minutes.
   OUTAGE_POLICY_SERVE_LAST_VERIFIED = 2;
@@ -625,9 +642,11 @@ message NetworkPolicy {
   google.protobuf.Duration idle_timeout = 2;
   google.protobuf.Duration absolute_timeout = 3;
   OutagePolicy outage = 4;
-  // For OUTAGE_POLICY_SERVE_LAST_VERIFIED.
+  // For OUTAGE_POLICY_SERVE_LAST_VERIFIED: 1 to 60; 0 means 15.
   int32 outage_minutes = 5;
   Names names = 6;
+  // How long an epoch certificate lasts (T); 0 means 24 hours.
+  google.protobuf.Duration epoch_lifetime = 7;
 }
 
 message GetNetworkPolicyRequest {}
