@@ -469,7 +469,8 @@ failover are chunk c2.
   - `List` skips a snapshot that does not open, as Raft's `FileSnapshotStore` does, so
     Raft falls back to an older one.
   - On open, leftover `.tmp` files are removed.
-  - `Close` is idempotent, because Raft closes a sink again after `Persist`.
+  - `Close` is idempotent, because Raft closes a sink again after `Persist`. A `Close`
+    after `Cancel` does nothing.
 - `src/p2p/authority/fsm.go`:
   - `Apply` sends a committed frame through `LogV2.Append` and returns its error as the
     response. The error is deterministic, so every voter gets the same one.

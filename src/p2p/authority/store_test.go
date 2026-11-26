@@ -273,3 +273,23 @@ func TestSnapshotsSkipBadOnes(t *testing.T) {
 		t.Fatalf("list %+v, %v; want the one good snapshot", list, err)
 	}
 }
+
+func TestSnapshotCloseAfterCancel(t *testing.T) {
+	snaps, err := OpenSnapshots(openRoot(t, t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink, err := snaps.Create(1, 12, 2, raft.Configuration{}, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sink.Cancel(); err != nil {
+		t.Fatal(err)
+	}
+	if err := sink.Close(); err != nil {
+		t.Fatalf("Close after Cancel: %v", err)
+	}
+	if list, _ := snaps.List(); len(list) != 0 {
+		t.Fatalf("a cancelled snapshot appeared: %+v", list)
+	}
+}

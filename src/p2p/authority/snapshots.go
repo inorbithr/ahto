@@ -44,11 +44,16 @@ type sink struct {
 	closed bool
 }
 
-func (k *sink) ID() string    { return k.meta.ID }
-func (k *sink) Cancel() error { return k.Abort() }
+func (k *sink) ID() string { return k.meta.ID }
+
+// Cancel removes the unfinished snapshot; a Close after it does nothing.
+func (k *sink) Cancel() error {
+	k.closed = true
+	return k.Abort()
+}
 
 // Close makes the snapshot appear and removes all but the newest. Persist closes the sink
-// and Raft closes it again, so a second Close does nothing.
+// and Raft closes it again, so a second Close, or one after Cancel, does nothing.
 func (k *sink) Close() error {
 	if k.closed {
 		return nil
