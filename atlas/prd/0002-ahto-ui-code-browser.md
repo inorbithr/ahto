@@ -3656,3 +3656,11 @@ move into Settings.
   - **The fix.** `about.tsx` has no repository URL any more: the `REPO` constant is gone, and the card is now "Docs and licences" as plain text ("the PRDs, RFCs, ADRs and studies are in the repository's `atlas/` folder"). Hiding the card in public mode was not enough, because the bundle would still carry the URL.
   - **Checked on the demo API (:8095, public mode).** Every Settings pane (lake, mode, general, gateway, backends, developer, about) was read as text. None shows the repository, a host address other than the 127.0.0.1 defaults, a path on the server, or an email. `GET /v1/base/update` returns only an error text, not the repository's name.
   - **Tested.** tsc 0; 259/259 UI tests. Headless Chrome on :8095 against the demo API, About at 1440 px in dark and light: the card is plain text, with no links and no emails. `grep 0x19` over the built bundle finds nothing.
+- 2026-11-26, chunk 71 (from the ahto agent's e6186c4: "The UI can hide the button when GetInfo.public is true").
+  - **The fault.** A public server now refuses the update check: `GET /v1/base/update`, with or without `?refresh=true`, answers 403 "public mode does not check for updates". About still asked on every open, and it offered "Check for updates", which could only fail.
+  - **The fix.** `about.tsx` waits for `GetInfo`. On a public server it sends no update request, hides the button, and the Updates row reads "Not checked: this is a public, read-only server." On a private server it checks once on open, as before. Until the info answers it shows the waiting line and no button.
+  - **Tested.**
+    - tsc 0; 259/259 UI tests.
+    - Headless Chrome, Settings › About:
+      - :8095 against the demo API (public): no button, the row reads "Not checked…", no request to `/base/update`, and no `0x19` in the page;
+      - :8091 against a private stand-in gateway on :8090 (`public: false`): the button is there, one `/base/update` request, and "Up to date · checked just now".

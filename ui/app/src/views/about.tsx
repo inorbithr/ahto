@@ -101,7 +101,12 @@ export function AboutCard({ g, error }: { g: Gateway | null; error: string | nul
       .catch((e: unknown) => setUpdateError(serverText(e)))
       .finally(() => setChecking(false));
   };
-  useEffect(() => check(false), []);
+  // A public server refuses the update check (403, no GitHub call), so the page never asks it.
+  const known = !!i;
+  const pub = i?.public === true;
+  useEffect(() => {
+    if (known && !pub) check(false);
+  }, [known, pub]);
   return (
     <Card
       className={GLASS}
@@ -117,15 +122,26 @@ export function AboutCard({ g, error }: { g: Gateway | null; error: string | nul
       aside={
         <span className="flex flex-wrap gap-2">
           <CopyButton text={detailsOf(g)} label="Copy details for a bug report" />
-          <button type="button" className={outlineButton} onClick={() => check(true)} disabled={checking} title="Ask GitHub for the latest commit now">
-            <RefreshCw className={cn(checking && "animate-spin")} /> {checking ? "Checking…" : "Check for updates"}
-          </button>
+          {known && !pub ? (
+            <button type="button" className={outlineButton} onClick={() => check(true)} disabled={checking} title="Ask GitHub for the latest commit now">
+              <RefreshCw className={cn(checking && "animate-spin")} /> {checking ? "Checking…" : "Check for updates"}
+            </button>
+          ) : null}
         </span>
       }
     >
       <Facts
         rows={[
-          ["Updates", <UpdateLine key="update" u={update} error={updateError} />],
+          [
+            "Updates",
+            !known ? (
+              mono(wait)
+            ) : pub ? (
+              <span key="update" className="text-muted-foreground">Not checked: this is a public, read-only server.</span>
+            ) : (
+              <UpdateLine key="update" u={update} error={updateError} />
+            ),
+          ],
           ["Version", mono(i?.version || wait)],
           ["Running since", started(i?.started_at || undefined, error)],
           ["Built with", mono(i ? `${i.go_version} · ${i.os}/${i.arch}` : wait)],
