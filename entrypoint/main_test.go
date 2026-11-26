@@ -7,7 +7,7 @@ import (
 	"github.com/0x19/ahto/src/config"
 )
 
-// The front's environments are the engine's (config.Environments).
+// The cache path's environments are cli's (config.Environments).
 func TestEnvironmentsMatchConfig(t *testing.T) {
 	var want []string
 	for _, e := range config.Environments() {
@@ -18,7 +18,7 @@ func TestEnvironmentsMatchConfig(t *testing.T) {
 	}
 }
 
-// parse takes only the plainest `files` command and leaves every other form to the engine.
+// parse takes only the plainest `files` command and leaves every other form to cli.
 func TestParse(t *testing.T) {
 	defer func(v string) { version = v }(version)
 	version = "v1"

@@ -47,6 +47,7 @@ passed `-count=1` and `-shuffle=on`, which turn Go's test cache off.
    CI builds it in about 4 s with no module download and no cgo (measured with an empty
    module cache and `GOPROXY=off`). `ahto check` in the engine (cli/check.go) is the same
    code.
+   Since 2026-11-26 ahto is one binary and this is `entrypoint/check` (atlas/adr/0008).
 5. **Go's test cache works again.** `-count=1` and `-shuffle=on` left `test`, `test:plain`
    and `test:noir`; `test:fresh` keeps them for a run that must not use the cache. Go keys
    a file a test opens by its size and mtime, and a fresh checkout gives every file the
@@ -115,7 +116,8 @@ passed `-count=1` and `-shuffle=on`, which turn Go's test cache off.
   - Restore `/opt/ci/stage` by `go.sum`, `mise.toml` and the commit. Copy it in with
     `ci/cache-delta.sh restore`, and save only the new files with `cache-delta.sh save`.
 - Two duplicates found on the way:
-  - `scripts/deploy.sh` repeats the two `go build` lines of `scripts/build.sh`.
+  - `scripts/deploy.sh` repeated the two `go build` lines of `scripts/build.sh`. Folded
+    2026-11-26: it runs `scripts/build.sh` (atlas/adr/0008).
   - ci.yml's warm `go build` step overlaps the image's warm-up. It goes when the job
     moves into the image.
 - Per-package keys inside a check (study 0018's 82% figure is per package; today a Go

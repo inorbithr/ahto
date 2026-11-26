@@ -1,7 +1,8 @@
 # mise: the tools this repository needs, at exact versions, and the tasks to build,
 # check and release it. https://mise.jdx.dev
 #
-#   mise install     install the tools below (versions and checksums come from mise.lock)
+#   mise install     install the tools below (versions and checksums come from mise.lock),
+#                    then build dist/ahto (the postinstall hook; skipped when CI is set)
 #   mise tasks       list the tasks
 #   mise run check   everything a change must pass before it is merged
 #
@@ -11,6 +12,11 @@ min_version = "2026.9.0"
 
 [settings]
 lockfile = true
+
+# `mise install` is all a fresh clone needs: after the tools it builds dist/ahto, the one
+# binary (atlas/adr/0008). CI and the CI image set CI and build through their checks.
+[hooks]
+postinstall = "[ -n \"${CI:-}\" ] || scripts/build.sh"
 
 [tools]
 go = "1.27.4"
@@ -34,28 +40,28 @@ GOTOOLCHAIN = "local"
 GOFLAGS = "-mod=readonly -tags=duckdb_arrow"
 
 # ---- build and run ----
-# go run (these tasks) and go test link without DWARF, which halves the engine relink on an
+# go run (these tasks) and go test link without DWARF, which halves the relink on an
 # edit (6.7 s to 3.1 s, atlas/studies/0019 backlog 0009). A plain go build needs -ldflags=-w.
 
 [tasks.build]
-description = "Build dist/ahto and dist/ahto-engine for this machine (cgo, reproducible for a given C toolchain, version stamped)"
+description = "Build dist/ahto for this machine, one binary (cgo, reproducible for a given C toolchain, version stamped)"
 run = "scripts/build.sh"
 
 [tasks.run]
 description = "Run ahto from source: mise run run -- --env staging config"
-run = "go run ./entrypoint/engine"
+run = "go run ./entrypoint"
 
 [tasks.dev]
 description = "Start the gateway on 127.0.0.1:8080 with debug logs (MCP at /mcp). Extra flags after --, e.g. mise run dev -- --listen 127.0.0.1:9090"
-run = "go run ./entrypoint/engine --env development --log-level debug serve"
+run = "go run ./entrypoint --env development --log-level debug serve"
 
 [tasks.serve]
 description = "Start the gateway with the settings as they are (AHTO_* variables and config files apply)"
-run = "go run ./entrypoint/engine serve"
+run = "go run ./entrypoint serve"
 
 [tasks."mcp:tools"]
 description = "Print the MCP tools the gateway would list, as JSON"
-run = "go run ./entrypoint/engine --log-level error mcp-tools"
+run = "go run ./entrypoint --log-level error mcp-tools"
 
 [tasks."mcp:add"]
 description = "Register the running gateway in Claude Code as the MCP server \"ahto\""
@@ -255,4 +261,4 @@ run = "scripts/build.sh"
 
 [tasks."check:cached"]
 description = "The check gate through `ahto check` (ci/checks.json): a check whose inputs did not change since its last pass is skipped"
-run = "go run ./entrypoint check run"
+run = "go run ./entrypoint/check run"

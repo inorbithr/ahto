@@ -74,11 +74,11 @@ summary: "ahto is licensed Apache-2.0 so companies can adopt it, and the GPL-3.0
 
 - The default build:
   - `go test -race ./src/parse/...` passes.
-  - `go list -deps ./entrypoint/engine` lists no `treesitter/noir` package.
+  - `go list -deps ./entrypoint` lists no `treesitter/noir` package.
   - golangci-lint finds 0 issues.
 - The tagged build:
   - `mise run test:noir` passes, including the `TestTreeSitterLanguages/Noir` subtest.
-  - `go list -tags=duckdb_arrow,noir -deps ./entrypoint/engine` lists the Noir package.
+  - `go list -tags=duckdb_arrow,noir -deps ./entrypoint` lists the Noir package.
   - `mise run lint:noir` finds 0 issues.
 
 ## Consequences

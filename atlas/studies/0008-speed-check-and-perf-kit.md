@@ -195,6 +195,8 @@ query. No amount of trimming gets a process that links DuckDB down to 17 ms.
    `--env`, then `--repo`, `--at`, `-o` and one path prefix) from the lake's cache and
    `exec`s the engine, with the same arguments and environment, for everything else.
    `mise run build` and `mise run release` build and ship both, side by side.
+   **Reverted 2026-11-26 (atlas/adr/0008):** ahto is one binary again; the cache path
+   below stays in it, before DuckDB opens.
 2. **A listing cache.** `src/filelist` (standard library only) saves each listing the
    engine prints to `<lake>/cache/files/<key>`, keyed on `--repo` and `--at` as given and
    stamped with the build's version, the lake id and the current manifest's name. Any

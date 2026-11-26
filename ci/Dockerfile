@@ -62,7 +62,7 @@ RUN case "${TARGETARCH:-amd64}" in \
 WORKDIR /opt/ci/tools
 COPY mise.toml mise.lock ./
 RUN --mount=type=secret,id=github_token,env=GITHUB_TOKEN \
-	MISE_CACHE_DIR=/tmp/mise-cache mise install; \
+	CI=true MISE_CACHE_DIR=/tmp/mise-cache mise install; \
 	mise ls --current; \
 	rm -rf /tmp/mise-cache /root/.cache /root/.local /root/go
 
@@ -77,7 +77,7 @@ RUN --mount=type=secret,id=github_token,env=GITHUB_TOKEN \
 ARG REPO_DIR=/__w/ahto/ahto
 WORKDIR $REPO_DIR
 COPY . .
-RUN go run ./entrypoint check mtime || true; \
+RUN go run ./entrypoint/check mtime || true; \
 	go mod download; \
 	go build ./... || true; \
 	mise run --continue-on-error check || true; \

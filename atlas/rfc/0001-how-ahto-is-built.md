@@ -168,6 +168,15 @@ DuckDB and every command. `scripts/build.sh` builds both, with the same `main.ve
 into `dist/ahto` and `dist/ahto-engine` (and `-<os>-<arch>` names for a release). The front
 finds the engine next to itself, also through a symlink, so both binaries ship side by side.
 
+### Revision of 2026-11-26: one binary again
+
+The owner asked for one binary and for `mise install` to be all a fresh clone needs
+(atlas/adr/0008). `entrypoint/main.go` is `ahto` again: cgo, DuckDB and every command,
+built into `dist/ahto` (and `ahto-<os>-<arch>` for a release). It still answers the
+plainest `files` form from the listing cache before it opens DuckDB. `ahto check` alone,
+standard library only, is `entrypoint/check` for CI (RFC 0015). The mise `postinstall` hook
+runs `scripts/build.sh` after `mise install` unless `CI` is set.
+
 ## Alternatives considered
 
 - (2026-11-23) A Makefile: does not install or pin the tools. mise does both.

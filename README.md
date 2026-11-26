@@ -38,7 +38,7 @@ git clone https://github.com/0x19/ahto && cd ahto
 <!-- private:end -->
 
 ```sh
-mise install && mise run build              # dist/ahto and dist/ahto-engine
+mise install                                # the tools, then builds dist/ahto
 ./dist/ahto crawl https://github.com/golang/example
 ./dist/ahto query sql "select author_name, count(*) as commits
                        from commits group by 1 order by 2 desc limit 10"

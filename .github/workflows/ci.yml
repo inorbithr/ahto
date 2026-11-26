@@ -35,16 +35,16 @@ jobs:
           path: .cache/ahto-check
           key: ahto-check-${{ github.sha }}
           restore-keys: ahto-check-
-      # The front of ahto links only the standard library and ahto's small packages, so it
+      # entrypoint/check is `ahto check` alone: the standard library and package check, so it
       # builds in seconds with no module download and no cgo. `check mtime` sets each
       # tracked file to its last commit's time, so Go's test cache, which keys the files a
       # test opens by size and mtime, hits across runs. `check plan` says which checks will
       # run and which caches they need.
       - id: plan
         run: |
-          CGO_ENABLED=0 mise exec -- go build -o .cache/bin/ahto ./entrypoint
-          .cache/bin/ahto check mtime
-          .cache/bin/ahto check plan
+          CGO_ENABLED=0 mise exec -- go build -o .cache/bin/ahto-check ./entrypoint/check
+          .cache/bin/ahto-check mtime
+          .cache/bin/ahto-check plan
       # Modules, Go's build cache and golangci-lint's cache, restored only when a check
       # that will run needs them (two minutes of download a fully cached run skips).
       # Saved below even when a gate fails: a plain actions/cache saves only after a green
@@ -67,7 +67,7 @@ jobs:
       - if: steps.plan.outputs.need_go == 'true'
         run: mise exec -- go build ./... && mise exec -- go build -tags duckdb_arrow ./...
       # The gate and the release build of `mise run ci` (the build is the check "build").
-      - run: .cache/bin/ahto check run
+      - run: .cache/bin/ahto-check run
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: always() && steps.plan.outputs.need_go == 'true' && steps.cache.outputs.cache-hit != 'true'
         with:

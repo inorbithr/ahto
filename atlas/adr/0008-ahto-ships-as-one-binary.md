@@ -1,0 +1,67 @@
+---
+kind: adr
+number: 8
+title: ahto ships as one binary, and mise install builds it
+status: accepted
+date: 2026-11-26
+public: false
+summary: "ahto is one cgo binary again: the ahto-engine split of study 0008 is folded back into entrypoint/main.go, which still answers a cached `files` listing before DuckDB opens. CI keeps a standard-library `ahto check` in entrypoint/check, and the mise postinstall hook builds dist/ahto, so `mise install` is all a fresh clone needs."
+---
+
+## Asked
+
+Owner, 2026-11-26, on the README quick start (`mise install && mise run build`, which wrote
+`dist/ahto` and `dist/ahto-engine`): merge the engine into one binary if possible, and make
+`mise install` all that is needed.
+
+## Found
+
+- Study 0008 (2026-11-25) split ahto into a front (`entrypoint/main.go`, standard library,
+  `CGO_ENABLED=0`) and `ahto-engine` (`entrypoint/engine/main.go`, DuckDB and every command).
+  The front answered a cached `files` listing in about 11 ms and `exec`'d the engine for
+  everything else. Two files had to ship side by side, and every doc, script and deploy
+  step carried both.
+- The front had a second job since RFC 0015: CI built it in about 4 s with no module
+  download to run `ahto check` and plan which caches a run needs.
+- mise 2026.9.12 runs a `[hooks] postinstall` command after every `mise install`, also when
+  every tool is already installed, with no experimental setting (tried in a scratch
+  directory, 2026-11-26).
+- Measured on an M-series Mac, 2026-11-26, one binary of 143 MB: `ahto --version` 40 ms,
+  a cached `ahto files --repo github.com/golang/example` 40 ms, `ahto query sql "select 1"`
+  60 ms, `scripts/build.sh` 6 s with a warm Go cache.
+
+## Decided
+
+1. **One binary.** `entrypoint/main.go` is `ahto`: it tries the listing cache first (the
+   same `parse`, `answer` and `cached` as the front, so DuckDB and the lake's views are not
+   opened for a hit) and then calls `cli.Run` in process. `entrypoint/engine`,
+   `exec_unix.go` and `exec_other.go` are gone. `scripts/build.sh` writes `dist/ahto`, or
+   `dist/ahto-<os>-<arch>` per release target.
+2. **`ahto check` for CI is its own small command**, `entrypoint/check`: package check and
+   the standard library, built in seconds with `CGO_ENABLED=0`. CI runs it as
+   `.cache/bin/ahto-check mtime|plan|run`. `ahto check` in the main binary is the same code
+   (`cli/check.go`).
+3. **`mise install` builds ahto.** `mise.toml` has `[hooks] postinstall` that runs
+   `scripts/build.sh` unless `CI` is set. GitHub Actions sets `CI`; the CI image sets it
+   on its `mise install`, which runs before the source is copied in.
+4. **Deploy builds through `scripts/build.sh`** with `AHTO_VERSION` (the server copy has no
+   `.git`), installs `dist/ahto` and removes the old `ahto-engine`. This removes the
+   duplicate `go build` lines RFC 0015 listed.
+
+## Cost
+
+- A cached `files` listing takes about 40 ms instead of about 11 ms: the binary now loads
+  DuckDB's code and runs every package's init before the cache answers. It still skips
+  opening the lake, which is the larger part of a full listing.
+- A C compiler is still needed (cgo for DuckDB and the tree-sitter grammars). `mise
+  install` cannot install Xcode's command line tools or gcc.
+
+## Proof (2026-11-26)
+
+- `go vet ./entrypoint/... ./cli/...` and `go test ./entrypoint/...` with
+  `-tags=duckdb_arrow` pass; `CGO_ENABLED=0 go build ./entrypoint/check` builds, and its
+  `plan` lists 16 checks.
+- `scripts/build.sh` wrote only `dist/ahto`; `dist/ahto --version` and a cached
+  `dist/ahto files` ran.
+- `scripts/dev-all.sh`, which still built `./entrypoint/engine`, failed for the owner after
+  the folder was removed; it builds `./entrypoint` now.

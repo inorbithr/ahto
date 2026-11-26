@@ -30,12 +30,10 @@ fi
 
 ssh "$host" "set -e
 cd /opt/ahto/src
-CGO_ENABLED=1 go build -tags duckdb_arrow -trimpath -buildvcs=false \
-	-ldflags '-s -w -X main.version=$version' -o /usr/local/bin/ahto-engine.new ./entrypoint/engine
-CGO_ENABLED=0 go build -trimpath -buildvcs=false \
-	-ldflags '-s -w -X main.version=$version' -o /usr/local/bin/ahto.new ./entrypoint
-mv /usr/local/bin/ahto-engine.new /usr/local/bin/ahto-engine
+AHTO_VERSION=$version scripts/build.sh
+install -m 0755 dist/ahto /usr/local/bin/ahto.new
 mv /usr/local/bin/ahto.new /usr/local/bin/ahto
+rm -f /usr/local/bin/ahto-engine
 systemctl restart ahto
 sleep 1
 systemctl is-active ahto

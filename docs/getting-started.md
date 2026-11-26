@@ -15,18 +15,15 @@ git clone https://github.com/0x19/ahto && cd ahto
 <!-- private:end -->
 
 ```sh
-mise install          # Go and the build tools at the pinned versions (https://mise.jdx.dev)
-mise run build        # writes dist/ahto and dist/ahto-engine
+mise install          # Go and the build tools at the pinned versions, then dist/ahto (https://mise.jdx.dev)
 ./dist/ahto doctor    # checks Git, the lake directory and DuckDB
 ```
 
-You need Git 2.42.0 or newer on your `PATH` and a C compiler: the engine uses cgo for
+You need Git 2.42.0 or newer on your `PATH` and a C compiler: ahto uses cgo for
 DuckDB and the tree-sitter grammars. `ahto doctor` says what is missing or too old.
 
-The build writes two binaries. `ahto` is the command you run: it starts in a few
-milliseconds and answers a file listing it has cached on its own. Every other command runs
-in `ahto-engine`, the binary with DuckDB and the parsers, which `ahto` starts with the same
-arguments. Keep them in the same directory.
+The build writes one binary, `dist/ahto`, with DuckDB and the parsers inside. `mise run
+build` builds it again after a change.
 
 ## First crawl
 

@@ -4,7 +4,7 @@ How to build and test ahto, and where its code lives.
 
 ```sh
 mise tasks              # list every task
-mise run build          # dist/ahto and dist/ahto-engine (ship both, side by side)
+mise run build          # dist/ahto, one binary (mise install runs it too)
 mise run test           # tests with the race detector
 mise run check          # format, tidy, protos, vet, lint, tests, vulnerabilities, secrets
 mise run ci             # check, then the build; the same thing the CI workflow runs
@@ -12,7 +12,7 @@ mise run proto          # regenerate src/pb/ from proto/
 mise run bench          # benchmarks with allocation counts
 mise run compose:up     # local PostgreSQL and ClickHouse (see adapters.md)
 mise run test:adapters  # adapter tests against them
-mise run release        # dist/ahto-<os>-<arch> and dist/ahto-engine-<os>-<arch> for linux and darwin, with SHA256SUMS
+mise run release        # dist/ahto-<os>-<arch> for linux and darwin, with SHA256SUMS
 ```
 
 The engine uses cgo (`CGO_ENABLED=1`) for DuckDB and the tree-sitter grammars, so the
@@ -45,7 +45,7 @@ change here shows up there.
 
 | Path | What is there |
 |---|---|
-| `entrypoint/` | `main.go` of the `ahto` front (standard library only: answers a cached `files` listing, runs the engine for the rest); `engine/main.go` of `ahto-engine`, every command |
+| `entrypoint/` | `main.go` of `ahto`, the one binary (answers a cached `files` listing before opening DuckDB, hands the rest to `cli`); `check/main.go`, `ahto check` alone for CI (standard library only) |
 | `cli/` | The command line (urfave/cli v3): flags, config and logger wiring, commands |
 | `src/crawl/`, `src/git/` | Crawling: ref selection, fetch and ingest, over the real `git` binary |
 | `src/lake/` | The lake: Parquet tables, the manifest, the writer lock, the mirrors, the read models |

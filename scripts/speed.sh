@@ -10,7 +10,7 @@
 # Settings (environment):
 #   LAKE    the lake to measure; required. Never point it at a lake you care about: with
 #           CRAWL=1 it is deleted and crawled again.
-#   AHTO    the front binary, ahto-engine next to it (default dist/ahto, from mise run build)
+#   AHTO    the binary (default dist/ahto, from mise run build)
 #   SOURCE  what to crawl (default https://github.com/golang/go); a local bare mirror of
 #           golang/go works too and saves the download. The first crawl writes it to
 #           <lake>/.speed-source and later runs default to it, because crawling another
@@ -171,8 +171,8 @@ author_commits=$(row "$(sql "select count(*) from commits where author_email = '
 	"$(gitrow "$("${gauthor[@]}" | wc -l | tr -d ' ')" "git log --author=<author> --format='%H %at %s' $P" "$(timing "${gauthor[@]}")")" \
 	"$(timing "$A" --lake "$L" --log-level error query sql "$q_author")")
 
-# files --at: the plain form is answered by the front from the lake's listing cache once
-# the engine has printed it; --log-level is a form the front leaves to the engine, which
+# files --at: the plain form is answered from the lake's listing cache once a
+# listing has been printed; --log-level is a form the cache path leaves to cli, which
 # lists the tree every time (it writes the cache but never reads it).
 say "files_at"
 gls=(git -C "$M" ls-tree -r "$PIN")
