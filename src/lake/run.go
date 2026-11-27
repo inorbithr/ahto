@@ -14,8 +14,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// tableName is what a table or seen key may be called: it becomes a directory name.
-var tableName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
+// tableName is what a table or seen key may be called: it becomes a directory name. It
+// fits a derived table's seen key, fn_ and 60 characters then "-sha256".
+var tableName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,71}$`)
 
 // Run is one crawl's writes. Its files are staged under runs/<run_id>/ and appear in the
 // lake only when Publish commits a new manifest; a run that never publishes leaves
@@ -46,6 +47,8 @@ type ManifestChange struct {
 	Replace []string
 	// Forget drops these repositories from the manifest.
 	Forget []string
+	// Functions sets the function version of these derived tables (Manifest.Functions).
+	Functions map[string]string
 }
 
 // publishHook, when set by a test, runs before each publish step and may fail it.
@@ -202,6 +205,12 @@ func (r *Run) Publish(ctx context.Context, c ManifestChange) error {
 	}
 	for _, id := range c.Forget {
 		delete(next.Repos, id)
+	}
+	for t, v := range c.Functions {
+		if next.Functions == nil {
+			next.Functions = map[string]string{}
+		}
+		next.Functions[t] = v
 	}
 
 	if err := step(stepManifest); err != nil {

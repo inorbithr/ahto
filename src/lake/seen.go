@@ -21,7 +21,7 @@ import (
 //	0    8 bytes  magic "AHTOSEEN"
 //	8    uint16   version, 1
 //	10   uint8    hash length, 20 or 32
-//	11   uint8    kind: 1 commit, 2 tree, 3 blob, 4 tag, 5 diffed commit, 6 file version, 7 parsed blob
+//	11   uint8    kind: 1 commit, 2 tree, 3 blob, 4 tag, 5 diffed commit, 6 file version, 7 parsed blob, 8 function blob
 //	12   uint64   count
 //	20   256 x uint64  fanout: fanout[b] is the number of ids whose first byte is <= b
 //	2068 count x hash length  the ids, sorted, unique
@@ -46,6 +46,10 @@ const (
 	SeenFileVersion
 	// SeenParsed holds the blobs ahto parse looked at: those with a parse_status row.
 	SeenParsed
+	// SeenFunction holds the blobs an on_blob function ran over, one index per derived
+	// table: its key is the table and the format, "fn_todo_count-sha1". It is not in
+	// SeenKinds, whose indexes a crawl keeps.
+	SeenFunction
 )
 
 // SeenKinds are the seen indexes by the name of what they hold: the four object types,
@@ -127,7 +131,7 @@ func (s *Seen) parse() error {
 	if s.hashLen != 20 && s.hashLen != 32 {
 		return fmt.Errorf("hash length %d is not 20 or 32", s.hashLen)
 	}
-	if s.kind < SeenCommit || s.kind > SeenParsed {
+	if s.kind < SeenCommit || s.kind > SeenFunction {
 		return fmt.Errorf("kind %d is unknown", s.kind)
 	}
 	count := binary.LittleEndian.Uint64(d[12:])

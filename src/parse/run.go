@@ -6,9 +6,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"runtime"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -135,7 +135,7 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 	}()
 	todo := cands[:0]
 	for _, c := range cands {
-		format := formatOf(c.oid)
+		format := c.oid.Format().String()
 		s, ok := old[format]
 		if !ok {
 			if name, ok := m.Seen[lake.SeenKey("parsed", format)]; ok {
@@ -231,13 +231,7 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 
 // repoList is the repositories to read, sorted: every live one, or those named.
 func repoList(m lake.Manifest, want []string) ([]string, error) {
-	var out []string
-	for id, s := range m.Repos {
-		if !s.Removed {
-			out = append(out, id)
-		}
-	}
-	slices.Sort(out)
+	out := m.LiveRepos()
 	if len(want) == 0 {
 		return out, nil
 	}
@@ -275,18 +269,10 @@ func candidates(ctx context.Context, l *lake.Lake) ([]candidate, error) {
 	return out, nil
 }
 
-func formatOf(o git.OID) string {
-	if len(o) == git.SHA256.HexLen() {
-		return git.SHA256.String()
-	}
-	return git.SHA1.String()
-}
-
 // feed reads the blobs of todo from the mirrors, one repository after another, and sends
 // them to the workers. A blob is read from the first repository that has it.
 func feed(ctx context.Context, l *lake.Lake, runner *git.Runner, repos []string, todo []candidate, set lake.Parse, jobs chan<- job, progress func(done, total int64)) error {
 	left := make(map[git.OID]candidate, len(todo))
-	langs := make(map[git.OID]string)
 	for _, c := range todo {
 		left[c.oid] = c
 	}
@@ -309,60 +295,20 @@ func feed(ctx context.Context, l *lake.Lake, runner *git.Runner, repos []string,
 			return ctx.Err()
 		}
 	}
-	for _, repo := range repos {
-		if len(left) == 0 {
-			break
+	pick := func(id git.OID) (bool, error) {
+		switch c := left[id]; {
+		case c.size > set.MaxBytes:
+			return false, send(job{oid: id, lang: c.lang, size: c.size, status: lake.ParseSkippedSize})
+		case c.generated && set.SkipGenerated:
+			return false, send(job{oid: id, lang: c.lang, size: c.size, status: lake.ParseSkippedGenerated})
 		}
-		dir, err := l.MirrorDir(repo)
-		if err != nil {
-			return err
-		}
-		var here []git.OID
-		err = runner.AllObjects(ctx, dir, func(oi git.ObjectInfo) error {
-			if oi.Type == "blob" {
-				if _, ok := left[oi.OID]; ok {
-					here = append(here, oi.OID)
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			return fmt.Errorf("parse: list the objects of %s: %w", repo, err)
-		}
-		sort.Slice(here, func(i, j int) bool { return here[i] < here[j] })
-		var read []git.OID
-		for _, id := range here {
-			c := left[id]
-			delete(left, id)
-			switch {
-			case c.size > set.MaxBytes:
-				err = send(job{oid: id, lang: c.lang, size: c.size, status: lake.ParseSkippedSize})
-			case c.generated && set.SkipGenerated:
-				err = send(job{oid: id, lang: c.lang, size: c.size, status: lake.ParseSkippedGenerated})
-			default:
-				read = append(read, id)
-				langs[id] = c.lang
-			}
-			if err != nil {
-				return err
-			}
-		}
-		if len(read) == 0 {
-			continue
-		}
-		s, err := runner.OpenStream(ctx, dir)
-		if err != nil {
-			return err
-		}
-		err = s.Each(ctx, slices.Values(read), func(git.ObjectInfo) bool { return true }, func(oi git.ObjectInfo, b []byte) error {
-			return send(job{oid: oi.OID, lang: langs[oi.OID], size: oi.Size, src: bytes.Clone(b)})
-		})
-		if cerr := s.Close(); err == nil {
-			err = cerr
-		}
-		if err != nil {
-			return fmt.Errorf("parse: read the blobs of %s: %w", repo, err)
-		}
+		return true, nil
+	}
+	err := l.EachBlob(ctx, runner, repos, slices.Collect(maps.Keys(left)), pick, func(oi git.ObjectInfo, b []byte) error {
+		return send(job{oid: oi.OID, lang: left[oi.OID].lang, size: oi.Size, src: bytes.Clone(b)})
+	})
+	if err != nil {
+		return fmt.Errorf("parse: %w", err)
 	}
 	// A blob no mirror has (a repository was removed) stays unparsed and is listed again
 	// by the next run.
@@ -449,7 +395,7 @@ func (w *worker) one(j job) error {
 		return err
 	}
 	w.stats.Rows[lake.TableParseStatus]++
-	f := formatOf(j.oid)
+	f := j.oid.Format().String()
 	w.seen[f] = append(w.seen[f], j.oid.Bytes())
 	return nil
 }

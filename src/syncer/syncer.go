@@ -19,6 +19,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/forge"
+	"github.com/inorbithr/ahto/src/function/derive"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/parse"
 	"github.com/inorbithr/ahto/src/query"
@@ -31,7 +32,8 @@ type RefreshOptions struct {
 	// NoSyntaxNodes leaves syntax_nodes out of this parse run (--no-syntax-nodes).
 	NoSyntaxNodes bool
 	// Progress, when set, gets the crawl's progress (crawl.Options.Progress, when that is
-	// not set) and the steps after it: crawl.StageDerive, then crawl.StageParse with the
+	// not set) and the steps after it: crawl.StageDerive (the read models, the logins, then
+	// the functions with the blobs run of those to run), then crawl.StageParse with the
 	// number of Go blobs parsed of those to parse.
 	Progress func(crawl.Progress)
 }
@@ -77,6 +79,22 @@ func Refresh(ctx context.Context, l *lake.Lake, o RefreshOptions, logger zerolog
 		for _, r := range res {
 			logger.Info().Str("repo", r.Repo).Int("asked", r.Asked).Int("linked", r.Linked).Int("unlinked", r.Unlinked).Msg("crawl: resolved the authors' GitHub logins")
 		}
+	}
+	// The on_blob functions of the lake's functions folder, over the blobs they have not
+	// run over (atlas/rfc/0007, F-b).
+	report(crawl.Progress{Stage: crawl.StageDerive, Detail: "functions"})
+	fst, err := derive.Run(ctx, l, logger, func(done, total int64) {
+		report(crawl.Progress{Stage: crawl.StageDerive, Done: done, Total: total, Detail: "functions"})
+	})
+	if err != nil {
+		if stopped("running the functions", "the next sync runs them") {
+			return
+		}
+		logger.Warn().Err(err).Msg("crawl: running the functions failed; the next sync runs them again")
+	}
+	for table, n := range fst.Ran {
+		logger.Info().Str("table", table).Int64("blobs", n).Int64("rows", fst.Rows[table]).Int64("failed", fst.Failed[table]).
+			Dur("took", fst.Duration).Msg("crawl: ran a function over the new blobs")
 	}
 	if !l.Settings().Parse.Enabled || o.NoParse {
 		return

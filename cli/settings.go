@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
 
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
@@ -195,7 +194,7 @@ func backends(ctx context.Context, cmd *ucli.Command, cfg Settings) (src *source
 		lakeDir = lake.DefaultDir()
 	}
 	fns, err = function.NewServer(function.ServerOptions{
-		Dir:      filepath.Join(lakeDir, "functions"),
+		Dir:      function.Dir(lakeDir),
 		Blobs:    src.FunctionBlobs(),
 		SQL:      src.FunctionSQL(),
 		Resolve:  src.FunctionResolve(),

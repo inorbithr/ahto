@@ -87,3 +87,31 @@ func TestWriterAbort(t *testing.T) {
 		t.Error("Create outside the directory did not fail")
 	}
 }
+
+// Rows that are maps write with a schema given at run time, and a missing or nil value
+// is a null.
+func TestWriterSchemaMaps(t *testing.T) {
+	store := open(t, "zstd")
+	schema := pq.NewSchema("fn", pq.Group{"name": pq.Optional(pq.String()), "n": pq.Optional(pq.Int(64))})
+	w, err := parquet.Create[map[string]any](store, "maps.parquet", parquet.Schema(schema))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(map[string]any{"name": "a", "n": int64(1)}, map[string]any{"name": nil, "n": int64(2)}, map[string]any{"name": "c"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	type row struct {
+		Name *string `parquet:"name,optional"`
+		N    *int64  `parquet:"n,optional"`
+	}
+	rows, err := parquet.Read[row](store, "maps.parquet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 || *rows[0].Name != "a" || *rows[0].N != 1 || rows[1].Name != nil || *rows[1].N != 2 || *rows[2].Name != "c" || rows[2].N != nil {
+		t.Fatalf("rows = %+v", rows)
+	}
+}

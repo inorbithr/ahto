@@ -499,6 +499,11 @@ func (mt *maintenance) dropSeen(ctx context.Context, key string) (string, error)
 	if !ok {
 		return "", fmt.Errorf("query: gc: seen key %q is not valid", key)
 	}
+	if kind == lake.SeenFunction {
+		// A derived table keeps its rows of dropped blobs, so its index keeps their ids:
+		// a blob that comes back is not run again.
+		return "", nil
+	}
 	var gone [][]byte
 	if kind == lake.SeenFileVersion {
 		ids, err := mt.fileVersionIDs(ctx, "drop_file_versions", hashLen)

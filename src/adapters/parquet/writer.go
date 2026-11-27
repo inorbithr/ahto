@@ -32,6 +32,12 @@ func KeyValue(key, value string) Option {
 	return func(o *[]pq.WriterOption) { *o = append(*o, pq.KeyValueMetadata(key, value)) }
 }
 
+// Schema writes the file with schema s, for rows that are not structs, such as
+// map[string]any rows of a table whose columns are known only at run time.
+func Schema(s *pq.Schema) Option {
+	return func(o *[]pq.WriterOption) { *o = append(*o, s) }
+}
+
 // RowsPerGroup overrides the store's max_rows_per_group for this file.
 func RowsPerGroup(n int64) Option {
 	return func(o *[]pq.WriterOption) { *o = append(*o, pq.MaxRowsPerRowGroup(n)) }

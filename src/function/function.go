@@ -8,8 +8,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"sync"
 
 	"github.com/tetratelabs/wazero"
@@ -172,6 +174,39 @@ func (r *Runtime) Load(ctx context.Context, dir string) (*Function, error) {
 	}
 	return r.Compile(ctx, m, module)
 }
+
+// LoadDir loads every function folder of dir, the functions folder (Dir): each is called
+// with the folder's name and its function, or the error it did not load with, folder by
+// folder in name order. A folder that holds a function of another name does not load.
+// A missing dir has no functions; another error reading it is returned.
+func (r *Runtime) LoadDir(ctx context.Context, dir string, each func(name string, fn *Function, err error)) error {
+	dirs, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, d := range dirs {
+		if !d.IsDir() || !nameRE.MatchString(d.Name()) {
+			continue
+		}
+		at := filepath.Join(dir, d.Name())
+		fn, err := r.Load(ctx, at)
+		if err == nil && fn.Manifest.Name != d.Name() {
+			fn, err = nil, errors.Join(fmt.Errorf("function: %s holds the function %s", at, fn.Manifest.Name), fn.Close(ctx))
+		}
+		each(d.Name(), fn, err)
+	}
+	return nil
+}
+
+// DirName is the functions folder inside the lake directory: one folder per function,
+// named for it, holding its function.yaml and module (atlas/rfc/0007).
+const DirName = "functions"
+
+// Dir is the functions folder of the lake directory lakeDir.
+func Dir(lakeDir string) string { return filepath.Join(lakeDir, DirName) }
 
 // Compile compiles a module for a checked manifest.
 func (r *Runtime) Compile(ctx context.Context, m *Manifest, module []byte) (*Function, error) {

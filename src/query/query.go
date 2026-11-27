@@ -204,6 +204,9 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 		views[t] = sel
 	}
 	views["syntax_tree"] = parseView(dir, m)
+	for _, t := range m.Derived() {
+		views[t] = "SELECT * FROM " + readParquet(dir, m.Files(t), false)
+	}
 	own := ""
 	if spill == "" {
 		if own, err = os.MkdirTemp("", "ahto-spill-"); err != nil {
@@ -538,10 +541,11 @@ type Table struct {
 	Bytes int64  `json:"bytes"`
 }
 
-// Tables returns every table of the schema with its file, row and byte counts.
+// Tables returns every table of the schema, then every derived table a function wrote,
+// with its file, row and byte counts.
 func Tables(m lake.Manifest) []Table {
 	out := make([]Table, 0, len(lake.Tables))
-	for _, name := range lake.Tables {
+	for _, name := range slices.Concat(lake.Tables, m.Derived()) {
 		t := Table{Name: name, Files: len(m.Tables[name]), Rows: m.Rows(name)}
 		for _, f := range m.Tables[name] {
 			t.Bytes += f.Bytes

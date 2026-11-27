@@ -788,3 +788,81 @@ the first matching route wins. Details and tests are in RFC 0005, "The last thre
     the tag-free packages and `src/source` pass without it; golangci-lint reports 0 issues; the
     direct Go modules were current on the proxy on 2026-11-27.
   - Not touched: the UI.
+
+## On_blob functions run in the crawl (built 2026-11-27)
+
+- **Asked** (play retest brief 0001, item 8, F-b): an `on_blob` function runs over the new
+  blobs of every crawl and writes `fn_<name>`, a Parquet table that is also a lake view, so SQL
+  joins it with symbols, commits and file versions. Accept when, after a crawl of ahto,
+  `SELECT count(*) FROM fn_todo_count` answers through run_query, and a second crawl with no
+  new blobs runs the function on 0 blobs. Later: `on_commit`, schedules, modules as DuckDB
+  functions.
+- **Found**:
+  - The lake already had what a derived table needs except the parts listed under Built: a
+    run (`Begin`, `Publish`), table writers, seen indexes per kind and format, and views from
+    the manifest. The parse stage already read blobs from the mirrors with its own loop.
+  - The brief says to join on `tree_files`. In a fresh crawl `tree_files` holds no rows for the
+    commits `file_versions` covers, so `file_versions` (blob_oid, path, language) is the table
+    to join, and the one the stage reads its candidates from (with `tree_files` for the blobs
+    `file_versions` does not have).
+  - parquet-go v0.32.1 writes the zero value of an optional column as NULL, so a count of 0
+    read back as NULL. Non-null values are written as pointers.
+  - enry decides on content when an extension is ambiguous: a `.rs` file holding only a comment
+    came out as XML. The test fixture holds real Rust.
+  - A function's `Version` is the hash of its module only, so a manifest that narrowed the
+    match did not start the table over.
+- **Decided**:
+  - New package `src/function/derive`, `Run(ctx, lake, logger, progress)`, called by
+    `syncer.Refresh` after the read models and the GitHub logins and before the parse stage.
+    A failure is logged and the next sync runs the functions again; the crawl still succeeds.
+  - It loads the lake's functions folder with `Runtime.LoadDir` and keeps the `on_blob`
+    functions whose output table starts with `fn_`, is unique, and whose input columns are among
+    `blob_oid`, `path`, `language` (varchar) and `size` (int64). The others are logged and
+    skipped.
+  - Each function has a seen index of its own (kind `SeenFunction`, key per table and object
+    format), so a blob it has run over is never sent again. A blob that a read_blob call could
+    not read is not marked seen, and a batch whose module answers an error is counted as failed
+    and not marked seen, so the next crawl tries both again.
+  - The table's version is the module's version plus a hash of the manifest's input and
+    output. The manifest's `Functions` map keeps it per table; a new version replaces the
+    table's files and empties its seen index, so the table starts over.
+  - Batches are cut at the function's `batch_rows`; the stage flushes its held blob bytes at
+    64 MiB or 4096 blobs. One run publishes every function's rows and seen index at once.
+  - A function taken out of the folder keeps its table and rows until something removes them.
+    The stage does not fill the `Repository` of a call, and the interactive cache backed by the
+    `fn_` tables is left for later, as are `on_commit`, schedules and DuckDB functions.
+- **Built**:
+  - `src/function/derive/derive.go` and `derive_test.go`.
+  - `src/syncer/syncer.go`: Refresh runs `derive.Run`, reports `StageDerive` progress with the
+    detail "functions" and logs one line per table (blobs, rows, failed).
+  - `src/lake`: `ManifestChange` gains `Functions` and `Replace`, `Manifest.Functions` and
+    `Derived()`, `DerivedPrefix`, `SeenFunction`, `EachBlob`, `LiveRepos`; Publish skips files
+    with 0 rows; verify and the seen kinds know the new kind.
+  - `src/query`: the `fn_` tables of the manifest are views, their columns from the files.
+  - `src/adapters/parquet`: a writer option for a schema built at run time.
+  - `src/function`: `Runtime.LoadDir`, `Dir(lakeDir)`, `DirName`; `git.OID.Format`.
+- **Duplicates found and folded**:
+  - The parse stage's mirror and blob stream loop is now `lake.EachBlob` and `LiveRepos`, used
+    by both stages.
+  - The functions folder path was built in `cli/settings.go` by hand; it is `function.Dir`.
+  - `Server.Start`'s folder loader is `Runtime.LoadDir`, used by the server and the stage.
+  - `parse.formatOf` is `git.OID.Format`.
+  - Not folded: the parse stage's candidates query and the stage's are alike (both pick blobs
+    with their paths and languages) but select different columns and filters; noted for later.
+- **Proof**:
+  - `TestRun` (`src/function/derive`): no functions folder runs nothing; with `todo_count`
+    installed the first run sends 2 blobs (`a.go` and `c/a.go` are one blob, `b.py`, the
+    README is not matched) and writes 2 rows; a join with `file_versions` gives (1 TODO, 0
+    FIXME) and (2, 1) at 2 paths; a second run sends 0; a new `d.rs` sends 1 and the table has
+    3 rows; a manifest narrowed to `language: [go]` restarts the table with 1 row.
+  - Gateway, on a lake in a scratch folder (not the owner's lake), with `todo_count` built from
+    `examples/functions/todo_count` in its functions folder: `ahto crawl` of the ahto checkout
+    logged "ran a function over the new blobs blobs=1451 failed=0 rows=1451
+    table=fn_todo_count"; a second crawl logged the functions step with total=0. On `ahto
+    serve`, MCP `source_run_query` `SELECT count(*), sum(todos), sum(fixmes) FROM
+    fn_todo_count` answered [1451, 83, 69], and a join with `file_versions` by language gave Go
+    1451, which is every Go, Rust and Python blob of ahto (ahto has no Rust or Python blobs).
+  - `go test` of `src/function/...`, `src/lake/...`, `src/query/...`, `src/parse/...`,
+    `src/syncer/...`, `src/git/...` and `src/adapters/...` passes, and `src/source`, `cli` and
+    `src/protocol` pass with `-tags=duckdb_arrow`.
+  - Not touched: the UI.

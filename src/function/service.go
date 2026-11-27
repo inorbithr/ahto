@@ -158,39 +158,27 @@ func (s *Server) Local() (protocol.Local, error) {
 // Start compiles every function in Dir. A folder that does not load is logged and left
 // out; the others still serve.
 func (s *Server) Start(ctx context.Context) {
-	dirs, err := os.ReadDir(s.opts.Dir)
-	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			s.opts.Logger.Warn().Err(err).Msg("function: cannot read the functions folder")
-		}
-		return
-	}
-	for _, d := range dirs {
-		if !d.IsDir() || !nameRE.MatchString(d.Name()) {
-			continue
-		}
-		dir := filepath.Join(s.opts.Dir, d.Name())
-		fn, err := s.rt.Load(ctx, dir)
-		if err == nil && fn.Manifest.Name != d.Name() {
-			err = errors.Join(fmt.Errorf("function: %s holds the function %s", dir, fn.Manifest.Name), fn.Close(ctx))
-		}
+	err := s.rt.LoadDir(ctx, s.opts.Dir, func(name string, fn *Function, err error) {
 		if err != nil {
-			s.opts.Logger.Warn().Err(err).Str("function", d.Name()).Msg("function: not loaded")
-			continue
+			s.opts.Logger.Warn().Err(err).Str("function", name).Msg("function: not loaded")
+			return
 		}
-		if b := s.builtinNamed(d.Name()); b {
-			s.opts.Logger.Warn().Str("function", d.Name()).Msg("function: not loaded; a built-in has the name")
+		if b := s.builtinNamed(name); b {
+			s.opts.Logger.Warn().Str("function", name).Msg("function: not loaded; a built-in has the name")
 			_ = fn.Close(ctx)
-			continue
+			return
 		}
 		added := time.Now()
-		if st, err := os.Stat(filepath.Join(dir, ManifestFile)); err == nil {
+		if st, err := os.Stat(filepath.Join(s.opts.Dir, name, ManifestFile)); err == nil {
 			added = st.ModTime()
 		}
 		s.mu.Lock()
-		s.fns[d.Name()] = &entry{fn: fn, added: added, runs: s.runLog(d.Name())}
+		s.fns[name] = &entry{fn: fn, added: added, runs: s.runLog(name)}
 		s.notify()
 		s.mu.Unlock()
+	})
+	if err != nil {
+		s.opts.Logger.Warn().Err(err).Msg("function: cannot read the functions folder")
 	}
 }
 
