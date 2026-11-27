@@ -471,6 +471,17 @@ grepped first: no `0x19`, company emails, provider names, secrets or real addres
 loads the same `index-BsLWRH7L.js` as the build, and `/`, `/docs`, `/llms.txt`,
 `/api/healthz` answer 200 with version e235453.
 
+**fd0c6d2 and ahto.dev, 2026-11-27.** The owner asked for both sites and the APIs. ahto.dev:
+the owner ran the site deploy at ahto-site f883255 (37 of 37 checks); `/compare/` is
+byte-identical to the build, `/` renders its speed template with no template text left, and
+the speed files answer 404. The demo: `UI=1 scripts/deploy.sh` from a clean clone at
+fd0c6d2, about 06:33 UTC, with the UI built in that clone. The UI dist scan found only
+`git@github.com` and the `/Users/you` placeholder. The live page loads the build's
+`index-BeVh3vcC.js`; `/`, `/docs`, `/llms.txt`, `/api/healthz`, `/api/v1/base/ping`,
+`/api/v1/base/services` (base, function, security, settings, source), `/api/openapi.json`,
+JSON-RPC `base.ping`, `/api/v1/source/repositories` and a `select 1` through
+`/api/v1/source/query` answer 200, and `/api/v1/base/info` reports fd0c6d2.
+
 ## Not done
 
 - A memory limit for `ahto parse` (or a parse in batches) so a full parse of the demo's
