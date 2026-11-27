@@ -304,6 +304,28 @@ func TestPasskeyAssertionRefused(t *testing.T) {
 	}
 }
 
+// A credential that lasts needs a sign-in from the last five minutes: an older session is
+// refused until it reauthenticates, then binds.
+func TestAddCredentialFresh(t *testing.T) {
+	f, as := passkeyFixture(t)
+	first := newPasskey(t, false)
+	_, secret := f.join(t, as, first)
+	f.clock = f.clock.Add(freshProof + time.Second)
+	pk := newPasskey(t, true)
+	_, err := f.addPasskey(t, secret, pk)
+	code(t, err, codes.Unauthenticated)
+	if _, ok := f.log.Snapshot().Passkey(pk.id); ok {
+		t.Fatal("a stale session bound a passkey")
+	}
+	c := ctx(origin, sessionID(t, secret))
+	if _, _, err := f.passkeyIn(c, first, f.nonce(t, c)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.addPasskey(t, secret, pk); err != nil {
+		t.Fatalf("after a reauth: %v", err)
+	}
+}
+
 // Each check of a registration refuses its own fault and binds nothing; RS256 is refused
 // by name, and an attestation statement other than none is accepted unverified.
 func TestPasskeyRegistrationRefused(t *testing.T) {

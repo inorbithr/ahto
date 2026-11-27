@@ -220,11 +220,14 @@ func (s *Service) AddCredential(ctx context.Context, req *identityv1.AddCredenti
 	if err != nil {
 		return nil, err
 	}
+	now := s.now()
+	if now.Unix()-cur.proved.Load() > int64(freshProof/time.Second) {
+		return nil, status.Error(codes.Unauthenticated, "adding a credential needs a sign-in from the last five minutes: reauthenticate first")
+	}
 	nc := req.GetCredential()
 	if !p2p.Text(nc.GetLabel(), maxName) {
 		return nil, status.Errorf(codes.InvalidArgument, "a label is at most %d bytes of UTF-8 with no control characters", maxName)
 	}
-	now := s.now()
 	fp, err := s.challenged(ctx, req.GetNonce(), now)
 	if err != nil {
 		return nil, err

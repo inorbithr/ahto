@@ -28,6 +28,10 @@ const (
 	// touchEvery is how often a session's last use is moved and written: at most once a
 	// day, or a twelfth of a shorter idle limit, so a busy session costs no write per call.
 	touchEvery = 24 * time.Hour
+	// freshProof is how recent a sign-in or reauth must be to bind a lasting credential,
+	// so a stolen session does not become a permanent key (NIST SP 800-63B, binding an
+	// additional authenticator).
+	freshProof = 5 * time.Minute
 )
 
 // session is one signed-in browser or client. The node keeps only the SHA-256 of its
@@ -39,6 +43,7 @@ type session struct {
 	client  string
 	created int64
 	used    atomic.Int64 // unix seconds, moved at most every touchEvery
+	proved  atomic.Int64 // unix seconds of the last sign-in or reauth; kept in memory only
 }
 
 // sessionJSON is a session as the file holds it.

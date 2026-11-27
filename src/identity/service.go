@@ -255,6 +255,7 @@ func (s *Service) VerifySignIn(ctx context.Context, req *identityv1.VerifySignIn
 		}
 	} else {
 		s.sessions.touch(cur, now, 0)
+		cur.proved.Store(now.Unix())
 	}
 	return &identityv1.VerifySignInResponse{
 		Session: s.sessionPB(cur, true), Person: &identityv1.Person{Id: g.Person},
@@ -387,6 +388,7 @@ func (s *Service) open(ctx context.Context, person string, cred []byte, now time
 	_, _ = rand.Read(secret[:])
 	n := &session{id: sha256.Sum256(secret[:]), person: person, cred: cred, client: md(ctx, protocol.MDClient), created: now.Unix()}
 	n.used.Store(now.Unix())
+	n.proved.Store(now.Unix())
 	if err := s.sessions.add(n); err != nil {
 		return nil, status.Error(codes.Internal, "the session was not stored")
 	}
