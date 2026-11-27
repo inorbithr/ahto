@@ -519,3 +519,38 @@ func TestQuorumSweep(t *testing.T) {
 		t.Fatalf("%d open after a cancel, want 0", got)
 	}
 }
+
+// A guardian change after a certificate marks it superseded, so the new set re-certifies at
+// once; the next epoch, signed by the new set, clears the mark. With no certificate yet
+// there is nothing to supersede.
+func TestCertStale(t *testing.T) {
+	f := newQuorum(t)
+	now := time.Now().Unix()
+	if f.log.Snapshot().CertStale() {
+		t.Fatal("stale before any certificate")
+	}
+	f.add(t, groupKey(1), Draft{Kind: KindEpoch, F: [][]byte{cosign(testBody(t, "acme", 1, now+3600, groupKey(1)), f.guardians, 0, 1, 2)}})
+	if f.log.Snapshot().CertStale() {
+		t.Fatal("stale right after a certificate")
+	}
+	set := f.gpub[:3*keySize] // drops guardian 3, adds no one: no proof of possession needed
+	id, err := f.open(KindGuardians, set, "", 2, f.t0, day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := f.request(t, id).Payload("acme")
+	before := f.log.Snapshot()
+	for i, g := range f.guardians[:3] {
+		if err := f.sign(id, g, payload, f.t0+uint64(i)+1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := f.log.Snapshot()
+	if !s.CertStale() || before.CertStale() {
+		t.Fatalf("stale %v after the change, %v in the snapshot before it", s.CertStale(), before.CertStale())
+	}
+	f.add(t, groupKey(2), Draft{Kind: KindEpoch, F: [][]byte{cosign(testBody(t, "acme", 2, now+7200, groupKey(2)), f.guardians, 0, 1)}})
+	if f.log.Snapshot().CertStale() || f.log.Snapshot().Cert().Epoch != 2 {
+		t.Fatal("the new set's certificate did not clear the mark")
+	}
+}

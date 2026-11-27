@@ -428,6 +428,7 @@ func (s *Service) AuthorityStatus() *identityv1.GetAuthorityStatusResponse {
 		ServeLastVerifiedUntil: stamp(st.ServeUntil),
 		Epoch:                  st.Epoch,
 		CertificateNotAfter:    stamp(st.NotAfter),
+		CertificateSuperseded:  s.log.Snapshot().CertStale(),
 		HeadSeq:                st.Seq,
 		HeadHash:               st.Head[:],
 		Outage:                 outage,

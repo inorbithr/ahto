@@ -119,3 +119,25 @@ func TestGroupAddCert(t *testing.T) {
 		t.Fatalf("an entry sealed at now after one dated ahead: %v", err)
 	}
 }
+
+// due renews at once when the guardian set changed, else at half the lifetime before the end.
+func TestDue(t *testing.T) {
+	now := time.Now()
+	fresh := p2p.Cert{Epoch: 1, NotAfter: now.Add(p2p.EpochLifetime).Unix()}
+	ending := p2p.Cert{Epoch: 1, NotAfter: now.Add(p2p.EpochLifetime / 4).Unix()}
+	for _, c := range []struct {
+		name  string
+		cert  p2p.Cert
+		stale bool
+		want  bool
+	}{
+		{"no certificate yet", p2p.Cert{}, true, false},
+		{"fresh", fresh, false, false},
+		{"fresh but superseded", fresh, true, true},
+		{"past half its life", ending, false, true},
+	} {
+		if got := due(c.cert, c.stale, now); got != c.want {
+			t.Errorf("%s: due %v, want %v", c.name, got, c.want)
+		}
+	}
+}

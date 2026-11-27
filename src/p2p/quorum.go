@@ -298,6 +298,7 @@ func (s *state) signQuorum(e EntryV2) error {
 		}
 		// Every open request was signed for the old set; none may apply under the new one.
 		s.guardians, s.threshold, s.labels, s.signedAt, s.quorums = q.Keys, q.K, q.Labels, at, nil
+		s.certStale = s.cert.Epoch > 0
 	}
 	return nil
 }

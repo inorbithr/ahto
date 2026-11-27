@@ -1780,12 +1780,16 @@ type GetAuthorityStatusResponse struct {
 	// When the epoch certificate ends; the guardians renew it.
 	CertificateNotAfter *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=certificate_not_after,json=certificateNotAfter,proto3" json:"certificate_not_after,omitempty"`
 	// The newest entry this node has applied.
-	HeadSeq       uint64           `protobuf:"varint,7,opt,name=head_seq,json=headSeq,proto3" json:"head_seq,omitempty"`
-	HeadHash      []byte           `protobuf:"bytes,8,opt,name=head_hash,json=headHash,proto3" json:"head_hash,omitempty"`
-	Nodes         []*AuthorityNode `protobuf:"bytes,9,rep,name=nodes,proto3" json:"nodes,omitempty"`
-	Outage        OutagePolicy     `protobuf:"varint,10,opt,name=outage,proto3,enum=ahto.identity.v1.OutagePolicy" json:"outage,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	HeadSeq  uint64           `protobuf:"varint,7,opt,name=head_seq,json=headSeq,proto3" json:"head_seq,omitempty"`
+	HeadHash []byte           `protobuf:"bytes,8,opt,name=head_hash,json=headHash,proto3" json:"head_hash,omitempty"`
+	Nodes    []*AuthorityNode `protobuf:"bytes,9,rep,name=nodes,proto3" json:"nodes,omitempty"`
+	Outage   OutagePolicy     `protobuf:"varint,10,opt,name=outage,proto3,enum=ahto.identity.v1.OutagePolicy" json:"outage,omitempty"`
+	// A guardian change came after the certificate was made: the new guardians
+	// re-certify at once, and until the epoch installs, the certificate in force
+	// was signed by guardians that no longer rule.
+	CertificateSuperseded bool `protobuf:"varint,11,opt,name=certificate_superseded,json=certificateSuperseded,proto3" json:"certificate_superseded,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *GetAuthorityStatusResponse) Reset() {
@@ -1886,6 +1890,13 @@ func (x *GetAuthorityStatusResponse) GetOutage() OutagePolicy {
 		return x.Outage
 	}
 	return OutagePolicy_OUTAGE_POLICY_UNSPECIFIED
+}
+
+func (x *GetAuthorityStatusResponse) GetCertificateSuperseded() bool {
+	if x != nil {
+		return x.CertificateSuperseded
+	}
+	return false
 }
 
 // One node of the authority group.
@@ -5374,7 +5385,7 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\x15RevokeSessionResponse\"\x10\n" +
 	"\x0eSignOutRequest\"\x11\n" +
 	"\x0fSignOutResponse\"\x1b\n" +
-	"\x19GetAuthorityStatusRequest\"\x80\x06\n" +
+	"\x19GetAuthorityStatusRequest\"\xb7\x06\n" +
 	"\x1aGetAuthorityStatusResponse\x12X\n" +
 	"\vlease_state\x18\x01 \x01(\x0e27.ahto.identity.v1.GetAuthorityStatusResponse.LeaseStateR\n" +
 	"leaseState\x12D\n" +
@@ -5387,7 +5398,8 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\thead_hash\x18\b \x01(\fR\bheadHash\x125\n" +
 	"\x05nodes\x18\t \x03(\v2\x1f.ahto.identity.v1.AuthorityNodeR\x05nodes\x126\n" +
 	"\x06outage\x18\n" +
-	" \x01(\x0e2\x1e.ahto.identity.v1.OutagePolicyR\x06outage\"\x97\x01\n" +
+	" \x01(\x0e2\x1e.ahto.identity.v1.OutagePolicyR\x06outage\x125\n" +
+	"\x16certificate_superseded\x18\v \x01(\bR\x15certificateSuperseded\"\x97\x01\n" +
 	"\n" +
 	"LeaseState\x12\x1b\n" +
 	"\x17LEASE_STATE_UNSPECIFIED\x10\x00\x12\x12\n" +

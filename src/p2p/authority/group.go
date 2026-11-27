@@ -116,23 +116,33 @@ func (g *Group) run(every time.Duration) {
 			if f := g.founding.Load(); f != nil {
 				_ = g.found(f, cosignWait)
 			}
-			c := g.log.Snapshot().Cert()
+			snap := g.log.Snapshot()
+			c := snap.Cert()
 			_ = g.follow(c, every)
 			if r := g.renewing.Load(); r != nil {
-				_ = g.renew(r, c)
+				_ = g.renew(r, c, snap.CertStale())
 			}
 		}
 	}
 }
 
-// renew commits c's renewal, Cert.Renewal at now, once the wall clock moved p2p.WallSkew ahead reaches
-// half of p2p.EpochLifetime before c's not_after: it collects the genesis's k guardian
-// signatures, guardian i at the peer of its key, and adds the epoch entry signed by r's node
+// due says whether certificate c is renewed at now: at once when stale (the guardian set
+// changed after it was made), else once the wall clock moved p2p.WallSkew ahead reaches half
+// of p2p.EpochLifetime before c's not_after. Never before the first certificate.
+func due(c p2p.Cert, stale bool, now time.Time) bool {
+	if c.Epoch == 0 {
+		return false
+	}
+	return stale || now.Add(p2p.WallSkew+p2p.EpochLifetime/2).Unix() >= c.NotAfter
+}
+
+// renew commits c's renewal, Cert.Renewal at now, once due says so: it collects the genesis's k guardian
+// signatures of the set in force now, guardian i at the peer of its key, and adds the epoch entry signed by r's node
 // key. Before then, or before the first certificate, it does nothing. Any failure is
 // retried on the next tick with the same body, which a guardian that locked it signs again.
-func (g *Group) renew(r *renewer, c p2p.Cert) error {
+func (g *Group) renew(r *renewer, c p2p.Cert, stale bool) error {
 	now := time.Now()
-	if c.Epoch == 0 || now.Add(p2p.WallSkew+p2p.EpochLifetime/2).Unix() < c.NotAfter {
+	if !due(c, stale, now) {
 		return nil
 	}
 	body, err := c.Renewal(now.Unix())

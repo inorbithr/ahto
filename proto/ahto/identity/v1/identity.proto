@@ -398,6 +398,10 @@ message GetAuthorityStatusResponse {
   bytes head_hash = 8;
   repeated AuthorityNode nodes = 9;
   OutagePolicy outage = 10;
+  // A guardian change came after the certificate was made: the new guardians
+  // re-certify at once, and until the epoch installs, the certificate in force
+  // was signed by guardians that no longer rule.
+  bool certificate_superseded = 11;
 }
 
 // One node of the authority group.

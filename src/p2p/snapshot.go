@@ -52,19 +52,20 @@ type Scope struct {
 
 // Snapshot is an immutable view of who may do what, built from the applied entries.
 type Snapshot struct {
-	blocked bool // the log needs a newer reader: authorize nothing
-	peers   map[peer.ID]Grant
-	creds   map[string]Grant
-	idle    map[string]uint64
-	profile string // the session profile the last policy entry names
-	need    map[string]RoleSet
-	cert    Cert
-	guards  []byte // the guardian keys in force, 32 bytes each
-	k       int    // how many guardians sign a certificate
-	outage  time.Duration
-	invites []Invite
-	inv     map[[32]byte]int // index into invites, by token hash
-	rec     Recovery
+	blocked   bool // the log needs a newer reader: authorize nothing
+	certStale bool
+	peers     map[peer.ID]Grant
+	creds     map[string]Grant
+	idle      map[string]uint64
+	profile   string // the session profile the last policy entry names
+	need      map[string]RoleSet
+	cert      Cert
+	guards    []byte // the guardian keys in force, 32 bytes each
+	k         int    // how many guardians sign a certificate
+	outage    time.Duration
+	invites   []Invite
+	inv       map[[32]byte]int // index into invites, by token hash
+	rec       Recovery
 }
 
 // Invite is an invitation to join as the log holds it: the hash of its token, never the
@@ -99,6 +100,11 @@ func (s *Snapshot) Guardians() ([]byte, int) {
 	}
 	return s.guards, s.k
 }
+
+// CertStale reports that the guardian set changed after the epoch certificate in force was
+// made, so the certificate was signed by guardians that no longer rule: it is renewed at
+// once, by the new set, not when half its lifetime is gone.
+func (s *Snapshot) CertStale() bool { return s != nil && s.certStale }
 
 // Cert is the epoch certificate in force, the zero Cert before the first. No snapshot has
 // none.
@@ -276,6 +282,7 @@ type state struct {
 	guardians []byte // n x 32 Ed25519 keys, from the genesis
 	threshold int    // k of them sign an epoch certificate
 	cert      Cert
+	certStale bool                // the guardian set changed after the certificate in force was made
 	admins    map[string][]uint64 // per key, the indices at which it became an admin or stopped
 	who       map[string]*principal
 	peers     map[peer.ID]*binding
@@ -336,7 +343,7 @@ func earliest(a, b uint64) int64 {
 }
 
 func (s *state) snapshot(need map[string]RoleSet) *Snapshot {
-	n := &Snapshot{blocked: s.minReader > ReaderVersion, need: need, cert: s.cert, guards: s.guardians, k: s.threshold,
+	n := &Snapshot{blocked: s.minReader > ReaderVersion, need: need, cert: s.cert, certStale: s.certStale, guards: s.guardians, k: s.threshold,
 		outage: time.Duration(s.outage) * time.Minute, profile: s.profile, invites: slices.Clone(s.invites), inv: maps.Clone(s.inv),
 		rec: Recovery{Labels: s.labels, SignedAt: slices.Clone(s.signedAt), Rehearsed: s.rehearsed, Open: slices.Clone(s.quorums)}}
 	n.idle = make(map[string]uint64, len(s.idle))
@@ -420,7 +427,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		if e.Signer[0] != KeyEd25519 || keyIndex(c.Keys, string(e.Signer[1:])) < 0 {
 			return errors.New("the certificate is not proposed by one of its group")
 		}
-		s.cert = c
+		s.cert, s.certStale = c, false
 	case KindDelegate, KindUndelegate:
 		if !bytes.Equal(e.Signer, s.ca) {
 			return errors.New("only the CA delegates")
