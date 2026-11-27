@@ -629,6 +629,20 @@ demo, so History is dated by when a commit landed.
 - Not in it: the owner's own gateway on port 9090 (behind 8081) was not restarted; it is the
   owner's, so the owner restarts it on the new engine.
 
+## Engine and UI at 19cb0b7: Test gets its own response (2026-11-27)
+
+Asked (owner, 2026-11-27, after pushing the fix for CI run 46059379109): redeploy.
+
+- Source: origin `main` at 19cb0b7, where `FunctionService.Test` returns `TestResponse`
+  instead of `CallResponse` so `buf lint` passes (RFC 0007, "Fixed after it landed"). The
+  JSON a client reads is unchanged. Same clean `git archive` and `scripts/deploy.sh` call; the
+  server reports `ahto version 19cb0b7` and the service is active.
+- Checks: `https://demo.ahto.dev/`, `https://demo.ahto.dev/api/openapi.json` and
+  `https://ahto.dev/` answer 200, and the OpenAPI document lists `/v1/functions:test`. The live
+  bundles have no "0x19", no "inorbithr/ahto", no owner name and no email, and the only
+  IP-shaped strings are loopback defaults and SVG path numbers.
+- Not in it: the owner's gateway on port 9090 was not restarted (same reason as above).
+
 ## Not done
 
 - A memory limit for `ahto parse` (or a parse in batches) so a full parse of the demo's

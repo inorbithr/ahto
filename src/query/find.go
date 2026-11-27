@@ -301,21 +301,24 @@ var Buckets = []string{"hour", "day", "week", "month", "year"}
 
 // ActivityQuery is the commits of the first-parent chain from head that change path (every
 // commit when path is empty) and their distinct author emails, per bucket of author time,
-// oldest first. The columns are start (the bucket's first second, Unix seconds), commits
-// and authors. bucket is one of Buckets; empty is month. Only commits whose author time
-// is in rg count.
+// oldest first. The columns are start (the bucket's first second, Unix seconds), commits,
+// authors, commit and author_ts (the newest commit of the bucket and its author time, Unix
+// seconds) and first_commit (the oldest). The newest is the first commit ListHistory gives
+// for the bucket's window, so a client opens a bucket without reading its history. bucket
+// is one of Buckets; empty is month. Only commits whose author time is in rg count.
 func (r *Repo) ActivityQuery(ctx context.Context, head git.OID, path, bucket string, rg Range) (Named, error) {
 	t, args, release, err := r.bucketed(ctx, head, path, bucket, rg)
 	if err != nil {
 		return Named{}, err
 	}
-	return Named{SQL: `SELECT start, count(*) AS commits, count(DISTINCT author_email) AS authors
+	return Named{SQL: `SELECT start, count(*) AS commits, count(DISTINCT author_email) AS authors,
+  arg_min(commit_oid, pos) AS commit, arg_min(author_ts, pos) AS author_ts, arg_max(commit_oid, pos) AS first_commit
 FROM (` + t + `) GROUP BY 1 ORDER BY 1`, Args: args, Release: release}, nil
 }
 
 // bucketed is the query of the commits of the first-parent chain from head that change
 // path, with an author time in rg, each with the start of its bucket: the columns are
-// start (Unix seconds), commit_oid, pos (larger is older) and author_email. ActivityQuery
+// start (Unix seconds), commit_oid, pos (larger is older), author_email and author_ts. ActivityQuery
 // counts it and TimeLapseQuery reads it, so their buckets agree. release gives back the
 // chain.
 func (r *Repo) bucketed(ctx context.Context, head git.OID, path, bucket string, rg Range) (string, []any, func(), error) {
@@ -341,7 +344,7 @@ func (r *Repo) bucketed(ctx context.Context, head git.OID, path, bucket string, 
 	}
 	q, args := r.touchingIn(ch, start-1, path, rg)
 	return `SELECT epoch(date_trunc(?, make_timestamp(t.author_ts * 1000000)))::BIGINT AS start,
-  t.commit_oid, t.pos, t.author_email
+  t.commit_oid, t.pos, t.author_email, t.author_ts
 FROM (` + q + `) t(commit_oid, author_ts, author_name, subject, pos, author_email)
 WHERE t.author_ts IS NOT NULL`, append([]any{bucket}, args...), release, nil
 }
@@ -352,6 +355,11 @@ type Bucket struct {
 	Start   int64
 	Commits int64
 	Authors int64
+	// Commit is the newest commit of the bucket and AuthorTime its author time (Unix
+	// seconds); FirstCommit is the oldest.
+	Commit      string
+	AuthorTime  int64
+	FirstCommit string
 }
 
 // Activity is the rows of ActivityQuery.
@@ -367,7 +375,8 @@ func (r *Repo) Activity(ctx context.Context, head git.OID, path, bucket string, 
 	}
 	out := make([]Bucket, 0, len(res.Rows))
 	for _, row := range res.Rows {
-		out = append(out, Bucket{Start: row[0].(int64), Commits: row[1].(int64), Authors: row[2].(int64)})
+		out = append(out, Bucket{Start: row[0].(int64), Commits: row[1].(int64), Authors: row[2].(int64),
+			Commit: row[3].(string), AuthorTime: row[4].(int64), FirstCommit: row[5].(string)})
 	}
 	return out, nil
 }

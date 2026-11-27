@@ -117,7 +117,10 @@ FROM s WHERE kind IN ('file', 'exec') GROUP BY 1 ORDER BY changes DESC, dir LIMI
 				{Name: "since", Type: function.ParamString, Description: "RFC 3339 or Unix seconds; empty is open"},
 				{Name: "until", Type: function.ParamString, Description: "RFC 3339 or Unix seconds; empty is open"}},
 			Columns: []function.Col{{Name: "start", Type: function.Int, Description: "the bucket's first second, Unix seconds"},
-				{Name: "commits", Type: function.Int}, {Name: "authors", Type: function.Int}},
+				{Name: "commits", Type: function.Int}, {Name: "authors", Type: function.Int},
+				{Name: "commit", Type: function.Text, Description: "the newest commit of the bucket"},
+				{Name: "author_ts", Type: function.Int, Description: "the author time of commit, Unix seconds"},
+				{Name: "first_commit", Type: function.Text, Description: "the oldest commit of the bucket"}},
 		}, func(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall) (query.Named, error) {
 			rg, err := rangeParams(url.Values{"since": {call.Args["since"]}, "until": {call.Args["until"]}})
 			if err != nil {

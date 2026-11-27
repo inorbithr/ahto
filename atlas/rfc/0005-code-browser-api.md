@@ -2298,3 +2298,80 @@ Proof: `TestGerritChange` covers these cases with `-race` on 2026-11-27: a servi
 whose name is an email, a display name from a message, a resolved placeholder, a dropped
 unknown one, and a stripped `Bot data:` line. `src/forge` and `src/source` passed.
 
+
+## Bucket commits, a fast ListAuthors and kept Arrow answers (built 2026-11-27)
+
+**Asked.** The owner (2026-11-27, through the UI session: "yeah I need this fixed", ready
+for production) asked for three things. (1) Each activity bucket names a commit, so the
+time bar can open the head of a stop without a second call. (2) ListAuthors gets fast. (3) The
+Arrow answers behind the code city get fast too.
+
+**Found.**
+- On the demo (linux, 2026-11-27), the UI measured ListAuthors cold at 3.54 to 3.99 s.
+  Of that, 3.18 to 3.27 s passed on the server before the first byte, for 34,358 authors
+  and 6.07 MB of JSON. `owners()` (`src/query/graph.go`) read every commit row of the
+  repository with its author on every request, then counted the reachable rows.
+- The same day, also on linux, `/arrow/v1/<repo>/stats` took 1.70 s cold, and 1.04 s before
+  the first byte on every warm call. The Arrow routes had no cache. The rpcs keep their
+  answers per state in `cached()` (`src/source/service.go`); the Arrow routes ran the query
+  each time, and only the ETag/304 path saved work.
+- Other per-row `Each` loops in `src/query`: the commit graph (`graphLocked`) and the
+  nameless and people copies each run once per repository and state. `EachFileStat` runs
+  per request, but its rpc answers go through `cached()`. `logins.go` and `people.go` read
+  sampled or grouped rows. None of them repeats the author walk.
+
+**Decided.**
+- `ActivityBucket` gains `commit` (4, the newest commit in the bucket), `author_time` (5) and
+  `first_commit` (6, the oldest). On the Arrow and function surfaces the columns are
+  `commit`, `author_ts` (Unix seconds) and `first_commit`. All come from the `bucketed` CTE,
+  shared with the time-lapse query: `arg_min(commit_oid, pos)` gives the newest commit and
+  `arg_max` the oldest.
+- ListAuthors reads a columnar copy of the authors (`people`: author index, time and
+  name/email per commit id of the graph). The copy is loaded once per repository and graph
+  under the repository lock. A request walks the reachable bits and counts per author index.
+  The path cases still intersect `SELECT DISTINCT commit_oid` from `changes` or
+  `path_changes`. The range is applied in Go. Mailmap and logins apply once per distinct
+  raw author, not per commit.
+- `ListAuthorsRequest.limit` (6) caps the list, and `ListAuthorsResponse.total` (2) counts
+  every author before the cap. A negative limit is `InvalidArgument`.
+- Each state keeps the Arrow answers of files, activity and stats as their plain IPC bytes.
+  It holds 16 entries (`arrowEntries`), and an answer over 32 MiB (`arrowKept`) is not
+  kept. The key is the route, repository, public flag and sorted query. A hit is still
+  compressed per request for the client's `Accept-Encoding`, and it gets the same ETag
+  headers. The query route is never kept. Arrow answers now also carry
+  `X-Content-Type-Options: nosniff`.
+- A Cloudflare cache rule for immutable `/api` answers (today `cf-cache-status: DYNAMIC`)
+  is left out of this pass. The gateway already sends `immutable` and ETags for full commit
+  ids, so a rule is a change at the edge only, with no code change.
+
+**Built.**
+- `proto/ahto/source/v1/source.proto` (the bucket fields, `limit`, `total`), regenerated
+  into `src/pb` and `ui/app/src/gen`.
+- `src/query/find.go` (`bucketed`, activity columns), `src/query/graph.go` (`people`,
+  `peopleLocked`, `owners`) and `src/query/browse.go` (the copy on `Repo`).
+- `src/source/service.go`, `builtins.go` and `arrow.go` (`keepWriter`, `arrowHeaders`, the
+  `arrows` cache in `source.go`), `src/source/cache.go` (the reasoned G705 note on
+  `cacheWriter.Write`), and `src/source/workbench.go` (limit and total).
+
+**Proof.**
+- Tests on 2026-11-27: the activity test checks commit, author_time and first_commit
+  against ListHistory. The workbench test checks total, a `limit=1` answer and a 4xx for
+  `limit=-1`. `checkArrow` asserts every Arrow route is kept and then answered from the
+  cache in each encoding. With `st.arrows.add` removed, 24 checks failed ("the answer is not
+  kept"). `mise run ci` passed.
+- Local timings on 2026-11-27, golang/go at `3fabb12`, zstd. Old gateway (the code before
+  this change) against the new one, both on the same lake:
+
+  | call | old first byte | new first byte |
+  | --- | --- | --- |
+  | authors, cold (new: includes loading the copy) | 0.45 s | 0.37 s |
+  | authors, `limit=50`, not cached | n/a | 0.063 s |
+  | authors, `path=src/cmd/compile`, not cached | 0.57 s | 0.11 s |
+  | authors, `since=2025-01-01`, not cached | 0.13 s | 0.074 s |
+  | Arrow stats, cold | 0.29 s | 0.23 s |
+  | Arrow stats, warm | 0.23 to 0.24 s each | 0.003 to 0.005 s |
+  | Arrow activity, warm | 0.10 to 0.12 s each | 0.001 s |
+
+  golang/go has about a twentieth of linux's commits, so the cold authors gain is small
+  here. The walk that no longer runs per request is what cost 3.2 s on linux. The linux
+  numbers after the deploy are added below once it runs.
