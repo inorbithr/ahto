@@ -207,18 +207,32 @@ export function stopsOf(commits: { commit: string; time: number }[], scale: Scal
   return [...by.values()].sort((a, b) => a.start - b.start);
 }
 
-/** What stop `i`'s changes are shown against (a file page's `vs`): the stop before it, so a bucket shows all
- *  it changed; for the first stop, the parent of its bucket's oldest commit (`<id>^`). */
-export const baseOf = (stops: Stop[], i: number): string => (i > 0 ? stops[i - 1].commit : `${stops[i].first}^`);
+/** What stop `s`'s changes are shown against (a file page's `vs`): `prev`, the stop before it, so a bucket shows
+ *  all it changed; for the first stop (or when that bucket read nothing), the parent of its oldest commit. */
+export const baseFor = (prev: Stop | null | undefined, s: Stop): string => (prev ? prev.commit : `${s.first}^`);
 
-/** The stop to show at `start` (a bar picked on the City): that bucket's, else the latest before it (the path
- *  as it stood then), else the first. */
-export const stopAt = (stops: Stop[], start: number): Stop | undefined =>
-  stops.filter((s) => s.start <= start).at(-1) ?? stops[0];
+/** The buckets a path changed in (GetActivity's, those with commits), as their starts, oldest first: the stops
+ *  Play steps through, each read on its own when it is needed (`stopIn`), not the whole history up front. */
+export const stopStarts = (buckets: readonly { start: number; commits: number }[]): number[] =>
+  buckets.filter((b) => b.commits > 0).map((b) => b.start).sort((a, b) => a - b);
+
+/** The stop to show at `start` (a bar picked on the City), as an index into `starts` (stopStarts'): that bucket,
+ *  else the latest before it (the path as it stood then), else the first; -1 when there is none. */
+export function startAt(starts: readonly number[], start: number): number {
+  let k = -1;
+  for (let i = 0; i < starts.length && starts[i] <= start; i++) k = i;
+  return starts.length ? Math.max(k, 0) : -1;
+}
+
+/** The first of `starts` after `time`, as an index (`starts.length` when none is). */
+export function startAfter(starts: readonly number[], time: number): number {
+  const i = starts.findIndex((s) => s > time);
+  return i < 0 ? starts.length : i;
+}
 
 /** Where Play goes next among `stops`, as an index (`stops.length` when it is done): within `range` when one
  *  is set, from its first stop or, when you are at one of its stops (`at`, an index), the one after it. */
-export function nextStop(stops: Stop[], at: number, range?: Range | null): number {
+export function nextStop(stops: readonly { start: number }[], at: number, range?: Range | null): number {
   if (!range) return at + 1;
   const inside = (i: number) => stops[i].start >= range.from && stops[i].start < range.to;
   if (at >= 0 && at < stops.length && inside(at)) {

@@ -3555,6 +3555,46 @@ more PR brings both to main. It carries the same UI tree as #31's head, merged w
 `descriptor.binpb` rebuilt by `buf build`. `buf generate` changed nothing else. Lesson: open stacked
 PRs against main, or land a stack as one PR.
 
+### Chunk 74: the time bar reads only the picked bucket's history (2026-11-27)
+
+**Asked** (owner, 2026-11-27): "history read is really slow can you look into performances and speed up
+loading of the history on linux and and rest of the repos".
+
+**Found** (2026-11-27, Study 0022, sixth report):
+- The workbench's time bar found each stop by reading the whole history of the path. On torvalds/linux at
+  the root that was 77,748 commits, and a bar click took 198 s. On linux `MAINTAINERS` it took 4.46 s.
+- The History tab itself was not slow. On the demo, its first page of 50 took 0.74–1.44 s over REST on
+  linux, golang/go, nodejs/node, rust-lang/rust and php/php-src. Deep pages 2–10 took 0.69–0.90 s. In
+  the browser, the first rows showed in 1.43–1.62 s, app boot included, and "Load 50 more" took 0.62–0.83 s.
+- The activity bars took 0.22–0.43 s on linux and already say which buckets hold commits.
+- One `history/stream` window on linux root took 0.83 s for a month (280 commits) and 3.18–3.98 s for a
+  year (2,439–2,833 commits).
+
+**Decided** (ADR 0013, under RFC 0017):
+- Read each stop from its own bucket window only, cached by URL.
+- Take the stops' starts from the activity bars.
+- On a file, diff against the previous bucket's stop, else against `<first commit>^`.
+- Year-scale speed on very large repositories is the engine's to improve. The ask is in the study.
+
+**Built** (`workbench-data.ts`, `views/workbench.tsx`):
+- `stopStarts(buckets)`, `startAt`, `startAfter` and `baseFor(prev, stop)` replace `stopAt` and `baseOf`.
+- `stopIn(start)` reads `historyBetween(repo, tip, path, start, start + scale)` and picks that bucket's stop.
+- Play, its prefetch of the next stop, and the City rebuild all use `starts` and `stopIn`.
+- Tests for the four helpers in `test/workbench-data.test.ts`.
+
+**Proven** (2026-11-27):
+- **Checks.** `npx tsc --noEmit` is clean and `npm test` passes 308 of 308.
+- **On :8095** (the demo API, dark, 1280 px):
+  - A linux City root bar click lands in 1.11 s (it took 198 s before). golang/go lands in 0.84 s.
+  - A linux `MAINTAINERS` bar click lands in 0.42–0.82 s (it took 4.46 s before).
+  - At 390 px, a linux root bar click lands in 0.84 s.
+  - Play on `MAINTAINERS`: each request is 0.41 s or less. Steps take 2.45–4.77 s, which is the 1.5 s
+    pacing plus reading both sides of an 800 KB file.
+  - No console errors and no sideways scroll.
+- **On :8097** (a local gateway on a copy of the lake): clicking the golang/go "2018-06 · 304 commits ·
+  99 authors" bar lands in 0.22 s on f5921d48f1f9. The gateway's stream agrees: 304 commits, the newest
+  f5921d48f1f9 at 2018-06-30T23:29:41Z.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
