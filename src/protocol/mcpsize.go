@@ -46,7 +46,12 @@ var instructions = fmt.Sprintf(`ahto answers questions about git repositories: t
 	`the tools it names. A commit argument takes a commit id (full or short), a branch, a tag or HEAD, and `+
 	`empty for the default branch head: it is optional on purpose, so a call reads the head unless it names `+
 	`another commit. Resources: ahto://schema is the lake schema, and ahto://{repo}/{commit}/{+path} a file `+
-	`(commit HEAD or - for the head).`,
+	`(commit HEAD or - for the head). Which tool, when: start with source_list_repositories, since the other `+
+	`tools take the repository id it answers. A count, a ranking or anything across many commits or files is `+
+	`source_run_query (DuckDB SQL, read only) after source_get_schema. One symbol's definition, callers, tests `+
+	`and history is function_call with name explain_symbol; function_list names the other built-ins. Reading `+
+	`code is source_find_files or source_search, then source_get_file with start_line and end_line. The `+
+	`prompts ahto_start, ahto_explain and ahto_review start these tasks.`,
 	DefaultMaxBytes, 1024, MaxMaxBytes)
 
 // Truncated is the "_truncated" field of an answer the gateway cut.

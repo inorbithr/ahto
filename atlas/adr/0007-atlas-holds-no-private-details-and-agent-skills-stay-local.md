@@ -61,3 +61,5 @@ only locally, because the deployment they describe will soon change to a product
 ## History
 
 - 2026-11-26: written and accepted. The cleanup was done in the same commit.
+- 2026-11-27: decision 5 is narrowed by ADR 0012: the shared agent files (`settings.json` and
+  the `ahto-mcp` skill) are committed; the deploy skills stay local.
