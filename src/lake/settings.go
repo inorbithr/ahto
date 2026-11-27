@@ -10,9 +10,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/0x19/ahto/src/adapters/parquet"
-	"github.com/0x19/ahto/src/git"
-	"github.com/0x19/ahto/src/lake/lakedir"
+	"github.com/inorbithr/ahto/src/adapters/parquet"
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/lake/lakedir"
 )
 
 // Settings are the lake section of the config.

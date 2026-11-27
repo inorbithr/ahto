@@ -20,11 +20,11 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	ahtoarrow "github.com/0x19/ahto/src/adapters/arrow"
-	"github.com/0x19/ahto/src/config"
-	"github.com/0x19/ahto/src/pb"
-	functionv1 "github.com/0x19/ahto/src/pb/ahto/function/v1"
-	"github.com/0x19/ahto/src/protocol"
+	ahtoarrow "github.com/inorbithr/ahto/src/adapters/arrow"
+	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/pb"
+	functionv1 "github.com/inorbithr/ahto/src/pb/ahto/function/v1"
+	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // Name is the server's backend name in the gateway: its tools are function_<method>.

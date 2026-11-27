@@ -16,7 +16,7 @@ import (
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
 
-	"github.com/0x19/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/p2p"
 )
 
 func p2pEnv(t *testing.T) {

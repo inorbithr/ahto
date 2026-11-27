@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/0x19/ahto/src/internal/digest"
-	"github.com/0x19/ahto/src/lake/lakedir"
+	"github.com/inorbithr/ahto/src/internal/digest"
+	"github.com/inorbithr/ahto/src/lake/lakedir"
 )
 
 // Format is the version of the lake's layout and manifest documents.

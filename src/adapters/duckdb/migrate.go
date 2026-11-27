@@ -6,7 +6,7 @@ import (
 	"github.com/pressly/goose/v3/database"
 	"github.com/pressly/goose/v3/database/dialect"
 
-	"github.com/0x19/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/adapters"
 )
 
 // Schema is how DuckDB runs the migrations in migrations/duckdb: goose has no DuckDB

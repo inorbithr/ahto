@@ -16,7 +16,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/0x19/ahto/src/protocol/transcode"
+	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
 // The MQTT surface: an MQTT 3.1.1 and 5 broker over WebSocket (subprotocol "mqtt").

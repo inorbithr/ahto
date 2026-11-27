@@ -10,7 +10,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/0x19/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 // Options are a sync's choices.

@@ -16,9 +16,9 @@ import (
 	"strings"
 	"unsafe"
 
-	"github.com/0x19/ahto/src/internal/digest"
-	"github.com/0x19/ahto/src/lake/lakedir"
-	"github.com/0x19/ahto/src/records"
+	"github.com/inorbithr/ahto/src/internal/digest"
+	"github.com/inorbithr/ahto/src/lake/lakedir"
+	"github.com/inorbithr/ahto/src/records"
 )
 
 // File is a file of a tree: its path (nil when the name is not UTF-8), mode, kind,

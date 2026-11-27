@@ -13,7 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
-	"github.com/0x19/ahto/src/protocol/transcode"
+	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
 // Binary answers one rpc in a binary format on the WebSocket surface, for a call frame

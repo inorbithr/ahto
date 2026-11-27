@@ -1,4 +1,4 @@
-module github.com/0x19/ahto
+module github.com/inorbithr/ahto
 
 go 1.27
 

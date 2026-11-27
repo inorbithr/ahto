@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x19/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/git/gittest"
 )
 
 func mirror(t *testing.T, r *Runner, f Format) string {

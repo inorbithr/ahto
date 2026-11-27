@@ -16,7 +16,7 @@ import (
 
 	ts "github.com/tree-sitter/go-tree-sitter"
 
-	"github.com/0x19/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 // treeSitterLanguages are the languages parsed through a tree-sitter grammar, with their

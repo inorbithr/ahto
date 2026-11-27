@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/0x19/ahto/src/git"
+	"github.com/inorbithr/ahto/src/git"
 )
 
 // Selection is what the crawl flags ask for.

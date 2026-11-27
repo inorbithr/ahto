@@ -10,16 +10,16 @@ import (
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
 
-	"github.com/0x19/ahto/src/adapters"
-	"github.com/0x19/ahto/src/agent"
-	"github.com/0x19/ahto/src/config"
-	"github.com/0x19/ahto/src/function"
-	"github.com/0x19/ahto/src/lake"
-	"github.com/0x19/ahto/src/logger"
-	"github.com/0x19/ahto/src/p2p"
-	"github.com/0x19/ahto/src/protocol"
-	"github.com/0x19/ahto/src/settings"
-	"github.com/0x19/ahto/src/source"
+	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/agent"
+	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/function"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/logger"
+	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/settings"
+	"github.com/inorbithr/ahto/src/source"
 )
 
 // Settings is what the ahto command line loads: the base config and one section per

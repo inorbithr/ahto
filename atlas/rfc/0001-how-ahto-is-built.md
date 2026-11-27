@@ -147,7 +147,7 @@ Decided and built:
   misspell, nilerr, noctx, unconvert. gosec G304 is silenced on the two lines in
   `src/config/source.go` that read a config path the operator names.
 - `main.go` moved to `entrypoint/main.go`. The root of the module has no `main` package, so
-  `github.com/0x19/ahto` can get a root library package later. Nothing imports `entrypoint`.
+  `github.com/inorbithr/ahto` can get a root library package later. Nothing imports `entrypoint`.
 
 Proof, 2026-11-23, go1.27.4 on macOS arm64: `mise run ci` exits 0 (format, tidy, module
 verify, vet, lint 0 issues, tests with race, govulncheck 0 called vulnerabilities, gitleaks no
@@ -155,7 +155,7 @@ leaks, build). `mise run release` wrote four binaries and `SHA256SUMS`.
 
 Not done: no CI workflow runs `mise run ci` yet; the tasks were not run on Linux; binaries are
 not signed and have no SBOM; govulncheck reports 1 vulnerability in a required module that
-ahto's code does not call (not looked into); `go install github.com/0x19/ahto/entrypoint@latest`
+ahto's code does not call (not looked into); `go install github.com/inorbithr/ahto/entrypoint@latest`
 would name the binary `entrypoint`, so install with `mise run build`.
 
 ### Revision of 2026-11-25: two binaries

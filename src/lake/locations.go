@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/0x19/ahto/src/git"
+	"github.com/inorbithr/ahto/src/git"
 )
 
 // Location is a lake directory other than lake.dir that a crawl writes some

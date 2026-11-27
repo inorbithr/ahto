@@ -11,8 +11,8 @@ import (
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
 
-	"github.com/0x19/ahto/src/cas"
-	"github.com/0x19/ahto/src/cas/gocacheprog"
+	"github.com/inorbithr/ahto/src/cas"
+	"github.com/inorbithr/ahto/src/cas/gocacheprog"
 )
 
 // CasCommand is `ahto cas`: the content-addressed store (atlas/rfc/0013). Phase 1 has the

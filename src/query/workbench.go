@@ -14,8 +14,8 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow/array"
 
-	"github.com/0x19/ahto/src/adapters/duckdb"
-	"github.com/0x19/ahto/src/git"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/git"
 )
 
 // The questions of the developer workbench boards (atlas/prd/0002, atlas/rfc/0005 section

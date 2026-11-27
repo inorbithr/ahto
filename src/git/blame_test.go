@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x19/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/git/gittest"
 )
 
 // Blame gives each line of a file the commit, the path and the line that git blame gives

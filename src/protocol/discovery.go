@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/0x19/ahto/src/protocol/transcode"
+	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
 // The pages for agents (atlas/rfc/0012). Each is built per request from the catalog

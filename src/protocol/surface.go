@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"strings"
 
-	basev1 "github.com/0x19/ahto/src/pb/ahto/base/v1"
+	basev1 "github.com/inorbithr/ahto/src/pb/ahto/base/v1"
 )
 
 // Surface is one way to reach the catalog over HTTP. REST, MCP, JSON-RPC and the

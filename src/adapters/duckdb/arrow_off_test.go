@@ -6,8 +6,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/0x19/ahto/src/adapters/arrow"
-	"github.com/0x19/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/adapters/arrow"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
 )
 
 var (

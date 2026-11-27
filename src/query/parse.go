@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/0x19/ahto/src/adapters/duckdb"
-	"github.com/0x19/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 // The parsing tables (atlas/rfc/0004, Built (Phase 3 for Go)) join the maintenance maps

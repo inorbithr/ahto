@@ -18,10 +18,10 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/0x19/ahto/src/adapters/duckdb"
-	"github.com/0x19/ahto/src/lake"
-	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
-	"github.com/0x19/ahto/src/query"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/lake"
+	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // The rpcs of the developer workbench boards (atlas/prd/0002, atlas/rfc/0005 section of

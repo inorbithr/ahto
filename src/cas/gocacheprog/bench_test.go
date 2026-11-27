@@ -9,7 +9,7 @@ import (
 	"io"
 	"testing"
 
-	"github.com/0x19/ahto/src/cas"
+	"github.com/inorbithr/ahto/src/cas"
 )
 
 type benchSession struct {

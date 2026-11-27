@@ -15,7 +15,7 @@ import (
 	ucli "github.com/urfave/cli/v3"
 	"go.yaml.in/yaml/v4"
 
-	"github.com/0x19/ahto/src/config"
+	"github.com/inorbithr/ahto/src/config"
 )
 
 // run executes the command line and returns the config it printed, the log

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x19/ahto/src/cas/gocacheprog"
+	"github.com/inorbithr/ahto/src/cas/gocacheprog"
 )
 
 // `ahto cas gocacheprog` answers the protocol on stdout only: the first line names the

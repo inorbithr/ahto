@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0x19/ahto/src/adapters"
-	"github.com/0x19/ahto/src/adapters/duckdb"
-	"github.com/0x19/ahto/src/adapters/parquet"
+	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/adapters/parquet"
 )
 
 type row struct {

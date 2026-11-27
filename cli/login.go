@@ -9,8 +9,8 @@ import (
 
 	ucli "github.com/urfave/cli/v3"
 
-	"github.com/0x19/ahto/src/config"
-	"github.com/0x19/ahto/src/git"
+	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/git"
 )
 
 // loginRow is one line of `ahto login`: a login source and what it gave. It never

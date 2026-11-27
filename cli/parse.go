@@ -8,10 +8,10 @@ import (
 
 	ucli "github.com/urfave/cli/v3"
 
-	"github.com/0x19/ahto/src/config"
-	"github.com/0x19/ahto/src/crawl"
-	"github.com/0x19/ahto/src/lake"
-	"github.com/0x19/ahto/src/parse"
+	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/crawl"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/parse"
 )
 
 // noSyntaxNodesFlag is --no-syntax-nodes on crawl and parse.

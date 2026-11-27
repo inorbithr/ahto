@@ -9,8 +9,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	basev1 "github.com/0x19/ahto/src/pb/ahto/base/v1"
-	"github.com/0x19/ahto/src/protocol/transcode"
+	basev1 "github.com/inorbithr/ahto/src/pb/ahto/base/v1"
+	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
 // MaxBodyBytes is the largest request body the REST surface reads.

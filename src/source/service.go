@@ -12,10 +12,10 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/0x19/ahto/src/git"
-	"github.com/0x19/ahto/src/lake"
-	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
-	"github.com/0x19/ahto/src/query"
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/lake"
+	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // Pages of ListHistory and FindFiles: the default and the largest.

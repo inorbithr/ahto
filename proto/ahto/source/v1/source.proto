@@ -19,7 +19,7 @@ import "google/protobuf/duration.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
 
-option go_package = "github.com/0x19/ahto/src/pb/ahto/source/v1;sourcev1";
+option go_package = "github.com/inorbithr/ahto/src/pb/ahto/source/v1;sourcev1";
 
 // SourceService reads the repositories, trees, files and history of the lake.
 service SourceService {

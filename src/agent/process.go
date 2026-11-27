@@ -60,7 +60,7 @@ func runProcess(ctx context.Context, p proc, ps parser) (<-chan Event, error) {
 	if p.timeout > 0 {
 		runCtx, cancel = context.WithTimeout(ctx, p.timeout)
 	}
-	cmd := exec.CommandContext(runCtx, p.path, p.args...)
+	cmd := exec.CommandContext(runCtx, p.path, p.args...) //nolint:gosec // G204: the agent's own CLI, from the config or PATH
 	cmd.Dir, cmd.Env, cmd.WaitDelay = dir, p.env, waitDelay
 	cmd.Stdin = strings.NewReader(p.stdin)
 	group(cmd)

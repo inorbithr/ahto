@@ -10,8 +10,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/0x19/ahto/src/git"
-	"github.com/0x19/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 // Plan is what a crawl of one remote would fetch: the remote, what it advertises and

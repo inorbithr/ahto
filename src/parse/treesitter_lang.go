@@ -20,11 +20,11 @@ import (
 	tsmove "github.com/aptos-labs/tree-sitter-move-on-aptos/bindings/go"
 	tstact "github.com/tact-lang/tree-sitter-tact/bindings/go"
 
-	"github.com/0x19/ahto/third_party/treesitter/cairo"
-	"github.com/0x19/ahto/third_party/treesitter/circom"
-	"github.com/0x19/ahto/third_party/treesitter/func"
-	"github.com/0x19/ahto/third_party/treesitter/solidity"
-	"github.com/0x19/ahto/third_party/treesitter/sway"
+	"github.com/inorbithr/ahto/third_party/treesitter/cairo"
+	"github.com/inorbithr/ahto/third_party/treesitter/circom"
+	"github.com/inorbithr/ahto/third_party/treesitter/func"
+	"github.com/inorbithr/ahto/third_party/treesitter/solidity"
+	"github.com/inorbithr/ahto/third_party/treesitter/sway"
 )
 
 // grammarSpec is one grammar: the language's go-enry name, the Go module the grammar comes

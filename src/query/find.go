@@ -14,11 +14,11 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
-	"github.com/0x19/ahto/src/adapters/arrow"
-	"github.com/0x19/ahto/src/adapters/duckdb"
-	"github.com/0x19/ahto/src/git"
-	"github.com/0x19/ahto/src/lake"
-	"github.com/0x19/ahto/src/perf"
+	"github.com/inorbithr/ahto/src/adapters/arrow"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/perf"
 )
 
 // The bulk questions of atlas/rfc/0005, chunk 2: find a file in a tree and the activity

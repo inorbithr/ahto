@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x19/ahto/src/secscan/secscantest"
+	"github.com/inorbithr/ahto/src/secscan/secscantest"
 )
 
 func TestSecrets(t *testing.T) {

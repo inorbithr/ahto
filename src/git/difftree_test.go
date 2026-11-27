@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x19/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/git/gittest"
 )
 
 // The parser reads the framing of `diff-tree --stdin -z --raw` and refuses a broken one.

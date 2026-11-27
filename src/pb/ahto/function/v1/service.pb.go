@@ -1719,7 +1719,7 @@ const file_ahto_function_v1_service_proto_rawDesc = "" +
 	"\x04Call\x12\x1d.ahto.function.v1.CallRequest\x1a\x1e.ahto.function.v1.CallResponse\"$\x82\xd3\xe4\x93\x02\x1e:\x01*\"\x19/v1/functions/{name}/call\x12t\n" +
 	"\bListRuns\x12!.ahto.function.v1.ListRunsRequest\x1a\".ahto.function.v1.ListRunsResponse\"!\x82\xd3\xe4\x93\x02\x1b\x12\x19/v1/functions/{name}/runs\x12\x7f\n" +
 	"\tWatchRuns\x12\".ahto.function.v1.WatchRunsRequest\x1a#.ahto.function.v1.WatchRunsResponse\"'\x82\xd3\xe4\x93\x02!\x12\x1f/v1/functions/{name}/runs/watch0\x01\x12s\n" +
-	"\x06GetRun\x12\x1f.ahto.function.v1.GetRunRequest\x1a .ahto.function.v1.GetRunResponse\"&\x82\xd3\xe4\x93\x02 \x12\x1e/v1/functions/{name}/runs/{id}B9Z7github.com/0x19/ahto/src/pb/ahto/function/v1;functionv1b\x06proto3"
+	"\x06GetRun\x12\x1f.ahto.function.v1.GetRunRequest\x1a .ahto.function.v1.GetRunResponse\"&\x82\xd3\xe4\x93\x02 \x12\x1e/v1/functions/{name}/runs/{id}B>Z<github.com/inorbithr/ahto/src/pb/ahto/function/v1;functionv1b\x06proto3"
 
 var (
 	file_ahto_function_v1_service_proto_rawDescOnce sync.Once

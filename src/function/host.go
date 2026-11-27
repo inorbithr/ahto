@@ -11,7 +11,7 @@ import (
 	"github.com/tetratelabs/wazero/api"
 	"google.golang.org/protobuf/proto"
 
-	functionv1 "github.com/0x19/ahto/src/pb/ahto/function/v1"
+	functionv1 "github.com/inorbithr/ahto/src/pb/ahto/function/v1"
 )
 
 // The host module a function imports (proto/ahto/function/v1/function.proto, the ABI).

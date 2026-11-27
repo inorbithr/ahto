@@ -6,7 +6,7 @@ package ahto.base.v1;
 
 import "google/api/annotations.proto";
 
-option go_package = "github.com/0x19/ahto/src/pb/ahto/base/v1;basev1";
+option go_package = "github.com/inorbithr/ahto/src/pb/ahto/base/v1;basev1";
 
 // BaseService answers questions about the running gateway.
 service BaseService {

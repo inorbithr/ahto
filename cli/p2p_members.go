@@ -17,7 +17,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 	ucli "github.com/urfave/cli/v3"
 
-	"github.com/0x19/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/p2p"
 )
 
 // The membership commands (atlas/rfc/0008, chunk 2). The CA key stays on the admin's

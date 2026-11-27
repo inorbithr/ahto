@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
+	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
 )
 
 // The forges whose noreply addresses name the account (ahto-ui, 2026-11-25).

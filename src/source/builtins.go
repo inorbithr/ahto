@@ -7,9 +7,9 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow/array"
 
-	"github.com/0x19/ahto/src/function"
-	"github.com/0x19/ahto/src/git"
-	"github.com/0x19/ahto/src/query"
+	"github.com/inorbithr/ahto/src/function"
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // Builtins are the functions the server ships over the lake (atlas/rfc/0009, part D).

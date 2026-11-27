@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x19/ahto/src/adapters"
-	"github.com/0x19/ahto/src/adapters/adapterstest"
-	"github.com/0x19/ahto/src/adapters/postgres"
+	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/adapters/adapterstest"
+	"github.com/inorbithr/ahto/src/adapters/postgres"
 )
 
 func TestConnConfigKeepsThePasswordOutOfStrings(t *testing.T) {

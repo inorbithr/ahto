@@ -10,7 +10,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/0x19/ahto/src/check"
+	"github.com/inorbithr/ahto/src/check"
 )
 
 func main() {

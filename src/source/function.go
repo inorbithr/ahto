@@ -9,10 +9,10 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	ahtoarrow "github.com/0x19/ahto/src/adapters/arrow"
-	"github.com/0x19/ahto/src/function"
-	"github.com/0x19/ahto/src/git"
-	"github.com/0x19/ahto/src/query"
+	ahtoarrow "github.com/inorbithr/ahto/src/adapters/arrow"
+	"github.com/inorbithr/ahto/src/function"
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // FunctionBlobs serves a function's read_blob from the repository its call names

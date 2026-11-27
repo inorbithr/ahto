@@ -27,10 +27,10 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/descriptorpb"
 
-	"github.com/0x19/ahto/src/base"
-	"github.com/0x19/ahto/src/pb"
-	basev1 "github.com/0x19/ahto/src/pb/ahto/base/v1"
-	"github.com/0x19/ahto/src/protocol/transcode"
+	"github.com/inorbithr/ahto/src/base"
+	"github.com/inorbithr/ahto/src/pb"
+	basev1 "github.com/inorbithr/ahto/src/pb/ahto/base/v1"
+	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
 const (

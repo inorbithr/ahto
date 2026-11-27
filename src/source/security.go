@@ -10,12 +10,12 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/0x19/ahto/src/advisory"
-	"github.com/0x19/ahto/src/lake"
-	"github.com/0x19/ahto/src/pb"
-	securityv1 "github.com/0x19/ahto/src/pb/ahto/security/v1"
-	"github.com/0x19/ahto/src/protocol"
-	"github.com/0x19/ahto/src/query"
+	"github.com/inorbithr/ahto/src/advisory"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/pb"
+	securityv1 "github.com/inorbithr/ahto/src/pb/ahto/security/v1"
+	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // SecurityName is the security service's name in the gateway.

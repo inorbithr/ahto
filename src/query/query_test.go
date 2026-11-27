@@ -5,10 +5,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/0x19/ahto/src/adapters/duckdb"
-	"github.com/0x19/ahto/src/crawl"
-	"github.com/0x19/ahto/src/git/gittest"
-	"github.com/0x19/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/crawl"
+	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 // DuckDB reads every file the crawl wrote, and each view has the rows the manifest counts.

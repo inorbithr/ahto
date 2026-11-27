@@ -14,12 +14,12 @@ import (
 
 	"github.com/rs/zerolog"
 
-	"github.com/0x19/ahto/src/git"
-	"github.com/0x19/ahto/src/git/gittest"
-	"github.com/0x19/ahto/src/lake"
-	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
-	"github.com/0x19/ahto/src/query"
-	"github.com/0x19/ahto/src/syncer"
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/lake"
+	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/query"
+	"github.com/inorbithr/ahto/src/syncer"
 )
 
 // searchFixture is a small Go repository by three authors whose emails hold words that

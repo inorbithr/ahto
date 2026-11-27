@@ -17,8 +17,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/0x19/ahto/src/git"
-	"github.com/0x19/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // rawPath is where the raw surface is mounted unless the config says otherwise.

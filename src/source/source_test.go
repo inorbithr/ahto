@@ -30,12 +30,12 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/0x19/ahto/src/crawl"
-	"github.com/0x19/ahto/src/git/gittest"
-	"github.com/0x19/ahto/src/lake"
-	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
-	"github.com/0x19/ahto/src/protocol"
-	"github.com/0x19/ahto/src/query"
+	"github.com/inorbithr/ahto/src/crawl"
+	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/lake"
+	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // fixturePaths are the 20 paths the fixture commits to, in a few directories, with a

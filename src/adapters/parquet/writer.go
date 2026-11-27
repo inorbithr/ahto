@@ -6,7 +6,7 @@ import (
 
 	pq "github.com/parquet-go/parquet-go"
 
-	"github.com/0x19/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/adapters"
 )
 
 // Writer streams rows of type T into one file of a store. Rows go to disk a row group

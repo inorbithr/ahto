@@ -879,7 +879,7 @@ const file_ahto_function_v1_function_proto_rawDesc = "" +
 	"\x11COLUMN_TYPE_INT64\x10\x03\x12\x17\n" +
 	"\x13COLUMN_TYPE_FLOAT64\x10\x04\x12\x17\n" +
 	"\x13COLUMN_TYPE_BOOLEAN\x10\x05\x12\x14\n" +
-	"\x10COLUMN_TYPE_BLOB\x10\x06B9Z7github.com/0x19/ahto/src/pb/ahto/function/v1;functionv1b\x06proto3"
+	"\x10COLUMN_TYPE_BLOB\x10\x06B>Z<github.com/inorbithr/ahto/src/pb/ahto/function/v1;functionv1b\x06proto3"
 
 var (
 	file_ahto_function_v1_function_proto_rawDescOnce sync.Once

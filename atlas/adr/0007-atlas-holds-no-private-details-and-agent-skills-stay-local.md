@@ -40,8 +40,10 @@ only locally, because the deployment they describe will soon change to a product
 3. **The server provider and the CDN are not named.** The facts that matter stay: the size of
    the server, the firewall, and the TLS setup.
 4. **InOrbit and the public `@inorbithr/ui` package stay named.** ahto uses that brand and
-   that package. `0x19` stays where it is the Go module path or the string the public-safety
-   checks search for. `iohr` stays where it names the public CLI that made the template.
+   that package. `0x19` stays where it is the string the public-safety checks search for, or in
+   records of what happened before 2026-11-27. On that date the repository moved to the
+   `inorbithr` organization and the Go module path became `github.com/inorbithr/ahto`
+   (ADR 0009). `iohr` stays where it names the public CLI that made the template.
 5. **`.claude/` is in `.gitignore`.** The skills were removed from the index with
    `git rm --cached`, so each machine keeps its copy on disk.
 6. **Git history is not rewritten.** Earlier commits still hold the old text. Removing it

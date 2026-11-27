@@ -3784,7 +3784,7 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"GetPosture\x12#.ahto.security.v1.GetPostureRequest\x1a$.ahto.security.v1.GetPostureResponse\"\x1c\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/security/posture\x12\x8c\x01\n" +
 	"\x10ListDependencies\x12).ahto.security.v1.ListDependenciesRequest\x1a*.ahto.security.v1.ListDependenciesResponse\"!\x82\xd3\xe4\x93\x02\x1b\x12\x19/v1/security/dependencies\x12|\n" +
 	"\fListFindings\x12%.ahto.security.v1.ListFindingsRequest\x1a&.ahto.security.v1.ListFindingsResponse\"\x1d\x82\xd3\xe4\x93\x02\x17\x12\x15/v1/security/findings\x12\x8b\x01\n" +
-	"\x0eStreamFindings\x12'.ahto.security.v1.StreamFindingsRequest\x1a(.ahto.security.v1.StreamFindingsResponse\"$\x82\xd3\xe4\x93\x02\x1e\x12\x1c/v1/security/findings/stream0\x01B9Z7github.com/0x19/ahto/src/pb/ahto/security/v1;securityv1b\x06proto3"
+	"\x0eStreamFindings\x12'.ahto.security.v1.StreamFindingsRequest\x1a(.ahto.security.v1.StreamFindingsResponse\"$\x82\xd3\xe4\x93\x02\x1e\x12\x1c/v1/security/findings/stream0\x01B>Z<github.com/inorbithr/ahto/src/pb/ahto/security/v1;securityv1b\x06proto3"
 
 var (
 	file_ahto_security_v1_security_proto_rawDescOnce sync.Once

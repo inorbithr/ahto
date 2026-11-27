@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/0x19/ahto/src/config"
+	"github.com/inorbithr/ahto/src/config"
 )
 
 // The cache path's environments are cli's (config.Environments).

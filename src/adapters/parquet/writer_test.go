@@ -7,7 +7,7 @@ import (
 
 	pq "github.com/parquet-go/parquet-go"
 
-	"github.com/0x19/ahto/src/adapters/parquet"
+	"github.com/inorbithr/ahto/src/adapters/parquet"
 )
 
 // One million rows written in batches of 10,000 read back in order, and the file

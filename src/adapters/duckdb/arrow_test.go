@@ -11,8 +11,8 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow/array"
 
-	"github.com/0x19/ahto/src/adapters/arrow"
-	"github.com/0x19/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/adapters/arrow"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
 )
 
 var (

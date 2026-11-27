@@ -43,19 +43,19 @@ func openTools(ctx context.Context, servers map[string]MCPServer, version string
 		if s.URL != "" {
 			t = &mcp.StreamableClientTransport{Endpoint: s.URL, HTTPClient: &http.Client{Timeout: 2 * time.Minute}}
 		} else {
-			cmd := exec.Command(s.Command[0], s.Command[1:]...)
+			cmd := exec.CommandContext(ctx, s.Command[0], s.Command[1:]...) //nolint:gosec // G204: the operator names the MCP server command in the config
 			cmd.Env = childEnv(nil, s.Env)
 			t = &mcp.CommandTransport{Command: cmd}
 		}
 		cs, err := client.Connect(ctx, t, nil)
 		if err != nil {
-			tb.Close()
+			_ = tb.Close()
 			return nil, fmt.Errorf("agent: mcp server %s: %w", n, err)
 		}
 		tb.sessions = append(tb.sessions, cs)
 		for mt, err := range cs.Tools(ctx, nil) {
 			if err != nil {
-				tb.Close()
+				_ = tb.Close()
 				return nil, fmt.Errorf("agent: mcp server %s: listing tools: %w", n, err)
 			}
 			schema, _ := json.Marshal(mt.InputSchema)
@@ -81,12 +81,18 @@ func (tb *toolbox) add(t tool) {
 	tb.tools = append(tb.tools, t)
 }
 
+// bareChar reports whether c is an ASCII letter, a digit, '_' or '-': what a chat API takes
+// in a tool name and TOML takes in a bare key.
+func bareChar(c rune) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-'
+}
+
 // toolName is <server>__<tool> with every character a chat API refuses made '_', cut to
 // the length it takes.
 func toolName(server, name string) string {
 	s := []byte(server + "__" + name)
 	for i, c := range s {
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+		if !bareChar(rune(c)) {
 			s[i] = '_'
 		}
 	}

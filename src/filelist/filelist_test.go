@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0x19/ahto/src/lake/lakedir"
+	"github.com/inorbithr/ahto/src/lake/lakedir"
 )
 
 func ptr(s string) *string { return &s }

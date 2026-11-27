@@ -23,8 +23,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/0x19/ahto/src/cas"
-	"github.com/0x19/ahto/src/internal/digest"
+	"github.com/inorbithr/ahto/src/cas"
+	"github.com/inorbithr/ahto/src/internal/digest"
 )
 
 // keyVersion changes when the key's parts change, so old verdicts stop matching.

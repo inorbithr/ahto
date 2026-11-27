@@ -4,8 +4,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/0x19/ahto/src/adapters"
-	"github.com/0x19/ahto/src/adapters/parquet"
+	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/adapters/parquet"
 )
 
 type order struct {

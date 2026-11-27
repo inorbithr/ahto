@@ -10,8 +10,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/0x19/ahto/src/config"
-	settingsv1 "github.com/0x19/ahto/src/pb/ahto/settings/v1"
+	"github.com/inorbithr/ahto/src/config"
+	settingsv1 "github.com/inorbithr/ahto/src/pb/ahto/settings/v1"
 )
 
 type testSettings struct {

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/0x19/ahto/src/adapters/parquet"
+	"github.com/inorbithr/ahto/src/adapters/parquet"
 )
 
 // ReadTable reads every row of a table in the lake's current manifest, in publish order.

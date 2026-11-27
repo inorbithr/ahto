@@ -27,8 +27,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/0x19/ahto/src/internal/digest"
-	"github.com/0x19/ahto/src/internal/lru"
+	"github.com/inorbithr/ahto/src/internal/digest"
+	"github.com/inorbithr/ahto/src/internal/lru"
 )
 
 // DefaultMaxBytes is the byte cap when Options leaves it zero: 20 GiB, RFC 0013's

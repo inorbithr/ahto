@@ -5,7 +5,7 @@ package parse
 import (
 	"strings"
 
-	"github.com/0x19/ahto/third_party/treesitter/noir"
+	"github.com/inorbithr/ahto/third_party/treesitter/noir"
 )
 
 // Noir is parsed only in a build with -tags noir. Its grammar, hhamud/tree-sitter-noir, is

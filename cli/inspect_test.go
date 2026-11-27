@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x19/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/git/gittest"
 )
 
 // ahto inspect shows a commit, tree, blob and tag as git cat-file does, by id, HEAD or a

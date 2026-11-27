@@ -5,7 +5,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
+	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
 )
 
 // The forge profile comes from noreply addresses and bot names only, never from a name.

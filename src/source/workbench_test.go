@@ -20,10 +20,10 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"github.com/0x19/ahto/src/adapters/duckdb"
-	"github.com/0x19/ahto/src/filerole"
-	"github.com/0x19/ahto/src/git/gittest"
-	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/filerole"
+	"github.com/inorbithr/ahto/src/git/gittest"
+	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
 )
 
 // gitAuthor is an author as `git log --no-merges --full-history` counts them for a path.

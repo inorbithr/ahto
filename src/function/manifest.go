@@ -12,9 +12,9 @@ import (
 
 	"go.yaml.in/yaml/v4"
 
-	"github.com/0x19/ahto/src/function/guest"
-	"github.com/0x19/ahto/src/internal/digest"
-	functionv1 "github.com/0x19/ahto/src/pb/ahto/function/v1"
+	"github.com/inorbithr/ahto/src/function/guest"
+	"github.com/inorbithr/ahto/src/internal/digest"
+	functionv1 "github.com/inorbithr/ahto/src/pb/ahto/function/v1"
 )
 
 // ManifestFile is the name of a function's manifest in its directory.

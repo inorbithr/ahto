@@ -11,8 +11,8 @@ import (
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
 
-	"github.com/0x19/ahto/src/config"
-	"github.com/0x19/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/p2p"
 )
 
 // serveP2P starts the P2P node when p2p.enabled is set and reloads its peer list on

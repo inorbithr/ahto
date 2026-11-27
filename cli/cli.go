@@ -16,9 +16,9 @@ import (
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
 
-	"github.com/0x19/ahto/src/config"
-	"github.com/0x19/ahto/src/logger"
-	"github.com/0x19/ahto/src/perf"
+	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/logger"
+	"github.com/inorbithr/ahto/src/perf"
 )
 
 // EnvPrefix starts every environment variable ahto reads.

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/0x19/ahto/src/git"
+	"github.com/inorbithr/ahto/src/git"
 )
 
 // maxReach is how many reach sets a repository keeps, one per head.

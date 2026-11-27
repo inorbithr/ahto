@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/0x19/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 // readKEV reads CISA's catalog (cisa.gov/known-exploited-vulnerabilities-catalog, JSON

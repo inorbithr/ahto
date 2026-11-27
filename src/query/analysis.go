@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/0x19/ahto/src/deps"
-	"github.com/0x19/ahto/src/git"
+	"github.com/inorbithr/ahto/src/deps"
+	"github.com/inorbithr/ahto/src/git"
 )
 
 // Analysis is what is known of a repository's packages at one commit: the manifests read,

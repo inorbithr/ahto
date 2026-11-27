@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x19/ahto/src/advisory"
-	"github.com/0x19/ahto/src/git/gittest"
-	"github.com/0x19/ahto/src/secscan/secscantest"
+	"github.com/inorbithr/ahto/src/advisory"
+	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/secscan/secscantest"
 )
 
 // TestSecurityCommand syncs an OSV and a KEV feed into an empty lake, then searches it and shows one

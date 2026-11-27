@@ -13,9 +13,9 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/0x19/ahto/src/adapters/arrow"
-	"github.com/0x19/ahto/src/protocol"
-	"github.com/0x19/ahto/src/query"
+	"github.com/inorbithr/ahto/src/adapters/arrow"
+	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // arrowPath is where the Arrow surface is mounted.

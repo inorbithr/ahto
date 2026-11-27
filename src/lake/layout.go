@@ -13,9 +13,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/0x19/ahto/src/adapters"
-	"github.com/0x19/ahto/src/adapters/parquet"
-	"github.com/0x19/ahto/src/lake/lakedir"
+	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/adapters/parquet"
+	"github.com/inorbithr/ahto/src/lake/lakedir"
 )
 
 // The lake's layout (atlas/rfc/0004, Storage layout). Every name is relative to the lake

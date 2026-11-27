@@ -18,8 +18,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	ahtoarrow "github.com/0x19/ahto/src/adapters/arrow"
-	functionv1 "github.com/0x19/ahto/src/pb/ahto/function/v1"
+	ahtoarrow "github.com/inorbithr/ahto/src/adapters/arrow"
+	functionv1 "github.com/inorbithr/ahto/src/pb/ahto/function/v1"
 )
 
 // poison is an allocator that overwrites a buffer when it is freed, as a C allocator

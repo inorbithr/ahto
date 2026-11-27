@@ -10,9 +10,9 @@ import (
 
 	ucli "github.com/urfave/cli/v3"
 
-	"github.com/0x19/ahto/src/lake"
-	"github.com/0x19/ahto/src/query"
-	"github.com/0x19/ahto/src/records"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/query"
+	"github.com/inorbithr/ahto/src/records"
 )
 
 // StorageCommand returns the "storage" command group (atlas/rfc/0004, CLI and

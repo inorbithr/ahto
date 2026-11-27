@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x19/ahto/src/git/gittest"
-	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/git/gittest"
+	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
 )
 
 // In public mode no answer carries an email address: not a commit's author or committer,

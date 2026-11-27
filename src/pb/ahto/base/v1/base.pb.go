@@ -998,7 +998,7 @@ const file_ahto_base_v1_base_proto_rawDesc = "" +
 	"\fListServices\x12!.ahto.base.v1.ListServicesRequest\x1a\".ahto.base.v1.ListServicesResponse\"\x19\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/base/services\x12k\n" +
 	"\vCheckUpdate\x12 .ahto.base.v1.CheckUpdateRequest\x1a!.ahto.base.v1.CheckUpdateResponse\"\x17\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/base/update\x12s\n" +
 	"\vWatchStatus\x12 .ahto.base.v1.WatchStatusRequest\x1a!.ahto.base.v1.WatchStatusResponse\"\x1d\x82\xd3\xe4\x93\x02\x17\x12\x15/v1/base/status/watch0\x01\x12`\n" +
-	"\x05Watch\x12\x1a.ahto.base.v1.WatchRequest\x1a\x1b.ahto.base.v1.WatchResponse\"\x1c\x82\xd3\xe4\x93\x02\x13:\x01*\"\x0e/v1/base/watch\x90\x02\x010\x01B1Z/github.com/0x19/ahto/src/pb/ahto/base/v1;basev1b\x06proto3"
+	"\x05Watch\x12\x1a.ahto.base.v1.WatchRequest\x1a\x1b.ahto.base.v1.WatchResponse\"\x1c\x82\xd3\xe4\x93\x02\x13:\x01*\"\x0e/v1/base/watch\x90\x02\x010\x01B6Z4github.com/inorbithr/ahto/src/pb/ahto/base/v1;basev1b\x06proto3"
 
 var (
 	file_ahto_base_v1_base_proto_rawDescOnce sync.Once

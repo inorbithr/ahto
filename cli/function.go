@@ -13,12 +13,12 @@ import (
 	ucli "github.com/urfave/cli/v3"
 	"google.golang.org/grpc/status"
 
-	"github.com/0x19/ahto/src/adapters/arrow"
-	"github.com/0x19/ahto/src/config"
-	"github.com/0x19/ahto/src/crawl"
-	"github.com/0x19/ahto/src/function"
-	"github.com/0x19/ahto/src/lake"
-	functionv1 "github.com/0x19/ahto/src/pb/ahto/function/v1"
+	"github.com/inorbithr/ahto/src/adapters/arrow"
+	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/crawl"
+	"github.com/inorbithr/ahto/src/function"
+	"github.com/inorbithr/ahto/src/lake"
+	functionv1 "github.com/inorbithr/ahto/src/pb/ahto/function/v1"
 )
 
 // textCellWidth is the widest cell `ahto function call` prints as text; json, jsonl and

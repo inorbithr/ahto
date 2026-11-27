@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0x19/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/p2p"
 )
 
 // The admin's round: `ca init` makes the CA and the log once; `admit` and `revoke` sign

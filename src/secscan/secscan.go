@@ -12,7 +12,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/0x19/ahto/src/internal/digest"
+	"github.com/inorbithr/ahto/src/internal/digest"
 )
 
 // The kinds of hit.

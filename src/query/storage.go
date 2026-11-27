@@ -15,8 +15,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/0x19/ahto/src/adapters/duckdb"
-	"github.com/0x19/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 // Storage maintenance over the lake (atlas/rfc/0004, Compaction and gc): compaction and

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0x19/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/git/gittest"
 )
 
 // fixture is a small repository with a merge, an annotated tag, a nested tree, an

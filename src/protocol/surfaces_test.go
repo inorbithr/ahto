@@ -40,7 +40,7 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/dynamicpb"
 
-	basev1 "github.com/0x19/ahto/src/pb/ahto/base/v1"
+	basev1 "github.com/inorbithr/ahto/src/pb/ahto/base/v1"
 )
 
 // listen runs the gateway the way "ahto serve" does, on a free loopback port, and

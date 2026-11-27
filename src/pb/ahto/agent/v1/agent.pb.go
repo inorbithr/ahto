@@ -821,7 +821,7 @@ const file_ahto_agent_v1_agent_proto_rawDesc = "" +
 	"ListAgents\x12 .ahto.agent.v1.ListAgentsRequest\x1a!.ahto.agent.v1.ListAgentsResponse\"\x15\x82\xd3\xe4\x93\x02\f\x12\n" +
 	"/v1/agents\x90\x02\x01\x12a\n" +
 	"\x03Run\x12\x19.ahto.agent.v1.RunRequest\x1a\x1a.ahto.agent.v1.RunResponse\"!\x82\xd3\xe4\x93\x02\x1b:\x01*\"\x16/v1/agents/{name}/runs0\x01\x12^\n" +
-	"\x03Ask\x12\x19.ahto.agent.v1.AskRequest\x1a\x1a.ahto.agent.v1.AskResponse\" \x82\xd3\xe4\x93\x02\x1a:\x01*\"\x15/v1/agents/{name}/askB3Z1github.com/0x19/ahto/src/pb/ahto/agent/v1;agentv1b\x06proto3"
+	"\x03Ask\x12\x19.ahto.agent.v1.AskRequest\x1a\x1a.ahto.agent.v1.AskResponse\" \x82\xd3\xe4\x93\x02\x1a:\x01*\"\x15/v1/agents/{name}/askB8Z6github.com/inorbithr/ahto/src/pb/ahto/agent/v1;agentv1b\x06proto3"
 
 var (
 	file_ahto_agent_v1_agent_proto_rawDescOnce sync.Once

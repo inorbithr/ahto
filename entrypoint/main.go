@@ -20,11 +20,11 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/0x19/ahto/cli"
-	"github.com/0x19/ahto/src/filelist"
-	"github.com/0x19/ahto/src/lake"
-	"github.com/0x19/ahto/src/lake/lakedir"
-	"github.com/0x19/ahto/src/records"
+	"github.com/inorbithr/ahto/cli"
+	"github.com/inorbithr/ahto/src/filelist"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/lakedir"
+	"github.com/inorbithr/ahto/src/records"
 )
 
 // version is set at build time with -ldflags "-X main.version=...". The listing cache is

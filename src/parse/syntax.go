@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/0x19/ahto/src/lake"
-	"github.com/0x19/ahto/src/query"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // Syntax is the syntax tree of one blob.

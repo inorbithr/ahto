@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x19/ahto/src/git/gittest"
-	"github.com/0x19/ahto/src/parse"
+	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/parse"
 )
 
 // A crawl runs the parse stage, so ahto parse after it parses nothing; inspect --ast

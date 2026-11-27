@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/0x19/ahto/src/internal/digest"
+	"github.com/inorbithr/ahto/src/internal/digest"
 )
 
 func sumOf(b []byte) string { return digest.Hex(digest.Full, b) }

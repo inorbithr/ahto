@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/0x19/ahto/src/adapters/parquet"
+	"github.com/inorbithr/ahto/src/adapters/parquet"
 )
 
 // TableWriter writes one table of a run. A file is created on the first row, so a run

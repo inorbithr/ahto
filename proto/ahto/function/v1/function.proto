@@ -18,7 +18,7 @@ syntax = "proto3";
 // declares no service: the gateway would otherwise offer them as tools.
 package ahto.function.v1;
 
-option go_package = "github.com/0x19/ahto/src/pb/ahto/function/v1;functionv1";
+option go_package = "github.com/inorbithr/ahto/src/pb/ahto/function/v1;functionv1";
 
 // Trigger is what makes a function run.
 enum Trigger {

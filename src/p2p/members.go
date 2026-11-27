@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/0x19/ahto/src/internal/digest"
+	"github.com/inorbithr/ahto/src/internal/digest"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
 )

@@ -9,14 +9,14 @@ import (
 
 	ucli "github.com/urfave/cli/v3"
 
-	"github.com/0x19/ahto/src/adapters"
-	"github.com/0x19/ahto/src/config"
+	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/config"
 
 	// Every adapter kind ahto opens from the adapters section of its config.
-	_ "github.com/0x19/ahto/src/adapters/clickhouse"
-	_ "github.com/0x19/ahto/src/adapters/duckdb"
-	_ "github.com/0x19/ahto/src/adapters/parquet"
-	_ "github.com/0x19/ahto/src/adapters/postgres"
+	_ "github.com/inorbithr/ahto/src/adapters/clickhouse"
+	_ "github.com/inorbithr/ahto/src/adapters/duckdb"
+	_ "github.com/inorbithr/ahto/src/adapters/parquet"
+	_ "github.com/inorbithr/ahto/src/adapters/postgres"
 )
 
 // MigrateCommand runs the schema migrations of the adapters in the config: the SQL

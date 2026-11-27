@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x19/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 // tsBroken is source per tree-sitter language that does not parse.

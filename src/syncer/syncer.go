@@ -17,10 +17,10 @@ import (
 
 	"github.com/rs/zerolog"
 
-	"github.com/0x19/ahto/src/crawl"
-	"github.com/0x19/ahto/src/lake"
-	"github.com/0x19/ahto/src/parse"
-	"github.com/0x19/ahto/src/query"
+	"github.com/inorbithr/ahto/src/crawl"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/parse"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // RefreshOptions say which steps after a crawl run.

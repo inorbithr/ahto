@@ -16,7 +16,7 @@ import (
 	"github.com/tetratelabs/wazero/api"
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
 
-	ahtoarrow "github.com/0x19/ahto/src/adapters/arrow"
+	ahtoarrow "github.com/inorbithr/ahto/src/adapters/arrow"
 )
 
 // BlobReader reads a blob's bytes for the read_blob import.

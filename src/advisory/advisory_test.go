@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0x19/ahto/src/lake"
-	"github.com/0x19/ahto/src/query"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 func TestCVSS3(t *testing.T) {

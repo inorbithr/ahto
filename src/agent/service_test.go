@@ -14,7 +14,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 
-	agentv1 "github.com/0x19/ahto/src/pb/ahto/agent/v1"
+	agentv1 "github.com/inorbithr/ahto/src/pb/ahto/agent/v1"
 )
 
 // testSettings has ollama on the fake chat server as the default agent, claude on a

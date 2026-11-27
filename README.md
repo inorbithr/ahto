@@ -33,7 +33,7 @@ packaged release yet, so build it from a checkout of the source:
 
 <!-- private:start -->
 ```sh
-git clone https://github.com/0x19/ahto && cd ahto
+git clone https://github.com/inorbithr/ahto && cd ahto
 ```
 <!-- private:end -->
 

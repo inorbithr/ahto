@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x19/ahto/src/filelist"
-	"github.com/0x19/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/filelist"
+	"github.com/inorbithr/ahto/src/git/gittest"
 )
 
 // historyFixture is a repository with a subdirectory, a delete, a symlink, an executable,

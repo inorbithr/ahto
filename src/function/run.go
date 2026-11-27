@@ -17,9 +17,9 @@ import (
 	"github.com/tetratelabs/wazero/sys"
 	"google.golang.org/protobuf/proto"
 
-	ahtoarrow "github.com/0x19/ahto/src/adapters/arrow"
-	"github.com/0x19/ahto/src/internal/digest"
-	functionv1 "github.com/0x19/ahto/src/pb/ahto/function/v1"
+	ahtoarrow "github.com/inorbithr/ahto/src/adapters/arrow"
+	"github.com/inorbithr/ahto/src/internal/digest"
+	functionv1 "github.com/inorbithr/ahto/src/pb/ahto/function/v1"
 )
 
 // Run runs fn over the rows of req.Input, an Arrow IPC stream with at least the input

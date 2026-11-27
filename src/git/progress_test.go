@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x19/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/git/gittest"
 )
 
 // git's stderr splits into progress lines for fn and every other line for the error.

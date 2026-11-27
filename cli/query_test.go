@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x19/ahto/src/adapters/arrow"
-	"github.com/0x19/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/adapters/arrow"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
 )
 
 // lakeCLI crawls the history fixture into a new lake and returns a function that runs

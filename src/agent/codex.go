@@ -84,7 +84,7 @@ func tomlArray(items []string) string {
 // tomlKey quotes a key unless it is a bare TOML key.
 func tomlKey(k string) string {
 	for _, r := range k {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-') {
+		if !bareChar(r) {
 			return tomlString(k)
 		}
 	}

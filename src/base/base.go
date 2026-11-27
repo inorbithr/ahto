@@ -17,7 +17,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
-	basev1 "github.com/0x19/ahto/src/pb/ahto/base/v1"
+	basev1 "github.com/inorbithr/ahto/src/pb/ahto/base/v1"
 )
 
 // Limits of Watch.

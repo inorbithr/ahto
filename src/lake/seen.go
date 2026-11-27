@@ -11,7 +11,7 @@ import (
 	"os"
 	"sort"
 
-	"github.com/0x19/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/adapters"
 )
 
 // The seen index is a sorted file of the object ids the lake holds, one per object kind

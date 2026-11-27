@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x19/ahto/src/git"
+	"github.com/inorbithr/ahto/src/git"
 )
 
 const (

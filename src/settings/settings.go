@@ -22,11 +22,11 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/0x19/ahto/src/config"
-	"github.com/0x19/ahto/src/internal/digest"
-	"github.com/0x19/ahto/src/pb"
-	settingsv1 "github.com/0x19/ahto/src/pb/ahto/settings/v1"
-	"github.com/0x19/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/internal/digest"
+	"github.com/inorbithr/ahto/src/pb"
+	settingsv1 "github.com/inorbithr/ahto/src/pb/ahto/settings/v1"
+	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // Name is the service's name on the gateway.

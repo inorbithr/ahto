@@ -6,7 +6,7 @@ import (
 
 	ucli "github.com/urfave/cli/v3"
 
-	checkrun "github.com/0x19/ahto/src/check"
+	checkrun "github.com/inorbithr/ahto/src/check"
 )
 
 // CheckCommand is `ahto check`: the repository's checks with their passes remembered

@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/0x19/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 // ScheduleFile is the file in the lake directory that holds the sync intervals. It is not

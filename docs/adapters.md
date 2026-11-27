@@ -75,9 +75,9 @@ Or with a named set, so the config decides how many there are and of which kind:
 <!-- private:start -->
 ```go
 import (
-    "github.com/0x19/ahto/src/adapters"
-    _ "github.com/0x19/ahto/src/adapters/clickhouse" // an import registers the kind
-    "github.com/0x19/ahto/src/adapters/postgres"
+    "github.com/inorbithr/ahto/src/adapters"
+    _ "github.com/inorbithr/ahto/src/adapters/clickhouse" // an import registers the kind
+    "github.com/inorbithr/ahto/src/adapters/postgres"
 )
 
 type Settings struct {

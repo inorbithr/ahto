@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/0x19/ahto/src/cas"
+	"github.com/inorbithr/ahto/src/cas"
 )
 
 // Usage is the help text of `ahto check`.

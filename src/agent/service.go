@@ -11,9 +11,9 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/0x19/ahto/src/pb"
-	agentv1 "github.com/0x19/ahto/src/pb/ahto/agent/v1"
-	"github.com/0x19/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/pb"
+	agentv1 "github.com/inorbithr/ahto/src/pb/ahto/agent/v1"
+	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // Name is the backend name of the agent service in the gateway.

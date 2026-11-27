@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/0x19/ahto/src/git"
+	"github.com/inorbithr/ahto/src/git"
 )
 
 // The stages of a crawl and of the steps after it, in order (Progress.Stage).

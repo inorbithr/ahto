@@ -14,12 +14,12 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/0x19/ahto/src/forge"
-	basev1 "github.com/0x19/ahto/src/pb/ahto/base/v1"
+	"github.com/inorbithr/ahto/src/forge"
+	basev1 "github.com/inorbithr/ahto/src/pb/ahto/base/v1"
 )
 
 // UpdateAPI is the GitHub API of the ahto repository, where CheckUpdate looks.
-const UpdateAPI = "https://api.github.com/repos/0x19/ahto"
+const UpdateAPI = "https://api.github.com/repos/inorbithr/ahto"
 
 // How long CheckUpdate answers from its last look: an answer for an hour, an error for
 // five minutes. GitHub allows 60 unauthenticated requests an hour.

@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0x19/ahto/src/cas"
-	"github.com/0x19/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/cas"
+	"github.com/inorbithr/ahto/src/git/gittest"
 )
 
 // fixture is a repository with a.go, b.txt and docs/x.md committed, a checks file and a
