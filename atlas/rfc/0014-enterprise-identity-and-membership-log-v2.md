@@ -1271,9 +1271,12 @@ Follow-up in d2 (2026-11-27), from the review of the first d2 report:
   changes with their next regeneration.
 
 Next chunks:
-- d4: the admin RPCs for roles and guardians, the network policy (with the profile mapped
-  and validated) and audit; the names policy that `display_name` waits for; revoking an
-  open invite.
+- d4: the admin RPCs for roles, revoking (an open invite too), the network policy (with the
+  profile mapped and validated), the names policy that `display_name` waits for, and the
+  audit reads. Built 2026-11-27, see "Built: chunk d4".
+- d4b: guardians and the quorum: `ListGuardians`, `SetGuardians`,
+  `StartRecoveryRehearsal` and `SignQuorumRequest`, which answer `Unimplemented` until
+  then.
 - d5: passkeys, meaning WebAuthn registration and sign-in, and the tap that a stale
   enterprise session takes.
 - The UI (the `#code` fragment, the reauth prompt, accepting an invite) is its own change
@@ -1431,6 +1434,164 @@ renames it by hand instead of using `adapters.WriteAtomic`):
   until that file is removed.
 - A locked renewal body blocks the guardian for that epoch.
 - Admin writes made while the network is being founded can fork; callers retry.
+
+## Built: chunk d4 (2026-11-27)
+
+Branch `raft-d4`, built on d3 (a4b6253).
+
+**Asked.** The admin RPCs that d3 left open, all of them written to the log:
+- `GrantRole` and `RevokeRole`, admin only, where the last admin never loses admin;
+- `Revoke` with one target: a person, a credential, a workload or an open invite. A
+  revoked person or credential loses its open sessions on its next call. The reason is
+  kept, short and free of personal data;
+- `GetNetworkPolicy` and `SetNetworkPolicy`, with the profile and the outage minutes
+  checked by the one existing check;
+- the names policy that `display_name` waited for;
+- `ListAuditEvents` and `ExportAuditEvents`, built from the log's entries and admin only.
+
+Guardians and the quorum (`ListGuardians`, `SetGuardians`, `StartRecoveryRehearsal`,
+`SignQuorumRequest`) move to d4b and still answer `Unimplemented`. Passkeys are d5. `ui/`
+is out of scope.
+
+**Found** (read 2026-11-27):
+- Every admin write already goes through `Group.Add`
+  (`src/p2p/authority/group.go:227`), and the snapshot already holds grants, bound keys
+  and invites. The new RPCs only add log kinds and read the snapshot; they need no store.
+- An entry named its signer, which is the node key, not the person who asked. The audit
+  trail could not say who did something.
+- The policy check (a known profile, an outage from 0 to `MaxOutage`) was written inline
+  in the snapshot's apply. `SetNetworkPolicy` needed the same check.
+- `ListInvites` was the only admin-only read, as a name test inside `Authorize`.
+- `AuditEvent` in the proto had no field for a revoke's reason.
+
+Commits (each test failed on the base with the text given, and passes after):
+- **"feat(p2p): entries name their actor and a note, and an open invite can be revoked"
+  (fbc08d0).**
+  - Built: two optional fields on every v2 entry, read by `EntryV2.Actor()` and
+    `EntryV2.Note()` (`src/p2p/logv2.go:117`, `:120`). The actor is the credential key
+    that asked, and the note is at most `MaxNote` (200) bytes. The apply refuses an actor
+    that is not a key, and a longer note (`src/p2p/snapshot.go:326`). Kind 18,
+    `KindRevokeInvite` (`src/p2p/logv2.go:48`), closes an open invite.
+  - Before: `vet: src/p2p/snapshot_test.go:553:44: undefined: KindRevokeInvite`.
+- **"feat(identity): grant and revoke roles through the log" (6c093d9).**
+  - Built: `src/identity/roles.go`. A role maps to a set of bits and back. The principal
+    is a person id, a credential key or a workload's peer id. Revoking admin from the
+    last live admin credential is `FailedPrecondition` (`lastAdmin`, `:62`). `Group.Add`
+    now returns the entry it wrote, so an RPC can answer with what was written.
+  - Before: `roles_test.go:36: rpc error: code = Unimplemented desc = method GrantRole
+    not implemented`.
+- **"feat(identity): revoke a person, a credential, a workload or an open invite"
+  (88521c1).**
+  - Built: `src/identity/revoke.go`. The `oneof` target maps to one log kind each. The
+    reason goes into the entry's note after `text(reason, MaxNote)` (`:19`): valid UTF-8
+    with no control characters. A revoked invite reads `STATE_REVOKED`. Sessions end
+    because `Authorize` already reads a live grant from the snapshot on every call
+    (`src/identity/authorize.go:68`). `TestRevoke` proves the next call is
+    `Unauthenticated` and the session is dropped.
+  - Before: `revoke_test.go:39: rpc error: code = Unimplemented desc = method Revoke not
+    implemented`.
+- **"feat(identity): read and set the network policy through the log" (e1a73d3).**
+  - Built: `p2p.CheckPolicy` (`src/p2p/snapshot.go:141`) is the one check, used by the
+    apply and by `SetNetworkPolicy`. Then `src/identity/policy.go`:
+    - Get maps the profile to F0 or F1. The idle and absolute lifetimes come from the
+      same `limits()` the sessions use.
+    - Set: `FAIL_CLOSED` writes 0 minutes. `SERVE_LAST_VERIFIED` writes the given
+      minutes, or 15 when none are given. Minutes without `SERVE_LAST_VERIFIED` are
+      `InvalidArgument`. An unspecified field keeps its value.
+  - Before: `policy_test.go:25: rpc error: code = Unimplemented desc = method
+    GetNetworkPolicy not implemented`.
+- **"feat(identity): a display name is short UTF-8 text with no control characters"
+  (6554de3).**
+  - Built: `AcceptInvite` checks `text(display_name, 64)` before the challenge
+    (`src/identity/invites.go:157`).
+  - Before: `invites_test.go:278: "aaaa…(65)": rpc error: code = Unauthenticated desc =
+    the challenge is not for this network and origin, want InvalidArgument`. The same
+    failure for a name with a newline and for one with U+0085.
+- **"feat(identity): list and export audit events from the membership log" (85753a6).**
+  - Built: `src/identity/audit.go`. Every log entry becomes one event: who (the actor's
+    person and credential, else the signer), what (an action such as `role.grant`,
+    `invite.revoke`, `policy.set`, and a target id), when (the entry's time), the
+    outcome, the entry's sequence number and hash, and the reason.
+    - `List` is newest first and filters on action, person and a `[since, until)` time
+      range. It pages through `src/internal/paging` with the same 50/200 page sizes as
+      `ListInvites`.
+    - `Export` streams the same events oldest first.
+    - `adminRead` (`src/identity/authorize.go:104`) is now the one fixed list of
+      admin-only reads: `ListInvites` and both audit RPCs.
+    - The proto adds `AuditEvent.reason` (field 10).
+  - Before: `audit_test.go:42: rpc error: code = Unimplemented desc = method
+    ListAuditEvents not implemented`; `authorize_test.go:124: member audit: "p1" <nil>;
+    want "" PermissionDenied`, and the same for the export.
+
+Every new RPC goes through `Authorize` and has rows in its table: a member is denied on
+the writes and on the audit reads, and an admin passes. `GetNetworkPolicy` is open to
+every signed-in member.
+
+**Decided, and why** (the narrowest secure choice where the brief was open):
+- **Names policy.** A display name is at most 64 bytes of valid UTF-8 with no Unicode
+  control characters (category Cc: C0, DEL and C1, so no newline, tab or NEL).
+  - It is checked and then dropped, not stored. The log is append-only and replicated, so
+    a name written there could never be erased (GDPR Art. 17). Names wait for a store
+    that can forget them.
+  - Format characters (category Cf, for example the bidi override U+202E) are allowed,
+    because joiners and other scripts need them. Every surface that shows a name must
+    isolate it (`<bdi>` or U+2068…U+2069). This is an open item, not a decision.
+  - 64 bytes holds about 21 characters of a three-byte script (Chinese, Japanese,
+    Korean), still a full name.
+- The revoke reason uses the same `text()`, with a limit of 200 bytes, and is kept in the
+  log. Its proto field says it must not carry personal data. The server cannot enforce
+  that, so it caps the length and the characters.
+- Audit events never carry names, invite tokens or request content. An invite is named by
+  its token's hash, which is already its public id. `TestAuditEvents` checks that no event
+  contains the token, its hash in hex, or a person's name.
+- The audit reads are admin only: they show other people's invites and actions. A
+  member's own activity view can come later as a filtered read.
+- d4 writes only network events with `OUTCOME_OK`: a refused call writes nothing to the
+  log. A node's own sign-in, session and denied events (`SCOPE_NODE`) are chunk g, as
+  "Audit (chunk g)" plans.
+- `names` and `epoch_lifetime` in `SetNetworkPolicy` answer `Unimplemented`. Nothing
+  enforces them yet, and accepting them would look like a setting that works.
+
+**Duplicates folded:**
+- the policy check (snapshot apply and `SetNetworkPolicy`) into `p2p.CheckPolicy`;
+- the text check (revoke reason and display name) into `text()`;
+- the admin-only reads into `adminRead`;
+- `principalID` is the inverse of `principal`, both in `src/identity`.
+
+**Duplicates left:** the founding policy draft (`src/p2p/authority/found.go:80`) builds
+the same `KindPolicy` draft as `SetNetworkPolicy` without a shared constructor. The apply
+checks both with `CheckPolicy`, so nothing is unchecked; a constructor for two callers was
+not worth it.
+
+**Numbers.**
+- Race: `-race -count=10` on `cli`, `identity`, `p2p` and `p2p/authority`: every package
+  passed, `TestLeaseFailover` included (host load 9 to 14).
+- Gates, run one after another: `fmt:check`, `vet`, `test` (38 packages) and `secrets`
+  passed. `lint` found one issue in the new test (`err == io.EOF`, errorlint). It was fixed
+  in that commit, and `lint` then reported 0 issues.
+- Benchmarks, base a4b6253 → d4, run interleaved, median of 6 (`-benchmem`, darwin/arm64,
+  host load 11 to 14):
+  - `BenchmarkAuthorize`: 31.4 → 32.6 ns/op (the fastest runs: 30.9 → 30.5), 0 B/op and
+    0 allocs/op;
+  - `BenchmarkSessionGet`: 11.5 → 11.4 ns/op, 0 B/op and 0 allocs/op.
+
+**Left open:**
+- Two admins revoking each other at the same moment can both pass the last-admin check;
+  the log orders the writes but does not re-check. The fix is a check in the apply.
+- `KindUngrant` clears the bits of a glob, including bits granted later by another entry.
+- Display names are not stored, and there is no name directory. Cf characters are
+  allowed, so the UI must isolate names.
+- The audit and `find` helpers walk the whole log on every admin call, O(n). That is fine
+  for a membership log, but an index belongs with chunk g.
+- Offset paging over a newest-first list shifts when new entries arrive, the same as
+  `ListInvites`.
+- Granting a role to an unknown principal is `FailedPrecondition`, not `NotFound`.
+- `lastAdmin` counts live admin credentials, so a person whose credentials are all
+  revoked does not count.
+- The v2 entry format gained two fields without a reader version bump. v2 has not shipped,
+  so no reader exists to break.
+- Invalid UTF-8 sent over REST JSON is stopped only by `text()`. gRPC refuses it before
+  the handler.
 
 ## Risks
 
