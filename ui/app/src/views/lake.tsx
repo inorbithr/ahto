@@ -108,6 +108,7 @@ import {
   MoreFooter,
   Note,
   outlineButton,
+  PersonName,
   primaryButton,
   Seg,
   Switch,
@@ -1786,8 +1787,8 @@ function RepoInspector({ r }: { r: RepoLake }) {
                 key={p.email || p.name}
                 className="flex items-center gap-2.5 text-[12.5px]"
               >
-                <Avatar name={p.name} />
-                <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                <Avatar name={p.name || p.profile?.login || "?"} />
+                <PersonName name={p.name} profile={p.profile} commits={p.commits} first={p.first} last={p.last} at={r.repo} className="min-w-0 flex-1" />
                 <span className="text-muted-foreground font-mono text-[11.5px]">
                   {plural(p.commits, "change")}
                 </span>

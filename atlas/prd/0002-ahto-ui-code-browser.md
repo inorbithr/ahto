@@ -3337,6 +3337,44 @@ on change 867623's real messages). Headless Chrome against the demo:
   both comments under line 18 of `test-repl-promise-gc.mjs`, wrapped inside the card.
 - No address, "<[email hidden]>" or Gerrit account placeholder on any of these pages.
 
+### Chunk 55: every person on the code overview is clickable, as on Home (2026-11-27)
+
+**Asked** (owner, 2026-11-27, on `#/code/<local checkout>/overview/HEAD/src/source`): "people here are
+not clickable like on the rest so we need to fix it … in general people needs to be fixed like they are
+on the main (`#/home`)".
+
+**Found** (2026-11-27, `ui/app/src/views/*.tsx` against the demo at demo.ahto.dev through the 8095 preview):
+- Home, the history and the code view already show a person with `PersonName` (`src/parts.tsx`) and its
+  `at` (the repo): hover shows a card, a click pins it; the card has the avatar, the matched GitHub or
+  GitLab account (or "No GitHub or GitLab account matched"), commits, first and last commit, and two
+  Ask-the-lake questions.
+- The code overview printed names as plain text in seven places: the Overview's Hot spots owner, its
+  Lately list and its People inspector; the People tab's table and its newest-400-commits fallback; the
+  Activity tab's change list; the Security tab's Upkeep people. The lake's repo inspector ("Knows it
+  best") did the same.
+- At 390 px the People table left a name about 3 letters ("B…"): the commits bar and the first day took
+  the row.
+
+**Decided**:
+- One component, no second card: each of those places renders `PersonName` with `at` set to the repo, and
+  passes the facts it already has (commits, first, last, profile) so the card shows them. No address is
+  passed or shown; the engine's public mode masks addresses before they reach the UI.
+- On a phone the People table leaves out the commits bar and the first day (the card says both), so a
+  name keeps room to be read and has a target to tap.
+
+**Built** (`ui/app/src/views/lenses.tsx`, `views/security.tsx`, `views/lake.tsx`):
+- `PersonName` with `at` in all eight places above; `OverviewSide`'s people list types its rows as
+  `PersonFacts` so the ListAuthors rows and the walk's rows share one shape.
+- The Security tab's `UpkeepPanel` takes the repo so its `PersonRow` can open the card.
+- The People table: commits column 72 px with the number right-aligned on a phone, 38% with the bar from
+  `sm`; first day from `sm`.
+
+**Proven** (2026-11-27): `npx tsc --noEmit -p .` clean; `npm test` 300 of 300. Headless Chrome against
+golang/go `src/net/http` on the demo: the card opens from the Overview's Hot spots, Lately and People, the
+People tab (1440 dark and 390 light), the Activity tab's changes and the Security tab's Upkeep; at 390
+names read "Brad Fitz…", "Damien Neil", "Russ Cox", and the card shows the full name. No address in any
+card.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
