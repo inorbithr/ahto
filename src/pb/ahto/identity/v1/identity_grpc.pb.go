@@ -58,6 +58,7 @@ const (
 	IdentityService_SetGuardians_FullMethodName           = "/ahto.identity.v1.IdentityService/SetGuardians"
 	IdentityService_StartRecoveryRehearsal_FullMethodName = "/ahto.identity.v1.IdentityService/StartRecoveryRehearsal"
 	IdentityService_SignQuorumRequest_FullMethodName      = "/ahto.identity.v1.IdentityService/SignQuorumRequest"
+	IdentityService_CancelQuorumRequest_FullMethodName    = "/ahto.identity.v1.IdentityService/CancelQuorumRequest"
 	IdentityService_ListAuditEvents_FullMethodName        = "/ahto.identity.v1.IdentityService/ListAuditEvents"
 	IdentityService_ExportAuditEvents_FullMethodName      = "/ahto.identity.v1.IdentityService/ExportAuditEvents"
 )
@@ -130,6 +131,8 @@ type IdentityServiceClient interface {
 	StartRecoveryRehearsal(ctx context.Context, in *StartRecoveryRehearsalRequest, opts ...grpc.CallOption) (*StartRecoveryRehearsalResponse, error)
 	// Adds one guardian's signature to a quorum request (a guardian change or a rehearsal).
 	SignQuorumRequest(ctx context.Context, in *SignQuorumRequestRequest, opts ...grpc.CallOption) (*SignQuorumRequestResponse, error)
+	// Cancels an open quorum request, which frees its slot at once. Only an admin may.
+	CancelQuorumRequest(ctx context.Context, in *CancelQuorumRequestRequest, opts ...grpc.CallOption) (*CancelQuorumRequestResponse, error)
 	// Audit events: who did what, with which outcome; never request content.
 	ListAuditEvents(ctx context.Context, in *ListAuditEventsRequest, opts ...grpc.CallOption) (*ListAuditEventsResponse, error)
 	// Streams the audit events of a time range in order, for a SIEM or an archive.
@@ -404,6 +407,16 @@ func (c *identityServiceClient) SignQuorumRequest(ctx context.Context, in *SignQ
 	return out, nil
 }
 
+func (c *identityServiceClient) CancelQuorumRequest(ctx context.Context, in *CancelQuorumRequestRequest, opts ...grpc.CallOption) (*CancelQuorumRequestResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CancelQuorumRequestResponse)
+	err := c.cc.Invoke(ctx, IdentityService_CancelQuorumRequest_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *identityServiceClient) ListAuditEvents(ctx context.Context, in *ListAuditEventsRequest, opts ...grpc.CallOption) (*ListAuditEventsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListAuditEventsResponse)
@@ -501,6 +514,8 @@ type IdentityServiceServer interface {
 	StartRecoveryRehearsal(context.Context, *StartRecoveryRehearsalRequest) (*StartRecoveryRehearsalResponse, error)
 	// Adds one guardian's signature to a quorum request (a guardian change or a rehearsal).
 	SignQuorumRequest(context.Context, *SignQuorumRequestRequest) (*SignQuorumRequestResponse, error)
+	// Cancels an open quorum request, which frees its slot at once. Only an admin may.
+	CancelQuorumRequest(context.Context, *CancelQuorumRequestRequest) (*CancelQuorumRequestResponse, error)
 	// Audit events: who did what, with which outcome; never request content.
 	ListAuditEvents(context.Context, *ListAuditEventsRequest) (*ListAuditEventsResponse, error)
 	// Streams the audit events of a time range in order, for a SIEM or an archive.
@@ -592,6 +607,9 @@ func (UnimplementedIdentityServiceServer) StartRecoveryRehearsal(context.Context
 }
 func (UnimplementedIdentityServiceServer) SignQuorumRequest(context.Context, *SignQuorumRequestRequest) (*SignQuorumRequestResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SignQuorumRequest not implemented")
+}
+func (UnimplementedIdentityServiceServer) CancelQuorumRequest(context.Context, *CancelQuorumRequestRequest) (*CancelQuorumRequestResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CancelQuorumRequest not implemented")
 }
 func (UnimplementedIdentityServiceServer) ListAuditEvents(context.Context, *ListAuditEventsRequest) (*ListAuditEventsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListAuditEvents not implemented")
@@ -1088,6 +1106,24 @@ func _IdentityService_SignQuorumRequest_Handler(srv interface{}, ctx context.Con
 	return interceptor(ctx, in, info, handler)
 }
 
+func _IdentityService_CancelQuorumRequest_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CancelQuorumRequestRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IdentityServiceServer).CancelQuorumRequest(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IdentityService_CancelQuorumRequest_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IdentityServiceServer).CancelQuorumRequest(ctx, req.(*CancelQuorumRequestRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _IdentityService_ListAuditEvents_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListAuditEventsRequest)
 	if err := dec(in); err != nil {
@@ -1227,6 +1263,10 @@ var IdentityService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SignQuorumRequest",
 			Handler:    _IdentityService_SignQuorumRequest_Handler,
+		},
+		{
+			MethodName: "CancelQuorumRequest",
+			Handler:    _IdentityService_CancelQuorumRequest_Handler,
 		},
 		{
 			MethodName: "ListAuditEvents",

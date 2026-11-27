@@ -64,12 +64,14 @@ func TestGuardiansAuthorize(t *testing.T) {
 		{m, "identity.ListGuardians", codes.PermissionDenied},
 		{m, "identity.SetGuardians", codes.PermissionDenied},
 		{m, "identity.StartRecoveryRehearsal", codes.PermissionDenied},
+		{m, "identity.CancelQuorumRequest", codes.PermissionDenied},
 		{m, "identity.SignQuorumRequest", codes.OK},
 		{n, "identity.ListGuardians", codes.PermissionDenied},
 		{n, "identity.SignQuorumRequest", codes.OK},
 		{a, "identity.ListGuardians", codes.OK},
 		{a, "identity.SetGuardians", codes.OK},
 		{a, "identity.StartRecoveryRehearsal", codes.OK},
+		{a, "identity.CancelQuorumRequest", codes.OK},
 		{a, "identity.SignQuorumRequest", codes.OK},
 		{anon, "identity.SignQuorumRequest", codes.Unauthenticated},
 		{anon, "identity.ListGuardians", codes.Unauthenticated},
@@ -128,7 +130,7 @@ func TestSetGuardiansRefused(t *testing.T) {
 
 // The whole round: an admin proposes a set and starts a rehearsal, the guardians sign each
 // payload they can read, the rehearsal passes at k and changes nothing else, the change
-// applies at k and voids what is still open, and a request past its expiry takes no
+// applies at k and voids what is still open, and a request past its expiry is hidden and takes no
 // signature.
 func TestGuardianQuorum(t *testing.T) {
 	f := newFixture(t)
@@ -278,15 +280,15 @@ func TestGuardianQuorum(t *testing.T) {
 		t.Fatalf("a signature on a voided request: %v", err)
 	}
 
-	// A request past its expiry shows so and takes no signature.
+	// A request past its expiry is not listed and takes no signature.
 	f.clock = f.clock.Add(time.Minute)
 	late, err := f.client.StartRecoveryRehearsal(as, &identityv1.StartRecoveryRehearsalRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.clock = f.clock.Add(p2p.MaxQuorumAge)
-	if got := list().GetOpenRequests(); len(got) != 1 || got[0].GetState() != identityv1.QuorumRequest_STATE_EXPIRED {
-		t.Fatalf("expired request %v", got)
+	if got := list().GetOpenRequests(); len(got) != 0 {
+		t.Fatalf("an expired request is listed: %v", got)
 	}
 	if _, err := f.client.SignQuorumRequest(ms, &identityv1.SignQuorumRequestRequest{Id: late.GetRequest().GetId(), Fingerprint: guardianID(nextKeys[:32]), Signature: make([]byte, 64)}); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("a signature after expiry: %v", err)
@@ -309,5 +311,62 @@ func TestGuardianQuorum(t *testing.T) {
 	}
 	if seen["guardians.propose"] != 2 || seen["rehearsal.start"] != 2 || seen["quorum.sign"] != 9 || seen["unknown"] != 0 {
 		t.Fatalf("audit actions %v", seen)
+	}
+}
+
+// An admin cancels an open request and its slot frees; a member is refused, a request
+// cancelled already is not found, and a cancelled request takes no signature.
+func TestCancelQuorumRequest(t *testing.T) {
+	f := newFixture(t)
+	f.writes()
+	g, _ := f.gateway(t)
+	as := ctx(origin, sessionID(t, f.session(t, f.person(t, "p1", RoleAdmin, ""))))
+	ms := ctx(origin, sessionID(t, f.session(t, f.person(t, "p2", RoleMember, ""))))
+	reh, err := f.client.StartRecoveryRehearsal(as, &identityv1.StartRecoveryRehearsalRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := reh.GetRequest().GetId()
+	rpc, _ := g.Lookup("identity.CancelQuorumRequest")
+	if _, err := f.svc.Authorize(caller(t, f.session(t, f.person(t, "p3", RoleMember, ""))), rpc, nil); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("a member's cancel: %v", err)
+	}
+	if _, err := f.client.CancelQuorumRequest(as, &identityv1.CancelQuorumRequestRequest{Id: "zz"}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("a bad id: %v", err)
+	}
+	r, err := f.client.CancelQuorumRequest(as, &identityv1.CancelQuorumRequestRequest{Id: id})
+	if err != nil || r.GetRequest().GetState() != identityv1.QuorumRequest_STATE_CANCELLED || r.GetRequest().GetId() != id {
+		t.Fatalf("cancel: %v, %v", r, err)
+	}
+	if l, _ := f.client.ListGuardians(as, &identityv1.ListGuardiansRequest{}); len(l.GetOpenRequests()) != 0 {
+		t.Fatalf("still open: %v", l)
+	}
+	if _, err := f.client.CancelQuorumRequest(as, &identityv1.CancelQuorumRequestRequest{Id: id}); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("cancelling twice: %v", err)
+	}
+	if _, err := f.sign(ms, reh.GetRequest(), 0); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("a signature on a cancelled request: %v", err)
+	}
+}
+
+// What SignQuorumRequest reports once the log no longer holds the request is what became of
+// it: done when its effect is in the log, failed when another change voided it.
+func TestSignOutcome(t *testing.T) {
+	f := newFixture(t)
+	snap := f.log.Snapshot()
+	keys, k := snap.Guardians()
+	applied := p2p.Quorum{Kind: p2p.KindGuardians, Keys: keys, K: k}
+	if st, msg := f.svc.outcome(applied, 0); st != identityv1.QuorumRequest_STATE_DONE || msg != "" {
+		t.Errorf("an applied change: %v %q", st, msg)
+	}
+	_, p5 := guardian(5)
+	_, p6 := guardian(6)
+	other := append(slices.Clone(p5), p6...)
+	voided := p2p.Quorum{Kind: p2p.KindGuardians, Keys: other, K: 2}
+	if st, msg := f.svc.outcome(voided, 0); st != identityv1.QuorumRequest_STATE_FAILED || msg == "" {
+		t.Errorf("a voided change: %v %q", st, msg)
+	}
+	if st, _ := f.svc.outcome(p2p.Quorum{Kind: p2p.KindRehearsal}, 0); st != identityv1.QuorumRequest_STATE_FAILED {
+		t.Errorf("a rehearsal that never passed: %v", st)
 	}
 }

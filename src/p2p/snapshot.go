@@ -575,6 +575,8 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		return s.openQuorum(e, h)
 	case KindQuorumSign:
 		return s.signQuorum(e)
+	case KindQuorumCancel:
+		return s.cancelQuorum(e)
 	}
 	return nil
 }

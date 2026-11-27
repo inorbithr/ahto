@@ -2,6 +2,7 @@ package p2p
 
 import (
 	"bytes"
+	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -419,4 +420,102 @@ func TestQuorumProofOfPossession(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused(t, "a rehearsal's own key", g.sign(rid, newKey, g.request(t, rid).Payload("acme"), g.t0+1))
+}
+
+// An admin's cancel drops an open request and frees its slot; a request that is not open,
+// one cancelled already, or a cancel from a key that is no admin changes nothing.
+func TestQuorumCancel(t *testing.T) {
+	f := newQuorum(t)
+	_, next := testGuardians(6)
+	var ids [][32]byte
+	for i := range maxOpen {
+		id, err := f.open(KindRehearsal, next[i%5*keySize:i%5*keySize+keySize], "", 1, f.t0+uint64(i), day)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	if _, err := f.open(KindRehearsal, next[:keySize], "", 1, f.t0+9, day); err == nil {
+		t.Fatal("a ninth request opened")
+	}
+	cancel := func(by *ecdsa.PrivateKey, id [32]byte, at uint64) error {
+		_, err := f.log.Add(by, Draft{Kind: KindQuorumCancel, Time: at, F: [][]byte{id[:]}})
+		return err
+	}
+	before := f.log.Snapshot()
+	if err := cancel(newV2(t).admin, ids[3], f.t0+10); err == nil {
+		t.Fatal("a stranger cancelled a request")
+	}
+	if err := cancel(f.admin, ids[3], f.t0+10); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(f.log.Snapshot().Recovery().Open); got != maxOpen-1 || len(before.Recovery().Open) != maxOpen {
+		t.Fatalf("%d open after a cancel, %d before: a snapshot must not change", got, len(before.Recovery().Open))
+	}
+	for _, q := range f.log.Snapshot().Recovery().Open {
+		if q.ID == ids[3] {
+			t.Fatal("the cancelled request is still open")
+		}
+	}
+	refused(t, "cancelling twice", cancel(f.admin, ids[3], f.t0+11))
+	refused(t, "an unknown id", cancel(f.admin, [32]byte{1}, f.t0+11))
+	if err := f.sign(ids[3], f.guardians[0], nil, f.t0+12); err == nil {
+		t.Fatal("a cancelled request took a signature")
+	}
+	if _, err := f.open(KindRehearsal, next[:keySize], "", 1, f.t0+13, day); err != nil {
+		t.Fatalf("the freed slot: %v", err)
+	}
+}
+
+// Every quorum entry first drops the requests whose time has passed, so a full table of
+// expired requests never blocks the next one, a sign or a cancel; and a refused entry
+// changes nothing, the expired ones included.
+func TestQuorumSweep(t *testing.T) {
+	fill := func() (*quorumFixture, [][32]byte, []byte) {
+		f := newQuorum(t)
+		_, next := testGuardians(6)
+		var ids [][32]byte
+		for i := range maxOpen {
+			id, err := f.open(KindRehearsal, next[i%5*keySize:i%5*keySize+keySize], "", 1, f.t0+uint64(i), 100)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids = append(ids, id)
+		}
+		return f, ids, next
+	}
+	late := uint64(1000)
+
+	f, _, next := fill()
+	if _, err := f.open(KindRehearsal, next[:keySize], "", 1, f.t0+late, day); err != nil {
+		t.Fatalf("open after all 8 expired: %v", err)
+	}
+	if got := len(f.log.Snapshot().Recovery().Open); got != 1 {
+		t.Fatalf("%d open after the sweep, want 1", got)
+	}
+
+	f, ids, _ := fill()
+	refused(t, "a sign on an expired request", f.sign(ids[0], f.guardians[0], nil, f.t0+late))
+	if got := len(f.log.Snapshot().Recovery().Open); got != maxOpen {
+		t.Fatalf("a refused sign swept: %d open, want %d", got, maxOpen)
+	}
+	if _, err := f.log.Add(f.admin, Draft{Kind: KindQuorumCancel, Time: f.t0 + late, F: [][]byte{ids[1][:]}}); err == nil {
+		t.Fatal("cancelled an expired request")
+	}
+	if got := len(f.log.Snapshot().Recovery().Open); got != maxOpen {
+		t.Fatalf("a refused cancel swept: %d open, want %d", got, maxOpen)
+	}
+
+	// A cancel of a live request sweeps the expired ones alongside.
+	f, _, next = fill()
+	idLive, err := f.open(KindRehearsal, next[5*keySize:6*keySize], "", 1, f.t0+late, day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.log.Add(f.admin, Draft{Kind: KindQuorumCancel, Time: f.t0 + late + 1, F: [][]byte{idLive[:]}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(f.log.Snapshot().Recovery().Open); got != 0 {
+		t.Fatalf("%d open after a cancel, want 0", got)
+	}
 }

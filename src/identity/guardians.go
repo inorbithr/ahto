@@ -22,7 +22,8 @@ import (
 // refusal there reaches the caller as FailedPrecondition with the log's reason.
 
 // ListGuardians answers the guardians in force, their threshold, the last rehearsal and the
-// quorum requests still held, an expired one as expired. The gateway lets only an admin
+// quorum requests still open; one that has expired at this server's clock is left out, as
+// the log drops it with the next quorum entry. The gateway lets only an admin
 // call it.
 func (s *Service) ListGuardians(ctx context.Context, _ *identityv1.ListGuardiansRequest) (*identityv1.ListGuardiansResponse, error) {
 	if _, err := s.signedIn(ctx); err != nil {
@@ -44,6 +45,9 @@ func (s *Service) ListGuardians(ctx context.Context, _ *identityv1.ListGuardians
 		resp.Guardians = append(resp.Guardians, g)
 	}
 	for _, q := range rec.Open {
+		if s.now().Unix() >= q.Expires {
+			continue
+		}
 		resp.OpenRequests = append(resp.OpenRequests, s.request(q, k))
 	}
 	return resp, nil
@@ -137,9 +141,49 @@ func (s *Service) SignQuorumRequest(ctx context.Context, req *identityv1.SignQuo
 	q.Signers = append(slices.Clip(q.Signers), fp[1:]...)
 	r := s.request(q, k)
 	if !s.held(q.ID) {
-		r.State = identityv1.QuorumRequest_STATE_DONE
+		r.State, r.Error = s.outcome(q, snap.Recovery().Rehearsed)
 	}
 	return &identityv1.SignQuorumRequestResponse{Request: r}, nil
+}
+
+// outcome says what became of request q, which the log no longer holds, after the
+// signature that was meant to complete it: done when its effect is in the log (the set and
+// threshold it proposed, or a rehearsal newer than rehearsed), else failed because another
+// change voided it first.
+func (s *Service) outcome(q p2p.Quorum, rehearsed int64) (identityv1.QuorumRequest_State, string) {
+	snap := s.log.Snapshot()
+	keys, k := snap.Guardians()
+	switch {
+	case q.Kind == p2p.KindRehearsal && snap.Recovery().Rehearsed > rehearsed,
+		q.Kind == p2p.KindGuardians && bytes.Equal(keys, q.Keys) && k == q.K:
+		return identityv1.QuorumRequest_STATE_DONE, ""
+	}
+	return identityv1.QuorumRequest_STATE_FAILED, "a guardian change applied first and voided this request"
+}
+
+// CancelQuorumRequest drops an open request and frees its slot. The gateway lets only an
+// admin call it; the log checks the request is open.
+func (s *Service) CancelQuorumRequest(ctx context.Context, req *identityv1.CancelQuorumRequestRequest) (*identityv1.CancelQuorumRequestResponse, error) {
+	cur, err := s.signedIn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id, err := hex.DecodeString(req.GetId())
+	if err != nil || len(id) != sha256.Size {
+		return nil, status.Error(codes.InvalidArgument, "a quorum request's id is 64 hex digits")
+	}
+	snap := s.log.Snapshot()
+	_, k := snap.Guardians()
+	i := slices.IndexFunc(snap.Recovery().Open, func(q p2p.Quorum) bool { return string(q.ID[:]) == string(id) })
+	if i < 0 {
+		return nil, status.Error(codes.FailedPrecondition, "no open quorum request by that id")
+	}
+	if _, err := s.write(p2p.Draft{Kind: p2p.KindQuorumCancel, F: [][]byte{id}}, cur.cred, ""); err != nil {
+		return nil, err
+	}
+	r := s.request(snap.Recovery().Open[i], k)
+	r.State = identityv1.QuorumRequest_STATE_CANCELLED
+	return &identityv1.CancelQuorumRequestResponse{Request: r}, nil
 }
 
 // propose writes q as a new request, expiring MaxQuorumAge from now, and answers it.
@@ -166,8 +210,7 @@ func (s *Service) held(id [32]byte) bool {
 	return slices.ContainsFunc(s.log.Snapshot().Recovery().Open, func(q p2p.Quorum) bool { return q.ID == id })
 }
 
-// request is q as the API shows it, k signatures of the set in force needed; open until
-// it expires.
+// request is q as the API shows it, k signatures of the set in force needed.
 func (s *Service) request(q p2p.Quorum, k int) *identityv1.QuorumRequest {
 	r := &identityv1.QuorumRequest{
 		Id: hex.EncodeToString(q.ID[:]), Kind: identityv1.QuorumRequest_KIND_GUARDIAN_CHANGE, Payload: q.Payload(s.log.Network()),
@@ -175,9 +218,6 @@ func (s *Service) request(q p2p.Quorum, k int) *identityv1.QuorumRequest {
 	}
 	if q.Kind == p2p.KindRehearsal {
 		r.Kind = identityv1.QuorumRequest_KIND_REHEARSAL
-	}
-	if s.now().Unix() >= q.Expires {
-		r.State = identityv1.QuorumRequest_STATE_EXPIRED
 	}
 	for i := 0; i < len(q.Signers); i += ed25519.PublicKeySize {
 		r.Signers = append(r.Signers, guardianID(q.Signers[i:i+ed25519.PublicKeySize]))

@@ -194,6 +194,13 @@ service IdentityService {
       body: "*"
     };
   }
+  // Cancels an open quorum request, which frees its slot at once. Only an admin may.
+  rpc CancelQuorumRequest(CancelQuorumRequestRequest) returns (CancelQuorumRequestResponse) {
+    option (google.api.http) = {
+      post: "/v1/identity/quorum/{id}/cancel"
+      body: "*"
+    };
+  }
   // Audit events: who did what, with which outcome; never request content.
   rpc ListAuditEvents(ListAuditEventsRequest) returns (ListAuditEventsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
@@ -733,6 +740,7 @@ message QuorumRequest {
     STATE_DONE = 2;
     STATE_FAILED = 3;
     STATE_EXPIRED = 4;
+    STATE_CANCELLED = 5;
   }
   string id = 1;
   Kind kind = 2;
@@ -783,6 +791,15 @@ message SignQuorumRequestRequest {
 }
 
 message SignQuorumRequestResponse {
+  QuorumRequest request = 1;
+}
+
+message CancelQuorumRequestRequest {
+  string id = 1;
+}
+
+// The request as it was when it was cancelled, in state CANCELLED.
+message CancelQuorumRequestResponse {
   QuorumRequest request = 1;
 }
 

@@ -77,7 +77,7 @@ type Recovery struct {
 	Labels    []string // parallel to the guardian keys; nil when none were named
 	SignedAt  []int64  // parallel to the guardian keys: each one's last quorum signature, 0 never
 	Rehearsed int64    // the entry time of the last rehearsal that reached k, 0 never
-	Open      []Quorum // oldest first; an expired one stays until the next request
+	Open      []Quorum // oldest first; one that expired is dropped by the next quorum entry
 }
 
 // Recovery is the snapshot's guardian state.
@@ -216,18 +216,35 @@ func (s *state) openQuorum(e EntryV2, h [32]byte) error {
 		return QuorumError("the network name is too long to sign")
 	}
 	now := int64(e.Time)
-	live := func(q Quorum) bool { return q.Expires > now }
-	open := 0
-	for _, q := range s.quorums {
-		if live(q) {
-			open++
-		}
+	qs := s.live(e.Time)
+	if len(qs) >= maxOpen {
+		return QuorumError(fmt.Sprintf("%d quorum requests are open already", len(qs)))
 	}
-	if open >= maxOpen {
-		return QuorumError(fmt.Sprintf("%d quorum requests are open already", open))
+	s.quorums = append(qs[:len(qs):len(qs)], Quorum{Kind: e.Kind, ID: h, Keys: keys, K: int(e.Arg), Labels: labels, Created: now, Expires: int64(e.Expires)})
+	return nil
+}
+
+// live is the open requests that have not expired at entry time t: every quorum entry
+// starts from it, so an expired request is gone before the entry acts and never counts
+// against maxOpen. Unsigned, so a time past 2^63 cannot wrap. It never changes s.quorums,
+// which an entry that is refused must leave alone; a fresh slice when it drops any.
+func (s *state) live(t uint64) []Quorum {
+	if !slices.ContainsFunc(s.quorums, func(q Quorum) bool { return t >= uint64(q.Expires) }) {
+		return s.quorums
 	}
-	s.quorums = slices.DeleteFunc(s.quorums, func(q Quorum) bool { return !live(q) })
-	s.quorums = append(s.quorums, Quorum{Kind: e.Kind, ID: h, Keys: keys, K: int(e.Arg), Labels: labels, Created: now, Expires: int64(e.Expires)})
+	return slices.DeleteFunc(slices.Clone(s.quorums), func(q Quorum) bool { return t >= uint64(q.Expires) })
+}
+
+// cancelQuorum applies a KindQuorumCancel entry: the admin who wrote it drops an open
+// request, which frees its slot at once. A fresh slice, since snapshots share the old one.
+func (s *state) cancelQuorum(e EntryV2) error {
+	id := e.F[0]
+	qs := s.live(e.Time)
+	i := slices.IndexFunc(qs, func(q Quorum) bool { return string(q.ID[:]) == string(id) })
+	if i < 0 {
+		return QuorumError("no open quorum request by that id")
+	}
+	s.quorums = slices.Delete(slices.Clone(qs), i, i+1)
 	return nil
 }
 
@@ -236,19 +253,18 @@ func (s *state) openQuorum(e EntryV2, h [32]byte) error {
 // k signers of the set in force, and every proposed key not in force having signed too.
 func (s *state) signQuorum(e EntryV2) error {
 	id, key, sig := e.F[0], e.F[1], e.F[2]
-	i := slices.IndexFunc(s.quorums, func(q Quorum) bool { return string(q.ID[:]) == string(id) })
+	qs := s.live(e.Time)
+	i := slices.IndexFunc(qs, func(q Quorum) bool { return string(q.ID[:]) == string(id) })
 	if i < 0 {
-		return QuorumError("no open quorum request by that id")
+		return QuorumError("no open quorum request by that id, or it has expired")
 	}
-	q := s.quorums[i]
+	q := qs[i]
 	g := -1
 	if len(key) == keySize {
 		g = keyIndex(s.guardians, string(key))
 	}
 	newcomer := g < 0 && len(key) == keySize && q.Kind == KindGuardians && keyIndex(q.Keys, string(key)) >= 0
 	switch {
-	case e.Time >= uint64(q.Expires): // unsigned: a time past 2^63 must not wrap negative
-		return QuorumError("the quorum request has expired")
 	case g < 0 && !newcomer:
 		return QuorumError("the key is not one of the guardians in force, or a new one this request proposes")
 	case keyIndex(q.Signers, string(key)) >= 0:
@@ -264,10 +280,11 @@ func (s *state) signQuorum(e EntryV2) error {
 	}
 	switch {
 	case !q.complete(s.guardians, s.threshold):
+		s.quorums = slices.Clone(qs)
 		s.quorums[i] = q
 	case q.Kind == KindRehearsal:
 		s.rehearsed = int64(e.Time)
-		s.quorums = slices.Delete(s.quorums, i, i+1)
+		s.quorums = slices.Delete(slices.Clone(qs), i, i+1)
 	default:
 		// A kept guardian keeps its last signature; a new one's is the one it proved its key with.
 		at := make([]int64, len(q.Keys)/keySize)
