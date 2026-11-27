@@ -3,16 +3,18 @@
 # It is written to be fetched and run in one line, and it reads the same from a checkout:
 #
 #   sh scripts/get.sh --dry-run                    say every step, change nothing
-#   sh scripts/get.sh --from <url|dir>             install the release at <url> or in <dir>
-#   sh scripts/get.sh --from dist --claude         also register the gateway in Claude Code
+#   sh scripts/get.sh                              install the newest GitHub release
+#   sh scripts/get.sh --version v0.1.0 --claude    that release, and register it in Claude Code
+#   sh scripts/get.sh --from dist                  the release `mise run release` wrote to dist/
 #   sh scripts/get.sh --binary dist/ahto           install a binary you built (scripts/install.sh)
 #
-# A release is what `mise run release` writes to dist/: one binary per target named
-# ahto-<os>-<arch> and SHA256SUMS beside them. The binary is checked against SHA256SUMS
-# before it is installed; a release without the sum is refused.
+# A release is one binary per target named ahto-<os>-<arch> with SHA256SUMS beside them: on
+# GitHub (.github/workflows/release.yml), or in dist/ from `mise run release`. The binary is
+# checked against SHA256SUMS before it is installed; a release without the sum is refused.
 #
 # Options (each also has an environment variable):
-#   --from <url|dir>   where the release is (AHTO_DOWNLOAD_URL)
+#   --version <v>      a release, such as v0.1.0; default the newest (AHTO_VERSION)
+#   --from <url|dir>   where the release is, instead of GitHub (AHTO_DOWNLOAD_URL)
 #   --bin-dir <dir>    where ahto goes, default ~/.local/bin (AHTO_BIN_DIR)
 #   --binary <file>    install this file instead of downloading
 #   --claude           register the gateway in Claude Code for every folder, as `mise run mcp:add`
@@ -29,6 +31,7 @@ set -eu
 
 main() {
 	from="${AHTO_DOWNLOAD_URL:-}"
+	version="${AHTO_VERSION:-}"
 	bin_dir="${AHTO_BIN_DIR:-$HOME/.local/bin}"
 	binary=""
 	claude=0
@@ -39,6 +42,7 @@ main() {
 	while [ "$#" -gt 0 ]; do
 		case "$1" in
 		--from) from="${2:?--from needs a URL or a directory}"; shift ;;
+		--version) version="${2:?--version needs a version, such as v0.1.0}"; shift ;;
 		--bin-dir) bin_dir="${2:?--bin-dir needs a directory}"; shift ;;
 		--binary) binary="${2:?--binary needs a file}"; shift ;;
 		--claude) claude=1 ;;
@@ -47,9 +51,9 @@ main() {
 		--dry-run | -n) dry=1 ;;
 		-h | --help)
 			if [ -f "$0" ]; then
-				sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
+				sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'
 			else
-				say "options: --from <url|dir> --bin-dir <dir> --binary <file> --claude --mcp-url <url> --no-doctor --dry-run"
+				say "options: --version <v> --from <url|dir> --bin-dir <dir> --binary <file> --claude --mcp-url <url> --no-doctor --dry-run"
 			fi
 			return 0
 			;;
@@ -66,7 +70,13 @@ main() {
 
 	tmp=""
 	if [ -z "$binary" ]; then
-		[ -n "$from" ] || fail "no release to install from: pass --from <url|dir> or set AHTO_DOWNLOAD_URL"
+		if [ -z "$from" ]; then
+			case "$version" in
+			"") from="$releases/latest/download" ;;
+			v*) from="$releases/download/$version" ;;
+			*) from="$releases/download/v$version" ;;
+			esac
+		fi
 		from="${from%/}"
 		say "release: ${from}/${name}"
 		if [ "$dry" = 1 ]; then
@@ -105,6 +115,9 @@ main() {
 		say "done: run 'ahto serve' to start the gateway, and 'ahto --help' for the rest"
 	fi
 }
+
+# The GitHub releases of ahto, written by .github/workflows/release.yml for each tag v*.
+releases="https://github.com/inorbithr/ahto/releases"
 
 say() { printf '%s\n' "$*"; }
 fail() {
