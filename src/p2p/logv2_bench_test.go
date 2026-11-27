@@ -44,7 +44,7 @@ func v2File(tb testing.TB, n int) (path string, probe peer.ID) {
 		put(Draft{Kind: KindPerson, F: [][]byte{who, []byte("person")}})
 		adm := put(Draft{Kind: KindAdmit, F: [][]byte{[]byte(id), []byte("node"), who}})
 		put(Draft{Kind: KindCredential, F: [][]byte{who, append([]byte{KeyEd25519}, make([]byte, 32)...)}})
-		put(Draft{Kind: KindGrant, Arg: uint64(roleRead), F: [][]byte{who}})
+		put(Draft{Kind: KindGrant, Arg: uint64(roleRead), F: [][]byte{who, nil}})
 		if i%10 == 9 {
 			put(Draft{Kind: KindRevokeNode, F: [][]byte{[]byte(id), hashOf(adm)}})
 		} else {

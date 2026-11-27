@@ -73,7 +73,7 @@ func (f *v2Fixture) person(t testing.TB, id string, node []byte) {
 	t.Helper()
 	f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte(id), []byte("Ada")}})
 	f.add(t, f.admin, Draft{Kind: KindAdmit, F: [][]byte{node, []byte("laptop"), []byte(id)}})
-	f.add(t, f.admin, Draft{Kind: KindGrant, Arg: uint64(roleRead), F: [][]byte{[]byte(id)}})
+	f.add(t, f.admin, Draft{Kind: KindGrant, Arg: uint64(roleRead), F: [][]byte{[]byte(id), nil}})
 }
 
 func TestV2RoundTrip(t *testing.T) {

@@ -9,7 +9,10 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"runtime"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,10 +27,17 @@ type RoleSet uint32
 // Grant is what a snapshot says about one peer or credential.
 type Grant struct {
 	Person    string  // the person id, or the peer's own id for a workload
-	Roles     RoleSet // application roles of the person
+	Roles     RoleSet // application roles of the person, network-wide
+	Scoped    []Scope // roles that hold only for the resources a glob matches, by glob
 	Transport RoleSet // transport roles of the node, bits of Roles (v1's list); 0 for a credential
 	Expires   int64   // unix seconds, 0 never; the earliest of the binding and the person
 	Live      bool    // admitted and not revoked, the person too
+}
+
+// Scope is the roles a grant gives for the resources Glob matches (path.Match syntax).
+type Scope struct {
+	Glob  string
+	Roles RoleSet
 }
 
 // Snapshot is an immutable view of who may do what, built from the applied entries.
@@ -89,10 +99,15 @@ func (s *Snapshot) Idle(profile string) (uint64, bool) {
 	return v, ok
 }
 
+// live reports whether a grant counts: found, live, unexpired, and the log readable here.
+func (s *Snapshot) live(g Grant, ok bool) bool {
+	return ok && !s.blocked && g.Live && (g.Expires == 0 || time.Now().Unix() < g.Expires)
+}
+
 // allows is the one rule: a live, unexpired grant holding every role the method needs. A
 // method the table does not name needs nothing and is denied.
 func (s *Snapshot) allows(g Grant, ok bool, method string) bool {
-	if !ok || s.blocked || !g.Live || (g.Expires != 0 && time.Now().Unix() >= g.Expires) {
+	if !s.live(g, ok) {
 		return false
 	}
 	need := s.need[method]
@@ -117,12 +132,26 @@ func (s *Snapshot) AuthorizeCredential(key []byte, method string) bool {
 	return s.allows(g, ok, method)
 }
 
+// Credential is the grant of a credential key (type tag, then key) while it counts: live,
+// unexpired and readable here. It takes no lock and allocates nothing.
+func (s *Snapshot) Credential(key []byte) (Grant, bool) {
+	if s == nil {
+		return Grant{}, false
+	}
+	g, ok := s.creds[string(key)]
+	if !s.live(g, ok) {
+		return Grant{}, false
+	}
+	return g, true
+}
+
 // principal is a person, or a workload (keyed by its peer id).
 type principal struct {
-	adm   [32]byte // hash of the entry that admitted it; a revoke names this
-	live  bool
-	roles RoleSet
-	exp   uint64
+	adm    [32]byte // hash of the entry that admitted it; a revoke names this
+	live   bool
+	roles  RoleSet
+	scoped map[string]RoleSet // by resource glob
+	exp    uint64
 }
 
 // binding ties a node or a credential to the principal it was made under. A principal
@@ -184,8 +213,17 @@ func (s *state) snapshot(need map[string]RoleSet) *Snapshot {
 	for k, v := range s.idle {
 		n.idle[k] = v
 	}
+	scopes := map[*principal][]Scope{} // built once per principal, shared by its bindings
 	grant := func(b *binding) Grant {
-		return Grant{Person: b.who, Roles: b.p.roles, Transport: b.transport, Expires: earliest(b.exp, b.p.exp), Live: b.live && b.p.live}
+		sc, ok := scopes[b.p]
+		if !ok {
+			for glob, r := range b.p.scoped {
+				sc = append(sc, Scope{Glob: glob, Roles: r})
+			}
+			slices.SortFunc(sc, func(a, b Scope) int { return strings.Compare(a.Glob, b.Glob) })
+			scopes[b.p] = sc
+		}
+		return Grant{Person: b.who, Roles: b.p.roles, Scoped: sc, Transport: b.transport, Expires: earliest(b.exp, b.p.exp), Live: b.live && b.p.live}
 	}
 	n.peers = make(map[peer.ID]Grant, len(s.peers))
 	for id, b := range s.peers {
@@ -304,10 +342,29 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		if p == nil || e.Arg>>32 != 0 {
 			return errors.New("no such principal, or role bits past 32")
 		}
+		glob := string(f1) // "" is network-wide
+		if _, err := path.Match(glob, ""); err != nil {
+			return fmt.Errorf("resource glob: %w", err)
+		}
+		r := p.roles
+		if glob != "" {
+			r = p.scoped[glob]
+		}
 		if e.Kind == KindGrant {
-			p.roles |= RoleSet(e.Arg)
+			r |= RoleSet(e.Arg)
 		} else {
-			p.roles &^= RoleSet(e.Arg)
+			r &^= RoleSet(e.Arg)
+		}
+		switch {
+		case glob == "":
+			p.roles = r
+		case r == 0:
+			delete(p.scoped, glob)
+		default:
+			if p.scoped == nil {
+				p.scoped = map[string]RoleSet{}
+			}
+			p.scoped[glob] = r
 		}
 	case KindRevokePerson, KindRevokeCredential, KindRevokeNode:
 		if len(f1) != len(h) {

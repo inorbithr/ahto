@@ -90,7 +90,7 @@ func framesOf(t testing.TB, keys []byte, k uint64, extra ...p2p.Draft) ([][]byte
 		genesis(caKey, keys, k),
 		{Kind: p2p.KindPerson, F: [][]byte{[]byte("ana"), []byte("person")}},
 		{Kind: p2p.KindAdmit, F: [][]byte{[]byte(id), []byte("node"), []byte("ana")}},
-		{Kind: p2p.KindGrant, Arg: 1, F: [][]byte{[]byte("ana")}},
+		{Kind: p2p.KindGrant, Arg: 1, F: [][]byte{[]byte("ana"), nil}},
 	}, extra...) {
 		raw, err := src.Add(ca, d)
 		if err != nil {

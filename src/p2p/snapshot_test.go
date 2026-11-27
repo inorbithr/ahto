@@ -26,7 +26,7 @@ func admitted(t testing.TB) (*v2Fixture, peer.ID, []byte) {
 	id := randomID(t)
 	f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("p1"), []byte("Ada")}})
 	adm := f.add(t, f.admin, Draft{Kind: KindAdmit, F: [][]byte{[]byte(id), []byte("laptop"), []byte("p1")}})
-	f.add(t, f.admin, Draft{Kind: KindGrant, Arg: uint64(roleRead), F: [][]byte{[]byte("p1")}})
+	f.add(t, f.admin, Draft{Kind: KindGrant, Arg: uint64(roleRead), F: [][]byte{[]byte("p1"), nil}})
 	return f, id, adm
 }
 
@@ -71,6 +71,40 @@ func TestSnapshotCredential(t *testing.T) {
 	if f.log.Snapshot().AuthorizeCredential(key, "read") {
 		t.Fatal("a revoked credential is allowed")
 	}
+	if _, ok := f.log.Snapshot().Credential(key); ok {
+		t.Fatal("a revoked credential has a grant")
+	}
+}
+
+// A grant names a resource glob: "" is network-wide, any other holds only for the resources
+// it matches, and an ungrant takes back only what that glob was given.
+func TestScopedGrant(t *testing.T) {
+	f, _, _ := admitted(t)
+	key, _ := KeyV2(f.admin)
+	f.add(t, f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte("p1"), key}})
+	f.add(t, f.admin, Draft{Kind: KindGrant, Arg: uint64(roleAdmin), F: [][]byte{[]byte("p1"), []byte("acme/*")}})
+	s := f.log.Snapshot()
+	g, ok := s.Credential(key)
+	if !ok || g.Person != "p1" || g.Roles != roleRead {
+		t.Fatalf("credential grant = %+v, %v", g, ok)
+	}
+	if len(g.Scoped) != 1 || g.Scoped[0] != (Scope{Glob: "acme/*", Roles: roleAdmin}) {
+		t.Fatalf("scoped = %+v", g.Scoped)
+	}
+	if n := testing.AllocsPerRun(1000, func() { _, _ = s.Credential(key) }); n != 0 {
+		t.Fatalf("Credential allocates %v", n)
+	}
+	f.add(t, f.admin, Draft{Kind: KindUngrant, Arg: uint64(roleAdmin), F: [][]byte{[]byte("p1"), nil}})
+	if g, _ := f.log.Snapshot().Credential(key); len(g.Scoped) != 1 {
+		t.Fatal("a network-wide ungrant took back a scoped role")
+	}
+	f.add(t, f.admin, Draft{Kind: KindUngrant, Arg: uint64(roleAdmin), F: [][]byte{[]byte("p1"), []byte("acme/*")}})
+	if g, _ := f.log.Snapshot().Credential(key); len(g.Scoped) != 0 || g.Roles != roleRead {
+		t.Fatalf("after the ungrant: %+v", g)
+	}
+	if _, err := f.log.Add(f.admin, Draft{Kind: KindGrant, Arg: 1, F: [][]byte{[]byte("p1"), []byte("[")}}); err == nil {
+		t.Fatal("a malformed glob is granted")
+	}
 }
 
 func TestRevokeSwapsSnapshot(t *testing.T) {
@@ -106,7 +140,7 @@ func TestRevokePersonEndsNodes(t *testing.T) {
 	}
 	// Admitted again, the person starts with no bindings: the old ones stay dead.
 	f.add(t, f.admin, Draft{Kind: KindPerson, F: [][]byte{[]byte("p1"), []byte("Ada")}})
-	f.add(t, f.admin, Draft{Kind: KindGrant, Arg: uint64(roleRead), F: [][]byte{[]byte("p1")}})
+	f.add(t, f.admin, Draft{Kind: KindGrant, Arg: uint64(roleRead), F: [][]byte{[]byte("p1"), nil}})
 	if f.log.Authorize(id, "read") || f.log.Snapshot().AuthorizeCredential(cred, "read") {
 		t.Fatal("a re-admitted person's old node or credential is allowed")
 	}
@@ -127,7 +161,7 @@ func TestReadmissionWorks(t *testing.T) {
 
 func TestUngrantAndExpiry(t *testing.T) {
 	f, id, _ := admitted(t)
-	f.add(t, f.admin, Draft{Kind: KindUngrant, Arg: uint64(roleRead), F: [][]byte{[]byte("p1")}})
+	f.add(t, f.admin, Draft{Kind: KindUngrant, Arg: uint64(roleRead), F: [][]byte{[]byte("p1"), nil}})
 	if f.log.Authorize(id, "read") {
 		t.Fatal("an ungranted role is allowed")
 	}
@@ -135,7 +169,7 @@ func TestUngrantAndExpiry(t *testing.T) {
 	n := randomID(t)
 	g.add(t, g.admin, Draft{Kind: KindPerson, Expires: 1000, F: [][]byte{[]byte("p"), []byte("x")}})
 	g.add(t, g.admin, Draft{Kind: KindAdmit, F: [][]byte{[]byte(n), []byte("n"), []byte("p")}})
-	g.add(t, g.admin, Draft{Kind: KindGrant, Arg: uint64(roleRead), F: [][]byte{[]byte("p")}})
+	g.add(t, g.admin, Draft{Kind: KindGrant, Arg: uint64(roleRead), F: [][]byte{[]byte("p"), nil}})
 	if g.log.Authorize(n, "read") {
 		t.Fatal("an expired person is allowed")
 	}

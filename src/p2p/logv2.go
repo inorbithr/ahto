@@ -32,8 +32,8 @@ const (
 	KindAdmit            = 2  // F0 peer, F1 name, F2 person ("" is a workload); arg transport roles
 	KindPerson           = 3  // F0 person id, F1 name
 	KindCredential       = 4  // F0 person id, F1 credential key
-	KindGrant            = 5  // F0 principal; arg role bits to add
-	KindUngrant          = 6  // F0 principal; arg role bits to remove
+	KindGrant            = 5  // F0 principal, F1 resource glob ("" network-wide); arg role bits to add
+	KindUngrant          = 6  // F0 principal, F1 resource glob; arg role bits to remove
 	KindRevokePerson     = 7  // F0 person id, F1 hash of the admission entry it ends
 	KindRevokeCredential = 8  // F0 credential key, F1 admission hash
 	KindRevokeNode       = 9  // F0 peer, F1 admission hash
@@ -71,8 +71,8 @@ const (
 // fieldCount is how many fields each kind carries; a zero kind or one past the table is
 // unknown.
 var fieldCount = [...]int{
-	KindGenesis: 2, KindAdmit: 3, KindPerson: 2, KindCredential: 2, KindGrant: 1,
-	KindUngrant: 1, KindRevokePerson: 2, KindRevokeCredential: 2, KindRevokeNode: 2,
+	KindGenesis: 2, KindAdmit: 3, KindPerson: 2, KindCredential: 2, KindGrant: 2,
+	KindUngrant: 2, KindRevokePerson: 2, KindRevokeCredential: 2, KindRevokeNode: 2,
 	KindMinReader: 0, KindCheckpoint: 1, KindPolicy: 2, KindDelegate: 1, KindUndelegate: 1,
 	KindEpoch: 1,
 }
@@ -181,26 +181,33 @@ func (d *domainV2) digest(body []byte) []byte {
 // one is valid, so every entry has exactly one encoding and a re-signed twin cannot fork.
 var p256HalfN = new(big.Int).Rsh(elliptic.P256().Params().N, 1)
 
-// verify checks e's signature against its own signer key.
+// verify checks e's signature against its own signer key. A P-256 one must be low-s.
 func (d *domainV2) verify(e EntryV2) error {
-	dg := d.digest(e.body)
-	key := e.Signer[1:]
-	switch e.Signer[0] {
-	case KeyEd25519:
-		if ed25519.Verify(key, dg, e.Sig) {
-			return nil
-		}
-	case KeyP256:
-		pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), key)
-		if err != nil {
-			return fmt.Errorf("p2p: signer: %w", err)
-		}
-		r, s := new(big.Int).SetBytes(e.Sig[:32]), new(big.Int).SetBytes(e.Sig[32:])
-		if s.Cmp(p256HalfN) <= 0 && ecdsa.Verify(pub, dg, r, s) {
-			return nil
-		}
+	highS := e.Signer[0] == KeyP256 && new(big.Int).SetBytes(e.Sig[32:]).Cmp(p256HalfN) > 0
+	if highS || !VerifyKey(e.Signer, d.digest(e.body), e.Sig) {
+		return errors.New("p2p: the signature does not match")
 	}
-	return errors.New("p2p: the signature does not match")
+	return nil
+}
+
+// VerifyKey checks a 64-byte signature over digest against a key with its type tag (KeyV2's
+// form): ed25519 signs digest itself, P-256 signs it as r || s, either form of s. The log and
+// the device-key sign-in share it.
+func VerifyKey(key, digest, sig []byte) bool {
+	if !validKey(key) || len(sig) != sigLen {
+		return false
+	}
+	switch key[0] {
+	case KeyEd25519:
+		return ed25519.Verify(key[1:], digest, sig)
+	case KeyP256:
+		pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), key[1:])
+		if err != nil {
+			return false
+		}
+		return ecdsa.Verify(pub, digest, new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:]))
+	}
+	return false
 }
 
 // Draft is what a caller chooses in an entry; the log sets index, prev and the signer.
