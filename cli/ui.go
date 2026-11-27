@@ -165,7 +165,7 @@ func callProto(ctx context.Context, method, url, session string, in, out proto.M
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if session != "" {
-		req.AddCookie(&http.Cookie{Name: protocol.SessionCookie, Value: session})
+		req.Header.Set(protocol.SessionHeader, session) // not a browser: the header, not the cookie
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
