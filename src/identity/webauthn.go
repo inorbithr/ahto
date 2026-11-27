@@ -7,18 +7,11 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
-	"encoding/hex"
-	"encoding/json"
 	jsonv2 "encoding/json/v2"
-	"errors"
-	"fmt"
-	"io/fs"
 	"net/url"
-	"os"
 	"slices"
 	"time"
 
-	"github.com/0x19/ahto/src/adapters"
 	"github.com/0x19/ahto/src/p2p"
 	identityv1 "github.com/0x19/ahto/src/pb/ahto/identity/v1"
 	"github.com/0x19/ahto/src/protocol"
@@ -35,8 +28,6 @@ import (
 const (
 	// maxWebAuthn caps each WebAuthn input, in bytes, before it is parsed.
 	maxWebAuthn = 16 << 10
-	// signCountFile holds the passkeys' signature counters, on this node only.
-	signCountFile = "signcounts.json"
 )
 
 // Authenticator data flags (§6.1 Authenticator Data).
@@ -305,45 +296,19 @@ func (s *Service) assert(ctx context.Context, nonce []byte, a *identityv1.WebAut
 
 // counted moves key's signature counter to n (§6.1.1 Signature Counter Considerations):
 // once either is not zero, n must be greater, or the passkey may be cloned. A synced
-// passkey always says 0. The counters are this node's alone, in signCountFile, not the
+// passkey always says 0. The counters are this node's alone, in countsFile, not the
 // log's: another node holds its own, so a clone is caught per node.
 func (s *Service) counted(key []byte, n uint32) error {
-	k := hex.EncodeToString(key)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	old := s.counts[k]
-	switch {
-	case n == 0 && old == 0:
+	err := s.counts.move(key, n, func(old uint32) error {
+		if n <= old && (n != 0 || old != 0) {
+			return status.Error(codes.Unauthenticated, "the passkey's signature counter went back; it may be cloned")
+		}
 		return nil
-	case n <= old:
-		return status.Error(codes.Unauthenticated, "the passkey's signature counter went back; it may be cloned")
-	}
-	s.counts[k] = n
-	b, err := json.Marshal(s.counts)
-	if err == nil {
-		err = adapters.WriteAtomic(s.root, signCountFile, b)
-	}
-	if err != nil {
-		s.counts[k] = old
+	})
+	if err != nil && status.Code(err) != codes.Unauthenticated {
 		return status.Error(codes.Internal, "the signature counter was not stored")
 	}
-	return nil
-}
-
-// loadCounts reads the signature counters in root; none for no file.
-func loadCounts(root *os.Root) (map[string]uint32, error) {
-	counts := map[string]uint32{}
-	b, err := root.ReadFile(signCountFile)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return counts, nil
-	case err != nil:
-		return nil, err
-	}
-	if err := json.Unmarshal(b, &counts); err != nil {
-		return nil, fmt.Errorf("identity: %s: %w", signCountFile, err)
-	}
-	return counts, nil
+	return err
 }
 
 // newKey is a credential proved over a challenge, as the credential and join entries take

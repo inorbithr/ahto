@@ -13,6 +13,7 @@ import (
 	"encoding/base32"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"os"
 	"sync"
 	"time"
@@ -75,7 +76,7 @@ type Service struct {
 
 	mu      sync.Mutex
 	used    map[[nonceLen]byte]int64 // challenges that signed someone in, by expiry
-	counts  map[string]uint32        // passkey signature counters, by hex of the key
+	counts  *counters                // passkey signature counters, on this node
 	code    string                   // the live one-time code, in memory only
 	codeExp int64
 }
@@ -100,7 +101,7 @@ func New(dir string, log *p2p.LogV2, lease Lease) (*Service, error) {
 		_ = root.Close()
 		return nil, err
 	}
-	if s.counts, err = loadCounts(root); err != nil {
+	if s.counts, err = openCounters(root); err != nil {
 		_ = root.Close()
 		return nil, err
 	}
@@ -113,7 +114,7 @@ func (s *Service) Close() error {
 	if s.root == nil {
 		return nil
 	}
-	return s.root.Close()
+	return errors.Join(s.counts.close(), s.root.Close())
 }
 
 // on reports whether identity runs here.
