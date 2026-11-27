@@ -125,6 +125,7 @@ func P2PCommand() *ucli.Command {
 			p2pCACommand(network),
 			p2pAdmitCommand(network),
 			p2pRevokeCommand(network),
+			p2pGuardianCommand(network),
 			p2pNetworkCommand(network),
 			p2pPublishCommand(network),
 			p2pPSKCommand(network),

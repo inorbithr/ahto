@@ -36,16 +36,9 @@ func UICommand() *ucli.Command {
 			"challenge with this node's key, over loopback, and prints a code that works once, for " +
 			"five minutes, from this machine only. A new code replaces the last. A gateway with " +
 			"protocol.allow_remote set mints none.",
-		Flags: []ucli.Flag{
-			&ucli.StringFlag{Name: "listen", Usage: "host:port of the running gateway (or protocol.listen; default " + protocol.DefaultListen + ")"},
-		},
+		Flags: []ucli.Flag{listenFlag},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
-			cfg, _ := config.FromContext[Settings](ctx)
-			addr := cfg.Protocol.Listen
-			if cmd.IsSet("listen") {
-				addr = cmd.String("listen")
-			}
-			base, err := loopbackURL(addr)
+			base, err := gatewayBase(ctx, cmd)
 			if err != nil {
 				return err
 			}
@@ -58,6 +51,37 @@ func UICommand() *ucli.Command {
 			return err
 		},
 	}
+}
+
+var listenFlag = &ucli.StringFlag{Name: "listen", Usage: "host:port of the running gateway (or protocol.listen; default " + protocol.DefaultListen + ")"}
+
+// gatewayBase is the running gateway as this machine reaches it: --listen, else
+// protocol.listen.
+func gatewayBase(ctx context.Context, cmd *ucli.Command) (string, error) {
+	cfg, _ := config.FromContext[Settings](ctx)
+	addr := cfg.Protocol.Listen
+	if cmd.IsSet("listen") {
+		addr = cmd.String("listen")
+	}
+	return loopbackURL(addr)
+}
+
+// ownerSession signs this node's owner in at the gateway at base, over loopback, and is the
+// session secret.
+func ownerSession(ctx context.Context, base string) (string, error) {
+	code, err := mintCode(ctx, base)
+	if err != nil {
+		return "", err
+	}
+	in := &identityv1.VerifySignInRequest{Proof: &identityv1.VerifySignInRequest_OneTimeCode{OneTimeCode: code.GetCode()}}
+	session, err := callProto(ctx, http.MethodPost, base+"/v1/identity/signin", "", in, &identityv1.VerifySignInResponse{})
+	if err != nil {
+		return "", err
+	}
+	if session == "" {
+		return "", fmt.Errorf("ui: the gateway signed nobody in")
+	}
+	return session, nil
 }
 
 // loopbackURL is the gateway at addr as this machine reaches it: a wildcard or empty host
@@ -119,30 +143,50 @@ func mintCode(ctx context.Context, base string) (*identityv1.CreateOneTimeCodeRe
 // postProto POSTs in to url as protobuf JSON and reads the answer into out, or the gateway's
 // problem as the error.
 func postProto(ctx context.Context, url string, in, out proto.Message) error {
-	body, err := protojson.Marshal(in)
-	if err != nil {
-		return err
+	_, err := callProto(ctx, http.MethodPost, url, "", in, out)
+	return err
+}
+
+// callProto sends in (nil for none) to url as protobuf JSON with method, as the session
+// whose secret is given ("" for none), reads the answer into out and returns the session
+// secret the gateway set, "" for none. A refusal is the gateway's problem as the error.
+func callProto(ctx context.Context, method, url, session string, in, out proto.Message) (string, error) {
+	var body io.Reader
+	if in != nil {
+		b, err := protojson.Marshal(in)
+		if err != nil {
+			return "", err
+		}
+		body = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, method, url, body)
 	if err != nil {
-		return err
+		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if session != "" {
+		req.AddCookie(&http.Cookie{Name: protocol.SessionCookie, Value: session})
+	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("ui: is `ahto serve` running? %w", err)
+		return "", fmt.Errorf("ui: is `ahto serve` running? %w", err)
 	}
 	defer func() { _ = res.Body.Close() }()
 	b, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if err != nil {
-		return err
+		return "", err
 	}
 	if res.StatusCode != http.StatusOK {
 		var p protocol.Problem
 		if json.Unmarshal(b, &p) != nil || p.Message == "" {
-			return fmt.Errorf("ui: %s: %s", req.URL.Path, res.Status)
+			return "", fmt.Errorf("ui: %s: %s", req.URL.Path, res.Status)
 		}
-		return fmt.Errorf("ui: %s", p.Message)
+		return "", fmt.Errorf("ui: %s", p.Message)
 	}
-	return protojson.Unmarshal(b, out)
+	for _, c := range res.Cookies() {
+		if c.Name == protocol.SessionCookie {
+			session = c.Value
+		}
+	}
+	return session, protojson.Unmarshal(b, out)
 }
