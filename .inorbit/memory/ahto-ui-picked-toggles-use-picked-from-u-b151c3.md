@@ -3,9 +3,9 @@ id: ahto-ui-picked-toggles-use-picked-from-u-b151c3
 kind: fact
 scope: project
 created: 2026-11-24T15:49:14.698548Z
-updated: 2026-11-24T15:49:14.698548Z
-checked: 2026-11-24
-why: owner 2026-11-24 disliked the white City Show chips in dark mode
+updated: 2026-11-27T20:00:00Z
+checked: 2026-11-27
+why: White picked chips on the City view glared in the dark theme (2026-11-24).
 pinned: false
 refs: []
 ---

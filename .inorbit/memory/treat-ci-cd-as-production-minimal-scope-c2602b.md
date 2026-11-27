@@ -5,7 +5,7 @@ scope: project
 created: 2026-11-22T14:21:30.845755Z
 updated: 2026-11-22T14:21:30.845755Z
 checked: 2026-11-06
-why: seed from the Security role (catalogue v2); source https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html
+why: seed from the security checklist; source https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html
 pinned: false
 refs: []
 ---

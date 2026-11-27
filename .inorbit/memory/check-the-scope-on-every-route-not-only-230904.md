@@ -5,7 +5,7 @@ scope: project
 created: 2026-11-22T14:21:30.845695Z
 updated: 2026-11-22T14:21:30.845695Z
 checked: 2026-11-06
-why: seed from the Security role (catalogue v2); source https://top10.owasp.org/2025/
+why: seed from the security checklist; source https://top10.owasp.org/2025/
 pinned: false
 refs: []
 ---

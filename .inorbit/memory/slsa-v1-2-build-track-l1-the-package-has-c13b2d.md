@@ -5,7 +5,7 @@ scope: project
 created: 2026-11-22T14:21:30.84575Z
 updated: 2026-11-22T14:21:30.84575Z
 checked: 2026-11-06
-why: seed from the Security role (catalogue v2); source https://slsa.dev/spec/v1.2/build-track-basics
+why: seed from the security checklist; source https://slsa.dev/spec/v1.2/build-track-basics
 pinned: false
 refs: []
 ---
