@@ -61,6 +61,8 @@ type Repo struct {
 	mu      sync.Mutex
 	g       *graph // the commit graph, loaded on the first walk (graph.go)
 	reached []*reached
+	p       *people // the authors of g's commits, loaded on the first count (graph.go)
+	pg      *graph  // the graph p was loaded for
 	chains  []*chain
 	listed  []listed // the last trees find.go listed with git into listed_files, newest last
 	// listMu lets one request at a time list a tree, so two never list the same one.

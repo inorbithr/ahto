@@ -225,8 +225,16 @@ func TestWorkbenchMatchGit(t *testing.T) {
 					for _, a := range want {
 						wantRows = append(wantRows, fmt.Sprintf("%s|%s|%d|%d|%d", a.name, a.email, a.n, a.first, a.last))
 					}
-					if !slices.Equal(rows, wantRows) || resp.Header.Get("Cache-Control") != immutable {
-						t.Errorf("ListAuthors %s %q:\n%q\nwant\n%q", c[:7], p, rows, wantRows)
+					if !slices.Equal(rows, wantRows) || got.GetTotal() != int64(len(want)) || resp.Header.Get("Cache-Control") != immutable {
+						t.Errorf("ListAuthors %s %q: total %d\n%q\nwant\n%q", c[:7], p, got.GetTotal(), rows, wantRows)
+					}
+					// limit answers the first authors and the same total.
+					if len(want) > 1 {
+						var top sourcev1.ListAuthorsResponse
+						f.rest(t, "/v1/source/authors", url.Values{"commit": {c}, "path": {p}, "limit": {"1"}}, &top)
+						if len(top.GetAuthors()) != 1 || top.GetTotal() != int64(len(want)) || top.GetAuthors()[0].GetEmail() != got.GetAuthors()[0].GetEmail() {
+							t.Errorf("ListAuthors %s %q limit 1: %v", c[:7], p, &top)
+						}
 					}
 					// The side branch's commits are not on the first-parent chain; its
 					// author counts all the same.
@@ -460,6 +468,7 @@ func TestWorkbenchMatchGit(t *testing.T) {
 				"/v1/source/files/stats?limit=1001&commit=" + chain[0],
 				"/v1/source/files/stats?path=../x&commit=" + chain[0],
 				"/v1/source/authors?commit=" + strings.Repeat("0", 40),
+				"/v1/source/authors?limit=-1&commit=" + chain[0],
 				"/v1/source/upkeep?path=../x&commit=" + chain[0],
 				"/arrow/v1/nope/query?sql=SELECT+1",
 				"/arrow/v1/" + repo + "/query?sql=SELECT+1&timeout=forever",

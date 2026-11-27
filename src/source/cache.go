@@ -122,7 +122,7 @@ func (c *cacheWriter) Write(b []byte) (int, error) {
 	if !c.wrote {
 		c.WriteHeader(http.StatusOK)
 	}
-	return c.ResponseWriter.Write(b)
+	return c.ResponseWriter.Write(b) //nolint:gosec // G705: REST JSON or Arrow IPC, each served with its content type and nosniff
 }
 
 // Unwrap lets http.ResponseController reach the writer below.
