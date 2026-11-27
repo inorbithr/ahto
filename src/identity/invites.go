@@ -69,11 +69,14 @@ func (s *Service) write(d p2p.Draft, actor []byte, note string) ([]byte, error) 
 			break
 		}
 	}
+	var qe p2p.QuorumError
 	switch {
 	case err == nil:
 		return raw, nil
 	case errors.Is(err, p2p.ErrLastAdmin):
 		return nil, errLastAdmin
+	case errors.As(err, &qe):
+		return nil, status.Error(codes.FailedPrecondition, string(qe))
 	case errors.Is(err, p2p.ErrBadEntry):
 		return nil, status.Error(codes.FailedPrecondition, "the membership log refused the entry")
 	}

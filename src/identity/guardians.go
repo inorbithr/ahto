@@ -1,0 +1,200 @@
+package identity
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/0x19/ahto/src/p2p"
+	identityv1 "github.com/0x19/ahto/src/pb/ahto/identity/v1"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+// Guardian quorum requests (RFC 0014, "Recovery"). These handlers check what a caller sent
+// and write the entry; the log decides every rule when it applies it (p2p/quorum.go), so a
+// refusal there reaches the caller as FailedPrecondition with the log's reason.
+
+// ListGuardians answers the guardians in force, their threshold, the last rehearsal and the
+// quorum requests still held, an expired one as expired. The gateway lets only an admin
+// call it.
+func (s *Service) ListGuardians(ctx context.Context, _ *identityv1.ListGuardiansRequest) (*identityv1.ListGuardiansResponse, error) {
+	if _, err := s.signedIn(ctx); err != nil {
+		return nil, err
+	}
+	snap := s.log.Snapshot()
+	keys, k := snap.Guardians()
+	rec := snap.Recovery()
+	resp := &identityv1.ListGuardiansResponse{Threshold: int32(k), LastRehearsalAt: unix(rec.Rehearsed)} //nolint:gosec // k <= 32
+	for i := range len(keys) / ed25519.PublicKeySize {
+		key := keys[i*ed25519.PublicKeySize : (i+1)*ed25519.PublicKeySize]
+		g := &identityv1.Guardian{KeyType: identityv1.KeyType_KEY_TYPE_ED25519, PublicKey: bytes.Clone(key), Fingerprint: guardianID(key)}
+		if i < len(rec.Labels) {
+			g.Label = rec.Labels[i]
+		}
+		if i < len(rec.SignedAt) {
+			g.LastSignedAt = unix(rec.SignedAt[i])
+		}
+		resp.Guardians = append(resp.Guardians, g)
+	}
+	for _, q := range rec.Open {
+		resp.OpenRequests = append(resp.OpenRequests, s.request(q, k))
+	}
+	return resp, nil
+}
+
+// SetGuardians proposes a new guardian set and threshold. Nothing changes until k of the
+// guardians in force sign the request. The gateway lets only an admin call it.
+func (s *Service) SetGuardians(ctx context.Context, req *identityv1.SetGuardiansRequest) (*identityv1.SetGuardiansResponse, error) {
+	cur, err := s.signedIn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var keys []byte
+	var labels []string
+	named := false
+	for _, g := range req.GetGuardians() {
+		if g.GetKeyType() != identityv1.KeyType_KEY_TYPE_ED25519 || len(g.GetPublicKey()) != ed25519.PublicKeySize {
+			return nil, status.Error(codes.InvalidArgument, "a guardian is an Ed25519 key of 32 bytes")
+		}
+		if !p2p.Text(g.GetLabel(), p2p.MaxLabel) {
+			return nil, status.Errorf(codes.InvalidArgument, "a guardian's label is at most %d bytes of text", p2p.MaxLabel)
+		}
+		keys = append(keys, g.GetPublicKey()...)
+		labels = append(labels, g.GetLabel())
+		named = named || g.GetLabel() != ""
+	}
+	k := uint64(max(req.GetThreshold(), 0))
+	if err := p2p.CheckGuardians(keys, k); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	if !named {
+		labels = nil
+	}
+	r, err := s.propose(cur, p2p.Quorum{Kind: p2p.KindGuardians, Keys: keys, K: int(k), Labels: labels}) //nolint:gosec // k <= 32
+	if err != nil {
+		return nil, err
+	}
+	return &identityv1.SetGuardiansResponse{Request: r}, nil
+}
+
+// StartRecoveryRehearsal has the guardians sign a throwaway successor: one fresh Ed25519
+// key whose private half is dropped at once, so the rehearsal proves k guardians can sign
+// and can never be used to recover anything. It records its time at k and changes nothing
+// else. The gateway lets only an admin call it.
+func (s *Service) StartRecoveryRehearsal(ctx context.Context, _ *identityv1.StartRecoveryRehearsalRequest) (*identityv1.StartRecoveryRehearsalResponse, error) {
+	cur, err := s.signedIn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	pub, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		return nil, status.Error(codes.Internal, "no throwaway key")
+	}
+	r, err := s.propose(cur, p2p.Quorum{Kind: p2p.KindRehearsal, Keys: pub, K: 1})
+	if err != nil {
+		return nil, err
+	}
+	return &identityv1.StartRecoveryRehearsalResponse{Request: r}, nil
+}
+
+// SignQuorumRequest hands in one guardian's signature over a request's payload. The log
+// takes it only from a guardian in force who has not signed that request, over that
+// request's payload for this network, before it expires; the k-th applies the request. Any
+// signed-in caller may hand one in: the signature is the authority.
+func (s *Service) SignQuorumRequest(ctx context.Context, req *identityv1.SignQuorumRequestRequest) (*identityv1.SignQuorumRequestResponse, error) {
+	cur, err := s.signedIn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id, err := hex.DecodeString(req.GetId())
+	if err != nil || len(id) != sha256.Size {
+		return nil, status.Error(codes.InvalidArgument, "a quorum request's id is 64 hex digits")
+	}
+	fp, err := hex.DecodeString(req.GetFingerprint())
+	if err != nil || len(fp) != 1+ed25519.PublicKeySize || fp[0] != p2p.KeyEd25519 {
+		return nil, status.Error(codes.InvalidArgument, "a guardian's fingerprint is its tagged Ed25519 key in hex")
+	}
+	if len(req.GetSignature()) != ed25519.SignatureSize {
+		return nil, status.Error(codes.InvalidArgument, "a guardian's signature is 64 bytes")
+	}
+	snap := s.log.Snapshot()
+	_, k := snap.Guardians()
+	i := slices.IndexFunc(snap.Recovery().Open, func(q p2p.Quorum) bool { return string(q.ID[:]) == string(id) })
+	if i < 0 {
+		return nil, status.Error(codes.FailedPrecondition, "no open quorum request by that id")
+	}
+	q := snap.Recovery().Open[i]
+	if _, err := s.write(p2p.Draft{Kind: p2p.KindQuorumSign, F: [][]byte{id, fp[1:], req.GetSignature()}}, cur.cred, ""); err != nil {
+		return nil, err
+	}
+	q.Signers = append(slices.Clip(q.Signers), fp[1:]...)
+	r := s.request(q, k)
+	if !s.held(q.ID) {
+		r.State = identityv1.QuorumRequest_STATE_DONE
+	}
+	return &identityv1.SignQuorumRequestResponse{Request: r}, nil
+}
+
+// propose writes q as a new request, expiring MaxQuorumAge from now, and answers it.
+func (s *Service) propose(cur *session, q p2p.Quorum) (*identityv1.QuorumRequest, error) {
+	q.Expires = s.now().Add(p2p.MaxQuorumAge).Unix()
+	raw, err := s.write(p2p.Draft{
+		Kind: q.Kind, Arg: uint64(q.K), Expires: uint64(q.Expires), //nolint:gosec // k <= 32, a future time
+		F: [][]byte{q.Keys, []byte(strings.Join(q.Labels, "\n"))},
+	}, cur.cred, "")
+	if err != nil {
+		return nil, err
+	}
+	q.ID = sha256.Sum256(raw)
+	_, k := s.log.Snapshot().Guardians()
+	r := s.request(q, k)
+	if !s.held(q.ID) {
+		r.State, r.Error = identityv1.QuorumRequest_STATE_FAILED, "a guardian change applied as it was opened and voided it"
+	}
+	return r, nil
+}
+
+// held reports whether the log still holds the request id.
+func (s *Service) held(id [32]byte) bool {
+	return slices.ContainsFunc(s.log.Snapshot().Recovery().Open, func(q p2p.Quorum) bool { return q.ID == id })
+}
+
+// request is q as the API shows it, k signatures of the set in force needed; open until
+// it expires.
+func (s *Service) request(q p2p.Quorum, k int) *identityv1.QuorumRequest {
+	r := &identityv1.QuorumRequest{
+		Id: hex.EncodeToString(q.ID[:]), Kind: identityv1.QuorumRequest_KIND_GUARDIAN_CHANGE, Payload: q.Payload(s.log.Network()),
+		Threshold: int32(k), State: identityv1.QuorumRequest_STATE_OPEN, ExpiresAt: unix(q.Expires), //nolint:gosec // k <= 32
+	}
+	if q.Kind == p2p.KindRehearsal {
+		r.Kind = identityv1.QuorumRequest_KIND_REHEARSAL
+	}
+	if s.now().Unix() >= q.Expires {
+		r.State = identityv1.QuorumRequest_STATE_EXPIRED
+	}
+	for i := 0; i < len(q.Signers); i += ed25519.PublicKeySize {
+		r.Signers = append(r.Signers, guardianID(q.Signers[i:i+ed25519.PublicKeySize]))
+	}
+	return r
+}
+
+// guardianID is a guardian key's fingerprint, the same as a credential's id: the hex of the
+// key tagged as the log keeps it.
+func guardianID(key []byte) string {
+	return hex.EncodeToString(append([]byte{p2p.KeyEd25519}, key...))
+}
+
+// unix is a time in unix seconds; nil for 0, never.
+func unix(sec int64) *timestamppb.Timestamp {
+	if sec == 0 {
+		return nil
+	}
+	return stamp(time.Unix(sec, 0))
+}

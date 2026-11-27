@@ -59,7 +59,7 @@ type Snapshot struct {
 	profile string // the session profile the last policy entry names
 	need    map[string]RoleSet
 	cert    Cert
-	guards  []byte // the genesis's guardian keys, 32 bytes each
+	guards  []byte // the guardian keys in force, 32 bytes each
 	k       int    // how many guardians sign a certificate
 	outage  time.Duration
 	invites []Invite
@@ -91,8 +91,8 @@ func (s *Snapshot) Invite(h [32]byte) (Invite, bool) {
 // Invites is every invite in the order they were made. The caller must not change it.
 func (s *Snapshot) Invites() []Invite { return s.invites }
 
-// Guardians is the genesis's guardian keys, 32 bytes each back to back, and how many of them
-// sign a certificate; none before the genesis.
+// Guardians is the guardian keys in force, 32 bytes each back to back, and how many of them
+// sign a certificate or a quorum request; none before the genesis.
 func (s *Snapshot) Guardians() ([]byte, int) {
 	if s == nil {
 		return nil, 0
@@ -617,6 +617,9 @@ func (l *LogV2) Snapshot() *Snapshot { return l.snap.Load() }
 
 // Authorize is Snapshot().Authorize: lock-free, allocation-free, default deny.
 func (l *LogV2) Authorize(id peer.ID, method string) bool { return l.snap.Load().Authorize(id, method) }
+
+// Network is the name of the network the log belongs to.
+func (l *LogV2) Network() string { return l.network }
 
 // Len is the number of entries.
 func (l *LogV2) Len() uint64 {

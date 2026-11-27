@@ -76,6 +76,11 @@ func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	if stale {
 		return "", errReauth
 	}
+	if own && m.Name() == "SignQuorumRequest" {
+		// The guardian's signature is the authority, checked by the log against the set in
+		// force; the caller only hands it in, so any live session may.
+		return g.Person, nil
+	}
 	roles := g.Roles
 	if len(g.Scoped) > 0 {
 		if repo := field(req, "repo"); repo != "" {
@@ -100,10 +105,10 @@ func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 }
 
 // adminRead is the fixed list of identity reads only an admin may call: they show other
-// people's invites and actions.
+// people's invites and actions, and the guardians who can recover the network.
 func adminRead(name protoreflect.Name) bool {
 	switch name {
-	case "ListInvites", "ListAuditEvents", "ExportAuditEvents":
+	case "ListInvites", "ListAuditEvents", "ExportAuditEvents", "ListGuardians":
 		return true
 	}
 	return false

@@ -149,6 +149,14 @@ func audited(e p2p.EntryV2) (action, target string) {
 		return "invite.accept", string(f1)
 	case p2p.KindRevokeInvite:
 		return "invite.revoke", hex.EncodeToString(f0)
+	case p2p.KindGuardians, p2p.KindRehearsal:
+		h := sha256.Sum256(e.Raw)
+		if e.Kind == p2p.KindRehearsal {
+			return "rehearsal.start", hex.EncodeToString(h[:])
+		}
+		return "guardians.propose", hex.EncodeToString(h[:])
+	case p2p.KindQuorumSign:
+		return "quorum.sign", hex.EncodeToString(f0)
 	}
 	return "unknown", ""
 }
