@@ -532,7 +532,8 @@ func TestInviteJoin(t *testing.T) {
 	if i, ok := s.Invite(h); !ok || i.UsedBy != "p2" || i.By != "p1" || len(s.Invites()) != 1 {
 		t.Fatalf("the used invite: %+v %v", i, ok)
 	}
-	k2 := append([]byte{KeyEd25519}, make([]byte, 32)...)
+	_, gk := testGuardians(1)
+	k2 := append([]byte{KeyEd25519}, gk...)
 	if join(h[:], "p3", k2, 0) == nil {
 		t.Error("a used invite admitted again")
 	}
@@ -545,6 +546,9 @@ func TestInviteJoin(t *testing.T) {
 	}
 	if join(h2[:], "p3", k2, now+60) == nil {
 		t.Error("an expired invite admitted")
+	}
+	if join(h2[:], "p3", k2, 1<<63) == nil {
+		t.Error("an invite was joined at a time past 2^63, which wraps negative as an int64")
 	}
 	if bytes.Contains(f.log.Encode(), token) {
 		t.Error("the log holds the token")

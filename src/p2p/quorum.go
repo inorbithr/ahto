@@ -241,7 +241,7 @@ func (s *state) signQuorum(e EntryV2) error {
 		g = keyIndex(s.guardians, string(key))
 	}
 	switch {
-	case int64(e.Time) >= q.Expires:
+	case e.Time >= uint64(q.Expires): // unsigned: a time past 2^63 must not wrap negative
 		return QuorumError("the quorum request has expired")
 	case g < 0:
 		return QuorumError("the key is not one of the guardians in force")

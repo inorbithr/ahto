@@ -551,7 +551,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 			return errors.New("no such invite")
 		case s.invites[i].UsedBy != "" || s.invites[i].Revoked:
 			return errors.New("the invite is used or revoked")
-		case int64(e.Time) >= s.invites[i].Expires:
+		case e.Time >= uint64(s.invites[i].Expires):
 			return errors.New("the invite has expired")
 		case len(f1) == 0 || s.who[string(f1)] != nil:
 			return errors.New("no person id, or one the log has already")

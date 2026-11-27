@@ -246,6 +246,7 @@ func TestQuorumExpiry(t *testing.T) {
 	_, err = f.open(KindRehearsal, next[5*keySize:], "", 1, late+59, 100)
 	refused(t, "a ninth open request", err)
 	refused(t, "at the expiry", f.sign(id, f.guardians[1], payload, late+60))
+	refused(t, "past 2^63, which wraps negative as an int64", f.sign(id, f.guardians[1], payload, 1<<63))
 	if _, err := f.open(KindRehearsal, next[5*keySize:], "", 1, late+60, 100); err != nil {
 		t.Errorf("the expired request makes room: %v", err)
 	}
