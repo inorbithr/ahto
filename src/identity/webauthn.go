@@ -123,7 +123,8 @@ func parseAuthData(b []byte, attested bool) (authData, error) {
 
 // coseKey reads a credential public key (RFC 9052, §6.5.1) and answers it tagged as the
 // log keeps it, with what follows it. ES256 is EC2 on P-256 (crv 1), EdDSA OKP on
-// Ed25519 (crv 6); crv is compared as its one-byte CBOR form, the only one CTAP2 writes.
+// Ed25519 (crv 6); each is also taken by its fully specified name of RFC 9864 (ESP256 -9,
+// Ed25519 -19). crv is compared as its one-byte CBOR form, the only one CTAP2 writes.
 func coseKey(b []byte) (key, rest []byte, err error) {
 	var k struct {
 		Kty int             `cbor:"1,keyasint"`
@@ -135,12 +136,13 @@ func coseKey(b []byte) (key, rest []byte, err error) {
 	if rest, err = cborDec.UnmarshalFirst(b, &k); err != nil {
 		return nil, nil, status.Error(codes.InvalidArgument, "the credential public key is not a COSE key")
 	}
+	ec, ed := k.Alg == -7 || k.Alg == -9, k.Alg == -8 || k.Alg == -19
 	switch {
-	case k.Alg == -7 && k.Kty == 2 && bytes.Equal(k.Crv, []byte{1}) && len(k.X) == 32 && len(k.Y) == 32:
+	case ec && k.Kty == 2 && bytes.Equal(k.Crv, []byte{1}) && len(k.X) == 32 && len(k.Y) == 32:
 		key = append(append([]byte{p2p.KeyP256, 4}, k.X...), k.Y...)
-	case k.Alg == -8 && k.Kty == 1 && bytes.Equal(k.Crv, []byte{6}) && len(k.X) == 32 && k.Y == nil:
+	case ed && k.Kty == 1 && bytes.Equal(k.Crv, []byte{6}) && len(k.X) == 32 && k.Y == nil:
 		key = append([]byte{p2p.KeyEd25519}, k.X...)
-	case k.Alg == -7 || k.Alg == -8:
+	case ec || ed:
 		return nil, nil, status.Error(codes.InvalidArgument, "the COSE key does not fit its algorithm")
 	default:
 		return nil, nil, status.Errorf(codes.InvalidArgument, "a passkey is ES256 (P-256) or EdDSA (Ed25519); COSE algorithm %d is refused", k.Alg)

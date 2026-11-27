@@ -43,6 +43,7 @@ type passkey struct {
 	cross  bool
 	extra  []byte // after the authenticator data
 	cose   []byte // nil is the key's own COSE key
+	alg    int    // 0 is the key's polymorphic COSE algorithm (-7, -8)
 	fmt    string
 	stmt   map[string]any
 	rs     bool // ES256 as r || s, not ASN.1 DER
@@ -79,6 +80,9 @@ func (pk *passkey) coseKey() []byte {
 	m := map[int]any{1: 1, 3: -8, -1: 6, -2: k[1:]}
 	if k[0] == p2p.KeyP256 {
 		m = map[int]any{1: 2, 3: -7, -1: 1, -2: k[2:34], -3: k[34:]}
+	}
+	if pk.alg != 0 {
+		m[3] = pk.alg
 	}
 	b, _ := cbor.Marshal(m)
 	return b
@@ -197,13 +201,19 @@ func passkeyFixture(t *testing.T) (*fixture, context.Context) {
 	return f, ctx(origin, sessionID(t, f.session(t, admin)))
 }
 
-// A passkey of each algorithm joins with an invite, signs in, adds a second passkey that
-// signs in too, and a revoked one signs in no more. A replayed assertion is refused.
+// A passkey of each algorithm, by its polymorphic and its fully specified name (RFC 9864),
+// joins with an invite, signs in, adds a second passkey that signs in too, and a revoked
+// one signs in no more. A replayed assertion is refused.
 func TestPasskey(t *testing.T) {
-	for name, ed := range map[string]bool{"ES256": false, "EdDSA": true} {
+	for name, tc := range map[string]struct {
+		ed  bool
+		alg int
+	}{"ES256": {false, 0}, "EdDSA": {true, 0}, "ESP256": {false, -9}, "Ed25519": {true, -19}} {
 		t.Run(name, func(t *testing.T) {
+			ed := tc.ed
 			f, as := passkeyFixture(t)
 			pk := newPasskey(t, ed)
+			pk.alg = tc.alg
 			pk.flags |= flagBE | flagBS
 			p, secret := f.join(t, as, pk)
 			snap := f.log.Snapshot()
@@ -334,6 +344,7 @@ func TestPasskeyRegistrationRefused(t *testing.T) {
 	rsa, _ := cbor.Marshal(map[int]any{1: 3, 3: -257, -1: make([]byte, 256), -2: []byte{1, 0, 1}})
 	offCurve, _ := cbor.Marshal(map[int]any{1: 2, 3: -7, -1: 1, -2: make([]byte, 32), -3: make([]byte, 32)})
 	okpAsEC, _ := cbor.Marshal(map[int]any{1: 1, 3: -7, -1: 6, -2: make([]byte, 32)})
+	ecAsOKP, _ := cbor.Marshal(map[int]any{1: 2, 3: -19, -1: 1, -2: make([]byte, 32), -3: make([]byte, 32)})
 	identity := make([]byte, 32) // the Ed25519 identity point, which every signature fits
 	identity[0] = 1
 	smallOrder, _ := cbor.Marshal(map[int]any{1: 1, 3: -8, -1: 6, -2: identity})
@@ -352,6 +363,7 @@ func TestPasskeyRegistrationRefused(t *testing.T) {
 		"off the curve":     {func(pk *passkey) { pk.cose = offCurve }, codes.InvalidArgument, "off its curve or weak"},
 		"small order":       {func(pk *passkey) { pk.cose = smallOrder }, codes.InvalidArgument, "off its curve or weak"},
 		"key of another":    {func(pk *passkey) { pk.cose = okpAsEC }, codes.InvalidArgument, "does not fit its algorithm"},
+		"EC2 as Ed25519":    {func(pk *passkey) { pk.cose = ecAsOKP }, codes.InvalidArgument, "does not fit its algorithm"},
 		"trailing bytes":    {func(pk *passkey) { pk.extra = []byte{0} }, codes.InvalidArgument, "trailing bytes"},
 		"empty id":          {func(pk *passkey) { pk.id = nil }, codes.InvalidArgument, "bad length"},
 		"long id":           {func(pk *passkey) { pk.id = make([]byte, p2p.MaxPasskeyID+1) }, codes.InvalidArgument, "bad length"},
