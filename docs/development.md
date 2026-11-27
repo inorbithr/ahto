@@ -24,20 +24,35 @@ library only and builds without cgo.
 
 ## Install from a release
 
-`scripts/get.sh` installs a release from `mise run release` for this user: it picks the
-binary for this machine, checks it against `SHA256SUMS`, puts it in `~/.local/bin` without
-sudo, then runs `ahto version` and `ahto doctor`. `--claude` also registers the gateway in
-Claude Code, as `mise run mcp:add` does. `--dry-run` says every step and changes nothing.
+`scripts/get.sh` installs a release for this user: it picks the binary for this machine,
+checks it against `SHA256SUMS`, puts it in `~/.local/bin` without sudo, then runs
+`ahto version` and `ahto doctor`. `--claude` also registers the gateway in Claude Code, as
+`mise run mcp:add` does. `--dry-run` says every step and changes nothing.
 
 ```sh
-sh scripts/get.sh --dry-run --from dist --claude   # see what it would do
-sh scripts/get.sh --from dist                       # install from dist/
-sh scripts/get.sh --from <url>                      # install from a release on a web server
-sh scripts/get.sh --help                            # every option
+sh scripts/get.sh --dry-run --claude     # see what it would do
+sh scripts/get.sh                        # the newest GitHub release
+sh scripts/get.sh --version v0.1.0       # that release
+sh scripts/get.sh --from dist            # the release `mise run release` wrote to dist/
+sh scripts/get.sh --help                 # every option
 ```
 
-The script runs the same when it is downloaded and piped to `sh -s -- --from <url>`.
-`scripts/install.sh` (`mise run install:global`) uses its install step for `dist/ahto`.
+The script runs the same when it is downloaded and piped to `sh -s -- <options>`; each
+release carries it as `get.sh`. `scripts/install.sh` (`mise run install:global`) uses its
+install step for `dist/ahto`.
+
+## Releases
+
+Pushing a tag `v*` runs `.github/workflows/release.yml`. It builds ahto for linux and darwin
+on amd64 and arm64, each on its own runner (cgo needs a native build), checks that each
+binary reports the tag, and publishes a GitHub release with the binaries, `SHA256SUMS`,
+`get.sh` and a build provenance attestation per binary. Linux builds on Ubuntu 22.04, so they
+need glibc 2.35 or newer; musl systems such as Alpine are not supported yet.
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
+gh attestation verify ahto-linux-amd64 --repo inorbithr/ahto   # check a downloaded binary
+```
 
 Protos live in `proto/` (buf). To add a package, add a file under `proto/` and run
 `mise run proto`.
