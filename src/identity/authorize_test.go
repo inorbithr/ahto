@@ -407,7 +407,7 @@ func TestEnterpriseProfile(t *testing.T) {
 		t.Fatal("a session past its life is still kept")
 	}
 	// Back to personal: thirty idle days, no life.
-	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindPolicy, Arg: 0, F: [][]byte{[]byte("personal"), {0}}})
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindPolicy, Arg: 0, F: [][]byte{[]byte(p2p.ProfilePersonal), {0}}})
 	resp, _, err = f.signIn(ctx(origin, ""), a, origin)
 	if err != nil {
 		t.Fatal(err)

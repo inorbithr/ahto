@@ -45,6 +45,13 @@ const (
 	KindEpoch            = 15 // F0 an epoch certificate; signed by one of its group keys
 )
 
+// Session profiles a policy entry may name; a write naming any other is refused, so a typo
+// never makes a network personal by accident.
+const (
+	ProfilePersonal   = "personal"   // 30 days idle, no life limit
+	ProfileEnterprise = "enterprise" // an hour idle asks for a reauth, a day from sign-in ends it
+)
+
 // Key types of a signer or credential: one tag byte and a switch, no registry.
 const (
 	KeyEd25519 = 1 // 32 bytes, crypto/ed25519

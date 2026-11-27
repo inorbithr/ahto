@@ -189,8 +189,8 @@ func TestMinReaderBlocks(t *testing.T) {
 
 // A policy entry makes its profile the network's, sets that profile's idle expiry and the
 // network's outage policy: 0 is fail_closed, 1 to 60 serves the last verified snapshot that
-// many minutes. Anything else, and an entry without the outage byte, is refused and changes
-// nothing.
+// many minutes. Anything else, an entry without the outage byte, and a profile name other
+// than personal or enterprise, is refused and changes nothing.
 func TestPolicyOutage(t *testing.T) {
 	f, _, _ := admitted(t)
 	if d, p := f.log.Snapshot().Outage(), f.log.Snapshot().Profile(); d != 0 || p != "" {
@@ -217,6 +217,7 @@ func TestPolicyOutage(t *testing.T) {
 	for _, fs := range [][][]byte{
 		{[]byte("enterprise"), {61}}, {[]byte("enterprise"), {255}}, {[]byte("enterprise"), nil},
 		{[]byte("enterprise"), {0, 15}}, {[]byte("enterprise")}, {nil, {15}},
+		{[]byte("team"), {15}}, {[]byte("Enterprise"), {15}}, {[]byte("enterprise\x00"), {15}},
 	} {
 		if _, err := f.log.Add(f.admin, Draft{Kind: KindPolicy, Arg: 60, F: fs}); !errors.Is(err, ErrBadEntry) {
 			t.Fatalf("policy %v: %v", fs, err)

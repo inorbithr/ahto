@@ -403,8 +403,11 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 			return errors.New("the checkpoint holds no state hash")
 		}
 	case KindPolicy:
-		if len(f0) == 0 || len(f1) != 1 || time.Duration(f1[0])*time.Minute > MaxOutage {
-			return errors.New("no profile name, or an outage that is not 0 to 60 minutes")
+		if p := string(f0); p != ProfilePersonal && p != ProfileEnterprise {
+			return fmt.Errorf("session profile %q is not %s or %s", p, ProfilePersonal, ProfileEnterprise)
+		}
+		if len(f1) != 1 || time.Duration(f1[0])*time.Minute > MaxOutage {
+			return errors.New("an outage that is not 0 to 60 minutes")
 		}
 		s.idle[string(f0)], s.profile, s.outage = e.Arg, string(f0), f1[0]
 	}

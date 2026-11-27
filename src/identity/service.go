@@ -37,8 +37,8 @@ const (
 	// codeLife is how long the one-time code of `ahto ui` holds.
 	codeLife = 5 * time.Minute
 	// enterprise is the session profile of 24 h sessions that ask for a reauth after an
-	// hour idle. Any other profile a policy entry names is personal.
-	enterprise = "enterprise"
+	// hour idle; the log refuses any name but it and personal.
+	enterprise = p2p.ProfileEnterprise
 )
 
 // Lease is what identity reads of the authority lease.

@@ -313,7 +313,7 @@ func TestLeaseNotAfter(t *testing.T) {
 
 // policy is an outage policy entry of minutes; 0 is fail_closed.
 func policy(minutes byte) p2p.Draft {
-	return p2p.Draft{Kind: p2p.KindPolicy, Arg: 3600, F: [][]byte{[]byte("team"), {minutes}}}
+	return p2p.Draft{Kind: p2p.KindPolicy, Arg: 3600, F: [][]byte{[]byte(p2p.ProfileEnterprise), {minutes}}}
 }
 
 // Under fail_closed a node stops serving the moment its lease ends. Under
