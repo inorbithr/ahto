@@ -14,7 +14,7 @@ import { useLoad } from "../api.ts";
 import { formatCode, withQuery } from "../code-route.ts";
 import { bytesText } from "../format.ts";
 import { usePlay } from "../playback.ts";
-import { Avatar, Dot, GRID, Note, Panel } from "../parts.tsx";
+import { Avatar, Dot, GRID, Note, Panel, PersonName } from "../parts.tsx";
 import {
   busFactor,
   changeMap,
@@ -252,7 +252,7 @@ export default function Security({ here }: { here: At }) {
         <AdvisoriesTab own={own} />
       ) : tab === "maintenance" ? (
         <>
-          <UpkeepPanel up={up} state={state} months={months} where={where} />
+          <UpkeepPanel up={up} state={state} months={months} where={where} repo={here.repo} />
           <FoldersPanel here={here} folders={folders} paths={paths} per={fu?.per ?? null} reading={!files} />
           {fu && fu.map.max > 0 ? <ChangeMap names={folders.map((g) => g.name)} map={fu.map} now={now} /> : null}
         </>
@@ -365,11 +365,13 @@ function UpkeepPanel({
   state,
   months,
   where,
+  repo,
 }: {
   up: ReturnType<typeof useUpkeep>;
   state: UpkeepState | null;
   months: Month[] | null;
   where: string;
+  repo: string;
 }) {
   const d = up.data;
   const lastYear = months && d ? upkeep(months, d.asOf).lastYear : null;
@@ -403,7 +405,7 @@ function UpkeepPanel({
               </span>
               <ul className="flex flex-col">
                 {shown.map((p) => (
-                  <PersonRow key={p.name} p={p} share={p.commits / bus.total} />
+                  <PersonRow key={p.name} p={p} at={repo} share={p.commits / bus.total} />
                 ))}
               </ul>
               {d.active.length > shown.length ? (
@@ -460,12 +462,12 @@ function Activity({ months }: { months: Month[] }) {
 }
 
 /** One person still changing the path: their share of the year's commits as a bar, the count written. */
-function PersonRow({ p, share }: { p: Person; share: number }) {
+function PersonRow({ p, at, share }: { p: Person; at: string; share: number }) {
   const pct = Math.round(share * 100);
   return (
     <li className="flex items-center gap-2 border-t py-1.5 text-[12.5px] first:border-t-0">
       <Avatar name={p.name} size={20} />
-      <span className="min-w-0 flex-1 truncate">{p.name}</span>
+      <PersonName name={p.name} commits={p.commits} last={p.last} at={at} className="min-w-0 flex-1" />
       <span className="bg-muted hidden h-1.5 w-20 overflow-hidden rounded-full @xl:block" title={`${pct}% of the commits`}>
         <span className="bg-foreground/60 block h-full rounded-full" style={{ width: `${Math.max(share * 100, 2)}%` }} />
       </span>

@@ -33,6 +33,7 @@ import {
   personTone,
   PICKED,
   PersonName,
+  type PersonFacts,
   useHoverPanel,
 } from "../parts.tsx";
 import {
@@ -552,7 +553,7 @@ function Overview({ here }: { here: At }) {
           </div>
         ) : null}
         {tab === "People" ? (
-          <PeopleTable people={ppl.people} none={ppl.none} scope={scopeText} walk={ch?.authors ?? null} />
+          <PeopleTable at={here.repo} people={ppl.people} none={ppl.none} scope={scopeText} walk={ch?.authors ?? null} />
         ) : null}
         {tab === "Security" ? (
           <Suspense fallback={<Note>Loading…</Note>}>
@@ -835,7 +836,7 @@ function HotSpots({ here, rows, limit, all, onAll, empty }: { here: At; rows: Fi
                   <td className={cn(GRID.td, "hidden @md:table-cell")}>
                     <span className="flex min-w-0 items-center gap-2">
                       <Avatar name={f.owner} />
-                      <span className="truncate">{f.owner}</span>
+                      <PersonName name={f.owner} at={here.repo} className="min-w-0" />
                     </span>
                   </td>
                 </tr>
@@ -891,9 +892,10 @@ function CommitList({
                     <a href={formatCode({ view: "commit", repo: here.repo, id: c.commit })} className="line-clamp-1 text-[13px] hover:underline" title={c.subject}>
                       {c.subject}
                     </a>
-                    <p className="text-muted-foreground font-mono text-[11.5px]">
-                      {c.commit.slice(0, 7)} · {dayText(c.time)} · {c.author}{c.paths.length ? ` · ${plural(c.paths.length, "file")}` : ""}
-                    </p>
+                    <div className="text-muted-foreground flex min-w-0 items-baseline font-mono text-[11.5px] whitespace-pre">
+                      {c.commit.slice(0, 7)} · {dayText(c.time)} · <PersonName name={c.author} at={here.repo} className="min-w-0" />
+                      {c.paths.length ? ` · ${plural(c.paths.length, "file")}` : ""}
+                    </div>
                   </div>
                 </li>
               ))}
@@ -910,8 +912,8 @@ const PEOPLE_ROWS = 300;
 
 /** Everyone who committed here in the scope, from ListAuthors, most commits first: name, commits, first and last
  *  commit. Names only, never an email. On a lake without ListAuthors, the walk's people (`walk`). */
-function PeopleTable({ people, none, scope, walk }: { people: Person[] | null; none: boolean; scope?: string; walk: AuthorChurn[] | null }) {
-  if (none) return <WalkPeople authors={walk} />;
+function PeopleTable({ at, people, none, scope, walk }: { at: string; people: Person[] | null; none: boolean; scope?: string; walk: AuthorChurn[] | null }) {
+  if (none) return <WalkPeople at={at} authors={walk} />;
   const rows = people?.slice(0, PEOPLE_ROWS) ?? [];
   const max = Math.max(1, ...rows.map((p) => p.commits));
   return (
@@ -928,9 +930,11 @@ function PeopleTable({ people, none, scope, walk }: { people: Person[] | null; n
           <thead>
             <tr>
               <th className={GRID.th}>Person</th>
-              <th className={cn(GRID.th, "w-[38%]")}>Commits</th>
+              {/* On a phone the bar and the first day are left out so a name keeps room to be read and clicked;
+                  the person's card still says both. */}
+              <th className={cn(GRID.th, "w-[72px] px-2 text-right sm:w-[38%] sm:px-3 sm:text-left")}>Commits</th>
               <th className={cn(GRID.th, "hidden w-[120px] sm:table-cell")}>First</th>
-              <th className={cn(GRID.th, "w-[110px]")}>Last</th>
+              <th className={cn(GRID.th, "w-[100px] sm:w-[110px]")}>Last</th>
             </tr>
           </thead>
           <tbody>
@@ -938,16 +942,16 @@ function PeopleTable({ people, none, scope, walk }: { people: Person[] | null; n
               <tr key={`${p.name}\u0000${i}`}>
                 <td className={GRID.td}>
                   <span className="flex min-w-0 items-center gap-2">
-                    <Avatar name={p.name || "unknown"} />
-                    <span className="truncate">{p.name || "unknown"}</span>
+                    <Avatar name={p.name || p.profile?.login || "?"} />
+                    <PersonName {...p} at={at} className="min-w-0" />
                   </span>
                 </td>
-                <td className={GRID.td}>
+                <td className={cn(GRID.td, "px-2 sm:px-3")}>
                   <div className="flex items-center gap-3">
-                    <div className="bg-muted h-1.5 flex-1 overflow-hidden rounded-full">
+                    <div className="bg-muted hidden h-1.5 flex-1 overflow-hidden rounded-full sm:block">
                       <div className="h-full rounded-full" style={{ width: `${(p.commits / max) * 100}%`, background: personTone(p.name) }} />
                     </div>
-                    <span className="w-12 text-right font-mono text-[12px] tabular-nums">{num(p.commits)}</span>
+                    <span className="ml-auto w-12 text-right font-mono text-[12px] tabular-nums">{num(p.commits)}</span>
                   </div>
                 </td>
                 <td className={cn(GRID.td, "text-muted-foreground hidden sm:table-cell")}>{p.first ? dayText(p.first) : "—"}</td>
@@ -965,7 +969,7 @@ function PeopleTable({ people, none, scope, walk }: { people: Person[] | null; n
 }
 
 /** The people of the newest 400 commits, for a lake that does not serve ListAuthors. */
-function WalkPeople({ authors }: { authors: AuthorChurn[] | null }) {
+function WalkPeople({ at, authors }: { at: string; authors: AuthorChurn[] | null }) {
   const max = Math.max(1, ...(authors ?? []).map((a) => a.changes));
   return (
     <Panel title="People" description={authors ? `${plural(authors.length, "person", "people")} in the newest 400 commits · most changes first` : undefined}>
@@ -987,7 +991,7 @@ function WalkPeople({ authors }: { authors: AuthorChurn[] | null }) {
                 <td className={GRID.td}>
                   <span className="flex min-w-0 items-center gap-2">
                     <Avatar name={a.name} />
-                    <span className="truncate">{a.name}</span>
+                    <PersonName name={a.name} last={a.last} at={at} className="min-w-0" />
                   </span>
                 </td>
                 <td className={GRID.td}>
@@ -1016,8 +1020,9 @@ export function OverviewSide({ here, path }: { here: At; path: string }) {
   // Everyone in the history from ListAuthors; the walk's people only on a lake without it.
   const all = usePeople(here, path);
   const walk = useMemo(() => (all.none && changes ? churn(changes, path).authors.map((a) => ({ name: a.name, commits: a.changes })) : null), [all.none, changes, path]);
-  const people = all.none ? walk : (all.people ?? all.last)?.map((p) => ({ name: p.name || "unknown", commits: p.commits })) ?? null;
-  const max = Math.max(1, ...(people ?? []).slice(0, 6).map((a) => a.commits));
+  // Each person keeps their account and first and last commit, for the card their name opens (parts.tsx PersonName).
+  const people: PersonFacts[] | null = all.none ? walk : (all.people ?? all.last) ?? null;
+  const max = Math.max(1, ...(people ?? []).slice(0, 6).map((a) => a.commits ?? 0));
   return (
     <>
       <Sec
@@ -1039,9 +1044,10 @@ export function OverviewSide({ here, path }: { here: At; path: string }) {
                   <a href={formatCode({ view: "commit", repo: here.repo, id: c.commit })} className="line-clamp-2 text-[13px] leading-snug hover:underline">
                     {c.subject}
                   </a>
-                  <p className="text-muted-foreground mt-0.5 text-[11.5px]">
-                    <span className="font-mono">{c.commit.slice(0, 7)}</span> · {dayText(c.time)}{c.paths.length ? ` · ${c.paths.length} ${c.paths.length === 1 ? "file" : "files"}` : ""}
-                  </p>
+                  <div className="text-muted-foreground mt-0.5 flex min-w-0 items-baseline text-[11.5px] whitespace-pre">
+                    <span className="font-mono">{c.commit.slice(0, 7)}</span> · <PersonName name={c.author} at={here.repo} className="min-w-0" /> · {dayText(c.time)}
+                    {c.paths.length ? ` · ${c.paths.length} ${c.paths.length === 1 ? "file" : "files"}` : ""}
+                  </div>
                 </div>
               </li>
             ))}
@@ -1060,12 +1066,12 @@ export function OverviewSide({ here, path }: { here: At; path: string }) {
           <ul className="space-y-2.5">
             {people.slice(0, 6).map((a, i) => (
               <li key={`${a.name}\u0000${i}`} className="flex items-center gap-2.5 text-[13px]">
-                <Avatar name={a.name} size={20} />
-                <span className="w-[120px] min-w-0 truncate">{a.name}</span>
+                <Avatar name={a.name || a.profile?.login || "?"} size={20} />
+                <PersonName {...a} at={here.repo} className="w-[120px] min-w-0 shrink-0" />
                 <span className="bg-muted h-1 flex-1 overflow-hidden rounded-full">
-                  <span className="block h-full rounded-full" style={{ width: `${(a.commits / max) * 100}%`, background: personTone(a.name) }} />
+                  <span className="block h-full rounded-full" style={{ width: `${((a.commits ?? 0) / max) * 100}%`, background: personTone(a.name) }} />
                 </span>
-                <span className="text-muted-foreground min-w-6 text-right font-mono text-[12px] tabular-nums">{num(a.commits)}</span>
+                <span className="text-muted-foreground min-w-6 text-right font-mono text-[12px] tabular-nums">{num(a.commits ?? 0)}</span>
               </li>
             ))}
           </ul>
