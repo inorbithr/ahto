@@ -399,26 +399,27 @@ func matches(f *functionv1.FunctionInfo, query string) bool {
 	return true
 }
 
-// facets counts the categories, kinds and tags of fns.
-func facets(fns []*functionv1.FunctionInfo) []*functionv1.Facet {
-	counts := map[[2]string]int32{}
+// facets counts the values of one field (category, kind or tag) over fns, the most
+// common first.
+func facets(fns []*functionv1.FunctionInfo, field string) []*functionv1.Facet {
+	counts := map[string]int32{}
 	for _, f := range fns {
-		if f.GetCategory() != "" {
-			counts[[2]string{"category", f.GetCategory()}]++
-		}
-		counts[[2]string{"kind", f.GetKind()}]++
-		for _, t := range f.GetTags() {
-			counts[[2]string{"tag", t}]++
+		switch {
+		case field == "category" && f.GetCategory() != "":
+			counts[f.GetCategory()]++
+		case field == "kind":
+			counts[f.GetKind()]++
+		case field == "tag":
+			for _, t := range f.GetTags() {
+				counts[t]++
+			}
 		}
 	}
 	out := make([]*functionv1.Facet, 0, len(counts))
-	for k, n := range counts {
-		out = append(out, &functionv1.Facet{Field: k[0], Value: k[1], Count: n})
+	for v, n := range counts {
+		out = append(out, &functionv1.Facet{Field: field, Value: v, Count: n})
 	}
 	slices.SortFunc(out, func(a, b *functionv1.Facet) int {
-		if c := compare(a.GetField(), b.GetField()); c != 0 {
-			return c
-		}
 		if a.GetCount() != b.GetCount() {
 			return int(b.GetCount() - a.GetCount())
 		}

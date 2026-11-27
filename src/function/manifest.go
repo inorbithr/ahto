@@ -241,10 +241,14 @@ var (
 // ParseManifest reads and checks a function.yaml, and fills in the defaults.
 func ParseManifest(data []byte) (*Manifest, error) {
 	m := &Manifest{}
-	if err := yaml.Load(data, m, yaml.WithKnownFields()); err != nil {
-		return nil, fmt.Errorf("%s: %w", ManifestFile, err)
+	err := yaml.Load(data, m, yaml.WithKnownFields())
+	var load *yaml.LoadErrors
+	if err != nil && !errors.As(err, &load) {
+		return nil, fmt.Errorf("%s: %w", ManifestFile, err) // not YAML: nothing to check
 	}
-	if err := m.check(); err != nil {
+	// A field of the wrong type or an unknown field still loads the rest, so the check
+	// runs too and an add answers every error at once.
+	if err = errors.Join(err, m.check()); err != nil {
 		return nil, fmt.Errorf("%s: %w", ManifestFile, err)
 	}
 	return m, nil

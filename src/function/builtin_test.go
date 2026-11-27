@@ -111,14 +111,22 @@ func TestBuiltinList(t *testing.T) {
 			t.Errorf("List(%v) = %q, want %q", c.req, got, c.want)
 		}
 	}
-	// Facets count what the query matches, before the category, kind and tag filters.
-	out, _ := s.List(ctx, &functionv1.ListRequest{Category: CategorySecurity})
-	counts := map[string]int32{}
-	for _, f := range out.GetFacets() {
-		counts[f.GetField()+"="+f.GetValue()] = f.GetCount()
+	// A field's facets count what the query and the other fields' filters match, so a
+	// chosen field still shows its other values.
+	facetsOf := func(req *functionv1.ListRequest) map[string]int32 {
+		out, _ := s.List(ctx, req)
+		counts := map[string]int32{}
+		for _, f := range out.GetFacets() {
+			counts[f.GetField()+"="+f.GetValue()] = f.GetCount()
+		}
+		return counts
 	}
-	if counts["category="+CategorySecurity] != 1 || counts["category="+CategoryQuality] != 1 || counts["kind="+KindBuiltin] != 2 {
-		t.Errorf("facets = %v", counts)
+	if c := facetsOf(&functionv1.ListRequest{Category: CategorySecurity}); c["category="+CategorySecurity] != 1 || c["category="+CategoryQuality] != 1 || c["kind="+KindBuiltin] != 1 {
+		t.Errorf("facets of category security = %v", c)
+	}
+	// No function is wasm: the kinds still show builtin, and no category or tag is counted.
+	if c := facetsOf(&functionv1.ListRequest{Kind: KindWASM}); len(c) != 1 || c["kind="+KindBuiltin] != 2 {
+		t.Errorf("facets of kind wasm = %v", c)
 	}
 }
 
@@ -186,6 +194,10 @@ func TestBuiltinGuards(t *testing.T) {
 	s := builtinServer(t)
 	if _, err := s.Remove(ctx, &functionv1.RemoveRequest{Name: "words"}); code(err) != codes.FailedPrecondition {
 		t.Errorf("Remove of a built-in: %v", err)
+	}
+	// A request that names no function says so, not `no function ""`.
+	if _, err := s.ListRuns(ctx, &functionv1.ListRunsRequest{}); code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "give the function's name") {
+		t.Errorf("ListRuns with no name: %v", err)
 	}
 	data, err := os.ReadFile(filepath.Join(exampleTC, ManifestFile))
 	if err != nil {

@@ -214,7 +214,13 @@ func (s *Server) Close(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// errNoName answers a request that names no function.
+var errNoName = status.Error(codes.InvalidArgument, "give the function's name")
+
 func (s *Server) get(name string) (*entry, error) {
+	if name == "" {
+		return nil, errNoName
+	}
 	s.mu.RLock()
 	e := s.fns[name]
 	s.mu.RUnlock()
@@ -239,11 +245,20 @@ func (s *Server) List(_ context.Context, req *functionv1.ListRequest) (*function
 	}
 	s.mu.RUnlock()
 	found := slices.DeleteFunc(all, func(f *functionv1.FunctionInfo) bool { return !matches(f, req.GetQuery()) })
-	resp := &functionv1.ListResponse{Facets: facets(found)}
+	// keep says whether f passes every filter but the one on field skip.
+	keep := func(f *functionv1.FunctionInfo, skip string) bool {
+		return (skip == "category" || req.GetCategory() == "" || f.GetCategory() == req.GetCategory()) &&
+			(skip == "kind" || req.GetKind() == "" || f.GetKind() == req.GetKind()) &&
+			(skip == "tag" || req.GetTag() == "" || slices.Contains(f.GetTags(), req.GetTag()))
+	}
+	// A field's facets count the functions that pass the other fields' filters, so the
+	// counts follow the filters and a chosen field still shows its other values.
+	resp := &functionv1.ListResponse{}
+	for _, field := range []string{"category", "kind", "tag"} {
+		resp.Facets = append(resp.Facets, facets(slices.DeleteFunc(slices.Clone(found), func(f *functionv1.FunctionInfo) bool { return !keep(f, field) }), field)...)
+	}
 	for _, f := range found {
-		if (req.GetCategory() == "" || f.GetCategory() == req.GetCategory()) &&
-			(req.GetKind() == "" || f.GetKind() == req.GetKind()) &&
-			(req.GetTag() == "" || slices.Contains(f.GetTags(), req.GetTag())) {
+		if keep(f, "") {
 			resp.Functions = append(resp.Functions, f)
 		}
 	}
@@ -518,6 +533,9 @@ func (s *Server) ListRuns(_ context.Context, req *functionv1.ListRunsRequest) (*
 // it is recorded; all of them again, with reset, when the function is replaced. It ends
 // with NOT_FOUND when the function is removed, and without an error when the server closes.
 func (s *Server) WatchRuns(req *functionv1.WatchRunsRequest, stream grpc.ServerStreamingServer[functionv1.WatchRunsResponse]) error {
+	if req.GetName() == "" {
+		return errNoName
+	}
 	ctx := stream.Context()
 	var cur *entry
 	var last uint64 // the id of the newest run sent

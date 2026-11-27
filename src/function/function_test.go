@@ -200,6 +200,15 @@ func TestManifest(t *testing.T) {
 	if err == nil || strings.Count(err.Error(), "\n") < 3 {
 		t.Errorf("all errors at once: %v", err)
 	}
+	// An unknown field does not hide the check's errors.
+	_, err = ParseManifest([]byte("name: Bad\ncolour: red\nmodule: m.wasm\ntrigger: on_call\noutput: { columns: { a: varchar } }"))
+	if err == nil || !strings.Contains(err.Error(), "colour") || !strings.Contains(err.Error(), `name "Bad"`) {
+		t.Errorf("unknown field and check errors: %v", err)
+	}
+	// Text that is not YAML answers the YAML error alone.
+	if _, err = ParseManifest([]byte("name: [a")); err == nil || strings.Contains(err.Error(), "output.columns") {
+		t.Errorf("not YAML: %v", err)
+	}
 }
 
 // TestRun runs real modules: the todo_count example and the probe.

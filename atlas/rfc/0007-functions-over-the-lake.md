@@ -664,3 +664,32 @@ the first matching route wins. Details and tests are in RFC 0005, "The last thre
 - **Built.** `src/parse/scope.go` (`chain`), `src/parse/golang.go` (`Version = 2`), `src/lake/parse.go` (the qualifier doc), `src/source/agenttools.go` (callersSQL `near`, `cut`, the similar_code reason row, the tool descriptions).
 - **Proof.** `TestGoChainQualifier` in `src/parse/golang_test.go`: `s.rt.in.Close()` has qualifier `s.rt.in`, local; `os.Stdout.Write` is `os.Stdout`, none; `f().Run()` has none. `TestAgentTools` in `src/source/agenttools_test.go` adds `pkg/srv` (`s.t.Run()` through a field, importing `pkg/a`) and `cmd/other` (an unrelated `R.Run`): explain_symbol `Run` of `T` lists the srv caller as `method via an import` above the other as `method by name only`; limit 1 ends the callers with a `more` row; similar_code `Use` answers one `none` row with 1 shared call, and `Nope` one `not_found` row. `go test` of `src/parse` and `src/source` passes with `-tags=duckdb_arrow` and without it; golangci-lint reports 0 issues.
 - **Duplicates.** The Go qualifier rule now matches the tree-sitter one. The two sectioned answers share `cut` instead of two final queries.
+
+## Small fixes from the second play retest (fixed 2026-11-27)
+
+- **Asked.** Item 5 of the ahto-plays functions brief (`atlas/briefs/0001` there):
+  - lone_maintainer lists generated files (on ahto its top 3 answers were `.pb.go`);
+  - time columns give no unit;
+  - function_list with `kind: wasm` answers the facets of all functions;
+  - function_list_runs with no name answers `no function ""`;
+  - an add answers only the first manifest error;
+  - todo_count and the built-in todo_comments do the same job; keep todo_count only as the labelled wasm example.
+- **Found.**
+  - lone_maintainer had no file role filter. The lake already has `role` per file (`src/filerole`, go-enry reads the path and the header).
+  - The `last_time` columns of lone_maintainer and directory_churn had no description; hot_files already says "Unix seconds".
+  - `List` counted facets over what the query matched, before any filter, so a filter never changed a count.
+  - `get` turned an empty name into a lookup of "".
+  - `ParseManifest` returned at the first YAML load error: an unknown field (for example `title`, which item 6 adds) hid every error of the check, which already joins them all.
+- **Decided.**
+  - lone_maintainer leaves out files of role `generated` and `vendor`, with the same filter as stale_files. hot_files keeps them: a generated file that churns is still a finding there.
+  - A field's facets count the functions that the query and the other fields' filters match (the usual faceted search rule): the counts follow the filters, and the chosen field still lists its other values so a person can switch.
+  - A request that names no function answers InvalidArgument "give the function's name" (Get, Remove, Call of a wasm function, ListRuns, WatchRuns).
+  - A YAML load error (wrong type, unknown field) still loads the rest, so the check runs too and both are joined. Text that is not YAML answers its syntax error alone.
+  - todo_count stays as the example only: its doc comment and its function.yaml say so and point to todo_comments. The manifest description that the UI shows comes with item 6 (the manifest gets title and description). The UI source is someone else's and is not touched here.
+- **Built.** `src/source/builtins.go` (role filter, "Unix seconds" on both `last_time`), `src/function/service.go` (`List` facets, `errNoName`), `src/function/builtin.go` (`facets` counts one field), `src/function/manifest.go` (`ParseManifest`), `examples/functions/todo_count`.
+- **Proof.**
+  - `TestAgentTools` adds `pkg/a/a.pb.go` with a "Code generated ... DO NOT EDIT." header, changed 3 times by one person: lone_maintainer lists `pkg/a/a.go` and not it.
+  - `TestBuiltinList`: with category security the kind facet counts 1, and both categories still show; with kind wasm the only facet is kind builtin 2.
+  - `TestBuiltinGuards`: ListRuns with no name is InvalidArgument.
+  - `TestManifest`: an unknown `colour` and a bad name are both answered; `name: [a` answers only the YAML error.
+  - `go test` of `src/source`, `src/function/...`, `cli` and `src/protocol/...` passes with `-tags=duckdb_arrow`, and `src/source` and `src/function/...` pass without it; golangci-lint reports 0 issues. The direct Go modules were current on the proxy on 2026-11-27.

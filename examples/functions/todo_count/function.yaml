@@ -1,4 +1,5 @@
-# todo_count counts TODO and FIXME in every Go, Rust and Python blob (atlas/rfc/0007).
+# todo_count is the WebAssembly example (atlas/rfc/0007): it counts TODO and FIXME in every
+# Go, Rust and Python blob. The built-in todo_comments does the same job; use it for answers.
 # Build the module next to this file:
 #   GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -o todo_count.wasm .
 name: todo_count

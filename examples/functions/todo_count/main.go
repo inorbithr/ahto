@@ -1,5 +1,7 @@
-// Command todo_count is an example function over the lake: for each blob of a batch it
-// reads the bytes and counts TODO and FIXME. It is a WebAssembly module; build it with
+// Command todo_count is the example of a WebAssembly function over the lake: for each blob
+// of a batch it reads the bytes and counts TODO and FIXME. It shows how a module is built,
+// granted read_blob and run; for the answer itself use the built-in todo_comments, which
+// does the same job from the parsed source. Build it with
 //
 //	GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -o todo_count.wasm .
 //
