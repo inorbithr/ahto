@@ -333,11 +333,82 @@ func BenchmarkAuthorize(b *testing.B) {
 func BenchmarkSessionGet(b *testing.B) {
 	f := newFixture(b)
 	c := caller(b, f.session(b, f.person(b, "p1", RoleMember, "")))
-	now, idle := f.svc.now(), f.svc.idle()
+	now := f.svc.now()
+	idle, life := f.svc.limits()
 	b.ReportAllocs()
 	for b.Loop() {
-		if f.svc.sessions.get(c.Session, now, idle) == nil {
+		if s, _ := f.svc.sessions.get(c.Session, now, idle, life); s == nil {
 			b.Fatal("no session")
 		}
+	}
+}
+
+// The enterprise profile, set by a policy entry: a session ends a day after sign-in, and
+// an hour idle refuses its calls, all but GetSession and SignOut, until its own key signs
+// in again on it; another key of the same person may not.
+func TestEnterpriseProfile(t *testing.T) {
+	f := newFixture(t)
+	g, _ := f.gateway(t)
+	ping, ok := g.Lookup("base.Ping")
+	if !ok {
+		t.Fatal("no base.Ping")
+	}
+	a := f.person(t, "p1", RoleMember, "")
+	_, other, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherKey, _ := p2p.KeyV2(other)
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindCredential, F: [][]byte{[]byte("p1"), otherKey}})
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindPolicy, Arg: uint64(enterpriseIdle / time.Second), F: [][]byte{[]byte(enterprise), {0}}})
+
+	start := f.clock
+	resp, secret, err := f.signIn(ctx(origin, ""), a, origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := resp.GetSession(); s.GetExpiresAt().AsTime().Sub(start) != enterpriseLife || s.GetIdleExpiresAt().AsTime().Sub(start) != enterpriseIdle || s.GetNeedsReauth() {
+		t.Fatalf("enterprise limits: %v", s)
+	}
+	c, id := caller(t, secret), sessionID(t, secret)
+	authorize := func(want codes.Code) {
+		t.Helper()
+		if _, err := f.svc.Authorize(c, ping, nil); status.Code(err) != want {
+			t.Fatalf("Ping at %v: %v; want %v", f.clock.Sub(start), err, want)
+		}
+	}
+	authorize(codes.OK)
+
+	f.clock = start.Add(enterpriseIdle + time.Second)
+	authorize(codes.Unauthenticated)
+	got, err := f.client.GetSession(ctx(origin, id), &identityv1.GetSessionRequest{})
+	if err != nil || got.GetSession().GetId() != id || !got.GetSession().GetNeedsReauth() {
+		t.Fatalf("an idle session's GetSession: %v %v", got, err)
+	}
+	_, _, err = f.signIn(ctx(origin, id), other, origin)
+	code(t, err, codes.PermissionDenied)
+	authorize(codes.Unauthenticated)
+	resp, again, err := f.signIn(ctx(origin, id), a, origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again != "" || resp.GetSession().GetId() != id || resp.GetSession().GetNeedsReauth() || len(f.svc.sessions.of("")) != 1 {
+		t.Fatalf("reauth did not keep the session: %q %v", again, resp.GetSession())
+	}
+	authorize(codes.OK)
+
+	f.clock = start.Add(enterpriseLife)
+	authorize(codes.Unauthenticated)
+	if len(f.svc.sessions.of("")) != 0 {
+		t.Fatal("a session past its life is still kept")
+	}
+	// Back to personal: thirty idle days, no life.
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindPolicy, Arg: 0, F: [][]byte{[]byte("personal"), {0}}})
+	resp, _, err = f.signIn(ctx(origin, ""), a, origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := resp.GetSession(); s.GetExpiresAt() != nil || s.GetIdleExpiresAt().AsTime().Sub(f.clock) != personalIdle {
+		t.Fatalf("personal limits: %v", s)
 	}
 }

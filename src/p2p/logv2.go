@@ -39,7 +39,7 @@ const (
 	KindRevokeNode       = 9  // F0 peer, F1 admission hash
 	KindMinReader        = 10 // arg the lowest reader version that may authorize
 	KindCheckpoint       = 11 // F0 hash of the authorization state; the head is prev
-	KindPolicy           = 12 // F0 session profile name, F1 one byte of outage minutes; arg idle expiry in seconds
+	KindPolicy           = 12 // F0 the network's session profile from now on, F1 one byte of outage minutes; arg its idle expiry in seconds
 	KindDelegate         = 13 // F0 admin key the CA lets sign entries
 	KindUndelegate       = 14 // F0 admin key the CA takes back
 	KindEpoch            = 15 // F0 an epoch certificate; signed by one of its group keys

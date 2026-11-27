@@ -46,6 +46,7 @@ type Snapshot struct {
 	peers   map[peer.ID]Grant
 	creds   map[string]Grant
 	idle    map[string]uint64
+	profile string // the session profile the last policy entry names
 	need    map[string]RoleSet
 	cert    Cert
 	guards  []byte // the genesis's guardian keys, 32 bytes each
@@ -97,6 +98,15 @@ func (s *Snapshot) Idle(profile string) (uint64, bool) {
 	}
 	v, ok := s.idle[profile]
 	return v, ok
+}
+
+// Profile is the network's session profile: the one the last policy entry names, "" before
+// any. No snapshot has none.
+func (s *Snapshot) Profile() string {
+	if s == nil {
+		return ""
+	}
+	return s.profile
 }
 
 // live reports whether a grant counts: found, live, unexpired, and the log readable here.
@@ -176,7 +186,8 @@ type state struct {
 	peers     map[peer.ID]*binding
 	creds     map[string]*binding
 	idle      map[string]uint64
-	outage    byte // minutes, from the last policy entry
+	profile   string // from the last policy entry
+	outage    byte   // minutes, from the last policy entry
 	minReader uint64
 	time      uint64 // the last taken entry's time; the next is no earlier
 }
@@ -208,7 +219,7 @@ func earliest(a, b uint64) int64 {
 
 func (s *state) snapshot(need map[string]RoleSet) *Snapshot {
 	n := &Snapshot{blocked: s.minReader > ReaderVersion, need: need, cert: s.cert, guards: s.guardians, k: s.threshold,
-		outage: time.Duration(s.outage) * time.Minute}
+		outage: time.Duration(s.outage) * time.Minute, profile: s.profile}
 	n.idle = make(map[string]uint64, len(s.idle))
 	for k, v := range s.idle {
 		n.idle[k] = v
@@ -395,7 +406,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		if len(f0) == 0 || len(f1) != 1 || time.Duration(f1[0])*time.Minute > MaxOutage {
 			return errors.New("no profile name, or an outage that is not 0 to 60 minutes")
 		}
-		s.idle[string(f0)], s.outage = e.Arg, f1[0]
+		s.idle[string(f0)], s.profile, s.outage = e.Arg, string(f0), f1[0]
 	}
 	return nil
 }

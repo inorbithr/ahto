@@ -19,7 +19,7 @@ func (s *Service) signedIn(ctx context.Context) (*session, error) {
 	if !s.on() {
 		return nil, errOff
 	}
-	if cur := s.current(ctx); cur != nil {
+	if cur, _ := s.current(ctx); cur != nil {
 		return cur, nil
 	}
 	return nil, errNoSession

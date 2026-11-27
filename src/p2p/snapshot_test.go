@@ -187,13 +187,14 @@ func TestMinReaderBlocks(t *testing.T) {
 	}
 }
 
-// A policy entry sets a profile's idle expiry and the network's outage policy: 0 is
-// fail_closed, 1 to 60 serves the last verified snapshot that many minutes. Anything else,
-// and an entry without the outage byte, is refused and changes nothing.
+// A policy entry makes its profile the network's, sets that profile's idle expiry and the
+// network's outage policy: 0 is fail_closed, 1 to 60 serves the last verified snapshot that
+// many minutes. Anything else, and an entry without the outage byte, is refused and changes
+// nothing.
 func TestPolicyOutage(t *testing.T) {
 	f, _, _ := admitted(t)
-	if d := f.log.Snapshot().Outage(); d != 0 {
-		t.Fatalf("outage %v before any policy, want fail_closed", d)
+	if d, p := f.log.Snapshot().Outage(), f.log.Snapshot().Profile(); d != 0 || p != "" {
+		t.Fatalf("outage %v, profile %q before any policy, want fail_closed and none", d, p)
 	}
 	for _, tc := range []struct {
 		f1   []byte
@@ -204,9 +205,15 @@ func TestPolicyOutage(t *testing.T) {
 			t.Fatalf("outage %v for %v, want %v", d, tc.f1, tc.want)
 		}
 	}
-	if v, ok := f.log.Snapshot().Idle("enterprise"); !ok || v != 3600 {
-		t.Fatalf("idle %d %v", v, ok)
+	if v, ok := f.log.Snapshot().Idle("enterprise"); !ok || v != 3600 || f.log.Snapshot().Profile() != "enterprise" {
+		t.Fatalf("idle %d %v, profile %q", v, ok, f.log.Snapshot().Profile())
 	}
+	// The last policy entry names the network's profile; the other keeps its idle value.
+	f.add(t, f.admin, Draft{Kind: KindPolicy, Arg: 7200, F: [][]byte{[]byte("personal"), {1}}})
+	if p := f.log.Snapshot().Profile(); p != "personal" {
+		t.Fatalf("profile %q after a personal policy", p)
+	}
+	f.add(t, f.admin, Draft{Kind: KindPolicy, Arg: 3600, F: [][]byte{[]byte("enterprise"), {1}}})
 	for _, fs := range [][][]byte{
 		{[]byte("enterprise"), {61}}, {[]byte("enterprise"), {255}}, {[]byte("enterprise"), nil},
 		{[]byte("enterprise"), {0, 15}}, {[]byte("enterprise")}, {nil, {15}},
@@ -221,7 +228,10 @@ func TestPolicyOutage(t *testing.T) {
 	if v, _ := f.log.Snapshot().Idle("enterprise"); v != 3600 {
 		t.Fatalf("a refused policy changed the idle expiry to %d", v)
 	}
-	if (*Snapshot)(nil).Outage() != 0 {
+	if p := f.log.Snapshot().Profile(); p != "enterprise" {
+		t.Fatalf("a refused policy changed the profile to %q", p)
+	}
+	if (*Snapshot)(nil).Outage() != 0 || (*Snapshot)(nil).Profile() != "" {
 		t.Fatal("no snapshot serves")
 	}
 }

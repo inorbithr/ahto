@@ -257,7 +257,8 @@ message VerifySignInRequest {
   bytes nonce = 1;
   oneof proof {
     // With a session cookie present this must be a credential of that session's own
-    // person (reauthentication); any other is refused.
+    // person (reauthentication); any other is refused. A session idle past the
+    // enterprise limit takes only the very key it was signed in with.
     KeySignature key = 2;
     // The same rule applies to a passkey. WebAuthn user verification is required.
     WebAuthnAssertion passkey = 3;
@@ -312,12 +313,14 @@ message Session {
   string credential_id = 3;
   google.protobuf.Timestamp created_at = 4;
   google.protobuf.Timestamp last_used_at = 5;
-  // When it ends without use (idle limit).
+  // When it ends without use (idle limit). Under the enterprise profile it does not end
+  // then: it needs a reauthentication (needs_reauth).
   google.protobuf.Timestamp idle_expires_at = 6;
   // When it ends regardless of use. Empty under the personal profile.
   google.protobuf.Timestamp expires_at = 7;
-  // The idle limit passed: one tap with a credential of this session's own person,
-  // through VerifySignIn, keeps this session.
+  // The idle limit passed under the enterprise profile: every call but GetSession and
+  // SignOut is refused until the key this session was signed in with signs in again on
+  // it, through VerifySignIn, which keeps this session.
   bool needs_reauth = 8;
   // Whether this is the caller's own session.
   bool current = 9;
@@ -669,7 +672,7 @@ message NetworkPolicy {
     SESSION_PROFILE_UNSPECIFIED = 0;
     // 30 days idle, no absolute limit. The default.
     SESSION_PROFILE_PERSONAL = 1;
-    // 24 hours absolute, 1 hour idle; renewing is one passkey tap.
+    // 24 hours absolute, 1 hour idle; renewing is one tap with the session's own key.
     SESSION_PROFILE_ENTERPRISE = 2;
   }
   // Who sees people's names.

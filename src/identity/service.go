@@ -36,8 +36,9 @@ const (
 	nonceLen = 32
 	// codeLife is how long the one-time code of `ahto ui` holds.
 	codeLife = 5 * time.Minute
-	// profile is the session profile d1 serves.
-	profile = "personal"
+	// enterprise is the session profile of 24 h sessions that ask for a reauth after an
+	// hour idle. Any other profile a policy entry names is personal.
+	enterprise = "enterprise"
 )
 
 // Lease is what identity reads of the authority lease.
@@ -85,7 +86,8 @@ func New(dir string, log *p2p.LogV2, lease Lease) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.sessions, err = openStore(root, s.now(), s.idle()); err != nil {
+	idle, life := s.limits()
+	if s.sessions, err = openStore(root, s.now(), idle, life); err != nil {
 		_ = root.Close()
 		return nil, err
 	}
@@ -104,12 +106,20 @@ func (s *Service) Close() error {
 // on reports whether identity runs here.
 func (s *Service) on() bool { return s.log != nil }
 
-// idle is the personal profile's idle limit: the log's, else 30 days.
-func (s *Service) idle() time.Duration {
-	if v, ok := s.log.Snapshot().Idle(profile); ok && v > 0 {
-		return time.Duration(v) * time.Second
+// limits are the network's session profile's: the idle limit, the log's where it sets one,
+// and the life from sign-in, 0 for none. Personal is 30 days idle and no life; enterprise
+// is an hour idle and a day.
+func (s *Service) limits() (idle, life time.Duration) {
+	snap := s.log.Snapshot()
+	p := snap.Profile()
+	idle = personalIdle
+	if p == enterprise {
+		idle, life = enterpriseIdle, enterpriseLife
 	}
-	return personalIdle
+	if v, ok := snap.Idle(p); ok && v > 0 {
+		idle = time.Duration(v) * time.Second
+	}
+	return idle, life
 }
 
 // fingerprint is the network's: the hash of its genesis entry, in hex.
@@ -150,13 +160,14 @@ func md(ctx context.Context, key string) string {
 	return ""
 }
 
-// current is the caller's live session, nil for none.
-func (s *Service) current(ctx context.Context) *session {
+// current is the caller's session, nil for none, and whether it is stale (needs a reauth).
+func (s *Service) current(ctx context.Context) (*session, bool) {
 	id, ok := parseID(md(ctx, protocol.MDSession))
 	if !ok {
-		return nil
+		return nil, false
 	}
-	return s.sessions.get(id, s.now(), s.idle())
+	idle, life := s.limits()
+	return s.sessions.get(id, s.now(), idle, life)
 }
 
 // parseID is a session id from its hex.
@@ -189,7 +200,8 @@ func (s *Service) CreateSignInChallenge(ctx context.Context, _ *identityv1.Creat
 var errOff = status.Error(codes.FailedPrecondition, "identity is off on this node")
 
 // VerifySignIn signs a person in with a device key's signature over a challenge. With a
-// session present it signs in only that session's own person.
+// session present it is a reauth that keeps the session: by that session's own person, and
+// for a stale one by the session's own key.
 func (s *Service) VerifySignIn(ctx context.Context, req *identityv1.VerifySignInRequest) (*identityv1.VerifySignInResponse, error) {
 	if !s.on() {
 		return nil, errOff
@@ -210,9 +222,12 @@ func (s *Service) VerifySignIn(ctx context.Context, req *identityv1.VerifySignIn
 	if err != nil {
 		return nil, err
 	}
-	cur := s.current(ctx)
-	if cur != nil && cur.person != g.Person {
+	cur, stale := s.current(ctx)
+	switch {
+	case cur != nil && cur.person != g.Person:
 		return nil, status.Error(codes.PermissionDenied, "this session belongs to another person; sign out first")
+	case stale && !bytes.Equal(key, cur.cred):
+		return nil, status.Error(codes.PermissionDenied, "an idle session is kept only by the key that signed it in")
 	}
 	if err := s.spend(req.GetNonce(), now); err != nil {
 		return nil, err
@@ -221,6 +236,8 @@ func (s *Service) VerifySignIn(ctx context.Context, req *identityv1.VerifySignIn
 		if cur, err = s.open(ctx, g.Person, key, now); err != nil {
 			return nil, err
 		}
+	} else {
+		s.sessions.touch(cur, now, 0)
 	}
 	return &identityv1.VerifySignInResponse{
 		Session: s.sessionPB(cur, true), Person: &identityv1.Person{Id: g.Person},
@@ -295,7 +312,7 @@ func (s *Service) redeem(ctx context.Context, code string) (*identityv1.VerifySi
 	if s.Owner == nil {
 		return nil, errNoCode
 	}
-	if s.current(ctx) != nil {
+	if cur, _ := s.current(ctx); cur != nil {
 		return nil, status.Error(codes.PermissionDenied, "a one-time code does not reauthenticate a session")
 	}
 	now := s.now()
@@ -353,14 +370,20 @@ func (s *Service) open(ctx context.Context, person string, cred []byte, now time
 	return n, nil
 }
 
-// sessionPB is a session as the API shows it; the personal profile has no absolute end.
+// sessionPB is a session as the API shows it, under the network's profile: the personal
+// one has no absolute end.
 func (s *Service) sessionPB(n *session, current bool) *identityv1.Session {
-	used := time.Unix(n.used.Load(), 0)
-	return &identityv1.Session{
+	idle, life := s.limits()
+	used, created := time.Unix(n.used.Load(), 0), time.Unix(n.created, 0)
+	pb := &identityv1.Session{
 		Id: hex.EncodeToString(n.id[:]), PersonId: n.person, CredentialId: hex.EncodeToString(n.cred),
-		CreatedAt: timestamppb.New(time.Unix(n.created, 0)), LastUsedAt: timestamppb.New(used),
-		IdleExpiresAt: timestamppb.New(used.Add(s.idle())), Current: current, Client: n.client,
+		CreatedAt: timestamppb.New(created), LastUsedAt: timestamppb.New(used),
+		IdleExpiresAt: timestamppb.New(used.Add(idle)), Current: current, Client: n.client,
 	}
+	if life > 0 {
+		pb.ExpiresAt, pb.NeedsReauth = timestamppb.New(created.Add(life)), idleAt(n, s.now(), idle)
+	}
+	return pb
 }
 
 // GetAuthorityStatus is the authority as this node sees it.

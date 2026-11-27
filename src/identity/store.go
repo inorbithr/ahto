@@ -21,8 +21,12 @@ const (
 	sessionFile = "sessions.json"
 	// personalIdle is the personal profile's idle limit where the log sets none.
 	personalIdle = 30 * 24 * time.Hour
+	// enterpriseIdle and enterpriseLife are the enterprise profile's limits (NIST AAL2):
+	// an hour idle asks for a reauth, a day from sign-in ends the session.
+	enterpriseIdle = time.Hour
+	enterpriseLife = 24 * time.Hour
 	// touchEvery is how often a session's last use is moved and written: at most once a
-	// day, so a busy session costs no write per call.
+	// day, or a twelfth of a shorter idle limit, so a busy session costs no write per call.
 	touchEvery = 24 * time.Hour
 )
 
@@ -34,7 +38,7 @@ type session struct {
 	cred    []byte // the tagged credential key
 	client  string
 	created int64
-	used    atomic.Int64 // unix seconds, moved at most once a day
+	used    atomic.Int64 // unix seconds, moved at most every touchEvery
 }
 
 // sessionJSON is a session as the file holds it.
@@ -55,8 +59,8 @@ type store struct {
 	all  atomic.Pointer[map[[32]byte]*session]
 }
 
-// openStore reads the sessions in root, leaving out those idle past idle.
-func openStore(root *os.Root, now time.Time, idle time.Duration) (*store, error) {
+// openStore reads the sessions in root, leaving out those over the limits idle and life.
+func openStore(root *os.Root, now time.Time, idle, life time.Duration) (*store, error) {
 	st := &store{root: root}
 	all := map[[32]byte]*session{}
 	b, err := root.ReadFile(sessionFile)
@@ -78,7 +82,7 @@ func openStore(root *os.Root, now time.Time, idle time.Duration) (*store, error)
 				return nil, errors.New("identity: a malformed session in " + sessionFile)
 			}
 			s.id, s.cred = [32]byte(id), cred
-			if !idleAt(s, now, idle) {
+			if !over(s, now, idle, life) {
 				all[s.id] = s
 			}
 		}
@@ -92,25 +96,45 @@ func idleAt(s *session, now time.Time, idle time.Duration) bool {
 	return now.Unix()-s.used.Load() >= int64(idle/time.Second)
 }
 
-// get is the live session id names, nil for none. It ends a session idle past idle and
-// moves the last use of one unused for a day: the only writes, both rare.
-func (st *store) get(id [32]byte, now time.Time, idle time.Duration) *session {
+// over reports whether s has ended at now. A profile with a life (enterprise) ends a
+// session that long after sign-in, and only stales it when idle; one without (personal)
+// ends it idle.
+func over(s *session, now time.Time, idle, life time.Duration) bool {
+	if life > 0 {
+		return now.Unix()-s.created >= int64(life/time.Second)
+	}
+	return idleAt(s, now, idle)
+}
+
+// get is the session id names, nil for none, and whether it is stale: idle past idle
+// under a profile with a life, kept for a reauth by its own key. It ends a session over
+// its limits and moves the last use of a live one: the only writes, both rare.
+func (st *store) get(id [32]byte, now time.Time, idle, life time.Duration) (*session, bool) {
 	s := (*st.all.Load())[id]
 	switch {
 	case s == nil:
-		return nil
-	case idleAt(s, now, idle):
+		return nil, false
+	case over(s, now, idle, life):
 		_, _ = st.end(id)
-		return nil
-	case now.Unix()-s.used.Load() >= int64(touchEvery/time.Second):
-		st.mu.Lock()
-		if now.Unix()-s.used.Load() >= int64(touchEvery/time.Second) {
-			s.used.Store(now.Unix())
-			_ = st.saveLocked(*st.all.Load())
-		}
-		st.mu.Unlock()
+		return nil, false
+	case idleAt(s, now, idle):
+		return s, true
 	}
-	return s
+	st.touch(s, now, min(touchEvery, idle/12))
+	return s, false
+}
+
+// touch moves the last use of s to now and writes it, when it is at least every old.
+func (st *store) touch(s *session, now time.Time, every time.Duration) {
+	if now.Unix()-s.used.Load() < int64(every/time.Second) {
+		return
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if now.Unix()-s.used.Load() >= int64(every/time.Second) {
+		s.used.Store(now.Unix())
+		_ = st.saveLocked(*st.all.Load())
+	}
 }
 
 // add keeps s.

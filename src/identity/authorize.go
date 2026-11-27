@@ -24,6 +24,7 @@ var (
 	errLease  = status.Error(codes.Unavailable, "the network authority is not reachable; remote calls wait for its lease")
 	errDenied = status.Error(codes.PermissionDenied, "no grant of yours allows this call")
 	errLocal  = status.Error(codes.PermissionDenied, "the one-time code works over loopback only")
+	errReauth = status.Error(codes.Unauthenticated, "the session is idle past its limit: reauthenticate with its key")
 )
 
 // Authorize is the gateway's default-deny check (protocol.Options.Authorize): the person a
@@ -46,8 +47,10 @@ func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		return "", nil
 	}
 	var cur *session
+	stale := false
 	if c != nil && c.HasSession {
-		cur = s.sessions.get(c.Session, s.now(), s.idle())
+		idle, life := s.limits()
+		cur, stale = s.sessions.get(c.Session, s.now(), idle, life)
 	}
 	if cur == nil {
 		if s.Public && !own && protocol.ReadOnly(rpc) {
@@ -62,6 +65,9 @@ func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	}
 	if own && (m.Name() == "GetSession" || m.Name() == "SignOut") {
 		return g.Person, nil
+	}
+	if stale {
+		return "", errReauth
 	}
 	roles := g.Roles
 	if len(g.Scoped) > 0 {

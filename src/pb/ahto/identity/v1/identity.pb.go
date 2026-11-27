@@ -419,7 +419,7 @@ const (
 	NetworkPolicy_SESSION_PROFILE_UNSPECIFIED NetworkPolicy_SessionProfile = 0
 	// 30 days idle, no absolute limit. The default.
 	NetworkPolicy_SESSION_PROFILE_PERSONAL NetworkPolicy_SessionProfile = 1
-	// 24 hours absolute, 1 hour idle; renewing is one passkey tap.
+	// 24 hours absolute, 1 hour idle; renewing is one tap with the session's own key.
 	NetworkPolicy_SESSION_PROFILE_ENTERPRISE NetworkPolicy_SessionProfile = 2
 )
 
@@ -924,7 +924,8 @@ type isVerifySignInRequest_Proof interface {
 
 type VerifySignInRequest_Key struct {
 	// With a session cookie present this must be a credential of that session's own
-	// person (reauthentication); any other is refused.
+	// person (reauthentication); any other is refused. A session idle past the
+	// enterprise limit takes only the very key it was signed in with.
 	Key *KeySignature `protobuf:"bytes,2,opt,name=key,proto3,oneof"`
 }
 
@@ -1247,12 +1248,14 @@ type Session struct {
 	CredentialId string                 `protobuf:"bytes,3,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
 	CreatedAt    *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	LastUsedAt   *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=last_used_at,json=lastUsedAt,proto3" json:"last_used_at,omitempty"`
-	// When it ends without use (idle limit).
+	// When it ends without use (idle limit). Under the enterprise profile it does not end
+	// then: it needs a reauthentication (needs_reauth).
 	IdleExpiresAt *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=idle_expires_at,json=idleExpiresAt,proto3" json:"idle_expires_at,omitempty"`
 	// When it ends regardless of use. Empty under the personal profile.
 	ExpiresAt *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
-	// The idle limit passed: one tap with a credential of this session's own person,
-	// through VerifySignIn, keeps this session.
+	// The idle limit passed under the enterprise profile: every call but GetSession and
+	// SignOut is refused until the key this session was signed in with signs in again on
+	// it, through VerifySignIn, which keeps this session.
 	NeedsReauth bool `protobuf:"varint,8,opt,name=needs_reauth,json=needsReauth,proto3" json:"needs_reauth,omitempty"`
 	// Whether this is the caller's own session.
 	Current bool `protobuf:"varint,9,opt,name=current,proto3" json:"current,omitempty"`
