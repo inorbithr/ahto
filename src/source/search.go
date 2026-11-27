@@ -262,7 +262,7 @@ func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head 
 		p.total = total
 		for i, h := range hits {
 			add(h.Rank, int64(i), &sourcev1.SearchHit{Hit: &sourcev1.SearchHit_Person{Person: &sourcev1.PersonHit{
-				Name: hidden(h.Name, hide), Commits: h.Commits, LastTime: unixTime(h.LastTS), Profile: profileOf(h.Name, h.Noreply)}}})
+				Name: hidden(h.Name, hide), Commits: h.Commits, LastTime: unixTime(h.LastTS), Profile: profileOf(h.Name, h.Noreply, h.Account)}}})
 		}
 	case sourcev1.SearchKind_SEARCH_KIND_CODE:
 		lines, more, short, err := s.grep(ctx, st, r, head, words)

@@ -18,6 +18,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/inorbithr/ahto/src/crawl"
+	"github.com/inorbithr/ahto/src/forge"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/parse"
 	"github.com/inorbithr/ahto/src/query"
@@ -51,6 +52,16 @@ func Refresh(ctx context.Context, l *lake.Lake, o RefreshOptions, logger zerolog
 	report(crawl.Progress{Stage: crawl.StageDerive, Detail: "read models"})
 	if _, err := query.Derive(ctx, l); err != nil {
 		logger.Warn().Err(err).Msg("crawl: deriving the read models failed; run ahto storage derive")
+	}
+	if f := (&forge.Client{}); f.HasToken() {
+		report(crawl.Progress{Stage: crawl.StageDerive, Detail: "GitHub logins"})
+		res, err := query.ResolveLogins(ctx, l, f.CommitLogins)
+		if err != nil {
+			logger.Warn().Err(err).Msg("crawl: asking GitHub for the authors' logins failed; run ahto storage logins")
+		}
+		for _, r := range res {
+			logger.Info().Str("repo", r.Repo).Int("asked", r.Asked).Int("linked", r.Linked).Int("unlinked", r.Unlinked).Msg("crawl: resolved the authors' GitHub logins")
+		}
 	}
 	if !l.Settings().Parse.Enabled || o.NoParse {
 		return

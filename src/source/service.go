@@ -53,9 +53,13 @@ func (s *Server) GetTree(ctx context.Context, req *sourcev1.GetTreeRequest) (*so
 		if err != nil {
 			return nil, err
 		}
+		lg, err := r.Logins(ctx)
+		if err != nil {
+			return nil, err
+		}
 		out := &sourcev1.GetTreeResponse{Commit: string(commit), Path: o.Path, Tree: o.OID, Entries: make([]*sourcev1.TreeEntry, 0, len(entries))}
 		for _, e := range entries {
-			out.Entries = append(out.Entries, treeEntry(e, s.public.Load()))
+			out.Entries = append(out.Entries, treeEntry(e, s.public.Load(), lg))
 		}
 		return out, nil
 	})
@@ -94,8 +98,12 @@ func (s *Server) file(ctx context.Context, req *sourcev1.GetFileRequest) (*sourc
 		if err != nil {
 			return nil, err
 		}
+		lg, err := r.Logins(ctx)
+		if err != nil {
+			return nil, err
+		}
 		hide := s.public.Load()
-		out := &sourcev1.GetFileResponse{Commit: string(commit), Entry: treeEntry(f.Entry, hide)}
+		out := &sourcev1.GetFileResponse{Commit: string(commit), Entry: treeEntry(f.Entry, hide, lg)}
 		out.Owners = owners(f.Owners, hide)
 		for _, c := range f.CoChanges {
 			out.CoChanges = append(out.CoChanges, &sourcev1.CoChange{Path: c.Path, Commits: c.Commits})
@@ -146,9 +154,13 @@ func (s *Server) ListHistory(ctx context.Context, req *sourcev1.ListHistoryReque
 		if next != "" {
 			next = encodeToken(tokenCommit, next)
 		}
+		lg, err := r.Logins(ctx)
+		if err != nil {
+			return nil, err
+		}
 		out := &sourcev1.ListHistoryResponse{NextPageToken: next, Commits: make([]*sourcev1.CommitSummary, 0, len(commits))}
 		for i := range commits {
-			out.Commits = append(out.Commits, commitSummary(&commits[i], s.public.Load()))
+			out.Commits = append(out.Commits, commitSummary(&commits[i], s.public.Load(), lg))
 		}
 		return out, nil
 	})
@@ -330,13 +342,13 @@ func cached[T proto.Message](ctx context.Context, s *Server, method, repo string
 	return out, nil
 }
 
-func treeEntry(e query.Entry, hide bool) *sourcev1.TreeEntry {
+func treeEntry(e query.Entry, hide bool, lg query.Logins) *sourcev1.TreeEntry {
 	out := &sourcev1.TreeEntry{Name: e.Name, Path: e.Path, Kind: e.Kind, Mode: e.Mode, Oid: e.OID,
 		Size: e.Size, Lines: e.Lines, Binary: e.Binary, Language: deref(e.Language),
 		Vendored: e.Vendored, Generated: e.Generated, Test: e.Test, Documentation: e.Documentation,
 		SymlinkTarget: deref(e.SymlinkTarget), Commits: e.Commits, Authors: e.Authors, Role: e.Role()}
 	if e.Last != nil {
-		out.LastChange = commitSummary(e.Last, hide)
+		out.LastChange = commitSummary(e.Last, hide, lg)
 	}
 	return out
 }
@@ -346,8 +358,9 @@ func treeEntry(e query.Entry, hide bool) *sourcev1.TreeEntry {
 // each address replaced by query.HiddenEmail (study 0007, 2026-11-24): some authors put
 // their address in the name field, and git keeps it (2026-11-25).
 
-func commitSummary(c *query.CommitSummary, hide bool) *sourcev1.CommitSummary {
-	out := &sourcev1.CommitSummary{Commit: c.Commit, Author: hidden(deref(c.Author), hide), Subject: hidden(deref(c.Subject), hide), Profile: profileOf(deref(c.Author), deref(c.AuthorEmail))}
+func commitSummary(c *query.CommitSummary, hide bool, lg query.Logins) *sourcev1.CommitSummary {
+	out := &sourcev1.CommitSummary{Commit: c.Commit, Author: hidden(deref(c.Author), hide), Subject: hidden(deref(c.Subject), hide),
+		Profile: profileOf(deref(c.Author), deref(c.AuthorEmail), lg.Of(deref(c.AuthorEmail)))}
 	if c.AuthorTS != nil {
 		out.AuthorTime = timestamppb.New(time.Unix(*c.AuthorTS, 0))
 	}

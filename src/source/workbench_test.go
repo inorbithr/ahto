@@ -500,8 +500,64 @@ func TestListAuthorsBlankIdent(t *testing.T) {
 	for _, a := range got.GetAuthors() {
 		rows = append(rows, fmt.Sprintf("%s|%s|%d", a.GetName(), a.GetEmail(), a.GetCommits()))
 	}
-	// The last commit has neither a name nor an email: it stays one nameless author.
-	if want := []string{"Ann|ann@example.com|3", "Bo||1", "Cy||1", "||1"}; !slices.Equal(rows, want) {
+	// The last commit has neither a name nor an email: it is named for its committer.
+	if want := []string{"Ann|ann@example.com|3", "Bo||1", "Cy||1", "committed by c||1"}; !slices.Equal(rows, want) {
+		t.Errorf("ListAuthors:\n%q\nwant\n%q", rows, want)
+	}
+}
+
+// TestListAuthorsMailmapAndFallbacks proves ListAuthors folds the identities the .mailmap
+// at HEAD names into one person, as git shortlog does, and that an author with no name
+// gets one from the commit: the first Signed-off-by trailer, then the local part of a
+// role address (php-src's changelog@, which is then a bot), then the committer.
+func TestListAuthorsMailmapAndFallbacks(t *testing.T) {
+	w := gittest.Init(t)
+	const ts = "1767323045 +0000" // gittest's GIT_AUTHOR_DATE
+	n := 0
+	write := func() {
+		n++
+		if err := os.WriteFile(filepath.Join(w, "a.txt"), fmt.Appendf(nil, "change %d\n", n), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gittest.Git(t, w, "add", "a.txt")
+	}
+	write()
+	gittest.Git(t, w, "commit", "-q", "-m", "ann", "--author", "Ann <ann@example.com>")
+	write()
+	gittest.Git(t, w, "commit", "-q", "-m", "old ann", "--author", "A. Old <ann.old@example.com>")
+	if err := os.WriteFile(filepath.Join(w, ".mailmap"), []byte("Ann <ann@example.com> <ann.old@example.com>\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, w, "add", ".mailmap")
+	for _, c := range []struct{ author, committer, message string }{
+		{" <dee@example.com>", "c <c@example.com>", "fix\n\nSigned-off-by: Dee Proper <dee@example.com>\n"},
+		{" <changelog@example.org>", " <>", "news\n"},
+		{" <>", "Cy <cy@example.com>", "raw\n"},
+	} {
+		write()
+		raw := fmt.Sprintf("tree %s\nparent %s\nauthor %s %s\ncommitter %s %s\n\n%s",
+			gittest.Git(t, w, "write-tree"), gittest.Git(t, w, "rev-parse", "HEAD"), c.author, ts, c.committer, ts, c.message)
+		p := filepath.Join(t.TempDir(), "commit")
+		if err := os.WriteFile(p, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gittest.Git(t, w, "update-ref", "HEAD", gittest.Git(t, w, "hash-object", "-t", "commit", "-w", "--literally", p))
+	}
+	gittest.Git(t, w, "tag", "v1") // the crawl fetches the tags too
+	f := serveLake(t, w, false)
+	var got sourcev1.ListAuthorsResponse
+	f.rest(t, "/v1/source/authors", url.Values{"commit": {gittest.Git(t, w, "rev-parse", "HEAD")}}, &got)
+	var rows []string
+	for _, a := range got.GetAuthors() {
+		rows = append(rows, fmt.Sprintf("%s|%s|%d|%s|bot=%v", a.GetName(), a.GetEmail(), a.GetCommits(), a.GetNameSource(), a.GetProfile().GetBot()))
+	}
+	want := []string{
+		"Ann|ann@example.com|2|NAME_SOURCE_MAILMAP|bot=false",
+		"Dee Proper|dee@example.com|1|NAME_SOURCE_SIGNED_OFF_BY|bot=false",
+		"changelog|changelog@example.org|1|NAME_SOURCE_EMAIL|bot=true",
+		"committed by Cy||1|NAME_SOURCE_COMMITTER|bot=false",
+	}
+	if !slices.Equal(rows, want) {
 		t.Errorf("ListAuthors:\n%q\nwant\n%q", rows, want)
 	}
 }

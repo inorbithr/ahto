@@ -48,6 +48,7 @@ var sortKeys = map[string]string{
 	lake.TableBlobContents:  "blob_oid",
 	lake.TableTreeFiles:     "tree_oid, path, path_raw",
 	lake.TablePathChanges:   "path, path_raw, commit_oid",
+	lake.TableAuthorLogins:  "repo_id, author_email",
 }
 
 // readModelRowGroup is the most rows in one row group of a read model. The calls read a
@@ -349,6 +350,7 @@ var gcKeep = map[string]string{
 	lake.TableCrawlRuns:     "t.repo_id NOT IN (SELECT repo_id FROM gone)",
 	lake.TableRefUpdates:    "t.repo_id NOT IN (SELECT repo_id FROM gone)",
 	lake.TableRepoCommits:   "t.repo_id NOT IN (SELECT repo_id FROM gone)",
+	lake.TableAuthorLogins:  "t.repo_id NOT IN (SELECT repo_id FROM gone)",
 	lake.TableSnapshots:     "t.snapshot_id NOT IN (SELECT oid FROM drop_snapshots)",
 	lake.TableRefs:          "t.snapshot_id NOT IN (SELECT oid FROM drop_snapshots)",
 	lake.TableCommits:       "t.commit_oid NOT IN (SELECT oid FROM drop_commits)",

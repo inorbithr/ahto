@@ -155,6 +155,10 @@ func (s *Server) GetBlame(ctx context.Context, req *sourcev1.GetBlameRequest) (*
 			s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: git blame failed")
 			return nil, status.Errorf(codes.Internal, "git blame of %s at %s failed on the mirror", o.Path, commit)
 		}
+		lg, err := r.Logins(ctx)
+		if err != nil {
+			return nil, err
+		}
 		hide := s.public.Load()
 		out := &sourcev1.GetBlameResponse{Hunks: make([]*sourcev1.BlameHunk, 0, len(b.Hunks)), Commits: make([]*sourcev1.BlameCommit, 0, len(b.Commits))}
 		for _, h := range b.Hunks {
@@ -164,7 +168,7 @@ func (s *Server) GetBlame(ctx context.Context, req *sourcev1.GetBlameRequest) (*
 		for _, c := range b.Commits {
 			out.Commits = append(out.Commits, &sourcev1.BlameCommit{Commit: string(c.OID), Author: hidden(c.Author, hide), Email: email(c.AuthorEmail, hide),
 				AuthorTime: timestamppb.New(time.Unix(c.AuthorTime, 0)), Subject: hidden(c.Summary, hide), Boundary: c.Boundary,
-				Previous: string(c.Previous), PreviousPath: c.PreviousPath, Profile: profileOf(c.Author, c.AuthorEmail)})
+				Previous: string(c.Previous), PreviousPath: c.PreviousPath, Profile: profileOf(c.Author, c.AuthorEmail, lg.Of(c.AuthorEmail))})
 		}
 		return out, nil
 	})
@@ -322,10 +326,26 @@ func (s *Server) queryError(ctx context.Context, err error) error {
 func owners(in []query.Owner, hide bool) []*sourcev1.Owner {
 	out := make([]*sourcev1.Owner, 0, len(in))
 	for _, o := range in {
+		p := profileOf(deref(o.Name), deref(o.Email), o.Account)
+		if o.NameFrom == query.NameEmail { // a role address stands in for the name: a robot, not a person
+			if p == nil {
+				p = &sourcev1.Profile{}
+			}
+			p.Bot = true
+		}
 		out = append(out, &sourcev1.Owner{Name: hidden(deref(o.Name), hide), Email: email(deref(o.Email), hide), Commits: o.Commits,
-			FirstTime: unixTime(o.First), LastTime: unixTime(o.Last), Profile: profileOf(deref(o.Name), deref(o.Email))})
+			FirstTime: unixTime(o.First), LastTime: unixTime(o.Last), Profile: p, NameSource: nameSources[o.NameFrom]})
 	}
 	return out
+}
+
+// nameSources is the NameSource of each query.Owner NameFrom.
+var nameSources = map[string]sourcev1.NameSource{
+	query.NameMailmap:     sourcev1.NameSource_NAME_SOURCE_MAILMAP,
+	query.NameSignedOffBy: sourcev1.NameSource_NAME_SOURCE_SIGNED_OFF_BY,
+	query.NameEmail:       sourcev1.NameSource_NAME_SOURCE_EMAIL,
+	query.NameCommitter:   sourcev1.NameSource_NAME_SOURCE_COMMITTER,
+	query.NameUnknown:     sourcev1.NameSource_NAME_SOURCE_UNKNOWN,
 }
 
 // email is an author's email address, empty when hide is set.

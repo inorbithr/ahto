@@ -15,7 +15,7 @@ and your coding agents who changed what, and where the risk is.
 `No account` · `No hosted service` · `Nothing uploaded` · `Parquet on your disk` · `DuckDB inside`
 
 **[Try the live demo](https://demo.ahto.dev)**: Linux, Go, Rust, PHP and Node, 2.19 billion
-rows in 34 tables. More at [ahto.dev](https://ahto.dev).
+rows in 35 tables. More at [ahto.dev](https://ahto.dev).
 
 <!-- private:start -->
 <picture>

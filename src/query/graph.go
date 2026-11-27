@@ -143,7 +143,22 @@ WHERE c.commit_oid IN (SELECT commit_oid FROM repo_commits WHERE repo_id = ?)` +
 WHERE c.commit_oid IN (SELECT commit_oid FROM changes WHERE ` + cond + `)` + in
 		args = append(condArgs, inArgs...)
 	}
+	mm, err := r.mailmap(ctx)
+	if err != nil {
+		return nil, err
+	}
+	lg, err := r.Logins(ctx)
+	if err != nil {
+		return nil, err
+	}
 	by := map[string]*Owner{}
+	sample := map[string]string{} // a commit of each author with no name yet, for nameless
+	type person struct {
+		name, email string
+		ok          bool
+		acct        Account
+	}
+	mapped := map[[2]string]person{} // mm.Map and the account of each name and email, once
 	seen := make([]uint64, len(s.bits))
 	err = r.e.Each(ctx, q, args, func(row []any) error {
 		id, ok := g.ids[row[0].(string)]
@@ -152,6 +167,17 @@ WHERE c.commit_oid IN (SELECT commit_oid FROM changes WHERE ` + cond + `)` + in
 		}
 		seen[id>>6] |= 1 << (id & 63)
 		name, email := nonBlank(text(row[2])), nonBlank(text(row[3]))
+		from := ""
+		k := [2]string{deref(name), deref(email)}
+		m, done := mapped[k]
+		if !done {
+			m.name, m.email, m.ok = mm.Map(k[0], k[1])
+			m.acct = lg.Of(k[1]) // the email the commit carries, which GitHub was asked about
+			mapped[k] = m
+		}
+		if m.ok {
+			name, email, from = nonBlank(&m.name), nonBlank(&m.email), NameMailmap
+		}
 		key := "e" // one email, or one name when the email is empty
 		switch {
 		case email != nil:
@@ -169,14 +195,28 @@ WHERE c.commit_oid IN (SELECT commit_oid FROM changes WHERE ` + cond + `)` + in
 		a.Commits++
 		*a.First, *a.Last = min(*a.First, ts), max(*a.Last, ts)
 		a.Name, a.Email = minText(a.Name, name), minText(a.Email, email)
+		if from != "" {
+			a.NameFrom = from
+		}
+		a.Account.add(m.acct)
+		if a.Name == nil && sample[key] == "" {
+			sample[key] = row[0].(string)
+		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	out := make([]Owner, 0, len(by))
-	for _, a := range by {
+	fill := map[int]string{}
+	for key, a := range by {
+		if a.Name == nil {
+			fill[len(out)] = sample[key]
+		}
 		out = append(out, *a)
+	}
+	if err := r.nameless(ctx, out, fill); err != nil {
+		return nil, err
 	}
 	slices.SortFunc(out, func(a, b Owner) int {
 		return cmp.Or(cmp.Compare(b.Commits, a.Commits), cmpText(a.Name, b.Name), cmpText(a.Email, b.Email))

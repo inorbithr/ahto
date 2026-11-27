@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // The forges whose noreply addresses name the account (ahto-ui, 2026-11-25).
@@ -19,10 +20,12 @@ var forges = []struct{ host, forge, url, sep string }{
 var bots = []string{"bors", "dependabot", "github-actions"}
 
 // profileOf is the forge account behind an author: the login a GitHub or GitLab noreply
-// address names, and whether the author is a bot (a login or name that ends in "[bot]" or
-// is a known bot). nil when neither is known: a login is never guessed from a name, and the
-// address itself never leaves the gateway.
-func profileOf(name, email string) *sourcev1.Profile {
+// address names, else the GitHub login a asks GitHub linked the email to (author_logins),
+// and whether the author is a bot (a login or name that ends in "[bot]" or is a known
+// bot). Unlinked is set when GitHub was asked and links the email to no account. nil when
+// none is known: a login is never guessed from a name, and the address itself never leaves
+// the gateway. Every author the gateway sends goes through here.
+func profileOf(name, email string, a query.Account) *sourcev1.Profile {
 	out := &sourcev1.Profile{}
 	local, host, ok := strings.Cut(strings.ToLower(strings.TrimSpace(email)), "@")
 	for _, f := range forges {
@@ -42,8 +45,12 @@ func profileOf(name, email string) *sourcev1.Profile {
 			}
 		}
 	}
-	out.Bot = isBot(out.Login) || isBot(strings.ToLower(strings.TrimSpace(name)))
-	if out.Login == "" && !out.Bot {
+	if out.Login == "" && a.Login != "" {
+		out.Forge, out.Login, out.Url = "github", a.Login, "https://github.com/"+a.Login
+	}
+	out.Unlinked = out.Login == "" && a.Unlinked
+	out.Bot = isBot(strings.ToLower(out.Login)) || isBot(strings.ToLower(strings.TrimSpace(name)))
+	if out.Login == "" && !out.Bot && !out.Unlinked {
 		return nil
 	}
 	return out

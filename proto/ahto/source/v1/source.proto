@@ -718,8 +718,12 @@ message Profile {
   string login = 2;
   // The account's page, such as "https://github.com/octocat".
   string url = 3;
-  // Whether the account is a bot: a login ending in [bot], or a known bot.
+  // Whether the account is a bot: a login ending in [bot], a known bot, or a role address
+  // whose local part stands in for a missing name (NAME_SOURCE_EMAIL).
   bool bot = 4;
+  // Whether the forge was asked and no account is linked to the author's email: show
+  // "This author's email is not linked to a GitHub account". Login is then empty.
+  bool unlinked = 5;
 }
 
 // GetFileRequest is the input of GetFile.
@@ -771,6 +775,26 @@ message Owner {
   google.protobuf.Timestamp last_time = 5;
   // The author's account on the forge, when known.
   Profile profile = 6;
+  // Where name came from when it is not the name the commits carry. A client shows a
+  // name from SIGNED_OFF_BY, EMAIL, COMMITTER or UNKNOWN as derived, not as the author's own.
+  NameSource name_source = 7;
+}
+
+// NameSource is where an Owner's name came from. Name is never empty.
+enum NameSource {
+  // The name the commits carry.
+  NAME_SOURCE_UNSPECIFIED = 0;
+  // The proper name the repository's .mailmap at HEAD gives the commit's name or email.
+  NAME_SOURCE_MAILMAP = 1;
+  // The commits carry no author name: the first Signed-off-by trailer of one of them.
+  NAME_SOURCE_SIGNED_OFF_BY = 2;
+  // The commits carry no author name: the local part of a role or bot address, such as
+  // "changelog" (a person's address is never used this way).
+  NAME_SOURCE_EMAIL = 3;
+  // The commits carry no author name: "committed by <committer>".
+  NAME_SOURCE_COMMITTER = 4;
+  // The commits carry no author or committer name: "unknown author".
+  NAME_SOURCE_UNKNOWN = 5;
 }
 
 // CoChange is a file changed in the same commits as another.

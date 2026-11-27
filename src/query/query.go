@@ -29,6 +29,7 @@ import (
 // repoTables are the tables with a repo_id column; their views hide removed repositories.
 var repoTables = []string{
 	lake.TableRepositories, lake.TableRemotes, lake.TableCrawlRuns, lake.TableRefUpdates, lake.TableRepoCommits,
+	lake.TableAuthorLogins,
 }
 
 // Engine is an in-memory DuckDB with a view per lake table.
@@ -72,6 +73,7 @@ var latest = map[string]struct{ key, order string }{
 	lake.TableRepoCommits:  {"repo_id, commit_oid", ""},
 	lake.TableSubmodules:   {"gitmodules_blob_oid, name", ""},
 	lake.TableLanguages:    {"language", ""},
+	lake.TableAuthorLogins: {"repo_id, author_email", ""},
 }
 
 // macros are the table macros over the views (atlas/rfc/0004, Views). Their columns,

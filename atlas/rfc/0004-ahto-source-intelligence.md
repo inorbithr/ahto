@@ -815,7 +815,7 @@ lineage.
 | commit_oid | VARCHAR | key |
 | tree_oid | VARCHAR | |
 | parent_count | SMALLINT | |
-| author_name, author_email | VARCHAR | with `author_raw BLOB` (the whole ident line) when malformed or not UTF-8 |
+| author_name, author_email | VARCHAR | decoded to UTF-8 by the commit's `encoding` header, else as ISO-8859-1 (2026-11-27); `author_raw BLOB` keeps the whole ident line when it was decoded or is malformed |
 | author_ts, author_tz | BIGINT, SMALLINT | |
 | committer_name, committer_email, committer_raw | VARCHAR, VARCHAR, BLOB | as author |
 | committer_ts, committer_tz | BIGINT, SMALLINT | |
@@ -3360,3 +3360,102 @@ Proof:
 - `go test -race -count=1 -shuffle=on ./src/git/... ./src/parse/... ./src/crawl/... ./src/source/...`
   passes. golangci-lint on `src/git` reports 0 issues.
 - Deployed to the demo server at 490445f on 2026-11-26. The server parse was restarted there.
+
+## Author names and GitHub logins (built 2026-11-27)
+
+### Asked
+
+On 2026-11-27 the ahto-ui session reported that the authors list (ListAuthors) of the
+demo had blank names: 4 in torvalds/linux and 1 in php/php-src. It also showed a separate
+person for every email an author ever used, and a GitHub login only for noreply addresses
+(so the login of Niko Matsakis in rust-lang/rust was missing). The ask:
+
+1. Decode author lines that are not UTF-8 instead of dropping them, and backfill the lake.
+2. Support `.mailmap`, and give a name to an author line that has none.
+3. Resolve GitHub logins for authors whose email is not a noreply address, and mark the
+   authors GitHub links to no account.
+4. Bring the blank rows to 0 on all 5 demo repositories.
+
+### Found
+
+- The crawl kept an ident line that was not valid UTF-8 only as `author_raw` bytes, with
+  `author_name` and `author_email` NULL (`src/crawl/ingest.go`). Linux and php-src have
+  old commits in ISO-8859-1 with no `encoding` header.
+- Some commits really have a blank name: ` <dee@example.com>`, ` <>` (php-src's
+  `changelog@` commits, raw kernel imports). git shortlog shows these as blank too.
+- Nothing read `.mailmap`; people were grouped by the raw name and email.
+- GitHub's GraphQL API answers `object(oid:) { ... on Commit { author { user { login } } } }`
+  for up to 100 aliased commits in one query, and needs a token. The REST commit search
+  cannot do that in bulk. The login of an email is the same in every commit, so one sample
+  commit per distinct email is enough.
+
+### Decided
+
+- Decode with the commit's `encoding` header, else ISO-8859-1, which maps every byte to a
+  rune, so nothing is lost. `author_raw` stays, so the decoding can be redone.
+- `ahto storage repair` rewrites the commit and tag rows an older crawl kept raw. It is a
+  one-off backfill, not part of every crawl.
+- The `.mailmap` at the snapshot's head commit is applied when people are grouped, the way
+  git shortlog applies it; a later line overrides an earlier one.
+- A name that is still empty falls back, in order, to: the first `Signed-off-by` name; the
+  local part of the email for role or bot addresses only (`changelog@`, `noreply@`, then it
+  is a bot); "committed by <committer>"; "unknown author". `Owner.name_source` says which.
+  A name is never guessed from an ordinary email's local part.
+- Logins go in a new lake table, `author_logins` (repo_id, author_email, login,
+  commit_oid, resolved_at), not in `commits`: they are forge facts with a date, they change,
+  and a repository without a token must not differ in its base tables. login NULL means
+  GitHub was asked and links no account. Every email is asked once; a later crawl asks only
+  new emails.
+- Opt in by token only: the sync step and `ahto storage logins` run only when GH_TOKEN or
+  GITHUB_TOKEN is set. Without one nothing changes. It sends commit ids and the repository
+  name to GitHub, never an email, and keeps only the login.
+- The noreply login stays first; the GraphQL login fills in only when there is none.
+  `profileOf` (`src/source/profile.go`) is the one place every author the gateway sends
+  goes through: commits, trees, files, history, blame, owners, authors and search.
+- `Profile.unlinked` is set when GitHub was asked and links no account, so the UI can say
+  "This author's email is not linked to a GitHub account" instead of showing nothing.
+
+### Built
+
+- `src/git/encoding.go`, `src/crawl/ingest.go`: decoding by header or ISO-8859-1.
+- `src/query/repair.go`, `ahto storage repair` (`cli/storage.go`).
+- `src/git/mailmap.go` (ParseMailmap, Map, SignedOffBy); `src/query/people.go` (the name
+  fallbacks, role addresses, the mailmap read at the snapshot head) and `owners` in
+  `src/query/graph.go`.
+- `proto/ahto/source/v1/source.proto`: `Owner.name_source` (`NameSource` enum) and
+  `Profile.unlinked`.
+- `src/forge/graphql.go`: `Client.CommitLogins` (100 commits per query, `slices.Chunk`,
+  RATE_LIMITED is ErrRateLimited, a repository GitHub lacks is ErrNotFound, no token is
+  ErrNoToken, a non-GitHub name answers nothing) and `Client.HasToken`.
+- `src/lake/schema.go`: `author_logins`; `src/query/logins.go`: `ResolveLogins`
+  (the latest commit per trimmed lowercase email, noreply and already-asked emails left
+  out; answers kept when a later batch fails), `Repo.Logins` (read once per Repo) and
+  `Account`. `owners` and `SearchPeople` fold the account of every email of a person.
+- `ahto storage logins` and the step after Derive in `syncer.Refresh`, which logs a failure
+  and does not fail the crawl.
+
+### Proof
+
+- `TestIdentOfDecodesNonUTF8` (`src/crawl/encoding_test.go`), `TestRepairIdents`
+  (`src/query/repair_test.go`), `TestMailmap`, `TestSignedOffBy` (`src/git/mailmap_test.go`).
+- `TestListAuthorsBlankIdent`, `TestListAuthorsMailmapAndFallbacks`
+  (`src/source/workbench_test.go`).
+- `TestCommitLogins`, `TestCommitLoginsRateLimited` (`src/forge/graphql_test.go`): a fake
+  GraphQL server; a login, no account and an unknown commit told apart; 230 commits in 3
+  queries; no token; a missing repository; a rate limit keeps the first batch.
+- `TestListAuthorsGitHubLogins` (`src/source/logins_test.go`): a crawl, ResolveLogins
+  against a fake GraphQL server, then ListAuthors gives the login of a non-noreply author,
+  Unlinked for an author with no account, the noreply login unchanged, and a second run
+  asks nothing.
+- `TestProfileOf` covers the order of noreply login, account login, unlinked and bots.
+- `go test -race -count=1` of src/git, query, source, crawl, forge, syncer and cli passes;
+  `mise run ci` passes.
+
+### Not built, and limits
+
+- The author counts in SQL (`authorKey`) still group by the raw name and email; only the
+  people lists apply the mailmap. A person with two emails can still count twice in a
+  count-only query.
+- The UI's own `mergePeople` folds people by name a second time. ahto-ui owns it; with
+  the mailmap here it may no longer be needed.
+- GitLab and Gerrit logins: GitLab's noreply path works as before; nothing else.
