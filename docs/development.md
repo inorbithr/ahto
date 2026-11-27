@@ -22,6 +22,23 @@ build needs a C compiler. A target that is not this machine needs a C cross-comp
 without one the script stops with that hint. The `ahto` front binary uses the standard
 library only and builds without cgo.
 
+## Install from a release
+
+`scripts/get.sh` installs a release from `mise run release` for this user: it picks the
+binary for this machine, checks it against `SHA256SUMS`, puts it in `~/.local/bin` without
+sudo, then runs `ahto version` and `ahto doctor`. `--claude` also registers the gateway in
+Claude Code, as `mise run mcp:add` does. `--dry-run` says every step and changes nothing.
+
+```sh
+sh scripts/get.sh --dry-run --from dist --claude   # see what it would do
+sh scripts/get.sh --from dist                       # install from dist/
+sh scripts/get.sh --from <url>                      # install from a release on a web server
+sh scripts/get.sh --help                            # every option
+```
+
+The script runs the same when it is downloaded and piped to `sh -s -- --from <url>`.
+`scripts/install.sh` (`mise run install:global`) uses its install step for `dist/ahto`.
+
 Protos live in `proto/` (buf). To add a package, add a file under `proto/` and run
 `mise run proto`.
 
