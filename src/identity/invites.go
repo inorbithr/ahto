@@ -34,7 +34,7 @@ type Writer interface {
 	Add(key crypto.Signer, d p2p.Draft, timeout time.Duration) ([]byte, error)
 }
 
-var errInvite = status.Error(codes.Unauthenticated, "the invite is not valid: unknown, used or expired")
+var errInvite = status.Error(codes.Unauthenticated, "the invite is not valid: unknown, used, revoked or expired")
 
 // PossessionText is what a new device key signs to become a credential (RFC 0014), through
 // SHA-256: the tag, the network fingerprint, the nonce and the key as the log keeps it, its
@@ -126,15 +126,19 @@ func (s *Service) ListInvites(ctx context.Context, req *identityv1.ListInvitesRe
 	return resp, nil
 }
 
-// invitePB is an invite as the API shows it: active while it admits someone, expired once
-// it no longer does, used_by_person_id saying when that is because someone joined.
+// invitePB is an invite as the API shows it: active while it admits someone, revoked once
+// an admin closed it, expired once it no longer admits anyone otherwise,
+// used_by_person_id saying when that is because someone joined.
 func (s *Service) invitePB(inv p2p.Invite) *identityv1.Invite {
 	pb := &identityv1.Invite{
 		Id: hex.EncodeToString(inv.Hash[:]), Role: rolePB(inv.Roles), CreatedByPersonId: inv.By,
 		CreatedAt: timestamppb.New(time.Unix(inv.Created, 0)), ExpiresAt: timestamppb.New(time.Unix(inv.Expires, 0)),
 		State: identityv1.State_STATE_ACTIVE, UsedByPersonId: inv.UsedBy,
 	}
-	if inv.UsedBy != "" || s.now().Unix() >= inv.Expires {
+	switch {
+	case inv.Revoked:
+		pb.State = identityv1.State_STATE_REVOKED
+	case inv.UsedBy != "" || s.now().Unix() >= inv.Expires:
 		pb.State = identityv1.State_STATE_EXPIRED
 	}
 	return pb
@@ -173,7 +177,7 @@ func (s *Service) AcceptInvite(ctx context.Context, req *identityv1.AcceptInvite
 		return nil, errInvite
 	}
 	h := sha256.Sum256(token)
-	if inv, ok := s.log.Snapshot().Invite(h); !ok || inv.UsedBy != "" || now.Unix() >= inv.Expires {
+	if inv, ok := s.log.Snapshot().Invite(h); !ok || inv.UsedBy != "" || inv.Revoked || now.Unix() >= inv.Expires {
 		return nil, errInvite
 	}
 	if err := s.spend(req.GetNonce(), now); err != nil {
