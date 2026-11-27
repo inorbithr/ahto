@@ -83,8 +83,8 @@ func TestSnapshotCredential(t *testing.T) {
 // of them.
 func TestPasskeyBinding(t *testing.T) {
 	f, _, _ := admitted(t)
-	key := append([]byte{KeyEd25519}, make([]byte, 32)...)
-	other := append([]byte{KeyEd25519}, bytes.Repeat([]byte{7}, 32)...)
+	_, gpub := p2ptest.Guardians(2)
+	key, other := append([]byte{KeyEd25519}, gpub[:32]...), append([]byte{KeyEd25519}, gpub[32:]...)
 	id, aaguid := []byte("raw-id"), bytes.Repeat([]byte{0xaa}, 16)
 	for name, d := range map[string]Draft{
 		"a device key with an AAGUID": {F: [][]byte{[]byte("p1"), key, nil, aaguid}},
