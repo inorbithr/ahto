@@ -137,7 +137,12 @@ Four reports from the owner on 2026-11-27 (RFC 0018):
   - City Play at year scale steps one year about every 2 s (1972, 1988, 2008, 2009, 2010, 2011) with 0 history reads and no console errors.
   - Arrow `stats`: 0.51 s cold, 0.001 s warm. The full authors read: 0.54 s.
   - `npx tsc --noEmit` is clean and `npm test` passes 308 of 308.
-- **Not yet on the demo.** On 2026-11-27, after PR #39 merged, the demo's year activity for golang/go still had no `commit` field, so it runs the gateway from before PR #39 and the UI uses the fallback there. The linux numbers are to be measured once the ahto session deploys it.
+- **On the demo's gateway (2026-11-27, 23:55).** The ahto session deployed PR #39 to the demo. torvalds/linux's year activity now carries a `commit` on all 22 bars and takes 0.65 s. This UI on Vite :8095, against the demo's API, at 1280 px, dark:
+  - City year-bar clicks on linux (2010, 2016, 2022) land in 0.03–0.04 s with 0 history reads. Before: 3–4 s.
+  - City Play at year scale steps one year about every 2 s (2005, 2006, 2007) with 0 history reads and no console errors. The first frame takes about 8 s, because it waits for the stats at 2005, which nobody had read yet.
+  - Linux Arrow `stats` at a commit nobody had read: 2.3–3.4 s (first byte 2.0–2.8 s, 3–10 MB). Read again: 0.59–0.97 s, with the first byte at 0.27–0.29 s; the rest is download. Before: 3–4 s.
+  - Linux `authors` at a commit nobody had read: 0.77–1.59 s. Read again: 0.43–0.81 s. Before: 3–4 s.
+  - Left: a commit's first Arrow `stats` read still takes 2–3 s, because the engine builds the answer then. The demo's UI is the build from before this change until the ahto session deploys it.
 
 ## What it means
 

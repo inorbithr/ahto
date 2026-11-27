@@ -3625,7 +3625,11 @@ window read.
 - File view at 390 px: clicks land in 0.17–0.23 s.
 - City Play at year scale steps about every 2 s with 0 history reads and no console errors.
 - Arrow stats 0.51 s cold and 0.001 s warm. The full authors read 0.54 s.
-- The demo did not serve bucket commits yet on 2026-11-27. The linux numbers wait on its deploy.
+- On the demo's gateway, which runs PR #39 (Vite :8095 against the demo's API, torvalds/linux, 2026-11-27):
+  - City year-bar clicks land in 0.03–0.04 s with 0 history reads. Before: 3–4 s.
+  - Play steps every 2 s with 0 history reads. Its first frame takes about 8 s while the stats at the first commit load cold.
+  - Arrow stats take 2.3–3.4 s at a commit nobody had read and 0.59–0.97 s read again. Authors take 0.77–1.59 s and 0.43–0.81 s. Both were 3–4 s.
+  - A commit's first stats read is still 2–3 s on the engine's side.
 
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
@@ -4213,4 +4217,4 @@ move into Settings.
     - docs-api's `ParamField` and the new parameter field;
     - functions.tsx's `BUILD` line and the designer's build step.
 - 2026-11-27, chunk 74: the time bar reads only the picked bucket's history; a linux root bar click went from 198 s to 1.11 s (ADR 0013, Study 0022 sixth report).
-- 2026-11-27, chunk 75: a stop comes with its bucket (PR #39's bucket commits), so a bar click and a Play step read no history: 0.03–0.08 s on golang/go locally (Study 0022 seventh report).
+- 2026-11-27, chunk 75: a stop comes with its bucket (PR #39's bucket commits), so a bar click and a Play step read no history: 0.03–0.08 s on golang/go locally and 0.03–0.04 s on linux against the demo's API (Study 0022 seventh report).
