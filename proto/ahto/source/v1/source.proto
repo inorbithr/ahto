@@ -714,6 +714,11 @@ message CommitSummary {
   string subject = 4;
   // The author's account on the forge, when known.
   Profile profile = 5;
+  // When it was committed (the committer time): the time it landed on the line a
+  // history follows, so a history, newest first, is in this order. author_time can be
+  // much older, as on a reviewed change that waited before it landed. Set by
+  // ListHistory and StreamHistory; empty elsewhere and when the lake has no committer time.
+  google.protobuf.Timestamp commit_time = 6;
 }
 
 // Profile is a person's account on a forge, such as GitHub. It is known only from a
