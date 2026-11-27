@@ -9,12 +9,10 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"errors"
 	"os"
 	"sync"
 	"time"
 
-	"github.com/0x19/ahto/src/adapters"
 	"github.com/0x19/ahto/src/p2p"
 	"github.com/0x19/ahto/src/p2p/authority"
 	identityv1 "github.com/0x19/ahto/src/pb/ahto/identity/v1"
@@ -33,8 +31,6 @@ const (
 	nonceLife = 5 * time.Minute
 	// nonceLen is a challenge: 8 random bytes, the expiry, 16 bytes of HMAC.
 	nonceLen = 32
-	// secretFile holds the node's 32-byte key for challenges, written once.
-	secretFile = "signin.key"
 	// profile is the session profile d1 serves.
 	profile = "personal"
 )
@@ -56,7 +52,7 @@ type Service struct {
 	log      *p2p.LogV2
 	lease    Lease
 	root     *os.Root
-	secret   []byte
+	secret   [32]byte // the challenge key, new each boot, so a restart voids every challenge
 	sessions *store
 	now      func() time.Time
 
@@ -68,6 +64,7 @@ type Service struct {
 // disk.
 func New(dir string, log *p2p.LogV2, lease Lease) (*Service, error) {
 	s := &Service{log: log, lease: lease, now: time.Now, used: map[[nonceLen]byte]int64{}}
+	_, _ = rand.Read(s.secret[:])
 	if log == nil {
 		return s, nil
 	}
@@ -78,10 +75,7 @@ func New(dir string, log *p2p.LogV2, lease Lease) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.secret, err = loadSecret(root); err == nil {
-		s.sessions, err = openStore(root, s.now(), s.idle())
-	}
-	if err != nil {
+	if s.sessions, err = openStore(root, s.now(), s.idle()); err != nil {
 		_ = root.Close()
 		return nil, err
 	}
@@ -95,19 +89,6 @@ func (s *Service) Close() error {
 		return nil
 	}
 	return s.root.Close()
-}
-
-// loadSecret is the node's challenge key, made on first start.
-func loadSecret(root *os.Root) ([]byte, error) {
-	b := make([]byte, 32)
-	_, _ = rand.Read(b)
-	err := adapters.WriteOnce(root, secretFile, b)
-	if errors.Is(err, os.ErrExist) {
-		if b, err = root.ReadFile(secretFile); err == nil && len(b) != 32 {
-			err = errors.New("identity: " + secretFile + " is not 32 bytes")
-		}
-	}
-	return b, err
 }
 
 // on reports whether identity runs here.
@@ -142,7 +123,7 @@ func (s *Service) challenge(fp, origin string, rnd []byte, exp int64) [nonceLen]
 	var n [nonceLen]byte
 	copy(n[:8], rnd)
 	binary.BigEndian.PutUint64(n[8:16], uint64(exp))
-	m := hmac.New(sha256.New, s.secret)
+	m := hmac.New(sha256.New, s.secret[:])
 	m.Write([]byte(fp))
 	m.Write(binary.BigEndian.AppendUint64(nil, uint64(len(origin))))
 	m.Write([]byte(origin))

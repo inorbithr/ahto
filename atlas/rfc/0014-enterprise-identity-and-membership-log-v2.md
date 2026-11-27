@@ -248,7 +248,8 @@ u8    key_type    1 ed25519, 2 P-256
   without a session cannot use anything up: the nonce is 8 random bytes, the expiry (8) and
   an HMAC-SHA-256 with a node secret over the fingerprint, the origin, the random bytes and
   the expiry, cut to 16 bytes. Only a sign-in that succeeds records its nonce, until it
-  expires, so each nonce counts once. A device key signs `ahto/signin/v1\n
+  expires, so each nonce counts once. The secret is made at each start and kept only in
+  memory, with the spent nonces, so a restart voids every challenge. A device key signs `ahto/signin/v1\n
   <fingerprint>\n<nonce>\n<origin>`; a passkey answers with a full WebAuthn assertion with
   user verification required (UV flag checked); the local UI uses the one-time code `ahto
   ui` puts after `#`. The code only attaches the owner identity to a caller already seen
@@ -956,7 +957,7 @@ Next chunk:
 
 On branch `raft-d`, on top of c5 (cd55a02). Chunk d is split in two: d1 is device-key
 sign-in, sessions, default deny and the authority status; d2 is passkeys and the rest.
-Nine commits:
+Ten commits:
 - "feat(p2p): a grant names a resource glob" (e8f9405). A grant entry carries a glob after
   its roles: empty is network-wide, anything else holds only for the resources it matches.
   An ungrant takes back only what that glob was given. `Snapshot.Credential` returns the
@@ -970,7 +971,7 @@ Nine commits:
 - "feat(identity): device-key sign-in with a stateless nonce" (722f712).
   `CreateSignInChallenge` returns 32 bytes: 8 random, the expiry, and 16 bytes of an HMAC
   over the network fingerprint, the caller's origin, the random part and the expiry, keyed
-  by a node secret written once (`signin.key`). Nothing is stored until it is used.
+  by a node secret. Nothing is stored until it is used.
   `VerifySignIn` checks the HMAC, five minutes, the origin, a signature by a live
   credential over `ahto/signin/v1`, the fingerprint, the nonce and the origin, then spends
   the nonce once and opens the session. The gateway alone puts the secret in the response.
@@ -1010,11 +1011,17 @@ Nine commits:
 - "fix: lint findings of chunk d1" (a74001a). The gateway session test reads and closes
   each reply in one helper; the two gosec findings are suppressed at their lines with the
   reason (see Known costs and risks).
+- "fix(identity): the challenge key lives for one boot". The HMAC key was a file written
+  once while spent nonces lived only in memory, so a restart within five minutes accepted
+  a captured sign-in again. The key is now 32 random bytes made when the service starts,
+  never on disk: a restart voids every open challenge and every spent one with it, and a
+  client asks again. `signin.key` is gone.
 
 Decisions:
 - The sign-in nonce is stateless: an HMAC under a node secret, not a table of open
   challenges. Anyone may ask for one without filling memory; only a used nonce is kept,
-  until it expires.
+  until it expires. The secret lives for one boot, so the spent set in memory is
+  complete: no challenge outlives the memory that records its use.
 - The node keeps the hash of a session secret, never the secret. A copied session file
   signs nobody in.
 - Authorization is one function the gateway calls with the caller, not a middleware per
@@ -1032,7 +1039,9 @@ Tests, each failing before its change, the new ones passing 20 runs in a row und
 - `TestSignIn`: a device key signs a challenge in, the node keeps only the hash, and the
   challenge works once. `TestSignInRefused`: another origin, a key from another network,
   a changed nonce byte and an expired challenge are each refused, and none of them spends
-  the challenge.
+  the challenge. `TestChallengeLivesOneBoot`: after a restart on the same folder, a
+  challenge left open is refused, a sign-in's exact answer replayed is refused, and a fresh
+  challenge signs in.
   `TestReauthSamePersonOnly`: with a session, another person's key is refused.
   `TestSignInNotServed`: passkeys and codes answer `Unimplemented`; a node without a log
   refuses sign-in.
@@ -1072,8 +1081,6 @@ Known costs and risks, accepted:
 - MQTT has no caller yet; with identity on it is anonymous.
 - WebSocket and MCP cannot set a cookie after their response has started. They sign in
   with the header.
-- Spent nonces live in memory. A restart within five minutes of a sign-in forgets that
-  nonce; replaying it needs the signed request, which travels inside TLS or loopback.
 - The cookie lives 400 days (the browser maximum); the node enforces the idle limit.
 - `Origin` is empty for clients that are not browsers; the challenge binds that empty
   origin.

@@ -28,6 +28,7 @@ import (
 type fixture struct {
 	log    *p2p.LogV2
 	admin  *ecdsa.PrivateKey
+	dir    string
 	svc    *Service
 	client identityv1.IdentityServiceClient
 	clock  time.Time
@@ -53,15 +54,26 @@ func newFixture(t testing.TB) *fixture {
 	adminKey, _ := p2p.KeyV2(admin)
 	f.add(t, ca, p2p.Draft{Kind: p2p.KindGenesis, Arg: 3, F: [][]byte{caKey, gpub}})
 	f.add(t, ca, p2p.Draft{Kind: p2p.KindDelegate, F: [][]byte{adminKey}})
-	if f.svc, err = New(t.TempDir(), f.log, &testLease{serving: true}); err != nil {
+	f.dir = t.TempDir()
+	f.boot(t)
+	return f
+}
+
+// boot starts the identity service on the fixture's folder, as a node start does, and
+// points the client at it.
+func (f *fixture) boot(t testing.TB) {
+	t.Helper()
+	svc, err := New(f.dir, f.log, &testLease{serving: true})
+	if err != nil {
 		t.Fatal(err)
 	}
-	f.svc.now = func() time.Time { return f.clock }
-	t.Cleanup(func() { _ = f.svc.Close() })
+	svc.now = func() time.Time { return f.clock }
+	t.Cleanup(func() { _ = svc.Close() })
+	f.svc = svc
 
 	lis := bufconn.Listen(1 << 20)
 	srv := grpc.NewServer()
-	identityv1.RegisterIdentityServiceServer(srv, f.svc)
+	identityv1.RegisterIdentityServiceServer(srv, svc)
 	go func() { _ = srv.Serve(lis) }()
 	t.Cleanup(srv.Stop)
 	conn, err := grpc.NewClient("passthrough:///identity", grpc.WithTransportCredentials(insecure.NewCredentials()),
@@ -71,7 +83,6 @@ func newFixture(t testing.TB) *fixture {
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	f.client = identityv1.NewIdentityServiceClient(conn)
-	return f
 }
 
 func (f *fixture) add(t testing.TB, key crypto.Signer, d p2p.Draft) {

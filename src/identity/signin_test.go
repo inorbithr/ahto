@@ -105,6 +105,36 @@ func TestSignInRefused(t *testing.T) {
 	}
 }
 
+// A restart voids every challenge it issued: one still open is refused, and a sign-in's
+// exact answer cannot be replayed, though the node no longer knows that nonce was spent.
+func TestChallengeLivesOneBoot(t *testing.T) {
+	f := newFixture(t)
+	dev := f.person(t, "p1", RoleMember, "")
+	c := ctx(origin, "")
+	open, err := f.client.CreateSignInChallenge(c, &identityv1.CreateSignInChallengeRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spent, err := f.client.CreateSignInChallenge(c, &identityv1.CreateSignInChallengeRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fp := spent.GetNetworkFingerprint()
+	if _, _, err = f.answer(c, dev, spent.GetNonce(), fp, origin); err != nil {
+		t.Fatal(err)
+	}
+
+	f.boot(t)
+	// Ed25519 signs deterministically, so answering again sends the same bytes: a replay.
+	_, _, err = f.answer(c, dev, spent.GetNonce(), fp, origin)
+	code(t, err, codes.Unauthenticated)
+	_, _, err = f.answer(c, dev, open.GetNonce(), fp, origin)
+	code(t, err, codes.Unauthenticated)
+	if _, _, err = f.signIn(c, dev, origin); err != nil {
+		t.Fatalf("a fresh challenge after the restart: %v", err)
+	}
+}
+
 // With a session present, sign-in takes only that session's own person: another person's
 // key is refused, and the same person keeps the session.
 func TestReauthSamePersonOnly(t *testing.T) {
