@@ -59,26 +59,65 @@ func partition(n p2p.Network, a *member, bs ...*member) {
 // Killing the leader keeps every survivor's lease, and a new leader is up within L/2.
 func TestLeaseFailover(t *testing.T) {
 	_, ms := cluster(t, 3, 3)
+	elected, renewed := failover(t, ms, testL)
+	t.Logf("a new leader after %v, every survivor leased from it after %v", elected, renewed)
+}
+
+// TestLeaseFailoverDefaults measures the failover with Raft's default timeouts and
+// LeaseTerm, over libp2p on loopback: each kill of the leader elects a new one within
+// L/2, and no survivor loses its lease. A run takes L; -short skips it.
+func TestLeaseFailoverDefaults(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real timeouts")
+	}
+	var elected, renewed []time.Duration
+	for i := range 3 {
+		t.Run(fmt.Sprint(i), func(t *testing.T) {
+			_, ms := clusterOf(t, 3, 3, true)
+			e, r := failover(t, ms, LeaseTerm)
+			elected, renewed = append(elected, e), append(renewed, r)
+		})
+	}
+	slices.Sort(elected)
+	slices.Sort(renewed)
+	t.Logf("elected %v, leased from the new leader %v", elected, renewed)
+}
+
+// failover kills the leader of ms and returns how long until a survivor led, and until
+// every survivor held a lease from it. It fails if the election takes over l/2, a
+// survivor is unleased at any moment until every lease from the old leader has run out,
+// or one still holds no lease from the new leader by then. A survivor renews on its own
+// l/2 schedule, so renewed is near l/2 by design.
+func failover(t *testing.T, ms []*member, l time.Duration) (elected, renewed time.Duration) {
+	t.Helper()
 	old := leader(t, ms...)
 	leased(t, ms...)
 	rest := others(old, ms)
 	killed := time.Now()
 	old.kill()
-	var elected time.Duration
-	for end := killed.Add(testL * 3 / 2); time.Now().Before(end); time.Sleep(time.Millisecond) {
+	var next *member
+	for since := time.Duration(0); since < l; since = time.Since(killed) {
+		done := next != nil
 		for _, m := range rest {
 			if !m.le.Leased() {
-				t.Fatalf("a survivor lost its lease %v after the leader died", time.Since(killed))
+				t.Fatalf("a survivor lost its lease %v after the leader died", since)
 			}
-			if elected == 0 && m.g.State() == raft.Leader {
-				elected = time.Since(killed)
+			if next == nil && m.g.State() == raft.Leader {
+				next, elected = m, since
+			}
+			if g := m.le.grant.Load(); next == nil || g == nil || g.leader != next.nd.ID() {
+				done = false
 			}
 		}
+		if done && renewed == 0 {
+			renewed = since
+		}
+		time.Sleep(time.Millisecond)
 	}
-	if elected == 0 || elected > testL/2 {
-		t.Fatalf("a new leader after %v, want within %v", elected, testL/2)
+	if elected == 0 || elected > l/2 || renewed == 0 {
+		t.Fatalf("a new leader after %v, every survivor leased from it after %v; want a leader within %v, leases within %v", elected, renewed, l/2, l)
 	}
-	t.Logf("a new leader after %v", elected)
+	return elected, renewed
 }
 
 // A leader cut off with no quorum cannot commit and loses its lease L after the cut at

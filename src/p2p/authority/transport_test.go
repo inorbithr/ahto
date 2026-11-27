@@ -34,6 +34,7 @@ type member struct {
 	off    atomic.Int64 // added to the member's clock
 	once   sync.Once
 	voters []*member // the cluster's voters, m among them
+	real   bool      // Raft's default timeouts and LeaseTerm, not the fast test ones
 }
 
 // testL is the lease term in tests.
@@ -58,6 +59,12 @@ func (m *member) kill() {
 // peers outside the voter set.
 func cluster(tb testing.TB, n, voters int) (p2p.Network, []*member) {
 	tb.Helper()
+	return clusterOf(tb, n, voters, false)
+}
+
+// clusterOf is cluster, with Raft's default timeouts and LeaseTerm when real.
+func clusterOf(tb testing.TB, n, voters int, real bool) (p2p.Network, []*member) {
+	tb.Helper()
 	off := false
 	net := p2p.Network{ID: "acme", KeyFile: "acme.key"}
 	ss := make([]p2p.Settings, n)
@@ -81,7 +88,7 @@ func cluster(tb testing.TB, n, voters int) (p2p.Network, []*member) {
 		if err != nil {
 			tb.Fatal(err)
 		}
-		ms[i] = &member{nd: nd}
+		ms[i] = &member{nd: nd, real: real}
 		tb.Cleanup(ms[i].kill)
 	}
 	var servers []raft.Server
@@ -117,16 +124,20 @@ func (m *member) open(tb testing.TB, network string, boot []peer.ID, servers []r
 	}
 	conf := raft.DefaultConfig()
 	conf.LocalID = raft.ServerID(m.nd.ID().String())
-	conf.HeartbeatTimeout = 150 * time.Millisecond
-	conf.ElectionTimeout = 150 * time.Millisecond
-	conf.LeaderLeaseTimeout = 100 * time.Millisecond
-	conf.CommitTimeout = 5 * time.Millisecond
 	conf.LogOutput = io.Discard
+	l := LeaseTerm
+	if !m.real {
+		conf.HeartbeatTimeout = 150 * time.Millisecond
+		conf.ElectionTimeout = 150 * time.Millisecond
+		conf.LeaderLeaseTimeout = 100 * time.Millisecond
+		conf.CommitTimeout = 5 * time.Millisecond
+		l = testL
+	}
 	m.ly, m.tr = ly, raft.NewNetworkTransport(ly, 3, 2*time.Second, io.Discard)
 	if m.g, err = Open(tb.TempDir(), conf, m.tr, servers, m.log); err != nil {
 		tb.Fatal(err)
 	}
-	m.le = StartLease(m.g, ly, testL, func() time.Duration { return Boottime() + time.Duration(m.off.Load()) })
+	m.le = StartLease(m.g, ly, l, func() time.Duration { return Boottime() + time.Duration(m.off.Load()) })
 }
 
 // leader waits for one of ms to lead and returns it.
