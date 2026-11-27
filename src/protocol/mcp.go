@@ -42,8 +42,8 @@ func (g *Gateway) tool(rpc *transcode.Rpc) *mcp.Tool {
 		InputSchema: transcode.Schema(rpc.Method.Input()),
 		Annotations: &mcp.ToolAnnotations{
 			Title:           over.Title,
-			ReadOnlyHint:    readOnly(rpc),
-			IdempotentHint:  readOnly(rpc) || level(rpc) == descriptorpb.MethodOptions_IDEMPOTENT,
+			ReadOnlyHint:    ReadOnly(rpc),
+			IdempotentHint:  ReadOnly(rpc) || level(rpc) == descriptorpb.MethodOptions_IDEMPOTENT,
 			DestructiveHint: over.Destructive,
 		},
 	}
@@ -106,9 +106,10 @@ func toolError(err error) *mcp.CallToolResult {
 	}
 }
 
-// readOnly says whether an rpc changes nothing: a GET binding, or the proto option
-// idempotency_level = NO_SIDE_EFFECTS on a read sent as POST (RunQuery, a stream).
-func readOnly(rpc *transcode.Rpc) bool {
+// ReadOnly says whether an rpc changes nothing: a GET binding, or the proto option
+// idempotency_level = NO_SIDE_EFFECTS on a read sent as POST (RunQuery, a stream). The
+// MCP hints and the authorization of a member and of public mode all use it.
+func ReadOnly(rpc *transcode.Rpc) bool {
 	if len(rpc.Bindings) > 0 && rpc.Bindings[0].Verb == http.MethodGet {
 		return true
 	}

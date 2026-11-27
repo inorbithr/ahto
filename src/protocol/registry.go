@@ -57,6 +57,9 @@ type Options struct {
 	// Binary are the rpcs that also answer in a binary format on the WebSocket surface,
 	// for a call frame that asks for it (binary.go).
 	Binary []Binary
+	// Authorize, when set, decides every call before Invoke forwards it (principal.go).
+	// Nil lets every call through, as the gateway did before sign-in.
+	Authorize Authorize
 }
 
 // Local is one gRPC service that runs in this process, with no port.
