@@ -7,7 +7,8 @@ syntax = "proto3";
 //
 // There is no sign-in. Adding a function from a folder reads the server's own disk, so it
 // is refused unless the server allows local folders, the same rule as AddRepository.
-// Adding one by upload sends the manifest and the module in the request.
+// Adding one by upload sends the manifest and the module in the request; adding one by
+// fetch sends the manifest and the module's URL, which the server downloads.
 package ahto.function.v1;
 
 import "ahto/function/v1/function.proto";
@@ -62,6 +63,17 @@ service FunctionService {
   // Gets one run of a function.
   rpc GetRun(GetRunRequest) returns (GetRunResponse) {
     option (google.api.http) = {get: "/v1/functions/{name}/runs/{id}"};
+  }
+  // Tries a function without adding it: compiles the module of the request, calls it
+  // once over the request's rows and answers as Call does. Nothing is kept: the server's
+  // functions, runs and cache stay as they were, so a module can be tried while others
+  // use the function of the same name. A public gateway refuses it, as it refuses Call
+  // of a wasm function.
+  rpc Test(TestRequest) returns (CallResponse) {
+    option (google.api.http) = {
+      post: "/v1/functions:test"
+      body: "*"
+    };
   }
 }
 
@@ -185,6 +197,18 @@ message Upload {
   bytes module = 2;
 }
 
+// Fetch is a function whose module the server downloads, so a client of a remote
+// gateway need not send a module of megabytes in the request.
+message Fetch {
+  // The bytes of function.yaml.
+  bytes manifest = 1;
+  // Where the module is: an https URL, or an http one while the server allows local
+  // folders (no remote clients). At most 64 MiB.
+  string module_url = 2;
+  // The hex SHA-256 of the module, if known; a download that does not match is refused.
+  string module_sha256 = 3;
+}
+
 // AddRequest is the input of Add.
 message AddRequest {
   oneof source {
@@ -194,6 +218,8 @@ message AddRequest {
     string folder = 1;
     // The manifest and module themselves.
     Upload upload = 2;
+    // The manifest and the module's URL.
+    Fetch fetch = 4;
   }
   // Replace a function of the same name. Without it, a taken name is refused.
   bool replace = 3;
@@ -231,6 +257,29 @@ message CallRequest {
   bytes input = 6;
 }
 
+// TestRequest is the input of Test: a function as Add takes it, and a call as Call
+// takes it.
+message TestRequest {
+  oneof source {
+    // As AddRequest.folder.
+    string folder = 1;
+    // As AddRequest.upload.
+    Upload upload = 2;
+    // As AddRequest.fetch.
+    Fetch fetch = 3;
+  }
+  // As CallRequest.repository.
+  string repository = 4;
+  // As CallRequest.commit_oid.
+  string commit_oid = 5;
+  // As CallRequest.args.
+  map<string, string> args = 6;
+  // As CallRequest.rows.
+  Batch rows = 7;
+  // As CallRequest.input.
+  bytes input = 8;
+}
+
 // CallResponse is the output of Call.
 message CallResponse {
   // The output rows, with the columns the manifest names.
@@ -241,7 +290,7 @@ message CallResponse {
   Error error = 3;
   // Whether the answer came from the cache without running the module.
   bool cached = 4;
-  // The run this call made.
+  // The run this call made. A Test's run has no id: it is not kept.
   FunctionRun run = 5;
 }
 

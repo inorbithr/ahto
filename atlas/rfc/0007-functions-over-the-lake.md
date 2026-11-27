@@ -866,3 +866,95 @@ the first matching route wins. Details and tests are in RFC 0005, "The last thre
     `src/syncer/...`, `src/git/...` and `src/adapters/...` passes, and `src/source`, `cli` and
     `src/protocol` pass with `-tags=duckdb_arrow`.
   - Not touched: the UI.
+
+## A write-and-try loop for agents (built 2026-11-27)
+
+- **Asked** (play retest brief 0001, item 9): a dry run (`function_test` with an inline module,
+  or an unregistered call) so trying a module does not replace a shared function or add runs
+  everyone sees; deploy from a remote gateway (a URL, or a source upload with a server build),
+  since `folder` works only on the same machine and `upload` over MCP needs the 2.6 MB module in
+  base64; build without the ahto checkout (a small guest module, or a `function new <name>`
+  scaffold); and the CLI `ahto function list|run|test` (F-b item 2), sharing code with the MCP
+  tools.
+- **Found**:
+  - `Add` and `Call` each held their whole path in one method: Add read a folder or an upload,
+    parsed the manifest and compiled; Call checked the input and arguments, ran, recorded the
+    run and filled the cache. A dry run needs both halves but neither side effect.
+  - The guest package (`src/function/guest`) imports only protobuf and the standard library,
+    so it can be copied into a function's own module; the `replace` line was only there to
+    reach it.
+  - The CLI already had `function list` and `function call`, through the same gRPC server the
+    MCP tools use, so the CLI and MCP share code by calling the server, not by a second copy.
+  - The MCP tools come from the service descriptor, so a new RPC is a new tool with no MCP code.
+- **Decided**:
+  - A new RPC `Test(TestRequest) returns (CallResponse)`, tool `function_test`: the source is a
+    `folder`, an `upload` or a `fetch`, with the same repository, commit, args, rows and input
+    as a call. The module is compiled, run once and closed: it is never added to the server,
+    its run has no id and is not recorded, and it neither reads nor fills the cache (the
+    `dry` flag of a `Function`). It is refused in public mode like `Add`.
+  - A new source `Fetch {manifest, module_url, module_sha256}` for `Add` (oneof field 4) and
+    `Test`: the gateway downloads the module itself. `module_url` must be https; http only
+    while the gateway takes no remote clients (the same switch as local folders). The body is
+    capped at `MaxModuleBytes` (64 MiB), `module_sha256` (hex, optional) must match, and errors
+    print the URL redacted. A source upload with a server build is not built: it needs a Go
+    toolchain on the gateway's host; a fetch from a CI artifact or release covers the remote
+    case without one.
+  - `function new <name> [folder]` (`function.Scaffold`) writes a module named for the
+    function whose go.mod needs only protobuf: a copy of the guest package (embedded in the
+    binary as `guest.Source`), `main.go`, a `lines.go` that counts the lines of each blob, its
+    test, `function.yaml` and a `.gitignore`. No guest module is published, since the guest
+    package lives in this repository and would version with it.
+  - CLI: `function test [folder] [key=value...]` with `--rows <SQL>` (the rows of a query over
+    the lake become the input, as Arrow IPC), `--module-url`, `--sha256` and `--manifest`, plus
+    `--repo`, `--at` and `-o`; it prints the logs and one line "<fn> <status>: N rows in, M
+    out, X ms (not kept)" to stderr and the rows to stdout. `call` gains the alias `run`.
+- **Built**:
+  - `proto/ahto/function/v1/service.proto`: `Fetch`, `AddRequest.fetch`, `TestRequest`,
+    `rpc Test`; `src/pb` regenerated with `mise run proto` (the UI TypeScript was not
+    regenerated).
+  - `src/function/service.go`: `compile` (the source loading of Add) and `exec` (the body of
+    Call) are shared by Add, Call and Test; `download`; `Test`.
+  - `src/function/function.go` and `run.go`: the `dry` flag skips the cache.
+  - `src/function/scaffold.go` and `src/function/guest/source.go`.
+  - `cli/function.go`: `test`, `new`, the `run` alias; `docs/querying.md`.
+- **Duplicates found**:
+  - Folded: Add's source loading into `compile` and Call's body into `exec`, each shared with
+    Test; the CLI's key=value parsing (`keyValues`), the gRPC status unwrapping (`plain`) and
+    the call answer printing (`responseRows`), shared by `call` and `test`; `withFunctions` is
+    now `withBackends` with the function client only.
+  - Not folded: five default HTTP clients are built separately, in `src/forge/forge.go`,
+    `src/advisory/sync.go`, `src/base/update.go`, `src/agent/mcp.go` and the new `download`.
+    Each sets its own timeout; one shared client is left for later.
+- **Brief corrections**: none for this item; the 2.6 MB module size holds (the scaffold's
+  module is 2,642,725 bytes).
+- **Proof**:
+  - `TestTryLeavesNothing`: a test run of an upload answers status ok, 2 rows in, no run id,
+    not cached; afterwards the function is not listed and the cache is empty. With the
+    function added, a test run between two calls is not cached and has no id, the calls get ids
+    1 and 2 (the second cached), and the run list has 2 runs. A folder is PermissionDenied
+    until local folders are allowed; an empty request is InvalidArgument; public mode is
+    PermissionDenied.
+  - `TestFetch` (TLS and plain test servers): the right sha and no sha load; a wrong sha, a
+    bad sha, a 404, a module over the cap, http to a remote gateway, not a URL, a file URL, no
+    manifest and an unreachable host each fail with their code, and a URL with a password does
+    not print it; Add from a fetch works and its call gets run id 1.
+  - `TestScaffold`: a bad name and a non-empty folder are refused; the files are written;
+    go.mod has no ahto module; `go mod tidy`, `go test` and the wasip1 build run offline
+    (GOPROXY=off); the module's test run over 2 blobs and a missing one gives 3 lines and 1.
+  - CLI, on a lake in a scratch folder: `ahto function new line_count` wrote the folder;
+    `go mod tidy`, `go test ./...` (ok) and the wasip1 build passed, with go.mod requiring only
+    protobuf. `ahto function test ./line_count --rows 'SELECT DISTINCT blob_oid FROM
+    file_versions ORDER BY blob_oid LIMIT 5'` printed "line_count ok: 5 rows in, 5 out, 18 ms
+    (not kept)" and 5 rows (392, 1111, 136, 251, 199 lines); `function list` then had no
+    line_count and the functions folder still held only `todo_count`.
+  - Gateway (`ahto serve` on that lake, loopback): `tools/list` has `function_test`.
+    `function_test` with the folder over 3 blobs answered status ok, run id "", not cached
+    (496 ms wall, first compile); with an upload (a 3,524,780-byte request) the same. After
+    both, `function_list` had no line_count. `function_add` with a fetch from a local file
+    server (a 953-byte request) added it at version sha256:d2e9657c...; a wrong sha answered
+    invalid_argument naming both hashes; the first `function_call` then got run id 1, so the
+    tests had recorded none. `function_remove` left the folder as it was.
+  - `go test` of `src/function/...` passes, and `src/source`, `cli` and `src/protocol` pass with
+    `-tags=duckdb_arrow`; golangci-lint: 0 issues; every direct module is current on the Go
+    proxy (2026-11-27).
+  - Not touched: the UI.

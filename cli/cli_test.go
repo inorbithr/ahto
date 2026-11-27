@@ -195,7 +195,7 @@ func TestProtocolSection(t *testing.T) {
 		titles[tool.Name] = tool.Title
 	}
 	if got := strings.Join(names, ","); table.Server.Name != "ahto" || table.Server.Version != "test" || titles["base_ping"] != "Ping" || titles["source_get_blame"] != "Source: get blame" || got != "agent_ask,agent_list_agents,agent_run,base_check_update,base_get_info,base_list_services,base_ping,base_watch_status,"+
-		"function_add,function_call,function_get,function_get_run,function_list,function_list_runs,function_remove,function_watch_runs,"+
+		"function_add,function_call,function_get,function_get_run,function_list,function_list_runs,function_remove,function_test,function_watch_runs,"+
 		"security_get_advisory,security_get_posture,security_get_sources,security_list_dependencies,security_list_findings,security_search_advisories,security_stream_findings,security_sync_advisories,"+
 		"settings_list_settings,settings_update_settings,"+
 		"source_add_repository,source_find_files,source_get_activity,source_get_blame,source_get_commit,source_get_file,source_get_file_summary,source_get_review,source_get_schema,source_get_sync_job,source_get_syntax,source_get_tree,source_get_upkeep,"+

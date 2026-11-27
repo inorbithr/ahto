@@ -73,7 +73,19 @@ ahto function call hot_files path=src/ limit=20
 ```
 
 A wasm function is a folder with a `function.yaml` and its module; `examples/functions`
-has one that counts TODO and FIXME per blob. The design is in
+has one that counts TODO and FIXME per blob. `ahto function new <name>` writes a new one that
+builds without an ahto checkout, and `ahto function test <folder>` runs it once without adding
+it, keeping a run or filling the cache (`run` is another name for `call`):
+
+```sh
+ahto function new line_count && cd line_count && go mod tidy && go test ./...
+GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -o line_count.wasm .
+ahto function test . --rows 'SELECT DISTINCT blob_oid FROM file_versions LIMIT 10'
+```
+
+Over the gateway the same try is `function_test`, and `function_add` also takes a module by
+URL (`fetch`: the manifest, an https `module_url` and its `module_sha256`), so a remote client
+does not send the module in base64. The design is in
 [the functions design document](../atlas/rfc/0007-functions-over-the-lake.md).
 
 ## The tables

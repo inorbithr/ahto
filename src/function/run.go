@@ -84,7 +84,7 @@ func (r *Runtime) Run(ctx context.Context, fn *Function, req *functionv1.RunRequ
 
 	if m.IDColumn() == "" {
 		key := Key{Function: m.Name, Version: fn.Version, Input: requestDigest(tmpl, req.GetInput())}
-		rec, ok, err := r.cacheGet(ctx, key)
+		rec, ok, err := r.cacheGet(ctx, fn, key)
 		if err != nil {
 			return nil, err
 		}
@@ -107,7 +107,7 @@ func (r *Runtime) Run(ctx context.Context, fn *Function, req *functionv1.RunRequ
 			release(outs)
 			// When a blob could not be read the answer may change, so it is not cached.
 			if len(unsettled) == 0 {
-				if err := r.cachePut(ctx, key, rec); err != nil {
+				if err := r.cachePut(ctx, fn, key, rec); err != nil {
 					rec.Release()
 					return nil, err
 				}
@@ -139,7 +139,7 @@ func (r *Runtime) Run(ctx context.Context, fn *Function, req *functionv1.RunRequ
 		}()
 		var missing []string
 		for _, id := range order {
-			rec, ok, err := r.cacheGet(ctx, Key{Function: m.Name, Version: fn.Version, Repo: req.GetRepository(), Input: id, Args: args})
+			rec, ok, err := r.cacheGet(ctx, fn, Key{Function: m.Name, Version: fn.Version, Repo: req.GetRepository(), Input: id, Args: args})
 			if err != nil {
 				return nil, err
 			}
@@ -189,7 +189,7 @@ func (r *Runtime) Run(ctx context.Context, fn *Function, req *functionv1.RunRequ
 				if unsettled[id] {
 					continue // its blob could not be read: run it again next time
 				}
-				if err := r.cachePut(ctx, Key{Function: m.Name, Version: fn.Version, Repo: req.GetRepository(), Input: id, Args: args}, got[id]); err != nil {
+				if err := r.cachePut(ctx, fn, Key{Function: m.Name, Version: fn.Version, Repo: req.GetRepository(), Input: id, Args: args}, got[id]); err != nil {
 					rec.Release()
 					return nil, err
 				}
@@ -218,8 +218,8 @@ func (r *Runtime) Run(ctx context.Context, fn *Function, req *functionv1.RunRequ
 	return resp, nil
 }
 
-func (r *Runtime) cacheGet(ctx context.Context, k Key) (arrow.RecordBatch, bool, error) {
-	if r.opts.Cache == nil {
+func (r *Runtime) cacheGet(ctx context.Context, fn *Function, k Key) (arrow.RecordBatch, bool, error) {
+	if r.opts.Cache == nil || fn.dry {
 		return nil, false, nil
 	}
 	rec, ok, err := r.opts.Cache.Get(ctx, k)
@@ -229,8 +229,8 @@ func (r *Runtime) cacheGet(ctx context.Context, k Key) (arrow.RecordBatch, bool,
 	return rec, ok, nil
 }
 
-func (r *Runtime) cachePut(ctx context.Context, k Key, rec arrow.RecordBatch) error {
-	if r.opts.Cache == nil {
+func (r *Runtime) cachePut(ctx context.Context, fn *Function, k Key, rec arrow.RecordBatch) error {
+	if r.opts.Cache == nil || fn.dry {
 		return nil
 	}
 	if err := r.opts.Cache.Put(ctx, k, rec); err != nil {

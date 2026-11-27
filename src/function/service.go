@@ -3,14 +3,20 @@ package function
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -58,6 +64,9 @@ type ServerOptions struct {
 	// it answers, so a name and its id share answers, and neither a wrong name nor another
 	// repository's commit runs. Nil takes both as given.
 	Resolve func(ctx context.Context, repository, commit string) (repo, full string, err error)
+	// HTTPClient downloads the module of a fetch (AddRequest.fetch); nil is a client with
+	// a two-minute timeout.
+	HTTPClient *http.Client
 }
 
 // repo is the id of a call's repository, through Repos; "" stays "".
@@ -285,36 +294,106 @@ func (s *Server) Get(_ context.Context, req *functionv1.GetRequest) (*functionv1
 	return &functionv1.GetResponse{Function: info(e)}, nil
 }
 
-// Add adds a function from a local folder or an upload.
-func (s *Server) Add(ctx context.Context, req *functionv1.AddRequest) (*functionv1.AddResponse, error) {
-	var manifest, module []byte
-	switch src := req.GetSource().(type) {
-	case *functionv1.AddRequest_Folder:
+// source is where Add and Test take a function from: one of a folder, an upload or a
+// fetch, as their requests' oneof gives it.
+type source struct {
+	folder *string
+	upload *functionv1.Upload
+	fetch  *functionv1.Fetch
+}
+
+// compile reads the function of src and compiles it. The caller closes fn.
+func (s *Server) compile(ctx context.Context, src source) (m *Manifest, manifest, module []byte, fn *Function, err error) {
+	switch {
+	case src.folder != nil:
 		if !s.allowLocal.Load() {
-			return nil, status.Error(codes.PermissionDenied, "adding a function from a folder on the server is off while the gateway accepts remote clients (protocol.allow_remote); upload it")
+			return nil, nil, nil, nil, status.Error(codes.PermissionDenied, "a function from a folder on the server is off while the gateway accepts remote clients (protocol.allow_remote); upload or fetch it")
 		}
-		var err error
-		if manifest, module, err = readFolder(src.Folder); err != nil {
-			return nil, err
+		if manifest, module, err = readFolder(*src.folder); err != nil {
+			return nil, nil, nil, nil, err
 		}
-	case *functionv1.AddRequest_Upload:
-		manifest, module = src.Upload.GetManifest(), src.Upload.GetModule()
+	case src.upload != nil:
+		manifest, module = src.upload.GetManifest(), src.upload.GetModule()
+	case src.fetch != nil:
+		manifest = src.fetch.GetManifest()
+		if module, err = s.download(ctx, src.fetch); err != nil {
+			return nil, nil, nil, nil, err
+		}
 	default:
-		return nil, status.Error(codes.InvalidArgument, "give a folder or an upload")
+		return nil, nil, nil, nil, status.Error(codes.InvalidArgument, "give a folder, an upload or a fetch")
 	}
 	if len(module) > MaxModuleBytes {
-		return nil, status.Errorf(codes.InvalidArgument, "the module is %d bytes, more than %d", len(module), MaxModuleBytes)
+		return nil, nil, nil, nil, status.Errorf(codes.InvalidArgument, "the module is %d bytes, more than %d", len(module), MaxModuleBytes)
 	}
-	m, err := ParseManifest(manifest)
-	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
+	if m, err = ParseManifest(manifest); err != nil {
+		return nil, nil, nil, nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	if s.builtinNamed(m.Name) {
-		return nil, status.Errorf(codes.AlreadyExists, "%q is a built-in function; give yours another name", m.Name)
+		return nil, nil, nil, nil, status.Errorf(codes.AlreadyExists, "%q is a built-in function; give yours another name", m.Name)
 	}
-	fn, err := s.rt.Compile(ctx, m, module)
+	if fn, err = s.rt.Compile(ctx, m, module); err != nil {
+		return nil, nil, nil, nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	return m, manifest, module, fn, nil
+}
+
+// download gets the module of a fetch: https, or http while the server takes no remote
+// clients, at most MaxModuleBytes, and the module_sha256 when it is given.
+func (s *Server) download(ctx context.Context, f *functionv1.Fetch) ([]byte, error) {
+	u, err := url.Parse(f.GetModuleUrl())
+	if err != nil || u.Host == "" {
+		return nil, status.Errorf(codes.InvalidArgument, "module_url %q is not a URL", f.GetModuleUrl())
+	}
+	if u.Scheme != "https" && (u.Scheme != "http" || !s.allowLocal.Load()) {
+		return nil, status.Error(codes.InvalidArgument, "module_url must be https; http only while the gateway takes no remote clients")
+	}
+	want := strings.ToLower(f.GetModuleSha256())
+	if b, err := hex.DecodeString(want); want != "" && (err != nil || len(b) != sha256.Size) {
+		return nil, status.Errorf(codes.InvalidArgument, "module_sha256 %q is not a hex SHA-256", f.GetModuleSha256())
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	client := s.opts.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: 2 * time.Minute}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, status.Errorf(codes.Unavailable, "downloading the module: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, status.Errorf(codes.FailedPrecondition, "downloading the module: %s answered %s", u.Redacted(), resp.Status)
+	}
+	module, err := io.ReadAll(io.LimitReader(resp.Body, MaxModuleBytes+1))
+	if err != nil {
+		return nil, status.Errorf(codes.Unavailable, "downloading the module: %v", err)
+	}
+	if len(module) > MaxModuleBytes {
+		return nil, status.Errorf(codes.InvalidArgument, "the module is more than %d bytes", MaxModuleBytes)
+	}
+	if sum := sha256.Sum256(module); want != "" && hex.EncodeToString(sum[:]) != want {
+		return nil, status.Errorf(codes.InvalidArgument, "the module's SHA-256 is %x, not module_sha256 %s", sum, want)
+	}
+	return module, nil
+}
+
+// Add adds a function from a local folder, an upload or a fetch.
+func (s *Server) Add(ctx context.Context, req *functionv1.AddRequest) (*functionv1.AddResponse, error) {
+	var src source
+	switch x := req.GetSource().(type) {
+	case *functionv1.AddRequest_Folder:
+		src.folder = &x.Folder
+	case *functionv1.AddRequest_Upload:
+		src.upload = x.Upload
+	case *functionv1.AddRequest_Fetch:
+		src.fetch = x.Fetch
+	}
+	m, manifest, module, fn, err := s.compile(ctx, src)
+	if err != nil {
+		return nil, err
 	}
 
 	s.add.Lock()
@@ -454,9 +533,57 @@ func (s *Server) Call(ctx context.Context, req *functionv1.CallRequest) (*functi
 		return s.callBuiltin(ctx, e, req)
 	}
 	if s.public.Load() {
-		return nil, status.Error(codes.PermissionDenied, "a wasm function runs code someone added, which public mode does not allow; built-ins run")
+		return nil, errPublic
 	}
+	e.use.RLock()
+	out, err := s.exec(ctx, e.fn, req)
+	e.use.RUnlock()
+	if err != nil {
+		return nil, err
+	}
+	s.record(e, out.GetRun())
+	return out, nil
+}
+
+// errPublic refuses a wasm function in public mode.
+var errPublic = status.Error(codes.PermissionDenied, "a wasm function runs code someone added, which public mode does not allow; built-ins run")
+
+// Test compiles the function of the request, calls it once and closes it. It keeps
+// nothing: no function, no run, no cached output.
+func (s *Server) Test(ctx context.Context, req *functionv1.TestRequest) (*functionv1.CallResponse, error) {
+	if s.public.Load() {
+		return nil, errPublic
+	}
+	var src source
+	switch x := req.GetSource().(type) {
+	case *functionv1.TestRequest_Folder:
+		src.folder = &x.Folder
+	case *functionv1.TestRequest_Upload:
+		src.upload = x.Upload
+	case *functionv1.TestRequest_Fetch:
+		src.fetch = x.Fetch
+	}
+	_, _, _, fn, err := s.compile(ctx, src)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = fn.Close(context.WithoutCancel(ctx)) }()
+	fn.dry = true
+	repo, commit, err := s.resolve(ctx, req.GetRepository(), req.GetCommitOid())
+	if err != nil {
+		return nil, err
+	}
+	return s.exec(ctx, fn, &functionv1.CallRequest{
+		Name: fn.Manifest.Name, Repository: repo, CommitOid: commit,
+		Args: req.GetArgs(), Rows: req.GetRows(), Input: req.GetInput(),
+	})
+}
+
+// exec runs the wasm function fn over the rows of req and answers with its run, which the
+// caller keeps or not. A call of a kept function holds its entry's use for reading.
+func (s *Server) exec(ctx context.Context, fn *Function, req *functionv1.CallRequest) (*functionv1.CallResponse, error) {
 	input := req.GetInput()
+	var err error
 	var rowsIn int64
 	switch {
 	case req.GetRows() != nil && len(input) > 0:
@@ -477,11 +604,8 @@ func (s *Server) Call(ctx context.Context, req *functionv1.CallRequest) (*functi
 		}
 	}
 
-	e.use.RLock()
-	fn := e.fn
 	args, err := checkArgs(fn.Manifest.Name, fn.Manifest.Params, req.GetArgs())
 	if err != nil {
-		e.use.RUnlock()
 		return nil, err
 	}
 	started := time.Now()
@@ -489,7 +613,6 @@ func (s *Server) Call(ctx context.Context, req *functionv1.CallRequest) (*functi
 		Repository: req.GetRepository(), CommitOid: req.GetCommitOid(), Args: args, Input: input,
 	})
 	took := time.Since(started)
-	e.use.RUnlock()
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, status.FromContextError(ctx.Err()).Err()
@@ -512,7 +635,6 @@ func (s *Server) Call(ctx context.Context, req *functionv1.CallRequest) (*functi
 	if run.Error != nil {
 		run.Status = "failed"
 	}
-	s.record(e, run)
 	out.Run = run
 	return out, nil
 }

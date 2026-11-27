@@ -151,6 +151,8 @@ type Function struct {
 	rt       wazero.Runtime
 	compiled wazero.CompiledModule
 	wasi     bool
+	// dry is a function Test compiled: its runs neither read nor fill the cache.
+	dry bool
 }
 
 // Load reads dir/function.yaml and its module, and compiles it.

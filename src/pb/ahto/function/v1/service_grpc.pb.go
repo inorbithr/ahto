@@ -11,7 +11,8 @@
 //
 // There is no sign-in. Adding a function from a folder reads the server's own disk, so it
 // is refused unless the server allows local folders, the same rule as AddRepository.
-// Adding one by upload sends the manifest and the module in the request.
+// Adding one by upload sends the manifest and the module in the request; adding one by
+// fetch sends the manifest and the module's URL, which the server downloads.
 
 package functionv1
 
@@ -36,6 +37,7 @@ const (
 	FunctionService_ListRuns_FullMethodName  = "/ahto.function.v1.FunctionService/ListRuns"
 	FunctionService_WatchRuns_FullMethodName = "/ahto.function.v1.FunctionService/WatchRuns"
 	FunctionService_GetRun_FullMethodName    = "/ahto.function.v1.FunctionService/GetRun"
+	FunctionService_Test_FullMethodName      = "/ahto.function.v1.FunctionService/Test"
 )
 
 // FunctionServiceClient is the client API for FunctionService service.
@@ -67,6 +69,12 @@ type FunctionServiceClient interface {
 	WatchRuns(ctx context.Context, in *WatchRunsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchRunsResponse], error)
 	// Gets one run of a function.
 	GetRun(ctx context.Context, in *GetRunRequest, opts ...grpc.CallOption) (*GetRunResponse, error)
+	// Tries a function without adding it: compiles the module of the request, calls it
+	// once over the request's rows and answers as Call does. Nothing is kept: the server's
+	// functions, runs and cache stay as they were, so a module can be tried while others
+	// use the function of the same name. A public gateway refuses it, as it refuses Call
+	// of a wasm function.
+	Test(ctx context.Context, in *TestRequest, opts ...grpc.CallOption) (*CallResponse, error)
 }
 
 type functionServiceClient struct {
@@ -166,6 +174,16 @@ func (c *functionServiceClient) GetRun(ctx context.Context, in *GetRunRequest, o
 	return out, nil
 }
 
+func (c *functionServiceClient) Test(ctx context.Context, in *TestRequest, opts ...grpc.CallOption) (*CallResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CallResponse)
+	err := c.cc.Invoke(ctx, FunctionService_Test_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // FunctionServiceServer is the server API for FunctionService service.
 // All implementations must embed UnimplementedFunctionServiceServer
 // for forward compatibility.
@@ -195,6 +213,12 @@ type FunctionServiceServer interface {
 	WatchRuns(*WatchRunsRequest, grpc.ServerStreamingServer[WatchRunsResponse]) error
 	// Gets one run of a function.
 	GetRun(context.Context, *GetRunRequest) (*GetRunResponse, error)
+	// Tries a function without adding it: compiles the module of the request, calls it
+	// once over the request's rows and answers as Call does. Nothing is kept: the server's
+	// functions, runs and cache stay as they were, so a module can be tried while others
+	// use the function of the same name. A public gateway refuses it, as it refuses Call
+	// of a wasm function.
+	Test(context.Context, *TestRequest) (*CallResponse, error)
 	mustEmbedUnimplementedFunctionServiceServer()
 }
 
@@ -228,6 +252,9 @@ func (UnimplementedFunctionServiceServer) WatchRuns(*WatchRunsRequest, grpc.Serv
 }
 func (UnimplementedFunctionServiceServer) GetRun(context.Context, *GetRunRequest) (*GetRunResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetRun not implemented")
+}
+func (UnimplementedFunctionServiceServer) Test(context.Context, *TestRequest) (*CallResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Test not implemented")
 }
 func (UnimplementedFunctionServiceServer) mustEmbedUnimplementedFunctionServiceServer() {}
 func (UnimplementedFunctionServiceServer) testEmbeddedByValue()                         {}
@@ -387,6 +414,24 @@ func _FunctionService_GetRun_Handler(srv interface{}, ctx context.Context, dec f
 	return interceptor(ctx, in, info, handler)
 }
 
+func _FunctionService_Test_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TestRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FunctionServiceServer).Test(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FunctionService_Test_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FunctionServiceServer).Test(ctx, req.(*TestRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // FunctionService_ServiceDesc is the grpc.ServiceDesc for FunctionService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -421,6 +466,10 @@ var FunctionService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetRun",
 			Handler:    _FunctionService_GetRun_Handler,
+		},
+		{
+			MethodName: "Test",
+			Handler:    _FunctionService_Test_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{
