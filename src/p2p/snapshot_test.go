@@ -128,7 +128,8 @@ func TestRevokeSwapsSnapshot(t *testing.T) {
 
 func TestRevokePersonEndsNodes(t *testing.T) {
 	f, id, _ := admitted(t)
-	cred := append([]byte{KeyEd25519}, make([]byte, 32)...)
+	_, gpub := testGuardians(1)
+	cred := append([]byte{KeyEd25519}, gpub...)
 	f.add(t, f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte("p1"), cred}})
 	p := f.log.raws[2] // the person entry
 	f.add(t, f.admin, Draft{Kind: KindRevokePerson, F: [][]byte{[]byte("p1"), hashOf(p)}})

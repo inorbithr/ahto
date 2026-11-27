@@ -3,6 +3,7 @@ module github.com/0x19/ahto
 go 1.27
 
 require (
+	filippo.io/edwards25519 v1.2.0
 	github.com/ClickHouse/clickhouse-go/v2 v2.51.0
 	github.com/apache/arrow-go/v18 v18.9.0
 	github.com/aptos-labs/tree-sitter-move-on-aptos v0.0.0-20261123223516-1a2ad5fcdb97

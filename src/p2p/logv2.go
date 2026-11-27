@@ -1,6 +1,7 @@
 package p2p
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -14,6 +15,8 @@ import (
 	"math/big"
 	"unicode"
 	"unicode/utf8"
+
+	"filippo.io/edwards25519"
 )
 
 // The binary membership log, version 2 (RFC 0008, "Membership log v2 format"; the design
@@ -158,6 +161,24 @@ func keyLen(tag byte) int {
 
 // validKey reports whether b is a type tag followed by a key of that type's size.
 func validKey(b []byte) bool { return len(b) > 0 && keyLen(b[0]) == len(b)-1 }
+
+// signingKey is validKey for a key that will sign: an Ed25519 one must also be strong.
+func signingKey(b []byte) bool {
+	return validKey(b) && (b[0] != KeyEd25519 || strongKey(b[1:]))
+}
+
+// strongKey reports whether k, 32 bytes, is an Ed25519 public key that binds its holder: a
+// curve point in its canonical encoding and not of small order. Go's ed25519.Verify accepts
+// the small-order keys, which verify one signature over any message, so a set that names
+// them lets anyone sign for it; a non-canonical twin of such a key passes the byte checks
+// for distinctness.
+func strongKey(k []byte) bool {
+	p, err := new(edwards25519.Point).SetBytes(k)
+	if err != nil || !bytes.Equal(p.Bytes(), k) {
+		return false
+	}
+	return new(edwards25519.Point).MultByCofactor(p).Equal(edwards25519.NewIdentityPoint()) == 0
+}
 
 // ParseV2 reads one entry without copying: a short, long, trailing or reserved-bit input
 // is refused. It does not check the signature.

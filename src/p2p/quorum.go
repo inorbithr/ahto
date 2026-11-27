@@ -94,8 +94,11 @@ func CheckGuardians(keys []byte, k uint64) error {
 	if n == 0 || n > maxGuardians || len(keys)%keySize != 0 || k > n || 2*k <= n {
 		return QuorumError(fmt.Sprintf("a guardian set is 1 to %d keys of %d bytes with n/2 < k <= n, not %d bytes and k %d", maxGuardians, keySize, len(keys), k))
 	}
-	for i := keySize; i < len(keys); i += keySize {
-		if keyIndex(keys[:i], string(keys[i:i+keySize])) >= 0 {
+	for i := 0; i < len(keys); i += keySize {
+		if !strongKey(keys[i : i+keySize]) {
+			return QuorumError(fmt.Sprintf("guardian %d is not a strong Ed25519 key: off the curve, not canonical or of small order", i/keySize))
+		}
+		if i > 0 && keyIndex(keys[:i], string(keys[i:i+keySize])) >= 0 {
 			return QuorumError(fmt.Sprintf("guardian %d is named twice", i/keySize))
 		}
 	}

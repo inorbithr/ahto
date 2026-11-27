@@ -3,8 +3,10 @@ package p2p
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"errors"
+	"filippo.io/edwards25519"
 	"slices"
 	"strings"
 	"testing"
@@ -276,5 +278,88 @@ func TestQuorumPayload(t *testing.T) {
 		if _, _, err := ParseQuorum(bad); err == nil {
 			t.Errorf("%s: parsed", name)
 		}
+	}
+}
+
+// weakKeys are keys Go's ed25519.Verify accepts but that bind no one, and a real key.
+func weakKeys(t *testing.T) map[string][]byte {
+	t.Helper()
+	small := make([]byte, keySize)
+	small[0] = 1
+	twin := bytes.Repeat([]byte{0xff}, keySize)
+	twin[0], twin[31] = 0xee, 0x7f
+	// y = 2 is not the y of any point on the curve.
+	off := make([]byte, keySize)
+	off[0] = 2
+	_, real := testGuardians(1)
+	return map[string][]byte{"identity": small, "identity, non-canonical": twin, "off the curve": off, "real": real}
+}
+
+// A strong key is a curve point in its canonical encoding of order above 8.
+func TestStrongKey(t *testing.T) {
+	w := weakKeys(t)
+	for _, name := range []string{"identity", "identity, non-canonical", "off the curve"} {
+		if strongKey(w[name]) {
+			t.Errorf("%s: strong", name)
+		}
+	}
+	if !strongKey(w["real"]) {
+		t.Error("a real key is not strong")
+	}
+	// The order-2 point (0, -1) and the y = 0 order-4 points are small order as well.
+	order2 := bytes.Repeat([]byte{0xff}, keySize)
+	order2[0], order2[31] = 0xec, 0x7f
+	if strongKey(order2) || strongKey(make([]byte, keySize)) {
+		t.Error("a small-order point is strong")
+	}
+	// A strong point written with y + p instead of y: it decodes, so only the canonical
+	// check refuses it. Of y = 2..18 some are on the curve; take the first.
+	for y := byte(2); y < 19; y++ {
+		k := make([]byte, keySize)
+		k[0] = y
+		if !strongKey(k) {
+			continue
+		}
+		nc := bytes.Repeat([]byte{0xff}, keySize) // p = 2^255 - 19 is ed ff .. ff 7f
+		nc[0], nc[31] = 0xed+y, 0x7f
+		if _, err := new(edwards25519.Point).SetBytes(nc); err != nil || strongKey(nc) {
+			t.Errorf("y = %d: the non-canonical twin decodes %v, strong %v", y, err == nil, strongKey(nc))
+		}
+		return
+	}
+	t.Error("no y below 19 is a strong point")
+}
+
+// The forgeable keys never enter the log: not in a request, not in the genesis, and not as
+// a delegated admin or a credential.
+func TestWeakKeysRefused(t *testing.T) {
+	f := newQuorum(t)
+	for name, k := range weakKeys(t) {
+		if name == "real" {
+			continue
+		}
+		_, err := f.open(KindGuardians, append(slices.Clone(f.gpub[:2*keySize]), k...), "", 2, f.t0, day)
+		refused(t, name+" in a request", err)
+		if err := CheckGuardians(k, 1); err == nil {
+			t.Errorf("%s: a set of it checks out", name)
+		}
+		tagged := append([]byte{KeyEd25519}, k...)
+		if _, err := f.log.Add(f.ca, Draft{Kind: KindDelegate, F: [][]byte{tagged}}); err == nil {
+			t.Errorf("%s: delegated", name)
+		}
+		if _, err := f.log.Add(f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte("nobody"), tagged}}); err == nil {
+			t.Errorf("%s: a credential", name)
+		}
+	}
+	// Two forgeable keys that differ in bytes: the set the reviewer reproduced.
+	w := weakKeys(t)
+	two := append(slices.Clone(w["identity"]), w["identity, non-canonical"]...)
+	_, err := f.open(KindGuardians, two, "", 2, f.t0, day)
+	refused(t, "both encodings of the identity", err)
+	g := NewLogV2("acme", nil, testMethods)
+	_, ca, _ := ed25519.GenerateKey(rand.Reader)
+	caKey, _ := KeyV2(ca)
+	if _, err := g.Add(ca, Draft{Kind: KindGenesis, Arg: 2, F: [][]byte{caKey, two}}); err == nil {
+		t.Error("a genesis naming the forgeable keys")
 	}
 }

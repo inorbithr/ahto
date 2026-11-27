@@ -393,7 +393,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 	f0, f1 := e.F[0], e.F[1]
 	switch e.Kind {
 	case KindGenesis:
-		if !validKey(f0) || !bytes.Equal(f0, e.Signer) {
+		if !signingKey(f0) || !bytes.Equal(f0, e.Signer) {
 			return errors.New("the genesis is signed by its own key")
 		}
 		if s.ca != nil && !bytes.Equal(f0, s.ca) {
@@ -425,7 +425,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		if !bytes.Equal(e.Signer, s.ca) {
 			return errors.New("only the CA delegates")
 		}
-		if !validKey(f0) || bytes.Equal(f0, s.ca) {
+		if !signingKey(f0) || bytes.Equal(f0, s.ca) {
 			return errors.New("the admin key is not a key, or is the CA's own")
 		}
 		s.setAdmin(f0, e.Index, e.Kind == KindDelegate)
@@ -458,7 +458,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		s.who[string(f0)] = p
 	case KindCredential:
 		p := s.who[string(f0)]
-		if p == nil || !validKey(f1) {
+		if p == nil || !signingKey(f1) {
 			return errors.New("the person is not admitted, or the credential is not a key")
 		}
 		s.creds[string(f1)] = &binding{who: string(f0), p: p, adm: h, live: true, exp: e.Expires}
@@ -555,7 +555,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 			return errors.New("the invite has expired")
 		case len(f1) == 0 || s.who[string(f1)] != nil:
 			return errors.New("no person id, or one the log has already")
-		case !validKey(cred):
+		case !signingKey(cred):
 			return errors.New("the credential is not a key")
 		case s.creds[string(cred)] != nil:
 			return errors.New("the credential is bound already")
