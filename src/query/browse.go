@@ -370,6 +370,8 @@ type CommitSummary struct {
 	Commit string
 	// AuthorTS is the author time in Unix seconds.
 	AuthorTS *int64
+	// CommitTS is the committer time in Unix seconds, set by History only.
+	CommitTS *int64
 	Author   *string
 	Subject  *string
 	// AuthorEmail is set by History only, for the forge profile; the gateway never sends it.
@@ -404,6 +406,9 @@ func (r *Repo) History(ctx context.Context, head git.OID, path, after string, li
 		q += " LIMIT ?"
 		args = append(args, limit+1)
 	}
+	// The committer time of each listed commit, from commits: path_changes copies only the
+	// author, and the page is at most limit+1 rows.
+	q = `SELECT h.*, (SELECT max(c.committer_ts) FROM commits c WHERE c.commit_oid = h.commit_oid) FROM (` + q + `) h ORDER BY h.pos`
 	res, err := r.e.SQL(ctx, q, args...)
 	if err != nil {
 		return nil, "", err
@@ -421,6 +426,7 @@ func (r *Repo) History(ctx context.Context, head git.OID, path, after string, li
 		}
 		c := summary(row[0], row[1], row[2], row[3])
 		c.AuthorEmail = text(row[5])
+		c.CommitTS = integer(row[6])
 		commits = append(commits, c)
 	}
 	return commits, next, nil

@@ -41,6 +41,7 @@ import {
   fileRows,
   getCommit,
   historyBetween,
+  landedMs,
   listAuthors,
   unserved,
   walkCommits,
@@ -253,12 +254,13 @@ const TABS = ["Overview", "Activity", "Hot spots", "People", "Security"] as cons
 type Tab = (typeof TABS)[number];
 
 const yearOf = (ms: number) => new Date(ms).getUTCFullYear();
+const timestampMsOr = (t: Parameters<typeof timestampMs>[0] | undefined) => (t ? timestampMs(t) : 0);
 
 /** A GetCommit answer as the Overview counts it. */
 const changeOf = (c: Awaited<ReturnType<typeof getCommit>>): Change => ({
   commit: c.commit,
   author: c.author?.name || "unknown", // names only: an author's email is never shown on the site
-  time: c.author?.time ? timestampMs(c.author.time) : 0,
+  time: timestampMsOr(c.committer?.time ?? c.author?.time), // when it landed, as History dates it
   subject: c.message.split("\n")[0],
   paths: c.changes.map((x) => x.path),
 });
@@ -302,7 +304,7 @@ function useMonthChanges(here: At, month: number | null) {
     const rows: Change[] = list.map((c) => ({
       commit: c.commit,
       author: c.author || "unknown",
-      time: c.authorTime ? timestampMs(c.authorTime) : 0,
+      time: landedMs(c),
       subject: c.subject,
       paths: [],
     }));

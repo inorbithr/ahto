@@ -5,12 +5,12 @@ title: Clickable checks, a way back to the whole repository, README images and s
 status: accepted
 date: 2026-11-27
 public: false
-summary: "Each Security check opens its evidence, the Explorer and the lens breadcrumb lead back to the whole repository, README images are drawn (repository files from /raw, outside ones on a click) and same-day history rows show the minute."
+summary: "Each Security check opens its evidence, the Explorer and the lens breadcrumb lead back to the whole repository, README images are drawn (repository files from /raw, outside ones on a click), same-day history rows show the minute and history is dated by when each commit landed."
 ---
 
 ## Problem
 
-Four reports from the owner on 2026-11-27, each with a screenshot:
+Five reports from the owner on 2026-11-27, each with a screenshot:
 
 1. **Security.** On the safety level card: "i hate that this is not clickable". The five checks
    (Known vulnerabilities, Maintenance, Ownership, Code, Advisory feeds) were plain text.
@@ -22,6 +22,10 @@ Four reports from the owner on 2026-11-27, each with a screenshot:
 4. **History.** "history is sorted badly lol". The rows read 2018-02-12 three times in a row. Study 0022
    shows the order is right (newest first, as on GitHub), but three rows with the same day look like they
    are in no order.
+5. **Months that repeat.** "november october november this is fucking confusing". On golang/go the month
+   headers read November, October, November. Rows come in the order commits landed, but they were grouped
+   and dated by author time. golang/go reviews on Gerrit, so a change can land months after it was written
+   (Study 0022).
 
 ## Proposal
 
@@ -49,6 +53,11 @@ Four reports from the owner on 2026-11-27, each with a screenshot:
   - A linked badge stays a text link.
 - **Same-day times.** `whenText(at, now, clock)` gains `clock`. When a day has more than one commit, the
   history shows those rows with the minute (`2018-02-12 20:13`).
+- **Dated by when a commit landed.** `CommitSummary` gains `commit_time = 6` (the committer time), filled
+  in ListHistory and StreamHistory from `commits.committer_ts`. The UI's `landedMs(c)` takes it, or the
+  author time when a gateway does not send it. History's months, busy days and row dates use it, and so do
+  the lake's latest changes, the Overview's "Lately" list and the workbench's commit header. Hovering a
+  row's date shows "Landed … · written …" when the two differ. Date ranges still filter on author time.
 
 ## Out of scope
 

@@ -4,7 +4,11 @@
 // fetch; no network. Written for the owner's real-time ask on 2026-11-25 (atlas/prd/0002, chunk 45).
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
-import { changesBetween, clearSourceCache, historyBetween } from "../src/source.ts";
+import { create } from "@bufbuild/protobuf";
+import { timestampFromMs } from "@bufbuild/protobuf/wkt";
+import { monthRuns } from "../src/format.ts";
+import { CommitSummarySchema } from "../src/gen/ahto/source/v1/source_pb.ts";
+import { changesBetween, clearSourceCache, historyBetween, landedMs } from "../src/source.ts";
 
 (globalThis as { WebSocket?: unknown }).WebSocket = undefined;
 
@@ -126,4 +130,33 @@ test("changesBetween: null on a gateway older than paths, and on a lake without 
   assert.deepEqual((await changesBetween("github.com/x/y", C, "e", MAR, APR))?.changes.map((c) => c.paths), [[]]);
   answer = () => unservedRoute();
   assert.equal(await changesBetween("github.com/x/y", C, "d", MAR, APR), null);
+});
+
+// The owner's report of 2026-11-27 on golang/go: months read November, October, November. History follows the time
+// each commit landed (commit_time); a reviewed change keeps its older author time, so the rows go by landedMs.
+test("landedMs: the commit time, the author time on a gateway without it, so each month is one run", () => {
+  const row = (author: string, landed?: string) =>
+    create(CommitSummarySchema, { authorTime: timestampFromMs(Date.parse(author)), ...(landed ? { commitTime: timestampFromMs(Date.parse(landed)) } : {}) });
+  const rows = [
+    row("2026-11-27T09:00:00Z", "2026-11-27T10:09:00Z"),
+    row("2026-11-24T12:00:00Z", "2026-11-26T19:58:00Z"),
+    row("2026-10-27T08:00:00Z", "2026-11-26T08:00:00Z"),
+    row("2026-11-25T20:00:00Z", "2026-11-25T22:49:00Z"),
+  ];
+  assert.equal(landedMs(rows[2]!), Date.parse("2026-11-26T08:00:00Z"));
+  assert.deepEqual(monthRuns(rows, (c) => landedMs(c) || undefined).map((r) => `${r.month} · ${r.rows.length}`), ["November 2026 · 4"]);
+  assert.equal(landedMs(row("2026-10-27T08:00:00Z")), Date.parse("2026-10-27T08:00:00Z"));
+  assert.equal(landedMs(create(CommitSummarySchema)), 0);
+});
+
+test("historyBetween: paging ListHistory stops on the landed time, so a page ending on an old author time reads on", async () => {
+  answer = (url) =>
+    url.includes("/history/stream")
+      ? unservedRoute()
+      : url.includes("page_token=p2")
+        ? json(200, { commits: [summary(2, 10), { ...summary(1, 1), author_time: "2024-02-28T00:00:00Z" }] })
+        : json(200, { commits: [summary(4, 25), { ...summary(3, 1), author_time: "2023-12-01T00:00:00Z", commit_time: "2024-03-21T00:00:00Z" }], next_page_token: "p2" });
+  const cs = await historyBetween("github.com/x/y", C, "", MAR, APR);
+  assert.deepEqual(cs.map((c) => c.subject), ["s4", "s2"]);
+  assert.equal(asked.filter((a) => a.startsWith("history?")).length, 2);
 });

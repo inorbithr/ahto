@@ -1,7 +1,7 @@
 // The text helpers in src/format.ts. Written for ahto on 2026-11-23.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agoText, boardKeys, bytesText, hintParts, initials, monthRuns, profileUrl, textLines, whenText } from "../src/format.ts";
+import { agoText, boardKeys, bytesText, hintParts, initials, monthRuns, profileUrl, textLines, whenText, whenTitle } from "../src/format.ts";
 
 test("profileUrl: only a known account on its own forge's host", () => {
   assert.equal(profileUrl({ forge: "github", login: "octo", url: "https://github.com/octo" }), "https://github.com/octo");
@@ -82,4 +82,12 @@ test("monthRuns: consecutive months, an out-of-order row starts a new run, an un
   );
   assert.deepEqual(monthRuns([null], at), [{ month: "Undated", rows: [null] }]);
   assert.deepEqual(monthRuns([], at), []);
+});
+
+test("whenTitle: the landed time alone when it was written then, both when it waited a minute or more", () => {
+  const landed = Date.UTC(2026, 10, 26, 19, 58);
+  assert.equal(whenTitle(landed), new Date(landed).toLocaleString());
+  assert.equal(whenTitle(landed, landed - 59_000), new Date(landed).toLocaleString());
+  const written = Date.UTC(2026, 9, 27, 9, 0);
+  assert.equal(whenTitle(landed, written), `Landed ${new Date(landed).toLocaleString()} · written ${new Date(written).toLocaleString()}`);
 });

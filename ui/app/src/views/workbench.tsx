@@ -79,6 +79,7 @@ import {
   getFile,
   getTree,
   historyBetween,
+  landedMs,
   listHistory,
   listRepositories,
   sortEntries,
@@ -1205,7 +1206,7 @@ function FileFacts({ here, path, lines }: { here: At; path: string; lines?: Line
                   <span className="block truncate text-[13px] font-medium">{c.subject}</span>
                   <span className="text-muted-foreground block truncate text-[11.5px]">
                     {c.author}
-                    {c.authorTime ? ` · ${dayText(timestampMs(c.authorTime))}` : ""} ·{" "}
+                    {landedMs(c) ? ` · ${dayText(landedMs(c))}` : ""} ·{" "}
                     <span className="font-mono">{c.commit.slice(0, 7)}</span>
                   </span>
                 </a>

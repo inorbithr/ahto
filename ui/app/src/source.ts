@@ -524,7 +524,7 @@ export async function changesBetween(
   if (!got || (!got.commits.some((h) => h.paths.length || h.pathsCut) && got.commits.some((h) => h.changed > 0n))) return null;
   const changes = got.commits.flatMap((h) =>
     h.commit
-      ? [{ commit: h.commit.commit, author: h.commit.author || "unknown", time: h.commit.authorTime ? timestampMs(h.commit.authorTime) : 0, subject: h.commit.subject, paths: h.paths }]
+      ? [{ commit: h.commit.commit, author: h.commit.author || "unknown", time: landedMs(h.commit), subject: h.commit.subject, paths: h.paths }]
       : [],
   );
   return { changes, cut: got.cut };
@@ -581,8 +581,17 @@ async function historyStream(
   return got;
 }
 
+/** When a history row landed on the line the history follows (its commit time), in ms: a history is in this order,
+ *  newest first, while the author time can be months older (a reviewed change that waited). The author time on a
+ *  gateway that does not send the commit time yet; 0 with neither. */
+export const landedMs = (c: CommitSummary): number => {
+  const t = c.commitTime ?? c.authorTime;
+  return t ? timestampMs(t) : 0;
+};
+
 /** historyBetween on a lake without StreamHistory: ListHistory paged back from `commit`, 1000 at a time, until a
- *  page ends before `from`. */
+ *  page ends before `from`. The window is on the author time, as StreamHistory's since and until are; the scan stops
+ *  on the landed time, which falls steadily, so an old author time does not end it early. */
 async function historyPages(repo: string, commit: string, path: string, from: number, to: number, onRead?: (n: number) => void): Promise<CommitSummary[]> {
   const out: CommitSummary[] = [];
   let token = "";
@@ -596,7 +605,7 @@ async function historyPages(repo: string, commit: string, path: string, from: nu
       if (t >= from && t < to) out.push(c);
     }
     const oldest = page.commits[page.commits.length - 1];
-    if (!page.nextPageToken || !oldest?.authorTime || timestampMs(oldest.authorTime) < from) return out;
+    if (!page.nextPageToken || !oldest || !landedMs(oldest) || landedMs(oldest) < from) return out;
     token = page.nextPageToken;
   }
 }
