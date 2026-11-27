@@ -88,4 +88,7 @@ engine, and at 80% a large derive could run the machine out of memory.
   [adapters](adapters.md).
 - `p2p`: the peer-to-peer node, off by default (`enabled: false`). It listens on port 4100
   over QUIC and TCP, and its networks and members are set with `ahto p2p`. The design is in
-  [RFC 0008](../atlas/rfc/0008-p2p-networks-per-organization.md).
+  [RFC 0008](../atlas/rfc/0008-p2p-networks-per-organization.md). A network's `authority`
+  (`member`, `voters`, `dir`) makes the node a voter of the network's authority group and
+  turns sign-in on for its gateway
+  ([RFC 0014](../atlas/rfc/0014-enterprise-identity-and-membership-log-v2.md)).

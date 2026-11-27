@@ -10,8 +10,9 @@
 // that imports this package adds its own with Options.Surfaces, and serves its own
 // gRPC services from inside the process with Options.Local.
 //
-// There is no authentication. The gateway is meant to run on the machine of the person
-// using it, listens on loopback unless told otherwise, and forwards calls as they come.
+// There is no authentication of its own. The gateway is meant to run on the machine of the
+// person using it, listens on loopback unless told otherwise, and forwards calls as they
+// come, unless Options.Authorize asks each caller for a session (RFC 0014).
 package protocol
 
 import (
@@ -47,8 +48,8 @@ type Settings struct {
 	// Listen is the address the HTTP server binds, host:port.
 	Listen string `yaml:"listen"`
 	// AllowRemote lets Listen be a non-loopback address and turns off the Host and
-	// Origin checks. The gateway has no authentication: anyone who can reach it can
-	// call every backend.
+	// Origin checks. Without Options.Authorize (identity off) the gateway has no
+	// authentication: anyone who can reach it can call every backend.
 	AllowRemote bool `yaml:"allow_remote"`
 	// Services are the gRPC backends, by name. The name starts every tool of the backend.
 	Services map[string]Service `yaml:"services"`

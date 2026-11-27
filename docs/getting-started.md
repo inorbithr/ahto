@@ -80,7 +80,8 @@ ahto serve                        # the gateway on http://127.0.0.1:8080
 mise run dev:all                  # the gateway, then the web app on http://127.0.0.1:8081
 ```
 
-`serve` runs the gateway on one port, on 127.0.0.1 only, with no authentication: MCP for
+`serve` runs the gateway on one port, on 127.0.0.1 only, with no authentication (unless
+the node is an authority member; see [security](security.md)): MCP for
 coding agents, and REST, gRPC, JSON-RPC, GraphQL and more for programs.
 [The gateway](gateway.md) explains each surface. To give a coding agent the lake as MCP
 tools, point it at `http://127.0.0.1:8080/mcp` while `serve` runs (`mise run mcp:add` does

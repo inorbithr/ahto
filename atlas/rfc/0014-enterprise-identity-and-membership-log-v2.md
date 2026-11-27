@@ -271,8 +271,13 @@ u8    key_type    1 ed25519, 2 P-256
 - Two profiles, a policy entry:
   - `personal` (default): 30 days idle, no absolute limit. The cookie is rewritten at most
     once a day.
-  - `enterprise`: 24 h absolute, 1 h idle, per NIST AAL2. Reauthentication is one passkey or
-    Touch ID tap of the session's own person with the same session: never a full sign-in.
+  - `enterprise`: 24 h absolute from sign-in, 1 h idle, per NIST AAL2. A session idle past
+    the hour is kept but refused (`Unauthenticated`, `needs_reauth` set) until a
+    reauthentication with the key that signed it in: one passkey or Touch ID tap, never a
+    full sign-in, and it never extends the 24 h. Another key, even of the same person, is
+    refused (built in d2).
+  - The last policy entry names the profile; anything but `enterprise` is `personal`. The
+    log's idle value, when set, replaces the profile's idle limit.
 - Losing the lease pauses remote calls and the UI shows "reconnecting"; the same session
   carries on when the lease returns. Calls on loopback to one's own node never wait on the
   lease.
@@ -347,7 +352,9 @@ p2p:
     - id: acme
       authority:
         member: false              # this node is in the network's authority group
-        dir: authority             # in p2p.dir: Raft's log, stable store and snapshots
+        voters: []                 # peer IDs of the group's first voters; default this node
+        dir: ""                    # in p2p.dir: Raft's log, stable store, snapshots and
+                                   # sessions; default <id>.authority
       audit:
         file: ""                   # JSON-lines file for a SIEM shipper; empty: off
         retention: 8760h           # export files older than this are removed
@@ -1114,6 +1121,137 @@ Next chunk (d2):
 - The remaining admin RPCs: invites, roles, guardians, the network policy and audit.
 - The production wiring of the log, the lease and `Options.Authority` in the CLI.
 
+## Built: chunk d2 (2026-11-27)
+
+On branch `raft-d2`, on top of d1 (c3110e1). Passkeys and the admin RPCs move to d3, so d2
+is the production wiring, the first browser's code and the enterprise profile. Three
+commits and a lint fix:
+- "feat(cli): wire identity, the authority group and its lease into serve" (874f905). A
+  network with `authority.member: true` makes the node a voter of its authority group:
+  `ahto serve` opens the v2 log, the Raft group over libp2p (`authority.voters`, this node
+  alone by default, read once on an empty folder), the lease and the identity service, all
+  in `authority.dir` (`<id>.authority` by default). The gateway serves `IdentityService`,
+  authorizes every call with it, and `GetAuthorityStatus` reports the lease. `serve` starts
+  P2P before the gateway now, because the gateway needs the node's identity. Without
+  `authority.member` nothing changes: identity is off and the loopback rule is all there
+  is.
+- "feat(identity): the one-time code of ahto ui" (a47eee7). `ahto ui` signs the gateway's
+  challenge with the node key over loopback and prints a code and the address to open. The
+  new open RPC `CreateOneTimeCode` (`POST /v1/identity/signin/code`) mints it for the node's
+  own key only; the `one_time_code` proof of `VerifySignIn` redeems it into a session of
+  that key's person. The code is 40 random bits in base32, in memory only, for five
+  minutes, compared in constant time, never logged. Any redeem spends it, right or wrong,
+  and a new code replaces the last. Minting and redeeming are loopback only, a redeem with
+  a session present is refused, and a gateway with `protocol.allow_remote` mints none. The
+  mint signature is the ordinary sign-in signature and shares its spent-nonce set, so one
+  challenge serves once.
+- "feat(identity): the enterprise session profile" (0ff73d1). The last `KindPolicy` entry
+  names the network's profile (F0, `Snapshot.Profile`). `enterprise` gives a session 24 h
+  from sign-in and 1 h idle; anything else is `personal`, 30 days idle and no absolute end.
+  The log's idle seconds still replace the profile's idle limit. Under `enterprise` a
+  session idle past its limit is kept but stale: `Authorize` refuses its calls with
+  `Unauthenticated`, except `GetSession` (which shows `needs_reauth`) and `SignOut`, until
+  a `VerifySignIn` signed by the very key the session signed in with. That keeps the
+  session id and moves its last use; another key, even the same person's, gets
+  `PermissionDenied`. A reauth never extends the 24 h. Last use is written at most every
+  twelfth of the idle limit: 5 minutes under `enterprise`, a day under `personal`.
+- "fix(cli): close every response body ahto ui and its tests read" (a8003ae). golangci's
+  `bodyclose` and `errcheck` flagged the first two commits: the test helpers handed open
+  responses to their callers, and `postProto` deferred an unchecked `Close`. The helpers
+  now return a reply read whole (which also drops a nil `Request` dereference on a failing
+  recorder reply).
+
+Decisions and why:
+- Same key, not same person, for an enterprise reauth (the brief). A second device of the
+  same person signs in on its own; it does not revive a session another device left idle.
+- A stale session is kept, not ended, so the UI can show "tap to continue" on the same
+  session (`needs_reauth`) and a reauth keeps the id that `ListSessions` shows.
+- `errReauth` and `errNoSession` are both `Unauthenticated`; the UI tells them apart
+  through `GetSession`, which a stale session may still call.
+- The profile is the smallest change to `KindPolicy`: F0 was free and the snapshot already
+  applied the entry. The log does not check the name (a test uses "team"); d3's
+  `SetNetworkPolicy` maps `SessionProfile` to the names and validates them.
+- At boot the store drops sessions with the profile the snapshot has then. If the log has
+  not caught up, that is looser, never stricter, and every call checks the real limits.
+- The one-time code lives in memory only: a restart voids it, which is what a five-minute
+  code wants.
+- The node key, converted once by the new `p2p.Ed25519`, is the only key that mints a
+  code; the authority group's host key uses the same conversion.
+
+Tests, each fails without its change (checked by removing the refusal, the life check, the
+same-key check, the reauth touch and the profile):
+- `TestServeSignIn` (cli): `serve`'s own wiring on a group of one; a remote call without a
+  session is refused, a signed-in one passes, a credential revoke ends the session.
+- `TestUICode` (cli), `TestOneTimeCode`, and `TestAuthorize` rows for a local and a remote
+  mint and redeem.
+- `TestStoreEnterprise`: live at 59 minutes, stale but kept after an hour, a restart keeps
+  the stale one and drops one past its life, a reauth touch revives it, and used every 30
+  minutes it still ends at 24 h.
+- `TestEnterpriseProfile`: the sign-in's `expires_at` and `idle_expires_at`; at 1 h 1 s a
+  call is `Unauthenticated`, `GetSession` shows `needs_reauth`, the person's other key is
+  refused, the same key keeps the session id; at 24 h it ends; a personal policy gives
+  back 30 days idle.
+- `TestPolicyOutage` checks the profile the snapshot keeps.
+
+Benchmarks, Apple M4 Pro, 3 runs each (d1: 28.5–32.8 ns and 10.2–12.5 ns):
+
+| Benchmark | Time | Memory | Allocations |
+|---|---|---|---|
+| `BenchmarkAuthorize` | 30.4–30.7 ns/op | 0 B/op | 0/op |
+| `BenchmarkSessionGet` | 11.1–11.2 ns/op | 0 B/op | 0/op |
+
+The profile check adds an atomic snapshot read and two compares; the hot path still takes
+no lock and allocates nothing.
+
+Gates, run one after another on the final tree (`mise exec`, Go 1.27.4):
+- `mise run fmt:check`, `mise run vet`: clean.
+- `mise run test` (`go test -race -count=1 -shuffle=on ./...`): exit 0, 38 packages ok.
+- `go test -race -count=20` on the packages d2 touches: `./src/identity/` (25.7 s),
+  `./src/p2p/` (140.6 s) and `./src/protocol/` (26.6 s) ok; `./cli/` with `-timeout 30m`
+  ok (728.7 s; one race run is about 36 s, so twenty pass Go's 10 minute default, which is
+  why a first run without the flag timed out). After the lint fix, the changed cli tests
+  again ×20 under race: ok.
+- `./src/p2p/authority/` under `-race -count=20` is flaky under that load, and on d1 too:
+  d2 saw `TestCertVoterSet` ("reset" from a voter) and `TestCosign` ("epoch 1 not
+  installed"); the d1 head (c3110e1) run the same way failed `TestLeaseWokenLaptop` and
+  `TestLeaseNotAfter` ("no lease"). The two d2 failures pass ×20 under race alone (55.6 s)
+  and the package passes in `mise run test`. d2 changes nothing there but the host key's
+  type (`p2p.Ed25519`). These are multi-node Raft timing tests; a fix is its own item.
+- `mise run lint` (golangci): 0 issues, after a8003ae.
+- `mise run secrets` (gitleaks): no leaks.
+- `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build ./src/identity/ ./src/p2p/...
+  ./src/protocol/...`: ok.
+
+Known costs and risks, accepted:
+- No production code writes a v2 genesis yet, so `authority.member` opens an empty log with
+  no credentials: the node key must be a credential in the log before `ahto ui` works.
+  Joining and epoch certificates are d3.
+- `authority.voters` is read on first boot only; changing it later does nothing.
+- With identity on, loopback callers need a session too, except the open sign-in methods.
+- The web UI does not read the `#code` fragment yet (no change under `ui/` in d2); the code
+  is typed. The code is case-sensitive.
+- The gateway's generated text (`llms.txt`, the discovery page, the OpenAPI description)
+  still says "There is no authentication", true only with identity off.
+- `mcp-tools` does not list the identity tools.
+- Profile names are not validated until d3's `SetNetworkPolicy`.
+
+Duplicates:
+- Folded: the node key to ed25519 conversion into `p2p.Ed25519` (identity and the
+  authority host key); the throttled touch of a lookup and the forced touch of a reauth
+  into one `store.touch`.
+- Left: the identity `protocol.Local` literal is in `cli/settings.go` and the test gateway;
+  the cli test `seed()` mirrors the `src/identity` fixture; `members.PublicCA` takes the raw
+  key for another use; d1's list of hand-written temp-file renames instead of
+  `adapters.WriteAtomic` stands.
+
+Next chunk (d3):
+- Passkeys: WebAuthn registration and sign-in, and the tap that a stale enterprise session
+  takes.
+- The admin RPCs: invites, roles, guardians, the network policy (with the profile mapped and
+  validated) and audit.
+- A production genesis writer for the v2 log, joining, and epoch certificates.
+- The UI: the `#code` fragment, the reauth prompt, and the gateway's text with identity on.
+
 ## Risks
 
 - The log, leases and quorums are our own security code. Keep them small, fuzz the parser,
@@ -1130,8 +1268,9 @@ Next chunk (d2):
   off by default, N is at most 60, and the UI says so when it is on.
 - Restoring a whole node from an old backup is not detected locally; the fresh lease at
   startup catches it.
-- `enterprise` asks for a tap every hour of idle time; without a passkey or Touch ID that
-  is a full sign-in. The Team page says so before the profile is switched.
+- `enterprise` asks for a tap every hour of idle time, with the key that signed the session
+  in; without a passkey or Touch ID that is a full sign-in. The Team page says so before the
+  profile is switched.
 
 ## Not in this plan
 
