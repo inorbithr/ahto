@@ -3276,6 +3276,67 @@ because the text comes from any repository:
   - the rust-lang/rust README: its centred block, links and image text;
   - the nodejs/node README in dark.
 
+### Chunk 54: the commit page reads like a pull request: the review, its conversation, inline comments and the diffs (2026-11-27)
+
+**Asked** (owner, 2026-11-27, on golang/go `fcca25d` on the demo): the commit page is "not styled good"
+and "is lacking a lot of things including comments and what not when reading the PRs". Make it read like
+GitHub's: the diffs on the page with their +/− counts, links for Reviewed-on, `#issues` and `CL N`, clean
+reviewers with no hidden-address noise, and the review's comments and conversation.
+
+**Found** (2026-11-27, `ui/app/src/views/code-history.tsx` against demo.ahto.dev through the 8095 preview):
+- The page showed the message as plain text, a Details list and a file list with no diffs; to read a
+  change you opened each file.
+- Trailers were printed raw: Reviewed-by lines ended in "<[email hidden]>", the Gerrit votes
+  (Code-Review, Auto-Submit, LUCI-TryBot-Result) were repeated as trailers, and Reviewed-on was a line
+  instead of the page's link.
+- The engine already serves what the page needs: `GetReview` (ahto's `fdf5ee1`, with names never
+  addresses and bot data stripped in `5f4f29f`) returns the review that landed a commit: its kind
+  (Gerrit change or GitHub pull request), number, URL, state, reviewers with their votes, the
+  conversation and the inline comments with path, side and line. `ListHistory` carries per-file line
+  counts. golang/go `fcca25d` is Gerrit change 867623; nodejs/node `b663e55` is pull request #67721 with
+  three reviewers, four messages and two inline comments on `test/parallel/test-repl-promise-gc.mjs`
+  line 18; rust-lang/rust merges are bors pull requests with messages and no reviewers.
+
+**Decided**:
+- No second diff: the page reuses the file view's diff (`DiffBody`, `useLineDiff`, `readSide` from
+  `views/code-file.tsx`), which now takes `notes` so an inline comment thread renders under its line,
+  in either the unified or the split view.
+- The review is read once in `src/review.ts` and tested: one reviewer row per person with each label at
+  its latest vote; a Gerrit message splits into its patch set, votes and body, drops bot data and turns
+  account placeholders into "an account"; addresses in a message become "(email hidden)"; inline
+  comments group by file, side and line. A masked name shows as "Unnamed account", never the placeholder.
+- A trailer the review already says is not repeated: Reviewed-by when there are reviewers, the votes,
+  Reviewed-on and PR-URL (both are the head's link), and any trailer left with no name once the
+  address is hidden.
+- Big commits stay fast: the first 25 files (up to 1,500 lines, 600 per file) open; the rest open on a
+  click or with Expand all, and each diff loads only when it nears the screen.
+- No link to an address and no image is fetched; the review link goes to the forge's own page.
+
+**Built** (`ui/app/src/views/code-history.tsx`, `views/code-file.tsx`, `src/review.ts`,
+`src/commit-message.ts`, `src/source.ts`, `src/gen/ahto/source/v1/source_pb.ts`):
+- The head: the subject, the review's state (Open, Merged, Closed, Abandoned), the author's avatar and
+  card, "authored" and "committed by", and the review link ("Gerrit change 867623",
+  "Pull request #67721"), Browse files and History.
+- The message as Markdown with links: Reviewed-on, `#N` to the forge's issue, and `CL N` to the Gerrit
+  change; code and links are left as written.
+- The Conversation: each message with its author, time and patch set; votes as pills; one-line events
+  (an upload, a published edit, a vote with no words) apart from comments; a count of inline comments that scrolls to the files.
+- An aside with Reviewers (each person once, with their latest verdicts) and Details (commit with Copy,
+  parents, tree, the remaining trailers).
+- Files changed: the count, +/− and a five-square bar per file and in total, Unified or Split on a wide
+  screen, Expand all and Collapse all, a sticky header per file, and the inline threads under their
+  lines ("Old line N", "New line N", or "The whole file" for a thread on no line). A thread is as wide
+  as the visible diff, not the longest line, and wraps.
+
+**Proven** (2026-11-27): `npx tsc --noEmit -p .` clean; `npm test` 300 of 300 (with `review.test.ts`
+on change 867623's real messages). Headless Chrome against the demo:
+- golang/go `fcca25d` at 1440 light and dark and at 390: Merged, the Gerrit conversation with votes,
+  Reviewers (with Go LUCI), links for CL 866044 and #80959, 54 files, +0 −394, the deleted files' diffs.
+- nodejs/node `b663e55` at 1440 light and dark and at 390: Pull request #67721, the conversation
+  (codecov's details fold), Approved and Commented chips, 5 files, +44 −19, "2 review comments", and
+  both comments under line 18 of `test-repl-promise-gc.mjs`, wrapped inside the card.
+- No address, "<[email hidden]>" or Gerrit account placeholder on any of these pages.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout

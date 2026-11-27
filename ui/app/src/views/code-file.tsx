@@ -73,7 +73,7 @@ export type Sides = {
 };
 
 /** The file at `commit`, or null when the path is not in it (GetFile answers 404). */
-async function readSide(repo: string, commit: string, path: string): Promise<Loaded | null> {
+export async function readSide(repo: string, commit: string, path: string): Promise<Loaded | null> {
   try {
     return await readFile(repo, commit, path);
   } catch (e) {
@@ -113,7 +113,7 @@ export const langBadge = (lang: string) => BADGE[lang] ?? lang.slice(0, 4);
 /** The files opened in each repository, in the order they were opened, for this tab's life. */
 const opened = new Map<string, string[]>();
 
-const BTN =
+export const BTN =
   "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[12.5px] whitespace-nowrap transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent [&>svg]:size-3.5";
 
 /** A file at `rev`, or with `vs` its changes since `vs`. The view stays mounted while the ref, the lines or
@@ -428,7 +428,7 @@ const tint = (kind: Row["kind"] | undefined) => {
   return `linear-gradient(${c}, ${c})`;
 };
 const MARK = { same: " ", add: "+", del: "−" } as const;
-const TONE = { same: undefined, add: "var(--tone-green)", del: "var(--tone-red)" } as const;
+export const TONE = { same: undefined, add: "var(--tone-green)", del: "var(--tone-red)" } as const;
 
 /** Why a side has no text to compare (a submodule, a binary file, one too large to read); null when it is
  *  text or not there. */
@@ -440,11 +440,7 @@ const notText = (l: Loaded | null) =>
  *  that is not text the two sides as cards. */
 function DiffView(p: { repo: string; at: string; path: string; vs: string; s: Sides; lines?: Lines; busy: boolean }) {
   const { repo, at, path, vs, s, lines } = p;
-  const textual = !!(s.before || s.after) && !notText(s.before) && !notText(s.after);
-  const a = useMemo(() => textLines(s.before?.text ?? ""), [s.before]);
-  const b = useMemo(() => textLines(s.after?.text ?? ""), [s.after]);
-  const diff = useMemo(() => (textual ? diffLines(a, b) : null), [a, b, textual]);
-  const { count } = useMemo(() => changesOf(diff?.rows ?? []), [diff]);
+  const { a, b, diff, count } = useLineDiff(s);
   const wide = useMedia(WIDE);
   const [split, setSplit] = useState(false);
   const [cur, setCur] = useState(() => (lines ? 0 : count ? 1 : 0));
@@ -511,41 +507,84 @@ function DiffView(p: { repo: string; at: string; path: string; vs: string; s: Si
           ) : null}
         </span>
       </div>
-      {!s.before && !s.after ? (
-        <Note>This file is not at either commit.</Note>
-      ) : !diff ? (
-        <SideCards s={s} />
-      ) : !count ? (
-        <Note>
-          {s.before?.text === s.after?.text
-            ? "No change to this file between these commits."
-            : "Only the line endings or the final newline changed."}
-        </Note>
-      ) : (
-        <>
-          {diff.rough ? (
-            <p className="text-muted-foreground border-b px-4 py-2 text-[12.5px]">
-              Too many changes to line up one by one: the old text is shown removed and the new text added.
-            </p>
-          ) : null}
-          <DiffRows
-            repo={repo}
-            at={at}
-            path={path}
-            vs={vs}
-            diff={diff}
-            a={a}
-            b={b}
-            lines={lines}
-            split={wide && split && !!both}
-            full={full}
-            showAll={() => setFull(true)}
-          />
-        </>
-      )}
+      <DiffBody
+        repo={repo}
+        at={at}
+        path={path}
+        vs={vs}
+        s={s}
+        d={{ a, b, diff, count }}
+        lines={lines}
+        split={wide && split && !!both}
+        full={full}
+        showAll={() => setFull(true)}
+      />
     </div>
   );
 }
+
+/** Two sides' lines and their diff; `diff` is null when a side is not text (then SideCards shows them). */
+export type LineDiff = { a: string[]; b: string[]; diff: Diff | null; count: number };
+export function useLineDiff(s: { before: Loaded | null; after: Loaded | null }): LineDiff {
+  const textual = !!(s.before || s.after) && !notText(s.before) && !notText(s.after);
+  const a = useMemo(() => textLines(s.before?.text ?? ""), [s.before]);
+  const b = useMemo(() => textLines(s.after?.text ?? ""), [s.after]);
+  const diff = useMemo(() => (textual ? diffLines(a, b) : null), [a, b, textual]);
+  const { count } = useMemo(() => changesOf(diff?.rows ?? []), [diff]);
+  return { a, b, diff, count };
+}
+
+/** What a file's changes show under their header: a note when there is nothing to compare, the two sides as
+ *  cards when one is not text, else the lines. The file page and the commit page share it. */
+export function DiffBody(p: {
+  repo: string;
+  at: string;
+  path: string;
+  vs: string;
+  s: { before: Loaded | null; after: Loaded | null };
+  d: LineDiff;
+  lines?: Lines;
+  split: boolean;
+  full: boolean;
+  showAll: () => void;
+  notes?: Notes;
+}) {
+  const { s, d } = p;
+  if (!s.before && !s.after) return <Note>This file is not at either commit.</Note>;
+  if (!d.diff) return <SideCards s={s} />;
+  if (!d.count)
+    return (
+      <Note>
+        {s.before?.text === s.after?.text ? "No change to this file between these commits." : "Only the line endings or the final newline changed."}
+      </Note>
+    );
+  return (
+    <>
+      {d.diff.rough ? (
+        <p className="text-muted-foreground border-b px-4 py-2 text-[12.5px]">
+          Too many changes to line up one by one: the old text is shown removed and the new text added.
+        </p>
+      ) : null}
+      <DiffRows
+        repo={p.repo}
+        at={p.at}
+        path={p.path}
+        vs={p.vs}
+        diff={d.diff}
+        a={d.a}
+        b={d.b}
+        lines={p.lines}
+        split={p.split}
+        full={p.full}
+        showAll={p.showAll}
+        notes={p.notes}
+      />
+    </>
+  );
+}
+
+/** What to show under a line of a diff (a review's comments): by old line number (`a`) and new (`b`). */
+export type Notes = { a: Map<number, ReactNode>; b: Map<number, ReactNode> };
 
 /** Which commits the changes are between: the one commit when they are exactly its change (its subject,
  *  author's name and when; never an email), otherwise from the base to the head. */
@@ -592,8 +631,9 @@ function DiffRows(p: {
   split: boolean;
   full: boolean;
   showAll: () => void;
+  notes?: Notes;
 }) {
-  const { repo, at, path, vs, diff, a, b, lines } = p;
+  const { repo, at, path, vs, diff, a, b, lines, notes } = p;
   const parts = useMemo(() => foldRows(diff.rows), [diff]);
   const first = useMemo(() => {
     const m = new Map<Row, number>();
@@ -626,6 +666,22 @@ function DiffRows(p: {
   };
   const selected = (r: Row | null) => !!lines && r?.b != null && r.b >= lines.from && r.b <= lines.to;
   const w = `calc(${String(size).length}ch + 1.25rem)`;
+  /** The notes under a row: an old line's when the row has one (not an added line), then the new line's. */
+  const noteOf = (r: Row | null, side?: "a" | "b") => {
+    if (!notes || !r) return [];
+    const out: ReactNode[] = [];
+    if (side !== "b" && r.kind !== "add" && r.a != null && notes.a.has(r.a)) out.push(notes.a.get(r.a));
+    if (side !== "a" && r.kind !== "del" && r.b != null && notes.b.has(r.b)) out.push(notes.b.get(r.b));
+    return out;
+  };
+  // A note is read in the page's own type, kept in view as the lines scroll sideways: as wide as the
+  // visible box (the outer div below is the size container), never the width of the longest line.
+  const noteBox = (key: string, n: ReactNode[]) =>
+    n.length ? (
+      <div key={key} className="bg-background sticky left-0 border-y px-3 py-2 font-sans whitespace-normal" style={{ width: "min(100cqw, 52rem)" }}>
+        {n}
+      </div>
+    ) : null;
 
   /** One side's number cell: the old number plain, the new one a link to its line. */
   const num = (r: Row | null, side: "a" | "b") => {
@@ -664,7 +720,7 @@ function DiffRows(p: {
   const out: ReactNode[] = [];
   parts.forEach((part: Part, pi) => {
     if (budget <= 0) return;
-    const isOpen = part.kind === "rows" || open.has(pi) || part.rows.some(selected);
+    const isOpen = part.kind === "rows" || open.has(pi) || part.rows.some((r) => selected(r) || noteOf(r).length > 0);
     if (!isOpen) {
       out.push(
         <button
@@ -704,6 +760,8 @@ function DiffRows(p: {
             {text(r, r.kind === "del" ? "a" : "b", false)}
           </div>,
         );
+        const n = noteOf(r);
+        if (n.length) out.push(noteBox(`n${r.a}:${r.b}`, n));
       }
       return;
     }
@@ -726,11 +784,16 @@ function DiffRows(p: {
           ))}
         </div>,
       );
+      const n = [...noteOf(left, "a"), ...noteOf(right, "b")];
+      if (n.length) out.push(noteBox(`n${left?.a}:${right?.b}`, n));
     }
   });
-  const total = parts.reduce((n, part, pi) => n + (part.kind === "rows" || open.has(pi) || part.rows.some(selected) ? part.rows.length : 0), 0);
+  const total = parts.reduce(
+    (n, part, pi) => n + (part.kind === "rows" || open.has(pi) || part.rows.some((r) => selected(r) || noteOf(r).length > 0) ? part.rows.length : 0),
+    0,
+  );
   return (
-    <div ref={box} className="py-1.5">
+    <div ref={box} className="@container py-1.5">
       <pre className={cn("font-mono text-[13px] leading-[19px]", p.split ? "w-full" : "min-w-max")}>{out}</pre>
       {shown < total ? (
         <div className="flex items-center justify-between gap-3 border-t px-4 pt-2.5 text-[12.5px]">
@@ -750,7 +813,7 @@ const IMAGE = /\.(png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i;
 
 /** A file that is not text on one side or both: what it was and what it is, each with its size, a preview
  *  for an image, and a download link. */
-function SideCards({ s }: { s: Sides }) {
+function SideCards({ s }: { s: { before: Loaded | null; after: Loaded | null } }) {
   const { before, after } = s;
   const same = !!before && !!after && before.file.entry?.oid === after.file.entry?.oid && !!after.file.entry?.oid;
   const sizeOf = (l: Loaded | null) => (l?.file.entry?.size !== undefined ? Number(l.file.entry.size) : null);
