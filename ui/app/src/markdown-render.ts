@@ -1,12 +1,13 @@
 // The Markdown renderer behind `Markdown` (markdown.tsx): text in, safe HTML, its table of contents and
 // front matter out. Split from markdown.tsx on 2026-11-24 so node tests can load it; the safety rules are in
 // the module comment of markdown.tsx.
-import { codeLines, fenceLang, pieceCss, type Lang } from "./code-highlight.ts";
+import { codeLang, codeLines, fenceLang, pieceCss, type Lang } from "./code-highlight.ts";
 import { slugify } from "./slug.ts";
 
 /** A heading in the contents: `line` is its 1-based line in the file (the Outline links to it). */
 export type TocEntry = { level: number; id: string; title: string; line: number };
-export type Rendered = { html: string; toc: TocEntry[]; front: [string, string][] };
+/** `langs`: the languages its code blocks are coloured in, to load before it is drawn again (`Markdown`). */
+export type Rendered = { html: string; toc: TocEntry[]; front: [string, string][]; langs: Lang[] };
 /** Where a relative link in the file leads: an address of the app (`#/…`), a page of this site (`/docs/…`), or
  *  null to keep only its text. */
 export type LinkTo = (href: string) => string | null;
@@ -52,6 +53,10 @@ function frontOf(text: string): { front: [string, string][]; body: string; lines
 /** `line0`: the file line before the body (front matter); `link`: where a relative link leads. */
 type Ctx = { toc: TocEntry[]; seen: Map<string, number>; line0: number; link?: LinkTo; breaks?: boolean };
 
+const ATTRS_SRC = `(?:\\s+[A-Za-z_:][\\w.:-]*(?:\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s"'=<>\`]+))?)*`;
+/** An HTML tag, open or close, as CommonMark reads one (6.6). */
+const TAG_SRC = `<\\/?[A-Za-z][A-Za-z0-9-]*${ATTRS_SRC}\\s*\\/?>`;
+
 const INLINE = new RegExp(
   [
     "(`+)([\\s\\S]*?[^`])\\1(?!`)", // 1,2 code
@@ -64,10 +69,13 @@ const INLINE = new RegExp(
     "\\*([^*\\s][^*]*?)\\*", // 10
     "\\b_([^_\\s][^_]*?)_\\b", // 11
     "<(kbd)>([^<]{1,24})</kbd>", // 12, 13: a key, the one tag kept (as text, re-escaped)
-    "(https?:\\/\\/[^\\s<>()\"']+[^\\s<>()\"'.,;:!?])", // 14 a bare link
+    "((?:https?:\\/\\/|(?<![\\w@.\\/-])www\\.)[^\\s<>()\"']+[^\\s<>()\"'.,;:!?])", // 14 a bare link, or `www.` as GFM reads it
     "\\\\([\\\\`*_\\[\\]#>~|!-])", // 15 a backslash escape: the character as written
     ENTITY.source, // 16 an entity (&mdash; &#8212;): kept as written, the browser shows its character
     "\\[([^\\]]+)\\](?:\\[([^\\]]*)\\])?", // 17 text, 18 label: a reference link, [text][label], [text][] or [text]
+    "<(https?:\\/\\/[^\\s<>]+)>", // 19 an autolink
+    "(<!--[\\s\\S]*?-->)", // 20 an HTML comment: dropped
+    `(${TAG_SRC})`, // 21 an HTML tag: the safe subset (Raw below)
   ].join("|"),
   "g",
 );
@@ -75,22 +83,173 @@ const INLINE = new RegExp(
 type Ref = { href: string; title: string };
 /** The current file's link reference definitions, set by `renderMarkdown` for the one synchronous render. */
 let refs = new Map<string, Ref>();
+/** The languages the current render coloured code in, set by `renderMarkdown` like `refs`. */
+let used = new Set<Lang>();
 
-const external = (href: string, inner: string, title = "") => `<a href="${esc(href)}"${title} target="_blank" data-external="1" rel="noopener noreferrer nofollow">${inner}</a>`;
+const outward = (href: string, attrs = "") => `<a href="${esc(href)}"${attrs} target="_blank" data-external="1" rel="noopener noreferrer nofollow">`;
+const external = (href: string, inner: string) => `${outward(href)}${inner}</a>`;
 
-/** A link's target: an anchor or app route as written, http(s) (and `//host`, as https) outside the app, a
- *  relative path wherever `link` resolves it (an app route), anything else nowhere (its text only). */
-function linkHtml(href: string, inner: string, title: string, link: LinkTo | undefined): string {
-  if (/^#(\/[A-Za-z0-9\-_.\/]*(\?[A-Za-z0-9\-_.=&]*)?|[A-Za-z0-9\-_.]*)$/.test(href)) return `<a href="${esc(href)}"${title}>${inner}</a>`;
-  if (/^https?:\/\//i.test(href)) return external(href, inner, title);
-  if (/^\/\/[^/\s]/.test(href)) return external(`https:${href}`, inner, title);
+/** A link's opening tag, or null where it may lead nowhere: an anchor or app route as written, http(s) (and
+ *  `//host`, as https) outside the app, a relative path wherever `link` resolves it (an app route), anything
+ *  else nowhere. `attrs` is more of the tag, already safe (a title). */
+function anchor(href: string, attrs: string, link: LinkTo | undefined): string | null {
+  if (/^#(\/[A-Za-z0-9\-_.\/]*(\?[A-Za-z0-9\-_.=&]*)?|[A-Za-z0-9\-_.]*)$/.test(href)) return `<a href="${esc(href)}"${attrs}>`;
+  if (/^https?:\/\//i.test(href)) return outward(href, attrs);
+  if (/^\/\/[^/\s]/.test(href)) return outward(`https:${href}`, attrs);
   const to = href && !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(href) ? link?.(href) : null;
-  return to && /^(#\/|\/(?!\/)[A-Za-z0-9\-_.\/#]*$)/.test(to) ? `<a href="${esc(to)}"${title}>${inner}</a>` : inner;
+  return to && /^(#\/|\/(?!\/)[A-Za-z0-9\-_.\/#]*$)/.test(to) ? `<a href="${esc(to)}"${attrs}>` : null;
+}
+
+/** A link, or only its text where `anchor` says it may lead nowhere. */
+function linkHtml(href: string, inner: string, title: string, link: LinkTo | undefined): string {
+  const a = anchor(href, title, link);
+  return a ? `${a}${inner}</a>` : inner;
+}
+
+// ── Raw HTML ────────────────────────────────────────────────────────────────
+// GitHub's subset (its html-pipeline sanitizer): what a README writes to centre a logo, fold a section, mark a
+// key or a footnote, kept as HTML; anything that could run, load, style or ask for something dropped.
+
+/** Tags kept, with the attributes `Raw.tag` lets through. */
+const ALLOWED = new Set(
+  "a abbr b bdi bdo blockquote br caption center cite code dd del details dfn div dl dt em figcaption figure h1 h2 h3 h4 h5 h6 hr i ins kbd li mark ol p q rp rt ruby s samp small span strike strong sub summary sup table tbody td tfoot th thead time tr tt u ul var wbr".split(" "),
+);
+const VOID = new Set(["br", "hr", "wbr"]);
+/** Formatting tags the browser would carry on past a paragraph when left open: each run of text closes its own. */
+const FORMATTING = new Set(["a", "b", "code", "em", "i", "s", "small", "strike", "strong", "tt", "u"]);
+/** Dropped with all they hold: code, styles, frames, forms and media that would run, load or ask for something. */
+const DROPPED = new Set("script style textarea title template iframe frame frameset noscript noembed noframes xmp plaintext svg math object applet select head".split(" "));
+/** Dropped, what they hold kept: a wrapper, or a void tag that would load or ask for something. */
+const UNWRAPPED = new Set(
+  "picture source font big nobr section article header footer main nav aside html body label form button fieldset legend input embed meta link base col colgroup param track area audio video canvas map dialog address search menu dir".split(" "),
+);
+
+const TAG = new RegExp(`^<(\\/?)([A-Za-z][A-Za-z0-9-]*)(${ATTRS_SRC})\\s*\\/?>$`);
+const ATTR = /([A-Za-z_:][\w.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+/** Text between tags: entities kept as written, any other `&`, `<` and `>` escaped. */
+const escText = (s: string) => s.replace(/&(?!#[0-9]{1,7};|#[xX][0-9a-fA-F]{1,6};|[A-Za-z][A-Za-z0-9]{1,31};)/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/** A tag's attributes, names in lower case, values as text (the first of a name wins). */
+function attrsOf(s: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const m of s.matchAll(ATTR)) {
+    const k = m[1].toLowerCase();
+    if (!out.has(k)) out.set(k, decode(m[2] ?? m[3] ?? m[4] ?? ""));
+  }
+  return out;
+}
+
+/** Where `</name>` starts and ends in `s` from `from`, or the end of `s`. */
+function closeOf(s: string, name: string, from: number): [number, number] {
+  const re = new RegExp(`</${name}\\s*>`, "gi");
+  re.lastIndex = from;
+  const m = re.exec(s);
+  return m ? [m.index, m.index + m[0].length] : [s.length, s.length];
+}
+
+/** A `<pre>` as a code block like a fence: coloured in the language its class names (`language-go`, `lang-go`,
+ *  `go`), or the one read from the code. */
+function preBlock(attrs: string, body: string): string {
+  const cls = `${attrsOf(attrs).get("class") ?? ""} ${attrsOf(/^\s*<code\b([^>]*)>/i.exec(body)?.[1] ?? "").get("class") ?? ""}`;
+  const info = cls.split(/\s+/).map((k) => k.replace(/^lang(?:uage)?-/, "")).find((k) => codeLang(k)) ?? "";
+  return fence(info, decode(body.replace(/<[^>]*>/g, "")).replace(/^\n/, "").replace(/\n\s*$/, ""));
+}
+
+/** Raw HTML in a run of text (a paragraph, an HTML block) as the safe subset: allowed tags with safe attributes,
+ *  an image as its description, a link through `anchor`'s rules, any other tag as text. A formatting tag left
+ *  open closes where the run ends. */
+class Raw {
+  private open: string[] = [];
+  private link: LinkTo | undefined;
+  private inLink: boolean;
+  constructor(link: LinkTo | undefined, inLink = false) {
+    this.link = link;
+    this.inLink = inLink;
+  }
+
+  /** The tag `tag` found at `at` in `s`, and where reading goes on: past it, or past what a dropped tag holds. */
+  tag(s: string, at: number, tag: string): [string, number] {
+    const m = TAG.exec(tag);
+    const next = at + tag.length;
+    if (!m) return [esc(tag), next];
+    const close = !!m[1];
+    const name = m[2].toLowerCase();
+    if (DROPPED.has(name)) return ["", close ? next : closeOf(s, name, next)[1]];
+    if (name === "pre") {
+      if (close) return ["", next];
+      const [start, end] = closeOf(s, "pre", next);
+      return [preBlock(m[3], s.slice(next, start)), end];
+    }
+    if (name === "img") {
+      const alt = close ? "" : (attrsOf(m[3]).get("alt") ?? "").trim();
+      return [close ? "" : `<span class="md-image">${esc(alt ? `[image: ${alt}]` : "[image]")}</span>`, next];
+    }
+    if (UNWRAPPED.has(name) || (name === "a" && this.inLink)) return ["", next];
+    if (!ALLOWED.has(name)) return [esc(tag), next];
+    if (close) {
+      if (VOID.has(name)) return ["", next];
+      if (FORMATTING.has(name)) {
+        const k = this.open.lastIndexOf(name);
+        if (k < 0) return ["", next];
+        this.open.splice(k, 1);
+      }
+      return [`</${name}>`, next];
+    }
+    const a = attrsOf(m[3]);
+    let attrs = "";
+    const add = (k: string, v: string | undefined, ok: RegExp) => {
+      if (v !== undefined && ok.test(v)) attrs += ` ${k}="${esc(v)}"`;
+    };
+    // An id or a name is prefixed as GitHub does, so a file cannot take the page's own ids; `#name` finds it.
+    add("id", (a.get("id") ?? (name === "a" ? a.get("name") : undefined))?.replace(/^(?!user-content-)/, "user-content-"), /^[\w.:-]{1,100}$/);
+    add("title", a.get("title"), /^/);
+    add("align", a.get("align")?.toLowerCase(), /^(left|center|right|justify)$/);
+    add("dir", a.get("dir")?.toLowerCase(), /^(ltr|rtl|auto)$/);
+    if (name === "td" || name === "th") {
+      add("colspan", a.get("colspan"), /^\d{1,3}$/);
+      add("rowspan", a.get("rowspan"), /^\d{1,3}$/);
+    }
+    if (name === "ol") {
+      add("start", a.get("start"), /^\d{1,9}$/);
+      add("type", a.get("type"), /^[1aAiI]$/);
+    }
+    if (name === "li") add("value", a.get("value"), /^\d{1,9}$/);
+    if (name === "details" && a.has("open")) attrs += " open";
+    if (FORMATTING.has(name)) this.open.push(name);
+    if (name === "a") return [(a.has("href") ? anchor(a.get("href")!.trim(), attrs, this.link) : null) ?? `<a${attrs}>`, next];
+    return [`<${name}${attrs}>`, next];
+  }
+
+  /** Closes the formatting tags left open. */
+  end(): string {
+    const out = this.open.reverse().map((n) => `</${n}>`).join("");
+    this.open = [];
+    return out;
+  }
+}
+
+/** An HTML block (CommonMark 4.6) as the safe subset; its text is text, not Markdown. */
+function htmlBlock(text: string, link: LinkTo | undefined): string {
+  const raw = new Raw(link);
+  const re = new RegExp(`(<!--[\\s\\S]*?(?:-->|$))|(${TAG_SRC})`, "g");
+  let out = "";
+  let last = 0;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    out += escText(text.slice(last, m.index));
+    last = re.lastIndex;
+    if (m[2]) {
+      const [html, next] = raw.tag(text, m.index, m[2]);
+      out += html;
+      last = re.lastIndex = next;
+    }
+  }
+  return out + escText(text.slice(last)) + raw.end();
 }
 
 function inline(s: string, link: LinkTo | undefined, inLink = false): string {
   let out = "";
   let last = 0;
+  const raw = new Raw(link, inLink);
   // A regex per call: the recursion below would reset a shared one's position.
   const re = new RegExp(INLINE.source, "g");
   // A badge, [![alt](image)](href), reads as a link named by the image's description (images are never fetched).
@@ -118,9 +277,15 @@ function inline(s: string, link: LinkTo | undefined, inLink = false): string {
         out += "[";
         last = re.lastIndex = m.index + 1;
       }
-    } else out += inLink ? esc(m[14]) : external(m[14], esc(m[14]));
+    } else if (m[14] !== undefined) out += inLink ? esc(m[14]) : external(m[14].startsWith("www.") ? `https://${m[14]}` : m[14], esc(m[14]));
+    else if (m[19] !== undefined) out += inLink ? esc(m[19]) : external(m[19], esc(m[19]));
+    else if (m[21] !== undefined) {
+      const [html, next] = raw.tag(s, m.index, m[21]);
+      out += html;
+      last = re.lastIndex = next;
+    } // m[20], a comment: dropped
   }
-  return out + esc(s.slice(last));
+  return out + esc(s.slice(last)) + raw.end();
 }
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})\s*(.*)$/;
@@ -147,16 +312,27 @@ const cells = (line: string) =>
     .split(/(?<!\\)\|/)
     .map((x) => x.trim().replace(/\\\|/g, "|"));
 
-const startsBlock = (l: string) => FENCE.test(l) || !!atx(l) || RULE.test(l) || /^\s*>/.test(l) || ITEM.test(l) || COMMENT.test(l);
+// HTML blocks (CommonMark 4.6). Kind 1: a `<pre>`, `<script>`, `<style>` or `<textarea>`, to its closing tag.
+const HTML_RAW = /^ {0,3}<(pre|script|style|textarea)(?=[\s>]|$)/i;
+// Kind 6: a block-level tag, open or close, at the line's start; it ends at a blank line.
+const HTML_BLOCK =
+  /^ {0,3}<\/?(address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[\s/>]|$)/i;
+// Kind 7: any other whole tag alone on its line (`<img …>`, `<a …>`, `<picture>`); it does not interrupt a paragraph.
+const HTML_LINE = new RegExp(`^ {0,3}${TAG_SRC}\\s*$`);
+
+const startsBlock = (l: string) => FENCE.test(l) || !!atx(l) || RULE.test(l) || /^\s*>/.test(l) || ITEM.test(l) || COMMENT.test(l) || HTML_RAW.test(l) || HTML_BLOCK.test(l);
 
 /** A heading's plain title, as the contents and the Outline show it. */
 const titleOf = (inner: string) => decode(inner.replace(/<[^>]+>/g, "")).trim();
 
 /** A heading with a unique anchor, listed in the contents (h1 to h4) at file line `at` + 1 of the body. */
 function heading(depth: number, text: string, c: Ctx, at: number): string {
+  // `## Title {#id}` (Pandoc, kramdown, Hugo; Go's release notes): the id named, the braces not shown.
+  const attrs = /\s*\{([#.][^{}]*)\}\s*$/.exec(text);
+  if (attrs && attrs.index > 0) text = text.slice(0, attrs.index);
   const inner = inline(text, c.link);
   const title = titleOf(inner);
-  let id = slugify(title) || "section";
+  let id = slugify(/#([\w-]+)/.exec(attrs?.[1] ?? "")?.[1] ?? title) || "section";
   const n = c.seen.get(id) ?? 0;
   c.seen.set(id, n + 1);
   if (n) id = `${id}-${n}`;
@@ -235,6 +411,24 @@ function blocks(lines: string[], c: Ctx, base = 0): string[] {
     if (/^\s*<!--/.test(line)) {
       while (i < lines.length && !/-->/.test(lines[i])) i++;
       i++;
+      continue;
+    }
+    const raw = HTML_RAW.exec(line);
+    if (raw) {
+      // To the line holding its closing tag: a `<pre>` is a code block, the others are dropped.
+      const start = i;
+      const close = new RegExp(`</${raw[1]}\\s*>`, "i");
+      while (i < lines.length && !close.test(lines[i])) i++;
+      const text = lines.slice(start, ++i).join("\n");
+      if (raw[1].toLowerCase() === "pre") out.push(htmlBlock(text, c.link));
+      continue;
+    }
+    if (HTML_BLOCK.test(line) || HTML_LINE.test(line)) {
+      const start = i;
+      while (i < lines.length && lines[i].trim()) i++;
+      // A block of only dropped tags (an `<iframe>`) leaves nothing, not an empty line.
+      const h = htmlBlock(lines.slice(start, i).join("\n"), c.link).trim();
+      if (h) out.push(h);
       continue;
     }
     if (RULE.test(line)) {
@@ -350,6 +544,7 @@ const codeBlock = (label: string, cls: string, body: string, extra = "") =>
 /** A fence: code in its named or guessed language (a Mermaid fence too, as code). */
 const fence = (info: string, text: string) => {
   const lang = fenceLang(info, text);
+  if (lang) used.add(lang);
   return codeBlock(info || lang || "text", info || lang || "", coloured(lang, text));
 };
 
@@ -359,12 +554,14 @@ export function renderMarkdown(text: string, link?: LinkTo, opts: { breaks?: boo
   const { front, body, lines } = frontOf(text);
   const c: Ctx = { toc: [], seen: new Map(), line0: lines, link, breaks: opts.breaks };
   const [rest, defs] = definitionsOf(body.split("\n"));
-  const outer = refs;
+  const [outer, outerUsed] = [refs, used];
   refs = defs;
+  used = new Set();
   try {
-    return { html: blocks(rest, c).join("\n"), toc: c.toc, front };
+    const html = blocks(rest, c).join("\n");
+    return { html, toc: c.toc, front, langs: [...used] };
   } finally {
-    refs = outer;
+    [refs, used] = [outer, outerUsed];
   }
 }
 

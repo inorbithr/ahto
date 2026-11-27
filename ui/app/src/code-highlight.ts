@@ -262,32 +262,3 @@ export function guessLang(text: string): Lang | null {
 
 /** What a fence is drawn as: its info word's language, else a guess from its text. */
 export const fenceLang = (info: string, text: string): Lang | null => (info ? codeLang(info) : guessLang(text));
-
-/** Each fenced block of a Markdown text: its info word and its text (the walk markdown.tsx `blocks` does). */
-export function* fences(text: string): Generator<{ info: string; body: string }> {
-  const lines = text.split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    const m = /^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)/.exec(lines[i]);
-    if (!m) continue;
-    const body: string[] = [];
-    const close = new RegExp(`^ {0,3}${m[1][0]}{${m[1].length},}\\s*$`);
-    for (i++; i < lines.length && !close.test(lines[i]); i++) body.push(lines[i]);
-    yield { info: m[2], body: body.join("\n") };
-  }
-}
-
-/** The fence languages a Markdown text uses (named or guessed), to load before it is drawn. */
-export function fenceLangs(text: string): Lang[] {
-  const out = new Set<Lang>();
-  for (const f of fences(text)) {
-    const l = isMermaid(f.info, f.body) ? null : fenceLang(f.info, f.body);
-    if (l) out.add(l);
-  }
-  return [...out];
-}
-
-/** Whether a Markdown text holds a Mermaid diagram, so `Markdown` loads Mermaid only when it does. */
-export function hasMermaid(text: string): boolean {
-  for (const f of fences(text)) if (isMermaid(f.info, f.body)) return true;
-  return false;
-}

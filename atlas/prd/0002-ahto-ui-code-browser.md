@@ -3230,6 +3230,52 @@ developers.inorbit.hr.
 **Not done yet:** gRPC from the browser. It is not a browser protocol, so its tab shows the `grpcurl`
 sample and sends over REST.
 
+### Chunk 53: HTML in Markdown as GitHub's safe subset, heading ids, and every code block coloured (2026-11-27)
+
+**Asked** (owner, 2026-11-27, about golang/go `doc/next/1-intro.md` at 82142fd on demo.ahto.dev): "not
+styled html we need all cases styled always and syntax highlight and markdown always needs to be
+rendered".
+
+**Found** (checked in the renderer, `ui/app/src/markdown-render.ts`, on 2026-11-27):
+- Every raw tag was escaped and shown as text. That file opens with a `<style>` block, so its CSS showed
+  as a paragraph. `## Introduction {#introduction}` showed `{#introduction}` in the title.
+- The same rule broke READMEs across the lake: `<p align="center">`, `<details>`, `<sup>` and `<br>`
+  showed as text (rust-lang/rust and nodejs/node READMEs).
+- Only fenced code was coloured. An indented block and a `<pre class="language-go">` were plain, and the
+  languages to load came from a second scan of the fences (`code-highlight.ts` `fenceLangs`).
+- A bare `https://` link was linked; `www.example.org` was not, where GitHub links it.
+
+**Decided:** keep raw HTML as GitHub does (its sanitiser's safe subset), never as the file wrote it,
+because the text comes from any repository:
+- layout and text tags are kept with a few checked attributes (`align`, `title`, `open`, `href` that
+  passes the link rules, `colspan` …);
+- script, style, iframe, object, forms, svg and the like are dropped together with what they hold;
+- event handlers, `style` and `class` never pass; an `id` is prefixed `user-content-`, as on GitHub, and
+  an in-page `#id` link still finds it;
+- an `<img>` is its alt text and is never fetched, like a Markdown image;
+- any other tag (`Vec<T>`) stays text; an HTML comment is dropped.
+
+**Built:**
+- `markdown-render.ts`: the `Raw` class balances the kept tags inline; `htmlBlock` renders an HTML block
+  and lets Markdown inside it (after a blank line) render, as in `<details>`. A heading takes `{#id}`
+  as its anchor. A `<pre>` becomes a coloured code block. A bare `www.` link is linked as https, not
+  inside a word or an address.
+- The render returns `langs`: every language its code uses (a fence, an indented block, a `<pre>`).
+  `markdown.tsx` loads each one that is not ready and redraws. `fences`, `fenceLangs` and `hasMermaid`
+  in `code-highlight.ts` were the second scan and are gone.
+- `markdown.css`: details and summary, sup and sub, mark, dl, small, abbr, ins, s, q, figure, and
+  `align=center|right`, all in tokens; no rule above a first h2.
+
+**Tests:**
+- `tsc` is clean, and the UI tests pass (294). New tests in `test/markdown.test.ts` cover:
+  - what is dropped: script, style, iframe, handlers, `javascript:`, img, comments;
+  - what is kept: details, `p align`, sup and br, `Vec<T>` as text, the autolinks, `user-content-` ids;
+  - languages from a `<pre>`, an indented block and a fence.
+- Checked against the public demo API (Vite on 127.0.0.1:8095) at 1440 light, 1440 dark and 390:
+  - golang/go `doc/next/1-intro.md`: no CSS text, and the heading's anchor is `introduction`;
+  - the rust-lang/rust README: its centred block, links and image text;
+  - the nodejs/node README in dark.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
