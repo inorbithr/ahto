@@ -15,6 +15,7 @@ import (
 	"github.com/0x19/ahto/src/lake"
 	"github.com/0x19/ahto/src/logger"
 	"github.com/0x19/ahto/src/p2p"
+	identityv1 "github.com/0x19/ahto/src/pb/ahto/identity/v1"
 	"github.com/0x19/ahto/src/protocol"
 	"github.com/0x19/ahto/src/settings"
 	"github.com/0x19/ahto/src/source"
@@ -60,8 +61,9 @@ func (s Settings) Validate() error {
 
 // gateway builds the gateway from the settings in the context, with the source service
 // over the lake (src/source) and the function service (src/function) over its functions
-// folder. start loads both; closeAll closes everything.
-func gateway(ctx context.Context, cmd *ucli.Command) (g *protocol.Gateway, start, closeAll func(), err error) {
+// folder. With m (identity on) it serves m's IdentityService and authorizes every call
+// with it. start loads both; closeAll closes everything.
+func gateway(ctx context.Context, cmd *ucli.Command, m *member) (g *protocol.Gateway, start, closeAll func(), err error) {
 	cfg, _ := config.FromContext[Settings](ctx)
 	if cmd.IsSet("listen") {
 		cfg.Protocol.Listen = cmd.String("listen")
@@ -81,7 +83,7 @@ func gateway(ctx context.Context, cmd *ucli.Command) (g *protocol.Gateway, start
 		closeBack()
 		return nil, nil, nil, err
 	}
-	local := make([]protocol.Local, 0, 4)
+	local := make([]protocol.Local, 0, 5)
 	for _, l := range []func() (protocol.Local, error){src.Local, src.Security().Local, fns.Local, set.Local} {
 		one, err := l()
 		if err != nil {
@@ -90,15 +92,21 @@ func gateway(ctx context.Context, cmd *ucli.Command) (g *protocol.Gateway, start
 		}
 		local = append(local, one)
 	}
-	g, err = protocol.New(ctx, cfg.Protocol, protocol.Options{
+	opts := protocol.Options{
 		Version:     cmd.Root().Version,
 		Environment: string(cfg.Env),
 		Logger:      log.Logger,
 		Public:      cfg.Public,
-		Local:       local,
 		Surfaces:    append(src.Surfaces(), fns.Surfaces()...),
 		Binary:      src.Binaries(),
-	})
+	}
+	if m != nil {
+		m.svc.Public = cfg.Public
+		local = append(local, protocol.Local{Name: "identity", Desc: &identityv1.IdentityService_ServiceDesc, Impl: m.svc})
+		opts.Authorize, opts.Authority = m.svc.Authorize, m.svc.AuthorityStatus
+	}
+	opts.Local = local
+	g, err = protocol.New(ctx, cfg.Protocol, opts)
 	if err != nil {
 		closeBack()
 		return nil, nil, nil, err
@@ -152,7 +160,7 @@ func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings) (*set
 		Locked: map[string]string{
 			"env":                   "chosen by " + EnvPrefix + "ENV or --env",
 			"public":                "set it in the config file or " + EnvPrefix + "PUBLIC: saving it here would lock these settings",
-			"protocol.allow_remote": "set it in the config file or " + EnvPrefix + "PROTOCOL_ALLOW_REMOTE: there is no sign-in",
+			"protocol.allow_remote": "set it in the config file or " + EnvPrefix + "PROTOCOL_ALLOW_REMOTE: it opens the gateway to the network",
 		},
 	})
 }
@@ -187,21 +195,21 @@ func backends(ctx context.Context, cmd *ucli.Command, cfg Settings) (src *source
 func ServeCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:  "serve",
-		Usage: "run the gateway: MCP, JSON-RPC, WebSocket, GraphQL, MQTT, gRPC, OpenAPI and the REST routes of every backend on one port, with no authentication",
+		Usage: "run the gateway: MCP, JSON-RPC, WebSocket, GraphQL, MQTT, gRPC, OpenAPI and the REST routes of every backend on one port; sign-in only on an authority member (p2p.networks[].authority.member)",
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "listen", Usage: "host:port to bind (or protocol.listen; default " + protocol.DefaultListen + ")"},
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
-			g, start, closeAll, err := gateway(ctx, cmd)
-			if err != nil {
-				return err
-			}
-			defer closeAll()
-			stop, err := serveP2P(ctx)
+			m, stop, err := serveP2P(ctx)
 			if err != nil {
 				return err
 			}
 			defer stop()
+			g, start, closeAll, err := gateway(ctx, cmd, m)
+			if err != nil {
+				return err
+			}
+			defer closeAll()
 			start()
 			return protocol.Serve(ctx, g)
 		},
@@ -215,7 +223,7 @@ func MCPToolsCommand() *ucli.Command {
 		Name:  "mcp-tools",
 		Usage: "print the MCP tools the gateway would list, as JSON",
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
-			g, _, closeAll, err := gateway(ctx, cmd)
+			g, _, closeAll, err := gateway(ctx, cmd, nil)
 			if err != nil {
 				return err
 			}

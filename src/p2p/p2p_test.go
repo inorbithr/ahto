@@ -165,7 +165,7 @@ func TestSettings(t *testing.T) {
 	s.SetDefaults()
 	if s.Mode != ModeServer || s.Dir != "/data/ahto/p2p" || len(s.Listen) != 2 || !*s.NAT.AutoNAT || s.NAT.RelayService ||
 		s.Limits.MaxPeers != 200 || s.Limits.MaxConnsPerIP != 8 || s.Networks[0].Admission != AdmitList ||
-		s.KeyPath(s.Networks[0]) != "/data/ahto/p2p/acme.key" {
+		s.KeyPath(s.Networks[0]) != "/data/ahto/p2p/acme.key" || s.AuthorityDir(s.Networks[0]) != "/data/ahto/p2p/acme.authority" {
 		t.Errorf("defaults %+v", s)
 	}
 	if err := s.Validate(); err != nil {
@@ -203,6 +203,7 @@ func TestSettings(t *testing.T) {
 		{func(s *Settings) { s.Networks[0].Bootstrap = []string{"/ip4/192.0.2.1/tcp/4100"} }, "p2p.networks[0].bootstrap[0]"},
 		{func(s *Settings) { s.Networks[0].Peers = []Peer{{ID: "laptop"}} }, "p2p.networks[0].peers[0].id"},
 		{func(s *Settings) { s.Networks[0].Peers = []Peer{{ID: good}, {ID: good, Enabled: off()}} }, "p2p.networks[0].peers[1].id"},
+		{func(s *Settings) { s.Networks[0].Authority.Voters = []string{good, "laptop"} }, "p2p.networks[0].authority.voters[1]"},
 	} {
 		s := Settings{Enabled: true, Networks: []Network{{ID: "acme"}}}
 		s.SetDefaults()

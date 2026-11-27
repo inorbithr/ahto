@@ -100,6 +100,21 @@ type Network struct {
 	// Peers is this node's own list of who may connect, on a list network; on a members
 	// network the log decides and a peer here is only disabled or named. Reloaded on SIGHUP.
 	Peers []Peer `yaml:"peers"`
+	// Authority is this node's part in the network's authority group (RFC 0014).
+	Authority Authority `yaml:"authority"`
+}
+
+// Authority is a node's part in its network's authority group (RFC 0014).
+type Authority struct {
+	// Member makes this node a voter of the group that commits the v2 membership log, and
+	// turns sign-in on for its gateway. Default false: identity off.
+	Member bool `yaml:"member"`
+	// Voters are the peer IDs of the group's first voters, the same list on each of them.
+	// Read once, when the group starts on an empty folder. Default this node alone.
+	Voters []string `yaml:"voters"`
+	// Dir holds the group's Raft log, stable store and snapshots, and the node's
+	// sessions, in p2p.dir unless absolute. Default <id>.authority.
+	Dir string `yaml:"dir"`
 }
 
 // Peer is one entry of a node's peer list.
@@ -184,6 +199,15 @@ func (s Settings) KeyPath(n Network) string {
 	f := n.KeyFile
 	if f == "" {
 		f = n.ID + ".key"
+	}
+	return s.file(f)
+}
+
+// AuthorityDir is the network's authority.dir, else <id>.authority, in Dir unless absolute.
+func (s Settings) AuthorityDir(n Network) string {
+	f := n.Authority.Dir
+	if f == "" {
+		f = n.ID + ".authority"
 	}
 	return s.file(f)
 }
@@ -306,6 +330,11 @@ func (s Settings) Validate() error {
 				bad(fmt.Sprintf("%s.peers[%d].id", f, j), "%s is listed twice", p.ID)
 			}
 			ids[id] = true
+		}
+		for j, v := range n.Authority.Voters {
+			if _, err := peer.Decode(v); err != nil {
+				bad(fmt.Sprintf("%s.authority.voters[%d]", f, j), "%q is not a peer ID", v)
+			}
 		}
 	}
 	return errors.Join(errs...)

@@ -17,19 +17,24 @@ import (
 
 // serveP2P starts the P2P node when p2p.enabled is set and reloads its peer list on
 // SIGHUP. Bootstrap dials run in the background, so a bootstrap peer that is down does
-// not hold the gateway back. stop closes the node.
-func serveP2P(ctx context.Context) (stop func(), err error) {
+// not hold the gateway back. m is the node's identity (authorityMember), nil when it is
+// off. stop closes both.
+func serveP2P(ctx context.Context) (m *member, stop func(), err error) {
 	cfg, _ := config.FromContext[Settings](ctx)
 	if !cfg.P2P.Enabled {
-		return func() {}, nil
+		return nil, func() {}, nil
 	}
 	n, err := cfg.P2P.Network("")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	nd, err := p2p.New(cfg.P2P, n)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	if m, err = authorityMember(cfg.P2P, n, nd); err != nil {
+		_ = nd.Close()
+		return nil, nil, err
 	}
 	st := nd.Self()
 	log.Info().Str("network", n.ID).Str("peer", st.ID.String()).Str("mode", st.Mode).
@@ -56,10 +61,13 @@ func serveP2P(ctx context.Context) (stop func(), err error) {
 			}
 		}
 	}()
-	return func() {
+	return m, func() {
 		signal.Stop(hup)
 		cancel()
 		<-done
+		if m != nil {
+			m.close()
+		}
 		_ = nd.Close()
 	}, nil
 }

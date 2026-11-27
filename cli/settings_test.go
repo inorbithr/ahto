@@ -66,7 +66,7 @@ func serveSettings(t *testing.T, args []string, check func(h http.Handler)) {
 		Name: "ahto", Flags: append(Flags(o), &ucli.StringFlag{Name: "listen"}), Before: Before[Settings](o),
 		Writer: &bytes.Buffer{}, ErrWriter: &bytes.Buffer{},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
-			g, _, closeAll, err := gateway(ctx, cmd)
+			g, _, closeAll, err := gateway(ctx, cmd, nil)
 			if err != nil {
 				return err
 			}
