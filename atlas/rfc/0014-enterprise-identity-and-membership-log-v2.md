@@ -2061,6 +2061,50 @@ mode flag for two callers.
   negligible at 128 bits.
 - **The UI** (the browser's `navigator.credentials` calls) is its own change under `ui/`.
 
+### Review fixes (2026-11-27)
+
+ahto's review of the d4b range passed it with five low findings and held d5 on four.
+All nine are fixed on `raft-d5`, and each fix has a test.
+
+**d4b (pass, low findings):**
+- **A time or expiry past the largest int64.** The state keeps signed unix seconds, so
+  a uint64 `Time` or `Expires` above `math.MaxInt64` would wrap. `state.apply` now
+  refuses such an entry, for every kind. The separate check in `openQuorum` is gone,
+  because apply covers it (`TestTimeRange`; `TestQuorumExpiry` still refuses a signature
+  at 2^63, now through apply).
+- **Invite expiry** is the same case and is covered by the same check.
+- **Weak group keys in an epoch certificate.** `VerifyCert` now refuses a certificate
+  that names a non-canonical or small-order Ed25519 key, after the signatures check
+  out. `BenchmarkVerifyCert` stays at 0 B/op and 0 allocs/op (`TestCertVerify`, "weak
+  group key").
+- **Undelegate needs only a well-formed key.** A new admin key must be strong. Taking
+  one away needs only a well-formed key, so a weak key that an older log admitted can
+  still be removed (`TestWeakKeysRefused`).
+- **`ahto p2p guardian sign` shows what it signs.** The command parses the payload,
+  refuses a payload whose request id is not the one named, and prints the request to
+  stderr before it signs: the kind (guardian change or rehearsal), id, network, K of N,
+  expiry, and each key with its label (`TestP2PGuardianCommands`).
+
+**d5 (hold):**
+- **A remote caller's loopback Origin.** `callerOf` drops an Origin of localhost or
+  127.0.0.1 when the connection is not from loopback. A remote client can then not
+  run a passkey ceremony bound to this machine's own pages (`TestCallerOrigin`).
+- **AddCredential needs a fresh sign-in.** A session records when it last proved its
+  key, as `proved`, at sign-in and at each reauth. It is kept in memory only. Adding a
+  credential more than `freshProof` (5 minutes) later is `Unauthenticated` until the
+  person reauthenticates (`TestAddCredentialFresh`).
+- **Passkey keys must be strong.** `coseKey` checks the key with `p2p.SigningKey`, which
+  refuses an off-curve P-256 point and a small-order or non-canonical Ed25519 key
+  (`TestPasskeyRegistrationRefused`, "off the curve" and "small order").
+- **The log bounds a passkey id.** `bind` refuses an id longer than `p2p.MaxPasskeyID`
+  (1023 bytes, WebAuthn L3 §6.5.1). The log can then not be made to hold a larger id
+  for good, whatever a relying party checks (`TestPasskeyBinding`).
+
+**Unified.** `p2p.SigningKey` is now the one rule for a key that signs: Delegate,
+credentials, passkeys, and Undelegate's well-formed check. The P-256 point check is
+`p2p.P256Key`, which `signed` reuses. `p2p.MaxPasskeyID` replaces the identity
+package's own `maxCredID`.
+
 ## Risks
 
 - The log, leases and quorums are our own security code. Keep them small, fuzz the parser,
