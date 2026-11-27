@@ -1,9 +1,14 @@
 package identity
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"iter"
+	"os"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/0x19/ahto/src/internal/paging"
@@ -15,8 +20,8 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-// ListAuditEvents is the membership log as audit events, newest first, the ones the
-// filters take. The gateway lets only an admin call it.
+// ListAuditEvents is the network's audit events and this node's, newest first, the ones
+// the filters take. The gateway lets only an admin call it.
 func (s *Service) ListAuditEvents(ctx context.Context, req *identityv1.ListAuditEventsRequest) (*identityv1.ListAuditEventsResponse, error) {
 	if _, err := s.signedIn(ctx); err != nil {
 		return nil, err
@@ -25,19 +30,29 @@ func (s *Service) ListAuditEvents(ctx context.Context, req *identityv1.ListAudit
 	if err != nil {
 		return nil, err
 	}
-	since, until := span(req.GetSince(), req.GetUntil())
-	all, err := s.audit(func(ev *identityv1.AuditEvent) bool {
-		return (req.GetAction() == "" || ev.GetAction() == req.GetAction()) &&
-			(req.GetPersonId() == "" || ev.GetActorPersonId() == req.GetPersonId()) && in(ev, since, until)
-	})
+	net, node, rd, err := s.rows(span(req.GetSince(), req.GetUntil()))
 	if err != nil {
 		return nil, err
 	}
-	for i, j := 0, len(all)-1; i < j; i, j = i+1, j-1 {
-		all[i], all[j] = all[j], all[i]
+	defer rd.close()
+	var page []*auditRow
+	total := 0
+	for r := range walk(net, node, true) {
+		if (req.GetAction() == "" || r.action == req.GetAction()) && (req.GetPersonId() == "" || r.person == req.GetPersonId()) {
+			if total >= from && total < from+size {
+				page = append(page, r)
+			}
+			total++
+		}
+	}
+	events := make([]*identityv1.AuditEvent, len(page))
+	for i, r := range page {
+		if events[i], err = rd.event(r); err != nil {
+			return nil, errJournal
+		}
 	}
 	return &identityv1.ListAuditEventsResponse{
-		Events: paging.Slice(all, from, size), NextPageToken: paging.Next(from, size, len(all)), TotalSize: int64(len(all)),
+		Events: events, NextPageToken: paging.Next(from, size, total), TotalSize: int64(total),
 	}, nil
 }
 
@@ -47,18 +62,24 @@ func (s *Service) ExportAuditEvents(req *identityv1.ExportAuditEventsRequest, st
 	if _, err := s.signedIn(stream.Context()); err != nil {
 		return err
 	}
-	since, until := span(req.GetSince(), req.GetUntil())
-	all, err := s.audit(func(ev *identityv1.AuditEvent) bool { return in(ev, since, until) })
+	net, node, rd, err := s.rows(span(req.GetSince(), req.GetUntil()))
 	if err != nil {
 		return err
 	}
-	for _, ev := range all {
+	defer rd.close()
+	for r := range walk(net, node, false) {
+		ev, err := rd.event(r)
+		if err != nil {
+			return errJournal
+		}
 		if err := stream.Send(&identityv1.ExportAuditEventsResponse{Event: ev}); err != nil {
 			return err
 		}
 	}
 	return nil
 }
+
+var errJournal = status.Error(codes.Internal, "the audit journal could not be read")
 
 // span is a request's time range in unix seconds; until 0 is up to now.
 func span(since, until *timestamppb.Timestamp) (int64, int64) {
@@ -72,74 +93,164 @@ func span(since, until *timestamppb.Timestamp) (int64, int64) {
 	return a, b
 }
 
-// in reports whether ev falls in [since, until).
-func in(ev *identityv1.AuditEvent, since, until int64) bool {
-	t := ev.GetTime().GetSeconds()
-	return t >= since && (until == 0 || t < until)
+// auditRow is one audit event as an index keeps it: its time, what a filter reads, and
+// where the event is. A network row holds its log entry, a node row its journal line.
+type auditRow struct {
+	t              int64 // unix seconds, never less than the row before it in its index
+	action, person string
+	raw            []byte // a network row's entry, the log's own
+	day, n         int    // a node row's file, as an index into the journal's names, and length
+	at             int64  // a node row's offset in its file
 }
 
-// audit is the network's events and this node's, oldest first, the ones keep takes. The
-// two are merged by time, each in its own order, a network event first on a tie.
-func (s *Service) audit(keep func(*identityv1.AuditEvent) bool) ([]*identityv1.AuditEvent, error) {
-	node, err := s.journal.events(keep)
-	if err != nil {
-		return nil, status.Error(codes.Internal, "the audit journal could not be read")
-	}
-	return merge(s.network(keep), node), nil
+// netIndex is the log's entries as audit rows. Each call reads only the entries appended
+// since the last, and starts over when the log is no longer the one it read.
+type netIndex struct {
+	mu     sync.Mutex
+	n      uint64            // entries read
+	head   [sha256.Size]byte // the log's head after them
+	rows   []auditRow
+	people map[string]string // credential key to person id
 }
 
-// merge is a and b, each oldest first, as one list oldest first. On a tie b's comes first:
-// a node's sign-in or refusal comes before the network change it let through.
-func merge(a, b []*identityv1.AuditEvent) []*identityv1.AuditEvent {
-	if len(b) == 0 {
-		return a
+// update reads the entries appended to log since the last call and returns every row.
+// Rows are only appended, so the slice returned stays as it is.
+func (x *netIndex) update(log *p2p.LogV2) []auditRow {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if h, ok := log.HeadAt(x.n); !ok || h != x.head || x.people == nil {
+		x.n, x.head, x.rows, x.people = 0, [sha256.Size]byte{}, nil, map[string]string{}
 	}
-	out := make([]*identityv1.AuditEvent, 0, len(a)+len(b))
-	for len(a) > 0 && len(b) > 0 {
-		if !a[0].GetTime().AsTime().Before(b[0].GetTime().AsTime()) {
-			out, b = append(out, b[0]), b[1:]
-		} else {
-			out, a = append(out, a[0]), a[1:]
-		}
-	}
-	return append(append(out, a...), b...)
-}
-
-// network is the log's entries as audit events, oldest first, the ones keep takes: who,
-// what, when and the outcome, and the reason the actor gave. Never a name, a token or
-// other content; an invite is named by its token's hash, as ListInvites names it. An
-// admin call reads the whole log; nothing on a request path does.
-func (s *Service) network(keep func(*identityv1.AuditEvent) bool) []*identityv1.AuditEvent {
-	people := map[string]string{} // credential key to person id
-	var out []*identityv1.AuditEvent
-	for _, raw := range s.log.Since(0) {
+	for _, raw := range log.Since(x.n) {
+		x.n, x.head = x.n+1, sha256.Sum256(raw)
 		e, err := p2p.ParseV2(raw)
 		if err != nil {
 			continue
 		}
 		switch e.Kind {
 		case p2p.KindCredential:
-			people[string(e.F[1])] = string(e.F[0])
+			x.people[string(e.F[1])] = string(e.F[0])
 		case p2p.KindJoin:
-			people[string(e.F[2])] = string(e.F[1])
+			x.people[string(e.F[2])] = string(e.F[1])
 		}
-		actor := e.Actor()
-		if actor == nil {
-			actor = e.Signer
+		action, _ := audited(e)
+		t := int64(e.Time) //nolint:gosec // unix seconds of a verified entry
+		if k := len(x.rows); k > 0 {
+			t = max(t, x.rows[k-1].t)
 		}
-		action, target := audited(e)
-		h := sha256.Sum256(raw)
-		ev := &identityv1.AuditEvent{
-			Seq: e.Index, Time: stamp(time.Unix(int64(e.Time), 0)), Action: action, //nolint:gosec // unix seconds of a verified entry
-			ActorPersonId: people[string(actor)], ActorCredentialId: hex.EncodeToString(actor), Target: target,
-			Outcome: identityv1.AuditEvent_OUTCOME_OK, Scope: identityv1.AuditEvent_SCOPE_NETWORK, EntryHash: h[:],
-			Reason: string(e.Note()),
-		}
-		if keep(ev) {
-			out = append(out, ev)
+		x.rows = append(x.rows, auditRow{t: t, action: action, person: x.people[string(actor(e))], raw: raw})
+	}
+	return x.rows[:len(x.rows):len(x.rows)]
+}
+
+// actor is the key that made an entry: the one it names, else its signer.
+func actor(e p2p.EntryV2) []byte {
+	if a := e.Actor(); a != nil {
+		return a
+	}
+	return e.Signer
+}
+
+// rows is the network's audit rows and this node's in [since, until), each oldest first,
+// and a reader of their events. until 0 is up to now.
+func (s *Service) rows(since, until int64) (net, node []auditRow, rd *auditReader, err error) {
+	node, names, err := s.journal.index()
+	if err != nil {
+		return nil, nil, nil, errJournal
+	}
+	rd = &auditReader{names: names}
+	if s.journal != nil {
+		rd.root = s.journal.root
+	}
+	return clip(s.audit.update(s.log), since, until), clip(node, since, until), rd, nil
+}
+
+// clip is the rows in [since, until); until 0 is no end.
+func clip(rows []auditRow, since, until int64) []auditRow {
+	at := func(t int64) int {
+		i, _ := slices.BinarySearchFunc(rows, t, func(r auditRow, t int64) int { return cmp.Compare(r.t, t) })
+		return i
+	}
+	lo, hi := at(since), len(rows)
+	if until != 0 {
+		hi = at(until)
+	}
+	return rows[lo:max(lo, hi)]
+}
+
+// walk is net and node, each oldest first, merged by time: oldest first, or newest first
+// when back. On a tie a node row comes before a network one, oldest first: a node's
+// sign-in or refusal comes before the network change it let through.
+func walk(net, node []auditRow, back bool) iter.Seq[*auditRow] {
+	return func(yield func(*auditRow) bool) {
+		for len(net) > 0 || len(node) > 0 {
+			var r *auditRow
+			switch {
+			case back && (len(node) == 0 || len(net) > 0 && net[len(net)-1].t >= node[len(node)-1].t):
+				r, net = &net[len(net)-1], net[:len(net)-1]
+			case back:
+				r, node = &node[len(node)-1], node[:len(node)-1]
+			case len(net) == 0 || len(node) > 0 && node[0].t <= net[0].t:
+				r, node = &node[0], node[1:]
+			default:
+				r, net = &net[0], net[1:]
+			}
+			if !yield(r) {
+				return
+			}
 		}
 	}
-	return out
+}
+
+// auditReader builds the events of rows, keeping the last journal file it read open.
+type auditReader struct {
+	root  *os.Root // the audit folder
+	names []string // the journal's files, as node rows name them
+	day   int
+	f     *os.File
+	buf   []byte
+}
+
+// event is r's audit event: who, what, when and the outcome, and the reason the actor
+// gave. Never a name, a token or other content; an invite is named by its token's hash,
+// as ListInvites names it.
+func (rd *auditReader) event(r *auditRow) (*identityv1.AuditEvent, error) {
+	if r.raw == nil {
+		if rd.f == nil || rd.day != r.day {
+			rd.close()
+			f, err := rd.root.Open(rd.names[r.day])
+			if err != nil {
+				return nil, err
+			}
+			rd.f, rd.day = f, r.day
+		}
+		rd.buf = slices.Grow(rd.buf[:0], r.n)[:r.n]
+		if _, err := rd.f.ReadAt(rd.buf, r.at); err != nil {
+			return nil, err
+		}
+		return nodeEvent(rd.buf)
+	}
+	e, err := p2p.ParseV2(r.raw)
+	if err != nil {
+		return nil, err
+	}
+	a := actor(e)
+	_, target := audited(e)
+	h := sha256.Sum256(r.raw)
+	return &identityv1.AuditEvent{
+		Seq: e.Index, Time: stamp(time.Unix(int64(e.Time), 0)), Action: r.action, //nolint:gosec // unix seconds of a verified entry
+		ActorPersonId: r.person, ActorCredentialId: hex.EncodeToString(a), Target: target,
+		Outcome: identityv1.AuditEvent_OUTCOME_OK, Scope: identityv1.AuditEvent_SCOPE_NETWORK, EntryHash: h[:],
+		Reason: string(e.Note()),
+	}, nil
+}
+
+// close lets go of the open journal file, if any.
+func (rd *auditReader) close() {
+	if rd != nil && rd.f != nil {
+		_ = rd.f.Close()
+		rd.f = nil
+	}
 }
 
 // audited is the action an entry records and the id it is about.

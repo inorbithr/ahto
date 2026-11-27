@@ -20,9 +20,17 @@ import (
 // journaled is every event in the node's journal, oldest first.
 func journaled(t *testing.T, f *fixture) []*identityv1.AuditEvent {
 	t.Helper()
-	evs, err := f.svc.journal.events(func(*identityv1.AuditEvent) bool { return true })
+	rows, names, err := f.svc.journal.index()
 	if err != nil {
 		t.Fatal(err)
+	}
+	rd := &auditReader{root: f.svc.journal.root, names: names}
+	defer rd.close()
+	evs := make([]*identityv1.AuditEvent, len(rows))
+	for i := range rows {
+		if evs[i], err = rd.event(&rows[i]); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return evs
 }

@@ -76,6 +76,7 @@ type Service struct {
 	secret   [32]byte // the challenge key, new each boot, so a restart voids every challenge
 	sessions *store
 	now      func() time.Time
+	audit    netIndex // the log as audit rows, read as it grows
 
 	mu      sync.Mutex
 	used    map[[nonceLen]byte]int64 // challenges that signed someone in, by expiry

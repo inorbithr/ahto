@@ -1,7 +1,6 @@
 package identity
 
 import (
-	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
@@ -9,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"slices"
@@ -61,6 +61,12 @@ type journal struct {
 	window  int64     // the unix second the rate counts
 	written int       // events written in window
 	dropped int       // events past the rate since the last audit.suppressed
+
+	// What index has read: the files, their rows, and where it stopped.
+	names []string
+	rows  []auditRow
+	file  int
+	off   int64
 }
 
 // openJournal opens the journal in root's audit folder, cutting a torn last line, and
@@ -196,46 +202,80 @@ func (j *journal) write(t time.Time, r record) error {
 	return nil
 }
 
-// events is every journal event, oldest first, the ones keep takes. It reads every file:
-// only an admin's audit call does.
-func (j *journal) events(keep func(*identityv1.AuditEvent) bool) ([]*identityv1.AuditEvent, error) {
+// index reads the lines appended to the journal since the last call and returns every
+// node row, oldest first, and the files they name. It starts over when a file before the
+// one it reads was removed. A day's file only grows while it is the newest, as times never
+// go back. A nil journal has no rows.
+func (j *journal) index() ([]auditRow, []string, error) {
 	if j == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	days, err := j.days()
 	if err != nil {
+		return nil, nil, err
+	}
+	if len(days) < len(j.names) || !slices.Equal(days[:len(j.names)], j.names) {
+		j.rows, j.file, j.off = nil, 0, 0
+	}
+	j.names = days
+	for ; j.file < len(days); j.file, j.off = j.file+1, 0 {
+		if err := j.scan(days[j.file]); err != nil {
+			return nil, nil, err
+		}
+		if j.file == len(days)-1 {
+			break
+		}
+	}
+	return j.rows[:len(j.rows):len(j.rows)], j.names, nil
+}
+
+// scan reads name's whole lines from the offset index stopped at.
+func (j *journal) scan(name string) error {
+	f, err := j.root.Open(name)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	if _, err := f.Seek(j.off, io.SeekStart); err != nil {
+		return err
+	}
+	b, err := io.ReadAll(f)
+	if err != nil {
+		return err
+	}
+	for {
+		i := bytes.IndexByte(b, '\n')
+		if i < 0 {
+			return nil
+		}
+		line := b[:i]
+		var r record
+		if json.Unmarshal(line, &r) == nil {
+			t := r.Time.Unix()
+			if k := len(j.rows); k > 0 {
+				t = max(t, j.rows[k-1].t)
+			}
+			j.rows = append(j.rows, auditRow{t: t, action: r.Action, person: r.Person, day: j.file, at: j.off, n: i})
+		}
+		j.off += int64(i) + 1
+		b = b[i+1:]
+	}
+}
+
+// nodeEvent is the audit event of one journal line.
+func nodeEvent(line []byte) (*identityv1.AuditEvent, error) {
+	var r record
+	if err := json.Unmarshal(line, &r); err != nil {
 		return nil, err
 	}
-	var out []*identityv1.AuditEvent
-	for _, name := range days {
-		f, err := j.root.Open(name)
-		if err != nil {
-			return nil, err
-		}
-		sc := bufio.NewScanner(f)
-		sc.Buffer(nil, 1<<20)
-		for sc.Scan() {
-			var r record
-			if json.Unmarshal(sc.Bytes(), &r) != nil {
-				continue
-			}
-			h := sha256.Sum256(sc.Bytes())
-			ev := &identityv1.AuditEvent{
-				Seq: r.Seq, Time: stamp(r.Time), Action: r.Action, ActorPersonId: r.Person,
-				ActorCredentialId: r.Credential, Target: r.Target, Outcome: outcomes[r.Outcome],
-				Scope: identityv1.AuditEvent_SCOPE_NODE, EntryHash: h[:], Reason: r.Reason,
-			}
-			if keep(ev) {
-				out = append(out, ev)
-			}
-		}
-		if err := errors.Join(sc.Err(), f.Close()); err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
+	h := sha256.Sum256(line)
+	return &identityv1.AuditEvent{
+		Seq: r.Seq, Time: stamp(r.Time), Action: r.Action, ActorPersonId: r.Person,
+		ActorCredentialId: r.Credential, Target: r.Target, Outcome: outcomes[r.Outcome],
+		Scope: identityv1.AuditEvent_SCOPE_NODE, EntryHash: h[:], Reason: r.Reason,
+	}, nil
 }
 
 // close writes what the rate held back and lets go of the folder.
