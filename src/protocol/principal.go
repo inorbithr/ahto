@@ -105,6 +105,7 @@ func (c *Caller) setSession(ctx context.Context, secret string) {
 	if secret == "" {
 		age = -1
 	}
+	//nolint:gosec // G124: Secure follows TLS; a loopback gateway serves plain HTTP
 	http.SetCookie(c.w, &http.Cookie{
 		Name: SessionCookie, Value: secret, Path: "/", MaxAge: age,
 		HttpOnly: true, Secure: c.TLS, SameSite: http.SameSiteStrictMode,

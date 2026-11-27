@@ -190,14 +190,14 @@ func TestGatewaySession(t *testing.T) {
 	f := newFixture(t)
 	dev := f.person(t, "p1", RoleMember, "")
 	_, url := f.gateway(t)
-	post := func(path, body, cookie string) *http.Response {
+	post := func(path, body, cookie string) reply {
 		t.Helper()
 		return send(t, http.MethodPost, url+path, body, url, cookie)
 	}
 
 	res := post("/v1/identity/signin/challenge", "{}", "")
 	var ch identityv1.CreateSignInChallengeResponse
-	readJSON(t, res, &ch)
+	res.decode(t, &ch)
 	key, _ := p2p.KeyV2(dev)
 	digest := sha256.Sum256(SignText(ch.GetNetworkFingerprint(), ch.GetNonce(), url))
 	sig, err := dev.Sign(rand.Reader, digest[:], crypto.Hash(0))
@@ -209,32 +209,41 @@ func TestGatewaySession(t *testing.T) {
 		Proof: &identityv1.VerifySignInRequest_Key{Key: &identityv1.KeySignature{CredentialId: hexKey(key), Signature: sig}},
 	})
 	res = post("/v1/identity/signin", string(body), "")
-	readJSON(t, res, &identityv1.VerifySignInResponse{})
-	ck := cookieOf(res)
+	res.decode(t, &identityv1.VerifySignInResponse{})
+	ck := res.cookie
 	if ck == nil || len(ck.Value) != 64 || !ck.HttpOnly || ck.SameSite != http.SameSiteStrictMode || ck.Path != "/" || ck.MaxAge <= 0 {
 		t.Fatalf("sign-in cookie: %+v", ck)
 	}
 
 	var got identityv1.GetSessionResponse
-	readJSON(t, send(t, http.MethodGet, url+"/v1/identity/session", "", url, ck.Value), &got)
+	send(t, http.MethodGet, url+"/v1/identity/session", "", url, ck.Value).decode(t, &got)
 	if got.GetPerson().GetId() != "p1" || !got.GetSession().GetCurrent() {
 		t.Fatalf("GetSession: %v", &got)
 	}
-	if res := send(t, http.MethodGet, url+"/v1/base/info", "", url, ""); res.StatusCode != http.StatusUnauthorized {
-		t.Errorf("a read without a session: %d", res.StatusCode)
+	if res := send(t, http.MethodGet, url+"/v1/base/info", "", url, ""); res.code != http.StatusUnauthorized {
+		t.Errorf("a read without a session: %d", res.code)
 	}
 
 	res = post("/v1/identity/signout", "{}", ck.Value)
-	readJSON(t, res, &identityv1.SignOutResponse{})
-	if out := cookieOf(res); out == nil || out.MaxAge >= 0 || out.Value != "" {
+	res.decode(t, &identityv1.SignOutResponse{})
+	if out := res.cookie; out == nil || out.MaxAge >= 0 || out.Value != "" {
 		t.Errorf("sign-out cookie: %+v", out)
 	}
-	if res := send(t, http.MethodGet, url+"/v1/identity/session", "", url, ck.Value); res.StatusCode != http.StatusUnauthorized {
-		t.Errorf("a signed-out session: %d", res.StatusCode)
+	if res := send(t, http.MethodGet, url+"/v1/identity/session", "", url, ck.Value); res.code != http.StatusUnauthorized {
+		t.Errorf("a signed-out session: %d", res.code)
 	}
 }
 
-func send(t testing.TB, method, url, body, origin, cookie string) *http.Response {
+// reply is what a test reads of an HTTP response: its status, body and session cookie.
+type reply struct {
+	path   string
+	code   int
+	body   string
+	cookie *http.Cookie
+}
+
+// send makes one request and reads the whole reply, closing the body.
+func send(t testing.TB, method, url, body, origin, cookie string) reply {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), method, url, strings.NewReader(body))
 	if err != nil {
@@ -248,31 +257,29 @@ func send(t testing.TB, method, url, body, origin, cookie string) *http.Response
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = res.Body.Close() })
-	return res
-}
-
-func readJSON(t testing.TB, res *http.Response, into proto.Message) {
-	t.Helper()
-	var b strings.Builder
-	if _, err := io.Copy(&b, res.Body); err != nil {
+	defer func() { _ = res.Body.Close() }()
+	b, err := io.ReadAll(res.Body)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("%s: %d %s", res.Request.URL.Path, res.StatusCode, b.String())
-	}
-	if err := protojson.Unmarshal([]byte(b.String()), into); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func cookieOf(res *http.Response) *http.Cookie {
+	r := reply{path: req.URL.Path, code: res.StatusCode, body: string(b)}
 	for _, c := range res.Cookies() {
 		if c.Name == protocol.SessionCookie {
-			return c
+			r.cookie = c
 		}
 	}
-	return nil
+	return r
+}
+
+// decode reads a 200 reply's JSON into into.
+func (r reply) decode(t testing.TB, into proto.Message) {
+	t.Helper()
+	if r.code != http.StatusOK {
+		t.Fatalf("%s: %d %s", r.path, r.code, r.body)
+	}
+	if err := protojson.Unmarshal([]byte(r.body), into); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // BenchmarkAuthorize is the per-call check of a member's read: session lookup, grant,

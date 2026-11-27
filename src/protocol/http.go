@@ -177,6 +177,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, rpc *transcode.R
 	w.WriteHeader(http.StatusOK)
 	flush := http.NewResponseController(w)
 	send := func(event string, data []byte) bool {
+		//nolint:gosec // G705: an event stream of protojson, not HTML
 		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data); err != nil {
 			return false
 		}
