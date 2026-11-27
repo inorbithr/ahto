@@ -72,6 +72,13 @@ service SourceService {
     option (google.api.http) = {get: "/v1/source/commit"};
   }
 
+  // Returns the review that landed a commit: the GitHub pull request (by the commit, or
+  // "(#N)" in its subject) or the Gerrit change of its Reviewed-on trailer, with its
+  // reviewers, conversation and inline comments. Public forges only; names, never emails.
+  rpc GetReview(GetReviewRequest) returns (GetReviewResponse) {
+    option (google.api.http) = {get: "/v1/source/review"};
+  }
+
   // Finds the files of a commit whose path holds a text, ignoring case, by path; every
   // file when the text is empty. It answers the first page and the total; the whole list
   // is at /arrow/v1/<repo>/files?commit=<commit>&text=<text> as an Arrow IPC stream.
@@ -1051,6 +1058,75 @@ message FileChange {
   string new_mode = 4;
   string old_oid = 5;
   string new_oid = 6;
+  // The lines the change adds and deletes, as `git diff-tree --numstat` counts them on the
+  // repository's mirror against the first parent. Unset when they were not counted (no
+  // mirror, or git failed) and for a binary file.
+  optional int32 additions = 7;
+  optional int32 deletions = 8;
+  // Whether git counts the file as binary: no line counts then.
+  bool binary = 9;
+}
+
+// GetReviewRequest is the input of GetReview.
+message GetReviewRequest {
+  // The repository id or name. Optional when the lake has one repository.
+  string repo = 1;
+  // A full commit id.
+  string commit = 2;
+}
+
+// GetReviewResponse is the output of GetReview.
+message GetReviewResponse {
+  // The review; unset when the forge has none for the commit.
+  Review review = 1;
+}
+
+// Review is a pull request or a change that landed a commit.
+message Review {
+  // "github_pr" or "gerrit_change".
+  string kind = 1;
+  int64 number = 2;
+  // The review's page on its forge.
+  string url = 3;
+  string title = 4;
+  // "open", "merged", "closed" or "abandoned".
+  string state = 5;
+  // The author's name or login.
+  string author = 6;
+  repeated Reviewer reviewers = 7;
+  // The conversation, oldest first: the description, comments and review summaries.
+  repeated ReviewMessage messages = 8;
+  // Inline comments on lines of files.
+  repeated ReviewComment comments = 9;
+  // When the forge was asked.
+  google.protobuf.Timestamp fetched = 10;
+}
+
+// Reviewer is one verdict on a review.
+message Reviewer {
+  string name = 1;
+  // GitHub: "approved", "changes_requested" or "commented", the latest of the person.
+  // Gerrit: one label vote, such as "Code-Review+2".
+  string verdict = 2;
+}
+
+// ReviewMessage is one entry of a review's conversation.
+message ReviewMessage {
+  string author = 1;
+  google.protobuf.Timestamp time = 2;
+  string body = 3;
+}
+
+// ReviewComment is an inline comment on a line of a file.
+message ReviewComment {
+  string author = 1;
+  google.protobuf.Timestamp time = 2;
+  string path = 3;
+  // The line, 0 for a comment on the whole file.
+  int32 line = 4;
+  // "old" (the parent's side) or "new".
+  string side = 5;
+  string body = 6;
 }
 
 // WatchSnapshotsRequest is the input of WatchSnapshots.

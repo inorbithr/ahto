@@ -39,6 +39,7 @@ const (
 	SourceService_GetSyntax_FullMethodName        = "/ahto.source.v1.SourceService/GetSyntax"
 	SourceService_ListHistory_FullMethodName      = "/ahto.source.v1.SourceService/ListHistory"
 	SourceService_GetCommit_FullMethodName        = "/ahto.source.v1.SourceService/GetCommit"
+	SourceService_GetReview_FullMethodName        = "/ahto.source.v1.SourceService/GetReview"
 	SourceService_FindFiles_FullMethodName        = "/ahto.source.v1.SourceService/FindFiles"
 	SourceService_GetActivity_FullMethodName      = "/ahto.source.v1.SourceService/GetActivity"
 	SourceService_ListFileStats_FullMethodName    = "/ahto.source.v1.SourceService/ListFileStats"
@@ -100,6 +101,10 @@ type SourceServiceClient interface {
 	// Returns a commit: its author, committer, message, parents, and the files it changed
 	// against its first parent.
 	GetCommit(ctx context.Context, in *GetCommitRequest, opts ...grpc.CallOption) (*GetCommitResponse, error)
+	// Returns the review that landed a commit: the GitHub pull request (by the commit, or
+	// "(#N)" in its subject) or the Gerrit change of its Reviewed-on trailer, with its
+	// reviewers, conversation and inline comments. Public forges only; names, never emails.
+	GetReview(ctx context.Context, in *GetReviewRequest, opts ...grpc.CallOption) (*GetReviewResponse, error)
 	// Finds the files of a commit whose path holds a text, ignoring case, by path; every
 	// file when the text is empty. It answers the first page and the total; the whole list
 	// is at /arrow/v1/<repo>/files?commit=<commit>&text=<text> as an Arrow IPC stream.
@@ -291,6 +296,16 @@ func (c *sourceServiceClient) GetCommit(ctx context.Context, in *GetCommitReques
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetCommitResponse)
 	err := c.cc.Invoke(ctx, SourceService_GetCommit_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *sourceServiceClient) GetReview(ctx context.Context, in *GetReviewRequest, opts ...grpc.CallOption) (*GetReviewResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetReviewResponse)
+	err := c.cc.Invoke(ctx, SourceService_GetReview_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -653,6 +668,10 @@ type SourceServiceServer interface {
 	// Returns a commit: its author, committer, message, parents, and the files it changed
 	// against its first parent.
 	GetCommit(context.Context, *GetCommitRequest) (*GetCommitResponse, error)
+	// Returns the review that landed a commit: the GitHub pull request (by the commit, or
+	// "(#N)" in its subject) or the Gerrit change of its Reviewed-on trailer, with its
+	// reviewers, conversation and inline comments. Public forges only; names, never emails.
+	GetReview(context.Context, *GetReviewRequest) (*GetReviewResponse, error)
 	// Finds the files of a commit whose path holds a text, ignoring case, by path; every
 	// file when the text is empty. It answers the first page and the total; the whole list
 	// is at /arrow/v1/<repo>/files?commit=<commit>&text=<text> as an Arrow IPC stream.
@@ -800,6 +819,9 @@ func (UnimplementedSourceServiceServer) ListHistory(context.Context, *ListHistor
 }
 func (UnimplementedSourceServiceServer) GetCommit(context.Context, *GetCommitRequest) (*GetCommitResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetCommit not implemented")
+}
+func (UnimplementedSourceServiceServer) GetReview(context.Context, *GetReviewRequest) (*GetReviewResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetReview not implemented")
 }
 func (UnimplementedSourceServiceServer) FindFiles(context.Context, *FindFilesRequest) (*FindFilesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method FindFiles not implemented")
@@ -1019,6 +1041,24 @@ func _SourceService_GetCommit_Handler(srv interface{}, ctx context.Context, dec 
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(SourceServiceServer).GetCommit(ctx, req.(*GetCommitRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SourceService_GetReview_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetReviewRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SourceServiceServer).GetReview(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SourceService_GetReview_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SourceServiceServer).GetReview(ctx, req.(*GetReviewRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1451,6 +1491,10 @@ var SourceService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetCommit",
 			Handler:    _SourceService_GetCommit_Handler,
+		},
+		{
+			MethodName: "GetReview",
+			Handler:    _SourceService_GetReview_Handler,
 		},
 		{
 			MethodName: "FindFiles",
