@@ -3459,3 +3459,18 @@ person for every email an author ever used, and a GitHub login only for noreply 
 - The UI's own `mergePeople` folds people by name a second time. ahto-ui owns it; with
   the mailmap here it may no longer be needed.
 - GitLab and Gerrit logins: GitLab's noreply path works as before; nothing else.
+
+### Deployed
+
+- bc68a62 was deployed to the demo server on 2026-11-27. `ahto storage repair` rewrote 109
+  commits and 0 tags, and compacted `commits` from 64 files to 1 and `path_changes` from 65
+  to 4. The service holds the lake lock, so it was stopped for the repair, which took about
+  a minute, and then started again. The restart cleared the in-memory ListAuthors cache.
+- ListAuthors at HEAD, 2026-11-27, blank names: golang/go 0 of 3000, nodejs/node 0 of
+  4523 (516 named by the mailmap), php/php-src 0 of 1724 (1 named from a role address:
+  `changelog`), rust-lang/rust 0 of 8806 (540 by the mailmap), torvalds/linux 0 of 41132
+  (639 by the mailmap, 1 from Signed-off-by).
+- Logins are not resolved on the server: the service has no GH_TOKEN, so `author_logins`
+  is empty and the login of Niko Matsakis (rust-lang/rust, 4290 commits, named by the
+  mailmap) is still empty. Setting a token for the service and running
+  `ahto storage logins` is the owner's step.
