@@ -156,7 +156,14 @@ func (r *Repo) At(ctx context.Context, rev, to string) (git.OID, error) {
 	}
 	if !ok {
 		if _, _, perr := git.ParseOID(rev); perr == nil {
-			return r.Peel(ctx, git.OID(strings.ToLower(rev)), to)
+			o, err := r.Peel(ctx, git.OID(strings.ToLower(rev)), to)
+			if err != nil || to != "commit" {
+				return o, err
+			}
+			// The commits table is the whole lake's: a full id of another repository's
+			// commit peels too, so check that it is one of r's (ahto-plays Brief 0001, item 4).
+			_, err = r.commitTree(ctx, o)
+			return o, err
 		}
 		if !isHexPrefix(rev) {
 			return "", notFound("%q is not a ref of the last snapshot of %s nor a commit id", rev, r.Row.DisplayName)

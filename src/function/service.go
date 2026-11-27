@@ -50,25 +50,31 @@ type ServerOptions struct {
 	// Builtins are the functions the server ships (builtin.go). Their names are taken: Add
 	// refuses them and Remove cannot remove them.
 	Builtins []Builtin
-	// Repos resolves a call's repository (an id or a name) to its id, or answers an error
-	// for one the lake does not have. Call runs and caches by that id, so a name and its
-	// id share answers and a wrong name never runs. Nil takes the repository as given.
-	Repos func(ctx context.Context, repository string) (string, error)
+	// Resolve resolves a call's repository (an id or a name) to its id and, when the call
+	// names one, its commit (a full id, a prefix, a branch, a tag or HEAD) to the full id of
+	// a commit of that repository, or answers an error for a repository the lake does not
+	// have or a commit that is not the repository's. Call and Stream run and cache by what
+	// it answers, so a name and its id share answers, and neither a wrong name nor another
+	// repository's commit runs. Nil takes both as given.
+	Resolve func(ctx context.Context, repository, commit string) (repo, full string, err error)
 }
 
 // repo is the id of a call's repository, through Repos; "" stays "".
-func (s *Server) repo(ctx context.Context, repository string) (string, error) {
-	if repository == "" || s.opts.Repos == nil {
-		return repository, nil
+func (s *Server) resolve(ctx context.Context, repository, commit string) (string, string, error) {
+	if repository == "" && commit != "" {
+		return "", "", status.Errorf(codes.InvalidArgument, "commit %s needs the repository it is a commit of", commit)
 	}
-	id, err := s.opts.Repos(ctx, repository)
+	if repository == "" || s.opts.Resolve == nil {
+		return repository, commit, nil
+	}
+	id, full, err := s.opts.Resolve(ctx, repository, commit)
 	if err != nil {
 		if _, ok := status.FromError(err); ok {
-			return "", err
+			return "", "", err
 		}
-		return "", status.Error(codes.NotFound, err.Error())
+		return "", "", status.Error(codes.NotFound, err.Error())
 	}
-	return id, nil
+	return id, full, nil
 }
 
 // Server keeps the functions of Dir, compiled, and serves FunctionService.
@@ -413,13 +419,13 @@ func (s *Server) Call(ctx context.Context, req *functionv1.CallRequest) (*functi
 	if err != nil {
 		return nil, err
 	}
-	repo, err := s.repo(ctx, req.GetRepository())
+	repo, commit, err := s.resolve(ctx, req.GetRepository(), req.GetCommitOid())
 	if err != nil {
 		return nil, err
 	}
-	if repo != req.GetRepository() {
+	if repo != req.GetRepository() || commit != req.GetCommitOid() {
 		req = proto.CloneOf(req)
-		req.Repository = repo
+		req.Repository, req.CommitOid = repo, commit
 	}
 	if e.builtin != nil {
 		return s.callBuiltin(ctx, e, req)
