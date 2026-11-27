@@ -370,6 +370,10 @@ func treeHistoryMatchGit(t *testing.T, f *fixtureServer) {
 	if bare, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Commit: head, Path: "README.md"}); err != nil || bare.GetText() != "" || bare.GetRawUrl() == "" {
 		t.Errorf("GetFile without content: %v %v, want no text and a raw_url", bare, err)
 	}
+	// a range of lines without content still carries the text
+	if lines, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Commit: head, Path: "README.md", StartLine: 1, EndLine: 1}); err != nil || lines.GetText() == "" {
+		t.Errorf("GetFile lines 1 to 1 without content: %v %v, want the text", lines, err)
+	}
 	for _, r := range [][2]int32{{2, 0}, {-1, 0}, {3, 2}} {
 		if _, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Commit: head, Path: "README.md", Content: true, StartLine: r[0], EndLine: r[1]}); status.Code(err) != codes.InvalidArgument {
 			t.Errorf("GetFile lines %v: %v, want InvalidArgument", r, err)

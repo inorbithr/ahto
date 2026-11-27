@@ -3665,3 +3665,22 @@ great".
   Internal and DeadlineExceeded give warn.
 - `bash -n scripts/dev-all.sh` and `mise run ci` pass. Every direct Go module was current on
   the proxy on 2026-11-27.
+
+## The rest of the retest 3 MCP list (2026-11-27)
+
+ahto-plays Brief 0001 lists three MCP items left after retest 3 "for whoever owns the MCP
+tools". This session owns them.
+
+- **get_file with lines but no `content` answered the entry alone** (no text, no reason).
+  - Decided: a range of lines asks for the text, so `start_line` or `end_line` above 0
+    implies `content`. The proto comment already describes the range, so nothing is
+    regenerated.
+  - Built: `GetFile` in `src/source/service.go`; a check in `TestTreeHistoryMatchGit`
+    (`src/source/source_test.go`) that lines 1 to 1 without `content` carry the text.
+  - Proof: `go test -run TestTreeHistoryMatchGit ./src/source` passes with and without
+    `-tags=duckdb_arrow`.
+- **list_authors answers emails.** Not a bug. On loopback the owner sees their own lake, so
+  emails are shown. In public mode `owners()`, `hidden()`, `email()` and `signature()` hide
+  them, and `TestPrivacy` (`src/source/privacy_test.go`) covers the authors and upkeep routes.
+- **No outputSchema on any tool.** Decided against under "Heavy MCP play fixes" (the "No outputSchema" item), so
+  it is not built.
