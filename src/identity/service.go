@@ -1,0 +1,293 @@
+// Package identity serves ahto.identity.v1: device-key sign-in, sessions and the authority
+// status, over the membership log (RFC 0014).
+package identity
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/0x19/ahto/src/adapters"
+	"github.com/0x19/ahto/src/p2p"
+	"github.com/0x19/ahto/src/p2p/authority"
+	identityv1 "github.com/0x19/ahto/src/pb/ahto/identity/v1"
+	"github.com/0x19/ahto/src/protocol"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+const (
+	// SignContext opens the text a device key signs to sign in.
+	SignContext = "ahto/signin/v1\n"
+	// nonceLife is how long a sign-in challenge holds.
+	nonceLife = 5 * time.Minute
+	// nonceLen is a challenge: 8 random bytes, the expiry, 16 bytes of HMAC.
+	nonceLen = 32
+	// secretFile holds the node's 32-byte key for challenges, written once.
+	secretFile = "signin.key"
+	// profile is the session profile d1 serves.
+	profile = "personal"
+)
+
+// Lease is what identity reads of the authority lease.
+type Lease interface {
+	Serving() bool
+	Status() authority.Status
+}
+
+// Service is ahto.identity.v1 on one node. Without a log it is off: every sign-in is
+// refused and the gateway keeps its loopback-only rule.
+type Service struct {
+	identityv1.UnimplementedIdentityServiceServer
+
+	// Public lets callers without a session read the public surface; never identity.
+	Public bool
+
+	log      *p2p.LogV2
+	lease    Lease
+	root     *os.Root
+	secret   []byte
+	sessions *store
+	now      func() time.Time
+
+	mu   sync.Mutex
+	used map[[nonceLen]byte]int64 // challenges that signed someone in, by expiry
+}
+
+// New is the identity service keeping its files in dir. A nil log is off and touches no
+// disk.
+func New(dir string, log *p2p.LogV2, lease Lease) (*Service, error) {
+	s := &Service{log: log, lease: lease, now: time.Now, used: map[[nonceLen]byte]int64{}}
+	if log == nil {
+		return s, nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	if s.secret, err = loadSecret(root); err == nil {
+		s.sessions, err = openStore(root, s.now(), s.idle())
+	}
+	if err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	s.root = root
+	return s, nil
+}
+
+// Close lets go of the identity folder.
+func (s *Service) Close() error {
+	if s.root == nil {
+		return nil
+	}
+	return s.root.Close()
+}
+
+// loadSecret is the node's challenge key, made on first start.
+func loadSecret(root *os.Root) ([]byte, error) {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	err := adapters.WriteOnce(root, secretFile, b)
+	if errors.Is(err, os.ErrExist) {
+		if b, err = root.ReadFile(secretFile); err == nil && len(b) != 32 {
+			err = errors.New("identity: " + secretFile + " is not 32 bytes")
+		}
+	}
+	return b, err
+}
+
+// on reports whether identity runs here.
+func (s *Service) on() bool { return s.log != nil }
+
+// idle is the personal profile's idle limit: the log's, else 30 days.
+func (s *Service) idle() time.Duration {
+	if v, ok := s.log.Snapshot().Idle(profile); ok && v > 0 {
+		return time.Duration(v) * time.Second
+	}
+	return personalIdle
+}
+
+// fingerprint is the network's: the hash of its genesis entry, in hex.
+func (s *Service) fingerprint() (string, error) {
+	h, ok := s.log.HeadAt(1)
+	if !ok {
+		return "", status.Error(codes.FailedPrecondition, "the network has no genesis yet")
+	}
+	return hex.EncodeToString(h[:]), nil
+}
+
+// SignText is what a device key signs to sign in, through SHA-256: ed25519 signs the
+// digest itself, a P-256 key (WebCrypto ECDSA with SHA-256) signs the text.
+func SignText(fingerprint string, nonce []byte, origin string) []byte {
+	return []byte(SignContext + fingerprint + "\n" + hex.EncodeToString(nonce) + "\n" + origin)
+}
+
+// challenge is the nonce for rnd and exp: it names the network and the origin without any
+// state, so a node checks one it made by making it again.
+func (s *Service) challenge(fp, origin string, rnd []byte, exp int64) [nonceLen]byte {
+	var n [nonceLen]byte
+	copy(n[:8], rnd)
+	binary.BigEndian.PutUint64(n[8:16], uint64(exp))
+	m := hmac.New(sha256.New, s.secret)
+	m.Write([]byte(fp))
+	m.Write(binary.BigEndian.AppendUint64(nil, uint64(len(origin))))
+	m.Write([]byte(origin))
+	m.Write(n[:16])
+	copy(n[16:], m.Sum(nil))
+	return n
+}
+
+// md is the first value of key in the gateway's metadata.
+func md(ctx context.Context, key string) string {
+	if v := metadata.ValueFromIncomingContext(ctx, key); len(v) > 0 {
+		return v[0]
+	}
+	return ""
+}
+
+// current is the caller's live session, nil for none.
+func (s *Service) current(ctx context.Context) *session {
+	var id [32]byte
+	h := md(ctx, protocol.MDSession)
+	if len(h) != 2*len(id) {
+		return nil
+	}
+	if _, err := hex.Decode(id[:], []byte(h)); err != nil {
+		return nil
+	}
+	return s.sessions.get(id, s.now(), s.idle())
+}
+
+// CreateSignInChallenge is a nonce for the caller's origin, good for five minutes.
+func (s *Service) CreateSignInChallenge(ctx context.Context, _ *identityv1.CreateSignInChallengeRequest) (*identityv1.CreateSignInChallengeResponse, error) {
+	if !s.on() {
+		return nil, errOff
+	}
+	fp, err := s.fingerprint()
+	if err != nil {
+		return nil, err
+	}
+	var rnd [8]byte
+	_, _ = rand.Read(rnd[:])
+	exp := s.now().Add(nonceLife).Unix()
+	n := s.challenge(fp, md(ctx, protocol.MDOrigin), rnd[:], exp)
+	return &identityv1.CreateSignInChallengeResponse{
+		Nonce: n[:], ExpiresAt: timestamppb.New(time.Unix(exp, 0)), NetworkFingerprint: fp,
+	}, nil
+}
+
+var errOff = status.Error(codes.FailedPrecondition, "identity is off on this node")
+
+// VerifySignIn signs a person in with a device key's signature over a challenge. With a
+// session present it signs in only that session's own person.
+func (s *Service) VerifySignIn(ctx context.Context, req *identityv1.VerifySignInRequest) (*identityv1.VerifySignInResponse, error) {
+	if !s.on() {
+		return nil, errOff
+	}
+	var proof *identityv1.KeySignature
+	switch p := req.GetProof().(type) {
+	case *identityv1.VerifySignInRequest_Key:
+		proof = p.Key
+	case nil:
+		return nil, status.Error(codes.InvalidArgument, "a sign-in needs a proof")
+	default:
+		return nil, status.Error(codes.Unimplemented, "only device-key sign-in is served yet")
+	}
+	fp, err := s.fingerprint()
+	if err != nil {
+		return nil, err
+	}
+	nonce, origin, now := req.GetNonce(), md(ctx, protocol.MDOrigin), s.now()
+	if len(nonce) != nonceLen {
+		return nil, status.Error(codes.InvalidArgument, "the nonce is not a challenge")
+	}
+	exp := int64(binary.BigEndian.Uint64(nonce[8:16]))
+	want := s.challenge(fp, origin, nonce[:8], exp)
+	if !hmac.Equal(want[16:], nonce[16:]) {
+		return nil, status.Error(codes.Unauthenticated, "the challenge is not for this network and origin")
+	}
+	if now.Unix() >= exp {
+		return nil, status.Error(codes.Unauthenticated, "the challenge has expired")
+	}
+	key, err := hex.DecodeString(proof.GetCredentialId())
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, "the credential id is not hex")
+	}
+	g, ok := s.log.Snapshot().Credential(key)
+	digest := sha256.Sum256(SignText(fp, nonce, origin))
+	if !ok || !p2p.VerifyKey(key, digest[:], proof.GetSignature()) {
+		return nil, status.Error(codes.Unauthenticated, "the signature does not sign this challenge with a live credential")
+	}
+	cur := s.current(ctx)
+	if cur != nil && cur.person != g.Person {
+		return nil, status.Error(codes.PermissionDenied, "this session belongs to another person; sign out first")
+	}
+	if !s.spend([nonceLen]byte(nonce), exp, now.Unix()) {
+		return nil, status.Error(codes.Unauthenticated, "the challenge was used already")
+	}
+	if cur == nil {
+		if cur, err = s.open(ctx, g.Person, key, now); err != nil {
+			return nil, err
+		}
+	}
+	return &identityv1.VerifySignInResponse{
+		Session: s.sessionPB(cur, true), Person: &identityv1.Person{Id: g.Person},
+	}, nil
+}
+
+// spend records a challenge that signed someone in, until it expires, and reports
+// whether it was unused.
+func (s *Service) spend(n [nonceLen]byte, exp, now int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, e := range s.used {
+		if e <= now {
+			delete(s.used, k)
+		}
+	}
+	if _, seen := s.used[n]; seen {
+		return false
+	}
+	s.used[n] = exp
+	return true
+}
+
+// open starts a session and sends its secret to the gateway, which alone hands it on.
+func (s *Service) open(ctx context.Context, person string, cred []byte, now time.Time) (*session, error) {
+	var secret [32]byte
+	_, _ = rand.Read(secret[:])
+	n := &session{id: sha256.Sum256(secret[:]), person: person, cred: cred, client: md(ctx, protocol.MDClient), created: now.Unix()}
+	n.used.Store(now.Unix())
+	if err := s.sessions.add(n); err != nil {
+		return nil, status.Error(codes.Internal, "the session was not stored")
+	}
+	if err := grpc.SetHeader(ctx, metadata.Pairs(protocol.MDSetSession, hex.EncodeToString(secret[:]))); err != nil {
+		_, _ = s.sessions.end(n.id)
+		return nil, status.Error(codes.Internal, "the session could not be sent")
+	}
+	return n, nil
+}
+
+// sessionPB is a session as the API shows it; the personal profile has no absolute end.
+func (s *Service) sessionPB(n *session, current bool) *identityv1.Session {
+	used := time.Unix(n.used.Load(), 0)
+	return &identityv1.Session{
+		Id: hex.EncodeToString(n.id[:]), PersonId: n.person, CredentialId: hex.EncodeToString(n.cred),
+		CreatedAt: timestamppb.New(time.Unix(n.created, 0)), LastUsedAt: timestamppb.New(used),
+		IdleExpiresAt: timestamppb.New(used.Add(s.idle())), Current: current, Client: n.client,
+	}
+}
