@@ -16,7 +16,7 @@ const origin = "https://app.example"
 func hexKey(b []byte) string { return hex.EncodeToString(b) }
 
 // sessionID is the id the gateway sends for a session secret: its SHA-256 in hex.
-func sessionID(t *testing.T, secret string) string {
+func sessionID(t testing.TB, secret string) string {
 	t.Helper()
 	b, err := hex.DecodeString(secret)
 	if err != nil || len(b) != 32 {
