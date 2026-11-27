@@ -1,6 +1,7 @@
 package p2p
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -463,5 +464,80 @@ func TestOwnership(t *testing.T) {
 	type opaque struct{ crypto.Signer }
 	if _, err := f.log.Add(opaque{f.admin}, Draft{Kind: KindPerson, F: [][]byte{[]byte("p3"), []byte("Cy")}}); err == nil {
 		t.Fatal("seal accepted a signer it cannot sign with")
+	}
+}
+
+// TestInviteJoin: an invite admits one person with one credential, once, before it expires;
+// the log holds its hash and never the token.
+func TestInviteJoin(t *testing.T) {
+	f, _, _ := admitted(t)
+	token := []byte("a token of thirty-two bytes, yes")
+	h := sha256.Sum256(token)
+	now := uint64(time.Now().Unix())
+	inv := func(h []byte, by string, arg, exp uint64) error {
+		_, err := f.log.Add(f.admin, Draft{Kind: KindInvite, Arg: arg, Expires: exp, F: [][]byte{h, []byte(by)}})
+		return err
+	}
+	for name, err := range map[string]error{
+		"short hash":   inv(h[:31], "p1", uint64(roleRead), now+60),
+		"no roles":     inv(h[:], "p1", 0, now+60),
+		"no expiry":    inv(h[:], "p1", uint64(roleRead), 0),
+		"past expiry":  inv(h[:], "p1", uint64(roleRead), now-1),
+		"not a person": inv(h[:], "nobody", uint64(roleRead), now+60),
+	} {
+		if err == nil {
+			t.Errorf("an invite with %s was taken", name)
+		}
+	}
+	if err := inv(h[:], "p1", uint64(roleRead), now+60); err != nil {
+		t.Fatal(err)
+	}
+	if inv(h[:], "p1", uint64(roleRead), now+60) == nil {
+		t.Error("one token hash was invited twice")
+	}
+	key, _ := KeyV2(f.admin)
+	join := func(h []byte, who string, cred []byte, at uint64) error {
+		_, err := f.log.Add(f.admin, Draft{Kind: KindJoin, Time: at, F: [][]byte{h, []byte(who), cred}})
+		return err
+	}
+	other := sha256.Sum256([]byte("another token"))
+	for name, err := range map[string]error{
+		"a tampered token": join(other[:], "p2", key, 0),
+		"a known person":   join(h[:], "p1", key, 0),
+		"no key":           join(h[:], "p2", []byte{KeyEd25519, 1}, 0),
+	} {
+		if err == nil {
+			t.Errorf("a join with %s was taken", name)
+		}
+	}
+	if err := join(h[:], "p2", key, 0); err != nil {
+		t.Fatal(err)
+	}
+	s := f.log.Snapshot()
+	if g, ok := s.Credential(key); !ok || !g.Live || g.Person != "p2" || g.Roles != roleRead || !s.AuthorizeCredential(key, "read") {
+		t.Fatalf("the joined credential: %+v %v", g, ok)
+	}
+	if i, ok := s.Invite(h); !ok || i.UsedBy != "p2" || i.By != "p1" || len(s.Invites()) != 1 {
+		t.Fatalf("the used invite: %+v %v", i, ok)
+	}
+	k2 := append([]byte{KeyEd25519}, make([]byte, 32)...)
+	if join(h[:], "p3", k2, 0) == nil {
+		t.Error("a used invite admitted again")
+	}
+	h2 := sha256.Sum256([]byte("a second token"))
+	if err := inv(h2[:], "p1", uint64(roleRead), now+60); err != nil {
+		t.Fatal(err)
+	}
+	if join(h2[:], "p3", key, 0) == nil {
+		t.Error("a bound credential joined again")
+	}
+	if join(h2[:], "p3", k2, now+60) == nil {
+		t.Error("an expired invite admitted")
+	}
+	if bytes.Contains(f.log.Encode(), token) {
+		t.Error("the log holds the token")
+	}
+	if i, _ := s.Invite(h2); i.By != "" {
+		t.Error("an older snapshot sees a newer invite")
 	}
 }

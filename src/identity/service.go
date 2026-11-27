@@ -5,6 +5,7 @@ package identity
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -57,6 +58,10 @@ type Service struct {
 	// Owner is the node's own key, tagged as the log keeps it: the one key that may mint
 	// the one-time code of `ahto ui`. Nil (no codes) whenever allow_remote is true.
 	Owner []byte
+	// Writer commits the entries invites write, signed with Key, the node's admin key: the
+	// authority group of a node that founded the network. Nil, invites are refused.
+	Writer Writer
+	Key    crypto.Signer
 
 	log      *p2p.LogV2
 	lease    Lease
@@ -247,22 +252,11 @@ func (s *Service) VerifySignIn(ctx context.Context, req *identityv1.VerifySignIn
 // verify checks a device key's signature over a challenge of this node for the caller's
 // origin: the grant and key it signs in, or why not. It spends nothing.
 func (s *Service) verify(ctx context.Context, nonce []byte, proof *identityv1.KeySignature, now time.Time) (p2p.Grant, []byte, error) {
-	fp, err := s.fingerprint()
+	fp, err := s.challenged(ctx, nonce, now)
 	if err != nil {
 		return p2p.Grant{}, nil, err
 	}
 	origin := md(ctx, protocol.MDOrigin)
-	if len(nonce) != nonceLen {
-		return p2p.Grant{}, nil, status.Error(codes.InvalidArgument, "the nonce is not a challenge")
-	}
-	exp := int64(binary.BigEndian.Uint64(nonce[8:16]))
-	want := s.challenge(fp, origin, nonce[:8], exp)
-	if !hmac.Equal(want[16:], nonce[16:]) {
-		return p2p.Grant{}, nil, status.Error(codes.Unauthenticated, "the challenge is not for this network and origin")
-	}
-	if now.Unix() >= exp {
-		return p2p.Grant{}, nil, status.Error(codes.Unauthenticated, "the challenge has expired")
-	}
 	key, err := hex.DecodeString(proof.GetCredentialId())
 	if err != nil {
 		return p2p.Grant{}, nil, status.Error(codes.InvalidArgument, "the credential id is not hex")
@@ -273,6 +267,27 @@ func (s *Service) verify(ctx context.Context, nonce []byte, proof *identityv1.Ke
 		return p2p.Grant{}, nil, status.Error(codes.Unauthenticated, "the signature does not sign this challenge with a live credential")
 	}
 	return g, key, nil
+}
+
+// challenged checks that nonce is a live challenge of this node for the caller's origin and
+// answers the network fingerprint it names. It spends nothing.
+func (s *Service) challenged(ctx context.Context, nonce []byte, now time.Time) (string, error) {
+	fp, err := s.fingerprint()
+	if err != nil {
+		return "", err
+	}
+	if len(nonce) != nonceLen {
+		return "", status.Error(codes.InvalidArgument, "the nonce is not a challenge")
+	}
+	exp := int64(binary.BigEndian.Uint64(nonce[8:16]))
+	want := s.challenge(fp, md(ctx, protocol.MDOrigin), nonce[:8], exp)
+	if !hmac.Equal(want[16:], nonce[16:]) {
+		return "", status.Error(codes.Unauthenticated, "the challenge is not for this network and origin")
+	}
+	if now.Unix() >= exp {
+		return "", status.Error(codes.Unauthenticated, "the challenge has expired")
+	}
+	return fp, nil
 }
 
 // CreateOneTimeCode is the code `ahto ui` prints, for the node's own key only. The

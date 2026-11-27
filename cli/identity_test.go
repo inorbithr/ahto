@@ -154,9 +154,11 @@ func decode(t *testing.T, r reply, out proto.Message) {
 	}
 }
 
-// `ahto serve` on an authority member: the gateway asks a remote caller for a session,
-// lets a signed-in one through, and refuses it on the next call once its credential is
-// revoked in the log the group commits.
+// `ahto serve` on an authority member founded by `ahto p2p ca init`: the gateway asks a
+// remote caller for a session; the owner signs in with the node's key and invites a person,
+// whose new device key joins with the invite from another machine, signs in again later,
+// and is refused on the next call once its credential is revoked in the log the group
+// commits. Nothing is written to the log by hand but the revoke.
 func TestServeSignIn(t *testing.T) {
 	// No identity yet: the network has no genesis, and the gateway answers nobody.
 	serveIdentity(t, true, false, func(_ context.Context, _ *member, h http.Handler) {
@@ -169,47 +171,65 @@ func TestServeSignIn(t *testing.T) {
 			t.Helper()
 			return remote(t, h, http.MethodGet, "/v1/base/info", "", cookie).code
 		}
-		// The node's owner, the network's admin since ca init, adds p1 with one device key.
-		add := func(d p2p.Draft) {
-			t.Helper()
-			if err := m.group.Add(m.key, d, 5*time.Second); err != nil {
-				t.Fatalf("kind %d: %v", d.Kind, err)
-			}
-		}
-		_, dev, _ := ed25519.GenerateKey(rand.Reader)
-		key, _ := p2p.KeyV2(dev)
-		add(p2p.Draft{Kind: p2p.KindPerson, F: [][]byte{[]byte("p1"), []byte("p1")}})
-		add(p2p.Draft{Kind: p2p.KindCredential, F: [][]byte{[]byte("p1"), key}})
-		cred := m.log.Head()
-		add(p2p.Draft{Kind: p2p.KindGrant, Arg: uint64(identity.RoleMember), F: [][]byte{[]byte("p1"), nil}})
 		if code := info(""); code != http.StatusUnauthorized {
 			t.Errorf("a remote call without a session: %d", code)
 		}
-
-		var ch identityv1.CreateSignInChallengeResponse
-		decode(t, remote(t, h, http.MethodPost, "/v1/identity/signin/challenge", "{}", ""), &ch)
-		digest := sha256.Sum256(identity.SignText(ch.GetNetworkFingerprint(), ch.GetNonce(), remoteOrigin))
-		sig, err := dev.Sign(rand.Reader, digest[:], crypto.Hash(0))
-		if err != nil {
-			t.Fatal(err)
+		// challenge signs text over a fresh challenge with k, returning the nonce and signature.
+		challenge := func(k crypto.Signer, text func(fp string, nonce []byte) []byte) ([]byte, []byte) {
+			t.Helper()
+			var ch identityv1.CreateSignInChallengeResponse
+			decode(t, remote(t, h, http.MethodPost, "/v1/identity/signin/challenge", "{}", ""), &ch)
+			digest := sha256.Sum256(text(ch.GetNetworkFingerprint(), ch.GetNonce()))
+			sig, err := k.Sign(rand.Reader, digest[:], crypto.Hash(0))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return ch.GetNonce(), sig
 		}
-		body, _ := protojson.Marshal(&identityv1.VerifySignInRequest{
-			Nonce: ch.GetNonce(),
-			Proof: &identityv1.VerifySignInRequest_Key{Key: &identityv1.KeySignature{CredentialId: hex.EncodeToString(key), Signature: sig}},
-		})
-		res := remote(t, h, http.MethodPost, "/v1/identity/signin", string(body), "")
-		decode(t, res, &identityv1.VerifySignInResponse{})
-		secret := res.cookie
+		signIn := func(k crypto.Signer, key []byte) string {
+			t.Helper()
+			nonce, sig := challenge(k, func(fp string, n []byte) []byte { return identity.SignText(fp, n, remoteOrigin) })
+			body, _ := protojson.Marshal(&identityv1.VerifySignInRequest{
+				Nonce: nonce,
+				Proof: &identityv1.VerifySignInRequest_Key{Key: &identityv1.KeySignature{CredentialId: hex.EncodeToString(key), Signature: sig}},
+			})
+			res := remote(t, h, http.MethodPost, "/v1/identity/signin", string(body), "")
+			decode(t, res, &identityv1.VerifySignInResponse{})
+			return res.cookie
+		}
+		owner := signIn(m.key, m.owner)
+
+		var inv identityv1.CreateInviteResponse
+		decode(t, remote(t, h, http.MethodPost, "/v1/identity/invites", `{"role":"ROLE_MEMBER"}`, owner), &inv)
+		_, dev, _ := ed25519.GenerateKey(rand.Reader)
+		key, _ := p2p.KeyV2(dev)
+		nonce, sig := challenge(dev, func(fp string, n []byte) []byte { return identity.PossessionText(fp, n, key) })
+		body, _ := protojson.Marshal(&identityv1.AcceptInviteRequest{Token: inv.GetToken(), Nonce: nonce,
+			Credential: &identityv1.NewCredential{Key: &identityv1.NewCredential_DeviceKey{DeviceKey: &identityv1.DeviceKey{
+				KeyType: identityv1.KeyType(key[0]), PublicKey: key[1:], Signature: sig,
+			}}}})
+		res := remote(t, h, http.MethodPost, "/v1/identity/invites/accept", string(body), "")
+		var joined identityv1.AcceptInviteResponse
+		decode(t, res, &joined)
+		cred := m.log.Head()
 		var got identityv1.GetSessionResponse
+		decode(t, remote(t, h, http.MethodGet, "/v1/identity/session", "", res.cookie), &got)
+		if p := got.GetPerson().GetId(); p == "" || p != joined.GetPerson().GetId() {
+			t.Fatalf("joined as %v, signed in as %v", &joined, &got)
+		}
+
+		secret := signIn(dev, key)
 		decode(t, remote(t, h, http.MethodGet, "/v1/identity/session", "", secret), &got)
-		if got.GetPerson().GetId() != "p1" {
+		if got.GetPerson().GetId() != joined.GetPerson().GetId() {
 			t.Fatalf("signed in as %v", &got)
 		}
 		if code := info(secret); code != http.StatusOK {
 			t.Errorf("a signed-in remote read: %d", code)
 		}
 
-		add(p2p.Draft{Kind: p2p.KindRevokeCredential, F: [][]byte{key, cred[:]}})
+		if err := m.group.Add(m.key, p2p.Draft{Kind: p2p.KindRevokeCredential, F: [][]byte{key, cred[:]}}, 5*time.Second); err != nil {
+			t.Fatal(err)
+		}
 		if code := info(secret); code != http.StatusUnauthorized {
 			t.Errorf("the call after the revoke: %d", code)
 		}

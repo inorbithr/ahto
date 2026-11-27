@@ -219,8 +219,8 @@ func (g *Group) Close() (err error) {
 }
 
 // Add signs d with key as the next entry of the log and commits it through the group, on
-// the leader. It answers the entry's refusal, or ErrGap when another entry committed first
-// and d must be signed again. A time past now and p2p.WallSkew is refused: the log takes no
+// the leader. It answers the entry's refusal, or p2p.ErrFork (p2p.ErrGap for a log ahead
+// of the group) when another entry committed at its index first and d must be signed again. A time past now and p2p.WallSkew is refused: the log takes no
 // entry dated before the last, so one dated ahead would hold back every entry after it.
 func (g *Group) Add(key crypto.Signer, d p2p.Draft, timeout time.Duration) error {
 	if d.Time > uint64(time.Now().Add(p2p.WallSkew).Unix()) {

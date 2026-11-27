@@ -18,7 +18,6 @@ import (
 	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
 	"github.com/0x19/ahto/src/protocol"
 	"github.com/0x19/ahto/src/protocol/transcode"
-	"github.com/rs/zerolog"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -31,7 +30,7 @@ import (
 func (f *fixture) gateway(t testing.TB) (*protocol.Gateway, string) {
 	t.Helper()
 	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{
-		Version: "test", Environment: "development", Logger: zerolog.Nop(),
+		Version: "test", Environment: "development", Logger: f.logger,
 		Local:     []protocol.Local{{Name: "identity", Desc: &identityv1.IdentityService_ServiceDesc, Impl: f.svc}},
 		Authorize: f.svc.Authorize,
 	})

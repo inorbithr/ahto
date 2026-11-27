@@ -17,6 +17,7 @@ import (
 	"github.com/0x19/ahto/src/p2p/authority"
 	identityv1 "github.com/0x19/ahto/src/pb/ahto/identity/v1"
 	"github.com/0x19/ahto/src/protocol"
+	"github.com/rs/zerolog"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
@@ -32,6 +33,7 @@ type fixture struct {
 	svc    *Service
 	client identityv1.IdentityServiceClient
 	clock  time.Time
+	logger zerolog.Logger // the gateway's; the zero value writes nothing
 }
 
 func newFixture(t testing.TB) *fixture {

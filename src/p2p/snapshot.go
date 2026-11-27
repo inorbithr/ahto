@@ -52,7 +52,32 @@ type Snapshot struct {
 	guards  []byte // the genesis's guardian keys, 32 bytes each
 	k       int    // how many guardians sign a certificate
 	outage  time.Duration
+	invites []Invite
+	inv     map[[32]byte]int // index into invites, by token hash
 }
+
+// Invite is an invitation to join as the log holds it: the hash of its token, never the
+// token, so a log that leaks admits no one.
+type Invite struct {
+	Hash    [32]byte // sha256 of the token
+	Roles   RoleSet  // the network-wide roles of the person who joins with it
+	By      string   // the person who made it
+	Created int64    // unix seconds
+	Expires int64    // unix seconds; the invite admits no one from then on
+	UsedBy  string   // the person who joined with it, "" while unused; an invite admits once
+}
+
+// Invite is the invite whose token hashes to h.
+func (s *Snapshot) Invite(h [32]byte) (Invite, bool) {
+	i, ok := s.inv[h]
+	if !ok {
+		return Invite{}, false
+	}
+	return s.invites[i], true
+}
+
+// Invites is every invite in the order they were made. The caller must not change it.
+func (s *Snapshot) Invites() []Invite { return s.invites }
 
 // Guardians is the genesis's guardian keys, 32 bytes each back to back, and how many of them
 // sign a certificate; none before the genesis.
@@ -190,6 +215,8 @@ type state struct {
 	outage    byte   // minutes, from the last policy entry
 	minReader uint64
 	time      uint64 // the last taken entry's time; the next is no earlier
+	invites   []Invite
+	inv       map[[32]byte]int // index into invites, by token hash
 }
 
 // adminAt reports whether key was an admin for entry i: an odd count of flips before i.
@@ -219,7 +246,7 @@ func earliest(a, b uint64) int64 {
 
 func (s *state) snapshot(need map[string]RoleSet) *Snapshot {
 	n := &Snapshot{blocked: s.minReader > ReaderVersion, need: need, cert: s.cert, guards: s.guardians, k: s.threshold,
-		outage: time.Duration(s.outage) * time.Minute, profile: s.profile}
+		outage: time.Duration(s.outage) * time.Minute, profile: s.profile, invites: slices.Clone(s.invites), inv: maps.Clone(s.inv)}
 	n.idle = make(map[string]uint64, len(s.idle))
 	for k, v := range s.idle {
 		n.idle[k] = v
@@ -410,6 +437,41 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 			return errors.New("an outage that is not 0 to 60 minutes")
 		}
 		s.idle[string(f0)], s.profile, s.outage = e.Arg, string(f0), f1[0]
+	case KindInvite:
+		if len(f0) != sha256.Size || e.Arg == 0 || e.Arg>>32 != 0 || e.Expires <= e.Time {
+			return errors.New("an invite is a token hash, some roles and an expiry after its time")
+		}
+		if _, ok := s.inv[[32]byte(f0)]; ok || s.who[string(f1)] == nil {
+			return errors.New("the invite is in the log already, or its maker is not a person")
+		}
+		s.inv[[32]byte(f0)] = len(s.invites)
+		s.invites = append(s.invites, Invite{Hash: [32]byte(f0), Roles: RoleSet(e.Arg), By: string(f1), Created: int64(e.Time), Expires: int64(e.Expires)})
+	case KindJoin:
+		// One entry admits the person, binds the credential and spends the invite, so a join
+		// is all or nothing and two joins with one invite cannot both commit.
+		i, ok := -1, false
+		if len(f0) == sha256.Size {
+			i, ok = s.inv[[32]byte(f0)]
+		}
+		cred := e.F[2]
+		switch {
+		case !ok:
+			return errors.New("no such invite")
+		case s.invites[i].UsedBy != "":
+			return errors.New("the invite is used")
+		case int64(e.Time) >= s.invites[i].Expires:
+			return errors.New("the invite has expired")
+		case len(f1) == 0 || s.who[string(f1)] != nil:
+			return errors.New("no person id, or one the log has already")
+		case !validKey(cred):
+			return errors.New("the credential is not a key")
+		case s.creds[string(cred)] != nil:
+			return errors.New("the credential is bound already")
+		}
+		p := &principal{adm: h, live: true, roles: s.invites[i].Roles, exp: e.Expires}
+		s.who[string(f1)] = p
+		s.creds[string(cred)] = &binding{who: string(f1), p: p, adm: h, live: true, exp: e.Expires}
+		s.invites[i].UsedBy = string(f1)
 	}
 	return nil
 }
@@ -434,7 +496,7 @@ type LogV2 struct {
 func NewLogV2(network string, ca []byte, methods map[string]RoleSet) *LogV2 {
 	return &LogV2{methods: maps.Clone(methods), network: network, ca: ca, dom: newDomainV2(network), st: state{
 		network: network, ca: ca, admins: map[string][]uint64{}, who: map[string]*principal{}, peers: map[peer.ID]*binding{},
-		creds: map[string]*binding{}, idle: map[string]uint64{},
+		creds: map[string]*binding{}, idle: map[string]uint64{}, inv: map[[32]byte]int{},
 	}}
 }
 

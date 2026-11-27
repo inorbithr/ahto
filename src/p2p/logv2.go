@@ -43,6 +43,8 @@ const (
 	KindDelegate         = 13 // F0 admin key the CA lets sign entries
 	KindUndelegate       = 14 // F0 admin key the CA takes back
 	KindEpoch            = 15 // F0 an epoch certificate; signed by one of its group keys
+	KindInvite           = 16 // F0 sha256 of the invite token, F1 the person who made it; arg role bits; expires required
+	KindJoin             = 17 // F0 the invite's token hash, F1 the new person id, F2 their credential key
 )
 
 // Session profiles a policy entry may name; a write naming any other is refused, so a typo
@@ -81,7 +83,7 @@ var fieldCount = [...]int{
 	KindGenesis: 2, KindAdmit: 3, KindPerson: 2, KindCredential: 2, KindGrant: 2,
 	KindUngrant: 2, KindRevokePerson: 2, KindRevokeCredential: 2, KindRevokeNode: 2,
 	KindMinReader: 0, KindCheckpoint: 1, KindPolicy: 2, KindDelegate: 1, KindUndelegate: 1,
-	KindEpoch: 1,
+	KindEpoch: 1, KindInvite: 2, KindJoin: 3,
 }
 
 func knownKind(k byte) bool { return k != 0 && int(k) < len(fieldCount) }
