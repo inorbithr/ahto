@@ -1476,8 +1476,9 @@ Commits (each test failed on the base with the text given, and passes after):
 - **"feat(identity): grant and revoke roles through the log" (6c093d9).**
   - Built: `src/identity/roles.go`. A role maps to a set of bits and back. The principal
     is a person id, a credential key or a workload's peer id. Revoking admin from the
-    last live admin credential is `FailedPrecondition` (`lastAdmin`, `:62`). `Group.Add`
-    now returns the entry it wrote, so an RPC can answer with what was written.
+    last live admin credential is `FailedPrecondition` (`lastAdmin`, `:62`; moved into
+    the apply by df58970). `Group.Add` now returns the entry it wrote, so an RPC can
+    answer with what was written.
   - Before: `roles_test.go:36: rpc error: code = Unimplemented desc = method GrantRole
     not implemented`.
 - **"feat(identity): revoke a person, a credential, a workload or an open invite"
@@ -1523,6 +1524,32 @@ Commits (each test failed on the base with the text given, and passes after):
     ListAuditEvents not implemented`; `authorize_test.go:124: member audit: "p1" <nil>;
     want "" PermissionDenied`, and the same for the export.
 
+- **"fix(p2p): the last admin is kept when an entry applies, not only in the RPC"
+  (df58970).**
+  - Built: `lastAdmin` moved from `src/identity` into the log's state
+    (`src/p2p/snapshot.go`), and the apply calls it for an ungrant, a person revoke and a
+    credential revoke. An entry that would take admin from the last live admin
+    credential is refused with `p2p.ErrLastAdmin` (wrapped in `ErrBadEntry`), and
+    `Service.write` maps it to the same `FailedPrecondition` as before. `RoleAdmin` is
+    now `p2p.RoleAdmin`, bit 0, the one bit the log itself guards. The RPC pre-checks are
+    gone, so there is one check, in one place.
+  - Before: `TestLastAdminAtApply` builds two drafts against the same snapshot (two
+    admins, each revoking the other) and commits both:
+    `roles_test.go:116: got <nil>, want FailedPrecondition`, for both the person revoke
+    and the role revoke.
+- **"fix(p2p): an ungrant takes back only the grant it names" (9ccffca).**
+  - Built: `KindUngrant` names the grant entry by its hash in F1, not a glob and role
+    bits. Each principal keeps its grants by hash (a join keeps its invite's roles the
+    same way), and its roles on a glob are the union of the grants left on that glob. An
+    ungrant of a hash the principal does not hold is refused. `RevokeRole` writes the
+    grant's hash.
+  - Before: `TestRevokeRoleTakesOneGrant` (p2 already a member; grant member, grant
+    admin, revoke the member grant; grant admin again, revoke the first admin grant):
+    `roles_test.go:150: after revoking 8768c707… p2 holds 1, want 3` (the earlier member
+    grant was cleared). With that line relaxed, the admin case fails as well:
+    `roles_test.go:152: after revoking d2dc7afc… p2 holds 0, want 3`. In `p2p`:
+    `snapshot_test.go:173: ungrant "acme/*": <nil>, want ErrBadEntry`.
+
 Every new RPC goes through `Authorize` and has rows in its table: a member is denied on
 the writes and on the audit reads, and an admin passes. `GetNetworkPolicy` is open to
 every signed-in member.
@@ -1549,6 +1576,15 @@ every signed-in member.
 - d4 writes only network events with `OUTCOME_OK`: a refused call writes nothing to the
   log. A node's own sign-in, session and denied events (`SCOPE_NODE`) are chunk g, as
   "Audit (chunk g)" plans.
+- **The last admin is kept at apply, by rejecting the entry.** Raft orders two writes
+  built against the same snapshot, but only the apply sees the state the second one
+  meets. A refused entry is not appended and changes nothing, the rule every other
+  apply check follows, so the second revoke gets `FailedPrecondition`. A no-op entry was
+  the other choice; it would put an entry in the log and the audit that did nothing.
+- **An ungrant names its grant.** Clearing bits by glob also took bits that another
+  grant still gives. Naming the grant's hash makes `RevokeRole` undo exactly one
+  `GrantRole`, and revoking a grant twice is refused. This changes the v2 entry format
+  in place; v2 has not shipped, so no reader exists to break.
 - `names` and `epoch_lifetime` in `SetNetworkPolicy` answer `Unimplemented`. Nothing
   enforces them yet, and accepting them would look like a setting that works.
 
@@ -1556,7 +1592,9 @@ every signed-in member.
 - the policy check (snapshot apply and `SetNetworkPolicy`) into `p2p.CheckPolicy`;
 - the text check (revoke reason and display name) into `text()`;
 - the admin-only reads into `adminRead`;
-- `principalID` is the inverse of `principal`, both in `src/identity`.
+- `principalID` is the inverse of `principal`, both in `src/identity`;
+- the last-admin check: one `lastAdmin`, in the log's state, called from the apply. The
+  RPC copy is gone.
 
 **Duplicates left:** the founding policy draft (`src/p2p/authority/found.go:80`) builds
 the same `KindPolicy` draft as `SetNetworkPolicy` without a shared constructor. The apply
@@ -1574,11 +1612,18 @@ not worth it.
   - `BenchmarkAuthorize`: 31.4 → 32.6 ns/op (the fastest runs: 30.9 → 30.5), 0 B/op and
     0 allocs/op;
   - `BenchmarkSessionGet`: 11.5 → 11.4 ns/op, 0 B/op and 0 allocs/op.
+- After the two fixes (df58970, 9ccffca), run again in series on 2026-11-27, host load 22
+  to 24:
+  - race, `-race -count=10` on the same four packages: every package passed,
+    `TestLeaseFailover` included;
+  - gates `fmt:check`, `vet`, `test` (38 packages), `lint` (0 issues) and `secrets`: all
+    passed;
+  - benchmarks, base a4b6253 → 9ccffca, interleaved, median of 6: `BenchmarkAuthorize`
+    33.2 → 32.4 ns/op (fastest 30.7 → 30.7), `BenchmarkSessionGet` 12.0 → 12.6 ns/op
+    (fastest 11.2 → 11.2), 0 B/op and 0 allocs/op for both. The apply changed;
+    `Authorize` and the session read did not, and the fastest runs match.
 
 **Left open:**
-- Two admins revoking each other at the same moment can both pass the last-admin check;
-  the log orders the writes but does not re-check. The fix is a check in the apply.
-- `KindUngrant` clears the bits of a glob, including bits granted later by another entry.
 - Display names are not stored, and there is no name directory. Cf characters are
   allowed, so the UI must isolate names.
 - The audit and `find` helpers walk the whole log on every admin call, O(n). That is fine
