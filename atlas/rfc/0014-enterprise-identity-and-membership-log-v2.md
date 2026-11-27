@@ -952,6 +952,150 @@ Next chunk:
 - The production wiring: open the group, call `Group.Renew` with the node's guardian, and
   gate remote calls on `Lease.Serving`.
 
+## Built: chunk d1 (2026-11-27)
+
+On branch `raft-d`, on top of c5 (cd55a02). Chunk d is split in two: d1 is device-key
+sign-in, sessions, default deny and the authority status; d2 is passkeys and the rest.
+Eight commits:
+- "feat(p2p): a grant names a resource glob" (e8f9405). A grant entry carries a glob after
+  its roles: empty is network-wide, anything else holds only for the resources it matches.
+  An ungrant takes back only what that glob was given. `Snapshot.Credential` returns the
+  network-wide roles and the scoped ones beside them.
+- "feat(identity): a file-backed session store" (5ba1edd). The new package
+  `src/identity`. A session is the SHA-256 of a 32-byte secret, the person, the credential
+  it signed in with, the client, and when it was made and last used. The store is a
+  copy-on-write map behind an atomic pointer: a lookup takes no lock. It is written whole
+  with `adapters.WriteAtomic` on a sign-in or a revoke, and last use is written at most once
+  a day. Thirty idle days end a session (the personal profile), or the log's idle value.
+- "feat(identity): device-key sign-in with a stateless nonce" (722f712).
+  `CreateSignInChallenge` returns 32 bytes: 8 random, the expiry, and 16 bytes of an HMAC
+  over the network fingerprint, the caller's origin, the random part and the expiry, keyed
+  by a node secret written once (`signin.key`). Nothing is stored until it is used.
+  `VerifySignIn` checks the HMAC, five minutes, the origin, a signature by a live
+  credential over `ahto/signin/v1`, the fingerprint, the nonce and the origin, then spends
+  the nonce once and opens the session. The gateway alone puts the secret in the response.
+  With a session present, only that session's person may sign in again. Passkeys and the
+  one-time code answer `Unimplemented`.
+- "feat(identity): session RPCs" (8012a4d). `GetSession`, `ListSessions` (paged per ADR
+  0004), `RevokeSession` and `SignOut`. An ended session is gone for every later call.
+- "refactor: one paging package for source and identity" (0f8361e). The page helper moved
+  from `src/source/page.go` to `src/internal/paging`, so both services page with one rule.
+- "feat(protocol): the gateway hands each call's principal to an authorizer" (764c868).
+  `Invoke` builds a `Caller`: the SHA-256 of the session secret from the
+  `ahto-session` header, else the `ahto_session` cookie, and whether the call came over
+  loopback. It hands the caller, the method and the request to `Options.Authorize` before
+  the backend sees the call. A refusal never reaches the backend. The secret a sign-in sets
+  goes out as an `HttpOnly`, `SameSite=Strict`, `Path=/` cookie (`Secure` over TLS). Sign-out
+  clears it. The MCP read-only hint is now `protocol.ReadOnly`, the one test of a read.
+- "feat(identity): default-deny authorization of every gateway call" (637f305).
+  `identity.Service.Authorize` is that authorizer:
+  - With identity off (no v2 log), every call passes and the gateway's loopback rule stays.
+  - A remote call needs `Lease.Serving()`, else `Unavailable`. A loopback call never waits
+    on the lease.
+  - Without a session only `CreateSignInChallenge`, `VerifySignIn` and `AcceptInvite`
+    pass. With `public: true` the public reads pass too, but never `IdentityService`.
+  - A session whose credential the log revoked ends at once.
+  - `GetSession` and `SignOut` need only the session.
+  - Roles are the grant's network-wide roles, plus each scoped grant whose glob matches the
+    request's `repo` (`Policy.Allows`). Admin may call everything. Member may call every
+    read, and in `IdentityService` only its own: no other person's id, only its own
+    sessions to revoke, and `AddCredential`. Everything else is `PermissionDenied`.
+- "feat(identity): the authority status in GetAuthorityStatus and WatchStatus" (878b579).
+  `GetAuthorityStatus` answers from `Lease.Status()`: `OFF` without a v2 log,
+  `RECONNECTING` before the first lease, else the lease state, its times to the second, the
+  epoch, the certificate's end, the log head and the outage mode.
+  `base.v1.WatchStatusResponse` gains `authority`, the same message, and the status is sent
+  again when it changes. `protocol.Options.Authority` wires it in. `mise run proto`
+  regenerated `src/pb`; `ui/` is unchanged.
+
+Decisions:
+- The sign-in nonce is stateless: an HMAC under a node secret, not a table of open
+  challenges. Anyone may ask for one without filling memory; only a used nonce is kept,
+  until it expires.
+- The node keeps the hash of a session secret, never the secret. A copied session file
+  signs nobody in.
+- Authorization is one function the gateway calls with the caller, not a middleware per
+  transport. REST, gRPC-Web, WebSocket and MCP all pass through `Invoke`.
+- A scoped grant reads the request's `repo` field, the one resource name the read RPCs share.
+  No registry of resource fields until a second one exists.
+- Roles are two bits, admin and member, as the method table names them.
+
+Tests, each failing before its change, the new ones passing 20 runs in a row under `-race`:
+- `TestScopedGrant`: an empty glob is network-wide, `acme/*` holds only for what it
+  matches, and an ungrant of one glob leaves the others.
+- `TestStoreSurvivesRestart`, `TestStoreIdleEnds`, `TestStoreTouchOncePerDay`,
+  `TestStoreOfNewestFirst`: a session outlives the node; 30 idle days end it and a day less
+  does not; calls within a day do not write the file; a person's sessions list newest first.
+- `TestSignIn`: a device key signs a challenge in, the node keeps only the hash, and the
+  challenge works once. `TestSignInRefused`: another origin, a key from another network,
+  a changed nonce byte and an expired challenge are each refused, and none of them spends
+  the challenge.
+  `TestReauthSamePersonOnly`: with a session, another person's key is refused.
+  `TestSignInNotServed`: passkeys and codes answer `Unimplemented`; a node without a log
+  refuses sign-in.
+- `TestSessionRPCs`: a person reads, lists, revokes and signs out of their sessions.
+- `TestAuthorizeCaller`: the authorizer sees the session from the header first, else the
+  cookie, hashed, and loopback; a refusal never reaches the backend.
+- `TestAuthorize`, one row per rule: anonymous and unknown sessions; member reads, its own
+  and another's sessions and credentials; revoke of its own and another's session;
+  `AdmitWorkload` refused; sign-out; admin; a grant without a role; a scoped glob matching
+  and not matching the request's repo; public mode; the lease off for a remote caller while
+  loopback passes; a revoked credential ending its session; 31 idle days; identity off.
+- `TestGatewaySession`, over REST: challenge, sign-in, the cookie's flags, a call with it,
+  401 without it, sign-out clearing it and the old cookie refused.
+- `TestAuthorityStatus`: the full mapping over the wire, a leased `fail_closed` node, and
+  `OFF` with identity off. `TestWatchStatus` now also sees the authority in the first
+  message and a new message when the lease turns to `RECONNECTING`.
+
+Benchmarks, Apple M4 Pro, 3 runs each:
+
+| Benchmark | Time | Memory | Allocations |
+|---|---|---|---|
+| `BenchmarkAuthorize` (a member's read: session, grant, roles) | 28.5–32.8 ns/op | 0 B/op | 0/op |
+| `BenchmarkSessionGet` | 10.2–12.5 ns/op | 0 B/op | 0/op |
+
+The pprof CPU profile of `BenchmarkAuthorize` is map lookups and memory compares
+(`memequal`, the session map, `Snapshot.Credential`); it has no lock and no `mallocgc`.
+The allocation profile shows only the benchmark's setup. The check stays well under the
+100 ns of chunk b.
+
+Known costs and risks, accepted:
+- No production code opens a v2 log or a lease yet, so identity is off in the CLI and the
+  gateway keeps its loopback rule. The wiring comes with the group's.
+- With identity on, a loopback caller without a session gets only sign-in and the public
+  reads until the one-time code of `ahto ui` (d2).
+- A reverse proxy on the same host makes every caller loopback, which skips the lease gate.
+  Run a proxy with identity on only once the gateway reads a trusted forwarded address.
+- MQTT has no caller yet; with identity on it is anonymous.
+- WebSocket and MCP cannot set a cookie after their response has started. They sign in
+  with the header.
+- Spent nonces live in memory. A restart within five minutes of a sign-in forgets that
+  nonce; replaying it needs the signed request, which travels inside TLS or loopback.
+- The cookie lives 400 days (the browser maximum); the node enforces the idle limit.
+- `Origin` is empty for clients that are not browsers; the challenge binds that empty
+  origin.
+- `WatchStatus` sends again each time a lease renews, because the lease end moves.
+- The authority status lists no authority nodes; `Lease.Status` has none yet.
+- The gateway's guard and `FullMethod()` allocate per call, as before d1. The new check
+  does not.
+- `GetAuthorityStatus` needs a session, and a remote caller without a lease gets
+  `Unavailable`, not the status.
+
+Duplicates:
+- Folded: the page helper into `src/internal/paging`; the MCP read-only test into
+  `protocol.ReadOnly`, shared with authorization; the key check in `p2p` into one
+  `VerifyKey`.
+- Left: `settings.go`, `cas`, the syncer, `filelist` and `function` each rename a temp file
+  by hand instead of `adapters.WriteAtomic`. `p2p.writeFile` is unexported, so identity uses
+  `adapters.WriteAtomic` and `adapters.WriteOnce`.
+
+Next chunk (d2):
+- Passkeys: WebAuthn registration and sign-in.
+- The `enterprise` profile: the tap after 1 h idle that keeps the session.
+- The one-time code that `ahto ui` prints for the first browser.
+- The remaining admin RPCs: invites, roles, guardians, the network policy and audit.
+- The production wiring of the log, the lease and `Options.Authority` in the CLI.
+
 ## Risks
 
 - The log, leases and quorums are our own security code. Keep them small, fuzz the parser,
