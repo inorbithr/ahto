@@ -1275,8 +1275,8 @@ Next chunks:
   profile mapped and validated), the names policy that `display_name` waits for, and the
   audit reads. Built 2026-11-27, see "Built: chunk d4".
 - d4b: guardians and the quorum: `ListGuardians`, `SetGuardians`,
-  `StartRecoveryRehearsal` and `SignQuorumRequest`, which answer `Unimplemented` until
-  then.
+  `StartRecoveryRehearsal` and `SignQuorumRequest`. Built 2026-11-27, see "Built: chunk
+  d4b".
 - d5: passkeys, meaning WebAuthn registration and sign-in, and the tap that a stale
   enterprise session takes.
 - The UI (the `#code` fragment, the reauth prompt, accepting an invite) is its own change
@@ -1450,8 +1450,8 @@ Branch `raft-d4`, built on d3 (a4b6253).
 - `ListAuditEvents` and `ExportAuditEvents`, built from the log's entries and admin only.
 
 Guardians and the quorum (`ListGuardians`, `SetGuardians`, `StartRecoveryRehearsal`,
-`SignQuorumRequest`) move to d4b and still answer `Unimplemented`. Passkeys are d5. `ui/`
-is out of scope.
+`SignQuorumRequest`) moved to d4b, built 2026-11-27 (see "Built: chunk d4b"). Passkeys are
+d5. `ui/` is out of scope.
 
 **Found** (read 2026-11-27):
 - Every admin write already goes through `Group.Add`
@@ -1637,6 +1637,183 @@ not worth it.
   so no reader exists to break.
 - Invalid UTF-8 sent over REST JSON is stopped only by `text()`. gRPC refuses it before
   the handler.
+
+## Built: chunk d4b (2026-11-27)
+
+Branch `raft-d4b`, built on d4 (0c5a63a).
+
+**Asked.** The four guardian RPCs that d4 left answering `Unimplemented`:
+- `ListGuardians`, an admin-only read: the guardians, the threshold k, the last rehearsal
+  and the open requests;
+- `SetGuardians`, admin only: a new set applies only once k of the guardians in force have
+  signed it;
+- `StartRecoveryRehearsal`, admin only: the guardians sign a throwaway successor, which
+  passes at k and changes nothing else;
+- `SignQuorumRequest`: one guardian's signature, checked against the set in force; the
+  k-th takes effect through the log.
+
+A guardian signs a canonical payload it can read (network, kind, request id, the new set),
+never a digest it is handed. Every rule lives in the log's apply and has a test that failed
+first.
+
+**Found** (read 2026-11-27):
+- The guardian set already lived in the snapshot: the genesis entry names it and its k, and
+  the apply checked them inline (`src/p2p/snapshot.go:399` at 0c5a63a: 1 to 32 distinct
+  keys, 2k > n). `Snapshot.Guardians()` (`:96`) gave the keys and k, and nothing could
+  change them after the genesis.
+- A certificate already has the shape a quorum payload needs: a fixed tag, a version, the
+  network and the keys, signed by each guardian over bytes it parses itself
+  (`src/p2p/epoch.go:19`, `Guardian.Sign` at `src/p2p/authority/guardian.go:46`). `ahto-reh`
+  for rehearsals was named in "Recovery" but not built.
+- The next certificate is verified against the guardians in the snapshot
+  (`src/p2p/snapshot.go:410`), and the cosign layer asks the guardians the snapshot names
+  (`src/p2p/authority/cosign.go:118`, `group.go:142`). A changed set therefore signs every
+  epoch after the change with no further code.
+- Writes already go `Service.write` (`src/identity/invites.go:54`) → `Group.Add`
+  (`src/p2p/authority/group.go:227`), and a refused apply comes back wrapped in
+  `ErrBadEntry` (`src/p2p/snapshot.go:677`).
+- Two copies of the same code: the free-text check was `text()` in `src/identity/revoke.go:19`
+  and the guardian rule was inline in the genesis apply; `hasKey` (`src/p2p/epoch.go:192`)
+  answered only yes or no, where the quorum needs the guardian's position.
+
+Commits (each test failed on its base with the text given, and passes after):
+- **"refactor(p2p): one free-text check for the log and identity" (b6e658f).**
+  - Built: `p2p.Text` (`src/p2p/logv2.go:102`) replaces `identity.text()`. The revoke reason,
+    the display name and now a guardian's label use the one check.
+  - Before: `vet: src/p2p/logv2_test.go:220:13: undefined: Text`.
+- **"feat(p2p): guardian quorum requests apply through the log" (592632e).**
+  - Built: `src/p2p/quorum.go`, with three kinds in `src/p2p/logv2.go:51`:
+    - `KindGuardians` (19): F0 the keys, F1 the labels joined by newlines, arg k, an
+      expiry required. `KindRehearsal` (20): the same, without labels. `KindQuorumSign`
+      (21): F0 the request id, F1 the guardian's key, F2 its signature. All three take the
+      actor and note fields as every v2 entry does.
+    - `CheckGuardians` (`:92`) is the one guardian rule, used by the genesis, by a request
+      and by `SetGuardians`.
+    - `Quorum.Payload` (`:106`) and `ParseQuorum` (`:132`) write and read the signed bytes:
+      `[8] "ahto-grd" | "ahto-reh" | u8 version | [32] id | u64 expires | u8 len, network |
+      u8 k | u8 n | n x ([32] key | u8 len, label)`. The id is the SHA-256 of the entry
+      that opened the request.
+    - `openQuorum` (`:185`) and `signQuorum` (`:229`) check everything before changing
+      anything. The k-th signature of the set in force applies a change (new keys, k and
+      labels, and every open request dropped, `:266`) or records a rehearsal's entry time.
+    - `Snapshot.Recovery()` holds the labels, each guardian's last signature, the last
+      rehearsal and the open requests. `hasKey` became `keyIndex`.
+  - Before: `TestQuorumRequestRules`: `quorum_test.go:88: a long label: <nil>, want a refused
+    quorum entry`, and the same for no expiry, past 7 days, k of 0, k past n, k at half, a
+    control character, a labelled rehearsal, no keys, a short key, a duplicate key and too
+    few labels; `quorum_test.go:105: 0 requests open, want 2`. `TestQuorumChange`,
+    `TestQuorumRehearsal` and `TestQuorumExpiry`: `request … is not open`.
+- **"feat(authority): a guardian signs quorum requests it can read" (cf55a96).**
+  - Built: `Guardian.SignQuorum` (`src/p2p/authority/guardian.go:89`). It parses the
+    payload, refuses another network, an expiry already past or more than `MaxQuorumAge`
+    plus `WallSkew` away, and a set or labels the log would refuse, then signs the payload
+    it encodes itself.
+  - Before: `src/p2p/authority/guardian_test.go:196:16: g.SignQuorum undefined`. The test
+    also refuses a SHA-256 digest of a valid payload and a certificate body.
+- **"feat(identity): guardian sets, rehearsals and quorum signatures" (3a109ce).**
+  - Built: `src/identity/guardians.go`:
+    - `ListGuardians` (`:27`) reads the snapshot and shows an expired request as
+      `STATE_EXPIRED`;
+    - `SetGuardians` (`:54`) checks each key is Ed25519 and 32 bytes, each label with
+      `p2p.Text`, and the set with `CheckGuardians`, all `InvalidArgument`, then writes
+      `KindGuardians`;
+    - `StartRecoveryRehearsal` (`:91`) generates a fresh Ed25519 key, drops its private
+      half and writes `KindRehearsal` with k 1;
+    - `SignQuorumRequest` (`:111`) checks the id, the fingerprint and the signature's
+      length, and writes `KindQuorumSign`. The answer is `STATE_DONE` when the request
+      left the log with that write.
+    - A refusal from the apply is a `p2p.QuorumError`. `Service.write` maps it to
+      `FailedPrecondition` with the log's reason (`src/identity/invites.go:72`).
+    - `ListGuardians` joined `adminRead` (`src/identity/authorize.go:111`).
+      `SignQuorumRequest` is open to any signed-in session (`:79`); without a session it
+      is `Unauthenticated`.
+    - The audit names the new kinds `guardians.propose`, `rehearsal.start` (target: the
+      request id) and `quorum.sign` (target: the request it signs)
+      (`src/identity/audit.go:155`).
+  - Before: `guardians_test.go:80: got <nil>, want PermissionDenied` (a member reading
+    `ListGuardians`); `guardians_test.go:116: no guardians: rpc error: code = Unimplemented
+    desc = method SetGuardians not implemented, want InvalidArgument`, and the same for the
+    other 11 refused sets.
+
+`TestGuardianQuorum` runs the whole round through the RPCs: list the founding set, parse
+the payload, a first signature from a member's session (`STATE_OPEN`), a second signature
+from the same guardian and one from a stranger (`FailedPrecondition`), six malformed calls
+(`InvalidArgument`), a rehearsal to k (`STATE_DONE`, `last_rehearsal_at` set, nothing else
+changed), a change that applies and voids a second one, an expired request
+(`STATE_EXPIRED`, its signature refused), and the audit's counts and actors.
+
+**Decided, and why:**
+- **k is a strict majority: n/2 < k ≤ n.** The brief asked 1 ≤ k ≤ n. Any two quorums
+  then share a guardian, so two changes, or two certificates of one epoch, cannot both be
+  signed by honest guardians who each sign once. It is the genesis rule, now checked in one
+  place for every set.
+- **n is at most 32.** A certificate's signer bitmap is 32 bits (`src/p2p/epoch.go:30`),
+  and 32 keys plus their labels fit one 1024-byte log field.
+- **A label is at most 31 bytes of `p2p.Text`,** so 32 labels and their separators fit one
+  field.
+- **A request expires at most 7 days after its entry's time.** That is long enough for
+  guardians who keep their keys offline, and short enough that a set which has moved on
+  does not sign a forgotten request months later. Expiry is checked against the entry's
+  time, never a node's clock, so every replica decides alike.
+- **At most 8 unexpired requests are open.** The snapshot stays bounded and applying a
+  signature stays a short scan.
+- **A change voids every open request,** rehearsals included. Each was signed for the old
+  set; none may apply under the new one.
+- **The payload carries the labels.** A guardian sees and signs the names it is asked to
+  install, so labels cannot be swapped under its signature.
+- **Domain separation:** the id is the hash of the opening entry, so a signature counts for
+  one request only; the payload names the network; and the tags `ahto-grd` and `ahto-reh`
+  differ from a certificate's `ahto-epc` and from a log entry's signing context.
+- **A guardian signs no lock.** A certificate signature takes a durable lock per epoch
+  because two certificates of one epoch would split the network. A quorum signature does
+  not: the log orders the requests, one signature per guardian and request counts, and the
+  first change to reach k voids the rest.
+- **`SignQuorumRequest` is open to any signed-in session.** The signature is the authority:
+  a guardian need not be a member or hold any role. A stale session must reauthenticate, as
+  on every call.
+- **A rehearsal's key is generated and dropped,** with k 1 and no labels, so a passed
+  rehearsal can never install anything.
+- **A guardian's id is its fingerprint,** hex of the key tagged as the log keeps it: the
+  same as a credential's id.
+
+**Duplicates folded:**
+- the free-text check (`identity.text()`) into `p2p.Text`;
+- the guardian rule (inline in the genesis apply) into `p2p.CheckGuardians`;
+- `hasKey` into `keyIndex`, which answers the position;
+- the guardian fingerprint helper in the identity test into `guardianID`.
+
+**Duplicates left:** `testGuardians` in `src/p2p/logv2_test.go:34` and
+`src/p2p/authority/fsm_test.go:23`, and `guardian()` in `src/identity/guardians_test.go`.
+They are test helpers in three packages; sharing them would need an exported test package
+for a few lines each.
+
+**Numbers.**
+- Benchmarks, base 0c5a63a → d4b (3a109ce), run interleaved, median of 6 (`-benchmem`,
+  darwin/arm64):
+  - `BenchmarkAuthorize`: 31.56 → 31.12 ns/op (fastest 30.98 → 30.65), 0 B/op and 0
+    allocs/op;
+  - `BenchmarkSessionGet`: 11.75 → 11.65 ns/op (fastest 11.53 → 11.38), 0 B/op and 0
+    allocs/op.
+
+  Every one of the 24 runs allocated nothing. `Authorize` gained one name test for
+  `SignQuorumRequest`, after the stale check.
+- Gates on 3a109ce, run one after another: `mise run fmt:check`, `vet`, `test` (every
+  package ok, `-race -shuffle=on`), `lint` (0 issues) and `secrets` (no leaks) all pass;
+  `go test -race -count=10 ./src/identity/ ./src/p2p/...` passes (identity 19 s, p2p 75 s,
+  authority 266 s).
+
+**Left open:**
+- The certificate in force stays valid until its `not_after` after the set changes. The
+  next epoch is signed by the new set.
+- Nothing proves each new guardian holds its key. Run a rehearsal after a change: it fails
+  to reach k when they do not.
+- An admin can keep 8 requests open and so block new ones for up to 7 days. There is no
+  kind to cancel a request.
+- An expired request stays listed, as `STATE_EXPIRED`, until the next request opens.
+- There is no guardian command line: a guardian signs with `Guardian.SignQuorum`, and
+  `ahto p2p ca init` does not yet wait for a passed rehearsal as "Recovery" says.
+- `SignQuorumRequest` answers `STATE_DONE` when the request left the log with its write. A
+  concurrent change that voids the request in the same instant would also show as done.
 
 ## Risks
 
