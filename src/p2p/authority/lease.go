@@ -105,9 +105,15 @@ func (le *Lease) Serving() bool {
 
 // holds reports whether the grant g holds under the snapshot s for extra past its term.
 func (le *Lease) holds(g *grant, s *p2p.Snapshot, extra time.Duration) bool {
-	c := s.Cert()
-	return g != nil && le.clock() < g.until+extra && c.Epoch-g.epoch <= 1 && le.ly.holds(c, g.leader) && le.ly.holds(c, le.self) &&
-		(c.Epoch == 0 || time.Now().Add(p2p.WallSkew).Unix() < c.NotAfter)
+	return leaseHolds(g, s.Cert(), le.ly.boot, le.self, le.clock(), time.Now(), extra)
+}
+
+// leaseHolds is the lease rule on its own, so the model test checks the rule the node runs:
+// g holds for self under c, or the boot voters before the first certificate, at lease clock
+// now and wall time wall, for extra past its term. It allocates nothing.
+func leaseHolds(g *grant, c p2p.Cert, boot []peer.ID, self peer.ID, now time.Duration, wall time.Time, extra time.Duration) bool {
+	return g != nil && now < g.until+extra && c.Epoch-g.epoch <= 1 && named(c, boot, g.leader) && named(c, boot, self) &&
+		(c.Epoch == 0 || wall.Add(p2p.WallSkew).Unix() < c.NotAfter)
 }
 
 // LeaseState is what a node does with a call that needs the log, in the order of the

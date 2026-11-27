@@ -345,6 +345,9 @@ func TestLeaseServing(t *testing.T) {
 				st.Head != m.log.Head() || st.LastVerified.IsZero() || !st.ServeUntil.Equal(st.LeaseEnd.Add(out)) {
 				t.Fatalf("leased: serving %v, %+v", le.Serving(), st)
 			}
+			if n := testing.AllocsPerRun(1000, func() { _, _ = le.Leased(), le.Serving() }); n != 0 {
+				t.Fatalf("Leased and Serving allocate %v times a call", n)
+			}
 			m.off.Add(int64(testL + time.Second))
 			if want := minutes > 0; le.Leased() || le.Serving() != want {
 				t.Fatalf("past the term: leased %v, serving %v, want %v", le.Leased(), le.Serving(), want)

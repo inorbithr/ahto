@@ -43,11 +43,14 @@ func Listen(h host.Host, network string, log *p2p.LogV2, boot ...peer.ID) (*Laye
 func (l *Layer) voter(id peer.ID) bool { return l.holds(l.log.Snapshot().Cert(), id) }
 
 // holds reports whether id is a voter under c.
-func (l *Layer) holds(c p2p.Cert, id peer.ID) bool {
+func (l *Layer) holds(c p2p.Cert, id peer.ID) bool { return named(c, l.boot, id) }
+
+// named reports whether id is a voter under c, or one of boot before the first certificate.
+func named(c p2p.Cert, boot []peer.ID, id peer.ID) bool {
 	if c.Epoch > 0 {
 		return c.Holds(id)
 	}
-	return slices.Contains(l.boot, id)
+	return slices.Contains(boot, id)
 }
 
 // cut resets every authority stream of a peer that is no longer a voter, so a certificate
