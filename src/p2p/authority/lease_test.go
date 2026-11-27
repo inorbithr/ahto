@@ -300,6 +300,9 @@ func TestLeaseNotAfter(t *testing.T) {
 	}
 	nonce := bytes.Repeat([]byte{7}, nonceLen)
 	ans, err := l.le.answer(nonce)
+	for ; lostLead(err); ans, err = l.le.answer(nonce) { // the lead may have moved since install
+		l = follows(t, l)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

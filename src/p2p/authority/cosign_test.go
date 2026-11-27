@@ -62,9 +62,7 @@ func TestCosign(t *testing.T) {
 		t.Fatal(err)
 	}
 	propose(t, l, nodeKey(t, l), c)
-	if e := l.log.Snapshot().Cert().Epoch; e != 2 {
-		t.Fatalf("epoch %d after the renewal, want 2", e)
-	}
+	installed(t, 2, 5*time.Second, l) // propose returns once a voter holds it, not l
 
 	// The same client code on a node outside the voter set: the guardian resets the stream.
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
