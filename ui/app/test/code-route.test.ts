@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { formatCode, isCommitId, monthHref,
-  withMonth, monthOf, parentsOf, parseCode, queryOf, withQuery, parseLines, pickLines, repoLinkOf, shortRef, switchRepoHref, type CodeRoute } from "../src/code-route.ts";
+  withMonth, monthOf, parentsOf, parseCode, queryOf, withQuery, parseLines, pickLines, repoLinkOf, repoPathOf, shortRef, switchRepoHref, type CodeRoute } from "../src/code-route.ts";
 
 const REPO = "github.com/golang/example";
 const R = "github.com%2Fgolang%2Fexample";
@@ -153,4 +153,13 @@ test("switchRepoHref: picking another repository keeps the lens and its tab, dro
   assert.equal(switchRepoHref(`#/code/${R}/overview/main/src?month=2024-03`, "github.com/o/other"), `#/code/${O}`);
   assert.equal(switchRepoHref(`#/code/${R}`, "github.com/o/other"), `#/code/${O}`);
   assert.equal(switchRepoHref("#/home", "github.com/o/other"), `#/code/${O}`);
+});
+
+test("repoPathOf: where a relative href sits in the repository, a folder marked", () => {
+  assert.deepEqual(repoPathOf("doc/README.md", "./gopher.png"), { path: "doc/gopher.png", dir: false, frag: "" });
+  assert.deepEqual(repoPathOf("doc/README.md", "/LICENSE#L3"), { path: "LICENSE", dir: false, frag: "L3" });
+  assert.deepEqual(repoPathOf("doc/README.md", "../"), { path: "", dir: true, frag: "" });
+  assert.equal(repoPathOf("README.md", "../x"), null);
+  assert.equal(repoPathOf("README.md", "https://golang.org/a.jpg"), null);
+  assert.equal(repoPathOf("README.md", "//host/a.png"), null);
 });

@@ -79,6 +79,7 @@ import {
   getFile,
   getTree,
   historyBetween,
+  landedMs,
   listHistory,
   listRepositories,
   sortEntries,
@@ -911,17 +912,35 @@ function TreePanel({
     route.view === "blob" || route.view === "tree" || route.view === "commits"
       ? route.path
       : folderOf(route);
+  // The repository itself is the tree's first row, so the whole project is one click away from any folder
+  // or file (owner, 2026-11-27: "i cannot by any means go back to all and whole overview").
+  const atRoot = current === "";
   return (
-    <FolderNode
-      here={here}
-      dir=""
-      depth={0}
-      open={open}
-      toggle={toggle}
-      folderHref={folderHref}
-      current={current}
-      canvas={lens === "canvas"}
-    />
+    <>
+      <a
+        href={folderHref("")}
+        data-tree-root
+        aria-current={atRoot ? "page" : undefined}
+        title={`The whole of ${here.repo}`}
+        className={cn(
+          "flex h-7 items-center gap-1.5 pr-2 pl-2 text-[12.5px] font-medium",
+          atRoot ? "bg-accent text-foreground" : "hover:bg-accent/60",
+        )}
+      >
+        <FolderGit2 className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
+        <span className="min-w-0 truncate">{here.repo.split("/").slice(-2).join("/")}</span>
+      </a>
+      <FolderNode
+        here={here}
+        dir=""
+        depth={0}
+        open={open}
+        toggle={toggle}
+        folderHref={folderHref}
+        current={current}
+        canvas={lens === "canvas"}
+      />
+    </>
   );
 }
 
@@ -1187,7 +1206,7 @@ function FileFacts({ here, path, lines }: { here: At; path: string; lines?: Line
                   <span className="block truncate text-[13px] font-medium">{c.subject}</span>
                   <span className="text-muted-foreground block truncate text-[11.5px]">
                     {c.author}
-                    {c.authorTime ? ` · ${dayText(timestampMs(c.authorTime))}` : ""} ·{" "}
+                    {landedMs(c) ? ` · ${dayText(landedMs(c))}` : ""} ·{" "}
                     <span className="font-mono">{c.commit.slice(0, 7)}</span>
                   </span>
                 </a>

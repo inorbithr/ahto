@@ -368,6 +368,9 @@ func commitSummary(c *query.CommitSummary, hide bool, lg query.Logins) *sourcev1
 	if c.AuthorTS != nil {
 		out.AuthorTime = timestamppb.New(time.Unix(*c.AuthorTS, 0))
 	}
+	if c.CommitTS != nil {
+		out.CommitTime = timestamppb.New(time.Unix(*c.CommitTS, 0))
+	}
 	return out
 }
 

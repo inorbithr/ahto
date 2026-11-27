@@ -41,6 +41,7 @@ import {
   fileRows,
   getCommit,
   historyBetween,
+  landedMs,
   listAuthors,
   unserved,
   walkCommits,
@@ -180,7 +181,14 @@ export function Frame({
     <div className={cn("flex h-full flex-col", !fill && "overflow-auto")}>
       <div className="bg-background top-0 z-10 shrink-0 sm:sticky">
       <div className="flex min-h-10 flex-wrap items-center gap-x-2.5 gap-y-1 border-b px-5 py-2.5 text-[12.5px]">
-        <span className="text-muted-foreground">{here.repo}</span>
+        <a
+          className="text-muted-foreground hover:text-foreground"
+          data-crumb-root
+          title={`The whole of ${here.repo}`}
+          href={formatCode({ view: LENS_VIEW[lens] ?? "overview", repo: here.repo, ref: here.ref || "HEAD", path: "" })}
+        >
+          {here.repo}
+        </a>
         {parts.map((p, i) => (
           <span key={i} className="text-muted-foreground contents">
             <span>/</span>
@@ -223,7 +231,7 @@ export function Frame({
 const LENS_VIEW: Record<string, Lens> = {
   Overview: "overview",
   City: "city",
-  "Security posture": "security",
+  Security: "security",
   Query: "query",
   Canvas: "canvas",
 };
@@ -246,12 +254,13 @@ const TABS = ["Overview", "Activity", "Hot spots", "People", "Security"] as cons
 type Tab = (typeof TABS)[number];
 
 const yearOf = (ms: number) => new Date(ms).getUTCFullYear();
+const timestampMsOr = (t: Parameters<typeof timestampMs>[0] | undefined) => (t ? timestampMs(t) : 0);
 
 /** A GetCommit answer as the Overview counts it. */
 const changeOf = (c: Awaited<ReturnType<typeof getCommit>>): Change => ({
   commit: c.commit,
   author: c.author?.name || "unknown", // names only: an author's email is never shown on the site
-  time: c.author?.time ? timestampMs(c.author.time) : 0,
+  time: timestampMsOr(c.committer?.time ?? c.author?.time), // when it landed, as History dates it
   subject: c.message.split("\n")[0],
   paths: c.changes.map((x) => x.path),
 });
@@ -295,7 +304,7 @@ function useMonthChanges(here: At, month: number | null) {
     const rows: Change[] = list.map((c) => ({
       commit: c.commit,
       author: c.author || "unknown",
-      time: c.authorTime ? timestampMs(c.authorTime) : 0,
+      time: landedMs(c),
       subject: c.subject,
       paths: [],
     }));

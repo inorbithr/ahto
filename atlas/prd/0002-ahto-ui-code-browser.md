@@ -3456,6 +3456,105 @@ nothing.
 - **Pins on :8095** (the demo API, dark): pinning nodejs/node puts it first on Home.
 - **Phone.** At 390 px light, Code and Home have no sideways scroll.
 
+### Chunk 58: checks open their evidence, a way back to the root, README images, same-day minutes (2026-11-27)
+
+**Asked** (owner, 2026-11-27, each with a screenshot):
+- On the Security safety level card: "i hate that this is not clickable".
+- "i cannot by any means go back to all and whole overview of the priject after I click file or folder".
+- "can we display images like in this case Gopher image".
+- "history is sorted badly lol".
+
+**Found** (2026-11-27, Study 0022):
+- **Checks.** The five checks were plain text.
+- **No way back.**
+  - The Explorer had no row for the repository.
+  - The lens breadcrumb began at the first folder.
+  - `LENS_VIEW` was keyed "Security posture", so a Security crumb would have led to Overview.
+- **Images.** READMEs showed `[image: …]`.
+- **SVG.** The gateway's `/raw` sends SVG as `text/plain` (`served`, `src/source/raw.go`).
+- **History.**
+  - The order was already newest first, as on GitHub. Three 2018-02-12 rows in a row only looked unordered.
+  - GitHub lists d814c2be, but first-parent history does not, because of merge b83d7f72.
+
+**Decided** (RFC 0018, ADR 0011):
+- **Checks.** Each check links to the tab holding its evidence.
+- **Way back.** The Explorer and the breadcrumb start with the repository.
+- **Repository images** load from `/raw` at the commit on show.
+- **Outside images** load only on "Show image from <host>", with no referrer. There is no image proxy.
+- **SVG and the history's commit set** are the ahto session's to change. Both were passed on 2026-11-27, and there is no UI workaround.
+- **Same-day rows** show the minute.
+
+**Built**:
+- `views/security-overview.tsx`: `checkHref`; rows are `<a data-check>`. `views/security.tsx` passes `base`.
+- `views/workbench.tsx`: the `[data-tree-root]` row in `TreePanel`.
+- `views/lenses.tsx`: the `[data-crumb-root]` crumb and the `LENS_VIEW` key "Security".
+- `markdown-render.ts`: `imageHtml` placeholders (`data-repo-image` and `data-outside-image` with its button).
+- `markdown.tsx`: `draw`, `useImages`, the `shown` set and the button in `onArticleClick`.
+- `markdown.css`: `.md-img` and `.md-image-show`.
+- `code-route.ts`: `repoPathOf`.
+- `format.ts`: `whenText(at, now, clock)`.
+- `views/code-history.tsx`: `busyDays`.
+- Tests: `test/format.test.ts`, `test/markdown.test.ts` and `test/code-route.test.ts`.
+
+**Proven** (2026-11-27):
+- **Checks.** `npx tsc --noEmit -p .` is clean, and `npm test` passes 305 of 305.
+- **On :8081** (the private gateway, dark, 1280 px):
+  - The 5 check rows are links.
+  - The tree root leads to `tree/HEAD`, with `aria-current="page"`.
+  - The Security crumb leads to `security/HEAD`.
+  - ahto's README webp and png load from `/raw`, with naturalWidth 2000 and 1600.
+- **On :8095** (the demo API, dark, 390 px):
+  - The 5 check rows are links, and the crumb leads to `#/code/github.com/golang/go/security/HEAD`.
+  - The Gopher image draws after "Show image from golang.org": no referrer, 244 px wide.
+  - The history reads 2018-02-12 20:13, 20:09 and 20:05.
+  - There is no sideways scroll, and there are no page errors.
+
+### Chunk 73: history is dated by when each commit landed (2026-11-27)
+
+**Asked** (owner, 2026-11-27, with a screenshot of golang/go `commits/HEAD`): "november october november this
+is fucking confusing".
+
+**Found** (2026-11-27, Study 0022, fifth report):
+- History rows come in first-parent order, which follows the time each commit landed. The list grouped and
+  dated them by author time.
+- golang/go reviews on Gerrit, so a change keeps its author date and can land months later. For example,
+  3eee9748 was written 2026-10-27 and landed 2026-11-26.
+- `CommitSummary` carried only `author_time`, though the lake stores `committer_ts`.
+- `historyPages` stopped a date-range scan on the author time of a page's last row.
+
+**Decided** (RFC 0018):
+- Date every list by when the commit landed: the committer time, or the author time when a gateway does not
+  send one.
+- Date ranges still filter on author time.
+- Hovering a row's date shows both times when they differ.
+
+**Built**:
+- **Engine.**
+  - `commit_time = 6` on `CommitSummary`, filled from `commits.committer_ts` in ListHistory and StreamHistory.
+  - Test: `TestHistoryCommitTime`.
+- **UI.**
+  - `landedMs(c)` in `source.ts`, used by History's months, busy days and row dates, `historyPages`' stop,
+    `changesBetween`, the lake's latest changes, the Overview's "Lately", and the workbench commit header.
+  - The Overview's GetCommit fallback uses the committer time.
+  - `whenTitle(landed, written)` in `format.ts` gives the hover text.
+
+**Proven** (2026-11-27):
+- **Checks.** `npx tsc --noEmit` is clean, `npm test` passes 308 of 308, and the Go test fails before the
+  change and passes after it.
+- **On :8097** (the branch's engine on a copy of the local lake, dark):
+  - At 1280 px: golang/go History is one group, "November 2026 · 50", and the Inspector's "Lately" reads
+    Nov 27, Nov 27, Nov 27, Nov 26, Nov 26.
+  - At 390 px: the same single group, and the page is 390 px wide.
+  - No console errors.
+- **On :8081 and :8095** (older engines): no errors. They keep the split months until their engine sends
+  `commit_time`.
+
+**Landed** (2026-11-27): #28 and #30 merged into main. #29 and #31 were stacked PRs, and they merged into
+their base branches instead, because those branches were kept, so GitHub did not move them to main. One
+more PR brings both to main. It carries the same UI tree as #31's head, merged with main and with
+`descriptor.binpb` rebuilt by `buf build`. `buf generate` changed nothing else. Lesson: open stacked
+PRs against main, or land a stack as one PR.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout

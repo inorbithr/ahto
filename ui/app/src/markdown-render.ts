@@ -11,6 +11,9 @@ export type Rendered = { html: string; toc: TocEntry[]; front: [string, string][
 /** Where a relative link in the file leads: an address of the app (`#/…`), a page of this site (`/docs/…`), or
  *  null to keep only its text. */
 export type LinkTo = (href: string) => string | null;
+/** Where an image's `src` is in the repository the file belongs to (a path), or null when it is not one of its
+ *  files. */
+export type ImageAt = (src: string) => string | null;
 
 // ── Renderer ────────────────────────────────────────────────────────────────
 
@@ -85,6 +88,31 @@ type Ref = { href: string; title: string };
 let refs = new Map<string, Ref>();
 /** The languages the current render coloured code in, set by `renderMarkdown` like `refs`. */
 let used = new Set<Lang>();
+/** Where the current file's images sit in its repository, set by `renderMarkdown` like `refs`. */
+let images: ImageAt | undefined;
+
+/** The image files a browser draws, by name, as the file view shows them (code-file.tsx `IMAGE`). */
+const IMAGE_FILE = /\.(png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i;
+
+/** An image as a placeholder the page fills (markdown.tsx `useImages`); the render itself fetches nothing.
+ *  A file of the repository is marked `data-repo-image` (drawn from the gateway's own /raw); an http(s) one is
+ *  marked `data-outside-image` with a button, and is drawn only when that is pressed; anything else is its
+ *  description. `w` and `h` are an `<img>`'s width and height, in pixels. */
+function imageHtml(src: string, alt: string, w = "", h = ""): string {
+  const text = esc(alt ? `[image: ${alt}]` : "[image]");
+  const size = `${/^\d{1,4}$/.test(w) ? ` data-w="${w}"` : ""}${/^\d{1,4}$/.test(h) ? ` data-h="${h}"` : ""}`;
+  const at = src && images ? images(src) : null;
+  if (at && IMAGE_FILE.test(at)) return `<span class="md-image" data-repo-image="${esc(at)}" data-alt="${esc(alt)}"${size}>${text}</span>`;
+  const url = /^https?:\/\//i.test(src) ? src : /^\/\/[^/\s]/.test(src) ? `https:${src}` : null;
+  let host = "";
+  try {
+    host = url ? new URL(url).host : "";
+  } catch {
+    host = "";
+  }
+  if (!url || !host) return `<span class="md-image">${text}</span>`;
+  return `<span class="md-image" data-outside-image="${esc(url)}" data-alt="${esc(alt)}"${size}>${text} <button type="button" class="md-image-show" data-show-image title="${esc(`Load ${url}`)}">Show image from ${esc(host)}</button></span>`;
+}
 
 const outward = (href: string, attrs = "") => `<a href="${esc(href)}"${attrs} target="_blank" data-external="1" rel="noopener noreferrer nofollow">`;
 const external = (href: string, inner: string) => `${outward(href)}${inner}</a>`;
@@ -181,8 +209,9 @@ class Raw {
       return [preBlock(m[3], s.slice(next, start)), end];
     }
     if (name === "img") {
-      const alt = close ? "" : (attrsOf(m[3]).get("alt") ?? "").trim();
-      return [close ? "" : `<span class="md-image">${esc(alt ? `[image: ${alt}]` : "[image]")}</span>`, next];
+      if (close) return ["", next];
+      const a = attrsOf(m[3]);
+      return [imageHtml((a.get("src") ?? "").trim(), (a.get("alt") ?? "").trim(), a.get("width")?.trim(), a.get("height")?.trim()), next];
     }
     if (UNWRAPPED.has(name) || (name === "a" && this.inLink)) return ["", next];
     if (!ALLOWED.has(name)) return [esc(tag), next];
@@ -252,14 +281,16 @@ function inline(s: string, link: LinkTo | undefined, inLink = false): string {
   const raw = new Raw(link, inLink);
   // A regex per call: the recursion below would reset a shared one's position.
   const re = new RegExp(INLINE.source, "g");
-  // A badge, [![alt](image)](href), reads as a link named by the image's description (images are never fetched).
+  // A badge, [![alt](image)](href), reads as a link named by the image's description: badges are drawn by
+  // outside services, and a row of "Show image" buttons would only be noise.
   s = s.replace(/\[!\[([^\]]*)\]\([^)]*\)\]\(/g, (_, alt: string) => `[${alt || "image"}](`);
   for (let m = re.exec(s); m; m = re.exec(s)) {
+    const before = last;
     out += esc(s.slice(last, m.index));
     last = m.index + m[0].length;
     // A code span may run over a line break; the break reads as a space (CommonMark 6.1).
     if (m[1]) out += `<code>${esc(m[2].replace(/\n/g, " ").replace(/^ (.*) $/, "$1"))}</code>`;
-    else if (m[3] !== undefined) out += `<span class="md-image">${esc(m[3] ? `[image: ${m[3]}]` : "[image]")}</span>`;
+    else if (m[3] !== undefined) out += imageHtml(/^!\[[^\]]*\]\(\s*<?([^\s)>]*)/.exec(m[0])?.[1] ?? "", m[3]);
     else if (m[4] !== undefined) out += linkHtml(m[5], inline(m[4], link, true), m[6] ? ` title="${esc(m[6])}"` : "", inLink ? undefined : link);
     else if (m[7] !== undefined || m[8] !== undefined) out += `<strong>${inline(m[7] ?? m[8], link, inLink)}</strong>`;
     else if (m[9] !== undefined) out += `<del>${inline(m[9], link, inLink)}</del>`;
@@ -271,7 +302,9 @@ function inline(s: string, link: LinkTo | undefined, inLink = false): string {
       // A reference to a definition the file holds; anything else ([x], [ ], a bracket in prose, an image's
       // `![alt][ref]`, a link inside a link) is its text, read on from just after the "[".
       const ref = refs.get(refLabel(m[18] || m[17]));
-      if (s[m.index - 1] === "!") out += esc(m[0]); // images are never fetched; its text, whole
+      // `![alt][ref]`: an image whose address is a definition; its "!" went out as text just before.
+      if (s[m.index - 1] === "!" && before < m.index && ref && !inLink) out = out.slice(0, -1) + imageHtml(ref.href, m[17]);
+      else if (s[m.index - 1] === "!") out += esc(m[0]);
       else if (ref && !inLink) out += linkHtml(ref.href, inline(m[17], link, true), ref.title ? ` title="${esc(ref.title)}"` : "", link);
       else {
         out += "[";
@@ -550,18 +583,19 @@ const fence = (info: string, text: string) => {
 
 /** A Markdown file as safe HTML, its contents and its front matter. See the module comment for the rules.
  *  `breaks` keeps each line break inside a paragraph, as GitHub shows comments and advisories. */
-export function renderMarkdown(text: string, link?: LinkTo, opts: { breaks?: boolean } = {}): Rendered {
+export function renderMarkdown(text: string, link?: LinkTo, opts: { breaks?: boolean; images?: ImageAt } = {}): Rendered {
   const { front, body, lines } = frontOf(text);
   const c: Ctx = { toc: [], seen: new Map(), line0: lines, link, breaks: opts.breaks };
   const [rest, defs] = definitionsOf(body.split("\n"));
-  const [outer, outerUsed] = [refs, used];
+  const [outer, outerUsed, outerImages] = [refs, used, images];
   refs = defs;
   used = new Set();
+  images = opts.images;
   try {
     const html = blocks(rest, c).join("\n");
     return { html, toc: c.toc, front, langs: [...used] };
   } finally {
-    [refs, used] = [outer, outerUsed];
+    [refs, used, images] = [outer, outerUsed, outerImages];
   }
 }
 

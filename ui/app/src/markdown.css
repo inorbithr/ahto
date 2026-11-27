@@ -136,6 +136,23 @@
 .md-prose hr { margin: 1.6em 0; border: 0; border-top: 1px solid var(--border); }
 
 .md-prose .md-image { color: var(--muted-foreground); font-style: italic; }
+/* A drawn image: never wider than the text, its own height kept in proportion (a width the file gave is a
+   most, as on GitHub). */
+.md-prose .md-img { display: inline-block; max-width: 100%; height: auto; vertical-align: middle; border-radius: 4px; }
+.md-prose .md-image-show {
+  margin-left: 0.35em;
+  padding: 0.05em 0.5em;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 0.85em;
+  font-style: normal;
+  cursor: pointer;
+}
+.md-prose .md-image-show:hover { background: var(--muted); }
+.md-prose .md-image-show:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 
 /* Code: mono on a muted panel, its language and a copy button in the head. */
 .md-prose .md-code {
