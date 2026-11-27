@@ -287,8 +287,12 @@ u8    key_type    1 ed25519, 2 P-256
 
 ### Recovery
 
-From study 0004, unchanged: `ahto p2p ca init` does not finish until a guardian set exists
-and a rehearsal has passed. 3 of 4 by default (2k − n > f). Each guardian keeps a durable
+From study 0004: recovery needs a guardian set that survives one lost guardian (k < n) and
+one compromised (2k − n > 1, so two quorums share an honest guardian), 3 of 4 at least, and
+a rehearsal that passed under that set (`p2p.RecoveryReady`). A new set clears the last
+rehearsal, which proved the old one. `ahto p2p ca init` founds the network with this node as
+the one guardian and prints what recovery still needs; `--wait` then waits at the running
+gateway until the rule holds, and `ahto p2p guardian list` shows the same recovery line. Each guardian keeps a durable
 lock per epoch and refuses a second digest; a guardian rebuilds the digest itself from the
 exact tagged bytes in the `QuorumRequest` and never signs a digest it was handed; two digests signed by one guardian are kept as
 proof. A rehearsal signs under `ahto-reh` with a throwaway successor key, which real
@@ -1838,7 +1842,8 @@ ns/op differences of either sign are within the noise):
   test ./src/... ./cli/...` passes in every package.
 
 **Left open:**
-- `ahto p2p ca init` does not yet wait for a passed rehearsal as "Recovery" says.
+- ~~`ahto p2p ca init` does not yet wait for a passed rehearsal as "Recovery" says.~~
+  Fixed in d6: `ca init --wait` and the recovery rule.
 - The guardian command line works only on the gateway's own machine (loopback sign-in).
 - No identity-level test of `certificate_superseded` yet; the authority test covers the flag.
 
@@ -2042,18 +2047,15 @@ mode flag for two callers.
   package ok, `-race -shuffle=on`), `lint` (0 issues) and `secrets` (no leaks) all pass.
 
 **Left open:**
-- **Ed25519 under COSE alg -19** (the fully specified identifier) is not accepted yet,
-  only -8.
+- ~~**Ed25519 under COSE alg -19** is not accepted yet, only -8.~~ Fixed in d6.
 - **The counter is per node,** so a clone used against two nodes is caught by neither
   until it reuses a count on one.
-- **The counter file is rewritten whole, under the service lock, on every sign-in that
-  moves it.** That is O(passkeys) per such sign-in; a synced passkey at 0 writes nothing. It is fine for an organisation's members, but it should
-  become an append-only or per-key store before it grows large.
+- ~~**The counter file is rewritten whole, under the service lock, on every sign-in that
+  moves it.**~~ Fixed in d6: an append-only log of fixed records.
 - **`tokenBinding` in the client data is ignored.** No browser sends it, and §5.8.1
   keeps the member reserved only, expecting no use in Level 3.
 - **Attestation trust and an AAGUID policy** are chunk h.
-- **`ListCredentials` is not served,** so a person cannot yet list their passkeys through
-  the API.
+- ~~**`ListCredentials` is not served.**~~ Fixed in d6.
 - **`assert` moves the counter before `VerifySignIn` checks the person and the tap.** A
   sign-in refused there still uses up its count, which is harmless because a count only
   moves forward.
@@ -2104,6 +2106,46 @@ All nine are fixed on `raft-d5`, and each fix has a test.
 credentials, passkeys, and Undelegate's well-formed check. The P-256 point check is
 `p2p.P256Key`, which `signed` reuses. `p2p.MaxPasskeyID` replaces the identity
 package's own `maxCredID`.
+
+## Built: chunk d6 (2026-11-27)
+
+The follow-ups that d4b and d5 left open, in six commits on `raft-d6`, each with its test.
+
+- **List credentials** (682e196). `ListCredentials` serves the live credentials, ordered
+  by key and paged (50 by default, 200 at most): a person's own, or for an admin anyone's or
+  the whole network's. The gateway lets only an admin name another person. The log keeps no
+  label or times for a credential, so those fields stay empty. `TestListCredentials`.
+- **Fully specified COSE algorithms** (4a795ba). Registration accepts ESP256 (-9) and
+  Ed25519 (-19) beside the polymorphic ES256 (-7) and EdDSA (-8) (RFC 9864, 2025), and still
+  refuses a key whose type does not match its algorithm. `TestPasskey` runs all four;
+  `TestPasskeyRegistrationRefused` adds a P-256 key named -19.
+- **Append-only signature counters** (d09b30e). The counters are a log of 40-byte records
+  (CRC-32C, SHA-256 of the key, count): a sign-in that moves a count appends one record and
+  syncs once, whatever the number of passkeys. The last record of a key wins, a torn tail is
+  cut on open, the file is compacted atomically once it holds more than twice the live
+  records plus 64, and the old JSON file moves in once and is removed. `TestCounters`.
+- **Several one-time codes at once** (ff6a067). The gateway holds the four newest codes, so a
+  second sign-in started before the first is redeemed no longer voids it. A right code is
+  spent; a wrong one spends every code, so guessing stays one try per issue.
+  `TestOneTimeCode`.
+- **The recovery rule** (c554582). `p2p.RecoveryReady(n, k, rehearsed)` says why a guardian
+  set cannot yet recover the network, or nil once it can (see "Recovery"); a guardian change
+  clears the recorded rehearsal. `TestRecoveryReady`, and the quorum test checks the reset.
+- **`ca init --wait` and the recovery line** (2b1e21c). `ca init` prints what recovery
+  still needs; `--wait` polls the running gateway until the rule holds. `guardian list`
+  shows `recovery: ready` or the reason, in text and JSON. Records and the wait now write to
+  the command's own writer, not the root's. `TestP2PGuardianCommands` runs the wait to
+  ready; `TestCAInitFounds` checks the printed steps and that `--wait`
+  with no node running waits quietly until it is stopped.
+- Gates on 2b1e21c, run one after another: `mise run fmt:check`, `vet`, `lint`, `secrets`
+  and `test` (every package, `-race -shuffle=on`) all pass.
+
+**Left open:**
+- **A cloned passkey used against two nodes** is still caught by neither until it reuses a
+  count on one: the counters are per node, by design, since moving them through the log
+  would put every sign-in on the Raft path.
+- The counter log and the authority's framed log are two append-only formats; folding the
+  counters onto the framed log is a candidate for unification.
 
 ## Risks
 
