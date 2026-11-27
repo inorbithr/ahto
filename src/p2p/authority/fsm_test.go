@@ -30,10 +30,15 @@ func testGuardians(n int) ([]ed25519.PrivateKey, []byte) {
 	return keys, pub
 }
 
-// genesis is the genesis of a test network whose CA key is caKey, naming the guardian keys
-// back to back, k of them to sign.
-func genesis(caKey, keys []byte, k uint64) p2p.Draft {
-	return p2p.Draft{Kind: p2p.KindGenesis, Arg: k, F: [][]byte{caKey, keys}}
+// founded is a log holding only a genesis by ca naming the guardian keys, k of them to
+// sign, written by Found as a network's founding is.
+func founded(tb testing.TB, ca ed25519.PrivateKey, keys []byte, k uint64) *p2p.LogV2 {
+	tb.Helper()
+	l := p2p.NewLogV2("acme", nil, methods)
+	if err := Found(l, Founding{CA: ca, Guardians: keys, K: k}); err != nil {
+		tb.Fatal(err)
+	}
+	return l
 }
 
 // cert is a certificate of epoch, lasting until notAfter, whose group is ms, signed by
@@ -81,13 +86,11 @@ func framesOf(t testing.TB, keys []byte, k uint64, extra ...p2p.Draft) ([][]byte
 	if err != nil {
 		t.Fatal(err)
 	}
-	caKey, _ := p2p.KeyV2(ca)
 	_, pub, _ := crypto.GenerateEd25519Key(rand.Reader)
 	id, _ := peer.IDFromPublicKey(pub)
-	src := p2p.NewLogV2("acme", nil, methods)
-	var out [][]byte
+	src := founded(t, ca, keys, k)
+	out := src.Since(0)
 	for _, d := range append([]p2p.Draft{
-		genesis(caKey, keys, k),
 		{Kind: p2p.KindPerson, F: [][]byte{[]byte("ana"), []byte("person")}},
 		{Kind: p2p.KindAdmit, F: [][]byte{[]byte(id), []byte("node"), []byte("ana")}},
 		{Kind: p2p.KindGrant, Arg: 1, F: [][]byte{[]byte("ana"), nil}},

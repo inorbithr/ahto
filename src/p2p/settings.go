@@ -212,6 +212,12 @@ func (s Settings) AuthorityDir(n Network) string {
 	return s.file(f)
 }
 
+// GenesisPath is the founding log `ahto p2p ca init` writes for an authority member, the
+// entries its group starts with (RFC 0014): genesis in AuthorityDir.
+func (s Settings) GenesisPath(n Network) string {
+	return filepath.Join(s.AuthorityDir(n), "genesis")
+}
+
 // PSKPath is the network's psk_file in Dir unless absolute, or "" when it has none.
 func (s Settings) PSKPath(n Network) string {
 	if n.PSKFile == "" {

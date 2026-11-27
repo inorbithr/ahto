@@ -106,6 +106,37 @@ func TestCertNext(t *testing.T) {
 	}
 }
 
+// Renewal is Next(0) while the certificate holds; once it lapsed, the next whole lifetime
+// past its end still ahead of now, the same bytes for any now within one lifetime.
+func TestCertRenewal(t *testing.T) {
+	g, gpub := testGuardians(1)
+	c, err := VerifyCert(cosign(testBody(t, "acme", 1, 100, groupKey(1)), g, 0), "acme", gpub, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := int64(EpochLifetime / time.Second)
+	next, _ := c.Next(0)
+	for now, end := range map[int64]int64{
+		50:            100 + day,
+		100 + day - 1: 100 + day,
+		100 + day:     100 + 2*day,
+		100 + day + 1: 100 + 2*day,
+		100 + 5*day:   100 + 6*day,
+	} {
+		b, err := c.Renewal(now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, _, err := ParseCert(b)
+		if err != nil || n.Epoch != 2 || n.NotAfter != end || !bytes.Equal(n.Keys, c.Keys) {
+			t.Fatalf("renewal at %d: %+v %v, want not_after %d", now, n, err, end)
+		}
+		if end == 100+day && !bytes.Equal(b, next) {
+			t.Fatalf("renewal at %d is not Next(0)", now)
+		}
+	}
+}
+
 func TestCertHolds(t *testing.T) {
 	g, gpub := testGuardians(1)
 	c, err := VerifyCert(cosign(testBody(t, "acme", 1, 100, groupKey(1), groupKey(2)), g, 0), "acme", gpub, 1)

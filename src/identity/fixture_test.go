@@ -50,10 +50,9 @@ func newFixture(t testing.TB) *fixture {
 		k := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{byte(i + 1)}, ed25519.SeedSize))
 		gpub = append(gpub, k.Public().(ed25519.PublicKey)...)
 	}
-	caKey, _ := p2p.KeyV2(ca)
-	adminKey, _ := p2p.KeyV2(admin)
-	f.add(t, ca, p2p.Draft{Kind: p2p.KindGenesis, Arg: 3, F: [][]byte{caKey, gpub}})
-	f.add(t, ca, p2p.Draft{Kind: p2p.KindDelegate, F: [][]byte{adminKey}})
+	if err := authority.Found(f.log, authority.Founding{CA: ca, Guardians: gpub, K: 3, Admin: admin, Time: f.clock}); err != nil {
+		t.Fatal(err)
+	}
 	f.dir = t.TempDir()
 	f.boot(t)
 	return f

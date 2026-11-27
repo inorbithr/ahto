@@ -473,6 +473,17 @@ func (l *LogV2) HeadAt(n uint64) (h [32]byte, ok bool) {
 	return h, true
 }
 
+// Since is the entries from index n on, nil when there are none. The entries are the
+// log's; the caller must not change them.
+func (l *LogV2) Since(n uint64) [][]byte {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if n >= uint64(len(l.raws)) {
+		return nil
+	}
+	return slices.Clone(l.raws[n:])
+}
+
 // Append adds raw when it is the next entry and checks, with the contract of Log.Append:
 // false and no error for one already held, ErrFork for a different signed one at a held
 // index, ErrGap past the next index, ErrBadEntry for one that fails a check. The log keeps

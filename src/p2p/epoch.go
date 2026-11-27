@@ -132,6 +132,19 @@ func (c Cert) Next(t time.Duration) ([]byte, error) {
 	return NewCert(string(c.Network), c.Epoch+1, c.NotAfter+int64(t/time.Second), c.Keys)
 }
 
+// Renewal is the body of c's renewal at now, unix seconds: Next(0), or for a certificate
+// that lapsed, the next whole EpochLifetime past c's end that is still ahead of now, so a
+// group that was down past its not_after renews with its own keys. It is the same bytes
+// for a retry within one EpochLifetime, so a guardian that locked them signs again.
+func (c Cert) Renewal(now int64) ([]byte, error) {
+	step := int64(EpochLifetime / time.Second)
+	end := c.NotAfter + step
+	if end <= now {
+		end += ((now-end)/step + 1) * step
+	}
+	return NewCert(string(c.Network), c.Epoch+1, end, c.Keys)
+}
+
 // SignedCert is body behind its signer bitmap and signatures; sigs[i] is guardian i's, nil
 // for one that did not sign.
 func SignedCert(body []byte, sigs [][]byte) []byte {

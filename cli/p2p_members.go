@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -14,10 +15,13 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
 	ucli "github.com/urfave/cli/v3"
 
+	"github.com/0x19/ahto/src/identity"
 	"github.com/0x19/ahto/src/p2p"
+	"github.com/0x19/ahto/src/p2p/authority"
 )
 
 // The membership commands (atlas/rfc/0008, chunk 2). The CA key stays on the admin's
@@ -107,7 +111,8 @@ func p2pPSKCommand(network ucli.Flag) *ucli.Command {
 	}
 }
 
-// p2pCAInit makes the CA key and the genesis entry. Run again it changes nothing and
+// p2pCAInit makes the CA key and the genesis entry, and for an authority member the founding
+// log its group starts from (foundNetwork). Run again it changes nothing and
 // prints the same.
 func p2pCAInit(ctx context.Context, cmd *ucli.Command) error {
 	s, n, err := p2pNetwork(ctx, cmd)
@@ -142,12 +147,19 @@ func p2pCAInit(ctx context.Context, cmd *ucli.Command) error {
 	case l.CA() != ca:
 		return fmt.Errorf("p2p: the log at %s already starts with another CA, %s", logPath, l.CA())
 	}
+	founded := ""
+	if n.Authority.Member {
+		if err := foundNetwork(s, n, key, l); err != nil {
+			return err
+		}
+		founded = "genesis: " + s.GenesisPath(n) + " (the authority group starts from it)\n"
+	}
 	_, err = fmt.Fprintf(cmd.Root().Writer, `network: %s
 ca: %s
 fingerprint: %s
 ca key: %s (keep it on this machine, or offline; it signs every member)
 log: %s
-
+%s
 Put the ca line in every node's config to let in the members of this log:
   p2p:
     networks:
@@ -155,8 +167,61 @@ Put the ca line in every node's config to let in the members of this log:
         ca: %s
 
 Then: ahto p2p admit <peer id> --name <label>, and ahto p2p publish.
-`, n.ID, ca, l.Fingerprint(), keyPath, logPath, n.ID, ca)
+`, n.ID, ca, l.Fingerprint(), keyPath, logPath, founded, n.ID, ca)
 	return err
+}
+
+// foundNetwork writes the founding log of n, an authority member, once (RFC 0014): the CA's
+// genesis with this node as its one guardian, the node key delegated as admin, the v1 log's
+// live members as workloads, the owner, a person whose credential is the node key and who
+// holds the admin role, the personal session policy, and the first certificate for the
+// authority voters. A founding already there is kept as it is; one by another CA is refused.
+func foundNetwork(s p2p.Settings, n p2p.Network, ca crypto.PrivKey, v1 *p2p.Log) error {
+	path := s.GenesisPath(n)
+	caKey, err := p2p.Ed25519(ca)
+	if err != nil {
+		return err
+	}
+	f, err := p2p.LoadLogV2(path, n.ID, append([]byte{p2p.KeyEd25519}, caKey[ed25519.SeedSize:]...), nil)
+	if err != nil || f.Len() > 0 {
+		return err
+	}
+	nk, self, err := p2p.LoadKey(s.KeyPath(n), true)
+	if err != nil {
+		return err
+	}
+	node, err := p2p.Ed25519(nk)
+	if err != nil {
+		return err
+	}
+	boot, err := authorityVoters(n, self)
+	if err != nil {
+		return err
+	}
+	voters, err := groupKeys(boot)
+	if err != nil {
+		return err
+	}
+	cred, err := p2p.KeyV2(node)
+	if err != nil {
+		return err
+	}
+	guardian, root, err := openGuardian(s, n, node)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	err = authority.Found(f, authority.Founding{
+		CA: caKey, Guardians: node[ed25519.SeedSize:], K: 1,
+		Admin: node, Workloads: v1.Members(),
+		Person: "owner", Credential: cred, Roles: identity.RoleAdmin,
+		Profile:  p2p.ProfilePersonal,
+		Guardian: guardian, Voters: voters,
+	})
+	if err != nil {
+		return err
+	}
+	return f.Save(path)
 }
 
 // p2pSign signs e for the peer in the first argument into the local log.

@@ -20,7 +20,7 @@ import (
 //	answer   u8 status | [64] Ed25519 signature when the status is 0
 //
 // A guardian answers only the group's current voters and resets every other stream, and over
-// this protocol signs only the renewal of the certificate its node has installed, Next(0):
+// this protocol signs only the renewal of the certificate its node has installed, Cert.Renewal:
 // one voter alone cannot get a certificate for another group or another not_after signed.
 // A group change is signed by each guardian's owner through Guardian.Sign.
 const (
@@ -81,10 +81,11 @@ func (g *Guardian) Serve(ly *Layer) func() {
 // renew is the guardian's signature of body when body is the renewal of the certificate ly's
 // node has installed, ErrRenewal for any other body.
 func (g *Guardian) renew(ly *Layer, body []byte) ([]byte, error) {
-	if want, err := ly.log.Snapshot().Cert().Next(0); err != nil || !bytes.Equal(body, want) {
+	now := time.Now()
+	if want, err := ly.log.Snapshot().Cert().Renewal(now.Unix()); err != nil || !bytes.Equal(body, want) {
 		return nil, ErrRenewal
 	}
-	return g.Sign(body, time.Now())
+	return g.Sign(body, now)
 }
 
 // cosignBody is the certificate body of a co-sign request, a slice of it. It allocates

@@ -2,14 +2,20 @@ package cli
 
 import (
 	"bytes"
+	"crypto/rand"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	lcrypto "github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/libp2p/go-libp2p/core/peer"
+
+	"github.com/0x19/ahto/src/identity"
 	"github.com/0x19/ahto/src/p2p"
 )
 
@@ -157,5 +163,71 @@ func TestParseExpires(t *testing.T) {
 		if _, err := parseExpires(in, now); err == nil {
 			t.Errorf("parseExpires(%q) took it", in)
 		}
+	}
+}
+
+// `ca init` on an authority member founds the network once (RFC 0014): a member the v1 log
+// admitted before it is a workload of the founding log, the node key is the owner's
+// credential with the admin role, the first certificate is epoch 1, and a second run
+// changes no byte.
+func TestCAInitFounds(t *testing.T) {
+	p2pEnv(t)
+	dir := t.TempDir()
+	keys := filepath.Join(dir, "keys")
+	cfgPath := filepath.Join(dir, "ahto.yaml")
+	cfg := "p2p:\n  dir: %s\n  networks:\n    - id: acme\n%s"
+	writeConfig(t, cfgPath, fmt.Sprintf(cfg, keys, ""))
+	ahto := func(args ...string) (string, error) {
+		var out, errOut bytes.Buffer
+		cmd := New("test")
+		cmd.Writer, cmd.ErrWriter = &out, &errOut
+		err := cmd.Run(t.Context(), append([]string{"ahto", "--config", cfgPath, "--log-level", "error", "p2p"}, args...))
+		return out.String(), err
+	}
+	if _, err := ahto("ca", "init"); err != nil {
+		t.Fatal(err)
+	}
+	_, pub, _ := lcrypto.GenerateEd25519Key(rand.Reader)
+	build, _ := peer.IDFromPublicKey(pub)
+	if _, err := ahto("admit", build.String(), "--name", "build-1", "--role", "relay"); err != nil {
+		t.Fatal(err)
+	}
+
+	writeConfig(t, cfgPath, fmt.Sprintf(cfg, keys, "      authority: {member: true}\n"))
+	out, err := ahto("ca", "init")
+	m := regexp.MustCompile(`(?m)^genesis: (\S+) `).FindStringSubmatch(out)
+	if err != nil || m == nil {
+		t.Fatalf("ca init on an authority member: %q %v", out, err)
+	}
+	first, err := os.ReadFile(m[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := ahto("ca", "init"); err != nil || again != out {
+		t.Errorf("a second ca init printed something else: %q %v", again, err)
+	}
+	if b, err := os.ReadFile(m[1]); err != nil || !bytes.Equal(b, first) {
+		t.Errorf("a second ca init changed the founding log: %v", err)
+	}
+
+	l, err := p2p.LoadLogV2(m[1], "acme", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := l.Snapshot()
+	if g, ok := snap.Lookup(build); !ok || !g.Live || g.Person != string(build) || g.Transport != 1<<slices.Index(p2p.Roles, p2p.RoleRelay) {
+		t.Errorf("the v1 member as a workload: %+v %t", g, ok)
+	}
+	nk, self, err := p2p.LoadKey(filepath.Join(keys, "acme.key"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, _ := p2p.Ed25519(nk)
+	cred, _ := p2p.KeyV2(node)
+	if g, ok := snap.Credential(cred); !ok || !g.Live || g.Person != "owner" || g.Roles&identity.RoleAdmin == 0 {
+		t.Errorf("the node key as the owner's admin credential: %+v %t", g, ok)
+	}
+	if c := snap.Cert(); c.Epoch != 1 || !c.Holds(self) || snap.Profile() != p2p.ProfilePersonal {
+		t.Errorf("the first certificate %d and profile %q", c.Epoch, snap.Profile())
 	}
 }

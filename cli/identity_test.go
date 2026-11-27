@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto"
-	"crypto/ecdsa"
 	"crypto/ed25519"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -35,8 +33,10 @@ const remoteOrigin = "https://ahto.example"
 // serveIdentity runs the command line with the node and the gateway built as `ahto serve`
 // builds them, from a config with p2p on, this node an authority member and
 // protocol.allow_remote as given, and hands the run's context, the member and the
-// gateway's router to check once the group has elected itself.
-func serveIdentity(t *testing.T, allowRemote bool, check func(ctx context.Context, m *member, h http.Handler)) {
+// gateway's router to check once the group has elected itself. With found, `ahto p2p ca
+// init` founds the network first, as a person sets up a fresh node, and check runs once
+// the founding is committed and the lease holds.
+func serveIdentity(t *testing.T, allowRemote, found bool, check func(ctx context.Context, m *member, h http.Handler)) {
 	t.Helper()
 	p2pEnv(t)
 	dir := t.TempDir()
@@ -55,6 +55,13 @@ p2p:
     - id: acme
       authority: {member: true}
 `, allowRemote, filepath.Join(dir, "p2p")))
+	if found {
+		init := New("test")
+		init.Writer, init.ErrWriter = &bytes.Buffer{}, &bytes.Buffer{}
+		if err := init.Run(t.Context(), []string{"ahto", "--config", cfgPath, "--log-level", "error", "p2p", "ca", "init"}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	o := Options{EnvPrefix: EnvPrefix}
 	cmd := &ucli.Command{
 		Name: "ahto", Flags: append(Flags(o), &ucli.StringFlag{Name: "listen"}), Before: Before[Settings](o),
@@ -74,6 +81,12 @@ p2p:
 			}
 			defer closeAll()
 			waitFor(t, m, "the group of one elected no leader", func() bool { return m.group.State() == raft.Leader })
+			if found {
+				waitFor(t, m, "the founding did not commit", func() bool { // its last entry is the first certificate
+					return m.log.Snapshot().Cert().Epoch == 1 &&
+						m.svc.AuthorityStatus().GetLeaseState() == identityv1.GetAuthorityStatusResponse_LEASE_STATE_OK
+				})
+			}
 			check(ctx, m, g.Router())
 			return nil
 		},
@@ -92,35 +105,6 @@ func waitFor(t *testing.T, m *member, what string, ok func() bool) {
 			t.Fatalf("%s: %v %v", what, m.group.State(), m.svc.AuthorityStatus())
 		}
 	}
-}
-
-// seed writes a network's first entries through the group, as the fixture of
-// src/identity writes them: genesis, an admin, and a member person with the one device
-// key given. It returns the admin's key, the credential's entry hash, and add.
-func seed(t *testing.T, m *member, person string, key []byte) (admin crypto.Signer, cred [32]byte, add func(crypto.Signer, p2p.Draft)) {
-	t.Helper()
-	_, ca, _ := ed25519.GenerateKey(rand.Reader)
-	admin, _ = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	var gpub []byte
-	for range 4 {
-		pub, _, _ := ed25519.GenerateKey(rand.Reader)
-		gpub = append(gpub, pub...)
-	}
-	caKey, _ := p2p.KeyV2(ca)
-	adminKey, _ := p2p.KeyV2(admin)
-	add = func(k crypto.Signer, d p2p.Draft) {
-		t.Helper()
-		if err := m.group.Add(k, d, 5*time.Second); err != nil {
-			t.Fatalf("kind %d: %v", d.Kind, err)
-		}
-	}
-	add(ca, p2p.Draft{Kind: p2p.KindGenesis, Arg: 3, F: [][]byte{caKey, gpub}})
-	add(ca, p2p.Draft{Kind: p2p.KindDelegate, F: [][]byte{adminKey}})
-	add(admin, p2p.Draft{Kind: p2p.KindPerson, F: [][]byte{[]byte(person), []byte(person)}})
-	add(admin, p2p.Draft{Kind: p2p.KindCredential, F: [][]byte{[]byte(person), key}})
-	cred = m.log.Head()
-	add(admin, p2p.Draft{Kind: p2p.KindGrant, Arg: uint64(identity.RoleMember), F: [][]byte{[]byte(person), nil}})
-	return admin, cred, add
 }
 
 // remote is one request from another machine, carrying the session cookie if any.
@@ -174,22 +158,30 @@ func decode(t *testing.T, r reply, out proto.Message) {
 // lets a signed-in one through, and refuses it on the next call once its credential is
 // revoked in the log the group commits.
 func TestServeSignIn(t *testing.T) {
-	serveIdentity(t, true, func(_ context.Context, m *member, h http.Handler) {
+	// No identity yet: the network has no genesis, and the gateway answers nobody.
+	serveIdentity(t, true, false, func(_ context.Context, _ *member, h http.Handler) {
+		if code := remote(t, h, http.MethodGet, "/v1/base/info", "", "").code; code == http.StatusOK {
+			t.Errorf("a remote call on a network with no genesis: %d", code)
+		}
+	})
+	serveIdentity(t, true, true, func(_ context.Context, m *member, h http.Handler) {
 		info := func(cookie string) int {
 			t.Helper()
 			return remote(t, h, http.MethodGet, "/v1/base/info", "", cookie).code
 		}
-		// No identity yet: the network has no genesis, and the gateway answers nobody.
-		if code := info(""); code == http.StatusOK {
-			t.Errorf("a remote call on a network with no genesis: %d", code)
+		// The node's owner, the network's admin since ca init, adds p1 with one device key.
+		add := func(d p2p.Draft) {
+			t.Helper()
+			if err := m.group.Add(m.key, d, 5*time.Second); err != nil {
+				t.Fatalf("kind %d: %v", d.Kind, err)
+			}
 		}
-
 		_, dev, _ := ed25519.GenerateKey(rand.Reader)
 		key, _ := p2p.KeyV2(dev)
-		admin, cred, add := seed(t, m, "p1", key)
-		waitFor(t, m, "the lease does not hold", func() bool {
-			return m.svc.AuthorityStatus().GetLeaseState() == identityv1.GetAuthorityStatusResponse_LEASE_STATE_OK
-		})
+		add(p2p.Draft{Kind: p2p.KindPerson, F: [][]byte{[]byte("p1"), []byte("p1")}})
+		add(p2p.Draft{Kind: p2p.KindCredential, F: [][]byte{[]byte("p1"), key}})
+		cred := m.log.Head()
+		add(p2p.Draft{Kind: p2p.KindGrant, Arg: uint64(identity.RoleMember), F: [][]byte{[]byte("p1"), nil}})
 		if code := info(""); code != http.StatusUnauthorized {
 			t.Errorf("a remote call without a session: %d", code)
 		}
@@ -217,19 +209,19 @@ func TestServeSignIn(t *testing.T) {
 			t.Errorf("a signed-in remote read: %d", code)
 		}
 
-		add(admin, p2p.Draft{Kind: p2p.KindRevokeCredential, F: [][]byte{key, cred[:]}})
+		add(p2p.Draft{Kind: p2p.KindRevokeCredential, F: [][]byte{key, cred[:]}})
 		if code := info(secret); code != http.StatusUnauthorized {
 			t.Errorf("the call after the revoke: %d", code)
 		}
 	})
 }
 
-// `ahto ui` against `ahto serve` on loopback: the node's key mints a code, the code signs
-// a browser on this machine in once as the node's owner, and a gateway that allows
-// remote callers mints none.
+// A fresh node, founded by `ahto p2p ca init` and nothing else, against `ahto ui` on
+// loopback: the node's key mints a code, the code signs a browser on this machine in once
+// as the node's owner, who can then make a signed-in call, and a gateway that allows remote
+// callers mints none.
 func TestUICode(t *testing.T) {
-	serveIdentity(t, false, func(ctx context.Context, m *member, h http.Handler) {
-		seed(t, m, "owner", m.owner)
+	serveIdentity(t, false, true, func(ctx context.Context, m *member, h http.Handler) {
 		srv := httptest.NewServer(h) // a real loopback socket: the guard lets it in
 		defer srv.Close()
 		local := func(method, path, body, cookie string) reply {
@@ -259,12 +251,14 @@ func TestUICode(t *testing.T) {
 		if me.GetPerson().GetId() != "owner" || me.GetSession().GetCredentialId() != hex.EncodeToString(m.owner) {
 			t.Fatalf("the code signed in %v", &me)
 		}
+		if res := local(http.MethodGet, "/v1/base/info", "", res.cookie); res.code != http.StatusOK {
+			t.Errorf("the owner's signed-in call: %d", res.code)
+		}
 		if res := local(http.MethodPost, "/v1/identity/signin", string(redeem), ""); res.code != http.StatusUnauthorized {
 			t.Errorf("the code a second time: %d", res.code)
 		}
 	})
-	serveIdentity(t, true, func(ctx context.Context, m *member, h http.Handler) {
-		seed(t, m, "owner", m.owner)
+	serveIdentity(t, true, true, func(ctx context.Context, m *member, h http.Handler) {
 		srv := httptest.NewServer(h)
 		defer srv.Close()
 		if _, err := mintCode(ctx, srv.URL); err == nil || !strings.Contains(err.Error(), "one-time codes are off") {

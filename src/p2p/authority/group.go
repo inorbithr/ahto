@@ -28,6 +28,7 @@ type Group struct {
 	stop, done     chan struct{}
 	closed         sync.Once
 	renewing       atomic.Pointer[renewer]
+	founding       atomic.Pointer[p2p.LogV2]
 }
 
 // renewer is what the leader renews the certificate with: the co-sign client, the node key
@@ -72,13 +73,35 @@ func (g *Group) Renew(ly *Layer, local *Guardian) error {
 	return nil
 }
 
+// Genesis gives the group its founding log, what `ahto p2p ca init` wrote: while this node
+// leads and the group's log is a prefix of f, it commits f's entries the log lacks, so a
+// network founded on one node starts with no step by hand. A log that went another way is
+// left alone.
+func (g *Group) Genesis(f *p2p.LogV2) { g.founding.Store(f) }
+
+// found commits f's entries past the log's while the log is f's prefix. It stops at the
+// first failure, which the next tick retries.
+func (g *Group) found(f *p2p.LogV2, timeout time.Duration) error {
+	n := g.log.Len()
+	if h, ok := f.HeadAt(n); !ok || h != g.log.Head() {
+		return nil
+	}
+	for _, raw := range f.Since(n) {
+		if err := g.commit(raw, timeout); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // hostKey is h's libp2p key as an Ed25519 key, the node key that signs log entries.
 func hostKey(h host.Host) (ed25519.PrivateKey, error) {
 	return p2p.Ed25519(h.Peerstore().PrivKey(h.ID()))
 }
 
-// run brings raft's configuration to the certificate's group, one change per heartbeat
-// timeout, and renews the certificate when it is due, while this node leads.
+// run commits the founding log, brings raft's configuration to the certificate's group, one
+// change per heartbeat timeout, and renews the certificate when it is due, while this node
+// leads.
 func (g *Group) run(every time.Duration) {
 	defer close(g.done)
 	t := time.NewTicker(every)
@@ -90,6 +113,9 @@ func (g *Group) run(every time.Duration) {
 		case <-t.C:
 		}
 		if g.State() == raft.Leader {
+			if f := g.founding.Load(); f != nil {
+				_ = g.found(f, cosignWait)
+			}
 			c := g.log.Snapshot().Cert()
 			_ = g.follow(c, every)
 			if r := g.renewing.Load(); r != nil {
@@ -99,16 +125,17 @@ func (g *Group) run(every time.Duration) {
 	}
 }
 
-// renew commits c's renewal, Next(0), once the wall clock moved p2p.WallSkew ahead reaches
+// renew commits c's renewal, Cert.Renewal at now, once the wall clock moved p2p.WallSkew ahead reaches
 // half of p2p.EpochLifetime before c's not_after: it collects the genesis's k guardian
 // signatures, guardian i at the peer of its key, and adds the epoch entry signed by r's node
 // key. Before then, or before the first certificate, it does nothing. Any failure is
 // retried on the next tick with the same body, which a guardian that locked it signs again.
 func (g *Group) renew(r *renewer, c p2p.Cert) error {
-	if c.Epoch == 0 || time.Now().Add(p2p.WallSkew+p2p.EpochLifetime/2).Unix() < c.NotAfter {
+	now := time.Now()
+	if c.Epoch == 0 || now.Add(p2p.WallSkew+p2p.EpochLifetime/2).Unix() < c.NotAfter {
 		return nil
 	}
-	body, err := c.Next(0)
+	body, err := c.Renewal(now.Unix())
 	if err != nil {
 		return err
 	}

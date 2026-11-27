@@ -396,14 +396,10 @@ func talk(a, b *member, p protocol.ID) error {
 // measured at the leader from Apply to its commit.
 func BenchmarkCommit3(b *testing.B) {
 	_, ca, _ := ed25519.GenerateKey(rand.Reader)
-	caKey, _ := p2p.KeyV2(ca)
-	src := p2p.NewLogV2("acme", nil, methods)
-	fr := make([][]byte, b.N+1)
-	for i := range fr {
+	src := founded(b, ca, guardianKeys, 3)
+	fr := append(src.Since(0), make([][]byte, b.N)...)
+	for i := 1; i < len(fr); i++ {
 		d := p2p.Draft{Kind: p2p.KindPerson, F: [][]byte{fmt.Appendf(nil, "p%d", i), []byte("person")}}
-		if i == 0 {
-			d = genesis(caKey, guardianKeys, 3)
-		}
 		var err error
 		if fr[i], err = src.Add(ca, d); err != nil {
 			b.Fatal(err)

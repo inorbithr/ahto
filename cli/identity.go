@@ -1,7 +1,11 @@
 package cli
 
 import (
+	"bytes"
+	"crypto/ed25519"
+	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -20,7 +24,8 @@ type member struct {
 	svc   *identity.Service
 	log   *p2p.LogV2
 	group *authority.Group
-	owner []byte // the node key, tagged: the one key `ahto ui` mints a one-time code with
+	owner []byte             // the node key, tagged: the one key `ahto ui` mints a one-time code with
+	key   ed25519.PrivateKey // the node key, the delegated admin of a network founded here
 	close func()
 }
 
@@ -48,16 +53,9 @@ func authorityMember(s p2p.Settings, n p2p.Network, nd *p2p.Node) (*member, erro
 		}
 		ca = append([]byte{p2p.KeyEd25519}, pub...)
 	}
-	boot := []peer.ID{nd.ID()}
-	if len(n.Authority.Voters) > 0 {
-		boot = boot[:0]
-		for _, v := range n.Authority.Voters {
-			id, err := peer.Decode(v)
-			if err != nil {
-				return nil, err
-			}
-			boot = append(boot, id)
-		}
+	boot, err := authorityVoters(n, nd.ID())
+	if err != nil {
+		return nil, err
 	}
 	voters := make([]raft.Server, len(boot))
 	for i, id := range boot {
@@ -80,7 +78,16 @@ func authorityMember(s p2p.Settings, n p2p.Network, nd *p2p.Node) (*member, erro
 	}
 	le := authority.StartLease(g, ly, 0, nil)
 	stop := func() { le.Close(); _ = g.Close(); _ = tr.Close() }
-	if err := g.Renew(ly, nil); err != nil {
+	guardian, root, err := founding(s, n, ca, nk, g)
+	if err != nil {
+		stop()
+		return nil, err
+	}
+	if guardian != nil {
+		unserve, prev := guardian.Serve(ly), stop
+		stop = func() { unserve(); prev(); _ = root.Close() }
+	}
+	if err := g.Renew(ly, guardian); err != nil {
 		stop()
 		return nil, err
 	}
@@ -89,5 +96,67 @@ func authorityMember(s p2p.Settings, n p2p.Network, nd *p2p.Node) (*member, erro
 		stop()
 		return nil, err
 	}
-	return &member{svc: svc, log: log, group: g, owner: owner, close: func() { stop(); _ = svc.Close() }}, nil
+	return &member{svc: svc, log: log, group: g, owner: owner, key: nk, close: func() { stop(); _ = svc.Close() }}, nil
+}
+
+// founding hands g the founding log `ahto p2p ca init` wrote for n, when there is one, and
+// is this node's guardian, with the root of its locks to close, when the founding names its
+// key nk as one: the guardian that signed the first certificate signs its renewals.
+func founding(s p2p.Settings, n p2p.Network, ca []byte, nk ed25519.PrivateKey, g *authority.Group) (*authority.Guardian, *os.Root, error) {
+	f, err := p2p.LoadLogV2(s.GenesisPath(n), n.ID, ca, nil)
+	if err != nil || f.Len() == 0 {
+		return nil, nil, err
+	}
+	g.Genesis(f)
+	keys, _ := f.Snapshot().Guardians()
+	for k := keys; len(k) >= ed25519.PublicKeySize; k = k[ed25519.PublicKeySize:] {
+		if bytes.Equal(k[:ed25519.PublicKeySize], nk[ed25519.SeedSize:]) {
+			return openGuardian(s, n, nk)
+		}
+	}
+	return nil, nil, nil
+}
+
+// openGuardian is n's guardian with the node key nk, its locks in AuthorityDir/guardian,
+// and that directory's root, which the caller closes.
+func openGuardian(s p2p.Settings, n p2p.Network, nk ed25519.PrivateKey) (*authority.Guardian, *os.Root, error) {
+	dir := filepath.Join(s.AuthorityDir(n), "guardian")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, nil, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	return authority.NewGuardian(root, n.ID, nk), root, nil
+}
+
+// authorityVoters is the peers n's authority group is bootstrapped with: authority.voters,
+// else self alone.
+func authorityVoters(n p2p.Network, self peer.ID) ([]peer.ID, error) {
+	if len(n.Authority.Voters) == 0 {
+		return []peer.ID{self}, nil
+	}
+	boot := make([]peer.ID, 0, len(n.Authority.Voters))
+	for _, v := range n.Authority.Voters {
+		id, err := peer.Decode(v)
+		if err != nil {
+			return nil, err
+		}
+		boot = append(boot, id)
+	}
+	return boot, nil
+}
+
+// groupKeys is the raw Ed25519 keys of ids, 32 bytes each, as a certificate holds them.
+func groupKeys(ids []peer.ID) ([]byte, error) {
+	keys := make([]byte, 0, len(ids)*ed25519.PublicKeySize)
+	for _, id := range ids {
+		k, ok := p2p.IDKey(id)
+		if !ok {
+			return nil, fmt.Errorf("p2p: voter %s is not an ed25519 peer", id)
+		}
+		keys = append(keys, k...)
+	}
+	return keys, nil
 }
