@@ -3230,6 +3230,113 @@ developers.inorbit.hr.
 **Not done yet:** gRPC from the browser. It is not a browser protocol, so its tab shows the `grpcurl`
 sample and sends over REST.
 
+### Chunk 53: HTML in Markdown as GitHub's safe subset, heading ids, and every code block coloured (2026-11-27)
+
+**Asked** (owner, 2026-11-27, about golang/go `doc/next/1-intro.md` at 82142fd on demo.ahto.dev): "not
+styled html we need all cases styled always and syntax highlight and markdown always needs to be
+rendered".
+
+**Found** (checked in the renderer, `ui/app/src/markdown-render.ts`, on 2026-11-27):
+- Every raw tag was escaped and shown as text. That file opens with a `<style>` block, so its CSS showed
+  as a paragraph. `## Introduction {#introduction}` showed `{#introduction}` in the title.
+- The same rule broke READMEs across the lake: `<p align="center">`, `<details>`, `<sup>` and `<br>`
+  showed as text (rust-lang/rust and nodejs/node READMEs).
+- Only fenced code was coloured. An indented block and a `<pre class="language-go">` were plain, and the
+  languages to load came from a second scan of the fences (`code-highlight.ts` `fenceLangs`).
+- A bare `https://` link was linked; `www.example.org` was not, where GitHub links it.
+
+**Decided:** keep raw HTML as GitHub does (its sanitiser's safe subset), never as the file wrote it,
+because the text comes from any repository:
+- layout and text tags are kept with a few checked attributes (`align`, `title`, `open`, `href` that
+  passes the link rules, `colspan` …);
+- script, style, iframe, object, forms, svg and the like are dropped together with what they hold;
+- event handlers, `style` and `class` never pass; an `id` is prefixed `user-content-`, as on GitHub, and
+  an in-page `#id` link still finds it;
+- an `<img>` is its alt text and is never fetched, like a Markdown image;
+- any other tag (`Vec<T>`) stays text; an HTML comment is dropped.
+
+**Built:**
+- `markdown-render.ts`: the `Raw` class balances the kept tags inline; `htmlBlock` renders an HTML block
+  and lets Markdown inside it (after a blank line) render, as in `<details>`. A heading takes `{#id}`
+  as its anchor. A `<pre>` becomes a coloured code block. A bare `www.` link is linked as https, not
+  inside a word or an address.
+- The render returns `langs`: every language its code uses (a fence, an indented block, a `<pre>`).
+  `markdown.tsx` loads each one that is not ready and redraws. `fences`, `fenceLangs` and `hasMermaid`
+  in `code-highlight.ts` were the second scan and are gone.
+- `markdown.css`: details and summary, sup and sub, mark, dl, small, abbr, ins, s, q, figure, and
+  `align=center|right`, all in tokens; no rule above a first h2.
+
+**Tests:**
+- `tsc` is clean, and the UI tests pass (294). New tests in `test/markdown.test.ts` cover:
+  - what is dropped: script, style, iframe, handlers, `javascript:`, img, comments;
+  - what is kept: details, `p align`, sup and br, `Vec<T>` as text, the autolinks, `user-content-` ids;
+  - languages from a `<pre>`, an indented block and a fence.
+- Checked against the public demo API (Vite on 127.0.0.1:8095) at 1440 light, 1440 dark and 390:
+  - golang/go `doc/next/1-intro.md`: no CSS text, and the heading's anchor is `introduction`;
+  - the rust-lang/rust README: its centred block, links and image text;
+  - the nodejs/node README in dark.
+
+### Chunk 54: the commit page reads like a pull request: the review, its conversation, inline comments and the diffs (2026-11-27)
+
+**Asked** (owner, 2026-11-27, on golang/go `fcca25d` on the demo): the commit page is "not styled good"
+and "is lacking a lot of things including comments and what not when reading the PRs". Make it read like
+GitHub's: the diffs on the page with their +/− counts, links for Reviewed-on, `#issues` and `CL N`, clean
+reviewers with no hidden-address noise, and the review's comments and conversation.
+
+**Found** (2026-11-27, `ui/app/src/views/code-history.tsx` against demo.ahto.dev through the 8095 preview):
+- The page showed the message as plain text, a Details list and a file list with no diffs; to read a
+  change you opened each file.
+- Trailers were printed raw: Reviewed-by lines ended in "<[email hidden]>", the Gerrit votes
+  (Code-Review, Auto-Submit, LUCI-TryBot-Result) were repeated as trailers, and Reviewed-on was a line
+  instead of the page's link.
+- The engine already serves what the page needs: `GetReview` (ahto's `fdf5ee1`, with names never
+  addresses and bot data stripped in `5f4f29f`) returns the review that landed a commit: its kind
+  (Gerrit change or GitHub pull request), number, URL, state, reviewers with their votes, the
+  conversation and the inline comments with path, side and line. `ListHistory` carries per-file line
+  counts. golang/go `fcca25d` is Gerrit change 867623; nodejs/node `b663e55` is pull request #67721 with
+  three reviewers, four messages and two inline comments on `test/parallel/test-repl-promise-gc.mjs`
+  line 18; rust-lang/rust merges are bors pull requests with messages and no reviewers.
+
+**Decided**:
+- No second diff: the page reuses the file view's diff (`DiffBody`, `useLineDiff`, `readSide` from
+  `views/code-file.tsx`), which now takes `notes` so an inline comment thread renders under its line,
+  in either the unified or the split view.
+- The review is read once in `src/review.ts` and tested: one reviewer row per person with each label at
+  its latest vote; a Gerrit message splits into its patch set, votes and body, drops bot data and turns
+  account placeholders into "an account"; addresses in a message become "(email hidden)"; inline
+  comments group by file, side and line. A masked name shows as "Unnamed account", never the placeholder.
+- A trailer the review already says is not repeated: Reviewed-by when there are reviewers, the votes,
+  Reviewed-on and PR-URL (both are the head's link), and any trailer left with no name once the
+  address is hidden.
+- Big commits stay fast: the first 25 files (up to 1,500 lines, 600 per file) open; the rest open on a
+  click or with Expand all, and each diff loads only when it nears the screen.
+- No link to an address and no image is fetched; the review link goes to the forge's own page.
+
+**Built** (`ui/app/src/views/code-history.tsx`, `views/code-file.tsx`, `src/review.ts`,
+`src/commit-message.ts`, `src/source.ts`, `src/gen/ahto/source/v1/source_pb.ts`):
+- The head: the subject, the review's state (Open, Merged, Closed, Abandoned), the author's avatar and
+  card, "authored" and "committed by", and the review link ("Gerrit change 867623",
+  "Pull request #67721"), Browse files and History.
+- The message as Markdown with links: Reviewed-on, `#N` to the forge's issue, and `CL N` to the Gerrit
+  change; code and links are left as written.
+- The Conversation: each message with its author, time and patch set; votes as pills; one-line events
+  (an upload, a published edit, a vote with no words) apart from comments; a count of inline comments that scrolls to the files.
+- An aside with Reviewers (each person once, with their latest verdicts) and Details (commit with Copy,
+  parents, tree, the remaining trailers).
+- Files changed: the count, +/− and a five-square bar per file and in total, Unified or Split on a wide
+  screen, Expand all and Collapse all, a sticky header per file, and the inline threads under their
+  lines ("Old line N", "New line N", or "The whole file" for a thread on no line). A thread is as wide
+  as the visible diff, not the longest line, and wraps.
+
+**Proven** (2026-11-27): `npx tsc --noEmit -p .` clean; `npm test` 300 of 300 (with `review.test.ts`
+on change 867623's real messages). Headless Chrome against the demo:
+- golang/go `fcca25d` at 1440 light and dark and at 390: Merged, the Gerrit conversation with votes,
+  Reviewers (with Go LUCI), links for CL 866044 and #80959, 54 files, +0 −394, the deleted files' diffs.
+- nodejs/node `b663e55` at 1440 light and dark and at 390: Pull request #67721, the conversation
+  (codecov's details fold), Approved and Commented chips, 5 files, +44 −19, "2 review comments", and
+  both comments under line 18 of `test-repl-promise-gc.mjs`, wrapped inside the card.
+- No address, "<[email hidden]>" or Gerrit account placeholder on any of these pages.
+
 ### Chunk 55: every person on the code overview is clickable, as on Home (2026-11-27)
 
 **Asked** (owner, 2026-11-27, on `#/code/<local checkout>/overview/HEAD/src/source`): "people here are

@@ -71,7 +71,7 @@ test("a link or a code span may wrap across lines of a paragraph; two trailing s
 });
 
 test("an entity is kept for the browser to show; a title in the contents is decoded", () => {
-  assert.equal(html("a &mdash; b &amp; c &#x41; & d <b>"), "<p>a &mdash; b &amp; c &#x41; &amp; d &lt;b&gt;</p>");
+  assert.equal(html("a &mdash; b &amp; c &#x41; & d <b>"), "<p>a &mdash; b &amp; c &#x41; &amp; d <b></b></p>");
   assert.deepEqual(toc("# Fish &amp; chips &mdash; &#65;"), ["h1 Fish & chips — A 1"]);
 });
 
@@ -88,8 +88,8 @@ test("the contents give each heading its file line, past front matter, in lists 
 });
 
 test("breaks keeps each line break inside a paragraph, as GitHub shows an advisory; without it lines join", () => {
-  const text = "Intro.\n\n**Type:** weak RNG\n**Fix:** crypto/rand\n<script>x</script>";
-  assert.equal(renderMarkdown(text, undefined, { breaks: true }).html, "<p>Intro.</p>\n<p><strong>Type:</strong> weak RNG\n<br>\n<strong>Fix:</strong> crypto/rand\n<br>\n&lt;script&gt;x&lt;/script&gt;</p>");
+  const text = "Intro.\n\n**Type:** weak RNG\n**Fix:** crypto/rand\n<kbd>x</kbd>";
+  assert.equal(renderMarkdown(text, undefined, { breaks: true }).html, "<p>Intro.</p>\n<p><strong>Type:</strong> weak RNG\n<br>\n<strong>Fix:</strong> crypto/rand\n<br>\n<kbd>x</kbd></p>");
   assert.doesNotMatch(renderMarkdown(text).html, /<br>/);
 });
 
@@ -118,4 +118,42 @@ test("a definition inside fenced code is code, and headings keep their line numb
   assert.match(r.html, /\[a\]: https:\/\/example\.com\/a/);
   assert.doesNotMatch(r.html, /<a href="https:\/\/example\.com\/a"/);
   assert.equal(r.toc[0].line, 6);
+});
+
+// Raw HTML as GitHub's safe subset (markdown-render.ts `Raw`), added on 2026-11-27 after golang/go
+// doc/next/1-intro.md showed its <style> block and `{#introduction}` as text.
+test("raw HTML: script, style and frames go with what they hold; handlers, style and class never pass", () => {
+  assert.equal(html("<script>alert(1)</script>\n\ntext"), "<p>text</p>");
+  assert.equal(html("<style>\nmain ul li { margin: 0.5em 0; }\n</style>\n\n## Intro {#introduction}"), '<h2 id="introduction"><a class="md-anchor" href="#introduction" aria-hidden="true" tabindex="-1">#</a>Intro</h2>');
+  assert.equal(html('<iframe src="https://evil"></iframe>\n\nafter'), "<p>after</p>");
+  assert.equal(html('<span style="color:red" class="x" onmouseover="x()">s</span>'), "<p><span>s</span></p>");
+  assert.equal(html('Click <a href="javascript:alert(1)" onclick="x()">me</a>'), "<p>Click <a>me</a></p>");
+  assert.match(html('<a href="https://go.dev" title="Go">go</a>'), /^<p><a href="https:\/\/go.dev" title="Go" target="_blank" data-external="1" rel="noopener noreferrer nofollow">go<\/a><\/p>$/);
+  assert.equal(html('<img src="https://x/y.png" alt="logo" onerror="x()">'), '<span class="md-image">[image: logo]</span>');
+  assert.equal(html("<!-- note -->\nvisible"), "<p>visible</p>");
+});
+
+test("raw HTML: layout and text tags are kept, Markdown inside a block still renders, other tags are text", () => {
+  assert.equal(html("<details>\n<summary>More</summary>\n\nHidden **text**.\n\n</details>"), "<details>\n<summary>More</summary>\n<p>Hidden <strong>text</strong>.</p>\n</details>");
+  assert.equal(html('<p align="center">\n  <b>Centered</b>\n</p>'), '<p align="center">\n  <b>Centered</b>\n</p>');
+  assert.equal(html("E = mc<sup>2</sup><br>next"), "<p>E = mc<sup>2</sup><br>next</p>");
+  assert.equal(html("Use Vec<T> here and a < b."), "<p>Use Vec&lt;T&gt; here and a &lt; b.</p>");
+  assert.match(html("See <https://go.dev/doc>."), /<a href="https:\/\/go.dev\/doc" [^>]*>https:\/\/go.dev\/doc<\/a>\./);
+  // An id the file writes is prefixed, as on GitHub; markdown.tsx's anchor click finds it by `#top`.
+  assert.equal(html('<div id="top">x</div>\n\n[up](#top)'), '<div id="user-content-top">x</div>\n<p><a href="#top">up</a></p>');
+});
+
+test("every code block's language is collected so it loads: a fence, an indented block and a <pre>", () => {
+  const pre = renderMarkdown('<pre class="language-go">package main\n\nfunc main() {}\n</pre>');
+  assert.match(pre.html, /<div class="md-code">[\s\S]*<code class="language-go">/);
+  assert.deepEqual(pre.langs, ["go"]);
+  assert.deepEqual(renderMarkdown("    package main\n    func main() {}").langs, ["go"]);
+  assert.deepEqual(renderMarkdown("```rust\nfn main() {}\n```").langs, ["rust"]);
+  assert.deepEqual(renderMarkdown("plain").langs, []);
+});
+
+test("a bare link autolinks, and `www.` does as on GitHub, read as https; not inside a word or an address", () => {
+  assert.match(html("See https://www.rust-lang.org/community."), /<a href="https:\/\/www.rust-lang.org\/community" [^>]*>https:\/\/www.rust-lang.org\/community<\/a>\.<\/p>$/);
+  assert.match(html("Visit www.example.org, then"), /<a href="https:\/\/www.example.org" [^>]*>www.example.org<\/a>, then/);
+  assert.doesNotMatch(html("mail me@www.example.org or foo.www.example.org"), /<a /);
 });

@@ -39,7 +39,9 @@
   font-size: 17px;
   letter-spacing: -0.01em;
 }
-.md-prose h1 + h2 { border-top: 0; padding-top: 0; }
+.md-prose h1 + h2,
+.md-prose > h2:first-child { border-top: 0; padding-top: 0; }
+.md-prose > h2:first-child .md-anchor { top: 0; }
 .md-prose h3 { margin: 1.4em 0 0.4em; font-size: 14.5px; }
 .md-prose h4,
 .md-prose h5,
@@ -195,6 +197,36 @@
   font-size: 11px;
   text-align: center;
 }
+
+/* The safe HTML a file may hold (markdown-render.ts `Raw`), styled like GitHub shows it, in tokens. */
+.md-prose details {
+  margin: 0.75em 0;
+  padding: 0.5em 0.9em;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.md-prose details[open] > summary { margin-bottom: 0.4em; }
+.md-prose summary { cursor: pointer; font-weight: 500; }
+.md-prose summary::marker { color: var(--muted-foreground); }
+.md-prose details > :last-child:not(summary) { margin-bottom: 0; }
+.md-prose sup,
+.md-prose sub { font-size: 0.75em; line-height: 0; }
+.md-prose mark { padding: 0 0.15em; border-radius: 3px; background: color-mix(in oklab, var(--warning) 25%, transparent); color: inherit; }
+.md-prose dl { margin: 0.75em 0; }
+.md-prose dt { font-weight: 600; }
+.md-prose dd { margin: 0.15em 0 0.6em 1.4em; }
+.md-prose small { font-size: 0.85em; }
+.md-prose abbr[title] { text-decoration: underline dotted; cursor: help; }
+.md-prose ins,
+.md-prose u { text-decoration: underline; text-underline-offset: 3px; }
+.md-prose s { color: var(--muted-foreground); }
+.md-prose q { font-style: italic; }
+.md-prose figure { margin: 0.75em 0; }
+.md-prose figcaption { margin-top: 0.3em; color: var(--muted-foreground); font-size: 0.85em; }
+.md-prose [align="center"] { text-align: center; }
+.md-prose [align="right"] { text-align: right; }
+.md-prose [align="center"] > .md-image,
+.md-prose [align="right"] > .md-image { display: inline-block; }
 
 /* The editor: line numbers beside a mono textarea. */
 .md-editor-text,

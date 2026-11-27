@@ -329,7 +329,7 @@ func (s *Server) env(key string) string {
 // secret reports a key whose value must never be shown.
 func secret(key string) bool {
 	last := key[strings.LastIndex(key, ".")+1:]
-	for _, end := range []string{"password", "secret", "token", "dsn", "ssh_command"} {
+	for _, end := range []string{"password", "secret", "token", "dsn", "ssh_command", "api_key"} {
 		if strings.HasSuffix(last, end) {
 			return true
 		}

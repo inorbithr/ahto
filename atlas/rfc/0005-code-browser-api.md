@@ -2216,3 +2216,86 @@ comment, regenerated with `mise run proto`).
 `refresh=true` answers `PermissionDenied` and the fake GitHub sees no request.
 `mise run ci` passed on 2026-11-26.
 
+## Line counts per file and the review that landed a commit (built 2026-11-27)
+
+**Asked.** The owner (2026-11-27, through the UI session) wants the commit page to read like
+a pull request page: (a) added and deleted lines per changed file, (b) the review that
+landed the commit, from a GitHub pull request or a Gerrit change, with names only, never
+emails, for public repositories only, cached like commits, and (c), optional, issue
+references with their title and state. The engine supplies all of it; the UI does no
+guessing of its own.
+
+**Found.**
+- `GetCommit` (`src/source/service.go`) listed changed paths and their kind, but no line
+  counts. `git diff-tree --numstat` gives them per path against the first parent; without
+  `-z` git quotes a path with non-ASCII bytes, so the parser reads the `-z` form.
+- GitHub's REST API maps a commit to its pull requests with `commits/{sha}/pulls`; a
+  squash merge also writes `(#N)` at the end of the subject. Reviews, conversation and
+  inline comments are three lists (`pulls/{n}/reviews`, `issues/{n}/comments`,
+  `pulls/{n}/comments`), each paged with the `Link` header. A spent rate limit is a 403 or
+  429 with `X-RateLimit-Remaining: 0` or `Retry-After`. Anonymous calls get 60 an hour.
+- Gerrit's submit writes a `Reviewed-on: https://<host>/c/<project>/+/<n>` trailer (Go's
+  commits do). Its REST answers start with the `)]}'` line; `changes/<project>~<n>/detail`
+  has the votes and messages and `changes/<id>/comments` the inline comments, where side
+  `PARENT` is the old file and the path `/PATCHSET_LEVEL` holds change-level comments.
+- `src/base/update.go` already had its own GitHub JSON GET and 404 handling: a duplicate of
+  what the review lookup needs.
+
+**Decided.**
+- `FileChange` gains `additions`, `deletions` (absent when unknown) and `binary`. A mirror
+  that is missing or a git that fails leaves them absent and logs a warning; the commit
+  still answers.
+- A new package `src/forge` is the one place ahto reads JSON from a forge. `Find` follows a
+  Gerrit trailer first (only `*-review.googlesource.com` hosts), else a
+  `github.com/owner/repo` name. It never decodes an email field, refuses a pull request
+  whose base repository is private, and caps bodies at 64 KiB. For GitHub it prefers the
+  pull request whose merge commit is the commit, then any merged one, then the merged one
+  the subject names.
+- `GetReview(repo, commit)` (`GET /v1/source/review`) answers through the manifest cache
+  like every other read. No review found is an empty answer and is cached; a forge that
+  fails or is rate limited is `Unavailable` and is not cached. Public mode runs every name
+  and text through the same email masking the other answers use. `GH_TOKEN` or
+  `GITHUB_TOKEN` on the server raises the GitHub limit; it is sent to GitHub only.
+- The update check now calls `forge.GetJSON`, so ahto has one GitHub JSON client.
+  `src/advisory/fetch.go` keeps its own download: it streams feed files with ETags, a
+  different job.
+- (c) issue references are not built in this pass.
+
+**Built.** `src/git/difftree.go` (`NumStat`), `proto/ahto/source/v1/source.proto`
+(`FileChange` fields, `GetReview`, `Review`, `Reviewer`, `ReviewMessage`, `ReviewComment`,
+regenerated with `mise run proto`), `src/source/service.go` (line counts),
+`src/source/review.go`, `src/forge/` (`forge.go`, `github.go`, `gerrit.go`),
+`src/base/update.go` (folded onto `forge.GetJSON`).
+
+**Proof.** With `-race` on 2026-11-27: the `src/forge` tests (`TestGitHubPull`,
+`TestGitHubFallbacks`, `TestGitHubPrivateAndRateLimit`, `TestGerritChange`, `TestNextLink`),
+`TestGetReviewNone` and `TestReviewOfHidesEmails` in `src/source`, the line-count assertion in
+`src/source/source_test.go`, `TestNumStat` in `src/git`, and `src/base` all passed.
+
+**Follow-up, 2026-11-27: Gerrit names and bodies.** The UI found three faults on golang/go
+`fcca25d` (Gerrit change 867623):
+- The LUCI service account has an email as its Gerrit `name` and no username, so the masking
+  turned the reviewer's name into `[email hidden]`.
+- Message bodies held `<GERRIT_ACCOUNT_n>` placeholders.
+- Message bodies held `Bot data: {json}` lines.
+
+What Gerrit sends: an account in a label's `all` list has `_account_id`, `name`, `username`
+and `tags`. The same account on a message also has `display_name` ("Go LUCI").
+
+Decided:
+- `src/forge/gerrit.go` builds one map from account id to name, over the owner, the message
+  authors, the voters and the comment authors.
+- A name is the display name, else the full name, else the username. A value containing `@`
+  is never used.
+- A placeholder is replaced from the map. A line whose placeholder cannot be resolved is
+  dropped. `Bot data:` lines are dropped.
+- A reviewer with no usable name is left out.
+- `Reviewer` gets no bot flag; the proto is unchanged.
+- A reviewer row is one account per label with that account's current vote. One person can
+  hold two Gerrit accounts, so the same name can appear twice. Merging those rows is a UI
+  choice.
+
+Proof: `TestGerritChange` covers these cases with `-race` on 2026-11-27: a service account
+whose name is an email, a display name from a message, a resolved placeholder, a dropped
+unknown one, and a stripped `Bot data:` line. `src/forge` and `src/source` passed.
+

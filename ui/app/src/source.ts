@@ -64,6 +64,7 @@ import {
   type ActivityBucket,
   type FindFilesResponse,
   GetCommitResponseSchema,
+  GetReviewResponseSchema,
   GetFileResponseSchema,
   GetTreeResponseSchema,
   ListHistoryResponseSchema,
@@ -76,6 +77,7 @@ import {
   StreamHistoryResponseSchema,
   StreamTimeLapseResponseSchema,
   type GetCommitResponse,
+  type Review,
   type GetFileResponse,
   type GetTreeResponse,
   type ListHistoryResponse,
@@ -95,6 +97,7 @@ export { SearchKind };
 export type { GetCommitResponse, GetFileResponse, GetTreeResponse, ListHistoryResponse, ListRepositoriesResponse, ResolveResponse };
 export type { GetUpkeepResponse, ListAuthorsResponse, ListFoldersResponse, RunQueryResponse };
 export type { Owner } from "./gen/ahto/source/v1/source_pb.ts";
+export type { Review, ReviewComment, ReviewMessage, Reviewer } from "./gen/ahto/source/v1/source_pb.ts";
 
 
 /** `/v1/source/tree?repo=...&commit=...` (or another service's, `/v1/security/advisories?...`); empty values are left out. */
@@ -600,6 +603,12 @@ async function historyPages(repo: string, commit: string, path: string, from: nu
 
 export const getCommit = (repo: string, commit: string): Promise<GetCommitResponse> =>
   immutable(GetCommitResponseSchema, address("commit", { repo, commit }));
+
+/** The pull request or Gerrit change that landed `commit`, with its reviewers, conversation and inline comments
+ *  (GetReview, 2026-11-27); null when the forge has none. Kept like an immutable answer for the tab; a failure
+ *  (503: the forge failed or limited the rate) is not kept, so the next visit asks again. */
+export const getReview = (repo: string, commit: string): Promise<Review | null> =>
+  immutable(GetReviewResponseSchema, address("review", { repo, commit })).then((r) => r.review ?? null);
 
 /** The commits from `commit` back along first parents, newest first, at most `max`: GetCommit one by one
  *  (each kept, so a second walk is free). A stopgap for the Overview's changes, people and hot spots while

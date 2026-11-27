@@ -6,8 +6,9 @@
 // Privacy: nothing it returns holds an email address. A trailer keeps the name before `<…>`, and an address
 // anywhere else in the text is replaced by EMAIL_HIDDEN.
 
-/** A trailer line of the message, as `key` and the name it carries (never an address). */
-export type Trailer = { key: string; name: string };
+/** A trailer line of the message, as `key` and the name it carries (never an address), or the `url` it names
+ *  (`Reviewed-on: https://…`). */
+export type Trailer = { key: string; name: string; url?: string };
 export type CommitMessage = {
   subject: string;
   /** The pull request a GitHub merge or squash made this commit from: `Title (#39)` or `Merge pull request #39 from …`. */
@@ -21,8 +22,15 @@ export type CommitMessage = {
 
 export const EMAIL_HIDDEN = "(email hidden)";
 const ADDRESS = /[\w.!#$%&'*+/=?^`{|}~-]+@[\w-]+(?:\.[\w-]+)+/g;
-/** Text without addresses: `Name <a@b.c>` keeps the name, a bare address becomes EMAIL_HIDDEN. */
-export const hideEmails = (s: string) => s.replace(/\s*<[^<>\s]+@[^<>\s]+>/g, "").replace(ADDRESS, EMAIL_HIDDEN);
+/** The mask the engine puts on an address in public mode (`Name <[email hidden]>`). */
+const MASKED = /\[email hidden\]/g;
+/** Text without addresses: `Name <a@b.c>` and `Name <[email hidden]>` keep the name, a bare address (or the
+ *  engine's mask of one) becomes EMAIL_HIDDEN. */
+export const hideEmails = (s: string) =>
+  s
+    .replace(/\s*<(?:[^<>\s]+@[^<>\s]+|\[email hidden\])>/g, "")
+    .replace(ADDRESS, EMAIL_HIDDEN)
+    .replace(MASKED, EMAIL_HIDDEN);
 
 const TRAILER = /^([A-Za-z][\w-]*):\s+(\S.*)$/;
 const SQUASH_ITEM = /^\* /;
@@ -57,10 +65,17 @@ export function parseCommitMessage(message: string): CommitMessage {
   let trailers: Trailer[] = [];
   const last = paras.at(-1)?.split("\n");
   if (last && last.every((l) => TRAILER.test(l)) && last.some((l) => /-by$|^Change-Id$/i.test(TRAILER.exec(l)![1]))) {
-    trailers = last.map((l) => {
+    // One row per key and name: Gerrit writes a Reviewed-by again for each vote of the same person.
+    const seen = new Set<string>();
+    for (const l of last) {
       const [, key, value] = TRAILER.exec(l)!;
-      return { key, name: hideEmails(value).trim() || EMAIL_HIDDEN };
-    });
+      const url = /^https?:\/\/\S+$/.test(value.trim()) ? value.trim() : undefined;
+      const name = url ?? (hideEmails(value).trim() || EMAIL_HIDDEN);
+      const id = `${key.toLowerCase()}\u0000${name}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      trailers.push(url ? { key, name, url } : { key, name });
+    }
     paras.pop();
     if (paras.length && /^-{3,}$/.test(paras.at(-1)!)) paras.pop();
   }
@@ -80,4 +95,29 @@ export function parseCommitMessage(message: string): CommitMessage {
 export function pullRequestUrl(repo: string, pr: number): string | null {
   const m = /^github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?$/.exec(repo);
   return m ? `https://github.com/${m[1]}/${m[2]}/pull/${pr}` : null;
+}
+
+/** The address of the review a commit came from: a `Reviewed-on:` trailer (Gerrit), else null. */
+export const reviewedOn = (m: CommitMessage) => m.trailers.find((t) => /^reviewed-on$/i.test(t.key) && t.url)?.url ?? null;
+
+/**
+ * Markdown with references made links, as GitHub and Gerrit show them: `#123`, `For #123`, `Fixes owner/repo#123`
+ * to the issue on GitHub (GitHub forwards an issue number that is a pull request), and `CL 123` to the change on the
+ * Gerrit host `gerrit` names (`https://go-review.googlesource.com`). Code spans, fences and links are left alone.
+ */
+export function linkRefs(md: string, repo: string, gerrit?: string | null): string {
+  const gh = /^github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?$/.exec(repo);
+  const host = gerrit ? /^(https:\/\/[^/\s]+)\//.exec(gerrit)?.[1] : undefined;
+  if (!gh && !host) return md;
+  const one = (text: string) =>
+    text
+      .replace(/(^|[\s(\[,;])(?:([\w.-]+\/[\w.-]+))?#(\d+)\b(?![\w\]])/g, (all, pre: string, other: string | undefined, n: string) =>
+        gh ? `${pre}[${other ?? ""}#${n}](https://github.com/${other ?? `${gh[1]}/${gh[2]}`}/issues/${n})` : all,
+      )
+      .replace(/\bCL (\d{3,})\b(?!\])/g, (all, n: string) => (host ? `[CL ${n}](${host}/c/${n})` : all));
+  // Leave fences, code spans and the text and address of a link as they are.
+  return md
+    .split(/(^```[\s\S]*?^```|`[^`\n]*`|\[[^\]\n]*\]\([^)\s]*\)|https?:\/\/\S+)/m)
+    .map((part, i) => (i % 2 ? part : one(part)))
+    .join("");
 }
