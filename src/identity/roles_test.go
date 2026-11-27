@@ -1,0 +1,81 @@
+package identity
+
+import (
+	"crypto/sha256"
+	"testing"
+
+	"github.com/0x19/ahto/src/p2p"
+	identityv1 "github.com/0x19/ahto/src/pb/ahto/identity/v1"
+	"google.golang.org/grpc/codes"
+)
+
+// lastEntry is the newest entry of the fixture's log.
+func (f *fixture) lastEntry(t *testing.T) p2p.EntryV2 {
+	t.Helper()
+	all := f.log.Since(0)
+	e, err := p2p.ParseV2(all[len(all)-1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// An admin grants and revokes roles through the log; the entries name the admin's
+// credential; the last admin keeps admin.
+func TestGrantRevokeRole(t *testing.T) {
+	f := newFixture(t)
+	f.writes()
+	admin := f.person(t, "p1", RoleAdmin, "")
+	member := f.person(t, "p2", RoleMember, "")
+	as := ctx(origin, sessionID(t, f.session(t, admin)))
+	akey, _ := p2p.KeyV2(admin)
+	mkey, _ := p2p.KeyV2(member)
+
+	g, err := f.client.GrantRole(as, &identityv1.GrantRoleRequest{PrincipalId: "p2", Role: identityv1.Role_ROLE_ADMIN})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := f.log.Snapshot().Credential(mkey); got.Roles&RoleAdmin == 0 {
+		t.Fatalf("p2 holds %v after the grant", got.Roles)
+	}
+	if e := f.lastEntry(t); e.Kind != p2p.KindGrant || string(e.Actor()) != string(akey) {
+		t.Fatalf("the grant entry is %v, actor %x", e.Kind, e.Actor())
+	}
+	if gr := g.GetGrant(); len(gr.GetId()) != 64 || gr.GetPrincipalId() != "p2" || gr.GetRole() != identityv1.Role_ROLE_ADMIN {
+		t.Fatalf("grant %v", gr)
+	}
+
+	_, err = f.client.RevokeRole(as, &identityv1.RevokeRoleRequest{GrantId: g.GetGrant().GetId()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := f.log.Snapshot().Credential(mkey); got.Roles&RoleAdmin != 0 {
+		t.Fatalf("p2 still holds admin: %v", got.Roles)
+	}
+	if e := f.lastEntry(t); e.Kind != p2p.KindUngrant || string(e.Actor()) != string(akey) {
+		t.Fatalf("the ungrant entry is %v, actor %x", e.Kind, e.Actor())
+	}
+
+	// p1's own admin grant is the last one: refused, and p1 keeps admin.
+	var own []byte
+	for _, raw := range f.log.Since(0) {
+		if e, _ := p2p.ParseV2(raw); e.Kind == p2p.KindGrant && string(e.F[0]) == "p1" {
+			h := sha256.Sum256(raw)
+			own = h[:]
+		}
+	}
+	_, err = f.client.RevokeRole(as, &identityv1.RevokeRoleRequest{GrantId: hexKey(own)})
+	code(t, err, codes.FailedPrecondition)
+	if got, _ := f.log.Snapshot().Credential(akey); got.Roles&RoleAdmin == 0 {
+		t.Fatal("the last admin lost admin")
+	}
+
+	_, err = f.client.RevokeRole(as, &identityv1.RevokeRoleRequest{GrantId: hexKey(make([]byte, 32))})
+	code(t, err, codes.NotFound)
+	_, err = f.client.RevokeRole(as, &identityv1.RevokeRoleRequest{GrantId: "zz"})
+	code(t, err, codes.InvalidArgument)
+	_, err = f.client.GrantRole(as, &identityv1.GrantRoleRequest{PrincipalId: "p2"})
+	code(t, err, codes.InvalidArgument)
+	_, err = f.client.GrantRole(as, &identityv1.GrantRoleRequest{Role: identityv1.Role_ROLE_MEMBER})
+	code(t, err, codes.InvalidArgument)
+}

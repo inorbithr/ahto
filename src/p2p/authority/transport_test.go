@@ -239,7 +239,7 @@ func propose(tb testing.TB, l *member, key ed25519.PrivateKey, c []byte) {
 		tb.Fatal(err)
 	}
 	for {
-		err := l.g.Add(key, p2p.Draft{Kind: p2p.KindEpoch, F: [][]byte{c}}, time.Second)
+		_, err := l.g.Add(key, p2p.Draft{Kind: p2p.KindEpoch, F: [][]byte{c}}, time.Second)
 		if err == nil {
 			return
 		}

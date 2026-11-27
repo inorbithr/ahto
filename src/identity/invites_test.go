@@ -31,9 +31,8 @@ import (
 // entry is committed.
 type logWriter struct{ l *p2p.LogV2 }
 
-func (w logWriter) Add(key crypto.Signer, d p2p.Draft, _ time.Duration) error {
-	_, err := w.l.Add(key, d)
-	return err
+func (w logWriter) Add(key crypto.Signer, d p2p.Draft, _ time.Duration) ([]byte, error) {
+	return w.l.Add(key, d)
 }
 
 // writes lets the fixture's service commit invites, as the admin of its network.

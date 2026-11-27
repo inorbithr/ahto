@@ -31,7 +31,7 @@ const (
 // Writer commits a membership entry through the network's authority group
 // (authority.Group.Add).
 type Writer interface {
-	Add(key crypto.Signer, d p2p.Draft, timeout time.Duration) error
+	Add(key crypto.Signer, d p2p.Draft, timeout time.Duration) ([]byte, error)
 }
 
 var errInvite = status.Error(codes.Unauthenticated, "the invite is not valid: unknown, used or expired")
@@ -46,25 +46,34 @@ func PossessionText(fingerprint string, nonce, key []byte) []byte {
 }
 
 // write commits d through the authority group, signed with the node's admin key, again
-// while another entry wins the index. A refusal never quotes the entry.
-func (s *Service) write(d p2p.Draft) error {
+// while another entry wins the index, and answers the committed entry. The entry names
+// who asked for it, by the credential key actor (nil for none), and note, which the log
+// keeps for good (p2p.MaxNote). A refusal never quotes the entry.
+func (s *Service) write(d p2p.Draft, actor []byte, note string) ([]byte, error) {
 	if s.Writer == nil || s.Key == nil {
-		return status.Error(codes.FailedPrecondition, "this node does not write the membership log")
+		return nil, status.Error(codes.FailedPrecondition, "this node does not write the membership log")
 	}
+	if actor != nil || note != "" {
+		d.F = append(d.F, actor)
+	}
+	if note != "" {
+		d.F = append(d.F, []byte(note))
+	}
+	var raw []byte
 	var err error
 	for range 3 {
 		d.Time = uint64(s.now().Unix())
-		if err = s.Writer.Add(s.Key, d, commitWait); !errors.Is(err, p2p.ErrFork) && !errors.Is(err, p2p.ErrGap) {
+		if raw, err = s.Writer.Add(s.Key, d, commitWait); !errors.Is(err, p2p.ErrFork) && !errors.Is(err, p2p.ErrGap) {
 			break
 		}
 	}
 	switch {
 	case err == nil:
-		return nil
+		return raw, nil
 	case errors.Is(err, p2p.ErrBadEntry):
-		return status.Error(codes.FailedPrecondition, "the membership log refused the entry")
+		return nil, status.Error(codes.FailedPrecondition, "the membership log refused the entry")
 	}
-	return status.Error(codes.Unavailable, "the authority group did not commit the entry; this node may not lead it")
+	return nil, status.Error(codes.Unavailable, "the authority group did not commit the entry; this node may not lead it")
 }
 
 // CreateInvite makes an invite to join with one role: a token of 256 random bits, shown
@@ -75,13 +84,8 @@ func (s *Service) CreateInvite(ctx context.Context, req *identityv1.CreateInvite
 	if err != nil {
 		return nil, err
 	}
-	var roles p2p.RoleSet
-	switch req.GetRole() {
-	case identityv1.Role_ROLE_ADMIN:
-		roles = RoleAdmin
-	case identityv1.Role_ROLE_MEMBER:
-		roles = RoleMember
-	default:
+	roles, ok := roleBits(req.GetRole())
+	if !ok {
 		return nil, status.Error(codes.InvalidArgument, "an invite names the role admin or member")
 	}
 	ttl := req.GetTtl().AsDuration()
@@ -96,7 +100,7 @@ func (s *Service) CreateInvite(ctx context.Context, req *identityv1.CreateInvite
 	h := sha256.Sum256(token[:])
 	now := s.now()
 	exp := now.Add(ttl).Unix()
-	if err := s.write(p2p.Draft{Kind: p2p.KindInvite, Arg: uint64(roles), Expires: uint64(exp), F: [][]byte{h[:], []byte(cur.person)}}); err != nil {
+	if _, err := s.write(p2p.Draft{Kind: p2p.KindInvite, Arg: uint64(roles), Expires: uint64(exp), F: [][]byte{h[:], []byte(cur.person)}}, cur.cred, ""); err != nil {
 		return nil, err
 	}
 	inv, _ := s.log.Snapshot().Invite(h)
@@ -126,12 +130,9 @@ func (s *Service) ListInvites(ctx context.Context, req *identityv1.ListInvitesRe
 // it no longer does, used_by_person_id saying when that is because someone joined.
 func (s *Service) invitePB(inv p2p.Invite) *identityv1.Invite {
 	pb := &identityv1.Invite{
-		Id: hex.EncodeToString(inv.Hash[:]), Role: identityv1.Role_ROLE_MEMBER, CreatedByPersonId: inv.By,
+		Id: hex.EncodeToString(inv.Hash[:]), Role: rolePB(inv.Roles), CreatedByPersonId: inv.By,
 		CreatedAt: timestamppb.New(time.Unix(inv.Created, 0)), ExpiresAt: timestamppb.New(time.Unix(inv.Expires, 0)),
 		State: identityv1.State_STATE_ACTIVE, UsedByPersonId: inv.UsedBy,
-	}
-	if inv.Roles&RoleAdmin != 0 {
-		pb.Role = identityv1.Role_ROLE_ADMIN
 	}
 	if inv.UsedBy != "" || s.now().Unix() >= inv.Expires {
 		pb.State = identityv1.State_STATE_EXPIRED
@@ -181,7 +182,7 @@ func (s *Service) AcceptInvite(ctx context.Context, req *identityv1.AcceptInvite
 	var id [16]byte
 	_, _ = rand.Read(id[:])
 	person := hex.EncodeToString(id[:])
-	if err := s.write(p2p.Draft{Kind: p2p.KindJoin, F: [][]byte{h[:], []byte(person), key}}); err != nil {
+	if _, err := s.write(p2p.Draft{Kind: p2p.KindJoin, F: [][]byte{h[:], []byte(person), key}}, nil, ""); err != nil {
 		if status.Code(err) == codes.FailedPrecondition {
 			return nil, status.Error(codes.FailedPrecondition, "the log refused the join: the invite was used meanwhile, or the key is a credential already")
 		}

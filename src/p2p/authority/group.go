@@ -148,7 +148,8 @@ func (g *Group) renew(r *renewer, c p2p.Cert) error {
 	if err != nil {
 		return err
 	}
-	return g.Add(r.key, p2p.Draft{Kind: p2p.KindEpoch, F: [][]byte{signed}}, cosignWait)
+	_, err = g.Add(r.key, p2p.Draft{Kind: p2p.KindEpoch, F: [][]byte{signed}}, cosignWait)
+	return err
 }
 
 // follow makes one change toward a raft configuration of exactly c's group keys: it adds the
@@ -219,18 +220,22 @@ func (g *Group) Close() (err error) {
 }
 
 // Add signs d with key as the next entry of the log and commits it through the group, on
-// the leader. It answers the entry's refusal, or p2p.ErrFork (p2p.ErrGap for a log ahead
-// of the group) when another entry committed at its index first and d must be signed again. A time past now and p2p.WallSkew is refused: the log takes no
+// the leader. It answers the committed entry, or its refusal, or p2p.ErrFork (p2p.ErrGap
+// for a log ahead of the group) when another entry committed at its index first and d must
+// be signed again. A time past now and p2p.WallSkew is refused: the log takes no
 // entry dated before the last, so one dated ahead would hold back every entry after it.
-func (g *Group) Add(key crypto.Signer, d p2p.Draft, timeout time.Duration) error {
+func (g *Group) Add(key crypto.Signer, d p2p.Draft, timeout time.Duration) ([]byte, error) {
 	if d.Time > uint64(time.Now().Add(p2p.WallSkew).Unix()) {
-		return fmt.Errorf("%w: time %d is past now and %v", p2p.ErrBadEntry, d.Time, p2p.WallSkew)
+		return nil, fmt.Errorf("%w: time %d is past now and %v", p2p.ErrBadEntry, d.Time, p2p.WallSkew)
 	}
 	raw, err := g.log.Seal(key, d)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return g.commit(raw, timeout)
+	if err := g.commit(raw, timeout); err != nil {
+		return nil, err
+	}
+	return raw, nil
 }
 
 // commit applies the sealed entry raw through the group and answers its refusal.

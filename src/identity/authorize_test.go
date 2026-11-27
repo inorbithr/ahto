@@ -144,8 +144,12 @@ func TestAuthorize(t *testing.T) {
 		{"member add credential", m, "identity.AddCredential", &identityv1.AddCredentialRequest{}, "p1", codes.OK},
 		{"member write", m, "identity.AdmitWorkload", &identityv1.AdmitWorkloadRequest{}, "", codes.PermissionDenied},
 		{"member sign out", m, "identity.SignOut", nil, "p1", codes.OK},
+		{"member grant role", m, "identity.GrantRole", &identityv1.GrantRoleRequest{PrincipalId: "p1"}, "", codes.PermissionDenied},
+		{"member revoke role", m, "identity.RevokeRole", &identityv1.RevokeRoleRequest{}, "", codes.PermissionDenied},
 		// An admin calls everything; a grant with no role, only its own session.
 		{"admin write", a, "identity.AdmitWorkload", &identityv1.AdmitWorkloadRequest{}, "p2", codes.OK},
+		{"admin grant role", a, "identity.GrantRole", &identityv1.GrantRoleRequest{}, "p2", codes.OK},
+		{"admin revoke role", a, "identity.RevokeRole", &identityv1.RevokeRoleRequest{}, "p2", codes.OK},
 		{"admin other sessions", a, "identity.ListSessions", &identityv1.ListSessionsRequest{PersonId: "p1"}, "p2", codes.OK},
 		{"no role read", n, "base.Ping", nil, "", codes.PermissionDenied},
 		{"no role session", n, "identity.GetSession", nil, "p4", codes.OK},

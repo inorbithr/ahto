@@ -227,7 +227,7 @@ func TestServeSignIn(t *testing.T) {
 			t.Errorf("a signed-in remote read: %d", code)
 		}
 
-		if err := m.group.Add(m.key, p2p.Draft{Kind: p2p.KindRevokeCredential, F: [][]byte{key, cred[:]}}, 5*time.Second); err != nil {
+		if _, err := m.group.Add(m.key, p2p.Draft{Kind: p2p.KindRevokeCredential, F: [][]byte{key, cred[:]}}, 5*time.Second); err != nil {
 			t.Fatal(err)
 		}
 		if code := info(secret); code != http.StatusUnauthorized {
