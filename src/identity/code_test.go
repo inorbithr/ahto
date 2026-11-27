@@ -43,8 +43,8 @@ func (f *fixture) redeem(c context.Context, otc string) (*identityv1.VerifySignI
 }
 
 // The code of `ahto ui`: only the node's own key mints it; it signs a browser in as the
-// node owner once, within five minutes, never as a reauthentication; a wrong guess spends
-// it; with allow_remote (no Owner) there are none.
+// node owner once, within five minutes, never as a reauthentication; a few hold at once;
+// a wrong guess spends them all; with allow_remote (no Owner) there are none.
 func TestOneTimeCode(t *testing.T) {
 	f := newFixture(t)
 	owner := f.person(t, "owner", RoleAdmin, "")
@@ -98,6 +98,31 @@ func TestOneTimeCode(t *testing.T) {
 	code(t, err, codes.Unauthenticated)
 	_, _, err = f.redeem(ctx(origin, ""), c4)
 	code(t, err, codes.Unauthenticated) // the wrong guess spent it
+
+	// Commands run side by side each redeem their own code; one past liveCodes pushes out
+	// the oldest, and a wrong guess spends every live code.
+	var live []string
+	for range liveCodes + 1 {
+		c, err := f.mint(t, owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		live = append(live, c)
+	}
+	_, _, err = f.redeem(ctx(origin, ""), live[0])
+	code(t, err, codes.Unauthenticated) // pushed out, and it spent the others
+	for range 2 {
+		c, err := f.mint(t, owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		live = append(live, c)
+	}
+	for _, c := range live[len(live)-2:] {
+		if _, _, err := f.redeem(ctx(origin, ""), c); err != nil {
+			t.Fatalf("a code minted beside another: %v", err)
+		}
+	}
 
 	f.svc.Owner = nil
 	_, err = f.mint(t, owner)

@@ -38,6 +38,9 @@ const (
 	nonceLen = 32
 	// codeLife is how long the one-time code of `ahto ui` holds.
 	codeLife = 5 * time.Minute
+	// liveCodes is how many one-time codes hold at once, so commands run side by side on
+	// the node (ca init --wait in one terminal, guardian sign in another) each sign in.
+	liveCodes = 4
 	// enterprise is the session profile of 24 h sessions that ask for a reauth after an
 	// hour idle; the log refuses any name but it and personal.
 	enterprise = p2p.ProfileEnterprise
@@ -74,11 +77,16 @@ type Service struct {
 	sessions *store
 	now      func() time.Time
 
-	mu      sync.Mutex
-	used    map[[nonceLen]byte]int64 // challenges that signed someone in, by expiry
-	counts  *counters                // passkey signature counters, on this node
-	code    string                   // the live one-time code, in memory only
-	codeExp int64
+	mu     sync.Mutex
+	used   map[[nonceLen]byte]int64 // challenges that signed someone in, by expiry
+	counts *counters                // passkey signature counters, on this node
+	codes  [liveCodes]liveCode      // the live one-time codes, in memory only
+}
+
+// liveCode is a one-time code and its expiry; an empty code is a free slot.
+type liveCode struct {
+	code string
+	exp  int64
 }
 
 // New is the identity service keeping its files in dir. A nil log is off and touches no
@@ -328,15 +336,16 @@ func (s *Service) CreateOneTimeCode(ctx context.Context, req *identityv1.CreateO
 	_, _ = rand.Read(rnd[:])
 	code, exp := base32.StdEncoding.EncodeToString(rnd[:]), now.Add(codeLife)
 	s.mu.Lock()
-	s.code, s.codeExp = code, exp.Unix()
+	copy(s.codes[1:], s.codes[:]) // newest first; the oldest drops off the end
+	s.codes[0] = liveCode{code, exp.Unix()}
 	s.mu.Unlock()
 	return &identityv1.CreateOneTimeCodeResponse{Code: code, ExpiresAt: timestamppb.New(exp)}, nil
 }
 
 var errNoCode = status.Error(codes.FailedPrecondition, "one-time codes are off: the gateway allows remote callers")
 
-// redeem signs the caller in as the node owner with the live one-time code. Any attempt
-// spends the code, right or wrong, so it is never guessed twice.
+// redeem signs the caller in as the node owner with a live one-time code. A right code is
+// spent; a wrong one spends them all, so none is ever guessed twice.
 func (s *Service) redeem(ctx context.Context, code string) (*identityv1.VerifySignInResponse, error) {
 	if s.Owner == nil {
 		return nil, errNoCode
@@ -345,11 +354,19 @@ func (s *Service) redeem(ctx context.Context, code string) (*identityv1.VerifySi
 		return nil, status.Error(codes.PermissionDenied, "a one-time code does not reauthenticate a session")
 	}
 	now := s.now()
+	ok := false
 	s.mu.Lock()
-	want, exp := s.code, s.codeExp
-	s.code = ""
+	for i := range s.codes {
+		c := &s.codes[i]
+		if c.code != "" && now.Unix() < c.exp && subtle.ConstantTimeCompare([]byte(code), []byte(c.code)) == 1 {
+			ok, *c = true, liveCode{}
+		}
+	}
+	if !ok {
+		s.codes = [liveCodes]liveCode{}
+	}
 	s.mu.Unlock()
-	if want == "" || now.Unix() >= exp || subtle.ConstantTimeCompare([]byte(code), []byte(want)) != 1 {
+	if !ok {
 		return nil, status.Error(codes.Unauthenticated, "the one-time code is not valid")
 	}
 	g, ok := s.log.Snapshot().Credential(s.Owner)
