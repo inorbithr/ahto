@@ -65,9 +65,13 @@ test("private blocks are dropped; a stray, nested, shared-line or unclosed marke
   assert.throws(() => stripPrivate("x <!-- private:start -->"), /a line of its own/);
   assert.throws(() => stripPrivate("<!-- private:start -->\nb", "README.md"), /README.md:1: private block is not closed/);
   // A line naming the private repository fails unless it is in a private block.
+  assert.throws(() => stripPrivate("a\ngit clone https://github.com/inorbithr/ahto && cd ahto", "README.md"), /README.md:2: names the private repository/);
+  assert.throws(() => stripPrivate('import "github.com/inorbithr/ahto/src/adapters"'), /names the private repository/);
   assert.throws(() => stripPrivate("a\ngit clone git@github.com:0x19/ahto.git", "README.md"), /README.md:2: names the private repository/);
   assert.throws(() => stripPrivate("see https://ahto.pages.dev"), /names the private repository/);
-  assert.equal(stripPrivate("a\n<!-- private:start -->\ngithub.com/0x19/ahto\n<!-- private:end -->"), "a");
+  assert.equal(stripPrivate("a\n<!-- private:start -->\ngithub.com/inorbithr/ahto\ngithub.com/0x19/ahto\n<!-- private:end -->"), "a");
+  // The shared UI package and the site are other names under the same owner, not this repository.
+  assert.equal(stripPrivate('the frame comes from "@inorbithr/ui"'), 'the frame comes from "@inorbithr/ui"');
 });
 
 test("the README is the overview and one guide per section; docs files are the reference", () => {

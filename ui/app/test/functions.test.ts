@@ -180,6 +180,6 @@ test("goStarter: reads the key column, a slice per output column, and the placeh
   assert.match(go, /host\.ReadBlob\(blobOidIn\)/);
   assert.match(go, /AddStrings\("blob_oid", blobOid\)\.\n\t\tAddInt64\("count", count\), nil/);
   assert.match(go, /"<ahto module>\/src\/function\/guest"/);
-  assert.doesNotMatch(go, /github\.com\/0x19/);
+  assert.doesNotMatch(go, /github\.com\/(inorbithr|0x19)\//);
   assert.match(goStarter(starterSpec("on_call")), /host\.Query/);
 });
