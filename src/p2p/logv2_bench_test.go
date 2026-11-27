@@ -16,13 +16,14 @@ import (
 // v2File builds a v2 log file of about n entries, four to a person (person, admit,
 // credential, grant) and a revoke of every tenth node, signed by the CA. It appends through
 // take, not Add, so building does not publish a snapshot per entry.
-func v2File(tb testing.TB, n int) (path string, probe peer.ID) {
+func v2File(tb testing.TB, n int) *fixtureV2 {
 	tb.Helper()
 	_, ca, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		tb.Fatal(err)
 	}
 	caKey, _ := KeyV2(ca)
+	var probe peer.ID
 	l := NewLogV2("acme", nil, testMethods)
 	now := uint64(time.Now().Unix())
 	put := func(d Draft) []byte {
@@ -44,7 +45,7 @@ func v2File(tb testing.TB, n int) (path string, probe peer.ID) {
 		who := []byte{byte(i), byte(i >> 8), byte(i >> 16), 'p'}
 		put(Draft{Kind: KindPerson, F: [][]byte{who, []byte("person")}})
 		adm := put(Draft{Kind: KindAdmit, F: [][]byte{[]byte(id), []byte("node"), who}})
-		put(Draft{Kind: KindCredential, F: [][]byte{who, append([]byte{KeyEd25519}, gpub[:keySize]...), nil, nil}})
+		put(Draft{Kind: KindCredential, F: [][]byte{who, append([]byte{KeyEd25519}, ed25519.NewKeyFromSeed(hashOf(who)).Public().(ed25519.PublicKey)...), nil, nil}})
 		put(Draft{Kind: KindGrant, Arg: uint64(roleRead), F: [][]byte{who, nil}})
 		if i%10 == 9 {
 			put(Draft{Kind: KindRevokeNode, F: [][]byte{[]byte(id), hashOf(adm)}})
@@ -52,11 +53,11 @@ func v2File(tb testing.TB, n int) (path string, probe peer.ID) {
 			probe = id
 		}
 	}
-	path = filepath.Join(tb.TempDir(), "log.v2")
+	path := filepath.Join(tb.TempDir(), "log.v2")
 	if err := l.Save(path); err != nil {
 		tb.Fatal(err)
 	}
-	return path, probe
+	return &fixtureV2{path, probe, ca}
 }
 
 func hash256(b []byte) [32]byte { return [32]byte(hashOf(b)) }
@@ -69,6 +70,7 @@ var (
 type fixtureV2 struct {
 	path  string
 	probe peer.ID
+	ca    ed25519.PrivateKey
 }
 
 func cachedV2(b *testing.B, n int) *fixtureV2 {
@@ -81,15 +83,15 @@ func cachedV2(b *testing.B, n int) *fixtureV2 {
 	if err != nil {
 		b.Fatal(err)
 	}
-	p, probe := v2File(b, n)
+	f := v2File(b, n)
 	final := filepath.Join(dir, "log.v2")
-	if err := os.Rename(p, final); err != nil {
-		data, _ := os.ReadFile(p)
+	if err := os.Rename(f.path, final); err != nil {
+		data, _ := os.ReadFile(f.path)
 		if err := os.WriteFile(final, data, 0o600); err != nil {
 			b.Fatal(err)
 		}
 	}
-	f := &fixtureV2{final, probe}
+	f.path = final
 	v2Once.Store(n, f)
 	return f
 }
@@ -107,19 +109,73 @@ func BenchmarkParseVerifyV2(b *testing.B) {
 	}
 }
 
-func BenchmarkAuthorizeV2(b *testing.B) {
-	path, probe := v2File(b, 1000)
-	l, err := LoadLogV2(path, "acme", nil, testMethods)
+func benchAuthorizeV2(b *testing.B, n int) {
+	f := cachedV2(b, n)
+	l, err := LoadLogV2(f.path, "acme", nil, testMethods)
 	if err != nil {
 		b.Fatal(err)
 	}
 	s := l.Snapshot()
-	if !s.Authorize(probe, "read") {
+	if !s.Authorize(f.probe, "read") {
 		b.Fatal("the probe is denied")
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		s.Authorize(probe, "read")
+		s.Authorize(f.probe, "read")
+	}
+}
+
+func BenchmarkAuthorizeV2(b *testing.B)      { benchAuthorizeV2(b, 1000) }
+func BenchmarkAuthorizeV2_100k(b *testing.B) { benchAuthorizeV2(b, 100_000) }
+
+// BenchmarkAppendV2_100k appends one entry to a log of 100,000, as the authority's FSM
+// applies one committed command. The entries are sealed before the clock runs.
+func BenchmarkAppendV2_100k(b *testing.B) {
+	f := cachedV2(b, 100_000)
+	var l *LogV2
+	var raws [][]byte
+	refill := func() {
+		var err error
+		if l, err = LoadLogV2(f.path, "acme", nil, testMethods); err != nil {
+			b.Fatal(err)
+		}
+		raws = raws[:0]
+		head, at := l.head, uint64(len(l.raws))
+		for i := range 256 {
+			who := []byte{byte(i), byte(i >> 8), 'b'}
+			raw, err := l.dom.seal(f.ca, at, head, Draft{Kind: KindPerson, Time: l.st.time, F: [][]byte{who, []byte("person")}})
+			if err != nil {
+				b.Fatal(err)
+			}
+			raws, head, at = append(raws, raw), hash256(raw), at+1
+		}
+	}
+	refill()
+	b.ReportAllocs()
+	next := 0
+	for b.Loop() {
+		if next == len(raws) {
+			b.StopTimer()
+			refill()
+			next = 0
+			b.StartTimer()
+		}
+		if ok, err := l.Append(raws[next]); !ok || err != nil {
+			b.Fatal(ok, err)
+		}
+		next++
+	}
+}
+
+// BenchmarkEncodeV2_100k is the authority's FSM snapshot of a log of 100,000 entries.
+func BenchmarkEncodeV2_100k(b *testing.B) {
+	l, err := LoadLogV2(cachedV2(b, 100_000).path, "acme", nil, testMethods)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = l.Encode()
 	}
 }
 
