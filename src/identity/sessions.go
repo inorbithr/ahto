@@ -2,8 +2,8 @@ package identity
 
 import (
 	"context"
-	"strconv"
 
+	"github.com/0x19/ahto/src/internal/paging"
 	identityv1 "github.com/0x19/ahto/src/pb/ahto/identity/v1"
 	"github.com/0x19/ahto/src/protocol"
 	"google.golang.org/grpc"
@@ -41,18 +41,9 @@ func (s *Service) ListSessions(ctx context.Context, req *identityv1.ListSessions
 	if err != nil {
 		return nil, err
 	}
-	size := int(req.GetPageSize())
-	switch {
-	case size == 0:
-		size = 50
-	case size < 0 || size > 200:
-		return nil, status.Error(codes.InvalidArgument, "page_size is 1 to 200")
-	}
-	from := 0
-	if t := req.GetPageToken(); t != "" {
-		if from, err = strconv.Atoi(t); err != nil || from < 0 {
-			return nil, status.Error(codes.InvalidArgument, "page_token is not one this node gave")
-		}
+	size, from, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 50, 200)
+	if err != nil {
+		return nil, err
 	}
 	person := req.GetPersonId()
 	if person == "" {
@@ -60,12 +51,10 @@ func (s *Service) ListSessions(ctx context.Context, req *identityv1.ListSessions
 	}
 	all := s.sessions.of(person)
 	resp := &identityv1.ListSessionsResponse{TotalSize: int64(len(all))}
-	for i := from; i < len(all) && i < from+size; i++ {
-		resp.Sessions = append(resp.Sessions, s.sessionPB(all[i], all[i] == cur))
+	for _, one := range paging.Slice(all, from, size) {
+		resp.Sessions = append(resp.Sessions, s.sessionPB(one, one == cur))
 	}
-	if from+size < len(all) {
-		resp.NextPageToken = strconv.Itoa(from + size)
-	}
+	resp.NextPageToken = paging.Next(from, size, len(all))
 	return resp, nil
 }
 

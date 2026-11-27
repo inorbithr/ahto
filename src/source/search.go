@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/0x19/ahto/src/git"
+	"github.com/0x19/ahto/src/internal/paging"
 	"github.com/0x19/ahto/src/lake"
 	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
 	"github.com/0x19/ahto/src/query"
@@ -61,7 +62,7 @@ type group struct {
 // Search finds what holds every word of the text in one repository or in all of them. It
 // is cached per snapshot like the other reads, except an answer git grep cut short.
 func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sourcev1.SearchResponse, error) {
-	limit, err := sizeArg("limit", req.GetLimit(), searchLimit, searchMaxLimit)
+	limit, err := paging.Size("limit", req.GetLimit(), searchLimit, searchMaxLimit)
 	if err != nil {
 		return nil, err
 	}

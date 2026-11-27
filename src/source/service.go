@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/0x19/ahto/src/git"
+	"github.com/0x19/ahto/src/internal/paging"
 	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
 	"github.com/0x19/ahto/src/query"
 )
@@ -121,11 +122,11 @@ func (s *Server) ListHistory(ctx context.Context, req *sourcev1.ListHistoryReque
 	if n == 0 {
 		field, n = "limit", req.GetLimit()
 	}
-	limit, err := sizeArg(field, n, defaultLimit, maxLimit)
+	limit, err := paging.Size(field, n, defaultLimit, maxLimit)
 	if err != nil {
 		return nil, err
 	}
-	after, err := decodeToken(tokenCommit, req.GetPageToken())
+	after, err := paging.Decode(paging.KindCommit, req.GetPageToken())
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +144,7 @@ func (s *Server) ListHistory(ctx context.Context, req *sourcev1.ListHistoryReque
 			return nil, err
 		}
 		if next != "" {
-			next = encodeToken(tokenCommit, next)
+			next = paging.Encode(paging.KindCommit, next)
 		}
 		out := &sourcev1.ListHistoryResponse{NextPageToken: next, Commits: make([]*sourcev1.CommitSummary, 0, len(commits))}
 		for i := range commits {
@@ -177,7 +178,7 @@ func (s *Server) GetCommit(ctx context.Context, req *sourcev1.GetCommitRequest) 
 
 // FindFiles finds the files of a commit whose path holds a text.
 func (s *Server) FindFiles(ctx context.Context, req *sourcev1.FindFilesRequest) (*sourcev1.FindFilesResponse, error) {
-	limit, err := sizeArg("limit", req.GetLimit(), defaultLimit, maxLimit)
+	limit, err := paging.Size("limit", req.GetLimit(), defaultLimit, maxLimit)
 	if err != nil {
 		return nil, err
 	}

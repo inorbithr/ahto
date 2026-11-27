@@ -51,7 +51,7 @@ under PRD 0001: members networks have key-based identity only.
   `allow_remote` turns off. `public` and `denied_rpcs` apply to the whole server.
   `protocol.Policy{Allow, Deny}` matches method globs with `Allows()`. `Gateway.Invoke` is
   the single call path.
-- `src/source/page.go`: the one paging helper (ADR 0004).
+- `src/source/page.go`: the one paging helper (ADR 0004); chunk d1 moved it to `src/internal/paging` so `ListSessions` uses it too.
 - `proto/ahto/base/v1`: `WatchStatus` streams the gateway's status to the UI.
 
 ## What we found (researched 2026-11-26)

@@ -46,6 +46,9 @@ func TestSessionRPCs(t *testing.T) {
 	}
 	_, err = f.client.ListSessions(me, &identityv1.ListSessionsRequest{PageSize: 201})
 	code(t, err, codes.InvalidArgument)
+	// The token is the one paging rule's (ADR 0004), not a bare offset.
+	_, err = f.client.ListSessions(me, &identityv1.ListSessionsRequest{PageSize: 2, PageToken: "2"})
+	code(t, err, codes.InvalidArgument)
 
 	if _, err := f.client.RevokeSession(me, &identityv1.RevokeSessionRequest{Id: ids[0]}); err != nil {
 		t.Fatal(err)

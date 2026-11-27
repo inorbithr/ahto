@@ -16,6 +16,7 @@ import (
 
 	"github.com/0x19/ahto/src/deps"
 	"github.com/0x19/ahto/src/git"
+	"github.com/0x19/ahto/src/internal/paging"
 	"github.com/0x19/ahto/src/lake"
 	securityv1 "github.com/0x19/ahto/src/pb/ahto/security/v1"
 	"github.com/0x19/ahto/src/query"
@@ -309,7 +310,7 @@ func (x *Security) GetPosture(ctx context.Context, req *securityv1.GetPostureReq
 
 // ListDependencies lists the packages a repository pins at a commit.
 func (x *Security) ListDependencies(ctx context.Context, req *securityv1.ListDependenciesRequest) (*securityv1.ListDependenciesResponse, error) {
-	size, offset, err := pageArgs(req.GetPageSize(), req.GetPageToken(), 200, 1000)
+	size, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 200, 1000)
 	if err != nil {
 		return nil, err
 	}
@@ -333,7 +334,7 @@ func (x *Security) ListDependencies(ctx context.Context, req *securityv1.ListDep
 	}
 	out.Ecosystems = countFacets(byEco)
 	out.Total = int64(len(match))
-	for _, p := range page(match, offset, size) {
+	for _, p := range paging.Slice(match, offset, size) {
 		m := &securityv1.Dependency{Ecosystem: p.Ecosystem, Name: p.Name, Version: p.Version, Direct: p.Direct,
 			Paths: p.Paths, Findings: p.Findings, Kev: p.KEV}
 		if p.Worst != "" {
@@ -341,13 +342,13 @@ func (x *Security) ListDependencies(ctx context.Context, req *securityv1.ListDep
 		}
 		out.Dependencies = append(out.Dependencies, m)
 	}
-	out.NextPageToken = nextToken(offset, size, len(match))
+	out.NextPageToken = paging.Next(offset, size, len(match))
 	return out, nil
 }
 
 // ListFindings lists what is wrong in a repository at a commit.
 func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFindingsRequest) (*securityv1.ListFindingsResponse, error) {
-	size, offset, err := pageArgs(req.GetPageSize(), req.GetPageToken(), 100, 500)
+	size, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 100, 500)
 	if err != nil {
 		return nil, err
 	}
@@ -408,10 +409,10 @@ func (x *Security) ListFindings(ctx context.Context, req *securityv1.ListFinding
 	}
 	out.Severities, out.Ecosystems, out.Kinds, out.Total = severityFacets(bySev), countFacets(byEco), kindFacets(byKind), int64(len(match))
 	out.Folders = countFacets(byDir)
-	for _, f := range page(match, offset, size) {
+	for _, f := range paging.Slice(match, offset, size) {
 		out.Findings = append(out.Findings, findingMsg(&f))
 	}
-	out.NextPageToken = nextToken(offset, size, len(match))
+	out.NextPageToken = paging.Next(offset, size, len(match))
 	return out, nil
 }
 
