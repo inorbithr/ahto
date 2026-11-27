@@ -1782,10 +1782,9 @@ changed), a change that applies and voids a second one, an expired request
 - `hasKey` into `keyIndex`, which answers the position;
 - the guardian fingerprint helper in the identity test into `guardianID`.
 
-**Duplicates left:** `testGuardians` in `src/p2p/logv2_test.go:34` and
-`src/p2p/authority/fsm_test.go:23`, and `guardian()` in `src/identity/guardians_test.go`.
-They are test helpers in three packages; sharing them would need an exported test package
-for a few lines each.
+**Duplicates left:** none. `testGuardians` and `guardian()` are folded into
+`src/p2p/p2ptest` (`Guardians(n)`, `Guardian(i)`), used by the p2p, authority and identity
+tests (see "Follow-up" below).
 
 **Numbers.**
 - Benchmarks, base 0c5a63a → d4b (3a109ce), run interleaved, median of 6 (`-benchmem`,
@@ -1802,18 +1801,46 @@ for a few lines each.
   `go test -race -count=10 ./src/identity/ ./src/p2p/...` passes (identity 19 s, p2p 75 s,
   authority 266 s).
 
+**Follow-up (2026-11-27): the five open points are closed.** One commit each, on 0dbc9fe:
+- Weak keys (96867e9): guardian sets, admin delegations and credentials refuse Ed25519 keys
+  of small order or not in canonical form (`filippo.io/edwards25519` v1.2.0).
+- Expiries compare as unsigned (cb7d128): a time past 2^63 no longer wraps.
+- Proof of key possession (25a8598): a guardian new to the set must sign the request that
+  adds it; a rehearsal takes in-force guardians only.
+- Cancel, sweep and the true outcome (b773ed9, one commit because the hunks interleave):
+  `KindQuorumCancel = 22` and `CancelQuorumRequest`, admin only, written as an admin entry
+  (no guardian signs a cancel; `STATE_CANCELLED = 5`). Expired requests leave the log on the
+  next apply, `ListGuardians` hides them, and `SignQuorumRequest` reports the state the
+  request really reached. A refused entry changes nothing: `live()` is computed on a local
+  slice and assigned only on success.
+- Re-certify at once (52783ad): `Snapshot.CertStale` is set after a guardian change (only
+  when epoch > 0) and cleared when an epoch installs; `Group.renew` renews at once when it
+  is set; `GetAuthorityStatus` reports `certificate_superseded`.
+- Guardian command line (89e8964): `ahto p2p guardian list|set|rehearse|sign|cancel`. It
+  works on the gateway's own machine over loopback with the node owner's sign-in; `sign
+  --print --payload` works offline. There is no `--expires`: the server fixes it at
+  `MaxQuorumAge` (7 days).
+- Tests share one guardians helper (b4c604a).
+
+**Benchmarks, base 0dbc9fe against d4b HEAD** (`go test -run x -bench ... -benchmem
+./src/p2p/`, darwin/arm64, five interleaved runs, median; the host was shared and noisy, so
+ns/op differences of either sign are within the noise):
+- allocations are equal on the hot paths: `VerifyCert`, `CertHolds`, `ParseVerifyV2` and
+  `AuthorizeV2` 0 B/op and 0 allocs/op in both; `LoadV2_10k` 7,657,749 against 7,658,965
+  B/op; `Handshake` noise 106,669 against 107,238 B/op and tls 237,696 against 239,781
+  B/op (about 0.5 to 0.9 percent, the new key checks at connect).
+- medians base then new, ns/op: AuthorizeV2 40.3 then 42.4; CertHolds 6.7 then 8.6;
+  ParseVerifyV2 51,750 then 59,951; VerifyCert 229,748 then 211,224; LoadV2_10k 174.5 ms
+  then 145.4 ms; Handshake noise 5.48 ms then 3.11 ms and tls 3.78 ms then 4.33 ms. The
+  fastest runs overlap (AuthorizeV2 26.6 then 19.3), so no regression is claimed or ruled out
+  at the nanosecond scale.
+- Gate on b4c604a: `gofmt -l src cli`, `go vet ./src/... ./cli/` clean; `mise exec -- go
+  test ./src/... ./cli/...` passes in every package.
+
 **Left open:**
-- The certificate in force stays valid until its `not_after` after the set changes. The
-  next epoch is signed by the new set.
-- Nothing proves each new guardian holds its key. Run a rehearsal after a change: it fails
-  to reach k when they do not.
-- An admin can keep 8 requests open and so block new ones for up to 7 days. There is no
-  kind to cancel a request.
-- An expired request stays listed, as `STATE_EXPIRED`, until the next request opens.
-- There is no guardian command line: a guardian signs with `Guardian.SignQuorum`, and
-  `ahto p2p ca init` does not yet wait for a passed rehearsal as "Recovery" says.
-- `SignQuorumRequest` answers `STATE_DONE` when the request left the log with its write. A
-  concurrent change that voids the request in the same instant would also show as done.
+- `ahto p2p ca init` does not yet wait for a passed rehearsal as "Recovery" says.
+- The guardian command line works only on the gateway's own machine (loopback sign-in).
+- No identity-level test of `certificate_superseded` yet; the authority test covers the flag.
 
 ## Risks
 
