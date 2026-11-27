@@ -15,6 +15,7 @@ import { ReadOnly, useAllowed, useNotifications } from "../notifications.tsx";
 import { refreshSource } from "../source.ts";
 import { useReload } from "../pages.tsx";
 import { kindOf } from "../sync.ts";
+import { homeRepos, usePins } from "../pins.ts";
 import { BTN, BTN_PRI, CARD, CHIP, LakeLoading, LENS_TILES, RepoCard, openAdd, plural, useLake } from "./lake.tsx";
 import { LakeSearch, lakeContext } from "./search.tsx";
 import { dayText, shortName } from "./workbench.tsx";
@@ -147,6 +148,7 @@ function Head({ children, href, link }: { children: ReactNode; href?: string; li
 
 function Filled({ repos }: { repos: RepoLake[] }) {
   const canAdd = useAllowed(RPC.addRepository);
+  const pins = usePins();
   // "This machine" only where the gateway is this machine's own (GetInfoResponse.local); the demo is a server.
   const local = useNotifications().gateway.data?.info?.local !== false;
   const t = totalsOf(repos);
@@ -193,8 +195,8 @@ function Filled({ repos }: { repos: RepoLake[] }) {
             Repositories
           </Head>
           <div className="grid gap-3 sm:grid-cols-2">
-            {repos.slice(0, 3).map((r) => (
-              <RepoCard key={r.repo} r={r} />
+            {homeRepos(repos, pins, 3).map((r) => (
+              <RepoCard key={r.repo} r={r} pinnable />
             ))}
             {canAdd ? (
             <button
