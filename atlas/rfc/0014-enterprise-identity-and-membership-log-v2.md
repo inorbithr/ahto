@@ -1270,13 +1270,167 @@ Follow-up in d2 (2026-11-27), from the review of the first d2 report:
   `security.v1` protos (and the code generated from them) is stale with identity on; it
   changes with their next regeneration.
 
-Next chunk (d3):
-- Passkeys: WebAuthn registration and sign-in, and the tap that a stale enterprise session
-  takes.
-- The admin RPCs: invites, roles, guardians, the network policy (with the profile mapped and
-  validated) and audit.
-- A production genesis writer for the v2 log, joining, and epoch certificates.
-- The UI: the `#code` fragment and the reauth prompt.
+Next chunks:
+- d4: the admin RPCs for roles and guardians, the network policy (with the profile mapped
+  and validated) and audit; the names policy that `display_name` waits for; revoking an
+  open invite.
+- d5: passkeys, meaning WebAuthn registration and sign-in, and the tap that a stale
+  enterprise session takes.
+- The UI (the `#code` fragment, the reauth prompt, accepting an invite) is its own change
+  under `ui/`.
+
+## Built: chunk d3 (2026-11-27)
+
+Branch `raft-d3`, built on d2 (f02de3c).
+
+**Asked.** A fresh node is set up for identity with no test-only seed:
+- one node founds an authority network;
+- its owner signs in through `ahto ui` with the node's key;
+- the owner invites a second person, who joins and signs in;
+- nothing is set up by hand.
+
+The scope had three parts: a production genesis writer, invites and joining, and checking
+session profile names. Roles, guardians, network policy and audit are d4, passkeys are d5,
+and `ui/` is out of scope.
+
+Four commits:
+
+- **"feat(p2p): refuse a policy entry naming an unknown session profile" (a0463a8).**
+  - Found: any profile name other than `enterprise` was accepted and read as `personal`, so
+    a typo quietly weakened an enterprise network.
+  - Built: a policy entry now names `personal` or `enterprise`, and the log refuses
+    anything else. The names are `p2p` constants that `identity` reads.
+  - Test: `TestPolicyOutage` failed before (`policy [team 15]: <nil>`).
+
+- **"feat(identity): ca init founds the authority network" (dc9c711).**
+  - `authority.Found` is now the one genesis writer. It writes, in the order the log checks
+    them: genesis, delegation, v1 workloads, person, credential, grant, policy, first
+    certificate. The identity fixture and the authority tests found their networks through
+    it, so their two hand-written genesis builders are gone.
+  - `ahto p2p ca init` on an authority member writes the founding log once:
+    - this node is the one guardian (k = 1);
+    - the node key is delegated as admin;
+    - the v1 log's live members become workloads;
+    - the person `owner` has the node key as credential and the admin role;
+    - the policy is `personal`;
+    - epoch 1 is issued for `authority.voters`.
+    A second run changes no byte. A founding signed by another CA is refused.
+  - The group commits the founding log once, as leader, and the node serves its own
+    guardian. A fresh node therefore signs in through `ahto ui` with no seed.
+  - Found: a certificate that lapsed while the group was down could never be renewed. The
+    renewal is the next lifetime after the old end, and that window was already in the
+    past.
+  - Fix: `Cert.Renewal` now gives the next whole lifetime past the old end that is still
+    ahead of now. A retry gets the same bytes, and the leader and the guardian both check
+    it.
+  - Tests, each failing before:
+    - `TestCAInitFounds` (no founding: "the v1 member as a workload");
+    - `TestFoundLapsedRenews` (`not_after outside the signing window`);
+    - `TestCertRenewal`;
+    - `TestUICode` and `TestServeSignIn`, now on a node founded by `ca init`.
+
+- **"feat(identity): invites admit a person with one credential, once" (46e49be).**
+  - Two new log kinds:
+    - `KindInvite` (16) holds the token's SHA-256, the person who made the invite, the role
+      bits and the expiry.
+    - `KindJoin` (17) holds that hash, a new person id and a tagged device key. In one entry
+      it creates the person, binds the credential with the invite's roles and spends the
+      invite.
+  - The snapshot refuses a join on an unknown, used or expired invite, and on a key bound
+    before, even one since revoked. The join entry's hash is the binding's admission, so
+    `KindRevokeCredential` revokes a joined key like any other.
+  - `CreateInvite`:
+    - admin only, through `Authorize`;
+    - the token is 256 bits from `crypto/rand`, base64url, and appears in that answer only;
+    - the default life is 7 days, and the cap is 30.
+  - `ListInvites`: admin only, oldest first, paged.
+  - `AcceptInvite` is open, as sign-in is. It takes:
+    - the token;
+    - a challenge of this node;
+    - a new Ed25519 or P-256 device key, with a signature over `PossessionText` (SHA-256 of
+      "ahto-poc", the fingerprint, the nonce and the tagged key).
+    A sign-in signature cannot stand in for the proof, because sign-in text never starts
+    with that tag. The join is committed through the group with the node's admin key, and
+    the joiner is signed in at once.
+  - `TestServeSignIn` now runs the whole path end to end: `ca init`, owner sign-in, invite,
+    a device joins, signs in again, is revoked, and gets 401.
+  - Tests, each checked to fail before by reverting or mutating its code:
+    - `TestInviteJoin`, in `p2p`: a mutation that never records `UsedBy` let a used invite
+      read as open;
+    - `TestInvite`: the round, refusals and expiry; it did not build without the
+      implementation;
+    - `TestInviteAuthorize`: with the admin rule reverted, it got `<nil>` where it wanted
+      `PermissionDenied`;
+    - `TestInviteNotLogged`: slog and zerolog both go to one buffer; a mutation that logged
+      the token gave "the token is in the logs";
+    - `TestServeSignIn`: without the writer wired in, it got `400 failed_precondition`.
+
+- **"refactor(p2p,identity): one key encoding, one identity Local, the node key written once
+  atomically" (5a131ab).** The duplicates folded:
+  - `members.PublicCA` encoded the key itself. It now goes through `p2p.Ed25519`, so a nil
+    key is an error instead of a panic.
+  - The identity `protocol.Local` literal was written in both `cli/settings.go` and the test
+    gateway. It is now `Service.Local()`.
+  - `LoadKey` wrote the node key with `O_EXCL` and then a plain write, so a second process
+    could read a half-written key. It now writes through `adapters.WriteOnce` (atomic,
+    fsynced, mode 0600).
+  - Test: `TestKey` now starts 16 `LoadKey` calls at once on a missing key and checks
+    `PublicCA(nil)` and a secp256k1 key. Before, it panicked on `PublicCA(nil)`, and in 5
+    of 200 runs a start read a half-written key (`required field ... Type not set`).
+
+**Decided, and why** (the narrowest secure choice where the brief was open):
+- The proto has no USED state, so a used invite shows `STATE_EXPIRED` with
+  `used_by_person_id` set.
+- Unknown, used, expired and malformed tokens all get one `Unauthenticated` message, so the
+  answer reveals nothing about the token.
+- An invite admits a person, not a voter. A join with a transport role is `Unimplemented`,
+  because the guardian's renewal signs only same-key renewals and a voter join changes the
+  group.
+- Invites are signed with the node's key, which is admin on the node that founded the
+  network. Another node answers `FailedPrecondition` (it writes no log) or `Unavailable`
+  (not the leader); there is no leader forwarding yet. A joiner uses the founding node's
+  gateway.
+- `display_name` is not stored until the names policy (d4).
+- An invite cannot be revoked before d4. Until then it lapses with its ttl (30 days at
+  most).
+- A join refuses a key bound before, even a revoked one, so a revoked device never returns
+  through an invite.
+- The token is never logged: only its hash enters the log, and `TestInviteNotLogged` proves
+  it.
+- Inaccuracy found: `Group.Add`'s doc named `ErrGap` for a lost race, but the race returns
+  `ErrFork`. The doc is corrected, and the writer retries both, three times.
+
+**Duplicates found and not folded** (outside this change; each writes a temp file and
+renames it by hand instead of using `adapters.WriteAtomic`):
+- `src/cas/cas.go`
+- `src/settings/settings.go`
+- `src/function/service.go`
+- `src/filelist/filelist.go`
+- `src/syncer/schedule.go`
+- `src/advisory/fetch.go` (two)
+- `src/query/find.go`
+- `cli/cas.go` uses `os.WriteFile`
+
+**Numbers.**
+- Race: `-race -count=20` on `cli`, `identity` and `p2p/...`: every package passed except
+  one run of `TestLeaseFailover` (a new leader after 1.011 s, want within 1 s). That test
+  measures real time and missed under a host load of 16; run alone, `-race -count=40`, it
+  passed every time. d3 does not touch elections: the founding commit runs only when the
+  group has a founding log, which the lease tests never set.
+- Gates, run one after another: `fmt:check`, `vet`, `test` (38 packages), `lint` (0 issues)
+  and `secrets` all pass.
+- Benchmarks, base f02de3c → d3, run interleaved, median of 6 (`-benchmem`, darwin/arm64,
+  host load 16):
+  - `BenchmarkAuthorize`: 30.8 → 31.4 ns/op, 0 B/op and 0 allocs/op;
+  - `BenchmarkSessionGet`: 11.5 → 11.6 ns/op, 0 B/op and 0 allocs/op.
+
+**Left open:**
+- Accepting an invite has no CLI or UI yet; it is the REST and gRPC call only.
+- v1 members admitted after the founding are not carried into the v2 log.
+- If `Save` fails after epoch 1 is locked, the guardian refuses a different epoch-1 body
+  until that file is removed.
+- A locked renewal body blocks the guardian for that epoch.
+- Admin writes made while the network is being founded can fork; callers retry.
 
 ## Risks
 
