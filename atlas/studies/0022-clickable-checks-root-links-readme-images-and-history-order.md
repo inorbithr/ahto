@@ -77,11 +77,44 @@ Four reports from the owner on 2026-11-27 (RFC 0018):
   - golang/go `commits/HEAD`, dark, at 1280 and 390 px: one group, "November 2026 · 50"; the Inspector's "Lately" reads Nov 27, Nov 27, Nov 27, Nov 26, Nov 26; the page is 390 px wide at 390; no console errors.
   - :8081 and :8095 run engines without `commit_time`. They load with no errors and still show today's split months until their engines are updated.
 
+## Sixth report: history speed on linux and the other repositories (2026-11-27, evening)
+
+- **The report.** "history read is really slow can you look into performances and speed up loading of the history on linux and and rest of the repos".
+- **Method.** `curl -w %{time_total}` against the demo API (`https://demo.ahto.dev/api/v1/source/...`), and headless Chrome on Vite :8095 pointed at the demo API, dark, 1280 and 390 px. Every number below was measured on 2026-11-27.
+- **The History tab (REST, first page of 50).**
+
+  | Repository | Root | README.md |
+  |---|---|---|
+  | torvalds/linux | 0.80 s | none (linux has no README.md) |
+  | golang/go | 0.74 s | 0.42 s |
+  | nodejs/node | 0.96 s | 0.42 s |
+  | rust-lang/rust | 1.44 s | 0.36 s |
+  | php/php-src | 1.17 s | 0.41 s |
+
+  - Pages 2 to 10 took 0.69–0.90 s at the root of linux and of rust. linux `MAINTAINERS` pages 1 to 5 took 0.35–0.42 s.
+  - In the browser, the first rows showed in 1.43 s (linux), 1.62 s (rust) and 1.44 s (node), app boot included. "Load 50 more" took 0.83 s, 0.62 s and 0.83 s. No console errors and no sideways scroll.
+- **The slow part was the workbench's time bar.**
+  - It found each stop by reading the whole history of the path. On linux root that is 77,748 commits: a bar click took 198 s. On linux `MAINTAINERS` it took 4.46 s.
+  - The activity bars took 0.22–0.43 s on linux (root, `MAINTAINERS`, `drivers`; month and year scale; the stream too), and they already say which buckets hold commits.
+  - One `history/stream` window on linux root took 0.83 s for a month (2018-06, 280 commits), 3.18 s for 2018 (2,439 commits) and 3.98 s for 2025 (2,833 commits). The engine streams about 400–700 commits a second.
+- **Built (2026-11-27, ADR 0013).** Each stop is read from its own bucket window, cached by URL. The stops' starts come from the activity bars. A file's diff base is the previous bucket's stop. Play prefetches the next stop.
+- **Preview proof (2026-11-27).**
+  - On :8095 (the demo API): a linux root bar click lands in 1.11 s, golang/go in 0.84 s, linux at 390 px in 0.84 s, and linux `MAINTAINERS` in 0.42–0.82 s.
+  - Play on linux `MAINTAINERS`: every request took 0.41 s or less. A step takes 2.45–4.77 s, which is the 1.5 s pacing plus about 0.58 s of long tasks and reading both sides of an 800 KB file. That is by design.
+  - City Play on linux root runs as the in-place timelapse ("Playing 1× · 2018-12"). Its slowest reads are City reads, not history: `authors?commit=` took 4.35 s and the arrow `stats` 3.35 s.
+  - On :8097 (a local gateway on a copy of the lake): the golang/go "2018-06 · 304 commits · 99 authors" bar lands in 0.22 s on f5921d48f1f9, which the gateway's stream confirms (304 commits, newest f5921d48f1f9 at 2018-06-30T23:29:41Z).
+- **For the engine.** No ahto engine session was running on 2026-11-27, so these asks are recorded here:
+  1. Let `ActivityBucket` (GetActivity and StreamActivity) carry each bucket's newest commit (its id and author time). The time bar would then need no history read at all, and year stops on linux would drop from 3–4 s to the activity read's 0.2–0.4 s. Another way: let StreamHistory order by author time and take a limit.
+  2. The City's `authors` and `stats` reads at one linux commit take 3–4 s.
+
 ## What it means
 
 - Reports 1 to 3 were UI gaps and are fixed.
 - Report 4 was not a sorting bug. Same-day rows now show the minute, so their order reads as one.
 - Report 5 was a dating bug: rows came in the order commits landed but were dated by when they were written. Every list is now dated by when the commit landed, so each month shows once. The live servers need the new engine before they show it.
-- Two things are the gateway's to change, not the UI's:
+- Report 6: the History tab was already under 1.7 s on every demo repository. The slow part was the time bar, which read a path's whole history for each click. It now reads one bucket, so a linux click lands in about a second instead of 198 s.
+- These are the gateway's to change, not the UI's:
   - SVG on `/raw`.
+  - The newest commit per activity bucket, so year stops on linux need no 3–4 s history read.
+  - The City's 3–4 s `authors` and `stats` reads on linux.
   - Whether the history should list commits that only side branches hold.
