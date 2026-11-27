@@ -107,14 +107,45 @@ Four reports from the owner on 2026-11-27 (RFC 0018):
   1. Let `ActivityBucket` (GetActivity and StreamActivity) carry each bucket's newest commit (its id and author time). The time bar would then need no history read at all, and year stops on linux would drop from 3–4 s to the activity read's 0.2–0.4 s. Another way: let StreamHistory order by author time and take a limit.
   2. The City's `authors` and `stats` reads at one linux commit take 3–4 s.
 
+## Seventh report: the engine's half of the speed (2026-11-27, night)
+
+- **The report.** The owner, quoting the sixth report's two engine asks: "yeah I need this fixed". Later: "can we use redis or mdbx or something to help out with this issue?"
+- **Method.** `curl -w '%{time_total} %{time_starttransfer}'` against the demo API with `Accept-Encoding: gzip`, as a browser sends it. Cold means a commit read for the first time.
+- **Found on the demo (2026-11-27).**
+
+  | Read on torvalds/linux | Cold total | Cold first byte | Warm first byte | Body (gzip) |
+  |---|---|---|---|---|
+  | `authors?commit=` | 3.54–3.99 s | 3.18–3.27 s | 0.39–0.41 s | 6.07 MB (0.90 MB), 34,358 authors |
+  | arrow `stats` | 1.70 s | 1.29–1.30 s | 1.04 s | 12.9 MB (3.09 MB), 97k files |
+
+  - Root authors: `owners()` in `src/query/graph.go` streamed every commit row of the repository (about 1.3 M on linux) to Go and kept the reachable ones row by row.
+  - Arrow `stats` still waited 1.04 s warm, because nothing kept the answer on the server.
+  - `ListAuthorsRequest` had no limit, so the City got all 34,358 authors.
+- **Asked.** The ahto session was sent four asks: bucket commits on `ActivityBucket`, a faster root `owners()` with a `limit` on ListAuthors, a server cache for the Arrow stats, and an edge cache rule for immutable `/api` answers.
+- **Redis or MDBX: no.** The answer the server lacked is one Arrow buffer per commit, made and read by the one gateway process. An in-process cache keyed by commit keeps it with no network hop, no new service to run on the demo, and nothing to keep in sync: a commit's answer never changes. MDBX would be a second store next to the lake for data the lake already holds. The ahto session agreed.
+- **Built by the engine (PR #39, merged 2026-11-27).**
+  - `ActivityBucket` carries `commit`, `author_time` and `first_commit`: the bucket's newest commit, its time, and its oldest commit.
+  - ListAuthors takes `limit` and answers `total`. Authors and owners read a columnar copy.
+  - Arrow answers are kept in the gateway (16 entries, 32 MiB).
+- **Built in the UI.**
+  - `bucketStop(start, bucket)` in `workbench-data.ts` makes a stop from the bucket's own commit, time and first commit.
+  - `stopIn` in `views/workbench.tsx` uses that stop first, so a bar click, a Play step and a City rebuild read no history. On a gateway without bucket commits it falls back to the window read of ADR 0013.
+  - The City's authors come from the Arrow stats' owners, not from ListAuthors. `usePeople` keeps the full ListAuthors read with no `limit`: it merges identities into people, and `total` counts the raw identities, so a limit would cut people the lists show.
+- **Proof (2026-11-27, Vite :8097 on a local gateway built from PR #39 with `-tags=duckdb_arrow`, on a copy of the lake, golang/go).**
+  - City year-bar clicks land in 0.03–0.08 s with 0 history reads. The commit each click lands on is the bucket's `commit`.
+  - File view at 390 px: a click lands in 0.17–0.23 s, and the stop needs no history read.
+  - City Play at year scale steps one year about every 2 s (1972, 1988, 2008, 2009, 2010, 2011) with 0 history reads and no console errors.
+  - Arrow `stats`: 0.51 s cold, 0.001 s warm. The full authors read: 0.54 s.
+  - `npx tsc --noEmit` is clean and `npm test` passes 308 of 308.
+- **Not yet on the demo.** On 2026-11-27, after PR #39 merged, the demo's year activity for golang/go still had no `commit` field, so it runs the gateway from before PR #39 and the UI uses the fallback there. The linux numbers are to be measured once the ahto session deploys it.
+
 ## What it means
 
 - Reports 1 to 3 were UI gaps and are fixed.
 - Report 4 was not a sorting bug. Same-day rows now show the minute, so their order reads as one.
 - Report 5 was a dating bug: rows came in the order commits landed but were dated by when they were written. Every list is now dated by when the commit landed, so each month shows once. The live servers need the new engine before they show it.
 - Report 6: the History tab was already under 1.7 s on every demo repository. The slow part was the time bar, which read a path's whole history for each click. It now reads one bucket, so a linux click lands in about a second instead of 198 s.
+- Report 7: the engine now sends each bucket's newest commit and keeps the Arrow answers, so a bar click reads no history and a warm City reads its stats in a millisecond. No Redis or MDBX: an in-process cache is enough for answers that never change.
 - These are the gateway's to change, not the UI's:
   - SVG on `/raw`.
-  - The newest commit per activity bucket, so year stops on linux need no 3–4 s history read.
-  - The City's 3–4 s `authors` and `stats` reads on linux.
   - Whether the history should list commits that only side branches hold.
