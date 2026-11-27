@@ -1305,3 +1305,32 @@ Next chunk (d3):
 - More than one network per node (the contract leaves room).
 - Names beyond the `names` policy value (the name directory is study 0004's later phase).
 - ML-DSA signatures (the key-type tag leaves room).
+
+## Amendment 2026-11-27: flaky authority tests, one product cause
+
+`go test -race -count=20 ./src/p2p/authority/` failed on TestCertVoterSet, TestCosign,
+TestLeaseNotAfter and TestLeaseWokenLaptop. Each passed alone. Measured before the change on a
+loaded host (about 100 runs of the five tests): TestCertVoterSet 2, TestLeaseNotAfter 1 (and 3
+more with the debug build), TestCosign "epoch 1 not installed" 2 and a stale-leader failure 10.
+
+- Dial backoff (a product bug, TestCosign "not installed" and the "no lease" family). Raft's
+  log of a voter that never heard from the leader shows its first dial failing with `tls:
+  received unexpected handshake message of type *tls.clientHelloMsg when waiting for
+  *tls.serverHelloMsg`: two voters dialed each other at the same moment (TCP simultaneous
+  open). go-libp2p then keeps the voter in dial backoff, 5 s after one failure and
+  `5 s + 1 s * n^2` after n, up to 5 min (go-libp2p v0.52.0, `p2p/net/swarm/swarm_dial.go`,
+  `BackoffBase`, `BackoffCoef`, `BackoffMax`). Every stream to that voter fails at once with a
+  backoff error: Raft's retries, the lease renewals and the co-sign. `Layer.redial` clears the
+  voter's backoff before each of the three dial sites. `network.WithForceDirectDial` was not
+  used: it drops relayed addresses. Each caller is paced by its own retry (Raft backs off, the
+  lease retries every L/16), so a dead voter costs no more dials than before the backoff
+  existed. TestDialAfterFailure leaves the backoff a failed dial leaves; it fails without the fix.
+- TestCertVoterSet (a test timing assumption): the probe waited 500 ms, the same as the quarter
+  of the 2 s test term the lease handler waits for a request, so the handler's reset could win.
+  The probe now waits an eighth of the term.
+- TestCosign and TestLeaseNotAfter (test assumptions): one read the epoch of the node that led
+  at install time, though propose returns once a voter holds the certificate; the other asked
+  that node for a lease answer after the lead could have moved. They wait with `installed` and
+  `follows`.
+- TestLeaseFailover (lease lost 1.97 s after the leader dies, against a 2 s limit) fails only
+  when the host is overloaded; it measures real time by design and is left as it is.
