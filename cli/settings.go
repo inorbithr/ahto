@@ -15,7 +15,6 @@ import (
 	"github.com/0x19/ahto/src/lake"
 	"github.com/0x19/ahto/src/logger"
 	"github.com/0x19/ahto/src/p2p"
-	identityv1 "github.com/0x19/ahto/src/pb/ahto/identity/v1"
 	"github.com/0x19/ahto/src/protocol"
 	"github.com/0x19/ahto/src/settings"
 	"github.com/0x19/ahto/src/source"
@@ -105,7 +104,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member) (g *protocol.Gat
 		if !cfg.Protocol.AllowRemote {
 			m.svc.Owner = m.owner // a gateway open to remote callers mints no one-time code
 		}
-		local = append(local, protocol.Local{Name: "identity", Desc: &identityv1.IdentityService_ServiceDesc, Impl: m.svc})
+		local = append(local, m.svc.Local())
 		opts.Authorize, opts.Authority = m.svc.Authorize, m.svc.AuthorityStatus
 	}
 	opts.Local = local

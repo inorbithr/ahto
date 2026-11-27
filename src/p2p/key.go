@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/0x19/ahto/src/adapters"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
 )
@@ -54,20 +55,17 @@ func LoadKey(path string, create bool) (crypto.PrivKey, peer.ID, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, "", err
 	}
-	// O_EXCL so two processes starting at once do not both write a key.
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = root.Close() }()
+	// Once, so of two processes starting at once one writes the key and the other reads it;
+	// atomic, so a crash leaves no half-written key behind.
+	if err := adapters.WriteOnce(root, filepath.Base(path), b); err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			return LoadKey(path, false)
 		}
-		return nil, "", err
-	}
-	if _, err := f.Write(b); err != nil {
-		_ = f.Close()
-		_ = os.Remove(path)
-		return nil, "", err
-	}
-	if err := f.Close(); err != nil {
 		return nil, "", err
 	}
 	id, err := peer.IDFromPrivateKey(k)

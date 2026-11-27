@@ -137,14 +137,11 @@ func NewLog(network string, ca ed25519.PublicKey) *Log {
 
 // PublicCA is the "ed25519:<base64>" public key of a private key.
 func PublicCA(key crypto.PrivKey) (string, error) {
-	raw, err := key.GetPublic().Raw()
+	k, err := Ed25519(key)
 	if err != nil {
-		return "", err
-	}
-	if key.Type() != crypto.Ed25519 || len(raw) != ed25519.PublicKeySize {
 		return "", errors.New("p2p: the CA key is not ed25519")
 	}
-	return FormatCA(raw), nil
+	return FormatCA(k.Public().(ed25519.PublicKey)), nil
 }
 
 // Network is the log's network id.

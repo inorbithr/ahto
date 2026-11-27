@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -154,6 +155,33 @@ func TestKey(t *testing.T) {
 	}
 	if _, _, err := LoadKey(p, false); err == nil {
 		t.Error("a key others can read was used")
+	}
+
+	// Processes starting at once agree on one key, and none reads a half-written one.
+	q := filepath.Join(t.TempDir(), "race.key")
+	ids := make([]peer.ID, 16)
+	errs := make([]error, len(ids))
+	var wg sync.WaitGroup
+	for i := range ids {
+		wg.Go(func() { _, ids[i], errs[i] = LoadKey(q, true) })
+	}
+	wg.Wait()
+	for i := range ids {
+		if errs[i] != nil || ids[i] != ids[0] {
+			t.Fatalf("start %d: %s %v, want %s", i, ids[i], errs[i], ids[0])
+		}
+	}
+	if es, _ := os.ReadDir(filepath.Dir(q)); len(es) != 1 {
+		t.Errorf("the key directory holds %d files, want the key alone", len(es))
+	}
+
+	// The CA's public key is the CA key's own, and only an Ed25519 key is one.
+	if _, err := PublicCA(nil); err == nil {
+		t.Error("a nil CA key was formatted")
+	}
+	sk, _, _ := crypto.GenerateSecp256k1Key(nil)
+	if _, err := PublicCA(sk); err == nil {
+		t.Error("a secp256k1 CA key was formatted")
 	}
 }
 

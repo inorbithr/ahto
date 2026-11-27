@@ -2,6 +2,7 @@ package identity
 
 import (
 	"github.com/0x19/ahto/src/p2p"
+	identityv1 "github.com/0x19/ahto/src/pb/ahto/identity/v1"
 	"github.com/0x19/ahto/src/protocol"
 	"github.com/0x19/ahto/src/protocol/transcode"
 	"google.golang.org/grpc/codes"
@@ -26,6 +27,12 @@ var (
 	errLocal  = status.Error(codes.PermissionDenied, "the one-time code works over loopback only")
 	errReauth = status.Error(codes.Unauthenticated, "the session is idle past its limit: reauthenticate with its key")
 )
+
+// Local is the service as the gateway serves it in-process (protocol.Options.Local), under
+// the name the routes and Authorize know it by.
+func (s *Service) Local() protocol.Local {
+	return protocol.Local{Name: "identity", Desc: &identityv1.IdentityService_ServiceDesc, Impl: s}
+}
 
 // Authorize is the gateway's default-deny check (protocol.Options.Authorize): the person a
 // call runs as, or why it is refused. With identity off every call passes and the

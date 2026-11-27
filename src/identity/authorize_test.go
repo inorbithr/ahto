@@ -31,7 +31,7 @@ func (f *fixture) gateway(t testing.TB) (*protocol.Gateway, string) {
 	t.Helper()
 	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{
 		Version: "test", Environment: "development", Logger: f.logger,
-		Local:     []protocol.Local{{Name: "identity", Desc: &identityv1.IdentityService_ServiceDesc, Impl: f.svc}},
+		Local:     []protocol.Local{f.svc.Local()},
 		Authorize: f.svc.Authorize,
 	})
 	if err != nil {
