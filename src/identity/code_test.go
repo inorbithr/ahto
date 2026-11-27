@@ -9,7 +9,6 @@ import (
 
 	"github.com/0x19/ahto/src/p2p"
 	identityv1 "github.com/0x19/ahto/src/pb/ahto/identity/v1"
-	"github.com/0x19/ahto/src/protocol"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -40,11 +39,7 @@ func (f *fixture) mint(t *testing.T, dev crypto.Signer) (string, error) {
 func (f *fixture) redeem(c context.Context, otc string) (*identityv1.VerifySignInResponse, string, error) {
 	var hdr metadata.MD
 	resp, err := f.client.VerifySignIn(c, codeReq(otc), grpc.Header(&hdr))
-	secret := ""
-	if v := hdr.Get(protocol.MDSetSession); len(v) > 0 {
-		secret = v[0]
-	}
-	return resp, secret, err
+	return resp, setSession(hdr), err
 }
 
 // The code of `ahto ui`: only the node's own key mints it; it signs a browser in as the

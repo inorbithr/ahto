@@ -59,11 +59,7 @@ func (f *fixture) accept(c context.Context, token string, dev crypto.Signer, sig
 			KeyType: identityv1.KeyType(key[0]), PublicKey: key[1:], Signature: sig,
 		}}},
 	}, grpc.Header(&hdr))
-	secret := ""
-	if v := hdr.Get(protocol.MDSetSession); len(v) > 0 {
-		secret = v[0]
-	}
-	return resp, secret, err
+	return resp, setSession(hdr), err
 }
 
 func newDevice(t *testing.T) crypto.Signer {

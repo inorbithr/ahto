@@ -134,11 +134,15 @@ func (f *fixture) answer(c context.Context, dev crypto.Signer, nonce []byte, fp,
 		Nonce: nonce,
 		Proof: &identityv1.VerifySignInRequest_Key{Key: &identityv1.KeySignature{CredentialId: hexKey(key), Signature: sig}},
 	}, grpc.Header(&hdr))
-	secret := ""
+	return resp, setSession(hdr), err
+}
+
+// setSession is the session secret a response header sets, or "".
+func setSession(hdr metadata.MD) string {
 	if v := hdr.Get(protocol.MDSetSession); len(v) > 0 {
-		secret = v[0]
+		return v[0]
 	}
-	return resp, secret, err
+	return ""
 }
 
 // testLease is a lease that serves or not, as a test sets it.
