@@ -232,6 +232,7 @@ func TestSettings(t *testing.T) {
 		{func(s *Settings) { s.Networks[0].Peers = []Peer{{ID: "laptop"}} }, "p2p.networks[0].peers[0].id"},
 		{func(s *Settings) { s.Networks[0].Peers = []Peer{{ID: good}, {ID: good, Enabled: off()}} }, "p2p.networks[0].peers[1].id"},
 		{func(s *Settings) { s.Networks[0].Authority.Voters = []string{good, "laptop"} }, "p2p.networks[0].authority.voters[1]"},
+		{func(s *Settings) { s.Networks[0].Audit.Retention = time.Hour }, "p2p.networks[0].audit.retention"},
 	} {
 		s := Settings{Enabled: true, Networks: []Network{{ID: "acme"}}}
 		s.SetDefaults()

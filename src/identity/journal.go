@@ -88,21 +88,17 @@ func openJournal(root *os.Root) (*journal, error) {
 }
 
 // days is the journal's files, oldest first.
-func (j *journal) days() ([]string, error) {
-	ents, err := fs.ReadDir(j.root.FS(), ".")
-	if err != nil {
-		return nil, err
+func (j *journal) days() ([]string, error) { return dayFiles(j.root, ".log") }
+
+// trim removes the files whose whole day is before cut, never the newest one, which is
+// the one written. index starts over after it. A nil journal has none.
+func (j *journal) trim(cut time.Time) error {
+	if j == nil {
+		return nil
 	}
-	var out []string
-	for _, e := range ents {
-		if day, ok := strings.CutSuffix(e.Name(), ".log"); ok && !e.IsDir() {
-			if _, err := time.Parse(time.DateOnly, day); err == nil {
-				out = append(out, e.Name())
-			}
-		}
-	}
-	slices.Sort(out)
-	return out, nil
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return trim(j.root, ".log", cut)
 }
 
 // recover reads the newest file's last line, after cutting a line its write did not finish.
@@ -257,7 +253,7 @@ func (j *journal) scan(name string) error {
 			if k := len(j.rows); k > 0 {
 				t = max(t, j.rows[k-1].t)
 			}
-			j.rows = append(j.rows, auditRow{t: t, action: r.Action, person: r.Person, day: j.file, at: j.off, n: i})
+			j.rows = append(j.rows, auditRow{t: t, seq: r.Seq, action: r.Action, person: r.Person, day: j.file, at: j.off, n: i})
 		}
 		j.off += int64(i) + 1
 		b = b[i+1:]

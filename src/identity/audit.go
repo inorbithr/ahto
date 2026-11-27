@@ -96,7 +96,8 @@ func span(since, until *timestamppb.Timestamp) (int64, int64) {
 // auditRow is one audit event as an index keeps it: its time, what a filter reads, and
 // where the event is. A network row holds its log entry, a node row its journal line.
 type auditRow struct {
-	t              int64 // unix seconds, never less than the row before it in its index
+	t              int64  // unix seconds, never less than the row before it in its index
+	seq            uint64 // a network row's position in the log from 1, a node row's journal sequence
 	action, person string
 	raw            []byte // a network row's entry, the log's own
 	day, n         int    // a node row's file, as an index into the journal's names, and length
@@ -138,7 +139,7 @@ func (x *netIndex) update(log *p2p.LogV2) []auditRow {
 		if k := len(x.rows); k > 0 {
 			t = max(t, x.rows[k-1].t)
 		}
-		x.rows = append(x.rows, auditRow{t: t, action: action, person: x.people[string(actor(e))], raw: raw})
+		x.rows = append(x.rows, auditRow{t: t, seq: x.n, action: action, person: x.people[string(actor(e))], raw: raw})
 	}
 	return x.rows[:len(x.rows):len(x.rows)]
 }

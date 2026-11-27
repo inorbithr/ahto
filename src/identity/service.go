@@ -82,6 +82,7 @@ type Service struct {
 	used    map[[nonceLen]byte]int64 // challenges that signed someone in, by expiry
 	counts  *counters                // passkey signature counters, on this node
 	journal *journal                 // this node's audit events
+	mirror  *mirror                  // the audit copy for a SIEM and the retention; nil until Keep
 	codes   [liveCodes]liveCode      // the live one-time codes, in memory only
 }
 
@@ -123,12 +124,14 @@ func New(dir string, log *p2p.LogV2, lease Lease) (*Service, error) {
 	return s, nil
 }
 
-// Close lets go of the identity folder.
+// Close stops the audit copy after a last pass, then lets go of the identity folder.
 func (s *Service) Close() error {
 	if s.root == nil {
 		return nil
 	}
-	return errors.Join(s.journal.close(s.now()), s.counts.close(), s.root.Close())
+	err := s.mirror.close(s)
+	s.mirror = nil
+	return errors.Join(err, s.journal.close(s.now()), s.counts.close(), s.root.Close())
 }
 
 // on reports whether identity runs here.

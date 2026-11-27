@@ -39,7 +39,7 @@ func auditFixture(b *testing.B, n int) (*fixture, context.Context) {
 }
 
 // writeJournal writes n chained journal lines from start, every step, as the journal does.
-func writeJournal(b *testing.B, dir string, start time.Time, n int, step time.Duration) {
+func writeJournal(b testing.TB, dir string, start time.Time, n int, step time.Duration) {
 	b.Helper()
 	files := map[string][]byte{}
 	var prev [sha256.Size]byte

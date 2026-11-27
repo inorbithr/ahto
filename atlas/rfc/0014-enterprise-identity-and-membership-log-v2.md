@@ -306,8 +306,10 @@ old key and revokes every session.
   session events. Events say who, what, outcome; never request content.
 - `ListAuditEvents` pages per ADR 0004. `ExportAuditEvents` streams a range in order (SSE
   over HTTP, one JSON object per event).
-- A node can also append events to a JSON-lines file for a SIEM shipper, with a retention
-  setting for those files. The log itself is never trimmed.
+- A node can also copy the events to JSON-lines files for a SIEM shipper, one
+  `<YYYY-MM-DD>.jsonl` a UTC day in `audit.dir`, with a retention setting for those files
+  and the node's own journal. The newest file of each is never removed, and the log itself
+  is never trimmed.
 
 ### Hardware keys (chunk h)
 
@@ -361,8 +363,9 @@ p2p:
         dir: ""                    # in p2p.dir: Raft's log, stable store, snapshots and
                                    # sessions; default <id>.authority
       audit:
-        file: ""                   # JSON-lines file for a SIEM shipper; empty: off
-        retention: 8760h           # export files older than this are removed
+        dir: ""                    # in p2p.dir: one <day>.jsonl a UTC day for a SIEM
+                                   # shipper; empty: off
+        retention: 8760h           # audit files older than this are removed
 ```
 
 - Validation refuses to start, naming the field, when:

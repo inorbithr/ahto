@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/libp2p/go-libp2p/core/peer"
 	ma "github.com/multiformats/go-multiaddr"
@@ -102,7 +103,23 @@ type Network struct {
 	Peers []Peer `yaml:"peers"`
 	// Authority is this node's part in the network's authority group (RFC 0014).
 	Authority Authority `yaml:"authority"`
+	// Audit is where this node copies its audit events for a SIEM shipper, and how long
+	// their files are kept (RFC 0014).
+	Audit Audit `yaml:"audit"`
 }
+
+// Audit is a node's copy of its network's audit events, and their retention (RFC 0014).
+type Audit struct {
+	// Dir gets one <day>.jsonl a UTC day, the network's events and this node's, oldest
+	// first, one JSON object a line, in p2p.dir unless absolute. Default "": no copy.
+	Dir string `yaml:"dir"`
+	// Retention is how long the copy's day files and the node's own journal files are
+	// kept. The log itself is never trimmed. Default 8760h, at least 24h.
+	Retention time.Duration `yaml:"retention"`
+}
+
+// defaultRetention is how long audit files are kept when audit.retention is unset.
+const defaultRetention = 365 * 24 * time.Hour
 
 // Authority is a node's part in its network's authority group (RFC 0014).
 type Authority struct {
@@ -226,6 +243,22 @@ func (s Settings) PSKPath(n Network) string {
 	return s.file(n.PSKFile)
 }
 
+// AuditDir is the network's audit.dir in Dir unless absolute, or "" when it has none.
+func (s Settings) AuditDir(n Network) string {
+	if n.Audit.Dir == "" {
+		return ""
+	}
+	return s.file(n.Audit.Dir)
+}
+
+// AuditRetention is the network's audit.retention, else a year.
+func (n Network) AuditRetention() time.Duration {
+	if n.Audit.Retention == 0 {
+		return defaultRetention
+	}
+	return n.Audit.Retention
+}
+
 // file is f in Dir, or f itself when it is absolute.
 func (s Settings) file(f string) string {
 	if filepath.IsAbs(f) {
@@ -341,6 +374,9 @@ func (s Settings) Validate() error {
 			if _, err := peer.Decode(v); err != nil {
 				bad(fmt.Sprintf("%s.authority.voters[%d]", f, j), "%q is not a peer ID", v)
 			}
+		}
+		if r := n.Audit.Retention; r != 0 && r < 24*time.Hour {
+			bad(f+".audit.retention", "%s is under 24h", r)
 		}
 	}
 	return errors.Join(errs...)
