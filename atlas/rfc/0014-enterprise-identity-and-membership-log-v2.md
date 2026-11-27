@@ -212,7 +212,8 @@ u8    key_type    1 ed25519, 2 P-256
   that wakes is expired. No lease survives a restart. A lease is clipped to the
   certificate's not_after.
 - Raft's default timeouts elect a new leader in a few seconds, inside the L/2 margin, so a
-  failover costs no node its lease. To be measured (chunk e).
+  failover costs no node its lease. Measured in chunk e: elected in 1.86–2.68 s, no survivor
+  ever unleased.
 - **Epoch certificates** last T = 24 h by default, set per network in
   `NetworkPolicy.epoch_lifetime`, at most 7 days. Guardians' nodes co-sign the renewal when online if it
   matches their per-epoch lock. The Team page warns at T/2.
@@ -612,7 +613,8 @@ Next chunk:
   not_after.
 - The `serve_last_verified` outage policy.
 - Authority status in `WatchStatus`.
-- The failover time with Raft's default timeouts is measured in chunk e.
+- ~~The failover time with Raft's default timeouts is measured in chunk e.~~ Done in chunk e:
+  elected in 1.86–2.68 s, every survivor leased throughout (`TestLeaseFailoverDefaults`).
 
 ## Built: chunk c3 (2026-11-26)
 
@@ -2146,6 +2148,91 @@ The follow-ups that d4b and d5 left open, in six commits on `raft-d6`, each with
   would put every sign-in on the Raft path.
 - The counter log and the authority's framed log are two append-only formats; folding the
   counters onto the framed log is a candidate for unification.
+
+## Built: chunk e (2026-11-27)
+
+The proof chunk: the lease rule checked by a model, failover measured with Raft's default
+timeouts, and the log measured and made cheaper at 100,000 entries. It is in seven commits
+on `raft-e`, each with its test. The numbers and profiles are in
+[study 0023](../studies/0023-membership-log-at-100k-and-failover-measured.md).
+
+- **One lease rule** (ca8e380). The transport and the lease made the same voter check, and
+  now share one function. The lease rule is `leaseHolds` on its own, so the model below
+  runs the exact rule a node runs. `Leased` and `Serving` are proven at 0 allocs a call.
+- **A model test of leases, the sequencer and rekey** (f9dc486). `TestModelLeases` runs
+  three nodes with drifting lease clocks (ρ = 1%) and wall clocks skewed by ±`WallSkew`.
+  The run covers partitions, failover, revokes, reissues and an attacker who holds an old
+  group key. It checks every state to depth 5 and 600 random walks of 400 steps (1,232,158
+  states in 0.38 s), with the real `leaseHolds` on real certificates. A node is never
+  leased:
+  - without itself in the certificate;
+  - at or past not_after;
+  - past its term;
+  - past r + L/(1−ρ) after a revoke;
+  - behind the log it renewed against.
+
+  `TestModelCatchesBrokenRules` breaks five rules one at a time, and each is caught at the
+  bound it crosses.
+- **Benchmarks at 100,000 entries** (b9fd3c2). `AppendV2_100k`, `EncodeV2_100k`,
+  `AuthorizeV2_100k` and `LoadV2_100k` run against a fixture with one key per person, so
+  `Load` verifies a real signature per entry rather than a cached one.
+- **Incremental snapshots** (6a70de7). Before this, a snapshot after one entry
+  rebuilt every map, so an append at 100,000 entries cost a full copy. Now each snapshot
+  map is a layered copy-on-write map:
+  - The keys changed since the last fold sit in a small top layer, over a base that every
+    later snapshot shares and nothing writes.
+  - The two layers fold once the top outgrows max(64, √base). That keeps an append O(√n)
+    amortized, and a read at most two lookups.
+
+  The state marks what each entry changes. A change to a principal also marks the nodes and
+  credential keys bound to it, through back-references built once at the first snapshot.
+  A replay therefore marks nothing and allocates nothing for marks, and a []byte key is
+  converted only once a mark map exists. `Encode` sizes its buffer once.
+  - `TestLayeredFolds`: 5,000 changes. No earlier value changes after later ones are made,
+    and the top stays within the fold bound.
+  - `TestSnapshotIncremental`: 3,000 random entries of the 11 kinds that change a snapshot
+    map, refused ones included. After every entry, the snapshot equals a full rebuild.
+  - Benchstat, six interleaved runs against b9fd3c2: an append at 100,000 entries went
+    from 6.7 ms and 8.9 MB to 31 µs and 547 B (−99.5%), and `Encode` from 7.0 to 1.5 ms
+    (−79%). `Authorize` went from 17 to 21 ns (+20–28%, still 0 allocs), which is the
+    price of the second lookup. `Load` did not change significantly (646 ms, p = 0.09),
+    and its memory rose 3.7%.
+- **Failover with Raft's default timeouts** (1625094). `TestLeaseFailoverDefaults`
+  runs three voters over libp2p on loopback, with Raft's defaults (1 s heartbeat and
+  election timeouts) and `LeaseTerm` L = 10 s. It kills the leader three times. Each time:
+  - a new leader was elected after 1.86, 2.16 and 2.68 s, inside L/2;
+  - every survivor held a lease from the new leader after 4.99, 4.99 and 5.01 s, which is
+    its own L/2 renewal schedule;
+  - no survivor was unleased at any moment.
+
+  The test takes about 37 s, so `-short` skips it. `TestLeaseFailover` keeps the fast
+  version (L = 2 s) in every run.
+- **A race in a d6 test** (b1663f2). The full gate found one in
+  `TestP2PGuardianCommands`. Its recovery waiter ran in the test root's context, so
+  urfave made that root its parent and ran its `Before`, which sets up the global logger,
+  while the rehearse and sign commands ran theirs. The waiter now gets the settings and
+  nothing else. Production runs `Before` once and is unchanged.
+- Gates on b1663f2 with these docs, run one after another: `mise run fmt:check`, `vet`,
+  `lint`, `secrets` and `test` (every package, `-race -shuffle=on`) all pass, and so does
+  `keel-check`.
+
+**Left open:**
+- **A fast load from a checkpoint.** `LoadV2_100k` is 646 ms against the 100 ms target.
+  In its profile, ed25519 verification (one signature per entry, already spread over
+  every core) is half of all samples and 73% of the parse-and-verify workers. Returning
+  memory to the OS (`madvise`) is another quarter. Meeting the target means trusting a
+  group-signed checkpoint head: check one group signature and the hash chain, and verify
+  each signature only for the entries after it. That changes what a node checks at start,
+  so it gets its own chunk.
+  Its memory is 84.5 MiB against the 10 MB target. The study breaks it down by
+  allocation site.
+- **Partition and failover tests on real machines.** The loopback tests above use real
+  timeouts but one host. Nothing separate is available to run them on, and the public demo
+  is off limits for experiments.
+- **The outside cryptographic review** of the formats and the lease rule is still to be
+  arranged.
+- `lastAdmin` walks a person's credentials, O(creds), on each admin change. This is fine at
+  today's sizes, but it is the one check whose cost grows with the log.
 
 ## Risks
 
