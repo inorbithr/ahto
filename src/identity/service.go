@@ -161,15 +161,20 @@ func md(ctx context.Context, key string) string {
 
 // current is the caller's live session, nil for none.
 func (s *Service) current(ctx context.Context) *session {
-	var id [32]byte
-	h := md(ctx, protocol.MDSession)
-	if len(h) != 2*len(id) {
-		return nil
-	}
-	if _, err := hex.Decode(id[:], []byte(h)); err != nil {
+	id, ok := parseID(md(ctx, protocol.MDSession))
+	if !ok {
 		return nil
 	}
 	return s.sessions.get(id, s.now(), s.idle())
+}
+
+// parseID is a session id from its hex.
+func parseID(h string) (id [32]byte, ok bool) {
+	if len(h) != 2*len(id) {
+		return id, false
+	}
+	_, err := hex.Decode(id[:], []byte(h))
+	return id, err == nil
 }
 
 // CreateSignInChallenge is a nonce for the caller's origin, good for five minutes.
