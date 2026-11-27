@@ -136,8 +136,13 @@ func TestGerritChange(t *testing.T) {
 	srv := serve(t, map[string]string{
 		id + "/detail": `)]}'
 {"subject":"cmd/go: x","status":"MERGED","owner":{"name":"Ann","email":"ann@example.com"},
- "labels":{"Code-Review":{"all":[{"name":"Bob","value":2},{"name":"Cy","value":0}]},"Auto-Submit":{"all":[{"name":"Ann","value":1}]}},
+ "labels":{"Code-Review":{"all":[{"name":"Bob","value":2},{"name":"Cy","value":0}]},"Auto-Submit":{"all":[{"name":"Ann","value":1}]},
+  "LUCI-TryBot-Result":{"all":[{"_account_id":7,"name":"ci@bots.example","value":1,"tags":["SERVICE_USER"]}]}},
  "messages":[{"author":{"name":"Bob"},"date":"2026-11-02 10:00:00.000000000","message":"Patch Set 1: Code-Review+2"},
+  {"author":{"_account_id":7,"name":"ci@bots.example","display_name":"CI Bot"},"date":"2026-11-02 11:00:00.000000000",
+   "message":"Patch Set 1:\n\nDry run.\n\nBot data: {\"action\":\"start\"}"},
+  {"author":{"_account_id":8,"name":"Robot"},"date":"2026-11-02 12:00:00.000000000",
+   "message":"Patch Set 1: -Commit-Queue\n\n(Performed by <GERRIT_ACCOUNT_7> on behalf of <GERRIT_ACCOUNT_8>)\n(seen by <GERRIT_ACCOUNT_99>)"},
   {"author":{"name":"Ann"},"date":"2026-11-01 09:00:00.000000000","message":"Uploaded patch set 1."}]}`,
 		id + "/comments": `)]}'
 {"src/a.go":[{"author":{"name":"Bob"},"line":12,"side":"PARENT","message":"why?","updated":"2026-11-01 11:00:00.000000000"},
@@ -159,14 +164,25 @@ func TestGerritChange(t *testing.T) {
 		got.URL != "https://go-review.googlesource.com/c/go/+/712345" {
 		t.Errorf("review %+v", got)
 	}
-	if len(got.Reviewers) != 2 || got.Reviewers[0] != (Reviewer{"Ann", "Auto-Submit+1"}) || got.Reviewers[1] != (Reviewer{"Bob", "Code-Review+2"}) {
+	if len(got.Reviewers) != 3 || got.Reviewers[0] != (Reviewer{"Ann", "Auto-Submit+1"}) || got.Reviewers[1] != (Reviewer{"Bob", "Code-Review+2"}) ||
+		got.Reviewers[2] != (Reviewer{"CI Bot", "LUCI-TryBot-Result+1"}) {
 		t.Errorf("reviewers %+v", got.Reviewers)
+	}
+	// A service account's email is never a name; placeholders become names; bot data
+	// lines and lines naming unknown accounts go.
+	bodies := map[string]string{}
+	for _, m := range got.Messages {
+		bodies[m.Author] = m.Body
+	}
+	if bodies["CI Bot"] != "Patch Set 1:\n\nDry run." ||
+		bodies["Robot"] != "Patch Set 1: -Commit-Queue\n\n(Performed by CI Bot on behalf of Robot)" {
+		t.Errorf("bodies %q", bodies)
 	}
 	var order []string
 	for _, m := range got.Messages {
 		order = append(order, m.Author)
 	}
-	if strings.Join(order, ",") != "Ann,Cy,Bob" {
+	if strings.Join(order, ",") != "Ann,Cy,Bob,CI Bot,Robot" {
 		t.Errorf("message order %v", order)
 	}
 	if len(got.Comments) != 2 || got.Comments[0].Side != "old" || got.Comments[0].Line != 12 || got.Comments[1].Side != "new" {

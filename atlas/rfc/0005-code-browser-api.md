@@ -2272,3 +2272,30 @@ regenerated with `mise run proto`), `src/source/service.go` (line counts),
 `TestGetReviewNone` and `TestReviewOfHidesEmails` in `src/source`, the line-count assertion in
 `src/source/source_test.go`, `TestNumStat` in `src/git`, and `src/base` all passed.
 
+**Follow-up, 2026-11-27: Gerrit names and bodies.** The UI found three faults on golang/go
+`fcca25d` (Gerrit change 867623):
+- The LUCI service account has an email as its Gerrit `name` and no username, so the masking
+  turned the reviewer's name into `[email hidden]`.
+- Message bodies held `<GERRIT_ACCOUNT_n>` placeholders.
+- Message bodies held `Bot data: {json}` lines.
+
+What Gerrit sends: an account in a label's `all` list has `_account_id`, `name`, `username`
+and `tags`. The same account on a message also has `display_name` ("Go LUCI").
+
+Decided:
+- `src/forge/gerrit.go` builds one map from account id to name, over the owner, the message
+  authors, the voters and the comment authors.
+- A name is the display name, else the full name, else the username. A value containing `@`
+  is never used.
+- A placeholder is replaced from the map. A line whose placeholder cannot be resolved is
+  dropped. `Bot data:` lines are dropped.
+- A reviewer with no usable name is left out.
+- `Reviewer` gets no bot flag; the proto is unchanged.
+- A reviewer row is one account per label with that account's current vote. One person can
+  hold two Gerrit accounts, so the same name can appear twice. Merging those rows is a UI
+  choice.
+
+Proof: `TestGerritChange` covers these cases with `-race` on 2026-11-27: a service account
+whose name is an email, a display name from a message, a resolved placeholder, a dropped
+unknown one, and a stripped `Bot data:` line. `src/forge` and `src/source` passed.
+
