@@ -1230,8 +1230,6 @@ Known costs and risks, accepted:
 - With identity on, loopback callers need a session too, except the open sign-in methods.
 - The web UI does not read the `#code` fragment yet (no change under `ui/` in d2); the code
   is typed. The code is case-sensitive.
-- The gateway's generated text (`llms.txt`, the discovery page, the OpenAPI description)
-  still says "There is no authentication", true only with identity off.
 - `mcp-tools` does not list the identity tools.
 - Profile names are not validated until d3's `SetNetworkPolicy`.
 
@@ -1244,13 +1242,41 @@ Duplicates:
   key for another use; d1's list of hand-written temp-file renames instead of
   `adapters.WriteAtomic` stands.
 
+Follow-up in d2 (2026-11-27), from the review of the first d2 report:
+- The gateway says who may call, in one place (`protocol.access`): `llms.txt`, the
+  discovery page and the OpenAPI description keep "There is no authentication" with
+  identity off; with it on (`Options.Authorize` set) they say a call needs a session, how
+  to get one (`identity.CreateSignInChallenge`, `identity.VerifySignIn`) and how to send it
+  (the `ahto_session` cookie or the `ahto-session` header), and that MQTT carries none.
+  The OpenAPI document then has `components.securitySchemes` (apiKey in that header and in
+  that cookie) and a top-level `security` that also allows none, for the sign-in calls.
+  `TestDiscoveryAccess` checks off, on, and on in public mode. The public-mode sentence,
+  written twice (`llms.txt` and the page), is now that one function.
+- A non-loopback `protocol.listen` without `protocol.allow_remote` is refused on a member
+  of an authority too: default deny, and `allow_remote` stays the one switch that opens the
+  network, with identity on or off. `TestProtocolSection` checks a plain and a member
+  config; the gateway's `New` validates again after a `--listen` flag.
+- MQTT already takes the gateway's one path: every call goes through `Gateway.Call` and
+  `Invoke`, so `Options.Authorize` sees it with no Caller, as a remote caller without a
+  session. With identity on only the open sign-in calls (and, in public mode, reads) pass;
+  everything else is refused, from loopback MQTT clients too. `TestMQTTAuthorize` proves
+  it (it fails, checked, when `Invoke` skips Authorize for a nil Caller), and
+  `TestAuthorize` has rows for a nil Caller with and without the lease. The comments in
+  `mqtt.go` now say so; no code change. The MQTT test client is one helper (`mqttClient`)
+  instead of two copies.
+- Benchmarks after: `BenchmarkAuthorize` 33.4 ns/op, `BenchmarkSessionGet` 12.0 ns/op,
+  0 B/op and 0 allocs/op each.
+- Left: the comment "There is no sign-in." in the `settings.v1`, `function.v1` and
+  `security.v1` protos (and the code generated from them) is stale with identity on; it
+  changes with their next regeneration.
+
 Next chunk (d3):
 - Passkeys: WebAuthn registration and sign-in, and the tap that a stale enterprise session
   takes.
 - The admin RPCs: invites, roles, guardians, the network policy (with the profile mapped and
   validated) and audit.
 - A production genesis writer for the v2 log, joining, and epoch certificates.
-- The UI: the `#code` fragment, the reauth prompt, and the gateway's text with identity on.
+- The UI: the `#code` fragment and the reauth prompt.
 
 ## Risks
 
