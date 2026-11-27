@@ -476,6 +476,116 @@ fd0c6d2, about 06:33 UTC, with the UI built in that clone. The UI dist scan foun
 JSON-RPC `base.ping`, `/api/v1/source/repositories` and a `select 1` through
 `/api/v1/source/query` answer 200, and `/api/v1/base/info` reports fd0c6d2.
 
+## Unknown authors and unmatched accounts on every demo repository (2026-11-27)
+
+**Asked.** The owner reported two problems:
+- The person card for Niko Matsakis (rust, 4,290 commits) says "No GitHub or GitLab
+  account matched". He has a GitHub account.
+- Home lists "no name in git" with 9,683 commits, and the linux code page shows "no name
+  in git" too.
+
+The bar is 0 unknown authors on every demo repository, with each bug fixed at its root.
+ahto-ui diagnosed it. The engine fix went to the ahto session.
+
+**How it was checked.** RunQuery on the demo lake grouped authors by the hash of the author
+email, so no address was read. ListAuthors was read at HEAD for each repository. The
+upstream author came from `gh api repos/<owner>/<repo>/git/commits/<sha>` and from the
+GraphQL `author.user.login`. The repositories' own `.mailmap` files were compared through
+a script that printed no addresses.
+
+**Nameless commits per repository, in the lake:**
+
+| repository | name, email and time NULL | name empty in git | ListAuthors blank rows |
+|---|---|---|---|
+| golang/go | 0 | 0 | 0 |
+| nodejs/node | 0 | 0 | 0 |
+| php/php-src | 0 | 3,802 | 1 (3,802 commits) |
+| rust-lang/rust | 0 | 0 | 0 |
+| torvalds/linux | 108 (+1 committer) | 98 | 4 (109, 11, 1, 1 commits) |
+
+**Found. Cause 1: the parse drops a non-UTF-8 author line.** In `src/crawl/ingest.go:383-388`,
+`identOf` keeps only `author_raw` when the name is not valid UTF-8. It sets the name, email,
+time and zone to NULL, although the time is plain ASCII. The commit's `encoding` header is
+never used. Nothing reads `author_raw` back, so these 108 linux commits have no author, and
+their 1970-01-01 time comes from the NULL time. Of the 108 commits, 105 have no `encoding`
+header and contain Latin-1 bytes, and 3 declare ISO-8859-2. Upstream names include:
+- Ilpo Järvinen (e49aa5d45680, 8dd71c5d28cd)
+- Timo Teräs (7b9eb9e2099f)
+- Daniel Marjamäki (6b495f4c5acc)
+- Björn Steinbrink (2e3884b5b167)
+- Rafał Bilski (dadb49d8746b)
+- Michel Dänzer (18088748d2a4)
+- Dag-Erling Smørgrav (abe842eb98c4)
+
+One commit also lost its committer (73f5e28b3367, a Latin-1 ç).
+
+**Found. Cause 2: no `.mailmap`.** ahto never reads `.mailmap`. `git log --format='%an'` is
+empty upstream for the 98 linux commits as well. But `%aN` and `git shortlog` apply linux's
+`.mailmap`, which names 18 of their 19 author emails, for example Jeff Garzik (51 commits),
+James Bottomley and Christoph Hellwig. The 19th, af25e94d4dcf, has no name and no email
+upstream. Its first Signed-off-by is Keith Owens.
+
+The 3,802 php-src commits (1999-10-08 to 2009-07-09) are the scripted "ChangeLog update" and
+"NEWS update" commits. They come from one author email whose local part is "changelog".
+Their committer is empty, they have no GitHub login, and php-src has no `.mailmap`. So they
+come from a bot that needs a name, not from an unknown person. node and rust have a
+`.mailmap`, and go does not.
+
+**Found. Cause 3: logins come only from noreply addresses.** In `src/source/profile.go:21-48`,
+`profileOf` finds a login only in a GitHub or GitLab noreply address. Its comment says it never
+guesses one from a name. Any other author email therefore gets no profile. Logins found at
+HEAD:
+
+| repository | authors with a login |
+|---|---|
+| go | 90 of 3,000 |
+| node | 560 of 4,814 |
+| php | 140 of 1,724 |
+| rust | 1,116 of 9,094 |
+| linux | 4 of 41,924 |
+
+Niko Matsakis has three author emails in rust, with 4,346, 3 and 2 commits. GitHub links the
+first to nikomatsakis (fff9c2b6db70). We sampled 40 authors without a noreply address in each
+repository. GitHub's own commit-to-user link finds a login for 34 in go, 34 in rust, 33 in
+php, 33 in node and 23 in linux. About 60,600 distinct author emails need a lookup. GraphQL
+takes 100 commits per query at a cost of 1 point, which is about 610 queries. The REST commit
+endpoint would take about 12 hours at 5,000 calls an hour.
+
+**Found. The 9,683-commit row.** That row was Christoph Hellwig, from the blank-name `minText`
+bug above. 64ba82f fixed it and is in the deployed c609296. ListAuthors now gives his name.
+What still shows "no name in git" is causes 1 and 2.
+
+**Checked, not a bug.** The very short names were compared with upstream and match it:
+- rust and node "=" (ea347b619e36, e57bf473517f)
+- rust "C" (f7a6f0cae3f6)
+- linux "???" (e0ae2519ca00)
+
+**Duplicates found.**
+- Authors are grouped in three places:
+  - `owners()` in `src/query/graph.go`
+  - `ByName` in `src/query/workbench.go`
+  - `mergePeople` in `ui/app/src/lake-data.ts`
+- `count(DISTINCT coalesce(author_email, author_name))` is repeated in `src/query/browse.go`
+  (lines 948 and 960) and `src/query/workbench.go` (lines 51 and 57).
+- `search.go:265` passes `profileOf` a different input than the other three callers.
+
+**Decided.** These are engine fixes, so ahto-ui sent them to the ahto session. Each fix comes
+with a test that fails before it and passes after it.
+1. `identOf` always keeps the time. It decodes the name with the `encoding` header, and with
+   ISO-8859-1 when there is no header, and it still keeps the raw bytes. The data can be
+   backfilled from `author_raw`.
+2. `owners()` applies the repository's `.mailmap` from HEAD. A name still empty after that
+   falls back to the first Signed-off-by name. Failing that, a role or bot account such as
+   "changelog" gets its email local part, marked as a bot. Failing that, the person is shown
+   as "committed by" the committer.
+3. Logins come from GitHub's commit-to-user link through the existing `src/forge` client. They
+   are stored in a lake table, filled by the crawl and backfilled for all five repositories.
+   An author whose email GitHub does not link gets a card saying exactly that.
+
+The repositories are then re-crawled or backfilled, the authors cache is cleared and the demo
+is deployed. The UI was left alone: `PersonName` shows exactly what the server sends, and
+changing its wording would only hide these causes.
+
 ## Not done
 
 - A memory limit for `ahto parse` (or a parse in batches) so a full parse of the demo's
@@ -485,3 +595,6 @@ JSON-RPC `base.ping`, `/api/v1/source/repositories` and a `select 1` through
 - The UI's read-only mode, which hides settings and edit controls. That is ahto-ui's
   work.
 - A memory and time limit per SQL query.
+- The engine fixes for unknown authors (the 2026-11-27 section above): decoding non-UTF-8
+  idents, `.mailmap`, and GitHub logins, then a re-crawl or backfill of all five
+  repositories. Sent to the ahto session.
