@@ -69,7 +69,7 @@ service FunctionService {
   // functions, runs and cache stay as they were, so a module can be tried while others
   // use the function of the same name. A public gateway refuses it, as it refuses Call
   // of a wasm function.
-  rpc Test(TestRequest) returns (CallResponse) {
+  rpc Test(TestRequest) returns (TestResponse) {
     option (google.api.http) = {
       post: "/v1/functions:test"
       body: "*"
@@ -290,7 +290,22 @@ message CallResponse {
   Error error = 3;
   // Whether the answer came from the cache without running the module.
   bool cached = 4;
-  // The run this call made. A Test's run has no id: it is not kept.
+  // The run this call made.
+  FunctionRun run = 5;
+}
+
+// TestResponse is the answer of Test. Its fields are those of CallResponse, with the
+// same names and numbers, so a client reads both the same way.
+message TestResponse {
+  // The output rows, with the columns the manifest names.
+  Batch rows = 1;
+  // The lines the function logged.
+  repeated string logs = 2;
+  // Set when the function failed; rows is then empty.
+  Error error = 3;
+  // Always false: a test does not read or fill the cache.
+  bool cached = 4;
+  // The run the test made. It has no id: it is not kept.
   FunctionRun run = 5;
 }
 

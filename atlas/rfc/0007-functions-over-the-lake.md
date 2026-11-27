@@ -887,7 +887,7 @@ the first matching route wins. Details and tests are in RFC 0005, "The last thre
     MCP tools use, so the CLI and MCP share code by calling the server, not by a second copy.
   - The MCP tools come from the service descriptor, so a new RPC is a new tool with no MCP code.
 - **Decided**:
-  - A new RPC `Test(TestRequest) returns (CallResponse)`, tool `function_test`: the source is a
+  - A new RPC `Test(TestRequest) returns (TestResponse)`, tool `function_test`: the source is a
     `folder`, an `upload` or a `fetch`, with the same repository, commit, args, rows and input
     as a call. The module is compiled, run once and closed: it is never added to the server,
     its run has no id and is not recorded, and it neither reads nor fills the cache (the
@@ -958,3 +958,10 @@ the first matching route wins. Details and tests are in RFC 0005, "The last thre
     `-tags=duckdb_arrow`; golangci-lint: 0 issues; every direct module is current on the Go
     proxy (2026-11-27).
   - Not touched: the UI.
+- **Fixed after it landed (2026-11-27)**: CI run 46059379109 failed at `proto:lint`, because
+  `Test` answered with `CallResponse`, which `buf lint` refuses (one response type per RPC,
+  named after it). The commit had passed the Go tests and golangci-lint but not the whole
+  `mise run ci`, which runs `buf lint`. `Test` now answers `TestResponse`, with the fields of
+  `CallResponse` under the same names and numbers, so the JSON a client reads (MCP, REST, CLI)
+  is unchanged; the server copies the call's answer into it, and the CLI reads both through
+  one small interface. `mise run ci` passes locally (2026-11-27).

@@ -550,7 +550,7 @@ var errPublic = status.Error(codes.PermissionDenied, "a wasm function runs code 
 
 // Test compiles the function of the request, calls it once and closes it. It keeps
 // nothing: no function, no run, no cached output.
-func (s *Server) Test(ctx context.Context, req *functionv1.TestRequest) (*functionv1.CallResponse, error) {
+func (s *Server) Test(ctx context.Context, req *functionv1.TestRequest) (*functionv1.TestResponse, error) {
 	if s.public.Load() {
 		return nil, errPublic
 	}
@@ -573,10 +573,14 @@ func (s *Server) Test(ctx context.Context, req *functionv1.TestRequest) (*functi
 	if err != nil {
 		return nil, err
 	}
-	return s.exec(ctx, fn, &functionv1.CallRequest{
+	out, err := s.exec(ctx, fn, &functionv1.CallRequest{
 		Name: fn.Manifest.Name, Repository: repo, CommitOid: commit,
 		Args: req.GetArgs(), Rows: req.GetRows(), Input: req.GetInput(),
 	})
+	if err != nil {
+		return nil, err
+	}
+	return &functionv1.TestResponse{Rows: out.GetRows(), Logs: out.GetLogs(), Error: out.GetError(), Cached: out.GetCached(), Run: out.GetRun()}, nil
 }
 
 // exec runs the wasm function fn over the rows of req and answers with its run, which the

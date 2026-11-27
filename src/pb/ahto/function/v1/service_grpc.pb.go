@@ -74,7 +74,7 @@ type FunctionServiceClient interface {
 	// functions, runs and cache stay as they were, so a module can be tried while others
 	// use the function of the same name. A public gateway refuses it, as it refuses Call
 	// of a wasm function.
-	Test(ctx context.Context, in *TestRequest, opts ...grpc.CallOption) (*CallResponse, error)
+	Test(ctx context.Context, in *TestRequest, opts ...grpc.CallOption) (*TestResponse, error)
 }
 
 type functionServiceClient struct {
@@ -174,9 +174,9 @@ func (c *functionServiceClient) GetRun(ctx context.Context, in *GetRunRequest, o
 	return out, nil
 }
 
-func (c *functionServiceClient) Test(ctx context.Context, in *TestRequest, opts ...grpc.CallOption) (*CallResponse, error) {
+func (c *functionServiceClient) Test(ctx context.Context, in *TestRequest, opts ...grpc.CallOption) (*TestResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(CallResponse)
+	out := new(TestResponse)
 	err := c.cc.Invoke(ctx, FunctionService_Test_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
@@ -218,7 +218,7 @@ type FunctionServiceServer interface {
 	// functions, runs and cache stay as they were, so a module can be tried while others
 	// use the function of the same name. A public gateway refuses it, as it refuses Call
 	// of a wasm function.
-	Test(context.Context, *TestRequest) (*CallResponse, error)
+	Test(context.Context, *TestRequest) (*TestResponse, error)
 	mustEmbedUnimplementedFunctionServiceServer()
 }
 
@@ -253,7 +253,7 @@ func (UnimplementedFunctionServiceServer) WatchRuns(*WatchRunsRequest, grpc.Serv
 func (UnimplementedFunctionServiceServer) GetRun(context.Context, *GetRunRequest) (*GetRunResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetRun not implemented")
 }
-func (UnimplementedFunctionServiceServer) Test(context.Context, *TestRequest) (*CallResponse, error) {
+func (UnimplementedFunctionServiceServer) Test(context.Context, *TestRequest) (*TestResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Test not implemented")
 }
 func (UnimplementedFunctionServiceServer) mustEmbedUnimplementedFunctionServiceServer() {}

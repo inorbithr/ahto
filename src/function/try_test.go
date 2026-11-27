@@ -34,7 +34,7 @@ func TestTryLeavesNothing(t *testing.T) {
 	}
 	mod := module(t, exampleTC)
 	upload := &functionv1.Upload{Manifest: m, Module: mod}
-	try := func() *functionv1.CallResponse {
+	try := func() *functionv1.TestResponse {
 		t.Helper()
 		out, err := s.Test(ctx, &functionv1.TestRequest{Source: &functionv1.TestRequest_Upload{Upload: upload}, Input: input(t, "a", "b")})
 		if err != nil {

@@ -280,8 +280,14 @@ func callRows(ctx context.Context, fns *function.Server, name, repo, at string, 
 	return responseRows(name, out)
 }
 
+// answer is what a Call and a Test answer have in common.
+type answer interface {
+	GetRows() *functionv1.Batch
+	GetError() *functionv1.Error
+}
+
 // responseRows is the rows of a wasm function's answer, or its error.
-func responseRows(name string, out *functionv1.CallResponse) (array.RecordReader, error) {
+func responseRows(name string, out answer) (array.RecordReader, error) {
 	if e := out.GetError(); e != nil {
 		return nil, fmt.Errorf("%s: %s", name, e.GetMessage())
 	}
