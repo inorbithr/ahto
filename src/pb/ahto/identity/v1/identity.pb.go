@@ -2470,7 +2470,8 @@ func (x *Credential) GetLastUsedAt() *timestamppb.Timestamp {
 
 type ListCredentialsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Whose credentials; empty for the whole network.
+	// Whose credentials; empty for the whole network to an admin, the caller's own to
+	// anyone else.
 	PersonId string `protobuf:"bytes,1,opt,name=person_id,json=personId,proto3" json:"person_id,omitempty"`
 	// At most this many, 1 to 200; 0 means 50.
 	PageSize int32 `protobuf:"varint,2,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`

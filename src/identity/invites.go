@@ -8,6 +8,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/0x19/ahto/src/internal/paging"
@@ -247,13 +249,60 @@ func (s *Service) AddCredential(ctx context.Context, req *identityv1.AddCredenti
 	}
 	key := nk.f[0]
 	_ = s.counted(key, nk.count) // a lost first count only lets the next sign-in set it
-	c := &identityv1.Credential{
-		Id: hex.EncodeToString(key), PersonId: cur.person, Kind: identityv1.Credential_KIND_DEVICE_KEY,
-		KeyType: identityv1.KeyType(key[0]), Fingerprint: hex.EncodeToString(key),
-		State: identityv1.State_STATE_ACTIVE, CreatedAt: timestamppb.New(now),
-	}
-	if nk.f[2] != nil {
-		c.Kind, c.Aaguid = identityv1.Credential_KIND_PASSKEY, uuid.UUID(nk.f[2]).String()
-	}
+	c := credentialPB(key, cur.person, nk.f[2])
+	c.CreatedAt = timestamppb.New(now)
 	return &identityv1.AddCredentialResponse{Credential: c}, nil
+}
+
+// ListCredentials is the live credentials, ordered by key: of person_id when it is set,
+// else the whole network's for an admin and the caller's own for anyone else. The gateway
+// lets only an admin name another person. The log keeps no label or times for a
+// credential, so those stay empty.
+func (s *Service) ListCredentials(ctx context.Context, req *identityv1.ListCredentialsRequest) (*identityv1.ListCredentialsResponse, error) {
+	cur, err := s.signedIn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	size, from, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 50, 200)
+	if err != nil {
+		return nil, err
+	}
+	snap := s.log.Snapshot()
+	person := req.GetPersonId()
+	if g, _ := snap.Credential(cur.cred); person == "" && g.Roles&RoleAdmin == 0 {
+		person = cur.person
+	}
+	var all []credential
+	for k, g := range snap.Credentials() {
+		if person == "" || g.Person == person {
+			all = append(all, credential{key: k, person: g.Person})
+		}
+	}
+	slices.SortFunc(all, func(a, b credential) int { return strings.Compare(a.key, b.key) })
+	page := paging.Slice(all, from, size)
+	aaguid := make(map[string][]byte, len(page))
+	for _, p := range snap.Passkeys() {
+		aaguid[p.Key] = p.AAGUID[:]
+	}
+	resp := &identityv1.ListCredentialsResponse{TotalSize: int64(len(all)), NextPageToken: paging.Next(from, size, len(all))}
+	for _, c := range page {
+		resp.Credentials = append(resp.Credentials, credentialPB([]byte(c.key), c.person, aaguid[c.key]))
+	}
+	return resp, nil
+}
+
+// credential is a live credential key and the person it binds.
+type credential struct{ key, person string }
+
+// credentialPB is the answer for a live credential key bound to person; a passkey has its
+// 16-byte AAGUID, a device key nil.
+func credentialPB(key []byte, person string, aaguid []byte) *identityv1.Credential {
+	c := &identityv1.Credential{
+		Id: hex.EncodeToString(key), PersonId: person, Kind: identityv1.Credential_KIND_DEVICE_KEY,
+		KeyType: identityv1.KeyType(key[0]), Fingerprint: hex.EncodeToString(key), State: identityv1.State_STATE_ACTIVE,
+	}
+	if aaguid != nil {
+		c.Kind, c.Aaguid = identityv1.Credential_KIND_PASSKEY, uuid.UUID(aaguid).String()
+	}
+	return c
 }

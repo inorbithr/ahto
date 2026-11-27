@@ -585,3 +585,36 @@ func TestPasskeyOrigin(t *testing.T) {
 		}
 	}
 }
+
+// ListCredentials answers a member its own credentials, a passkey with its AAGUID, and an
+// admin the whole network's in pages ordered by key.
+func TestListCredentials(t *testing.T) {
+	f, as := passkeyFixture(t)
+	pk := newPasskey(t, false)
+	p, secret := f.join(t, as, pk)
+	mine, err := f.client.ListCredentials(ctx(origin, sessionID(t, secret)), &identityv1.ListCredentialsRequest{})
+	if err != nil || mine.GetTotalSize() != 1 || len(mine.GetCredentials()) != 1 || mine.GetNextPageToken() != "" {
+		t.Fatalf("own credentials: %v %v", mine, err)
+	}
+	if c := mine.GetCredentials()[0]; c.GetKind() != identityv1.Credential_KIND_PASSKEY || c.GetPersonId() != p || c.GetId() != hexKey(pk.tagged()) ||
+		c.GetAaguid() != uuid.UUID(pk.aaguid).String() || c.GetState() != identityv1.State_STATE_ACTIVE {
+		t.Fatalf("own passkey listed as %v", c)
+	}
+
+	first, err := f.client.ListCredentials(as, &identityv1.ListCredentialsRequest{PageSize: 1})
+	if err != nil || first.GetTotalSize() != 2 || len(first.GetCredentials()) != 1 || first.GetNextPageToken() == "" {
+		t.Fatalf("first page: %v %v", first, err)
+	}
+	next, err := f.client.ListCredentials(as, &identityv1.ListCredentialsRequest{PageSize: 1, PageToken: first.GetNextPageToken()})
+	if err != nil || len(next.GetCredentials()) != 1 || next.GetNextPageToken() != "" {
+		t.Fatalf("second page: %v %v", next, err)
+	}
+	a, b := first.GetCredentials()[0], next.GetCredentials()[0]
+	if a.GetId() >= b.GetId() || a.GetKind() == b.GetKind() {
+		t.Fatalf("the network's credentials are %v then %v", a, b)
+	}
+	one, err := f.client.ListCredentials(as, &identityv1.ListCredentialsRequest{PersonId: "admin"})
+	if err != nil || one.GetTotalSize() != 1 || one.GetCredentials()[0].GetKind() != identityv1.Credential_KIND_DEVICE_KEY {
+		t.Fatalf("the admin's credentials: %v %v", one, err)
+	}
+}

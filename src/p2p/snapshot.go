@@ -241,6 +241,20 @@ func (s *Snapshot) Passkey(id []byte) (Passkey, bool) {
 	return p, ok
 }
 
+// Passkeys walks every passkey the log holds, revoked ones too, by credential id (rawId).
+func (s *Snapshot) Passkeys() iter.Seq2[string, Passkey] {
+	return func(yield func(string, Passkey) bool) {
+		if s == nil {
+			return
+		}
+		for id, p := range s.pass {
+			if !yield(id, p) {
+				return
+			}
+		}
+	}
+}
+
 // Credentials walks every credential key that counts, with the grant Credential gives it.
 func (s *Snapshot) Credentials() iter.Seq2[string, Grant] {
 	return func(yield func(string, Grant) bool) {

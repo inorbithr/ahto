@@ -488,7 +488,8 @@ message Credential {
 }
 
 message ListCredentialsRequest {
-  // Whose credentials; empty for the whole network.
+  // Whose credentials; empty for the whole network to an admin, the caller's own to
+  // anyone else.
   string person_id = 1;
   // At most this many, 1 to 200; 0 means 50.
   int32 page_size = 2;
