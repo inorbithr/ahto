@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -57,7 +58,8 @@ func TestP2PGuardianCommands(t *testing.T) {
 		self := hex.EncodeToString(m.key[ed25519.SeedSize:])
 
 		out := must("list")
-		if !strings.Contains(out, "threshold: 1 of 1") || !strings.Contains(out, "last rehearsal: never") || !strings.Contains(out, "01"+self) {
+		if !strings.Contains(out, "threshold: 1 of 1") || !strings.Contains(out, "last rehearsal: never") || !strings.Contains(out, "01"+self) ||
+			!strings.Contains(out, "recovery: 1 of 1 guardians: losing one") {
 			t.Fatalf("list of the founding set (%q):\n%s", self, out)
 		}
 
@@ -77,10 +79,10 @@ func TestP2PGuardianCommands(t *testing.T) {
 			t.Fatalf("the rehearsal is not recorded:\n%s", out)
 		}
 
-		// New guardians: two as hex, one as a peer ID with a label.
+		// New guardians, 3 of 4: two as hex, one as a peer ID, two with a label.
 		var privs []ed25519.PrivateKey
 		var args []string
-		for i := range 3 {
+		for i := range 4 {
 			pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 			privs = append(privs, priv)
 			switch i {
@@ -92,7 +94,7 @@ func TestP2PGuardianCommands(t *testing.T) {
 				args = append(args, hex.EncodeToString(pub))
 			}
 		}
-		set := append([]string{"set", "--k", "2"}, args...)
+		set := append([]string{"set", "--k", "3"}, args...)
 		cid := id(must(set...))
 		if out := must("list"); !strings.Contains(out, cid) || !strings.Contains(out, "guardian_change") {
 			t.Fatalf("open change not listed:\n%s", out)
@@ -116,7 +118,9 @@ func TestP2PGuardianCommands(t *testing.T) {
 			t.Fatalf("open requests %v: %v", l, err)
 		}
 		payload := l.GetOpenRequests()[0].GetPayload()
-		for _, p := range privs {
+		// signAs signs request id with p, as a guardian on a machine of its own would.
+		signAs := func(id string, payload []byte, p ed25519.PrivateKey) string {
+			t.Helper()
 			root, err := os.OpenRoot(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
@@ -126,8 +130,10 @@ func TestP2PGuardianCommands(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			out := must("sign", "--signature", hex.EncodeToString(sig), "--key", hex.EncodeToString(p[ed25519.SeedSize:]), change)
-			if !strings.Contains(out, "state: open") {
+			return must("sign", "--signature", hex.EncodeToString(sig), "--key", hex.EncodeToString(p[ed25519.SeedSize:]), id)
+		}
+		for _, p := range privs {
+			if out := signAs(change, payload, p); !strings.Contains(out, "state: open") {
 				t.Fatalf("a newcomer's signature:\n%s", out)
 			}
 		}
@@ -138,12 +144,50 @@ func TestP2PGuardianCommands(t *testing.T) {
 		if out := must("sign", change); !strings.Contains(out, "state: done") {
 			t.Fatalf("the node's signature:\n%s", out)
 		}
-		if !strings.Contains(stderr, "signing guardian change "+change) || !strings.Contains(stderr, "2 of 3 guardians") || !strings.Contains(stderr, `"Ana"`) {
+		if !strings.Contains(stderr, "signing guardian change "+change) || !strings.Contains(stderr, "3 of 4 guardians") || !strings.Contains(stderr, `"Ana"`) {
 			t.Fatalf("sign does not show the proposed set:\n%s", stderr)
 		}
 		out = must("list")
-		if !strings.Contains(out, "threshold: 2 of 3") || !strings.Contains(out, "Ana") || !strings.Contains(out, "Ivo") {
-			t.Fatalf("the new set:\n%s", out)
+		if !strings.Contains(out, "threshold: 3 of 4") || !strings.Contains(out, "Ana") || !strings.Contains(out, "Ivo") ||
+			!strings.Contains(out, "last rehearsal: never") || !strings.Contains(out, "recovery: 3 of 4 guardians: no rehearsal") {
+			t.Fatalf("the new set, which no rehearsal has proved yet:\n%s", out)
+		}
+
+		// Waiting for recovery ends once a rehearsal passes under the new set.
+		defer func(d time.Duration) { recoveryPoll = d }(recoveryPoll)
+		recoveryPoll = 5 * time.Millisecond
+		var waited bytes.Buffer
+		done := make(chan error, 1)
+		go func() {
+			wait := &ucli.Command{Name: "wait", Flags: []ucli.Flag{&ucli.StringFlag{Name: "listen"}}, Action: waitRecovery}
+			root := &ucli.Command{Name: "ahto", Writer: &waited, ErrWriter: io.Discard, Commands: []*ucli.Command{wait}}
+			done <- root.Run(ctx, []string{"ahto", "wait", "--listen", listen})
+		}()
+		rid = id(must("rehearse"))
+		l, err = gwSession{srv.URL, session}.list(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, q := range l.GetOpenRequests() {
+			if q.GetId() == rid {
+				payload = q.GetPayload()
+			}
+		}
+		for i, p := range privs[:3] {
+			if out := signAs(rid, payload, p); strings.Contains(out, "state: done") != (i == 2) {
+				t.Fatalf("rehearsal signature %d:\n%s", i+1, out)
+			}
+		}
+		select {
+		case err := <-done:
+			if err != nil || !strings.HasSuffix(waited.String(), "recovery: ready\n") {
+				t.Fatalf("wait: %v %q", err, waited.String())
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("wait did not see the rehearsal")
+		}
+		if out := must("list", "--output", "json"); !strings.Contains(out, `"recovery":"ready"`) && !strings.Contains(out, `"recovery": "ready"`) {
+			t.Fatalf("list json:\n%s", out)
 		}
 
 		// Refusals: a bad id, a bad key, a request that is not open.

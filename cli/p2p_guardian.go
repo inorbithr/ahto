@@ -147,12 +147,13 @@ func p2pGuardianList(ctx context.Context, cmd *ucli.Command) error {
 	if l.GetLastRehearsalAt() != nil {
 		rehearsal = l.GetLastRehearsalAt().AsTime().UTC().Format(time.RFC3339)
 	}
+	recovery, _ := recoveryState(l)
 	if !textOutput(cmd) {
-		doc := map[string]any{"threshold": l.GetThreshold(), "last_rehearsal": rehearsal, "guardians": gs, "open_requests": rs}
+		doc := map[string]any{"threshold": l.GetThreshold(), "last_rehearsal": rehearsal, "recovery": recovery, "guardians": gs, "open_requests": rs}
 		return printRecords(cmd, gs, doc, gt)
 	}
 	w := cmd.Writer
-	if _, err := fmt.Fprintf(w, "threshold: %d of %d\nlast rehearsal: %s\n\n", l.GetThreshold(), len(gs), rehearsal); err != nil {
+	if _, err := fmt.Fprintf(w, "threshold: %d of %d\nlast rehearsal: %s\nrecovery: %s\n\n", l.GetThreshold(), len(gs), rehearsal, recovery); err != nil {
 		return err
 	}
 	if err := writeTable(w, gt); err != nil {
@@ -165,6 +166,56 @@ func p2pGuardianList(ctx context.Context, cmd *ucli.Command) error {
 		return err
 	}
 	return writeTable(w, rt)
+}
+
+// recoveryState says whether the guardian set can recover the network (p2p.RecoveryReady):
+// "ready", or the reason it cannot yet.
+func recoveryState(l *identityv1.ListGuardiansResponse) (string, bool) {
+	if err := p2p.RecoveryReady(len(l.GetGuardians()), int(l.GetThreshold()), l.GetLastRehearsalAt() != nil); err != nil {
+		return err.Error(), false
+	}
+	return "ready", true
+}
+
+// recoveryPoll is how often waitRecovery asks the gateway; tests shorten it.
+var recoveryPoll = 2 * time.Second
+
+// waitRecovery asks the running gateway until the guardian set can recover the network,
+// printing each new state. While the node is down or still starting it waits quietly.
+func waitRecovery(ctx context.Context, cmd *ucli.Command) error {
+	var gw gwSession
+	last := ""
+	tick := time.NewTicker(recoveryPoll)
+	defer tick.Stop()
+	for {
+		if gw.session == "" {
+			if g, err := openGateway(ctx, cmd); err == nil {
+				gw = g
+			}
+		}
+		if gw.session != "" {
+			l, err := gw.list(ctx)
+			if err != nil {
+				gw = gwSession{} // sign in again on the next tick
+			} else {
+				state, ready := recoveryState(l)
+				if state != last {
+					if _, err := fmt.Fprintf(cmd.Writer, "recovery: %s\n", state); err != nil {
+						return err
+					}
+					last = state
+				}
+				if ready {
+					return nil
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-tick.C:
+		}
+	}
 }
 
 func p2pGuardianSet(ctx context.Context, cmd *ucli.Command) error {

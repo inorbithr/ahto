@@ -35,9 +35,16 @@ func p2pCACommand(network ucli.Flag) *ucli.Command {
 		Name:  "ca",
 		Usage: "the network's CA key, which signs the membership log",
 		Commands: []*ucli.Command{{
-			Name:   "init",
-			Usage:  "make the CA key and the log's first entry, once, and print the ca line for every node's config",
-			Flags:  []ucli.Flag{network, caKeyFlag},
+			Name:  "init",
+			Usage: "make the CA key and the log's first entry, once, and print the ca line for every node's config",
+			Description: "For an authority member it also writes the founding log, with this node as the one " +
+				"guardian. Recovery needs more (RFC 0014): a set that survives one lost and one compromised " +
+				"guardian, 3 of 4 at least, and a rehearsal under it. --wait then waits, at the running " +
+				"gateway, until both hold.",
+			Flags: []ucli.Flag{
+				network, caKeyFlag, listenFlag,
+				&ucli.BoolFlag{Name: "wait", Usage: "after founding, wait at the running gateway until the guardians can recover the network"},
+			},
 			Action: p2pCAInit,
 		}},
 	}
@@ -147,12 +154,13 @@ func p2pCAInit(ctx context.Context, cmd *ucli.Command) error {
 	case l.CA() != ca:
 		return fmt.Errorf("p2p: the log at %s already starts with another CA, %s", logPath, l.CA())
 	}
-	founded := ""
+	founded, next := "", ""
 	if n.Authority.Member {
 		if err := foundNetwork(s, n, key, l); err != nil {
 			return err
 		}
 		founded = "genesis: " + s.GenesisPath(n) + " (the authority group starts from it)\n"
+		next = recoveryNext
 	}
 	_, err = fmt.Fprintf(cmd.Root().Writer, `network: %s
 ca: %s
@@ -167,9 +175,22 @@ Put the ca line in every node's config to let in the members of this log:
         ca: %s
 
 Then: ahto p2p admit <peer id> --name <label>, and ahto p2p publish.
-`, n.ID, ca, l.Fingerprint(), keyPath, logPath, founded, n.ID, ca)
-	return err
+%s`, n.ID, ca, l.Fingerprint(), keyPath, logPath, founded, n.ID, ca, next)
+	if err != nil || !cmd.Bool("wait") || !n.Authority.Member {
+		return err
+	}
+	return waitRecovery(ctx, cmd)
 }
+
+// recoveryNext is what a new authority network still needs before it can be recovered
+// (RFC 0014, "Recovery"): the founding guardian is this node alone, 1 of 1.
+const recoveryNext = `
+Recovery is not ready: this node is the one guardian (1 of 1). Start the node, then:
+  ahto p2p guardian set <key>... --k 3   four keys or more, each held apart; every new guardian
+                                         and this node sign (ahto p2p guardian sign <id>)
+  ahto p2p guardian rehearse             then 3 guardians sign it
+ahto p2p guardian list shows the recovery line; ahto p2p ca init --wait waits for it.
+`
 
 // foundNetwork writes the founding log of n, an authority member, once (RFC 0014): the CA's
 // genesis with this node as its one guardian, the node key delegated as admin, the v1 log's

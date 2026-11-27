@@ -2,8 +2,11 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -205,6 +208,21 @@ func TestCAInitFounds(t *testing.T) {
 	}
 	if again, err := ahto("ca", "init"); err != nil || again != out {
 		t.Errorf("a second ca init printed something else: %q %v", again, err)
+	}
+	if !strings.Contains(out, "Recovery is not ready: this node is the one guardian (1 of 1)") {
+		t.Errorf("ca init does not say recovery still needs guardians:\n%s", out)
+	}
+	// --wait with the node down waits quietly until it is stopped.
+	defer func(d time.Duration) { recoveryPoll = d }(recoveryPoll)
+	recoveryPoll = 5 * time.Millisecond
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	var waited bytes.Buffer
+	wait := New("test")
+	wait.Writer, wait.ErrWriter = &waited, io.Discard
+	err = wait.Run(ctx, []string{"ahto", "--config", cfgPath, "--log-level", "error", "p2p", "ca", "init", "--wait", "--listen", "127.0.0.1:1"})
+	if !errors.Is(err, context.DeadlineExceeded) || strings.Contains(waited.String(), "recovery:") {
+		t.Errorf("ca init --wait with no node: %v\n%s", err, waited.String())
 	}
 	if b, err := os.ReadFile(m[1]); err != nil || !bytes.Equal(b, first) {
 		t.Errorf("a second ca init changed the founding log: %v", err)
