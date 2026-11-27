@@ -163,6 +163,7 @@ func (l *Layer) Cosign(body []byte, guardians []peer.ID, local *Guardian, timeou
 
 // cosign runs one co-sign round with the guardian at id.
 func (l *Layer) cosign(ctx context.Context, id peer.ID, body []byte) ([]byte, error) {
+	l.redial(id)
 	s, err := l.h.NewStream(ctx, id, p2p.Proto(l.network, "cosign"))
 	if err != nil {
 		return nil, err

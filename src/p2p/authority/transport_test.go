@@ -18,6 +18,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/core/peerstore"
 	"github.com/libp2p/go-libp2p/core/protocol"
+	"github.com/libp2p/go-libp2p/p2p/net/swarm"
 
 	"github.com/0x19/ahto/src/p2p"
 )
@@ -271,6 +272,26 @@ func installed(t testing.TB, epoch uint64, wait time.Duration, all ...*member) {
 			}
 		}
 	}
+}
+
+// A voter whose dial failed once is dialed again at once: the swarm's backoff for it, 5 s after
+// one failure and more after more, bars no stream of the authority, the lease or the co-sign.
+func TestDialAfterFailure(t *testing.T) {
+	_, ms := cluster(t, 2, 2)
+	a, b := ms[0], ms[1]
+	leader(t, a, b)
+	bo := a.nd.Host().Network().(*swarm.Swarm).Backoff()
+	for _, ad := range b.nd.Host().Addrs() {
+		bo.AddBackoff(b.nd.ID(), ad) // what a failed dial leaves behind
+	}
+	if err := a.nd.Host().Network().ClosePeer(b.nd.ID()); err != nil {
+		t.Fatal(err)
+	}
+	c, err := a.ly.Dial(raft.ServerAddress(b.nd.ID().String()), time.Second)
+	if err != nil {
+		t.Fatalf("dial a voter that failed once: %v", err)
+	}
+	_ = c.Close()
 }
 
 // Once a certificate is installed it is the voter set: a bootstrap voter it leaves out is

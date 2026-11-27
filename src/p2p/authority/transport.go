@@ -13,6 +13,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/libp2p/go-libp2p/p2p/net/gostream"
+	"github.com/libp2p/go-libp2p/p2p/net/swarm"
 )
 
 // Layer is Raft's stream layer over libp2p, for raft.NewNetworkTransport: a stream on the
@@ -80,6 +81,17 @@ func (l *Layer) Accept() (net.Conn, error) {
 	}
 }
 
+// redial forgets the swarm's dial backoff for the voter id, so the next stream really dials.
+// One failed dial (two voters that dial each other at once can fail the TLS handshake) would
+// otherwise bar every stream to that voter for 5 s, and up to 5 min after more failures, while
+// its Raft retries, the lease and the co-sign all give up at once. A voter is dialed no faster
+// than the retries of those callers: Raft backs off, the lease retries every L/16.
+func (l *Layer) redial(id peer.ID) {
+	if s, ok := l.h.Network().(interface{ Backoff() *swarm.DialBackoff }); ok {
+		s.Backoff().Clear(id)
+	}
+}
+
 // Dial opens a stream to the voter whose ID is address.
 func (l *Layer) Dial(address raft.ServerAddress, timeout time.Duration) (net.Conn, error) {
 	id, err := peer.Decode(string(address))
@@ -91,5 +103,6 @@ func (l *Layer) Dial(address raft.ServerAddress, timeout time.Duration) (net.Con
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
+	l.redial(id)
 	return gostream.Dial(ctx, l.h, id, p2p.Proto(l.network, "authority"))
 }

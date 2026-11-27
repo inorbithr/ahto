@@ -269,6 +269,7 @@ func (le *Lease) applied(seq uint64, head []byte) error {
 func (le *Lease) ask(id peer.ID, nonce []byte) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), le.l/4)
 	defer cancel()
+	le.ly.redial(id)
 	s, err := le.ly.h.NewStream(ctx, id, p2p.Proto(le.ly.network, "lease"))
 	if err != nil {
 		return nil, err
