@@ -205,10 +205,11 @@ func TestQuorumChange(t *testing.T) {
 }
 
 // A rehearsal at k records its entry time and changes nothing else: the set, k, the
-// certificate and the other open requests stay.
+// certificate and the other open requests stay. A change of the set then clears it, since
+// it proved the old set.
 func TestQuorumRehearsal(t *testing.T) {
 	f := newQuorum(t)
-	_, next := p2ptest.Guardians(6)
+	privs, next := p2ptest.Guardians(6)
 	now := time.Now().Unix()
 	f.add(t, groupKey(1), Draft{Kind: KindEpoch, F: [][]byte{cosign(testBody(t, "acme", 1, now+3600, groupKey(1)), f.guardians, 0, 1, 2)}})
 	change, err := f.open(KindGuardians, next[3*keySize:], "", 2, f.t0, day)
@@ -236,6 +237,39 @@ func TestQuorumRehearsal(t *testing.T) {
 	}
 	if before.Recovery().Rehearsed != 0 || len(before.Recovery().Open) != 2 {
 		t.Error("an earlier snapshot changed")
+	}
+
+	cp := f.request(t, change).Payload("acme")
+	for i, g := range append(slices.Clone(privs[3:]), f.guardians[:3]...) {
+		if keys, _ := f.log.Snapshot().Guardians(); bytes.Equal(keys, next[3*keySize:]) {
+			break // applied
+		}
+		if err := f.sign(change, g, cp, f.t0+uint64(i)+10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after := f.log.Snapshot()
+	if keys, _ := after.Guardians(); !bytes.Equal(keys, next[3*keySize:]) || after.Recovery().Rehearsed != 0 {
+		t.Errorf("after the change: %x rehearsed %d, want the new set and no rehearsal", keys, after.Recovery().Rehearsed)
+	}
+	if s.Recovery().Rehearsed != int64(f.t0+3) {
+		t.Error("the change altered an earlier snapshot's rehearsal")
+	}
+}
+
+// RecoveryReady wants a set that survives one lost and one compromised guardian, rehearsed.
+func TestRecoveryReady(t *testing.T) {
+	for _, c := range []struct {
+		n, k      int
+		rehearsed bool
+		ok        bool
+	}{
+		{1, 1, true, false}, {2, 2, true, false}, {3, 2, true, false}, {5, 3, true, false},
+		{4, 3, false, false}, {4, 3, true, true}, {5, 4, true, true}, {7, 5, true, true},
+	} {
+		if err := RecoveryReady(c.n, c.k, c.rehearsed); (err == nil) != c.ok {
+			t.Errorf("%d of %d rehearsed %v: %v", c.k, c.n, c.rehearsed, err)
+		}
 	}
 }
 

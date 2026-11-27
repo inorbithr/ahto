@@ -23,8 +23,9 @@ import (
 //     against the request's payload, which names the network, the kind and the request id;
 //   - the k-th signature of the set in force applies the request, and for a change only once
 //     every proposed key not in force has signed too (proof of possession, so no one is made
-//     a guardian of a key it cannot sign with): a change replaces the set and voids every
-//     open request, a rehearsal records its time and changes nothing else.
+//     a guardian of a key it cannot sign with): a change replaces the set, voids every open
+//     request and clears the last rehearsal, which proved the old set; a rehearsal records
+//     its time and changes nothing else.
 //
 // The payload a guardian signs is
 //
@@ -76,7 +77,7 @@ type Quorum struct {
 type Recovery struct {
 	Labels    []string // parallel to the guardian keys; nil when none were named
 	SignedAt  []int64  // parallel to the guardian keys: each one's last quorum signature, 0 never
-	Rehearsed int64    // the entry time of the last rehearsal that reached k, 0 never
+	Rehearsed int64    // the entry time of the last rehearsal that reached k under this set, 0 never
 	Open      []Quorum // oldest first; one that expired is dropped by the next quorum entry
 }
 
@@ -105,6 +106,22 @@ func CheckGuardians(keys []byte, k uint64) error {
 		if i > 0 && keyIndex(keys[:i], string(keys[i:i+keySize])) >= 0 {
 			return QuorumError(fmt.Sprintf("guardian %d is named twice", i/keySize))
 		}
+	}
+	return nil
+}
+
+// RecoveryReady reports why n guardians with threshold k, rehearsed or not, cannot yet be
+// relied on to recover the network (RFC 0014, "Recovery"), or nil once they can: the set
+// survives one lost guardian (k < n) and one compromised (2k - n > 1, so two quorums share
+// an honest guardian), and a rehearsal passed under it. 3 of 4 is the smallest such set.
+func RecoveryReady(n, k int, rehearsed bool) error {
+	switch {
+	case k >= n:
+		return QuorumError(fmt.Sprintf("%d of %d guardians: losing one leaves too few to sign; add guardians (3 of 4 is the smallest set that recovers)", k, n))
+	case 2*k-n <= 1:
+		return QuorumError(fmt.Sprintf("%d of %d guardians: one compromised guardian could sign two answers; raise k (3 of 4 is the smallest set that recovers)", k, n))
+	case !rehearsed:
+		return QuorumError(fmt.Sprintf("%d of %d guardians: no rehearsal has passed under this set; ahto p2p guardian rehearse, then each guardian signs", k, n))
 	}
 	return nil
 }
@@ -297,7 +314,8 @@ func (s *state) signQuorum(e EntryV2) error {
 			}
 		}
 		// Every open request was signed for the old set; none may apply under the new one.
-		s.guardians, s.threshold, s.labels, s.signedAt, s.quorums = q.Keys, q.K, q.Labels, at, nil
+		// A rehearsal proves the set that signed it, so the new set has passed none yet.
+		s.guardians, s.threshold, s.labels, s.signedAt, s.quorums, s.rehearsed = q.Keys, q.K, q.Labels, at, nil, 0
 		s.certStale = s.cert.Epoch > 0
 	}
 	return nil
