@@ -613,6 +613,22 @@ Asked (owner, 2026-11-27): deploy the site, the UI and the APIs.
   pass; the live page has the new "Languages" list, answers 200 and has none of the private
   strings.
 
+## Engine and UI at 0effba1: History dated by landing (2026-11-27)
+
+Asked (the UI session, 2026-11-27, after the owner merged PR #32): put the new engine on the
+demo, so History is dated by when a commit landed.
+
+- Source: origin `main` at 0effba1. It holds PR #32 (PRs #29 and #31 landed on `main`:
+  clickable checks, root links, README images, `CommitSummary.commit_time` from
+  `commits.committer_ts`) and PR #33 (project memory wording). Built from a clean `git archive`
+  of that commit with the same `scripts/deploy.sh` call; the server reports `ahto version
+  0effba1` and the service is active.
+- Checks: `https://demo.ahto.dev/` and `https://ahto.dev/` answer 200. The live main bundle
+  reads `commitTime`. The built and live bundles have no "0x19", no "inorbithr/ahto", no owner
+  name and no email; the IP-shaped strings are loopback defaults and SVG path numbers.
+- Not in it: the owner's own gateway on port 9090 (behind 8081) was not restarted; it is the
+  owner's, so the owner restarts it on the new engine.
+
 ## Not done
 
 - A memory limit for `ahto parse` (or a parse in batches) so a full parse of the demo's
