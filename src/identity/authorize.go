@@ -89,7 +89,7 @@ func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	switch {
 	case roles&RoleAdmin != 0:
 		return g.Person, nil
-	case roles&RoleMember == 0, own && m.Name() == "ListInvites":
+	case roles&RoleMember == 0, own && adminRead(m.Name()):
 		return "", errDenied
 	case own && !s.yours(g.Person, m.Name(), req):
 		return "", errDenied
@@ -97,6 +97,16 @@ func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		return g.Person, nil
 	}
 	return "", errDenied
+}
+
+// adminRead is the fixed list of identity reads only an admin may call: they show other
+// people's invites and actions.
+func adminRead(name protoreflect.Name) bool {
+	switch name {
+	case "ListInvites", "ListAuditEvents", "ExportAuditEvents":
+		return true
+	}
+	return false
 }
 
 // open is the fixed list of identity methods a caller without a session may call.

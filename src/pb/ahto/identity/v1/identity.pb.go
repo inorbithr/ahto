@@ -4854,7 +4854,10 @@ type AuditEvent struct {
 	Outcome AuditEvent_Outcome `protobuf:"varint,7,opt,name=outcome,proto3,enum=ahto.identity.v1.AuditEvent_Outcome" json:"outcome,omitempty"`
 	Scope   AuditEvent_Scope   `protobuf:"varint,8,opt,name=scope,proto3,enum=ahto.identity.v1.AuditEvent_Scope" json:"scope,omitempty"`
 	// The hash of the log entry, for network events.
-	EntryHash     []byte `protobuf:"bytes,9,opt,name=entry_hash,json=entryHash,proto3" json:"entry_hash,omitempty"`
+	EntryHash []byte `protobuf:"bytes,9,opt,name=entry_hash,json=entryHash,proto3" json:"entry_hash,omitempty"`
+	// The reason the actor gave, as typed: at most 200 bytes of UTF-8 with no control
+	// characters. Empty for none.
+	Reason        string `protobuf:"bytes,10,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4950,6 +4953,13 @@ func (x *AuditEvent) GetEntryHash() []byte {
 		return x.EntryHash
 	}
 	return nil
+}
+
+func (x *AuditEvent) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
 }
 
 type ListAuditEventsRequest struct {
@@ -5530,7 +5540,7 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\vfingerprint\x18\x02 \x01(\tR\vfingerprint\x12\x1c\n" +
 	"\tsignature\x18\x03 \x01(\fR\tsignature\"V\n" +
 	"\x19SignQuorumRequestResponse\x129\n" +
-	"\arequest\x18\x01 \x01(\v2\x1f.ahto.identity.v1.QuorumRequestR\arequest\"\x8e\x04\n" +
+	"\arequest\x18\x01 \x01(\v2\x1f.ahto.identity.v1.QuorumRequestR\arequest\"\xa6\x04\n" +
 	"\n" +
 	"AuditEvent\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12.\n" +
@@ -5542,7 +5552,9 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\aoutcome\x18\a \x01(\x0e2$.ahto.identity.v1.AuditEvent.OutcomeR\aoutcome\x128\n" +
 	"\x05scope\x18\b \x01(\x0e2\".ahto.identity.v1.AuditEvent.ScopeR\x05scope\x12\x1d\n" +
 	"\n" +
-	"entry_hash\x18\t \x01(\fR\tentryHash\"Z\n" +
+	"entry_hash\x18\t \x01(\fR\tentryHash\x12\x16\n" +
+	"\x06reason\x18\n" +
+	" \x01(\tR\x06reason\"Z\n" +
 	"\aOutcome\x12\x17\n" +
 	"\x13OUTCOME_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
