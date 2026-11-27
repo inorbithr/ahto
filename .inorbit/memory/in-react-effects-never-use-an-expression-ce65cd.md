@@ -5,7 +5,7 @@ scope: project
 created: 2026-11-24T10:58:50.726182Z
 updated: 2026-11-24T10:58:50.726182Z
 checked: 2026-11-24
-why: It crashed the search results list on the second keystroke (2026-11-24, chunk 17)
+why: It crashed the search results list on the second keystroke (2026-11-24)
 pinned: false
 refs: []
 ---

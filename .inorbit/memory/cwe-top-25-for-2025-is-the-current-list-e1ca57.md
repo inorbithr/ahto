@@ -5,7 +5,7 @@ scope: project
 created: 2026-11-22T14:21:30.84569Z
 updated: 2026-11-22T14:21:30.84569Z
 checked: 2026-11-06
-why: seed from the Security role (catalogue v2); source https://cwe.mitre.org/top25/
+why: seed from the security checklist; source https://cwe.mitre.org/top25/
 pinned: false
 refs: []
 ---

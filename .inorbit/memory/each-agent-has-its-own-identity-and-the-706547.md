@@ -5,7 +5,7 @@ scope: project
 created: 2026-11-22T14:21:30.845808Z
 updated: 2026-11-22T14:21:30.845808Z
 checked: 2026-11-06
-why: seed from the Security role (catalogue v2); source https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/
+why: seed from the security checklist; source https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/
 pinned: false
 refs: []
 ---

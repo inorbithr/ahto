@@ -3,9 +3,9 @@ id: ui-app-workbench-main-is-overflow-hidden-fbe89c
 kind: fact
 scope: project
 created: 2026-11-24T11:49:37.358833Z
-updated: 2026-11-24T11:49:37.358833Z
-checked: 2026-11-24
-why: owner could not scroll Overview's Hot spots tab at all
+updated: 2026-11-27T20:00:00Z
+checked: 2026-11-27
+why: Overview's Hot spots tab could not be scrolled at all (2026-11-24).
 pinned: false
 refs: []
 ---
