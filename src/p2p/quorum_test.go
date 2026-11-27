@@ -364,6 +364,10 @@ func TestWeakKeysRefused(t *testing.T) {
 		if _, err := f.log.Add(f.ca, Draft{Kind: KindDelegate, F: [][]byte{tagged}}); err == nil {
 			t.Errorf("%s: delegated", name)
 		}
+		// Taking a weak key away needs only a well-formed one, so an older log's can go.
+		if _, err := f.log.Add(f.ca, Draft{Kind: KindUndelegate, F: [][]byte{tagged}}); err != nil {
+			t.Errorf("%s: undelegate refused: %v", name, err)
+		}
 		if _, err := f.log.Add(f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte("nobody"), tagged}}); err == nil {
 			t.Errorf("%s: a credential", name)
 		}

@@ -163,9 +163,29 @@ func keyLen(tag byte) int {
 // validKey reports whether b is a type tag followed by a key of that type's size.
 func validKey(b []byte) bool { return len(b) > 0 && keyLen(b[0]) == len(b)-1 }
 
-// signingKey is validKey for a key that will sign: an Ed25519 one must also be strong.
-func signingKey(b []byte) bool {
-	return validKey(b) && (b[0] != KeyEd25519 || strongKey(b[1:]))
+// SigningKey is validKey for a key that will sign: an Ed25519 one must also be strong, a
+// P-256 one a point on the curve.
+func SigningKey(b []byte) bool {
+	if !validKey(b) {
+		return false
+	}
+	if b[0] == KeyEd25519 {
+		return strongKey(b[1:])
+	}
+	return P256Key(b) != nil
+}
+
+// P256Key is the P-256 public key of a tagged key, nil for another type or a point off the
+// curve.
+func P256Key(b []byte) *ecdsa.PublicKey {
+	if len(b) == 0 || b[0] != KeyP256 {
+		return nil
+	}
+	pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), b[1:])
+	if err != nil {
+		return nil
+	}
+	return pub
 }
 
 // strongKey reports whether k, 32 bytes, is an Ed25519 public key that binds its holder: a
@@ -271,11 +291,8 @@ func VerifyKey(key, digest, sig []byte) bool {
 	case KeyEd25519:
 		return ed25519.Verify(key[1:], digest, sig)
 	case KeyP256:
-		pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), key[1:])
-		if err != nil {
-			return false
-		}
-		return ecdsa.Verify(pub, digest, new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:]))
+		pub := P256Key(key)
+		return pub != nil && ecdsa.Verify(pub, digest, new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:]))
 	}
 	return false
 }

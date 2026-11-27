@@ -334,6 +334,9 @@ func TestPasskeyRegistrationRefused(t *testing.T) {
 	rsa, _ := cbor.Marshal(map[int]any{1: 3, 3: -257, -1: make([]byte, 256), -2: []byte{1, 0, 1}})
 	offCurve, _ := cbor.Marshal(map[int]any{1: 2, 3: -7, -1: 1, -2: make([]byte, 32), -3: make([]byte, 32)})
 	okpAsEC, _ := cbor.Marshal(map[int]any{1: 1, 3: -7, -1: 6, -2: make([]byte, 32)})
+	identity := make([]byte, 32) // the Ed25519 identity point, which every signature fits
+	identity[0] = 1
+	smallOrder, _ := cbor.Marshal(map[int]any{1: 1, 3: -8, -1: 6, -2: identity})
 	cases := map[string]struct {
 		bend func(*passkey)
 		want codes.Code
@@ -346,7 +349,8 @@ func TestPasskeyRegistrationRefused(t *testing.T) {
 		"user not present":  {func(pk *passkey) { pk.flags = flagUV }, codes.Unauthenticated, ""},
 		"user not verified": {func(pk *passkey) { pk.flags = flagUP }, codes.Unauthenticated, ""},
 		"RS256":             {func(pk *passkey) { pk.cose = rsa }, codes.InvalidArgument, "COSE algorithm -257 is refused"},
-		"off the curve":     {func(pk *passkey) { pk.cose = offCurve }, codes.InvalidArgument, "not a point on P-256"},
+		"off the curve":     {func(pk *passkey) { pk.cose = offCurve }, codes.InvalidArgument, "off its curve or weak"},
+		"small order":       {func(pk *passkey) { pk.cose = smallOrder }, codes.InvalidArgument, "off its curve or weak"},
 		"key of another":    {func(pk *passkey) { pk.cose = okpAsEC }, codes.InvalidArgument, "does not fit its algorithm"},
 		"trailing bytes":    {func(pk *passkey) { pk.extra = []byte{0} }, codes.InvalidArgument, "trailing bytes"},
 		"empty id":          {func(pk *passkey) { pk.id = nil }, codes.InvalidArgument, "bad length"},

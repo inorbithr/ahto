@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
@@ -141,15 +140,15 @@ func coseKey(b []byte) (key, rest []byte, err error) {
 	switch {
 	case k.Alg == -7 && k.Kty == 2 && bytes.Equal(k.Crv, []byte{1}) && len(k.X) == 32 && len(k.Y) == 32:
 		key = append(append([]byte{p2p.KeyP256, 4}, k.X...), k.Y...)
-		if _, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), key[1:]); err != nil {
-			return nil, nil, status.Error(codes.InvalidArgument, "the ES256 key is not a point on P-256")
-		}
 	case k.Alg == -8 && k.Kty == 1 && bytes.Equal(k.Crv, []byte{6}) && len(k.X) == 32 && k.Y == nil:
 		key = append([]byte{p2p.KeyEd25519}, k.X...)
 	case k.Alg == -7 || k.Alg == -8:
 		return nil, nil, status.Error(codes.InvalidArgument, "the COSE key does not fit its algorithm")
 	default:
 		return nil, nil, status.Errorf(codes.InvalidArgument, "a passkey is ES256 (P-256) or EdDSA (Ed25519); COSE algorithm %d is refused", k.Alg)
+	}
+	if !p2p.SigningKey(key) {
+		return nil, nil, status.Error(codes.InvalidArgument, "the passkey's public key is off its curve or weak")
 	}
 	return key, rest, nil
 }
@@ -241,9 +240,8 @@ func signed(key, msg, sig []byte) bool {
 	case key[0] == p2p.KeyEd25519:
 		return p2p.VerifyKey(key, msg, sig)
 	case key[0] == p2p.KeyP256:
-		pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), key[1:])
-		d := sha256.Sum256(msg)
-		return err == nil && ecdsa.VerifyASN1(pub, d[:], sig)
+		pub, d := p2p.P256Key(key), sha256.Sum256(msg)
+		return pub != nil && ecdsa.VerifyASN1(pub, d[:], sig)
 	}
 	return false
 }

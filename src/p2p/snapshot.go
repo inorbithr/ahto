@@ -427,7 +427,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 	f0, f1 := e.F[0], e.F[1]
 	switch e.Kind {
 	case KindGenesis:
-		if !signingKey(f0) || !bytes.Equal(f0, e.Signer) {
+		if !SigningKey(f0) || !bytes.Equal(f0, e.Signer) {
 			return errors.New("the genesis is signed by its own key")
 		}
 		if s.ca != nil && !bytes.Equal(f0, s.ca) {
@@ -456,10 +456,16 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		}
 		s.cert, s.certStale = c, false
 	case KindDelegate, KindUndelegate:
+		// A new admin key must be strong; removing one only needs it well formed, so a weak
+		// key an older log admitted can still be taken away.
+		ok := validKey(f0)
+		if e.Kind == KindDelegate {
+			ok = SigningKey(f0)
+		}
 		if !bytes.Equal(e.Signer, s.ca) {
 			return errors.New("only the CA delegates")
 		}
-		if !signingKey(f0) || bytes.Equal(f0, s.ca) {
+		if !ok || bytes.Equal(f0, s.ca) {
 			return errors.New("the admin key is not a key, or is the CA's own")
 		}
 		s.setAdmin(f0, e.Index, e.Kind == KindDelegate)
@@ -623,7 +629,7 @@ func (s *state) bind(e EntryV2, h [32]byte, who string, p *principal, at int) er
 		want = 16
 	}
 	switch {
-	case !signingKey(key):
+	case !SigningKey(key):
 		return errors.New("the credential is not a key")
 	case s.creds[string(key)] != nil:
 		return errors.New("the credential is bound already")
