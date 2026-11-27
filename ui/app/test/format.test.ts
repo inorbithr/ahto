@@ -41,6 +41,8 @@ test("whenText: ago within two days, the day after", () => {
   const now = Date.UTC(2026, 10, 23, 12);
   assert.equal(whenText(now - 3 * 3600_000, now), "3 h ago");
   assert.equal(whenText(Date.UTC(2026, 9, 1), now), "2026-10-01");
+  assert.equal(whenText(Date.UTC(2018, 1, 12, 20, 13, 33), now, true), "2018-02-12 20:13");
+  assert.equal(whenText(now - 3 * 3600_000, now, true), "3 h ago");
 });
 
 test("textLines: a final newline makes no empty line; CRLF is split too", () => {

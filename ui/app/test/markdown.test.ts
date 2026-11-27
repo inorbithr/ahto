@@ -97,7 +97,7 @@ test("reference links: [text][label], [text][] and [text] link to their definiti
   const h = html(
     [
       "See the [C++ coding style][] and [the docs][Docs] or [N-API].",
-      "A box [x], a [missing][nope] one and an image ![alt][docs] stay text.",
+      "A box [x] and a [missing][nope] one stay text.",
       "",
       "[C++ coding style]: https://example.com/style \"Style\"",
       "[docs]: <https://example.com/docs>",
@@ -108,7 +108,7 @@ test("reference links: [text][label], [text][] and [text] link to their definiti
   assert.match(h, /<a href="https:\/\/example\.com\/style" title="Style"[^>]*>C\+\+ coding style<\/a>/);
   assert.match(h, /<a href="https:\/\/example\.com\/docs"[^>]*>the docs<\/a>/);
   assert.match(h, /<a href="https:\/\/example\.com\/napi"[^>]*>N-API<\/a>/);
-  assert.match(h, /A box \[x\], a \[missing\]\[nope\] one and an image !\[alt\]\[docs\] stay text\./);
+  assert.match(h, /A box \[x\] and a \[missing\]\[nope\] one stay text\./);
   assert.doesNotMatch(h, /example\.com\/style&quot;|\]: https/);
   assert.match(h, /\[\^1\]: a footnote stays/);
 });
@@ -129,7 +129,10 @@ test("raw HTML: script, style and frames go with what they hold; handlers, style
   assert.equal(html('<span style="color:red" class="x" onmouseover="x()">s</span>'), "<p><span>s</span></p>");
   assert.equal(html('Click <a href="javascript:alert(1)" onclick="x()">me</a>'), "<p>Click <a>me</a></p>");
   assert.match(html('<a href="https://go.dev" title="Go">go</a>'), /^<p><a href="https:\/\/go.dev" title="Go" target="_blank" data-external="1" rel="noopener noreferrer nofollow">go<\/a><\/p>$/);
-  assert.equal(html('<img src="https://x/y.png" alt="logo" onerror="x()">'), '<span class="md-image">[image: logo]</span>');
+  assert.equal(
+    html('<img src="https://x/y.png" alt="logo" onerror="x()">'),
+    '<span class="md-image" data-outside-image="https://x/y.png" data-alt="logo">[image: logo] <button type="button" class="md-image-show" data-show-image title="Load https://x/y.png">Show image from x</button></span>',
+  );
   assert.equal(html("<!-- note -->\nvisible"), "<p>visible</p>");
 });
 
@@ -156,4 +159,27 @@ test("a bare link autolinks, and `www.` does as on GitHub, read as https; not in
   assert.match(html("See https://www.rust-lang.org/community."), /<a href="https:\/\/www.rust-lang.org\/community" [^>]*>https:\/\/www.rust-lang.org\/community<\/a>\.<\/p>$/);
   assert.match(html("Visit www.example.org, then"), /<a href="https:\/\/www.example.org" [^>]*>www.example.org<\/a>, then/);
   assert.doesNotMatch(html("mail me@www.example.org or foo.www.example.org"), /<a /);
+});
+
+// Images, 2026-11-27: golang/go's README showed "[image: Gopher image]" (owner: "can we display images like in
+// this case Gopher image"). The render still fetches nothing: it marks what markdown.tsx `useImages` may draw.
+test("images: a file of the repository is marked for the lake, an outside one waits for a click, others are text", () => {
+  const inRepo = (src: string) => (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(src) ? null : src.replace(/^\.\//, "doc/"));
+  const at = (md: string) => renderMarkdown(md, undefined, { images: inRepo }).html;
+  // golang/go README.md line 6: an outside image.
+  assert.equal(
+    at("![Gopher image](https://golang.org/doc/gopher/fiveyears.jpg)"),
+    '<p><span class="md-image" data-outside-image="https://golang.org/doc/gopher/fiveyears.jpg" data-alt="Gopher image">[image: Gopher image] <button type="button" class="md-image-show" data-show-image title="Load https://golang.org/doc/gopher/fiveyears.jpg">Show image from golang.org</button></span></p>',
+  );
+  assert.match(at("![logo](./logo.png \"Logo\")"), /^<p><span class="md-image" data-repo-image="doc\/logo\.png" data-alt="logo">\[image: logo\]<\/span><\/p>$/);
+  assert.match(at('<img src="./a.svg" alt="A" width="120" height="x">'), /data-repo-image="doc\/a\.svg" data-alt="A" data-w="120">\[image: A\]/);
+  // A repository file that is not an image, a script URL and a file with no repository stay text.
+  assert.equal(at("![notes](./notes.txt)"), '<p><span class="md-image">[image: notes]</span></p>');
+  assert.equal(at("![x](javascript:alert)"), '<p><span class="md-image">[image: x]</span></p>');
+  assert.equal(html("![logo](./logo.png)"), '<p><span class="md-image">[image: logo]</span></p>');
+  // A quote in the address cannot leave its attribute.
+  assert.match(at('![q](https://x.test/a.png"onload="x)'), /data-outside-image="https:\/\/x\.test\/a\.png&quot;onload=&quot;x"/);
+  // A reference-style image uses its definition; a badge reads as its link.
+  assert.match(at("![G][g]\n\n[g]: https://go.dev/g.png"), /data-outside-image="https:\/\/go\.dev\/g\.png" data-alt="G"/);
+  assert.match(at("[![CI](https://ci.test/b.svg)](https://ci.test)"), /^<p><a href="https:\/\/ci\.test"[^>]*>CI<\/a><\/p>$/);
 });

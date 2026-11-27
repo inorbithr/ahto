@@ -107,26 +107,33 @@ export function switchRepoHref(hash: string, repo: string): string {
   return tab ? withQuery(href, { tab }) : href;
 }
 
+/** Where a relative href in the repository file `file` points, as forges read it: from the file's folder, or
+ *  from the root with a leading `/`. `dir` when it names a folder (a trailing `/`, or the root); `frag` is what
+ *  follows `#`. Null for anything else: a scheme, `//host`, `#anchor`, an empty href, bad escapes, or a path
+ *  above the root. */
+export function repoPathOf(file: string, href: string): { path: string; dir: boolean; frag: string } | null {
+  if (!href || /^[a-z][a-z0-9+.-]*:|^\/\/|^#/i.test(href)) return null;
+  const [, raw = "", frag = ""] = /^([^?#]*)(?:\?[^#]*)?(?:#(.*))?$/.exec(href) ?? [];
+  const rel = decode(raw);
+  if (!rel) return null;
+  const segs = rel.startsWith("/") ? [] : file.split("/").slice(0, -1);
+  for (const s of rel.split("/")) {
+    if (s === "..") {
+      if (!segs.length) return null;
+      segs.pop();
+    } else if (s && s !== ".") segs.push(s);
+  }
+  const path = segs.join("/");
+  return { path, dir: !path || /\/$|(^|\/)\.{1,2}$/.test(rel), frag };
+}
+
 /** A relative link in a repository's Markdown file (`hello/`, `../go.mod`, `/LICENSE#L3`) as the code browser
- *  address it means, at the same ref, as forges read them: from the file's folder, or from the root with a
- *  leading `/`; a trailing `/` (or the root) is a folder. Null for anything else: a scheme, `//host`, `#anchor`,
- *  an empty href, bad escapes, or a path above the root. */
+ *  address it means, at the same ref (`repoPathOf`); a folder opens as a tree, a file as a blob. */
 export function repoLinkOf(repo: string, ref: string, file: string) {
   return (href: string): string | null => {
-    if (!href || /^[a-z][a-z0-9+.-]*:|^\/\/|^#/i.test(href)) return null;
-    const [, raw = "", frag = ""] = /^([^?#]*)(?:\?[^#]*)?(?:#(.*))?$/.exec(href) ?? [];
-    const rel = decode(raw);
-    if (!rel) return null;
-    const segs = rel.startsWith("/") ? [] : file.split("/").slice(0, -1);
-    for (const s of rel.split("/")) {
-      if (s === "..") {
-        if (!segs.length) return null;
-        segs.pop();
-      } else if (s && s !== ".") segs.push(s);
-    }
-    const path = segs.join("/");
-    if (!path || /\/$|(^|\/)\.{1,2}$/.test(rel)) return formatCode({ view: "tree", repo, ref, path });
-    return formatCode({ view: "blob", repo, ref, path, lines: parseLines(frag) });
+    const at = repoPathOf(file, href);
+    if (!at) return null;
+    return at.dir ? formatCode({ view: "tree", repo, ref, path: at.path }) : formatCode({ view: "blob", repo, ref, path: at.path, lines: parseLines(at.frag) });
   };
 }
 

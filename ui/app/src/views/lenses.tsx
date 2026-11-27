@@ -180,7 +180,14 @@ export function Frame({
     <div className={cn("flex h-full flex-col", !fill && "overflow-auto")}>
       <div className="bg-background top-0 z-10 shrink-0 sm:sticky">
       <div className="flex min-h-10 flex-wrap items-center gap-x-2.5 gap-y-1 border-b px-5 py-2.5 text-[12.5px]">
-        <span className="text-muted-foreground">{here.repo}</span>
+        <a
+          className="text-muted-foreground hover:text-foreground"
+          data-crumb-root
+          title={`The whole of ${here.repo}`}
+          href={formatCode({ view: LENS_VIEW[lens] ?? "overview", repo: here.repo, ref: here.ref || "HEAD", path: "" })}
+        >
+          {here.repo}
+        </a>
         {parts.map((p, i) => (
           <span key={i} className="text-muted-foreground contents">
             <span>/</span>
@@ -223,7 +230,7 @@ export function Frame({
 const LENS_VIEW: Record<string, Lens> = {
   Overview: "overview",
   City: "city",
-  "Security posture": "security",
+  Security: "security",
   Query: "query",
   Canvas: "canvas",
 };
