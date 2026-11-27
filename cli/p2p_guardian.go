@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -282,6 +283,18 @@ func signRequest(ctx context.Context, cmd *ucli.Command, id string) (key, sig []
 		}
 		payload = l.GetOpenRequests()[i].GetPayload()
 	}
+	// The payload is what gets signed, so it must be request id, and the guardian sees the
+	// set it vouches for before the key signs it.
+	q, network, err := p2p.ParseQuorum(payload)
+	if err != nil {
+		return nil, nil, fmt.Errorf("guardian sign: %w", err)
+	}
+	if hex.EncodeToString(q.ID[:]) != id {
+		return nil, nil, fmt.Errorf("guardian sign: the payload is request %x, not %s", q.ID, id)
+	}
+	if err = describeQuorum(cmd.ErrWriter, q, network); err != nil {
+		return nil, nil, err
+	}
 	s, n, err := p2pNetwork(ctx, cmd)
 	if err != nil {
 		return nil, nil, err
@@ -301,6 +314,26 @@ func signRequest(ctx context.Context, cmd *ucli.Command, id string) (key, sig []
 	defer func() { _ = root.Close() }()
 	sig, err = g.SignQuorum(payload, time.Now())
 	return nk[ed25519.SeedSize:], sig, err
+}
+
+// describeQuorum says what a guardian is about to sign: the request, its network, the
+// threshold and every key it names, with its label.
+func describeQuorum(w io.Writer, q p2p.Quorum, network string) error {
+	kind := "guardian change"
+	if q.Kind == p2p.KindRehearsal {
+		kind = "rehearsal"
+	}
+	n := len(q.Keys) / ed25519.PublicKeySize
+	_, err := fmt.Fprintf(w, "signing %s %x for network %q: %d of %d guardians, expires %s\n",
+		kind, q.ID, network, q.K, n, time.Unix(q.Expires, 0).UTC().Format(time.RFC3339))
+	for i := 0; err == nil && i < n; i++ {
+		line := fmt.Sprintf("  %x", q.Keys[i*ed25519.PublicKeySize:(i+1)*ed25519.PublicKeySize])
+		if i < len(q.Labels) && q.Labels[i] != "" {
+			line += fmt.Sprintf(" %q", q.Labels[i]) // quoted: a payload from elsewhere is not yet checked as text
+		}
+		_, err = fmt.Fprintln(w, line)
+	}
+	return err
 }
 
 // requestID is the one argument, a request's id in 64 hex digits.

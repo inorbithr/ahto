@@ -30,10 +30,12 @@ func TestP2PGuardianCommands(t *testing.T) {
 		defer srv.Close()
 		listen := strings.TrimPrefix(srv.URL, "http://")
 		network := &ucli.StringFlag{Name: "network"}
+		var stderr string // what the last command wrote there
 		ahto := func(args ...string) (string, error) {
-			var out bytes.Buffer
-			root := &ucli.Command{Name: "ahto", Writer: &out, ErrWriter: &out, Commands: []*ucli.Command{p2pGuardianCommand(network)}}
+			var out, errOut bytes.Buffer
+			root := &ucli.Command{Name: "ahto", Writer: &out, ErrWriter: &errOut, Commands: []*ucli.Command{p2pGuardianCommand(network)}}
 			err := root.Run(ctx, append([]string{"ahto", "guardian", args[0], "--listen", listen}, args[1:]...))
+			stderr = errOut.String()
 			return out.String(), err
 		}
 		must := func(args ...string) string {
@@ -64,6 +66,9 @@ func TestP2PGuardianCommands(t *testing.T) {
 		printed := strings.TrimSpace(must("sign", "--print", rid))
 		if len(printed) != 2*ed25519.SignatureSize || strings.Contains(printed, "\n") {
 			t.Fatalf("sign --print: %q", printed)
+		}
+		if !strings.Contains(stderr, "signing rehearsal "+rid) || !strings.Contains(stderr, "1 of 1 guardians") {
+			t.Fatalf("sign does not show what it signs:\n%s", stderr)
 		}
 		if out := must("sign", "--signature", printed, "--key", self, rid); !strings.Contains(out, "state: done") {
 			t.Fatalf("the rehearsal after its signature:\n%s", out)
@@ -126,8 +131,15 @@ func TestP2PGuardianCommands(t *testing.T) {
 				t.Fatalf("a newcomer's signature:\n%s", out)
 			}
 		}
+		// A payload for another request is refused before the key signs it.
+		if out, err := ahto("sign", "--print", "--payload", hex.EncodeToString(payload), rid); err == nil || !strings.Contains(err.Error(), "not "+rid) {
+			t.Fatalf("a payload for %s signed as %s: %v\n%s", change, rid, err, out)
+		}
 		if out := must("sign", change); !strings.Contains(out, "state: done") {
 			t.Fatalf("the node's signature:\n%s", out)
+		}
+		if !strings.Contains(stderr, "signing guardian change "+change) || !strings.Contains(stderr, "2 of 3 guardians") || !strings.Contains(stderr, `"Ana"`) {
+			t.Fatalf("sign does not show the proposed set:\n%s", stderr)
 		}
 		out = must("list")
 		if !strings.Contains(out, "threshold: 2 of 3") || !strings.Contains(out, "Ana") || !strings.Contains(out, "Ivo") {
