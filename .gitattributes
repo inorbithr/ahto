@@ -1,0 +1,6 @@
+* text=auto eol=lf
+
+# Produced by tools; collapsed in diffs and excluded from language stats.
+src/pb/ahto/**             linguist-generated
+src/pb/descriptor.binpb    linguist-generated binary
+ui/app/src/gen/**          linguist-generated

@@ -3479,8 +3479,8 @@ person for every email an author ever used, and a GitHub login only for noreply 
 
 ### Asked
 
-On 2026-11-27 the owner gave us ahto-plays Study 0002 ("a heavy play against the ahto MCP,
-and what an agent misses") and said to fix all of it. That covers the eight issues, the
+On 2026-11-27 a heavy play against the ahto MCP, a study of what an agent misses, came
+in with the request to fix all of it. That covers the eight issues, the
 follow-up list of what would make ahto decisive for an agent, and two retests of a running
 gateway the same day.
 
@@ -3668,8 +3668,7 @@ great".
 
 ## The rest of the retest 3 MCP list (2026-11-27)
 
-ahto-plays Brief 0001 lists three MCP items left after retest 3 "for whoever owns the MCP
-tools". This session owns them.
+The third MCP retest of 2026-11-27 left three MCP items open. They are fixed here.
 
 - **get_file with lines but no `content` answered the entry alone** (no text, no reason).
   - Decided: a range of lines asks for the text, so `start_line` or `end_line` above 0

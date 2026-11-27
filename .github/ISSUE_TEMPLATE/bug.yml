@@ -1,0 +1,36 @@
+name: Bug
+description: ahto does something wrong, or something different from the docs.
+labels: [bug]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Command line (crawl, query, security and the other commands)
+        - Gateway (MCP, REST, gRPC and the other surfaces)
+        - Web app (ui/app)
+        - The lake (tables, Parquet, DuckDB)
+        - Parsing
+        - Not sure
+    validations: { required: true }
+  - type: textarea
+    id: version
+    attributes:
+      label: Version and system
+      description: The output of `ahto version`, and your OS and CPU architecture.
+      render: text
+    validations: { required: true }
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+      description: Include the command or the call, and the error. Remove tokens, passwords and private repository URLs.
+    validations: { required: true }
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: A public repository that shows it helps most.
+      render: text
+    validations: { required: true }
