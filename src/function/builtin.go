@@ -186,6 +186,9 @@ func (s *Server) Stream(ctx context.Context, name, repository, commit string, ar
 	if e.builtin == nil {
 		return nil, status.Errorf(codes.FailedPrecondition, "%s is a wasm function; call it with Call", name)
 	}
+	if repository, err = s.repo(ctx, repository); err != nil {
+		return nil, err
+	}
 	call, err := e.builtin.check(repository, commit, args)
 	if err != nil {
 		return nil, err

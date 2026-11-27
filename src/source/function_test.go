@@ -109,7 +109,7 @@ func TestFunctions(t *testing.T) {
 	var fns *function.Server
 	f := serveWith(t, w, s, func(src *Server) ([]protocol.Local, []protocol.Surface) {
 		var err error
-		fns, err = function.NewServer(function.ServerOptions{Dir: dir, Blobs: src.FunctionBlobs(), SQL: src.FunctionSQL(), Logger: zerolog.Nop()})
+		fns, err = function.NewServer(function.ServerOptions{Dir: dir, Blobs: src.FunctionBlobs(), SQL: src.FunctionSQL(), Repos: src.FunctionRepos(), Logger: zerolog.Nop()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -234,11 +234,18 @@ func TestFunctions(t *testing.T) {
 		t.Fatalf("call of a missing blob: %v", &called)
 	}
 
-	// The same input again comes from the cache without running the module: a blob oid
-	// is the same content in every repository.
+	// A repository the lake does not have is refused, before and after its rows are
+	// cached, so a wrong name neither runs nor reads another repository's answer.
+	for _, in := range []*functionv1.Batch{rows, missing} {
+		f.call(t, http.MethodPost, "/v1/functions/todo_count/call",
+			&functionv1.CallRequest{Repository: "nope", Rows: in}, nil, http.StatusNotFound)
+	}
+
+	// The same input again, the repository named by its name, comes from the cache of its
+	// id without running the module.
 	f.call(t, http.MethodPost, "/v1/functions/todo_count/call",
-		&functionv1.CallRequest{Repository: "nope", Rows: rows}, &called, http.StatusOK)
-	if !called.GetCached() || !called.GetRun().GetCached() || called.GetRows().GetRows() != 1 {
+		&functionv1.CallRequest{Repository: repos.GetRepositories()[0].GetName(), Rows: rows}, &called, http.StatusOK)
+	if !called.GetCached() || !called.GetRun().GetCached() || called.GetRows().GetRows() != 1 || counts["todos"] != 2 {
 		t.Fatalf("cached call: %v", &called)
 	}
 
@@ -265,7 +272,7 @@ func TestFunctions(t *testing.T) {
 		t.Fatalf("first watch message: %s %s", name, data)
 	}
 	f.call(t, http.MethodPost, "/v1/functions/todo_count/call",
-		&functionv1.CallRequest{Repository: "nope", Rows: rows}, &called, http.StatusOK)
+		&functionv1.CallRequest{Repository: repos.GetRepositories()[0].GetId(), Rows: rows}, &called, http.StatusOK)
 	if name, data := next(&watched); name != "message" || watched.GetReset_() || len(watched.GetRuns()) != 1 ||
 		!proto.Equal(watched.GetRuns()[0], called.GetRun()) || called.GetRun().GetId() != "4" {
 		t.Fatalf("watch message after a call: %s %s", name, data)

@@ -446,13 +446,21 @@ func TestWorkbenchMatchGit(t *testing.T) {
 				t.Errorf("POST to the stats route: %d %s", resp.StatusCode, body)
 			}
 
+			// A branch is answered as its head is, never cached.
+			branch := []string{"/v1/source/files/stats?commit=main"}
+			if duckdb.ArrowBuilt {
+				branch = append(branch, "/arrow/v1/"+repo+"/stats?commit=main")
+			}
+			for _, route := range branch {
+				if resp, body := f.get(t, route); resp.StatusCode != http.StatusOK || resp.Header.Get("Cache-Control") == immutable || resp.Header.Get("ETag") != "" {
+					t.Errorf("GET %s: %d %v %.80s", route, resp.StatusCode, resp.Header, body)
+				}
+			}
 			for _, route := range []string{
-				"/v1/source/files/stats?commit=main",
 				"/v1/source/files/stats?limit=1001&commit=" + chain[0],
 				"/v1/source/files/stats?path=../x&commit=" + chain[0],
 				"/v1/source/authors?commit=" + strings.Repeat("0", 40),
 				"/v1/source/upkeep?path=../x&commit=" + chain[0],
-				"/arrow/v1/" + repo + "/stats?commit=main",
 				"/arrow/v1/nope/query?sql=SELECT+1",
 				"/arrow/v1/" + repo + "/query?sql=SELECT+1&timeout=forever",
 				"/arrow/v1/" + repo + "/query?sql=SELECT+1&limit=x",

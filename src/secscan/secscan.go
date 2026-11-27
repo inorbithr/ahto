@@ -247,6 +247,9 @@ type callRule struct {
 	// assign the right side of the assignment as argument 0; false drops the hit.
 	check  func(call) bool
 	assign bool
+	// literal rules match a field of a composite literal: check gets the literal's type
+	// (websocket.AcceptOptions, &tls.Config) as the call's name (literalType).
+	literal bool
 }
 
 var (
@@ -267,8 +270,10 @@ var callRules = []callRule{
 		keyword: "crypto/md5", re: regexp.MustCompile(`"crypto/md5"`)},
 	{id: "go-weak-hash-sha1", title: "crypto/sha1 is a broken hash (gosec G401, G505)", cwe: "CWE-328", severity: "low", exts: goExt, raw: true,
 		keyword: "crypto/sha1", re: regexp.MustCompile(`"crypto/sha1"`)},
+	// Only a tls.Config, as gosec: other types have a field of the same name for another
+	// check (websocket.AcceptOptions' turns off its Origin check, not TLS).
 	{id: "go-tls-insecure-skip-verify", title: "TLS certificate checks turned off (gosec G402)", cwe: "CWE-295", severity: "high", exts: goExt,
-		keyword: "InsecureSkipVerify", re: regexp.MustCompile(`\bInsecureSkipVerify\s*:\s*true\b`)},
+		keyword: "InsecureSkipVerify", re: regexp.MustCompile(`\bInsecureSkipVerify\s*:\s*true\b`), literal: true, check: tlsConfig},
 	{id: "go-math-rand-secret", title: "math/rand in code that makes tokens or secrets: predictable (gosec G404)", cwe: "CWE-338", severity: "medium",
 		exts: goExt, raw: true, keyword: "math/rand", re: regexp.MustCompile(`"math/rand(?:/v2)?"`),
 		file: regexp.MustCompile(`(?i)\b\w*(?:token|secret|password|passwd|nonce|salt|session|apikey|api_key)\w*\b`)},
@@ -500,7 +505,13 @@ func Scan(p string, data []byte) []Hit {
 			}
 			if r.check != nil {
 				var c call
-				if r.assign {
+				if r.literal {
+					typ := literalType(masked, from+loc[0])
+					if typ == "" && bytes.Contains(data, []byte(`"crypto/tls"`)) {
+						typ = "tls.Config" // elided, as in a []*tls.Config: the file uses TLS
+					}
+					c = call{name: typ, lang: l}
+				} else if r.assign {
 					rhs, closed := statement(code[from+loc[1]-1:min(len(code), from+loc[1]-1+maxCallBytes)], l)
 					c = call{name: string(src[loc[0]:loc[1]]), args: []string{rhs}, closed: closed, lang: l}
 				} else {

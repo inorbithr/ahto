@@ -81,7 +81,8 @@ func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*so
 		return nil, err
 	}
 	out = proto.CloneOf(out) // the cached answer is shared
-	out.Text, out.Binary, out.TotalLines, out.Truncated = fileText(data, start, end)
+	out.Text, out.Binary, out.TotalLines, out.NextStartLine = fileText(data, start, end)
+	out.Truncated = out.GetNextStartLine() > 0
 	if start > int(out.GetTotalLines()) && !out.GetBinary() {
 		return nil, status.Errorf(codes.InvalidArgument, "start_line %d is past the last line, %d", start, out.GetTotalLines())
 	}

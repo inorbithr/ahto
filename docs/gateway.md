@@ -148,6 +148,23 @@ Each rpc is one tool. Its description is the comment of the rpc in the proto fil
 input schema is built from the request message. A server stream is collected into one
 answer, up to the limits in `protocol.streams` or `protocol.mcp`.
 
+By default `tools/list` is brief: each tool has its title, the first sentence of its
+description and the names and types of its fields, and a `describe_tools` tool gives any tool in
+full (schema and description). The full list of every tool is about 60 KB, which every
+session would read before its first call. `/mcp?tools=full` lists them in full;
+`protocol.mcp.brief: false` makes full the default, and then `/mcp?tools=brief` gives the
+brief list. stdio follows `protocol.mcp.brief`. Every tool can be called either way.
+
+Two resources let a client attach context by URI. `ahto://schema` is the schema of every
+lake table (what `source_get_schema` answers), and the template
+`ahto://{repo}/{commit}/{+path}` is the text of one file: `repo` is the repository id,
+`commit` an id, branch or tag, or `HEAD` or `-` for the default branch head. Each is read
+through its tool, so it is listed only while `protocol.mcp` lists that tool. A file over
+`source_get_file`'s caps answers its first part, and `_meta` says `truncated` and
+`next_start_line` for `source_get_file` to read on; a binary file has no text and `_meta`
+says `binary` and `raw_url`. Tool answers are JSON text with no `outputSchema`: each fits
+`max_bytes` or says `_truncated`, and the input schema and description say the fields.
+
 There is one MCP server with one tool table, reachable three ways:
 
 | Transport | How | For |

@@ -152,8 +152,21 @@ func Run(ctx context.Context, l *lake.Lake, in crawl.Input, o crawl.Options, ro 
 	if res.Warning != "" {
 		logger.Warn().Str("repository", res.Repository).Msg(res.Warning)
 	}
+	if Fresh(l, res) {
+		// Nothing new to derive, link or parse: a scheduled sync of golang/go re-ran all
+		// three every 300 s for nothing (ahto-plays Study 0002, 2026-11-27).
+		return res, nil
+	}
 	Refresh(ctx, l, ro, logger)
 	return res, nil
+}
+
+// Fresh is whether the steps after crawl res have nothing to do: the crawl found nothing
+// new and the read models match the lake. A Refresh that failed before is caught up by
+// the next crawl that finds something, by ahto crawl, or by ahto storage derive and
+// ahto parse.
+func Fresh(l *lake.Lake, res crawl.Result) bool {
+	return res.Status == crawl.StatusUnchanged && query.ReadModelsCurrent(l.Current())
 }
 
 // micros is a crawl_runs time as a time.Time; zero stays zero.

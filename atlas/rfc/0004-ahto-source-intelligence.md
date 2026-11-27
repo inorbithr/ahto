@@ -3474,3 +3474,143 @@ person for every email an author ever used, and a GitHub login only for noreply 
   is empty and the login of Niko Matsakis (rust-lang/rust, 4290 commits, named by the
   mailmap) is still empty. Setting a token for the service and running
   `ahto storage logins` is the owner's step.
+
+## Heavy MCP play fixes (2026-11-27)
+
+### Asked
+
+On 2026-11-27 the owner gave us ahto-plays Study 0002 ("a heavy play against the ahto MCP,
+and what an agent misses") and said to fix all of it. That covers the eight issues, the
+follow-up list of what would make ahto decisive for an agent, and two retests of a running
+gateway the same day.
+
+### Found
+
+These come from the study, checked against the code on 2026-11-27:
+
+1. CODE search missed hits on large repositories without saying so. git grep ran out of
+   time, and the answer still looked complete.
+2. Several answers had no size cap: get_blame, list_authors, get_tree and get_file. One
+   blame of proc.go was 178,555 B, and its `next_skip` equal to `skip` looped forever.
+   get_file had two paging methods, and its 2,000-line limit was not enforced.
+3. Every source tool needed a full commit id. HEAD, a branch and an empty commit were
+   refused.
+4. The MCP schemas were thin: `required` was set on 8 tools, and the field descriptions and
+   enums were missing.
+5. The posture grade reason read as a contradiction.
+6. `go-tls-insecure-skip-verify` graded `websocket.AcceptOptions{InsecureSkipVerify: true}`
+   HIGH. That field turns off an Origin check, not TLS.
+7. Smaller issues:
+   - DATE columns came back as `"2026-11-26T00:00:00Z"`.
+   - `stats: null` appeared in list_repositories.
+   - get_file with a line range but no `content` answered no text and gave no reason.
+   - list_authors returned emails.
+8. tools/list was 62,401 B per session.
+
+The study's follow-up also asked for:
+
+- sync-and-wait in one call;
+- composite agent tools;
+- a token budget on every answer;
+- MCP resources for the schema and for files.
+
+Separately, a scheduled sync of golang/go re-ran derive, link and parse every 300 s even
+when the crawl found nothing new.
+
+### Decided
+
+- **One size limit for every tool, not one per tool.**
+  - `max_bytes` caps every MCP answer. A cut answer says `_truncated`, with the field, its
+    total, how many were returned and `next_skip`. `next_skip` is never equal to `skip`.
+  - get_file and get_blame page by lines instead: `start_line` and `next_start_line`. They
+    take no `skip`, so each tool has one paging method.
+  - This size limit is the token budget the study asked for.
+- **Commit is optional on purpose.** An empty commit, `HEAD`, `-` or a branch means that
+  ref's head. A branch answer is never cached as immutable.
+- **The brief tools/list is the default** (`protocol.mcp.brief`, true when unset).
+  `?tools=full` gives the full list, and `describe_tools` gives any one tool in full.
+- **No outputSchema.**
+  - Answers are one text JSON part that either fits or truncates.
+  - A schema per tool would add size to every tools/list.
+  - Sending structuredContent as well would put the same JSON in the answer twice.
+  - docs/gateway.md says this.
+- **TLS rule:** `InsecureSkipVerify` is graded only inside a `tls.Config` literal, as gosec
+  does. It is also graded in an elided literal in a file that imports `crypto/tls`.
+- **Unchanged syncs skip the Refresh step.** `syncer.Fresh` means the crawl found nothing
+  and the read models match the lake.
+- **Resources:** `ahto://schema` and `ahto://{repo}/{commit}/{+path}`. Both are listed only
+  when the policy lists the tool behind them (source_get_schema and source_get_file). A
+  file comes whole, up to get_file's own caps. `_meta` says `total_lines`, plus `truncated`
+  and `next_start_line` when the file was cut. A binary file says `binary` and `raw_url`.
+
+### Built
+
+- Search:
+  - `SearchRequest.timeout`, at most 10 s.
+  - `partial` names the repositories whose grep ran out of time, and the answer does not
+    claim a total it does not have.
+- The size limit:
+  - `src/protocol/mcpsize.go` (`fit`, `sizeOptions`) and `mcppage.go` (line pages for
+    get_file and get_blame).
+  - get_file has a `content` flag. Asking for a line range implies content.
+  - `fileText` keeps the 2,000-line and byte caps.
+- Refs on every source tool. A branch answer is never cached (Cache-Control and ETag).
+- Schemas: `src/protocol/transcode/schema.go` fills descriptions, enums and `required` from
+  the proto, using `google.api.field_behavior` (`proto/google/api/field_behavior.proto`,
+  Apache-2.0).
+- The brief list: `src/protocol/mcpbrief.go`, which includes `describe_tools`.
+- Security fixes:
+  - The grade reason is plain, for example "1 graded finding, none above low; 21 dangerous
+    calls listed, not graded".
+  - The TLS check is `literalType` in `src/secscan/code.go`.
+- Query output: DATE is written as `2026-11-26` and TIME as `15:04:05` (`civilColumns`).
+- list_repositories fills `stats` only when asked, with `stats: true`.
+- list_authors emails: they were checked hidden in public mode, and nothing new was needed.
+- Sync and wait: `SyncRequest.wait_seconds` (`waitJob` in `src/source/sync.go`). When the
+  job is done within the wait, the server refreshes before it answers.
+- Composite agent tools, as built-ins (`src/source/agenttools.go`):
+  - `explain_symbol`: definition, callers, callees, tests and doc in one answer;
+  - `impact`;
+  - `similar_code`, matched by body hash;
+  - `symbol_history`.
+- MCP resources: `src/protocol/resources.go`, added in `buildMCP` on both the brief and the
+  full server.
+- `syncer.Fresh` (`src/syncer/syncer.go`).
+
+### Proof
+
+- tools/list sizes:
+  - brief, now the default: 25,540 B;
+  - full: 62,401 B.
+- Cold timings on the demo lake:
+  - commits_of went from 2.7 s to 31 ms;
+  - the first get_file went from 2.7 to 4.2 s down to 0.36 to 0.65 s.
+- Tests:
+  - DATE and TIME output: `src/query/workbench_test.go`.
+  - `syncer.Fresh`: `TestJobs` in `src/syncer/syncer_test.go`. A sync with nothing new
+    runs neither derive nor parse.
+  - The agent tools: `TestAgentTools`. Each section of explain_symbol, impact,
+    similar_code and symbol_history is checked against a fixture module with a known
+    history.
+  - Sync and wait: `TestSyncRoutes` in `src/source/sync_test.go`. `wait_seconds` answers
+    the finished job, and the new commit can be read at once.
+  - Line pages: `TestMCPLinePages`. Every page fits max_bytes, and the pages read the whole
+    file and every blame hunk once.
+  - Resources: the end of `TestMCPLinePages`.
+    - It lists one resource and one template on the brief and the full server.
+    - It reads the schema, and a file at HEAD, `-` and a tag.
+    - It checks that a missing path and a missing repository give errors.
+- Without `-tags=duckdb_arrow`:
+  - the /arrow routes answer 501;
+  - the built-ins answer Unimplemented;
+  - the untagged tests expect that (`TestAgentTools`, `TestFindActivityMatchGit`,
+    `TestWorkbenchMatchGit`).
+- `mise run ci` passes. Every direct Go module was current on the proxy on 2026-11-27.
+
+### Not built
+
+- **A view of the working tree**, meaning answers about uncommitted files. Sync-and-wait
+  covers a committed checkout.
+- **outputSchema**, for the reasons under Decided.
+- The 9090 gateway in the study is another session's dev gateway on an older build. It was
+  not restarted, so a retest there shows the old answers until it is.

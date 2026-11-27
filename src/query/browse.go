@@ -624,9 +624,16 @@ type Object struct {
 	Path string
 }
 
+// commitOfRepo is the WHERE clause of a read of commits c for one commit ($2) of one
+// repository ($1). commits_of($1) joins all of commits to all of repo_commits before the
+// filter on the commit applies: 2.7 s on the first call of a process for golang/go, where
+// this, with the commit filter on both tables, takes 31 ms (ahto-plays Study 0002, the
+// cold get_file, 2026-11-27).
+const commitOfRepo = "c.commit_oid = $2 AND EXISTS (SELECT 1 FROM repo_commits rc WHERE rc.repo_id = $1 AND rc.commit_oid = $2)"
+
 // commitTree is the tree of a commit of the repository.
 func (r *Repo) commitTree(ctx context.Context, commit git.OID) (string, error) {
-	res, err := r.e.SQL(ctx, "SELECT c.tree_oid FROM commits_of(?) c WHERE c.commit_oid = ?", r.Row.RepoID, string(commit))
+	res, err := r.e.SQL(ctx, "SELECT c.tree_oid FROM commits c WHERE "+commitOfRepo, r.Row.RepoID, string(commit))
 	if err != nil {
 		return "", err
 	}
@@ -1042,7 +1049,7 @@ type Commit struct {
 func (r *Repo) Commit(ctx context.Context, commit git.OID) (Commit, error) {
 	res, err := r.e.SQL(ctx, `SELECT c.tree_oid, c.author_name, c.author_email, c.author_ts, c.author_tz,
   c.committer_name, c.committer_email, c.committer_ts, c.committer_tz, c.message
-FROM commits_of(?) c WHERE c.commit_oid = ? LIMIT 1`, r.Row.RepoID, string(commit))
+FROM commits c WHERE `+commitOfRepo+` LIMIT 1`, r.Row.RepoID, string(commit))
 	if err != nil {
 		return Commit{}, err
 	}

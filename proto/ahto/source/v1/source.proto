@@ -7,14 +7,17 @@ syntax = "proto3";
 // sync interval per repository that the server keeps while it runs.
 //
 // Every read rpc but ListRepositories, Resolve, GetUpkeep, Search, RunQuery, StreamQuery
-// and the Watch rpcs takes a full commit id, so its answer never changes: over REST it carries
-// `Cache-Control: public, max-age=31536000, immutable` and an ETag. Resolve turns a
-// branch, tag or HEAD into that commit id. File bytes are at /raw/v1/<repo>/blob/<oid>,
+// and the Watch rpcs takes a commit: a full or short commit id, a branch, a tag or HEAD,
+// and empty for the default branch head. Given full commit ids its answer never changes:
+// over REST it carries `Cache-Control: public, max-age=31536000, immutable` and an ETag.
+// Given anything else it moves with the next crawl and carries neither. Resolve turns a
+// branch, tag or HEAD into a full commit id. File bytes are at /raw/v1/<repo>/blob/<oid>,
 // and the full answers of FindFiles, GetActivity, ListFileStats and RunQuery are Arrow
 // streams under /arrow/v1/.
 package ahto.source.v1;
 
 import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
 import "google/protobuf/duration.proto";
 import "google/protobuf/struct.proto";
 import "google/protobuf/timestamp.proto";
@@ -25,7 +28,7 @@ option go_package = "github.com/inorbithr/ahto/src/pb/ahto/source/v1;sourcev1";
 service SourceService {
   // Lists the repositories of the lake that are not removed, with their default branch
   // and last snapshot: a page at a time, by name or by a stat, filtered by name and state,
-  // with the stats of each when asked.
+  // with the stats of each when stats is true (stats is null without it).
   rpc ListRepositories(ListRepositoriesRequest) returns (ListRepositoriesResponse) {
     option (google.api.http) = {get: "/v1/source/repositories"};
   }
@@ -128,8 +131,9 @@ service SourceService {
   // text, ignoring case, in one repository or in all of them. It reads each repository's
   // default branch at its last snapshot: the files, the symbols and the lines of its tree,
   // and the commits and authors of its first-parent history. It answers one group per
-  // kind, best first. People carry no email. Its answer changes with each crawl, so it
-  // carries no immutable cache headers.
+  // kind, best first. A person it finds carries no email, only the name it matched
+  // (ListAuthors gives the emails). Its answer changes with each crawl, so it carries no
+  // immutable cache headers.
   rpc Search(SearchRequest) returns (SearchResponse) {
     option (google.api.http) = {get: "/v1/source/search"};
   }
@@ -289,7 +293,7 @@ service SourceService {
 message AddRepositoryRequest {
   // A git URL (https, ssh, git or scp-like user@host:path), or a folder on the server's
   // machine as an absolute path or one starting with "~/".
-  string url = 1;
+  string url = 1 [(google.api.field_behavior) = REQUIRED];
   // Fetch only the last N commits of each ref; 0 fetches the whole history.
   int32 depth = 2;
   // Branches to crawl, refs/heads/NAME or a glob where * does not cross /. With no
@@ -349,6 +353,10 @@ message AddRepositoryResponse {
 message SyncRepositoryRequest {
   // The repository: its id, or its name or identity key.
   string repo = 1;
+  // Wait up to this many seconds (at most 600) for the job to finish, and answer it as it
+  // is then: an agent that committed in a folder repository syncs it and reads its own
+  // commit in one call. 0 answers at once with the queued job.
+  uint32 wait_seconds = 2;
 }
 
 // SyncRepositoryResponse is the output of SyncRepository.
@@ -600,7 +608,8 @@ message Repository {
   google.protobuf.Timestamp next_sync_time = 10;
   // The add or sync job waiting or running for it, if any.
   SyncJob sync_job = 11;
-  // The stats, when ListRepositories was asked for them.
+  // The stats, when ListRepositories was asked for them (stats: true); null otherwise,
+  // which is not "no stats".
   RepositoryStats stats = 12;
 }
 
@@ -638,7 +647,7 @@ message ResolveResponse {
 message GetTreeRequest {
   // The repository id or name. Optional when the lake has one repository.
   string repo = 1;
-  // A full commit id; Resolve gives it.
+  // A commit id (full or short), a branch, a tag or HEAD; empty is the default branch head.
   string commit = 2;
   // The directory. Empty is the root.
   string path = 3;
@@ -730,15 +739,17 @@ message Profile {
 message GetFileRequest {
   // The repository id or name. Optional when the lake has one repository.
   string repo = 1;
-  // A full commit id; Resolve gives it.
+  // A commit id (full or short), a branch, a tag or HEAD; empty is the default branch head.
   string commit = 2;
   // The path of a file, symlink or submodule.
-  string path = 3;
+  string path = 3 [(google.api.field_behavior) = REQUIRED];
   // Put the text of the file in the answer (text). A binary file answers binary instead.
   bool content = 4;
-  // With content: the first and the last line to return, from 1, both included. 0 means
-  // the first line and the last line.
+  // With content: the first line to return, from 1; 0 means the first line.
   int32 start_line = 5;
+  // With content: the last line to return, included; 0 means the last line. At most 2000
+  // lines come back in one answer: past that the answer is truncated and next_start_line
+  // says where to go on.
   int32 end_line = 6;
 }
 
@@ -753,19 +764,24 @@ message GetFileResponse {
   repeated CoChange co_changes = 4;
   // Where the bytes are: /raw/v1/<repo>/blob/<oid>?path=<path>. Empty for a gitlink.
   string raw_url = 5;
-  // With content: the lines asked for, at most 256 KiB of them. Empty for a binary file.
+  // With content: the lines asked for, at most 2000 lines and 256 KiB of them (over MCP,
+  // as many whole lines as fit max_bytes). Empty for a binary file.
   string text = 6;
   // With content: whether the file is binary (a NUL in its first 8000 bytes).
   bool binary = 7;
   // With content: the number of lines in the whole file.
   int32 total_lines = 8;
-  // With content: whether text stops before end_line because of the 256 KiB cap.
+  // With content: whether text stops before end_line because of the 2000-line or the
+  // 256 KiB cap, or over MCP because of max_bytes.
   bool truncated = 9;
+  // With truncated: the start_line that reads on from where text stopped.
+  int32 next_start_line = 10;
 }
 
 // Owner is an author of a file.
 message Owner {
-  // The author's name and email.
+  // The author's name and email. The email is empty in public mode, where no address
+  // leaves the server.
   string name = 1;
   string email = 2;
   // The number of first-parent commits by the author that changed the file.
@@ -809,10 +825,10 @@ message CoChange {
 message GetSyntaxRequest {
   // The repository id or name. Optional when the lake has one repository.
   string repo = 1;
-  // A full commit id; Resolve gives it.
+  // A commit id (full or short), a branch, a tag or HEAD; empty is the default branch head.
   string commit = 2;
   // The path of a Go file.
-  string path = 3;
+  string path = 3 [(google.api.field_behavior) = REQUIRED];
 }
 
 // GetSyntaxResponse is the output of GetSyntax.
@@ -860,7 +876,8 @@ message SyntaxNode {
 message ListHistoryRequest {
   // The repository id or name. Optional when the lake has one repository.
   string repo = 1;
-  // A full commit id to walk from; Resolve gives it.
+  // The commit to walk from: an id (full or short), a branch, a tag or HEAD; empty is the
+  // default branch head.
   string commit = 2;
   // A file or a directory. The root ("", "/", "." or "./") lists every commit of the
   // first-parent history.
@@ -890,13 +907,15 @@ message ListHistoryResponse {
 message StreamHistoryRequest {
   // The repository id or name. Optional when the lake has one repository.
   string repo = 1;
-  // A full commit id to walk from; Resolve gives it.
+  // The commit to walk from: an id (full or short), a branch, a tag or HEAD; empty is the
+  // default branch head.
   string commit = 2;
   // A file or a directory, as in ListHistory. The root streams every commit of the
   // first-parent history.
   string path = 3;
-  // The window on author time, as in ListHistory. Open when unset.
+  // The window on author time, as in ListHistory: the earliest. Open when unset.
   google.protobuf.Timestamp since = 4;
+  // The latest author time, included. Open when unset.
   google.protobuf.Timestamp until = 5;
   // The most commits in one message: 500 when 0, at most 2000.
   int32 chunk = 6;
@@ -932,17 +951,19 @@ message StreamHistoryResponse {
 message StreamTimeLapseRequest {
   // The repository id or name. Optional when the lake has one repository.
   string repo = 1;
-  // A full commit id to walk from; Resolve gives it.
+  // The commit to walk from: an id (full or short), a branch, a tag or HEAD; empty is the
+  // default branch head.
   string commit = 2;
   // A file or a directory. Empty is the whole tree.
   string path = 3;
   // hour, day, week (from Monday), month or year, in UTC, as in GetActivity. month when
   // empty.
   string bucket = 4;
-  // The window on author time, as in GetActivity. Open when unset.
+  // The window on author time, as in GetActivity: the earliest. Open when unset.
   google.protobuf.Timestamp since = 5;
+  // The latest author time, included. Open when unset.
   google.protobuf.Timestamp until = 6;
-  // A full commit id of the history: the time-lapse starts at its author time, as since
+  // A commit of the history, as commit takes it: the time-lapse starts at its author time, as since
   // does, so a client can go on from a commit it has. Not together with since.
   string from_commit = 7;
 }
@@ -990,13 +1011,17 @@ message StreamTimeLapseResponse {
 message StreamActivityRequest {
   // The repository id or name. Optional when the lake has one repository.
   string repo = 1;
-  // A full commit id to walk from; Resolve gives it.
+  // The commit to walk from: an id (full or short), a branch, a tag or HEAD; empty is the
+  // default branch head.
   string commit = 2;
   // Files or directories, at most 1000. None is the root alone.
   repeated string paths = 3;
-  // As in GetActivity.
+  // The size of a bucket, as in GetActivity: hour, day, week, month or year. month when
+  // empty.
   string bucket = 4;
+  // The earliest author time. Open when unset.
   google.protobuf.Timestamp since = 5;
+  // The latest author time, included. Open when unset.
   google.protobuf.Timestamp until = 6;
 }
 
@@ -1016,7 +1041,8 @@ message StreamActivityResponse {
 message StreamUpkeepRequest {
   // The repository id or name. Optional when the lake has one repository.
   string repo = 1;
-  // A full commit id to walk from; Resolve gives it.
+  // The commit to walk from: an id (full or short), a branch, a tag or HEAD; empty is the
+  // default branch head.
   string commit = 2;
   // Files or directories, at most 1000. None is the root alone.
   repeated string paths = 3;
@@ -1040,7 +1066,7 @@ message StreamUpkeepResponse {
 message GetCommitRequest {
   // The repository id or name. Optional when the lake has one repository.
   string repo = 1;
-  // A full commit id.
+  // A commit id (full or short), a branch, a tag or HEAD; empty is the default branch head.
   string commit = 2;
 }
 
@@ -1062,7 +1088,8 @@ message GetCommitResponse {
 
 // Signature is the author or the committer of a commit.
 message Signature {
-  // The name and email.
+  // The name and email. The email is empty in public mode, where no address leaves the
+  // server.
   string name = 1;
   string email = 2;
   // When.
@@ -1095,7 +1122,7 @@ message FileChange {
 message GetReviewRequest {
   // The repository id or name. Optional when the lake has one repository.
   string repo = 1;
-  // A full commit id.
+  // A commit id (full or short), a branch, a tag or HEAD; empty is the default branch head.
   string commit = 2;
 }
 
@@ -1176,7 +1203,7 @@ message RepositorySnapshot {
 message FindFilesRequest {
   // The repository id or name. Optional when the lake has one repository.
   string repo = 1;
-  // A full commit id; Resolve gives it.
+  // A commit id (full or short), a branch, a tag or HEAD; empty is the default branch head.
   string commit = 2;
   // The text a path holds, ignoring case. Empty finds every file.
   string text = 3;
@@ -1208,7 +1235,8 @@ message FileMatch {
 message GetActivityRequest {
   // The repository id or name. Optional when the lake has one repository.
   string repo = 1;
-  // A full commit id to walk from; Resolve gives it.
+  // The commit to walk from: an id (full or short), a branch, a tag or HEAD; empty is the
+  // default branch head.
   string commit = 2;
   // A file or a directory. Empty counts every commit.
   string path = 3;
@@ -1241,7 +1269,7 @@ message ActivityBucket {
 message ListFileStatsRequest {
   // The repository id or name. Optional when the lake has one repository.
   string repo = 1;
-  // A full commit id; Resolve gives it.
+  // A commit id (full or short), a branch, a tag or HEAD; empty is the default branch head.
   string commit = 2;
   // A directory to list the files under. Empty lists every file.
   string path = 3;
@@ -1261,7 +1289,7 @@ message ListFileStatsResponse {
 message GetFileSummaryRequest {
   // The repository id or name. Optional when the lake has one repository.
   string repo = 1;
-  // A full commit id; Resolve gives it.
+  // A commit id (full or short), a branch, a tag or HEAD; empty is the default branch head.
   string commit = 2;
   // A directory to sum up the files under. Empty sums up every file.
   string path = 3;
@@ -1311,7 +1339,7 @@ message FileStat {
 message StreamFileStatsRequest {
   // The repository id or name. Optional when the lake has one repository.
   string repo = 1;
-  // A full commit id; Resolve gives it.
+  // A commit id (full or short), a branch, a tag or HEAD; empty is the default branch head.
   string commit = 2;
   // A directory to stream the files under. Empty streams every file.
   string path = 3;
@@ -1335,7 +1363,8 @@ message StreamFileStatsResponse {
 message ListAuthorsRequest {
   // The repository id or name. Optional when the lake has one repository.
   string repo = 1;
-  // A full commit id to walk from; Resolve gives it.
+  // The commit to walk from: an id (full or short), a branch, a tag or HEAD; empty is the
+  // default branch head.
   string commit = 2;
   // A file or a directory. Empty counts every commit.
   string path = 3;
@@ -1359,7 +1388,8 @@ message ListAuthorsResponse {
 message GetUpkeepRequest {
   // The repository id or name. Optional when the lake has one repository.
   string repo = 1;
-  // A full commit id to walk from; Resolve gives it.
+  // The commit to walk from: an id (full or short), a branch, a tag or HEAD; empty is the
+  // default branch head.
   string commit = 2;
   // A file or a directory. Empty is the whole repository.
   string path = 3;
@@ -1403,13 +1433,17 @@ enum SearchKind {
 message SearchRequest {
   // The words to find, separated by spaces, ignoring case. Every word must match. An empty
   // text finds nothing.
-  string text = 1;
+  string text = 1 [(google.api.field_behavior) = REQUIRED];
   // The repository id or name. Empty searches every repository of the lake.
   string repo = 2;
   // The kinds to find. Empty finds every kind.
   repeated SearchKind kinds = 3;
   // The most hits of each kind: 8 when 0, at most 100.
   int32 limit = 4;
+  // How long the search of code may run in each repository, a duration such as "2s":
+  // 150 ms when unset (the UI searches while someone types), at most 10 s. A big
+  // repository needs seconds; when the time runs out the CODE group is partial.
+  google.protobuf.Duration timeout = 5;
 }
 
 // SearchResponse is the output of Search.
@@ -1424,7 +1458,15 @@ message SearchGroup {
   // How many hits there are in all. When more is true it is a lower bound: the search
   // stopped counting.
   int64 total = 2;
+  // There are more hits than total counts: the search stopped at its limit or, when
+  // partial is set, ran out of time.
   bool more = 3;
+  // The search of code ran out of time in at least one repository, so total and the hits
+  // cover only what it read in time, and 0 hits does not mean the text is not there.
+  // Ask again with a longer timeout, or use RunQuery over blob_contents.
+  bool partial = 5;
+  // The repositories, by display name, whose search ran out of time.
+  repeated string partial_repos = 6;
   // The first hits, best first. A name is ranked by how the text matches it: the whole
   // name, then its start, then the start of a word in it, then anywhere. Commits are
   // newest first after a commit whose id starts with the text.
@@ -1515,7 +1557,7 @@ message TextRange {
 message RunQueryRequest {
   // One SELECT or WITH statement over the views of the lake, such as
   // "SELECT count(*) FROM commits". ahto never logs it.
-  string sql = 1;
+  string sql = 1 [(google.api.field_behavior) = REQUIRED];
   // The most rows in the answer: 1000 when 0, at most 100000.
   int32 limit = 2;
   // How long the query may run: 10 s when unset, at most 60 s.
@@ -1564,7 +1606,7 @@ message SchemaColumn {
 // StreamQueryRequest is the input of StreamQuery.
 message StreamQueryRequest {
   // One SELECT or WITH statement over the views of the lake, as RunQuery takes it.
-  string sql = 1;
+  string sql = 1 [(google.api.field_behavior) = REQUIRED];
   // The most rows in the stream: 1000 when 0, at most 100000.
   int32 limit = 2;
   // How long the query may run, the whole stream included: 10 s when unset, at most 60 s.
@@ -1605,18 +1647,29 @@ message QueryError {
 message GetBlameRequest {
   // The repository id or name. Optional when the lake has one repository.
   string repo = 1;
-  // A full commit id; Resolve gives it.
+  // A commit id (full or short), a branch, a tag or HEAD; empty is the default branch head.
   string commit = 2;
   // The path of a file or symlink.
-  string path = 3;
+  string path = 3 [(google.api.field_behavior) = REQUIRED];
+  // The first line to blame, from 1; 0 means the first line.
+  int32 start_line = 4;
+  // The last line to blame, included; 0 means the last line. A hunk across either end is
+  // cut to the range.
+  int32 end_line = 5;
 }
 
 // GetBlameResponse is the output of GetBlame.
 message GetBlameResponse {
-  // The hunks, in file order; together they cover every line once.
+  // The hunks, in file order; together they cover every line of the range once.
   repeated BlameHunk hunks = 1;
   // The commits the hunks name, each once, in the order the hunks first name them.
   repeated BlameCommit commits = 2;
+  // The number of lines in the whole file.
+  int32 total_lines = 3;
+  // Whether the hunks stop before end_line because of a size cap (over MCP, max_bytes).
+  bool truncated = 4;
+  // With truncated: the start_line that reads on from where the hunks stopped.
+  int32 next_start_line = 5;
 }
 
 // BlameHunk is a run of lines of the file that one commit last changed.
@@ -1637,7 +1690,8 @@ message BlameHunk {
 message BlameCommit {
   // The commit id.
   string commit = 1;
-  // The author's name and email.
+  // The author's name and email. The email is empty in public mode, where no address
+  // leaves the server.
   string author = 2;
   string email = 3;
   // When the author made it.

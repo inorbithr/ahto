@@ -113,6 +113,13 @@ func TestSelectReadOnly(t *testing.T) {
 	if res, _, err := e.Select(t.Context(), "SELECT count(*) FROM commits", 1); err != nil || res.Rows[0][0] != int64(2) {
 		t.Errorf("commits after the refusals: %v %v", res.Rows, err)
 	}
+	// A DATE is a date and a TIME a time, not a timestamp; a TIMESTAMP stays a time.Time.
+	if res, _, err := e.Select(t.Context(), "SELECT DATE '2026-11-26' AS d, TIME '13:05:09.5' AS t, TIMESTAMP '2026-11-26 01:02:03' AS ts, CAST(NULL AS DATE) AS n", 1); err != nil ||
+		res.Rows[0][0] != "2026-11-26" || res.Rows[0][1] != "13:05:09.5" || res.Rows[0][3] != nil {
+		t.Errorf("civil columns: %#v %v", res.Rows, err)
+	} else if _, ok := res.Rows[0][2].(time.Time); !ok {
+		t.Errorf("a timestamp: %#v", res.Rows[0][2])
+	}
 
 	// No answer holds an email address: not a column, an alias, a list, a struct, an
 	// address inside text, a raw person blob, nor through SELECT *.

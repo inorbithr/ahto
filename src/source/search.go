@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/lake"
@@ -32,6 +33,8 @@ const (
 	// grepBudget is how long git grep may run in one repository. The UI searches while
 	// someone types, so a slow grep answers what it found and says there is more.
 	grepBudget = 150 * time.Millisecond
+	// grepMaxBudget is the longest a caller may give git grep with SearchRequest.timeout.
+	grepMaxBudget = 10 * time.Second
 	// codeWidth is the most code points of a line a CodeHit carries.
 	codeWidth = 400
 )
@@ -53,15 +56,20 @@ type found struct {
 
 // group is what one kind found so far across repositories.
 type group struct {
-	total int64
-	more  bool
-	hits  []found
+	total   int64
+	more    bool
+	hits    []found
+	partial []string // the repositories whose git grep ran out of time
 }
 
 // Search finds what holds every word of the text in one repository or in all of them. It
 // is cached per snapshot like the other reads, except an answer git grep cut short.
 func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sourcev1.SearchResponse, error) {
 	limit, err := sizeArg("limit", req.GetLimit(), searchLimit, searchMaxLimit)
+	if err != nil {
+		return nil, err
+	}
+	budget, err := budgetArg(req.GetTimeout())
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +125,7 @@ func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sour
 	if v, ok := st.cache.get(k); ok {
 		return v.(*sourcev1.SearchResponse), nil
 	}
-	parts, err := s.searchParts(ctx, st, repos, words, kinds, limit)
+	parts, err := s.searchParts(ctx, st, repos, words, kinds, limit, budget)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +139,10 @@ func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sour
 		g.total += p.total
 		g.more = g.more || p.more
 		g.hits = append(g.hits, p.hits...)
-		cut = cut || p.short
+		if p.short {
+			cut = true
+			g.partial = append(g.partial, repos[p.repo].Row.DisplayName)
+		}
 	}
 	out := &sourcev1.SearchResponse{}
 	for _, kind := range kinds {
@@ -139,7 +150,8 @@ func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sour
 		slices.SortStableFunc(g.hits, func(a, b found) int {
 			return cmp.Or(cmp.Compare(a.rank, b.rank), cmp.Compare(a.pos, b.pos), cmp.Compare(a.repo, b.repo))
 		})
-		sg := &sourcev1.SearchGroup{Kind: kind, Total: g.total, More: g.more}
+		slices.Sort(g.partial)
+		sg := &sourcev1.SearchGroup{Kind: kind, Total: g.total, More: g.more, Partial: len(g.partial) > 0, PartialRepos: g.partial}
 		for _, f := range g.hits[:min(limit, len(g.hits))] {
 			sg.Hits = append(sg.Hits, f.hit)
 		}
@@ -155,7 +167,7 @@ func (s *Server) Search(ctx context.Context, req *sourcev1.SearchRequest) (*sour
 const searchWorkers = 8
 
 // part is what one kind found in one repository: short says git grep was cut short by
-// grepBudget.
+// the search's budget.
 type part struct {
 	kind        sourcev1.SearchKind
 	repo        int
@@ -168,7 +180,7 @@ type part struct {
 // searchParts runs every kind in every repository at once, at most searchWorkers at a
 // time. In a search of all repositories one that cannot answer is left out; with one
 // repository, or once ctx ends, its error is the answer.
-func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo, words []string, kinds []sourcev1.SearchKind, limit int) ([]part, error) {
+func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo, words []string, kinds []sourcev1.SearchKind, limit int, budget time.Duration) ([]part, error) {
 	m := newCodeMatcher(words)
 	parts := make([]part, 0, len(repos)*len(kinds))
 	heads := make([]git.OID, len(repos))
@@ -191,7 +203,7 @@ func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			p := &parts[i]
-			p.err = s.searchPart(ctx, st, repos[p.repo], heads[p.repo], words, m, limit, p)
+			p.err = s.searchPart(ctx, st, repos[p.repo], heads[p.repo], words, m, limit, budget, p)
 		})
 	}
 	wg.Wait()
@@ -211,7 +223,7 @@ func (s *Server) searchParts(ctx context.Context, st *state, repos []*query.Repo
 }
 
 // searchPart fills p with what p.kind finds in r's head.
-func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head git.OID, words []string, m *codeMatcher, limit int, p *part) error {
+func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head git.OID, words []string, m *codeMatcher, limit int, budget time.Duration, p *part) error {
 	hide := s.public.Load()
 	name, commit := r.Row.DisplayName, string(head)
 	add := func(rank int, pos int64, hit *sourcev1.SearchHit) {
@@ -265,7 +277,7 @@ func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head 
 				Name: hidden(h.Name, hide), Commits: h.Commits, LastTime: unixTime(h.LastTS), Profile: profileOf(h.Name, h.Noreply, h.Account)}}})
 		}
 	case sourcev1.SearchKind_SEARCH_KIND_CODE:
-		lines, more, short, err := s.grep(ctx, st, r, head, words)
+		lines, more, short, err := s.grep(ctx, st, r, head, words, budget)
 		if err != nil {
 			return err
 		}
@@ -287,14 +299,14 @@ func (s *Server) searchPart(ctx context.Context, st *state, r *query.Repo, head 
 	return nil
 }
 
-// grep runs git grep on r's mirror within grepBudget. more says there are more lines than
+// grep runs git grep on r's mirror within budget. more says there are more lines than
 // it returned; short says that is because the budget ran out.
-func (s *Server) grep(ctx context.Context, st *state, r *query.Repo, head git.OID, words []string) (lines []git.GrepLine, more, short bool, err error) {
+func (s *Server) grep(ctx context.Context, st *state, r *query.Repo, head git.OID, words []string, budget time.Duration) (lines []git.GrepLine, more, short bool, err error) {
 	dir, err := st.lake.MirrorDir(r.Row.RepoID)
 	if err != nil {
 		return nil, false, false, err
 	}
-	gctx, cancel := context.WithTimeout(ctx, grepBudget)
+	gctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	lines, full, err := s.runner.Grep(gctx, dir, head, words, grepLines)
 	switch {
@@ -308,6 +320,22 @@ func (s *Server) grep(ctx context.Context, st *state, r *query.Repo, head git.OI
 		return nil, false, false, status.Errorf(codes.Internal, "git grep of %s failed on the mirror", r.Row.DisplayName)
 	}
 	return lines, full, false, nil
+}
+
+// budgetArg is how long git grep may run per repository: grepBudget when d is unset,
+// at most grepMaxBudget.
+func budgetArg(d *durationpb.Duration) (time.Duration, error) {
+	if d == nil {
+		return grepBudget, nil
+	}
+	if err := d.CheckValid(); err != nil {
+		return 0, status.Errorf(codes.InvalidArgument, "timeout: %v", err)
+	}
+	t := d.AsDuration()
+	if t <= 0 || t > grepMaxBudget {
+		return 0, status.Errorf(codes.InvalidArgument, "timeout %s is not between 0 and %s", t, grepMaxBudget)
+	}
+	return t, nil
 }
 
 // codeMatcher finds the words of a search in the lines git grep found, compiled once

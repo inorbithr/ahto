@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/lake"
 	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
+	"google.golang.org/protobuf/proto"
 )
 
 // GetBlame gives each line of a file the commit, path and line `git blame` gives it, and
@@ -63,11 +65,46 @@ func TestBlameMatchGit(t *testing.T) {
 					t.Errorf("blame commit %s names no hunk", bc.GetCommit())
 				}
 			}
+			if int(got.GetTotalLines()) != len(want) {
+				t.Errorf("blame %s at %s: %d lines, want %d", p, c, got.GetTotalLines(), len(want))
+			}
+			// A range is the same lines, cut at both ends, with only the commits it names.
+			if len(want) >= 3 {
+				var part sourcev1.GetBlameResponse
+				f.rest(t, "/v1/source/blame", url.Values{"repo": {repo}, "commit": {c}, "path": {p}, "start_line": {"2"}, "end_line": {"3"}}, &part)
+				var got []string
+				for _, h := range part.GetHunks() {
+					for i := range h.GetLines() {
+						got = append(got, fmt.Sprintf("%s %s %d %d", h.GetCommit(), h.GetPath(), h.GetOriginalLine()+i, h.GetLine()+i))
+					}
+				}
+				if !slices.Equal(got, want[1:3]) || len(part.GetCommits()) > len(part.GetHunks()) || part.GetTotalLines() != lake.Int32(len(want)) {
+					t.Errorf("blame %s at %s lines 2 to 3: %q, want %q", p, c, got, want[1:3])
+				}
+			}
+		}
+	}
+	if resp, _ := f.get(t, "/v1/source/blame?repo="+url.QueryEscape(repo)+"&commit="+chain[0]+"&path=README.md&start_line=9999"); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("blame past the last line: %d", resp.StatusCode)
+	}
+
+	// A branch, a short id or no commit is the commit it names now: the same answer, never
+	// cached as immutable.
+	var head sourcev1.GetBlameResponse
+	f.rest(t, "/v1/source/blame", url.Values{"repo": {repo}, "commit": {chain[0]}, "path": {"README.md"}}, &head)
+	for _, c := range []string{"main", chain[0][:7], ""} {
+		var got sourcev1.GetBlameResponse
+		f.rest(t, "/v1/source/blame", url.Values{"repo": {repo}, "commit": {c}, "path": {"README.md"}}, &got)
+		if !proto.Equal(&got, &head) {
+			t.Errorf("blame at %q is not the blame at the head", c)
 		}
 	}
 
 	for route, code := range map[string]int{
-		"commit=main&path=README.md":                            http.StatusBadRequest,
+		"commit=main&path=README.md":                            http.StatusOK,
+		"commit=" + chain[0][:7] + "&path=README.md":            http.StatusOK,
+		"path=README.md":                                        http.StatusOK,
+		"commit=nope&path=README.md":                            http.StatusNotFound,
 		"commit=" + chain[0] + "&path=src":                      http.StatusBadRequest,
 		"commit=" + chain[0] + "&path=../x":                     http.StatusBadRequest,
 		"commit=" + chain[0] + "&path=nope.txt":                 http.StatusNotFound,

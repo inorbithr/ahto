@@ -135,7 +135,7 @@ func (r *Runtime) Run(ctx context.Context, fn *Function, req *functionv1.RunRequ
 		}()
 		var missing []string
 		for _, id := range order {
-			rec, ok, err := r.cacheGet(ctx, Key{Function: m.Name, Version: fn.Version, Input: id, Args: args})
+			rec, ok, err := r.cacheGet(ctx, Key{Function: m.Name, Version: fn.Version, Repo: req.GetRepository(), Input: id, Args: args})
 			if err != nil {
 				return nil, err
 			}
@@ -182,7 +182,7 @@ func (r *Runtime) Run(ctx context.Context, fn *Function, req *functionv1.RunRequ
 				n := int64(len(byID[id]))
 				got[id] = rec.NewSlice(off, off+n)
 				off += n
-				if err := r.cachePut(ctx, Key{Function: m.Name, Version: fn.Version, Input: id, Args: args}, got[id]); err != nil {
+				if err := r.cachePut(ctx, Key{Function: m.Name, Version: fn.Version, Repo: req.GetRepository(), Input: id, Args: args}, got[id]); err != nil {
 					rec.Release()
 					return nil, err
 				}

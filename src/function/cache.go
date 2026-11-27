@@ -13,7 +13,10 @@ import (
 type Key struct {
 	Function string
 	Version  string
-	Input    string
+	// Repo is the repository id the run read, so one repository's rows (a blob it does
+	// not have, say) never answer another's.
+	Repo  string
+	Input string
 	// Args is a digest of a row-keyed run's args, "" without any. The derive stage runs
 	// with none; a caller that passes args to an on_blob function gets its own entries.
 	Args string

@@ -13,6 +13,7 @@ syntax = "proto3";
 package ahto.security.v1;
 
 import "google/api/annotations.proto";
+import "google/api/field_behavior.proto";
 import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/inorbithr/ahto/src/pb/ahto/security/v1;securityv1";
@@ -181,6 +182,7 @@ message SearchAdvisoriesRequest {
   bool kev_only = 5;
   // Also withdrawn advisories.
   bool include_withdrawn = 6;
+  // The order of the answer: exact id or alias matches first, then the newest, when unset.
   Order order = 7;
   // At most this many, 1 to 200; 0 means 50.
   int32 page_size = 8;
@@ -254,7 +256,7 @@ message SearchAdvisoriesResponse {
 
 message GetAdvisoryRequest {
   // An id or an alias.
-  string id = 1;
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
 }
 
 // Event is one point of an affected range.
@@ -434,7 +436,10 @@ message CodeScan {
   bool truncated = 4;
   // Code signals counted, not listed as findings: the audit rules (Rust unsafe blocks and
   // transmute, Go's unsafe) that mark code to review rather than a fault, and dangerous
-  // calls in tests. Most matched rule first.
+  // calls in tests. Most matched rule first. A match is either counted here or listed
+  // among the findings, never both: a rule's count is its matches in tests (and every
+  // match of an audit rule), and the list holds its other matches. To see every match of
+  // a rule, add its count to its findings.
   repeated CodeCount counted = 5;
 }
 
@@ -452,6 +457,7 @@ message CodeCount {
 }
 
 message ListDependenciesRequest {
+  // The repository, as the source service names it.
   string repo = 1;
   // A full commit id or a ref; empty means the default branch head.
   string commit = 2;
@@ -459,11 +465,13 @@ message ListDependenciesRequest {
   string ecosystem = 3;
   // Words that must all appear in the package name, ignoring case.
   string query = 4;
+  // Only the dependencies the manifest names itself, not those they pull in.
   bool direct_only = 5;
   // Only packages with a finding.
   bool vulnerable_only = 6;
   // At most this many, 1 to 1000; 0 means 200.
   int32 page_size = 7;
+  // The next_page_token of the answer before.
   string page_token = 8;
 }
 
@@ -507,22 +515,27 @@ enum FindingOrder {
 }
 
 message ListFindingsRequest {
+  // The repository, as the source service names it.
   string repo = 1;
   // A full commit id or a ref; empty means the default branch head.
   string commit = 2;
   // Only this severity and above.
   Severity severity_min = 3;
+  // Only findings whose CVE is in CISA's KEV catalog: known to be exploited.
   bool kev_only = 4;
   // Only findings with a fix known: a fixed version, or a fixed commit.
   bool fixable_only = 5;
   // Leaves out the dependencies that are not direct; the other kinds stay.
   bool direct_only = 6;
+  // Only dependencies of this ecosystem, such as "Go" or "npm".
   string ecosystem = 7;
   // Words that must all appear in the package, advisory ids or summary, ignoring case.
   string query = 8;
+  // The order of the answer: riskiest first when unset.
   FindingOrder order = 9;
   // At most this many, 1 to 500; 0 means 100.
   int32 page_size = 10;
+  // The next_page_token of the answer before.
   string page_token = 11;
   // Only these kinds (vulnerable_dependency, vulnerable_commit, secret, dangerous_call,
   // sensitive_file); empty means all. The files are scanned only when a code kind is asked.
@@ -605,15 +618,21 @@ message ListFindingsResponse {
 }
 
 message StreamFindingsRequest {
+  // The repository, as the source service names it.
   string repo = 1;
   // A full commit id or a ref; empty means the default branch head.
   string commit = 2;
-  // The filters of ListFindingsRequest.
+  // The filters of ListFindingsRequest: only this severity and above.
   Severity severity_min = 3;
+  // Only findings whose CVE is in CISA's KEV catalog.
   bool kev_only = 4;
+  // Only findings with a fix known.
   bool fixable_only = 5;
+  // Leaves out the dependencies that are not direct; the other kinds stay.
   bool direct_only = 6;
+  // Only dependencies of this ecosystem, such as "Go" or "npm".
   string ecosystem = 7;
+  // Words that must all appear in the package, advisory ids or summary, ignoring case.
   string query = 8;
   // Only these kinds; empty means all. The files are scanned only when a code kind is
   // asked.

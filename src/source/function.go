@@ -15,6 +15,26 @@ import (
 	"github.com/inorbithr/ahto/src/query"
 )
 
+// FunctionRepos resolves a function call's repository, an id or a name, to its id, and
+// answers NotFound for one the lake does not have or has removed.
+func (s *Server) FunctionRepos() func(context.Context, string) (string, error) {
+	return func(ctx context.Context, name string) (string, error) {
+		st, release, err := s.acquire(ctx)
+		if err != nil {
+			return "", err
+		}
+		defer release()
+		row, err := st.catalog.Select(name, "repo")
+		if err != nil {
+			return "", status.Error(codes.NotFound, err.Error())
+		}
+		if row.RemovedRun != nil {
+			return "", status.Errorf(codes.NotFound, "%s was removed from the lake", row.DisplayName)
+		}
+		return row.RepoID, nil
+	}
+}
+
 // FunctionBlobs serves a function's read_blob from the repository its call names
 // (function.Repository), through the same cat-file stream as GetFile.
 func (s *Server) FunctionBlobs() function.BlobReader { return functionBlobs{s} }

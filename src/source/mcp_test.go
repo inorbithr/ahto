@@ -2,8 +2,16 @@ package source
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/inorbithr/ahto/src/git/gittest"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -20,7 +28,7 @@ func TestFileText(t *testing.T) {
 		start, end int
 		want       string
 	}{{0, 0, "one\ntwo\nthree\n"}, {2, 0, "two\nthree\n"}, {1, 2, "one\ntwo\n"}, {3, 9, "three\n"}} {
-		if text, bin, total, cut := fileText(data, c.start, c.end); text != c.want || bin || total != 3 || cut {
+		if text, bin, total, cut := fileText(data, c.start, c.end); text != c.want || bin || total != 3 || cut != 0 {
 			t.Errorf("lines %d to %d: %q %v %d %v, want %q", c.start, c.end, text, bin, total, cut, c.want)
 		}
 	}
@@ -34,8 +42,17 @@ func TestFileText(t *testing.T) {
 		t.Errorf("binary: %q %v", text, bin)
 	}
 	big := bytes.Repeat([]byte(strings.Repeat("x", 1023)+"\n"), 300)
-	if text, _, total, cut := fileText(big, 0, 0); !cut || total != 300 || len(text) != maxText {
-		t.Errorf("a big file: %d bytes, %d lines, truncated %v", len(text), total, cut)
+	if text, _, total, next := fileText(big, 0, 0); next != 257 || total != 300 || len(text) != maxText {
+		t.Errorf("a big file: %d bytes, %d lines, next %d", len(text), total, next)
+	}
+	// Past 2000 lines the answer stops, and next_start_line reads on to the end.
+	long := bytes.Repeat([]byte("l\n"), 4500)
+	text, _, total, next := fileText(long, 0, 0)
+	if next != 2001 || total != 4500 || len(text) != 2*maxLines {
+		t.Errorf("a long file: %d bytes, %d lines, next %d", len(text), total, next)
+	}
+	if text, _, _, next = fileText(long, 4001, 0); next != 0 || len(text) != 1000 {
+		t.Errorf("its last part: %d bytes, next %d", len(text), next)
 	}
 }
 
@@ -54,5 +71,159 @@ func TestGetSchema(t *testing.T) {
 	}
 	if _, err := s.GetSchema(t.Context(), &sourcev1.GetSchemaRequest{Table: "nope"}); status.Code(err) != codes.InvalidArgument {
 		t.Errorf("GetSchema of no table: %v, want InvalidArgument", err)
+	}
+}
+
+// Over MCP, get_file and get_blame page by lines: every answer fits max_bytes, says
+// truncated and next_start_line, and reading on from next_start_line reaches the end
+// with every line once (atlas/studies/0011, the retest of 2026-11-27).
+func TestMCPLinePages(t *testing.T) {
+	w := gittest.Init(t)
+	lines := make([]string, 300)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("line %03d %s\n", i+1, strings.Repeat("x", 90))
+	}
+	gittest.Commit(t, w, "big.txt", strings.Join(lines, ""), "first")
+	for k := range 6 { // six more commits, each owning every sixth line: many blame hunks
+		for i := k; i < len(lines); i += 6 {
+			lines[i] = fmt.Sprintf("line %03d v%d %s\n", i+1, k, strings.Repeat("y", 88))
+		}
+		gittest.Commit(t, w, "big.txt", strings.Join(lines, ""), fmt.Sprintf("change %d", k))
+	}
+	gittest.Git(t, w, "tag", "v1") // the crawl fetches tags too
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, w, false)
+	f := serveSettings(t, w, s)
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: f.url + "/mcp", DisableStandaloneSSE: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+
+	const maxBytes = 4096
+	call := func(tool string, args map[string]any) []byte {
+		t.Helper()
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil || len(res.Content) == 0 {
+			t.Fatalf("%s %v: %v", tool, args, err)
+		}
+		out := []byte(res.Content[0].(*mcp.TextContent).Text)
+		if res.IsError {
+			t.Fatalf("%s %v: %s", tool, args, out)
+		}
+		return out
+	}
+	type page struct {
+		Text          string `json:"text"`
+		TotalLines    int    `json:"total_lines"`
+		Truncated     bool   `json:"truncated"`
+		NextStartLine int    `json:"next_start_line"`
+		Hunks         []struct {
+			Line  int `json:"line"`
+			Lines int `json:"lines"`
+		} `json:"hunks"`
+		Cut json.RawMessage `json:"_truncated"`
+	}
+	read := func(tool string, args map[string]any, got func(p page, start int)) int {
+		parts := 0
+		for start := 1; ; parts++ {
+			args["start_line"], args["max_bytes"] = start, maxBytes
+			raw := call(tool, args)
+			var p page
+			if err := json.Unmarshal(raw, &p); err != nil || len(raw) > maxBytes || p.Cut != nil || p.TotalLines != 300 || parts > 100 {
+				t.Fatalf("%s from line %d: %d bytes, %v, %.200s", tool, start, len(raw), err, raw)
+			}
+			got(p, start)
+			if !p.Truncated {
+				return parts + 1
+			}
+			if p.NextStartLine <= start {
+				t.Fatalf("%s from line %d: next_start_line %d", tool, start, p.NextStartLine)
+			}
+			start = p.NextStartLine
+		}
+	}
+
+	var text strings.Builder
+	parts := read("source_get_file", map[string]any{"path": "big.txt", "content": true}, func(p page, _ int) { text.WriteString(p.Text) })
+	if text.String() != strings.Join(lines, "") || parts < 5 {
+		t.Errorf("get_file in %d parts: %d bytes, want %d", parts, text.Len(), len(strings.Join(lines, "")))
+	}
+	next := 1
+	parts = read("source_get_blame", map[string]any{"path": "big.txt"}, func(p page, start int) {
+		for _, h := range p.Hunks {
+			if h.Line != next || h.Lines < 1 {
+				t.Fatalf("blame from line %d: a hunk at %d of %d lines, want line %d", start, h.Line, h.Lines, next)
+			}
+			next += h.Lines
+		}
+	})
+	if next != 301 || parts < 5 {
+		t.Errorf("get_blame in %d parts reached line %d", parts, next)
+	}
+
+	// Both tools take no skip: it is not in their full schema (the brief list, the default,
+	// leaves max_bytes and skip out of every tool), and a call with it is refused.
+	full, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: f.url + "/mcp?tools=full", DisableStandaloneSSE: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = full.Close() })
+	tools, err := full.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"source_get_file", "source_get_blame", "source_list_authors"} {
+		i := slices.IndexFunc(tools.Tools, func(tl *mcp.Tool) bool { return tl.Name == name })
+		if i < 0 {
+			t.Fatalf("no tool %s", name)
+		}
+		schema, _ := json.Marshal(tools.Tools[i].InputSchema)
+		if hasSkip := strings.Contains(string(schema), `"skip"`); hasSkip != (name == "source_list_authors") {
+			t.Errorf("%s: skip in its schema is %v", name, hasSkip)
+		}
+	}
+	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "source_get_file", Arguments: map[string]any{"path": "big.txt", "skip": 3}})
+	if err != nil || !res.IsError {
+		t.Errorf("get_file with skip: %v %v", res, err)
+	}
+
+	// The resources: the schema, and a file by ahto://{repo}/{commit}/{+path}, on the
+	// brief and the full server. The file is whole: a resource is not cut by max_bytes,
+	// only by get_file's own caps (TestFileText), which _meta then says.
+	for _, s := range []*mcp.ClientSession{session, full} {
+		rs, err := s.ListResources(t.Context(), nil)
+		if err != nil || len(rs.Resources) != 1 || rs.Resources[0].URI != "ahto://schema" {
+			t.Fatalf("resources/list: %v %v", rs, err)
+		}
+		ts, err := s.ListResourceTemplates(t.Context(), nil)
+		if err != nil || len(ts.ResourceTemplates) != 1 || ts.ResourceTemplates[0].URITemplate != "ahto://{repo}/{commit}/{+path}" {
+			t.Fatalf("resources/templates/list: %v %v", ts, err)
+		}
+	}
+	schema, err := session.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: "ahto://schema"})
+	if err != nil || len(schema.Contents) != 1 || !strings.Contains(schema.Contents[0].Text, `"commit_oid"`) {
+		t.Fatalf("read ahto://schema: %v", err)
+	}
+	var repos sourcev1.ListRepositoriesResponse
+	f.rest(t, "/v1/source/repositories", nil, &repos)
+	id := repos.GetRepositories()[0].GetId()
+	for _, commit := range []string{"HEAD", "-", "v1"} {
+		got, err := session.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: "ahto://" + id + "/" + commit + "/big.txt"})
+		if err != nil || len(got.Contents) != 1 {
+			t.Fatalf("read big.txt at %s: %v", commit, err)
+		}
+		c := got.Contents[0]
+		if c.Text != strings.Join(lines, "") || c.Meta["truncated"] != nil || c.Meta["total_lines"] != float64(300) || c.MIMEType != "text/plain" {
+			t.Errorf("big.txt at %s: %d bytes, meta %v", commit, len(c.Text), c.Meta)
+		}
+	}
+	for _, uri := range []string{"ahto://" + id + "/HEAD/nope.txt", "ahto://nope/HEAD/big.txt"} {
+		if _, err := session.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: uri}); err == nil {
+			t.Errorf("read %s answered", uri)
+		}
 	}
 }

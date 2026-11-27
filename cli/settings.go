@@ -198,6 +198,7 @@ func backends(ctx context.Context, cmd *ucli.Command, cfg Settings) (src *source
 		Dir:      filepath.Join(lakeDir, "functions"),
 		Blobs:    src.FunctionBlobs(),
 		SQL:      src.FunctionSQL(),
+		Repos:    src.FunctionRepos(),
 		Builtins: src.Builtins(),
 		Logger:   log.Logger,
 	})

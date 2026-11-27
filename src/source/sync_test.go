@@ -162,6 +162,17 @@ func TestSyncRoutes(t *testing.T) {
 		t.Fatalf("first watch message with per_repo 1: %s %s", name, data)
 	}
 
+	// wait_seconds answers the finished job, and the new commit reads at once.
+	gittest.Commit(t, src, "b.txt", "b\n", "second")
+	if code := f.send(t, http.MethodPost, "/v1/source/repositories/"+newID+"/sync", `{"wait_seconds": 120}`, &synced); code != http.StatusOK ||
+		synced.GetJob().GetState() != syncer.StateDone || synced.GetJob().GetResult().GetStatus() != "published" {
+		t.Fatalf("sync and wait: %d %v", code, synced.GetJob())
+	}
+	var file sourcev1.GetFileResponse
+	if code := f.send(t, http.MethodGet, "/v1/source/file?repo="+newID+"&path=b.txt", "", &file); code != http.StatusOK {
+		t.Fatalf("the synced commit's file: %d", code)
+	}
+
 	var removed sourcev1.RemoveRepositoryResponse
 	if code := f.send(t, http.MethodDelete, "/v1/source/repositories/"+newID, "", &removed); code != http.StatusOK || removed.GetId() != newID {
 		t.Fatalf("remove: %d %v", code, &removed)

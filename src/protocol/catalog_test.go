@@ -118,7 +118,7 @@ func TestPolicy(t *testing.T) {
 	// matches any of the three names.
 	g, url := serve(t, Settings{
 		Rpcs: Policy{Allow: []string{"base.*"}, Deny: []string{"base.BaseService.GetInfo", "base_list_*"}},
-		MCP:  MCP{Deny: []string{"base.Watch"}},
+		MCP:  MCP{Brief: briefOff(), Deny: []string{"base.Watch"}},
 	})
 	if _, ok := g.Lookup("base.GetInfo"); ok {
 		t.Error("a denied rpc is in the catalog")

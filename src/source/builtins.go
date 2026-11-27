@@ -17,7 +17,7 @@ import (
 // answers its rows as Arrow, so a Call pages them into a Batch and the Arrow route
 // streams them. None answers an email: a text that may hold one has it masked.
 func (s *Server) Builtins() []function.Builtin {
-	return []function.Builtin{
+	return append([]function.Builtin{
 		// Observability: the files of the tree and their history, from StatsQuery.
 		s.lake(function.Builtin{
 			Name: "hot_files", Title: "Hot files", Category: function.CategoryObservability, Pure: true,
@@ -262,7 +262,7 @@ FROM f LEFT JOIN submodules m ON m.path = f.path
   AND m.gitmodules_blob_oid IN (SELECT oid FROM f WHERE path = '.gitmodules')
 WHERE f.kind = 'gitlink' ORDER BY f.path`, nil
 		})),
-	}
+	}, s.agentTools()...)
 }
 
 // emailPattern matches an email address, for regexp_replace over a text that may hold one.

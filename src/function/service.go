@@ -18,6 +18,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	ahtoarrow "github.com/inorbithr/ahto/src/adapters/arrow"
@@ -49,6 +50,25 @@ type ServerOptions struct {
 	// Builtins are the functions the server ships (builtin.go). Their names are taken: Add
 	// refuses them and Remove cannot remove them.
 	Builtins []Builtin
+	// Repos resolves a call's repository (an id or a name) to its id, or answers an error
+	// for one the lake does not have. Call runs and caches by that id, so a name and its
+	// id share answers and a wrong name never runs. Nil takes the repository as given.
+	Repos func(ctx context.Context, repository string) (string, error)
+}
+
+// repo is the id of a call's repository, through Repos; "" stays "".
+func (s *Server) repo(ctx context.Context, repository string) (string, error) {
+	if repository == "" || s.opts.Repos == nil {
+		return repository, nil
+	}
+	id, err := s.opts.Repos(ctx, repository)
+	if err != nil {
+		if _, ok := status.FromError(err); ok {
+			return "", err
+		}
+		return "", status.Error(codes.NotFound, err.Error())
+	}
+	return id, nil
 }
 
 // Server keeps the functions of Dir, compiled, and serves FunctionService.
@@ -392,6 +412,14 @@ func (s *Server) Call(ctx context.Context, req *functionv1.CallRequest) (*functi
 	e, err := s.get(req.GetName())
 	if err != nil {
 		return nil, err
+	}
+	repo, err := s.repo(ctx, req.GetRepository())
+	if err != nil {
+		return nil, err
+	}
+	if repo != req.GetRepository() {
+		req = proto.CloneOf(req)
+		req.Repository = repo
 	}
 	if e.builtin != nil {
 		return s.callBuiltin(ctx, e, req)

@@ -2,7 +2,9 @@ package source
 
 import (
 	"net/http"
+	"net/url"
 
+	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/digest"
 	lrucache "github.com/inorbithr/ahto/src/internal/lru"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -34,8 +36,8 @@ func (c *lru) del(key string) { c.c.Del(key) }
 
 func (c *lru) add(key string, val any) { c.c.Add(key, val) }
 
-// immutableRoutes are the REST routes whose answer never changes: they take a full
-// commit id. Resolve, ListRepositories, GetUpkeep (its answer moves with as_of),
+// immutableRoutes are the REST routes whose answer never changes when they are given
+// full commit ids (fixedCommit). Resolve, ListRepositories, GetUpkeep (its answer moves with as_of),
 // RunQuery and WatchSnapshots are not among them.
 var immutableRoutes = map[string]bool{
 	"/v1/source/tree":          true,
@@ -57,7 +59,7 @@ func (s *Server) restSurface() protocol.Surface {
 	return protocol.NewSurface(protocol.SurfaceREST, "/", func(g *protocol.Gateway) http.Handler {
 		next := g.RESTHandler()
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodGet || !immutableRoutes[r.URL.Path] {
+			if r.Method != http.MethodGet || !immutableRoutes[r.URL.Path] || !fixedCommit(r.URL.Query()) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -73,6 +75,20 @@ func (s *Server) restSurface() protocol.Surface {
 	})
 }
 
+// fixedCommit is whether a request names its commits by full id, so its answer never
+// changes. A branch, a tag, HEAD, a short id or no commit moves with the next crawl.
+func fixedCommit(q url.Values) bool {
+	if _, _, err := git.ParseOID(q.Get("commit")); err != nil {
+		return false
+	}
+	if from := q.Get("from_commit"); from != "" {
+		if _, _, err := git.ParseOID(from); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 // etag names a REST answer: the same request to the same lake and ahto version always
 // gets the same answer.
 func (s *Server) etag(r *http.Request) string {
@@ -83,7 +99,8 @@ func (s *Server) etag(r *http.Request) string {
 	return `"` + digest.Hex(16, []byte(s.version+"\x00"+lakeID+"\x00"+r.URL.RequestURI())) + `"`
 }
 
-// cacheWriter adds the cache headers to a 200 answer only, so an error is never cached.
+// cacheWriter adds the cache headers to a 200 answer only, so an error is never cached,
+// and none when etag is empty.
 type cacheWriter struct {
 	http.ResponseWriter
 	etag  string
@@ -93,7 +110,7 @@ type cacheWriter struct {
 func (c *cacheWriter) WriteHeader(code int) {
 	if !c.wrote {
 		c.wrote = true
-		if code == http.StatusOK {
+		if code == http.StatusOK && c.etag != "" {
 			c.Header().Set("Cache-Control", immutable)
 			c.Header().Set("ETag", c.etag)
 		}

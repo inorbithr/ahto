@@ -204,8 +204,12 @@ func TestJobs(t *testing.T) {
 		t.Fatalf("sync after one commit = %+v", j)
 	}
 	j, _ = y.Sync(t.Context(), repo)
-	if j = wait(t, y, j.ID); j.Result == nil || j.Result.Status != crawl.StatusUnchanged {
+	if j, steps = watch(t, y, j.ID); j.Result == nil || j.Result.Status != crawl.StatusUnchanged {
 		t.Fatalf("sync with nothing new = %+v", j)
+	}
+	// Nothing new: the read models are current, so it neither derives nor parses.
+	if slices.ContainsFunc(steps, func(st Step) bool { return st.Name == crawl.StageDerive || st.Name == crawl.StageParse }) {
+		t.Fatalf("an unchanged sync ran the steps after the crawl: %+v", steps)
 	}
 	if n := len(y.Jobs(repo)); n != 3 {
 		t.Fatalf("jobs of the repository = %d, want 3", n)

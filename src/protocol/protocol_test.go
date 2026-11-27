@@ -62,8 +62,14 @@ func do(t *testing.T, method, url, body string, header ...string) (int, string) 
 // connect opens an MCP session with the go-sdk client. No credentials are sent.
 func connect(t *testing.T, url string) *mcp.ClientSession {
 	t.Helper()
+	return connectTo(t, url+"/mcp")
+}
+
+// connectTo opens an MCP session on an endpoint, query included.
+func connectTo(t *testing.T, endpoint string) *mcp.ClientSession {
+	t.Helper()
 	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: url + "/mcp", DisableStandaloneSSE: true}, nil)
+	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: endpoint, DisableStandaloneSSE: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,6 +188,7 @@ func TestREST(t *testing.T) {
 func TestMCP(t *testing.T) {
 	yes := true
 	_, url := serve(t, Settings{MCP: MCP{
+		Brief:          briefOff(), // the tools in full, as before brief became the default
 		Deny:           []string{"base_get_*"},
 		MaxStreamItems: 2,
 		Tools:          map[string]Tool{"base_ping": {Title: "Ping", Description: "Says hello.", Idempotent: &yes}},
@@ -210,7 +217,8 @@ func TestMCP(t *testing.T) {
 		}
 		schema, _ := json.Marshal(tool.InputSchema)
 		if tool.Description != "Says hello." || tool.Annotations.Title != "Ping" || !tool.Annotations.ReadOnlyHint ||
-			!tool.Annotations.IdempotentHint || !strings.Contains(string(schema), `"message"`) {
+			!tool.Annotations.IdempotentHint || !strings.Contains(string(schema), `"message"`) ||
+			!strings.Contains(string(schema), `"max_bytes"`) || !strings.Contains(string(schema), `"skip"`) {
 			t.Errorf("base_ping: %+v %+v %s", tool, tool.Annotations, schema)
 		}
 	}
@@ -218,6 +226,31 @@ func TestMCP(t *testing.T) {
 	res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "base_ping", Arguments: map[string]any{"message": "hi"}})
 	if err != nil || res.IsError || !strings.Contains(text(t, res), `"message":"hi"`) {
 		t.Fatalf("ping: %+v, %v", res, err)
+	}
+
+	// The answer is sent once, as text.
+	if res.StructuredContent != nil || len(res.Content) != 1 {
+		t.Errorf("ping sent %d parts and structured %v", len(res.Content), res.StructuredContent != nil)
+	}
+
+	// An answer over max_bytes is cut at whole lines and says how to read on.
+	long := strings.Repeat("a line of the message\n", 200)
+	res, err = session.CallTool(t.Context(), &mcp.CallToolParams{Name: "base_ping", Arguments: map[string]any{"message": long, "max_bytes": 1024}})
+	var cut struct {
+		Message string    `json:"message"`
+		Cut     Truncated `json:"_truncated"`
+	}
+	if err != nil || res.IsError || len(text(t, res)) > 1024 || json.Unmarshal([]byte(text(t, res)), &cut) != nil ||
+		cut.Cut.Field != "message" || cut.Cut.Total != 200 || cut.Cut.NextSkip == 0 || !strings.HasSuffix(cut.Message, "\n") {
+		t.Errorf("cut: %+v, %v", cut, err)
+	}
+	res, err = session.CallTool(t.Context(), &mcp.CallToolParams{Name: "base_ping", Arguments: map[string]any{"message": long, "max_bytes": 1024, "skip": 195}})
+	if err != nil || res.IsError || json.Unmarshal([]byte(text(t, res)), &cut) != nil || cut.Cut.Returned != 5 || cut.Cut.NextSkip != 0 {
+		t.Errorf("last part: %+v, %v", cut, err)
+	}
+	res, err = session.CallTool(t.Context(), &mcp.CallToolParams{Name: "base_ping", Arguments: map[string]any{"max_bytes": 5}})
+	if err != nil || !res.IsError || !strings.Contains(text(t, res), `"invalid_argument"`) {
+		t.Errorf("bad max_bytes: %+v, %v", res, err)
 	}
 
 	// A failure of the call is a tool result the model can read.
@@ -267,7 +300,7 @@ func stdio(t *testing.T, g *Gateway) (io.WriteCloser, io.ReadCloser, <-chan erro
 }
 
 func TestMCPStdio(t *testing.T) {
-	g, _ := serve(t, Settings{MCP: MCP{Deny: []string{"base_get_*"}}})
+	g, _ := serve(t, Settings{MCP: MCP{Brief: briefOff(), Deny: []string{"base_get_*"}}})
 
 	// On the wire: one JSON-RPC message per line, in and out.
 	in, out, done := stdio(t, g)
