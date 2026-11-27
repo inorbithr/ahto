@@ -348,7 +348,9 @@ func BenchmarkVoter(b *testing.B) {
 	}
 }
 
-// talk opens a stream from a to b on p, writes a byte and reads, for half a second.
+// talk opens a stream from a to b on p, writes a byte and reads, for an eighth of a lease
+// term: less than the quarter term the lease handler waits for a request, so that a stream
+// the voter check let through ends here by the deadline and never by the handler's reset.
 func talk(a, b *member, p protocol.ID) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
@@ -357,7 +359,7 @@ func talk(a, b *member, p protocol.ID) error {
 		return err
 	}
 	defer func() { _ = s.Reset() }()
-	_ = s.SetDeadline(time.Now().Add(500 * time.Millisecond))
+	_ = s.SetDeadline(time.Now().Add(testL / 8))
 	if _, err := s.Write([]byte{0}); err != nil {
 		return err
 	}
