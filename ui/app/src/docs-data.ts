@@ -43,8 +43,9 @@ export const docMdUrl = (slug: string) => `/docs/${slug || "index"}.md`;
 // ── Private blocks ──────────────────────────────────────────────────────────
 
 const MARKER = /^\s*<!--\s*private:(start|end)\s*-->\s*$/;
-/** What must never reach the public docs (.claude/skills/ahto-public-safety): the private repository and its preview host. */
-const NEVER_PUBLIC = /0x19\/|\.pages\.dev/i;
+/** What must never reach the public docs (.claude/skills/ahto-public-safety): the private repository (inorbithr/ahto,
+ *  and 0x19/ahto, its old name that GitHub still redirects) and its preview host. */
+const NEVER_PUBLIC = /inorbithr\/ahto|0x19\/|\.pages\.dev/i;
 
 /** `text` without its private blocks. Throws on a marker that is not on its own line, nested or unclosed, and on a
  *  kept line that names the private repository, so a line someone forgot to mark fails the build instead of shipping. */

@@ -3375,6 +3375,33 @@ People tab (1440 dark and 390 light), the Activity tab's changes and the Securit
 names read "Brad Fitz…", "Damien Neil", "Russ Cox", and the card shows the full name. No address in any
 card.
 
+### Chunk 56: the repository moved to inorbithr/ahto; the UI's guard knows the new name (2026-11-27)
+
+**Asked** (owner, 2026-11-27): the repository is transferred from `0x19/ahto`; point the UI side at the new one.
+
+**Found** (2026-11-27):
+- `gh repo view inorbithr/ahto` says the repository is `inorbithr/ahto` and still private. ahto moved the Go
+  module path, the proto `go_package` options, README and docs to `github.com/inorbithr/ahto`.
+- The UI links to the repository nowhere; the only names of it in `ui/app` are the docs guard
+  (`NEVER_PUBLIC` in `src/docs-data.ts`, which fails the build on a kept docs line naming the repository)
+  and two tests. The guard knew only `0x19/`, so a README line naming `inorbithr/ahto` outside a private
+  block would have shipped to the public docs.
+- Every new mention in README and docs (the `git clone` lines and the Go import paths in
+  `docs/adapters.md`) is inside a private block.
+- `@inorbithr/ui` (the shared frame package) is a different name and is not the repository.
+
+**Decided**: the guard matches `inorbithr/ahto` and keeps `0x19/` (GitHub still redirects the old name, and
+an old line may still carry it). It does not match `inorbithr/` alone, so the package name stays usable.
+
+**Built**: `NEVER_PUBLIC` is `/inorbithr\/ahto|0x19\/|\.pages\.dev/i`. `docs-data.test.ts` checks that a clone
+line and a Go import path under the new name fail outside a private block, are dropped inside one, and that
+`@inorbithr/ui` passes. The function starter test refuses either owner in the import. The local skills
+(ahto-ship-change, ahto-public-safety) name `inorbithr/ahto`, and the build check greps for it too.
+
+**Proven** (2026-11-27): `npx tsc --noEmit -p .` clean; `npm test` 300 of 300; a full `vite build` against
+the moved README and docs succeeds, and `grep -rlE 'inorbithr/ahto|0x19|pages\.dev'` over the bundle finds
+nothing.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
