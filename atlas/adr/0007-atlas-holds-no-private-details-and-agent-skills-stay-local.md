@@ -22,7 +22,8 @@ only locally, because the deployment they describe will soon change to a product
   macOS app's private repository, in PRD 0002 and RFC 0006.
 - **Hosting details:** the server provider, its firewall and the CDN's SSL setup, in
   studies 0007 and 0008 and PRD 0002.
-- **Internal coordination wording:** "the coordinator" in RFC 0004, RFC 0009 and spike 0006.
+- **Internal coordination wording:** the name of the internal tool that routes work, in RFC
+  0004, RFC 0009 and spike 0006.
 - **No emails, no real IP addresses and no secrets were found.** Every address-like match was
   loopback or a version number. Every `@` was a sample (`ann@example.com`), a package version,
   or a pattern such as `users.noreply.github.com`.
@@ -55,11 +56,16 @@ only locally, because the deployment they describe will soon change to a product
 - A new atlas document follows the same rules. Before a commit, search `atlas/` for swear
   words, session ids, home paths, emails, IP addresses and the provider names.
 
-- `IO.md`, `coordination.toml`, `inorbit.toml`, `AGENTS.md` and `.inorbit/memory` sit outside
-  `atlas/` and still name internal tools. They were not part of this cleanup.
+- `IO.md`, `inorbit.toml`, `AGENTS.md` and `.inorbit/memory` sit outside `atlas/` and still
+  name internal tools. They were not part of this cleanup. `coordination.toml` was removed on
+  2026-11-27 (ADR 0013).
 
 ## History
 
 - 2026-11-26: written and accepted. The cleanup was done in the same commit.
 - 2026-11-27: decision 5 is narrowed by ADR 0012: the shared agent files (`settings.json` and
   the `ahto-mcp` skill) are committed; the deploy skills stay local.
+- 2026-11-27: a second pass before the repository goes public (ADR 0013). The name of the
+  internal private repository was replaced, in `atlas/` and in Go comments, by what was found
+  and on which date; session names in PRD 0002 became "the backend"; `coordination.toml` was
+  removed.

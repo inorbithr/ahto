@@ -513,7 +513,7 @@ func scan(rows *sql.Rows, head func(cols []string) error, fn func(row []any) err
 // civilColumns is the layout of each DATE and TIME column of rows, by index. The driver
 // scans both as a time.Time, which a client would read as a midnight UTC timestamp
 // ("2026-11-26T00:00:00Z") or a time on 1 January of year 1; a date is "2026-11-26" and
-// a time "15:04:05.999999" (ahto-plays Study 0002, 2026-11-27).
+// a time "15:04:05.999999" (an MCP play, 2026-11-27).
 func civilColumns(rows *sql.Rows) map[int]string {
 	types, err := rows.ColumnTypes()
 	if err != nil {

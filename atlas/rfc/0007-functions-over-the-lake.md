@@ -628,7 +628,7 @@ the first matching route wins. Details and tests are in RFC 0005, "The last thre
 
 ## A blob not found is not cached (fixed 2026-11-27)
 
-- **Asked.** ahto-plays Brief 0001, item 3 (retest 3, 2026-11-27): a fake blob id answered `cached: true` with 0 rows on the second call, and its logs were gone. The example's comment, "no row: the blob is cached as done", was the bug.
+- **Asked.** The third MCP retest (2026-11-27) found that a fake blob id answered `cached: true` with 0 rows on the second call, and its logs were gone. The example's comment, "no row: the blob is cached as done", was the bug.
 - **Found.** `Run` cached every id of a batch, including an id with no output rows (`src/function/run.go`, the per-id `cachePut`). The no-id path cached the whole answer the same way. A guest that skips a missing blob writes no row, so the miss was stored as a finished answer.
 - **Decided.** The host decides, not the guest: `read_blob` already knows when a blob is `not_found` or `unavailable`. The call records those inputs in `unsettled`, and `Run` does not cache them (per id), or does not cache the answer at all (no id column). `too_large` stays cached, because the same blob is always too large. No new guest signal is needed, so every existing module gets the fix.
 - **Built.** `src/function/host.go` (`call.unsettled`, set in `readBlob`), `src/function/run.go` (`runBatch` takes the set; both cache paths skip it), the todo_count comment.
@@ -636,7 +636,7 @@ the first matching route wins. Details and tests are in RFC 0005, "The last thre
 
 ## A call's commit is its repository's (fixed 2026-11-27)
 
-- **Asked.** ahto-plays Brief 0001, item 4 (retest 3, 2026-11-27): a wasm call ran at a `commit_oid` of another repository. The brief also asked for a choice on what a function may read outside its repository: scope `host.Query` to the call's repository, or give `read_blob` a repository argument. The choice had to be written down.
+- **Asked.** The third MCP retest (2026-11-27) found that a wasm call ran at a `commit_oid` of another repository. The retest also asked for a choice on what a function may read outside its repository: scope `host.Query` to the call's repository, or give `read_blob` a repository argument. The choice had to be written down.
 - **Found.** `Server.Call` passed `commit_oid` to the runtime as given (`src/function/service.go`). The only check was `ServerOptions.Repos`, which mapped a repository name to its id. `query.Repo.At` peeled a full commit id against the whole lake's `commits` table (`src/query/browse.go`), so another repository's full id resolved too. A prefix went through `Expand`, which already checked `repo_commits`. Built-ins passed the commit to their SQL, where a foreign commit only answered 0 rows. A call with a commit and no repository also ran.
 - **Decided.**
   - One resolver runs before the split into built-in and wasm, for `Call` and `Stream`. `ServerOptions.Resolve` replaces `Repos`. It maps the repository (an id or a name) to its id, and the commit (a full id, a prefix, a branch, a tag or HEAD) to the full id of one of that repository's commits. Another repository's commit answers NotFound. A commit with no repository answers InvalidArgument.
@@ -649,7 +649,7 @@ the first matching route wins. Details and tests are in RFC 0005, "The last thre
 
 ## Method callers by nearness, and cut answers say so (fixed 2026-11-27)
 
-- **Asked.** ahto-plays Brief 0001, items 1 and 2 (retest 3, 2026-11-27). explain_symbol listed the callers and tests of `Runtime.Run` by name only: it showed `cmd.Run` in `cli/*_test.go` and missed `s.rt.Run` in `src/function/service.go`. explain_symbol and impact also cut a section at `limit` with no total and no sign that rows were left out. Item 5 added: similar_code with a name but no path answered 0 rows with no reason.
+- **Asked.** The third MCP retest (2026-11-27) found two gaps. explain_symbol listed the callers and tests of `Runtime.Run` by name only: it showed `cmd.Run` in `cli/*_test.go` and missed `s.rt.Run` in `src/function/service.go`. explain_symbol and impact also cut a section at `limit` with no total and no sign that rows were left out. A later item added: similar_code with a name but no path answered 0 rows with no reason.
 - **Found.**
   - The Go parser kept a qualifier only when the call was `x.Sel()` with `x` a name (`src/parse/scope.go`). For `s.rt.Run()` the qualifier was NULL and the resolution none. callersSQL matches a method only through a call with a qualifier, so `s.rt.Run` was never a caller. Worse, a NULL qualifier with resolution none is how a package-level call looks, so such a call could be matched to a package function of the same name in the same directory.
   - The tree-sitter languages already keep a dotted qualifier up to 256 bytes (`simpleName` in `src/parse/treesitter.go`). Go was the odd one out.
@@ -667,7 +667,7 @@ the first matching route wins. Details and tests are in RFC 0005, "The last thre
 
 ## Small fixes from the second play retest (fixed 2026-11-27)
 
-- **Asked.** Item 5 of the ahto-plays functions brief (`atlas/briefs/0001` there):
+- **Asked.** The second play retest of the functions (2026-11-27) listed:
   - lone_maintainer lists generated files (on ahto its top 3 answers were `.pb.go`);
   - time columns give no unit;
   - function_list with `kind: wasm` answers the facets of all functions;
@@ -696,7 +696,7 @@ the first matching route wins. Details and tests are in RFC 0005, "The last thre
 
 ## A wasm function says what it is, as a built-in does (built 2026-11-27)
 
-- **Asked** (play retest brief 0001, item 6): a wasm manifest refused title, description,
+- **Asked** (the play retest of the functions, 2026-11-27): a wasm manifest refused title, description,
   category, tags and params, so the catalogue showed a wasm function as its bare name and its
   args went unchecked. Share the built-ins' path, so both kinds have one schema and one check.
   Also say that `todo_count` is the WebAssembly example (`todo_comments` does the same job).
@@ -739,7 +739,7 @@ the first matching route wins. Details and tests are in RFC 0005, "The last thre
 
 ## Function runs outlast a restart (built 2026-11-27)
 
-- **Asked** (play retest brief 0001, item 7): runs were kept in memory only (the last 50), so
+- **Asked** (the play retest of the functions, 2026-11-27): runs were kept in memory only (the last 50), so
   after a restart every built-in read "Not run yet". Keep them in the lake or the settings
   store, whichever already persists, with no new store; give run ids per function, or filter a
   global id per function. The UI side (the trigger shown as "when called", no table named that
@@ -791,7 +791,7 @@ the first matching route wins. Details and tests are in RFC 0005, "The last thre
 
 ## On_blob functions run in the crawl (built 2026-11-27)
 
-- **Asked** (play retest brief 0001, item 8, F-b): an `on_blob` function runs over the new
+- **Asked** (the play retest of the functions, 2026-11-27): an `on_blob` function runs over the new
   blobs of every crawl and writes `fn_<name>`, a Parquet table that is also a lake view, so SQL
   joins it with symbols, commits and file versions. Accept when, after a crawl of ahto,
   `SELECT count(*) FROM fn_todo_count` answers through run_query, and a second crawl with no
@@ -869,7 +869,7 @@ the first matching route wins. Details and tests are in RFC 0005, "The last thre
 
 ## A write-and-try loop for agents (built 2026-11-27)
 
-- **Asked** (play retest brief 0001, item 9): a dry run (`function_test` with an inline module,
+- **Asked** (the play retest of the functions, 2026-11-27): a dry run (`function_test` with an inline module,
   or an unregistered call) so trying a module does not replace a shared function or add runs
   everyone sees; deploy from a remote gateway (a URL, or a source upload with a server build),
   since `folder` works only on the same machine and `upload` over MCP needs the 2.6 MB module in

@@ -681,7 +681,7 @@ What was decided:
 - Notifications and Density are not built: no setting exists for them. General stays as
   "Environment and log".
 - Sync now, Remove, the sync interval, the add RPC and the update check have no backend. They
-  are shown disabled and were sent as asks to the backend session (projects-64c5, 2026-11-24).
+  are shown disabled and were asked of the backend on 2026-11-24.
 - Duplicates folded:
   - `initials` → `format.ts`;
   - `Avatar` and `personTone` → `parts.tsx`;
@@ -1009,7 +1009,7 @@ What was found:
   - `GoToFile` in `views/workbench.tsx` (⌘K in a repository: file paths);
   - Home's own `questionsOf` and `quote` (the SQL chips).
 - The lake has no full-text or symbol search yet. The Search RPC (GET `/v1/source/search`: files,
-  symbols, commits, people and text) was asked of the backend session (ahto-64c5) and is not served
+  symbols, commits, people and text) was asked of the backend and is not served
   yet. Per the owner, the browser does not fake it.
 - While testing, two bugs showed up:
   - Chrome's `scrollIntoView` now returns a Promise. The results list's effect returned it, so React
@@ -1100,8 +1100,8 @@ What was found:
 - The generated `source_pb.ts` now holds a TypeScript `enum` (`SearchKind`). Node 24's test runner only
   strips types and refuses an enum (ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX), so three test files broke.
 - The running `ahto serve` (started 10:37, before f06c85b) still answers 404 "no route matches" for
-  Search. I asked ahto-64c5 to restart it, and as of this writing there is no reply. I may not restart it
-  myself.
+  Search. A restart was asked of the backend, and as of this writing it has not happened. The UI
+  work may not restart it.
 
 What was decided and built:
 - Play:
@@ -3873,7 +3873,7 @@ move into Settings.
   other lenses scroll. `PageBoundary` is keyed by page, so the workbench no longer remounts on each hop. Search (f06c85b) is wired in: symbols,
   commits and lines of code, with an honest fallback while serve does not serve it. Generated enums
   are erasable. The probes pass in dark, light and phone. The live Search preview waits on a serve
-  restart (asked of ahto-64c5).
+  restart (asked of the backend).
 - 2026-11-24, chunk 19: Functions (ec8b1a4):
   - a list, and a page per function with Try it (Fill from a repository, Run, cached, rows left out
     named) and Runs;

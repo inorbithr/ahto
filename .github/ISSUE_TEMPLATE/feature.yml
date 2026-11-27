@@ -1,0 +1,20 @@
+name: Feature
+description: Something ahto should do.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What you are trying to do
+      description: The task, not the solution. If a command, table or MCP tool almost does it, name it.
+    validations: { required: true }
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where you would use it
+      options:
+        - Command line
+        - Gateway (MCP, REST, gRPC and the other surfaces)
+        - Web app
+        - SQL over the lake
+      multiple: true

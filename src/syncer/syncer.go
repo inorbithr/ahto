@@ -189,7 +189,7 @@ func Run(ctx context.Context, l *lake.Lake, in crawl.Input, o crawl.Options, ro 
 	}
 	if Fresh(l, res) {
 		// Nothing new to derive, link or parse: a scheduled sync of golang/go re-ran all
-		// three every 300 s for nothing (ahto-plays Study 0002, 2026-11-27).
+		// three every 300 s for nothing (an MCP play, 2026-11-27).
 		return res, nil
 	}
 	Refresh(ctx, l, ro, logger)
