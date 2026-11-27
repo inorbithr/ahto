@@ -65,6 +65,12 @@ func TestCertVerify(t *testing.T) {
 	beyond := cosign(body, g, 0, 1, 2)
 	binary.BigEndian.PutUint32(beyond[len(body):], 1<<0|1<<1|1<<4) // no guardian 4
 	otherNet := cosign(testBody(t, "evil", 7, 4102444800, groupKey(1)), g, 0, 1, 2)
+	small := make([]byte, keySize) // the identity point, of small order: it verifies a forged signature
+	small[0] = 1
+	weakBody, err := NewCert("acme", 7, 4102444800, append(bytes.Clone(groupKey(1).Public().(ed25519.PublicKey)), small...))
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, b := range map[string][]byte{
 		"k-1 signatures":   cosign(body, g, 0, 3),
 		"forged signature": forged,
@@ -73,6 +79,7 @@ func TestCertVerify(t *testing.T) {
 		"wrong network":    otherNet,
 		"trailing byte":    append(bytes.Clone(good), 0),
 		"no signers":       cosign(body, g),
+		"weak group key":   cosign(weakBody, g, 0, 1, 2),
 	} {
 		if _, err := VerifyCert(b, "acme", gpub, 3); !errors.Is(err, ErrCert) {
 			t.Errorf("%s: got %v", name, err)

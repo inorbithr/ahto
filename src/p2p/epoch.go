@@ -80,7 +80,7 @@ func ParseCert(b []byte) (Cert, []byte, error) {
 
 // VerifyCert checks b, as received, as a certificate of network signed by at least k of
 // guardians (n x 32 Ed25519 keys): every set bit names a guardian, every signature is valid,
-// and nothing trails. It allocates nothing.
+// every group key is strong, and nothing trails. It allocates nothing.
 func VerifyCert(b []byte, network string, guardians []byte, k int) (Cert, error) {
 	c, rest, err := ParseCert(b)
 	switch {
@@ -102,6 +102,11 @@ func VerifyCert(b []byte, network string, guardians []byte, k int) (Cert, error)
 			return Cert{}, fmt.Errorf("%w: guardian %d's signature", ErrCert, g/keySize)
 		}
 		sigs = sigs[ed25519.SignatureSize:]
+	}
+	for i := 0; i < len(c.Keys); i += keySize {
+		if !strongKey(c.Keys[i : i+keySize]) {
+			return Cert{}, fmt.Errorf("%w: group key %d is weak", ErrCert, i/keySize)
+		}
 	}
 	return c, nil
 }
