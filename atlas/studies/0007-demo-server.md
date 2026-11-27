@@ -608,6 +608,10 @@ Asked (owner, 2026-11-27): deploy the site, the UI and the APIs.
   strings are library constants.
 - Not in it: PRs #29 and #31 (CommitSummary.commit_time) are not merged yet, so the History
   dates fix is not live.
+- Later the same day the site went out again at ahto-site 1cfe1ff (PR #13: the language table
+  matches what ahto parses, with a collapsible list of languages). Same steps; `pnpm check` 50
+  pass; the live page has the new "Languages" list, answers 200 and has none of the private
+  strings.
 
 ## Not done
 
