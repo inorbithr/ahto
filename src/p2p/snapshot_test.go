@@ -78,12 +78,12 @@ func TestSnapshotCredential(t *testing.T) {
 }
 
 // A grant names a resource glob: "" is network-wide, any other holds only for the resources
-// it matches, and an ungrant takes back only what that glob was given.
+// it matches, and an ungrant takes back only the grant it names.
 func TestScopedGrant(t *testing.T) {
 	f, _, _ := admitted(t)
 	key, _ := KeyV2(f.admin)
 	f.add(t, f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte("p1"), key}})
-	f.add(t, f.admin, Draft{Kind: KindGrant, Arg: uint64(roleAdmin), F: [][]byte{[]byte("p1"), []byte("acme/*")}})
+	scoped := f.add(t, f.admin, Draft{Kind: KindGrant, Arg: uint64(roleAdmin), F: [][]byte{[]byte("p1"), []byte("acme/*")}})
 	s := f.log.Snapshot()
 	g, ok := s.Credential(key)
 	if !ok || g.Person != "p1" || g.Roles != roleRead {
@@ -95,11 +95,7 @@ func TestScopedGrant(t *testing.T) {
 	if n := testing.AllocsPerRun(1000, func() { _, _ = s.Credential(key) }); n != 0 {
 		t.Fatalf("Credential allocates %v", n)
 	}
-	f.add(t, f.admin, Draft{Kind: KindUngrant, Arg: uint64(roleAdmin), F: [][]byte{[]byte("p1"), nil}})
-	if g, _ := f.log.Snapshot().Credential(key); len(g.Scoped) != 1 {
-		t.Fatal("a network-wide ungrant took back a scoped role")
-	}
-	f.add(t, f.admin, Draft{Kind: KindUngrant, Arg: uint64(roleAdmin), F: [][]byte{[]byte("p1"), []byte("acme/*")}})
+	f.add(t, f.admin, Draft{Kind: KindUngrant, F: [][]byte{[]byte("p1"), hashOf(scoped)}})
 	if g, _ := f.log.Snapshot().Credential(key); len(g.Scoped) != 0 || g.Roles != roleRead {
 		t.Fatalf("after the ungrant: %+v", g)
 	}
@@ -162,7 +158,22 @@ func TestReadmissionWorks(t *testing.T) {
 
 func TestUngrantAndExpiry(t *testing.T) {
 	f, id, _ := admitted(t)
-	f.add(t, f.admin, Draft{Kind: KindUngrant, Arg: uint64(roleRead), F: [][]byte{[]byte("p1"), nil}})
+	var read []byte
+	for _, raw := range f.log.Since(0) {
+		if e, _ := ParseV2(raw); e.Kind == KindGrant {
+			read = hashOf(raw)
+		}
+	}
+	for _, d := range []Draft{
+		{Kind: KindUngrant, F: [][]byte{[]byte("p1"), hashOf([]byte("no such grant"))}},
+		{Kind: KindUngrant, F: [][]byte{[]byte("p1"), []byte("acme/*")}},
+		{Kind: KindUngrant, F: [][]byte{[]byte("p2"), read}},
+	} {
+		if _, err := f.log.Add(f.admin, d); !errors.Is(err, ErrBadEntry) {
+			t.Fatalf("ungrant %q: %v, want ErrBadEntry", d.F[1], err)
+		}
+	}
+	f.add(t, f.admin, Draft{Kind: KindUngrant, F: [][]byte{[]byte("p1"), read}})
 	if f.log.Authorize(id, "read") {
 		t.Fatal("an ungranted role is allowed")
 	}

@@ -221,9 +221,41 @@ func (s *Snapshot) Credentials() iter.Seq2[string, Grant] {
 type principal struct {
 	adm    [32]byte // hash of the entry that admitted it; a revoke names this
 	live   bool
-	roles  RoleSet
-	scoped map[string]RoleSet // by resource glob
+	roles  RoleSet            // the union of its network-wide grants
+	scoped map[string]RoleSet // by resource glob, the union of its grants on the glob
+	grants map[[32]byte]roleGrant
 	exp    uint64
+}
+
+// roleGrant is what one entry granted, by the entry's hash: a grant, or the join's invite.
+type roleGrant struct {
+	glob  string // "" is network-wide
+	roles RoleSet
+}
+
+// union is the roles p's grants other than skip give on glob.
+func (p *principal) union(glob string, skip [32]byte) (r RoleSet) {
+	for h, g := range p.grants {
+		if g.glob == glob && h != skip {
+			r |= g.roles
+		}
+	}
+	return r
+}
+
+// set makes r p's roles on glob.
+func (p *principal) set(glob string, r RoleSet) {
+	switch {
+	case glob == "":
+		p.roles = r
+	case r == 0:
+		delete(p.scoped, glob)
+	default:
+		if p.scoped == nil {
+			p.scoped = map[string]RoleSet{}
+		}
+		p.scoped[glob] = r
+	}
 }
 
 // binding ties a node or a credential to the principal it was made under. A principal
@@ -432,7 +464,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 			return errors.New("the person is not admitted, or the credential is not a key")
 		}
 		s.creds[string(f1)] = &binding{who: string(f0), p: p, adm: h, live: true, exp: e.Expires}
-	case KindGrant, KindUngrant:
+	case KindGrant:
 		p := s.who[string(f0)]
 		if p == nil || e.Arg>>32 != 0 {
 			return errors.New("no such principal, or role bits past 32")
@@ -441,29 +473,28 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		if _, err := path.Match(glob, ""); err != nil {
 			return fmt.Errorf("resource glob: %w", err)
 		}
-		r := p.roles
-		if glob != "" {
-			r = p.scoped[glob]
+		if p.grants == nil {
+			p.grants = map[[32]byte]roleGrant{}
 		}
-		if e.Kind == KindGrant {
-			r |= RoleSet(e.Arg)
-		} else {
-			r &^= RoleSet(e.Arg)
+		p.set(glob, p.union(glob, h)|RoleSet(e.Arg))
+		p.grants[h] = roleGrant{glob: glob, roles: RoleSet(e.Arg)}
+	case KindUngrant:
+		// An ungrant names one grant by its hash and takes back that grant only: the glob
+		// keeps what the principal's other grants give.
+		p := s.who[string(f0)]
+		if p == nil || len(f1) != len(h) {
+			return errors.New("no such principal, or the ungrant names no grant hash")
 		}
-		if glob == "" && p.roles&RoleAdmin != 0 && r&RoleAdmin == 0 && s.lastAdmin(string(f0), "", e.Time) {
+		g, ok := p.grants[[32]byte(f1)]
+		if !ok {
+			return errors.New("the principal holds no grant by that hash")
+		}
+		r := p.union(g.glob, [32]byte(f1))
+		if g.glob == "" && p.roles&RoleAdmin != 0 && r&RoleAdmin == 0 && s.lastAdmin(string(f0), "", e.Time) {
 			return ErrLastAdmin
 		}
-		switch {
-		case glob == "":
-			p.roles = r
-		case r == 0:
-			delete(p.scoped, glob)
-		default:
-			if p.scoped == nil {
-				p.scoped = map[string]RoleSet{}
-			}
-			p.scoped[glob] = r
-		}
+		delete(p.grants, [32]byte(f1))
+		p.set(g.glob, r)
 	case KindRevokePerson, KindRevokeCredential, KindRevokeNode:
 		if len(f1) != len(h) {
 			return errors.New("the revoke names no admission hash")
@@ -531,7 +562,8 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		case s.creds[string(cred)] != nil:
 			return errors.New("the credential is bound already")
 		}
-		p := &principal{adm: h, live: true, roles: s.invites[i].Roles, exp: e.Expires}
+		r := s.invites[i].Roles
+		p := &principal{adm: h, live: true, roles: r, grants: map[[32]byte]roleGrant{h: {roles: r}}, exp: e.Expires}
 		s.who[string(f1)] = p
 		s.creds[string(cred)] = &binding{who: string(f1), p: p, adm: h, live: true, exp: e.Expires}
 		s.invites[i].UsedBy = string(f1)

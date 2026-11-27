@@ -78,7 +78,7 @@ func (s *Service) GrantRole(ctx context.Context, req *identityv1.GrantRoleReques
 	}}, nil
 }
 
-// RevokeRole takes back the roles of one grant, by the grant's id. Admin taken from the
+// RevokeRole takes back one grant, by the grant's id; roles another grant gives stay. Admin taken from the
 // last person who holds it is refused when the entry applies. The gateway lets only an
 // admin call it.
 func (s *Service) RevokeRole(ctx context.Context, req *identityv1.RevokeRoleRequest) (*identityv1.RevokeRoleResponse, error) {
@@ -106,5 +106,5 @@ func (s *Service) ungrant(grantID string) (p2p.Draft, error) {
 	if !ok {
 		return p2p.Draft{}, status.Error(codes.NotFound, "no such grant")
 	}
-	return p2p.Draft{Kind: p2p.KindUngrant, Arg: g.Arg, F: [][]byte{g.F[0], g.F[1]}}, nil
+	return p2p.Draft{Kind: p2p.KindUngrant, F: [][]byte{g.F[0], id}}, nil
 }

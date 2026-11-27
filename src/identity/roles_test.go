@@ -120,3 +120,37 @@ func TestLastAdminAtApply(t *testing.T) {
 		})
 	}
 }
+
+// RevokeRole takes back the one grant it names: roles another grant gives, granted before
+// or after it, stay; a grant taken back already is refused.
+func TestRevokeRoleTakesOneGrant(t *testing.T) {
+	f := newFixture(t)
+	f.writes()
+	as := ctx(origin, sessionID(t, f.session(t, f.person(t, "p1", RoleAdmin, ""))))
+	mkey, _ := p2p.KeyV2(f.person(t, "p2", RoleMember, ""))
+	grant := func(r identityv1.Role) string {
+		t.Helper()
+		g, err := f.client.GrantRole(as, &identityv1.GrantRoleRequest{PrincipalId: "p2", Role: r})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g.GetGrant().GetId()
+	}
+	revoke := func(id string, want p2p.RoleSet) {
+		t.Helper()
+		if _, err := f.client.RevokeRole(as, &identityv1.RevokeRoleRequest{GrantId: id}); err != nil {
+			t.Fatal(err)
+		}
+		if g, _ := f.log.Snapshot().Credential(mkey); g.Roles != want {
+			t.Fatalf("after revoking %s… p2 holds %v, want %v", id[:8], g.Roles, want)
+		}
+	}
+
+	member, admin := grant(identityv1.Role_ROLE_MEMBER), grant(identityv1.Role_ROLE_ADMIN)
+	revoke(member, RoleAdmin|RoleMember) // the first member grant still gives member
+	again := grant(identityv1.Role_ROLE_ADMIN)
+	revoke(admin, RoleAdmin|RoleMember) // the later admin grant still gives admin
+	revoke(again, RoleMember)
+	_, err := f.client.RevokeRole(as, &identityv1.RevokeRoleRequest{GrantId: again})
+	code(t, err, codes.FailedPrecondition)
+}

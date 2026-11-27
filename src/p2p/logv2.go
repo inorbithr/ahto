@@ -33,7 +33,7 @@ const (
 	KindPerson           = 3  // F0 person id, F1 name
 	KindCredential       = 4  // F0 person id, F1 credential key
 	KindGrant            = 5  // F0 principal, F1 resource glob ("" network-wide); arg role bits to add
-	KindUngrant          = 6  // F0 principal, F1 resource glob; arg role bits to remove
+	KindUngrant          = 6  // F0 principal, F1 hash of the grant it takes back
 	KindRevokePerson     = 7  // F0 person id, F1 hash of the admission entry it ends
 	KindRevokeCredential = 8  // F0 credential key, F1 admission hash
 	KindRevokeNode       = 9  // F0 peer, F1 admission hash
