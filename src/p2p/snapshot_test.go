@@ -10,6 +10,7 @@ import (
 	"errors"
 	"github.com/0x19/ahto/src/p2p/p2ptest"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"sync"
@@ -91,6 +92,7 @@ func TestPasskeyBinding(t *testing.T) {
 		"a device key with flags":     {Arg: PasskeyBackedUp, F: [][]byte{[]byte("p1"), key, nil, nil}},
 		"a short AAGUID":              {F: [][]byte{[]byte("p1"), key, id, aaguid[:15]}},
 		"an unknown flag":             {Arg: 0x01, F: [][]byte{[]byte("p1"), key, id, aaguid}},
+		"an id past MaxPasskeyID":     {F: [][]byte{[]byte("p1"), key, make([]byte, MaxPasskeyID+1), aaguid}},
 	} {
 		d.Kind = KindCredential
 		if _, err := f.log.Add(f.admin, d); err == nil {
@@ -128,6 +130,22 @@ func TestPasskeyBinding(t *testing.T) {
 	if _, err := f.log.Add(f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte("p1"), other, id, aaguid}}); err == nil {
 		t.Error("a revoked passkey id was bound again")
 	}
+}
+
+// Every time and expiry is at most the largest int64, so the state's signed second counts
+// and the uint64 the log carries never disagree.
+func TestTimeRange(t *testing.T) {
+	f, _, _ := admitted(t)
+	for name, d := range map[string]Draft{
+		"a time past MaxInt64":    {Time: math.MaxInt64 + 1},
+		"an expiry past MaxInt64": {Expires: math.MaxInt64 + 1},
+	} {
+		d.Kind, d.F = KindPerson, [][]byte{[]byte("p2"), []byte("Bo")}
+		if _, err := f.log.Add(f.admin, d); err == nil {
+			t.Errorf("%s was applied", name)
+		}
+	}
+	f.add(t, f.admin, Draft{Kind: KindPerson, Expires: math.MaxInt64, F: [][]byte{[]byte("p2"), []byte("Bo")}})
 }
 
 // A grant names a resource glob: "" is network-wide, any other holds only for the resources

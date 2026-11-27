@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"iter"
 	"maps"
+	"math"
 	"os"
 	"path"
 	"runtime"
@@ -83,6 +84,10 @@ const (
 	PasskeyBackupEligible = 0x08
 	PasskeyBackedUp       = 0x10
 )
+
+// MaxPasskeyID is the longest passkey credential id (WebAuthn L3 section 6.5.1, Attested
+// Credential Data), so the log cannot be made to hold a larger one for good.
+const MaxPasskeyID = 1023
 
 // Invite is an invitation to join as the log holds it: the hash of its token, never the
 // token, so a log that leaks admits no one.
@@ -409,6 +414,9 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 	if e.Time == 0 || e.Time < s.time {
 		return fmt.Errorf("time %d is zero or before the previous entry's %d", e.Time, s.time)
 	}
+	if e.Time > math.MaxInt64 || e.Expires > math.MaxInt64 {
+		return errors.New("a time or expiry is past the largest unix second the state holds") // every int64 below is then exact
+	}
 	if e.Kind != KindGenesis && e.Kind != KindEpoch && !s.adminAt(e.Signer, e.Index) {
 		return errors.New("the signer is not the CA or a key it delegated")
 	}
@@ -633,6 +641,8 @@ func (s *state) bind(e EntryV2, h [32]byte, who string, p *principal, at int) er
 		return errors.New("the credential is not a key")
 	case s.creds[string(key)] != nil:
 		return errors.New("the credential is bound already")
+	case len(id) > MaxPasskeyID:
+		return fmt.Errorf("a passkey id is at most %d bytes", MaxPasskeyID)
 	case len(aaguid) != want || e.Arg&^(PasskeyBackupEligible|PasskeyBackedUp) != 0 || !pk && e.Arg != 0:
 		return errors.New("a passkey has an id, a 16-byte AAGUID and only the BE and BS flags; a device key has none")
 	case pk && s.pass[string(id)].Key != "":

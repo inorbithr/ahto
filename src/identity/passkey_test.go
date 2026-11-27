@@ -354,7 +354,7 @@ func TestPasskeyRegistrationRefused(t *testing.T) {
 		"key of another":    {func(pk *passkey) { pk.cose = okpAsEC }, codes.InvalidArgument, "does not fit its algorithm"},
 		"trailing bytes":    {func(pk *passkey) { pk.extra = []byte{0} }, codes.InvalidArgument, "trailing bytes"},
 		"empty id":          {func(pk *passkey) { pk.id = nil }, codes.InvalidArgument, "bad length"},
-		"long id":           {func(pk *passkey) { pk.id = make([]byte, maxCredID+1) }, codes.InvalidArgument, "bad length"},
+		"long id":           {func(pk *passkey) { pk.id = make([]byte, p2p.MaxPasskeyID+1) }, codes.InvalidArgument, "bad length"},
 		"none with a stmt":  {func(pk *passkey) { pk.stmt = map[string]any{"sig": []byte{1}} }, codes.InvalidArgument, "empty statement"},
 		"no fmt":            {func(pk *passkey) { pk.fmt = "" }, codes.InvalidArgument, ""},
 	}
@@ -554,7 +554,7 @@ func FuzzWebAuthn(f *testing.F) {
 			refused(t, err)
 			return
 		}
-		if len(a.id) == 0 || len(a.id) > maxCredID || len(a.key) < 2 || (a.key[0] != p2p.KeyEd25519 && a.key[0] != p2p.KeyP256) {
+		if len(a.id) == 0 || len(a.id) > p2p.MaxPasskeyID || len(a.key) < 2 || (a.key[0] != p2p.KeyEd25519 && a.key[0] != p2p.KeyP256) {
 			t.Fatalf("accepted %x: %+v", b, a)
 		}
 	})

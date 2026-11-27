@@ -35,8 +35,6 @@ import (
 const (
 	// maxWebAuthn caps each WebAuthn input, in bytes, before it is parsed.
 	maxWebAuthn = 16 << 10
-	// maxCredID is the longest credential id (§6.5.1 Attested Credential Data).
-	maxCredID = 1023
 	// signCountFile holds the passkeys' signature counters, on this node only.
 	signCountFile = "signcounts.json"
 )
@@ -101,7 +99,7 @@ func parseAuthData(b []byte, attested bool) (authData, error) {
 		}
 		a.aaguid = [16]byte(rest[:16])
 		n := int(binary.BigEndian.Uint16(rest[16:18]))
-		if rest = rest[18:]; n == 0 || n > maxCredID || n > len(rest) {
+		if rest = rest[18:]; n == 0 || n > p2p.MaxPasskeyID || n > len(rest) {
 			return a, badAuthData("has a credential id of a bad length")
 		}
 		a.id, rest = rest[:n], rest[n:]
@@ -273,7 +271,7 @@ func (s *Service) assert(ctx context.Context, nonce []byte, a *identityv1.WebAut
 		return p2p.Grant{}, nil, err
 	}
 	id, err := base64.RawURLEncoding.Strict().DecodeString(a.GetCredentialId())
-	if err != nil || len(id) == 0 || len(id) > maxCredID {
+	if err != nil || len(id) == 0 || len(id) > p2p.MaxPasskeyID {
 		return p2p.Grant{}, nil, status.Error(codes.InvalidArgument, "the credential id is the passkey's raw id in base64url")
 	}
 	if err := clientData(cdj, "webauthn.get", nonce, origin); err != nil {

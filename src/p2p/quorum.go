@@ -209,7 +209,7 @@ func (s *state) openQuorum(e EntryV2, h [32]byte) error {
 			}
 		}
 	}
-	if e.Expires <= e.Time || e.Expires-e.Time > uint64(MaxQuorumAge/time.Second) || e.Expires > math.MaxInt64 {
+	if e.Expires <= e.Time || e.Expires-e.Time > uint64(MaxQuorumAge/time.Second) {
 		return QuorumError(fmt.Sprintf("a quorum request expires after its time and within %v", MaxQuorumAge))
 	}
 	if len(s.network) > math.MaxUint8 {
