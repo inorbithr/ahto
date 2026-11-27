@@ -30,6 +30,7 @@ import (
 	"github.com/0x19/ahto/src/base"
 	"github.com/0x19/ahto/src/pb"
 	basev1 "github.com/0x19/ahto/src/pb/ahto/base/v1"
+	identityv1 "github.com/0x19/ahto/src/pb/ahto/identity/v1"
 	"github.com/0x19/ahto/src/protocol/transcode"
 )
 
@@ -60,6 +61,9 @@ type Options struct {
 	// Authorize, when set, decides every call before Invoke forwards it (principal.go).
 	// Nil lets every call through, as the gateway did before sign-in.
 	Authorize Authorize
+	// Authority is the network authority the base service's WatchStatus reports
+	// (identity.Service.AuthorityStatus). Nil leaves it out.
+	Authority func() *identityv1.GetAuthorityStatusResponse
 }
 
 // Local is one gRPC service that runs in this process, with no port.
@@ -154,7 +158,7 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 			Version: opts.Version, Environment: opts.Environment, Backends: g.Backends,
 			Started: time.Now(), Listen: settings.Listen, AllowRemote: settings.AllowRemote,
 			TLS: settings.TLS.CertFile != "", Surfaces: g.surfaceList, Public: opts.Public,
-			Denied: g.Denied,
+			Denied: g.Denied, Authority: opts.Authority,
 		},
 		Files: files,
 	}}, opts.Local...)

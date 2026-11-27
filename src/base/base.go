@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	basev1 "github.com/0x19/ahto/src/pb/ahto/base/v1"
+	identityv1 "github.com/0x19/ahto/src/pb/ahto/identity/v1"
 )
 
 // Limits of Watch.
@@ -47,6 +48,9 @@ type Service struct {
 	Denied func() []string
 	// Backends answers ListServices. Nil means no backends.
 	Backends func() []*basev1.Backend
+	// Authority is the network authority WatchStatus reports (identity.Service.AuthorityStatus).
+	// Nil leaves it out.
+	Authority func() *identityv1.GetAuthorityStatusResponse
 	// StatusEvery is how often WatchStatus compares the status. Zero means
 	// DefaultStatusEvery.
 	StatusEvery time.Duration
@@ -189,6 +193,9 @@ func (s *Service) WatchStatus(_ *basev1.WatchStatusRequest, stream grpc.ServerSt
 			return err
 		}
 		msg := &basev1.WatchStatusResponse{Info: info, Backends: list.GetBackends()}
+		if s.Authority != nil {
+			msg.Authority = s.Authority()
+		}
 		if last == nil || !proto.Equal(last, msg) {
 			if err := stream.Send(msg); err != nil {
 				return err

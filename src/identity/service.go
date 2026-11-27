@@ -296,3 +296,44 @@ func (s *Service) sessionPB(n *session, current bool) *identityv1.Session {
 		IdleExpiresAt: timestamppb.New(used.Add(s.idle())), Current: current, Client: n.client,
 	}
 }
+
+// GetAuthorityStatus is the authority as this node sees it.
+func (s *Service) GetAuthorityStatus(context.Context, *identityv1.GetAuthorityStatusRequest) (*identityv1.GetAuthorityStatusResponse, error) {
+	return s.AuthorityStatus(), nil
+}
+
+// AuthorityStatus is what GetAuthorityStatus and the base service's WatchStatus answer,
+// from the lease: OFF without a v2 log, RECONNECTING without a lease. Times are cut to
+// the second, so two statuses compare equal until something a reader sees changes.
+func (s *Service) AuthorityStatus() *identityv1.GetAuthorityStatusResponse {
+	switch {
+	case !s.on():
+		return &identityv1.GetAuthorityStatusResponse{LeaseState: identityv1.GetAuthorityStatusResponse_LEASE_STATE_OFF}
+	case s.lease == nil:
+		return &identityv1.GetAuthorityStatusResponse{LeaseState: identityv1.GetAuthorityStatusResponse_LEASE_STATE_RECONNECTING}
+	}
+	st := s.lease.Status()
+	outage := identityv1.OutagePolicy_OUTAGE_POLICY_FAIL_CLOSED
+	if st.Outage > 0 {
+		outage = identityv1.OutagePolicy_OUTAGE_POLICY_SERVE_LAST_VERIFIED
+	}
+	return &identityv1.GetAuthorityStatusResponse{
+		LeaseState:             identityv1.GetAuthorityStatusResponse_LeaseState(st.State), // the same order
+		LeaseExpiresAt:         stamp(st.LeaseEnd),
+		LastVerifiedAt:         stamp(st.LastVerified),
+		ServeLastVerifiedUntil: stamp(st.ServeUntil),
+		Epoch:                  st.Epoch,
+		CertificateNotAfter:    stamp(st.NotAfter),
+		HeadSeq:                st.Seq,
+		HeadHash:               st.Head[:],
+		Outage:                 outage,
+	}
+}
+
+// stamp is t to the second; nil for the zero time.
+func stamp(t time.Time) *timestamppb.Timestamp {
+	if t.IsZero() {
+		return nil
+	}
+	return timestamppb.New(t.Truncate(time.Second))
+}

@@ -10,6 +10,7 @@
 package basev1
 
 import (
+	v1 "github.com/0x19/ahto/src/pb/ahto/identity/v1"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -719,7 +720,11 @@ type WatchStatusResponse struct {
 	// What GetInfo answers.
 	Info *GetInfoResponse `protobuf:"bytes,1,opt,name=info,proto3" json:"info,omitempty"`
 	// What ListServices answers.
-	Backends      []*Backend `protobuf:"bytes,2,rep,name=backends,proto3" json:"backends,omitempty"`
+	Backends []*Backend `protobuf:"bytes,2,rep,name=backends,proto3" json:"backends,omitempty"`
+	// What IdentityService.GetAuthorityStatus answers: lease_state OFF where the network has
+	// no v2 log, left out where the gateway serves no identity service. A change of lease
+	// sends the status again.
+	Authority     *v1.GetAuthorityStatusResponse `protobuf:"bytes,3,opt,name=authority,proto3" json:"authority,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -764,6 +769,13 @@ func (x *WatchStatusResponse) GetInfo() *GetInfoResponse {
 func (x *WatchStatusResponse) GetBackends() []*Backend {
 	if x != nil {
 		return x.Backends
+	}
+	return nil
+}
+
+func (x *WatchStatusResponse) GetAuthority() *v1.GetAuthorityStatusResponse {
+	if x != nil {
+		return x.Authority
 	}
 	return nil
 }
@@ -929,7 +941,7 @@ var File_ahto_base_v1_base_proto protoreflect.FileDescriptor
 
 const file_ahto_base_v1_base_proto_rawDesc = "" +
 	"\n" +
-	"\x17ahto/base/v1/base.proto\x12\fahto.base.v1\x1a\x1cgoogle/api/annotations.proto\"'\n" +
+	"\x17ahto/base/v1/base.proto\x12\fahto.base.v1\x1a\x1fahto/identity/v1/identity.proto\x1a\x1cgoogle/api/annotations.proto\"'\n" +
 	"\vPingRequest\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\"<\n" +
 	"\fPingResponse\x12\x18\n" +
@@ -976,10 +988,11 @@ const file_ahto_base_v1_base_proto_rawDesc = "" +
 	"\rWatchResponse\x12\x1a\n" +
 	"\bsequence\x18\x01 \x01(\x05R\bsequence\x12\x12\n" +
 	"\x04time\x18\x02 \x01(\tR\x04time\"\x14\n" +
-	"\x12WatchStatusRequest\"{\n" +
+	"\x12WatchStatusRequest\"\xc7\x01\n" +
 	"\x13WatchStatusResponse\x121\n" +
 	"\x04info\x18\x01 \x01(\v2\x1d.ahto.base.v1.GetInfoResponseR\x04info\x121\n" +
-	"\bbackends\x18\x02 \x03(\v2\x15.ahto.base.v1.BackendR\bbackends\".\n" +
+	"\bbackends\x18\x02 \x03(\v2\x15.ahto.base.v1.BackendR\bbackends\x12J\n" +
+	"\tauthority\x18\x03 \x01(\v2,.ahto.identity.v1.GetAuthorityStatusResponseR\tauthority\".\n" +
 	"\x12CheckUpdateRequest\x12\x18\n" +
 	"\arefresh\x18\x01 \x01(\bR\arefresh\"\xfc\x01\n" +
 	"\x13CheckUpdateResponse\x12\x18\n" +
@@ -1014,43 +1027,45 @@ func file_ahto_base_v1_base_proto_rawDescGZIP() []byte {
 
 var file_ahto_base_v1_base_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_ahto_base_v1_base_proto_goTypes = []any{
-	(*PingRequest)(nil),          // 0: ahto.base.v1.PingRequest
-	(*PingResponse)(nil),         // 1: ahto.base.v1.PingResponse
-	(*GetInfoRequest)(nil),       // 2: ahto.base.v1.GetInfoRequest
-	(*GetInfoResponse)(nil),      // 3: ahto.base.v1.GetInfoResponse
-	(*Surface)(nil),              // 4: ahto.base.v1.Surface
-	(*ListServicesRequest)(nil),  // 5: ahto.base.v1.ListServicesRequest
-	(*ListServicesResponse)(nil), // 6: ahto.base.v1.ListServicesResponse
-	(*Backend)(nil),              // 7: ahto.base.v1.Backend
-	(*WatchRequest)(nil),         // 8: ahto.base.v1.WatchRequest
-	(*WatchResponse)(nil),        // 9: ahto.base.v1.WatchResponse
-	(*WatchStatusRequest)(nil),   // 10: ahto.base.v1.WatchStatusRequest
-	(*WatchStatusResponse)(nil),  // 11: ahto.base.v1.WatchStatusResponse
-	(*CheckUpdateRequest)(nil),   // 12: ahto.base.v1.CheckUpdateRequest
-	(*CheckUpdateResponse)(nil),  // 13: ahto.base.v1.CheckUpdateResponse
+	(*PingRequest)(nil),                   // 0: ahto.base.v1.PingRequest
+	(*PingResponse)(nil),                  // 1: ahto.base.v1.PingResponse
+	(*GetInfoRequest)(nil),                // 2: ahto.base.v1.GetInfoRequest
+	(*GetInfoResponse)(nil),               // 3: ahto.base.v1.GetInfoResponse
+	(*Surface)(nil),                       // 4: ahto.base.v1.Surface
+	(*ListServicesRequest)(nil),           // 5: ahto.base.v1.ListServicesRequest
+	(*ListServicesResponse)(nil),          // 6: ahto.base.v1.ListServicesResponse
+	(*Backend)(nil),                       // 7: ahto.base.v1.Backend
+	(*WatchRequest)(nil),                  // 8: ahto.base.v1.WatchRequest
+	(*WatchResponse)(nil),                 // 9: ahto.base.v1.WatchResponse
+	(*WatchStatusRequest)(nil),            // 10: ahto.base.v1.WatchStatusRequest
+	(*WatchStatusResponse)(nil),           // 11: ahto.base.v1.WatchStatusResponse
+	(*CheckUpdateRequest)(nil),            // 12: ahto.base.v1.CheckUpdateRequest
+	(*CheckUpdateResponse)(nil),           // 13: ahto.base.v1.CheckUpdateResponse
+	(*v1.GetAuthorityStatusResponse)(nil), // 14: ahto.identity.v1.GetAuthorityStatusResponse
 }
 var file_ahto_base_v1_base_proto_depIdxs = []int32{
 	4,  // 0: ahto.base.v1.GetInfoResponse.surfaces:type_name -> ahto.base.v1.Surface
 	7,  // 1: ahto.base.v1.ListServicesResponse.backends:type_name -> ahto.base.v1.Backend
 	3,  // 2: ahto.base.v1.WatchStatusResponse.info:type_name -> ahto.base.v1.GetInfoResponse
 	7,  // 3: ahto.base.v1.WatchStatusResponse.backends:type_name -> ahto.base.v1.Backend
-	0,  // 4: ahto.base.v1.BaseService.Ping:input_type -> ahto.base.v1.PingRequest
-	2,  // 5: ahto.base.v1.BaseService.GetInfo:input_type -> ahto.base.v1.GetInfoRequest
-	5,  // 6: ahto.base.v1.BaseService.ListServices:input_type -> ahto.base.v1.ListServicesRequest
-	12, // 7: ahto.base.v1.BaseService.CheckUpdate:input_type -> ahto.base.v1.CheckUpdateRequest
-	10, // 8: ahto.base.v1.BaseService.WatchStatus:input_type -> ahto.base.v1.WatchStatusRequest
-	8,  // 9: ahto.base.v1.BaseService.Watch:input_type -> ahto.base.v1.WatchRequest
-	1,  // 10: ahto.base.v1.BaseService.Ping:output_type -> ahto.base.v1.PingResponse
-	3,  // 11: ahto.base.v1.BaseService.GetInfo:output_type -> ahto.base.v1.GetInfoResponse
-	6,  // 12: ahto.base.v1.BaseService.ListServices:output_type -> ahto.base.v1.ListServicesResponse
-	13, // 13: ahto.base.v1.BaseService.CheckUpdate:output_type -> ahto.base.v1.CheckUpdateResponse
-	11, // 14: ahto.base.v1.BaseService.WatchStatus:output_type -> ahto.base.v1.WatchStatusResponse
-	9,  // 15: ahto.base.v1.BaseService.Watch:output_type -> ahto.base.v1.WatchResponse
-	10, // [10:16] is the sub-list for method output_type
-	4,  // [4:10] is the sub-list for method input_type
-	4,  // [4:4] is the sub-list for extension type_name
-	4,  // [4:4] is the sub-list for extension extendee
-	0,  // [0:4] is the sub-list for field type_name
+	14, // 4: ahto.base.v1.WatchStatusResponse.authority:type_name -> ahto.identity.v1.GetAuthorityStatusResponse
+	0,  // 5: ahto.base.v1.BaseService.Ping:input_type -> ahto.base.v1.PingRequest
+	2,  // 6: ahto.base.v1.BaseService.GetInfo:input_type -> ahto.base.v1.GetInfoRequest
+	5,  // 7: ahto.base.v1.BaseService.ListServices:input_type -> ahto.base.v1.ListServicesRequest
+	12, // 8: ahto.base.v1.BaseService.CheckUpdate:input_type -> ahto.base.v1.CheckUpdateRequest
+	10, // 9: ahto.base.v1.BaseService.WatchStatus:input_type -> ahto.base.v1.WatchStatusRequest
+	8,  // 10: ahto.base.v1.BaseService.Watch:input_type -> ahto.base.v1.WatchRequest
+	1,  // 11: ahto.base.v1.BaseService.Ping:output_type -> ahto.base.v1.PingResponse
+	3,  // 12: ahto.base.v1.BaseService.GetInfo:output_type -> ahto.base.v1.GetInfoResponse
+	6,  // 13: ahto.base.v1.BaseService.ListServices:output_type -> ahto.base.v1.ListServicesResponse
+	13, // 14: ahto.base.v1.BaseService.CheckUpdate:output_type -> ahto.base.v1.CheckUpdateResponse
+	11, // 15: ahto.base.v1.BaseService.WatchStatus:output_type -> ahto.base.v1.WatchStatusResponse
+	9,  // 16: ahto.base.v1.BaseService.Watch:output_type -> ahto.base.v1.WatchResponse
+	11, // [11:17] is the sub-list for method output_type
+	5,  // [5:11] is the sub-list for method input_type
+	5,  // [5:5] is the sub-list for extension type_name
+	5,  // [5:5] is the sub-list for extension extendee
+	0,  // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_ahto_base_v1_base_proto_init() }
