@@ -288,6 +288,8 @@ The settings layers are described in [configuration](configuration.md). The gate
 protocol:
   listen: 127.0.0.1:8080
   allow_remote: false           # true: accept a non-loopback address and remote callers
+  origins: []                   # web origins passkeys are used from besides loopback ones,
+                                # e.g. https://ahto.example.com (scheme://host[:port])
 
   tls:                          # both set: every surface over TLS; both empty: plaintext
     cert_file: ""

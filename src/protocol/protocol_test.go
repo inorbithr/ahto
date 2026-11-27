@@ -103,6 +103,8 @@ func TestSettings(t *testing.T) {
 		"reserved backend": func(s *Settings) { s.Services = map[string]Service{BaseBackend: {Address: "127.0.0.1:1"}} },
 		"no address":       func(s *Settings) { s.Services = map[string]Service{"a": {}} },
 		"bad glob":         func(s *Settings) { s.MCP.Deny = []string{"[a"} },
+		"bad origin":       func(s *Settings) { s.Origins = []string{"https://a.example/path"} },
+		"origin no scheme": func(s *Settings) { s.Origins = []string{"a.example"} },
 	} {
 		s := Settings{}
 		s.SetDefaults()
@@ -111,7 +113,7 @@ func TestSettings(t *testing.T) {
 			t.Errorf("%s passed validation", name)
 		}
 	}
-	remote := Settings{Listen: "0.0.0.0:8080", AllowRemote: true}
+	remote := Settings{Listen: "0.0.0.0:8080", AllowRemote: true, Origins: []string{"https://app.example", "https://app.example:8443"}}
 	remote.SetDefaults()
 	if err := remote.Validate(); err != nil {
 		t.Errorf("allow_remote: %v", err)

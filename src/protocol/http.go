@@ -66,7 +66,7 @@ func (g *Gateway) Router() http.Handler {
 func (g *Gateway) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
-		local := loopbackHost(r.RemoteAddr) && loopbackHost(r.Host) && (origin == "" || loopbackOrigin(origin))
+		local := loopbackHost(r.RemoteAddr) && loopbackHost(r.Host) && (origin == "" || LoopbackOrigin(origin))
 		if !g.settings.AllowRemote && !local {
 			writeProblem(w, FromError(status.Error(codes.PermissionDenied, "the request did not come from this machine; set protocol.allow_remote to accept it")))
 			return

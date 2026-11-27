@@ -18,6 +18,7 @@ import (
 
 	"github.com/0x19/ahto/src/p2p"
 	identityv1 "github.com/0x19/ahto/src/pb/ahto/identity/v1"
+	"github.com/0x19/ahto/src/protocol"
 	"github.com/fxamacker/cbor/v2"
 	"github.com/google/uuid"
 	"google.golang.org/grpc"
@@ -531,4 +532,30 @@ func FuzzWebAuthn(f *testing.F) {
 			t.Fatalf("accepted %x: %+v", b, a)
 		}
 	})
+}
+
+// TestPasskeyOrigin: a passkey is for the host its origin names, so the node uses one
+// only from a loopback origin or one it lists in protocol.origins, never from an origin
+// a request claims on its own.
+func TestPasskeyOrigin(t *testing.T) {
+	f, as := passkeyFixture(t)
+	good := newPasskey(t, false)
+	f.join(t, as, good)
+	evil := ctx("https://evil.example", "")
+	pk := *good
+	pk.origin, pk.rp = "https://evil.example", "evil.example"
+	_, _, err := f.passkeyIn(evil, &pk, f.nonce(t, evil))
+	code(t, err, codes.PermissionDenied)
+
+	s := &Service{Origins: []string{origin}}
+	for in, want := range map[string]string{
+		"http://localhost:8080": "localhost", "http://127.0.0.1:8080": "127.0.0.1",
+		origin: "app.example", "https://app.example:8443": "", "https://evil.example": "", "": "",
+	} {
+		c := metadata.NewIncomingContext(context.Background(), metadata.Pairs(protocol.MDOrigin, in))
+		_, rp, err := s.relyingParty(c)
+		if rp != want || (want == "") != (err != nil) {
+			t.Errorf("%q: %q %v; want %q", in, rp, err, want)
+		}
+	}
 }

@@ -100,7 +100,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member) (g *protocol.Gat
 		Binary:      src.Binaries(),
 	}
 	if m != nil {
-		m.svc.Public = cfg.Public
+		m.svc.Public, m.svc.Origins = cfg.Public, cfg.Protocol.Origins
 		if !cfg.Protocol.AllowRemote {
 			m.svc.Owner = m.owner // a gateway open to remote callers mints no one-time code
 		}

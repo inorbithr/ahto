@@ -65,6 +65,7 @@ func (f *fixture) boot(t testing.TB) {
 		t.Fatal(err)
 	}
 	svc.now = func() time.Time { return f.clock }
+	svc.Origins = []string{origin}
 	t.Cleanup(func() { _ = svc.Close() })
 	f.svc = svc
 

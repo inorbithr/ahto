@@ -1980,8 +1980,20 @@ Commits (each test failed on its base with the text given, and passes after):
   accepted without verifying the statement, and the AAGUID is kept in the log. Which
   authenticators an enterprise trusts is a policy over AAGUIDs and roots, and that is chunk
   h. Rejecting packed or TPM attestation now would refuse most security keys.
-- **The rp id is the origin's host.** `CreateSignInChallenge` sets it, and a non-web
-  origin gets none.
+- **The rp id is the origin's host, and the node picks the origin.** `CreateSignInChallenge`
+  sets it, and a non-web origin gets none.
+  - The origin comes from the browser's `Origin` header. With `protocol.allow_remote` the
+    gateway no longer checks that header, so a request could name any host as its relying
+    party. WebAuthn wants the relying party to check the origin against what it expects
+    (§7.1 step 9, §7.2 step 13), and an rp id must be a host the relying party owns
+    (§5.1.3 step 7).
+  - So passkeys are used only from a loopback origin or one listed in `protocol.origins`
+    (`scheme://host[:port]`, checked at load). Any other origin gets `PermissionDenied`
+    "passkeys are not used from this origin; list it in protocol.origins", and its
+    challenge carries no rp id (`relyingParty`, `src/identity/webauthn.go`).
+  - Proof: `TestPasskeyOrigin`, where an assertion from an unlisted origin, made for that
+    origin's own host, is refused, a loopback origin gets its host, and a listed one gets
+    its own. `TestSettings` refuses an origin with a path and one without a scheme.
 - **BE and BS are recorded** in the entry's arg, so a later policy can refuse synced
   passkeys for an admin. BS without BE is refused as malformed.
 - **CBOR is decoded with `fxamacker/cbor` v2.10.0, strictly** (`cborDec`,

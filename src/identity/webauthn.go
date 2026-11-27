@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/0x19/ahto/src/adapters"
@@ -215,14 +216,19 @@ func clientData(b []byte, typ string, nonce []byte, origin string) error {
 	return nil
 }
 
-// rpID is the relying party id of origin: its host, so a passkey is for one host name and
-// never its parent domain.
-func rpID(origin string) (string, error) {
+// relyingParty is the caller's origin and its relying party id, the origin's host, so a
+// passkey is for one host name and never its parent domain (§5.1.3 step 7, §7.1 step 9).
+// The origin must be loopback or one of Origins: the node chooses its relying party.
+func (s *Service) relyingParty(ctx context.Context) (string, string, error) {
+	origin := md(ctx, protocol.MDOrigin)
 	u, err := url.Parse(origin)
-	if err != nil || u.Hostname() == "" {
-		return "", status.Error(codes.FailedPrecondition, "a passkey needs a web origin")
+	switch {
+	case err != nil || u.Hostname() == "":
+		return "", "", status.Error(codes.FailedPrecondition, "a passkey needs a web origin")
+	case !protocol.LoopbackOrigin(origin) && !slices.Contains(s.Origins, origin):
+		return "", "", status.Error(codes.PermissionDenied, "passkeys are not used from this origin; list it in protocol.origins")
 	}
-	return u.Hostname(), nil
+	return origin, u.Hostname(), nil
 }
 
 // signed reports whether sig signs msg by key (§6.5.5 Signature Formats for Packed
@@ -260,8 +266,7 @@ func (s *Service) assert(ctx context.Context, nonce []byte, a *identityv1.WebAut
 	if _, err := s.challenged(ctx, nonce, now); err != nil {
 		return p2p.Grant{}, nil, err
 	}
-	origin := md(ctx, protocol.MDOrigin)
-	rp, err := rpID(origin)
+	origin, rp, err := s.relyingParty(ctx)
 	if err != nil {
 		return p2p.Grant{}, nil, err
 	}
@@ -357,8 +362,7 @@ type newKey struct {
 // Credential). It spends nothing.
 func (s *Service) credential(ctx context.Context, fp string, nonce []byte, nc *identityv1.NewCredential) (newKey, error) {
 	if r := nc.GetPasskey(); r != nil {
-		origin := md(ctx, protocol.MDOrigin)
-		rp, err := rpID(origin)
+		origin, rp, err := s.relyingParty(ctx)
 		if err != nil {
 			return newKey{}, err
 		}

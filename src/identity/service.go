@@ -62,6 +62,9 @@ type Service struct {
 	// authority group of a node that founded the network. Nil, invites are refused.
 	Writer Writer
 	Key    crypto.Signer
+	// Origins are the web origins passkeys are used from besides loopback ones
+	// (protocol.origins); a loopback gateway refuses every other origin itself.
+	Origins []string
 
 	log      *p2p.LogV2
 	lease    Lease
@@ -203,7 +206,7 @@ func (s *Service) CreateSignInChallenge(ctx context.Context, _ *identityv1.Creat
 	exp := s.now().Add(nonceLife).Unix()
 	origin := md(ctx, protocol.MDOrigin)
 	n := s.challenge(fp, origin, rnd[:], exp)
-	rp, _ := rpID(origin) // empty where the origin is not a web one: no passkeys there
+	_, rp, _ := s.relyingParty(ctx) // empty where passkeys are not used from this origin
 	return &identityv1.CreateSignInChallengeResponse{
 		Nonce: n[:], ExpiresAt: timestamppb.New(time.Unix(exp, 0)), NetworkFingerprint: fp, RpId: rp,
 	}, nil

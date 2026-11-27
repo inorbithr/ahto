@@ -51,6 +51,10 @@ type Settings struct {
 	// Origin checks. Without Options.Authorize (identity off) the gateway has no
 	// authentication: anyone who can reach it can call every backend.
 	AllowRemote bool `yaml:"allow_remote"`
+	// Origins are the web origins (scheme://host[:port]) a gateway open to remote callers
+	// accepts passkeys from, besides loopback ones: a passkey is for the host its origin
+	// names, so that host must be one this node chose, never one a request claims.
+	Origins []string `yaml:"origins"`
 	// Services are the gRPC backends, by name. The name starts every tool of the backend.
 	Services map[string]Service `yaml:"services"`
 	// Rpcs says which rpcs exist for every surface.
@@ -200,6 +204,11 @@ func (s Settings) Validate() error {
 	case !s.AllowRemote && !loopback(host):
 		errs = append(errs, fmt.Errorf("protocol.listen %q is not a loopback address; set protocol.allow_remote to open the gateway to the network (with identity off it has no authentication)", s.Listen))
 	}
+	for _, o := range s.Origins {
+		if u, err := url.Parse(o); err != nil || u.Scheme == "" || u.Hostname() == "" || u.String() != u.Scheme+"://"+u.Host {
+			errs = append(errs, fmt.Errorf("protocol.origins: %q is not an origin, scheme://host[:port]", o))
+		}
+	}
 	for name, svc := range s.Services {
 		key := "protocol.services." + name
 		if !serviceName.MatchString(name) {
@@ -257,8 +266,8 @@ func loopbackHost(hostport string) bool {
 	return loopback(hostport)
 }
 
-// loopbackOrigin is loopback for an Origin header.
-func loopbackOrigin(origin string) bool {
+// LoopbackOrigin reports whether an Origin header names this machine.
+func LoopbackOrigin(origin string) bool {
 	u, err := url.Parse(origin)
 	return err == nil && loopback(u.Hostname())
 }
