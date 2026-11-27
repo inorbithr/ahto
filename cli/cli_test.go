@@ -199,10 +199,15 @@ func TestProtocolSection(t *testing.T) {
 		t.Errorf("table: %+v, tools %s", table.Server, got)
 	}
 
-	// A gateway that would listen beyond this machine does not start.
-	_, _, err := run(t, "--config", write("protocol:\n  listen: 0.0.0.0:8080\n"), "serve")
-	if err == nil || !strings.Contains(err.Error(), "allow_remote") {
-		t.Errorf("remote listen: %v", err)
+	// A gateway that would listen beyond this machine does not start, a member of an
+	// authority (identity on) included: allow_remote is the one switch that opens it.
+	for name, body := range map[string]string{
+		"plain":  "protocol:\n  listen: 0.0.0.0:8080\n",
+		"member": "protocol:\n  listen: 0.0.0.0:8080\np2p:\n  enabled: true\n  networks:\n    - id: acme\n      authority: {member: true}\n",
+	} {
+		if _, _, err := run(t, "--config", write(body), "serve"); err == nil || !strings.Contains(err.Error(), "allow_remote") {
+			t.Errorf("%s remote listen: %v", name, err)
+		}
 	}
 	if _, _, err := run(t, "--config", write("protocol:\n  nope: 1\n"), "config"); err == nil {
 		t.Error("an unknown protocol key passed")

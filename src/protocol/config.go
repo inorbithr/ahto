@@ -198,7 +198,7 @@ func (s Settings) Validate() error {
 	case err != nil:
 		errs = append(errs, fmt.Errorf("protocol.listen %q: %w", s.Listen, err))
 	case !s.AllowRemote && !loopback(host):
-		errs = append(errs, fmt.Errorf("protocol.listen %q is not a loopback address; the gateway has no authentication, set protocol.allow_remote to accept that", s.Listen))
+		errs = append(errs, fmt.Errorf("protocol.listen %q is not a loopback address; set protocol.allow_remote to open the gateway to the network (with identity off it has no authentication)", s.Listen))
 	}
 	for name, svc := range s.Services {
 		key := "protocol.services." + name

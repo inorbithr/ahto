@@ -95,24 +95,35 @@ func (g *Gateway) OpenAPI() map[string]any {
 			item[strings.ToLower(b.Verb)] = op
 		}
 	}
-	return map[string]any{
+	identity := g.opts.Authorize != nil
+	components := map[string]any{"schemas": map[string]any{"Problem": map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"code":    map[string]any{"type": "string", "description": "the gRPC code in snake case"},
+			"message": map[string]any{"type": "string"},
+			"details": map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
+		},
+		"required": []any{"code", "message"},
+	}}}
+	doc := map[string]any{
 		"openapi": "3.1.0",
 		"info": map[string]any{
 			"title":       ServerName,
 			"version":     g.opts.Version,
-			"description": "The REST routes of the gateway's backends. There is no authentication.",
+			"description": "The REST routes of the gateway's backends. " + access(identity, g.opts.Public),
 		},
-		"paths": paths,
-		"components": map[string]any{"schemas": map[string]any{"Problem": map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"code":    map[string]any{"type": "string", "description": "the gRPC code in snake case"},
-				"message": map[string]any{"type": "string"},
-				"details": map[string]any{"type": "array", "items": map[string]any{"type": "object"}},
-			},
-			"required": []any{"code", "message"},
-		}}},
+		"paths":      paths,
+		"components": components,
 	}
+	if identity {
+		// Either carries the session; the sign-in calls need none, so none is an option too.
+		components["securitySchemes"] = map[string]any{
+			"session":        map[string]any{"type": "apiKey", "in": "header", "name": SessionHeader},
+			"session_cookie": map[string]any{"type": "apiKey", "in": "cookie", "name": SessionCookie},
+		}
+		doc["security"] = []any{map[string]any{"session": []any{}}, map[string]any{"session_cookie": []any{}}, map[string]any{}}
+	}
+	return doc
 }
 
 // openapiHandler serves the OpenAPI document.
