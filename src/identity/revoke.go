@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/0x19/ahto/src/p2p"
 	identityv1 "github.com/0x19/ahto/src/pb/ahto/identity/v1"
@@ -13,20 +11,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
-
-// text reports whether v is short free text a person typed: at most limit bytes of valid
-// UTF-8 with no control characters.
-func text(v string, limit int) bool {
-	if len(v) > limit || !utf8.ValidString(v) {
-		return false
-	}
-	for _, r := range v {
-		if unicode.IsControl(r) {
-			return false
-		}
-	}
-	return true
-}
 
 // Revoke ends a person, a credential, a workload or an open invite. A revoked person's or
 // credential's sessions end at their next call. The reason is kept in the log for good, so
@@ -37,7 +21,7 @@ func (s *Service) Revoke(ctx context.Context, req *identityv1.RevokeRequest) (*i
 	if err != nil {
 		return nil, err
 	}
-	if !text(req.GetReason(), p2p.MaxNote) {
+	if !p2p.Text(req.GetReason(), p2p.MaxNote) {
 		return nil, status.Errorf(codes.InvalidArgument, "a reason is at most %d bytes of text with no control characters", p2p.MaxNote)
 	}
 	d, err := s.revoke(req)

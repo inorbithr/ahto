@@ -122,16 +122,3 @@ func TestRevokeInvite(t *testing.T) {
 	_, err = f.client.Revoke(as, &identityv1.RevokeRequest{Target: &identityv1.RevokeRequest_InviteId{InviteId: "zz"}})
 	code(t, err, codes.InvalidArgument)
 }
-
-// Free text is short, valid UTF-8 with no control characters. (gRPC refuses invalid
-// UTF-8 in a string field before the handler; the REST gateway's JSON may not.)
-func TestText(t *testing.T) {
-	for v, want := range map[string]bool{
-		"": true, "left the team": true, "Zoë Ünal": true, strings.Repeat("x", 16): true,
-		strings.Repeat("x", 17): false, "a\nb": false, "a\x7fb": false, "\u0085": false, "\xff": false,
-	} {
-		if got := text(v, 16); got != want {
-			t.Errorf("text(%q) = %v", v, got)
-		}
-	}
-}

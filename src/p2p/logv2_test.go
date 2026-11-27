@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"math/big"
+	"strings"
 	"testing"
 )
 
@@ -206,5 +207,18 @@ func TestV2P256HighSRejected(t *testing.T) {
 	}
 	if newDomainV2("acme").verify(e) == nil {
 		t.Fatal("the high-s twin of a P-256 signature verifies")
+	}
+}
+
+// Free text is short, valid UTF-8 with no control characters. (gRPC refuses invalid
+// UTF-8 in a string field before the handler; the REST gateway's JSON may not.)
+func TestText(t *testing.T) {
+	for v, want := range map[string]bool{
+		"": true, "left the team": true, "Zoë Ünal": true, strings.Repeat("x", 16): true,
+		strings.Repeat("x", 17): false, "a\nb": false, "a\x7fb": false, "\u0085": false, "\xff": false,
+	} {
+		if got := Text(v, 16); got != want {
+			t.Errorf("Text(%q) = %v", v, got)
+		}
 	}
 }

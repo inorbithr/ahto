@@ -156,7 +156,7 @@ func (s *Service) AcceptInvite(ctx context.Context, req *identityv1.AcceptInvite
 	if !s.on() {
 		return nil, errOff
 	}
-	if !text(req.GetDisplayName(), maxName) {
+	if !p2p.Text(req.GetDisplayName(), maxName) {
 		return nil, status.Errorf(codes.InvalidArgument, "a display name is at most %d bytes of UTF-8 with no control characters", maxName)
 	}
 	now := s.now()

@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"hash"
 	"math/big"
+	"unicode"
+	"unicode/utf8"
 )
 
 // The binary membership log, version 2 (RFC 0008, "Membership log v2 format"; the design
@@ -90,6 +92,20 @@ var fieldCount = [...]int{
 // MaxNote caps the note an entry may carry, such as a revoke's reason. The log keeps it
 // for good, so it says why in a few words and never names anyone.
 const MaxNote = 200
+
+// Text reports whether v is short free text a person typed, such as a note, a display name
+// or a guardian's label: at most limit bytes of valid UTF-8 with no control characters.
+func Text(v string, limit int) bool {
+	if len(v) > limit || !utf8.ValidString(v) {
+		return false
+	}
+	for _, r := range v {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
 
 func knownKind(k byte) bool { return k != 0 && int(k) < len(fieldCount) }
 
