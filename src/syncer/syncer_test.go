@@ -1,9 +1,11 @@
 package syncer
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -251,5 +253,37 @@ func TestJobs(t *testing.T) {
 	}
 	if _, err := y.Remove(t.Context(), repo); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a second remove: err = %v, want ErrNotFound", err)
+	}
+}
+
+// TestRefreshStopped: a gateway that stops cancels the steps after a crawl. That is an
+// info line, not a warning with "run ahto storage derive" (owner, 2026-11-27, Ctrl-C of
+// mise run dev:all).
+func TestRefreshStopped(t *testing.T) {
+	src := gittest.Init(t)
+	gittest.Commit(t, src, "main.go", "package main\n\nfunc main() {}\n", "first")
+	s := settings(t)
+	y := newSyncer(t, s)
+	y.AllowLocal(true)
+	y.Start()
+	j, err := y.Add(AddRequest{URL: src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j = wait(t, y, j.ID); j.State != StateDone {
+		t.Fatalf("add finished as %+v", j)
+	}
+	l, release, err := y.OpenWrite(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+
+	var out strings.Builder
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	Refresh(ctx, l, RefreshOptions{}, zerolog.New(&out))
+	if strings.Contains(out.String(), `"level":"warn"`) || !strings.Contains(out.String(), "crawl: stopped while") {
+		t.Fatalf("a stopped refresh logged:\n%s", out.String())
 	}
 }

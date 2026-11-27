@@ -3614,3 +3614,54 @@ when the crawl found nothing new.
 - **outputSchema**, for the reasons under Decided.
 - The 9090 gateway in the study is another session's dev gateway on an older build. It was
   not restarted, so a retest there shows the old answers until it is.
+
+## Clean shutdown (2026-11-27)
+
+### Asked
+
+The owner pasted the log of a Ctrl-C of `mise run dev:all` and said: "app shutdown is not
+great".
+
+### Found
+
+- **pnpm noise.** `scripts/dev-all.sh` started the UI with `pnpm dev`. When `stop()` sent
+  TERM, pnpm printed "ELIFECYCLE Command failed with signal SIGTERM".
+- **Warnings for normal endings.** Every open call logged a `WRN call code=canceled` line:
+  WatchSnapshots, WatchSyncJobs and four Resolve calls. A canceled call is how a closed tab
+  ends a watch, and how Ctrl-C ends all of them. `Stream.Close` (`src/protocol/invoke.go`)
+  and `serveBinary` (`src/protocol/binary.go`) each had their own copy of the level rule,
+  and both logged anything but OK as a warning.
+- **Misleading advice.** A scheduled sync was in its Refresh step when the gateway stopped.
+  The canceled ctx failed derive (DuckDB's "interrupt error: Interrupted!") and then parse
+  ("context canceled"). `syncer.Refresh` logged both as failures and told the reader to run
+  `ahto storage derive` and `ahto parse`. Nothing had failed.
+- The derive on a sync with status `unchanged` came from a gateway built before
+  `syncer.Fresh` existed (see Heavy MCP play fixes). The current code skips Refresh there.
+
+### Decided
+
+- A canceled call is logged at info, like an answered one. Any other code stays a warning.
+  The rule lives in one helper, `callEvent`, which both call log lines use.
+- When ctx has ended, a Refresh step logs one info line, "crawl: stopped while <step>; <what
+  catches up>", and the steps after it do not start. A failure with ctx still alive keeps
+  its warning and its advice.
+- dev-all runs vite itself instead of `pnpm dev`. `mise run ui:dev` keeps `pnpm dev`.
+
+### Built
+
+- `callEvent` in `src/protocol/invoke.go`, used by `Stream.Close` and `serveBinary`.
+- `stopped` inside `syncer.Refresh` (`src/syncer/syncer.go`), covering derive, logins and
+  parse.
+- `scripts/dev-all.sh` starts `ui/app/node_modules/.bin/vite` under `exec`, so the TERM from
+  `stop()` goes straight to vite.
+
+### Proof
+
+- `TestRefreshStopped` (`src/syncer/syncer_test.go`) runs Refresh with a canceled ctx on a
+  lake with one Go repository. It fails when the output has a warning or lacks the stopped
+  line. Before the change it failed with `crawl: parsing the Go files failed; run ahto parse`
+  at warn. After the change it passes, with the tag and without it.
+- `TestCallEventLevel` (`src/protocol/invoke_test.go`): OK and Canceled give info; NotFound,
+  Internal and DeadlineExceeded give warn.
+- `bash -n scripts/dev-all.sh` and `mise run ci` pass. Every direct Go module was current on
+  the proxy on 2026-11-27.
