@@ -66,6 +66,28 @@ record covers the rest.
   command now runs with the run's context (so a cancelled run stops it), and the two G204
   notes say the commands come from the operator's config.
 
+## Deployed (2026-11-27)
+
+- The owner pushed c609296. The first `ci` run on it failed before any step ran: the job image
+  is named after the repository (`ghcr.io/inorbithr/ahto/ci:main`), and that image did not exist
+  until the `ci-image` workflow of the same push had built it. No code failed.
+- `mise run ci` on c609296 locally: every check and the static build passed (380 s).
+- The demo was deployed from a clean clone of the pushed commit, backend only: no file under
+  `ui/` changed since 79f8455, so the served UI and its bundle stayed byte for byte the same.
+  A UI build of c609296 was still made and searched: no `inorbithr/ahto`, no `0x19`, no
+  `pages.dev`; the docs lines that name the repository are all inside private blocks.
+- After the restart: the service reports c609296, `/v1/base/update` still answers 403, all
+  6 repositories are listed, and no API answer (info, repositories, `llms.txt`, OpenAPI)
+  names the repository. The restart cancelled the scheduled syncs running at that moment
+  (the nodejs/node sync had already published; php-src and rust had not started); the next
+  schedule runs them again.
+- Found, not caused by the move: `source: repository stats` logs `sql: database is closed`
+  when a new manifest replaces the one a stats read was using (38 times in 3 days before
+  this deploy). The failed read is dropped and retried on the next call, so a visitor at most
+  sees one answer without the activity figures.
+- ahto.dev needed no change: its source lives in `inorbithr/ahto-site` and it links to no
+  repository.
+
 ## Consequences
 
 - Other modules that imported `github.com/0x19/ahto` (outside this repository) have to change
