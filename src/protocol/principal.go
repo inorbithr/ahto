@@ -72,6 +72,9 @@ func callerOf(w http.ResponseWriter, r *http.Request, loopback bool) *Caller {
 		Origin: r.Header.Get("Origin"), Client: r.UserAgent(), Loopback: loopback,
 		TLS: r.TLS != nil, grpc: isGRPC(r), w: w,
 	}
+	if !loopback && LoopbackOrigin(c.Origin) {
+		c.Origin = "" // a remote caller does not speak for this machine's pages, or their passkeys
+	}
 	secret := r.Header.Get(SessionHeader)
 	if ck, err := r.Cookie(SessionCookie); secret == "" && err == nil {
 		secret = ck.Value

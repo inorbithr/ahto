@@ -3,6 +3,7 @@ package protocol
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -67,4 +68,25 @@ func must[T any](v T, err error) T {
 		panic(err)
 	}
 	return v
+}
+
+// A remote caller's loopback Origin is dropped: it does not speak for this machine's pages,
+// so a passkey ceremony cannot be bound to them. A loopback caller and a real origin keep it.
+func TestCallerOrigin(t *testing.T) {
+	for _, tc := range []struct {
+		origin   string
+		loopback bool
+		want     string
+	}{
+		{"http://localhost:3000", false, ""},
+		{"http://127.0.0.1:5173", false, ""},
+		{"http://localhost:3000", true, "http://localhost:3000"},
+		{"https://app.example", false, "https://app.example"},
+	} {
+		r := httptest.NewRequestWithContext(t.Context(), "GET", "/", nil)
+		r.Header.Set("Origin", tc.origin)
+		if got := callerOf(httptest.NewRecorder(), r, tc.loopback).Origin; got != tc.want {
+			t.Errorf("%s, loopback %v: origin %q; want %q", tc.origin, tc.loopback, got, tc.want)
+		}
+	}
 }
