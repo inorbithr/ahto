@@ -36,7 +36,8 @@ func (s *Server) agentTools() []function.Builtin {
 		s.lake(function.Builtin{
 			Name: "explain_symbol", Title: "Explain a symbol", Category: function.CategoryQuality, Pure: true,
 			Description: "Everything about one symbol in one answer: its definitions (kind, container, signature), doc, callers, callees, references, the tests that reach it, " +
-				"the commits that changed it and its owners. The section column says which; each section has at most limit rows. Calls of a method match by name (detail says so). " +
+				"the commits that changed it and its owners. The section column says which; each section has at most limit rows, and a section cut short ends with a more row " +
+				"that says how many were left out. A method call is matched by name and ranked by how near it is (detail says: in package, via an import, by name only). " +
 				"A name the tree does not define answers one not_found row.",
 			Tags:    []string{"agent", "symbol", "callers", "callees", "definition", "owners", "tests"},
 			Params:  append(append([]function.Param{}, nameParams...), sectionLimit(20)),
@@ -59,7 +60,9 @@ func (s *Server) agentTools() []function.Builtin {
 		s.lake(function.Builtin{
 			Name: "similar_code", Title: "Similar code", Category: function.CategoryQuality, Pure: true,
 			Description: "The functions and methods most like one: the same body whitespace aside (match exact, score 1), or calling mostly the same things " +
-				"(match calls, score the Jaccard overlap of the called names). Use it to find the other copies before fixing one.",
+				"(match calls, score the Jaccard overlap of the called names). Use it to find the other copies before fixing one. " +
+				"Only an exact copy is looked for when the definition calls fewer than 3 names. An answer with no match is one row: the definition compared " +
+				"(match none, shared_calls the names it calls), or match not_found when the tree has no function or method of the name.",
 			Tags: []string{"agent", "duplicate", "clone", "similar", "refactor"},
 			Params: append(append([]function.Param{}, nameParams...),
 				function.Param{Name: "min_score", Type: function.ParamInt, Default: "50", Min: 1, Max: 100, Description: "the least overlap of called names, in percent"},
@@ -71,7 +74,8 @@ func (s *Server) agentTools() []function.Builtin {
 		s.lake(function.Builtin{
 			Name: "impact", Title: "Impact of a change", Category: function.CategoryQuality, Pure: true,
 			Description: "What a change reaches, from a unified diff (git diff) or a list of paths: the symbols it changes, their callers, the tests that reach them, " +
-				"and the files usually changed with these. The diff is read against the commit (its old side); a path without a diff counts as changed whole.",
+				"and the files usually changed with these. The diff is read against the commit (its old side); a path without a diff counts as changed whole. " +
+				"Each section has at most limit rows; a section cut short ends with a more row that says how many were left out.",
 			Tags: []string{"agent", "diff", "blast-radius", "review", "tests", "co-change"},
 			Params: []function.Param{
 				{Name: "diff", Type: function.ParamString, Description: "a unified diff, as git diff prints it"},
@@ -191,11 +195,20 @@ QUALIFY row_number() OVER (ORDER BY s.kind = 'field', `+isTest("f.path")+`, f.pa
 // function or method it is in (caller). A call is a caller when it names the definition
 // in its file (same_file), through an import of the definition's directory (import), from
 // another file of its directory unqualified (package), or, for a method, calls the name
-// on a value (method, by name alone, in a file of the same language).
-const callersSQL = `SELECT d.path AS d_path, d.start_line AS d_line, coalesce(d.container || '.', '') || d.name AS d_name,
+// on a value in a file of the same language. No type checker says which method a value
+// has, so a method call is ranked by how near it is (near, 0 the nearest): in the
+// definition's directory (method in package), in a file that imports it (method via an
+// import), else by the name alone (method by name only).
+const callersSQL = `SELECT d_path, d_line, d_name, path, line, caller,
+  CASE near WHEN 1 THEN 'method in package' WHEN 2 THEN 'method via an import' WHEN 3 THEN 'method by name only' ELSE how END AS how, near
+FROM (SELECT d.path AS d_path, d.start_line AS d_line, coalesce(d.container || '.', '') || d.name AS d_name,
   cf.path, c.start_line::BIGINT AS line, coalesce(cs.container || '.', '') || coalesce(cs.name, '') AS caller,
   CASE WHEN c.resolution = 'same_file' THEN 'same_file' WHEN c.resolution = 'import' THEN 'import'
-    WHEN d.container IS NULL THEN 'package' ELSE 'method' END AS how
+    WHEN d.container IS NULL THEN 'package' ELSE 'method' END AS how,
+  CASE WHEN c.resolution IN ('same_file', 'import') OR d.container IS NULL THEN 0
+    WHEN ` + `regexp_replace(cf.path, '/?[^/]*$', '')` + ` = d.dir THEN 1
+    WHEN d.dir <> '' AND EXISTS (SELECT 1 FROM imports i WHERE i.blob_oid = c.blob_oid AND (i.path = d.dir OR ends_with(i.path, '/' || d.dir))) THEN 2
+    ELSE 3 END AS near
 FROM d JOIN calls c ON c.callee = d.name JOIN f cf ON cf.oid = c.blob_oid
 LEFT JOIN symbols cs ON cs.blob_oid = c.blob_oid AND cs.idx = c.caller_idx
 WHERE d.kind <> 'field' AND (
@@ -204,7 +217,7 @@ WHERE d.kind <> 'field' AND (
   OR (d.container IS NULL AND c.resolution = 'none' AND c.qualifier IS NULL AND ` + `regexp_replace(cf.path, '/?[^/]*$', '')` + ` = d.dir
     AND ` + `regexp_extract(cf.path, '\.[^./]*$')` + ` = ` + `regexp_extract(d.path, '\.[^./]*$')` + `)
   OR (d.container IS NOT NULL AND c.qualifier IS NOT NULL AND c.resolution IN ('local', 'none')
-    AND ` + `regexp_extract(cf.path, '\.[^./]*$')` + ` = ` + `regexp_extract(d.path, '\.[^./]*$')` + `))`
+    AND ` + `regexp_extract(cf.path, '\.[^./]*$')` + ` = ` + `regexp_extract(d.path, '\.[^./]*$')` + `)))`
 
 // refsSQL is the references in the tree f to a definition of d that is not a method, by
 // the rules of callersSQL: one row per use, with the symbol it is in (user).
@@ -274,9 +287,8 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 	addHistory(p, call, true)
 	p.sql("callers", callersSQL)
 	p.sql("refs", refsSQL)
-	n := limit(call)
 	// Each section in one shape (section, path, line, name, detail), ranked within it.
-	return `SELECT section, path, line, name, detail FROM (
+	p.sql("u", `
   SELECT 0 AS o, 'not_found' AS section, NULL::VARCHAR AS path, NULL::BIGINT AS line, ? AS name,
     'no symbol of this name at the commit; search_code finds it as text' AS detail, 1 AS rn
   WHERE NOT EXISTS (SELECT 1 FROM d)
@@ -285,11 +297,11 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
     kind || coalesce(' ' || signature, '') || ' (' || (end_line - start_line + 1) || ' lines)',
     row_number() OVER (ORDER BY kind = 'field', path, start_line) FROM d
   UNION ALL
-  SELECT 2, 'doc', path, start_line, coalesce(container || '.', '') || name, left(` + masked("doc") + `, 500),
+  SELECT 2, 'doc', path, start_line, coalesce(container || '.', '') || name, left(`+masked("doc")+`, 500),
     row_number() OVER (ORDER BY path, start_line) FROM d WHERE doc IS NOT NULL
   UNION ALL
   SELECT 3, 'caller', path, line, caller, how || ' call of ' || d_name || ' at ' || d_path || ':' || d_line,
-    row_number() OVER (ORDER BY how = 'method', path, line) FROM callers
+    row_number() OVER (ORDER BY near, path, line) FROM callers
   UNION ALL
   SELECT 4, 'callee', d.path, min(c.start_line)::BIGINT, coalesce(c.qualifier || '.', '') || c.callee,
     c.resolution || coalesce(' ' || c.import_path, '') || ', ' || count(*) || ' call(s)',
@@ -300,18 +312,31 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
   SELECT 5, 'reference', path, line, "user", kind || ' use of ' || d_name || ' at ' || d_path || ':' || d_line,
     row_number() OVER (ORDER BY path, line) FROM refs
   UNION ALL
-  SELECT 6, 'test', path, min(line), test, count(*) || ' use(s)', row_number() OVER (ORDER BY path, min(line))
-  FROM (SELECT path, line, caller AS test FROM callers UNION ALL SELECT path, line, "user" FROM refs)
-  WHERE ` + isTest("path") + ` GROUP BY path, test
+  SELECT 6, 'test', path, min(line), test, count(*) || ' use(s)', row_number() OVER (ORDER BY min(near), path, min(line))
+  FROM (SELECT path, line, caller AS test, near FROM callers UNION ALL SELECT path, line, "user", 0 FROM refs)
+  WHERE `+isTest("path")+` GROUP BY path, test
   UNION ALL
-  SELECT 7, 'history', path, start_line, ` + masked("author_name") + `,
-    change || ' in ' || left(commit_oid, 12) || ' at ' || strftime(to_timestamp(author_ts), '%Y-%m-%d') || ': ' || left(` + masked("subject") + `, 120),
+  SELECT 7, 'history', path, start_line, `+masked("author_name")+`,
+    change || ' in ' || left(commit_oid, 12) || ' at ' || strftime(to_timestamp(author_ts), '%Y-%m-%d') || ': ' || left(`+masked("subject")+`, 120),
     row_number() OVER (ORDER BY pos, path) FROM x WHERE change IS NOT NULL AND change <> 'touched'
   UNION ALL
-  SELECT 8, 'owner', NULL, NULL, ` + masked("author_name") + `, count(DISTINCT commit_oid) || ' change(s), last ' || strftime(to_timestamp(max(author_ts)), '%Y-%m-%d'),
+  SELECT 8, 'owner', NULL, NULL, `+masked("author_name")+`, count(DISTINCT commit_oid) || ' change(s), last ' || strftime(to_timestamp(max(author_ts)), '%Y-%m-%d'),
     row_number() OVER (ORDER BY count(DISTINCT commit_oid) DESC, max(author_ts) DESC)
-  FROM x WHERE change IS NOT NULL AND change <> 'touched' GROUP BY author_name
-) WHERE rn <= ` + n + ` ORDER BY o, rn`, []any{call.Args["name"]}, nil
+  FROM x WHERE change IS NOT NULL AND change <> 'touched' GROUP BY author_name`, call.Args["name"])
+	return cut(call), nil, nil
+}
+
+// cut is the final query of a sectioned answer u (o, section, path, line, name, detail,
+// rn): the first limit rows of each section, and after a section cut short one more row,
+// whose name is the section and whose detail says how many rows were left out.
+func cut(call function.BuiltinCall) string {
+	n := limit(call)
+	return `SELECT section, path, line, name, detail FROM (
+  SELECT o, rn, section, path, line, name, detail FROM u WHERE rn <= ` + n + `
+  UNION ALL
+  SELECT o, ` + n + ` + 1, 'more', NULL, NULL, section, (count(*) - ` + n + `) || ' more of ' || count(*) || '; raise limit to see them'
+  FROM u GROUP BY o, section HAVING count(*) > ` + n + `
+) ORDER BY o, rn`
 }
 
 // similarCode is similar_code.
@@ -335,7 +360,7 @@ GROUP BY o.blob_oid, o.idx`)
 	p.sql("own", `SELECT c.blob_oid, c.caller_idx AS idx, count(DISTINCT coalesce(c.qualifier || '.', '') || c.callee) AS n
 FROM calls c JOIN shared s ON s.blob_oid = c.blob_oid AND s.idx = c.caller_idx WHERE c.callee <> '' GROUP BY 1, 2`)
 	min := strconv.Itoa(call.Int("min_score"))
-	return `SELECT path, line, name, container, lines, match, score, same_signature, shared_calls FROM (
+	p.sql("res", `SELECT path, line, name, container, lines, match, score, same_signature, shared_calls FROM (
   SELECT o.path, o.start_line AS line, o.name, o.container, (o.end_line - o.start_line + 1)::BIGINT AS lines,
     CASE WHEN o.body_hash = t.body_hash THEN 'exact' ELSE 'calls' END AS match,
     CASE WHEN o.body_hash = t.body_hash THEN 1.0
@@ -345,8 +370,18 @@ FROM calls c JOIN shared s ON s.blob_oid = c.blob_oid AND s.idx = c.caller_idx W
   LEFT JOIN shared sh ON sh.blob_oid = o.blob_oid AND sh.idx = o.idx
   LEFT JOIN own ON own.blob_oid = o.blob_oid AND own.idx = o.idx
   WHERE o.body_hash = t.body_hash OR (sh.shared IS NOT NULL AND tn.n >= 3))
-WHERE match = 'exact' OR score * 100 >= ` + min + `
-ORDER BY score DESC, same_signature DESC, path, line LIMIT ` + limit(call), nil, nil
+WHERE match = 'exact' OR score * 100 >= `+min+`
+ORDER BY score DESC, same_signature DESC, path, line LIMIT `+limit(call))
+	// An answer with no match says why in one row: the definition compared (match none,
+	// shared_calls the names it calls), or not_found.
+	return `SELECT path, line, name, container, lines, match, score, same_signature, shared_calls FROM (
+  SELECT 0 AS o, * FROM res
+  UNION ALL
+  SELECT 1, t.path, t.start_line, t.name, t.container, (t.end_line - t.start_line + 1)::BIGINT, 'none', NULL, NULL, (SELECT count(*) FROM tc)
+  FROM t WHERE NOT EXISTS (SELECT 1 FROM res)
+  UNION ALL
+  SELECT 2, NULL, NULL, ?, NULL, NULL, 'not_found', NULL, NULL, NULL WHERE NOT EXISTS (SELECT 1 FROM t)
+) ORDER BY o, score DESC, same_signature DESC, path, line`, []any{call.Args["name"]}, nil
 }
 
 // maxImpactRanges is the most changed ranges impact reads: a diff past it is refused,
@@ -493,23 +528,22 @@ QUALIFY row_number() OVER (PARTITION BY s.blob_oid, s.idx, f.path ORDER BY chg.l
 	p.sql("callers", callersSQL)
 	p.sql("refs", refsSQL)
 	p.sql("touched", `SELECT DISTINCT h.commit_oid FROM h WHERE h.path IN (SELECT path FROM chg)`)
-	n := limit(call)
-	return `SELECT section, path, line, name, detail FROM (
+	p.sql("u", `
   SELECT 1 AS o, 'symbol' AS section, path, start_line AS line, coalesce(container || '.', '') || name AS name,
     kind || coalesce(' ' || signature, '') AS detail, row_number() OVER (ORDER BY path, start_line) AS rn FROM d
   UNION ALL
   SELECT 2, 'caller', path, line, caller, how || ' call of ' || d_name || ' at ' || d_path || ':' || d_line,
-    row_number() OVER (ORDER BY how = 'method', path, line)
+    row_number() OVER (ORDER BY near, path, line)
   FROM callers WHERE path NOT IN (SELECT path FROM chg)
   UNION ALL
   SELECT 3, 'test', path, NULL, NULL, string_agg(DISTINCT why, ', ' ORDER BY why), row_number() OVER (ORDER BY path)
   FROM (SELECT path, 'calls ' || d_name AS why FROM callers UNION ALL SELECT path, 'uses ' || d_name FROM refs
-    UNION ALL SELECT f.path, 'in a changed directory' FROM f WHERE ` + dirOf("f.path") + ` IN (SELECT ` + dirOf("path") + ` FROM chg))
-  WHERE ` + isTest("path") + ` GROUP BY path
+    UNION ALL SELECT f.path, 'in a changed directory' FROM f WHERE `+dirOf("f.path")+` IN (SELECT `+dirOf("path")+` FROM chg))
+  WHERE `+isTest("path")+` GROUP BY path
   UNION ALL
   SELECT 4, 'co_change', path, NULL, NULL, n || ' of ' || (SELECT count(*) FROM touched) || ' commits that changed these',
     row_number() OVER (ORDER BY n DESC, path)
   FROM (SELECT h.path, count(DISTINCT h.commit_oid) AS n FROM h JOIN touched t ON t.commit_oid = h.commit_oid
-    WHERE h.path NOT IN (SELECT path FROM chg) GROUP BY h.path)
-) WHERE rn <= ` + n + ` ORDER BY o, rn`, nil, nil
+    WHERE h.path NOT IN (SELECT path FROM chg) GROUP BY h.path)`)
+	return cut(call), nil, nil
 }

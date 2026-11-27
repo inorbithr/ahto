@@ -94,6 +94,10 @@ func Near(name string) {
 	gittest.Commit(t, w, "pkg/a/a.go", open("name string, mode int", "\n\tfmt.Print()"), "Open takes a mode")
 	s := strings.Replace(open("name string, mode int", "\n\tfmt.Print()"), "func helper() {}", "func helper() { _ = 1 }", 1)
 	gittest.Commit(t, w, "pkg/a/a.go", s, "helper")
+	// A method call through a field from a package that imports a, and an unrelated Run
+	// of another type in a package that does not.
+	gittest.Commit(t, w, "pkg/srv/srv.go", "package srv\n\nimport \"example.com/m/pkg/a\"\n\ntype S struct{ t *a.T }\n\nfunc (s *S) Go() { s.t.Run() }\n", "add srv")
+	gittest.Commit(t, w, "cmd/other/other.go", "package main\n\ntype R struct{}\n\nfunc (R) Run() {}\n\nfunc main() { var r R; r.Run() }\n", "add other")
 	gittest.Git(t, w, "tag", "v1") // crawlInto asks for every tag
 	return w
 }
@@ -220,6 +224,23 @@ func TestAgentTools(t *testing.T) {
 	if rows := must(runTool(t, f, "explain_symbol", map[string]string{"name": "Open", "limit": "1"})); has(rows, map[string]string{"section": "caller", "name": "main"}) &&
 		has(rows, map[string]string{"section": "caller", "name": "Use"}) {
 		t.Errorf("limit 1 kept two callers: %v", rows)
+	} else if !has(rows, map[string]string{"section": "more", "name": "caller"}) {
+		t.Errorf("limit 1 cut the callers and says nothing: %v", rows)
+	}
+	// A method call is ranked by how near it is: through a field in a package that
+	// imports the definition's before one that only shares the name.
+	rows = must(runTool(t, f, "explain_symbol", map[string]string{"name": "Run", "container": "T"}))
+	srv, other := -1, -1
+	for i, r := range rows {
+		switch {
+		case r["section"] == "caller" && r["name"] == "S.Go" && strings.HasPrefix(r["detail"], "method via an import"):
+			srv = i
+		case r["section"] == "caller" && r["path"] == "cmd/other/other.go" && strings.HasPrefix(r["detail"], "method by name only"):
+			other = i
+		}
+	}
+	if srv < 0 || other < 0 || srv > other {
+		t.Errorf("explain_symbol Run of T: the srv caller (%d) is not ranked above the name-only one (%d) in\n%v", srv, other, rows)
 	}
 
 	// symbol_history: the changes of Open newest first; changes=all adds the commit that
@@ -245,6 +266,13 @@ func TestAgentTools(t *testing.T) {
 	if !has(rows, map[string]string{"name": "Copy", "match": "calls"}) || !has(rows, map[string]string{"name": "Near", "match": "calls"}) ||
 		has(rows, map[string]string{"name": "Use"}) || has(rows, map[string]string{"name": "Open"}) {
 		t.Errorf("similar_code Open = %v", rows)
+	}
+	// An answer with no match says why: Use calls one name, and Nope is not there.
+	if rows := must(runTool(t, f, "similar_code", map[string]string{"name": "Use"})); len(rows) != 1 || rows[0]["match"] != "none" || rows[0]["shared_calls"] != "1" {
+		t.Errorf("similar_code Use = %v, want one none row", rows)
+	}
+	if rows := must(runTool(t, f, "similar_code", map[string]string{"name": "Nope"})); len(rows) != 1 || rows[0]["match"] != "not_found" {
+		t.Errorf("similar_code Nope = %v, want one not_found row", rows)
 	}
 	rows = must(runTool(t, f, "similar_code", map[string]string{"name": "Copy", "min_score": "90"}))
 	if has(rows, map[string]string{"name": "Near"}) {
