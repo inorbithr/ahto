@@ -3402,6 +3402,60 @@ line and a Go import path under the new name fail outside a private block, are d
 the moved README and docs succeeds, and `grep -rlE 'inorbithr/ahto|0x19|pages\.dev'` over the bundle finds
 nothing.
 
+### Chunk 57: pins on Home, Play from the first commit at the page's pace, and every year (2026-11-27)
+
+**Asked** (owner, 2026-11-27):
+- On `#/home`: "not able to pin repositories here".
+- On golang/go's overview, about Play: "when started initially it does not move things to ABSOLUTE
+  BEGINNING and yellow", and "it comes to an end in the graph but actual page still loads things so
+  it's not really precise".
+- About the year chips: "repositories can have more date so fix this".
+- Then: "how come on local machine there are 1972 for code this is a straight forward bug for golang/go".
+
+**Found** (2026-11-27, Study 0021):
+- **Pins.** Home showed the lake's first three repositories, and nothing could pin one.
+- **Where Play began.** Play began after the commit the page was at. The marker waited there until the
+  first frame had been read.
+- **Pacing.** Play stepped on a fixed timer, whatever the page was still reading.
+- **Pause.** Pause and then Play restarted from the beginning, because the time bar unmounted while the
+  paused ref resolved.
+- **Years.** The year chips stopped at four years.
+- **1972.** The dates are real: golang/go has commits from 1972-07-19 ("hello, world", Brian Kernighan,
+  7d7c6a97f8), 1974 and 1988 (two). The next one is from 2008.
+
+**Decided** (RFC 0017, ADR 0010):
+- **Pins are kept in the browser,** like the theme, so they work on the read-only demo too.
+- **Play starts at the first bucket** (or the range's first) unless it is pressed again where it paused.
+  Each frame waits until its reads settle and the page has painted.
+- **The time bar stays mounted** across refs of one repository.
+- **Five year chips, and an "Earlier years" select** listing every older year that has commits.
+- **The 1972 dates are kept,** since they are the recorded history.
+
+**Built**:
+- `ui/app/src/pins.ts` (new): `pinsOf`, `toggled`, `homeRepos`, `togglePin`, `usePins`.
+- `views/lake.tsx`: `PinButton`, a pin on `RepoCard` (when pinnable) and on `RepoRow`.
+- `views/home.tsx`: Home's repositories come from `homeRepos(repos, pins, 3)`.
+- `views/settings.tsx`: Reset clears `ahto.pins`, and the `.prev` keys too.
+- `views/workbench.tsx`:
+  - `cue`, so the marker is at the start at once.
+  - `pausedAt` and `resume`, so Play goes on from a pause.
+  - `readsSettled`, then `painted`, then the step time.
+  - `timeRepo`, which keeps the bar mounted.
+  - `useActivity` asks for nothing while there is no commit, and its wait rejects on abort.
+- `views/lenses.tsx`: `YEAR_CHIPS = 5`, plus the select.
+- `test/pins.test.ts`.
+
+**Proven** (2026-11-27):
+- **Checks.** `npx tsc --noEmit -p .` is clean, and `npm test` passes 303 of 303.
+- **Play on :8081** (the private local gateway, golang/go at 79b2cf9):
+  - The marker sits at 2009-06 before Play, and at 1972-07 (left 0.31%) 0.15 s after.
+  - Then it steps 1988-04 → 2008-03 → 2008-06.
+  - After Pause, Play goes on 2008-07 → 2008-08 → 2008-10.
+- **Years on :8081.** "Earlier years" lists 2021 back to 2008, then 1988, 1974 and 1972. Picking 2012
+  shows 3,753 changes and 184 people.
+- **Pins on :8095** (the demo API, dark): pinning nodejs/node puts it first on Home.
+- **Phone.** At 390 px light, Code and Home have no sideways scroll.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout

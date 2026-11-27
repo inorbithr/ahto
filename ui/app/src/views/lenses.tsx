@@ -309,6 +309,10 @@ function useMonthChanges(here: At, month: number | null) {
   return { rows: fresh ? r.data!.rows : null, read, error: month === null ? null : r.error };
 }
 
+/** How many of the newest years the Overview's header shows as chips; every earlier year is in the picker
+ *  after them (owner, 2026-11-27: "repositories can have more date"). */
+const YEAR_CHIPS = 5;
+
 function Overview({ here }: { here: At }) {
   const play = usePlay();
   const [tab, setTab] = useState<Tab>("Overview");
@@ -451,8 +455,8 @@ function Overview({ here }: { here: At }) {
         ))}
         {here.path ? <span className="text-muted-foreground mb-2.5 ml-2 truncate font-mono text-[12px]">{here.path}/</span> : null}
         {lakeMonths?.length ? <span className="mb-2 ml-2"><UpkeepPill months={lakeMonths} now={asOf} /></span> : null}
-        <div className="mb-1.5 ml-auto flex items-center gap-1.5">
-          {[null, ...years.slice(0, 3)].map((y) => (
+        <div className="mb-1.5 ml-auto flex flex-wrap items-center justify-end gap-1.5">
+          {[null, ...years.slice(0, years.length > YEAR_CHIPS + 1 ? YEAR_CHIPS : undefined)].map((y) => (
             <button
               key={y ?? "all"}
               type="button"
@@ -465,6 +469,25 @@ function Overview({ here }: { here: At }) {
               {y ?? "All time"}
             </button>
           ))}
+          {years.length > YEAR_CHIPS + 1 ? (
+            // Every other year of the history, newest first, in one picker so the header keeps one line.
+            <select
+              aria-label="Earlier years"
+              value={year !== null && years.indexOf(year) >= YEAR_CHIPS ? String(year) : ""}
+              onChange={(e) => pickYear(e.target.value ? Number(e.target.value) : null)}
+              className={cn(
+                "bg-background rounded-md border px-1.5 py-1 text-[12px] tabular-nums",
+                year !== null && month === null && years.indexOf(year) >= YEAR_CHIPS ? PICKED : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <option value="">Earlier…</option>
+              {years.slice(YEAR_CHIPS).map((y) => (
+                <option key={y} value={y}>
+                  {y}
+                </option>
+              ))}
+            </select>
+          ) : null}
           {month !== null ? (
             <button
               type="button"
