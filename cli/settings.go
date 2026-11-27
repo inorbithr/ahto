@@ -11,6 +11,7 @@ import (
 	ucli "github.com/urfave/cli/v3"
 
 	"github.com/0x19/ahto/src/adapters"
+	"github.com/0x19/ahto/src/agent"
 	"github.com/0x19/ahto/src/config"
 	"github.com/0x19/ahto/src/function"
 	"github.com/0x19/ahto/src/lake"
@@ -44,6 +45,11 @@ type Settings struct {
 	// P2P is the peer-to-peer node `ahto serve` runs when p2p.enabled is set; see
 	// package p2p and atlas/rfc/0008.
 	P2P p2p.Settings `yaml:"p2p"`
+
+	// Agents are the coding agents the gateway runs for loopback clients; see package
+	// agent and atlas/rfc/0016. A key comes from the environment, for example
+	// AHTO_AGENTS_GROK_API_KEY.
+	Agents agent.Settings `yaml:"agents"`
 }
 
 // SetDefaults fills the settings env starts from.
@@ -52,11 +58,12 @@ func (s *Settings) SetDefaults(env config.Environment) {
 	s.Protocol.SetDefaults()
 	s.Lake.SetDefaults()
 	s.P2P.SetDefaults()
+	s.Agents.SetDefaults()
 }
 
 // Validate reports every problem of the settings.
 func (s Settings) Validate() error {
-	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate())
+	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate())
 }
 
 // gateway builds the gateway from the settings in the context, with the source service
@@ -82,13 +89,17 @@ func gateway(ctx context.Context, cmd *ucli.Command) (g *protocol.Gateway, start
 	fns.AllowLocalFolders(!cfg.Protocol.AllowRemote)
 	src.SetPublic(cfg.Public)
 	fns.SetPublic(cfg.Public)
-	set, err := settingsService(ctx, cmd, cfg)
+	agents := agent.NewRegistry(cfg.Agents, agent.Options{Version: cmd.Root().Version})
+	ags := agent.NewServer(agents)
+	ags.SetPublic(cfg.Public)
+	ags.AllowRemote(cfg.Protocol.AllowRemote)
+	set, err := settingsService(ctx, cmd, cfg, agents)
 	if err != nil {
 		closeBack()
 		return nil, nil, nil, err
 	}
-	local := make([]protocol.Local, 0, 4)
-	for _, l := range []func() (protocol.Local, error){src.Local, src.Security().Local, fns.Local, set.Local} {
+	local := make([]protocol.Local, 0, 5)
+	for _, l := range []func() (protocol.Local, error){src.Local, src.Security().Local, fns.Local, set.Local, ags.Local} {
 		one, err := l()
 		if err != nil {
 			closeBack()
@@ -115,11 +126,12 @@ func gateway(ctx context.Context, cmd *ucli.Command) (g *protocol.Gateway, start
 
 // liveSettings are the keys a saved change applies to while the gateway runs. Every
 // other key waits for a restart.
-var liveSettings = []string{"log.level", "log.format"}
+var liveSettings = append([]string{"log.level", "log.format"}, agent.LiveKeys()...)
 
 // settingsService lists the settings the gateway runs with and saves changes to the
-// saved file (src/settings). A public gateway lists them read only.
-func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings) (*settings.Server, error) {
+// saved file (src/settings). A public gateway lists them read only. A saved agents key
+// reloads agents.
+func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agents *agent.Registry) (*settings.Server, error) {
 	tracer, ok := config.FromContext[Tracer](ctx)
 	if !ok {
 		return nil, errors.New("cli: no settings tracer in the context")
@@ -145,14 +157,21 @@ func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings) (*set
 		Live:      liveSettings,
 		Apply: func(_ context.Context, traced []config.Traced) error {
 			o := logger.Options{Level: cfg.Log.Level, Format: cfg.Log.Format, Output: out}
+			ag := cfg.Agents
 			for _, t := range traced {
 				switch t.Key() {
 				case "log.level":
 					o.Level = config.Text(t.Value)
 				case "log.format":
 					o.Format = config.Text(t.Value)
+				default:
+					ag.SetLive(t.Key(), t.Value)
 				}
 			}
+			if err := ag.Validate(); err != nil {
+				return err
+			}
+			agents.Reload(ag)
 			return logger.Setup(o)
 		},
 		Locked: map[string]string{
