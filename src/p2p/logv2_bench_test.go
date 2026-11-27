@@ -3,6 +3,7 @@ package p2p
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"github.com/0x19/ahto/src/p2p/p2ptest"
 	"os"
 	"path/filepath"
 	"sync"
@@ -36,7 +37,7 @@ func v2File(tb testing.TB, n int) (path string, probe peer.ID) {
 		}
 		return raw
 	}
-	_, gpub := testGuardians(4)
+	_, gpub := p2ptest.Guardians(4)
 	put(Draft{Kind: KindGenesis, Arg: 3, F: [][]byte{caKey, gpub}})
 	for i := 0; len(l.raws) < n; i++ {
 		id := randomID(tb)

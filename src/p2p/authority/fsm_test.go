@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"github.com/0x19/ahto/src/p2p/p2ptest"
 	"io"
 	"testing"
 
@@ -17,18 +18,7 @@ import (
 var methods = map[string]p2p.RoleSet{"read": 1}
 
 // guardianKeys are the 4 guardians every test network's genesis names, 3 of them to sign.
-var guardians, guardianKeys = testGuardians(4)
-
-// testGuardians is n guardian keys from fixed seeds and their public keys back to back.
-func testGuardians(n int) ([]ed25519.PrivateKey, []byte) {
-	var keys []ed25519.PrivateKey
-	var pub []byte
-	for i := range n {
-		k := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{byte(i + 1)}, ed25519.SeedSize))
-		keys, pub = append(keys, k), append(pub, k.Public().(ed25519.PublicKey)...)
-	}
-	return keys, pub
-}
+var guardians, guardianKeys = p2ptest.Guardians(4)
 
 // founded is a log holding only a genesis by ca naming the guardian keys, k of them to
 // sign, written by Found as a network's founding is.

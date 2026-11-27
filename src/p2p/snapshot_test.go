@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
+	"github.com/0x19/ahto/src/p2p/p2ptest"
 	"maps"
 	"os"
 	"path/filepath"
@@ -128,7 +129,7 @@ func TestRevokeSwapsSnapshot(t *testing.T) {
 
 func TestRevokePersonEndsNodes(t *testing.T) {
 	f, id, _ := admitted(t)
-	_, gpub := testGuardians(1)
+	_, gpub := p2ptest.Guardians(1)
 	cred := append([]byte{KeyEd25519}, gpub...)
 	f.add(t, f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte("p1"), cred}})
 	p := f.log.raws[2] // the person entry
@@ -532,7 +533,7 @@ func TestInviteJoin(t *testing.T) {
 	if i, ok := s.Invite(h); !ok || i.UsedBy != "p2" || i.By != "p1" || len(s.Invites()) != 1 {
 		t.Fatalf("the used invite: %+v %v", i, ok)
 	}
-	_, gk := testGuardians(1)
+	_, gk := p2ptest.Guardians(1)
 	k2 := append([]byte{KeyEd25519}, gk...)
 	if join(h[:], "p3", k2, 0) == nil {
 		t.Error("a used invite admitted again")

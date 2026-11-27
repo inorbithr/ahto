@@ -8,6 +8,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"github.com/0x19/ahto/src/p2p/p2ptest"
 	"math/big"
 	"strings"
 	"testing"
@@ -30,17 +31,6 @@ type v2Fixture struct {
 	gpub      []byte
 }
 
-// testGuardians is n guardian keys from fixed seeds and their public keys back to back.
-func testGuardians(n int) ([]ed25519.PrivateKey, []byte) {
-	var keys []ed25519.PrivateKey
-	var pub []byte
-	for i := range n {
-		k := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{byte(i + 1)}, ed25519.SeedSize))
-		keys, pub = append(keys, k), append(pub, k.Public().(ed25519.PublicKey)...)
-	}
-	return keys, pub
-}
-
 func newV2(t testing.TB) *v2Fixture {
 	t.Helper()
 	_, ca, err := ed25519.GenerateKey(rand.Reader)
@@ -52,7 +42,7 @@ func newV2(t testing.TB) *v2Fixture {
 		t.Fatal(err)
 	}
 	f := &v2Fixture{log: NewLogV2("acme", nil, testMethods), ca: ca, admin: admin}
-	f.guardians, f.gpub = testGuardians(4)
+	f.guardians, f.gpub = p2ptest.Guardians(4)
 	caKey, _ := KeyV2(ca)
 	adminKey, _ := KeyV2(admin)
 	f.add(t, ca, Draft{Kind: KindGenesis, Arg: 3, F: [][]byte{caKey, f.gpub}})

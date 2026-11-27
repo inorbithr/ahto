@@ -1,7 +1,6 @@
 package identity
 
 import (
-	"bytes"
 	"context"
 	"crypto"
 	"crypto/ecdsa"
@@ -9,6 +8,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"github.com/0x19/ahto/src/p2p/p2ptest"
 	"net"
 	"testing"
 	"time"
@@ -47,11 +47,7 @@ func newFixture(t testing.TB) *fixture {
 		t.Fatal(err)
 	}
 	f := &fixture{log: p2p.NewLogV2("acme", nil, nil), admin: admin, clock: time.Unix(1_800_000_000, 0)}
-	var gpub []byte
-	for i := range 4 {
-		k := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{byte(i + 1)}, ed25519.SeedSize))
-		gpub = append(gpub, k.Public().(ed25519.PublicKey)...)
-	}
+	_, gpub := p2ptest.Guardians(4)
 	if err := authority.Found(f.log, authority.Founding{CA: ca, Guardians: gpub, K: 3, Admin: admin, Time: f.clock}); err != nil {
 		t.Fatal(err)
 	}

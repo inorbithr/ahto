@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"filippo.io/edwards25519"
+	"github.com/0x19/ahto/src/p2p/p2ptest"
 	"slices"
 	"strings"
 	"testing"
@@ -65,7 +66,7 @@ func refused(t *testing.T, name string, err error) {
 // and it expires after its time and within 7 days of it; the log refuses anything else.
 func TestQuorumRequestRules(t *testing.T) {
 	f := newQuorum(t)
-	_, next := testGuardians(40)
+	_, next := p2ptest.Guardians(40)
 	three := next[4*keySize : 7*keySize]
 	at := f.t0
 	for name, c := range map[string]struct {
@@ -114,7 +115,7 @@ func TestQuorumRequestRules(t *testing.T) {
 // new key's applies the change, which voids every other request.
 func TestQuorumChange(t *testing.T) {
 	f := newQuorum(t)
-	_, next := testGuardians(6)
+	_, next := p2ptest.Guardians(6)
 	// The new set keeps guardian 0, drops 1 to 3 and adds two new keys: 2 of 3.
 	set := append(slices.Clone(f.gpub[:keySize]), next[4*keySize:]...)
 	id, err := f.open(KindGuardians, set, "kept\nnew one\nnew two", 2, f.t0, day)
@@ -207,7 +208,7 @@ func TestQuorumChange(t *testing.T) {
 // certificate and the other open requests stay.
 func TestQuorumRehearsal(t *testing.T) {
 	f := newQuorum(t)
-	_, next := testGuardians(6)
+	_, next := p2ptest.Guardians(6)
 	now := time.Now().Unix()
 	f.add(t, groupKey(1), Draft{Kind: KindEpoch, F: [][]byte{cosign(testBody(t, "acme", 1, now+3600, groupKey(1)), f.guardians, 0, 1, 2)}})
 	change, err := f.open(KindGuardians, next[3*keySize:], "", 2, f.t0, day)
@@ -243,7 +244,7 @@ func TestQuorumRehearsal(t *testing.T) {
 // room.
 func TestQuorumExpiry(t *testing.T) {
 	f := newQuorum(t)
-	_, next := testGuardians(6)
+	_, next := p2ptest.Guardians(6)
 	late := f.t0 + 30*day // far past any wall clock check
 	id, err := f.open(KindRehearsal, next[5*keySize:], "", 1, late, 60)
 	if err != nil {
@@ -272,7 +273,7 @@ func TestQuorumExpiry(t *testing.T) {
 
 // A payload reads back as written; anything else, trailing bytes included, is refused.
 func TestQuorumPayload(t *testing.T) {
-	_, keys := testGuardians(3)
+	_, keys := p2ptest.Guardians(3)
 	q := Quorum{Kind: KindGuardians, ID: [32]byte{7}, Keys: keys, K: 2, Labels: []string{"a", "", "Zoë"}, Expires: 1_800_000_000}
 	b := q.Payload("acme")
 	got, network, err := ParseQuorum(b)
@@ -307,7 +308,7 @@ func weakKeys(t *testing.T) map[string][]byte {
 	// y = 2 is not the y of any point on the curve.
 	off := make([]byte, keySize)
 	off[0] = 2
-	_, real := testGuardians(1)
+	_, real := p2ptest.Guardians(1)
 	return map[string][]byte{"identity": small, "identity, non-canonical": twin, "off the curve": off, "real": real}
 }
 
@@ -426,7 +427,7 @@ func TestQuorumProofOfPossession(t *testing.T) {
 // one cancelled already, or a cancel from a key that is no admin changes nothing.
 func TestQuorumCancel(t *testing.T) {
 	f := newQuorum(t)
-	_, next := testGuardians(6)
+	_, next := p2ptest.Guardians(6)
 	var ids [][32]byte
 	for i := range maxOpen {
 		id, err := f.open(KindRehearsal, next[i%5*keySize:i%5*keySize+keySize], "", 1, f.t0+uint64(i), day)
@@ -473,7 +474,7 @@ func TestQuorumCancel(t *testing.T) {
 func TestQuorumSweep(t *testing.T) {
 	fill := func() (*quorumFixture, [][32]byte, []byte) {
 		f := newQuorum(t)
-		_, next := testGuardians(6)
+		_, next := p2ptest.Guardians(6)
 		var ids [][32]byte
 		for i := range maxOpen {
 			id, err := f.open(KindRehearsal, next[i%5*keySize:i%5*keySize+keySize], "", 1, f.t0+uint64(i), 100)

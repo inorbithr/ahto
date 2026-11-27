@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
+	"github.com/0x19/ahto/src/p2p/p2ptest"
 	"testing"
 	"time"
 
@@ -41,7 +42,7 @@ func testBody(t testing.TB, network string, epoch uint64, notAfter int64, keys .
 }
 
 func TestCertVerify(t *testing.T) {
-	g, gpub := testGuardians(4)
+	g, gpub := p2ptest.Guardians(4)
 	body := testBody(t, "acme", 7, 4102444800, groupKey(1), groupKey(2))
 	good := cosign(body, g, 0, 2, 3)
 
@@ -85,7 +86,7 @@ func TestCertVerify(t *testing.T) {
 }
 
 func TestCertNext(t *testing.T) {
-	g, gpub := testGuardians(1)
+	g, gpub := p2ptest.Guardians(1)
 	c, err := VerifyCert(cosign(testBody(t, "acme", 1, 100, groupKey(1)), g, 0), "acme", gpub, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -109,7 +110,7 @@ func TestCertNext(t *testing.T) {
 // Renewal is Next(0) while the certificate holds; once it lapsed, the next whole lifetime
 // past its end still ahead of now, the same bytes for any now within one lifetime.
 func TestCertRenewal(t *testing.T) {
-	g, gpub := testGuardians(1)
+	g, gpub := p2ptest.Guardians(1)
 	c, err := VerifyCert(cosign(testBody(t, "acme", 1, 100, groupKey(1)), g, 0), "acme", gpub, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -138,7 +139,7 @@ func TestCertRenewal(t *testing.T) {
 }
 
 func TestCertHolds(t *testing.T) {
-	g, gpub := testGuardians(1)
+	g, gpub := p2ptest.Guardians(1)
 	c, err := VerifyCert(cosign(testBody(t, "acme", 1, 100, groupKey(1), groupKey(2)), g, 0), "acme", gpub, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -233,8 +234,8 @@ func TestEpochEntry(t *testing.T) {
 func TestGenesisGuardians(t *testing.T) {
 	_, ca, _ := ed25519.GenerateKey(nil)
 	caKey, _ := KeyV2(ca)
-	_, gpub := testGuardians(2)
-	_, gpub4 := testGuardians(4)
+	_, gpub := p2ptest.Guardians(2)
+	_, gpub4 := p2ptest.Guardians(4)
 	for name, d := range map[string]Draft{
 		"k half n":           {Kind: KindGenesis, Arg: 2, F: [][]byte{caKey, gpub4}},
 		"k 1 of 2":           {Kind: KindGenesis, Arg: 1, F: [][]byte{caKey, gpub}},
@@ -255,7 +256,7 @@ func TestGenesisGuardians(t *testing.T) {
 }
 
 func BenchmarkVerifyCert(b *testing.B) {
-	g, gpub := testGuardians(4)
+	g, gpub := p2ptest.Guardians(4)
 	c := cosign(testBody(b, "acme", 7, 4102444800, groupKey(1), groupKey(2), groupKey(3)), g, 0, 2, 3)
 	b.ReportAllocs()
 	for b.Loop() {
@@ -266,7 +267,7 @@ func BenchmarkVerifyCert(b *testing.B) {
 }
 
 func BenchmarkCertHolds(b *testing.B) {
-	g, gpub := testGuardians(1)
+	g, gpub := p2ptest.Guardians(1)
 	c, err := VerifyCert(cosign(testBody(b, "acme", 7, 4102444800, groupKey(1), groupKey(2), groupKey(3)), g, 0), "acme", gpub, 1)
 	if err != nil {
 		b.Fatal(err)

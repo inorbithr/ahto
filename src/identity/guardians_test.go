@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
+	"github.com/0x19/ahto/src/p2p/p2ptest"
 	"slices"
 	"strings"
 	"testing"
@@ -21,7 +22,7 @@ import (
 
 // guardian is the fixture's guardian i, 0 to 3, as its holder runs it.
 func guardian(i int) (*authority.Guardian, ed25519.PublicKey) {
-	k := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{byte(i + 1)}, ed25519.SeedSize))
+	k := p2ptest.Guardian(i)
 	return authority.NewGuardian(nil, "acme", k), k.Public().(ed25519.PublicKey)
 }
 
