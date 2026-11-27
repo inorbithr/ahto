@@ -98,7 +98,7 @@ func (f *fixture) person(t testing.TB, id string, roles p2p.RoleSet, glob string
 	}
 	key, _ := p2p.KeyV2(dev)
 	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindPerson, F: [][]byte{[]byte(id), []byte(id)}})
-	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindCredential, F: [][]byte{[]byte(id), key}})
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindCredential, F: [][]byte{[]byte(id), key, nil, nil}})
 	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindGrant, Arg: uint64(roles), F: [][]byte{[]byte(id), []byte(glob)}})
 	return dev
 }

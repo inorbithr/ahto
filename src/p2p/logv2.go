@@ -36,7 +36,7 @@ const (
 	KindGenesis          = 1  // F0 the CA key, F1 the guardians' Ed25519 keys; arg k; entry 0 only, signed by the CA
 	KindAdmit            = 2  // F0 peer, F1 name, F2 person ("" is a workload); arg transport roles
 	KindPerson           = 3  // F0 person id, F1 name
-	KindCredential       = 4  // F0 person id, F1 credential key
+	KindCredential       = 4  // F0 person id, F1 credential key, F2 passkey id, F3 its AAGUID (both empty for a device key); arg its BE and BS flags
 	KindGrant            = 5  // F0 principal, F1 resource glob ("" network-wide); arg role bits to add
 	KindUngrant          = 6  // F0 principal, F1 hash of the grant it takes back
 	KindRevokePerson     = 7  // F0 person id, F1 hash of the admission entry it ends
@@ -49,7 +49,7 @@ const (
 	KindUndelegate       = 14 // F0 admin key the CA takes back
 	KindEpoch            = 15 // F0 an epoch certificate; signed by one of its group keys
 	KindInvite           = 16 // F0 sha256 of the invite token, F1 the person who made it; arg role bits; expires required
-	KindJoin             = 17 // F0 the invite's token hash, F1 the new person id, F2 their credential key
+	KindJoin             = 17 // F0 the invite's token hash, F1 the new person id, F2 their credential key, F3 and F4 and arg as F2, F3 and arg of a credential
 	KindRevokeInvite     = 18 // F0 the token hash of an open invite, which admits no one from then on
 	KindGuardians        = 19 // F0 a new guardian set's Ed25519 keys, F1 their labels ("\n"-joined, "" unnamed); arg its k; expires required
 	KindRehearsal        = 20 // F0 a throwaway successor set's Ed25519 keys, F1 empty; arg its k; expires required
@@ -82,7 +82,7 @@ const (
 	signContextV2 = "ahto/members/v2\x00"
 	hdrLen        = 68
 	sigLen        = 64
-	maxFields     = 3 + 2 // the most a kind carries, then the actor and the note
+	maxFields     = 5 + 2 // the most a kind carries, then the actor and the note
 	maxField      = 1024
 	maxEntry      = hdrLen + 1 + maxFields*(2+maxField) + 1 + 65 + sigLen
 )
@@ -90,10 +90,10 @@ const (
 // fieldCount is how many fields each kind carries; a zero kind or one past the table is
 // unknown.
 var fieldCount = [...]int{
-	KindGenesis: 2, KindAdmit: 3, KindPerson: 2, KindCredential: 2, KindGrant: 2,
+	KindGenesis: 2, KindAdmit: 3, KindPerson: 2, KindCredential: 4, KindGrant: 2,
 	KindUngrant: 2, KindRevokePerson: 2, KindRevokeCredential: 2, KindRevokeNode: 2,
 	KindMinReader: 0, KindCheckpoint: 1, KindPolicy: 2, KindDelegate: 1, KindUndelegate: 1,
-	KindEpoch: 1, KindInvite: 2, KindJoin: 3, KindRevokeInvite: 1, KindGuardians: 2, KindRehearsal: 2,
+	KindEpoch: 1, KindInvite: 2, KindJoin: 5, KindRevokeInvite: 1, KindGuardians: 2, KindRehearsal: 2,
 	KindQuorumSign: 3, KindQuorumCancel: 1,
 }
 

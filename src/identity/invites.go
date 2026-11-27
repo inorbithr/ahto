@@ -197,7 +197,7 @@ func (s *Service) AcceptInvite(ctx context.Context, req *identityv1.AcceptInvite
 	var id [16]byte
 	_, _ = rand.Read(id[:])
 	person := hex.EncodeToString(id[:])
-	if _, err := s.write(p2p.Draft{Kind: p2p.KindJoin, F: [][]byte{h[:], []byte(person), key}}, nil, ""); err != nil {
+	if _, err := s.write(p2p.Draft{Kind: p2p.KindJoin, F: [][]byte{h[:], []byte(person), key, nil, nil}}, nil, ""); err != nil {
 		if status.Code(err) == codes.FailedPrecondition {
 			return nil, status.Error(codes.FailedPrecondition, "the log refused the join: the invite was used meanwhile, or the key is a credential already")
 		}

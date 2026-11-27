@@ -66,7 +66,23 @@ type Snapshot struct {
 	invites   []Invite
 	inv       map[[32]byte]int // index into invites, by token hash
 	rec       Recovery
+	pass      map[string]Passkey // by WebAuthn credential id (rawId), revoked ones too
 }
+
+// Passkey is what the log holds of a WebAuthn credential beside its key: the id the
+// browser names it by, the authenticator model and the backup flags it registered with.
+// Trust in the AAGUID and a policy on the flags are chunk h; this only keeps them.
+type Passkey struct {
+	Key    string   // the credential key, type tag then key, as Credential takes it
+	AAGUID [16]byte // all zero when the authenticator does not say
+	Flags  byte     // the authenticator data's BE (0x08) and BS (0x10) bits at registration
+}
+
+// Passkey flag bits a credential entry may carry in its arg, as WebAuthn sets them.
+const (
+	PasskeyBackupEligible = 0x08
+	PasskeyBackedUp       = 0x10
+)
 
 // Invite is an invitation to join as the log holds it: the hash of its token, never the
 // token, so a log that leaks admits no one.
@@ -210,6 +226,16 @@ func (s *Snapshot) Credential(key []byte) (Grant, bool) {
 	return g, true
 }
 
+// Passkey is the passkey a WebAuthn credential id (rawId) names, revoked or not; Credential
+// says whether its key counts. It takes no lock and allocates nothing.
+func (s *Snapshot) Passkey(id []byte) (Passkey, bool) {
+	if s == nil {
+		return Passkey{}, false
+	}
+	p, ok := s.pass[string(id)]
+	return p, ok
+}
+
 // Credentials walks every credential key that counts, with the grant Credential gives it.
 func (s *Snapshot) Credentials() iter.Seq2[string, Grant] {
 	return func(yield func(string, Grant) bool) {
@@ -294,10 +320,11 @@ type state struct {
 	time      uint64 // the last taken entry's time; the next is no earlier
 	invites   []Invite
 	inv       map[[32]byte]int // index into invites, by token hash
-	labels    []string         // the guardians' labels, parallel to guardians; nil when unnamed
-	signedAt  []int64          // parallel to guardians: each one's last quorum signature, entry time
-	quorums   []Quorum         // the open quorum requests, oldest first
-	rehearsed int64            // the entry time of the last rehearsal that reached k
+	pass      map[string]Passkey
+	labels    []string // the guardians' labels, parallel to guardians; nil when unnamed
+	signedAt  []int64  // parallel to guardians: each one's last quorum signature, entry time
+	quorums   []Quorum // the open quorum requests, oldest first
+	rehearsed int64    // the entry time of the last rehearsal that reached k
 }
 
 // adminAt reports whether key was an admin for entry i: an odd count of flips before i.
@@ -344,7 +371,7 @@ func earliest(a, b uint64) int64 {
 
 func (s *state) snapshot(need map[string]RoleSet) *Snapshot {
 	n := &Snapshot{blocked: s.minReader > ReaderVersion, need: need, cert: s.cert, certStale: s.certStale, guards: s.guardians, k: s.threshold,
-		outage: time.Duration(s.outage) * time.Minute, profile: s.profile, invites: slices.Clone(s.invites), inv: maps.Clone(s.inv),
+		outage: time.Duration(s.outage) * time.Minute, profile: s.profile, invites: slices.Clone(s.invites), inv: maps.Clone(s.inv), pass: maps.Clone(s.pass),
 		rec: Recovery{Labels: s.labels, SignedAt: slices.Clone(s.signedAt), Rehearsed: s.rehearsed, Open: slices.Clone(s.quorums)}}
 	n.idle = make(map[string]uint64, len(s.idle))
 	for k, v := range s.idle {
@@ -465,10 +492,10 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		s.who[string(f0)] = p
 	case KindCredential:
 		p := s.who[string(f0)]
-		if p == nil || !signingKey(f1) {
-			return errors.New("the person is not admitted, or the credential is not a key")
+		if p == nil {
+			return errors.New("the person is not admitted")
 		}
-		s.creds[string(f1)] = &binding{who: string(f0), p: p, adm: h, live: true, exp: e.Expires}
+		return s.bind(e, h, string(f0), p, 1)
 	case KindGrant:
 		p := s.who[string(f0)]
 		if p == nil || e.Arg>>32 != 0 {
@@ -552,7 +579,6 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		// One entry admits the person, binds the credential and spends the invite, so a join
 		// is all or nothing and two joins with one invite cannot both commit.
 		i, ok := s.invite(f0)
-		cred := e.F[2]
 		switch {
 		case !ok:
 			return errors.New("no such invite")
@@ -562,15 +588,13 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 			return errors.New("the invite has expired")
 		case len(f1) == 0 || s.who[string(f1)] != nil:
 			return errors.New("no person id, or one the log has already")
-		case !signingKey(cred):
-			return errors.New("the credential is not a key")
-		case s.creds[string(cred)] != nil:
-			return errors.New("the credential is bound already")
 		}
 		r := s.invites[i].Roles
 		p := &principal{adm: h, live: true, roles: r, grants: map[[32]byte]roleGrant{h: {roles: r}}, exp: e.Expires}
+		if err := s.bind(e, h, string(f1), p, 2); err != nil {
+			return err
+		}
 		s.who[string(f1)] = p
-		s.creds[string(cred)] = &binding{who: string(f1), p: p, adm: h, live: true, exp: e.Expires}
 		s.invites[i].UsedBy = string(f1)
 	case KindRevokeInvite:
 		i, ok := s.invite(f0)
@@ -584,6 +608,33 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		return s.signQuorum(e)
 	case KindQuorumCancel:
 		return s.cancelQuorum(e)
+	}
+	return nil
+}
+
+// bind ties the credential at e.F[at] to person who: the key, then the passkey id and
+// AAGUID, both empty for a device key, and the passkey's flags in the arg. A key or a
+// passkey id the log has seen is refused, revoked or not (WebAuthn L3 section 7.1), so a
+// registration without attestation cannot take over another person's key.
+func (s *state) bind(e EntryV2, h [32]byte, who string, p *principal, at int) error {
+	key, id, aaguid := e.F[at], e.F[at+1], e.F[at+2]
+	pk, want := len(id) > 0, 0
+	if pk {
+		want = 16
+	}
+	switch {
+	case !signingKey(key):
+		return errors.New("the credential is not a key")
+	case s.creds[string(key)] != nil:
+		return errors.New("the credential is bound already")
+	case len(aaguid) != want || e.Arg&^(PasskeyBackupEligible|PasskeyBackedUp) != 0 || !pk && e.Arg != 0:
+		return errors.New("a passkey has an id, a 16-byte AAGUID and only the BE and BS flags; a device key has none")
+	case pk && s.pass[string(id)].Key != "":
+		return errors.New("the passkey id is bound already")
+	}
+	s.creds[string(key)] = &binding{who: who, p: p, adm: h, live: true, exp: e.Expires}
+	if pk {
+		s.pass[string(id)] = Passkey{Key: string(key), AAGUID: [16]byte(aaguid), Flags: byte(e.Arg)}
 	}
 	return nil
 }
@@ -617,7 +668,7 @@ type LogV2 struct {
 func NewLogV2(network string, ca []byte, methods map[string]RoleSet) *LogV2 {
 	return &LogV2{methods: maps.Clone(methods), network: network, ca: ca, dom: newDomainV2(network), st: state{
 		network: network, ca: ca, admins: map[string][]uint64{}, who: map[string]*principal{}, peers: map[peer.ID]*binding{},
-		creds: map[string]*binding{}, idle: map[string]uint64{}, inv: map[[32]byte]int{},
+		creds: map[string]*binding{}, idle: map[string]uint64{}, inv: map[[32]byte]int{}, pass: map[string]Passkey{},
 	}}
 }
 

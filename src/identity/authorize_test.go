@@ -205,7 +205,7 @@ func TestAuthorize(t *testing.T) {
 		t.Fatal(err)
 	}
 	key, _ := p2p.KeyV2(dev)
-	cred, err := f.log.Add(f.admin, p2p.Draft{Kind: p2p.KindCredential, F: [][]byte{[]byte("p1"), key}})
+	cred, err := f.log.Add(f.admin, p2p.Draft{Kind: p2p.KindCredential, F: [][]byte{[]byte("p1"), key, nil, nil}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -375,7 +375,7 @@ func TestEnterpriseProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	otherKey, _ := p2p.KeyV2(other)
-	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindCredential, F: [][]byte{[]byte("p1"), otherKey}})
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindCredential, F: [][]byte{[]byte("p1"), otherKey, nil, nil}})
 	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindPolicy, Arg: uint64(enterpriseIdle / time.Second), F: [][]byte{[]byte(enterprise), {0}}})
 
 	start := f.clock

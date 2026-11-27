@@ -73,7 +73,7 @@ func Found(l *p2p.LogV2, f Founding) error {
 		id := []byte(f.Person)
 		ds = append(ds,
 			p2p.Draft{Kind: p2p.KindPerson, F: [][]byte{id, id}},
-			p2p.Draft{Kind: p2p.KindCredential, F: [][]byte{id, f.Credential}},
+			p2p.Draft{Kind: p2p.KindCredential, F: [][]byte{id, f.Credential, nil, nil}},
 			p2p.Draft{Kind: p2p.KindGrant, Arg: uint64(f.Roles), F: [][]byte{id, nil}})
 	}
 	if f.Profile != "" {

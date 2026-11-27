@@ -65,7 +65,7 @@ func TestSnapshotAuthorize(t *testing.T) {
 func TestSnapshotCredential(t *testing.T) {
 	f, _, _ := admitted(t)
 	key, _ := KeyV2(f.admin)
-	cred := f.add(t, f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte("p1"), key}})
+	cred := f.add(t, f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte("p1"), key, nil, nil}})
 	if !f.log.Snapshot().AuthorizeCredential(key, "read") {
 		t.Fatal("a credential of a granted person is denied")
 	}
@@ -78,12 +78,64 @@ func TestSnapshotCredential(t *testing.T) {
 	}
 }
 
+// A passkey binds with its WebAuthn id, AAGUID and backup flags, which the snapshot keeps
+// by id; a key or an id seen before is refused, revoked or not, and a device key carries none
+// of them.
+func TestPasskeyBinding(t *testing.T) {
+	f, _, _ := admitted(t)
+	key := append([]byte{KeyEd25519}, make([]byte, 32)...)
+	other := append([]byte{KeyEd25519}, bytes.Repeat([]byte{7}, 32)...)
+	id, aaguid := []byte("raw-id"), bytes.Repeat([]byte{0xaa}, 16)
+	for name, d := range map[string]Draft{
+		"a device key with an AAGUID": {F: [][]byte{[]byte("p1"), key, nil, aaguid}},
+		"a device key with flags":     {Arg: PasskeyBackedUp, F: [][]byte{[]byte("p1"), key, nil, nil}},
+		"a short AAGUID":              {F: [][]byte{[]byte("p1"), key, id, aaguid[:15]}},
+		"an unknown flag":             {Arg: 0x01, F: [][]byte{[]byte("p1"), key, id, aaguid}},
+	} {
+		d.Kind = KindCredential
+		if _, err := f.log.Add(f.admin, d); err == nil {
+			t.Errorf("%s was bound", name)
+		}
+	}
+	cred := f.add(t, f.admin, Draft{Kind: KindCredential, Arg: PasskeyBackupEligible | PasskeyBackedUp, F: [][]byte{[]byte("p1"), key, id, aaguid}})
+	s := f.log.Snapshot()
+	if p, ok := s.Passkey(id); !ok || p.Key != string(key) || p.AAGUID != [16]byte(aaguid) || p.Flags != PasskeyBackupEligible|PasskeyBackedUp {
+		t.Fatalf("passkey = %+v, %v", p, ok)
+	}
+	if g, ok := s.Credential(key); !ok || g.Person != "p1" {
+		t.Fatalf("the passkey's grant = %+v, %v", g, ok)
+	}
+	if n := testing.AllocsPerRun(1000, func() { _, _ = s.Passkey(id) }); n != 0 {
+		t.Fatalf("Passkey allocates %v", n)
+	}
+	for name, d := range map[string]Draft{
+		"a bound passkey id": {F: [][]byte{[]byte("p1"), other, id, aaguid}},
+		"a bound key":        {F: [][]byte{[]byte("p1"), key, []byte("new-id"), aaguid}},
+	} {
+		d.Kind = KindCredential
+		if _, err := f.log.Add(f.admin, d); err == nil {
+			t.Errorf("%s was bound again", name)
+		}
+	}
+	f.add(t, f.admin, Draft{Kind: KindRevokeCredential, F: [][]byte{key, hashOf(cred)}})
+	s = f.log.Snapshot()
+	if _, ok := s.Credential(key); ok {
+		t.Fatal("a revoked passkey counts")
+	}
+	if _, ok := s.Passkey(id); !ok {
+		t.Fatal("a revoked passkey's id is forgotten, so it could be bound again")
+	}
+	if _, err := f.log.Add(f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte("p1"), other, id, aaguid}}); err == nil {
+		t.Error("a revoked passkey id was bound again")
+	}
+}
+
 // A grant names a resource glob: "" is network-wide, any other holds only for the resources
 // it matches, and an ungrant takes back only the grant it names.
 func TestScopedGrant(t *testing.T) {
 	f, _, _ := admitted(t)
 	key, _ := KeyV2(f.admin)
-	f.add(t, f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte("p1"), key}})
+	f.add(t, f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte("p1"), key, nil, nil}})
 	scoped := f.add(t, f.admin, Draft{Kind: KindGrant, Arg: uint64(roleAdmin), F: [][]byte{[]byte("p1"), []byte("acme/*")}})
 	s := f.log.Snapshot()
 	g, ok := s.Credential(key)
@@ -131,7 +183,7 @@ func TestRevokePersonEndsNodes(t *testing.T) {
 	f, id, _ := admitted(t)
 	_, gpub := p2ptest.Guardians(1)
 	cred := append([]byte{KeyEd25519}, gpub...)
-	f.add(t, f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte("p1"), cred}})
+	f.add(t, f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte("p1"), cred, nil, nil}})
 	p := f.log.raws[2] // the person entry
 	f.add(t, f.admin, Draft{Kind: KindRevokePerson, F: [][]byte{[]byte("p1"), hashOf(p)}})
 	if f.log.Authorize(id, "read") || f.log.Snapshot().AuthorizeCredential(cred, "read") {
@@ -510,7 +562,7 @@ func TestInviteJoin(t *testing.T) {
 	}
 	key, _ := KeyV2(f.admin)
 	join := func(h []byte, who string, cred []byte, at uint64) error {
-		_, err := f.log.Add(f.admin, Draft{Kind: KindJoin, Time: at, F: [][]byte{h, []byte(who), cred}})
+		_, err := f.log.Add(f.admin, Draft{Kind: KindJoin, Time: at, F: [][]byte{h, []byte(who), cred, nil, nil}})
 		return err
 	}
 	other := sha256.Sum256([]byte("another token"))
@@ -584,12 +636,12 @@ func TestRevokeInvite(t *testing.T) {
 		t.Error("an invite was revoked twice")
 	}
 	key, _ := KeyV2(f.admin)
-	if _, err := f.log.Add(f.admin, Draft{Kind: KindJoin, F: [][]byte{h[:], []byte("p2"), key}}); err == nil {
+	if _, err := f.log.Add(f.admin, Draft{Kind: KindJoin, F: [][]byte{h[:], []byte("p2"), key, nil, nil}}); err == nil {
 		t.Error("a revoked invite admitted")
 	}
 	h2 := sha256.Sum256([]byte("a used token"))
 	f.add(t, f.admin, Draft{Kind: KindInvite, Arg: uint64(roleRead), Expires: now + 60, F: [][]byte{h2[:], []byte("p1")}})
-	f.add(t, f.admin, Draft{Kind: KindJoin, F: [][]byte{h2[:], []byte("p2"), key}})
+	f.add(t, f.admin, Draft{Kind: KindJoin, F: [][]byte{h2[:], []byte("p2"), key, nil, nil}})
 	if revoke(h2[:]) == nil {
 		t.Error("a used invite was revoked")
 	}
@@ -632,7 +684,7 @@ func TestActorAndNote(t *testing.T) {
 func TestCredentials(t *testing.T) {
 	f, _, _ := admitted(t)
 	key, _ := KeyV2(f.admin)
-	cred := f.add(t, f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte("p1"), key}})
+	cred := f.add(t, f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte("p1"), key, nil, nil}})
 	count := func() (n int) {
 		for k, g := range f.log.Snapshot().Credentials() {
 			if k != string(key) || g.Person != "p1" {
