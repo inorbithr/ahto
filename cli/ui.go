@@ -132,7 +132,7 @@ func postProto(ctx context.Context, url string, in, out proto.Message) error {
 	if err != nil {
 		return fmt.Errorf("ui: is `ahto serve` running? %w", err)
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	b, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if err != nil {
 		return err

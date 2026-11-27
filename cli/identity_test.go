@@ -124,7 +124,7 @@ func seed(t *testing.T, m *member, person string, key []byte) (admin crypto.Sign
 }
 
 // remote is one request from another machine, carrying the session cookie if any.
-func remote(t *testing.T, h http.Handler, method, path, body, cookie string) *http.Response {
+func remote(t *testing.T, h http.Handler, method, path, body, cookie string) reply {
 	t.Helper()
 	req := httptest.NewRequestWithContext(t.Context(), method, "http://ahto.example"+path, strings.NewReader(body))
 	req.Header.Set("Origin", remoteOrigin)
@@ -134,28 +134,38 @@ func remote(t *testing.T, h http.Handler, method, path, body, cookie string) *ht
 	}
 	rec := httptest.NewRecorder() // RemoteAddr stays httptest's 192.0.2.1: not loopback
 	h.ServeHTTP(rec, req)
-	return rec.Result()
+	res := rec.Result()
+	defer func() { _ = res.Body.Close() }()
+	return read(path, res)
 }
 
-// sessionCookie is the session secret a reply sets, "" for none.
-func sessionCookie(res *http.Response) string {
+// reply is what a test request got back, read whole so no body stays open.
+type reply struct {
+	path   string
+	code   int
+	body   []byte
+	cookie string // the session secret it set, "" for none
+}
+
+func read(path string, res *http.Response) reply {
+	var b bytes.Buffer
+	_, _ = b.ReadFrom(res.Body)
+	r := reply{path: path, code: res.StatusCode, body: b.Bytes()}
 	for _, c := range res.Cookies() {
 		if c.Name == protocol.SessionCookie {
-			return c.Value
+			r.cookie = c.Value
 		}
 	}
-	return ""
+	return r
 }
 
 // decode reads a 200 reply into out.
-func decode(t *testing.T, res *http.Response, out proto.Message) {
+func decode(t *testing.T, r reply, out proto.Message) {
 	t.Helper()
-	var b bytes.Buffer
-	_, _ = b.ReadFrom(res.Body)
-	if res.StatusCode != http.StatusOK {
-		t.Fatalf("%s: %d: %s", res.Request.URL.Path, res.StatusCode, b.String())
+	if r.code != http.StatusOK {
+		t.Fatalf("%s: %d: %s", r.path, r.code, r.body)
 	}
-	if err := protojson.Unmarshal(b.Bytes(), out); err != nil {
+	if err := protojson.Unmarshal(r.body, out); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -167,7 +177,7 @@ func TestServeSignIn(t *testing.T) {
 	serveIdentity(t, true, func(_ context.Context, m *member, h http.Handler) {
 		info := func(cookie string) int {
 			t.Helper()
-			return remote(t, h, http.MethodGet, "/v1/base/info", "", cookie).StatusCode
+			return remote(t, h, http.MethodGet, "/v1/base/info", "", cookie).code
 		}
 		// No identity yet: the network has no genesis, and the gateway answers nobody.
 		if code := info(""); code == http.StatusOK {
@@ -197,7 +207,7 @@ func TestServeSignIn(t *testing.T) {
 		})
 		res := remote(t, h, http.MethodPost, "/v1/identity/signin", string(body), "")
 		decode(t, res, &identityv1.VerifySignInResponse{})
-		secret := sessionCookie(res)
+		secret := res.cookie
 		var got identityv1.GetSessionResponse
 		decode(t, remote(t, h, http.MethodGet, "/v1/identity/session", "", secret), &got)
 		if got.GetPerson().GetId() != "p1" {
@@ -222,7 +232,7 @@ func TestUICode(t *testing.T) {
 		seed(t, m, "owner", m.owner)
 		srv := httptest.NewServer(h) // a real loopback socket: the guard lets it in
 		defer srv.Close()
-		local := func(method, path, body, cookie string) *http.Response {
+		local := func(method, path, body, cookie string) reply {
 			t.Helper()
 			req, _ := http.NewRequestWithContext(ctx, method, srv.URL+path, strings.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
@@ -233,8 +243,8 @@ func TestUICode(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = res.Body.Close() })
-			return res
+			defer func() { _ = res.Body.Close() }()
+			return read(path, res)
 		}
 
 		got, err := mintCode(ctx, srv.URL)
@@ -245,12 +255,12 @@ func TestUICode(t *testing.T) {
 		res := local(http.MethodPost, "/v1/identity/signin", string(redeem), "")
 		decode(t, res, &identityv1.VerifySignInResponse{})
 		var me identityv1.GetSessionResponse
-		decode(t, local(http.MethodGet, "/v1/identity/session", "", sessionCookie(res)), &me)
+		decode(t, local(http.MethodGet, "/v1/identity/session", "", res.cookie), &me)
 		if me.GetPerson().GetId() != "owner" || me.GetSession().GetCredentialId() != hex.EncodeToString(m.owner) {
 			t.Fatalf("the code signed in %v", &me)
 		}
-		if res := local(http.MethodPost, "/v1/identity/signin", string(redeem), ""); res.StatusCode != http.StatusUnauthorized {
-			t.Errorf("the code a second time: %d", res.StatusCode)
+		if res := local(http.MethodPost, "/v1/identity/signin", string(redeem), ""); res.code != http.StatusUnauthorized {
+			t.Errorf("the code a second time: %d", res.code)
 		}
 	})
 	serveIdentity(t, true, func(ctx context.Context, m *member, h http.Handler) {
