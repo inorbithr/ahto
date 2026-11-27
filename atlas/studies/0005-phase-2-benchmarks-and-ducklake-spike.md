@@ -166,7 +166,7 @@ opens the lake).
 
 | Query | Lake | Median | Rows | Reference |
 |---|---|---:|---:|---|
-| commits by author (`query sql`, `author_email = 'rsc@golang.org'`, newest first) | B1 | 0.365 s | 7,580 | |
+| commits by author (`query sql`, `author_email = '<author email>'` for one frequent author, newest first) | B1 | 0.365 s | 7,580 | |
 | `files --at 4f55df07...` | B1 | 16.309 s | 16,513 | `git ls-tree -r`: 0.021 s, 16,513 |
 | `SELECT count(*) FROM files_at('<tree>')` | B1 | 16.088 s | 16,513 | |
 | `SELECT * FROM tree_entries WHERE tree_oid = '<tree>'` | B1 | 0.078 s | | |
@@ -345,7 +345,7 @@ can link here.
 
 ```sh
 S=<scratch>
-git -C ~/development/projects/ahto archive ce50aef | tar -x -C $S/src
+git -C <ahto clone> archive ce50aef | tar -x -C $S/src
 (cd $S/src && GOFLAGS=-mod=readonly go build -o $S/ahto ./entrypoint)
 P=4f55df07b9744679e23218b5b277f6de9cb4bed7
 # B1, then B2 (5 times)
@@ -361,7 +361,7 @@ P=4f55df07b9744679e23218b5b277f6de9cb4bed7
 G=$(ls -d $S/lake-b1/git/*.git)
 git --git-dir=$G cat-file --batch-command --buffer < cmd-pack.txt > /dev/null
 # B6 (AHTO_LOG_LEVEL=error), each 5 times
-$S/ahto --lake $S/lake-b1 query sql "SELECT commit_oid, author_ts, message FROM commits WHERE author_email = 'rsc@golang.org' ORDER BY author_ts DESC"
+$S/ahto --lake $S/lake-b1 query sql "SELECT commit_oid, author_ts, message FROM commits WHERE author_email = '<author email>' ORDER BY author_ts DESC"
 $S/ahto --lake $S/lake-b1 files --at $P
 git --git-dir=$G ls-tree -r $P
 cp -c -R $S/lake-b1 $S/lake-b6 && $S/ahto --lake $S/lake-b6 crawl https://github.com/golang/go

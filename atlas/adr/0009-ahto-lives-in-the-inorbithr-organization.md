@@ -85,7 +85,7 @@ record covers the rest.
   when a new manifest replaces the one a stats read was using (38 times in 3 days before
   this deploy). The failed read is dropped and retried on the next call, so a visitor at most
   sees one answer without the activity figures.
-- ahto.dev needed no change: its source lives in `inorbithr/ahto-site` and it links to no
+- ahto.dev needed no change: its source lives in a separate repository and it links to no
   repository.
 
 ## Consequences

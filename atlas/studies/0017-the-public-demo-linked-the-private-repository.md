@@ -39,7 +39,7 @@ Then I ran the fix in headless Chrome, twice:
   - tsc 0; 259/259 UI tests.
   - Headless Chrome against the demo API (public): no button, no `/base/update` request, and no `0x19` in the page.
   - Against the private stand-in: one update check, and "Up to date".
-  - A clean build of ec2c38a: 61 files, with no `0x19`, `pages.dev` or emails.
+  - A clean build of ec2c38a: 61 files, with no `0x19`, preview links or emails.
   - The live demo after the owner's UI deploy at about 10:00 UTC: the bundle and its 2 chunks are clean.
 
 ## What it means

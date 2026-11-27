@@ -10,7 +10,7 @@ summary: "A cold ahto engine build (17.85 s) already runs at its critical path (
 
 ## Where this comes from
 
-- The ahto R&D session works in a separate local repository, `ahto-prototypes`. Nothing in it is
+- The ahto R&D session works in a separate local repository. Nothing in it is
   imported by ahto or deployed. Its first study was handed to this session on 2026-11-26.
 - This copy keeps the findings, numbers and decisions. Local paths, raw lake query output,
   action graphs and traces stay in the R&D repository. They name local paths and private

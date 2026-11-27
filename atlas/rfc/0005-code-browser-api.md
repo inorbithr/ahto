@@ -1333,10 +1333,9 @@ Not done, on purpose:
 
 ## Query errors that say what and where, and public mode (built 2026-11-24)
 
-Asked (owner, 2026-11-24, relayed by the UI session): "parse error which is obvious but
-why, where? These information needs to be displayed to users lol this is local environment
-design but in config, we should have like public mode where we mask these things if public
-is enabled." The UI session asked for a `public` setting (bool, default false,
+Asked (owner, 2026-11-24, relayed by the UI session): a parse error should say why and
+where, because ahto is designed for a local environment; a public mode in the config should
+mask those details when it is on. The UI session asked for a `public` setting (bool, default false,
 `AHTO_PUBLIC`), DuckDB's own text and a structured position in the REST error body when it
 is off, today's masked wording when it is on, and a way for the UI to read the setting.
 
@@ -1850,8 +1849,8 @@ ahto-ui, 2026-11-25: two bugs in GetUpkeep and a stream for the upkeep board.
   alone. They asked for one stream instead.
 
 While measuring posture at linux `v6.0` for the security board the same day, the gateway
-on the demo was stopped by the kernel's OOM killer (11:27:48 UTC, 10 GB, the unit's
-MemoryMax), with `lake.limits.query_memory` at 4 GB.
+on the demo was stopped by the kernel's OOM killer (11:27:48 UTC, at the service's 10 GB
+memory limit), with `lake.limits.query_memory` at 4 GB.
 
 ### Found
 
@@ -2125,7 +2124,7 @@ WebSocket surface.
 Found (2026-11-26, read-only GETs on the demo, php-src `stats` at a full commit id):
 - 4,453,568 bytes in 1.74 s.
 - `content-type: application/vnd.apache.arrow.stream`, `cache-control: public,
-  max-age=31536000, immutable`, an ETag, `cf-cache-status: DYNAMIC`, and no
+  max-age=31536000, immutable`, an ETag, an edge cache status of `DYNAMIC`, and no
   `content-encoding`. The edge and the reverse proxy compress the JSON routes but not
   this content type, so the Arrow bytes reached the browser raw.
 - The long cache was already there: every Arrow route but `query` carries `immutable`
@@ -2189,14 +2188,14 @@ Demo check (2026-11-26, after deploying 010a913; php-src `stats`, same commit as
   demo never serves zstd. A client that asks only for zstd or identity gets the bytes
   decoded by the edge, with a weak ETag. zstd works where nothing rewrites the header,
   such as a self-hosted gateway or a local run.
-- `cf-cache-status` stays `DYNAMIC`: the edge does not cache `/api`, so every cold load
+- The edge cache status stays `DYNAMIC`: the edge does not cache `/api`, so every cold load
   still waits for the query on the gateway. The time left is the query, not the
   transfer. Caching `/api/arrow/` at the edge (the answers are immutable per commit id)
   is a setting on the edge, not in this repository, and is not done.
 
 ## Update check refused in public mode (built 2026-11-26)
 
-**Asked.** A peer session (ahto-1d, 2026-11-26) saw that "Check for updates" on the public
+**Asked.** A peer session (2026-11-26) saw that "Check for updates" on the public
 demo makes the server call GitHub for anyone who presses it, and the answer only says the
 repository is private. Should `GET /v1/base/update` refuse in public mode?
 

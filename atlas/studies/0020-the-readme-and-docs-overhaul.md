@@ -78,3 +78,54 @@ the full documentation under `docs/`.
 - The web app's docs page order still comes from `REFERENCE` in `docs-data.ts`
   (`gateway`, `adapters`, `development` first). The UI session owns that file; the order
   that reads best for a new user was sent to it.
+
+## Second pass (2026-11-27): the README setup and a sweep of atlas
+
+### Asked
+
+The owner, 2026-11-27: clean the README; `mise install` is now enough to set up; check the
+tagline "Every commit, queryable. On your machine."; make sure a developer can follow and
+read it; then go through every file in atlas, PRDs included, and remove anything that could
+compromise us.
+
+### Found
+
+- The README quick start still listed separate build and install steps, although the
+  `mise install` postinstall hook (`scripts/install.sh`) now builds `dist/ahto` and puts it
+  in `~/.local/bin`. The tagline repeated "on your machine", which the intro already says.
+- All 65 files under `atlas/` were read. Kinds of findings, no values repeated here: the
+  name of a private sibling app (study 0003, also in its file name), a list of that app's
+  private feature names, peer session ids, a CDN provider's header name, a server config
+  path, a unit memory setting, an owner quote with slang, unwrapped long lines, and a
+  spike `package.json` with the npm default licence instead of Apache-2.0.
+- No emails, home paths, people's names, server addresses or hosting provider names were
+  found. IP-like strings are a ClickHouse version and `127.0.0.0`; `pages.dev` appears only
+  inside the public-safety check strings.
+
+### Decided
+
+- Neutralise names rather than delete records: the private app becomes "the starter app",
+  its features are counted, not named. Study 0003 is renamed with `git mv`; nothing linked
+  to the old name.
+- Paraphrase quotes that carry slang, keep their date and who said it.
+- Keep the dated 0x19 mentions from before 2026-11-27 and the safety-check strings
+  (ADR 0007). History is not rewritten.
+- Keep the `remote_id` and `remote_sha` front matter: they are the Decisions sync ids.
+- Left as they are: "SDK ADR 0010" in RFC 0004 (a public pointer), the unnamed Rust
+  codebase in RFC 0002, and the known overlaps between RFC 0010 and study 0008, RFC 0015 and
+  ADR 0008, studies 0008 and 0009. PRD 0002 belongs to the UI session; its findings were
+  sent there.
+
+### Built
+
+- README: tagline "Every commit, queryable.", an intro that says what ahto is in three
+  sentences, the three prerequisites, and one code block that starts with `mise install`.
+  `docs/getting-started.md` says the same.
+- 26 atlas files edited (ADRs, PRD 0003, RFCs, the go-engineer role, spike 0006, studies),
+  study 0003 renamed, the spike licence set to Apache-2.0.
+
+### Proof
+
+- Greps over `atlas/`, `README.md` and `docs/` for emails, home paths, the owner's name,
+  `root@`, provider and CDN names, IP addresses and em dashes: only the allowed hits above.
+- A whole-word grep of study 0003 for the private app's name: none.

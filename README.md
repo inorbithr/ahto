@@ -6,13 +6,13 @@
 
 # ahto
 
-ahto is Git analytics that runs on your machine. Point it at a repository: it keeps the
-whole history on your disk and tells you and your coding agents who changed what, and where
-the risk is.
+**Every commit, queryable.**
 
-**Every commit, queryable. On your machine.**
+ahto is Git analytics that runs on your machine. Point it at a repository and it copies the
+whole history to your disk as tables you can query with SQL. From those tables it tells you
+and your coding agents who changed what, and where the risk is.
 
-`No account` · `No server` · `Nothing uploaded` · `Parquet on your disk` · `DuckDB inside`
+`No account` · `No hosted service` · `Nothing uploaded` · `Parquet on your disk` · `DuckDB inside`
 
 **[Try the live demo](https://demo.ahto.dev)**: Linux, Go, Rust, PHP and Node, 2.19 billion
 rows in 34 tables. More at [ahto.dev](https://ahto.dev).
@@ -28,8 +28,11 @@ Status: a private preview of the CLI. Commands, tables and settings can still ch
 
 ## Quick start
 
-You need Git 2.42.0 or newer, a C compiler and [mise](https://mise.jdx.dev). There is no
-packaged release yet, so build it from a checkout of the source:
+There is no packaged release yet, so you build ahto from source. You need three things:
+
+- Git 2.42.0 or newer
+- a C compiler (ahto uses cgo for DuckDB and the parsers)
+- [mise](https://mise.jdx.dev)
 
 <!-- private:start -->
 ```sh
@@ -37,16 +40,20 @@ git clone https://github.com/inorbithr/ahto && cd ahto
 ```
 <!-- private:end -->
 
+In the checkout, `mise install` is the only setup step. It installs the pinned tools, builds
+ahto and puts it in `~/.local/bin` (it warns you if that directory is not on your `PATH`).
+Then crawl a repository, ask it a question and start the gateway:
+
 ```sh
-mise install                           # the tools, then builds ahto into ~/.local/bin
+mise install
 ahto crawl https://github.com/golang/example
 ahto query sql "select author_name, count(*) as commits
                 from commits group by 1 order by 2 desc limit 10"
-ahto serve                             # the gateway on http://127.0.0.1:8080
+ahto serve      # the gateway and its API on http://127.0.0.1:8080
 ```
 
-[Getting started](docs/getting-started.md) walks through it, with the web app and how to
-give a coding agent the lake.
+[Getting started](docs/getting-started.md) walks through each step, opens the web app and
+shows how to let a coding agent query the lake (the tables ahto keeps on your disk).
 
 ## What you get
 

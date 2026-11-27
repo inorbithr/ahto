@@ -8,7 +8,8 @@
   },
   "keywords": [],
   "author": "",
-  "license": "ISC",
+  "license": "Apache-2.0",
+  "private": true,
   "type": "commonjs",
   "dependencies": {
     "apache-arrow": "21.2.0",

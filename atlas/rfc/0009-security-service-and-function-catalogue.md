@@ -641,5 +641,5 @@ next to a built-in, turns public mode on and checks that the built-in answers it
 the wasm Call is `PERMISSION_DENIED`, then that the wasm Call runs with public mode off. It
 failed before the change (the wasm Call answered).
 
-Deploy: the demo's `/etc/ahto/ahto.yaml` still holds `function.Call` until
+Deploy: the demo's config file still holds `function.Call` until
 `scripts/demo-server.sh` runs again or the line is removed there, and the new binary is in.

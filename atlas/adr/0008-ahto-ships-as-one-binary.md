@@ -14,7 +14,6 @@ Owner, 2026-11-26, on the README quick start (`mise install && mise run build`, 
 `dist/ahto` and `dist/ahto-engine`): merge the engine into one binary if possible, and make
 `mise install` all that is needed.
 
-
 Owner, 2026-11-26, the same day: `mise install` should also install ahto on the system, so
 `ahto` runs from any directory.
 
@@ -52,7 +51,7 @@ Owner, 2026-11-26, the same day: `mise install` should also install ahto on the 
 3. **`mise install` builds ahto.** `mise.toml` has `[hooks] postinstall` that runs
    `scripts/build.sh` unless `CI` is set. GitHub Actions sets `CI`; the CI image sets it
    on its `mise install`, which runs before the source is copied in.
-   Since the same day the hook runs `scripts/install.sh` instead, see 5.
+   From the same day, the hook runs `scripts/install.sh` instead (see point 5).
 4. **Deploy builds through `scripts/build.sh`** with `AHTO_VERSION` (the server copy has no
    `.git`), installs `dist/ahto` and removes the old `ahto-engine`. This removes the
    duplicate `go build` lines RFC 0015 listed.
@@ -63,15 +62,15 @@ Owner, 2026-11-26, the same day: `mise install` should also install ahto on the 
    binary. It never uses sudo: a directory it cannot write is an error that names
    `AHTO_BIN_DIR`, and a directory not on `PATH` gets a note. `mise run install:global`
    runs the same script after a change; `mise run build` still only writes `dist/ahto`.
-   The server keeps its own install step in `scripts/deploy.sh` (root, `/usr/local/bin`).
+   The server keeps its own system-wide install step in `scripts/deploy.sh`.
 
 ## Cost
 
 - A cached `files` listing takes about 40 ms instead of about 11 ms: the binary now loads
   DuckDB's code and runs every package's init before the cache answers. It still skips
   opening the lake, which is the larger part of a full listing.
-- A C compiler is still needed (cgo for DuckDB and the tree-sitter grammars). `mise
-  install` cannot install Xcode's command line tools or gcc.
+- A C compiler is still needed (cgo for DuckDB and the tree-sitter grammars).
+  `mise install` cannot install Xcode's command line tools or gcc.
 
 ## Proof (2026-11-26)
 

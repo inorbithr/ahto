@@ -1,33 +1,33 @@
 ---
 kind: study
 number: 3
-title: ahto UI boilerplate from eye
+title: ahto UI boilerplate from the starter app
 status: done
 date: 2026-11-23
 public: false
-summary: "ahto now has a UI in ui/app that copies eye's shell (Frame, sidebar with reorder and undo, Simple and Developer modes) with placeholder pages, started with `mise run ui:dev` or `mise run dev:all` and proxied to the gateway through /api; on 2026-11-23 it gained eye's Settings layout over the gateway's live and default settings and an About page fed by an extended GetInfo."
+summary: "ahto now has a UI in ui/app that copies the starter app's shell (Frame, sidebar with reorder and undo, Simple and Developer modes) with placeholder pages, started with `mise run ui:dev` or `mise run dev:all` and proxied to the gateway through /api; on 2026-11-23 it gained the starter app's Settings layout over the gateway's live and default settings and an About page fed by an extended GetInfo."
 ---
 
 ## The question
 
-The owner, 2026-11-23: "deeply research eye's ui and layout. We need to clone it and create clean boilerplate
-that we can start via mise and stuff, we need to add it." eye is a sibling checkout.
+The owner, 2026-11-23: research the starter app's UI and layout in depth, then clone it into a
+clean boilerplate that starts through mise. The starter app is a private sibling checkout.
 
-So: what is eye's UI shell, which parts of it are the shell and which are eye's own pages, and what is the
+So: what is the starter app's UI shell, which parts of it are the shell and which are the starter app's own pages, and what is the
 smallest faithful copy that runs in ahto through mise and talks to the gateway?
 
 ## What we believed
 
-That eye's shell is mostly `@inorbithr/ui` (the sdk's Frame) with a little glue, and that the copy would be
-a few files. It is more than that: the sidebar rows, the reorderable nav and Developer mode live in eye, not
+That the starter app's shell is mostly `@inorbithr/ui` (the sdk's Frame) with a little glue, and that the copy would be
+a few files. It is more than that: the sidebar rows, the reorderable nav and Developer mode live in the starter app, not
 in the sdk, so they had to be copied as files.
 
 ## Method
 
-Read eye's `ui/app` on 2026-11-23 (in slices; `src/app.tsx` is 968 lines):
+Read the starter app's `ui/app` on 2026-11-23 (in slices; `src/app.tsx` is 968 lines):
 
 - `ui/app/package.json`, `pnpm-workspace.yaml`, `tsconfig.json`, `vite.config.ts`, `index.html`: the
-  toolchain and the `@inorbithr/ui` pin, `github:inorbithr/sdk#92464e85&path:/ui`, resolved in eye's
+  toolchain and the `@inorbithr/ui` pin, `github:inorbithr/sdk#92464e85&path:/ui`, resolved in the starter app's
   `pnpm-lock.yaml` to commit `92464e851c0b1b139db2ab382ca242e53222b982`.
 - `src/main.tsx`: StrictMode, `NotificationsProvider` around `App`, the sdk's `ContextMenuHost`, the dark
   class following `prefers-color-scheme`.
@@ -41,7 +41,7 @@ Read eye's `ui/app` on 2026-11-23 (in slices; `src/app.tsx` is 968 lines):
 - `src/devmode.ts` (from the Mac app's devmode.ts), `src/parts.tsx`, `src/pages.tsx` (ActionsSlot,
   useActions, useNow), `src/notifications.tsx` (one list, `count(page)`, NotifyBell), `src/format.ts`,
   `src/grid.ts` (`writeSafe`, `Store`), `src/local.ts`, `src/styles.css`.
-- The sdk frame imports eye uses: `@inorbithr/ui/frame/frame`, `/frame/sidebar-frame`, `/frame/cn`,
+- The sdk frame imports the starter app uses: `@inorbithr/ui/frame/frame`, `/frame/sidebar-frame`, `/frame/cn`,
   `/frame/context-menu`, `/frame/context-menu-core`, `/frame/tokens.css`.
 
 Checked the gateway on 2026-11-23: it has no `/api` prefix (REST owns `/`), it accepts only a loopback
@@ -55,17 +55,17 @@ the pinned `@inorbithr/ui`. `gh repo view 0x19/ahto` says PRIVATE, although the 
 
 Into `ui/app/`, each file's header says where it came from:
 
-| ahto file | from eye | changes |
+| ahto file | from the starter app | changes |
 |---|---|---|
 | `package.json`, `pnpm-workspace.yaml`, `tsconfig.json`, `index.html` | same files | name `ahto-ui`, title `ahto`, tsconfig includes `test` and node types |
 | `vite.config.ts` | same file | port 8081, strictPort, `/api` proxied to 127.0.0.1:8080 with the prefix removed, `changeOrigin` on |
-| `pnpm-lock.yaml` | eye's lockfile, then pruned by `pnpm install` | pnpm cannot resolve the short commit `92464e85` from a fresh tree; eye's lockfile holds the full one |
-| `src/sidebar.tsx` | `src/sidebar.tsx` | eye's mark replaced by `AhtoMark` |
+| `pnpm-lock.yaml` | the starter app's lockfile, then pruned by `pnpm install` | pnpm cannot resolve the short commit `92464e85` from a fresh tree; the starter app's lockfile holds the full one |
+| `src/sidebar.tsx` | `src/sidebar.tsx` | the starter app's mark replaced by `AhtoMark` |
 | `src/nav.tsx` | `src/nav.tsx` | none |
 | `src/nav-layout.ts`, `test/nav-layout.test.ts` | same files | sections Pinned, Gateway, Examples, More; key `ahto.nav.v1`; test page ids renamed |
 | `src/devmode.ts` | `src/devmode.ts` | key `ahto.devmode` |
 | `src/local.ts` | `src/local.ts` and `writeSafe`/`Store` from `src/grid.ts` | the storage helpers in one file |
-| `src/styles.css` | `src/styles.css` | kept the base layer, orbit-spin, step-in, reduced motion and the `.iohr-ctx` menu; dropped eye's mesh, eye-in, eye-orbit and card-in |
+| `src/styles.css` | `src/styles.css` | kept the base layer, orbit-spin, step-in, reduced motion and the `.iohr-ctx` menu; dropped the starter app's mesh, its two named animations and card-in |
 | `src/parts.tsx` | `src/parts.tsx` | EYEBROW, headerButton, Pill, Switch, Note, PageHead, Card, PageBoundary; PageBoundary uses a plain button |
 | `src/pages.tsx` | `src/pages.tsx` | only ActionsSlot, useActions, useNow |
 | `src/notifications.tsx` | `src/notifications.tsx` | the one source is the gateway (`gatewayNeeds`), polled every 10 s |
@@ -77,11 +77,11 @@ Into `ui/app/`, each file's header says where it came from:
 New for ahto: `src/brand.tsx` and `public/favicon.svg` (an "A" with the amber dot), `src/views/*.tsx`,
 `test/format.test.ts`, `.gitignore` (node_modules, dist, tsbuildinfo).
 
-`src/app.tsx` keeps eye's routing, PAGES with fit, NAV, Simple mode (segmented top bar with the amber
+`src/app.tsx` keeps the starter app's routing, PAGES with fit, NAV, Simple mode (segmented top bar with the amber
 hairline, status pill, bell, Help, Developer pill, the "is a Developer page" line) and Developer mode
 (Frame with ContextCard, Filter with ⌘K, sections with drop zones, the undo note, Settings and Help in the
 footer, a StatusSwitch and a UserCard). The status pill and the StatusSwitch show the gateway instead of
-eye's live stream and InOrbit.
+the starter app's live stream and InOrbit.
 
 Pages, all placeholders: Home (health, version, environment and the backends through `/api`; when the
 gateway does not answer it says "The gateway is unreachable ... Is `mise run dev` running?"), Services (the
@@ -90,10 +90,9 @@ backends table, so the Gateway section is not empty), Self, Wide and Full (one p
 
 ### What was left out, and why
 
-eye's own pages and everything they need: Discover, Scouts, You, crawlers, sources, runs, workers, schemas,
-steer, agents, roles, connections, skills, Welcome and setup, the InOrbit banner and sign-in, the live
-stream (`useLive`), Discover's folded addresses, `UNDER`, eye's brand file and its mesh animations. They
-are eye's product, not the shell. The bell sits only in Simple mode, as in eye.
+The starter app's own pages (13 of them) and everything they need: its welcome and setup, the InOrbit
+banner and sign-in, the live stream (`useLive`), its brand file and its mesh animations. They
+are the starter app's product, not the shell. The bell sits only in Simple mode, as in the starter app.
 
 ### Versions and ports
 
@@ -134,15 +133,15 @@ No browser check was made.
 ahto has a UI to build pages on: add a view in `src/views/`, a row in `PAGES`, and its id in `NAV` (or
 `SIMPLE`).
 
-Duplicates found (not fixed; eye was not edited):
+Duplicates found (not fixed; the starter app was not edited):
 
 - The sidebar (`sidebar.tsx`, `nav.tsx`, `nav-layout.ts`, `devmode.ts`) now exists three times: the Mac
-  app, eye and ahto. The sdk's frame has no sidebar rows. It is the next candidate to move into
+  app, the starter app and ahto. The sdk's frame has no sidebar rows. It is the next candidate to move into
   `@inorbithr/ui`.
-- `.iohr-ctx` menu CSS is copied from the Mac's index.css into eye and now ahto, because the sdk's menu
+- `.iohr-ctx` menu CSS is copied from the Mac's index.css into the starter app and now ahto, because the sdk's menu
   leaves its surface to the app.
-- `writeSafe` and `localStore` exist only in eye (in two files there); ahto keeps them in one.
-- `PageBoundary`, `Switch` and `call`/`useLoad` exist only in eye; ahto carries cut-down copies.
+- `writeSafe` and `localStore` exist only in the starter app (in two files there); ahto keeps them in one.
+- `PageBoundary`, `Switch` and `call`/`useLoad` exist only in the starter app; ahto carries cut-down copies.
 
 Not done:
 
@@ -153,23 +152,23 @@ Not done:
 - No browser or screenshot check, and no CI job for the UI.
 - mise.toml's UI hunks are not committed: the file holds another session's uncommitted changes.
 
-## Second ask, 2026-11-23: Settings laid out as in eye, and an About page
+## Second ask, 2026-11-23: Settings laid out as in the starter app, and an About page
 
-The owner, 2026-11-23: "settings are not quite nicely ported as they are on the eye the layout itself
-please do it you can add about page too that shows information about the system".
+The owner, 2026-11-23: the settings were not ported with the starter app's layout; port the
+layout itself, and add an About page that shows information about the system.
 
 ### What was ported
 
-`ui/app/src/views/settings.tsx` now follows eye's `ui/app/src/views/settings.tsx` (read 2026-11-23) with
+`ui/app/src/views/settings.tsx` now follows the starter app's `ui/app/src/views/settings.tsx` (read 2026-11-23) with
 its class strings kept: the command-bar search (`/` focuses it), the Needs attention strip at the top
-(eye's `needs-you.tsx`, cut down, in `ui/app/src/needs-you.tsx`), the panes on the left (one scrolling
+(the starter app's `needs-you.tsx`, cut down, in `ui/app/src/needs-you.tsx`), the panes on the left (one scrolling
 row on a phone), each setting as a row of label, help and control, an Info panel per setting (key,
 default, choices, who uses it, whether the value is live, and how to change it), glass panels, the
 amber dot on a pane and value that differ from the default, the file view, and the route
 `#/settings?pane=<id>`. Panes: General, Gateway, Backends, Interface, Developer and About.
 
-Left out, because ahto has nothing behind them: eye's SetupLive, InOrbitLive, your reports, learning,
-phone asks, crawl and scouts rows.
+Left out, because ahto has nothing behind them: the starter app's own seven settings rows (its setup,
+its InOrbit link and its product features).
 
 The setting rows, search, file view and log defaults are plain data in `ui/app/src/settings-data.ts`,
 tested by `ui/app/test/settings.test.ts`.
@@ -186,7 +185,7 @@ tested by `ui/app/test/settings.test.ts`.
 - Every row is read-only. The Info panel says how to change it: the key in the config YAML or its
   `AHTO_*` variable, then restart the gateway. No write API was invented.
 - The file view prints the rows as ahto's YAML (`ahto config` prints the same keys), with defaults
-  marked `# default`. eye's file view is TOML because eye's config is; ahto's is YAML.
+  marked `# default`. The starter app's file view is TOML because the starter app's config is; ahto's is YAML.
 - Interface keeps the Developer mode switch and a Reset layout for the sidebar's local keys.
 - A Needs attention item appears when the gateway allows remote callers without TLS.
 
@@ -228,11 +227,11 @@ start time, listen settings and the surface list (`surfaceList` in `src/protocol
 - `cli/version.go` and `GetInfo` in `src/base/base.go` both read `debug.ReadBuildInfo` and
   `runtime.Version`/`GOOS`/`GOARCH` (for different keys: CGO_ENABLED there, vcs.* here). Not folded:
   `cli/version.go` is another session's fresh work.
-- The bell's `Need` type now has eye's shape (level, impact, act), so one list feeds the bell and the
+- The bell's `Need` type now has the starter app's shape (level, impact, act), so one list feeds the bell and the
   strip instead of two.
 - The glass panel class, the field class, the status dot and the facts list now live once in
   `ui/app/src/parts.tsx`; the old Settings placeholder was replaced, not kept beside the new page.
-- eye's `Button` is not in ahto: the file view uses ahto's `outlineButton` and the strip's action a local
+- The starter app's `Button` is not in ahto: the file view uses ahto's `outlineButton` and the strip's action a local
   primary class.
 
 ### Not done

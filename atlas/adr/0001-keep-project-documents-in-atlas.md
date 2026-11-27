@@ -28,5 +28,5 @@ Every PRD, RFC, ADR and study of ahto is a Markdown file under `atlas/`, with fr
 
 ## Status log
 
-- 2026-11-22: project made from the `blank` template, go by `iohr project init`.
+- 2026-11-22: project made from the `blank` template by `iohr project init`.
 - 2026-11-26: accepted; the stub text replaced.

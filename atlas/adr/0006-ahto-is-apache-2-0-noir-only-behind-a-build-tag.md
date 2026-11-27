@@ -83,7 +83,7 @@ summary: "ahto is licensed Apache-2.0 so companies can adopt it, and the GPL-3.0
 
 ## Consequences
 
-- The ahto.dev demo and the brew binary stop showing Noir symbols. The production lake keeps
+- The public demo (demo.ahto.dev) and the brew binary stop showing Noir symbols. The production lake keeps
   the Noir rows it already has until the next reparse.
 - A person who wants Noir builds ahto from source with `-tags noir`. That binary is a GPL-3.0
   work, and `NOTICE` says so.

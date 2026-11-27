@@ -240,7 +240,7 @@ a secret source, hot reload, any real service.
 
 ## Status log
 
-- 2026-11-22: project made from the `blank` template, go by `iohr project init`.
+- 2026-11-22: project made from the Go `blank` template by `iohr project init`.
 - 2026-11-22: stub replaced with the layout of config, logger and command line; built.
 - 2026-11-23: YAML files, generic `Load[T]`, directory layers and service extension; built.
 - 2026-11-23: `mise.toml` with pinned tools and tasks; command moved to `entrypoint/`; built.

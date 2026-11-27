@@ -3359,5 +3359,4 @@ Proof:
   - a stream idle for 1.5 s fails with `context.DeadlineExceeded` and "within 1s".
 - `go test -race -count=1 -shuffle=on ./src/git/... ./src/parse/... ./src/crawl/... ./src/source/...`
   passes. golangci-lint on `src/git` reports 0 issues.
-- Deployed to the demo server at 490445f on 2026-11-26. The server parse was restarted there
-  (see the handoff for its result).
+- Deployed to the demo server at 490445f on 2026-11-26. The server parse was restarted there.

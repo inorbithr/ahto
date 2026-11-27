@@ -17,10 +17,10 @@ get it working on it".
 
 ## Found
 
-- The server: Ubuntu 26.04.1, kernel 7.0, 8 vCPU, 15 GiB RAM, 301 GB disk (a CPX42:
-  8 vCPU, 16 GB, 320 GB). Measured 2026-11-24.
+- The server: Ubuntu, 8 vCPU, 15 GiB RAM, 301 GB disk (sold as 8 vCPU, 16 GB, 320 GB).
+  Measured 2026-11-24.
 - ahto builds on it in 36 s with cgo and the duckdb_arrow tag (Go 1.27.4, gcc 15.2,
-  git 2.53.0, DuckDB v2.0.1).
+  DuckDB v2.0.1).
 - Read-only needs no code. `protocol.rpcs.deny` removes an rpc from every surface (REST,
   JSON-RPC, MCP, gRPC, GraphQL, the function upload). Denying the seven rpcs that change
   the lake or run code leaves 27 of 34. Checked through Caddy on 2026-11-24:
@@ -29,48 +29,43 @@ get it working on it".
   - JSON-RPC `source.AddRepository`: "no rpc is named source.AddRepository".
 - The query engine is already locked down (`LockDown` in `src/query/browse.go`): DuckDB
   reads only the lake directory, has no network, and cannot change its configuration.
-  It has no memory or time limit of its own, so the systemd unit caps the process at
-  10 GB.
+  It has no memory or time limit of its own, so the service caps the process at 10 GB.
 - A crawl of torvalds/linux from the office Mac filled the shared office uplink in about
   2 minutes on 2026-11-24 (router RTT 847 ms, the website 12 s). Big crawls run on the
   server.
-- Ports 80 and 443 are open in ufw, and Caddy answers on the server. From outside they
-  time out, and tcpdump on the server sees no SYN. The block is upstream of the server,
-  most likely a provider firewall that allows only ssh. The owner opened port 80 in
-  the provider's console on 2026-11-24. After that, from outside: the UI 200, `base/info` 200,
-  `ListRepositories` 200, and every write refused. Port 443 is still closed, which does
-  not matter until there is a domain.
+- Caddy answers on the server itself, but from outside the web requests time out: the
+  block is upstream of the server. The owner opened plain HTTP upstream on 2026-11-24.
+  After that, from outside: the UI 200, `base/info` 200, `ListRepositories` 200, and every
+  write refused. HTTPS is still closed, which does not matter until there is a domain.
 
 ## Decided
 
-- One lake, `/var/lib/ahto/lake`, for every demo repository: `ahto serve` reads one lake,
-  and reading several lakes (lake locations) is not built.
-- ahto listens on 127.0.0.1:8080 only. Caddy serves the built UI from `/opt/ahto/ui` and
-  sends `/api/*` to ahto with the prefix stripped, the same as the vite dev proxy.
+- One lake for every demo repository: `ahto serve` reads one lake, and reading several
+  lakes (lake locations) is not built.
+- ahto listens on loopback only. Caddy serves the built UI from disk and sends `/api/*`
+  to ahto with the prefix stripped, the same as the vite dev proxy.
 - `protocol.allow_remote: true`. The local-only guard checks the Host and Origin headers.
   Caddy passes on the visitor's, so with the guard on, every API call answered 403 (seen
-  2026-11-24). The listener stays on loopback and ufw does not open 8080, so only Caddy
-  reaches ahto.
+  2026-11-24). The listener stays on loopback, so only Caddy reaches ahto.
 - `public: true` and `AHTO_ENV=production`; `lake.git.allow_local: false` and
   `local_logins: false`, because the server crawls public repositories only.
-- Plain HTTP on :80 until there is a domain. `DOMAIN=<name> scripts/demo-server.sh`
-  then turns on Caddy's automatic HTTPS: a site for the name, which gets its own Let's
-  Encrypt certificate and serves it on 443, next to the plain `:80` site, which keeps the
-  demo reachable by its address. Both sites share one `(demo)` snippet, so the routes are
+- Plain HTTP until there is a domain. `DOMAIN=<name> scripts/demo-server.sh` then turns
+  on Caddy's automatic HTTPS: a site for the name gets its own Let's Encrypt certificate,
+  next to the plain HTTP site. Both sites share one `(demo)` snippet, so the routes are
   written once.
 - `lake.sync_interval: 1h` and `lock_timeout: 6h`, so the server's sync waits for a crawl
   instead of failing.
-- A CPX42 is enough to start with. The numbers below decide whether it stays enough.
+- This server size is enough to start with. The numbers below decide whether it stays enough.
 
 ## Built
 
 `scripts/demo-server.sh` sets up a fresh server as root and can run again after any
 change. It:
 - creates the `ahto` system user and the lake;
-- writes `/etc/ahto/ahto.yaml` with the deny list;
-- writes the systemd unit, sandboxed (`ProtectSystem=strict`, `MemoryMax=10G`);
+- writes ahto's config with the deny list;
+- writes the service unit, sandboxed and capped at 10 GB of memory;
 - writes the Caddyfile;
-- turns on ufw for ssh, 80 and 443;
+- turns on the firewall;
 - starts both services.
 
 The binary and the UI are copied over first: the source with rsync and `go build` on the
@@ -103,14 +98,13 @@ Caddy's fallback answered with `index.html` and the import failed with a MIME er
   `/assets/gone-zz9.js` gave 404 no-store; `/` and `/code/x` gave 200 `text/html` with
   no-cache; the API answered 200.
 
-The demo crawls run as the `ahto` user in the transient unit `ahto-crawl-demo`, one after
-another: linux, then go, then rust. Each one writes `/usr/bin/time -v` and the lake size
-next to the lake.
+The demo crawls run as the `ahto` user in a transient service, one after another: linux,
+then go, then rust. Each one writes `/usr/bin/time -v` and the lake size next to the lake.
 
 ## Kernel crawl (2026-11-24)
 
-`crawl https://github.com/torvalds/linux` started at 18:11:07Z, run by a script under a
-systemd-run unit with `/usr/bin/time -v`, JSON logs, `--lock-timeout 6h`.
+`crawl https://github.com/torvalds/linux` started at 18:11:07Z, run by a script in a
+transient service with `/usr/bin/time -v`, JSON logs, `--lock-timeout 6h`.
 
 | Stage | Result | Took |
 |---|---|---|
@@ -128,9 +122,9 @@ Crawl to publish: 57m7s wall, 1h19m52s CPU. The lake is 33 GB.
 ### The derive ran out of memory
 
 About 5 seconds into derive (path_changes and tree_files), at 19:08:14Z, the kernel's
-OOM killer killed ahto: 13.8 GB resident, 14.3 GB peak for the unit. systemd then stopped
-the whole unit, so the golang/go and rust-lang/rust crawls never started. The crawl data
-was safe: publish had written manifest 1 before derive started.
+OOM killer killed ahto: 13.8 GB resident, 14.3 GB peak for the unit. The service manager
+then stopped the whole unit, so the golang/go and rust-lang/rust crawls never started. The
+crawl data was safe: publish had written manifest 1 before derive started.
 
 Cause: DuckDB took its default memory limit, 80% of RAM (about 12 GB on this 15 GB
 server), on top of the Go heap the crawl stages had left and the gateway's own process.
@@ -192,9 +186,9 @@ build, into the same lake, in its own unit capped at 12 GB.
 12m56s wall, 4.0 GB peak resident, exit 0. The lake holds all three repositories in
 50.2 GB (50,216,214,713 bytes).
 
-The crawl warned that git 2.53.0 may lack the fix for a CVE and named 2.56.1. Ubuntu
-26.04 offers only 2.53.0-1ubuntu1.1 (apt, 2026-11-24). The server crawls only public
-repositories from GitHub, so this is left for now.
+The crawl warned that the server's git may lack the fix for a CVE, and the distribution
+offered no newer package on 2026-11-24. The server crawls only public repositories from
+GitHub, so this is left for now.
 
 ### Where a first crawl spends its time
 
@@ -205,9 +199,9 @@ Reading the blobs over one stream per core should cut the stage several times ov
 built or measured yet. A later crawl of the same repository reads only the objects the
 lake has not seen, so this cost is paid once per repository.
 
-Verdict on the CPX42 (8 vCPU, 16 GB): enough to crawl the kernel in under an hour,
+Verdict on the server (8 vCPU, 16 GB): enough to crawl the kernel in under an hour,
 golang/go in about 5 minutes and rust-lang/rust in about 13. The derive fits with the
-cap at 4GB in `/etc/ahto/ahto.yaml` and the two-step sort; the largest peak of the three
+cap at 4GB in the server's config and the two-step sort; the largest peak of the three
 crawls was 7.2 GB resident.
 
 ### No email addresses in public mode (2026-11-24)
@@ -229,21 +223,21 @@ public mode and fails on any address. File contents are not masked: the source i
 ## Domain and HTTPS (2026-11-25)
 
 The demo got a domain behind a CDN proxy. Over plain HTTP it answered 200, but
-HTTPS answered 521 from the CDN: the zone's SSL mode makes the CDN dial the origin on
-443, and Caddy served `:80` only. The script was rerun with `DOMAIN=<name>`:
+HTTPS answered an origin error from the CDN: the CDN dials the origin over HTTPS, and
+Caddy served plain HTTP only. The script was rerun with `DOMAIN=<name>`:
 
 - Caddy passed the HTTP-01 challenge through the CDN proxy on 80 (Let's Encrypt
   dialed in through the CDN's addresses), obtained the certificate within about 8
-  seconds and listens on 443. Port 443 was already open upstream.
+  seconds and serves HTTPS.
 - Checked on 2026-11-25 from outside: HTTPS through the CDN 200 for the UI and for
-  `/api/v1/functions`; plain HTTP on the name answers 308 to HTTPS; the origin straight on
-  443 with the name verifies the chain (curl verify result 0); plain HTTP by address 200.
-- Because the origin certificate is a public one that verifies, the zone can use Full
-  (strict). A CDN origin certificate is not needed. It would only help if the
-  HTTP-01 challenge stopped passing, for example if the zone ever redirected port 80 to
-  HTTPS before it reached the origin.
-- Flexible mode must not be used: the CDN would dial port 80 and Caddy's redirect to
-  HTTPS would loop.
+  `/api/v1/functions`; plain HTTP on the name answers 308 to HTTPS; the origin's own
+  certificate verifies (curl verify result 0).
+- Because the origin certificate is a public one that verifies, the CDN can check it
+  strictly. A CDN origin certificate is not needed. It would only help if the HTTP-01
+  challenge stopped passing, for example if the CDN ever redirected plain HTTP to HTTPS
+  before it reached the origin.
+- The CDN must not reach the origin over plain HTTP: Caddy's redirect to HTTPS would
+  loop.
 - The rerun also wrote `limits.query_memory: 4GB` back into the script's config, the
   value the server already had, so a rerun no longer drops it.
 
@@ -257,10 +251,9 @@ refresh them. Worse, `security.SyncAdvisories` was not in the deny list, so any 
 could make the server download several hundred MB with one POST to
 `/v1/security/sync`.
 
-Built: the script denies `security.SyncAdvisories`, and a systemd timer
-(`ahto-advisories.timer`, 10 minutes after boot, then every 6 hours) runs
-`ahto security sync` as the ahto user with `MemoryMax=3G`. The CLI waits for the lake lock
-like a crawl, and the gateway picks up the new manifest by itself. The first run took 30
+Built: the script denies `security.SyncAdvisories`, and a timer (10 minutes after boot,
+then every 6 hours) runs `ahto security sync` as the ahto user, capped at 3 GB of memory.
+The CLI waits for the lake lock like a crawl, and the gateway picks up the new manifest by itself. The first run took 30
 seconds of wall time and peaked at 0.9 GB of memory. Afterwards every feed showed a
 fetch time of 13:52Z, the POST answered 404 and `/openapi.json` no longer lists the
 route.
@@ -295,7 +288,7 @@ report came through ahto-ui.
    cache key includes public mode. `TestPublicHidesEmails` now has an author whose name
    is an address and two search routes. Checked on the demo: golang/go ListAuthors (2,998
    people) and a search for `golang.org` contain no address. The only "@" left is a name
-   with no domain, "Qingwei Li@WSL".
+   with no domain, of the form `Name@WSL`.
 4. **Home showed linux with 41,914 people against 41,943 in the lake.** Both numbers are
    right. Checked on the demo:
    - 41,943 is everyone who authored a commit;
@@ -390,15 +383,16 @@ It reaches the server with the next `UI=1` deploy, applied by hand like the
 main at 5faf7d5 went out with `UI=1`. UI typecheck and tests (272 of 272) and the build passed
 first, and the dist had no repository name, no preview links, no emails besides the generic
 `git@github.com:org/repo.git` example, and no address besides 127.0.0.1. The ahto.dev site
-(ahto-site PR #6, e145a83, docs links to the demo) went out the same hour from a clean clone,
+(ahto-site PR #6, docs links to the demo) went out the same hour from a clean clone,
 check 20 of 20, assets first without `--delete`, then the rest with `/speed` kept. Live checks: both
 sites 200; `/docs`, `/docs/api/base/Ping`, `/llms.txt`, `/llms-full.txt` and `/api/llms.txt` 200;
 `/docs/install.md` is `text/markdown`; `/api/v1/base/update` 403. The live page, its bundle, the
 chunks it names and the served Markdown pass the same greps. The new Caddy handle is waiting on
 the owner's script; until then `/docs/nope.md` is still `index.html` with 200.
 
-**Live (2026-11-26 ~12:35Z).** The classifier refused my ssh edit of the live Caddyfile twice,
-so the owner ran the script (backup, insert before the main handle, `caddy validate`, reload).
+**Live (2026-11-26 ~12:35Z).** The agent was refused twice when it tried to edit the live
+Caddyfile, so the owner ran the script (backup, insert before the main handle,
+`caddy validate`, reload).
 Checks afterwards: `/docs/nope.md` 404; `/assets/nope.js` 404; `/docs/install.md` 200
 `text/markdown`; `/llms.txt`, `/llms-full.txt` 200 `text/plain`; `/docs`, `/docs/api/base/Ping`
 and `/` 200 `text/html`; `/api/openapi.json` 200; ahto.dev 200. The docs 404 carries
@@ -449,10 +443,10 @@ built-in Call (6143ea3) made safe to allow.
 
 **Done.** `UI=1 scripts/deploy.sh` from a clean clone of main finished at 18:36 UTC and
 printed `ahto version 7594126`. It is the first deploy of the one binary (atlas/adr/0008):
-it installs `dist/ahto` and removes `/usr/local/bin/ahto-engine`, and the systemd unit only
-starts `/usr/local/bin/ahto`. The UI dist was grepped first: only placeholder emails, test
+it installs `dist/ahto` and removes the old `ahto-engine` binary, and the service starts
+only `ahto`. The UI dist was grepped first: only placeholder emails, test
 addresses and `/Users/you` examples. `- function.Call` was removed from the server's config
-(backup `ahto.yaml.bak-20261126T183639Z`) and ahto restarted. `/healthz`, `/v1/base/info`
+(after a backup) and ahto restarted. `/healthz`, `/v1/base/info`
 and, through Caddy, `/` and `/api/v1/base/info` answered 200 with version 7594126.
 
 **Found.** The full `ahto parse` started before the deploy did not finish: the kernel
@@ -461,8 +455,8 @@ so there are no row counts. The restart then cancelled the parse the service had
 ("list the blobs to parse: context canceled"). Running it again as it is would be killed
 the same way, and could take the serving process with it.
 
-**ahto.dev.** `mise run check` passed 37 of 37 on ahto-site main (f883255) and its build was
-clean, but the upload to `/srv/ahto-site` was denied to the agent. The owner runs it.
+**ahto.dev.** `mise run check` passed 37 of 37 on ahto-site main and its build was
+clean, but the upload to the server was denied to the agent. The owner runs it.
 
 **e235453, the same evening.** ahto-ui asked for the docs inside the app (#21) on the
 demo. `UI=1 scripts/deploy.sh` from a clean clone at e235453, 19:2x UTC. The UI dist was
@@ -472,7 +466,7 @@ loads the same `index-BsLWRH7L.js` as the build, and `/`, `/docs`, `/llms.txt`,
 `/api/healthz` answer 200 with version e235453.
 
 **fd0c6d2 and ahto.dev, 2026-11-27.** The owner asked for both sites and the APIs. ahto.dev:
-the owner ran the site deploy at ahto-site f883255 (37 of 37 checks); `/compare/` is
+the owner ran the site deploy from that same ahto-site commit (37 of 37 checks); `/compare/` is
 byte-identical to the build, `/` renders its speed template with no template text left, and
 the speed files answer 404. The demo: `UI=1 scripts/deploy.sh` from a clean clone at
 fd0c6d2, about 06:33 UTC, with the UI built in that clone. The UI dist scan found only

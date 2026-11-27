@@ -11,7 +11,7 @@ summary: "Every list rpc that pages takes page_size and page_token and answers n
 ## Context
 
 The owner asked for "one source of the truth for paging where we can" (relayed by the
-ahto-ui session on 2026-11-25). On that date the gateway had three ways to page:
+UI session on 2026-11-25). On that date the gateway had three ways to page:
 
 - `src/source/posture.go` and `src/source/security.go` (ListDependencies, ListFindings,
   SearchAdvisories): `page_size` and `page_token`, the token an opaque base64 of `o` plus

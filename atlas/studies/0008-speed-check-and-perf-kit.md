@@ -262,7 +262,7 @@ source adds a second repository to the lake, and then `history` asks for `--repo
 |---|---|---|
 | Label | Apple M4 Pro, 48 GB | Cloud server, 8 vCPU, 16 GB |
 | CPUs, memory | 14, 48 GiB | 8 vCPU, 15.2 GiB visible |
-| OS | macOS 27.0.1 | Ubuntu 26.04.1 LTS, Linux 7.0.0-44-generic |
+| OS | macOS 27.0.1 | Ubuntu 26.04 LTS |
 | git | 2.56.1 | 2.53.0 |
 | ahto | `7622239-dirty` | `7622239-dirty` |
 | Started (UTC) | 2026-11-25 20:42:38 | 2026-11-25 20:43:33 |
@@ -317,8 +317,8 @@ about twice as fast.
 - The first crawl is `ahto crawl --commit 4f55df07... --baseline none <source>` on an
   empty lake, timed with `/usr/bin/time -lp` (macOS) or GNU `/usr/bin/time -f '%e %M'`
   (Linux). Peak RSS is that tool's maximum resident set of the crawl process. The front
-  `exec`s the engine, so it is the engine's. git child processes are not added in. The Parquet size is the sum of
-  every `*.parquet` file under the lake.
+  `exec`s the engine, so it is the engine's. git child processes are not added in. The
+  Parquet size is the sum of every `*.parquet` file under the lake.
 - "Crawl again" is the same crawl command, run 5 times on the crawled lake.
 - "Not cached" is `ahto --log-level error files --at <commit>`. Any flag other than
   `--lake`, `--env`, `--repo`, `--at` and `-o` makes the front hand the command to the
