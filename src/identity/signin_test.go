@@ -37,7 +37,7 @@ func code(t *testing.T, err error, want codes.Code) {
 // challenge works once.
 func TestSignIn(t *testing.T) {
 	f := newFixture(t)
-	dev := f.person(t, "p1", roleMember, "")
+	dev := f.person(t, "p1", RoleMember, "")
 	c := ctx(origin, "")
 	ch, err := f.client.CreateSignInChallenge(c, &identityv1.CreateSignInChallengeRequest{})
 	if err != nil {
@@ -70,8 +70,8 @@ func TestSignIn(t *testing.T) {
 // A challenge is bound to its origin, the signer's live credential, and five minutes.
 func TestSignInRefused(t *testing.T) {
 	f := newFixture(t)
-	dev := f.person(t, "p1", roleMember, "")
-	stranger := newFixture(t).person(t, "p9", roleAdmin, "")
+	dev := f.person(t, "p1", RoleMember, "")
+	stranger := newFixture(t).person(t, "p9", RoleAdmin, "")
 	c := ctx(origin, "")
 	ch, err := f.client.CreateSignInChallenge(c, &identityv1.CreateSignInChallengeRequest{})
 	if err != nil {
@@ -109,8 +109,8 @@ func TestSignInRefused(t *testing.T) {
 // key is refused, and the same person keeps the session.
 func TestReauthSamePersonOnly(t *testing.T) {
 	f := newFixture(t)
-	a := f.person(t, "p1", roleMember, "")
-	b := f.person(t, "p2", roleAdmin, "")
+	a := f.person(t, "p1", RoleMember, "")
+	b := f.person(t, "p2", RoleAdmin, "")
 	_, secret, err := f.signIn(ctx(origin, ""), a, origin)
 	if err != nil {
 		t.Fatal(err)

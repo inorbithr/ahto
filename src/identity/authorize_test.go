@@ -1,0 +1,304 @@
+package identity
+
+import (
+	"crypto"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/0x19/ahto/src/p2p"
+	identityv1 "github.com/0x19/ahto/src/pb/ahto/identity/v1"
+	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
+	"github.com/0x19/ahto/src/protocol"
+	"github.com/0x19/ahto/src/protocol/transcode"
+	"github.com/rs/zerolog"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+)
+
+// gateway serves the fixture's identity service behind a gateway that authorizes with it,
+// and returns the gateway and its URL.
+func (f *fixture) gateway(t testing.TB) (*protocol.Gateway, string) {
+	t.Helper()
+	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{
+		Version: "test", Environment: "development", Logger: zerolog.Nop(),
+		Local:     []protocol.Local{{Name: "identity", Desc: &identityv1.IdentityService_ServiceDesc, Impl: f.svc}},
+		Authorize: f.svc.Authorize,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(g.Router())
+	t.Cleanup(func() { srv.Close(); g.Close() })
+	return g, srv.URL
+}
+
+// caller is the Caller the guard makes of a loopback request carrying secret.
+func caller(t testing.TB, secret string) *protocol.Caller {
+	t.Helper()
+	b, err := hex.DecodeString(secret)
+	if err != nil || len(b) != 32 {
+		t.Fatalf("not a session secret: %q", secret)
+	}
+	return &protocol.Caller{Session: sha256.Sum256(b), HasSession: true, Loopback: true}
+}
+
+// session signs dev in and returns its secret.
+func (f *fixture) session(t testing.TB, dev crypto.Signer) string {
+	t.Helper()
+	_, secret, err := f.signIn(ctx(origin, ""), dev, origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return secret
+}
+
+// The rule table of RFC 0014's authorization, one row per rule: who may call what, as
+// whom, and the status of a refusal.
+func TestAuthorize(t *testing.T) {
+	f := newFixture(t)
+	g, _ := f.gateway(t)
+	rpc := func(name string) *transcode.Rpc {
+		r, ok := g.Lookup(name)
+		if !ok {
+			t.Fatalf("no rpc %s", name)
+		}
+		return r
+	}
+	member := f.person(t, "p1", RoleMember, "")
+	admin := f.person(t, "p2", RoleAdmin, "")
+	scoped := f.person(t, "p3", RoleAdmin, "acme/*")
+	none := f.person(t, "p4", 0, "")
+	m, a, sc, n := caller(t, f.session(t, member)), caller(t, f.session(t, admin)), caller(t, f.session(t, scoped)), caller(t, f.session(t, none))
+	theirs := hex.EncodeToString(a.Session[:])
+	mine := hex.EncodeToString(m.Session[:])
+	anon := &protocol.Caller{Loopback: true}
+	remote := &protocol.Caller{Session: m.Session, HasSession: true}
+
+	type row struct {
+		name   string
+		c      *protocol.Caller
+		rpc    string
+		req    proto.Message
+		person string
+		code   codes.Code
+	}
+	check := func(rows []row) {
+		t.Helper()
+		for _, r := range rows {
+			person, err := f.svc.Authorize(r.c, rpc(r.rpc), r.req)
+			if status.Code(err) != r.code || person != r.person {
+				t.Errorf("%s: %q %v; want %q %v", r.name, person, err, r.person, r.code)
+			}
+		}
+	}
+	check([]row{
+		// Without a session: the sign-in methods only.
+		{"anon challenge", anon, "identity.CreateSignInChallenge", nil, "", codes.OK},
+		{"anon verify", anon, "identity.VerifySignIn", nil, "", codes.OK},
+		{"anon accept", anon, "identity.AcceptInvite", nil, "", codes.OK},
+		{"anon read", anon, "base.Ping", nil, "", codes.Unauthenticated},
+		{"anon session", anon, "identity.GetSession", nil, "", codes.Unauthenticated},
+		{"no caller", nil, "identity.VerifySignIn", nil, "", codes.OK},
+		{"unknown secret", caller(t, strings.Repeat("00", 32)), "base.Ping", nil, "", codes.Unauthenticated},
+		// A member: reads, and only its own sessions and credentials.
+		{"member read", m, "base.Ping", nil, "p1", codes.OK},
+		{"member identity read", m, "identity.ListPersons", nil, "p1", codes.OK},
+		{"member own sessions", m, "identity.ListSessions", &identityv1.ListSessionsRequest{PersonId: "p1"}, "p1", codes.OK},
+		{"member other sessions", m, "identity.ListSessions", &identityv1.ListSessionsRequest{PersonId: "p2"}, "", codes.PermissionDenied},
+		{"member other credentials", m, "identity.ListCredentials", &identityv1.ListCredentialsRequest{PersonId: "p2"}, "", codes.PermissionDenied},
+		{"member revoke own", m, "identity.RevokeSession", &identityv1.RevokeSessionRequest{Id: mine}, "p1", codes.OK},
+		{"member revoke other", m, "identity.RevokeSession", &identityv1.RevokeSessionRequest{Id: theirs}, "", codes.PermissionDenied},
+		{"member add credential", m, "identity.AddCredential", &identityv1.AddCredentialRequest{}, "p1", codes.OK},
+		{"member write", m, "identity.AdmitWorkload", &identityv1.AdmitWorkloadRequest{}, "", codes.PermissionDenied},
+		{"member sign out", m, "identity.SignOut", nil, "p1", codes.OK},
+		// An admin calls everything; a grant with no role, only its own session.
+		{"admin write", a, "identity.AdmitWorkload", &identityv1.AdmitWorkloadRequest{}, "p2", codes.OK},
+		{"admin other sessions", a, "identity.ListSessions", &identityv1.ListSessionsRequest{PersonId: "p1"}, "p2", codes.OK},
+		{"no role read", n, "base.Ping", nil, "", codes.PermissionDenied},
+		{"no role session", n, "identity.GetSession", nil, "p4", codes.OK},
+		// A grant on a glob counts for a request whose repo matches it, nowhere else.
+		{"scoped match", sc, "identity.AdmitWorkload", &sourcev1.SyncRepositoryRequest{Repo: "acme/api"}, "p3", codes.OK},
+		{"scoped miss", sc, "identity.AdmitWorkload", &sourcev1.SyncRepositoryRequest{Repo: "other/api"}, "", codes.PermissionDenied},
+		{"scoped no repo", sc, "identity.AdmitWorkload", &identityv1.AdmitWorkloadRequest{}, "", codes.PermissionDenied},
+	})
+
+	// Public mode opens reads to everyone, never IdentityService.
+	f.svc.Public = true
+	check([]row{
+		{"public read", anon, "base.Ping", nil, "", codes.OK},
+		{"public identity read", anon, "identity.ListPersons", nil, "", codes.Unauthenticated},
+		{"public write", anon, "identity.AdmitWorkload", nil, "", codes.Unauthenticated},
+	})
+	f.svc.Public = false
+
+	// A remote call waits for the authority's lease; a loopback one never does.
+	f.svc.lease.(*testLease).serving = false
+	check([]row{
+		{"remote, no lease", remote, "base.Ping", nil, "", codes.Unavailable},
+		{"remote sign-in, no lease", &protocol.Caller{}, "identity.VerifySignIn", nil, "", codes.Unavailable},
+		{"loopback, no lease", m, "base.Ping", nil, "p1", codes.OK},
+	})
+	f.svc.lease.(*testLease).serving = true
+	check([]row{{"remote, lease", remote, "base.Ping", nil, "p1", codes.OK}})
+
+	// A revoked credential ends its session at the next call.
+	_, dev, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _ := p2p.KeyV2(dev)
+	cred, err := f.log.Add(f.admin, p2p.Draft{Kind: p2p.KindCredential, F: [][]byte{[]byte("p1"), key}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := caller(t, f.session(t, dev))
+	check([]row{{"before revoke", r, "base.Ping", nil, "p1", codes.OK}})
+	h := sha256.Sum256(cred)
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindRevokeCredential, F: [][]byte{key, h[:]}})
+	check([]row{{"revoked", r, "base.Ping", nil, "", codes.Unauthenticated}})
+	if (*f.svc.sessions.all.Load())[r.Session] != nil {
+		t.Error("the session of a revoked credential is kept")
+	}
+
+	// An idle session ends.
+	f.clock = f.clock.Add(personalIdle + time.Second)
+	check([]row{{"idle", m, "base.Ping", nil, "", codes.Unauthenticated}})
+
+	// Off, the gateway lets every call through.
+	off, err := New("", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if person, err := off.Authorize(nil, rpc("identity.AdmitWorkload"), nil); person != "" || err != nil {
+		t.Errorf("off: %q %v", person, err)
+	}
+}
+
+// Over the gateway: a browser signs in over REST and gets the session as an HttpOnly
+// cookie, calls with it, and signing out clears it.
+func TestGatewaySession(t *testing.T) {
+	f := newFixture(t)
+	dev := f.person(t, "p1", RoleMember, "")
+	_, url := f.gateway(t)
+	post := func(path, body, cookie string) *http.Response {
+		t.Helper()
+		return send(t, http.MethodPost, url+path, body, url, cookie)
+	}
+
+	res := post("/v1/identity/signin/challenge", "{}", "")
+	var ch identityv1.CreateSignInChallengeResponse
+	readJSON(t, res, &ch)
+	key, _ := p2p.KeyV2(dev)
+	digest := sha256.Sum256(SignText(ch.GetNetworkFingerprint(), ch.GetNonce(), url))
+	sig, err := dev.Sign(rand.Reader, digest[:], crypto.Hash(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := protojson.Marshal(&identityv1.VerifySignInRequest{
+		Nonce: ch.GetNonce(),
+		Proof: &identityv1.VerifySignInRequest_Key{Key: &identityv1.KeySignature{CredentialId: hexKey(key), Signature: sig}},
+	})
+	res = post("/v1/identity/signin", string(body), "")
+	readJSON(t, res, &identityv1.VerifySignInResponse{})
+	ck := cookieOf(res)
+	if ck == nil || len(ck.Value) != 64 || !ck.HttpOnly || ck.SameSite != http.SameSiteStrictMode || ck.Path != "/" || ck.MaxAge <= 0 {
+		t.Fatalf("sign-in cookie: %+v", ck)
+	}
+
+	var got identityv1.GetSessionResponse
+	readJSON(t, send(t, http.MethodGet, url+"/v1/identity/session", "", url, ck.Value), &got)
+	if got.GetPerson().GetId() != "p1" || !got.GetSession().GetCurrent() {
+		t.Fatalf("GetSession: %v", &got)
+	}
+	if res := send(t, http.MethodGet, url+"/v1/base/info", "", url, ""); res.StatusCode != http.StatusUnauthorized {
+		t.Errorf("a read without a session: %d", res.StatusCode)
+	}
+
+	res = post("/v1/identity/signout", "{}", ck.Value)
+	readJSON(t, res, &identityv1.SignOutResponse{})
+	if out := cookieOf(res); out == nil || out.MaxAge >= 0 || out.Value != "" {
+		t.Errorf("sign-out cookie: %+v", out)
+	}
+	if res := send(t, http.MethodGet, url+"/v1/identity/session", "", url, ck.Value); res.StatusCode != http.StatusUnauthorized {
+		t.Errorf("a signed-out session: %d", res.StatusCode)
+	}
+}
+
+func send(t testing.TB, method, url, body, origin, cookie string) *http.Response {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, url, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Origin", origin)
+	if cookie != "" {
+		req.AddCookie(&http.Cookie{Name: protocol.SessionCookie, Value: cookie})
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = res.Body.Close() })
+	return res
+}
+
+func readJSON(t testing.TB, res *http.Response, into proto.Message) {
+	t.Helper()
+	var b strings.Builder
+	if _, err := io.Copy(&b, res.Body); err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("%s: %d %s", res.Request.URL.Path, res.StatusCode, b.String())
+	}
+	if err := protojson.Unmarshal([]byte(b.String()), into); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func cookieOf(res *http.Response) *http.Cookie {
+	for _, c := range res.Cookies() {
+		if c.Name == protocol.SessionCookie {
+			return c
+		}
+	}
+	return nil
+}
+
+// BenchmarkAuthorize is the per-call check of a member's read: session lookup, grant,
+// roles. It must not allocate.
+func BenchmarkAuthorize(b *testing.B) {
+	f := newFixture(b)
+	g, _ := f.gateway(b)
+	rpc, _ := g.Lookup("base.Ping")
+	c := caller(b, f.session(b, f.person(b, "p1", RoleMember, "")))
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := f.svc.Authorize(c, rpc, nil); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// BenchmarkSessionGet is the session lookup alone.
+func BenchmarkSessionGet(b *testing.B) {
+	f := newFixture(b)
+	c := caller(b, f.session(b, f.person(b, "p1", RoleMember, "")))
+	now, idle := f.svc.now(), f.svc.idle()
+	b.ReportAllocs()
+	for b.Loop() {
+		if f.svc.sessions.get(c.Session, now, idle) == nil {
+			b.Fatal("no session")
+		}
+	}
+}

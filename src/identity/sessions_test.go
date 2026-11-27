@@ -16,7 +16,7 @@ import (
 // gone for every later call.
 func TestSessionRPCs(t *testing.T) {
 	f := newFixture(t)
-	dev := f.person(t, "p1", roleMember, "")
+	dev := f.person(t, "p1", RoleMember, "")
 	var ids []string
 	for range 3 {
 		_, secret, err := f.signIn(ctx(origin, ""), dev, origin)

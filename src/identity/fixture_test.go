@@ -23,11 +23,6 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 )
 
-const (
-	roleAdmin  p2p.RoleSet = 1
-	roleMember p2p.RoleSet = 2
-)
-
 // fixture is a network log with an admin key, the identity service over it, and a gRPC
 // client reaching that service the way the gateway does.
 type fixture struct {
