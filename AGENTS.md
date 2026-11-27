@@ -1,5 +1,33 @@
 # Agent instructions
 
+## ahto in this repository
+
+- ahto is a Go gateway (`src/`, `cli/`) and a web UI (`ui/app`) over a lake of git
+  repositories. Read `README.md` first, then `docs/gateway.md` for the MCP server and
+  `atlas/` for the PRDs, RFCs and ADRs behind the code.
+- **Use ahto's own MCP server on this repository.** `.mcp.json` names it at
+  `http://127.0.0.1:8080/mcp`. Set `AHTO_MCP_URL` to use another address. Start the
+  gateway with `mise run dev:all` (`mise run dev:all -- --listen 127.0.0.1:9090` for another
+  port). Check it is up with `curl -s 127.0.0.1:8080/healthz`.
+- **Which tool, when:**
+  - Start with `source_list_repositories`: every other tool takes the repository id it answers.
+  - Questions about counts, history, authors or symbols: `source_run_query` (DuckDB SQL over
+    the lake), after `source_get_schema`.
+  - Reading code: `source_find_files`, `source_search`, then `source_get_file` with
+    `start_line` and `end_line`.
+  - Ready-made answers (`explain_symbol`, `impact`, `hot_files` and more): `function_list`,
+    then `function_call`.
+  - Security: `security_get_posture`, then `security_list_findings`.
+  - The tool list may be brief: `describe_tools` gives a tool's full description.
+- **A cut answer says so.** An answer over `max_bytes` has a `_truncated` field. Call again
+  with `skip` set to its `next_skip`, or read on from `next_start_line`.
+- **Test against the running gateway first,** then read the code. A change to a tool is done
+  when a call to the gateway proves it.
+- `mise run lint` and `mise run test` must pass. Commits follow Conventional Commits.
+- `.claude/settings.json`, the `ahto-mcp` skill (`.claude/skills/ahto-mcp`, with
+  `.agents/skills/ahto-mcp` pointing to it) and this file are shared (ADR 0012). Personal
+  settings go in `.claude/settings.local.json`, which git ignores.
+
 <!-- iohr:memory -->
 ## Project documents, memory and roles
 

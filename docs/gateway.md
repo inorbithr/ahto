@@ -140,7 +140,7 @@ that is unknown or denied answers `Unimplemented`.
 ### MCP
 
 ```sh
-mise run mcp:add      # register the running gateway in Claude Code as "ahto"
+mise run mcp:add      # register the gateway in Claude Code as "ahto" for every folder
 mise run mcp:tools    # print the tool table as JSON, serve nothing
 ```
 
@@ -164,6 +164,17 @@ through its tool, so it is listed only while `protocol.mcp` lists that tool. A f
 `next_start_line` for `source_get_file` to read on; a binary file has no text and `_meta`
 says `binary` and `raw_url`. Tool answers are JSON text with no `outputSchema`: each fits
 `max_bytes` or says `_truncated`, and the input schema and description say the fields.
+
+The server's `instructions` say which tool to call when: `source_list_repositories` first, since
+the other tools take its repository id; `source_run_query` after `source_get_schema` for counts
+and rankings; `function_call` with `explain_symbol` for one symbol; `source_get_file` with lines
+to read code. Three prompts start common tasks, and most clients show them as slash commands:
+
+| Prompt | Arguments | What it asks the agent to do |
+|---|---|---|
+| `ahto_start` | none | list the repositories, with the order of calls above |
+| `ahto_explain` | `symbol` (required), `repo` | explain a symbol: `explain_symbol`, then its definition with `source_get_file` |
+| `ahto_review` | `commit` (default the head), `repo` | review a commit: `source_get_commit`, the `impact` function, `source_get_review` |
 
 There is one MCP server with one tool table, reachable three ways:
 
@@ -197,6 +208,26 @@ client config that starts it:
 
 Add `"--config", "/path/to/ahto.yaml"` before `"serve"` to use a config file other than the
 default one.
+
+### Agents in this repository
+
+An agent opened in this repository knows ahto and reaches the gateway with nothing set up on
+the machine (ADR 0012, RFC 0019). The files are committed:
+
+| File | Read by | What it holds |
+|---|---|---|
+| `AGENTS.md` | Codex, Cursor, Copilot, Gemini, Zed, opencode, Amp, Junie and most others | what ahto is, which tool when, how to test and commit |
+| `CLAUDE.md` | Claude Code | `@AGENTS.md`, so both read one text |
+| `.mcp.json` | Claude Code, VS Code Copilot, Grok | the server `ahto` at `${AHTO_MCP_URL:-http://127.0.0.1:8080/mcp}` |
+| `.claude/settings.json` | Claude Code | turns `ahto` on and allows its read-only tools with no prompt |
+| `.claude/skills/ahto-mcp/` | Claude Code, Cursor, Cline, opencode, Amp, Goose | the skill: the order of calls, cut answers, what not to call |
+| `.agents/skills/ahto-mcp` | Codex, Gemini, Zed, Amp, Goose | a link to the same skill |
+
+Claude Code asks once whether to trust the folder; after that the server and the read-only
+tools work. The tools that change state (adding, removing or syncing a repository, adding a
+function, changing settings, running an agent) still ask each time. Set `AHTO_MCP_URL` when
+the gateway runs on another port. Personal settings go in `.claude/settings.local.json`,
+which git ignores, as it ignores every other file in `.claude/`.
 
 ## The source service
 

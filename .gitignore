@@ -8,5 +8,11 @@ dist/
 local.yaml
 coverage.out
 .cache/
-# Agent skills and settings are per machine; they describe today's deploy, which will change (ADR 0007).
-.claude/
+# Agent setup (ADR 0012): the shared files are committed (settings.json and the ahto-mcp skill);
+# everything else in .claude stays per machine, such as settings.local.json and the deploy
+# skills, which describe today's deploy (ADR 0007).
+.claude/*
+!.claude/settings.json
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/ahto-mcp/

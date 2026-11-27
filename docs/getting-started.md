@@ -83,8 +83,9 @@ mise run dev:all                  # the gateway, then the web app on http://127.
 `serve` runs the gateway on one port, on 127.0.0.1 only, with no authentication: MCP for
 coding agents, and REST, gRPC, JSON-RPC, GraphQL and more for programs.
 [The gateway](gateway.md) explains each surface. To give a coding agent the lake as MCP
-tools, point it at `http://127.0.0.1:8080/mcp` while `serve` runs (`mise run mcp:add` does
-that for Claude Code).
+tools, point it at `http://127.0.0.1:8080/mcp` while `serve` runs. An agent opened in this
+repository finds it already (see [Agents in this repository](gateway.md#agents-in-this-repository));
+`mise run mcp:add` registers it in Claude Code for every other folder.
 
 The web app (code browser, 3D city, SQL workbench, security pages and these docs) talks to
 the gateway. `mise run ui:setup` installs its packages once; `mise run dev:all` then starts
