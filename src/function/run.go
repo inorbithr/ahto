@@ -80,6 +80,7 @@ func (r *Runtime) Run(ctx context.Context, fn *Function, req *functionv1.RunRequ
 		}
 	}()
 	ran := false
+	unsettled := map[string]bool{}
 
 	if m.IDColumn() == "" {
 		key := Key{Function: m.Name, Version: fn.Version, Input: requestDigest(tmpl, req.GetInput())}
@@ -92,7 +93,7 @@ func (r *Runtime) Run(ctx context.Context, fn *Function, req *functionv1.RunRequ
 			var outs []arrow.RecordBatch
 			for start := 0; start == 0 || start < len(rows); start += m.Limits.BatchRows {
 				chunk := rows[start:min(start+m.Limits.BatchRows, len(rows))]
-				out, ferr, err := r.runBatch(ctx, fn, tmpl, toBatch(chunk, m.Input.Columns.Names(), fields), logs)
+				out, ferr, err := r.runBatch(ctx, fn, tmpl, toBatch(chunk, m.Input.Columns.Names(), fields), logs, unsettled)
 				if err != nil || ferr != nil {
 					release(outs)
 					if err != nil {
@@ -104,9 +105,12 @@ func (r *Runtime) Run(ctx context.Context, fn *Function, req *functionv1.RunRequ
 			}
 			rec = concat(schema, outs)
 			release(outs)
-			if err := r.cachePut(ctx, key, rec); err != nil {
-				rec.Release()
-				return nil, err
+			// When a blob could not be read the answer may change, so it is not cached.
+			if len(unsettled) == 0 {
+				if err := r.cachePut(ctx, key, rec); err != nil {
+					rec.Release()
+					return nil, err
+				}
 			}
 		}
 		pieces = append(pieces, rec)
@@ -152,7 +156,7 @@ func (r *Runtime) Run(ctx context.Context, fn *Function, req *functionv1.RunRequ
 			for i, id := range batch {
 				chunk[i] = first[id]
 			}
-			out, ferr, err := r.runBatch(ctx, fn, tmpl, toBatch(chunk, m.Input.Columns.Names(), fields), logs)
+			out, ferr, err := r.runBatch(ctx, fn, tmpl, toBatch(chunk, m.Input.Columns.Names(), fields), logs, unsettled)
 			if err != nil {
 				return nil, err
 			}
@@ -182,6 +186,9 @@ func (r *Runtime) Run(ctx context.Context, fn *Function, req *functionv1.RunRequ
 				n := int64(len(byID[id]))
 				got[id] = rec.NewSlice(off, off+n)
 				off += n
+				if unsettled[id] {
+					continue // its blob could not be read: run it again next time
+				}
 				if err := r.cachePut(ctx, Key{Function: m.Name, Version: fn.Version, Repo: req.GetRepository(), Input: id, Args: args}, got[id]); err != nil {
 					rec.Release()
 					return nil, err
@@ -234,7 +241,9 @@ func (r *Runtime) cachePut(ctx context.Context, k Key, rec arrow.RecordBatch) er
 
 // runBatch runs the module once over one batch, in a fresh instance. A failure of the
 // function is the *functionv1.Error; the error is for the caller's context ending.
-func (r *Runtime) runBatch(ctx context.Context, fn *Function, tmpl *functionv1.RunRequest, rows *functionv1.Batch, logs *logBuffer) (*functionv1.Batch, *functionv1.Error, error) {
+// runBatch runs one batch. It adds to unsettled the inputs whose blob could not be read for
+// a reason that may change, so the caller does not cache them.
+func (r *Runtime) runBatch(ctx context.Context, fn *Function, tmpl *functionv1.RunRequest, rows *functionv1.Batch, logs *logBuffer, unsettled map[string]bool) (*functionv1.Batch, *functionv1.Error, error) {
 	req := proto.Clone(tmpl).(*functionv1.RunRequest) //nolint:forcetypeassert // a clone has the type it was given
 	req.Rows = rows
 	in, err := proto.Marshal(req)
@@ -244,7 +253,7 @@ func (r *Runtime) runBatch(ctx context.Context, fn *Function, tmpl *functionv1.R
 	m := fn.Manifest
 	bctx, cancel := context.WithTimeout(ctx, m.Limits.DeadlinePerBatch)
 	defer cancel()
-	c := &call{r: r, fn: fn, logs: logs, repo: tmpl.GetRepository()}
+	c := &call{r: r, fn: fn, logs: logs, repo: tmpl.GetRepository(), unsettled: unsettled}
 	bctx = context.WithValue(bctx, callKey{}, c)
 
 	cfg := wazero.NewModuleConfig().

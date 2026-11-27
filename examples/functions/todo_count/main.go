@@ -25,7 +25,9 @@ func run(req *guest.Request, host guest.Host) (*guest.Batch, error) {
 		data, err := host.ReadBlob(oid)
 		var e *guest.Error
 		if errors.As(err, &e) && (e.Code == "too_large" || e.Code == "not_found") {
-			host.Log("skip %s: %s", oid, e.Message) // no row: the blob is cached as done
+			// No row. A too_large blob is cached as done; a not_found one is not, so the
+			// next call reads it again.
+			host.Log("skip %s: %s", oid, e.Message)
 			continue
 		}
 		if err != nil {

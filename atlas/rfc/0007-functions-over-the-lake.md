@@ -625,3 +625,11 @@ the first matching route wins. Details and tests are in RFC 0005, "The last thre
 - **Built.** `src/function/function.go` (`closed`, `compiling`, `ErrClosed`). Test `TestCloseDuringCompile` closes the runtime under four compiles. `src/source/function_test.go` sets `local.Timeout`.
 - **Proof.** `go test -race -tags= ./src/function/... ./src/source/...` passes. The tagged function tests pass. golangci-lint 2.15.0 reports 0 issues.
 - **Not done.** An Add of a large module on a slow server can still pass 30 s. If that happens in use, the function service should get its own `Timeout` in `Local()`.
+
+## A blob not found is not cached (fixed 2026-11-27)
+
+- **Asked.** ahto-plays Brief 0001, item 3 (retest 3, 2026-11-27): a fake blob id answered `cached: true` with 0 rows on the second call, and its logs were gone. The example's comment, "no row: the blob is cached as done", was the bug.
+- **Found.** `Run` cached every id of a batch, including an id with no output rows (`src/function/run.go`, the per-id `cachePut`). The no-id path cached the whole answer the same way. A guest that skips a missing blob writes no row, so the miss was stored as a finished answer.
+- **Decided.** The host decides, not the guest: `read_blob` already knows when a blob is `not_found` or `unavailable`. The call records those inputs in `unsettled`, and `Run` does not cache them (per id), or does not cache the answer at all (no id column). `too_large` stays cached, because the same blob is always too large. No new guest signal is needed, so every existing module gets the fix.
+- **Built.** `src/function/host.go` (`call.unsettled`, set in `readBlob`), `src/function/run.go` (`runBatch` takes the set; both cache paths skip it), the todo_count comment.
+- **Proof.** The todo_count end-to-end test in `src/function/function_test.go` now checks: the cache holds 4 inputs, not 5; the second call reads the missing blob again, logs "skip missing" and is not `cached`; a call without it is `cached`; once the blob exists its row is answered. `go test ./src/function/...` passes with and without `-tags=duckdb_arrow`.

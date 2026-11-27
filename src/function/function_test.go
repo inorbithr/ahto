@@ -298,18 +298,29 @@ func TestRun(t *testing.T) {
 		if n := store.reads.Load(); n != 5 {
 			t.Errorf("%d reads, want 5 (each distinct blob once)", n)
 		}
-		if cache.Len() != 5 {
-			t.Errorf("cache holds %d inputs, want 5", cache.Len())
+		if cache.Len() != 4 {
+			t.Errorf("cache holds %d inputs, want 4 (a blob not found is not cached)", cache.Len())
 		}
 
+		// The blob that was not found runs again, with its log line; the rest come from the cache.
 		again := run(t, todo, "", "c", "a", "big", "missing", "b", "a")
-		if !again.GetCached() || !bytes.Equal(again.GetOutput(), resp.GetOutput()) || store.reads.Load() != 5 {
-			t.Errorf("second run: cached %v, same output %v, reads %d", again.GetCached(), bytes.Equal(again.GetOutput(), resp.GetOutput()), store.reads.Load())
+		if again.GetCached() || !bytes.Equal(again.GetOutput(), resp.GetOutput()) || store.reads.Load() != 6 || !strings.Contains(strings.Join(again.GetLogs(), "\n"), "skip missing") {
+			t.Errorf("second run: cached %v, same output %v, reads %d, logs %q", again.GetCached(), bytes.Equal(again.GetOutput(), resp.GetOutput()), store.reads.Load(), again.GetLogs())
+		}
+		cached := run(t, todo, "", "c", "a", "big", "b")
+		if !cached.GetCached() || store.reads.Load() != 6 {
+			t.Errorf("settled inputs: cached %v reads %d", cached.GetCached(), store.reads.Load())
+		}
+		// The missing blob arrives: it is read and answered, not a cached empty answer.
+		store.m["missing"] = []byte("TODO")
+		found := run(t, todo, "", "missing")
+		if found.GetCached() || strings.Join(rows(t, found.GetOutput()), ";") != "blob_oid=missing todos=1 fixmes=0" {
+			t.Errorf("found: cached %v rows %q", found.GetCached(), rows(t, found.GetOutput()))
 		}
 		// One new blob runs alone.
 		store.m["d"] = []byte("FIXME")
 		more := run(t, todo, "", "a", "d")
-		if more.GetCached() || store.reads.Load() != 6 || strings.Join(rows(t, more.GetOutput()), ";") != "blob_oid=a todos=2 fixmes=1;blob_oid=d todos=0 fixmes=1" {
+		if more.GetCached() || store.reads.Load() != 8 || strings.Join(rows(t, more.GetOutput()), ";") != "blob_oid=a todos=2 fixmes=1;blob_oid=d todos=0 fixmes=1" {
 			t.Errorf("new blob: cached %v reads %d rows %q", more.GetCached(), store.reads.Load(), rows(t, more.GetOutput()))
 		}
 	})
