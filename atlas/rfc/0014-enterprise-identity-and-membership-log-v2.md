@@ -1278,7 +1278,7 @@ Next chunks:
   `StartRecoveryRehearsal` and `SignQuorumRequest`. Built 2026-11-27, see "Built: chunk
   d4b".
 - d5: passkeys, meaning WebAuthn registration and sign-in, and the tap that a stale
-  enterprise session takes.
+  enterprise session takes. Built 2026-11-27, see "Built: chunk d5".
 - The UI (the `#code` fragment, the reauth prompt, accepting an invite) is its own change
   under `ui/`.
 
@@ -1841,6 +1841,213 @@ ns/op differences of either sign are within the noise):
 - `ahto p2p ca init` does not yet wait for a passed rehearsal as "Recovery" says.
 - The guardian command line works only on the gateway's own machine (loopback sign-in).
 - No identity-level test of `certificate_superseded` yet; the authority test covers the flag.
+
+## Built: chunk d5 (2026-11-27)
+
+Branch `raft-d5`, built on d4b (0dbc9fe).
+
+**Asked.** Passkeys, the last proof d4 and d4b left answering `Unimplemented`:
+- `VerifySignIn` with a `WebAuthnAssertion`;
+- `AddCredential` and `AcceptInvite` with a `WebAuthnRegistration`;
+- the enterprise tap: a stale session is renewed only by the very credential it signed in
+  with, and its 24 h life is never extended. The d2 rule is reused, not forked.
+
+Verified to WebAuthn Level 3 (https://www.w3.org/TR/webauthn-3/, read 2026-11-27) with no
+WebAuthn library. Every rule has a test that failed first, and a software authenticator in
+the tests drives the real ceremonies.
+
+**Found** (read 2026-11-27):
+- The proto already carries everything a ceremony needs. `rp_id` sits on the challenge
+  (`proto/ahto/identity/v1/identity.proto:252`). The assertion (`:280`) has the credential
+  id, client data, authenticator data, signature and `user_handle` (`:285`). The
+  registration (`:515`) has the client data and attestation object. So the proto is
+  unchanged.
+- At 0dbc9fe, `VerifySignIn` answered "passkey sign-in is not served yet"
+  (`src/identity/service.go:223`). `AcceptInvite` answered "passkey registration is not
+  served yet" (`src/identity/invites.go:173`). `AddCredential` had a rule in `Authorize`
+  (`src/identity/authorize.go:101`: a member may add their own) and no handler.
+- The d2 rule was already one line: `stale && !bytes.Equal(key, cur.cred)` in
+  `VerifySignIn` (`src/identity/service.go:234` at 0dbc9fe). It compares the tagged key a
+  session was opened with. A passkey yields a tagged key too, so the same line is the tap.
+  The renewal keeps the session's start, and `enterpriseLife` (24 h,
+  `src/identity/store.go:27`) is measured from it.
+- The log bound a credential as F0 person and F1 key (`KindCredential`, and F1/F2 of
+  `KindJoin`, `src/p2p/logv2.go:36`, `:49` at 0dbc9fe). A passkey id or an AAGUID had no
+  field, and nothing mapped a credential id to its key.
+- The invite's device-key check lived inline in `AcceptInvite`
+  (`src/identity/invites.go:183` at 0dbc9fe). Three tests had their own copy of reading the
+  session secret from a header.
+- A P-256 log signature is r||s, 64 bytes (`p2p.VerifyKey`). A WebAuthn ES256 signature is
+  ASN.1 DER (§6.5.5 Signature Formats for Packed Attestation, FIDO U2F Attestation, and
+  Assertion Signatures).
+
+Commits (each test failed on its base with the text given, and passes after):
+- **"feat(p2p): passkey id, AAGUID and backup flags in credential and join entries (RFC
+  0014)" (233ae98).**
+  - Built:
+    - `KindCredential` gains F2, the passkey id, and F3, its AAGUID. Both are empty for a
+      device key. Its arg carries the BE and BS flags. `KindJoin` gains the same as F3, F4
+      and its arg (`src/p2p/logv2.go:36`, `:49`), and `maxFields` is 5 + 2 (`:81`).
+    - `Snapshot.Passkey(id)` (`src/p2p/snapshot.go:225`) maps a credential id to its key
+      and AAGUID, and keeps revoked ones so an id is never bound twice.
+    - One `state.bind` (`:610`) applies both kinds.
+  - Before: `src/p2p/snapshot_test.go:107:55: s.Passkey undefined (type *Snapshot has no
+    field or method Passkey)`.
+- **"test(identity): one helper reads the session secret a header sets (RFC 0014)"
+  (90c01b8).**
+  - Built: `setSession` (`src/identity/fixture_test.go:145`) replaces three copies, in
+    `code_test.go`, `fixture_test.go` and `invites_test.go`.
+  - Before: none. This is a refactor of tests; they pass before and after.
+- **"feat(identity): passkey sign-in and registration (RFC 0014)" (1273f34).**
+  - Built: `src/identity/webauthn.go`:
+    - `clientData` (`:194`) checks four things:
+      - `type` is exactly `webauthn.create` or `webauthn.get`;
+      - `challenge` is unpadded base64url equal to the nonce, which `challenged` then
+        checks and `spend` uses once;
+      - `origin` is exact;
+      - `crossOrigin` true is refused.
+
+      This follows §7.1 Registering a New Credential and §7.2 Verifying an
+      Authentication Assertion.
+    - `parseAuthData` (`:88`) reads the layout of §6.1 Authenticator Data. On a
+      registration it requires AT and reads the AAGUID, an id of 1 to 1023 bytes (§6.5.1
+      Attested Credential Data) and the COSE key. It refuses trailing bytes unless ED is set
+      and they are exactly one CBOR map. It refuses AT on an assertion.
+    - `check` (`:177`) wants the rpIdHash of the origin's host (`rpID`, `:220`). It wants UP
+      and UV both set, and it refuses BS without BE (§6.1.3 Credential Backup State).
+    - `coseKey` (`:129`) accepts ES256 (-7, P-256, the point checked on the curve) and EdDSA
+      (-8, Ed25519) only (§5.8.5 Cryptographic Algorithm Identifier). It answers RS256 and
+      every other algorithm `InvalidArgument` "COSE algorithm N is refused". Each key
+      becomes the log's tagged key.
+    - `attestation` (`:159`) reads `fmt`, `attStmt` and `authData` (§6.5 Attestation). For
+      "none" it requires an empty statement. For any other format it ignores the statement
+      and keeps the AAGUID (§6.5.2 Attestation Statement Formats; trust is chunk h).
+    - `signed` (`:231`) checks the assertion over authData || SHA-256(clientDataJSON). It
+      takes ES256 as DER (`ecdsa.VerifyASN1`) and EdDSA as raw.
+    - `Service.assert` (`:259`) runs the sign-in. It looks up the id
+      (`Snapshot.Passkey`). It checks that `user_handle`, when present, equals the person.
+      It then checks the client data, authData and signature, and last the counter
+      (`counted`, `:307`).
+    - `Service.credential` (`:358`) is the one check of a new credential, a device key or a
+      passkey. `AcceptInvite` and `AddCredential` share it.
+  - `VerifySignIn` switches on the proof: key, passkey or code
+    (`src/identity/service.go:218`). The d2 line stays as it was, with "key" in its message
+    now "credential" (`:244`).
+  - `AddCredential` (`src/identity/invites.go:218`) works as follows:
+    - it needs the caller's own session, a label (checked by `p2p.Text`) and a fresh nonce;
+    - it writes `KindCredential` with the session's credential as actor;
+    - it answers the `Credential`: the id and fingerprint hex of the tagged key, the kind,
+      and the AAGUID as a UUID.
+  - `go.mod` adds `github.com/fxamacker/cbor/v2` v2.10.0. Its one dependency is
+    `github.com/x448/float16` v0.8.4.
+  - Tests in `src/identity/passkey_test.go`:
+    - `TestPasskey` (`:201`) runs ES256 and EdDSA: join, sign in, replay, add a second
+      passkey, add it twice, revoke it.
+    - `TestPasskeyAssertionRefused` (`:255`) and `TestPasskeyRegistrationRefused` (`:308`)
+      have one row per rule above.
+    - `TestPasskeyCounter` (`:365`) covers the counter, including across a restart and a
+      synced passkey at 0.
+    - `TestPasskeyEnterpriseTap` (`:398`) covers the tap.
+    - `TestP256SignatureForm` (`:467`) checks that each path refuses the other's form: DER
+      at the log, r||s at the passkey.
+    - `FuzzWebAuthn` (`:498`) is the fuzz test.
+  - Before, recorded by applying the test on the base:
+    - without the `go.mod` change: `src/identity/passkey_test.go:21:2: cannot find module
+      providing package github.com/fxamacker/cbor/v2: import lookup disabled by
+      -mod=readonly`;
+    - with it but without the code: `vet: src/identity/passkey_test.go:52:46: undefined:
+      flagUP`;
+    - at 0dbc9fe the ceremonies themselves answered `Unimplemented`, as above.
+
+**Decided and why:**
+- **The API credential id is hex of the tagged key,** the same as a device key's and a
+  guardian's. A passkey's WebAuthn id is a separate value. It is kept in the log (F2) and
+  is what an assertion names, as raw bytes in unpadded base64url, but the API names
+  credentials by key, so revoking stays one rule.
+- **The user handle is the person id's bytes.** A joining person's id is
+  `joinID(nonce)`, the first 16 bytes of SHA-256 over a fixed tag and the nonce, in hex
+  (`src/identity/invites.go:54`). So the browser can be given `user.id` before the person
+  exists. An assertion's `user_handle`, when present, must equal the person the id is
+  bound to. When absent, the id alone decides, as §7.2 allows for a non-discoverable
+  credential.
+- **Signature counters are per node** (`signcounts.json`). The rule of §6.1.1 Signature
+  Counter Considerations applies: once either count is not zero, the new one must be
+  greater, and a synced passkey that always says 0 passes. The counter is not in the log
+  because every sign-in would then be a log write, and nodes would race on one counter. A
+  clone is caught per node, not across nodes. A registration stores its first count best
+  effort: a lost one only lets the next sign-in set it.
+- **Attestation:** "none" is accepted with an empty statement only. Other formats are
+  accepted without verifying the statement, and the AAGUID is kept in the log. Which
+  authenticators an enterprise trusts is a policy over AAGUIDs and roots, and that is chunk
+  h. Rejecting packed or TPM attestation now would refuse most security keys.
+- **The rp id is the origin's host.** `CreateSignInChallenge` sets it, and a non-web
+  origin gets none.
+- **BE and BS are recorded** in the entry's arg, so a later policy can refuse synced
+  passkeys for an admin. BS without BE is refused as malformed.
+- **CBOR is decoded with `fxamacker/cbor` v2.10.0, strictly** (`cborDec`,
+  `src/identity/webauthn.go:56`). It refuses duplicate keys, indefinite lengths and tags,
+  and allows 4 levels and 16 entries; each input is capped at 16 KiB before parsing.
+  - The library is fuzzed upstream and used by Kubernetes for its CBOR serializer. It pulls
+    in one small module, `x448/float16`, and no generated code or reflection-heavy
+    framework.
+  - A WebAuthn library (go-webauthn) would bring its own session model, JWT and metadata
+    dependencies for the few hundred lines this needs, and would hide the checks this RFC
+    has to state.
+  - Writing a CBOR decoder for attacker input is the riskier choice.
+- **Proto unchanged.** No field was missing.
+- **`AddCredential` on a stale session is refused** by `Authorize`, as every call but the
+  reauth is: adding a credential is not a way to renew.
+
+**Duplicates folded:**
+- the invite's device-key check and the new passkey check into `Service.credential`, which
+  `AcceptInvite` and `AddCredential` share;
+- the credential and join bindings into `state.bind` (`src/p2p/snapshot.go:610`);
+- three copies of the session-secret read in the tests into `setSession`;
+- the d2 tap: no second rule, the passkey path reuses `stale && !bytes.Equal(key,
+  cur.cred)`.
+
+**Duplicates left:** the P-256 parse in `signed` (DER) and in `p2p.VerifyKey` (r||s). The
+forms differ by design and each path must refuse the other's. A shared helper would need a
+mode flag for two callers.
+
+**Numbers.**
+- Benchmarks, base 0dbc9fe → d5 (1273f34), run interleaved, median of 6 (`-benchmem`,
+  darwin/arm64):
+  - `BenchmarkAuthorize`: 34.72 → 40.63 ns/op (fastest 33.33 → 32.27), 0 B/op and 0
+    allocs/op;
+  - `BenchmarkSessionGet`: 13.61 → 12.87 ns/op (fastest 12.67 → 11.88), 0 B/op and 0
+    allocs/op.
+
+  Every one of the 48 runs (two passes of 24) allocated nothing. The host ran at a load of
+  21 to 27 on 14 cores, so the medians move by up to 50% between runs: the first pass gave
+  `Authorize` 51.70 → 40.90 and `SessionGet` 15.17 → 17.05. The fastest runs agree with
+  d4b's 31.12 and 11.65. Neither benchmark's code changed: `authorize.go` and `store.go`
+  are the same at 0dbc9fe and 1273f34, so the passkey path adds nothing to a call.
+- Fuzz: `FuzzWebAuthn` ran 76 s: 2,074,554 executions and 343 new interesting inputs (350
+  in the corpus), with no failure. Every refusal it reached was `InvalidArgument`, and
+  every accepted input was well formed.
+- Gates on 1273f34, run one after another: `mise run fmt:check`, `vet`, `test` (every
+  package ok, `-race -shuffle=on`), `lint` (0 issues) and `secrets` (no leaks) all pass.
+
+**Left open:**
+- **Ed25519 under COSE alg -19** (the fully specified identifier) is not accepted yet,
+  only -8.
+- **The counter is per node,** so a clone used against two nodes is caught by neither
+  until it reuses a count on one.
+- **The counter file is rewritten whole, under the service lock, on every sign-in that
+  moves it.** That is O(passkeys) per such sign-in; a synced passkey at 0 writes nothing. It is fine for an organisation's members, but it should
+  become an append-only or per-key store before it grows large.
+- **`tokenBinding` in the client data is ignored.** No browser sends it, and §5.8.1
+  keeps the member reserved only, expecting no use in Level 3.
+- **Attestation trust and an AAGUID policy** are chunk h.
+- **`ListCredentials` is not served,** so a person cannot yet list their passkeys through
+  the API.
+- **`assert` moves the counter before `VerifySignIn` checks the person and the tap.** A
+  sign-in refused there still uses up its count, which is harmless because a count only
+  moves forward.
+- **A `joinID` collision** would be refused by the log as a duplicate person. It is
+  negligible at 128 bits.
+- **The UI** (the browser's `navigator.credentials` calls) is its own change under `ui/`.
 
 ## Risks
 
