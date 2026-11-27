@@ -1,0 +1,269 @@
+package p2p
+
+import (
+	"crypto/ed25519"
+	"encoding/binary"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Guardian quorum requests (RFC 0014, "Recovery"). An admin opens one, KindGuardians to
+// replace the guardian set and its threshold or KindRehearsal to have the guardians sign a
+// throwaway successor; each guardian then signs its payload, and each signature is a
+// KindQuorumSign entry. The log checks every rule when it applies the entry, so a replica
+// that replays the log decides alike and no RPC can skip one:
+//
+//   - the set is 1 to maxGuardians distinct 32-byte Ed25519 keys and n/2 < k <= n;
+//   - a request expires after its entry's time and at most MaxQuorumAge after it;
+//   - a signer is a guardian of the set in force, signs once, and its signature verifies
+//     against the request's payload, which names the network, the kind and the request id;
+//   - the k-th signature of the set in force applies the request: a change replaces the set
+//     and voids every open request, a rehearsal records its time and changes nothing else.
+//
+// The payload a guardian signs is
+//
+//	[8] "ahto-grd" | "ahto-reh" | u8 version | [32] id | u64 expires (unix s) |
+//	u8 len, network | u8 k | u8 n | n x ([32] Ed25519 key | u8 len, label)
+//
+// The id is the hash of the entry that opened the request, so a signature counts for that
+// request only; the tag differs from a certificate's and from a log entry's context, so it
+// counts as neither.
+const (
+	tagGuardians  = "ahto-grd"
+	tagRehearsal  = "ahto-reh"
+	quorumVersion = 1
+
+	// MaxQuorumAge is how long a quorum request stays open at most: long enough for
+	// guardians who keep their keys offline to reach them, short enough that a forgotten
+	// request is not signed months later by a set that has moved on.
+	MaxQuorumAge = 7 * 24 * time.Hour
+	// MaxLabel caps a guardian's label, in bytes: 32 labels and their separators fit one
+	// log field.
+	MaxLabel = 31
+	// maxOpen caps the unexpired open requests, so an admin cannot grow the snapshot
+	// without bound and applying a signature stays a short scan.
+	maxOpen = 8
+)
+
+// QuorumError is a quorum request or signature the log refuses, with the reason a caller
+// may be shown.
+type QuorumError string
+
+func (e QuorumError) Error() string { return string(e) }
+
+// Quorum is a guardian quorum request as the log holds it. Its byte fields are views of
+// log entries and must not be changed.
+type Quorum struct {
+	Kind    byte     // KindGuardians or KindRehearsal
+	ID      [32]byte // the hash of the entry that opened it
+	Keys    []byte   // the proposed set, n x 32 Ed25519 keys
+	K       int      // the proposed threshold
+	Labels  []string // the proposed keys' labels, nil when unnamed
+	Created int64    // unix seconds, the opening entry's time
+	Expires int64    // unix seconds; no signature counts from then on
+	Signers []byte   // the guardians who signed, 32 bytes each, in order
+}
+
+// Recovery is the guardian state beside Snapshot.Guardians: who the guardians are, when
+// each last signed, the last rehearsal and the open requests. The caller must not change it.
+type Recovery struct {
+	Labels    []string // parallel to the guardian keys; nil when none were named
+	SignedAt  []int64  // parallel to the guardian keys: each one's last quorum signature, 0 never
+	Rehearsed int64    // the entry time of the last rehearsal that reached k, 0 never
+	Open      []Quorum // oldest first; an expired one stays until the next request
+}
+
+// Recovery is the snapshot's guardian state.
+func (s *Snapshot) Recovery() Recovery {
+	if s == nil {
+		return Recovery{}
+	}
+	return s.rec
+}
+
+// CheckGuardians reports whether keys, 32-byte Ed25519 keys back to back, and k form a
+// guardian set: 1 to maxGuardians distinct keys, at most 32 so a certificate's signer bitmap
+// holds them, and n/2 < k <= n. Any two quorums of k then share a guardian, so two
+// certificates of one epoch, or two changes of the set, cannot both be signed by honest
+// guardians who each sign once.
+func CheckGuardians(keys []byte, k uint64) error {
+	n := uint64(len(keys) / keySize)
+	if n == 0 || n > maxGuardians || len(keys)%keySize != 0 || k > n || 2*k <= n {
+		return QuorumError(fmt.Sprintf("a guardian set is 1 to %d keys of %d bytes with n/2 < k <= n, not %d bytes and k %d", maxGuardians, keySize, len(keys), k))
+	}
+	for i := keySize; i < len(keys); i += keySize {
+		if keyIndex(keys[:i], string(keys[i:i+keySize])) >= 0 {
+			return QuorumError(fmt.Sprintf("guardian %d is named twice", i/keySize))
+		}
+	}
+	return nil
+}
+
+// Payload is the bytes each guardian signs for q in network.
+func (q Quorum) Payload(network string) []byte {
+	tag := tagGuardians
+	if q.Kind == KindRehearsal {
+		tag = tagRehearsal
+	}
+	n := len(q.Keys) / keySize
+	b := make([]byte, 0, len(tag)+1+32+8+1+len(network)+2+n*(keySize+1+MaxLabel))
+	b = append(append(b, tag...), quorumVersion)
+	b = append(b, q.ID[:]...)
+	b = binary.BigEndian.AppendUint64(b, uint64(q.Expires))
+	b = append(append(b, byte(len(network))), network...)
+	b = append(b, byte(q.K), byte(n))
+	for i := range n {
+		var l string
+		if i < len(q.Labels) {
+			l = q.Labels[i]
+		}
+		b = append(b, q.Keys[i*keySize:(i+1)*keySize]...)
+		b = append(append(b, byte(len(l))), l...)
+	}
+	return b
+}
+
+// ParseQuorum reads a payload as Payload writes it, refusing anything else, trailing bytes
+// included, and returns the request and the network it names. Created and Signers are not
+// in a payload.
+func ParseQuorum(b []byte) (Quorum, string, error) {
+	var q Quorum
+	bad := func(what string) (Quorum, string, error) {
+		return Quorum{}, "", QuorumError("not a quorum payload: " + what)
+	}
+	const hdr = len(tagGuardians) + 1 + 32 + 8
+	if len(b) < hdr+1 || b[len(tagGuardians)] != quorumVersion {
+		return bad("short or another version")
+	}
+	switch string(b[:len(tagGuardians)]) {
+	case tagGuardians:
+		q.Kind = KindGuardians
+	case tagRehearsal:
+		q.Kind = KindRehearsal
+	default:
+		return bad("tag")
+	}
+	q.ID = [32]byte(b[len(tagGuardians)+1:])
+	exp := binary.BigEndian.Uint64(b[hdr-8:])
+	p := hdr + 1 + int(b[hdr])
+	if exp > math.MaxInt64 || p+2 > len(b) {
+		return bad("expiry or network")
+	}
+	network := string(b[hdr+1 : p])
+	q.Expires, q.K = int64(exp), int(b[p])
+	n := int(b[p+1])
+	p += 2
+	named := false
+	for range n {
+		if p+keySize+1 > len(b) {
+			return bad("keys")
+		}
+		q.Keys = append(q.Keys, b[p:p+keySize]...)
+		l := int(b[p+keySize])
+		p += keySize + 1
+		if l > MaxLabel || p+l > len(b) {
+			return bad("label")
+		}
+		q.Labels = append(q.Labels, string(b[p:p+l]))
+		named = named || l > 0
+		p += l
+	}
+	if p != len(b) {
+		return bad("trailing bytes")
+	}
+	if !named {
+		q.Labels = nil
+	}
+	return q, network, nil
+}
+
+// openQuorum applies a KindGuardians or KindRehearsal entry whose hash is h. It checks
+// everything before it changes anything.
+func (s *state) openQuorum(e EntryV2, h [32]byte) error {
+	keys, names := e.F[0], e.F[1]
+	if err := CheckGuardians(keys, e.Arg); err != nil {
+		return err
+	}
+	var labels []string
+	if len(names) > 0 {
+		if e.Kind == KindRehearsal {
+			return QuorumError("a rehearsal's throwaway keys carry no labels")
+		}
+		labels = strings.Split(string(names), "\n")
+		if len(labels) != len(keys)/keySize {
+			return QuorumError(fmt.Sprintf("%d labels for %d guardians", len(labels), len(keys)/keySize))
+		}
+		for _, l := range labels {
+			if !Text(l, MaxLabel) {
+				return QuorumError(fmt.Sprintf("a label is at most %d bytes of text", MaxLabel))
+			}
+		}
+	}
+	if e.Expires <= e.Time || e.Expires-e.Time > uint64(MaxQuorumAge/time.Second) || e.Expires > math.MaxInt64 {
+		return QuorumError(fmt.Sprintf("a quorum request expires after its time and within %v", MaxQuorumAge))
+	}
+	if len(s.network) > math.MaxUint8 {
+		return QuorumError("the network name is too long to sign")
+	}
+	now := int64(e.Time)
+	live := func(q Quorum) bool { return q.Expires > now }
+	open := 0
+	for _, q := range s.quorums {
+		if live(q) {
+			open++
+		}
+	}
+	if open >= maxOpen {
+		return QuorumError(fmt.Sprintf("%d quorum requests are open already", open))
+	}
+	s.quorums = slices.DeleteFunc(s.quorums, func(q Quorum) bool { return !live(q) })
+	s.quorums = append(s.quorums, Quorum{Kind: e.Kind, ID: h, Keys: keys, K: int(e.Arg), Labels: labels, Created: now, Expires: int64(e.Expires)})
+	return nil
+}
+
+// signQuorum applies a KindQuorumSign entry. It checks everything before it changes
+// anything; the k-th signature of the set in force applies the request.
+func (s *state) signQuorum(e EntryV2) error {
+	id, key, sig := e.F[0], e.F[1], e.F[2]
+	i := slices.IndexFunc(s.quorums, func(q Quorum) bool { return string(q.ID[:]) == string(id) })
+	if i < 0 {
+		return QuorumError("no open quorum request by that id")
+	}
+	q := s.quorums[i]
+	g := -1
+	if len(key) == keySize {
+		g = keyIndex(s.guardians, string(key))
+	}
+	switch {
+	case int64(e.Time) >= q.Expires:
+		return QuorumError("the quorum request has expired")
+	case g < 0:
+		return QuorumError("the key is not one of the guardians in force")
+	case keyIndex(q.Signers, string(key)) >= 0:
+		return QuorumError("the guardian has signed this request already")
+	case len(sig) != ed25519.SignatureSize || !ed25519.Verify(key, q.Payload(s.network), sig):
+		return QuorumError("the signature is not the guardian's over this request's payload")
+	}
+	q.Signers = append(q.Signers[:len(q.Signers):len(q.Signers)], key...) // a fresh array: snapshots share the old one
+	s.signedAt[g] = int64(e.Time)
+	switch {
+	case len(q.Signers)/keySize < s.threshold:
+		s.quorums[i] = q
+	case q.Kind == KindRehearsal:
+		s.rehearsed = int64(e.Time)
+		s.quorums = slices.Delete(s.quorums, i, i+1)
+	default:
+		at := make([]int64, len(q.Keys)/keySize)
+		for j := range at {
+			if o := keyIndex(s.guardians, string(q.Keys[j*keySize:(j+1)*keySize])); o >= 0 {
+				at[j] = s.signedAt[o]
+			}
+		}
+		// Every open request was signed for the old set; none may apply under the new one.
+		s.guardians, s.threshold, s.labels, s.signedAt, s.quorums = q.Keys, q.K, q.Labels, at, nil
+	}
+	return nil
+}

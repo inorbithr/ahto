@@ -48,6 +48,9 @@ const (
 	KindInvite           = 16 // F0 sha256 of the invite token, F1 the person who made it; arg role bits; expires required
 	KindJoin             = 17 // F0 the invite's token hash, F1 the new person id, F2 their credential key
 	KindRevokeInvite     = 18 // F0 the token hash of an open invite, which admits no one from then on
+	KindGuardians        = 19 // F0 a new guardian set's Ed25519 keys, F1 their labels ("\n"-joined, "" unnamed); arg its k; expires required
+	KindRehearsal        = 20 // F0 a throwaway successor set's Ed25519 keys, F1 empty; arg its k; expires required
+	KindQuorumSign       = 21 // F0 an open quorum request's id, F1 a guardian's Ed25519 key, F2 its signature of the request's payload
 )
 
 // Session profiles a policy entry may name; a write naming any other is refused, so a typo
@@ -86,7 +89,8 @@ var fieldCount = [...]int{
 	KindGenesis: 2, KindAdmit: 3, KindPerson: 2, KindCredential: 2, KindGrant: 2,
 	KindUngrant: 2, KindRevokePerson: 2, KindRevokeCredential: 2, KindRevokeNode: 2,
 	KindMinReader: 0, KindCheckpoint: 1, KindPolicy: 2, KindDelegate: 1, KindUndelegate: 1,
-	KindEpoch: 1, KindInvite: 2, KindJoin: 3, KindRevokeInvite: 1,
+	KindEpoch: 1, KindInvite: 2, KindJoin: 3, KindRevokeInvite: 1, KindGuardians: 2, KindRehearsal: 2,
+	KindQuorumSign: 3,
 }
 
 // MaxNote caps the note an entry may carry, such as a revoke's reason. The log keeps it

@@ -64,6 +64,7 @@ type Snapshot struct {
 	outage  time.Duration
 	invites []Invite
 	inv     map[[32]byte]int // index into invites, by token hash
+	rec     Recovery
 }
 
 // Invite is an invitation to join as the log holds it: the hash of its token, never the
@@ -286,6 +287,10 @@ type state struct {
 	time      uint64 // the last taken entry's time; the next is no earlier
 	invites   []Invite
 	inv       map[[32]byte]int // index into invites, by token hash
+	labels    []string         // the guardians' labels, parallel to guardians; nil when unnamed
+	signedAt  []int64          // parallel to guardians: each one's last quorum signature, entry time
+	quorums   []Quorum         // the open quorum requests, oldest first
+	rehearsed int64            // the entry time of the last rehearsal that reached k
 }
 
 // adminAt reports whether key was an admin for entry i: an odd count of flips before i.
@@ -332,7 +337,8 @@ func earliest(a, b uint64) int64 {
 
 func (s *state) snapshot(need map[string]RoleSet) *Snapshot {
 	n := &Snapshot{blocked: s.minReader > ReaderVersion, need: need, cert: s.cert, guards: s.guardians, k: s.threshold,
-		outage: time.Duration(s.outage) * time.Minute, profile: s.profile, invites: slices.Clone(s.invites), inv: maps.Clone(s.inv)}
+		outage: time.Duration(s.outage) * time.Minute, profile: s.profile, invites: slices.Clone(s.invites), inv: maps.Clone(s.inv),
+		rec: Recovery{Labels: s.labels, SignedAt: slices.Clone(s.signedAt), Rehearsed: s.rehearsed, Open: slices.Clone(s.quorums)}}
 	n.idle = make(map[string]uint64, len(s.idle))
 	for k, v := range s.idle {
 		n.idle[k] = v
@@ -393,18 +399,10 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		if s.ca != nil && !bytes.Equal(f0, s.ca) {
 			return errors.New("the genesis names another CA than this node's config")
 		}
-		// Any two quorums of k share a guardian only when 2k > n, so two certificates of one
-		// epoch cannot both be signed by honest guardians who each sign once.
-		n := uint64(len(f1) / keySize)
-		if n == 0 || n > maxGuardians || len(f1)%keySize != 0 || e.Arg > n || 2*e.Arg <= n {
-			return fmt.Errorf("the genesis names %d bytes of guardians and a threshold of %d", len(f1), e.Arg)
+		if err := CheckGuardians(f1, e.Arg); err != nil {
+			return err
 		}
-		for i := keySize; i < len(f1); i += keySize {
-			if hasKey(f1[:i], string(f1[i:i+keySize])) {
-				return fmt.Errorf("the genesis names guardian %d twice", i/keySize)
-			}
-		}
-		s.ca, s.guardians, s.threshold = f0, f1, int(e.Arg)
+		s.ca, s.guardians, s.threshold, s.signedAt = f0, f1, int(e.Arg), make([]int64, len(f1)/keySize)
 		s.setAdmin(f0, 0, true)
 	case KindEpoch:
 		// The group proposes its own certificate; the guardians' signatures are the authority.
@@ -419,7 +417,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		if !c.Fresh(int64(e.Time)) {
 			return fmt.Errorf("not_after %d is outside (%d, %d + T max]", c.NotAfter, e.Time, e.Time)
 		}
-		if e.Signer[0] != KeyEd25519 || !hasKey(c.Keys, string(e.Signer[1:])) {
+		if e.Signer[0] != KeyEd25519 || keyIndex(c.Keys, string(e.Signer[1:])) < 0 {
 			return errors.New("the certificate is not proposed by one of its group")
 		}
 		s.cert = c
@@ -573,6 +571,10 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 			return errors.New("no open invite to revoke: unknown, used or revoked already")
 		}
 		s.invites[i].Revoked = true
+	case KindGuardians, KindRehearsal:
+		return s.openQuorum(e, h)
+	case KindQuorumSign:
+		return s.signQuorum(e)
 	}
 	return nil
 }

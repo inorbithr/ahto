@@ -179,7 +179,7 @@ func KeyID(key []byte) peer.ID { return peer.ID(idPrefix + string(key)) }
 // Holds reports whether id is the peer ID of one of c's group keys. It allocates nothing.
 func (c Cert) Holds(id peer.ID) bool {
 	k, ok := IDKey(id)
-	return ok && hasKey(c.Keys, k)
+	return ok && keyIndex(c.Keys, k) >= 0
 }
 
 // Fresh reports whether c's not_after is after t, unix seconds, and no more than
@@ -188,12 +188,13 @@ func (c Cert) Fresh(t int64) bool {
 	return c.NotAfter > t && c.NotAfter <= t+int64((MaxEpochLifetime+WallSkew)/time.Second)
 }
 
-// hasKey reports whether key, 32 raw bytes, is one of keys, 32 bytes each back to back.
-func hasKey(keys []byte, key string) bool {
-	for k := keys; len(k) >= keySize; k = k[keySize:] {
-		if string(k[:keySize]) == key {
-			return true
+// keyIndex is the position of key, 32 raw bytes, among keys, 32 bytes each back to back,
+// -1 when it is not one of them. It allocates nothing.
+func keyIndex(keys []byte, key string) int {
+	for i := 0; i+keySize <= len(keys); i += keySize {
+		if string(keys[i:i+keySize]) == key {
+			return i / keySize
 		}
 	}
-	return false
+	return -1
 }
