@@ -633,3 +633,22 @@ func TestCredentials(t *testing.T) {
 		t.Fatalf("%d credentials after the revoke, want 0", n)
 	}
 }
+
+// CheckPolicy is the one check the log's apply and SetNetworkPolicy share.
+func TestCheckPolicy(t *testing.T) {
+	for _, c := range []struct {
+		profile string
+		outage  time.Duration
+		ok      bool
+	}{
+		{ProfilePersonal, 0, true},
+		{ProfileEnterprise, MaxOutage, true},
+		{"team", 0, false},
+		{ProfilePersonal, MaxOutage + time.Minute, false},
+		{ProfilePersonal, -time.Minute, false},
+	} {
+		if err := CheckPolicy(c.profile, c.outage); (err == nil) != c.ok {
+			t.Errorf("CheckPolicy(%q, %v) = %v", c.profile, c.outage, err)
+		}
+	}
+}

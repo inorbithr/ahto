@@ -136,6 +136,18 @@ func (s *Snapshot) Profile() string {
 	return s.profile
 }
 
+// CheckPolicy is the one check of a policy entry's values: a session profile of
+// ProfilePersonal or ProfileEnterprise, and an outage of 0 to MaxOutage.
+func CheckPolicy(profile string, outage time.Duration) error {
+	if profile != ProfilePersonal && profile != ProfileEnterprise {
+		return fmt.Errorf("session profile %q is not %s or %s", profile, ProfilePersonal, ProfileEnterprise)
+	}
+	if outage < 0 || outage > MaxOutage {
+		return fmt.Errorf("an outage that is not 0 to %d minutes", int(MaxOutage/time.Minute))
+	}
+	return nil
+}
+
 // live reports whether a grant counts: found, live, unexpired, and the log readable here.
 func (s *Snapshot) live(g Grant, ok bool) bool {
 	return ok && !s.blocked && g.Live && (g.Expires == 0 || time.Now().Unix() < g.Expires)
@@ -449,11 +461,11 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 			return errors.New("the checkpoint holds no state hash")
 		}
 	case KindPolicy:
-		if p := string(f0); p != ProfilePersonal && p != ProfileEnterprise {
-			return fmt.Errorf("session profile %q is not %s or %s", p, ProfilePersonal, ProfileEnterprise)
+		if len(f1) != 1 {
+			return errors.New("the outage is not one byte of minutes")
 		}
-		if len(f1) != 1 || time.Duration(f1[0])*time.Minute > MaxOutage {
-			return errors.New("an outage that is not 0 to 60 minutes")
+		if err := CheckPolicy(string(f0), time.Duration(f1[0])*time.Minute); err != nil {
+			return err
 		}
 		s.idle[string(f0)], s.profile, s.outage = e.Arg, string(f0), f1[0]
 	case KindInvite:
