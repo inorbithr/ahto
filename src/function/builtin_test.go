@@ -307,3 +307,113 @@ func TestBuiltinArrowRoute(t *testing.T) {
 		}
 	}
 }
+
+// TestRunsOutlastRestart: a server over the same folder lists the runs the last one kept,
+// with ids that count per function and go on after the restart, across a replace; Remove
+// forgets them.
+func TestRunsOutlastRestart(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	open := func() *Server {
+		s, err := NewServer(ServerOptions{Dir: dir, Builtins: []Builtin{words()}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Start(ctx)
+		return s
+	}
+	ids := func(s *Server, name string) []string {
+		t.Helper()
+		resp, err := s.ListRuns(ctx, &functionv1.ListRunsRequest{Name: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, r := range resp.GetRuns() {
+			out = append(out, r.GetId())
+		}
+		return out
+	}
+	m, err := os.ReadFile(filepath.Join(exampleTC, ManifestFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := &functionv1.AddRequest{Source: &functionv1.AddRequest_Upload{Upload: &functionv1.Upload{Manifest: m, Module: module(t, exampleTC)}}}
+	wasm := &functionv1.CallRequest{Name: "todo_count", Input: input(t, "a")}
+
+	s := open()
+	if _, err := s.Add(ctx, add); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := s.Call(ctx, &functionv1.CallRequest{Name: "words", Repository: "r"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Call(ctx, wasm); err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(s, "words"); !slices.Equal(got, []string{"2", "1"}) {
+		t.Errorf("words runs = %v, want [2 1]", got)
+	}
+	if got := ids(s, "todo_count"); !slices.Equal(got, []string{"1"}) {
+		t.Errorf("todo_count runs = %v, want [1]: ids count per function", got)
+	}
+	if err := s.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	s = open()
+	if got := ids(s, "words"); !slices.Equal(got, []string{"2", "1"}) {
+		t.Errorf("words runs after a restart = %v, want [2 1]", got)
+	}
+	if got := ids(s, "todo_count"); !slices.Equal(got, []string{"1"}) {
+		t.Errorf("todo_count runs after a restart = %v, want [1]", got)
+	}
+	if r, err := s.GetRun(ctx, &functionv1.GetRunRequest{Name: "words", Id: "1"}); err != nil || r.GetRun().GetRowsOut() != 3 {
+		t.Errorf("GetRun words 1 after a restart: %v %v", r, err)
+	}
+	out, err := s.Call(ctx, &functionv1.CallRequest{Name: "words", Repository: "r"})
+	if err != nil || out.GetRun().GetId() != "3" {
+		t.Errorf("the first run after a restart: %v %v, want id 3", out.GetRun(), err)
+	}
+	add.Replace = true
+	if _, err := s.Add(ctx, add); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := s.Call(ctx, wasm); err != nil || out.GetRun().GetId() != "2" {
+		t.Errorf("the first run after a replace: %v %v, want id 2", out.GetRun(), err)
+	}
+	if got := ids(s, "todo_count"); !slices.Equal(got, []string{"2", "1"}) {
+		t.Errorf("todo_count runs after a replace = %v, want [2 1]", got)
+	}
+	if _, err := s.Remove(ctx, &functionv1.RemoveRequest{Name: "todo_count"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, RunsDir, "todo_count.json")); !os.IsNotExist(err) {
+		t.Errorf("the runs of a removed function are still kept: %v", err)
+	}
+	add.Replace = false
+	if _, err := s.Add(ctx, add); err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(s, "todo_count"); len(got) != 0 {
+		t.Errorf("a function added again after a remove has runs %v", got)
+	}
+	if err := s.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// A file that does not read leaves the function with no runs, and the next run writes it.
+	if err := os.WriteFile(filepath.Join(dir, RunsDir, "words.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s = open()
+	defer func() { _ = s.Close(ctx) }()
+	if got := ids(s, "words"); len(got) != 0 {
+		t.Errorf("words runs from a broken file = %v", got)
+	}
+	if out, err := s.Call(ctx, &functionv1.CallRequest{Name: "words", Repository: "r"}); err != nil || out.GetRun().GetId() != "1" {
+		t.Errorf("a run after a broken file: %v %v", out.GetRun(), err)
+	}
+}

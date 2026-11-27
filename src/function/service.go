@@ -88,7 +88,6 @@ type Server struct {
 	allowLocal atomic.Bool
 	// public is public mode (SetPublic): Call runs built-ins only.
 	public atomic.Bool
-	seq    atomic.Uint64
 
 	builtinCache *batchCache
 
@@ -110,9 +109,8 @@ type entry struct {
 	builtin *Builtin
 	added   time.Time
 	use     sync.RWMutex
-
-	runsMu sync.Mutex
-	runs   []*functionv1.FunctionRun // newest first
+	// runs is the function's last runs; a replace hands it to the new entry.
+	runs *runLog
 }
 
 // NewServer returns a Server over opts.Dir. Start loads the functions; Close frees them.
@@ -134,7 +132,7 @@ func NewServer(opts ServerOptions) (*Server, error) {
 		if err := errors.Join(checkMeta(b.Category, b.Tags, b.Params)...); err != nil {
 			return nil, fmt.Errorf("function: the built-in %s: %w", b.Name, err)
 		}
-		s.fns[b.Name] = &entry{builtin: b, added: time.Now()}
+		s.fns[b.Name] = &entry{builtin: b, added: time.Now(), runs: s.runLog(b.Name)}
 	}
 	return s, nil
 }
@@ -190,7 +188,7 @@ func (s *Server) Start(ctx context.Context) {
 			added = st.ModTime()
 		}
 		s.mu.Lock()
-		s.fns[d.Name()] = &entry{fn: fn, added: added}
+		s.fns[d.Name()] = &entry{fn: fn, added: added, runs: s.runLog(d.Name())}
 		s.notify()
 		s.mu.Unlock()
 	}
@@ -216,6 +214,16 @@ func (s *Server) Close(ctx context.Context) error {
 	errs = append(errs, s.rt.Close(ctx))
 	s.cache.Close()
 	return errors.Join(errs...)
+}
+
+// runLog opens the kept runs of the function name. A file that does not read is logged
+// and the function starts with no runs.
+func (s *Server) runLog(name string) *runLog {
+	l, err := openRunLog(s.opts.Dir, name)
+	if err != nil {
+		s.opts.Logger.Warn().Err(err).Str("function", name).Msg("function: the kept runs do not read")
+	}
+	return l
 }
 
 // errNoName answers a request that names no function.
@@ -333,6 +341,11 @@ func (s *Server) Add(ctx context.Context, req *functionv1.AddRequest) (*function
 		return nil, closing(ctx, fn, codes.Internal, err.Error())
 	}
 	e := &entry{fn: fn, added: time.Now()}
+	if old != nil {
+		e.runs = old.runs
+	} else {
+		e.runs = s.runLog(m.Name)
+	}
 	s.mu.Lock()
 	s.fns[m.Name] = e
 	s.notify()
@@ -422,6 +435,9 @@ func (s *Server) Remove(ctx context.Context, req *functionv1.RemoveRequest) (*fu
 	if err := os.RemoveAll(filepath.Join(s.opts.Dir, e.fn.Manifest.Name)); err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
 	}
+	if err := e.runs.remove(); err != nil {
+		s.opts.Logger.Warn().Err(err).Str("function", e.fn.Manifest.Name).Msg("function: the runs are not removed")
+	}
 	s.mu.Lock()
 	delete(s.fns, e.fn.Manifest.Name)
 	s.notify()
@@ -500,7 +516,6 @@ func (s *Server) Call(ctx context.Context, req *functionv1.CallRequest) (*functi
 		}
 	}
 	run := &functionv1.FunctionRun{
-		Id:       strconv.FormatUint(s.seq.Add(1), 10),
 		Function: fn.Manifest.Name, Version: fn.Version, Status: "ok",
 		Error: out.GetError(), Logs: out.GetLogs(), RowsIn: rowsIn, RowsOut: out.GetRows().GetRows(),
 		Cached: out.GetCached(), StartedAt: timestamppb.New(started), DurationMs: took.Milliseconds(),
@@ -514,11 +529,12 @@ func (s *Server) Call(ctx context.Context, req *functionv1.CallRequest) (*functi
 	return out, nil
 }
 
-// record keeps a run of e and wakes every WatchRuns.
+// record gives a run of e its id, keeps it and wakes every WatchRuns. A run that cannot be
+// written is still kept in memory, and the next one writes the file again.
 func (s *Server) record(e *entry, run *functionv1.FunctionRun) {
-	e.runsMu.Lock()
-	e.runs = append([]*functionv1.FunctionRun{run}, e.runs[:min(len(e.runs), MaxRuns-1)]...)
-	e.runsMu.Unlock()
+	if err := e.runs.add(run); err != nil {
+		s.opts.Logger.Warn().Err(err).Str("function", run.GetFunction()).Msg("function: the run is not written")
+	}
 	s.mu.Lock()
 	if !s.closed {
 		s.notify()
@@ -532,10 +548,7 @@ func (s *Server) ListRuns(_ context.Context, req *functionv1.ListRunsRequest) (*
 	if err != nil {
 		return nil, err
 	}
-	e.runsMu.Lock()
-	runs := slices.Clone(e.runs)
-	e.runsMu.Unlock()
-	return &functionv1.ListRunsResponse{Runs: runs}, nil
+	return &functionv1.ListRunsResponse{Runs: e.runs.list()}, nil
 }
 
 // WatchRuns streams the runs of a function: first those ListRuns lists, then each run as
@@ -558,9 +571,7 @@ func (s *Server) WatchRuns(req *functionv1.WatchRunsRequest, stream grpc.ServerS
 		case e == nil:
 			return status.Errorf(codes.NotFound, "no function %q", req.GetName())
 		}
-		e.runsMu.Lock()
-		runs := slices.Clone(e.runs)
-		e.runsMu.Unlock()
+		runs := e.runs.list()
 		msg := &functionv1.WatchRunsResponse{Reset_: e != cur}
 		for _, r := range runs {
 			if !msg.Reset_ && runSeq(r) <= last {
@@ -585,12 +596,6 @@ func (s *Server) WatchRuns(req *functionv1.WatchRunsRequest, stream grpc.ServerS
 	}
 }
 
-// runSeq is the number of a run's id, which the server counts up.
-func runSeq(r *functionv1.FunctionRun) uint64 {
-	n, _ := strconv.ParseUint(r.GetId(), 10, 64)
-	return n
-}
-
 // notify wakes every WatchRuns. s.mu is held for writing.
 func (s *Server) notify() {
 	close(s.changed)
@@ -603,9 +608,7 @@ func (s *Server) GetRun(_ context.Context, req *functionv1.GetRunRequest) (*func
 	if err != nil {
 		return nil, err
 	}
-	e.runsMu.Lock()
-	defer e.runsMu.Unlock()
-	for _, r := range e.runs {
+	for _, r := range e.runs.list() {
 		if r.GetId() == req.GetId() {
 			return &functionv1.GetRunResponse{Run: r}, nil
 		}

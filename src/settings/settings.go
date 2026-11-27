@@ -23,6 +23,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/internal/atomicfile"
 	"github.com/inorbithr/ahto/src/internal/digest"
 	"github.com/inorbithr/ahto/src/pb"
 	settingsv1 "github.com/inorbithr/ahto/src/pb/ahto/settings/v1"
@@ -350,21 +351,5 @@ func write(path string, data []byte) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(dir, ".settings-*.yaml")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(f.Name()) }()
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Chmod(0o600); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), path)
+	return atomicfile.Write(path, data)
 }

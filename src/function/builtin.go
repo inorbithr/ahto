@@ -330,7 +330,7 @@ func builtinError(ctx context.Context, err error) error {
 
 func (s *Server) builtinRun(e *entry, call BuiltinCall, started time.Time, rows int64, err error, cached bool) *functionv1.FunctionRun {
 	run := &functionv1.FunctionRun{
-		Id: strconv.FormatUint(s.seq.Add(1), 10), Function: e.builtin.Name, Version: KindBuiltin, Status: "ok",
+		Function: e.builtin.Name, Version: KindBuiltin, Status: "ok",
 		RowsOut: rows, Cached: cached, StartedAt: timestamppb.New(started), DurationMs: time.Since(started).Milliseconds(),
 		Repository: call.Repository,
 	}

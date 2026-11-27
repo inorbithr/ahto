@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"unicode/utf8"
@@ -17,6 +17,7 @@ import (
 	"github.com/inorbithr/ahto/src/adapters/arrow"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/internal/atomicfile"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/perf"
 )
@@ -497,18 +498,12 @@ func (e *Engine) exportArrow(ctx context.Context, q, path string) (n int64, err 
 		return 0, err
 	}
 	defer r.Release()
-	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	err = atomicfile.WriteFunc(path, func(w io.Writer) (err error) {
+		n, err = arrow.WriteIPC(w, r)
+		return err
+	})
 	if err != nil {
 		return 0, err
 	}
-	defer func() {
-		if err != nil {
-			_ = os.Remove(f.Name())
-		}
-	}()
-	n, err = arrow.WriteIPC(f, r)
-	if err = errors.Join(err, f.Close()); err != nil {
-		return 0, err
-	}
-	return n, os.Rename(f.Name(), path)
+	return n, nil
 }

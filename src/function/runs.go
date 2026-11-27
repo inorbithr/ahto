@@ -1,0 +1,98 @@
+package function
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"sync"
+
+	"google.golang.org/protobuf/encoding/protojson"
+
+	"github.com/inorbithr/ahto/src/internal/atomicfile"
+	functionv1 "github.com/inorbithr/ahto/src/pb/ahto/function/v1"
+)
+
+// RunsDir is the folder in Dir that keeps each function's last runs, one file per
+// function, so they outlast a restart. Its name is not a function name, so Start skips it.
+const RunsDir = ".runs"
+
+// runLog is the last runs of one function, newest first, and the file that keeps them.
+// A replaced function keeps its log, so its runs and their ids go on across versions.
+type runLog struct {
+	mu   sync.Mutex
+	path string // "" keeps the runs in memory only
+	runs []*functionv1.FunctionRun
+	seq  uint64 // the id of the newest run; ids count up per function
+}
+
+// openRunLog reads the runs of the function name from dir, if it has any. A file that does
+// not read is reported and the log starts empty; the next run writes it again.
+func openRunLog(dir, name string) (*runLog, error) {
+	l := &runLog{path: filepath.Join(dir, RunsDir, name+".json")}
+	b, err := os.ReadFile(l.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return l, nil
+	}
+	var kept functionv1.ListRunsResponse
+	if err == nil {
+		err = protojson.Unmarshal(b, &kept)
+	}
+	if err != nil {
+		return l, err
+	}
+	l.runs = kept.GetRuns()[:min(len(kept.GetRuns()), MaxRuns)]
+	for _, r := range l.runs {
+		l.seq = max(l.seq, runSeq(r))
+	}
+	return l, nil
+}
+
+// add gives run the next id of the function, keeps it first and writes the file.
+func (l *runLog) add(run *functionv1.FunctionRun) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.seq++
+	run.Id = strconv.FormatUint(l.seq, 10)
+	l.runs = append([]*functionv1.FunctionRun{run}, l.runs[:min(len(l.runs), MaxRuns-1)]...)
+	if l.path == "" {
+		return nil
+	}
+	b, err := protojson.Marshal(&functionv1.ListRunsResponse{Runs: l.runs})
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(l.path), 0o750); err != nil {
+		return err
+	}
+	return atomicfile.Write(l.path, b)
+}
+
+// list is the runs, newest first.
+func (l *runLog) list() []*functionv1.FunctionRun {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.runs)
+}
+
+// remove forgets the runs and their file, for a function that is removed.
+func (l *runLog) remove() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.runs, l.seq = nil, 0
+	if l.path == "" {
+		return nil
+	}
+	if err := os.Remove(l.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// runSeq is the number of a run's id, which counts up per function.
+func runSeq(r *functionv1.FunctionRun) uint64 {
+	n, _ := strconv.ParseUint(r.GetId(), 10, 64)
+	return n
+}

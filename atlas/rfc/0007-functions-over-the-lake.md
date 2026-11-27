@@ -736,3 +736,55 @@ the first matching route wins. Details and tests are in RFC 0005, "The last thre
     `src/function/...` pass without it; golangci-lint reports 0 issues; the direct Go modules
     were current on the proxy on 2026-11-27.
   - Not touched: the UI. It shows whatever Get answers, so `todo_count` now reads as the example.
+
+## Function runs outlast a restart (built 2026-11-27)
+
+- **Asked** (play retest brief 0001, item 7): runs were kept in memory only (the last 50), so
+  after a restart every built-in read "Not run yet". Keep them in the lake or the settings
+  store, whichever already persists, with no new store; give run ids per function, or filter a
+  global id per function. The UI side (the trigger shown as "when called", no table named that
+  does not exist) is not part of this item; the `fn_<name>` table becomes real with item 8.
+- **Found**:
+  - `ServerOptions.Dir` is `<lake>/functions` (`cli/settings.go`), inside the lake folder, so it
+    already outlasts a restart. `Start` skips a folder whose name is not a function name.
+  - Runs lived in each entry (`runsMu`, `runs`) and took their id from one `atomic.Uint64` on
+    the server, so ids were global and started again at 1 after every restart.
+  - Five copies of "write a temp file next to it, then rename": `settings.write`,
+    `p2p` `Log.Save`, `filelist`, `syncer` `schedule.write` and `query` `exportArrow`. They
+    differed in temp names, in whether they synced and in clean-up on error.
+- **Decided**:
+  - Runs are kept in the lake: `<lake>/functions/.runs/<name>.json`, the protojson of a
+    `ListRunsResponse`, newest first, at most `MaxRuns` (50). `.runs` is not a function name,
+    so `Start` skips it. No new store, and the settings store is not used (it holds settings,
+    not results).
+  - Ids count per function. `runLog` (`src/function/runs.go`) holds a function's runs and its
+    counter, seeded from the highest id it reads back. Built-ins and wasm functions share it.
+  - A replace hands the same log to the new version, so history and ids go on across versions
+    (WatchRuns still sends a reset on a replace). Remove deletes the file, so a function added
+    again starts at 1. A file that does not read is logged and the log starts empty; the next
+    run writes it again.
+  - The five temp-and-rename copies are one package, `src/internal/atomicfile` (`Write`,
+    `WriteFunc`): a hidden temp file next to the target, 0600, synced, closed, renamed, removed
+    on any error. Callers keep their own folder creation and permissions.
+- **Built**: `src/function/runs.go` (`RunsDir`, `runLog`, `openRunLog`, `runSeq` moved here),
+  `src/function/service.go` (entries hold a `*runLog`; `record`, `ListRuns`, `WatchRuns`,
+  `GetRun`, `Add`, `Remove` use it; the global counter is gone), `src/function/builtin.go`
+  (no id set there), `src/internal/atomicfile`, and `settings`, `p2p/members.go`, `filelist`,
+  `syncer/schedule.go` and `query/find.go` moved onto it.
+- **Proof**:
+  - `TestRunsOutlastRestart`: the ids of `words` ([2 1]) and `todo_count` ([1]) outlast a new
+    server on the same folder; GetRun `words/1` keeps RowsOut 3; the next `words` run is 3; a
+    replace of `todo_count` goes on at 2; Remove deletes `.runs/todo_count.json` and a function
+    added again has no runs; a file holding `{` gives no runs and the next run is 1.
+  - `TestWrite` (`atomicfile`): an overwrite, mode 0600, a failed write keeps the old file and
+    leaves no temp file, a missing folder fails.
+  - Gateway, on a lake in a scratch folder with a one-commit repository (not the owner's lake):
+    two `POST /v1/functions/todo_comments/call` gave runs 2 and 1 and wrote
+    `functions/.runs/todo_comments.json` (0600). After a stop and a new `ahto serve`,
+    `GET /v1/functions/todo_comments/runs` still listed 2 and 1, `GET .../runs/1` answered,
+    and the next call was run 3. A function never called (`hot_files`) answers `{"runs":[]}`.
+  - `go test` of `src/function/...`, `src/internal/...`, `settings`, `p2p`, `filelist`,
+    `syncer`, `query`, `protocol`, `cli` and `src/source` passes with `-tags=duckdb_arrow`, and
+    the tag-free packages and `src/source` pass without it; golangci-lint reports 0 issues; the
+    direct Go modules were current on the proxy on 2026-11-27.
+  - Not touched: the UI.
