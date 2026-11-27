@@ -7,6 +7,7 @@ import {
   commitOf,
   getActivity,
   getFileSummary,
+  landedMs,
   listAuthors,
   listHistory,
   unserved,
@@ -132,7 +133,7 @@ export async function loadRepoLake(
         repo: r.name,
         commit: c.commit,
         author: c.author,
-        time: c.authorTime ? timestampMs(c.authorTime) : 0,
+        time: landedMs(c), // when it landed: the lake's latest changes are sorted by it across repositories
         subject: c.subject,
       })),
     };

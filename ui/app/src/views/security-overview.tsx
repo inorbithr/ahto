@@ -165,7 +165,7 @@ export function OverviewTab({
 
   return (
     <div className="flex flex-col gap-3">
-      <Verdict posture={p} checks={checks} />
+      <Verdict posture={p} checks={checks} base={hash} />
       <PostureKpis posture={p} graded={graded ?? null} checks={checks} vulnDeps={vulnDeps} now={now} base={hash} />
 
       {/* What, where, how likely. */}
@@ -301,10 +301,27 @@ const ageText = (d: number) => {
   return days >= 730 ? `${Math.floor(days / 365)} years` : days >= 60 ? `${Math.floor(days / 30)} months` : `${days} days`;
 };
 
-/** The verdict: the grade, the safety level over every check, and each check's answer. Shared by this tab and
- *  the code lens's Security summary. */
-export function Verdict({ posture: p, checks }: { posture: GetPostureResponse | null; checks: readonly Check[] }) {
+/** Where a check's evidence is in the Security lens at `base`: the graded findings, the code scan's findings
+ *  (secrets first, then sensitive files, the kinds its answer counts), the upkeep (which holds the bus
+ *  factor), or the advisory sources. */
+export function checkHref(base: string, key: string, byKind: Record<string, number>): string {
+  switch (key) {
+    case "vulns":
+      return findingsHref(base, {});
+    case "code":
+      return findingsHref(base, { fkind: byKind.secret ? "secret" : byKind.sensitive_file ? "sensitive_file" : "all" });
+    case "feeds":
+      return withQuery(base, { tab: "sources", id: null });
+    default:
+      return withQuery(base, { tab: "maintenance", id: null });
+  }
+}
+
+/** The verdict: the grade, the safety level over every check, and each check's answer, each opening its
+ *  evidence in the Security lens at `base`. Shared by this tab and the code lens's Security summary. */
+export function Verdict({ posture: p, checks, base }: { posture: GetPostureResponse | null; checks: readonly Check[]; base: string }) {
   const s = safety(checks);
+  const byKind = kindCounts(p?.byKind ?? []);
   const letter = p ? gradeLetter(p.grade) : "";
   return (
     <section className="bg-card grid gap-4 rounded-xl border p-4 @2xl:grid-cols-[auto_minmax(0,1fr)] @5xl:grid-cols-[auto_minmax(0,1fr)_minmax(0,1.1fr)]">
@@ -324,17 +341,24 @@ export function Verdict({ posture: p, checks }: { posture: GetPostureResponse | 
           {s.ran} of {s.total} checks ran · the level is the worst of them · {p?.commit ? <span className="font-mono">{p.commit.slice(0, 12)}</span> : "default branch"}
         </span>
       </div>
-      <ul className="flex flex-col divide-y rounded-lg border @2xl:col-span-2 @5xl:col-span-1">
+      <ul className="flex flex-col divide-y overflow-hidden rounded-lg border @2xl:col-span-2 @5xl:col-span-1">
         {checks.map((c) => (
-          <li key={c.key} className="flex items-start gap-2.5 px-3 py-2">
-            <LevelIcon level={c.level} className={cn("mt-0.5 size-4 shrink-0", LEVEL_TEXT_CLASS[c.level])} />
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span className="flex items-baseline justify-between gap-2">
-                <span className="text-[12.5px] font-medium">{c.name}</span>
-                <span className={cn("shrink-0 text-[12px] font-medium", LEVEL_TEXT_CLASS[c.level])}>{c.answer}</span>
+          <li key={c.key}>
+            <a
+              href={checkHref(base, c.key, byKind)}
+              data-check={c.key}
+              className="group hover:bg-muted/60 focus-visible:ring-ring flex items-start gap-2.5 px-3 py-2 outline-none focus-visible:ring-2 focus-visible:ring-inset"
+            >
+              <LevelIcon level={c.level} className={cn("mt-0.5 size-4 shrink-0", LEVEL_TEXT_CLASS[c.level])} />
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="flex items-baseline justify-between gap-2">
+                  <span className="text-[12.5px] font-medium group-hover:underline">{c.name}</span>
+                  <span className={cn("shrink-0 text-[12px] font-medium", LEVEL_TEXT_CLASS[c.level])}>{c.answer}</span>
+                </span>
+                <span className="text-muted-foreground line-clamp-2 text-[11.5px] text-pretty">{c.why}</span>
               </span>
-              <span className="text-muted-foreground line-clamp-2 text-[11.5px] text-pretty">{c.why}</span>
-            </span>
+              <ArrowRight className="text-muted-foreground mt-0.5 size-3.5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" aria-hidden />
+            </a>
           </li>
         ))}
       </ul>

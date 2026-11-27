@@ -32,12 +32,12 @@ import { formatCode, isCommitId } from "../code-route.ts";
 import { EMAIL_HIDDEN, linkRefs, parseCommitMessage, pullRequestUrl, reviewedOn } from "../commit-message.ts";
 import { Markdown } from "../markdown.tsx";
 import type { GetCommitResponse, Review, ReviewComment, Signature } from "../gen/ahto/source/v1/source_pb.ts";
-import { monthRuns, whenText } from "../format.ts";
+import { monthRuns, whenText, whenTitle } from "../format.ts";
 import { useNow } from "../pages.tsx";
 import { useMore } from "../paging.ts";
 import { Avatar, Card, CopyButton, Facts, MoreFooter, Note, outlineButton, PageHead, PersonName, Pill, useMedia, WIDE } from "../parts.tsx";
 import { commentThreads, readMessage, reviewerRows, reviewName, UNNAMED, type Entry } from "../review.ts";
-import { commitOf, getCommit, getReview, HISTORY_PAGE, listHistory, resolve, type FileChange } from "../source.ts";
+import { commitOf, getCommit, getReview, HISTORY_PAGE, landedMs, listHistory, resolve, type FileChange } from "../source.ts";
 import { BTN, DiffBody, readSide, TONE, useLineDiff, type Notes } from "./code-file.tsx";
 import { CodeHead, useCodeReload, useSourceLoad } from "./code.tsx";
 
@@ -66,6 +66,19 @@ export function HistoryView({ repo, rev, path }: { repo: string; rev: string; pa
     (c) => c.commit,
   );
   const commits = d ? m.rows : null;
+  // Rows are dated by when they landed (landedMs), the order the history follows; the author time can be months
+  // older on a reviewed change, and would split a month in two. Days with more than one commit show the minute too,
+  // so their order reads as newest first.
+  const busyDays = useMemo(() => {
+    const seen = new Set<string>(), busy = new Set<string>();
+    for (const c of commits ?? []) {
+      const ms = landedMs(c);
+      const day = ms ? new Date(ms).toISOString().slice(0, 10) : "";
+      if (day && seen.has(day)) busy.add(day);
+      seen.add(day);
+    }
+    return busy;
+  }, [commits]);
   // tree, file, exec, symlink or gitlink (Resolve); a path gone at this ref has no browse link.
   const browse = d?.kind === "tree" || (d && !path) ? "tree" : d?.kind === "file" || d?.kind === "exec" || d?.kind === "symlink" ? "blob" : null;
   return (
@@ -91,7 +104,7 @@ export function HistoryView({ repo, rev, path }: { repo: string; rev: string; pa
           <Note>No history in the lake for this path yet. The crawler records which commits changed which files; it appears here once it has.</Note>
         ) : (
           <div className="overflow-hidden rounded-lg border">
-            {monthRuns(commits, (c) => (c.authorTime ? timestampMs(c.authorTime) : undefined)).map((run, i) => (
+            {monthRuns(commits, (c) => landedMs(c) || undefined).map((run, i) => (
               <section key={`${i}\u0000${run.month}`} aria-label={run.month} className={i ? "border-t" : undefined}>
                 <h3 className="bg-muted/40 text-muted-foreground flex items-center gap-2 border-b px-3 py-1.5 text-[12px] font-medium">
                   <GitCommitHorizontal className="size-3.5" aria-hidden />
@@ -101,7 +114,8 @@ export function HistoryView({ repo, rev, path }: { repo: string; rev: string; pa
                 <ol className="divide-y">
                   {run.rows.map((c) => {
                     const href = formatCode({ view: "commit", repo, id: c.commit });
-                    const ms = c.authorTime ? timestampMs(c.authorTime) : 0;
+                    const ms = landedMs(c);
+                    const written = c.authorTime ? timestampMs(c.authorTime) : ms;
                     return (
                       <li key={c.commit} className="hover:bg-muted/40 flex min-w-0 items-center gap-3 px-3 py-2.5 transition-colors">
                         <Avatar name={c.author || "?"} size={28} />
@@ -114,8 +128,8 @@ export function HistoryView({ repo, rev, path }: { repo: string; rev: string; pa
                             {ms ? (
                               <>
                                 <span aria-hidden>·</span>
-                                <span className="shrink-0 tabular-nums" title={new Date(ms).toLocaleString()}>
-                                  {whenText(ms, now)}
+                                <span className="shrink-0 tabular-nums" title={whenTitle(ms, written)}>
+                                  {whenText(ms, now, busyDays.has(new Date(ms).toISOString().slice(0, 10)))}
                                 </span>
                               </>
                             ) : null}
