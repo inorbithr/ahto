@@ -72,6 +72,7 @@ type Service struct {
 
 	mu      sync.Mutex
 	used    map[[nonceLen]byte]int64 // challenges that signed someone in, by expiry
+	counts  map[string]uint32        // passkey signature counters, by hex of the key
 	code    string                   // the live one-time code, in memory only
 	codeExp int64
 }
@@ -93,6 +94,10 @@ func New(dir string, log *p2p.LogV2, lease Lease) (*Service, error) {
 	}
 	idle, life := s.limits()
 	if s.sessions, err = openStore(root, s.now(), idle, life); err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	if s.counts, err = loadCounts(root); err != nil {
 		_ = root.Close()
 		return nil, err
 	}
@@ -196,34 +201,38 @@ func (s *Service) CreateSignInChallenge(ctx context.Context, _ *identityv1.Creat
 	var rnd [8]byte
 	_, _ = rand.Read(rnd[:])
 	exp := s.now().Add(nonceLife).Unix()
-	n := s.challenge(fp, md(ctx, protocol.MDOrigin), rnd[:], exp)
+	origin := md(ctx, protocol.MDOrigin)
+	n := s.challenge(fp, origin, rnd[:], exp)
+	rp, _ := rpID(origin) // empty where the origin is not a web one: no passkeys there
 	return &identityv1.CreateSignInChallengeResponse{
-		Nonce: n[:], ExpiresAt: timestamppb.New(time.Unix(exp, 0)), NetworkFingerprint: fp,
+		Nonce: n[:], ExpiresAt: timestamppb.New(time.Unix(exp, 0)), NetworkFingerprint: fp, RpId: rp,
 	}, nil
 }
 
 var errOff = status.Error(codes.FailedPrecondition, "identity is off on this node")
 
-// VerifySignIn signs a person in with a device key's signature over a challenge. With a
-// session present it is a reauth that keeps the session: by that session's own person, and
-// for a stale one by the session's own key.
+// VerifySignIn signs a person in with a device key's signature or a passkey's assertion
+// over a challenge. With a session present it is a reauth that keeps the session: by that
+// session's own person, and for a stale one by the session's own credential, which never
+// moves the session's absolute end.
 func (s *Service) VerifySignIn(ctx context.Context, req *identityv1.VerifySignInRequest) (*identityv1.VerifySignInResponse, error) {
 	if !s.on() {
 		return nil, errOff
 	}
-	var proof *identityv1.KeySignature
+	now := s.now()
+	var g p2p.Grant
+	var key []byte
+	var err error
 	switch p := req.GetProof().(type) {
 	case *identityv1.VerifySignInRequest_Key:
-		proof = p.Key
+		g, key, err = s.verify(ctx, req.GetNonce(), p.Key, now)
+	case *identityv1.VerifySignInRequest_Passkey:
+		g, key, err = s.assert(ctx, req.GetNonce(), p.Passkey, now)
 	case *identityv1.VerifySignInRequest_OneTimeCode:
 		return s.redeem(ctx, p.OneTimeCode)
-	case nil:
-		return nil, status.Error(codes.InvalidArgument, "a sign-in needs a proof")
 	default:
-		return nil, status.Error(codes.Unimplemented, "passkey sign-in is not served yet")
+		return nil, status.Error(codes.InvalidArgument, "a sign-in needs a proof")
 	}
-	now := s.now()
-	g, key, err := s.verify(ctx, req.GetNonce(), proof, now)
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +241,7 @@ func (s *Service) VerifySignIn(ctx context.Context, req *identityv1.VerifySignIn
 	case cur != nil && cur.person != g.Person:
 		return nil, status.Error(codes.PermissionDenied, "this session belongs to another person; sign out first")
 	case stale && !bytes.Equal(key, cur.cred):
-		return nil, status.Error(codes.PermissionDenied, "an idle session is kept only by the key that signed it in")
+		return nil, status.Error(codes.PermissionDenied, "an idle session is kept only by the credential that signed it in")
 	}
 	if err := s.spend(req.GetNonce(), now); err != nil {
 		return nil, err

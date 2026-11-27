@@ -13,6 +13,7 @@ import (
 	"github.com/0x19/ahto/src/internal/paging"
 	"github.com/0x19/ahto/src/p2p"
 	identityv1 "github.com/0x19/ahto/src/pb/ahto/identity/v1"
+	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -45,6 +46,14 @@ func PossessionText(fingerprint string, nonce, key []byte) []byte {
 	fp, _ := hex.DecodeString(fingerprint)
 	b := make([]byte, 0, len(PossessionContext)+len(fp)+len(nonce)+len(key))
 	return append(append(append(append(b, PossessionContext...), fp...), nonce...), key...)
+}
+
+// joinID is the person id a join over the challenge nonce creates: known before the join,
+// so a passkey's user.id can be that id's bytes. A challenge serves one join, so it names
+// one person.
+func joinID(nonce []byte) string {
+	h := sha256.Sum256(append([]byte("ahto/person/v1\n"), nonce...))
+	return hex.EncodeToString(h[:16])
 }
 
 // write commits d through the authority group, signed with the node's admin key, again
@@ -152,9 +161,11 @@ func (s *Service) invitePB(inv p2p.Invite) *identityv1.Invite {
 }
 
 // AcceptInvite joins the network with an invite: one log entry creates the person, binds
-// their device key, which proved possession over a challenge of this node, and spends the
-// invite; then it signs them in. The display name is checked (maxName, text) and not
-// kept: the log is append-only and a name is personal data it could not erase.
+// their device key, which proved possession over a challenge of this node, or their
+// passkey, registered over one, and spends the invite; then it signs them in. The person
+// id is joinID of that challenge, so a passkey's user.id can name it. The display name is
+// checked (maxName, text) and not kept: the log is append-only and a name is personal
+// data it could not erase.
 func (s *Service) AcceptInvite(ctx context.Context, req *identityv1.AcceptInviteRequest) (*identityv1.AcceptInviteResponse, error) {
 	if !s.on() {
 		return nil, errOff
@@ -167,21 +178,9 @@ func (s *Service) AcceptInvite(ctx context.Context, req *identityv1.AcceptInvite
 	if err != nil {
 		return nil, err
 	}
-	dk := req.GetCredential().GetDeviceKey()
-	switch {
-	case req.GetCredential().GetPasskey() != nil:
-		return nil, status.Error(codes.Unimplemented, "passkey registration is not served yet")
-	case dk == nil:
-		return nil, status.Error(codes.InvalidArgument, "an invite is accepted with a device key")
-	case dk.GetTransportRole() != identityv1.TransportRole_TRANSPORT_ROLE_UNSPECIFIED:
-		return nil, status.Error(codes.Unimplemented, "an invite admits a person, not a node of the network")
-	case dk.GetKeyType() != identityv1.KeyType_KEY_TYPE_ED25519 && dk.GetKeyType() != identityv1.KeyType_KEY_TYPE_P256:
-		return nil, status.Error(codes.InvalidArgument, "the key type is ed25519 or P-256")
-	}
-	key := append([]byte{byte(dk.GetKeyType())}, dk.GetPublicKey()...)
-	digest := sha256.Sum256(PossessionText(fp, req.GetNonce(), key))
-	if !p2p.VerifyKey(key, digest[:], dk.GetSignature()) {
-		return nil, status.Error(codes.Unauthenticated, "the signature does not prove this key over the challenge")
+	nk, err := s.credential(ctx, fp, req.GetNonce(), req.GetCredential())
+	if err != nil {
+		return nil, err
 	}
 	token, err := base64.RawURLEncoding.DecodeString(req.GetToken())
 	if err != nil || len(token) != 32 {
@@ -194,15 +193,15 @@ func (s *Service) AcceptInvite(ctx context.Context, req *identityv1.AcceptInvite
 	if err := s.spend(req.GetNonce(), now); err != nil {
 		return nil, err
 	}
-	var id [16]byte
-	_, _ = rand.Read(id[:])
-	person := hex.EncodeToString(id[:])
-	if _, err := s.write(p2p.Draft{Kind: p2p.KindJoin, F: [][]byte{h[:], []byte(person), key, nil, nil}}, nil, ""); err != nil {
+	person := joinID(req.GetNonce())
+	if _, err := s.write(p2p.Draft{Kind: p2p.KindJoin, Arg: nk.flags, F: append([][]byte{h[:], []byte(person)}, nk.f...)}, nil, ""); err != nil {
 		if status.Code(err) == codes.FailedPrecondition {
 			return nil, status.Error(codes.FailedPrecondition, "the log refused the join: the invite was used meanwhile, or the key is a credential already")
 		}
 		return nil, err
 	}
+	key := nk.f[0]
+	_ = s.counted(key, nk.count) // a lost first count only lets the next sign-in set it
 	n, err := s.open(ctx, person, key, now)
 	if err != nil {
 		return nil, err
@@ -210,4 +209,48 @@ func (s *Service) AcceptInvite(ctx context.Context, req *identityv1.AcceptInvite
 	return &identityv1.AcceptInviteResponse{
 		Person: &identityv1.Person{Id: person, State: identityv1.State_STATE_ACTIVE}, Session: s.sessionPB(n, true),
 	}, nil
+}
+
+// AddCredential binds one more device key or passkey to the caller, proved over a
+// challenge of this node; a passkey's user.id is the caller's person id in bytes. The
+// label is checked as a display name is and, like it, not kept. The entry names the
+// session's credential as who asked.
+func (s *Service) AddCredential(ctx context.Context, req *identityv1.AddCredentialRequest) (*identityv1.AddCredentialResponse, error) {
+	cur, err := s.signedIn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	nc := req.GetCredential()
+	if !p2p.Text(nc.GetLabel(), maxName) {
+		return nil, status.Errorf(codes.InvalidArgument, "a label is at most %d bytes of UTF-8 with no control characters", maxName)
+	}
+	now := s.now()
+	fp, err := s.challenged(ctx, req.GetNonce(), now)
+	if err != nil {
+		return nil, err
+	}
+	nk, err := s.credential(ctx, fp, req.GetNonce(), nc)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.spend(req.GetNonce(), now); err != nil {
+		return nil, err
+	}
+	if _, err := s.write(p2p.Draft{Kind: p2p.KindCredential, Arg: nk.flags, F: append([][]byte{[]byte(cur.person)}, nk.f...)}, cur.cred, ""); err != nil {
+		if status.Code(err) == codes.FailedPrecondition {
+			return nil, status.Error(codes.FailedPrecondition, "the log refused the credential: the key or passkey is bound already")
+		}
+		return nil, err
+	}
+	key := nk.f[0]
+	_ = s.counted(key, nk.count) // a lost first count only lets the next sign-in set it
+	c := &identityv1.Credential{
+		Id: hex.EncodeToString(key), PersonId: cur.person, Kind: identityv1.Credential_KIND_DEVICE_KEY,
+		KeyType: identityv1.KeyType(key[0]), Fingerprint: hex.EncodeToString(key),
+		State: identityv1.State_STATE_ACTIVE, CreatedAt: timestamppb.New(now),
+	}
+	if nk.f[2] != nil {
+		c.Kind, c.Aaguid = identityv1.Credential_KIND_PASSKEY, uuid.UUID(nk.f[2]).String()
+	}
+	return &identityv1.AddCredentialResponse{Credential: c}, nil
 }
