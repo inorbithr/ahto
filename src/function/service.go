@@ -1,6 +1,7 @@
 package function
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -129,6 +130,9 @@ func NewServer(opts ServerOptions) (*Server, error) {
 		b := &opts.Builtins[i]
 		if !nameRE.MatchString(b.Name) || s.fns[b.Name] != nil {
 			return nil, fmt.Errorf("function: the built-in name %q is not valid or is taken twice", b.Name)
+		}
+		if err := errors.Join(checkMeta(b.Category, b.Tags, b.Params)...); err != nil {
+			return nil, fmt.Errorf("function: the built-in %s: %w", b.Name, err)
 		}
 		s.fns[b.Name] = &entry{builtin: b, added: time.Now()}
 	}
@@ -471,9 +475,14 @@ func (s *Server) Call(ctx context.Context, req *functionv1.CallRequest) (*functi
 
 	e.use.RLock()
 	fn := e.fn
+	args, err := checkArgs(fn.Manifest.Name, fn.Manifest.Params, req.GetArgs())
+	if err != nil {
+		e.use.RUnlock()
+		return nil, err
+	}
 	started := time.Now()
 	resp, err := s.rt.Run(ctx, fn, &functionv1.RunRequest{
-		Repository: req.GetRepository(), CommitOid: req.GetCommitOid(), Args: req.GetArgs(), Input: input,
+		Repository: req.GetRepository(), CommitOid: req.GetCommitOid(), Args: args, Input: input,
 	})
 	took := time.Since(started)
 	e.use.RUnlock()
@@ -630,8 +639,8 @@ func info(e *entry) *functionv1.FunctionInfo {
 	}
 	m := e.fn.Manifest
 	return &functionv1.FunctionInfo{
-		Kind: KindWASM, Title: m.Name,
-		Name: m.Name, Version: e.fn.Version, Trigger: m.TriggerOf(), Inputs: columnInfo(m.Input.Columns),
+		Kind: KindWASM, Title: cmp.Or(m.Title, m.Name), Description: m.Description, Category: m.Category, Tags: m.Tags,
+		Params: paramInfo(m.Params), Name: m.Name, Version: e.fn.Version, Trigger: m.TriggerOf(), Inputs: columnInfo(m.Input.Columns),
 		InputColumns: m.Input.Columns.Names(), MatchLanguages: m.Input.Match.Language, MatchPaths: m.Input.Match.Paths,
 		MatchMaxBytes: int64(m.Input.Match.MaxBytes), OutputTable: m.Output.Table, OutputColumns: columnInfo(m.Output.Columns),
 		Grants: m.Grants, MemoryBytes: int64(m.Limits.Memory), DeadlineMs: m.Limits.DeadlinePerBatch.Milliseconds(),

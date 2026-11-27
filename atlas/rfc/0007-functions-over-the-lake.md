@@ -693,3 +693,46 @@ the first matching route wins. Details and tests are in RFC 0005, "The last thre
   - `TestBuiltinGuards`: ListRuns with no name is InvalidArgument.
   - `TestManifest`: an unknown `colour` and a bad name are both answered; `name: [a` answers only the YAML error.
   - `go test` of `src/source`, `src/function/...`, `cli` and `src/protocol/...` passes with `-tags=duckdb_arrow`, and `src/source` and `src/function/...` pass without it; golangci-lint reports 0 issues. The direct Go modules were current on the proxy on 2026-11-27.
+
+## A wasm function says what it is, as a built-in does (built 2026-11-27)
+
+- **Asked** (play retest brief 0001, item 6): a wasm manifest refused title, description,
+  category, tags and params, so the catalogue showed a wasm function as its bare name and its
+  args went unchecked. Share the built-ins' path, so both kinds have one schema and one check.
+  Also say that `todo_count` is the WebAssembly example (`todo_comments` does the same job).
+- **Found**: built-ins had `Param` and `Builtin.check` (`src/function/builtin.go`); `info()` in
+  `service.go` gave a wasm function `Title: name` and nothing else; `Server.Call` passed a wasm
+  call's args to the module as they came; nothing checked a built-in's own param definitions or
+  its category.
+- **Decided**:
+  - The manifest takes `title`, `description`, `category`, `tags` and `params`, and `params` is a
+    list of the same `Param` type the built-ins use (YAML tags on it), not a mirror type.
+  - One argument check, `checkArgs(fn, params, args)`, is what `Builtin.check` calls after its
+    repository check and what a wasm `Call` runs before the module: unknown args are refused,
+    required ones demanded, defaults filled, ints bounded, choices held, paths trimmed. A manifest
+    with no params takes no args, like a built-in.
+  - One definition check, `checkMeta(category, tags, params)`: the category is one of
+    `Categories`, no tag twice, each param has a valid name and type, choices only on a choice
+    (and a choice has some), min and max only on an int with min not above max, no default on a
+    required param, and the default passes its own check. `Manifest.check` adds its errors to the
+    others (every problem at once), and `NewServer` refuses a built-in that fails it.
+  - `info()` and `builtinInfo()` share `paramInfo`; a wasm title falls back to the name.
+  - The derive stage (item 8) passes no args, so the defaults it needs will come from the same
+    `checkArgs` when it is built.
+- **Built**: `src/function/builtin.go` (`Categories`, YAML tags on `Param`, `checkArgs`,
+  `checkValue`, `checkMeta`, `paramNames`, `paramInfo`), `src/function/manifest.go` (the five
+  fields and the call to `checkMeta`), `src/function/service.go` (`NewServer` checks built-ins;
+  `Call` checks a wasm call's args under the entry's read lock; `info()`),
+  `examples/functions/todo_count/function.yaml` (title, description, category `quality`, tags).
+- **Proof**:
+  - `TestManifest`: the example's title, category and description; a manifest with params parses
+    a YAML number as a default; `checkArgs` fills `limit=50`, trims `dir`, and refuses an out of
+    range int, an unknown choice and an unknown arg; twelve bad definitions are each answered.
+  - `TestPublicCall`: a wasm Call with an unknown arg answers InvalidArgument "takes no arg"; Get
+    of `todo_count` answers the manifest's category, title, description and tags; `NewServer`
+    refuses a built-in with category `fun`.
+  - `go test` of `src/source`, `src/function/...`, `cli` and `src/protocol/...` passes with
+    `-tags=duckdb_arrow` (the real built-ins pass `checkMeta`), and `src/source` and
+    `src/function/...` pass without it; golangci-lint reports 0 issues; the direct Go modules
+    were current on the proxy on 2026-11-27.
+  - Not touched: the UI. It shows whatever Get answers, so `todo_count` now reads as the example.

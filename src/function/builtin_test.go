@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -237,6 +238,20 @@ func TestPublicCall(t *testing.T) {
 	s.SetPublic(false)
 	if _, err := s.Call(ctx, wasm); err != nil {
 		t.Errorf("wasm outside public mode: %v", err)
+	}
+	// A wasm Call's args go through the built-ins' check: todo_count declares no params.
+	if _, err := s.Call(ctx, &functionv1.CallRequest{Name: "todo_count", Input: input(t, "a"), Args: map[string]string{"x": "1"}}); code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "takes no arg") {
+		t.Errorf("wasm with an unknown arg: %v, want InvalidArgument", err)
+	}
+	got, err := s.Get(ctx, &functionv1.GetRequest{Name: "todo_count"})
+	if f := got.GetFunction(); err != nil || f.GetCategory() != CategoryQuality || !strings.Contains(f.GetTitle(), "example") || f.GetDescription() == "" || !slices.Contains(f.GetTags(), "wasm") {
+		t.Errorf("Get says what the manifest says: %v %v", f, err)
+	}
+	// A built-in is held to the same definition check as a manifest.
+	bad := words()
+	bad.Category = "fun"
+	if _, err := NewServer(ServerOptions{Dir: t.TempDir(), Builtins: []Builtin{bad}}); err == nil || !strings.Contains(err.Error(), `category "fun"`) {
+		t.Errorf("a built-in with an unknown category: %v", err)
 	}
 }
 

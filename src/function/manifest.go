@@ -49,6 +49,15 @@ type Manifest struct {
 	// Grants are what the function may call besides log: blobs, sql.
 	Grants []string `yaml:"grants"`
 	Limits Limits   `yaml:"limits"`
+
+	// What the function says of itself, as a built-in does (Builtin): a title (the name
+	// when empty), what it answers, a category (Categories), tags, and the params a Call
+	// takes. One check serves both kinds (checkMeta, checkArgs).
+	Title       string   `yaml:"title"`
+	Description string   `yaml:"description"`
+	Category    string   `yaml:"category"`
+	Tags        []string `yaml:"tags"`
+	Params      []Param  `yaml:"params"`
 }
 
 // Input is what a function reads.
@@ -336,6 +345,7 @@ func (m *Manifest) check() error {
 	if dup := duplicate(m.Grants); dup != "" {
 		bad("grants: %s twice", dup)
 	}
+	errs = append(errs, checkMeta(m.Category, m.Tags, m.Params)...)
 	l := &m.Limits
 	if l.Memory == 0 {
 		l.Memory = DefaultMemory

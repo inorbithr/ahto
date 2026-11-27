@@ -16,6 +16,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/memory"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
 	ahtoarrow "github.com/inorbithr/ahto/src/adapters/arrow"
@@ -195,6 +196,54 @@ func TestManifest(t *testing.T) {
 			t.Errorf("%q: got %v, want an error with %q", tc.yaml, err, tc.want)
 		}
 	}
+	if m.Category != CategoryQuality || !strings.Contains(m.Description, "todo_comments") || !strings.Contains(m.Title, "example") {
+		t.Errorf("the example says what it is: %q %q %q", m.Title, m.Category, m.Description)
+	}
+
+	// params share the built-ins' type and check: a YAML number is a default, and a Call's
+	// args are checked and filled by checkArgs.
+	withParams, err := ParseManifest([]byte(`name: p
+module: p.wasm
+trigger: on_call
+output: { columns: { a: varchar } }
+category: security
+tags: [x]
+params:
+  - { name: limit, type: int, default: 50, min: 1, max: 100, description: the most rows }
+  - { name: mode, type: choice, choices: [fast, slow] }
+  - { name: dir, type: path }
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := checkArgs("p", withParams.Params, map[string]string{"dir": "/src/"}); err != nil || got["limit"] != "50" || got["dir"] != "src" || got["mode"] != "" {
+		t.Errorf("defaults filled: %v %v", got, err)
+	}
+	for _, args := range []map[string]string{{"limit": "500"}, {"mode": "medium"}, {"colour": "red"}} {
+		if _, err := checkArgs("p", withParams.Params, args); code(err) != codes.InvalidArgument {
+			t.Errorf("%v: %v, want InvalidArgument", args, err)
+		}
+	}
+	const head = "name: a\nmodule: m.wasm\ntrigger: on_call\noutput: { columns: { a: varchar } }\n"
+	for _, tc := range []struct{ yaml, want string }{
+		{"category: fun", `category "fun"`},
+		{"tags: [a, a]", "tags: a twice"},
+		{"params: [{ name: n, type: float }]", `type "float"`},
+		{"params: [{ name: n, type: choice }]", "needs choices"},
+		{"params: [{ name: n, type: string, choices: [a] }]", "only a choice"},
+		{"params: [{ name: n, type: string, min: 1 }]", "only an int"},
+		{"params: [{ name: n, type: int, min: 9, max: 1 }]", "above max"},
+		{"params: [{ name: n, type: int, default: 0, min: 1, max: 9 }]", "default"},
+		{"params: [{ name: n, type: int, required: true, default: 2 }]", "required"},
+		{"params: [{ name: N, type: int }]", "lower case"},
+		{"params: [{ name: n, type: int }, { name: n, type: int }]", "params: n twice"},
+		{"params: [{ name: n, type: int, colour: red }]", "colour"},
+	} {
+		if _, err := ParseManifest([]byte(head + tc.yaml)); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%q: got %v, want an error with %q", tc.yaml, err, tc.want)
+		}
+	}
+
 	// Every mistake is reported at once.
 	_, err = ParseManifest([]byte("name: Bad\nmodule: m.so\ntrigger: x\noutput: { columns: {} }"))
 	if err == nil || strings.Count(err.Error(), "\n") < 3 {
