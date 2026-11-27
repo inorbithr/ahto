@@ -3,10 +3,13 @@
 package identity
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base32"
 	"encoding/binary"
 	"encoding/hex"
 	"os"
@@ -31,6 +34,8 @@ const (
 	nonceLife = 5 * time.Minute
 	// nonceLen is a challenge: 8 random bytes, the expiry, 16 bytes of HMAC.
 	nonceLen = 32
+	// codeLife is how long the one-time code of `ahto ui` holds.
+	codeLife = 5 * time.Minute
 	// profile is the session profile d1 serves.
 	profile = "personal"
 )
@@ -48,6 +53,9 @@ type Service struct {
 
 	// Public lets callers without a session read the public surface; never identity.
 	Public bool
+	// Owner is the node's own key, tagged as the log keeps it: the one key that may mint
+	// the one-time code of `ahto ui`. Nil (no codes) whenever allow_remote is true.
+	Owner []byte
 
 	log      *p2p.LogV2
 	lease    Lease
@@ -56,8 +64,10 @@ type Service struct {
 	sessions *store
 	now      func() time.Time
 
-	mu   sync.Mutex
-	used map[[nonceLen]byte]int64 // challenges that signed someone in, by expiry
+	mu      sync.Mutex
+	used    map[[nonceLen]byte]int64 // challenges that signed someone in, by expiry
+	code    string                   // the live one-time code, in memory only
+	codeExp int64
 }
 
 // New is the identity service keeping its files in dir. A nil log is off and touches no
@@ -188,42 +198,24 @@ func (s *Service) VerifySignIn(ctx context.Context, req *identityv1.VerifySignIn
 	switch p := req.GetProof().(type) {
 	case *identityv1.VerifySignInRequest_Key:
 		proof = p.Key
+	case *identityv1.VerifySignInRequest_OneTimeCode:
+		return s.redeem(ctx, p.OneTimeCode)
 	case nil:
 		return nil, status.Error(codes.InvalidArgument, "a sign-in needs a proof")
 	default:
-		return nil, status.Error(codes.Unimplemented, "only device-key sign-in is served yet")
+		return nil, status.Error(codes.Unimplemented, "passkey sign-in is not served yet")
 	}
-	fp, err := s.fingerprint()
+	now := s.now()
+	g, key, err := s.verify(ctx, req.GetNonce(), proof, now)
 	if err != nil {
 		return nil, err
-	}
-	nonce, origin, now := req.GetNonce(), md(ctx, protocol.MDOrigin), s.now()
-	if len(nonce) != nonceLen {
-		return nil, status.Error(codes.InvalidArgument, "the nonce is not a challenge")
-	}
-	exp := int64(binary.BigEndian.Uint64(nonce[8:16]))
-	want := s.challenge(fp, origin, nonce[:8], exp)
-	if !hmac.Equal(want[16:], nonce[16:]) {
-		return nil, status.Error(codes.Unauthenticated, "the challenge is not for this network and origin")
-	}
-	if now.Unix() >= exp {
-		return nil, status.Error(codes.Unauthenticated, "the challenge has expired")
-	}
-	key, err := hex.DecodeString(proof.GetCredentialId())
-	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, "the credential id is not hex")
-	}
-	g, ok := s.log.Snapshot().Credential(key)
-	digest := sha256.Sum256(SignText(fp, nonce, origin))
-	if !ok || !p2p.VerifyKey(key, digest[:], proof.GetSignature()) {
-		return nil, status.Error(codes.Unauthenticated, "the signature does not sign this challenge with a live credential")
 	}
 	cur := s.current(ctx)
 	if cur != nil && cur.person != g.Person {
 		return nil, status.Error(codes.PermissionDenied, "this session belongs to another person; sign out first")
 	}
-	if !s.spend([nonceLen]byte(nonce), exp, now.Unix()) {
-		return nil, status.Error(codes.Unauthenticated, "the challenge was used already")
+	if err := s.spend(req.GetNonce(), now); err != nil {
+		return nil, err
 	}
 	if cur == nil {
 		if cur, err = s.open(ctx, g.Person, key, now); err != nil {
@@ -235,21 +227,114 @@ func (s *Service) VerifySignIn(ctx context.Context, req *identityv1.VerifySignIn
 	}, nil
 }
 
-// spend records a challenge that signed someone in, until it expires, and reports
-// whether it was unused.
-func (s *Service) spend(n [nonceLen]byte, exp, now int64) bool {
+// verify checks a device key's signature over a challenge of this node for the caller's
+// origin: the grant and key it signs in, or why not. It spends nothing.
+func (s *Service) verify(ctx context.Context, nonce []byte, proof *identityv1.KeySignature, now time.Time) (p2p.Grant, []byte, error) {
+	fp, err := s.fingerprint()
+	if err != nil {
+		return p2p.Grant{}, nil, err
+	}
+	origin := md(ctx, protocol.MDOrigin)
+	if len(nonce) != nonceLen {
+		return p2p.Grant{}, nil, status.Error(codes.InvalidArgument, "the nonce is not a challenge")
+	}
+	exp := int64(binary.BigEndian.Uint64(nonce[8:16]))
+	want := s.challenge(fp, origin, nonce[:8], exp)
+	if !hmac.Equal(want[16:], nonce[16:]) {
+		return p2p.Grant{}, nil, status.Error(codes.Unauthenticated, "the challenge is not for this network and origin")
+	}
+	if now.Unix() >= exp {
+		return p2p.Grant{}, nil, status.Error(codes.Unauthenticated, "the challenge has expired")
+	}
+	key, err := hex.DecodeString(proof.GetCredentialId())
+	if err != nil {
+		return p2p.Grant{}, nil, status.Error(codes.InvalidArgument, "the credential id is not hex")
+	}
+	g, ok := s.log.Snapshot().Credential(key)
+	digest := sha256.Sum256(SignText(fp, nonce, origin))
+	if !ok || !p2p.VerifyKey(key, digest[:], proof.GetSignature()) {
+		return p2p.Grant{}, nil, status.Error(codes.Unauthenticated, "the signature does not sign this challenge with a live credential")
+	}
+	return g, key, nil
+}
+
+// CreateOneTimeCode is the code `ahto ui` prints, for the node's own key only. The
+// gateway lets only loopback callers reach it (Authorize).
+func (s *Service) CreateOneTimeCode(ctx context.Context, req *identityv1.CreateOneTimeCodeRequest) (*identityv1.CreateOneTimeCodeResponse, error) {
+	if !s.on() {
+		return nil, errOff
+	}
+	if s.Owner == nil {
+		return nil, errNoCode
+	}
+	now := s.now()
+	_, key, err := s.verify(ctx, req.GetNonce(), req.GetKey(), now)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(key, s.Owner) {
+		return nil, status.Error(codes.PermissionDenied, "only the node's own key mints a one-time code")
+	}
+	if err := s.spend(req.GetNonce(), now); err != nil {
+		return nil, err
+	}
+	var rnd [5]byte
+	_, _ = rand.Read(rnd[:])
+	code, exp := base32.StdEncoding.EncodeToString(rnd[:]), now.Add(codeLife)
+	s.mu.Lock()
+	s.code, s.codeExp = code, exp.Unix()
+	s.mu.Unlock()
+	return &identityv1.CreateOneTimeCodeResponse{Code: code, ExpiresAt: timestamppb.New(exp)}, nil
+}
+
+var errNoCode = status.Error(codes.FailedPrecondition, "one-time codes are off: the gateway allows remote callers")
+
+// redeem signs the caller in as the node owner with the live one-time code. Any attempt
+// spends the code, right or wrong, so it is never guessed twice.
+func (s *Service) redeem(ctx context.Context, code string) (*identityv1.VerifySignInResponse, error) {
+	if s.Owner == nil {
+		return nil, errNoCode
+	}
+	if s.current(ctx) != nil {
+		return nil, status.Error(codes.PermissionDenied, "a one-time code does not reauthenticate a session")
+	}
+	now := s.now()
+	s.mu.Lock()
+	want, exp := s.code, s.codeExp
+	s.code = ""
+	s.mu.Unlock()
+	if want == "" || now.Unix() >= exp || subtle.ConstantTimeCompare([]byte(code), []byte(want)) != 1 {
+		return nil, status.Error(codes.Unauthenticated, "the one-time code is not valid")
+	}
+	g, ok := s.log.Snapshot().Credential(s.Owner)
+	if !ok {
+		return nil, status.Error(codes.Unauthenticated, "the node's key is not a live credential")
+	}
+	cur, err := s.open(ctx, g.Person, s.Owner, now)
+	if err != nil {
+		return nil, err
+	}
+	return &identityv1.VerifySignInResponse{
+		Session: s.sessionPB(cur, true), Person: &identityv1.Person{Id: g.Person},
+	}, nil
+}
+
+// spend records a verified challenge until it expires, so it serves once: one sign-in or
+// one code.
+func (s *Service) spend(nonce []byte, now time.Time) error {
+	n := [nonceLen]byte(nonce)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for k, e := range s.used {
-		if e <= now {
+		if e <= now.Unix() {
 			delete(s.used, k)
 		}
 	}
 	if _, seen := s.used[n]; seen {
-		return false
+		return status.Error(codes.Unauthenticated, "the challenge was used already")
 	}
-	s.used[n] = exp
-	return true
+	s.used[n] = int64(binary.BigEndian.Uint64(nonce[8:16]))
+	return nil
 }
 
 // open starts a session and sends its secret to the gateway, which alone hands it on.

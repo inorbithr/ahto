@@ -157,11 +157,11 @@ func TestReauthSamePersonOnly(t *testing.T) {
 	}
 }
 
-// Passkeys and one-time codes are later chunks; a node without a log refuses sign-in.
+// Passkeys are a later chunk; a node without a log refuses sign-in.
 func TestSignInNotServed(t *testing.T) {
 	f := newFixture(t)
 	_, err := f.client.VerifySignIn(ctx(origin, ""), &identityv1.VerifySignInRequest{
-		Nonce: make([]byte, nonceLen), Proof: &identityv1.VerifySignInRequest_OneTimeCode{OneTimeCode: "123456"},
+		Nonce: make([]byte, nonceLen), Proof: &identityv1.VerifySignInRequest_Passkey{Passkey: &identityv1.WebAuthnAssertion{}},
 	})
 	code(t, err, codes.Unimplemented)
 	off, err := New("", nil, nil)

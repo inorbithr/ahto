@@ -74,14 +74,7 @@ func (g *Group) Renew(ly *Layer, local *Guardian) error {
 
 // hostKey is h's libp2p key as an Ed25519 key, the node key that signs log entries.
 func hostKey(h host.Host) (ed25519.PrivateKey, error) {
-	raw, err := h.Peerstore().PrivKey(h.ID()).Raw()
-	if err != nil {
-		return nil, err
-	}
-	if len(raw) != ed25519.PrivateKeySize {
-		return nil, errors.New("authority: the node key is not Ed25519")
-	}
-	return raw, nil
+	return p2p.Ed25519(h.Peerstore().PrivKey(h.ID()))
 }
 
 // run brings raft's configuration to the certificate's group, one change per heartbeat

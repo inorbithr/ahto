@@ -74,6 +74,22 @@ func LoadKey(path string, create bool) (crypto.PrivKey, peer.ID, error) {
 	return k, id, err
 }
 
+// Ed25519 is a node key in the crypto/ed25519 form, the one that signs log entries and
+// sign-in challenges.
+func Ed25519(k crypto.PrivKey) (ed25519.PrivateKey, error) {
+	if k == nil || k.Type() != crypto.Ed25519 {
+		return nil, errors.New("p2p: the node key is not ed25519")
+	}
+	raw, err := k.Raw()
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) != ed25519.PrivateKeySize {
+		return nil, errors.New("p2p: the node key is not ed25519")
+	}
+	return raw, nil
+}
+
 // FormatCA writes a public key the way the config and the log hold it.
 func FormatCA(pub ed25519.PublicKey) string {
 	return "ed25519:" + base64.StdEncoding.EncodeToString(pub)

@@ -23,6 +23,7 @@ const service protoreflect.FullName = "ahto.identity.v1.IdentityService"
 var (
 	errLease  = status.Error(codes.Unavailable, "the network authority is not reachable; remote calls wait for its lease")
 	errDenied = status.Error(codes.PermissionDenied, "no grant of yours allows this call")
+	errLocal  = status.Error(codes.PermissionDenied, "the one-time code works over loopback only")
 )
 
 // Authorize is the gateway's default-deny check (protocol.Options.Authorize): the person a
@@ -39,6 +40,9 @@ func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	m := rpc.Method
 	own := m.Parent().FullName() == service
 	if own && open(m.Name()) {
+		if (c == nil || !c.Loopback) && local(m.Name(), req) {
+			return "", errLocal
+		}
 		return "", nil
 	}
 	var cur *session
@@ -84,7 +88,22 @@ func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 
 // open is the fixed list of identity methods a caller without a session may call.
 func open(name protoreflect.Name) bool {
-	return name == "CreateSignInChallenge" || name == "VerifySignIn" || name == "AcceptInvite"
+	return name == "CreateSignInChallenge" || name == "VerifySignIn" || name == "CreateOneTimeCode" || name == "AcceptInvite"
+}
+
+// local reports whether a call deals in the one-time code of `ahto ui`, which only a
+// loopback caller may: minting it, or a sign-in that redeems it. The gateway hands req
+// over as a dynamic message, so the oneof is read by name.
+func local(name protoreflect.Name, req proto.Message) bool {
+	if name == "CreateOneTimeCode" {
+		return true
+	}
+	if name != "VerifySignIn" || req == nil {
+		return false
+	}
+	m := req.ProtoReflect()
+	fd := m.Descriptor().Fields().ByName("one_time_code")
+	return fd != nil && m.Has(fd)
 }
 
 // yours reports whether a member's identity call names only that member: no other

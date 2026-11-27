@@ -102,6 +102,9 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member) (g *protocol.Gat
 	}
 	if m != nil {
 		m.svc.Public = cfg.Public
+		if !cfg.Protocol.AllowRemote {
+			m.svc.Owner = m.owner // a gateway open to remote callers mints no one-time code
+		}
 		local = append(local, protocol.Local{Name: "identity", Desc: &identityv1.IdentityService_ServiceDesc, Impl: m.svc})
 		opts.Authorize, opts.Authority = m.svc.Authorize, m.svc.AuthorityStatus
 	}

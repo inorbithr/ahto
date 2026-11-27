@@ -9,8 +9,9 @@ syntax = "proto3";
 // secret never appears in a message: the gateway sets it as a cookie (HTTP) or as the
 // ahto-session metadata (gRPC). Lists page as ADR 0004 says.
 //
-// Only CreateSignInChallenge, VerifySignIn and AcceptInvite are callable without a
-// session. The server's `public: true` never opens any other method of this service.
+// Only CreateSignInChallenge, VerifySignIn, CreateOneTimeCode and AcceptInvite are
+// callable without a session. The server's `public: true` never opens any other method of
+// this service.
 package ahto.identity.v1;
 
 import "google/api/annotations.proto";
@@ -35,6 +36,16 @@ service IdentityService {
   rpc VerifySignIn(VerifySignInRequest) returns (VerifySignInResponse) {
     option (google.api.http) = {
       post: "/v1/identity/signin"
+      body: "*"
+    };
+  }
+  // The one-time code `ahto ui` prints: the node's own key signs a challenge, over
+  // loopback only, and gets a code that signs one browser in as the node owner through
+  // VerifySignIn within 5 minutes. A new code replaces the last. Refused whenever
+  // allow_remote is true.
+  rpc CreateOneTimeCode(CreateOneTimeCodeRequest) returns (CreateOneTimeCodeResponse) {
+    option (google.api.http) = {
+      post: "/v1/identity/signin/code"
       body: "*"
     };
   }
@@ -276,6 +287,19 @@ message WebAuthnAssertion {
 message VerifySignInResponse {
   Session session = 1;
   Person person = 2;
+}
+
+message CreateOneTimeCodeRequest {
+  // The nonce from CreateSignInChallenge.
+  bytes nonce = 1;
+  // The node's own key over the sign-in text, as VerifySignIn takes it.
+  KeySignature key = 2;
+}
+
+message CreateOneTimeCodeResponse {
+  // Shown once and never logged.
+  string code = 1;
+  google.protobuf.Timestamp expires_at = 2;
 }
 
 // A signed-in browser or client on one node. Never in the log.

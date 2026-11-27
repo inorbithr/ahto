@@ -13,8 +13,9 @@
 // secret never appears in a message: the gateway sets it as a cookie (HTTP) or as the
 // ahto-session metadata (gRPC). Lists page as ADR 0004 says.
 //
-// Only CreateSignInChallenge, VerifySignIn and AcceptInvite are callable without a
-// session. The server's `public: true` never opens any other method of this service.
+// Only CreateSignInChallenge, VerifySignIn, CreateOneTimeCode and AcceptInvite are
+// callable without a session. The server's `public: true` never opens any other method of
+// this service.
 
 package identityv1
 
@@ -33,6 +34,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	IdentityService_CreateSignInChallenge_FullMethodName  = "/ahto.identity.v1.IdentityService/CreateSignInChallenge"
 	IdentityService_VerifySignIn_FullMethodName           = "/ahto.identity.v1.IdentityService/VerifySignIn"
+	IdentityService_CreateOneTimeCode_FullMethodName      = "/ahto.identity.v1.IdentityService/CreateOneTimeCode"
 	IdentityService_GetSession_FullMethodName             = "/ahto.identity.v1.IdentityService/GetSession"
 	IdentityService_ListSessions_FullMethodName           = "/ahto.identity.v1.IdentityService/ListSessions"
 	IdentityService_RevokeSession_FullMethodName          = "/ahto.identity.v1.IdentityService/RevokeSession"
@@ -73,6 +75,11 @@ type IdentityServiceClient interface {
 	// a session. With a session cookie present it renews that session instead: the one tap
 	// the enterprise profile asks for after an hour idle.
 	VerifySignIn(ctx context.Context, in *VerifySignInRequest, opts ...grpc.CallOption) (*VerifySignInResponse, error)
+	// The one-time code `ahto ui` prints: the node's own key signs a challenge, over
+	// loopback only, and gets a code that signs one browser in as the node owner through
+	// VerifySignIn within 5 minutes. A new code replaces the last. Refused whenever
+	// allow_remote is true.
+	CreateOneTimeCode(ctx context.Context, in *CreateOneTimeCodeRequest, opts ...grpc.CallOption) (*CreateOneTimeCodeResponse, error)
 	// The caller's session and person. UNAUTHENTICATED when there is none.
 	GetSession(ctx context.Context, in *GetSessionRequest, opts ...grpc.CallOption) (*GetSessionResponse, error)
 	// Sessions on this node: the caller's own, or a person's for an admin.
@@ -151,6 +158,16 @@ func (c *identityServiceClient) VerifySignIn(ctx context.Context, in *VerifySign
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(VerifySignInResponse)
 	err := c.cc.Invoke(ctx, IdentityService_VerifySignIn_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *identityServiceClient) CreateOneTimeCode(ctx context.Context, in *CreateOneTimeCodeRequest, opts ...grpc.CallOption) (*CreateOneTimeCodeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateOneTimeCodeResponse)
+	err := c.cc.Invoke(ctx, IdentityService_CreateOneTimeCode_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -429,6 +446,11 @@ type IdentityServiceServer interface {
 	// a session. With a session cookie present it renews that session instead: the one tap
 	// the enterprise profile asks for after an hour idle.
 	VerifySignIn(context.Context, *VerifySignInRequest) (*VerifySignInResponse, error)
+	// The one-time code `ahto ui` prints: the node's own key signs a challenge, over
+	// loopback only, and gets a code that signs one browser in as the node owner through
+	// VerifySignIn within 5 minutes. A new code replaces the last. Refused whenever
+	// allow_remote is true.
+	CreateOneTimeCode(context.Context, *CreateOneTimeCodeRequest) (*CreateOneTimeCodeResponse, error)
 	// The caller's session and person. UNAUTHENTICATED when there is none.
 	GetSession(context.Context, *GetSessionRequest) (*GetSessionResponse, error)
 	// Sessions on this node: the caller's own, or a person's for an admin.
@@ -498,6 +520,9 @@ func (UnimplementedIdentityServiceServer) CreateSignInChallenge(context.Context,
 }
 func (UnimplementedIdentityServiceServer) VerifySignIn(context.Context, *VerifySignInRequest) (*VerifySignInResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method VerifySignIn not implemented")
+}
+func (UnimplementedIdentityServiceServer) CreateOneTimeCode(context.Context, *CreateOneTimeCodeRequest) (*CreateOneTimeCodeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateOneTimeCode not implemented")
 }
 func (UnimplementedIdentityServiceServer) GetSession(context.Context, *GetSessionRequest) (*GetSessionResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetSession not implemented")
@@ -627,6 +652,24 @@ func _IdentityService_VerifySignIn_Handler(srv interface{}, ctx context.Context,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(IdentityServiceServer).VerifySignIn(ctx, req.(*VerifySignInRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _IdentityService_CreateOneTimeCode_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateOneTimeCodeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IdentityServiceServer).CreateOneTimeCode(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IdentityService_CreateOneTimeCode_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IdentityServiceServer).CreateOneTimeCode(ctx, req.(*CreateOneTimeCodeRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1088,6 +1131,10 @@ var IdentityService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "VerifySignIn",
 			Handler:    _IdentityService_VerifySignIn_Handler,
+		},
+		{
+			MethodName: "CreateOneTimeCode",
+			Handler:    _IdentityService_CreateOneTimeCode_Handler,
 		},
 		{
 			MethodName: "GetSession",

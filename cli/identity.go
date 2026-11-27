@@ -20,6 +20,7 @@ type member struct {
 	svc   *identity.Service
 	log   *p2p.LogV2
 	group *authority.Group
+	owner []byte // the node key, tagged: the one key `ahto ui` mints a one-time code with
 	close func()
 }
 
@@ -30,6 +31,14 @@ type member struct {
 func authorityMember(s p2p.Settings, n p2p.Network, nd *p2p.Node) (*member, error) {
 	if !n.Authority.Member {
 		return nil, nil
+	}
+	nk, err := p2p.Ed25519(nd.Host().Peerstore().PrivKey(nd.ID()))
+	if err != nil {
+		return nil, err
+	}
+	owner, err := p2p.KeyV2(nk)
+	if err != nil {
+		return nil, err
 	}
 	var ca []byte
 	if n.CA != "" {
@@ -80,5 +89,5 @@ func authorityMember(s p2p.Settings, n p2p.Network, nd *p2p.Node) (*member, erro
 		stop()
 		return nil, err
 	}
-	return &member{svc: svc, log: log, group: g, close: func() { stop(); _ = svc.Close() }}, nil
+	return &member{svc: svc, log: log, group: g, owner: owner, close: func() { stop(); _ = svc.Close() }}, nil
 }

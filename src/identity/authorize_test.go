@@ -23,6 +23,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/dynamicpb"
 )
 
 // gateway serves the fixture's identity service behind a gateway that authorizes with it,
@@ -50,6 +51,25 @@ func caller(t testing.TB, secret string) *protocol.Caller {
 		t.Fatalf("not a session secret: %q", secret)
 	}
 	return &protocol.Caller{Session: sha256.Sum256(b), HasSession: true, Loopback: true}
+}
+
+// codeReq is a sign-in with the one-time code c.
+func codeReq(c string) *identityv1.VerifySignInRequest {
+	return &identityv1.VerifySignInRequest{Proof: &identityv1.VerifySignInRequest_OneTimeCode{OneTimeCode: c}}
+}
+
+// dyn is m as the gateway hands it to Authorize: a dynamic message of the same type.
+func dyn(t testing.TB, m proto.Message) proto.Message {
+	t.Helper()
+	b, err := proto.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := dynamicpb.NewMessage(m.ProtoReflect().Descriptor())
+	if err := proto.Unmarshal(b, d); err != nil {
+		t.Fatal(err)
+	}
+	return d
 }
 
 // session signs dev in and returns its secret.
@@ -83,6 +103,7 @@ func TestAuthorize(t *testing.T) {
 	mine := hex.EncodeToString(m.Session[:])
 	anon := &protocol.Caller{Loopback: true}
 	remote := &protocol.Caller{Session: m.Session, HasSession: true}
+	far := &protocol.Caller{}
 
 	type row struct {
 		name   string
@@ -130,6 +151,17 @@ func TestAuthorize(t *testing.T) {
 		{"scoped match", sc, "identity.AdmitWorkload", &sourcev1.SyncRepositoryRequest{Repo: "acme/api"}, "p3", codes.OK},
 		{"scoped miss", sc, "identity.AdmitWorkload", &sourcev1.SyncRepositoryRequest{Repo: "other/api"}, "", codes.PermissionDenied},
 		{"scoped no repo", sc, "identity.AdmitWorkload", &identityv1.AdmitWorkloadRequest{}, "", codes.PermissionDenied},
+		// The one-time code of `ahto ui`, minted or redeemed, is for loopback callers only;
+		// a key sign-in stays open to remote ones. The gateway passes dynamic messages.
+		{"local code mint", anon, "identity.CreateOneTimeCode", nil, "", codes.OK},
+		{"local code redeem", anon, "identity.VerifySignIn", dyn(t, codeReq("x")), "", codes.OK},
+		{"remote code mint", far, "identity.CreateOneTimeCode", nil, "", codes.PermissionDenied},
+		{"remote code redeem", far, "identity.VerifySignIn", dyn(t, codeReq("x")), "", codes.PermissionDenied},
+		{"remote empty code", far, "identity.VerifySignIn", codeReq(""), "", codes.PermissionDenied},
+		{"no caller code", nil, "identity.CreateOneTimeCode", nil, "", codes.PermissionDenied},
+		{"remote key sign-in", far, "identity.VerifySignIn", dyn(t, &identityv1.VerifySignInRequest{
+			Proof: &identityv1.VerifySignInRequest_Key{Key: &identityv1.KeySignature{}},
+		}), "", codes.OK},
 	})
 
 	// Public mode opens reads to everyone, never IdentityService.
