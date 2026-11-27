@@ -25,6 +25,16 @@ func guardian(i int) (*authority.Guardian, ed25519.PublicKey) {
 	return authority.NewGuardian(nil, "acme", k), k.Public().(ed25519.PublicKey)
 }
 
+// signWith has the holder of key k sign request r, a guardian in force or one it proposes.
+func (f *fixture) signWith(c context.Context, r *identityv1.QuorumRequest, k ed25519.PrivateKey) (*identityv1.QuorumRequest, error) {
+	sig, err := authority.NewGuardian(nil, "acme", k).SignQuorum(r.GetPayload(), f.clock)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := f.client.SignQuorumRequest(c, &identityv1.SignQuorumRequestRequest{Id: r.GetId(), Fingerprint: guardianID(k.Public().(ed25519.PublicKey)), Signature: sig})
+	return resp.GetRequest(), err
+}
+
 // sign has guardian i sign request r and hands the signature in through c.
 func (f *fixture) sign(c context.Context, r *identityv1.QuorumRequest, i int) (*identityv1.QuorumRequest, error) {
 	g, pub := guardian(i)
@@ -147,8 +157,10 @@ func TestGuardianQuorum(t *testing.T) {
 
 	var next []*identityv1.Guardian
 	var nextKeys []byte
+	var nextPriv []ed25519.PrivateKey
 	for _, label := range []string{"Ana", "Ivo", ""} {
-		pub, _, _ := ed25519.GenerateKey(rand.Reader)
+		pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+		nextPriv = append(nextPriv, priv)
 		next = append(next, &identityv1.Guardian{Label: label, KeyType: identityv1.KeyType_KEY_TYPE_ED25519, PublicKey: pub})
 		nextKeys = append(nextKeys, pub...)
 	}
@@ -239,15 +251,26 @@ func TestGuardianQuorum(t *testing.T) {
 	if r, err := f.sign(ms, change, 1); err != nil || r.GetState() != identityv1.QuorumRequest_STATE_OPEN {
 		t.Fatalf("second signature: %v, %v", r, err)
 	}
-	if r, err := f.sign(ms, change, 2); err != nil || r.GetState() != identityv1.QuorumRequest_STATE_DONE {
+	// k old guardians alone do not apply it: every proposed key proves it holds its secret.
+	if r, err := f.sign(ms, change, 2); err != nil || r.GetState() != identityv1.QuorumRequest_STATE_OPEN {
 		t.Fatalf("third signature: %v, %v", r, err)
+	}
+	for i, k := range nextPriv {
+		r, err := f.signWith(ms, change, k)
+		want := identityv1.QuorumRequest_STATE_OPEN
+		if i == len(nextPriv)-1 {
+			want = identityv1.QuorumRequest_STATE_DONE
+		}
+		if err != nil || r.GetState() != want {
+			t.Fatalf("new guardian %d signature: %v, %v", i, r, err)
+		}
 	}
 	l = list()
 	if len(l.GetGuardians()) != 3 || l.GetThreshold() != 2 || len(l.GetOpenRequests()) != 0 {
 		t.Fatalf("after the change: %v", l)
 	}
 	for i, g := range l.GetGuardians() {
-		if !bytes.Equal(g.GetPublicKey(), next[i].GetPublicKey()) || g.GetLabel() != next[i].GetLabel() || g.GetLastSignedAt() != nil {
+		if !bytes.Equal(g.GetPublicKey(), next[i].GetPublicKey()) || g.GetLabel() != next[i].GetLabel() || g.GetLastSignedAt() == nil {
 			t.Fatalf("new guardian %d: %v", i, g)
 		}
 	}
@@ -284,7 +307,7 @@ func TestGuardianQuorum(t *testing.T) {
 			t.Fatalf("signature handed in by %q", ev.GetActorPersonId())
 		}
 	}
-	if seen["guardians.propose"] != 2 || seen["rehearsal.start"] != 2 || seen["quorum.sign"] != 6 || seen["unknown"] != 0 {
+	if seen["guardians.propose"] != 2 || seen["rehearsal.start"] != 2 || seen["quorum.sign"] != 9 || seen["unknown"] != 0 {
 		t.Fatalf("audit actions %v", seen)
 	}
 }

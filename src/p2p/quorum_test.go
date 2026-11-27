@@ -108,8 +108,9 @@ func TestQuorumRequestRules(t *testing.T) {
 	}
 }
 
-// A signature counts once, from a guardian of the set in force, over the request's own
-// payload in this network; the k-th applies the change, which voids every other request.
+// A signature counts once, from a guardian of the set in force or a key the change adds,
+// over the request's own payload in this network; the k-th of the set in force and every
+// new key's applies the change, which voids every other request.
 func TestQuorumChange(t *testing.T) {
 	f := newQuorum(t)
 	_, next := testGuardians(6)
@@ -127,9 +128,10 @@ func TestQuorumChange(t *testing.T) {
 	payload := q.Payload("acme")
 	stranger := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{9}, 32))
 	newKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{5}, 32)) // in the proposed set, not in force
+	newKey2 := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{6}, 32))
 	at := f.t0 + 1
 	refused(t, "a key outside the set", f.sign(id, stranger, payload, at))
-	refused(t, "a proposed key not in force", f.sign(id, newKey, payload, at))
+	refused(t, "a proposed key's signature of another payload", f.sign(id, newKey, o.Payload("acme"), at))
 	refused(t, "another request's payload", f.sign(id, f.guardians[0], o.Payload("acme"), at))
 	refused(t, "another network", f.sign(id, f.guardians[0], q.Payload("other"), at))
 	wrongKind := q
@@ -155,34 +157,46 @@ func TestQuorumChange(t *testing.T) {
 	if err := f.sign(id, f.guardians[3], payload, at+3); err != nil {
 		t.Fatal(err)
 	}
+	if keys, _ := f.log.Snapshot().Guardians(); !bytes.Equal(keys, f.gpub) {
+		t.Fatal("k guardians in force applied a change whose new keys had not signed")
+	}
+	if err := f.sign(id, newKey, payload, at+4); err != nil {
+		t.Fatal(err)
+	}
+	if keys, _ := f.log.Snapshot().Guardians(); !bytes.Equal(keys, f.gpub) {
+		t.Fatal("one of two new keys applied the change")
+	}
+	if err := f.sign(id, newKey2, payload, at+5); err != nil {
+		t.Fatal(err)
+	}
 	s = f.log.Snapshot()
 	keys, k := s.Guardians()
 	if !bytes.Equal(keys, set) || k != 2 {
-		t.Fatalf("the third signature did not apply: k %d", k)
+		t.Fatalf("the last new key's signature did not apply: k %d", k)
 	}
 	r := s.Recovery()
-	if !slices.Equal(r.Labels, []string{"kept", "new one", "new two"}) || !slices.Equal(r.SignedAt, []int64{int64(at), 0, 0}) || len(r.Open) != 0 {
+	if !slices.Equal(r.Labels, []string{"kept", "new one", "new two"}) || !slices.Equal(r.SignedAt, []int64{int64(at), int64(at + 4), int64(at + 5)}) || len(r.Open) != 0 {
 		t.Errorf("after the change: %+v", r)
 	}
-	refused(t, "a voided request", f.sign(other, f.guardians[0], o.Payload("acme"), at+4))
+	refused(t, "a voided request", f.sign(other, f.guardians[0], o.Payload("acme"), at+6))
 	// The old guardians are out: a new request needs the new set.
-	id2, err := f.open(KindRehearsal, next[5*keySize:], "", 1, at+5, day)
+	id2, err := f.open(KindRehearsal, next[5*keySize:], "", 1, at+7, day)
 	if err != nil {
 		t.Fatal(err)
 	}
 	p2 := f.request(t, id2).Payload("acme")
-	refused(t, "an old guardian", f.sign(id2, f.guardians[1], p2, at+6))
-	if err := f.sign(id2, newKey, p2, at+6); err != nil {
+	refused(t, "an old guardian", f.sign(id2, f.guardians[1], p2, at+8))
+	if err := f.sign(id2, newKey, p2, at+8); err != nil {
 		t.Fatal(err)
 	}
 	// The set in force signs the next certificate: the old guardians cannot, the new can.
 	member := groupKey(1)
 	body := testBody(t, "acme", 1, int64(at)+3600, member)
-	newSet := []ed25519.PrivateKey{f.guardians[0], newKey, ed25519.NewKeyFromSeed(bytes.Repeat([]byte{6}, 32))}
-	if _, err := f.log.Add(member, Draft{Kind: KindEpoch, Time: at + 7, F: [][]byte{cosign(body, f.guardians, 1, 2, 3)}}); !errors.Is(err, ErrBadEntry) {
+	newSet := []ed25519.PrivateKey{f.guardians[0], newKey, newKey2}
+	if _, err := f.log.Add(member, Draft{Kind: KindEpoch, Time: at + 9, F: [][]byte{cosign(body, f.guardians, 1, 2, 3)}}); !errors.Is(err, ErrBadEntry) {
 		t.Errorf("the old guardians signed a certificate: %v", err)
 	}
-	f.add(t, member, Draft{Kind: KindEpoch, Time: at + 7, F: [][]byte{cosign(body, newSet, 1, 2)}})
+	f.add(t, member, Draft{Kind: KindEpoch, Time: at + 9, F: [][]byte{cosign(body, newSet, 1, 2)}})
 	if f.log.Snapshot().Cert().Epoch != 1 {
 		t.Error("the new guardians' certificate was not installed")
 	}
@@ -363,4 +377,46 @@ func TestWeakKeysRefused(t *testing.T) {
 	if _, err := g.Add(ca, Draft{Kind: KindGenesis, Arg: 2, F: [][]byte{caKey, two}}); err == nil {
 		t.Error("a genesis naming the forgeable keys")
 	}
+}
+
+// A new guardian proves its key by signing the change; the order of signatures is free, the
+// newcomer's time is its own signing entry's, and a rehearsal takes current guardians only.
+func TestQuorumProofOfPossession(t *testing.T) {
+	f := newQuorum(t)
+	newKey := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{5}, 32))
+	pub := newKey.Public().(ed25519.PublicKey)
+	set := append(slices.Clone(f.gpub[:3*keySize]), pub...)
+	id, err := f.open(KindGuardians, set, "", 3, f.t0, day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := f.request(t, id).Payload("acme")
+	if err := f.sign(id, newKey, payload, f.t0+1); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, "the newcomer twice", f.sign(id, newKey, payload, f.t0+2))
+	for i := range 3 {
+		if keys, _ := f.log.Snapshot().Guardians(); !bytes.Equal(keys, f.gpub) {
+			t.Fatalf("applied after %d of 3 guardians in force", i)
+		}
+		if err := f.sign(id, f.guardians[i], payload, f.t0+10+uint64(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := f.log.Snapshot()
+	if keys, _ := s.Guardians(); !bytes.Equal(keys, set) {
+		t.Fatal("the guardians' signatures after the newcomer's did not apply")
+	}
+	want := []int64{int64(f.t0 + 10), int64(f.t0 + 11), int64(f.t0 + 12), int64(f.t0 + 1)}
+	if got := s.Recovery().SignedAt; !slices.Equal(got, want) {
+		t.Errorf("signed at %v, want %v", got, want)
+	}
+
+	// A rehearsal's throwaway key is no guardian: its signature is refused, the guardians' count.
+	g := newQuorum(t)
+	rid, err := g.open(KindRehearsal, pub, "", 1, g.t0, day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused(t, "a rehearsal's own key", g.sign(rid, newKey, g.request(t, rid).Payload("acme"), g.t0+1))
 }

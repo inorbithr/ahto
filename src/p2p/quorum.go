@@ -18,10 +18,13 @@ import (
 //
 //   - the set is 1 to maxGuardians distinct 32-byte Ed25519 keys and n/2 < k <= n;
 //   - a request expires after its entry's time and at most MaxQuorumAge after it;
-//   - a signer is a guardian of the set in force, signs once, and its signature verifies
+//   - a signer is a guardian of the set in force or, for a change, a key it proposes that is
+//     not in force yet; it signs once, and its signature verifies
 //     against the request's payload, which names the network, the kind and the request id;
-//   - the k-th signature of the set in force applies the request: a change replaces the set
-//     and voids every open request, a rehearsal records its time and changes nothing else.
+//   - the k-th signature of the set in force applies the request, and for a change only once
+//     every proposed key not in force has signed too (proof of possession, so no one is made
+//     a guardian of a key it cannot sign with): a change replaces the set and voids every
+//     open request, a rehearsal records its time and changes nothing else.
 //
 // The payload a guardian signs is
 //
@@ -64,7 +67,8 @@ type Quorum struct {
 	Labels  []string // the proposed keys' labels, nil when unnamed
 	Created int64    // unix seconds, the opening entry's time
 	Expires int64    // unix seconds; no signature counts from then on
-	Signers []byte   // the guardians who signed, 32 bytes each, in order
+	Signers []byte   // who signed, 32 bytes each, in order: guardians in force and, for a change, the proposed keys not in force
+	Times   []int64  // parallel to Signers: each signature's entry time
 }
 
 // Recovery is the guardian state beside Snapshot.Guardians: who the guardians are, when
@@ -228,7 +232,8 @@ func (s *state) openQuorum(e EntryV2, h [32]byte) error {
 }
 
 // signQuorum applies a KindQuorumSign entry. It checks everything before it changes
-// anything; the k-th signature of the set in force applies the request.
+// anything. A guardian change applies with the signature that completes both of its needs:
+// k signers of the set in force, and every proposed key not in force having signed too.
 func (s *state) signQuorum(e EntryV2) error {
 	id, key, sig := e.F[0], e.F[1], e.F[2]
 	i := slices.IndexFunc(s.quorums, func(q Quorum) bool { return string(q.ID[:]) == string(id) })
@@ -240,33 +245,66 @@ func (s *state) signQuorum(e EntryV2) error {
 	if len(key) == keySize {
 		g = keyIndex(s.guardians, string(key))
 	}
+	newcomer := g < 0 && len(key) == keySize && q.Kind == KindGuardians && keyIndex(q.Keys, string(key)) >= 0
 	switch {
 	case e.Time >= uint64(q.Expires): // unsigned: a time past 2^63 must not wrap negative
 		return QuorumError("the quorum request has expired")
-	case g < 0:
-		return QuorumError("the key is not one of the guardians in force")
+	case g < 0 && !newcomer:
+		return QuorumError("the key is not one of the guardians in force, or a new one this request proposes")
 	case keyIndex(q.Signers, string(key)) >= 0:
 		return QuorumError("the guardian has signed this request already")
 	case len(sig) != ed25519.SignatureSize || !ed25519.Verify(key, q.Payload(s.network), sig):
 		return QuorumError("the signature is not the guardian's over this request's payload")
 	}
-	q.Signers = append(q.Signers[:len(q.Signers):len(q.Signers)], key...) // a fresh array: snapshots share the old one
-	s.signedAt[g] = int64(e.Time)
+	// Fresh arrays: snapshots share the old ones.
+	q.Signers = append(q.Signers[:len(q.Signers):len(q.Signers)], key...)
+	q.Times = append(q.Times[:len(q.Times):len(q.Times)], int64(e.Time))
+	if g >= 0 {
+		s.signedAt[g] = int64(e.Time)
+	}
 	switch {
-	case len(q.Signers)/keySize < s.threshold:
+	case !q.complete(s.guardians, s.threshold):
 		s.quorums[i] = q
 	case q.Kind == KindRehearsal:
 		s.rehearsed = int64(e.Time)
 		s.quorums = slices.Delete(s.quorums, i, i+1)
 	default:
+		// A kept guardian keeps its last signature; a new one's is the one it proved its key with.
 		at := make([]int64, len(q.Keys)/keySize)
 		for j := range at {
-			if o := keyIndex(s.guardians, string(q.Keys[j*keySize:(j+1)*keySize])); o >= 0 {
+			k := q.Keys[j*keySize : (j+1)*keySize]
+			if o := keyIndex(s.guardians, string(k)); o >= 0 {
 				at[j] = s.signedAt[o]
+			} else {
+				at[j] = q.Times[keyIndex(q.Signers, string(k))]
 			}
 		}
 		// Every open request was signed for the old set; none may apply under the new one.
 		s.guardians, s.threshold, s.labels, s.signedAt, s.quorums = q.Keys, q.K, q.Labels, at, nil
 	}
 	return nil
+}
+
+// complete reports whether q's signatures are enough under the guardians in force: k of
+// them signed, and for a change every proposed key not in force signed as well, proving
+// its holder has the private key.
+func (q Quorum) complete(guardians []byte, k int) bool {
+	n := 0
+	for i := 0; i < len(q.Signers); i += keySize {
+		if keyIndex(guardians, string(q.Signers[i:i+keySize])) >= 0 {
+			n++
+		}
+	}
+	if n < k {
+		return false
+	}
+	if q.Kind == KindGuardians {
+		for i := 0; i < len(q.Keys); i += keySize {
+			key := string(q.Keys[i : i+keySize])
+			if keyIndex(guardians, key) < 0 && keyIndex(q.Signers, key) < 0 {
+				return false
+			}
+		}
+	}
+	return true
 }
