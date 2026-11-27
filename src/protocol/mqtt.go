@@ -32,8 +32,10 @@ import (
 // the last two go to "rpc/<name>/end" and "rpc/<name>/error".
 //
 // Clients may subscribe to anything and publish only to "rpc/<name>"; a request is not
-// handed to subscribers. There is no authentication: every client sees every answer
-// that goes to a topic it subscribed to.
+// handed to subscribers. Every client sees every answer that goes to a topic it
+// subscribed to, so MQTT carries no session: its calls reach Options.Authorize with no
+// Caller, as a remote caller without one. With identity off that lets every call
+// through; with it on only what needs no session passes, and the rest is refused.
 
 const (
 	// MQTTTopic is the prefix of the topic of a request.
@@ -118,7 +120,8 @@ func (h *mqttHook) Provides(b byte) bool {
 	return b == mqtt.OnConnectAuthenticate || b == mqtt.OnACLCheck || b == mqtt.OnPublish
 }
 
-// OnConnectAuthenticate lets every client in: the gateway has no authentication.
+// OnConnectAuthenticate lets every client the guard let through in: each call is
+// authorized on its own, with no Caller (Gateway.Call).
 func (h *mqttHook) OnConnectAuthenticate(*mqtt.Client, packets.Packet) bool { return true }
 
 // OnACLCheck lets a client read every topic and write only requests.

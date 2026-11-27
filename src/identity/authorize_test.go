@@ -130,6 +130,9 @@ func TestAuthorize(t *testing.T) {
 		{"anon read", anon, "base.Ping", nil, "", codes.Unauthenticated},
 		{"anon session", anon, "identity.GetSession", nil, "", codes.Unauthenticated},
 		{"no caller", nil, "identity.VerifySignIn", nil, "", codes.OK},
+		// MQTT calls carry no Caller: only what needs no session passes (RFC 0014 d2).
+		{"no caller read", nil, "base.Ping", nil, "", codes.Unauthenticated},
+		{"no caller write", nil, "identity.AdmitWorkload", nil, "", codes.Unauthenticated},
 		{"unknown secret", caller(t, strings.Repeat("00", 32)), "base.Ping", nil, "", codes.Unauthenticated},
 		// A member: reads, and only its own sessions and credentials.
 		{"member read", m, "base.Ping", nil, "p1", codes.OK},
@@ -178,6 +181,7 @@ func TestAuthorize(t *testing.T) {
 	check([]row{
 		{"remote, no lease", remote, "base.Ping", nil, "", codes.Unavailable},
 		{"remote sign-in, no lease", &protocol.Caller{}, "identity.VerifySignIn", nil, "", codes.Unavailable},
+		{"no caller, no lease", nil, "base.Ping", nil, "", codes.Unavailable},
 		{"loopback, no lease", m, "base.Ping", nil, "p1", codes.OK},
 	})
 	f.svc.lease.(*testLease).serving = true

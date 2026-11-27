@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
@@ -19,6 +20,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -41,6 +43,7 @@ import (
 	"google.golang.org/protobuf/types/dynamicpb"
 
 	basev1 "github.com/0x19/ahto/src/pb/ahto/base/v1"
+	"github.com/0x19/ahto/src/protocol/transcode"
 )
 
 // listen runs the gateway the way "ahto serve" does, on a free loopback port, and
@@ -380,21 +383,23 @@ func TestGraphQL(t *testing.T) {
 	}
 }
 
-func TestMQTT(t *testing.T) {
-	_, url := serveWith(t, Settings{}, Options{Local: []Local{echo(t, "echo")}})
+// mqttClient connects an MQTT 5 client to the gateway at url as id, and returns how it
+// writes a packet and reads the next one of the type kind.
+func mqttClient(t *testing.T, url, id string) (write func(packets.Packet), read func(kind byte) packets.Packet) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 	c := dial(ctx, t, url+"/mqtt", "mqtt")
 	// A client of a broker that never serves is the packet codec of this test.
 	codec := mqtt.New(nil).NewClient(websocket.NetConn(ctx, c, websocket.MessageBinary), "test", "test", false)
 	codec.Properties.ProtocolVersion = 5
-	write := func(pk packets.Packet) {
+	write = func(pk packets.Packet) {
 		t.Helper()
 		if err := codec.WritePacket(pk); err != nil {
 			t.Fatal(err)
 		}
 	}
-	read := func(kind byte) packets.Packet {
+	read = func(kind byte) packets.Packet {
 		t.Helper()
 		var fh packets.FixedHeader
 		if err := codec.ReadFixedHeader(&fh); err != nil {
@@ -409,6 +414,18 @@ func TestMQTT(t *testing.T) {
 		}
 		return pk
 	}
+	write(packets.Packet{FixedHeader: packets.FixedHeader{Type: packets.Connect}, Connect: packets.ConnectParams{
+		ProtocolName: []byte("MQTT"), Clean: true, Keepalive: 30, ClientIdentifier: id,
+	}})
+	if ack := read(packets.Connack); ack.ReasonCode != 0 {
+		t.Fatalf("connack: %+v", ack)
+	}
+	return write, read
+}
+
+func TestMQTT(t *testing.T) {
+	_, url := serveWith(t, Settings{}, Options{Local: []Local{echo(t, "echo")}})
+	write, read := mqttClient(t, url, "test")
 	state := func(pk packets.Packet) string {
 		for _, u := range pk.Properties.User {
 			if u.Key == "status" {
@@ -425,12 +442,6 @@ func TestMQTT(t *testing.T) {
 		})
 	}
 
-	write(packets.Packet{FixedHeader: packets.FixedHeader{Type: packets.Connect}, Connect: packets.ConnectParams{
-		ProtocolName: []byte("MQTT"), Clean: true, Keepalive: 30, ClientIdentifier: "test",
-	}})
-	if ack := read(packets.Connack); ack.ReasonCode != 0 {
-		t.Fatalf("connack: %+v", ack)
-	}
 	// The client hears every topic, so a request handed to subscribers would show.
 	write(packets.Packet{FixedHeader: packets.FixedHeader{Type: packets.Subscribe, Qos: 1}, PacketID: 1, Filters: packets.Subscriptions{{Filter: "#"}}})
 	read(packets.Suback)
@@ -473,36 +484,42 @@ func TestMQTT(t *testing.T) {
 
 func TestMQTTStreamLimit(t *testing.T) {
 	_, url := serve(t, Settings{Streams: Streams{MaxItems: 2}})
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-	defer cancel()
-	c := dial(ctx, t, url+"/mqtt", "mqtt")
-	codec := mqtt.New(nil).NewClient(websocket.NetConn(ctx, c, websocket.MessageBinary), "test", "test", false)
-	codec.Properties.ProtocolVersion = 5
-	read := func() packets.Packet {
-		t.Helper()
-		var fh packets.FixedHeader
-		if err := codec.ReadFixedHeader(&fh); err != nil {
-			t.Fatal(err)
-		}
-		pk, err := codec.ReadPacket(&fh)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return pk
-	}
-	for _, pk := range []packets.Packet{
-		{FixedHeader: packets.FixedHeader{Type: packets.Connect}, Connect: packets.ConnectParams{ProtocolName: []byte("MQTT"), Clean: true, Keepalive: 30, ClientIdentifier: "limit"}},
-		{FixedHeader: packets.FixedHeader{Type: packets.Subscribe, Qos: 1}, PacketID: 1, Filters: packets.Subscriptions{{Filter: "rpc/base.Watch/end"}}},
-		{FixedHeader: packets.FixedHeader{Type: packets.Publish}, TopicName: "rpc/base.Watch", Payload: []byte(`{"count":50,"interval_ms":1}`)},
-	} {
-		if err := codec.WritePacket(pk); err != nil {
-			t.Fatal(err)
-		}
-	}
-	read() // connack
-	read() // suback
-	if pk := read(); string(pk.Payload) != `{"truncated":true,"reason":"max_items"}` {
+	write, read := mqttClient(t, url, "limit")
+	write(packets.Packet{FixedHeader: packets.FixedHeader{Type: packets.Subscribe, Qos: 1}, PacketID: 1, Filters: packets.Subscriptions{{Filter: "rpc/base.Watch/end"}}})
+	read(packets.Suback)
+	write(packets.Packet{FixedHeader: packets.FixedHeader{Type: packets.Publish}, TopicName: "rpc/base.Watch", Payload: []byte(`{"count":50,"interval_ms":1}`)})
+	if pk := read(packets.Publish); string(pk.Payload) != `{"truncated":true,"reason":"max_items"}` {
 		t.Errorf("end: %s %s", pk.TopicName, pk.Payload)
+	}
+}
+
+// TestMQTTAuthorize proves MQTT takes the gateway's one path through Options.Authorize:
+// a call, unary or stream, is decided with no Caller, as a remote one without a session,
+// and a refusal is the error answer and never reaches the backend.
+func TestMQTTAuthorize(t *testing.T) {
+	var (
+		mu    sync.Mutex
+		calls []string
+	)
+	_, url := serveWith(t, Settings{}, Options{Authorize: func(c *Caller, rpc *transcode.Rpc, _ proto.Message) (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls = append(calls, fmt.Sprintf("%s %t", rpc.Short, c != nil))
+		return "", status.Error(codes.Unauthenticated, "no session")
+	}})
+	write, read := mqttClient(t, url, "remote")
+	write(packets.Packet{FixedHeader: packets.FixedHeader{Type: packets.Subscribe, Qos: 1}, PacketID: 1, Filters: packets.Subscriptions{{Filter: "#"}}})
+	read(packets.Suback)
+	for _, rpc := range []string{"base.Ping", "base.Watch"} {
+		write(packets.Packet{FixedHeader: packets.FixedHeader{Type: packets.Publish}, TopicName: MQTTTopic + rpc, Payload: []byte(`{}`)})
+		if pk := read(packets.Publish); pk.TopicName != MQTTTopic+rpc+"/error" || !strings.Contains(string(pk.Payload), `"code":"unauthenticated"`) {
+			t.Errorf("%s: %s %s", rpc, pk.TopicName, pk.Payload)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"base.Ping false", "base.Watch false"}; !slices.Equal(calls, want) {
+		t.Errorf("authorized %v, want %v", calls, want)
 	}
 }
 
