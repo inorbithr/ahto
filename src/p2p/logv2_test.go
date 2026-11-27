@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	roleRead  RoleSet = 1
-	roleAdmin RoleSet = 2
+	roleAdmin         = RoleAdmin
+	roleRead  RoleSet = 2
 )
 
 var testMethods = map[string]RoleSet{"read": roleRead, "admin": roleRead | roleAdmin}

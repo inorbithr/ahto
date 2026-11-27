@@ -65,18 +65,12 @@ func (s *Service) revoke(req *identityv1.RevokeRequest) (p2p.Draft, error) {
 	switch t := req.GetTarget().(type) {
 	case *identityv1.RevokeRequest_PersonId:
 		id, kind = []byte(t.PersonId), p2p.KindRevokePerson
-		if lastAdmin(snap, t.PersonId, "") {
-			return p2p.Draft{}, errLastAdmin
-		}
 		match = func(e p2p.EntryV2) bool {
 			return e.Kind == p2p.KindPerson && bytes.Equal(e.F[0], id) || e.Kind == p2p.KindJoin && bytes.Equal(e.F[1], id)
 		}
 	case *identityv1.RevokeRequest_CredentialId:
 		id, _ = hex.DecodeString(t.CredentialId)
 		kind = p2p.KindRevokeCredential
-		if lastAdmin(snap, "", string(id)) {
-			return p2p.Draft{}, errLastAdmin
-		}
 		match = func(e p2p.EntryV2) bool {
 			return e.Kind == p2p.KindCredential && bytes.Equal(e.F[1], id) || e.Kind == p2p.KindJoin && bytes.Equal(e.F[2], id)
 		}

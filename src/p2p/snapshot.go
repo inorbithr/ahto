@@ -22,8 +22,17 @@ import (
 )
 
 // RoleSet is a set of application roles, one bit each. What a bit means is the network's
-// method table (the methods NewLogV2 takes), not this code.
+// method table (the methods NewLogV2 takes), not this code, except RoleAdmin.
 type RoleSet uint32
+
+// RoleAdmin is the one bit the log itself guards: no entry takes it, by an ungrant or a
+// revoke, from the last live credential that holds it network-wide (ErrLastAdmin).
+const RoleAdmin RoleSet = 1 << 0
+
+// ErrLastAdmin is the refusal of an entry that would leave no live credential holding
+// RoleAdmin network-wide. It is checked when the entry applies, so of two revokes signed
+// against one state the second to commit is refused.
+var ErrLastAdmin = errors.New("p2p: the network keeps at least one admin")
 
 // Grant is what a snapshot says about one peer or credential.
 type Grant struct {
@@ -265,6 +274,23 @@ func (s *state) setAdmin(key []byte, i uint64, on bool) {
 	}
 }
 
+// lastAdmin reports whether taking admin from person, or ending the credential key, at
+// time t leaves no live, unexpired credential holding RoleAdmin network-wide.
+func (s *state) lastAdmin(person, key string, t uint64) bool {
+	held, left := false, false
+	for k, b := range s.creds {
+		exp := earliest(b.exp, b.p.exp)
+		switch {
+		case !b.live || !b.p.live || b.p.roles&RoleAdmin == 0 || (exp != 0 && uint64(exp) <= t):
+		case b.who == person || k == key:
+			held = true
+		default:
+			left = true
+		}
+	}
+	return held && !left
+}
+
 func earliest(a, b uint64) int64 {
 	if a == 0 || (b != 0 && b < a) {
 		a = b
@@ -424,6 +450,9 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		} else {
 			r &^= RoleSet(e.Arg)
 		}
+		if glob == "" && p.roles&RoleAdmin != 0 && r&RoleAdmin == 0 && s.lastAdmin(string(f0), "", e.Time) {
+			return ErrLastAdmin
+		}
 		switch {
 		case glob == "":
 			p.roles = r
@@ -443,10 +472,16 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		switch e.Kind {
 		case KindRevokePerson:
 			if p := s.who[string(f0)]; p != nil && bytes.Equal(p.adm[:], f1) {
+				if s.lastAdmin(string(f0), "", e.Time) {
+					return ErrLastAdmin
+				}
 				p.live = false
 			}
 		case KindRevokeCredential:
 			if b := s.creds[string(f0)]; b != nil && bytes.Equal(b.adm[:], f1) {
+				if s.lastAdmin("", string(f0), e.Time) {
+					return ErrLastAdmin
+				}
 				b.live = false
 			}
 		default:

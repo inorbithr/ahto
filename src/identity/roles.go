@@ -57,22 +57,6 @@ func (s *Service) find(match func(e p2p.EntryV2, h [32]byte) bool) (p2p.EntryV2,
 	return found, fh, ok
 }
 
-// lastAdmin reports whether taking admin from person, or ending the credential key, leaves
-// no live credential holding admin network-wide.
-func lastAdmin(snap *p2p.Snapshot, person, key string) bool {
-	held, left := false, false
-	for k, g := range snap.Credentials() {
-		switch {
-		case g.Roles&RoleAdmin == 0:
-		case g.Person == person || k == key:
-			held = true
-		default:
-			left = true
-		}
-	}
-	return held && !left
-}
-
 // GrantRole gives a person or a workload a role, network-wide or on the resources a glob
 // matches. The gateway lets only an admin call it.
 func (s *Service) GrantRole(ctx context.Context, req *identityv1.GrantRoleRequest) (*identityv1.GrantRoleResponse, error) {
@@ -95,25 +79,32 @@ func (s *Service) GrantRole(ctx context.Context, req *identityv1.GrantRoleReques
 }
 
 // RevokeRole takes back the roles of one grant, by the grant's id. Admin taken from the
-// last person who holds it is refused. The gateway lets only an admin call it.
+// last person who holds it is refused when the entry applies. The gateway lets only an
+// admin call it.
 func (s *Service) RevokeRole(ctx context.Context, req *identityv1.RevokeRoleRequest) (*identityv1.RevokeRoleResponse, error) {
 	cur, err := s.signedIn(ctx)
 	if err != nil {
 		return nil, err
 	}
-	id, err := hex.DecodeString(req.GetGrantId())
-	if err != nil || len(id) != sha256.Size {
-		return nil, status.Error(codes.InvalidArgument, "a grant id is the hex SHA-256 of its entry")
+	d, err := s.ungrant(req.GetGrantId())
+	if err != nil {
+		return nil, err
 	}
-	g, _, ok := s.find(func(e p2p.EntryV2, h [32]byte) bool { return e.Kind == p2p.KindGrant && h == [32]byte(id) })
-	if !ok {
-		return nil, status.Error(codes.NotFound, "no such grant")
-	}
-	if p2p.RoleSet(g.Arg)&RoleAdmin != 0 && len(g.F[1]) == 0 && lastAdmin(s.log.Snapshot(), string(g.F[0]), "") {
-		return nil, errLastAdmin
-	}
-	if _, err := s.write(p2p.Draft{Kind: p2p.KindUngrant, Arg: g.Arg, F: [][]byte{g.F[0], g.F[1]}}, cur.cred, ""); err != nil {
+	if _, err := s.write(d, cur.cred, ""); err != nil {
 		return nil, err
 	}
 	return &identityv1.RevokeRoleResponse{}, nil
+}
+
+// ungrant is the entry that takes back the grant whose id is grantID.
+func (s *Service) ungrant(grantID string) (p2p.Draft, error) {
+	id, err := hex.DecodeString(grantID)
+	if err != nil || len(id) != sha256.Size {
+		return p2p.Draft{}, status.Error(codes.InvalidArgument, "a grant id is the hex SHA-256 of its entry")
+	}
+	g, _, ok := s.find(func(e p2p.EntryV2, h [32]byte) bool { return e.Kind == p2p.KindGrant && h == [32]byte(id) })
+	if !ok {
+		return p2p.Draft{}, status.Error(codes.NotFound, "no such grant")
+	}
+	return p2p.Draft{Kind: p2p.KindUngrant, Arg: g.Arg, F: [][]byte{g.F[0], g.F[1]}}, nil
 }

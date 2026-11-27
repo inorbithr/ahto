@@ -14,8 +14,8 @@ import (
 // The application roles the gateway reads, one bit each of a grant (RFC 0014). A
 // network's method table names them the same way.
 const (
-	RoleAdmin  p2p.RoleSet = 1 << 0 // may call everything
-	RoleMember p2p.RoleSet = 1 << 1 // reads, and its own sessions and credentials
+	RoleAdmin              = p2p.RoleAdmin // may call everything; the log keeps one live admin
+	RoleMember p2p.RoleSet = 1 << 1        // reads, and its own sessions and credentials
 )
 
 // service is IdentityService's full name, as a method's parent names it.

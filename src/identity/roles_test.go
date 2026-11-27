@@ -79,3 +79,44 @@ func TestGrantRevokeRole(t *testing.T) {
 	_, err = f.client.GrantRole(as, &identityv1.GrantRoleRequest{Role: identityv1.Role_ROLE_MEMBER})
 	code(t, err, codes.InvalidArgument)
 }
+
+// Two admins taking admin from each other at once: both drafts are built against one
+// snapshot, where each sees the other admin left. The log takes the first and refuses the
+// second when it applies, so the network keeps one admin.
+func TestLastAdminAtApply(t *testing.T) {
+	grantOf := func(f *fixture, id string) string {
+		var h [32]byte
+		for _, raw := range f.log.Since(0) {
+			if e, _ := p2p.ParseV2(raw); e.Kind == p2p.KindGrant && string(e.F[0]) == id {
+				h = sha256.Sum256(raw)
+			}
+		}
+		return hexKey(h[:])
+	}
+	for name, draft := range map[string]func(f *fixture, id string) (p2p.Draft, error){
+		"revoke person": func(f *fixture, id string) (p2p.Draft, error) {
+			return f.svc.revoke(&identityv1.RevokeRequest{Target: &identityv1.RevokeRequest_PersonId{PersonId: id}})
+		},
+		"revoke role": func(f *fixture, id string) (p2p.Draft, error) { return f.svc.ungrant(grantOf(f, id)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.writes()
+			k1, _ := p2p.KeyV2(f.person(t, "p1", RoleAdmin, ""))
+			k2, _ := p2p.KeyV2(f.person(t, "p2", RoleAdmin, ""))
+			d1, err1 := draft(f, "p1")
+			d2, err2 := draft(f, "p2")
+			if err1 != nil || err2 != nil {
+				t.Fatal(err1, err2)
+			}
+			if _, err := f.svc.write(d1, k1, ""); err != nil {
+				t.Fatal(err)
+			}
+			_, err := f.svc.write(d2, k2, "")
+			code(t, err, codes.FailedPrecondition)
+			if g, _ := f.log.Snapshot().Credential(k2); g.Roles&RoleAdmin == 0 || !g.Live {
+				t.Fatalf("the second revoke took the last admin: %+v", g)
+			}
+		})
+	}
+}
