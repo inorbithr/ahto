@@ -23,6 +23,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
@@ -253,6 +254,28 @@ func TestInviteNotLogged(t *testing.T) {
 	for name, b := range map[string][]byte{"logs": logs.Bytes(), "membership log": f.log.Encode(), "list": []byte(list.body)} {
 		if bytes.Contains(b, []byte(inv.GetToken())) || bytes.Contains(b, tok) {
 			t.Errorf("the token is in the %s", name)
+		}
+	}
+}
+
+// A display name is at most maxName bytes of valid UTF-8 with no control characters; a
+// name outside that is refused before the challenge is looked at.
+func TestDisplayName(t *testing.T) {
+	f := newFixture(t)
+	c := ctx(origin, "")
+	for _, c2 := range []struct {
+		name string
+		code codes.Code
+	}{
+		{"Ana Kovač", codes.Unauthenticated},
+		{strings.Repeat("ž", 32), codes.Unauthenticated},
+		{strings.Repeat("a", 65), codes.InvalidArgument},
+		{"Ana\nKovač", codes.InvalidArgument},
+		{"Ana\u0085Kovač", codes.InvalidArgument},
+	} {
+		_, err := f.client.AcceptInvite(c, &identityv1.AcceptInviteRequest{DisplayName: c2.name, Nonce: make([]byte, nonceLen)})
+		if status.Code(err) != c2.code {
+			t.Errorf("%q: %v, want %v", c2.name, err, c2.code)
 		}
 	}
 }

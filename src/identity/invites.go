@@ -26,6 +26,8 @@ const (
 	inviteMax = 30 * 24 * time.Hour
 	// commitWait bounds one entry's commit through the authority group.
 	commitWait = 5 * time.Second
+	// maxName caps a display name, in bytes of UTF-8 (RFC 0014, chunk d4).
+	maxName = 64
 )
 
 // Writer commits a membership entry through the network's authority group
@@ -146,10 +148,14 @@ func (s *Service) invitePB(inv p2p.Invite) *identityv1.Invite {
 
 // AcceptInvite joins the network with an invite: one log entry creates the person, binds
 // their device key, which proved possession over a challenge of this node, and spends the
-// invite; then it signs them in.
+// invite; then it signs them in. The display name is checked (maxName, text) and not
+// kept: the log is append-only and a name is personal data it could not erase.
 func (s *Service) AcceptInvite(ctx context.Context, req *identityv1.AcceptInviteRequest) (*identityv1.AcceptInviteResponse, error) {
 	if !s.on() {
 		return nil, errOff
+	}
+	if !text(req.GetDisplayName(), maxName) {
+		return nil, status.Errorf(codes.InvalidArgument, "a display name is at most %d bytes of UTF-8 with no control characters", maxName)
 	}
 	now := s.now()
 	fp, err := s.challenged(ctx, req.GetNonce(), now)
