@@ -251,8 +251,28 @@ func TestSearch(t *testing.T) {
 		}
 	})
 
+	t.Run("partial when the time runs out", func(t *testing.T) {
+		// A budget too short for git grep to start: the CODE group says it is partial and
+		// names the repository, and the other kinds are whole.
+		r := search(url.Values{"text": {"conn"}, "timeout": {"0.000000001s"}})
+		code := group(r, sourcev1.SearchKind_SEARCH_KIND_CODE)
+		if !code.GetPartial() || len(code.GetPartialRepos()) != 1 || code.GetPartialRepos()[0] == "" {
+			t.Errorf("code: partial %v repos %q, want partial with the repository", code.GetPartial(), code.GetPartialRepos())
+		}
+		if g := group(r, sourcev1.SearchKind_SEARCH_KIND_FILE); g.GetPartial() || g.GetTotal() != 3 {
+			t.Errorf("file: %v", g)
+		}
+		// A budget long enough is whole again: the partial answer was not cached.
+		r = search(url.Values{"text": {"conn"}, "timeout": {"5s"}})
+		if code := group(r, sourcev1.SearchKind_SEARCH_KIND_CODE); code.GetPartial() || len(code.GetPartialRepos()) != 0 || code.GetTotal() == 0 {
+			t.Errorf("5s: %v", code)
+		}
+	})
+
 	t.Run("refused", func(t *testing.T) {
 		for q, code := range map[string]int{
+			"text=a&timeout=11s":                   http.StatusBadRequest,
+			"text=a&timeout=0s":                    http.StatusBadRequest,
 			"text=a&limit=101":                     http.StatusBadRequest,
 			"text=a&limit=-1":                      http.StatusBadRequest,
 			"text=a&kinds=SEARCH_KIND_UNSPECIFIED": http.StatusBadRequest,

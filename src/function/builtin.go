@@ -27,7 +27,7 @@ const (
 	KindBuiltin = "builtin"
 )
 
-// Categories of the built-in functions.
+// Categories of functions, built-in or wasm.
 const (
 	CategoryObservability = "observability"
 	CategorySecurity      = "security"
@@ -35,6 +35,9 @@ const (
 	CategoryDependencies  = "dependencies"
 	CategoryHistory       = "history"
 )
+
+// Categories are the categories a function may name.
+var Categories = []string{CategoryObservability, CategorySecurity, CategoryQuality, CategoryDependencies, CategoryHistory}
 
 // Param types.
 const (
@@ -56,16 +59,18 @@ const (
 // every row.
 const MaxBuiltinRows = DefaultQueryRowLimit
 
-// Param is one named argument of a built-in.
+// Param is one named argument of a function: a built-in declares it in Go, a wasm
+// function in function.yaml under params. One check serves both (checkArgs).
 type Param struct {
-	Name        string
-	Type        string
-	Description string
-	Default     string
-	Required    bool
-	Choices     []string
-	// Min and Max bound an int; zero means no bound.
-	Min, Max int
+	Name        string   `yaml:"name"`
+	Type        string   `yaml:"type"` // string, int, path or choice
+	Description string   `yaml:"description"`
+	Default     string   `yaml:"default"`
+	Required    bool     `yaml:"required"`
+	Choices     []string `yaml:"choices"`
+	// Min and Max bound an int; both zero means no bound.
+	Min int `yaml:"min"`
+	Max int `yaml:"max"`
 }
 
 // Col is one column a built-in answers.
@@ -114,50 +119,118 @@ func (b *Builtin) check(repository, commit string, args map[string]string) (Buil
 	if repository == "" {
 		return call, status.Errorf(codes.InvalidArgument, "%s needs a repository", b.Name)
 	}
+	var err error
+	call.Args, err = checkArgs(b.Name, b.Params, args)
+	return call, err
+}
+
+// checkArgs fills the defaults of args and checks them against params, for the function
+// fn: a built-in's or a wasm manifest's. An arg no param names is refused.
+func checkArgs(fn string, params []Param, args map[string]string) (map[string]string, error) {
+	out := map[string]string{}
 	for k := range args {
-		if !slices.ContainsFunc(b.Params, func(p Param) bool { return p.Name == k }) {
-			return call, status.Errorf(codes.InvalidArgument, "%s takes no arg %q; it takes %s", b.Name, k, b.paramNames())
+		if !slices.ContainsFunc(params, func(p Param) bool { return p.Name == k }) {
+			return out, status.Errorf(codes.InvalidArgument, "%s takes no arg %q; it takes %s", fn, k, paramNames(params))
 		}
 	}
-	for _, p := range b.Params {
+	for _, p := range params {
 		v, ok := args[p.Name]
 		v = strings.TrimSpace(v)
 		if !ok || v == "" {
 			if p.Required {
-				return call, status.Errorf(codes.InvalidArgument, "%s needs the arg %q", b.Name, p.Name)
+				return out, status.Errorf(codes.InvalidArgument, "%s needs the arg %q", fn, p.Name)
 			}
 			v = p.Default
 		}
-		switch p.Type {
-		case ParamInt:
-			if v == "" {
-				break
-			}
-			n, err := strconv.Atoi(v)
-			if err != nil {
-				return call, status.Errorf(codes.InvalidArgument, "%s: %s is a whole number, not %q", b.Name, p.Name, v)
-			}
-			if (p.Min != 0 || p.Max != 0) && (n < p.Min || n > p.Max) {
-				return call, status.Errorf(codes.InvalidArgument, "%s: %s is from %d to %d", b.Name, p.Name, p.Min, p.Max)
-			}
-		case ParamChoice:
-			if v != "" && !slices.Contains(p.Choices, v) {
-				return call, status.Errorf(codes.InvalidArgument, "%s: %s is one of %s", b.Name, p.Name, strings.Join(p.Choices, ", "))
-			}
-		case ParamPath:
-			v = strings.Trim(v, "/")
+		v, err := checkValue(p, v)
+		if err != nil {
+			return out, status.Errorf(codes.InvalidArgument, "%s: %v", fn, err)
 		}
-		call.Args[p.Name] = v
+		out[p.Name] = v
 	}
-	return call, nil
+	return out, nil
 }
 
-func (b *Builtin) paramNames() string {
-	if len(b.Params) == 0 {
+// checkValue checks one value of p and returns it as the function gets it.
+func checkValue(p Param, v string) (string, error) {
+	switch p.Type {
+	case ParamInt:
+		if v == "" {
+			break
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return v, fmt.Errorf("%s is a whole number, not %q", p.Name, v)
+		}
+		if (p.Min != 0 || p.Max != 0) && (n < p.Min || n > p.Max) {
+			return v, fmt.Errorf("%s is from %d to %d", p.Name, p.Min, p.Max)
+		}
+	case ParamChoice:
+		if v != "" && !slices.Contains(p.Choices, v) {
+			return v, fmt.Errorf("%s is one of %s", p.Name, strings.Join(p.Choices, ", "))
+		}
+	case ParamPath:
+		v = strings.Trim(v, "/")
+	}
+	return v, nil
+}
+
+// checkMeta checks what a function says of itself, built-in or wasm: its category, its
+// tags and its params' definitions. It returns every problem.
+func checkMeta(category string, tags []string, params []Param) []error {
+	var errs []error
+	bad := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+	if category != "" && !slices.Contains(Categories, category) {
+		bad("category %q: want %s", category, strings.Join(Categories, ", "))
+	}
+	if dup := duplicate(tags); dup != "" {
+		bad("tags: %s twice", dup)
+	}
+	names := make([]string, len(params))
+	for i, p := range params {
+		names[i] = p.Name
+		at := fmt.Sprintf("params %q", p.Name)
+		if !nameRE.MatchString(p.Name) {
+			bad("%s: want lower case letters, digits and _, starting with a letter", at)
+		}
+		switch p.Type {
+		case ParamString, ParamInt, ParamPath:
+			if len(p.Choices) > 0 {
+				bad("%s: only a choice has choices", at)
+			}
+		case ParamChoice:
+			if len(p.Choices) == 0 {
+				bad("%s: a choice needs choices", at)
+			}
+		default:
+			bad("%s: type %q: want string, int, path or choice", at, p.Type)
+		}
+		if p.Type != ParamInt && (p.Min != 0 || p.Max != 0) {
+			bad("%s: only an int has min and max", at)
+		} else if p.Min > p.Max {
+			bad("%s: min %d is above max %d", at, p.Min, p.Max)
+		}
+		if p.Required && p.Default != "" {
+			bad("%s: a required param has no default", at)
+		}
+		if p.Default != "" {
+			if _, err := checkValue(p, p.Default); err != nil {
+				bad("%s: default: %v", at, err)
+			}
+		}
+	}
+	if dup := duplicate(names); dup != "" {
+		bad("params: %s twice", dup)
+	}
+	return errs
+}
+
+func paramNames(params []Param) string {
+	if len(params) == 0 {
 		return "none"
 	}
-	names := make([]string, len(b.Params))
-	for i, p := range b.Params {
+	names := make([]string, len(params))
+	for i, p := range params {
 		names[i] = p.Name
 	}
 	return strings.Join(names, ", ")
@@ -185,6 +258,9 @@ func (s *Server) Stream(ctx context.Context, name, repository, commit string, ar
 	}
 	if e.builtin == nil {
 		return nil, status.Errorf(codes.FailedPrecondition, "%s is a wasm function; call it with Call", name)
+	}
+	if repository, commit, err = s.resolve(ctx, repository, commit); err != nil {
+		return nil, err
 	}
 	call, err := e.builtin.check(repository, commit, args)
 	if err != nil {
@@ -374,13 +450,20 @@ func builtinInfo(b *Builtin) *functionv1.FunctionInfo {
 		Name: b.Name, Version: KindBuiltin, Kind: KindBuiltin, Category: b.Category, Tags: b.Tags,
 		Title: b.Title, Description: b.Description, Trigger: functionv1.Trigger_TRIGGER_CALL,
 	}
-	for _, p := range b.Params {
-		out.Params = append(out.Params, &functionv1.Param{
-			Name: p.Name, Type: p.Type, Description: p.Description, Default: p.Default, Required: p.Required, Choices: p.Choices,
-		})
-	}
+	out.Params = paramInfo(b.Params)
 	for _, c := range b.Columns {
 		out.OutputColumns = append(out.OutputColumns, &functionv1.OutputColumn{Name: c.Name, Type: c.Type, Description: c.Description})
+	}
+	return out
+}
+
+// paramInfo is what Get says of params, built-in or wasm.
+func paramInfo(params []Param) []*functionv1.Param {
+	var out []*functionv1.Param
+	for _, p := range params {
+		out = append(out, &functionv1.Param{
+			Name: p.Name, Type: p.Type, Description: p.Description, Default: p.Default, Required: p.Required, Choices: p.Choices,
+		})
 	}
 	return out
 }
@@ -396,26 +479,27 @@ func matches(f *functionv1.FunctionInfo, query string) bool {
 	return true
 }
 
-// facets counts the categories, kinds and tags of fns.
-func facets(fns []*functionv1.FunctionInfo) []*functionv1.Facet {
-	counts := map[[2]string]int32{}
+// facets counts the values of one field (category, kind or tag) over fns, the most
+// common first.
+func facets(fns []*functionv1.FunctionInfo, field string) []*functionv1.Facet {
+	counts := map[string]int32{}
 	for _, f := range fns {
-		if f.GetCategory() != "" {
-			counts[[2]string{"category", f.GetCategory()}]++
-		}
-		counts[[2]string{"kind", f.GetKind()}]++
-		for _, t := range f.GetTags() {
-			counts[[2]string{"tag", t}]++
+		switch {
+		case field == "category" && f.GetCategory() != "":
+			counts[f.GetCategory()]++
+		case field == "kind":
+			counts[f.GetKind()]++
+		case field == "tag":
+			for _, t := range f.GetTags() {
+				counts[t]++
+			}
 		}
 	}
 	out := make([]*functionv1.Facet, 0, len(counts))
-	for k, n := range counts {
-		out = append(out, &functionv1.Facet{Field: k[0], Value: k[1], Count: n})
+	for v, n := range counts {
+		out = append(out, &functionv1.Facet{Field: field, Value: v, Count: n})
 	}
 	slices.SortFunc(out, func(a, b *functionv1.Facet) int {
-		if c := compare(a.GetField(), b.GetField()); c != 0 {
-			return c
-		}
 		if a.GetCount() != b.GetCount() {
 			return int(b.GetCount() - a.GetCount())
 		}

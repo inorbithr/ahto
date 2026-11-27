@@ -1,10 +1,17 @@
 package transcode
 
-import "google.golang.org/protobuf/reflect/protoreflect"
+import (
+	"slices"
+
+	"google.golang.org/genproto/googleapis/api/annotations"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+)
 
 // Schema returns the JSON Schema (draft 2020-12) of a message as protobuf JSON reads
 // it, with the field names of the .proto file and the field comments as descriptions.
-// The top level is always an object, which is what an MCP tool input must be.
+// A field marked [(google.api.field_behavior) = REQUIRED] is in "required". The top
+// level is always an object, which is what an MCP tool input must be.
 func Schema(md protoreflect.MessageDescriptor) map[string]any {
 	return object(md, map[protoreflect.FullName]bool{})
 }
@@ -18,16 +25,38 @@ func object(md protoreflect.MessageDescriptor, open map[protoreflect.FullName]bo
 	defer delete(open, md.FullName())
 
 	props := map[string]any{}
+	var required []any
 	fields := md.Fields()
 	for i := range fields.Len() {
 		fd := fields.Get(i)
 		s := field(fd, open)
+		// The comment comes first; a format the type adds (a Duration's) follows it.
 		if c := Comment(fd); c != "" {
+			if d, ok := s["description"].(string); ok && d != "" {
+				c += " " + d
+			}
 			s["description"] = c
 		}
 		props[string(fd.Name())] = s
+		if Required(fd) {
+			required = append(required, string(fd.Name()))
+		}
 	}
-	return map[string]any{"type": "object", "properties": props, "additionalProperties": false}
+	out := map[string]any{"type": "object", "properties": props, "additionalProperties": false}
+	if len(required) > 0 {
+		out["required"] = required
+	}
+	return out
+}
+
+// Required says the field is marked [(google.api.field_behavior) = REQUIRED].
+func Required(fd protoreflect.FieldDescriptor) bool {
+	opts := fd.Options()
+	if opts == nil || !proto.HasExtension(opts, annotations.E_FieldBehavior) {
+		return false
+	}
+	b, _ := proto.GetExtension(opts, annotations.E_FieldBehavior).([]annotations.FieldBehavior)
+	return slices.Contains(b, annotations.FieldBehavior_REQUIRED)
 }
 
 func field(fd protoreflect.FieldDescriptor, open map[protoreflect.FullName]bool) map[string]any {
@@ -70,7 +99,8 @@ func message(md protoreflect.MessageDescriptor, open map[protoreflect.FullName]b
 	case "google.protobuf.Timestamp":
 		return map[string]any{"type": "string", "format": "date-time"}
 	case "google.protobuf.Duration":
-		return map[string]any{"type": "string", "description": `Seconds with an "s" suffix, for example "1.5s".`}
+		return map[string]any{"type": "string", "pattern": `^-?[0-9]+(\.[0-9]{1,9})?s$`,
+			"description": `A duration: seconds with an "s" suffix, for example "30s" or "1.5s".`}
 	case "google.protobuf.FieldMask":
 		return map[string]any{"type": "string"}
 	case "google.protobuf.Struct", "google.protobuf.Any":

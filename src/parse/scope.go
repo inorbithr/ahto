@@ -575,6 +575,14 @@ func (s *scope) call(e *ast.CallExpr) {
 				s.value(id)
 			}
 		} else {
+			// A chain of names (s.rt of s.rt.Run()) is kept as written, as the tree-sitter
+			// languages keep theirs, so a method call through a field still has a qualifier.
+			if q, root := chain(f.X); q != "" {
+				row.Qualifier = lake.Ptr(q)
+				if s.local(root) {
+					row.Resolution = "local"
+				}
+			}
 			s.value(f.X)
 		}
 	case *ast.ArrayType, *ast.MapType, *ast.ChanType, *ast.FuncType, *ast.InterfaceType, *ast.StructType, *ast.StarExpr:
@@ -589,6 +597,22 @@ func (s *scope) call(e *ast.CallExpr) {
 		}
 		s.value(arg)
 	}
+}
+
+// chain is the dotted text of a chain of names such as a.b.c and its first name, else
+// empty: at most 256 bytes, as the tree-sitter languages keep.
+func chain(e ast.Expr) (q, root string) {
+	switch e := e.(type) {
+	case *ast.Ident:
+		return e.Name, e.Name
+	case *ast.SelectorExpr:
+		q, root := chain(e.X)
+		if q == "" || len(q)+1+len(e.Sel.Name) > 256 {
+			return "", ""
+		}
+		return q + "." + e.Sel.Name, root
+	}
+	return "", ""
 }
 
 func isName(e ast.Expr) bool {

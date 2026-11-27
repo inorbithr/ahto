@@ -123,8 +123,9 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 // `ahto serve` turns it on unless the gateway accepts remote clients.
 func (s *Server) AllowLocalFolders(on bool) { s.sync.AllowLocal(on) }
 
-// SetPublic turns public mode on or off: in public mode a query DuckDB refuses is
-// answered with its kind only, not DuckDB's message and where it points.
+// SetPublic turns public mode on or off: in public mode no email address leaves the
+// server (an email field is empty, a text has each address masked), and a query DuckDB
+// refuses is answered with its kind only, not DuckDB's message and where it points.
 func (s *Server) SetPublic(on bool) { s.public.Store(on) }
 
 // Local is the server as a backend of the gateway.
@@ -362,11 +363,15 @@ func grpcError(err error) error {
 	return status.Error(codes.Internal, err.Error())
 }
 
-// commitArg is the commit an rpc names: a full commit id, or a prefix of one commit of r
-// as git takes a short id (query.Repo.Expand). Branches and tags go through Resolve, so
-// an answer for a commit never changes.
+// commitArg is the commit an rpc names, as Resolve takes a rev (query.Repo.At): a full
+// commit id as it is, else a branch or tag of the last snapshot, a prefix of one commit of
+// r as git takes a short id, or empty and HEAD for the default branch head. Only an answer
+// for a full id is cached as immutable over HTTP (fixedCommit).
 func commitArg(ctx context.Context, r *query.Repo, commit string) (git.OID, error) {
-	o, err := r.Expand(ctx, commit)
+	if o, _, err := git.ParseOID(commit); err == nil {
+		return o, nil
+	}
+	o, err := r.At(ctx, commit, "commit")
 	if err != nil {
 		return "", grpcError(err)
 	}

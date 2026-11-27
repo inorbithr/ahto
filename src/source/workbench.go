@@ -127,9 +127,54 @@ func (s *Server) GetUpkeep(ctx context.Context, req *sourcev1.GetUpkeepRequest) 
 	})
 }
 
-// GetBlame blames a file at a commit with git on the repository's mirror. The answer is
-// cached like the lake's, since the commit fixes it.
+// GetBlame blames a file at a commit with git on the repository's mirror, whole or a range
+// of lines. The whole blame is cached like the lake's answers, since the commit fixes it;
+// a range is cut from it.
 func (s *Server) GetBlame(ctx context.Context, req *sourcev1.GetBlameRequest) (*sourcev1.GetBlameResponse, error) {
+	start, end := int(req.GetStartLine()), int(req.GetEndLine())
+	if start < 0 || end < 0 || (end > 0 && start > end) {
+		return nil, status.Errorf(codes.InvalidArgument, "lines %d to %d are not a range; they count from 1 and 0 means the first or the last", start, end)
+	}
+	whole := proto.CloneOf(req)
+	whole.StartLine, whole.EndLine = 0, 0
+	out, err := s.blame(ctx, whole)
+	if err != nil || (start <= 1 && end == 0) {
+		return out, err
+	}
+	if start > int(out.GetTotalLines()) {
+		return nil, status.Errorf(codes.InvalidArgument, "start_line %d is past the last line, %d", start, out.GetTotalLines())
+	}
+	return blameLines(out, max(start, 1), end), nil
+}
+
+// blameLines is the part of a whole blame from line start to end (0 for the last): the
+// hunks across the range, cut to it, and the commits they name.
+func blameLines(b *sourcev1.GetBlameResponse, start, end int) *sourcev1.GetBlameResponse {
+	if end == 0 || end > int(b.GetTotalLines()) {
+		end = int(b.GetTotalLines())
+	}
+	out := &sourcev1.GetBlameResponse{TotalLines: b.GetTotalLines()}
+	named := map[string]bool{}
+	for _, h := range b.GetHunks() {
+		first, last := int(h.GetLine()), int(h.GetLine()+h.GetLines())-1
+		if last < start || first > end {
+			continue
+		}
+		cut := max(start-first, 0)
+		out.Hunks = append(out.Hunks, &sourcev1.BlameHunk{Commit: h.GetCommit(), Path: h.GetPath(),
+			OriginalLine: h.GetOriginalLine() + lake.Int32(cut), Line: lake.Int32(first + cut),
+			Lines: lake.Int32(min(last, end) - first - cut + 1)})
+		named[h.GetCommit()] = true
+	}
+	for _, c := range b.GetCommits() {
+		if named[c.GetCommit()] {
+			out.Commits = append(out.Commits, c)
+		}
+	}
+	return out
+}
+
+func (s *Server) blame(ctx context.Context, req *sourcev1.GetBlameRequest) (*sourcev1.GetBlameResponse, error) {
 	return cached(ctx, s, "GetBlame", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.GetBlameResponse, error) {
 		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
@@ -164,6 +209,7 @@ func (s *Server) GetBlame(ctx context.Context, req *sourcev1.GetBlameRequest) (*
 		for _, h := range b.Hunks {
 			out.Hunks = append(out.Hunks, &sourcev1.BlameHunk{Commit: string(h.Commit), Path: h.Path,
 				OriginalLine: lake.Int32(h.OrigLine), Line: lake.Int32(h.Line), Lines: lake.Int32(h.Lines)})
+			out.TotalLines = max(out.TotalLines, lake.Int32(h.Line+h.Lines-1))
 		}
 		for _, c := range b.Commits {
 			out.Commits = append(out.Commits, &sourcev1.BlameCommit{Commit: string(c.OID), Author: hidden(c.Author, hide), Email: email(c.AuthorEmail, hide),

@@ -10,6 +10,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/deps"
 	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/internal/words"
 )
 
 // Analysis is what is known of a repository's packages at one commit: the manifests read,
@@ -147,8 +148,9 @@ func (r *Repo) Analyse(ctx context.Context, commit git.OID, read func(git.OID) (
 
 // Grade is the safety level from the worst finding: F when one is known exploited (CISA
 // KEV), then E to B by severity (critical, high, medium, the rest), A when there is none.
-// The reason says it in words. A dangerous call is listed but not graded: it is a call that
-// is often a flaw, not a flaw found, and most large C projects call strcpy somewhere.
+// The reason says it in words, and what was graded. A dangerous call is listed but not
+// graded: it is a call that is often a flaw, not a flaw found, and most large C projects
+// call strcpy somewhere.
 func (a *Analysis) Grade() (grade, reason string) {
 	var graded []Finding
 	for _, f := range a.Findings {
@@ -156,11 +158,20 @@ func (a *Analysis) Grade() (grade, reason string) {
 			graded = append(graded, f)
 		}
 	}
+	grade, reason = a.grade(graded)
+	if n := len(a.Findings) - len(graded); n > 0 {
+		reason += "; " + words.Count(n, "dangerous call") + " listed, not graded"
+	}
+	return grade, reason
+}
+
+// grade is Grade over the graded findings, without the dangerous calls.
+func (a *Analysis) grade(graded []Finding) (grade, reason string) {
 	if len(graded) == 0 {
 		if len(a.Manifests) == 0 {
 			return "A", "no manifest or lockfile at this commit, so no package to check"
 		}
-		return "A", "no known vulnerable version among " + strconv.Itoa(len(a.Packages)) + " packages"
+		return "A", "no known vulnerable version among " + words.Count(len(a.Packages), "package")
 	}
 	kev, worst := 0, ""
 	for _, f := range graded {
@@ -171,18 +182,22 @@ func (a *Analysis) Grade() (grade, reason string) {
 			worst = f.Severity
 		}
 	}
-	n := strconv.Itoa(len(graded))
+	n := words.Count(len(graded), "graded finding")
 	switch {
 	case kev > 0:
-		return "F", strconv.Itoa(kev) + " of " + n + " findings are known exploited (CISA KEV)"
+		verb := " are"
+		if kev == 1 {
+			verb = " is"
+		}
+		return "F", strconv.Itoa(kev) + " of " + n + verb + " known exploited (CISA KEV)"
 	case worst == "critical":
-		return "E", n + " findings, the worst critical"
+		return "E", n + ", the worst critical"
 	case worst == "high":
-		return "D", n + " findings, the worst high"
+		return "D", n + ", the worst high"
 	case worst == "medium":
-		return "C", n + " findings, the worst medium"
+		return "C", n + ", the worst medium"
 	}
-	return "B", n + " findings, none above low"
+	return "B", n + ", none above low"
 }
 
 // FindingFilter keeps the findings a reader asked for. The ecosystem is not in it, and

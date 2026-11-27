@@ -16,6 +16,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/memory"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
 	ahtoarrow "github.com/inorbithr/ahto/src/adapters/arrow"
@@ -195,10 +196,67 @@ func TestManifest(t *testing.T) {
 			t.Errorf("%q: got %v, want an error with %q", tc.yaml, err, tc.want)
 		}
 	}
+	if m.Category != CategoryQuality || !strings.Contains(m.Description, "todo_comments") || !strings.Contains(m.Title, "example") {
+		t.Errorf("the example says what it is: %q %q %q", m.Title, m.Category, m.Description)
+	}
+
+	// params share the built-ins' type and check: a YAML number is a default, and a Call's
+	// args are checked and filled by checkArgs.
+	withParams, err := ParseManifest([]byte(`name: p
+module: p.wasm
+trigger: on_call
+output: { columns: { a: varchar } }
+category: security
+tags: [x]
+params:
+  - { name: limit, type: int, default: 50, min: 1, max: 100, description: the most rows }
+  - { name: mode, type: choice, choices: [fast, slow] }
+  - { name: dir, type: path }
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := checkArgs("p", withParams.Params, map[string]string{"dir": "/src/"}); err != nil || got["limit"] != "50" || got["dir"] != "src" || got["mode"] != "" {
+		t.Errorf("defaults filled: %v %v", got, err)
+	}
+	for _, args := range []map[string]string{{"limit": "500"}, {"mode": "medium"}, {"colour": "red"}} {
+		if _, err := checkArgs("p", withParams.Params, args); code(err) != codes.InvalidArgument {
+			t.Errorf("%v: %v, want InvalidArgument", args, err)
+		}
+	}
+	const head = "name: a\nmodule: m.wasm\ntrigger: on_call\noutput: { columns: { a: varchar } }\n"
+	for _, tc := range []struct{ yaml, want string }{
+		{"category: fun", `category "fun"`},
+		{"tags: [a, a]", "tags: a twice"},
+		{"params: [{ name: n, type: float }]", `type "float"`},
+		{"params: [{ name: n, type: choice }]", "needs choices"},
+		{"params: [{ name: n, type: string, choices: [a] }]", "only a choice"},
+		{"params: [{ name: n, type: string, min: 1 }]", "only an int"},
+		{"params: [{ name: n, type: int, min: 9, max: 1 }]", "above max"},
+		{"params: [{ name: n, type: int, default: 0, min: 1, max: 9 }]", "default"},
+		{"params: [{ name: n, type: int, required: true, default: 2 }]", "required"},
+		{"params: [{ name: N, type: int }]", "lower case"},
+		{"params: [{ name: n, type: int }, { name: n, type: int }]", "params: n twice"},
+		{"params: [{ name: n, type: int, colour: red }]", "colour"},
+	} {
+		if _, err := ParseManifest([]byte(head + tc.yaml)); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%q: got %v, want an error with %q", tc.yaml, err, tc.want)
+		}
+	}
+
 	// Every mistake is reported at once.
 	_, err = ParseManifest([]byte("name: Bad\nmodule: m.so\ntrigger: x\noutput: { columns: {} }"))
 	if err == nil || strings.Count(err.Error(), "\n") < 3 {
 		t.Errorf("all errors at once: %v", err)
+	}
+	// An unknown field does not hide the check's errors.
+	_, err = ParseManifest([]byte("name: Bad\ncolour: red\nmodule: m.wasm\ntrigger: on_call\noutput: { columns: { a: varchar } }"))
+	if err == nil || !strings.Contains(err.Error(), "colour") || !strings.Contains(err.Error(), `name "Bad"`) {
+		t.Errorf("unknown field and check errors: %v", err)
+	}
+	// Text that is not YAML answers the YAML error alone.
+	if _, err = ParseManifest([]byte("name: [a")); err == nil || strings.Contains(err.Error(), "output.columns") {
+		t.Errorf("not YAML: %v", err)
 	}
 }
 
@@ -298,18 +356,29 @@ func TestRun(t *testing.T) {
 		if n := store.reads.Load(); n != 5 {
 			t.Errorf("%d reads, want 5 (each distinct blob once)", n)
 		}
-		if cache.Len() != 5 {
-			t.Errorf("cache holds %d inputs, want 5", cache.Len())
+		if cache.Len() != 4 {
+			t.Errorf("cache holds %d inputs, want 4 (a blob not found is not cached)", cache.Len())
 		}
 
+		// The blob that was not found runs again, with its log line; the rest come from the cache.
 		again := run(t, todo, "", "c", "a", "big", "missing", "b", "a")
-		if !again.GetCached() || !bytes.Equal(again.GetOutput(), resp.GetOutput()) || store.reads.Load() != 5 {
-			t.Errorf("second run: cached %v, same output %v, reads %d", again.GetCached(), bytes.Equal(again.GetOutput(), resp.GetOutput()), store.reads.Load())
+		if again.GetCached() || !bytes.Equal(again.GetOutput(), resp.GetOutput()) || store.reads.Load() != 6 || !strings.Contains(strings.Join(again.GetLogs(), "\n"), "skip missing") {
+			t.Errorf("second run: cached %v, same output %v, reads %d, logs %q", again.GetCached(), bytes.Equal(again.GetOutput(), resp.GetOutput()), store.reads.Load(), again.GetLogs())
+		}
+		cached := run(t, todo, "", "c", "a", "big", "b")
+		if !cached.GetCached() || store.reads.Load() != 6 {
+			t.Errorf("settled inputs: cached %v reads %d", cached.GetCached(), store.reads.Load())
+		}
+		// The missing blob arrives: it is read and answered, not a cached empty answer.
+		store.m["missing"] = []byte("TODO")
+		found := run(t, todo, "", "missing")
+		if found.GetCached() || strings.Join(rows(t, found.GetOutput()), ";") != "blob_oid=missing todos=1 fixmes=0" {
+			t.Errorf("found: cached %v rows %q", found.GetCached(), rows(t, found.GetOutput()))
 		}
 		// One new blob runs alone.
 		store.m["d"] = []byte("FIXME")
 		more := run(t, todo, "", "a", "d")
-		if more.GetCached() || store.reads.Load() != 6 || strings.Join(rows(t, more.GetOutput()), ";") != "blob_oid=a todos=2 fixmes=1;blob_oid=d todos=0 fixmes=1" {
+		if more.GetCached() || store.reads.Load() != 8 || strings.Join(rows(t, more.GetOutput()), ";") != "blob_oid=a todos=2 fixmes=1;blob_oid=d todos=0 fixmes=1" {
 			t.Errorf("new blob: cached %v reads %d rows %q", more.GetCached(), store.reads.Load(), rows(t, more.GetOutput()))
 		}
 	})

@@ -65,8 +65,7 @@ func TestGetSyntax(t *testing.T) {
 	if status.Code(err) != codes.FailedPrecondition {
 		t.Errorf("README.md: %v", err)
 	}
-	_, err = f.srv.GetSyntax(t.Context(), &sourcev1.GetSyntaxRequest{Commit: "main", Path: "demo.go"})
-	if status.Code(err) != codes.InvalidArgument {
+	if _, err = f.srv.GetSyntax(t.Context(), &sourcev1.GetSyntaxRequest{Commit: "main", Path: "demo.go"}); err != nil {
 		t.Errorf("a branch for commit: %v", err)
 	}
 

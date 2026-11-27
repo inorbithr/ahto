@@ -37,7 +37,9 @@ until curl -fsS "http://$listen/healthz" >/dev/null 2>&1; do
   perl -e 'select(undef, undef, undef, 0.1)'
 done
 
-AHTO_API="http://$listen" pnpm --dir ui/app dev &
+# vite itself, not `pnpm dev`: pnpm reports the TERM that stop() sends as
+# "ELIFECYCLE Command failed with signal SIGTERM".
+(cd ui/app && AHTO_API="http://$listen" exec node_modules/.bin/vite) &
 ui=$!
 
 while kill -0 "$gw" 2>/dev/null && kill -0 "$ui" 2>/dev/null; do

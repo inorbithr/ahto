@@ -462,12 +462,12 @@ func TestStreamTimeLapse(t *testing.T) {
 					}
 				}
 			}
-			for _, q := range []url.Values{
-				{"commit": {head}, "bucket": {"day"}, "from_commit": {from}, "since": {since}},
-				{"commit": {head}, "bucket": {"day"}, "from_commit": {"zz"}},
+			for q, code := range map[string]int{
+				url.Values{"commit": {head}, "bucket": {"day"}, "from_commit": {from}, "since": {since}}.Encode(): http.StatusBadRequest,
+				url.Values{"commit": {head}, "bucket": {"day"}, "from_commit": {"zz"}}.Encode():                   http.StatusNotFound,
 			} {
-				if resp, body := f.get(t, "/v1/source/timelapse/stream?"+q.Encode()); resp.StatusCode != http.StatusBadRequest {
-					t.Errorf("%v: %d %s, want 400", q, resp.StatusCode, body)
+				if resp, body := f.get(t, "/v1/source/timelapse/stream?"+q); resp.StatusCode != code {
+					t.Errorf("%s: %d %s, want %d", q, resp.StatusCode, body, code)
 				}
 			}
 			// The last day: scratch.txt came and went; the guide was deleted and came back.
