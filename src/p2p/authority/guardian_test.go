@@ -183,3 +183,39 @@ func TestRenewalKeepsLeases(t *testing.T) {
 		}
 	}
 }
+
+// A guardian signs a quorum request it can read, for its network, still open and within
+// MaxQuorumAge plus WallSkew of now, naming a set the log would take; it signs the payload it
+// encodes, never bytes it is handed.
+func TestGuardianSignQuorum(t *testing.T) {
+	now := time.Now()
+	exp := now.Add(time.Hour).Unix()
+	g := NewGuardian(openRoot(t, t.TempDir()), "acme", guardians[0])
+	q := p2p.Quorum{Kind: p2p.KindGuardians, ID: [32]byte{1}, Keys: guardianKeys[:3*32], K: 2, Labels: []string{"a", "b", "c"}, Expires: exp}
+	ok := q.Payload("acme")
+	sig, err := g.SignQuorum(ok, now)
+	if err != nil || !ed25519.Verify(guardians[0].Public().(ed25519.PublicKey), ok, sig) {
+		t.Fatalf("a valid request: %v", err)
+	}
+	r := p2p.Quorum{Kind: p2p.KindRehearsal, ID: [32]byte{2}, Keys: guardianKeys[3*32:], K: 1, Expires: exp}
+	if _, err := g.SignQuorum(r.Payload("acme"), now); err != nil {
+		t.Errorf("a rehearsal: %v", err)
+	}
+	with := func(f func(*p2p.Quorum)) []byte { c := q; f(&c); return c.Payload("acme") }
+	for name, b := range map[string][]byte{
+		"another network": q.Payload("other"),
+		"expired":         with(func(c *p2p.Quorum) { c.Expires = now.Unix() }),
+		"past the window": with(func(c *p2p.Quorum) { c.Expires = now.Add(p2p.MaxQuorumAge + p2p.WallSkew + time.Second).Unix() }),
+		"k at half":       with(func(c *p2p.Quorum) { c.Keys, c.K, c.Labels = guardianKeys, 2, nil }),
+		"a duplicate key": with(func(c *p2p.Quorum) { c.Keys = append(append([]byte{}, guardianKeys[:2*32]...), guardianKeys[:32]...) }),
+		"a control char":  with(func(c *p2p.Quorum) { c.Labels = []string{"a", "b\x07", "c"} }),
+		"trailing bytes":  append(append([]byte{}, ok...), 0),
+		"a digest":        sha256.New().Sum(ok),
+		"a certificate":   certBody(t, "acme", 2, exp, guardians[0]),
+	} {
+		var qe p2p.QuorumError
+		if _, err := g.SignQuorum(b, now); !errors.As(err, &qe) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

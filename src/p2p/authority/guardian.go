@@ -80,3 +80,31 @@ func (g *Guardian) Sign(b []byte, now time.Time) ([]byte, error) {
 	}
 	return ed25519.Sign(g.key, body), nil
 }
+
+// SignQuorum is the guardian's signature of a quorum request's payload b, as
+// p2p.Quorum.Payload writes it. Like Sign, it reads the request from b and signs the payload
+// it encodes from it, never bytes it cannot read. It refuses another network, an expiry
+// already past or later than MaxQuorumAge plus WallSkew from now, and a set or labels the log
+// would refuse. It locks nothing: the log counts one signature per guardian and request.
+func (g *Guardian) SignQuorum(b []byte, now time.Time) ([]byte, error) {
+	q, network, err := p2p.ParseQuorum(b)
+	if err != nil {
+		return nil, err
+	}
+	t := now.Unix()
+	switch {
+	case network != g.network:
+		return nil, p2p.QuorumError(fmt.Sprintf("the request is for network %q", network))
+	case q.Expires <= t || q.Expires > t+int64((p2p.MaxQuorumAge+p2p.WallSkew)/time.Second):
+		return nil, p2p.QuorumError(fmt.Sprintf("the request expires at %d, outside the signing window", q.Expires))
+	}
+	if err := p2p.CheckGuardians(q.Keys, uint64(q.K)); err != nil {
+		return nil, err
+	}
+	for _, l := range q.Labels {
+		if !p2p.Text(l, p2p.MaxLabel) {
+			return nil, p2p.QuorumError("a label is not text")
+		}
+	}
+	return ed25519.Sign(g.key, q.Payload(g.network)), nil
+}
