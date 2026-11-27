@@ -956,7 +956,7 @@ Next chunk:
 
 On branch `raft-d`, on top of c5 (cd55a02). Chunk d is split in two: d1 is device-key
 sign-in, sessions, default deny and the authority status; d2 is passkeys and the rest.
-Eight commits:
+Nine commits:
 - "feat(p2p): a grant names a resource glob" (e8f9405). A grant entry carries a glob after
   its roles: empty is network-wide, anything else holds only for the resources it matches.
   An ungrant takes back only what that glob was given. `Snapshot.Credential` returns the
@@ -1007,6 +1007,9 @@ Eight commits:
   `base.v1.WatchStatusResponse` gains `authority`, the same message, and the status is sent
   again when it changes. `protocol.Options.Authority` wires it in. `mise run proto`
   regenerated `src/pb`; `ui/` is unchanged.
+- "fix: lint findings of chunk d1" (a74001a). The gateway session test reads and closes
+  each reply in one helper; the two gosec findings are suppressed at their lines with the
+  reason (see Known costs and risks).
 
 Decisions:
 - The sign-in nonce is stateless: an HMAC under a node secret, not a table of open
@@ -1080,6 +1083,14 @@ Known costs and risks, accepted:
   does not.
 - `GetAuthorityStatus` needs a session, and a remote caller without a lease gets
   `Unavailable`, not the status.
+- The session cookie sets `Secure` only over TLS, because a loopback gateway serves plain
+  HTTP. gosec G124 is suppressed at that line with the reason, as is G705 on the
+  event-stream write, which sends protojson, not HTML. Both were flagged once the guard
+  put the caller in the request context; the write itself predates d1.
+- A Windows build of the whole module needs cgo for DuckDB, and the repo builds only
+  linux and darwin. With `CGO_ENABLED=0` for windows/amd64, the 46 packages that do not
+  import DuckDB build, every package d1 touches among them except `src/source`, which
+  imports DuckDB.
 
 Duplicates:
 - Folded: the page helper into `src/internal/paging`; the MCP read-only test into
