@@ -1,0 +1,273 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// fakeChat is an OpenAI-style /chat/completions server. answer gets each request and
+// returns the SSE data lines of one streamed answer.
+type fakeChat struct {
+	mu       sync.Mutex
+	requests []map[string]any
+	auth     []string
+	answer   func(turn int, req map[string]any) []string
+	status   int
+	body     string
+	models   []string
+}
+
+func (f *fakeChat) start(t *testing.T) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.auth = append(f.auth, r.Header.Get("Authorization"))
+		f.mu.Unlock()
+		if f.status != 0 {
+			w.WriteHeader(f.status)
+			_, _ = io.WriteString(w, f.body)
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/models":
+			var data []map[string]string
+			for _, m := range f.models {
+				data = append(data, map[string]string{"id": m})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": data})
+		case "/v1/chat/completions":
+			var req map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			f.mu.Lock()
+			f.requests = append(f.requests, req)
+			turn := len(f.requests)
+			f.mu.Unlock()
+			w.Header().Set("Content-Type", "text/event-stream")
+			for _, d := range f.answer(turn, req) {
+				_, _ = fmt.Fprintf(w, "data: %s\n\n", d)
+			}
+			_, _ = io.WriteString(w, "data: [DONE]\n\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL + "/v1"
+}
+
+// calcServer is an MCP server over streamable HTTP with one tool, add.
+func calcServer(t *testing.T) string {
+	t.Helper()
+	s := mcp.NewServer(&mcp.Implementation{Name: "calc", Version: "1"}, nil)
+	type args struct {
+		A int `json:"a"`
+		B int `json:"b"`
+	}
+	mcp.AddTool(s, &mcp.Tool{Name: "add", Description: "Adds two numbers."},
+		func(_ context.Context, _ *mcp.CallToolRequest, in args) (*mcp.CallToolResult, any, error) {
+			if in.A < 0 {
+				return nil, nil, errors.New("no negative numbers")
+			}
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprint(in.A + in.B)}}}, nil, nil
+		})
+	srv := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, nil))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+func chatCfg(base string) Config {
+	return Config{Auth: AuthAPIKey, APIKey: "k-test", Model: "m1", BaseURL: base, Timeout: time.Minute}
+}
+
+func TestChatToolLoop(t *testing.T) {
+	ctx := context.Background()
+	f := &fakeChat{answer: func(turn int, req map[string]any) []string {
+		if turn == 1 {
+			return []string{
+				`{"choices":[{"delta":{"content":"Let me "}}]}`,
+				`{"choices":[{"delta":{"content":"add."}}]}`,
+				`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"calc__add","arguments":"{\"a\":"}}]}}]}`,
+				`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"2,\"b\":3}"}}]}}]}`,
+				`{"choices":[{"delta":{"tool_calls":[{"index":1,"id":"c2","function":{"name":"calc__add","arguments":"{\"a\":-1,\"b\":1}"}}]}}]}`,
+				`{"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":4,"prompt_tokens_details":{"cached_tokens":2}}}`,
+			}
+		}
+		return []string{
+			`{"choices":[{"delta":{"content":"The sum is 5."}}]}`,
+			`{"choices":[],"usage":{"prompt_tokens":20,"completion_tokens":5}}`,
+		}
+	}}
+	base := f.start(t)
+	a := newChat(Grok, chatCfg(base), map[string]MCPServer{"calc": {URL: calcServer(t)}}, true, nil, "test")
+	ch, err := a.Run(ctx, Task{Prompt: "2+3?", System: "Be brief."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := Collect(ctx, ch)
+	if err != nil || r.Text != "The sum is 5." {
+		t.Fatalf("run %q %v", r.Text, err)
+	}
+	want := "delta,delta,usage,text,tool_call,tool_result,tool_call,tool_result,delta,usage,text,done"
+	if got := kinds(r.Events); got != want {
+		t.Fatalf("kinds %s\nwant  %s", got, want)
+	}
+	if c := r.Events[4].Tool; c.ID != "c1" || c.Name != "calc__add" || string(c.Input) != `{"a":2,"b":3}` {
+		t.Errorf("tool call %+v", c)
+	}
+	if res := r.Events[5].Tool; res.Output != "5" || res.IsError {
+		t.Errorf("tool result %+v", res)
+	}
+	if res := r.Events[7].Tool; !res.IsError || !strings.Contains(res.Output, "no negative numbers") {
+		t.Errorf("failing tool %+v", res)
+	}
+	if r.Usage != (Usage{InputTokens: 30, OutputTokens: 9, CachedTokens: 2, Turns: 2}) {
+		t.Errorf("usage %+v", r.Usage)
+	}
+
+	first, second := f.requests[0], f.requests[1]
+	if first["model"] != "m1" || first["stream"] != true || first["stream_options"] == nil {
+		t.Errorf("first request %v", first)
+	}
+	tools, _ := first["tools"].([]any)
+	if len(tools) != 1 || !strings.Contains(fmt.Sprint(tools[0]), "calc__add") {
+		t.Errorf("tools %v", tools)
+	}
+	msgs, _ := second["messages"].([]any)
+	if len(msgs) != 5 {
+		t.Fatalf("second request has %d messages: %v", len(msgs), msgs)
+	}
+	roles := []string{}
+	for _, m := range msgs {
+		roles = append(roles, m.(map[string]any)["role"].(string))
+	}
+	if strings.Join(roles, ",") != "system,user,assistant,tool,tool" {
+		t.Errorf("roles %v", roles)
+	}
+	if m := msgs[3].(map[string]any); m["tool_call_id"] != "c1" || m["content"] != "5" {
+		t.Errorf("tool message %v", m)
+	}
+	asst := msgs[2].(map[string]any)
+	calls, _ := asst["tool_calls"].([]any)
+	if len(calls) != 2 || strings.Contains(fmt.Sprint(calls[0]), "index") {
+		t.Errorf("assistant tool calls %v", calls)
+	}
+	if f.auth[0] != "Bearer k-test" {
+		t.Errorf("auth %q", f.auth[0])
+	}
+}
+
+func TestChatErrorsAndQuirks(t *testing.T) {
+	ctx := context.Background()
+
+	// A refused key: the API's own message, never the key.
+	f := &fakeChat{status: http.StatusUnauthorized, body: `{"error":{"message":"Incorrect API key","type":"invalid_request_error"}}`}
+	base := f.start(t)
+	_, err := Collect(ctx, mustRun(ctx, t, newChat(Grok, chatCfg(base), nil, true, nil, "")))
+	if err == nil || !strings.Contains(err.Error(), "401 Unauthorized: Incorrect API key") || strings.Contains(err.Error(), "k-test") {
+		t.Errorf("401: %v", err)
+	}
+	if s := newChat(Grok, chatCfg(base), nil, true, nil, "").Check(ctx); s.Ready || !strings.Contains(s.Reason, "Incorrect API key") {
+		t.Errorf("check 401 %+v", s)
+	}
+
+	// A model that keeps calling tools stops at MaxTurns; with no MCP servers every call
+	// is answered as an unknown tool.
+	f = &fakeChat{answer: func(int, map[string]any) []string {
+		return []string{`{"choices":[{"delta":{"tool_calls":[{"id":"x","function":{"name":"ls","arguments":""}}]}}]}`}
+	}}
+	base = f.start(t)
+	ch, err := newChat(Mistral, chatCfg(base), nil, true, nil, "").Run(ctx, Task{MaxTurns: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := Collect(ctx, ch)
+	if err == nil || !strings.Contains(err.Error(), "still calling tools after 2 turns") || r.Text != "" {
+		t.Errorf("max turns %q %v", r.Text, err)
+	}
+	if res := r.Events[2].Tool; res == nil || !res.IsError || !strings.Contains(res.Output, `no tool named "ls"`) {
+		t.Errorf("unknown tool %+v", r.Events[2])
+	}
+	if c := r.Events[1].Tool; c == nil || string(c.Input) != "{}" {
+		t.Errorf("empty arguments %+v", r.Events[1])
+	}
+	if f.requests[0]["stream_options"] != nil {
+		t.Errorf("mistral got stream_options: %v", f.requests[0])
+	}
+
+	// An error inside the stream.
+	f = &fakeChat{answer: func(int, map[string]any) []string {
+		return []string{`{"choices":[{"delta":{"content":"par"}}]}`, `{"error":{"message":"overloaded"}}`}
+	}}
+	base = f.start(t)
+	if _, err := Collect(ctx, mustRun(ctx, t, newChat(Grok, chatCfg(base), nil, true, nil, ""))); err == nil || !strings.Contains(err.Error(), "grok: overloaded") {
+		t.Errorf("stream error: %v", err)
+	}
+
+	// Ollama: no key, and Check says when the model is not pulled.
+	f = &fakeChat{models: []string{"qwen2.5-coder:7b"}}
+	base = f.start(t)
+	cfg := Config{Auth: AuthNone, Model: "qwen2.5-coder:7b", BaseURL: base}
+	if s := newChat(Ollama, cfg, nil, true, nil, "").Check(ctx); !s.Ready {
+		t.Errorf("ollama check %+v", s)
+	}
+	cfg.Model = "llama3.3:70b"
+	if s := newChat(Ollama, cfg, nil, true, nil, "").Check(ctx); s.Ready || !strings.Contains(s.Reason, "pull it first") {
+		t.Errorf("ollama missing model %+v", s)
+	}
+	if f.auth[0] != "" {
+		t.Errorf("ollama sent a key: %q", f.auth[0])
+	}
+
+	// Disabled, and api_key without a key.
+	if _, err := newChat(Grok, chatCfg(base), nil, false, nil, "").Run(ctx, Task{}); !errors.Is(err, ErrDisabled) {
+		t.Errorf("disabled: %v", err)
+	}
+	noKey := chatCfg(base)
+	noKey.APIKey = ""
+	if _, err := newChat(Grok, noKey, nil, true, nil, "").Run(ctx, Task{}); !errors.Is(err, ErrNotReady) {
+		t.Errorf("no key: %v", err)
+	}
+
+	// An MCP server that cannot be reached fails the run.
+	dead := httptest.NewServer(http.NotFoundHandler())
+	dead.Close()
+	f = &fakeChat{answer: func(int, map[string]any) []string { return nil }}
+	base = f.start(t)
+	_, err = Collect(ctx, mustRun(ctx, t, newChat(Grok, chatCfg(base), map[string]MCPServer{"gone": {URL: dead.URL}}, true, nil, "")))
+	if err == nil || !strings.Contains(err.Error(), "mcp server gone") {
+		t.Errorf("dead mcp: %v", err)
+	}
+}
+
+func TestToolNames(t *testing.T) {
+	if got := toolName("my.server", "read file"); got != "my_server__read_file" {
+		t.Errorf("toolName %q", got)
+	}
+	long := toolName(strings.Repeat("s", 40), strings.Repeat("t", 40))
+	if len(long) != maxToolName {
+		t.Errorf("long name %d", len(long))
+	}
+	tb := &toolbox{byName: map[string]tool{}}
+	tb.add(tool{name: long})
+	tb.add(tool{name: long})
+	if n := tb.tools[1].name; len(n) != maxToolName || !strings.HasSuffix(n, "_2") {
+		t.Errorf("dedupe %q", n)
+	}
+	if got := mergeToolCall(nil, chatToolCall{ID: "a"}); len(got) != 1 {
+		t.Errorf("merge %v", got)
+	}
+}

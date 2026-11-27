@@ -22,6 +22,7 @@ import (
 
 	"github.com/0x19/ahto/src/adapters/duckdb"
 	"github.com/0x19/ahto/src/crawl"
+	"github.com/0x19/ahto/src/forge"
 	"github.com/0x19/ahto/src/git"
 	"github.com/0x19/ahto/src/lake"
 	"github.com/0x19/ahto/src/pb"
@@ -45,6 +46,8 @@ type Server struct {
 	version  string
 	logger   zerolog.Logger
 	runner   *git.Runner
+	// forge asks GitHub and Gerrit for the review of a commit (GetReview).
+	forge *forge.Client
 
 	ctx    context.Context // lives until Close; the held cat-file streams run under it
 	cancel context.CancelFunc
@@ -112,7 +115,7 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Server{settings: s, version: version, logger: logger, runner: runner, ctx: ctx, cancel: cancel,
+	return &Server{settings: s, version: version, logger: logger, runner: runner, forge: &forge.Client{}, ctx: ctx, cancel: cancel,
 		blobs: blobs{held: map[string]*heldStream{}}, sync: y, kept: newLRU(keptEntries)}, nil
 }
 

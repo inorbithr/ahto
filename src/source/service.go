@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/0x19/ahto/src/git"
+	"github.com/0x19/ahto/src/lake"
 	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
 	"github.com/0x19/ahto/src/query"
 )
@@ -167,12 +168,42 @@ func (s *Server) GetCommit(ctx context.Context, req *sourcev1.GetCommitRequest) 
 		hide := s.public.Load()
 		out := &sourcev1.GetCommitResponse{Commit: c.Commit, Tree: c.Tree, Parents: c.Parents,
 			Author: signature(c.Author, hide), Committer: signature(c.Committer, hide), Message: hidden(deref(c.Message), hide)}
+		stats := s.numStat(ctx, st, r, commit, c.Parents)
 		for _, ch := range c.Changes {
-			out.Changes = append(out.Changes, &sourcev1.FileChange{Status: ch.Status, Path: deref(ch.Path),
-				OldMode: deref(ch.OldMode), NewMode: deref(ch.NewMode), OldOid: deref(ch.OldOID), NewOid: deref(ch.NewOID)})
+			fc := &sourcev1.FileChange{Status: ch.Status, Path: deref(ch.Path),
+				OldMode: deref(ch.OldMode), NewMode: deref(ch.NewMode), OldOid: deref(ch.OldOID), NewOid: deref(ch.NewOID)}
+			if n, ok := stats[fc.Path]; ok {
+				fc.Binary = n.Binary
+				if !n.Binary {
+					fc.Additions, fc.Deletions = proto.Int32(lake.Int32(n.Added)), proto.Int32(lake.Int32(n.Deleted))
+				}
+			}
+			out.Changes = append(out.Changes, fc)
 		}
 		return out, nil
 	})
+}
+
+// numStat counts the lines of each change of commit against its first parent with git on
+// the repository's mirror. Counts are extras: a missing mirror or a git failure is logged
+// and gives none, and the commit is still answered.
+func (s *Server) numStat(ctx context.Context, st *state, r *query.Repo, commit git.OID, parents []string) map[string]git.Stat {
+	dir, err := st.lake.MirrorDir(r.Row.RepoID)
+	if err != nil {
+		return nil
+	}
+	var parent git.OID
+	if len(parents) > 0 {
+		parent = git.OID(parents[0])
+	}
+	stats, err := s.runner.NumStat(ctx, dir, commit, parent)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: git numstat failed")
+		}
+		return nil
+	}
+	return stats
 }
 
 // FindFiles finds the files of a commit whose path holds a text.

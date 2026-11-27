@@ -430,6 +430,13 @@ func treeHistoryMatchGit(t *testing.T, f *fixtureServer) {
 	if err != nil || c.GetTree() != gittest.Git(t, f.w, "rev-parse", "main^{tree}") || len(c.GetChanges()) != 1 {
 		t.Errorf("GetCommit: %v %v", c, err)
 	}
+	// Line counts are git's numstat of the commit against its first parent.
+	if ch := c.GetChanges(); len(ch) == 1 {
+		want := strings.TrimRight(gittest.Git(t, f.w, "diff-tree", "-r", "--no-commit-id", "-z", "--numstat", "main^", "main"), "\x00")
+		if got := fmt.Sprintf("%d\t%d\t%s", ch[0].GetAdditions(), ch[0].GetDeletions(), ch[0].GetPath()); ch[0].Additions == nil || got != want || ch[0].GetBinary() {
+			t.Errorf("GetCommit numstat %q, want %q", got, want)
+		}
+	}
 	merge := gittest.Git(t, f.w, "rev-parse", ":/merge side")
 	if c, err := f.srv.GetCommit(ctx, &sourcev1.GetCommitRequest{Commit: merge}); err != nil || len(c.GetParents()) != 2 {
 		t.Errorf("GetCommit of the merge: %v %v", c, err)

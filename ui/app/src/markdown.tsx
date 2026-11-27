@@ -6,8 +6,11 @@
 // without the Decisions parts (mentions, redactions). The text may come from a repository, so nothing in it
 // may run or load anything:
 //
-// - raw HTML is shown as text and an HTML comment is dropped, never parsed;
-// - an image is its description and is never fetched;
+// - raw HTML is kept only as GitHub's safe subset (markdown-render.ts `Raw`): layout and text tags (div, p
+//   align=center, details/summary, sup, kbd, tables …) with a few checked attributes; script, style, iframe,
+//   forms, svg and the like are dropped with what they hold; event handlers, style and class never pass; an id
+//   is prefixed `user-content-`; any other tag (`Vec<T>`) is text; an HTML comment is dropped;
+// - an image, in Markdown or `<img>`, is its description and is never fetched;
 // - a link survives for http(s) (`//host` is read as https) or an anchor in the page (#id); a relative link
 //   (`hello/`, `../go.mod`) opens that file or folder in the code browser when the file says where it sits
 //   (`at`), and is its text otherwise; any other scheme is its text;
@@ -17,7 +20,7 @@
 
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { cn } from "@inorbithr/ui/frame/cn";
-import { fenceLangs, languageReady, loadLanguage } from "./code-highlight.ts";
+import { languageReady, loadLanguage } from "./code-highlight.ts";
 import { renderMarkdown } from "./markdown-render.ts";
 import { repoLinkOf } from "./code-route.ts";
 
@@ -78,7 +81,9 @@ function onArticleClick(e: MouseEvent<HTMLElement>) {
   if (a) {
     e.preventDefault();
     const id = decodeURIComponent(a.getAttribute("href")!.slice(1));
-    e.currentTarget.querySelector(`[id="${CSS.escape(id)}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    // An id written in the file's own HTML is prefixed (markdown-render.ts `Raw`), as on GitHub.
+    const box = e.currentTarget;
+    (box.querySelector(`[id="${CSS.escape(id)}"]`) ?? box.querySelector(`[id="user-content-${CSS.escape(id)}"]`))?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 }
 
@@ -91,19 +96,19 @@ export type MarkdownAt = { repo: string; ref: string; path: string };
  * line break, for text written on GitHub (a security advisory).
  */
 export function Markdown({ text, front = "facts", className, at, line, breaks }: { text: string; front?: "facts" | "hide"; className?: string; at?: MarkdownAt; line?: number; breaks?: boolean }) {
-  // Fences draw plain first; each language that loads redraws the file coloured.
-  const langs = useMemo(() => fenceLangs(text), [text]);
+  // Code draws plain first; each language its blocks use (a fence, an indented block, a `<pre>`) loads and
+  // redraws the file coloured. `loaded` is a dependency only to redraw once one is in.
   const [loaded, setLoaded] = useState(0);
+  const { repo, ref, path } = at ?? {};
+  const r = useMemo(() => renderMarkdown(text, repo && ref ? repoLinkOf(repo, ref, path ?? "") : undefined, { breaks }), [text, loaded, repo, ref, path, breaks]);
+  const want = r.langs.filter((l) => !languageReady(l)).join(",");
   useEffect(() => {
     let live = true;
-    for (const l of langs.filter((l) => !languageReady(l))) void loadLanguage(l).then(() => live && setLoaded((n) => n + 1));
+    for (const l of want ? (want.split(",") as typeof r.langs) : []) void loadLanguage(l).then(() => live && setLoaded((n) => n + 1));
     return () => {
       live = false;
     };
-  }, [langs]);
-  // `loaded` is a dependency only to redraw once a fence language is in.
-  const { repo, ref, path } = at ?? {};
-  const r = useMemo(() => renderMarkdown(text, repo && ref ? repoLinkOf(repo, ref, path ?? "") : undefined, { breaks }), [text, loaded, repo, ref, path, breaks]);
+  }, [want]);
   const box = useRef<HTMLDivElement>(null);
   const target = line ? r.toc.filter((t) => t.line <= line).pop()?.id : undefined;
   useEffect(() => {
