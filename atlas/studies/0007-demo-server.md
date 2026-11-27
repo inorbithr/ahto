@@ -586,6 +586,29 @@ The repositories are then re-crawled or backfilled, the authors cache is cleared
 is deployed. The UI was left alone: `PersonName` shows exactly what the server sends, and
 changing its wording would only hide these causes.
 
+## Everything at 7c94238, and the site at ahto-site e6f2203 (2026-11-27)
+
+Asked (owner, 2026-11-27): deploy the site, the UI and the APIs.
+
+- Source: origin `main` at 7c94238. It holds the functions work through 1eeb79f
+  (try, fetch by URL, scaffold, kept runs, on_blob tables) and PR #28 (pins on Home, Play from
+  the first commit, every year). The engine and the UI were built from a clean `git archive` of
+  that commit, never from the shared checkout, which carries other sessions' uncommitted UI
+  edits. `AHTO_VERSION=7c94238 UI=1 UI_DIST=<export>/ui/app/dist scripts/deploy.sh`; the server
+  reports `ahto version 7c94238` and the service is active.
+- The site: a fresh clone of ahto-site `main` at e6f2203 (PR #12, the compare audit). `pnpm
+  check` passed (49 pass, 1 skipped). Sent as the deploy skill says: assets first without
+  `--delete`, then the rest with `--delete --exclude /assets --exclude /speed`, then `chown
+  root:root` outside `speed/`, which stays `ahto:ahto`. The server's Caddy site file matches
+  the clone's `deploy/ahto.dev.caddy`, so Caddy was not reloaded; Caddy is v2.11.9.
+- Checks: `https://demo.ahto.dev/`, `/api/openapi.json`, `https://ahto.dev/` and
+  `/compare/` answer 200. The built bundles and the live page, the live main bundle and the
+  live site page have no "0x19", no "inorbithr/ahto", no owner name and no email. The only
+  `/Users/` strings are the placeholder "/Users/you/code/repository", and the IP-shaped
+  strings are library constants.
+- Not in it: PRs #29 and #31 (CommitSummary.commit_time) are not merged yet, so the History
+  dates fix is not live.
+
 ## Not done
 
 - A memory limit for `ahto parse` (or a parse in batches) so a full parse of the demo's
