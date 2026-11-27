@@ -17,6 +17,7 @@ import (
 
 	ucli "github.com/urfave/cli/v3"
 
+	"github.com/0x19/ahto/src/config"
 	"github.com/0x19/ahto/src/p2p"
 	"github.com/0x19/ahto/src/p2p/authority"
 )
@@ -158,10 +159,16 @@ func TestP2PGuardianCommands(t *testing.T) {
 		recoveryPoll = 5 * time.Millisecond
 		var waited bytes.Buffer
 		done := make(chan error, 1)
+		// The waiter runs beside the commands below. Run in ctx, urfave would make the
+		// test's root its parent and run that root's Before, which sets up the global
+		// logger, at the same time as theirs. So it gets the settings and nothing else.
+		cfg, _ := config.FromContext[Settings](ctx)
+		wctx, cancel := context.WithCancel(config.WithContext(t.Context(), cfg))
+		defer cancel()
 		go func() {
 			wait := &ucli.Command{Name: "wait", Flags: []ucli.Flag{&ucli.StringFlag{Name: "listen"}}, Action: waitRecovery}
 			root := &ucli.Command{Name: "ahto", Writer: &waited, ErrWriter: io.Discard, Commands: []*ucli.Command{wait}}
-			done <- root.Run(ctx, []string{"ahto", "wait", "--listen", listen})
+			done <- root.Run(wctx, []string{"ahto", "wait", "--listen", listen})
 		}()
 		rid = id(must("rehearse"))
 		l, err = gwSession{srv.URL, session}.list(ctx)
