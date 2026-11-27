@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"iter"
 	"maps"
 	"os"
 	"path"
@@ -65,6 +66,7 @@ type Invite struct {
 	Created int64    // unix seconds
 	Expires int64    // unix seconds; the invite admits no one from then on
 	UsedBy  string   // the person who joined with it, "" while unused; an invite admits once
+	Revoked bool     // an admin closed it before anyone joined
 }
 
 // Invite is the invite whose token hashes to h.
@@ -180,6 +182,20 @@ func (s *Snapshot) Credential(key []byte) (Grant, bool) {
 	return g, true
 }
 
+// Credentials walks every credential key that counts, with the grant Credential gives it.
+func (s *Snapshot) Credentials() iter.Seq2[string, Grant] {
+	return func(yield func(string, Grant) bool) {
+		if s == nil {
+			return
+		}
+		for k, g := range s.creds {
+			if s.live(g, true) && !yield(k, g) {
+				return
+			}
+		}
+	}
+}
+
 // principal is a person, or a workload (keyed by its peer id).
 type principal struct {
 	adm    [32]byte // hash of the entry that admitted it; a revoke names this
@@ -292,8 +308,11 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		}
 		return errCritical
 	}
-	if e.N != fieldCount[e.Kind] {
-		return fmt.Errorf("kind %d has %d fields, want %d", e.Kind, e.N, fieldCount[e.Kind])
+	if n := fieldCount[e.Kind]; e.N < n || e.N > n+2 {
+		return fmt.Errorf("kind %d has %d fields, want %d and an optional actor and note", e.Kind, e.N, n)
+	}
+	if a := e.Actor(); (len(a) > 0 && !validKey(a)) || len(e.Note()) > MaxNote {
+		return fmt.Errorf("the actor is not a key, or the note is longer than %d bytes", MaxNote)
 	}
 	f0, f1 := e.F[0], e.F[1]
 	switch e.Kind {
@@ -441,7 +460,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		if len(f0) != sha256.Size || e.Arg == 0 || e.Arg>>32 != 0 || e.Expires <= e.Time {
 			return errors.New("an invite is a token hash, some roles and an expiry after its time")
 		}
-		if _, ok := s.inv[[32]byte(f0)]; ok || s.who[string(f1)] == nil {
+		if _, ok := s.invite(f0); ok || s.who[string(f1)] == nil {
 			return errors.New("the invite is in the log already, or its maker is not a person")
 		}
 		s.inv[[32]byte(f0)] = len(s.invites)
@@ -449,16 +468,13 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 	case KindJoin:
 		// One entry admits the person, binds the credential and spends the invite, so a join
 		// is all or nothing and two joins with one invite cannot both commit.
-		i, ok := -1, false
-		if len(f0) == sha256.Size {
-			i, ok = s.inv[[32]byte(f0)]
-		}
+		i, ok := s.invite(f0)
 		cred := e.F[2]
 		switch {
 		case !ok:
 			return errors.New("no such invite")
-		case s.invites[i].UsedBy != "":
-			return errors.New("the invite is used")
+		case s.invites[i].UsedBy != "" || s.invites[i].Revoked:
+			return errors.New("the invite is used or revoked")
 		case int64(e.Time) >= s.invites[i].Expires:
 			return errors.New("the invite has expired")
 		case len(f1) == 0 || s.who[string(f1)] != nil:
@@ -472,8 +488,23 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		s.who[string(f1)] = p
 		s.creds[string(cred)] = &binding{who: string(f1), p: p, adm: h, live: true, exp: e.Expires}
 		s.invites[i].UsedBy = string(f1)
+	case KindRevokeInvite:
+		i, ok := s.invite(f0)
+		if !ok || s.invites[i].UsedBy != "" || s.invites[i].Revoked {
+			return errors.New("no open invite to revoke: unknown, used or revoked already")
+		}
+		s.invites[i].Revoked = true
 	}
 	return nil
+}
+
+// invite is the index of the invite whose token hash is h.
+func (s *state) invite(h []byte) (int, bool) {
+	if len(h) != sha256.Size {
+		return -1, false
+	}
+	i, ok := s.inv[[32]byte(h)]
+	return i, ok
 }
 
 // LogV2 is a network's binary membership log. Appending is serialized; reading the

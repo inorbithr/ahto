@@ -45,6 +45,7 @@ const (
 	KindEpoch            = 15 // F0 an epoch certificate; signed by one of its group keys
 	KindInvite           = 16 // F0 sha256 of the invite token, F1 the person who made it; arg role bits; expires required
 	KindJoin             = 17 // F0 the invite's token hash, F1 the new person id, F2 their credential key
+	KindRevokeInvite     = 18 // F0 the token hash of an open invite, which admits no one from then on
 )
 
 // Session profiles a policy entry may name; a write naming any other is refused, so a typo
@@ -72,7 +73,7 @@ const (
 	signContextV2 = "ahto/members/v2\x00"
 	hdrLen        = 68
 	sigLen        = 64
-	maxFields     = 3
+	maxFields     = 3 + 2 // the most a kind carries, then the actor and the note
 	maxField      = 1024
 	maxEntry      = hdrLen + 1 + maxFields*(2+maxField) + 1 + 65 + sigLen
 )
@@ -83,8 +84,12 @@ var fieldCount = [...]int{
 	KindGenesis: 2, KindAdmit: 3, KindPerson: 2, KindCredential: 2, KindGrant: 2,
 	KindUngrant: 2, KindRevokePerson: 2, KindRevokeCredential: 2, KindRevokeNode: 2,
 	KindMinReader: 0, KindCheckpoint: 1, KindPolicy: 2, KindDelegate: 1, KindUndelegate: 1,
-	KindEpoch: 1, KindInvite: 2, KindJoin: 3,
+	KindEpoch: 1, KindInvite: 2, KindJoin: 3, KindRevokeInvite: 1,
 }
+
+// MaxNote caps the note an entry may carry, such as a revoke's reason. The log keeps it
+// for good, so it says why in a few words and never names anyone.
+const MaxNote = 200
 
 func knownKind(k byte) bool { return k != 0 && int(k) < len(fieldCount) }
 
@@ -105,6 +110,20 @@ type EntryV2 struct {
 	Signer  []byte // key type tag, then the key
 	Sig     []byte
 	body    []byte // what the signature covers
+}
+
+// Actor is the credential key of the person who asked for e, nil when e names none. Any
+// kind may carry it in the field after its own.
+func (e EntryV2) Actor() []byte { return e.extra(0) }
+
+// Note is the few words e carries in the field after the actor, nil for none.
+func (e EntryV2) Note() []byte { return e.extra(1) }
+
+func (e EntryV2) extra(i int) []byte {
+	if !knownKind(e.Kind) || e.N <= fieldCount[e.Kind]+i {
+		return nil
+	}
+	return e.F[fieldCount[e.Kind]+i]
 }
 
 func keyLen(tag byte) int {

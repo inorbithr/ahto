@@ -541,3 +541,95 @@ func TestInviteJoin(t *testing.T) {
 		t.Error("an older snapshot sees a newer invite")
 	}
 }
+
+// An open invite can be revoked once; a used, revoked or unknown one cannot, and a revoked
+// invite admits no one.
+func TestRevokeInvite(t *testing.T) {
+	f, _, _ := admitted(t)
+	now := uint64(time.Now().Unix())
+	h := sha256.Sum256([]byte("a token"))
+	f.add(t, f.admin, Draft{Kind: KindInvite, Arg: uint64(roleRead), Expires: now + 60, F: [][]byte{h[:], []byte("p1")}})
+	revoke := func(h []byte) error {
+		_, err := f.log.Add(f.admin, Draft{Kind: KindRevokeInvite, F: [][]byte{h}})
+		return err
+	}
+	other := sha256.Sum256([]byte("unknown"))
+	if revoke(other[:]) == nil || revoke(h[:16]) == nil {
+		t.Error("an unknown invite was revoked")
+	}
+	if err := revoke(h[:]); err != nil {
+		t.Fatal(err)
+	}
+	if i, ok := f.log.Snapshot().Invite(h); !ok || !i.Revoked {
+		t.Fatalf("the revoked invite: %+v %v", i, ok)
+	}
+	if revoke(h[:]) == nil {
+		t.Error("an invite was revoked twice")
+	}
+	key, _ := KeyV2(f.admin)
+	if _, err := f.log.Add(f.admin, Draft{Kind: KindJoin, F: [][]byte{h[:], []byte("p2"), key}}); err == nil {
+		t.Error("a revoked invite admitted")
+	}
+	h2 := sha256.Sum256([]byte("a used token"))
+	f.add(t, f.admin, Draft{Kind: KindInvite, Arg: uint64(roleRead), Expires: now + 60, F: [][]byte{h2[:], []byte("p1")}})
+	f.add(t, f.admin, Draft{Kind: KindJoin, F: [][]byte{h2[:], []byte("p2"), key}})
+	if revoke(h2[:]) == nil {
+		t.Error("a used invite was revoked")
+	}
+}
+
+// Any kind may carry the key of the person who asked for it and a short note after its own
+// fields; a non-key actor, a long note or a third extra field is refused.
+func TestActorAndNote(t *testing.T) {
+	f, _, _ := admitted(t)
+	key, _ := KeyV2(f.admin)
+	grant := func(extra ...[]byte) error {
+		_, err := f.log.Add(f.admin, Draft{Kind: KindGrant, Arg: uint64(roleRead), F: append([][]byte{[]byte("p1"), nil}, extra...)})
+		return err
+	}
+	for name, extra := range map[string][][]byte{
+		"a non-key actor":   {[]byte("someone")},
+		"a long note":       {key, bytes.Repeat([]byte("x"), MaxNote+1)},
+		"three extra field": {key, nil, nil},
+	} {
+		if grant(extra...) == nil {
+			t.Errorf("a grant with %s was taken", name)
+		}
+	}
+	for _, extra := range [][][]byte{nil, {key}, {nil, []byte("why")}, {key, bytes.Repeat([]byte("x"), MaxNote)}} {
+		if err := grant(extra...); err != nil {
+			t.Fatalf("a grant with %d extra fields: %v", len(extra), err)
+		}
+	}
+	raw := f.add(t, f.admin, Draft{Kind: KindGrant, Arg: uint64(roleRead), F: [][]byte{[]byte("p1"), nil, key, []byte("why")}})
+	e, err := ParseV2(raw)
+	if err != nil || !bytes.Equal(e.Actor(), key) || string(e.Note()) != "why" {
+		t.Fatalf("actor %x note %q: %v", e.Actor(), e.Note(), err)
+	}
+	if e, _ := ParseV2(f.add(t, f.admin, Draft{Kind: KindGrant, Arg: uint64(roleRead), F: [][]byte{[]byte("p1"), nil}})); e.Actor() != nil || e.Note() != nil {
+		t.Error("an entry without an actor names one")
+	}
+}
+
+// Credentials walks the credentials that count and skips revoked ones.
+func TestCredentials(t *testing.T) {
+	f, _, _ := admitted(t)
+	key, _ := KeyV2(f.admin)
+	cred := f.add(t, f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte("p1"), key}})
+	count := func() (n int) {
+		for k, g := range f.log.Snapshot().Credentials() {
+			if k != string(key) || g.Person != "p1" {
+				t.Errorf("credential %x of %q", k, g.Person)
+			}
+			n++
+		}
+		return n
+	}
+	if n := count(); n != 1 {
+		t.Fatalf("%d credentials, want 1", n)
+	}
+	f.add(t, f.admin, Draft{Kind: KindRevokeCredential, F: [][]byte{key, hashOf(cred)}})
+	if n := count(); n != 0 {
+		t.Fatalf("%d credentials after the revoke, want 0", n)
+	}
+}
