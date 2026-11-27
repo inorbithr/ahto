@@ -625,3 +625,114 @@ the first matching route wins. Details and tests are in RFC 0005, "The last thre
 - **Built.** `src/function/function.go` (`closed`, `compiling`, `ErrClosed`). Test `TestCloseDuringCompile` closes the runtime under four compiles. `src/source/function_test.go` sets `local.Timeout`.
 - **Proof.** `go test -race -tags= ./src/function/... ./src/source/...` passes. The tagged function tests pass. golangci-lint 2.15.0 reports 0 issues.
 - **Not done.** An Add of a large module on a slow server can still pass 30 s. If that happens in use, the function service should get its own `Timeout` in `Local()`.
+
+## A blob not found is not cached (fixed 2026-11-27)
+
+- **Asked.** ahto-plays Brief 0001, item 3 (retest 3, 2026-11-27): a fake blob id answered `cached: true` with 0 rows on the second call, and its logs were gone. The example's comment, "no row: the blob is cached as done", was the bug.
+- **Found.** `Run` cached every id of a batch, including an id with no output rows (`src/function/run.go`, the per-id `cachePut`). The no-id path cached the whole answer the same way. A guest that skips a missing blob writes no row, so the miss was stored as a finished answer.
+- **Decided.** The host decides, not the guest: `read_blob` already knows when a blob is `not_found` or `unavailable`. The call records those inputs in `unsettled`, and `Run` does not cache them (per id), or does not cache the answer at all (no id column). `too_large` stays cached, because the same blob is always too large. No new guest signal is needed, so every existing module gets the fix.
+- **Built.** `src/function/host.go` (`call.unsettled`, set in `readBlob`), `src/function/run.go` (`runBatch` takes the set; both cache paths skip it), the todo_count comment.
+- **Proof.** The todo_count end-to-end test in `src/function/function_test.go` now checks: the cache holds 4 inputs, not 5; the second call reads the missing blob again, logs "skip missing" and is not `cached`; a call without it is `cached`; once the blob exists its row is answered. `go test ./src/function/...` passes with and without `-tags=duckdb_arrow`.
+
+## A call's commit is its repository's (fixed 2026-11-27)
+
+- **Asked.** ahto-plays Brief 0001, item 4 (retest 3, 2026-11-27): a wasm call ran at a `commit_oid` of another repository. The brief also asked for a choice on what a function may read outside its repository: scope `host.Query` to the call's repository, or give `read_blob` a repository argument. The choice had to be written down.
+- **Found.** `Server.Call` passed `commit_oid` to the runtime as given (`src/function/service.go`). The only check was `ServerOptions.Repos`, which mapped a repository name to its id. `query.Repo.At` peeled a full commit id against the whole lake's `commits` table (`src/query/browse.go`), so another repository's full id resolved too. A prefix went through `Expand`, which already checked `repo_commits`. Built-ins passed the commit to their SQL, where a foreign commit only answered 0 rows. A call with a commit and no repository also ran.
+- **Decided.**
+  - One resolver runs before the split into built-in and wasm, for `Call` and `Stream`. `ServerOptions.Resolve` replaces `Repos`. It maps the repository (an id or a name) to its id, and the commit (a full id, a prefix, a branch, a tag or HEAD) to the full id of one of that repository's commits. Another repository's commit answers NotFound. A commit with no repository answers InvalidArgument.
+  - The call then runs and caches by the full id, so a call at `main` and a call at its full id share answers, and a built-in at a ref is cached.
+  - `query.Repo.At` checks a full commit id against `repo_commits`, like a prefix. Every other caller of `At` (browse, blame, the agent tools) gets the same check.
+  - **Read scoping: `read_blob` is scoped, `host.Query` is not.** `read_blob` already reads only the call's repository (`function.Repository(ctx)` in `src/source/function.go`), so it needs no repository argument. `host.Query` stays a read-only query over the whole lake, capped at `query.MaxSelectRows`, like the SQL workbench. A function that compares repositories needs that, and the lake on one machine is the person's own. Scoping it would need a rewrite of every guest query. If a hosted lake ever serves several people, `host.Query` must get a per-repository view first.
+- **Built.** `src/function/service.go` (`Resolve`, `resolve`, used by `Call`), `src/function/builtin.go` (`Stream`), `src/source/function.go` (`FunctionResolve` replaces `FunctionRepos`), `cli/settings.go`, `src/query/browse.go` (`At`, the full-id branch).
+- **Proof.** `TestFunctionResolve` in `src/source/function_test.go` crawls two repositories into one lake. The resolver maps the full id, an 8-character prefix, `main` and `HEAD` to the full id, and answers NotFound for the other repository's commit. `Call` at the other repository's commit is NotFound, and a commit with no repository is InvalidArgument. With Arrow, a call at `main` is cached after a call at the full id. `go test` of `src/function`, `src/source`, `src/query` and `cli` passes with `-tags=duckdb_arrow`; `src/function` and `src/source` pass without it. golangci-lint reports 0 issues.
+- **Not done.** Without the Arrow tag, `cli` TestFunctionCommand fails, because the built-in it calls needs Arrow. That was already so at dc30385, and CI runs untagged tests only for the adapters and `src/source`.
+
+## Method callers by nearness, and cut answers say so (fixed 2026-11-27)
+
+- **Asked.** ahto-plays Brief 0001, items 1 and 2 (retest 3, 2026-11-27). explain_symbol listed the callers and tests of `Runtime.Run` by name only: it showed `cmd.Run` in `cli/*_test.go` and missed `s.rt.Run` in `src/function/service.go`. explain_symbol and impact also cut a section at `limit` with no total and no sign that rows were left out. Item 5 added: similar_code with a name but no path answered 0 rows with no reason.
+- **Found.**
+  - The Go parser kept a qualifier only when the call was `x.Sel()` with `x` a name (`src/parse/scope.go`). For `s.rt.Run()` the qualifier was NULL and the resolution none. callersSQL matches a method only through a call with a qualifier, so `s.rt.Run` was never a caller. Worse, a NULL qualifier with resolution none is how a package-level call looks, so such a call could be matched to a package function of the same name in the same directory.
+  - The tree-sitter languages already keep a dotted qualifier up to 256 bytes (`simpleName` in `src/parse/treesitter.go`). Go was the odd one out.
+  - A method call has no type information in the lake, so every method of the name matched with the same weight, in path order. The wrong callers came first because `cli/` sorts before `src/`.
+  - On the gateway (2026-11-27), similar_code with no path answered 2 rows and did not list the target itself; that part of the item no longer reproduced. An empty answer still had no reason: the name was missing, or the target calls fewer than 3 names and has no exact copy.
+- **Decided.**
+  - The Go parser keeps a chain of names (`s.rt` of `s.rt.Run()`) as the qualifier, like the tree-sitter languages, at most 256 bytes. It is `local` when the chain starts at a local name. A chain never resolves as an import, so `os.Stdout.Write` is not an import call of `os`. A call through another expression (`f().Run()`, `x[i].Run()`) still has no qualifier and is still not matched to a method.
+  - `parse.Version` is now 2. The next `ahto parse` run parses every Go blob again and replaces its rows, so a lake picks up the new qualifiers with no rebuild by hand.
+  - Method calls are still matched by name, but ranked by how near they are, and the detail says which: `method in package` (the caller's file is in the definition's directory), `method via an import` (the caller's file imports that directory), `method by name only`. Same-file, import and package calls rank first, as before. The test section of explain_symbol uses the same rank. A receiver-type match was not built: the lake has no types, and a ranking with a stated reason is honest about that.
+  - explain_symbol and impact share one final query (`cut` in `src/source/agenttools.go`). Each section keeps at most `limit` rows; a section cut short ends with a row of section `more`, name the section, and detail "N more of M; raise limit to see them".
+  - similar_code with no match answers one row: the definition it compared, with match `none` and `shared_calls` the number of names it calls, or match `not_found` when the tree has no function or method of the name.
+- **Built.** `src/parse/scope.go` (`chain`), `src/parse/golang.go` (`Version = 2`), `src/lake/parse.go` (the qualifier doc), `src/source/agenttools.go` (callersSQL `near`, `cut`, the similar_code reason row, the tool descriptions).
+- **Proof.** `TestGoChainQualifier` in `src/parse/golang_test.go`: `s.rt.in.Close()` has qualifier `s.rt.in`, local; `os.Stdout.Write` is `os.Stdout`, none; `f().Run()` has none. `TestAgentTools` in `src/source/agenttools_test.go` adds `pkg/srv` (`s.t.Run()` through a field, importing `pkg/a`) and `cmd/other` (an unrelated `R.Run`): explain_symbol `Run` of `T` lists the srv caller as `method via an import` above the other as `method by name only`; limit 1 ends the callers with a `more` row; similar_code `Use` answers one `none` row with 1 shared call, and `Nope` one `not_found` row. `go test` of `src/parse` and `src/source` passes with `-tags=duckdb_arrow` and without it; golangci-lint reports 0 issues.
+- **Duplicates.** The Go qualifier rule now matches the tree-sitter one. The two sectioned answers share `cut` instead of two final queries.
+
+## Small fixes from the second play retest (fixed 2026-11-27)
+
+- **Asked.** Item 5 of the ahto-plays functions brief (`atlas/briefs/0001` there):
+  - lone_maintainer lists generated files (on ahto its top 3 answers were `.pb.go`);
+  - time columns give no unit;
+  - function_list with `kind: wasm` answers the facets of all functions;
+  - function_list_runs with no name answers `no function ""`;
+  - an add answers only the first manifest error;
+  - todo_count and the built-in todo_comments do the same job; keep todo_count only as the labelled wasm example.
+- **Found.**
+  - lone_maintainer had no file role filter. The lake already has `role` per file (`src/filerole`, go-enry reads the path and the header).
+  - The `last_time` columns of lone_maintainer and directory_churn had no description; hot_files already says "Unix seconds".
+  - `List` counted facets over what the query matched, before any filter, so a filter never changed a count.
+  - `get` turned an empty name into a lookup of "".
+  - `ParseManifest` returned at the first YAML load error: an unknown field (for example `title`, which item 6 adds) hid every error of the check, which already joins them all.
+- **Decided.**
+  - lone_maintainer leaves out files of role `generated` and `vendor`, with the same filter as stale_files. hot_files keeps them: a generated file that churns is still a finding there.
+  - A field's facets count the functions that the query and the other fields' filters match (the usual faceted search rule): the counts follow the filters, and the chosen field still lists its other values so a person can switch.
+  - A request that names no function answers InvalidArgument "give the function's name" (Get, Remove, Call of a wasm function, ListRuns, WatchRuns).
+  - A YAML load error (wrong type, unknown field) still loads the rest, so the check runs too and both are joined. Text that is not YAML answers its syntax error alone.
+  - todo_count stays as the example only: its doc comment and its function.yaml say so and point to todo_comments. The manifest description that the UI shows comes with item 6 (the manifest gets title and description). The UI source is someone else's and is not touched here.
+- **Built.** `src/source/builtins.go` (role filter, "Unix seconds" on both `last_time`), `src/function/service.go` (`List` facets, `errNoName`), `src/function/builtin.go` (`facets` counts one field), `src/function/manifest.go` (`ParseManifest`), `examples/functions/todo_count`.
+- **Proof.**
+  - `TestAgentTools` adds `pkg/a/a.pb.go` with a "Code generated ... DO NOT EDIT." header, changed 3 times by one person: lone_maintainer lists `pkg/a/a.go` and not it.
+  - `TestBuiltinList`: with category security the kind facet counts 1, and both categories still show; with kind wasm the only facet is kind builtin 2.
+  - `TestBuiltinGuards`: ListRuns with no name is InvalidArgument.
+  - `TestManifest`: an unknown `colour` and a bad name are both answered; `name: [a` answers only the YAML error.
+  - `go test` of `src/source`, `src/function/...`, `cli` and `src/protocol/...` passes with `-tags=duckdb_arrow`, and `src/source` and `src/function/...` pass without it; golangci-lint reports 0 issues. The direct Go modules were current on the proxy on 2026-11-27.
+
+## A wasm function says what it is, as a built-in does (built 2026-11-27)
+
+- **Asked** (play retest brief 0001, item 6): a wasm manifest refused title, description,
+  category, tags and params, so the catalogue showed a wasm function as its bare name and its
+  args went unchecked. Share the built-ins' path, so both kinds have one schema and one check.
+  Also say that `todo_count` is the WebAssembly example (`todo_comments` does the same job).
+- **Found**: built-ins had `Param` and `Builtin.check` (`src/function/builtin.go`); `info()` in
+  `service.go` gave a wasm function `Title: name` and nothing else; `Server.Call` passed a wasm
+  call's args to the module as they came; nothing checked a built-in's own param definitions or
+  its category.
+- **Decided**:
+  - The manifest takes `title`, `description`, `category`, `tags` and `params`, and `params` is a
+    list of the same `Param` type the built-ins use (YAML tags on it), not a mirror type.
+  - One argument check, `checkArgs(fn, params, args)`, is what `Builtin.check` calls after its
+    repository check and what a wasm `Call` runs before the module: unknown args are refused,
+    required ones demanded, defaults filled, ints bounded, choices held, paths trimmed. A manifest
+    with no params takes no args, like a built-in.
+  - One definition check, `checkMeta(category, tags, params)`: the category is one of
+    `Categories`, no tag twice, each param has a valid name and type, choices only on a choice
+    (and a choice has some), min and max only on an int with min not above max, no default on a
+    required param, and the default passes its own check. `Manifest.check` adds its errors to the
+    others (every problem at once), and `NewServer` refuses a built-in that fails it.
+  - `info()` and `builtinInfo()` share `paramInfo`; a wasm title falls back to the name.
+  - The derive stage (item 8) passes no args, so the defaults it needs will come from the same
+    `checkArgs` when it is built.
+- **Built**: `src/function/builtin.go` (`Categories`, YAML tags on `Param`, `checkArgs`,
+  `checkValue`, `checkMeta`, `paramNames`, `paramInfo`), `src/function/manifest.go` (the five
+  fields and the call to `checkMeta`), `src/function/service.go` (`NewServer` checks built-ins;
+  `Call` checks a wasm call's args under the entry's read lock; `info()`),
+  `examples/functions/todo_count/function.yaml` (title, description, category `quality`, tags).
+- **Proof**:
+  - `TestManifest`: the example's title, category and description; a manifest with params parses
+    a YAML number as a default; `checkArgs` fills `limit=50`, trims `dir`, and refuses an out of
+    range int, an unknown choice and an unknown arg; twelve bad definitions are each answered.
+  - `TestPublicCall`: a wasm Call with an unknown arg answers InvalidArgument "takes no arg"; Get
+    of `todo_count` answers the manifest's category, title, description and tags; `NewServer`
+    refuses a built-in with category `fun`.
+  - `go test` of `src/source`, `src/function/...`, `cli` and `src/protocol/...` passes with
+    `-tags=duckdb_arrow` (the real built-ins pass `checkMeta`), and `src/source` and
+    `src/function/...` pass without it; golangci-lint reports 0 issues; the direct Go modules
+    were current on the proxy on 2026-11-27.
+  - Not touched: the UI. It shows whatever Get answers, so `todo_count` now reads as the example.

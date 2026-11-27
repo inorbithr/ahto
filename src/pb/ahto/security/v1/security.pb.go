@@ -747,8 +747,9 @@ type SearchAdvisoriesRequest struct {
 	// Only advisories whose CVE is in CISA's KEV catalog.
 	KevOnly bool `protobuf:"varint,5,opt,name=kev_only,json=kevOnly,proto3" json:"kev_only,omitempty"`
 	// Also withdrawn advisories.
-	IncludeWithdrawn bool  `protobuf:"varint,6,opt,name=include_withdrawn,json=includeWithdrawn,proto3" json:"include_withdrawn,omitempty"`
-	Order            Order `protobuf:"varint,7,opt,name=order,proto3,enum=ahto.security.v1.Order" json:"order,omitempty"`
+	IncludeWithdrawn bool `protobuf:"varint,6,opt,name=include_withdrawn,json=includeWithdrawn,proto3" json:"include_withdrawn,omitempty"`
+	// The order of the answer: exact id or alias matches first, then the newest, when unset.
+	Order Order `protobuf:"varint,7,opt,name=order,proto3,enum=ahto.security.v1.Order" json:"order,omitempty"`
 	// At most this many, 1 to 200; 0 means 50.
 	PageSize int32 `protobuf:"varint,8,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
 	// The next_page_token of the answer before.
@@ -2266,7 +2267,10 @@ type CodeScan struct {
 	Truncated bool `protobuf:"varint,4,opt,name=truncated,proto3" json:"truncated,omitempty"`
 	// Code signals counted, not listed as findings: the audit rules (Rust unsafe blocks and
 	// transmute, Go's unsafe) that mark code to review rather than a fault, and dangerous
-	// calls in tests. Most matched rule first.
+	// calls in tests. Most matched rule first. A match is either counted here or listed
+	// among the findings, never both: a rule's count is its matches in tests (and every
+	// match of an audit rule), and the list holds its other matches. To see every match of
+	// a rule, add its count to its findings.
 	Counted       []*CodeCount `protobuf:"bytes,5,rep,name=counted,proto3" json:"counted,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2427,18 +2431,21 @@ func (x *CodeCount) GetInTests() int64 {
 
 type ListDependenciesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Repo  string                 `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
+	// The repository, as the source service names it.
+	Repo string `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
 	// A full commit id or a ref; empty means the default branch head.
 	Commit string `protobuf:"bytes,2,opt,name=commit,proto3" json:"commit,omitempty"`
 	// Only this ecosystem, such as "Go" or "npm".
 	Ecosystem string `protobuf:"bytes,3,opt,name=ecosystem,proto3" json:"ecosystem,omitempty"`
 	// Words that must all appear in the package name, ignoring case.
-	Query      string `protobuf:"bytes,4,opt,name=query,proto3" json:"query,omitempty"`
-	DirectOnly bool   `protobuf:"varint,5,opt,name=direct_only,json=directOnly,proto3" json:"direct_only,omitempty"`
+	Query string `protobuf:"bytes,4,opt,name=query,proto3" json:"query,omitempty"`
+	// Only the dependencies the manifest names itself, not those they pull in.
+	DirectOnly bool `protobuf:"varint,5,opt,name=direct_only,json=directOnly,proto3" json:"direct_only,omitempty"`
 	// Only packages with a finding.
 	VulnerableOnly bool `protobuf:"varint,6,opt,name=vulnerable_only,json=vulnerableOnly,proto3" json:"vulnerable_only,omitempty"`
 	// At most this many, 1 to 1000; 0 means 200.
-	PageSize      int32  `protobuf:"varint,7,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	PageSize int32 `protobuf:"varint,7,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	// The next_page_token of the answer before.
 	PageToken     string `protobuf:"bytes,8,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2723,22 +2730,27 @@ func (x *ListDependenciesResponse) GetEcosystems() []*Facet {
 
 type ListFindingsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Repo  string                 `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
+	// The repository, as the source service names it.
+	Repo string `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
 	// A full commit id or a ref; empty means the default branch head.
 	Commit string `protobuf:"bytes,2,opt,name=commit,proto3" json:"commit,omitempty"`
 	// Only this severity and above.
 	SeverityMin Severity `protobuf:"varint,3,opt,name=severity_min,json=severityMin,proto3,enum=ahto.security.v1.Severity" json:"severity_min,omitempty"`
-	KevOnly     bool     `protobuf:"varint,4,opt,name=kev_only,json=kevOnly,proto3" json:"kev_only,omitempty"`
+	// Only findings whose CVE is in CISA's KEV catalog: known to be exploited.
+	KevOnly bool `protobuf:"varint,4,opt,name=kev_only,json=kevOnly,proto3" json:"kev_only,omitempty"`
 	// Only findings with a fix known: a fixed version, or a fixed commit.
 	FixableOnly bool `protobuf:"varint,5,opt,name=fixable_only,json=fixableOnly,proto3" json:"fixable_only,omitempty"`
 	// Leaves out the dependencies that are not direct; the other kinds stay.
-	DirectOnly bool   `protobuf:"varint,6,opt,name=direct_only,json=directOnly,proto3" json:"direct_only,omitempty"`
-	Ecosystem  string `protobuf:"bytes,7,opt,name=ecosystem,proto3" json:"ecosystem,omitempty"`
+	DirectOnly bool `protobuf:"varint,6,opt,name=direct_only,json=directOnly,proto3" json:"direct_only,omitempty"`
+	// Only dependencies of this ecosystem, such as "Go" or "npm".
+	Ecosystem string `protobuf:"bytes,7,opt,name=ecosystem,proto3" json:"ecosystem,omitempty"`
 	// Words that must all appear in the package, advisory ids or summary, ignoring case.
-	Query string       `protobuf:"bytes,8,opt,name=query,proto3" json:"query,omitempty"`
+	Query string `protobuf:"bytes,8,opt,name=query,proto3" json:"query,omitempty"`
+	// The order of the answer: riskiest first when unset.
 	Order FindingOrder `protobuf:"varint,9,opt,name=order,proto3,enum=ahto.security.v1.FindingOrder" json:"order,omitempty"`
 	// At most this many, 1 to 500; 0 means 100.
-	PageSize  int32  `protobuf:"varint,10,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	PageSize int32 `protobuf:"varint,10,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	// The next_page_token of the answer before.
 	PageToken string `protobuf:"bytes,11,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	// Only these kinds (vulnerable_dependency, vulnerable_commit, secret, dangerous_call,
 	// sensitive_file); empty means all. The files are scanned only when a code kind is asked.
@@ -3235,16 +3247,22 @@ func (x *ListFindingsResponse) GetFolders() []*Facet {
 
 type StreamFindingsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Repo  string                 `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
+	// The repository, as the source service names it.
+	Repo string `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
 	// A full commit id or a ref; empty means the default branch head.
 	Commit string `protobuf:"bytes,2,opt,name=commit,proto3" json:"commit,omitempty"`
-	// The filters of ListFindingsRequest.
+	// The filters of ListFindingsRequest: only this severity and above.
 	SeverityMin Severity `protobuf:"varint,3,opt,name=severity_min,json=severityMin,proto3,enum=ahto.security.v1.Severity" json:"severity_min,omitempty"`
-	KevOnly     bool     `protobuf:"varint,4,opt,name=kev_only,json=kevOnly,proto3" json:"kev_only,omitempty"`
-	FixableOnly bool     `protobuf:"varint,5,opt,name=fixable_only,json=fixableOnly,proto3" json:"fixable_only,omitempty"`
-	DirectOnly  bool     `protobuf:"varint,6,opt,name=direct_only,json=directOnly,proto3" json:"direct_only,omitempty"`
-	Ecosystem   string   `protobuf:"bytes,7,opt,name=ecosystem,proto3" json:"ecosystem,omitempty"`
-	Query       string   `protobuf:"bytes,8,opt,name=query,proto3" json:"query,omitempty"`
+	// Only findings whose CVE is in CISA's KEV catalog.
+	KevOnly bool `protobuf:"varint,4,opt,name=kev_only,json=kevOnly,proto3" json:"kev_only,omitempty"`
+	// Only findings with a fix known.
+	FixableOnly bool `protobuf:"varint,5,opt,name=fixable_only,json=fixableOnly,proto3" json:"fixable_only,omitempty"`
+	// Leaves out the dependencies that are not direct; the other kinds stay.
+	DirectOnly bool `protobuf:"varint,6,opt,name=direct_only,json=directOnly,proto3" json:"direct_only,omitempty"`
+	// Only dependencies of this ecosystem, such as "Go" or "npm".
+	Ecosystem string `protobuf:"bytes,7,opt,name=ecosystem,proto3" json:"ecosystem,omitempty"`
+	// Words that must all appear in the package, advisory ids or summary, ignoring case.
+	Query string `protobuf:"bytes,8,opt,name=query,proto3" json:"query,omitempty"`
 	// Only these kinds; empty means all. The files are scanned only when a code kind is
 	// asked.
 	Kinds         []string `protobuf:"bytes,9,rep,name=kinds,proto3" json:"kinds,omitempty"`
@@ -3440,7 +3458,7 @@ var File_ahto_security_v1_security_proto protoreflect.FileDescriptor
 
 const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"\n" +
-	"\x1fahto/security/v1/security.proto\x12\x10ahto.security.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x99\x02\n" +
+	"\x1fahto/security/v1/security.proto\x12\x10ahto.security.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x99\x02\n" +
 	"\x06Source\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03url\x18\x02 \x01(\tR\x03url\x12\x16\n" +
@@ -3537,9 +3555,9 @@ const file_ahto_security_v1_security_proto_rawDesc = "" +
 	"kevByMonth\x12:\n" +
 	"\fepss_buckets\x18\n" +
 	" \x03(\v2\x17.ahto.security.v1.FacetR\vepssBuckets\x12+\n" +
-	"\x04cwes\x18\v \x03(\v2\x17.ahto.security.v1.FacetR\x04cwes\"$\n" +
-	"\x12GetAdvisoryRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"1\n" +
+	"\x04cwes\x18\v \x03(\v2\x17.ahto.security.v1.FacetR\x04cwes\")\n" +
+	"\x12GetAdvisoryRequest\x12\x13\n" +
+	"\x02id\x18\x01 \x01(\tB\x03\xe0A\x02R\x02id\"1\n" +
 	"\x05Event\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\"`\n" +

@@ -66,6 +66,16 @@ export function HistoryView({ repo, rev, path }: { repo: string; rev: string; pa
     (c) => c.commit,
   );
   const commits = d ? m.rows : null;
+  // Days with more than one commit: their rows show the minute too, so their order reads as newest first.
+  const busyDays = useMemo(() => {
+    const seen = new Set<string>(), busy = new Set<string>();
+    for (const c of commits ?? []) {
+      const day = c.authorTime ? new Date(timestampMs(c.authorTime)).toISOString().slice(0, 10) : "";
+      if (day && seen.has(day)) busy.add(day);
+      seen.add(day);
+    }
+    return busy;
+  }, [commits]);
   // tree, file, exec, symlink or gitlink (Resolve); a path gone at this ref has no browse link.
   const browse = d?.kind === "tree" || (d && !path) ? "tree" : d?.kind === "file" || d?.kind === "exec" || d?.kind === "symlink" ? "blob" : null;
   return (
@@ -115,7 +125,7 @@ export function HistoryView({ repo, rev, path }: { repo: string; rev: string; pa
                               <>
                                 <span aria-hidden>·</span>
                                 <span className="shrink-0 tabular-nums" title={new Date(ms).toLocaleString()}>
-                                  {whenText(ms, now)}
+                                  {whenText(ms, now, busyDays.has(new Date(ms).toISOString().slice(0, 10)))}
                                 </span>
                               </>
                             ) : null}

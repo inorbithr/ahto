@@ -80,7 +80,7 @@ func TestDerive(t *testing.T) {
 		m := l.Current()
 		if len(d) != 2 || d[0].Table != lake.TableTreeFiles || d[0].Rows != wantTree || d[1].Rebuilt != rebuilt ||
 			(!rebuilt && wantTree == 0 && d[1].Rows != 0) ||
-			!derived(m) || m.Rows(lake.TablePathChanges) != m.Rows(lake.TableChanges) {
+			!ReadModelsCurrent(m) || m.Rows(lake.TablePathChanges) != m.Rows(lake.TableChanges) {
 			t.Errorf("Derive wrote %+v; path_changes %d rows, changes %d", d, m.Rows(lake.TablePathChanges), m.Rows(lake.TableChanges))
 		}
 	}
@@ -91,7 +91,7 @@ func TestDerive(t *testing.T) {
 	for id := range l.Current().Repos {
 		repo = id
 	}
-	if derived(l.Current()) {
+	if ReadModelsCurrent(l.Current()) {
 		t.Error("the lake is derived before Derive ran")
 	}
 	if got := rows("SELECT path FROM tree_files"); len(got) != 0 {

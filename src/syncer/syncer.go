@@ -39,24 +39,39 @@ type RefreshOptions struct {
 // Refresh brings the read models, and the parse tables when parsing is on, up to the last
 // published crawl. A failure is logged, not returned: the crawl is published, the views
 // fall back to the base tables until `ahto storage derive` runs, and `ahto parse` catches
-// up the parse tables.
+// up the parse tables. A gateway that is stopping cancels ctx: then the step it was in
+// logs one info line and the steps after it do not start.
 func Refresh(ctx context.Context, l *lake.Lake, o RefreshOptions, logger zerolog.Logger) {
 	report := func(p crawl.Progress) {
 		if o.Progress != nil {
 			o.Progress(p)
 		}
 	}
+	// stopped says whether ctx ended, so a step that failed for it is not a warning.
+	stopped := func(step, after string) bool {
+		if ctx.Err() == nil {
+			return false
+		}
+		logger.Info().Str("step", step).Msg("crawl: stopped while " + step + "; " + after)
+		return true
+	}
 	// The crawl's object maps are garbage now; hand their memory back to the OS before
 	// DuckDB takes its share (lake.limits.query_memory) for the read models.
 	debug.FreeOSMemory()
 	report(crawl.Progress{Stage: crawl.StageDerive, Detail: "read models"})
 	if _, err := query.Derive(ctx, l); err != nil {
+		if stopped("deriving the read models", "the next sync derives them") {
+			return
+		}
 		logger.Warn().Err(err).Msg("crawl: deriving the read models failed; run ahto storage derive")
 	}
 	if f := (&forge.Client{}); f.HasToken() {
 		report(crawl.Progress{Stage: crawl.StageDerive, Detail: "GitHub logins"})
 		res, err := query.ResolveLogins(ctx, l, f.CommitLogins)
 		if err != nil {
+			if stopped("asking GitHub for the authors' logins", "run ahto storage logins") {
+				return
+			}
 			logger.Warn().Err(err).Msg("crawl: asking GitHub for the authors' logins failed; run ahto storage logins")
 		}
 		for _, r := range res {
@@ -75,7 +90,9 @@ func Refresh(ctx context.Context, l *lake.Lake, o RefreshOptions, logger zerolog
 	}
 	st, err := parse.Run(ctx, l, ro)
 	if err != nil {
-		logger.Warn().Err(err).Msg("crawl: parsing the Go files failed; run ahto parse")
+		if !stopped("parsing the Go files", "run ahto parse, or the next sync with new commits does") {
+			logger.Warn().Err(err).Msg("crawl: parsing the Go files failed; run ahto parse")
+		}
 		return
 	}
 	if st.Parsed > 0 || st.Skipped > 0 {
@@ -152,8 +169,21 @@ func Run(ctx context.Context, l *lake.Lake, in crawl.Input, o crawl.Options, ro 
 	if res.Warning != "" {
 		logger.Warn().Str("repository", res.Repository).Msg(res.Warning)
 	}
+	if Fresh(l, res) {
+		// Nothing new to derive, link or parse: a scheduled sync of golang/go re-ran all
+		// three every 300 s for nothing (ahto-plays Study 0002, 2026-11-27).
+		return res, nil
+	}
 	Refresh(ctx, l, ro, logger)
 	return res, nil
+}
+
+// Fresh is whether the steps after crawl res have nothing to do: the crawl found nothing
+// new and the read models match the lake. A Refresh that failed before is caught up by
+// the next crawl that finds something, by ahto crawl, or by ahto storage derive and
+// ahto parse.
+func Fresh(l *lake.Lake, res crawl.Result) bool {
+	return res.Status == crawl.StatusUnchanged && query.ReadModelsCurrent(l.Current())
 }
 
 // micros is a crawl_runs time as a time.Time; zero stays zero.

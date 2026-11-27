@@ -3456,6 +3456,59 @@ nothing.
 - **Pins on :8095** (the demo API, dark): pinning nodejs/node puts it first on Home.
 - **Phone.** At 390 px light, Code and Home have no sideways scroll.
 
+### Chunk 58: checks open their evidence, a way back to the root, README images, same-day minutes (2026-11-27)
+
+**Asked** (owner, 2026-11-27, each with a screenshot):
+- On the Security safety level card: "i hate that this is not clickable".
+- "i cannot by any means go back to all and whole overview of the priject after I click file or folder".
+- "can we display images like in this case Gopher image".
+- "history is sorted badly lol".
+
+**Found** (2026-11-27, Study 0022):
+- **Checks.** The five checks were plain text.
+- **No way back.**
+  - The Explorer had no row for the repository.
+  - The lens breadcrumb began at the first folder.
+  - `LENS_VIEW` was keyed "Security posture", so a Security crumb would have led to Overview.
+- **Images.** READMEs showed `[image: …]`.
+- **SVG.** The gateway's `/raw` sends SVG as `text/plain` (`served`, `src/source/raw.go`).
+- **History.**
+  - The order was already newest first, as on GitHub. Three 2018-02-12 rows in a row only looked unordered.
+  - GitHub lists d814c2be, but first-parent history does not, because of merge b83d7f72.
+
+**Decided** (RFC 0018, ADR 0011):
+- **Checks.** Each check links to the tab holding its evidence.
+- **Way back.** The Explorer and the breadcrumb start with the repository.
+- **Repository images** load from `/raw` at the commit on show.
+- **Outside images** load only on "Show image from <host>", with no referrer. There is no image proxy.
+- **SVG and the history's commit set** are the ahto session's to change. Both were passed on 2026-11-27, and there is no UI workaround.
+- **Same-day rows** show the minute.
+
+**Built**:
+- `views/security-overview.tsx`: `checkHref`; rows are `<a data-check>`. `views/security.tsx` passes `base`.
+- `views/workbench.tsx`: the `[data-tree-root]` row in `TreePanel`.
+- `views/lenses.tsx`: the `[data-crumb-root]` crumb and the `LENS_VIEW` key "Security".
+- `markdown-render.ts`: `imageHtml` placeholders (`data-repo-image` and `data-outside-image` with its button).
+- `markdown.tsx`: `draw`, `useImages`, the `shown` set and the button in `onArticleClick`.
+- `markdown.css`: `.md-img` and `.md-image-show`.
+- `code-route.ts`: `repoPathOf`.
+- `format.ts`: `whenText(at, now, clock)`.
+- `views/code-history.tsx`: `busyDays`.
+- Tests: `test/format.test.ts`, `test/markdown.test.ts` and `test/code-route.test.ts`.
+
+**Proven** (2026-11-27):
+- **Checks.** `npx tsc --noEmit -p .` is clean, and `npm test` passes 305 of 305.
+- **On :8081** (the private gateway, dark, 1280 px):
+  - The 5 check rows are links.
+  - The tree root leads to `tree/HEAD`, with `aria-current="page"`.
+  - The Security crumb leads to `security/HEAD`.
+  - ahto's README webp and png load from `/raw`, with naturalWidth 2000 and 1600.
+- **On :8095** (the demo API, dark, 390 px):
+  - The 5 check rows are links, and the crumb leads to `#/code/github.com/golang/go/security/HEAD`.
+  - The Gopher image draws after "Show image from golang.org": no referrer, 244 px wide.
+  - The history reads 2018-02-12 20:13, 20:09 and 20:05.
+  - There is no sideways scroll, and there are no page errors.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout

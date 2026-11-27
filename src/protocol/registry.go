@@ -89,6 +89,7 @@ type Gateway struct {
 	mu      sync.Mutex // guards the mutable fields of the backends, lastTry and mcp
 	lastTry time.Time
 	mcp     *mcp.Server // the one MCP server; set by the first load, read through the table
+	brief   *mcp.Server // the same tools, listed briefly (briefTool)
 	table   atomic.Pointer[table]
 }
 
@@ -113,6 +114,7 @@ type table struct {
 	backends []backendStatus
 	failed   bool
 	mcp      *mcp.Server               // the gateway's, the same in every table
+	brief    *mcp.Server               // the gateway's brief one, the same in every table
 	methods  map[string]*transcode.Rpc // by gRPC method path, "/pkg.Service/Method"
 	graphql  *graphql.Schema           // nil when the surface is off or the schema did not build
 }

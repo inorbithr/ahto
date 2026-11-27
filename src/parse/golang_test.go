@@ -197,6 +197,40 @@ func TestGoTables(t *testing.T) {
 	}
 }
 
+// TestGoChainQualifier: a call through a chain of names keeps the chain as its
+// qualifier, local when it starts at a local name; a chain never resolves as an import,
+// and a call through any other expression has no qualifier.
+func TestGoChainQualifier(t *testing.T) {
+	src := `package p
+
+import "os"
+
+type S struct{ rt struct{ in *os.File } }
+
+func (s *S) Go() {
+	s.rt.in.Close()
+	os.Stdout.Write(nil)
+	f().Run()
+}
+
+func f() *S { return nil }
+`
+	r := Go([]byte(src), Options{Tables: true})
+	got := map[string]string{}
+	for _, c := range r.Calls {
+		q := "<nil>"
+		if c.Qualifier != nil {
+			q = *c.Qualifier
+		}
+		got[c.Callee] = q + " " + c.Resolution
+	}
+	for callee, want := range map[string]string{"Close": "s.rt.in local", "Write": "os.Stdout none", "Run": "<nil> none"} {
+		if got[callee] != want {
+			t.Errorf("call %s = %q, want %q", callee, got[callee], want)
+		}
+	}
+}
+
 func TestGoSyntaxError(t *testing.T) {
 	r := Go([]byte("package p\n\nfunc F() { x := \n}\n\nfunc G() {}\n"), Options{Nodes: true, Tables: true})
 	if r.Status != lake.ParseSyntaxError || r.Errors == 0 || r.Error == "" {

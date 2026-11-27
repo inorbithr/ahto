@@ -67,8 +67,8 @@ const maxQueryBytes = 1 << 20
 // RunQuery as Arrow IPC streams: GET /arrow/v1/<repo>/files?commit=<id>&text=<text>,
 // GET /arrow/v1/<repo>/activity?commit=<id>&path=<path>&bucket=<bucket>,
 // GET /arrow/v1/<repo>/stats?commit=<id>&path=<path> and /arrow/v1/<repo>/query (see
-// arrowQuery). All but query take a full commit id, so they carry the immutable cache
-// headers and an ETag as /raw does.
+// arrowQuery). All but query take a commit as the rpcs do; given a full commit id they
+// carry the immutable cache headers and an ETag as /raw does.
 func (s *Server) arrowSurface() protocol.Surface {
 	return protocol.NewSurface("arrow", arrowPath, func(*protocol.Gateway) http.Handler { return http.HandlerFunc(s.arrow) })
 }
@@ -107,8 +107,11 @@ func (s *Server) arrow(w http.ResponseWriter, r *http.Request) {
 	enc := protocol.Encoding(r)
 	ew := protocol.Encode(w, enc)
 	defer func() { _ = ew.Close() }()
-	etag := protocol.EncodedETag(s.etag(r), enc)
-	if matchETag(r.Header.Get("If-None-Match"), etag) {
+	etag := ""
+	if fixedCommit(r.URL.Query()) {
+		etag = protocol.EncodedETag(s.etag(r), enc)
+	}
+	if etag != "" && matchETag(r.Header.Get("If-None-Match"), etag) {
 		w.Header().Set("ETag", etag)
 		w.Header().Set("Cache-Control", immutable)
 		w.WriteHeader(http.StatusNotModified)

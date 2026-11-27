@@ -1,9 +1,11 @@
 package syncer
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -204,8 +206,12 @@ func TestJobs(t *testing.T) {
 		t.Fatalf("sync after one commit = %+v", j)
 	}
 	j, _ = y.Sync(t.Context(), repo)
-	if j = wait(t, y, j.ID); j.Result == nil || j.Result.Status != crawl.StatusUnchanged {
+	if j, steps = watch(t, y, j.ID); j.Result == nil || j.Result.Status != crawl.StatusUnchanged {
 		t.Fatalf("sync with nothing new = %+v", j)
+	}
+	// Nothing new: the read models are current, so it neither derives nor parses.
+	if slices.ContainsFunc(steps, func(st Step) bool { return st.Name == crawl.StageDerive || st.Name == crawl.StageParse }) {
+		t.Fatalf("an unchanged sync ran the steps after the crawl: %+v", steps)
 	}
 	if n := len(y.Jobs(repo)); n != 3 {
 		t.Fatalf("jobs of the repository = %d, want 3", n)
@@ -247,5 +253,37 @@ func TestJobs(t *testing.T) {
 	}
 	if _, err := y.Remove(t.Context(), repo); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a second remove: err = %v, want ErrNotFound", err)
+	}
+}
+
+// TestRefreshStopped: a gateway that stops cancels the steps after a crawl. That is an
+// info line, not a warning with "run ahto storage derive" (owner, 2026-11-27, Ctrl-C of
+// mise run dev:all).
+func TestRefreshStopped(t *testing.T) {
+	src := gittest.Init(t)
+	gittest.Commit(t, src, "main.go", "package main\n\nfunc main() {}\n", "first")
+	s := settings(t)
+	y := newSyncer(t, s)
+	y.AllowLocal(true)
+	y.Start()
+	j, err := y.Add(AddRequest{URL: src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j = wait(t, y, j.ID); j.State != StateDone {
+		t.Fatalf("add finished as %+v", j)
+	}
+	l, release, err := y.OpenWrite(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+
+	var out strings.Builder
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	Refresh(ctx, l, RefreshOptions{}, zerolog.New(&out))
+	if strings.Contains(out.String(), `"level":"warn"`) || !strings.Contains(out.String(), "crawl: stopped while") {
+		t.Fatalf("a stopped refresh logged:\n%s", out.String())
 	}
 }

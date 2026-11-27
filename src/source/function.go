@@ -15,6 +15,40 @@ import (
 	"github.com/inorbithr/ahto/src/query"
 )
 
+// FunctionResolve resolves a function call's repository, an id or a name, to its id, and
+// answers NotFound for one the lake does not have or has removed. A commit the call names
+// is resolved as Resolve takes a rev (query.Repo.At) to the full id of a commit of that
+// repository; another repository's commit is NotFound, for a built-in and a wasm call
+// alike (ahto-plays Brief 0001, item 4).
+func (s *Server) FunctionResolve() func(ctx context.Context, repository, commit string) (string, string, error) {
+	return func(ctx context.Context, name, commit string) (string, string, error) {
+		st, release, err := s.acquire(ctx)
+		if err != nil {
+			return "", "", err
+		}
+		defer release()
+		row, err := st.catalog.Select(name, "repo")
+		if err != nil {
+			return "", "", status.Error(codes.NotFound, err.Error())
+		}
+		if row.RemovedRun != nil {
+			return "", "", status.Errorf(codes.NotFound, "%s was removed from the lake", row.DisplayName)
+		}
+		if commit == "" {
+			return row.RepoID, "", nil
+		}
+		r, err := st.repo(row.RepoID)
+		if err != nil {
+			return "", "", err
+		}
+		o, err := r.At(ctx, commit, "commit")
+		if err != nil {
+			return "", "", grpcError(err)
+		}
+		return row.RepoID, string(o), nil
+	}
+}
+
 // FunctionBlobs serves a function's read_blob from the repository its call names
 // (function.Repository), through the same cat-file stream as GetFile.
 func (s *Server) FunctionBlobs() function.BlobReader { return functionBlobs{s} }

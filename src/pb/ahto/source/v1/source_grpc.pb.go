@@ -11,9 +11,11 @@
 // sync interval per repository that the server keeps while it runs.
 //
 // Every read rpc but ListRepositories, Resolve, GetUpkeep, Search, RunQuery, StreamQuery
-// and the Watch rpcs takes a full commit id, so its answer never changes: over REST it carries
-// `Cache-Control: public, max-age=31536000, immutable` and an ETag. Resolve turns a
-// branch, tag or HEAD into that commit id. File bytes are at /raw/v1/<repo>/blob/<oid>,
+// and the Watch rpcs takes a commit: a full or short commit id, a branch, a tag or HEAD,
+// and empty for the default branch head. Given full commit ids its answer never changes:
+// over REST it carries `Cache-Control: public, max-age=31536000, immutable` and an ETag.
+// Given anything else it moves with the next crawl and carries neither. Resolve turns a
+// branch, tag or HEAD into a full commit id. File bytes are at /raw/v1/<repo>/blob/<oid>,
 // and the full answers of FindFiles, GetActivity, ListFileStats and RunQuery are Arrow
 // streams under /arrow/v1/.
 
@@ -75,7 +77,7 @@ const (
 type SourceServiceClient interface {
 	// Lists the repositories of the lake that are not removed, with their default branch
 	// and last snapshot: a page at a time, by name or by a stat, filtered by name and state,
-	// with the stats of each when asked.
+	// with the stats of each when stats is true (stats is null without it).
 	ListRepositories(ctx context.Context, in *ListRepositoriesRequest, opts ...grpc.CallOption) (*ListRepositoriesResponse, error)
 	// Resolves a branch, a tag, HEAD or an object id of a repository, and a path in it, to
 	// the commit id, the id of what the path names, its kind and the snapshot. Call it once
@@ -136,8 +138,9 @@ type SourceServiceClient interface {
 	// text, ignoring case, in one repository or in all of them. It reads each repository's
 	// default branch at its last snapshot: the files, the symbols and the lines of its tree,
 	// and the commits and authors of its first-parent history. It answers one group per
-	// kind, best first. People carry no email. Its answer changes with each crawl, so it
-	// carries no immutable cache headers.
+	// kind, best first. A person it finds carries no email, only the name it matched
+	// (ListAuthors gives the emails). Its answer changes with each crawl, so it carries no
+	// immutable cache headers.
 	Search(ctx context.Context, in *SearchRequest, opts ...grpc.CallOption) (*SearchResponse, error)
 	// Runs one read-only SELECT (or WITH) statement over the views of the lake, one per
 	// table, as `ahto query sql` does, and returns its first rows as JSON values. Any other
@@ -642,7 +645,7 @@ func (c *sourceServiceClient) ListSyncJobs(ctx context.Context, in *ListSyncJobs
 type SourceServiceServer interface {
 	// Lists the repositories of the lake that are not removed, with their default branch
 	// and last snapshot: a page at a time, by name or by a stat, filtered by name and state,
-	// with the stats of each when asked.
+	// with the stats of each when stats is true (stats is null without it).
 	ListRepositories(context.Context, *ListRepositoriesRequest) (*ListRepositoriesResponse, error)
 	// Resolves a branch, a tag, HEAD or an object id of a repository, and a path in it, to
 	// the commit id, the id of what the path names, its kind and the snapshot. Call it once
@@ -703,8 +706,9 @@ type SourceServiceServer interface {
 	// text, ignoring case, in one repository or in all of them. It reads each repository's
 	// default branch at its last snapshot: the files, the symbols and the lines of its tree,
 	// and the commits and authors of its first-parent history. It answers one group per
-	// kind, best first. People carry no email. Its answer changes with each crawl, so it
-	// carries no immutable cache headers.
+	// kind, best first. A person it finds carries no email, only the name it matched
+	// (ListAuthors gives the emails). Its answer changes with each crawl, so it carries no
+	// immutable cache headers.
 	Search(context.Context, *SearchRequest) (*SearchResponse, error)
 	// Runs one read-only SELECT (or WITH) statement over the views of the lake, one per
 	// table, as `ahto query sql` does, and returns its first rows as JSON values. Any other

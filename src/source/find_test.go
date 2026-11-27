@@ -233,6 +233,16 @@ func TestFindActivityMatchGit(t *testing.T) {
 					}
 				}
 			}
+			// A branch is answered as its head is, never cached.
+			branch := []string{"/v1/source/activity?commit=main"}
+			if duckdb.ArrowBuilt {
+				branch = append(branch, "/arrow/v1/"+repo+"/files?commit=main")
+			}
+			for _, route := range branch {
+				if resp, body := f.get(t, route); resp.StatusCode != http.StatusOK || resp.Header.Get("Cache-Control") == immutable || resp.Header.Get("ETag") != "" {
+					t.Errorf("GET %s: %d %v %.80s", route, resp.StatusCode, resp.Header, body)
+				}
+			}
 			for _, route := range []string{
 				"/v1/source/activity?bucket=minute&commit=" + chain[0],
 				"/v1/source/activity?since=2025-12-01T00:00:00Z&until=2025-12-01T00:00:00Z&commit=" + chain[0],
@@ -240,11 +250,9 @@ func TestFindActivityMatchGit(t *testing.T) {
 				"/arrow/v1/" + repo + "/activity?since=1764547200&until=1764540000&commit=" + chain[0],
 				"/arrow/v1/" + repo + "/activity?until=yesterday&commit=" + chain[0],
 				"/v1/source/activity?path=../x&commit=" + chain[0],
-				"/v1/source/activity?commit=main",
 				"/v1/source/files/find?limit=1001&commit=" + chain[0],
 				"/v1/source/files/find?commit=" + strings.Repeat("0", 40),
 				"/arrow/v1/" + repo + "/activity?bucket=minute&commit=" + chain[0],
-				"/arrow/v1/" + repo + "/files?commit=main",
 				"/arrow/v1/nope/files?commit=" + chain[0],
 				"/arrow/v1/" + repo + "/blame?commit=" + chain[0],
 			} {

@@ -73,7 +73,10 @@ func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*so
 		return nil, status.Errorf(codes.InvalidArgument, "lines %d to %d are not a range; they count from 1 and 0 means the first or the last", start, end)
 	}
 	out, err := s.file(ctx, req)
-	if err != nil || !req.GetContent() || out.GetRawUrl() == "" {
+	// A range of lines asks for the text even without content: answering the entry alone
+	// gave an agent nothing and no reason (ahto-plays Study 0002, retest 3).
+	want := req.GetContent() || start > 0 || end > 0
+	if err != nil || !want || out.GetRawUrl() == "" {
 		return out, err
 	}
 	data, err := s.blob(ctx, req.GetRepo(), git.OID(out.GetEntry().GetOid()))
@@ -81,7 +84,8 @@ func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*so
 		return nil, err
 	}
 	out = proto.CloneOf(out) // the cached answer is shared
-	out.Text, out.Binary, out.TotalLines, out.Truncated = fileText(data, start, end)
+	out.Text, out.Binary, out.TotalLines, out.NextStartLine = fileText(data, start, end)
+	out.Truncated = out.GetNextStartLine() > 0
 	if start > int(out.GetTotalLines()) && !out.GetBinary() {
 		return nil, status.Errorf(codes.InvalidArgument, "start_line %d is past the last line, %d", start, out.GetTotalLines())
 	}

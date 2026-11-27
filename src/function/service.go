@@ -1,6 +1,7 @@
 package function
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	ahtoarrow "github.com/inorbithr/ahto/src/adapters/arrow"
@@ -49,6 +51,31 @@ type ServerOptions struct {
 	// Builtins are the functions the server ships (builtin.go). Their names are taken: Add
 	// refuses them and Remove cannot remove them.
 	Builtins []Builtin
+	// Resolve resolves a call's repository (an id or a name) to its id and, when the call
+	// names one, its commit (a full id, a prefix, a branch, a tag or HEAD) to the full id of
+	// a commit of that repository, or answers an error for a repository the lake does not
+	// have or a commit that is not the repository's. Call and Stream run and cache by what
+	// it answers, so a name and its id share answers, and neither a wrong name nor another
+	// repository's commit runs. Nil takes both as given.
+	Resolve func(ctx context.Context, repository, commit string) (repo, full string, err error)
+}
+
+// repo is the id of a call's repository, through Repos; "" stays "".
+func (s *Server) resolve(ctx context.Context, repository, commit string) (string, string, error) {
+	if repository == "" && commit != "" {
+		return "", "", status.Errorf(codes.InvalidArgument, "commit %s needs the repository it is a commit of", commit)
+	}
+	if repository == "" || s.opts.Resolve == nil {
+		return repository, commit, nil
+	}
+	id, full, err := s.opts.Resolve(ctx, repository, commit)
+	if err != nil {
+		if _, ok := status.FromError(err); ok {
+			return "", "", err
+		}
+		return "", "", status.Error(codes.NotFound, err.Error())
+	}
+	return id, full, nil
 }
 
 // Server keeps the functions of Dir, compiled, and serves FunctionService.
@@ -103,6 +130,9 @@ func NewServer(opts ServerOptions) (*Server, error) {
 		b := &opts.Builtins[i]
 		if !nameRE.MatchString(b.Name) || s.fns[b.Name] != nil {
 			return nil, fmt.Errorf("function: the built-in name %q is not valid or is taken twice", b.Name)
+		}
+		if err := errors.Join(checkMeta(b.Category, b.Tags, b.Params)...); err != nil {
+			return nil, fmt.Errorf("function: the built-in %s: %w", b.Name, err)
 		}
 		s.fns[b.Name] = &entry{builtin: b, added: time.Now()}
 	}
@@ -188,7 +218,13 @@ func (s *Server) Close(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// errNoName answers a request that names no function.
+var errNoName = status.Error(codes.InvalidArgument, "give the function's name")
+
 func (s *Server) get(name string) (*entry, error) {
+	if name == "" {
+		return nil, errNoName
+	}
 	s.mu.RLock()
 	e := s.fns[name]
 	s.mu.RUnlock()
@@ -213,11 +249,20 @@ func (s *Server) List(_ context.Context, req *functionv1.ListRequest) (*function
 	}
 	s.mu.RUnlock()
 	found := slices.DeleteFunc(all, func(f *functionv1.FunctionInfo) bool { return !matches(f, req.GetQuery()) })
-	resp := &functionv1.ListResponse{Facets: facets(found)}
+	// keep says whether f passes every filter but the one on field skip.
+	keep := func(f *functionv1.FunctionInfo, skip string) bool {
+		return (skip == "category" || req.GetCategory() == "" || f.GetCategory() == req.GetCategory()) &&
+			(skip == "kind" || req.GetKind() == "" || f.GetKind() == req.GetKind()) &&
+			(skip == "tag" || req.GetTag() == "" || slices.Contains(f.GetTags(), req.GetTag()))
+	}
+	// A field's facets count the functions that pass the other fields' filters, so the
+	// counts follow the filters and a chosen field still shows its other values.
+	resp := &functionv1.ListResponse{}
+	for _, field := range []string{"category", "kind", "tag"} {
+		resp.Facets = append(resp.Facets, facets(slices.DeleteFunc(slices.Clone(found), func(f *functionv1.FunctionInfo) bool { return !keep(f, field) }), field)...)
+	}
 	for _, f := range found {
-		if (req.GetCategory() == "" || f.GetCategory() == req.GetCategory()) &&
-			(req.GetKind() == "" || f.GetKind() == req.GetKind()) &&
-			(req.GetTag() == "" || slices.Contains(f.GetTags(), req.GetTag())) {
+		if keep(f, "") {
 			resp.Functions = append(resp.Functions, f)
 		}
 	}
@@ -393,6 +438,14 @@ func (s *Server) Call(ctx context.Context, req *functionv1.CallRequest) (*functi
 	if err != nil {
 		return nil, err
 	}
+	repo, commit, err := s.resolve(ctx, req.GetRepository(), req.GetCommitOid())
+	if err != nil {
+		return nil, err
+	}
+	if repo != req.GetRepository() || commit != req.GetCommitOid() {
+		req = proto.CloneOf(req)
+		req.Repository, req.CommitOid = repo, commit
+	}
 	if e.builtin != nil {
 		return s.callBuiltin(ctx, e, req)
 	}
@@ -422,9 +475,14 @@ func (s *Server) Call(ctx context.Context, req *functionv1.CallRequest) (*functi
 
 	e.use.RLock()
 	fn := e.fn
+	args, err := checkArgs(fn.Manifest.Name, fn.Manifest.Params, req.GetArgs())
+	if err != nil {
+		e.use.RUnlock()
+		return nil, err
+	}
 	started := time.Now()
 	resp, err := s.rt.Run(ctx, fn, &functionv1.RunRequest{
-		Repository: req.GetRepository(), CommitOid: req.GetCommitOid(), Args: req.GetArgs(), Input: input,
+		Repository: req.GetRepository(), CommitOid: req.GetCommitOid(), Args: args, Input: input,
 	})
 	took := time.Since(started)
 	e.use.RUnlock()
@@ -484,6 +542,9 @@ func (s *Server) ListRuns(_ context.Context, req *functionv1.ListRunsRequest) (*
 // it is recorded; all of them again, with reset, when the function is replaced. It ends
 // with NOT_FOUND when the function is removed, and without an error when the server closes.
 func (s *Server) WatchRuns(req *functionv1.WatchRunsRequest, stream grpc.ServerStreamingServer[functionv1.WatchRunsResponse]) error {
+	if req.GetName() == "" {
+		return errNoName
+	}
 	ctx := stream.Context()
 	var cur *entry
 	var last uint64 // the id of the newest run sent
@@ -578,8 +639,8 @@ func info(e *entry) *functionv1.FunctionInfo {
 	}
 	m := e.fn.Manifest
 	return &functionv1.FunctionInfo{
-		Kind: KindWASM, Title: m.Name,
-		Name: m.Name, Version: e.fn.Version, Trigger: m.TriggerOf(), Inputs: columnInfo(m.Input.Columns),
+		Kind: KindWASM, Title: cmp.Or(m.Title, m.Name), Description: m.Description, Category: m.Category, Tags: m.Tags,
+		Params: paramInfo(m.Params), Name: m.Name, Version: e.fn.Version, Trigger: m.TriggerOf(), Inputs: columnInfo(m.Input.Columns),
 		InputColumns: m.Input.Columns.Names(), MatchLanguages: m.Input.Match.Language, MatchPaths: m.Input.Match.Paths,
 		MatchMaxBytes: int64(m.Input.Match.MaxBytes), OutputTable: m.Output.Table, OutputColumns: columnInfo(m.Output.Columns),
 		Grants: m.Grants, MemoryBytes: int64(m.Limits.Memory), DeadlineMs: m.Limits.DeadlinePerBatch.Milliseconds(),

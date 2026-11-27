@@ -75,6 +75,7 @@ message ListAgentsResponse {
 message RunRequest {
   // The agent: claude, codex, grok, mistral or ollama, or "default".
   string name = 1;
+  // What the agent is asked to do.
   string prompt = 2;
   // A model for this run only; empty keeps the agent's model.
   string model = 3;
@@ -92,11 +93,18 @@ message RunResponse {
 }
 
 message AskRequest {
+  // The agent: claude, codex, grok, mistral or ollama, or "default".
   string name = 1;
+  // What the agent is asked to do.
   string prompt = 2;
+  // A model for this run only; empty keeps the agent's model.
   string model = 3;
+  // Instructions added to the agent's own.
   string system = 4;
+  // The folder the agent works in, on the server's machine. Empty runs it in a new empty
+  // folder that is removed afterwards.
   string dir = 5;
+  // For a chat agent, how many rounds of tool calls it may make; 0 means 8.
   int32 max_turns = 6;
 }
 

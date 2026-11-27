@@ -78,6 +78,11 @@ a warm-up. What is left:
   and `del` (a failed stats read is dropped, so the next request tries again).
 - Tests: `TestFeedsOf` (a new commits file keeps the key; a new `advisory_versions`, `kev`
   or `epss` file changes it) and the LRU test covers `getOrAdd` and `del`.
+- Added 2026-11-27: an unchanged sync now skips the Refresh step. `syncer.Fresh`
+  (`src/syncer/syncer.go`) is true when the crawl found nothing new and the read models
+  match the lake. Before this, a scheduled sync of golang/go re-ran derive, link and parse
+  every 300 s (ahto-plays Study 0002). `TestJobs` checks that a sync with nothing new runs
+  neither derive nor parse. See RFC 0004, "Heavy MCP play fixes (2026-11-27)".
 
 ## Redis
 

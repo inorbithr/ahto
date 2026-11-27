@@ -150,7 +150,15 @@ type MCP struct {
 	StreamTimeout  time.Duration `yaml:"stream_timeout"`
 	// Tools overrides what a tool says about itself, by tool name.
 	Tools map[string]Tool `yaml:"tools"`
+	// Brief lists the tools briefly by default (see briefTool): stdio, and HTTP without
+	// ?tools=full. Unset is true: the full list of every tool is about 60 KB, a cost to
+	// every session that reads it, and describe_tools gives any tool in full. False lists
+	// them in full, and HTTP briefly with ?tools=brief.
+	Brief *bool `yaml:"brief"`
 }
+
+// brief is Brief, true when unset.
+func (m MCP) brief() bool { return m.Brief == nil || *m.Brief }
 
 // Tool overrides the listing of one MCP tool. Unset fields keep what the descriptors say.
 type Tool struct {

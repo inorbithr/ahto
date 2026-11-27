@@ -546,3 +546,43 @@ func statement(rest []byte, l lang) (string, bool) {
 	}
 	return strings.TrimSpace(string(rest)), false
 }
+
+// literalType is the type of the composite literal whose braces hold offset at of
+// masked code (strings and comments blank): the name before its opening brace, with its
+// package, or "" when the literal elides it (an element of a list or map) or at is not in
+// a literal.
+func literalType(masked []byte, at int) string {
+	depth := 0
+	for i := at - 1; i >= max(0, at-4*maxCallBytes); i-- {
+		switch masked[i] {
+		case '}', ')', ']':
+			depth++
+		case '(', '[':
+			if depth == 0 {
+				return ""
+			}
+			depth--
+		case '{':
+			if depth > 0 {
+				depth--
+				continue
+			}
+			j := i
+			for j > 0 && (masked[j-1] == ' ' || masked[j-1] == '\t') {
+				j--
+			}
+			k := j
+			for k > 0 && (ident(masked[k-1]) || masked[k-1] == '.') {
+				k--
+			}
+			return string(masked[k:j])
+		}
+	}
+	return ""
+}
+
+// tlsConfig keeps a field of a tls.Config literal, under any import name that says tls.
+func tlsConfig(c call) bool {
+	pkg, typ, ok := strings.Cut(c.name, ".")
+	return ok && typ == "Config" && strings.Contains(strings.ToLower(pkg), "tls")
+}

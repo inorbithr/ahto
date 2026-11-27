@@ -38,8 +38,10 @@ export function msText(ms: number): string {
   return r ? `${m} min ${r} s` : `${m} min`;
 }
 
-/** `agoText` within two days, the day (2026-11-23, UTC) before that. */
-export const whenText = (at: number, now = Date.now()) => (now - at < 48 * 3600_000 ? agoText(at, now) : new Date(at).toISOString().slice(0, 10));
+/** `agoText` within two days, the day (2026-11-23, UTC) before that; with `clock`, the day and the minute
+ *  (2026-11-23 20:13, UTC), for rows that share a day and would otherwise read as if in no order. */
+export const whenText = (at: number, now = Date.now(), clock = false) =>
+  now - at < 48 * 3600_000 ? agoText(at, now) : new Date(at).toISOString().slice(0, clock ? 16 : 10).replace("T", " ");
 
 /** Rows in runs of one month ("November 2026", UTC), in the order given: a list that is not strictly by
  *  date (history follows the graph, not the clock) starts a new run when the month changes, so no row

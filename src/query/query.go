@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	driver "github.com/duckdb/duckdb-go/v2"
 
@@ -232,7 +233,7 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 		return nil, err
 	}
 	e := &Engine{db: db, m: m, dir: dir, spill: own, l: l}
-	e.derived = derived(e.m)
+	e.derived = ReadModelsCurrent(e.m)
 	defer perf.Span(ctx, "engine.views")()
 	// A lake file never changes once written, so DuckDB may keep each file's footer (its
 	// row groups and their min and max) instead of reading it on every query. The setting
@@ -484,6 +485,7 @@ func scan(rows *sql.Rows, head func(cols []string) error, fn func(row []any) err
 			return nil, err
 		}
 	}
+	civil := civilColumns(rows)
 	for rows.Next() {
 		cells := make([]any, len(cols))
 		ptrs := make([]any, len(cols))
@@ -493,11 +495,39 @@ func scan(rows *sql.Rows, head func(cols []string) error, fn func(row []any) err
 		if err := rows.Scan(ptrs...); err != nil {
 			return nil, err
 		}
+		for i, layout := range civil {
+			if t, ok := cells[i].(time.Time); ok {
+				cells[i] = t.Format(layout)
+			}
+		}
 		if err := fn(cells); err != nil {
 			return nil, err
 		}
 	}
 	return cols, rows.Err()
+}
+
+// civilColumns is the layout of each DATE and TIME column of rows, by index. The driver
+// scans both as a time.Time, which a client would read as a midnight UTC timestamp
+// ("2026-11-26T00:00:00Z") or a time on 1 January of year 1; a date is "2026-11-26" and
+// a time "15:04:05.999999" (ahto-plays Study 0002, 2026-11-27).
+func civilColumns(rows *sql.Rows) map[int]string {
+	types, err := rows.ColumnTypes()
+	if err != nil {
+		return nil
+	}
+	var out map[int]string
+	for i, t := range types {
+		layout := map[string]string{"DATE": time.DateOnly, "TIME": "15:04:05.999999"}[t.DatabaseTypeName()]
+		if layout == "" {
+			continue
+		}
+		if out == nil {
+			out = map[int]string{}
+		}
+		out[i] = layout
+	}
+	return out
 }
 
 // Table is a lake table as query tables prints it, counted from the manifest.

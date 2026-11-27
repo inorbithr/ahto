@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/inorbithr/ahto/src/internal/words"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
@@ -237,7 +238,7 @@ func (gd guide) markdown() []byte {
 	p("# %s", ServerName)
 	p("")
 	p("> A gateway to %s on %s of ahto %s, a local Git data lake. "+
-		"Every call is on each surface below. There is no authentication.", count(gd.Calls, "call"), count(len(gd.Backends), "backend"), gd.Version)
+		"Every call is on each surface below. There is no authentication.", words.Count(gd.Calls, "call"), words.Count(len(gd.Backends), "backend"), gd.Version)
 	if gd.Public {
 		p("")
 		p("This gateway runs in public mode: calls that write or reach outside are refused or left out.")
@@ -311,17 +312,9 @@ func (gd guide) markdown() []byte {
 	return b.Bytes()
 }
 
-// count is "1 call" or "3 calls".
-func count(n int, noun string) string {
-	if n == 1 {
-		return "1 " + noun
-	}
-	return fmt.Sprintf("%d %ss", n, noun)
-}
-
 // Count is how many calls and backends, for the page.
 func (gd guide) Count() string {
-	return count(gd.Calls, "call") + " on " + count(len(gd.Backends), "backend")
+	return words.Count(gd.Calls, "call") + " on " + words.Count(len(gd.Backends), "backend")
 }
 
 // surfacePath is where a surface is mounted on this page, prefix included.

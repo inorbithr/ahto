@@ -74,7 +74,7 @@ func TestSecurityCommand(t *testing.T) {
 	work := gittest.Init(t)
 	gittest.Commit(t, work, "go.mod", "module x\n\ngo 1.25\n\nrequire (\n\texample.com/fetch v1.4.0\n\texample.com/safe v0.2.0 // indirect\n)\n", "deps")
 	ahto("crawl", work)
-	if out := ahto("security", "posture"); !strings.Contains(out, "grade      F") && !strings.Contains(out, "F: 1 of 1 findings are known exploited") {
+	if out := ahto("security", "posture"); !strings.Contains(out, "grade      F") && !strings.Contains(out, "F: 1 of 1 graded finding is known exploited") {
 		t.Fatalf("posture: %s", out)
 	}
 	var posture struct {

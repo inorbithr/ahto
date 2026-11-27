@@ -159,7 +159,7 @@ export function SecuritySummary({ here, now }: { here: At; now: number }) {
   return (
     <div className="@container flex flex-col gap-3">
       {posture.error && !p ? <Note>ahto could not grade this commit: {posture.error}.</Note> : null}
-      <Verdict posture={p} checks={checks} />
+      <Verdict posture={p} checks={checks} base={base} />
       <PostureKpis posture={p} graded={graded.data ?? null} checks={checks} vulnDeps={vuln.data ? int(vuln.data.total) : null} now={now} base={base} />
       <a href={base} className="text-muted-foreground hover:text-foreground inline-flex items-center gap-1 self-start text-[13px] font-medium">
         Open the Security lens for findings, dependencies, advisories and upkeep <ArrowRight className="size-3.5" aria-hidden />
