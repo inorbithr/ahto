@@ -77,10 +77,11 @@ type Service struct {
 	sessions *store
 	now      func() time.Time
 
-	mu     sync.Mutex
-	used   map[[nonceLen]byte]int64 // challenges that signed someone in, by expiry
-	counts *counters                // passkey signature counters, on this node
-	codes  [liveCodes]liveCode      // the live one-time codes, in memory only
+	mu      sync.Mutex
+	used    map[[nonceLen]byte]int64 // challenges that signed someone in, by expiry
+	counts  *counters                // passkey signature counters, on this node
+	journal *journal                 // this node's audit events
+	codes   [liveCodes]liveCode      // the live one-time codes, in memory only
 }
 
 // liveCode is a one-time code and its expiry; an empty code is a free slot.
@@ -113,6 +114,10 @@ func New(dir string, log *p2p.LogV2, lease Lease) (*Service, error) {
 		_ = root.Close()
 		return nil, err
 	}
+	if s.journal, err = openJournal(root); err != nil {
+		_ = errors.Join(s.counts.close(), root.Close())
+		return nil, err
+	}
 	s.root = root
 	return s, nil
 }
@@ -122,7 +127,7 @@ func (s *Service) Close() error {
 	if s.root == nil {
 		return nil
 	}
-	return errors.Join(s.counts.close(), s.root.Close())
+	return errors.Join(s.journal.close(s.now()), s.counts.close(), s.root.Close())
 }
 
 // on reports whether identity runs here.
@@ -227,14 +232,15 @@ var errOff = status.Error(codes.FailedPrecondition, "identity is off on this nod
 // over a challenge. With a session present it is a reauth that keeps the session: by that
 // session's own person, and for a stale one by the session's own credential, which never
 // moves the session's absolute end.
-func (s *Service) VerifySignIn(ctx context.Context, req *identityv1.VerifySignInRequest) (*identityv1.VerifySignInResponse, error) {
+func (s *Service) VerifySignIn(ctx context.Context, req *identityv1.VerifySignInRequest) (resp *identityv1.VerifySignInResponse, err error) {
 	if !s.on() {
 		return nil, errOff
 	}
 	now := s.now()
+	action := "session.sign_in"
 	var g p2p.Grant
 	var key []byte
-	var err error
+	defer func() { s.noteSignIn(action, req, g.Person, key, resp, err) }()
 	switch p := req.GetProof().(type) {
 	case *identityv1.VerifySignInRequest_Key:
 		g, key, err = s.verify(ctx, req.GetNonce(), p.Key, now)
@@ -263,6 +269,7 @@ func (s *Service) VerifySignIn(ctx context.Context, req *identityv1.VerifySignIn
 			return nil, err
 		}
 	} else {
+		action = "session.reauth"
 		s.sessions.touch(cur, now, 0)
 		cur.proved.Store(now.Unix())
 	}

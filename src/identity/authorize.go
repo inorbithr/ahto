@@ -1,6 +1,8 @@
 package identity
 
 import (
+	"encoding/hex"
+
 	"github.com/0x19/ahto/src/p2p"
 	identityv1 "github.com/0x19/ahto/src/pb/ahto/identity/v1"
 	"github.com/0x19/ahto/src/protocol"
@@ -49,7 +51,7 @@ func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	own := m.Parent().FullName() == service
 	if own && open(m.Name()) {
 		if (c == nil || !c.Loopback) && local(m.Name(), req) {
-			return "", errLocal
+			return "", s.refused(m, "", nil, errLocal)
 		}
 		return "", nil
 	}
@@ -95,13 +97,13 @@ func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	case roles&RoleAdmin != 0:
 		return g.Person, nil
 	case roles&RoleMember == 0, own && adminRead(m.Name()):
-		return "", errDenied
+		return "", s.refused(m, g.Person, cur.cred, errDenied)
 	case own && !s.yours(g.Person, m.Name(), req):
-		return "", errDenied
+		return "", s.refused(m, g.Person, cur.cred, errDenied)
 	case protocol.ReadOnly(rpc) || (own && (m.Name() == "RevokeSession" || m.Name() == "AddCredential")):
 		return g.Person, nil
 	}
-	return "", errDenied
+	return "", s.refused(m, g.Person, cur.cred, errDenied)
 }
 
 // adminRead is the fixed list of identity reads only an admin may call: they show other
@@ -162,4 +164,10 @@ func field(req proto.Message, name protoreflect.Name) string {
 		return ""
 	}
 	return m.Get(fd).String()
+}
+
+// refused journals a call this node refused by rights and answers err.
+func (s *Service) refused(m protoreflect.MethodDescriptor, person string, cred []byte, err error) error {
+	s.note("call.denied", person, hex.EncodeToString(cred), string(m.FullName()), err)
+	return err
 }

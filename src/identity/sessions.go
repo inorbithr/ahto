@@ -2,6 +2,7 @@ package identity
 
 import (
 	"context"
+	"encoding/hex"
 
 	"github.com/0x19/ahto/src/internal/paging"
 	identityv1 "github.com/0x19/ahto/src/pb/ahto/identity/v1"
@@ -60,7 +61,8 @@ func (s *Service) ListSessions(ctx context.Context, req *identityv1.ListSessions
 
 // RevokeSession ends a session by its id. The gateway lets a member end only its own.
 func (s *Service) RevokeSession(ctx context.Context, req *identityv1.RevokeSessionRequest) (*identityv1.RevokeSessionResponse, error) {
-	if _, err := s.signedIn(ctx); err != nil {
+	cur, err := s.signedIn(ctx)
+	if err != nil {
 		return nil, err
 	}
 	id, ok := parseID(req.GetId())
@@ -70,9 +72,13 @@ func (s *Service) RevokeSession(ctx context.Context, req *identityv1.RevokeSessi
 	ended, err := s.sessions.end(id)
 	switch {
 	case err != nil:
-		return nil, status.Error(codes.Internal, "the sessions were not stored")
+		err = status.Error(codes.Internal, "the sessions were not stored")
 	case !ended:
-		return nil, status.Error(codes.NotFound, "no such session")
+		err = status.Error(codes.NotFound, "no such session")
+	}
+	s.note("session.revoke", cur.person, hex.EncodeToString(cur.cred), hex.EncodeToString(id[:]), err)
+	if err != nil {
+		return nil, err
 	}
 	return &identityv1.RevokeSessionResponse{}, nil
 }
@@ -84,8 +90,11 @@ func (s *Service) SignOut(ctx context.Context, _ *identityv1.SignOutRequest) (*i
 		return nil, err
 	}
 	if _, err := s.sessions.end(cur.id); err != nil {
-		return nil, status.Error(codes.Internal, "the sessions were not stored")
+		err = status.Error(codes.Internal, "the sessions were not stored")
+		s.note("session.sign_out", cur.person, hex.EncodeToString(cur.cred), hex.EncodeToString(cur.id[:]), err)
+		return nil, err
 	}
+	s.note("session.sign_out", cur.person, hex.EncodeToString(cur.cred), hex.EncodeToString(cur.id[:]), nil)
 	_ = grpc.SetHeader(ctx, metadata.Pairs(protocol.MDSetSession, ""))
 	return &identityv1.SignOutResponse{}, nil
 }

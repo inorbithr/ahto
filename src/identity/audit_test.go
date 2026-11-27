@@ -44,8 +44,18 @@ func TestAuditEvents(t *testing.T) {
 	}
 	evs := all.GetEvents()
 	head := f.lastEntry(t)
-	if n := len(f.log.Since(0)); len(evs) != n || all.GetTotalSize() != int64(n) || all.GetNextPageToken() != "" {
-		t.Fatalf("%d events of %d entries, total %d", len(evs), n, all.GetTotalSize())
+	// Every entry, and this node's one event: the admin's sign-in.
+	var node []*identityv1.AuditEvent
+	for _, ev := range evs {
+		if ev.GetScope() == identityv1.AuditEvent_SCOPE_NODE {
+			node = append(node, ev)
+		}
+	}
+	if n := len(f.log.Since(0)) + 1; len(evs) != n || all.GetTotalSize() != int64(n) || all.GetNextPageToken() != "" {
+		t.Fatalf("%d events of %d entries and one sign-in, total %d", len(evs), n-1, all.GetTotalSize())
+	}
+	if len(node) != 1 || node[0].GetAction() != "session.sign_in" || node[0].GetActorPersonId() != "p1" || node[0].GetOutcome() != identityv1.AuditEvent_OUTCOME_OK {
+		t.Fatalf("node events %v", node)
 	}
 	last := evs[0]
 	if last.GetSeq() != head.Index || last.GetAction() != "invite.revoke" || last.GetTarget() != id || last.GetReason() != "sent to the wrong team" ||
@@ -69,7 +79,7 @@ func TestAuditEvents(t *testing.T) {
 		want int
 	}{
 		{"action", &identityv1.ListAuditEventsRequest{Action: "invite.create"}, 1},
-		{"person", &identityv1.ListAuditEventsRequest{PersonId: "p1"}, 3},
+		{"person", &identityv1.ListAuditEventsRequest{PersonId: "p1"}, 4},
 		{"future", &identityv1.ListAuditEventsRequest{Since: timestamppb.New(f.clock.Add(time.Hour))}, 0},
 		{"past", &identityv1.ListAuditEventsRequest{Until: timestamppb.New(time.Unix(1, 0))}, 0},
 	} {

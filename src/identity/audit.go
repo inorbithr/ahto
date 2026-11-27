@@ -10,6 +10,8 @@ import (
 	"github.com/0x19/ahto/src/p2p"
 	identityv1 "github.com/0x19/ahto/src/pb/ahto/identity/v1"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -24,10 +26,13 @@ func (s *Service) ListAuditEvents(ctx context.Context, req *identityv1.ListAudit
 		return nil, err
 	}
 	since, until := span(req.GetSince(), req.GetUntil())
-	all := s.audit(func(ev *identityv1.AuditEvent) bool {
+	all, err := s.audit(func(ev *identityv1.AuditEvent) bool {
 		return (req.GetAction() == "" || ev.GetAction() == req.GetAction()) &&
 			(req.GetPersonId() == "" || ev.GetActorPersonId() == req.GetPersonId()) && in(ev, since, until)
 	})
+	if err != nil {
+		return nil, err
+	}
 	for i, j := 0, len(all)-1; i < j; i, j = i+1, j-1 {
 		all[i], all[j] = all[j], all[i]
 	}
@@ -43,7 +48,11 @@ func (s *Service) ExportAuditEvents(req *identityv1.ExportAuditEventsRequest, st
 		return err
 	}
 	since, until := span(req.GetSince(), req.GetUntil())
-	for _, ev := range s.audit(func(ev *identityv1.AuditEvent) bool { return in(ev, since, until) }) {
+	all, err := s.audit(func(ev *identityv1.AuditEvent) bool { return in(ev, since, until) })
+	if err != nil {
+		return err
+	}
+	for _, ev := range all {
 		if err := stream.Send(&identityv1.ExportAuditEventsResponse{Event: ev}); err != nil {
 			return err
 		}
@@ -69,11 +78,38 @@ func in(ev *identityv1.AuditEvent, since, until int64) bool {
 	return t >= since && (until == 0 || t < until)
 }
 
-// audit is the log's entries as audit events, oldest first, the ones keep takes: who,
+// audit is the network's events and this node's, oldest first, the ones keep takes. The
+// two are merged by time, each in its own order, a network event first on a tie.
+func (s *Service) audit(keep func(*identityv1.AuditEvent) bool) ([]*identityv1.AuditEvent, error) {
+	node, err := s.journal.events(keep)
+	if err != nil {
+		return nil, status.Error(codes.Internal, "the audit journal could not be read")
+	}
+	return merge(s.network(keep), node), nil
+}
+
+// merge is a and b, each oldest first, as one list oldest first. On a tie b's comes first:
+// a node's sign-in or refusal comes before the network change it let through.
+func merge(a, b []*identityv1.AuditEvent) []*identityv1.AuditEvent {
+	if len(b) == 0 {
+		return a
+	}
+	out := make([]*identityv1.AuditEvent, 0, len(a)+len(b))
+	for len(a) > 0 && len(b) > 0 {
+		if !a[0].GetTime().AsTime().Before(b[0].GetTime().AsTime()) {
+			out, b = append(out, b[0]), b[1:]
+		} else {
+			out, a = append(out, a[0]), a[1:]
+		}
+	}
+	return append(append(out, a...), b...)
+}
+
+// network is the log's entries as audit events, oldest first, the ones keep takes: who,
 // what, when and the outcome, and the reason the actor gave. Never a name, a token or
 // other content; an invite is named by its token's hash, as ListInvites names it. An
 // admin call reads the whole log; nothing on a request path does.
-func (s *Service) audit(keep func(*identityv1.AuditEvent) bool) []*identityv1.AuditEvent {
+func (s *Service) network(keep func(*identityv1.AuditEvent) bool) []*identityv1.AuditEvent {
 	people := map[string]string{} // credential key to person id
 	var out []*identityv1.AuditEvent
 	for _, raw := range s.log.Since(0) {
