@@ -111,6 +111,43 @@ passed `-count=1` and `-shuffle=on`, which turn Go's test cache off.
   on the next build.
 - `ci/cache-delta.sh` was tested with macOS and GNU tools.
 
+## Runner disk (2026-11-27)
+
+**Asked:** why does every `check` job fail since 22:24Z, and how can it be made lighter?
+
+**Found:**
+- From 22:24Z every `check` run failed: main at 54b60fc, PR #35 twice, #44 and the
+  Dependabot branches. Each died in `ahto-check run`, and the runner could not write its
+  own log: `System.IO.IOException: No space left on device` in the runner's `_diag`
+  folder, so GitHub kept no step log. The last pass was 22:05Z, on #39's branch.
+- None of the workflow, the image or the cache caused it. `ci.yml` had not changed. The
+  image was the 19:36Z build and the earlier passes ran on it. The restored Go delta was
+  52 to 91 MB.
+- The disk was simply full:
+  - The image is 9.43 GB unpacked (above). Its build of 19:36Z printed a Go build cache of
+    5.1 GB, modules of 2.2 GB, mise tools of 465 MB and a lint cache of 55 MB.
+  - On top of that, #37 to #39 changed most Go packages, so the run rebuilt them. Three
+    race test sets (test, test:plain, test:noir), vet and lint ran at once.
+  - The race test binaries of one tag set measured 1.8 GB on the Mac (41 packages,
+    largest `cli` 204 MB, `entrypoint` 180 MB, `src/source` 165 MB). Go deletes each test
+    binary after its run, so the peak is the binaries in flight plus the new cache
+    entries.
+- Of the 2.2 GB of modules, libduckdb for five platforms is about 1.1 GB, extracted plus
+  zips. A linux job needs only linux-amd64.
+
+**Decided:**
+- The job makes room instead of trimming the checks. The runner's preinstalled Android
+  SDK, .NET, GHC and tool cache serve no check, so `ci.yml` mounts them into the container
+  and its first step deletes them in the background. Then the checks start at once. The
+  job's last step prints `df` for `/__w` even when a gate fails, to show how close a run
+  comes to the end of the disk.
+- The other platforms' libduckdb stays in the image. `go mod tidy -diff` (tidy:check)
+  reads every platform's imports, so deleting those modules would make it download them
+  again. It would save about 0.9 GB, much less than the runner's own SDKs.
+- `-ldflags=-s -w` on the tests was measured too: 165 MB to 130 MB for `src/source`. It is
+  not taken, because it changes the test build keys and the cache in the image for a small
+  gain.
+
 ## Not built yet
 
 - Splitting `src/source`'s tests. They are 4 to 5 of the 5 minutes of a Go change and the
