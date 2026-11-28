@@ -129,3 +129,39 @@ compromise us.
 - Greps over `atlas/`, `README.md` and `docs/` for emails, home paths, the owner's name,
   `root@`, provider and CDN names, IP addresses and em dashes: only the allowed hits above.
 - A whole-word grep of study 0003 for the private app's name: none.
+
+## Third pass (2026-11-28): the README after the repository went public
+
+### Asked
+
+The owner: the README's "ahto is Git analytics" undersells it ("it's not just git
+analytics"), and "Status: a private preview of the CLI" is no longer true now that the
+repository is public. Small, precise tweaks.
+
+### Found
+
+- `git grep` on main (f518afe): "Git analytics" in README.md line 11 and IO.md line 5;
+  "private preview" only in README.md line 27. docs/ has neither.
+- "What you get" already lists four things beyond history: parsed code, risk from
+  advisories, one port for people and agents, and the web app.
+- Still true: there is no packaged release ("Quick start" says so), so commands, tables and
+  settings can still change.
+
+### Decided
+
+- Call ahto "a code intelligence engine" and name in the intro what "What you get" lists:
+  history as SQL tables, parsed code, advisories matched to its packages, and one local port.
+- Keep the status line but make it true: open source, in active development, no release
+  yet.
+- Leave the private blocks as they are: the rule that the live demo and the site never name
+  the repository still holds, and `docs:public` checks it.
+
+### Built
+
+- README.md: the intro (four sentences) and the status line.
+- IO.md: the same name in its first line.
+
+### Proof
+
+- `scripts/docs-public.sh` passes on the edited README.md, and nothing else under README.md
+  or docs/ says "Git analytics" or "private preview".
