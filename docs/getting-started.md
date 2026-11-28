@@ -5,16 +5,21 @@ it a question in SQL and open the web app.
 
 ## Install
 
+One line installs the newest release; see `scripts/get.sh --help` for the options:
+
+```sh
+curl -fsSL https://ahto.dev/install.sh | sh
+```
+
 <!-- private:start -->
-From the first release on, one line installs it; see `scripts/get.sh --help` for the
-options:
+`ahto.dev/install.sh` redirects to the newest release's `get.sh`, so this line does the same:
 
 ```sh
 curl -fsSL https://github.com/inorbithr/ahto/releases/latest/download/get.sh | sh
 ```
 <!-- private:end -->
 
-There is no packaged release yet, so for now build it from a checkout of the source:
+To build it from source instead, use a checkout:
 
 <!-- private:start -->
 ```sh

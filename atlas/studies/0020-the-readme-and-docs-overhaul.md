@@ -319,3 +319,38 @@ then nothing while the 137 MB binary downloaded. They asked for a progress bar "
   on main.
 - Its dry run shows the header (machine, release v0.1.1, from, into), the `==>` steps and
   "Dry run done.", pinned to `download/v0.1.1/`.
+
+## Seventh pass (2026-11-28): the short install line
+
+### Asked
+
+Once `ahto.dev/install.sh` is live, make `curl -fsSL https://ahto.dev/install.sh | sh` the
+Quick start install line, keep the long `releases/latest/download/get.sh` URL as the
+alternative, and remove the leftover "no release yet" text now that v0.1.1 is out.
+
+### Found (main cc409f0, 2026-11-28)
+
+- ahto-site PR #16 (2f96bd2) went live at 12:50:56Z: `https://ahto.dev/install.sh` answers
+  302 to `https://github.com/inorbithr/ahto/releases/latest/download/get.sh`, which answers
+  200 when followed. The site's Caddy file now has that `redir` and `script-src 'self'`.
+- `README.md` and `docs/getting-started.md` both still said "no release yet" and "From the
+  first release on", and both kept the install line in a private block, because the long URL
+  names the repository and `scripts/docs-public.sh` refuses that outside a private block.
+
+### Decided
+
+- The short line names no repository, so it is public: the docs in the web app show it too.
+  The long URL stays as the alternative inside the private block.
+- Building from source stays, as the other way in, without "for now".
+
+### Built
+
+- `README.md`: the status line drops "no release yet"; Quick start leads with the short line,
+  then the long one as the alternative, then "To build ahto from source instead".
+- `docs/getting-started.md`, Install: the same order and wording.
+
+### Proof (2026-11-28)
+
+- `scripts/docs-public.sh` passes on both files.
+- `git grep -iE 'no release|release yet|first release|no packaged'` over `README.md` and
+  `docs/` finds nothing.
