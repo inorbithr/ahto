@@ -430,6 +430,7 @@ g. **Audit export.** Tests: events page per ADR 0004; export streams a range in 
 
 h. **Hardware keys.** Tests: a P-256 key from the Secure Enclave signs entries; the AAGUID
    policy refuses an unlisted authenticator and a synced passkey when set.
+   Built, see below.
 
 ## Built: chunk a (2026-11-26)
 
@@ -1931,7 +1932,7 @@ Commits (each test failed on its base with the text given, and passes after):
       becomes the log's tagged key.
     - `attestation` (`:159`) reads `fmt`, `attStmt` and `authData` (§6.5 Attestation). For
       "none" it requires an empty statement. For any other format it ignores the statement
-      and keeps the AAGUID (§6.5.2 Attestation Statement Formats; trust is chunk h).
+      and keeps the AAGUID (§6.5.2 Attestation Statement Formats; trust is open, see chunk h).
     - `signed` (`:231`) checks the assertion over authData || SHA-256(clientDataJSON). It
       takes ES256 as DER (`ecdsa.VerifyASN1`) and EdDSA as raw.
     - `Service.assert` (`:259`) runs the sign-in. It looks up the id
@@ -2059,7 +2060,8 @@ mode flag for two callers.
   moves it.**~~ Fixed in d6: an append-only log of fixed records.
 - **`tokenBinding` in the client data is ignored.** No browser sends it, and §5.8.1
   keeps the member reserved only, expecting no use in Level 3.
-- **Attestation trust and an AAGUID policy** are chunk h.
+- ~~**An AAGUID policy**~~ built in chunk h. **Attestation trust** is still open: see
+  chunk h, Left open.
 - ~~**`ListCredentials` is not served.**~~ Fixed in d6.
 - **`assert` moves the counter before `VerifySignIn` checks the person and the tap.** A
   sign-in refused there still uses up its count, which is harmless because a count only
@@ -2313,6 +2315,76 @@ commits on `raft-g`, each with its test. The numbers and profiles are in
 - **`find` still walks the log** on the admin calls that use it, O(n). It is not on the
   audit path.
 - **A member's own activity view** is a filtered read and comes later.
+
+## Built: chunk h (2026-11-28)
+
+Hardware keys and an authenticators policy: a key the process never holds signs log
+entries, and a network can say which authenticators its passkeys come from and refuse
+synced ones. It is in four commits on `raft-h`, each with its test. What was found and
+why attestation is not verified is in
+[study 0025](../studies/0025-hardware-keys-and-the-authenticators-policy.md).
+
+- **Entries signed through `crypto.Signer` alone** (9370c06). `seal` no longer looks at
+  the private key's type. An ed25519 signer signs the digest as the message; a P-256
+  signer returns ASN.1 DER, which becomes the entry's r‖s with the low s. A key in the
+  Secure Enclave, a TPM or a PKCS #11 token, which only offers `Public` and `Sign`, now
+  signs as a key in memory does.
+  - `TestV2HardwareSigner` signs entries with a key that has only `Public` and `Sign`, once
+    returning low s and once its high-s twin. Every entry carries low s, and a replica
+    takes them all. A signer that returns an empty DER seals nothing.
+- **An authenticators entry** (143f09c). Kind 23, `KindAuthenticators`. F0 is up to
+  `p2p.MaxAuthenticators` (64) AAGUIDs of 16 bytes, empty for any; `Arg` is
+  `p2p.RefuseSynced` or 0. The last one wins.
+  - The snapshot refuses a passkey entry from an unlisted AAGUID, or one backed up (BS)
+    while `RefuseSynced` is set. A device key binds either way.
+  - `Snapshot.Authenticators` reads the policy; `Snapshot.AdmitPasskey(aaguid, flags)`
+    checks one passkey against it, 0 allocations.
+  - `TestAuthenticators` checks the bind rule for listed, unlisted, synced and device keys,
+    an empty list allowing any, a malformed entry refused, and `AdmitPasskey` at 0
+    allocations.
+- **Sign-in and registration check it** (2ba8823). `AddCredential` for a passkey and every
+  passkey sign-in ask `AdmitPasskey` with the BE and BS bits of that ceremony's
+  authenticator data, because the policy can change after a passkey bound and a passkey
+  can sync after it bound. A refusal is `PERMISSION_DENIED` and does not move the
+  counter.
+  - `TestPasskeyAuthenticators`: an unlisted passkey is refused at sign-in and at
+    registration; a listed one signs in; the same one is refused once it reports BS; an
+    empty list lets every one back, and its sign-in then shows the refused count did not
+    stick.
+- **The network policy reads and sets it** (f3f057b). `NetworkPolicy.authenticators`
+  (field 8) holds `aaguids` as UUID strings and `refuse_synced`.
+  - `SetNetworkPolicy` writes an authenticators entry only when they change; the same list
+    in another case writes nothing. A request that sets only the profile keeps them.
+  - A list over 64 or a string that is not a UUID is `INVALID_ARGUMENT`.
+  - A policy that would refuse the caller's own passkey is `FAILED_PRECONDITION`, so an
+    admin cannot lock themselves out by a typo. An admin signed in with a device key is
+    not bound by it.
+  - The change is audited as `policy.authenticators`.
+  - `TestNetworkPolicyAuthenticators` covers each of these.
+- **Attestation is not verified** (webauthn.go doc comment). Only the `none` format is
+  checked (an empty statement). For `packed`, `tpm` and the others the AAGUID is the one
+  the authenticator states. Verifying a `packed` signature without trust anchors proves
+  only that the authenticator holds the key it reports, not who made it, so it is left
+  out rather than shown as a guarantee. The policy is therefore an allow-list against
+  mistakes and ordinary authenticators, not against a modified one. Study 0025 has the
+  spec sections and the reasoning.
+- Gates on the chunk h docs commit, run one after another: `mise run fmt:check`, `vet`,
+  `lint`, `secrets` and `test`, then `keel-check`.
+
+**Left open:**
+- **Attestation trust.** Admin-supplied trust anchors (a vendor's root, or roots taken
+  from the FIDO Metadata Service) would let `packed` and `tpm` statements be verified, so
+  an AAGUID is proved by a certificate chain. Enterprise attestation (WebAuthn L3
+  `enterprise` conveyance) would let a network tie a passkey to a device it issued.
+- **The BS flag is the authenticator's own word**, like the AAGUID, until attestation is
+  verified.
+- **A policy change does not revoke passkeys that bound before it**; sign-in refuses them,
+  and an admin revokes them as any credential.
+- **The node does not load its own key from the Secure Enclave or a TPM yet.** The log
+  takes any `crypto.Signer`, so what is left is a loader: CryptoKit on macOS needs cgo,
+  a TPM needs a TPM 2.0 library. Both are a dependency decision of their own.
+- **No screen for the policy yet**; the console's identity pages are ahto-ui's.
+- **ML-DSA signatures** still wait; the key-type tag leaves room for them.
 
 ## Risks
 

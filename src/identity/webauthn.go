@@ -23,7 +23,8 @@ import (
 // Passkeys are WebAuthn Level 3 (https://www.w3.org/TR/webauthn-3/), verified here with
 // no WebAuthn library: the client data, the authenticator data, an ES256 or EdDSA key and
 // the attestation object's fmt and authData. Attestation statements other than "none"
-// are not verified; the AAGUID is kept for a later policy (RFC 0014, chunk h).
+// are not verified, so the AAGUID the network's authenticators policy checks is the one
+// the authenticator states, not one a certificate proves (RFC 0014, chunk h).
 
 const (
 	// maxWebAuthn caps each WebAuthn input, in bytes, before it is parsed.
