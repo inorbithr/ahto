@@ -23,11 +23,13 @@ import (
 // (atlas/rfc/0009), the same data and filters as the SecurityService.
 func SecurityCommand() *ucli.Command {
 	return &ucli.Command{
-		Name:  "security",
-		Usage: "vulnerability advisories (OSV, CISA KEV, FIRST EPSS) kept in the lake",
+		Name:        "security",
+		Usage:       "check repositories against vulnerability advisories",
+		Description: "The OSV, CISA KEV and FIRST EPSS feeds are kept in the lake.",
+		Category:    "Query",
 		Commands: []*ucli.Command{
 			{
-				Name: "sync", Usage: "download the feeds and replace the advisory tables in one lake run",
+				Name: "sync", Usage: "download the feeds and replace the advisory tables",
 				ArgsUsage: "[feed...]",
 				Description: "With no feed, the defaults; \"all\" for every feed. An OSV feed may be named by its ecosystem (Go). " +
 					"Known feeds: " + strings.Join(advisory.Names(), ", "),
@@ -50,19 +52,19 @@ func SecurityCommand() *ucli.Command {
 				Action: securitySearch,
 			},
 			{
-				Name: "show", Usage: "one advisory by its id or an alias, with ranges, references, KEV and the lake commits it names",
+				Name: "show", Usage: "show one advisory by its id or an alias", Description: "With its ranges, references, KEV entry and the lake commits it names.",
 				ArgsUsage: "<id>", Flags: []ucli.Flag{outputFlag()}, Action: securityShow,
 			},
 			{
-				Name: "sources", Usage: "the feeds of the last sync and how each went",
+				Name: "sources", Usage: "show the feeds of the last sync and how each went",
 				Flags: []ucli.Flag{outputFlag()}, Action: securitySources,
 			},
 			{
-				Name: "posture", Usage: "a repository's safety level at a commit: grade, findings by severity, packages, manifests",
+				Name: "posture", Usage: "grade a repository's safety at a commit", Description: "The grade, the findings by severity, the packages and the manifests.",
 				Flags: []ucli.Flag{repoFlag(), atFlag(), outputFlag()}, Action: securityPosture,
 			},
 			{
-				Name: "deps", Usage: "the packages a repository's manifests and lockfiles pin at a commit", ArgsUsage: "[words]",
+				Name: "deps", Usage: "list the packages a repository pins at a commit", Description: "From its manifests and lockfiles.", ArgsUsage: "[words]",
 				Flags: []ucli.Flag{repoFlag(), atFlag(), outputFlag(),
 					&ucli.BoolFlag{Name: "direct", Usage: "only packages a manifest names itself"},
 					&ucli.BoolFlag{Name: "vulnerable", Usage: "only packages with a finding"},
@@ -70,8 +72,7 @@ func SecurityCommand() *ucli.Command {
 				Action: securityDeps,
 			},
 			{
-				Name: "findings", Usage: "what puts a repository at risk at a commit, riskiest first: advisories by its packages and commits, " +
-					"secrets, dangerous calls and sensitive files in its code", ArgsUsage: "[words]",
+				Name: "findings", Usage: "list what puts a repository at risk at a commit", Description: "Riskiest first: advisories by its packages and commits, secrets, dangerous calls and sensitive files in its code.", ArgsUsage: "[words]",
 				Flags: []ucli.Flag{repoFlag(), atFlag(), outputFlag(),
 					&ucli.StringFlag{Name: "severity", Usage: "this severity and above: " + strings.Join(query.Severities, ", ")},
 					&ucli.BoolFlag{Name: "kev", Usage: "only CVEs in CISA's Known Exploited Vulnerabilities catalog"},

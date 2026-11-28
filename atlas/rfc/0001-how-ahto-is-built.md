@@ -245,6 +245,7 @@ a secret source, hot reload, any real service.
 - 2026-11-23: YAML files, generic `Load[T]`, directory layers and service extension; built.
 - 2026-11-23: `mise.toml` with pinned tools and tasks; command moved to `entrypoint/`; built.
 - 2026-11-23: README rewritten for users (see below).
+- 2026-11-28: help text rewritten: grouped commands, a root description, wrapping (see below).
 
 ## README for users (2026-11-23)
 
@@ -290,3 +291,64 @@ repository passes its cache quota, so the entries per commit do not pile up.
 Proof: `actionlint` passes on the workflow. Whether it worked shows on the run after the
 first one with the new key: the restore step names the previous commit's entry, and the
 build and test steps take minutes, not about 14.
+
+## Help text that reads well (2026-11-28)
+
+Asked (owner, 2026-11-28): "the cli help text description is horrible we need to fix
+description for cli".
+
+Found, on commit 43698f9 with urfave/cli v3.14.0:
+
+- The root help called ahto "the ahto command line" and had no description, so it never
+  said what ahto does.
+- It listed 20 commands with no groups.
+- Usage lines carried whole paragraphs. 11 of the 42 lines of `ahto --help` were over 100
+  columns, the longest 287, and `ahto crawl --help` was the same.
+- Two lines cited design documents by their `atlas/` path, which means nothing to a user.
+- `--profile` and `--pprof-listen` named their environment variable in the text and again in
+  urfave's `[$AHTO_...]` suffix.
+- The cause of the long lines: urfave's default `wrap` uses a line length of 10000, so it
+  never wraps. Its slice flags also add a `[ --config string, -c string ]` repeat hint, and
+  that hint widens the whole flag column.
+
+Decided:
+
+- The root gets a one-line Usage ("a code intelligence engine that runs on your machine")
+  and a Description of what ahto does, three commands to start with, and where to read more.
+- Every command keeps a short Usage. The detail moves into its Description.
+- Commands sit in five categories: Lake (crawl, login, repo, storage, parse), Query (query,
+  files, history, inspect, security, function), Serve (serve, mcp-tools, migrate, p2p),
+  Setup (doctor, version, config) and Tools (cas, check).
+- Help wraps at the terminal width, capped at 100 columns, and is 100 when stdout is not a
+  terminal. Flag usage wraps under its own column.
+- urfave's `--help`, its command layout and its GLOBAL OPTIONS on subcommands stay as they
+  are. Only the text and the wrapping change.
+
+Built, in `cli/cli.go` `wrapHelp`:
+
+- `ucli.HelpPrinter` renders through `HelpPrinterCustom` with a `wrap` that wraps prose but
+  leaves alone lines with a tab and indented example lines.
+- `wrapFlags` then wraps any rendered flag line still over the width, under its usage column.
+- `ucli.FlagStringer` drops the slice-flag repeat hint, since each of those flags already
+  says "repeat" in its usage.
+- The width comes from `golang.org/x/term`, which was already a dependency.
+
+The texts changed in `cli/*.go`. `docs/commands.md` now uses the same five groups and adds
+`function new`, `function test`, `check` and `cas`.
+
+Proof:
+
+- `ahto --help` is now 71 lines, the longest 100, and none cites `atlas/`. `ahto crawl --help`
+  is 55 lines, the longest 100.
+- `TestHelp` (`cli/help_test.go`) renders the help of every command and subcommand. It fails
+  on any of these:
+  - a line over 100 columns;
+  - an `atlas/` path;
+  - an environment variable named twice;
+  - a top-level command with no category;
+  - a root help that lacks the description or a group.
+- `TestWrapFlags` covers the flag wrapping, and checks that an example line is never wrapped.
+- `go test -tags=duckdb_arrow ./cli/...` passes on go1.27.4, 2026-11-28.
+
+Not changed: `ahto check --help` is the standalone checker's own text (RFC 0015). It
+already fits, but in development it prints the config debug line before the help.

@@ -9,12 +9,15 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
+	"golang.org/x/term"
 
 	"github.com/inorbithr/ahto/src/config"
 	"github.com/inorbithr/ahto/src/logger"
@@ -32,13 +35,15 @@ func Run(ctx context.Context, args []string, version string) error {
 // New returns the root command.
 func New(version string) *ucli.Command {
 	o := Options{EnvPrefix: EnvPrefix}
+	wrapHelp()
 	return &ucli.Command{
-		Name:    "ahto",
-		Usage:   "the ahto command line",
-		Version: version,
-		Flags:   Flags(o),
-		Before:  Before[Settings](o),
-		After:   After,
+		Name:        "ahto",
+		Usage:       "a code intelligence engine that runs on your machine",
+		Description: description,
+		Version:     version,
+		Flags:       Flags(o),
+		Before:      Before[Settings](o),
+		After:       After,
 		Commands: []*ucli.Command{
 			CrawlCommand(), LoginCommand(), DoctorCommand(), VersionCommand(),
 			ConfigCommand[Settings](), ServeCommand(), MCPToolsCommand(), MigrateCommand(),
@@ -46,6 +51,113 @@ func New(version string) *ucli.Command {
 			InspectCommand(), ParseCommand(), P2PCommand(), SecurityCommand(), FunctionCommand(), CasCommand(), CheckCommand(),
 		},
 	}
+}
+
+// description is the root command's help text. Explicit newlines keep their
+// indent in urfave/cli's wrap.
+const description = `ahto copies a repository's whole history to your disk as tables you can
+query with SQL, parses the code into symbols, imports and calls, and matches
+its packages against security advisories. One local port serves all of it to
+you, your programs and your coding agents.
+
+Start here:
+  ahto crawl https://github.com/golang/example
+  ahto query sql "select author_name, count(*) from commits group by 1 order by 2 desc limit 10"
+  ahto serve
+
+Run ahto <command> --help for a command's options. More at https://ahto.dev.`
+
+var wrapOnce sync.Once
+
+// wrapHelp makes help text wrap at the terminal's width, at most 100 columns
+// (100 when stdout is not a terminal). Flags are aligned in a column first and
+// wrapped after, each under its own usage column. A repeatable flag drops
+// urfave/cli's "[ --name ]" hint, which widens the column for every flag; its
+// usage says "repeat".
+func wrapHelp() {
+	wrapOnce.Do(func() {
+		flagString := ucli.FlagStringer
+		ucli.FlagStringer = func(f ucli.Flag) string {
+			name, usage, ok := strings.Cut(flagString(f), "\t")
+			if i := strings.Index(name, " [ -"); ok && i > 0 {
+				name = name[:i]
+			}
+			if !ok {
+				return name
+			}
+			return name + "\t" + usage
+		}
+		ucli.HelpPrinter = func(w io.Writer, templ string, data any) {
+			width := helpWidth()
+			var b strings.Builder
+			ucli.HelpPrinterCustom(&b, templ, data, map[string]any{
+				"wrap": func(s string, offset int) string { return wrapText(s, offset, offset, width) },
+			})
+			_, _ = io.WriteString(w, wrapFlags(b.String(), width))
+		}
+	})
+}
+
+// wrapText breaks each line of s at spaces so it fits in width columns, the
+// first line starting at column first and the others indented by offset. An
+// indented line (an example command) is left whole, as is a flag line, which
+// still has its tab.
+func wrapText(s string, first, offset, width int) string {
+	pad := strings.Repeat(" ", offset)
+	lines := strings.Split(s, "\n")
+	for i, line := range lines {
+		if strings.Contains(line, "\t") || strings.HasPrefix(line, " ") {
+			continue
+		}
+		var b strings.Builder
+		col, n := first, 0
+		for _, word := range strings.Fields(line) {
+			switch {
+			case n > 0 && col+1+len(word) > width:
+				b.WriteString("\n" + pad)
+				col = offset
+			case n > 0:
+				b.WriteByte(' ')
+				col++
+			}
+			b.WriteString(word)
+			col += len(word)
+			n++
+		}
+		lines[i] = b.String()
+	}
+	return strings.Join(lines, "\n"+pad)
+}
+
+// wrapFlags wraps each rendered flag line ("   --name type   usage") wider than
+// width, its usage under its usage column. A flag whose column leaves less than
+// 30 columns is left as it is.
+func wrapFlags(out string, width int) string {
+	lines := strings.Split(out, "\n")
+	for i, line := range lines {
+		rest := strings.TrimLeft(line, " ")
+		if len(line) <= width || !strings.HasPrefix(rest, "-") {
+			continue
+		}
+		gap := strings.Index(rest, "  ")
+		if gap < 0 {
+			continue
+		}
+		col := len(line) - len(strings.TrimLeft(rest[gap:], " "))
+		if col > width-30 {
+			continue
+		}
+		lines[i] = line[:col] + wrapText(line[col:], col, col, width)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func helpWidth() int {
+	w, _, err := term.GetSize(int(os.Stdout.Fd()))
+	if err != nil || w <= 0 || w > 100 {
+		return 100
+	}
+	return max(w, 60)
 }
 
 // Options describes how a program loads its settings.
@@ -65,13 +177,13 @@ type Options struct {
 func Flags(o Options) []ucli.Flag {
 	p := o.EnvPrefix
 	return []ucli.Flag{
-		&ucli.StringFlag{Name: "env", Aliases: []string{"e"}, Usage: "environment: development, test, staging or production (or " + p + "ENV; default development)"},
-		&ucli.StringSliceFlag{Name: "config", Aliases: []string{"c"}, Usage: "YAML config file, or directory with base.yaml and <environment>.yaml; repeat to layer, later wins (or " + p + "CONFIG, a path list)"},
+		&ucli.StringFlag{Name: "env", Aliases: []string{"e"}, Usage: "development, test, staging or production; default development (or " + p + "ENV)"},
+		&ucli.StringSliceFlag{Name: "config", Aliases: []string{"c"}, Usage: "a YAML file, or a directory of base.yaml and <environment>.yaml; repeat to layer (or " + p + "CONFIG)"},
 		&ucli.StringFlag{Name: "log-level", Usage: "trace, debug, info, warn, error, fatal, panic or disabled (or " + p + "LOG_LEVEL)"},
 		&ucli.StringFlag{Name: "log-format", Usage: "console or json (or " + p + "LOG_FORMAT)"},
 		&ucli.StringFlag{Name: "lake", Usage: "the lake directory, lake.dir (or " + p + "LAKE_DIR)"},
-		&ucli.StringFlag{Name: "profile", Sources: ucli.EnvVars(p + "PROFILE"), Usage: "write Go profiles (cpu, allocs, heap, mutex, block, goroutine, trace) to this directory, and add \",report\" for a table of spans and allocations on stderr; \"report\" alone prints only the table (or " + p + "PROFILE)"},
-		&ucli.StringFlag{Name: "pprof-listen", Sources: ucli.EnvVars(p + "PPROF_LISTEN"), Usage: "serve net/http/pprof on this loopback address while the command runs, for example 127.0.0.1:6060 (or " + p + "PPROF_LISTEN)"},
+		&ucli.StringFlag{Name: "profile", Sources: ucli.EnvVars(p + "PROFILE"), Usage: "write Go profiles (cpu, heap, trace and more) to this directory; add \",report\" for a table of spans, or give \"report\" alone"},
+		&ucli.StringFlag{Name: "pprof-listen", Sources: ucli.EnvVars(p + "PPROF_LISTEN"), Usage: "serve Go's pprof on this loopback address, for example 127.0.0.1:6060"},
 	}
 }
 
@@ -252,8 +364,9 @@ func SavedFile(prefix string, env config.Environment) string {
 // type T in effect as YAML.
 func ConfigCommand[T any]() *ucli.Command {
 	return &ucli.Command{
-		Name:  "config",
-		Usage: "print the settings in effect as YAML",
+		Name:     "config",
+		Usage:    "print the settings in effect as YAML",
+		Category: "Setup",
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[T](ctx)
 			out, err := config.Marshal(cfg)

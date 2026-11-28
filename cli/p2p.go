@@ -95,13 +95,16 @@ func reloadPeers(ctx context.Context, nd *p2p.Node, id string) {
 func P2PCommand() *ucli.Command {
 	network := &ucli.StringFlag{Name: "network", Usage: "the network id (default: the only one in p2p.networks)"}
 	return &ucli.Command{
-		Name:  "p2p",
-		Usage: "the peer-to-peer node: its key, peer ID and the network's members (atlas/rfc/0008)",
+		Name:        "p2p",
+		Usage:       "set up a peer-to-peer node and its network's members",
+		Description: "The node's key and peer ID, the network's CA and the membership log it signs.",
+		Category:    "Serve",
 		Commands: []*ucli.Command{
 			{
-				Name:  "init",
-				Usage: "make this node's key for a network, once, and print its peer ID for other nodes' peer lists",
-				Flags: []ucli.Flag{network},
+				Name:        "init",
+				Usage:       "make this node's key for a network and print its peer ID",
+				Description: "Once per network. The other nodes put the peer ID in their peer lists.",
+				Flags:       []ucli.Flag{network},
 				Action: func(ctx context.Context, cmd *ucli.Command) error {
 					return p2pKey(ctx, cmd, true)
 				},

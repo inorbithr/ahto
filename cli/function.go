@@ -33,12 +33,15 @@ const textCellWidth = 80
 // (atlas/rfc/0009, D).
 func FunctionCommand() *ucli.Command {
 	return &ucli.Command{
-		Name:  "function",
-		Usage: "list, call, try and start functions: the built-ins over the lake and the wasm functions in the functions folder",
+		Name:        "function",
+		Usage:       "list, call, test and start functions over the lake",
+		Description: "The built-in functions, and the WebAssembly functions in the functions folder.",
+		Category:    "Query",
 		Commands: []*ucli.Command{{
-			Name:      "list",
-			Usage:     "the functions, searched by words in the name, title, description and tags",
-			ArgsUsage: "[words...]",
+			Name:        "list",
+			Usage:       "list the functions, or search them",
+			Description: "Words match the name, title, description and tags.",
+			ArgsUsage:   "[words...]",
 			Flags: []ucli.Flag{
 				&ucli.StringFlag{Name: "category", Usage: "only this category, such as security or observability"},
 				&ucli.StringFlag{Name: "kind", Usage: "only this kind: builtin or wasm"},
@@ -94,10 +97,10 @@ func FunctionCommand() *ucli.Command {
 				})
 			},
 		}, {
-			Name: "test",
-			Usage: "compile a function from a folder (or --module-url), call it once and print its rows and logs; " +
-				"nothing is kept: no function, no run, no cached output",
-			ArgsUsage: "[folder] [key=value...]",
+			Name:        "test",
+			Usage:       "compile a function, call it once and print what it gave",
+			Description: "The function comes from a folder or from --module-url. It prints the rows and the logs, and keeps nothing: no function, no run, no cached output.",
+			ArgsUsage:   "[folder] [key=value...]",
 			Flags: []ucli.Flag{
 				&ucli.StringFlag{Name: "rows", Usage: "a SQL query over the lake whose rows are the input, such as SELECT DISTINCT blob_oid FROM file_versions LIMIT 10"},
 				&ucli.StringFlag{Name: "module-url", Usage: "download the module from this https URL instead of reading the folder"},
@@ -109,9 +112,10 @@ func FunctionCommand() *ucli.Command {
 				return testFunction(ctx, cmd)
 			},
 		}, {
-			Name:      "new",
-			Usage:     "start a function: a folder with go.mod, main.go, the logic and its test, and function.yaml, which builds without the ahto checkout",
-			ArgsUsage: "<name> [folder]",
+			Name:        "new",
+			Usage:       "start a new function in a folder",
+			Description: "The folder gets go.mod, main.go, the logic and its test, and function.yaml. It builds without the ahto source.",
+			ArgsUsage:   "<name> [folder]",
 			Action: func(_ context.Context, cmd *ucli.Command) error {
 				name := cmd.Args().First()
 				if name == "" {

@@ -212,8 +212,10 @@ func backends(ctx context.Context, cmd *ucli.Command, cfg Settings) (src *source
 // with --stdio serves MCP to the process that started it.
 func ServeCommand() *ucli.Command {
 	return &ucli.Command{
-		Name:  "serve",
-		Usage: "run the gateway: MCP, JSON-RPC, WebSocket, GraphQL, MQTT, gRPC, OpenAPI and the REST routes of every backend on one port, with no authentication",
+		Name:        "serve",
+		Usage:       "run the gateway: every API and the MCP tools on one port",
+		Description: "MCP, JSON-RPC, WebSocket, GraphQL, MQTT, gRPC, OpenAPI and the REST routes of every backend, on one port, with no sign-in. --stdio serves the MCP tools over stdin and stdout instead.",
+		Category:    "Serve",
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "listen", Usage: "host:port to bind (or protocol.listen; default " + protocol.DefaultListen + ")"},
 			&ucli.BoolFlag{Name: "stdio", Usage: "serve MCP over stdin and stdout instead of a port, until stdin closes; logs go to stderr"},
@@ -250,8 +252,9 @@ func ServeCommand() *ucli.Command {
 // JSON without serving it.
 func MCPToolsCommand() *ucli.Command {
 	return &ucli.Command{
-		Name:  "mcp-tools",
-		Usage: "print the MCP tools the gateway would list, as JSON",
+		Name:     "mcp-tools",
+		Usage:    "print the MCP tools the gateway would list, as JSON",
+		Category: "Serve",
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			g, _, closeAll, err := gateway(ctx, cmd)
 			if err != nil {
