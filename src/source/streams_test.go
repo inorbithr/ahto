@@ -338,7 +338,8 @@ func TestStreamTimeLapse(t *testing.T) {
 		var out [][]string
 		for k, b := range slices.Sorted(maps.Keys(frames)) {
 			fr := frames[b]
-			lines := []string{acts[k] + " " + fr.newest}
+			// A frame carries the start, commits and authors of the bucket, not its commits.
+			lines := []string{strings.Join(strings.Fields(acts[k])[:3], " ") + " " + fr.newest}
 			for _, q := range slices.Sorted(maps.Keys(fr.first)) {
 				st := fr.last[q]
 				switch {

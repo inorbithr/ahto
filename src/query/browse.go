@@ -61,6 +61,8 @@ type Repo struct {
 	mu      sync.Mutex
 	g       *graph // the commit graph, loaded on the first walk (graph.go)
 	reached []*reached
+	p       *people // the authors of g's commits, loaded on the first count (graph.go)
+	pg      *graph  // the graph p was loaded for
 	chains  []*chain
 	listed  []listed // the last trees find.go listed with git into listed_files, newest last
 	// listMu lets one request at a time list a tree, so two never list the same one.
@@ -161,7 +163,7 @@ func (r *Repo) At(ctx context.Context, rev, to string) (git.OID, error) {
 				return o, err
 			}
 			// The commits table is the whole lake's: a full id of another repository's
-			// commit peels too, so check that it is one of r's (ahto-plays Brief 0001, item 4).
+			// commit peels too, so check that it is one of r's (an MCP retest, 2026-11-27).
 			_, err = r.commitTree(ctx, o)
 			return o, err
 		}
@@ -640,8 +642,8 @@ type Object struct {
 // commitOfRepo is the WHERE clause of a read of commits c for one commit ($2) of one
 // repository ($1). commits_of($1) joins all of commits to all of repo_commits before the
 // filter on the commit applies: 2.7 s on the first call of a process for golang/go, where
-// this, with the commit filter on both tables, takes 31 ms (ahto-plays Study 0002, the
-// cold get_file, 2026-11-27).
+// this, with the commit filter on both tables, takes 31 ms (the cold get_file of an MCP
+// play, 2026-11-27).
 const commitOfRepo = "c.commit_oid = $2 AND EXISTS (SELECT 1 FROM repo_commits rc WHERE rc.repo_id = $1 AND rc.commit_oid = $2)"
 
 // commitTree is the tree of a commit of the repository.

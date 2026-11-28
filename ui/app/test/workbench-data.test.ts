@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { initials } from "../src/format.ts";
 import { axisOf, clampFrom, commitsIn, deltaText, liveMonths, periodsOf, slotCount, slotOf, slotStart, yearRows } from "../src/workbench-data.ts";
-import { add, baseOf, bucketText, childOf, churn, fillBuckets, fillMonths, fitScale, nextStop, rangeOf, rangeText, snap, startOf, stepsBetween, windowOf, groupUnder, languageMix, languageOf, monthBuckets, monthsBetween, outlineOf, roleCounts, roleLabel, stopAt, stopsOf, treemap, upkeep } from "../src/workbench-data.ts";
+import { add, baseFor, bucketText, childOf, churn, fillBuckets, fillMonths, fitScale, nextStop, rangeOf, rangeText, snap, startOf, stepsBetween, windowOf, groupUnder, languageMix, languageOf, monthBuckets, monthsBetween, outlineOf, roleCounts, roleLabel, startAfter, startAt, stopStarts, stopsOf, treemap, upkeep } from "../src/workbench-data.ts";
 
 const at = (s: string) => Date.parse(s);
 
@@ -108,7 +108,7 @@ test("outlineOf for Markdown is the renderer's contents: setext and unspaced hea
   assert.deepEqual(outlineOf(md, "markdown").map((s) => `${s.kind} ${s.name} ${s.line}`), ["h1 Go ESL 4", "h3 Introduction 7"]);
 });
 
-test("stopsOf keeps each month's newest commit, oldest month first, and stopAt finds the path as it stood", () => {
+test("stopsOf keeps each month's newest commit, oldest month first, and startAt finds the path as it stood", () => {
   const s = stopsOf([
     { commit: "e", time: at("2024-03-02T00:00:00Z") },
     { commit: "d", time: at("2024-03-20T00:00:00Z") }, // later in time though older in the history
@@ -117,14 +117,24 @@ test("stopsOf keeps each month's newest commit, oldest month first, and stopAt f
     { commit: "z", time: 0 },
   ]);
   assert.deepEqual(s.map((x) => `${new Date(x.start).toISOString().slice(0, 7)}:${x.commit}`), ["2024-01:c", "2024-03:d"]);
-  assert.equal(stopAt(s, at("2024-02-01T00:00:00Z"))?.commit, "c");
-  assert.equal(stopAt(s, at("2024-03-01T00:00:00Z"))?.commit, "d");
-  assert.equal(stopAt(s, at("2023-12-01T00:00:00Z"))?.commit, "c");
-  assert.equal(stopAt([], 0), undefined);
+  // The stops' starts come from the bars (GetActivity's buckets with commits), oldest first.
+  const starts = stopStarts([
+    { start: at("2024-03-01T00:00:00Z"), commits: 2 },
+    { start: at("2024-02-01T00:00:00Z"), commits: 0 },
+    { start: at("2024-01-01T00:00:00Z"), commits: 2 },
+  ]);
+  assert.deepEqual(starts, s.map((x) => x.start), "the bars name the same stops the history does");
+  assert.equal(startAt(starts, at("2024-02-01T00:00:00Z")), 0, "an empty month shows the path as it stood");
+  assert.equal(startAt(starts, at("2024-03-01T00:00:00Z")), 1);
+  assert.equal(startAt(starts, at("2023-12-01T00:00:00Z")), 0, "before the first, the first");
+  assert.equal(startAt([], 0), -1);
+  assert.equal(startAfter(starts, at("2024-01-20T00:00:00Z")), 1);
+  assert.equal(startAfter(starts, at("2023-01-01T00:00:00Z")), 0);
+  assert.equal(startAfter(starts, at("2024-03-01T00:00:00Z")), 2, "none after: done");
   // Each month's oldest commit too, and what a stop is shown against.
   assert.deepEqual(s.map((x) => x.first), ["b", "e"]);
-  assert.equal(baseOf(s, 0), "b^");
-  assert.equal(baseOf(s, 1), "c");
+  assert.equal(baseFor(null, s[0]), "b^");
+  assert.equal(baseFor(s[0], s[1]), "c");
   const same = stopsOf([{ commit: "y", time: at("2024-05-01T00:00:00Z") }, { commit: "x", time: at("2024-05-01T00:00:00Z") }]);
   assert.deepEqual(same.map((x) => [x.commit, x.first]), [["y", "x"]], "newest first: the first seen is the newer of equals");
 });

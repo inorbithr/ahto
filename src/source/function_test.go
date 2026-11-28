@@ -342,8 +342,8 @@ func TestFunctionSQL(t *testing.T) {
 
 // TestFunctionResolve checks that a call's commit is one of its repository's: a ref, a
 // prefix and a full id of its own resolve to the full id, another repository's commit of
-// the same lake is NotFound, for the resolver and for a built-in's Call (ahto-plays Brief
-// 0001, item 4). A wasm call goes through the same resolve before it runs.
+// the same lake is NotFound, for the resolver and for a built-in's Call (an MCP
+// retest, 2026-11-27). A wasm call goes through the same resolve before it runs.
 func TestFunctionResolve(t *testing.T) {
 	w := gittest.Init(t)
 	gittest.Commit(t, w, "a.txt", "a\n", "a")

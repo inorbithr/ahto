@@ -19,7 +19,7 @@ import (
 // answers NotFound for one the lake does not have or has removed. A commit the call names
 // is resolved as Resolve takes a rev (query.Repo.At) to the full id of a commit of that
 // repository; another repository's commit is NotFound, for a built-in and a wasm call
-// alike (ahto-plays Brief 0001, item 4).
+// alike (an MCP retest, 2026-11-27).
 func (s *Server) FunctionResolve() func(ctx context.Context, repository, commit string) (string, string, error) {
 	return func(ctx context.Context, name, commit string) (string, string, error) {
 		st, release, err := s.acquire(ctx)

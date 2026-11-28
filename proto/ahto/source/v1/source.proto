@@ -1268,6 +1268,13 @@ message ActivityBucket {
   // (by email) made them.
   int64 commits = 2;
   int64 authors = 3;
+  // The newest commit of the bucket: the first ListHistory gives for the bucket's window,
+  // so a client opens the bucket without reading its history.
+  string commit = 4;
+  // The author time of commit.
+  google.protobuf.Timestamp author_time = 5;
+  // The oldest commit of the bucket. Its parent is the state before the bucket.
+  string first_commit = 6;
 }
 
 // ListFileStatsRequest is the input of ListFileStats.
@@ -1380,13 +1387,17 @@ message ListAuthorsRequest {
   // Count only the commits whose author time is before until. Open when unset. With
   // since, the window is half-open, [since, until), and until must be after since.
   google.protobuf.Timestamp until = 5;
+  // The most authors to answer, the most commits first; every author when 0.
+  int32 limit = 6;
 }
 
 // ListAuthorsResponse is the output of ListAuthors.
 message ListAuthorsResponse {
-  // Every author, the most commits first. An author is one email, or one name when the
-  // email is empty.
+  // The authors, the most commits first, the first limit of them. An author is one email,
+  // or one name when the email is empty.
   repeated Owner authors = 1;
+  // How many authors there are in all, limit or not.
+  int64 total = 2;
 }
 
 // GetUpkeepRequest is the input of GetUpkeep.

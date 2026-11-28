@@ -46,7 +46,7 @@ type call struct {
 	alloc api.Function
 	// unsettled holds the inputs whose read_blob answered not_found or unavailable. Their
 	// rows are not cached: the blob may arrive with the next crawl, and a cached miss
-	// answered cached: true with no rows and no logs (ahto-plays Brief 0001, item 3).
+	// answered cached: true with no rows and no logs (an MCP retest, 2026-11-27).
 	unsettled map[string]bool
 }
 

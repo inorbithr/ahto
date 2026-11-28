@@ -107,9 +107,11 @@ import {
   snap,
   startOf,
   stepsBetween,
-  stopAt,
+  startAfter,
+  startAt,
+  stopStarts,
   stopsOf,
-  baseOf,
+  baseFor,
   windowOf,
   clampFrom,
   axisOf,
@@ -1826,23 +1828,22 @@ function TimeBar({
     setLastPick(null);
   }, [here.repo]);
 
-  // The path's commits at the tip, read once per tip and path (one StreamHistory; ListHistory 1000 a page on a
-  // lake without it); its stops at the scale shown.
-  const history = useRef<{ key: string; p: Promise<{ commit: string; time: number }[]> } | null>(null);
-  const stopsFor = useCallback((): Promise<Stop[]> => {
-    if (!tip) return Promise.resolve([]);
-    const key = `${here.repo}\u0000${tip.commit}\u0000${here.path}`;
-    if (history.current?.key !== key) {
-      const p = historyBetween(here.repo, tip.commit, here.path, 0, Infinity, setReading)
-        .then((cs) => cs.map((c) => ({ commit: c.commit, time: c.authorTime ? timestampMs(c.authorTime) : 0 })))
-        .finally(() => setReading(null));
-      p.catch(() => {
-        if (history.current?.p === p) history.current = null;
-      });
-      history.current = { key, p };
-    }
-    return history.current.p.then((cs) => stopsOf(cs, scale));
-  }, [here.repo, here.path, tip?.commit, scale]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The buckets the path changed in at the tip (the bars' own, from GetActivity), the stops Play steps through.
+  // Each stop is read on its own from its bucket's window (one StreamHistory with since and until, kept by its
+  // address; ListHistory pages on a lake without it), never the whole history up front: the whole of
+  // torvalds/linux is 77,748 commits and took 198 s to stream, one month of it 0.9 s (owner, 2026-11-27:
+  // "history read is really slow"). Both are on the author time, as the bars are.
+  const starts = useMemo(() => (buckets ? stopStarts(buckets) : null), [buckets]);
+  const stopIn = useCallback(
+    (start: number, heard = true): Promise<Stop | null> => {
+      if (!tip) return Promise.resolve(null);
+      const p = historyBetween(here.repo, tip.commit, here.path, start, add(start, scale, 1), heard ? setReading : undefined).then(
+        (cs) => stopsOf(cs.map((c) => ({ commit: c.commit, time: c.authorTime ? timestampMs(c.authorTime) : 0 })), scale).find((s) => s.start === start) ?? null,
+      );
+      return heard ? p.finally(() => setReading(null)) : p;
+    },
+    [here.repo, here.path, tip?.commit, scale], // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   // Where a Play from the start begins (the first bucket, or the range's), marked at once while its first
   // frame is still read, so the marker never waits at the commit you were at (owner, 2026-11-27: "it does not
@@ -2030,7 +2031,7 @@ function TimeBar({
   }, [playing, streamed, placeKey, lapseKey, at.data, range, speed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (!playing || streamed || !tip) return;
+    if (!playing || streamed || !tip || !starts) return;
     if (expect.current !== null && expect.current !== placeKey) {
       setPlaying(false);
       return;
@@ -2046,39 +2047,52 @@ function TimeBar({
       try {
         // At a stop, the view there draws first (its reads settle), then it shows for the speed's time; so a
         // fast speed is as fast as the lake answers and never skips a stop unseen.
-        const [all] = await Promise.all([stopsFor(), away ? readsSettled(80, PLAY_DRAW_CAP_MS, drawn.signal) : null]);
+        // Where you are: the bucket of the commit you are at, and whether you are at its stop.
+        const stops = starts.map((start) => ({ start }));
+        const when = at.data;
+        const k = away && when != null ? starts.indexOf(startOf(when, scale)) : -1;
+        const [mine] = await Promise.all([k >= 0 ? stopIn(starts[k]) : null, away ? readsSettled(80, PLAY_DRAW_CAP_MS, drawn.signal) : null]);
         if (gone) return;
-        const was = away ? all.findIndex((s) => s.commit === here.ref) : -1;
+        const was = mine && mine.commit === here.ref ? k : -1;
         let i: number;
         if (range) {
-          i = nextStop(all, fresh.current && !resume.current ? -1 : was, range);
+          i = nextStop(stops, fresh.current && !resume.current ? -1 : was, range);
           // Play at the range's end plays it again from its start, as does a range picked away from where you are.
-          const outside = was >= 0 && (all[was].time < range.from || all[was].time >= range.to);
-          if ((fresh.current || outside) && i >= all.length) i = nextStop(all, -1, range);
+          const outside = was >= 0 && (starts[was] < range.from || starts[was] >= range.to);
+          if ((fresh.current || outside) && i >= stops.length) i = nextStop(stops, -1, range);
         } else {
-          const when = at.data;
-          i = !away || (fresh.current && !resume.current) ? 0 : was >= 0 ? was + 1 : when != null ? all.findIndex((s) => s.time > when) : 0;
-          if (i < 0) i = all.length;
+          // Off a stop, the next is the first made after the commit you are at: its own bucket's, when newer.
+          i = !away || (fresh.current && !resume.current) ? 0 : was >= 0 ? was + 1 : when == null ? 0 : mine && mine.time > when ? k : startAfter(starts, when);
         }
         const starting = fresh.current;
         const fromStart = starting && !resume.current;
         fresh.current = false;
-        // A file's newest commit in a bucket may be the one that deletes it: there is nothing to show there.
-        while (file && i < all.length) {
-          const c = await getCommit(here.repo, all[i].commit).catch(() => null);
+        // A bucket whose window reads no commit has nothing to show, nor, on a file, one whose newest commit is the
+        // one that deletes it: Play goes on to the next.
+        let s: Stop | null = null;
+        while (i < stops.length) {
+          s = await stopIn(starts[i]);
           if (gone) return;
-          if (!c?.changes.some((x) => x.path === here.path && x.status === "D")) break;
-          i = nextStop(all, i, range);
+          const deletes = s && file ? await getCommit(here.repo, s.commit).then((c) => c.changes.some((x) => x.path === here.path && x.status === "D"), () => false) : false;
+          if (gone) return;
+          if (s && !deletes) break;
+          s = null;
+          i = nextStop(stops, i, range);
         }
-        if (range && starting && i >= all.length) {
+        if (range && starting && i >= stops.length) {
           setNote(`No changes in ${rangeText(range, scale)}`);
           setPlaying(false);
           return;
         }
+        // On a file each step shows what that bucket changed in it, against the stop before (read the step before).
+        const base = s && file ? baseFor(i > 0 ? await stopIn(starts[i - 1], false).catch(() => null) : null, s) : undefined;
+        if (gone) return;
+        // The next stop is read while this one shows.
+        const ahead = nextStop(stops, i, range);
+        if (ahead < stops.length) void stopIn(starts[ahead], false).catch(() => {});
         timer = setTimeout(
           () => {
-            // On a file each step shows what that bucket changed in it.
-            if (i < all.length) go(all[i].commit, file ? baseOf(all, i) : undefined);
+            if (s) go(s.commit, base);
             else {
               setPlaying(false);
               if (!range) {
@@ -2101,7 +2115,7 @@ function TimeBar({
       drawn.abort();
       clearTimeout(timer);
     };
-  }, [playing, streamed, placeKey, at.data, range, scale, speed]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [playing, streamed, placeKey, at.data, range, scale, speed, starts]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const play = () => {
     setFailed(null);
@@ -2140,12 +2154,14 @@ function TimeBar({
     setPlaying(false);
     setFailed(null);
     setNote(null);
-    void stopsFor().then(
-      (all) => {
-        const s = stopAt(all, m.start);
+    // Only that bucket is read (and, on a file, the one before it, for what the bucket changed).
+    const k = starts ? startAt(starts, m.start) : -1;
+    if (k < 0) return;
+    void Promise.all([stopIn(starts![k]), file && k > 0 ? stopIn(starts![k - 1], false) : null]).then(
+      ([s, prev]) => {
         if (!s) return;
         if (!away && tip) setHome(tip);
-        land(s.commit, file ? baseOf(all, all.indexOf(s)) : undefined);
+        land(s.commit, file ? baseFor(prev, s) : undefined);
       },
       (e: unknown) => setFailed(e instanceof Error ? e.message : String(e)),
     );

@@ -81,7 +81,7 @@ a warm-up. What is left:
 - Added 2026-11-27: an unchanged sync now skips the Refresh step. `syncer.Fresh`
   (`src/syncer/syncer.go`) is true when the crawl found nothing new and the read models
   match the lake. Before this, a scheduled sync of golang/go re-ran derive, link and parse
-  every 300 s (ahto-plays Study 0002). `TestJobs` checks that a sync with nothing new runs
+  every 300 s (an MCP play on 2026-11-27). `TestJobs` checks that a sync with nothing new runs
   neither derive nor parse. See RFC 0004, "Heavy MCP play fixes (2026-11-27)".
 
 ## Redis

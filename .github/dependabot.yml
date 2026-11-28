@@ -1,0 +1,50 @@
+# Dependency updates, modelled on inorbithr/sdk's. Updates arrive grouped: one pull request
+# per ecosystem for patch and minor, and one for majors, where a maintainer adapts the code
+# in the same pull request. Nothing merges itself: a maintainer merges once the `check` job
+# of ci.yml passes. A version is never taken before it is 7 days old (the cooldown): a
+# compromised release usually surfaces within days. Security updates ignore the schedule
+# and the cooldown.
+#
+# Not covered here: the tools in mise.toml (go, golangci-lint, gitleaks, buf, pnpm, node and
+# the rest) move by hand, with `mise lock` (see the top of mise.toml). The atlas/spikes
+# directories are experiments and are not updated.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly, day: monday }
+    cooldown: { default-days: 7 }
+    groups:
+      actions: { patterns: ["*"], update-types: [minor, patch] }
+      actions-major: { patterns: ["*"], update-types: [major] }
+    commit-message: { prefix: "ci", include: scope }
+
+  - package-ecosystem: gomod
+    directory: /
+    schedule: { interval: weekly, day: monday }
+    cooldown: { default-days: 7 }
+    groups:
+      go: { patterns: ["*"], update-types: [minor, patch] }
+      go-major: { patterns: ["*"], update-types: [major] }
+    commit-message: { prefix: "build(go)" }
+
+  # The web app uses pnpm; Dependabot's npm ecosystem reads and updates pnpm-lock.yaml.
+  - package-ecosystem: npm
+    directory: /ui/app
+    schedule: { interval: weekly, day: monday }
+    cooldown: { default-days: 7 }
+    groups:
+      ui: { patterns: ["*"], update-types: [minor, patch] }
+      ui-major: { patterns: ["*"], update-types: [major] }
+    commit-message: { prefix: "build(ui)" }
+
+  # The CI image (ci/Dockerfile, built by .github/workflows/ci-image.yml): its base image is
+  # pinned by digest, and this keeps the digest current.
+  - package-ecosystem: docker
+    directory: /ci
+    schedule: { interval: weekly, day: monday }
+    cooldown: { default-days: 7 }
+    groups:
+      ci-image: { patterns: ["*"], update-types: [minor, patch] }
+      ci-image-major: { patterns: ["*"], update-types: [major] }
+    commit-message: { prefix: "ci(image)" }

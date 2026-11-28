@@ -92,11 +92,19 @@ func (s *Server) ListAuthors(ctx context.Context, req *sourcev1.ListAuthorsReque
 		if err != nil {
 			return nil, err
 		}
+		limit, err := sizeArg("limit", req.GetLimit(), 0, math.MaxInt32)
+		if err != nil {
+			return nil, err
+		}
 		authors, err := r.AuthorsIn(ctx, commit, req.GetPath(), rg)
 		if err != nil {
 			return nil, err
 		}
-		return &sourcev1.ListAuthorsResponse{Authors: owners(authors, s.public.Load())}, nil
+		total := int64(len(authors))
+		if limit > 0 && len(authors) > limit {
+			authors = authors[:limit]
+		}
+		return &sourcev1.ListAuthorsResponse{Authors: owners(authors, s.public.Load()), Total: total}, nil
 	})
 }
 

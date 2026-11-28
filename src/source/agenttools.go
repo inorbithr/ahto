@@ -16,7 +16,7 @@ import (
 )
 
 // The agent tools are composite, bounded built-ins that answer what an agent otherwise
-// writes SQL over the parse tables for (ahto-plays Study 0002, follow-up item 2,
+// writes SQL over the parse tables for (a follow-up of an MCP play,
 // 2026-11-27): explain_symbol, symbol_history, similar_code and impact. They share one
 // definition match, one caller match and one symbol-history query, so they agree on what
 // "the symbol", "a caller" and "a change of it" mean. Calls and references are matched by

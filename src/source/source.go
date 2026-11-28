@@ -101,6 +101,8 @@ type state struct {
 	cache *lru
 	// lapses keeps whole time-lapses, the messages StreamTimeLapse sent (streams.go).
 	lapses *lru
+	// arrows keeps the Arrow IPC bytes of the named routes of the Arrow surface (arrow.go).
+	arrows *lru
 }
 
 // New returns a server over the lake of s. It opens nothing until Start or the first
@@ -221,7 +223,7 @@ func (s *Server) open(ctx context.Context) (*state, error) {
 		_ = l.Close()
 		return nil, nil
 	}
-	st := &state{seq: m.Seq, lakeID: m.LakeID, lake: l, repos: map[string]*query.Repo{}, gone: make(chan struct{}), cache: newLRU(cacheEntries), lapses: newLRU(lapseEntries), feeds: feedsOf(m)}
+	st := &state{seq: m.Seq, lakeID: m.LakeID, lake: l, repos: map[string]*query.Repo{}, gone: make(chan struct{}), cache: newLRU(cacheEntries), lapses: newLRU(lapseEntries), arrows: newLRU(arrowEntries), feeds: feedsOf(m)}
 	fail := func(err error) (*state, error) {
 		if st.engine != nil {
 			_ = st.engine.Close()

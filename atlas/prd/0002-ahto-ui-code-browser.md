@@ -681,7 +681,7 @@ What was decided:
 - Notifications and Density are not built: no setting exists for them. General stays as
   "Environment and log".
 - Sync now, Remove, the sync interval, the add RPC and the update check have no backend. They
-  are shown disabled and were sent as asks to the backend session (projects-64c5, 2026-11-24).
+  are shown disabled and were asked of the backend on 2026-11-24.
 - Duplicates folded:
   - `initials` → `format.ts`;
   - `Avatar` and `personTone` → `parts.tsx`;
@@ -1009,7 +1009,7 @@ What was found:
   - `GoToFile` in `views/workbench.tsx` (⌘K in a repository: file paths);
   - Home's own `questionsOf` and `quote` (the SQL chips).
 - The lake has no full-text or symbol search yet. The Search RPC (GET `/v1/source/search`: files,
-  symbols, commits, people and text) was asked of the backend session (ahto-64c5) and is not served
+  symbols, commits, people and text) was asked of the backend and is not served
   yet. Per the owner, the browser does not fake it.
 - While testing, two bugs showed up:
   - Chrome's `scrollIntoView` now returns a Promise. The results list's effect returned it, so React
@@ -1100,8 +1100,8 @@ What was found:
 - The generated `source_pb.ts` now holds a TypeScript `enum` (`SearchKind`). Node 24's test runner only
   strips types and refuses an enum (ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX), so three test files broke.
 - The running `ahto serve` (started 10:37, before f06c85b) still answers 404 "no route matches" for
-  Search. I asked ahto-64c5 to restart it, and as of this writing there is no reply. I may not restart it
-  myself.
+  Search. A restart was asked of the backend, and as of this writing it has not happened. The UI
+  work may not restart it.
 
 What was decided and built:
 - Play:
@@ -3555,6 +3555,46 @@ more PR brings both to main. It carries the same UI tree as #31's head, merged w
 `descriptor.binpb` rebuilt by `buf build`. `buf generate` changed nothing else. Lesson: open stacked
 PRs against main, or land a stack as one PR.
 
+### Chunk 74: the time bar reads only the picked bucket's history (2026-11-27)
+
+**Asked** (owner, 2026-11-27): "history read is really slow can you look into performances and speed up
+loading of the history on linux and and rest of the repos".
+
+**Found** (2026-11-27, Study 0022, sixth report):
+- The workbench's time bar found each stop by reading the whole history of the path. On torvalds/linux at
+  the root that was 77,748 commits, and a bar click took 198 s. On linux `MAINTAINERS` it took 4.46 s.
+- The History tab itself was not slow. On the demo, its first page of 50 took 0.74–1.44 s over REST on
+  linux, golang/go, nodejs/node, rust-lang/rust and php/php-src. Deep pages 2–10 took 0.69–0.90 s. In
+  the browser, the first rows showed in 1.43–1.62 s, app boot included, and "Load 50 more" took 0.62–0.83 s.
+- The activity bars took 0.22–0.43 s on linux and already say which buckets hold commits.
+- One `history/stream` window on linux root took 0.83 s for a month (280 commits) and 3.18–3.98 s for a
+  year (2,439–2,833 commits).
+
+**Decided** (ADR 0013, under RFC 0017):
+- Read each stop from its own bucket window only, cached by URL.
+- Take the stops' starts from the activity bars.
+- On a file, diff against the previous bucket's stop, else against `<first commit>^`.
+- Year-scale speed on very large repositories is the engine's to improve. The ask is in the study.
+
+**Built** (`workbench-data.ts`, `views/workbench.tsx`):
+- `stopStarts(buckets)`, `startAt`, `startAfter` and `baseFor(prev, stop)` replace `stopAt` and `baseOf`.
+- `stopIn(start)` reads `historyBetween(repo, tip, path, start, start + scale)` and picks that bucket's stop.
+- Play, its prefetch of the next stop, and the City rebuild all use `starts` and `stopIn`.
+- Tests for the four helpers in `test/workbench-data.test.ts`.
+
+**Proven** (2026-11-27):
+- **Checks.** `npx tsc --noEmit` is clean and `npm test` passes 308 of 308.
+- **On :8095** (the demo API, dark, 1280 px):
+  - A linux City root bar click lands in 1.11 s (it took 198 s before). golang/go lands in 0.84 s.
+  - A linux `MAINTAINERS` bar click lands in 0.42–0.82 s (it took 4.46 s before).
+  - At 390 px, a linux root bar click lands in 0.84 s.
+  - Play on `MAINTAINERS`: each request is 0.41 s or less. Steps take 2.45–4.77 s, which is the 1.5 s
+    pacing plus reading both sides of an 800 KB file.
+  - No console errors and no sideways scroll.
+- **On :8097** (a local gateway on a copy of the lake): clicking the golang/go "2018-06 · 304 commits ·
+  99 authors" bar lands in 0.22 s on f5921d48f1f9. The gateway's stream agrees: 304 commits, the newest
+  f5921d48f1f9 at 2018-06-30T23:29:41Z.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -3873,7 +3913,7 @@ move into Settings.
   other lenses scroll. `PageBoundary` is keyed by page, so the workbench no longer remounts on each hop. Search (f06c85b) is wired in: symbols,
   commits and lines of code, with an honest fallback while serve does not serve it. Generated enums
   are erasable. The probes pass in dark, light and phone. The live Search preview waits on a serve
-  restart (asked of ahto-64c5).
+  restart (asked of the backend).
 - 2026-11-24, chunk 19: Functions (ec8b1a4):
   - a list, and a page per function with Try it (Fill from a repository, Run, cached, rows left out
     named) and Runs;

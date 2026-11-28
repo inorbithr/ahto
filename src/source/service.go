@@ -74,7 +74,7 @@ func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*so
 	}
 	out, err := s.file(ctx, req)
 	// A range of lines asks for the text even without content: answering the entry alone
-	// gave an agent nothing and no reason (ahto-plays Study 0002, retest 3).
+	// gave an agent nothing and no reason (an MCP retest, 2026-11-27).
 	want := req.GetContent() || start > 0 || end > 0
 	if err != nil || !want || out.GetRawUrl() == "" {
 		return out, err
@@ -262,7 +262,8 @@ func (s *Server) GetActivity(ctx context.Context, req *sourcev1.GetActivityReque
 		}
 		out := &sourcev1.GetActivityResponse{Buckets: make([]*sourcev1.ActivityBucket, 0, len(buckets))}
 		for _, b := range buckets {
-			out.Buckets = append(out.Buckets, &sourcev1.ActivityBucket{Start: timestamppb.New(time.Unix(b.Start, 0)), Commits: b.Commits, Authors: b.Authors})
+			out.Buckets = append(out.Buckets, &sourcev1.ActivityBucket{Start: timestamppb.New(time.Unix(b.Start, 0)), Commits: b.Commits, Authors: b.Authors,
+				Commit: b.Commit, AuthorTime: timestamppb.New(time.Unix(b.AuthorTime, 0)), FirstCommit: b.FirstCommit})
 		}
 		return out, nil
 	})
