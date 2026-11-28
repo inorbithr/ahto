@@ -199,3 +199,54 @@ The owner: why does the README not have the `curl ... | sh` install line?
 ### Proof
 
 - `scripts/docs-public.sh` passes on both files.
+
+## Fifth pass (2026-11-28): the first release, v0.1.0
+
+### Asked
+
+The owner, 2026-11-28: `curl -fsSL .../releases/latest/download/get.sh | sh` fails with
+"curl: (56) The requested URL returned error: 404"; "we need to fix it asap!"
+
+### Found (main 4fe21fa, 2026-11-28)
+
+- The repository has no `v*` tag and `gh release list` shows no release, so
+  `releases/latest/download/get.sh` has nothing to serve. The fourth pass above said so.
+  The installer and the README line are right; the release was never cut.
+- `.github/workflows/release.yml` runs on a pushed `v*` tag. It builds the four targets
+  on their own runners, checks that each binary says `ahto version <tag>`, writes
+  `SHA256SUMS` over the binaries and `get.sh`, attests the binaries and creates the
+  release. It had never run.
+- The tag ruleset "release tags are immutable" blocks deleting, moving and force-updating
+  a `v*` tag, with no bypass, and lets one be created. A failed release costs its version
+  number, so the path was tried locally first.
+- CI on 4fe21fa passed (ci, security, scorecard).
+
+### Decided
+
+- Cut v0.1.0, the version `docs/development.md` and `get.sh --help` already name, on
+  main 4fe21fa. Only the owner pushes it (the guard blocks agent pushes), with a script
+  that pushes the tag, waits for the release workflow and checks the install line.
+
+### Proof before the tag
+
+- From a clean `git archive` of 4fe21fa, `AHTO_VERSION=v0.1.0 scripts/build.sh darwin/arm64`
+  built `dist/ahto-darwin-arm64`, which answers `ahto version v0.1.0`, the check the
+  workflow makes.
+- With `get.sh` and `SHA256SUMS` beside it as the workflow writes them,
+  `sh dist/get.sh --from dist --bin-dir <scratch> --no-doctor` checked the binary against
+  `SHA256SUMS` and installed it, and the installed `ahto --version` says v0.1.0.
+- Linux amd64 builds on every demo deploy (study 0007). Linux arm64 and darwin amd64
+  first build in the release run.
+
+### Proof after the tag
+
+The owner's script (2026-11-28) waits for the release run to pass, then runs
+`curl -fsSL https://github.com/<repo>/releases/latest/download/get.sh | sh -s -- --dry-run`,
+which must fetch the installer and name `ahto-<os>-<arch>` of v0.1.0, and lists the
+release's assets: four binaries, `get.sh` and `SHA256SUMS`.
+
+### Note
+
+`get.sh` reads `AHTO_VERSION` to pick a release, and `scripts/version.sh` reads the same
+name to stamp a build. A shell that set it for a build and then runs the installer installs
+that version. Not changed now.
