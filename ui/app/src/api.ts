@@ -168,6 +168,7 @@ export const RPC = {
   addFunction: "ahto.function.v1.FunctionService.Add",
   removeFunction: "ahto.function.v1.FunctionService.Remove",
   callFunction: "ahto.function.v1.FunctionService.Call",
+  getBlame: "ahto.source.v1.SourceService.GetBlame",
 } as const;
 
 /** The line a turned-off write shows on hover. */

@@ -5,7 +5,7 @@ title: Hover cards, a selection toolbar and blame in the code view
 status: done
 date: 2026-11-28
 public: false
-summary: "What the code view can show when an engineer hovers a name or selects lines, measured against the gateway on src/base/base.go: eight helpers are served today, search is partial, name-only callers can be wrong, and a proposed build order starts with blame."
+summary: "What the code view can show when an engineer hovers a name or selects lines, measured against the gateway on src/base/base.go: eight helpers are served today, search is partial, name-only callers can be wrong; step 1, Blame and Heat, is built and previewed."
 ---
 
 ## The question
@@ -76,7 +76,62 @@ sideways, the toolbar opens below the selection, and the phone blame column is 1
 - One `impact` call per file gives all 14 symbols with signatures, so the first card can draw from it.
 - `useAllowed(RPC.callFunction)` hides the function-based helpers on a gateway that refuses functions,
   such as the public demo.
-- Proposed build order, not built yet: (1) blame, the button and the gutter; (2) the name card on hover;
+- Proposed build order (step 1 is built; see "Step 1 built" below): (1) blame, the button and the gutter; (2) the name card on hover;
   (3) the selection toolbar with Blame, Why, History, Callers and tests, and Copy link; (4) the Impact
   panel, then Search and Who else imports this; (5) Explain with an agent, shown only when an agent is on.
 - The mock-up is a private artifact: https://claude.ai/artifact/Wg5XoLZtzhynQM8o1uXgNc
+
+## Step 1 built: Blame and Heat in the code view (2026-11-28)
+
+The owner approved the mock-up on 2026-11-28 ("i like this"), so step 1 was built in `ui/app`.
+
+What was built:
+
+- `src/source.ts` `getBlame(repo, commit, path)` reads `GET /v1/source/blame`. A cut answer
+  (`truncated`, `next_start_line`) is read on to the end, each commit is kept once, and the result is
+  cached per repository, commit and path. `src/api.ts` names `RPC.getBlame`.
+- `src/blame.ts` lays the hunks out per line (`blameLines`), ranks commits by time for the Heat bar
+  (`heatOf`, `heatTone`) and counts a selection's lines per commit, newest first (`blameRange`).
+- `src/views/code-file.tsx` has two toggles beside Show changes. **Blame** adds a sticky gutter: a hunk's
+  first line shows the short id (a link to the commit), the author and the date, its second line the
+  subject. **Heat** adds a 3 px bar on the line numbers, faint for the oldest change and strong for the
+  newest. Both stay on from file to file in the session. They are off, with the reason in the title, on a
+  diff, on rendered Markdown ("press Source"), on a file with no lines, and on a gateway that denies
+  GetBlame. A gateway that does not serve it says so in the status line.
+- `src/views/workbench.tsx` fills the File inspector's line section: for the selected lines it lists the
+  commits that last changed them, newest first, with how many of the lines each one wrote. This replaces
+  the "not served yet" placeholder.
+- Names only: the gutter, its titles and the inspector never show an author's email. On a public gateway
+  the API already sends them empty.
+
+Found while previewing, and fixed:
+
+- The frame tokens (`@inorbithr/ui/frame/tokens.css`) have no `--tone-amber`, only blue, green, teal,
+  violet, red and plain, plus `--brand-amber` and the status colours. The Heat bar and the inspector's
+  newest-commit dot used `--tone-amber` and drew nothing. They now use `--brand-amber`, which the frame
+  sets for light and dark. `function-designer.tsx` had the same undefined token on its "server would
+  refuse this manifest" box, so that box drew no border or tint. It now uses `--warning`, like the other
+  warnings in the app.
+- The Blame and Heat buttons set `aria-pressed` but the shared button style has no pressed look. The two
+  toggles now use `aria-pressed:bg-accent`, as the lake's filter chips do.
+- At 390 px the 16 rem gutter covered most of the code. Below the `sm` breakpoint the gutter is 76 px
+  and shows the short id only; the author, date and subject stay in its title. (The mock-up used 124 px
+  with an ellipsis; the short id alone keeps more of the code on screen.)
+
+Proof, 2026-11-28, headless Chrome over CDP on `#/code/ahto/blob/HEAD/ui/app/src/views/workbench.tsx#L1150-L1160`,
+against a private gateway and a public one (`AHTO_PUBLIC=true`), at 1440 px light and dark and 390 px light:
+
+- Both toggles press; the pressed Blame button's background is the accent colour.
+- 544 gutter links (one per hunk) and 2,000 heat bars (the lines shown before "Show all").
+- The inspector's "Lines 1150–1160" lists three commits newest first, for example "4 of 11 lines".
+- 0 emails in the page text and 0 in title attributes on both gateways. The REST answer for lines 1–40
+  carries 11 commits with an email on the private gateway and 0 on the public one.
+- No horizontal page overflow. The gutter and line numbers stay put when the code scrolls sideways.
+- README.md: Blame is off while rendered ("press Source") and on for the source.
+- 0 console errors.
+- `pnpm typecheck` passes; `pnpm test` passes 320 of 320, including five new tests in `test/blame.test.ts`
+  (the per-line layout, missing lines, heat ranking, a selection's counts, and paging plus the cache
+  against a fake fetch).
+
+Not in this step: blame on a selection toolbar (step 3), and blame across renames beyond what git's own
+answer gives (the title names the old path and line when they differ).

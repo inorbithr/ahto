@@ -63,6 +63,8 @@ import {
   type RunQueryResponse,
   type ActivityBucket,
   type FindFilesResponse,
+  GetBlameResponseSchema,
+  type GetBlameResponse,
   GetCommitResponseSchema,
   GetReviewResponseSchema,
   GetFileResponseSchema,
@@ -94,7 +96,8 @@ export type { ActivityBucket, CommitSummary, FileChange, FileMatch, Repository, 
 export type { FindFilesResponse, SearchResponse };
 export type { SearchGroup, SearchHit, TextRange } from "./gen/ahto/source/v1/source_pb.ts";
 export { SearchKind };
-export type { GetCommitResponse, GetFileResponse, GetTreeResponse, ListHistoryResponse, ListRepositoriesResponse, ResolveResponse };
+export type { BlameCommit, BlameHunk } from "./gen/ahto/source/v1/source_pb.ts";
+export type { GetBlameResponse, GetCommitResponse, GetFileResponse, GetTreeResponse, ListHistoryResponse, ListRepositoriesResponse, ResolveResponse };
 export type { GetUpkeepResponse, ListAuthorsResponse, ListFoldersResponse, RunQueryResponse };
 export type { Owner } from "./gen/ahto/source/v1/source_pb.ts";
 export type { Review, ReviewComment, ReviewMessage, Reviewer } from "./gen/ahto/source/v1/source_pb.ts";
@@ -612,6 +615,26 @@ async function historyPages(repo: string, commit: string, path: string, from: nu
 
 export const getCommit = (repo: string, commit: string): Promise<GetCommitResponse> =>
   immutable(GetCommitResponseSchema, address("commit", { repo, commit }));
+
+/** Who last changed each line of `path` at `commit` (GetBlame, `git blame` on the mirror), the whole file. An
+ *  answer the gateway cuts short (`truncated`) is read on from `next_start_line` and joined into one, each commit
+ *  named once. Kept by commit and path: a commit's blame never changes. */
+export const getBlame = (repo: string, commit: string, path: string): Promise<GetBlameResponse> =>
+  once(`blame ${address("blame", { repo, commit, path })}`, async () => {
+    const page = async (start: number) =>
+      parse(GetBlameResponseSchema, await call<JsonValue>(address("blame", { repo, commit, path, start_line: start || undefined })));
+    const all = await page(0);
+    const named = new Set(all.commits.map((c) => c.commit));
+    for (let b = all, guard = 0; b.truncated && b.nextStartLine > 0 && guard < 100; guard++) {
+      b = await page(b.nextStartLine);
+      all.hunks.push(...b.hunks);
+      for (const c of b.commits) if (!named.has(c.commit)) named.add(c.commit), all.commits.push(c);
+      all.totalLines = Math.max(all.totalLines, b.totalLines);
+      all.truncated = b.truncated;
+      all.nextStartLine = b.nextStartLine;
+    }
+    return all;
+  });
 
 /** The pull request or Gerrit change that landed `commit`, with its reviewers, conversation and inline comments
  *  (GetReview, 2026-11-27); null when the forge has none. Kept like an immutable answer for the tab; a failure
