@@ -27,12 +27,10 @@ RUN apt-get update \
 	&& git config --system --add safe.directory '*'
 
 # Nothing lives under HOME: a GitHub container job sets HOME=/github/home.
-# node and pnpm (the UI) are not CI tools here; MISE_DISABLE_TOOLS keeps `mise install`
-# and `mise run` from installing them.
+# node and pnpm are CI tools too: the `ui` check typechecks, builds and tests ui/app.
 ENV MISE_DATA_DIR=/opt/mise \
 	MISE_YES=1 \
 	MISE_TRUSTED_CONFIG_PATHS=/ \
-	MISE_DISABLE_TOOLS=node,pnpm \
 	GOCACHE=/opt/go/cache \
 	GOMODCACHE=/opt/go/mod \
 	GOLANGCI_LINT_CACHE=/opt/go/lint \
