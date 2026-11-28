@@ -51,8 +51,14 @@ need glibc 2.35 or newer; musl systems such as Alpine are not supported yet.
 
 ```sh
 git tag v0.1.0 && git push origin v0.1.0
+```
+
+<!-- private:start -->
+```sh
 gh attestation verify ahto-linux-amd64 --repo inorbithr/ahto   # check a downloaded binary
 ```
+<!-- private:end -->
+
 
 Protos live in `proto/` (buf). To add a package, add a file under `proto/` and run
 `mise run proto`.

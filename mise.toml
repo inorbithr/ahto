@@ -171,7 +171,13 @@ run = "go test -race -count=1 -shuffle=on ./..."
 
 [tasks."test:plain"]
 description = "The tests whose answers depend on the duckdb_arrow tag, without it: Arrow is ErrArrowNotBuilt and /arrow answers 501"
-run = "go test -race -tags= ./src/adapters/... ./src/source/..."
+# src/source runs only its tests that read duckdb.ArrowBuilt or call checkArrow and
+# checkArrowEncodings; the rest of it gives the same answer with or without the tag and
+# already runs under `test`. A new src/source test that depends on the tag goes in this list.
+run = [
+  "go test -race -tags= ./src/adapters/...",
+  "go test -race -tags= -run '^(TestAgentTools|TestFindActivityMatchGit|TestFunctionSQL|TestFunctionResolve|TestStreamTimeLapse|TestWorkbenchMatchGit)$' ./src/source/...",
+]
 
 [tasks."test:noir"]
 description = "src/parse with the noir tag: vet, then the tests, Noir included (ADR 0006)"
@@ -220,6 +226,10 @@ run = "go test -run '^$' -bench . -benchmem ./..."
 description = "Known vulnerabilities in the code paths ahto calls (govulncheck)"
 run = "govulncheck ./..."
 
+[tasks."docs:public"]
+description = "README.md and docs/ name the private repository only inside private blocks (the UI's docs build refuses them; CI has no node)"
+run = "scripts/docs-public.sh"
+
 [tasks.secrets]
 description = "Scan the git history and the working tree for secrets (gitleaks)"
 run = ["gitleaks git --redact --no-banner .", "gitleaks dir --redact --no-banner ."]
@@ -259,7 +269,7 @@ run = "buf generate"
 
 [tasks.check]
 description = "Everything a change must pass: format, tidy, vet, lint, tests, vulnerabilities, secrets"
-depends = ["fmt:check", "tidy:check", "mod:verify", "proto:lint", "proto:check", "vet", "vet:plain", "lint", "lint:plain", "lint:noir", "test", "test:plain", "test:noir", "vuln", "secrets"]
+depends = ["fmt:check", "tidy:check", "mod:verify", "proto:lint", "proto:check", "vet", "vet:plain", "lint", "lint:plain", "lint:noir", "test", "test:plain", "test:noir", "vuln", "docs:public", "secrets"]
 
 [tasks.ci]
 description = "What a CI job runs: the check gate, then the build"
