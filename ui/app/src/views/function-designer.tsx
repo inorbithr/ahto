@@ -251,7 +251,7 @@ export function FunctionDesigner({ onAdd }: { onAdd: () => void }) {
           </div>
 
           {problems.length ? (
-            <div role="status" className="rounded-lg border border-[var(--tone-amber)]/40 bg-[var(--tone-amber)]/8 px-3 py-2.5 text-[12.5px]">
+            <div role="status" className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2.5 text-[12.5px]">
               <div className="font-medium">The server would refuse this manifest:</div>
               <ul className="mt-1 list-disc pl-5">
                 {problems.map((p) => (

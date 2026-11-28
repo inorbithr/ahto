@@ -16,7 +16,9 @@ import { timestampMs } from "@bufbuild/protobuf/wkt";
 import { cn } from "@inorbithr/ui/frame/cn";
 import { ChevronDown, ChevronUp, Download, History, Link2, X } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { ApiError, useLoad } from "../api.ts";
+import { ApiError, RPC, unserved, useLoad } from "../api.ts";
+import { blameLines, blameTime, heatTone, type BlameLine } from "../blame.ts";
+import { useAllowed } from "../notifications.tsx";
 import { codeLines, fileLang, type Piece } from "../code-highlight.ts";
 import { formatCode, parentsOf, pickLines, shortRef, type Lines } from "../code-route.ts";
 import { Pieces, useLanguage } from "../code.tsx";
@@ -27,6 +29,7 @@ import { Note, useMedia, WIDE } from "../parts.tsx";
 import {
   commitOf,
   getCommit,
+  getBlame,
   getFile,
   getText,
   listHistory,
@@ -111,6 +114,10 @@ export const langBadge = (lang: string) => BADGE[lang] ?? lang.slice(0, 4);
 /** The files opened in each repository, in the order they were opened, for this tab's life. */
 const opened = new Map<string, string[]>();
 
+/** Whether Blame and Heat are on: they stay on from file to file for this tab's life. */
+const helpers = { blame: false, heat: false };
+export type Helpers = typeof helpers;
+
 export const BTN =
   "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[12.5px] whitespace-nowrap transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent [&>svg]:size-3.5";
 
@@ -130,6 +137,8 @@ export function FileView({ repo, rev, path, lines, vs }: { repo: string; rev: st
   const { d = null, s = null } = load.data ?? {};
   const md = /\.(md|markdown|mdown)$/i.test(path);
   const [rendered, setRendered] = useState(true);
+  const [on, setOn] = useState<Helpers>(() => ({ ...helpers }));
+  const toggle = (k: keyof Helpers) => setOn((o) => (helpers[k] = !o[k], { ...o, [k]: helpers[k] }));
   return (
     <div className="flex h-full min-h-0 flex-col">
       <Tabs repo={repo} at={at} path={path}>
@@ -142,6 +151,8 @@ export function FileView({ repo, rev, path, lines, vs }: { repo: string; rev: st
           md={md && !vs && d?.text != null}
           rendered={rendered}
           flip={() => setRendered((r) => !r)}
+          on={on}
+          toggle={toggle}
         />
       </Tabs>
       <Meta repo={repo} at={at} path={path} d={d} />
@@ -153,7 +164,7 @@ export function FileView({ repo, rev, path, lines, vs }: { repo: string; rev: st
         ) : s ? (
           <DiffView key={`${s.base}\u0000${s.head}`} repo={repo} at={at} path={path} vs={vs!} s={s} lines={lines} busy={load.loading} />
         ) : d ? (
-          <Body repo={repo} at={at} path={path} d={d} lines={lines} rendered={md && rendered} />
+          <Body repo={repo} at={at} path={path} d={d} lines={lines} rendered={md && rendered} on={on} />
         ) : null}
       </div>
     </div>
@@ -218,16 +229,49 @@ function Tabs({ repo, at, path, children }: { repo: string; at: string; path: st
   );
 }
 
-/** Blame, Heat, Show or Hide changes, History, Source or Rendered, Download. Blame and Heat wait for
- *  GetBlame; Show changes waits for the file's history, and shows its last change in place. */
-function Controls(p: { repo: string; at: string; path: string; d?: Loaded | null; diff: boolean; md: boolean; rendered: boolean; flip: () => void }) {
+/** Blame, Heat, Show or Hide changes, History, Source or Rendered, Download. Blame and Heat are toggles that
+ *  stay on from file to file; Show changes waits for the file's history, and shows its last change in place. */
+function Controls(p: {
+  repo: string;
+  at: string;
+  path: string;
+  d?: Loaded | null;
+  diff: boolean;
+  md: boolean;
+  rendered: boolean;
+  flip: () => void;
+  on: Helpers;
+  toggle: (k: keyof Helpers) => void;
+}) {
   const { repo, at, path, d } = p;
   const h = useLoad(
     () => (d && !p.diff ? listHistory(repo, d.commit, path, "", 1) : Promise.resolve(null)),
     `${repo}\u0000${d?.commit ?? ""}\u0000${path}\u0000last\u0000${p.diff}`,
   );
   const last = h.data?.commits[0];
-  const blame = "Blame needs GetBlame, which this gateway does not serve yet";
+  const allowed = useAllowed(RPC.getBlame);
+  // Why Blame and Heat are off here, or "" when they can be pressed.
+  const off = !allowed
+    ? "This gateway does not allow GetBlame"
+    : p.diff
+      ? "Blame shows on the file, not on its changes: press Hide changes"
+      : p.md && p.rendered
+        ? "Blame shows on the source: press Source"
+        : d && d.text == null
+          ? "This file has no lines to blame"
+          : "";
+  const helper = (k: keyof Helpers, label: string, what: string) => (
+    <button
+      type="button"
+      className={cn(BTN, "aria-pressed:bg-accent aria-pressed:text-foreground aria-pressed:border-foreground/25")}
+      disabled={!!off}
+      aria-pressed={!off && p.on[k]}
+      title={off || (p.on[k] ? `Hide ${what}` : `Show ${what}`)}
+      onClick={() => p.toggle(k)}
+    >
+      {label}
+    </button>
+  );
   const changes = p.diff ? (
     <a className={BTN} href={formatCode({ view: "blob", repo, ref: at, path })} aria-pressed title="Show the file as it is at this ref">
       Hide changes
@@ -247,12 +291,8 @@ function Controls(p: { repo: string; at: string; path: string; d?: Loaded | null
   );
   return (
     <>
-      <button type="button" className={BTN} disabled title={blame}>
-        Blame
-      </button>
-      <button type="button" className={BTN} disabled title={`Heat ${blame.slice(6)}`}>
-        Heat
-      </button>
+      {helper("blame", "Blame", "who last changed each line")}
+      {helper("heat", "Heat", "how recently each line changed")}
       {changes}
       <a className={BTN} href={formatCode({ view: "commits", repo, ref: at, path })} title="Every commit that changed this file">
         <History />
@@ -320,7 +360,7 @@ function Meta({ repo, at, path, d }: { repo: string; at: string; path: string; d
 }
 
 /** Why there is no text to draw, or the text: rendered Markdown, or the lines. */
-function Body({ repo, at, path, d, lines, rendered }: { repo: string; at: string; path: string; d: Loaded; lines?: Lines; rendered: boolean }) {
+function Body({ repo, at, path, d, lines, rendered, on }: { repo: string; at: string; path: string; d: Loaded; lines?: Lines; rendered: boolean; on: Helpers }) {
   const e = d.file.entry;
   if (e?.kind === "gitlink") return <Note>A submodule at commit {e.oid}. Its files are not in this repository.</Note>;
   if (d.text == null)
@@ -348,15 +388,22 @@ function Body({ repo, at, path, d, lines, rendered }: { repo: string; at: string
           <Link2 className="size-3.5" />A symbolic link to <span className="font-mono">{e.symlinkTarget}</span>
         </p>
       ) : null}
-      <Code key={d.commit} repo={repo} at={at} path={path} lake={e?.language} text={d.text} lines={lines} />
+      <Code key={d.commit} repo={repo} at={at} commit={d.commit} path={path} lake={e?.language} text={d.text} lines={lines} on={on} />
     </>
   );
 }
 
 /** The lines with their numbers. A number is a link to its `#L`; shift extends the selection. Only the shown lines
  *  are coloured, so a generated parser of a few MB colours its first 2000 lines at once (codeLines caps the rest). */
-function Code(p: { repo: string; at: string; path: string; lake?: string; text: string; lines?: Lines }) {
-  const { repo, at, path, text, lines } = p;
+function Code(p: { repo: string; at: string; commit: string; path: string; lake?: string; text: string; lines?: Lines; on: Helpers }) {
+  const { repo, at, path, text, lines, on } = p;
+  const want = on.blame || on.heat;
+  const b = useLoad(
+    () => (want ? getBlame(repo, p.commit, path) : Promise.resolve(null)),
+    `${repo}\u0000${p.commit}\u0000${path}\u0000blame\u0000${want}`,
+  );
+  const blamed = useMemo(() => (b.data ? blameLines(b.data) : []), [b.data]);
+  const gutter = on.blame && !!b.data;
   const all = useMemo(() => textLines(text), [text]);
   const [full, setFull] = useState(false);
   const shown = full || all.length <= CUT_LINES ? all.length : Math.max(CUT_LINES, lines ? Math.min(lines.to, all.length) : 0);
@@ -383,19 +430,33 @@ function Code(p: { repo: string; at: string; path: string; lake?: string; text: 
   const width = `${String(all.length).length + 1}ch`;
   return (
     <div ref={box} className="py-2.5">
-      <pre className="min-w-max font-mono text-[13px] leading-[19px]">
+      {want && (b.loading || b.error) && !b.data ? (
+        <p role="status" className="text-muted-foreground border-b px-4 pb-2 text-[12.5px]">
+          {b.error ? (unserved(b.error) ? "This gateway does not serve GetBlame." : `Blame failed: ${b.error}`) : "Reading the blame…"}
+        </p>
+      ) : null}
+      <pre className="min-w-max font-mono text-[13px] leading-[19px] [--blame-w:4.75rem] sm:[--blame-w:16rem]">
         {pieces.map((line, i) => {
           const n = i + 1;
           const on = !!lines && n >= lines.from && n <= lines.to;
+          const bl = blamed[i];
           return (
             <div key={n} data-line={n} id={`L${n}`} className={cn("flex", on ? "bg-accent" : "bg-background")}>
+              {gutter ? <Gutter repo={repo} path={path} l={bl} /> : null}
               <a
                 href={formatCode({ view: "blob", repo, ref: at, path, lines: { from: n, to: n } })}
                 onClick={pick(n)}
                 aria-label={`Line ${n}`}
-                className={cn("sticky left-0 shrink-0 bg-inherit pr-4 pl-4 text-right select-none hover:text-foreground", on ? "text-foreground" : "text-muted-foreground/55")}
-                style={{ minWidth: `calc(${width} + 2rem)` }}
+                className={cn(
+                  "sticky shrink-0 bg-inherit pr-4 pl-4 text-right select-none hover:text-foreground",
+                  gutter ? "" : "left-0",
+                  on ? "text-foreground" : "text-muted-foreground/55",
+                )}
+                style={{ minWidth: `calc(${width} + 2rem)`, left: gutter ? BLAME_W : undefined }}
               >
+                {p.on.heat && bl ? (
+                  <span aria-hidden className="absolute inset-y-0 left-0 w-[3px]" style={{ background: heatTone(bl.heat) }} />
+                ) : null}
                 {n}
               </a>
               <span className="pr-6 whitespace-pre">
@@ -417,6 +478,42 @@ function Code(p: { repo: string; at: string; path: string; lake?: string; text: 
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** The Blame gutter's width, set on the <pre>: 16rem from the sm breakpoint, and on a phone only the short id
+ *  (the rest is in the title) so the code keeps the screen. The line numbers stick to its right edge. */
+const BLAME_W = "var(--blame-w)";
+
+/** One line's Blame cell. A hunk's first line names its commit (short id, author, when) under a hairline, its
+ *  second line gives the subject, and the rest stay blank so the hunks read as blocks. Names only: an author's
+ *  email is never shown. The id links to the commit; the title has the whole story. */
+function Gutter({ repo, path, l }: { repo: string; path: string; l?: BlameLine }) {
+  const base = "sticky left-0 z-[1] flex shrink-0 items-center gap-2 overflow-hidden bg-inherit pr-2 pl-3 font-sans text-[11.5px] select-none sm:pr-3 sm:pl-4";
+  const style = { width: BLAME_W, boxShadow: `inset -1px 0 0 var(--border)${l?.first ? ", inset 0 1px 0 var(--border)" : ""}` };
+  if (!l) return <span aria-hidden className={base} style={style} />;
+  const c = l.c;
+  const at = blameTime(c);
+  const title = [
+    `${c.commit.slice(0, 12)}  ${c.author || "unknown"}${at ? `, ${whenText(at)}` : ""}`,
+    c.subject,
+    l.path && l.path !== path ? `Line ${l.from} of ${l.path} in that commit` : "",
+    c.boundary ? "A root commit: git gives it every line it found no older change for." : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  if (l.first)
+    return (
+      <a href={formatCode({ view: "commit", repo, id: c.commit })} className={cn(base, "text-muted-foreground hover:text-foreground")} style={style} title={title}>
+        <span className="font-mono text-[11px]">{c.commit.slice(0, 7)}</span>
+        <span className="text-foreground/85 hidden min-w-0 truncate sm:inline">{c.author || "unknown"}</span>
+        {at ? <span className="ml-auto hidden shrink-0 tabular-nums sm:inline">{whenText(at)}</span> : null}
+      </a>
+    );
+  return (
+    <span className={cn(base, "text-muted-foreground/80")} style={style} title={l.second ? title : undefined}>
+      {l.second ? <span className="hidden min-w-0 truncate sm:inline">{c.subject}</span> : null}
+    </span>
   );
 }
 
