@@ -33,6 +33,7 @@
     {"name": "test:noir", "run": "mise run test:noir", "inputs": ["@go"], "needs": ["go"]},
     {"name": "vuln", "run": "mise run vuln", "inputs": ["@go"], "needs": ["go"], "salt": "daily"},
     {"name": "build", "run": "scripts/build.sh", "inputs": ["@go"], "needs": ["go"]},
+    {"name": "docs:public", "run": "mise run docs:public", "inputs": ["README.md", "docs", "scripts/docs-public.sh", "mise.toml"]},
     {"name": "secrets","run": "mise run secrets", "inputs": ["."], "salt": "commit"}
   ]
 }

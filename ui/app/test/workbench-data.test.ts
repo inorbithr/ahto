@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { initials } from "../src/format.ts";
 import { axisOf, clampFrom, commitsIn, deltaText, liveMonths, periodsOf, slotCount, slotOf, slotStart, yearRows } from "../src/workbench-data.ts";
-import { add, baseFor, bucketText, childOf, churn, fillBuckets, fillMonths, fitScale, nextStop, rangeOf, rangeText, snap, startOf, stepsBetween, windowOf, groupUnder, languageMix, languageOf, monthBuckets, monthsBetween, outlineOf, roleCounts, roleLabel, startAfter, startAt, stopStarts, stopsOf, treemap, upkeep } from "../src/workbench-data.ts";
+import { add, baseFor, bucketStop, bucketText, childOf, churn, fillBuckets, fillMonths, fitScale, nextStop, rangeOf, rangeText, snap, startOf, stepsBetween, windowOf, groupUnder, languageMix, languageOf, monthBuckets, monthsBetween, outlineOf, roleCounts, roleLabel, startAfter, startAt, stopStarts, stopsOf, treemap, upkeep } from "../src/workbench-data.ts";
 
 const at = (s: string) => Date.parse(s);
 
@@ -137,6 +137,14 @@ test("stopsOf keeps each month's newest commit, oldest month first, and startAt 
   assert.equal(baseFor(s[0], s[1]), "c");
   const same = stopsOf([{ commit: "y", time: at("2024-05-01T00:00:00Z") }, { commit: "x", time: at("2024-05-01T00:00:00Z") }]);
   assert.deepEqual(same.map((x) => [x.commit, x.first]), [["y", "x"]], "newest first: the first seen is the newer of equals");
+
+  // A bucket that names its stop (GetActivity's commit, author_time, first_commit) is the same stop with no read.
+  const jan = at("2024-01-01T00:00:00Z");
+  const own = bucketStop(jan, { commit: "c", time: at("2024-01-31T23:00:00Z"), first: "b" });
+  assert.deepEqual(own && { start: own.start, commit: own.commit, time: own.time, first: own.first }, { start: s[0].start, commit: s[0].commit, time: s[0].time, first: s[0].first });
+  assert.equal(own && baseFor(null, own), "b^");
+  assert.equal(bucketStop(jan, { commit: "", time: 0, first: "" }), null, "an older gateway names none: the window is read");
+  assert.equal(bucketStop(jan, { commit: "c", time: 0, first: "" })?.first, "c", "a one-commit bucket without first_commit");
 });
 
 test("startOf, add and stepsBetween agree at every scale, in UTC, across a leap day and year end", () => {
