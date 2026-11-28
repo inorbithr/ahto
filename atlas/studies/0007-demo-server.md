@@ -670,10 +670,25 @@ the UI build first.
   path apart from the `/Users/you/...` placeholder in the add-repository form.
 - Not in it: the owner's gateway on port 9090 was not restarted (same reason as above).
 
-## Not done
+## Engine and UI at bf21d1d: the UI on main's own package files (2026-11-28)
 
-- The `@xyflow/react` 13 migration of the canvas, so `main`'s own lockfile builds again.
-  Until then every UI deploy uses the pre-#43 package files, as above.
+Asked (ahto-ui, 2026-11-28): #50, the canvas on `@xyflow/react` 13, is merged into `main`;
+redeploy the demo UI.
+
+- Built from a clean `git archive` of bf21d1d with `main`'s own `ui/app/package.json` and
+  `pnpm-lock.yaml`, so the pre-#43 workaround of the section above is gone.
+  `pnpm install --frozen-lockfile`, `pnpm run build` and `pnpm test` pass, 308 of 308.
+- The built bundle has no "0x19", no "inorbithr/ahto", no `pages.dev`, no email, and no home
+  path apart from the add-repository placeholder.
+- `AHTO_VERSION=bf21d1d UI=1 UI_DIST=ui/app/dist scripts/deploy.sh`: the build passes, the
+  service is active, and the server reports `ahto version bf21d1d`.
+- Checks, run on the server, because this Mac's network breaks TLS to the demo with its own
+  certificate: `https://demo.ahto.dev/`, `/api/openapi.json`, `/api/llms.txt` and `/llms.txt`
+  answer 200, and the page loads the new bundle `assets/index-Bjl2fxOx.js`.
+- Not in it: `main` moved on to 0f9a392 (#52, CLI help text only), which the demo does not
+  need. The owner's gateway on port 9090 was not restarted.
+
+## Not done
 
 - A memory limit for `ahto parse` (or a parse in batches) so a full parse of the demo's
   repositories finishes; until then the code views of the newest commits stay empty.
