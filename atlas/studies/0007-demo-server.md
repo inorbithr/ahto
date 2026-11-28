@@ -643,7 +643,37 @@ Asked (owner, 2026-11-27, after pushing the fix for CI run 46059379109): redeplo
   IP-shaped strings are loopback defaults and SVG path numbers.
 - Not in it: the owner's gateway on port 9090 was not restarted (same reason as above).
 
+## Everything at 14c898c, the UI on its earlier packages, and the site at ahto-site 1cfe1ff (2026-11-28)
+
+Asked (owner, 2026-11-28): deploy everything to the demo, ahto.dev and the APIs, and check
+the UI build first.
+
+- The UI build on `main` fails. #43 (the ui-major Dependabot group, 47d9d72) moved
+  `@xyflow/react` to 13.0.2, and `ui/app/src/views/canvas.tsx` still uses the 12 API:
+  `pnpm run build` stops in tsc with TS2305 (no `applyNodeChanges`, no `useStore`), TS2322
+  (`OnNodesChange<CardNode>`) and TS7006. Version 13 has `NodeChangeset` and
+  `useReactFlowStoreApi` in their place. The CI check does not build the UI, so it stayed
+  green. The canvas belongs to the UI session, which was told.
+- Decided: ship `main`'s UI source with the package versions from before #43. Between
+  f518afe and 14c898c only `ui/app/package.json` and `ui/app/pnpm-lock.yaml` changed under
+  `ui/`, so this is the same code on the packages it was written for. With them,
+  `pnpm run build` passes and `pnpm test` passes 308 of 308.
+- Engine and API: a clean `git archive` of 14c898c and `UI=1 UI_DIST=ui/app/dist
+  scripts/deploy.sh`. The server reports `ahto version 14c898c` and the service is active.
+- Site: a fresh clone of ahto-site `main` at 1cfe1ff. `mise run build` and `mise run check`
+  pass, and it was sent as the ahto-deploy skill says (assets first, then the rest with
+  `/speed` left alone, then the ownership fix). The live Caddy site file matches
+  `deploy/ahto.dev.caddy`, and Caddy is v2.11.9.
+- Checks: `https://demo.ahto.dev/`, `/api/openapi.json`, `/api/llms.txt`, `/llms.txt`,
+  `https://ahto.dev/` and `/robots.txt` answer 200, and both pages load the new bundles. The
+  built bundles have no "0x19", no "inorbithr/ahto", no `pages.dev`, no email, and no home
+  path apart from the `/Users/you/...` placeholder in the add-repository form.
+- Not in it: the owner's gateway on port 9090 was not restarted (same reason as above).
+
 ## Not done
+
+- The `@xyflow/react` 13 migration of the canvas, so `main`'s own lockfile builds again.
+  Until then every UI deploy uses the pre-#43 package files, as above.
 
 - A memory limit for `ahto parse` (or a parse in batches) so a full parse of the demo's
   repositories finishes; until then the code views of the newest commits stay empty.
