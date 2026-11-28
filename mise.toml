@@ -260,6 +260,12 @@ description = "The UI's typecheck and tests"
 dir = "ui/app"
 run = ["pnpm typecheck", "pnpm test"]
 
+[tasks."ui:ci"]
+description = "The UI as CI checks it: the locked packages, the typecheck and build, the tests"
+dir = "ui/app"
+depends = ["ui:setup"]
+run = ["pnpm build", "pnpm test"]
+
 [tasks."ui:proto"]
 description = "Generate the UI's TypeScript from proto/ahto/source with protobuf-es into ui/app/src/gen (ui/app/buf.gen.yaml)"
 dir = "ui/app"
@@ -269,7 +275,7 @@ run = "buf generate"
 
 [tasks.check]
 description = "Everything a change must pass: format, tidy, vet, lint, tests, vulnerabilities, secrets"
-depends = ["fmt:check", "tidy:check", "mod:verify", "proto:lint", "proto:check", "vet", "vet:plain", "lint", "lint:plain", "lint:noir", "test", "test:plain", "test:noir", "vuln", "docs:public", "secrets"]
+depends = ["fmt:check", "tidy:check", "mod:verify", "proto:lint", "proto:check", "vet", "vet:plain", "lint", "lint:plain", "lint:noir", "test", "test:plain", "test:noir", "vuln", "docs:public", "ui:ci", "secrets"]
 
 [tasks.ci]
 description = "What a CI job runs: the check gate, then the build"

@@ -190,7 +190,45 @@ passed `-count=1` and `-shuffle=on`, which turn Go's test cache off.
 **Proof:** `scripts/docs-public.sh` exits 1 on main (`docs/development.md:54`) and 0 with
 the fix. `mise run ci` passes on the Mac.
 
+## The UI in CI (2026-11-28)
+
+**Asked:** the UI session, 2026-11-28: Dependabot's xyflow 13 bump (#43) went green and left
+main's UI build broken (`canvas.tsx` used names xyflow 13 removed). A UI typecheck and build
+in `ci/checks.json` would have caught it.
+
+**Found:**
+
+- `ci/checks.json` had no UI check, and `ci/Dockerfile` set `MISE_DISABLE_TOOLS=node,pnpm`,
+  so the image had neither tool. The `check` run of #43 (2026-11-28, run 46123579285)
+  passed without ever typechecking or building `ui/app`.
+- `mise.toml` already had `ui:setup` (`pnpm install --frozen-lockfile`), `ui:build`
+  (`tsc --noEmit && vite build`) and `ui:check` (typecheck and tests), but no task ran
+  them in a gate.
+- The UI build reads `README.md` and `docs/` (the web app's docs), so those are inputs too.
+- `ci-image.yml` rebuilds the image on a push to main that touches `ci/Dockerfile`,
+  `mise.toml` or `mise.lock`.
+
+**Decided:**
+
+- One task, `ui:ci`: `ui:setup`, then `pnpm build` (which typechecks) and `pnpm test`.
+  It is in `[tasks.check]` too, so `mise run ci` on a laptop runs what CI runs.
+- A `ui` check in `ci/checks.json` with inputs `ui/app`, `README.md`, `docs`, `mise.toml`
+  and `mise.lock`: a Go-only change keeps its cached verdict.
+- The check runs `MISE_DISABLE_TOOLS= mise run ui:ci`, so it works on the image built
+  before this change (mise installs node and pnpm on demand) and on the next one.
+- The image no longer disables node and pnpm, so they come pinned from `mise.lock`.
+- It lands after #50 (the xyflow 13 fix), or its own `check` would fail on main's UI.
+
+**Built:** `mise.toml` (`ui:ci`, and in `check`), `ci/checks.json` (`ui`), `ci/Dockerfile`
+(node and pnpm kept).
+
+**Proof:** `mise run ui:ci` passes on main with #50 merged: frozen install, typecheck,
+build and 308 of 308 tests.
+
 ## Not built yet
+
+- The pnpm store is not warmed in the image, so the `ui` check downloads the UI's packages
+  on each run whose inputs changed.
 
 - Faster `src/source` and `src/function` tests. `TestStreamTimeLapse` alone is 68 s, and
   it runs under both `test` and `test:plain`.
