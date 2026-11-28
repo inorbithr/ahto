@@ -111,10 +111,89 @@ passed `-count=1` and `-shuffle=on`, which turn Go's test cache off.
   on the next build.
 - `ci/cache-delta.sh` was tested with macOS and GNU tools.
 
+## Runner disk (2026-11-27)
+
+**Asked:** why does every `check` job fail since 22:24Z, and how can it be made lighter?
+
+**Found:**
+- From 22:24Z every `check` run failed: main at 54b60fc, PR #35 twice, #44 and the
+  Dependabot branches. Each died in `ahto-check run`, and the runner could not write its
+  own log: `System.IO.IOException: No space left on device` in the runner's `_diag`
+  folder, so GitHub kept no step log. The last pass was 22:05Z, on #39's branch.
+- None of the workflow, the image or the cache caused it. `ci.yml` had not changed. The
+  image was the 19:36Z build and the earlier passes ran on it. The restored Go delta was
+  52 to 91 MB.
+- The disk was simply full:
+  - The image is 9.43 GB unpacked (above). Its build of 19:36Z printed a Go build cache of
+    5.1 GB, modules of 2.2 GB, mise tools of 465 MB and a lint cache of 55 MB.
+  - On top of that, #37 to #39 changed most Go packages, so the run rebuilt them. Three
+    race test sets (test, test:plain, test:noir), vet and lint ran at once.
+  - The race test binaries of one tag set measured 1.8 GB on the Mac (41 packages,
+    largest `cli` 204 MB, `entrypoint` 180 MB, `src/source` 165 MB). Go deletes each test
+    binary after its run, so the peak is the binaries in flight plus the new cache
+    entries.
+- Of the 2.2 GB of modules, libduckdb for five platforms is about 1.1 GB, extracted plus
+  zips. A linux job needs only linux-amd64.
+
+**Decided:**
+- The job makes room instead of trimming the checks. The runner's preinstalled Android
+  SDK, .NET, GHC and tool cache serve no check, so `ci.yml` mounts them into the container
+  and its first step deletes them in the background. Then the checks start at once. The
+  job's last step prints `df` for `/__w` even when a gate fails, to show how close a run
+  comes to the end of the disk.
+- The other platforms' libduckdb stays in the image. `go mod tidy -diff` (tidy:check)
+  reads every platform's imports, so deleting those modules would make it download them
+  again. It would save about 0.9 GB, much less than the runner's own SDKs.
+- `-ldflags=-s -w` on the tests was measured too: 165 MB to 130 MB for `src/source`. It is
+  not taken, because it changes the test build keys and the cache in the image for a small
+  gain.
+
+**Proof:** the run of the disk fix (2026-11-27) passed. Its `df` step showed 3.9 GB free on
+`/__w` when the job started and 25 GB at the end, once the runner's SDKs were deleted.
+
+## CI time (2026-11-28)
+
+**Asked:** why does a check run take about ten minutes?
+
+**Found:**
+- Runs took 10 min 16 s (2026-11-26), 9 min 51 s (the disk fix) and 9 min 33 s (#35, where
+  15 of 16 checks ran again because most Go packages had changed).
+- Nearly all of that time is three test packages. Under `test` (race): `src/source` 206.8 s,
+  `src/function` 253.6 s, `src/function/derive` 80.7 s. Under `test:plain`: `src/source`
+  again, 294.6 s. `test:noir` covers `src/parse` only, so `src/source` ran twice, not three
+  times.
+- `test:plain` reran every `src/source` test without the `duckdb_arrow` tag, but only six of
+  them answer differently without it: they read `duckdb.ArrowBuilt` or call `checkArrow` or
+  `checkArrowEncodings` (`TestAgentTools`, `TestFindActivityMatchGit`, `TestFunctionSQL`,
+  `TestFunctionResolve`, `TestStreamTimeLapse`, `TestWorkbenchMatchGit`).
+- On the Mac (2026-11-28), `src/source` without the tag took 225.6 s whole and 91.7 s for
+  those six. The slowest tests: `TestStreamTimeLapse` 68.4 s, `TestFunctions` 27.8 s,
+  `TestTreeHistoryMatchGit` 24.5 s, `TestFindActivityMatchGit` 24.2 s, `TestStreams` 10.0 s.
+- `src/function` on the Mac (race, 2026-11-28): 101.8 s, `src/function/derive` 31.9 s. The
+  slowest: the two `TestRun` (30.1 s and 16.3 s), `TestRunsOutlastRestart` 28.8 s,
+  `TestFetch` 19.9 s, `TestTryLeavesNothing` 13.0 s. These run once, under `test`.
+- CI has no node, so nothing in CI builds the UI. #35 added a line to
+  `docs/development.md` that names the private repository outside a private block. The
+  UI's docs build (`stripPrivate` in `ui/app/src/docs-data.ts`) refuses such a line, so the
+  UI build on main broke after the merge and CI stayed green.
+- The repository became public on 2026-11-28. GitHub gives public repositories a larger
+  standard Linux runner than private ones, so the next runs should be faster with no
+  change. Not measured yet.
+
+**Decided:**
+- `test:plain` runs all of `src/adapters` and only those six `src/source` tests. A new
+  `src/source` test that depends on the tag goes in the list in `mise.toml`.
+- A new check, `docs:public` (`scripts/docs-public.sh`, awk only), fails on such a line.
+  Its pattern is the same as `NEVER_PUBLIC` in `docs-data.ts`. The `docs/development.md`
+  line is now in a private block.
+
+**Proof:** `scripts/docs-public.sh` exits 1 on main (`docs/development.md:54`) and 0 with
+the fix. `mise run ci` passes on the Mac.
+
 ## Not built yet
 
-- Splitting `src/source`'s tests. They are 4 to 5 of the 5 minutes of a Go change and the
-  next target.
+- Faster `src/source` and `src/function` tests. `TestStreamTimeLapse` alone is 68 s, and
+  it runs under both `test` and `test:plain`.
 - Proof of the job in the image: built 2026-11-26 and checked with actionlint, but no run
   on GitHub yet (it runs on the next push). The module cache is not in the delta: a run
   after a `go.sum` change downloads the new modules until the image is rebuilt, which that

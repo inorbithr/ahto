@@ -3595,6 +3595,45 @@ loading of the history on linux and and rest of the repos".
   99 authors" bar lands in 0.22 s on f5921d48f1f9. The gateway's stream agrees: 304 commits, the newest
   f5921d48f1f9 at 2018-06-30T23:29:41Z.
 
+### Chunk 75: a time-bar stop comes with its bucket, so a click reads no history (2026-11-27)
+
+**Asked** (owner, 2026-11-27): "Year bars on linux take 3–4 s … The fix would be for the activity bars to
+include each bar's newest commit, so a click needs no history read at all. - The City view's author and
+stats reads on linux take 3–4 s. yeah I need this fixed". Then: "can we use redis or mdbx or something to
+help out with this issue?"
+
+**Found** (Study 0022, seventh report): on the demo, linux root authors took 3.54–3.99 s cold and the Arrow
+stats 1.70 s cold and 1.04 s warm, because the server kept no answer. A year stop needed a 3–4 s history
+window read.
+
+**Decided:**
+- The engine sends each bucket's newest commit, its time and its first commit (PR #39, merged), and keeps
+  Arrow answers in the gateway. No Redis or MDBX: a commit's answer never changes and one process serves it,
+  so an in-process cache needs no new service and no network hop.
+- A stop is taken from its bucket when the bucket has a commit. On an older gateway the UI keeps the window
+  read of ADR 0013.
+- `usePeople` keeps the full ListAuthors read with no `limit`, because it merges identities into people.
+
+**Built** (`workbench-data.ts`, `views/workbench.tsx`):
+- `bucketStop(start, bucket)` makes a `Stop` from the bucket's commit, time and first commit, or `null`.
+- `useActivity` puts that stop on each bucket. `stopIn(start)` returns it before any history read.
+- Tests for `bucketStop` in `test/workbench-data.test.ts`.
+
+**Proven** (2026-11-27, Vite :8097 on a local gateway built from PR #39, golang/go):
+- **Checks.** `npx tsc --noEmit` is clean and `npm test` passes 308 of 308.
+- City year-bar clicks land in 0.03–0.08 s with 0 history reads, on the bucket's own commit.
+- File view at 390 px: clicks land in 0.17–0.23 s.
+- City Play at year scale steps about every 2 s with 0 history reads and no console errors.
+- Arrow stats 0.51 s cold and 0.001 s warm. The full authors read 0.54 s.
+- On the demo's gateway, which runs PR #39 (Vite :8095 against the demo's API, torvalds/linux, 2026-11-27):
+  - City year-bar clicks land in 0.03–0.04 s with 0 history reads. Before: 3–4 s.
+  - Play steps every 2 s with 0 history reads. Its first frame takes about 8 s, waiting for the time-lapse stream's first frame (corrected 2026-11-28; it was put down to the stats).
+  - Arrow stats take 2.3–3.4 s at a commit nobody had read and 0.59–0.97 s read again. Authors take 0.77–1.59 s and 0.43–0.81 s. Both were 3–4 s.
+  - A commit's first stats read is still 2–3 s on the engine's side.
+- On the live demo (2026-11-28, demo.ahto.dev at `e956e04`, torvalds/linux, 1280 px, dark):
+  - City year-bar clicks land in 0.00–0.01 s with 0 history reads and no console errors.
+  - Play's first frame waits about 8 s: `timelapse/stream` at year scale sends its first byte at 5.59 s the first time and 0.26 s read again (83 MB, 375 frames). That wait is the engine's.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -4180,3 +4219,5 @@ move into Settings.
     - `Kv` (workbench) and `Facts` (parts);
     - docs-api's `ParamField` and the new parameter field;
     - functions.tsx's `BUILD` line and the designer's build step.
+- 2026-11-27, chunk 74: the time bar reads only the picked bucket's history; a linux root bar click went from 198 s to 1.11 s (ADR 0013, Study 0022 sixth report).
+- 2026-11-27, chunk 75: a stop comes with its bucket (PR #39's bucket commits), so a bar click and a Play step read no history: 0.03–0.08 s on golang/go locally and 0.03–0.04 s on linux against the demo's API, and 0.00–0.01 s on the live demo after the deploy (Study 0022 seventh report).
