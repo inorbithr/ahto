@@ -39,8 +39,6 @@ import { linesText, useCodeReload, useSourceLoad } from "./code.tsx";
 
 /** Above this the text is not fetched into the tab: download it instead. */
 const READ_MAX = 4 << 20;
-/** Above this the text is drawn plain: colouring it would hold the tab too long. */
-const COLOUR_MAX = 1 << 20;
 /** A longer text shows this many lines until "Show all". */
 const CUT_LINES = 2000;
 /** The tab strip keeps this many files per repository. */
@@ -350,17 +348,19 @@ function Body({ repo, at, path, d, lines, rendered }: { repo: string; at: string
           <Link2 className="size-3.5" />A symbolic link to <span className="font-mono">{e.symlinkTarget}</span>
         </p>
       ) : null}
-      <Code key={d.commit} repo={repo} at={at} path={path} text={d.text} lines={lines} />
+      <Code key={d.commit} repo={repo} at={at} path={path} lake={e?.language} text={d.text} lines={lines} />
     </>
   );
 }
 
-/** The lines with their numbers. A number is a link to its `#L`; shift extends the selection. */
-function Code({ repo, at, path, text, lines }: { repo: string; at: string; path: string; text: string; lines?: Lines }) {
+/** The lines with their numbers. A number is a link to its `#L`; shift extends the selection. Only the shown lines
+ *  are coloured, so a generated parser of a few MB colours its first 2000 lines at once (codeLines caps the rest). */
+function Code(p: { repo: string; at: string; path: string; lake?: string; text: string; lines?: Lines }) {
+  const { repo, at, path, text, lines } = p;
   const all = useMemo(() => textLines(text), [text]);
   const [full, setFull] = useState(false);
   const shown = full || all.length <= CUT_LINES ? all.length : Math.max(CUT_LINES, lines ? Math.min(lines.to, all.length) : 0);
-  const lang = text.length <= COLOUR_MAX ? fileLang(path) : null;
+  const lang = fileLang(path, p.lake);
   const ready = useLanguage(lang);
   const pieces = useMemo(() => codeLines(all.slice(0, shown).join("\n"), lang), [all, shown, lang, ready]);
   const box = useRef<HTMLDivElement>(null);
@@ -569,6 +569,7 @@ export function DiffBody(p: {
         repo={p.repo}
         at={p.at}
         path={p.path}
+        lake={s.after?.file.entry?.language ?? s.before?.file.entry?.language}
         vs={p.vs}
         diff={d.diff}
         a={d.a}
@@ -623,6 +624,7 @@ function DiffRows(p: {
   repo: string;
   at: string;
   path: string;
+  lake?: string;
   vs: string;
   diff: Diff;
   a: string[];
@@ -642,7 +644,7 @@ function DiffRows(p: {
     return m;
   }, [diff]);
   const size = Math.max(a.length, b.length);
-  const lang = a.join("\n").length <= COLOUR_MAX && b.join("\n").length <= COLOUR_MAX ? fileLang(path) : null;
+  const lang = fileLang(path, p.lake);
   const ready = useLanguage(lang);
   const pa = useMemo(() => codeLines(a.join("\n"), lang), [a, lang, ready]);
   const pb = useMemo(() => codeLines(b.join("\n"), lang), [b, lang, ready]);
