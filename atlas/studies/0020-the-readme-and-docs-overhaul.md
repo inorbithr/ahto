@@ -165,3 +165,37 @@ repository is public. Small, precise tweaks.
 
 - `scripts/docs-public.sh` passes on the edited README.md, and nothing else under README.md
   or docs/ says "Git analytics" or "private preview".
+
+## Fourth pass (2026-11-28): the one-line install
+
+### Asked
+
+The owner: why does the README not have the `curl ... | sh` install line?
+
+### Found (main 60b7a37, 2026-11-28)
+
+- `scripts/get.sh` is the installer, built to be fetched and run in one line. It downloads
+  from `https://github.com/<repo>/releases/latest/download`, checks `SHA256SUMS` and never
+  uses sudo. `docs/development.md` documented it only from a checkout (`sh scripts/get.sh`).
+- `.github/workflows/release.yml` publishes `get.sh`, the four binaries and `SHA256SUMS` on
+  the GitHub release of each `v*` tag.
+- `gh release list` shows no release, so the one line would answer 404 today. That is why
+  the README only had the build from source.
+- `docs/getting-started.md` still said "the source is not public yet".
+
+### Decided
+
+- Add the one line to the README quick start and to getting-started now, saying it works
+  from the first release on, so nothing has to change when the first tag is pushed.
+- Keep it in a private block: it names the repository, which the web app and `docs:public`
+  refuse outside one. The web app's docs keep the build from source.
+- Cutting the first release (a `v*` tag, which is immutable) stays the owner's call.
+
+### Built
+
+- README.md and docs/getting-started.md: the one-line install, and "for now" on the build
+  from source. The stale "source is not public yet" is gone.
+
+### Proof
+
+- `scripts/docs-public.sh` passes on both files.
