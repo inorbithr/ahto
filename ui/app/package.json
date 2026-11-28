@@ -23,7 +23,7 @@
     "@dagrejs/dagre": "3.1.3",
     "@inorbithr/ui": "github:inorbithr/sdk#92464e85&path:/ui",
     "@lezer/highlight": "1.2.5",
-    "@xyflow/react": "12.12.0",
+    "@xyflow/react": "13.0.2",
     "lucide-react": "1.77.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
@@ -31,12 +31,12 @@
   "devDependencies": {
     "@bufbuild/protoc-gen-es": "2.17.0",
     "@tailwindcss/vite": "4.3.5",
-    "@types/node": "22.20.5",
+    "@types/node": "26.6.6",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "4.7.0",
+    "@vitejs/plugin-react": "6.3.0",
     "tailwindcss": "4.3.5",
-    "typescript": "5.8.3",
-    "vite": "6.4.5"
+    "typescript": "7.0.2",
+    "vite": "8.3.8"
   }
 }
