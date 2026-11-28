@@ -16,16 +16,15 @@ import {
   MiniMap,
   Position,
   ReactFlow,
+  NodeChangeset,
   ReactFlowProvider,
-  applyNodeChanges,
   useInternalNode,
   useNodesInitialized,
   useReactFlow,
-  useStore,
   useViewport,
+  useViewportStore,
   type Edge,
   type Node,
-  type NodeChange,
   type NodeProps,
 } from "@xyflow/react";
 import {
@@ -892,7 +891,8 @@ function CodeBoard({ here }: { here: At }) {
     });
   }, [derived]);
   const onNodesChange = useCallback(
-    (changes: NodeChange<CardNode>[]) => setNodes((ns) => applyNodeChanges(changes.filter((c) => c.type === "position" || c.type === "dimensions"), ns)),
+    (changes: NodeChangeset<CardNode>) =>
+      setNodes((ns) => new NodeChangeset<CardNode>(changes.toArray().filter((c) => c.type === "position" || c.type === "dimensions")).applyTo(ns)),
     [],
   );
 
@@ -1766,8 +1766,8 @@ function useCalls(id: string, loadCalls: (id: string) => Promise<Calls | null>, 
 function HelperSpot({ id, children }: { id: string; children: ReactNode }) {
   const node = useInternalNode(id);
   const { x, y, zoom } = useViewport();
-  const pw = useStore((s) => s.width);
-  const ph = useStore((s) => s.height);
+  const pw = useViewportStore((s) => s.width);
+  const ph = useViewportStore((s) => s.height);
   const [el, setEl] = useState<HTMLDivElement | null>(null);
   const [card, setCard] = useState<{ w: number; h: number } | null>(null);
   useLayoutEffect(() => {

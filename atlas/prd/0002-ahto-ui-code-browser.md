@@ -1799,7 +1799,7 @@ Found (2026-11-24):
   guessed by name.
 
 Decided:
-- Use the same engine as the Mac: `@xyflow/react` 12.12.0 and `@dagrejs/dagre` 3.1.1, loaded lazily
+- Use the same engine as the Mac: `@xyflow/react` (12.12.0 then, 13.0.2 since chunk 76) and `@dagrejs/dagre` 3.1.1, loaded lazily
   with the lens so the other pages do not pay for them.
 - The board is the Mac's v3 shape, kept per repository in this browser's localStorage
   (`ahto.canvas.v3.<repo>`); the first board (`ahto.canvas.<repo>`, notes, files and folders) is
@@ -3634,6 +3634,30 @@ window read.
   - City year-bar clicks land in 0.00–0.01 s with 0 history reads and no console errors.
   - Play's first frame waits about 8 s: `timelapse/stream` at year scale sends its first byte at 5.59 s the first time and 0.26 s read again (83 MB, 375 frames). That wait is the engine's.
 
+### Chunk 76: the canvas moves to xyflow 13 (2026-11-28)
+
+**Asked:** nobody asked. Main's UI build broke after PR #43 (Dependabot's ui-major group: `@xyflow/react`
+12.12.0 to 13.0.2, TypeScript 7, Vite 8), and the canvas is the UI's side.
+
+**Found** (Study 0023): `tsc` failed with 5 errors, all in `views/canvas.tsx`. 13.0.2 drops
+`applyNodeChanges` and `useStore`: `onNodesChange` gets a `NodeChangeset`, and the store hooks are split,
+with the pane's size on `useViewportStore`. CI's `check` job has no UI step, so PR #43 passed.
+
+**Decided:** migrate to the new API with no change in behaviour. The board still keeps only position and
+size changes.
+
+**Built** (`views/canvas.tsx`):
+- `onNodesChange` builds a `NodeChangeset` from the filtered `toArray()` and calls `applyTo(nodes)`.
+- `HelperSpot` reads the pane's `width` and `height` from `useViewportStore`.
+
+**Proven** (2026-11-28, Vite :8098 against the demo's API, golang/go `src/fmt` canvas):
+- **Checks.** `npx tsc --noEmit` is clean, `npm test` passes 308 of 308 and `pnpm run build` passes.
+- 1280 px, dark: with the Pointer tool a card drags from translate(16px, 324px) to translate(248px, 455px),
+  and a click opens the helper as a sheet (580 px, pane 596 × 676). The live demo on 12.12.0 gives the same
+  numbers.
+- 390 px, light: the card drags, the helper opens as a 278 px sheet, no sideways scroll.
+- No console errors at either width.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -4221,3 +4245,4 @@ move into Settings.
     - functions.tsx's `BUILD` line and the designer's build step.
 - 2026-11-27, chunk 74: the time bar reads only the picked bucket's history; a linux root bar click went from 198 s to 1.11 s (ADR 0013, Study 0022 sixth report).
 - 2026-11-27, chunk 75: a stop comes with its bucket (PR #39's bucket commits), so a bar click and a Play step read no history: 0.03–0.08 s on golang/go locally and 0.03–0.04 s on linux against the demo's API, and 0.00–0.01 s on the live demo after the deploy (Study 0022 seventh report).
+- 2026-11-28, chunk 76: the canvas moves to `@xyflow/react` 13.0.2 (`NodeChangeset`, `useViewportStore`) after PR #43 broke main's UI build; drag and helper match 12.12.0 on the demo (Study 0023).
