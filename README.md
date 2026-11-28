@@ -30,7 +30,18 @@ settings can still change before the first release.
 
 ## Quick start
 
-There is no packaged release yet, so you build ahto from source. You need three things:
+<!-- private:start -->
+From the first release on, one line installs ahto on Linux and macOS (amd64 and arm64). It
+checks the binary against the release's `SHA256SUMS`, puts it in `~/.local/bin` and never
+uses sudo; add `-s -- --claude` after `sh` to register it in Claude Code as well:
+
+```sh
+curl -fsSL https://github.com/inorbithr/ahto/releases/latest/download/get.sh | sh
+```
+<!-- private:end -->
+
+There is no packaged release yet, so for now you build ahto from source. You need three
+things:
 
 - Git 2.42.0 or newer
 - a C compiler (ahto uses cgo for DuckDB and the parsers)

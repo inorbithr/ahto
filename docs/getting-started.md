@@ -5,8 +5,16 @@ it a question in SQL and open the web app.
 
 ## Install
 
-There is no packaged release yet, and the source is not public yet. Build it from a checkout
-of the source:
+<!-- private:start -->
+From the first release on, one line installs it; see `scripts/get.sh --help` for the
+options:
+
+```sh
+curl -fsSL https://github.com/inorbithr/ahto/releases/latest/download/get.sh | sh
+```
+<!-- private:end -->
+
+There is no packaged release yet, so for now build it from a checkout of the source:
 
 <!-- private:start -->
 ```sh
