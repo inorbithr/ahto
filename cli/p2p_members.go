@@ -31,19 +31,21 @@ func p2pCACommand(network ucli.Flag) *ucli.Command {
 		Name:  "ca",
 		Usage: "the network's CA key, which signs the membership log",
 		Commands: []*ucli.Command{{
-			Name:   "init",
-			Usage:  "make the CA key and the log's first entry, once, and print the ca line for every node's config",
-			Flags:  []ucli.Flag{network, caKeyFlag},
-			Action: p2pCAInit,
+			Name:        "init",
+			Usage:       "make the CA key and the membership log's first entry",
+			Description: "Once per network. It prints the ca line for every node's config.",
+			Flags:       []ucli.Flag{network, caKeyFlag},
+			Action:      p2pCAInit,
 		}},
 	}
 }
 
 func p2pAdmitCommand(network ucli.Flag) *ucli.Command {
 	return &ucli.Command{
-		Name:      "admit",
-		Usage:     "sign a peer into the membership log, or change its name, roles or expiry",
-		ArgsUsage: "<peer id>",
+		Name:        "admit",
+		Usage:       "sign a peer into the membership log, or change it",
+		Description: "A change can set its name, roles or expiry.",
+		ArgsUsage:   "<peer id>",
 		Flags: []ucli.Flag{
 			network, caKeyFlag,
 			&ucli.StringFlag{Name: "name", Usage: "a label for logs and status"},
@@ -64,10 +66,11 @@ func p2pAdmitCommand(network ucli.Flag) *ucli.Command {
 
 func p2pRevokeCommand(network ucli.Flag) *ucli.Command {
 	return &ucli.Command{
-		Name:      "revoke",
-		Usage:     "sign a peer out of the membership log; nodes close its connections as the entry reaches them",
-		ArgsUsage: "<peer id>",
-		Flags:     []ucli.Flag{network, caKeyFlag},
+		Name:        "revoke",
+		Usage:       "sign a peer out of the membership log",
+		Description: "The nodes close its connections as the entry reaches them.",
+		ArgsUsage:   "<peer id>",
+		Flags:       []ucli.Flag{network, caKeyFlag},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			return p2pSign(ctx, cmd, p2p.Entry{Action: p2p.ActRevoke})
 		},
@@ -76,17 +79,19 @@ func p2pRevokeCommand(network ucli.Flag) *ucli.Command {
 
 func p2pNetworkCommand(network ucli.Flag) *ucli.Command {
 	return &ucli.Command{
-		Name:   "network",
-		Usage:  "print the network's membership log on this machine: its CA, fingerprint and members",
-		Flags:  []ucli.Flag{network},
-		Action: p2pShowNetwork,
+		Name:        "network",
+		Usage:       "print the membership log on this machine",
+		Description: "Its CA, fingerprint and members.",
+		Flags:       []ucli.Flag{network},
+		Action:      p2pShowNetwork,
 	}
 }
 
 func p2pPublishCommand(network ucli.Flag) *ucli.Command {
 	return &ucli.Command{
-		Name:  "publish",
-		Usage: "hand the local membership log to the bootstrap peers, or to --to; they pass it on",
+		Name:        "publish",
+		Usage:       "hand the membership log to the bootstrap peers, or to --to",
+		Description: "They pass it on.",
 		Flags: []ucli.Flag{
 			network,
 			&ucli.StringSliceFlag{Name: "to", Usage: "a peer's multiaddress ending in /p2p/<peer id>; repeat for several (default: the network's bootstrap)"},
@@ -97,8 +102,9 @@ func p2pPublishCommand(network ucli.Flag) *ucli.Command {
 
 func p2pPSKCommand(network ucli.Flag) *ucli.Command {
 	return &ucli.Command{
-		Name:  "psk",
-		Usage: "make a pre-shared key file for the network, once; only nodes that hold it can connect (TCP only)",
+		Name:        "psk",
+		Usage:       "make a pre-shared key file for the network",
+		Description: "Once per network. Only nodes that hold it can connect, over TCP only.",
 		Flags: []ucli.Flag{
 			network,
 			&ucli.StringFlag{Name: "out", Usage: "where to write it (default: the network's psk_file, else <id>.psk in p2p.dir)"},

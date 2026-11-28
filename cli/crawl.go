@@ -24,9 +24,11 @@ import (
 // (atlas/rfc/0004, CLI review).
 func CrawlCommand() *ucli.Command {
 	return &ucli.Command{
-		Name:      "crawl",
-		Usage:     "fetch and index repositories",
-		ArgsUsage: "<url|path>...",
+		Name:        "crawl",
+		Usage:       "fetch repositories into the lake and index them",
+		Description: "Each crawl adds the new commits, then derives the read models and parses the new source files.",
+		Category:    "Lake",
+		ArgsUsage:   "<url|path>...",
 		Flags: []ucli.Flag{
 			&ucli.StringSliceFlag{Name: "branch", Usage: "a branch, refs/heads/NAME; a glob where * does not cross /; repeat for more"},
 			&ucli.StringSliceFlag{Name: "tag", Usage: "a tag, refs/tags/NAME; a glob; repeat for more"},

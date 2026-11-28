@@ -28,7 +28,8 @@ type loginRow struct {
 func LoginCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:      "login",
-		Usage:     "show or check the login ahto uses for an https remote, or keep a token for one",
+		Usage:     "show, check or keep the login for an https remote",
+		Category:  "Lake",
 		ArgsUsage: "<host or repository URL>",
 		Description: "ahto looks for a login only when a remote asks for one, in this order: the URL, " +
 			"lake.git.credentials, the GH_TOKEN, GITHUB_TOKEN, GH_ENTERPRISE_TOKEN, GITLAB_TOKEN and " +

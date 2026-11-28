@@ -26,8 +26,10 @@ func noSyntaxNodesFlag() ucli.Flag {
 // it too.
 func ParseCommand() *ucli.Command {
 	return &ucli.Command{
-		Name:  "parse",
-		Usage: "parse the source files of the lake (Go and the tree-sitter languages) that are not parsed yet, or that an older ahto parsed, into the parsing tables",
+		Name:        "parse",
+		Usage:       "parse the source files a crawl has not parsed yet",
+		Description: "Go and the tree-sitter languages go into the parsing tables. Files an older ahto parsed are parsed again; --rebuild parses them all.",
+		Category:    "Lake",
 		Flags: []ucli.Flag{
 			&ucli.StringSliceFlag{Name: "repo", Usage: "a repository, an id or a name from `ahto repo list`; repeat for more; default every repository"},
 			noSyntaxNodesFlag(),

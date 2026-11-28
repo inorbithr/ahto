@@ -20,11 +20,12 @@ import (
 // RepoCommand returns the "repo" command group: list, show and rm (atlas/rfc/0004, CLI).
 func RepoCommand() *ucli.Command {
 	return &ucli.Command{
-		Name:  "repo",
-		Usage: "the repositories in the lake",
+		Name:     "repo",
+		Usage:    "list, show and remove the repositories in the lake",
+		Category: "Lake",
 		Commands: []*ucli.Command{
 			{
-				Name: "list", Usage: "repositories in the lake",
+				Name: "list", Usage: "list the repositories in the lake",
 				Flags: []ucli.Flag{
 					&ucli.BoolFlag{Name: "all", Usage: "removed repositories too"},
 					outputFlag(),
@@ -32,7 +33,7 @@ func RepoCommand() *ucli.Command {
 				Action: repoList,
 			},
 			{
-				Name: "show", Usage: "remotes, refs of the last snapshot and the last runs of a repository",
+				Name: "show", Usage: "show a repository's remotes, refs and last runs", Description: "The refs are those of the last snapshot.",
 				ArgsUsage: "<repo>", Flags: []ucli.Flag{outputFlag()}, Action: repoShow,
 			},
 			{

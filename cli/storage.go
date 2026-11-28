@@ -20,17 +20,19 @@ import (
 // Compaction and gc).
 func StorageCommand() *ucli.Command {
 	return &ucli.Command{
-		Name:  "storage",
-		Usage: "the lake on disk",
+		Name:     "storage",
+		Usage:    "look after the lake on disk",
+		Category: "Lake",
 		Commands: []*ucli.Command{
 			{
 				Name: "status", Usage: "the lake's manifest, tables, files and mirror sizes",
 				Flags: []ucli.Flag{outputFlag()}, Action: storageStatus,
 			},
 			{
-				Name:      "compact",
-				Usage:     "rewrite tables into fewer files sorted by key; with no table, those with more than --min-files files",
-				ArgsUsage: "[table...]",
+				Name:        "compact",
+				Usage:       "rewrite tables into fewer files sorted by key",
+				Description: "With no table, every table with more than --min-files files.",
+				ArgsUsage:   "[table...]",
 				Flags: []ucli.Flag{
 					outputFlag(),
 					&ucli.IntFlag{Name: "min-files", Value: query.CompactMinFiles, Usage: "with no table named, compact the tables with more files than this"},
@@ -38,25 +40,27 @@ func StorageCommand() *ucli.Command {
 				Action: storageCompact,
 			},
 			{
-				Name: "gc", Usage: "take out the rows and objects of removed repositories that no other repository reaches",
+				Name: "gc", Usage: "drop what only removed repositories use", Description: "Takes out the rows and objects of removed repositories that no other repository reaches.",
 				Flags: []ucli.Flag{outputFlag()}, Action: storageGC,
 			},
 			{
-				Name: "derive", Usage: "bring the read models (tree_files, path_changes) up to date; a crawl runs it after it publishes",
+				Name: "derive", Usage: "bring the read models up to date", Description: "The read models are tree_files and path_changes. A crawl runs this after it publishes.",
 				Flags: []ucli.Flag{outputFlag()}, Action: storageDerive,
 			},
 			{
-				Name:  "repair",
-				Usage: "decode the author, committer and tagger lines an older crawl kept only as raw bytes (not UTF-8) into names, emails and times",
-				Flags: []ucli.Flag{outputFlag()}, Action: storageRepair,
+				Name:        "repair",
+				Usage:       "decode identity lines an older crawl kept as raw bytes",
+				Description: "An older crawl kept author, committer and tagger lines that are not UTF-8 only as raw bytes. This decodes them into names, emails and times.",
+				Flags:       []ucli.Flag{outputFlag()}, Action: storageRepair,
 			},
 			{
-				Name:  "logins",
-				Usage: "ask GitHub, with one commit per author email, which account each email belongs to (needs GH_TOKEN or GITHUB_TOKEN); a sync does this after it derives",
-				Flags: []ucli.Flag{outputFlag()}, Action: storageLogins,
+				Name:        "logins",
+				Usage:       "ask GitHub which account each author email belongs to",
+				Description: "One commit per author email is enough. Needs GH_TOKEN or GITHUB_TOKEN. A sync does this after it derives.",
+				Flags:       []ucli.Flag{outputFlag()}, Action: storageLogins,
 			},
 			{
-				Name: "verify", Usage: "check the manifest against the files on disk, their row counts and the seen indexes",
+				Name: "verify", Usage: "check the manifest against the files on disk", Description: "Also checks their row counts and the seen indexes.",
 				Flags: []ucli.Flag{outputFlag()}, Action: storageVerify,
 			},
 		},

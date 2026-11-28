@@ -15,7 +15,9 @@ import (
 func CheckCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:            "check",
-		Usage:           "run the repository's checks (ci/checks.json), skipping the ones whose inputs did not change",
+		Usage:           "run the repository's checks, skipping the unchanged ones",
+		Description:     "The checks are in ci/checks.json. A check whose inputs did not change since its last pass is skipped.",
+		Category:        "Tools",
 		SkipFlagParsing: true,
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			if code := checkrun.Main(ctx, cmd.Args().Slice(), cmd.Root().Writer, cmd.Root().ErrWriter); code != 0 {

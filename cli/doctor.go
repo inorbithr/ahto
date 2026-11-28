@@ -27,9 +27,10 @@ type check struct {
 // does not fail it.
 func DoctorCommand() *ucli.Command {
 	return &ucli.Command{
-		Name:  "doctor",
-		Usage: "check Git, the lake and the linked DuckDB",
-		Flags: []ucli.Flag{outputFlag()},
+		Name:     "doctor",
+		Usage:    "check Git, the lake and the linked DuckDB",
+		Category: "Setup",
+		Flags:    []ucli.Flag{outputFlag()},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
 			checks := doctor(ctx, cfg.Lake)

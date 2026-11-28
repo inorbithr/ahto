@@ -24,8 +24,10 @@ import (
 // migrations (parquet) is listed and skipped.
 func MigrateCommand() *ucli.Command {
 	return &ucli.Command{
-		Name:  "migrate",
-		Usage: "run the schema migrations of the configured adapters (migrations/<kind>, embedded in the binary)",
+		Name:        "migrate",
+		Usage:       "run the schema migrations of the configured databases",
+		Description: "Each adapter kind's migrations are in migrations/<kind>, embedded in the binary.",
+		Category:    "Serve",
 		Commands: []*ucli.Command{
 			{
 				Name:      "status",
@@ -103,9 +105,10 @@ func MigrateCommand() *ucli.Command {
 				},
 			},
 			{
-				Name:      "create",
-				Usage:     "write the next migration of a kind into <dir>/<kind>, for the source tree",
-				ArgsUsage: "<kind> <name>",
+				Name:        "create",
+				Usage:       "write the next migration of a kind into <dir>/<kind>",
+				Description: "For the source tree.",
+				ArgsUsage:   "<kind> <name>",
 				Flags: []ucli.Flag{
 					&ucli.StringFlag{Name: "dir", Value: "migrations", Usage: "the migrations directory of the source tree"},
 				},
