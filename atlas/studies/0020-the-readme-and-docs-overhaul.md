@@ -309,3 +309,13 @@ then nothing while the 137 MB binary downloaded. They asked for a progress bar "
   was installed", and the target directory was not created.
 - `--dry-run` and `--dry-run --version 0.1.0`: both resolve v0.1.0 and name the
   `download/v0.1.0/` URL.
+
+### Released (2026-11-28)
+
+- PR #59 merged as 9b2af24; tag `v0.1.1` on that commit. The release workflow built all four
+  targets and published at 12:07:42Z with `ahto-darwin-amd64`, `ahto-darwin-arm64`,
+  `ahto-linux-amd64`, `ahto-linux-arm64`, `get.sh` and `SHA256SUMS`.
+- The one line (`releases/latest/download/get.sh`) serves the same file as `scripts/get.sh`
+  on main.
+- Its dry run shows the header (machine, release v0.1.1, from, into), the `==>` steps and
+  "Dry run done.", pinned to `download/v0.1.1/`.
