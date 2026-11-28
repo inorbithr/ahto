@@ -56,6 +56,7 @@ const (
 	KindRehearsal        = 20 // F0 a throwaway successor set's Ed25519 keys, F1 empty; arg its k; expires required
 	KindQuorumSign       = 21 // F0 an open quorum request's id, F1 a guardian's Ed25519 key, F2 its signature of the request's payload
 	KindQuorumCancel     = 22 // F0 an open quorum request's id, which is dropped; an admin writes it, no guardian signs
+	KindAuthenticators   = 23 // F0 the 16-byte AAGUIDs a passkey may come from, "" any; arg RefuseSynced or 0
 )
 
 // Session profiles a policy entry may name; a write naming any other is refused, so a typo
@@ -95,7 +96,7 @@ var fieldCount = [...]int{
 	KindUngrant: 2, KindRevokePerson: 2, KindRevokeCredential: 2, KindRevokeNode: 2,
 	KindMinReader: 0, KindCheckpoint: 1, KindPolicy: 2, KindDelegate: 1, KindUndelegate: 1,
 	KindEpoch: 1, KindInvite: 2, KindJoin: 5, KindRevokeInvite: 1, KindGuardians: 2, KindRehearsal: 2,
-	KindQuorumSign: 3, KindQuorumCancel: 1,
+	KindQuorumSign: 3, KindQuorumCancel: 1, KindAuthenticators: 1,
 }
 
 // MaxNote caps the note an entry may carry, such as a revoke's reason. The log keeps it

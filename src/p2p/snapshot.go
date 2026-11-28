@@ -69,11 +69,12 @@ type Snapshot struct {
 	inv       layered[[32]byte, int] // index into invites, by token hash
 	rec       Recovery
 	pass      layered[string, Passkey] // by WebAuthn credential id (rawId), revoked ones too
+	auth      authenticators
 }
 
 // Passkey is what the log holds of a WebAuthn credential beside its key: the id the
 // browser names it by, the authenticator model and the backup flags it registered with.
-// Trust in the AAGUID and a policy on the flags are chunk h; this only keeps them.
+// An authenticators entry decides which AAGUIDs and flags may bind and sign in.
 type Passkey struct {
 	Key    string   // the credential key, type tag then key, as Credential takes it
 	AAGUID [16]byte // all zero when the authenticator does not say
@@ -85,6 +86,36 @@ const (
 	PasskeyBackupEligible = 0x08
 	PasskeyBackedUp       = 0x10
 )
+
+// RefuseSynced is the authenticators entry's flag that refuses a passkey backed up to a
+// sync service (BS set): only one that stays on its device may bind or sign in.
+const RefuseSynced = 1
+
+// MaxAuthenticators is the most AAGUIDs an authenticators entry lists, as one field holds.
+const MaxAuthenticators = maxField / 16
+
+// authenticators is the passkey policy of the last authenticators entry: the AAGUIDs a
+// passkey may come from, 16 bytes each, none for any, and whether a synced one is refused.
+type authenticators struct {
+	aaguids      []byte
+	refuseSynced bool
+}
+
+// admit is nil when a passkey of aaguid with flags (its BE and BS bits) passes the policy.
+func (a authenticators) admit(aaguid [16]byte, flags byte) error {
+	if a.refuseSynced && flags&PasskeyBackedUp != 0 {
+		return errors.New("the network refuses a synced passkey")
+	}
+	if len(a.aaguids) == 0 {
+		return nil
+	}
+	for l := a.aaguids; len(l) > 0; l = l[16:] {
+		if [16]byte(l) == aaguid {
+			return nil
+		}
+	}
+	return errors.New("the network does not allow this authenticator")
+}
 
 // MaxPasskeyID is the longest passkey credential id (WebAuthn L3 section 6.5.1, Attested
 // Credential Data), so the log cannot be made to hold a larger one for good.
@@ -247,6 +278,24 @@ func (s *Snapshot) Passkey(id []byte) (Passkey, bool) {
 	return getString(s.pass, id)
 }
 
+// Authenticators is the AAGUIDs a passkey may come from, 16 bytes each and none for any,
+// and whether a synced one is refused. The slice is the snapshot's; do not change it.
+func (s *Snapshot) Authenticators() (aaguids []byte, refuseSynced bool) {
+	if s == nil {
+		return nil, false
+	}
+	return s.auth.aaguids, s.auth.refuseSynced
+}
+
+// AdmitPasskey is nil when a passkey of aaguid, asserting flags, passes the network's
+// authenticators policy now. Sign-in asks it, as a policy can change after a passkey bound.
+func (s *Snapshot) AdmitPasskey(aaguid [16]byte, flags byte) error {
+	if s == nil {
+		return nil
+	}
+	return s.auth.admit(aaguid, flags)
+}
+
 // Passkeys walks every passkey the log holds, revoked ones too, by credential id (rawId).
 func (s *Snapshot) Passkeys() iter.Seq2[string, Passkey] {
 	return func(yield func(string, Passkey) bool) {
@@ -348,12 +397,13 @@ type state struct {
 	invites   []Invite
 	inv       map[[32]byte]int // index into invites, by token hash
 	pass      map[string]Passkey
-	labels    []string  // the guardians' labels, parallel to guardians; nil when unnamed
-	signedAt  []int64   // parallel to guardians: each one's last quorum signature, entry time
-	quorums   []Quorum  // the open quorum requests, oldest first
-	rehearsed int64     // the entry time of the last rehearsal that reached k
-	last      *Snapshot // the snapshot published last; the next one shares its maps
-	dirty     dirty     // what changed since last; nil maps until the first snapshot
+	auth      authenticators // from the last authenticators entry
+	labels    []string       // the guardians' labels, parallel to guardians; nil when unnamed
+	signedAt  []int64        // parallel to guardians: each one's last quorum signature, entry time
+	quorums   []Quorum       // the open quorum requests, oldest first
+	rehearsed int64          // the entry time of the last rehearsal that reached k
+	last      *Snapshot      // the snapshot published last; the next one shares its maps
+	dirty     dirty          // what changed since last; nil maps until the first snapshot
 }
 
 // dirty is the keys of each snapshot map that changed since the last snapshot, and the
@@ -462,7 +512,7 @@ func earliest(a, b uint64) int64 {
 // one, copying only what changed since (dirty), so an entry costs O(√n), not O(n).
 func (s *state) snapshot(need map[string]RoleSet) *Snapshot {
 	n := &Snapshot{blocked: s.minReader > ReaderVersion, need: need, cert: s.cert, certStale: s.certStale, guards: s.guardians, k: s.threshold,
-		outage: time.Duration(s.outage) * time.Minute, profile: s.profile, idle: maps.Clone(s.idle), nInv: len(s.invites),
+		outage: time.Duration(s.outage) * time.Minute, profile: s.profile, idle: maps.Clone(s.idle), nInv: len(s.invites), auth: s.auth,
 		rec: Recovery{Labels: s.labels, SignedAt: slices.Clone(s.signedAt), Rehearsed: s.rehearsed, Open: slices.Clone(s.quorums)}}
 	if n.idle == nil {
 		n.idle = map[string]uint64{}
@@ -698,6 +748,11 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 			return err
 		}
 		s.idle[string(f0)], s.profile, s.outage = e.Arg, string(f0), f1[0]
+	case KindAuthenticators:
+		if len(f0)%16 != 0 || len(f0) > MaxAuthenticators*16 || e.Arg&^RefuseSynced != 0 {
+			return errors.New("the authenticators are 16-byte AAGUIDs and only the RefuseSynced flag")
+		}
+		s.auth = authenticators{aaguids: bytes.Clone(f0), refuseSynced: e.Arg != 0}
 	case KindInvite:
 		if len(f0) != sha256.Size || e.Arg == 0 || e.Arg>>32 != 0 || e.Expires <= e.Time {
 			return errors.New("an invite is a token hash, some roles and an expiry after its time")
@@ -769,6 +824,10 @@ func (s *state) bind(e EntryV2, h [32]byte, who string, p *principal, at int) er
 		return errors.New("a passkey has an id, a 16-byte AAGUID and only the BE and BS flags; a device key has none")
 	case pk && s.pass[string(id)].Key != "":
 		return errors.New("the passkey id is bound already")
+	case pk:
+		if err := s.auth.admit([16]byte(aaguid), byte(e.Arg)); err != nil {
+			return err
+		}
 	}
 	s.creds[string(key)] = &binding{who: who, p: p, adm: h, live: true, exp: e.Expires}
 	if s.dirty.who != nil {

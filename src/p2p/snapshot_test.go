@@ -132,6 +132,65 @@ func TestPasskeyBinding(t *testing.T) {
 	}
 }
 
+// An authenticators entry lets a passkey bind only from a listed AAGUID and, with
+// RefuseSynced, only when it is not backed up; a device key binds either way, and sign-in
+// reads the same rule through AdmitPasskey. An empty list allows any authenticator.
+func TestAuthenticators(t *testing.T) {
+	f, _, _ := admitted(t)
+	_, gpub := p2ptest.Guardians(3)
+	key := func(i int) []byte { return append([]byte{KeyEd25519}, gpub[32*i:32*(i+1)]...) }
+	listed, other := bytes.Repeat([]byte{0xaa}, 16), bytes.Repeat([]byte{0xbb}, 16)
+	for name, d := range map[string]Draft{
+		"a short AAGUID":   {F: [][]byte{listed[:15]}},
+		"too many AAGUIDs": {F: [][]byte{make([]byte, (MaxAuthenticators+1)*16)}},
+		"an unknown flag":  {Arg: 2, F: [][]byte{listed}},
+	} {
+		d.Kind = KindAuthenticators
+		if _, err := f.log.Add(f.admin, d); err == nil {
+			t.Errorf("%s was set", name)
+		}
+	}
+	f.add(t, f.admin, Draft{Kind: KindAuthenticators, Arg: RefuseSynced, F: [][]byte{listed}})
+	s := f.log.Snapshot()
+	if a, synced := s.Authenticators(); !bytes.Equal(a, listed) || !synced {
+		t.Fatalf("authenticators = %x, %v", a, synced)
+	}
+	for name, d := range map[string]Draft{
+		"an unlisted passkey": {F: [][]byte{[]byte("p1"), key(0), []byte("id-1"), other}},
+		"a synced passkey":    {Arg: PasskeyBackupEligible | PasskeyBackedUp, F: [][]byte{[]byte("p1"), key(0), []byte("id-1"), listed}},
+	} {
+		d.Kind = KindCredential
+		if _, err := f.log.Add(f.admin, d); err == nil {
+			t.Errorf("%s was bound", name)
+		}
+	}
+	f.add(t, f.admin, Draft{Kind: KindCredential, Arg: PasskeyBackupEligible, F: [][]byte{[]byte("p1"), key(0), []byte("id-1"), listed}})
+	f.add(t, f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte("p1"), key(1), nil, nil}})
+	s = f.log.Snapshot()
+	for _, c := range []struct {
+		aaguid []byte
+		flags  byte
+		ok     bool
+	}{{listed, PasskeyBackupEligible, true}, {other, 0, false}, {listed, PasskeyBackupEligible | PasskeyBackedUp, false}} {
+		if err := s.AdmitPasskey([16]byte(c.aaguid), c.flags); (err == nil) != c.ok {
+			t.Errorf("AdmitPasskey(%x, %#x) = %v", c.aaguid, c.flags, err)
+		}
+	}
+	if n := testing.AllocsPerRun(1000, func() { _ = s.AdmitPasskey([16]byte(listed), 0) }); n != 0 {
+		t.Fatalf("AdmitPasskey allocates %v", n)
+	}
+	f.add(t, f.admin, Draft{Kind: KindAuthenticators, F: [][]byte{nil}})
+	s = f.log.Snapshot()
+	if a, synced := s.Authenticators(); len(a) != 0 || synced || s.AdmitPasskey([16]byte(other), PasskeyBackedUp) != nil {
+		t.Fatalf("an empty list still restricts: %x, %v", a, synced)
+	}
+	f.add(t, f.admin, Draft{Kind: KindCredential, Arg: PasskeyBackupEligible | PasskeyBackedUp, F: [][]byte{[]byte("p1"), key(2), []byte("id-2"), other}})
+	var none *Snapshot
+	if a, synced := none.Authenticators(); a != nil || synced || none.AdmitPasskey([16]byte(other), PasskeyBackedUp) != nil {
+		t.Fatal("a nil snapshot restricts")
+	}
+}
+
 // Every time and expiry is at most the largest int64, so the state's signed second counts
 // and the uint64 the log carries never disagree.
 func TestTimeRange(t *testing.T) {
