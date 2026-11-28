@@ -8,7 +8,9 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/asn1"
 	"github.com/0x19/ahto/src/p2p/p2ptest"
+	"io"
 	"math/big"
 	"strings"
 	"testing"
@@ -210,5 +212,68 @@ func TestText(t *testing.T) {
 		if got := Text(v, 16); got != want {
 			t.Errorf("Text(%q) = %v", v, got)
 		}
+	}
+}
+
+// enclaveKey is a key the process never holds, as the Secure Enclave or a TPM gives it: a
+// public key and a Sign that returns ASN.1 DER, nothing else. highS turns each signature
+// into its high-s twin, which the hardware may return; bad returns no signature at all.
+type enclaveKey struct {
+	k          *ecdsa.PrivateKey
+	highS, bad bool
+}
+
+func (e enclaveKey) Public() crypto.PublicKey { return e.k.Public() }
+
+func (e enclaveKey) Sign(r io.Reader, dg []byte, o crypto.SignerOpts) ([]byte, error) {
+	if e.bad {
+		return []byte{0x30, 0x00}, nil
+	}
+	der, err := e.k.Sign(r, dg, o)
+	if err != nil || !e.highS {
+		return der, err
+	}
+	var rs struct{ R, S *big.Int }
+	if _, err := asn1.Unmarshal(der, &rs); err != nil {
+		return nil, err
+	}
+	if rs.S.Cmp(p256HalfN) <= 0 {
+		rs.S.Sub(elliptic.P256().Params().N, rs.S)
+	}
+	return asn1.Marshal(rs)
+}
+
+// RFC 0014 chunk h: a P-256 key in the Secure Enclave or a TPM signs entries through
+// crypto.Signer alone, high s or low, and every node takes them.
+func TestV2HardwareSigner(t *testing.T) {
+	f := newV2(t)
+	for _, hw := range []enclaveKey{{}, {highS: true}} {
+		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hw.k = k
+		key, err := KeyV2(hw)
+		if err != nil || key[0] != KeyP256 {
+			t.Fatalf("KeyV2 of a hardware key: %x, %v", key, err)
+		}
+		f.add(t, f.ca, Draft{Kind: KindDelegate, F: [][]byte{key}})
+		for i := range 3 {
+			raw := f.add(t, hw, Draft{Kind: KindPerson, F: [][]byte{[]byte(randomID(t)), []byte("Ada")}})
+			e, err := ParseV2(raw)
+			if err != nil || !bytes.Equal(e.Signer, key) || new(big.Int).SetBytes(e.Sig[32:]).Cmp(p256HalfN) > 0 {
+				t.Fatalf("entry %d of the hardware key: %v", i, err)
+			}
+		}
+	}
+	replica := NewLogV2("acme", nil, testMethods)
+	for i, raw := range f.log.Since(0) {
+		if _, err := replica.Append(raw); err != nil {
+			t.Fatalf("a replica refuses entry %d: %v", i, err)
+		}
+	}
+	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if _, err := f.log.Add(enclaveKey{k: k, bad: true}, Draft{Kind: KindPerson, F: [][]byte{[]byte("p9"), []byte("Bo")}}); err == nil {
+		t.Fatal("a signer that returns no signature sealed an entry")
 	}
 }

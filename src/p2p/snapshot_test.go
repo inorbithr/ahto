@@ -545,8 +545,8 @@ func TestOwnership(t *testing.T) {
 		t.Fatal("the log shares the caller's methods table")
 	}
 	type opaque struct{ crypto.Signer }
-	if _, err := f.log.Add(opaque{f.admin}, Draft{Kind: KindPerson, F: [][]byte{[]byte("p3"), []byte("Cy")}}); err == nil {
-		t.Fatal("seal accepted a signer it cannot sign with")
+	if _, err := f.log.Add(opaque{f.admin}, Draft{Kind: KindPerson, F: [][]byte{[]byte("p3"), []byte("Cy")}}); err != nil {
+		t.Fatalf("the admin key behind crypto.Signer alone cannot sign: %v", err)
 	}
 }
 

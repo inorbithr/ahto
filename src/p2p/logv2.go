@@ -8,6 +8,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/asn1"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -321,6 +322,35 @@ func KeyV2(k crypto.Signer) ([]byte, error) {
 	return nil, errors.New("p2p: the signer is neither ed25519 nor P-256")
 }
 
+// sign signs digest dg with k, of key type t, through crypto.Signer alone, so a key the
+// process never holds (the Secure Enclave, a TPM, a PKCS #11 token) signs as a key in
+// memory does: ed25519 signs dg as the message, P-256 returns ASN.1 DER that becomes the
+// entry's r||s with the low s.
+func sign(k crypto.Signer, t byte, dg []byte) ([]byte, error) {
+	if t == KeyEd25519 {
+		return k.Sign(rand.Reader, dg, crypto.Hash(0))
+	}
+	der, err := k.Sign(rand.Reader, dg, crypto.SHA256)
+	if err != nil {
+		return nil, err
+	}
+	var rs struct{ R, S *big.Int }
+	if rest, err := asn1.Unmarshal(der, &rs); err != nil || len(rest) > 0 || rs.R.Sign() <= 0 || rs.S.Sign() <= 0 {
+		return nil, errors.New("p2p: the P-256 signer returned no ASN.1 signature")
+	}
+	n := elliptic.P256().Params().N
+	if rs.R.Cmp(n) >= 0 || rs.S.Cmp(n) >= 0 {
+		return nil, errors.New("p2p: the P-256 signer returned no ASN.1 signature")
+	}
+	if rs.S.Cmp(p256HalfN) > 0 {
+		rs.S.Sub(n, rs.S)
+	}
+	sig := make([]byte, sigLen)
+	rs.R.FillBytes(sig[:32])
+	rs.S.FillBytes(sig[32:])
+	return sig, nil
+}
+
 // seal encodes d as entry index after prev, signed by k.
 func (d *domainV2) seal(k crypto.Signer, index uint64, prev [32]byte, dr Draft) ([]byte, error) {
 	signer, err := KeyV2(k)
@@ -346,24 +376,10 @@ func (d *domainV2) seal(k crypto.Signer, index uint64, prev [32]byte, dr Draft) 
 		b = append(b, f...)
 	}
 	b = append(b, signer...)
-	dg := d.digest(b)
-	switch k := k.(type) {
-	case ed25519.PrivateKey:
-		b = append(b, ed25519.Sign(k, dg)...)
-	case *ecdsa.PrivateKey:
-		r, s, err := ecdsa.Sign(rand.Reader, k, dg)
-		if err != nil {
-			return nil, err
-		}
-		if s.Cmp(p256HalfN) > 0 {
-			s.Sub(elliptic.P256().Params().N, s)
-		}
-		var sig [sigLen]byte
-		r.FillBytes(sig[:32])
-		s.FillBytes(sig[32:])
-		b = append(b, sig[:]...)
-	default:
-		return nil, errors.New("p2p: seal signs with an ed25519 or P-256 private key only")
+	sig, err := sign(k, signer[0], d.digest(b))
+	if err != nil {
+		return nil, err
 	}
+	b = append(b, sig...)
 	return b, nil
 }
