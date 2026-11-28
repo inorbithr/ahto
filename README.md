@@ -8,9 +8,10 @@
 
 **Every commit, queryable.**
 
-ahto is Git analytics that runs on your machine. Point it at a repository and it copies the
-whole history to your disk as tables you can query with SQL. From those tables it tells you
-and your coding agents who changed what, and where the risk is.
+ahto is a code intelligence engine that runs on your machine. Point it at a repository and
+it copies the whole history to your disk as tables you can query with SQL, parses the code
+into symbols, imports and calls, and matches its packages against security advisories. One
+local port serves all of it to you, your programs and your coding agents.
 
 `No account` · `No hosted service` · `Nothing uploaded` · `Parquet on your disk` · `DuckDB inside`
 
@@ -24,7 +25,8 @@ rows in 35 tables. More at [ahto.dev](https://ahto.dev).
 </picture>
 <!-- private:end -->
 
-Status: a private preview of the CLI. Commands, tables and settings can still change.
+Status: open source and in active development, with no release yet. Commands, tables and
+settings can still change before the first release.
 
 ## Quick start
 
