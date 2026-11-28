@@ -120,3 +120,8 @@ html.dark,
   .iohr-ctx,
   .iohr-ctx[data-leaving] { animation: none; }
 }
+
+/* The name under the pointer while its card loads or shows (views/name-card.tsx, the CSS Custom Highlight API). */
+::highlight(ahto-name) {
+  background-color: color-mix(in oklab, var(--tone-blue) 18%, transparent);
+}

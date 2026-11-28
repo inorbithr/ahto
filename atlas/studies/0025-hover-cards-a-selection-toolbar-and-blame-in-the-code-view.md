@@ -5,7 +5,7 @@ title: Hover cards, a selection toolbar and blame in the code view
 status: done
 date: 2026-11-28
 public: false
-summary: "What the code view can show when an engineer hovers a name or selects lines, measured against the gateway on src/base/base.go: eight helpers are served today, search is partial, name-only callers can be wrong; step 1, Blame and Heat, is built and previewed."
+summary: "What the code view can show when an engineer hovers a name or selects lines, measured against the gateway on src/base/base.go: eight helpers are served today, search is partial, name-only callers can be wrong; steps 1 (Blame and Heat) and 2 (the name card on hover) are built and previewed."
 ---
 
 ## The question
@@ -74,9 +74,10 @@ sideways, the toolbar opens below the selection, and the phone blame column is 1
   cancels its call through `AbortSignal` when the pointer leaves (`callFunction` accepts one,
   `functions.ts:114`). Answers can be cached by commit, path and name for the session.
 - One `impact` call per file gives all 14 symbols with signatures, so the first card can draw from it.
-- `useAllowed(RPC.callFunction)` hides the function-based helpers on a gateway that refuses functions,
-  such as the public demo.
-- Proposed build order (step 1 is built; see "Step 1 built" below): (1) blame, the button and the gutter; (2) the name card on hover;
+- `useAllowed(RPC.callFunction)` hides the function-based helpers on a gateway that refuses functions.
+  The public demo denies only the write methods and allows `FunctionService.Call`, so the helpers show
+  there too.
+- Proposed build order (steps 1 and 2 are built; see "Step 1 built" and "Step 2 built" below): (1) blame, the button and the gutter; (2) the name card on hover;
   (3) the selection toolbar with Blame, Why, History, Callers and tests, and Copy link; (4) the Impact
   panel, then Search and Who else imports this; (5) Explain with an agent, shown only when an agent is on.
 - The mock-up is a private artifact: https://claude.ai/artifact/Wg5XoLZtzhynQM8o1uXgNc
@@ -135,3 +136,90 @@ against a private gateway and a public one (`AHTO_PUBLIC=true`), at 1440 px ligh
 
 Not in this step: blame on a selection toolbar (step 3), and blame across renames beyond what git's own
 answer gives (the title names the old path and line when they differ).
+
+## Step 2 built: the name card (2026-11-28)
+
+Asked: step 2 of the approved build order. When the pointer rests on a name in the code for about 300 ms,
+a card says what the name is, where it is defined, who calls it, its tests, its last change and its owners.
+
+What was built:
+
+- `src/name-card.ts` holds the logic without React:
+  - **Where the names are.** One `RunQuery` per file reads the lake's symbol tables for the file's blob:
+    definitions by name, and references and calls by their whole span (`targetsSql`, which refuses
+    anything but a blob id).
+  - **Placing them on the page.** The parser's offsets are UTF-8 bytes. `utf16Offsets` turns them into
+    the columns the page uses, so names after multibyte text line up. `placeTargets` puts each name on
+    its line and resolves relative imports (`importedPath`). It leaves out names the card cannot help
+    with. `targetAt` picks the narrowest name under the pointer.
+  - **What the card says.** It comes from the `explain_symbol` function (`loadCard`, `cardOf`). A
+    package outside the repository, such as `runtime` or `net`, gets a short card that links to its own
+    docs, with no call (`askFor`). `goModule` reads `go.mod`'s module line once per commit, so the code
+    can tell the repository's own packages from outside ones.
+  - **Caching.** Names are kept per blob and path, and cards per commit, path, name and container, for
+    the session. An aborted call or an error is not kept, so the next hover asks again.
+- `src/views/name-card.tsx` (`useNameCard`) wires the card into the code view:
+  - After 300 ms of rest it highlights the name with the CSS Custom Highlight API
+    (`::highlight(ahto-name)` in `styles.css`) and opens the card.
+  - It cancels the call through an `AbortSignal` when the pointer leaves. A click or tap pins the card,
+    and Escape closes it.
+  - It is on only when the gateway allows both `RunQuery` and `function.Call` (`useAllowed`).
+- Callers matched by name only, with no resolved import behind them, are tagged "by name" and listed last,
+  because a name match can be wrong.
+- Other changes:
+  - `src/api.ts` names `RPC.runQuery`.
+  - `src/views/code-file.tsx` hands the code rows and the file's blob to the hook.
+
+Found while building and previewing, and fixed:
+
+- **A pointer already resting on a name got no card.** The names load after the file. When the pointer
+  was already on a name before they arrived, no `pointermove` followed, so nothing opened. The hook now
+  remembers the last pointer position and opens the card for it as soon as the names arrive.
+- **The card ran off the screen.** It always opened below the name, so near the bottom of the window it
+  ended at y = 1008 in a 900 px window. The placement is now `panelAt` in `src/hover-panel.ts`. It opens
+  on the side with more room and is never taller than that side. A long card scrolls inside
+  (`overflow-y-auto`, `overscroll-contain`), and a scroll inside a panel no longer closes it. The other
+  three users of `useHoverPanel` (the activity month cells, the upkeep pill and the person card) share the
+  fix.
+- **Doc comments kept the source's line breaks.** `cardOf` now joins wrapped lines and keeps blank lines
+  as paragraphs.
+- **Slow lookups were the lake, not the UI.** The first card on a file took 5.9 s to 6.9 s, and one call
+  timed out with a 504 at 12.9 s. The cause was 16,417 small files in the lake's `crawl_runs` table.
+  - The ahto session's fix (b19e041, then 44faaa8; RFC 0004 has the proof) compacts a table that has
+    more than 64 files averaging under 1 MB. `crawl_runs` went down to one file in 9.47 s.
+  - On a gateway built from b19e041 the same lookups took 0.028 s to 0.109 s.
+  - The UI has no workaround for this.
+
+Proof, 2026-11-28:
+
+- **Tests:** `pnpm typecheck` passes. `pnpm test` passes 333 of 333, with 13 new tests in
+  `test/name-card.test.ts`:
+  - offsets, imports, placement and the narrowest name;
+  - the card's sections, with name-only callers last;
+  - doc joining and panel placement;
+  - outside packages, the module line, and caching that drops aborted and failed calls.
+- **Why Docker:** headless Chrome and Vivaldi on this Mac hang on `http://127.0.0.1`, which is
+  probably the macOS Local Network permission. That setting is the owner's, so it was left alone, and the
+  preview ran Chromium in a throwaway Docker container instead (Playwright's image, reaching the Mac's UI
+  ports through a small loopback forwarder, because the gateway checks the request's origin).
+- **Setup:** two gateways, one private built from b19e041 and one public with `AHTO_PUBLIC=true`. Each
+  was checked at 1440 px light and dark and at 390 px light. The results were the same on both:
+  - The code on screen matches the raw file: 189 lines of `src/base/base.go` and 851 lines of
+    `ui/app/src/views/code-file.tsx`, with 0 mismatches.
+  - Hovering `GetInfo` shows its definition card, with the doc comment as one paragraph. Hovering
+    `Version` (from `runtime`) shows the outside-package card. Hovering `getFile` (a TypeScript import)
+    shows the card for the definition in `source.ts`.
+  - A click pins the card ("About GOOS") when the pointer leaves, and Escape closes it.
+  - The card fits the window at every width: at 1440 px [487, 16, 847, 443], and at 390 px
+    [16, 442, 374, 884], above the name. A wheel over the card scrolls it (scrollTop 90) and leaves it
+    open.
+  - The same check covered the other panels:
+    - The upkeep pill fits at 1440 and 390 px.
+    - The activity month cell and the person card fit at 1440 px.
+    - At 390 px the month cell fits. The overview shows no person names at that width (the inspector
+      and the "knows it best" column are hidden), so there is no person card to check there.
+  - 0 emails in the page text and title attributes, no horizontal page overflow, and 0 console errors.
+- `~/.inorbit/bin/keel-check` exits 0.
+
+Left as it is: the card's location names the first line of the symbol's range, which for a Go function
+with a doc comment is the comment's first line, not the `func` line.
