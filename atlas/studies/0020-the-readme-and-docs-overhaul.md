@@ -245,8 +245,67 @@ The owner's script (2026-11-28) waits for the release run to pass, then runs
 which must fetch the installer and name `ahto-<os>-<arch>` of v0.1.0, and lists the
 release's assets: four binaries, `get.sh` and `SHA256SUMS`.
 
+The script ran on 2026-11-28 and exited 0: v0.1.0 is tagged on 4fe21fa, the release run
+passed, the release holds the four binaries, `get.sh` and `SHA256SUMS`, and the dry run of
+the one line named `ahto-darwin-arm64` of v0.1.0.
+
 ### Note
 
 `get.sh` reads `AHTO_VERSION` to pick a release, and `scripts/version.sh` reads the same
 name to stamp a build. A shell that set it for a build and then runs the installer installs
 that version. Not changed now.
+
+## Sixth pass (2026-11-28): a nicer one-line install
+
+### Asked
+
+The owner ran the one line against v0.1.0. It printed the machine and the release URL,
+then nothing while the 137 MB binary downloaded. They asked for a progress bar "and stuff".
+
+### Found (main 8250b0e, 2026-11-28)
+
+- `fetch` in `scripts/get.sh` called `curl -fsSL`, which hides all progress, and the rest
+  of the script printed loose lines with no sense of steps.
+- `ahto doctor` from the release binary printed a debug line above its table, because the
+  default config logs at debug in development.
+- `releases/latest/download/` is followed separately for the binary and for
+  `SHA256SUMS`, so a release published between the two downloads could mix them.
+- `scripts/install.sh` (the `mise install` hook) runs the same script with `--binary`, so
+  its output changes too.
+- A changed `get.sh` reaches the one line only through a new release: `release.yml` copies
+  it into each release, and `latest/download/get.sh` serves the newest release's copy.
+
+### Decided
+
+- Progress from curl itself (`--progress-bar` on stderr, only when stderr is a terminal);
+  wget gets `--show-progress` when its help lists it. No hand-drawn bar.
+- Steps as `==>` lines and results as ` ok` or `  !` lines; colour only when stdout is a
+  terminal, `NO_COLOR` is unset and `TERM` is not `dumb`. A pipe or a log gets the same
+  lines without escape codes.
+- A header says what will happen before anything does: machine, release, source, target.
+- Resolve "the newest release" to its tag once (`curl --head`, the redirect target) and
+  fetch both files from that tag. If that fails it falls back to `latest/download`.
+- Doctor runs with `AHTO_LOG_LEVEL=warn` unless the caller set it, so only its table shows.
+- The end says the installed version and where, then `ahto serve` and `ahto --help`.
+- Ship it as v0.1.1, so the one line serves it.
+
+### Built
+
+- `scripts/get.sh`: the helpers `step`, `ok`, `note`, `fail`, `header`, `pretty`,
+  `size_of`, `latest_version`, and `fetch` with progress; the flow above. Options and exit
+  codes are unchanged.
+- `docs/development.md`: one sentence on the progress bar and `NO_COLOR`.
+
+### Proof (2026-11-28)
+
+- `shellcheck -s sh scripts/get.sh`: clean.
+- On a terminal, a real install of v0.1.0 from GitHub into a scratch directory: the bar
+  moved (78 updates), "137 MB in 9 s", the `SHA256SUMS` check, the install, the PATH hint
+  and doctor (git, lake and duckdb ok), ending "ahto v0.1.0 is installed at ...".
+- Piped into a file, an install `--from` a local release: the same steps, no release line
+  for a local source, no debug line, and no escape codes in the output.
+- `--binary` as `scripts/install.sh` calls it: header, install, PATH hint, ending.
+- A wrong sum in `SHA256SUMS`: exits non-zero with "does not match SHA256SUMS ... nothing
+  was installed", and the target directory was not created.
+- `--dry-run` and `--dry-run --version 0.1.0`: both resolve v0.1.0 and name the
+  `download/v0.1.0/` URL.
