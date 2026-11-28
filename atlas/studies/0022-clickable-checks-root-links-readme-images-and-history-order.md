@@ -139,10 +139,16 @@ Four reports from the owner on 2026-11-27 (RFC 0018):
   - `npx tsc --noEmit` is clean and `npm test` passes 308 of 308.
 - **On the demo's gateway (2026-11-27, 23:55).** The ahto session deployed PR #39 to the demo. torvalds/linux's year activity now carries a `commit` on all 22 bars and takes 0.65 s. This UI on Vite :8095, against the demo's API, at 1280 px, dark:
   - City year-bar clicks on linux (2010, 2016, 2022) land in 0.03–0.04 s with 0 history reads. Before: 3–4 s.
-  - City Play at year scale steps one year about every 2 s (2005, 2006, 2007) with 0 history reads and no console errors. The first frame takes about 8 s, because it waits for the stats at 2005, which nobody had read yet.
+  - City Play at year scale steps one year about every 2 s (2005, 2006, 2007) with 0 history reads and no console errors. The first frame takes about 8 s, because it waits for the first frame of the time-lapse stream (corrected 2026-11-28; it is not the stats).
   - Linux Arrow `stats` at a commit nobody had read: 2.3–3.4 s (first byte 2.0–2.8 s, 3–10 MB). Read again: 0.59–0.97 s, with the first byte at 0.27–0.29 s; the rest is download. Before: 3–4 s.
   - Linux `authors` at a commit nobody had read: 0.77–1.59 s. Read again: 0.43–0.81 s. Before: 3–4 s.
-  - Left: a commit's first Arrow `stats` read still takes 2–3 s, because the engine builds the answer then. The demo's UI is the build from before this change until the ahto session deploys it.
+  - Left: a commit's first Arrow `stats` read still takes 2–3 s, because the engine builds the answer then.
+- **On the live demo (2026-11-28, about 07:45 UTC).** The ahto session deployed main at `e956e04` (PR #44) to demo.ahto.dev. The same headless-Chrome plans against https://demo.ahto.dev, torvalds/linux, 1280 px, dark:
+  - City year-bar clicks (2010, 2016, 2022) land in 0.00–0.01 s with 0 history reads, with no console errors and no sideways scroll. Before: 3–4 s.
+  - The city then builds from the files at that commit: `files/find` took 2.01–2.44 s and `authors` 1.57–1.78 s at commits nobody had read.
+  - City Play at year scale shows "Reading the history… 0" for about 8 s, then steps one year every 2 s (2005, 2006, 2007) with 0 history reads.
+  - That first wait is the time-lapse stream, not the stats. `timelapse/stream` for linux at year scale over SSE: first byte at 5.59 s and 13.3 s in all the first time, then 0.26 s and 5.0 s read again; 83 MB and 375 frames each time.
+  - Left on the engine's side: the time-lapse stream's first frame on linux takes about 5.6 s when no one has read it, and a commit's first stats read takes 2–3 s.
 
 ## What it means
 
