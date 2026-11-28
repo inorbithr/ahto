@@ -3627,9 +3627,12 @@ window read.
 - Arrow stats 0.51 s cold and 0.001 s warm. The full authors read 0.54 s.
 - On the demo's gateway, which runs PR #39 (Vite :8095 against the demo's API, torvalds/linux, 2026-11-27):
   - City year-bar clicks land in 0.03–0.04 s with 0 history reads. Before: 3–4 s.
-  - Play steps every 2 s with 0 history reads. Its first frame takes about 8 s while the stats at the first commit load cold.
+  - Play steps every 2 s with 0 history reads. Its first frame takes about 8 s, waiting for the time-lapse stream's first frame (corrected 2026-11-28; it was put down to the stats).
   - Arrow stats take 2.3–3.4 s at a commit nobody had read and 0.59–0.97 s read again. Authors take 0.77–1.59 s and 0.43–0.81 s. Both were 3–4 s.
   - A commit's first stats read is still 2–3 s on the engine's side.
+- On the live demo (2026-11-28, demo.ahto.dev at `e956e04`, torvalds/linux, 1280 px, dark):
+  - City year-bar clicks land in 0.00–0.01 s with 0 history reads and no console errors.
+  - Play's first frame waits about 8 s: `timelapse/stream` at year scale sends its first byte at 5.59 s the first time and 0.26 s read again (83 MB, 375 frames). That wait is the engine's.
 
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
@@ -4217,4 +4220,4 @@ move into Settings.
     - docs-api's `ParamField` and the new parameter field;
     - functions.tsx's `BUILD` line and the designer's build step.
 - 2026-11-27, chunk 74: the time bar reads only the picked bucket's history; a linux root bar click went from 198 s to 1.11 s (ADR 0013, Study 0022 sixth report).
-- 2026-11-27, chunk 75: a stop comes with its bucket (PR #39's bucket commits), so a bar click and a Play step read no history: 0.03–0.08 s on golang/go locally and 0.03–0.04 s on linux against the demo's API (Study 0022 seventh report).
+- 2026-11-27, chunk 75: a stop comes with its bucket (PR #39's bucket commits), so a bar click and a Play step read no history: 0.03–0.08 s on golang/go locally and 0.03–0.04 s on linux against the demo's API, and 0.00–0.01 s on the live demo after the deploy (Study 0022 seventh report).
