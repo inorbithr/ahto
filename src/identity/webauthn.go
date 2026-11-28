@@ -288,6 +288,10 @@ func (s *Service) assert(ctx context.Context, nonce []byte, a *identityv1.WebAut
 	if uh := a.GetUserHandle(); len(uh) > 0 && string(uh) != g.Person {
 		return p2p.Grant{}, nil, status.Error(codes.Unauthenticated, "the user handle names another person")
 	}
+	// The policy may have changed since the passkey bound, and a passkey may have synced since.
+	if err := snap.AdmitPasskey(pk.AAGUID, ad.flags&(flagBE|flagBS)); err != nil {
+		return p2p.Grant{}, nil, status.Error(codes.PermissionDenied, err.Error())
+	}
 	if err := s.counted(key, ad.count); err != nil {
 		return p2p.Grant{}, nil, err
 	}
@@ -341,6 +345,9 @@ func (s *Service) credential(ctx context.Context, fp string, nonce []byte, nc *i
 		}
 		if err := ad.check(rp); err != nil {
 			return newKey{}, err
+		}
+		if err := s.log.Snapshot().AdmitPasskey(ad.aaguid, ad.flags&(flagBE|flagBS)); err != nil {
+			return newKey{}, status.Error(codes.PermissionDenied, err.Error())
 		}
 		return newKey{f: [][]byte{ad.key, ad.id, ad.aaguid[:]}, flags: uint64(ad.flags & (flagBE | flagBS)), count: ad.count}, nil
 	}

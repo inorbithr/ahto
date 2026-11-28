@@ -431,6 +431,42 @@ func TestPasskeyCounter(t *testing.T) {
 	try(0, codes.Unauthenticated)
 }
 
+// An authenticators entry is checked when a passkey binds and again at every sign-in, as
+// it may come after the passkey bound: an unlisted AAGUID is refused both times, a synced
+// passkey is refused under RefuseSynced, and a listed one still signs in. A refused sign-in
+// does not move the counter.
+func TestPasskeyAuthenticators(t *testing.T) {
+	f, as := passkeyFixture(t)
+	c := ctx(origin, "")
+	listed, other := newPasskey(t, false), newPasskey(t, true)
+	listed.flags |= flagBE
+	f.join(t, as, listed)
+	_, secret := f.join(t, as, other)
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindAuthenticators, Arg: p2p.RefuseSynced, F: [][]byte{listed.aaguid[:]}})
+	try := func(pk *passkey, want codes.Code) {
+		t.Helper()
+		_, _, err := f.passkeyIn(c, pk, f.nonce(t, c))
+		code(t, err, want)
+	}
+	try(other, codes.PermissionDenied)
+	try(listed, codes.OK)
+	listed.flags |= flagBS
+	listed.count = 1
+	try(listed, codes.PermissionDenied)
+	listed.flags &^= flagBS
+	try(listed, codes.OK) // the refused count of 1 did not stick
+
+	unlisted := newPasskey(t, true)
+	if _, err := f.addPasskey(t, secret, unlisted); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("an unlisted passkey bound: %v", err)
+	}
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindAuthenticators, F: [][]byte{nil}})
+	try(other, codes.OK)
+	if _, err := f.addPasskey(t, secret, unlisted); err != nil {
+		t.Fatalf("any authenticator, yet: %v", err)
+	}
+}
+
 // The enterprise tap: an idle session is renewed by the passkey it signed in with, not by
 // another passkey of the same person nor by another person's; the tap never moves its
 // 24 hours.
