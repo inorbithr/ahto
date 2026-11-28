@@ -2237,6 +2237,83 @@ on `raft-e`, each with its test. The numbers and profiles are in
 - `lastAdmin` walks a person's credentials, O(creds), on each admin change. This is fine at
   today's sizes, but it is the one check whose cost grows with the log.
 
+## Built: chunk g (2026-11-28)
+
+Audit export: a node's own events next to the network's, an index so a page costs its
+rows and not the log, a copy for a SIEM, and a retention for the files. It is in four
+commits on `raft-g`, each with its test. The numbers and profiles are in
+[study 0024](../studies/0024-audit-index-at-100k-and-the-siem-mirror.md).
+
+- **A node audit journal** (60e6c74). Sign-ins, reauths, failed proofs, denied calls,
+  session revokes and sign-outs go to `audit/<YYYY-MM-DD>.log`, one JSON line an event,
+  synced per line, as `SCOPE_NODE` events. This is what d4 left to chunk g.
+  - A line holds who, what, on what, the outcome and the reason, never a request's
+    content. `TestJournal` checks that no nonce, signature or session secret reaches a file.
+  - Each line carries the SHA-256 of the line before. A line changed or taken out breaks
+    the chain. The chain is not signed, so it shows tampering only by someone who cannot
+    rewrite every later line.
+  - A torn last line is cut at start, and the sequence and chain go on from the last whole
+    line (`TestJournalTornTail`).
+  - Past 100 events a second the journal counts, and writes one `audit.suppressed` event
+    with the count when the second ends or at close (`TestJournalRate`).
+  - `ListAuditEvents` and `ExportAuditEvents` merge the journal with the log by time. On a
+    tie the node event comes first: a sign-in before the change it let through.
+- **Benchmarks at 100,000 entries** (8f4f155). `ListAuditEvents_100k`,
+  `ListAuditEventsPerson_100k` and `ExportAuditEventsHour_100k` run against a 100,000-entry
+  log.
+- **An audit index** (a2afa00). Before this, every list or export parsed and verified the
+  whole log. Now the network rows and the journal rows are kept in memory, each oldest
+  first, and each call reads only what was appended since the last.
+  - The network index keeps the head it read up to. When the log's head at that count
+    differs (a restore), it starts over. The journal index starts over when a file before
+    the one it reads was removed.
+  - A row holds its time, action and person, and where the event is: the log's own entry,
+    or the journal file and offset. A page builds events only for its own rows; a node
+    row is read back with one `ReadAt`.
+  - A time range is two binary searches.
+  - `TestAuditIndex` compares every list and export with one built from scratch, over
+    random logs, journals, filters, ranges and pages, after appends, a restored log, a
+    removed journal file and a restart.
+  - Benchstat, six interleaved runs against 8f4f155, all p = 0.002:
+
+    | Benchmark | Time | Memory | Allocations |
+    |---|---|---|---|
+    | `ListAuditEvents_100k` | 56.0 ms → 438 µs (−99.2%) | 71.7 MiB → 95.7 KiB | 716k → 907 |
+    | `ListAuditEventsPerson_100k` | 49.7 ms → 513 µs (−99.0%) | 65.8 MiB → 89.2 KiB | 716k → 887 |
+    | `ExportAuditEventsHour_100k` | 52.3 ms → 652 µs (−98.8%) | 66.2 MiB → 790 KiB | 723k → 11.0k |
+
+  This resolves the d4 note that the audit helper walks the whole log on every admin call.
+- **A SIEM mirror and a retention** (d2a1301). `p2p.audit.dir` turns on a copy of every
+  network and node event to one `<day>.jsonl` a UTC day in that folder, as protojson with
+  the proto field names, for a shipper such as Vector or Fluent Bit to read.
+  - A pass runs at start (a folder it cannot make fails the start), then every second, and
+    once more at close. It copies the events after its watermark, writes in blocks of up
+    to 1 MiB, syncs, then moves the watermark in `mirror.pos` with a write and a rename.
+  - A crash between the sync and the rename copies a few events twice. A shipper drops
+    them by `entry_hash`, which is the SHA-256 of the entry or line.
+  - `p2p.audit.retention` (default 8760 h, one year; under 24 h is refused) removes journal
+    and copy files whose whole day is past it, once a UTC day. It never removes the newest
+    file of either, and never trims the membership log.
+  - The first error of a run of failed passes is journaled as `audit.mirror`.
+  - `TestAuditMirror` checks every event is copied once across restarts and days, each
+    scope in order. `TestAuditRetention` checks what is removed and what is kept.
+    `TestAuditMirrorBadDir` checks a bad folder fails the start.
+  - `docs/configuration.md` documents both keys.
+- Gates on d2a1301, run one after another: `mise run fmt:check`, `vet`, `lint`, `secrets`
+  and `test` (every package, `-race -shuffle=on`) all pass, and so does `keel-check`.
+
+**Left open:**
+- **The mirror delivers at least once, not exactly once.** A shipper deduplicates by
+  `entry_hash`. Exactly once would need the watermark and the data in one write, which a
+  plain file cannot give.
+- **Offset paging still shifts** when new events arrive, the same as `ListInvites`. A
+  cursor on (time, scope, seq) would fix it, and the index now makes that cheap.
+- **The journal chain is unsigned.** Signing each line with the node key, or the chain
+  head at each day's end, would let a reader prove the file came from the node.
+- **`find` still walks the log** on the admin calls that use it, O(n). It is not on the
+  audit path.
+- **A member's own activity view** is a filtered read and comes later.
+
 ## Risks
 
 - The log, leases and quorums are our own security code. Keep them small, fuzz the parser,
