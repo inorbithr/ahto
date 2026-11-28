@@ -3658,6 +3658,42 @@ size changes.
 - 390 px, light: the card drags, the helper opens as a 278 px sheet, no sideways scroll.
 - No console errors at either width.
 
+### Chunk 77: every language in the lake is coloured, parser.c too (2026-11-28)
+
+**Asked:** the owner (2026-11-28) found tree-sitter's Solidity `parser.c` in the ahto lake with no syntax
+colour: "make sure we have all the languages syntaxed".
+
+**Found** (Study 0024): four causes.
+- `code-file.tsx` drew no colour above `COLOUR_MAX` (1 MiB), and `MAX_CHARS` cut the parser at 200,000
+  characters. `parser.c` is 2.4 MB.
+- The lake's Linguist names ("Unix Assembly", "Batchfile", "Perl") had no mapping.
+- `fileLang` ignored the lake's language.
+- Only 62 languages had a parser.
+
+**Decided:**
+- The lake's language comes first, then the file's name.
+- A language with no parser of its own gets a generic "code" parser, never plain text.
+- Colour only the lines on screen, so size no longer gates colour.
+
+**Built** (`code-highlight.ts`, `code-highlight-parse.ts`, `views/code-file.tsx`, a new
+`test/code-highlight-langs.test.ts`):
+- 138 languages, up from 62, with a Linguist table. 562 lake names resolve to one of them, and the other
+  242 get the "code" fallback.
+- New parsers for Solidity, PHP (PHP inside HTML) and Vim script, plus the generic "code" parser.
+- A stream wrapper that maps legacy token names and steps past a token that does not advance.
+- `COLOUR_MAX` is removed and `MAX_CHARS` is now 4,000,000. The view colours the 2,000 lines it shows,
+  and the rest after "Show all". Diffs pass the lake's language too.
+
+**Proven** (2026-11-28, Vite :8097 against the local gateway, headless Chrome):
+- **Checks.** `npx tsc --noEmit` is clean, `npm test` passes 315 of 315 and `pnpm run build` passes. The
+  parsers load lazily (99.10 kB gzip).
+- **`parser.c`.** 3,155 coloured spans in 6 colours, against 0 on main (:8081), at 1280 px dark and
+  390 px light. "Show all" colours all 74,633 rows in 12.7 s. Main takes 11.5 s for the same rows without
+  colour, so drawing the rows is the cost; virtualised rows are a follow-up.
+- **Other files.** Batchfile, Unix Assembly, Perl, Shell and Solidity (unpackdev/solgo, 1,901 spans) are
+  coloured, and ahto's Dockerfile, SQL, TOML and `.gitignore` are unchanged.
+- No console errors on any run.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -4246,3 +4282,4 @@ move into Settings.
 - 2026-11-27, chunk 74: the time bar reads only the picked bucket's history; a linux root bar click went from 198 s to 1.11 s (ADR 0013, Study 0022 sixth report).
 - 2026-11-27, chunk 75: a stop comes with its bucket (PR #39's bucket commits), so a bar click and a Play step read no history: 0.03–0.08 s on golang/go locally and 0.03–0.04 s on linux against the demo's API, and 0.00–0.01 s on the live demo after the deploy (Study 0022 seventh report).
 - 2026-11-28, chunk 76: the canvas moves to `@xyflow/react` 13.0.2 (`NodeChangeset`, `useViewportStore`) after PR #43 broke main's UI build; drag and helper match 12.12.0 on the demo (Study 0023).
+- 2026-11-28, chunk 77: every language in the lake is coloured: 138 parsers plus a generic fallback, the lake's language first, and colour no longer capped by size, so `parser.c` (2.4 MB) goes from 0 to 3,155 coloured spans (Study 0024).

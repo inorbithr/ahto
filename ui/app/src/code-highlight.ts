@@ -21,6 +21,15 @@ export const LANGS = [
   "asm", "perl", "haskell", "clojure", "erlang", "groovy", "julia", "r", "latex", "vb", "verilog", "tcl",
   "elm", "d", "pascal", "fortran", "sass", "dart", "objectivec", "ocaml", "fsharp", "properties", "cmake",
   "jinja", "crystal", "coffeescript", "scheme", "lisp",
+  // ahto, 2026-11-28: the rest of CodeMirror's legacy modes, Solidity and PHP from its C-like factory, Vim
+  // script, and `code`, a plain parser for a language with none of its own (PRD 0002 chunk 77).
+  "solidity", "php", "vim", "code", "glsl", "nesc", "squirrel", "ceylon", "objectivecpp", "vhdl", "octave",
+  "haxe", "hxml", "pug", "puppet", "stylus", "sparql", "cypher", "gherkin", "smalltalk", "cobol", "troff",
+  "webidl", "idl", "wast", "z80", "nsis", "mathematica", "livescript", "sas", "eiffel", "forth", "ebnf",
+  "http", "xquery", "velocity", "vbscript", "apl", "brainfuck", "dylan", "ecl", "factor", "fcl", "mumps",
+  "mirc", "modelica", "mscgen", "turtle", "ntriples", "oz", "pegjs", "pig", "q", "rpmspec", "rpmchanges",
+  "sieve", "solr", "tiddlywiki", "tiki", "textile", "ttcn", "ttcncfg", "yacas", "asterisk", "dtd", "asn1",
+  "mbox", "spreadsheet", "asciiarmor", "mysql", "pgsql", "plsql", "tsql", "cassandra", "hive", "sparksql",
 ] as const;
 export type Lang = (typeof LANGS)[number];
 
@@ -132,6 +141,130 @@ const ALIAS: Record<string, Lang> = {
   webmanifest: "json", babelrc: "json", eslintrc: "json", prettierrc: "json", ipynb: "json", har: "json",
   "package.json": "json", "tsconfig.json": "json", "cargo.lock": "toml", "pipfile": "toml",
   procfile: "shell", "requirements.txt": "shell", "dockerfile.dev": "dockerfile",
+  // ahto, 2026-11-28. An extension two languages share (.inc, .x, .m, .pp, .fs, .v, .pl) keeps one meaning
+  // here; the lake's own language name (LINGUIST below) settles the file.
+  sol: "solidity", php: "php", php3: "php", php4: "php", php5: "php", phtml: "php", phpt: "php",
+  vim: "vim", vimrc: "vim", gvimrc: "vim", _vimrc: "vim", exrc: "vim", vimscript: "vim", viml: "vim",
+  dot: "code", gv: "code", graphviz: "code",
+  vert: "glsl", frag: "glsl", geom: "glsl", tesc: "glsl", tese: "glsl", comp: "glsl", shader: "glsl",
+  nc: "nesc", nut: "squirrel", ceylon: "ceylon", vhd: "vhdl", vhdl: "vhdl", vho: "vhdl", vht: "vhdl",
+  octave: "octave", matlab: "octave", hx: "haxe", haxe: "haxe", hxml: "hxml", pug: "pug", jade: "pug",
+  puppet: "puppet", styl: "stylus", stylus: "stylus", rq: "sparql", sparql: "sparql", cyp: "cypher",
+  cypher: "cypher", cql: "cassandra", feature: "gherkin", gherkin: "gherkin", st: "smalltalk",
+  smalltalk: "smalltalk", cob: "cobol", cbl: "cobol", cpy: "cobol", cobol: "cobol",
+  roff: "troff", man: "troff", mdoc: "troff", troff: "troff", groff: "troff", "1": "troff", "2": "troff",
+  "3": "troff", "4": "troff", "5": "troff", "6": "troff", "7": "troff", "8": "troff", "9": "troff",
+  webidl: "webidl", idl: "idl", wat: "wast", wast: "wast", z80: "z80", nsi: "nsis", nsh: "nsis",
+  nsis: "nsis", wl: "mathematica", nb: "mathematica", wls: "mathematica", mathematica: "mathematica",
+  ls: "livescript", livescript: "livescript", sas: "sas", e: "eiffel", eiffel: "eiffel", fth: "forth",
+  "4th": "forth", forth: "forth", ebnf: "ebnf", bnf: "ebnf", abnf: "ebnf", http: "http", xq: "xquery",
+  xql: "xquery", xqm: "xquery", xquery: "xquery", xqy: "xquery", vm: "velocity", velocity: "velocity",
+  vbs: "vbscript", vbscript: "vbscript", asp: "vbscript", apl: "apl", dyalog: "apl",
+  bf: "brainfuck", brainfuck: "brainfuck", dylan: "dylan", ecl: "ecl", factor: "factor", fcl: "fcl",
+  mumps: "mumps", mrc: "mirc", mirc: "mirc", modelica: "modelica", msc: "mscgen",
+  mscgen: "mscgen", msgenny: "mscgen", ttl: "turtle", turtle: "turtle", nt: "ntriples", nq: "ntriples",
+  ntriples: "ntriples", oz: "oz", pegjs: "pegjs", peggy: "pegjs", pig: "pig", q: "q", spec: "rpmspec",
+  rpmspec: "rpmspec", changes: "rpmchanges", sieve: "sieve", siv: "sieve", solr: "solr", tid: "tiddlywiki",
+  tiki: "tiki", textile: "textile", ttcn: "ttcn", ttcn3: "ttcn", ttcnpp: "ttcn", cfg_ttcn: "ttcncfg",
+  ys: "yacas", yacas: "yacas", "extensions.conf": "asterisk", asterisk: "asterisk", dtd: "dtd",
+  ent: "dtd", mod_dtd: "dtd", asn: "asn1", asn1: "asn1", mbox: "mbox", eml: "mbox", asc: "asciiarmor",
+  gpg: "asciiarmor", pgp: "asciiarmor", sig: "asciiarmor", pgsql: "pgsql", plsql: "plsql",
+  pls: "plsql", pkb: "plsql", pks: "plsql", tsql: "tsql", hql: "hive", hive: "hive",
+  "objective-c++": "objectivecpp", "objective-c": "objectivec", objc: "objectivec",
+  vtl: "velocity",
+};
+
+/** Linguist's language names (the lake's `language`; github-linguist languages.yml, 804 names, read 2026-11-28),
+ *  lowercased, for the ones the aliases above do not already name right: each to its own parser where one
+ *  exists, else the closest family's (Elixir to Ruby, Prolog to Erlang, Racket to Scheme). A name in neither
+ *  falls to the file's extension, then to `code`. A few override an alias that means another
+ *  language as a Linguist name (Linguist's E, V and M are not Eiffel, Verilog and Objective-C). */
+const LINGUIST: Record<string, Lang> = {
+  actionscript: "javascript", "adblock filter list": "text", agda: "haskell", "ags script": "cpp", aidl: "java",
+  angelscript: "cpp", apacheconf: "nginx", apex: "java", "apollo guidance computer": "asm", asciidoc: "text",
+  asl: "c", "asn.1": "asn1", "asp.net": "csharp", aspectj: "java", assembly: "asm", "avro idl": "java",
+  ballerina: "java", basic: "vb", batchfile: "powershell", beef: "csharp", bison: "c", bitbake: "shell",
+  blade: "html", blitzbasic: "vb", blitzmax: "vb", bluespec: "verilog", "bluespec bh": "haskell", boo: "python",
+  bqn: "apl", brighterscript: "vb", brightscript: "vb", browserslist: "text", "c-objdump": "asm", c3: "c",
+  caddyfile: "nginx", cadence: "kotlin", cairo: "rust", "cairo zero": "rust", cameligo: "ocaml", cangjie: "swift",
+  "cap'n proto": "protobuf", carbon: "cpp", cartocss: "css", chapel: "c", chuck: "c", circom: "javascript",
+  clarity: "lisp", "classic asp": "vbscript", clean: "haskell", clojure: "clojure", coffeescript: "coffeescript",
+  coldfusion: "html", "coldfusion cfc": "javascript", "common lisp": "lisp", "common workflow language": "yaml",
+  "component pascal": "pascal", "cpp-objdump": "asm", crontab: "shell", crystal: "crystal", cuda: "cpp",
+  "curl config": "toml", curry: "haskell", cweb: "c", cycript: "javascript", cython: "python", "d-objdump": "asm",
+  "darcs patch": "diff", "debian package control file": "properties", desktop: "toml", dhall: "haskell",
+  dircolors: "shell", dm: "cpp", dtrace: "c", dune: "lisp", e: "code", "e-mail": "mbox", earthly: "dockerfile",
+  easybuild: "python", ec: "c", "ecere projects": "javascript", eclipse: "erlang", ecmarkup: "html", edge: "html",
+  edgeql: "sql", ejs: "html", elixir: "ruby", elvish: "shell", "elvish transcript": "shell", "emacs lisp": "lisp",
+  emberscript: "coffeescript", eq: "csharp", erlang: "erlang", "f*": "fsharp", "f#": "fsharp", fancy: "ruby",
+  fantom: "java", faust: "c", fennel: "lisp", flatbuffers: "protobuf", flix: "scala", fortran: "fortran",
+  "fortran free form": "fortran", freebasic: "vb", freemarker: "html", frege: "haskell", futhark: "haskell",
+  "game maker language": "javascript", gdb: "shell", gdscript: "python", gdshader: "glsl", "gemfile.lock": "text",
+  gemini: "text", genshi: "xml", "gentoo ebuild": "shell", "gentoo eclass": "shell", "gettext catalog": "properties",
+  "git attributes": "shell", "git commit": "text", "git config": "toml", "git revision list": "text", gleam: "rust",
+  "glimmer js": "javascript", "glimmer ts": "typescript", glsl: "glsl", gn: "python", gnuplot: "shell",
+  "go checksums": "gosum", "go module": "gomod", "go template": "gotmpl", "go workspace": "gomod",
+  "godot resource": "toml", golo: "java", gosu: "java", "gradle kotlin dsl": "kotlin", "graphviz (dot)": "code",
+  "groovy server pages": "groovy", gsc: "cpp", hack: "php", handlebars: "html", hare: "c", hip: "cpp", hiveql: "hive",
+  holyc: "c", "hosts file": "properties", "html+ecr": "html", "html+eex": "html", "html+erb": "html",
+  "html+php": "php", "html+razor": "html", hurl: "http", hy: "lisp", icalendar: "properties", idris: "haskell",
+  "ignore list": "shell", "inform 7": "text", "inno setup": "properties", "irc log": "text", ispc: "c", jac: "python",
+  jai: "c", janet: "lisp", "jar manifest": "properties", jasmin: "asm", "java properties": "properties",
+  "java server pages": "java", "java template engine": "java", "javascript+erb": "javascript",
+  "jest snapshot": "javascript", "jetbrains mps": "xml", jflex: "java", jison: "c", "jison lex": "c", jolie: "java",
+  "json with comments": "json", jsoniq: "xquery", jsonld: "json", jsonnet: "javascript", julia: "julia",
+  "julia repl": "julia", "jupyter notebook": "json", just: "makefile", "kaitai struct": "yaml",
+  kakounescript: "shell", kcl: "python", "kicad layout": "lisp", "kicad legacy layout": "text",
+  "kicad schematic": "lisp", kickstart: "shell", kit: "html", koka: "haskell", kusto: "sql", labview: "xml",
+  lark: "ebnf", latte: "html", lean: "haskell", "lean 4": "haskell", leo: "rust", lex: "c", lfe: "lisp", limbo: "c",
+  "linker script": "c", "linux kernel module": "text", liquid: "jinja", "literate agda": "haskell",
+  "literate coffeescript": "markdown", "literate haskell": "haskell", logos: "objectivec", lookml: "yaml", lsl: "c",
+  "ltspice symbol": "text", luau: "lua", m: "mumps", m3u: "text", m4sugar: "shell", mako: "html", marko: "html",
+  "maven pom": "xml", max: "json", mdsvex: "markdown", metal: "cpp", metta: "lisp",
+  "microsoft developer studio project": "text", "microsoft visual studio solution": "text", miniyaml: "yaml",
+  mirah: "ruby", "mirc script": "mirc", "modula-2": "pascal", "modula-3": "pascal", mojo: "python",
+  "monkey c": "java", moonbit: "rust", moonscript: "coffeescript", "motorola 68k assembly": "asm", move: "rust",
+  mql4: "cpp", mql5: "cpp", mtml: "html", muf: "forth", muse: "text", mustache: "html", myghty: "html",
+  nanorc: "shell", nasal: "javascript", nasl: "c", nearley: "ebnf", nemerle: "csharp", neon: "yaml", nesc: "nesc",
+  netlinx: "c", "netlinx+erb": "c", newlisp: "lisp", nextflow: "groovy", nim: "python", ninja: "shell", nl: "text",
+  noir: "rust", "npm config": "toml", numpy: "python", nunjucks: "jinja", nushell: "shell", nwscript: "c",
+  "oasv2-json": "json", "oasv2-yaml": "yaml", "oasv3-json": "json", "oasv3-yaml": "yaml", oberon: "pascal",
+  objdump: "asm", "objective-j": "javascript", ocaml: "ocaml", odin: "go", "omnet++ msg": "cpp",
+  "openapi specification v2": "yaml", "openapi specification v3": "yaml", opencl: "c", openqasm: "c",
+  "openrc runscript": "shell", openscad: "c", "option list": "shell", org: "text", ox: "c", oxygene: "pascal",
+  p4: "c", pact: "lisp", pascal: "pascal", pawn: "c", pddl: "lisp", "peg.js": "pegjs", pep8: "asm", pic: "troff",
+  pickle: "text", picolisp: "lisp", piglatin: "pig", pike: "c", "pip requirements": "shell", plpgsql: "pgsql",
+  pod: "text", "pod 6": "text", postcss: "css", "pov-ray sdl": "c", processing: "java", proguard: "text",
+  prolog: "erlang", promela: "c", "protocol buffer": "protobuf", "public key": "asciiarmor", "pure data": "text",
+  purebasic: "vb", purescript: "haskell", "python console": "python", "python traceback": "python", "q#": "csharp",
+  qml: "javascript", "qt script": "javascript", quakec: "c", quickbasic: "vb", racket: "scheme", ragel: "c",
+  raku: "perl", raml: "yaml", "raw token data": "text", rbs: "ruby", rdoc: "text", "readline config": "toml",
+  realbasic: "vb", reason: "javascript", reasonligo: "javascript", "record jar": "text", redcode: "asm",
+  "redirect rules": "text", "regular expression": "text", "ren'py": "python", renderscript: "c",
+  rescript: "javascript", restructuredtext: "text", rez: "c", "rich text format": "text", riot: "html",
+  rmarkdown: "markdown", "robots.txt": "text", "rocq prover": "ocaml", "roff manpage": "troff", rouge: "lisp",
+  rpc: "c", "rpm spec": "rpmspec", runoff: "troff", sage: "python", saltstack: "yaml", scenic: "python",
+  scheme: "scheme", scilab: "octave", sed: "shell", self: "smalltalk", "shellcheck config": "shell",
+  shellsession: "shell", shen: "lisp", "simple file verification": "text", singularity: "shell", slang: "glsl",
+  smarty: "html", smpl: "c", smt: "lisp", snakemake: "python", solidity: "solidity", sourcepawn: "c",
+  "spline font database": "text", sqf: "c", sqlpl: "sql", squirrel: "squirrel", "srecode template": "text",
+  "ssh config": "properties", stan: "c", "standard ml": "ocaml", star: "text", starlark: "python", stl: "text",
+  ston: "smalltalk", stringtemplate: "html", "subrip text": "text", sugarss: "stylus", surrealql: "sql",
+  "survex data": "text", sway: "rust", sweave: "latex", swig: "cpp", systemverilog: "verilog", tcsh: "shell",
+  tea: "html", teal: "lua", templ: "go", terra: "lua", "terraform template": "toml", texinfo: "latex",
+  textgrid: "text", "textmate properties": "properties", thrift: "cpp", "tl-verilog": "verilog", toit: "python",
+  "tor config": "properties", "tree-sitter query": "scheme", "tsplib data": "text", twig: "jinja",
+  typespec: "typescript", "unified parallel c": "c", "unity3d asset": "yaml", "unix assembly": "asm", uno: "csharp",
+  unrealscript: "java", v: "go", vala: "csharp", vba: "vb", vcard: "properties",
+  "velocity template language": "velocity", vento: "html", verilog: "verilog", "vim help file": "text",
+  "vim script": "vim", "vim snippet": "vim", "visual basic .net": "vb", "visual basic 6.0": "vb", vyper: "python",
+  "wavefront material": "text", "wavefront object": "text", "web ontology language": "xml", webassembly: "wast",
+  webvtt: "text", "wget config": "toml", wgsl: "glsl", wikitext: "text", "win32 message file": "text",
+  "windows registry entries": "toml", wisp: "scheme", "wolfram language": "mathematica",
+  "world of warcraft addon data": "text", "x bitmap": "c", "x font directory index": "text", "x pixmap": "c",
+  x10: "java", xc: "c", xcompose: "text", xmake: "lua", "xml property list": "xml", xojo: "vb", xonsh: "python",
+  xpages: "xml", xproc: "xml", xs: "c", xslt: "xml", xtend: "java", yacc: "c", yasnippet: "text", zap: "lisp",
+  zephir: "php", zil: "lisp",
 };
 
 /** The language a fence's info word or a file's name names (toml, json, SKILL.md, a.toml, go.mod, src/Makefile);
@@ -147,9 +280,19 @@ export function codeLang(name: string | undefined): Lang | null {
   return ALIAS[bare] ?? ALIAS[n.slice(n.lastIndexOf(".") + 1)] ?? null;
 }
 
-/** The language a repository file is coloured in: its own (codeLang), else plain text with its links, numbers
- *  and quotes picked out, so every file in the code browser has colour (ahto, 2026-11-23). */
-export const fileLang = (name: string | undefined): Lang => codeLang(name) ?? "text";
+/** The Lang for a Linguist language name (the lake's `language` of a file); null when it names none. */
+export function lakeLang(lake: string | undefined): Lang | null {
+  const n = (lake ?? "").trim().toLowerCase();
+  return n ? (LINGUIST[n] ?? ALIAS[n] ?? null) : null;
+}
+
+/** The language a repository file is coloured in (ahto, 2026-11-23; the lake's name since 2026-11-28): the
+ *  lake's language when it names one, since it read the file and settles an extension two languages share;
+ *  else the file's own name (codeLang); else `code` for a language the lake named but no parser knows; else
+ *  plain text with its links, numbers and quotes picked out. Every file in the code browser has colour. */
+export function fileLang(name: string | undefined, lake?: string): Lang {
+  return lakeLang(lake) ?? codeLang(name) ?? (lake?.trim() ? "code" : "text");
+}
 
 type Parse = typeof import("./code-highlight-parse.ts");
 let parse: Parse | null = null;
@@ -181,8 +324,10 @@ export function loadLanguage(f: Lang | null): Promise<boolean> {
 /** Whether `f` is loaded (or there is nothing to load): codeLines colours it now. */
 export const languageReady = (f: Lang | null): boolean => !f || ready.has(f);
 
-/** Past this the text is drawn plain: a parse should never hold a page up. */
-const MAX_CHARS = 200_000;
+/** Past this the text is drawn plain: a parse should never hold a page up. 4 MB parses in well under a second
+ *  (a 2.57 MB generated C parser took 204 ms on 2026-11-28), and the code browser draws a file's first 2,000
+ *  lines until asked for the rest, so only "Show all" of a file this large parses all of it. */
+export const MAX_CHARS = 4_000_000;
 
 /** The text as lines of pieces, coloured when `f` is loaded, plain until then (and for plain text). */
 export function codeLines(text: string, f: Lang | null): Piece[][] {
