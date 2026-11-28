@@ -103,13 +103,19 @@ type authenticators struct {
 
 // admit is nil when a passkey of aaguid with flags (its BE and BS bits) passes the policy.
 func (a authenticators) admit(aaguid [16]byte, flags byte) error {
-	if a.refuseSynced && flags&PasskeyBackedUp != 0 {
+	return Admit(a.aaguids, a.refuseSynced, aaguid, flags)
+}
+
+// Admit is nil when a passkey of aaguid, asserting flags, passes an authenticators policy:
+// aaguids 16 bytes each, none for any, and whether a synced one is refused.
+func Admit(aaguids []byte, refuseSynced bool, aaguid [16]byte, flags byte) error {
+	if refuseSynced && flags&PasskeyBackedUp != 0 {
 		return errors.New("the network refuses a synced passkey")
 	}
-	if len(a.aaguids) == 0 {
+	if len(aaguids) == 0 {
 		return nil
 	}
-	for l := a.aaguids; len(l) > 0; l = l[16:] {
+	for l := aaguids; len(l) > 0; l = l[16:] {
 		if [16]byte(l) == aaguid {
 			return nil
 		}

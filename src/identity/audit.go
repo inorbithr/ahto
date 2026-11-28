@@ -285,6 +285,8 @@ func audited(e p2p.EntryV2) (action, target string) {
 		return "checkpoint", ""
 	case p2p.KindPolicy:
 		return "policy.set", string(f0)
+	case p2p.KindAuthenticators:
+		return "policy.authenticators", ""
 	case p2p.KindDelegate:
 		return "admin_key.delegate", hex.EncodeToString(f0)
 	case p2p.KindUndelegate:

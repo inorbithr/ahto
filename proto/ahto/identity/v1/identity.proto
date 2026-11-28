@@ -705,6 +705,16 @@ message NetworkPolicy {
   // How long an epoch certificate lasts (T); 0 means 24 hours. At most 7 days; a larger
   // value is refused.
   google.protobuf.Duration epoch_lifetime = 7;
+  // Which authenticators a passkey may come from. A set that leaves it out keeps the
+  // network's.
+  message Authenticators {
+    // The AAGUIDs allowed, as UUID strings; none allows any. At most 64. An AAGUID is what
+    // the authenticator says it is: attestation is not verified.
+    repeated string aaguids = 1;
+    // Refuses a passkey backed up to a sync service, at registration and at every sign-in.
+    bool refuse_synced = 2;
+  }
+  Authenticators authenticators = 8;
 }
 
 message GetNetworkPolicyRequest {}
