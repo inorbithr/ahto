@@ -46,3 +46,4 @@ summary: "A time-bar stop (a bar click, a Play step, a City rebuild) reads the h
 ## Status log
 
 - 2026-11-27: opened, built and accepted the same day (PRD 0002 chunk 74, RFC 0017).
+- 2026-11-27: the engine's bucket commit landed (PR #39). When a bucket carries its commit, the stop is taken from it and no window is read; the window read stays for older gateways (PRD 0002 chunk 75, Study 0022 seventh report).

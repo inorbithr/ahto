@@ -6,7 +6,7 @@ import { codeLang } from "./code-highlight.ts";
 import { renderMarkdown } from "./markdown-render.ts";
 
 /** One bucket of activity (a year, month, day or hour); `start` is its first moment, UTC, in ms. */
-export type Bucket = { start: number; commits: number; authors: number };
+export type Bucket = { start: number; commits: number; authors: number; stop?: Stop | null };
 /** One month of activity; `start` is the month's first day, UTC, in ms. */
 export type Month = Bucket;
 
@@ -210,6 +210,12 @@ export function stopsOf(commits: { commit: string; time: number }[], scale: Scal
 /** What stop `s`'s changes are shown against (a file page's `vs`): `prev`, the stop before it, so a bucket shows
  *  all it changed; for the first stop (or when that bucket read nothing), the parent of its oldest commit. */
 export const baseFor = (prev: Stop | null | undefined, s: Stop): string => (prev ? prev.commit : `${s.first}^`);
+
+/** A bucket's own stop, when GetActivity names its newest commit (`commit`, made at `time`) and its oldest
+ *  (`first`), so a bar click or a Play step opens it with no history read; null from a gateway that does not
+ *  name them (the stop is then read from the bucket's window). */
+export const bucketStop = (start: number, b: { commit: string; time: number; first: string }): Stop | null =>
+  b.commit ? { start, commit: b.commit, time: b.time || start, first: b.first || b.commit, since: start } : null;
 
 /** The buckets a path changed in (GetActivity's, those with commits), as their starts, oldest first: the stops
  *  Play steps through, each read on its own when it is needed (`stopIn`), not the whole history up front. */

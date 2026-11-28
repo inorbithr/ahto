@@ -111,6 +111,7 @@ import {
   startAt,
   stopStarts,
   stopsOf,
+  bucketStop,
   baseFor,
   windowOf,
   clampFrom,
@@ -1344,7 +1345,11 @@ export function useActivity(here: At, path: string, scale: Scale) {
   const buckets = useMemo(
     (): Bucket[] | null =>
       a.data?.scale === scale
-        ? a.data.bs.map((b) => ({ start: b.start ? timestampMs(b.start) : 0, commits: Number(b.commits), authors: Number(b.authors) }))
+        ? a.data.bs.map((b) => {
+            const start = b.start ? timestampMs(b.start) : 0;
+            const stop = bucketStop(start, { commit: b.commit, time: b.authorTime ? timestampMs(b.authorTime) : 0, first: b.firstCommit });
+            return { start, commits: Number(b.commits), authors: Number(b.authors), stop };
+          })
         : null,
     [a.data, scale],
   );
@@ -1837,12 +1842,15 @@ function TimeBar({
   const stopIn = useCallback(
     (start: number, heard = true): Promise<Stop | null> => {
       if (!tip) return Promise.resolve(null);
+      // The bar's own bucket names its stop: no history read at all.
+      const own = buckets?.find((b) => b.start === start)?.stop;
+      if (own) return Promise.resolve(own);
       const p = historyBetween(here.repo, tip.commit, here.path, start, add(start, scale, 1), heard ? setReading : undefined).then(
         (cs) => stopsOf(cs.map((c) => ({ commit: c.commit, time: c.authorTime ? timestampMs(c.authorTime) : 0 })), scale).find((s) => s.start === start) ?? null,
       );
       return heard ? p.finally(() => setReading(null)) : p;
     },
-    [here.repo, here.path, tip?.commit, scale], // eslint-disable-line react-hooks/exhaustive-deps
+    [here.repo, here.path, tip?.commit, scale, buckets], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   // Where a Play from the start begins (the first bucket, or the range's), marked at once while its first
