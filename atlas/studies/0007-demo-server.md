@@ -688,6 +688,24 @@ redeploy the demo UI.
 - Not in it: `main` moved on to 0f9a392 (#52, CLI help text only), which the demo does not
   need. The owner's gateway on port 9090 was not restarted.
 
+## Engine, API and UI at 5a9fbfa: every language coloured (2026-11-28)
+
+Asked (owner, 2026-11-28): "deploy latest ui and api".
+
+- `main` at 5a9fbfa adds, since bf21d1d: the CLI help rewrite (#52), the UI check in CI
+  (#54), the record of the bf21d1d deploy (#53) and colour for every language in the lake,
+  large generated files too (#55).
+- Built from a clean `git archive` of 5a9fbfa: `pnpm install --frozen-lockfile`,
+  `pnpm run build` and `pnpm test` pass, 315 of 315. The bundle has no "0x19", no
+  "inorbithr/ahto", no `pages.dev`, no email besides the `git@github.com` example, and no
+  home path besides the `/Users/you` placeholder.
+- `AHTO_VERSION=5a9fbfa UI=1 UI_DIST=ui/app/dist scripts/deploy.sh`: the build passes, the
+  service is active, and the server reports `ahto version 5a9fbfa`.
+- Checks, run on the server: `https://demo.ahto.dev/`, `/api/openapi.json`, `/api/llms.txt`
+  and `/llms.txt` answer 200, the page loads the new bundle `assets/index-DrpccJlg.js`, and
+  the OpenAPI document says version 5a9fbfa.
+- Not in it: the owner's gateway on port 9090 was not restarted.
+
 ## Not done
 
 - A memory limit for `ahto parse` (or a parse in batches) so a full parse of the demo's
