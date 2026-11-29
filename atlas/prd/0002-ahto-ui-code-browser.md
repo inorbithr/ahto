@@ -1234,6 +1234,9 @@ What the API gives (read from `proto/ahto/source/v1/source.proto` and the runnin
   and `/sync-jobs/{id}`.
 - A sync job carries its state and stage (queued, waiting, crawling, deriving, parsing) and a result with the
   new commits. It does not carry done/total progress, so the UI shows the stage, never a made-up percentage.
+- The parsing stage reads "Parsing the source files" (2026-11-29). It said "Reading the Go files", but the
+  parse step parses every language in `parsed_languages`: the demo's rust-lang/rust sync showed it. The
+  syncer's own detail and log lines changed the same way in PR #76.
 - `GET /v1/base/update[?refresh=true]` compares the running build with the repository's head on GitHub.
   Today it answers "Cannot tell" (GitHub returns 404 for `/commits/HEAD`), so the page says that and gives
   the update command.
