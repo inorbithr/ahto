@@ -99,23 +99,23 @@ func Refresh(ctx context.Context, l *lake.Lake, o RefreshOptions, logger zerolog
 	if !l.Settings().Parse.Enabled || o.NoParse {
 		return
 	}
-	report(crawl.Progress{Stage: crawl.StageParse, Detail: "new Go files"})
+	report(crawl.Progress{Stage: crawl.StageParse, Detail: "new source files"})
 	ro := parse.RunOptions{NoSyntaxNodes: o.NoSyntaxNodes}
 	if o.Progress != nil {
 		ro.Progress = func(done, total int64) {
-			report(crawl.Progress{Stage: crawl.StageParse, Done: done, Total: total, Detail: "Go files"})
+			report(crawl.Progress{Stage: crawl.StageParse, Done: done, Total: total, Detail: "source files"})
 		}
 	}
 	st, err := parse.Run(ctx, l, ro)
 	if err != nil {
-		if !stopped("parsing the Go files", "run ahto parse, or the next sync with new commits does") {
-			logger.Warn().Err(err).Msg("crawl: parsing the Go files failed; run ahto parse")
+		if !stopped("parsing the source files", "run ahto parse, or the next sync with new commits does") {
+			logger.Warn().Err(err).Msg("crawl: parsing the source files failed; run ahto parse")
 		}
 		return
 	}
 	if st.Parsed > 0 || st.Skipped > 0 {
 		logger.Info().Int64("parsed", st.Parsed).Int64("syntax_errors", st.SyntaxErrors).Int64("skipped", st.Skipped).
-			Int64("bytes", st.Bytes).Dur("took", st.Duration).Msg("crawl: parsed the new Go files")
+			Int64("bytes", st.Bytes).Dur("took", st.Duration).Msg("crawl: parsed the new source files")
 	}
 }
 
