@@ -198,17 +198,26 @@ QUALIFY row_number() OVER (ORDER BY s.kind = 'field', `+isTest("f.path")+`, f.pa
 // on a value in a file of the same language. No type checker says which method a value
 // has, so a method call is ranked by how near it is (near, 0 the nearest): in the
 // definition's directory (method in package), in a file that imports it (method via an
-// import), else by the name alone (method by name only).
+// import), else by the name alone (method by name only). One type is known without a
+// type checker: a Go parameter's, written in the caller's signature. A method call on a
+// parameter of the method's type ranks first (method of a parameter of its type), and one
+// on a parameter of another type (t.Run with t *testing.T) is not a caller.
 const callersSQL = `SELECT d_path, d_line, d_name, path, line, caller,
   CASE near WHEN 1 THEN 'method in package' WHEN 2 THEN 'method via an import' WHEN 3 THEN 'method by name only' ELSE how END AS how, near
-FROM (SELECT d.path AS d_path, d.start_line AS d_line, coalesce(d.container || '.', '') || d.name AS d_name,
+FROM (SELECT *, CASE WHEN fit THEN 'method of a parameter of its type' ELSE how0 END AS how,
+    CASE WHEN fit THEN 0 ELSE near0 END AS near
+  FROM (SELECT d.path AS d_path, d.start_line AS d_line, coalesce(d.container || '.', '') || d.name AS d_name,
   cf.path, c.start_line::BIGINT AS line, coalesce(cs.container || '.', '') || coalesce(cs.name, '') AS caller,
   CASE WHEN c.resolution = 'same_file' THEN 'same_file' WHEN c.resolution = 'import' THEN 'import'
-    WHEN d.container IS NULL THEN 'package' ELSE 'method' END AS how,
+    WHEN d.container IS NULL THEN 'package' ELSE 'method' END AS how0,
   CASE WHEN c.resolution IN ('same_file', 'import') OR d.container IS NULL THEN 0
     WHEN ` + `regexp_replace(cf.path, '/?[^/]*$', '')` + ` = d.dir THEN 1
     WHEN d.dir <> '' AND EXISTS (SELECT 1 FROM imports i WHERE i.blob_oid = c.blob_oid AND (i.path = d.dir OR ends_with(i.path, '/' || d.dir))) THEN 2
-    ELSE 3 END AS near
+    ELSE 3 END AS near0,
+  CASE WHEN d.container IS NOT NULL AND c.resolution = 'local' AND ends_with(cf.path, '.go') AND c.qualifier NOT LIKE '%.%' THEN
+    ltrim(regexp_extract_all(cs.signature, '` + goParam + `', 2)[list_position(regexp_extract_all(cs.signature, '` + goParam + `', 1), c.qualifier)], '*')
+    END AS ptype,
+  ptype = ltrim(d.container, '*') OR ends_with(ptype, '.' || ltrim(d.container, '*')) AS fit
 FROM d JOIN calls c ON c.callee = d.name JOIN f cf ON cf.oid = c.blob_oid
 LEFT JOIN symbols cs ON cs.blob_oid = c.blob_oid AND cs.idx = c.caller_idx
 WHERE d.kind <> 'field' AND (
@@ -217,7 +226,13 @@ WHERE d.kind <> 'field' AND (
   OR (d.container IS NULL AND c.resolution = 'none' AND c.qualifier IS NULL AND ` + `regexp_replace(cf.path, '/?[^/]*$', '')` + ` = d.dir
     AND ` + `regexp_extract(cf.path, '\.[^./]*$')` + ` = ` + `regexp_extract(d.path, '\.[^./]*$')` + `)
   OR (d.container IS NOT NULL AND c.qualifier IS NOT NULL AND c.resolution IN ('local', 'none')
-    AND ` + `regexp_extract(cf.path, '\.[^./]*$')` + ` = ` + `regexp_extract(d.path, '\.[^./]*$')` + `)))`
+    AND ` + `regexp_extract(cf.path, '\.[^./]*$')` + ` = ` + `regexp_extract(d.path, '\.[^./]*$')` + `))) WHERE fit IS NOT FALSE)`
+
+// goParam matches one "name Type" of a Go signature, the name in group 1 and the type's
+// name (a pointer's star and a package qualifier kept, type arguments left out) in group
+// 2. The names of a group (a, b T) but the last are not matched, so their type stays
+// unknown.
+const goParam = `[(,] ?([A-Za-z_][A-Za-z0-9_]*) (\*?[A-Za-z_][A-Za-z0-9_.]*)`
 
 // refsSQL is the references in the tree f to a definition of d that is not a method, by
 // the rules of callersSQL: one row per use, with the symbol it is in (user).
@@ -301,7 +316,7 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
     row_number() OVER (ORDER BY path, start_line) FROM d WHERE doc IS NOT NULL
   UNION ALL
   SELECT 3, 'caller', path, line, caller, how || ' call of ' || d_name || ' at ' || d_path || ':' || d_line,
-    row_number() OVER (ORDER BY near, path, line) FROM callers
+    row_number() OVER (ORDER BY near, `+isTest("path")+`, path, line) FROM callers
   UNION ALL
   SELECT 4, 'callee', d.path, min(c.start_line)::BIGINT, coalesce(c.qualifier || '.', '') || c.callee,
     c.resolution || coalesce(' ' || c.import_path, '') || ', ' || count(*) || ' call(s)',
@@ -533,7 +548,7 @@ QUALIFY row_number() OVER (PARTITION BY s.blob_oid, s.idx, f.path ORDER BY chg.l
     kind || coalesce(' ' || signature, '') AS detail, row_number() OVER (ORDER BY path, start_line) AS rn FROM d
   UNION ALL
   SELECT 2, 'caller', path, line, caller, how || ' call of ' || d_name || ' at ' || d_path || ':' || d_line,
-    row_number() OVER (ORDER BY near, path, line)
+    row_number() OVER (ORDER BY near, `+isTest("path")+`, path, line)
   FROM callers WHERE path NOT IN (SELECT path FROM chg)
   UNION ALL
   SELECT 3, 'test', path, NULL, NULL, string_agg(DISTINCT why, ', ' ORDER BY why), row_number() OVER (ORDER BY path)

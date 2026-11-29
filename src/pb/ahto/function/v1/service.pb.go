@@ -1175,15 +1175,15 @@ type TestRequest struct {
 	//	*TestRequest_Upload
 	//	*TestRequest_Fetch
 	Source isTestRequest_Source `protobuf_oneof:"source"`
-	// As CallRequest.repository.
+	// The repository read_blob reads from: its id, or its name or identity key.
 	Repository string `protobuf:"bytes,4,opt,name=repository,proto3" json:"repository,omitempty"`
-	// As CallRequest.commit_oid.
+	// The commit the call is about, if any.
 	CommitOid string `protobuf:"bytes,5,opt,name=commit_oid,json=commitOid,proto3" json:"commit_oid,omitempty"`
-	// As CallRequest.args.
+	// Named arguments for the function.
 	Args map[string]string `protobuf:"bytes,6,rep,name=args,proto3" json:"args,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// As CallRequest.rows.
+	// The input rows, with the columns the manifest names. Give rows or input, not both.
 	Rows *Batch `protobuf:"bytes,7,opt,name=rows,proto3" json:"rows,omitempty"`
-	// As CallRequest.input.
+	// The input rows as an Arrow IPC stream.
 	Input         []byte `protobuf:"bytes,8,opt,name=input,proto3" json:"input,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1293,17 +1293,19 @@ type isTestRequest_Source interface {
 }
 
 type TestRequest_Folder struct {
-	// As AddRequest.folder.
+	// A folder on the server's machine that holds function.yaml and its built module, as
+	// an absolute path or one starting with "~/". Refused unless the server allows local
+	// folders.
 	Folder string `protobuf:"bytes,1,opt,name=folder,proto3,oneof"`
 }
 
 type TestRequest_Upload struct {
-	// As AddRequest.upload.
+	// The manifest and module themselves.
 	Upload *Upload `protobuf:"bytes,2,opt,name=upload,proto3,oneof"`
 }
 
 type TestRequest_Fetch struct {
-	// As AddRequest.fetch.
+	// The manifest and the module's URL.
 	Fetch *Fetch `protobuf:"bytes,3,opt,name=fetch,proto3,oneof"`
 }
 
@@ -2060,7 +2062,7 @@ const file_ahto_function_v1_service_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\"A\n" +
 	"\x0eGetRunResponse\x12/\n" +
-	"\x03run\x18\x01 \x01(\v2\x1d.ahto.function.v1.FunctionRunR\x03run2\xd9\a\n" +
+	"\x03run\x18\x01 \x01(\v2\x1d.ahto.function.v1.FunctionRunR\x03run2\xdc\a\n" +
 	"\x0fFunctionService\x12\\\n" +
 	"\x04List\x12\x1d.ahto.function.v1.ListRequest\x1a\x1e.ahto.function.v1.ListResponse\"\x15\x82\xd3\xe4\x93\x02\x0f\x12\r/v1/functions\x12`\n" +
 	"\x03Get\x12\x1c.ahto.function.v1.GetRequest\x1a\x1d.ahto.function.v1.GetResponse\"\x1c\x82\xd3\xe4\x93\x02\x16\x12\x14/v1/functions/{name}\x12\\\n" +
@@ -2069,8 +2071,8 @@ const file_ahto_function_v1_service_proto_rawDesc = "" +
 	"\x04Call\x12\x1d.ahto.function.v1.CallRequest\x1a\x1e.ahto.function.v1.CallResponse\"$\x82\xd3\xe4\x93\x02\x1e:\x01*\"\x19/v1/functions/{name}/call\x12t\n" +
 	"\bListRuns\x12!.ahto.function.v1.ListRunsRequest\x1a\".ahto.function.v1.ListRunsResponse\"!\x82\xd3\xe4\x93\x02\x1b\x12\x19/v1/functions/{name}/runs\x12\x7f\n" +
 	"\tWatchRuns\x12\".ahto.function.v1.WatchRunsRequest\x1a#.ahto.function.v1.WatchRunsResponse\"'\x82\xd3\xe4\x93\x02!\x12\x1f/v1/functions/{name}/runs/watch0\x01\x12s\n" +
-	"\x06GetRun\x12\x1f.ahto.function.v1.GetRunRequest\x1a .ahto.function.v1.GetRunResponse\"&\x82\xd3\xe4\x93\x02 \x12\x1e/v1/functions/{name}/runs/{id}\x12d\n" +
-	"\x04Test\x12\x1d.ahto.function.v1.TestRequest\x1a\x1e.ahto.function.v1.TestResponse\"\x1d\x82\xd3\xe4\x93\x02\x17:\x01*\"\x12/v1/functions:testB>Z<github.com/inorbithr/ahto/src/pb/ahto/function/v1;functionv1b\x06proto3"
+	"\x06GetRun\x12\x1f.ahto.function.v1.GetRunRequest\x1a .ahto.function.v1.GetRunResponse\"&\x82\xd3\xe4\x93\x02 \x12\x1e/v1/functions/{name}/runs/{id}\x12g\n" +
+	"\x04Test\x12\x1d.ahto.function.v1.TestRequest\x1a\x1e.ahto.function.v1.TestResponse\" \x82\xd3\xe4\x93\x02\x17:\x01*\"\x12/v1/functions:test\x90\x02\x01B>Z<github.com/inorbithr/ahto/src/pb/ahto/function/v1;functionv1b\x06proto3"
 
 var (
 	file_ahto_function_v1_service_proto_rawDescOnce sync.Once

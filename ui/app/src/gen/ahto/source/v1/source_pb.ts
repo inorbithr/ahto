@@ -5145,7 +5145,8 @@ export const SourceService: GenService<{
    * Lists the tables RunQuery and StreamQuery read, with each column, its SQL type and
    * what it holds, as `ahto query schema` prints them; table names one. Read it before
    * writing SQL. Commits, trees and blobs are shared by every repository; repo_commits,
-   * refs and snapshots say which repository has them.
+   * refs and snapshots say which repository has them. The tables the lake's functions
+   * wrote (fn_<name>) come last, with the columns their manifests gave them.
    *
    * @generated from rpc ahto.source.v1.SourceService.GetSchema
    */

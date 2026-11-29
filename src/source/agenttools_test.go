@@ -103,6 +103,7 @@ func Near(name string) {
 	// of another type in a package that does not.
 	gittest.Commit(t, w, "pkg/srv/srv.go", "package srv\n\nimport \"example.com/m/pkg/a\"\n\ntype S struct{ t *a.T }\n\nfunc (s *S) Go() { s.t.Run() }\n", "add srv")
 	gittest.Commit(t, w, "cmd/other/other.go", "package main\n\ntype R struct{}\n\nfunc (R) Run() {}\n\nfunc main() { var r R; r.Run() }\n", "add other")
+	gittest.Commit(t, w, "pkg/use/use.go", "package use\n\nimport (\n\t\"example.com/m/cmd/other\"\n\t\"example.com/m/pkg/a\"\n)\n\nfunc Do(x *a.T, o *other.R) { x.Run(); o.Run() }\n", "add use")
 	gittest.Git(t, w, "tag", "v1") // crawlInto asks for every tag
 	return w
 }
@@ -246,6 +247,22 @@ func TestAgentTools(t *testing.T) {
 	}
 	if srv < 0 || other < 0 || srv > other {
 		t.Errorf("explain_symbol Run of T: the srv caller (%d) is not ranked above the name-only one (%d) in\n%v", srv, other, rows)
+	}
+	// The type of a parameter is known from the caller's signature: x *a.T ranks first,
+	// o *other.R is not a caller of T.Run (a play retest, 2026-11-29: t.Run and cmd.Run
+	// were listed as callers of Runtime.Run).
+	typed, wrong := -1, false
+	for i, r := range rows {
+		if r["section"] == "caller" && r["path"] == "pkg/use/use.go" {
+			if strings.HasPrefix(r["detail"], "method of a parameter of its type") && typed < 0 {
+				typed = i
+			} else {
+				wrong = true
+			}
+		}
+	}
+	if typed < 0 || wrong || typed > srv {
+		t.Errorf("explain_symbol Run of T: the typed parameter call (%d, other rows %v) is not first, above srv (%d), in\n%v", typed, wrong, srv, rows)
 	}
 
 	// lone_maintainer: a.go has one author over many commits; the generated a.pb.go is

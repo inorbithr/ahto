@@ -152,7 +152,8 @@ type SourceServiceClient interface {
 	// Lists the tables RunQuery and StreamQuery read, with each column, its SQL type and
 	// what it holds, as `ahto query schema` prints them; table names one. Read it before
 	// writing SQL. Commits, trees and blobs are shared by every repository; repo_commits,
-	// refs and snapshots say which repository has them.
+	// refs and snapshots say which repository has them. The tables the lake's functions
+	// wrote (fn_<name>) come last, with the columns their manifests gave them.
 	GetSchema(ctx context.Context, in *GetSchemaRequest, opts ...grpc.CallOption) (*GetSchemaResponse, error)
 	// Says which commit last changed each line of a file at a commit, as
 	// `git blame --porcelain` does on the repository's mirror: the runs of lines (hunks) in
@@ -720,7 +721,8 @@ type SourceServiceServer interface {
 	// Lists the tables RunQuery and StreamQuery read, with each column, its SQL type and
 	// what it holds, as `ahto query schema` prints them; table names one. Read it before
 	// writing SQL. Commits, trees and blobs are shared by every repository; repo_commits,
-	// refs and snapshots say which repository has them.
+	// refs and snapshots say which repository has them. The tables the lake's functions
+	// wrote (fn_<name>) come last, with the columns their manifests gave them.
 	GetSchema(context.Context, *GetSchemaRequest) (*GetSchemaResponse, error)
 	// Says which commit last changed each line of a file at a commit, as
 	// `git blame --porcelain` does on the repository's mirror: the runs of lines (hunks) in

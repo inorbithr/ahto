@@ -133,7 +133,10 @@ func FunctionCommand() *ucli.Command {
 				_, _ = fmt.Fprintf(w, "wrote %s: %s\n\nnext:\n", dir, strings.Join(files, ", "))
 				_, _ = fmt.Fprintf(w, "  cd %s && go mod tidy && go test ./...\n", dir)
 				_, _ = fmt.Fprintf(w, "  GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -o %s.wasm .\n", name)
-				_, _ = fmt.Fprintf(w, "  ahto function test . --rows 'SELECT DISTINCT blob_oid FROM file_versions LIMIT 10'\n")
+				// One repository's tree, not the whole lake: --repo is the repository
+				// read_blob reads from (play retest, 2026-11-29).
+				_, _ = fmt.Fprintf(w, "  ahto repo list   # pick a repository id\n")
+				_, _ = fmt.Fprintf(w, "  ahto function test . --repo <id> --rows \"SELECT oid AS blob_oid FROM head_files('<id>') WHERE path LIKE '%%.go' LIMIT 10\"\n")
 				return nil
 			},
 		}},

@@ -70,6 +70,8 @@ service FunctionService {
   // use the function of the same name. A public gateway refuses it, as it refuses Call
   // of a wasm function.
   rpc Test(TestRequest) returns (TestResponse) {
+    // It changes nothing, so its MCP tool is read-only.
+    option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {
       post: "/v1/functions:test"
       body: "*"
@@ -261,22 +263,24 @@ message CallRequest {
 // takes it.
 message TestRequest {
   oneof source {
-    // As AddRequest.folder.
+    // A folder on the server's machine that holds function.yaml and its built module, as
+    // an absolute path or one starting with "~/". Refused unless the server allows local
+    // folders.
     string folder = 1;
-    // As AddRequest.upload.
+    // The manifest and module themselves.
     Upload upload = 2;
-    // As AddRequest.fetch.
+    // The manifest and the module's URL.
     Fetch fetch = 3;
   }
-  // As CallRequest.repository.
+  // The repository read_blob reads from: its id, or its name or identity key.
   string repository = 4;
-  // As CallRequest.commit_oid.
+  // The commit the call is about, if any.
   string commit_oid = 5;
-  // As CallRequest.args.
+  // Named arguments for the function.
   map<string, string> args = 6;
-  // As CallRequest.rows.
+  // The input rows, with the columns the manifest names. Give rows or input, not both.
   Batch rows = 7;
-  // As CallRequest.input.
+  // The input rows as an Arrow IPC stream.
   bytes input = 8;
 }
 
