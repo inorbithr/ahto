@@ -106,11 +106,16 @@ func (a authenticators) admit(aaguid [16]byte, flags byte) error {
 	return Admit(a.aaguids, a.refuseSynced, aaguid, flags)
 }
 
+var (
+	errSynced        = errors.New("the network refuses a synced passkey")
+	errAuthenticator = errors.New("the network does not allow this authenticator")
+)
+
 // Admit is nil when a passkey of aaguid, asserting flags, passes an authenticators policy:
 // aaguids 16 bytes each, none for any, and whether a synced one is refused.
 func Admit(aaguids []byte, refuseSynced bool, aaguid [16]byte, flags byte) error {
 	if refuseSynced && flags&PasskeyBackedUp != 0 {
-		return errors.New("the network refuses a synced passkey")
+		return errSynced
 	}
 	if len(aaguids) == 0 {
 		return nil
@@ -120,7 +125,7 @@ func Admit(aaguids []byte, refuseSynced bool, aaguid [16]byte, flags byte) error
 			return nil
 		}
 	}
-	return errors.New("the network does not allow this authenticator")
+	return errAuthenticator
 }
 
 // MaxPasskeyID is the longest passkey credential id (WebAuthn L3 section 6.5.1, Attested
@@ -382,6 +387,9 @@ type binding struct {
 	live      bool
 	exp       uint64
 	transport RoleSet
+	pk        bool     // a passkey, which the authenticators policy must still admit
+	aaguid    [16]byte // a passkey's authenticator
+	flags     byte     // a passkey's BE and BS flags
 }
 
 type state struct {
@@ -490,14 +498,22 @@ func (s *state) setAdmin(key []byte, i uint64, on bool) {
 	}
 }
 
+// usable reports whether b's credential still signs in: bound, its principal live, and,
+// for a passkey, admitted by the authenticators policy now in force. A policy change so
+// ends a passkey it refuses, and loosening it again brings the passkey back.
+func (s *state) usable(b *binding) bool {
+	return b.live && b.p.live && (!b.pk || s.auth.admit(b.aaguid, b.flags) == nil)
+}
+
 // lastAdmin reports whether taking admin from person, or ending the credential key, at
-// time t leaves no live, unexpired credential holding RoleAdmin network-wide.
+// time t leaves no usable, unexpired credential holding RoleAdmin network-wide. With
+// neither, it reports whether there is none now.
 func (s *state) lastAdmin(person, key string, t uint64) bool {
-	held, left := false, false
+	held, left := person == "" && key == "", false
 	for k, b := range s.creds {
 		exp := earliest(b.exp, b.p.exp)
 		switch {
-		case !b.live || !b.p.live || b.p.roles&RoleAdmin == 0 || (exp != 0 && uint64(exp) <= t):
+		case !s.usable(b) || b.p.roles&RoleAdmin == 0 || (exp != 0 && uint64(exp) <= t):
 		case b.who == person || k == key:
 			held = true
 		default:
@@ -533,7 +549,7 @@ func (s *state) snapshot(need map[string]RoleSet) *Snapshot {
 			slices.SortFunc(sc, func(a, b Scope) int { return strings.Compare(a.Glob, b.Glob) })
 			scopes[b.p] = sc
 		}
-		return Grant{Person: b.who, Roles: b.p.roles, Scoped: sc, Transport: b.transport, Expires: earliest(b.exp, b.p.exp), Live: b.live && b.p.live}
+		return Grant{Person: b.who, Roles: b.p.roles, Scoped: sc, Transport: b.transport, Expires: earliest(b.exp, b.p.exp), Live: s.usable(b)}
 	}
 	peerOf := func(id peer.ID) Grant { return grant(s.peers[id]) }
 	credOf := func(k string) Grant { return grant(s.creds[k]) }
@@ -758,7 +774,20 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		if len(f0)%16 != 0 || len(f0) > MaxAuthenticators*16 || e.Arg&^RefuseSynced != 0 {
 			return errors.New("the authenticators are 16-byte AAGUIDs and only the RefuseSynced flag")
 		}
+		// The policy reaches the passkeys bound already: those it refuses stop signing in,
+		// so it may not refuse every admin's.
+		had, was := !s.lastAdmin("", "", e.Time), s.auth
 		s.auth = authenticators{aaguids: bytes.Clone(f0), refuseSynced: e.Arg != 0}
+		if had && s.lastAdmin("", "", e.Time) {
+			s.auth = was
+			return ErrLastAdmin
+		}
+		for _, pk := range s.pass {
+			if s.dirty.creds == nil {
+				break
+			}
+			s.dirty.creds[pk.Key] = struct{}{}
+		}
 	case KindInvite:
 		if len(f0) != sha256.Size || e.Arg == 0 || e.Arg>>32 != 0 || e.Expires <= e.Time {
 			return errors.New("an invite is a token hash, some roles and an expiry after its time")
@@ -835,7 +864,11 @@ func (s *state) bind(e EntryV2, h [32]byte, who string, p *principal, at int) er
 			return err
 		}
 	}
-	s.creds[string(key)] = &binding{who: who, p: p, adm: h, live: true, exp: e.Expires}
+	b := &binding{who: who, p: p, adm: h, live: true, exp: e.Expires, pk: pk}
+	if pk {
+		b.aaguid, b.flags = [16]byte(aaguid), byte(e.Arg)
+	}
+	s.creds[string(key)] = b
 	if s.dirty.who != nil {
 		p.creds = append(p.creds, string(key))
 	}

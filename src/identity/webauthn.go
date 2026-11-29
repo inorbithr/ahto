@@ -281,23 +281,29 @@ func (s *Service) assert(ctx context.Context, nonce []byte, a *identityv1.WebAut
 	snap := s.log.Snapshot()
 	pk, _ := snap.Passkey(id)
 	key := []byte(pk.Key)
-	g, ok := snap.Credential(key)
 	h := sha256.Sum256(cdj)
-	if !ok || !signed(key, append(raw[:len(raw):len(raw)], h[:]...), sig) {
-		return p2p.Grant{}, nil, status.Error(codes.Unauthenticated, "the assertion does not sign this challenge with a live passkey")
+	if len(key) == 0 || !signed(key, append(raw[:len(raw):len(raw)], h[:]...), sig) {
+		return p2p.Grant{}, nil, errNotLive
+	}
+	// The policy may have changed since the passkey bound, and a passkey may have synced
+	// since; one that registered synced stays synced. Only the holder learns why.
+	if err := snap.AdmitPasskey(pk.AAGUID, (ad.flags|pk.Flags)&(flagBE|flagBS)); err != nil {
+		return p2p.Grant{}, nil, status.Error(codes.PermissionDenied, err.Error())
+	}
+	g, ok := snap.Credential(key)
+	if !ok {
+		return p2p.Grant{}, nil, errNotLive
 	}
 	if uh := a.GetUserHandle(); len(uh) > 0 && string(uh) != g.Person {
 		return p2p.Grant{}, nil, status.Error(codes.Unauthenticated, "the user handle names another person")
-	}
-	// The policy may have changed since the passkey bound, and a passkey may have synced since.
-	if err := snap.AdmitPasskey(pk.AAGUID, ad.flags&(flagBE|flagBS)); err != nil {
-		return p2p.Grant{}, nil, status.Error(codes.PermissionDenied, err.Error())
 	}
 	if err := s.counted(key, ad.count); err != nil {
 		return p2p.Grant{}, nil, err
 	}
 	return g, key, nil
 }
+
+var errNotLive = status.Error(codes.Unauthenticated, "the assertion does not sign this challenge with a live passkey")
 
 // counted moves key's signature counter to n (§6.1.1 Signature Counter Considerations):
 // once either is not zero, n must be greater, or the passkey may be cloned. A synced

@@ -467,6 +467,37 @@ func TestPasskeyAuthenticators(t *testing.T) {
 	}
 }
 
+// A policy that now refuses a signed-in passkey ends its session at the next call, and a
+// later policy that allows it again does not bring the session back.
+func TestPasskeyRefusedEndsSession(t *testing.T) {
+	f, as := passkeyFixture(t)
+	g, _ := f.gateway(t)
+	ping, _ := g.Lookup("base.Ping")
+	synced := newPasskey(t, false)
+	synced.flags |= flagBE | flagBS
+	f.join(t, as, synced)
+	c := ctx(origin, "")
+	_, secret, err := f.passkeyIn(c, synced, f.nonce(t, c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl := caller(t, secret)
+	authorize := func(name string, want codes.Code) {
+		t.Helper()
+		if _, err := f.svc.Authorize(cl, ping, nil); status.Code(err) != want {
+			t.Fatalf("%s: %v, want %v", name, err, want)
+		}
+	}
+	authorize("signed in", codes.OK)
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindAuthenticators, Arg: p2p.RefuseSynced, F: [][]byte{nil}})
+	authorize("refused", codes.Unauthenticated)
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindAuthenticators, F: [][]byte{nil}})
+	authorize("allowed again", codes.Unauthenticated)
+	if _, _, err := f.passkeyIn(c, synced, f.nonce(t, c)); err != nil {
+		t.Fatalf("signing in again: %v", err)
+	}
+}
+
 // The enterprise tap: an idle session is renewed by the passkey it signed in with, not by
 // another passkey of the same person nor by another person's; the tap never moves its
 // 24 hours.

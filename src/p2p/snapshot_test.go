@@ -191,6 +191,63 @@ func TestAuthenticators(t *testing.T) {
 	}
 }
 
+// An authenticators entry reaches the passkeys bound before it: the ones it refuses stop
+// counting until a later entry admits them again, on the log that made it and on one that
+// replays it. It may not refuse every admin's credential.
+func TestAuthenticatorsReachBound(t *testing.T) {
+	f, _, _ := admitted(t)
+	_, gpub := p2ptest.Guardians(3)
+	key := func(i int) []byte { return append([]byte{KeyEd25519}, gpub[32*i:32*(i+1)]...) }
+	listed, other := bytes.Repeat([]byte{0xaa}, 16), bytes.Repeat([]byte{0xbb}, 16)
+	synced := uint64(PasskeyBackupEligible | PasskeyBackedUp)
+	f.add(t, f.admin, Draft{Kind: KindGrant, Arg: uint64(roleAdmin), F: [][]byte{[]byte("p1"), nil}})
+	f.add(t, f.admin, Draft{Kind: KindCredential, Arg: synced, F: [][]byte{[]byte("p1"), key(0), []byte("id-0"), listed}})
+	if _, err := f.log.Add(f.admin, Draft{Kind: KindAuthenticators, Arg: RefuseSynced, F: [][]byte{nil}}); !errors.Is(err, ErrLastAdmin) {
+		t.Fatalf("refusing the only admin's passkey: %v, want ErrLastAdmin", err)
+	}
+	if _, ok := f.log.Snapshot().Credential(key(0)); !ok {
+		t.Fatal("a refused entry still took the passkey away")
+	}
+	device := f.add(t, f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte("p1"), key(1), nil, nil}})
+	want := func(l *LogV2, name string, pk bool) {
+		t.Helper()
+		s := l.Snapshot()
+		if _, ok := s.Credential(key(0)); ok != pk {
+			t.Errorf("%s: the passkey counts = %v, want %v", name, ok, pk)
+		}
+		if _, ok := s.Credential(key(1)); !ok {
+			t.Errorf("%s: the device key stopped counting", name)
+		}
+		k0 := key(0)
+		if n := testing.AllocsPerRun(100, func() { _, _ = s.Credential(k0) }); n != 0 {
+			t.Errorf("%s: Credential allocates %v", name, n)
+		}
+	}
+	for _, c := range []struct {
+		name string
+		d    Draft
+		pk   bool
+	}{
+		{"refuse synced", Draft{Arg: RefuseSynced, F: [][]byte{nil}}, false},
+		{"allow synced again", Draft{F: [][]byte{nil}}, true},
+		{"list another authenticator", Draft{F: [][]byte{other}}, false},
+		{"list its authenticator", Draft{F: [][]byte{append(bytes.Clone(other), listed...)}}, true},
+		{"list another again", Draft{F: [][]byte{other}}, false},
+	} {
+		c.d.Kind = KindAuthenticators
+		f.add(t, f.admin, c.d)
+		want(f.log, c.name, c.pk)
+	}
+	l2 := NewLogV2("acme", nil, testMethods)
+	if err := l2.Restore(f.log.Encode()); err != nil {
+		t.Fatal(err)
+	}
+	want(l2, "replayed", false)
+	if _, err := f.log.Add(f.admin, Draft{Kind: KindRevokeCredential, F: [][]byte{key(1), hashOf(device)}}); !errors.Is(err, ErrLastAdmin) {
+		t.Errorf("revoking the last usable admin key: %v, want ErrLastAdmin", err)
+	}
+}
+
 // Every time and expiry is at most the largest int64, so the state's signed second counts
 // and the uint64 the log carries never disagree.
 func TestTimeRange(t *testing.T) {
