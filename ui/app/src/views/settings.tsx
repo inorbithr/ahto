@@ -99,10 +99,11 @@ export function SettingsPage({ pane }: { pane: string }) {
     requestAnimationFrame(() => document.getElementById(`setting-${key}`)?.scrollIntoView({ block: "center", behavior: "smooth" }));
   };
 
-  // The bell's needs, and one of Settings' own: remote calls over plain HTTP.
+  // The bell's needs, and one of Settings' own: remote calls over plain HTTP. A public server is open
+  // and read-only on purpose, and its visitors cannot change its config, so it is not warned.
   const needs: Need[] = [
     ...bell,
-    ...(info?.allow_remote && !info.tls
+    ...(info?.allow_remote && !info.tls && !info.public
       ? [
           {
             id: "gateway:remote-without-tls",

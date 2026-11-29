@@ -18,7 +18,7 @@ export const ALL: Pane[] = [
   { id: "gateway", label: "Gateway", blurb: "Where the gateway listens and the protocols it speaks.", group: "dev" },
   { id: "backends", label: "Backends and storage", blurb: "The gRPC backends it forwards to and the storage adapters.", group: "dev" },
   { id: "developer", label: "Config file", blurb: "The settings as a config file.", group: "dev" },
-  { id: "about", label: "About and system", blurb: "What is running on this Mac, and whether it is healthy. Open this when something looks wrong.", group: "foot" },
+  { id: "about", label: "About and system", blurb: "What is running here, and whether it is healthy. Open this when something looks wrong.", group: "foot" },
 ];
 
 /** Words a pane answers to beyond its rows, so the search finds panes made of panels. */

@@ -203,7 +203,8 @@ export function AboutSystem({ g, error }: { g: Gateway | null; error: string | n
       >
         <Facts
           rows={[
-            ["Address", mono(i ? `${i.tls ? "https" : "http"}://${i.listen}` : wait)],
+            // A public server empties listen in GetInfo (ADR 0005), so it has no address to show.
+            ["Address", !i ? wait : i.listen ? mono(`${i.tls ? "https" : "http"}://${i.listen}`) : "Not shown on a public server"],
             ["Other machines", i ? (i.allow_remote ? "On · other machines can call it" : "Off · this Mac only") : wait],
             ["HTTPS", i ? (i.tls ? "On" : "Off") : wait],
           ]}
