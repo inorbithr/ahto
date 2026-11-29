@@ -10,6 +10,7 @@ import { sqlHref } from "./code-route.ts";
 import { aboutPerson } from "./search.ts";
 import { isStaleBuild } from "./new-build.ts";
 import type { MoreState } from "./paging.ts";
+import { panelAt, type PanelAt } from "./hover-panel.ts";
 import { Component, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ErrorInfo, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 
 /** Whether a CSS media query matches now, kept current. `WIDE` is Tailwind's xl, where the workbench shows its
@@ -71,13 +72,11 @@ export function useDismiss<T extends HTMLElement = HTMLDivElement>(open: boolean
   return box;
 }
 
-/** Where a `useHoverPanel` panel sits: fixed, below its anchor or above it when there is no room below. */
-export type PanelAt = { left: number; top?: number; bottom?: number; width: number };
-
 /**
  * A panel that opens on hover and pins on a click: the upkeep pill's "why" and the heat grid's month.
  * Give `box` to the element that holds the anchor(s) and the panel, `enter`/`leave` to its mouse pointer
- * events. The panel is fixed (an inspector's overflow cannot clip it), so a scroll or resize closes it, and
+ * events. The panel is fixed (an inspector's overflow cannot clip it) and opens on the side with more room
+ * (`panelAt`), scrolling inside when it is taller; a scroll of the page or a resize closes it, and
  * so do a press outside `box`, Escape and moving to another page (`useDismiss`). A mouse opens it after
  * 120 ms and leaving closes it after 200 ms; while it is open on hover, entering another anchor moves it there
  * at once. Touch has no hover: a tap is the anchor's own click.
@@ -91,22 +90,22 @@ export function useHoverPanel<T extends HTMLElement = HTMLDivElement>(width = 33
   useEffect(() => () => clearTimeout(timer.current), []);
   useEffect(() => {
     if (!open) return;
-    addEventListener("scroll", close, true);
+    // Scrolling the page moves the anchor away from the fixed panel; scrolling a long panel itself does not.
+    const scroll = (e: Event) => {
+      if (!(e.target instanceof Element && e.target.classList.contains(PANEL_MARK))) close();
+    };
+    addEventListener("scroll", scroll, true);
     addEventListener("resize", close);
     return () => {
-      removeEventListener("scroll", close, true);
+      removeEventListener("scroll", scroll, true);
       removeEventListener("resize", close);
     };
   }, [open, close]);
-  /** Opens the panel at `anchor` (the box when none). */
-  const show = (how: "hover" | "pinned", anchor?: Element | null) => {
+  /** Opens the panel at `anchor` (the box when none): an element, or a text range such as a name in code. */
+  const show = (how: "hover" | "pinned", anchor?: { getBoundingClientRect(): DOMRect } | null) => {
     clearTimeout(timer.current);
     const r = (anchor ?? box.current)?.getBoundingClientRect();
-    if (r) {
-      const w = Math.min(width, innerWidth - 32);
-      const left = Math.min(Math.max(16, r.left), innerWidth - w - 16);
-      setAt(innerHeight - r.bottom < room && r.top > room ? { left, width: w, bottom: innerHeight - r.top + 6 } : { left, width: w, top: r.bottom + 6 });
-    }
+    if (r) setAt(panelAt(r, width, room, innerWidth, innerHeight));
     setOpen(how);
   };
   const enter = (e: RPointerEvent, anchor?: Element) => {
@@ -120,12 +119,15 @@ export function useHoverPanel<T extends HTMLElement = HTMLDivElement>(width = 33
     clearTimeout(timer.current);
     if (open !== "pinned") timer.current = setTimeout(close, 200);
   };
-  const style = at ? { left: at.left, top: at.top, bottom: at.bottom, width: at.width } : undefined;
+  const style = at ? { left: at.left, top: at.top, bottom: at.bottom, width: at.width, maxHeight: at.maxHeight } : undefined;
   return { open, box, show, close, enter, leave, style };
 }
 
+/** The class that marks a `useHoverPanel` panel, so a scroll inside it does not close it. */
+const PANEL_MARK = "hover-panel";
+
 /** The look of a `useHoverPanel` panel. */
-export const HOVER_PANEL = "bg-background fixed z-50 rounded-xl border p-3 text-left font-sans shadow-lg";
+export const HOVER_PANEL = `${PANEL_MARK} bg-background fixed z-50 overflow-y-auto overscroll-contain rounded-xl border p-3 text-left font-sans shadow-lg`;
 
 /** The mono label above a panel or a table head. */
 export const EYEBROW = "text-muted-foreground font-mono text-[10.5px] tracking-[0.12em] uppercase";

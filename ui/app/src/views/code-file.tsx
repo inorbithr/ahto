@@ -25,6 +25,7 @@ import { Pieces, useLanguage } from "../code.tsx";
 import { changesOf, diffLines, foldRows, pairRows, type Diff, type Part, type Row } from "../diff.ts";
 import { bytesText, textLines, whenText } from "../format.ts";
 import { Markdown } from "../markdown.tsx";
+import { useNameCard } from "./name-card.tsx";
 import { Note, useMedia, WIDE } from "../parts.tsx";
 import {
   commitOf,
@@ -388,15 +389,17 @@ function Body({ repo, at, path, d, lines, rendered, on }: { repo: string; at: st
           <Link2 className="size-3.5" />A symbolic link to <span className="font-mono">{e.symlinkTarget}</span>
         </p>
       ) : null}
-      <Code key={d.commit} repo={repo} at={at} commit={d.commit} path={path} lake={e?.language} text={d.text} lines={lines} on={on} />
+      <Code key={d.commit} repo={repo} at={at} commit={d.commit} path={path} blob={e?.oid} lake={e?.language} text={d.text} lines={lines} on={on} />
     </>
   );
 }
 
 /** The lines with their numbers. A number is a link to its `#L`; shift extends the selection. Only the shown lines
  *  are coloured, so a generated parser of a few MB colours its first 2000 lines at once (codeLines caps the rest). */
-function Code(p: { repo: string; at: string; commit: string; path: string; lake?: string; text: string; lines?: Lines; on: Helpers }) {
+function Code(p: { repo: string; at: string; commit: string; path: string; blob?: string; lake?: string; text: string; lines?: Lines; on: Helpers }) {
   const { repo, at, path, text, lines, on } = p;
+  // A name in the code opens its card on hover (or a click), from explain_symbol.
+  const nc = useNameCard({ repo, at, commit: p.commit, path, blob: p.blob, text });
   const want = on.blame || on.heat;
   const b = useLoad(
     () => (want ? getBlame(repo, p.commit, path) : Promise.resolve(null)),
@@ -435,7 +438,7 @@ function Code(p: { repo: string; at: string; commit: string; path: string; lake?
           {b.error ? (unserved(b.error) ? "This gateway does not serve GetBlame." : `Blame failed: ${b.error}`) : "Reading the blame…"}
         </p>
       ) : null}
-      <pre className="min-w-max font-mono text-[13px] leading-[19px] [--blame-w:4.75rem] sm:[--blame-w:16rem]">
+      <pre className="min-w-max font-mono text-[13px] leading-[19px] [--blame-w:4.75rem] sm:[--blame-w:16rem]" {...nc.on}>
         {pieces.map((line, i) => {
           const n = i + 1;
           const on = !!lines && n >= lines.from && n <= lines.to;
@@ -459,7 +462,7 @@ function Code(p: { repo: string; at: string; commit: string; path: string; lake?
                 ) : null}
                 {n}
               </a>
-              <span className="pr-6 whitespace-pre">
+              <span data-code className="pr-6 whitespace-pre">
                 <Pieces line={line} />
                 {line.length ? null : " "}
               </span>
@@ -467,6 +470,7 @@ function Code(p: { repo: string; at: string; commit: string; path: string; lake?
           );
         })}
       </pre>
+      {nc.card}
       {shown < all.length ? (
         <div className="flex items-center justify-between gap-3 border-t px-4 pt-2.5 text-[12.5px]">
           <span className="text-muted-foreground">
