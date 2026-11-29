@@ -352,7 +352,9 @@ func TestLargeTree(t *testing.T) {
 	}
 	task := time.Since(start)
 	t.Logf("10k tree: one project (1011 nodes) %v, whole tree with rollups %v, GetTask with rollup %v", one, whole, task)
-	if whole > 300*time.Millisecond {
+	// The target holds for a normal build. Under -race the times are only logged, because the
+	// detector made this test 13 to 28 times slower on a 2-core CI runner.
+	if whole > 300*time.Millisecond && !raceDetector {
 		t.Errorf("whole-tree rollup took %v, target 300ms", whole)
 	}
 }
