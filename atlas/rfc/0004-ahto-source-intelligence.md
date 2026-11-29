@@ -1278,7 +1278,8 @@ rolls to a new file at `lake.parquet.max_file_rows`. Nothing holds a whole table
 `storage compact [table]` rewrites a table's files into sorted files of about
 512 MB with `COPY (SELECT * FROM read_parquet([...]) ORDER BY <key>) TO ...`, then publishes a
 manifest that replaces the old file list. Phase 2 compacts when a table has more than 64
-files; the policy is tuned in Phase 4.
+files; the policy is tuned in Phase 4. Since 2026-11-28 every sync also compacts the
+tables of many small files itself (see "Sync compacts small files" below).
 
 ### Own manifest versus DuckLake
 
@@ -3683,3 +3684,83 @@ The third MCP retest of 2026-11-27 left three MCP items open. They are fixed her
   them, and `TestPrivacy` (`src/source/privacy_test.go`) covers the authors and upkeep routes.
 - **No outputSchema on any tool.** Decided against under "Heavy MCP play fixes" (the "No outputSchema" item), so
   it is not built.
+
+## Sync compacts small files (2026-11-28)
+
+### Asked
+
+The web app's code card sends point lookups such as
+`select ... from symbols where blob_oid = <oid>` (also on `symbol_refs` and `calls`) to
+POST /v1/source/query. The first one took 5.6 to 11 s, sometimes ending in a 504. The ask was
+a gateway or lake fix that keeps these lookups well under the timeout while syncs run, with
+no change in the UI. Two questions came with it: is a crawl running, and does a query that
+answered 504 keep running inside DuckDB.
+
+### Found
+
+- The gateway ran at 450 to 690% CPU with crawl_runs Parquet files open. No full crawl was
+  running. The per-repository scheduled syncs published an "unchanged" manifest about every
+  6 s, and each one added a crawl_runs file of one row.
+- The dev lake had 16,320 crawl_runs files of about 5.5 KB, 90 MB in all (manifest
+  m-00016757, 2026-11-28). On each new manifest the gateway reads them all again: `LastRuns`
+  reads the whole table in Go, and the new DuckDB engine binds crawl_runs for `head_tree`.
+  The point lookups waited behind that work.
+- Other tables grow the same way, more slowly. refs and snapshots had 226 files each,
+  ref_updates 176, repo_commits 172, and commits, changes, commit_parents, path_changes,
+  tree_files, trees, blobs and file_versions about 160 each. They all average under 1 MB a
+  file. The big tables (syntax_nodes, tree_entries, calls, symbols, comments, symbol_refs)
+  average 1 MB or more a file.
+- A 504 does not leave a query running. duckdb-go v2.20001.0 calls `duckdb_interrupt` when
+  the context of a query ends (`runWithCtxInterrupt` in its statement.go), and the engine's
+  `SQL`, `Each`, `Select` and `SelectEach` run under `QueryContext`. A query past its
+  deadline stops at DuckDB's next task boundary, so timed-out queries do not pile up.
+- Measured on an APFS clone of the dev lake (16,368 crawl_runs files by then): reading
+  crawl_runs (`select count(*) from crawl_runs`) took 6.33 s before the compaction and
+  0.17 s after. Compacting it took 6.4 s, once: 16,368 files became 1, and 90 MB became
+  0.47 MB.
+
+### Decided
+
+- After each crawl, `syncer.Run` (the syncs of `ahto serve`) and `ahto crawl` compact every table with more than
+  `query.CompactMinFiles` (64) files that average under 1 MB a file. It does this before the
+  "nothing new" check, so an unchanged sync compacts too. Such a table is cheap to rewrite.
+  A table of big files is left to `ahto storage compact`, because rewriting gigabytes is not
+  something a sync should do on its own.
+- The compaction runs inside the job that already holds the lake's write slot, since the
+  syncer runs one job at a time. It reuses `query.Compact`, which checks the row counts and
+  publishes one manifest that replaces the files. The old files stay until recovery
+  removes them, so a reader that is open keeps working.
+- A failed compaction is only logged: the rows are unchanged and the next sync tries again.
+  When the context was canceled, the line is at debug level, not warn.
+- `LastRuns` stays correct after a compaction because it picks the run with the highest
+  `manifest_seq`, which is a column, not a file order.
+- The UI is unchanged. The card's lookups were never the slow part.
+
+### Built
+
+- `CompactSmall` and `smallFile` in `src/syncer/syncer.go`, called from `Run` and from
+  `ahto crawl` (`cli/crawl.go`). Each table it
+  compacts logs one line, `crawl: compacted the small files`, with the file counts before
+  and after.
+- `TestSyncCompactsSmallFiles` in `src/syncer/compact_test.go`.
+- docs/lake.md says that syncs compact the small tables themselves.
+
+### Proof
+
+- `TestSyncCompactsSmallFiles` runs 65 unchanged syncs of a test repository. It checks that
+  crawl_runs ends with at most 2 files, has all 66 rows, and that `LastRuns` returns the last
+  sync's run. With the call removed, it fails: "crawl_runs has 66 files after 65 syncs".
+- `go test -tags=duckdb_arrow` passes on src/syncer, src/query, src/source and cli.
+  `golangci-lint run --build-tags duckdb_arrow ./src/syncer/...` reports no issues.
+- The UI session's retest, 2026-11-28 at about 16:40Z: a build of this change ran on a spare
+  port over an APFS clone of the dev lake. Its first sync compacted crawl_runs from 16,417
+  files to 1 in 9.5 s, and file_versions, tree_files and path_changes (about 160 files each)
+  to 1 each. The code card's lookup on symbols by blob_oid took 0.11 s first, then 0.03,
+  0.07 and 0.08 s after 15, 30 and 60 s idle. On the unfixed gateway the same lookup took
+  5.9 to 6.9 s, and once answered 504 at 12.9 s.
+
+### Not built
+
+- Compacting the big tables on a schedule. `ahto storage compact` stays the way to do that.
+- A manifest that does not reopen the engine when only crawl_runs changed. With one
+  crawl_runs file the reopen is cheap, so it is not needed now.
