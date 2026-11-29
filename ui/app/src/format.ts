@@ -38,6 +38,10 @@ export function msText(ms: number): string {
   return r ? `${m} min ${r} s` : `${m} min`;
 }
 
+/** A date as the design writes it: Jul 28, 2023. */
+export const dayText = (ms: number) =>
+  new Date(ms).toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+
 /** `agoText` within two days, the day (2026-11-23, UTC) before that; with `clock`, the day and the minute
  *  (2026-11-23 20:13, UTC), for rows that share a day and would otherwise read as if in no order. */
 export const whenText = (at: number, now = Date.now(), clock = false) =>

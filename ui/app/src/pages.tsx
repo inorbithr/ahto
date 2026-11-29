@@ -37,7 +37,8 @@ export function useReload(reload: () => void, title = "Read again") {
   useActions(
     <button type="button" className={headerButton} onClick={() => again.current()} title={title}>
       <RefreshCw />
-      Reload
+      {/* On a phone the icon alone, so the top bar fits 390 px; a screen reader still hears the word. */}
+      <span className="max-sm:sr-only">Reload</span>
     </button>,
     [title],
   );

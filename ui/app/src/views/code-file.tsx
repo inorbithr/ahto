@@ -26,6 +26,7 @@ import { changesOf, diffLines, foldRows, pairRows, type Diff, type Part, type Ro
 import { bytesText, textLines, whenText } from "../format.ts";
 import { Markdown } from "../markdown.tsx";
 import { useNameCard } from "./name-card.tsx";
+import { useSelectionBar } from "./selection-bar.tsx";
 import { Note, useMedia, WIDE } from "../parts.tsx";
 import {
   commitOf,
@@ -191,8 +192,10 @@ function Tabs({ repo, at, path, children }: { repo: string; at: string; path: st
     location.hash = next ? href(next) : formatCode({ view: "tree", repo, ref: at, path: parentsOf(p).at(-1) ?? "" });
   };
   return (
-    <div className="bg-card flex h-10 shrink-0 items-stretch border-b">
-      <div role="tablist" aria-label="Open files" className="flex min-w-0 flex-1 items-stretch overflow-x-auto">
+    // On a phone the open files and the controls are two rows, each scrolling sideways, so neither pushes
+    // the page wider than the screen; from sm they share one row as before.
+    <div className="bg-card flex shrink-0 flex-col border-b sm:h-10 sm:flex-row sm:items-stretch">
+      <div role="tablist" aria-label="Open files" className="flex h-10 min-w-0 items-stretch overflow-x-auto sm:h-auto sm:flex-1">
         {list.map((p) => {
           const on = p === path;
           const lang = languageOf(p);
@@ -225,7 +228,7 @@ function Tabs({ repo, at, path, children }: { repo: string; at: string; path: st
           );
         })}
       </div>
-      <div className="flex shrink-0 items-center gap-1.5 px-3">{children}</div>
+      <div className="flex min-w-0 shrink-0 items-center gap-1.5 overflow-x-auto px-3 [scrollbar-width:none] max-sm:h-10 max-sm:border-t">{children}</div>
     </div>
   );
 }
@@ -414,6 +417,8 @@ function Code(p: { repo: string; at: string; commit: string; path: string; blob?
   const ready = useLanguage(lang);
   const pieces = useMemo(() => codeLines(all.slice(0, shown).join("\n"), lang), [all, shown, lang, ready]);
   const box = useRef<HTMLDivElement>(null);
+  // Select lines and a toolbar under them offers their blame, why, history, callers and a pinned link.
+  const sb = useSelectionBar({ repo, at, commit: p.commit, path, blob: p.blob, lines, box });
   // A selection that came with the address (not from a click here) scrolls into view.
   const clicked = useRef(false);
   useEffect(() => {
@@ -432,7 +437,7 @@ function Code(p: { repo: string; at: string; commit: string; path: string; blob?
   };
   const width = `${String(all.length).length + 1}ch`;
   return (
-    <div ref={box} className="py-2.5">
+    <div ref={box} className="relative py-2.5">
       {want && (b.loading || b.error) && !b.data ? (
         <p role="status" className="text-muted-foreground border-b px-4 pb-2 text-[12.5px]">
           {b.error ? (unserved(b.error) ? "This gateway does not serve GetBlame." : `Blame failed: ${b.error}`) : "Reading the blame…"}
@@ -471,6 +476,7 @@ function Code(p: { repo: string; at: string; commit: string; path: string; blob?
         })}
       </pre>
       {nc.card}
+      {sb.bar}
       {shown < all.length ? (
         <div className="flex items-center justify-between gap-3 border-t px-4 pt-2.5 text-[12.5px]">
           <span className="text-muted-foreground">

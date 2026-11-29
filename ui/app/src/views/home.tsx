@@ -18,7 +18,8 @@ import { kindOf } from "../sync.ts";
 import { homeRepos, usePins } from "../pins.ts";
 import { BTN, BTN_PRI, CARD, CHIP, LakeLoading, LENS_TILES, RepoCard, openAdd, plural, useLake } from "./lake.tsx";
 import { LakeSearch, lakeContext } from "./search.tsx";
-import { dayText, shortName } from "./workbench.tsx";
+import { dayText } from "../format.ts";
+import { shortName } from "./workbench.tsx";
 
 /** A small public repository to try ahto on. */
 const EXAMPLE = "https://github.com/golang/example.git";

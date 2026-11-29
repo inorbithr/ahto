@@ -115,7 +115,7 @@ export function LakeLive() {
           className="text-muted-foreground flex h-7 items-center gap-1.5 rounded-full border border-[color-mix(in_oklab,var(--brand-amber)_40%,transparent)] px-2.5 font-mono text-[10.5px] tracking-[0.12em] uppercase motion-safe:animate-in motion-safe:fade-in"
         >
           <span className="size-1.5 rounded-full bg-[var(--brand-amber)]" />
-          updated
+          <span className="max-sm:sr-only">updated</span>
         </span>
       ) : null}
     </span>

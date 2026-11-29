@@ -14,7 +14,7 @@ import { EYEBROW, HOVER_PANEL, useHoverPanel } from "../parts.tsx";
 const WAIT_MS = 300;
 const HIGHLIGHT = "ahto-name";
 
-type Where = { repo: string; at: string; commit: string; path: string; blob?: string; text: string };
+export type Where = { repo: string; at: string; commit: string; path: string; blob?: string; text: string };
 
 /** The text range of columns [from, to) of the code span `code`. */
 function rangeOf(code: Element, from: number, to: number): Range | null {
@@ -226,9 +226,9 @@ export function useNameCard(w: Where) {
   return { on, card };
 }
 
-const LINK = "hover:text-foreground underline-offset-2 hover:underline";
+export const LINK = "hover:text-foreground underline-offset-2 hover:underline";
 
-function NameCard({ w, card, t }: { w: Where; card: Card; t: Target }) {
+export function NameCard({ w, card, t }: { w: Where; card: Card; t: Target }) {
   const line = (l: CardLine) => formatCode({ view: "blob", repo: w.repo, ref: w.at, path: l.path, lines: { from: l.line, to: l.line } });
   const place = (l: CardLine) => `${l.path}:${l.line}`;
   if (card.external) {
@@ -325,7 +325,7 @@ function NameCard({ w, card, t }: { w: Where; card: Card; t: Target }) {
   );
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+export function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="space-y-1 border-t pt-2">
       <p className={EYEBROW}>{title}</p>

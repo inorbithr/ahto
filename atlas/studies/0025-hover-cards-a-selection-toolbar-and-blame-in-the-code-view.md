@@ -5,7 +5,7 @@ title: Hover cards, a selection toolbar and blame in the code view
 status: done
 date: 2026-11-28
 public: false
-summary: "What the code view can show when an engineer hovers a name or selects lines, measured against the gateway on src/base/base.go: eight helpers are served today, search is partial, name-only callers can be wrong; steps 1 (Blame and Heat) and 2 (the name card on hover) are built and previewed."
+summary: "What the code view can show when an engineer hovers a name or selects lines, measured against the gateway on src/base/base.go: eight helpers are served today, search is partial, name-only callers can be wrong; steps 1 (Blame and Heat), 2 (the name card on hover) and 3 (the selection toolbar) are built and previewed."
 ---
 
 ## The question
@@ -223,3 +223,91 @@ Proof, 2026-11-28:
 
 Left as it is: the card's location names the first line of the symbol's range, which for a Go function
 with a doc comment is the comment's first line, not the `func` line.
+
+## Step 3 built: the selection toolbar (2026-11-29)
+
+Asked: step 3 of the approved build order. When an engineer selects lines in the code, a bar under them offers
+Blame, Why (the commit and its review), History (symbol_history), Callers & tests (explain_symbol), and a link
+pinned to the commit.
+
+What was built:
+
+- `src/selection-bar.ts` holds the logic without React:
+  - **Which lines.** `selectedLines` orders the selection's two ends and refuses an end outside the code.
+  - **Which definition.** One `RunQuery` per blob reads its definitions and their lines from the lake's
+    `symbols` table (`spansSql`, which refuses anything but an object id). `loadSpans` keeps them for the
+    session, because a blob never changes, and keeps no failure. `enclosing` picks the narrowest definition
+    that covers every selected line, among the kinds that have a history (a field or a local does not).
+  - **History.** `loadHistory` calls `symbol_history` for that definition at the commit. `historyOf` reads
+    its rows by column name, names only.
+  - **The link.** `pinnedLink` names the commit, not the branch, so the link shows the same lines after the
+    branch moves.
+- `src/views/selection-bar.tsx` (`useSelectionBar`) wires the bar into the code view:
+  - The bar sits under the last selected line. A press on it keeps the page's selection.
+  - An open panel keeps its lines when the selection goes. It closes on a press outside, on Escape or on a
+    scroll, and it is placed by `panelAt`, like the name card.
+  - **Blame** is the line blame that step 1 put in the workbench's inspector. It moved here as `LineBlame`, so
+    both places use one component.
+  - **Why** is the newest commit that wrote any of the lines: `getCommit` for its message (the first
+    paragraph, cut to about three lines) and `getReview` for its pull request. It says "No pull request in
+    the lake" when there is none.
+  - **Callers & tests** is the definition's name card (`NameCard` from step 2, now exported).
+  - Each button shows only when the gateway allows what it calls (`useAllowed`). History and Callers show
+    only when a definition covers the lines, while the definitions are read ("Reading this file's
+    definitions…"), and after a failed read, which the panel says, with "Try again".
+- `dayText` (a date written as "Nov 27, 2026") lived in `workbench.tsx` and was imported from there by nine
+  other views. It is now in `src/format.ts` with the other formatters, and every view imports it from there.
+
+Found while building and previewing, and fixed:
+
+- **History and Callers were dead while the definitions loaded.** The spans query took 7.7 s on the local
+  gateway, and the buttons were disabled until then. They now open at once and say that the definitions are
+  being read.
+- **A failed spans read left the panel empty.** A 504 from the gateway's query timeout now says "Couldn't read
+  this file's definitions: the query ran past its timeout. Try again", and Try again reads again.
+- **The pinned link did not open when only its hash changed.** The browser kept the page. Links that go
+  elsewhere in the code now add a unique `?n=` so the route reloads.
+- **The page was 425 px wide on a 390 px phone.** This was on main before this step, not caused by the bar:
+  - The workbench's top bar was 425 px, because the Reload button and the "updated" note took a word each.
+    On a phone they now show the icon alone (`max-sm:sr-only`, so a screen reader still hears the word), in
+    `src/pages.tsx` and `src/views/code.tsx`.
+  - The code file's controls row was 413 px. On a phone the open files and the controls are now two rows,
+    each scrolling sideways (`src/views/code-file.tsx`). From `sm` up they share one row as before.
+
+Proof, 2026-11-29:
+
+- **Tests:** `tsc --noEmit` passes. `node --test` passes 345 of 345, with 9 new tests in
+  `test/selection-bar.test.ts`: the SQL guard, reading spans, the narrowest definition, the pinned link, the
+  selection's ends, history rows and their words, one read per blob with no kept failure, and the
+  symbol_history call and its error.
+- **Setup:** Chromium in a throwaway Docker container, as in step 2, against two gateways: a private one and a
+  public one (`public: true`). Lines 12–14 of `src/query/changes.go` were selected, at 1440 px light and dark
+  and at 390 px light.
+- **Results, the same on both gateways:**
+  - Blame: one commit (73d7c8a, Nov 27, 2026, with the author's name) wrote 3 of the 3 lines.
+  - Why: that commit's message, and "No pull request in the lake".
+  - History: `Repo.ChangesQuery`, method, lines 9–43, added in 73d7c8a.
+  - Callers & tests: the card for `src/query/changes.go:9`.
+  - Copy link: the button says "Copied", and the clipboard holds the address pinned to the full commit with
+    `#L12-14`.
+  - With no selection there is no bar. The bar and every panel sit inside the window. The page is as wide as
+    the window (1440 and 390 px).
+  - 0 emails in the page.
+- **Under load the gateway's query timeout showed, and the panel handled it.** The Mac's load average was 36.66
+  during the public run:
+  - Five `/api/v1/source/query` calls answered 504. These were the 5 console errors on that run; the private
+    run had 0.
+  - In the dark 1440 px run, History first said the definitions could not be read; Try again then showed the
+    history.
+  - In the phone run, Callers & tests failed twice, the second time after Try again. The panel said so each
+    time.
+  - The demo answers the same query in about 0.4 s. The local timeout under load is the gateway's to look at,
+    and was sent to the ahto session; the UI has no workaround for it.
+- `~/.inorbit/bin/keel-check` exits 0.
+
+Left as it is:
+
+- The probe still lists the controls row's last button as reaching 413 px on a phone. That row now scrolls
+  sideways inside itself, so it no longer widens the page.
+- A selection inside a definition with no history (a field, or code outside any definition) shows Blame, Why
+  and Copy link only.

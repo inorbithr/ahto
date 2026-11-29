@@ -57,7 +57,8 @@ import {
   type HBar,
 } from "./security-charts.tsx";
 import { dependenciesHref, findingsHref, gradedQuery, useDependencies, useFindings, vulnerableBars, vulnerableQuery } from "./security-findings.tsx";
-import { dayText, type At } from "./workbench.tsx";
+import { dayText } from "../format.ts";
+import { type At } from "./workbench.tsx";
 
 const DAY = 86_400_000;
 const go = (href: string) => () => {

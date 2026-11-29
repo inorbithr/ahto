@@ -12,7 +12,7 @@ import { ArrowRight } from "lucide-react";
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { useLoad } from "../api.ts";
 import { formatCode, withQuery } from "../code-route.ts";
-import { bytesText } from "../format.ts";
+import { bytesText, dayText } from "../format.ts";
 import { usePlay } from "../playback.ts";
 import { Avatar, Dot, GRID, Note, Panel, PersonName } from "../parts.tsx";
 import {
@@ -41,7 +41,7 @@ import { AdvisoriesTab, AdvisoryDrawer, ms, useHashQuery, useSources } from "./s
 import { LEVEL_ICON, LEVEL_TEXT_CLASS } from "./security-charts.tsx";
 import { DependenciesTab, FindingsTab, gradedQuery, useDependencies, useFindings, usePosture, vulnerableQuery } from "./security-findings.tsx";
 import { OverviewTab, PostureKpis, useChecks, Verdict } from "./security-overview.tsx";
-import { Bars, dayText, monthsOf, monthsText, monthText, NotYet, UPKEEP_DOT, upkeepWhy, useMonths, type At } from "./workbench.tsx";
+import { Bars, monthsOf, monthsText, monthText, NotYet, UPKEEP_DOT, upkeepWhy, useMonths, type At } from "./workbench.tsx";
 
 /** GetUpkeep for the path at the shown commit, or at a Play frame (its own commit, judged at its end). Null
  *  while it loads, so an answer for another path or frame is never shown against this one. */

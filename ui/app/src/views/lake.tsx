@@ -38,7 +38,7 @@ import { RPC, READ_ONLY, serverText, useLoad } from "../api.ts";
 import { keepOpen } from "../watch.ts";
 import { togglePin, usePins } from "../pins.ts";
 import { BrowseButton, FolderBrowser } from "./folders.tsx";
-import { whenText } from "../format.ts";
+import { dayText, whenText } from "../format.ts";
 import { useNow } from "../pages.tsx";
 import {
   addRepository,
@@ -126,7 +126,6 @@ import {
 import { SearchDialog } from "./search.tsx";
 import { useCodeReload, useSourceLoad } from "./code.tsx";
 import {
-  dayText,
   Kv,
   LakeDot,
   RepoMenu,
