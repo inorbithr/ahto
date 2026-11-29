@@ -12,7 +12,18 @@ import (
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/parse"
+	basev1 "github.com/inorbithr/ahto/src/pb/ahto/base/v1"
 )
+
+// parsedLanguages are the languages this build parses, with their parser and extensions,
+// for GetInfo.
+func parsedLanguages() []*basev1.ParsedLanguage {
+	var out []*basev1.ParsedLanguage
+	for _, lang := range parse.Languages() {
+		out = append(out, &basev1.ParsedLanguage{Name: lang, Parser: parse.ParserOf(lang), Extensions: parse.ExtensionsOf(lang)})
+	}
+	return out
+}
 
 // noSyntaxNodesFlag is --no-syntax-nodes on crawl and parse.
 func noSyntaxNodesFlag() ucli.Flag {

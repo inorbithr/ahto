@@ -53,8 +53,22 @@ func Languages() []string { return append([]string{Language}, treeSitterLanguage
 // Extensions are the file extensions of the languages this build parses, sorted.
 func Extensions() []string {
 	var out []string
-	for ext, lang := range extensions {
-		if Parses(lang) {
+	for _, lang := range Languages() {
+		out = append(out, ExtensionsOf(lang)...)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// ExtensionsOf are the file extensions parsed as lang, sorted; none for a language this
+// build does not parse.
+func ExtensionsOf(lang string) []string {
+	if !Parses(lang) {
+		return nil
+	}
+	var out []string
+	for ext, l := range extensions {
+		if l == lang {
 			out = append(out, ext)
 		}
 	}

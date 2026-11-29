@@ -104,3 +104,30 @@ func TestCrawlNoParseAndRebuild(t *testing.T) {
 		t.Errorf("crawl with lake.parse.enabled false parsed: %s", n)
 	}
 }
+
+// GetInfo's parsed_languages put Go first, give each language its parser, and between
+// them hold every extension the parse stage reads, each once.
+func TestParsedLanguages(t *testing.T) {
+	got := parsedLanguages()
+	if len(got) == 0 || got[0].GetName() != parse.Language || got[0].GetParser() != parse.Parser {
+		t.Fatalf("first parsed language: %v", got)
+	}
+	seen := map[string]string{}
+	for _, l := range got {
+		if l.GetParser() == "" || len(l.GetExtensions()) == 0 {
+			t.Errorf("%s: parser %q, extensions %v", l.GetName(), l.GetParser(), l.GetExtensions())
+		}
+		for _, x := range l.GetExtensions() {
+			if prev, ok := seen[x]; ok {
+				t.Errorf("%s is under %s and %s", x, prev, l.GetName())
+			}
+			seen[x] = l.GetName()
+			if parse.LanguageOf("f"+x) != l.GetName() {
+				t.Errorf("%s: LanguageOf = %q, want %q", x, parse.LanguageOf("f"+x), l.GetName())
+			}
+		}
+	}
+	if all := parse.Extensions(); len(all) != len(seen) {
+		t.Errorf("Extensions() has %d, parsed_languages %d", len(all), len(seen))
+	}
+}

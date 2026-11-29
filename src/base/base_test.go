@@ -35,7 +35,8 @@ func TestGetInfoBuildAndRuntime(t *testing.T) {
 	started := time.Date(2026, 11, 23, 9, 30, 0, 0, time.FixedZone("CET", 3600))
 	s := &Service{Version: "dev", Environment: "development", Started: started,
 		Listen: "127.0.0.1:8080", TLS: true,
-		Surfaces: func() []*basev1.Surface { return []*basev1.Surface{{Name: "mcp", Path: "/mcp"}, {Name: "grpc"}} }}
+		Surfaces: func() []*basev1.Surface { return []*basev1.Surface{{Name: "mcp", Path: "/mcp"}, {Name: "grpc"}} },
+		Parsed:   []*basev1.ParsedLanguage{{Name: "Go", Parser: "go/parser", Extensions: []string{".go"}}}}
 	info, err := s.GetInfo(t.Context(), &basev1.GetInfoRequest{})
 	if err != nil {
 		t.Fatal(err)
@@ -51,6 +52,10 @@ func TestGetInfoBuildAndRuntime(t *testing.T) {
 	}
 	if got := info.GetSurfaces(); len(got) != 2 || got[0].GetPath() != "/mcp" || got[1].GetName() != "grpc" {
 		t.Errorf("surfaces: %v", got)
+	}
+
+	if got := info.GetParsedLanguages(); len(got) != 1 || got[0].GetName() != "Go" || got[0].GetExtensions()[0] != ".go" {
+		t.Errorf("parsed_languages: %v", got)
 	}
 
 	if !info.GetLocal() {

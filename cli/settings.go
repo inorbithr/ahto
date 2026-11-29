@@ -123,6 +123,7 @@ func gateway(ctx context.Context, cmd *ucli.Command) (g *protocol.Gateway, start
 		Environment: string(cfg.Env),
 		Logger:      log.Logger,
 		Public:      cfg.Public,
+		Parsed:      parsedLanguages(),
 		Local:       local,
 		Surfaces:    append(src.Surfaces(), fns.Surfaces()...),
 		Binary:      src.Binaries(),
