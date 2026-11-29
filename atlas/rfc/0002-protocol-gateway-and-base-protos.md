@@ -433,6 +433,43 @@ through `protocol.rpcs` and `base_ping` through `protocol.mcp`, and checks that
 `/v1/base/info` answers exactly ListServices, Watch and WatchStatus, sorted, without Ping.
 `mise run ci` passed on 2026-11-25.
 
+## Addition: parsed_languages on GetInfo (2026-11-29)
+
+Asked (ahto-ui, 2026-11-29 10:25 UTC): the canvas resolves non-Go calls by name per
+language family, and to do that the UI kept `CODE_EXT` in `ui/app/src/code-graph.ts`, a copy
+of the extension list in `src/parse/languages.go`. The ask: GetInfo serves the parsed
+languages and their extensions, so the UI reads them and the copy goes away.
+
+Found: `src/parse/languages.go` already holds the one list (the `extensions` map from file
+extension to go-enry language name), `Languages()` (Go first, then the tree-sitter
+languages of this build), `ParserOf(lang)` and `Extensions()`. Nothing outside the binary
+could read them. A build without cgo parses Go only, so the answer depends on the build and
+a client cannot hard-code it.
+
+Decided and built:
+- `repeated ParsedLanguage parsed_languages = 16` on GetInfoResponse, with
+  `message ParsedLanguage { string name = 1; string parser = 2; repeated string extensions = 3; }`
+  (`proto/ahto/base/v1/base.proto`). `name` is the go-enry name that `file_versions.language`
+  holds ("Go", "C++", "TSX"); `parser` is what `parse_status.parser` holds; `extensions` are
+  lower case with the dot (".rs"), sorted. Go comes first.
+- `parse.ExtensionsOf(lang)` is new; `Extensions()` now folds onto it, so there is one walk
+  over the map.
+- The list is fixed for the life of the process, so `base.Service.Parsed` is a slice, not a
+  func; `protocol.Options.Parsed` carries it in and `cli` fills it from `parse.Languages()`
+  (`parsedLanguages` in `cli/parse.go`).
+- It is in public mode too: it says what the build parses, nothing about the machine.
+
+Not built here: the UI side. ahto-ui reads `parsed_languages` from `/api/v1/base/info` and
+drops `CODE_EXT`. A client that matches by extension puts the dot back on its own list or
+strips it from this one.
+
+Proof: `TestParsedLanguages` (`cli/parse_test.go`) checks Go first with its parser, that
+every language has a parser and extensions, that each extension appears once and maps back
+through `LanguageOf`, and that the lists together are `Extensions()`.
+`TestGetInfoBuildAndRuntime` (`src/base/base_test.go`) checks the field reaches the answer.
+`go test -tags=duckdb_arrow` of `src/base`, `src/parse`, `src/protocol` and `cli`, and
+`buf lint`, passed on 2026-11-29.
+
 ## Addition: MCP over stdio and over HTTP with SSE (2026-11-26)
 
 ### What was asked

@@ -115,6 +115,22 @@ message GetInfoResponse {
   // A client hides or disables what calls them, such as adding a repository on a
   // read-only demo.
   repeated string denied_rpcs = 15;
+  // The languages this build parses into symbols, calls and syntax trees, Go first. A
+  // build without cgo parses Go only. A client reads which files have code to show here
+  // instead of keeping its own list.
+  repeated ParsedLanguage parsed_languages = 16;
+}
+
+// ParsedLanguage is one language the build parses.
+message ParsedLanguage {
+  // The go-enry name, as file_versions.language holds it: "Go", "C++", "TSX".
+  string name = 1;
+  // The parser and its extraction version, as parse_status.parser holds it:
+  // "go/parser go1.27.4 v1".
+  string parser = 2;
+  // The file extensions parsed as this language, lower case with the dot (".rs"),
+  // sorted. A file go-enry gives no language is parsed by its extension.
+  repeated string extensions = 3;
 }
 
 // Surface is one way the gateway is reached: "mcp", "rest", "grpc" and so on.

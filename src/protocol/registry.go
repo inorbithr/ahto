@@ -55,6 +55,8 @@ type Options struct {
 	Surfaces []Surface
 	// Public is the program's public mode, which GetInfo reports.
 	Public bool
+	// Parsed are the languages the program parses, which GetInfo reports.
+	Parsed []*basev1.ParsedLanguage
 	// Binary are the rpcs that also answer in a binary format on the WebSocket surface,
 	// for a call frame that asks for it (binary.go).
 	Binary []Binary
@@ -158,7 +160,7 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 			Version: opts.Version, Environment: opts.Environment, Backends: g.Backends,
 			Started: time.Now(), Listen: settings.Listen, AllowRemote: settings.AllowRemote,
 			TLS: settings.TLS.CertFile != "", Surfaces: g.surfaceList, Public: opts.Public,
-			Denied: g.Denied,
+			Denied: g.Denied, Parsed: opts.Parsed,
 		},
 		Files: files,
 	}}, opts.Local...)
