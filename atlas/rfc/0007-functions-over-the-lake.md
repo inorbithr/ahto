@@ -965,3 +965,70 @@ the first matching route wins. Details and tests are in RFC 0005, "The last thre
   `CallResponse` under the same names and numbers, so the JSON a client reads (MCP, REST, CLI)
   is unchanged; the server copies the call's answer into it, and the CLI reads both through
   one small interface. `mise run ci` passes locally (2026-11-27).
+
+## Play retest 6 fixes (2026-11-29)
+
+- **Asked.** The sixth play retest (2026-11-29, a gateway at 4fe21fa) listed eight items:
+  list_authors shows emails; no tool has an outputSchema; function_test has no field
+  descriptions and is marked destructive; source_get_schema and information_schema miss the
+  `fn_` tables; todo_count has an empty description and `params: []`; the scaffold's next
+  hint lacks `--repo`; a missing module answers with a raw `stat` error; explain_symbol
+  ranks the callers of `Runtime.Run` wrong (`runner.Run` in `bench_test.go:50`, a git
+  runner, first, with 14 `cli.Command.Run` calls, and `s.rt.Run` in `service.go` missing
+  from the first rows). Its suggested fix: resolve the receiver's type, or at least drop
+  calls whose receiver is a known other type.
+- **Not changed, with the reason.**
+  - Emails in list_authors and no outputSchema: decided in atlas/rfc/0004 (loopback shows
+    the owner's own lake; public mode hides emails; text-only results). See the line there.
+  - todo_count's empty description: the lake the retest used had todo_count added before
+    the manifest description existed (2026-11-27). `ahto function add
+    examples/functions/todo_count --replace` adds it again with its description. `params: []`
+    is right: an on_blob function takes rows, not arguments.
+- **Decided and built.**
+  - `function_test` is a no-side-effects RPC (`proto/ahto/function/v1/service.proto`), so
+    MCP marks it read-only and not destructive, and every field of `TestRequest` is
+    described. It keeps nothing: no run id, no cache row, no folder.
+  - GetSchema lists the tables the lake's functions wrote (`lake.Manifest.Derived()`, the
+    `fn_` prefix), with the columns DuckDB reads from their files (`DESCRIBE`), after the
+    lake's own tables (`src/source/workbench.go`). information_schema still does not list
+    them: DuckDB finds them by a replacement scan, which the catalog never sees. The
+    GetSchema comment in `source.proto` says so.
+  - A module that is not built answers FailedPrecondition "the module ... is not in ...:
+    build it first (function.yaml says how)" (`readFolder` in `src/function/service.go`).
+  - The scaffold's next hint names `--repo <id>` and `head_files('<id>')` (`cli/function.go`).
+  - Callers of a method (`callersSQL` in `src/source/agenttools.go`). The lake has no type
+    checker, but one type is written in the source: a Go parameter's, in the caller's
+    signature. A call `x.Run()` where `x` is a parameter (resolution `local`, no dot in the
+    qualifier) reads the parameter's type from the caller's `symbols.signature`. Of the
+    method's type (`*a.T` or `T` for `T.Run`) it ranks first, as `method of a parameter of
+    its type`. Of another type (`t *testing.T`, `cmd *cli.Command`) it is not a caller. Any
+    other call keeps its nearness rank. Within one rank, files that are not tests come
+    first, then tests, then path and line, in explain_symbol and impact.
+- **Proof.**
+  - `TestAgentTools` adds `pkg/use/use.go` with `func Do(x *a.T, o *other.R) { x.Run();
+    o.Run() }`: explain_symbol `Run` of `T` lists `x.Run` first as `method of a parameter of
+    its type`, above the srv caller, and does not list `o.Run`.
+  - `TestGetSchemaFunctionTables` (`src/source/schema_test.go`): after todo_count runs,
+    GetSchema has the lake's tables and `fn_todo_count` with `blob_oid VARCHAR`, `todos`
+    and `fixmes`; `fn_nope` is an error.
+  - A gateway built from this change on a spare port, over an APFS clone of a development
+    lake (2026-11-29): explain_symbol `Run` of `Runtime` in the ahto repository lists
+    `src/function/derive/derive.go:376` (`method of a parameter of its type`), then
+    `builtin.go:270`, `builtin.go:297` and `service.go:616` (`Server.exec`, the `s.rt.Run`
+    call), then the test files. Of 57 callers, the 14 in `cli/` are all `method by name
+    only`, after every `src/` caller.
+  - `go test -tags=duckdb_arrow` of `src/function/...`, `src/source`, `src/protocol/...`
+    and `cli` passes; `src/source` passes without the tag; `buf lint` passes.
+  - Direct Go modules checked against the proxy on 2026-11-29: only parquet-go was behind,
+    v0.32.1 to v0.33.0 (bitpack and jsonlite move with it); `src/adapters/...` and
+    `src/function/derive` pass on it.
+- **Not done.**
+  - A field's type is not in the lake (only the struct's name and a body hash), so
+    `s.rt.Run` stays `method in package`, not proven.
+  - A local bound from a call (`runner := gittest.Runner(t)`) has no known type, so
+    `runner.Run` in `bench_test.go` is still listed; it now ranks after the files that are
+    not tests. A parameter shadowed by a local of another type can be dropped wrongly; the
+    names of a group `(a, b T)` but the last keep no type; a call through a parameter of an
+    interface type is not listed under the concrete method.
+  - Not in this change, noted for later: todo_count back in the examples' lake by default,
+    host.Query scoping, keeping runs across restarts (chunk 3).

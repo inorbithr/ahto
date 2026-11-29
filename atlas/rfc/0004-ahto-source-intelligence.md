@@ -3684,6 +3684,9 @@ The third MCP retest of 2026-11-27 left three MCP items open. They are fixed her
   them, and `TestPrivacy` (`src/source/privacy_test.go`) covers the authors and upkeep routes.
 - **No outputSchema on any tool.** Decided against under "Heavy MCP play fixes" (the "No outputSchema" item), so
   it is not built.
+- **The same two items in the sixth play retest (2026-11-29)** got the same answer. Its
+  other items, the `fn_` tables in GetSchema among them, are in atlas/rfc/0007 ("Play retest
+  6 fixes").
 
 ## Sync compacts small files (2026-11-28)
 

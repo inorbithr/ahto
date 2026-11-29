@@ -445,6 +445,9 @@ func readFolder(raw string) (manifest, module []byte, err error) {
 		return nil, nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	st, err := root.Stat(path.Clean(m.Module))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, status.Errorf(codes.FailedPrecondition, "the module %s is not in %s: build it first (function.yaml says how)", m.Module, dir)
+	}
 	if err != nil {
 		return nil, nil, status.Error(codes.InvalidArgument, err.Error())
 	}

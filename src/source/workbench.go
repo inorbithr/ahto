@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/big"
 	"reflect"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc"
@@ -231,18 +232,54 @@ func (s *Server) blame(ctx context.Context, req *sourcev1.GetBlameRequest) (*sou
 
 // GetSchema lists the tables RunQuery reads with their columns (lake.Schema). It needs no
 // lake: the schema is the code's.
-func (s *Server) GetSchema(_ context.Context, req *sourcev1.GetSchemaRequest) (*sourcev1.GetSchemaResponse, error) {
-	tables, err := lake.Schema(req.GetTable())
-	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
-	}
+func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) (*sourcev1.GetSchemaResponse, error) {
 	out := &sourcev1.GetSchemaResponse{}
-	for _, t := range tables {
-		st := &sourcev1.SchemaTable{Name: t.Name}
-		for _, c := range t.Columns {
-			st.Columns = append(st.Columns, &sourcev1.SchemaColumn{Name: c.Name, Type: c.Type, Description: c.Doc})
+	if !strings.HasPrefix(req.GetTable(), lake.DerivedPrefix) {
+		tables, err := lake.Schema(req.GetTable())
+		if err != nil {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
 		}
-		out.Tables = append(out.Tables, st)
+		for _, t := range tables {
+			st := &sourcev1.SchemaTable{Name: t.Name}
+			for _, c := range t.Columns {
+				st.Columns = append(st.Columns, &sourcev1.SchemaColumn{Name: c.Name, Type: c.Type, Description: c.Doc})
+			}
+			out.Tables = append(out.Tables, st)
+		}
+		if req.GetTable() != "" {
+			return out, nil
+		}
+	}
+	// The tables the lake's functions wrote (fn_<name>): their columns are what the
+	// function's manifest made them, so DuckDB says them (play retest, 2026-11-29: the
+	// schema left out an fn_ table of 203,153 rows).
+	// The lake's own tables need no open lake, so the whole listing answers without one.
+	st, release, err := s.acquire(ctx)
+	if err != nil {
+		if req.GetTable() == "" {
+			return out, nil
+		}
+		return nil, err
+	}
+	defer release()
+	for _, t := range st.engine.Manifest().Derived() {
+		if req.GetTable() != "" && t != req.GetTable() {
+			continue
+		}
+		cols, err := st.engine.SQL(ctx, "DESCRIBE SELECT * FROM "+duckdb.QuoteName(t))
+		if err != nil {
+			return nil, s.queryError(ctx, err)
+		}
+		table := &sourcev1.SchemaTable{Name: t}
+		for _, r := range cols.Rows {
+			name, _ := r[0].(string)
+			typ, _ := r[1].(string)
+			table.Columns = append(table.Columns, &sourcev1.SchemaColumn{Name: name, Type: typ, Description: "written by a function of the lake"})
+		}
+		out.Tables = append(out.Tables, table)
+	}
+	if len(out.Tables) == 0 {
+		return nil, status.Errorf(codes.InvalidArgument, "no table %q; the functions of the lake have not written it", req.GetTable())
 	}
 	return out, nil
 }
