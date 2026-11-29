@@ -730,10 +730,49 @@ must be as light as possible, on a Mac too; a disk cache only if nothing else wo
   parse_status counts per parser and the symbol and call counts for torvalds/linux and
   rust-lang/rust to ahto-ui.
 
+## Everything at 895d603, and a parse that waited 3.5 hours for the lock (2026-11-29)
+
+Asked (owner, 2026-11-29): deploy what has landed since the last deploy.
+
+- `main` at 895d603 (`v0.1.1-22-g895d603`) adds, since 5a9fbfa (#56 to #81): the web app
+  built into `ahto serve` with the API also below `/api` (#64); blame, hover cards and a
+  selection toolbar in the code view (#62, #65, #73); the canvas for every parsed language
+  (#67); GetInfo's parsed languages (#70); the lighter parse (#71), the ref tips parsed
+  first (#77) and tree-sitter trees copied in one C call (#79); the task tree store and
+  plans (#68, #72); compaction of small files after each crawl (#63); a startup without
+  rs/xid (#75); and the installer and build messages (#59, #81).
+- Built from a clean `git archive` of 895d603: `pnpm install --frozen-lockfile` and
+  `pnpm build`, then `AHTO_VERSION=v0.1.1-22-g895d603 UI=1 scripts/deploy.sh`. The service
+  is active and the server reports `ahto version v0.1.1-22-g895d603`.
+- Checks: `https://demo.ahto.dev/`, `/docs`, `/api/healthz` and `https://ahto.dev/` answer
+  200, `/api/v1/base/info` says `v0.1.1-22-g895d603`, and the page loads this build's entry
+  chunk `assets/index-BUj1VwJ7.js`. The bundle has no "0x19", no `pages.dev`, no
+  "inorbithr/ahto-" and no email besides the `git@github.com` example.
+- Found before the deploy: `ahto-parse.service`, a standalone
+  `ahto parse --lock-timeout 6h` started at 19:23 UTC, had waited 3.5 hours for the lake's
+  write lock. It had used 15 s of CPU and logged nothing after "config loaded", so nothing
+  said it was waiting or for whom. The lock was held by `ahto serve`, whose hourly sync was
+  itself parsing rust-lang/rust: the old service used 1 day 29 min of CPU in 3 h 33 min,
+  with a 10 GB memory peak, on a 15 GB server. The waiting parse wrote nothing, so I
+  stopped it. The restart stopped serve's own parse of rust-lang/rust ("crawl: stopped
+  while parsing the Go files"); the next sync with new commits parses again, now with the
+  lighter parse.
+- Decided: on this server the parse runs inside `ahto serve`'s sync, not as a second
+  process, because serve holds the write lock for most of each hour. A standalone parse
+  only makes sense with serve stopped.
+- Built: a writer that waits for the lock now says so. `lake.Open` logs "waiting for
+  another ahto process to release the write lock" with the holder's process id when it
+  starts waiting, "still waiting" every 5 minutes, and "took the write lock" with the time
+  waited. The writer that holds the lock writes its process id into the `lock` file, and
+  `ErrLocked` after a timeout names it ("pid N holds it"). `TestLockExclusive` checks both.
+- Not in it: the ahto.dev site was not redeployed; its last deploy is ahto-site 1cfe1ff
+  (2026-11-28, above).
+
 ## Not done
 
-- The full parse of the demo's repositories with the lighter parse, and its counts (the
-  section above); until then the code views of the newest commits stay empty.
+- The full parse of the demo's repositories with the lighter parse, and its counts. Since
+  2026-11-29 it runs inside serve's hourly sync (the 895d603 section above); until it is
+  done the code views of the newest commits stay empty.
 - The UI side of the demo bug report above: Query lens scoping, Overview people from
   ListAuthors with `since`, and the "merges left out" label.
 - The UI's read-only mode, which hides settings and edit controls. That is ahto-ui's

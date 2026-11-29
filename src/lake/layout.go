@@ -102,6 +102,7 @@ func (l *Lake) open(ctx context.Context) error {
 			return err
 		}
 		l.lock = f
+		markHolder(f)
 		for _, d := range []string{manifestDir, gitDir, dataDir, indexDir, runsDir, tmpDir} {
 			if err := l.root.MkdirAll(d, 0o750); err != nil {
 				return fmt.Errorf("lake: %w", err)
