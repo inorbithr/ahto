@@ -183,7 +183,7 @@ func Flags(o Options) []ucli.Flag {
 		&ucli.StringFlag{Name: "log-level", Usage: "trace, debug, info, warn, error, fatal, panic or disabled (or " + p + "LOG_LEVEL)"},
 		&ucli.StringFlag{Name: "log-format", Usage: "console or json (or " + p + "LOG_FORMAT)"},
 		&ucli.StringFlag{Name: "lake", Usage: "the lake directory, lake.dir (or " + p + "LAKE_DIR)"},
-		&ucli.StringFlag{Name: "profile", Sources: ucli.EnvVars(p + "PROFILE"), Usage: "write Go profiles (cpu, heap, trace and more) to this directory; add \",report\" for a table of spans, or give \"report\" alone"},
+		&ucli.StringFlag{Name: "profile", Sources: ucli.EnvVars(p + "PROFILE"), Usage: "write Go profiles (cpu, heap, mutex and more) to this directory; add \",report\" for a table of spans and \",trace\" for an execution trace, or give \"report\" alone"},
 		&ucli.StringFlag{Name: "pprof-listen", Sources: ucli.EnvVars(p + "PPROF_LISTEN"), Usage: "serve Go's pprof on this loopback address, for example 127.0.0.1:6060"},
 	}
 }

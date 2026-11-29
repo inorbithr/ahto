@@ -22,15 +22,17 @@ func TestParse(t *testing.T) {
 		in     string
 		dir    string
 		report bool
+		trace  bool
 	}{
-		{"", "", false},
-		{"report", "", true},
-		{"out/prof", "out/prof", false},
-		{"out/prof, report", "out/prof", true},
+		{"", "", false, false},
+		{"report", "", true, false},
+		{"out/prof", "out/prof", false, false},
+		{"out/prof, report", "out/prof", true, false},
+		{"out/prof,trace,report", "out/prof", true, true},
 	} {
 		o := Parse(c.in, &w)
-		if o.Dir != c.dir || (o.Report != nil) != c.report {
-			t.Errorf("Parse(%q) = dir %q report %v, want %q %v", c.in, o.Dir, o.Report != nil, c.dir, c.report)
+		if o.Dir != c.dir || (o.Report != nil) != c.report || o.Trace != c.trace {
+			t.Errorf("Parse(%q) = dir %q report %v trace %v, want %q %v %v", c.in, o.Dir, o.Report != nil, o.Trace, c.dir, c.report, c.trace)
 		}
 	}
 }
@@ -46,7 +48,7 @@ func TestListenRefusesNonLoopback(t *testing.T) {
 func TestSessionWritesProfilesAndReport(t *testing.T) {
 	dir := t.TempDir()
 	var report bytes.Buffer
-	ctx, s, err := Start(context.Background(), Options{Dir: dir, Report: &report, Listen: "127.0.0.1:0"})
+	ctx, s, err := Start(context.Background(), Options{Dir: dir, Trace: true, Report: &report, Listen: "127.0.0.1:0"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +66,7 @@ func TestSessionWritesProfilesAndReport(t *testing.T) {
 	if err := s.Stop(); err != nil { // a second Stop is a no-op
 		t.Fatal(err)
 	}
-	for _, f := range []string{"cpu", "allocs", "heap", "mutex", "block", "goroutine"} {
+	for _, f := range []string{"cpu", "allocs", "heap", "mutex", "block", "goroutine", "goroutineleak"} {
 		if st, err := os.Stat(filepath.Join(dir, f+".pprof")); err != nil || st.Size() == 0 {
 			t.Errorf("%s.pprof: %v", f, err)
 		}
@@ -80,5 +82,22 @@ func TestSessionWritesProfilesAndReport(t *testing.T) {
 	}
 	if rs := s.Recorder().Records(); len(rs) != 2 || rs[0].Name != "outer" || rs[1].Depth != 1 || rs[1].Bytes < 1<<20 {
 		t.Errorf("records = %+v", rs)
+	}
+}
+
+func TestSessionWritesNoTraceUnlessAsked(t *testing.T) {
+	dir := t.TempDir()
+	_, s, err := Start(context.Background(), Options{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "trace.out")); !os.IsNotExist(err) {
+		t.Errorf("trace.out without Trace: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "cpu.pprof")); err != nil {
+		t.Error(err)
 	}
 }

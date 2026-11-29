@@ -62,6 +62,6 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 | `--lake <dir>` | the lake to use (`AHTO_LAKE_DIR`) |
 | `--config <file or dir>` | a YAML config, or a directory of them; repeat to layer (`AHTO_CONFIG`) |
 | `--env <name>` | `development`, `test`, `staging` or `production` (`AHTO_ENV`) |
-| `--profile <dir>` | write Go profiles (cpu, heap, trace and more) to this directory; `report` prints a table of spans |
+| `--profile <dir>` | write Go profiles (cpu, heap, mutex and more) to this directory; `report` prints a table of spans, `trace` adds an execution trace (large, and slow for cgo-heavy commands such as parse) |
 | `--log-level`, `--log-format` | how much to log, and as console text or JSON |
 | `--pprof-listen <addr>` | serve Go's pprof on this loopback address while the command runs |

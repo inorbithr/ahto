@@ -32,8 +32,15 @@ import (
 // Options says what to collect. The zero value collects nothing.
 type Options struct {
 	// Dir, when set, receives one file per profile when the session stops: cpu.pprof,
-	// allocs.pprof, heap.pprof, mutex.pprof, block.pprof, goroutine.pprof and trace.out.
+	// allocs.pprof, heap.pprof, mutex.pprof, block.pprof, goroutine.pprof,
+	// goroutineleak.pprof, and trace.out when Trace is set. goroutineleak (Go 1.26
+	// experiment, on by default since Go 1.27) runs one extra GC that lists goroutines
+	// blocked on something no other goroutine can reach, so they can never run again.
 	Dir string
+	// Trace adds an execution trace to Dir. It is off by default: the tracer records
+	// every cgo call with its stack, so a tokio parse (tens of millions of tree-sitter
+	// calls) spent a quarter of its CPU in the tracer and wrote 3 to 4.6 GB (2026-11-29).
+	Trace bool
 	// Report, when set, receives the spans and the process's allocation and GC totals as
 	// a table when the session stops.
 	Report io.Writer
@@ -93,6 +100,9 @@ func Start(ctx context.Context, o Options) (context.Context, *Session, error) {
 			s.cpu = nil
 			return ctx, s, fmt.Errorf("perf: cpu profile: %w", err)
 		}
+	}
+	if o.Dir != "" && o.Trace {
+		var err error
 		if s.tr, err = os.Create(filepath.Join(o.Dir, "trace.out")); err != nil {
 			s.abort()
 			return ctx, s, fmt.Errorf("perf: %w", err)
@@ -193,7 +203,7 @@ func (s *Session) stop() error {
 	}
 	if s.o.Dir != "" {
 		runtime.GC() // heap.pprof shows what is live after the command, as go test does
-		for _, name := range []string{"allocs", "heap", "mutex", "block", "goroutine"} {
+		for _, name := range []string{"allocs", "heap", "mutex", "block", "goroutine", "goroutineleak"} {
 			errs = append(errs, writeProfile(filepath.Join(s.o.Dir, name+".pprof"), name))
 		}
 	}
@@ -219,9 +229,9 @@ func writeProfile(path, name string) error {
 	return errors.Join(err, f.Close())
 }
 
-// Parse reads a --profile value: a directory, optionally followed by a comma and
-// "report" ("out/prof,report"), or just "report". It is the one place the flag's
-// grammar lives, for the command line and for AHTO_PROFILE.
+// Parse reads a --profile value: a directory, optionally followed by "report" and
+// "trace" after commas ("out/prof,report,trace"), or just "report". It is the one place
+// the flag's grammar lives, for the command line and for AHTO_PROFILE.
 func Parse(v string, report io.Writer) Options {
 	var o Options
 	for part := range strings.SplitSeq(v, ",") {
@@ -229,6 +239,8 @@ func Parse(v string, report io.Writer) Options {
 		case "":
 		case "report":
 			o.Report = report
+		case "trace":
+			o.Trace = true
 		default:
 			o.Dir = part
 		}

@@ -447,7 +447,91 @@ possible", and whether Redis or another cache would help.
   interleaved runs): `ahto --version` median 56.0 ms before, 40.8 ms after; all package
   inits 35.2 ms before, 16.9 ms after.
 
+## Parse profile (2026-11-29)
+
+### Asked
+
+Owner, 2026-11-29: use what Go 1.27.4 added, profile with pprof "even more extreme", find
+what does the most damage to memory, CPU and processing time, and say when the cause is
+an external library.
+
+### Found
+
+Measured on tokio (16,777 blobs) on the 14-core Mac with `ahto parse --profile DIR`, a
+copy of one crawled lake per run, the same rows in every table after each run. The
+machine's load average was about 45 throughout, so the wall times are high; the CPU,
+instruction and allocation counts are the comparison.
+
+| build | wall | user CPU | instructions | max RSS | GCs | objects allocated |
+|---|---|---|---|---|---|---|
+| main (2f59c5e) | 20.84 s | 59.00 s | 686.5 G | 558 MB | 194 | about 78M |
+| C library allocator | 12.16 s | 49.80 s | 576.7 G | 537 MB | 209 | about 78M |
+| allocator and one-call tree copy | 10.21 s | 29.96 s | 303.1 G | 520 MB | 157 | 34M |
+
+Bytes allocated went from 21.5 GB to 16.9 GB. The goroutineleak profile found no leaked
+goroutine in any run.
+
+Where the time and memory went on main, by owner:
+
+- **External: go-tree-sitter v0.25.0.** Its init points tree-sitter's allocator at Go
+  callbacks that only call the C library again, so every malloc and free of a parse crossed
+  cgo twice. Its `Node` wraps a C `TSNode`, and every accessor (kind, range, field,
+  children) is its own cgo call; the old cursor walk in `copyTree` made tens of millions of
+  them, and `newNode` alone allocated 42M objects per tokio parse.
+- **External: tree-sitter's C parser** (`ts_parser_parse_with_options`): 8.29 s, 79% of
+  the time spent in cgo after the fix. That is the parse itself.
+- **External: klauspost/compress zstd, through parquet-go.** `ensureHist` allocated
+  3.17 GB and encoder set-up 1.0 GB: the encoders are rebuilt, probably after a GC empties
+  the pool that holds them. parquet-go's dictionary inserts and `AppendByteArray` follow.
+- **Ours: the syntax_nodes writer.** `src/parse/run.go` shares one `locked[T]` writer per
+  table between all workers and holds its mutex across `WriteGroup`. The mutex profile
+  shows 68 s of waiting in a 10.7 s run: about 6 of 14 workers wait at any time. This is
+  why wall time fell less than CPU.
+- **Ours: rows.** `lake.Text` 16.9M objects, `copyTree` 3.6 GB (now one slice per tree),
+  `NodeRows` 1.86 GB, `tsNodes` 1.27 GB, the tsx docs 0.68 GB.
+- Other external modules in the profile with small shares: arrow-go v18.9.0 and
+  duckdb-go v2.20001.0.
+
+Go 1.27.4 tools used: the `goroutineleak` profile (on by default since Go 1.27; one extra
+GC that lists goroutines no one can wake), the mutex profile at fraction 1 and the block
+profile at 10 µs, `GODEBUG=inittrace=1`, and the execution trace. The trace records every
+cgo call with its stack: on tokio it took a quarter of the CPU and wrote 3 to 4.6 GB, so it
+is now opt-in.
+
+### Decided
+
+- Keep go-tree-sitter and fix both costs from ahto's side, without a fork:
+  - set tree-sitter's allocator back to the C library's own (`ts_set_allocator(NULL...)`),
+    which is what tree-sitter does without go-tree-sitter; memory taken one way is freed
+    the other way safely, because both are the same malloc and free;
+  - copy each tree with one C call that walks it with a cursor and writes 24-byte records
+    in preorder, instead of one cgo call per node and field. Go builds the node slice from
+    the records.
+- Check at init that go-tree-sitter's `Node` and ahto's record still have the C layout, so
+  a future go-tree-sitter fails at start and cannot corrupt memory.
+- The writer lock and the zstd churn are not changed here; see Next.
+
+### Built
+
+- `src/parse/treesitter_c.go`: the allocator switch, the layout check, `ahto_ts_flatten`
+  and a pool of record buffers (kept up to 65,536 records, 1.5 MB, so a big file's buffer
+  goes back to the GC).
+- `src/parse/treesitter.go`: `copyTree` reads the records.
+- `src/parse/treesitter_c_test.go`: the allocator is the C library's after init; for 16
+  grammars the new copy equals the old cursor walk node for node, also on the retry path
+  when the count is short and on broken sources.
+- `src/perf`: `--profile DIR,trace` turns the execution trace on; `goroutineleak.pprof`
+  is written with the other profiles.
+
 ## Next
+
+- **The syntax_nodes writer lock.** 68 s of waiting in a 10.7 s parse. Batching rows per
+  worker before taking the lock, or one writer per worker for that table, would remove most
+  of it; the second costs more files and about 20 MB per worker (one writer per table and
+  worker held 300 MB at 14 workers, 2026-11-29). The owner decides.
+- **zstd encoder churn** in klauspost/compress through parquet-go: 4.2 GB allocated per
+  tokio parse. Keeping the encoders across row groups needs a parquet-go option or an
+  upstream change.
 
 - **go-enry's tables.** 10 to 23 ms and 16.2 MB of every start. Building them on first
   use needs a fork of go-enry (its tables are generated Go source); dropping the

@@ -1,0 +1,169 @@
+//go:build cgo
+
+package parse
+
+/*
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+// All of these are tree-sitter's (include/tree_sitter/api.h, lib/src/alloc.c), linked
+// from go-tree-sitter's C. The two structs are declared here with api.h's layout;
+// init checks the size against go-tree-sitter's Node.
+typedef struct TSTree TSTree;
+typedef struct { uint32_t context[4]; const void *id; const TSTree *tree; } TSNode;
+typedef struct { const void *tree; const void *id; uint32_t context[3]; } TSTreeCursor;
+
+void ts_set_allocator(void *(*)(size_t), void *(*)(size_t, size_t), void *(*)(void *, size_t), void (*)(void *));
+extern void *(*ts_current_malloc)(size_t);
+// go-tree-sitter's C trampoline into Go (allocator.c).
+void *c_malloc_fn(size_t);
+
+uint16_t ts_node_symbol(TSNode);
+uint32_t ts_node_start_byte(TSNode);
+uint32_t ts_node_end_byte(TSNode);
+bool ts_node_is_named(TSNode);
+bool ts_node_is_missing(TSNode);
+uint32_t ts_node_child_count(TSNode);
+uint32_t ts_node_descendant_count(TSNode);
+TSTreeCursor ts_tree_cursor_new(TSNode);
+void ts_tree_cursor_delete(TSTreeCursor *);
+TSNode ts_tree_cursor_current_node(const TSTreeCursor *);
+uint16_t ts_tree_cursor_current_field_id(const TSTreeCursor *);
+bool ts_tree_cursor_goto_first_child(TSTreeCursor *);
+bool ts_tree_cursor_goto_next_sibling(TSTreeCursor *);
+bool ts_tree_cursor_goto_parent(TSTreeCursor *);
+
+static void ahto_ts_libc_alloc(void) { ts_set_allocator(NULL, NULL, NULL, NULL); }
+static int ahto_ts_go_alloc(void) { return ts_current_malloc == c_malloc_fn; }
+
+// One node of the tree as ahto keeps it; Go's tsRec has the same layout.
+typedef struct {
+	uint32_t start, end, parent, kids;
+	uint16_t symbol, field;
+	uint8_t named, missing;
+} ahto_rec;
+
+static uint32_t ahto_ts_count(TSNode root) { return ts_node_descendant_count(root); }
+
+// ahto_ts_flatten writes the tree under root in preorder, the order a TreeCursor visits
+// it: each node's byte range, symbol, field, flags, its parent's index and how many
+// children it has. It returns how many nodes the tree has; when that is more than cap,
+// only the first cap are written and the caller tries again with room for all.
+static uint32_t ahto_ts_flatten(TSNode root, ahto_rec *out, uint32_t cap, bool has_err) {
+	TSTreeCursor c = ts_tree_cursor_new(root);
+	uint32_t n = 0, cur = 0, parent = UINT32_MAX, depth = 0;
+	bool more;
+	for (;;) {
+		TSNode node = ts_tree_cursor_current_node(&c);
+		uint32_t count = ts_node_child_count(node);
+		if (n < cap) {
+			ahto_rec *r = &out[n];
+			r->start = ts_node_start_byte(node);
+			r->end = ts_node_end_byte(node);
+			r->parent = parent;
+			r->kids = 0;
+			r->symbol = ts_node_symbol(node);
+			r->field = ts_tree_cursor_current_field_id(&c);
+			r->named = ts_node_is_named(node);
+			r->missing = has_err && ts_node_is_missing(node);
+			if (parent != UINT32_MAX && parent < cap) out[parent].kids++;
+		}
+		cur = n++;
+		if (count > 0 && ts_tree_cursor_goto_first_child(&c)) {
+			parent = cur;
+			depth++;
+			continue;
+		}
+		// Up until there is a next sibling; the walk ends back at the root. A parent's
+		// index is below its children's, so past cap only unwritten nodes lose theirs.
+		more = false;
+		while (depth > 0) {
+			if (ts_tree_cursor_goto_next_sibling(&c)) { more = true; break; }
+			ts_tree_cursor_goto_parent(&c);
+			depth--;
+			parent = parent < cap ? out[parent].parent : UINT32_MAX;
+		}
+		if (!more) break;
+	}
+	ts_tree_cursor_delete(&c);
+	return n;
+}
+*/
+import "C"
+
+import (
+	"sync"
+	"unsafe"
+
+	ts "github.com/tree-sitter/go-tree-sitter"
+)
+
+// go-tree-sitter v0.25.0's init points tree-sitter's malloc, calloc, realloc and free at
+// Go functions that only call C.malloc, C.calloc, C.realloc and C.free again, so every
+// allocation of a parse and every free of a tree crosses cgo twice. tree-sitter's own
+// default calls the same C library functions, so memory taken one way is freed the
+// other way safely. Measured on tokio's 16,777 blobs (14-core Mac, 2026-11-29): 17.8 s
+// to 13.5 s wall and 55.9 s to 45.9 s CPU on a quiet machine, 57.1 s to 23.8 s and 4.5
+// to 1.1 trillion instructions under load, with the same rows in every table. ahto sets
+// no allocator of its own. This package imports go-tree-sitter, so its init runs after
+// go-tree-sitter's.
+func init() {
+	C.ahto_ts_libc_alloc()
+	// copyTree reads a ts.Node as the C TSNode it wraps; a go-tree-sitter that changes
+	// the struct must fail here, not corrupt memory.
+	if unsafe.Sizeof(ts.Node{}) != C.sizeof_TSNode || unsafe.Sizeof(tsRec{}) != C.sizeof_ahto_rec {
+		panic("parse: go-tree-sitter's Node or ahto_rec no longer matches tree-sitter's C layout")
+	}
+}
+
+// tsGoAllocator reports whether tree-sitter still allocates through go-tree-sitter's Go
+// callbacks. It is false once this package's init has run.
+func tsGoAllocator() bool { return C.ahto_ts_go_alloc() != 0 }
+
+// tsRec is C's ahto_rec: one node as ahto_ts_flatten writes it.
+type tsRec struct {
+	start, end, parent, kids uint32
+	symbol, field            uint16
+	named, missing           uint8
+}
+
+// tsRecs keeps small record buffers between parses. A buffer for a big file goes back
+// to the GC: kept, one per worker, they would hold tens of MB each.
+var tsRecs = sync.Pool{New: func() any { return new([]tsRec) }}
+
+const tsRecsKeep = 1 << 16 // records, 1.5 MB
+
+// flatten copies the tree under root into records in preorder with one cgo call, or two
+// when tree-sitter's descendant count is short of what the cursor visits. The caller
+// gives buf back to tsRecs.
+func flatten(root *ts.Node, hasErr bool) (recs []tsRec, buf *[]tsRec) {
+	buf = tsRecs.Get().(*[]tsRec)
+	return flattenInto(root, hasErr, buf, 0), buf
+}
+
+// flattenInto is flatten into buf, sized for want records first (tree-sitter's
+// descendant count when want is 0).
+func flattenInto(root *ts.Node, hasErr bool, buf *[]tsRec, want uint32) []tsRec {
+	node := *(*C.TSNode)(unsafe.Pointer(root))
+	if want == 0 {
+		want = uint32(C.ahto_ts_count(node))
+	}
+	for {
+		if uint32(cap(*buf)) < want {
+			*buf = make([]tsRec, want)
+		}
+		b := (*buf)[:cap(*buf)]
+		n := uint32(C.ahto_ts_flatten(node, (*C.ahto_rec)(unsafe.Pointer(unsafe.SliceData(b))), C.uint32_t(len(b)), C.bool(hasErr)))
+		if n <= uint32(len(b)) {
+			return b[:n]
+		}
+		want = n
+	}
+}
+
+func putRecs(buf *[]tsRec) {
+	if cap(*buf) <= tsRecsKeep {
+		tsRecs.Put(buf)
+	}
+}
