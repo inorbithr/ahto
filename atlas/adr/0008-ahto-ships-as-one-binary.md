@@ -85,3 +85,18 @@ Owner, 2026-11-26, the same day: `mise install` should also install ahto on the 
   `ahto --version` ran from `PATH`. `AHTO_BIN_DIR=<scratch dir> mise run install:global`
   installed there and printed the PATH note. A read-only directory failed with the
   AHTO_BIN_DIR message. `CI=true mise install` installed nothing.
+
+## Follow-up: "mise install does not quit" (2026-11-29)
+
+- **Asked.** The owner reported that `mise install` in the checkout does not quit.
+- **Found.**
+  - On a copy of `main`, `mise install` exited 0 every time. With an empty Go build cache it
+    took 57 s; with a warm cache, about 10 s. It behaved the same with and without a terminal.
+  - Most of that time is the postinstall hook's `go build`, which printed nothing until it was
+    done. On a loaded machine that silence looks like a hang.
+  - The owner's checkout was 19 commits behind `main`, and `scripts/get.sh` was deleted in its
+    working tree. Without get.sh, the hook builds `dist/ahto`, then fails with exit code 127.
+    mise shows that as a warning and exits; it does not hang.
+- **Decided.** `scripts/build.sh` prints a "building" line before `go build`, and the line
+  says that a build with an empty cache takes a minute or more. Nothing else changes: the Go
+  build cache already makes a second `mise install` quick.
