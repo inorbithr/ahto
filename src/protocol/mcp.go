@@ -9,8 +9,11 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/descriptorpb"
 
+	basev1 "github.com/inorbithr/ahto/src/pb/ahto/base/v1"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
@@ -85,8 +88,9 @@ func (t *table) server(brief bool, r *http.Request) *mcp.Server {
 }
 
 // tool describes an rpc as an MCP tool: the proto comment is the description, the
-// request message is the input schema, and a GET route marks it read-only. The title
-// comes from the tool's name ("Source: get file"). The config overrides each of them.
+// request message is the input schema, and the hints come from the rpc's
+// (ahto.base.v1.tool) option, else from its route and name. The title comes from the
+// tool's name ("Source: get file"). The config overrides each of them.
 func (g *Gateway) tool(rpc *transcode.Rpc) *mcp.Tool {
 	over := g.settings.MCP.Tools[rpc.Tool]
 	title := over.Title
@@ -105,7 +109,7 @@ func (g *Gateway) tool(rpc *transcode.Rpc) *mcp.Tool {
 		Annotations: &mcp.ToolAnnotations{
 			Title:           over.Title, // the tool's own title says it; this one is the older place
 			ReadOnlyHint:    readOnly(rpc),
-			IdempotentHint:  readOnly(rpc) || level(rpc) == descriptorpb.MethodOptions_IDEMPOTENT,
+			IdempotentHint:  idempotent(rpc),
 			DestructiveHint: destructive,
 		},
 	}
@@ -220,21 +224,30 @@ func toolError(err error) *mcp.CallToolResult {
 	}
 }
 
-// readOnly says whether an rpc changes nothing: a GET binding, or the proto option
-// idempotency_level = NO_SIDE_EFFECTS on a read sent as POST (RunQuery, a stream).
+// readOnly says whether an rpc changes nothing: its (ahto.base.v1.tool) read_only when
+// set, else a GET binding, or the proto option idempotency_level = NO_SIDE_EFFECTS on a
+// read sent as POST (RunQuery, a stream).
 func readOnly(rpc *transcode.Rpc) bool {
+	if h := hints(rpc); h != nil && h.ReadOnly != nil {
+		return h.GetReadOnly()
+	}
 	if len(rpc.Bindings) > 0 && rpc.Bindings[0].Verb == http.MethodGet {
 		return true
 	}
 	return level(rpc) == descriptorpb.MethodOptions_NO_SIDE_EFFECTS
 }
 
-// mayDestroy is the destructive hint of a write: false for one that only adds (an Add
-// or a Sync), true for any other (a Remove, an Update, a Call or an agent's Run, which
-// may change what is there). A read has none.
+// mayDestroy is the destructive hint of a write: its (ahto.base.v1.tool) destructive
+// when set, else false for one that only adds (an Add or a Sync) and true for any other
+// (a Remove, an Update, a Call or an agent's Run, which may change what is there). A
+// read has none.
 func mayDestroy(rpc *transcode.Rpc) *bool {
 	if readOnly(rpc) {
 		return nil
+	}
+	if h := hints(rpc); h != nil && h.Destructive != nil {
+		v := h.GetDestructive()
+		return &v
 	}
 	m := string(rpc.Method.Name())
 	v := !strings.HasPrefix(m, "Add") && !strings.HasPrefix(m, "Sync")
@@ -248,6 +261,34 @@ func toolTitle(name string) string {
 		return name
 	}
 	return strings.ToUpper(backend[:1]) + backend[1:] + ": " + strings.ReplaceAll(method, "_", " ")
+}
+
+// idempotent is the idempotent hint: the option's idempotent when set, else true for a
+// read or an rpc marked idempotency_level = IDEMPOTENT.
+func idempotent(rpc *transcode.Rpc) bool {
+	if h := hints(rpc); h != nil && h.Idempotent != nil {
+		return h.GetIdempotent()
+	}
+	return readOnly(rpc) || level(rpc) == descriptorpb.MethodOptions_IDEMPOTENT
+}
+
+// hints is the rpc's (ahto.base.v1.tool) option, nil when it has none. Options parsed
+// before the extension was registered keep it as unknown bytes; those are read again.
+func hints(rpc *transcode.Rpc) *basev1.ToolHints {
+	opts, _ := rpc.Method.Options().(*descriptorpb.MethodOptions)
+	if opts == nil {
+		return nil
+	}
+	if !proto.HasExtension(opts, basev1.E_Tool) && len(opts.ProtoReflect().GetUnknown()) > 0 {
+		b, err := proto.Marshal(opts)
+		again := &descriptorpb.MethodOptions{}
+		if err != nil || (proto.UnmarshalOptions{Resolver: protoregistry.GlobalTypes}).Unmarshal(b, again) != nil {
+			return nil
+		}
+		opts = again
+	}
+	h, _ := proto.GetExtension(opts, basev1.E_Tool).(*basev1.ToolHints)
+	return h
 }
 
 func level(rpc *transcode.Rpc) descriptorpb.MethodOptions_IdempotencyLevel {

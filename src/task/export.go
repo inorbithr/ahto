@@ -1,0 +1,154 @@
+package task
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	taskv1 "github.com/inorbithr/ahto/src/pb/ahto/task/v1"
+)
+
+// Format names the export format; Import takes no other.
+const Format = "ahto.task.v1"
+
+// Export answers the whole op log, oldest first.
+func (st *Store) Export(ctx context.Context, _ *taskv1.ExportRequest) (*taskv1.ExportResponse, error) {
+	ops, err := st.ops(ctx, `SELECT `+opColumns+` FROM task_ops ORDER BY hlc, peer_id, seq`)
+	if err != nil {
+		return nil, err
+	}
+	ex := &taskv1.TaskExport{Format: Format, PeerId: st.peer, ExportedAt: timestamppb.Now()}
+	for _, o := range ops {
+		ex.Ops = append(ex.Ops, o.proto())
+	}
+	return &taskv1.ExportResponse{Export: ex}, nil
+}
+
+// Import adds the ops of an export that the store does not have, then works the tree
+// out again from the whole log. Every op is checked first: its op_id must be the hash
+// of its fields, so a changed op is refused, not merged.
+func (st *Store) Import(ctx context.Context, req *taskv1.ImportRequest) (*taskv1.ImportResponse, error) {
+	ex := req.GetExport()
+	if ex == nil {
+		return nil, invalid("export is empty")
+	}
+	if ex.GetFormat() != Format {
+		return nil, invalid("export format %q is not %s; Import reads only what Export writes", ex.GetFormat(), Format)
+	}
+	ops := make([]*op, 0, len(ex.GetOps()))
+	for i, p := range ex.GetOps() {
+		o := opFrom(p)
+		if err := checkOp(o); err != nil {
+			return nil, invalid("op %d (%s): %v", i, o.ID, err)
+		}
+		ops = append(ops, o)
+	}
+
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	have := map[string]bool{}
+	ids, err := queryIDs(ctx, st.db.DB, `SELECT op_id FROM task_ops`)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		have[id] = true
+	}
+	var add [][]any
+	resp := &taskv1.ImportResponse{}
+	var latest string
+	for _, o := range ops {
+		if have[o.ID] {
+			resp.Skipped++
+			continue
+		}
+		have[o.ID] = true
+		resp.Added++
+		add = append(add, []any{o.ID, o.Peer, o.Seq, o.HLC, o.Task, o.Kind, json.RawMessage(o.Body), o.Sig})
+		latest = max(latest, o.HLC)
+		if o.Peer == st.peer {
+			st.seq = max(st.seq, o.Seq)
+		}
+	}
+	if len(add) > 0 {
+		// The appender is not transactional: the marker makes Open finish the rebuild
+		// should the process stop half way.
+		if err := st.setInfo(ctx, st.db.DB, keyRebuild, "1"); err != nil {
+			return nil, err
+		}
+		if _, err := st.db.AppendRows(ctx, "", "task_ops", add); err != nil {
+			return nil, err
+		}
+		st.clock.observe(latest)
+		if err := st.rebuild(ctx); err != nil {
+			return nil, err
+		}
+		st.changed.Notify()
+	}
+	var n int
+	if err := st.db.QueryRowContext(ctx, `SELECT count(*) FROM tasks WHERE NOT deleted`).Scan(&n); err != nil {
+		return nil, err
+	}
+	resp.Tasks = int32(n)
+	return resp, nil
+}
+
+var (
+	opKinds   = []string{"create", "set", "move", "state", "link", "unlink", "comment", "delete"}
+	states    = []string{"backlog", "ready", "doing", "review", "done", "dropped"}
+	linkKinds = []string{"depends_on", "relates", "duplicates"}
+)
+
+// checkOp checks an imported op: its fields, its hash, and a body the tables take.
+func checkOp(o *op) error {
+	switch {
+	case o.Peer == "" || o.Task == "" || o.Seq < 1:
+		return errors.New("peer_id, task_id and seq are needed")
+	case !slices.Contains(opKinds, o.Kind):
+		return fmt.Errorf("kind %q is not an op kind", o.Kind)
+	case !validHLC(o.HLC):
+		return fmt.Errorf("hlc %q is not an hlc", o.HLC)
+	case o.hash() != o.ID:
+		return errors.New("op_id is not the hash of its fields; the op was changed")
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, []byte(o.Body)); err != nil {
+		return fmt.Errorf("body is not JSON: %w", err)
+	}
+	if compact.String() != o.Body {
+		return errors.New("body is not compact JSON")
+	}
+	var b body
+	if err := json.Unmarshal([]byte(o.Body), &b); err != nil {
+		return fmt.Errorf("body: %w", err)
+	}
+	switch o.Kind {
+	case "create", "state":
+		if !slices.Contains(states, b.State) {
+			return fmt.Errorf("state %q is not a state", b.State)
+		}
+	case "link", "unlink":
+		if !slices.Contains(linkKinds, b.LinkKind) || b.ToID == "" {
+			return fmt.Errorf("link kind %q or to_id %q is not one", b.LinkKind, b.ToID)
+		}
+	}
+	for _, d := range []*string{b.StartOn, b.DueOn} {
+		if d != nil && *d != "" {
+			if _, err := time.Parse(time.DateOnly, *d); err != nil {
+				return fmt.Errorf("day %q is not one", *d)
+			}
+		}
+	}
+	return nil
+}
+
+func validHLC(s string) bool {
+	_, _, ok := parseHLC(s)
+	return ok
+}

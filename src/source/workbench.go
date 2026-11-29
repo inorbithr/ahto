@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/internal/paging"
 	"github.com/inorbithr/ahto/src/lake"
 	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/query"
@@ -30,7 +31,7 @@ import (
 
 // ListFileStats lists the files of a commit with their history counts.
 func (s *Server) ListFileStats(ctx context.Context, req *sourcev1.ListFileStatsRequest) (*sourcev1.ListFileStatsResponse, error) {
-	limit, err := sizeArg("limit", req.GetLimit(), defaultLimit, maxLimit)
+	limit, err := paging.Size("limit", req.GetLimit(), defaultLimit, maxLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -92,7 +93,7 @@ func (s *Server) ListAuthors(ctx context.Context, req *sourcev1.ListAuthorsReque
 		if err != nil {
 			return nil, err
 		}
-		limit, err := sizeArg("limit", req.GetLimit(), 0, math.MaxInt32)
+		limit, err := paging.Size("limit", req.GetLimit(), 0, math.MaxInt32)
 		if err != nil {
 			return nil, err
 		}

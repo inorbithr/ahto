@@ -20,6 +20,7 @@ import (
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/settings"
 	"github.com/inorbithr/ahto/src/source"
+	"github.com/inorbithr/ahto/src/task"
 	"github.com/inorbithr/ahto/src/webui"
 )
 
@@ -51,6 +52,10 @@ type Settings struct {
 	// agent and atlas/rfc/0016. A key comes from the environment, for example
 	// AHTO_AGENTS_GROK_API_KEY.
 	Agents agent.Settings `yaml:"agents"`
+
+	// Tasks is the node's task tree; see package task and atlas/rfc/0020. Only
+	// `ahto serve` opens its file.
+	Tasks task.Settings `yaml:"tasks"`
 }
 
 // SetDefaults fills the settings env starts from.
@@ -60,11 +65,12 @@ func (s *Settings) SetDefaults(env config.Environment) {
 	s.Lake.SetDefaults()
 	s.P2P.SetDefaults()
 	s.Agents.SetDefaults()
+	s.Tasks.SetDefaults()
 }
 
 // Validate reports every problem of the settings.
 func (s Settings) Validate() error {
-	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate())
+	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Tasks.Validate())
 }
 
 // gateway builds the gateway from the settings in the context, with the source service
@@ -99,8 +105,12 @@ func gateway(ctx context.Context, cmd *ucli.Command) (g *protocol.Gateway, start
 		closeBack()
 		return nil, nil, nil, err
 	}
-	local := make([]protocol.Local, 0, 5)
-	for _, l := range []func() (protocol.Local, error){src.Local, src.Security().Local, fns.Local, set.Local, ags.Local} {
+	ts, closeTasks := taskService(ctx, cmd, cfg)
+	ts.SetPublic(cfg.Public)
+	closeSources := closeBack
+	closeBack = func() { closeSources(); closeTasks() }
+	local := make([]protocol.Local, 0, 6)
+	for _, l := range []func() (protocol.Local, error){src.Local, src.Security().Local, fns.Local, set.Local, ags.Local, ts.Local} {
 		one, err := l()
 		if err != nil {
 			closeBack()
@@ -124,6 +134,30 @@ func gateway(ctx context.Context, cmd *ucli.Command) (g *protocol.Gateway, start
 	}
 	start = func() { src.Start(); fns.Start(ctx) }
 	return g, start, func() { g.Close(); closeBack() }, nil
+}
+
+// taskService is the task service. Only `ahto serve` opens the store, read-write; any
+// other command, or a serve whose store does not open (another process holds the
+// file), serves it closed, each call answering UNAVAILABLE with the reason. With p2p
+// on and its key there, ops carry the node's peer id and are signed with its key.
+func taskService(ctx context.Context, cmd *ucli.Command, cfg Settings) (*task.Server, func()) {
+	if cmd.Name != "serve" {
+		return task.NewServer(nil, nil), func() {}
+	}
+	var o task.Options
+	if cfg.P2P.Enabled {
+		if n, err := cfg.P2P.Network(""); err == nil {
+			if key, id, err := p2p.LoadKey(cfg.P2P.KeyPath(n), false); err == nil {
+				o.PeerID, o.Sign = id.String(), key.Sign
+			}
+		}
+	}
+	st, err := task.Open(ctx, cfg.Tasks, o)
+	if err != nil {
+		log.Warn().Err(err).Msg("the task store is not open; the task service answers UNAVAILABLE")
+		return task.NewServer(nil, err), func() {}
+	}
+	return task.NewServer(st, nil), func() { _ = st.Close() }
 }
 
 // liveSettings are the keys a saved change applies to while the gateway runs. Every

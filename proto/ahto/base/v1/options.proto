@@ -1,0 +1,29 @@
+syntax = "proto3";
+
+// Options an ahto proto sets on its methods. The gateway reads them where it would
+// otherwise guess from the method's name or its HTTP verb.
+package ahto.base.v1;
+
+import "google/protobuf/descriptor.proto";
+
+option go_package = "github.com/inorbithr/ahto/src/pb/ahto/base/v1;basev1";
+
+// ToolHints are the hints of the MCP tool an rpc becomes. A field that is set wins over
+// the guess; a field left out keeps it. The guess: a GET route or NO_SIDE_EFFECTS is
+// read-only; a write is destructive unless its name starts with Add or Sync. The
+// config (protocol.mcp.tools) still wins over both.
+message ToolHints {
+  // The rpc changes nothing.
+  optional bool read_only = 1;
+  // The rpc may overwrite or delete what is there. False for a write that only adds or
+  // changes a field the caller names, and that history keeps.
+  optional bool destructive = 2;
+  // Calling the rpc twice with the same arguments does what calling it once does.
+  optional bool idempotent = 3;
+}
+
+extend google.protobuf.MethodOptions {
+  // The MCP tool hints of the rpc, for example
+  // option (ahto.base.v1.tool) = {destructive: false};
+  ToolHints tool = 51000;
+}

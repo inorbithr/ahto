@@ -1,0 +1,622 @@
+syntax = "proto3";
+
+// The task service: one tree of tasks per node (atlas/rfc/0020-native-task-tree.md).
+//
+// Everything is a task. A root task (no parent) is a project, a task with children is a
+// plan, and a leaf is a step or a checklist item. Each change is an op appended to the
+// node's op log; the task rows are what the ops add up to, and the history and the
+// comments are read from the ops. A write that names expected_version is refused when
+// the task changed since (ABORTED, with the current task in the error). A write a rule
+// refuses answers FAILED_PRECONDITION and names the rule; force_reason skips a rule that
+// may be skipped and is kept in the op. A public gateway (public: true) refuses every
+// call.
+package ahto.task.v1;
+
+import "ahto/base/v1/options.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/inorbithr/ahto/src/pb/ahto/task/v1;taskv1";
+
+// TaskService keeps the node's tasks: a tree of projects, plans and steps, with links
+// between them, states with rules, and the history of every change.
+service TaskService {
+  // Lists tasks in tree order (a parent before its children, siblings by rank). With
+  // parent_id, the subtree under that task to depth levels; without it, every task.
+  // The filters combine with AND. Paged (ADR 0004).
+  rpc ListTasks(ListTasksRequest) returns (ListTasksResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/tasks"};
+  }
+  // Gets one task with the path from its root, its children counts, the rollup of its
+  // subtree (done of total, hours, latest due date) and its links both ways. Pass its
+  // version as expected_version to the write that follows.
+  rpc GetTask(GetTaskRequest) returns (GetTaskResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/tasks/{id}"};
+  }
+  // Gets a subtree as a flat list in tree order, each node with its depth and the
+  // rollup of everything under it. Without id, every project and what is under it.
+  // Paged (ADR 0004).
+  rpc GetTree(GetTreeRequest) returns (GetTreeResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/tasks/tree"};
+  }
+  // Adds a task. Without parent_id it is a new project. It goes last among its
+  // siblings unless before_id or after_id names a sibling to stand next to. The state
+  // is backlog unless given; it cannot start as done or dropped.
+  rpc AddTask(AddTaskRequest) returns (AddTaskResponse) {
+    option (google.api.http) = {
+      post: "/v1/tasks"
+      body: "*"
+    };
+  }
+  // Changes the fields update_mask names, to their values in task. Fields the mask does
+  // not name keep their values. The state, the parent and the place are changed with
+  // SetState and MoveTask. The old values stay in the history.
+  rpc UpdateTask(UpdateTaskRequest) returns (UpdateTaskResponse) {
+    option (ahto.base.v1.tool) = {destructive: false};
+    option (google.api.http) = {
+      patch: "/v1/tasks/{id}"
+      body: "*"
+    };
+  }
+  // Moves a task, with its subtree, under another parent (or to the top as a project)
+  // and places it among its new siblings. A move under its own subtree is refused.
+  rpc MoveTask(MoveTaskRequest) returns (MoveTaskResponse) {
+    option (ahto.base.v1.tool) = {destructive: false};
+    option (google.api.http) = {
+      post: "/v1/tasks/{id}/move"
+      body: "*"
+    };
+  }
+  // Sets a task's state: backlog, ready, doing, review, done or dropped. The rules:
+  // doing needs every dependency done; done needs evidence or a pr, and no open
+  // children; dropped, and leaving done, need a reason. force_reason skips them.
+  // Evidence given here is added to the task's evidence.
+  rpc SetState(SetStateRequest) returns (SetStateResponse) {
+    option (ahto.base.v1.tool) = {destructive: false};
+    option (google.api.http) = {
+      post: "/v1/tasks/{id}/state"
+      body: "*"
+    };
+  }
+  // Links two tasks: from_id depends on, relates to or duplicates to_id. Both must
+  // exist, and a dependency that would close a loop is refused. Linking twice is the
+  // same as once.
+  rpc AddLink(AddLinkRequest) returns (AddLinkResponse) {
+    option (ahto.base.v1.tool) = {idempotent: true};
+    option (google.api.http) = {
+      post: "/v1/tasks/{from_id}/links"
+      body: "*"
+    };
+  }
+  // Removes a link. Removing a link that is not there does nothing.
+  rpc RemoveLink(RemoveLinkRequest) returns (RemoveLinkResponse) {
+    option (ahto.base.v1.tool) = {idempotent: true};
+    option (google.api.http) = {
+      post: "/v1/tasks/{from_id}/links/remove"
+      body: "*"
+    };
+  }
+  // Adds a comment to a task. Comments are ops: ListHistory with kinds COMMENT reads
+  // them back.
+  rpc AddComment(AddCommentRequest) returns (AddCommentResponse) {
+    option (google.api.http) = {
+      post: "/v1/tasks/{task_id}/comments"
+      body: "*"
+    };
+  }
+  // Removes a task and everything under it. They are marked removed (a tombstone)
+  // rather than deleted, so the history keeps them; lists leave them out.
+  rpc RemoveTask(RemoveTaskRequest) returns (RemoveTaskResponse) {
+    option (ahto.base.v1.tool) = {destructive: true};
+    option (google.api.http) = {delete: "/v1/tasks/{id}"};
+  }
+  // Lists the ops of a task (or of its subtree, or of every task), newest first: who
+  // changed what and when, the comments, and the force_reason of each forced write.
+  // Paged (ADR 0004).
+  rpc ListHistory(ListHistoryRequest) returns (ListHistoryResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/tasks/history"};
+  }
+  // Lists what to work on next: ready tasks whose dependencies are all done, soonest
+  // due first (tasks without a due date last), then by rank. Paged (ADR 0004).
+  rpc ListNext(ListNextRequest) returns (ListNextResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/tasks/next"};
+  }
+  // Streams each op as it is written, from now on, or from after after_hlc first. With
+  // task_id, only the ops of that task and its subtree.
+  rpc WatchTasks(WatchTasksRequest) returns (stream WatchTasksResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/tasks/watch"};
+  }
+  // Exports the node's op log: every op, oldest first. Import reads it back, here or on
+  // another node, and the tree, the links and the history come back the same.
+  rpc Export(ExportRequest) returns (ExportResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/tasks/export"};
+  }
+  // Imports an Export of ahto's: the ops not already here are added and the tasks are
+  // worked out again from the whole log. Any other format is refused. Importing the
+  // same export twice is the same as once.
+  rpc Import(ImportRequest) returns (ImportResponse) {
+    option (ahto.base.v1.tool) = {
+      destructive: false
+      idempotent: true
+    };
+    option (google.api.http) = {
+      post: "/v1/tasks/import"
+      body: "*"
+    };
+  }
+}
+
+// State is where a task stands.
+enum State {
+  STATE_UNSPECIFIED = 0;
+  // Written down, not ready to start.
+  STATE_BACKLOG = 1;
+  // Ready to start; ListNext offers it once its dependencies are done.
+  STATE_READY = 2;
+  // Being worked on.
+  STATE_DOING = 3;
+  // Done, waiting for a review.
+  STATE_REVIEW = 4;
+  // Done, with evidence or a pr.
+  STATE_DONE = 5;
+  // Not going to be done, with a reason.
+  STATE_DROPPED = 6;
+}
+
+// LinkKind is what a link says about its two tasks.
+enum LinkKind {
+  LINK_KIND_UNSPECIFIED = 0;
+  // from_id cannot start until to_id is done.
+  LINK_KIND_DEPENDS_ON = 1;
+  // from_id and to_id are about the same thing.
+  LINK_KIND_RELATES = 2;
+  // from_id is the same work as to_id.
+  LINK_KIND_DUPLICATES = 3;
+}
+
+// OpKind is the kind of a change in the op log.
+enum OpKind {
+  OP_KIND_UNSPECIFIED = 0;
+  // A task was added.
+  OP_KIND_CREATE = 1;
+  // Fields of a task were changed.
+  OP_KIND_SET = 2;
+  // A task was moved or placed.
+  OP_KIND_MOVE = 3;
+  // A task's state was set.
+  OP_KIND_STATE = 4;
+  // A link was added.
+  OP_KIND_LINK = 5;
+  // A link was removed.
+  OP_KIND_UNLINK = 6;
+  // A comment was added.
+  OP_KIND_COMMENT = 7;
+  // A task was removed (tombstoned).
+  OP_KIND_DELETE = 8;
+}
+
+// Task is one task, as the ops add it up.
+message Task {
+  // A ULID: 26 characters, sortable by creation time.
+  string id = 1;
+  // The parent's id. Empty for a project (a root).
+  string parent_id = 2;
+  // The place among its siblings: siblings sort by rank, as bytes.
+  string rank = 3;
+  // A short title.
+  string title = 4;
+  // Markdown.
+  string body = 5;
+  // Where the task is: backlog, ready, doing, review, done or dropped.
+  State state = 6;
+  // A size in the team's own words, for example S, M, L or 3.
+  string size = 7;
+  // The hours it is expected to take. 0 is none.
+  double hours = 8;
+  // The day work is planned to start, as 2026-12-01. Empty is none.
+  string start_on = 9;
+  // The day it is due, as 2026-12-01. Empty is none.
+  string due_on = 10;
+  // Labels, such as docs or bug.
+  repeated string labels = 11;
+  // Who does it, in any form the team uses.
+  string assignee = 12;
+  // The repository it is about, as ListRepositories gives its id. Empty is none.
+  string repository_id = 13;
+  // What must be true for it to be done, one line each.
+  repeated string acceptance = 14;
+  // What shows it is done: links, commands and their output, notes.
+  repeated string evidence = 15;
+  // The pull request that does it, as a URL or a number.
+  string pr = 16;
+  // Whether it was removed. Lists leave removed tasks out unless asked.
+  bool deleted = 17;
+  // The hybrid logical clock of the last op that changed it (links and comments do
+  // not). Pass it as expected_version.
+  string version = 18;
+  // When it was added.
+  google.protobuf.Timestamp created_at = 19;
+  // The peer id of the node that added it.
+  string created_by = 20;
+  // When the last op changed it.
+  google.protobuf.Timestamp updated_at = 21;
+}
+
+// Rollup adds up the subtree under a task, the task itself left out. Removed tasks are
+// not counted; dropped tasks are counted in dropped only.
+message Rollup {
+  // The tasks under it, dropped ones left out.
+  int32 total = 1;
+  // How many of total are done.
+  int32 done = 2;
+  // How many are dropped.
+  int32 dropped = 3;
+  // The hours of total, summed.
+  double hours = 4;
+  // The latest due_on of total. Empty when none has one.
+  string latest_due_on = 5;
+}
+
+// Link is one link between two tasks.
+message Link {
+  string from_id = 1;
+  string to_id = 2;
+  LinkKind kind = 3;
+  // The title of the task at the other end, for reading. Empty in exports.
+  string title = 4;
+  // The state of the task at the other end.
+  State state = 5;
+}
+
+// Op is one change in the op log. The log is the source of truth.
+message Op {
+  // The SHA-256 of the op's fields, in hex. It names the op on every node.
+  string op_id = 1;
+  // The node that wrote it.
+  string peer_id = 2;
+  // The node's count of its own ops: 1, 2, 3.
+  int64 seq = 3;
+  // The hybrid logical clock when it was written. Ops apply in (hlc, peer_id) order.
+  string hlc = 4;
+  // The task it changes.
+  string task_id = 5;
+  // What it does: create, set, move, state, link, unlink, comment or delete.
+  OpKind kind = 6;
+  // What changed, as a JSON object. A forced write keeps its force_reason here.
+  string body = 7;
+  // The node's ed25519 signature of op_id, when the node has a p2p key. Empty otherwise.
+  bytes sig = 8;
+  // When it was written, from hlc.
+  google.protobuf.Timestamp at = 9;
+}
+
+// Refusal is the detail of a FAILED_PRECONDITION: the rule that refused the write.
+message Refusal {
+  // The rule: open_children, dependencies_done, evidence, reason, move_cycle,
+  // dependency_cycle, missing or state.
+  string guard = 1;
+  // What the rule found, for a person.
+  string message = 2;
+  // Whether force_reason would skip it. The rules that keep the tree whole cannot be
+  // skipped.
+  bool forceable = 3;
+  // The tasks that are in the way: the open children, the dependencies not done.
+  repeated string task_ids = 4;
+}
+
+// Conflict is the detail of an ABORTED write: the task changed since expected_version.
+message Conflict {
+  // The task as it is now. Apply the change to it and write again with its version.
+  Task current = 1;
+}
+
+message ListTasksRequest {
+  // Only the subtree under this task, the task itself left out. Empty is every task.
+  string parent_id = 1;
+  // How many levels under parent_id: 1 is its children. 0 is every level. At most 100.
+  int32 depth = 2;
+  // Only projects (tasks without a parent).
+  bool roots = 3;
+  // Only tasks in one of these states.
+  repeated State states = 4;
+  // Only tasks with this label.
+  string label = 5;
+  // Only tasks about this repository.
+  string repository_id = 6;
+  // Only tasks of this assignee.
+  string assignee = 7;
+  // Include removed tasks.
+  bool include_deleted = 8;
+  // At most this many, 0 to 1000; 0 means 200 (ADR 0004).
+  int32 page_size = 9;
+  // The next_page_token of the previous page. Empty for the first page.
+  string page_token = 10;
+}
+
+message ListTasksResponse {
+  repeated Task tasks = 1;
+  // Pass it as page_token for the next page. Empty on the last page.
+  string next_page_token = 2;
+  // How many tasks match, over every page.
+  int32 total = 3;
+}
+
+message GetTaskRequest {
+  // The task.
+  string id = 1;
+}
+
+message GetTaskResponse {
+  Task task = 1;
+  // The ancestors, the project first and the parent last.
+  repeated Task path = 2;
+  // How many children it has.
+  int32 children = 3;
+  // How many of them are not done or dropped.
+  int32 open_children = 4;
+  Rollup rollup = 5;
+  // Its links: the ones from it, then the ones to it.
+  repeated Link links = 6;
+  // How many comments it has (ListHistory reads them).
+  int32 comments = 7;
+}
+
+message GetTreeRequest {
+  // The task at the top. Empty is every project.
+  string id = 1;
+  // How many levels under it: 0 is every level. At most 100.
+  int32 depth = 2;
+  // Include removed tasks.
+  bool include_deleted = 3;
+  // At most this many nodes, 0 to 10000; 0 means 1000 (ADR 0004).
+  int32 page_size = 4;
+  // The next_page_token of the previous page. Empty for the first page.
+  string page_token = 5;
+}
+
+message GetTreeResponse {
+  // The nodes in tree order: each after its parent, siblings by rank.
+  repeated TreeNode nodes = 1;
+  // Pass it as page_token for the next page. Empty on the last page.
+  string next_page_token = 2;
+  // How many nodes the tree has, over every page.
+  int32 total = 3;
+}
+
+// TreeNode is a task in a tree.
+message TreeNode {
+  Task task = 1;
+  // 0 for the top of the tree, 1 for its children.
+  int32 depth = 2;
+  Rollup rollup = 3;
+}
+
+message AddTaskRequest {
+  // The parent. Empty adds a project.
+  string parent_id = 1;
+  // A short title. Required.
+  string title = 2;
+  // What the task is, in Markdown.
+  string body = 3;
+  // backlog when not given. Not done or dropped.
+  State state = 4;
+  // A size, such as S, M or L.
+  string size = 5;
+  // The estimate in hours; 0 is none.
+  double hours = 6;
+  // As 2026-12-01.
+  string start_on = 7;
+  // As 2026-12-01.
+  string due_on = 8;
+  // Labels, such as docs or bug.
+  repeated string labels = 9;
+  // Who works on it.
+  string assignee = 10;
+  // The repository it is about, as source_list_repositories names it.
+  string repository_id = 11;
+  // What must be true when it is done.
+  repeated string acceptance = 12;
+  // Place it just before this sibling.
+  string before_id = 13;
+  // Place it just after this sibling.
+  string after_id = 14;
+}
+
+message AddTaskResponse {
+  Task task = 1;
+}
+
+message UpdateTaskRequest {
+  // The task.
+  string id = 1;
+  // The version the change was made on, as GetTask gave it. Empty skips the check.
+  string expected_version = 2;
+  // The new values of the fields update_mask names.
+  Task task = 3;
+  // The fields to change: title, body, size, hours, start_on, due_on, labels,
+  // assignee, repository_id, acceptance, evidence and pr.
+  google.protobuf.FieldMask update_mask = 4;
+}
+
+message UpdateTaskResponse {
+  Task task = 1;
+}
+
+message MoveTaskRequest {
+  // The task.
+  string id = 1;
+  // The version read before; a stale one answers ABORTED with the task as it is.
+  string expected_version = 2;
+  // The new parent. Empty makes it a project.
+  string parent_id = 3;
+  // Place it just before this sibling under the new parent.
+  string before_id = 4;
+  // Place it just after this sibling under the new parent.
+  string after_id = 5;
+}
+
+message MoveTaskResponse {
+  Task task = 1;
+}
+
+message SetStateRequest {
+  // The task.
+  string id = 1;
+  // The version read before; a stale one answers ABORTED with the task as it is.
+  string expected_version = 2;
+  // The new state.
+  State state = 3;
+  // Why: needed to drop a task and to leave done.
+  string reason = 4;
+  // Added to the task's evidence: what shows it is done.
+  repeated string evidence = 5;
+  // The pull request that does it.
+  string pr = 6;
+  // Skips the rules and is kept in the op: why they do not apply here.
+  string force_reason = 7;
+}
+
+message SetStateResponse {
+  Task task = 1;
+}
+
+message AddLinkRequest {
+  // The task the link starts at: for depends_on, the one that waits.
+  string from_id = 1;
+  // The task it points to.
+  string to_id = 2;
+  // depends_on, relates or duplicates.
+  LinkKind kind = 3;
+}
+
+message AddLinkResponse {
+  Link link = 1;
+}
+
+message RemoveLinkRequest {
+  // The task the link starts at.
+  string from_id = 1;
+  // The task it points to.
+  string to_id = 2;
+  // The kind of the link.
+  LinkKind kind = 3;
+}
+
+message RemoveLinkResponse {}
+
+message AddCommentRequest {
+  // The task.
+  string task_id = 1;
+  // Markdown.
+  string text = 2;
+}
+
+message AddCommentResponse {
+  Op op = 1;
+}
+
+message RemoveTaskRequest {
+  // The task; its subtree goes with it.
+  string id = 1;
+  // The version read before; a stale one answers ABORTED with the task as it is.
+  string expected_version = 2;
+  // Why, kept in the op.
+  string reason = 3;
+}
+
+message RemoveTaskResponse {
+  // How many tasks were removed: the task and its subtree.
+  int32 removed = 1;
+}
+
+message ListHistoryRequest {
+  // Only the ops of this task. Empty is every task.
+  string task_id = 1;
+  // With task_id, the ops of its subtree too.
+  bool subtree = 2;
+  // Only ops of these kinds, for example OP_KIND_COMMENT for the comments.
+  repeated OpKind kinds = 3;
+  // At most this many, 0 to 1000; 0 means 100 (ADR 0004).
+  int32 page_size = 4;
+  // The next_page_token of the previous page. Empty for the first page.
+  string page_token = 5;
+}
+
+message ListHistoryResponse {
+  // Newest first.
+  repeated Op ops = 1;
+  // Pass it as page_token for the next page. Empty on the last page.
+  string next_page_token = 2;
+}
+
+message ListNextRequest {
+  // Only tasks under this one.
+  string parent_id = 1;
+  // Only tasks of this assignee.
+  string assignee = 2;
+  // Only tasks with this label.
+  string label = 3;
+  // Only tasks about this repository.
+  string repository_id = 4;
+  // At most this many, 0 to 1000; 0 means 20 (ADR 0004).
+  int32 page_size = 5;
+  // The next_page_token of the previous page. Empty for the first page.
+  string page_token = 6;
+}
+
+message ListNextResponse {
+  repeated Task tasks = 1;
+  // Pass it as page_token for the next page. Empty on the last page.
+  string next_page_token = 2;
+}
+
+message WatchTasksRequest {
+  // Only ops of this task and its subtree, as it is when each op is written.
+  string task_id = 1;
+  // Send the ops after this hlc first, then the new ones. Empty is only new ones.
+  string after_hlc = 2;
+}
+
+message WatchTasksResponse {
+  Op op = 1;
+}
+
+message ExportRequest {}
+
+message ExportResponse {
+  TaskExport export = 1;
+}
+
+// TaskExport is the op log of a node, as Export writes it and Import reads it.
+message TaskExport {
+  // Always ahto.task.v1; Import refuses any other.
+  string format = 1;
+  // The node that exported it.
+  string peer_id = 2;
+  // When it was exported.
+  google.protobuf.Timestamp exported_at = 3;
+  // Every op, oldest first.
+  repeated Op ops = 4;
+}
+
+message ImportRequest {
+  // What Export answered, on this node or another.
+  TaskExport export = 1;
+}
+
+message ImportResponse {
+  // Ops that were not here before.
+  int32 added = 1;
+  // Ops that were here already.
+  int32 skipped = 2;
+  // The tasks the store holds after the import, removed ones left out.
+  int32 tasks = 3;
+}

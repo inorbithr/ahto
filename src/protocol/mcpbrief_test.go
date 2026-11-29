@@ -6,7 +6,11 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
+	"google.golang.org/protobuf/types/descriptorpb"
 
 	"github.com/inorbithr/ahto/src/pb"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
@@ -75,22 +79,38 @@ func TestMCPBrief(t *testing.T) {
 	}
 }
 
-// A write that only adds is not destructive, any other write is, a read has no hint;
-// a title comes from the tool's name.
+// The (ahto.base.v1.tool) option sets a tool's hints; without it they are guessed: a
+// write that only adds is not destructive, any other write is, a read has no hint. A
+// title comes from the tool's name.
 func TestToolHints(t *testing.T) {
 	files, err := pb.Files()
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := files.FindDescriptorByName("ahto.source.v1.SourceService")
+	var services []protoreflect.ServiceDescriptor
+	for _, name := range []protoreflect.FullName{"ahto.source.v1.SourceService", "ahto.task.v1.TaskService"} {
+		d, err := files.FindDescriptorByName(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		services = append(services, d.(protoreflect.ServiceDescriptor))
+	}
+	rpcs, err := transcode.Rpcs("x", services)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rpcs, err := transcode.Rpcs("source", []protoreflect.ServiceDescriptor{d.(protoreflect.ServiceDescriptor)})
-	if err != nil {
-		t.Fatal(err)
+	// destructive, read-only and idempotent hints by tool.
+	want := map[string]string{
+		// No option: guessed from the name and the route.
+		"x_add_repository": "false rw -", "x_sync_repository": "false rw -", "x_remove_repository": "true rw -",
+		"x_get_file": "nil ro idem", "x_add_task": "false rw -", "x_add_comment": "false rw -",
+		"x_list_history": "nil ro idem",
+		// The option: an update, a move and a state change are not destructive though
+		// their names say they may be; a remove is; links and imports are idempotent.
+		"x_update_task": "false rw -", "x_move_task": "false rw -", "x_set_state": "false rw -",
+		"x_remove_task": "true rw -", "x_remove_link": "true rw idem", "x_add_link": "false rw idem",
+		"x_import": "false rw idem",
 	}
-	want := map[string]string{"source_add_repository": "false", "source_sync_repository": "false", "source_remove_repository": "true", "source_get_file": "nil"}
 	for _, rpc := range rpcs {
 		w, ok := want[rpc.Tool]
 		if !ok {
@@ -101,8 +121,9 @@ func TestToolHints(t *testing.T) {
 		if h := mayDestroy(&rpc); h != nil {
 			got = map[bool]string{true: "true", false: "false"}[*h]
 		}
+		got += map[bool]string{true: " ro", false: " rw"}[readOnly(&rpc)] + map[bool]string{true: " idem", false: " -"}[idempotent(&rpc)]
 		if got != w {
-			t.Errorf("%s destructive: %s, want %s", rpc.Tool, got, w)
+			t.Errorf("%s hints: %s, want %s", rpc.Tool, got, w)
 		}
 	}
 	if len(want) > 0 {
@@ -111,6 +132,48 @@ func TestToolHints(t *testing.T) {
 	if got := toolTitle("source_get_file"); got != "Source: get file" {
 		t.Errorf("title: %q", got)
 	}
+}
+
+// A descriptor read before the option was known (it is unknown bytes in the method's
+// options) gives the same hints.
+func TestToolHintsUnknownOption(t *testing.T) {
+	files, err := pb.Files()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := files.FindDescriptorByName("ahto.task.v1.TaskService")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := proto.Marshal(protodesc.ToFileDescriptorProto(d.ParentFile()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw descriptorpb.FileDescriptorProto
+	if err := (proto.UnmarshalOptions{Resolver: new(protoregistry.Types)}).Unmarshal(b, &raw); err != nil {
+		t.Fatal(err)
+	}
+	fd, err := protodesc.NewFile(&raw, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := fd.Services().ByName("TaskService")
+	if opts := svc.Methods().ByName("UpdateTask").Options().(*descriptorpb.MethodOptions); len(opts.ProtoReflect().GetUnknown()) == 0 {
+		t.Fatal("the option was resolved; the test needs it unknown")
+	}
+	rpcs, err := transcode.Rpcs("task", []protoreflect.ServiceDescriptor{svc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rpc := range rpcs {
+		if rpc.Tool == "task_update_task" {
+			if h := mayDestroy(&rpc); h == nil || *h {
+				t.Errorf("update_task destructive: %v, want false", h)
+			}
+			return
+		}
+	}
+	t.Fatal("task_update_task not found")
 }
 
 // briefOff is protocol.mcp.brief false: the tools listed in full by default.

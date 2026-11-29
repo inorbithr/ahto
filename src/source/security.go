@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/inorbithr/ahto/src/advisory"
+	"github.com/inorbithr/ahto/src/internal/paging"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/pb"
 	securityv1 "github.com/inorbithr/ahto/src/pb/ahto/security/v1"
@@ -92,7 +93,7 @@ func (x *Security) SyncAdvisories(req *securityv1.SyncAdvisoriesRequest, stream 
 }
 
 func (x *Security) SearchAdvisories(ctx context.Context, req *securityv1.SearchAdvisoriesRequest) (*securityv1.SearchAdvisoriesResponse, error) {
-	size, offset, err := pageArgs(req.GetPageSize(), req.GetPageToken(), 50, 200)
+	size, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 50, 200)
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +129,7 @@ func (x *Security) SearchAdvisories(ctx context.Context, req *securityv1.SearchA
 	for i := range page.Advisories {
 		out.Advisories = append(out.Advisories, advisoryMsg(&page.Advisories[i]))
 	}
-	out.NextPageToken = nextToken(offset, len(page.Advisories), int(page.Total))
+	out.NextPageToken = paging.Next(offset, len(page.Advisories), int(page.Total))
 	return out, nil
 }
 
