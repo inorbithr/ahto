@@ -110,6 +110,8 @@ func TestToolHints(t *testing.T) {
 		"x_update_task": "false rw -", "x_move_task": "false rw -", "x_set_state": "false rw -",
 		"x_remove_task": "true rw -", "x_remove_link": "true rw idem", "x_add_link": "false rw idem",
 		"x_import": "false rw idem",
+		// The planning reads only read.
+		"x_plan_tasks": "nil ro idem", "x_get_chain": "nil ro idem", "x_list_late": "nil ro idem",
 	}
 	for _, rpc := range rpcs {
 		w, ok := want[rpc.Tool]

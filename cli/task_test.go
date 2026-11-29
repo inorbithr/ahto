@@ -1,0 +1,219 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/rs/zerolog"
+
+	taskv1 "github.com/inorbithr/ahto/src/pb/ahto/task/v1"
+	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/task"
+)
+
+// taskCLI runs ahto task with the store at path and fails the test on an error.
+func taskCLI(t *testing.T, conf string) func(args ...string) string {
+	return func(args ...string) string {
+		t.Helper()
+		out, err := runCLI(t, conf, append([]string{"task"}, args...)...)
+		if err != nil {
+			t.Fatalf("task %v: %v", args, err)
+		}
+		return out
+	}
+}
+
+// idOf reads the id of the task a write answers as json.
+func idOf(t *testing.T, out string) string {
+	t.Helper()
+	var doc struct {
+		Task struct {
+			ID      string `json:"id"`
+			State   string `json:"state"`
+			Version string `json:"version"`
+		} `json:"task"`
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || doc.Task.ID == "" {
+		t.Fatalf("no task in %q: %v", out, err)
+	}
+	return doc.Task.ID
+}
+
+// ahto task opens the store in its own process: it adds, changes, moves and links
+// tasks, plans them by day, prints the longest chain and the late ones, and moves the
+// whole log to another node through export and import. Errors are plain messages.
+func TestTaskCommand(t *testing.T) {
+	dir := t.TempDir()
+	conf := "tasks:\n  path: " + filepath.Join(dir, "a.duckdb") + "\n"
+	ahto := taskCLI(t, conf)
+
+	project := idOf(t, ahto("add", "ship", "the", "release", "--due", "2026-12-03", "-o", "json"))
+	build := idOf(t, ahto("add", "build", "--parent", project, "--hours", "6", "-o", "json"))
+	docs := idOf(t, ahto("add", "write the docs", "--parent", project, "--hours", "4", "--due", "2026-12-02", "--state", "ready", "-o", "json"))
+	stray := idOf(t, ahto("add", "stray", "--hours", "2", "-o", "json"))
+	ahto("link", docs, build)
+
+	// The json is the gateway's REST json: proto names, enums by name.
+	if out := ahto("get", docs, "-o", "json"); !strings.Contains(out, `"state": "STATE_READY"`) || !strings.Contains(out, `"due_on": "2026-12-02"`) {
+		t.Errorf("get json:\n%s", out)
+	}
+	if out := ahto("list"); !strings.Contains(out, "ship the release") || !strings.Contains(out, "stray") || strings.Contains(out, "build") {
+		t.Errorf("list of the roots:\n%s", out)
+	}
+	if out := ahto("list", project, "--state", "ready", "-o", "csv"); strings.TrimSpace(out) != "ID,STATE,HOURS,DUE,TITLE\n"+docs+",ready,4,2026-12-02,write the docs" {
+		t.Errorf("list of the ready children:\n%s", out)
+	}
+	if out := ahto("tree", project); !strings.Contains(out, "0/2") || !strings.Contains(out, "  build") {
+		t.Errorf("tree:\n%s", out)
+	}
+
+	// update sets only the flags given; move makes the stray a child of the project.
+	ahto("update", stray, "--title", "tidy up", "--due", "2026-12-01")
+	ahto("move", stray, "--parent", project, "--before", build)
+	if out := ahto("list", project, "-o", "csv"); !strings.Contains(out, stray+",backlog,2,2026-12-01,tidy up\n"+build) {
+		t.Errorf("after update and move:\n%s", out)
+	}
+	if out := ahto("rollup", project, "-o", "csv"); strings.TrimSpace(out) != "TOTAL,DONE,DROPPED,HOURS,LATEST_DUE\n3,0,0,12,2026-12-02" {
+		t.Errorf("rollup:\n%s", out)
+	}
+
+	// The build must come before the docs it blocks; the docs end after their due day.
+	plan := ahto("plan", project, "--start", "2026-12-01", "--hours-per-day", "4", "-o", "csv")
+	want := "DAY,HOURS,TASK,DUE,NOTE,ID\n" +
+		"2026-12-01,2,tidy up,2026-12-01,ends," + stray + "\n" +
+		"2026-12-01,2,build,-,-," + build + "\n" +
+		"2026-12-02,4,build,-,ends," + build + "\n" +
+		"2026-12-03,4,write the docs,2026-12-02,ends," + docs + "\n" +
+		"-,4,write the docs,2026-12-02,\"after_due, ends 2026-12-03\"," + docs
+	if strings.TrimSpace(plan) != want {
+		t.Errorf("plan\n got %s\nwant %s", plan, want)
+	}
+	if out := ahto("chain", project, "-o", "csv"); !strings.Contains(out, "6,-,build,"+build+"\n4,2026-12-02,write the docs,"+docs) {
+		t.Errorf("chain:\n%s", out)
+	}
+	if out := ahto("late", "--start", "2026-12-01", "--hours-per-day", "4"); !strings.Contains(out, "after_due") || !strings.Contains(out, docs) {
+		t.Errorf("late:\n%s", out)
+	}
+	var days []map[string]any
+	if err := json.Unmarshal([]byte(ahto("plan", project, "--start", "2026-12-01", "-o", "json")), &struct {
+		Days *[]map[string]any `json:"days"`
+	}{&days}); err != nil || len(days) != 2 {
+		t.Errorf("plan json at 8 a day: %v %v", days, err)
+	}
+
+	// The docs wait for the build: ready lists nothing until the build is done.
+	if out := ahto("ready", project, "-o", "csv"); strings.Contains(out, docs) {
+		t.Errorf("docs ready before the build:\n%s", out)
+	}
+	ahto("state", build, "done", "--evidence", "it builds")
+	if out := ahto("ready", project, "-o", "csv"); !strings.Contains(out, docs) {
+		t.Errorf("docs not ready after the build:\n%s", out)
+	}
+
+	// Export to a file and import into another node's store; a second import adds nothing.
+	file := filepath.Join(dir, "tasks.json")
+	ahto("export", file)
+	other := taskCLI(t, "tasks:\n  path: "+filepath.Join(dir, "b.duckdb")+"\n")
+	if out := other("import", file, "-o", "csv"); !strings.HasPrefix(out, "ADDED,SKIPPED,TASKS\n") || strings.Contains(out, "\n0,") {
+		t.Errorf("import:\n%s", out)
+	}
+	if out := other("import", file, "-o", "csv"); !strings.Contains(out, "\n0,") {
+		t.Errorf("second import:\n%s", out)
+	}
+	if out := other("get", docs); !strings.Contains(out, "write the docs") {
+		t.Errorf("the imported task:\n%s", out)
+	}
+
+	bad := filepath.Join(dir, "bad.json")
+	if err := os.WriteFile(bad, []byte(`{"format":"other"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"task", "get", "missing"}, "missing"},
+		{[]string{"task", "get"}, "name the task"},
+		{[]string{"task", "state", docs, "done"}, "evidence"},
+		{[]string{"task", "state", docs, "finished"}, "not one of"},
+		{[]string{"task", "update", docs}, "name a field"},
+		{[]string{"task", "plan", "--hours-per-day", "25"}, "hours_per_day"},
+		{[]string{"task", "import", bad}, "format"},
+		{[]string{"task", "link", docs, build, "--kind", "blocks"}, "not one of"},
+	} {
+		_, err := runCLI(t, conf, c.args...)
+		if err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), "rpc error") {
+			t.Errorf("%v: %v, want an error naming %q", c.args, err, c.want)
+		}
+	}
+}
+
+// While another process holds the store, ahto task calls the gateway at
+// protocol.listen; --gateway calls one without opening the store; with no gateway
+// the error says both. A store held in this same process does not lock it from a
+// second open, so a path that cannot be opened stands for the held one.
+func TestTaskCommandGateway(t *testing.T) {
+	dir := t.TempDir()
+	st, err := task.Open(t.Context(), task.Settings{Path: filepath.Join(dir, "tasks.duckdb")}, task.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	local, err := task.NewServer(st, nil).Local()
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := protocol.New(t.Context(), protocol.Settings{}, protocol.Options{Version: "test", Logger: zerolog.Nop(), Local: []protocol.Local{local}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(g.Close)
+	lis, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	served := make(chan struct{})
+	go func() { _ = protocol.ServeListener(ctx, g, lis); close(served) }()
+
+	held := filepath.Join(dir, "file")
+	if err := os.WriteFile(held, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	conf := "tasks:\n  path: " + filepath.Join(held, "tasks.duckdb") + "\nprotocol:\n  listen: " + lis.Addr().String() + "\n"
+	ahto := taskCLI(t, conf)
+	id := idOf(t, ahto("add", "through the gateway", "--hours", "3", "-o", "json"))
+	if out := ahto("--gateway", lis.Addr().String(), "list", "-o", "csv"); !strings.Contains(out, id+",backlog,3,-,through the gateway") {
+		t.Errorf("list through --gateway:\n%s", out)
+	}
+	if _, err := st.GetTask(t.Context(), &taskv1.GetTaskRequest{Id: id}); err != nil {
+		t.Errorf("the gateway's store lacks the task: %v", err)
+	}
+	if _, err := runCLI(t, conf, "task", "get", "missing"); err == nil || strings.Contains(err.Error(), "rpc error") || !strings.Contains(err.Error(), "missing") {
+		t.Errorf("a gateway error: %v", err)
+	}
+
+	cancel()
+	<-served
+	_, err = runCLI(t, conf, "task", "list")
+	if err == nil || !strings.Contains(err.Error(), "task store") || !strings.Contains(err.Error(), "did not answer") {
+		t.Errorf("with the store held and no gateway: %v", err)
+	}
+}
+
+func TestGatewayAddr(t *testing.T) {
+	for listen, want := range map[string]string{
+		"127.0.0.1:8080": "127.0.0.1:8080", "0.0.0.0:8080": "127.0.0.1:8080", ":8080": "127.0.0.1:8080",
+		"[::]:8080": "127.0.0.1:8080", "[::1]:9": "[::1]:9", "localhost:9": "localhost:9",
+	} {
+		if got := gatewayAddr(listen); got != want {
+			t.Errorf("gatewayAddr(%q) = %q, want %q", listen, got, want)
+		}
+	}
+}

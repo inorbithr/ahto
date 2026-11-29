@@ -2681,6 +2681,667 @@ func (x *ListNextResponse) GetNextPageToken() string {
 	return ""
 }
 
+type PlanTasksRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The task to plan: it and its open subtree. Empty is every open task.
+	RootId string `protobuf:"bytes,1,opt,name=root_id,json=rootId,proto3" json:"root_id,omitempty"`
+	// The hours of work a day holds, above 0 and at most 24; 0 means 8.
+	HoursPerDay float64 `protobuf:"fixed64,2,opt,name=hours_per_day,json=hoursPerDay,proto3" json:"hours_per_day,omitempty"`
+	// The first day of the plan, as 2026-12-01. Empty is today (UTC).
+	StartOn string `protobuf:"bytes,3,opt,name=start_on,json=startOn,proto3" json:"start_on,omitempty"`
+	// At most this many days, 0 to 1000; 0 means 100 (ADR 0004).
+	PageSize int32 `protobuf:"varint,4,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	// The next_page_token of the previous page. Empty for the first page.
+	PageToken     string `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PlanTasksRequest) Reset() {
+	*x = PlanTasksRequest{}
+	mi := &file_ahto_task_v1_task_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlanTasksRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlanTasksRequest) ProtoMessage() {}
+
+func (x *PlanTasksRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_task_v1_task_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlanTasksRequest.ProtoReflect.Descriptor instead.
+func (*PlanTasksRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *PlanTasksRequest) GetRootId() string {
+	if x != nil {
+		return x.RootId
+	}
+	return ""
+}
+
+func (x *PlanTasksRequest) GetHoursPerDay() float64 {
+	if x != nil {
+		return x.HoursPerDay
+	}
+	return 0
+}
+
+func (x *PlanTasksRequest) GetStartOn() string {
+	if x != nil {
+		return x.StartOn
+	}
+	return ""
+}
+
+func (x *PlanTasksRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *PlanTasksRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+type PlanTasksResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The days with work planned, in order.
+	Days []*PlanDay `protobuf:"bytes,1,rep,name=days,proto3" json:"days,omitempty"`
+	// What cannot fit, soonest due first. On the first page only.
+	Misses []*Miss `protobuf:"bytes,2,rep,name=misses,proto3" json:"misses,omitempty"`
+	// How many tasks are planned.
+	Planned int32 `protobuf:"varint,3,opt,name=planned,proto3" json:"planned,omitempty"`
+	// How many of planned have no hours, and so take none.
+	Unestimated int32 `protobuf:"varint,4,opt,name=unestimated,proto3" json:"unestimated,omitempty"`
+	// The last day with work planned. Empty when nothing is.
+	EndsOn string `protobuf:"bytes,5,opt,name=ends_on,json=endsOn,proto3" json:"ends_on,omitempty"`
+	// Pass it as page_token for the next page. Empty on the last page.
+	NextPageToken string `protobuf:"bytes,6,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PlanTasksResponse) Reset() {
+	*x = PlanTasksResponse{}
+	mi := &file_ahto_task_v1_task_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlanTasksResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlanTasksResponse) ProtoMessage() {}
+
+func (x *PlanTasksResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_task_v1_task_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlanTasksResponse.ProtoReflect.Descriptor instead.
+func (*PlanTasksResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *PlanTasksResponse) GetDays() []*PlanDay {
+	if x != nil {
+		return x.Days
+	}
+	return nil
+}
+
+func (x *PlanTasksResponse) GetMisses() []*Miss {
+	if x != nil {
+		return x.Misses
+	}
+	return nil
+}
+
+func (x *PlanTasksResponse) GetPlanned() int32 {
+	if x != nil {
+		return x.Planned
+	}
+	return 0
+}
+
+func (x *PlanTasksResponse) GetUnestimated() int32 {
+	if x != nil {
+		return x.Unestimated
+	}
+	return 0
+}
+
+func (x *PlanTasksResponse) GetEndsOn() string {
+	if x != nil {
+		return x.EndsOn
+	}
+	return ""
+}
+
+func (x *PlanTasksResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
+// PlanDay is one day of a plan.
+type PlanDay struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The day, as 2026-12-01.
+	Day string `protobuf:"bytes,1,opt,name=day,proto3" json:"day,omitempty"`
+	// The hours planned on it.
+	Hours float64 `protobuf:"fixed64,2,opt,name=hours,proto3" json:"hours,omitempty"`
+	// The work of the day, in the order it is done.
+	Items         []*PlanItem `protobuf:"bytes,3,rep,name=items,proto3" json:"items,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PlanDay) Reset() {
+	*x = PlanDay{}
+	mi := &file_ahto_task_v1_task_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlanDay) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlanDay) ProtoMessage() {}
+
+func (x *PlanDay) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_task_v1_task_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlanDay.ProtoReflect.Descriptor instead.
+func (*PlanDay) Descriptor() ([]byte, []int) {
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *PlanDay) GetDay() string {
+	if x != nil {
+		return x.Day
+	}
+	return ""
+}
+
+func (x *PlanDay) GetHours() float64 {
+	if x != nil {
+		return x.Hours
+	}
+	return 0
+}
+
+func (x *PlanDay) GetItems() []*PlanItem {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+// PlanItem is a task's share of one day. A task longer than what is left of a day goes
+// on into the days after it.
+type PlanItem struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	TaskId string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	Title  string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	// The hours of the task planned on this day.
+	Hours float64 `protobuf:"fixed64,3,opt,name=hours,proto3" json:"hours,omitempty"`
+	// Whether the task ends on this day.
+	Ends bool `protobuf:"varint,4,opt,name=ends,proto3" json:"ends,omitempty"`
+	// The task's due day. Empty is none.
+	DueOn         string `protobuf:"bytes,5,opt,name=due_on,json=dueOn,proto3" json:"due_on,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PlanItem) Reset() {
+	*x = PlanItem{}
+	mi := &file_ahto_task_v1_task_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlanItem) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlanItem) ProtoMessage() {}
+
+func (x *PlanItem) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_task_v1_task_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlanItem.ProtoReflect.Descriptor instead.
+func (*PlanItem) Descriptor() ([]byte, []int) {
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *PlanItem) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+func (x *PlanItem) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *PlanItem) GetHours() float64 {
+	if x != nil {
+		return x.Hours
+	}
+	return 0
+}
+
+func (x *PlanItem) GetEnds() bool {
+	if x != nil {
+		return x.Ends
+	}
+	return false
+}
+
+func (x *PlanItem) GetDueOn() string {
+	if x != nil {
+		return x.DueOn
+	}
+	return ""
+}
+
+// Miss is a task that is late or cannot fit.
+type Miss struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Task  *Task                  `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
+	// overdue (its due day is before the plan starts), after_due (the plan ends it after
+	// its due day), dependency_cycle (its dependencies loop, so it cannot be ordered) or
+	// beyond_horizon (it would end more than 3660 days after the plan starts).
+	Reason string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	// The day the plan ends it. Empty when it is not planned.
+	EndsOn string `protobuf:"bytes,3,opt,name=ends_on,json=endsOn,proto3" json:"ends_on,omitempty"`
+	// For dependency_cycle: the tasks it waits on that cannot be ordered either.
+	TaskIds       []string `protobuf:"bytes,4,rep,name=task_ids,json=taskIds,proto3" json:"task_ids,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Miss) Reset() {
+	*x = Miss{}
+	mi := &file_ahto_task_v1_task_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Miss) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Miss) ProtoMessage() {}
+
+func (x *Miss) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_task_v1_task_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Miss.ProtoReflect.Descriptor instead.
+func (*Miss) Descriptor() ([]byte, []int) {
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *Miss) GetTask() *Task {
+	if x != nil {
+		return x.Task
+	}
+	return nil
+}
+
+func (x *Miss) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *Miss) GetEndsOn() string {
+	if x != nil {
+		return x.EndsOn
+	}
+	return ""
+}
+
+func (x *Miss) GetTaskIds() []string {
+	if x != nil {
+		return x.TaskIds
+	}
+	return nil
+}
+
+type GetChainRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The task whose chain to find: it and its open subtree. Empty is every open task.
+	RootId string `protobuf:"bytes,1,opt,name=root_id,json=rootId,proto3" json:"root_id,omitempty"`
+	// At most this many, 0 to 1000; 0 means 100 (ADR 0004).
+	PageSize int32 `protobuf:"varint,2,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	// The next_page_token of the previous page. Empty for the first page.
+	PageToken     string `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetChainRequest) Reset() {
+	*x = GetChainRequest{}
+	mi := &file_ahto_task_v1_task_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetChainRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetChainRequest) ProtoMessage() {}
+
+func (x *GetChainRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_task_v1_task_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetChainRequest.ProtoReflect.Descriptor instead.
+func (*GetChainRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *GetChainRequest) GetRootId() string {
+	if x != nil {
+		return x.RootId
+	}
+	return ""
+}
+
+func (x *GetChainRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *GetChainRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+type GetChainResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The chain, the task to start first first.
+	Tasks []*Task `protobuf:"bytes,1,rep,name=tasks,proto3" json:"tasks,omitempty"`
+	// The hours of the whole chain, summed.
+	Hours float64 `protobuf:"fixed64,2,opt,name=hours,proto3" json:"hours,omitempty"`
+	// Tasks left out because their dependencies loop.
+	CycleIds []string `protobuf:"bytes,3,rep,name=cycle_ids,json=cycleIds,proto3" json:"cycle_ids,omitempty"`
+	// Pass it as page_token for the next page. Empty on the last page.
+	NextPageToken string `protobuf:"bytes,4,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetChainResponse) Reset() {
+	*x = GetChainResponse{}
+	mi := &file_ahto_task_v1_task_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetChainResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetChainResponse) ProtoMessage() {}
+
+func (x *GetChainResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_task_v1_task_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetChainResponse.ProtoReflect.Descriptor instead.
+func (*GetChainResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *GetChainResponse) GetTasks() []*Task {
+	if x != nil {
+		return x.Tasks
+	}
+	return nil
+}
+
+func (x *GetChainResponse) GetHours() float64 {
+	if x != nil {
+		return x.Hours
+	}
+	return 0
+}
+
+func (x *GetChainResponse) GetCycleIds() []string {
+	if x != nil {
+		return x.CycleIds
+	}
+	return nil
+}
+
+func (x *GetChainResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
+type ListLateRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Only root_id and its subtree. Empty is every open task.
+	RootId string `protobuf:"bytes,1,opt,name=root_id,json=rootId,proto3" json:"root_id,omitempty"`
+	// As in PlanTasks: the hours a day holds; 0 means 8.
+	HoursPerDay float64 `protobuf:"fixed64,2,opt,name=hours_per_day,json=hoursPerDay,proto3" json:"hours_per_day,omitempty"`
+	// As in PlanTasks: the day the plan starts, which is also the day a due day before it
+	// is overdue. Empty is today (UTC).
+	StartOn string `protobuf:"bytes,3,opt,name=start_on,json=startOn,proto3" json:"start_on,omitempty"`
+	// At most this many, 0 to 1000; 0 means 100 (ADR 0004).
+	PageSize int32 `protobuf:"varint,4,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	// The next_page_token of the previous page. Empty for the first page.
+	PageToken     string `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListLateRequest) Reset() {
+	*x = ListLateRequest{}
+	mi := &file_ahto_task_v1_task_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListLateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListLateRequest) ProtoMessage() {}
+
+func (x *ListLateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_task_v1_task_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListLateRequest.ProtoReflect.Descriptor instead.
+func (*ListLateRequest) Descriptor() ([]byte, []int) {
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{40}
+}
+
+func (x *ListLateRequest) GetRootId() string {
+	if x != nil {
+		return x.RootId
+	}
+	return ""
+}
+
+func (x *ListLateRequest) GetHoursPerDay() float64 {
+	if x != nil {
+		return x.HoursPerDay
+	}
+	return 0
+}
+
+func (x *ListLateRequest) GetStartOn() string {
+	if x != nil {
+		return x.StartOn
+	}
+	return ""
+}
+
+func (x *ListLateRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListLateRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+type ListLateResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Each with the reason overdue or after_due, soonest due first.
+	Tasks []*Miss `protobuf:"bytes,1,rep,name=tasks,proto3" json:"tasks,omitempty"`
+	// Pass it as page_token for the next page. Empty on the last page.
+	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListLateResponse) Reset() {
+	*x = ListLateResponse{}
+	mi := &file_ahto_task_v1_task_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListLateResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListLateResponse) ProtoMessage() {}
+
+func (x *ListLateResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_ahto_task_v1_task_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListLateResponse.ProtoReflect.Descriptor instead.
+func (*ListLateResponse) Descriptor() ([]byte, []int) {
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{41}
+}
+
+func (x *ListLateResponse) GetTasks() []*Miss {
+	if x != nil {
+		return x.Tasks
+	}
+	return nil
+}
+
+func (x *ListLateResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
 type WatchTasksRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Only ops of this task and its subtree, as it is when each op is written.
@@ -2693,7 +3354,7 @@ type WatchTasksRequest struct {
 
 func (x *WatchTasksRequest) Reset() {
 	*x = WatchTasksRequest{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[33]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2705,7 +3366,7 @@ func (x *WatchTasksRequest) String() string {
 func (*WatchTasksRequest) ProtoMessage() {}
 
 func (x *WatchTasksRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[33]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2718,7 +3379,7 @@ func (x *WatchTasksRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchTasksRequest.ProtoReflect.Descriptor instead.
 func (*WatchTasksRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{33}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *WatchTasksRequest) GetTaskId() string {
@@ -2744,7 +3405,7 @@ type WatchTasksResponse struct {
 
 func (x *WatchTasksResponse) Reset() {
 	*x = WatchTasksResponse{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[34]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2756,7 +3417,7 @@ func (x *WatchTasksResponse) String() string {
 func (*WatchTasksResponse) ProtoMessage() {}
 
 func (x *WatchTasksResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[34]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2769,7 +3430,7 @@ func (x *WatchTasksResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchTasksResponse.ProtoReflect.Descriptor instead.
 func (*WatchTasksResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{34}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *WatchTasksResponse) GetOp() *Op {
@@ -2787,7 +3448,7 @@ type ExportRequest struct {
 
 func (x *ExportRequest) Reset() {
 	*x = ExportRequest{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[35]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2799,7 +3460,7 @@ func (x *ExportRequest) String() string {
 func (*ExportRequest) ProtoMessage() {}
 
 func (x *ExportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[35]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2812,7 +3473,7 @@ func (x *ExportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportRequest.ProtoReflect.Descriptor instead.
 func (*ExportRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{35}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{44}
 }
 
 type ExportResponse struct {
@@ -2824,7 +3485,7 @@ type ExportResponse struct {
 
 func (x *ExportResponse) Reset() {
 	*x = ExportResponse{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[36]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2836,7 +3497,7 @@ func (x *ExportResponse) String() string {
 func (*ExportResponse) ProtoMessage() {}
 
 func (x *ExportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[36]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2849,7 +3510,7 @@ func (x *ExportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportResponse.ProtoReflect.Descriptor instead.
 func (*ExportResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{36}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *ExportResponse) GetExport() *TaskExport {
@@ -2876,7 +3537,7 @@ type TaskExport struct {
 
 func (x *TaskExport) Reset() {
 	*x = TaskExport{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[37]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2888,7 +3549,7 @@ func (x *TaskExport) String() string {
 func (*TaskExport) ProtoMessage() {}
 
 func (x *TaskExport) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[37]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2901,7 +3562,7 @@ func (x *TaskExport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskExport.ProtoReflect.Descriptor instead.
 func (*TaskExport) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{37}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *TaskExport) GetFormat() string {
@@ -2942,7 +3603,7 @@ type ImportRequest struct {
 
 func (x *ImportRequest) Reset() {
 	*x = ImportRequest{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[38]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2954,7 +3615,7 @@ func (x *ImportRequest) String() string {
 func (*ImportRequest) ProtoMessage() {}
 
 func (x *ImportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[38]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2967,7 +3628,7 @@ func (x *ImportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportRequest.ProtoReflect.Descriptor instead.
 func (*ImportRequest) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{38}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *ImportRequest) GetExport() *TaskExport {
@@ -2991,7 +3652,7 @@ type ImportResponse struct {
 
 func (x *ImportResponse) Reset() {
 	*x = ImportResponse{}
-	mi := &file_ahto_task_v1_task_proto_msgTypes[39]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3003,7 +3664,7 @@ func (x *ImportResponse) String() string {
 func (*ImportResponse) ProtoMessage() {}
 
 func (x *ImportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_ahto_task_v1_task_proto_msgTypes[39]
+	mi := &file_ahto_task_v1_task_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3016,7 +3677,7 @@ func (x *ImportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportResponse.ProtoReflect.Descriptor instead.
 func (*ImportResponse) Descriptor() ([]byte, []int) {
-	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{39}
+	return file_ahto_task_v1_task_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *ImportResponse) GetAdded() int32 {
@@ -3232,6 +3893,55 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"page_token\x18\x06 \x01(\tR\tpageToken\"d\n" +
 	"\x10ListNextResponse\x12(\n" +
 	"\x05tasks\x18\x01 \x03(\v2\x12.ahto.task.v1.TaskR\x05tasks\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xa6\x01\n" +
+	"\x10PlanTasksRequest\x12\x17\n" +
+	"\aroot_id\x18\x01 \x01(\tR\x06rootId\x12\"\n" +
+	"\rhours_per_day\x18\x02 \x01(\x01R\vhoursPerDay\x12\x19\n" +
+	"\bstart_on\x18\x03 \x01(\tR\astartOn\x12\x1b\n" +
+	"\tpage_size\x18\x04 \x01(\x05R\bpageSize\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\x05 \x01(\tR\tpageToken\"\xe7\x01\n" +
+	"\x11PlanTasksResponse\x12)\n" +
+	"\x04days\x18\x01 \x03(\v2\x15.ahto.task.v1.PlanDayR\x04days\x12*\n" +
+	"\x06misses\x18\x02 \x03(\v2\x12.ahto.task.v1.MissR\x06misses\x12\x18\n" +
+	"\aplanned\x18\x03 \x01(\x05R\aplanned\x12 \n" +
+	"\vunestimated\x18\x04 \x01(\x05R\vunestimated\x12\x17\n" +
+	"\aends_on\x18\x05 \x01(\tR\x06endsOn\x12&\n" +
+	"\x0fnext_page_token\x18\x06 \x01(\tR\rnextPageToken\"_\n" +
+	"\aPlanDay\x12\x10\n" +
+	"\x03day\x18\x01 \x01(\tR\x03day\x12\x14\n" +
+	"\x05hours\x18\x02 \x01(\x01R\x05hours\x12,\n" +
+	"\x05items\x18\x03 \x03(\v2\x16.ahto.task.v1.PlanItemR\x05items\"z\n" +
+	"\bPlanItem\x12\x17\n" +
+	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
+	"\x05hours\x18\x03 \x01(\x01R\x05hours\x12\x12\n" +
+	"\x04ends\x18\x04 \x01(\bR\x04ends\x12\x15\n" +
+	"\x06due_on\x18\x05 \x01(\tR\x05dueOn\"z\n" +
+	"\x04Miss\x12&\n" +
+	"\x04task\x18\x01 \x01(\v2\x12.ahto.task.v1.TaskR\x04task\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\x12\x17\n" +
+	"\aends_on\x18\x03 \x01(\tR\x06endsOn\x12\x19\n" +
+	"\btask_ids\x18\x04 \x03(\tR\ataskIds\"f\n" +
+	"\x0fGetChainRequest\x12\x17\n" +
+	"\aroot_id\x18\x01 \x01(\tR\x06rootId\x12\x1b\n" +
+	"\tpage_size\x18\x02 \x01(\x05R\bpageSize\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\x03 \x01(\tR\tpageToken\"\x97\x01\n" +
+	"\x10GetChainResponse\x12(\n" +
+	"\x05tasks\x18\x01 \x03(\v2\x12.ahto.task.v1.TaskR\x05tasks\x12\x14\n" +
+	"\x05hours\x18\x02 \x01(\x01R\x05hours\x12\x1b\n" +
+	"\tcycle_ids\x18\x03 \x03(\tR\bcycleIds\x12&\n" +
+	"\x0fnext_page_token\x18\x04 \x01(\tR\rnextPageToken\"\xa5\x01\n" +
+	"\x0fListLateRequest\x12\x17\n" +
+	"\aroot_id\x18\x01 \x01(\tR\x06rootId\x12\"\n" +
+	"\rhours_per_day\x18\x02 \x01(\x01R\vhoursPerDay\x12\x19\n" +
+	"\bstart_on\x18\x03 \x01(\tR\astartOn\x12\x1b\n" +
+	"\tpage_size\x18\x04 \x01(\x05R\bpageSize\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\x05 \x01(\tR\tpageToken\"d\n" +
+	"\x10ListLateResponse\x12(\n" +
+	"\x05tasks\x18\x01 \x03(\v2\x12.ahto.task.v1.MissR\x05tasks\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"I\n" +
 	"\x11WatchTasksRequest\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12\x1b\n" +
@@ -3277,7 +3987,7 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\fOP_KIND_LINK\x10\x05\x12\x12\n" +
 	"\x0eOP_KIND_UNLINK\x10\x06\x12\x13\n" +
 	"\x0fOP_KIND_COMMENT\x10\a\x12\x12\n" +
-	"\x0eOP_KIND_DELETE\x10\b2\xdf\r\n" +
+	"\x0eOP_KIND_DELETE\x10\b2\x95\x10\n" +
 	"\vTaskService\x12b\n" +
 	"\tListTasks\x12\x1e.ahto.task.v1.ListTasksRequest\x1a\x1f.ahto.task.v1.ListTasksResponse\"\x14\x82\xd3\xe4\x93\x02\v\x12\t/v1/tasks\x90\x02\x01\x12a\n" +
 	"\aGetTask\x12\x1c.ahto.task.v1.GetTaskRequest\x1a\x1d.ahto.task.v1.GetTaskResponse\"\x19\x82\xd3\xe4\x93\x02\x10\x12\x0e/v1/tasks/{id}\x90\x02\x01\x12a\n" +
@@ -3295,7 +4005,10 @@ const file_ahto_task_v1_task_proto_rawDesc = "" +
 	"\n" +
 	"RemoveTask\x12\x1f.ahto.task.v1.RemoveTaskRequest\x1a .ahto.task.v1.RemoveTaskResponse\"\x1c\xc2\xf3\x18\x02\x10\x01\x82\xd3\xe4\x93\x02\x10*\x0e/v1/tasks/{id}\x12p\n" +
 	"\vListHistory\x12 .ahto.task.v1.ListHistoryRequest\x1a!.ahto.task.v1.ListHistoryResponse\"\x1c\x82\xd3\xe4\x93\x02\x13\x12\x11/v1/tasks/history\x90\x02\x01\x12d\n" +
-	"\bListNext\x12\x1d.ahto.task.v1.ListNextRequest\x1a\x1e.ahto.task.v1.ListNextResponse\"\x19\x82\xd3\xe4\x93\x02\x10\x12\x0e/v1/tasks/next\x90\x02\x01\x12m\n" +
+	"\bListNext\x12\x1d.ahto.task.v1.ListNextRequest\x1a\x1e.ahto.task.v1.ListNextResponse\"\x19\x82\xd3\xe4\x93\x02\x10\x12\x0e/v1/tasks/next\x90\x02\x01\x12g\n" +
+	"\tPlanTasks\x12\x1e.ahto.task.v1.PlanTasksRequest\x1a\x1f.ahto.task.v1.PlanTasksResponse\"\x19\x82\xd3\xe4\x93\x02\x10\x12\x0e/v1/tasks/plan\x90\x02\x01\x12e\n" +
+	"\bGetChain\x12\x1d.ahto.task.v1.GetChainRequest\x1a\x1e.ahto.task.v1.GetChainResponse\"\x1a\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/tasks/chain\x90\x02\x01\x12d\n" +
+	"\bListLate\x12\x1d.ahto.task.v1.ListLateRequest\x1a\x1e.ahto.task.v1.ListLateResponse\"\x19\x82\xd3\xe4\x93\x02\x10\x12\x0e/v1/tasks/late\x90\x02\x01\x12m\n" +
 	"\n" +
 	"WatchTasks\x12\x1f.ahto.task.v1.WatchTasksRequest\x1a .ahto.task.v1.WatchTasksResponse\"\x1a\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/tasks/watch\x90\x02\x010\x01\x12`\n" +
 	"\x06Export\x12\x1b.ahto.task.v1.ExportRequest\x1a\x1c.ahto.task.v1.ExportResponse\"\x1b\x82\xd3\xe4\x93\x02\x12\x12\x10/v1/tasks/export\x90\x02\x01\x12h\n" +
@@ -3314,7 +4027,7 @@ func file_ahto_task_v1_task_proto_rawDescGZIP() []byte {
 }
 
 var file_ahto_task_v1_task_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_ahto_task_v1_task_proto_msgTypes = make([]protoimpl.MessageInfo, 40)
+var file_ahto_task_v1_task_proto_msgTypes = make([]protoimpl.MessageInfo, 49)
 var file_ahto_task_v1_task_proto_goTypes = []any{
 	(State)(0),                    // 0: ahto.task.v1.State
 	(LinkKind)(0),                 // 1: ahto.task.v1.LinkKind
@@ -3352,24 +4065,33 @@ var file_ahto_task_v1_task_proto_goTypes = []any{
 	(*ListHistoryResponse)(nil),   // 33: ahto.task.v1.ListHistoryResponse
 	(*ListNextRequest)(nil),       // 34: ahto.task.v1.ListNextRequest
 	(*ListNextResponse)(nil),      // 35: ahto.task.v1.ListNextResponse
-	(*WatchTasksRequest)(nil),     // 36: ahto.task.v1.WatchTasksRequest
-	(*WatchTasksResponse)(nil),    // 37: ahto.task.v1.WatchTasksResponse
-	(*ExportRequest)(nil),         // 38: ahto.task.v1.ExportRequest
-	(*ExportResponse)(nil),        // 39: ahto.task.v1.ExportResponse
-	(*TaskExport)(nil),            // 40: ahto.task.v1.TaskExport
-	(*ImportRequest)(nil),         // 41: ahto.task.v1.ImportRequest
-	(*ImportResponse)(nil),        // 42: ahto.task.v1.ImportResponse
-	(*timestamppb.Timestamp)(nil), // 43: google.protobuf.Timestamp
-	(*fieldmaskpb.FieldMask)(nil), // 44: google.protobuf.FieldMask
+	(*PlanTasksRequest)(nil),      // 36: ahto.task.v1.PlanTasksRequest
+	(*PlanTasksResponse)(nil),     // 37: ahto.task.v1.PlanTasksResponse
+	(*PlanDay)(nil),               // 38: ahto.task.v1.PlanDay
+	(*PlanItem)(nil),              // 39: ahto.task.v1.PlanItem
+	(*Miss)(nil),                  // 40: ahto.task.v1.Miss
+	(*GetChainRequest)(nil),       // 41: ahto.task.v1.GetChainRequest
+	(*GetChainResponse)(nil),      // 42: ahto.task.v1.GetChainResponse
+	(*ListLateRequest)(nil),       // 43: ahto.task.v1.ListLateRequest
+	(*ListLateResponse)(nil),      // 44: ahto.task.v1.ListLateResponse
+	(*WatchTasksRequest)(nil),     // 45: ahto.task.v1.WatchTasksRequest
+	(*WatchTasksResponse)(nil),    // 46: ahto.task.v1.WatchTasksResponse
+	(*ExportRequest)(nil),         // 47: ahto.task.v1.ExportRequest
+	(*ExportResponse)(nil),        // 48: ahto.task.v1.ExportResponse
+	(*TaskExport)(nil),            // 49: ahto.task.v1.TaskExport
+	(*ImportRequest)(nil),         // 50: ahto.task.v1.ImportRequest
+	(*ImportResponse)(nil),        // 51: ahto.task.v1.ImportResponse
+	(*timestamppb.Timestamp)(nil), // 52: google.protobuf.Timestamp
+	(*fieldmaskpb.FieldMask)(nil), // 53: google.protobuf.FieldMask
 }
 var file_ahto_task_v1_task_proto_depIdxs = []int32{
 	0,  // 0: ahto.task.v1.Task.state:type_name -> ahto.task.v1.State
-	43, // 1: ahto.task.v1.Task.created_at:type_name -> google.protobuf.Timestamp
-	43, // 2: ahto.task.v1.Task.updated_at:type_name -> google.protobuf.Timestamp
+	52, // 1: ahto.task.v1.Task.created_at:type_name -> google.protobuf.Timestamp
+	52, // 2: ahto.task.v1.Task.updated_at:type_name -> google.protobuf.Timestamp
 	1,  // 3: ahto.task.v1.Link.kind:type_name -> ahto.task.v1.LinkKind
 	0,  // 4: ahto.task.v1.Link.state:type_name -> ahto.task.v1.State
 	2,  // 5: ahto.task.v1.Op.kind:type_name -> ahto.task.v1.OpKind
-	43, // 6: ahto.task.v1.Op.at:type_name -> google.protobuf.Timestamp
+	52, // 6: ahto.task.v1.Op.at:type_name -> google.protobuf.Timestamp
 	3,  // 7: ahto.task.v1.Conflict.current:type_name -> ahto.task.v1.Task
 	0,  // 8: ahto.task.v1.ListTasksRequest.states:type_name -> ahto.task.v1.State
 	3,  // 9: ahto.task.v1.ListTasksResponse.tasks:type_name -> ahto.task.v1.Task
@@ -3383,7 +4105,7 @@ var file_ahto_task_v1_task_proto_depIdxs = []int32{
 	0,  // 17: ahto.task.v1.AddTaskRequest.state:type_name -> ahto.task.v1.State
 	3,  // 18: ahto.task.v1.AddTaskResponse.task:type_name -> ahto.task.v1.Task
 	3,  // 19: ahto.task.v1.UpdateTaskRequest.task:type_name -> ahto.task.v1.Task
-	44, // 20: ahto.task.v1.UpdateTaskRequest.update_mask:type_name -> google.protobuf.FieldMask
+	53, // 20: ahto.task.v1.UpdateTaskRequest.update_mask:type_name -> google.protobuf.FieldMask
 	3,  // 21: ahto.task.v1.UpdateTaskResponse.task:type_name -> ahto.task.v1.Task
 	3,  // 22: ahto.task.v1.MoveTaskResponse.task:type_name -> ahto.task.v1.Task
 	0,  // 23: ahto.task.v1.SetStateRequest.state:type_name -> ahto.task.v1.State
@@ -3395,48 +4117,60 @@ var file_ahto_task_v1_task_proto_depIdxs = []int32{
 	2,  // 29: ahto.task.v1.ListHistoryRequest.kinds:type_name -> ahto.task.v1.OpKind
 	6,  // 30: ahto.task.v1.ListHistoryResponse.ops:type_name -> ahto.task.v1.Op
 	3,  // 31: ahto.task.v1.ListNextResponse.tasks:type_name -> ahto.task.v1.Task
-	6,  // 32: ahto.task.v1.WatchTasksResponse.op:type_name -> ahto.task.v1.Op
-	40, // 33: ahto.task.v1.ExportResponse.export:type_name -> ahto.task.v1.TaskExport
-	43, // 34: ahto.task.v1.TaskExport.exported_at:type_name -> google.protobuf.Timestamp
-	6,  // 35: ahto.task.v1.TaskExport.ops:type_name -> ahto.task.v1.Op
-	40, // 36: ahto.task.v1.ImportRequest.export:type_name -> ahto.task.v1.TaskExport
-	9,  // 37: ahto.task.v1.TaskService.ListTasks:input_type -> ahto.task.v1.ListTasksRequest
-	11, // 38: ahto.task.v1.TaskService.GetTask:input_type -> ahto.task.v1.GetTaskRequest
-	13, // 39: ahto.task.v1.TaskService.GetTree:input_type -> ahto.task.v1.GetTreeRequest
-	16, // 40: ahto.task.v1.TaskService.AddTask:input_type -> ahto.task.v1.AddTaskRequest
-	18, // 41: ahto.task.v1.TaskService.UpdateTask:input_type -> ahto.task.v1.UpdateTaskRequest
-	20, // 42: ahto.task.v1.TaskService.MoveTask:input_type -> ahto.task.v1.MoveTaskRequest
-	22, // 43: ahto.task.v1.TaskService.SetState:input_type -> ahto.task.v1.SetStateRequest
-	24, // 44: ahto.task.v1.TaskService.AddLink:input_type -> ahto.task.v1.AddLinkRequest
-	26, // 45: ahto.task.v1.TaskService.RemoveLink:input_type -> ahto.task.v1.RemoveLinkRequest
-	28, // 46: ahto.task.v1.TaskService.AddComment:input_type -> ahto.task.v1.AddCommentRequest
-	30, // 47: ahto.task.v1.TaskService.RemoveTask:input_type -> ahto.task.v1.RemoveTaskRequest
-	32, // 48: ahto.task.v1.TaskService.ListHistory:input_type -> ahto.task.v1.ListHistoryRequest
-	34, // 49: ahto.task.v1.TaskService.ListNext:input_type -> ahto.task.v1.ListNextRequest
-	36, // 50: ahto.task.v1.TaskService.WatchTasks:input_type -> ahto.task.v1.WatchTasksRequest
-	38, // 51: ahto.task.v1.TaskService.Export:input_type -> ahto.task.v1.ExportRequest
-	41, // 52: ahto.task.v1.TaskService.Import:input_type -> ahto.task.v1.ImportRequest
-	10, // 53: ahto.task.v1.TaskService.ListTasks:output_type -> ahto.task.v1.ListTasksResponse
-	12, // 54: ahto.task.v1.TaskService.GetTask:output_type -> ahto.task.v1.GetTaskResponse
-	14, // 55: ahto.task.v1.TaskService.GetTree:output_type -> ahto.task.v1.GetTreeResponse
-	17, // 56: ahto.task.v1.TaskService.AddTask:output_type -> ahto.task.v1.AddTaskResponse
-	19, // 57: ahto.task.v1.TaskService.UpdateTask:output_type -> ahto.task.v1.UpdateTaskResponse
-	21, // 58: ahto.task.v1.TaskService.MoveTask:output_type -> ahto.task.v1.MoveTaskResponse
-	23, // 59: ahto.task.v1.TaskService.SetState:output_type -> ahto.task.v1.SetStateResponse
-	25, // 60: ahto.task.v1.TaskService.AddLink:output_type -> ahto.task.v1.AddLinkResponse
-	27, // 61: ahto.task.v1.TaskService.RemoveLink:output_type -> ahto.task.v1.RemoveLinkResponse
-	29, // 62: ahto.task.v1.TaskService.AddComment:output_type -> ahto.task.v1.AddCommentResponse
-	31, // 63: ahto.task.v1.TaskService.RemoveTask:output_type -> ahto.task.v1.RemoveTaskResponse
-	33, // 64: ahto.task.v1.TaskService.ListHistory:output_type -> ahto.task.v1.ListHistoryResponse
-	35, // 65: ahto.task.v1.TaskService.ListNext:output_type -> ahto.task.v1.ListNextResponse
-	37, // 66: ahto.task.v1.TaskService.WatchTasks:output_type -> ahto.task.v1.WatchTasksResponse
-	39, // 67: ahto.task.v1.TaskService.Export:output_type -> ahto.task.v1.ExportResponse
-	42, // 68: ahto.task.v1.TaskService.Import:output_type -> ahto.task.v1.ImportResponse
-	53, // [53:69] is the sub-list for method output_type
-	37, // [37:53] is the sub-list for method input_type
-	37, // [37:37] is the sub-list for extension type_name
-	37, // [37:37] is the sub-list for extension extendee
-	0,  // [0:37] is the sub-list for field type_name
+	38, // 32: ahto.task.v1.PlanTasksResponse.days:type_name -> ahto.task.v1.PlanDay
+	40, // 33: ahto.task.v1.PlanTasksResponse.misses:type_name -> ahto.task.v1.Miss
+	39, // 34: ahto.task.v1.PlanDay.items:type_name -> ahto.task.v1.PlanItem
+	3,  // 35: ahto.task.v1.Miss.task:type_name -> ahto.task.v1.Task
+	3,  // 36: ahto.task.v1.GetChainResponse.tasks:type_name -> ahto.task.v1.Task
+	40, // 37: ahto.task.v1.ListLateResponse.tasks:type_name -> ahto.task.v1.Miss
+	6,  // 38: ahto.task.v1.WatchTasksResponse.op:type_name -> ahto.task.v1.Op
+	49, // 39: ahto.task.v1.ExportResponse.export:type_name -> ahto.task.v1.TaskExport
+	52, // 40: ahto.task.v1.TaskExport.exported_at:type_name -> google.protobuf.Timestamp
+	6,  // 41: ahto.task.v1.TaskExport.ops:type_name -> ahto.task.v1.Op
+	49, // 42: ahto.task.v1.ImportRequest.export:type_name -> ahto.task.v1.TaskExport
+	9,  // 43: ahto.task.v1.TaskService.ListTasks:input_type -> ahto.task.v1.ListTasksRequest
+	11, // 44: ahto.task.v1.TaskService.GetTask:input_type -> ahto.task.v1.GetTaskRequest
+	13, // 45: ahto.task.v1.TaskService.GetTree:input_type -> ahto.task.v1.GetTreeRequest
+	16, // 46: ahto.task.v1.TaskService.AddTask:input_type -> ahto.task.v1.AddTaskRequest
+	18, // 47: ahto.task.v1.TaskService.UpdateTask:input_type -> ahto.task.v1.UpdateTaskRequest
+	20, // 48: ahto.task.v1.TaskService.MoveTask:input_type -> ahto.task.v1.MoveTaskRequest
+	22, // 49: ahto.task.v1.TaskService.SetState:input_type -> ahto.task.v1.SetStateRequest
+	24, // 50: ahto.task.v1.TaskService.AddLink:input_type -> ahto.task.v1.AddLinkRequest
+	26, // 51: ahto.task.v1.TaskService.RemoveLink:input_type -> ahto.task.v1.RemoveLinkRequest
+	28, // 52: ahto.task.v1.TaskService.AddComment:input_type -> ahto.task.v1.AddCommentRequest
+	30, // 53: ahto.task.v1.TaskService.RemoveTask:input_type -> ahto.task.v1.RemoveTaskRequest
+	32, // 54: ahto.task.v1.TaskService.ListHistory:input_type -> ahto.task.v1.ListHistoryRequest
+	34, // 55: ahto.task.v1.TaskService.ListNext:input_type -> ahto.task.v1.ListNextRequest
+	36, // 56: ahto.task.v1.TaskService.PlanTasks:input_type -> ahto.task.v1.PlanTasksRequest
+	41, // 57: ahto.task.v1.TaskService.GetChain:input_type -> ahto.task.v1.GetChainRequest
+	43, // 58: ahto.task.v1.TaskService.ListLate:input_type -> ahto.task.v1.ListLateRequest
+	45, // 59: ahto.task.v1.TaskService.WatchTasks:input_type -> ahto.task.v1.WatchTasksRequest
+	47, // 60: ahto.task.v1.TaskService.Export:input_type -> ahto.task.v1.ExportRequest
+	50, // 61: ahto.task.v1.TaskService.Import:input_type -> ahto.task.v1.ImportRequest
+	10, // 62: ahto.task.v1.TaskService.ListTasks:output_type -> ahto.task.v1.ListTasksResponse
+	12, // 63: ahto.task.v1.TaskService.GetTask:output_type -> ahto.task.v1.GetTaskResponse
+	14, // 64: ahto.task.v1.TaskService.GetTree:output_type -> ahto.task.v1.GetTreeResponse
+	17, // 65: ahto.task.v1.TaskService.AddTask:output_type -> ahto.task.v1.AddTaskResponse
+	19, // 66: ahto.task.v1.TaskService.UpdateTask:output_type -> ahto.task.v1.UpdateTaskResponse
+	21, // 67: ahto.task.v1.TaskService.MoveTask:output_type -> ahto.task.v1.MoveTaskResponse
+	23, // 68: ahto.task.v1.TaskService.SetState:output_type -> ahto.task.v1.SetStateResponse
+	25, // 69: ahto.task.v1.TaskService.AddLink:output_type -> ahto.task.v1.AddLinkResponse
+	27, // 70: ahto.task.v1.TaskService.RemoveLink:output_type -> ahto.task.v1.RemoveLinkResponse
+	29, // 71: ahto.task.v1.TaskService.AddComment:output_type -> ahto.task.v1.AddCommentResponse
+	31, // 72: ahto.task.v1.TaskService.RemoveTask:output_type -> ahto.task.v1.RemoveTaskResponse
+	33, // 73: ahto.task.v1.TaskService.ListHistory:output_type -> ahto.task.v1.ListHistoryResponse
+	35, // 74: ahto.task.v1.TaskService.ListNext:output_type -> ahto.task.v1.ListNextResponse
+	37, // 75: ahto.task.v1.TaskService.PlanTasks:output_type -> ahto.task.v1.PlanTasksResponse
+	42, // 76: ahto.task.v1.TaskService.GetChain:output_type -> ahto.task.v1.GetChainResponse
+	44, // 77: ahto.task.v1.TaskService.ListLate:output_type -> ahto.task.v1.ListLateResponse
+	46, // 78: ahto.task.v1.TaskService.WatchTasks:output_type -> ahto.task.v1.WatchTasksResponse
+	48, // 79: ahto.task.v1.TaskService.Export:output_type -> ahto.task.v1.ExportResponse
+	51, // 80: ahto.task.v1.TaskService.Import:output_type -> ahto.task.v1.ImportResponse
+	62, // [62:81] is the sub-list for method output_type
+	43, // [43:62] is the sub-list for method input_type
+	43, // [43:43] is the sub-list for extension type_name
+	43, // [43:43] is the sub-list for extension extendee
+	0,  // [0:43] is the sub-list for field type_name
 }
 
 func init() { file_ahto_task_v1_task_proto_init() }
@@ -3450,7 +4184,7 @@ func file_ahto_task_v1_task_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ahto_task_v1_task_proto_rawDesc), len(file_ahto_task_v1_task_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   40,
+			NumMessages:   49,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

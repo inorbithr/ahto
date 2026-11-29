@@ -544,10 +544,12 @@ func (st *Store) write(ctx context.Context, fn func(w *writer) error) error {
 	}
 	w := &writer{st: st, ctx: ctx, tx: tx, m: txModel{ctx: ctx, tx: tx}}
 	err = fn(w)
+	// A refusal stays the status it is: joined with a nil rollback error it would reach
+	// the client as "rpc error: ..." in its own message.
 	if err == nil && len(w.ops) > 0 {
 		err = tx.Commit()
-	} else {
-		err = errors.Join(err, tx.Rollback())
+	} else if rb := tx.Rollback(); rb != nil {
+		err = errors.Join(err, rb)
 	}
 	if err != nil {
 		st.seq = seq

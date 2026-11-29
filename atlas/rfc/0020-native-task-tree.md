@@ -5,7 +5,7 @@ title: A native task tree in every ahto node
 status: accepted
 date: 2026-11-29
 public: false
-summary: "Every ahto node keeps one task tree (projects, epics, tasks, any depth) in a DuckDB file that only `ahto serve` opens. A write is an op in an append-only, hashed and signed log; the tables are the log applied in (hlc, peer_id) order, so peers can merge later by exchanging ops. Guards refuse a write that breaks a rule unless it gives a force_reason, a stale expected_version answers ABORTED with the current row, and the TaskService reaches REST, gRPC and MCP through the existing gateway. Chunk 1 builds the store and the service on one node; the CLI, the UI, P2P and Connect come later."
+summary: "Every ahto node keeps one task tree (projects, epics, tasks, any depth) in a DuckDB file that `ahto serve` holds, or `ahto task` opens while no process does. A write is an op in an append-only, hashed and signed log; the tables are the log applied in (hlc, peer_id) order, so peers can merge later by exchanging ops. Guards refuse a write that breaks a rule unless it gives a force_reason, a stale expected_version answers ABORTED with the current row, and the TaskService reaches REST, gRPC and MCP through the existing gateway. Chunk 1 builds the store and the service on one node; chunk 2 the plan by date, the longest chain, what is late and the `ahto task` command; the UI, P2P and Connect come later."
 ---
 
 ## Design
@@ -173,9 +173,10 @@ the UI, P2P and Connect.
    (hlc, peer_id, seq) order. This is what lets chunk 4 merge peers by exchanging ops.
 3. **One store per node** in the data folder, with an optional `repository_id` per task, not
    one store per repository (ADR 0014).
-4. **Only `ahto serve` opens the store**, read-write. Any other command, and a serve whose store
-   does not open because another process holds the file, serves the TaskService closed: every
-   call answers UNAVAILABLE and says why.
+4. **Only `ahto serve` serves the store**, read-write. Any other command's gateway, and a
+   serve whose store does not open because another process holds the file, serves the
+   TaskService closed: every call answers UNAVAILABLE and says why. `ahto task` (chunk 2)
+   opens the store itself while no process holds it, and calls the gateway when one does.
 5. **Guards in Go, cycles in SQL.** The four state guards may be forced; the structural ones
    (`move_cycle`, `dependency_cycle`, `missing`, `state`) may not.
 6. **Links and comments do not bump the version**, so CAS guards the task's own fields only.
@@ -220,12 +221,137 @@ the UI, P2P and Connect.
     `/v1/tasks/tree` (which failed before the routing fix) and a guard refusal.
   - `src/protocol/mcpbrief_test.go`: the tool hints from the option, and an unknown option.
 
+## Chunk 2 (2026-11-29)
+
+### Asked (2026-11-29)
+
+Three planning reads in the TaskService, and the `ahto task` command.
+
+- **Plan by date**: fit the open tasks under a root into the days before their due day, by
+  their hours, at a given number of hours a day, dependencies first. For each day, what is
+  planned; and what cannot fit.
+- **The longest chain**: the longest chain of dependencies, by hours.
+- **What is late**: open tasks past their due day, and tasks whose plan ends after it.
+- The same guards and paging as the other reads, and read-only MCP hints.
+- **`ahto task`**: list, tree, get, add, update, move, state, ready, rollup, plan, chain,
+  late, export and import, using the output helpers of `cli/output.go`. It reaches the running
+  gateway, or opens the store itself when no process holds it. Export and import use only the
+  format of `src/task/export.go`.
+
+### Found (code read 2026-11-29)
+
+- **No command called a gateway.** Every command that needs a store opens it in its own
+  process: `cli/function.go:241` opens the lake for `ahto function`. `cli/settings.go:144`
+  opened the task store for `ahto serve` only, and `taskService` built the p2p signing options
+  inline.
+- **Two in-process gRPC pipes.** `src/protocol/registry.go:167` and
+  `src/agent/service_test.go:35` each built a bufconn listener, a server and a client
+  connection with their own code.
+- **A refusal reached clients as "rpc error: ...".** The store's write helper
+  (`src/task/store.go:547`) joined a guard's status with the rollback's nil error. The joined
+  error still carried the code, but its message became the whole status string, so REST, gRPC
+  and MCP showed `rpc error: code = FailedPrecondition desc = ...` as the message.
+- **`plain(nil)` was an error.** `cli/function.go:160` turned a status into its message and
+  answered an error with an empty message for a nil one. Its callers only passed errors, so it
+  had not shown.
+- **An empty cell.** `src/records/records.go:114` (`records.Dash`) already prints "-" for an
+  empty value.
+- **The open test.** The SQL test `state NOT IN ('done', 'dropped')` is written four times
+  (`src/task/query.go:163`, `:369`, `src/task/write.go:213`, `:223`); the plan needs the same
+  test in Go.
+- **Cycles.** `AddLink` refuses a `depends_on` loop with a `WITH RECURSIVE` walk
+  (`src/task/write.go:297`), so a loop can only come from an import of ops written before the
+  guard or merged from two peers. The plan must still not hang on one.
+- **DuckDB locks per process.** A second open of a held file from another process fails; a
+  second open from the same process succeeds. A test cannot hold the store against the CLI in
+  one process.
+- **`src/internal` is closed to `cli/`.** The `cli` package sits outside `src/`, so Go refuses
+  its imports of `src/internal/...`.
+- **Speed.** A plan of the 10,000-task tree of `TestLargeTree` (15,000 hours at
+  8 hours a day) answers in about 29 ms on the development machine and ends on 2032-01-18.
+
+### Decided
+
+1. **One plan behind three reads** (`src/task/plan.go`). `PlanTasks`, `GetChain` and
+   `ListLate` each read the open tasks under the root (every open task when no root is given)
+   once and work from the same graph.
+2. **What a task waits on.** A task waits on its open `depends_on` tasks under the same root
+   and on its open children: a parent ends after its children. A dependency outside the root
+   is left out of the order.
+3. **What comes first.** Of the tasks whose waits are over, the one due soonest goes first;
+   undated ones last; then tree order. A task's due day is the soonest of its own and of every
+   task waiting on it, so a dependency of an urgent task is urgent too. No task is placed
+   before its `start_on`.
+4. **Days.** A day holds `hours_per_day` hours, 8 when not given, at most 24. A task's hours
+   fill the days one after another and may split across days. A task without hours takes no
+   time and ends on the day it is reached. A parent without hours of its own is a milestone: it
+   takes no day and ends with its last child. Every day is a working day.
+5. **What does not fit is a miss**, with a reason: `overdue` (its due day is before the plan
+   starts), `after_due` (the plan ends it after its due day), `dependency_cycle` (it is in a
+   loop of dependencies, or waits on one; it is not planned) and `beyond_horizon` (it would end
+   more than 3,660 days after the plan starts; it is not planned). A task that ends on its due
+   day is on time.
+6. **Paging.** `PlanTasks` pages by day. The counts and the last day come on every page, the
+   misses on the first page only, so a caller reading every page sees each miss once.
+   `GetChain` pages the chain; `ListLate` pages the late tasks.
+7. **The longest chain** is the one with the most hours; between two with the same hours, the
+   one with fewer tasks. Tasks in a dependency loop are answered in `cycle_ids` and left out.
+8. **The CLI talks to a TaskServiceClient** in both cases, so every command has one code path:
+   - When the store opens (no process holds it), `ahto task` opens it in its own process, as
+     `ahto function` opens the lake, and serves `task.NewServer` over an in-process gRPC pipe.
+     This needs no running gateway and writes with the same signing options as `ahto serve`.
+   - When it does not open (usually because `ahto serve` holds it), it calls the gateway's gRPC
+     at `protocol.listen`, with an unspecified host (`0.0.0.0`, `::`, or none) called on
+     `127.0.0.1`; over TLS when `protocol.tls.cert_file` is set, trusting that certificate.
+     When the gateway does not answer either, the error gives both reasons.
+   - `--gateway host:port` calls a gateway without trying the store.
+   Calling the gateway first was the other choice. It would make every command wait on a
+   dial when no serve runs, which is the common case for a one-off command; opening first
+   costs one failed open when serve runs.
+9. **Errors are messages.** A command prints a service error as its message alone, never
+   `rpc error: ...`; the store's write helper keeps a refusal the status it is.
+10. **Output.** Tables, csv, json and jsonl through `cli/output.go`; json is the gateway's
+    REST json (proto names, enums by name). `plan` and `chain` print a summary line to stderr
+    in table form.
+
+### Built (2026-11-29)
+
+- `proto/ahto/task/v1/task.proto`: `PlanTasks` (`GET /v1/tasks/plan`), `GetChain`
+  (`GET /v1/tasks/chain`) and `ListLate` (`GET /v1/tasks/late`), each `NO_SIDE_EFFECTS` and
+  read only as a tool; `PlanDay`, `PlanItem` and `Miss`.
+- `src/task/plan.go`: the plan (order by Kahn's rule, placement from a heap), the chain and the
+  late list; `src/task/service.go`: the three rpcs.
+- `cli/task.go`: `ahto task` with `list`, `tree`, `get`, `add`, `update`, `move`, `state`,
+  `link`, `ready`, `rollup`, `plan`, `chain`, `late`, `export` and `import`; `cli/cli.go`
+  lists it.
+- `src/inproc`: the in-process gRPC pipe, folding the two bufconn copies; used by the
+  registry, the agent test and `ahto task`.
+- `cli/settings.go`: `taskOptions`, the signing options of `ahto serve` and `ahto task`.
+- Fixes: `src/task/store.go` keeps a refusal's status whole; `cli/function.go` `plain(nil)` is
+  nil.
+- Tests:
+  - `src/task/plan_test.go`: six table cases (dependencies and due days, no estimate, a day
+    overflowing past the due day, a dependency loop, overdue with a parent and a start day, past
+    the horizon), each checked through the plan, the late list and the chain; and the guards,
+    the paging and the defaults of the three reads.
+  - `src/task/store_test.go`: the 10,000-task plan, held to 500 ms (not under the race
+    detector).
+  - `cli/task_test.go`: every subcommand against a store the command opens, export into a
+    second store, plain errors; the same commands through a running gateway when the store does
+    not open, `--gateway`, and the error when neither answers.
+  - `src/protocol/mcpbrief_test.go`: the three tools are read only.
+
+### Not done
+
+- No calendar: weekends and holidays are working days, and there is one worker. Assignees do
+  not split the plan into tracks.
+- A dependency on a task outside the root does not hold back the plan of that root.
+- Over TLS the CLI trusts only `protocol.tls.cert_file`, not the system roots.
+- The UI (chunk 3).
+
 ## Next chunks
 
-2. **Planning**: plan by date (fit the open tasks into the days before their due day by hours),
-   the longest chain of dependencies, and what is late.
-3. **The CLI and the UI**: `ahto task` commands over the same service, and a tree view in the
-   workbench.
+3. **The UI**: a tree and a plan view in the workbench, over the same service.
 4. **P2P**: exchange ops between the peers of a network, check their signatures, and apply the
    merge rule of ADR 0014.
 5. **Connect**: the same service over Connect, when the gateway gets it.

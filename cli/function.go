@@ -156,8 +156,11 @@ func keyValues(kvs []string) (map[string]string, error) {
 	return args, nil
 }
 
-// plain is a service error as its message alone.
+// plain is a service error as its message alone; nil stays nil.
 func plain(err error) error {
+	if err == nil {
+		return nil
+	}
 	if st, ok := status.FromError(err); ok {
 		return errors.New(st.Message())
 	}

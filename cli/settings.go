@@ -137,14 +137,26 @@ func gateway(ctx context.Context, cmd *ucli.Command) (g *protocol.Gateway, start
 	return g, start, func() { g.Close(); closeBack() }, nil
 }
 
-// taskService is the task service. Only `ahto serve` opens the store, read-write; any
-// other command, or a serve whose store does not open (another process holds the
-// file), serves it closed, each call answering UNAVAILABLE with the reason. With p2p
-// on and its key there, ops carry the node's peer id and are signed with its key.
+// taskService is the task service. Of the commands that build the gateway only `ahto
+// serve` opens the store, read-write; any other one, or a serve whose store does not
+// open (another process holds the file), serves it closed, each call answering
+// UNAVAILABLE with the reason. `ahto task` opens it itself (task.go).
 func taskService(ctx context.Context, cmd *ucli.Command, cfg Settings) (*task.Server, func()) {
 	if cmd.Name != "serve" {
 		return task.NewServer(nil, nil), func() {}
 	}
+	st, err := task.Open(ctx, cfg.Tasks, taskOptions(cfg))
+	if err != nil {
+		log.Warn().Err(err).Msg("the task store is not open; the task service answers UNAVAILABLE")
+		return task.NewServer(nil, err), func() {}
+	}
+	return task.NewServer(st, nil), func() { _ = st.Close() }
+}
+
+// taskOptions are what the node gives its task store: with p2p on and its key there, ops
+// carry the node's peer id and are signed with its key. `ahto serve` and `ahto task`
+// open the store with them.
+func taskOptions(cfg Settings) task.Options {
 	var o task.Options
 	if cfg.P2P.Enabled {
 		if n, err := cfg.P2P.Network(""); err == nil {
@@ -153,12 +165,7 @@ func taskService(ctx context.Context, cmd *ucli.Command, cfg Settings) (*task.Se
 			}
 		}
 	}
-	st, err := task.Open(ctx, cfg.Tasks, o)
-	if err != nil {
-		log.Warn().Err(err).Msg("the task store is not open; the task service answers UNAVAILABLE")
-		return task.NewServer(nil, err), func() {}
-	}
-	return task.NewServer(st, nil), func() { _ = st.Close() }
+	return o
 }
 
 // liveSettings are the keys a saved change applies to while the gateway runs. Every

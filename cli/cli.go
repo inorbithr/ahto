@@ -49,6 +49,7 @@ func New(version string) *ucli.Command {
 			ConfigCommand[Settings](), ServeCommand(), MCPToolsCommand(), MigrateCommand(),
 			RepoCommand(), StorageCommand(), QueryCommand(), FilesCommand(), HistoryCommand(),
 			InspectCommand(), ParseCommand(), P2PCommand(), SecurityCommand(), FunctionCommand(), CasCommand(), CheckCommand(),
+			TaskCommand(),
 		},
 	}
 }
