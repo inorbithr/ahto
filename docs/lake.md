@@ -35,6 +35,10 @@ ahto storage derive          # bring the read models (tree_files, path_changes) 
 ahto storage verify          # check every file, row count and id index of the lake
 ```
 
+Every crawl and sync compacts on its own the tables that have more than 64 files of under
+1 MB each on average, such as crawl_runs, which gets a file on every sync. Run
+`ahto storage compact` for the big tables.
+
 ## Reading it with other tools
 
 The tables are plain Parquet files under `data/`, so DuckDB, Python or any other Parquet

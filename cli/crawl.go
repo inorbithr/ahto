@@ -175,6 +175,7 @@ func runCrawl(ctx context.Context, cmd *ucli.Command, s lake.Settings, inputs []
 		}
 	}
 	if len(results) > 0 {
+		syncer.CompactSmall(ctx, l, log.Logger)
 		// The read models and the parse tables follow the published crawl; a failure
 		// leaves them behind until ahto storage derive or ahto parse runs.
 		syncer.Refresh(ctx, l, syncer.RefreshOptions{NoParse: cmd.Bool("no-parse"), NoSyntaxNodes: cmd.Bool("no-syntax-nodes"), Progress: view.report}, log.Logger)
