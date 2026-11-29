@@ -26,6 +26,10 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 | `security posture`, `security deps`, `security findings` | a repository's grade, its pinned packages, and what puts it at risk at a commit |
 | `function list`, `function call` | the built-in and WebAssembly functions over the lake, and running one ([querying](querying.md#functions)) |
 | `function new`, `function test` | start a new function in a folder, and compile and call it once without adding it |
+| `task list`, `task tree`, `task get`, `task rollup` | the node's [task tree](gateway.md#the-task-service): the roots or a task's children, a subtree with roll-ups, one task with its path and links, and a roll-up |
+| `task add`, `task update`, `task move`, `task state`, `task link` | add a task, change the fields given as flags, move it under a parent or among its siblings, set its state (with `--evidence`, `--pr`, `--reason` or `--force-reason`), and add or `--remove` a link |
+| `task ready`, `task plan`, `task chain`, `task late` | the tasks to start next, the open tasks fitted into days at `--hours-per-day` from `--start`, the longest chain of dependencies by hours, and what is late |
+| `task export`, `task import` | the whole task log in the `ahto.task.v1` format to a file or stdout, and adding the ops another node's export has that this one lacks |
 
 ## Serve
 

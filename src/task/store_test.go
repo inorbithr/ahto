@@ -357,6 +357,18 @@ func TestLargeTree(t *testing.T) {
 	if whole > 300*time.Millisecond && !raceDetector {
 		t.Errorf("whole-tree rollup took %v, target 300ms", whole)
 	}
+
+	// The plan of the whole node: 10k tasks, 15k hours at 8 a day.
+	start = time.Now()
+	plan, err := st.PlanTasks(ctx, &taskv1.PlanTasksRequest{StartOn: "2026-12-01", PageSize: 1000})
+	if err != nil || plan.GetPlanned() != 10000 || plan.GetEndsOn() != "2032-01-18" {
+		t.Fatalf("plan of 10k tasks: planned %d, ends %s, %v", plan.GetPlanned(), plan.GetEndsOn(), err)
+	}
+	planned := time.Since(start)
+	t.Logf("10k plan: %v", planned)
+	if planned > 500*time.Millisecond && !raceDetector {
+		t.Errorf("plan of 10k tasks took %v, target 500ms", planned)
+	}
 }
 
 // TestExportImport moves a whole tree to an empty store and back.

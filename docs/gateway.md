@@ -394,8 +394,10 @@ tree: projects at the root, epics under them, and tasks to any depth. The design
 [ADR 0014](../atlas/adr/0014-tasks-are-native-one-store-per-node-merged-per-field.md).
 
 The tree lives in one DuckDB file, `tasks.path` (by default `tasks/tasks.duckdb` in ahto's
-data folder). Only `ahto serve` opens it. In any other command, or when another process holds
-the file, every task rpc answers `UNAVAILABLE` and says why. In public mode every task rpc
+data folder). `ahto serve` opens it and holds it while it runs. In the gateway of any other
+command, or when another process holds the file, every task rpc answers `UNAVAILABLE` and says
+why. [`ahto task`](commands.md#query) opens the file itself while no process holds it, and
+calls this gateway's gRPC when `ahto serve` does. In public mode every task rpc
 answers `PERMISSION_DENIED`: the tree is the owner's own.
 
 | Rpc | REST | What it does |
@@ -412,6 +414,9 @@ answers `PERMISSION_DENIED`: the tree is the owner's own.
 | `RemoveTask` | `DELETE /v1/tasks/{id}` | a tombstone on the task and its subtree |
 | `ListHistory` | `GET /v1/tasks/history` | the ops of a task or a subtree, newest first, paged |
 | `ListNext` | `GET /v1/tasks/next` | ready tasks whose dependencies are done, by due day then rank |
+| `PlanTasks` | `GET /v1/tasks/plan` | the open tasks under a root fitted into days, and what does not fit, paged by day |
+| `GetChain` | `GET /v1/tasks/chain` | the longest chain of open tasks by hours, each waiting on the one before |
+| `ListLate` | `GET /v1/tasks/late` | open tasks past their due day, or planned to end after it, paged |
 | `WatchTasks` | `GET /v1/tasks/watch` | a stream of new ops |
 | `Export`, `Import` | `GET /v1/tasks/export`, `POST /v1/tasks/import` | the whole op log in the `ahto.task.v1` format |
 
@@ -431,6 +436,18 @@ task changed since, the write answers `ABORTED` with a `Conflict` detail that ho
 as it is now. Without `expected_version` the write is blind. Links and comments do not change
 the version.
 
+**Planning.** `PlanTasks` fits the open tasks under `root_id` (every open task without one)
+into days from `start_on` (today without it), `hours_per_day` hours a day (8 without it, at
+most 24). A task waits on its open `depends_on` tasks and its open children; of the tasks whose
+waits are over, the one due soonest goes first, undated ones last. A dependency of a task is as
+urgent as the task. A task's hours may split across days; a task without hours takes no time,
+and a parent without hours of its own takes no day and ends with its last child. Every day is a
+working day. What does not fit is a `Miss` with a reason: `overdue` (due before the plan
+starts), `after_due` (the plan ends it after its due day), `dependency_cycle` or
+`beyond_horizon` (it would end more than 3,660 days out). The misses come on the first page.
+`GetChain` answers the chain with the most hours (fewer tasks between equals) and the ids of any
+dependency loop; `ListLate` answers the `overdue` and `after_due` misses.
+
 **History.** Every write is an op in an append-only log: its `op_id` is the SHA-256 of its
 fields, and with p2p on and its key there, `sig` is the node's ed25519 signature. `Import`
 refuses an export with a changed op, adds only the ops the store lacks, and works the tree out
@@ -441,6 +458,9 @@ curl -X POST 127.0.0.1:8080/v1/tasks -d '{"title":"ahto","state":"STATE_READY"}'
 curl -X POST 127.0.0.1:8080/v1/tasks -d '{"parent_id":"<id>","title":"write the docs","state":"STATE_READY","due_on":"2026-12-15"}'
 curl '127.0.0.1:8080/v1/tasks/tree?id=<id>&depth=2'
 curl 127.0.0.1:8080/v1/tasks/next
+curl '127.0.0.1:8080/v1/tasks/plan?root_id=<id>&hours_per_day=6&start_on=2026-12-01'
+curl '127.0.0.1:8080/v1/tasks/chain?root_id=<id>'
+curl '127.0.0.1:8080/v1/tasks/late?root_id=<id>'
 curl -X POST 127.0.0.1:8080/v1/tasks/<id>/state -d '{"state":"STATE_DONE","pr":"<pull request url>"}'
 curl -o tasks.json 127.0.0.1:8080/v1/tasks/export
 curl -X POST 127.0.0.1:8080/v1/tasks/import --data-binary @tasks.json   # on another node

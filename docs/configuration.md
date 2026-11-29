@@ -82,7 +82,8 @@ engine, and at 80% a large derive could run the machine out of memory.
 ## Tasks
 
 [The task service](gateway.md#the-task-service) keeps the node's task tree in one DuckDB
-file. Only `ahto serve` opens it.
+file. `ahto serve` opens it and holds it while it runs; `ahto task` opens it while no process
+holds it, and calls the gateway at `protocol.listen` when one does.
 
 ```yaml
 tasks:
