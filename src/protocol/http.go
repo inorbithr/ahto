@@ -38,7 +38,8 @@ const MaxLocalMsgBytes = 80 << 20
 //	/...           the google.api.http routes of the backends
 //
 // A gRPC call (HTTP/2, content type application/grpc) to any path is passed to the
-// backend that has the method, unless the "grpc" surface is off.
+// backend that has the method, unless the "grpc" surface is off. With Options.UI the web
+// app answers the other GET paths and all of the above is also below /api (ui.go).
 func (g *Gateway) Router() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -46,16 +47,17 @@ func (g *Gateway) Router() http.Handler {
 	})
 	mux.HandleFunc("GET /readyz", g.ready)
 	g.mount(mux)
-	if !g.enabled(SurfaceGRPC) {
-		return g.guard(mux)
+	var h http.Handler = mux
+	if g.enabled(SurfaceGRPC) {
+		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if isGRPC(r) {
+				g.passthru.ServeHTTP(w, r)
+				return
+			}
+			mux.ServeHTTP(w, r)
+		})
 	}
-	return g.guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if isGRPC(r) {
-			g.passthru.ServeHTTP(w, r)
-			return
-		}
-		mux.ServeHTTP(w, r)
-	}))
+	return g.guard(g.withUI(mux, h))
 }
 
 // guard refuses requests that did not start on this machine, unless allow_remote is

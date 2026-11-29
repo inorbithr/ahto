@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 
 	"github.com/rs/zerolog/log"
@@ -19,6 +20,7 @@ import (
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/settings"
 	"github.com/inorbithr/ahto/src/source"
+	"github.com/inorbithr/ahto/src/webui"
 )
 
 // Settings is what the ahto command line loads: the base config and one section per
@@ -114,6 +116,7 @@ func gateway(ctx context.Context, cmd *ucli.Command) (g *protocol.Gateway, start
 		Local:       local,
 		Surfaces:    append(src.Surfaces(), fns.Surfaces()...),
 		Binary:      src.Binaries(),
+		UI:          webApp(cmd),
 	})
 	if err != nil {
 		closeBack()
@@ -208,17 +211,32 @@ func backends(ctx context.Context, cmd *ucli.Command, cfg Settings) (src *source
 	return src, fns, func() { _ = fns.Close(context.WithoutCancel(ctx)); _ = src.Close() }, nil
 }
 
+// webApp is the web app built into this binary, for `serve` on a port without --no-ui;
+// nil for every other command, and for a build without it (scripts/build.sh embeds it).
+func webApp(cmd *ucli.Command) fs.FS {
+	if cmd.Name != "serve" || cmd.Bool("stdio") || cmd.Bool("no-ui") {
+		return nil
+	}
+	ui, ok := webui.FS()
+	if !ok {
+		log.Debug().Msg("this build has no web app; `mise run dev:all` serves it from ui/app")
+		return nil
+	}
+	return ui
+}
+
 // ServeCommand returns the "serve" command, which runs the gateway until interrupted, or
 // with --stdio serves MCP to the process that started it.
 func ServeCommand() *ucli.Command {
 	return &ucli.Command{
 		Name:        "serve",
 		Usage:       "run the gateway: every API and the MCP tools on one port",
-		Description: "MCP, JSON-RPC, WebSocket, GraphQL, MQTT, gRPC, OpenAPI and the REST routes of every backend, on one port, with no sign-in. --stdio serves the MCP tools over stdin and stdout instead.",
+		Description: "MCP, JSON-RPC, WebSocket, GraphQL, MQTT, gRPC, OpenAPI and the REST routes of every backend, on one port, with no sign-in, and the built-in web app at / with the API also below /api (--no-ui leaves it out). --stdio serves the MCP tools over stdin and stdout instead.",
 		Category:    "Serve",
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "listen", Usage: "host:port to bind (or protocol.listen; default " + protocol.DefaultListen + ")"},
 			&ucli.BoolFlag{Name: "stdio", Usage: "serve MCP over stdin and stdout instead of a port, until stdin closes; logs go to stderr"},
+			&ucli.BoolFlag{Name: "no-ui", Usage: "leave the built-in web app out: only the gateway answers, at / and not below /api"},
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			g, start, closeAll, err := gateway(ctx, cmd)

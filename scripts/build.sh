@@ -14,6 +14,10 @@
 # for example CC="zig cc -target x86_64-linux-gnu" for linux/amd64. It is built with
 # -tags duckdb_arrow, so `ahto serve` answers /arrow/v1/ and `query export --format arrow`
 # works; a plain `go build` leaves it out (atlas/rfc/0005).
+#
+# When ui/app/dist holds a built web app (`mise run ui:build`), it is copied into
+# src/webui/dist and so built into the binary: `ahto serve` then answers it at / with the
+# API also below /api (atlas/rfc/0002). Without it the binary serves the gateway alone.
 set -eu
 
 cd "$(dirname "$0")/.."
@@ -28,6 +32,13 @@ build() { # build <output> : uses GOOS and GOARCH from the environment
 }
 
 mkdir -p dist
+
+# The web app to embed: only the placeholder stays when there is no build.
+find src/webui/dist -mindepth 1 -maxdepth 1 ! -name .keep -exec rm -rf {} +
+if [ -f ui/app/dist/index.html ]; then
+	cp -R ui/app/dist/. src/webui/dist/
+	echo "embedded the web app from ui/app/dist"
+fi
 
 if [ "$#" -eq 0 ]; then
 	build dist/ahto

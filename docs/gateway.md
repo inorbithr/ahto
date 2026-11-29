@@ -30,6 +30,24 @@ Every surface serves the same catalog of rpcs, on the same port.
 
 Two more paths: `/healthz` says the process is up, and `/readyz` lists the backends.
 
+### The web app
+
+The released binary has the web app (`ui/app`) built in, and `ahto serve` answers it on the
+same port: open `http://127.0.0.1:8080`. Every path above is then also below `/api`, which
+is where the web app calls: `/api/mcp`, `/api/v1/base/ping`, `/api/llms.txt`. A request
+below `/api` is served without it and with `/api` in `X-Forwarded-Prefix`, after any prefix
+a proxy in front sent, so the pages for agents name the right paths.
+
+The gateway's own paths win at the root: `/mcp`, `/healthz`, `/llms.txt`, `/openapi.json`
+and the REST routes (`/v1/...`) answer as they do without the web app, and a mistyped
+`/v1` path is still a JSON 404. Any other `GET` or `HEAD` gets the web app's file, or its
+`index.html` for a client that takes HTML. Files under `/assets/` are cached for a year
+(their names change with each build); the rest is checked on every load. gRPC is unchanged.
+
+`ahto serve --no-ui` leaves the web app out, and so does `serve --stdio`. A binary built
+without `ui/app/dist` (`scripts/build.sh` embeds it when it is there) serves the gateway
+alone.
+
 ### Pages for agents
 
 `/llms.txt`, `/llms-full.txt` and `/agent` are built on each request from the live catalog,

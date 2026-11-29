@@ -67,7 +67,7 @@ mise install
 ahto crawl https://github.com/golang/example
 ahto query sql "select author_name, count(*) as commits
                 from commits group by 1 order by 2 desc limit 10"
-ahto serve      # the gateway and its API on http://127.0.0.1:8080
+ahto serve      # then open http://127.0.0.1:8080: the web app, the API also below /api
 ```
 
 [Getting started](docs/getting-started.md) walks through each step, opens the web app and
