@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/sha256"
+	"crypto/x509"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -69,16 +71,19 @@ type Snapshot struct {
 	inv       layered[[32]byte, int] // index into invites, by token hash
 	rec       Recovery
 	pass      layered[string, Passkey] // by WebAuthn credential id (rawId), revoked ones too
-	auth      authenticators
+	auth      PasskeyPolicy
+	roots     [][]byte // the attestation roots' DER public keys, as auth.Roots tags them
 }
 
 // Passkey is what the log holds of a WebAuthn credential beside its key: the id the
-// browser names it by, the authenticator model and the backup flags it registered with.
-// An authenticators entry decides which AAGUIDs and flags may bind and sign in.
+// browser names it by, the authenticator model, the backup flags it registered with and
+// the attestation root it chained to. The network's PasskeyPolicy decides which may bind and
+// sign in.
 type Passkey struct {
 	Key    string   // the credential key, type tag then key, as Credential takes it
 	AAGUID [16]byte // all zero when the authenticator does not say
 	Flags  byte     // the authenticator data's BE (0x08) and BS (0x10) bits at registration
+	Root   uint64   // the RootTag of the attestation root it chained to, 0 unattested
 }
 
 // Passkey flag bits a credential entry may carry in its arg, as WebAuthn sets them.
@@ -94,38 +99,48 @@ const RefuseSynced = 1
 // MaxAuthenticators is the most AAGUIDs an authenticators entry lists, as one field holds.
 const MaxAuthenticators = maxField / 16
 
-// authenticators is the passkey policy of the last authenticators entry: the AAGUIDs a
-// passkey may come from, 16 bytes each, none for any, and whether a synced one is refused.
-type authenticators struct {
-	aaguids      []byte
-	refuseSynced bool
-}
+// MaxAttestationRoots is the most roots an attestation entry names, one a field.
+const MaxAttestationRoots = 5
 
-// admit is nil when a passkey of aaguid with flags (its BE and BS bits) passes the policy.
-func (a authenticators) admit(aaguid [16]byte, flags byte) error {
-	return Admit(a.aaguids, a.refuseSynced, aaguid, flags)
+// PasskeyPolicy is the network's passkey policy, from the last authenticators and attestation
+// entries: the AAGUIDs a passkey may come from, whether a synced one is refused, and the
+// roots its attestation must chain to.
+type PasskeyPolicy struct {
+	AAGUIDs      []byte   // 16 bytes each, none for any
+	RefuseSynced bool     // a passkey with BS set is refused
+	Roots        []uint64 // the RootTag of each root; none, attestation is not required
 }
 
 var (
 	errSynced        = errors.New("the network refuses a synced passkey")
 	errAuthenticator = errors.New("the network does not allow this authenticator")
+	errUnattested    = errors.New("the network requires an attested passkey")
 )
 
-// Admit is nil when a passkey of aaguid, asserting flags, passes an authenticators policy:
-// aaguids 16 bytes each, none for any, and whether a synced one is refused.
-func Admit(aaguids []byte, refuseSynced bool, aaguid [16]byte, flags byte) error {
-	if refuseSynced && flags&PasskeyBackedUp != 0 {
+// Admit is nil when pk, with the flags it asserts now, passes the policy.
+func (p PasskeyPolicy) Admit(pk Passkey) error {
+	if p.RefuseSynced && pk.Flags&PasskeyBackedUp != 0 {
 		return errSynced
 	}
-	if len(aaguids) == 0 {
+	if len(p.Roots) > 0 && !slices.Contains(p.Roots, pk.Root) {
+		return errUnattested
+	}
+	if len(p.AAGUIDs) == 0 {
 		return nil
 	}
-	for l := aaguids; len(l) > 0; l = l[16:] {
-		if [16]byte(l) == aaguid {
+	for l := p.AAGUIDs; len(l) > 0; l = l[16:] {
+		if [16]byte(l) == pk.AAGUID {
 			return nil
 		}
 	}
 	return errAuthenticator
+}
+
+// RootTag names an attestation root by its DER public key in the 56 bits above a
+// credential entry's flags: never zero, so zero stays unattested.
+func RootTag(spki []byte) uint64 {
+	h := sha256.Sum256(spki)
+	return binary.BigEndian.Uint64(h[:8])>>8 | 1<<55
 }
 
 // MaxPasskeyID is the longest passkey credential id (WebAuthn L3 section 6.5.1, Attested
@@ -289,22 +304,22 @@ func (s *Snapshot) Passkey(id []byte) (Passkey, bool) {
 	return getString(s.pass, id)
 }
 
-// Authenticators is the AAGUIDs a passkey may come from, 16 bytes each and none for any,
-// and whether a synced one is refused. The slice is the snapshot's; do not change it.
-func (s *Snapshot) Authenticators() (aaguids []byte, refuseSynced bool) {
+// PasskeyPolicy is the network's passkey policy, and the DER public keys of the attestation
+// roots its Roots tag. The slices are the snapshot's; do not change them.
+func (s *Snapshot) PasskeyPolicy() (PasskeyPolicy, [][]byte) {
 	if s == nil {
-		return nil, false
+		return PasskeyPolicy{}, nil
 	}
-	return s.auth.aaguids, s.auth.refuseSynced
+	return s.auth, s.roots
 }
 
-// AdmitPasskey is nil when a passkey of aaguid, asserting flags, passes the network's
-// authenticators policy now. Sign-in asks it, as a policy can change after a passkey bound.
-func (s *Snapshot) AdmitPasskey(aaguid [16]byte, flags byte) error {
+// AdmitPasskey is nil when pk, with the flags it asserts now, passes the network's
+// passkey policy. Sign-in asks it, as a policy can change after a passkey bound.
+func (s *Snapshot) AdmitPasskey(pk Passkey) error {
 	if s == nil {
 		return nil
 	}
-	return s.auth.admit(aaguid, flags)
+	return s.auth.Admit(pk)
 }
 
 // Passkeys walks every passkey the log holds, revoked ones too, by credential id (rawId).
@@ -387,9 +402,7 @@ type binding struct {
 	live      bool
 	exp       uint64
 	transport RoleSet
-	pk        bool     // a passkey, which the authenticators policy must still admit
-	aaguid    [16]byte // a passkey's authenticator
-	flags     byte     // a passkey's BE and BS flags
+	pass      Passkey // a passkey's, which the policy must still admit; no Key for a device key
 }
 
 type state struct {
@@ -411,13 +424,14 @@ type state struct {
 	invites   []Invite
 	inv       map[[32]byte]int // index into invites, by token hash
 	pass      map[string]Passkey
-	auth      authenticators // from the last authenticators entry
-	labels    []string       // the guardians' labels, parallel to guardians; nil when unnamed
-	signedAt  []int64        // parallel to guardians: each one's last quorum signature, entry time
-	quorums   []Quorum       // the open quorum requests, oldest first
-	rehearsed int64          // the entry time of the last rehearsal that reached k
-	last      *Snapshot      // the snapshot published last; the next one shares its maps
-	dirty     dirty          // what changed since last; nil maps until the first snapshot
+	auth      PasskeyPolicy // from the last authenticators and attestation entries
+	roots     [][]byte      // the attestation roots' DER public keys
+	labels    []string      // the guardians' labels, parallel to guardians; nil when unnamed
+	signedAt  []int64       // parallel to guardians: each one's last quorum signature, entry time
+	quorums   []Quorum      // the open quorum requests, oldest first
+	rehearsed int64         // the entry time of the last rehearsal that reached k
+	last      *Snapshot     // the snapshot published last; the next one shares its maps
+	dirty     dirty         // what changed since last; nil maps until the first snapshot
 }
 
 // dirty is the keys of each snapshot map that changed since the last snapshot, and the
@@ -499,10 +513,10 @@ func (s *state) setAdmin(key []byte, i uint64, on bool) {
 }
 
 // usable reports whether b's credential still signs in: bound, its principal live, and,
-// for a passkey, admitted by the authenticators policy now in force. A policy change so
+// for a passkey, admitted by the passkey policy now in force. A policy change so
 // ends a passkey it refuses, and loosening it again brings the passkey back.
 func (s *state) usable(b *binding) bool {
-	return b.live && b.p.live && (!b.pk || s.auth.admit(b.aaguid, b.flags) == nil)
+	return b.live && b.p.live && (b.pass.Key == "" || s.auth.Admit(b.pass) == nil)
 }
 
 // lastAdmin reports whether taking admin from person, or ending the credential key, at
@@ -534,7 +548,7 @@ func earliest(a, b uint64) int64 {
 // one, copying only what changed since (dirty), so an entry costs O(√n), not O(n).
 func (s *state) snapshot(need map[string]RoleSet) *Snapshot {
 	n := &Snapshot{blocked: s.minReader > ReaderVersion, need: need, cert: s.cert, certStale: s.certStale, guards: s.guardians, k: s.threshold,
-		outage: time.Duration(s.outage) * time.Minute, profile: s.profile, idle: maps.Clone(s.idle), nInv: len(s.invites), auth: s.auth,
+		outage: time.Duration(s.outage) * time.Minute, profile: s.profile, idle: maps.Clone(s.idle), nInv: len(s.invites), auth: s.auth, roots: s.roots,
 		rec: Recovery{Labels: s.labels, SignedAt: slices.Clone(s.signedAt), Rehearsed: s.rehearsed, Open: slices.Clone(s.quorums)}}
 	if n.idle == nil {
 		n.idle = map[string]uint64{}
@@ -774,20 +788,22 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		if len(f0)%16 != 0 || len(f0) > MaxAuthenticators*16 || e.Arg&^RefuseSynced != 0 {
 			return errors.New("the authenticators are 16-byte AAGUIDs and only the RefuseSynced flag")
 		}
-		// The policy reaches the passkeys bound already: those it refuses stop signing in,
-		// so it may not refuse every admin's.
-		had, was := !s.lastAdmin("", "", e.Time), s.auth
-		s.auth = authenticators{aaguids: bytes.Clone(f0), refuseSynced: e.Arg != 0}
-		if had && s.lastAdmin("", "", e.Time) {
-			s.auth = was
-			return ErrLastAdmin
-		}
-		for _, pk := range s.pass {
-			if s.dirty.creds == nil {
-				break
+		next := s.auth
+		next.AAGUIDs, next.RefuseSynced = bytes.Clone(f0), e.Arg != 0
+		return s.setPolicy(e, next, s.roots)
+	case KindAttestation:
+		next, roots := s.auth, [][]byte(nil)
+		next.Roots = nil
+		for _, f := range e.F[:MaxAttestationRoots] {
+			if len(f) == 0 && e.Arg == 0 {
+				continue
 			}
-			s.dirty.creds[pk.Key] = struct{}{}
+			if _, err := x509.ParsePKIXPublicKey(f); err != nil || e.Arg != 0 {
+				return errors.New("an attestation root is a DER public key, and the entry has no arg")
+			}
+			roots, next.Roots = append(roots, bytes.Clone(f)), append(next.Roots, RootTag(f))
 		}
+		return s.setPolicy(e, next, roots)
 	case KindInvite:
 		if len(f0) != sha256.Size || e.Arg == 0 || e.Arg>>32 != 0 || e.Expires <= e.Time {
 			return errors.New("an invite is a token hash, some roles and an expiry after its time")
@@ -838,8 +854,28 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 	return nil
 }
 
+// setPolicy makes next the passkey policy and roots its attestation roots. The policy
+// reaches the passkeys bound already: those it refuses stop signing in, so it may not
+// refuse every admin's.
+func (s *state) setPolicy(e EntryV2, next PasskeyPolicy, roots [][]byte) error {
+	had, was, wasRoots := !s.lastAdmin("", "", e.Time), s.auth, s.roots
+	s.auth, s.roots = next, roots
+	if had && s.lastAdmin("", "", e.Time) {
+		s.auth, s.roots = was, wasRoots
+		return ErrLastAdmin
+	}
+	for _, pk := range s.pass {
+		if s.dirty.creds == nil {
+			break
+		}
+		s.dirty.creds[pk.Key] = struct{}{}
+	}
+	return nil
+}
+
 // bind ties the credential at e.F[at] to person who: the key, then the passkey id and
-// AAGUID, both empty for a device key, and the passkey's flags in the arg. A key or a
+// AAGUID, both empty for a device key, and the passkey's flags in the arg's low byte, its
+// attestation root's tag above them. A key or a
 // passkey id the log has seen is refused, revoked or not (WebAuthn L3 section 7.1), so a
 // registration without attestation cannot take over another person's key.
 func (s *state) bind(e EntryV2, h [32]byte, who string, p *principal, at int) error {
@@ -855,18 +891,17 @@ func (s *state) bind(e EntryV2, h [32]byte, who string, p *principal, at int) er
 		return errors.New("the credential is bound already")
 	case len(id) > MaxPasskeyID:
 		return fmt.Errorf("a passkey id is at most %d bytes", MaxPasskeyID)
-	case len(aaguid) != want || e.Arg&^(PasskeyBackupEligible|PasskeyBackedUp) != 0 || !pk && e.Arg != 0:
+	case len(aaguid) != want || byte(e.Arg)&^(PasskeyBackupEligible|PasskeyBackedUp) != 0 || !pk && e.Arg != 0:
 		return errors.New("a passkey has an id, a 16-byte AAGUID and only the BE and BS flags; a device key has none")
 	case pk && s.pass[string(id)].Key != "":
 		return errors.New("the passkey id is bound already")
-	case pk:
-		if err := s.auth.admit([16]byte(aaguid), byte(e.Arg)); err != nil {
+	}
+	b := &binding{who: who, p: p, adm: h, live: true, exp: e.Expires}
+	if pk {
+		b.pass = Passkey{Key: string(key), AAGUID: [16]byte(aaguid), Flags: byte(e.Arg), Root: e.Arg >> 8}
+		if err := s.auth.Admit(b.pass); err != nil {
 			return err
 		}
-	}
-	b := &binding{who: who, p: p, adm: h, live: true, exp: e.Expires, pk: pk}
-	if pk {
-		b.aaguid, b.flags = [16]byte(aaguid), byte(e.Arg)
 	}
 	s.creds[string(key)] = b
 	if s.dirty.who != nil {
@@ -874,7 +909,7 @@ func (s *state) bind(e EntryV2, h [32]byte, who string, p *principal, at int) er
 	}
 	putBytes(s.dirty.creds, key)
 	if pk {
-		s.pass[string(id)] = Passkey{Key: string(key), AAGUID: [16]byte(aaguid), Flags: byte(e.Arg)}
+		s.pass[string(id)] = b.pass
 		putBytes(s.dirty.pass, id)
 	}
 	return nil

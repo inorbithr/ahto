@@ -225,8 +225,10 @@ func (s *Service) CreateSignInChallenge(ctx context.Context, _ *identityv1.Creat
 	origin := md(ctx, protocol.MDOrigin)
 	n := s.challenge(fp, origin, rnd[:], exp)
 	_, rp, _ := s.relyingParty(ctx) // empty where passkeys are not used from this origin
+	pol, _ := s.log.Snapshot().PasskeyPolicy()
 	return &identityv1.CreateSignInChallengeResponse{
 		Nonce: n[:], ExpiresAt: timestamppb.New(time.Unix(exp, 0)), NetworkFingerprint: fp, RpId: rp,
+		AttestationRequired: len(pol.Roots) > 0,
 	}, nil
 }
 

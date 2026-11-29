@@ -37,7 +37,7 @@ const (
 	KindGenesis          = 1  // F0 the CA key, F1 the guardians' Ed25519 keys; arg k; entry 0 only, signed by the CA
 	KindAdmit            = 2  // F0 peer, F1 name, F2 person ("" is a workload); arg transport roles
 	KindPerson           = 3  // F0 person id, F1 name
-	KindCredential       = 4  // F0 person id, F1 credential key, F2 passkey id, F3 its AAGUID (both empty for a device key); arg its BE and BS flags
+	KindCredential       = 4  // F0 person id, F1 credential key, F2 passkey id, F3 its AAGUID (both empty for a device key); arg its BE and BS flags, then from bit 8 the RootTag of the attestation root its passkey chained to
 	KindGrant            = 5  // F0 principal, F1 resource glob ("" network-wide); arg role bits to add
 	KindUngrant          = 6  // F0 principal, F1 hash of the grant it takes back
 	KindRevokePerson     = 7  // F0 person id, F1 hash of the admission entry it ends
@@ -57,6 +57,7 @@ const (
 	KindQuorumSign       = 21 // F0 an open quorum request's id, F1 a guardian's Ed25519 key, F2 its signature of the request's payload
 	KindQuorumCancel     = 22 // F0 an open quorum request's id, which is dropped; an admin writes it, no guardian signs
 	KindAuthenticators   = 23 // F0 the 16-byte AAGUIDs a passkey may come from, "" any; arg RefuseSynced or 0
+	KindAttestation      = 24 // F0..F4 the DER public keys of the roots a passkey's attestation must chain to, "" skipped, none not required
 )
 
 // Session profiles a policy entry may name; a write naming any other is refused, so a typo
@@ -96,7 +97,7 @@ var fieldCount = [...]int{
 	KindUngrant: 2, KindRevokePerson: 2, KindRevokeCredential: 2, KindRevokeNode: 2,
 	KindMinReader: 0, KindCheckpoint: 1, KindPolicy: 2, KindDelegate: 1, KindUndelegate: 1,
 	KindEpoch: 1, KindInvite: 2, KindJoin: 5, KindRevokeInvite: 1, KindGuardians: 2, KindRehearsal: 2,
-	KindQuorumSign: 3, KindQuorumCancel: 1, KindAuthenticators: 1,
+	KindQuorumSign: 3, KindQuorumCancel: 1, KindAuthenticators: 1, KindAttestation: 5,
 }
 
 // MaxNote caps the note an entry may carry, such as a revoke's reason. The log keeps it

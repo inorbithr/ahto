@@ -46,7 +46,8 @@ type passkey struct {
 	alg    int    // 0 is the key's polymorphic COSE algorithm (-7, -8)
 	fmt    string
 	stmt   map[string]any
-	rs     bool // ES256 as r || s, not ASN.1 DER
+	rs     bool      // ES256 as r || s, not ASN.1 DER
+	att    *attester // nil writes fmt and stmt as they are; else the packed statement it signs
 }
 
 func newPasskey(t testing.TB, ed bool) *passkey {
@@ -113,9 +114,14 @@ func (pk *passkey) clientData(typ string, nonce []byte) []byte {
 }
 
 func (pk *passkey) register(nonce []byte) *identityv1.NewCredential {
-	att, _ := cbor.Marshal(map[string]any{"fmt": pk.fmt, "attStmt": pk.stmt, "authData": pk.authData(true)})
+	ad, cdj := pk.authData(true), pk.clientData("webauthn.create", nonce)
+	format, stmt := pk.fmt, pk.stmt
+	if pk.att != nil {
+		format, stmt = "packed", pk.att.statement(ad, cdj)
+	}
+	att, _ := cbor.Marshal(map[string]any{"fmt": format, "attStmt": stmt, "authData": ad})
 	return &identityv1.NewCredential{Key: &identityv1.NewCredential_Passkey{Passkey: &identityv1.WebAuthnRegistration{
-		ClientDataJson: pk.clientData("webauthn.create", nonce), AttestationObject: att,
+		ClientDataJson: cdj, AttestationObject: att,
 	}}}
 }
 
@@ -628,7 +634,7 @@ func FuzzWebAuthn(f *testing.F) {
 				t.Fatalf("accepted %x as attested=%v: %+v", b, attested, a)
 			}
 		}
-		a, err := attestation(b)
+		a, _, err := attestation(b, [32]byte{}, nil, time.Time{})
 		if err != nil {
 			refused(t, err)
 			return

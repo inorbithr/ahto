@@ -257,6 +257,9 @@ message CreateSignInChallengeResponse {
   string network_fingerprint = 3;
   // The WebAuthn relying party ID.
   string rp_id = 4;
+  // The network requires an attested passkey: create one with attestation "direct", as an
+  // attestation of "none" is refused.
+  bool attestation_required = 5;
 }
 
 message VerifySignInRequest {
@@ -708,11 +711,17 @@ message NetworkPolicy {
   // Which authenticators a passkey may come from. A set that leaves it out keeps the
   // network's.
   message Authenticators {
-    // The AAGUIDs allowed, as UUID strings; none allows any. At most 64. An AAGUID is what
-    // the authenticator says it is: attestation is not verified.
+    // The AAGUIDs allowed, as UUID strings; none allows any. At most 64. Without
+    // attestation_roots an AAGUID is what the authenticator says it is; with them it is
+    // the one the attestation certificate proves.
     repeated string aaguids = 1;
     // Refuses a passkey backed up to a sync service, at registration and at every sign-in.
     bool refuse_synced = 2;
+    // The DER SubjectPublicKeyInfo of each root a passkey's packed attestation must chain
+    // to, at registration; a passkey that registered under none of them is refused at
+    // sign-in. None, attestation is not required. At most 5. Enterprise attestation is not
+    // served.
+    repeated bytes attestation_roots = 3;
   }
   Authenticators authenticators = 8;
 }

@@ -22,9 +22,11 @@ import (
 
 // Passkeys are WebAuthn Level 3 (https://www.w3.org/TR/webauthn-3/), verified here with
 // no WebAuthn library: the client data, the authenticator data, an ES256 or EdDSA key and
-// the attestation object's fmt and authData. Attestation statements other than "none"
-// are not verified, so the AAGUID the network's authenticators policy checks is the one
-// the authenticator states, not one a certificate proves (RFC 0014, chunk h).
+// the attestation object's fmt and authData. Where the network sets attestation roots, a
+// new passkey's packed statement is verified to chain to one, and the AAGUID the
+// authenticators policy checks is the one its certificate proves; elsewhere statements
+// are not verified, and the AAGUID is the one the authenticator states (RFC 0014, chunks
+// h and i).
 
 const (
 	// maxWebAuthn caps each WebAuthn input, in bytes, before it is parsed.
@@ -146,9 +148,11 @@ func coseKey(b []byte) (key, rest []byte, err error) {
 }
 
 // attestation reads an attestation object (§6.5.4 Generating an Attestation Object) and
-// its authenticator data. "none" has an empty statement (§8.7 None Attestation Statement
-// Format); any other format's statement is not verified, so it proves nothing here.
-func attestation(b []byte) (authData, error) {
+// its authenticator data, and is the RootTag its statement chains to. With roots, only a
+// packed statement that chains to one is taken; without, "none" has an empty statement
+// (§8.7 None Attestation Statement Format) and any other format's statement is not
+// verified, so it proves nothing and the tag is 0.
+func attestation(b []byte, cdHash [32]byte, roots [][]byte, now time.Time) (authData, uint64, error) {
 	var o struct {
 		Fmt      string          `cbor:"fmt"`
 		AttStmt  cbor.RawMessage `cbor:"attStmt"`
@@ -156,11 +160,19 @@ func attestation(b []byte) (authData, error) {
 	}
 	switch err := cborDec.Unmarshal(b, &o); {
 	case err != nil || o.Fmt == "":
-		return authData{}, status.Error(codes.InvalidArgument, "the attestation object is not CBOR of fmt, attStmt and authData")
+		return authData{}, 0, status.Error(codes.InvalidArgument, "the attestation object is not CBOR of fmt, attStmt and authData")
 	case o.Fmt == "none" && !bytes.Equal(o.AttStmt, []byte{0xa0}):
-		return authData{}, status.Error(codes.InvalidArgument, "a none attestation has an empty statement")
+		return authData{}, 0, status.Error(codes.InvalidArgument, "a none attestation has an empty statement")
 	}
-	return parseAuthData(o.AuthData, true)
+	ad, err := parseAuthData(o.AuthData, true)
+	if err != nil || len(roots) == 0 {
+		return ad, 0, err
+	}
+	if o.Fmt != "packed" {
+		return authData{}, 0, errUnattested
+	}
+	root, err := packed(o.AttStmt, o.AuthData, cdHash, ad.aaguid, roots, now)
+	return ad, root, err
 }
 
 // check is the relying party's part of §7.1 Registering a New Credential and §7.2
@@ -287,7 +299,7 @@ func (s *Service) assert(ctx context.Context, nonce []byte, a *identityv1.WebAut
 	}
 	// The policy may have changed since the passkey bound, and a passkey may have synced
 	// since; one that registered synced stays synced. Only the holder learns why.
-	if err := snap.AdmitPasskey(pk.AAGUID, (ad.flags|pk.Flags)&(flagBE|flagBS)); err != nil {
+	if err := snap.AdmitPasskey(p2p.Passkey{Key: pk.Key, AAGUID: pk.AAGUID, Flags: (ad.flags | pk.Flags) & (flagBE | flagBS), Root: pk.Root}); err != nil {
 		return p2p.Grant{}, nil, status.Error(codes.PermissionDenied, err.Error())
 	}
 	g, ok := snap.Credential(key)
@@ -346,17 +358,20 @@ func (s *Service) credential(ctx context.Context, fp string, nonce []byte, nc *i
 		if err := clientData(r.GetClientDataJson(), "webauthn.create", nonce, origin); err != nil {
 			return newKey{}, err
 		}
-		ad, err := attestation(r.GetAttestationObject())
+		snap := s.log.Snapshot()
+		_, roots := snap.PasskeyPolicy()
+		ad, root, err := attestation(r.GetAttestationObject(), sha256.Sum256(r.GetClientDataJson()), roots, s.now())
 		if err != nil {
 			return newKey{}, err
 		}
 		if err := ad.check(rp); err != nil {
 			return newKey{}, err
 		}
-		if err := s.log.Snapshot().AdmitPasskey(ad.aaguid, ad.flags&(flagBE|flagBS)); err != nil {
+		flags := ad.flags & (flagBE | flagBS)
+		if err := snap.AdmitPasskey(p2p.Passkey{Key: string(ad.key), AAGUID: ad.aaguid, Flags: flags, Root: root}); err != nil {
 			return newKey{}, status.Error(codes.PermissionDenied, err.Error())
 		}
-		return newKey{f: [][]byte{ad.key, ad.id, ad.aaguid[:]}, flags: uint64(ad.flags & (flagBE | flagBS)), count: ad.count}, nil
+		return newKey{f: [][]byte{ad.key, ad.id, ad.aaguid[:]}, flags: uint64(flags) | root<<8, count: ad.count}, nil
 	}
 	dk := nc.GetDeviceKey()
 	switch {

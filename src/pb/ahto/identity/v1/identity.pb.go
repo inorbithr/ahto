@@ -773,9 +773,12 @@ type CreateSignInChallengeResponse struct {
 	// The network's fingerprint, to show and to sign.
 	NetworkFingerprint string `protobuf:"bytes,3,opt,name=network_fingerprint,json=networkFingerprint,proto3" json:"network_fingerprint,omitempty"`
 	// The WebAuthn relying party ID.
-	RpId          string `protobuf:"bytes,4,opt,name=rp_id,json=rpId,proto3" json:"rp_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	RpId string `protobuf:"bytes,4,opt,name=rp_id,json=rpId,proto3" json:"rp_id,omitempty"`
+	// The network requires an attested passkey: create one with attestation "direct", as an
+	// attestation of "none" is refused.
+	AttestationRequired bool `protobuf:"varint,5,opt,name=attestation_required,json=attestationRequired,proto3" json:"attestation_required,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *CreateSignInChallengeResponse) Reset() {
@@ -834,6 +837,13 @@ func (x *CreateSignInChallengeResponse) GetRpId() string {
 		return x.RpId
 	}
 	return ""
+}
+
+func (x *CreateSignInChallengeResponse) GetAttestationRequired() bool {
+	if x != nil {
+		return x.AttestationRequired
+	}
+	return false
 }
 
 type VerifySignInRequest struct {
@@ -5326,13 +5336,19 @@ func (x *ExportAuditEventsResponse) GetEvent() *AuditEvent {
 // network's.
 type NetworkPolicy_Authenticators struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The AAGUIDs allowed, as UUID strings; none allows any. At most 64. An AAGUID is what
-	// the authenticator says it is: attestation is not verified.
+	// The AAGUIDs allowed, as UUID strings; none allows any. At most 64. Without
+	// attestation_roots an AAGUID is what the authenticator says it is; with them it is
+	// the one the attestation certificate proves.
 	Aaguids []string `protobuf:"bytes,1,rep,name=aaguids,proto3" json:"aaguids,omitempty"`
 	// Refuses a passkey backed up to a sync service, at registration and at every sign-in.
-	RefuseSynced  bool `protobuf:"varint,2,opt,name=refuse_synced,json=refuseSynced,proto3" json:"refuse_synced,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	RefuseSynced bool `protobuf:"varint,2,opt,name=refuse_synced,json=refuseSynced,proto3" json:"refuse_synced,omitempty"`
+	// The DER SubjectPublicKeyInfo of each root a passkey's packed attestation must chain
+	// to, at registration; a passkey that registered under none of them is refused at
+	// sign-in. None, attestation is not required. At most 5. Enterprise attestation is not
+	// served.
+	AttestationRoots [][]byte `protobuf:"bytes,3,rep,name=attestation_roots,json=attestationRoots,proto3" json:"attestation_roots,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *NetworkPolicy_Authenticators) Reset() {
@@ -5379,18 +5395,26 @@ func (x *NetworkPolicy_Authenticators) GetRefuseSynced() bool {
 	return false
 }
 
+func (x *NetworkPolicy_Authenticators) GetAttestationRoots() [][]byte {
+	if x != nil {
+		return x.AttestationRoots
+	}
+	return nil
+}
+
 var File_ahto_identity_v1_identity_proto protoreflect.FileDescriptor
 
 const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\n" +
 	"\x1fahto/identity/v1/identity.proto\x12\x10ahto.identity.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x1e\n" +
-	"\x1cCreateSignInChallengeRequest\"\xb6\x01\n" +
+	"\x1cCreateSignInChallengeRequest\"\xe9\x01\n" +
 	"\x1dCreateSignInChallengeResponse\x12\x14\n" +
 	"\x05nonce\x18\x01 \x01(\fR\x05nonce\x129\n" +
 	"\n" +
 	"expires_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12/\n" +
 	"\x13network_fingerprint\x18\x03 \x01(\tR\x12networkFingerprint\x12\x13\n" +
-	"\x05rp_id\x18\x04 \x01(\tR\x04rpId\"\xcf\x01\n" +
+	"\x05rp_id\x18\x04 \x01(\tR\x04rpId\x121\n" +
+	"\x14attestation_required\x18\x05 \x01(\bR\x13attestationRequired\"\xcf\x01\n" +
 	"\x13VerifySignInRequest\x12\x14\n" +
 	"\x05nonce\x18\x01 \x01(\fR\x05nonce\x122\n" +
 	"\x03key\x18\x02 \x01(\v2\x1e.ahto.identity.v1.KeySignatureH\x00R\x03key\x12?\n" +
@@ -5637,7 +5661,7 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\x06reason\x18\x05 \x01(\tR\x06reasonB\b\n" +
 	"\x06target\"\"\n" +
 	"\x0eRevokeResponse\x12\x10\n" +
-	"\x03seq\x18\x01 \x01(\x04R\x03seq\"\xb9\x06\n" +
+	"\x03seq\x18\x01 \x01(\x04R\x03seq\"\xe6\x06\n" +
 	"\rNetworkPolicy\x12W\n" +
 	"\x0fsession_profile\x18\x01 \x01(\x0e2..ahto.identity.v1.NetworkPolicy.SessionProfileR\x0esessionProfile\x12<\n" +
 	"\fidle_timeout\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\vidleTimeout\x12D\n" +
@@ -5646,10 +5670,11 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\x0eoutage_minutes\x18\x05 \x01(\x05R\routageMinutes\x12;\n" +
 	"\x05names\x18\x06 \x01(\x0e2%.ahto.identity.v1.NetworkPolicy.NamesR\x05names\x12@\n" +
 	"\x0eepoch_lifetime\x18\a \x01(\v2\x19.google.protobuf.DurationR\repochLifetime\x12V\n" +
-	"\x0eauthenticators\x18\b \x01(\v2..ahto.identity.v1.NetworkPolicy.AuthenticatorsR\x0eauthenticators\x1aO\n" +
+	"\x0eauthenticators\x18\b \x01(\v2..ahto.identity.v1.NetworkPolicy.AuthenticatorsR\x0eauthenticators\x1a|\n" +
 	"\x0eAuthenticators\x12\x18\n" +
 	"\aaaguids\x18\x01 \x03(\tR\aaaguids\x12#\n" +
-	"\rrefuse_synced\x18\x02 \x01(\bR\frefuseSynced\"o\n" +
+	"\rrefuse_synced\x18\x02 \x01(\bR\frefuseSynced\x12+\n" +
+	"\x11attestation_roots\x18\x03 \x03(\fR\x10attestationRoots\"o\n" +
 	"\x0eSessionProfile\x12\x1f\n" +
 	"\x1bSESSION_PROFILE_UNSPECIFIED\x10\x00\x12\x1c\n" +
 	"\x18SESSION_PROFILE_PERSONAL\x10\x01\x12\x1e\n" +

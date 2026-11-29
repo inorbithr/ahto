@@ -7,6 +7,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"errors"
 	"github.com/0x19/ahto/src/p2p/p2ptest"
 	"maps"
@@ -152,7 +153,8 @@ func TestAuthenticators(t *testing.T) {
 	}
 	f.add(t, f.admin, Draft{Kind: KindAuthenticators, Arg: RefuseSynced, F: [][]byte{listed}})
 	s := f.log.Snapshot()
-	if a, synced := s.Authenticators(); !bytes.Equal(a, listed) || !synced {
+	if p, _ := s.PasskeyPolicy(); !bytes.Equal(p.AAGUIDs, listed) || !p.RefuseSynced {
+		a, synced := p.AAGUIDs, p.RefuseSynced
 		t.Fatalf("authenticators = %x, %v", a, synced)
 	}
 	for name, d := range map[string]Draft{
@@ -172,21 +174,21 @@ func TestAuthenticators(t *testing.T) {
 		flags  byte
 		ok     bool
 	}{{listed, PasskeyBackupEligible, true}, {other, 0, false}, {listed, PasskeyBackupEligible | PasskeyBackedUp, false}} {
-		if err := s.AdmitPasskey([16]byte(c.aaguid), c.flags); (err == nil) != c.ok {
+		if err := s.AdmitPasskey(Passkey{AAGUID: [16]byte(c.aaguid), Flags: c.flags}); (err == nil) != c.ok {
 			t.Errorf("AdmitPasskey(%x, %#x) = %v", c.aaguid, c.flags, err)
 		}
 	}
-	if n := testing.AllocsPerRun(1000, func() { _ = s.AdmitPasskey([16]byte(listed), 0) }); n != 0 {
+	if n := testing.AllocsPerRun(1000, func() { _ = s.AdmitPasskey(Passkey{AAGUID: [16]byte(listed)}) }); n != 0 {
 		t.Fatalf("AdmitPasskey allocates %v", n)
 	}
 	f.add(t, f.admin, Draft{Kind: KindAuthenticators, F: [][]byte{nil}})
 	s = f.log.Snapshot()
-	if a, synced := s.Authenticators(); len(a) != 0 || synced || s.AdmitPasskey([16]byte(other), PasskeyBackedUp) != nil {
-		t.Fatalf("an empty list still restricts: %x, %v", a, synced)
+	if p, _ := s.PasskeyPolicy(); len(p.AAGUIDs) != 0 || p.RefuseSynced || s.AdmitPasskey(Passkey{AAGUID: [16]byte(other), Flags: PasskeyBackedUp}) != nil {
+		t.Fatalf("an empty list still restricts: %+v", p)
 	}
 	f.add(t, f.admin, Draft{Kind: KindCredential, Arg: PasskeyBackupEligible | PasskeyBackedUp, F: [][]byte{[]byte("p1"), key(2), []byte("id-2"), other}})
 	var none *Snapshot
-	if a, synced := none.Authenticators(); a != nil || synced || none.AdmitPasskey([16]byte(other), PasskeyBackedUp) != nil {
+	if p, roots := none.PasskeyPolicy(); p.AAGUIDs != nil || p.RefuseSynced || roots != nil || none.AdmitPasskey(Passkey{AAGUID: [16]byte(other), Flags: PasskeyBackedUp}) != nil {
 		t.Fatal("a nil snapshot restricts")
 	}
 }
@@ -246,6 +248,70 @@ func TestAuthenticatorsReachBound(t *testing.T) {
 	if _, err := f.log.Add(f.admin, Draft{Kind: KindRevokeCredential, F: [][]byte{key(1), hashOf(device)}}); !errors.Is(err, ErrLastAdmin) {
 		t.Errorf("revoking the last usable admin key: %v, want ErrLastAdmin", err)
 	}
+}
+
+// An attestation entry names the roots a passkey must chain to: a passkey binds only with
+// the tag of one of them, a later authenticators entry keeps them, and an empty entry
+// clears them. Each root is a DER public key and the entry has no arg.
+func TestAttestationRoots(t *testing.T) {
+	f, _, _ := admitted(t)
+	_, gpub := p2ptest.Guardians(3)
+	key := func(i int) []byte { return append([]byte{KeyEd25519}, gpub[32*i:32*(i+1)]...) }
+	ck, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKIXPublicKey(&ck.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tag, aaguid := RootTag(der), bytes.Repeat([]byte{0xaa}, 16)
+	for name, d := range map[string]Draft{
+		"a root that is not DER": {F: [][]byte{der[1:], nil, nil, nil, nil}},
+		"an arg":                 {Arg: 1, F: [][]byte{der, nil, nil, nil, nil}},
+		"an arg and no roots":    {Arg: 1, F: [][]byte{nil, nil, nil, nil, nil}},
+	} {
+		d.Kind = KindAttestation
+		if _, err := f.log.Add(f.admin, d); err == nil {
+			t.Errorf("%s was set", name)
+		}
+	}
+	f.add(t, f.admin, Draft{Kind: KindAttestation, F: [][]byte{nil, der, nil, nil, nil}})
+	f.add(t, f.admin, Draft{Kind: KindAuthenticators, F: [][]byte{nil}})
+	s := f.log.Snapshot()
+	if p, roots := s.PasskeyPolicy(); len(p.Roots) != 1 || p.Roots[0] != tag || len(roots) != 1 || !bytes.Equal(roots[0], der) {
+		t.Fatalf("policy %+v, roots %x: want the one root", p, roots)
+	}
+	if _, err := f.log.Add(f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte("p1"), key(0), []byte("id-0"), aaguid}}); err == nil {
+		t.Error("an unattested passkey was bound")
+	}
+	if _, err := f.log.Add(f.admin, Draft{Kind: KindCredential, Arg: RootTag([]byte("other")) << 8, F: [][]byte{[]byte("p1"), key(0), []byte("id-0"), aaguid}}); err == nil {
+		t.Error("a passkey of another root was bound")
+	}
+	f.add(t, f.admin, Draft{Kind: KindCredential, Arg: tag<<8 | PasskeyBackupEligible, F: [][]byte{[]byte("p1"), key(1), []byte("id-1"), aaguid}})
+	s = f.log.Snapshot()
+	if p, ok := s.Passkey([]byte("id-1")); !ok || p.Root != tag || p.Flags != PasskeyBackupEligible {
+		t.Fatalf("passkey %+v, %v: want root %x", p, ok, tag)
+	}
+	if err := s.AdmitPasskey(Passkey{AAGUID: [16]byte(aaguid)}); err == nil {
+		t.Error("an unattested passkey signs in")
+	}
+	if n := testing.AllocsPerRun(1000, func() { _ = s.AdmitPasskey(Passkey{AAGUID: [16]byte(aaguid), Root: tag}) }); n != 0 {
+		t.Fatalf("AdmitPasskey allocates %v", n)
+	}
+	l2 := NewLogV2("acme", nil, testMethods)
+	if err := l2.Restore(f.log.Encode()); err != nil {
+		t.Fatal(err)
+	}
+	if p, roots := l2.Snapshot().PasskeyPolicy(); len(p.Roots) != 1 || !bytes.Equal(roots[0], der) {
+		t.Fatalf("replayed policy %+v: want the root", p)
+	}
+	f.add(t, f.admin, Draft{Kind: KindAttestation, F: [][]byte{nil, nil, nil, nil, nil}})
+	s = f.log.Snapshot()
+	if p, roots := s.PasskeyPolicy(); len(p.Roots) != 0 || roots != nil || s.AdmitPasskey(Passkey{AAGUID: [16]byte(aaguid)}) != nil {
+		t.Fatalf("cleared, yet %+v, %x", p, roots)
+	}
+	f.add(t, f.admin, Draft{Kind: KindCredential, F: [][]byte{[]byte("p1"), key(2), []byte("id-2"), aaguid}})
 }
 
 // Every time and expiry is at most the largest int64, so the state's signed second counts
