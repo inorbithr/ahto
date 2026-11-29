@@ -1,0 +1,140 @@
+package task
+
+import (
+	"context"
+	"sync/atomic"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/inorbithr/ahto/src/pb"
+	taskv1 "github.com/inorbithr/ahto/src/pb/ahto/task/v1"
+	"github.com/inorbithr/ahto/src/protocol"
+)
+
+// Name is the backend name of the task service in the gateway.
+const Name = "task"
+
+// Server is the task service (proto/ahto/task/v1) over a Store.
+type Server struct {
+	taskv1.UnimplementedTaskServiceServer
+
+	st *Store
+	// down says why there is no store, when st is nil.
+	down error
+	// public is public mode (SetPublic): the tree is the owner's own, so every call is
+	// refused.
+	public atomic.Bool
+}
+
+// NewServer serves st. With a nil st every call answers UNAVAILABLE with down: only
+// `ahto serve` opens the store, and the file may be held by another process.
+func NewServer(st *Store, down error) *Server { return &Server{st: st, down: down} }
+
+// SetPublic turns public mode on or off.
+func (s *Server) SetPublic(on bool) { s.public.Store(on) }
+
+// Local is the service for the gateway.
+func (s *Server) Local() (protocol.Local, error) {
+	files, err := pb.Files()
+	if err != nil {
+		return protocol.Local{}, err
+	}
+	return protocol.Local{Name: Name, Desc: &taskv1.TaskService_ServiceDesc, Impl: s, Files: files}, nil
+}
+
+// store is the store to call, or why there is none.
+func (s *Server) store() (*Store, error) {
+	switch {
+	case s.public.Load():
+		return nil, status.Error(codes.PermissionDenied, "tasks are the owner's own; this gateway is public")
+	case s.st == nil:
+		msg := "the task store is not open: only `ahto serve` opens it"
+		if s.down != nil {
+			msg += ": " + s.down.Error()
+		}
+		return nil, status.Error(codes.Unavailable, msg)
+	}
+	return s.st, nil
+}
+
+// call runs one unary method on the store.
+func call[Q, R any](s *Server, ctx context.Context, req Q, fn func(*Store, context.Context, Q) (R, error)) (R, error) {
+	st, err := s.store()
+	if err != nil {
+		var zero R
+		return zero, err
+	}
+	return fn(st, ctx, req)
+}
+
+func (s *Server) ListTasks(ctx context.Context, req *taskv1.ListTasksRequest) (*taskv1.ListTasksResponse, error) {
+	return call(s, ctx, req, (*Store).ListTasks)
+}
+
+func (s *Server) GetTask(ctx context.Context, req *taskv1.GetTaskRequest) (*taskv1.GetTaskResponse, error) {
+	return call(s, ctx, req, (*Store).GetTask)
+}
+
+func (s *Server) GetTree(ctx context.Context, req *taskv1.GetTreeRequest) (*taskv1.GetTreeResponse, error) {
+	return call(s, ctx, req, (*Store).GetTree)
+}
+
+func (s *Server) AddTask(ctx context.Context, req *taskv1.AddTaskRequest) (*taskv1.AddTaskResponse, error) {
+	return call(s, ctx, req, (*Store).AddTask)
+}
+
+func (s *Server) UpdateTask(ctx context.Context, req *taskv1.UpdateTaskRequest) (*taskv1.UpdateTaskResponse, error) {
+	return call(s, ctx, req, (*Store).UpdateTask)
+}
+
+func (s *Server) MoveTask(ctx context.Context, req *taskv1.MoveTaskRequest) (*taskv1.MoveTaskResponse, error) {
+	return call(s, ctx, req, (*Store).MoveTask)
+}
+
+func (s *Server) SetState(ctx context.Context, req *taskv1.SetStateRequest) (*taskv1.SetStateResponse, error) {
+	return call(s, ctx, req, (*Store).SetState)
+}
+
+func (s *Server) AddLink(ctx context.Context, req *taskv1.AddLinkRequest) (*taskv1.AddLinkResponse, error) {
+	return call(s, ctx, req, (*Store).AddLink)
+}
+
+func (s *Server) RemoveLink(ctx context.Context, req *taskv1.RemoveLinkRequest) (*taskv1.RemoveLinkResponse, error) {
+	return call(s, ctx, req, (*Store).RemoveLink)
+}
+
+func (s *Server) AddComment(ctx context.Context, req *taskv1.AddCommentRequest) (*taskv1.AddCommentResponse, error) {
+	return call(s, ctx, req, (*Store).AddComment)
+}
+
+func (s *Server) RemoveTask(ctx context.Context, req *taskv1.RemoveTaskRequest) (*taskv1.RemoveTaskResponse, error) {
+	return call(s, ctx, req, (*Store).RemoveTask)
+}
+
+func (s *Server) ListHistory(ctx context.Context, req *taskv1.ListHistoryRequest) (*taskv1.ListHistoryResponse, error) {
+	return call(s, ctx, req, (*Store).ListHistory)
+}
+
+func (s *Server) ListNext(ctx context.Context, req *taskv1.ListNextRequest) (*taskv1.ListNextResponse, error) {
+	return call(s, ctx, req, (*Store).ListNext)
+}
+
+func (s *Server) Export(ctx context.Context, req *taskv1.ExportRequest) (*taskv1.ExportResponse, error) {
+	return call(s, ctx, req, (*Store).Export)
+}
+
+func (s *Server) Import(ctx context.Context, req *taskv1.ImportRequest) (*taskv1.ImportResponse, error) {
+	return call(s, ctx, req, (*Store).Import)
+}
+
+func (s *Server) WatchTasks(req *taskv1.WatchTasksRequest, stream grpc.ServerStreamingServer[taskv1.WatchTasksResponse]) error {
+	st, err := s.store()
+	if err != nil {
+		return err
+	}
+	return st.Watch(stream.Context(), req, func(o *taskv1.Op) error {
+		return stream.Send(&taskv1.WatchTasksResponse{Op: o})
+	})
+}

@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/inorbithr/ahto/src/internal/paging"
 	"github.com/inorbithr/ahto/src/lake"
 	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/query"
@@ -41,7 +42,7 @@ func (s *Server) ListRepositories(ctx context.Context, req *sourcev1.ListReposit
 	if !slices.Contains(repoStates, state) {
 		return nil, status.Errorf(codes.InvalidArgument, "state %q is not ok or needs_attention", state)
 	}
-	size, from, err := pageArgs(req.GetPageSize(), req.GetPageToken(), maxLimit, maxLimit)
+	size, from, err := paging.Args(req.GetPageSize(), req.GetPageToken(), maxLimit, maxLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -116,10 +117,10 @@ func (s *Server) ListRepositories(ctx context.Context, req *sourcev1.ListReposit
 	}
 
 	if from > len(rows) {
-		return nil, errToken
+		return nil, paging.ErrToken
 	}
 	to := min(from+size, len(rows))
-	out.NextPageToken = nextToken(from, size, len(rows))
+	out.NextPageToken = paging.Next(from, size, len(rows))
 	page := make([]int, 0, to-from)
 	for i := from; i < to; i++ {
 		page = append(page, i)

@@ -103,10 +103,18 @@ func (g *Gateway) RESTHandler() http.Handler { return g.restHandler() }
 // Write sends the problem as the gateway's surfaces do: JSON with its status.
 func (p Problem) Write(w http.ResponseWriter) { writeProblem(w, p) }
 
-// rest serves the route that matches the path and the verb.
+// rest serves the route that matches the path and the verb. When several match, the one
+// with the most literal segments wins (/v1/tasks/tree before /v1/tasks/{id}); a tie goes
+// to the first in the table.
 func (g *Gateway) rest(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.EscapedPath()
 	found := false
+	var (
+		best     *transcode.Rpc
+		bestB    transcode.Binding
+		bestVars map[string]string
+		bestLit  = -1
+	)
 	for _, rpc := range g.table.Load().rpcs {
 		for _, b := range rpc.Bindings {
 			vars, ok := b.Template.Match(path)
@@ -114,11 +122,14 @@ func (g *Gateway) rest(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			found = true
-			if b.Verb == r.Method {
-				g.serve(w, r, rpc, b, vars)
-				return
+			if b.Verb == r.Method && b.Template.Literals() > bestLit {
+				best, bestB, bestVars, bestLit = rpc, b, vars, b.Template.Literals()
 			}
 		}
+	}
+	if best != nil {
+		g.serve(w, r, best, bestB, bestVars)
+		return
 	}
 	if found {
 		writeProblem(w, Problem{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed", Message: "the route does not take " + r.Method})

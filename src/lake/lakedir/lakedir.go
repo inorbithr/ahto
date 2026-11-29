@@ -6,8 +6,8 @@ package lakedir
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
+
+	"github.com/inorbithr/ahto/src/internal/datadir"
 )
 
 // Names relative to the lake directory (atlas/rfc/0004, Storage layout).
@@ -23,15 +23,7 @@ const (
 
 // Default is the lake directory when the config names none: $XDG_DATA_HOME/ahto/lake,
 // else $HOME/.local/share/ahto/lake; "" when neither is set.
-func Default() string {
-	if d := os.Getenv("XDG_DATA_HOME"); d != "" && filepath.IsAbs(d) {
-		return filepath.Join(d, "ahto", "lake")
-	}
-	if h, err := os.UserHomeDir(); err == nil && h != "" {
-		return filepath.Join(h, ".local", "share", "ahto", "lake")
-	}
-	return ""
-}
+func Default() string { return datadir.Join("lake") }
 
 // ManifestName is the file name of the manifest with sequence number seq.
 func ManifestName(seq int64) string { return fmt.Sprintf("m-%08d.json", seq) }

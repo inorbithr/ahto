@@ -111,6 +111,19 @@ func (t *Template) Fields() []string {
 	return out
 }
 
+// Literals is how many segments of the template are literal. When two templates match
+// one path, the one with more literals is the more specific: /v1/tasks/tree before
+// /v1/tasks/{id}.
+func (t *Template) Literals() int {
+	n := 0
+	for _, s := range t.segments {
+		if s.kind == segLiteral {
+			n++
+		}
+	}
+	return n
+}
+
 // Match reports whether an escaped URL path fits the template, and returns the value of
 // each variable keyed by its field path.
 func (t *Template) Match(escapedPath string) (map[string]string, bool) {

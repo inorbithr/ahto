@@ -1,0 +1,594 @@
+// Package task keeps the node's task tree (atlas/rfc/0020-native-task-tree.md): one
+// DuckDB file with an append-only op log (task_ops) and the tasks and links the ops add
+// up to. Every write goes through the rules in guards.go and appends one op per task it
+// changes; reads use the materialised rows.
+package task
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/internal/broadcast"
+)
+
+// Options are what the node gives the store besides its settings.
+type Options struct {
+	// PeerID names the node in each op: its libp2p peer id when it has a p2p key.
+	// Empty keeps a random id the store makes once and remembers.
+	PeerID string
+	// Sign signs an op_id with the node's p2p key. Nil leaves sig empty.
+	Sign func(msg []byte) ([]byte, error)
+	// Now is the wall clock; nil is time.Now. Tests set it.
+	Now func() time.Time
+}
+
+// Store is the task store of one node. It is safe for concurrent use: writes are
+// serialised, reads run beside them.
+type Store struct {
+	db      *duckdb.DB
+	sign    func([]byte) ([]byte, error)
+	clock   clock
+	changed broadcast.Signal
+
+	mu   sync.Mutex // serialises writes; guards seq
+	peer string
+	seq  int64
+}
+
+// schema_info keys the store keeps.
+const (
+	keyPeer    = "task_peer_id"
+	keyRebuild = "task_rebuild"
+)
+
+// Open opens (or makes) the store file read-write and brings its schema up to date. It
+// fails when another process holds the file.
+func Open(ctx context.Context, s Settings, o Options) (*Store, error) {
+	if err := s.Validate(); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(s.Path), 0o700); err != nil {
+		return nil, fmt.Errorf("task store: %w", err)
+	}
+	ds := duckdb.Settings{Path: s.Path}
+	ds.SetDefaults()
+	db, err := duckdb.Open(ctx, ds)
+	if err != nil {
+		return nil, fmt.Errorf("task store %s: %w", s.Path, err)
+	}
+	st := &Store{db: db, sign: o.Sign, clock: clock{nowFunc: o.Now}}
+	if err := st.init(ctx, ds, o.PeerID); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("task store %s: %w", s.Path, err)
+	}
+	return st, nil
+}
+
+func (st *Store) init(ctx context.Context, ds duckdb.Settings, peer string) error {
+	m, err := adapters.NewMigrator("tasks", duckdb.Kind, st.db, &ds)
+	if err != nil {
+		return err
+	}
+	if _, err := m.Up(ctx); err != nil {
+		return err
+	}
+	if peer == "" {
+		if peer, err = st.info(ctx, keyPeer); err != nil {
+			return err
+		}
+		if peer == "" {
+			var b [10]byte
+			_, _ = rand.Read(b[:])
+			peer = "local-" + hex.EncodeToString(b[:])
+			if err := st.setInfo(ctx, st.db.DB, keyPeer, peer); err != nil {
+				return err
+			}
+		}
+	}
+	st.peer = peer
+	if err := st.db.QueryRowContext(ctx, `SELECT COALESCE(max(seq), 0) FROM task_ops WHERE peer_id = ?`, peer).Scan(&st.seq); err != nil {
+		return err
+	}
+	var last sql.NullString
+	if err := st.db.QueryRowContext(ctx, `SELECT max(hlc) FROM task_ops`).Scan(&last); err != nil {
+		return err
+	}
+	st.clock.observe(last.String)
+	// An import that stopped between its op log and its rows finishes here.
+	pending, err := st.info(ctx, keyRebuild)
+	if err != nil {
+		return err
+	}
+	if pending != "" {
+		return st.rebuild(ctx)
+	}
+	return nil
+}
+
+// Close closes the file.
+func (st *Store) Close() error { return st.db.Close() }
+
+// PeerID is the id the store writes its ops as.
+func (st *Store) PeerID() string { return st.peer }
+
+func (st *Store) info(ctx context.Context, key string) (string, error) {
+	var v string
+	err := st.db.QueryRowContext(ctx, `SELECT value FROM schema_info WHERE key = ?`, key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return v, err
+}
+
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func (st *Store) setInfo(ctx context.Context, x execer, key, value string) error {
+	if value == "" {
+		_, err := x.ExecContext(ctx, `DELETE FROM schema_info WHERE key = ?`, key)
+		return err
+	}
+	_, err := x.ExecContext(ctx, `INSERT OR REPLACE INTO schema_info (key, value, updated_at) VALUES (?, ?, current_timestamp)`, key, value)
+	return err
+}
+
+// row is a task as the tasks table holds it.
+type row struct {
+	ID, ParentID, Rank, Title, Body, State, Size string
+	Hours                                        float64
+	StartOn, DueOn                               string
+	Labels                                       []string
+	Assignee, RepositoryID                       string
+	Acceptance, Evidence                         []string
+	PR                                           string
+	Deleted                                      bool
+	Version                                      string
+	CreatedAt                                    time.Time
+	CreatedBy                                    string
+	UpdatedAt                                    time.Time
+}
+
+// rowColumns select a row in the order scanRow reads it.
+const rowColumns = `t.id, COALESCE(t.parent_id, ''), t.rank, t.title, t.body, t.state, t.size,
+	COALESCE(t.hours, 0), COALESCE(CAST(t.start_on AS VARCHAR), ''), COALESCE(CAST(t.due_on AS VARCHAR), ''),
+	t.labels, t.assignee, COALESCE(t.repository_id, ''), t.acceptance, t.evidence, t.pr, t.deleted,
+	t.version, t.created_at, t.created_by, t.updated_at`
+
+type scanner interface{ Scan(dest ...any) error }
+
+// scanRow reads rowColumns, then extra.
+func scanRow(sc scanner, extra ...any) (*row, error) {
+	var r row
+	var labels, acceptance, evidence strList
+	dest := []any{&r.ID, &r.ParentID, &r.Rank, &r.Title, &r.Body, &r.State, &r.Size,
+		&r.Hours, &r.StartOn, &r.DueOn, &labels, &r.Assignee, &r.RepositoryID, &acceptance,
+		&evidence, &r.PR, &r.Deleted, &r.Version, &r.CreatedAt, &r.CreatedBy, &r.UpdatedAt}
+	if err := sc.Scan(append(dest, extra...)...); err != nil {
+		return nil, err
+	}
+	r.Labels, r.Acceptance, r.Evidence = labels, acceptance, evidence
+	return &r, nil
+}
+
+// strList scans a VARCHAR[].
+type strList []string
+
+func (l *strList) Scan(v any) error {
+	*l = (*l)[:0]
+	if v == nil {
+		return nil
+	}
+	items, ok := v.([]any)
+	if !ok {
+		return fmt.Errorf("task: a list column is %T", v)
+	}
+	out := make([]string, 0, len(items))
+	for _, it := range items {
+		s, _ := it.(string)
+		out = append(out, s)
+	}
+	*l = out
+	return nil
+}
+
+// values are the row's columns in table order, for an insert or the appender.
+func (r *row) values() []any {
+	nul := func(s string) any {
+		if s == "" {
+			return nil
+		}
+		return s
+	}
+	day := func(s string) any {
+		if t, err := time.Parse(time.DateOnly, s); err == nil {
+			return t
+		}
+		return nil
+	}
+	var hours any
+	if r.Hours != 0 {
+		hours = r.Hours
+	}
+	list := func(l []string) []string {
+		if l == nil {
+			return []string{}
+		}
+		return l
+	}
+	return []any{r.ID, nul(r.ParentID), r.Rank, r.Title, r.Body, r.State, r.Size, hours,
+		day(r.StartOn), day(r.DueOn), list(r.Labels), r.Assignee, nul(r.RepositoryID),
+		list(r.Acceptance), list(r.Evidence), r.PR, r.Deleted, r.Version, r.CreatedAt,
+		r.CreatedBy, r.UpdatedAt}
+}
+
+// op is one entry of the op log.
+type op struct {
+	ID, Peer string
+	Seq      int64
+	HLC      string
+	Task     string
+	Kind     string
+	Body     string
+	Sig      []byte
+}
+
+// hash is the op_id of the op's fields.
+func (o *op) hash() string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s\n%d\n%s\n%s\n%s\n%s", o.Peer, o.Seq, o.HLC, o.Task, o.Kind, o.Body))
+	return hex.EncodeToString(sum[:])
+}
+
+const opColumns = `op_id, peer_id, seq, hlc, task_id, kind, CAST(body AS VARCHAR), sig`
+
+func scanOp(sc scanner) (*op, error) {
+	var o op
+	if err := sc.Scan(&o.ID, &o.Peer, &o.Seq, &o.HLC, &o.Task, &o.Kind, &o.Body, &o.Sig); err != nil {
+		return nil, err
+	}
+	return &o, nil
+}
+
+// body is what an op changes, as JSON. A nil field is not changed.
+type body struct {
+	Title        *string   `json:"title,omitempty"`
+	Body         *string   `json:"body,omitempty"`
+	Size         *string   `json:"size,omitempty"`
+	Hours        *float64  `json:"hours,omitempty"`
+	StartOn      *string   `json:"start_on,omitempty"`
+	DueOn        *string   `json:"due_on,omitempty"`
+	Labels       *[]string `json:"labels,omitempty"`
+	Assignee     *string   `json:"assignee,omitempty"`
+	RepositoryID *string   `json:"repository_id,omitempty"`
+	Acceptance   *[]string `json:"acceptance,omitempty"`
+	Evidence     *[]string `json:"evidence,omitempty"`
+	PR           *string   `json:"pr,omitempty"`
+
+	// move and create
+	ParentID *string `json:"parent_id,omitempty"`
+	Rank     string  `json:"rank,omitempty"`
+	// create and state
+	State       string   `json:"state,omitempty"`
+	Reason      string   `json:"reason,omitempty"`
+	AddEvidence []string `json:"add_evidence,omitempty"`
+	// link and unlink: the task is from_id
+	ToID     string `json:"to_id,omitempty"`
+	LinkKind string `json:"kind,omitempty"`
+	// comment
+	Text string `json:"text,omitempty"`
+	// ForceReason is why the rules in Forced were skipped.
+	ForceReason string   `json:"force_reason,omitempty"`
+	Forced      []string `json:"forced,omitempty"`
+}
+
+// newOp makes the node's next op; the caller holds st.mu and appends it in the same
+// transaction, or gives seq back on a failure.
+func (st *Store) newOp(task, kind string, b *body) (*op, error) {
+	raw, err := json.Marshal(b)
+	if err != nil {
+		return nil, err
+	}
+	st.seq++
+	o := &op{Peer: st.peer, Seq: st.seq, HLC: st.clock.now(), Task: task, Kind: kind, Body: string(raw)}
+	o.ID = o.hash()
+	if st.sign != nil {
+		// TODO(chunk 4): other nodes check sig when ops travel over P2P.
+		if o.Sig, err = st.sign([]byte(o.ID)); err != nil {
+			st.seq--
+			return nil, fmt.Errorf("task: sign op: %w", err)
+		}
+	}
+	return o, nil
+}
+
+func insertOp(ctx context.Context, x execer, o *op) error {
+	_, err := x.ExecContext(ctx, `INSERT INTO task_ops VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		o.ID, o.Peer, o.Seq, o.HLC, o.Task, o.Kind, o.Body, o.Sig)
+	return err
+}
+
+// model is what apply reads and writes: the database in a write, memory in a rebuild.
+type model interface {
+	get(id string) (*row, error) // nil, nil when there is none
+	put(r *row) error
+	link(from, to, kind string, on bool) error
+}
+
+// apply changes the model as the op says. It is the one meaning of an op: a write
+// applies the op it appends, and a rebuild applies the whole log in (hlc, peer_id)
+// order. An op that no longer fits (a task that is gone, a move into its own subtree)
+// changes nothing.
+func apply(m model, o *op) error {
+	var b body
+	if err := json.Unmarshal([]byte(o.Body), &b); err != nil {
+		return fmt.Errorf("task: op %s: %w", o.ID, err)
+	}
+	at := hlcTime(o.HLC)
+	switch o.Kind {
+	case "link", "unlink":
+		return m.link(o.Task, b.ToID, b.LinkKind, o.Kind == "link")
+	case "comment":
+		return nil
+	}
+	r, err := m.get(o.Task)
+	if err != nil {
+		return err
+	}
+	switch o.Kind {
+	case "create":
+		if r != nil {
+			return nil
+		}
+		r = &row{ID: o.Task, Rank: b.Rank, State: b.State, CreatedAt: at, CreatedBy: o.Peer}
+		if b.ParentID != nil {
+			r.ParentID = *b.ParentID
+		}
+		b.setFields(r)
+	case "set":
+		if r == nil {
+			return nil
+		}
+		b.setFields(r)
+	case "move":
+		if r == nil || b.ParentID == nil {
+			return nil
+		}
+		if cyc, err := under(m, *b.ParentID, r.ID); err != nil || cyc {
+			return err
+		}
+		r.ParentID, r.Rank = *b.ParentID, b.Rank
+	case "state":
+		if r == nil {
+			return nil
+		}
+		r.State = b.State
+		r.Evidence = append(r.Evidence, b.AddEvidence...)
+		if b.PR != nil {
+			r.PR = *b.PR
+		}
+	case "delete":
+		if r == nil {
+			return nil
+		}
+		r.Deleted = true
+	default:
+		return fmt.Errorf("task: op %s has kind %q", o.ID, o.Kind)
+	}
+	r.Version, r.UpdatedAt = o.HLC, at
+	return m.put(r)
+}
+
+// under says whether id is top or under it; "" is under nothing.
+func under(m model, id, top string) (bool, error) {
+	for seen := 0; id != "" && seen < 100000; seen++ {
+		if id == top {
+			return true, nil
+		}
+		r, err := m.get(id)
+		if err != nil || r == nil {
+			return false, err
+		}
+		id = r.ParentID
+	}
+	return false, nil
+}
+
+// setFields copies the fields the body has.
+func (b *body) setFields(r *row) {
+	set := func(dst *string, v *string) {
+		if v != nil {
+			*dst = *v
+		}
+	}
+	setList := func(dst *[]string, v *[]string) {
+		if v != nil {
+			*dst = append([]string(nil), (*v)...)
+		}
+	}
+	set(&r.Title, b.Title)
+	set(&r.Body, b.Body)
+	set(&r.Size, b.Size)
+	if b.Hours != nil {
+		r.Hours = *b.Hours
+	}
+	set(&r.StartOn, b.StartOn)
+	set(&r.DueOn, b.DueOn)
+	setList(&r.Labels, b.Labels)
+	set(&r.Assignee, b.Assignee)
+	set(&r.RepositoryID, b.RepositoryID)
+	setList(&r.Acceptance, b.Acceptance)
+	setList(&r.Evidence, b.Evidence)
+	set(&r.PR, b.PR)
+}
+
+// txModel is the model over a write's transaction.
+type txModel struct {
+	ctx context.Context
+	tx  *sql.Tx
+}
+
+func (m txModel) get(id string) (*row, error) {
+	r, err := scanRow(m.tx.QueryRowContext(m.ctx, `SELECT `+rowColumns+` FROM tasks t WHERE t.id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return r, err
+}
+
+func (m txModel) put(r *row) error {
+	_, err := m.tx.ExecContext(m.ctx, `INSERT OR REPLACE INTO tasks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, r.values()...)
+	return err
+}
+
+func (m txModel) link(from, to, kind string, on bool) error {
+	q := `DELETE FROM task_links WHERE from_id = ? AND to_id = ? AND kind = ?`
+	if on {
+		q = `INSERT OR IGNORE INTO task_links VALUES (?, ?, ?)`
+	}
+	_, err := m.tx.ExecContext(m.ctx, q, from, to, kind)
+	return err
+}
+
+// memModel is the model of a rebuild.
+type memModel struct {
+	rows  map[string]*row
+	order []string
+	links map[[3]string]bool
+}
+
+func (m *memModel) get(id string) (*row, error) { return m.rows[id], nil }
+
+func (m *memModel) put(r *row) error {
+	if _, ok := m.rows[r.ID]; !ok {
+		m.order = append(m.order, r.ID)
+	}
+	m.rows[r.ID] = r
+	return nil
+}
+
+func (m *memModel) link(from, to, kind string, on bool) error {
+	k := [3]string{from, to, kind}
+	if on {
+		m.links[k] = true
+	} else {
+		delete(m.links, k)
+	}
+	return nil
+}
+
+// rebuild works the tasks and links out again from the whole op log. The appender is
+// not transactional, so the schema_info marker keyRebuild stays set until the rows are
+// all in: Open finishes a rebuild a crash stopped.
+func (st *Store) rebuild(ctx context.Context) error {
+	m := &memModel{rows: map[string]*row{}, links: map[[3]string]bool{}}
+	rows, err := st.db.QueryContext(ctx, `SELECT `+opColumns+` FROM task_ops ORDER BY hlc, peer_id, seq`)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		o, err := scanOp(rows)
+		if err != nil {
+			return errors.Join(err, rows.Close())
+		}
+		if err := apply(m, o); err != nil {
+			return errors.Join(err, rows.Close())
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, q := range []string{`DELETE FROM task_links`, `DELETE FROM tasks`} {
+		if _, err := st.db.ExecContext(ctx, q); err != nil {
+			return err
+		}
+	}
+	tasks := make([][]any, 0, len(m.order))
+	for _, id := range m.order {
+		tasks = append(tasks, m.rows[id].values())
+	}
+	if _, err := st.db.AppendRows(ctx, "", "tasks", tasks); err != nil {
+		return err
+	}
+	links := make([][]any, 0, len(m.links))
+	for k := range m.links {
+		links = append(links, []any{k[0], k[1], k[2]})
+	}
+	if _, err := st.db.AppendRows(ctx, "", "task_links", links); err != nil {
+		return err
+	}
+	return st.setInfo(ctx, st.db.DB, keyRebuild, "")
+}
+
+// write runs one write: fn reads in the transaction, checks the rules and returns the
+// ops to append; each is applied as it is appended, and the changed rows are read back
+// for the answer. Writes are serialised.
+func (st *Store) write(ctx context.Context, fn func(w *writer) error) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	seq := st.seq
+	tx, err := st.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	w := &writer{st: st, ctx: ctx, tx: tx, m: txModel{ctx: ctx, tx: tx}}
+	err = fn(w)
+	if err == nil && len(w.ops) > 0 {
+		err = tx.Commit()
+	} else {
+		err = errors.Join(err, tx.Rollback())
+	}
+	if err != nil {
+		st.seq = seq
+		return err
+	}
+	if len(w.ops) > 0 {
+		st.changed.Notify()
+	}
+	return nil
+}
+
+// writer is one write in progress.
+type writer struct {
+	st  *Store
+	ctx context.Context
+	tx  *sql.Tx
+	m   txModel
+	ops []*op
+}
+
+// append makes an op, appends it and applies it.
+func (w *writer) append(task, kind string, b *body) (*op, error) {
+	o, err := w.st.newOp(task, kind, b)
+	if err != nil {
+		return nil, err
+	}
+	if err := insertOp(w.ctx, w.tx, o); err != nil {
+		return nil, err
+	}
+	if err := apply(w.m, o); err != nil {
+		return nil, err
+	}
+	w.ops = append(w.ops, o)
+	return o, nil
+}
+
+// live is the task when it exists and is not removed.
+func (w *writer) live(id string) (*row, error) {
+	r, err := w.m.get(id)
+	if err != nil || r == nil || r.Deleted {
+		return nil, err
+	}
+	return r, nil
+}

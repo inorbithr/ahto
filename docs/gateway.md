@@ -83,6 +83,10 @@ curl 127.0.0.1:8080/openapi.json
 
 Fields of nested messages are query parameters with dots: `?filter.page.size=5`.
 
+When two routes match one path, the one with more literal segments is served:
+`GET /v1/tasks/tree` is `GetTree`, not `GetTask` with the id `tree`. A tie goes to the rpc
+listed first.
+
 ### JSON-RPC
 
 ```sh
@@ -165,6 +169,12 @@ mise run mcp:tools    # print the tool table as JSON, serve nothing
 Each rpc is one tool. Its description is the comment of the rpc in the proto file, and its
 input schema is built from the request message. A server stream is collected into one
 answer, up to the limits in `protocol.streams` or `protocol.mcp`.
+
+A tool's hints (read only, destructive, idempotent) follow from the rpc: one served by
+`GET` or marked `NO_SIDE_EFFECTS` reads, one marked `IDEMPOTENT` is idempotent, and a write
+destroys unless its name starts with `Add` or `Sync`. An rpc can set them itself with the
+option `(ahto.base.v1.tool)` from `proto/ahto/base/v1/options.proto`, as the task service
+does for `UpdateTask` (a write that destroys nothing) and `Import` (idempotent).
 
 By default `tools/list` is brief: each tool has its title, the first sentence of its
 description and the names and types of its fields, and a `describe_tools` tool gives any tool in
@@ -374,6 +384,66 @@ as `5s`) as query parameters; it answers `Cache-Control: no-store` and no `ETag`
 ```sh
 curl -o city.arrow '127.0.0.1:8080/arrow/v1/<repo>/stats?commit=<id>'
 curl -o rows.arrow --data-binary 'SELECT * FROM commits' '127.0.0.1:8080/arrow/v1/<repo>/query?limit=50000'
+```
+
+## The task service
+
+The task service (`proto/ahto/task/v1/task.proto`, backend `task`) keeps the node's task
+tree: projects at the root, epics under them, and tasks to any depth. The design is in
+[RFC 0020](../atlas/rfc/0020-native-task-tree.md) and
+[ADR 0014](../atlas/adr/0014-tasks-are-native-one-store-per-node-merged-per-field.md).
+
+The tree lives in one DuckDB file, `tasks.path` (by default `tasks/tasks.duckdb` in ahto's
+data folder). Only `ahto serve` opens it. In any other command, or when another process holds
+the file, every task rpc answers `UNAVAILABLE` and says why. In public mode every task rpc
+answers `PERMISSION_DENIED`: the tree is the owner's own.
+
+| Rpc | REST | What it does |
+|---|---|---|
+| `ListTasks` | `GET /v1/tasks` | tasks by parent, depth, state, label, repository or assignee, paged |
+| `GetTask` | `GET /v1/tasks/{id}` | one task with its path from the root, its links and its rollup |
+| `GetTree` | `GET /v1/tasks/tree` | a subtree in rank order, to a depth, with each node's rollup |
+| `AddTask` | `POST /v1/tasks` | a task under a parent, or a project; after or before a sibling |
+| `UpdateTask` | `PATCH /v1/tasks/{id}` | the fields in `update_mask` |
+| `MoveTask` | `POST /v1/tasks/{id}/move` | to another parent or place among siblings |
+| `SetState` | `POST /v1/tasks/{id}/state` | the state, with evidence, a pull request or a reason |
+| `AddLink`, `RemoveLink` | `POST /v1/tasks/{from_id}/links`, `.../links/remove` | `depends_on`, `relates`, `duplicates` |
+| `AddComment` | `POST /v1/tasks/{task_id}/comments` | a comment, kept in the history |
+| `RemoveTask` | `DELETE /v1/tasks/{id}` | a tombstone on the task and its subtree |
+| `ListHistory` | `GET /v1/tasks/history` | the ops of a task or a subtree, newest first, paged |
+| `ListNext` | `GET /v1/tasks/next` | ready tasks whose dependencies are done, by due day then rank |
+| `WatchTasks` | `GET /v1/tasks/watch` | a stream of new ops |
+| `Export`, `Import` | `GET /v1/tasks/export`, `POST /v1/tasks/import` | the whole op log in the `ahto.task.v1` format |
+
+States are `backlog`, `ready`, `doing`, `review`, `done` and `dropped`. A rollup counts the
+subtree below a task, not the task itself: total, done, dropped, hours and the latest due day.
+
+**Guards.** A write that breaks a rule answers `FAILED_PRECONDITION` with a `Refusal` detail
+naming the guard: `dependencies_done` (doing while a dependency is open), `open_children`
+(done while a child is open), `evidence` (done with no evidence and no pull request) and
+`reason` (dropped, or leaving done, without one). These four are skipped by a
+`force_reason`, which the op keeps with the guards it skipped. `move_cycle`,
+`dependency_cycle`, `missing` and `state` keep the tree whole and cannot be forced. Over REST
+a refusal is HTTP 400.
+
+**Versions.** Every task has a `version`. Pass it as `expected_version` on a write: when the
+task changed since, the write answers `ABORTED` with a `Conflict` detail that holds the task
+as it is now. Without `expected_version` the write is blind. Links and comments do not change
+the version.
+
+**History.** Every write is an op in an append-only log: its `op_id` is the SHA-256 of its
+fields, and with p2p on and its key there, `sig` is the node's ed25519 signature. `Import`
+refuses an export with a changed op, adds only the ops the store lacks, and works the tree out
+again, so importing twice adds nothing.
+
+```sh
+curl -X POST 127.0.0.1:8080/v1/tasks -d '{"title":"ahto","state":"STATE_READY"}'
+curl -X POST 127.0.0.1:8080/v1/tasks -d '{"parent_id":"<id>","title":"write the docs","state":"STATE_READY","due_on":"2026-12-15"}'
+curl '127.0.0.1:8080/v1/tasks/tree?id=<id>&depth=2'
+curl 127.0.0.1:8080/v1/tasks/next
+curl -X POST 127.0.0.1:8080/v1/tasks/<id>/state -d '{"state":"STATE_DONE","pr":"<pull request url>"}'
+curl -o tasks.json 127.0.0.1:8080/v1/tasks/export
+curl -X POST 127.0.0.1:8080/v1/tasks/import --data-binary @tasks.json   # on another node
 ```
 
 ## Configuration

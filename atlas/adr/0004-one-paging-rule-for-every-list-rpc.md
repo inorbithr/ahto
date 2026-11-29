@@ -63,3 +63,6 @@ caps a list that has no next page; it is not paging.
   limit check in Search. Proof: `src/source/page_test.go` (token round trip, foreign and
   bad tokens refused, a walk of 5 rows by 2, size bounds and the error text), the existing
   ListRepositories and SearchAdvisories bad-token tests, and `mise run ci`.
+- 2026-11-29: the helper moved to `src/internal/paging` so services other than source use it;
+  `ListTasks` and `ListHistory` of the task service (RFC 0020) page with it. No change to the
+  rule, the token codec or the errors.

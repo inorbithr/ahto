@@ -30,6 +30,7 @@ import (
 
 	ahtoarrow "github.com/inorbithr/ahto/src/adapters/arrow"
 	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/internal/broadcast"
 	"github.com/inorbithr/ahto/src/pb"
 	functionv1 "github.com/inorbithr/ahto/src/pb/ahto/function/v1"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -106,7 +107,7 @@ type Server struct {
 	fns map[string]*entry
 	// changed is closed, and replaced, each time a function is added, replaced or removed
 	// or records a run, and when the server closes; mu guards it and closed.
-	changed chan struct{}
+	changed broadcast.Signal
 	closed  bool
 }
 
@@ -132,7 +133,7 @@ func NewServer(opts ServerOptions) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{opts: opts, rt: rt, cache: cache, builtinCache: newBatchCache(256), fns: map[string]*entry{}, changed: make(chan struct{})}
+	s := &Server{opts: opts, rt: rt, cache: cache, builtinCache: newBatchCache(256), fns: map[string]*entry{}}
 	for i := range opts.Builtins {
 		b := &opts.Builtins[i]
 		if !nameRE.MatchString(b.Name) || s.fns[b.Name] != nil {
@@ -677,7 +678,7 @@ func (s *Server) WatchRuns(req *functionv1.WatchRunsRequest, stream grpc.ServerS
 	var last uint64 // the id of the newest run sent
 	for {
 		s.mu.RLock()
-		changed, closed, e := s.changed, s.closed, s.fns[req.GetName()]
+		changed, closed, e := s.changed.C(), s.closed, s.fns[req.GetName()]
 		s.mu.RUnlock()
 		switch {
 		case closed:
@@ -711,10 +712,7 @@ func (s *Server) WatchRuns(req *functionv1.WatchRunsRequest, stream grpc.ServerS
 }
 
 // notify wakes every WatchRuns. s.mu is held for writing.
-func (s *Server) notify() {
-	close(s.changed)
-	s.changed = make(chan struct{})
-}
+func (s *Server) notify() { s.changed.Notify() }
 
 // GetRun gets one run of a function.
 func (s *Server) GetRun(_ context.Context, req *functionv1.GetRunRequest) (*functionv1.GetRunResponse, error) {

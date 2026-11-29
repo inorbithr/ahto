@@ -79,6 +79,16 @@ lake:
 `query_memory` is 50% and not DuckDB's 80% because a crawl and the gateway each open an
 engine, and at 80% a large derive could run the machine out of memory.
 
+## Tasks
+
+[The task service](gateway.md#the-task-service) keeps the node's task tree in one DuckDB
+file. Only `ahto serve` opens it.
+
+```yaml
+tasks:
+  path: ~/.local/share/ahto/tasks/tasks.duckdb   # the default is tasks/tasks.duckdb in ahto's data folder
+```
+
 ## The gateway, adapters and peers
 
 - `protocol`: the gateway's address, TLS, backends, allowed rpcs, streams, surfaces and MCP

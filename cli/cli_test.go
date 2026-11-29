@@ -200,7 +200,8 @@ func TestProtocolSection(t *testing.T) {
 		"settings_list_settings,settings_update_settings,"+
 		"source_add_repository,source_find_files,source_get_activity,source_get_blame,source_get_commit,source_get_file,source_get_file_summary,source_get_review,source_get_schema,source_get_sync_job,source_get_syntax,source_get_tree,source_get_upkeep,"+
 		"source_list_authors,source_list_file_stats,source_list_folders,source_list_history,source_list_repositories,source_list_sync_jobs,source_remove_repository,source_resolve,source_run_query,"+
-		"source_search,source_set_sync_schedule,source_stream_activity,source_stream_file_stats,source_stream_history,source_stream_query,source_stream_time_lapse,source_stream_upkeep,source_sync_repository,source_watch_snapshots,source_watch_sync_jobs" {
+		"source_search,source_set_sync_schedule,source_stream_activity,source_stream_file_stats,source_stream_history,source_stream_query,source_stream_time_lapse,source_stream_upkeep,source_sync_repository,source_watch_snapshots,source_watch_sync_jobs,"+
+		"task_add_comment,task_add_link,task_add_task,task_export,task_get_task,task_get_tree,task_import,task_list_history,task_list_next,task_list_tasks,task_move_task,task_remove_link,task_remove_task,task_set_state,task_update_task,task_watch_tasks" {
 		t.Errorf("table: %+v, tools %s, titles %v", table.Server, got, titles)
 	}
 
@@ -286,9 +287,10 @@ func TestMigrateCommand(t *testing.T) {
 		want []string
 	}{
 		{[]string{"status"}, []string{"ADAPTER  KIND     MIGRATION", "lake     parquet  -                      no migrations", "local    duckdb   00001_schema_info.sql  pending"}},
-		{[]string{"up"}, []string{"lake (parquet): no migrations", "local (duckdb): applied 00001_schema_info.sql"}},
+		{[]string{"up"}, []string{"lake (parquet): no migrations", "local (duckdb): applied 00001_schema_info.sql", "local (duckdb): applied 00002_tasks.sql"}},
 		{[]string{"status", "local"}, []string{"local    duckdb  00001_schema_info.sql  applied"}},
-		{[]string{"up", "local"}, []string{"local (duckdb): up to date at version 1"}},
+		{[]string{"up", "local"}, []string{"local (duckdb): up to date at version 2"}},
+		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00002_tasks.sql"}},
 		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00001_schema_info.sql"}},
 		{[]string{"down", "local"}, []string{"local (duckdb): nothing to roll back"}},
 	} {
