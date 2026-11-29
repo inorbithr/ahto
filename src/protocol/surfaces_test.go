@@ -426,9 +426,10 @@ func TestMQTT(t *testing.T) {
 	}
 
 	write(packets.Packet{FixedHeader: packets.FixedHeader{Type: packets.Connect}, Connect: packets.ConnectParams{
-		ProtocolName: []byte("MQTT"), Clean: true, Keepalive: 30, ClientIdentifier: "test",
+		ProtocolName: []byte("MQTT"), Clean: true, Keepalive: 30,
 	}})
-	if ack := read(packets.Connack); ack.ReasonCode != 0 {
+	// No client ID: the broker names the client with xid (third_party/xid, ADR 0015).
+	if ack := read(packets.Connack); ack.ReasonCode != 0 || len(ack.Properties.AssignedClientID) != 20 {
 		t.Fatalf("connack: %+v", ack)
 	}
 	// The client hears every topic, so a request handed to subscribers would show.
