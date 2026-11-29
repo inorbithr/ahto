@@ -523,6 +523,39 @@ is now opt-in.
 - `src/perf`: `--profile DIR,trace` turns the execution trace on; `goroutineleak.pprof`
   is written with the other profiles.
 
+### Linux and the demo server
+
+Each line says whether it was measured, extrapolated or read from the code.
+
+- **Linux benefit of the allocator switch: not proven (measured, inconclusive).** cargo in
+  Docker with 2 CPUs on a host with load average 41, this change against its base, three
+  runs each, 2026-11-29: medians of 172 s with the change and 182 s without. The base alone
+  ranged from 172 s to 255 s, so the difference is inside the noise. The one-call tree copy
+  removes cgo crossings on any OS (extrapolated from the macOS instruction counts); the
+  allocator part may matter less with glibc's `malloc`. To re-measure: an idle 8-core Linux
+  machine.
+- **The demo server's memory during a long parse (measured, 2026-11-29 22:01 UTC, 15 GB
+  RAM, 8 cores).**
+  - The gateway's resident set is 6.18 GB, all anonymous memory: Go heap, C (tree-sitter)
+    and DuckDB together.
+  - Its `git cat-file` child shows 2.93 GB resident, but 2.79 GB of it is file-backed: the
+    pack files mapped with mmap. That is page cache the kernel takes back under pressure,
+    not memory the process holds. Adding the two resident sets overstates use by that much.
+  - Memory did not grow with the history parsed so far.
+- **Several DuckDB engines, each with its own cap (read from the code).** Every
+  `query.Open` (`src/query/query.go`) opens its own DuckDB with `memory_limit` set to
+  `lake.limits.query_memory`, 50% of RAM by default (about 7.5 GB on the demo server). The
+  gateway keeps one open (`src/source/source.go`); a parse opens another to list its
+  candidates (`candidates` in `src/parse/run.go`, closed once they are read, and loaded as
+  rows in Go first); a derive opens another. So two engines in one process may together
+  reach the whole machine. One engine per process with a single cap, or caps that add up
+  to the setting, would close that.
+- **Not measured yet.** DuckDB's own split (`SELECT tag, memory_usage_bytes FROM
+  duckdb_memory()`) inside the gateway, and a heap and CPU profile of the gateway. `ahto
+  query sql` opens the lake itself, so it would report a new engine, not the gateway's.
+  Both wait for the next natural restart of the gateway with `--pprof-listen`, after the
+  current parse, since restarting mid-parse loses it.
+
 ## Next
 
 - **The syntax_nodes writer lock.** 68 s of waiting in a 10.7 s parse. Batching rows per
