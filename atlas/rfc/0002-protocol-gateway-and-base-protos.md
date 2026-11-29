@@ -569,6 +569,9 @@ it is.
   `web-app`, a name the publish job's `ahto-*` pattern does not take. Every target job
   downloads it into `ui/app/dist` before `scripts/build.sh`, and after the build checks that
   the binary holds the entry chunk's name, so a release without the web app fails.
+- Both release jobs install their tools with mise-action's `cache: false`: on PR #64 zizmor
+  flagged the new `web-app` job for cache poisoning (2026-11-29), since a poisoned cache
+  entry would end up in the published binaries. A release installs pnpm, node and Go fresh.
 - Public mode is unchanged. The demo keeps serving the web app from Caddy, since its proxy
   already sends `/api`.
 
@@ -593,6 +596,8 @@ it is.
   `/ahto/api` behind a proxy prefix, the gateway's own `/llms.txt` at the root, and POST `/`
   not reaching the app. `TestNoWebApp` covers the build without one. `TestHelp` passes.
 - `golangci-lint` on the changed packages and `actionlint` on the release workflow: no issues.
+- zizmor 1.31.1 (`--offline`) on the release workflow: two high cache-poisoning findings
+  before `cache: false`, none after (2026-11-29).
 - A binary built by `scripts/build.sh` with a built `ui/app/dist`, run with `serve --listen`
   on a spare port over an empty lake, answered `/` and `/docs/getting-started` as HTML,
   `/assets/index-*.js` with the one-year cache, `/healthz`, `/api/healthz`, `/v1/base/ping`,
