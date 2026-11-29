@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/graphql-go/graphql"
+	"io/fs"
 	"maps"
 	"net"
 	"os"
@@ -57,6 +58,9 @@ type Options struct {
 	// Binary are the rpcs that also answer in a binary format on the WebSocket surface,
 	// for a call frame that asks for it (binary.go).
 	Binary []Binary
+	// UI is the built web app, answered at "/" with the gateway also below /api (ui.go).
+	// Nil serves the gateway alone.
+	UI fs.FS
 }
 
 // Local is one gRPC service that runs in this process, with no port.

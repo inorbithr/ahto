@@ -1,6 +1,10 @@
 /ahto
 .DS_Store
 dist/
+# The web app scripts/build.sh copies in for the embed; only the placeholder is committed.
+!/src/webui/dist/
+/src/webui/dist/*
+!/src/webui/dist/.keep
 # Secrets never live in the repository: `.env.example` names the variables, you set them.
 .env
 .env.*

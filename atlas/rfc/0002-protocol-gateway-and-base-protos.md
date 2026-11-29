@@ -516,3 +516,97 @@ built. The gateway and command docs cover the transports and give a stdio client
 - No authentication on any transport; stdio is only as safe as the process that starts ahto.
 - stdio starts no P2P node and serves one session per process.
 - SSE sessions last as long as their stream; nothing resumes a dropped one.
+
+## Addition: the web app built into ahto serve (2026-11-28)
+
+### What was asked
+
+An installed ahto had no web app: the released binary served the gateway alone, and the web
+app ran only from the checkout with `mise run dev:all`. Asked: build `ui/app/dist` in the
+release job and embed it, have `ahto serve` answer it at `/` with the API also below `/api`
+(the prefix the web app and the demo's proxy already use), add `--no-ui`, and have the README
+and getting started say "ahto serve, then open http://127.0.0.1:8080". Public mode stays as
+it is.
+
+### What was found (read 2026-11-28)
+
+- `src/protocol/http.go`: `Router` registers `/healthz`, `/readyz` and every surface on one
+  mux; REST is the catch-all at `/`, and every proto REST route starts with `/v1`.
+- `ForwardedPrefix` already reads and checks `X-Forwarded-Prefix`, and the pages for agents
+  and `/openapi.json` put it in front of their paths. The demo's proxy sends `/api`.
+- The web app (`ui/app`) calls the gateway at `/api`, routes its pages with `/docs/<slug>`
+  and the URL hash, and its build holds `index.html`, hashed files under `assets/`,
+  `docs/*.md`, `llms.txt` and `favicon.svg`. `/llms.txt` is also a gateway path.
+- `.github/workflows/release.yml` built one binary per target with `scripts/build.sh` and
+  installed only Go; no job built the web app. `mise.toml` has `ui:setup` and `ui:build`.
+- `scripts/deploy.sh` leaves `/ui` out of what it copies to the demo server and serves the
+  web app from Caddy, so the demo binary is built without it.
+
+### What was decided, and why
+
+- `src/webui` embeds `dist` (`//go:embed all:dist`), and `FS` returns it only when it holds
+  `index.html`; git keeps only `dist/.keep`. `scripts/build.sh` copies `ui/app/dist` in when
+  it holds a build and empties it otherwise, so a plain `go build` and a build without a web
+  app still work and serve the gateway alone.
+- `protocol.Options.UI` carries the web app; the gateway stays a library that knows nothing
+  of `ui/app`. With it, `withUI` (`src/protocol/ui.go`) wraps the router:
+  - a path below `/api` goes to the gateway without the prefix, with `/api` added to
+    `X-Forwarded-Prefix` after any prefix a proxy sent, so the agent pages name `/api` paths
+    and a proxy that mounts ahto under `/ahto` gets `/ahto/api`;
+  - the gateway's own paths win at the root (a mux pattern other than the REST catch-all, or
+    a path whose first segment starts a REST route), so `/mcp`, `/healthz`, `/llms.txt`,
+    `/openapi.json` and a mistyped `/v1` path answer as they did;
+  - any other `GET` or `HEAD` gets the file, or `index.html` for a client that takes HTML; a
+    missing file under `assets/` or a missing `.md` stays a JSON 404, so a broken build
+    fails loudly instead of answering HTML for a script;
+  - gRPC and every other method go to the gateway unchanged.
+- Caching matches the demo's Caddy: `assets/` is immutable for a year, the rest is
+  `no-cache`, `.md` is `text/markdown`, and every file has `nosniff`.
+- `ahto serve` on a port passes the web app; `--no-ui`, `--stdio` and `mcp-tools` do not.
+  Without it nothing changes: `/` is the JSON 404 and `/api` is not a prefix.
+- The release workflow builds the web app once (job `web-app`: mise installs pnpm and node,
+  then `pnpm install --frozen-lockfile` and `pnpm build`) and uploads it as the artifact
+  `web-app`, a name the publish job's `ahto-*` pattern does not take. Every target job
+  downloads it into `ui/app/dist` before `scripts/build.sh`, and after the build checks that
+  the binary holds the entry chunk's name, so a release without the web app fails.
+- Public mode is unchanged. The demo keeps serving the web app from Caddy, since its proxy
+  already sends `/api`.
+
+### What was built
+
+- `src/webui/webui.go`, `src/webui/dist/.keep`, and `.gitignore` lines that keep only the
+  placeholder.
+- `src/protocol/ui.go` (`APIPrefix`, `withUI`, `stripAPI`, `owns`, `serveUI`, `uiFile`) and
+  `ui_test.go`; `Options.UI` in `registry.go`; `Router` ends in `guard(withUI(...))`.
+- `cli/settings.go`: `webApp(cmd)` and the `--no-ui` flag of `serve`.
+- `scripts/build.sh`: the embed step. `.github/workflows/release.yml`: the `web-app` job, the
+  download and the embed check.
+- Docs: the README quick start, getting started, the "The web app" section of the gateway
+  page, and the `serve` row of the commands page.
+
+### Proof (2026-11-28, macOS arm64, Go 1.27.4)
+
+- `go test -tags=duckdb_arrow` passes for `cli`, `src/protocol` and `transcode`. `TestWebApp`
+  covers the index, an app route as HTML, a hashed asset with its cache header and
+  `nosniff`, a `.md` as `text/markdown`, missing assets, `.md` files and `/v1` paths as JSON
+  404s, `/api/healthz`, `/api/v1/base/ping`, `/api/llms.txt` with `/api` paths and with
+  `/ahto/api` behind a proxy prefix, the gateway's own `/llms.txt` at the root, and POST `/`
+  not reaching the app. `TestNoWebApp` covers the build without one. `TestHelp` passes.
+- `golangci-lint` on the changed packages and `actionlint` on the release workflow: no issues.
+- A binary built by `scripts/build.sh` with a built `ui/app/dist`, run with `serve --listen`
+  on a spare port over an empty lake, answered `/` and `/docs/getting-started` as HTML,
+  `/assets/index-*.js` with the one-year cache, `/healthz`, `/api/healthz`, `/v1/base/ping`,
+  `/api/v1/base/ping` and an MCP `initialize` at `/api/mcp` with 200, and `/assets/nope.js`
+  and `/v1/nothing` with JSON 404s. With `--no-ui`, `/` and `/api/healthz` were JSON 404s and
+  `/healthz` was 200.
+- The release check holds: the embedding binary contains its entry chunk's name, and a
+  binary built without the web app does not.
+
+### Not built, and limits
+
+- The release job is proved by `actionlint` and the local build, not by a tagged release;
+  the first tag after this lands is its real run.
+- A binary built in the checkout embeds whatever `ui/app/dist` holds, which may be older
+  than the source. Run `mise run ui:build` first when it matters.
+- The demo is not changed: it is still built without the web app, and Caddy serves it.
+- The web app's own `llms.txt` is shadowed at the root by the gateway's page of that name.
