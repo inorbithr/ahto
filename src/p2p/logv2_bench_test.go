@@ -109,6 +109,24 @@ func BenchmarkParseVerifyV2(b *testing.B) {
 	}
 }
 
+// BenchmarkParseVerifyMLDSA is the cost of an entry an ML-DSA-65 admin signs.
+func BenchmarkParseVerifyMLDSA(b *testing.B) {
+	f := newV2(b)
+	pq := mldsaKey(b)
+	key, _ := KeyV2(pq)
+	f.add(b, f.admin, Draft{Kind: KindMinReader, Arg: mldsaReader})
+	f.add(b, f.ca, Draft{Kind: KindDelegate, F: [][]byte{key}})
+	raw := f.add(b, pq, Draft{Kind: KindPerson, F: [][]byte{[]byte("p1"), []byte("Ada")}})
+	dom := newDomainV2("acme")
+	b.ReportAllocs()
+	for b.Loop() {
+		e, err := ParseV2(raw)
+		if err != nil || dom.verify(e) != nil {
+			b.Fatal("bad")
+		}
+	}
+}
+
 func benchAuthorizeV2(b *testing.B, n int) {
 	f := cachedV2(b, n)
 	l, err := LoadLogV2(f.path, "acme", nil, testMethods)

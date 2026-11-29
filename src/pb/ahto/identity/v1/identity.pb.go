@@ -44,6 +44,8 @@ const (
 	KeyType_KEY_TYPE_UNSPECIFIED KeyType = 0
 	KeyType_KEY_TYPE_ED25519     KeyType = 1
 	KeyType_KEY_TYPE_P256        KeyType = 2
+	// ML-DSA-65 (FIPS 204); a network takes it once its log needs reader 3.
+	KeyType_KEY_TYPE_ML_DSA_65 KeyType = 3
 )
 
 // Enum value maps for KeyType.
@@ -52,11 +54,13 @@ var (
 		0: "KEY_TYPE_UNSPECIFIED",
 		1: "KEY_TYPE_ED25519",
 		2: "KEY_TYPE_P256",
+		3: "KEY_TYPE_ML_DSA_65",
 	}
 	KeyType_value = map[string]int32{
 		"KEY_TYPE_UNSPECIFIED": 0,
 		"KEY_TYPE_ED25519":     1,
 		"KEY_TYPE_P256":        2,
+		"KEY_TYPE_ML_DSA_65":   3,
 	}
 )
 
@@ -5787,11 +5791,12 @@ const file_ahto_identity_v1_identity_proto_rawDesc = "" +
 	"\x05since\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\x120\n" +
 	"\x05until\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x05until\"O\n" +
 	"\x19ExportAuditEventsResponse\x122\n" +
-	"\x05event\x18\x01 \x01(\v2\x1c.ahto.identity.v1.AuditEventR\x05event*L\n" +
+	"\x05event\x18\x01 \x01(\v2\x1c.ahto.identity.v1.AuditEventR\x05event*d\n" +
 	"\aKeyType\x12\x18\n" +
 	"\x14KEY_TYPE_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10KEY_TYPE_ED25519\x10\x01\x12\x11\n" +
-	"\rKEY_TYPE_P256\x10\x02*=\n" +
+	"\rKEY_TYPE_P256\x10\x02\x12\x16\n" +
+	"\x12KEY_TYPE_ML_DSA_65\x10\x03*=\n" +
 	"\x04Role\x12\x14\n" +
 	"\x10ROLE_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +

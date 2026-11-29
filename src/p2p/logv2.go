@@ -6,6 +6,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/asn1"
@@ -24,13 +25,16 @@ import (
 // is RFC 0014, proposed). One entry is
 //
 //	ver kind flags | index time expires arg (8 each, big endian) | prev (32) | n |
-//	n x (len u16, bytes) | key type, signer key | signature (64)
+//	n x (len u16, bytes) | key type, signer key | signature (64, or 3309 for ML-DSA-65)
 //
 // Every kind shares that layout, so a reader can step over a kind it does not know. The
 // signature covers digest(signContextV2 + network + 0 + every byte before it), so verifying
 // never re-encodes anything, and a signature means nothing in another network or format.
 // Variable fields are uint16 length-prefixed, not uvarint: a fixed two bytes parse with no
-// loop, and 64 KiB is far more than any field here needs (maxField is much lower).
+// loop, and 64 KiB is far more than any field here needs (maxField is much lower). An
+// ML-DSA-65 key in a field, or an ML-DSA-65 signer, makes an entry wide: a reader older than
+// mldsaReader cannot parse it, so one is refused until a KindMinReader entry has stopped
+// those readers, which then authorize nothing rather than stall before a later revocation.
 
 // Entry kinds. A reader refuses an unknown kind unless its entry sets FlagNonCritical.
 const (
@@ -71,6 +75,7 @@ const (
 const (
 	KeyEd25519 = 1 // 32 bytes, crypto/ed25519
 	KeyP256    = 2 // 65 bytes, uncompressed point, crypto/ecdsa; a signature is r || s
+	KeyMLDSA65 = 3 // 1952 bytes, crypto/mldsa (FIPS 204); a 3309-byte signature of the digest, empty context
 )
 
 // FlagNonCritical on an entry of an unknown kind lets a reader skip it. Other bits are
@@ -79,15 +84,19 @@ const FlagNonCritical = 1
 
 // ReaderVersion is the newest format this code reads; a log whose KindMinReader is above
 // it authorizes nothing here.
-const ReaderVersion = 2
+const ReaderVersion = 3
+
+// mldsaReader is the reader version that parses wide entries; an earlier one refuses them.
+const mldsaReader = 3
 
 const (
 	signContextV2 = "ahto/members/v2\x00"
 	hdrLen        = 68
-	sigLen        = 64
+	sigLen        = 64    // Ed25519 and P-256
 	maxFields     = 5 + 2 // the most a kind carries, then the actor and the note
-	maxField      = 1024
-	maxEntry      = hdrLen + 1 + maxFields*(2+maxField) + 1 + 65 + sigLen
+	maxField      = 2048  // fits a tagged ML-DSA-65 key
+	maxFieldV2    = 1024  // what a reader before mldsaReader takes
+	maxEntry      = hdrLen + 1 + maxFields*(2+maxField) + 1 + mldsa.MLDSA65PublicKeySize + mldsa.MLDSA65SignatureSize
 )
 
 // fieldCount is how many fields each kind carries; a zero kind or one past the table is
@@ -137,6 +146,7 @@ type EntryV2 struct {
 	Signer  []byte // key type tag, then the key
 	Sig     []byte
 	body    []byte // what the signature covers
+	wide    bool   // an older reader cannot parse it; see mldsaReader
 }
 
 // Actor is the credential key of the person who asked for e, nil when e names none. Any
@@ -159,6 +169,19 @@ func keyLen(tag byte) int {
 		return ed25519.PublicKeySize
 	case KeyP256:
 		return 65
+	case KeyMLDSA65:
+		return mldsa.MLDSA65PublicKeySize
+	}
+	return 0
+}
+
+// sigLenOf is the signature size of a key type, 0 for an unknown one.
+func sigLenOf(tag byte) int {
+	switch tag {
+	case KeyEd25519, KeyP256:
+		return sigLen
+	case KeyMLDSA65:
+		return mldsa.MLDSA65SignatureSize
 	}
 	return 0
 }
@@ -167,15 +190,32 @@ func keyLen(tag byte) int {
 func validKey(b []byte) bool { return len(b) > 0 && keyLen(b[0]) == len(b)-1 }
 
 // SigningKey is validKey for a key that will sign: an Ed25519 one must also be strong, a
-// P-256 one a point on the curve.
+// P-256 one a point on the curve, an ML-DSA-65 one an encoding this build takes.
 func SigningKey(b []byte) bool {
 	if !validKey(b) {
 		return false
 	}
-	if b[0] == KeyEd25519 {
+	switch b[0] {
+	case KeyEd25519:
 		return strongKey(b[1:])
+	case KeyP256:
+		return P256Key(b) != nil
 	}
-	return P256Key(b) != nil
+	return MLDSAKey(b) != nil
+}
+
+// MLDSAKey is the ML-DSA-65 public key of a tagged key, nil for another type or a build
+// that refuses ML-DSA (FIPS 140-3 v1.0 mode). Parsing allocates the key (3 KiB), the one
+// allocation of an ML-DSA verify, small beside its 89µs.
+func MLDSAKey(b []byte) *mldsa.PublicKey {
+	if len(b) == 0 || b[0] != KeyMLDSA65 {
+		return nil
+	}
+	pub, err := mldsa.NewPublicKey(mldsa.MLDSA65(), b[1:])
+	if err != nil {
+		return nil
+	}
+	return pub
 }
 
 // P256Key is the P-256 public key of a tagged key, nil for another type or a point off the
@@ -236,19 +276,21 @@ func ParseV2(b []byte) (EntryV2, error) {
 		if n > maxField || p+n > len(b) {
 			return e, errors.New("p2p: bad field length")
 		}
+		e.wide = e.wide || n > maxFieldV2
 		e.F[i] = b[p : p+n : p+n]
 		p += n
 	}
 	if p >= len(b) {
 		return e, errors.New("p2p: no signer")
 	}
-	kl := keyLen(b[p])
-	if kl == 0 || p+1+kl+sigLen != len(b) {
+	kl, sl := keyLen(b[p]), sigLenOf(b[p])
+	if kl == 0 || p+1+kl+sl != len(b) {
 		return e, errors.New("p2p: bad signer or trailing bytes")
 	}
+	e.wide = e.wide || b[p] == KeyMLDSA65
 	e.Signer = b[p : p+1+kl : p+1+kl]
-	e.Sig = b[len(b)-sigLen:]
-	e.body = b[:len(b)-sigLen]
+	e.Sig = b[len(b)-sl:]
+	e.body = b[:len(b)-sl]
 	return e, nil
 }
 
@@ -283,11 +325,11 @@ func (d *domainV2) verify(e EntryV2) error {
 	return nil
 }
 
-// VerifyKey checks a 64-byte signature over digest against a key with its type tag (KeyV2's
-// form): ed25519 signs digest itself, P-256 signs it as r || s, either form of s. The log and
-// the device-key sign-in share it.
+// VerifyKey checks a signature over digest against a key with its type tag (KeyV2's form):
+// ed25519 signs digest itself, P-256 signs it as r || s, either form of s, ML-DSA-65 signs
+// digest as the message with an empty context. The log and the device-key sign-in share it.
 func VerifyKey(key, digest, sig []byte) bool {
-	if !validKey(key) || len(sig) != sigLen {
+	if !validKey(key) || len(sig) != sigLenOf(key[0]) {
 		return false
 	}
 	switch key[0] {
@@ -296,6 +338,9 @@ func VerifyKey(key, digest, sig []byte) bool {
 	case KeyP256:
 		pub := P256Key(key)
 		return pub != nil && ecdsa.Verify(pub, digest, new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:]))
+	case KeyMLDSA65:
+		pub := MLDSAKey(key)
+		return pub != nil && mldsa.Verify(pub, digest, sig, nil) == nil
 	}
 	return false
 }
@@ -310,7 +355,8 @@ type Draft struct {
 	F       [][]byte
 }
 
-// KeyV2 is a signer's public key with its type tag: 1 for ed25519, 2 for ECDSA on P-256.
+// KeyV2 is a signer's public key with its type tag: 1 for ed25519, 2 for ECDSA on P-256, 3
+// for ML-DSA-65.
 func KeyV2(k crypto.Signer) ([]byte, error) {
 	switch pub := k.Public().(type) {
 	case ed25519.PublicKey:
@@ -320,17 +366,25 @@ func KeyV2(k crypto.Signer) ([]byte, error) {
 			b, err := pub.Bytes()
 			return append([]byte{KeyP256}, b...), err
 		}
+	case *mldsa.PublicKey:
+		if pub.Parameters() == mldsa.MLDSA65() {
+			return append([]byte{KeyMLDSA65}, pub.Bytes()...), nil
+		}
 	}
-	return nil, errors.New("p2p: the signer is neither ed25519 nor P-256")
+	return nil, errors.New("p2p: the signer is not ed25519, P-256 or ML-DSA-65")
 }
 
 // sign signs digest dg with k, of key type t, through crypto.Signer alone, so a key the
 // process never holds (the Secure Enclave, a TPM, a PKCS #11 token) signs as a key in
-// memory does: ed25519 signs dg as the message, P-256 returns ASN.1 DER that becomes the
-// entry's r||s with the low s.
+// memory does: ed25519 and ML-DSA-65 sign dg as the message, P-256 returns ASN.1 DER that
+// becomes the entry's r||s with the low s.
 func sign(k crypto.Signer, t byte, dg []byte) ([]byte, error) {
-	if t == KeyEd25519 {
-		return k.Sign(rand.Reader, dg, crypto.Hash(0))
+	if t != KeyP256 {
+		sig, err := k.Sign(rand.Reader, dg, crypto.Hash(0))
+		if err == nil && len(sig) != sigLenOf(t) {
+			err = fmt.Errorf("p2p: the signer returned %d signature bytes", len(sig))
+		}
+		return sig, err
 	}
 	der, err := k.Sign(rand.Reader, dg, crypto.SHA256)
 	if err != nil {
@@ -362,7 +416,14 @@ func (d *domainV2) seal(k crypto.Signer, index uint64, prev [32]byte, dr Draft) 
 	if len(dr.F) > maxFields {
 		return nil, errors.New("p2p: too many fields")
 	}
-	b := make([]byte, hdrLen, maxEntry)
+	n := hdrLen + 1 + len(signer) + sigLenOf(signer[0])
+	for _, f := range dr.F {
+		if len(f) > maxField {
+			return nil, errors.New("p2p: a field is too long")
+		}
+		n += 2 + len(f)
+	}
+	b := make([]byte, hdrLen, n)
 	b[0], b[1], b[2] = 2, dr.Kind, dr.Flags
 	binary.BigEndian.PutUint64(b[3:], index)
 	binary.BigEndian.PutUint64(b[11:], dr.Time)
@@ -371,9 +432,6 @@ func (d *domainV2) seal(k crypto.Signer, index uint64, prev [32]byte, dr Draft) 
 	copy(b[35:], prev[:])
 	b[67] = byte(len(dr.F))
 	for _, f := range dr.F {
-		if len(f) > maxField {
-			return nil, errors.New("p2p: a field is too long")
-		}
 		b = binary.BigEndian.AppendUint16(b, uint16(len(f)))
 		b = append(b, f...)
 	}

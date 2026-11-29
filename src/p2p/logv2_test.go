@@ -159,6 +159,11 @@ func FuzzParseV2(f *testing.F) {
 	fx.person(f, "p1", node)
 	fx.add(f, fx.admin, Draft{Kind: KindRevokeNode, F: [][]byte{node, make([]byte, 32)}})
 	fx.add(f, fx.admin, Draft{Kind: KindPolicy, Arg: 3600, F: [][]byte{[]byte("enterprise"), {15}}})
+	pq := mldsaKey(f)
+	pqKey, _ := KeyV2(pq)
+	fx.add(f, fx.admin, Draft{Kind: KindMinReader, Arg: mldsaReader})
+	fx.add(f, fx.ca, Draft{Kind: KindDelegate, F: [][]byte{pqKey}})
+	fx.add(f, pq, Draft{Kind: KindPerson, F: [][]byte{[]byte("p2"), make([]byte, maxField)}})
 	for _, r := range fx.log.raws {
 		f.Add(r)
 	}
@@ -169,7 +174,7 @@ func FuzzParseV2(f *testing.F) {
 			return
 		}
 		// Whatever parses is a view inside b, whose fields and signature are bounded.
-		if len(b) > maxEntry || e.N > maxFields || len(e.Sig) != sigLen || !validKey(e.Signer) {
+		if len(b) > maxEntry || e.N > maxFields || !validKey(e.Signer) || len(e.Sig) != sigLenOf(e.Signer[0]) {
 			t.Fatalf("parsed an out-of-bounds entry: %d bytes", len(b))
 		}
 		for i := 0; i < e.N; i++ {

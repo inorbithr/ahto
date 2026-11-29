@@ -343,6 +343,11 @@ type newKey struct {
 	count uint32
 }
 
+// deviceKeyTypes are the key types a device key may have; each is a key type of the log.
+var deviceKeyTypes = []identityv1.KeyType{
+	identityv1.KeyType_KEY_TYPE_ED25519, identityv1.KeyType_KEY_TYPE_P256, identityv1.KeyType_KEY_TYPE_ML_DSA_65,
+}
+
 // credential checks a new credential over the challenge nonce of the network fp: a device
 // key's possession signature, or a passkey's registration (§7.1 Registering a New
 // Credential). It spends nothing.
@@ -379,8 +384,8 @@ func (s *Service) credential(ctx context.Context, fp string, nonce []byte, nc *i
 		return newKey{}, status.Error(codes.InvalidArgument, "a new credential is a device key or a passkey")
 	case dk.GetTransportRole() != identityv1.TransportRole_TRANSPORT_ROLE_UNSPECIFIED:
 		return newKey{}, status.Error(codes.Unimplemented, "a person's credential is not a node of the network")
-	case dk.GetKeyType() != identityv1.KeyType_KEY_TYPE_ED25519 && dk.GetKeyType() != identityv1.KeyType_KEY_TYPE_P256:
-		return newKey{}, status.Error(codes.InvalidArgument, "the key type is ed25519 or P-256")
+	case !slices.Contains(deviceKeyTypes, dk.GetKeyType()):
+		return newKey{}, status.Error(codes.InvalidArgument, "the key type is ed25519, P-256 or ML-DSA-65")
 	}
 	key := append([]byte{byte(dk.GetKeyType())}, dk.GetPublicKey()...)
 	digest := sha256.Sum256(PossessionText(fp, nonce, key))

@@ -218,6 +218,8 @@ enum KeyType {
   KEY_TYPE_UNSPECIFIED = 0;
   KEY_TYPE_ED25519 = 1;
   KEY_TYPE_P256 = 2;
+  // ML-DSA-65 (FIPS 204); a network takes it once its log needs reader 3.
+  KEY_TYPE_ML_DSA_65 = 3;
 }
 
 // A role in the network. The owner (the CA holder) is a flag on the person, not a role.

@@ -97,7 +97,7 @@ const (
 const RefuseSynced = 1
 
 // MaxAuthenticators is the most AAGUIDs an authenticators entry lists, as one field holds.
-const MaxAuthenticators = maxField / 16
+const MaxAuthenticators = maxFieldV2 / 16
 
 // MaxAttestationRoots is the most roots an attestation entry names, one a field.
 const MaxAttestationRoots = 5
@@ -611,6 +611,9 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 	if e.Time > math.MaxInt64 || e.Expires > math.MaxInt64 {
 		return errors.New("a time or expiry is past the largest unix second the state holds") // every int64 below is then exact
 	}
+	if e.wide && e.Index != 0 && s.minReader < mldsaReader {
+		return fmt.Errorf("an ML-DSA-65 key or a field over %d bytes needs KindMinReader %d first", maxFieldV2, mldsaReader)
+	}
 	if e.Kind != KindGenesis && e.Kind != KindEpoch && !s.adminAt(e.Signer, e.Index) {
 		return errors.New("the signer is not the CA or a key it delegated")
 	}
@@ -640,6 +643,9 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		}
 		s.ca, s.guardians, s.threshold, s.signedAt = f0, f1, int(e.Arg), make([]int64, len(f1)/keySize)
 		s.setAdmin(f0, 0, true)
+		if e.wide {
+			s.minReader = mldsaReader // an older reader cannot parse the log at all
+		}
 	case KindEpoch:
 		// The group proposes its own certificate; the guardians' signatures are the authority.
 		// The bounds on not_after are the entry's own time, so replaying the log decides alike.
