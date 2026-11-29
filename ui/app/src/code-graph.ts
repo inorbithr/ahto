@@ -77,13 +77,37 @@ const PY_EXT = ["py", "pyi"];
 const HDR_EXT = ["h", "hh", "hpp", "hxx", "pyi"];
 const extSql = (col: string) => `lower(regexp_extract(${col}, '\\.([^./]+)$', 1))`;
 
-/** The extensions ahto parses: a copy of `extensions` in src/parse/languages.go (a build without cgo parses
- *  Go only, so a code file may still be unparsed). Any other file has no functions to show. */
+/** A language the running gateway parses, as GET /v1/base/info lists it (GetInfoResponse.parsed_languages):
+ *  "C" with [".c", ".h"]. Older gateways leave the list out. */
+export type ParsedLanguage = { name: string; parser?: string; extensions: readonly string[] };
+
+/** The extensions ahto parses, for a gateway too old to list them: a copy of `extensions` in
+ *  src/parse/languages.go. Any other file has no functions to show. */
 const CODE_EXT = new Set([
   "go", "rs", "c", "h", "cc", "cpp", "cxx", "c++", "hh", "hpp", "hxx", "h++", "php", "js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx",
   "py", "pyi", "java", "sol", "cairo", "fc", "func", "nr", "circom", "tact", "move", "sw",
 ]);
-export const isCode = (path: string) => CODE_EXT.has(/\.([^./]+)$/.exec(path)?.[1]?.toLowerCase() ?? "");
+const extOf = (path: string) => /\.([^./]+)$/.exec(path)?.[1]?.toLowerCase() ?? "";
+/** The language of `path` among those the gateway lists, or undefined. */
+const langOf = (path: string, langs: readonly ParsedLanguage[]) => {
+  const ext = `.${extOf(path)}`;
+  return langs.find((l) => l.extensions.some((e) => e.toLowerCase() === ext));
+};
+/** Whether the server parses `path`: by the gateway's own list when it gave one (a build without cgo lists
+ *  Go only), else by the copy above. */
+export const isCode = (path: string, langs?: readonly ParsedLanguage[]) =>
+  langs?.length ? langOf(path, langs) !== undefined : CODE_EXT.has(extOf(path));
+
+/** Why code files show no functions when the lake has no parse of them. A server that lists the files'
+ *  languages parses them but has not reached this copy yet (a new repository, or a parse still queued
+ *  behind another): say that, so it does not read as a language the server cannot parse. */
+export function noParseText(paths: readonly string[], langs?: readonly ParsedLanguage[], board = false): string {
+  const many = board;
+  const names = langs?.length ? [...new Set(paths.flatMap((p) => langOf(p, langs)?.name ?? []))] : [];
+  if (!names.length) return many ? "No file on the board is parsed on this server yet, so there are no functions or calls to show." : "Not parsed on this server, so no functions yet.";
+  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
+  return `This server parses ${list} but has not parsed ${many ? "these files" : "this file"} yet. ${many ? "Functions and calls" : "Its functions"} show once it does.`;
+}
 
 /** A file's language family: files of one family call each other (C with its headers, JS with TS). */
 export function familyOf(path: string): string {

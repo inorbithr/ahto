@@ -4,6 +4,7 @@
 // eye's (ui/app/src/api.ts, 2026-11-23), cut down: no live topics, only an optional poll.
 import { fromJson, type DescMessage, type JsonValue, type MessageShape } from "@bufbuild/protobuf";
 import { useEffect, useRef, useState } from "react";
+import type { ParsedLanguage } from "./code-graph.ts";
 
 export const API = "/api";
 
@@ -31,6 +32,8 @@ export type Info = {
   /** The rpcs the gateway refuses, by full proto name (RPC below), sorted. The read-only demo refuses adding,
    *  syncing and removing repositories and functions. Older gateways leave it out: they refuse none. */
   denied_rpcs?: string[];
+  /** The languages this build parses, each with its parser and extensions (".c", ".h"). Older gateways leave it out. */
+  parsed_languages?: ParsedLanguage[];
 };
 export type Backend = { name: string; address: string; services: string[]; ready: boolean; error: string };
 export type Services = { backends: Backend[] };
