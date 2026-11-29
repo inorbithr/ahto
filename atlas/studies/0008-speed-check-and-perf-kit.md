@@ -1,7 +1,7 @@
 # 0008 Speed check and the perf kit
 
 - Date: 2026-11-25
-- Status: done for this pass
+- Status: done for this pass; package init 2026-11-29 (ADR 0015)
 - Code: `src/perf`, `cli/cli.go` (`--profile`, `--pprof-listen`), `src/git/lstree.go`
   (`EachListed`), `src/query/find.go` (`listed_files`), `src/query/browse.go` and
   `src/query/arrowtext.go` (Arrow read of `Files`), `cli/output.go` (tables)
@@ -382,10 +382,77 @@ measuring again. Every number and row count is unchanged.
   Both are in the JSON (`git` and `git_follow`), and the like-for-like pair is first-parent.
 - **The gateway was not measured.** Every number is a fresh CLI process.
 
+## Package init at start-up (2026-11-29)
+
+### Asked
+
+Owner, 2026-11-29, on the site's server row (cached `ahto files` 80 ms next to `git
+ls-tree` 17 ms): "we need to severely speed it up", look at CPU, garbage collection,
+memory and goroutines and what Go 1.27.4 added, start-up first, "as zero allocation as
+possible", and whether Redis or another cache would help.
+
+### Found
+
+- **The 80 ms row is real.** ADR 0008 folded the two-binary build back into one cgo binary
+  of 143 MB and accepted about 40 ms for a cached listing on the Mac. The front of the
+  two-binary build answered in 10.8 ms (Mac) and 17.8 ms (server); the one binary pays
+  every package init before `main`, also on the fast path in `entrypoint/main.go`.
+- **Where start-up goes.** `GODEBUG=inittrace=1 ahto --version` on the Mac, 2026-11-29:
+  456 package inits, 71,412 allocations and 20.7 MB before `main`. On a quiet run they took
+  30.5 ms of clock and the last ended at 35 ms. Two packages were 80% of it:
+  - `github.com/rs/xid` 14 ms (24 ms on a busy run): it runs `ioreg` in a child process to
+    read the machine ID (ADR 0015).
+  - `github.com/go-enry/go-enry/v2/data` 10 ms (23 ms busy), 16.2 MB and 43,399
+    allocations: `frequencies.go` (11.7 MB of source) builds
+    `LanguagesLogProbabilities` and `TokensLogProbabilities`, the classifier's tables, as
+    maps at init. The enry root package sets `defaultClassifier` from them in a package
+    variable, so any import of enry keeps and builds them. Go 1.27's compiler wraps a big
+    global map init so the linker can drop it (`cmd/compile/internal/staticinit/sched.go`,
+    `wrapGlobalMapInit`), but only when nothing refers to the map. ahto's only classifier
+    user is `src/crawl/changes.go` (`enry.GetLanguage`); `src/filerole` and
+    `src/function/derive` use the cheap path, extension and type functions.
+  - The rest are small: `encoding/gob` 1.1 ms, parquet-go `hashprobe` 0.41 ms, `go/types`
+    0.38 ms, `src/secscan` 0.29 ms and 580 KB.
+- **The demo server** (8 cores, read on 2026-11-29 at 20:29 UTC, build e4e6bf1). The last
+  package init ends at 67 ms. go-enry's data is 28 ms of that and 16.3 MB; rs/xid is not in
+  the top 12, because on linux it only reads `/etc/machine-id`. Seven runs: cached
+  `files --at` median 79.0 ms, `--version` 64.7 ms.
+- **Why the server's 2026-11-29 run was slower than 2026-11-26's.** Two causes. First, the
+  2026-11-29 run measured the one binary (`v0.1.1-2-gde04626`), so every start pays the
+  package inits above; that alone turns the files row from ahto 1.3 times faster into git
+  4.6 times faster. Second, the server was busy: the run logged a load average of 8.65 at
+  the start and 14.67 at the end on 8 cores (2026-11-28: 9.08 and 14.52), while the
+  gateway's demo syncs were parsing. `ahto-speed.timer` starts at 03:30 UTC whatever the
+  load, so a busy run is published as it is. At the time of the check the load was
+  still 8.4 with a full `ahto parse` running, so a quiet re-run was not possible then.
+- **Seen on the way:** the server's journal shows password logins for root and other
+  accounts being tried every few seconds (2026-11-26 and 2026-11-29). That is sshd
+  accepting password attempts, which is for the owner to close.
+- **Go 1.27.4** (read in `GOROOT`, 2026-11-29). On by default: the Green Tea garbage
+  collector, size-specialized malloc, `encoding/json/v2` under `encoding/json`, and a
+  randomized heap base. New checks: the `goroutineleak` profile in `runtime/pprof`, which
+  reports goroutines blocked on something no other goroutine can reach. New APIs that cut
+  allocations: `database/sql/driver.RowsColumnScanner`, `encoding/json/jsontext` streaming,
+  `strings.CutLast` and `bytes.CutLast`, `hash/maphash.Hasher`. `GODEBUG=tracebacklabels`
+  now defaults to 1.
+- **Redis or another cache: no.** ahto is one local-first process. The listing cache is
+  already in the lake, and a cached `files` is spent in process start-up, not in reading
+  the cache. Redis would add a network hop, a daemon and a dependency, and save none of
+  the init time.
+
+### Built
+
+- rs/xid is replaced by `third_party/xid`, a module of the same import path that does no
+  work at init (ADR 0015). Same commit built twice on the Mac (load average 30, 31
+  interleaved runs): `ahto --version` median 56.0 ms before, 40.8 ms after; all package
+  inits 35.2 ms before, 16.9 ms after.
+
 ## Next
 
-- **Package init.** Load go-enry's tables on first use, and find out why rs/xid takes
-  14 ms at init. Together they are 25 ms of every engine command.
+- **go-enry's tables.** 10 to 23 ms and 16.2 MB of every start. Building them on first
+  use needs a fork of go-enry (its tables are generated Go source); dropping the
+  classifier changes crawl's language for files whose extension is ambiguous. The owner
+  decides which.
 - **A cache miss.** The rest of a cold `files --at` is `git ls-tree` (19 ms), resolving
   `--at` (12 ms) and the SQL that joins languages (20 ms).
 - **`EachListed` in crawl and derive.** `crawl/treefiles.go` and `query/derive.go` still
