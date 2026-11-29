@@ -36,6 +36,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ClipboardCopy,
   Copy,
   ExternalLink,
   Expand,
@@ -89,6 +90,7 @@ import {
   callersSql,
   dirOf,
   dirOfId,
+  isCode,
   edgesSql,
   firstLine,
   splitSignature,
@@ -102,6 +104,8 @@ import {
   moduleOf,
   moduleSql,
   parentId,
+  parsedFrom,
+  parsedSql,
   patchItem,
   pickSymbols,
   pkgId,
@@ -160,7 +164,7 @@ type Look = { label: string; sub: string; tone: Tone; kind: string };
 
 // ── Looks ───────────────────────────────────────────────────────────────────
 
-function lookOf(item: BoardItem, syms: ReadonlyMap<string, Sym[]>, mod: string): Look {
+function lookOf(item: BoardItem, syms: ReadonlyMap<string, Sym[]>, mod: string, parsed: ReadonlyMap<string, string | null> = new Map()): Look {
   const r = refOf(item.id);
   switch (r.kind) {
     case "package":
@@ -168,7 +172,9 @@ function lookOf(item: BoardItem, syms: ReadonlyMap<string, Sym[]>, mod: string):
     case "file": {
       const s = syms.get(r.path);
       const n = s ? pickSymbols(s, Infinity).length : null;
-      return { label: baseOf(r.path), sub: n === null ? dirOf(r.path) || "the root folder" : `${n} function${n === 1 ? "" : "s"} and types`, tone: toneOf("file", r.path), kind: "file" };
+      const sub =
+        n === null || !isCode(r.path) ? dirOf(r.path) || "the root folder" : n === 0 && unparsed(parsed, r.path) ? "not parsed" : `${n} ${n === 1 ? "function or type" : "functions and types"}`;
+      return { label: baseOf(r.path), sub, tone: toneOf("file", r.path), kind: "file" };
     }
     case "symbol": {
       const s = syms.get(r.path)?.find((x) => x.qual === r.qual);
@@ -318,12 +324,24 @@ type Calls = { callers: Caller[]; callees: Callee[] };
 type Cache = {
   commit: string;
   syms: Map<string, Sym[]>;
+  /** Whether the lake parsed each file read: its parse status, or null when no parser has seen it. */
+  parsed: Map<string, string | null>;
   symWait: Map<string, Promise<void>>;
   edges: Map<string, GraphEdge[]>;
   edgeWait: Map<string, Promise<void>>;
   calls: Map<string, Promise<Calls | null>>;
 };
-const newCache = (commit: string): Cache => ({ commit, syms: new Map(), symWait: new Map(), edges: new Map(), edgeWait: new Map(), calls: new Map() });
+const newCache = (commit: string): Cache => ({ commit, syms: new Map(), parsed: new Map(), symWait: new Map(), edges: new Map(), edgeWait: new Map(), calls: new Map() });
+
+/** A file the lake has read but no parser has seen: it can have no functions on this server yet. */
+/** Whether the board has code files, every one read and none parsed: then it can show no functions at all. */
+function noneParsed(items: readonly BoardItem[], parsed: ReadonlyMap<string, string | null>): boolean {
+  const paths = items.map((i) => refOf(i.id)).flatMap((r) => (r.kind === "file" && isCode(r.path) ? [r.path] : []));
+  return paths.length > 0 && paths.every((path) => unparsed(parsed, path));
+}
+
+/** A code file the lake has no parse of: the server has not parsed it, so it shows no functions yet. */
+const unparsed = (parsed: ReadonlyMap<string, string | null>, path: string) => isCode(path) && parsed.has(path) && parsed.get(path) === null;
 
 function loadBoard(repo: string): Board {
   try {
@@ -464,13 +482,15 @@ function CodeBoard({ here }: { here: At }) {
       const want = [...new Set(paths)].filter((p) => !c.symWait.has(p));
       for (let i = 0; i < want.length; i += 200) {
         const chunk = want.slice(i, i + 200);
-        const wait = ask(symbolsSql(c.commit, chunk)).then((rows) => {
+        const wait = Promise.all([ask(symbolsSql(c.commit, chunk)), ask(parsedSql(c.commit, chunk))]).then(([rows, parsed]) => {
           if (!rows) {
             for (const p of chunk) c.symWait.delete(p);
             return;
           }
           for (const p of chunk) c.syms.set(p, []);
           for (const s of symbolsFrom(rows)) c.syms.get(s.path)?.push(s);
+          // A file with no symbols says whether it was parsed at all, so "0 functions" is never a guess.
+          if (parsed) for (const [p, st] of parsedFrom(parsed)) c.parsed.set(p, st);
           setVer((v) => v + 1);
         });
         for (const p of chunk) c.symWait.set(p, wait);
@@ -480,22 +500,28 @@ function CodeBoard({ here }: { here: At }) {
     [ask],
   );
 
-  /** Reads the calls and imports made from these folders once. */
+  /** Reads the calls and imports made from these folders once. A new folder's calls are read against
+   *  every folder already on the board, both ways, so a call between two folders put on at different
+   *  times is still drawn. */
   const loadEdges = useCallback(
     (dirs: readonly string[]) => {
       const c = cache.current;
       if (mod === null) return;
       const want = [...new Set(dirs)].filter((d) => !c.edgeWait.has(d));
       if (!want.length) return;
-      const wait = Promise.all([ask(edgesSql(c.commit, mod, want)), ask(importsSql(c.commit, mod, want))]).then(([calls, imports]) => {
+      const all = [...new Set([...c.edgeWait.keys(), ...want])];
+      const wait = Promise.all([ask(edgesSql(c.commit, mod, all, want)), ask(importsSql(c.commit, mod, want))]).then(([calls, imports]) => {
         if (!calls || !imports) {
           for (const d of want) c.edgeWait.delete(d);
           return;
         }
-        for (const d of want) c.edges.set(d, []);
+        for (const d of want) if (!c.edges.has(d)) c.edges.set(d, []);
         for (const e of [...callEdgesFrom(calls), ...importEdgesFrom(imports)]) {
           const d = dirOfId(e.from);
-          if (d !== null) c.edges.get(d)?.push(e);
+          if (d === null) continue;
+          const list = c.edges.get(d) ?? [];
+          if (!list.some((x) => x.from === e.from && x.to === e.to && x.kind === e.kind)) list.push(e);
+          c.edges.set(d, list);
         }
         setVer((v) => v + 1);
       });
@@ -825,7 +851,7 @@ function CodeBoard({ here }: { here: At }) {
     const all: GraphEdge[] = [];
     for (const es of c.edges.values()) all.push(...es);
     const links = rollUp(all, drawn);
-    const looks = new Map(vis.items.map((i) => [i.id, lookOf(i, c.syms, mod ?? "")]));
+    const looks = new Map(vis.items.map((i) => [i.id, lookOf(i, c.syms, mod ?? "", c.parsed)]));
     const placed = layoutBoard(vis.items, vis.frameOf, links, (id) => sizeOf(looks.get(id)!), board.direction);
     const inside = new Map<string, number>();
     for (const i of board.items) for (let p = parentId(i.id); p; p = parentId(p)) inside.set(p, (inside.get(p) ?? 0) + 1);
@@ -1181,6 +1207,11 @@ function CodeBoard({ here }: { here: At }) {
           <Legend />
         </div>
 
+        {busy === 0 && noneParsed(board.items, cache.current.parsed) ? (
+          <div className={cn(GLASS, "text-muted-foreground pointer-events-none absolute top-3 right-3 max-w-xs rounded-lg border px-2.5 py-1.5 text-[11.5px]")} data-noparse-board>
+            No file on the board is parsed on this server yet, so there are no functions or calls to show.
+          </div>
+        ) : null}
         {busy > 0 ? (
           <div className={cn(GLASS, "text-muted-foreground pointer-events-none absolute top-3 right-3 flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px]")}>
             <LoaderCircle className="size-3.5 animate-spin" /> Reading the lake
@@ -1805,7 +1836,7 @@ function HelperSpot({ id, children }: { id: string; children: ReactNode }) {
   return (
     <div
       ref={setEl}
-      className="absolute z-[5] w-[340px] overflow-y-auto overscroll-contain rounded-xl"
+      className="absolute z-[5] w-[320px] overflow-y-auto overscroll-contain rounded-xl"
       style={{ left: at.x, top: at.y, maxHeight: Math.max(160, ph - HELPER_PAD.top - HELPER_PAD.bottom), visibility: card ? undefined : "hidden" }}
       data-helper="card"
     >
@@ -1838,7 +1869,7 @@ const KEY_HINT = "text-muted-foreground font-mono text-[10.5px]";
 
 function HelperCard(p: HelperProps) {
   const { item, here, cache, mod } = p;
-  const look = lookOf(item, cache.syms, mod ?? "");
+  const look = lookOf(item, cache.syms, mod ?? "", cache.parsed);
   const r = refOf(item.id);
   const sym = r.kind === "symbol" ? cache.syms.get(r.path)?.find((s) => s.qual === r.qual) : undefined;
   const calls = useCalls(item.id, p.loadCalls, mod);
@@ -1851,58 +1882,83 @@ function HelperCard(p: HelperProps) {
     r.kind === "symbol"
       ? `${sym?.kind ?? item.sk ?? "function"}${sym ? (sym.exported ? " · exported" : " · not exported") : ""}`
       : r.kind === "file"
-        ? look.sub
+        ? isCode(r.path) && cache.syms.has(r.path)
+          ? look.sub
+          : "file"
         : "folder";
   const n = (k: "callers" | "resolved" | "outside") => (calls === undefined ? "…" : ranked ? String(ranked[k].length) : "–");
+  // A file's dig puts its functions and types on the board: none read means nothing to open to.
+  const fileSyms = r.kind === "file" ? cache.syms.get(r.path) : undefined;
+  const fileN = fileSyms ? pickSymbols(fileSyms, Infinity).length : null;
+  const noParse = r.kind === "file" && fileN === 0 && unparsed(cache.parsed, r.path);
+  const icon = cn(TOOL, "size-6");
   return (
     <div role="dialog" aria-label={`${look.label}: what to do with it`} className={cn(GLASS, "rounded-xl border text-[12.5px] shadow-lg", `cv-${look.tone}`)}>
-      <div className="flex items-start gap-2.5 px-3 pt-3 pb-2">
-        <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-md" style={{ background: "color-mix(in oklab, var(--cv-tone) 14%, transparent)" }}>
-          <KindIcon kind={look.kind} tone={look.tone} className="size-4" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="truncate font-mono text-[13.5px] font-semibold" title={look.label}>
+      <div className="flex items-center gap-2 py-1.5 pr-1 pl-2.5">
+        <KindIcon kind={look.kind} tone={look.tone} className="size-4 shrink-0" />
+        <div className="min-w-0 flex-1 leading-tight">
+          <div className="truncate font-mono text-[13px] font-semibold" title={look.label}>
             {look.label}
           </div>
-          <div className="text-muted-foreground truncate text-[11.5px]">{sub}</div>
-          {where ? (
-            p.href && r.kind === "symbol" ? (
-              <a className="text-muted-foreground block truncate font-mono text-[11px] hover:underline" href={p.href} title={`${where} · open in Code`}>
-                {where}
-              </a>
-            ) : (
-              <div className="text-muted-foreground truncate font-mono text-[11px]" title={where}>
-                {where}
-              </div>
-            )
-          ) : null}
+          <div className="text-muted-foreground truncate text-[11px]" title={where ? `${sub} · ${where}` : sub}>
+            {sub}
+            {where ? (
+              <>
+                {" · "}
+                {p.href && r.kind === "symbol" ? (
+                  <a className="font-mono hover:underline" href={p.href} title={`${where} · open in Code`}>
+                    {where}
+                  </a>
+                ) : (
+                  <span className="font-mono">{where}</span>
+                )}
+              </>
+            ) : null}
+          </div>
         </div>
-        <button type="button" className={cn(TOOL, "size-7")} title="Hide this helper (Esc). Click the card again to bring it back." aria-label="Hide the helper" onClick={p.close}>
-          <X className="size-4" />
+        {texts ? (
+          <>
+            <button type="button" className={icon} title={`Copy the name: ${texts.name} (C)`} aria-label="Copy the name" onClick={() => p.copy(texts.name, "name")}>
+              <Copy className="size-3.5" />
+            </button>
+            <button type="button" className={icon} title={`Copy the path: ${texts.path}`} aria-label="Copy the path" onClick={() => p.copy(texts.path, "path")}>
+              <ClipboardCopy className="size-3.5" />
+            </button>
+          </>
+        ) : null}
+        <button type="button" className={icon} title="Fit it in view (⇧2)" aria-label="Fit it in view" onClick={p.fit}>
+          <Focus className="size-3.5" />
+        </button>
+        {p.holds || item.folded ? (
+          <button type="button" className={icon} title={item.folded ? "Unfold (F)" : "Fold (F)"} aria-label={item.folded ? "Unfold" : "Fold"} onClick={() => p.fold(item.id)}>
+            {item.folded ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+          </button>
+        ) : null}
+        <button type="button" className={icon} title="Remove from the canvas (Delete)" aria-label="Remove from the canvas" onClick={() => p.drop(item.id)}>
+          <Trash2 className="size-3.5" />
+        </button>
+        <button type="button" className={icon} title="Hide this helper (Esc). Click the card again to bring it back." aria-label="Hide the helper" onClick={p.close}>
+          <X className="size-3.5" />
         </button>
       </div>
 
-      {r.kind === "symbol" ? (
-        <div className="space-y-1.5 px-3 pb-2">
+      {r.kind === "symbol" && (sym?.signature || doc) ? (
+        <div className="space-y-1 px-2.5 pb-1.5">
           {sym?.signature ? <Signature sig={sym.signature} /> : null}
-          {doc ? <p className="text-muted-foreground line-clamp-2 text-[12px] leading-snug">{doc}</p> : null}
-          <p className="text-muted-foreground text-[11.5px]" data-counts>
-            Called by <b className="text-foreground font-medium">{n("callers")}</b> · Calls <b className="text-foreground font-medium">{n("resolved")}</b>
-            {ranked && ranked.outside.length ? (
-              <span title="Calls to the standard library, other modules, or through a value or an interface: the lake counts them but cannot yet say which code they reach.">
-                {" "}
-                · +{ranked.outside.length} outside
-              </span>
-            ) : null}
-          </p>
+          {doc ? <p className="text-muted-foreground line-clamp-2 text-[11.5px] leading-snug">{doc}</p> : null}
         </div>
       ) : null}
+      {noParse ? (
+        <p className="text-muted-foreground px-2.5 pb-1.5 text-[11.5px]" data-noparse>
+          Not parsed on this server, so no functions yet.
+        </p>
+      ) : null}
 
-      <div className="flex flex-wrap gap-1.5 border-t px-3 py-2">
+      <div className="flex flex-wrap items-center gap-1 border-t px-2 py-1.5">
         {p.href ? (
           <span className="flex">
             <a className={cn(ACT, "bg-foreground text-background hover:bg-foreground/90 rounded-r-none border-transparent")} href={p.href} title="Open in Code (O)" data-act="open">
-              <FileCode className="size-3.5" /> Open code
+              <FileCode className="size-3.5" /> Code
             </a>
             <a
               className={cn(ACT, "bg-foreground text-background hover:bg-foreground/90 rounded-l-none border-transparent border-l-background/30 px-1.5")}
@@ -1918,24 +1974,9 @@ function HelperCard(p: HelperProps) {
         ) : null}
         {r.kind === "symbol" || r.kind === "file" ? (
           <button type="button" className={cn(ACT, p.peek && "bg-muted")} aria-pressed={p.peek} title="Peek at the source here (P)" onClick={p.togglePeek} data-act="peek">
-            <Eye className="size-3.5" /> Peek <KeyHint combo="P" className="opacity-80" />
+            <Eye className="size-3.5" /> Peek
           </button>
         ) : null}
-      </div>
-
-      {p.peek && (r.kind === "symbol" || r.kind === "file") ? (
-        <div className="px-3 pb-2.5">
-          {r.kind === "file" ? (
-            <Peek repo={here.repo} commit={cache.commit} path={r.path} from={1} to={Infinity} max={PEEK_FILE} box="max-h-56" />
-          ) : sym ? (
-            <Peek repo={here.repo} commit={cache.commit} path={r.path} from={sym.line} to={sym.end || sym.line} max={PEEK_SYMBOL} box="max-h-56" />
-          ) : (
-            <p className="text-muted-foreground">Reading…</p>
-          )}
-        </div>
-      ) : null}
-
-      <div className="flex flex-wrap gap-1.5 border-t px-3 py-2">
         {r.kind === "symbol" ? (
           <>
             <button
@@ -1946,60 +1987,62 @@ function HelperCard(p: HelperProps) {
               onClick={() => void p.dig(item.id, true, "callers")}
               data-act="callers"
             >
-              <ArrowLeft className="size-3.5" /> Callers <span className={KEY_HINT}>{n("callers")}</span>
+              <ArrowLeft className="size-3.5" /> <span className={KEY_HINT}>{n("callers")}</span>
             </button>
             <button
               type="button"
               className={ACT}
               disabled={!!ranked && !ranked.resolved.length}
-              title="Put the functions it calls on the canvas"
+              title={`Put the functions it calls on the canvas${ranked && ranked.outside.length ? ` (+${ranked.outside.length} calls outside this repository or through a value, which the lake cannot place yet)` : ""}`}
               onClick={() => void p.dig(item.id, true, "calls")}
               data-act="calls"
             >
-              Calls <span className={KEY_HINT}>{n("resolved")}</span> <ArrowRight className="size-3.5" />
+              <span className={KEY_HINT}>{n("resolved")}</span> <ArrowRight className="size-3.5" />
             </button>
             <button
               type="button"
               className={ACT}
               disabled={!!ranked && !ranked.callers.length && !ranked.resolved.length}
-              title="Both, the most frequent first (Enter or double-click)"
+              title="Callers and calls, the most frequent first (Enter or double-click)"
               onClick={() => void p.dig(item.id)}
               data-act="both"
             >
               Both <KeyHint combo="↩" className="opacity-80" />
             </button>
           </>
-        ) : r.kind === "file" || r.kind === "package" ? (
-          <button type="button" className={ACT} title="Dig in (Enter or double-click)" onClick={() => void p.dig(item.id)} data-act="dig">
-            {r.kind === "file" ? "Open to its functions" : "Open to its folders and files"} <KeyHint combo="↩" className="opacity-80" />
+        ) : (r.kind === "file" && fileN !== 0) || r.kind === "package" ? (
+          <button
+            type="button"
+            className={ACT}
+            title={r.kind === "file" ? "Put its functions and types on the canvas (Enter or double-click)" : "Put its folders and files on the canvas (Enter or double-click)"}
+            onClick={() => void p.dig(item.id)}
+            data-act="dig"
+          >
+            {r.kind === "file" ? (
+              <>
+                <SquareFunction className="size-3.5" /> Functions{fileN !== null ? <span className={KEY_HINT}>{fileN}</span> : null}
+              </>
+            ) : (
+              <>
+                <Folder className="size-3.5" /> Open
+              </>
+            )}{" "}
+            <KeyHint combo="↩" className="opacity-80" />
           </button>
         ) : null}
       </div>
 
-      <div className="flex items-center gap-0.5 border-t px-2 py-1.5">
-        {texts ? (
-          <>
-            <button type="button" className={cn(TOOL, "size-7")} title={`Copy the name: ${texts.name} (C)`} aria-label="Copy the name" onClick={() => p.copy(texts.name, "name")}>
-              <Copy className="size-3.5" />
-            </button>
-            <button type="button" className={cn(TOOL, "h-7 w-auto px-1.5 text-[11.5px]")} title={`Copy the path: ${texts.path}`} onClick={() => p.copy(texts.path, "path")}>
-              Copy path
-            </button>
-          </>
-        ) : null}
-        <span className="flex-1" />
-        <button type="button" className={cn(TOOL, "size-7")} title="Fit it in view (⇧2)" aria-label="Fit it in view" onClick={p.fit}>
-          <Focus className="size-3.5" />
-        </button>
-        {p.holds || item.folded ? (
-          <button type="button" className={cn(TOOL, "size-7")} title={item.folded ? "Unfold (F)" : "Fold (F)"} aria-label={item.folded ? "Unfold" : "Fold"} onClick={() => p.fold(item.id)}>
-            {item.folded ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
-          </button>
-        ) : null}
-        <button type="button" className={cn(TOOL, "size-7")} title="Remove from the canvas (Delete)" aria-label="Remove from the canvas" onClick={() => p.drop(item.id)}>
-          <Trash2 className="size-3.5" />
-        </button>
-      </div>
+      {p.peek && (r.kind === "symbol" || r.kind === "file") ? (
+        <div className="px-2.5 pb-2">
+          {r.kind === "file" ? (
+            <Peek repo={here.repo} commit={cache.commit} path={r.path} from={1} to={Infinity} max={PEEK_FILE} box="max-h-56" />
+          ) : sym ? (
+            <Peek repo={here.repo} commit={cache.commit} path={r.path} from={sym.line} to={sym.end || sym.line} max={PEEK_SYMBOL} box="max-h-56" />
+          ) : (
+            <p className="text-muted-foreground">Reading…</p>
+          )}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -2027,10 +2070,14 @@ type InspectorProps = {
 
 function Inspector(p: InspectorProps) {
   const { item, cache, mod, onBoard } = p;
-  const look = lookOf(item, cache.syms, mod ?? "");
+  const look = lookOf(item, cache.syms, mod ?? "", cache.parsed);
   const r = refOf(item.id);
   const holds = [...onBoard].some((id) => isUnder(id, item.id));
-  const digLabel = r.kind === "package" ? "Open to its folders and files" : r.kind === "file" ? "Open to its functions" : r.kind === "symbol" ? "Show callers and calls" : null;
+  const fileSyms = r.kind === "file" ? cache.syms.get(r.path) : undefined;
+  const fileN = fileSyms ? pickSymbols(fileSyms, Infinity).length : null;
+  const noParse = r.kind === "file" && fileN === 0 && unparsed(cache.parsed, r.path);
+  const digLabel =
+    r.kind === "package" ? "Open to its folders and files" : r.kind === "file" ? (fileN === 0 ? null : "Open to its functions") : r.kind === "symbol" ? "Show callers and calls" : null;
   return (
     <div className="text-[12.5px]">
       <div className={cn("flex items-start gap-2.5 border-b px-4 py-3.5", `cv-${look.tone}`)}>
@@ -2052,6 +2099,11 @@ function Inspector(p: InspectorProps) {
           <Trash2 className="size-3.5" />
         </button>
       </div>
+      {noParse ? (
+        <p className="text-muted-foreground border-b px-4 py-2.5" data-noparse>
+          Not parsed on this server, so no functions yet.
+        </p>
+      ) : null}
       {digLabel || holds || item.folded ? (
         <div className="flex flex-wrap gap-1.5 border-b px-4 py-2.5">
           {digLabel ? (
@@ -2406,6 +2458,14 @@ function PackageFacts(p: InspectorProps & { dir: string }) {
     };
   }, [mod, ask, cache.commit, dir]);
   const imports = [...new Set((cache.edges.get(dir) ?? []).filter((e) => e.kind === "imports").map((e) => e.to))].sort();
+  // Outside Go, imports are not matched to folders: the folders this one calls into, and is called from,
+  // come from the calls between the folders on the board.
+  const callDirs = (pick: (e: GraphEdge) => string | null, keep: (e: GraphEdge) => boolean) =>
+    [...new Set([...cache.edges.values()].flat().filter((e) => e.kind === "calls" && keep(e)).map(pick))]
+      .filter((d): d is string => d !== null && d !== dir)
+      .sort();
+  const callsInto = mod === "" ? callDirs((e) => dirOfId(e.to), (e) => dirOfId(e.from) === dir) : [];
+  const calledFrom = mod === "" ? callDirs((e) => dirOfId(e.from), (e) => dirOfId(e.to) === dir) : [];
   const files = tree?.files ?? [];
   const fileItems = worthFiles(files).map((f) => ({ id: fileId(f) }));
   return (
@@ -2414,7 +2474,7 @@ function PackageFacts(p: InspectorProps & { dir: string }) {
         <Kv
           rows={[
             ["Path", dir || "(root)"],
-            ["Module", mod ? (dir ? `${mod}/${dir}` : mod) : mod === "" ? "no go.mod" : "…"],
+            ...(mod === "" ? [] : [["Module", mod ? (dir ? `${mod}/${dir}` : mod) : "…"] as [string, ReactNode]]),
             [
               "Source",
               <a key="o" className="inline-flex items-center gap-1 hover:underline" href={formatCode({ view: "tree", repo: here.repo, ref: p.ref_, path: dir })}>
@@ -2446,33 +2506,60 @@ function PackageFacts(p: InspectorProps & { dir: string }) {
           </ul>
         </Sec>
       ) : null}
-      <Sec title={`Imports · ${imports.length}`} aside={<AddAll items={imports.map((id) => ({ id }))} onBoard={onBoard} add={(i) => p.add(i, p.item.id)} />}>
-        {imports.length ? (
-          <ul>
-            {imports.map((id) => (
-              <Line key={id} id={id} label={id.slice(2) || "(root)"} tone="unit" onBoard={onBoard.has(id)} pick={() => p.pick(id)} add={() => p.add([{ id }], p.item.id)} />
-            ))}
-          </ul>
-        ) : (
-          <p className="text-muted-foreground">{cache.edges.has(dir) ? "No folder of this repository." : "Reading…"}</p>
-        )}
-      </Sec>
-      <Sec title={`Imported by${users ? ` · ${users.length}` : ""}`} aside={users ? <AddAll items={users.map((d) => ({ id: pkgId(d) }))} onBoard={onBoard} add={(i) => p.add(i, p.item.id)} /> : null}>
-        {mod === "" ? (
-          <p className="text-muted-foreground">No go.mod, so imports cannot be matched to folders.</p>
-        ) : !users ? (
-          <p className="text-muted-foreground">Reading…</p>
-        ) : users.length ? (
-          <ul>
-            {users.slice(0, LIST).map((d) => (
-              <Line key={d} id={pkgId(d)} label={d || "(root)"} tone="unit" onBoard={onBoard.has(pkgId(d))} pick={() => p.pick(pkgId(d))} add={() => p.add([{ id: pkgId(d) }], p.item.id)} />
-            ))}
-            <More n={users.length} />
-          </ul>
-        ) : (
-          <p className="text-muted-foreground">No folder of this repository imports it.</p>
-        )}
-      </Sec>
+      {mod === "" ? (
+        <>
+          <Sec title={`Calls into · ${callsInto.length}`} aside={<AddAll items={callsInto.map((d) => ({ id: pkgId(d) }))} onBoard={onBoard} add={(i) => p.add(i, p.item.id)} />}>
+            <DirList dirs={callsInto} {...p} none={cache.edges.has(dir) ? "No call into another folder on the board." : "Reading…"} />
+          </Sec>
+          <Sec title={`Called from · ${calledFrom.length}`} aside={<AddAll items={calledFrom.map((d) => ({ id: pkgId(d) }))} onBoard={onBoard} add={(i) => p.add(i, p.item.id)} />}>
+            <DirList dirs={calledFrom} {...p} none={cache.edges.has(dir) ? "No folder on the board calls into it." : "Reading…"} />
+          </Sec>
+          <p className="text-muted-foreground px-4 pb-3 text-[11.5px]">Imports are matched to folders for Go only; these links are the calls between folders on the board.</p>
+        </>
+      ) : (
+        <>
+          <Sec title={`Imports · ${imports.length}`} aside={<AddAll items={imports.map((id) => ({ id }))} onBoard={onBoard} add={(i) => p.add(i, p.item.id)} />}>
+            {imports.length ? (
+              <ul>
+                {imports.map((id) => (
+                  <Line key={id} id={id} label={id.slice(2) || "(root)"} tone="unit" onBoard={onBoard.has(id)} pick={() => p.pick(id)} add={() => p.add([{ id }], p.item.id)} />
+                ))}
+              </ul>
+            ) : (
+              <p className="text-muted-foreground">{cache.edges.has(dir) ? "No folder of this repository." : "Reading…"}</p>
+            )}
+          </Sec>
+          <Sec title={`Imported by${users ? ` · ${users.length}` : ""}`} aside={users ? <AddAll items={users.map((d) => ({ id: pkgId(d) }))} onBoard={onBoard} add={(i) => p.add(i, p.item.id)} /> : null}>
+            {mod === "" ? (
+              <p className="text-muted-foreground">No go.mod, so imports cannot be matched to folders.</p>
+            ) : !users ? (
+              <p className="text-muted-foreground">Reading…</p>
+            ) : users.length ? (
+              <ul>
+                {users.slice(0, LIST).map((d) => (
+                  <Line key={d} id={pkgId(d)} label={d || "(root)"} tone="unit" onBoard={onBoard.has(pkgId(d))} pick={() => p.pick(pkgId(d))} add={() => p.add([{ id: pkgId(d) }], p.item.id)} />
+                ))}
+                <More n={users.length} />
+              </ul>
+            ) : (
+              <p className="text-muted-foreground">No folder of this repository imports it.</p>
+            )}
+          </Sec>
+        </>
+      )}
     </>
+  );
+}
+
+/** Folders as inspector rows, or a line when there are none. */
+function DirList({ dirs, none, onBoard, pick, add, item }: { dirs: string[]; none: string; onBoard: ReadonlySet<string>; pick: (id: string) => void; add: (i: BoardItem[], parent?: string) => void; item: BoardItem }) {
+  if (!dirs.length) return <p className="text-muted-foreground">{none}</p>;
+  return (
+    <ul>
+      {dirs.slice(0, LIST).map((d) => (
+        <Line key={d} id={pkgId(d)} label={d || "(root)"} tone="unit" onBoard={onBoard.has(pkgId(d))} pick={() => pick(pkgId(d))} add={() => add([{ id: pkgId(d) }], item.id)} />
+      ))}
+      <More n={dirs.length} />
+    </ul>
   );
 }
