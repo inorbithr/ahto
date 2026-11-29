@@ -3767,3 +3767,88 @@ answered 504 keep running inside DuckDB.
 - Compacting the big tables on a schedule. `ahto storage compact` stays the way to do that.
 - A manifest that does not reopen the engine when only crawl_runs changed. With one
   crawl_runs file the reopen is cheap, so it is not needed now.
+
+## Parse in less memory (2026-11-29)
+
+### Asked
+
+- ahto-ui, 2026-11-29: the demo's parse_status holds Go rows only, so the C, JavaScript,
+  PHP and Rust repositories show no symbols and no calls. Parse the demo lake again and
+  report the counts; no workaround in the UI.
+- The owner, the same day: the parse must be as light as possible, on a Mac and for every
+  user. Bring a cache, on disk or otherwise, only if there is no other way.
+
+### Found
+
+- The binary has the tree-sitter languages (`scripts/build.sh` builds with `CGO_ENABLED=1`).
+  The full parse of 2026-11-26 was killed for memory at about 8.6 GB before it published,
+  so only earlier Go rows were in the lake (atlas/studies/0007, 2026-11-26).
+- `Supersede`, which drops the old rows of the blobs a run parses again, rewrote each whole
+  parsing table with `ORDER BY key, filename, file_row_number`. On a large lake the sort of
+  symbol_refs filled DuckDB's memory limit and then its spill on disk.
+- Each worker had its own writer for each of the 7 parsing tables. A parquet writer keeps a
+  page buffer and a dictionary per column, which came to about 300 MB at 14 workers on this
+  repository's lake.
+- A worker held the source, the copied syntax tree, the `Node` list and the rows of one file
+  at a time, some 50 times the file's size. With 14 workers on C files of up to 4 MiB that is
+  several GB. `copyTree` allocated each node on its own and grew each list of children by
+  append: a 3 MB C file has about two million nodes, and its copy held some 200 MB.
+
+### Decided
+
+- Fix the size of each step, not add a cache or a memory setting. Every fix keeps the rows
+  and their order exactly as before, so the views and the tests do not change.
+- `Supersede` works one file at a time: a file with none of the parsed-again blobs stays, a
+  file with only them is dropped, and a file with some is written again without them, in its
+  own row order. Nothing sorts or reads a whole table at once.
+- One writer per table for the run, shared by the workers under a lock held only to hand
+  over one blob's rows (`WriteGroup`), so a blob's rows stay together and in order.
+- A budget of source bytes in flight, equal to `lake.parse.max_bytes` (4 MiB by default): a
+  file takes its size from the budget before it is read and gives it back once its rows are
+  written. Small files keep every worker busy; a large file is parsed nearly alone. A file
+  larger than the budget weighs the whole budget, so it runs alone and cannot deadlock.
+- `copyTree` cuts nodes and child lists from slabs of 4,096, each child list at its exact
+  length, so a tree is a few large allocations.
+- Not done: a disk cache, `GOMEMLIMIT`, or streaming the rows of one file. The numbers below
+  did not need them.
+
+### Built
+
+- `Supersede` and `lostRows` in `src/query/parse.go`; `stage`, split out of `export`, in
+  `src/query/storage.go`; `ManifestChange.Drop` in `src/lake/run.go`, which drops the files
+  `Supersede` names when the run publishes.
+- In `src/parse/run.go`: `tables` and `locked`, the shared writers; `budget`, on
+  `golang.org/x/sync/semaphore` (v0.25.0, the newest on the Go proxy on 2026-11-29), taken
+  in `feed` and released by the worker after it writes, or when the run stops.
+- The slabs in `copyTree`, `src/parse/treesitter.go`.
+- `ahto parse` shows its progress on stderr, the same line a crawl's parse stage shows
+  (`cli/parse.go`).
+
+### Proof
+
+`ahto parse --rebuild` on this repository's lake (2,127 files, 39.6 MB of source),
+measured with `time -l` and `GODEBUG=gctrace=1`:
+
+| Build | Time | CPU | Maximum resident | Peak footprint | Live heap |
+|---|---|---|---|---|---|
+| Before | 7.1 s | 37 s | 1.44 to 1.49 GB | 1.12 to 1.21 GB | 456 MB |
+| Shared writers | 3.3 s | 9.3 s | 1.14 GB | 800 MB | 322 MB |
+| Shared writers, budget and slabs | 2.9 to 4.2 s | 8.1 to 8.3 s | 0.67 to 0.70 GB | 445 to 468 MB | 89 to 96 MB |
+
+- At the peak of the last build, the heap profile shows 170 MB in use: the copied tree
+  63 MB, the `Node` list 42 MB and the parquet writers about 35 MB.
+- On a copy of an 11 GB development lake: `ahto parse --rebuild` got through 248,659 of 276,433 files in 4 min 23 s, and free disk stayed near 21 GiB. I stopped it there on 2026-11-29 to give the Mac its disk back, so the run has no final memory figure and no supersede timing yet.
+- `TestReparse` (`src/parse/run_test.go`) checks that a rebuild leaves the syntax nodes of
+  the blobs it keeps unchanged. `TestBudget` (`src/parse/budget_test.go`) checks that small
+  files share the budget, that a file larger than it waits until the others finish, that a
+  cancelled wait returns, and that the whole budget is free again at the end.
+- `go test -tags=duckdb_arrow -count=1` passes on src/parse, src/query, src/lake,
+  src/syncer and cli; with `-race` on TestBudget, TestReparse, TestRun and the tree-sitter
+  tests. `golangci-lint` reports no issues.
+
+### Not built
+
+- A row stream per file, for single files far larger than 4 MiB. `lake.parse.max_bytes`
+  skips them today.
+- The parse of the demo lake itself. The owner deploys and runs it; its counts go in
+  atlas/studies/0007.

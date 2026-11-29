@@ -72,7 +72,13 @@ func ParseCommand() *ucli.Command {
 					o.Repos = append(o.Repos, row.RepoID)
 				}
 			}
+			// The parse shows on stderr as it runs, the same line a crawl's parse stage shows.
+			view := newCrawlView(cmd.Root().ErrWriter)
+			o.Progress = func(done, total int64) {
+				view.report(crawl.Progress{Stage: crawl.StageParse, Done: done, Total: total, Detail: "files"})
+			}
 			st, err := parse.Run(ctx, l, o)
+			view.close()
 			if err != nil {
 				return err
 			}

@@ -284,6 +284,18 @@ func TestReparse(t *testing.T) {
 	badBlob := gittest.Git(t, src, "rev-parse", "HEAD:bad.go")
 	mainBlob := gittest.Git(t, src, "rev-parse", "HEAD:main.go")
 	badRun, mainRun := runs(badBlob), runs(mainBlob)
+	// The blobs the run keeps keep their syntax nodes as they were, in their order: the
+	// files that also hold main.go's nodes are written again without them, row by row.
+	otherBlob := gittest.Git(t, other, "rev-parse", "HEAD:other.go")
+	nodes := func() string {
+		t.Helper()
+		return rows(t, l, `SELECT count(*) || ':' || coalesce(sum(hash(blob_oid, node_idx, parent_idx, depth, kind, start_byte, end_byte)), 0)
+FROM syntax_tree WHERE blob_oid NOT IN (`+duckdb.QuoteText(mainBlob)+`, `+duckdb.QuoteText(otherBlob)+`)`)[0][0].(string)
+	}
+	kept := nodes()
+	if strings.HasPrefix(kept, "0:") {
+		t.Fatal("no syntax nodes outside main.go to keep")
+	}
 	st, err = parse.Run(t.Context(), l, parse.RunOptions{Rebuild: true, Repos: []string{res.RepoID}})
 	if err != nil || st.Blobs != 2 || st.Parsed != 2 || st.Reparsed != 1 {
 		t.Fatalf("rebuild --repo %+v %v", st, err)
@@ -291,6 +303,9 @@ func TestReparse(t *testing.T) {
 	got := tables()
 	if got[lake.TableParseStatus] != want[lake.TableParseStatus]+1 || got[lake.TableSymbols] != want[lake.TableSymbols]+1 {
 		t.Errorf("after --rebuild --repo %v, want %v and other.go", got, want)
+	}
+	if got := nodes(); got != kept {
+		t.Errorf("--rebuild --repo: the kept blobs' syntax nodes %s, were %s", got, kept)
 	}
 	if runs(badBlob) != badRun || runs(mainBlob) == mainRun {
 		t.Errorf("--rebuild --repo: bad.go run %s (was %s), main.go run %s (was %s)", runs(badBlob), badRun, runs(mainBlob), mainRun)

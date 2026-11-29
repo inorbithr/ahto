@@ -45,6 +45,9 @@ type ManifestChange struct {
 	// as compaction and storage gc do. The old files stay on disk until recovery deletes
 	// them (Lake.Open, orphanAge).
 	Replace []string
+	// Drop names, by table, files of the table the run's files of that table replace; the
+	// table's other files stay. Each path must be one of the table's files.
+	Drop map[string][]string
 	// Forget drops these repositories from the manifest.
 	Forget []string
 	// Functions sets the function version of these derived tables (Manifest.Functions).
@@ -156,6 +159,24 @@ func (r *Run) Publish(ctx context.Context, c ManifestChange) error {
 	}
 	for _, t := range c.Replace {
 		delete(next.Tables, t)
+	}
+	for t, paths := range c.Drop {
+		keep := next.Tables[t][:0:0]
+		gone := map[string]bool{}
+		for _, p := range paths {
+			gone[p] = true
+		}
+		for _, f := range next.Tables[t] {
+			if gone[f.Path] {
+				delete(gone, f.Path)
+			} else {
+				keep = append(keep, f)
+			}
+		}
+		if len(gone) > 0 {
+			return fmt.Errorf("lake: drop %d files %s does not have", len(gone), t)
+		}
+		next.Tables[t] = keep
 	}
 	dirs := map[string]bool{}
 	for i, s := range r.tables {

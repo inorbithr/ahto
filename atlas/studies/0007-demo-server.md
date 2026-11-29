@@ -706,10 +706,34 @@ Asked (owner, 2026-11-28): "deploy latest ui and api".
   the OpenAPI document says version 5a9fbfa.
 - Not in it: the owner's gateway on port 9090 was not restarted.
 
+## Parse in less memory (2026-11-29)
+
+Asked (ahto-ui, 2026-11-29): on demo.ahto.dev, parse_status holds only Go rows, so
+torvalds/linux, nodejs/node, php-src and rust-lang/rust show no symbols and no calls. Check
+the build, parse the demo lake again, and report the counts. Owner, the same day: the parse
+must be as light as possible, on a Mac too; a disk cache only if nothing else works.
+
+- The build was not the cause. `scripts/build.sh` builds with `CGO_ENABLED=1` and
+  `-tags duckdb_arrow`, so the tree-sitter languages are in the binary.
+- The cause was memory. The full parse of 2026-11-26 (above) was killed at about 8.6 GB
+  before it published anything, so only the Go rows of earlier runs are there. Two steps
+  were too big: the parse held up to one syntax tree per worker for files of up to 4 MiB,
+  each tree some 50 times its file in memory, and the step that drops the old parse rows
+  sorted every row of each parsing table in one DuckDB statement.
+- The fix, in RFC 0004 ("Parse in less memory"): old rows are dropped one file at a time,
+  the workers share one writer per table, a budget bounds the source bytes in flight, and
+  the copied syntax tree is cut from slabs. No cache and no new setting.
+- Measured on this repository's own lake (2,127 files, 39.6 MB), `ahto parse --rebuild`:
+  maximum resident 1.44 GB before, 0.67 to 0.70 GB after; 7.1 s before, 2.9 to 4.2 s after.
+  On a copy of an 11 GB development lake: `ahto parse --rebuild` got through 248,659 of 276,433 files in 4 min 23 s, and free disk stayed near 21 GiB. I stopped it there on 2026-11-29 to give the Mac its disk back, so the run has no final memory figure and no supersede timing yet.
+- Next, by the owner: deploy main, run `ahto parse` on the demo lake, then report the
+  parse_status counts per parser and the symbol and call counts for torvalds/linux and
+  rust-lang/rust to ahto-ui.
+
 ## Not done
 
-- A memory limit for `ahto parse` (or a parse in batches) so a full parse of the demo's
-  repositories finishes; until then the code views of the newest commits stay empty.
+- The full parse of the demo's repositories with the lighter parse, and its counts (the
+  section above); until then the code views of the newest commits stay empty.
 - The UI side of the demo bug report above: Query lens scoping, Overview people from
   ListAuthors with `since`, and the "merges left out" label.
 - The UI's read-only mode, which hides settings and edit controls. That is ahto-ui's
