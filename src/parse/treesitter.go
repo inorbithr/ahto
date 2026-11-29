@@ -265,9 +265,7 @@ func treeSitter(lang string, src []byte, o Options) *Result {
 	}
 	root := tree.RootNode()
 	hasErr := root.HasError()
-	cur := tree.Walk()
-	top := copyTree(g, cur, hasErr, int32(len(src))) //nolint:gosec // G115: len(src) <= MaxSource
-	cur.Close()
+	top := copyTree(g, root, hasErr, int32(len(src))) //nolint:gosec // G115: len(src) <= MaxSource
 	tree.Close()
 	top.start, top.end = 0, i32(len(src))
 
@@ -318,67 +316,53 @@ func treeSitter(lang string, src []byte, o Options) *Result {
 	return res
 }
 
-// copyTree copies the tree under the cursor into tsn nodes. The nodes and their kids
-// lists are cut from slabs, each kids list at its exact length: a 3 MB C file has two
-// million nodes, and one allocation each, with kids lists grown by append, held 200 MB
-// (2026-11-29).
-func copyTree(g *grammar, cur *ts.TreeCursor, hasErr bool, size int32) *tsn {
-	const slab = 4096
-	var nodes []tsn
-	var ptrs []*tsn
-	kids := func(n int) []*tsn {
-		if n > cap(ptrs)-len(ptrs) {
-			ptrs = make([]*tsn, 0, max(n, slab))
-		}
-		s := ptrs[len(ptrs) : len(ptrs) : len(ptrs)+n]
-		ptrs = ptrs[:len(ptrs)+n]
-		return s
-	}
-	var count uint
-	mk := func(parent *tsn) *tsn {
-		n := cur.Node()
-		if len(nodes) == cap(nodes) {
-			nodes = make([]tsn, 0, slab)
-		}
-		nodes = append(nodes, tsn{named: n.IsNamed(), parent: parent})
-		k := &nodes[len(nodes)-1]
-		count = n.ChildCount()
-		if id := int(n.KindId()); id < len(g.kinds) {
-			k.kind = g.kinds[id]
-		} else {
-			k.kind = n.Kind()
-		}
-		if fid := int(cur.FieldId()); fid > 0 && fid < len(g.fields) {
+// copyTree copies the tree under root into tsn nodes. tree-sitter writes the whole tree
+// into flat records in one cgo call (flatten); reading it node by node through a cursor
+// took about ten cgo calls a node, tens of millions for tokio, and was the biggest part
+// of a parse's CPU (2026-11-29). The nodes and kids lists are cut from one slice each, a
+// kids list at its exact length: one allocation per node, with kids grown by append, held
+// 200 MB for a 3 MB C file of two million nodes (2026-11-29).
+func copyTree(g *grammar, root *ts.Node, hasErr bool, size int32) *tsn {
+	recs, buf := flatten(root, hasErr)
+	defer putRecs(buf)
+	nodes := make([]tsn, len(recs))
+	ptrs := make([]*tsn, len(recs)-1)
+	for i := range recs {
+		r := &recs[i]
+		k := &nodes[i]
+		k.kind = g.kind(r.symbol)
+		if fid := int(r.field); fid > 0 && fid < len(g.fields) {
 			k.field = g.fields[fid]
 		}
-		k.start, k.end = min(int32(n.StartByte()), size), min(int32(n.EndByte()), size) //nolint:gosec // G115: offsets within the blob
+		k.named, k.missing = r.named != 0, r.missing != 0
+		k.start, k.end = min(int32(r.start), size), min(int32(r.end), size) //nolint:gosec // G115: offsets within the blob
 		if k.end < k.start {
 			k.end = k.start
 		}
-		if hasErr {
-			k.missing = n.IsMissing()
+		if r.kids > 0 {
+			k.kids, ptrs = ptrs[:0:r.kids], ptrs[r.kids:]
 		}
-		return k
-	}
-	root := mk(nil)
-	var walk func(p *tsn, n uint)
-	walk = func(p *tsn, n uint) {
-		if n == 0 || !cur.GotoFirstChild() {
-			return
-		}
-		p.kids = kids(int(n)) //nolint:gosec // G115: a node's child count
-		for {
-			k := mk(p)
+		if i > 0 {
+			p := &nodes[r.parent]
+			k.parent = p
 			p.kids = append(p.kids, k)
-			walk(k, count)
-			if !cur.GotoNextSibling() {
-				break
-			}
 		}
-		cur.GotoParent()
 	}
-	walk(root, count)
-	return root
+	return &nodes[0]
+}
+
+// kind is the name of node symbol id, as ts.Node.Kind gives it: the grammar's names, and
+// tree-sitter's two built-in error symbols past them.
+func (g *grammar) kind(id uint16) string {
+	switch {
+	case int(id) < len(g.kinds):
+		return g.kinds[id]
+	case id == 0xFFFF:
+		return "ERROR"
+	case id == 0xFFFE:
+		return "_ERROR"
+	}
+	return ""
 }
 
 // lineStarts is the offset of every line's first byte, as token.File.Lines gives them.
