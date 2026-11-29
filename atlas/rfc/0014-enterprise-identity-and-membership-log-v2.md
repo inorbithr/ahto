@@ -5,7 +5,7 @@ title: Enterprise identity and membership log v2
 status: proposed
 date: 2026-11-26
 public: false
-summary: "People sign in to an ahto network with a device key or a passkey and stay signed in. A Raft group of 3 or 5 nodes orders a binary, signed membership log (v2) of persons, credentials, workloads, grants and policy; every call is checked against it, default deny. Session profiles, audit export, post-quantum transport and a proof plan. RFC 0008 is v1."
+summary: "People sign in to an ahto network with a device key or a passkey and stay signed in. A Raft group of 3 or 5 nodes orders a binary, signed membership log (v2) of persons, credentials, workloads, grants and policy; every call is checked against it, default deny. Session profiles, audit export, post-quantum transport, attestation roots and ML-DSA-65 log keys, and a proof plan. RFC 0008 is v1."
 ---
 
 # Enterprise identity and membership log v2
@@ -431,6 +431,10 @@ g. **Audit export.** Tests: events page per ADR 0004; export streams a range in 
 h. **Hardware keys.** Tests: a P-256 key from the Secure Enclave signs entries; the AAGUID
    policy refuses an unlisted authenticator and a synced passkey when set.
    Built, see below.
+
+i. **Attestation, revocation, ML-DSA.** Tests: a passkey binds only through a chain to a
+   named root; a policy change ends the sessions of passkeys it refuses; an ML-DSA-65 key
+   signs entries once the network is at reader 3. Built, see below.
 
 ## Built: chunk a (2026-11-26)
 
@@ -2372,19 +2376,127 @@ why attestation is not verified is in
   `lint`, `secrets` and `test`, then `keel-check`.
 
 **Left open:**
-- **Attestation trust.** Admin-supplied trust anchors (a vendor's root, or roots taken
+- **Attestation trust.** Done in chunk i for `packed`; `tpm` and enterprise attestation
+  are still open. Admin-supplied trust anchors (a vendor's root, or roots taken
   from the FIDO Metadata Service) would let `packed` and `tpm` statements be verified, so
   an AAGUID is proved by a certificate chain. Enterprise attestation (WebAuthn L3
   `enterprise` conveyance) would let a network tie a passkey to a device it issued.
 - **The BS flag is the authenticator's own word**, like the AAGUID, until attestation is
-  verified.
+  verified. Done in chunk i where roots are named: the attestation signs both.
 - **A policy change does not revoke passkeys that bound before it**; sign-in refuses them,
-  and an admin revokes them as any credential.
+  and an admin revokes them as any credential. Done in chunk i.
 - **The node does not load its own key from the Secure Enclave or a TPM yet.** The log
   takes any `crypto.Signer`, so what is left is a loader: CryptoKit on macOS needs cgo,
   a TPM needs a TPM 2.0 library. Both are a dependency decision of their own.
 - **No screen for the policy yet**; the console's identity pages are ahto-ui's.
-- **ML-DSA signatures** still wait; the key-type tag leaves room for them.
+- **ML-DSA signatures** still wait; the key-type tag leaves room for them. Done in
+  chunk i.
+
+## Built: chunk i (2026-11-29)
+
+This chunk closes three items chunk h left open. A policy change now ends the sessions of
+passkeys it refuses. A network can name the roots that a passkey's attestation must chain
+to. Log keys can be ML-DSA-65. It is three commits on `raft-i`, each with its test. Study
+0025 has the sources.
+
+- **A policy change ends the sessions it now refuses** (4583132).
+  - A credential grant counts only while its passkey passes the current authenticators
+    entry. So an entry that refuses a passkey that is already bound ends that session at
+    its next call. Nobody revokes anything by hand.
+  - Sign-in checks the signature, then the policy against both the flags the passkey
+    registered with and the flags of this ceremony, then liveness.
+  - The log refuses an entry that would leave no usable admin, with `ErrLastAdmin`.
+  - `TestAuthenticatorsReachBound`: refusing the only admin's synced passkey is refused
+    with `ErrLastAdmin`, and the passkey keeps its grant. Once the admin has a device key,
+    the test walks the policy through refuse synced, allow, list another AAGUID, list its
+    own and list another again. The passkey's grant stops and starts with each entry, the
+    device key always counts, and the check allocates nothing. A replayed log agrees, and
+    revoking the last usable admin key is refused with `ErrLastAdmin`.
+  - `TestPasskeyRefusedEndsSession` signs in with a synced passkey and then refuses
+    synced passkeys. The open session's next call is Unauthenticated. A later policy that
+    allows them again does not bring the session back; a new sign-in works.
+- **Attestation roots** (9c2d875). Kind 24 is `KindAttestation`.
+  - F0 to F4 are the DER public keys (SubjectPublicKeyInfo) of up to five roots. With
+    none, attestation is not required.
+  - While roots are named, registration takes only a `packed` statement with an `x5c`
+    chain (WebAuthn L3 §8.2). The verifier checks the leaf's requirements (§8.2.1):
+    version 3, OU "Authenticator Attestation", not a CA, and the AAGUID extension, when
+    present, not critical and equal to the authenticator's. It checks every
+    certificate's validity at the call's time and each signature up to a named root.
+  - The statement's signature over the authenticator data and the client data hash is
+    checked with ES256/384/512, RS256 or EdDSA.
+  - Self attestation, `none` and every other format are refused with PermissionDenied.
+    The error tells the client to create the passkey with attestation `direct`.
+  - The credential keeps the root's tag (`RootTag`, a hash of the key) in its arg. Sign-in
+    and the policy then admit only passkeys whose tag is still a named root. Removing a
+    root stops those passkeys' grants through the same check as above. Clearing the roots lets unattested
+    passkeys in again.
+  - `SetNetworkPolicy` takes `authenticators.attestation_roots` and refuses a set that
+    would refuse the caller's own passkey. It writes one entry, audited as
+    `policy.attestation`. `CreateSignInChallenge` answers `attestation_required`, so a
+    client knows to ask for `direct`.
+  - `TestAttestationRoots` (p2p) refuses a root that is not DER, an arg, and an arg with
+    no roots. Named roots survive a later authenticators entry. An unattested credential
+    and one tagged with another root are refused, and admitting a passkey allocates
+    nothing. A replay keeps the root, and clearing the roots lets an unattested passkey
+    bind.
+  - `TestPasskeyAttestation` (identity) covers the whole path. A member's session cannot
+    set roots, and an admin's device key can. A plain passkey is then refused. A passkey
+    attested through an intermediate binds with the root's tag and signs in. A leaf the
+    root signs directly also binds. These are refused: no attestation, another root, a
+    broken chain, a missing intermediate, an expired leaf, another AAGUID, no OU, a
+    certificate that is not DER (InvalidArgument), and a bad signature
+    (Unauthenticated). Clearing the roots lets the plain passkey sign in again.
+- **ML-DSA-65 keys** (f17386e). Key type 3 is ML-DSA-65 (FIPS 204) from Go 1.27's
+  `crypto/mldsa`, with a 1952-byte public key and a 3309-byte signature.
+  - A delegate, a device key or the CA may hold one. Guardians and the epoch signer stay
+    Ed25519, and passkeys stay P-256 or Ed25519.
+  - An entry is wide when an ML-DSA key signs it or when a field is over 1024 bytes. An
+    ML-DSA key in a field is 1953 bytes.
+  - A reader older than version 3 fails closed on a wide entry, so its load or live apply
+    would stall there. The log therefore refuses a wide entry until `KindMinReader 3` has
+    stopped those readers.
+  - A genesis whose CA is ML-DSA is wide from the start, so it sets reader 3 by itself.
+  - `KEY_TYPE_ML_DSA_65` device keys join and sign in once the network is at reader 3.
+    Before that the service answers FailedPrecondition.
+  - `TestV2MLDSA`: before reader 3, a wide entry is refused. After it, an ML-DSA delegate
+    signs entries and a replica takes them all. Every flipped byte is refused, a short
+    signature does not parse, and a 64-byte signature does not verify against an ML-DSA
+    key.
+  - `TestV2MLDSAGenesis`: an ML-DSA CA founds a network that starts at reader 3, and a
+    wide entry after it is accepted.
+  - `TestDeviceKeyMLDSA`: an ML-DSA device key is refused with FailedPrecondition, then
+    joins and signs in after the admin raises the reader.
+  - `FuzzParseV2` is seeded with an ML-DSA entry and a wide field.
+  - Benchmarks (benchstat, n=6, Apple M4 Pro):
+
+    | Benchmark | Before | After | Allocations |
+    |---|---|---|---|
+    | ParseVerifyV2 | 27.86 µs | 27.43 µs (~) | 0 |
+    | AuthorizeV2 | 20.73 ns | 21.01 ns (~) | 0 |
+    | LoadV2_10k | | no change beyond its ±50% noise | 27.14k, unchanged |
+    | ParseVerifyMLDSA | | 88.6 µs | 1 (3 KiB) |
+
+    The one allocation of an ML-DSA verify is the parsed public key that
+    `mldsa.NewPublicKey` returns. It is small next to the 89 µs, and the Ed25519 and P-256
+    paths still allocate nothing.
+- Gates on each commit, run one after another: `mise run fmt:check`, `vet`, `lint`,
+  `secrets`, `test` and `proto:check`, then `keel-check`.
+
+**Left open:**
+- **The node does not load its own key from the Secure Enclave or a TPM yet.** This
+  carries over from chunk h. It is still a dependency decision: CryptoKit needs cgo, and
+  a TPM needs a TPM 2.0 library.
+- **No console screen yet.** ahto-ui has the brief: the AAGUID list, refusing synced
+  passkeys, uploading DER roots, asking for attestation `direct` when
+  `attestation_required` is set, and that ML-DSA device keys need reader 3.
+- **Only `packed` with `x5c`.** `tpm`, `android-key`, `apple` and enterprise attestation
+  (§5.4.7) are refused while roots are named. Synced platform passkeys usually send
+  `none`, so in practice an attested passkey is a security key.
+- **No revocation lists.** The verifier checks validity dates, but it reads no CRL and no
+  FIDO Metadata Service status. An admin removes a root to stop its passkeys.
+- **One allocation per ML-DSA verify.** Removing it needs a parse into memory the caller
+  owns, which `crypto/mldsa` does not offer.
 
 ## Risks
 
@@ -2412,7 +2524,8 @@ why attestation is not verified is in
 - Company sign-in and provisioning (OIDC, SCIM): PRD 0001 keeps standard sign-in out of scope.
 - More than one network per node (the contract leaves room).
 - Names beyond the `names` policy value (the name directory is study 0004's later phase).
-- ML-DSA signatures (the key-type tag leaves room).
+- ML-DSA for guardians, the epoch signer and passkeys (chunk i covers delegates, device
+  keys and the CA).
 
 ## Amendment 2026-11-27: flaky authority tests, one product cause
 
