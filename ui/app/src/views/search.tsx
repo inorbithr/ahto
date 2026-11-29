@@ -17,7 +17,8 @@ import { aboutPerson, countsText, lineAround, looksLikeSql, pathScore, questions
 import { SearchKind, findFiles, listAuthors, listRepositories, search, unserved, type SearchGroup, type SearchHit, type SearchResponse } from "../source.ts";
 import { useSourceLoad } from "./code.tsx";
 import { CHIP, plural, useLake } from "./lake.tsx";
-import { Finder, Hits, dayText, shortName, useFind, useHitKeys, type At, type FinderItem, type RailItem } from "./workbench.tsx";
+import { dayText } from "../format.ts";
+import { Finder, Hits, shortName, useFind, useHitKeys, type At, type FinderItem, type RailItem } from "./workbench.tsx";
 
 /** Where a search looks: the whole lake, or one repository at `here` (its files first). `pages` are the app's
  *  pages at the lake, the lenses in a repository. */
