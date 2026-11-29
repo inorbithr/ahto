@@ -13,6 +13,10 @@ import {
   calleesFrom,
   callersSql,
   edgesSql,
+  familyOf,
+  isCode,
+  parsedFrom,
+  parsedSql,
   fileId,
   importEdgesFrom,
   importersSql,
@@ -65,7 +69,10 @@ test("SQL quotes every value it is given", () => {
   assert.match(sql, /WHEN k\.import_path = 'example\.com\/m' THEN ''/);
   assert.match(sql, /starts_with\(k\.import_path, 'example\.com\/m\/'\) THEN substr\(k\.import_path, 15\)/);
   // Without a module, imports name nothing.
-  assert.doesNotMatch(edgesSql("c0", "", ["a"]), /starts_with/);
+  // (Relative imports in other languages still use starts_with(k.import_path, '.').)
+  const bare = edgesSql("c0", "", ["a"]);
+  assert.doesNotMatch(bare, /starts_with\(k\.import_path, '[^.]/);
+  assert.match(bare, /JOIN d ON d\.dir = NULL AND d\.name = k\.callee WHERE k\.fam = 'go' AND k\.resolution = 'import'/);
   assert.match(importersSql("c0", "example.com/m", "pkg/x"), /i\.path = 'example\.com\/m\/pkg\/x'/);
 });
 
@@ -184,6 +191,9 @@ test("a file opens to its exported symbols first, in file order", () => {
   const syms = [s("x", "function", false), s("Y", "function", true), s("C", "constant", true), s("Z", "type", true)];
   assert.deepEqual(pickSymbols(syms, 2).map((x) => x.name), ["Y", "Z"]);
   assert.deepEqual(pickSymbols(syms).map((x) => x.name), ["x", "Y", "Z"]);
+  // C's `typedef struct internal_hooks {…} internal_hooks;` defines the name twice: one node, the first.
+  const twice = [s("internal_hooks", "struct", false), s("internal_hooks", "type", false), s("f", "function", true)];
+  assert.deepEqual(pickSymbols(twice).map((x) => `${x.kind}:${x.name}`), ["struct:internal_hooks", "function:f"]);
 });
 
 test("a history entry gives back the board only when it is this repository's canvas", () => {
@@ -351,4 +361,45 @@ test("copying a node gives its name and where it is", () => {
   assert.deepEqual(copyTexts(pkgId("pkg/sub")), { name: "sub", path: "pkg/sub" });
   assert.deepEqual(copyTexts(pkgId("")), { name: ".", path: "." });
   assert.equal(copyTexts("n:x"), null);
+});
+
+test("every language ahto parses has a family, and only code files are code", () => {
+  assert.equal(familyOf("lib/cJSON.h"), "c");
+  assert.equal(familyOf("x/y.CPP"), "c");
+  assert.equal(familyOf("source/core/Ky.ts"), "js");
+  assert.equal(familyOf("a/b.jsx"), "js");
+  assert.equal(familyOf("src/itsdangerous/signer.py"), "py");
+  assert.equal(familyOf("src/lib.rs"), "rs");
+  assert.equal(familyOf("main.go"), "go");
+  for (const f of ["src/lib.rs", "a.c", "a.h", "b.ts", "c.tsx", "d.py", "e.go", "F.Java", "g.sol"]) assert.ok(isCode(f), f);
+  for (const f of ["MAINTAINERS", "README.md", "Makefile", "a/b.json", ".gitignore"]) assert.ok(!isCode(f), f);
+});
+
+test("edges read against every folder on the board, counted only where one end is new", () => {
+  const sql = edgesSql("c0", "", ["lib", "src"], ["src"]);
+  // The calls and definitions come from both folders, so a call from new src into old lib is found.
+  assert.match(sql, /f\.dir IN \('lib', 'src'\) AND k\.resolution/);
+  assert.match(sql, /u\.dir IN \('lib', 'src'\)/);
+  // Pairs with neither end in src were counted when lib came, so they are left out.
+  assert.match(sql, /WHERE t\.dir IN \('src'\) OR t\.td IN \('src'\) GROUP BY ALL$/);
+  // Outside Go, calls resolve by name in the same family; Rust's module::name needs no use.
+  assert.match(sql, /u\.fam = k\.fam AND u\.name = k\.callee/);
+  assert.match(sql, /k\.fam = 'rs' AND/);
+  // With no fresh list, every folder is new.
+  assert.match(edgesSql("c0", "", ["a"]), /WHERE t\.dir IN \('a'\) OR t\.td IN \('a'\)/);
+});
+
+test("a file's parse status: a status, or null when no parser has seen it", () => {
+  const sql = parsedSql("c0", ["a.c", "b'.rs"]);
+  assert.match(sql, /LEFT JOIN parse_status p ON p\.blob_oid = f\.oid/);
+  assert.match(sql, /f\.path IN \('a\.c', 'b''\.rs'\)/);
+  const m = parsedFrom([
+    ["a.c", "ok"],
+    ["b.rs", null],
+    ["c.py", "syntax_error"],
+  ]);
+  assert.equal(m.get("a.c"), "ok");
+  assert.equal(m.get("b.rs"), null);
+  assert.equal(m.get("c.py"), "syntax_error");
+  assert.ok(!m.has("d.ts"));
 });
