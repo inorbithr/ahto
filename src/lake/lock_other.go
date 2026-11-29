@@ -15,3 +15,5 @@ func lock(context.Context, *os.File, time.Duration) error {
 }
 
 func unlock(*os.File) error { return nil }
+
+func markHolder(*os.File) {}
