@@ -5,9 +5,9 @@ package parse_test
 import (
 	"testing"
 
-	"github.com/0x19/ahto/src/git/gittest"
-	"github.com/0x19/ahto/src/parse"
-	"github.com/0x19/ahto/src/query"
+	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/parse"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // A FunC file has no go-enry language, so file_versions holds NULL for it: parse finds it by

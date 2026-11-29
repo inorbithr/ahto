@@ -26,8 +26,8 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/0x19/ahto/src/cas"
-	"github.com/0x19/ahto/src/internal/digest"
+	"github.com/inorbithr/ahto/src/cas"
+	"github.com/inorbithr/ahto/src/internal/digest"
 )
 
 // Request is one line go writes.

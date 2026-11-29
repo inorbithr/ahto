@@ -168,7 +168,7 @@ Built in step B (2026-11-25), deployed to the demo server the same day:
 
 Built in step C (2026-11-25): `vulnerable_commit` findings.
 
-- What was asked (coordinator brief, 2026-11-25): use the GIT ranges of OSV advisories to say
+- What was asked (brief, 2026-11-25): use the GIT ranges of OSV advisories to say
   whether the chosen commit of a repository is affected, for the Linux kernel (the stable tree
   or torvalds/linux), Go (golang/go and Go modules) and Rust (rust-lang/rust and crates); match
   a range to a repository by its normalised URL, reuse the commit graph's reach sets, add the
@@ -238,7 +238,7 @@ Built in step C (2026-11-25): `vulnerable_commit` findings.
 
 Built in step D (2026-11-25): code findings and `StreamFindings`.
 
-- What was asked (coordinator brief, 2026-11-25): three new finding kinds read from the files
+- What was asked (brief, 2026-11-25): three new finding kinds read from the files
   of the chosen commit: `secret` (AWS access key ids, GitHub tokens, private key PEM blocks,
   Slack tokens, Google API keys, generic high-entropy assignments; a curated gitleaks-style
   rule list with sources; never the value, only the rule, path, line and a hashed
@@ -641,5 +641,5 @@ next to a built-in, turns public mode on and checks that the built-in answers it
 the wasm Call is `PERMISSION_DENIED`, then that the wasm Call runs with public mode off. It
 failed before the change (the wasm Call answered).
 
-Deploy: the demo's `/etc/ahto/ahto.yaml` still holds `function.Call` until
+Deploy: the demo's config file still holds `function.Call` until
 `scripts/demo-server.sh` runs again or the line is removed there, and the new binary is in.

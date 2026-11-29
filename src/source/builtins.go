@@ -7,9 +7,9 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow/array"
 
-	"github.com/0x19/ahto/src/function"
-	"github.com/0x19/ahto/src/git"
-	"github.com/0x19/ahto/src/query"
+	"github.com/inorbithr/ahto/src/function"
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // Builtins are the functions the server ships over the lake (atlas/rfc/0009, part D).
@@ -17,7 +17,7 @@ import (
 // answers its rows as Arrow, so a Call pages them into a Batch and the Arrow route
 // streams them. None answers an email: a text that may hold one has it masked.
 func (s *Server) Builtins() []function.Builtin {
-	return []function.Builtin{
+	return append([]function.Builtin{
 		// Observability: the files of the tree and their history, from StatsQuery.
 		s.lake(function.Builtin{
 			Name: "hot_files", Title: "Hot files", Category: function.CategoryObservability, Pure: true,
@@ -47,15 +47,15 @@ ORDER BY last_time, path LIMIT ` + limit(c), nil
 		})),
 		s.lake(function.Builtin{
 			Name: "lone_maintainer", Title: "Files with one author", Category: function.CategoryObservability, Pure: true,
-			Description: "Files that changed several times but only ever by one person: the bus factor of the code, biggest first.",
+			Description: "Files that changed several times but only ever by one person: the bus factor of the code, biggest first. Generated and vendored files are left out.",
 			Tags:        []string{"bus-factor", "ownership", "knowledge", "risk"},
 			Params: []function.Param{pathParam, {Name: "min_commits", Type: function.ParamInt, Default: "3", Min: 1, Max: 100000,
 				Description: "the fewest commits a file needs to count"}, limitParam(50)},
 			Columns: []function.Col{{Name: "path", Type: function.Text}, {Name: "language", Type: function.Text}, {Name: "lines", Type: function.Int},
-				{Name: "commits", Type: function.Int}, {Name: "last_time", Type: function.Int}},
+				{Name: "commits", Type: function.Int}, {Name: "last_time", Type: function.Int, Description: "author time of the last change, Unix seconds"}},
 		}, overStats(func(c function.BuiltinCall) (string, []any) {
 			return `SELECT path, language, lines, commits, last_time FROM s
-WHERE authors = 1 AND commits >= ` + strconv.Itoa(c.Int("min_commits")) + ` AND kind IN ('file', 'exec')
+WHERE authors = 1 AND commits >= ` + strconv.Itoa(c.Int("min_commits")) + ` AND kind IN ('file', 'exec') AND coalesce(role, '') NOT IN ('generated', 'vendor')
 ORDER BY lines DESC NULLS LAST, path LIMIT ` + limit(c), nil
 		})),
 		s.lake(function.Builtin{
@@ -98,7 +98,8 @@ FROM s WHERE kind IN ('file', 'exec', 'symlink') GROUP BY 1 ORDER BY files DESC,
 				Description: "how many path segments name a directory"}, limitParam(100)},
 			Columns: []function.Col{{Name: "dir", Type: function.Text}, {Name: "files", Type: function.Int}, {Name: "lines", Type: function.Int},
 				{Name: "changes", Type: function.Int, Description: "the commits of its files, summed"},
-				{Name: "max_authors", Type: function.Int, Description: "the most authors one file has"}, {Name: "last_time", Type: function.Int}},
+				{Name: "max_authors", Type: function.Int, Description: "the most authors one file has"},
+				{Name: "last_time", Type: function.Int, Description: "author time of the last change in the directory, Unix seconds"}},
 		}, overStats(func(c function.BuiltinCall) (string, []any) {
 			d := strconv.Itoa(c.Int("depth"))
 			return `SELECT CASE WHEN len(string_split(path, '/')) > ` + d + ` THEN array_to_string(string_split(path, '/')[1:` + d + `], '/') ELSE '.' END AS dir,
@@ -116,7 +117,10 @@ FROM s WHERE kind IN ('file', 'exec') GROUP BY 1 ORDER BY changes DESC, dir LIMI
 				{Name: "since", Type: function.ParamString, Description: "RFC 3339 or Unix seconds; empty is open"},
 				{Name: "until", Type: function.ParamString, Description: "RFC 3339 or Unix seconds; empty is open"}},
 			Columns: []function.Col{{Name: "start", Type: function.Int, Description: "the bucket's first second, Unix seconds"},
-				{Name: "commits", Type: function.Int}, {Name: "authors", Type: function.Int}},
+				{Name: "commits", Type: function.Int}, {Name: "authors", Type: function.Int},
+				{Name: "commit", Type: function.Text, Description: "the newest commit of the bucket"},
+				{Name: "author_ts", Type: function.Int, Description: "the author time of commit, Unix seconds"},
+				{Name: "first_commit", Type: function.Text, Description: "the oldest commit of the bucket"}},
 		}, func(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall) (query.Named, error) {
 			rg, err := rangeParams(url.Values{"since": {call.Args["since"]}, "until": {call.Args["until"]}})
 			if err != nil {
@@ -262,7 +266,7 @@ FROM f LEFT JOIN submodules m ON m.path = f.path
   AND m.gitmodules_blob_oid IN (SELECT oid FROM f WHERE path = '.gitmodules')
 WHERE f.kind = 'gitlink' ORDER BY f.path`, nil
 		})),
-	}
+	}, s.agentTools()...)
 }
 
 // emailPattern matches an email address, for regexp_replace over a text that may hold one.

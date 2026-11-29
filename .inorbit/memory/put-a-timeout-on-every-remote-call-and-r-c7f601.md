@@ -5,7 +5,7 @@ scope: project
 created: 2026-11-22T14:21:30.845845Z
 updated: 2026-11-22T14:21:30.845845Z
 checked: 2026-11-06
-why: seed from the Go engineer role (catalogue v2); source https://builder.aws.com/content/3EumjoZascWd1oZiEgL8ORlv3qE/timeouts-retries-and-backoff-with-jitter
+why: seed from the Go checklist; source https://builder.aws.com/content/3EumjoZascWd1oZiEgL8ORlv3qE/timeouts-retries-and-backoff-with-jitter
 pinned: false
 refs: []
 ---

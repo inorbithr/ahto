@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/0x19/ahto/src/cas"
+	"github.com/inorbithr/ahto/src/cas"
 )
 
 func sum(b []byte) []byte { s := sha256.Sum256(b); return s[:] }

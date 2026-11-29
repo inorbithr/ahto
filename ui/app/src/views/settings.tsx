@@ -23,13 +23,14 @@ import { NeedsYou } from "../needs-you.tsx";
 import { type Need, useAllowed, useNotifications } from "../notifications.tsx";
 import { Card, Dot, FIELD, GLASS, KeyHint, PICKED, PageHead, Pill, Seg, Switch, outlineButton } from "../parts.tsx";
 import { ALL, EXTRA, type Pane, type PaneId, type SettingRow, matchesQuery, rowsFor, same, show, yamlOf } from "../settings-data.ts";
+import { PINS_KEY } from "../pins.ts";
 import { THEME_KEY, setTheme, useTheme } from "../theme.ts";
 import { AboutCard, AboutSystem } from "./about.tsx";
 import { IntervalSelect, openAdd, plural, TOOK_KEY, useLake } from "./lake.tsx";
 import { shortName } from "./workbench.tsx";
 
-/** What Reset layout clears: the keys devmode.ts, theme.ts, views/workbench.tsx and the lake's preloader write. */
-const KEYS = ["ahto.devmode", THEME_KEY, "ahto.workbench.inspector", TOOK_KEY];
+/** What Reset layout clears: the keys devmode.ts, theme.ts, pins.ts, views/workbench.tsx and the lake's preloader write. */
+const KEYS = ["ahto.devmode", THEME_KEY, "ahto.workbench.inspector", TOOK_KEY, PINS_KEY];
 /** Keys the old sidebar wrote (removed 2026-11-24); Reset still clears them. */
 const OLD_KEYS = ["ahto.nav.v1", "ahto.sidebar"];
 
@@ -98,10 +99,11 @@ export function SettingsPage({ pane }: { pane: string }) {
     requestAnimationFrame(() => document.getElementById(`setting-${key}`)?.scrollIntoView({ block: "center", behavior: "smooth" }));
   };
 
-  // The bell's needs, and one of Settings' own: remote calls over plain HTTP.
+  // The bell's needs, and one of Settings' own: remote calls over plain HTTP. A public server is open
+  // and read-only on purpose, and its visitors cannot change its config, so it is not warned.
   const needs: Need[] = [
     ...bell,
-    ...(info?.allow_remote && !info.tls
+    ...(info?.allow_remote && !info.tls && !info.public
       ? [
           {
             id: "gateway:remote-without-tls",
@@ -453,7 +455,7 @@ function InterfacePane() {
   const theme = useTheme();
   const reset = () => {
     try {
-      [...KEYS, ...OLD_KEYS].forEach((k) => localStorage.removeItem(k));
+      [...KEYS, ...OLD_KEYS].forEach((k) => (localStorage.removeItem(k), localStorage.removeItem(`${k}.prev`)));
     } catch {
       /* no storage: nothing was kept */
     }

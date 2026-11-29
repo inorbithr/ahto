@@ -17,8 +17,8 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
-	basev1 "github.com/0x19/ahto/src/pb/ahto/base/v1"
-	identityv1 "github.com/0x19/ahto/src/pb/ahto/identity/v1"
+	basev1 "github.com/inorbithr/ahto/src/pb/ahto/base/v1"
+	identityv1 "github.com/inorbithr/ahto/src/pb/ahto/identity/v1"
 )
 
 // Limits of Watch.
@@ -46,6 +46,8 @@ type Service struct {
 	Surfaces                 func() []*basev1.Surface
 	// Denied lists the rpcs the gateway refuses, for GetInfo. Nil means none.
 	Denied func() []string
+	// Parsed are the languages the build parses, for GetInfo.
+	Parsed []*basev1.ParsedLanguage
 	// Backends answers ListServices. Nil means no backends.
 	Backends func() []*basev1.Backend
 	// Authority is the network authority WatchStatus reports (identity.Service.AuthorityStatus).
@@ -90,7 +92,8 @@ func (s *Service) GetInfo(context.Context, *basev1.GetInfoRequest) (*basev1.GetI
 		Version: s.Version, Environment: s.Environment,
 		GoVersion: runtime.Version(), Os: runtime.GOOS, Arch: runtime.GOARCH,
 		Listen: s.Listen, AllowRemote: s.AllowRemote, Tls: s.TLS, Public: s.Public,
-		Local: !s.Public && !s.AllowRemote && loopback(s.Listen),
+		Local:           !s.Public && !s.AllowRemote && loopback(s.Listen),
+		ParsedLanguages: s.Parsed,
 	}
 	if s.Public {
 		out.Listen = ""

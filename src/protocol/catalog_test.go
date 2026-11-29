@@ -118,7 +118,7 @@ func TestPolicy(t *testing.T) {
 	// matches any of the three names.
 	g, url := serve(t, Settings{
 		Rpcs: Policy{Allow: []string{"base.*"}, Deny: []string{"base.BaseService.GetInfo", "base_list_*"}},
-		MCP:  MCP{Deny: []string{"base.Watch"}},
+		MCP:  MCP{Brief: briefOff(), Deny: []string{"base.Watch"}},
 	})
 	if _, ok := g.Lookup("base.GetInfo"); ok {
 		t.Error("a denied rpc is in the catalog")
@@ -215,7 +215,7 @@ func TestSurfaces(t *testing.T) {
 	for _, m := range g.Surfaces() {
 		names = append(names, m.Name()+"="+m.At)
 	}
-	if got := strings.Join(names, " "); got != "jsonrpc=/rpc openapi=/openapi.json ws=/ws graphql=/graphql mqtt=/mqtt llms=/llms.txt llms-full=/llms-full.txt agent=/agent rest=/api/ hello=/hello/" {
+	if got := strings.Join(names, " "); got != "mcp_sse=/sse jsonrpc=/rpc openapi=/openapi.json ws=/ws graphql=/graphql mqtt=/mqtt llms=/llms.txt llms-full=/llms-full.txt agent=/agent rest=/api/ hello=/hello/" {
 		t.Errorf("surfaces: %s", got)
 	}
 	for _, tc := range []struct {

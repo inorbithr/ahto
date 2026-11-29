@@ -1,0 +1,148 @@
+syntax = "proto3";
+
+// The agent service: coding agents behind one interface
+// (atlas/rfc/0016-agents-one-base-package-for-claude-codex-grok-mistral-ollama.md).
+// Claude and Codex run as their own command line tools, on the owner's subscription or an
+// API key; Grok, Mistral and Ollama are chat APIs that ahto drives itself, with the MCP
+// servers of the agents settings as their tools.
+//
+// There is no sign-in, and an agent spends the owner's subscription or key and may read
+// the owner's disk, so the service answers loopback clients only: a public gateway
+// (public: true) and one that allows remote clients (protocol.allow_remote) refuse every
+// call. Keys are never sent back.
+package ahto.agent.v1;
+
+import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/inorbithr/ahto/src/pb/ahto/agent/v1;agentv1";
+
+// AgentService lists the agents and runs them.
+service AgentService {
+  // Lists every agent the server knows, enabled or not, with whether it can run now.
+  rpc ListAgents(ListAgentsRequest) returns (ListAgentsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (google.api.http) = {get: "/v1/agents"};
+  }
+  // Runs an agent and streams what it does: text as it comes, tool calls and their
+  // results, usage, and one done event at the end (after an error event when it failed).
+  rpc Run(RunRequest) returns (stream RunResponse) {
+    option (google.api.http) = {
+      post: "/v1/agents/{name}/runs"
+      body: "*"
+    };
+  }
+  // Runs an agent to its end and answers with the whole run. For a client that cannot
+  // read a stream; Run is better for anything a person watches.
+  rpc Ask(AskRequest) returns (AskResponse) {
+    option (google.api.http) = {
+      post: "/v1/agents/{name}/ask"
+      body: "*"
+    };
+  }
+}
+
+// Agent is one agent and whether it can run.
+message Agent {
+  // claude, codex, grok, mistral or ollama.
+  string name = 1;
+  // "cli" (ahto runs the agent's own command line tool) or "chat" (ahto drives a chat API).
+  string kind = 2;
+  // "subscription", "api_key" or "none".
+  string auth = 3;
+  // The model asked for; empty means the agent's own default.
+  string model = 4;
+  // What a CLI agent may change: "read_only" or "workspace_write". Empty for chat agents.
+  string sandbox = 5;
+  // Whether the settings enable it (agents.enabled and agents.<name>.enabled).
+  bool enabled = 6;
+  // Whether it can run now: installed and signed in, or the API answers.
+  bool ready = 7;
+  // Why it cannot run, when ready is false.
+  string reason = 8;
+  // The CLI's version, or the API's address for a chat agent.
+  string version = 9;
+}
+
+message ListAgentsRequest {}
+
+message ListAgentsResponse {
+  repeated Agent agents = 1;
+  // The agent "default" runs: agents.default.
+  string default_agent = 2;
+}
+
+message RunRequest {
+  // The agent: claude, codex, grok, mistral or ollama, or "default".
+  string name = 1;
+  // What the agent is asked to do.
+  string prompt = 2;
+  // A model for this run only; empty keeps the agent's model.
+  string model = 3;
+  // Instructions added to the agent's own.
+  string system = 4;
+  // The folder the agent works in, on the server's machine. Empty runs it in a new empty
+  // folder that is removed afterwards.
+  string dir = 5;
+  // For a chat agent, how many rounds of tool calls it may make; 0 means 8.
+  int32 max_turns = 6;
+}
+
+message RunResponse {
+  Event event = 1;
+}
+
+message AskRequest {
+  // The agent: claude, codex, grok, mistral or ollama, or "default".
+  string name = 1;
+  // What the agent is asked to do.
+  string prompt = 2;
+  // A model for this run only; empty keeps the agent's model.
+  string model = 3;
+  // Instructions added to the agent's own.
+  string system = 4;
+  // The folder the agent works in, on the server's machine. Empty runs it in a new empty
+  // folder that is removed afterwards.
+  string dir = 5;
+  // For a chat agent, how many rounds of tool calls it may make; 0 means 8.
+  int32 max_turns = 6;
+}
+
+message AskResponse {
+  // The agent's final answer.
+  string text = 1;
+  Usage usage = 2;
+  // Every event of the run, in order, without the deltas.
+  repeated Event events = 3;
+}
+
+// Event is one thing an agent did.
+message Event {
+  // text, delta, tool_call, tool_result, usage, error or done.
+  string kind = 1;
+  // The text of a text, delta, error or done event.
+  string text = 2;
+  ToolCall tool = 3;
+  Usage usage = 4;
+  google.protobuf.Timestamp time = 5;
+}
+
+// ToolCall is a call an agent made, or its result.
+message ToolCall {
+  string id = 1;
+  string name = 2;
+  // The arguments, as JSON.
+  string input_json = 3;
+  string output = 4;
+  bool is_error = 5;
+}
+
+// Usage is what a run has used so far.
+message Usage {
+  int64 input_tokens = 1;
+  int64 output_tokens = 2;
+  int64 cached_tokens = 3;
+  // What the CLI says the run cost, when it says.
+  double cost_usd = 4;
+  int32 turns = 5;
+}

@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,7 +15,7 @@ import (
 	ucli "github.com/urfave/cli/v3"
 	"go.yaml.in/yaml/v4"
 
-	"github.com/0x19/ahto/src/config"
+	"github.com/inorbithr/ahto/src/config"
 )
 
 // run executes the command line and returns the config it printed, the log
@@ -185,18 +187,22 @@ func TestProtocolSection(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &table); err != nil {
 		t.Fatalf("%v: %s", err, out.String())
 	}
+	// Every tool has a title from its name ("Source: get blame"); the config's wins.
 	var names []string
+	titles := map[string]string{}
 	for _, tool := range table.Tools {
-		names = append(names, tool.Name+":"+tool.Title)
+		names = append(names, tool.Name)
+		titles[tool.Name] = tool.Title
 	}
-	if got := strings.Join(names, ","); table.Server.Name != "ahto" || table.Server.Version != "test" || got != "base_check_update:,base_get_info:,base_list_services:,base_ping:Ping,base_watch_status:,"+
-		"function_add:,function_call:,function_get:,function_get_run:,function_list:,function_list_runs:,function_remove:,function_watch_runs:,"+
-		"security_get_advisory:,security_get_posture:,security_get_sources:,security_list_dependencies:,security_list_findings:,security_search_advisories:,security_stream_findings:,security_sync_advisories:,"+
-		"settings_list_settings:,settings_update_settings:,"+
-		"source_add_repository:,source_find_files:,source_get_activity:,source_get_blame:,source_get_commit:,source_get_file:,source_get_file_summary:,source_get_schema:,source_get_sync_job:,source_get_syntax:,source_get_tree:,source_get_upkeep:,"+
-		"source_list_authors:,source_list_file_stats:,source_list_folders:,source_list_history:,source_list_repositories:,source_list_sync_jobs:,source_remove_repository:,source_resolve:,source_run_query:,"+
-		"source_search:,source_set_sync_schedule:,source_stream_activity:,source_stream_file_stats:,source_stream_history:,source_stream_query:,source_stream_time_lapse:,source_stream_upkeep:,source_sync_repository:,source_watch_snapshots:,source_watch_sync_jobs:" {
-		t.Errorf("table: %+v, tools %s", table.Server, got)
+	if got := strings.Join(names, ","); table.Server.Name != "ahto" || table.Server.Version != "test" || titles["base_ping"] != "Ping" || titles["source_get_blame"] != "Source: get blame" || got != "agent_ask,agent_list_agents,agent_run,base_check_update,base_get_info,base_list_services,base_ping,base_watch_status,"+
+		"function_add,function_call,function_get,function_get_run,function_list,function_list_runs,function_remove,function_test,function_watch_runs,"+
+		"security_get_advisory,security_get_posture,security_get_sources,security_list_dependencies,security_list_findings,security_search_advisories,security_stream_findings,security_sync_advisories,"+
+		"settings_list_settings,settings_update_settings,"+
+		"source_add_repository,source_find_files,source_get_activity,source_get_blame,source_get_commit,source_get_file,source_get_file_summary,source_get_review,source_get_schema,source_get_sync_job,source_get_syntax,source_get_tree,source_get_upkeep,"+
+		"source_list_authors,source_list_file_stats,source_list_folders,source_list_history,source_list_repositories,source_list_sync_jobs,source_remove_repository,source_resolve,source_run_query,"+
+		"source_search,source_set_sync_schedule,source_stream_activity,source_stream_file_stats,source_stream_history,source_stream_query,source_stream_time_lapse,source_stream_upkeep,source_sync_repository,source_watch_snapshots,source_watch_sync_jobs,"+
+		"task_add_comment,task_add_link,task_add_task,task_export,task_get_task,task_get_tree,task_import,task_list_history,task_list_next,task_list_tasks,task_move_task,task_remove_link,task_remove_task,task_set_state,task_update_task,task_watch_tasks" {
+		t.Errorf("table: %+v, tools %s, titles %v", table.Server, got, titles)
 	}
 
 	// A gateway that would listen beyond this machine does not start, a member of an
@@ -211,6 +217,54 @@ func TestProtocolSection(t *testing.T) {
 	}
 	if _, _, err := run(t, "--config", write("protocol:\n  nope: 1\n"), "config"); err == nil {
 		t.Error("an unknown protocol key passed")
+	}
+}
+
+// ahto serve --stdio speaks MCP on the command's reader and writer, one message per
+// line and nothing else on the writer, and stops when the reader closes. It binds no
+// port, so a config that listens beyond this machine still starts it.
+func TestServeStdio(t *testing.T) {
+	for _, k := range []string{"ENV", "CONFIG", "LOG_LEVEL", "LOG_FORMAT"} {
+		t.Setenv(EnvPrefix+k, "")
+	}
+	path := filepath.Join(t.TempDir(), "ahto.yaml")
+	body := "lake:\n  dir: " + filepath.Join(t.TempDir(), "lake") + "\nprotocol:\n  listen: 0.0.0.0:9\n  allow_remote: true\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	cmd := New("test")
+	cmd.Reader, cmd.Writer, cmd.ErrWriter = inR, outW, &bytes.Buffer{}
+	done := make(chan error, 1)
+	go func() {
+		done <- cmd.Run(t.Context(), []string{"ahto", "--config", path, "--log-level", "error", "serve", "--stdio"})
+		_ = inR.Close()
+		_ = outW.Close()
+	}()
+	// Write and read at once, and read to the end, so a command that does something else
+	// (prints help, say) fails the test instead of hanging it.
+	go func() {
+		_, _ = io.WriteString(inW, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`+"\n")
+	}()
+	out := bufio.NewReader(outR)
+	line, err := out.ReadBytes('\n')
+	go func() { _, _ = io.Copy(io.Discard, out) }()
+	if err != nil {
+		t.Fatalf("%v: %s", err, line)
+	}
+	var res struct {
+		ID     int
+		Result struct {
+			ServerInfo struct{ Name, Version string }
+		}
+	}
+	if err := json.Unmarshal(line, &res); err != nil || res.ID != 1 || res.Result.ServerInfo.Name != "ahto" || res.Result.ServerInfo.Version != "test" {
+		t.Errorf("initialize: %v: %s", err, line)
+	}
+	_ = inW.Close()
+	if err := <-done; err != nil {
+		t.Errorf("serve --stdio: %v", err)
 	}
 }
 
@@ -238,9 +292,10 @@ func TestMigrateCommand(t *testing.T) {
 		want []string
 	}{
 		{[]string{"status"}, []string{"ADAPTER  KIND     MIGRATION", "lake     parquet  -                      no migrations", "local    duckdb   00001_schema_info.sql  pending"}},
-		{[]string{"up"}, []string{"lake (parquet): no migrations", "local (duckdb): applied 00001_schema_info.sql"}},
+		{[]string{"up"}, []string{"lake (parquet): no migrations", "local (duckdb): applied 00001_schema_info.sql", "local (duckdb): applied 00002_tasks.sql"}},
 		{[]string{"status", "local"}, []string{"local    duckdb  00001_schema_info.sql  applied"}},
-		{[]string{"up", "local"}, []string{"local (duckdb): up to date at version 1"}},
+		{[]string{"up", "local"}, []string{"local (duckdb): up to date at version 2"}},
+		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00002_tasks.sql"}},
 		{[]string{"down", "local"}, []string{"local (duckdb): rolled back 00001_schema_info.sql"}},
 		{[]string{"down", "local"}, []string{"local (duckdb): nothing to roll back"}},
 	} {

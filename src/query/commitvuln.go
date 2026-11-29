@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/0x19/ahto/src/git"
-	"github.com/0x19/ahto/src/secscan"
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/secscan"
 )
 
 // Step C of atlas/rfc/0009: advisories whose affected ranges are commits (OSV GIT ranges),

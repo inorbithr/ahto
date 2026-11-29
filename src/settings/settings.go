@@ -22,11 +22,12 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/0x19/ahto/src/config"
-	"github.com/0x19/ahto/src/internal/digest"
-	"github.com/0x19/ahto/src/pb"
-	settingsv1 "github.com/0x19/ahto/src/pb/ahto/settings/v1"
-	"github.com/0x19/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/internal/atomicfile"
+	"github.com/inorbithr/ahto/src/internal/digest"
+	"github.com/inorbithr/ahto/src/pb"
+	settingsv1 "github.com/inorbithr/ahto/src/pb/ahto/settings/v1"
+	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // Name is the service's name on the gateway.
@@ -329,7 +330,7 @@ func (s *Server) env(key string) string {
 // secret reports a key whose value must never be shown.
 func secret(key string) bool {
 	last := key[strings.LastIndex(key, ".")+1:]
-	for _, end := range []string{"password", "secret", "token", "dsn", "ssh_command"} {
+	for _, end := range []string{"password", "secret", "token", "dsn", "ssh_command", "api_key"} {
 		if strings.HasSuffix(last, end) {
 			return true
 		}
@@ -350,21 +351,5 @@ func write(path string, data []byte) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(dir, ".settings-*.yaml")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(f.Name()) }()
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Chmod(0o600); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), path)
+	return atomicfile.Write(path, data)
 }

@@ -9,14 +9,14 @@ import (
 
 	ucli "github.com/urfave/cli/v3"
 
-	"github.com/0x19/ahto/src/adapters"
-	"github.com/0x19/ahto/src/config"
+	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/config"
 
 	// Every adapter kind ahto opens from the adapters section of its config.
-	_ "github.com/0x19/ahto/src/adapters/clickhouse"
-	_ "github.com/0x19/ahto/src/adapters/duckdb"
-	_ "github.com/0x19/ahto/src/adapters/parquet"
-	_ "github.com/0x19/ahto/src/adapters/postgres"
+	_ "github.com/inorbithr/ahto/src/adapters/clickhouse"
+	_ "github.com/inorbithr/ahto/src/adapters/duckdb"
+	_ "github.com/inorbithr/ahto/src/adapters/parquet"
+	_ "github.com/inorbithr/ahto/src/adapters/postgres"
 )
 
 // MigrateCommand runs the schema migrations of the adapters in the config: the SQL
@@ -24,8 +24,10 @@ import (
 // migrations (parquet) is listed and skipped.
 func MigrateCommand() *ucli.Command {
 	return &ucli.Command{
-		Name:  "migrate",
-		Usage: "run the schema migrations of the configured adapters (migrations/<kind>, embedded in the binary)",
+		Name:        "migrate",
+		Usage:       "run the schema migrations of the configured databases",
+		Description: "Each adapter kind's migrations are in migrations/<kind>, embedded in the binary.",
+		Category:    "Serve",
 		Commands: []*ucli.Command{
 			{
 				Name:      "status",
@@ -103,9 +105,10 @@ func MigrateCommand() *ucli.Command {
 				},
 			},
 			{
-				Name:      "create",
-				Usage:     "write the next migration of a kind into <dir>/<kind>, for the source tree",
-				ArgsUsage: "<kind> <name>",
+				Name:        "create",
+				Usage:       "write the next migration of a kind into <dir>/<kind>",
+				Description: "For the source tree.",
+				ArgsUsage:   "<kind> <name>",
 				Flags: []ucli.Flag{
 					&ucli.StringFlag{Name: "dir", Value: "migrations", Usage: "the migrations directory of the source tree"},
 				},

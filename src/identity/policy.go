@@ -7,9 +7,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/0x19/ahto/src/p2p"
-	identityv1 "github.com/0x19/ahto/src/pb/ahto/identity/v1"
 	"github.com/google/uuid"
+	"github.com/inorbithr/ahto/src/p2p"
+	identityv1 "github.com/inorbithr/ahto/src/pb/ahto/identity/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/durationpb"

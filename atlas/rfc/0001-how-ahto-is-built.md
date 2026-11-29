@@ -147,7 +147,7 @@ Decided and built:
   misspell, nilerr, noctx, unconvert. gosec G304 is silenced on the two lines in
   `src/config/source.go` that read a config path the operator names.
 - `main.go` moved to `entrypoint/main.go`. The root of the module has no `main` package, so
-  `github.com/0x19/ahto` can get a root library package later. Nothing imports `entrypoint`.
+  `github.com/inorbithr/ahto` can get a root library package later. Nothing imports `entrypoint`.
 
 Proof, 2026-11-23, go1.27.4 on macOS arm64: `mise run ci` exits 0 (format, tidy, module
 verify, vet, lint 0 issues, tests with race, govulncheck 0 called vulnerabilities, gitleaks no
@@ -155,7 +155,7 @@ leaks, build). `mise run release` wrote four binaries and `SHA256SUMS`.
 
 Not done: no CI workflow runs `mise run ci` yet; the tasks were not run on Linux; binaries are
 not signed and have no SBOM; govulncheck reports 1 vulnerability in a required module that
-ahto's code does not call (not looked into); `go install github.com/0x19/ahto/entrypoint@latest`
+ahto's code does not call (not looked into); `go install github.com/inorbithr/ahto/entrypoint@latest`
 would name the binary `entrypoint`, so install with `mise run build`.
 
 ### Revision of 2026-11-25: two binaries
@@ -167,6 +167,15 @@ the same arguments and environment. `entrypoint/engine/main.go` is `ahto-engine`
 DuckDB and every command. `scripts/build.sh` builds both, with the same `main.version`,
 into `dist/ahto` and `dist/ahto-engine` (and `-<os>-<arch>` names for a release). The front
 finds the engine next to itself, also through a symlink, so both binaries ship side by side.
+
+### Revision of 2026-11-26: one binary again
+
+The owner asked for one binary and for `mise install` to be all a fresh clone needs
+(atlas/adr/0008). `entrypoint/main.go` is `ahto` again: cgo, DuckDB and every command,
+built into `dist/ahto` (and `ahto-<os>-<arch>` for a release). It still answers the
+plainest `files` form from the listing cache before it opens DuckDB. `ahto check` alone,
+standard library only, is `entrypoint/check` for CI (RFC 0015). The mise `postinstall` hook
+runs `scripts/build.sh` after `mise install` unless `CI` is set.
 
 ## Alternatives considered
 
@@ -231,11 +240,12 @@ a secret source, hot reload, any real service.
 
 ## Status log
 
-- 2026-11-22: project made from the `blank` template, go by `iohr project init`.
+- 2026-11-22: project made from the Go `blank` template by `iohr project init`.
 - 2026-11-22: stub replaced with the layout of config, logger and command line; built.
 - 2026-11-23: YAML files, generic `Load[T]`, directory layers and service extension; built.
 - 2026-11-23: `mise.toml` with pinned tools and tasks; command moved to `entrypoint/`; built.
 - 2026-11-23: README rewritten for users (see below).
+- 2026-11-28: help text rewritten: grouped commands, a root description, wrapping (see below).
 
 ## README for users (2026-11-23)
 
@@ -281,3 +291,64 @@ repository passes its cache quota, so the entries per commit do not pile up.
 Proof: `actionlint` passes on the workflow. Whether it worked shows on the run after the
 first one with the new key: the restore step names the previous commit's entry, and the
 build and test steps take minutes, not about 14.
+
+## Help text that reads well (2026-11-28)
+
+Asked (owner, 2026-11-28): "the cli help text description is horrible we need to fix
+description for cli".
+
+Found, on commit 43698f9 with urfave/cli v3.14.0:
+
+- The root help called ahto "the ahto command line" and had no description, so it never
+  said what ahto does.
+- It listed 20 commands with no groups.
+- Usage lines carried whole paragraphs. 11 of the 42 lines of `ahto --help` were over 100
+  columns, the longest 287, and `ahto crawl --help` was the same.
+- Two lines cited design documents by their `atlas/` path, which means nothing to a user.
+- `--profile` and `--pprof-listen` named their environment variable in the text and again in
+  urfave's `[$AHTO_...]` suffix.
+- The cause of the long lines: urfave's default `wrap` uses a line length of 10000, so it
+  never wraps. Its slice flags also add a `[ --config string, -c string ]` repeat hint, and
+  that hint widens the whole flag column.
+
+Decided:
+
+- The root gets a one-line Usage ("a code intelligence engine that runs on your machine")
+  and a Description of what ahto does, three commands to start with, and where to read more.
+- Every command keeps a short Usage. The detail moves into its Description.
+- Commands sit in five categories: Lake (crawl, login, repo, storage, parse), Query (query,
+  files, history, inspect, security, function), Serve (serve, mcp-tools, migrate, p2p),
+  Setup (doctor, version, config) and Tools (cas, check).
+- Help wraps at the terminal width, capped at 100 columns, and is 100 when stdout is not a
+  terminal. Flag usage wraps under its own column.
+- urfave's `--help`, its command layout and its GLOBAL OPTIONS on subcommands stay as they
+  are. Only the text and the wrapping change.
+
+Built, in `cli/cli.go` `wrapHelp`:
+
+- `ucli.HelpPrinter` renders through `HelpPrinterCustom` with a `wrap` that wraps prose but
+  leaves alone lines with a tab and indented example lines.
+- `wrapFlags` then wraps any rendered flag line still over the width, under its usage column.
+- `ucli.FlagStringer` drops the slice-flag repeat hint, since each of those flags already
+  says "repeat" in its usage.
+- The width comes from `golang.org/x/term`, which was already a dependency.
+
+The texts changed in `cli/*.go`. `docs/commands.md` now uses the same five groups and adds
+`function new`, `function test`, `check` and `cas`.
+
+Proof:
+
+- `ahto --help` is now 71 lines, the longest 100, and none cites `atlas/`. `ahto crawl --help`
+  is 55 lines, the longest 100.
+- `TestHelp` (`cli/help_test.go`) renders the help of every command and subcommand. It fails
+  on any of these:
+  - a line over 100 columns;
+  - an `atlas/` path;
+  - an environment variable named twice;
+  - a top-level command with no category;
+  - a root help that lacks the description or a group.
+- `TestWrapFlags` covers the flag wrapping, and checks that an example line is never wrapped.
+- `go test -tags=duckdb_arrow ./cli/...` passes on go1.27.4, 2026-11-28.
+
+Not changed: `ahto check --help` is the standalone checker's own text (RFC 0015). It
+already fits, but in development it prints the config debug line before the help.

@@ -12,18 +12,19 @@ import (
 
 	ucli "github.com/urfave/cli/v3"
 
-	"github.com/0x19/ahto/src/adapters"
-	"github.com/0x19/ahto/src/adapters/duckdb"
-	"github.com/0x19/ahto/src/lake"
-	"github.com/0x19/ahto/src/perf"
-	"github.com/0x19/ahto/src/query"
+	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/perf"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // QueryCommand returns the "query" command group (atlas/rfc/0004, Query engine).
 func QueryCommand() *ucli.Command {
 	return &ucli.Command{
-		Name:  "query",
-		Usage: "SQL over the lake",
+		Name:     "query",
+		Usage:    "run SQL over the lake and list its tables",
+		Category: "Query",
 		Commands: []*ucli.Command{
 			{
 				Name: "sql", Usage: "run SQL over a view per lake table", ArgsUsage: "<SQL>",
@@ -34,15 +35,15 @@ func QueryCommand() *ucli.Command {
 				Flags: []ucli.Flag{outputFlag()}, Action: queryFile,
 			},
 			{
-				Name: "explain", Usage: "run SQL and print DuckDB's profile of it, as EXPLAIN ANALYZE", ArgsUsage: "<SQL>",
+				Name: "explain", Usage: "run SQL and print DuckDB's profile of it", Description: "The same as EXPLAIN ANALYZE.", ArgsUsage: "<SQL>",
 				Flags: []ucli.Flag{outputFlag()}, Action: queryExplain,
 			},
 			{
-				Name: "schema", Usage: "the columns of each table, or of one, with their types and descriptions", ArgsUsage: "[table]",
+				Name: "schema", Usage: "list the columns of every table, or of one", Description: "With their types and what each means.", ArgsUsage: "[table]",
 				Flags: []ucli.Flag{outputFlag()}, Action: querySchema,
 			},
 			{
-				Name: "export", Usage: "write the result of SQL to a JSON, CSV or Parquet file through DuckDB's COPY, or to an Arrow IPC stream file", ArgsUsage: "<SQL>",
+				Name: "export", Usage: "write the result of SQL to a JSON, CSV, Parquet or Arrow file", Description: "JSON, CSV and Parquet go through DuckDB's COPY; Arrow is an IPC stream file.", ArgsUsage: "<SQL>",
 				Flags: []ucli.Flag{
 					&ucli.StringFlag{Name: "format", Value: duckdb.FormatParquet, Usage: strings.Join(query.ExportFormats, ", ")},
 					&ucli.StringFlag{Name: "out", Required: true, Usage: "the file to write; an existing file is replaced"},
@@ -51,7 +52,7 @@ func QueryCommand() *ucli.Command {
 				Action: queryExport,
 			},
 			{
-				Name: "tables", Usage: "each table with its file, row and byte counts from the manifest",
+				Name: "tables", Usage: "list every table with its files, rows and bytes", Description: "The counts come from the manifest.",
 				Flags: []ucli.Flag{outputFlag()}, Action: queryTables,
 			},
 		},

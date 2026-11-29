@@ -2,7 +2,6 @@ package base
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -15,11 +14,12 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	basev1 "github.com/0x19/ahto/src/pb/ahto/base/v1"
+	"github.com/inorbithr/ahto/src/forge"
+	basev1 "github.com/inorbithr/ahto/src/pb/ahto/base/v1"
 )
 
 // UpdateAPI is the GitHub API of the ahto repository, where CheckUpdate looks.
-const UpdateAPI = "https://api.github.com/repos/0x19/ahto"
+const UpdateAPI = "https://api.github.com/repos/inorbithr/ahto"
 
 // How long CheckUpdate answers from its last look: an answer for an hour, an error for
 // five minutes. GitHub allows 60 unauthenticated requests an hour.
@@ -70,7 +70,7 @@ func (s *Service) checkUpdate(ctx context.Context, now time.Time) *basev1.CheckU
 	}
 	if err := s.github(ctx, "/commits/HEAD", &head); err != nil {
 		out.Error = err.Error()
-		if errors.Is(err, errGitHubNotFound) {
+		if errors.Is(err, forge.ErrNotFound) {
 			// GitHub answers 404, not 403, for a private repository asked without a token.
 			out.Error = "GitHub does not show the repository to anyone signed out (it is private or not there), so there is nothing to compare with"
 		}
@@ -94,7 +94,7 @@ func (s *Service) checkUpdate(ctx context.Context, now time.Time) *basev1.CheckU
 		Status string `json:"status"`
 	}
 	if err := s.github(ctx, "/compare/"+url.PathEscape(running)+"..."+url.PathEscape(head.SHA), &cmp); err != nil {
-		if errors.Is(err, errGitHubNotFound) {
+		if errors.Is(err, forge.ErrNotFound) {
 			out.Error = fmt.Sprintf("GitHub does not have commit %s, which this build was made from", running)
 		} else {
 			out.Error = err.Error()
@@ -107,9 +107,7 @@ func (s *Service) checkUpdate(ctx context.Context, now time.Time) *basev1.CheckU
 	return out
 }
 
-var errGitHubNotFound = errors.New("not found")
-
-// github GETs path under the update API into v.
+// github GETs path under the update API into v (forge.GetJSON, no token).
 func (s *Service) github(ctx context.Context, path string, v any) error {
 	api := s.UpdateAPI
 	if api == "" {
@@ -119,27 +117,8 @@ func (s *Service) github(ctx context.Context, path string, v any) error {
 	if client == nil {
 		client = &http.Client{Timeout: updateTimeout}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, api+path, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "ahto")
-	resp, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("asking GitHub: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	switch {
-	case resp.StatusCode == http.StatusNotFound:
-		return fmt.Errorf("GitHub answered 404 for %s (is the repository public?): %w", path, errGitHubNotFound)
-	case resp.StatusCode != http.StatusOK:
-		return fmt.Errorf("GitHub answered %s for %s", resp.Status, path)
-	}
-	if err := json.NewDecoder(resp.Body).Decode(v); err != nil {
-		return fmt.Errorf("reading GitHub's answer for %s: %w", path, err)
-	}
-	return nil
+	_, err := forge.GetJSON(ctx, client, api+path, "", v)
+	return err
 }
 
 // runningCommit is the commit the running build was made from: from its version, else

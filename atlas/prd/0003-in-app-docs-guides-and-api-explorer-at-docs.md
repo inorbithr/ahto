@@ -68,7 +68,7 @@ ahto locally, or an agent working beside it, had to read source files to learn t
 - SEO: keep `/docs` in the app for people using the app, and add static HTML docs on ahto.dev/docs later, built
   from the same Markdown. Agents use llms.txt and `/api/agent`.
 - ahto.dev links to the docs from the nav, the command cards, the call to action and the footer
-  (ahto-site PR #6, merged). Deploy it only once the demo serves `/docs`.
+  (PR #6 in the site's repository, merged). Deploy it only once the demo serves `/docs`.
 
 ## Built
 
@@ -101,11 +101,11 @@ Checked on 2026-11-26 against the public demo API:
 
 ## Open
 
-- The README's Install section ended at "Build it from source:" once the private block was stripped. The ahto session
+- The README's Install section ended at "Build it from source:" once the private block was stripped. The backend session
   added public `mise install`, `mise run build` and `ahto doctor` lines (its commit after 16fba1e). The fix is live on
   the demo; on 2026-11-26 the commit was waiting to be pushed to main.
 - Caddy: `/docs/*.md` already goes out as `text/markdown` (the demo's Caddy types `.md` by itself). The 404 for a missing
-  `/docs/*.md` or llms file is not live yet: on 2026-11-26 `/docs/nope.md` still returned `index.html` with 200. The ahto
+  `/docs/*.md` or llms file is not live yet: on 2026-11-26 `/docs/nope.md` still returned `index.html` with 200. The backend
   session owns the server change.
 
 ## Success
@@ -117,8 +117,8 @@ Checked on 2026-11-26 against the public demo API:
 ## Status log
 
 - 2026-11-26: opened with `iohr atlas new`.
-- 2026-11-26: built and previewed. ahto-site PR #6 merged; the UI PR is open.
-- 2026-11-26: UI PR #16 merged (16fba1e). The ahto session deployed the demo with `UI=1` and deployed ahto.dev. Checked
+- 2026-11-26: built and previewed. The site's PR #6 merged; the UI PR is open.
+- 2026-11-26: UI PR #16 merged (16fba1e). The backend session deployed the demo with `UI=1` and deployed ahto.dev. Checked
   live on https://demo.ahto.dev:
   - `/docs`, `/docs/`, `/docs/api`, `/docs/install/` and `/docs/api/base/Ping` serve the app.
   - In headless Chrome, Send on Ping answered 200 in 115 ms. There was no horizontal scroll at 1440 or 390, in light

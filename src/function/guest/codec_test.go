@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	functionv1 "github.com/0x19/ahto/src/pb/ahto/function/v1"
+	functionv1 "github.com/inorbithr/ahto/src/pb/ahto/function/v1"
 	"google.golang.org/protobuf/proto"
 )
 

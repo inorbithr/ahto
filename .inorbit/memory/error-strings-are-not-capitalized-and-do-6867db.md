@@ -5,7 +5,7 @@ scope: project
 created: 2026-11-22T14:21:30.845838Z
 updated: 2026-11-22T14:21:30.845838Z
 checked: 2026-11-06
-why: seed from the Go engineer role (catalogue v2); source https://go.dev/wiki/CodeReviewComments
+why: seed from the Go checklist; source https://go.dev/wiki/CodeReviewComments
 pinned: false
 refs: []
 ---

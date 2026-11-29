@@ -9,17 +9,36 @@
 // A ref is resolved again after a reload or a new snapshot (useSourceLoad); a page of history at a commit
 // is kept, except an empty one, which the lake may fill later.
 import { timestampMs } from "@bufbuild/protobuf/wkt";
-import { FileMinus, FilePen, FilePlus, FolderTree, GitCommitHorizontal, GitPullRequest, History } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { cn } from "@inorbithr/ui/frame/cn";
+import {
+  ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  ExternalLink,
+  FileMinus,
+  FilePen,
+  FilePlus,
+  FolderTree,
+  GitCommitHorizontal,
+  GitPullRequest,
+  History,
+  MessageSquare,
+  MessagesSquare,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useLoad } from "../api.ts";
 import { formatCode, isCommitId } from "../code-route.ts";
-import { parseCommitMessage, pullRequestUrl } from "../commit-message.ts";
+import { EMAIL_HIDDEN, linkRefs, parseCommitMessage, pullRequestUrl, reviewedOn } from "../commit-message.ts";
 import { Markdown } from "../markdown.tsx";
-import type { Signature } from "../gen/ahto/source/v1/source_pb.ts";
-import { monthRuns, whenText } from "../format.ts";
+import type { GetCommitResponse, Review, ReviewComment, Signature } from "../gen/ahto/source/v1/source_pb.ts";
+import { monthRuns, whenText, whenTitle } from "../format.ts";
 import { useNow } from "../pages.tsx";
 import { useMore } from "../paging.ts";
-import { Avatar, Card, Facts, MoreFooter, Note, outlineButton, PageHead, PersonName, Pill } from "../parts.tsx";
-import { commitOf, getCommit, HISTORY_PAGE, listHistory, resolve, type FileChange } from "../source.ts";
+import { Avatar, Card, CopyButton, Facts, MoreFooter, Note, outlineButton, PageHead, PersonName, Pill, useMedia, WIDE } from "../parts.tsx";
+import { commentThreads, readMessage, reviewerRows, reviewName, UNNAMED, type Entry } from "../review.ts";
+import { commitOf, getCommit, getReview, HISTORY_PAGE, landedMs, listHistory, resolve, type FileChange } from "../source.ts";
+import { BTN, DiffBody, readSide, TONE, useLineDiff, type Notes } from "./code-file.tsx";
 import { CodeHead, useCodeReload, useSourceLoad } from "./code.tsx";
 
 const link = "hover:underline underline-offset-2";
@@ -47,6 +66,19 @@ export function HistoryView({ repo, rev, path }: { repo: string; rev: string; pa
     (c) => c.commit,
   );
   const commits = d ? m.rows : null;
+  // Rows are dated by when they landed (landedMs), the order the history follows; the author time can be months
+  // older on a reviewed change, and would split a month in two. Days with more than one commit show the minute too,
+  // so their order reads as newest first.
+  const busyDays = useMemo(() => {
+    const seen = new Set<string>(), busy = new Set<string>();
+    for (const c of commits ?? []) {
+      const ms = landedMs(c);
+      const day = ms ? new Date(ms).toISOString().slice(0, 10) : "";
+      if (day && seen.has(day)) busy.add(day);
+      seen.add(day);
+    }
+    return busy;
+  }, [commits]);
   // tree, file, exec, symlink or gitlink (Resolve); a path gone at this ref has no browse link.
   const browse = d?.kind === "tree" || (d && !path) ? "tree" : d?.kind === "file" || d?.kind === "exec" || d?.kind === "symlink" ? "blob" : null;
   return (
@@ -72,7 +104,7 @@ export function HistoryView({ repo, rev, path }: { repo: string; rev: string; pa
           <Note>No history in the lake for this path yet. The crawler records which commits changed which files; it appears here once it has.</Note>
         ) : (
           <div className="overflow-hidden rounded-lg border">
-            {monthRuns(commits, (c) => (c.authorTime ? timestampMs(c.authorTime) : undefined)).map((run, i) => (
+            {monthRuns(commits, (c) => landedMs(c) || undefined).map((run, i) => (
               <section key={`${i}\u0000${run.month}`} aria-label={run.month} className={i ? "border-t" : undefined}>
                 <h3 className="bg-muted/40 text-muted-foreground flex items-center gap-2 border-b px-3 py-1.5 text-[12px] font-medium">
                   <GitCommitHorizontal className="size-3.5" aria-hidden />
@@ -82,7 +114,8 @@ export function HistoryView({ repo, rev, path }: { repo: string; rev: string; pa
                 <ol className="divide-y">
                   {run.rows.map((c) => {
                     const href = formatCode({ view: "commit", repo, id: c.commit });
-                    const ms = c.authorTime ? timestampMs(c.authorTime) : 0;
+                    const ms = landedMs(c);
+                    const written = c.authorTime ? timestampMs(c.authorTime) : ms;
                     return (
                       <li key={c.commit} className="hover:bg-muted/40 flex min-w-0 items-center gap-3 px-3 py-2.5 transition-colors">
                         <Avatar name={c.author || "?"} size={28} />
@@ -91,12 +124,12 @@ export function HistoryView({ repo, rev, path }: { repo: string; rev: string; pa
                             {c.subject || <span className="text-muted-foreground font-normal">(no subject)</span>}
                           </a>
                           <div className="text-muted-foreground mt-0.5 flex min-w-0 items-center gap-1.5 text-[12px]">
-                            <PersonName name={c.author} profile={c.profile} className="truncate" />
+                            <PersonName name={c.author} profile={c.profile} at={repo} className="truncate" />
                             {ms ? (
                               <>
                                 <span aria-hidden>·</span>
-                                <span className="shrink-0 tabular-nums" title={new Date(ms).toLocaleString()}>
-                                  {whenText(ms, now)}
+                                <span className="shrink-0 tabular-nums" title={whenTitle(ms, written)}>
+                                  {whenText(ms, now, busyDays.has(new Date(ms).toISOString().slice(0, 10)))}
                                 </span>
                               </>
                             ) : null}
@@ -144,49 +177,84 @@ function HistorySkeleton() {
   );
 }
 
-const STATUS: Record<string, { label: string; icon: ReactNode }> = {
-  A: { label: "added", icon: <FilePlus /> },
-  D: { label: "deleted", icon: <FileMinus /> },
-  M: { label: "modified", icon: <FilePen /> },
-  T: { label: "type changed", icon: <FilePen /> },
+const STATUS: Record<string, { label: string; icon: ReactNode; tone: "live" | "bad" | "muted" }> = {
+  A: { label: "added", icon: <FilePlus />, tone: "live" },
+  D: { label: "deleted", icon: <FileMinus />, tone: "bad" },
+  M: { label: "modified", icon: <FilePen />, tone: "muted" },
+  T: { label: "type changed", icon: <FilePen />, tone: "muted" },
 };
 
-/** One commit: its message, who wrote and committed it and when, its parents, its tree and its changes. */
+/** Files whose diffs open with the page: at most this many, and only while their lines add up to LINES_OPEN. */
+const FILES_OPEN = 25;
+const LINES_OPEN = 1500;
+/** A file with more changed lines than this starts closed even when the budget has room. */
+const FILE_LINES_OPEN = 600;
+
+const REVIEW_STATE: Record<string, { text: string; tone: "live" | "bad" | "muted" | "info" }> = {
+  open: { text: "Open", tone: "live" },
+  merged: { text: "Merged", tone: "info" },
+  closed: { text: "Closed", tone: "bad" },
+  abandoned: { text: "Abandoned", tone: "muted" },
+};
+const VERDICT_TONE = { good: "live", bad: "bad", muted: "muted" } as const;
+
+/** One commit as a forge shows a change: its title and people, the message with its references linked, the
+ *  review that landed it (its reviewers, votes and conversation), the details, and every changed file's diff
+ *  with the review's inline comments under their lines. */
 export function CommitView({ repo, id }: { repo: string; id: string }) {
   const now = useNow();
   // A full id is the commit itself; anything else (a branch, a tag) is resolved like a ref.
   const load = useSourceLoad(async () => getCommit(repo, isCommitId(id) ? id : await commitOf(repo, id)), `commit\u0000${repo}\u0000${id}`);
   useCodeReload(repo);
   const c = load.data;
+  // The review is extra: a forge the lake has not read, or an engine without GetReview, leaves it out.
+  const rv = useLoad(async () => (c ? getReview(repo, c.commit).catch(() => null) : null), `review\u0000${repo}\u0000${c?.commit ?? ""}`);
+  const review = rv.data ?? null;
   const msg = useMemo(() => parseCommitMessage(c?.message ?? ""), [c?.message]);
   const { subject, body, squashed, trailers } = msg;
   const pr = msg.pr !== null ? { n: msg.pr, url: pullRequestUrl(repo, msg.pr) } : null;
-  // Co-authored-by and the like, one row a key, by name only.
-  const byKey = new Map<string, string[]>();
-  for (const t of trailers) byKey.set(t.key, [...(byKey.get(t.key) ?? []), t.name]);
-  const trailerRows = [...byKey].map(([k, names]): [string, ReactNode] => [trailerLabel(k, names.length), names.join(", ")]);
-  const who = (s: Signature | undefined) =>
-    s ? (
-      <span>
-        {s.name || "unknown"}
-        {s.time ? <span className="text-muted-foreground"> · {whenText(timestampMs(s.time), now)}</span> : null}
-      </span>
+  const gerrit = reviewedOn(msg);
+  const text = useMemo(() => linkRefs(body, repo, gerrit ?? (review?.kind === "gerrit_change" ? review.url : null)), [body, repo, gerrit, review]);
+  const reviewers = useMemo(() => reviewerRows(review?.reviewers ?? []), [review]);
+  // Co-authored-by and the like, one row a key, by name only. The review's own rows say who reviewed and
+  // where, so with a review Reviewed-by is not repeated; Reviewed-on and PR-URL are the head's link.
+  // A Gerrit vote the submit wrote as a trailer (Auto-Submit, LUCI-TryBot-Result) is the Reviewers card's chip,
+  // and a value that was only an address says nothing once the address is hidden.
+  const votes = new Set(reviewers.flatMap((r) => r.verdicts.map((v) => v.label.toLowerCase())));
+  const byKey = new Map<string, ReactNode[]>();
+  for (const t of trailers) {
+    if (/^(reviewed-on|pr-url)$/i.test(t.key) || (reviewers.length && /^reviewed-by$/i.test(t.key))) continue;
+    if (votes.has(t.key.toLowerCase()) || !t.name.replace(EMAIL_HIDDEN, "").trim()) continue;
+    const v = t.url ? (
+      <a key={t.url} href={t.url} target="_blank" rel="noreferrer noopener" className={`break-all ${link}`}>
+        {t.name}
+      </a>
     ) : (
-      ""
+      t.name
     );
+    byKey.set(t.key, [...(byKey.get(t.key) ?? []), v]);
+  }
+  const trailerRows = [...byKey].map(([k, vs]): [string, ReactNode] => [
+    trailerLabel(k, vs.length),
+    <span className="flex min-w-0 flex-wrap gap-x-1 [overflow-wrap:anywhere]">{vs.map((v, i) => <span key={i}>{v}{i < vs.length - 1 ? "," : ""}</span>)}</span>,
+  ]);
+  const reviewUrl = review?.url || gerrit || pr?.url || null;
+  const reviewLabel = review ? reviewName(review) : gerrit ? "Code review" : pr ? `Pull request #${pr.n}` : "";
+  const files = useRef<HTMLElement>(null);
   return (
     <div className="flex flex-col gap-4">
       <PageHead
         eyebrow={`Code / ${repo} / Commit`}
-        title={c ? subject || "(no subject)" : <span className="font-mono">{short(id)}</span>}
-        lede={<span className="font-mono text-[12.5px] break-all">{c?.commit ?? id}</span>}
+        title={c ? <span className="text-pretty">{subject || "(no subject)"}</span> : <span className="font-mono">{short(id)}</span>}
+        lede={c ? null : <span className="font-mono text-[12.5px] break-all">{id}</span>}
         aside={
           c ? (
             <>
-              {pr?.url ? (
-                <a href={pr.url} target="_blank" rel="noreferrer noopener" className={outlineButton} title="The pull request on GitHub">
+              {reviewUrl ? (
+                <a href={reviewUrl} target="_blank" rel="noreferrer noopener" className={outlineButton} title={`Open the review on ${/github\.com/.test(reviewUrl) ? "GitHub" : "its forge"}`}>
                   <GitPullRequest />
-                  Pull request #{pr.n}
+                  {reviewLabel}
+                  <ExternalLink />
                 </a>
               ) : null}
               <a href={formatCode({ view: "tree", repo, ref: c.commit, path: "" })} className={outlineButton} title={`The tree at this commit (${c.tree})`}>
@@ -211,56 +279,519 @@ export function CommitView({ repo, id }: { repo: string; id: string }) {
         </Card>
       ) : (
         <>
-          {body ? (
-            <Card title={pr ? `Pull request #${pr.n}` : "Message"} description={pr ? "The description, as GitHub wrote it into the merge" : undefined}>
-              <Markdown text={body} front="hide" at={{ repo, ref: c.commit, path: "" }} className="text-[14px]" />
-            </Card>
-          ) : null}
-          <Card>
-            <Facts
-              sans
-              rows={[
-                ["Author", who(c.author)],
-                ["Committer", who(c.committer)],
-                ...trailerRows,
-                [
-                  c.parents.length === 1 ? "Parent" : "Parents",
-                  c.parents.length ? (
-                    <span className="flex flex-wrap gap-x-3 font-mono text-[12px]">
-                      {c.parents.map((p) => (
-                        <a key={p} href={formatCode({ view: "commit", repo, id: p })} className={link} title={p}>
-                          <GitCommitHorizontal className="mr-1 inline size-3.5" />
-                          {short(p)}
-                        </a>
-                      ))}
-                    </span>
-                  ) : (
-                    <span className="text-muted-foreground">None: the first commit</span>
-                  ),
-                ],
-                [
-                  "Tree",
-                  <a href={formatCode({ view: "tree", repo, ref: c.commit, path: "" })} className={`font-mono text-[12px] ${link}`} title={c.tree}>
-                    {short(c.tree)}
-                  </a>,
-                ],
-              ]}
-            />
-          </Card>
-          {squashed.length ? <Squashed items={squashed} /> : null}
-          <Card title="Changed files" description={c.changes.length ? `${c.changes.length.toLocaleString("en")} ${c.changes.length === 1 ? "file" : "files"}` : undefined} bodyClass="px-2 pb-2">
-            {c.changes.length ? (
-              <ul className="flex flex-col">
-                {c.changes.map((f) => (
-                  <Change key={`${f.status}\u0000${f.path}`} repo={repo} commit={c.commit} parent={c.parents[0]} f={f} />
-                ))}
-              </ul>
-            ) : (
-              <Note>The lake has not recorded this commit's changed files yet.</Note>
-            )}
-          </Card>
+          <Byline repo={repo} c={c} now={now} review={review} />
+          <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+            <div className="flex min-w-0 flex-col gap-4">
+              {body ? (
+                <Card title={pr ? `Pull request #${pr.n}` : "Message"} description={pr ? "The description, as GitHub wrote it into the merge" : undefined}>
+                  <Markdown text={text} front="hide" at={{ repo, ref: c.commit, path: "" }} className="text-[14px]" />
+                </Card>
+              ) : null}
+              {review ? (
+                <Conversation review={review} now={now} toFiles={() => files.current?.scrollIntoView({ block: "start", behavior: "smooth" })} />
+              ) : rv.loading ? (
+                <Card>
+                  <Note>Asking the lake for the review…</Note>
+                </Card>
+              ) : null}
+              {squashed.length ? <Squashed items={squashed} /> : null}
+            </div>
+            <div className="flex min-w-0 flex-col gap-4">
+              {reviewers.length ? (
+                <Card title="Reviewers" description={review?.kind === "gerrit_change" ? "Each person's latest vote per label" : undefined}>
+                  <ul className="flex flex-col gap-2.5">
+                    {reviewers.map((r) => (
+                      <li key={r.name} className="flex min-w-0 flex-col gap-1">
+                        <span className="flex min-w-0 items-center gap-2 text-[13px]">
+                          <Avatar name={r.name} size={20} />
+                          <Who name={r.name} repo={repo} />
+                        </span>
+                        {r.verdicts.length ? (
+                          <span className="flex flex-wrap gap-1 pl-7">
+                            {r.verdicts.map((v) => (
+                              <Pill key={v.label} tone={VERDICT_TONE[v.tone]}>
+                                {v.text}
+                              </Pill>
+                            ))}
+                          </span>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </Card>
+              ) : null}
+              <Card title="Details">
+                <Facts
+                  sans
+                  wrap
+                  rows={[
+                    [
+                      "Commit",
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span className="font-mono text-[12px]" title={c.commit}>
+                          {short(c.commit)}
+                        </span>
+                        <CopyButton text={c.commit} />
+                      </span>,
+                    ],
+                    [
+                      c.parents.length === 1 ? "Parent" : "Parents",
+                      c.parents.length ? (
+                        <span className="flex flex-wrap gap-x-3 font-mono text-[12px]">
+                          {c.parents.map((p) => (
+                            <a key={p} href={formatCode({ view: "commit", repo, id: p })} className={link} title={p}>
+                              <GitCommitHorizontal className="mr-1 inline size-3.5" />
+                              {short(p)}
+                            </a>
+                          ))}
+                        </span>
+                      ) : (
+                        <span className="text-muted-foreground">None: the first commit</span>
+                      ),
+                    ],
+                    [
+                      "Tree",
+                      <a href={formatCode({ view: "tree", repo, ref: c.commit, path: "" })} className={`font-mono text-[12px] ${link}`} title={c.tree}>
+                        {short(c.tree)}
+                      </a>,
+                    ],
+                    ...trailerRows,
+                  ]}
+                />
+              </Card>
+            </div>
+          </div>
+          <section ref={files} className="scroll-mt-4">
+            <FilesChanged repo={repo} commit={c.commit} parent={c.parents[0]} changes={c.changes} comments={review?.comments ?? []} now={now} />
+          </section>
         </>
       )}
+    </div>
+  );
+}
+
+/** A person by name: the card (with `at`) for a named one, plain text for an account the forge did not name. */
+function Who({ name, repo, className }: { name: string; repo: string; className?: string }) {
+  return name === UNNAMED ? (
+    <span className={cn("text-muted-foreground italic", className)}>{name}</span>
+  ) : (
+    <PersonName name={name} at={repo} className={cn("min-w-0 truncate font-medium", className)} />
+  );
+}
+
+/** Who wrote the commit and when; who committed it when that is someone else; the review's state. */
+function Byline({ repo, c, now, review }: { repo: string; c: GetCommitResponse; now: number; review: Review | null }) {
+  const a = c.author;
+  const k = c.committer;
+  const at = (s: Signature | undefined) => (s?.time ? whenText(timestampMs(s.time), now) : "");
+  const state = review ? REVIEW_STATE[review.state] : undefined;
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[13px]">
+      {state ? <Pill tone={state.tone}>{state.text}</Pill> : null}
+      {a ? (
+        <span className="flex min-w-0 items-center gap-1.5">
+          <Avatar name={a.name || "?"} size={20} />
+          <Who name={a.name} repo={repo} />
+          <span className="text-muted-foreground">authored {at(a)}</span>
+        </span>
+      ) : null}
+      {k && (k.name !== a?.name || at(k) !== at(a)) ? (
+        <span className="text-muted-foreground flex min-w-0 items-center gap-1.5">
+          ·
+          {k.name !== a?.name ? (
+            <>
+              <span>committed by</span>
+              <Who name={k.name} repo={repo} className="text-foreground" />
+            </>
+          ) : (
+            <span>committed</span>
+          )}
+          <span>{at(k)}</span>
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+/** The review's conversation, oldest first, as the forge's page has it: an upload or a bare vote is one line,
+ *  a message with words is a card with its Markdown. */
+function Conversation({ review, now, toFiles }: { review: Review; now: number; toFiles: () => void }) {
+  const entries = useMemo(() => review.messages.map(readMessage), [review]);
+  const nComments = review.comments.length;
+  return (
+    <Card
+      title={
+        <span className="flex flex-wrap items-center gap-2">
+          <MessagesSquare className="text-muted-foreground size-4" />
+          {reviewName(review)}
+        </span>
+      }
+      description={review.title ? <span className="text-foreground/80">{review.title}</span> : undefined}
+      aside={
+        review.url ? (
+          <a href={review.url} target="_blank" rel="noreferrer noopener" className={outlineButton}>
+            Open on {review.kind === "gerrit_change" ? "Gerrit" : "GitHub"}
+            <ExternalLink />
+          </a>
+        ) : undefined
+      }
+    >
+      {nComments ? (
+        <p className="mb-3 text-[13px]">
+          {nComments.toLocaleString("en")} inline {nComments === 1 ? "comment" : "comments"} on the code,{" "}
+          <button type="button" className={`text-primary ${link}`} onClick={toFiles}>
+            shown under their lines in the files below
+          </button>
+          .
+        </p>
+      ) : null}
+      {entries.length ? (
+        <ol className="relative flex flex-col gap-2.5 before:absolute before:top-2 before:bottom-2 before:left-[10px] before:w-px before:bg-border">
+          {entries.map((e, i) => (
+            <li key={i} className="relative flex min-w-0 gap-2.5">
+              <span className="bg-card relative z-[1] flex shrink-0 rounded-full">
+                <Avatar name={e.author} size={21} />
+              </span>
+              {e.event ? (
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1 pt-px text-[13px]">
+                  <Who name={e.author} repo="" />
+                  {e.body ? <span className="text-muted-foreground min-w-0 [overflow-wrap:anywhere]">{lowerFirst(e.body)}</span> : null}
+                  <Votes e={e} />
+                  <When e={e} now={now} />
+                </div>
+              ) : (
+                <div className="min-w-0 flex-1 rounded-lg border">
+                  <div className="bg-muted/40 flex flex-wrap items-center gap-x-1.5 gap-y-1 border-b px-3 py-1.5 text-[13px]">
+                    <Who name={e.author} repo="" />
+                    <Votes e={e} />
+                    <When e={e} now={now} />
+                  </div>
+                  <div className="px-3 py-2">
+                    <Markdown text={e.body} front="hide" className="text-[13.5px]" />
+                  </div>
+                </div>
+              )}
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <Note>No messages on this review.</Note>
+      )}
+    </Card>
+  );
+}
+
+const lowerFirst = (s: string) => (/^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
+
+function Votes({ e }: { e: Entry }) {
+  return (
+    <>
+      {e.patchSet ? <span className="text-muted-foreground font-mono text-[11.5px]">PS{e.patchSet}</span> : null}
+      {e.votes.map((v, i) => (
+        <Pill key={i} tone={VERDICT_TONE[v.tone]}>
+          {v.text}
+        </Pill>
+      ))}
+    </>
+  );
+}
+
+function When({ e, now }: { e: { time?: { seconds: bigint; nanos: number } }; now: number }) {
+  if (!e.time) return null;
+  const ms = Number(e.time.seconds) * 1000 + Math.floor(e.time.nanos / 1e6);
+  return (
+    <time className="text-muted-foreground ml-auto shrink-0 text-[12px]" dateTime={new Date(ms).toISOString()} title={new Date(ms).toUTCString()}>
+      {whenText(ms, now)}
+    </time>
+  );
+}
+
+/** Every changed file with its diff, as a forge's "Files changed": a summary, the layout and a row a file
+ *  that opens its diff. The first files open with the page while their changed lines fit a budget; a diff
+ *  reads its two sides only when it comes near the screen. */
+function FilesChanged(p: { repo: string; commit: string; parent?: string; changes: FileChange[]; comments: ReviewComment[]; now: number }) {
+  const { repo, commit, parent, changes } = p;
+  const wide = useMedia(WIDE);
+  const [split, setSplit] = useState(false);
+  const threads = useMemo(() => commentThreads(p.comments), [p.comments]);
+  const counted = changes.every((f) => f.additions !== undefined && f.deletions !== undefined);
+  const added = counted ? changes.reduce((n, f) => n + (f.additions ?? 0), 0) : null;
+  const removed = counted ? changes.reduce((n, f) => n + (f.deletions ?? 0), 0) : null;
+  const most = counted ? Math.max(1, ...changes.map((f) => (f.additions ?? 0) + (f.deletions ?? 0))) : 1;
+  // Which diffs start open: the first FILES_OPEN while their lines add up to LINES_OPEN, a big one closed.
+  const start = useMemo(() => {
+    const out = new Set<string>();
+    let lines = 0;
+    for (const f of changes.slice(0, FILES_OPEN)) {
+      const n = f.binary ? 0 : counted ? (f.additions ?? 0) + (f.deletions ?? 0) : 100;
+      if (n > FILE_LINES_OPEN || lines + n > LINES_OPEN) continue;
+      lines += n;
+      out.add(f.path);
+    }
+    return out;
+  }, [changes, counted]);
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const isOpen = (f: FileChange) => open[f.path] ?? start.has(f.path);
+  const all = (v: boolean) => setOpen(Object.fromEntries(changes.map((f) => [f.path, v])));
+  const anyOpen = changes.some(isOpen);
+  return (
+    <Card
+      title="Files changed"
+      description={
+        changes.length ? (
+          <span className="flex flex-wrap items-center gap-x-2">
+            <span>
+              {changes.length.toLocaleString("en")} {changes.length === 1 ? "file" : "files"}
+            </span>
+            {added !== null && removed !== null ? <PlusMinus added={added} removed={removed} /> : null}
+            {threads.length ? <span>· {p.comments.length.toLocaleString("en")} review {p.comments.length === 1 ? "comment" : "comments"}</span> : null}
+          </span>
+        ) : undefined
+      }
+      aside={
+        changes.length ? (
+          <span className="flex flex-wrap items-center gap-2">
+            {wide ? (
+              <span role="group" aria-label="Layout" className="flex">
+                {(["Unified", "Split"] as const).map((l, i) => (
+                  <button
+                    key={l}
+                    type="button"
+                    aria-pressed={split === !!i}
+                    onClick={() => setSplit(!!i)}
+                    className={cn(BTN, i ? "rounded-l-none border-l-0" : "rounded-r-none", split === !!i && "bg-accent text-foreground font-medium")}
+                  >
+                    {l}
+                  </button>
+                ))}
+              </span>
+            ) : null}
+            <button type="button" className={BTN} onClick={() => all(!anyOpen)}>
+              {anyOpen ? <ChevronsDownUp /> : <ChevronsUpDown />}
+              {anyOpen ? "Collapse all" : "Expand all"}
+            </button>
+          </span>
+        ) : undefined
+      }
+      bodyClass="flex flex-col gap-3 px-3 pb-3"
+    >
+      {changes.length ? (
+        changes.map((f) => (
+          <FileDiff
+            key={`${f.status}\u0000${f.path}`}
+            repo={repo}
+            commit={commit}
+            parent={parent}
+            f={f}
+            most={most}
+            open={isOpen(f)}
+            toggle={() => setOpen((o) => ({ ...o, [f.path]: !isOpen(f) }))}
+            split={wide && split}
+            threads={threads.filter((t) => t.path === f.path)}
+            now={p.now}
+          />
+        ))
+      ) : (
+        <Note>The lake has not recorded this commit's changed files yet.</Note>
+      )}
+    </Card>
+  );
+}
+
+function PlusMinus({ added, removed }: { added: number; removed: number }) {
+  return (
+    <span className="font-mono text-[12px] tabular-nums" aria-label={`${added} lines added, ${removed} removed`}>
+      <span style={{ color: TONE.add }}>+{added.toLocaleString("en")}</span> <span style={{ color: TONE.del }}>−{removed.toLocaleString("en")}</span>
+    </span>
+  );
+}
+
+/** Five blocks for a file's share of added and removed lines, as GitHub draws it; scaled to the biggest file. */
+function ChangeBar({ added, removed, most }: { added: number; removed: number; most: number }) {
+  const n = added + removed;
+  const filled = n ? Math.max(1, Math.round((5 * n) / Math.max(most, n))) : 0;
+  const green = n ? Math.round((filled * added) / n) : 0;
+  return (
+    <span className="hidden gap-px sm:flex" aria-hidden>
+      {Array.from({ length: 5 }, (_, i) => (
+        <span
+          key={i}
+          className="size-2 rounded-[2px]"
+          style={{ background: i < green ? TONE.add : i < filled ? TONE.del : "var(--color-muted)" }}
+        />
+      ))}
+    </span>
+  );
+}
+
+type Thread = { path: string; line: number; side: string; comments: ReviewComment[] };
+
+/** One changed file: its row (status, path, counts) and, open, its diff with the review's comments. */
+function FileDiff(p: {
+  repo: string;
+  commit: string;
+  parent?: string;
+  f: FileChange;
+  most: number;
+  open: boolean;
+  toggle: () => void;
+  split: boolean;
+  threads: Thread[];
+  now: number;
+}) {
+  const { repo, commit, parent, f } = p;
+  const s = STATUS[f.status] ?? { label: f.status, icon: <FilePen />, tone: "muted" as const };
+  const at = f.status === "D" ? parent : commit;
+  const box = useRef<HTMLDivElement>(null);
+  const near = useNear(box, p.open);
+  const nComments = p.threads.reduce((n, t) => n + t.comments.length, 0);
+  return (
+    <div ref={box} className="min-w-0 rounded-lg border">
+      <div className={cn("bg-card sticky top-0 z-[2] flex min-w-0 items-center gap-2 px-2.5 py-1.5 text-[13px]", p.open ? "rounded-t-lg border-b" : "rounded-lg")}>
+        <button type="button" onClick={p.toggle} aria-expanded={p.open} aria-label={`${p.open ? "Hide" : "Show"} the changes to ${f.path}`} className="hover:bg-accent text-muted-foreground flex size-6 shrink-0 items-center justify-center rounded-md [&>svg]:size-4">
+          {p.open ? <ChevronDown /> : <ChevronRight />}
+        </button>
+        <span className="text-muted-foreground flex size-4 shrink-0 items-center [&>svg]:size-4" title={s.label}>
+          {s.icon}
+        </span>
+        {at ? (
+          <a href={formatCode({ view: "blob", repo, ref: at, path: f.path })} className={`min-w-0 truncate font-mono text-[12.5px] ${link}`} title={`Open ${f.path} as it is ${f.status === "D" ? "before" : "at"} this commit`}>
+            {f.path}
+          </a>
+        ) : (
+          <span className="min-w-0 truncate font-mono text-[12.5px]">{f.path}</span>
+        )}
+        <span className="ml-auto flex shrink-0 items-center gap-2">
+          {nComments ? (
+            <span className="text-muted-foreground flex items-center gap-1 text-[12px]" title={`${nComments} review ${nComments === 1 ? "comment" : "comments"}`}>
+              <MessageSquare className="size-3.5" />
+              {nComments}
+            </span>
+          ) : null}
+          {f.oldMode && f.newMode && f.oldMode !== f.newMode ? (
+            <span className="text-muted-foreground hidden font-mono text-[11.5px] sm:inline">
+              {f.oldMode} → {f.newMode}
+            </span>
+          ) : null}
+          {f.binary ? (
+            <span className="text-muted-foreground text-[12px]">binary</span>
+          ) : f.additions !== undefined && f.deletions !== undefined ? (
+            <>
+              <PlusMinus added={f.additions} removed={f.deletions} />
+              <ChangeBar added={f.additions} removed={f.deletions} most={p.most} />
+            </>
+          ) : null}
+          <span className="hidden sm:inline-flex">
+            <Pill tone={s.tone}>{s.label}</Pill>
+          </span>
+        </span>
+      </div>
+      {p.open ? (
+        near ? (
+          <ChangeDiff repo={repo} commit={commit} parent={parent} f={f} split={p.split} threads={p.threads} now={p.now} />
+        ) : (
+          <div className="h-24" />
+        )
+      ) : null}
+    </div>
+  );
+}
+
+/** True once the element has come within a screen or so of the view while `on`, and stays true. */
+function useNear(ref: RefObject<HTMLElement | null>, on: boolean) {
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (near || !on || !el) return;
+    if (typeof IntersectionObserver === "undefined") return setNear(true);
+    const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && setNear(true), { rootMargin: "800px 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [near, on]);
+  return near;
+}
+
+/** A changed file's diff: its sides read at the commit and its first parent (not asked where the change says
+ *  the file is not), shown as the file page shows changes, with the review's threads under their lines. A
+ *  thread on the whole file, or on a line the sides do not have (an older patch set), heads the diff. */
+function ChangeDiff(p: { repo: string; commit: string; parent?: string; f: FileChange; split: boolean; threads: Thread[]; now: number }) {
+  const { repo, commit, parent, f } = p;
+  const load = useLoad(
+    async () => {
+      const [before, after] = await Promise.all([
+        f.status === "A" || !parent ? null : readSide(repo, parent, f.path),
+        f.status === "D" ? null : readSide(repo, commit, f.path),
+      ]);
+      return { before, after };
+    },
+    `change\u0000${repo}\u0000${commit}\u0000${f.path}`,
+  );
+  const s = load.data ?? { before: null, after: null };
+  const d = useLineDiff(s);
+  const [full, setFull] = useState(false);
+  const { notes, top } = useMemo(() => {
+    const notes: Notes = { a: new Map(), b: new Map() };
+    const top: Thread[] = [];
+    for (const t of p.threads) {
+      const old = t.side === "old";
+      const max = old ? d.a.length : d.b.length;
+      if (!d.diff || t.line < 1 || t.line > max) top.push(t);
+      else (old ? notes.a : notes.b).set(t.line, <ThreadView key={`${t.side}${t.line}`} t={t} now={p.now} />);
+    }
+    return { notes, top };
+  }, [p.threads, d, p.now]);
+  if (load.error) return <Note>{load.error}</Note>;
+  if (!load.data) return <Note>Reading the file…</Note>;
+  return (
+    <div className="min-w-0">
+      {top.length ? (
+        <div className="flex flex-col gap-2 border-b p-3">
+          {top.map((t) => (
+            <ThreadView key={`${t.side}${t.line}`} t={t} now={p.now} />
+          ))}
+        </div>
+      ) : null}
+      <div className="overflow-x-auto rounded-b-lg">
+        <DiffBody
+          repo={repo}
+          at={commit}
+          path={f.path}
+          vs={`${commit}^`}
+          s={s}
+          d={d}
+          split={p.split && !!s.before && !!s.after}
+          full={full}
+          showAll={() => setFull(true)}
+          notes={p.threads.length ? notes : undefined}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** A review's comments on one line, oldest first. */
+function ThreadView({ t, now }: { t: Thread; now: number }) {
+  const where = t.line ? `${t.side === "old" ? "Old" : "New"} line ${t.line}` : "The whole file";
+  return (
+    <div className="bg-card overflow-hidden rounded-lg border">
+      <p className="text-muted-foreground bg-muted/40 border-b px-3 py-1 text-[11.5px]">{where}</p>
+      <ol className="divide-y">
+        {t.comments.map((c, i) => {
+          const e = readMessage(c);
+          return (
+            <li key={i} className="flex min-w-0 gap-2 px-3 py-2">
+              <Avatar name={e.author} size={20} />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-x-1.5 text-[12.5px]">
+                  <span className={cn("font-medium", e.author === UNNAMED && "text-muted-foreground italic font-normal")}>{e.author}</span>
+                  <When e={e} now={now} />
+                </div>
+                <Markdown text={e.body} front="hide" className="text-[13px]" />
+              </div>
+            </li>
+          );
+        })}
+      </ol>
     </div>
   );
 }
@@ -291,31 +822,5 @@ function Squashed({ items }: { items: string[] }) {
         </div>
       )}
     </Card>
-  );
-}
-
-/** A changed file: a deleted one links to the file as it was in the first parent. */
-function Change({ repo, commit, parent, f }: { repo: string; commit: string; parent?: string; f: FileChange }) {
-  const s = STATUS[f.status] ?? { label: f.status, icon: <FilePen /> };
-  const at = f.status === "D" ? parent : commit;
-  return (
-    <li className="hover:bg-muted/50 flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-[13px]">
-      <span className="text-muted-foreground flex size-4 shrink-0 items-center [&>svg]:size-4" title={s.label}>
-        {s.icon}
-      </span>
-      {at ? (
-        <a href={formatCode({ view: "blob", repo, ref: at, path: f.path })} className={`min-w-0 flex-1 truncate font-mono text-[12.5px] ${link}`} title={f.path}>
-          {f.path}
-        </a>
-      ) : (
-        <span className="min-w-0 flex-1 truncate font-mono text-[12.5px]">{f.path}</span>
-      )}
-      {f.oldMode && f.newMode && f.oldMode !== f.newMode ? (
-        <span className="text-muted-foreground font-mono text-[11.5px]">
-          {f.oldMode} → {f.newMode}
-        </span>
-      ) : null}
-      <Pill tone={f.status === "A" ? "live" : f.status === "D" ? "bad" : "muted"}>{s.label}</Pill>
-    </li>
   );
 }

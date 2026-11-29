@@ -19,7 +19,7 @@ on Caddy 2.11.8).
 
 ## Contract: `ahto.speed/v1`
 
-One file per machine: `mac.json` and `server.json` in `/srv/ahto-site/speed/` on the demo
+One file per machine: `mac.json` and `server.json` in the site's `speed/` folder on the demo
 server.
 
 ```json
@@ -86,7 +86,7 @@ The values above are an example of the shape, not measurements.
 - `scripts/speed.sh` prints the document (method and numbers: study 0008, "Speed pass for
   the site, Mac and demo server"). `LAKE` is required; the crawl source is remembered in
   `<lake>/.speed-source` so a later run never downloads a second copy by mistake.
-- The first two files, measured on 2026-11-25, were copied to `/srv/ahto-site/speed/`
+- The first two files, measured on 2026-11-25, were copied to the site's `speed/` folder
   (`scp` to `.tmp`, then `mv`). Both were checked for hosts, addresses, paths and emails.
 
 - Nightly runs (added 2026-11-25):
@@ -105,7 +105,7 @@ The values above are an example of the shape, not measurements.
     label, and a high load.
 - The demo server gets `ahto-speed.service` and `ahto-speed.timer` from
   `scripts/demo-server.sh`:
-  - the job runs as the `ahto` user in a scratch lake in `/var/lib/ahto-speed`;
+  - the job runs as the `ahto` user in a scratch lake of its own;
   - the timer fires at 03:30 UTC, with up to 15 minutes of random delay;
   - limits: `MemoryMax=5G`, a 2-hour timeout, and the system read-only except its two folders;
   - `python3` and `time` are in the apt line;
@@ -120,7 +120,7 @@ The values above are an example of the shape, not measurements.
 ## Not built yet
 
 - The Mac launchd job is written but not loaded. Loading it is a host change for the owner:
-  `scripts/speed-mac-install.sh root@<host>`.
+  `scripts/speed-mac-install.sh user@host`.
 - The Caddy reload for the site's matcher stays with the site deploy. Until the matcher is
   live, `/speed/*.json` is served publicly (checked 2026-11-25: 200). The content is
   public-safe, so this is a tidiness gap, not a leak.

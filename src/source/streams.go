@@ -11,9 +11,9 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/0x19/ahto/src/git"
-	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
-	"github.com/0x19/ahto/src/query"
+	"github.com/inorbithr/ahto/src/git"
+	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // The streaming rpcs of the boards (owner, 2026-11-24: "stream the bytes, build on the
@@ -98,6 +98,10 @@ func (s *Server) StreamHistory(req *sourcev1.StreamHistoryRequest, stream grpc.S
 	if err != nil {
 		return err
 	}
+	lg, err := r.Logins(ctx)
+	if err != nil {
+		return grpcError(err)
+	}
 	hide := s.public.Load()
 	var sent int64
 	after := ""
@@ -120,7 +124,7 @@ func (s *Server) StreamHistory(req *sourcev1.StreamHistoryRequest, stream grpc.S
 		msg := &sourcev1.StreamHistoryResponse{Commits: make([]*sourcev1.HistoryCommit, 0, len(commits)), Done: next == ""}
 		for i := range commits {
 			n := counts[commits[i].Commit]
-			msg.Commits = append(msg.Commits, &sourcev1.HistoryCommit{Commit: commitSummary(&commits[i], hide),
+			msg.Commits = append(msg.Commits, &sourcev1.HistoryCommit{Commit: commitSummary(&commits[i], hide, lg),
 				Changed: n.Changed, Added: n.Added, Deleted: n.Deleted, Paths: n.Paths, PathsCut: n.Cut})
 		}
 		sent += int64(len(commits))

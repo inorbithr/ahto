@@ -12,17 +12,19 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/0x19/ahto/src/adapters/duckdb"
-	"github.com/0x19/ahto/src/function"
-	"github.com/0x19/ahto/src/function/functiontest"
-	"github.com/0x19/ahto/src/git/gittest"
-	"github.com/0x19/ahto/src/lake"
-	functionv1 "github.com/0x19/ahto/src/pb/ahto/function/v1"
-	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
-	"github.com/0x19/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/function"
+	"github.com/inorbithr/ahto/src/function/functiontest"
+	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/lake"
+	functionv1 "github.com/inorbithr/ahto/src/pb/ahto/function/v1"
+	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/protocol"
 )
 
 const todoCount = "../../examples/functions/todo_count"
@@ -109,7 +111,7 @@ func TestFunctions(t *testing.T) {
 	var fns *function.Server
 	f := serveWith(t, w, s, func(src *Server) ([]protocol.Local, []protocol.Surface) {
 		var err error
-		fns, err = function.NewServer(function.ServerOptions{Dir: dir, Blobs: src.FunctionBlobs(), SQL: src.FunctionSQL(), Logger: zerolog.Nop()})
+		fns, err = function.NewServer(function.ServerOptions{Dir: dir, Blobs: src.FunctionBlobs(), SQL: src.FunctionSQL(), Resolve: src.FunctionResolve(), Logger: zerolog.Nop()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -234,11 +236,18 @@ func TestFunctions(t *testing.T) {
 		t.Fatalf("call of a missing blob: %v", &called)
 	}
 
-	// The same input again comes from the cache without running the module: a blob oid
-	// is the same content in every repository.
+	// A repository the lake does not have is refused, before and after its rows are
+	// cached, so a wrong name neither runs nor reads another repository's answer.
+	for _, in := range []*functionv1.Batch{rows, missing} {
+		f.call(t, http.MethodPost, "/v1/functions/todo_count/call",
+			&functionv1.CallRequest{Repository: "nope", Rows: in}, nil, http.StatusNotFound)
+	}
+
+	// The same input again, the repository named by its name, comes from the cache of its
+	// id without running the module.
 	f.call(t, http.MethodPost, "/v1/functions/todo_count/call",
-		&functionv1.CallRequest{Repository: "nope", Rows: rows}, &called, http.StatusOK)
-	if !called.GetCached() || !called.GetRun().GetCached() || called.GetRows().GetRows() != 1 {
+		&functionv1.CallRequest{Repository: repos.GetRepositories()[0].GetName(), Rows: rows}, &called, http.StatusOK)
+	if !called.GetCached() || !called.GetRun().GetCached() || called.GetRows().GetRows() != 1 || counts["todos"] != 2 {
 		t.Fatalf("cached call: %v", &called)
 	}
 
@@ -265,7 +274,7 @@ func TestFunctions(t *testing.T) {
 		t.Fatalf("first watch message: %s %s", name, data)
 	}
 	f.call(t, http.MethodPost, "/v1/functions/todo_count/call",
-		&functionv1.CallRequest{Repository: "nope", Rows: rows}, &called, http.StatusOK)
+		&functionv1.CallRequest{Repository: repos.GetRepositories()[0].GetId(), Rows: rows}, &called, http.StatusOK)
 	if name, data := next(&watched); name != "message" || watched.GetReset_() || len(watched.GetRuns()) != 1 ||
 		!proto.Equal(watched.GetRuns()[0], called.GetRun()) || called.GetRun().GetId() != "4" {
 		t.Fatalf("watch message after a call: %s %s", name, data)
@@ -328,5 +337,80 @@ func TestFunctionSQL(t *testing.T) {
 	}
 	if _, err := f.srv.FunctionSQL().QueryArrow(t.Context(), "SELECT ?", 1); err == nil {
 		t.Fatal("a query with arguments was taken")
+	}
+}
+
+// TestFunctionResolve checks that a call's commit is one of its repository's: a ref, a
+// prefix and a full id of its own resolve to the full id, another repository's commit of
+// the same lake is NotFound, for the resolver and for a built-in's Call (an MCP
+// retest, 2026-11-27). A wasm call goes through the same resolve before it runs.
+func TestFunctionResolve(t *testing.T) {
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "a.txt", "a\n", "a")
+	gittest.Git(t, w, "tag", "v1")
+	own := strings.TrimSpace(gittest.Git(t, w, "rev-parse", "HEAD"))
+	other := gittest.Init(t)
+	gittest.Commit(t, other, "b.txt", "b\n", "b")
+	gittest.Git(t, other, "tag", "v1")
+	foreign := strings.TrimSpace(gittest.Git(t, other, "rev-parse", "HEAD"))
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, w, false)
+	crawlInto(t, s, other, false)
+	f := serveSettings(t, w, s)
+
+	st, release, err := f.srv.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var repo string
+	for _, row := range st.catalog.Repos() {
+		if r, ok := st.repos[row.RepoID]; ok {
+			if _, err := r.At(t.Context(), own, "commit"); err == nil {
+				repo = row.RepoID
+			}
+		}
+	}
+	release()
+	if repo == "" {
+		t.Fatal("no repository has the commit")
+	}
+
+	resolve := f.srv.FunctionResolve()
+	for _, rev := range []string{own, own[:8], "main", "HEAD"} {
+		id, full, err := resolve(t.Context(), repo, rev)
+		if err != nil || id != repo || full != own {
+			t.Fatalf("%s: %s %s %v", rev, id, full, err)
+		}
+	}
+	if _, full, err := resolve(t.Context(), repo, ""); err != nil || full != "" {
+		t.Fatalf("no commit: %q %v", full, err)
+	}
+	if _, _, err := resolve(t.Context(), repo, foreign); status.Code(err) != codes.NotFound {
+		t.Fatalf("another repository's commit: %v", err)
+	}
+
+	fns, err := function.NewServer(function.ServerOptions{Dir: t.TempDir(), Resolve: resolve, Builtins: f.srv.Builtins(), Logger: zerolog.Nop()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = fns.Close(t.Context()) })
+	if _, err := fns.Call(t.Context(), &functionv1.CallRequest{Name: "largest_files", Repository: repo, CommitOid: foreign}); status.Code(err) != codes.NotFound {
+		t.Fatalf("call at another repository's commit: %v", err)
+	}
+	if _, err := fns.Call(t.Context(), &functionv1.CallRequest{Name: "largest_files", CommitOid: own}); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("a commit without its repository: %v", err)
+	}
+	if !duckdb.ArrowBuilt {
+		return // a built-in runs over Arrow
+	}
+	// A built-in's answer is cached at a full commit id only, so a call at main answered
+	// from the cache of the full id proves main was resolved to it.
+	if got, err := fns.Call(t.Context(), &functionv1.CallRequest{Name: "largest_files", Repository: repo, CommitOid: own}); err != nil || got.GetCached() {
+		t.Fatalf("call at the full id: %v %v", got, err)
+	}
+	if got, err := fns.Call(t.Context(), &functionv1.CallRequest{Name: "largest_files", Repository: repo, CommitOid: "main"}); err != nil || !got.GetCached() {
+		t.Fatalf("call at main: %v %v", got, err)
 	}
 }

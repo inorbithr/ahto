@@ -57,8 +57,42 @@ html.dark,
 }
 .step-in { animation: step-in 300ms ease-out both; }
 
+/* The docs (views/docs.tsx): a page rising in, cards in turn (their delay set inline), the phone menu sliding in,
+   and the overview's picture of commits flowing into the lake and out to SQL, agents and the API. */
+@keyframes docs-rise {
+  from { opacity: 0; transform: translateY(8px); }
+}
+.docs-rise { animation: docs-rise 420ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+@keyframes docs-drawer {
+  from { transform: translateX(-100%); }
+}
+.docs-drawer { animation: docs-drawer 220ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+@keyframes docs-fade {
+  from { opacity: 0; }
+}
+.docs-fade { animation: docs-fade 200ms ease-out both; }
+@keyframes docs-flow { to { stroke-dashoffset: -24; } }
+.docs-flow { stroke-dasharray: 3 9; animation: docs-flow 1.4s linear infinite; }
+@keyframes docs-pulse {
+  0%, 100% { transform: scale(1); opacity: 0.85; }
+  50% { transform: scale(1.35); opacity: 1; }
+}
+.docs-pulse { animation: docs-pulse 2.4s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes docs-wave {
+  0%, 100% { transform: translateX(0); }
+  50% { transform: translateX(-6px); }
+}
+.docs-wave { animation: docs-wave 3.2s ease-in-out infinite; }
+@keyframes docs-glow {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 0.9; }
+}
+.docs-glow { animation: docs-glow 5s ease-in-out infinite; }
+
 @media (prefers-reduced-motion: reduce) {
-  .orbit-spin, .step-in { animation: none !important; }
+  .orbit-spin, .step-in, .docs-rise, .docs-drawer, .docs-fade, .docs-flow, .docs-pulse, .docs-wave, .docs-glow {
+    animation: none !important;
+  }
 }
 
 /* The one context menu (@inorbithr/ui/frame/context-menu leaves its surface to the app), copied from the Mac's
@@ -85,4 +119,9 @@ html.dark,
 @media (prefers-reduced-motion: reduce) {
   .iohr-ctx,
   .iohr-ctx[data-leaving] { animation: none; }
+}
+
+/* The name under the pointer while its card loads or shows (views/name-card.tsx, the CSS Custom Highlight API). */
+::highlight(ahto-name) {
+  background-color: color-mix(in oklab, var(--tone-blue) 18%, transparent);
 }

@@ -15,7 +15,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
 
-	"github.com/0x19/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/p2p"
 )
 
 // leased waits for every one of ms to hold a lease.

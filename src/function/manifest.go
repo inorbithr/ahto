@@ -12,9 +12,9 @@ import (
 
 	"go.yaml.in/yaml/v4"
 
-	"github.com/0x19/ahto/src/function/guest"
-	"github.com/0x19/ahto/src/internal/digest"
-	functionv1 "github.com/0x19/ahto/src/pb/ahto/function/v1"
+	"github.com/inorbithr/ahto/src/function/guest"
+	"github.com/inorbithr/ahto/src/internal/digest"
+	functionv1 "github.com/inorbithr/ahto/src/pb/ahto/function/v1"
 )
 
 // ManifestFile is the name of a function's manifest in its directory.
@@ -49,6 +49,15 @@ type Manifest struct {
 	// Grants are what the function may call besides log: blobs, sql.
 	Grants []string `yaml:"grants"`
 	Limits Limits   `yaml:"limits"`
+
+	// What the function says of itself, as a built-in does (Builtin): a title (the name
+	// when empty), what it answers, a category (Categories), tags, and the params a Call
+	// takes. One check serves both kinds (checkMeta, checkArgs).
+	Title       string   `yaml:"title"`
+	Description string   `yaml:"description"`
+	Category    string   `yaml:"category"`
+	Tags        []string `yaml:"tags"`
+	Params      []Param  `yaml:"params"`
 }
 
 // Input is what a function reads.
@@ -241,10 +250,14 @@ var (
 // ParseManifest reads and checks a function.yaml, and fills in the defaults.
 func ParseManifest(data []byte) (*Manifest, error) {
 	m := &Manifest{}
-	if err := yaml.Load(data, m, yaml.WithKnownFields()); err != nil {
-		return nil, fmt.Errorf("%s: %w", ManifestFile, err)
+	err := yaml.Load(data, m, yaml.WithKnownFields())
+	var load *yaml.LoadErrors
+	if err != nil && !errors.As(err, &load) {
+		return nil, fmt.Errorf("%s: %w", ManifestFile, err) // not YAML: nothing to check
 	}
-	if err := m.check(); err != nil {
+	// A field of the wrong type or an unknown field still loads the rest, so the check
+	// runs too and an add answers every error at once.
+	if err = errors.Join(err, m.check()); err != nil {
 		return nil, fmt.Errorf("%s: %w", ManifestFile, err)
 	}
 	return m, nil
@@ -332,6 +345,7 @@ func (m *Manifest) check() error {
 	if dup := duplicate(m.Grants); dup != "" {
 		bad("grants: %s twice", dup)
 	}
+	errs = append(errs, checkMeta(m.Category, m.Tags, m.Params)...)
 	l := &m.Limits
 	if l.Memory == 0 {
 		l.Memory = DefaultMemory

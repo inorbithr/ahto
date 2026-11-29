@@ -306,7 +306,7 @@ function Listing({ repo, rev, path, entries }: { repo: string; rev: string; path
         {last ? (
           <span className="flex min-w-0 flex-1 basis-64 items-center gap-2.5">
             <Avatar name={last.author || last.profile?.login || "?"} size={22} />
-            <PersonName name={last.author} profile={last.profile} className="shrink-0 font-medium" />
+            <PersonName name={last.author} profile={last.profile} at={repo} className="shrink-0 font-medium" />
             <a href={formatCode({ view: "commit", repo, id: last.commit })} className={`text-muted-foreground min-w-0 truncate ${link}`} title={last.subject}>
               {last.subject}
             </a>

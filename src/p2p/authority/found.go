@@ -8,7 +8,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/0x19/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/p2p"
 )
 
 // Founding is what a network's membership log starts with (RFC 0014), the one writer of a

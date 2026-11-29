@@ -187,7 +187,7 @@ changing it changes ids). Content-keyed caches that phase 4 would put on the sto
 
 ## Not built and not verified
 
-- Phase 1 is built (see "Phase 1, built" below); phases 2 to 5 are not.
+- Phase 1 is built (see "Phase 1, built" above); phases 2 to 5 are not.
 - No result on a real network: every number above is loopback with injected delay. Phase 2's
   gate needs a second machine.
 - Prefetch waste when a build drifts from its manifest is not measured.

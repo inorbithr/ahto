@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/0x19/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/adapters"
 )
 
 // Live skips a test that needs the compose stack unless AHTO_TEST_ADAPTERS is set.

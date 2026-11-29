@@ -25,5 +25,5 @@ project) and `account` (the InOrbit memory service only, needs sync on). Set the
 this project's entries carry the source `project:ahto`.
 
 Keep memories short and true, and give each a reason. Never put secrets, personal data or
-anything owner-only in memory: `remember` refuses what looks like a secret, and this folder is
+anything private in memory: `remember` refuses what looks like a secret, and this folder is
 committed.

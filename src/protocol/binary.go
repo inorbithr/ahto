@@ -13,7 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
-	"github.com/0x19/ahto/src/protocol/transcode"
+	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
 // Binary answers one rpc in a binary format on the WebSocket surface, for a call frame
@@ -127,11 +127,7 @@ func (g *Gateway) serveBinary(ctx context.Context, b Binary, rpc *transcode.Rpc,
 		err = out.Flush()
 	}
 	code := status.Code(err)
-	ev := g.opts.Logger.Info()
-	if code != codes.OK {
-		ev = g.opts.Logger.Warn()
-	}
-	ev.Str("surface", SurfaceWS).
+	callEvent(g.opts.Logger, code).Str("surface", SurfaceWS).
 		Str("backend", rpc.Backend).
 		Str("rpc", rpc.FullMethod()).
 		Str("format", b.Format).

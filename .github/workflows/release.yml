@@ -1,0 +1,135 @@
+# Publishes a release when a tag v* is pushed: ahto for linux and darwin on amd64 and arm64,
+# SHA256SUMS, scripts/get.sh (the installer) and a build provenance attestation for each
+# binary, on the GitHub release of that tag. The installer's default source is the newest
+# release (releases/latest/download), so publishing one is all the install needs.
+#
+# The web app (ui/app) is built once, in the job web-app, and every binary embeds it
+# (scripts/build.sh copies ui/app/dist into src/webui/dist), so `ahto serve` answers it at /
+# with the API also below /api (atlas/rfc/0002).
+#
+# Each target builds on its own runner, because the engine uses cgo (atlas/adr/0003) and a
+# native build needs no cross-compiler. Linux builds on Ubuntu 22.04, so the binary runs on
+# glibc 2.35 and newer. Actions are pinned to commits (the same pins as inorbithr/sdk,
+# read 2026-11-27).
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  web-app:
+    name: web app
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No tool cache in a release: a poisoned cache entry would end up in the published
+      # binaries (zizmor cache-poisoning). Same in the build job.
+      - uses: jdx/mise-action@d5574b52816a478f9d4e6529a3f6ff17a8a36785 # v5.2.8
+        with:
+          install_args: pnpm node
+          cache: false
+      - working-directory: ui/app
+        run: |
+          mise exec -- pnpm install --frozen-lockfile
+          mise exec -- pnpm build
+          test -f dist/index.html
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-app
+          path: ui/app/dist
+          if-no-files-found: error
+
+  build:
+    name: build ${{ matrix.target }}
+    needs: web-app
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { target: linux/amd64, os: ubuntu-22.04 }
+          - { target: linux/arm64, os: ubuntu-22.04-arm }
+          - { target: darwin/arm64, os: macos-15 }
+          - { target: darwin/amd64, os: macos-15-intel }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # scripts/version.sh stamps the tag
+          persist-credentials: false
+      # Go only: the build needs nothing else. CI is set, so mise's postinstall hook
+      # (scripts/install.sh) does not run.
+      - uses: jdx/mise-action@d5574b52816a478f9d4e6529a3f6ff17a8a36785 # v5.2.8
+        with:
+          install_args: go
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-app
+          path: ui/app/dist
+      - env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          mise exec -- scripts/build.sh "$TARGET"
+          name="ahto-$(echo "$TARGET" | tr / -)"
+          "dist/$name" version
+          got="$("dist/$name" --version)"
+          test "$got" = "ahto version $GITHUB_REF_NAME" || {
+            echo "dist/$name says '$got', want 'ahto version $GITHUB_REF_NAME'" >&2
+            exit 1
+          }
+          # The web app is in the binary: its entry chunk's name is.
+          entry="$(find src/webui/dist/assets -name 'index-*.js' -exec basename {} \; | head -1)"
+          if [ -z "$entry" ] || ! grep -q "$entry" "dist/$name"; then
+            echo "dist/$name has no web app (${entry:-no entry chunk})" >&2
+            exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ahto-${{ strategy.job-index }}
+          path: dist/ahto-*-*
+          if-no-files-found: error
+
+  publish:
+    name: publish
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release
+      id-token: write # sign the attestation
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ahto-*
+          path: dist
+          merge-multiple: true
+      - run: |
+          cp scripts/get.sh dist/get.sh
+          cd dist
+          sha256sum ahto-* get.sh >SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/ahto-*
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "ahto $TAG"

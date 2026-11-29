@@ -71,7 +71,7 @@ test("a link or a code span may wrap across lines of a paragraph; two trailing s
 });
 
 test("an entity is kept for the browser to show; a title in the contents is decoded", () => {
-  assert.equal(html("a &mdash; b &amp; c &#x41; & d <b>"), "<p>a &mdash; b &amp; c &#x41; &amp; d &lt;b&gt;</p>");
+  assert.equal(html("a &mdash; b &amp; c &#x41; & d <b>"), "<p>a &mdash; b &amp; c &#x41; &amp; d <b></b></p>");
   assert.deepEqual(toc("# Fish &amp; chips &mdash; &#65;"), ["h1 Fish & chips — A 1"]);
 });
 
@@ -88,8 +88,8 @@ test("the contents give each heading its file line, past front matter, in lists 
 });
 
 test("breaks keeps each line break inside a paragraph, as GitHub shows an advisory; without it lines join", () => {
-  const text = "Intro.\n\n**Type:** weak RNG\n**Fix:** crypto/rand\n<script>x</script>";
-  assert.equal(renderMarkdown(text, undefined, { breaks: true }).html, "<p>Intro.</p>\n<p><strong>Type:</strong> weak RNG\n<br>\n<strong>Fix:</strong> crypto/rand\n<br>\n&lt;script&gt;x&lt;/script&gt;</p>");
+  const text = "Intro.\n\n**Type:** weak RNG\n**Fix:** crypto/rand\n<kbd>x</kbd>";
+  assert.equal(renderMarkdown(text, undefined, { breaks: true }).html, "<p>Intro.</p>\n<p><strong>Type:</strong> weak RNG\n<br>\n<strong>Fix:</strong> crypto/rand\n<br>\n<kbd>x</kbd></p>");
   assert.doesNotMatch(renderMarkdown(text).html, /<br>/);
 });
 
@@ -97,7 +97,7 @@ test("reference links: [text][label], [text][] and [text] link to their definiti
   const h = html(
     [
       "See the [C++ coding style][] and [the docs][Docs] or [N-API].",
-      "A box [x], a [missing][nope] one and an image ![alt][docs] stay text.",
+      "A box [x] and a [missing][nope] one stay text.",
       "",
       "[C++ coding style]: https://example.com/style \"Style\"",
       "[docs]: <https://example.com/docs>",
@@ -108,7 +108,7 @@ test("reference links: [text][label], [text][] and [text] link to their definiti
   assert.match(h, /<a href="https:\/\/example\.com\/style" title="Style"[^>]*>C\+\+ coding style<\/a>/);
   assert.match(h, /<a href="https:\/\/example\.com\/docs"[^>]*>the docs<\/a>/);
   assert.match(h, /<a href="https:\/\/example\.com\/napi"[^>]*>N-API<\/a>/);
-  assert.match(h, /A box \[x\], a \[missing\]\[nope\] one and an image !\[alt\]\[docs\] stay text\./);
+  assert.match(h, /A box \[x\] and a \[missing\]\[nope\] one stay text\./);
   assert.doesNotMatch(h, /example\.com\/style&quot;|\]: https/);
   assert.match(h, /\[\^1\]: a footnote stays/);
 });
@@ -118,4 +118,68 @@ test("a definition inside fenced code is code, and headings keep their line numb
   assert.match(r.html, /\[a\]: https:\/\/example\.com\/a/);
   assert.doesNotMatch(r.html, /<a href="https:\/\/example\.com\/a"/);
   assert.equal(r.toc[0].line, 6);
+});
+
+// Raw HTML as GitHub's safe subset (markdown-render.ts `Raw`), added on 2026-11-27 after golang/go
+// doc/next/1-intro.md showed its <style> block and `{#introduction}` as text.
+test("raw HTML: script, style and frames go with what they hold; handlers, style and class never pass", () => {
+  assert.equal(html("<script>alert(1)</script>\n\ntext"), "<p>text</p>");
+  assert.equal(html("<style>\nmain ul li { margin: 0.5em 0; }\n</style>\n\n## Intro {#introduction}"), '<h2 id="introduction"><a class="md-anchor" href="#introduction" aria-hidden="true" tabindex="-1">#</a>Intro</h2>');
+  assert.equal(html('<iframe src="https://evil"></iframe>\n\nafter'), "<p>after</p>");
+  assert.equal(html('<span style="color:red" class="x" onmouseover="x()">s</span>'), "<p><span>s</span></p>");
+  assert.equal(html('Click <a href="javascript:alert(1)" onclick="x()">me</a>'), "<p>Click <a>me</a></p>");
+  assert.match(html('<a href="https://go.dev" title="Go">go</a>'), /^<p><a href="https:\/\/go.dev" title="Go" target="_blank" data-external="1" rel="noopener noreferrer nofollow">go<\/a><\/p>$/);
+  assert.equal(
+    html('<img src="https://x/y.png" alt="logo" onerror="x()">'),
+    '<span class="md-image" data-outside-image="https://x/y.png" data-alt="logo">[image: logo] <button type="button" class="md-image-show" data-show-image title="Load https://x/y.png">Show image from x</button></span>',
+  );
+  assert.equal(html("<!-- note -->\nvisible"), "<p>visible</p>");
+});
+
+test("raw HTML: layout and text tags are kept, Markdown inside a block still renders, other tags are text", () => {
+  assert.equal(html("<details>\n<summary>More</summary>\n\nHidden **text**.\n\n</details>"), "<details>\n<summary>More</summary>\n<p>Hidden <strong>text</strong>.</p>\n</details>");
+  assert.equal(html('<p align="center">\n  <b>Centered</b>\n</p>'), '<p align="center">\n  <b>Centered</b>\n</p>');
+  assert.equal(html("E = mc<sup>2</sup><br>next"), "<p>E = mc<sup>2</sup><br>next</p>");
+  assert.equal(html("Use Vec<T> here and a < b."), "<p>Use Vec&lt;T&gt; here and a &lt; b.</p>");
+  assert.match(html("See <https://go.dev/doc>."), /<a href="https:\/\/go.dev\/doc" [^>]*>https:\/\/go.dev\/doc<\/a>\./);
+  // An id the file writes is prefixed, as on GitHub; markdown.tsx's anchor click finds it by `#top`.
+  assert.equal(html('<div id="top">x</div>\n\n[up](#top)'), '<div id="user-content-top">x</div>\n<p><a href="#top">up</a></p>');
+});
+
+test("every code block's language is collected so it loads: a fence, an indented block and a <pre>", () => {
+  const pre = renderMarkdown('<pre class="language-go">package main\n\nfunc main() {}\n</pre>');
+  assert.match(pre.html, /<div class="md-code">[\s\S]*<code class="language-go">/);
+  assert.deepEqual(pre.langs, ["go"]);
+  assert.deepEqual(renderMarkdown("    package main\n    func main() {}").langs, ["go"]);
+  assert.deepEqual(renderMarkdown("```rust\nfn main() {}\n```").langs, ["rust"]);
+  assert.deepEqual(renderMarkdown("plain").langs, []);
+});
+
+test("a bare link autolinks, and `www.` does as on GitHub, read as https; not inside a word or an address", () => {
+  assert.match(html("See https://www.rust-lang.org/community."), /<a href="https:\/\/www.rust-lang.org\/community" [^>]*>https:\/\/www.rust-lang.org\/community<\/a>\.<\/p>$/);
+  assert.match(html("Visit www.example.org, then"), /<a href="https:\/\/www.example.org" [^>]*>www.example.org<\/a>, then/);
+  assert.doesNotMatch(html("mail me@www.example.org or foo.www.example.org"), /<a /);
+});
+
+// Images, 2026-11-27: golang/go's README showed "[image: Gopher image]" (owner: "can we display images like in
+// this case Gopher image"). The render still fetches nothing: it marks what markdown.tsx `useImages` may draw.
+test("images: a file of the repository is marked for the lake, an outside one waits for a click, others are text", () => {
+  const inRepo = (src: string) => (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(src) ? null : src.replace(/^\.\//, "doc/"));
+  const at = (md: string) => renderMarkdown(md, undefined, { images: inRepo }).html;
+  // golang/go README.md line 6: an outside image.
+  assert.equal(
+    at("![Gopher image](https://golang.org/doc/gopher/fiveyears.jpg)"),
+    '<p><span class="md-image" data-outside-image="https://golang.org/doc/gopher/fiveyears.jpg" data-alt="Gopher image">[image: Gopher image] <button type="button" class="md-image-show" data-show-image title="Load https://golang.org/doc/gopher/fiveyears.jpg">Show image from golang.org</button></span></p>',
+  );
+  assert.match(at("![logo](./logo.png \"Logo\")"), /^<p><span class="md-image" data-repo-image="doc\/logo\.png" data-alt="logo">\[image: logo\]<\/span><\/p>$/);
+  assert.match(at('<img src="./a.svg" alt="A" width="120" height="x">'), /data-repo-image="doc\/a\.svg" data-alt="A" data-w="120">\[image: A\]/);
+  // A repository file that is not an image, a script URL and a file with no repository stay text.
+  assert.equal(at("![notes](./notes.txt)"), '<p><span class="md-image">[image: notes]</span></p>');
+  assert.equal(at("![x](javascript:alert)"), '<p><span class="md-image">[image: x]</span></p>');
+  assert.equal(html("![logo](./logo.png)"), '<p><span class="md-image">[image: logo]</span></p>');
+  // A quote in the address cannot leave its attribute.
+  assert.match(at('![q](https://x.test/a.png"onload="x)'), /data-outside-image="https:\/\/x\.test\/a\.png&quot;onload=&quot;x"/);
+  // A reference-style image uses its definition; a badge reads as its link.
+  assert.match(at("![G][g]\n\n[g]: https://go.dev/g.png"), /data-outside-image="https:\/\/go\.dev\/g\.png" data-alt="G"/);
+  assert.match(at("[![CI](https://ci.test/b.svg)](https://ci.test)"), /^<p><a href="https:\/\/ci\.test"[^>]*>CI<\/a><\/p>$/);
 });

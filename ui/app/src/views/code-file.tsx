@@ -16,17 +16,21 @@ import { timestampMs } from "@bufbuild/protobuf/wkt";
 import { cn } from "@inorbithr/ui/frame/cn";
 import { ChevronDown, ChevronUp, Download, History, Link2, X } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { ApiError, useLoad } from "../api.ts";
+import { ApiError, RPC, unserved, useLoad } from "../api.ts";
+import { blameLines, blameTime, heatTone, type BlameLine } from "../blame.ts";
+import { useAllowed } from "../notifications.tsx";
 import { codeLines, fileLang, type Piece } from "../code-highlight.ts";
 import { formatCode, parentsOf, pickLines, shortRef, type Lines } from "../code-route.ts";
 import { Pieces, useLanguage } from "../code.tsx";
 import { changesOf, diffLines, foldRows, pairRows, type Diff, type Part, type Row } from "../diff.ts";
 import { bytesText, textLines, whenText } from "../format.ts";
 import { Markdown } from "../markdown.tsx";
+import { useNameCard } from "./name-card.tsx";
 import { Note, useMedia, WIDE } from "../parts.tsx";
 import {
   commitOf,
   getCommit,
+  getBlame,
   getFile,
   getText,
   listHistory,
@@ -39,8 +43,6 @@ import { linesText, useCodeReload, useSourceLoad } from "./code.tsx";
 
 /** Above this the text is not fetched into the tab: download it instead. */
 const READ_MAX = 4 << 20;
-/** Above this the text is drawn plain: colouring it would hold the tab too long. */
-const COLOUR_MAX = 1 << 20;
 /** A longer text shows this many lines until "Show all". */
 const CUT_LINES = 2000;
 /** The tab strip keeps this many files per repository. */
@@ -73,7 +75,7 @@ export type Sides = {
 };
 
 /** The file at `commit`, or null when the path is not in it (GetFile answers 404). */
-async function readSide(repo: string, commit: string, path: string): Promise<Loaded | null> {
+export async function readSide(repo: string, commit: string, path: string): Promise<Loaded | null> {
   try {
     return await readFile(repo, commit, path);
   } catch (e) {
@@ -113,7 +115,11 @@ export const langBadge = (lang: string) => BADGE[lang] ?? lang.slice(0, 4);
 /** The files opened in each repository, in the order they were opened, for this tab's life. */
 const opened = new Map<string, string[]>();
 
-const BTN =
+/** Whether Blame and Heat are on: they stay on from file to file for this tab's life. */
+const helpers = { blame: false, heat: false };
+export type Helpers = typeof helpers;
+
+export const BTN =
   "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[12.5px] whitespace-nowrap transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent [&>svg]:size-3.5";
 
 /** A file at `rev`, or with `vs` its changes since `vs`. The view stays mounted while the ref, the lines or
@@ -132,6 +138,8 @@ export function FileView({ repo, rev, path, lines, vs }: { repo: string; rev: st
   const { d = null, s = null } = load.data ?? {};
   const md = /\.(md|markdown|mdown)$/i.test(path);
   const [rendered, setRendered] = useState(true);
+  const [on, setOn] = useState<Helpers>(() => ({ ...helpers }));
+  const toggle = (k: keyof Helpers) => setOn((o) => (helpers[k] = !o[k], { ...o, [k]: helpers[k] }));
   return (
     <div className="flex h-full min-h-0 flex-col">
       <Tabs repo={repo} at={at} path={path}>
@@ -144,6 +152,8 @@ export function FileView({ repo, rev, path, lines, vs }: { repo: string; rev: st
           md={md && !vs && d?.text != null}
           rendered={rendered}
           flip={() => setRendered((r) => !r)}
+          on={on}
+          toggle={toggle}
         />
       </Tabs>
       <Meta repo={repo} at={at} path={path} d={d} />
@@ -155,7 +165,7 @@ export function FileView({ repo, rev, path, lines, vs }: { repo: string; rev: st
         ) : s ? (
           <DiffView key={`${s.base}\u0000${s.head}`} repo={repo} at={at} path={path} vs={vs!} s={s} lines={lines} busy={load.loading} />
         ) : d ? (
-          <Body repo={repo} at={at} path={path} d={d} lines={lines} rendered={md && rendered} />
+          <Body repo={repo} at={at} path={path} d={d} lines={lines} rendered={md && rendered} on={on} />
         ) : null}
       </div>
     </div>
@@ -220,16 +230,49 @@ function Tabs({ repo, at, path, children }: { repo: string; at: string; path: st
   );
 }
 
-/** Blame, Heat, Show or Hide changes, History, Source or Rendered, Download. Blame and Heat wait for
- *  GetBlame; Show changes waits for the file's history, and shows its last change in place. */
-function Controls(p: { repo: string; at: string; path: string; d?: Loaded | null; diff: boolean; md: boolean; rendered: boolean; flip: () => void }) {
+/** Blame, Heat, Show or Hide changes, History, Source or Rendered, Download. Blame and Heat are toggles that
+ *  stay on from file to file; Show changes waits for the file's history, and shows its last change in place. */
+function Controls(p: {
+  repo: string;
+  at: string;
+  path: string;
+  d?: Loaded | null;
+  diff: boolean;
+  md: boolean;
+  rendered: boolean;
+  flip: () => void;
+  on: Helpers;
+  toggle: (k: keyof Helpers) => void;
+}) {
   const { repo, at, path, d } = p;
   const h = useLoad(
     () => (d && !p.diff ? listHistory(repo, d.commit, path, "", 1) : Promise.resolve(null)),
     `${repo}\u0000${d?.commit ?? ""}\u0000${path}\u0000last\u0000${p.diff}`,
   );
   const last = h.data?.commits[0];
-  const blame = "Blame needs GetBlame, which this gateway does not serve yet";
+  const allowed = useAllowed(RPC.getBlame);
+  // Why Blame and Heat are off here, or "" when they can be pressed.
+  const off = !allowed
+    ? "This gateway does not allow GetBlame"
+    : p.diff
+      ? "Blame shows on the file, not on its changes: press Hide changes"
+      : p.md && p.rendered
+        ? "Blame shows on the source: press Source"
+        : d && d.text == null
+          ? "This file has no lines to blame"
+          : "";
+  const helper = (k: keyof Helpers, label: string, what: string) => (
+    <button
+      type="button"
+      className={cn(BTN, "aria-pressed:bg-accent aria-pressed:text-foreground aria-pressed:border-foreground/25")}
+      disabled={!!off}
+      aria-pressed={!off && p.on[k]}
+      title={off || (p.on[k] ? `Hide ${what}` : `Show ${what}`)}
+      onClick={() => p.toggle(k)}
+    >
+      {label}
+    </button>
+  );
   const changes = p.diff ? (
     <a className={BTN} href={formatCode({ view: "blob", repo, ref: at, path })} aria-pressed title="Show the file as it is at this ref">
       Hide changes
@@ -249,12 +292,8 @@ function Controls(p: { repo: string; at: string; path: string; d?: Loaded | null
   );
   return (
     <>
-      <button type="button" className={BTN} disabled title={blame}>
-        Blame
-      </button>
-      <button type="button" className={BTN} disabled title={`Heat ${blame.slice(6)}`}>
-        Heat
-      </button>
+      {helper("blame", "Blame", "who last changed each line")}
+      {helper("heat", "Heat", "how recently each line changed")}
       {changes}
       <a className={BTN} href={formatCode({ view: "commits", repo, ref: at, path })} title="Every commit that changed this file">
         <History />
@@ -322,7 +361,7 @@ function Meta({ repo, at, path, d }: { repo: string; at: string; path: string; d
 }
 
 /** Why there is no text to draw, or the text: rendered Markdown, or the lines. */
-function Body({ repo, at, path, d, lines, rendered }: { repo: string; at: string; path: string; d: Loaded; lines?: Lines; rendered: boolean }) {
+function Body({ repo, at, path, d, lines, rendered, on }: { repo: string; at: string; path: string; d: Loaded; lines?: Lines; rendered: boolean; on: Helpers }) {
   const e = d.file.entry;
   if (e?.kind === "gitlink") return <Note>A submodule at commit {e.oid}. Its files are not in this repository.</Note>;
   if (d.text == null)
@@ -350,17 +389,28 @@ function Body({ repo, at, path, d, lines, rendered }: { repo: string; at: string
           <Link2 className="size-3.5" />A symbolic link to <span className="font-mono">{e.symlinkTarget}</span>
         </p>
       ) : null}
-      <Code key={d.commit} repo={repo} at={at} path={path} text={d.text} lines={lines} />
+      <Code key={d.commit} repo={repo} at={at} commit={d.commit} path={path} blob={e?.oid} lake={e?.language} text={d.text} lines={lines} on={on} />
     </>
   );
 }
 
-/** The lines with their numbers. A number is a link to its `#L`; shift extends the selection. */
-function Code({ repo, at, path, text, lines }: { repo: string; at: string; path: string; text: string; lines?: Lines }) {
+/** The lines with their numbers. A number is a link to its `#L`; shift extends the selection. Only the shown lines
+ *  are coloured, so a generated parser of a few MB colours its first 2000 lines at once (codeLines caps the rest). */
+function Code(p: { repo: string; at: string; commit: string; path: string; blob?: string; lake?: string; text: string; lines?: Lines; on: Helpers }) {
+  const { repo, at, path, text, lines, on } = p;
+  // A name in the code opens its card on hover (or a click), from explain_symbol.
+  const nc = useNameCard({ repo, at, commit: p.commit, path, blob: p.blob, text });
+  const want = on.blame || on.heat;
+  const b = useLoad(
+    () => (want ? getBlame(repo, p.commit, path) : Promise.resolve(null)),
+    `${repo}\u0000${p.commit}\u0000${path}\u0000blame\u0000${want}`,
+  );
+  const blamed = useMemo(() => (b.data ? blameLines(b.data) : []), [b.data]);
+  const gutter = on.blame && !!b.data;
   const all = useMemo(() => textLines(text), [text]);
   const [full, setFull] = useState(false);
   const shown = full || all.length <= CUT_LINES ? all.length : Math.max(CUT_LINES, lines ? Math.min(lines.to, all.length) : 0);
-  const lang = text.length <= COLOUR_MAX ? fileLang(path) : null;
+  const lang = fileLang(path, p.lake);
   const ready = useLanguage(lang);
   const pieces = useMemo(() => codeLines(all.slice(0, shown).join("\n"), lang), [all, shown, lang, ready]);
   const box = useRef<HTMLDivElement>(null);
@@ -383,22 +433,36 @@ function Code({ repo, at, path, text, lines }: { repo: string; at: string; path:
   const width = `${String(all.length).length + 1}ch`;
   return (
     <div ref={box} className="py-2.5">
-      <pre className="min-w-max font-mono text-[13px] leading-[19px]">
+      {want && (b.loading || b.error) && !b.data ? (
+        <p role="status" className="text-muted-foreground border-b px-4 pb-2 text-[12.5px]">
+          {b.error ? (unserved(b.error) ? "This gateway does not serve GetBlame." : `Blame failed: ${b.error}`) : "Reading the blame…"}
+        </p>
+      ) : null}
+      <pre className="min-w-max font-mono text-[13px] leading-[19px] [--blame-w:4.75rem] sm:[--blame-w:16rem]" {...nc.on}>
         {pieces.map((line, i) => {
           const n = i + 1;
           const on = !!lines && n >= lines.from && n <= lines.to;
+          const bl = blamed[i];
           return (
             <div key={n} data-line={n} id={`L${n}`} className={cn("flex", on ? "bg-accent" : "bg-background")}>
+              {gutter ? <Gutter repo={repo} path={path} l={bl} /> : null}
               <a
                 href={formatCode({ view: "blob", repo, ref: at, path, lines: { from: n, to: n } })}
                 onClick={pick(n)}
                 aria-label={`Line ${n}`}
-                className={cn("sticky left-0 shrink-0 bg-inherit pr-4 pl-4 text-right select-none hover:text-foreground", on ? "text-foreground" : "text-muted-foreground/55")}
-                style={{ minWidth: `calc(${width} + 2rem)` }}
+                className={cn(
+                  "sticky shrink-0 bg-inherit pr-4 pl-4 text-right select-none hover:text-foreground",
+                  gutter ? "" : "left-0",
+                  on ? "text-foreground" : "text-muted-foreground/55",
+                )}
+                style={{ minWidth: `calc(${width} + 2rem)`, left: gutter ? BLAME_W : undefined }}
               >
+                {p.on.heat && bl ? (
+                  <span aria-hidden className="absolute inset-y-0 left-0 w-[3px]" style={{ background: heatTone(bl.heat) }} />
+                ) : null}
                 {n}
               </a>
-              <span className="pr-6 whitespace-pre">
+              <span data-code className="pr-6 whitespace-pre">
                 <Pieces line={line} />
                 {line.length ? null : " "}
               </span>
@@ -406,6 +470,7 @@ function Code({ repo, at, path, text, lines }: { repo: string; at: string; path:
           );
         })}
       </pre>
+      {nc.card}
       {shown < all.length ? (
         <div className="flex items-center justify-between gap-3 border-t px-4 pt-2.5 text-[12.5px]">
           <span className="text-muted-foreground">
@@ -420,6 +485,42 @@ function Code({ repo, at, path, text, lines }: { repo: string; at: string; path:
   );
 }
 
+/** The Blame gutter's width, set on the <pre>: 16rem from the sm breakpoint, and on a phone only the short id
+ *  (the rest is in the title) so the code keeps the screen. The line numbers stick to its right edge. */
+const BLAME_W = "var(--blame-w)";
+
+/** One line's Blame cell. A hunk's first line names its commit (short id, author, when) under a hairline, its
+ *  second line gives the subject, and the rest stay blank so the hunks read as blocks. Names only: an author's
+ *  email is never shown. The id links to the commit; the title has the whole story. */
+function Gutter({ repo, path, l }: { repo: string; path: string; l?: BlameLine }) {
+  const base = "sticky left-0 z-[1] flex shrink-0 items-center gap-2 overflow-hidden bg-inherit pr-2 pl-3 font-sans text-[11.5px] select-none sm:pr-3 sm:pl-4";
+  const style = { width: BLAME_W, boxShadow: `inset -1px 0 0 var(--border)${l?.first ? ", inset 0 1px 0 var(--border)" : ""}` };
+  if (!l) return <span aria-hidden className={base} style={style} />;
+  const c = l.c;
+  const at = blameTime(c);
+  const title = [
+    `${c.commit.slice(0, 12)}  ${c.author || "unknown"}${at ? `, ${whenText(at)}` : ""}`,
+    c.subject,
+    l.path && l.path !== path ? `Line ${l.from} of ${l.path} in that commit` : "",
+    c.boundary ? "A root commit: git gives it every line it found no older change for." : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  if (l.first)
+    return (
+      <a href={formatCode({ view: "commit", repo, id: c.commit })} className={cn(base, "text-muted-foreground hover:text-foreground")} style={style} title={title}>
+        <span className="font-mono text-[11px]">{c.commit.slice(0, 7)}</span>
+        <span className="text-foreground/85 hidden min-w-0 truncate sm:inline">{c.author || "unknown"}</span>
+        {at ? <span className="ml-auto hidden shrink-0 tabular-nums sm:inline">{whenText(at)}</span> : null}
+      </a>
+    );
+  return (
+    <span className={cn(base, "text-muted-foreground/80")} style={style} title={l.second ? title : undefined}>
+      {l.second ? <span className="hidden min-w-0 truncate sm:inline">{c.subject}</span> : null}
+    </span>
+  );
+}
+
 /** A row's tint: green for an added line, red for a removed one, layered over the row's own background so
  *  the sticky line numbers stay opaque. */
 const tint = (kind: Row["kind"] | undefined) => {
@@ -428,7 +529,7 @@ const tint = (kind: Row["kind"] | undefined) => {
   return `linear-gradient(${c}, ${c})`;
 };
 const MARK = { same: " ", add: "+", del: "−" } as const;
-const TONE = { same: undefined, add: "var(--tone-green)", del: "var(--tone-red)" } as const;
+export const TONE = { same: undefined, add: "var(--tone-green)", del: "var(--tone-red)" } as const;
 
 /** Why a side has no text to compare (a submodule, a binary file, one too large to read); null when it is
  *  text or not there. */
@@ -440,11 +541,7 @@ const notText = (l: Loaded | null) =>
  *  that is not text the two sides as cards. */
 function DiffView(p: { repo: string; at: string; path: string; vs: string; s: Sides; lines?: Lines; busy: boolean }) {
   const { repo, at, path, vs, s, lines } = p;
-  const textual = !!(s.before || s.after) && !notText(s.before) && !notText(s.after);
-  const a = useMemo(() => textLines(s.before?.text ?? ""), [s.before]);
-  const b = useMemo(() => textLines(s.after?.text ?? ""), [s.after]);
-  const diff = useMemo(() => (textual ? diffLines(a, b) : null), [a, b, textual]);
-  const { count } = useMemo(() => changesOf(diff?.rows ?? []), [diff]);
+  const { a, b, diff, count } = useLineDiff(s);
   const wide = useMedia(WIDE);
   const [split, setSplit] = useState(false);
   const [cur, setCur] = useState(() => (lines ? 0 : count ? 1 : 0));
@@ -511,41 +608,85 @@ function DiffView(p: { repo: string; at: string; path: string; vs: string; s: Si
           ) : null}
         </span>
       </div>
-      {!s.before && !s.after ? (
-        <Note>This file is not at either commit.</Note>
-      ) : !diff ? (
-        <SideCards s={s} />
-      ) : !count ? (
-        <Note>
-          {s.before?.text === s.after?.text
-            ? "No change to this file between these commits."
-            : "Only the line endings or the final newline changed."}
-        </Note>
-      ) : (
-        <>
-          {diff.rough ? (
-            <p className="text-muted-foreground border-b px-4 py-2 text-[12.5px]">
-              Too many changes to line up one by one: the old text is shown removed and the new text added.
-            </p>
-          ) : null}
-          <DiffRows
-            repo={repo}
-            at={at}
-            path={path}
-            vs={vs}
-            diff={diff}
-            a={a}
-            b={b}
-            lines={lines}
-            split={wide && split && !!both}
-            full={full}
-            showAll={() => setFull(true)}
-          />
-        </>
-      )}
+      <DiffBody
+        repo={repo}
+        at={at}
+        path={path}
+        vs={vs}
+        s={s}
+        d={{ a, b, diff, count }}
+        lines={lines}
+        split={wide && split && !!both}
+        full={full}
+        showAll={() => setFull(true)}
+      />
     </div>
   );
 }
+
+/** Two sides' lines and their diff; `diff` is null when a side is not text (then SideCards shows them). */
+export type LineDiff = { a: string[]; b: string[]; diff: Diff | null; count: number };
+export function useLineDiff(s: { before: Loaded | null; after: Loaded | null }): LineDiff {
+  const textual = !!(s.before || s.after) && !notText(s.before) && !notText(s.after);
+  const a = useMemo(() => textLines(s.before?.text ?? ""), [s.before]);
+  const b = useMemo(() => textLines(s.after?.text ?? ""), [s.after]);
+  const diff = useMemo(() => (textual ? diffLines(a, b) : null), [a, b, textual]);
+  const { count } = useMemo(() => changesOf(diff?.rows ?? []), [diff]);
+  return { a, b, diff, count };
+}
+
+/** What a file's changes show under their header: a note when there is nothing to compare, the two sides as
+ *  cards when one is not text, else the lines. The file page and the commit page share it. */
+export function DiffBody(p: {
+  repo: string;
+  at: string;
+  path: string;
+  vs: string;
+  s: { before: Loaded | null; after: Loaded | null };
+  d: LineDiff;
+  lines?: Lines;
+  split: boolean;
+  full: boolean;
+  showAll: () => void;
+  notes?: Notes;
+}) {
+  const { s, d } = p;
+  if (!s.before && !s.after) return <Note>This file is not at either commit.</Note>;
+  if (!d.diff) return <SideCards s={s} />;
+  if (!d.count)
+    return (
+      <Note>
+        {s.before?.text === s.after?.text ? "No change to this file between these commits." : "Only the line endings or the final newline changed."}
+      </Note>
+    );
+  return (
+    <>
+      {d.diff.rough ? (
+        <p className="text-muted-foreground border-b px-4 py-2 text-[12.5px]">
+          Too many changes to line up one by one: the old text is shown removed and the new text added.
+        </p>
+      ) : null}
+      <DiffRows
+        repo={p.repo}
+        at={p.at}
+        path={p.path}
+        lake={s.after?.file.entry?.language ?? s.before?.file.entry?.language}
+        vs={p.vs}
+        diff={d.diff}
+        a={d.a}
+        b={d.b}
+        lines={p.lines}
+        split={p.split}
+        full={p.full}
+        showAll={p.showAll}
+        notes={p.notes}
+      />
+    </>
+  );
+}
+
+/** What to show under a line of a diff (a review's comments): by old line number (`a`) and new (`b`). */
+export type Notes = { a: Map<number, ReactNode>; b: Map<number, ReactNode> };
 
 /** Which commits the changes are between: the one commit when they are exactly its change (its subject,
  *  author's name and when; never an email), otherwise from the base to the head. */
@@ -584,6 +725,7 @@ function DiffRows(p: {
   repo: string;
   at: string;
   path: string;
+  lake?: string;
   vs: string;
   diff: Diff;
   a: string[];
@@ -592,8 +734,9 @@ function DiffRows(p: {
   split: boolean;
   full: boolean;
   showAll: () => void;
+  notes?: Notes;
 }) {
-  const { repo, at, path, vs, diff, a, b, lines } = p;
+  const { repo, at, path, vs, diff, a, b, lines, notes } = p;
   const parts = useMemo(() => foldRows(diff.rows), [diff]);
   const first = useMemo(() => {
     const m = new Map<Row, number>();
@@ -602,7 +745,7 @@ function DiffRows(p: {
     return m;
   }, [diff]);
   const size = Math.max(a.length, b.length);
-  const lang = a.join("\n").length <= COLOUR_MAX && b.join("\n").length <= COLOUR_MAX ? fileLang(path) : null;
+  const lang = fileLang(path, p.lake);
   const ready = useLanguage(lang);
   const pa = useMemo(() => codeLines(a.join("\n"), lang), [a, lang, ready]);
   const pb = useMemo(() => codeLines(b.join("\n"), lang), [b, lang, ready]);
@@ -626,6 +769,22 @@ function DiffRows(p: {
   };
   const selected = (r: Row | null) => !!lines && r?.b != null && r.b >= lines.from && r.b <= lines.to;
   const w = `calc(${String(size).length}ch + 1.25rem)`;
+  /** The notes under a row: an old line's when the row has one (not an added line), then the new line's. */
+  const noteOf = (r: Row | null, side?: "a" | "b") => {
+    if (!notes || !r) return [];
+    const out: ReactNode[] = [];
+    if (side !== "b" && r.kind !== "add" && r.a != null && notes.a.has(r.a)) out.push(notes.a.get(r.a));
+    if (side !== "a" && r.kind !== "del" && r.b != null && notes.b.has(r.b)) out.push(notes.b.get(r.b));
+    return out;
+  };
+  // A note is read in the page's own type, kept in view as the lines scroll sideways: as wide as the
+  // visible box (the outer div below is the size container), never the width of the longest line.
+  const noteBox = (key: string, n: ReactNode[]) =>
+    n.length ? (
+      <div key={key} className="bg-background sticky left-0 border-y px-3 py-2 font-sans whitespace-normal" style={{ width: "min(100cqw, 52rem)" }}>
+        {n}
+      </div>
+    ) : null;
 
   /** One side's number cell: the old number plain, the new one a link to its line. */
   const num = (r: Row | null, side: "a" | "b") => {
@@ -664,7 +823,7 @@ function DiffRows(p: {
   const out: ReactNode[] = [];
   parts.forEach((part: Part, pi) => {
     if (budget <= 0) return;
-    const isOpen = part.kind === "rows" || open.has(pi) || part.rows.some(selected);
+    const isOpen = part.kind === "rows" || open.has(pi) || part.rows.some((r) => selected(r) || noteOf(r).length > 0);
     if (!isOpen) {
       out.push(
         <button
@@ -704,6 +863,8 @@ function DiffRows(p: {
             {text(r, r.kind === "del" ? "a" : "b", false)}
           </div>,
         );
+        const n = noteOf(r);
+        if (n.length) out.push(noteBox(`n${r.a}:${r.b}`, n));
       }
       return;
     }
@@ -726,11 +887,16 @@ function DiffRows(p: {
           ))}
         </div>,
       );
+      const n = [...noteOf(left, "a"), ...noteOf(right, "b")];
+      if (n.length) out.push(noteBox(`n${left?.a}:${right?.b}`, n));
     }
   });
-  const total = parts.reduce((n, part, pi) => n + (part.kind === "rows" || open.has(pi) || part.rows.some(selected) ? part.rows.length : 0), 0);
+  const total = parts.reduce(
+    (n, part, pi) => n + (part.kind === "rows" || open.has(pi) || part.rows.some((r) => selected(r) || noteOf(r).length > 0) ? part.rows.length : 0),
+    0,
+  );
   return (
-    <div ref={box} className="py-1.5">
+    <div ref={box} className="@container py-1.5">
       <pre className={cn("font-mono text-[13px] leading-[19px]", p.split ? "w-full" : "min-w-max")}>{out}</pre>
       {shown < total ? (
         <div className="flex items-center justify-between gap-3 border-t px-4 pt-2.5 text-[12.5px]">
@@ -750,7 +916,7 @@ const IMAGE = /\.(png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i;
 
 /** A file that is not text on one side or both: what it was and what it is, each with its size, a preview
  *  for an image, and a download link. */
-function SideCards({ s }: { s: Sides }) {
+function SideCards({ s }: { s: { before: Loaded | null; after: Loaded | null } }) {
   const { before, after } = s;
   const same = !!before && !!after && before.file.entry?.oid === after.file.entry?.oid && !!after.file.entry?.oid;
   const sizeOf = (l: Loaded | null) => (l?.file.entry?.size !== undefined ? Number(l.file.entry.size) : null);

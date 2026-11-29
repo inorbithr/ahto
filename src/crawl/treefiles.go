@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/0x19/ahto/src/git"
+	"github.com/inorbithr/ahto/src/git"
 )
 
 // baselineListing is every path under the baseline commit's root tree, listed once per

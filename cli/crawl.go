@@ -12,21 +12,23 @@ import (
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
 
-	"github.com/0x19/ahto/src/config"
-	"github.com/0x19/ahto/src/crawl"
-	"github.com/0x19/ahto/src/git"
-	"github.com/0x19/ahto/src/lake"
-	"github.com/0x19/ahto/src/records"
-	"github.com/0x19/ahto/src/syncer"
+	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/crawl"
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/records"
+	"github.com/inorbithr/ahto/src/syncer"
 )
 
 // CrawlCommand returns the "crawl" command, which fetches repositories into the lake
 // (atlas/rfc/0004, CLI review).
 func CrawlCommand() *ucli.Command {
 	return &ucli.Command{
-		Name:      "crawl",
-		Usage:     "fetch and index repositories",
-		ArgsUsage: "<url|path>...",
+		Name:        "crawl",
+		Usage:       "fetch repositories into the lake and index them",
+		Description: "Each crawl adds the new commits, then derives the read models and parses the new source files.",
+		Category:    "Lake",
+		ArgsUsage:   "<url|path>...",
 		Flags: []ucli.Flag{
 			&ucli.StringSliceFlag{Name: "branch", Usage: "a branch, refs/heads/NAME; a glob where * does not cross /; repeat for more"},
 			&ucli.StringSliceFlag{Name: "tag", Usage: "a tag, refs/tags/NAME; a glob; repeat for more"},
@@ -173,6 +175,7 @@ func runCrawl(ctx context.Context, cmd *ucli.Command, s lake.Settings, inputs []
 		}
 	}
 	if len(results) > 0 {
+		syncer.CompactSmall(ctx, l, log.Logger)
 		// The read models and the parse tables follow the published crawl; a failure
 		// leaves them behind until ahto storage derive or ahto parse runs.
 		syncer.Refresh(ctx, l, syncer.RefreshOptions{NoParse: cmd.Bool("no-parse"), NoSyntaxNodes: cmd.Bool("no-syntax-nodes"), Progress: view.report}, log.Logger)

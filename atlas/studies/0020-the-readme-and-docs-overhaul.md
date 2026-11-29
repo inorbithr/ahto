@@ -78,3 +78,279 @@ the full documentation under `docs/`.
 - The web app's docs page order still comes from `REFERENCE` in `docs-data.ts`
   (`gateway`, `adapters`, `development` first). The UI session owns that file; the order
   that reads best for a new user was sent to it.
+
+## Second pass (2026-11-27): the README setup and a sweep of atlas
+
+### Asked
+
+The owner, 2026-11-27: clean the README; `mise install` is now enough to set up; check the
+tagline "Every commit, queryable. On your machine."; make sure a developer can follow and
+read it; then go through every file in atlas, PRDs included, and remove anything that could
+compromise us.
+
+### Found
+
+- The README quick start still listed separate build and install steps, although the
+  `mise install` postinstall hook (`scripts/install.sh`) now builds `dist/ahto` and puts it
+  in `~/.local/bin`. The tagline repeated "on your machine", which the intro already says.
+- All 65 files under `atlas/` were read. Kinds of findings, no values repeated here: the
+  name of a private sibling app (study 0003, also in its file name), a list of that app's
+  private feature names, peer session ids, a CDN provider's header name, a server config
+  path, a unit memory setting, an owner quote with slang, unwrapped long lines, and a
+  spike `package.json` with the npm default licence instead of Apache-2.0.
+- No emails, home paths, people's names, server addresses or hosting provider names were
+  found. IP-like strings are a ClickHouse version and `127.0.0.0`; `pages.dev` appears only
+  inside the public-safety check strings.
+
+### Decided
+
+- Neutralise names rather than delete records: the private app becomes "the starter app",
+  its features are counted, not named. Study 0003 is renamed with `git mv`; nothing linked
+  to the old name.
+- Paraphrase quotes that carry slang, keep their date and who said it.
+- Keep the dated 0x19 mentions from before 2026-11-27 and the safety-check strings
+  (ADR 0007). History is not rewritten.
+- Keep the `remote_id` and `remote_sha` front matter: they are the Decisions sync ids.
+- Left as they are: "SDK ADR 0010" in RFC 0004 (a public pointer), the unnamed Rust
+  codebase in RFC 0002, and the known overlaps between RFC 0010 and study 0008, RFC 0015 and
+  ADR 0008, studies 0008 and 0009. PRD 0002 belongs to the UI session; its findings were
+  sent there.
+
+### Built
+
+- README: tagline "Every commit, queryable.", an intro that says what ahto is in three
+  sentences, the three prerequisites, and one code block that starts with `mise install`.
+  `docs/getting-started.md` says the same.
+- 26 atlas files edited (ADRs, PRD 0003, RFCs, the go-engineer role, spike 0006, studies),
+  study 0003 renamed, the spike licence set to Apache-2.0.
+
+### Proof
+
+- Greps over `atlas/`, `README.md` and `docs/` for emails, home paths, the owner's name,
+  `root@`, provider and CDN names, IP addresses and em dashes: only the allowed hits above.
+- A whole-word grep of study 0003 for the private app's name: none.
+
+## Third pass (2026-11-28): the README after the repository went public
+
+### Asked
+
+The owner: the README's "ahto is Git analytics" undersells it ("it's not just git
+analytics"), and "Status: a private preview of the CLI" is no longer true now that the
+repository is public. Small, precise tweaks.
+
+### Found
+
+- `git grep` on main (f518afe): "Git analytics" in README.md line 11 and IO.md line 5;
+  "private preview" only in README.md line 27. docs/ has neither.
+- "What you get" already lists four things beyond history: parsed code, risk from
+  advisories, one port for people and agents, and the web app.
+- Still true: there is no packaged release ("Quick start" says so), so commands, tables and
+  settings can still change.
+
+### Decided
+
+- Call ahto "a code intelligence engine" and name in the intro what "What you get" lists:
+  history as SQL tables, parsed code, advisories matched to its packages, and one local port.
+- Keep the status line but make it true: open source, in active development, no release
+  yet.
+- Leave the private blocks as they are: the rule that the live demo and the site never name
+  the repository still holds, and `docs:public` checks it.
+
+### Built
+
+- README.md: the intro (four sentences) and the status line.
+- IO.md: the same name in its first line.
+
+### Proof
+
+- `scripts/docs-public.sh` passes on the edited README.md, and nothing else under README.md
+  or docs/ says "Git analytics" or "private preview".
+
+## Fourth pass (2026-11-28): the one-line install
+
+### Asked
+
+The owner: why does the README not have the `curl ... | sh` install line?
+
+### Found (main 60b7a37, 2026-11-28)
+
+- `scripts/get.sh` is the installer, built to be fetched and run in one line. It downloads
+  from `https://github.com/<repo>/releases/latest/download`, checks `SHA256SUMS` and never
+  uses sudo. `docs/development.md` documented it only from a checkout (`sh scripts/get.sh`).
+- `.github/workflows/release.yml` publishes `get.sh`, the four binaries and `SHA256SUMS` on
+  the GitHub release of each `v*` tag.
+- `gh release list` shows no release, so the one line would answer 404 today. That is why
+  the README only had the build from source.
+- `docs/getting-started.md` still said "the source is not public yet".
+
+### Decided
+
+- Add the one line to the README quick start and to getting-started now, saying it works
+  from the first release on, so nothing has to change when the first tag is pushed.
+- Keep it in a private block: it names the repository, which the web app and `docs:public`
+  refuse outside one. The web app's docs keep the build from source.
+- Cutting the first release (a `v*` tag, which is immutable) stays the owner's call.
+
+### Built
+
+- README.md and docs/getting-started.md: the one-line install, and "for now" on the build
+  from source. The stale "source is not public yet" is gone.
+
+### Proof
+
+- `scripts/docs-public.sh` passes on both files.
+
+## Fifth pass (2026-11-28): the first release, v0.1.0
+
+### Asked
+
+The owner, 2026-11-28: `curl -fsSL .../releases/latest/download/get.sh | sh` fails with
+"curl: (56) The requested URL returned error: 404"; "we need to fix it asap!"
+
+### Found (main 4fe21fa, 2026-11-28)
+
+- The repository has no `v*` tag and `gh release list` shows no release, so
+  `releases/latest/download/get.sh` has nothing to serve. The fourth pass above said so.
+  The installer and the README line are right; the release was never cut.
+- `.github/workflows/release.yml` runs on a pushed `v*` tag. It builds the four targets
+  on their own runners, checks that each binary says `ahto version <tag>`, writes
+  `SHA256SUMS` over the binaries and `get.sh`, attests the binaries and creates the
+  release. It had never run.
+- The tag ruleset "release tags are immutable" blocks deleting, moving and force-updating
+  a `v*` tag, with no bypass, and lets one be created. A failed release costs its version
+  number, so the path was tried locally first.
+- CI on 4fe21fa passed (ci, security, scorecard).
+
+### Decided
+
+- Cut v0.1.0, the version `docs/development.md` and `get.sh --help` already name, on
+  main 4fe21fa. Only the owner pushes it (the guard blocks agent pushes), with a script
+  that pushes the tag, waits for the release workflow and checks the install line.
+
+### Proof before the tag
+
+- From a clean `git archive` of 4fe21fa, `AHTO_VERSION=v0.1.0 scripts/build.sh darwin/arm64`
+  built `dist/ahto-darwin-arm64`, which answers `ahto version v0.1.0`, the check the
+  workflow makes.
+- With `get.sh` and `SHA256SUMS` beside it as the workflow writes them,
+  `sh dist/get.sh --from dist --bin-dir <scratch> --no-doctor` checked the binary against
+  `SHA256SUMS` and installed it, and the installed `ahto --version` says v0.1.0.
+- Linux amd64 builds on every demo deploy (study 0007). Linux arm64 and darwin amd64
+  first build in the release run.
+
+### Proof after the tag
+
+The owner's script (2026-11-28) waits for the release run to pass, then runs
+`curl -fsSL https://github.com/<repo>/releases/latest/download/get.sh | sh -s -- --dry-run`,
+which must fetch the installer and name `ahto-<os>-<arch>` of v0.1.0, and lists the
+release's assets: four binaries, `get.sh` and `SHA256SUMS`.
+
+The script ran on 2026-11-28 and exited 0: v0.1.0 is tagged on 4fe21fa, the release run
+passed, the release holds the four binaries, `get.sh` and `SHA256SUMS`, and the dry run of
+the one line named `ahto-darwin-arm64` of v0.1.0.
+
+### Note
+
+`get.sh` reads `AHTO_VERSION` to pick a release, and `scripts/version.sh` reads the same
+name to stamp a build. A shell that set it for a build and then runs the installer installs
+that version. Not changed now.
+
+## Sixth pass (2026-11-28): a nicer one-line install
+
+### Asked
+
+The owner ran the one line against v0.1.0. It printed the machine and the release URL,
+then nothing while the 137 MB binary downloaded. They asked for a progress bar "and stuff".
+
+### Found (main 8250b0e, 2026-11-28)
+
+- `fetch` in `scripts/get.sh` called `curl -fsSL`, which hides all progress, and the rest
+  of the script printed loose lines with no sense of steps.
+- `ahto doctor` from the release binary printed a debug line above its table, because the
+  default config logs at debug in development.
+- `releases/latest/download/` is followed separately for the binary and for
+  `SHA256SUMS`, so a release published between the two downloads could mix them.
+- `scripts/install.sh` (the `mise install` hook) runs the same script with `--binary`, so
+  its output changes too.
+- A changed `get.sh` reaches the one line only through a new release: `release.yml` copies
+  it into each release, and `latest/download/get.sh` serves the newest release's copy.
+
+### Decided
+
+- Progress from curl itself (`--progress-bar` on stderr, only when stderr is a terminal);
+  wget gets `--show-progress` when its help lists it. No hand-drawn bar.
+- Steps as `==>` lines and results as ` ok` or `  !` lines; colour only when stdout is a
+  terminal, `NO_COLOR` is unset and `TERM` is not `dumb`. A pipe or a log gets the same
+  lines without escape codes.
+- A header says what will happen before anything does: machine, release, source, target.
+- Resolve "the newest release" to its tag once (`curl --head`, the redirect target) and
+  fetch both files from that tag. If that fails it falls back to `latest/download`.
+- Doctor runs with `AHTO_LOG_LEVEL=warn` unless the caller set it, so only its table shows.
+- The end says the installed version and where, then `ahto serve` and `ahto --help`.
+- Ship it as v0.1.1, so the one line serves it.
+
+### Built
+
+- `scripts/get.sh`: the helpers `step`, `ok`, `note`, `fail`, `header`, `pretty`,
+  `size_of`, `latest_version`, and `fetch` with progress; the flow above. Options and exit
+  codes are unchanged.
+- `docs/development.md`: one sentence on the progress bar and `NO_COLOR`.
+
+### Proof (2026-11-28)
+
+- `shellcheck -s sh scripts/get.sh`: clean.
+- On a terminal, a real install of v0.1.0 from GitHub into a scratch directory: the bar
+  moved (78 updates), "137 MB in 9 s", the `SHA256SUMS` check, the install, the PATH hint
+  and doctor (git, lake and duckdb ok), ending "ahto v0.1.0 is installed at ...".
+- Piped into a file, an install `--from` a local release: the same steps, no release line
+  for a local source, no debug line, and no escape codes in the output.
+- `--binary` as `scripts/install.sh` calls it: header, install, PATH hint, ending.
+- A wrong sum in `SHA256SUMS`: exits non-zero with "does not match SHA256SUMS ... nothing
+  was installed", and the target directory was not created.
+- `--dry-run` and `--dry-run --version 0.1.0`: both resolve v0.1.0 and name the
+  `download/v0.1.0/` URL.
+
+### Released (2026-11-28)
+
+- PR #59 merged as 9b2af24; tag `v0.1.1` on that commit. The release workflow built all four
+  targets and published at 12:07:42Z with `ahto-darwin-amd64`, `ahto-darwin-arm64`,
+  `ahto-linux-amd64`, `ahto-linux-arm64`, `get.sh` and `SHA256SUMS`.
+- The one line (`releases/latest/download/get.sh`) serves the same file as `scripts/get.sh`
+  on main.
+- Its dry run shows the header (machine, release v0.1.1, from, into), the `==>` steps and
+  "Dry run done.", pinned to `download/v0.1.1/`.
+
+## Seventh pass (2026-11-28): the short install line
+
+### Asked
+
+Once `ahto.dev/install.sh` is live, make `curl -fsSL https://ahto.dev/install.sh | sh` the
+Quick start install line, keep the long `releases/latest/download/get.sh` URL as the
+alternative, and remove the leftover "no release yet" text now that v0.1.1 is out.
+
+### Found (main cc409f0, 2026-11-28)
+
+- ahto-site PR #16 (2f96bd2) went live at 12:50:56Z: `https://ahto.dev/install.sh` answers
+  302 to `https://github.com/inorbithr/ahto/releases/latest/download/get.sh`, which answers
+  200 when followed. The site's Caddy file now has that `redir` and `script-src 'self'`.
+- `README.md` and `docs/getting-started.md` both still said "no release yet" and "From the
+  first release on", and both kept the install line in a private block, because the long URL
+  names the repository and `scripts/docs-public.sh` refuses that outside a private block.
+
+### Decided
+
+- The short line names no repository, so it is public: the docs in the web app show it too.
+  The long URL stays as the alternative inside the private block.
+- Building from source stays, as the other way in, without "for now".
+
+### Built
+
+- `README.md`: the status line drops "no release yet"; Quick start leads with the short line,
+  then the long one as the alternative, then "To build ahto from source instead".
+- `docs/getting-started.md`, Install: the same order and wording.
+
+### Proof (2026-11-28)
+
+- `scripts/docs-public.sh` passes on both files.
+- `git grep -iE 'no release|release yet|first release|no packaged'` over `README.md` and
+  `docs/` finds nothing.

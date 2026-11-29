@@ -20,7 +20,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/protocol"
 	"github.com/libp2p/go-libp2p/p2p/net/swarm"
 
-	"github.com/0x19/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/p2p"
 )
 
 // member is one node of a test group on a real libp2p host on loopback.

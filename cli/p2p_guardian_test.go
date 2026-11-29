@@ -17,9 +17,9 @@ import (
 
 	ucli "github.com/urfave/cli/v3"
 
-	"github.com/0x19/ahto/src/config"
-	"github.com/0x19/ahto/src/p2p"
-	"github.com/0x19/ahto/src/p2p/authority"
+	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/p2p/authority"
 )
 
 // The owner's round with the guardians against a running gateway: list the founding set,

@@ -1333,10 +1333,9 @@ Not done, on purpose:
 
 ## Query errors that say what and where, and public mode (built 2026-11-24)
 
-Asked (owner, 2026-11-24, relayed by the UI session): "parse error which is obvious but
-why, where? These information needs to be displayed to users lol this is local environment
-design but in config, we should have like public mode where we mask these things if public
-is enabled." The UI session asked for a `public` setting (bool, default false,
+Asked (owner, 2026-11-24, relayed by the UI session): a parse error should say why and
+where, because ahto is designed for a local environment; a public mode in the config should
+mask those details when it is on. The UI session asked for a `public` setting (bool, default false,
 `AHTO_PUBLIC`), DuckDB's own text and a structured position in the REST error body when it
 is off, today's masked wording when it is on, and a way for the UI to read the setting.
 
@@ -1850,8 +1849,8 @@ ahto-ui, 2026-11-25: two bugs in GetUpkeep and a stream for the upkeep board.
   alone. They asked for one stream instead.
 
 While measuring posture at linux `v6.0` for the security board the same day, the gateway
-on the demo was stopped by the kernel's OOM killer (11:27:48 UTC, 10 GB, the unit's
-MemoryMax), with `lake.limits.query_memory` at 4 GB.
+on the demo was stopped by the kernel's OOM killer (11:27:48 UTC, at the service's 10 GB
+memory limit), with `lake.limits.query_memory` at 4 GB.
 
 ### Found
 
@@ -2125,7 +2124,7 @@ WebSocket surface.
 Found (2026-11-26, read-only GETs on the demo, php-src `stats` at a full commit id):
 - 4,453,568 bytes in 1.74 s.
 - `content-type: application/vnd.apache.arrow.stream`, `cache-control: public,
-  max-age=31536000, immutable`, an ETag, `cf-cache-status: DYNAMIC`, and no
+  max-age=31536000, immutable`, an ETag, an edge cache status of `DYNAMIC`, and no
   `content-encoding`. The edge and the reverse proxy compress the JSON routes but not
   this content type, so the Arrow bytes reached the browser raw.
 - The long cache was already there: every Arrow route but `query` carries `immutable`
@@ -2189,14 +2188,14 @@ Demo check (2026-11-26, after deploying 010a913; php-src `stats`, same commit as
   demo never serves zstd. A client that asks only for zstd or identity gets the bytes
   decoded by the edge, with a weak ETag. zstd works where nothing rewrites the header,
   such as a self-hosted gateway or a local run.
-- `cf-cache-status` stays `DYNAMIC`: the edge does not cache `/api`, so every cold load
+- The edge cache status stays `DYNAMIC`: the edge does not cache `/api`, so every cold load
   still waits for the query on the gateway. The time left is the query, not the
   transfer. Caching `/api/arrow/` at the edge (the answers are immutable per commit id)
   is a setting on the edge, not in this repository, and is not done.
 
 ## Update check refused in public mode (built 2026-11-26)
 
-**Asked.** A peer session (ahto-1d, 2026-11-26) saw that "Check for updates" on the public
+**Asked.** A peer session (2026-11-26) saw that "Check for updates" on the public
 demo makes the server call GitHub for anyone who presses it, and the answer only says the
 repository is private. Should `GET /v1/base/update` refuse in public mode?
 
@@ -2216,3 +2215,163 @@ comment, regenerated with `mise run proto`).
 `refresh=true` answers `PermissionDenied` and the fake GitHub sees no request.
 `mise run ci` passed on 2026-11-26.
 
+## Line counts per file and the review that landed a commit (built 2026-11-27)
+
+**Asked.** The owner (2026-11-27, through the UI session) wants the commit page to read like
+a pull request page: (a) added and deleted lines per changed file, (b) the review that
+landed the commit, from a GitHub pull request or a Gerrit change, with names only, never
+emails, for public repositories only, cached like commits, and (c), optional, issue
+references with their title and state. The engine supplies all of it; the UI does no
+guessing of its own.
+
+**Found.**
+- `GetCommit` (`src/source/service.go`) listed changed paths and their kind, but no line
+  counts. `git diff-tree --numstat` gives them per path against the first parent; without
+  `-z` git quotes a path with non-ASCII bytes, so the parser reads the `-z` form.
+- GitHub's REST API maps a commit to its pull requests with `commits/{sha}/pulls`; a
+  squash merge also writes `(#N)` at the end of the subject. Reviews, conversation and
+  inline comments are three lists (`pulls/{n}/reviews`, `issues/{n}/comments`,
+  `pulls/{n}/comments`), each paged with the `Link` header. A spent rate limit is a 403 or
+  429 with `X-RateLimit-Remaining: 0` or `Retry-After`. Anonymous calls get 60 an hour.
+- Gerrit's submit writes a `Reviewed-on: https://<host>/c/<project>/+/<n>` trailer (Go's
+  commits do). Its REST answers start with the `)]}'` line; `changes/<project>~<n>/detail`
+  has the votes and messages and `changes/<id>/comments` the inline comments, where side
+  `PARENT` is the old file and the path `/PATCHSET_LEVEL` holds change-level comments.
+- `src/base/update.go` already had its own GitHub JSON GET and 404 handling: a duplicate of
+  what the review lookup needs.
+
+**Decided.**
+- `FileChange` gains `additions`, `deletions` (absent when unknown) and `binary`. A mirror
+  that is missing or a git that fails leaves them absent and logs a warning; the commit
+  still answers.
+- A new package `src/forge` is the one place ahto reads JSON from a forge. `Find` follows a
+  Gerrit trailer first (only `*-review.googlesource.com` hosts), else a
+  `github.com/owner/repo` name. It never decodes an email field, refuses a pull request
+  whose base repository is private, and caps bodies at 64 KiB. For GitHub it prefers the
+  pull request whose merge commit is the commit, then any merged one, then the merged one
+  the subject names.
+- `GetReview(repo, commit)` (`GET /v1/source/review`) answers through the manifest cache
+  like every other read. No review found is an empty answer and is cached; a forge that
+  fails or is rate limited is `Unavailable` and is not cached. Public mode runs every name
+  and text through the same email masking the other answers use. `GH_TOKEN` or
+  `GITHUB_TOKEN` on the server raises the GitHub limit; it is sent to GitHub only.
+- The update check now calls `forge.GetJSON`, so ahto has one GitHub JSON client.
+  `src/advisory/fetch.go` keeps its own download: it streams feed files with ETags, a
+  different job.
+- (c) issue references are not built in this pass.
+
+**Built.** `src/git/difftree.go` (`NumStat`), `proto/ahto/source/v1/source.proto`
+(`FileChange` fields, `GetReview`, `Review`, `Reviewer`, `ReviewMessage`, `ReviewComment`,
+regenerated with `mise run proto`), `src/source/service.go` (line counts),
+`src/source/review.go`, `src/forge/` (`forge.go`, `github.go`, `gerrit.go`),
+`src/base/update.go` (folded onto `forge.GetJSON`).
+
+**Proof.** With `-race` on 2026-11-27: the `src/forge` tests (`TestGitHubPull`,
+`TestGitHubFallbacks`, `TestGitHubPrivateAndRateLimit`, `TestGerritChange`, `TestNextLink`),
+`TestGetReviewNone` and `TestReviewOfHidesEmails` in `src/source`, the line-count assertion in
+`src/source/source_test.go`, `TestNumStat` in `src/git`, and `src/base` all passed.
+
+**Follow-up, 2026-11-27: Gerrit names and bodies.** The UI found three faults on golang/go
+`fcca25d` (Gerrit change 867623):
+- The LUCI service account has an email as its Gerrit `name` and no username, so the masking
+  turned the reviewer's name into `[email hidden]`.
+- Message bodies held `<GERRIT_ACCOUNT_n>` placeholders.
+- Message bodies held `Bot data: {json}` lines.
+
+What Gerrit sends: an account in a label's `all` list has `_account_id`, `name`, `username`
+and `tags`. The same account on a message also has `display_name` ("Go LUCI").
+
+Decided:
+- `src/forge/gerrit.go` builds one map from account id to name, over the owner, the message
+  authors, the voters and the comment authors.
+- A name is the display name, else the full name, else the username. A value containing `@`
+  is never used.
+- A placeholder is replaced from the map. A line whose placeholder cannot be resolved is
+  dropped. `Bot data:` lines are dropped.
+- A reviewer with no usable name is left out.
+- `Reviewer` gets no bot flag; the proto is unchanged.
+- A reviewer row is one account per label with that account's current vote. One person can
+  hold two Gerrit accounts, so the same name can appear twice. Merging those rows is a UI
+  choice.
+
+Proof: `TestGerritChange` covers these cases with `-race` on 2026-11-27: a service account
+whose name is an email, a display name from a message, a resolved placeholder, a dropped
+unknown one, and a stripped `Bot data:` line. `src/forge` and `src/source` passed.
+
+
+## Bucket commits, a fast ListAuthors and kept Arrow answers (built 2026-11-27)
+
+**Asked.** The owner (2026-11-27, through the UI session: "yeah I need this fixed", ready
+for production) asked for three things. (1) Each activity bucket names a commit, so the
+time bar can open the head of a stop without a second call. (2) ListAuthors gets fast. (3) The
+Arrow answers behind the code city get fast too.
+
+**Found.**
+- On the demo (linux, 2026-11-27), the UI measured ListAuthors cold at 3.54 to 3.99 s.
+  Of that, 3.18 to 3.27 s passed on the server before the first byte, for 34,358 authors
+  and 6.07 MB of JSON. `owners()` (`src/query/graph.go`) read every commit row of the
+  repository with its author on every request, then counted the reachable rows.
+- The same day, also on linux, `/arrow/v1/<repo>/stats` took 1.70 s cold, and 1.04 s before
+  the first byte on every warm call. The Arrow routes had no cache. The rpcs keep their
+  answers per state in `cached()` (`src/source/service.go`); the Arrow routes ran the query
+  each time, and only the ETag/304 path saved work.
+- Other per-row `Each` loops in `src/query`: the commit graph (`graphLocked`) and the
+  nameless and people copies each run once per repository and state. `EachFileStat` runs
+  per request, but its rpc answers go through `cached()`. `logins.go` and `people.go` read
+  sampled or grouped rows. None of them repeats the author walk.
+
+**Decided.**
+- `ActivityBucket` gains `commit` (4, the newest commit in the bucket), `author_time` (5) and
+  `first_commit` (6, the oldest). On the Arrow and function surfaces the columns are
+  `commit`, `author_ts` (Unix seconds) and `first_commit`. All come from the `bucketed` CTE,
+  shared with the time-lapse query: `arg_min(commit_oid, pos)` gives the newest commit and
+  `arg_max` the oldest.
+- ListAuthors reads a columnar copy of the authors (`people`: author index, time and
+  name/email per commit id of the graph). The copy is loaded once per repository and graph
+  under the repository lock. A request walks the reachable bits and counts per author index.
+  The path cases still intersect `SELECT DISTINCT commit_oid` from `changes` or
+  `path_changes`. The range is applied in Go. Mailmap and logins apply once per distinct
+  raw author, not per commit.
+- `ListAuthorsRequest.limit` (6) caps the list, and `ListAuthorsResponse.total` (2) counts
+  every author before the cap. A negative limit is `InvalidArgument`.
+- Each state keeps the Arrow answers of files, activity and stats as their plain IPC bytes.
+  It holds 16 entries (`arrowEntries`), and an answer over 32 MiB (`arrowKept`) is not
+  kept. The key is the route, repository, public flag and sorted query. A hit is still
+  compressed per request for the client's `Accept-Encoding`, and it gets the same ETag
+  headers. The query route is never kept. Arrow answers now also carry
+  `X-Content-Type-Options: nosniff`.
+- A Cloudflare cache rule for immutable `/api` answers (today `cf-cache-status: DYNAMIC`)
+  is left out of this pass. The gateway already sends `immutable` and ETags for full commit
+  ids, so a rule is a change at the edge only, with no code change.
+
+**Built.**
+- `proto/ahto/source/v1/source.proto` (the bucket fields, `limit`, `total`), regenerated
+  into `src/pb` and `ui/app/src/gen`.
+- `src/query/find.go` (`bucketed`, activity columns), `src/query/graph.go` (`people`,
+  `peopleLocked`, `owners`) and `src/query/browse.go` (the copy on `Repo`).
+- `src/source/service.go`, `builtins.go` and `arrow.go` (`keepWriter`, `arrowHeaders`, the
+  `arrows` cache in `source.go`), `src/source/cache.go` (the reasoned G705 note on
+  `cacheWriter.Write`), and `src/source/workbench.go` (limit and total).
+
+**Proof.**
+- Tests on 2026-11-27: the activity test checks commit, author_time and first_commit
+  against ListHistory. The workbench test checks total, a `limit=1` answer and a 4xx for
+  `limit=-1`. `checkArrow` asserts every Arrow route is kept and then answered from the
+  cache in each encoding. With `st.arrows.add` removed, 24 checks failed ("the answer is not
+  kept"). `mise run ci` passed.
+- Local timings on 2026-11-27, golang/go at `3fabb12`, zstd. Old gateway (the code before
+  this change) against the new one, both on the same lake:
+
+  | call | old first byte | new first byte |
+  | --- | --- | --- |
+  | authors, cold (new: includes loading the copy) | 0.45 s | 0.37 s |
+  | authors, `limit=50`, not cached | n/a | 0.063 s |
+  | authors, `path=src/cmd/compile`, not cached | 0.57 s | 0.11 s |
+  | authors, `since=2025-01-01`, not cached | 0.13 s | 0.074 s |
+  | Arrow stats, cold | 0.29 s | 0.23 s |
+  | Arrow stats, warm | 0.23 to 0.24 s each | 0.003 to 0.005 s |
+  | Arrow activity, warm | 0.10 to 0.12 s each | 0.001 s |
+
+  golang/go has about a twentieth of linux's commits, so the cold authors gain is small
+  here. The walk that no longer runs per request is what cost 3.2 s on linux. The linux
+  numbers after the deploy are added below once it runs.

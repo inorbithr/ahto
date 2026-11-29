@@ -15,8 +15,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/0x19/ahto/src/adapters/duckdb"
-	"github.com/0x19/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 // Storage maintenance over the lake (atlas/rfc/0004, Compaction and gc): compaction and
@@ -48,6 +48,7 @@ var sortKeys = map[string]string{
 	lake.TableBlobContents:  "blob_oid",
 	lake.TableTreeFiles:     "tree_oid, path, path_raw",
 	lake.TablePathChanges:   "path, path_raw, commit_oid",
+	lake.TableAuthorLogins:  "repo_id, author_email",
 }
 
 // readModelRowGroup is the most rows in one row group of a read model. The calls read a
@@ -153,6 +154,35 @@ func (mt *maintenance) export(ctx context.Context, t, dir, q string, fileBytes i
 	if !ok {
 		return 0, fmt.Errorf("query: table %s has no sort key", t)
 	}
+	n, staged, err := mt.stage(ctx, t, dir, q, fileBytes)
+	if err != nil || len(staged) == 0 {
+		return n, err
+	}
+	vals := make([]string, len(staged))
+	for i, name := range staged {
+		vals[i] = fmt.Sprintf("(%s, %d)", duckdb.QuoteText(filepath.Join(mt.e.dir, filepath.FromSlash(name))), i)
+	}
+	// The staged files, read in publish order, are sorted by the key: each row's place
+	// equals its place in the sort. NULLs sort last in both.
+	check := fmt.Sprintf(`WITH f(filename, fi) AS (VALUES %s)
+SELECT count(*), count(*) FILTER (WHERE pos <> want) FROM (
+  SELECT row_number() OVER (ORDER BY fi, file_row_number) AS pos,
+         row_number() OVER (ORDER BY %s, fi, file_row_number) AS want
+  FROM %s JOIN f USING (filename))`, strings.Join(vals, ", "), key, readParquet(mt.e.dir, staged, true))
+	var rows, unsorted int64
+	if err := mt.e.db.QueryRowContext(ctx, check).Scan(&rows, &unsorted); err != nil {
+		return 0, fmt.Errorf("query: checking %s: %w", t, err)
+	}
+	if rows != n || unsorted != 0 {
+		return 0, fmt.Errorf("query: rewriting %s: the files hold %d rows, %d out of order; COPY wrote %d", t, rows, unsorted, n)
+	}
+	return n, nil
+}
+
+// stage writes the rows of q, in q's order, into the run's directory dir as files of
+// about fileBytes (0: the lake's default) and adds them to table t. It returns the number
+// of rows and the staged files, in publish order.
+func (mt *maintenance) stage(ctx context.Context, t, dir, q string, fileBytes int64) (int64, []string, error) {
 	out := path.Join(mt.r.Dir(), dir)
 	outAbs := filepath.Join(mt.e.dir, filepath.FromSlash(out))
 	p := mt.l.Settings().Parquet
@@ -172,41 +202,22 @@ func (mt *maintenance) export(ctx context.Context, t, dir, q string, fileBytes i
 	}
 	n, err := mt.e.db.ExportParquet(ctx, q, outAbs, o)
 	if err != nil {
-		return 0, fmt.Errorf("query: rewriting %s: %w", t, err)
+		return 0, nil, fmt.Errorf("query: rewriting %s: %w", t, err)
 	}
 	staged, err := dataFiles(outAbs)
 	if err != nil {
-		return 0, fmt.Errorf("query: rewriting %s: %w", t, err)
+		return 0, nil, fmt.Errorf("query: rewriting %s: %w", t, err)
 	}
-	var vals []string
 	for i, name := range staged {
-		if err := mt.r.AddFile(t, path.Join(out, name)); err != nil {
-			return 0, err
-		}
-		vals = append(vals, fmt.Sprintf("(%s, %d)", duckdb.QuoteText(filepath.Join(outAbs, name)), i))
 		staged[i] = path.Join(out, name)
-	}
-	if len(staged) == 0 {
-		if n != 0 {
-			return 0, fmt.Errorf("query: rewriting %s wrote %d rows and no file", t, n)
+		if err := mt.r.AddFile(t, staged[i]); err != nil {
+			return 0, nil, err
 		}
-		return 0, nil
 	}
-	// The staged files, read in publish order, are sorted by the key: each row's place
-	// equals its place in the sort. NULLs sort last in both.
-	check := fmt.Sprintf(`WITH f(filename, fi) AS (VALUES %s)
-SELECT count(*), count(*) FILTER (WHERE pos <> want) FROM (
-  SELECT row_number() OVER (ORDER BY fi, file_row_number) AS pos,
-         row_number() OVER (ORDER BY %s, fi, file_row_number) AS want
-  FROM %s JOIN f USING (filename))`, strings.Join(vals, ", "), key, readParquet(mt.e.dir, staged, true))
-	var rows, unsorted int64
-	if err := mt.e.db.QueryRowContext(ctx, check).Scan(&rows, &unsorted); err != nil {
-		return 0, fmt.Errorf("query: checking %s: %w", t, err)
+	if len(staged) == 0 && n != 0 {
+		return 0, nil, fmt.Errorf("query: rewriting %s wrote %d rows and no file", t, n)
 	}
-	if rows != n || unsorted != 0 {
-		return 0, fmt.Errorf("query: rewriting %s: the files hold %d rows, %d out of order; COPY wrote %d", t, rows, unsorted, n)
-	}
-	return n, nil
+	return n, staged, nil
 }
 
 // dataFiles lists the data_<n>.parquet files COPY wrote to dir, in the order of n.
@@ -349,6 +360,7 @@ var gcKeep = map[string]string{
 	lake.TableCrawlRuns:     "t.repo_id NOT IN (SELECT repo_id FROM gone)",
 	lake.TableRefUpdates:    "t.repo_id NOT IN (SELECT repo_id FROM gone)",
 	lake.TableRepoCommits:   "t.repo_id NOT IN (SELECT repo_id FROM gone)",
+	lake.TableAuthorLogins:  "t.repo_id NOT IN (SELECT repo_id FROM gone)",
 	lake.TableSnapshots:     "t.snapshot_id NOT IN (SELECT oid FROM drop_snapshots)",
 	lake.TableRefs:          "t.snapshot_id NOT IN (SELECT oid FROM drop_snapshots)",
 	lake.TableCommits:       "t.commit_oid NOT IN (SELECT oid FROM drop_commits)",
@@ -496,6 +508,11 @@ func (mt *maintenance) dropSeen(ctx context.Context, key string) (string, error)
 	kind, hashLen, ok := lake.ParseSeenKey(key)
 	if !ok {
 		return "", fmt.Errorf("query: gc: seen key %q is not valid", key)
+	}
+	if kind == lake.SeenFunction {
+		// A derived table keeps its rows of dropped blobs, so its index keeps their ids:
+		// a blob that comes back is not run again.
+		return "", nil
 	}
 	var gone [][]byte
 	if kind == lake.SeenFileVersion {

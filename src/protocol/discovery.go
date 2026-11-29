@@ -10,7 +10,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/0x19/ahto/src/protocol/transcode"
+	"github.com/inorbithr/ahto/src/internal/words"
+	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
 // The pages for agents (atlas/rfc/0012). Each is built per request from the catalog
@@ -99,6 +100,7 @@ var surfaceWhat = map[string]string{
 	SurfaceOpenAPI:  "OpenAPI 3.1 document of the REST routes",
 	SurfaceJSONRPC:  `JSON-RPC 2.0 over POST; the method "` + DiscoverMethod + `" answers the OpenRPC document`,
 	SurfaceMCP:      "MCP over streamable HTTP; tools/list names every call",
+	SurfaceMCPSSE:   "MCP over HTTP with server-sent events (the 2024-11-05 transport); GET opens the stream",
 	SurfaceGraphQL:  "GraphQL over POST",
 	SurfaceWS:       "JSON-RPC over WebSocket, with server streams",
 	SurfaceMQTT:     "MQTT over WebSocket",
@@ -237,7 +239,7 @@ func (gd guide) markdown() []byte {
 	p("# %s", ServerName)
 	p("")
 	p("> A gateway to %s on %s of ahto %s, a local Git data lake. "+
-		"Every call is on each surface below. %s", count(gd.Calls, "call"), count(len(gd.Backends), "backend"), gd.Version, gd.Access())
+		"Every call is on each surface below. %s", words.Count(gd.Calls, "call"), words.Count(len(gd.Backends), "backend"), gd.Version, gd.Access())
 	p("")
 	p("## Surfaces")
 	p("")
@@ -307,17 +309,9 @@ func (gd guide) markdown() []byte {
 	return b.Bytes()
 }
 
-// count is "1 call" or "3 calls".
-func count(n int, noun string) string {
-	if n == 1 {
-		return "1 " + noun
-	}
-	return fmt.Sprintf("%d %ss", n, noun)
-}
-
 // Count is how many calls and backends, for the page.
 func (gd guide) Count() string {
-	return count(gd.Calls, "call") + " on " + count(len(gd.Backends), "backend")
+	return words.Count(gd.Calls, "call") + " on " + words.Count(len(gd.Backends), "backend")
 }
 
 // Access says who may call, as every page and the OpenAPI document say it.

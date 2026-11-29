@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	identityv1 "github.com/0x19/ahto/src/pb/ahto/identity/v1"
-	"github.com/0x19/ahto/src/protocol"
+	identityv1 "github.com/inorbithr/ahto/src/pb/ahto/identity/v1"
+	"github.com/inorbithr/ahto/src/protocol"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"

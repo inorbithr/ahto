@@ -39,7 +39,7 @@ Then I ran the fix in headless Chrome, twice:
   - tsc 0; 259/259 UI tests.
   - Headless Chrome against the demo API (public): no button, no `/base/update` request, and no `0x19` in the page.
   - Against the private stand-in: one update check, and "Up to date".
-  - A clean build of ec2c38a: 61 files, with no `0x19`, `pages.dev` or emails.
+  - A clean build of ec2c38a: 61 files, with no `0x19`, preview links or emails.
   - The live demo after the owner's UI deploy at about 10:00 UTC: the bundle and its 2 chunks are clean.
 
 ## What it means
@@ -48,3 +48,43 @@ Then I ran the fix in headless Chrome, twice:
 - Whether a server is public is read from `GetInfo.public` and nowhere else.
 - ADR 0005 records both rules.
 - PRD 0002, chunks 70 and 71, describes the change.
+
+## Follow-up: the live check of 455207c (2026-11-29)
+
+Asked: after the ahto session deployed 455207c (`v0.1.1-3-g455207c`) to the demo on 2026-11-29, run the
+`ahto-public-safety` check on the live page.
+
+Found:
+
+- **Nothing private.** The page, its main bundle and the chunks it loads (128 files) were fetched and
+  searched: no `0x19`, `pages.dev`, `ahto-site` or `peerd`, and no server address.
+- **About and Settings in headless Chromium** (Playwright's image in Docker), at 1440 px:
+  - no update button and no `/base/update` request;
+  - no off-site link;
+  - 0 emails and 0 addresses on the page;
+  - every request stayed on `demo.ahto.dev`, and there were 0 console errors.
+- **Two things read wrong to a visitor**, though neither leaked anything:
+  - **The address.** "Reachable at" showed `http://` with nothing after it, because a public server
+    empties `listen` in `GetInfo` (ADR 0005).
+  - **The warning.** Settings opened with "Needs attention": the gateway takes calls from other machines
+    over plain HTTP. A public server is open and read-only on purpose, and its visitor cannot change its
+    config.
+  - The About pane's blurb also said "this Mac" on a server.
+
+Built (UI only):
+
+- `about.tsx`: when `listen` is empty, the address reads "Not shown on a public server".
+- `settings.tsx`: the plain-HTTP need is left out when `GetInfo.public` is true. A private gateway with
+  `allow_remote` on and TLS off still gets it.
+- `settings-data.ts`: the About blurb says "What is running here, and whether it is healthy."
+
+Tested, 2026-11-29:
+
+- `pnpm typecheck` passes, and `node --test` passes 333 of 333.
+- Headless Chromium in Docker, against three local gateways:
+  - **public, with `allow_remote` on:** the address reads "Not shown on a public server". No warning, no
+    update button, no `/base/update` request, 0 emails.
+  - **private, with `allow_remote` off:** the address is `http://127.0.0.1:9190`, and the update button is
+    there.
+  - **private, with `allow_remote` on:** the warning shows, as before.
+  - 0 console errors on all three.

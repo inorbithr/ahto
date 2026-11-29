@@ -1,13 +1,14 @@
 package git
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/0x19/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/git/gittest"
 )
 
 // The parser reads the framing of `diff-tree --stdin -z --raw` and refuses a broken one.
@@ -129,5 +130,49 @@ func TestGitmodules(t *testing.T) {
 	}
 	if got := ParseGitmodules([]byte("submodule.a.url\ngit@example.com:o/r.git\x00submodule.noval\x00core.bare\nfalse\x00")); len(got) != 1 || got[0].Name != "a" {
 		t.Fatalf("parse: %+v", got)
+	}
+}
+
+// NumStat against real git: a root commit, an edit, a binary file, a delete, and a merge
+// against its first parent only.
+func TestNumStat(t *testing.T) {
+	w := gittest.Init(t)
+	root := gittest.Commit(t, w, "a.txt", "one\ntwo\n", "root")
+	gittest.Git(t, w, "checkout", "-q", "-b", "dev")
+	gittest.Commit(t, w, "dev.txt", "dev\n", "dev")
+	gittest.Git(t, w, "checkout", "-q", "main")
+	if err := os.WriteFile(filepath.Join(w, "b.bin"), []byte{0, 1, 2, 0}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, w, "add", "b.bin")
+	edit := gittest.Commit(t, w, "a.txt", "one\nthree\nfour\n", "edit")
+	gittest.Git(t, w, "rm", "-q", "a.txt")
+	gittest.Git(t, w, "commit", "-q", "-m", "delete")
+	del := gittest.Git(t, w, "rev-parse", "HEAD")
+	gittest.Git(t, w, "merge", "-q", "--no-ff", "-m", "merge", "dev")
+	merge := gittest.Git(t, w, "rev-parse", "HEAD")
+	dir := filepath.Join(w, ".git")
+	r := fileRunner(t)
+	for _, c := range []struct {
+		commit, parent string
+		want           map[string]Stat
+	}{
+		{root, "", map[string]Stat{"a.txt": {Added: 2}}},
+		{edit, root, map[string]Stat{"a.txt": {Added: 2, Deleted: 1}, "b.bin": {Binary: true}}},
+		{del, edit, map[string]Stat{"a.txt": {Deleted: 3}}},
+		{merge, del, map[string]Stat{"dev.txt": {Added: 1}}},
+	} {
+		got, err := r.NumStat(t.Context(), dir, OID(c.commit), OID(c.parent))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !maps.Equal(got, c.want) {
+			t.Errorf("%s: %v, want %v", c.commit[:7], got, c.want)
+		}
+	}
+	for _, bad := range []string{"1\t2", "x\t2\tp", "-\t3\tp", "1\t2\t"} {
+		if _, _, err := parseNumStat([]byte(bad)); err == nil {
+			t.Errorf("%q parsed", bad)
+		}
 	}
 }

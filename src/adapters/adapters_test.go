@@ -11,8 +11,8 @@ import (
 
 	"go.yaml.in/yaml/v4"
 
-	"github.com/0x19/ahto/src/adapters"
-	"github.com/0x19/ahto/src/config"
+	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/config"
 )
 
 // fake is a kind a service could add itself; it proves the registry is open.

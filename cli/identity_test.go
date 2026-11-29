@@ -21,10 +21,10 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/0x19/ahto/src/identity"
-	"github.com/0x19/ahto/src/p2p"
-	identityv1 "github.com/0x19/ahto/src/pb/ahto/identity/v1"
-	"github.com/0x19/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/identity"
+	"github.com/inorbithr/ahto/src/p2p"
+	identityv1 "github.com/inorbithr/ahto/src/pb/ahto/identity/v1"
+	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // remoteOrigin is the site a remote browser calls the gateway from.

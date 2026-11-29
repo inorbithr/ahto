@@ -6,7 +6,7 @@
 //
 //	package main
 //
-//	import "github.com/0x19/ahto/src/function/guest"
+//	import "github.com/inorbithr/ahto/src/function/guest"
 //
 //	func init() { guest.Handle(run) }
 //

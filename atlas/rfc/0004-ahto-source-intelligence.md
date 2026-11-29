@@ -12,7 +12,7 @@ summary: "A plan for ahto to crawl Git repositories with the git binary into a P
 
 ## What was asked
 
-The coordinator, 2026-11-23, passed on a brief for one planning document with 14 parts: an
+A brief of 2026-11-23 asked for one planning document with 14 parts: an
 assessment that marks every item as existing or proposed; default-branch and ref semantics
 (`--branch`, `--commit`, `--tag`, `--ref`, `--all-branches`, `--baseline=default|none|<ref>`),
 with branches never merged physically and the indexed data merged and deduplicated; complete
@@ -26,7 +26,7 @@ The brief requires five decisions to be explicit: Git access and the minimum Git
 cgo, folding the duplicates, where the lake config lives, and how `mcp` and `serve` relate to
 the existing `serve` and `mcp-tools`.
 
-Owner decision, relayed by the coordinator on 2026-11-23, recorded here as decided:
+Owner decision of 2026-11-23, recorded here as decided:
 
 1. The crawler runs the real `git` binary as a subprocess from Phase 1 on (`ls-remote
    --symref`, `fetch` into a bare mirror, `rev-list`, `cat-file --batch-command`,
@@ -39,7 +39,7 @@ Owner decision, relayed by the coordinator on 2026-11-23, recorded here as decid
 5. The minimum Git version goes into the Security and Phase 1 sections, with a `doctor`
    check.
 
-Owner decision on the build, relayed by the coordinator on 2026-11-23, recorded here as
+Owner decision on the build of 2026-11-23, recorded here as
 decided: from 2026-11-23 the ahto release builds use cgo (`scripts/build.sh` moves to
 `CGO_ENABLED=1`). The CLI links DuckDB directly, and native code such as eBPF is expected
 later. A static or `CGO_ENABLED=0` build is not a constraint of this plan. Cross builds need a
@@ -815,7 +815,7 @@ lineage.
 | commit_oid | VARCHAR | key |
 | tree_oid | VARCHAR | |
 | parent_count | SMALLINT | |
-| author_name, author_email | VARCHAR | with `author_raw BLOB` (the whole ident line) when malformed or not UTF-8 |
+| author_name, author_email | VARCHAR | decoded to UTF-8 by the commit's `encoding` header, else as ISO-8859-1 (2026-11-27); `author_raw BLOB` keeps the whole ident line when it was decoded or is malformed |
 | author_ts, author_tz | BIGINT, SMALLINT | |
 | committer_name, committer_email, committer_raw | VARCHAR, VARCHAR, BLOB | as author |
 | committer_ts, committer_tz | BIGINT, SMALLINT | |
@@ -1278,7 +1278,8 @@ rolls to a new file at `lake.parquet.max_file_rows`. Nothing holds a whole table
 `storage compact [table]` rewrites a table's files into sorted files of about
 512 MB with `COPY (SELECT * FROM read_parquet([...]) ORDER BY <key>) TO ...`, then publishes a
 manifest that replaces the old file list. Phase 2 compacts when a table has more than 64
-files; the policy is tuned in Phase 4.
+files; the policy is tuned in Phase 4. Since 2026-11-28 every sync also compacts the
+tables of many small files itself (see "Sync compacts small files" below).
 
 ### Own manifest versus DuckLake
 
@@ -3359,5 +3360,495 @@ Proof:
   - a stream idle for 1.5 s fails with `context.DeadlineExceeded` and "within 1s".
 - `go test -race -count=1 -shuffle=on ./src/git/... ./src/parse/... ./src/crawl/... ./src/source/...`
   passes. golangci-lint on `src/git` reports 0 issues.
-- Deployed to the demo server at 490445f on 2026-11-26. The server parse was restarted there
-  (see the handoff for its result).
+- Deployed to the demo server at 490445f on 2026-11-26. The server parse was restarted there.
+
+## Author names and GitHub logins (built 2026-11-27)
+
+### Asked
+
+On 2026-11-27 the ahto-ui session reported that the authors list (ListAuthors) of the
+demo had blank names: 4 in torvalds/linux and 1 in php/php-src. It also showed a separate
+person for every email an author ever used, and a GitHub login only for noreply addresses
+(so the login of Niko Matsakis in rust-lang/rust was missing). The ask:
+
+1. Decode author lines that are not UTF-8 instead of dropping them, and backfill the lake.
+2. Support `.mailmap`, and give a name to an author line that has none.
+3. Resolve GitHub logins for authors whose email is not a noreply address, and mark the
+   authors GitHub links to no account.
+4. Bring the blank rows to 0 on all 5 demo repositories.
+
+### Found
+
+- The crawl kept an ident line that was not valid UTF-8 only as `author_raw` bytes, with
+  `author_name` and `author_email` NULL (`src/crawl/ingest.go`). Linux and php-src have
+  old commits in ISO-8859-1 with no `encoding` header.
+- Some commits really have a blank name: ` <dee@example.com>`, ` <>` (php-src's
+  `changelog@` commits, raw kernel imports). git shortlog shows these as blank too.
+- Nothing read `.mailmap`; people were grouped by the raw name and email.
+- GitHub's GraphQL API answers `object(oid:) { ... on Commit { author { user { login } } } }`
+  for up to 100 aliased commits in one query, and needs a token. The REST commit search
+  cannot do that in bulk. The login of an email is the same in every commit, so one sample
+  commit per distinct email is enough.
+
+### Decided
+
+- Decode with the commit's `encoding` header, else ISO-8859-1, which maps every byte to a
+  rune, so nothing is lost. `author_raw` stays, so the decoding can be redone.
+- `ahto storage repair` rewrites the commit and tag rows an older crawl kept raw. It is a
+  one-off backfill, not part of every crawl.
+- The `.mailmap` at the snapshot's head commit is applied when people are grouped, the way
+  git shortlog applies it; a later line overrides an earlier one.
+- A name that is still empty falls back, in order, to: the first `Signed-off-by` name; the
+  local part of the email for role or bot addresses only (`changelog@`, `noreply@`, then it
+  is a bot); "committed by <committer>"; "unknown author". `Owner.name_source` says which.
+  A name is never guessed from an ordinary email's local part.
+- Logins go in a new lake table, `author_logins` (repo_id, author_email, login,
+  commit_oid, resolved_at), not in `commits`: they are forge facts with a date, they change,
+  and a repository without a token must not differ in its base tables. login NULL means
+  GitHub was asked and links no account. Every email is asked once; a later crawl asks only
+  new emails.
+- Opt in by token only: the sync step and `ahto storage logins` run only when GH_TOKEN or
+  GITHUB_TOKEN is set. Without one nothing changes. It sends commit ids and the repository
+  name to GitHub, never an email, and keeps only the login.
+- The noreply login stays first; the GraphQL login fills in only when there is none.
+  `profileOf` (`src/source/profile.go`) is the one place every author the gateway sends
+  goes through: commits, trees, files, history, blame, owners, authors and search.
+- `Profile.unlinked` is set when GitHub was asked and links no account, so the UI can say
+  "This author's email is not linked to a GitHub account" instead of showing nothing.
+
+### Built
+
+- `src/git/encoding.go`, `src/crawl/ingest.go`: decoding by header or ISO-8859-1.
+- `src/query/repair.go`, `ahto storage repair` (`cli/storage.go`).
+- `src/git/mailmap.go` (ParseMailmap, Map, SignedOffBy); `src/query/people.go` (the name
+  fallbacks, role addresses, the mailmap read at the snapshot head) and `owners` in
+  `src/query/graph.go`.
+- `proto/ahto/source/v1/source.proto`: `Owner.name_source` (`NameSource` enum) and
+  `Profile.unlinked`.
+- `src/forge/graphql.go`: `Client.CommitLogins` (100 commits per query, `slices.Chunk`,
+  RATE_LIMITED is ErrRateLimited, a repository GitHub lacks is ErrNotFound, no token is
+  ErrNoToken, a non-GitHub name answers nothing) and `Client.HasToken`.
+- `src/lake/schema.go`: `author_logins`; `src/query/logins.go`: `ResolveLogins`
+  (the latest commit per trimmed lowercase email, noreply and already-asked emails left
+  out; answers kept when a later batch fails), `Repo.Logins` (read once per Repo) and
+  `Account`. `owners` and `SearchPeople` fold the account of every email of a person.
+- `ahto storage logins` and the step after Derive in `syncer.Refresh`, which logs a failure
+  and does not fail the crawl.
+
+### Proof
+
+- `TestIdentOfDecodesNonUTF8` (`src/crawl/encoding_test.go`), `TestRepairIdents`
+  (`src/query/repair_test.go`), `TestMailmap`, `TestSignedOffBy` (`src/git/mailmap_test.go`).
+- `TestListAuthorsBlankIdent`, `TestListAuthorsMailmapAndFallbacks`
+  (`src/source/workbench_test.go`).
+- `TestCommitLogins`, `TestCommitLoginsRateLimited` (`src/forge/graphql_test.go`): a fake
+  GraphQL server; a login, no account and an unknown commit told apart; 230 commits in 3
+  queries; no token; a missing repository; a rate limit keeps the first batch.
+- `TestListAuthorsGitHubLogins` (`src/source/logins_test.go`): a crawl, ResolveLogins
+  against a fake GraphQL server, then ListAuthors gives the login of a non-noreply author,
+  Unlinked for an author with no account, the noreply login unchanged, and a second run
+  asks nothing.
+- `TestProfileOf` covers the order of noreply login, account login, unlinked and bots.
+- `go test -race -count=1` of src/git, query, source, crawl, forge, syncer and cli passes;
+  `mise run ci` passes.
+
+### Not built, and limits
+
+- The author counts in SQL (`authorKey`) still group by the raw name and email; only the
+  people lists apply the mailmap. A person with two emails can still count twice in a
+  count-only query.
+- The UI's own `mergePeople` folds people by name a second time. ahto-ui owns it; with
+  the mailmap here it may no longer be needed.
+- GitLab and Gerrit logins: GitLab's noreply path works as before; nothing else.
+
+### Deployed
+
+- bc68a62 was deployed to the demo server on 2026-11-27. `ahto storage repair` rewrote 109
+  commits and 0 tags, and compacted `commits` from 64 files to 1 and `path_changes` from 65
+  to 4. The service holds the lake lock, so it was stopped for the repair, which took about
+  a minute, and then started again. The restart cleared the in-memory ListAuthors cache.
+- ListAuthors at HEAD, 2026-11-27, blank names: golang/go 0 of 3000, nodejs/node 0 of
+  4523 (516 named by the mailmap), php/php-src 0 of 1724 (1 named from a role address:
+  `changelog`), rust-lang/rust 0 of 8806 (540 by the mailmap), torvalds/linux 0 of 41132
+  (639 by the mailmap, 1 from Signed-off-by).
+- Logins are not resolved on the server: the service has no GH_TOKEN, so `author_logins`
+  is empty and the login of Niko Matsakis (rust-lang/rust, 4290 commits, named by the
+  mailmap) is still empty. Setting a token for the service and running
+  `ahto storage logins` is the owner's step.
+
+## Heavy MCP play fixes (2026-11-27)
+
+### Asked
+
+On 2026-11-27 a heavy play against the ahto MCP, a study of what an agent misses, came
+in with the request to fix all of it. That covers the eight issues, the
+follow-up list of what would make ahto decisive for an agent, and two retests of a running
+gateway the same day.
+
+### Found
+
+These come from the study, checked against the code on 2026-11-27:
+
+1. CODE search missed hits on large repositories without saying so. git grep ran out of
+   time, and the answer still looked complete.
+2. Several answers had no size cap: get_blame, list_authors, get_tree and get_file. One
+   blame of proc.go was 178,555 B, and its `next_skip` equal to `skip` looped forever.
+   get_file had two paging methods, and its 2,000-line limit was not enforced.
+3. Every source tool needed a full commit id. HEAD, a branch and an empty commit were
+   refused.
+4. The MCP schemas were thin: `required` was set on 8 tools, and the field descriptions and
+   enums were missing.
+5. The posture grade reason read as a contradiction.
+6. `go-tls-insecure-skip-verify` graded `websocket.AcceptOptions{InsecureSkipVerify: true}`
+   HIGH. That field turns off an Origin check, not TLS.
+7. Smaller issues:
+   - DATE columns came back as `"2026-11-26T00:00:00Z"`.
+   - `stats: null` appeared in list_repositories.
+   - get_file with a line range but no `content` answered no text and gave no reason.
+   - list_authors returned emails.
+8. tools/list was 62,401 B per session.
+
+The study's follow-up also asked for:
+
+- sync-and-wait in one call;
+- composite agent tools;
+- a token budget on every answer;
+- MCP resources for the schema and for files.
+
+Separately, a scheduled sync of golang/go re-ran derive, link and parse every 300 s even
+when the crawl found nothing new.
+
+### Decided
+
+- **One size limit for every tool, not one per tool.**
+  - `max_bytes` caps every MCP answer. A cut answer says `_truncated`, with the field, its
+    total, how many were returned and `next_skip`. `next_skip` is never equal to `skip`.
+  - get_file and get_blame page by lines instead: `start_line` and `next_start_line`. They
+    take no `skip`, so each tool has one paging method.
+  - This size limit is the token budget the study asked for.
+- **Commit is optional on purpose.** An empty commit, `HEAD`, `-` or a branch means that
+  ref's head. A branch answer is never cached as immutable.
+- **The brief tools/list is the default** (`protocol.mcp.brief`, true when unset).
+  `?tools=full` gives the full list, and `describe_tools` gives any one tool in full.
+- **No outputSchema.**
+  - Answers are one text JSON part that either fits or truncates.
+  - A schema per tool would add size to every tools/list.
+  - Sending structuredContent as well would put the same JSON in the answer twice.
+  - docs/gateway.md says this.
+- **TLS rule:** `InsecureSkipVerify` is graded only inside a `tls.Config` literal, as gosec
+  does. It is also graded in an elided literal in a file that imports `crypto/tls`.
+- **Unchanged syncs skip the Refresh step.** `syncer.Fresh` means the crawl found nothing
+  and the read models match the lake.
+- **Resources:** `ahto://schema` and `ahto://{repo}/{commit}/{+path}`. Both are listed only
+  when the policy lists the tool behind them (source_get_schema and source_get_file). A
+  file comes whole, up to get_file's own caps. `_meta` says `total_lines`, plus `truncated`
+  and `next_start_line` when the file was cut. A binary file says `binary` and `raw_url`.
+
+### Built
+
+- Search:
+  - `SearchRequest.timeout`, at most 10 s.
+  - `partial` names the repositories whose grep ran out of time, and the answer does not
+    claim a total it does not have.
+- The size limit:
+  - `src/protocol/mcpsize.go` (`fit`, `sizeOptions`) and `mcppage.go` (line pages for
+    get_file and get_blame).
+  - get_file has a `content` flag. Asking for a line range implies content.
+  - `fileText` keeps the 2,000-line and byte caps.
+- Refs on every source tool. A branch answer is never cached (Cache-Control and ETag).
+- Schemas: `src/protocol/transcode/schema.go` fills descriptions, enums and `required` from
+  the proto, using `google.api.field_behavior` (`proto/google/api/field_behavior.proto`,
+  Apache-2.0).
+- The brief list: `src/protocol/mcpbrief.go`, which includes `describe_tools`.
+- Security fixes:
+  - The grade reason is plain, for example "1 graded finding, none above low; 21 dangerous
+    calls listed, not graded".
+  - The TLS check is `literalType` in `src/secscan/code.go`.
+- Query output: DATE is written as `2026-11-26` and TIME as `15:04:05` (`civilColumns`).
+- list_repositories fills `stats` only when asked, with `stats: true`.
+- list_authors emails: they were checked hidden in public mode, and nothing new was needed.
+- Sync and wait: `SyncRequest.wait_seconds` (`waitJob` in `src/source/sync.go`). When the
+  job is done within the wait, the server refreshes before it answers.
+- Composite agent tools, as built-ins (`src/source/agenttools.go`):
+  - `explain_symbol`: definition, callers, callees, tests and doc in one answer;
+  - `impact`;
+  - `similar_code`, matched by body hash;
+  - `symbol_history`.
+- MCP resources: `src/protocol/resources.go`, added in `buildMCP` on both the brief and the
+  full server.
+- `syncer.Fresh` (`src/syncer/syncer.go`).
+
+### Proof
+
+- tools/list sizes:
+  - brief, now the default: 25,540 B;
+  - full: 62,401 B.
+- Cold timings on the demo lake:
+  - commits_of went from 2.7 s to 31 ms;
+  - the first get_file went from 2.7 to 4.2 s down to 0.36 to 0.65 s.
+- Tests:
+  - DATE and TIME output: `src/query/workbench_test.go`.
+  - `syncer.Fresh`: `TestJobs` in `src/syncer/syncer_test.go`. A sync with nothing new
+    runs neither derive nor parse.
+  - The agent tools: `TestAgentTools`. Each section of explain_symbol, impact,
+    similar_code and symbol_history is checked against a fixture module with a known
+    history.
+  - Sync and wait: `TestSyncRoutes` in `src/source/sync_test.go`. `wait_seconds` answers
+    the finished job, and the new commit can be read at once.
+  - Line pages: `TestMCPLinePages`. Every page fits max_bytes, and the pages read the whole
+    file and every blame hunk once.
+  - Resources: the end of `TestMCPLinePages`.
+    - It lists one resource and one template on the brief and the full server.
+    - It reads the schema, and a file at HEAD, `-` and a tag.
+    - It checks that a missing path and a missing repository give errors.
+- Without `-tags=duckdb_arrow`:
+  - the /arrow routes answer 501;
+  - the built-ins answer Unimplemented;
+  - the untagged tests expect that (`TestAgentTools`, `TestFindActivityMatchGit`,
+    `TestWorkbenchMatchGit`).
+- `mise run ci` passes. Every direct Go module was current on the proxy on 2026-11-27.
+
+### Not built
+
+- **A view of the working tree**, meaning answers about uncommitted files. Sync-and-wait
+  covers a committed checkout.
+- **outputSchema**, for the reasons under Decided.
+- The 9090 gateway in the study is another session's dev gateway on an older build. It was
+  not restarted, so a retest there shows the old answers until it is.
+
+## Clean shutdown (2026-11-27)
+
+### Asked
+
+The owner pasted the log of a Ctrl-C of `mise run dev:all` and said: "app shutdown is not
+great".
+
+### Found
+
+- **pnpm noise.** `scripts/dev-all.sh` started the UI with `pnpm dev`. When `stop()` sent
+  TERM, pnpm printed "ELIFECYCLE Command failed with signal SIGTERM".
+- **Warnings for normal endings.** Every open call logged a `WRN call code=canceled` line:
+  WatchSnapshots, WatchSyncJobs and four Resolve calls. A canceled call is how a closed tab
+  ends a watch, and how Ctrl-C ends all of them. `Stream.Close` (`src/protocol/invoke.go`)
+  and `serveBinary` (`src/protocol/binary.go`) each had their own copy of the level rule,
+  and both logged anything but OK as a warning.
+- **Misleading advice.** A scheduled sync was in its Refresh step when the gateway stopped.
+  The canceled ctx failed derive (DuckDB's "interrupt error: Interrupted!") and then parse
+  ("context canceled"). `syncer.Refresh` logged both as failures and told the reader to run
+  `ahto storage derive` and `ahto parse`. Nothing had failed.
+- The derive on a sync with status `unchanged` came from a gateway built before
+  `syncer.Fresh` existed (see Heavy MCP play fixes). The current code skips Refresh there.
+
+### Decided
+
+- A canceled call is logged at info, like an answered one. Any other code stays a warning.
+  The rule lives in one helper, `callEvent`, which both call log lines use.
+- When ctx has ended, a Refresh step logs one info line, "crawl: stopped while <step>; <what
+  catches up>", and the steps after it do not start. A failure with ctx still alive keeps
+  its warning and its advice.
+- dev-all runs vite itself instead of `pnpm dev`. `mise run ui:dev` keeps `pnpm dev`.
+
+### Built
+
+- `callEvent` in `src/protocol/invoke.go`, used by `Stream.Close` and `serveBinary`.
+- `stopped` inside `syncer.Refresh` (`src/syncer/syncer.go`), covering derive, logins and
+  parse.
+- `scripts/dev-all.sh` starts `ui/app/node_modules/.bin/vite` under `exec`, so the TERM from
+  `stop()` goes straight to vite.
+
+### Proof
+
+- `TestRefreshStopped` (`src/syncer/syncer_test.go`) runs Refresh with a canceled ctx on a
+  lake with one Go repository. It fails when the output has a warning or lacks the stopped
+  line. Before the change it failed with `crawl: parsing the Go files failed; run ahto parse`
+  at warn. After the change it passes, with the tag and without it.
+- `TestCallEventLevel` (`src/protocol/invoke_test.go`): OK and Canceled give info; NotFound,
+  Internal and DeadlineExceeded give warn.
+- `bash -n scripts/dev-all.sh` and `mise run ci` pass. Every direct Go module was current on
+  the proxy on 2026-11-27.
+
+## The rest of the retest 3 MCP list (2026-11-27)
+
+The third MCP retest of 2026-11-27 left three MCP items open. They are fixed here.
+
+- **get_file with lines but no `content` answered the entry alone** (no text, no reason).
+  - Decided: a range of lines asks for the text, so `start_line` or `end_line` above 0
+    implies `content`. The proto comment already describes the range, so nothing is
+    regenerated.
+  - Built: `GetFile` in `src/source/service.go`; a check in `TestTreeHistoryMatchGit`
+    (`src/source/source_test.go`) that lines 1 to 1 without `content` carry the text.
+  - Proof: `go test -run TestTreeHistoryMatchGit ./src/source` passes with and without
+    `-tags=duckdb_arrow`.
+- **list_authors answers emails.** Not a bug. On loopback the owner sees their own lake, so
+  emails are shown. In public mode `owners()`, `hidden()`, `email()` and `signature()` hide
+  them, and `TestPrivacy` (`src/source/privacy_test.go`) covers the authors and upkeep routes.
+- **No outputSchema on any tool.** Decided against under "Heavy MCP play fixes" (the "No outputSchema" item), so
+  it is not built.
+- **The same two items in the sixth play retest (2026-11-29)** got the same answer. Its
+  other items, the `fn_` tables in GetSchema among them, are in atlas/rfc/0007 ("Play retest
+  6 fixes").
+
+## Sync compacts small files (2026-11-28)
+
+### Asked
+
+The web app's code card sends point lookups such as
+`select ... from symbols where blob_oid = <oid>` (also on `symbol_refs` and `calls`) to
+POST /v1/source/query. The first one took 5.6 to 11 s, sometimes ending in a 504. The ask was
+a gateway or lake fix that keeps these lookups well under the timeout while syncs run, with
+no change in the UI. Two questions came with it: is a crawl running, and does a query that
+answered 504 keep running inside DuckDB.
+
+### Found
+
+- The gateway ran at 450 to 690% CPU with crawl_runs Parquet files open. No full crawl was
+  running. The per-repository scheduled syncs published an "unchanged" manifest about every
+  6 s, and each one added a crawl_runs file of one row.
+- The dev lake had 16,320 crawl_runs files of about 5.5 KB, 90 MB in all (manifest
+  m-00016757, 2026-11-28). On each new manifest the gateway reads them all again: `LastRuns`
+  reads the whole table in Go, and the new DuckDB engine binds crawl_runs for `head_tree`.
+  The point lookups waited behind that work.
+- Other tables grow the same way, more slowly. refs and snapshots had 226 files each,
+  ref_updates 176, repo_commits 172, and commits, changes, commit_parents, path_changes,
+  tree_files, trees, blobs and file_versions about 160 each. They all average under 1 MB a
+  file. The big tables (syntax_nodes, tree_entries, calls, symbols, comments, symbol_refs)
+  average 1 MB or more a file.
+- A 504 does not leave a query running. duckdb-go v2.20001.0 calls `duckdb_interrupt` when
+  the context of a query ends (`runWithCtxInterrupt` in its statement.go), and the engine's
+  `SQL`, `Each`, `Select` and `SelectEach` run under `QueryContext`. A query past its
+  deadline stops at DuckDB's next task boundary, so timed-out queries do not pile up.
+- Measured on an APFS clone of the dev lake (16,368 crawl_runs files by then): reading
+  crawl_runs (`select count(*) from crawl_runs`) took 6.33 s before the compaction and
+  0.17 s after. Compacting it took 6.4 s, once: 16,368 files became 1, and 90 MB became
+  0.47 MB.
+
+### Decided
+
+- After each crawl, `syncer.Run` (the syncs of `ahto serve`) and `ahto crawl` compact every table with more than
+  `query.CompactMinFiles` (64) files that average under 1 MB a file. It does this before the
+  "nothing new" check, so an unchanged sync compacts too. Such a table is cheap to rewrite.
+  A table of big files is left to `ahto storage compact`, because rewriting gigabytes is not
+  something a sync should do on its own.
+- The compaction runs inside the job that already holds the lake's write slot, since the
+  syncer runs one job at a time. It reuses `query.Compact`, which checks the row counts and
+  publishes one manifest that replaces the files. The old files stay until recovery
+  removes them, so a reader that is open keeps working.
+- A failed compaction is only logged: the rows are unchanged and the next sync tries again.
+  When the context was canceled, the line is at debug level, not warn.
+- `LastRuns` stays correct after a compaction because it picks the run with the highest
+  `manifest_seq`, which is a column, not a file order.
+- The UI is unchanged. The card's lookups were never the slow part.
+
+### Built
+
+- `CompactSmall` and `smallFile` in `src/syncer/syncer.go`, called from `Run` and from
+  `ahto crawl` (`cli/crawl.go`). Each table it
+  compacts logs one line, `crawl: compacted the small files`, with the file counts before
+  and after.
+- `TestSyncCompactsSmallFiles` in `src/syncer/compact_test.go`.
+- docs/lake.md says that syncs compact the small tables themselves.
+
+### Proof
+
+- `TestSyncCompactsSmallFiles` runs 65 unchanged syncs of a test repository. It checks that
+  crawl_runs ends with at most 2 files, has all 66 rows, and that `LastRuns` returns the last
+  sync's run. With the call removed, it fails: "crawl_runs has 66 files after 65 syncs".
+- `go test -tags=duckdb_arrow` passes on src/syncer, src/query, src/source and cli.
+  `golangci-lint run --build-tags duckdb_arrow ./src/syncer/...` reports no issues.
+- The UI session's retest, 2026-11-28 at about 16:40Z: a build of this change ran on a spare
+  port over an APFS clone of the dev lake. Its first sync compacted crawl_runs from 16,417
+  files to 1 in 9.5 s, and file_versions, tree_files and path_changes (about 160 files each)
+  to 1 each. The code card's lookup on symbols by blob_oid took 0.11 s first, then 0.03,
+  0.07 and 0.08 s after 15, 30 and 60 s idle. On the unfixed gateway the same lookup took
+  5.9 to 6.9 s, and once answered 504 at 12.9 s.
+
+### Not built
+
+- Compacting the big tables on a schedule. `ahto storage compact` stays the way to do that.
+- A manifest that does not reopen the engine when only crawl_runs changed. With one
+  crawl_runs file the reopen is cheap, so it is not needed now.
+
+## Parse in less memory (2026-11-29)
+
+### Asked
+
+- ahto-ui, 2026-11-29: the demo's parse_status holds Go rows only, so the C, JavaScript,
+  PHP and Rust repositories show no symbols and no calls. Parse the demo lake again and
+  report the counts; no workaround in the UI.
+- The owner, the same day: the parse must be as light as possible, on a Mac and for every
+  user. Bring a cache, on disk or otherwise, only if there is no other way.
+
+### Found
+
+- The binary has the tree-sitter languages (`scripts/build.sh` builds with `CGO_ENABLED=1`).
+  The full parse of 2026-11-26 was killed for memory at about 8.6 GB before it published,
+  so only earlier Go rows were in the lake (atlas/studies/0007, 2026-11-26).
+- `Supersede`, which drops the old rows of the blobs a run parses again, rewrote each whole
+  parsing table with `ORDER BY key, filename, file_row_number`. On a large lake the sort of
+  symbol_refs filled DuckDB's memory limit and then its spill on disk.
+- Each worker had its own writer for each of the 7 parsing tables. A parquet writer keeps a
+  page buffer and a dictionary per column, which came to about 300 MB at 14 workers on this
+  repository's lake.
+- A worker held the source, the copied syntax tree, the `Node` list and the rows of one file
+  at a time, some 50 times the file's size. With 14 workers on C files of up to 4 MiB that is
+  several GB. `copyTree` allocated each node on its own and grew each list of children by
+  append: a 3 MB C file has about two million nodes, and its copy held some 200 MB.
+
+### Decided
+
+- Fix the size of each step, not add a cache or a memory setting. Every fix keeps the rows
+  and their order exactly as before, so the views and the tests do not change.
+- `Supersede` works one file at a time: a file with none of the parsed-again blobs stays, a
+  file with only them is dropped, and a file with some is written again without them, in its
+  own row order. Nothing sorts or reads a whole table at once.
+- One writer per table for the run, shared by the workers under a lock held only to hand
+  over one blob's rows (`WriteGroup`), so a blob's rows stay together and in order.
+- A budget of source bytes in flight, equal to `lake.parse.max_bytes` (4 MiB by default): a
+  file takes its size from the budget before it is read and gives it back once its rows are
+  written. Small files keep every worker busy; a large file is parsed nearly alone. A file
+  larger than the budget weighs the whole budget, so it runs alone and cannot deadlock.
+- `copyTree` cuts nodes and child lists from slabs of 4,096, each child list at its exact
+  length, so a tree is a few large allocations.
+- Not done: a disk cache, `GOMEMLIMIT`, or streaming the rows of one file. The numbers below
+  did not need them.
+
+### Built
+
+- `Supersede` and `lostRows` in `src/query/parse.go`; `stage`, split out of `export`, in
+  `src/query/storage.go`; `ManifestChange.Drop` in `src/lake/run.go`, which drops the files
+  `Supersede` names when the run publishes.
+- In `src/parse/run.go`: `tables` and `locked`, the shared writers; `budget`, on
+  `golang.org/x/sync/semaphore` (v0.25.0, the newest on the Go proxy on 2026-11-29), taken
+  in `feed` and released by the worker after it writes, or when the run stops.
+- The slabs in `copyTree`, `src/parse/treesitter.go`.
+- `ahto parse` shows its progress on stderr, the same line a crawl's parse stage shows
+  (`cli/parse.go`).
+
+### Proof
+
+`ahto parse --rebuild` on this repository's lake (2,127 files, 39.6 MB of source),
+measured with `time -l` and `GODEBUG=gctrace=1`:
+
+| Build | Time | CPU | Maximum resident | Peak footprint | Live heap |
+|---|---|---|---|---|---|
+| Before | 7.1 s | 37 s | 1.44 to 1.49 GB | 1.12 to 1.21 GB | 456 MB |
+| Shared writers | 3.3 s | 9.3 s | 1.14 GB | 800 MB | 322 MB |
+| Shared writers, budget and slabs | 2.9 to 4.2 s | 8.1 to 8.3 s | 0.67 to 0.70 GB | 445 to 468 MB | 89 to 96 MB |
+
+- At the peak of the last build, the heap profile shows 170 MB in use: the copied tree
+  63 MB, the `Node` list 42 MB and the parquet writers about 35 MB.
+- On a copy of an 11 GB development lake: `ahto parse --rebuild` got through 248,659 of 276,433 files in 4 min 23 s, and free disk stayed near 21 GiB. I stopped it there on 2026-11-29 to give the Mac its disk back, so the run has no final memory figure and no supersede timing yet.
+- `TestReparse` (`src/parse/run_test.go`) checks that a rebuild leaves the syntax nodes of
+  the blobs it keeps unchanged. `TestBudget` (`src/parse/budget_test.go`) checks that small
+  files share the budget, that a file larger than it waits until the others finish, that a
+  cancelled wait returns, and that the whole budget is free again at the end.
+- `go test -tags=duckdb_arrow -count=1` passes on src/parse, src/query, src/lake,
+  src/syncer and cli; with `-race` on TestBudget, TestReparse, TestRun and the tree-sitter
+  tests. `golangci-lint` reports no issues.
+
+### Not built
+
+- A row stream per file, for single files far larger than 4 MiB. `lake.parse.max_bytes`
+  skips them today.
+- The parse of the demo lake itself. The owner deploys and runs it; its counts go in
+  atlas/studies/0007.

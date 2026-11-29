@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
-	"github.com/0x19/ahto/src/adapters/duckdb"
-	"github.com/0x19/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 // The parsing tables (atlas/rfc/0004, Built (Phase 3 for Go)) join the maintenance maps
@@ -58,11 +59,14 @@ FROM (
 }
 
 // Supersede drops from the parsing tables every row the lake holds for the blobs oids,
-// which run r parsed again (a parse.Version bump or ahto parse --rebuild): each table that
-// loses rows is staged anew in r without them, and r's files must replace the table's
-// files (the tables it returns go to ManifestChange.Replace). Published with r's new rows,
-// each blob keeps only its latest parse, so no view counts a blob twice.
-func Supersede(ctx context.Context, l *lake.Lake, r *lake.Run, oids []string) (replace []string, err error) {
+// which run r parsed again (a parse.Version bump or ahto parse --rebuild). It works one
+// file at a time: a file that holds none of them stays, a file that holds only them goes,
+// and a file that holds some is staged anew in r without them, its rows in their order.
+// The files it returns, by table, go to ManifestChange.Drop. Published with r's new rows,
+// each blob keeps only its latest parse, so no view counts a blob twice. No step sorts or
+// reads a whole table: a sort of every symbol_refs row filled DuckDB's memory and its
+// spill on a large lake (2026-11-29).
+func Supersede(ctx context.Context, l *lake.Lake, r *lake.Run, oids []string) (drop map[string][]string, err error) {
 	if len(oids) == 0 {
 		return nil, nil
 	}
@@ -90,30 +94,63 @@ func Supersede(ctx context.Context, l *lake.Lake, r *lake.Run, oids []string) (r
 		}
 	}
 	const keep = "t.blob_oid NOT IN (SELECT oid FROM superseded)"
+	drop = map[string][]string{}
 	for _, t := range lake.ParseTables {
-		if len(mt.m.Files(t)) == 0 {
+		files := mt.m.Files(t)
+		if len(files) == 0 {
 			continue
 		}
-		var lose int64
-		q := fmt.Sprintf("SELECT count(*) FROM %s AS t WHERE NOT (%s)", duckdb.QuoteName(t), keep)
-		if err := mt.e.db.QueryRowContext(ctx, q).Scan(&lose); err != nil {
+		lose, err := mt.lostRows(ctx, files, keep)
+		if err != nil {
 			return nil, fmt.Errorf("query: supersede: %s: %w", t, err)
 		}
-		if lose == 0 {
-			continue
-		}
-		replace = append(replace, t)
-		want := mt.m.Rows(t) - lose
-		if want == 0 {
-			continue // every old row goes: r's files alone are the table
-		}
-		n, err := mt.rewrite(ctx, t, keep, CompactFileBytes)
-		if err != nil {
-			return nil, err
-		}
-		if n != want {
-			return nil, fmt.Errorf("query: supersede: %s kept %d rows, not %d", t, n, want)
+		for i, f := range mt.m.Tables[t] {
+			n := lose[f.Path]
+			if n == 0 {
+				continue
+			}
+			drop[t] = append(drop[t], f.Path)
+			want := f.Rows - n
+			if want == 0 {
+				continue // every row of the file goes
+			}
+			q := fmt.Sprintf("SELECT * FROM %s AS t WHERE %s", readParquet(mt.e.dir, []string{f.Path}, false), keep)
+			got, _, err := mt.stage(ctx, t, fmt.Sprintf("supersede-%s-%d", t, i), q, CompactFileBytes)
+			if err != nil {
+				return nil, err
+			}
+			if got != want {
+				return nil, fmt.Errorf("query: supersede: %s kept %d rows of %s, not %d", t, got, f.Path, want)
+			}
 		}
 	}
-	return replace, nil
+	return drop, nil
+}
+
+// lostRows counts, by file, the rows of files that keep does not hold.
+func (mt *maintenance) lostRows(ctx context.Context, files []string, keep string) (map[string]int64, error) {
+	rel := make(map[string]string, len(files))
+	for _, f := range files {
+		rel[filepath.Join(mt.e.dir, filepath.FromSlash(f))] = f
+	}
+	rows, err := mt.e.db.QueryContext(ctx, fmt.Sprintf("SELECT filename, count(*) FROM %s AS t WHERE NOT (%s) GROUP BY filename",
+		readParquet(mt.e.dir, files, true), keep))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]int64{}
+	for rows.Next() {
+		var name string
+		var n int64
+		if err := rows.Scan(&name, &n); err != nil {
+			return nil, err
+		}
+		f, ok := rel[name]
+		if !ok {
+			return nil, fmt.Errorf("a row from %s, not a file of the table", name)
+		}
+		out[f] = n
+	}
+	return out, rows.Err()
 }

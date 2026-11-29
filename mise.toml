@@ -1,7 +1,10 @@
 # mise: the tools this repository needs, at exact versions, and the tasks to build,
 # check and release it. https://mise.jdx.dev
 #
-#   mise install     install the tools below (versions and checksums come from mise.lock)
+#   mise install     install the tools below (versions and checksums come from mise.lock),
+#                    then build dist/ahto and install it as ~/.local/bin/ahto (the
+#                    postinstall hook; AHTO_BIN_DIR picks another directory; skipped
+#                    when CI is set)
 #   mise tasks       list the tasks
 #   mise run check   everything a change must pass before it is merged
 #
@@ -11,6 +14,12 @@ min_version = "2026.9.0"
 
 [settings]
 lockfile = true
+
+# `mise install` is all a fresh clone needs: after the tools it builds dist/ahto, the one
+# binary, and installs it as ~/.local/bin/ahto (scripts/install.sh, atlas/adr/0008).
+# CI and the CI image set CI and build through their checks.
+[hooks]
+postinstall = "[ -n \"${CI:-}\" ] || scripts/install.sh"
 
 [tools]
 go = "1.27.4"
@@ -34,32 +43,36 @@ GOTOOLCHAIN = "local"
 GOFLAGS = "-mod=readonly -tags=duckdb_arrow"
 
 # ---- build and run ----
-# go run (these tasks) and go test link without DWARF, which halves the engine relink on an
+# go run (these tasks) and go test link without DWARF, which halves the relink on an
 # edit (6.7 s to 3.1 s, atlas/studies/0019 backlog 0009). A plain go build needs -ldflags=-w.
 
 [tasks.build]
-description = "Build dist/ahto and dist/ahto-engine for this machine (cgo, reproducible for a given C toolchain, version stamped)"
+description = "Build dist/ahto for this machine, one binary (cgo, reproducible for a given C toolchain, version stamped)"
 run = "scripts/build.sh"
+
+[tasks."install:global"]
+description = "Build dist/ahto and install it as ~/.local/bin/ahto (AHTO_BIN_DIR picks another directory); mise install does this too"
+run = "scripts/install.sh"
 
 [tasks.run]
 description = "Run ahto from source: mise run run -- --env staging config"
-run = "go run ./entrypoint/engine"
+run = "go run ./entrypoint"
 
 [tasks.dev]
 description = "Start the gateway on 127.0.0.1:8080 with debug logs (MCP at /mcp). Extra flags after --, e.g. mise run dev -- --listen 127.0.0.1:9090"
-run = "go run ./entrypoint/engine --env development --log-level debug serve"
+run = "go run ./entrypoint --env development --log-level debug serve"
 
 [tasks.serve]
 description = "Start the gateway with the settings as they are (AHTO_* variables and config files apply)"
-run = "go run ./entrypoint/engine serve"
+run = "go run ./entrypoint serve"
 
 [tasks."mcp:tools"]
 description = "Print the MCP tools the gateway would list, as JSON"
-run = "go run ./entrypoint/engine --log-level error mcp-tools"
+run = "go run ./entrypoint --log-level error mcp-tools"
 
 [tasks."mcp:add"]
-description = "Register the running gateway in Claude Code as the MCP server \"ahto\""
-run = "claude mcp add --transport http ahto http://127.0.0.1:8080/mcp"
+description = "Register the gateway in Claude Code as \"ahto\" for every folder (this repository already has it in .mcp.json)"
+run = "claude mcp add --scope user --transport http ahto http://127.0.0.1:8080/mcp"
 
 [tasks.release]
 description = "Build dist/ for linux and darwin on amd64 and arm64, with SHA-256 checksums (cgo: a target that is not this machine needs CC)"
@@ -149,18 +162,28 @@ if [ "$before" != "$(sum)" ]; then echo "src/pb was stale; it is regenerated now
 # ---- tests ----
 
 [tasks.test]
-description = "All tests, race detector, random order. One test: mise run test -- -run TestName"
+description = "All tests with the race detector. Results are cached by Go, so a package whose code and test files did not change is not run again (`ahto check mtime` keeps that true on a fresh clone). One test: mise run test -- -run TestName"
+run = "go test -race ./..."
+
+[tasks."test:fresh"]
+description = "All tests, race detector, random order, nothing taken from the test cache"
 run = "go test -race -count=1 -shuffle=on ./..."
 
 [tasks."test:plain"]
 description = "The tests whose answers depend on the duckdb_arrow tag, without it: Arrow is ErrArrowNotBuilt and /arrow answers 501"
-run = "go test -race -count=1 -shuffle=on -tags= ./src/adapters/... ./src/source/..."
+# src/source runs only its tests that read duckdb.ArrowBuilt or call checkArrow and
+# checkArrowEncodings; the rest of it gives the same answer with or without the tag and
+# already runs under `test`. A new src/source test that depends on the tag goes in this list.
+run = [
+  "go test -race -tags= ./src/adapters/...",
+  "go test -race -tags= -run '^(TestAgentTools|TestFindActivityMatchGit|TestFunctionSQL|TestFunctionResolve|TestStreamTimeLapse|TestWorkbenchMatchGit)$' ./src/source/...",
+]
 
 [tasks."test:noir"]
 description = "src/parse with the noir tag: vet, then the tests, Noir included (ADR 0006)"
 run = [
   "go vet -tags=duckdb_arrow,noir ./src/parse/...",
-  "go test -race -count=1 -shuffle=on -tags=duckdb_arrow,noir ./src/parse/...",
+  "go test -race -tags=duckdb_arrow,noir ./src/parse/...",
 ]
 
 [tasks."test:cover"]
@@ -203,6 +226,10 @@ run = "go test -run '^$' -bench . -benchmem ./..."
 description = "Known vulnerabilities in the code paths ahto calls (govulncheck)"
 run = "govulncheck ./..."
 
+[tasks."docs:public"]
+description = "README.md and docs/ name the private repository only inside private blocks (the UI's docs build refuses them; CI has no node)"
+run = "scripts/docs-public.sh"
+
 [tasks.secrets]
 description = "Scan the git history and the working tree for secrets (gitleaks)"
 run = ["gitleaks git --redact --no-banner .", "gitleaks dir --redact --no-banner ."]
@@ -233,6 +260,12 @@ description = "The UI's typecheck and tests"
 dir = "ui/app"
 run = ["pnpm typecheck", "pnpm test"]
 
+[tasks."ui:ci"]
+description = "The UI as CI checks it: the locked packages, the typecheck and build, the tests"
+dir = "ui/app"
+depends = ["ui:setup"]
+run = ["pnpm build", "pnpm test"]
+
 [tasks."ui:proto"]
 description = "Generate the UI's TypeScript from proto/ahto/source with protobuf-es into ui/app/src/gen (ui/app/buf.gen.yaml)"
 dir = "ui/app"
@@ -242,9 +275,13 @@ run = "buf generate"
 
 [tasks.check]
 description = "Everything a change must pass: format, tidy, vet, lint, tests, vulnerabilities, secrets"
-depends = ["fmt:check", "tidy:check", "mod:verify", "proto:lint", "proto:check", "vet", "vet:plain", "lint", "lint:plain", "lint:noir", "test", "test:plain", "test:noir", "vuln", "secrets"]
+depends = ["fmt:check", "tidy:check", "mod:verify", "proto:lint", "proto:check", "vet", "vet:plain", "lint", "lint:plain", "lint:noir", "test", "test:plain", "test:noir", "vuln", "docs:public", "ui:ci", "secrets"]
 
 [tasks.ci]
 description = "What a CI job runs: the check gate, then the build"
 depends = ["check"]
 run = "scripts/build.sh"
+
+[tasks."check:cached"]
+description = "The check gate through `ahto check` (ci/checks.json): a check whose inputs did not change since its last pass is skipped"
+run = "go run ./entrypoint/check run"

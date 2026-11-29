@@ -9,8 +9,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/0x19/ahto/src/git"
-	"github.com/0x19/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 // binaryProbe is how many leading bytes of a blob are searched for a NUL, as Git does.
@@ -372,7 +372,9 @@ func (c *crawler) writeRepoCommits(commits []git.OID, shallow map[git.OID]bool) 
 }
 
 // ident is the columns of an author, committer or tagger: the parts when the line has
-// the usual shape and valid UTF-8, the raw line otherwise.
+// the usual shape, with the name and email decoded to UTF-8 by the object's encoding
+// header (git.Decode); the raw line too whenever it was decoded or has no usual shape,
+// so the lake keeps the original bytes.
 type ident struct {
 	name, email *string
 	raw         []byte
@@ -380,11 +382,16 @@ type ident struct {
 	tz          *int16
 }
 
-func identOf(id git.Ident) ident {
-	if id.OK && utf8.ValidString(id.Name) && utf8.ValidString(id.Email) {
-		return ident{name: lake.Ptr(id.Name), email: lake.Ptr(id.Email), ts: lake.Ptr(id.TS), tz: lake.Ptr(id.TZ)}
+func identOf(id git.Ident, charset string) ident {
+	d, decoded := id.Decoded(charset)
+	if !d.OK {
+		return ident{raw: bytes.Clone(id.Raw)}
 	}
-	return ident{raw: bytes.Clone(id.Raw)}
+	out := ident{name: lake.Ptr(d.Name), email: lake.Ptr(d.Email), ts: lake.Ptr(d.TS), tz: lake.Ptr(d.TZ)}
+	if decoded {
+		out.raw = bytes.Clone(id.Raw)
+	}
+	return out
 }
 
 func signature(kind string) string {
@@ -400,7 +407,7 @@ func (c *crawler) writeCommit(i git.ObjectInfo, b []byte) ([]git.OID, error) {
 	if err != nil {
 		return nil, fmt.Errorf("crawl: commit %s: %w", i.OID, err)
 	}
-	a, m := identOf(p.Author), identOf(p.Committer)
+	a, m := identOf(p.Author, p.Encoding), identOf(p.Committer, p.Encoding)
 	row := lake.CommitRow{
 		CommitOID: string(i.OID), TreeOID: string(p.Tree), ParentCount: lake.Int16(len(p.Parents)),
 		AuthorName: a.name, AuthorEmail: a.email, AuthorRaw: a.raw, AuthorTS: a.ts, AuthorTZ: a.tz,
@@ -429,7 +436,7 @@ func (c *crawler) writeTag(i git.ObjectInfo, b []byte) error {
 	row.Name, row.NameRaw = lake.Text(p.Name)
 	row.Message, row.MessageRaw = lake.Text(p.Message)
 	if p.Tagger != nil {
-		t := identOf(*p.Tagger)
+		t := identOf(*p.Tagger, "") // a tag object has no encoding header
 		row.TaggerName, row.TaggerEmail, row.TaggerRaw, row.TaggerTS, row.TaggerTZ = t.name, t.email, t.raw, t.ts, t.tz
 	}
 	_, err = c.w.tags.Write(row)

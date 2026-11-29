@@ -11,7 +11,7 @@ import (
 
 	"github.com/hashicorp/raft"
 
-	"github.com/0x19/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/p2p"
 )
 
 func openRoot(t testing.TB, dir string) *os.Root {

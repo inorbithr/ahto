@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0x19/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/p2p"
 )
 
 // A network founded two days ago and down since: its first certificate lapsed a day ago.

@@ -22,11 +22,11 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/0x19/ahto/src/adapters/duckdb"
-	"github.com/0x19/ahto/src/git/gittest"
-	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
-	"github.com/0x19/ahto/src/protocol"
-	"github.com/0x19/ahto/src/query"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/git/gittest"
+	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // sse reads a server-sent event stream: the data of each message event decoded by
@@ -338,7 +338,8 @@ func TestStreamTimeLapse(t *testing.T) {
 		var out [][]string
 		for k, b := range slices.Sorted(maps.Keys(frames)) {
 			fr := frames[b]
-			lines := []string{acts[k] + " " + fr.newest}
+			// A frame carries the start, commits and authors of the bucket, not its commits.
+			lines := []string{strings.Join(strings.Fields(acts[k])[:3], " ") + " " + fr.newest}
 			for _, q := range slices.Sorted(maps.Keys(fr.first)) {
 				st := fr.last[q]
 				switch {
@@ -462,12 +463,12 @@ func TestStreamTimeLapse(t *testing.T) {
 					}
 				}
 			}
-			for _, q := range []url.Values{
-				{"commit": {head}, "bucket": {"day"}, "from_commit": {from}, "since": {since}},
-				{"commit": {head}, "bucket": {"day"}, "from_commit": {"zz"}},
+			for q, code := range map[string]int{
+				url.Values{"commit": {head}, "bucket": {"day"}, "from_commit": {from}, "since": {since}}.Encode(): http.StatusBadRequest,
+				url.Values{"commit": {head}, "bucket": {"day"}, "from_commit": {"zz"}}.Encode():                   http.StatusNotFound,
 			} {
-				if resp, body := f.get(t, "/v1/source/timelapse/stream?"+q.Encode()); resp.StatusCode != http.StatusBadRequest {
-					t.Errorf("%v: %d %s, want 400", q, resp.StatusCode, body)
+				if resp, body := f.get(t, "/v1/source/timelapse/stream?"+q); resp.StatusCode != code {
+					t.Errorf("%s: %d %s, want %d", q, resp.StatusCode, body, code)
 				}
 			}
 			// The last day: scratch.txt came and went; the guide was deleted and came back.

@@ -9,8 +9,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	basev1 "github.com/0x19/ahto/src/pb/ahto/base/v1"
-	"github.com/0x19/ahto/src/protocol/transcode"
+	basev1 "github.com/inorbithr/ahto/src/pb/ahto/base/v1"
+	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
 // MaxBodyBytes is the largest request body the REST surface reads.
@@ -29,6 +29,7 @@ const MaxLocalMsgBytes = 80 << 20
 // and every surface that is on, at its path (see Surfaces). By default:
 //
 //	/mcp           MCP over streamable HTTP
+//	/sse           MCP over HTTP with server-sent events (the 2024-11-05 transport)
 //	/rpc           JSON-RPC 2.0
 //	/openapi.json  the OpenAPI document of the REST routes
 //	/ws            calls and streams as JSON frames over one WebSocket
@@ -37,7 +38,8 @@ const MaxLocalMsgBytes = 80 << 20
 //	/...           the google.api.http routes of the backends
 //
 // A gRPC call (HTTP/2, content type application/grpc) to any path is passed to the
-// backend that has the method, unless the "grpc" surface is off.
+// backend that has the method, unless the "grpc" surface is off. With Options.UI the web
+// app answers the other GET paths and all of the above is also below /api (ui.go).
 func (g *Gateway) Router() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -45,16 +47,17 @@ func (g *Gateway) Router() http.Handler {
 	})
 	mux.HandleFunc("GET /readyz", g.ready)
 	g.mount(mux)
-	if !g.enabled(SurfaceGRPC) {
-		return g.guard(mux)
+	var h http.Handler = mux
+	if g.enabled(SurfaceGRPC) {
+		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if isGRPC(r) {
+				g.passthru.ServeHTTP(w, r)
+				return
+			}
+			mux.ServeHTTP(w, r)
+		})
 	}
-	return g.guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if isGRPC(r) {
-			g.passthru.ServeHTTP(w, r)
-			return
-		}
-		mux.ServeHTTP(w, r)
-	}))
+	return g.guard(g.withUI(mux, h))
 }
 
 // guard refuses requests that did not start on this machine, unless allow_remote is
@@ -104,10 +107,18 @@ func (g *Gateway) RESTHandler() http.Handler { return g.restHandler() }
 // Write sends the problem as the gateway's surfaces do: JSON with its status.
 func (p Problem) Write(w http.ResponseWriter) { writeProblem(w, p) }
 
-// rest serves the route that matches the path and the verb.
+// rest serves the route that matches the path and the verb. When several match, the one
+// with the most literal segments wins (/v1/tasks/tree before /v1/tasks/{id}); a tie goes
+// to the first in the table.
 func (g *Gateway) rest(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.EscapedPath()
 	found := false
+	var (
+		best     *transcode.Rpc
+		bestB    transcode.Binding
+		bestVars map[string]string
+		bestLit  = -1
+	)
 	for _, rpc := range g.table.Load().rpcs {
 		for _, b := range rpc.Bindings {
 			vars, ok := b.Template.Match(path)
@@ -115,11 +126,14 @@ func (g *Gateway) rest(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			found = true
-			if b.Verb == r.Method {
-				g.serve(w, r, rpc, b, vars)
-				return
+			if b.Verb == r.Method && b.Template.Literals() > bestLit {
+				best, bestB, bestVars, bestLit = rpc, b, vars, b.Template.Literals()
 			}
 		}
+	}
+	if best != nil {
+		g.serve(w, r, best, bestB, bestVars)
+		return
 	}
 	if found {
 		writeProblem(w, Problem{Status: http.StatusMethodNotAllowed, Code: "method_not_allowed", Message: "the route does not take " + r.Method})

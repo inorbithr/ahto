@@ -66,7 +66,7 @@ The functions `known_exploited_fixes` and `security_fix_commits` join them with 
 the commits that fix a KEV CVE, and the commits whose message says they fix a flaw
 (`ahto function call security_fix_commits`). The security service of the gateway serves the
 same answers to the web app and to agents. The design is in
-[RFC 0009](../atlas/rfc/0009-security-service-and-function-catalogue.md).
+[the security service design document](../atlas/rfc/0009-security-service-and-function-catalogue.md).
 
 ## How ahto keeps itself safe
 

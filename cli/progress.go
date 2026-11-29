@@ -12,8 +12,8 @@ import (
 	"github.com/rs/zerolog/log"
 	"golang.org/x/term"
 
-	"github.com/0x19/ahto/src/crawl"
-	"github.com/0x19/ahto/src/logger"
+	"github.com/inorbithr/ahto/src/crawl"
+	"github.com/inorbithr/ahto/src/logger"
 )
 
 // statusWriter is the CLI's stderr. It can hold one status line at the bottom of a

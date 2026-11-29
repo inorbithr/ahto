@@ -9,7 +9,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
-	"github.com/0x19/ahto/src/adapters/arrow"
+	"github.com/inorbithr/ahto/src/adapters/arrow"
 )
 
 // records makes a reader of two batches: ids 1 to 3 and 4 to 5, with names.

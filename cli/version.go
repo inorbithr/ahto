@@ -8,9 +8,9 @@ import (
 
 	ucli "github.com/urfave/cli/v3"
 
-	"github.com/0x19/ahto/src/config"
-	"github.com/0x19/ahto/src/git"
-	"github.com/0x19/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 // component is one line of `ahto version`.
@@ -23,9 +23,10 @@ type component struct {
 // lake schema version and how the binary was built.
 func VersionCommand() *ucli.Command {
 	return &ucli.Command{
-		Name:  "version",
-		Usage: "print the versions of ahto, Go, Git, DuckDB and the lake schema",
-		Flags: []ucli.Flag{outputFlag()},
+		Name:     "version",
+		Usage:    "print the versions of ahto, Go, Git, DuckDB and the lake schema",
+		Category: "Setup",
+		Flags:    []ucli.Flag{outputFlag()},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
 			cs := versions(ctx, cmd.Root().Version, cfg.Lake.Git)

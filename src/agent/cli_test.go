@@ -1,0 +1,341 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func feed(p parser, lines ...string) []Event {
+	var out []Event
+	for _, l := range lines {
+		out = append(out, p.line([]byte(l))...)
+	}
+	return out
+}
+
+func kinds(evs []Event) string {
+	var k []string
+	for _, e := range evs {
+		k = append(k, e.Kind)
+	}
+	return strings.Join(k, ",")
+}
+
+func TestClaudeParser(t *testing.T) {
+	p := &claudeParser{names: map[string]string{}}
+	evs := feed(p,
+		`{"type":"system","subtype":"init","model":"m"}`,
+		`{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"hm"},{"type":"text","text":"Looking."},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"a.go"},{"type":"text","text":"b.go"}]}]}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"denied","is_error":true}]}}`,
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"  "}]}}`,
+		`{"type":"result","subtype":"success","result":"Two files.","is_error":false,"num_turns":2,"total_cost_usd":0.01,"usage":{"input_tokens":10,"cache_creation_input_tokens":5,"cache_read_input_tokens":7,"output_tokens":3}}`,
+	)
+	if got, want := kinds(evs), "text,tool_call,tool_result,tool_result,usage"; got != want {
+		t.Fatalf("kinds %s, want %s", got, want)
+	}
+	if c := evs[1].Tool; c.Name != "Bash" || string(c.Input) != `{"command":"ls"}` {
+		t.Errorf("tool call %+v", c)
+	}
+	if r := evs[2].Tool; r.Name != "Bash" || r.Output != "a.go\nb.go" || r.IsError {
+		t.Errorf("tool result %+v", r)
+	}
+	if r := evs[3].Tool; r.Output != "denied" || !r.IsError {
+		t.Errorf("error result %+v", r)
+	}
+	if u := evs[4].Usage; *u != (Usage{InputTokens: 15, OutputTokens: 3, CachedTokens: 7, CostUSD: 0.01, Turns: 2}) {
+		t.Errorf("usage %+v", u)
+	}
+	if text, err := p.result(); text != "Two files." || err != nil {
+		t.Errorf("result %q %v", text, err)
+	}
+
+	p = &claudeParser{names: map[string]string{}}
+	feed(p, `{"type":"result","subtype":"error_max_turns","is_error":true,"result":"Reached max turns"}`)
+	if _, err := p.result(); err == nil || !strings.Contains(err.Error(), "Reached max turns") {
+		t.Errorf("is_error result: %v", err)
+	}
+	if _, err := (&claudeParser{}).result(); !errors.Is(err, errNoResult) {
+		t.Errorf("no result: %v", err)
+	}
+}
+
+func TestCodexParser(t *testing.T) {
+	p := &codexParser{}
+	evs := feed(p,
+		`{"type":"thread.started","thread_id":"x"}`,
+		`{"type":"turn.started"}`,
+		`{"type":"item.completed","item":{"id":"i0","type":"error","message":"a warning"}}`,
+		`{"type":"item.started","item":{"id":"i1","type":"command_execution","command":"ls","status":"in_progress"}}`,
+		`{"type":"item.completed","item":{"id":"i1","type":"command_execution","command":"ls","aggregated_output":"a.go\n","exit_code":0,"status":"completed"}}`,
+		`{"type":"item.started","item":{"id":"i2","type":"mcp_tool_call","server":"ahto","tool":"search","arguments":{"q":"x"},"status":"in_progress"}}`,
+		`{"type":"item.completed","item":{"id":"i2","type":"mcp_tool_call","server":"ahto","tool":"search","result":{"content":[]},"error":null,"status":"completed"}}`,
+		`{"type":"item.completed","item":{"id":"i3","type":"command_execution","command":"false","aggregated_output":"","exit_code":1,"status":"failed"}}`,
+		`{"type":"item.completed","item":{"id":"i4","type":"agent_message","text":"One file."}}`,
+		`{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":40,"output_tokens":9}}`,
+	)
+	if got, want := kinds(evs), "tool_call,tool_result,tool_call,tool_result,tool_result,text,usage"; got != want {
+		t.Fatalf("kinds %s, want %s", got, want)
+	}
+	if c := evs[0].Tool; c.Name != "shell" || string(c.Input) != `{"command":"ls"}` {
+		t.Errorf("shell call %+v", c)
+	}
+	if r := evs[1].Tool; r.Output != "a.go\n" || r.IsError {
+		t.Errorf("shell result %+v", r)
+	}
+	if c := evs[2].Tool; c.Name != "ahto__search" || string(c.Input) != `{"q":"x"}` {
+		t.Errorf("mcp call %+v", c)
+	}
+	if r := evs[3].Tool; r.IsError || r.Output != `{"content":[]}` {
+		t.Errorf("mcp result %+v", r)
+	}
+	if !evs[4].Tool.IsError {
+		t.Error("a failed command is not an error")
+	}
+	if u := evs[6].Usage; *u != (Usage{InputTokens: 100, CachedTokens: 40, OutputTokens: 9, Turns: 1}) {
+		t.Errorf("usage %+v", u)
+	}
+	if text, err := p.result(); text != "One file." || err != nil {
+		t.Errorf("result %q %v", text, err)
+	}
+
+	p = &codexParser{}
+	feed(p, `{"type":"turn.started"}`, `{"type":"turn.failed","error":{"message":"usage limit"}}`)
+	if _, err := p.result(); err == nil || err.Error() != "codex: usage limit" {
+		t.Errorf("turn.failed: %v", err)
+	}
+	if _, err := (&codexParser{}).result(); !errors.Is(err, errNoResult) {
+		t.Errorf("no turn: %v", err)
+	}
+}
+
+func envOf(env []string, k string) (string, bool) {
+	for _, kv := range env {
+		if n, v, _ := strings.Cut(kv, "="); n == k {
+			return v, true
+		}
+	}
+	return "", false
+}
+
+func TestClaudeArgsAndEnv(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "from-shell")
+	t.Setenv(RunEnv, "0")
+	mcp := map[string]MCPServer{"ahto": {Command: []string{"ahto", "mcp"}, Env: map[string]string{"A": "1"}}, "web": {URL: "https://example.test/mcp"}}
+	a := newClaude(Config{Auth: AuthSubscription, Sandbox: SandboxReadOnly, Model: "m1"}, mcp, true)
+	args := a.args(Task{Model: "m2", System: "be brief"})
+	for _, want := range [][]string{{"--permission-mode", "dontAsk"}, {"--model", "m2"}, {"--append-system-prompt", "be brief"}} {
+		if i := slices.Index(args, want[0]); i < 0 || args[i+1] != want[1] {
+			t.Errorf("args %v: want %v", args, want)
+		}
+	}
+	if slices.Contains(args, "--bare") {
+		t.Error("--bare with a subscription")
+	}
+	var cfg struct {
+		MCPServers map[string]map[string]any `json:"mcpServers"`
+	}
+	if err := json.Unmarshal([]byte(args[slices.Index(args, "--mcp-config")+1]), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if s := cfg.MCPServers["ahto"]; s["command"] != "ahto" || s["args"].([]any)[0] != "mcp" {
+		t.Errorf("stdio server %v", s)
+	}
+	if s := cfg.MCPServers["web"]; s["type"] != "http" || s["url"] != "https://example.test/mcp" {
+		t.Errorf("http server %v", s)
+	}
+	env := a.env()
+	if _, ok := envOf(env, "ANTHROPIC_API_KEY"); ok {
+		t.Error("the shell's API key reaches a subscription run")
+	}
+	if v, _ := envOf(env, RunEnv); v != "1" {
+		t.Errorf("%s=%q", RunEnv, v)
+	}
+
+	a = newClaude(Config{Auth: AuthAPIKey, APIKey: "k", Sandbox: SandboxWorkspaceWrite}, nil, true)
+	args = a.args(Task{})
+	if !slices.Contains(args, "--bare") || args[slices.Index(args, "--permission-mode")+1] != "acceptEdits" || slices.Contains(args, "--mcp-config") {
+		t.Errorf("api key args %v", args)
+	}
+	if v, _ := envOf(a.env(), "ANTHROPIC_API_KEY"); v != "k" {
+		t.Errorf("api key env %q", v)
+	}
+}
+
+func TestCodexArgsAndEnv(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "from-shell")
+	mcp := map[string]MCPServer{
+		"my srv": {Command: []string{`/bin/a "b"`, "x\ty"}, Env: map[string]string{"K": `v\w`}},
+		"web":    {URL: "https://example.test/mcp"},
+	}
+	a := newCodex(Config{Auth: AuthSubscription, Sandbox: SandboxReadOnly}, mcp, true)
+	got := strings.Join(a.args(Task{}), " ")
+	want := `exec --json --skip-git-repo-check --ephemeral -s read-only` +
+		` -c mcp_servers."my srv".command="/bin/a \"b\"" -c mcp_servers."my srv".args=["x\u0009y"]` +
+		` -c mcp_servers."my srv".env.K="v\\w" -c mcp_servers.web.url="https://example.test/mcp" -`
+	if got != want {
+		t.Errorf("args\n got %s\nwant %s", got, want)
+	}
+	if _, ok := envOf(a.env(), "OPENAI_API_KEY"); ok {
+		t.Error("the shell's API key reaches a subscription run")
+	}
+	a = newCodex(Config{Auth: AuthAPIKey, APIKey: "k", Sandbox: SandboxWorkspaceWrite, Model: "m"}, nil, true)
+	if got := strings.Join(a.args(Task{}), " "); got != "exec --json --skip-git-repo-check --ephemeral -s workspace-write -m m -" {
+		t.Errorf("args %s", got)
+	}
+	if v, _ := envOf(a.env(), "CODEX_API_KEY"); v != "k" {
+		t.Errorf("api key env %q", v)
+	}
+}
+
+// fakeCLI writes a shell script that stands in for a CLI.
+func fakeCLI(t *testing.T, body string) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("shell scripts")
+	}
+	path := filepath.Join(t.TempDir(), "fake")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestRunFakeCLI(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("ANTHROPIC_API_KEY", "from-shell")
+	ok := fakeCLI(t, `if [ "$1" = --version ]; then echo "9.9.9 (Fake)"; exit 0; fi
+[ "$AHTO_AGENT_RUN" = 1 ] || exit 3
+[ -z "$ANTHROPIC_API_KEY" ] || exit 4
+p=$(cat)
+echo "starting up"
+printf '{"type":"assistant","message":{"content":[{"type":"text","text":"in %s"}]}}\n' "$(basename "$PWD")"
+printf '{"type":"result","result":"echo: %s","is_error":false,"num_turns":1}\n' "$p"`)
+
+	a := newClaude(Config{Auth: AuthSubscription, Sandbox: SandboxReadOnly, Binary: ok, Timeout: time.Minute}, nil, true)
+	if s := a.Check(ctx); !s.Ready || s.Version != "9.9.9 (Fake)" {
+		t.Errorf("check %+v", s)
+	}
+	ch, err := a.Run(ctx, Task{Prompt: "hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := Collect(ctx, ch)
+	if err != nil || r.Text != "echo: hello" {
+		t.Fatalf("run %q %v", r.Text, err)
+	}
+	if got := kinds(r.Events); got != "text,usage,done" {
+		t.Errorf("kinds %s", got)
+	}
+	if !strings.HasPrefix(r.Events[0].Text, "in ahto-agent-") {
+		t.Errorf("not run in its own folder: %q", r.Events[0].Text)
+	}
+
+	crash := fakeCLI(t, `echo "not signed in" >&2; exit 1`)
+	r, err = Collect(ctx, mustRun(ctx, t, newClaude(Config{Binary: crash, Sandbox: SandboxReadOnly}, nil, true)))
+	if err == nil || !strings.Contains(err.Error(), "exit status 1: not signed in") || r.Text != "" {
+		t.Errorf("crash: %q %v", r.Text, err)
+	}
+
+	slow := fakeCLI(t, `sleep 30`)
+	start := time.Now()
+	_, err = Collect(ctx, mustRun(ctx, t, newCodex(Config{Binary: slow, Sandbox: SandboxReadOnly, Timeout: 300 * time.Millisecond}, nil, true)))
+	if err == nil || !strings.Contains(err.Error(), "timed out after 300ms") {
+		t.Errorf("timeout: %v", err)
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("timeout took %s: the process group was not killed", d)
+	}
+
+	cctx, cancel := context.WithCancel(ctx)
+	ch = mustRun(cctx, t, newCodex(Config{Binary: slow, Sandbox: SandboxReadOnly}, nil, true))
+	time.AfterFunc(200*time.Millisecond, cancel)
+	start = time.Now()
+	for range ch {
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("cancel took %s", d)
+	}
+
+	if _, err := newClaude(Config{Binary: ok}, nil, false).Run(ctx, Task{}); !errors.Is(err, ErrDisabled) {
+		t.Errorf("disabled: %v", err)
+	}
+	missing := newClaude(Config{Binary: filepath.Join(t.TempDir(), "none")}, nil, true)
+	if _, err := missing.Run(ctx, Task{}); !errors.Is(err, ErrNotReady) {
+		t.Errorf("missing: %v", err)
+	}
+	if s := missing.Check(ctx); s.Ready || !strings.Contains(s.Reason, "not installed") {
+		t.Errorf("missing check %+v", s)
+	}
+	if s := newClaude(Config{Binary: ok, Auth: AuthAPIKey}, nil, true).Check(ctx); s.Ready {
+		t.Errorf("api key without a key is ready: %+v", s)
+	}
+}
+
+func mustRun(ctx context.Context, t *testing.T, a Agent) <-chan Event {
+	t.Helper()
+	ch, err := a.Run(ctx, Task{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ch
+}
+
+func TestSettings(t *testing.T) {
+	var s Settings
+	s.SetDefaults()
+	if err := s.Validate(); err != nil {
+		t.Fatalf("defaults: %v", err)
+	}
+	if s.Default != Claude || s.Claude.Binary != "claude" || s.Ollama.Timeout != DefaultTimeout || s.Enabled {
+		t.Errorf("defaults %+v", s)
+	}
+	s.Default = "gpt"
+	s.Claude.Auth = AuthNone
+	s.Grok.APIKey, s.Grok.Auth = "k", AuthAPIKey
+	s.Ollama.APIKey = "k"
+	s.Mistral.Binary = "mistral"
+	s.Codex.BaseURL = "http://x"
+	s.MCP.Servers = map[string]MCPServer{"both": {Command: []string{"a"}, URL: "http://b"}, "ftp": {URL: "ftp://x"}}
+	err := s.Validate()
+	for _, want := range []string{"agents.default", "agents.claude.auth", "agents.ollama.api_key", "agents.mistral.binary",
+		"agents.codex.base_url", "mcp.servers.both", "mcp.servers.ftp.url"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("want an error on %s, got %v", want, err)
+		}
+	}
+	if err != nil && strings.Contains(err.Error(), "agents.grok") {
+		t.Errorf("grok with a key is valid: %v", err)
+	}
+}
+
+func TestSetLive(t *testing.T) {
+	var s Settings
+	s.SetDefaults()
+	for _, k := range LiveKeys() {
+		if !s.SetLive(k, "") {
+			t.Errorf("live key %s not handled", k)
+		}
+	}
+	s.SetDefaults()
+	// YAML gives a bool; a saved string "true" works too.
+	if !s.SetLive("agents.enabled", true) || !s.SetLive("agents.grok.enabled", "true") || !s.Enabled || !s.Grok.Enabled {
+		t.Errorf("enabled %+v", s)
+	}
+	if !s.SetLive("agents.default", Ollama) || !s.SetLive("agents.ollama.model", "m2") || s.Default != Ollama || s.Ollama.Model != "m2" {
+		t.Errorf("strings %+v", s)
+	}
+	for _, k := range []string{"log.level", "agents.grok.api_key", "agents.grok.base_url", "agents.gpt.model", "agents.mcp"} {
+		if s.SetLive(k, "x") {
+			t.Errorf("%s is not live", k)
+		}
+	}
+}

@@ -14,12 +14,12 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/0x19/ahto/src/deps"
-	"github.com/0x19/ahto/src/git"
-	"github.com/0x19/ahto/src/internal/paging"
-	"github.com/0x19/ahto/src/lake"
-	securityv1 "github.com/0x19/ahto/src/pb/ahto/security/v1"
-	"github.com/0x19/ahto/src/query"
+	"github.com/inorbithr/ahto/src/deps"
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/internal/paging"
+	"github.com/inorbithr/ahto/src/lake"
+	securityv1 "github.com/inorbithr/ahto/src/pb/ahto/security/v1"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // analysis is query.Analysis with the repository's name. A commit's files never change,

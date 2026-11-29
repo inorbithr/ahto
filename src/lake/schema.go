@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/0x19/ahto/src/adapters/parquet"
+	"github.com/inorbithr/ahto/src/adapters/parquet"
 )
 
 // ReadTable reads every row of a table in the lake's current manifest, in publish order.
@@ -51,6 +51,10 @@ const (
 	// writes from the tables above so a code browser reads one table.
 	TableTreeFiles   = "tree_files"
 	TablePathChanges = "path_changes"
+	// TableAuthorLogins is the GitHub account of each author email of a repository, read
+	// from GitHub's GraphQL API with a sample commit when a token is set (atlas/rfc/0004,
+	// Author logins).
+	TableAuthorLogins = "author_logins"
 )
 
 // Tables lists the tables in the order a crawl writes them: Phase 1, then Phase 2.
@@ -58,7 +62,7 @@ var Tables = []string{
 	TableRepositories, TableRemotes, TableCrawlRuns, TableSnapshots, TableRefs, TableRefUpdates,
 	TableCommits, TableCommitParents, TableRepoCommits, TableTags, TableTrees, TableTreeEntries, TableBlobs,
 	TableChanges, TableFileVersions, TableSubmodules, TableLanguages, TableBlobContents,
-	TableTreeFiles, TablePathChanges,
+	TableTreeFiles, TablePathChanges, TableAuthorLogins,
 }
 
 // Rows maps each table to its row struct, so a reader can name the columns of a table
@@ -71,6 +75,7 @@ var Rows = map[string]any{
 	TableChanges: ChangeRow{}, TableFileVersions: FileVersionRow{}, TableSubmodules: SubmoduleRow{},
 	TableLanguages: LanguageRow{}, TableBlobContents: BlobContentRow{},
 	TableTreeFiles: TreeFileRow{}, TablePathChanges: PathChangeRow{},
+	TableAuthorLogins: AuthorLoginRow{},
 }
 
 // Column is a column of a table: its name, its SQL type and a one-line description from
@@ -245,14 +250,14 @@ type CommitRow struct {
 	CommitOID      string  `parquet:"commit_oid" doc:"the commit id"`
 	TreeOID        string  `parquet:"tree_oid" doc:"the root tree of the commit"`
 	ParentCount    int16   `parquet:"parent_count" doc:"number of parents"`
-	AuthorName     *string `parquet:"author_name,optional" doc:"author name when valid UTF-8"`
-	AuthorEmail    *string `parquet:"author_email,optional" doc:"author email when valid UTF-8"`
-	AuthorRaw      []byte  `parquet:"author_raw,optional" doc:"the author line bytes when not valid UTF-8"`
+	AuthorName     *string `parquet:"author_name,optional" doc:"author name, as UTF-8 (decoded by the encoding header, else ISO-8859-1, when not UTF-8); NULL when the line has no usual shape"`
+	AuthorEmail    *string `parquet:"author_email,optional" doc:"author email, as UTF-8 like the name"`
+	AuthorRaw      []byte  `parquet:"author_raw,optional" doc:"the original author line bytes when the name or email had to be decoded or the line has no usual shape"`
 	AuthorTS       *int64  `parquet:"author_ts,optional" doc:"author time, Unix seconds"`
 	AuthorTZ       *int16  `parquet:"author_tz,optional" doc:"author time zone offset in minutes"`
-	CommitterName  *string `parquet:"committer_name,optional" doc:"committer name when valid UTF-8"`
-	CommitterEmail *string `parquet:"committer_email,optional" doc:"committer email when valid UTF-8"`
-	CommitterRaw   []byte  `parquet:"committer_raw,optional" doc:"the committer line bytes when not valid UTF-8"`
+	CommitterName  *string `parquet:"committer_name,optional" doc:"committer name, as UTF-8 (decoded by the encoding header, else ISO-8859-1, when not UTF-8); NULL when the line has no usual shape"`
+	CommitterEmail *string `parquet:"committer_email,optional" doc:"committer email, as UTF-8 like the name"`
+	CommitterRaw   []byte  `parquet:"committer_raw,optional" doc:"the original committer line bytes when the name or email had to be decoded or the line has no usual shape"`
 	CommitterTS    *int64  `parquet:"committer_ts,optional" doc:"commit time, Unix seconds"`
 	CommitterTZ    *int16  `parquet:"committer_tz,optional" doc:"committer time zone offset in minutes"`
 	Message        *string `parquet:"message,optional" doc:"the message when valid UTF-8"`
@@ -286,9 +291,9 @@ type TagRow struct {
 	TargetType  string  `parquet:"target_type" doc:"commit, tag, tree or blob"`
 	Name        *string `parquet:"name,optional" doc:"the tag name when valid UTF-8"`
 	NameRaw     []byte  `parquet:"name_raw,optional" doc:"the tag name bytes when not valid UTF-8"`
-	TaggerName  *string `parquet:"tagger_name,optional" doc:"tagger name when valid UTF-8"`
-	TaggerEmail *string `parquet:"tagger_email,optional" doc:"tagger email when valid UTF-8"`
-	TaggerRaw   []byte  `parquet:"tagger_raw,optional" doc:"the tagger line bytes when not valid UTF-8"`
+	TaggerName  *string `parquet:"tagger_name,optional" doc:"tagger name, as UTF-8 (decoded as ISO-8859-1 when not UTF-8; a tag has no encoding header); NULL when the line has no usual shape"`
+	TaggerEmail *string `parquet:"tagger_email,optional" doc:"tagger email, as UTF-8 like the name"`
+	TaggerRaw   []byte  `parquet:"tagger_raw,optional" doc:"the original tagger line bytes when the name or email had to be decoded or the line has no usual shape"`
 	TaggerTS    *int64  `parquet:"tagger_ts,optional" doc:"tag time, Unix seconds"`
 	TaggerTZ    *int16  `parquet:"tagger_tz,optional" doc:"tagger time zone offset in minutes"`
 	Message     *string `parquet:"message,optional" doc:"the message when valid UTF-8"`
@@ -421,4 +426,16 @@ type PathChangeRow struct {
 	IsTest          *bool   `parquet:"is_test,optional" doc:"go-enry says the path is a test"`
 	IsDocumentation *bool   `parquet:"is_documentation,optional" doc:"go-enry says the path is documentation"`
 	SymlinkTarget   *string `parquet:"symlink_target,optional" doc:"the target of a symlink"`
+}
+
+// AuthorLoginRow is a row of author_logins: the GitHub account GitHub links to an author
+// email of a GitHub repository, asked once per email with one of its commits. A NULL
+// login means GitHub answered and the email is linked to no account. The rows of the
+// newest file win per repository and email.
+type AuthorLoginRow struct {
+	RepoID      string  `parquet:"repo_id" doc:"the repository"`
+	AuthorEmail string  `parquet:"author_email" doc:"the author email, trimmed and lowercase"`
+	Login       *string `parquet:"login,optional" doc:"the GitHub login, NULL when the email is linked to no account"`
+	CommitOID   string  `parquet:"commit_oid" doc:"the commit GitHub was asked about"`
+	ResolvedAt  int64   `parquet:"resolved_at" doc:"when GitHub answered, unix microseconds"`
 }

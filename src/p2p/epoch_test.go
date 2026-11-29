@@ -6,7 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
-	"github.com/0x19/ahto/src/p2p/p2ptest"
+	"github.com/inorbithr/ahto/src/p2p/p2ptest"
 	"testing"
 	"time"
 

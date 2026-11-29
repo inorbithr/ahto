@@ -2,49 +2,115 @@ package protocol
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/descriptorpb"
 
-	"github.com/0x19/ahto/src/protocol/transcode"
+	basev1 "github.com/inorbithr/ahto/src/pb/ahto/base/v1"
+	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
 // ServerName is the name the MCP server gives itself.
 const ServerName = "ahto"
 
-// buildMCP makes the MCP server of a table: one tool per listed rpc.
+// buildMCP puts the tools of a table on the gateway's MCP server: one tool per listed
+// rpc. There is one server for the life of the gateway, so a session that stays open
+// (stdio, SSE) sees the tools of a backend that loads later and is sent
+// notifications/tools/list_changed. The caller holds g.mu.
 func (g *Gateway) buildMCP(t *table) {
-	t.mcp = mcp.NewServer(&mcp.Implementation{Name: ServerName, Version: g.opts.Version}, nil)
+	if g.mcp == nil {
+		g.mcp, g.brief = g.newMCP(), g.newMCP()
+		g.brief.AddTool(describeTool(), g.describe)
+	}
+	t.mcp, t.brief = g.mcp, g.brief
+	listed := map[string]bool{}
 	for _, rpc := range t.rpcs {
 		if !(Policy{Allow: g.settings.MCP.Allow, Deny: g.settings.MCP.Deny}).Allows(rpc.Name, rpc.Short, rpc.Tool) {
 			continue
 		}
-		tool := g.tool(rpc)
-		t.mcp.AddTool(tool, g.call(rpc))
+		tool, call := g.tool(rpc), g.call(rpc)
+		t.mcp.AddTool(tool, call)
+		t.brief.AddTool(briefTool(tool), call)
 		t.tools = append(t.tools, tool)
+		listed[tool.Name] = true
+	}
+	g.addResources(t, listed)
+	if old := g.table.Load(); old != nil {
+		var gone []string
+		for _, tool := range old.tools {
+			if !listed[tool.Name] {
+				gone = append(gone, tool.Name)
+			}
+		}
+		t.mcp.RemoveTools(gone...)
+		t.brief.RemoveTools(gone...)
 	}
 	slices.SortFunc(t.tools, func(a, b *mcp.Tool) int { return strings.Compare(a.Name, b.Name) })
 }
 
+// newMCP is one MCP server of the gateway, with its instructions.
+func (g *Gateway) newMCP() *mcp.Server {
+	s := mcp.NewServer(&mcp.Implementation{Name: ServerName, Version: g.opts.Version}, &mcp.ServerOptions{Instructions: instructions})
+	addPrompts(s)
+	// A session that stays open passes the HTTP guard once, or never (stdio), so every
+	// message retries a backend that is down, as the guard does per request.
+	s.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			g.refreshSoon()
+			return next(ctx, method, req)
+		}
+	})
+	return s
+}
+
+// server is the MCP server a request gets: the brief one with ?tools=brief, or by default
+// (protocol.mcp.brief, true when unset) when the request does not ask for ?tools=full.
+func (t *table) server(brief bool, r *http.Request) *mcp.Server {
+	if r != nil {
+		switch r.URL.Query().Get("tools") {
+		case "brief":
+			brief = true
+		case "full":
+			brief = false
+		}
+	}
+	if brief {
+		return t.brief
+	}
+	return t.mcp
+}
+
 // tool describes an rpc as an MCP tool: the proto comment is the description, the
-// request message is the input schema, and a GET route marks it read-only. The config
-// overrides each of them.
+// request message is the input schema, and the hints come from the rpc's
+// (ahto.base.v1.tool) option, else from its route and name. The title comes from the
+// tool's name ("Source: get file"). The config overrides each of them.
 func (g *Gateway) tool(rpc *transcode.Rpc) *mcp.Tool {
 	over := g.settings.MCP.Tools[rpc.Tool]
+	title := over.Title
+	if title == "" {
+		title = toolTitle(rpc.Tool)
+	}
+	destructive := over.Destructive
+	if destructive == nil {
+		destructive = mayDestroy(rpc)
+	}
 	tool := &mcp.Tool{
 		Name:        rpc.Tool,
-		Title:       over.Title,
+		Title:       title,
 		Description: rpc.Comment,
-		InputSchema: transcode.Schema(rpc.Method.Input()),
+		InputSchema: withSizeArgs(transcode.Schema(rpc.Method.Input()), linePaged(rpc)),
 		Annotations: &mcp.ToolAnnotations{
-			Title:           over.Title,
+			Title:           over.Title, // the tool's own title says it; this one is the older place
 			ReadOnlyHint:    ReadOnly(rpc),
-			IdempotentHint:  ReadOnly(rpc) || level(rpc) == descriptorpb.MethodOptions_IDEMPOTENT,
-			DestructiveHint: over.Destructive,
+			IdempotentHint:  idempotent(rpc),
+			DestructiveHint: destructive,
 		},
 	}
 	if tool.Description == "" {
@@ -66,37 +132,89 @@ func (g *Gateway) tool(rpc *transcode.Rpc) *mcp.Tool {
 // protocol.mcp refuses.
 func (g *Gateway) Tools() []*mcp.Tool { return g.table.Load().tools }
 
-// mcpHandler serves MCP over streamable HTTP: stateless, answers as JSON. Each request
-// gets the server of the current table.
+// mcpHandler serves MCP over streamable HTTP: stateless, answers as JSON.
 func (g *Gateway) mcpHandler() http.Handler {
 	return mcp.NewStreamableHTTPHandler(
-		func(*http.Request) *mcp.Server { return g.table.Load().mcp },
+		func(r *http.Request) *mcp.Server { return g.table.Load().server(g.settings.MCP.brief(), r) },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: g.settings.AllowRemote},
 	)
 }
+
+// sseHandler serves MCP over HTTP with server-sent events, the transport of the
+// 2024-11-05 specification that streamable HTTP replaced, for clients that speak only
+// that: a GET opens the event stream and names the endpoint the client POSTs its
+// messages to. A session lasts as long as its stream.
+func (g *Gateway) sseHandler() http.Handler {
+	return mcp.NewSSEHandler(
+		func(r *http.Request) *mcp.Server { return g.table.Load().server(g.settings.MCP.brief(), r) },
+		&mcp.SSEOptions{DisableLocalhostProtection: g.settings.AllowRemote, MaxRequestBodyBytes: MaxBodyBytes},
+	)
+}
+
+// ServeMCP serves one MCP session over in and out as the stdio transport of the MCP
+// specification says: one JSON-RPC message per line, and nothing else on out. It
+// returns when the client closes in or ctx ends. The client has the rights of a
+// loopback client: every tool that protocol.mcp lists, briefly when protocol.mcp.brief
+// is set.
+func (g *Gateway) ServeMCP(ctx context.Context, in io.Reader, out io.Writer) error {
+	err := g.table.Load().server(g.settings.MCP.brief(), nil).Run(ctx, &mcp.IOTransport{Reader: io.NopCloser(in), Writer: nopWriteCloser{out}})
+	if errors.Is(err, io.EOF) {
+		return nil
+	}
+	return err
+}
+
+// nopWriteCloser leaves out open when the session ends; the caller owns it.
+type nopWriteCloser struct{ io.Writer }
+
+func (nopWriteCloser) Close() error { return nil }
 
 // call returns the handler of a tool. A failed call is a tool result with IsError, so
 // the model reads the reason; it is never a protocol error. A server stream answers as
 // a Collected.
 func (g *Gateway) call(rpc *transcode.Rpc) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		msg, err := Decode(rpc, req.Params.Arguments)
+		paged := linePaged(rpc)
+		args, maxBytes, skip, err := sizeOptions(req.Params.Arguments, paged)
+		if err != nil {
+			return toolError(invalid(err)), nil
+		}
+		msg, err := Decode(rpc, args)
 		if err != nil {
 			return toolError(err), nil
 		}
 		raw, err := g.Call(ctx, SurfaceMCP, rpc, msg)
+		if err == nil && paged {
+			raw, err = g.pageLines(ctx, rpc, msg, raw, maxBytes)
+		}
 		if err != nil {
 			return toolError(err), nil
 		}
-		return toolResult(raw), nil
+		if paged {
+			return toolResult(raw), nil
+		}
+		return toolResult(fit(raw, maxBytes, skip)), nil
 	}
 }
 
+// toolResult is the answer as one text part. It is not also sent as structuredContent:
+// that would put the same JSON in the answer twice, and a tool with no outputSchema
+// needs only the text.
 func toolResult(raw []byte) *mcp.CallToolResult {
-	return &mcp.CallToolResult{
-		Content:           []mcp.Content{&mcp.TextContent{Text: string(raw)}},
-		StructuredContent: json.RawMessage(raw),
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}}
+}
+
+// withSizeArgs adds max_bytes and skip (paged: max_bytes only) to a tool's input schema.
+func withSizeArgs(s map[string]any, paged bool) map[string]any {
+	props, _ := s["properties"].(map[string]any)
+	if props == nil {
+		props = map[string]any{}
+		s["properties"] = props
 	}
+	for k, v := range sizeArgs(paged) {
+		props[k] = v
+	}
+	return s
 }
 
 func toolError(err error) *mcp.CallToolResult {
@@ -106,14 +224,72 @@ func toolError(err error) *mcp.CallToolResult {
 	}
 }
 
-// ReadOnly says whether an rpc changes nothing: a GET binding, or the proto option
-// idempotency_level = NO_SIDE_EFFECTS on a read sent as POST (RunQuery, a stream). The
-// MCP hints and the authorization of a member and of public mode all use it.
+// ReadOnly says whether an rpc changes nothing: its (ahto.base.v1.tool) read_only when
+// set, else a GET binding, or the proto option idempotency_level = NO_SIDE_EFFECTS on a
+// read sent as POST (RunQuery, a stream). The MCP hints and the authorization of a member
+// and of public mode all use it.
 func ReadOnly(rpc *transcode.Rpc) bool {
+	if h := hints(rpc); h != nil && h.ReadOnly != nil {
+		return h.GetReadOnly()
+	}
 	if len(rpc.Bindings) > 0 && rpc.Bindings[0].Verb == http.MethodGet {
 		return true
 	}
 	return level(rpc) == descriptorpb.MethodOptions_NO_SIDE_EFFECTS
+}
+
+// mayDestroy is the destructive hint of a write: its (ahto.base.v1.tool) destructive
+// when set, else false for one that only adds (an Add or a Sync) and true for any other
+// (a Remove, an Update, a Call or an agent's Run, which may change what is there). A
+// read has none.
+func mayDestroy(rpc *transcode.Rpc) *bool {
+	if ReadOnly(rpc) {
+		return nil
+	}
+	if h := hints(rpc); h != nil && h.Destructive != nil {
+		v := h.GetDestructive()
+		return &v
+	}
+	m := string(rpc.Method.Name())
+	v := !strings.HasPrefix(m, "Add") && !strings.HasPrefix(m, "Sync")
+	return &v
+}
+
+// toolTitle is a title from a tool's name: "source_get_file" is "Source: get file".
+func toolTitle(name string) string {
+	backend, method, ok := strings.Cut(name, "_")
+	if !ok || backend == "" {
+		return name
+	}
+	return strings.ToUpper(backend[:1]) + backend[1:] + ": " + strings.ReplaceAll(method, "_", " ")
+}
+
+// idempotent is the idempotent hint: the option's idempotent when set, else true for a
+// read or an rpc marked idempotency_level = IDEMPOTENT.
+func idempotent(rpc *transcode.Rpc) bool {
+	if h := hints(rpc); h != nil && h.Idempotent != nil {
+		return h.GetIdempotent()
+	}
+	return ReadOnly(rpc) || level(rpc) == descriptorpb.MethodOptions_IDEMPOTENT
+}
+
+// hints is the rpc's (ahto.base.v1.tool) option, nil when it has none. Options parsed
+// before the extension was registered keep it as unknown bytes; those are read again.
+func hints(rpc *transcode.Rpc) *basev1.ToolHints {
+	opts, _ := rpc.Method.Options().(*descriptorpb.MethodOptions)
+	if opts == nil {
+		return nil
+	}
+	if !proto.HasExtension(opts, basev1.E_Tool) && len(opts.ProtoReflect().GetUnknown()) > 0 {
+		b, err := proto.Marshal(opts)
+		again := &descriptorpb.MethodOptions{}
+		if err != nil || (proto.UnmarshalOptions{Resolver: protoregistry.GlobalTypes}).Unmarshal(b, again) != nil {
+			return nil
+		}
+		opts = again
+	}
+	h, _ := proto.GetExtension(opts, basev1.E_Tool).(*basev1.ToolHints)
+	return h
 }
 
 func level(rpc *transcode.Rpc) descriptorpb.MethodOptions_IdempotencyLevel {

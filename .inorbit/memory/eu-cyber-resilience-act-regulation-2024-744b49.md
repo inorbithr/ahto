@@ -5,7 +5,7 @@ scope: project
 created: 2026-11-22T14:21:30.845776Z
 updated: 2026-11-22T14:21:30.845776Z
 checked: 2026-11-06
-why: seed from the Security role (catalogue v2); source https://digital-strategy.ec.europa.eu/en/policies/cra-reporting
+why: seed from the security checklist; source https://digital-strategy.ec.europa.eu/en/policies/cra-reporting
 pinned: false
 refs: []
 ---

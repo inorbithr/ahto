@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -18,11 +19,11 @@ import (
 	"github.com/klauspost/compress/gzip"
 	"github.com/klauspost/compress/zstd"
 
-	"github.com/0x19/ahto/src/adapters/arrow"
-	"github.com/0x19/ahto/src/adapters/duckdb"
-	"github.com/0x19/ahto/src/git/gittest"
-	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
-	"github.com/0x19/ahto/src/query"
+	"github.com/inorbithr/ahto/src/adapters/arrow"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/git/gittest"
+	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // activityFixture is a repository whose 40 first-parent commits spread over two years
@@ -78,17 +79,25 @@ func bucketStart(ts int64, bucket string) int64 {
 }
 
 // gitActivity is GetActivity as `git log --first-parent` counts it: "start commits
-// authors" per bucket, oldest first, of the commits whose author time is in rg.
+// authors commit author_ts first_commit" per bucket, oldest first, of the commits whose
+// author time is in rg. commit is the bucket's newest commit along the chain (the first
+// git log gives) and first_commit its oldest.
 func gitActivity(t *testing.T, w, commit, p, bucket string, rg query.Range) []string {
 	t.Helper()
-	args := []string{"log", "--no-renames", "--first-parent", "--format=%at %ae", commit}
+	args := []string{"log", "--no-renames", "--first-parent", "--format=%H %at %ae", commit}
 	if p != "" {
 		args = append(args, "--", p)
 	}
-	commits, authors := map[int64]int64{}, map[int64]map[string]bool{}
+	type row struct {
+		commits        int64
+		authors        map[string]bool
+		newest, oldest string
+		newestAt       int64
+	}
+	rows := map[int64]*row{}
 	for line := range strings.Lines(gittest.Git(t, w, args...)) {
-		at, email, _ := strings.Cut(strings.TrimSpace(line), " ")
-		ts, err := strconv.ParseInt(at, 10, 64)
+		f := strings.Fields(line)
+		ts, err := strconv.ParseInt(f[1], 10, 64)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -96,23 +105,37 @@ func gitActivity(t *testing.T, w, commit, p, bucket string, rg query.Range) []st
 			continue
 		}
 		b := bucketStart(ts, bucket)
-		commits[b]++
-		if authors[b] == nil {
-			authors[b] = map[string]bool{}
+		r := rows[b]
+		if r == nil {
+			r = &row{authors: map[string]bool{}, newest: f[0], newestAt: ts}
+			rows[b] = r
 		}
-		authors[b][email] = true
+		r.commits++
+		r.authors[f[2]] = true
+		r.oldest = f[0]
 	}
 	var out []string
-	for _, b := range slices.Sorted(func(yield func(int64) bool) {
-		for b := range commits {
-			if !yield(b) {
-				return
-			}
-		}
-	}) {
-		out = append(out, fmt.Sprintf("%d %d %d", b, commits[b], len(authors[b])))
+	for _, b := range slices.Sorted(maps.Keys(rows)) {
+		r := rows[b]
+		out = append(out, fmt.Sprintf("%d %d %d %s %d %s", b, r.commits, len(r.authors), r.newest, r.newestAt, r.oldest))
 	}
 	return out
+}
+
+// bucketEnd is the first second after the bucket that starts at start.
+func bucketEnd(start int64, bucket string) time.Time {
+	t := time.Unix(start, 0).UTC()
+	switch bucket {
+	case "hour":
+		return t.Add(time.Hour)
+	case "day":
+		return t.AddDate(0, 0, 1)
+	case "week":
+		return t.AddDate(0, 0, 7)
+	case "year":
+		return t.AddDate(1, 0, 0)
+	}
+	return t.AddDate(0, 1, 0)
 }
 
 // arrowRows reads an Arrow IPC stream as one "a|b|c" string per row.
@@ -219,10 +242,26 @@ func TestFindActivityMatchGit(t *testing.T) {
 							f.rest(t, "/v1/source/activity", q, &got)
 							var rows []string
 							for _, b := range got.GetBuckets() {
-								rows = append(rows, fmt.Sprintf("%d %d %d", b.GetStart().GetSeconds(), b.GetCommits(), b.GetAuthors()))
+								rows = append(rows, fmt.Sprintf("%d %d %d %s %d %s", b.GetStart().GetSeconds(), b.GetCommits(), b.GetAuthors(),
+									b.GetCommit(), b.GetAuthorTime().GetSeconds(), b.GetFirstCommit()))
 							}
 							if !slices.Equal(rows, want) {
 								t.Errorf("GetActivity %s %q %q %v:\n%q\nwant\n%q", c[:7], p, bucket, rg, rows, want)
+							}
+							// A bucket's commit is the first row ListHistory gives for the bucket's
+							// window, so a client opens the bucket without reading its history.
+							for _, b := range got.GetBuckets() {
+								if i > 0 || bucket == "hour" {
+									break // the open window, each scale from a day up
+								}
+								hq := url.Values{"commit": {c}, "path": {p}, "page_size": {"1"},
+									"since": {b.GetStart().AsTime().UTC().Format(time.RFC3339)},
+									"until": {bucketEnd(b.GetStart().GetSeconds(), cmp.Or(bucket, "month")).Format(time.RFC3339)}}
+								var page sourcev1.ListHistoryResponse
+								f.rest(t, "/v1/source/history", hq, &page)
+								if len(page.GetCommits()) != 1 || page.GetCommits()[0].GetCommit() != b.GetCommit() {
+									t.Errorf("ListHistory %s %q %q bucket %d: %v, want %s", c[:7], p, bucket, b.GetStart().GetSeconds(), &page, b.GetCommit())
+								}
 							}
 							var arrowWant []string
 							for _, r := range rows {
@@ -233,6 +272,16 @@ func TestFindActivityMatchGit(t *testing.T) {
 					}
 				}
 			}
+			// A branch is answered as its head is, never cached.
+			branch := []string{"/v1/source/activity?commit=main"}
+			if duckdb.ArrowBuilt {
+				branch = append(branch, "/arrow/v1/"+repo+"/files?commit=main")
+			}
+			for _, route := range branch {
+				if resp, body := f.get(t, route); resp.StatusCode != http.StatusOK || resp.Header.Get("Cache-Control") == immutable || resp.Header.Get("ETag") != "" {
+					t.Errorf("GET %s: %d %v %.80s", route, resp.StatusCode, resp.Header, body)
+				}
+			}
 			for _, route := range []string{
 				"/v1/source/activity?bucket=minute&commit=" + chain[0],
 				"/v1/source/activity?since=2025-12-01T00:00:00Z&until=2025-12-01T00:00:00Z&commit=" + chain[0],
@@ -240,11 +289,9 @@ func TestFindActivityMatchGit(t *testing.T) {
 				"/arrow/v1/" + repo + "/activity?since=1764547200&until=1764540000&commit=" + chain[0],
 				"/arrow/v1/" + repo + "/activity?until=yesterday&commit=" + chain[0],
 				"/v1/source/activity?path=../x&commit=" + chain[0],
-				"/v1/source/activity?commit=main",
 				"/v1/source/files/find?limit=1001&commit=" + chain[0],
 				"/v1/source/files/find?commit=" + strings.Repeat("0", 40),
 				"/arrow/v1/" + repo + "/activity?bucket=minute&commit=" + chain[0],
-				"/arrow/v1/" + repo + "/files?commit=main",
 				"/arrow/v1/nope/files?commit=" + chain[0],
 				"/arrow/v1/" + repo + "/blame?commit=" + chain[0],
 			} {
@@ -273,12 +320,28 @@ func checkArrow(t *testing.T, f *fixtureServer, route string, want []string) {
 	if got := arrowRows(t, body); !slices.Equal(got, want) {
 		t.Errorf("GET %s:\n%q\nwant the rows of the JSON answer\n%q", route, got, want)
 	}
+	u, err := url.Parse(route)
+	if err != nil {
+		t.Fatal(err)
+	}
 	etag := resp.Header.Get("ETag")
 	if resp.Header.Get("Cache-Control") != immutable || etag == "" {
 		t.Errorf("GET %s headers: %v", route, resp.Header)
 	}
 	if resp, _ := f.get(t, route, "If-None-Match", etag); resp.StatusCode != http.StatusNotModified {
 		t.Errorf("GET %s If-None-Match: %d", route, resp.StatusCode)
+	}
+	// The answer is kept, so the codings below are answered from memory and must decode
+	// to the same rows.
+	kept := false
+	if st := f.srv.peek(); st != nil {
+		st.arrows.c.Oldest(func(k string, _ any) bool {
+			kept = strings.HasSuffix(k, "\x00"+u.Query().Encode())
+			return !kept
+		})
+	}
+	if !kept {
+		t.Errorf("GET %s: the answer is not kept", route)
 	}
 	checkArrowEncodings(t, f, route, want)
 }

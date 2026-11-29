@@ -11,9 +11,11 @@
 // sync interval per repository that the server keeps while it runs.
 //
 // Every read rpc but ListRepositories, Resolve, GetUpkeep, Search, RunQuery, StreamQuery
-// and the Watch rpcs takes a full commit id, so its answer never changes: over REST it carries
-// `Cache-Control: public, max-age=31536000, immutable` and an ETag. Resolve turns a
-// branch, tag or HEAD into that commit id. File bytes are at /raw/v1/<repo>/blob/<oid>,
+// and the Watch rpcs takes a commit: a full or short commit id, a branch, a tag or HEAD,
+// and empty for the default branch head. Given full commit ids its answer never changes:
+// over REST it carries `Cache-Control: public, max-age=31536000, immutable` and an ETag.
+// Given anything else it moves with the next crawl and carries neither. Resolve turns a
+// branch, tag or HEAD into a full commit id. File bytes are at /raw/v1/<repo>/blob/<oid>,
 // and the full answers of FindFiles, GetActivity, ListFileStats and RunQuery are Arrow
 // streams under /arrow/v1/.
 
@@ -39,6 +41,7 @@ const (
 	SourceService_GetSyntax_FullMethodName        = "/ahto.source.v1.SourceService/GetSyntax"
 	SourceService_ListHistory_FullMethodName      = "/ahto.source.v1.SourceService/ListHistory"
 	SourceService_GetCommit_FullMethodName        = "/ahto.source.v1.SourceService/GetCommit"
+	SourceService_GetReview_FullMethodName        = "/ahto.source.v1.SourceService/GetReview"
 	SourceService_FindFiles_FullMethodName        = "/ahto.source.v1.SourceService/FindFiles"
 	SourceService_GetActivity_FullMethodName      = "/ahto.source.v1.SourceService/GetActivity"
 	SourceService_ListFileStats_FullMethodName    = "/ahto.source.v1.SourceService/ListFileStats"
@@ -74,7 +77,7 @@ const (
 type SourceServiceClient interface {
 	// Lists the repositories of the lake that are not removed, with their default branch
 	// and last snapshot: a page at a time, by name or by a stat, filtered by name and state,
-	// with the stats of each when asked.
+	// with the stats of each when stats is true (stats is null without it).
 	ListRepositories(ctx context.Context, in *ListRepositoriesRequest, opts ...grpc.CallOption) (*ListRepositoriesResponse, error)
 	// Resolves a branch, a tag, HEAD or an object id of a repository, and a path in it, to
 	// the commit id, the id of what the path names, its kind and the snapshot. Call it once
@@ -100,6 +103,10 @@ type SourceServiceClient interface {
 	// Returns a commit: its author, committer, message, parents, and the files it changed
 	// against its first parent.
 	GetCommit(ctx context.Context, in *GetCommitRequest, opts ...grpc.CallOption) (*GetCommitResponse, error)
+	// Returns the review that landed a commit: the GitHub pull request (by the commit, or
+	// "(#N)" in its subject) or the Gerrit change of its Reviewed-on trailer, with its
+	// reviewers, conversation and inline comments. Public forges only; names, never emails.
+	GetReview(ctx context.Context, in *GetReviewRequest, opts ...grpc.CallOption) (*GetReviewResponse, error)
 	// Finds the files of a commit whose path holds a text, ignoring case, by path; every
 	// file when the text is empty. It answers the first page and the total; the whole list
 	// is at /arrow/v1/<repo>/files?commit=<commit>&text=<text> as an Arrow IPC stream.
@@ -131,8 +138,9 @@ type SourceServiceClient interface {
 	// text, ignoring case, in one repository or in all of them. It reads each repository's
 	// default branch at its last snapshot: the files, the symbols and the lines of its tree,
 	// and the commits and authors of its first-parent history. It answers one group per
-	// kind, best first. People carry no email. Its answer changes with each crawl, so it
-	// carries no immutable cache headers.
+	// kind, best first. A person it finds carries no email, only the name it matched
+	// (ListAuthors gives the emails). Its answer changes with each crawl, so it carries no
+	// immutable cache headers.
 	Search(ctx context.Context, in *SearchRequest, opts ...grpc.CallOption) (*SearchResponse, error)
 	// Runs one read-only SELECT (or WITH) statement over the views of the lake, one per
 	// table, as `ahto query sql` does, and returns its first rows as JSON values. Any other
@@ -144,7 +152,8 @@ type SourceServiceClient interface {
 	// Lists the tables RunQuery and StreamQuery read, with each column, its SQL type and
 	// what it holds, as `ahto query schema` prints them; table names one. Read it before
 	// writing SQL. Commits, trees and blobs are shared by every repository; repo_commits,
-	// refs and snapshots say which repository has them.
+	// refs and snapshots say which repository has them. The tables the lake's functions
+	// wrote (fn_<name>) come last, with the columns their manifests gave them.
 	GetSchema(ctx context.Context, in *GetSchemaRequest, opts ...grpc.CallOption) (*GetSchemaResponse, error)
 	// Says which commit last changed each line of a file at a commit, as
 	// `git blame --porcelain` does on the repository's mirror: the runs of lines (hunks) in
@@ -291,6 +300,16 @@ func (c *sourceServiceClient) GetCommit(ctx context.Context, in *GetCommitReques
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetCommitResponse)
 	err := c.cc.Invoke(ctx, SourceService_GetCommit_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *sourceServiceClient) GetReview(ctx context.Context, in *GetReviewRequest, opts ...grpc.CallOption) (*GetReviewResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetReviewResponse)
+	err := c.cc.Invoke(ctx, SourceService_GetReview_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -627,7 +646,7 @@ func (c *sourceServiceClient) ListSyncJobs(ctx context.Context, in *ListSyncJobs
 type SourceServiceServer interface {
 	// Lists the repositories of the lake that are not removed, with their default branch
 	// and last snapshot: a page at a time, by name or by a stat, filtered by name and state,
-	// with the stats of each when asked.
+	// with the stats of each when stats is true (stats is null without it).
 	ListRepositories(context.Context, *ListRepositoriesRequest) (*ListRepositoriesResponse, error)
 	// Resolves a branch, a tag, HEAD or an object id of a repository, and a path in it, to
 	// the commit id, the id of what the path names, its kind and the snapshot. Call it once
@@ -653,6 +672,10 @@ type SourceServiceServer interface {
 	// Returns a commit: its author, committer, message, parents, and the files it changed
 	// against its first parent.
 	GetCommit(context.Context, *GetCommitRequest) (*GetCommitResponse, error)
+	// Returns the review that landed a commit: the GitHub pull request (by the commit, or
+	// "(#N)" in its subject) or the Gerrit change of its Reviewed-on trailer, with its
+	// reviewers, conversation and inline comments. Public forges only; names, never emails.
+	GetReview(context.Context, *GetReviewRequest) (*GetReviewResponse, error)
 	// Finds the files of a commit whose path holds a text, ignoring case, by path; every
 	// file when the text is empty. It answers the first page and the total; the whole list
 	// is at /arrow/v1/<repo>/files?commit=<commit>&text=<text> as an Arrow IPC stream.
@@ -684,8 +707,9 @@ type SourceServiceServer interface {
 	// text, ignoring case, in one repository or in all of them. It reads each repository's
 	// default branch at its last snapshot: the files, the symbols and the lines of its tree,
 	// and the commits and authors of its first-parent history. It answers one group per
-	// kind, best first. People carry no email. Its answer changes with each crawl, so it
-	// carries no immutable cache headers.
+	// kind, best first. A person it finds carries no email, only the name it matched
+	// (ListAuthors gives the emails). Its answer changes with each crawl, so it carries no
+	// immutable cache headers.
 	Search(context.Context, *SearchRequest) (*SearchResponse, error)
 	// Runs one read-only SELECT (or WITH) statement over the views of the lake, one per
 	// table, as `ahto query sql` does, and returns its first rows as JSON values. Any other
@@ -697,7 +721,8 @@ type SourceServiceServer interface {
 	// Lists the tables RunQuery and StreamQuery read, with each column, its SQL type and
 	// what it holds, as `ahto query schema` prints them; table names one. Read it before
 	// writing SQL. Commits, trees and blobs are shared by every repository; repo_commits,
-	// refs and snapshots say which repository has them.
+	// refs and snapshots say which repository has them. The tables the lake's functions
+	// wrote (fn_<name>) come last, with the columns their manifests gave them.
 	GetSchema(context.Context, *GetSchemaRequest) (*GetSchemaResponse, error)
 	// Says which commit last changed each line of a file at a commit, as
 	// `git blame --porcelain` does on the repository's mirror: the runs of lines (hunks) in
@@ -800,6 +825,9 @@ func (UnimplementedSourceServiceServer) ListHistory(context.Context, *ListHistor
 }
 func (UnimplementedSourceServiceServer) GetCommit(context.Context, *GetCommitRequest) (*GetCommitResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetCommit not implemented")
+}
+func (UnimplementedSourceServiceServer) GetReview(context.Context, *GetReviewRequest) (*GetReviewResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetReview not implemented")
 }
 func (UnimplementedSourceServiceServer) FindFiles(context.Context, *FindFilesRequest) (*FindFilesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method FindFiles not implemented")
@@ -1019,6 +1047,24 @@ func _SourceService_GetCommit_Handler(srv interface{}, ctx context.Context, dec 
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(SourceServiceServer).GetCommit(ctx, req.(*GetCommitRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SourceService_GetReview_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetReviewRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SourceServiceServer).GetReview(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SourceService_GetReview_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SourceServiceServer).GetReview(ctx, req.(*GetReviewRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1451,6 +1497,10 @@ var SourceService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetCommit",
 			Handler:    _SourceService_GetCommit_Handler,
+		},
+		{
+			MethodName: "GetReview",
+			Handler:    _SourceService_GetReview_Handler,
 		},
 		{
 			MethodName: "FindFiles",

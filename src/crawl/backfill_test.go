@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/0x19/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 // forgetDiffs turns the lake into one an ahto without the diff step wrote: the commits are

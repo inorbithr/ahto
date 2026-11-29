@@ -10,26 +10,29 @@ import (
 
 	ucli "github.com/urfave/cli/v3"
 
-	"github.com/0x19/ahto/src/lake"
-	"github.com/0x19/ahto/src/query"
-	"github.com/0x19/ahto/src/records"
+	"github.com/inorbithr/ahto/src/forge"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/query"
+	"github.com/inorbithr/ahto/src/records"
 )
 
 // StorageCommand returns the "storage" command group (atlas/rfc/0004, CLI and
 // Compaction and gc).
 func StorageCommand() *ucli.Command {
 	return &ucli.Command{
-		Name:  "storage",
-		Usage: "the lake on disk",
+		Name:     "storage",
+		Usage:    "look after the lake on disk",
+		Category: "Lake",
 		Commands: []*ucli.Command{
 			{
 				Name: "status", Usage: "the lake's manifest, tables, files and mirror sizes",
 				Flags: []ucli.Flag{outputFlag()}, Action: storageStatus,
 			},
 			{
-				Name:      "compact",
-				Usage:     "rewrite tables into fewer files sorted by key; with no table, those with more than --min-files files",
-				ArgsUsage: "[table...]",
+				Name:        "compact",
+				Usage:       "rewrite tables into fewer files sorted by key",
+				Description: "With no table, every table with more than --min-files files.",
+				ArgsUsage:   "[table...]",
 				Flags: []ucli.Flag{
 					outputFlag(),
 					&ucli.IntFlag{Name: "min-files", Value: query.CompactMinFiles, Usage: "with no table named, compact the tables with more files than this"},
@@ -37,15 +40,27 @@ func StorageCommand() *ucli.Command {
 				Action: storageCompact,
 			},
 			{
-				Name: "gc", Usage: "take out the rows and objects of removed repositories that no other repository reaches",
+				Name: "gc", Usage: "drop what only removed repositories use", Description: "Takes out the rows and objects of removed repositories that no other repository reaches.",
 				Flags: []ucli.Flag{outputFlag()}, Action: storageGC,
 			},
 			{
-				Name: "derive", Usage: "bring the read models (tree_files, path_changes) up to date; a crawl runs it after it publishes",
+				Name: "derive", Usage: "bring the read models up to date", Description: "The read models are tree_files and path_changes. A crawl runs this after it publishes.",
 				Flags: []ucli.Flag{outputFlag()}, Action: storageDerive,
 			},
 			{
-				Name: "verify", Usage: "check the manifest against the files on disk, their row counts and the seen indexes",
+				Name:        "repair",
+				Usage:       "decode identity lines an older crawl kept as raw bytes",
+				Description: "An older crawl kept author, committer and tagger lines that are not UTF-8 only as raw bytes. This decodes them into names, emails and times.",
+				Flags:       []ucli.Flag{outputFlag()}, Action: storageRepair,
+			},
+			{
+				Name:        "logins",
+				Usage:       "ask GitHub which account each author email belongs to",
+				Description: "One commit per author email is enough. Needs GH_TOKEN or GITHUB_TOKEN. A sync does this after it derives.",
+				Flags:       []ucli.Flag{outputFlag()}, Action: storageLogins,
+			},
+			{
+				Name: "verify", Usage: "check the manifest against the files on disk", Description: "Also checks their row counts and the seen indexes.",
 				Flags: []ucli.Flag{outputFlag()}, Action: storageVerify,
 			},
 		},
@@ -97,6 +112,50 @@ func storageDerive(ctx context.Context, cmd *ucli.Command) error {
 		t.Rows = append(t.Rows, []string{d.Table, fmt.Sprint(d.Rows), fmt.Sprint(d.Rebuilt)})
 	}
 	return printRecords(cmd, ds, nil, t)
+}
+
+func storageRepair(ctx context.Context, cmd *ucli.Command) error {
+	l, err := openLake(ctx, lake.Write)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = l.Close() }()
+	r, err := query.RepairIdents(ctx, l)
+	if err != nil {
+		return err
+	}
+	if r.Tables == nil {
+		r.Tables = []query.Rewritten{}
+	}
+	t := table{Header: []string{"TABLE", "ROWS BEFORE", "ROWS AFTER", "FILES BEFORE", "FILES AFTER"}}
+	for _, w := range r.Tables {
+		t.Rows = append(t.Rows, []string{w.Table, fmt.Sprint(w.RowsBefore), fmt.Sprint(w.RowsAfter), fmt.Sprint(w.FilesBefore), fmt.Sprint(w.FilesAfter)})
+	}
+	if textOutput(cmd) {
+		_, _ = fmt.Fprintf(cmd.Root().Writer, "repaired %d commits and %d tags\n", r.Commits, r.Tags)
+	}
+	return printRecords(cmd, r, nil, t)
+}
+
+func storageLogins(ctx context.Context, cmd *ucli.Command) error {
+	f := &forge.Client{}
+	if !f.HasToken() {
+		return fmt.Errorf("storage logins: %w: set GH_TOKEN or GITHUB_TOKEN", forge.ErrNoToken)
+	}
+	l, err := openLake(ctx, lake.Write)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = l.Close() }()
+	res, err := query.ResolveLogins(ctx, l, f.CommitLogins)
+	t := table{Header: []string{"REPOSITORY", "ASKED", "LINKED", "UNLINKED"}}
+	for _, r := range res {
+		t.Rows = append(t.Rows, []string{r.Repo, fmt.Sprint(r.Asked), fmt.Sprint(r.Linked), fmt.Sprint(r.Unlinked)})
+	}
+	if perr := printRecords(cmd, res, nil, t); perr != nil && err == nil {
+		err = perr
+	}
+	return err
 }
 
 func storageGC(ctx context.Context, cmd *ucli.Command) error {

@@ -22,7 +22,7 @@ macos app please".
 So: study Explore (3D) and Canvas in the InOrbit macOS app, then plan how ahto builds 3D
 views and engineering diagrams from its lake. A plan, no code.
 
-## What exists in the macOS app (read 2026-11-23, `inorbithr/inorbit-desktop` origin/main f2c70ed93 of 2026-11-10)
+## What exists in the macOS app (read 2026-11-23, the macOS app's source as of 2026-11-10)
 
 ### Explore (3D)
 
@@ -86,8 +86,8 @@ views and engineering diagrams from its lake. A plan, no code.
 
 ### What this means for ahto
 
-The two apps solve the same problem twice each: several graph models, several layout
-engines, all fed JSON through process calls. ahto starts with one graph contract and one
+Explore and Canvas each solve the same problem more than once: several graph models, several
+layout engines, all fed JSON through process calls. ahto starts with one graph contract and one
 document format, and takes the ideas that are proven (instancing, render on demand, camera
 flights, tweens, staged load, pinned layout, follow-the-source edits, AI edit operations).
 
@@ -536,8 +536,8 @@ Found, with the demo at HEAD 4dce97c6 (97,393 files):
     3,600 polygons with their point strings) and re-sorts `order`.
   - Decoding 97k file rows with protobuf `fromJson` also takes time.
 
-Decided: these are client fixes and belong to ahto-ui (ui/ is theirs), so they were handed over
-on 2026-11-25. The fixes:
+Decided: these are client fixes and belong to the ahto-ui session, which owns `ui/`, so they
+were handed over on 2026-11-25. The fixes:
 
 - group with `push`;
 - memoise `order` and the building polygons on `city`, `turn` and `flat`, so a hover only

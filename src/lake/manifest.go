@@ -5,13 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/0x19/ahto/src/internal/digest"
-	"github.com/0x19/ahto/src/lake/lakedir"
+	"github.com/inorbithr/ahto/src/internal/digest"
+	"github.com/inorbithr/ahto/src/lake/lakedir"
 )
 
 // Format is the version of the lake's layout and manifest documents.
@@ -59,6 +61,10 @@ type Manifest struct {
 	Seen map[string]string `json:"seen"`
 	// Repos maps a repository id to its state.
 	Repos map[string]RepoState `json:"repos"`
+	// Functions maps a derived table (fn_<name>) to the version of the function that
+	// wrote it and its seen index (the module's and its input and output's), so a new
+	// version starts the table over.
+	Functions map[string]string `json:"functions,omitempty"`
 	// Checksum is "sha256:" and the hex SHA-256 of the document with this field empty.
 	Checksum string `json:"checksum"`
 }
@@ -80,6 +86,22 @@ func (m Manifest) Rows(table string) int64 {
 	}
 	return n
 }
+
+// Derived is the derived tables (fn_<name>, written by functions) that have files, sorted.
+// Their columns come from the function's manifest, so they are not in Tables.
+func (m Manifest) Derived() []string {
+	var out []string
+	for t, fs := range m.Tables {
+		if strings.HasPrefix(t, DerivedPrefix) && len(fs) > 0 {
+			out = append(out, t)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// DerivedPrefix starts the name of every table a function writes.
+const DerivedPrefix = "fn_"
 
 // names is every lake file the manifest refers to.
 func (m Manifest) names() []string {
@@ -112,6 +134,7 @@ func (m Manifest) clone() Manifest {
 		v.CompleteTips = append([]string(nil), v.CompleteTips...)
 		c.Repos[k] = v
 	}
+	c.Functions = maps.Clone(m.Functions)
 	return c
 }
 

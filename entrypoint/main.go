@@ -1,33 +1,34 @@
-// Command ahto is the front of ahto. It answers `ahto files` itself when the lake's cache
-// holds that listing for the lake's current manifest, and otherwise runs ahto-engine, the
-// binary next to it with DuckDB and every command, with the same arguments and
-// environment. Starting the engine costs about 0.1 s (process, package init, DuckDB and
-// the lake's views); this binary links only the standard library and starts in a few
-// milliseconds, so a listing it has seen is as fast as `git ls-tree` (atlas/studies/0008).
+// Command ahto is ahto, one binary: it hands the arguments to package cli. Before that it
+// answers `ahto files` from the lake's cache when the cache holds that listing for the
+// lake's current manifest, which skips opening DuckDB and the lake's views
+// (atlas/studies/0008, atlas/adr/0008).
 //
-// It answers only the plainest form of the command and leaves every other form to the
-// engine: global --lake and --env (or -e), then `files` with --repo, --at and --output
-// (or -o) and at most one path prefix, each flag at most once, no --config and no AHTO_*
-// variable but AHTO_LAKE_DIR and AHTO_ENV.
+// The cache answers only the plainest form of the command and leaves every other form to
+// cli: global --lake and --env (or -e), then `files` with --repo, --at and --output (or -o)
+// and at most one path prefix, each flag at most once, no --config and no AHTO_* variable
+// but AHTO_LAKE_DIR and AHTO_ENV.
 package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
-	"runtime/debug"
+	"os/signal"
 	"slices"
 	"strings"
+	"syscall"
 
-	"github.com/0x19/ahto/src/filelist"
-	"github.com/0x19/ahto/src/lake/lakedir"
-	"github.com/0x19/ahto/src/records"
+	"github.com/inorbithr/ahto/cli"
+	"github.com/inorbithr/ahto/src/filelist"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake/lakedir"
+	"github.com/inorbithr/ahto/src/records"
 )
 
-// version is set at build time with -ldflags "-X main.version=...", the same as the
-// engine's. The cache is keyed on it, so a listing saved by another build is not used.
+// version is set at build time with -ldflags "-X main.version=...". The listing cache is
+// keyed on it, so a listing saved by another build is not used.
 var version = "dev"
 
 // environments are the values of --env and AHTO_ENV (config.Environments; a test keeps
@@ -35,11 +36,6 @@ var version = "dev"
 var environments = []string{"development", "test", "staging", "production"}
 
 func main() {
-	// The front lives for a few milliseconds and allocates about three times the listing,
-	// so collecting garbage only costs time: the collector runs only near a limit no
-	// listing reaches.
-	debug.SetGCPercent(-1)
-	debug.SetMemoryLimit(512 << 20)
 	if req, ok := parse(os.Args[1:], os.Environ()); ok {
 		if done, err := answer(req); done {
 			if err != nil {
@@ -49,20 +45,24 @@ func main() {
 			return
 		}
 	}
-	engine, err := enginePath()
-	if err == nil {
-		err = run(engine, os.Args, os.Environ())
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := cli.Run(ctx, os.Args, version)
+	stop()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ahto:", err)
+		if errors.Is(err, lake.ErrLocked) {
+			os.Exit(75) // EX_TEMPFAIL: another crawl holds the lake (atlas/rfc/0004, CLI)
+		}
+		os.Exit(1)
 	}
-	fmt.Fprintln(os.Stderr, "ahto:", err)
-	os.Exit(1)
 }
 
-// request is a `files` command the front may answer.
+// request is a `files` command the cache may answer.
 type request struct {
 	lake, repo, at, output, prefix string
 }
 
-// parse reads args (without the program name) and env as the front's one command, and
+// parse reads args (without the program name) and env as the one command the cache answers, and
 // reports false for anything else.
 func parse(args, env []string) (request, bool) {
 	req := request{output: "text"}
@@ -163,7 +163,7 @@ func answer(req request) (bool, error) {
 }
 
 // cached is the listing of req in the cache, when it holds one for the lake as it is now.
-// Any failure to read it is a miss: the engine lists the tree and reports real errors.
+// Any failure to read it is a miss: cli lists the tree and reports real errors.
 func cached(req request) ([]filelist.File, bool) {
 	stamp, err := filelist.CurrentStamp(req.lake, version)
 	if err != nil {
@@ -171,31 +171,4 @@ func cached(req request) ([]filelist.File, bool) {
 	}
 	files, err := filelist.Load(req.lake, stamp, filelist.Key(req.repo, req.at))
 	return files, err == nil
-}
-
-// enginePath is ahto-engine next to this binary: the name of this binary with "ahto"
-// replaced by "ahto-engine" (ahto-linux-amd64 runs ahto-engine-linux-amd64), or
-// ahto-engine when the name does not start with "ahto". A symlink to this binary finds
-// the engine next to the file it points at.
-func enginePath() (string, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	name := filepath.Base(exe)
-	engine := "ahto-engine"
-	if rest, ok := strings.CutPrefix(name, "ahto"); ok {
-		engine += rest
-	}
-	dirs := []string{filepath.Dir(exe)}
-	if real, err := filepath.EvalSymlinks(exe); err == nil && filepath.Dir(real) != dirs[0] {
-		dirs = append(dirs, filepath.Dir(real))
-	}
-	for _, d := range dirs {
-		p := filepath.Join(d, engine)
-		if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() {
-			return p, nil
-		}
-	}
-	return "", errors.New("the engine " + engine + " is not next to " + exe + "; install both binaries")
 }

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/0x19/ahto/src/adapters/parquet"
+	"github.com/inorbithr/ahto/src/adapters/parquet"
 )
 
 // TableWriter writes one table of a run. A file is created on the first row, so a run
@@ -14,13 +14,15 @@ type TableWriter[T any] struct {
 	lake  *Lake
 	run   *Run
 	table string
+	opts  []parquet.Option
 	w     *parquet.Writer[T]
 	done  bool
 }
 
-// NewTableWriter returns a writer of table for run r.
-func NewTableWriter[T any](l *Lake, r *Run, table string) *TableWriter[T] {
-	return &TableWriter[T]{lake: l, run: r, table: table}
+// NewTableWriter returns a writer of table for run r. opts go to every file it creates,
+// after the table's own metadata.
+func NewTableWriter[T any](l *Lake, r *Run, table string, opts ...parquet.Option) *TableWriter[T] {
+	return &TableWriter[T]{lake: l, run: r, table: table, opts: opts}
 }
 
 // Write appends rows, splitting them across files at lake.parquet.max_file_rows.
@@ -74,10 +76,10 @@ func (t *TableWriter[T]) roll(limit int64) error {
 	if err != nil {
 		return err
 	}
-	t.w, err = parquet.Create[T](t.lake.Store(), name,
+	t.w, err = parquet.Create[T](t.lake.Store(), name, append([]parquet.Option{
 		parquet.KeyValue("ahto.table", t.table),
 		parquet.KeyValue("ahto.schema_version", strconv.Itoa(SchemaVersion)),
-		parquet.KeyValue("ahto.run_id", t.run.ID()))
+		parquet.KeyValue("ahto.run_id", t.run.ID())}, t.opts...)...)
 	if err != nil {
 		return fmt.Errorf("lake: %s: %w", t.table, err)
 	}

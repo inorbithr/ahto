@@ -9,14 +9,15 @@ import { Lock, Play, Plus } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { formatCode } from "../code-route.ts";
 import { hotSpotsOf, latestOf, peopleOf, totalsOf, type RepoLake } from "../lake-data.ts";
-import { Avatar, EYEBROW, Note, Seg } from "../parts.tsx";
+import { Avatar, EYEBROW, Note, PersonName, Seg } from "../parts.tsx";
 import { RPC } from "../api.ts";
 import { ReadOnly, useAllowed, useNotifications } from "../notifications.tsx";
 import { refreshSource } from "../source.ts";
 import { useReload } from "../pages.tsx";
 import { kindOf } from "../sync.ts";
+import { homeRepos, usePins } from "../pins.ts";
 import { BTN, BTN_PRI, CARD, CHIP, LakeLoading, LENS_TILES, RepoCard, openAdd, plural, useLake } from "./lake.tsx";
-import { LakeSearch } from "./search.tsx";
+import { LakeSearch, lakeContext } from "./search.tsx";
 import { dayText, shortName } from "./workbench.tsx";
 
 /** A small public repository to try ahto on. */
@@ -147,6 +148,7 @@ function Head({ children, href, link }: { children: ReactNode; href?: string; li
 
 function Filled({ repos }: { repos: RepoLake[] }) {
   const canAdd = useAllowed(RPC.addRepository);
+  const pins = usePins();
   // "This machine" only where the gateway is this machine's own (GetInfoResponse.local); the demo is a server.
   const local = useNotifications().gateway.data?.info?.local !== false;
   const t = totalsOf(repos);
@@ -161,6 +163,7 @@ function Filled({ repos }: { repos: RepoLake[] }) {
     .filter(Boolean)
     .join(" · ");
   const top = people?.[0]?.commits ?? 1;
+  const at = lakeContext(repos).at;
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-6 py-7">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -192,8 +195,8 @@ function Filled({ repos }: { repos: RepoLake[] }) {
             Repositories
           </Head>
           <div className="grid gap-3 sm:grid-cols-2">
-            {repos.slice(0, 3).map((r) => (
-              <RepoCard key={r.repo} r={r} />
+            {homeRepos(repos, pins, 3).map((r) => (
+              <RepoCard key={r.repo} r={r} pinnable />
             ))}
             {canAdd ? (
             <button
@@ -266,7 +269,7 @@ function Filled({ repos }: { repos: RepoLake[] }) {
                       <span className="flex min-w-0 flex-col gap-px">
                         <span className="leading-[1.4] group-hover:underline">{c.subject}</span>
                         <span className="text-muted-foreground text-[11.5px]">
-                          {c.author} · <span className="font-mono">{c.commit.slice(0, 7)}</span> · {dayText(c.time)}
+                          {c.author.trim() || <i>no name in git</i>} · <span className="font-mono">{c.commit.slice(0, 7)}</span> · {dayText(c.time)}
                           {repos.length > 1 ? ` · ${shortName(c.repo)}` : ""}
                         </span>
                       </span>
@@ -288,12 +291,12 @@ function Filled({ repos }: { repos: RepoLake[] }) {
           <div className={cn(CARD, "px-4 py-3.5")}>
             {people?.length ? (
               <ul className="flex flex-col gap-2">
-                {people.slice(0, 6).map((p) => (
-                  <li key={p.email || p.name} className="flex items-center gap-2.5" title={`${p.name}: ${plural(p.commits, "change")}`}>
+                {people.slice(0, 6).map((p, i) => (
+                  <li key={p.email || p.name || i} className="flex items-center gap-2.5">
                     <Avatar name={p.name} />
-                    <span className="w-36 truncate">{p.name}</span>
+                    <PersonName {...p} at={p.repo ?? at} className="w-36" />
                     <Bar value={p.commits / top} />
-                    <span className="text-muted-foreground w-8 text-right font-mono text-[12px]">{p.commits}</span>
+                    <span className="text-muted-foreground w-14 text-right font-mono text-[12px]">{p.commits.toLocaleString("en")}</span>
                   </li>
                 ))}
               </ul>

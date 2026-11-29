@@ -48,7 +48,9 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { readsSettled, useLoad } from "../api.ts";
+import { readsSettled, RPC, useLoad } from "../api.ts";
+import { blameLines, blameRange, blameTime } from "../blame.ts";
+import { useAllowed } from "../notifications.tsx";
 import { entriesAt, lapseFeed, nextStep, filesAfter, playingAt, PlayContext, usePlay, type PlayFiles, type Playing } from "../playback.ts";
 import { AhtoMark } from "../brand.tsx";
 import {
@@ -67,6 +69,7 @@ import {
   type Lines,
 } from "../code-route.ts";
 import { bytesText } from "../format.ts";
+import { go, ownLink } from "../nav.ts";
 import { ShellEnd, useNow } from "../pages.tsx";
 import { localStore } from "../local.ts";
 import { Dot, EYEBROW, HOVER_PANEL, KeyHint, Note, PICKED, Pill, Seg, useDismiss, useHoverPanel, useSize } from "../parts.tsx";
@@ -74,10 +77,12 @@ import {
   commitOf,
   findFiles,
   getActivity,
+  getBlame,
   getCommit,
   getFile,
   getTree,
   historyBetween,
+  landedMs,
   listHistory,
   listRepositories,
   sortEntries,
@@ -105,9 +110,12 @@ import {
   snap,
   startOf,
   stepsBetween,
-  stopAt,
+  startAfter,
+  startAt,
+  stopStarts,
   stopsOf,
-  baseOf,
+  bucketStop,
+  baseFor,
   windowOf,
   clampFrom,
   axisOf,
@@ -338,6 +346,11 @@ function Workbench({
     icon: l.icon,
     active: lens === l.id,
   }));
+  // The time bar stays mounted while another ref of this repository resolves (a Play landing, Now, a month):
+  // gone for that moment it forgot a pause, its scale and where Play began (2026-11-27, Play went back to the
+  // start after a pause).
+  const timeRepo = useRef("");
+  if (commit) timeRepo.current = repo;
 
   return (
     <PlayContext.Provider value={play}>
@@ -383,8 +396,9 @@ function Workbench({
         content: commit ? <Inspector here={here} route={route} /> : null,
       }}
       time={
-        commit ? (
+        commit || timeRepo.current === repo ? (
           <TimeBar
+            key={repo}
             here={here}
             lens={lens}
             file={!!blob}
@@ -904,17 +918,35 @@ function TreePanel({
     route.view === "blob" || route.view === "tree" || route.view === "commits"
       ? route.path
       : folderOf(route);
+  // The repository itself is the tree's first row, so the whole project is one click away from any folder
+  // or file (owner, 2026-11-27: "i cannot by any means go back to all and whole overview").
+  const atRoot = current === "";
   return (
-    <FolderNode
-      here={here}
-      dir=""
-      depth={0}
-      open={open}
-      toggle={toggle}
-      folderHref={folderHref}
-      current={current}
-      canvas={lens === "canvas"}
-    />
+    <>
+      <a
+        href={folderHref("")}
+        data-tree-root
+        aria-current={atRoot ? "page" : undefined}
+        title={`The whole of ${here.repo}`}
+        className={cn(
+          "flex h-7 items-center gap-1.5 pr-2 pl-2 text-[12.5px] font-medium",
+          atRoot ? "bg-accent text-foreground" : "hover:bg-accent/60",
+        )}
+      >
+        <FolderGit2 className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
+        <span className="min-w-0 truncate">{here.repo.split("/").slice(-2).join("/")}</span>
+      </a>
+      <FolderNode
+        here={here}
+        dir=""
+        depth={0}
+        open={open}
+        toggle={toggle}
+        folderHref={folderHref}
+        current={current}
+        canvas={lens === "canvas"}
+      />
+    </>
   );
 }
 
@@ -1114,6 +1146,40 @@ export function NotYet({ what, by }: { what: string; by: string }) {
 export const dayText = (ms: number) =>
   new Date(ms).toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 
+/** Who last changed the selected lines, newest first: one row per commit, with how many of the lines it wrote.
+ *  Names only, never an email. */
+function LineBlame({ here, path, lines }: { here: At; path: string; lines: Lines }) {
+  const allowed = useAllowed(RPC.getBlame);
+  const b = useLoad(
+    () => (allowed ? getBlame(here.repo, here.commit, path) : Promise.resolve(null)),
+    `${here.repo}\u0000${here.commit}\u0000${path}\u0000blame\u0000${allowed}`,
+  );
+  const who = useMemo(() => (b.data ? blameRange(blameLines(b.data), lines.from, lines.to) : []), [b.data, lines.from, lines.to]);
+  if (!allowed) return <p className="text-muted-foreground text-[12px]">This gateway does not allow GetBlame.</p>;
+  if (b.error)
+    return <p className="text-muted-foreground text-[12px]">{unserved(b.error) ? "This gateway does not serve GetBlame." : `Blame failed: ${b.error}`}</p>;
+  if (!b.data) return <p className="text-muted-foreground text-[12px]">Reading the blame…</p>;
+  if (!who.length) return <p className="text-muted-foreground text-[12px]">No blame for these lines.</p>;
+  const span = lines.to - lines.from + 1;
+  return (
+    <ol className="flex flex-col gap-3">
+      {who.map(({ c, lines: n }, i) => (
+        <li key={c.commit} className="grid grid-cols-[14px_1fr] gap-x-1.5">
+          <span className="mt-[5px] size-2 rounded-full" style={{ background: i ? "var(--muted-foreground)" : "var(--brand-amber)" }} />
+          <a href={formatCode({ view: "commit", repo: here.repo, id: c.commit })} className="min-w-0 hover:underline" title={c.subject}>
+            <span className="block truncate text-[13px] font-medium">{c.subject || c.commit.slice(0, 12)}</span>
+            <span className="text-muted-foreground block truncate text-[11.5px]">
+              {c.author || "unknown"}
+              {blameTime(c) ? ` · ${dayText(blameTime(c))}` : ""} · <span className="font-mono">{c.commit.slice(0, 7)}</span>
+              {span > 1 ? ` · ${n} of ${span} lines` : ""}
+            </span>
+          </a>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 /** The design's File inspector: the selected line's change (blame), the file's life (its commits), what
  *  changes with it, and its facts. Owners are on the file page's path row. */
 function FileFacts({ here, path, lines }: { here: At; path: string; lines?: Lines }) {
@@ -1150,7 +1216,7 @@ function FileFacts({ here, path, lines }: { here: At; path: string; lines?: Line
     <>
       {lines ? (
         <Sec title={lines.to > lines.from ? `Lines ${lines.from}–${lines.to}` : `Line ${lines.from}`}>
-          <NotYet what="Who last changed this line" by="Comes with GetBlame." />
+          <LineBlame here={here} path={path} lines={lines} />
         </Sec>
       ) : null}
       <Sec
@@ -1180,7 +1246,7 @@ function FileFacts({ here, path, lines }: { here: At; path: string; lines?: Line
                   <span className="block truncate text-[13px] font-medium">{c.subject}</span>
                   <span className="text-muted-foreground block truncate text-[11.5px]">
                     {c.author}
-                    {c.authorTime ? ` · ${dayText(timestampMs(c.authorTime))}` : ""} ·{" "}
+                    {landedMs(c) ? ` · ${dayText(landedMs(c))}` : ""} ·{" "}
                     <span className="font-mono">{c.commit.slice(0, 7)}</span>
                   </span>
                 </a>
@@ -1305,13 +1371,22 @@ export function useMonths(here: At, path: string) {
  *  while the buckets of this scale load (the last scale's are never passed off as this one's). */
 export function useActivity(here: At, path: string, scale: Scale) {
   const a = useLoad(
-    () => getActivity(here.repo, here.commit, path, scale).then((bs) => ({ scale, bs })),
+    // No commit yet (a ref still resolving): nothing is asked, and the last buckets stay drawn.
+    // (Its wait ends when the commit comes and this load is dropped, so it never holds up readsSettled.)
+    (signal) =>
+      here.commit
+        ? getActivity(here.repo, here.commit, path, scale).then((bs) => ({ scale, bs }))
+        : new Promise<never>((_, no) => signal.addEventListener("abort", () => no(signal.reason))),
     `${here.repo}\u0000${here.commit}\u0000${path}\u0000${scale}`,
   );
   const buckets = useMemo(
     (): Bucket[] | null =>
       a.data?.scale === scale
-        ? a.data.bs.map((b) => ({ start: b.start ? timestampMs(b.start) : 0, commits: Number(b.commits), authors: Number(b.authors) }))
+        ? a.data.bs.map((b) => {
+            const start = b.start ? timestampMs(b.start) : 0;
+            const stop = bucketStop(start, { commit: b.commit, time: b.authorTime ? timestampMs(b.authorTime) : 0, first: b.firstCommit });
+            return { start, commits: Number(b.commits), authors: Number(b.authors), stop };
+          })
         : null,
     [a.data, scale],
   );
@@ -1696,6 +1771,18 @@ const bucketLine = (m: Slot, scale: Scale) =>
 const SPEED_KEY = "ahto.timebar.speed";
 /** The longest Play waits for a stop's view to draw before it moves on anyway. */
 const PLAY_DRAW_CAP_MS = 10_000;
+/** Resolves once the browser has painted what was just set (two animation frames), or after half a second in
+ *  a tab that does not paint (hidden). */
+const painted = () =>
+  new Promise<void>((resolve) => {
+    const t = setTimeout(resolve, 500);
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        clearTimeout(t);
+        resolve();
+      }),
+    );
+  });
 /** The narrowest a bar gets before the time bar shows a window of them, with ‹ › to move it. */
 const BAR_MIN_PX = 6;
 /** The time bar's scales, as words. */
@@ -1741,7 +1828,8 @@ function TimeBar({
     if (!away) setHome(null);
   }, [away]);
   const head = useSourceLoad(() => commitOf(here.repo, "HEAD"), `${here.repo}\u0000HEAD`);
-  const tip = !away ? { ref: here.ref, commit: here.commit } : (home ?? (head.data ? { ref: "", commit: head.data } : null));
+  // Off a commit, the tip is this ref once it has resolved (the bar stays mounted while it does).
+  const tip = !away ? (here.commit ? { ref: here.ref, commit: here.commit } : null) : (home ?? (head.data ? { ref: "", commit: head.data } : null));
   const [scale, setScale] = useState<Scale>("month");
   const { buckets, error } = useActivity({ ...here, commit: tip?.commit ?? here.commit }, here.path, scale);
   const now = useNow();
@@ -1782,37 +1870,47 @@ function TimeBar({
     setLastPick(null);
   }, [here.repo]);
 
-  // The path's commits at the tip, read once per tip and path (one StreamHistory; ListHistory 1000 a page on a
-  // lake without it); its stops at the scale shown.
-  const history = useRef<{ key: string; p: Promise<{ commit: string; time: number }[]> } | null>(null);
-  const stopsFor = useCallback((): Promise<Stop[]> => {
-    if (!tip) return Promise.resolve([]);
-    const key = `${here.repo}\u0000${tip.commit}\u0000${here.path}`;
-    if (history.current?.key !== key) {
-      const p = historyBetween(here.repo, tip.commit, here.path, 0, Infinity, setReading)
-        .then((cs) => cs.map((c) => ({ commit: c.commit, time: c.authorTime ? timestampMs(c.authorTime) : 0 })))
-        .finally(() => setReading(null));
-      p.catch(() => {
-        if (history.current?.p === p) history.current = null;
-      });
-      history.current = { key, p };
-    }
-    return history.current.p.then((cs) => stopsOf(cs, scale));
-  }, [here.repo, here.path, tip?.commit, scale]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The buckets the path changed in at the tip (the bars' own, from GetActivity), the stops Play steps through.
+  // Each stop is read on its own from its bucket's window (one StreamHistory with since and until, kept by its
+  // address; ListHistory pages on a lake without it), never the whole history up front: the whole of
+  // torvalds/linux is 77,748 commits and took 198 s to stream, one month of it 0.9 s (owner, 2026-11-27:
+  // "history read is really slow"). Both are on the author time, as the bars are.
+  const starts = useMemo(() => (buckets ? stopStarts(buckets) : null), [buckets]);
+  const stopIn = useCallback(
+    (start: number, heard = true): Promise<Stop | null> => {
+      if (!tip) return Promise.resolve(null);
+      // The bar's own bucket names its stop: no history read at all.
+      const own = buckets?.find((b) => b.start === start)?.stop;
+      if (own) return Promise.resolve(own);
+      const p = historyBetween(here.repo, tip.commit, here.path, start, add(start, scale, 1), heard ? setReading : undefined).then(
+        (cs) => stopsOf(cs.map((c) => ({ commit: c.commit, time: c.authorTime ? timestampMs(c.authorTime) : 0 })), scale).find((s) => s.start === start) ?? null,
+      );
+      return heard ? p.finally(() => setReading(null)) : p;
+    },
+    [here.repo, here.path, tip?.commit, scale, buckets], // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
-  // The time you are at: the bucket Play shows, or the commit you are at (null at the tip).
-  const when = shown ? shown.start : away ? (at.data ?? null) : null;
+  // Where a Play from the start begins (the first bucket, or the range's), marked at once while its first
+  // frame is still read, so the marker never waits at the commit you were at (owner, 2026-11-27: "it does not
+  // move things to ABSOLUTE BEGINNING").
+  const [cue, setCue] = useState<number | null>(null);
+  useEffect(() => {
+    if (!playing) setCue(null);
+  }, [playing]);
+  useEffect(() => setCue(null), [here.repo, here.ref, here.path]);
+  // The time you are at: the bucket Play shows, where Play begins, or the commit you are at (null at the tip).
+  const when = shown ? shown.start : cue != null ? cue : away ? (at.data ?? null) : null;
   // The bars' axis (long runs with no commits fold into one slot) and the window of it they show.
   const last = buckets?.length ? Math.max(now, buckets[buckets.length - 1].start) : now;
   const axis = useMemo(() => (buckets?.length ? axisOf(buckets, scale, last) : null), [buckets, scale, startOf(last, scale)]); // eslint-disable-line react-hooks/exhaustive-deps
   const cap = wide ? Math.max(8, Math.floor(wide / BAR_MIN_PX)) : Infinity;
   const win = useMemo(() => {
     if (!axis) return null;
-    const anchor = shown || away ? (when ?? undefined) : buckets![buckets!.length - 1].start;
+    const anchor = shown || away || cue != null ? (when ?? undefined) : buckets![buckets!.length - 1].start;
     const auto = windowOf({ axis, cap, range, anchor });
     const from = pan === null ? auto.from : clampFrom(axis, pan, auto.n);
     return { from, n: auto.n, at: slotOf(axis, from), total: slotCount(axis) };
-  }, [axis, cap, range, pan, away, when]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [axis, cap, range, pan, away, when, cue]); // eslint-disable-line react-hooks/exhaustive-deps
   const months = useMemo(() => (buckets && axis && win ? fillBuckets(buckets, scale, win.from, win.n, axis.gaps) : null), [buckets, axis, win, scale]);
   // Playing past the window's edge turns the page, leaving the bucket you are at near its left.
   useEffect(() => {
@@ -1872,6 +1970,10 @@ function TimeBar({
   const lapseKey = tip ? `${here.repo}\u0000${tip.commit}\u0000${scale}` : "";
   // Where Play is in the TimeLapse, kept across a change of speed or range.
   const cursor = useRef<{ key: string; index: number; files: PlayFiles | null; after: number | null } | null>(null);
+  // Play goes on from where it was paused only when pressed again there; anywhere else it starts at the
+  // beginning (or the range's), whatever commit you are at.
+  const pausedAt = useRef<string | null>(null);
+  const resume = useRef(false);
   const landing = useRef(0);
   const land = (ref: string, vs?: string) => {
     const n = ++landing.current;
@@ -1888,15 +1990,25 @@ function TimeBar({
       onFrame(null);
       return;
     }
-    if (away && at.data == null && !at.error) return; // the time of the commit you are at, to start after
+    if (resume.current && away && at.data == null && !at.error) return; // the time of the paused commit, to go on after
     landing.current++;
     const feed = lapseFeed(lapseKey, (lapse, tell, signal) => streamTimeLapse(here.repo, tip.commit, scale, lapse, tell, signal));
-    if (fresh.current || cursor.current?.key !== lapseKey) cursor.current = { key: lapseKey, index: -1, files: null, after: away ? (at.data ?? null) : null };
+    if (fresh.current || cursor.current?.key !== lapseKey)
+      cursor.current = { key: lapseKey, index: -1, files: null, after: resume.current && away ? (at.data ?? null) : null };
     fresh.current = false;
     const c = cursor.current;
     let gone = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let unlisten: (() => void) | null = null;
+    const drawn = new AbortController();
+    // The next frame waits for this one to be drawn: the reads it set off settle and the page paints, then it
+    // shows for the speed's time. So the marker never runs ahead of the page on a large repository.
+    const next = () =>
+      void readsSettled(80, PLAY_DRAW_CAP_MS, drawn.signal)
+        .then(painted)
+        .then(() => {
+          if (!gone) timer = setTimeout(step, playStepMs(speed));
+        });
     const stop = (then: () => void) => {
       setReading(null);
       setPlaying(false);
@@ -1950,20 +2062,21 @@ function TimeBar({
       c.index = i;
       setReading(null);
       onFrame(playingAt(feed.lapse, i, scale, c.files));
-      timer = setTimeout(step, playStepMs(speed));
+      next();
     };
     // The first frame shows at once; after a change of speed or range, the frame shown keeps its time.
     if (c.index < 0) step();
-    else timer = setTimeout(step, playStepMs(speed));
+    else next();
     return () => {
       gone = true;
+      drawn.abort();
       clearTimeout(timer);
       unlisten?.();
     };
   }, [playing, streamed, placeKey, lapseKey, at.data, range, speed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (!playing || streamed || !tip) return;
+    if (!playing || streamed || !tip || !starts) return;
     if (expect.current !== null && expect.current !== placeKey) {
       setPlaying(false);
       return;
@@ -1979,38 +2092,52 @@ function TimeBar({
       try {
         // At a stop, the view there draws first (its reads settle), then it shows for the speed's time; so a
         // fast speed is as fast as the lake answers and never skips a stop unseen.
-        const [all] = await Promise.all([stopsFor(), away ? readsSettled(80, PLAY_DRAW_CAP_MS, drawn.signal) : null]);
+        // Where you are: the bucket of the commit you are at, and whether you are at its stop.
+        const stops = starts.map((start) => ({ start }));
+        const when = at.data;
+        const k = away && when != null ? starts.indexOf(startOf(when, scale)) : -1;
+        const [mine] = await Promise.all([k >= 0 ? stopIn(starts[k]) : null, away ? readsSettled(80, PLAY_DRAW_CAP_MS, drawn.signal) : null]);
         if (gone) return;
-        const was = away ? all.findIndex((s) => s.commit === here.ref) : -1;
+        const was = mine && mine.commit === here.ref ? k : -1;
         let i: number;
         if (range) {
-          i = nextStop(all, was, range);
+          i = nextStop(stops, fresh.current && !resume.current ? -1 : was, range);
           // Play at the range's end plays it again from its start, as does a range picked away from where you are.
-          const outside = was >= 0 && (all[was].time < range.from || all[was].time >= range.to);
-          if ((fresh.current || outside) && i >= all.length) i = nextStop(all, -1, range);
+          const outside = was >= 0 && (starts[was] < range.from || starts[was] >= range.to);
+          if ((fresh.current || outside) && i >= stops.length) i = nextStop(stops, -1, range);
         } else {
-          const when = at.data;
-          i = !away ? 0 : was >= 0 ? was + 1 : when != null ? all.findIndex((s) => s.time > when) : 0;
-          if (i < 0) i = all.length;
+          // Off a stop, the next is the first made after the commit you are at: its own bucket's, when newer.
+          i = !away || (fresh.current && !resume.current) ? 0 : was >= 0 ? was + 1 : when == null ? 0 : mine && mine.time > when ? k : startAfter(starts, when);
         }
         const starting = fresh.current;
+        const fromStart = starting && !resume.current;
         fresh.current = false;
-        // A file's newest commit in a bucket may be the one that deletes it: there is nothing to show there.
-        while (file && i < all.length) {
-          const c = await getCommit(here.repo, all[i].commit).catch(() => null);
+        // A bucket whose window reads no commit has nothing to show, nor, on a file, one whose newest commit is the
+        // one that deletes it: Play goes on to the next.
+        let s: Stop | null = null;
+        while (i < stops.length) {
+          s = await stopIn(starts[i]);
           if (gone) return;
-          if (!c?.changes.some((x) => x.path === here.path && x.status === "D")) break;
-          i = nextStop(all, i, range);
+          const deletes = s && file ? await getCommit(here.repo, s.commit).then((c) => c.changes.some((x) => x.path === here.path && x.status === "D"), () => false) : false;
+          if (gone) return;
+          if (s && !deletes) break;
+          s = null;
+          i = nextStop(stops, i, range);
         }
-        if (range && starting && i >= all.length) {
+        if (range && starting && i >= stops.length) {
           setNote(`No changes in ${rangeText(range, scale)}`);
           setPlaying(false);
           return;
         }
+        // On a file each step shows what that bucket changed in it, against the stop before (read the step before).
+        const base = s && file ? baseFor(i > 0 ? await stopIn(starts[i - 1], false).catch(() => null) : null, s) : undefined;
+        if (gone) return;
+        // The next stop is read while this one shows.
+        const ahead = nextStop(stops, i, range);
+        if (ahead < stops.length) void stopIn(starts[ahead], false).catch(() => {});
         timer = setTimeout(
           () => {
-            // On a file each step shows what that bucket changed in it.
-            if (i < all.length) go(all[i].commit, file ? baseOf(all, i) : undefined);
+            if (s) go(s.commit, base);
             else {
               setPlaying(false);
               if (!range) {
@@ -2019,7 +2146,7 @@ function TimeBar({
               }
             }
           },
-          away ? playStepMs(speed) : 0,
+          away && !fromStart ? playStepMs(speed) : 0,
         );
       } catch (e) {
         if (!gone) {
@@ -2033,18 +2160,28 @@ function TimeBar({
       drawn.abort();
       clearTimeout(timer);
     };
-  }, [playing, streamed, placeKey, at.data, range, scale, speed]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [playing, streamed, placeKey, at.data, range, scale, speed, starts]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const play = () => {
     setFailed(null);
     setNote(null);
     if (playing) {
-      // A pause lands at the bucket shown.
+      // A pause lands at the bucket shown; Play there goes on from it.
       setPlaying(false);
+      const ref = shown?.commit ?? (away ? here.ref : null);
+      pausedAt.current = ref ? placeAt(ref) : null;
       if (shown) land(shown.commit);
       return;
     }
     if (!away && tip) setHome(tip);
+    resume.current = pausedAt.current === placeKey;
+    pausedAt.current = null;
+    if (!resume.current) {
+      // From the start: the marker and the bars go to the first bucket (the range's) before its frame is read.
+      const first = (buckets ?? []).find((b) => b.commits && (!range || (b.start >= range.from && b.start < range.to)));
+      setCue(first ? first.start : null);
+      setPan(null);
+    }
     landing.current++;
     expect.current = placeKey;
     fresh.current = true;
@@ -2062,12 +2199,14 @@ function TimeBar({
     setPlaying(false);
     setFailed(null);
     setNote(null);
-    void stopsFor().then(
-      (all) => {
-        const s = stopAt(all, m.start);
+    // Only that bucket is read (and, on a file, the one before it, for what the bucket changed).
+    const k = starts ? startAt(starts, m.start) : -1;
+    if (k < 0) return;
+    void Promise.all([stopIn(starts![k]), file && k > 0 ? stopIn(starts![k - 1], false) : null]).then(
+      ([s, prev]) => {
         if (!s) return;
         if (!away && tip) setHome(tip);
-        land(s.commit, file ? baseOf(all, all.indexOf(s)) : undefined);
+        land(s.commit, file ? baseFor(prev, s) : undefined);
       },
       (e: unknown) => setFailed(e instanceof Error ? e.message : String(e)),
     );
@@ -2123,11 +2262,11 @@ function TimeBar({
   // The bucket you are at: its index in the bars (-1 when it is outside the window), or now's.
   const atIndex = useMemo(() => {
     if (!months?.length || !win) return -1;
-    const t = shown || away ? when : now;
+    const t = shown || away || cue != null ? when : now;
     if (t == null) return -1;
     const k = axis ? slotOf(axis, t) - win.at : -1;
     return k >= 0 && k < months.length && !months[k].gap ? k : -1;
-  }, [months, win, axis, shown, away, when, now]);
+  }, [months, win, axis, shown, away, cue, when, now]);
   const atText = when != null ? bucketText(when, scale) : "";
   const hasBars = !!buckets?.some((m) => m.commits);
   const inRange = range ? (buckets ?? []).filter((b) => b.start >= range.from && b.start < range.to).reduce((n, b) => n + b.commits, 0) : 0;
@@ -2452,10 +2591,17 @@ export function useHitKeys(hits: FinderItem[]) {
       if (hits.length) setAt((i) => (i + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length);
     } else if (e.key === "Enter" && hits[at]) {
       e.preventDefault();
-      location.hash = hits[at].href.replace(/^#/, "");
+      openHit(hits[at].href);
     }
   };
   return { at: Math.min(at, Math.max(hits.length - 1, 0)), setAt, onKey };
+}
+
+/** Opens a hit: an app page by its hash (#/home), a docs page by its path (/docs/…, nav.ts) without loading
+ *  the page again. */
+export function openHit(href: string) {
+  if (href.startsWith("/")) go(href);
+  else location.hash = href.replace(/^#/, "");
 }
 
 /** `text` with the part that matches `q` marked. */
@@ -2505,6 +2651,12 @@ export function Hits({
             <a
               href={h.href}
               onPointerMove={() => i !== at && setAt(i)}
+              onClick={(e) => {
+                const to = ownLink(e);
+                if (!to) return;
+                e.preventDefault();
+                go(to);
+              }}
               className={cn(
                 "flex min-w-0 items-center gap-2.5 px-3 py-[7px] text-[13px] [&>svg]:text-muted-foreground [&>svg]:size-3.5 [&>svg]:shrink-0",
                 i === at && "bg-accent",
@@ -2546,7 +2698,11 @@ export function Finder({
   const { at, setAt, onKey } = useHitKeys(hits);
   useEffect(() => {
     addEventListener("hashchange", onClose);
-    return () => removeEventListener("hashchange", onClose);
+    addEventListener("popstate", onClose);
+    return () => {
+      removeEventListener("hashchange", onClose);
+      removeEventListener("popstate", onClose);
+    };
   }, [onClose]);
   return (
     <div

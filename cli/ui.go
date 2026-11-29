@@ -18,11 +18,11 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/0x19/ahto/src/config"
-	"github.com/0x19/ahto/src/identity"
-	"github.com/0x19/ahto/src/p2p"
-	identityv1 "github.com/0x19/ahto/src/pb/ahto/identity/v1"
-	"github.com/0x19/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/identity"
+	"github.com/inorbithr/ahto/src/p2p"
+	identityv1 "github.com/inorbithr/ahto/src/pb/ahto/identity/v1"
+	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // UICommand returns the "ui" command: it asks the running gateway for a one-time code
@@ -30,8 +30,9 @@ import (
 // address to open.
 func UICommand() *ucli.Command {
 	return &ucli.Command{
-		Name:  "ui",
-		Usage: "print a one-time code that signs the web UI in as this node's owner",
+		Name:     "ui",
+		Category: "Serve",
+		Usage:    "print a one-time code that signs the web UI in as this node's owner",
 		Description: "With identity on, the gateway asks every caller for a session. `ahto ui` signs a " +
 			"challenge with this node's key, over loopback, and prints a code that works once, for " +
 			"five minutes, from this machine only. A new code replaces the last. A gateway with " +

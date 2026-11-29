@@ -9,12 +9,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/0x19/ahto/src/adapters/duckdb"
-	"github.com/0x19/ahto/src/filelist"
-	"github.com/0x19/ahto/src/filerole"
-	"github.com/0x19/ahto/src/git"
-	"github.com/0x19/ahto/src/lake"
-	"github.com/0x19/ahto/src/perf"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/filelist"
+	"github.com/inorbithr/ahto/src/filerole"
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/perf"
 )
 
 // The questions a code browser asks of one repository (atlas/rfc/0005): resolve a ref,
@@ -61,6 +61,8 @@ type Repo struct {
 	mu      sync.Mutex
 	g       *graph // the commit graph, loaded on the first walk (graph.go)
 	reached []*reached
+	p       *people // the authors of g's commits, loaded on the first count (graph.go)
+	pg      *graph  // the graph p was loaded for
 	chains  []*chain
 	listed  []listed // the last trees find.go listed with git into listed_files, newest last
 	// listMu lets one request at a time list a tree, so two never list the same one.
@@ -70,6 +72,16 @@ type Repo struct {
 	// (scope.go).
 	ownMu sync.Mutex
 	own   map[string]string
+
+	// mm is the .mailmap at the snapshot's HEAD, read once when mmRead (people.go).
+	mmMu   sync.Mutex
+	mm     *git.Mailmap
+	mmRead bool
+
+	// lg is the repository's author_logins, read once when lgRead (logins.go).
+	lgMu   sync.Mutex
+	lg     Logins
+	lgRead bool
 }
 
 // chain is a first-parent chain held in the engine's fp_chain table: oids[0] is its head
@@ -146,7 +158,14 @@ func (r *Repo) At(ctx context.Context, rev, to string) (git.OID, error) {
 	}
 	if !ok {
 		if _, _, perr := git.ParseOID(rev); perr == nil {
-			return r.Peel(ctx, git.OID(strings.ToLower(rev)), to)
+			o, err := r.Peel(ctx, git.OID(strings.ToLower(rev)), to)
+			if err != nil || to != "commit" {
+				return o, err
+			}
+			// The commits table is the whole lake's: a full id of another repository's
+			// commit peels too, so check that it is one of r's (an MCP retest, 2026-11-27).
+			_, err = r.commitTree(ctx, o)
+			return o, err
 		}
 		if !isHexPrefix(rev) {
 			return "", notFound("%q is not a ref of the last snapshot of %s nor a commit id", rev, r.Row.DisplayName)
@@ -353,6 +372,8 @@ type CommitSummary struct {
 	Commit string
 	// AuthorTS is the author time in Unix seconds.
 	AuthorTS *int64
+	// CommitTS is the committer time in Unix seconds, set by History only.
+	CommitTS *int64
 	Author   *string
 	Subject  *string
 	// AuthorEmail is set by History only, for the forge profile; the gateway never sends it.
@@ -387,6 +408,9 @@ func (r *Repo) History(ctx context.Context, head git.OID, path, after string, li
 		q += " LIMIT ?"
 		args = append(args, limit+1)
 	}
+	// The committer time of each listed commit, from commits: path_changes copies only the
+	// author, and the page is at most limit+1 rows.
+	q = `SELECT h.*, (SELECT max(c.committer_ts) FROM commits c WHERE c.commit_oid = h.commit_oid) FROM (` + q + `) h ORDER BY h.pos`
 	res, err := r.e.SQL(ctx, q, args...)
 	if err != nil {
 		return nil, "", err
@@ -404,6 +428,7 @@ func (r *Repo) History(ctx context.Context, head git.OID, path, after string, li
 		}
 		c := summary(row[0], row[1], row[2], row[3])
 		c.AuthorEmail = text(row[5])
+		c.CommitTS = integer(row[6])
 		commits = append(commits, c)
 	}
 	return commits, next, nil
@@ -614,9 +639,16 @@ type Object struct {
 	Path string
 }
 
+// commitOfRepo is the WHERE clause of a read of commits c for one commit ($2) of one
+// repository ($1). commits_of($1) joins all of commits to all of repo_commits before the
+// filter on the commit applies: 2.7 s on the first call of a process for golang/go, where
+// this, with the commit filter on both tables, takes 31 ms (the cold get_file of an MCP
+// play, 2026-11-27).
+const commitOfRepo = "c.commit_oid = $2 AND EXISTS (SELECT 1 FROM repo_commits rc WHERE rc.repo_id = $1 AND rc.commit_oid = $2)"
+
 // commitTree is the tree of a commit of the repository.
 func (r *Repo) commitTree(ctx context.Context, commit git.OID) (string, error) {
-	res, err := r.e.SQL(ctx, "SELECT c.tree_oid FROM commits_of(?) c WHERE c.commit_oid = ?", r.Row.RepoID, string(commit))
+	res, err := r.e.SQL(ctx, "SELECT c.tree_oid FROM commits c WHERE "+commitOfRepo, r.Row.RepoID, string(commit))
 	if err != nil {
 		return "", err
 	}
@@ -729,6 +761,13 @@ type Owner struct {
 	Name, Email *string
 	Commits     int64
 	First, Last *int64
+	// NameFrom is where Name came from when it is not the name the commits carry: one of
+	// NameMailmap, NameSignedOffBy, NameEmail, NameCommitter and NameUnknown (people.go).
+	// Empty is the committed name.
+	NameFrom string
+	// Account is the GitHub account of the commits' emails (author_logins), the zero
+	// Account when none was asked.
+	Account Account
 }
 
 // CoChange is a path and the number of commits that changed it with another path.
@@ -945,7 +984,7 @@ func (r *Repo) stats(ctx context.Context, commit git.OID, prefix, only string, o
   FROM changes x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid
   WHERE ch.chain = $1 AND ch.pos >= $2 AND ` + cond + `
 ), g AS (
-  SELECT x.name, count(*) AS n, count(DISTINCT coalesce(c.author_email, c.author_name)) AS a, min(x.pos) AS p
+  SELECT x.name, count(*) AS n, count(DISTINCT ` + authorKey("c") + `) AS a, min(x.pos) AS p
   FROM x JOIN commits c ON c.commit_oid = x.commit_oid GROUP BY x.name
 )
 SELECT g.name, g.n, g.a, c.commit_oid, c.author_ts, c.author_name, split_part(c.message, chr(10), 1), NULL
@@ -957,7 +996,7 @@ FROM g JOIN fp_chain ch ON ch.chain = $1 AND ch.pos = g.p JOIN commits c ON c.co
   FROM path_changes x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid
   WHERE ch.chain = $1 AND ch.pos >= $2 AND ` + cond + `
 )
-SELECT split_part(rest, '/', 1) AS name, count(DISTINCT pos), count(DISTINCT coalesce(author_email, author_name)),
+SELECT split_part(rest, '/', 1) AS name, count(DISTINCT pos), count(DISTINCT ` + authorKey("") + `),
   arg_min(struct_pack(commit_oid, author_ts, author_name, subject), pos) AS last,
   arg_min(struct_pack(new_oid, new_mode, size, line_count, is_binary, utf8_valid, language, is_vendor,
     is_generated, is_test, is_documentation, symlink_target), pos) FILTER (WHERE NOT contains(rest, '/')) AS f
@@ -1025,7 +1064,7 @@ type Commit struct {
 func (r *Repo) Commit(ctx context.Context, commit git.OID) (Commit, error) {
 	res, err := r.e.SQL(ctx, `SELECT c.tree_oid, c.author_name, c.author_email, c.author_ts, c.author_tz,
   c.committer_name, c.committer_email, c.committer_ts, c.committer_tz, c.message
-FROM commits_of(?) c WHERE c.commit_oid = ? LIMIT 1`, r.Row.RepoID, string(commit))
+FROM commits c WHERE `+commitOfRepo+` LIMIT 1`, r.Row.RepoID, string(commit))
 	if err != nil {
 		return Commit{}, err
 	}

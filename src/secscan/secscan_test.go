@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x19/ahto/src/secscan/secscantest"
+	"github.com/inorbithr/ahto/src/secscan/secscantest"
 )
 
 func TestSecrets(t *testing.T) {
@@ -105,6 +105,7 @@ func TestDangerousCalls(t *testing.T) {
 import (
 	"crypto/md5"
 	"crypto/sha1"
+	"crypto/tls"
 	"math/rand"
 	"os/exec"
 	"unsafe"
@@ -117,9 +118,12 @@ func run(name string) {
 	exec.CommandContext(ctx, "git", "log")
 	_ = unsafe.Pointer(nil)
 	_ = &tls.Config{InsecureSkipVerify: true}
+	_, _ = websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"mqtt"}, InsecureSkipVerify: true})
+	_ = map[string]*tls.Config{"a": {
+		MinVersion: tls.VersionTLS12, InsecureSkipVerify: true}}
 	token := rand.Int()
 }
-`, []string{"go-weak-hash-md5", "go-weak-hash-sha1", "go-math-rand-secret", "go-exec-variable", "go-exec-variable", "go-unsafe", "go-tls-insecure-skip-verify"}},
+`, []string{"go-weak-hash-md5", "go-weak-hash-sha1", "go-math-rand-secret", "go-exec-variable", "go-exec-variable", "go-unsafe", "go-tls-insecure-skip-verify", "go-tls-insecure-skip-verify"}},
 		{"rand.go", "package x\nimport \"math/rand\"\nfunc roll() int { return rand.Intn(6) }\n", nil},
 		{"x_test.go", "package x\nimport \"crypto/md5\"\n", []string{"go-weak-hash-md5"}}, // counted as in tests, not listed
 		{"src/a.c", "int main(void) {\n  char b[8];\n  strcpy(b, argv[1]);\n  strcat(b, s);\n  sprintf(b, \"%s\", n);\n  gets(b);\n  fgets(b, 8, f);\n  system(cmd);\n  popen(cmd, \"r\");\n  /* strcpy(a, b) */\n  my_system(x);\n}\n",

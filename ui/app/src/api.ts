@@ -168,6 +168,8 @@ export const RPC = {
   addFunction: "ahto.function.v1.FunctionService.Add",
   removeFunction: "ahto.function.v1.FunctionService.Remove",
   callFunction: "ahto.function.v1.FunctionService.Call",
+  getBlame: "ahto.source.v1.SourceService.GetBlame",
+  runQuery: "ahto.source.v1.SourceService.RunQuery",
 } as const;
 
 /** The line a turned-off write shows on hover. */
@@ -558,6 +560,13 @@ export async function stream(spec: StreamSpec, on: (m: unknown) => void, signal?
   }
   via?.("sse");
   return streamSSE(spec, on, signal);
+}
+
+/** One call over the tab's socket only, with no SSE fallback: the API explorer's WebSocket try, where the
+ *  surface is the point. Rejects with "dropped" when the socket will not open. */
+export function overSocket(spec: StreamSpec, on: (m: unknown) => void, signal?: AbortSignal): Promise<void> {
+  if (typeof WebSocket === "undefined") return Promise.reject(dropped());
+  return tabSocket().call(spec, on, signal);
 }
 
 /** One call in a binary `spec.format` (as "arrow"), which only the socket carries: `on` hears its JSON

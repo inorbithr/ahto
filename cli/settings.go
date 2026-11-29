@@ -4,20 +4,24 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"path/filepath"
+	"io/fs"
+	"os"
 
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
 
-	"github.com/0x19/ahto/src/adapters"
-	"github.com/0x19/ahto/src/config"
-	"github.com/0x19/ahto/src/function"
-	"github.com/0x19/ahto/src/lake"
-	"github.com/0x19/ahto/src/logger"
-	"github.com/0x19/ahto/src/p2p"
-	"github.com/0x19/ahto/src/protocol"
-	"github.com/0x19/ahto/src/settings"
-	"github.com/0x19/ahto/src/source"
+	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/agent"
+	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/function"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/logger"
+	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/settings"
+	"github.com/inorbithr/ahto/src/source"
+	"github.com/inorbithr/ahto/src/task"
+	"github.com/inorbithr/ahto/src/webui"
 )
 
 // Settings is what the ahto command line loads: the base config and one section per
@@ -43,6 +47,15 @@ type Settings struct {
 	// P2P is the peer-to-peer node `ahto serve` runs when p2p.enabled is set; see
 	// package p2p and atlas/rfc/0008.
 	P2P p2p.Settings `yaml:"p2p"`
+
+	// Agents are the coding agents the gateway runs for loopback clients; see package
+	// agent and atlas/rfc/0016. A key comes from the environment, for example
+	// AHTO_AGENTS_GROK_API_KEY.
+	Agents agent.Settings `yaml:"agents"`
+
+	// Tasks is the node's task tree; see package task and atlas/rfc/0020. Only
+	// `ahto serve` opens its file.
+	Tasks task.Settings `yaml:"tasks"`
 }
 
 // SetDefaults fills the settings env starts from.
@@ -51,11 +64,13 @@ func (s *Settings) SetDefaults(env config.Environment) {
 	s.Protocol.SetDefaults()
 	s.Lake.SetDefaults()
 	s.P2P.SetDefaults()
+	s.Agents.SetDefaults()
+	s.Tasks.SetDefaults()
 }
 
 // Validate reports every problem of the settings.
 func (s Settings) Validate() error {
-	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate())
+	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Tasks.Validate())
 }
 
 // gateway builds the gateway from the settings in the context, with the source service
@@ -67,6 +82,11 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member) (g *protocol.Gat
 	if cmd.IsSet("listen") {
 		cfg.Protocol.Listen = cmd.String("listen")
 	}
+	// A stdio client is the process that started this one, and no port is bound: it has
+	// the rights of a loopback client, whatever the listen address and allow_remote say.
+	if cmd.IsSet("stdio") && cmd.Bool("stdio") {
+		cfg.Protocol.Listen, cfg.Protocol.AllowRemote = protocol.DefaultListen, false
+	}
 	src, fns, closeBack, err := backends(ctx, cmd, cfg)
 	if err != nil {
 		return nil, nil, nil, err
@@ -77,13 +97,21 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member) (g *protocol.Gat
 	fns.AllowLocalFolders(!cfg.Protocol.AllowRemote)
 	src.SetPublic(cfg.Public)
 	fns.SetPublic(cfg.Public)
-	set, err := settingsService(ctx, cmd, cfg)
+	agents := agent.NewRegistry(cfg.Agents, agent.Options{Version: cmd.Root().Version})
+	ags := agent.NewServer(agents)
+	ags.SetPublic(cfg.Public)
+	ags.AllowRemote(cfg.Protocol.AllowRemote)
+	set, err := settingsService(ctx, cmd, cfg, agents)
 	if err != nil {
 		closeBack()
 		return nil, nil, nil, err
 	}
-	local := make([]protocol.Local, 0, 5)
-	for _, l := range []func() (protocol.Local, error){src.Local, src.Security().Local, fns.Local, set.Local} {
+	ts, closeTasks := taskService(ctx, cmd, cfg)
+	ts.SetPublic(cfg.Public)
+	closeSources := closeBack
+	closeBack = func() { closeSources(); closeTasks() }
+	local := make([]protocol.Local, 0, 7)
+	for _, l := range []func() (protocol.Local, error){src.Local, src.Security().Local, fns.Local, set.Local, ags.Local, ts.Local} {
 		one, err := l()
 		if err != nil {
 			closeBack()
@@ -96,8 +124,10 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member) (g *protocol.Gat
 		Environment: string(cfg.Env),
 		Logger:      log.Logger,
 		Public:      cfg.Public,
+		Parsed:      parsedLanguages(),
 		Surfaces:    append(src.Surfaces(), fns.Surfaces()...),
 		Binary:      src.Binaries(),
+		UI:          webApp(cmd),
 	}
 	if m != nil {
 		m.svc.Public, m.svc.Origins = cfg.Public, cfg.Protocol.Origins
@@ -117,13 +147,38 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member) (g *protocol.Gat
 	return g, start, func() { g.Close(); closeBack() }, nil
 }
 
+// taskService is the task service. Only `ahto serve` opens the store, read-write; any
+// other command, or a serve whose store does not open (another process holds the
+// file), serves it closed, each call answering UNAVAILABLE with the reason. With p2p
+// on and its key there, ops carry the node's peer id and are signed with its key.
+func taskService(ctx context.Context, cmd *ucli.Command, cfg Settings) (*task.Server, func()) {
+	if cmd.Name != "serve" {
+		return task.NewServer(nil, nil), func() {}
+	}
+	var o task.Options
+	if cfg.P2P.Enabled {
+		if n, err := cfg.P2P.Network(""); err == nil {
+			if key, id, err := p2p.LoadKey(cfg.P2P.KeyPath(n), false); err == nil {
+				o.PeerID, o.Sign = id.String(), key.Sign
+			}
+		}
+	}
+	st, err := task.Open(ctx, cfg.Tasks, o)
+	if err != nil {
+		log.Warn().Err(err).Msg("the task store is not open; the task service answers UNAVAILABLE")
+		return task.NewServer(nil, err), func() {}
+	}
+	return task.NewServer(st, nil), func() { _ = st.Close() }
+}
+
 // liveSettings are the keys a saved change applies to while the gateway runs. Every
 // other key waits for a restart.
-var liveSettings = []string{"log.level", "log.format"}
+var liveSettings = append([]string{"log.level", "log.format"}, agent.LiveKeys()...)
 
 // settingsService lists the settings the gateway runs with and saves changes to the
-// saved file (src/settings). A public gateway lists them read only.
-func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings) (*settings.Server, error) {
+// saved file (src/settings). A public gateway lists them read only. A saved agents key
+// reloads agents.
+func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings, agents *agent.Registry) (*settings.Server, error) {
 	tracer, ok := config.FromContext[Tracer](ctx)
 	if !ok {
 		return nil, errors.New("cli: no settings tracer in the context")
@@ -149,14 +204,21 @@ func settingsService(ctx context.Context, cmd *ucli.Command, cfg Settings) (*set
 		Live:      liveSettings,
 		Apply: func(_ context.Context, traced []config.Traced) error {
 			o := logger.Options{Level: cfg.Log.Level, Format: cfg.Log.Format, Output: out}
+			ag := cfg.Agents
 			for _, t := range traced {
 				switch t.Key() {
 				case "log.level":
 					o.Level = config.Text(t.Value)
 				case "log.format":
 					o.Format = config.Text(t.Value)
+				default:
+					ag.SetLive(t.Key(), t.Value)
 				}
 			}
+			if err := ag.Validate(); err != nil {
+				return err
+			}
+			agents.Reload(ag)
 			return logger.Setup(o)
 		},
 		Locked: map[string]string{
@@ -180,9 +242,10 @@ func backends(ctx context.Context, cmd *ucli.Command, cfg Settings) (src *source
 		lakeDir = lake.DefaultDir()
 	}
 	fns, err = function.NewServer(function.ServerOptions{
-		Dir:      filepath.Join(lakeDir, "functions"),
+		Dir:      function.Dir(lakeDir),
 		Blobs:    src.FunctionBlobs(),
 		SQL:      src.FunctionSQL(),
+		Resolve:  src.FunctionResolve(),
 		Builtins: src.Builtins(),
 		Logger:   log.Logger,
 	})
@@ -193,15 +256,50 @@ func backends(ctx context.Context, cmd *ucli.Command, cfg Settings) (src *source
 	return src, fns, func() { _ = fns.Close(context.WithoutCancel(ctx)); _ = src.Close() }, nil
 }
 
-// ServeCommand returns the "serve" command, which runs the gateway until interrupted.
+// webApp is the web app built into this binary, for `serve` on a port without --no-ui;
+// nil for every other command, and for a build without it (scripts/build.sh embeds it).
+func webApp(cmd *ucli.Command) fs.FS {
+	if cmd.Name != "serve" || cmd.Bool("stdio") || cmd.Bool("no-ui") {
+		return nil
+	}
+	ui, ok := webui.FS()
+	if !ok {
+		log.Debug().Msg("this build has no web app; `mise run dev:all` serves it from ui/app")
+		return nil
+	}
+	return ui
+}
+
+// ServeCommand returns the "serve" command, which runs the gateway until interrupted, or
+// with --stdio serves MCP to the process that started it.
 func ServeCommand() *ucli.Command {
 	return &ucli.Command{
-		Name:  "serve",
-		Usage: "run the gateway: MCP, JSON-RPC, WebSocket, GraphQL, MQTT, gRPC, OpenAPI and the REST routes of every backend on one port; sign-in only on an authority member (p2p.networks[].authority.member)",
+		Name:        "serve",
+		Usage:       "run the gateway: every API and the MCP tools on one port",
+		Description: "MCP, JSON-RPC, WebSocket, GraphQL, MQTT, gRPC, OpenAPI and the REST routes of every backend, on one port, with sign-in only on an authority member (p2p.networks[].authority.member), and the built-in web app at / with the API also below /api (--no-ui leaves it out). --stdio serves the MCP tools over stdin and stdout instead.",
+		Category:    "Serve",
 		Flags: []ucli.Flag{
 			&ucli.StringFlag{Name: "listen", Usage: "host:port to bind (or protocol.listen; default " + protocol.DefaultListen + ")"},
+			&ucli.BoolFlag{Name: "stdio", Usage: "serve MCP over stdin and stdout instead of a port, until stdin closes; logs go to stderr"},
+			&ucli.BoolFlag{Name: "no-ui", Usage: "leave the built-in web app out: only the gateway answers, at / and not below /api"},
 		},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
+			if cmd.Bool("stdio") {
+				g, start, closeAll, err := gateway(ctx, cmd, nil)
+				if err != nil {
+					return err
+				}
+				defer closeAll()
+				start()
+				in, out := cmd.Root().Reader, cmd.Root().Writer
+				if in == nil {
+					in = os.Stdin
+				}
+				if out == nil {
+					out = os.Stdout
+				}
+				return g.ServeMCP(ctx, in, out)
+			}
 			m, stop, err := serveP2P(ctx)
 			if err != nil {
 				return err
@@ -222,8 +320,9 @@ func ServeCommand() *ucli.Command {
 // JSON without serving it.
 func MCPToolsCommand() *ucli.Command {
 	return &ucli.Command{
-		Name:  "mcp-tools",
-		Usage: "print the MCP tools the gateway would list, as JSON",
+		Name:     "mcp-tools",
+		Usage:    "print the MCP tools the gateway would list, as JSON",
+		Category: "Serve",
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			g, _, closeAll, err := gateway(ctx, cmd, nil)
 			if err != nil {

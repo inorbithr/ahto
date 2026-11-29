@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/0x19/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/adapters"
 )
 
 // Settings say how ahto runs git. They live under lake.git in the config.

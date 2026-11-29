@@ -9,9 +9,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/0x19/ahto/src/filerole"
-	"github.com/0x19/ahto/src/git"
-	"github.com/0x19/ahto/src/secscan"
+	"github.com/inorbithr/ahto/src/filerole"
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/secscan"
 )
 
 // Step D of atlas/rfc/0009: the code signals of a commit's files (src/secscan): secrets,

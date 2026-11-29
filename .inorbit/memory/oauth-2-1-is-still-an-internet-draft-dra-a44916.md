@@ -5,7 +5,7 @@ scope: project
 created: 2026-11-22T14:21:30.845713Z
 updated: 2026-11-22T14:21:30.845713Z
 checked: 2026-11-06
-why: seed from the Security role (catalogue v2); source https://datatracker.ietf.org/doc/draft-ietf-oauth-v2-1/
+why: seed from the security checklist; source https://datatracker.ietf.org/doc/draft-ietf-oauth-v2-1/
 pinned: false
 refs: []
 ---

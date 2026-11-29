@@ -18,8 +18,8 @@ import (
 	lcrypto "github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
 
-	"github.com/0x19/ahto/src/identity"
-	"github.com/0x19/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/identity"
+	"github.com/inorbithr/ahto/src/p2p"
 )
 
 // The admin's round: `ca init` makes the CA and the log once; `admit` and `revoke` sign

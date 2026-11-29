@@ -1,0 +1,43 @@
+package query
+
+import (
+	"context"
+
+	"github.com/inorbithr/ahto/src/git"
+)
+
+// ChangesQuery is the changes of the first-parent chain from head: one row per commit of
+// the chain and valid UTF-8 path it changes, at or under path (every path when empty).
+// The columns are commit_oid, pos (0 is head, larger is older), path, status (A, D, M or
+// T), new_oid (NULL when deleted), author_name, author_email, author_ts (Unix seconds)
+// and subject. A commit the lake holds twice counts once.
+//
+// The agent tools that join history to the parse tables read it (symbol_history,
+// explain_symbol, impact), so they agree on what "changed along the branch" means with
+// StatsQuery and File's co-changes.
+func (r *Repo) ChangesQuery(ctx context.Context, head git.OID, path string) (Named, error) {
+	path, err := cleanPath(path)
+	if err != nil {
+		return Named{}, err
+	}
+	if _, err := r.commitTree(ctx, head); err != nil {
+		return Named{}, err
+	}
+	ch, start, release, err := r.chain(ctx, head)
+	if err != nil {
+		return Named{}, err
+	}
+	cond, args := pathFilter("x.path", path)
+	q := `SELECT DISTINCT ON (ch.pos, x.path) x.commit_oid, (ch.pos - ?)::BIGINT AS pos, x.path, x.status, x.new_oid,
+  c.author_name, c.author_email, c.author_ts, split_part(c.message, chr(10), 1) AS subject
+FROM changes x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid JOIN commits c ON c.commit_oid = x.commit_oid
+WHERE ch.chain = ? AND ch.pos >= ? AND x.path IS NOT NULL AND ` + cond
+	if r.e.derived {
+		// path_changes holds the commit's author and subject, and is sorted by path.
+		q = `SELECT DISTINCT ON (ch.pos, x.path) x.commit_oid, (ch.pos - ?)::BIGINT AS pos, x.path, x.status, x.new_oid,
+  x.author_name, x.author_email, x.author_ts, x.subject
+FROM path_changes x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid
+WHERE ch.chain = ? AND ch.pos >= ? AND x.path IS NOT NULL AND ` + cond
+	}
+	return Named{SQL: q, Args: append([]any{start, ch.id, start}, args...), Release: release}, nil
+}

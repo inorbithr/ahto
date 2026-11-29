@@ -13,9 +13,9 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/0x19/ahto/src/adapters/arrow"
-	functionv1 "github.com/0x19/ahto/src/pb/ahto/function/v1"
-	"github.com/0x19/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/adapters/arrow"
+	functionv1 "github.com/inorbithr/ahto/src/pb/ahto/function/v1"
+	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // SurfaceArrow is the name of the Arrow surface of built-ins under protocol.surfaces.

@@ -34,9 +34,9 @@ The engine was not the slow part. Three things in the UI were.
 | Page | Before | After |
 |---|---|---|
 | Linux Query | 45 requests; schema asked at 2.1 s; script 357 ms | 20 requests; schema asked at 0.70 s, back at 0.91 s; first chart back at 1.46 s; script 201 ms |
-| Go Query | — | schema back at 0.93 s |
+| Go Query | not measured | schema back at 0.93 s |
 | Linux City | stats 23.7 MB in 4.7 s (WebSocket JSON); script 1.7 s; heap 88 MB | Arrow stats 14.66 MB in 3.7–4.3 s; script 0.36–0.40 s; heap 53–82 MB; 20–22 requests |
-| Go City | — | Arrow stats 2.5 MB in 2.4 s; script 0.27 s |
+| Go City | not measured | Arrow stats 2.5 MB in 2.4 s; script 0.27 s |
 | Linux → Go switch | about 6 requests 404 | none; every request after the switch names Go's commit |
 
 The Linux City also showed a layout fault: its Districts list ran the file and line counts together ("38,19926,838,880"), because the number columns were 32 px and 48 px wide.

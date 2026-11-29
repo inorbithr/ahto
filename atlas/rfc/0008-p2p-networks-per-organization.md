@@ -458,7 +458,7 @@ Example files for each node kind, checked by a test that loads and validates the
      - key files;
      - `ahto p2p init` and `ahto p2p id`;
      - config and validation;
-     - start and stop from `serve`.
+     - start and stop from `serve`;
      - the peer-list gate (`peers` with `enabled`), reloaded on SIGHUP.
    - Tests: two in-process nodes connect over QUIC and over TCP; a bad config fails with the
      field named; the key file is 0600 and stays the same across restarts; a stranger and a
@@ -547,9 +547,10 @@ Found while building:
 Decided:
 
 - `admission: members` is refused by `Validate` until the membership log exists, so no
-  network quietly runs open or list-only when it was meant to check members. (Chunk 2 built the log; see below.)
+  network quietly runs open or list-only when it was meant to check members. Chunk 2 built
+  the log; see below.
 - One network per node for now, as the design says.
-- No authentication on the gateway is unchanged; the P2P port is gated by peer ID only.
+- The gateway still has no authentication; the P2P port is gated by peer ID only.
 
 Proof: `go test -race ./src/p2p/ ./cli/` on 2026-11-24. `TestPeerList` covers QUIC and TCP,
 server and client, a stranger, a disabled peer, a disabled bootstrap and a reload that cuts a

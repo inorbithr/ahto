@@ -7,7 +7,6 @@ package p2p
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,6 +14,8 @@ import (
 
 	"github.com/libp2p/go-libp2p/core/peer"
 	ma "github.com/multiformats/go-multiaddr"
+
+	"github.com/inorbithr/ahto/src/internal/datadir"
 )
 
 // Node modes.
@@ -189,15 +190,7 @@ func (s *Settings) SetDefaults() {
 }
 
 // DefaultDir is where node keys are kept when p2p.dir is not set.
-func DefaultDir() string {
-	if d := os.Getenv("XDG_DATA_HOME"); d != "" && filepath.IsAbs(d) {
-		return filepath.Join(d, "ahto", "p2p")
-	}
-	if h, err := os.UserHomeDir(); err == nil && h != "" {
-		return filepath.Join(h, ".local", "share", "ahto", "p2p")
-	}
-	return ""
-}
+func DefaultDir() string { return datadir.Join("p2p") }
 
 // Admit is the network's admission mode: as set, else list without a CA and members
 // with one.

@@ -6,17 +6,19 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"runtime"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/0x19/ahto/src/adapters/duckdb"
-	"github.com/0x19/ahto/src/git"
-	"github.com/0x19/ahto/src/lake"
-	"github.com/0x19/ahto/src/query"
+	"golang.org/x/sync/semaphore"
+
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // RunOptions says what one parse run does.
@@ -104,6 +106,33 @@ type job struct {
 	size   int64
 	src    []byte
 	status string // "" to parse
+	weight int64  // the bytes of the budget it holds till it is written
+}
+
+// budget bounds the source bytes read and not yet written, so large files are parsed
+// nearly alone while small ones keep every worker busy. A file's syntax tree takes some 50
+// times its size while it is parsed: 14 workers on 4 MB C files at once would need
+// several GB (2026-11-29). A file weighs its size, up to the whole budget.
+type budget struct {
+	sem *semaphore.Weighted
+	max int64
+}
+
+func newBudget(maxBytes int64) *budget {
+	n := max(maxBytes, 1<<20)
+	return &budget{sem: semaphore.NewWeighted(n), max: n}
+}
+
+// take waits till size bytes are free and gives the weight to release.
+func (b *budget) take(ctx context.Context, size int64) (int64, error) {
+	w := min(max(size, 1), b.max)
+	return w, b.sem.Acquire(ctx, w)
+}
+
+func (b *budget) release(w int64) {
+	if w > 0 {
+		b.sem.Release(w)
+	}
 }
 
 // Run parses the Go blobs of the lake that the seen index "parsed" does not hold, and
@@ -135,7 +164,7 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 	}()
 	todo := cands[:0]
 	for _, c := range cands {
-		format := formatOf(c.oid)
+		format := c.oid.Format().String()
 		s, ok := old[format]
 		if !ok {
 			if name, ok := m.Seen[lake.SeenKey("parsed", format)]; ok {
@@ -171,21 +200,24 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 	}
 	workers = max(1, min(workers, len(todo)/64)) // a small run writes few files
 	jobs := make(chan job, 4*workers)
+	inFlight := newBudget(set.MaxBytes)
+	out := newTables(l, r)
 	ws := make([]*worker, workers)
 	var wg sync.WaitGroup
 	for i := range ws {
-		ws[i] = newWorker(l, r, st.SyntaxNodes)
-		wg.Go(func() { ws[i].run(ctx, jobs, cancel) })
+		ws[i] = newWorker(out, r.ID(), st.SyntaxNodes)
+		wg.Go(func() { ws[i].run(ctx, jobs, cancel, inFlight) })
 	}
 
-	readErr := feed(ctx, l, runner, repos, todo, set, jobs, o.Progress)
+	readErr := feed(ctx, l, runner, repos, todo, set, inFlight, jobs, o.Progress)
 	close(jobs)
 	wg.Wait()
 
 	errs := []error{readErr}
 	for _, w := range ws {
-		errs = append(errs, w.err, w.close())
+		errs = append(errs, w.err)
 	}
+	errs = append(errs, out.close())
 	if err := errors.Join(errs...); err != nil {
 		_ = r.Abort()
 		return st, err
@@ -205,7 +237,7 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 	}
 	st.Reparsed = int64(len(reparsed))
 	change := lake.ManifestChange{Seen: map[string]string{}}
-	if change.Replace, err = query.Supersede(ctx, l, r, reparsed); err != nil {
+	if change.Drop, err = query.Supersede(ctx, l, r, reparsed); err != nil {
 		_ = r.Abort()
 		return st, fmt.Errorf("parse: drop the old rows: %w", err)
 	}
@@ -231,13 +263,7 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 
 // repoList is the repositories to read, sorted: every live one, or those named.
 func repoList(m lake.Manifest, want []string) ([]string, error) {
-	var out []string
-	for id, s := range m.Repos {
-		if !s.Removed {
-			out = append(out, id)
-		}
-	}
-	slices.Sort(out)
+	out := m.LiveRepos()
 	if len(want) == 0 {
 		return out, nil
 	}
@@ -275,18 +301,10 @@ func candidates(ctx context.Context, l *lake.Lake) ([]candidate, error) {
 	return out, nil
 }
 
-func formatOf(o git.OID) string {
-	if len(o) == git.SHA256.HexLen() {
-		return git.SHA256.String()
-	}
-	return git.SHA1.String()
-}
-
 // feed reads the blobs of todo from the mirrors, one repository after another, and sends
 // them to the workers. A blob is read from the first repository that has it.
-func feed(ctx context.Context, l *lake.Lake, runner *git.Runner, repos []string, todo []candidate, set lake.Parse, jobs chan<- job, progress func(done, total int64)) error {
+func feed(ctx context.Context, l *lake.Lake, runner *git.Runner, repos []string, todo []candidate, set lake.Parse, inFlight *budget, jobs chan<- job, progress func(done, total int64)) error {
 	left := make(map[git.OID]candidate, len(todo))
-	langs := make(map[git.OID]string)
 	for _, c := range todo {
 		left[c.oid] = c
 	}
@@ -306,63 +324,28 @@ func feed(ctx context.Context, l *lake.Lake, runner *git.Runner, repos []string,
 			}
 			return nil
 		case <-ctx.Done():
+			inFlight.release(j.weight)
 			return ctx.Err()
 		}
 	}
-	for _, repo := range repos {
-		if len(left) == 0 {
-			break
+	pick := func(id git.OID) (bool, error) {
+		switch c := left[id]; {
+		case c.size > set.MaxBytes:
+			return false, send(job{oid: id, lang: c.lang, size: c.size, status: lake.ParseSkippedSize})
+		case c.generated && set.SkipGenerated:
+			return false, send(job{oid: id, lang: c.lang, size: c.size, status: lake.ParseSkippedGenerated})
 		}
-		dir, err := l.MirrorDir(repo)
+		return true, nil
+	}
+	err := l.EachBlob(ctx, runner, repos, slices.Collect(maps.Keys(left)), pick, func(oi git.ObjectInfo, b []byte) error {
+		w, err := inFlight.take(ctx, int64(len(b)))
 		if err != nil {
 			return err
 		}
-		var here []git.OID
-		err = runner.AllObjects(ctx, dir, func(oi git.ObjectInfo) error {
-			if oi.Type == "blob" {
-				if _, ok := left[oi.OID]; ok {
-					here = append(here, oi.OID)
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			return fmt.Errorf("parse: list the objects of %s: %w", repo, err)
-		}
-		sort.Slice(here, func(i, j int) bool { return here[i] < here[j] })
-		var read []git.OID
-		for _, id := range here {
-			c := left[id]
-			delete(left, id)
-			switch {
-			case c.size > set.MaxBytes:
-				err = send(job{oid: id, lang: c.lang, size: c.size, status: lake.ParseSkippedSize})
-			case c.generated && set.SkipGenerated:
-				err = send(job{oid: id, lang: c.lang, size: c.size, status: lake.ParseSkippedGenerated})
-			default:
-				read = append(read, id)
-				langs[id] = c.lang
-			}
-			if err != nil {
-				return err
-			}
-		}
-		if len(read) == 0 {
-			continue
-		}
-		s, err := runner.OpenStream(ctx, dir)
-		if err != nil {
-			return err
-		}
-		err = s.Each(ctx, slices.Values(read), func(git.ObjectInfo) bool { return true }, func(oi git.ObjectInfo, b []byte) error {
-			return send(job{oid: oi.OID, lang: langs[oi.OID], size: oi.Size, src: bytes.Clone(b)})
-		})
-		if cerr := s.Close(); err == nil {
-			err = cerr
-		}
-		if err != nil {
-			return fmt.Errorf("parse: read the blobs of %s: %w", repo, err)
-		}
+		return send(job{oid: oi.OID, lang: left[oi.OID].lang, size: oi.Size, src: bytes.Clone(b), weight: w})
+	})
+	if err != nil {
+		return fmt.Errorf("parse: %w", err)
 	}
 	// A blob no mirror has (a repository was removed) stays unparsed and is listed again
 	// by the next run.
@@ -380,46 +363,79 @@ func (st *Stats) add(o Stats) {
 	}
 }
 
-// worker parses blobs and writes their rows to files of its own.
-type worker struct {
-	nodes    bool
-	status   *lake.TableWriter[lake.ParseStatusRow]
-	symbols  *lake.TableWriter[lake.SymbolRow]
-	imports  *lake.TableWriter[lake.ImportRow]
-	refs     *lake.TableWriter[lake.SymbolRefRow]
-	calls    *lake.TableWriter[lake.CallRow]
-	comments *lake.TableWriter[lake.CommentRow]
-	syntax   *lake.TableWriter[lake.SyntaxNodeRow]
-	runID    string
-	stats    Stats
-	seen     map[string][][]byte
-	err      error
+// tables are the run's writers of the parsing tables, one per table, which every worker
+// shares. A parquet writer holds a page buffer and a dictionary per column; one writer per
+// table and worker held 300 MB of them at 14 workers on a 40 MB repository (2026-11-29).
+// A worker parses on its own and holds a table's lock only to hand over one blob's rows,
+// which stay together in their order.
+type tables struct {
+	status   locked[lake.ParseStatusRow]
+	symbols  locked[lake.SymbolRow]
+	imports  locked[lake.ImportRow]
+	refs     locked[lake.SymbolRefRow]
+	calls    locked[lake.CallRow]
+	comments locked[lake.CommentRow]
+	syntax   locked[lake.SyntaxNodeRow]
 }
 
-func newWorker(l *lake.Lake, r *lake.Run, nodes bool) *worker {
-	return &worker{
-		nodes:    nodes,
-		status:   lake.NewTableWriter[lake.ParseStatusRow](l, r, lake.TableParseStatus),
-		symbols:  lake.NewTableWriter[lake.SymbolRow](l, r, lake.TableSymbols),
-		imports:  lake.NewTableWriter[lake.ImportRow](l, r, lake.TableImports),
-		refs:     lake.NewTableWriter[lake.SymbolRefRow](l, r, lake.TableSymbolRefs),
-		calls:    lake.NewTableWriter[lake.CallRow](l, r, lake.TableCalls),
-		comments: lake.NewTableWriter[lake.CommentRow](l, r, lake.TableComments),
-		syntax:   lake.NewTableWriter[lake.SyntaxNodeRow](l, r, lake.TableSyntaxNodes),
-		runID:    r.ID(),
-		stats:    Stats{Rows: map[string]int64{}},
-		seen:     map[string][][]byte{},
+func newTables(l *lake.Lake, r *lake.Run) *tables {
+	return &tables{
+		status:   locked[lake.ParseStatusRow]{w: lake.NewTableWriter[lake.ParseStatusRow](l, r, lake.TableParseStatus)},
+		symbols:  locked[lake.SymbolRow]{w: lake.NewTableWriter[lake.SymbolRow](l, r, lake.TableSymbols)},
+		imports:  locked[lake.ImportRow]{w: lake.NewTableWriter[lake.ImportRow](l, r, lake.TableImports)},
+		refs:     locked[lake.SymbolRefRow]{w: lake.NewTableWriter[lake.SymbolRefRow](l, r, lake.TableSymbolRefs)},
+		calls:    locked[lake.CallRow]{w: lake.NewTableWriter[lake.CallRow](l, r, lake.TableCalls)},
+		comments: locked[lake.CommentRow]{w: lake.NewTableWriter[lake.CommentRow](l, r, lake.TableComments)},
+		syntax:   locked[lake.SyntaxNodeRow]{w: lake.NewTableWriter[lake.SyntaxNodeRow](l, r, lake.TableSyntaxNodes)},
 	}
 }
 
-func (w *worker) run(ctx context.Context, jobs <-chan job, cancel context.CancelFunc) {
+func (t *tables) close() error {
+	return errors.Join(t.status.w.Close(), t.symbols.w.Close(), t.imports.w.Close(), t.refs.w.Close(),
+		t.calls.w.Close(), t.comments.w.Close(), t.syntax.w.Close())
+}
+
+// locked is a table writer that several workers share.
+type locked[T any] struct {
+	mu sync.Mutex
+	w  *lake.TableWriter[T]
+}
+
+// write appends one blob's rows as a group: in one file and in their order.
+func (l *locked[T]) write(rows []T) (int, error) {
+	if len(rows) == 0 {
+		return 0, nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if err := l.w.WriteGroup(rows...); err != nil {
+		return 0, err
+	}
+	return len(rows), nil
+}
+
+// worker parses blobs and writes their rows to the shared tables.
+type worker struct {
+	nodes bool
+	out   *tables
+	runID string
+	stats Stats
+	seen  map[string][][]byte
+	err   error
+}
+
+func newWorker(out *tables, runID string, nodes bool) *worker {
+	return &worker{nodes: nodes, out: out, runID: runID, stats: Stats{Rows: map[string]int64{}}, seen: map[string][][]byte{}}
+}
+
+func (w *worker) run(ctx context.Context, jobs <-chan job, cancel context.CancelFunc, inFlight *budget) {
 	for j := range jobs {
-		if w.err != nil || ctx.Err() != nil {
-			continue // drain, so the feeder does not block
+		if w.err == nil && ctx.Err() == nil { // else drain, so the feeder does not block
+			if w.err = w.one(j); w.err != nil {
+				cancel()
+			}
 		}
-		if w.err = w.one(j); w.err != nil {
-			cancel()
-		}
+		inFlight.release(j.weight)
 	}
 }
 
@@ -445,11 +461,11 @@ func (w *worker) one(j job) error {
 	} else {
 		w.stats.Skipped++
 	}
-	if _, err := w.status.Write(row); err != nil {
+	if _, err := w.out.status.write([]lake.ParseStatusRow{row}); err != nil {
 		return err
 	}
 	w.stats.Rows[lake.TableParseStatus]++
-	f := formatOf(j.oid)
+	f := j.oid.Format().String()
 	w.seen[f] = append(w.seen[f], j.oid.Bytes())
 	return nil
 }
@@ -474,11 +490,11 @@ func (w *worker) write(blob string, res *Result) error {
 		table string
 		write func() (int, error)
 	}{
-		{lake.TableSymbols, func() (int, error) { return w.symbols.Write(res.Symbols...) }},
-		{lake.TableImports, func() (int, error) { return w.imports.Write(res.Imports...) }},
-		{lake.TableSymbolRefs, func() (int, error) { return w.refs.Write(res.Refs...) }},
-		{lake.TableCalls, func() (int, error) { return w.calls.Write(res.Calls...) }},
-		{lake.TableComments, func() (int, error) { return w.comments.Write(res.Comments...) }},
+		{lake.TableSymbols, func() (int, error) { return w.out.symbols.write(res.Symbols) }},
+		{lake.TableImports, func() (int, error) { return w.out.imports.write(res.Imports) }},
+		{lake.TableSymbolRefs, func() (int, error) { return w.out.refs.write(res.Refs) }},
+		{lake.TableCalls, func() (int, error) { return w.out.calls.write(res.Calls) }},
+		{lake.TableComments, func() (int, error) { return w.out.comments.write(res.Comments) }},
 	} {
 		n, err := t.write()
 		w.stats.Rows[t.table] += int64(n)
@@ -487,18 +503,10 @@ func (w *worker) write(blob string, res *Result) error {
 		}
 	}
 	if w.nodes && len(res.Nodes) > 0 {
-		if err := w.syntax.WriteGroup(NodeRows(blob, res.Nodes)...); err != nil {
+		if _, err := w.out.syntax.write(NodeRows(blob, res.Nodes)); err != nil {
 			return err
 		}
 		w.stats.Rows[lake.TableSyntaxNodes] += int64(len(res.Nodes))
 	}
 	return nil
-}
-
-func (w *worker) close() error {
-	var errs []error
-	for _, c := range []interface{ Close() error }{w.status, w.symbols, w.imports, w.refs, w.calls, w.comments, w.syntax} {
-		errs = append(errs, c.Close())
-	}
-	return errors.Join(errs...)
 }

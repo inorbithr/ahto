@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/big"
 	"reflect"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc"
@@ -18,11 +19,11 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/0x19/ahto/src/adapters/duckdb"
-	"github.com/0x19/ahto/src/internal/paging"
-	"github.com/0x19/ahto/src/lake"
-	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
-	"github.com/0x19/ahto/src/query"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/internal/paging"
+	"github.com/inorbithr/ahto/src/lake"
+	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // The rpcs of the developer workbench boards (atlas/prd/0002, atlas/rfc/0005 section of
@@ -93,11 +94,19 @@ func (s *Server) ListAuthors(ctx context.Context, req *sourcev1.ListAuthorsReque
 		if err != nil {
 			return nil, err
 		}
+		limit, err := paging.Size("limit", req.GetLimit(), 0, math.MaxInt32)
+		if err != nil {
+			return nil, err
+		}
 		authors, err := r.AuthorsIn(ctx, commit, req.GetPath(), rg)
 		if err != nil {
 			return nil, err
 		}
-		return &sourcev1.ListAuthorsResponse{Authors: owners(authors, s.public.Load())}, nil
+		total := int64(len(authors))
+		if limit > 0 && len(authors) > limit {
+			authors = authors[:limit]
+		}
+		return &sourcev1.ListAuthorsResponse{Authors: owners(authors, s.public.Load()), Total: total}, nil
 	})
 }
 
@@ -128,9 +137,54 @@ func (s *Server) GetUpkeep(ctx context.Context, req *sourcev1.GetUpkeepRequest) 
 	})
 }
 
-// GetBlame blames a file at a commit with git on the repository's mirror. The answer is
-// cached like the lake's, since the commit fixes it.
+// GetBlame blames a file at a commit with git on the repository's mirror, whole or a range
+// of lines. The whole blame is cached like the lake's answers, since the commit fixes it;
+// a range is cut from it.
 func (s *Server) GetBlame(ctx context.Context, req *sourcev1.GetBlameRequest) (*sourcev1.GetBlameResponse, error) {
+	start, end := int(req.GetStartLine()), int(req.GetEndLine())
+	if start < 0 || end < 0 || (end > 0 && start > end) {
+		return nil, status.Errorf(codes.InvalidArgument, "lines %d to %d are not a range; they count from 1 and 0 means the first or the last", start, end)
+	}
+	whole := proto.CloneOf(req)
+	whole.StartLine, whole.EndLine = 0, 0
+	out, err := s.blame(ctx, whole)
+	if err != nil || (start <= 1 && end == 0) {
+		return out, err
+	}
+	if start > int(out.GetTotalLines()) {
+		return nil, status.Errorf(codes.InvalidArgument, "start_line %d is past the last line, %d", start, out.GetTotalLines())
+	}
+	return blameLines(out, max(start, 1), end), nil
+}
+
+// blameLines is the part of a whole blame from line start to end (0 for the last): the
+// hunks across the range, cut to it, and the commits they name.
+func blameLines(b *sourcev1.GetBlameResponse, start, end int) *sourcev1.GetBlameResponse {
+	if end == 0 || end > int(b.GetTotalLines()) {
+		end = int(b.GetTotalLines())
+	}
+	out := &sourcev1.GetBlameResponse{TotalLines: b.GetTotalLines()}
+	named := map[string]bool{}
+	for _, h := range b.GetHunks() {
+		first, last := int(h.GetLine()), int(h.GetLine()+h.GetLines())-1
+		if last < start || first > end {
+			continue
+		}
+		cut := max(start-first, 0)
+		out.Hunks = append(out.Hunks, &sourcev1.BlameHunk{Commit: h.GetCommit(), Path: h.GetPath(),
+			OriginalLine: h.GetOriginalLine() + lake.Int32(cut), Line: lake.Int32(first + cut),
+			Lines: lake.Int32(min(last, end) - first - cut + 1)})
+		named[h.GetCommit()] = true
+	}
+	for _, c := range b.GetCommits() {
+		if named[c.GetCommit()] {
+			out.Commits = append(out.Commits, c)
+		}
+	}
+	return out
+}
+
+func (s *Server) blame(ctx context.Context, req *sourcev1.GetBlameRequest) (*sourcev1.GetBlameResponse, error) {
 	return cached(ctx, s, "GetBlame", req.GetRepo(), req, func(st *state, r *query.Repo) (*sourcev1.GetBlameResponse, error) {
 		commit, err := commitArg(ctx, r, req.GetCommit())
 		if err != nil {
@@ -156,16 +210,21 @@ func (s *Server) GetBlame(ctx context.Context, req *sourcev1.GetBlameRequest) (*
 			s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: git blame failed")
 			return nil, status.Errorf(codes.Internal, "git blame of %s at %s failed on the mirror", o.Path, commit)
 		}
+		lg, err := r.Logins(ctx)
+		if err != nil {
+			return nil, err
+		}
 		hide := s.public.Load()
 		out := &sourcev1.GetBlameResponse{Hunks: make([]*sourcev1.BlameHunk, 0, len(b.Hunks)), Commits: make([]*sourcev1.BlameCommit, 0, len(b.Commits))}
 		for _, h := range b.Hunks {
 			out.Hunks = append(out.Hunks, &sourcev1.BlameHunk{Commit: string(h.Commit), Path: h.Path,
 				OriginalLine: lake.Int32(h.OrigLine), Line: lake.Int32(h.Line), Lines: lake.Int32(h.Lines)})
+			out.TotalLines = max(out.TotalLines, lake.Int32(h.Line+h.Lines-1))
 		}
 		for _, c := range b.Commits {
 			out.Commits = append(out.Commits, &sourcev1.BlameCommit{Commit: string(c.OID), Author: hidden(c.Author, hide), Email: email(c.AuthorEmail, hide),
 				AuthorTime: timestamppb.New(time.Unix(c.AuthorTime, 0)), Subject: hidden(c.Summary, hide), Boundary: c.Boundary,
-				Previous: string(c.Previous), PreviousPath: c.PreviousPath, Profile: profileOf(c.Author, c.AuthorEmail)})
+				Previous: string(c.Previous), PreviousPath: c.PreviousPath, Profile: profileOf(c.Author, c.AuthorEmail, lg.Of(c.AuthorEmail))})
 		}
 		return out, nil
 	})
@@ -173,18 +232,54 @@ func (s *Server) GetBlame(ctx context.Context, req *sourcev1.GetBlameRequest) (*
 
 // GetSchema lists the tables RunQuery reads with their columns (lake.Schema). It needs no
 // lake: the schema is the code's.
-func (s *Server) GetSchema(_ context.Context, req *sourcev1.GetSchemaRequest) (*sourcev1.GetSchemaResponse, error) {
-	tables, err := lake.Schema(req.GetTable())
-	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
-	}
+func (s *Server) GetSchema(ctx context.Context, req *sourcev1.GetSchemaRequest) (*sourcev1.GetSchemaResponse, error) {
 	out := &sourcev1.GetSchemaResponse{}
-	for _, t := range tables {
-		st := &sourcev1.SchemaTable{Name: t.Name}
-		for _, c := range t.Columns {
-			st.Columns = append(st.Columns, &sourcev1.SchemaColumn{Name: c.Name, Type: c.Type, Description: c.Doc})
+	if !strings.HasPrefix(req.GetTable(), lake.DerivedPrefix) {
+		tables, err := lake.Schema(req.GetTable())
+		if err != nil {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
 		}
-		out.Tables = append(out.Tables, st)
+		for _, t := range tables {
+			st := &sourcev1.SchemaTable{Name: t.Name}
+			for _, c := range t.Columns {
+				st.Columns = append(st.Columns, &sourcev1.SchemaColumn{Name: c.Name, Type: c.Type, Description: c.Doc})
+			}
+			out.Tables = append(out.Tables, st)
+		}
+		if req.GetTable() != "" {
+			return out, nil
+		}
+	}
+	// The tables the lake's functions wrote (fn_<name>): their columns are what the
+	// function's manifest made them, so DuckDB says them (play retest, 2026-11-29: the
+	// schema left out an fn_ table of 203,153 rows).
+	// The lake's own tables need no open lake, so the whole listing answers without one.
+	st, release, err := s.acquire(ctx)
+	if err != nil {
+		if req.GetTable() == "" {
+			return out, nil
+		}
+		return nil, err
+	}
+	defer release()
+	for _, t := range st.engine.Manifest().Derived() {
+		if req.GetTable() != "" && t != req.GetTable() {
+			continue
+		}
+		cols, err := st.engine.SQL(ctx, "DESCRIBE SELECT * FROM "+duckdb.QuoteName(t))
+		if err != nil {
+			return nil, s.queryError(ctx, err)
+		}
+		table := &sourcev1.SchemaTable{Name: t}
+		for _, r := range cols.Rows {
+			name, _ := r[0].(string)
+			typ, _ := r[1].(string)
+			table.Columns = append(table.Columns, &sourcev1.SchemaColumn{Name: name, Type: typ, Description: "written by a function of the lake"})
+		}
+		out.Tables = append(out.Tables, table)
+	}
+	if len(out.Tables) == 0 {
+		return nil, status.Errorf(codes.InvalidArgument, "no table %q; the functions of the lake have not written it", req.GetTable())
 	}
 	return out, nil
 }
@@ -323,10 +418,26 @@ func (s *Server) queryError(ctx context.Context, err error) error {
 func owners(in []query.Owner, hide bool) []*sourcev1.Owner {
 	out := make([]*sourcev1.Owner, 0, len(in))
 	for _, o := range in {
+		p := profileOf(deref(o.Name), deref(o.Email), o.Account)
+		if o.NameFrom == query.NameEmail { // a role address stands in for the name: a robot, not a person
+			if p == nil {
+				p = &sourcev1.Profile{}
+			}
+			p.Bot = true
+		}
 		out = append(out, &sourcev1.Owner{Name: hidden(deref(o.Name), hide), Email: email(deref(o.Email), hide), Commits: o.Commits,
-			FirstTime: unixTime(o.First), LastTime: unixTime(o.Last), Profile: profileOf(deref(o.Name), deref(o.Email))})
+			FirstTime: unixTime(o.First), LastTime: unixTime(o.Last), Profile: p, NameSource: nameSources[o.NameFrom]})
 	}
 	return out
+}
+
+// nameSources is the NameSource of each query.Owner NameFrom.
+var nameSources = map[string]sourcev1.NameSource{
+	query.NameMailmap:     sourcev1.NameSource_NAME_SOURCE_MAILMAP,
+	query.NameSignedOffBy: sourcev1.NameSource_NAME_SOURCE_SIGNED_OFF_BY,
+	query.NameEmail:       sourcev1.NameSource_NAME_SOURCE_EMAIL,
+	query.NameCommitter:   sourcev1.NameSource_NAME_SOURCE_COMMITTER,
+	query.NameUnknown:     sourcev1.NameSource_NAME_SOURCE_UNKNOWN,
 }
 
 // email is an author's email address, empty when hide is set.

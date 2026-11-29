@@ -11,9 +11,9 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/0x19/ahto/src/git/gittest"
-	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
-	"github.com/0x19/ahto/src/syncer"
+	"github.com/inorbithr/ahto/src/git/gittest"
+	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/syncer"
 )
 
 // send calls a REST route with a JSON body and decodes a 200 answer into out; it
@@ -160,6 +160,17 @@ func TestSyncRoutes(t *testing.T) {
 	if name, data := recent(&watched); name != "message" || !watched.GetReset_() || len(watched.GetJobs()) != 1 ||
 		watched.GetJobs()[0].GetId() != synced.GetJob().GetId() {
 		t.Fatalf("first watch message with per_repo 1: %s %s", name, data)
+	}
+
+	// wait_seconds answers the finished job, and the new commit reads at once.
+	gittest.Commit(t, src, "b.txt", "b\n", "second")
+	if code := f.send(t, http.MethodPost, "/v1/source/repositories/"+newID+"/sync", `{"wait_seconds": 120}`, &synced); code != http.StatusOK ||
+		synced.GetJob().GetState() != syncer.StateDone || synced.GetJob().GetResult().GetStatus() != "published" {
+		t.Fatalf("sync and wait: %d %v", code, synced.GetJob())
+	}
+	var file sourcev1.GetFileResponse
+	if code := f.send(t, http.MethodGet, "/v1/source/file?repo="+newID+"&path=b.txt", "", &file); code != http.StatusOK {
+		t.Fatalf("the synced commit's file: %d", code)
 	}
 
 	var removed sourcev1.RemoveRepositoryResponse

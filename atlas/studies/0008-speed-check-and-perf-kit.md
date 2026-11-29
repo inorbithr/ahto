@@ -195,6 +195,8 @@ query. No amount of trimming gets a process that links DuckDB down to 17 ms.
    `--env`, then `--repo`, `--at`, `-o` and one path prefix) from the lake's cache and
    `exec`s the engine, with the same arguments and environment, for everything else.
    `mise run build` and `mise run release` build and ship both, side by side.
+   **Reverted 2026-11-26 (atlas/adr/0008):** ahto is one binary again; the cache path
+   below stays in it, before DuckDB opens.
 2. **A listing cache.** `src/filelist` (standard library only) saves each listing the
    engine prints to `<lake>/cache/files/<key>`, keyed on `--repo` and `--at` as given and
    stamped with the build's version, the lake id and the current manifest's name. Any
@@ -260,14 +262,14 @@ source adds a second repository to the lake, and then `history` asks for `--repo
 |---|---|---|
 | Label | Apple M4 Pro, 48 GB | Cloud server, 8 vCPU, 16 GB |
 | CPUs, memory | 14, 48 GiB | 8 vCPU, 15.2 GiB visible |
-| OS | macOS 27.0.1 | Ubuntu 26.04.1 LTS, Linux 7.0.0-44-generic |
+| OS | macOS 27.0.1 | Ubuntu 26.04 LTS |
 | git | 2.56.1 | 2.53.0 |
 | ahto | `7622239-dirty` | `7622239-dirty` |
 | Started (UTC) | 2026-11-25 20:42:38 | 2026-11-25 20:43:33 |
 | Load average, start / end (1 min) | 19.72 / 37.76 | 0.14 / 4.72 |
 | First crawl from | a local bare mirror of golang/go | github.com/golang/go |
 
-The demo server is a Hetzner CPX42 (8 vCPU, 16 GB). The kernel shows 15.2 GiB. The
+The demo server is a cloud server (8 vCPU, 16 GB). The kernel shows 15.2 GiB. The
 site label says only "Cloud server". The run there used `nice -n 10`, in a scratch
 directory with its own lake. It did not touch the running service, its lake or its config, and the
 directory was deleted afterwards. Both builds come from the same checkout: HEAD
@@ -315,8 +317,8 @@ about twice as fast.
 - The first crawl is `ahto crawl --commit 4f55df07... --baseline none <source>` on an
   empty lake, timed with `/usr/bin/time -lp` (macOS) or GNU `/usr/bin/time -f '%e %M'`
   (Linux). Peak RSS is that tool's maximum resident set of the crawl process. The front
-  `exec`s the engine, so it is the engine's. git child processes are not added in. The Parquet size is the sum of
-  every `*.parquet` file under the lake.
+  `exec`s the engine, so it is the engine's. git child processes are not added in. The
+  Parquet size is the sum of every `*.parquet` file under the lake.
 - "Crawl again" is the same crawl command, run 5 times on the crawled lake.
 - "Not cached" is `ahto --log-level error files --at <commit>`. Any flag other than
   `--lake`, `--env`, `--repo`, `--at` and `-o` makes the front hand the command to the

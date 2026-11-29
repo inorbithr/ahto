@@ -76,3 +76,11 @@ func (o OID) Bytes() []byte {
 }
 
 func (o OID) String() string { return string(o) }
+
+// Format is the id's object format by its length: SHA256 for 64 digits, else SHA1.
+func (o OID) Format() Format {
+	if len(o) == SHA256.HexLen() {
+		return SHA256
+	}
+	return SHA1
+}

@@ -16,19 +16,21 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	driver "github.com/duckdb/duckdb-go/v2"
 
-	"github.com/0x19/ahto/src/adapters/duckdb"
-	"github.com/0x19/ahto/src/filerole"
-	"github.com/0x19/ahto/src/git"
-	"github.com/0x19/ahto/src/lake"
-	"github.com/0x19/ahto/src/perf"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/filerole"
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/perf"
 )
 
 // repoTables are the tables with a repo_id column; their views hide removed repositories.
 var repoTables = []string{
 	lake.TableRepositories, lake.TableRemotes, lake.TableCrawlRuns, lake.TableRefUpdates, lake.TableRepoCommits,
+	lake.TableAuthorLogins,
 }
 
 // Engine is an in-memory DuckDB with a view per lake table.
@@ -72,6 +74,7 @@ var latest = map[string]struct{ key, order string }{
 	lake.TableRepoCommits:  {"repo_id, commit_oid", ""},
 	lake.TableSubmodules:   {"gitmodules_blob_oid, name", ""},
 	lake.TableLanguages:    {"language", ""},
+	lake.TableAuthorLogins: {"repo_id, author_email", ""},
 }
 
 // macros are the table macros over the views (atlas/rfc/0004, Views). Their columns,
@@ -201,6 +204,9 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 		views[t] = sel
 	}
 	views["syntax_tree"] = parseView(dir, m)
+	for _, t := range m.Derived() {
+		views[t] = "SELECT * FROM " + readParquet(dir, m.Files(t), false)
+	}
 	own := ""
 	if spill == "" {
 		if own, err = os.MkdirTemp("", "ahto-spill-"); err != nil {
@@ -230,7 +236,7 @@ func open(ctx context.Context, l *lake.Lake, raw bool, spill string) (*Engine, e
 		return nil, err
 	}
 	e := &Engine{db: db, m: m, dir: dir, spill: own, l: l}
-	e.derived = derived(e.m)
+	e.derived = ReadModelsCurrent(e.m)
 	defer perf.Span(ctx, "engine.views")()
 	// A lake file never changes once written, so DuckDB may keep each file's footer (its
 	// row groups and their min and max) instead of reading it on every query. The setting
@@ -482,6 +488,7 @@ func scan(rows *sql.Rows, head func(cols []string) error, fn func(row []any) err
 			return nil, err
 		}
 	}
+	civil := civilColumns(rows)
 	for rows.Next() {
 		cells := make([]any, len(cols))
 		ptrs := make([]any, len(cols))
@@ -491,11 +498,39 @@ func scan(rows *sql.Rows, head func(cols []string) error, fn func(row []any) err
 		if err := rows.Scan(ptrs...); err != nil {
 			return nil, err
 		}
+		for i, layout := range civil {
+			if t, ok := cells[i].(time.Time); ok {
+				cells[i] = t.Format(layout)
+			}
+		}
 		if err := fn(cells); err != nil {
 			return nil, err
 		}
 	}
 	return cols, rows.Err()
+}
+
+// civilColumns is the layout of each DATE and TIME column of rows, by index. The driver
+// scans both as a time.Time, which a client would read as a midnight UTC timestamp
+// ("2026-11-26T00:00:00Z") or a time on 1 January of year 1; a date is "2026-11-26" and
+// a time "15:04:05.999999" (an MCP play, 2026-11-27).
+func civilColumns(rows *sql.Rows) map[int]string {
+	types, err := rows.ColumnTypes()
+	if err != nil {
+		return nil
+	}
+	var out map[int]string
+	for i, t := range types {
+		layout := map[string]string{"DATE": time.DateOnly, "TIME": "15:04:05.999999"}[t.DatabaseTypeName()]
+		if layout == "" {
+			continue
+		}
+		if out == nil {
+			out = map[int]string{}
+		}
+		out[i] = layout
+	}
+	return out
 }
 
 // Table is a lake table as query tables prints it, counted from the manifest.
@@ -506,10 +541,11 @@ type Table struct {
 	Bytes int64  `json:"bytes"`
 }
 
-// Tables returns every table of the schema with its file, row and byte counts.
+// Tables returns every table of the schema, then every derived table a function wrote,
+// with its file, row and byte counts.
 func Tables(m lake.Manifest) []Table {
 	out := make([]Table, 0, len(lake.Tables))
-	for _, name := range lake.Tables {
+	for _, name := range slices.Concat(lake.Tables, m.Derived()) {
 		t := Table{Name: name, Files: len(m.Tables[name]), Rows: m.Rows(name)}
 		for _, f := range m.Tables[name] {
 			t.Bytes += f.Bytes

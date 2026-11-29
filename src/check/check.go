@@ -1,0 +1,255 @@
+// Package check runs a repository's checks (format, vet, lint, tests, ...) and remembers
+// each pass, so a check whose inputs did not change is not run again (atlas/studies/0018).
+//
+// A check names a command and the git pathspecs it reads. Its key is the sha256 of the
+// check itself, the platform, an optional salt and `git ls-files -s` over those pathspecs,
+// so the key changes exactly when a tracked input changes. A pass is stored as a small
+// JSON verdict in a content-addressed store (src/cas) and bound to the key. A failure is
+// never stored, and a check whose inputs hold uncommitted or untracked changes runs
+// without being stored, so a verdict always describes committed files.
+package check
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/inorbithr/ahto/src/cas"
+	"github.com/inorbithr/ahto/src/internal/digest"
+)
+
+// keyVersion changes when the key's parts change, so old verdicts stop matching.
+const keyVersion = "ahto-check/1"
+
+// File is a checks definitions file (ci/checks.json).
+type File struct {
+	// Groups are named pathspec lists; an input "@name" stands for the group.
+	Groups map[string][]string `json:"groups,omitempty"`
+	Checks []Check             `json:"checks"`
+}
+
+// Check is one command and the inputs it reads.
+type Check struct {
+	Name string `json:"name"`
+	// Run is the command, run with `sh -c` in the repository root.
+	Run string `json:"run"`
+	// Inputs are git pathspecs, relative to the repository root, or "@group".
+	Inputs []string `json:"inputs"`
+	// Salt adds to the key: "daily" (the UTC date, for checks against data that changes
+	// on its own, such as the vulnerability database) or "commit" (HEAD, for checks that
+	// read the history, such as a secrets scan of every commit).
+	Salt string `json:"salt,omitempty"`
+	// After names checks that start first when both run (they share a cache).
+	After []string `json:"after,omitempty"`
+	// Needs names the caches a run of this check uses, for `plan` ("go", "lint").
+	Needs []string `json:"needs,omitempty"`
+}
+
+// Verdict is what a pass stores.
+type Verdict struct {
+	Check   string    `json:"check"`
+	Key     string    `json:"key"`
+	Commit  string    `json:"commit"`
+	Ran     time.Time `json:"ran"`
+	Seconds float64   `json:"seconds"`
+}
+
+// Load reads and validates a definitions file.
+func Load(path string) (*File, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var f File
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&f); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	seen := map[string]bool{}
+	for _, c := range f.Checks {
+		switch {
+		case c.Name == "" || c.Run == "":
+			return nil, fmt.Errorf("%s: a check needs a name and a run command", path)
+		case seen[c.Name]:
+			return nil, fmt.Errorf("%s: check %q is defined twice", path, c.Name)
+		case len(c.Inputs) == 0:
+			return nil, fmt.Errorf("%s: check %q has no inputs", path, c.Name)
+		case c.Salt != "" && c.Salt != "daily" && c.Salt != "commit":
+			return nil, fmt.Errorf("%s: check %q: salt is daily or commit, not %q", path, c.Name, c.Salt)
+		}
+		seen[c.Name] = true
+		for _, in := range c.Inputs {
+			if g, ok := strings.CutPrefix(in, "@"); ok && f.Groups[g] == nil {
+				return nil, fmt.Errorf("%s: check %q: no group %q", path, c.Name, g)
+			}
+		}
+	}
+	for _, c := range f.Checks {
+		for _, a := range c.After {
+			if !seen[a] {
+				return nil, fmt.Errorf("%s: check %q runs after %q, which is not defined", path, c.Name, a)
+			}
+		}
+	}
+	return &f, nil
+}
+
+// Select is the named checks in file order, or all of them when names is empty.
+func (f *File) Select(names []string) ([]Check, error) {
+	if len(names) == 0 {
+		return slices.Clone(f.Checks), nil
+	}
+	var out []Check
+	for _, n := range names {
+		i := slices.IndexFunc(f.Checks, func(c Check) bool { return c.Name == n })
+		if i < 0 {
+			return nil, fmt.Errorf("no check %q", n)
+		}
+		if !slices.ContainsFunc(out, func(c Check) bool { return c.Name == n }) {
+			out = append(out, f.Checks[i])
+		}
+	}
+	return out, nil
+}
+
+// pathspecs is the check's inputs with groups expanded.
+func (f *File) pathspecs(c Check) []string {
+	var out []string
+	for _, in := range c.Inputs {
+		if g, ok := strings.CutPrefix(in, "@"); ok {
+			out = append(out, f.Groups[g]...)
+			continue
+		}
+		out = append(out, in)
+	}
+	return out
+}
+
+// Repo is a git work tree and the store of its verdicts.
+type Repo struct {
+	// Dir is the root of the work tree.
+	Dir string
+	// Store holds the verdicts; nil runs every check and stores nothing.
+	Store *cas.Store
+	// Now is the clock; nil is time.Now.
+	Now func() time.Time
+}
+
+func (r *Repo) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	return time.Now()
+}
+
+func (r *Repo) git(ctx context.Context, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", r.Dir, "-c", "core.quotepath=off"}, args...)...) //nolint:gosec // G204: git with arguments this package builds
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+	}
+	return out, nil
+}
+
+// State is a check's key and whether its inputs match the commit.
+type State struct {
+	Check Check
+	Key   string
+	// Clean is false when an input has uncommitted or untracked changes: the check runs
+	// and nothing is stored.
+	Clean bool
+	// Hit is the stored pass for Key, if any.
+	Hit *Verdict
+}
+
+// State works out a check's key and looks up its verdict.
+func (r *Repo) State(ctx context.Context, f *File, c Check) (State, error) {
+	specs := append([]string{"--"}, f.pathspecs(c)...)
+	listed, err := r.git(ctx, append([]string{"ls-files", "-s", "-z"}, specs...)...)
+	if err != nil {
+		return State{}, err
+	}
+	status, err := r.git(ctx, append([]string{"status", "--porcelain=v1", "-z", "--untracked-files=all"}, specs...)...)
+	if err != nil {
+		return State{}, err
+	}
+	salt := ""
+	switch c.Salt {
+	case "daily":
+		salt = r.now().UTC().Format(time.DateOnly)
+	case "commit":
+		head, err := r.git(ctx, "rev-parse", "HEAD")
+		if err != nil {
+			return State{}, err
+		}
+		salt = strings.TrimSpace(string(head))
+	}
+	head, err := json.Marshal(struct {
+		Version, Name, Run, Salt, Platform string
+		Inputs                             []string
+	}{keyVersion, c.Name, c.Run, salt, runtime.GOOS + "/" + runtime.GOARCH, f.pathspecs(c)})
+	if err != nil {
+		return State{}, err
+	}
+	st := State{Check: c, Key: digest.Hex(digest.Full, head, []byte{0}, listed), Clean: len(status) == 0}
+	if r.Store == nil || !st.Clean {
+		return st, nil
+	}
+	d, err := r.Store.Lookup(ctx, st.Key)
+	if errors.Is(err, cas.ErrNotFound) {
+		return st, nil
+	}
+	if err != nil {
+		return State{}, err
+	}
+	rc, _, err := r.Store.Get(ctx, d)
+	if errors.Is(err, cas.ErrNotFound) || errors.Is(err, cas.ErrCorrupt) {
+		return st, nil
+	}
+	if err != nil {
+		return State{}, err
+	}
+	defer func() { _ = rc.Close() }()
+	var v Verdict
+	if err := json.NewDecoder(io.LimitReader(rc, 1<<16)).Decode(&v); err != nil || v.Key != st.Key {
+		return st, nil // an unreadable verdict is a miss, never a pass
+	}
+	st.Hit = &v
+	return st, nil
+}
+
+// Record stores a pass of a clean check. A second pass of the same key keeps the first.
+func (r *Repo) Record(ctx context.Context, st State, ran time.Time, took time.Duration) error {
+	if r.Store == nil || !st.Clean {
+		return nil
+	}
+	commit, err := r.git(ctx, "rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
+	b, err := json.Marshal(Verdict{Check: st.Check.Name, Key: st.Key, Commit: strings.TrimSpace(string(commit)),
+		Ran: ran.UTC().Truncate(time.Second), Seconds: took.Round(time.Millisecond).Seconds()})
+	if err != nil {
+		return err
+	}
+	d, _, err := r.Store.Put(ctx, bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
+	if err := r.Store.Bind(ctx, st.Key, d); err != nil && !errors.Is(err, cas.ErrConflict) {
+		return err
+	}
+	return nil
+}

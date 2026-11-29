@@ -2,7 +2,7 @@
 // below has the shapes src/protocol/openapi.go writes.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildUrl, dropEmpty, missing, operations, opSlug, rpcParams, samples, shq, skeleton, snake, typeLabel, type Spec } from "../src/openapi.ts";
+import { buildUrl, dropEmpty, gqlQuery, missing, operations, opSlug, rpcParams, samples, shq, skeleton, snake, typeLabel, type Spec } from "../src/openapi.ts";
 
 const spec: Spec = {
   paths: {
@@ -132,4 +132,29 @@ test("samples send the same request four ways", () => {
   assert.equal(ping[0].code, `curl 'http://127.0.0.1:8080/v1/base/ping?message=it%27s'`);
   assert.doesNotMatch(ping[2].code, /strings/);
   assert.equal(shq("it's"), `'it'\\''s'`);
+});
+
+test("samples add each surface the gateway serves, and gRPC only for a direct gateway", () => {
+  const ops = operations(spec);
+  const surfaces = ["graphql", "ws", "mqtt", "mcp"].map((name) => ({ name, path: `/${name === "mcp" ? "mcp" : name}` }));
+  const s = samples(ops[1], {}, { count: 3 }, "https://demo.ahto.dev/api", "https://demo.ahto.dev/api/rpc", surfaces);
+  assert.deepEqual(
+    s.map((x) => x.label),
+    ["curl", "fetch", "Go", "JSON-RPC", "GraphQL", "WebSocket", "MQTT", "MCP"],
+  );
+  const by = (l: string) => s.find((x) => x.label === l)!;
+  assert.match(by("GraphQL").code, /mutation \{ base_watch\(count: 3\) \{ items \{/);
+  assert.match(by("WebSocket").code, /new WebSocket\("wss:\/\/demo\.ahto\.dev\/api\/ws"\)/);
+  assert.match(by("WebSocket").code, /"type":"call".*"rpc":"base\.Watch"/s);
+  assert.match(by("MQTT").code, /rpc\/base\.Watch/);
+  assert.match(by("MCP").code, /"name":"base_watch","arguments":\{"count":3\}/);
+  assert.equal(by("MQTT").surface, "mqtt");
+
+  const direct = samples(ops[0], {}, undefined, "http://127.0.0.1:8080", "http://127.0.0.1:8080/rpc", [{ name: "grpc", path: "" }]);
+  assert.match(direct.find((x) => x.label === "gRPC")!.code, /grpcurl -plaintext .*127\.0\.0\.1:8080 ahto\.base\.v1\.BaseService\/Ping/s);
+});
+
+test("a GraphQL query reads its arguments from the request and its fields from the schema", () => {
+  const ping = operations(spec)[0];
+  assert.match(gqlQuery(ping, { message: "hi" }), /^query \{ base_ping\(message: "hi"\) \{ .+ \} \}$/);
 });

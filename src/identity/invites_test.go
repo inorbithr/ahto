@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0x19/ahto/src/p2p"
-	identityv1 "github.com/0x19/ahto/src/pb/ahto/identity/v1"
-	"github.com/0x19/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/p2p"
+	identityv1 "github.com/inorbithr/ahto/src/pb/ahto/identity/v1"
+	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/rs/zerolog"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"

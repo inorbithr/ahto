@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/0x19/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/adapters"
 )
 
 const (

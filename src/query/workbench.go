@@ -14,8 +14,8 @@ import (
 
 	"github.com/apache/arrow-go/v18/arrow/array"
 
-	"github.com/0x19/ahto/src/adapters/duckdb"
-	"github.com/0x19/ahto/src/git"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/git"
 )
 
 // The questions of the developer workbench boards (atlas/prd/0002, atlas/rfc/0005 section
@@ -48,13 +48,13 @@ func (r *Repo) StatsQuery(ctx context.Context, commit git.OID, path string) (Nam
 	// h counts the changes of each path once per first-parent position: a commit the lake
 	// holds twice counts once.
 	h := `SELECT x.path, count(DISTINCT ch.pos) AS commits,
-  count(DISTINCT coalesce(c.author_email, c.author_name)) AS authors,
+  count(DISTINCT ` + authorKey("c") + `) AS authors,
   arg_min(c.commit_oid, ch.pos) AS last_commit, arg_min(c.author_ts, ch.pos) AS last_time
 FROM changes x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid JOIN commits c ON c.commit_oid = x.commit_oid
 WHERE ch.chain = ? AND ch.pos >= ? AND ` + xcond + ` GROUP BY x.path`
 	if r.e.derived {
 		h = `SELECT x.path, count(DISTINCT ch.pos) AS commits,
-  count(DISTINCT coalesce(x.author_email, x.author_name)) AS authors,
+  count(DISTINCT ` + authorKey("x") + `) AS authors,
   arg_min(x.commit_oid, ch.pos) AS last_commit, arg_min(x.author_ts, ch.pos) AS last_time
 FROM path_changes x JOIN fp_chain ch ON ch.commit_oid = x.commit_oid
 WHERE ch.chain = ? AND ch.pos >= ? AND ` + xcond + ` GROUP BY x.path`
@@ -254,20 +254,15 @@ func ByName(authors []Owner) []Owner {
 			if name != "" {
 				at[name] = len(out)
 			}
-			out = append(out, a)
+			out = append(out, Owner{Name: a.Name, Email: a.Email, NameFrom: a.NameFrom})
+			out[len(out)-1].add(a) // its own times, so a later add does not write into authors
 			continue
 		}
 		m := &out[i]
 		if a.Commits > m.Commits {
 			m.Email = a.Email
 		}
-		m.Commits += a.Commits
-		if a.First != nil && (m.First == nil || *a.First < *m.First) {
-			m.First = a.First
-		}
-		if a.Last != nil && (m.Last == nil || *a.Last > *m.Last) {
-			m.Last = a.Last
-		}
+		m.add(a)
 	}
 	slices.SortStableFunc(out, func(a, b Owner) int {
 		return cmp.Or(cmp.Compare(b.Commits, a.Commits), cmp.Compare(deref(a.Name), deref(b.Name)))

@@ -9,13 +9,13 @@ import (
 
 	ucli "github.com/urfave/cli/v3"
 
-	"github.com/0x19/ahto/src/crawl"
-	"github.com/0x19/ahto/src/filelist"
-	"github.com/0x19/ahto/src/git"
-	"github.com/0x19/ahto/src/lake"
-	"github.com/0x19/ahto/src/perf"
-	"github.com/0x19/ahto/src/query"
-	"github.com/0x19/ahto/src/records"
+	"github.com/inorbithr/ahto/src/crawl"
+	"github.com/inorbithr/ahto/src/filelist"
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/perf"
+	"github.com/inorbithr/ahto/src/query"
+	"github.com/inorbithr/ahto/src/records"
 )
 
 // repoFlag is --repo on the commands that read one repository.
@@ -27,9 +27,11 @@ func repoFlag() ucli.Flag {
 // `git ls-tree -r` (atlas/rfc/0004, CLI).
 func FilesCommand() *ucli.Command {
 	return &ucli.Command{
-		Name:      "files",
-		Usage:     "the files at the default branch, a ref or an object id",
-		ArgsUsage: "[path-prefix]",
+		Name:        "files",
+		Usage:       "list the files at a ref or an object id",
+		Description: "With neither, the files at the default branch.",
+		Category:    "Query",
+		ArgsUsage:   "[path-prefix]",
 		Flags: []ucli.Flag{repoFlag(), &ucli.StringFlag{
 			Name: "at", Usage: "HEAD, a ref of the last snapshot (main, refs/tags/v1) or a commit, tag or tree id; default HEAD, the remote's default branch, or the one crawled tip when that branch was not crawled",
 		}, outputFlag()},
@@ -42,9 +44,11 @@ func FilesCommand() *ucli.Command {
 // `git log --no-renames --first-parent <rev> -- <path>`.
 func HistoryCommand() *ucli.Command {
 	return &ucli.Command{
-		Name:      "history",
-		Usage:     "the first-parent commits of the default branch, or of --at, that change a path",
-		ArgsUsage: "<path>",
+		Name:        "history",
+		Usage:       "list the commits that change a path",
+		Description: "The first-parent commits of the default branch, or of --at.",
+		Category:    "Query",
+		ArgsUsage:   "<path>",
 		Flags: []ucli.Flag{repoFlag(), &ucli.StringFlag{
 			Name: "at", Usage: "HEAD, a ref of the last snapshot or a commit or tag id to walk from; default as for files",
 		}, outputFlag()},

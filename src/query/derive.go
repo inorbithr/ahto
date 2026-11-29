@@ -9,9 +9,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/0x19/ahto/src/adapters/duckdb"
-	"github.com/0x19/ahto/src/git"
-	"github.com/0x19/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 // Derived is what Derive wrote to one table.
@@ -215,8 +215,9 @@ func derivePathChanges(ctx context.Context, l *lake.Lake, rebuild bool, have, wa
 	return d, mt.finish(ctx, c, err)
 }
 
-// derived is whether path_changes matches changes in m, so browse.go may read it.
-func derived(m lake.Manifest) bool {
+// ReadModelsCurrent is whether path_changes matches changes in m, so browse.go may read it and a
+// sync that found nothing new need not derive again.
+func ReadModelsCurrent(m lake.Manifest) bool {
 	n := m.Rows(lake.TableChanges)
 	return n > 0 && m.Rows(lake.TablePathChanges) == n
 }

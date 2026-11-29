@@ -1,5 +1,7 @@
-// Command todo_count is an example function over the lake: for each blob of a batch it
-// reads the bytes and counts TODO and FIXME. It is a WebAssembly module; build it with
+// Command todo_count is the example of a WebAssembly function over the lake: for each blob
+// of a batch it reads the bytes and counts TODO and FIXME. It shows how a module is built,
+// granted read_blob and run; for the answer itself use the built-in todo_comments, which
+// does the same job from the parsed source. Build it with
 //
 //	GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -o todo_count.wasm .
 //
@@ -10,7 +12,7 @@ import (
 	"bytes"
 	"errors"
 
-	"github.com/0x19/ahto/src/function/guest"
+	"github.com/inorbithr/ahto/src/function/guest"
 )
 
 func init() { guest.Handle(run) }
@@ -25,7 +27,9 @@ func run(req *guest.Request, host guest.Host) (*guest.Batch, error) {
 		data, err := host.ReadBlob(oid)
 		var e *guest.Error
 		if errors.As(err, &e) && (e.Code == "too_large" || e.Code == "not_found") {
-			host.Log("skip %s: %s", oid, e.Message) // no row: the blob is cached as done
+			// No row. A too_large blob is cached as done; a not_found one is not, so the
+			// next call reads it again.
+			host.Log("skip %s: %s", oid, e.Message)
 			continue
 		}
 		if err != nil {

@@ -13,12 +13,12 @@ import (
 
 	"google.golang.org/protobuf/encoding/protojson"
 
-	"github.com/0x19/ahto/src/git/gittest"
-	"github.com/0x19/ahto/src/lake"
-	securityv1 "github.com/0x19/ahto/src/pb/ahto/security/v1"
-	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
-	"github.com/0x19/ahto/src/protocol"
-	"github.com/0x19/ahto/src/secscan/secscantest"
+	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/lake"
+	securityv1 "github.com/inorbithr/ahto/src/pb/ahto/security/v1"
+	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/secscan/secscantest"
 )
 
 // TestCodeFindings plants fake secrets, dangerous calls and sensitive files in a

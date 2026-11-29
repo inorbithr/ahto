@@ -6,16 +6,17 @@
 
 # ahto
 
-ahto is Git analytics that runs on your machine. Point it at a repository: it keeps the
-whole history on your disk and tells you and your coding agents who changed what, and where
-the risk is.
+**Every commit, queryable.**
 
-**Every commit, queryable. On your machine.**
+ahto is a code intelligence engine that runs on your machine. Point it at a repository and
+it copies the whole history to your disk as tables you can query with SQL, parses the code
+into symbols, imports and calls, and matches its packages against security advisories. One
+local port serves all of it to you, your programs and your coding agents.
 
-`No account` · `No server` · `Nothing uploaded` · `Parquet on your disk` · `DuckDB inside`
+`No account` · `No hosted service` · `Nothing uploaded` · `Parquet on your disk` · `DuckDB inside`
 
 **[Try the live demo](https://demo.ahto.dev)**: Linux, Go, Rust, PHP and Node, 2.19 billion
-rows in 34 tables. More at [ahto.dev](https://ahto.dev).
+rows in 35 tables. More at [ahto.dev](https://ahto.dev).
 
 <!-- private:start -->
 <picture>
@@ -24,29 +25,53 @@ rows in 34 tables. More at [ahto.dev](https://ahto.dev).
 </picture>
 <!-- private:end -->
 
-Status: a private preview of the CLI. Commands, tables and settings can still change.
+Status: open source and in active development. Commands, tables and settings can still
+change between releases.
 
 ## Quick start
 
-You need Git 2.42.0 or newer, a C compiler and [mise](https://mise.jdx.dev). There is no
-packaged release yet, so build it from a checkout of the source:
+One line installs the newest release on Linux and macOS (amd64 and arm64). It checks the
+binary against the release's `SHA256SUMS`, puts it in `~/.local/bin` and never uses sudo;
+add `-s -- --claude` after `sh` to register it in Claude Code as well:
+
+```sh
+curl -fsSL https://ahto.dev/install.sh | sh
+```
 
 <!-- private:start -->
+`ahto.dev/install.sh` redirects to the newest release's `get.sh`, so this line does the same:
+
 ```sh
-git clone https://github.com/0x19/ahto && cd ahto
+curl -fsSL https://github.com/inorbithr/ahto/releases/latest/download/get.sh | sh
 ```
 <!-- private:end -->
 
+To build ahto from source instead, you need three things:
+
+- Git 2.42.0 or newer
+- a C compiler (ahto uses cgo for DuckDB and the parsers)
+- [mise](https://mise.jdx.dev)
+
+<!-- private:start -->
 ```sh
-mise install && mise run build              # dist/ahto and dist/ahto-engine
-./dist/ahto crawl https://github.com/golang/example
-./dist/ahto query sql "select author_name, count(*) as commits
-                       from commits group by 1 order by 2 desc limit 10"
-./dist/ahto serve                           # the gateway on http://127.0.0.1:8080
+git clone https://github.com/inorbithr/ahto && cd ahto
+```
+<!-- private:end -->
+
+In the checkout, `mise install` is the only setup step. It installs the pinned tools, builds
+ahto and puts it in `~/.local/bin` (it warns you if that directory is not on your `PATH`).
+Then crawl a repository, ask it a question and start the gateway:
+
+```sh
+mise install
+ahto crawl https://github.com/golang/example
+ahto query sql "select author_name, count(*) as commits
+                from commits group by 1 order by 2 desc limit 10"
+ahto serve      # then open http://127.0.0.1:8080: the web app, the API also below /api
 ```
 
-[Getting started](docs/getting-started.md) walks through it, with the web app and how to
-give a coding agent the lake.
+[Getting started](docs/getting-started.md) walks through each step, opens the web app and
+shows how to let a coding agent query the lake (the tables ahto keeps on your disk).
 
 ## What you get
 

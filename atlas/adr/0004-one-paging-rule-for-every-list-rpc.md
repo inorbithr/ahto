@@ -11,7 +11,7 @@ summary: "Every list rpc that pages takes page_size and page_token and answers n
 ## Context
 
 The owner asked for "one source of the truth for paging where we can" (relayed by the
-ahto-ui session on 2026-11-25). On that date the gateway had three ways to page:
+UI session on 2026-11-25). On that date the gateway had three ways to page:
 
 - `src/source/posture.go` and `src/source/security.go` (ListDependencies, ListFindings,
   SearchAdvisories): `page_size` and `page_token`, the token an opaque base64 of `o` plus
@@ -68,3 +68,6 @@ caps a list that has no next page; it is not paging.
   decimal token and size check `ListSessions` had (RFC 0014 chunk d1). Proof:
   `src/internal/paging/paging_test.go` and `TestSessionRPCs`, which refuses a bare offset
   token.
+- 2026-11-29: the helper moved to `src/internal/paging` so services other than source use it;
+  `ListTasks` and `ListHistory` of the task service (RFC 0020) page with it. No change to the
+  rule, the token codec or the errors.

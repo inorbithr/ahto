@@ -8,8 +8,8 @@ import (
 
 	"google.golang.org/grpc"
 
-	basev1 "github.com/0x19/ahto/src/pb/ahto/base/v1"
-	identityv1 "github.com/0x19/ahto/src/pb/ahto/identity/v1"
+	basev1 "github.com/inorbithr/ahto/src/pb/ahto/base/v1"
+	identityv1 "github.com/inorbithr/ahto/src/pb/ahto/identity/v1"
 )
 
 // statusStream is the server side of a WatchStatus call: what it sends goes to sent.

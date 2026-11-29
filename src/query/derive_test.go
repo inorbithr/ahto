@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x19/ahto/src/adapters/duckdb"
-	"github.com/0x19/ahto/src/crawl"
-	"github.com/0x19/ahto/src/git"
-	"github.com/0x19/ahto/src/git/gittest"
-	"github.com/0x19/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/crawl"
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 // Derive flattens the head tree into tree_files once (the crawl does not write it) and keeps
@@ -80,7 +80,7 @@ func TestDerive(t *testing.T) {
 		m := l.Current()
 		if len(d) != 2 || d[0].Table != lake.TableTreeFiles || d[0].Rows != wantTree || d[1].Rebuilt != rebuilt ||
 			(!rebuilt && wantTree == 0 && d[1].Rows != 0) ||
-			!derived(m) || m.Rows(lake.TablePathChanges) != m.Rows(lake.TableChanges) {
+			!ReadModelsCurrent(m) || m.Rows(lake.TablePathChanges) != m.Rows(lake.TableChanges) {
 			t.Errorf("Derive wrote %+v; path_changes %d rows, changes %d", d, m.Rows(lake.TablePathChanges), m.Rows(lake.TableChanges))
 		}
 	}
@@ -91,7 +91,7 @@ func TestDerive(t *testing.T) {
 	for id := range l.Current().Repos {
 		repo = id
 	}
-	if derived(l.Current()) {
+	if ReadModelsCurrent(l.Current()) {
 		t.Error("the lake is derived before Derive ran")
 	}
 	if got := rows("SELECT path FROM tree_files"); len(got) != 0 {

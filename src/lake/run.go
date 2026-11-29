@@ -11,12 +11,13 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/0x19/ahto/src/adapters"
 	"github.com/google/uuid"
+	"github.com/inorbithr/ahto/src/adapters"
 )
 
-// tableName is what a table or seen key may be called: it becomes a directory name.
-var tableName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
+// tableName is what a table or seen key may be called: it becomes a directory name. It
+// fits a derived table's seen key, fn_ and 60 characters then "-sha256".
+var tableName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,71}$`)
 
 // Run is one crawl's writes. Its files are staged under runs/<run_id>/ and appear in the
 // lake only when Publish commits a new manifest; a run that never publishes leaves
@@ -45,8 +46,13 @@ type ManifestChange struct {
 	// as compaction and storage gc do. The old files stay on disk until recovery deletes
 	// them (Lake.Open, orphanAge).
 	Replace []string
+	// Drop names, by table, files of the table the run's files of that table replace; the
+	// table's other files stay. Each path must be one of the table's files.
+	Drop map[string][]string
 	// Forget drops these repositories from the manifest.
 	Forget []string
+	// Functions sets the function version of these derived tables (Manifest.Functions).
+	Functions map[string]string
 }
 
 // publishHook, when set by a test, runs before each publish step and may fail it.
@@ -155,6 +161,24 @@ func (r *Run) Publish(ctx context.Context, c ManifestChange) error {
 	for _, t := range c.Replace {
 		delete(next.Tables, t)
 	}
+	for t, paths := range c.Drop {
+		keep := next.Tables[t][:0:0]
+		gone := map[string]bool{}
+		for _, p := range paths {
+			gone[p] = true
+		}
+		for _, f := range next.Tables[t] {
+			if gone[f.Path] {
+				delete(gone, f.Path)
+			} else {
+				keep = append(keep, f)
+			}
+		}
+		if len(gone) > 0 {
+			return fmt.Errorf("lake: drop %d files %s does not have", len(gone), t)
+		}
+		next.Tables[t] = keep
+	}
 	dirs := map[string]bool{}
 	for i, s := range r.tables {
 		rows, size, err := l.store.Stat(s.name)
@@ -203,6 +227,12 @@ func (r *Run) Publish(ctx context.Context, c ManifestChange) error {
 	}
 	for _, id := range c.Forget {
 		delete(next.Repos, id)
+	}
+	for t, v := range c.Functions {
+		if next.Functions == nil {
+			next.Functions = map[string]string{}
+		}
+		next.Functions[t] = v
 	}
 
 	if err := step(stepManifest); err != nil {

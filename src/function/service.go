@@ -1,15 +1,22 @@
 package function
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -18,13 +25,15 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	ahtoarrow "github.com/0x19/ahto/src/adapters/arrow"
-	"github.com/0x19/ahto/src/config"
-	"github.com/0x19/ahto/src/pb"
-	functionv1 "github.com/0x19/ahto/src/pb/ahto/function/v1"
-	"github.com/0x19/ahto/src/protocol"
+	ahtoarrow "github.com/inorbithr/ahto/src/adapters/arrow"
+	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/internal/broadcast"
+	"github.com/inorbithr/ahto/src/pb"
+	functionv1 "github.com/inorbithr/ahto/src/pb/ahto/function/v1"
+	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // Name is the server's backend name in the gateway: its tools are function_<method>.
@@ -49,6 +58,34 @@ type ServerOptions struct {
 	// Builtins are the functions the server ships (builtin.go). Their names are taken: Add
 	// refuses them and Remove cannot remove them.
 	Builtins []Builtin
+	// Resolve resolves a call's repository (an id or a name) to its id and, when the call
+	// names one, its commit (a full id, a prefix, a branch, a tag or HEAD) to the full id of
+	// a commit of that repository, or answers an error for a repository the lake does not
+	// have or a commit that is not the repository's. Call and Stream run and cache by what
+	// it answers, so a name and its id share answers, and neither a wrong name nor another
+	// repository's commit runs. Nil takes both as given.
+	Resolve func(ctx context.Context, repository, commit string) (repo, full string, err error)
+	// HTTPClient downloads the module of a fetch (AddRequest.fetch); nil is a client with
+	// a two-minute timeout.
+	HTTPClient *http.Client
+}
+
+// repo is the id of a call's repository, through Repos; "" stays "".
+func (s *Server) resolve(ctx context.Context, repository, commit string) (string, string, error) {
+	if repository == "" && commit != "" {
+		return "", "", status.Errorf(codes.InvalidArgument, "commit %s needs the repository it is a commit of", commit)
+	}
+	if repository == "" || s.opts.Resolve == nil {
+		return repository, commit, nil
+	}
+	id, full, err := s.opts.Resolve(ctx, repository, commit)
+	if err != nil {
+		if _, ok := status.FromError(err); ok {
+			return "", "", err
+		}
+		return "", "", status.Error(codes.NotFound, err.Error())
+	}
+	return id, full, nil
 }
 
 // Server keeps the functions of Dir, compiled, and serves FunctionService.
@@ -61,7 +98,6 @@ type Server struct {
 	allowLocal atomic.Bool
 	// public is public mode (SetPublic): Call runs built-ins only.
 	public atomic.Bool
-	seq    atomic.Uint64
 
 	builtinCache *batchCache
 
@@ -71,7 +107,7 @@ type Server struct {
 	fns map[string]*entry
 	// changed is closed, and replaced, each time a function is added, replaced or removed
 	// or records a run, and when the server closes; mu guards it and closed.
-	changed chan struct{}
+	changed broadcast.Signal
 	closed  bool
 }
 
@@ -83,9 +119,8 @@ type entry struct {
 	builtin *Builtin
 	added   time.Time
 	use     sync.RWMutex
-
-	runsMu sync.Mutex
-	runs   []*functionv1.FunctionRun // newest first
+	// runs is the function's last runs; a replace hands it to the new entry.
+	runs *runLog
 }
 
 // NewServer returns a Server over opts.Dir. Start loads the functions; Close frees them.
@@ -98,13 +133,16 @@ func NewServer(opts ServerOptions) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{opts: opts, rt: rt, cache: cache, builtinCache: newBatchCache(256), fns: map[string]*entry{}, changed: make(chan struct{})}
+	s := &Server{opts: opts, rt: rt, cache: cache, builtinCache: newBatchCache(256), fns: map[string]*entry{}}
 	for i := range opts.Builtins {
 		b := &opts.Builtins[i]
 		if !nameRE.MatchString(b.Name) || s.fns[b.Name] != nil {
 			return nil, fmt.Errorf("function: the built-in name %q is not valid or is taken twice", b.Name)
 		}
-		s.fns[b.Name] = &entry{builtin: b, added: time.Now()}
+		if err := errors.Join(checkMeta(b.Category, b.Tags, b.Params)...); err != nil {
+			return nil, fmt.Errorf("function: the built-in %s: %w", b.Name, err)
+		}
+		s.fns[b.Name] = &entry{builtin: b, added: time.Now(), runs: s.runLog(b.Name)}
 	}
 	return s, nil
 }
@@ -130,39 +168,27 @@ func (s *Server) Local() (protocol.Local, error) {
 // Start compiles every function in Dir. A folder that does not load is logged and left
 // out; the others still serve.
 func (s *Server) Start(ctx context.Context) {
-	dirs, err := os.ReadDir(s.opts.Dir)
-	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			s.opts.Logger.Warn().Err(err).Msg("function: cannot read the functions folder")
-		}
-		return
-	}
-	for _, d := range dirs {
-		if !d.IsDir() || !nameRE.MatchString(d.Name()) {
-			continue
-		}
-		dir := filepath.Join(s.opts.Dir, d.Name())
-		fn, err := s.rt.Load(ctx, dir)
-		if err == nil && fn.Manifest.Name != d.Name() {
-			err = errors.Join(fmt.Errorf("function: %s holds the function %s", dir, fn.Manifest.Name), fn.Close(ctx))
-		}
+	err := s.rt.LoadDir(ctx, s.opts.Dir, func(name string, fn *Function, err error) {
 		if err != nil {
-			s.opts.Logger.Warn().Err(err).Str("function", d.Name()).Msg("function: not loaded")
-			continue
+			s.opts.Logger.Warn().Err(err).Str("function", name).Msg("function: not loaded")
+			return
 		}
-		if b := s.builtinNamed(d.Name()); b {
-			s.opts.Logger.Warn().Str("function", d.Name()).Msg("function: not loaded; a built-in has the name")
+		if b := s.builtinNamed(name); b {
+			s.opts.Logger.Warn().Str("function", name).Msg("function: not loaded; a built-in has the name")
 			_ = fn.Close(ctx)
-			continue
+			return
 		}
 		added := time.Now()
-		if st, err := os.Stat(filepath.Join(dir, ManifestFile)); err == nil {
+		if st, err := os.Stat(filepath.Join(s.opts.Dir, name, ManifestFile)); err == nil {
 			added = st.ModTime()
 		}
 		s.mu.Lock()
-		s.fns[d.Name()] = &entry{fn: fn, added: added}
+		s.fns[name] = &entry{fn: fn, added: added, runs: s.runLog(name)}
 		s.notify()
 		s.mu.Unlock()
+	})
+	if err != nil {
+		s.opts.Logger.Warn().Err(err).Msg("function: cannot read the functions folder")
 	}
 }
 
@@ -188,7 +214,23 @@ func (s *Server) Close(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// runLog opens the kept runs of the function name. A file that does not read is logged
+// and the function starts with no runs.
+func (s *Server) runLog(name string) *runLog {
+	l, err := openRunLog(s.opts.Dir, name)
+	if err != nil {
+		s.opts.Logger.Warn().Err(err).Str("function", name).Msg("function: the kept runs do not read")
+	}
+	return l
+}
+
+// errNoName answers a request that names no function.
+var errNoName = status.Error(codes.InvalidArgument, "give the function's name")
+
 func (s *Server) get(name string) (*entry, error) {
+	if name == "" {
+		return nil, errNoName
+	}
 	s.mu.RLock()
 	e := s.fns[name]
 	s.mu.RUnlock()
@@ -213,11 +255,20 @@ func (s *Server) List(_ context.Context, req *functionv1.ListRequest) (*function
 	}
 	s.mu.RUnlock()
 	found := slices.DeleteFunc(all, func(f *functionv1.FunctionInfo) bool { return !matches(f, req.GetQuery()) })
-	resp := &functionv1.ListResponse{Facets: facets(found)}
+	// keep says whether f passes every filter but the one on field skip.
+	keep := func(f *functionv1.FunctionInfo, skip string) bool {
+		return (skip == "category" || req.GetCategory() == "" || f.GetCategory() == req.GetCategory()) &&
+			(skip == "kind" || req.GetKind() == "" || f.GetKind() == req.GetKind()) &&
+			(skip == "tag" || req.GetTag() == "" || slices.Contains(f.GetTags(), req.GetTag()))
+	}
+	// A field's facets count the functions that pass the other fields' filters, so the
+	// counts follow the filters and a chosen field still shows its other values.
+	resp := &functionv1.ListResponse{}
+	for _, field := range []string{"category", "kind", "tag"} {
+		resp.Facets = append(resp.Facets, facets(slices.DeleteFunc(slices.Clone(found), func(f *functionv1.FunctionInfo) bool { return !keep(f, field) }), field)...)
+	}
 	for _, f := range found {
-		if (req.GetCategory() == "" || f.GetCategory() == req.GetCategory()) &&
-			(req.GetKind() == "" || f.GetKind() == req.GetKind()) &&
-			(req.GetTag() == "" || slices.Contains(f.GetTags(), req.GetTag())) {
+		if keep(f, "") {
 			resp.Functions = append(resp.Functions, f)
 		}
 	}
@@ -244,36 +295,106 @@ func (s *Server) Get(_ context.Context, req *functionv1.GetRequest) (*functionv1
 	return &functionv1.GetResponse{Function: info(e)}, nil
 }
 
-// Add adds a function from a local folder or an upload.
-func (s *Server) Add(ctx context.Context, req *functionv1.AddRequest) (*functionv1.AddResponse, error) {
-	var manifest, module []byte
-	switch src := req.GetSource().(type) {
-	case *functionv1.AddRequest_Folder:
+// source is where Add and Test take a function from: one of a folder, an upload or a
+// fetch, as their requests' oneof gives it.
+type source struct {
+	folder *string
+	upload *functionv1.Upload
+	fetch  *functionv1.Fetch
+}
+
+// compile reads the function of src and compiles it. The caller closes fn.
+func (s *Server) compile(ctx context.Context, src source) (m *Manifest, manifest, module []byte, fn *Function, err error) {
+	switch {
+	case src.folder != nil:
 		if !s.allowLocal.Load() {
-			return nil, status.Error(codes.PermissionDenied, "adding a function from a folder on the server is off while the gateway accepts remote clients (protocol.allow_remote); upload it")
+			return nil, nil, nil, nil, status.Error(codes.PermissionDenied, "a function from a folder on the server is off while the gateway accepts remote clients (protocol.allow_remote); upload or fetch it")
 		}
-		var err error
-		if manifest, module, err = readFolder(src.Folder); err != nil {
-			return nil, err
+		if manifest, module, err = readFolder(*src.folder); err != nil {
+			return nil, nil, nil, nil, err
 		}
-	case *functionv1.AddRequest_Upload:
-		manifest, module = src.Upload.GetManifest(), src.Upload.GetModule()
+	case src.upload != nil:
+		manifest, module = src.upload.GetManifest(), src.upload.GetModule()
+	case src.fetch != nil:
+		manifest = src.fetch.GetManifest()
+		if module, err = s.download(ctx, src.fetch); err != nil {
+			return nil, nil, nil, nil, err
+		}
 	default:
-		return nil, status.Error(codes.InvalidArgument, "give a folder or an upload")
+		return nil, nil, nil, nil, status.Error(codes.InvalidArgument, "give a folder, an upload or a fetch")
 	}
 	if len(module) > MaxModuleBytes {
-		return nil, status.Errorf(codes.InvalidArgument, "the module is %d bytes, more than %d", len(module), MaxModuleBytes)
+		return nil, nil, nil, nil, status.Errorf(codes.InvalidArgument, "the module is %d bytes, more than %d", len(module), MaxModuleBytes)
 	}
-	m, err := ParseManifest(manifest)
-	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
+	if m, err = ParseManifest(manifest); err != nil {
+		return nil, nil, nil, nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	if s.builtinNamed(m.Name) {
-		return nil, status.Errorf(codes.AlreadyExists, "%q is a built-in function; give yours another name", m.Name)
+		return nil, nil, nil, nil, status.Errorf(codes.AlreadyExists, "%q is a built-in function; give yours another name", m.Name)
 	}
-	fn, err := s.rt.Compile(ctx, m, module)
+	if fn, err = s.rt.Compile(ctx, m, module); err != nil {
+		return nil, nil, nil, nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	return m, manifest, module, fn, nil
+}
+
+// download gets the module of a fetch: https, or http while the server takes no remote
+// clients, at most MaxModuleBytes, and the module_sha256 when it is given.
+func (s *Server) download(ctx context.Context, f *functionv1.Fetch) ([]byte, error) {
+	u, err := url.Parse(f.GetModuleUrl())
+	if err != nil || u.Host == "" {
+		return nil, status.Errorf(codes.InvalidArgument, "module_url %q is not a URL", f.GetModuleUrl())
+	}
+	if u.Scheme != "https" && (u.Scheme != "http" || !s.allowLocal.Load()) {
+		return nil, status.Error(codes.InvalidArgument, "module_url must be https; http only while the gateway takes no remote clients")
+	}
+	want := strings.ToLower(f.GetModuleSha256())
+	if b, err := hex.DecodeString(want); want != "" && (err != nil || len(b) != sha256.Size) {
+		return nil, status.Errorf(codes.InvalidArgument, "module_sha256 %q is not a hex SHA-256", f.GetModuleSha256())
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	client := s.opts.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: 2 * time.Minute}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, status.Errorf(codes.Unavailable, "downloading the module: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, status.Errorf(codes.FailedPrecondition, "downloading the module: %s answered %s", u.Redacted(), resp.Status)
+	}
+	module, err := io.ReadAll(io.LimitReader(resp.Body, MaxModuleBytes+1))
+	if err != nil {
+		return nil, status.Errorf(codes.Unavailable, "downloading the module: %v", err)
+	}
+	if len(module) > MaxModuleBytes {
+		return nil, status.Errorf(codes.InvalidArgument, "the module is more than %d bytes", MaxModuleBytes)
+	}
+	if sum := sha256.Sum256(module); want != "" && hex.EncodeToString(sum[:]) != want {
+		return nil, status.Errorf(codes.InvalidArgument, "the module's SHA-256 is %x, not module_sha256 %s", sum, want)
+	}
+	return module, nil
+}
+
+// Add adds a function from a local folder, an upload or a fetch.
+func (s *Server) Add(ctx context.Context, req *functionv1.AddRequest) (*functionv1.AddResponse, error) {
+	var src source
+	switch x := req.GetSource().(type) {
+	case *functionv1.AddRequest_Folder:
+		src.folder = &x.Folder
+	case *functionv1.AddRequest_Upload:
+		src.upload = x.Upload
+	case *functionv1.AddRequest_Fetch:
+		src.fetch = x.Fetch
+	}
+	m, manifest, module, fn, err := s.compile(ctx, src)
+	if err != nil {
+		return nil, err
 	}
 
 	s.add.Lock()
@@ -288,6 +409,11 @@ func (s *Server) Add(ctx context.Context, req *functionv1.AddRequest) (*function
 		return nil, closing(ctx, fn, codes.Internal, err.Error())
 	}
 	e := &entry{fn: fn, added: time.Now()}
+	if old != nil {
+		e.runs = old.runs
+	} else {
+		e.runs = s.runLog(m.Name)
+	}
 	s.mu.Lock()
 	s.fns[m.Name] = e
 	s.notify()
@@ -319,6 +445,9 @@ func readFolder(raw string) (manifest, module []byte, err error) {
 		return nil, nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	st, err := root.Stat(path.Clean(m.Module))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, status.Errorf(codes.FailedPrecondition, "the module %s is not in %s: build it first (function.yaml says how)", m.Module, dir)
+	}
 	if err != nil {
 		return nil, nil, status.Error(codes.InvalidArgument, err.Error())
 	}
@@ -377,6 +506,9 @@ func (s *Server) Remove(ctx context.Context, req *functionv1.RemoveRequest) (*fu
 	if err := os.RemoveAll(filepath.Join(s.opts.Dir, e.fn.Manifest.Name)); err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
 	}
+	if err := e.runs.remove(); err != nil {
+		s.opts.Logger.Warn().Err(err).Str("function", e.fn.Manifest.Name).Msg("function: the runs are not removed")
+	}
 	s.mu.Lock()
 	delete(s.fns, e.fn.Manifest.Name)
 	s.notify()
@@ -393,13 +525,73 @@ func (s *Server) Call(ctx context.Context, req *functionv1.CallRequest) (*functi
 	if err != nil {
 		return nil, err
 	}
+	repo, commit, err := s.resolve(ctx, req.GetRepository(), req.GetCommitOid())
+	if err != nil {
+		return nil, err
+	}
+	if repo != req.GetRepository() || commit != req.GetCommitOid() {
+		req = proto.CloneOf(req)
+		req.Repository, req.CommitOid = repo, commit
+	}
 	if e.builtin != nil {
 		return s.callBuiltin(ctx, e, req)
 	}
 	if s.public.Load() {
-		return nil, status.Error(codes.PermissionDenied, "a wasm function runs code someone added, which public mode does not allow; built-ins run")
+		return nil, errPublic
 	}
+	e.use.RLock()
+	out, err := s.exec(ctx, e.fn, req)
+	e.use.RUnlock()
+	if err != nil {
+		return nil, err
+	}
+	s.record(e, out.GetRun())
+	return out, nil
+}
+
+// errPublic refuses a wasm function in public mode.
+var errPublic = status.Error(codes.PermissionDenied, "a wasm function runs code someone added, which public mode does not allow; built-ins run")
+
+// Test compiles the function of the request, calls it once and closes it. It keeps
+// nothing: no function, no run, no cached output.
+func (s *Server) Test(ctx context.Context, req *functionv1.TestRequest) (*functionv1.TestResponse, error) {
+	if s.public.Load() {
+		return nil, errPublic
+	}
+	var src source
+	switch x := req.GetSource().(type) {
+	case *functionv1.TestRequest_Folder:
+		src.folder = &x.Folder
+	case *functionv1.TestRequest_Upload:
+		src.upload = x.Upload
+	case *functionv1.TestRequest_Fetch:
+		src.fetch = x.Fetch
+	}
+	_, _, _, fn, err := s.compile(ctx, src)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = fn.Close(context.WithoutCancel(ctx)) }()
+	fn.dry = true
+	repo, commit, err := s.resolve(ctx, req.GetRepository(), req.GetCommitOid())
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.exec(ctx, fn, &functionv1.CallRequest{
+		Name: fn.Manifest.Name, Repository: repo, CommitOid: commit,
+		Args: req.GetArgs(), Rows: req.GetRows(), Input: req.GetInput(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &functionv1.TestResponse{Rows: out.GetRows(), Logs: out.GetLogs(), Error: out.GetError(), Cached: out.GetCached(), Run: out.GetRun()}, nil
+}
+
+// exec runs the wasm function fn over the rows of req and answers with its run, which the
+// caller keeps or not. A call of a kept function holds its entry's use for reading.
+func (s *Server) exec(ctx context.Context, fn *Function, req *functionv1.CallRequest) (*functionv1.CallResponse, error) {
 	input := req.GetInput()
+	var err error
 	var rowsIn int64
 	switch {
 	case req.GetRows() != nil && len(input) > 0:
@@ -420,14 +612,15 @@ func (s *Server) Call(ctx context.Context, req *functionv1.CallRequest) (*functi
 		}
 	}
 
-	e.use.RLock()
-	fn := e.fn
+	args, err := checkArgs(fn.Manifest.Name, fn.Manifest.Params, req.GetArgs())
+	if err != nil {
+		return nil, err
+	}
 	started := time.Now()
 	resp, err := s.rt.Run(ctx, fn, &functionv1.RunRequest{
-		Repository: req.GetRepository(), CommitOid: req.GetCommitOid(), Args: req.GetArgs(), Input: input,
+		Repository: req.GetRepository(), CommitOid: req.GetCommitOid(), Args: args, Input: input,
 	})
 	took := time.Since(started)
-	e.use.RUnlock()
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, status.FromContextError(ctx.Err()).Err()
@@ -442,7 +635,6 @@ func (s *Server) Call(ctx context.Context, req *functionv1.CallRequest) (*functi
 		}
 	}
 	run := &functionv1.FunctionRun{
-		Id:       strconv.FormatUint(s.seq.Add(1), 10),
 		Function: fn.Manifest.Name, Version: fn.Version, Status: "ok",
 		Error: out.GetError(), Logs: out.GetLogs(), RowsIn: rowsIn, RowsOut: out.GetRows().GetRows(),
 		Cached: out.GetCached(), StartedAt: timestamppb.New(started), DurationMs: took.Milliseconds(),
@@ -451,16 +643,16 @@ func (s *Server) Call(ctx context.Context, req *functionv1.CallRequest) (*functi
 	if run.Error != nil {
 		run.Status = "failed"
 	}
-	s.record(e, run)
 	out.Run = run
 	return out, nil
 }
 
-// record keeps a run of e and wakes every WatchRuns.
+// record gives a run of e its id, keeps it and wakes every WatchRuns. A run that cannot be
+// written is still kept in memory, and the next one writes the file again.
 func (s *Server) record(e *entry, run *functionv1.FunctionRun) {
-	e.runsMu.Lock()
-	e.runs = append([]*functionv1.FunctionRun{run}, e.runs[:min(len(e.runs), MaxRuns-1)]...)
-	e.runsMu.Unlock()
+	if err := e.runs.add(run); err != nil {
+		s.opts.Logger.Warn().Err(err).Str("function", run.GetFunction()).Msg("function: the run is not written")
+	}
 	s.mu.Lock()
 	if !s.closed {
 		s.notify()
@@ -474,22 +666,22 @@ func (s *Server) ListRuns(_ context.Context, req *functionv1.ListRunsRequest) (*
 	if err != nil {
 		return nil, err
 	}
-	e.runsMu.Lock()
-	runs := slices.Clone(e.runs)
-	e.runsMu.Unlock()
-	return &functionv1.ListRunsResponse{Runs: runs}, nil
+	return &functionv1.ListRunsResponse{Runs: e.runs.list()}, nil
 }
 
 // WatchRuns streams the runs of a function: first those ListRuns lists, then each run as
 // it is recorded; all of them again, with reset, when the function is replaced. It ends
 // with NOT_FOUND when the function is removed, and without an error when the server closes.
 func (s *Server) WatchRuns(req *functionv1.WatchRunsRequest, stream grpc.ServerStreamingServer[functionv1.WatchRunsResponse]) error {
+	if req.GetName() == "" {
+		return errNoName
+	}
 	ctx := stream.Context()
 	var cur *entry
 	var last uint64 // the id of the newest run sent
 	for {
 		s.mu.RLock()
-		changed, closed, e := s.changed, s.closed, s.fns[req.GetName()]
+		changed, closed, e := s.changed.C(), s.closed, s.fns[req.GetName()]
 		s.mu.RUnlock()
 		switch {
 		case closed:
@@ -497,9 +689,7 @@ func (s *Server) WatchRuns(req *functionv1.WatchRunsRequest, stream grpc.ServerS
 		case e == nil:
 			return status.Errorf(codes.NotFound, "no function %q", req.GetName())
 		}
-		e.runsMu.Lock()
-		runs := slices.Clone(e.runs)
-		e.runsMu.Unlock()
+		runs := e.runs.list()
 		msg := &functionv1.WatchRunsResponse{Reset_: e != cur}
 		for _, r := range runs {
 			if !msg.Reset_ && runSeq(r) <= last {
@@ -524,17 +714,8 @@ func (s *Server) WatchRuns(req *functionv1.WatchRunsRequest, stream grpc.ServerS
 	}
 }
 
-// runSeq is the number of a run's id, which the server counts up.
-func runSeq(r *functionv1.FunctionRun) uint64 {
-	n, _ := strconv.ParseUint(r.GetId(), 10, 64)
-	return n
-}
-
 // notify wakes every WatchRuns. s.mu is held for writing.
-func (s *Server) notify() {
-	close(s.changed)
-	s.changed = make(chan struct{})
-}
+func (s *Server) notify() { s.changed.Notify() }
 
 // GetRun gets one run of a function.
 func (s *Server) GetRun(_ context.Context, req *functionv1.GetRunRequest) (*functionv1.GetRunResponse, error) {
@@ -542,9 +723,7 @@ func (s *Server) GetRun(_ context.Context, req *functionv1.GetRunRequest) (*func
 	if err != nil {
 		return nil, err
 	}
-	e.runsMu.Lock()
-	defer e.runsMu.Unlock()
-	for _, r := range e.runs {
+	for _, r := range e.runs.list() {
 		if r.GetId() == req.GetId() {
 			return &functionv1.GetRunResponse{Run: r}, nil
 		}
@@ -578,8 +757,8 @@ func info(e *entry) *functionv1.FunctionInfo {
 	}
 	m := e.fn.Manifest
 	return &functionv1.FunctionInfo{
-		Kind: KindWASM, Title: m.Name,
-		Name: m.Name, Version: e.fn.Version, Trigger: m.TriggerOf(), Inputs: columnInfo(m.Input.Columns),
+		Kind: KindWASM, Title: cmp.Or(m.Title, m.Name), Description: m.Description, Category: m.Category, Tags: m.Tags,
+		Params: paramInfo(m.Params), Name: m.Name, Version: e.fn.Version, Trigger: m.TriggerOf(), Inputs: columnInfo(m.Input.Columns),
 		InputColumns: m.Input.Columns.Names(), MatchLanguages: m.Input.Match.Language, MatchPaths: m.Input.Match.Paths,
 		MatchMaxBytes: int64(m.Input.Match.MaxBytes), OutputTable: m.Output.Table, OutputColumns: columnInfo(m.Output.Columns),
 		Grants: m.Grants, MemoryBytes: int64(m.Limits.Memory), DeadlineMs: m.Limits.DeadlinePerBatch.Milliseconds(),

@@ -6,10 +6,11 @@
 // Search; a repository's files from FindFiles, people from ListAuthors (no email is ever shown), questions from
 // search.ts. While a lake does not serve Search yet, files come from FindFiles in every repository instead.
 import { cn } from "@inorbithr/ui/frame/cn";
-import { Braces, CircleHelp, File, FolderGit2, GitCommitHorizontal, Search, TerminalSquare, TextSearch } from "lucide-react";
-import { type FormEvent, useId, useMemo, useState } from "react";
+import { BookOpen, Braces, CircleHelp, File, FolderGit2, GitCommitHorizontal, Hash, Search, TerminalSquare, TextSearch } from "lucide-react";
+import { type FormEvent, useId, useMemo, useRef, useState } from "react";
 import { formatCode, overviewOf, sqlHref } from "../code-route.ts";
-import { useLoad } from "../api.ts";
+import { call, useLoad } from "../api.ts";
+import type { Spec } from "../openapi.ts";
 import { hotSpotsOf, latestOf, mergePeople, peopleFrom, peopleOf, type Person, type RepoLake } from "../lake-data.ts";
 import { Avatar, KeyHint, Seg, useDebounced } from "../parts.tsx";
 import { aboutPerson, countsText, lineAround, looksLikeSql, pathScore, questionsFor, score, splitPath, suggestions, type Count, type Question, type QuestionContext } from "../search.ts";
@@ -106,10 +107,10 @@ const questionHit = (at: string, q: Question): Hit => ({
 
 const personHit = (at: string, p: Person, sc: number): Hit => ({
   key: `person:${p.name}`,
-  href: sqlHref(at, aboutPerson(p.name)[0]!.sql),
+  href: sqlHref(p.repo ?? at, aboutPerson(p.name)[0]!.sql),
   icon: <Avatar name={p.name} size={16} />,
   name: p.name,
-  sub: `${plural(p.commits, "commit")}${p.last ? ` · last ${dayText(p.last)}` : ""}`,
+  sub: `${p.profile ? `${p.profile.login} · ` : ""}${plural(p.commits, "commit")}${p.last ? ` · last ${dayText(p.last)}` : ""}`,
   score: sc,
 });
 
@@ -157,6 +158,21 @@ export function useSearch(text: string, scope: SearchScope) {
           )
         : Promise.resolve([]),
     `${fallback ? heads.flat().join("\u0000") : ""}\u0000${q}\u0000lake-files`,
+  );
+  // The docs' pages, headings and API operations (docs-index.ts), loaded once words are first typed: the pages
+  // and the index come with the docs' own code, the operations from this gateway's OpenAPI document.
+  const asked = useRef(false);
+  if (t && !looksLikeSql(t)) asked.current = true;
+  const docs = useLoad(
+    (signal) =>
+      asked.current
+        ? Promise.all([
+            import("virtual:ahto-docs"),
+            import("../docs-index.ts"),
+            call<Spec>("/openapi.json", { signal }).catch(() => null),
+          ]).then(([v, m, spec]) => ({ index: m.docsIndex(v.pages, spec), find: m.findDocs }))
+        : Promise.resolve(null),
+    asked.current ? "docs-index" : "",
   );
 
   return useMemo(() => {
@@ -237,11 +253,25 @@ export function useSearch(text: string, scope: SearchScope) {
 
     const peopleHits: Hit[] = t
       ? (people ?? [])
-          .map((p) => personHit(at, p, score(p.name, t)))
+          .filter((p) => p.name.trim())
+          .map((p) => personHit(at, p, Math.max(score(p.name, t), p.profile ? score(p.profile.login, t) : 0)))
           .filter((h) => h.score > 0)
           .sort((a, b) => b.score - a.score)
           .slice(0, 5)
       : [];
+
+    const docHits: Hit[] =
+      t && docs.data
+        ? docs.data.find(docs.data.index, t).map((d) => ({
+            key: `doc:${d.href}`,
+            href: d.href,
+            icon: d.kind === "op" ? <Braces /> : d.kind === "heading" ? <Hash /> : <BookOpen />,
+            name: d.title,
+            sub: d.where,
+            end: d.kind === "op" ? "API" : d.kind === "heading" ? "section" : "guide",
+            score: d.score,
+          }))
+        : [];
 
     const asked = t
       ? questionsFor(t, {
@@ -276,6 +306,7 @@ export function useSearch(text: string, scope: SearchScope) {
         { name: here ? "Other repositories" : "Repositories", hits: repoHits.slice(0, 5) },
         { name: "Ask the lake", hits: questionHits },
         { name: here ? "Lenses" : "Pages", hits: pageHits.slice(0, 4) },
+        { name: "Docs", hits: docHits },
       ];
       const top = (g: Group) => Math.max(0, ...g.hits.map((h) => h.score));
       groups = order.map((g, i) => ({ g, i })).sort((a, b) => top(b.g) - top(a.g) || a.i - b.i).map((x) => x.g);
@@ -291,7 +322,7 @@ export function useSearch(text: string, scope: SearchScope) {
       : [];
     const error = (here ? repoFiles.error : lake.error) ?? searched.error ?? null;
     return { hits, searching, counts, at, error };
-  }, [t, q, here, scope.pages, lake.data, lake.error, repos.data, repoFiles.data, repoFiles.loading, repoFiles.error, repoPeople.data, lakeFiles.data, lakeFiles.loading, fallback, answer, searched.loading, searched.error]);
+  }, [t, q, here, scope.pages, lake.data, lake.error, repos.data, repoFiles.data, repoFiles.loading, repoFiles.error, repoPeople.data, lakeFiles.data, lakeFiles.loading, fallback, answer, docs.data, searched.loading, searched.error]);
 }
 
 /** The line under the hits: what is still being read, how many of each kind matched, and the keys. */

@@ -5,28 +5,41 @@ it a question in SQL and open the web app.
 
 ## Install
 
-There is no packaged release yet, and the source is not public yet. Build it from a checkout
-of the source:
+One line installs the newest release; see `scripts/get.sh --help` for the options:
+
+```sh
+curl -fsSL https://ahto.dev/install.sh | sh
+```
+
+<!-- private:start -->
+`ahto.dev/install.sh` redirects to the newest release's `get.sh`, so this line does the same:
+
+```sh
+curl -fsSL https://github.com/inorbithr/ahto/releases/latest/download/get.sh | sh
+```
+<!-- private:end -->
+
+To build it from source instead, use a checkout:
 
 <!-- private:start -->
 ```sh
-git clone https://github.com/0x19/ahto && cd ahto
+git clone https://github.com/inorbithr/ahto && cd ahto
 ```
 <!-- private:end -->
 
 ```sh
-mise install          # Go and the build tools at the pinned versions (https://mise.jdx.dev)
-mise run build        # writes dist/ahto and dist/ahto-engine
-./dist/ahto doctor    # checks Git, the lake directory and DuckDB
+mise install    # the pinned tools, then builds ahto into ~/.local/bin (https://mise.jdx.dev)
+ahto doctor     # checks Git, the lake directory and DuckDB
 ```
 
-You need Git 2.42.0 or newer on your `PATH` and a C compiler: the engine uses cgo for
+You need Git 2.42.0 or newer on your `PATH` and a C compiler: ahto uses cgo for
 DuckDB and the tree-sitter grammars. `ahto doctor` says what is missing or too old.
 
-The build writes two binaries. `ahto` is the command you run: it starts in a few
-milliseconds and answers a file listing it has cached on its own. Every other command runs
-in `ahto-engine`, the binary with DuckDB and the parsers, which `ahto` starts with the same
-arguments. Keep them in the same directory.
+The build writes one binary, `dist/ahto`, with DuckDB and the parsers inside, and copies
+it to `~/.local/bin/ahto` so `ahto` runs from any directory. Set `AHTO_BIN_DIR` to install
+it somewhere else; it never uses sudo, and it says so when the directory is not on your
+`PATH`. `mise run install:global` builds and installs it again after a change; `mise run
+build` only writes `dist/ahto`.
 
 ## First crawl
 
@@ -76,19 +89,26 @@ ahto history README.md            # the commits that changed a file, newest firs
 ## The gateway and the web app
 
 ```sh
-ahto serve                        # the gateway on http://127.0.0.1:8080
-mise run dev:all                  # the gateway, then the web app on http://127.0.0.1:8081
+ahto serve                        # then open http://127.0.0.1:8080
+ahto serve --no-ui                # the gateway alone
+mise run dev:all                  # for work on ui/app: the gateway, then the web app on http://127.0.0.1:8081
 ```
 
 `serve` runs the gateway on one port, on 127.0.0.1 only, with no authentication (unless
 the node is an authority member; see [security](security.md)): MCP for
 coding agents, and REST, gRPC, JSON-RPC, GraphQL and more for programs.
 [The gateway](gateway.md) explains each surface. To give a coding agent the lake as MCP
-tools, point it at `http://127.0.0.1:8080/mcp` while `serve` runs (`mise run mcp:add` does
-that for Claude Code).
+tools, point it at `http://127.0.0.1:8080/mcp` while `serve` runs. An agent opened in this
+repository finds it already (see [Agents in this repository](gateway.md#agents-in-this-repository));
+`mise run mcp:add` registers it in Claude Code for every other folder.
 
-The web app (code browser, 3D city, SQL workbench, security pages and these docs) talks to
-the gateway. `mise run ui:setup` installs its packages once; `mise run dev:all` then starts
-both and stops both on Ctrl-C.
+The web app (code browser, 3D city, SQL workbench, security pages and these docs) is built
+into the released binary, so `ahto serve` answers it at `http://127.0.0.1:8080`, with every
+API also below `/api` for it ([the web app](gateway.md#the-web-app)). The gateway's own paths
+(`/mcp`, `/healthz`, `/openapi.json`, the `/v1` routes) stay at the root. `--no-ui` leaves the
+web app out. A binary built in the checkout embeds the web app when `ui/app/dist` holds a
+build (`mise run ui:setup` once, then `mise run ui:build`, then `mise install`). To work on
+the web app itself, `mise run dev:all` starts the gateway and the web app's dev server, and
+stops both on Ctrl-C.
 
 A public demo with Linux, Go, Rust, PHP and Node runs at <https://demo.ahto.dev>.

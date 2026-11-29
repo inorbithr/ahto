@@ -10,7 +10,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
-	"github.com/0x19/ahto/src/crawl"
+	"github.com/inorbithr/ahto/src/crawl"
 )
 
 // A log line written under a status line clears it first and draws it again after.

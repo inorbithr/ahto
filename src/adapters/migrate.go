@@ -20,7 +20,7 @@ import (
 	"github.com/pressly/goose/v3/database"
 	"github.com/pressly/goose/v3/lock"
 
-	"github.com/0x19/ahto/migrations"
+	"github.com/inorbithr/ahto/migrations"
 )
 
 // Schema migrations run on goose (github.com/pressly/goose/v3) as a library: the SQL

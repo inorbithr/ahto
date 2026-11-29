@@ -11,7 +11,7 @@ package ahto.settings.v1;
 
 import "google/api/annotations.proto";
 
-option go_package = "github.com/0x19/ahto/src/pb/ahto/settings/v1;settingsv1";
+option go_package = "github.com/inorbithr/ahto/src/pb/ahto/settings/v1;settingsv1";
 
 // SettingsService lists the settings and saves changes to them.
 service SettingsService {

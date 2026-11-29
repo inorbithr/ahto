@@ -63,7 +63,10 @@ import {
   type RunQueryResponse,
   type ActivityBucket,
   type FindFilesResponse,
+  GetBlameResponseSchema,
+  type GetBlameResponse,
   GetCommitResponseSchema,
+  GetReviewResponseSchema,
   GetFileResponseSchema,
   GetTreeResponseSchema,
   ListHistoryResponseSchema,
@@ -76,6 +79,7 @@ import {
   StreamHistoryResponseSchema,
   StreamTimeLapseResponseSchema,
   type GetCommitResponse,
+  type Review,
   type GetFileResponse,
   type GetTreeResponse,
   type ListHistoryResponse,
@@ -92,9 +96,11 @@ export type { ActivityBucket, CommitSummary, FileChange, FileMatch, Repository, 
 export type { FindFilesResponse, SearchResponse };
 export type { SearchGroup, SearchHit, TextRange } from "./gen/ahto/source/v1/source_pb.ts";
 export { SearchKind };
-export type { GetCommitResponse, GetFileResponse, GetTreeResponse, ListHistoryResponse, ListRepositoriesResponse, ResolveResponse };
+export type { BlameCommit, BlameHunk } from "./gen/ahto/source/v1/source_pb.ts";
+export type { GetBlameResponse, GetCommitResponse, GetFileResponse, GetTreeResponse, ListHistoryResponse, ListRepositoriesResponse, ResolveResponse };
 export type { GetUpkeepResponse, ListAuthorsResponse, ListFoldersResponse, RunQueryResponse };
 export type { Owner } from "./gen/ahto/source/v1/source_pb.ts";
+export type { Review, ReviewComment, ReviewMessage, Reviewer } from "./gen/ahto/source/v1/source_pb.ts";
 
 
 /** `/v1/source/tree?repo=...&commit=...` (or another service's, `/v1/security/advisories?...`); empty values are left out. */
@@ -521,7 +527,7 @@ export async function changesBetween(
   if (!got || (!got.commits.some((h) => h.paths.length || h.pathsCut) && got.commits.some((h) => h.changed > 0n))) return null;
   const changes = got.commits.flatMap((h) =>
     h.commit
-      ? [{ commit: h.commit.commit, author: h.commit.author || "unknown", time: h.commit.authorTime ? timestampMs(h.commit.authorTime) : 0, subject: h.commit.subject, paths: h.paths }]
+      ? [{ commit: h.commit.commit, author: h.commit.author || "unknown", time: landedMs(h.commit), subject: h.commit.subject, paths: h.paths }]
       : [],
   );
   return { changes, cut: got.cut };
@@ -578,8 +584,17 @@ async function historyStream(
   return got;
 }
 
+/** When a history row landed on the line the history follows (its commit time), in ms: a history is in this order,
+ *  newest first, while the author time can be months older (a reviewed change that waited). The author time on a
+ *  gateway that does not send the commit time yet; 0 with neither. */
+export const landedMs = (c: CommitSummary): number => {
+  const t = c.commitTime ?? c.authorTime;
+  return t ? timestampMs(t) : 0;
+};
+
 /** historyBetween on a lake without StreamHistory: ListHistory paged back from `commit`, 1000 at a time, until a
- *  page ends before `from`. */
+ *  page ends before `from`. The window is on the author time, as StreamHistory's since and until are; the scan stops
+ *  on the landed time, which falls steadily, so an old author time does not end it early. */
 async function historyPages(repo: string, commit: string, path: string, from: number, to: number, onRead?: (n: number) => void): Promise<CommitSummary[]> {
   const out: CommitSummary[] = [];
   let token = "";
@@ -593,13 +608,39 @@ async function historyPages(repo: string, commit: string, path: string, from: nu
       if (t >= from && t < to) out.push(c);
     }
     const oldest = page.commits[page.commits.length - 1];
-    if (!page.nextPageToken || !oldest?.authorTime || timestampMs(oldest.authorTime) < from) return out;
+    if (!page.nextPageToken || !oldest || !landedMs(oldest) || landedMs(oldest) < from) return out;
     token = page.nextPageToken;
   }
 }
 
 export const getCommit = (repo: string, commit: string): Promise<GetCommitResponse> =>
   immutable(GetCommitResponseSchema, address("commit", { repo, commit }));
+
+/** Who last changed each line of `path` at `commit` (GetBlame, `git blame` on the mirror), the whole file. An
+ *  answer the gateway cuts short (`truncated`) is read on from `next_start_line` and joined into one, each commit
+ *  named once. Kept by commit and path: a commit's blame never changes. */
+export const getBlame = (repo: string, commit: string, path: string): Promise<GetBlameResponse> =>
+  once(`blame ${address("blame", { repo, commit, path })}`, async () => {
+    const page = async (start: number) =>
+      parse(GetBlameResponseSchema, await call<JsonValue>(address("blame", { repo, commit, path, start_line: start || undefined })));
+    const all = await page(0);
+    const named = new Set(all.commits.map((c) => c.commit));
+    for (let b = all, guard = 0; b.truncated && b.nextStartLine > 0 && guard < 100; guard++) {
+      b = await page(b.nextStartLine);
+      all.hunks.push(...b.hunks);
+      for (const c of b.commits) if (!named.has(c.commit)) named.add(c.commit), all.commits.push(c);
+      all.totalLines = Math.max(all.totalLines, b.totalLines);
+      all.truncated = b.truncated;
+      all.nextStartLine = b.nextStartLine;
+    }
+    return all;
+  });
+
+/** The pull request or Gerrit change that landed `commit`, with its reviewers, conversation and inline comments
+ *  (GetReview, 2026-11-27); null when the forge has none. Kept like an immutable answer for the tab; a failure
+ *  (503: the forge failed or limited the rate) is not kept, so the next visit asks again. */
+export const getReview = (repo: string, commit: string): Promise<Review | null> =>
+  immutable(GetReviewResponseSchema, address("review", { repo, commit })).then((r) => r.review ?? null);
 
 /** The commits from `commit` back along first parents, newest first, at most `max`: GetCommit one by one
  *  (each kept, so a second walk is free). A stopgap for the Overview's changes, people and hot spots while

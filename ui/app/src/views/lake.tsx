@@ -16,6 +16,7 @@ import {
   GitBranch,
   Layers,
   LoaderCircle,
+  Pin,
   Plus,
   Search,
   Shapes,
@@ -35,6 +36,7 @@ import {
 } from "react";
 import { RPC, READ_ONLY, serverText, useLoad } from "../api.ts";
 import { keepOpen } from "../watch.ts";
+import { togglePin, usePins } from "../pins.ts";
 import { BrowseButton, FolderBrowser } from "./folders.tsx";
 import { whenText } from "../format.ts";
 import { useNow } from "../pages.tsx";
@@ -108,6 +110,7 @@ import {
   MoreFooter,
   Note,
   outlineButton,
+  PersonName,
   primaryButton,
   Seg,
   Switch,
@@ -767,8 +770,6 @@ function AddRepositoryDialog({ start }: { start: string }) {
     setSource("");
     setError(null);
   };
-  const field =
-    "bg-background h-9 w-full min-w-0 rounded-lg border px-3 text-[13px] outline-none focus-visible:border-foreground/40";
   const name = job?.repoName || job?.input || req.url;
   return (
     <div
@@ -868,7 +869,7 @@ function AddRepositoryDialog({ start }: { start: string }) {
                     spellCheck={false}
                     autoCapitalize="off"
                     autoCorrect="off"
-                    className={cn(field, "flex-1 font-mono text-[12.5px]")}
+                    className={cn(FIELD_LG, "flex-1 font-mono text-[12.5px]")}
                   />
                   {canBrowse ? (
                     <BrowseButton
@@ -936,7 +937,7 @@ function AddRepositoryDialog({ start }: { start: string }) {
                           Math.max(1, Math.floor(Number(e.target.value) || 1)),
                         )
                       }
-                      className={cn(field, "h-8 w-24 font-mono")}
+                      className={cn(FIELD_LG, "h-8 w-24 font-mono")}
                       aria-label="Commits per branch"
                     />
                     commits of each branch
@@ -965,7 +966,7 @@ function AddRepositoryDialog({ start }: { start: string }) {
                       onChange={(e) => setBranchText(e.target.value)}
                       placeholder="main, release/*"
                       spellCheck={false}
-                      className={cn(field, "font-mono text-[12.5px]")}
+                      className={cn(FIELD_LG, "font-mono text-[12.5px]")}
                     />
                   </label>
                   <label className="flex flex-col gap-1 text-[12px]">
@@ -975,7 +976,7 @@ function AddRepositoryDialog({ start }: { start: string }) {
                       onChange={(e) => setTagText(e.target.value)}
                       placeholder="v1.*"
                       spellCheck={false}
-                      className={cn(field, "font-mono text-[12.5px]")}
+                      className={cn(FIELD_LG, "font-mono text-[12.5px]")}
                     />
                   </label>
                   <p className="text-muted-foreground text-[12px] leading-5 sm:col-span-2">
@@ -1489,13 +1490,16 @@ function RepoRow({
       className="hover:bg-accent/50 aria-selected:bg-accent/70 cursor-pointer border-b last:border-b-0 [&>td]:px-3 [&>td]:py-3"
     >
       <td className="pl-4!">
-        <a
-          href={overviewOf(r.repo)}
-          onClick={(e) => e.stopPropagation()}
-          className="font-semibold hover:underline"
-        >
-          {shortName(r.repo)}
-        </a>
+        <div className="flex items-center gap-1">
+          <a
+            href={overviewOf(r.repo)}
+            onClick={(e) => e.stopPropagation()}
+            className="min-w-0 truncate font-semibold hover:underline"
+          >
+            {shortName(r.repo)}
+          </a>
+          <PinButton repo={r.repo} />
+        </div>
         <div className="text-muted-foreground mt-0.5 font-mono text-[11px]">
           {whereText(r)}
         </div>
@@ -1788,8 +1792,8 @@ function RepoInspector({ r }: { r: RepoLake }) {
                 key={p.email || p.name}
                 className="flex items-center gap-2.5 text-[12.5px]"
               >
-                <Avatar name={p.name} />
-                <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                <Avatar name={p.name || p.profile?.login || "?"} />
+                <PersonName name={p.name} profile={p.profile} commits={p.commits} first={p.first} last={p.last} at={r.repo} className="min-w-0 flex-1" />
                 <span className="text-muted-foreground font-mono text-[11.5px]">
                   {plural(p.commits, "change")}
                 </span>
@@ -1909,6 +1913,8 @@ export const LENS_TILES: [Lens | "history", string, string, ReactNode][] = [
 ];
 
 export const CARD = "bg-card rounded-xl border";
+/** A full-height text field or select (h-9), as the Add dialogs and the Functions page use it. */
+export const FIELD_LG = "bg-background h-9 w-full min-w-0 rounded-lg border px-3 text-[13px] outline-none focus-visible:border-foreground/40";
 const monthShort = (ms: number) =>
   new Date(ms).toLocaleDateString("en", {
     month: "short",
@@ -1938,22 +1944,26 @@ export function RepoCard({
   r,
   href = overviewOf(r.repo),
   action,
+  pinnable,
 }: {
   r: RepoLake;
   href?: string;
   action?: string;
+  /** Home's cards: a pin in the corner keeps the repository on Home. */
+  pinnable?: boolean;
 }) {
   const months = r.months.slice(-36);
   const people = r.people ?? [];
-  return (
+  const card = (
     <a
       href={href}
       className={cn(
         CARD,
         "group hover:border-foreground/25 flex min-w-0 flex-col gap-2.5 px-4 py-3.5 transition-colors",
+        pinnable && "h-full",
       )}
     >
-      <span className="flex items-center gap-2">
+      <span className={cn("flex items-center gap-2", pinnable && "pr-7")}>
         <span className="truncate text-[14px] font-semibold">
           {shortName(r.repo)}
         </span>
@@ -1991,6 +2001,42 @@ export function RepoCard({
       )}
       {action ? <CardAction branch={r.branch} action={action} /> : null}
     </a>
+  );
+  // The pin sits beside the link, not in it: a button inside an <a> is not valid and would open the card.
+  return pinnable ? (
+    <div className="relative min-w-0">
+      {card}
+      <PinButton repo={r.repo} className="absolute top-2.5 right-2.5" />
+    </div>
+  ) : (
+    card
+  );
+}
+
+/** Pins a repository to Home, or lets it go. The pins are kept in this browser, so it works on a read-only
+ *  ahto too. */
+export function PinButton({ repo, className }: { repo: string; className?: string }) {
+  const pinned = usePins().includes(repo);
+  const name = shortName(repo);
+  return (
+    <button
+      type="button"
+      aria-pressed={pinned}
+      aria-label={pinned ? `Unpin ${name} from Home` : `Pin ${name} to Home`}
+      title={pinned ? "Unpin from Home" : "Pin to Home"}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        togglePin(repo);
+      }}
+      className={cn(
+        "hover:bg-accent focus-visible:ring-ring grid size-7 shrink-0 place-items-center rounded-md transition-colors focus-visible:ring-2 focus-visible:outline-none",
+        pinned ? "text-foreground" : "text-muted-foreground/70 hover:text-foreground",
+        className,
+      )}
+    >
+      <Pin className={cn("size-3.5", pinned && "fill-current")} />
+    </button>
   );
 }
 

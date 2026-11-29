@@ -8,18 +8,20 @@ import (
 
 	ucli "github.com/urfave/cli/v3"
 
-	"github.com/0x19/ahto/src/git"
-	"github.com/0x19/ahto/src/lake"
-	"github.com/0x19/ahto/src/query"
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // InspectCommand returns the "inspect" command: one commit, tree, blob or tag of the
 // lake with what points out of it, like `git cat-file -p` (atlas/rfc/0004, CLI).
 func InspectCommand() *ucli.Command {
 	return &ucli.Command{
-		Name:      "inspect",
-		Usage:     "one commit, tree, blob or tag: by full object id, HEAD or a ref of the last snapshot",
-		ArgsUsage: "<object id or ref> | --ast <ref>:<path>",
+		Name:        "inspect",
+		Usage:       "show one commit, tree, blob or tag",
+		Description: "Name it by its full object id, HEAD or a ref of the last snapshot. --ast <ref>:<path> prints the syntax tree of a source file.",
+		Category:    "Query",
+		ArgsUsage:   "<object id or ref> | --ast <ref>:<path>",
 		Flags: []ucli.Flag{repoFlag(), outputFlag(), &ucli.StringFlag{
 			Name: "ast", Usage: "the syntax tree of a source file in a language ahto parses, <ref>:<path>, such as HEAD:main.go",
 		}},

@@ -11,13 +11,13 @@ summary: "A read-only code browser in the ahto UI (ui/app) over SourceService: r
 ## Problem
 
 ahto keeps a lake of git repositories and serves it through `SourceService` (RFC 0005, built
-2026-11-23 as `ahto.source.v1`), but nothing shows it. The ahto UI (`ui/app`, made from eye on
+2026-11-23 as `ahto.source.v1`), but nothing shows it. The ahto UI (`ui/app`, made from InOrbit's UI starter on
 2026-11-23, study 0003) only shows the gateway's health. To look at a crawled repository today you
 curl `/v1/source/tree` by hand and read JSON.
 
 ## Users
 
-The owner, on his own machine, reading a crawled repository through the local gateway: what is in
+The owner, on their own machine, reading a crawled repository through the local gateway: what is in
 it, who changed a file, what changed with it.
 
 ## Ask and approval
@@ -30,7 +30,7 @@ it, who changed a file, what changed with it.
 
 - A repositories page and a "Code" section in the sidebar listing each repository.
 - A tree page: breadcrumbs, folders first, kind icons, size and lines, the README rendered under it.
-- A file page: read-only highlighted code (eye's CodeMirror setup), line numbers, `#L10` and
+- A file page: read-only highlighted code (InOrbit's UI starter's CodeMirror setup), line numbers, `#L10` and
   `#L10-L20` links, and a side panel with owners, co-changes, size, lines, mode and object id.
 - A ref is resolved once; every other call is by full commit id, and an answer already seen costs no
   request (RFC 0005: everything but Resolve is immutable).
@@ -61,10 +61,10 @@ it, who changed a file, what changed with it.
   offered. A ref resolves once per tab (`/v1/source/resolve`), and the answer is kept until the
   person reloads or `snapshots/watch` reports a new snapshot of that repository. A full commit id
   skips Resolve.
-- **Markdown**: eye's safe renderer (`ui/app/src/markdown.tsx` there): raw HTML is escaped, images
+- **Markdown**: InOrbit's UI starter's safe renderer (`ui/app/src/markdown.tsx` there): raw HTML is escaped, images
   are not fetched, only http(s) and anchor links survive. Mermaid is left out (no mermaid
   dependency); a mermaid fence shows as code.
-- **Highlighting**: eye's static highlighter (`code-highlight.ts`, `code-highlight-parse.ts`, the
+- **Highlighting**: InOrbit's UI starter's static highlighter (`code-highlight.ts`, `code-highlight-parse.ts`, the
   read-only half of `code.tsx`), the same `@codemirror/*` and `@lezer/highlight` versions, loaded
   lazily. Colours come from the SDK tone tokens, so light and dark follow the theme.
 - **Raw bytes**: `raw_url` is relative to the gateway, so the UI prefixes `/api`.
@@ -112,7 +112,7 @@ Chunks 1 to 3, on 2026-11-23, in `ui/app`, committed on `main` (not pushed):
   typed ref box, the commit it names, folders first with kind icons, generated and vendored pills,
   the last change, size and lines, and the README under it (Markdown first; skipped over 512 KB or
   when binary).
-- **File** (2842c03): `src/views/code-file.tsx`. The text is highlighted by file extension with eye's
+- **File** (2842c03): `src/views/code-file.tsx`. The text is highlighted by file extension with InOrbit's UI starter's
   highlighter, in the theme's colours. Each line has a number that links to `#L<n>`. A click selects
   that line and a shift-click extends the selection from its first line. A selection that comes in
   with the address scrolls to the middle of the screen. The page shows the first 2000 lines and a
@@ -274,7 +274,7 @@ What was asked (2026-11-23): the owner approved the canvas (v19): "now this is v
 all of this". They asked me to find the ahto backend session, tell it I am building the UI, and get
 its help with what is missing, and to "prototype fast".
 
-Talking to the backend: on 2026-11-23 at 20:20Z I sent session 64c5d108 (ahto API) six asks: per-file
+Talking to the backend: on 2026-11-23 at 20:20Z I sent the ahto API session six asks: per-file
 stats for the City, ListAuthors, GetUpkeep, RunQuery, GetBlame, and dependencies with vulnerabilities.
 It replied at 20:22Z that none of these exist yet. A backend agent is building them in that order in
 `src/` and `proto/ahto/source`, and it will send the exact RPC names when they land. Meanwhile it had
@@ -337,7 +337,7 @@ Known gaps:
 
 ### Chunk 6: keys, and the backend's new RPCs with fallbacks (2026-11-23, 15178b6 and 0d2decc)
 
-Asked: the owner said to build the approved canvas, to talk to the backend ahto session (64c5d108)
+Asked: the owner said to build the approved canvas, to talk to the backend session
 so it fills what is missing, and then to keep improving the UI and UX. On 2026-11-23 the backend
 session added four RPCs to its working proto (`proto/ahto/source/v1/source.proto`, not committed yet):
 
@@ -419,7 +419,7 @@ What was found:
   | Time bar | 78px; a 150px label block, 38px bars 1px apart, empty months a 2px stub, year segments, an amber marker, a Now chip |
   | Status bar | 28px, 18px gaps, 11px mono, the lake's state first |
 
-- The bell: Developer mode never had it. The Frame's actions, copied from eye
+- The bell: Developer mode never had it. The Frame's actions, copied from InOrbit's UI starter
   (`git show 1031cce`), carried only the page's actions, LakeLive and the switch. The gateway's
   state, NotifyBell and Help were only in the Simple header.
 
@@ -430,7 +430,7 @@ What was built:
   - `Planned` is the canvas's "designed, not built" mark.
   - `GRID` holds the table classes.
   - `Pill square` is the canvas's 20px badge.
-  - `Card` is unchanged; it stays for the pages copied from eye.
+  - `Card` is unchanged; it stays for the pages copied from InOrbit's UI starter.
 - `lenses.tsx`:
   - Every lens is in a `Frame`: the breadcrumb bar, then the body.
   - Overview, Security, Query and Canvas use KPI rows, the split grid, `Panel` and `GRID` tables.
@@ -450,7 +450,7 @@ What was built:
     lake does not report a sync time, so "in sync" would be invented.
 - `app.tsx`: `status`, `NotifyBell` and `help` are in the Frame actions in both modes.
 
-Found on the way (reported to the backend session, 64c5d108, 2026-11-23, no answer yet):
+Found on the way (reported to the backend session, 2026-11-23, no answer yet):
 GetActivity and ListHistory answer empty for every path but the root. The root has 76 commits on
 golang/example. Until that is fixed, the per-path pills say "unknown", and Recent commits and the
 folder history columns show their empty states.
@@ -501,7 +501,7 @@ What was found (2026-11-23):
   - GetCommit answers `changes: []` for every commit.
 - Hot spots and per-file owners are therefore empty. The page says "The lake has not diffed these
   commits yet", and Lately leaves out the file count rather than show "0 files".
-- The backend session (64c5d108) says the lake is backfilled and a restart on current main fills it.
+- The backend session says the lake is backfilled and a restart on current main fills it.
 - Stopping the server was refused by this session's permission check, so the restart is left to
   the owner.
 
@@ -522,7 +522,7 @@ Known gaps:
 
 ### Chunk 9: collapsible inspector, folder inspector, indented code (2026-11-24, c1b95cd)
 
-Asked by the owner on 2026-11-24, relayed by the backend session (64c5d108). They reviewed the
+Asked by the owner on 2026-11-24, relayed by the backend session. They reviewed the
 Code view on `golang/example` at 7f05d21, folder `gotypes`, and listed:
 - the inspector should collapse;
 - Upkeep should show real values;
@@ -534,9 +534,9 @@ They also found that `gotypes/README.md` showed its tab-indented Go (`func Relat
 prose.
 
 Found:
-- The renderer, ported from eye on 2026-11-23, knew only fences. It had no rule for CommonMark
+- The renderer, ported from InOrbit's UI starter on 2026-11-23, knew only fences. It had no rule for CommonMark
   4.4 indented code, so a tab or 4-space block became a paragraph.
-- The same gap is in eye's `ui/app/src/markdown.tsx` and in core's
+- The same gap is in InOrbit's UI starter's `ui/app/src/markdown.tsx` and in InOrbit's console's
   `ui/console/src/components/lab/markdown.tsx` and `ui/chaos/src/components/markdown.tsx`. These
   are duplicates of this renderer. They are reported, not changed here.
 - The "stray numbers beside the README" (2149, 13, 2660, 13, 12, 27, 22, 100) are the line counts
@@ -681,7 +681,7 @@ What was decided:
 - Notifications and Density are not built: no setting exists for them. General stays as
   "Environment and log".
 - Sync now, Remove, the sync interval, the add RPC and the update check have no backend. They
-  are shown disabled and were sent as asks to the backend session (projects-64c5, 2026-11-24).
+  are shown disabled and were asked of the backend on 2026-11-24.
 - Duplicates folded:
   - `initials` → `format.ts`;
   - `Avatar` and `personTone` → `parts.tsx`;
@@ -1009,7 +1009,7 @@ What was found:
   - `GoToFile` in `views/workbench.tsx` (⌘K in a repository: file paths);
   - Home's own `questionsOf` and `quote` (the SQL chips).
 - The lake has no full-text or symbol search yet. The Search RPC (GET `/v1/source/search`: files,
-  symbols, commits, people and text) was asked of the backend session (ahto-64c5) and is not served
+  symbols, commits, people and text) was asked of the backend and is not served
   yet. Per the owner, the browser does not fake it.
 - While testing, two bugs showed up:
   - Chrome's `scrollIntoView` now returns a Promise. The results list's effect returned it, so React
@@ -1083,7 +1083,7 @@ results, and the footer's note goes.
 ### Chunk 18: the time bar plays, lenses scroll, and Search joins the search (2026-11-24)
 
 What was asked. The owner sent three things the same day:
-- A screenshot of the time bar on goesl's `client.go`: "this should play. Currently it does jack shit".
+- A screenshot of the time bar on goesl's `client.go`: the owner said it should play, and today it does nothing.
 - A screenshot of Overview's Hot spots tab cut off: "i cannot scroll this page at all".
 - The backend agent's report that the Search RPC is committed (f06c85b):
   - `GET /v1/source/search?text=&repo=&kinds=…&limit=`;
@@ -1100,8 +1100,8 @@ What was found:
 - The generated `source_pb.ts` now holds a TypeScript `enum` (`SearchKind`). Node 24's test runner only
   strips types and refuses an enum (ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX), so three test files broke.
 - The running `ahto serve` (started 10:37, before f06c85b) still answers 404 "no route matches" for
-  Search. I asked ahto-64c5 to restart it, and as of this writing there is no reply. I may not restart it
-  myself.
+  Search. A restart was asked of the backend, and as of this writing it has not happened. The UI
+  work may not restart it.
 
 What was decided and built:
 - Play:
@@ -1400,7 +1400,7 @@ Open:
 
 Asked (owner, 2026-11-24, with a screenshot of the time bar): "I want to be able to specify timeline by
 month year day hour be able to select the timeframe and play just that timeframe". Mid-chunk, on the
-scale picker (a native select): "design of the slect box is fugly as fuck". Earlier rules still hold:
+scale picker (a native select): the owner said the select box looks bad. Earlier rules still hold:
 test it and preview it yourself, and no client-side hacks where the server lacks something; ahto builds
 it.
 
@@ -1449,7 +1449,7 @@ Tested (2026-11-24):
 - Unit tests: 13 of 13 in `workbench-data.test.ts`; `mise run ui:check` 100 of 100; `mise run ui:build`
   passes.
 - `timebar-probe.mjs` (scratchpad) passes in full in dark 1440×900, light and phone 390×844. On
-  peerdns/peerd it checks:
+  a private Go repository it checks:
   - the scales offered and the control's height (22 px);
   - years holding all 117 commits;
   - a 258-day window with ‹ ›;
@@ -1469,7 +1469,7 @@ Open:
 
 ### Chunk 23: a commit's page reads like its pull request (2026-11-24)
 
-Asked (owner, 16:2x, on peerdns/peerd cef65ed): "if you go here and see the PR body it's awful
+Asked (owner, 16:2x, on a private Go repository cef65ed): "if you go here and see the PR body it's awful
 really… We need actual proper PR body with proper render of the markdown."
 
 Found (2026-11-24, `views/code-history.tsx` and the commit's message):
@@ -1515,7 +1515,7 @@ Tested (2026-11-24):
   - `mise run ui:build` passes.
 - `commit-probe.mjs` (scratchpad) passes in dark 1440×900, in light, and on a phone at 390×844. On
   cef65ed it checks:
-  - the title, and the link to `github.com/peerdns/peerd/pull/39`;
+  - the title, and the link to the private repository's pull request;
   - 12 items in one `<ol>`, then all 52 after "Show all 52";
   - no address on the page, no sideways scroll, no page error.
 
@@ -1534,7 +1534,7 @@ Found (2026-11-24, `views/lenses.tsx` and the lake):
   It gave no tables, no columns, no help and no colour.
 - RunQuery (`POST /v1/source/query {sql, limit}`) answers any read-only SELECT or WITH, at most
   1,000 rows. `information_schema.columns` gives every table, column and type: 29 tables in the
-  peerdns/peerd lake.
+  a private Go repository lake.
 - The lake has private columns: `author_email`, `committer_email`, `*_raw`. RunQuery returns them
   to anyone who asks; the gateway does not redact them.
 - `code-highlight-parse.ts` already held the code palette (`RULE_TAGS`, `TAG_COLORS`) used by the
@@ -1631,7 +1631,7 @@ Tested (2026-11-24):
 - `vite build` passes.
 - `mise run ui:check` and `ui:build` stop on the SQL designer's unfinished `query-data.ts` (chunk 24),
   not on these files.
-- `chips-probe.mjs` (scratchpad) on peerdns/peerd passes in dark 1440×900, light, 2D, and a phone at
+- `chips-probe.mjs` (scratchpad) on a private Go repository passes in dark 1440×900, light, 2D, and a phone at
   390×844:
   - every chip's four corners are inside its own plot polygon;
   - hovering a building outlines exactly one plot, and the tooltip names it;
@@ -1774,7 +1774,7 @@ error.
 ### Chunk 29: the Canvas lens is a diagram builder for the repository (2026-11-24)
 
 Asked:
-- The owner, 2026-11-24, on `#/code/github.com%2Fpeerdns%2Fpeerd/canvas/HEAD/pkg/types`: the layout
+- The owner, 2026-11-24, on `#/code/<private-repo>/canvas/HEAD/pkg/types`: the layout
   "is not really it that we discussed"; the point is to "VERY fast … build any diagram here as I
   click on files, I can see how they relate how functions relate I can dig into", an interactive
   diagram builder to understand the code as an engineer.
@@ -1784,7 +1784,7 @@ Asked:
   private data (author emails) anywhere on the page.
 
 Found (2026-11-24):
-- The Mac app (iohr-mac origin/main f2c70ed93, `src/canvas` and `src/components/explore`): React Flow
+- The Mac app (`src/canvas` and `src/components/explore`): React Flow
   with a dagre layout; groups drawn as frames with fold and open; pinned nodes keep their place
   through a relayout; a v3 board shape (`canvas_id`, `items`, `direction`); Explore → Code colours
   per kind: unit #64748b / #9aa7bd, file #94a3b8 / #c5ccd8, function #0284c7 / #4cc3ff, method
@@ -1799,7 +1799,7 @@ Found (2026-11-24):
   guessed by name.
 
 Decided:
-- Use the same engine as the Mac: `@xyflow/react` 12.12.0 and `@dagrejs/dagre` 3.1.1, loaded lazily
+- Use the same engine as the Mac: `@xyflow/react` (12.12.0 then, 13.0.2 since chunk 76) and `@dagrejs/dagre` 3.1.1, loaded lazily
   with the lens so the other pages do not pay for them.
 - The board is the Mac's v3 shape, kept per repository in this browser's localStorage
   (`ahto.canvas.v3.<repo>`); the first board (`ahto.canvas.<repo>`, notes, files and folders) is
@@ -1836,7 +1836,7 @@ Built:
 Tested (2026-11-24): tsc is clean; 139 unit tests pass (11 in `code-graph.test.ts`: ids, go.mod,
 quoting, method callers, row parsing, roll up, the board and its migration, layout with frames and
 pins, unlinked files packed in rows without overlap, symbol picking, palette); `mise run ui:check`
-passes. `canvas-probe.mjs` (scratchpad) passes against the live lake on github.com/peerdns/peerd
+passes. `canvas-probe.mjs` (scratchpad) passes against the live lake on a private Go repository
 `pkg/types`, in dark 1440×900 and light 390×844: a fresh board opens to the folder's 19 files, fitted
 clear of the toolbar; `address.go` digs to 24 symbols with 11 edges; `NewAddress` shows "Called by
 · 2" and its edge above the frame; digging it adds its callers; an explorer click adds a file and
@@ -1900,7 +1900,7 @@ Built:
 
 Tested (2026-11-24): tsc is clean; 142 unit tests pass (14 in `code-graph.test.ts`, new: a no-op
 patch gives back the same board, and `sliceLines` to Infinity is cut); `mise run ui:check` passes.
-`canvas-probe.mjs` (scratchpad) passes against the live lake on github.com/peerdns/peerd `pkg/types`,
+`canvas-probe.mjs` (scratchpad) passes against the live lake on a private Go repository `pkg/types`,
 in dark 1440×900 and light 390×844:
 - A dig, then Back, ⌘Z, ⌘⇧Z and the browser's back and forward, all stay on `/canvas/`.
 - A hand drag pans and leaves the card in place. V turns on the pointer, a drag then moves the card,
@@ -1973,7 +1973,7 @@ Tested (2026-11-24):
   texts and a doc's first line.
 - `mise run ui:check` passes, and `keel-check` exits 0.
 - `helper-probe.mjs` (scratchpad, 59 checks) passes against the live lake on
-  github.com/peerdns/peerd `pkg/types`, in dark 1440×900 and light 390×844:
+  a private Go repository `pkg/types`, in dark 1440×900 and light 390×844:
   - A file's helper digs to its functions.
   - NewAddress's helper is a card at 1440 and a sheet at 390. It sits inside the pane and covers
     neither the function nor the toolbar, and shows "Called by 2 · Calls 0 · +2 outside".
@@ -1997,7 +1997,7 @@ Found (2026-11-24, `empty-probe.mjs` against the live lake):
   cards that are hidden. Folding is kept in the board in localStorage, so it survives a restart.
 - Unfolded, those five are LICENSE, PATENTS, README.md, go.mod and go.sum. Opening a folder put only
   its files on the board, never its subfolders. golang/example's root holds nine folders and no code,
-  so the board showed five unlinked files and nothing to dig into. peerd's root gave main.go and
+  so the board showed five unlinked files and nothing to dig into. the private repository's root gave main.go and
   tools.go only. This has been so since chunk 29; the helper (chunk 31) did not change it.
 
 Decided:
@@ -2015,7 +2015,7 @@ Tested (2026-11-24):
 - `ui:check` and `keel-check` pass.
 - `empty-probe.mjs` on a fresh board:
   - golang/example opens to (root), its 9 folders and the 5 files.
-  - peerd opens to (root), its 11 folders and main.go and tools.go, with 2 import lines.
+  - the private repository opens to (root), its 11 folders and main.go and tools.go, with 2 import lines.
 - The helper probe (59 checks) and the canvas probe still pass at 1440 dark and 390 light.
 
 ### Chunk 33: a long signature shows one parameter per line (2026-11-24)
@@ -2099,7 +2099,7 @@ Tested (2026-11-24):
 Asked (the owner, 2026-11-24, with a screenshot of the canvas's "Keyboard and mouse" sheet): "this can be
 more beautiful look at keyboard or keyboards submenu link in macos app :)"
 
-Found (2026-11-24, the code, the SDK in `node_modules`, and iohr-mac `origin/main` f2c70ed93 of 2026-11-10):
+Found (2026-11-24, the code, the SDK in `node_modules`, and the macOS app's source):
 - `KeySheet` (canvas.tsx) was a plain two-column list. Each shortcut was written as text in one
   hand-styled `kbd` ("⇧⌘Z", "⌘ scroll or pinch"), so the keys, the gestures and words like "or" looked
   alike.
@@ -2177,7 +2177,7 @@ Asked (the owner, 2026-11-24):
   this is not good. it should not select anything"
 - "canvas is as well missing the full screen option."
 
-Found (2026-11-24, the code, and iohr-mac `origin/main` 41924bf28 of 2026-11-03):
+Found (2026-11-24, the code, and the macOS app's source):
 - Three paths in `canvas.tsx` selected a card on open, and a selected card shows the helper (chunk 31):
   - The mount restored the selection saved in the history entry (`st0.sel`), so a reload or Back into
     the lens brought the old selection back.
@@ -2236,7 +2236,7 @@ Asked (the owner, 2026-11-24):
   on the fly especially with time elapse and changes"
 - "Leave http alone as that needs to work so do not remove any http side ... on the site, please use
   appropriate stuff and make sure our transports are workign. Speak with this with ahto and let him build
-  the go side you do changes on the localhost first then ... the 5.x server"
+  the go side you do changes on the localhost first then ... the demo server"
 
 Found (2026-11-24, the demo serving torvalds/linux at 8d7fe98, localhost, and `src/protocol/`):
 - The kernel lake is large: 26,066,309 rows in `path_changes` and 97,373 files at HEAD. Single unary calls
@@ -2436,7 +2436,7 @@ Asked (the owner, 2026-11-24):
 - "It needs to stream the bytes and you need to build on the fly especially with time elapse and changes…
   display and stream in chunks"
 - "Leave http alone… Speak with this with ahto and let him build the go side you do changes on the
-  localhost first then once on localhost is changed then we can work with 5.x server"
+  localhost first then once on localhost is changed then we can work with demo server"
 - "when I hit play bellow at commits per month and timeline I am not seeing PAGE RELOADING but actually
   using ws sse or whatever else arrow yeah arrow to stream"
 - "speak with ahto about arrow or however we can do it to be really really fast"
@@ -2531,7 +2531,7 @@ and `src/functions.ts` at e2a5f45, localhost, gateway 127.0.0.1:8090 at 9629120)
   not_found). Neither ends by itself. There is no watch for the gateway status.
 - The reconnect logic (a growing wait, start over once a message arrives, stop when unserved) lived in
   `watchSnapshots` alone, and `parse` and `unserved` had a copy in source.ts and one in functions.ts.
-- What the site still does on 5.x is older: the demo runs 87504d0, before chunk 40's streamed Play, and the
+- What the site still does on the demo server is older: the demo runs 87504d0, before chunk 40's streamed Play, and the
   owner's :8081 talked to a gateway on :8080 that served no streams until it was updated during this chunk.
 - WatchSyncJobs' first message holds every job the server keeps: 135,697 bytes for this lake's 4
   repositories. An unchanged sync of golang/example moved the manifest twice (2061, 2062), so the pages read
@@ -3001,7 +3001,7 @@ Found:
 
 - The old lens (inside `views/lenses.tsx`) was a list of placeholders. Nothing about advisories, dependencies
   or findings existed on the server.
-- ahto's plan (message from 64c5d108, 2026-11-25; atlas/rfc/0009): a `SecurityService` with GetPosture,
+- ahto's plan (message from the backend session, 2026-11-25; atlas/rfc/0009): a `SecurityService` with GetPosture,
   ListDependencies, ListFindings and StreamFindings, SearchAdvisories, GetAdvisory, GetSources and
   SyncAdvisories. OSV, CISA KEV and EPSS are kept as Parquet in the lake and joined in DuckDB. It ships in
   steps: A (advisories and sources), B (dependencies, findings, posture), C (vulnerable commits for linux, go
@@ -3028,7 +3028,7 @@ Decided:
 - Change map (the chart asked for): a heat map of folders by month in its own full-width panel. It uses one hue
   (`--tone-blue`) on a square-root scale in 4 steps, so one busy month does not wash out the rest. The window is
   24 months ending now. When nothing changed in that window, it ends at the latest change instead, and the
-  header says so ("the last 24 months with a change"); otherwise peerd's map would be empty. The tip (folder,
+  header says so ("the last 24 months with a change"); otherwise the private repository's map would be empty. The tip (folder,
   month, commits) sits in the footer, not the header, so phones do not cut it off; a tap sets it too. On
   phones each name sits above its cells. Each row has an `aria-label` with its total.
 - `monthText` and `monthsText` are exported from `workbench.tsx` and reused, not copied.
@@ -3049,7 +3049,7 @@ Tested (2026-11-25, localhost; Vite :8091 against ahto's gateway :8090, puppetee
 
 | Run | Ready | Folders | Change map hover tip | Horizontal scroll | Emails | Page errors |
 |---|---|---|---|---|---|---|
-| peerd, dark 1440 | 0.93 s | 11 | "pkg/ · Oct 2024 · 78 commits" (window Dec 2022 – Nov 2024) | no | 0 | 0 |
+| private repo, dark 1440 | 0.93 s | 11 | "pkg/ · Oct 2024 · 78 commits" (window Dec 2022 – Nov 2024) | no | 0 | 0 |
 | solgo, light 390 | 0.62 s | 24 | "data/ · Jul 2023 · 12 commits" (tap) | no | 0 | 0 |
 | golang/example, dark 1280 | 0.89 s | 9 | "internal/ · Sep 2025 · 4 commits" | no | 0 | 0 |
 
@@ -3065,7 +3065,7 @@ depth". Earlier the same day: enterprise-grade charts for security engineers, in
 
 Found:
 
-- ahto's steps A and B went live on :8090 the same day (message from 64c5d108, 2026-11-25): GetPosture,
+- ahto's steps A and B went live on :8090 the same day (message from the backend session, 2026-11-25): GetPosture,
   ListFindings, ListDependencies, SearchAdvisories with facets, GetAdvisory and GetSources. Every facet that
   SearchAdvisories serves (ecosystems, severities, KEV, `published_by_month`, `kev_by_month` over 36 months,
   `epss_buckets`, CWEs) has every filter applied, so the page charts the whole catalogue, not the rows it loaded.
@@ -3131,6 +3131,569 @@ advisory drawer):
 The month chart's peak label is fully visible. `tsc` is clean. 228 of 228 unit tests pass (11 new). During one
 dark run, ahto restarted :8090 (12:14Z), which caused a few 500s; the run that followed had none.
 
+### Chunk 51: the docs live inside the app (2026-11-26)
+
+**Asked** (owner, 2026-11-26), about two screenshots of /docs: "current docs that are built are really
+awful … whole design is impractical and awful and looks like a first version", pointing at the
+"Open the app" button on top. A follow-up asked to model the docs on docs.inorbit.hr and
+developers.inorbit.hr.
+
+**Found:**
+- The docs had their own header, with a "← Open the app" button that sent you out of the app.
+- The overview showed three door cards, then Guides and Reference lists that repeated the sidebar.
+- InOrbit's docs, read in their source and on the live developers site:
+  - a top bar with the product logo, section tabs (Guides, API reference), search with a shortcut and status;
+  - a numbered "start" path that leads the landing page;
+  - a sidebar for each section.
+
+**Built** (`ui/app/src/views/docs.tsx`; `app.tsx` exports `PAGES` and `SIMPLE`):
+- The docs use the app's own page switcher (Home, Repositories, Settings), with Docs shown as current.
+  The page list is reused, not copied.
+- A second row switches between Guides and API reference. The sidebar shows only that section.
+- The overview has a title, a line of summary and three numbered steps: Install, Crawl a repository and
+  Ask a question. Each links to its heading in Getting started. Then come the API explorer and the
+  agent links, then the README intro. The `Door` and `PageList` parts were removed.
+- Search with "/", the page outline, previous and next links, the Markdown link and the mobile menu
+  all stay.
+
+**Tests:**
+- `tsc` is clean, and 278 of 278 UI tests pass.
+- Overview, a guide and the explorer were checked at 1440 light, 1440 dark and 390. Sideways overflow
+  is 0 px in all nine.
+
+**Not done yet:**
+- A Docs tab in the app's own top bar; there is only the book icon.
+- A theme toggle in the docs bar.
+- A restyled API reference.
+- The page groups come from the docs content, which the engine side owns. Getting started currently
+  sits under Reference.
+
+### Chunk 52: one search, one sidebar, coloured code, every surface in the explorer, larger type (2026-11-26)
+
+**Asked** (owner, 2026-11-26, about two screenshots of chunk 51's docs bar and its search):
+- "we already have a global search that should support this and … guides and api reference can be
+  bellow so we drop this whole menu";
+- "it's missing everywhere syntax highlighting";
+- "api explored is stuck in waiting … missing like mqtt websocket and many other things that are
+  available in our access";
+- "can the font size on docs be larger please".
+
+**Found:**
+- The docs had a search of their own beside the app's ⌘K search, and a second bar for Guides and API
+  reference. That made two searches and two menus.
+- The shell grammar (`@codemirror/legacy-modes` shell) colours strings and comments, but only about
+  seventy known command names, so most `ahto …` lines showed plain.
+- The explorer's Send went over REST only. A watch's stream showed "waiting" until its first event, even
+  though its headers had already come.
+- The gateway also serves JSON-RPC, GraphQL, MCP, WebSocket and MQTT over WebSocket (docs/gateway.md). A
+  direct gateway also serves gRPC, whose surface path is "" (src/protocol/openapi.go).
+
+**Built:**
+- **One search.** `ui/app/src/docs-index.ts` indexes each page, its h2 and h3 headings, and each API
+  operation, scored on search.ts's scale. ⌘K (`views/search.tsx`) shows them as a Docs group. The index
+  loads once words are typed. `openHit` (`views/workbench.tsx`) opens /docs paths without a reload.
+  The docs-only search and the DocsBar are gone.
+- **One sidebar.** The sidebar lists Start, Guides and Reference, then API reference (the explorer and
+  each tag). On a phone, a sticky row holds the menu button and the page title.
+- **Coloured code.** `code-highlight-parse.ts` wraps the legacy shell mode, so these are coloured:
+  - the command in each position (line start, after `|`, `&&` or `$(`, and after a `$ ` prompt);
+  - flags, `$VAR`, `NAME=`, operators and URLs.
+
+  Checked in YAML, Go (loaded when first needed) and in the API samples.
+- **Every surface.** `ui/app/src/surface-call.ts` `sendOver` sends a request over each of these and
+  reports the same answer for all:
+  - REST, including server-sent events;
+  - JSON-RPC, GraphQL and MCP;
+  - the tab's WebSocket (`api.ts` `overSocket`, with no SSE fallback);
+  - MQTT 3.1.1 over WebSocket, through a small client (CONNECT, SUBSCRIBE, PUBLISH and DISCONNECT).
+
+  `openapi.ts` `samples()` writes curl, fetch, Go, JSON-RPC, GraphQL, WebSocket, MQTT and MCP, plus
+  `grpcurl` for a direct gateway. A stream shows as open once its headers come.
+- **Larger type.** `markdown.css` `.md-docs`:
+  - body text is 16 px with a line height of 1.75;
+  - headings are 32, 22 and 18 px;
+  - code is 13.5 px.
+
+  Every other docs text size went up one step.
+
+**Tests:**
+- `tsc` is clean, and the UI tests pass. Three test files are new: docs-index, surface-call and
+  code-highlight-shell.
+- These were checked against the public demo API (Vite on 127.0.0.1:8095), at 1440 light, 1440 dark
+  and 390:
+  - ⌘K "mqtt" lists the Gateway page's MQTT heading;
+  - GetInfo was sent and answered over REST, JSON-RPC, GraphQL, MCP, WebSocket and MQTT;
+  - shell, YAML and Go code is coloured.
+- The previews on 8091 and 8092 point at local gateways that were not running, so their pages failed.
+  That is not a code fault.
+
+**Not done yet:** gRPC from the browser. It is not a browser protocol, so its tab shows the `grpcurl`
+sample and sends over REST.
+
+### Chunk 53: HTML in Markdown as GitHub's safe subset, heading ids, and every code block coloured (2026-11-27)
+
+**Asked** (owner, 2026-11-27, about golang/go `doc/next/1-intro.md` at 82142fd on demo.ahto.dev): "not
+styled html we need all cases styled always and syntax highlight and markdown always needs to be
+rendered".
+
+**Found** (checked in the renderer, `ui/app/src/markdown-render.ts`, on 2026-11-27):
+- Every raw tag was escaped and shown as text. That file opens with a `<style>` block, so its CSS showed
+  as a paragraph. `## Introduction {#introduction}` showed `{#introduction}` in the title.
+- The same rule broke READMEs across the lake: `<p align="center">`, `<details>`, `<sup>` and `<br>`
+  showed as text (rust-lang/rust and nodejs/node READMEs).
+- Only fenced code was coloured. An indented block and a `<pre class="language-go">` were plain, and the
+  languages to load came from a second scan of the fences (`code-highlight.ts` `fenceLangs`).
+- A bare `https://` link was linked; `www.example.org` was not, where GitHub links it.
+
+**Decided:** keep raw HTML as GitHub does (its sanitiser's safe subset), never as the file wrote it,
+because the text comes from any repository:
+- layout and text tags are kept with a few checked attributes (`align`, `title`, `open`, `href` that
+  passes the link rules, `colspan` …);
+- script, style, iframe, object, forms, svg and the like are dropped together with what they hold;
+- event handlers, `style` and `class` never pass; an `id` is prefixed `user-content-`, as on GitHub, and
+  an in-page `#id` link still finds it;
+- an `<img>` is its alt text and is never fetched, like a Markdown image;
+- any other tag (`Vec<T>`) stays text; an HTML comment is dropped.
+
+**Built:**
+- `markdown-render.ts`: the `Raw` class balances the kept tags inline; `htmlBlock` renders an HTML block
+  and lets Markdown inside it (after a blank line) render, as in `<details>`. A heading takes `{#id}`
+  as its anchor. A `<pre>` becomes a coloured code block. A bare `www.` link is linked as https, not
+  inside a word or an address.
+- The render returns `langs`: every language its code uses (a fence, an indented block, a `<pre>`).
+  `markdown.tsx` loads each one that is not ready and redraws. `fences`, `fenceLangs` and `hasMermaid`
+  in `code-highlight.ts` were the second scan and are gone.
+- `markdown.css`: details and summary, sup and sub, mark, dl, small, abbr, ins, s, q, figure, and
+  `align=center|right`, all in tokens; no rule above a first h2.
+
+**Tests:**
+- `tsc` is clean, and the UI tests pass (294). New tests in `test/markdown.test.ts` cover:
+  - what is dropped: script, style, iframe, handlers, `javascript:`, img, comments;
+  - what is kept: details, `p align`, sup and br, `Vec<T>` as text, the autolinks, `user-content-` ids;
+  - languages from a `<pre>`, an indented block and a fence.
+- Checked against the public demo API (Vite on 127.0.0.1:8095) at 1440 light, 1440 dark and 390:
+  - golang/go `doc/next/1-intro.md`: no CSS text, and the heading's anchor is `introduction`;
+  - the rust-lang/rust README: its centred block, links and image text;
+  - the nodejs/node README in dark.
+
+### Chunk 54: the commit page reads like a pull request: the review, its conversation, inline comments and the diffs (2026-11-27)
+
+**Asked** (owner, 2026-11-27, on golang/go `fcca25d` on the demo): the commit page is "not styled good"
+and "is lacking a lot of things including comments and what not when reading the PRs". Make it read like
+GitHub's: the diffs on the page with their +/− counts, links for Reviewed-on, `#issues` and `CL N`, clean
+reviewers with no hidden-address noise, and the review's comments and conversation.
+
+**Found** (2026-11-27, `ui/app/src/views/code-history.tsx` against demo.ahto.dev through the 8095 preview):
+- The page showed the message as plain text, a Details list and a file list with no diffs; to read a
+  change you opened each file.
+- Trailers were printed raw: Reviewed-by lines ended in "<[email hidden]>", the Gerrit votes
+  (Code-Review, Auto-Submit, LUCI-TryBot-Result) were repeated as trailers, and Reviewed-on was a line
+  instead of the page's link.
+- The engine already serves what the page needs: `GetReview` (ahto's `fdf5ee1`, with names never
+  addresses and bot data stripped in `5f4f29f`) returns the review that landed a commit: its kind
+  (Gerrit change or GitHub pull request), number, URL, state, reviewers with their votes, the
+  conversation and the inline comments with path, side and line. `ListHistory` carries per-file line
+  counts. golang/go `fcca25d` is Gerrit change 867623; nodejs/node `b663e55` is pull request #67721 with
+  three reviewers, four messages and two inline comments on `test/parallel/test-repl-promise-gc.mjs`
+  line 18; rust-lang/rust merges are bors pull requests with messages and no reviewers.
+
+**Decided**:
+- No second diff: the page reuses the file view's diff (`DiffBody`, `useLineDiff`, `readSide` from
+  `views/code-file.tsx`), which now takes `notes` so an inline comment thread renders under its line,
+  in either the unified or the split view.
+- The review is read once in `src/review.ts` and tested: one reviewer row per person with each label at
+  its latest vote; a Gerrit message splits into its patch set, votes and body, drops bot data and turns
+  account placeholders into "an account"; addresses in a message become "(email hidden)"; inline
+  comments group by file, side and line. A masked name shows as "Unnamed account", never the placeholder.
+- A trailer the review already says is not repeated: Reviewed-by when there are reviewers, the votes,
+  Reviewed-on and PR-URL (both are the head's link), and any trailer left with no name once the
+  address is hidden.
+- Big commits stay fast: the first 25 files (up to 1,500 lines, 600 per file) open; the rest open on a
+  click or with Expand all, and each diff loads only when it nears the screen.
+- No link to an address and no image is fetched; the review link goes to the forge's own page.
+
+**Built** (`ui/app/src/views/code-history.tsx`, `views/code-file.tsx`, `src/review.ts`,
+`src/commit-message.ts`, `src/source.ts`, `src/gen/ahto/source/v1/source_pb.ts`):
+- The head: the subject, the review's state (Open, Merged, Closed, Abandoned), the author's avatar and
+  card, "authored" and "committed by", and the review link ("Gerrit change 867623",
+  "Pull request #67721"), Browse files and History.
+- The message as Markdown with links: Reviewed-on, `#N` to the forge's issue, and `CL N` to the Gerrit
+  change; code and links are left as written.
+- The Conversation: each message with its author, time and patch set; votes as pills; one-line events
+  (an upload, a published edit, a vote with no words) apart from comments; a count of inline comments that scrolls to the files.
+- An aside with Reviewers (each person once, with their latest verdicts) and Details (commit with Copy,
+  parents, tree, the remaining trailers).
+- Files changed: the count, +/− and a five-square bar per file and in total, Unified or Split on a wide
+  screen, Expand all and Collapse all, a sticky header per file, and the inline threads under their
+  lines ("Old line N", "New line N", or "The whole file" for a thread on no line). A thread is as wide
+  as the visible diff, not the longest line, and wraps.
+
+**Proven** (2026-11-27): `npx tsc --noEmit -p .` clean; `npm test` 300 of 300 (with `review.test.ts`
+on change 867623's real messages). Headless Chrome against the demo:
+- golang/go `fcca25d` at 1440 light and dark and at 390: Merged, the Gerrit conversation with votes,
+  Reviewers (with Go LUCI), links for CL 866044 and #80959, 54 files, +0 −394, the deleted files' diffs.
+- nodejs/node `b663e55` at 1440 light and dark and at 390: Pull request #67721, the conversation
+  (codecov's details fold), Approved and Commented chips, 5 files, +44 −19, "2 review comments", and
+  both comments under line 18 of `test-repl-promise-gc.mjs`, wrapped inside the card.
+- No address, "<[email hidden]>" or Gerrit account placeholder on any of these pages.
+
+### Chunk 55: every person on the code overview is clickable, as on Home (2026-11-27)
+
+**Asked** (owner, 2026-11-27, on `#/code/<local checkout>/overview/HEAD/src/source`): "people here are
+not clickable like on the rest so we need to fix it … in general people needs to be fixed like they are
+on the main (`#/home`)".
+
+**Found** (2026-11-27, `ui/app/src/views/*.tsx` against the demo at demo.ahto.dev through the 8095 preview):
+- Home, the history and the code view already show a person with `PersonName` (`src/parts.tsx`) and its
+  `at` (the repo): hover shows a card, a click pins it; the card has the avatar, the matched GitHub or
+  GitLab account (or "No GitHub or GitLab account matched"), commits, first and last commit, and two
+  Ask-the-lake questions.
+- The code overview printed names as plain text in seven places: the Overview's Hot spots owner, its
+  Lately list and its People inspector; the People tab's table and its newest-400-commits fallback; the
+  Activity tab's change list; the Security tab's Upkeep people. The lake's repo inspector ("Knows it
+  best") did the same.
+- At 390 px the People table left a name about 3 letters ("B…"): the commits bar and the first day took
+  the row.
+
+**Decided**:
+- One component, no second card: each of those places renders `PersonName` with `at` set to the repo, and
+  passes the facts it already has (commits, first, last, profile) so the card shows them. No address is
+  passed or shown; the engine's public mode masks addresses before they reach the UI.
+- On a phone the People table leaves out the commits bar and the first day (the card says both), so a
+  name keeps room to be read and has a target to tap.
+
+**Built** (`ui/app/src/views/lenses.tsx`, `views/security.tsx`, `views/lake.tsx`):
+- `PersonName` with `at` in all eight places above; `OverviewSide`'s people list types its rows as
+  `PersonFacts` so the ListAuthors rows and the walk's rows share one shape.
+- The Security tab's `UpkeepPanel` takes the repo so its `PersonRow` can open the card.
+- The People table: commits column 72 px with the number right-aligned on a phone, 38% with the bar from
+  `sm`; first day from `sm`.
+
+**Proven** (2026-11-27): `npx tsc --noEmit -p .` clean; `npm test` 300 of 300. Headless Chrome against
+golang/go `src/net/http` on the demo: the card opens from the Overview's Hot spots, Lately and People, the
+People tab (1440 dark and 390 light), the Activity tab's changes and the Security tab's Upkeep; at 390
+names read "Brad Fitz…", "Damien Neil", "Russ Cox", and the card shows the full name. No address in any
+card.
+
+### Chunk 56: the repository moved to inorbithr/ahto; the UI's guard knows the new name (2026-11-27)
+
+**Asked** (owner, 2026-11-27): the repository is transferred from `0x19/ahto`; point the UI side at the new one.
+
+**Found** (2026-11-27):
+- `gh repo view inorbithr/ahto` says the repository is `inorbithr/ahto` and still private. ahto moved the Go
+  module path, the proto `go_package` options, README and docs to `github.com/inorbithr/ahto`.
+- The UI links to the repository nowhere; the only names of it in `ui/app` are the docs guard
+  (`NEVER_PUBLIC` in `src/docs-data.ts`, which fails the build on a kept docs line naming the repository)
+  and two tests. The guard knew only `0x19/`, so a README line naming `inorbithr/ahto` outside a private
+  block would have shipped to the public docs.
+- Every new mention in README and docs (the `git clone` lines and the Go import paths in
+  `docs/adapters.md`) is inside a private block.
+- `@inorbithr/ui` (the shared frame package) is a different name and is not the repository.
+
+**Decided**: the guard matches `inorbithr/ahto` and keeps `0x19/` (GitHub still redirects the old name, and
+an old line may still carry it). It does not match `inorbithr/` alone, so the package name stays usable.
+
+**Built**: `NEVER_PUBLIC` is `/inorbithr\/ahto|0x19\/|\.pages\.dev/i`. `docs-data.test.ts` checks that a clone
+line and a Go import path under the new name fail outside a private block, are dropped inside one, and that
+`@inorbithr/ui` passes. The function starter test refuses either owner in the import. The local skills
+(ahto-ship-change, ahto-public-safety) name `inorbithr/ahto`, and the build check greps for it too.
+
+**Proven** (2026-11-27): `npx tsc --noEmit -p .` clean; `npm test` 300 of 300; a full `vite build` against
+the moved README and docs succeeds, and `grep -rlE 'inorbithr/ahto|0x19|pages\.dev'` over the bundle finds
+nothing.
+
+### Chunk 57: pins on Home, Play from the first commit at the page's pace, and every year (2026-11-27)
+
+**Asked** (owner, 2026-11-27):
+- On `#/home`: "not able to pin repositories here".
+- On golang/go's overview, about Play: "when started initially it does not move things to ABSOLUTE
+  BEGINNING and yellow", and "it comes to an end in the graph but actual page still loads things so
+  it's not really precise".
+- About the year chips: "repositories can have more date so fix this".
+- Then: "how come on local machine there are 1972 for code this is a straight forward bug for golang/go".
+
+**Found** (2026-11-27, Study 0021):
+- **Pins.** Home showed the lake's first three repositories, and nothing could pin one.
+- **Where Play began.** Play began after the commit the page was at. The marker waited there until the
+  first frame had been read.
+- **Pacing.** Play stepped on a fixed timer, whatever the page was still reading.
+- **Pause.** Pause and then Play restarted from the beginning, because the time bar unmounted while the
+  paused ref resolved.
+- **Years.** The year chips stopped at four years.
+- **1972.** The dates are real: golang/go has commits from 1972-07-19 ("hello, world", Brian Kernighan,
+  7d7c6a97f8), 1974 and 1988 (two). The next one is from 2008.
+
+**Decided** (RFC 0017, ADR 0010):
+- **Pins are kept in the browser,** like the theme, so they work on the read-only demo too.
+- **Play starts at the first bucket** (or the range's first) unless it is pressed again where it paused.
+  Each frame waits until its reads settle and the page has painted.
+- **The time bar stays mounted** across refs of one repository.
+- **Five year chips, and an "Earlier years" select** listing every older year that has commits.
+- **The 1972 dates are kept,** since they are the recorded history.
+
+**Built**:
+- `ui/app/src/pins.ts` (new): `pinsOf`, `toggled`, `homeRepos`, `togglePin`, `usePins`.
+- `views/lake.tsx`: `PinButton`, a pin on `RepoCard` (when pinnable) and on `RepoRow`.
+- `views/home.tsx`: Home's repositories come from `homeRepos(repos, pins, 3)`.
+- `views/settings.tsx`: Reset clears `ahto.pins`, and the `.prev` keys too.
+- `views/workbench.tsx`:
+  - `cue`, so the marker is at the start at once.
+  - `pausedAt` and `resume`, so Play goes on from a pause.
+  - `readsSettled`, then `painted`, then the step time.
+  - `timeRepo`, which keeps the bar mounted.
+  - `useActivity` asks for nothing while there is no commit, and its wait rejects on abort.
+- `views/lenses.tsx`: `YEAR_CHIPS = 5`, plus the select.
+- `test/pins.test.ts`.
+
+**Proven** (2026-11-27):
+- **Checks.** `npx tsc --noEmit -p .` is clean, and `npm test` passes 303 of 303.
+- **Play on :8081** (the private local gateway, golang/go at 79b2cf9):
+  - The marker sits at 2009-06 before Play, and at 1972-07 (left 0.31%) 0.15 s after.
+  - Then it steps 1988-04 → 2008-03 → 2008-06.
+  - After Pause, Play goes on 2008-07 → 2008-08 → 2008-10.
+- **Years on :8081.** "Earlier years" lists 2021 back to 2008, then 1988, 1974 and 1972. Picking 2012
+  shows 3,753 changes and 184 people.
+- **Pins on :8095** (the demo API, dark): pinning nodejs/node puts it first on Home.
+- **Phone.** At 390 px light, Code and Home have no sideways scroll.
+
+### Chunk 58: checks open their evidence, a way back to the root, README images, same-day minutes (2026-11-27)
+
+**Asked** (owner, 2026-11-27, each with a screenshot):
+- On the Security safety level card: "i hate that this is not clickable".
+- "i cannot by any means go back to all and whole overview of the priject after I click file or folder".
+- "can we display images like in this case Gopher image".
+- "history is sorted badly lol".
+
+**Found** (2026-11-27, Study 0022):
+- **Checks.** The five checks were plain text.
+- **No way back.**
+  - The Explorer had no row for the repository.
+  - The lens breadcrumb began at the first folder.
+  - `LENS_VIEW` was keyed "Security posture", so a Security crumb would have led to Overview.
+- **Images.** READMEs showed `[image: …]`.
+- **SVG.** The gateway's `/raw` sends SVG as `text/plain` (`served`, `src/source/raw.go`).
+- **History.**
+  - The order was already newest first, as on GitHub. Three 2018-02-12 rows in a row only looked unordered.
+  - GitHub lists d814c2be, but first-parent history does not, because of merge b83d7f72.
+
+**Decided** (RFC 0018, ADR 0011):
+- **Checks.** Each check links to the tab holding its evidence.
+- **Way back.** The Explorer and the breadcrumb start with the repository.
+- **Repository images** load from `/raw` at the commit on show.
+- **Outside images** load only on "Show image from <host>", with no referrer. There is no image proxy.
+- **SVG and the history's commit set** are the ahto session's to change. Both were passed on 2026-11-27, and there is no UI workaround.
+- **Same-day rows** show the minute.
+
+**Built**:
+- `views/security-overview.tsx`: `checkHref`; rows are `<a data-check>`. `views/security.tsx` passes `base`.
+- `views/workbench.tsx`: the `[data-tree-root]` row in `TreePanel`.
+- `views/lenses.tsx`: the `[data-crumb-root]` crumb and the `LENS_VIEW` key "Security".
+- `markdown-render.ts`: `imageHtml` placeholders (`data-repo-image` and `data-outside-image` with its button).
+- `markdown.tsx`: `draw`, `useImages`, the `shown` set and the button in `onArticleClick`.
+- `markdown.css`: `.md-img` and `.md-image-show`.
+- `code-route.ts`: `repoPathOf`.
+- `format.ts`: `whenText(at, now, clock)`.
+- `views/code-history.tsx`: `busyDays`.
+- Tests: `test/format.test.ts`, `test/markdown.test.ts` and `test/code-route.test.ts`.
+
+**Proven** (2026-11-27):
+- **Checks.** `npx tsc --noEmit -p .` is clean, and `npm test` passes 305 of 305.
+- **On :8081** (the private gateway, dark, 1280 px):
+  - The 5 check rows are links.
+  - The tree root leads to `tree/HEAD`, with `aria-current="page"`.
+  - The Security crumb leads to `security/HEAD`.
+  - ahto's README webp and png load from `/raw`, with naturalWidth 2000 and 1600.
+- **On :8095** (the demo API, dark, 390 px):
+  - The 5 check rows are links, and the crumb leads to `#/code/github.com/golang/go/security/HEAD`.
+  - The Gopher image draws after "Show image from golang.org": no referrer, 244 px wide.
+  - The history reads 2018-02-12 20:13, 20:09 and 20:05.
+  - There is no sideways scroll, and there are no page errors.
+
+### Chunk 73: history is dated by when each commit landed (2026-11-27)
+
+**Asked** (owner, 2026-11-27, with a screenshot of golang/go `commits/HEAD`): "november october november this
+is fucking confusing".
+
+**Found** (2026-11-27, Study 0022, fifth report):
+- History rows come in first-parent order, which follows the time each commit landed. The list grouped and
+  dated them by author time.
+- golang/go reviews on Gerrit, so a change keeps its author date and can land months later. For example,
+  3eee9748 was written 2026-10-27 and landed 2026-11-26.
+- `CommitSummary` carried only `author_time`, though the lake stores `committer_ts`.
+- `historyPages` stopped a date-range scan on the author time of a page's last row.
+
+**Decided** (RFC 0018):
+- Date every list by when the commit landed: the committer time, or the author time when a gateway does not
+  send one.
+- Date ranges still filter on author time.
+- Hovering a row's date shows both times when they differ.
+
+**Built**:
+- **Engine.**
+  - `commit_time = 6` on `CommitSummary`, filled from `commits.committer_ts` in ListHistory and StreamHistory.
+  - Test: `TestHistoryCommitTime`.
+- **UI.**
+  - `landedMs(c)` in `source.ts`, used by History's months, busy days and row dates, `historyPages`' stop,
+    `changesBetween`, the lake's latest changes, the Overview's "Lately", and the workbench commit header.
+  - The Overview's GetCommit fallback uses the committer time.
+  - `whenTitle(landed, written)` in `format.ts` gives the hover text.
+
+**Proven** (2026-11-27):
+- **Checks.** `npx tsc --noEmit` is clean, `npm test` passes 308 of 308, and the Go test fails before the
+  change and passes after it.
+- **On :8097** (the branch's engine on a copy of the local lake, dark):
+  - At 1280 px: golang/go History is one group, "November 2026 · 50", and the Inspector's "Lately" reads
+    Nov 27, Nov 27, Nov 27, Nov 26, Nov 26.
+  - At 390 px: the same single group, and the page is 390 px wide.
+  - No console errors.
+- **On :8081 and :8095** (older engines): no errors. They keep the split months until their engine sends
+  `commit_time`.
+
+**Landed** (2026-11-27): #28 and #30 merged into main. #29 and #31 were stacked PRs, and they merged into
+their base branches instead, because those branches were kept, so GitHub did not move them to main. One
+more PR brings both to main. It carries the same UI tree as #31's head, merged with main and with
+`descriptor.binpb` rebuilt by `buf build`. `buf generate` changed nothing else. Lesson: open stacked
+PRs against main, or land a stack as one PR.
+
+### Chunk 74: the time bar reads only the picked bucket's history (2026-11-27)
+
+**Asked** (owner, 2026-11-27): "history read is really slow can you look into performances and speed up
+loading of the history on linux and and rest of the repos".
+
+**Found** (2026-11-27, Study 0022, sixth report):
+- The workbench's time bar found each stop by reading the whole history of the path. On torvalds/linux at
+  the root that was 77,748 commits, and a bar click took 198 s. On linux `MAINTAINERS` it took 4.46 s.
+- The History tab itself was not slow. On the demo, its first page of 50 took 0.74–1.44 s over REST on
+  linux, golang/go, nodejs/node, rust-lang/rust and php/php-src. Deep pages 2–10 took 0.69–0.90 s. In
+  the browser, the first rows showed in 1.43–1.62 s, app boot included, and "Load 50 more" took 0.62–0.83 s.
+- The activity bars took 0.22–0.43 s on linux and already say which buckets hold commits.
+- One `history/stream` window on linux root took 0.83 s for a month (280 commits) and 3.18–3.98 s for a
+  year (2,439–2,833 commits).
+
+**Decided** (ADR 0013, under RFC 0017):
+- Read each stop from its own bucket window only, cached by URL.
+- Take the stops' starts from the activity bars.
+- On a file, diff against the previous bucket's stop, else against `<first commit>^`.
+- Year-scale speed on very large repositories is the engine's to improve. The ask is in the study.
+
+**Built** (`workbench-data.ts`, `views/workbench.tsx`):
+- `stopStarts(buckets)`, `startAt`, `startAfter` and `baseFor(prev, stop)` replace `stopAt` and `baseOf`.
+- `stopIn(start)` reads `historyBetween(repo, tip, path, start, start + scale)` and picks that bucket's stop.
+- Play, its prefetch of the next stop, and the City rebuild all use `starts` and `stopIn`.
+- Tests for the four helpers in `test/workbench-data.test.ts`.
+
+**Proven** (2026-11-27):
+- **Checks.** `npx tsc --noEmit` is clean and `npm test` passes 308 of 308.
+- **On :8095** (the demo API, dark, 1280 px):
+  - A linux City root bar click lands in 1.11 s (it took 198 s before). golang/go lands in 0.84 s.
+  - A linux `MAINTAINERS` bar click lands in 0.42–0.82 s (it took 4.46 s before).
+  - At 390 px, a linux root bar click lands in 0.84 s.
+  - Play on `MAINTAINERS`: each request is 0.41 s or less. Steps take 2.45–4.77 s, which is the 1.5 s
+    pacing plus reading both sides of an 800 KB file.
+  - No console errors and no sideways scroll.
+- **On :8097** (a local gateway on a copy of the lake): clicking the golang/go "2018-06 · 304 commits ·
+  99 authors" bar lands in 0.22 s on f5921d48f1f9. The gateway's stream agrees: 304 commits, the newest
+  f5921d48f1f9 at 2018-06-30T23:29:41Z.
+
+### Chunk 75: a time-bar stop comes with its bucket, so a click reads no history (2026-11-27)
+
+**Asked** (owner, 2026-11-27): "Year bars on linux take 3–4 s … The fix would be for the activity bars to
+include each bar's newest commit, so a click needs no history read at all. - The City view's author and
+stats reads on linux take 3–4 s. yeah I need this fixed". Then: "can we use redis or mdbx or something to
+help out with this issue?"
+
+**Found** (Study 0022, seventh report): on the demo, linux root authors took 3.54–3.99 s cold and the Arrow
+stats 1.70 s cold and 1.04 s warm, because the server kept no answer. A year stop needed a 3–4 s history
+window read.
+
+**Decided:**
+- The engine sends each bucket's newest commit, its time and its first commit (PR #39, merged), and keeps
+  Arrow answers in the gateway. No Redis or MDBX: a commit's answer never changes and one process serves it,
+  so an in-process cache needs no new service and no network hop.
+- A stop is taken from its bucket when the bucket has a commit. On an older gateway the UI keeps the window
+  read of ADR 0013.
+- `usePeople` keeps the full ListAuthors read with no `limit`, because it merges identities into people.
+
+**Built** (`workbench-data.ts`, `views/workbench.tsx`):
+- `bucketStop(start, bucket)` makes a `Stop` from the bucket's commit, time and first commit, or `null`.
+- `useActivity` puts that stop on each bucket. `stopIn(start)` returns it before any history read.
+- Tests for `bucketStop` in `test/workbench-data.test.ts`.
+
+**Proven** (2026-11-27, Vite :8097 on a local gateway built from PR #39, golang/go):
+- **Checks.** `npx tsc --noEmit` is clean and `npm test` passes 308 of 308.
+- City year-bar clicks land in 0.03–0.08 s with 0 history reads, on the bucket's own commit.
+- File view at 390 px: clicks land in 0.17–0.23 s.
+- City Play at year scale steps about every 2 s with 0 history reads and no console errors.
+- Arrow stats 0.51 s cold and 0.001 s warm. The full authors read 0.54 s.
+- On the demo's gateway, which runs PR #39 (Vite :8095 against the demo's API, torvalds/linux, 2026-11-27):
+  - City year-bar clicks land in 0.03–0.04 s with 0 history reads. Before: 3–4 s.
+  - Play steps every 2 s with 0 history reads. Its first frame takes about 8 s, waiting for the time-lapse stream's first frame (corrected 2026-11-28; it was put down to the stats).
+  - Arrow stats take 2.3–3.4 s at a commit nobody had read and 0.59–0.97 s read again. Authors take 0.77–1.59 s and 0.43–0.81 s. Both were 3–4 s.
+  - A commit's first stats read is still 2–3 s on the engine's side.
+- On the live demo (2026-11-28, demo.ahto.dev at `e956e04`, torvalds/linux, 1280 px, dark):
+  - City year-bar clicks land in 0.00–0.01 s with 0 history reads and no console errors.
+  - Play's first frame waits about 8 s: `timelapse/stream` at year scale sends its first byte at 5.59 s the first time and 0.26 s read again (83 MB, 375 frames). That wait is the engine's.
+
+### Chunk 76: the canvas moves to xyflow 13 (2026-11-28)
+
+**Asked:** nobody asked. Main's UI build broke after PR #43 (Dependabot's ui-major group: `@xyflow/react`
+12.12.0 to 13.0.2, TypeScript 7, Vite 8), and the canvas is the UI's side.
+
+**Found** (Study 0023): `tsc` failed with 5 errors, all in `views/canvas.tsx`. 13.0.2 drops
+`applyNodeChanges` and `useStore`: `onNodesChange` gets a `NodeChangeset`, and the store hooks are split,
+with the pane's size on `useViewportStore`. CI's `check` job has no UI step, so PR #43 passed.
+
+**Decided:** migrate to the new API with no change in behaviour. The board still keeps only position and
+size changes.
+
+**Built** (`views/canvas.tsx`):
+- `onNodesChange` builds a `NodeChangeset` from the filtered `toArray()` and calls `applyTo(nodes)`.
+- `HelperSpot` reads the pane's `width` and `height` from `useViewportStore`.
+
+**Proven** (2026-11-28, Vite :8098 against the demo's API, golang/go `src/fmt` canvas):
+- **Checks.** `npx tsc --noEmit` is clean, `npm test` passes 308 of 308 and `pnpm run build` passes.
+- 1280 px, dark: with the Pointer tool a card drags from translate(16px, 324px) to translate(248px, 455px),
+  and a click opens the helper as a sheet (580 px, pane 596 × 676). The live demo on 12.12.0 gives the same
+  numbers.
+- 390 px, light: the card drags, the helper opens as a 278 px sheet, no sideways scroll.
+- No console errors at either width.
+
+### Chunk 77: every language in the lake is coloured, parser.c too (2026-11-28)
+
+**Asked:** the owner (2026-11-28) found tree-sitter's Solidity `parser.c` in the ahto lake with no syntax
+colour: "make sure we have all the languages syntaxed".
+
+**Found** (Study 0024): four causes.
+- `code-file.tsx` drew no colour above `COLOUR_MAX` (1 MiB), and `MAX_CHARS` cut the parser at 200,000
+  characters. `parser.c` is 2.4 MB.
+- The lake's Linguist names ("Unix Assembly", "Batchfile", "Perl") had no mapping.
+- `fileLang` ignored the lake's language.
+- Only 62 languages had a parser.
+
+**Decided:**
+- The lake's language comes first, then the file's name.
+- A language with no parser of its own gets a generic "code" parser, never plain text.
+- Colour only the lines on screen, so size no longer gates colour.
+
+**Built** (`code-highlight.ts`, `code-highlight-parse.ts`, `views/code-file.tsx`, a new
+`test/code-highlight-langs.test.ts`):
+- 138 languages, up from 62, with a Linguist table. 562 lake names resolve to one of them, and the other
+  242 get the "code" fallback.
+- New parsers for Solidity, PHP (PHP inside HTML) and Vim script, plus the generic "code" parser.
+- A stream wrapper that maps legacy token names and steps past a token that does not advance.
+- `COLOUR_MAX` is removed and `MAX_CHARS` is now 4,000,000. The view colours the 2,000 lines it shows,
+  and the rest after "Show all". Diffs pass the lake's language too.
+
+**Proven** (2026-11-28, Vite :8097 against the local gateway, headless Chrome):
+- **Checks.** `npx tsc --noEmit` is clean, `npm test` passes 315 of 315 and `pnpm run build` passes. The
+  parsers load lazily (99.10 kB gzip).
+- **`parser.c`.** 3,155 coloured spans in 6 colours, against 0 on main (:8081), at 1280 px dark and
+  390 px light. "Show all" colours all 74,633 rows in 12.7 s. Main takes 11.5 s for the same rows without
+  colour, so drawing the rows is the cost; virtualised rows are a follow-up.
+- **Other files.** Batchfile, Unix Assembly, Perl, Shell and Solidity (unpackdev/solgo, 1,901 spans) are
+  coloured, and ahto's Dockerfile, SQL, TOML and `.gitignore` are unchanged.
+- No console errors on any run.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -3190,9 +3753,9 @@ The owner asked for every board to use the InOrbit admin kit.
 
 What was found (read 2026-11-23):
 
-- `~/development/inorbit/core/brand/tokens.json` and the brand README give the mark (the iO
+- The brand's `tokens.json` and its README give the mark (the iO
   glyph with its amber dot) and the amber accent `#ff9e1b`.
-- `core/ui/console/src/app/globals.css` and the `@inorbithr/ui` `tokens.css` give the dark admin
+- The console's `globals.css` and the `@inorbithr/ui` `tokens.css` give the dark admin
   palette: background `#0a0a0a`, panels `#171717`, raised `#1f1f1f`/`#262626`, borders
   `#262626`–`#404040`, text `#fafafa`, muted `#a1a1a1`, success `#2fbf86`, destructive `#ff6467`,
   and the chart blue ramp up to `#3987e5`. Fonts are Inter and Geist Mono.
@@ -3294,17 +3857,17 @@ The board now shows the real four steps and says so.
 What was asked: "what is missing is canvas idea remember the canvas from macos?" The owner wants the
 macOS app's canvas in the ahto workbench.
 
-What was found (read 2026-11-23 from `~/development/inorbit/iohr-mac`, origin/main):
+What was found (read 2026-11-23 from the macOS app's source):
 
-- `src/canvas/README.md` and PRD 0065: one JSON document per canvas, `schema: "iohr.canvas"`,
+- The macOS app's canvas notes: one JSON document per canvas, `schema: "iohr.canvas"`,
   `version: 3`, `canvas_id: cnv_…`, with `items`, `links` and `threads`. Files live in
-  `~/.inorbit/canvases/<id>.json` and boards open from a local DuckDB store (e9204db80). Saves use
+  a local canvases folder and boards open from a local DuckDB store (e9204db80). Saves use
   an optimistic `revision`; `style: "sketch"` draws it hand-drawn.
 - Item types: `document` (a live PRD/RFC/ADR/study from Decisions), `diagram`, `note` (with a
   tone: plain, amber, green, blue, violet, red; amber only for what needs the eye), `frame`,
   `image` (pasted or dropped, 6677bc145), `shape` (Excalidraw 0.18.1), `ask`/`option`, `pr` and
   `decision`. Links are `{from, to, kind, label}`; threads anchor on `{item_id, element?, quote?}`.
-- Generated canvases: ask canvases (PRD 0071) and plan canvases (PRD 0111) are built from an
+- Generated canvases: ask canvases and plan canvases are built from an
   object, and a person's edits are kept when they regenerate.
 - ahto has no canvas code today (`git grep` over `src/`, `cli/` and `web/` found none).
 
@@ -3332,14 +3895,14 @@ scrubbing shows what changed since the board was made.
 Decided:
 
 - **One format, not two.** ahto boards are `iohr.canvas` v3 documents, so they open in the macOS app
-  and Decisions. Building a second canvas format would duplicate iohr-mac's; we extend it instead.
+  and Decisions. Building a second canvas format would duplicate the macOS app's; we extend it instead.
 - **New item types read live from the lake** at a pinned commit, as `document` cards read live
   from Decisions (designed, not built): `lake_file`, `lake_commit`, `lake_person`, `finding`,
   `lake_query` and `city`. Each card shows "changed since" when the lake moves past its pin.
 - **Open as canvas** works like the Mac's ask and plan canvases: the board starts from one object
   and what the lake links to it.
 
-What is needed to build it: the new item types agreed with iohr-mac (a schema change there, owned by
+What is needed to build it: the new item types agreed with the macOS app (a schema change there, owned by
 that project), a lake endpoint that resolves each type at a commit, the `changes` and
 `path_changes` rows, and stored govulncheck results for `finding` cards.
 
@@ -3449,7 +4012,7 @@ move into Settings.
   other lenses scroll. `PageBoundary` is keyed by page, so the workbench no longer remounts on each hop. Search (f06c85b) is wired in: symbols,
   commits and lines of code, with an honest fallback while serve does not serve it. Generated enums
   are erasable. The probes pass in dark, light and phone. The live Search preview waits on a serve
-  restart (asked of ahto-64c5).
+  restart (asked of the backend).
 - 2026-11-24, chunk 19: Functions (ec8b1a4):
   - a list, and a page per function with Try it (Fill from a repository, Run, cached, rows left out
     named) and Runs;
@@ -3484,7 +4047,7 @@ move into Settings.
 - 2026-11-24, chunk 34: the helper's and inspector's Peek scrolls in one box (one vertical bar), with the line numbers pinned at the left and level with their lines; the explorer's toggle moved from the top bar's far right to the top of the lens rail, beside the panel, and the explorer header's duplicate hide button is gone. 149 unit tests, keel-check, the new peek-and-rail probe (24 checks) and the helper, canvas and signature probes pass in dark desktop and light phone.
 - 2026-11-24, chunk 35: the canvas's keys sheet follows the Mac app's Keyboard page: a drawn Mac keyboard with the canvas's keys tinted, a row lighting its keys and a key marking its rows, two columns of 22 rows with keys as the SDK's caps, gestures as dashed chips and joining words muted; every key hint in the app (top bar, About, Settings, City, search, the helper) now uses one `KeyHint`. 151 unit tests, keel-check, the keys probe, the key-hint spots probe and the helper, canvas, signature and peek-and-rail probes pass.
 - 2026-11-24, chunk 36: the canvas opens with nothing selected (first open, reload, a saved board, Back into the lens), so the helper waits for a click; the canvas goes full screen from a toolbar button or ⇧F (Esc leaves), with the toolbar, helper, Peek and key sheet inside and the page's background. 151 unit tests, keel-check, the new open probe (28 checks) and the keys, helper, canvas, signature and peek-and-rail probes pass in dark desktop and light phone.
-- 2026-11-24, deploy: the demo (Caddy serving /opt/ahto/ui) serves the UI built from ee795e8 (index-Cccf27kG.js), copied by ahto with `UI=1 scripts/deploy.sh` at 20:13Z. The open probe, pointed at the demo's golang/go src/sort canvas, passed all 28 checks at 1440 dark and 390 light: nothing selected on open, full screen by button and ⇧F, no page errors.
+- 2026-11-24, deploy: the demo serves the UI built from ee795e8 (index-Cccf27kG.js), copied by ahto with `UI=1 scripts/deploy.sh` at 20:13Z. The open probe, pointed at the demo's golang/go src/sort canvas, passed all 28 checks at 1440 dark and 390 light: nothing selected on open, full screen by button and ⇧F, no page errors.
 - 2026-11-24, chunk 37: one stream client beside `call`: a WebSocket per tab on the gateway's /ws, shared by id, cancel on leaving a page, at most 64 calls with the rest waiting, closed when idle; SSE over the REST route when the socket will not open. WatchSnapshots rides it. HTTP and the unary routes are unchanged. The streaming rpcs for the big reads are asked of ahto. 162 unit tests and the stream probe pass on localhost.
 - 2026-11-24, chunk 38: the rail and the lens rail show a tooltip (the name, its ⌥ key and a line on what the page is for) after 300 ms on hover and at once on keyboard focus, swapping at once between icons; the explorer toggle has one too. Play runs at 1×, 2×, 5× or 10×, kept in this browser; each stop holds once its view has drawn, so fast-forward never skips a frame. 166 unit tests and a 24-check Chrome probe pass in dark and light.
 - 2026-11-24, chunk 39: Browse… beside the folder fields (Add repository and Add function) lists the server's folders through ListFolders (b00abe2): crumbs, Up, Home, a filter, hidden folders, Git marked, the keyboard, and a half-typed path opens its parent; the Add dialog lets only a repository be chosen. The crawl command under the Add form now follows the sync schedule (`--sync-every`). tsc clean, 168 of 168 tests, a 51-check probe in dark and light at 1440 and 390.
@@ -3500,7 +4063,7 @@ move into Settings.
 - 2026-11-25, chunk 49: the Security posture lens answers three of its questions from live data (upkeep with a 12-month activity chart, people merged by name and the bus factor; dependency manifests by ecosystem; folders), shows the advisory checks as "coming" until ahto marks them LIVE, and adds a folders-by-month change map (one hue, square-root steps, the window ends at the latest change when the last 24 months are empty, the tip in the footer so phones keep it); 217 of 217 tests.
 - 2026-11-25, chunk 50: the Security page has six tabs with their own addresses (Overview, Findings, Dependencies, Advisories, Maintenance, Sources); Overview opens on a grade, a ring of the five checks and a one-line verdict, with KPI tiles that each carry a level, then the severity, package, fix, likelihood × severity, age, CWE and ecosystem charts and the threat landscape; Advisories draws only served facets (EPSS bands, published and KEV per month), replacing a scatter of the loaded page; long names and pseudo-versions wrap and the tables fit their box (`cn` does not merge Tailwind classes); `SwitchField` is one copy in `parts.tsx`; 228 of 228 tests.
 - 2026-11-25, chunk 51 (owner, two screenshots: "make a bit more space between text it's hard to read"; switching the repository on Security "takes me to the repo overview instead of updating that page"): the Findings and Advisories rows get 8px above and below (`GRID.row2`) and 4px between a cell's two lines (id over CVE, package over summary, Direct over go.mod, EPSS over its rank); the top-bar picker now leads to the same lens and tab in the picked repository at its default branch (`switchRepoHref` in code-route.ts: a file or folder opens the new root folder, a commit its history, filters and the open record are dropped as they belong to the old repository; the lake page's picker still opens the Overview). Tested: tsc 0, 229 tests pass (8 new route cases), the preview on :8091 switched solgo Security → Findings to another repository's Security → Findings with its own counts and no errors; the Findings table still fits its 754 px box at 1440 and nothing scrolls the page at 390.
-- 2026-11-25, chunk 52: production front for the demo, with no UI code change. The owner asked whether the Cloudflare setup is right. The demo A record is proxied, which is right. https://demo.ahto.dev returned 521 because the origin had nothing on 443. The ahto session reran scripts/demo-server.sh with DOMAIN=demo.ahto.dev, so Caddy now has its own certificate on 443. Checked about 14:00 UTC: https / and /api/v1/functions both return 200, and http gives a 308 to https. The served bundle is index-CDakq0Ol.js (ba73f21). Headless Chrome found no page errors, emails, IP addresses or sync button. Open: the Add repository and Reload buttons on the public demo were asked of ahto. The ahto.dev front page lives in its own repo, ../ahto-site (atlas/prd/0001 there).
+- 2026-11-25, chunk 52: production front for the demo, with no UI code change. The owner asked whether the CDN setup is right. The demo was set up for HTTPS behind its CDN. Checked about 14:00 UTC: https / and /api/v1/functions both return 200, and http gives a 308 to https. The served bundle is index-CDakq0Ol.js (ba73f21). Headless Chrome found no page errors, emails, IP addresses or sync button. Open: the Add repository and Reload buttons on the public demo were asked of ahto. The ahto.dev front page lives in its own repo, the site repository (atlas/prd/0001 there).
 - 2026-11-25, chunk 62 (owner, screenshot: while playing golang/go's history the Overview said "Not maintained" in the past, "it should say that it's maintained"): during Play the months were cut at the frame but judged at today, so every past frame looked idle since then. `monthsAsOf` in workbench-data.ts now returns the months up to the frame and the moment to judge them at (the frame's start while Play runs, now otherwise); `useMonths` passes it on as `asOf`, and the Overview pill and the inspector's Upkeep judge at `asOf`. The time bar is unchanged; Security's summary and folder upkeep stay at the real now. Tested: tsc 0, 4 new cases in `test/upkeep-play.test.ts` (a 2012 frame reads Maintained with 0 months idle, a year frame counts its whole year, a frame after a long quiet spell still reads Not maintained, no Play is judged now), and the preview on :8095 against demo.ahto.dev played golang/go from 1972 to 2009-06: 30 of 30 frames read Maintained, 2008-03 showed 0 mo idle and 45 commits in the last 12 months, no page errors.
 - 2026-11-25, chunk 53. The owner sent a screenshot asking why golang/go's heatmap runs from 1972. Those years are real: golang/go keeps its four "hello, world" commits from before 2008: 1972-07 in B, 1974-01 in C, and two from 1988-04 in ANSI C. So the data stays. Each run of three or more empty years now folds into one row, for example "1975–1987, no changes in 13 years". The change is in `yearRows` in workbench-data.ts and the heatmap in lenses.tsx.
 - 2026-11-25, chunk 54 (the owner on the time bar: bars "sometimes hard to select", no way to "deselect the timeframe", scrolling, and Play after "pause and then I change and start again").
@@ -3538,7 +4101,7 @@ move into Settings.
 - 2026-11-25, chunk 61 (owner, about #/code: "consider there are thousands of repositories here... we are lacking search pagination", "I cannot unselect boxes", "selected dialog on the right is open immediately", and it is "missing hide close like … security has in top right corner"). What changed on the Repositories board (`LakeRepos` in views/lake.tsx):
   - **Selection.** Nothing is selected at first; before, the first row was picked by default. A second click on the row, Escape (unless a dialog is open) or the inspector's X closes it. The inspector has the workbench's "Inspector" head with an X, both in the right panel and in the section below the table on narrow screens.
   - **Search and paging.** A "Find a repository" field matches every word in the repository's name (`repoMatches` in lake-data.ts). Escape in the field clears it. The board shows 50 rows at a time (`REPO_PAGE`), with "Showing 50 of N" and a "Show 50 more" button. A new search, filter or sort starts again at the first page.
-  - **What is client-side, honestly.** All of this runs over the list the server sends. `ListRepositoriesRequest` is empty: no query, page_size, page_token or total. `readLake` still makes five calls per repository: CommitOf HEAD, GetActivity, ListAuthors, GetFileSummary and ListHistory. I asked the ahto session (64c5d108) for three things, and built no workaround meanwhile:
+  - **What is client-side, honestly.** All of this runs over the list the server sends. `ListRepositoriesRequest` is empty: no query, page_size, page_token or total. `readLake` still makes five calls per repository: CommitOf HEAD, GetActivity, ListAuthors, GetFileSummary and ListHistory. I asked the ahto session for three things, and built no workaround meanwhile:
     - query, page_size, page_token, order_by and state on `ListRepositories`;
     - next_page_token, total_size and counts per state in its response;
     - the board's per-row stats with each repository, or a batch call.
@@ -3561,7 +4124,7 @@ move into Settings.
     - ahto 53872e0 gives every list RPC one paging rule (ADR 0004): `page_size` and `page_token` in, `next_page_token` and `total_size` out.
     - On ListRepositories the same commit adds `query`, `order_by` (`name`, `last_change`, `changes`, `size`), `state` (`ok`, `needs_attention`) and `stats`. Each repository then carries its summary: head commit, changes per month, changes, people, top people, files, bytes, last change and last sync error. The response counts `ok_count` and `needs_attention_count` over the whole query, whatever `state` is.
     - ahto b8bf302 adds `totals` (a `LakeTotals`).
-    - Both commits are on ahto's main and not pushed yet (2026-11-25, 64c5d108).
+    - Both commits are on ahto's main and not pushed yet (2026-11-25).
     - The UI had three pagers:
       - `useMore` and `MoreFooter` in security-advisories.tsx;
       - `HistoryPages` and `addHistoryPage` in source.ts;
@@ -3644,7 +4207,7 @@ move into Settings.
     - `fileRows` asks Arrow first, then the WebSocket stream, then ListFileStats, then the walk. An unserved Arrow is not asked again within `SEARCH_RETRY_MS`; a stream cut before its end marker rejects and is not cached.
   - **City layout.** `layoutCity` groups and takes the maximum in loops, not spreads of 97,398 values. The Districts columns are wide enough for Linux's drivers (38,199 files, 26,838,880 lines) and the name truncates instead.
   - **Repository switch.** `workbench.tsx` keys the resolved commit by repository and ref, so the lenses no longer ask the new repository for the old commit while it resolves.
-  - **Asked of the engine.** Compress `/arrow/v1/` answers; Cloudflare passes them uncompressed (Linux 14.65 MB, about 3.0 MB gzipped).
+  - **Asked of the engine.** Compress `/arrow/v1/` answers; the CDN passes them uncompressed (Linux 14.65 MB, about 3.0 MB gzipped).
   - **Tested.**
     - tsc 0; 259/259 UI tests, 3 new in test/file-stats-stream.test.ts against a real Arrow answer (fixtures `file-stats-lib-time.arrow` and `.json`): the same rows as ListFileStats read in 7-byte pieces, a cut stream rejected and not kept, and an HTML fallback counted as unserved.
     - Headless Chrome on :8095 against the demo API:
@@ -3664,3 +4227,59 @@ move into Settings.
     - Headless Chrome, Settings › About:
       - :8095 against the demo API (public): no button, the row reads "Not checked…", no request to `/base/update`, and no `0x19` in the page;
       - :8091 against a private stand-in gateway on :8090 (`public: false`): the button is there, one `/base/update` request, and "Up to date · checked just now".
+- 2026-11-26, chunk 58 (owner, 2026-11-25: "we should be able to click on people and see the people like pointing to their github profile for now", "github gitlab if it's gitlab"; and 2026-11-26, with a screenshot of Home's People list: the owner asked why so many people are untagged).
+  - **The fault, in two places.**
+    - Engine: `owners()` in src/query/graph.go picked an author's name and email with `minText`, so an empty name won and the person's row went blank. The ahto agent fixed it in 64ba82f (a blank name or email no longer wins or merges authors). That fix is on main but not yet on demo.ahto.dev, so the demo still serves nameless rows.
+    - UI: `mergePeople` in lake-data.ts joined every author with an empty name into one row, so Home showed one "?" person with 19,699 commits across the lake.
+  - **The fix in the UI.**
+    - `mergePeople` never joins on a blank name; an author with no name joins others only by a real email. It also keeps the first forge profile it sees. `peopleOf` records the repository each person commits to most (`repo`).
+    - `PersonName` in parts.tsx takes `at` (a repository). With it, the name is a button: hover shows a card and a click pins it. The card holds the avatar, the GitHub or GitLab account the engine matched (link, and "bot" for bots) or "No GitHub or GitLab account matched", commits, first and last commit, and two "Ask the lake" questions (`aboutPerson` from search.ts) that open in that person's main repository. An author git recorded without a name reads "no name in git", and the card says why it cannot be asked about by name.
+    - The card is used on Home's People list, the People lens panel, file history and the code view's last-change line. Search matches people by name and by forge login and skips nameless ones.
+  - **Tested.**
+    - tsc 0; 273/273 UI tests. New in test/lake-data.test.ts: nameless authors stay apart and the first profile is kept; `peopleOf` keeps the person's main repository.
+    - Headless Chrome on :8095 against the demo API, at 1440 and 390 in light and dark:
+      - the "?" row is gone: nameless authors are separate rows (the largest has 9,683 commits) and read "no name in git";
+      - Ralf Jung's card shows 9,157 commits from 2015-07-08 to 2026-11-24, and its questions open in rust-lang/rust;
+      - no sideways page scroll, and no email on the page.
+  - **Not verified.** The demo serves few forge profiles today, so a GitHub link was checked only in the unit test. Once 64ba82f is deployed, the nameless rows should take their names; recheck then.
+- 2026-11-26, chunk 72 (owner, 2026-11-25: "when you enter function, the design needs to be much better, we need designer and helper and how tos and things like that as well there"; and 2026-11-26, on `#/functions/activity`: "why am I not seeing anything here yet?").
+  - **The fault.** The list and the detail page treated every function as a WebAssembly module. A built-in (version "builtin", kind "builtin", triggered by a call) showed "Run on 0 rows", "Add an argument", and Replace and Remove, which it cannot use. The page also ignored the title, description, category, tags and parameters the server sends. A built-in takes a repository, a commit and its parameters, never rows, so the page could not run it.
+  - **What was built.**
+    - **List.** Category chips with counts ("All", then each category, with "Added here" last), filled from `FunctionInfo.category`. Built-in rows show the name, a "Built in" pill, the title, and parameters → output columns. A "Design your own" button sits next to Add. The inspector for a built-in shows what it answers, its parameters and its output columns, instead of a manifest.
+    - **Built-in detail page.** The title, name, description, category and tags. "Try it" holds:
+      - a repository and an optional branch, tag or commit;
+      - one field per parameter: a list for a choice, digits for an int, typed text for a path or string, each with a placeholder for the default and its description;
+      - parameter checks from `argsFrom`;
+      - Run, through `FunctionService.Call` with repository, commit and args;
+      - the result table;
+      - "Call it yourself", the same request as curl, fetch, Go and JSON-RPC (`RequestCode` from the API docs).
+
+      The aside lists the facts, parameters and output columns, and says the function cannot be replaced or removed. When the server denies Call, Run is read-only and says so; the request sample stays.
+    - **Designer** (`#/functions/design-your-own`, function-designer.tsx), a form for the manifest:
+      - inputs: trigger, name, the blob match (languages, paths, largest file), input and output columns, grants, memory, deadline and rows per batch;
+      - three starters;
+      - the same checks the server runs when a function is added (`manifestProblems`);
+      - a live `function.yaml` and `main.go` to copy or save;
+      - a five-step how-to: shape, write, build with `GOOS=wasip1 GOARCH=wasm`, add, and call it (with a sample request).
+
+      Nothing is sent from the page.
+    - **Shared pieces.** `useRepos` and `RepoAt` are now the one repository picker for both try panels. `OutputColumns`, `ParamList` and `BuiltinFacts` serve the inspector and the aside. `FIELD_LG`, `CARD`, `fenced` and `RequestCode` are exported rather than copied.
+  - **The engine side.** The ahto agent reports that `FunctionService.Call` now runs a built-in on a public gateway and refuses a wasm function with PERMISSION_DENIED. GetInfo will stop listing `function.Call` among the denied RPCs once that ships, so the demo's Run turns on without a UI change.
+  - **Tested.**
+    - tsc 0; 278/278 UI tests.
+    - Headless Chrome on the owner's :8081 (a local lake): `activity` on golang/example with bucket=year ran, giving run 1, 9 rows in 109 ms, with the request sample matching.
+    - :8095 against the demo API: Run is read-only with the note.
+    - The list, the detail page and the designer at 1440 (light and dark) and 390: no sideways page scroll and no email. "RFC 3339" on the page is the date format, from the server's own parameter text.
+    - One fix during the preview: the designer's output-column type list ran past its card.
+    - At 390 the five-trigger switch scrolls inside its own box.
+  - **Not verified.**
+    - A run on demo.ahto.dev, until the engine change deploys.
+    - :8091's private stand-in on :8090 was down, so the private-gateway run used the owner's :8081.
+  - **Duplicates noted, not folded yet.**
+    - `Kv` (workbench) and `Facts` (parts);
+    - docs-api's `ParamField` and the new parameter field;
+    - functions.tsx's `BUILD` line and the designer's build step.
+- 2026-11-27, chunk 74: the time bar reads only the picked bucket's history; a linux root bar click went from 198 s to 1.11 s (ADR 0013, Study 0022 sixth report).
+- 2026-11-27, chunk 75: a stop comes with its bucket (PR #39's bucket commits), so a bar click and a Play step read no history: 0.03–0.08 s on golang/go locally and 0.03–0.04 s on linux against the demo's API, and 0.00–0.01 s on the live demo after the deploy (Study 0022 seventh report).
+- 2026-11-28, chunk 76: the canvas moves to `@xyflow/react` 13.0.2 (`NodeChangeset`, `useViewportStore`) after PR #43 broke main's UI build; drag and helper match 12.12.0 on the demo (Study 0023).
+- 2026-11-28, chunk 77: every language in the lake is coloured: 138 parsers plus a generic fallback, the lake's language first, and colour no longer capped by size, so `parser.c` (2.4 MB) goes from 0 to 3,155 coloured spans (Study 0024).

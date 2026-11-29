@@ -73,6 +73,8 @@ test("peopleOf merges a person across repositories and widens their span", () =>
   assert.equal(ana.commits, 8);
   assert.equal(ana.first, at("2023-06-10T00:00:00Z"));
   assert.equal(ana.last, at("2024-02-20T00:00:00Z"));
+  // The repository they commit to most, where the person card's questions open.
+  assert.equal(ana.repo, a.repo);
 });
 
 test("mergePeople joins one email under two names and one name under two emails, and a row that bridges both", () => {
@@ -86,6 +88,21 @@ test("mergePeople joins one email under two names and one name under two emails,
     mergePeople([p("Ann", "ann@a.org", 4), p("Ann Lee", "lee@b.org", 2), p("Ann Lee", "ANN@a.org", 1), p("Bo", "bo@x.org", 5)]).map((x) => `${x.name}:${x.commits}`),
     ["Ann:7", "Bo:5"],
   );
+});
+
+test("mergePeople keeps authors with no name apart and carries the first forge profile it sees", () => {
+  const gh = { forge: "github", login: "eli", url: "https://github.com/eli" };
+  // The public demo hides emails, so nameless authors arrive with neither; nothing says two of them are one person.
+  const rows = mergePeople([
+    { name: "", email: "", commits: 9 },
+    { name: "Eli", email: "", commits: 3 },
+    { name: " ", email: "", commits: 4 },
+    { name: "Eli", email: "", commits: 2, profile: gh },
+    { name: "", email: "x@a.org", commits: 1 },
+    { name: "", email: "X@a.org", commits: 1 },
+  ]);
+  assert.deepEqual(rows.map((x) => `${x.name.trim() || "-"}:${x.commits}`), ["-:9", "Eli:5", "-:4", "-:2"]);
+  assert.deepEqual(rows[1]!.profile, gh);
 });
 
 test("hotSpotsOf ranks files by their commits, the latest first among equals, and skips untouched ones", () => {

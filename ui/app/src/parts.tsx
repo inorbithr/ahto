@@ -5,9 +5,12 @@
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Keys } from "@inorbithr/ui/frame/context-menu";
 import { Check, Copy, X } from "lucide-react";
-import { hintParts, initials, profileUrl } from "./format.ts";
+import { hintParts, initials, num, profileUrl, whenText } from "./format.ts";
+import { sqlHref } from "./code-route.ts";
+import { aboutPerson } from "./search.ts";
 import { isStaleBuild } from "./new-build.ts";
 import type { MoreState } from "./paging.ts";
+import { panelAt, type PanelAt } from "./hover-panel.ts";
 import { Component, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ErrorInfo, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 
 /** Whether a CSS media query matches now, kept current. `WIDE` is Tailwind's xl, where the workbench shows its
@@ -69,13 +72,11 @@ export function useDismiss<T extends HTMLElement = HTMLDivElement>(open: boolean
   return box;
 }
 
-/** Where a `useHoverPanel` panel sits: fixed, below its anchor or above it when there is no room below. */
-export type PanelAt = { left: number; top?: number; bottom?: number; width: number };
-
 /**
  * A panel that opens on hover and pins on a click: the upkeep pill's "why" and the heat grid's month.
  * Give `box` to the element that holds the anchor(s) and the panel, `enter`/`leave` to its mouse pointer
- * events. The panel is fixed (an inspector's overflow cannot clip it), so a scroll or resize closes it, and
+ * events. The panel is fixed (an inspector's overflow cannot clip it) and opens on the side with more room
+ * (`panelAt`), scrolling inside when it is taller; a scroll of the page or a resize closes it, and
  * so do a press outside `box`, Escape and moving to another page (`useDismiss`). A mouse opens it after
  * 120 ms and leaving closes it after 200 ms; while it is open on hover, entering another anchor moves it there
  * at once. Touch has no hover: a tap is the anchor's own click.
@@ -89,22 +90,22 @@ export function useHoverPanel<T extends HTMLElement = HTMLDivElement>(width = 33
   useEffect(() => () => clearTimeout(timer.current), []);
   useEffect(() => {
     if (!open) return;
-    addEventListener("scroll", close, true);
+    // Scrolling the page moves the anchor away from the fixed panel; scrolling a long panel itself does not.
+    const scroll = (e: Event) => {
+      if (!(e.target instanceof Element && e.target.classList.contains(PANEL_MARK))) close();
+    };
+    addEventListener("scroll", scroll, true);
     addEventListener("resize", close);
     return () => {
-      removeEventListener("scroll", close, true);
+      removeEventListener("scroll", scroll, true);
       removeEventListener("resize", close);
     };
   }, [open, close]);
-  /** Opens the panel at `anchor` (the box when none). */
-  const show = (how: "hover" | "pinned", anchor?: Element | null) => {
+  /** Opens the panel at `anchor` (the box when none): an element, or a text range such as a name in code. */
+  const show = (how: "hover" | "pinned", anchor?: { getBoundingClientRect(): DOMRect } | null) => {
     clearTimeout(timer.current);
     const r = (anchor ?? box.current)?.getBoundingClientRect();
-    if (r) {
-      const w = Math.min(width, innerWidth - 32);
-      const left = Math.min(Math.max(16, r.left), innerWidth - w - 16);
-      setAt(innerHeight - r.bottom < room && r.top > room ? { left, width: w, bottom: innerHeight - r.top + 6 } : { left, width: w, top: r.bottom + 6 });
-    }
+    if (r) setAt(panelAt(r, width, room, innerWidth, innerHeight));
     setOpen(how);
   };
   const enter = (e: RPointerEvent, anchor?: Element) => {
@@ -118,12 +119,15 @@ export function useHoverPanel<T extends HTMLElement = HTMLDivElement>(width = 33
     clearTimeout(timer.current);
     if (open !== "pinned") timer.current = setTimeout(close, 200);
   };
-  const style = at ? { left: at.left, top: at.top, bottom: at.bottom, width: at.width } : undefined;
+  const style = at ? { left: at.left, top: at.top, bottom: at.bottom, width: at.width, maxHeight: at.maxHeight } : undefined;
   return { open, box, show, close, enter, leave, style };
 }
 
+/** The class that marks a `useHoverPanel` panel, so a scroll inside it does not close it. */
+const PANEL_MARK = "hover-panel";
+
 /** The look of a `useHoverPanel` panel. */
-export const HOVER_PANEL = "bg-background fixed z-50 rounded-xl border p-3 text-left font-sans shadow-lg";
+export const HOVER_PANEL = `${PANEL_MARK} bg-background fixed z-50 overflow-y-auto overscroll-contain rounded-xl border p-3 text-left font-sans shadow-lg`;
 
 /** The mono label above a panel or a table head. */
 export const EYEBROW = "text-muted-foreground font-mono text-[10.5px] tracking-[0.12em] uppercase";
@@ -506,16 +510,92 @@ export function Avatar({ name, size = 22 }: { name: string; size?: number }) {
   );
 }
 
-/** A person's name, linked to their GitHub or GitLab page when the lake knows the account (`profileUrl`). */
-export function PersonName({ name, profile, className }: { name: string; profile?: { forge: string; login: string; url: string }; className?: string }) {
+/** What a person card can say about someone; every field but the name is optional. */
+export type PersonFacts = { name: string; profile?: { forge: string; login: string; url: string; bot?: boolean }; commits?: number; first?: number; last?: number };
+
+const forgeName = (forge: string) => (forge === "gitlab" ? "GitLab" : "GitHub");
+const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+/**
+ * A person's name. Without `at` it is the name alone, linked to their GitHub or GitLab page when the lake knows the
+ * account (`profileUrl`). With `at` (the repository the lake's questions open in) the name is a button: hovering
+ * shows the person card and clicking pins it, with their commits, first and last commit, the account when there is
+ * one, and the two questions the lake can answer about them (`aboutPerson`). An author git recorded with no name is
+ * shown as such, and gets no questions: the lake asks by name.
+ */
+export function PersonName({ name, profile, className, at, commits, first, last, now = Date.now() }: PersonFacts & { className?: string; at?: string; now?: number }) {
   const url = profileUrl(profile);
-  const text = name || profile?.login || "unknown author";
-  return url ? (
-    <a href={url} target="_blank" rel="noreferrer noopener" className={cn("hover:text-foreground underline-offset-2 hover:underline", className)} title={`${profile!.login} on ${profile!.forge === "gitlab" ? "GitLab" : "GitHub"}`}>
-      {text}
-    </a>
-  ) : (
-    <span className={className}>{text}</span>
+  const nameless = !name.trim();
+  const text = nameless ? (profile?.login ?? "no name in git") : name;
+  const { open, box, show, close, enter, leave, style } = useHoverPanel<HTMLSpanElement>(296, 300);
+  if (at === undefined)
+    return url ? (
+      <a href={url} target="_blank" rel="noreferrer noopener" className={cn("hover:text-foreground underline-offset-2 hover:underline", className)} title={`${profile!.login} on ${forgeName(profile!.forge)}`}>
+        {text}
+      </a>
+    ) : (
+      <span className={cn(nameless && !profile && "italic", className)}>{text}</span>
+    );
+  const questions = nameless ? [] : aboutPerson(name);
+  const facts: [string, ReactNode][] = [];
+  if (commits !== undefined) facts.push(["Commits", num(commits)]);
+  if (first !== undefined) facts.push(["First commit", day(first)]);
+  if (last !== undefined) facts.push(["Last commit", whenText(last, now)]);
+  return (
+    <span ref={box} className={cn("inline-flex min-w-0", className)} onPointerEnter={(e) => enter(e)} onPointerLeave={leave}>
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open !== false}
+        onClick={(e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          if (open === "pinned") close();
+          else show("pinned");
+        }}
+        className={cn(
+          "focus-visible:ring-ring/50 hover:text-foreground min-w-0 cursor-pointer truncate rounded-sm text-left underline-offset-2 outline-none hover:underline focus-visible:ring-[3px]",
+          nameless && !profile && "text-muted-foreground italic",
+        )}
+      >
+        {text}
+      </button>
+      {open && style ? (
+        <div role="dialog" aria-label={nameless ? "An author with no name" : name} style={style} className={cn(HOVER_PANEL, "cursor-default whitespace-normal")} onClick={(e) => e.stopPropagation()}>
+          <div className="flex items-center gap-2.5">
+            <Avatar name={name} size={32} />
+            <div className="min-w-0">
+              <p className={cn("truncate text-[14px] font-semibold", nameless && "text-muted-foreground font-normal italic")}>{nameless ? "No name in git" : name}</p>
+              {url ? (
+                <a href={url} target="_blank" rel="noreferrer noopener" className="text-muted-foreground hover:text-foreground block truncate font-mono text-[11.5px] underline-offset-2 hover:underline">
+                  {profile!.login} on {forgeName(profile!.forge)}
+                  {profile!.bot ? " · bot" : ""} ↗
+                </a>
+              ) : (
+                <p className="text-muted-foreground text-[11.5px]">No GitHub or GitLab account matched</p>
+              )}
+            </div>
+          </div>
+          {facts.length ? <div className="mt-3"><Facts rows={facts} /></div> : null}
+          {questions.length ? (
+            <div className="mt-3 border-t pt-2.5">
+              <p className={EYEBROW}>Ask the lake</p>
+              <ul className="mt-1.5 space-y-0.5">
+                {questions.map((q) => (
+                  <li key={q.key}>
+                    <a href={sqlHref(at, q.sql)} onClick={close} className="hover:bg-accent -mx-1.5 block rounded-md px-1.5 py-1 text-[12.5px] leading-snug">
+                      {q.label} <span className="text-muted-foreground">→</span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : nameless ? (
+            <p className="text-muted-foreground mt-3 border-t pt-2.5 text-[12px] leading-snug">Git recorded these commits with no author name, so the lake cannot ask about them by name.</p>
+          ) : null}
+        </div>
+      ) : null}
+    </span>
   );
 }
 

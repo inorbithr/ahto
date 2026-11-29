@@ -1,0 +1,196 @@
+// Package agent runs coding agents behind one contract. A CLI agent (Claude, Codex) runs
+// its own command line on the user's subscription or a key; a chat agent (Grok, Mistral,
+// Ollama) talks to an OpenAI-style chat API and calls MCP tools. Every agent streams the
+// same events. See atlas/rfc/0016.
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+)
+
+// Agent is one coding agent.
+type Agent interface {
+	// Info says what the agent is, from its settings alone.
+	Info() Info
+	// Check says whether a run could start now, and why not.
+	Check(ctx context.Context) Status
+	// Run starts a task. The channel carries the run's events and ends with exactly one
+	// EventDone, after an EventError if the run failed; then it closes. Cancelling ctx
+	// stops the run.
+	Run(ctx context.Context, t Task) (<-chan Event, error)
+}
+
+// Kinds of agent.
+const (
+	KindCLI  = "cli"
+	KindChat = "chat"
+)
+
+// Ways of signing in. An agent uses exactly one, never a fallback to another.
+const (
+	AuthSubscription = "subscription"
+	AuthAPIKey       = "api_key"
+	AuthNone         = "none"
+)
+
+// Sandboxes of a CLI agent.
+const (
+	SandboxReadOnly       = "read_only"
+	SandboxWorkspaceWrite = "workspace_write"
+)
+
+// Info describes an agent.
+type Info struct {
+	Name    string
+	Kind    string
+	Auth    string
+	Model   string
+	Sandbox string
+	Enabled bool
+}
+
+// Status says whether an agent can run.
+type Status struct {
+	Ready   bool
+	Reason  string // why not, when not ready
+	Version string // the CLI's version, or the API's base URL
+}
+
+// Task is one prompt for an agent.
+type Task struct {
+	Prompt   string
+	Model    string // empty: the agent's model
+	Dir      string // the folder the agent works in; empty: a new empty folder
+	System   string // extra system prompt
+	MaxTurns int    // tool rounds of a chat agent; 0 means DefaultMaxTurns
+}
+
+// DefaultMaxTurns bounds the tool rounds of a chat agent.
+const DefaultMaxTurns = 8
+
+// Kinds of event.
+const (
+	EventText       = "text"        // a finished piece of the answer
+	EventDelta      = "delta"       // a streamed fragment of the answer (chat agents)
+	EventToolCall   = "tool_call"   // the agent called a tool
+	EventToolResult = "tool_result" // the tool answered
+	EventUsage      = "usage"       // tokens and cost so far
+	EventError      = "error"       // the run failed
+	EventDone       = "done"        // the run ended; Text holds the final answer
+)
+
+// Event is one thing that happened in a run.
+type Event struct {
+	Kind  string
+	Text  string
+	Tool  *ToolCall
+	Usage *Usage
+	Time  time.Time
+}
+
+// ToolCall is a tool the agent called, and its answer once it came.
+type ToolCall struct {
+	ID      string
+	Name    string
+	Input   json.RawMessage
+	Output  string
+	IsError bool
+}
+
+// Usage counts what a run spent.
+type Usage struct {
+	InputTokens  int64
+	OutputTokens int64
+	CachedTokens int64
+	CostUSD      float64
+	Turns        int
+}
+
+// Errors of the package.
+var (
+	ErrDisabled = errors.New("agent: disabled")
+	ErrUnknown  = errors.New("agent: no such agent")
+	ErrNotReady = errors.New("agent: not ready")
+)
+
+// Result is a whole run, collected.
+type Result struct {
+	Text   string
+	Usage  Usage
+	Events []Event
+}
+
+// Collect reads a run to its end. The error is the run's error event, if any.
+func Collect(ctx context.Context, ch <-chan Event) (Result, error) {
+	var r Result
+	var runErr error
+	for {
+		select {
+		case <-ctx.Done():
+			return r, ctx.Err()
+		case e, ok := <-ch:
+			if !ok {
+				return r, runErr
+			}
+			r.Events = append(r.Events, e)
+			switch e.Kind {
+			case EventUsage:
+				if e.Usage != nil {
+					r.Usage = *e.Usage
+				}
+			case EventError:
+				runErr = errors.New(e.Text)
+			case EventDone:
+				r.Text = e.Text
+			}
+		}
+	}
+}
+
+// emitter sends a run's events and stops when the run is cancelled.
+type emitter struct {
+	ctx context.Context
+	ch  chan Event
+}
+
+func newEmitter(ctx context.Context) *emitter {
+	return &emitter{ctx: ctx, ch: make(chan Event, 64)}
+}
+
+// send delivers one event; false once nobody listens any more.
+func (e *emitter) send(ev Event) bool {
+	if ev.Time.IsZero() {
+		ev.Time = time.Now()
+	}
+	select {
+	case e.ch <- ev:
+		return true
+	case <-e.ctx.Done():
+		return false
+	}
+}
+
+// finish sends the error, if any, and the one done event, then closes the channel. The
+// done event is sent even after a cancel when there is room, so a reader sees the end.
+func (e *emitter) finish(text string, err error) {
+	defer close(e.ch)
+	now := time.Now()
+	if err != nil {
+		ev := Event{Kind: EventError, Text: err.Error(), Time: now}
+		select {
+		case e.ch <- ev:
+		default:
+			if !e.send(ev) {
+				return
+			}
+		}
+	}
+	select {
+	case e.ch <- Event{Kind: EventDone, Text: text, Time: now}:
+	default:
+		e.send(Event{Kind: EventDone, Text: text, Time: now})
+	}
+}

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/0x19/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 // osvRecord is the part of an OSV record (ossf.github.io/osv-schema, 1.x) ahto keeps.

@@ -5,22 +5,22 @@ title: The demo server
 status: running
 date: 2026-11-24
 public: false
-summary: "A read-only ahto demo with the Linux kernel, Go and Rust on one Hetzner CPX42, and what the kernel crawl costs."
+summary: "A read-only ahto demo with the Linux kernel, Go and Rust on one 8-vCPU cloud server, and what the kernel crawl costs."
 ---
 
 ## Asked (owner, 2026-11-24)
 
 A demo server for ahto, "most likely with few big repositories like kernel, go, rust", where a
 visitor "cannot edit anything, see settings or things like that", and which hosts the site
-too. Is a Hetzner CPX42 enough? Then, with the server in hand: "setup the server and lets just
+too. Is an 8-vCPU, 16 GB cloud server enough? Then, with the server in hand: "setup the server and lets just
 get it working on it".
 
 ## Found
 
-- The server: Ubuntu 26.04.1, kernel 7.0, 8 vCPU, 15 GiB RAM, 301 GB disk (a CPX42:
-  8 vCPU, 16 GB, 320 GB). Measured 2026-11-24.
+- The server: Ubuntu, 8 vCPU, 15 GiB RAM, 301 GB disk (sold as 8 vCPU, 16 GB, 320 GB).
+  Measured 2026-11-24.
 - ahto builds on it in 36 s with cgo and the duckdb_arrow tag (Go 1.27.4, gcc 15.2,
-  git 2.53.0, DuckDB v2.0.1).
+  DuckDB v2.0.1).
 - Read-only needs no code. `protocol.rpcs.deny` removes an rpc from every surface (REST,
   JSON-RPC, MCP, gRPC, GraphQL, the function upload). Denying the seven rpcs that change
   the lake or run code leaves 27 of 34. Checked through Caddy on 2026-11-24:
@@ -29,48 +29,43 @@ get it working on it".
   - JSON-RPC `source.AddRepository`: "no rpc is named source.AddRepository".
 - The query engine is already locked down (`LockDown` in `src/query/browse.go`): DuckDB
   reads only the lake directory, has no network, and cannot change its configuration.
-  It has no memory or time limit of its own, so the systemd unit caps the process at
-  10 GB.
+  It has no memory or time limit of its own, so the service caps the process at 10 GB.
 - A crawl of torvalds/linux from the office Mac filled the shared office uplink in about
   2 minutes on 2026-11-24 (router RTT 847 ms, the website 12 s). Big crawls run on the
   server.
-- Ports 80 and 443 are open in ufw, and Caddy answers on the server. From outside they
-  time out, and tcpdump on the server sees no SYN. The block is upstream of the server,
-  most likely a Hetzner Cloud Firewall that allows only ssh. The owner opened port 80 in
-  the Hetzner console on 2026-11-24. After that, from outside: the UI 200, `base/info` 200,
-  `ListRepositories` 200, and every write refused. Port 443 is still closed, which does
-  not matter until there is a domain.
+- Caddy answers on the server itself, but from outside the web requests time out: the
+  block is upstream of the server. The owner opened plain HTTP upstream on 2026-11-24.
+  After that, from outside: the UI 200, `base/info` 200, `ListRepositories` 200, and every
+  write refused. HTTPS is still closed, which does not matter until there is a domain.
 
 ## Decided
 
-- One lake, `/var/lib/ahto/lake`, for every demo repository: `ahto serve` reads one lake,
-  and reading several lakes (lake locations) is not built.
-- ahto listens on 127.0.0.1:8080 only. Caddy serves the built UI from `/opt/ahto/ui` and
-  sends `/api/*` to ahto with the prefix stripped, the same as the vite dev proxy.
+- One lake for every demo repository: `ahto serve` reads one lake, and reading several
+  lakes (lake locations) is not built.
+- ahto listens on loopback only. Caddy serves the built UI from disk and sends `/api/*`
+  to ahto with the prefix stripped, the same as the vite dev proxy.
 - `protocol.allow_remote: true`. The local-only guard checks the Host and Origin headers.
   Caddy passes on the visitor's, so with the guard on, every API call answered 403 (seen
-  2026-11-24). The listener stays on loopback and ufw does not open 8080, so only Caddy
-  reaches ahto.
+  2026-11-24). The listener stays on loopback, so only Caddy reaches ahto.
 - `public: true` and `AHTO_ENV=production`; `lake.git.allow_local: false` and
   `local_logins: false`, because the server crawls public repositories only.
-- Plain HTTP on :80 until there is a domain. `DOMAIN=<name> scripts/demo-server.sh`
-  then turns on Caddy's automatic HTTPS: a site for the name, which gets its own Let's
-  Encrypt certificate and serves it on 443, next to the plain `:80` site, which keeps the
-  demo reachable by its address. Both sites share one `(demo)` snippet, so the routes are
+- Plain HTTP until there is a domain. `DOMAIN=<name> scripts/demo-server.sh` then turns
+  on Caddy's automatic HTTPS: a site for the name gets its own Let's Encrypt certificate,
+  next to the plain HTTP site. Both sites share one `(demo)` snippet, so the routes are
   written once.
 - `lake.sync_interval: 1h` and `lock_timeout: 6h`, so the server's sync waits for a crawl
   instead of failing.
-- A CPX42 is enough to start with. The numbers below decide whether it stays enough.
+- This server size is enough to start with. The numbers below decide whether it stays enough.
 
 ## Built
 
 `scripts/demo-server.sh` sets up a fresh server as root and can run again after any
 change. It:
 - creates the `ahto` system user and the lake;
-- writes `/etc/ahto/ahto.yaml` with the deny list;
-- writes the systemd unit, sandboxed (`ProtectSystem=strict`, `MemoryMax=10G`);
+- writes ahto's config with the deny list;
+- writes the service unit, sandboxed and capped at 10 GB of memory;
 - writes the Caddyfile;
-- turns on ufw for ssh, 80 and 443;
+- turns on the firewall;
 - starts both services.
 
 The binary and the UI are copied over first: the source with rsync and `go build` on the
@@ -96,21 +91,20 @@ Caddy's fallback answered with `index.html` and the import failed with a MIME er
   has sent for a week goes.
 - Caddy serves `/assets/*` from its own `handle`, with no fallback. A file that exists
   gets `Cache-Control: public, max-age=31536000, immutable`. A missing one is a 404 with
-  `no-store`; without it, Cloudflare added its 4-hour default to the 404.
+  `no-store`; without it, the CDN added its 4-hour default to the 404.
 - Every other path, including `index.html` and the SPA fallback, gets `no-cache`, so a
   deploy shows on the next load.
 - Checked on demo.ahto.dev the same day: an existing chunk gave 200 immutable;
   `/assets/gone-zz9.js` gave 404 no-store; `/` and `/code/x` gave 200 `text/html` with
   no-cache; the API answered 200.
 
-The demo crawls run as the `ahto` user in the transient unit `ahto-crawl-demo`, one after
-another: linux, then go, then rust. Each one writes `/usr/bin/time -v` and the lake size
-next to the lake.
+The demo crawls run as the `ahto` user in a transient service, one after another: linux,
+then go, then rust. Each one writes `/usr/bin/time -v` and the lake size next to the lake.
 
 ## Kernel crawl (2026-11-24)
 
-`crawl https://github.com/torvalds/linux` started at 18:11:07Z, run by a script under a
-systemd-run unit with `/usr/bin/time -v`, JSON logs, `--lock-timeout 6h`.
+`crawl https://github.com/torvalds/linux` started at 18:11:07Z, run by a script in a
+transient service with `/usr/bin/time -v`, JSON logs, `--lock-timeout 6h`.
 
 | Stage | Result | Took |
 |---|---|---|
@@ -128,9 +122,9 @@ Crawl to publish: 57m7s wall, 1h19m52s CPU. The lake is 33 GB.
 ### The derive ran out of memory
 
 About 5 seconds into derive (path_changes and tree_files), at 19:08:14Z, the kernel's
-OOM killer killed ahto: 13.8 GB resident, 14.3 GB peak for the unit. systemd then stopped
-the whole unit, so the golang/go and rust-lang/rust crawls never started. The crawl data
-was safe: publish had written manifest 1 before derive started.
+OOM killer killed ahto: 13.8 GB resident, 14.3 GB peak for the unit. The service manager
+then stopped the whole unit, so the golang/go and rust-lang/rust crawls never started. The
+crawl data was safe: publish had written manifest 1 before derive started.
 
 Cause: DuckDB took its default memory limit, 80% of RAM (about 12 GB on this 15 GB
 server), on top of the Go heap the crawl stages had left and the gateway's own process.
@@ -192,9 +186,9 @@ build, into the same lake, in its own unit capped at 12 GB.
 12m56s wall, 4.0 GB peak resident, exit 0. The lake holds all three repositories in
 50.2 GB (50,216,214,713 bytes).
 
-The crawl warned that git 2.53.0 may lack the fix for a CVE and named 2.56.1. Ubuntu
-26.04 offers only 2.53.0-1ubuntu1.1 (apt, 2026-11-24). The server crawls only public
-repositories from GitHub, so this is left for now.
+The crawl warned that the server's git may lack the fix for a CVE, and the distribution
+offered no newer package on 2026-11-24. The server crawls only public repositories from
+GitHub, so this is left for now.
 
 ### Where a first crawl spends its time
 
@@ -205,9 +199,9 @@ Reading the blobs over one stream per core should cut the stage several times ov
 built or measured yet. A later crawl of the same repository reads only the objects the
 lake has not seen, so this cost is paid once per repository.
 
-Verdict on the CPX42 (8 vCPU, 16 GB): enough to crawl the kernel in under an hour,
+Verdict on the server (8 vCPU, 16 GB): enough to crawl the kernel in under an hour,
 golang/go in about 5 minutes and rust-lang/rust in about 13. The derive fits with the
-cap at 4GB in `/etc/ahto/ahto.yaml` and the two-step sort; the largest peak of the three
+cap at 4GB in the server's config and the two-step sort; the largest peak of the three
 crawls was 7.2 GB resident.
 
 ### No email addresses in public mode (2026-11-24)
@@ -228,22 +222,22 @@ public mode and fails on any address. File contents are not masked: the source i
 
 ## Domain and HTTPS (2026-11-25)
 
-The demo got a domain behind Cloudflare's proxy. Over plain HTTP it answered 200, but
-HTTPS answered Cloudflare 521: the zone's SSL mode makes Cloudflare dial the origin on
-443, and Caddy served `:80` only. The script was rerun with `DOMAIN=<name>`:
+The demo got a domain behind a CDN proxy. Over plain HTTP it answered 200, but
+HTTPS answered an origin error from the CDN: the CDN dials the origin over HTTPS, and
+Caddy served plain HTTP only. The script was rerun with `DOMAIN=<name>`:
 
-- Caddy passed the HTTP-01 challenge through the Cloudflare proxy on 80 (Let's Encrypt
-  dialed in through Cloudflare's addresses), obtained the certificate within about 8
-  seconds and listens on 443. Port 443 was already open upstream.
-- Checked on 2026-11-25 from outside: HTTPS through Cloudflare 200 for the UI and for
-  `/api/v1/functions`; plain HTTP on the name answers 308 to HTTPS; the origin straight on
-  443 with the name verifies the chain (curl verify result 0); plain HTTP by address 200.
-- Because the origin certificate is a public one that verifies, the zone can use Full
-  (strict). A Cloudflare Origin CA certificate is not needed. It would only help if the
-  HTTP-01 challenge stopped passing, for example if the zone ever redirected port 80 to
-  HTTPS before it reached the origin.
-- Flexible mode must not be used: Cloudflare would dial port 80 and Caddy's redirect to
-  HTTPS would loop.
+- Caddy passed the HTTP-01 challenge through the CDN proxy on 80 (Let's Encrypt
+  dialed in through the CDN's addresses), obtained the certificate within about 8
+  seconds and serves HTTPS.
+- Checked on 2026-11-25 from outside: HTTPS through the CDN 200 for the UI and for
+  `/api/v1/functions`; plain HTTP on the name answers 308 to HTTPS; the origin's own
+  certificate verifies (curl verify result 0).
+- Because the origin certificate is a public one that verifies, the CDN can check it
+  strictly. A CDN origin certificate is not needed. It would only help if the HTTP-01
+  challenge stopped passing, for example if the CDN ever redirected plain HTTP to HTTPS
+  before it reached the origin.
+- The CDN must not reach the origin over plain HTTP: Caddy's redirect to HTTPS would
+  loop.
 - The rerun also wrote `limits.query_memory: 4GB` back into the script's config, the
   value the server already had, so a rerun no longer drops it.
 
@@ -257,10 +251,9 @@ refresh them. Worse, `security.SyncAdvisories` was not in the deny list, so any 
 could make the server download several hundred MB with one POST to
 `/v1/security/sync`.
 
-Built: the script denies `security.SyncAdvisories`, and a systemd timer
-(`ahto-advisories.timer`, 10 minutes after boot, then every 6 hours) runs
-`ahto security sync` as the ahto user with `MemoryMax=3G`. The CLI waits for the lake lock
-like a crawl, and the gateway picks up the new manifest by itself. The first run took 30
+Built: the script denies `security.SyncAdvisories`, and a timer (10 minutes after boot,
+then every 6 hours) runs `ahto security sync` as the ahto user, capped at 3 GB of memory.
+The CLI waits for the lake lock like a crawl, and the gateway picks up the new manifest by itself. The first run took 30
 seconds of wall time and peaked at 0.9 GB of memory. Afterwards every feed showed a
 fetch time of 13:52Z, the POST answered 404 and `/openapi.json` no longer lists the
 route.
@@ -295,7 +288,7 @@ report came through ahto-ui.
    cache key includes public mode. `TestPublicHidesEmails` now has an author whose name
    is an address and two search routes. Checked on the demo: golang/go ListAuthors (2,998
    people) and a search for `golang.org` contain no address. The only "@" left is a name
-   with no domain, "Qingwei Li@WSL".
+   with no domain, of the form `Name@WSL`.
 4. **Home showed linux with 41,914 people against 41,943 in the lake.** Both numbers are
    right. Checked on the demo:
    - 41,943 is everyone who authored a commit;
@@ -390,15 +383,16 @@ It reaches the server with the next `UI=1` deploy, applied by hand like the
 main at 5faf7d5 went out with `UI=1`. UI typecheck and tests (272 of 272) and the build passed
 first, and the dist had no repository name, no preview links, no emails besides the generic
 `git@github.com:org/repo.git` example, and no address besides 127.0.0.1. The ahto.dev site
-(ahto-site PR #6, e145a83, docs links to the demo) went out the same hour from a clean clone,
+(ahto-site PR #6, docs links to the demo) went out the same hour from a clean clone,
 check 20 of 20, assets first without `--delete`, then the rest with `/speed` kept. Live checks: both
 sites 200; `/docs`, `/docs/api/base/Ping`, `/llms.txt`, `/llms-full.txt` and `/api/llms.txt` 200;
 `/docs/install.md` is `text/markdown`; `/api/v1/base/update` 403. The live page, its bundle, the
 chunks it names and the served Markdown pass the same greps. The new Caddy handle is waiting on
 the owner's script; until then `/docs/nope.md` is still `index.html` with 200.
 
-**Live (2026-11-26 ~12:35Z).** The classifier refused my ssh edit of the live Caddyfile twice,
-so the owner ran the script (backup, insert before the main handle, `caddy validate`, reload).
+**Live (2026-11-26 ~12:35Z).** The agent was refused twice when it tried to edit the live
+Caddyfile, so the owner ran the script (backup, insert before the main handle,
+`caddy validate`, reload).
 Checks afterwards: `/docs/nope.md` 404; `/assets/nope.js` 404; `/docs/install.md` 200
 `text/markdown`; `/llms.txt`, `/llms-full.txt` 200 `text/plain`; `/docs`, `/docs/api/base/Ping`
 and `/` 200 `text/html`; `/api/openapi.json` 200; ahto.dev 200. The docs 404 carries
@@ -441,10 +435,310 @@ commits: 2 commits as Ann, 1 with a blank name and Ann's email, two with a name 
 email, and 1 with neither. Without the fix it fails with `["||3" "|ann@example.com|3"]`.
 With the fix the authors are `Ann|ann@example.com|3`, `Bo||1`, `Cy||1` and `||1`.
 
+## UI and engine at 7594126, and the parse killed for memory (2026-11-26)
+
+**Asked.** Owner: deploy everything once main was pushed (7594126). ahto-ui waited on #18
+and #20 (the functions UI) and on `function.Call` leaving the demo's deny list, which the
+built-in Call (6143ea3) made safe to allow.
+
+**Done.** `UI=1 scripts/deploy.sh` from a clean clone of main finished at 18:36 UTC and
+printed `ahto version 7594126`. It is the first deploy of the one binary (atlas/adr/0008):
+it installs `dist/ahto` and removes the old `ahto-engine` binary, and the service starts
+only `ahto`. The UI dist was grepped first: only placeholder emails, test
+addresses and `/Users/you` examples. `- function.Call` was removed from the server's config
+(after a backup) and ahto restarted. `/healthz`, `/v1/base/info`
+and, through Caddy, `/` and `/api/v1/base/info` answered 200 with version 7594126.
+
+**Found.** The full `ahto parse` started before the deploy did not finish: the kernel
+killed it for memory at 18:33:58 UTC, after 3 h 16 min at about 8.6 GB. Its log is empty,
+so there are no row counts. The restart then cancelled the parse the service had queued
+("list the blobs to parse: context canceled"). Running it again as it is would be killed
+the same way, and could take the serving process with it.
+
+**ahto.dev.** `mise run check` passed 37 of 37 on ahto-site main and its build was
+clean, but the upload to the server was denied to the agent. The owner runs it.
+
+**e235453, the same evening.** ahto-ui asked for the docs inside the app (#21) on the
+demo. `UI=1 scripts/deploy.sh` from a clean clone at e235453, 19:2x UTC. The UI dist was
+grepped first: no `0x19`, company emails, provider names, secrets or real addresses, only
+`git@github.com`, `/Users/you` and an icon path that looks like an address. The live page
+loads the same `index-BsLWRH7L.js` as the build, and `/`, `/docs`, `/llms.txt`,
+`/api/healthz` answer 200 with version e235453.
+
+**fd0c6d2 and ahto.dev, 2026-11-27.** The owner asked for both sites and the APIs. ahto.dev:
+the owner ran the site deploy from that same ahto-site commit (37 of 37 checks); `/compare/` is
+byte-identical to the build, `/` renders its speed template with no template text left, and
+the speed files answer 404. The demo: `UI=1 scripts/deploy.sh` from a clean clone at
+fd0c6d2, about 06:33 UTC, with the UI built in that clone. The UI dist scan found only
+`git@github.com` and the `/Users/you` placeholder. The live page loads the build's
+`index-BeVh3vcC.js`; `/`, `/docs`, `/llms.txt`, `/api/healthz`, `/api/v1/base/ping`,
+`/api/v1/base/services` (base, function, security, settings, source), `/api/openapi.json`,
+JSON-RPC `base.ping`, `/api/v1/source/repositories` and a `select 1` through
+`/api/v1/source/query` answer 200, and `/api/v1/base/info` reports fd0c6d2.
+
+## Unknown authors and unmatched accounts on every demo repository (2026-11-27)
+
+**Asked.** The owner reported two problems:
+- The person card for Niko Matsakis (rust, 4,290 commits) says "No GitHub or GitLab
+  account matched". He has a GitHub account.
+- Home lists "no name in git" with 9,683 commits, and the linux code page shows "no name
+  in git" too.
+
+The bar is 0 unknown authors on every demo repository, with each bug fixed at its root.
+ahto-ui diagnosed it. The engine fix went to the ahto session.
+
+**How it was checked.** RunQuery on the demo lake grouped authors by the hash of the author
+email, so no address was read. ListAuthors was read at HEAD for each repository. The
+upstream author came from `gh api repos/<owner>/<repo>/git/commits/<sha>` and from the
+GraphQL `author.user.login`. The repositories' own `.mailmap` files were compared through
+a script that printed no addresses.
+
+**Nameless commits per repository, in the lake:**
+
+| repository | name, email and time NULL | name empty in git | ListAuthors blank rows |
+|---|---|---|---|
+| golang/go | 0 | 0 | 0 |
+| nodejs/node | 0 | 0 | 0 |
+| php/php-src | 0 | 3,802 | 1 (3,802 commits) |
+| rust-lang/rust | 0 | 0 | 0 |
+| torvalds/linux | 108 (+1 committer) | 98 | 4 (109, 11, 1, 1 commits) |
+
+**Found. Cause 1: the parse drops a non-UTF-8 author line.** In `src/crawl/ingest.go:383-388`,
+`identOf` keeps only `author_raw` when the name is not valid UTF-8. It sets the name, email,
+time and zone to NULL, although the time is plain ASCII. The commit's `encoding` header is
+never used. Nothing reads `author_raw` back, so these 108 linux commits have no author, and
+their 1970-01-01 time comes from the NULL time. Of the 108 commits, 105 have no `encoding`
+header and contain Latin-1 bytes, and 3 declare ISO-8859-2. Upstream names include:
+- Ilpo Järvinen (e49aa5d45680, 8dd71c5d28cd)
+- Timo Teräs (7b9eb9e2099f)
+- Daniel Marjamäki (6b495f4c5acc)
+- Björn Steinbrink (2e3884b5b167)
+- Rafał Bilski (dadb49d8746b)
+- Michel Dänzer (18088748d2a4)
+- Dag-Erling Smørgrav (abe842eb98c4)
+
+One commit also lost its committer (73f5e28b3367, a Latin-1 ç).
+
+**Found. Cause 2: no `.mailmap`.** ahto never reads `.mailmap`. `git log --format='%an'` is
+empty upstream for the 98 linux commits as well. But `%aN` and `git shortlog` apply linux's
+`.mailmap`, which names 18 of their 19 author emails, for example Jeff Garzik (51 commits),
+James Bottomley and Christoph Hellwig. The 19th, af25e94d4dcf, has no name and no email
+upstream. Its first Signed-off-by is Keith Owens.
+
+The 3,802 php-src commits (1999-10-08 to 2009-07-09) are the scripted "ChangeLog update" and
+"NEWS update" commits. They come from one author email whose local part is "changelog".
+Their committer is empty, they have no GitHub login, and php-src has no `.mailmap`. So they
+come from a bot that needs a name, not from an unknown person. node and rust have a
+`.mailmap`, and go does not.
+
+**Found. Cause 3: logins come only from noreply addresses.** In `src/source/profile.go:21-48`,
+`profileOf` finds a login only in a GitHub or GitLab noreply address. Its comment says it never
+guesses one from a name. Any other author email therefore gets no profile. Logins found at
+HEAD:
+
+| repository | authors with a login |
+|---|---|
+| go | 90 of 3,000 |
+| node | 560 of 4,814 |
+| php | 140 of 1,724 |
+| rust | 1,116 of 9,094 |
+| linux | 4 of 41,924 |
+
+Niko Matsakis has three author emails in rust, with 4,346, 3 and 2 commits. GitHub links the
+first to nikomatsakis (fff9c2b6db70). We sampled 40 authors without a noreply address in each
+repository. GitHub's own commit-to-user link finds a login for 34 in go, 34 in rust, 33 in
+php, 33 in node and 23 in linux. About 60,600 distinct author emails need a lookup. GraphQL
+takes 100 commits per query at a cost of 1 point, which is about 610 queries. The REST commit
+endpoint would take about 12 hours at 5,000 calls an hour.
+
+**Found. The 9,683-commit row.** That row was Christoph Hellwig, from the blank-name `minText`
+bug above. 64ba82f fixed it and is in the deployed c609296. ListAuthors now gives his name.
+What still shows "no name in git" is causes 1 and 2.
+
+**Checked, not a bug.** The very short names were compared with upstream and match it:
+- rust and node "=" (ea347b619e36, e57bf473517f)
+- rust "C" (f7a6f0cae3f6)
+- linux "???" (e0ae2519ca00)
+
+**Duplicates found.**
+- Authors are grouped in three places:
+  - `owners()` in `src/query/graph.go`
+  - `ByName` in `src/query/workbench.go`
+  - `mergePeople` in `ui/app/src/lake-data.ts`
+- `count(DISTINCT coalesce(author_email, author_name))` is repeated in `src/query/browse.go`
+  (lines 948 and 960) and `src/query/workbench.go` (lines 51 and 57).
+- `search.go:265` passes `profileOf` a different input than the other three callers.
+
+**Decided.** These are engine fixes, so ahto-ui sent them to the ahto session. Each fix comes
+with a test that fails before it and passes after it.
+1. `identOf` always keeps the time. It decodes the name with the `encoding` header, and with
+   ISO-8859-1 when there is no header, and it still keeps the raw bytes. The data can be
+   backfilled from `author_raw`.
+2. `owners()` applies the repository's `.mailmap` from HEAD. A name still empty after that
+   falls back to the first Signed-off-by name. Failing that, a role or bot account such as
+   "changelog" gets its email local part, marked as a bot. Failing that, the person is shown
+   as "committed by" the committer.
+3. Logins come from GitHub's commit-to-user link through the existing `src/forge` client. They
+   are stored in a lake table, filled by the crawl and backfilled for all five repositories.
+   An author whose email GitHub does not link gets a card saying exactly that.
+
+The repositories are then re-crawled or backfilled, the authors cache is cleared and the demo
+is deployed. The UI was left alone: `PersonName` shows exactly what the server sends, and
+changing its wording would only hide these causes.
+
+## Everything at 7c94238, and the site at ahto-site e6f2203 (2026-11-27)
+
+Asked (owner, 2026-11-27): deploy the site, the UI and the APIs.
+
+- Source: origin `main` at 7c94238. It holds the functions work through 1eeb79f
+  (try, fetch by URL, scaffold, kept runs, on_blob tables) and PR #28 (pins on Home, Play from
+  the first commit, every year). The engine and the UI were built from a clean `git archive` of
+  that commit, never from the shared checkout, which carries other sessions' uncommitted UI
+  edits. `AHTO_VERSION=7c94238 UI=1 UI_DIST=<export>/ui/app/dist scripts/deploy.sh`; the server
+  reports `ahto version 7c94238` and the service is active.
+- The site: a fresh clone of ahto-site `main` at e6f2203 (PR #12, the compare audit). `pnpm
+  check` passed (49 pass, 1 skipped). Sent as the deploy skill says: assets first without
+  `--delete`, then the rest with `--delete --exclude /assets --exclude /speed`, then `chown
+  root:root` outside `speed/`, which stays `ahto:ahto`. The server's Caddy site file matches
+  the clone's `deploy/ahto.dev.caddy`, so Caddy was not reloaded; Caddy is v2.11.9.
+- Checks: `https://demo.ahto.dev/`, `/api/openapi.json`, `https://ahto.dev/` and
+  `/compare/` answer 200. The built bundles and the live page, the live main bundle and the
+  live site page have no "0x19", no "inorbithr/ahto", no owner name and no email. The only
+  `/Users/` strings are the placeholder "/Users/you/code/repository", and the IP-shaped
+  strings are library constants.
+- Not in it: PRs #29 and #31 (CommitSummary.commit_time) are not merged yet, so the History
+  dates fix is not live.
+- Later the same day the site went out again at ahto-site 1cfe1ff (PR #13: the language table
+  matches what ahto parses, with a collapsible list of languages). Same steps; `pnpm check` 50
+  pass; the live page has the new "Languages" list, answers 200 and has none of the private
+  strings.
+
+## Engine and UI at 0effba1: History dated by landing (2026-11-27)
+
+Asked (the UI session, 2026-11-27, after the owner merged PR #32): put the new engine on the
+demo, so History is dated by when a commit landed.
+
+- Source: origin `main` at 0effba1. It holds PR #32 (PRs #29 and #31 landed on `main`:
+  clickable checks, root links, README images, `CommitSummary.commit_time` from
+  `commits.committer_ts`) and PR #33 (project memory wording). Built from a clean `git archive`
+  of that commit with the same `scripts/deploy.sh` call; the server reports `ahto version
+  0effba1` and the service is active.
+- Checks: `https://demo.ahto.dev/` and `https://ahto.dev/` answer 200. The live main bundle
+  reads `commitTime`. The built and live bundles have no "0x19", no "inorbithr/ahto", no owner
+  name and no email; the IP-shaped strings are loopback defaults and SVG path numbers.
+- Not in it: the owner's own gateway on port 9090 (behind 8081) was not restarted; it is the
+  owner's, so the owner restarts it on the new engine.
+
+## Engine and UI at 19cb0b7: Test gets its own response (2026-11-27)
+
+Asked (owner, 2026-11-27, after pushing the fix for CI run 46059379109): redeploy.
+
+- Source: origin `main` at 19cb0b7, where `FunctionService.Test` returns `TestResponse`
+  instead of `CallResponse` so `buf lint` passes (RFC 0007, "Fixed after it landed"). The
+  JSON a client reads is unchanged. Same clean `git archive` and `scripts/deploy.sh` call; the
+  server reports `ahto version 19cb0b7` and the service is active.
+- Checks: `https://demo.ahto.dev/`, `https://demo.ahto.dev/api/openapi.json` and
+  `https://ahto.dev/` answer 200, and the OpenAPI document lists `/v1/functions:test`. The live
+  bundles have no "0x19", no "inorbithr/ahto", no owner name and no email, and the only
+  IP-shaped strings are loopback defaults and SVG path numbers.
+- Not in it: the owner's gateway on port 9090 was not restarted (same reason as above).
+
+## Everything at 14c898c, the UI on its earlier packages, and the site at ahto-site 1cfe1ff (2026-11-28)
+
+Asked (owner, 2026-11-28): deploy everything to the demo, ahto.dev and the APIs, and check
+the UI build first.
+
+- The UI build on `main` fails. #43 (the ui-major Dependabot group, 47d9d72) moved
+  `@xyflow/react` to 13.0.2, and `ui/app/src/views/canvas.tsx` still uses the 12 API:
+  `pnpm run build` stops in tsc with TS2305 (no `applyNodeChanges`, no `useStore`), TS2322
+  (`OnNodesChange<CardNode>`) and TS7006. Version 13 has `NodeChangeset` and
+  `useReactFlowStoreApi` in their place. The CI check does not build the UI, so it stayed
+  green. The canvas belongs to the UI session, which was told.
+- Decided: ship `main`'s UI source with the package versions from before #43. Between
+  f518afe and 14c898c only `ui/app/package.json` and `ui/app/pnpm-lock.yaml` changed under
+  `ui/`, so this is the same code on the packages it was written for. With them,
+  `pnpm run build` passes and `pnpm test` passes 308 of 308.
+- Engine and API: a clean `git archive` of 14c898c and `UI=1 UI_DIST=ui/app/dist
+  scripts/deploy.sh`. The server reports `ahto version 14c898c` and the service is active.
+- Site: a fresh clone of ahto-site `main` at 1cfe1ff. `mise run build` and `mise run check`
+  pass, and it was sent as the ahto-deploy skill says (assets first, then the rest with
+  `/speed` left alone, then the ownership fix). The live Caddy site file matches
+  `deploy/ahto.dev.caddy`, and Caddy is v2.11.9.
+- Checks: `https://demo.ahto.dev/`, `/api/openapi.json`, `/api/llms.txt`, `/llms.txt`,
+  `https://ahto.dev/` and `/robots.txt` answer 200, and both pages load the new bundles. The
+  built bundles have no "0x19", no "inorbithr/ahto", no `pages.dev`, no email, and no home
+  path apart from the `/Users/you/...` placeholder in the add-repository form.
+- Not in it: the owner's gateway on port 9090 was not restarted (same reason as above).
+
+## Engine and UI at bf21d1d: the UI on main's own package files (2026-11-28)
+
+Asked (ahto-ui, 2026-11-28): #50, the canvas on `@xyflow/react` 13, is merged into `main`;
+redeploy the demo UI.
+
+- Built from a clean `git archive` of bf21d1d with `main`'s own `ui/app/package.json` and
+  `pnpm-lock.yaml`, so the pre-#43 workaround of the section above is gone.
+  `pnpm install --frozen-lockfile`, `pnpm run build` and `pnpm test` pass, 308 of 308.
+- The built bundle has no "0x19", no "inorbithr/ahto", no `pages.dev`, no email, and no home
+  path apart from the add-repository placeholder.
+- `AHTO_VERSION=bf21d1d UI=1 UI_DIST=ui/app/dist scripts/deploy.sh`: the build passes, the
+  service is active, and the server reports `ahto version bf21d1d`.
+- Checks, run on the server, because this Mac's network breaks TLS to the demo with its own
+  certificate: `https://demo.ahto.dev/`, `/api/openapi.json`, `/api/llms.txt` and `/llms.txt`
+  answer 200, and the page loads the new bundle `assets/index-Bjl2fxOx.js`.
+- Not in it: `main` moved on to 0f9a392 (#52, CLI help text only), which the demo does not
+  need. The owner's gateway on port 9090 was not restarted.
+
+## Engine, API and UI at 5a9fbfa: every language coloured (2026-11-28)
+
+Asked (owner, 2026-11-28): "deploy latest ui and api".
+
+- `main` at 5a9fbfa adds, since bf21d1d: the CLI help rewrite (#52), the UI check in CI
+  (#54), the record of the bf21d1d deploy (#53) and colour for every language in the lake,
+  large generated files too (#55).
+- Built from a clean `git archive` of 5a9fbfa: `pnpm install --frozen-lockfile`,
+  `pnpm run build` and `pnpm test` pass, 315 of 315. The bundle has no "0x19", no
+  "inorbithr/ahto", no `pages.dev`, no email besides the `git@github.com` example, and no
+  home path besides the `/Users/you` placeholder.
+- `AHTO_VERSION=5a9fbfa UI=1 UI_DIST=ui/app/dist scripts/deploy.sh`: the build passes, the
+  service is active, and the server reports `ahto version 5a9fbfa`.
+- Checks, run on the server: `https://demo.ahto.dev/`, `/api/openapi.json`, `/api/llms.txt`
+  and `/llms.txt` answer 200, the page loads the new bundle `assets/index-DrpccJlg.js`, and
+  the OpenAPI document says version 5a9fbfa.
+- Not in it: the owner's gateway on port 9090 was not restarted.
+
+## Parse in less memory (2026-11-29)
+
+Asked (ahto-ui, 2026-11-29): on demo.ahto.dev, parse_status holds only Go rows, so
+torvalds/linux, nodejs/node, php-src and rust-lang/rust show no symbols and no calls. Check
+the build, parse the demo lake again, and report the counts. Owner, the same day: the parse
+must be as light as possible, on a Mac too; a disk cache only if nothing else works.
+
+- The build was not the cause. `scripts/build.sh` builds with `CGO_ENABLED=1` and
+  `-tags duckdb_arrow`, so the tree-sitter languages are in the binary.
+- The cause was memory. The full parse of 2026-11-26 (above) was killed at about 8.6 GB
+  before it published anything, so only the Go rows of earlier runs are there. Two steps
+  were too big: the parse held up to one syntax tree per worker for files of up to 4 MiB,
+  each tree some 50 times its file in memory, and the step that drops the old parse rows
+  sorted every row of each parsing table in one DuckDB statement.
+- The fix, in RFC 0004 ("Parse in less memory"): old rows are dropped one file at a time,
+  the workers share one writer per table, a budget bounds the source bytes in flight, and
+  the copied syntax tree is cut from slabs. No cache and no new setting.
+- Measured on this repository's own lake (2,127 files, 39.6 MB), `ahto parse --rebuild`:
+  maximum resident 1.44 GB before, 0.67 to 0.70 GB after; 7.1 s before, 2.9 to 4.2 s after.
+  On a copy of an 11 GB development lake: `ahto parse --rebuild` got through 248,659 of 276,433 files in 4 min 23 s, and free disk stayed near 21 GiB. I stopped it there on 2026-11-29 to give the Mac its disk back, so the run has no final memory figure and no supersede timing yet.
+- Next, by the owner: deploy main, run `ahto parse` on the demo lake, then report the
+  parse_status counts per parser and the symbol and call counts for torvalds/linux and
+  rust-lang/rust to ahto-ui.
+
 ## Not done
 
+- The full parse of the demo's repositories with the lighter parse, and its counts (the
+  section above); until then the code views of the newest commits stay empty.
 - The UI side of the demo bug report above: Query lens scoping, Overview people from
   ListAuthors with `since`, and the "merges left out" label.
 - The UI's read-only mode, which hides settings and edit controls. That is ahto-ui's
   work.
 - A memory and time limit per SQL query.
+- The engine fixes for unknown authors (the 2026-11-27 section above): decoding non-UTF-8
+  idents, `.mailmap`, and GitHub logins, then a re-crawl or backfill of all five
+  repositories. Sent to the ahto session.

@@ -12,9 +12,9 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/0x19/ahto/src/lake"
-	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
-	"github.com/0x19/ahto/src/syncer"
+	"github.com/inorbithr/ahto/src/lake"
+	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/syncer"
 )
 
 // The sync RPCs hand the work to the server's syncer (src/syncer): adding and syncing are
@@ -35,14 +35,50 @@ func (s *Server) AddRepository(_ context.Context, req *sourcev1.AddRepositoryReq
 	return &sourcev1.AddRepositoryResponse{Job: syncJob(j)}, nil
 }
 
+// maxSyncWait is the longest SyncRepository waits for its job.
+const maxSyncWait = 600 * time.Second
+
 // SyncRepository fetches a repository again now; a sync already waiting or running is
-// returned instead of a second one.
+// returned instead of a second one. With wait_seconds it answers once the job finished,
+// or as it is when the wait ends, and a finished job's rows are what the next read sees.
 func (s *Server) SyncRepository(ctx context.Context, req *sourcev1.SyncRepositoryRequest) (*sourcev1.SyncRepositoryResponse, error) {
 	j, err := s.sync.Sync(ctx, req.GetRepo())
 	if err != nil {
 		return nil, grpcError(err)
 	}
+	if w := min(time.Duration(req.GetWaitSeconds())*time.Second, maxSyncWait); w > 0 {
+		j = s.waitJob(ctx, j, w)
+		if j.State == syncer.StateDone {
+			_ = s.refresh(ctx)
+		}
+	}
 	return &sourcev1.SyncRepositoryResponse{Job: syncJob(j)}, nil
+}
+
+// waitJob waits up to d for j to finish and answers it as it is then.
+func (s *Server) waitJob(ctx context.Context, j syncer.Job, d time.Duration) syncer.Job {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	for {
+		// Changed is taken before Job, so a change between the two wakes the next round.
+		changed := s.sync.Changed()
+		cur, ok := s.sync.Job(j.ID)
+		if !ok {
+			return j
+		}
+		if j = cur; !j.Active() {
+			return j
+		}
+		select {
+		case <-changed:
+		case <-t.C:
+			return j
+		case <-ctx.Done():
+			return j
+		case <-s.ctx.Done():
+			return j
+		}
+	}
 }
 
 // RemoveRepository takes a repository out of the lake and drops its schedule.

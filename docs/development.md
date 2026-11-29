@@ -4,7 +4,8 @@ How to build and test ahto, and where its code lives.
 
 ```sh
 mise tasks              # list every task
-mise run build          # dist/ahto and dist/ahto-engine (ship both, side by side)
+mise run build          # dist/ahto, one binary
+mise run install:global # dist/ahto, then ~/.local/bin/ahto (mise install runs it too)
 mise run test           # tests with the race detector
 mise run check          # format, tidy, protos, vet, lint, tests, vulnerabilities, secrets
 mise run ci             # check, then the build; the same thing the CI workflow runs
@@ -12,7 +13,7 @@ mise run proto          # regenerate src/pb/ from proto/
 mise run bench          # benchmarks with allocation counts
 mise run compose:up     # local PostgreSQL and ClickHouse (see adapters.md)
 mise run test:adapters  # adapter tests against them
-mise run release        # dist/ahto-<os>-<arch> and dist/ahto-engine-<os>-<arch> for linux and darwin, with SHA256SUMS
+mise run release        # dist/ahto-<os>-<arch> for linux and darwin, with SHA256SUMS
 ```
 
 The engine uses cgo (`CGO_ENABLED=1`) for DuckDB and the tree-sitter grammars, so the
@@ -20,6 +21,46 @@ build needs a C compiler. A target that is not this machine needs a C cross-comp
 `CC`, for example `CC="zig cc -target x86_64-linux-gnu" scripts/build.sh linux/amd64`;
 without one the script stops with that hint. The `ahto` front binary uses the standard
 library only and builds without cgo.
+
+## Install from a release
+
+`scripts/get.sh` installs a release for this user: it picks the binary for this machine,
+checks it against `SHA256SUMS`, puts it in `~/.local/bin` without sudo, then runs
+`ahto version` and `ahto doctor`. `--claude` also registers the gateway in Claude Code, as
+`mise run mcp:add` does. `--dry-run` says every step and changes nothing. On a terminal it
+draws a progress bar for the download and colours its steps (`NO_COLOR=1` turns colour
+off); piped into a log it writes the same steps as plain lines.
+
+```sh
+sh scripts/get.sh --dry-run --claude     # see what it would do
+sh scripts/get.sh                        # the newest GitHub release
+sh scripts/get.sh --version v0.1.0       # that release
+sh scripts/get.sh --from dist            # the release `mise run release` wrote to dist/
+sh scripts/get.sh --help                 # every option
+```
+
+The script runs the same when it is downloaded and piped to `sh -s -- <options>`; each
+release carries it as `get.sh`. `scripts/install.sh` (`mise run install:global`) uses its
+install step for `dist/ahto`.
+
+## Releases
+
+Pushing a tag `v*` runs `.github/workflows/release.yml`. It builds ahto for linux and darwin
+on amd64 and arm64, each on its own runner (cgo needs a native build), checks that each
+binary reports the tag, and publishes a GitHub release with the binaries, `SHA256SUMS`,
+`get.sh` and a build provenance attestation per binary. Linux builds on Ubuntu 22.04, so they
+need glibc 2.35 or newer; musl systems such as Alpine are not supported yet.
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+<!-- private:start -->
+```sh
+gh attestation verify ahto-linux-amd64 --repo inorbithr/ahto   # check a downloaded binary
+```
+<!-- private:end -->
+
 
 Protos live in `proto/` (buf). To add a package, add a file under `proto/` and run
 `mise run proto`.
@@ -45,7 +86,7 @@ change here shows up there.
 
 | Path | What is there |
 |---|---|
-| `entrypoint/` | `main.go` of the `ahto` front (standard library only: answers a cached `files` listing, runs the engine for the rest); `engine/main.go` of `ahto-engine`, every command |
+| `entrypoint/` | `main.go` of `ahto`, the one binary (answers a cached `files` listing before opening DuckDB, hands the rest to `cli`); `check/main.go`, `ahto check` alone for CI (standard library only) |
 | `cli/` | The command line (urfave/cli v3): flags, config and logger wiring, commands |
 | `src/crawl/`, `src/git/` | Crawling: ref selection, fetch and ingest, over the real `git` binary |
 | `src/lake/` | The lake: Parquet tables, the manifest, the writer lock, the mirrors, the read models |
@@ -72,8 +113,5 @@ change here shows up there.
 | `compose.yaml` | Local PostgreSQL and ClickHouse |
 | `atlas/` | Design documents: what was asked, found, decided and built |
 
-How the project is built is in
-[RFC 0001](../atlas/rfc/0001-how-ahto-is-built.md), the gateway in
-[RFC 0002](../atlas/rfc/0002-protocol-gateway-and-base-protos.md), the adapters in
-[RFC 0003](../atlas/rfc/0003-storage-adapters.md), and parsing and the lake in
-[RFC 0004](../atlas/rfc/0004-ahto-source-intelligence.md).
+The design documents cover [how the project is built](../atlas/rfc/0001-how-ahto-is-built.md), [the gateway](../atlas/rfc/0002-protocol-gateway-and-base-protos.md),
+[the adapters](../atlas/rfc/0003-storage-adapters.md), and [parsing and the lake](../atlas/rfc/0004-ahto-source-intelligence.md).

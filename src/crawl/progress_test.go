@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/0x19/ahto/src/git"
+	"github.com/inorbithr/ahto/src/git"
 )
 
 // A crawl reports every stage in order, once each started, with the input and the read

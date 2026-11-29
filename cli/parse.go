@@ -8,11 +8,22 @@ import (
 
 	ucli "github.com/urfave/cli/v3"
 
-	"github.com/0x19/ahto/src/config"
-	"github.com/0x19/ahto/src/crawl"
-	"github.com/0x19/ahto/src/lake"
-	"github.com/0x19/ahto/src/parse"
+	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/crawl"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/parse"
+	basev1 "github.com/inorbithr/ahto/src/pb/ahto/base/v1"
 )
+
+// parsedLanguages are the languages this build parses, with their parser and extensions,
+// for GetInfo.
+func parsedLanguages() []*basev1.ParsedLanguage {
+	var out []*basev1.ParsedLanguage
+	for _, lang := range parse.Languages() {
+		out = append(out, &basev1.ParsedLanguage{Name: lang, Parser: parse.ParserOf(lang), Extensions: parse.ExtensionsOf(lang)})
+	}
+	return out
+}
 
 // noSyntaxNodesFlag is --no-syntax-nodes on crawl and parse.
 func noSyntaxNodesFlag() ucli.Flag {
@@ -26,8 +37,10 @@ func noSyntaxNodesFlag() ucli.Flag {
 // it too.
 func ParseCommand() *ucli.Command {
 	return &ucli.Command{
-		Name:  "parse",
-		Usage: "parse the source files of the lake (Go and the tree-sitter languages) that are not parsed yet, or that an older ahto parsed, into the parsing tables",
+		Name:        "parse",
+		Usage:       "parse the source files a crawl has not parsed yet",
+		Description: "Go and the tree-sitter languages go into the parsing tables. Files an older ahto parsed are parsed again; --rebuild parses them all.",
+		Category:    "Lake",
 		Flags: []ucli.Flag{
 			&ucli.StringSliceFlag{Name: "repo", Usage: "a repository, an id or a name from `ahto repo list`; repeat for more; default every repository"},
 			noSyntaxNodesFlag(),
@@ -59,7 +72,13 @@ func ParseCommand() *ucli.Command {
 					o.Repos = append(o.Repos, row.RepoID)
 				}
 			}
+			// The parse shows on stderr as it runs, the same line a crawl's parse stage shows.
+			view := newCrawlView(cmd.Root().ErrWriter)
+			o.Progress = func(done, total int64) {
+				view.report(crawl.Progress{Stage: crawl.StageParse, Done: done, Total: total, Detail: "files"})
+			}
 			st, err := parse.Run(ctx, l, o)
+			view.close()
 			if err != nil {
 				return err
 			}

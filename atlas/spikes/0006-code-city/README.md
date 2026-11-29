@@ -5,11 +5,13 @@ of [RFC 0006](../../rfc/0006-views-from-the-lake-3d-and-diagrams.md). Kept so G1
 page can start from it; not part of the build (`layout/` is its own Go module).
 
 - `files.sql`, `history.sql`, `export.sh`: queries exported from a lake to Parquet with
-  `sh export.sh [files|history]`. Set `LAKE` (and `AHTO` if `ahto` is not on `PATH`); the
-  repo id and snapshot id in the SQL are the ones of the measured lake.
+  `sh export.sh [files|history]`. Set `LAKE`, and `AHTO` if `ahto` is not on `PATH`
+  (`mise install` puts it in `~/.local/bin`). The
+  repo id in both SQL files is the one of the measured lake; `history.sql` looks up the
+  latest snapshot of that repo.
 - `layout/`: squarified treemap (directories as plates, files as boxes) to Arrow IPC. Head
   mode by default; `-history` for the time-lapse.
-- `index.html` (v1): the head tree, one instanced mesh, three 0.187.0 and apache-arrow 21.2.0.
+- `index.html` (v1): the head tree, one instanced mesh, three.js 0.187.0 and apache-arrow 21.2.0.
 - `city2.html` (v2): the time-lapse city.
 - `web/bench.mjs`: headless Chrome benchmark of both pages (`PAGE=city2.html` for v2).
 - `run.sh`: all of it end to end. Outputs land next to it and are git-ignored.
@@ -237,7 +239,7 @@ inside of the rocky cone showed.
 
 ### Art pass (2026-11-24)
 
-What was asked (coordinator brief, then the owner on the first draft): space behind the island
+What was asked (brief, then the owner on the first draft): space behind the island
 at every hour, with stars, the galaxy band and a nebula, and day and night changing only the
 sun and the light; an island fitted to the city with the city framed in the middle; richer
 land (grass, forests, paths, a lake, a river, a waterfall with mist); layered rock with debris
@@ -285,7 +287,7 @@ What was built, all in `city2.html`:
   districts read from the wide view. This replaces the old tint by language.
 - **Light.** A warm sun as the key (4 by day), a cool hemisphere fill kept low (0.16 + 0.42 by
   day) with a warm-dark bounce from the land, and a cool rim light opposite the sun with no
-  shadow. Neutral tone mapping replaced ACES, which greyed and darkened the mids. A grade before
+  shadow. Neutral tone mapping replaced ACES, which grayed and darkened the mids. A grade before
   the tone map lifts shadows cool, warms highlights, adds a little colour and a soft vignette,
   and blurs above and below the middle of the frame as the camera moves away (a tilt shift),
   so the wide view reads as a miniature and the street stays sharp.
@@ -327,7 +329,7 @@ Flicker (mean and p95 spike pixels per frame):
 | Playing close | 60/300 | 61/458 |
 | Day cycle | 262/1,168 | 421/1,407 |
 | Street | 0/1 | 0/1 |
-| Kerb (scratch view) | 12/20 | 50/73 (0.17%) |
+| Curb (scratch view) | 12/20 | 50/73 (0.17%) |
 
 Why orbit by day rose: comparing the spike masks of the two pages, most of the new pixels are
 stars. The sky is now dark at every hour, and a star one pixel wide that moves with the camera
@@ -350,7 +352,7 @@ Bug fixed on the way: the island fit read the districts at depth 0, which is the
 a plate, so it fell back to a disc; it now uses the shallowest depth that has plates.
 
 Shots (scratch only, not committed): before and after by day, by night, wide, the island, the
-kerb, and the default load view.
+curb, and the default load view.
 
 ### Rough edges
 
@@ -369,7 +371,7 @@ kerb, and the default load view.
   unknown. Remux with ffmpeg if a player needs it.
 - At night the towers glow warm from a distance; the lit windows add up.
 - The bench's wide view (time of day 0.6) is backlit; the load view uses 0.34 for that reason.
-- The bench's street camera sits inside a building; the scratch kerb view is the useful close
+- The bench's street camera sits inside a building; the scratch curb view is the useful close
   view.
 - The orbit flicker metric counts stars moving across a dark sky; it needs a sky mask to
   measure only the city.

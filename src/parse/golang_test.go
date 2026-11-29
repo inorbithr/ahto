@@ -6,7 +6,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/0x19/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 const sample = `// Package demo is a test file.
@@ -194,6 +194,40 @@ func TestGoTables(t *testing.T) {
 	back := NodesFromRows(NodeRows("b", r.Nodes))
 	if !reflect.DeepEqual(back, r.Nodes) {
 		t.Errorf("node round trip differs")
+	}
+}
+
+// TestGoChainQualifier: a call through a chain of names keeps the chain as its
+// qualifier, local when it starts at a local name; a chain never resolves as an import,
+// and a call through any other expression has no qualifier.
+func TestGoChainQualifier(t *testing.T) {
+	src := `package p
+
+import "os"
+
+type S struct{ rt struct{ in *os.File } }
+
+func (s *S) Go() {
+	s.rt.in.Close()
+	os.Stdout.Write(nil)
+	f().Run()
+}
+
+func f() *S { return nil }
+`
+	r := Go([]byte(src), Options{Tables: true})
+	got := map[string]string{}
+	for _, c := range r.Calls {
+		q := "<nil>"
+		if c.Qualifier != nil {
+			q = *c.Qualifier
+		}
+		got[c.Callee] = q + " " + c.Resolution
+	}
+	for callee, want := range map[string]string{"Close": "s.rt.in local", "Write": "os.Stdout none", "Run": "<nil> none"} {
+		if got[callee] != want {
+			t.Errorf("call %s = %q, want %q", callee, got[callee], want)
+		}
 	}
 }
 

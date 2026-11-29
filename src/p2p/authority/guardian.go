@@ -10,8 +10,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/0x19/ahto/src/adapters"
-	"github.com/0x19/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/p2p"
 )
 
 // A guardian's refusals. ErrNetwork and ErrWindow are kinds of p2p.ErrCert.

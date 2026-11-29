@@ -1,5 +1,11 @@
-# Runs the same gates as `mise run ci` on every push to main and every pull request.
-# Actions are pinned to commits (tags read 2026-11-23).
+# Runs the gates of `mise run ci` on every push to main and every pull request, through
+# `ahto check` (src/check, ci/checks.json): a check whose inputs are the same as at its
+# last pass is skipped, so a change to the docs or the UI runs no Go check at all, and a
+# Go change reruns only the checks that read Go. Verdicts live in .cache/ahto-check.
+# The job runs in the CI image (ci/Dockerfile, built by ci-image.yml): mise, the tools and
+# Go's module, build and lint caches are in it, so a run downloads no tools and saves only
+# the cache entries the image lacks (ci/cache-delta.sh). Actions are pinned to commits
+# (tags read 2026-11-23).
 name: ci
 
 on:
@@ -9,6 +15,7 @@ on:
 
 permissions:
   contents: read
+  packages: read # pull the CI image
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -17,43 +24,83 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/${{ github.repository }}/ci:main
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      # The runner's preinstalled SDKs, which no check uses, mounted so the first step can
+      # delete them. The image is 9.43 GB unpacked (RFC 0015) and a run that rebuilds most
+      # packages writes a few GB more; from 2026-11-27 22:24Z every such run died with "No
+      # space left on device".
+      volumes:
+        - /usr/local/lib/android:/host/android
+        - /usr/share/dotnet:/host/dotnet
+        - /opt/ghc:/host/ghc
+        - /usr/local/.ghcup:/host/ghcup
     # A cold run compiles DuckDB's cgo packages for vet, lint and test at once.
     timeout-minutes: 30
     steps:
+      # Frees the runner's disk in the background, so the checks start at once. /__t is the
+      # runner's tool cache, mounted by the runner; the job takes its tools from the image.
+      - name: free disk
+        run: |
+          df -h /__w | tail -1
+          nohup sh -c 'rm -rf /host/android/* /host/dotnet/* /host/ghc/* /host/ghcup/* /__t/*' >/dev/null 2>&1 &
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # gitleaks reads the history
+          fetch-depth: 0 # gitleaks and `ahto check mtime` read the history
           persist-credentials: false
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
-      # Modules, Go's build cache and golangci-lint's cache, so a warm run does not
-      # compile DuckDB again. Restored here and saved below even when a gate fails: a
-      # plain actions/cache saves only after a green job, so a red main never warmed it
-      # and golangci-lint kept timing out loading packages (runs of 2026-11-25).
-      # A cache key is written once and never replaced, so the key ends in the commit:
-      # each run saves what it built, and the next restores the newest entry by prefix.
-      # With a key of go.sum and mise.toml alone the save was skipped on every exact hit,
-      # and the cache stayed as first written on 2026-11-25 (fixed 2026-11-26). Only a
-      # rerun of the same commit hits exactly, and then there is nothing new to save.
+      # The verdicts: one small file per passed check key. Saved by commit like the cache
+      # delta below, so the next run restores the newest by prefix.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/ahto-check
+          key: ahto-check-${{ github.sha }}
+          restore-keys: ahto-check-
+      # entrypoint/check is `ahto check` alone: the standard library and package check, so it
+      # builds in seconds with no cgo. `check mtime` sets each tracked file to its last
+      # commit's time, so Go's test cache, which keys the files a test opens by size and
+      # mtime, hits across runs. `check plan` says which checks will run and which caches
+      # they need.
+      - id: plan
+        run: |
+          CGO_ENABLED=0 mise exec -- go build -o .cache/bin/ahto-check ./entrypoint/check
+          .cache/bin/ahto-check mtime
+          .cache/bin/ahto-check plan
+      # The build and lint cache entries earlier runs made that the image lacks, restored
+      # only when a check that will run needs Go. Saved below even when a gate fails, so a
+      # red main still warms it. A key is written once, so it ends in the commit; the next
+      # run restores the newest entry by prefix. The delta script is the image's own.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.plan.outputs.need_go == 'true'
         id: cache
         with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-            ~/.cache/golangci-lint
-          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'mise.toml') }}-${{ github.sha }}
+          path: /opt/ci/stage
+          key: go-delta-${{ hashFiles('go.sum', 'mise.toml') }}-${{ github.sha }}
           restore-keys: |
-            go-${{ runner.os }}-${{ hashFiles('go.sum', 'mise.toml') }}-
-            go-${{ runner.os }}-
-      # Compile every package once, both builds, before vet, lint and test start at the
-      # same time and each compile DuckDB's cgo code on their own.
-      - run: mise exec -- go build ./... && mise exec -- go build -tags duckdb_arrow ./...
-      - run: mise run ci
+            go-delta-${{ hashFiles('go.sum', 'mise.toml') }}-
+            go-delta-
+      - if: steps.plan.outputs.need_go == 'true'
+        run: |
+          /opt/ci/cache-delta.sh restore /opt/ci/stage/go "$GOCACHE"
+          /opt/ci/cache-delta.sh restore /opt/ci/stage/lint "$GOLANGCI_LINT_CACHE"
+      # The gate and the release build of `mise run ci` (the build is the check "build").
+      - run: .cache/bin/ahto-check run
+      - if: always() && steps.plan.outputs.need_go == 'true' && steps.cache.outputs.cache-hit != 'true'
+        run: |
+          /opt/ci/cache-delta.sh save /opt/ci/stage/go "$GOCACHE" /opt/ci/gocache.list
+          /opt/ci/cache-delta.sh save /opt/ci/stage/lint "$GOLANGCI_LINT_CACHE" /opt/ci/lintcache.list
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: always() && steps.cache.outputs.cache-hit != 'true'
+        if: always() && steps.plan.outputs.need_go == 'true' && steps.cache.outputs.cache-hit != 'true'
         with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-            ~/.cache/golangci-lint
-          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'mise.toml') }}-${{ github.sha }}
+          path: /opt/ci/stage
+          key: go-delta-${{ hashFiles('go.sum', 'mise.toml') }}-${{ github.sha }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always()
+        with:
+          path: .cache/ahto-check
+          key: ahto-check-${{ github.sha }}
+      # What the run left free, to see how close the job comes to the disk's end.
+      - if: always()
+        run: df -h /__w | tail -1

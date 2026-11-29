@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/graphql-go/graphql"
+	"io/fs"
 	"maps"
 	"net"
 	"os"
@@ -27,11 +28,11 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/descriptorpb"
 
-	"github.com/0x19/ahto/src/base"
-	"github.com/0x19/ahto/src/pb"
-	basev1 "github.com/0x19/ahto/src/pb/ahto/base/v1"
-	identityv1 "github.com/0x19/ahto/src/pb/ahto/identity/v1"
-	"github.com/0x19/ahto/src/protocol/transcode"
+	"github.com/inorbithr/ahto/src/base"
+	"github.com/inorbithr/ahto/src/pb"
+	basev1 "github.com/inorbithr/ahto/src/pb/ahto/base/v1"
+	identityv1 "github.com/inorbithr/ahto/src/pb/ahto/identity/v1"
+	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
 const (
@@ -55,6 +56,8 @@ type Options struct {
 	Surfaces []Surface
 	// Public is the program's public mode, which GetInfo reports.
 	Public bool
+	// Parsed are the languages the program parses, which GetInfo reports.
+	Parsed []*basev1.ParsedLanguage
 	// Binary are the rpcs that also answer in a binary format on the WebSocket surface,
 	// for a call frame that asks for it (binary.go).
 	Binary []Binary
@@ -64,6 +67,9 @@ type Options struct {
 	// Authority is the network authority the base service's WatchStatus reports
 	// (identity.Service.AuthorityStatus). Nil leaves it out.
 	Authority func() *identityv1.GetAuthorityStatusResponse
+	// UI is the built web app, answered at "/" with the gateway also below /api (ui.go).
+	// Nil serves the gateway alone.
+	UI fs.FS
 }
 
 // Local is one gRPC service that runs in this process, with no port.
@@ -93,8 +99,10 @@ type Gateway struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 
-	mu      sync.Mutex // guards the mutable fields of the backends and lastTry
+	mu      sync.Mutex // guards the mutable fields of the backends, lastTry and mcp
 	lastTry time.Time
+	mcp     *mcp.Server // the one MCP server; set by the first load, read through the table
+	brief   *mcp.Server // the same tools, listed briefly (briefTool)
 	table   atomic.Pointer[table]
 }
 
@@ -118,7 +126,8 @@ type table struct {
 	tools    []*mcp.Tool               // the listed tools, by name
 	backends []backendStatus
 	failed   bool
-	mcp      *mcp.Server
+	mcp      *mcp.Server               // the gateway's, the same in every table
+	brief    *mcp.Server               // the gateway's brief one, the same in every table
 	methods  map[string]*transcode.Rpc // by gRPC method path, "/pkg.Service/Method"
 	graphql  *graphql.Schema           // nil when the surface is off or the schema did not build
 }
@@ -158,7 +167,7 @@ func New(ctx context.Context, settings Settings, opts Options) (*Gateway, error)
 			Version: opts.Version, Environment: opts.Environment, Backends: g.Backends,
 			Started: time.Now(), Listen: settings.Listen, AllowRemote: settings.AllowRemote,
 			TLS: settings.TLS.CertFile != "", Surfaces: g.surfaceList, Public: opts.Public,
-			Denied: g.Denied, Authority: opts.Authority,
+			Denied: g.Denied, Authority: opts.Authority, Parsed: opts.Parsed,
 		},
 		Files: files,
 	}}, opts.Local...)

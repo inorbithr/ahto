@@ -7,13 +7,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rs/zerolog"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/dynamicpb"
 
-	"github.com/0x19/ahto/src/protocol/transcode"
+	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 
 // Stream is one forwarded call. A unary call is a stream of one message.
@@ -132,17 +133,23 @@ func (s *Stream) session() {
 	}
 }
 
+// callEvent is the level of a call's log line: a warning for a call that failed, info for
+// one that answered or that its caller or a stopping gateway canceled. A closed tab ends
+// a watch that way, and Ctrl-C ends every open one.
+func callEvent(l zerolog.Logger, code codes.Code) *zerolog.Event {
+	if code == codes.OK || code == codes.Canceled {
+		return l.Info()
+	}
+	return l.Warn()
+}
+
 // Close ends the call and writes its log line: what was called and how it went, never
 // the arguments or the answers.
 func (s *Stream) Close() {
 	s.once.Do(func() {
 		s.cancel()
 		code := status.Code(s.err)
-		ev := s.gateway.opts.Logger.Info()
-		if code != codes.OK {
-			ev = s.gateway.opts.Logger.Warn()
-		}
-		ev.Str("surface", s.surface).
+		callEvent(s.gateway.opts.Logger, code).Str("surface", s.surface).
 			Str("backend", s.rpc.Backend).
 			Str("rpc", s.rpc.FullMethod()).
 			Str("tool", s.rpc.Tool).

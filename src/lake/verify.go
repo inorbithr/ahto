@@ -72,6 +72,9 @@ func ParseSeenKey(key string) (SeenKind, int, bool) {
 		return 0, 0, false
 	}
 	hashLen := map[string]int{"sha1": 20, "sha256": 32}[format]
+	if strings.HasPrefix(name, DerivedPrefix) && hashLen > 0 {
+		return SeenFunction, hashLen, true
+	}
 	for _, k := range SeenKinds {
 		if k.Name == name && hashLen > 0 {
 			return k.Kind, hashLen, true

@@ -12,10 +12,11 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/0x19/ahto/src/git"
-	"github.com/0x19/ahto/src/internal/paging"
-	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
-	"github.com/0x19/ahto/src/query"
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/internal/paging"
+	"github.com/inorbithr/ahto/src/lake"
+	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // Pages of ListHistory and FindFiles: the default and the largest.
@@ -53,9 +54,13 @@ func (s *Server) GetTree(ctx context.Context, req *sourcev1.GetTreeRequest) (*so
 		if err != nil {
 			return nil, err
 		}
+		lg, err := r.Logins(ctx)
+		if err != nil {
+			return nil, err
+		}
 		out := &sourcev1.GetTreeResponse{Commit: string(commit), Path: o.Path, Tree: o.OID, Entries: make([]*sourcev1.TreeEntry, 0, len(entries))}
 		for _, e := range entries {
-			out.Entries = append(out.Entries, treeEntry(e, s.public.Load()))
+			out.Entries = append(out.Entries, treeEntry(e, s.public.Load(), lg))
 		}
 		return out, nil
 	})
@@ -69,7 +74,10 @@ func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*so
 		return nil, status.Errorf(codes.InvalidArgument, "lines %d to %d are not a range; they count from 1 and 0 means the first or the last", start, end)
 	}
 	out, err := s.file(ctx, req)
-	if err != nil || !req.GetContent() || out.GetRawUrl() == "" {
+	// A range of lines asks for the text even without content: answering the entry alone
+	// gave an agent nothing and no reason (an MCP retest, 2026-11-27).
+	want := req.GetContent() || start > 0 || end > 0
+	if err != nil || !want || out.GetRawUrl() == "" {
 		return out, err
 	}
 	data, err := s.blob(ctx, req.GetRepo(), git.OID(out.GetEntry().GetOid()))
@@ -77,7 +85,8 @@ func (s *Server) GetFile(ctx context.Context, req *sourcev1.GetFileRequest) (*so
 		return nil, err
 	}
 	out = proto.CloneOf(out) // the cached answer is shared
-	out.Text, out.Binary, out.TotalLines, out.Truncated = fileText(data, start, end)
+	out.Text, out.Binary, out.TotalLines, out.NextStartLine = fileText(data, start, end)
+	out.Truncated = out.GetNextStartLine() > 0
 	if start > int(out.GetTotalLines()) && !out.GetBinary() {
 		return nil, status.Errorf(codes.InvalidArgument, "start_line %d is past the last line, %d", start, out.GetTotalLines())
 	}
@@ -94,8 +103,12 @@ func (s *Server) file(ctx context.Context, req *sourcev1.GetFileRequest) (*sourc
 		if err != nil {
 			return nil, err
 		}
+		lg, err := r.Logins(ctx)
+		if err != nil {
+			return nil, err
+		}
 		hide := s.public.Load()
-		out := &sourcev1.GetFileResponse{Commit: string(commit), Entry: treeEntry(f.Entry, hide)}
+		out := &sourcev1.GetFileResponse{Commit: string(commit), Entry: treeEntry(f.Entry, hide, lg)}
 		out.Owners = owners(f.Owners, hide)
 		for _, c := range f.CoChanges {
 			out.CoChanges = append(out.CoChanges, &sourcev1.CoChange{Path: c.Path, Commits: c.Commits})
@@ -146,9 +159,13 @@ func (s *Server) ListHistory(ctx context.Context, req *sourcev1.ListHistoryReque
 		if next != "" {
 			next = paging.Encode(paging.KindCommit, next)
 		}
+		lg, err := r.Logins(ctx)
+		if err != nil {
+			return nil, err
+		}
 		out := &sourcev1.ListHistoryResponse{NextPageToken: next, Commits: make([]*sourcev1.CommitSummary, 0, len(commits))}
 		for i := range commits {
-			out.Commits = append(out.Commits, commitSummary(&commits[i], s.public.Load()))
+			out.Commits = append(out.Commits, commitSummary(&commits[i], s.public.Load(), lg))
 		}
 		return out, nil
 	})
@@ -168,12 +185,42 @@ func (s *Server) GetCommit(ctx context.Context, req *sourcev1.GetCommitRequest) 
 		hide := s.public.Load()
 		out := &sourcev1.GetCommitResponse{Commit: c.Commit, Tree: c.Tree, Parents: c.Parents,
 			Author: signature(c.Author, hide), Committer: signature(c.Committer, hide), Message: hidden(deref(c.Message), hide)}
+		stats := s.numStat(ctx, st, r, commit, c.Parents)
 		for _, ch := range c.Changes {
-			out.Changes = append(out.Changes, &sourcev1.FileChange{Status: ch.Status, Path: deref(ch.Path),
-				OldMode: deref(ch.OldMode), NewMode: deref(ch.NewMode), OldOid: deref(ch.OldOID), NewOid: deref(ch.NewOID)})
+			fc := &sourcev1.FileChange{Status: ch.Status, Path: deref(ch.Path),
+				OldMode: deref(ch.OldMode), NewMode: deref(ch.NewMode), OldOid: deref(ch.OldOID), NewOid: deref(ch.NewOID)}
+			if n, ok := stats[fc.Path]; ok {
+				fc.Binary = n.Binary
+				if !n.Binary {
+					fc.Additions, fc.Deletions = proto.Int32(lake.Int32(n.Added)), proto.Int32(lake.Int32(n.Deleted))
+				}
+			}
+			out.Changes = append(out.Changes, fc)
 		}
 		return out, nil
 	})
+}
+
+// numStat counts the lines of each change of commit against its first parent with git on
+// the repository's mirror. Counts are extras: a missing mirror or a git failure is logged
+// and gives none, and the commit is still answered.
+func (s *Server) numStat(ctx context.Context, st *state, r *query.Repo, commit git.OID, parents []string) map[string]git.Stat {
+	dir, err := st.lake.MirrorDir(r.Row.RepoID)
+	if err != nil {
+		return nil
+	}
+	var parent git.OID
+	if len(parents) > 0 {
+		parent = git.OID(parents[0])
+	}
+	stats, err := s.runner.NumStat(ctx, dir, commit, parent)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.logger.Warn().Err(err).Str("repo", r.Row.RepoID).Msg("source: git numstat failed")
+		}
+		return nil
+	}
+	return stats
 }
 
 // FindFiles finds the files of a commit whose path holds a text.
@@ -216,7 +263,8 @@ func (s *Server) GetActivity(ctx context.Context, req *sourcev1.GetActivityReque
 		}
 		out := &sourcev1.GetActivityResponse{Buckets: make([]*sourcev1.ActivityBucket, 0, len(buckets))}
 		for _, b := range buckets {
-			out.Buckets = append(out.Buckets, &sourcev1.ActivityBucket{Start: timestamppb.New(time.Unix(b.Start, 0)), Commits: b.Commits, Authors: b.Authors})
+			out.Buckets = append(out.Buckets, &sourcev1.ActivityBucket{Start: timestamppb.New(time.Unix(b.Start, 0)), Commits: b.Commits, Authors: b.Authors,
+				Commit: b.Commit, AuthorTime: timestamppb.New(time.Unix(b.AuthorTime, 0)), FirstCommit: b.FirstCommit})
 		}
 		return out, nil
 	})
@@ -300,13 +348,13 @@ func cached[T proto.Message](ctx context.Context, s *Server, method, repo string
 	return out, nil
 }
 
-func treeEntry(e query.Entry, hide bool) *sourcev1.TreeEntry {
+func treeEntry(e query.Entry, hide bool, lg query.Logins) *sourcev1.TreeEntry {
 	out := &sourcev1.TreeEntry{Name: e.Name, Path: e.Path, Kind: e.Kind, Mode: e.Mode, Oid: e.OID,
 		Size: e.Size, Lines: e.Lines, Binary: e.Binary, Language: deref(e.Language),
 		Vendored: e.Vendored, Generated: e.Generated, Test: e.Test, Documentation: e.Documentation,
 		SymlinkTarget: deref(e.SymlinkTarget), Commits: e.Commits, Authors: e.Authors, Role: e.Role()}
 	if e.Last != nil {
-		out.LastChange = commitSummary(e.Last, hide)
+		out.LastChange = commitSummary(e.Last, hide, lg)
 	}
 	return out
 }
@@ -316,10 +364,14 @@ func treeEntry(e query.Entry, hide bool) *sourcev1.TreeEntry {
 // each address replaced by query.HiddenEmail (study 0007, 2026-11-24): some authors put
 // their address in the name field, and git keeps it (2026-11-25).
 
-func commitSummary(c *query.CommitSummary, hide bool) *sourcev1.CommitSummary {
-	out := &sourcev1.CommitSummary{Commit: c.Commit, Author: hidden(deref(c.Author), hide), Subject: hidden(deref(c.Subject), hide), Profile: profileOf(deref(c.Author), deref(c.AuthorEmail))}
+func commitSummary(c *query.CommitSummary, hide bool, lg query.Logins) *sourcev1.CommitSummary {
+	out := &sourcev1.CommitSummary{Commit: c.Commit, Author: hidden(deref(c.Author), hide), Subject: hidden(deref(c.Subject), hide),
+		Profile: profileOf(deref(c.Author), deref(c.AuthorEmail), lg.Of(deref(c.AuthorEmail)))}
 	if c.AuthorTS != nil {
 		out.AuthorTime = timestamppb.New(time.Unix(*c.AuthorTS, 0))
+	}
+	if c.CommitTS != nil {
+		out.CommitTime = timestamppb.New(time.Unix(*c.CommitTS, 0))
 	}
 	return out
 }

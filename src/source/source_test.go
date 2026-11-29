@@ -30,12 +30,12 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/0x19/ahto/src/crawl"
-	"github.com/0x19/ahto/src/git/gittest"
-	"github.com/0x19/ahto/src/lake"
-	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
-	"github.com/0x19/ahto/src/protocol"
-	"github.com/0x19/ahto/src/query"
+	"github.com/inorbithr/ahto/src/crawl"
+	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/lake"
+	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // fixturePaths are the 20 paths the fixture commits to, in a few directories, with a
@@ -350,9 +350,15 @@ func treeHistoryMatchGit(t *testing.T, f *fixtureServer) {
 	if _, err := f.srv.GetTree(ctx, &sourcev1.GetTreeRequest{Commit: "0000000"}); status.Code(err) != codes.NotFound {
 		t.Errorf("GetTree with a prefix of no commit: %v, want NotFound", err)
 	}
-	for _, bad := range []string{"main", head[:3], "", "xyz1234"} {
-		if _, err := f.srv.GetTree(ctx, &sourcev1.GetTreeRequest{Commit: bad}); status.Code(err) != codes.InvalidArgument {
-			t.Errorf("GetTree with commit %q: %v, want InvalidArgument", bad, err)
+	// a branch, HEAD or no commit is the commit it names now, as Resolve takes a rev
+	for _, rev := range []string{"main", "HEAD", ""} {
+		if tr, err := f.srv.GetTree(ctx, &sourcev1.GetTreeRequest{Commit: rev}); err != nil || tr.GetCommit() != head {
+			t.Errorf("GetTree with commit %q: %v %v, want %s", rev, tr.GetCommit(), err, head)
+		}
+	}
+	for _, bad := range []string{head[:3], "xyz1234"} {
+		if _, err := f.srv.GetTree(ctx, &sourcev1.GetTreeRequest{Commit: bad}); status.Code(err) != codes.NotFound {
+			t.Errorf("GetTree with commit %q: %v, want NotFound", bad, err)
 		}
 	}
 	// with content set GetFile carries the text, whole or a range of lines
@@ -363,6 +369,10 @@ func treeHistoryMatchGit(t *testing.T, f *fixtureServer) {
 	}
 	if bare, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Commit: head, Path: "README.md"}); err != nil || bare.GetText() != "" || bare.GetRawUrl() == "" {
 		t.Errorf("GetFile without content: %v %v, want no text and a raw_url", bare, err)
+	}
+	// a range of lines without content still carries the text
+	if lines, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Commit: head, Path: "README.md", StartLine: 1, EndLine: 1}); err != nil || lines.GetText() == "" {
+		t.Errorf("GetFile lines 1 to 1 without content: %v %v, want the text", lines, err)
 	}
 	for _, r := range [][2]int32{{2, 0}, {-1, 0}, {3, 2}} {
 		if _, err := f.srv.GetFile(ctx, &sourcev1.GetFileRequest{Commit: head, Path: "README.md", Content: true, StartLine: r[0], EndLine: r[1]}); status.Code(err) != codes.InvalidArgument {
@@ -429,6 +439,13 @@ func treeHistoryMatchGit(t *testing.T, f *fixtureServer) {
 	c, err := f.srv.GetCommit(ctx, &sourcev1.GetCommitRequest{Commit: head})
 	if err != nil || c.GetTree() != gittest.Git(t, f.w, "rev-parse", "main^{tree}") || len(c.GetChanges()) != 1 {
 		t.Errorf("GetCommit: %v %v", c, err)
+	}
+	// Line counts are git's numstat of the commit against its first parent.
+	if ch := c.GetChanges(); len(ch) == 1 {
+		want := strings.TrimRight(gittest.Git(t, f.w, "diff-tree", "-r", "--no-commit-id", "-z", "--numstat", "main^", "main"), "\x00")
+		if got := fmt.Sprintf("%d\t%d\t%s", ch[0].GetAdditions(), ch[0].GetDeletions(), ch[0].GetPath()); ch[0].Additions == nil || got != want || ch[0].GetBinary() {
+			t.Errorf("GetCommit numstat %q, want %q", got, want)
+		}
 	}
 	merge := gittest.Git(t, f.w, "rev-parse", ":/merge side")
 	if c, err := f.srv.GetCommit(ctx, &sourcev1.GetCommitRequest{Commit: merge}); err != nil || len(c.GetParents()) != 2 {
@@ -529,8 +546,11 @@ func TestRawAndCacheHeaders(t *testing.T) {
 	if resp := f.rest(t, "/v1/source/resolve", url.Values{"rev": {"main"}}, &res); resp.Header.Get("Cache-Control") == immutable || resp.Header.Get("ETag") != "" {
 		t.Errorf("Resolve is cached: %v", resp.Header)
 	}
-	if resp, _ := f.get(t, "/v1/source/tree?commit=main"); resp.StatusCode != http.StatusBadRequest || resp.Header.Get("Cache-Control") == immutable {
-		t.Errorf("GetTree of a branch: %d %v", resp.StatusCode, resp.Header)
+	// A branch or a short id moves with the next crawl: answered, never cached.
+	for _, rev := range []string{"main", head[:7]} {
+		if resp, _ := f.get(t, "/v1/source/tree?commit="+rev); resp.StatusCode != http.StatusOK || resp.Header.Get("Cache-Control") == immutable || resp.Header.Get("ETag") != "" {
+			t.Errorf("GetTree of %s: %d %v", rev, resp.StatusCode, resp.Header)
+		}
 	}
 }
 

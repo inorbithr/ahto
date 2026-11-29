@@ -6,8 +6,13 @@
 // without the Decisions parts (mentions, redactions). The text may come from a repository, so nothing in it
 // may run or load anything:
 //
-// - raw HTML is shown as text and an HTML comment is dropped, never parsed;
-// - an image is its description and is never fetched;
+// - raw HTML is kept only as GitHub's safe subset (markdown-render.ts `Raw`): layout and text tags (div, p
+//   align=center, details/summary, sup, kbd, tables …) with a few checked attributes; script, style, iframe,
+//   forms, svg and the like are dropped with what they hold; event handlers, style and class never pass; an id
+//   is prefixed `user-content-`; any other tag (`Vec<T>`) is text; an HTML comment is dropped;
+// - an image, in Markdown or `<img>`, renders as its description; one that is a file of the repository (`at`)
+//   is then drawn from the gateway's own /raw (the lake, never a third party); an outside http(s) one is drawn
+//   only when its "Show image from <host>" is pressed, with no referrer; a badge reads as its link;
 // - a link survives for http(s) (`//host` is read as https) or an anchor in the page (#id); a relative link
 //   (`hello/`, `../go.mod`) opens that file or folder in the code browser when the file says where it sits
 //   (`at`), and is its text otherwise; any other scheme is its text;
@@ -17,9 +22,10 @@
 
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { cn } from "@inorbithr/ui/frame/cn";
-import { fenceLangs, languageReady, loadLanguage } from "./code-highlight.ts";
+import { languageReady, loadLanguage } from "./code-highlight.ts";
 import { renderMarkdown } from "./markdown-render.ts";
-import { repoLinkOf } from "./code-route.ts";
+import { repoLinkOf, repoPathOf } from "./code-route.ts";
+import { commitOf, getFile, rawHref } from "./source.ts";
 
 export { renderMarkdown, type Rendered, type TocEntry } from "./markdown-render.ts";
 import "./markdown.css";
@@ -62,9 +68,63 @@ function FrontMatter({ rows }: { rows: [string, string][] }) {
   );
 }
 
-/** Copy buttons on code, and #anchors that scroll inside the article (ahto's routes live in the hash). */
+/** The outside images a "Show image" was pressed for, for the page's life: drawn again on a redraw. */
+const shown = new Set<string>();
+
+/** `el`, an image placeholder (markdown-render.ts `imageHtml`), replaced by the image at `src`. If it fails to
+ *  load, the placeholder comes back. */
+function draw(el: HTMLElement, src: string, outside: boolean) {
+  const img = document.createElement("img");
+  img.className = "md-img";
+  img.alt = el.dataset.alt ?? "";
+  img.loading = "lazy";
+  img.decoding = "async";
+  if (outside) img.referrerPolicy = "no-referrer";
+  if (el.dataset.w) img.width = Number(el.dataset.w);
+  if (el.dataset.h) img.height = Number(el.dataset.h);
+  img.onerror = () => img.replaceWith(el);
+  img.src = src;
+  el.replaceWith(img);
+}
+
+/** Draws the images a render left as placeholders in `box`: each file of `repo` from /raw at `ref`, and each
+ *  outside one already shown on this page. Runs again whenever the HTML is set anew. */
+function useImages(box: { current: HTMLElement | null }, html: string, repo?: string, ref?: string) {
+  useEffect(() => {
+    const root = box.current;
+    if (!root) return;
+    let live = true;
+    for (const el of root.querySelectorAll<HTMLElement>("[data-repo-image]")) {
+      if (!repo || !ref) break;
+      const path = el.dataset.repoImage!;
+      void commitOf(repo, ref)
+        .then((c) => getFile(repo, c, path))
+        .then((f) => live && f.rawUrl && el.isConnected && draw(el, rawHref(f.rawUrl), false))
+        .catch(() => undefined);
+    }
+    for (const el of root.querySelectorAll<HTMLElement>("[data-outside-image]")) if (shown.has(el.dataset.outsideImage!)) draw(el, el.dataset.outsideImage!, true);
+    return () => {
+      live = false;
+    };
+  }, [box, html, repo, ref]);
+}
+
+/** Copy buttons on code, "Show image" on an outside image, and #anchors that scroll inside the article (ahto's
+ *  routes live in the hash). */
 function onArticleClick(e: MouseEvent<HTMLElement>) {
   const t = e.target as HTMLElement;
+  const show = t.closest<HTMLButtonElement>("button[data-show-image]");
+  if (show) {
+    // The button may sit in a link (`<a><img></a>`): it shows the image and does not follow the link.
+    e.preventDefault();
+    e.stopPropagation();
+    const el = show.closest<HTMLElement>("[data-outside-image]");
+    if (el) {
+      shown.add(el.dataset.outsideImage!);
+      draw(el, el.dataset.outsideImage!, true);
+    }
+    return;
+  }
   const copy = t.closest<HTMLButtonElement>("button[data-copy]");
   if (copy) {
     const code = copy.closest(".md-code")?.querySelector("pre")?.textContent ?? "";
@@ -78,7 +138,9 @@ function onArticleClick(e: MouseEvent<HTMLElement>) {
   if (a) {
     e.preventDefault();
     const id = decodeURIComponent(a.getAttribute("href")!.slice(1));
-    e.currentTarget.querySelector(`[id="${CSS.escape(id)}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    // An id written in the file's own HTML is prefixed (markdown-render.ts `Raw`), as on GitHub.
+    const box = e.currentTarget;
+    (box.querySelector(`[id="${CSS.escape(id)}"]`) ?? box.querySelector(`[id="user-content-${CSS.escape(id)}"]`))?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 }
 
@@ -91,20 +153,28 @@ export type MarkdownAt = { repo: string; ref: string; path: string };
  * line break, for text written on GitHub (a security advisory).
  */
 export function Markdown({ text, front = "facts", className, at, line, breaks }: { text: string; front?: "facts" | "hide"; className?: string; at?: MarkdownAt; line?: number; breaks?: boolean }) {
-  // Fences draw plain first; each language that loads redraws the file coloured.
-  const langs = useMemo(() => fenceLangs(text), [text]);
+  // Code draws plain first; each language its blocks use (a fence, an indented block, a `<pre>`) loads and
+  // redraws the file coloured. `loaded` is a dependency only to redraw once one is in.
   const [loaded, setLoaded] = useState(0);
+  const { repo, ref, path } = at ?? {};
+  const r = useMemo(
+    () =>
+      renderMarkdown(text, repo && ref ? repoLinkOf(repo, ref, path ?? "") : undefined, {
+        breaks,
+        images: repo && ref ? (src) => repoPathOf(path ?? "", src)?.path || null : undefined,
+      }),
+    [text, loaded, repo, ref, path, breaks],
+  );
+  const want = r.langs.filter((l) => !languageReady(l)).join(",");
   useEffect(() => {
     let live = true;
-    for (const l of langs.filter((l) => !languageReady(l))) void loadLanguage(l).then(() => live && setLoaded((n) => n + 1));
+    for (const l of want ? (want.split(",") as typeof r.langs) : []) void loadLanguage(l).then(() => live && setLoaded((n) => n + 1));
     return () => {
       live = false;
     };
-  }, [langs]);
-  // `loaded` is a dependency only to redraw once a fence language is in.
-  const { repo, ref, path } = at ?? {};
-  const r = useMemo(() => renderMarkdown(text, repo && ref ? repoLinkOf(repo, ref, path ?? "") : undefined, { breaks }), [text, loaded, repo, ref, path, breaks]);
+  }, [want]);
   const box = useRef<HTMLDivElement>(null);
+  useImages(box, r.html, repo, ref);
   const target = line ? r.toc.filter((t) => t.line <= line).pop()?.id : undefined;
   useEffect(() => {
     if (target) box.current?.querySelector(`[id="${CSS.escape(target)}"]`)?.scrollIntoView({ block: "start" });

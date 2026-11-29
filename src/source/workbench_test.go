@@ -20,10 +20,10 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"github.com/0x19/ahto/src/adapters/duckdb"
-	"github.com/0x19/ahto/src/filerole"
-	"github.com/0x19/ahto/src/git/gittest"
-	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/filerole"
+	"github.com/inorbithr/ahto/src/git/gittest"
+	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
 )
 
 // gitAuthor is an author as `git log --no-merges --full-history` counts them for a path.
@@ -225,8 +225,16 @@ func TestWorkbenchMatchGit(t *testing.T) {
 					for _, a := range want {
 						wantRows = append(wantRows, fmt.Sprintf("%s|%s|%d|%d|%d", a.name, a.email, a.n, a.first, a.last))
 					}
-					if !slices.Equal(rows, wantRows) || resp.Header.Get("Cache-Control") != immutable {
-						t.Errorf("ListAuthors %s %q:\n%q\nwant\n%q", c[:7], p, rows, wantRows)
+					if !slices.Equal(rows, wantRows) || got.GetTotal() != int64(len(want)) || resp.Header.Get("Cache-Control") != immutable {
+						t.Errorf("ListAuthors %s %q: total %d\n%q\nwant\n%q", c[:7], p, got.GetTotal(), rows, wantRows)
+					}
+					// limit answers the first authors and the same total.
+					if len(want) > 1 {
+						var top sourcev1.ListAuthorsResponse
+						f.rest(t, "/v1/source/authors", url.Values{"commit": {c}, "path": {p}, "limit": {"1"}}, &top)
+						if len(top.GetAuthors()) != 1 || top.GetTotal() != int64(len(want)) || top.GetAuthors()[0].GetEmail() != got.GetAuthors()[0].GetEmail() {
+							t.Errorf("ListAuthors %s %q limit 1: %v", c[:7], p, &top)
+						}
 					}
 					// The side branch's commits are not on the first-parent chain; its
 					// author counts all the same.
@@ -446,13 +454,22 @@ func TestWorkbenchMatchGit(t *testing.T) {
 				t.Errorf("POST to the stats route: %d %s", resp.StatusCode, body)
 			}
 
+			// A branch is answered as its head is, never cached.
+			branch := []string{"/v1/source/files/stats?commit=main"}
+			if duckdb.ArrowBuilt {
+				branch = append(branch, "/arrow/v1/"+repo+"/stats?commit=main")
+			}
+			for _, route := range branch {
+				if resp, body := f.get(t, route); resp.StatusCode != http.StatusOK || resp.Header.Get("Cache-Control") == immutable || resp.Header.Get("ETag") != "" {
+					t.Errorf("GET %s: %d %v %.80s", route, resp.StatusCode, resp.Header, body)
+				}
+			}
 			for _, route := range []string{
-				"/v1/source/files/stats?commit=main",
 				"/v1/source/files/stats?limit=1001&commit=" + chain[0],
 				"/v1/source/files/stats?path=../x&commit=" + chain[0],
 				"/v1/source/authors?commit=" + strings.Repeat("0", 40),
+				"/v1/source/authors?limit=-1&commit=" + chain[0],
 				"/v1/source/upkeep?path=../x&commit=" + chain[0],
-				"/arrow/v1/" + repo + "/stats?commit=main",
 				"/arrow/v1/nope/query?sql=SELECT+1",
 				"/arrow/v1/" + repo + "/query?sql=SELECT+1&timeout=forever",
 				"/arrow/v1/" + repo + "/query?sql=SELECT+1&limit=x",
@@ -500,8 +517,64 @@ func TestListAuthorsBlankIdent(t *testing.T) {
 	for _, a := range got.GetAuthors() {
 		rows = append(rows, fmt.Sprintf("%s|%s|%d", a.GetName(), a.GetEmail(), a.GetCommits()))
 	}
-	// The last commit has neither a name nor an email: it stays one nameless author.
-	if want := []string{"Ann|ann@example.com|3", "Bo||1", "Cy||1", "||1"}; !slices.Equal(rows, want) {
+	// The last commit has neither a name nor an email: it is named for its committer.
+	if want := []string{"Ann|ann@example.com|3", "Bo||1", "Cy||1", "committed by c||1"}; !slices.Equal(rows, want) {
+		t.Errorf("ListAuthors:\n%q\nwant\n%q", rows, want)
+	}
+}
+
+// TestListAuthorsMailmapAndFallbacks proves ListAuthors folds the identities the .mailmap
+// at HEAD names into one person, as git shortlog does, and that an author with no name
+// gets one from the commit: the first Signed-off-by trailer, then the local part of a
+// role address (php-src's changelog@, which is then a bot), then the committer.
+func TestListAuthorsMailmapAndFallbacks(t *testing.T) {
+	w := gittest.Init(t)
+	const ts = "1767323045 +0000" // gittest's GIT_AUTHOR_DATE
+	n := 0
+	write := func() {
+		n++
+		if err := os.WriteFile(filepath.Join(w, "a.txt"), fmt.Appendf(nil, "change %d\n", n), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gittest.Git(t, w, "add", "a.txt")
+	}
+	write()
+	gittest.Git(t, w, "commit", "-q", "-m", "ann", "--author", "Ann <ann@example.com>")
+	write()
+	gittest.Git(t, w, "commit", "-q", "-m", "old ann", "--author", "A. Old <ann.old@example.com>")
+	if err := os.WriteFile(filepath.Join(w, ".mailmap"), []byte("Ann <ann@example.com> <ann.old@example.com>\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, w, "add", ".mailmap")
+	for _, c := range []struct{ author, committer, message string }{
+		{" <dee@example.com>", "c <c@example.com>", "fix\n\nSigned-off-by: Dee Proper <dee@example.com>\n"},
+		{" <changelog@example.org>", " <>", "news\n"},
+		{" <>", "Cy <cy@example.com>", "raw\n"},
+	} {
+		write()
+		raw := fmt.Sprintf("tree %s\nparent %s\nauthor %s %s\ncommitter %s %s\n\n%s",
+			gittest.Git(t, w, "write-tree"), gittest.Git(t, w, "rev-parse", "HEAD"), c.author, ts, c.committer, ts, c.message)
+		p := filepath.Join(t.TempDir(), "commit")
+		if err := os.WriteFile(p, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gittest.Git(t, w, "update-ref", "HEAD", gittest.Git(t, w, "hash-object", "-t", "commit", "-w", "--literally", p))
+	}
+	gittest.Git(t, w, "tag", "v1") // the crawl fetches the tags too
+	f := serveLake(t, w, false)
+	var got sourcev1.ListAuthorsResponse
+	f.rest(t, "/v1/source/authors", url.Values{"commit": {gittest.Git(t, w, "rev-parse", "HEAD")}}, &got)
+	var rows []string
+	for _, a := range got.GetAuthors() {
+		rows = append(rows, fmt.Sprintf("%s|%s|%d|%s|bot=%v", a.GetName(), a.GetEmail(), a.GetCommits(), a.GetNameSource(), a.GetProfile().GetBot()))
+	}
+	want := []string{
+		"Ann|ann@example.com|2|NAME_SOURCE_MAILMAP|bot=false",
+		"Dee Proper|dee@example.com|1|NAME_SOURCE_SIGNED_OFF_BY|bot=false",
+		"changelog|changelog@example.org|1|NAME_SOURCE_EMAIL|bot=true",
+		"committed by Cy||1|NAME_SOURCE_COMMITTER|bot=false",
+	}
+	if !slices.Equal(rows, want) {
 		t.Errorf("ListAuthors:\n%q\nwant\n%q", rows, want)
 	}
 }

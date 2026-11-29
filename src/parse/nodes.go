@@ -10,7 +10,7 @@
 package parse
 
 import (
-	"github.com/0x19/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 // Node is one node of a syntax tree in preorder: the tree of a file is a []Node whose

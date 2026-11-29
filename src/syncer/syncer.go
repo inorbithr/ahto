@@ -17,10 +17,12 @@ import (
 
 	"github.com/rs/zerolog"
 
-	"github.com/0x19/ahto/src/crawl"
-	"github.com/0x19/ahto/src/lake"
-	"github.com/0x19/ahto/src/parse"
-	"github.com/0x19/ahto/src/query"
+	"github.com/inorbithr/ahto/src/crawl"
+	"github.com/inorbithr/ahto/src/forge"
+	"github.com/inorbithr/ahto/src/function/derive"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/parse"
+	"github.com/inorbithr/ahto/src/query"
 )
 
 // RefreshOptions say which steps after a crawl run.
@@ -30,7 +32,8 @@ type RefreshOptions struct {
 	// NoSyntaxNodes leaves syntax_nodes out of this parse run (--no-syntax-nodes).
 	NoSyntaxNodes bool
 	// Progress, when set, gets the crawl's progress (crawl.Options.Progress, when that is
-	// not set) and the steps after it: crawl.StageDerive, then crawl.StageParse with the
+	// not set) and the steps after it: crawl.StageDerive (the read models, the logins, then
+	// the functions with the blobs run of those to run), then crawl.StageParse with the
 	// number of Go blobs parsed of those to parse.
 	Progress func(crawl.Progress)
 }
@@ -38,19 +41,60 @@ type RefreshOptions struct {
 // Refresh brings the read models, and the parse tables when parsing is on, up to the last
 // published crawl. A failure is logged, not returned: the crawl is published, the views
 // fall back to the base tables until `ahto storage derive` runs, and `ahto parse` catches
-// up the parse tables.
+// up the parse tables. A gateway that is stopping cancels ctx: then the step it was in
+// logs one info line and the steps after it do not start.
 func Refresh(ctx context.Context, l *lake.Lake, o RefreshOptions, logger zerolog.Logger) {
 	report := func(p crawl.Progress) {
 		if o.Progress != nil {
 			o.Progress(p)
 		}
 	}
+	// stopped says whether ctx ended, so a step that failed for it is not a warning.
+	stopped := func(step, after string) bool {
+		if ctx.Err() == nil {
+			return false
+		}
+		logger.Info().Str("step", step).Msg("crawl: stopped while " + step + "; " + after)
+		return true
+	}
 	// The crawl's object maps are garbage now; hand their memory back to the OS before
 	// DuckDB takes its share (lake.limits.query_memory) for the read models.
 	debug.FreeOSMemory()
 	report(crawl.Progress{Stage: crawl.StageDerive, Detail: "read models"})
 	if _, err := query.Derive(ctx, l); err != nil {
+		if stopped("deriving the read models", "the next sync derives them") {
+			return
+		}
 		logger.Warn().Err(err).Msg("crawl: deriving the read models failed; run ahto storage derive")
+	}
+	if f := (&forge.Client{}); f.HasToken() {
+		report(crawl.Progress{Stage: crawl.StageDerive, Detail: "GitHub logins"})
+		res, err := query.ResolveLogins(ctx, l, f.CommitLogins)
+		if err != nil {
+			if stopped("asking GitHub for the authors' logins", "run ahto storage logins") {
+				return
+			}
+			logger.Warn().Err(err).Msg("crawl: asking GitHub for the authors' logins failed; run ahto storage logins")
+		}
+		for _, r := range res {
+			logger.Info().Str("repo", r.Repo).Int("asked", r.Asked).Int("linked", r.Linked).Int("unlinked", r.Unlinked).Msg("crawl: resolved the authors' GitHub logins")
+		}
+	}
+	// The on_blob functions of the lake's functions folder, over the blobs they have not
+	// run over (atlas/rfc/0007, F-b).
+	report(crawl.Progress{Stage: crawl.StageDerive, Detail: "functions"})
+	fst, err := derive.Run(ctx, l, logger, func(done, total int64) {
+		report(crawl.Progress{Stage: crawl.StageDerive, Done: done, Total: total, Detail: "functions"})
+	})
+	if err != nil {
+		if stopped("running the functions", "the next sync runs them") {
+			return
+		}
+		logger.Warn().Err(err).Msg("crawl: running the functions failed; the next sync runs them again")
+	}
+	for table, n := range fst.Ran {
+		logger.Info().Str("table", table).Int64("blobs", n).Int64("rows", fst.Rows[table]).Int64("failed", fst.Failed[table]).
+			Dur("took", fst.Duration).Msg("crawl: ran a function over the new blobs")
 	}
 	if !l.Settings().Parse.Enabled || o.NoParse {
 		return
@@ -64,7 +108,9 @@ func Refresh(ctx context.Context, l *lake.Lake, o RefreshOptions, logger zerolog
 	}
 	st, err := parse.Run(ctx, l, ro)
 	if err != nil {
-		logger.Warn().Err(err).Msg("crawl: parsing the Go files failed; run ahto parse")
+		if !stopped("parsing the Go files", "run ahto parse, or the next sync with new commits does") {
+			logger.Warn().Err(err).Msg("crawl: parsing the Go files failed; run ahto parse")
+		}
 		return
 	}
 	if st.Parsed > 0 || st.Skipped > 0 {
@@ -141,8 +187,65 @@ func Run(ctx context.Context, l *lake.Lake, in crawl.Input, o crawl.Options, ro 
 	if res.Warning != "" {
 		logger.Warn().Str("repository", res.Repository).Msg(res.Warning)
 	}
+	CompactSmall(ctx, l, logger)
+	if Fresh(l, res) {
+		// Nothing new to derive, link or parse: a scheduled sync of golang/go re-ran all
+		// three every 300 s for nothing (an MCP play, 2026-11-27).
+		return res, nil
+	}
 	Refresh(ctx, l, ro, logger)
 	return res, nil
+}
+
+// Fresh is whether the steps after crawl res have nothing to do: the crawl found nothing
+// new and the read models match the lake. A Refresh that failed before is caught up by
+// the next crawl that finds something, by ahto crawl, or by ahto storage derive and
+// ahto parse.
+func Fresh(l *lake.Lake, res crawl.Result) bool {
+	return res.Status == crawl.StatusUnchanged && query.ReadModelsCurrent(l.Current())
+}
+
+// smallFile is the average file size under which a table with more than
+// query.CompactMinFiles files is compacted after a crawl. Every crawl adds a crawl_runs
+// file of one row, an unchanged one too: with scheduled syncs a lake had 16,320 crawl_runs
+// files of 5.5 KB on 2026-11-28, and every new manifest made the gateway open them all, at
+// 450 to 690% CPU, while point lookups on symbols timed out. Such a table is cheap to
+// rewrite; a table of big files is left to `ahto storage compact`.
+const smallFile = 1 << 20
+
+// CompactSmall compacts the tables of the lake with more than query.CompactMinFiles files
+// that average under smallFile; Run and ahto crawl call it after a crawl. A failure is
+// only logged: the rows are unchanged and the next crawl tries again.
+func CompactSmall(ctx context.Context, l *lake.Lake, logger zerolog.Logger) {
+	m := l.Current()
+	var tables []string
+	for _, t := range lake.Tables {
+		files := m.Tables[t]
+		var b int64
+		for _, f := range files {
+			b += f.Bytes
+		}
+		if len(files) > query.CompactMinFiles && b/int64(len(files)) < smallFile {
+			tables = append(tables, t)
+		}
+	}
+	if len(tables) == 0 {
+		return
+	}
+	start := time.Now()
+	ws, err := query.Compact(ctx, l, tables, query.CompactMinFiles, 0)
+	if err != nil {
+		ev := logger.Warn()
+		if ctx.Err() != nil {
+			ev = logger.Debug()
+		}
+		ev.Err(err).Strs("tables", tables).Msg("crawl: could not compact the small files")
+		return
+	}
+	for _, w := range ws {
+		logger.Info().Str("table", w.Table).Int("files_before", w.FilesBefore).Int("files_after", w.FilesAfter).
+			Dur("took", time.Since(start)).Msg("crawl: compacted the small files")
+	}
 }
 
 // micros is a crawl_runs time as a time.Time; zero stays zero.

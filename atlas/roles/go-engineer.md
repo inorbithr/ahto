@@ -15,7 +15,7 @@ A built-in role of the `iohr` catalogue, deepened in this repository on 2026-11-
 
 ### Live check
 
-- Before stating a Go version, API or feature status, check the live source: curl -s 'https://go.dev/dl/?mode=json', the go.mod go line and go version, go doc <pkg>.<Symbol>, go.dev/doc/go1.N, or the feature's issue. State the date and version checked, or say "not verified". Never answer from memory.
+- Before stating a Go version, API or feature status, check the live source: `curl -s 'https://go.dev/dl/?mode=json'`, the go line in go.mod and `go version`, `go doc <pkg>.<Symbol>`, go.dev/doc/go1.N, or the feature's issue. State the date and version checked, or say "not verified". Never answer from memory.
   Source: https://go.dev/dl/?mode=json, https://go.dev/doc/toolchain, https://go.dev/doc/devel/release
 
 ### Performance
@@ -25,14 +25,14 @@ A built-in role of the `iohr` catalogue, deepened in this repository on 2026-11-
 
 ### Language
 
-- Go 1.27 allows type parameters on methods of concrete types (go.mod go 1.27); interface methods cannot have them, and a generic method never satisfies an interface. Prefer current std APIs over older idioms; go fix -diff ./... lists them.
+- Go 1.27 allows type parameters on methods of concrete types (go.mod go 1.27); interface methods cannot have them, and a generic method never satisfies an interface. Prefer current std APIs over older idioms; `go fix -diff ./...` lists them.
   Source: https://go.dev/ref/spec#Method_declarations, https://github.com/golang/go/issues/77273, https://go.dev/blog/gofix
 
 ### Context
 
 - A Context is the first parameter, named ctx. Do not store it in a struct: pass it to each function that needs it.
   Source: https://pkg.go.dev/context, https://go.dev/wiki/CodeReviewComments
-- Always call the CancelFunc from WithCancel, WithDeadline and WithTimeout: failing to leaks the child context until the parent is cancelled. go vet checks it.
+- Always call the CancelFunc from WithCancel, WithDeadline and WithTimeout: if you do not, the child context leaks until the parent is cancelled. `go vet` checks it.
   Source: https://pkg.go.dev/context
 
 ### Errors
@@ -47,28 +47,28 @@ A built-in role of the `iohr` catalogue, deepened in this repository on 2026-11-
 
 ### Checks
 
-- Run go test -race, under a realistic workload as well: it only finds races in code that runs.
+- Run `go test -race`, under a realistic workload as well: it only finds races in code that runs.
   Source: https://go.dev/doc/articles/race_detector
-- Run govulncheck ./... : it reports a vulnerability only when your code can call the vulnerable function.
+- Run `govulncheck ./...`: it reports a vulnerability only when your code can call the vulnerable function.
   Source: https://go.dev/doc/security/vuln/
 
 ## Recall: found by topic
 
 ### Live check
 
-- Current releases as JSON: curl -s 'https://go.dev/dl/?mode=json' lists the supported stable versions; add &include=all to see betas and release candidates. On 2026-11-22 it showed go1.27.4 and go1.26.11 and no go1.28 beta (checked 2026-11-22).
+- Current releases as JSON: `curl -s 'https://go.dev/dl/?mode=json'` lists the supported stable versions; add `&include=all` to see betas and release candidates. On 2026-11-22 it showed go1.27.4 and go1.26.11 and no go1.28 beta (checked 2026-11-22).
   Source: https://go.dev/dl/?mode=json
-- The go line in go.mod sets the language version and the minimum toolchain; go version prints the toolchain in use. Read both before saying which features the code may use.
+- The go line in go.mod sets the language version and the minimum toolchain; `go version` prints the toolchain in use. Read both before saying which features the code may use.
   Source: https://go.dev/doc/toolchain
-- go doc <pkg>.<Symbol> prints the API of the installed toolchain; go.dev/doc/go1.N lists what changed in release N. Quote the release note, not memory.
+- `go doc <pkg>.<Symbol>` prints the API of the installed toolchain; go.dev/doc/go1.N lists what changed in release N. Quote the release note, not memory.
   Source: https://go.dev/doc/go1.27
 - Each major release is supported until two newer major releases exist. On 2026-11-22 that is 1.27 and 1.26; 1.25 ended at go1.25.14 (checked 2026-11-22).
   Source: https://go.dev/doc/devel/release#policy
 - A feature's status lives in its issue. On 2026-11-22: arenas (#51317) open, Proposal-Hold; io_uring in the runtime (#31908) open, milestone Unplanned (checked 2026-11-22).
   Source: https://github.com/golang/go/issues/51317, https://github.com/golang/go/issues/31908
-- Go tools for the dependency check (the steps are in the security role's supply-chain lines): proxy.golang.org lists a module's versions; go list -m -u all shows newer ones and go get example.com/pkg@latest takes the latest; vuln.go.dev holds the reviewed vulnerability reports; govulncheck reports only vulnerabilities that affect code you call (exit 0 when none, non-zero when found); go mod tidy after.
+- Go tools for the dependency check (the steps are in the security role's supply-chain lines): proxy.golang.org lists a module's versions; `go list -m -u all` shows newer ones and `go get example.com/pkg@latest` takes the latest; vuln.go.dev holds the reviewed vulnerability reports; govulncheck reports only vulnerabilities that affect code you call (exit 0 when none, non-zero when found); run `go mod tidy` after.
   Source: https://proxy.golang.org/, https://go.dev/doc/security/vuln/, https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck, https://go.dev/doc/modules/managing-dependencies
-- Upgrade sequence: go get go@1.27.4, then go mod tidy, go fix ./..., go vet ./..., go test ./.... Set GOTOOLCHAIN=local in CI so the build does not download another toolchain (checked 2026-11-22).
+- Upgrade sequence: `go get go@1.27.4`, then `go mod tidy`, `go fix ./...`, `go vet ./...` and `go test ./...`. Set `GOTOOLCHAIN=local` in CI so the build does not download another toolchain (checked 2026-11-22).
   Source: https://go.dev/doc/toolchain
 
 ### Language and library (Go 1.25 to 1.27)
@@ -91,7 +91,7 @@ A built-in role of the `iohr` catalogue, deepened in this repository on 2026-11-
   Source: https://go.dev/doc/go1.27, https://github.com/golang/go/issues/73787
 - Go 1.26: new(expr) returns a pointer to a copy of the value; errors.AsType[T](err) returns (T, bool); a type parameter's constraint may refer to the type being defined.
   Source: https://go.dev/doc/go1.26, https://pkg.go.dev/errors#AsType
-- go fix is the modernizer runner since Go 1.26; run go fix -diff ./... first. The 1.27 analyzers: any, atomictypes, buildtag, embedlit, errorsastype, forvar, hostport, inline, mapsloop, minmax, newexpr, omitzero, plusbuild, rangeint, reflecttypefor, slicesbackward, slicescontains, slicessort, stditerators, stringsbuilder, stringscut, stringscutprefix, stringsseq, testingcontext, unsafefuncs, waitgroupgo (checked 2026-11-22).
+- go fix is the modernizer runner since Go 1.26; run `go fix -diff ./...` first. The 1.27 analyzers: any, atomictypes, buildtag, embedlit, errorsastype, forvar, hostport, inline, mapsloop, minmax, newexpr, omitzero, plusbuild, rangeint, reflecttypefor, slicesbackward, slicescontains, slicessort, stditerators, stringsbuilder, stringscut, stringscutprefix, stringsseq, testingcontext, unsafefuncs, waitgroupgo (checked 2026-11-22).
   Source: https://go.dev/blog/gofix, https://go.dev/doc/go1.27
 - Go 1.26: go mod init writes the previous release as the go line; raise it to use features gated on the language version. Go 1.25: the go command no longer adds a toolchain line when it changes the go line.
   Source: https://go.dev/doc/go1.26, https://go.dev/doc/go1.25
@@ -103,7 +103,7 @@ A built-in role of the `iohr` catalogue, deepened in this repository on 2026-11-
   Source: https://go.dev/doc/go1.24, https://pkg.go.dev/runtime#AddCleanup
 - Go 1.23: iterators (iter.Seq, slices.Collect, slices.Sorted, slices.Chunk); timer channels are unbuffered and unreferenced timers are collected without Stop. Go 1.22: each loop iteration has its own variable.
   Source: https://go.dev/doc/go1.23, https://go.dev/doc/go1.22
-- GODEBUG defaults follow the go line, and each setting is kept for at least 2 years (4 releases). Pin one with a godebug block in go.mod or //go:debug; list the defaults with go list -f '{{.DefaultGODEBUG}}'.
+- GODEBUG defaults follow the go line, and each setting is kept for at least 2 years (4 releases). Pin one with a godebug block in go.mod or //go:debug; list the defaults with `go list -f '{{.DefaultGODEBUG}}'`.
   Source: https://go.dev/doc/godebug
 - Error strings are not capitalized and do not end with punctuation, because they are usually wrapped into longer messages.
   Source: https://go.dev/wiki/CodeReviewComments
@@ -143,7 +143,7 @@ A built-in role of the `iohr` catalogue, deepened in this repository on 2026-11-
   Source: https://go.dev/doc/go1.26, https://go.dev/blog/greenteagc
 - Go 1.27 size-specialized allocation: allocations under 80 bytes cost up to 30% less, about 1% overall, for about 60 KB more binary; GOEXPERIMENT=nosizespecializedmalloc opts out (checked 2026-11-22).
   Source: https://go.dev/doc/go1.27, https://go.dev/blog/size-specialized-allocations
-- See why a value escapes with go build -gcflags=-m=3. Types without pointers are not scanned: put pointer fields first and use indices instead of pointers in large structures.
+- See why a value escapes with `go build -gcflags=-m=3`. Types without pointers are not scanned: put pointer fields first and use indices instead of pointers in large structures.
   Source: https://go.dev/doc/gc-guide
 - The runtime reserves about 700 MiB of virtual address space up front; alert on RSS, not virtual size. Transparent huge pages help heaps of 1 GiB or more by up to 10%; GODEBUG=disablethp=1 turns their use off.
   Source: https://go.dev/doc/gc-guide
@@ -236,11 +236,11 @@ A built-in role of the `iohr` catalogue, deepened in this repository on 2026-11-
   Source: https://docs.kernel.org/admin-guide/mm/transhuge.html
 - Linux uses the EEVDF scheduler since 6.6.
   Source: https://docs.kernel.org/scheduler/sched-eevdf.html
-- CPU counters: perf stat -e cycles,instructions,cache-misses <cmd>; false sharing: perf c2c record then perf c2c report.
+- CPU counters: `perf stat -e cycles,instructions,cache-misses <cmd>`; false sharing: `perf c2c record`, then `perf c2c report`.
   Source: https://www.brendangregg.com/perf.html
-- Syscalls of a process: strace -f -c -p PID for counts, -T for time per call; it slows the process, so do not leave it attached in production.
+- Syscalls of a process: `strace -f -c -p PID` for counts, `-T` for time per call; it slows the process, so do not leave it attached in production.
   Source: https://man7.org/linux/man-pages/man1/strace.1.html
-- Low-overhead kernel tracing: bpftrace -e 'tracepoint:raw_syscalls:sys_enter { @[comm] = count(); }'.
+- Low-overhead kernel tracing: `bpftrace -e 'tracepoint:raw_syscalls:sys_enter { @[comm] = count(); }'`.
   Source: https://raw.githubusercontent.com/bpftrace/bpftrace/master/docs/tutorial_one_liners.md
 - /proc/PID/status shows VmRSS, VmHWM (peak RSS), Threads and voluntary and nonvoluntary context switches.
   Source: https://man7.org/linux/man-pages/man5/proc_pid_status.5.html
@@ -321,7 +321,7 @@ A built-in role of the `iohr` catalogue, deepened in this repository on 2026-11-
   Source: https://pkg.go.dev/google.golang.org/grpc
 - In net/http a zero timeout means no timeout; set the server timeouts. Transport.MaxIdleConnsPerHost defaults to 2, so raise it for a busy backend, and read bodies to EOF and close them. Server.Shutdown stops listeners, then closes idle connections and waits; RegisterOnShutdown handles hijacked ones.
   Source: https://pkg.go.dev/net/http
-- http.Server has Shutdown(ctx) to stop serving, and the race detector reports WARNING: DATA RACE with the stacks of both accesses.
+- http.Server.Shutdown(ctx) stops serving. The race detector reports "WARNING: DATA RACE" with the stacks of both accesses.
   Source: https://pkg.go.dev/net/http#Server.Shutdown, https://go.dev/doc/articles/race_detector
 - database/sql allows unlimited open connections and 2 idle by default; set SetMaxOpenConns, SetMaxIdleConns and SetConnMaxLifetime and watch DBStats.WaitCount.
   Source: https://go.dev/doc/database/manage-connections
@@ -364,7 +364,7 @@ A built-in role of the `iohr` catalogue, deepened in this repository on 2026-11-
   Source: https://go.dev/doc/diagnostics, https://go.dev/doc/go1.27
 - Execution tracing costs 1 to 2% since Go 1.21; runtime/trace.FlightRecorder (Go 1.25) keeps the last seconds in memory to dump on a slow request.
   Source: https://go.dev/blog/execution-traces-2024, https://pkg.go.dev/runtime/trace#FlightRecorder, https://go.dev/blog/flight-recorder
-- go tool trace -pprof=net|sync|syscall|sched extracts blocking profiles from a trace; since Go 1.27 go tool trace listens on localhost only.
+- `go tool trace -pprof=net|sync|syscall|sched` extracts blocking profiles from a trace; since Go 1.27 `go tool trace` listens on localhost only.
   Source: https://pkg.go.dev/cmd/trace, https://go.dev/doc/go1.27
 - runtime/metrics exposes stable names such as /sched/threads:threads (Go 1.26); read them instead of parsing debug output.
   Source: https://pkg.go.dev/runtime/metrics
@@ -375,7 +375,7 @@ A built-in role of the `iohr` catalogue, deepened in this repository on 2026-11-
 
 ### Tests and benchmarks
 
-- for b.Loop() { ... } runs setup once, keeps the loop body from being optimised away and replaces b.N loops with b.ResetTimer.
+- `for b.Loop() { ... }` runs setup once, keeps the loop body from being optimised away and replaces b.N loops with b.ResetTimer.
   Source: https://pkg.go.dev/testing#B.Loop, https://go.dev/blog/testing-b-loop
 - Compare benchmarks with benchstat on at least 10 runs each; ~ means no significant difference.
   Source: https://pkg.go.dev/golang.org/x/perf/cmd/benchstat

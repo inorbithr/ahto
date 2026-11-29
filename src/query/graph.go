@@ -3,10 +3,12 @@ package query
 import (
 	"cmp"
 	"context"
+	"math/bits"
 	"slices"
 	"strings"
 
-	"github.com/0x19/ahto/src/git"
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 // maxReach is how many reach sets a repository keeps, one per head.
@@ -112,6 +114,57 @@ func (r *Repo) reach(ctx context.Context, head git.OID) (*graph, *reached, error
 	return g, s, nil
 }
 
+// people is a repository's commit authors as columns over its graph's ids, loaded once
+// with the first count of authors. Counting the authors of a head is then a loop over
+// ints, never a stream of rows: on linux (1.3 million commits, 34 thousand authors)
+// streaming the rows took about 3.2 s per head, measured on the demo on 2026-11-27.
+// Linux takes about 18 MB.
+type people struct {
+	// who is each commit's index in authors; -1 for a merge or a commit the lake has no
+	// commits row of, which are never counted.
+	who []int32
+	// at is each commit's author time in Unix seconds; hasAt is false when it is NULL.
+	at    []int64
+	hasAt []bool
+	// authors is each distinct name and email as the commits carry them, blank as NULL.
+	authors [][2]*string
+}
+
+// peopleLocked returns the authors of g's commits, loading them on first use. r.mu is held.
+func (r *Repo) peopleLocked(ctx context.Context, g *graph) (*people, error) {
+	if r.p != nil && r.pg == g {
+		return r.p, nil
+	}
+	p := &people{who: make([]int32, len(g.oids)), at: make([]int64, len(g.oids)), hasAt: make([]bool, len(g.oids))}
+	for i := range p.who {
+		p.who[i] = -1
+	}
+	index := map[[2]string]int32{}
+	err := r.e.Each(ctx, `SELECT c.commit_oid, c.author_ts, c.author_name, c.author_email FROM commits c
+WHERE c.commit_oid IN (SELECT commit_oid FROM repo_commits WHERE repo_id = ?)`, []any{r.Row.RepoID}, func(row []any) error {
+		id, ok := g.ids[row[0].(string)]
+		if !ok || p.who[id] >= 0 || g.more[id] != nil {
+			return nil // a commit in several lake files is the same commit; a merge is no one's own
+		}
+		name, email := nonBlank(text(row[2])), nonBlank(text(row[3]))
+		k := [2]string{deref(name), deref(email)}
+		i, ok := index[k]
+		if !ok {
+			i = int32(len(p.authors))
+			index[k] = i
+			p.authors = append(p.authors, [2]*string{name, email})
+		}
+		p.who[id] = i
+		p.at[id], p.hasAt[id] = row[1].(int64)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	r.p, r.pg = p, g
+	return p, nil
+}
+
 // owners is the authors of the commits reachable from head that change path (a file or
 // a directory; every commit when empty) with an author time in rg, merges left out, as
 // git log --no-merges --full-history counts them: the most commits first, the first limit
@@ -123,35 +176,85 @@ func (r *Repo) owners(ctx context.Context, head git.OID, path string, limit int,
 	if err != nil || s == nil {
 		return []Owner{}, err
 	}
-	var q string
-	var args []any
-	switch {
-	case isRoot(path):
-		in, inArgs := rg.cond("c.author_ts")
-		q = `SELECT c.commit_oid, c.author_ts, c.author_name, c.author_email FROM commits c
-WHERE c.commit_oid IN (SELECT commit_oid FROM repo_commits WHERE repo_id = ?)` + in
-		args = append([]any{r.Row.RepoID}, inArgs...)
-	case r.e.derived:
-		cond, condArgs := pathFilter("p.path", path)
-		in, inArgs := rg.cond("p.author_ts")
-		q = `SELECT p.commit_oid, p.author_ts, p.author_name, p.author_email FROM path_changes p WHERE ` + cond + in
-		args = append(condArgs, inArgs...)
-	default:
-		cond, condArgs := pathFilter("path", path)
-		in, inArgs := rg.cond("c.author_ts")
-		q = `SELECT c.commit_oid, c.author_ts, c.author_name, c.author_email FROM commits c
-WHERE c.commit_oid IN (SELECT commit_oid FROM changes WHERE ` + cond + `)` + in
-		args = append(condArgs, inArgs...)
+	r.mu.Lock()
+	p, err := r.peopleLocked(ctx, g)
+	r.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	// in is the commits to count: every reached one at the root, else the reached ones
+	// that change path, which is all SQL is asked for.
+	in := s.bits
+	if !isRoot(path) {
+		changes := lake.TableChanges
+		if r.e.derived {
+			changes = lake.TablePathChanges // sorted by path
+		}
+		cond, args := pathFilter("path", path)
+		touched := make([]uint64, len(s.bits))
+		err := r.e.Each(ctx, `SELECT DISTINCT commit_oid FROM `+changes+` WHERE `+cond, args, func(row []any) error {
+			if id, ok := g.ids[row[0].(string)]; ok {
+				touched[id>>6] |= 1 << (id & 63)
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		for i := range touched {
+			touched[i] &= s.bits[i]
+		}
+		in = touched
+	}
+	since, until := ceilUnix(rg.Since), ceilUnix(rg.Until)
+	type tally struct {
+		n, first, last int64
+		sample         int32 // a commit of the author, for nameless
+	}
+	counts := make([]tally, len(p.authors))
+	for w, word := range in {
+		for word != 0 {
+			id := int32(w<<6 | bits.TrailingZeros64(word))
+			word &= word - 1
+			a := p.who[id]
+			if a < 0 {
+				continue
+			}
+			ts := p.at[id]
+			if !p.hasAt[id] && (!rg.Since.IsZero() || !rg.Until.IsZero()) {
+				continue // SQL's comparison with NULL keeps nothing
+			}
+			if (!rg.Since.IsZero() && ts < since) || (!rg.Until.IsZero() && ts >= until) {
+				continue
+			}
+			c := &counts[a]
+			if c.n == 0 {
+				c.first, c.last, c.sample = ts, ts, id
+			}
+			c.n++
+			c.first, c.last = min(c.first, ts), max(c.last, ts)
+		}
+	}
+	mm, err := r.mailmap(ctx)
+	if err != nil {
+		return nil, err
+	}
+	lg, err := r.Logins(ctx)
+	if err != nil {
+		return nil, err
 	}
 	by := map[string]*Owner{}
-	seen := make([]uint64, len(s.bits))
-	err = r.e.Each(ctx, q, args, func(row []any) error {
-		id, ok := g.ids[row[0].(string)]
-		if !ok || !s.has(id) || seen[id>>6]&(1<<(id&63)) != 0 || g.more[id] != nil {
-			return nil
+	sample := map[string]string{} // a commit of each author with no name yet, for nameless
+	for i, c := range counts {
+		if c.n == 0 {
+			continue
 		}
-		seen[id>>6] |= 1 << (id & 63)
-		name, email := nonBlank(text(row[2])), nonBlank(text(row[3]))
+		name, email := p.authors[i][0], p.authors[i][1]
+		raw := deref(email)
+		from := ""
+		if n, e, ok := mm.Map(deref(name), raw); ok {
+			name, email, from = nonBlank(&n), nonBlank(&e), NameMailmap
+		}
 		key := "e" // one email, or one name when the email is empty
 		switch {
 		case email != nil:
@@ -159,24 +262,33 @@ WHERE c.commit_oid IN (SELECT commit_oid FROM changes WHERE ` + cond + `)` + in
 		case name != nil:
 			key = "n" + *name
 		}
-		ts, _ := row[1].(int64)
 		a := by[key]
 		if a == nil {
-			first, last := ts, ts
+			first, last := c.first, c.last
 			a = &Owner{Name: name, Email: email, First: &first, Last: &last}
 			by[key] = a
 		}
-		a.Commits++
-		*a.First, *a.Last = min(*a.First, ts), max(*a.Last, ts)
+		a.Commits += c.n
+		*a.First, *a.Last = min(*a.First, c.first), max(*a.Last, c.last)
 		a.Name, a.Email = minText(a.Name, name), minText(a.Email, email)
-		return nil
-	})
-	if err != nil {
-		return nil, err
+		if from != "" {
+			a.NameFrom = from
+		}
+		a.Account.add(lg.Of(raw)) // the email the commit carries, which GitHub was asked about
+		if a.Name == nil && sample[key] == "" {
+			sample[key] = g.oids[c.sample]
+		}
 	}
 	out := make([]Owner, 0, len(by))
-	for _, a := range by {
+	fill := map[int]string{}
+	for key, a := range by {
+		if a.Name == nil {
+			fill[len(out)] = sample[key]
+		}
 		out = append(out, *a)
+	}
+	if err := r.nameless(ctx, out, fill); err != nil {
+		return nil, err
 	}
 	slices.SortFunc(out, func(a, b Owner) int {
 		return cmp.Or(cmp.Compare(b.Commits, a.Commits), cmpText(a.Name, b.Name), cmpText(a.Email, b.Email))

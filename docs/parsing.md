@@ -17,7 +17,7 @@ imports a package or where a name is used.
 | Solidity, Cairo, FunC, Circom, Tact, Move, Sway | `.sol`, `.cairo`, `.fc` `.func`, `.circom`, `.tact`, `.move`, `.sw` | tree-sitter |
 | Noir | `.nr` | tree-sitter, only in a build with `-tags noir` |
 
-The grammars are vendored under `third_party/treesitter` and compiled into `ahto-engine`
+The grammars are vendored under `third_party/treesitter` and compiled into `ahto`
 with cgo. A build without cgo parses Go only. The Noir grammar is GPL-3.0, so the binaries
 ahto ships leave it out; build with `-tags noir` to parse `.nr` files.
 
@@ -35,7 +35,7 @@ ahto ships leave it out; build with `-tags noir` to parse `.nr` files.
 
 `ahto query schema <table>` gives every column with what it means. The full design, and what
 is still to come (cross-file symbol resolution), is in
-[RFC 0004](../atlas/rfc/0004-ahto-source-intelligence.md).
+[the source intelligence design document](../atlas/rfc/0004-ahto-source-intelligence.md).
 
 ## When files are parsed
 

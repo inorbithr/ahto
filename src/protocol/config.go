@@ -1,8 +1,9 @@
 // Package protocol is the gateway: it puts every rpc of every registered gRPC backend
-// behind MCP (streamable HTTP at /mcp), REST (the google.api.http routes, with
-// server-sent events for streams), JSON-RPC 2.0 (at /rpc), WebSocket (at /ws), GraphQL
-// (at /graphql), MQTT over WebSocket (at /mqtt) and gRPC itself, and describes the
-// REST routes at /openapi.json. It is driven by protobuf descriptors, so a backend
+// behind MCP (streamable HTTP at /mcp, HTTP with server-sent events at /sse, and stdio
+// through Gateway.ServeMCP), REST (the google.api.http routes, with server-sent events
+// for streams), JSON-RPC 2.0 (at /rpc), WebSocket (at /ws), GraphQL (at /graphql), MQTT
+// over WebSocket (at /mqtt) and gRPC itself, and describes the REST routes at
+// /openapi.json. It is driven by protobuf descriptors, so a backend
 // needs no code here.
 //
 // Every rpc has one entry in the catalog (Gateway.Rpcs, Gateway.Lookup) and one call
@@ -64,8 +65,8 @@ type Settings struct {
 	// TLS serves HTTPS when set. Unset means plaintext HTTP, with HTTP/2 (h2c) for gRPC.
 	TLS TLS `yaml:"tls"`
 	// Surfaces turns a surface off or moves it, by surface name: "rest", "mcp",
-	// "jsonrpc", "openapi", "ws", "graphql", "mqtt", "grpc" (which has no path), or
-	// the name of one from Options.Surfaces.
+	// "mcp_sse", "jsonrpc", "openapi", "ws", "graphql", "mqtt", "grpc" (which has no
+	// path), or the name of one from Options.Surfaces.
 	Surfaces map[string]SurfaceSettings `yaml:"surfaces"`
 	// MCP configures the MCP surface.
 	MCP MCP `yaml:"mcp"`
@@ -154,7 +155,15 @@ type MCP struct {
 	StreamTimeout  time.Duration `yaml:"stream_timeout"`
 	// Tools overrides what a tool says about itself, by tool name.
 	Tools map[string]Tool `yaml:"tools"`
+	// Brief lists the tools briefly by default (see briefTool): stdio, and HTTP without
+	// ?tools=full. Unset is true: the full list of every tool is about 60 KB, a cost to
+	// every session that reads it, and describe_tools gives any tool in full. False lists
+	// them in full, and HTTP briefly with ?tools=brief.
+	Brief *bool `yaml:"brief"`
 }
+
+// brief is Brief, true when unset.
+func (m MCP) brief() bool { return m.Brief == nil || *m.Brief }
 
 // Tool overrides the listing of one MCP tool. Unset fields keep what the descriptors say.
 type Tool struct {

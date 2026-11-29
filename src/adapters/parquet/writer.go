@@ -6,7 +6,7 @@ import (
 
 	pq "github.com/parquet-go/parquet-go"
 
-	"github.com/0x19/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/adapters"
 )
 
 // Writer streams rows of type T into one file of a store. Rows go to disk a row group
@@ -30,6 +30,12 @@ type Option func(*[]pq.WriterOption)
 // KeyValue adds key=value to the file's key/value metadata.
 func KeyValue(key, value string) Option {
 	return func(o *[]pq.WriterOption) { *o = append(*o, pq.KeyValueMetadata(key, value)) }
+}
+
+// Schema writes the file with schema s, for rows that are not structs, such as
+// map[string]any rows of a table whose columns are known only at run time.
+func Schema(s *pq.Schema) Option {
+	return func(o *[]pq.WriterOption) { *o = append(*o, s) }
 }
 
 // RowsPerGroup overrides the store's max_rows_per_group for this file.

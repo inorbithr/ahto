@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/0x19/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 // The advisory tables (atlas/rfc/0009) join the maintenance maps here. A sync replaces

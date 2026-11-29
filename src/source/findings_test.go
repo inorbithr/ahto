@@ -10,12 +10,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x19/ahto/src/advisory"
-	"github.com/0x19/ahto/src/git/gittest"
-	"github.com/0x19/ahto/src/lake"
-	securityv1 "github.com/0x19/ahto/src/pb/ahto/security/v1"
-	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
-	"github.com/0x19/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/advisory"
+	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/lake"
+	securityv1 "github.com/inorbithr/ahto/src/pb/ahto/security/v1"
+	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // osvFeed serves records as one OSV zip feed in place of advisory.Feeds for the test.

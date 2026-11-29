@@ -15,7 +15,7 @@
 // Or by name, so the config decides which adapters exist. A kind registers itself when
 // its package is imported, the way a database/sql driver does:
 //
-//	import _ "github.com/0x19/ahto/src/adapters/postgres"
+//	import _ "github.com/inorbithr/ahto/src/adapters/postgres"
 //
 //	type Settings struct {
 //	    config.Config `yaml:",inline"`

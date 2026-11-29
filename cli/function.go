@@ -7,18 +7,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/apache/arrow-go/v18/arrow/array"
 	ucli "github.com/urfave/cli/v3"
 	"google.golang.org/grpc/status"
 
-	"github.com/0x19/ahto/src/adapters/arrow"
-	"github.com/0x19/ahto/src/config"
-	"github.com/0x19/ahto/src/crawl"
-	"github.com/0x19/ahto/src/function"
-	"github.com/0x19/ahto/src/lake"
-	functionv1 "github.com/0x19/ahto/src/pb/ahto/function/v1"
+	"github.com/inorbithr/ahto/src/adapters/arrow"
+	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/crawl"
+	"github.com/inorbithr/ahto/src/function"
+	"github.com/inorbithr/ahto/src/lake"
+	functionv1 "github.com/inorbithr/ahto/src/pb/ahto/function/v1"
+	"github.com/inorbithr/ahto/src/source"
 )
 
 // textCellWidth is the widest cell `ahto function call` prints as text; json, jsonl and
@@ -30,12 +33,15 @@ const textCellWidth = 80
 // (atlas/rfc/0009, D).
 func FunctionCommand() *ucli.Command {
 	return &ucli.Command{
-		Name:  "function",
-		Usage: "list and call functions: the built-ins over the lake and the wasm functions in the functions folder",
+		Name:        "function",
+		Usage:       "list, call, test and start functions over the lake",
+		Description: "The built-in functions, and the WebAssembly functions in the functions folder.",
+		Category:    "Query",
 		Commands: []*ucli.Command{{
-			Name:      "list",
-			Usage:     "the functions, searched by words in the name, title, description and tags",
-			ArgsUsage: "[words...]",
+			Name:        "list",
+			Usage:       "list the functions, or search them",
+			Description: "Words match the name, title, description and tags.",
+			ArgsUsage:   "[words...]",
 			Flags: []ucli.Flag{
 				&ucli.StringFlag{Name: "category", Usage: "only this category, such as security or observability"},
 				&ucli.StringFlag{Name: "kind", Usage: "only this kind: builtin or wasm"},
@@ -64,6 +70,7 @@ func FunctionCommand() *ucli.Command {
 			},
 		}, {
 			Name:      "call",
+			Aliases:   []string{"run"},
 			Usage:     "call a function and print its rows; a built-in streams every row",
 			ArgsUsage: "<name> [key=value...]",
 			Flags:     []ucli.Flag{repoFlag(), atFlag(), outputFlag()},
@@ -72,13 +79,9 @@ func FunctionCommand() *ucli.Command {
 				if name == "" {
 					return fmt.Errorf("name the function: ahto function call <name> [key=value...]; `ahto function list` has them")
 				}
-				args := map[string]string{}
-				for _, kv := range cmd.Args().Tail() {
-					k, v, ok := strings.Cut(kv, "=")
-					if !ok || k == "" {
-						return fmt.Errorf("argument %q is not key=value", kv)
-					}
-					args[k] = v
+				args, err := keyValues(cmd.Args().Tail())
+				if err != nil {
+					return err
 				}
 				repo, err := selectRepo(ctx, cmd)
 				if err != nil {
@@ -87,17 +90,146 @@ func FunctionCommand() *ucli.Command {
 				return withFunctions(ctx, cmd, func(fns *function.Server) error {
 					rr, err := callRows(ctx, fns, name, repo, cmd.String("at"), args)
 					if err != nil {
-						if st, ok := status.FromError(err); ok {
-							return errors.New(st.Message())
-						}
-						return err
+						return plain(err)
 					}
 					defer rr.Release()
 					return printReader(cmd, rr)
 				})
 			},
+		}, {
+			Name:        "test",
+			Usage:       "compile a function, call it once and print what it gave",
+			Description: "The function comes from a folder or from --module-url. It prints the rows and the logs, and keeps nothing: no function, no run, no cached output.",
+			ArgsUsage:   "[folder] [key=value...]",
+			Flags: []ucli.Flag{
+				&ucli.StringFlag{Name: "rows", Usage: "a SQL query over the lake whose rows are the input, such as SELECT DISTINCT blob_oid FROM file_versions LIMIT 10"},
+				&ucli.StringFlag{Name: "module-url", Usage: "download the module from this https URL instead of reading the folder"},
+				&ucli.StringFlag{Name: "sha256", Usage: "with --module-url: the module's hex SHA-256, checked after the download"},
+				&ucli.StringFlag{Name: "manifest", Usage: "with --module-url: the function.yaml to send (default: the folder's)"},
+				repoFlag(), atFlag(), outputFlag(),
+			},
+			Action: func(ctx context.Context, cmd *ucli.Command) error {
+				return testFunction(ctx, cmd)
+			},
+		}, {
+			Name:        "new",
+			Usage:       "start a new function in a folder",
+			Description: "The folder gets go.mod, main.go, the logic and its test, and function.yaml. It builds without the ahto source.",
+			ArgsUsage:   "<name> [folder]",
+			Action: func(_ context.Context, cmd *ucli.Command) error {
+				name := cmd.Args().First()
+				if name == "" {
+					return errors.New("name the function: ahto function new <name> [folder]")
+				}
+				dir := cmd.Args().Get(1)
+				if dir == "" {
+					dir = name
+				}
+				files, err := function.Scaffold(dir, name)
+				if err != nil {
+					return err
+				}
+				w := cmd.Root().Writer
+				_, _ = fmt.Fprintf(w, "wrote %s: %s\n\nnext:\n", dir, strings.Join(files, ", "))
+				_, _ = fmt.Fprintf(w, "  cd %s && go mod tidy && go test ./...\n", dir)
+				_, _ = fmt.Fprintf(w, "  GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -o %s.wasm .\n", name)
+				// One repository's tree, not the whole lake: --repo is the repository
+				// read_blob reads from (play retest, 2026-11-29).
+				_, _ = fmt.Fprintf(w, "  ahto repo list   # pick a repository id\n")
+				_, _ = fmt.Fprintf(w, "  ahto function test . --repo <id> --rows \"SELECT oid AS blob_oid FROM head_files('<id>') WHERE path LIKE '%%.go' LIMIT 10\"\n")
+				return nil
+			},
 		}},
 	}
+}
+
+// keyValues reads a function's arguments, each key=value.
+func keyValues(kvs []string) (map[string]string, error) {
+	args := map[string]string{}
+	for _, kv := range kvs {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || k == "" {
+			return nil, fmt.Errorf("argument %q is not key=value", kv)
+		}
+		args[k] = v
+	}
+	return args, nil
+}
+
+// plain is a service error as its message alone.
+func plain(err error) error {
+	if st, ok := status.FromError(err); ok {
+		return errors.New(st.Message())
+	}
+	return err
+}
+
+// testFunction is `ahto function test`: Test of the function service, as the gateway's
+// function_test tool calls it.
+func testFunction(ctx context.Context, cmd *ucli.Command) error {
+	rest := cmd.Args().Slice()
+	folder := "."
+	if len(rest) > 0 && !strings.Contains(rest[0], "=") {
+		folder, rest = rest[0], rest[1:]
+	}
+	args, err := keyValues(rest)
+	if err != nil {
+		return err
+	}
+	req := &functionv1.TestRequest{Args: args, CommitOid: cmd.String("at")}
+	if u := cmd.String("module-url"); u != "" {
+		mpath := cmd.String("manifest")
+		if mpath == "" {
+			mpath = filepath.Join(folder, function.ManifestFile)
+		}
+		manifest, err := os.ReadFile(mpath) //nolint:gosec // the manifest the person names
+		if err != nil {
+			return err
+		}
+		req.Source = &functionv1.TestRequest_Fetch{Fetch: &functionv1.Fetch{Manifest: manifest, ModuleUrl: u, ModuleSha256: cmd.String("sha256")}}
+	} else {
+		abs, err := filepath.Abs(folder)
+		if err != nil {
+			return err
+		}
+		req.Source = &functionv1.TestRequest_Folder{Folder: abs}
+	}
+	if cmd.String("repo") != "" || req.CommitOid != "" {
+		if req.Repository, err = selectRepo(ctx, cmd); err != nil {
+			return err
+		}
+	}
+	return withBackends(ctx, cmd, func(src *source.Server, fns *function.Server) error {
+		if q := cmd.String("rows"); q != "" {
+			rr, err := src.FunctionSQL().QueryArrow(ctx, q)
+			if err != nil {
+				return plain(err)
+			}
+			var buf bytes.Buffer
+			_, err = arrow.WriteIPC(&buf, rr)
+			rr.Release()
+			if err != nil {
+				return err
+			}
+			req.Input = buf.Bytes()
+		}
+		out, err := fns.Test(ctx, req)
+		if err != nil {
+			return plain(err)
+		}
+		for _, l := range out.GetLogs() {
+			_, _ = fmt.Fprintln(cmd.Root().ErrWriter, "log:", l)
+		}
+		run := out.GetRun()
+		_, _ = fmt.Fprintf(cmd.Root().ErrWriter, "%s %s: %d rows in, %d out, %d ms (not kept)\n",
+			run.GetFunction(), run.GetStatus(), run.GetRowsIn(), run.GetRowsOut(), run.GetDurationMs())
+		rr, err := responseRows(run.GetFunction(), out)
+		if err != nil {
+			return err
+		}
+		defer rr.Release()
+		return printReader(cmd, rr)
+	})
 }
 
 // selectRepo returns the id of --repo, or of the only repository the lake has, as
@@ -122,15 +254,20 @@ func selectRepo(ctx context.Context, cmd *ucli.Command) (string, error) {
 // withFunctions opens the function service over the lake, as the gateway does, and
 // loads the wasm functions of the functions folder.
 func withFunctions(ctx context.Context, cmd *ucli.Command, fn func(*function.Server) error) error {
+	return withBackends(ctx, cmd, func(_ *source.Server, fns *function.Server) error { return fn(fns) })
+}
+
+// withBackends is withFunctions with the source service too.
+func withBackends(ctx context.Context, cmd *ucli.Command, fn func(*source.Server, *function.Server) error) error {
 	cfg, _ := config.FromContext[Settings](ctx)
-	_, fns, closeBack, err := backends(ctx, cmd, cfg)
+	src, fns, closeBack, err := backends(ctx, cmd, cfg)
 	if err != nil {
 		return err
 	}
 	defer closeBack()
 	fns.AllowLocalFolders(true)
 	fns.Start(ctx)
-	return fn(fns)
+	return fn(src, fns)
 }
 
 // callRows runs a function and returns its rows as one reader: a built-in through
@@ -147,6 +284,17 @@ func callRows(ctx context.Context, fns *function.Server, name, repo, at string, 
 	if err != nil {
 		return nil, err
 	}
+	return responseRows(name, out)
+}
+
+// answer is what a Call and a Test answer have in common.
+type answer interface {
+	GetRows() *functionv1.Batch
+	GetError() *functionv1.Error
+}
+
+// responseRows is the rows of a wasm function's answer, or its error.
+func responseRows(name string, out answer) (array.RecordReader, error) {
 	if e := out.GetError(); e != nil {
 		return nil, fmt.Errorf("%s: %s", name, e.GetMessage())
 	}

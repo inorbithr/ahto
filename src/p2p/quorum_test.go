@@ -8,7 +8,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"filippo.io/edwards25519"
-	"github.com/0x19/ahto/src/p2p/p2ptest"
+	"github.com/inorbithr/ahto/src/p2p/p2ptest"
 	"slices"
 	"strings"
 	"testing"

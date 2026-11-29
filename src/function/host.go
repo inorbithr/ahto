@@ -11,7 +11,7 @@ import (
 	"github.com/tetratelabs/wazero/api"
 	"google.golang.org/protobuf/proto"
 
-	functionv1 "github.com/0x19/ahto/src/pb/ahto/function/v1"
+	functionv1 "github.com/inorbithr/ahto/src/pb/ahto/function/v1"
 )
 
 // The host module a function imports (proto/ahto/function/v1/function.proto, the ABI).
@@ -44,6 +44,10 @@ type call struct {
 	repo string
 	// alloc is the module's ahto_alloc, looked up once per instance.
 	alloc api.Function
+	// unsettled holds the inputs whose read_blob answered not_found or unavailable. Their
+	// rows are not cached: the blob may arrive with the next crawl, and a cached miss
+	// answered cached: true with no rows and no logs (an MCP retest, 2026-11-27).
+	unsettled map[string]bool
 }
 
 type callKey struct{}
@@ -120,8 +124,10 @@ func readBlob(ctx context.Context, mod api.Module, stack []uint64) {
 		data, err := c.r.opts.Blobs.ReadBlob(ctx, req.GetBlobOid())
 		switch limit := int64(c.fn.Manifest.Input.Match.MaxBytes); {
 		case errors.Is(err, ErrNotFound):
+			c.unsettled[req.GetBlobOid()] = true
 			resp.Error = &functionv1.Error{Code: CodeNotFound, Message: err.Error(), InputId: req.GetBlobOid()}
 		case err != nil:
+			c.unsettled[req.GetBlobOid()] = true
 			resp.Error = &functionv1.Error{Code: CodeUnavailable, Message: err.Error(), InputId: req.GetBlobOid()}
 		case limit > 0 && int64(len(data)) > limit:
 			resp.Error = &functionv1.Error{Code: CodeTooLarge, Message: fmt.Sprintf("%d bytes, the manifest allows %d", len(data), limit), InputId: req.GetBlobOid()}

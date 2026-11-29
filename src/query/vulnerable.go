@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/0x19/ahto/src/deps"
-	"github.com/0x19/ahto/src/git"
+	"github.com/inorbithr/ahto/src/deps"
+	"github.com/inorbithr/ahto/src/git"
 )
 
 // Step B of atlas/rfc/0009: the dependencies a repository's manifests pin at a commit,

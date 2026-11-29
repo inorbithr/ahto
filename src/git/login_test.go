@@ -13,8 +13,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/0x19/ahto/src/adapters"
-	"github.com/0x19/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/git/gittest"
 )
 
 const (

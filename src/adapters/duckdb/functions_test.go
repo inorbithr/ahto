@@ -11,7 +11,7 @@ import (
 
 	driver "github.com/duckdb/duckdb-go/v2"
 
-	"github.com/0x19/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
 )
 
 func double(_ context.Context, x int64) (int64, error) { return 2 * x, nil }

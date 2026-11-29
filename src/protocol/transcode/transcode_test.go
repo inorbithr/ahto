@@ -8,8 +8,8 @@ import (
 
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	"github.com/0x19/ahto/src/pb"
-	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/pb"
+	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
 )
 
 func TestTemplate(t *testing.T) {
@@ -138,5 +138,62 @@ func TestRpcsBindAndSchema(t *testing.T) {
 	count, _ := props["count"].(map[string]any)
 	if schema["type"] != "object" || count["type"] != "integer" || len(props) != 2 {
 		t.Errorf("schema: %v", schema)
+	}
+}
+
+// Every field of every rpc's input has a comment, since the comment is all a model reads
+// of it in a tool's schema; a field marked REQUIRED is in "required"; a Duration keeps
+// its comment and adds its format.
+func TestSchemaOfEveryInput(t *testing.T) {
+	files, err := pb.Files()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var missing []string
+	seen := map[protoreflect.FullName]bool{}
+	var walk func(md protoreflect.MessageDescriptor)
+	walk = func(md protoreflect.MessageDescriptor) {
+		if seen[md.FullName()] || strings.HasPrefix(string(md.FullName()), "google.") {
+			return
+		}
+		seen[md.FullName()] = true
+		if md.IsMapEntry() {
+			return // key and value are the map field's
+		}
+		for i := range md.Fields().Len() {
+			fd := md.Fields().Get(i)
+			if Comment(fd) == "" {
+				missing = append(missing, string(fd.FullName()))
+			}
+			if fd.Message() != nil {
+				walk(fd.Message())
+			}
+		}
+	}
+	files.RangeFiles(func(fd protoreflect.FileDescriptor) bool {
+		for i := range fd.Services().Len() {
+			ms := fd.Services().Get(i).Methods()
+			for j := range ms.Len() {
+				walk(ms.Get(j).Input())
+			}
+		}
+		return true
+	})
+	if len(missing) > 0 {
+		t.Errorf("%d input fields have no comment:\n%s", len(missing), strings.Join(missing, "\n"))
+	}
+
+	get, _ := files.FindDescriptorByName("ahto.source.v1.GetFileRequest")
+	if s := Schema(get.(protoreflect.MessageDescriptor)); !reflect.DeepEqual(s["required"], []any{"path"}) {
+		t.Errorf("GetFile required: %v", s["required"])
+	}
+	search, _ := files.FindDescriptorByName("ahto.source.v1.SearchRequest")
+	s := Schema(search.(protoreflect.MessageDescriptor))
+	timeout, _ := s["properties"].(map[string]any)["timeout"].(map[string]any)
+	if d, _ := timeout["description"].(string); !strings.Contains(d, "150 ms") || !strings.Contains(d, `"30s"`) {
+		t.Errorf("Search timeout description: %q", d)
+	}
+	if !reflect.DeepEqual(s["required"], []any{"text"}) {
+		t.Errorf("Search required: %v", s["required"])
 	}
 }

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0x19/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/git/gittest"
 )
 
 func TestEnvDropsGit(t *testing.T) {

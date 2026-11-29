@@ -16,7 +16,7 @@ import (
 
 	ts "github.com/tree-sitter/go-tree-sitter"
 
-	"github.com/0x19/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 // treeSitterLanguages are the languages parsed through a tree-sitter grammar, with their
@@ -318,11 +318,31 @@ func treeSitter(lang string, src []byte, o Options) *Result {
 	return res
 }
 
-// copyTree copies the tree under the cursor into tsn nodes.
+// copyTree copies the tree under the cursor into tsn nodes. The nodes and their kids
+// lists are cut from slabs, each kids list at its exact length: a 3 MB C file has two
+// million nodes, and one allocation each, with kids lists grown by append, held 200 MB
+// (2026-11-29).
 func copyTree(g *grammar, cur *ts.TreeCursor, hasErr bool, size int32) *tsn {
+	const slab = 4096
+	var nodes []tsn
+	var ptrs []*tsn
+	kids := func(n int) []*tsn {
+		if n > cap(ptrs)-len(ptrs) {
+			ptrs = make([]*tsn, 0, max(n, slab))
+		}
+		s := ptrs[len(ptrs) : len(ptrs) : len(ptrs)+n]
+		ptrs = ptrs[:len(ptrs)+n]
+		return s
+	}
+	var count uint
 	mk := func(parent *tsn) *tsn {
 		n := cur.Node()
-		k := &tsn{named: n.IsNamed(), parent: parent}
+		if len(nodes) == cap(nodes) {
+			nodes = make([]tsn, 0, slab)
+		}
+		nodes = append(nodes, tsn{named: n.IsNamed(), parent: parent})
+		k := &nodes[len(nodes)-1]
+		count = n.ChildCount()
 		if id := int(n.KindId()); id < len(g.kinds) {
 			k.kind = g.kinds[id]
 		} else {
@@ -341,22 +361,23 @@ func copyTree(g *grammar, cur *ts.TreeCursor, hasErr bool, size int32) *tsn {
 		return k
 	}
 	root := mk(nil)
-	var walk func(p *tsn)
-	walk = func(p *tsn) {
-		if !cur.GotoFirstChild() {
+	var walk func(p *tsn, n uint)
+	walk = func(p *tsn, n uint) {
+		if n == 0 || !cur.GotoFirstChild() {
 			return
 		}
+		p.kids = kids(int(n)) //nolint:gosec // G115: a node's child count
 		for {
 			k := mk(p)
 			p.kids = append(p.kids, k)
-			walk(k)
+			walk(k, count)
 			if !cur.GotoNextSibling() {
 				break
 			}
 		}
 		cur.GotoParent()
 	}
-	walk(root)
+	walk(root, count)
 	return root
 }
 

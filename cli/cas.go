@@ -11,8 +11,8 @@ import (
 	"github.com/rs/zerolog/log"
 	ucli "github.com/urfave/cli/v3"
 
-	"github.com/0x19/ahto/src/cas"
-	"github.com/0x19/ahto/src/cas/gocacheprog"
+	"github.com/inorbithr/ahto/src/cas"
+	"github.com/inorbithr/ahto/src/cas/gocacheprog"
 )
 
 // CasCommand is `ahto cas`: the content-addressed store (atlas/rfc/0013). Phase 1 has the
@@ -20,15 +20,16 @@ import (
 // and `ahto serve` does not use it.
 func CasCommand() *ucli.Command {
 	return &ucli.Command{
-		Name:  "cas",
-		Usage: "the content-addressed store: a local tier and a Go build cache helper (atlas/rfc/0013)",
+		Name:     "cas",
+		Usage:    "a content-addressed store, and a Go build cache on it",
+		Category: "Tools",
 		Commands: []*ucli.Command{
 			{
-				Name: "gocacheprog",
-				Usage: "serve GOCACHEPROG on the store: GOCACHEPROG=\"ahto cas gocacheprog --dir DIR\" go build ./... " +
-					"(stdout carries only the protocol; logs go to stderr)",
+				Name:        "gocacheprog",
+				Usage:       "serve the store to go build as its GOCACHEPROG",
+				Description: "Run as GOCACHEPROG=\"ahto cas gocacheprog --dir DIR\" go build ./... Stdout carries only the protocol; logs go to stderr.",
 				Flags: []ucli.Flag{
-					&ucli.StringFlag{Name: "dir", Required: true, Sources: ucli.EnvVars(EnvPrefix + "CAS_DIR"), Usage: "the store directory (or " + EnvPrefix + "CAS_DIR)"},
+					&ucli.StringFlag{Name: "dir", Required: true, Sources: ucli.EnvVars(EnvPrefix + "CAS_DIR"), Usage: "the store directory"},
 					&ucli.Int64Flag{Name: "max-bytes", Value: cas.DefaultMaxBytes, Sources: ucli.EnvVars(EnvPrefix + "CAS_MAX_BYTES"), Usage: "evict the least recently used blobs above this many bytes (a starting value, not measured)"},
 					&ucli.StringFlag{Name: "stats", Usage: "write the session's counters here as JSON on close"},
 				},

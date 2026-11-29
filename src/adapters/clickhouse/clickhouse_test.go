@@ -9,9 +9,9 @@ import (
 
 	ch "github.com/ClickHouse/clickhouse-go/v2"
 
-	"github.com/0x19/ahto/src/adapters"
-	"github.com/0x19/ahto/src/adapters/adapterstest"
-	"github.com/0x19/ahto/src/adapters/clickhouse"
+	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/adapters/adapterstest"
+	"github.com/inorbithr/ahto/src/adapters/clickhouse"
 )
 
 func TestClientOptions(t *testing.T) {

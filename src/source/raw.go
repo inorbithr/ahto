@@ -17,8 +17,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/0x19/ahto/src/git"
-	"github.com/0x19/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/protocol"
 )
 
 // rawPath is where the raw surface is mounted unless the config says otherwise.
@@ -78,15 +78,20 @@ func (s *Server) raw(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
 }
 
-// maxText is the most text GetFile puts in an answer; the rest is at raw_url.
-const maxText = 256 << 10
+// maxText and maxLines are the most text GetFile puts in an answer; the rest is at
+// raw_url, or in the next answer from next_start_line.
+const (
+	maxText  = 256 << 10
+	maxLines = 2000
+)
 
 // fileText is lines start to end of data (from 1, both included, 0 for the first or the
-// last), at most maxText bytes of whole lines. Data with a NUL in its first 8000 bytes is
+// last), at most maxLines whole lines and maxText bytes. next is the line after the last
+// one given when a cap stopped it, else 0. Data with a NUL in its first 8000 bytes is
 // binary and has no text, as git decides.
-func fileText(data []byte, start, end int) (text string, binary bool, total int32, truncated bool) {
+func fileText(data []byte, start, end int) (text string, binary bool, total int32, next int32) {
 	if bytes.IndexByte(data[:min(len(data), 8000)], 0) >= 0 {
-		return "", true, 0, false
+		return "", true, 0, 0
 	}
 	lines := bytes.SplitAfter(data, []byte("\n"))
 	if n := len(lines); len(lines[n-1]) == 0 {
@@ -98,12 +103,12 @@ func fileText(data []byte, start, end int) (text string, binary bool, total int3
 	}
 	var b strings.Builder
 	for i := start; i <= end; i++ {
-		if b.Len()+len(lines[i-1]) > maxText {
-			return b.String(), false, int32(len(lines)), true //nolint:gosec // a blob has fewer lines than int32
+		if i-start == maxLines || b.Len()+len(lines[i-1]) > maxText {
+			return b.String(), false, int32(len(lines)), int32(i) //nolint:gosec // a blob has fewer lines than int32
 		}
 		b.Write(lines[i-1])
 	}
-	return b.String(), false, int32(len(lines)), false //nolint:gosec // a blob has fewer lines than int32
+	return b.String(), false, int32(len(lines)), 0 //nolint:gosec // a blob has fewer lines than int32
 }
 
 // blob reads a blob of a repository through the repository's held cat-file stream.

@@ -13,10 +13,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 
-	"github.com/0x19/ahto/src/config"
-	"github.com/0x19/ahto/src/crawl"
-	"github.com/0x19/ahto/src/git"
-	"github.com/0x19/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/crawl"
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/internal/broadcast"
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 // Job states.
@@ -137,7 +138,7 @@ type Syncer struct {
 	queue  chan string
 	write  chan struct{} // the write slot: jobs and Remove take it in turn
 	// changed is closed, and replaced, each time a job is added, changes or is forgotten.
-	changed chan struct{}
+	changed broadcast.Signal
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -158,7 +159,7 @@ func New(s lake.Settings, o Options) (*Syncer, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	y := &Syncer{settings: s, opt: o, sched: sched, jobs: map[string]*job{}, failed: map[string]time.Time{},
-		queue: make(chan string, maxQueued), write: make(chan struct{}, 1), changed: make(chan struct{}), ctx: ctx, cancel: cancel}
+		queue: make(chan string, maxQueued), write: make(chan struct{}, 1), ctx: ctx, cancel: cancel}
 	y.allowLocal.Store(o.AllowLocal)
 	return y, nil
 }
@@ -321,17 +322,12 @@ func (y *Syncer) enqueue(j *job) (Job, error) {
 }
 
 // notify wakes every Changed waiter. y.mu is held.
-func (y *Syncer) notify() {
-	close(y.changed)
-	y.changed = make(chan struct{})
-}
+func (y *Syncer) notify() { y.changed.Notify() }
 
 // Changed is closed the next time a job is added, changes or is forgotten; a watcher
 // takes it, reads Jobs, and waits on it.
 func (y *Syncer) Changed() <-chan struct{} {
-	y.mu.Lock()
-	defer y.mu.Unlock()
-	return y.changed
+	return y.changed.C()
 }
 
 // prune forgets the oldest finished jobs beyond keepJobs. y.mu is held.

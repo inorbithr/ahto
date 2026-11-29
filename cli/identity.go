@@ -12,9 +12,9 @@ import (
 	"github.com/hashicorp/raft"
 	"github.com/libp2p/go-libp2p/core/peer"
 
-	"github.com/0x19/ahto/src/identity"
-	"github.com/0x19/ahto/src/p2p"
-	"github.com/0x19/ahto/src/p2p/authority"
+	"github.com/inorbithr/ahto/src/identity"
+	"github.com/inorbithr/ahto/src/p2p"
+	"github.com/inorbithr/ahto/src/p2p/authority"
 )
 
 // member is the gateway's identity (RFC 0014): the identity service over the network's v2

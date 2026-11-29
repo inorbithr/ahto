@@ -5,7 +5,7 @@ scope: project
 created: 2026-11-22T14:21:30.845707Z
 updated: 2026-11-22T14:21:30.845707Z
 checked: 2026-11-06
-why: seed from the Security role (catalogue v2); source https://datatracker.ietf.org/doc/html/rfc9700
+why: seed from the security checklist; source https://datatracker.ietf.org/doc/html/rfc9700
 pinned: false
 refs: []
 ---

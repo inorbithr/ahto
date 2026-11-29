@@ -460,7 +460,7 @@ const file_ahto_settings_v1_settings_proto_rawDesc = "" +
 	"\arestart\x18\x03 \x03(\tR\arestart2\x87\x02\n" +
 	"\x0fSettingsService\x12v\n" +
 	"\fListSettings\x12%.ahto.settings.v1.ListSettingsRequest\x1a&.ahto.settings.v1.ListSettingsResponse\"\x17\x82\xd3\xe4\x93\x02\x0e\x12\f/v1/settings\x90\x02\x01\x12|\n" +
-	"\x0eUpdateSettings\x12'.ahto.settings.v1.UpdateSettingsRequest\x1a(.ahto.settings.v1.UpdateSettingsResponse\"\x17\x82\xd3\xe4\x93\x02\x11:\x01*\"\f/v1/settingsB9Z7github.com/0x19/ahto/src/pb/ahto/settings/v1;settingsv1b\x06proto3"
+	"\x0eUpdateSettings\x12'.ahto.settings.v1.UpdateSettingsRequest\x1a(.ahto.settings.v1.UpdateSettingsResponse\"\x17\x82\xd3\xe4\x93\x02\x11:\x01*\"\f/v1/settingsB>Z<github.com/inorbithr/ahto/src/pb/ahto/settings/v1;settingsv1b\x06proto3"
 
 var (
 	file_ahto_settings_v1_settings_proto_rawDescOnce sync.Once

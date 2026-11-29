@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x19/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 // Find takes the end of a display name, as owner/name or a URL is, when no whole name

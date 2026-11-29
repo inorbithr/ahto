@@ -9,10 +9,10 @@ import (
 
 	ucli "github.com/urfave/cli/v3"
 
-	"github.com/0x19/ahto/src/adapters/duckdb"
-	"github.com/0x19/ahto/src/config"
-	"github.com/0x19/ahto/src/git"
-	"github.com/0x19/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/config"
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/lake"
 )
 
 // check is one line of `ahto doctor`.
@@ -27,9 +27,10 @@ type check struct {
 // does not fail it.
 func DoctorCommand() *ucli.Command {
 	return &ucli.Command{
-		Name:  "doctor",
-		Usage: "check Git, the lake and the linked DuckDB",
-		Flags: []ucli.Flag{outputFlag()},
+		Name:     "doctor",
+		Usage:    "check Git, the lake and the linked DuckDB",
+		Category: "Setup",
+		Flags:    []ucli.Flag{outputFlag()},
 		Action: func(ctx context.Context, cmd *ucli.Command) error {
 			cfg, _ := config.FromContext[Settings](ctx)
 			checks := doctor(ctx, cfg.Lake)

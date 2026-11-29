@@ -5,7 +5,7 @@ scope: project
 created: 2026-11-22T14:21:30.845693Z
 updated: 2026-11-22T14:21:30.845693Z
 checked: 2026-11-06
-why: seed from the Security role (catalogue v2); source https://csrc.nist.gov/pubs/sp/800/218/final
+why: seed from the security checklist; source https://csrc.nist.gov/pubs/sp/800/218/final
 pinned: false
 refs: []
 ---

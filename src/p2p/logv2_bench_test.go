@@ -3,7 +3,7 @@ package p2p
 import (
 	"crypto/ed25519"
 	"crypto/rand"
-	"github.com/0x19/ahto/src/p2p/p2ptest"
+	"github.com/inorbithr/ahto/src/p2p/p2ptest"
 	"os"
 	"path/filepath"
 	"sync"

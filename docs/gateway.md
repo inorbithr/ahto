@@ -19,6 +19,7 @@ Every surface serves the same catalog of rpcs, on the same port.
 | Surface | Path | What it is |
 |---|---|---|
 | `mcp` | `/mcp` | One MCP tool per rpc, named `<backend>_<method>` (streamable HTTP) |
+| `mcp_sse` | `/sse` | The same tools over HTTP with server-sent events, for older MCP clients |
 | `rest` | `/` | The `google.api.http` routes; a server stream is server-sent events |
 | `jsonrpc` | `/rpc` | JSON-RPC 2.0; `rpc.discover` answers an OpenRPC document |
 | `openapi` | `/openapi.json` | The OpenAPI 3.1 document of the REST routes |
@@ -31,6 +32,24 @@ Every surface serves the same catalog of rpcs, on the same port.
 | `grpc` | any path | gRPC on the same port (HTTP/2, plaintext or TLS) |
 
 Two more paths: `/healthz` says the process is up, and `/readyz` lists the backends.
+
+### The web app
+
+The released binary has the web app (`ui/app`) built in, and `ahto serve` answers it on the
+same port: open `http://127.0.0.1:8080`. Every path above is then also below `/api`, which
+is where the web app calls: `/api/mcp`, `/api/v1/base/ping`, `/api/llms.txt`. A request
+below `/api` is served without it and with `/api` in `X-Forwarded-Prefix`, after any prefix
+a proxy in front sent, so the pages for agents name the right paths.
+
+The gateway's own paths win at the root: `/mcp`, `/healthz`, `/llms.txt`, `/openapi.json`
+and the REST routes (`/v1/...`) answer as they do without the web app, and a mistyped
+`/v1` path is still a JSON 404. Any other `GET` or `HEAD` gets the web app's file, or its
+`index.html` for a client that takes HTML. Files under `/assets/` are cached for a year
+(their names change with each build); the rest is checked on every load. gRPC is unchanged.
+
+`ahto serve --no-ui` leaves the web app out, and so does `serve --stdio`. A binary built
+without `ui/app/dist` (`scripts/build.sh` embeds it when it is there) serves the gateway
+alone.
 
 ### Pages for agents
 
@@ -66,6 +85,10 @@ curl 127.0.0.1:8080/openapi.json
 ```
 
 Fields of nested messages are query parameters with dots: `?filter.page.size=5`.
+
+When two routes match one path, the one with more literal segments is served:
+`GET /v1/tasks/tree` is `GetTree`, not `GetTask` with the id `tree`. A tie goes to the rpc
+listed first.
 
 ### JSON-RPC
 
@@ -142,7 +165,7 @@ that is unknown or denied answers `Unimplemented`.
 ### MCP
 
 ```sh
-mise run mcp:add      # register the running gateway in Claude Code as "ahto"
+mise run mcp:add      # register the gateway in Claude Code as "ahto" for every folder
 mise run mcp:tools    # print the tool table as JSON, serve nothing
 ```
 
@@ -150,11 +173,98 @@ Each rpc is one tool. Its description is the comment of the rpc in the proto fil
 input schema is built from the request message. A server stream is collected into one
 answer, up to the limits in `protocol.streams` or `protocol.mcp`.
 
+A tool's hints (read only, destructive, idempotent) follow from the rpc: one served by
+`GET` or marked `NO_SIDE_EFFECTS` reads, one marked `IDEMPOTENT` is idempotent, and a write
+destroys unless its name starts with `Add` or `Sync`. An rpc can set them itself with the
+option `(ahto.base.v1.tool)` from `proto/ahto/base/v1/options.proto`, as the task service
+does for `UpdateTask` (a write that destroys nothing) and `Import` (idempotent).
+
+By default `tools/list` is brief: each tool has its title, the first sentence of its
+description and the names and types of its fields, and a `describe_tools` tool gives any tool in
+full (schema and description). The full list of every tool is about 60 KB, which every
+session would read before its first call. `/mcp?tools=full` lists them in full;
+`protocol.mcp.brief: false` makes full the default, and then `/mcp?tools=brief` gives the
+brief list. stdio follows `protocol.mcp.brief`. Every tool can be called either way.
+
+Two resources let a client attach context by URI. `ahto://schema` is the schema of every
+lake table (what `source_get_schema` answers), and the template
+`ahto://{repo}/{commit}/{+path}` is the text of one file: `repo` is the repository id,
+`commit` an id, branch or tag, or `HEAD` or `-` for the default branch head. Each is read
+through its tool, so it is listed only while `protocol.mcp` lists that tool. A file over
+`source_get_file`'s caps answers its first part, and `_meta` says `truncated` and
+`next_start_line` for `source_get_file` to read on; a binary file has no text and `_meta`
+says `binary` and `raw_url`. Tool answers are JSON text with no `outputSchema`: each fits
+`max_bytes` or says `_truncated`, and the input schema and description say the fields.
+
+The server's `instructions` say which tool to call when: `source_list_repositories` first, since
+the other tools take its repository id; `source_run_query` after `source_get_schema` for counts
+and rankings; `function_call` with `explain_symbol` for one symbol; `source_get_file` with lines
+to read code. Three prompts start common tasks, and most clients show them as slash commands:
+
+| Prompt | Arguments | What it asks the agent to do |
+|---|---|---|
+| `ahto_start` | none | list the repositories, with the order of calls above |
+| `ahto_explain` | `symbol` (required), `repo` | explain a symbol: `explain_symbol`, then its definition with `source_get_file` |
+| `ahto_review` | `commit` (default the head), `repo` | review a commit: `source_get_commit`, the `impact` function, `source_get_review` |
+
+There is one MCP server with one tool table, reachable three ways:
+
+| Transport | How | For |
+|---|---|---|
+| Streamable HTTP | `/mcp` on the gateway's port | most clients; each request stands alone |
+| HTTP with server-sent events | `GET /sse` opens the stream, which names the URL to POST to | clients that only speak the older (2024-11-05) transport |
+| stdio | `ahto serve --stdio` | clients that start the server themselves |
+
+The two HTTP transports pass the same local-only check as every other surface, and either
+can be turned off or moved under `protocol.surfaces`. A session that stays open (stdio or
+SSE) is told with `notifications/tools/list_changed` when a backend that was down comes up
+and its tools appear.
+
+With `--stdio`, ahto reads one JSON-RPC message per line from stdin and writes its answers
+to stdout, and nothing else; logs go to stderr. It binds no port and does not start the
+peer-to-peer node. The client is the process that started it, so it has the rights of a
+loopback client even when `protocol.allow_remote` is set. It exits when stdin closes. A
+client config that starts it:
+
+```json
+{
+  "mcpServers": {
+    "ahto": {
+      "command": "ahto",
+      "args": ["serve", "--stdio"]
+    }
+  }
+}
+```
+
+Add `"--config", "/path/to/ahto.yaml"` before `"serve"` to use a config file other than the
+default one.
+
+### Agents in this repository
+
+An agent opened in this repository knows ahto and reaches the gateway with nothing set up on
+the machine (ADR 0012, RFC 0019). The files are committed:
+
+| File | Read by | What it holds |
+|---|---|---|
+| `AGENTS.md` | Codex, Cursor, Copilot, Gemini, Zed, opencode, Amp, Junie and most others | what ahto is, which tool when, how to test and commit |
+| `CLAUDE.md` | Claude Code | `@AGENTS.md`, so both read one text |
+| `.mcp.json` | Claude Code, VS Code Copilot, Grok | the server `ahto` at `${AHTO_MCP_URL:-http://127.0.0.1:8080/mcp}` |
+| `.claude/settings.json` | Claude Code | turns `ahto` on and allows its read-only tools with no prompt |
+| `.claude/skills/ahto-mcp/` | Claude Code, Cursor, Cline, opencode, Amp, Goose | the skill: the order of calls, cut answers, what not to call |
+| `.agents/skills/ahto-mcp` | Codex, Gemini, Zed, Amp, Goose | a link to the same skill |
+
+Claude Code asks once whether to trust the folder; after that the server and the read-only
+tools work. The tools that change state (adding, removing or syncing a repository, adding a
+function, changing settings, running an agent) still ask each time. Set `AHTO_MCP_URL` when
+the gateway runs on another port. Personal settings go in `.claude/settings.local.json`,
+which git ignores, as it ignores every other file in `.claude/`.
+
 ## The source service
 
 `ahto serve` also serves the lake (`--lake` or `lake.dir`) as `ahto.source.v1.SourceService`
-(`proto/ahto/source/v1/source.proto`, RFC 0005), for a code browser and for agents. It
-holds one DuckDB engine, opened read-only and locked down (RFC 0004), checks the lake's
+(`proto/ahto/source/v1/source.proto`), for a code browser and for agents. It
+holds one DuckDB engine, opened read-only and locked down, checks the lake's
 manifest every second and swaps to a new engine when a crawl or `storage gc` publishes;
 calls in flight finish on the old engine. With no lake the calls answer `Unavailable`
 until one appears.
@@ -238,8 +348,7 @@ mise tasks build with the tag.
 
 ### The workbench rpcs
 
-The developer workbench boards (PRD 0002) read five more rpcs (RFC 0005, section of
-2026-11-23):
+The developer workbench boards of the web app read five more rpcs:
 
 - `ListFileStats` lists the files of `commit` under `path`, by path, each with its kind,
   size, lines, language, and the first-parent commits that change it (`commits`, distinct
@@ -278,6 +387,66 @@ as `5s`) as query parameters; it answers `Cache-Control: no-store` and no `ETag`
 ```sh
 curl -o city.arrow '127.0.0.1:8080/arrow/v1/<repo>/stats?commit=<id>'
 curl -o rows.arrow --data-binary 'SELECT * FROM commits' '127.0.0.1:8080/arrow/v1/<repo>/query?limit=50000'
+```
+
+## The task service
+
+The task service (`proto/ahto/task/v1/task.proto`, backend `task`) keeps the node's task
+tree: projects at the root, epics under them, and tasks to any depth. The design is in
+[RFC 0020](../atlas/rfc/0020-native-task-tree.md) and
+[ADR 0014](../atlas/adr/0014-tasks-are-native-one-store-per-node-merged-per-field.md).
+
+The tree lives in one DuckDB file, `tasks.path` (by default `tasks/tasks.duckdb` in ahto's
+data folder). Only `ahto serve` opens it. In any other command, or when another process holds
+the file, every task rpc answers `UNAVAILABLE` and says why. In public mode every task rpc
+answers `PERMISSION_DENIED`: the tree is the owner's own.
+
+| Rpc | REST | What it does |
+|---|---|---|
+| `ListTasks` | `GET /v1/tasks` | tasks by parent, depth, state, label, repository or assignee, paged |
+| `GetTask` | `GET /v1/tasks/{id}` | one task with its path from the root, its links and its rollup |
+| `GetTree` | `GET /v1/tasks/tree` | a subtree in rank order, to a depth, with each node's rollup |
+| `AddTask` | `POST /v1/tasks` | a task under a parent, or a project; after or before a sibling |
+| `UpdateTask` | `PATCH /v1/tasks/{id}` | the fields in `update_mask` |
+| `MoveTask` | `POST /v1/tasks/{id}/move` | to another parent or place among siblings |
+| `SetState` | `POST /v1/tasks/{id}/state` | the state, with evidence, a pull request or a reason |
+| `AddLink`, `RemoveLink` | `POST /v1/tasks/{from_id}/links`, `.../links/remove` | `depends_on`, `relates`, `duplicates` |
+| `AddComment` | `POST /v1/tasks/{task_id}/comments` | a comment, kept in the history |
+| `RemoveTask` | `DELETE /v1/tasks/{id}` | a tombstone on the task and its subtree |
+| `ListHistory` | `GET /v1/tasks/history` | the ops of a task or a subtree, newest first, paged |
+| `ListNext` | `GET /v1/tasks/next` | ready tasks whose dependencies are done, by due day then rank |
+| `WatchTasks` | `GET /v1/tasks/watch` | a stream of new ops |
+| `Export`, `Import` | `GET /v1/tasks/export`, `POST /v1/tasks/import` | the whole op log in the `ahto.task.v1` format |
+
+States are `backlog`, `ready`, `doing`, `review`, `done` and `dropped`. A rollup counts the
+subtree below a task, not the task itself: total, done, dropped, hours and the latest due day.
+
+**Guards.** A write that breaks a rule answers `FAILED_PRECONDITION` with a `Refusal` detail
+naming the guard: `dependencies_done` (doing while a dependency is open), `open_children`
+(done while a child is open), `evidence` (done with no evidence and no pull request) and
+`reason` (dropped, or leaving done, without one). These four are skipped by a
+`force_reason`, which the op keeps with the guards it skipped. `move_cycle`,
+`dependency_cycle`, `missing` and `state` keep the tree whole and cannot be forced. Over REST
+a refusal is HTTP 400.
+
+**Versions.** Every task has a `version`. Pass it as `expected_version` on a write: when the
+task changed since, the write answers `ABORTED` with a `Conflict` detail that holds the task
+as it is now. Without `expected_version` the write is blind. Links and comments do not change
+the version.
+
+**History.** Every write is an op in an append-only log: its `op_id` is the SHA-256 of its
+fields, and with p2p on and its key there, `sig` is the node's ed25519 signature. `Import`
+refuses an export with a changed op, adds only the ops the store lacks, and works the tree out
+again, so importing twice adds nothing.
+
+```sh
+curl -X POST 127.0.0.1:8080/v1/tasks -d '{"title":"ahto","state":"STATE_READY"}'
+curl -X POST 127.0.0.1:8080/v1/tasks -d '{"parent_id":"<id>","title":"write the docs","state":"STATE_READY","due_on":"2026-12-15"}'
+curl '127.0.0.1:8080/v1/tasks/tree?id=<id>&depth=2'
+curl 127.0.0.1:8080/v1/tasks/next
+curl -X POST 127.0.0.1:8080/v1/tasks/<id>/state -d '{"state":"STATE_DONE","pr":"<pull request url>"}'
+curl -o tasks.json 127.0.0.1:8080/v1/tasks/export
+curl -X POST 127.0.0.1:8080/v1/tasks/import --data-binary @tasks.json   # on another node
 ```
 
 ## Configuration

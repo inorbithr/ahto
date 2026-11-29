@@ -18,7 +18,7 @@ import "google/api/annotations.proto";
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 
-option go_package = "github.com/0x19/ahto/src/pb/ahto/identity/v1;identityv1";
+option go_package = "github.com/inorbithr/ahto/src/pb/ahto/identity/v1;identityv1";
 
 // IdentityService signs people in and manages the members, roles and policy of a network.
 service IdentityService {
@@ -284,16 +284,23 @@ message VerifySignInRequest {
 
 // A device key's signature over the sign-in text.
 message KeySignature {
+  // The device key, in hex, as the log holds it.
   string credential_id = 1;
+  // The key's signature over the sign-in text.
   bytes signature = 2;
 }
 
 // A WebAuthn assertion, as the browser returns it.
 message WebAuthnAssertion {
+  // The passkey's credential id, base64url without padding.
   string credential_id = 1;
+  // clientDataJSON, as the browser returns it.
   bytes client_data_json = 2;
+  // authenticatorData, as the browser returns it.
   bytes authenticator_data = 3;
+  // The assertion's signature, as the browser returns it.
   bytes signature = 4;
+  // userHandle, if the browser returns one; it must be the passkey's person.
   bytes user_handle = 5;
 }
 
@@ -457,6 +464,7 @@ message ListPersonsResponse {
 }
 
 message GetPersonRequest {
+  // The person's id.
   string id = 1;
 }
 
@@ -511,9 +519,12 @@ message ListCredentialsResponse {
 
 // A credential being added, with proof that its holder has the key.
 message NewCredential {
+  // A name for the credential, such as the device it is on.
   string label = 1;
   oneof key {
+    // A device key.
     DeviceKey device_key = 2;
+    // A passkey.
     WebAuthnRegistration passkey = 3;
   }
 }
@@ -522,21 +533,28 @@ message NewCredential {
 // "ahto-poc" the RFC defines byte by byte, which commits to the network, the nonce and
 // this public key. A sign-in signature is not accepted here, nor the other way round.
 message DeviceKey {
+  // The key's signature algorithm.
   KeyType key_type = 1;
+  // The raw public key: 32 bytes for Ed25519, the 65-byte uncompressed point for P-256, the encoded key for ML-DSA-65.
   bytes public_key = 2;
+  // The proof of possession described above.
   bytes signature = 3;
+  // What the key may do on the transport; unspecified for a key that only signs in.
   TransportRole transport_role = 4;
 }
 
 // A WebAuthn registration, as the browser returns it.
 message WebAuthnRegistration {
+  // clientDataJSON, as the browser returns it.
   bytes client_data_json = 1;
+  // attestationObject, as the browser returns it.
   bytes attestation_object = 2;
 }
 
 message AddCredentialRequest {
   // The nonce from CreateSignInChallenge that the new key signed.
   bytes nonce = 1;
+  // The credential to add to the caller's own person.
   NewCredential credential = 2;
 }
 
@@ -572,8 +590,11 @@ message ListWorkloadsResponse {
 }
 
 message AdmitWorkloadRequest {
+  // The workload's libp2p peer id.
   string peer_id = 1;
+  // A name for the workload.
   string name = 2;
+  // What the workload may do on the transport.
   TransportRole transport_role = 3;
 }
 
@@ -598,6 +619,7 @@ message Invite {
 message CreateInviteRequest {
   reserved 2;
   reserved "note";
+  // The role the person who accepts it gets.
   Role role = 1;
   // How long it is valid; 0 means 7 days.
   google.protobuf.Duration ttl = 3;
@@ -628,7 +650,9 @@ message AcceptInviteRequest {
   string token = 1;
   // The nonce from CreateSignInChallenge that the credential signed.
   bytes nonce = 2;
+  // The name the person shows to others, as the network's names policy allows.
   string display_name = 3;
+  // The person's first credential.
   NewCredential credential = 4;
 }
 
@@ -640,6 +664,7 @@ message AcceptInviteResponse {
 message GrantRoleRequest {
   // A person or a workload id.
   string principal_id = 1;
+  // The role to grant.
   Role role = 2;
   // A glob over the request's resource (a repo name); empty for the whole network.
   string resource = 3;
@@ -658,9 +683,13 @@ message RevokeRoleResponse {}
 
 message RevokeRequest {
   oneof target {
+    // A person, with every credential and session of theirs.
     string person_id = 1;
+    // One credential, and the sessions signed in with it.
     string credential_id = 2;
+    // A workload.
     string workload_id = 3;
+    // An invite not yet accepted.
     string invite_id = 4;
   }
   // Why, in a few words. Kept in the log and the audit trail, so it must not carry
@@ -699,13 +728,17 @@ message NetworkPolicy {
     NAMES_ADMINS = 2;
     NAMES_LOCAL = 3;
   }
+  // How long sessions last; unspecified keeps the network's.
   SessionProfile session_profile = 1;
   // Output only: the limits the profile sets.
   google.protobuf.Duration idle_timeout = 2;
+  // Output only: the longest a session lasts, renewals included; 0 for no limit.
   google.protobuf.Duration absolute_timeout = 3;
+  // What a node does while it holds no lease.
   OutagePolicy outage = 4;
   // For OUTAGE_POLICY_SERVE_LAST_VERIFIED: 1 to 60; 0 means 15.
   int32 outage_minutes = 5;
+  // Who sees people's names.
   Names names = 6;
   // How long an epoch certificate lasts (T); 0 means 24 hours. At most 7 days; a larger
   // value is refused.
@@ -725,6 +758,7 @@ message NetworkPolicy {
     // served.
     repeated bytes attestation_roots = 3;
   }
+  // Which authenticators a passkey may come from.
   Authenticators authenticators = 8;
 }
 
@@ -735,6 +769,7 @@ message GetNetworkPolicyResponse {
 }
 
 message SetNetworkPolicyRequest {
+  // The policy to sign into the log.
   NetworkPolicy policy = 1;
 }
 
@@ -744,8 +779,11 @@ message SetNetworkPolicyResponse {
 
 // A key that can sign recovery and guardian changes.
 message Guardian {
+  // A name for the guardian, such as who holds the key.
   string label = 1;
+  // The key's signature algorithm; only Ed25519 for now.
   KeyType key_type = 2;
+  // The raw 32-byte public key.
   bytes public_key = 3;
   // Output only.
   string fingerprint = 4;
@@ -795,7 +833,9 @@ message ListGuardiansResponse {
 }
 
 message SetGuardiansRequest {
+  // The whole new set: it replaces the one in force.
   repeated Guardian guardians = 1;
+  // How many guardians must sign a recovery or a guardian change.
   int32 threshold = 2;
 }
 
@@ -810,9 +850,11 @@ message StartRecoveryRehearsalResponse {
 }
 
 message SignQuorumRequestRequest {
+  // The quorum request's id.
   string id = 1;
-  // The guardian's fingerprint and its signature over the request's payload.
+  // The signing guardian's fingerprint.
   string fingerprint = 2;
+  // The guardian's signature over the request's payload.
   bytes signature = 3;
 }
 
@@ -821,6 +863,7 @@ message SignQuorumRequestResponse {
 }
 
 message CancelQuorumRequestRequest {
+  // The quorum request's id.
   string id = 1;
 }
 
@@ -868,7 +911,9 @@ message ListAuditEventsRequest {
   string action = 1;
   // Only actions by this person.
   string person_id = 2;
+  // Only events at or after this time.
   google.protobuf.Timestamp since = 3;
+  // Only events before this time.
   google.protobuf.Timestamp until = 4;
   // At most this many, 1 to 200; 0 means 50.
   int32 page_size = 5;
@@ -885,6 +930,7 @@ message ListAuditEventsResponse {
 }
 
 message ExportAuditEventsRequest {
+  // Events at or after this time; empty from the first.
   google.protobuf.Timestamp since = 1;
   // Empty: up to now.
   google.protobuf.Timestamp until = 2;

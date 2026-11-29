@@ -7,7 +7,7 @@ import (
 
 	ucli "github.com/urfave/cli/v3"
 
-	"github.com/0x19/ahto/src/records"
+	"github.com/inorbithr/ahto/src/records"
 )
 
 // outputFlag is -o, --output on every command that prints records (atlas/rfc/0004,

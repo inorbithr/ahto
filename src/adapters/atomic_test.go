@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/0x19/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/adapters"
 )
 
 // WriteOnce writes a new name, refuses one already there and leaves no temporary file.

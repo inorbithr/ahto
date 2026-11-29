@@ -20,15 +20,16 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/0x19/ahto/src/adapters/duckdb"
-	"github.com/0x19/ahto/src/crawl"
-	"github.com/0x19/ahto/src/git"
-	"github.com/0x19/ahto/src/lake"
-	"github.com/0x19/ahto/src/pb"
-	sourcev1 "github.com/0x19/ahto/src/pb/ahto/source/v1"
-	"github.com/0x19/ahto/src/protocol"
-	"github.com/0x19/ahto/src/query"
-	"github.com/0x19/ahto/src/syncer"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/crawl"
+	"github.com/inorbithr/ahto/src/forge"
+	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/pb"
+	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/query"
+	"github.com/inorbithr/ahto/src/syncer"
 )
 
 // PollInterval is how often the server looks for a new manifest.
@@ -45,6 +46,8 @@ type Server struct {
 	version  string
 	logger   zerolog.Logger
 	runner   *git.Runner
+	// forge asks GitHub and Gerrit for the review of a commit (GetReview).
+	forge *forge.Client
 
 	ctx    context.Context // lives until Close; the held cat-file streams run under it
 	cancel context.CancelFunc
@@ -98,6 +101,8 @@ type state struct {
 	cache *lru
 	// lapses keeps whole time-lapses, the messages StreamTimeLapse sent (streams.go).
 	lapses *lru
+	// arrows keeps the Arrow IPC bytes of the named routes of the Arrow surface (arrow.go).
+	arrows *lru
 }
 
 // New returns a server over the lake of s. It opens nothing until Start or the first
@@ -112,7 +117,7 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Server{settings: s, version: version, logger: logger, runner: runner, ctx: ctx, cancel: cancel,
+	return &Server{settings: s, version: version, logger: logger, runner: runner, forge: &forge.Client{}, ctx: ctx, cancel: cancel,
 		blobs: blobs{held: map[string]*heldStream{}}, sync: y, kept: newLRU(keptEntries)}, nil
 }
 
@@ -120,8 +125,9 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 // `ahto serve` turns it on unless the gateway accepts remote clients.
 func (s *Server) AllowLocalFolders(on bool) { s.sync.AllowLocal(on) }
 
-// SetPublic turns public mode on or off: in public mode a query DuckDB refuses is
-// answered with its kind only, not DuckDB's message and where it points.
+// SetPublic turns public mode on or off: in public mode no email address leaves the
+// server (an email field is empty, a text has each address masked), and a query DuckDB
+// refuses is answered with its kind only, not DuckDB's message and where it points.
 func (s *Server) SetPublic(on bool) { s.public.Store(on) }
 
 // Local is the server as a backend of the gateway.
@@ -217,7 +223,7 @@ func (s *Server) open(ctx context.Context) (*state, error) {
 		_ = l.Close()
 		return nil, nil
 	}
-	st := &state{seq: m.Seq, lakeID: m.LakeID, lake: l, repos: map[string]*query.Repo{}, gone: make(chan struct{}), cache: newLRU(cacheEntries), lapses: newLRU(lapseEntries), feeds: feedsOf(m)}
+	st := &state{seq: m.Seq, lakeID: m.LakeID, lake: l, repos: map[string]*query.Repo{}, gone: make(chan struct{}), cache: newLRU(cacheEntries), lapses: newLRU(lapseEntries), arrows: newLRU(arrowEntries), feeds: feedsOf(m)}
 	fail := func(err error) (*state, error) {
 		if st.engine != nil {
 			_ = st.engine.Close()
@@ -359,11 +365,15 @@ func grpcError(err error) error {
 	return status.Error(codes.Internal, err.Error())
 }
 
-// commitArg is the commit an rpc names: a full commit id, or a prefix of one commit of r
-// as git takes a short id (query.Repo.Expand). Branches and tags go through Resolve, so
-// an answer for a commit never changes.
+// commitArg is the commit an rpc names, as Resolve takes a rev (query.Repo.At): a full
+// commit id as it is, else a branch or tag of the last snapshot, a prefix of one commit of
+// r as git takes a short id, or empty and HEAD for the default branch head. Only an answer
+// for a full id is cached as immutable over HTTP (fixedCommit).
 func commitArg(ctx context.Context, r *query.Repo, commit string) (git.OID, error) {
-	o, err := r.Expand(ctx, commit)
+	if o, _, err := git.ParseOID(commit); err == nil {
+		return o, nil
+	}
+	o, err := r.At(ctx, commit, "commit")
 	if err != nil {
 		return "", grpcError(err)
 	}

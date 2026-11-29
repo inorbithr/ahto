@@ -16,9 +16,10 @@ import (
 	"strings"
 	"unsafe"
 
-	"github.com/0x19/ahto/src/internal/digest"
-	"github.com/0x19/ahto/src/lake/lakedir"
-	"github.com/0x19/ahto/src/records"
+	"github.com/inorbithr/ahto/src/internal/atomicfile"
+	"github.com/inorbithr/ahto/src/internal/digest"
+	"github.com/inorbithr/ahto/src/lake/lakedir"
+	"github.com/inorbithr/ahto/src/records"
 )
 
 // File is a file of a tree: its path (nil when the name is not UTF-8), mode, kind,
@@ -174,19 +175,7 @@ func Save(dir string, stamp Stamp, key string, files []File) error {
 	if err := os.MkdirAll(folder, 0o750); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(folder, ".tmp-*")
-	if err != nil {
-		return err
-	}
-	_, err = tmp.Write(buf)
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(tmp.Name(), filepath.Join(folder, key))
-	}
-	if err != nil {
-		_ = os.Remove(tmp.Name())
+	if err := atomicfile.Write(filepath.Join(folder, key), buf); err != nil {
 		return err
 	}
 	prune(folder)
