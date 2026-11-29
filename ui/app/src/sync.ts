@@ -63,7 +63,7 @@ export function stageText(j: SyncJob): string {
     case "deriving":
       return "Building the read models";
     case "parsing":
-      return "Reading the Go files";
+      return "Parsing the source files";
     default:
       return "Running";
   }
