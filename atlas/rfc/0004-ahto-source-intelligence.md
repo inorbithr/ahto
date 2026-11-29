@@ -3852,3 +3852,55 @@ measured with `time -l` and `GODEBUG=gctrace=1`:
   skips them today.
 - The parse of the demo lake itself. The owner deploys and runs it; its counts go in
   atlas/studies/0007.
+
+## Parse the files at HEAD first (2026-11-29)
+
+### Asked
+
+The UI session, 2026-11-29 20:31 UTC: the demo server's parse of rust-lang/rust had 1,060,139
+of its 4,703,240 blobs done at about 265 a second (it started at 19:23:46 UTC), and the files
+at HEAD would only show their symbols when the whole history was done. Linux waited behind
+all of it. The ask: parse the blobs at each repository's HEAD and its crawled ref tips first,
+then the history, still one parse at a time within the memory budget.
+
+### Found
+
+- `candidatesQuery` lists every parseable blob of `file_versions` (all of history), ordered by
+  `blob_oid`, and `Run` parsed them all in one lake run. Nothing is published till that run
+  ends, so ordering the blobs inside it alone would not have made HEAD visible sooner.
+- `tree_files` holds the files of the root tree of every ref tip a crawl selected and of
+  each repository's head (`query.Derive`). The syncer runs `Derive` before it parses, so the
+  tip blobs are known when `Run` starts. A lake that `ahto parse` runs on alone has the
+  `tree_files` of its earlier crawls.
+
+### Decided
+
+- `candidatesQuery` gains a `tip` column: true when any `tree_files` row names the blob.
+- `Run` parses in two lake runs: the tip blobs first, then the rest. Each run publishes its
+  tables and the seen index on its own, so the files at HEAD of every queued repository are
+  queryable after the first, and a crash in the history pass keeps them.
+- Each pass merges into the seen index as it is published at that moment, so the history
+  pass keeps what the tip pass added. Which blobs were parsed before (for
+  `query.Supersede` and the `reparsed` count) is still read from the indexes as the parse
+  began. Progress counts both passes as one total.
+- Workers, the byte budget and one parse at a time are unchanged.
+
+### Built
+
+- `src/parse/run.go`: the `tip` column; `Run` splits the work and calls `runOnce` per pass;
+  `openSeen` opens a seen index, used by both.
+- `src/parse/run_test.go` `TestRunTipsFirst`: a file in two versions. The head version is in
+  `parse_status` from an earlier run (UUIDv7 run ids sort by time) than the old version,
+  progress ends at 2 of 2, and a second `Run` has nothing to do.
+
+### Proof
+
+`go test -tags=duckdb_arrow` on `src/parse`, `cli`, `src/crawl`, `src/query` and
+`src/syncer`: ok. `golangci-lint` on `src/parse`: 0 issues.
+
+### Not built
+
+- Order within a pass. The history pass still reads blobs a repository at a time in pack
+  order. A newest-first order inside the history would need commit dates per blob.
+- The parse that runs on the demo server now. It keeps its one run; the change applies to
+  the next parse after a deploy.

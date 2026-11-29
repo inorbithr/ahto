@@ -357,3 +357,33 @@ WHERE f.path = 'main.go' ORDER BY s.idx`)
 		t.Fatalf("second run %+v %v", st, err)
 	}
 }
+
+// TestRunTipsFirst: the blobs at the head are parsed and published in a lake run of their
+// own before the history, so HEAD is queryable while the history parses; progress counts
+// both passes as one.
+func TestRunTipsFirst(t *testing.T) {
+	src := gittest.Init(t)
+	gittest.Commit(t, src, "main.go", mainGo, "main")
+	gittest.Commit(t, src, "main.go", strings.Replace(mainGo, `"hi"`, `"hello"`, 1), "edit")
+	l, _ := newLake(t, src, nil)
+	if _, err := query.Derive(t.Context(), l); err != nil { // tree_files, as a crawl writes it before it parses
+		t.Fatal(err)
+	}
+
+	var last [2]int64
+	st, err := parse.Run(t.Context(), l, parse.RunOptions{Progress: func(done, total int64) { last = [2]int64{done, total} }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Parsed != 2 || last != [2]int64{2, 2} {
+		t.Fatalf("stats %+v, last progress %v", st, last)
+	}
+	got := rows(t, l, `SELECT s.blob_oid IN (SELECT oid FROM tree_files) AS tip, s.run_id
+FROM parse_status s ORDER BY s.run_id`)
+	if len(got) != 2 || got[0][0] != true || got[1][0] != false || got[0][1] == got[1][1] {
+		t.Fatalf("parse_status by run %v, want the head blob in the first run, the old one in a later one", got)
+	}
+	if st, err := parse.Run(t.Context(), l, parse.RunOptions{}); err != nil || st.Blobs != 0 {
+		t.Fatalf("second run: %+v, %v", st, err)
+	}
+}

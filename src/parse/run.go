@@ -34,8 +34,9 @@ type RunOptions struct {
 	// Rebuild parses every Go blob again, whatever version parsed it (ahto parse
 	// --rebuild): after a crash, on a lake that looks wrong, or to write the tables anew.
 	Rebuild bool
-	// Progress, when set, is told how many of the run's Go blobs went to the parsers so far,
-	// at most every 100 ms and once at the end. It is called from one goroutine.
+	// Progress, when set, is told how many of the run's blobs went to the parsers so far, of
+	// them all (the tip pass and the history pass together), at most every 100 ms and once at
+	// the end of each pass. It is called from one goroutine.
 	Progress func(done, total int64)
 }
 
@@ -60,7 +61,8 @@ type Stats struct {
 // read from the trees of the crawled refs. A blob is generated when any path that holds
 // it is (a tree_files blob has no scan, so never). version is the highest extraction
 // version parse_status holds for the blob (the " v<n>" that ends parse_status.parser, 0
-// when it has none), NULL when it has no row.
+// when it has none), NULL when it has no row. tip is true for a blob at a ref tip or a
+// head a crawl selected (any tree_files row names it).
 func candidatesQuery() string {
 	var langs, exts []string
 	for _, l := range Languages() {
@@ -86,8 +88,9 @@ g AS (
     WHERE mode IN ('100644', '100755') AND oid NOT IN (SELECT blob_oid FROM file_versions))
   WHERE e IN (` + strings.Join(exts, ", ") + `))
 SELECT v.blob_oid, any_value(b.size) AS size, bool_or(v.is_generated) AS generated, any_value(p.version) AS version,
-  min(v.language) AS language
+  min(v.language) AS language, bool_or(t.oid IS NOT NULL) AS tip
 FROM g v JOIN blobs b ON b.blob_oid = v.blob_oid LEFT JOIN p ON p.blob_oid = v.blob_oid
+LEFT JOIN (SELECT DISTINCT oid FROM tree_files) t ON t.oid = v.blob_oid
 GROUP BY v.blob_oid ORDER BY v.blob_oid`
 }
 
@@ -97,6 +100,7 @@ type candidate struct {
 	generated bool
 	stale     bool   // parsed by an older Version
 	lang      string // the go-enry language it is parsed as
+	tip       bool   // at a crawled ref tip or head: parsed and published first
 }
 
 // job is one blob for a worker: its contents, or the status it is skipped with.
@@ -135,12 +139,15 @@ func (b *budget) release(w int64) {
 	}
 }
 
-// Run parses the Go blobs of the lake that the seen index "parsed" does not hold, and
-// those an older Version parsed (every Go blob with o.Rebuild), in a run of its own: it
-// publishes the parsing tables and the seen index together, so a crash leaves the lake as
-// it was. A blob parsed again loses its old rows in the same run (query.Supersede), so
-// each blob keeps its latest parse alone. The lake must be open for writing. A crawl runs
-// it after the derive stage; ahto parse runs it alone.
+// Run parses the blobs of the lake that the seen index "parsed" does not hold, and those
+// an older Version parsed (every blob with o.Rebuild). It parses them in two lake runs: first
+// the blobs at a crawled ref tip or head (tree_files), then the rest of the history. Each
+// run publishes its parsing tables and the seen index together, so a crash leaves the lake
+// as the last published run left it, and the files at HEAD are queryable before the
+// history is done: rust-lang/rust has 4.7 million blobs, some five hours at the
+// 265 a second the demo server parsed on 2026-11-29. A blob parsed again loses its old rows
+// in the same run (query.Supersede), so each blob keeps its latest parse alone. The lake must be
+// open for writing. A crawl runs it after the derive stage; ahto parse runs it alone.
 func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 	t0 := time.Now()
 	set := l.Settings().Parse
@@ -156,40 +163,75 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 		st.Duration = time.Since(t0)
 		return st, err
 	}
-	old := map[string]*lake.Seen{} // by hash format
+	old := map[string]*lake.Seen{} // by hash format, as the run began
 	defer func() {
 		for _, s := range old {
 			_ = s.Close()
 		}
 	}()
-	todo := cands[:0]
+	var tips, rest []candidate
 	for _, c := range cands {
 		format := c.oid.Format().String()
 		s, ok := old[format]
 		if !ok {
-			if name, ok := m.Seen[lake.SeenKey("parsed", format)]; ok {
-				if s, err = lake.OpenSeen(l.Store().Root(), name); err != nil {
-					return st, fmt.Errorf("parse: seen index %s: %w", name, err)
-				}
+			if s, err = openSeen(l, m, format); err != nil {
+				return st, err
 			}
 			old[format] = s
 		}
-		if o.Rebuild || c.stale || s == nil || !s.Has(c.oid.Bytes()) {
-			todo = append(todo, c)
+		if !o.Rebuild && !c.stale && s != nil && s.Has(c.oid.Bytes()) {
+			continue
+		}
+		if c.tip {
+			tips = append(tips, c)
+		} else {
+			rest = append(rest, c)
 		}
 	}
-	if len(todo) == 0 {
-		st.Duration = time.Since(t0)
-		return st, nil
-	}
-
 	runner, err := git.NewRunner(l.Settings().Git, git.Target{})
 	if err != nil {
 		return st, err
 	}
+	total, done := int64(len(tips)+len(rest)), int64(0)
+	for _, todo := range [][]candidate{tips, rest} {
+		if len(todo) == 0 {
+			continue
+		}
+		progress := o.Progress
+		if progress != nil {
+			progress = func(d, _ int64) { o.Progress(done+d, total) }
+		}
+		if err := runOnce(ctx, l, o, &st, runner, repos, todo, old, progress); err != nil {
+			return st, err
+		}
+		done += int64(len(todo))
+	}
+	st.Duration = time.Since(t0)
+	return st, nil
+}
+
+// openSeen opens the seen index "parsed" of one hash format that manifest m names, nil
+// when it names none.
+func openSeen(l *lake.Lake, m lake.Manifest, format string) (*lake.Seen, error) {
+	name, ok := m.Seen[lake.SeenKey("parsed", format)]
+	if !ok {
+		return nil, nil
+	}
+	s, err := lake.OpenSeen(l.Store().Root(), name)
+	if err != nil {
+		return nil, fmt.Errorf("parse: seen index %s: %w", name, err)
+	}
+	return s, nil
+}
+
+// runOnce parses todo in one lake run and publishes it. old is the seen indexes as Run
+// began, which say what was parsed before; the indexes it merges into are the current ones,
+// which also hold what an earlier runOnce of the same Run published.
+func runOnce(ctx context.Context, l *lake.Lake, o RunOptions, st *Stats, runner *git.Runner, repos []string, todo []candidate, old map[string]*lake.Seen, progress func(done, total int64)) error {
+	set := l.Settings().Parse
 	r, err := l.Begin(ctx)
 	if err != nil {
-		return st, err
+		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -209,7 +251,7 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 		wg.Go(func() { ws[i].run(ctx, jobs, cancel, inFlight) })
 	}
 
-	readErr := feed(ctx, l, runner, repos, todo, set, inFlight, jobs, o.Progress)
+	readErr := feed(ctx, l, runner, repos, todo, set, inFlight, jobs, progress)
 	close(jobs)
 	wg.Wait()
 
@@ -220,7 +262,7 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 	errs = append(errs, out.close())
 	if err := errors.Join(errs...); err != nil {
 		_ = r.Abort()
-		return st, err
+		return err
 	}
 	added := map[string][][]byte{}
 	var reparsed []string // written now, parsed before: their old rows go
@@ -235,30 +277,33 @@ func Run(ctx context.Context, l *lake.Lake, o RunOptions) (Stats, error) {
 			}
 		}
 	}
-	st.Reparsed = int64(len(reparsed))
+	st.Reparsed += int64(len(reparsed))
 	change := lake.ManifestChange{Seen: map[string]string{}}
 	if change.Drop, err = query.Supersede(ctx, l, r, reparsed); err != nil {
 		_ = r.Abort()
-		return st, fmt.Errorf("parse: drop the old rows: %w", err)
+		return fmt.Errorf("parse: drop the old rows: %w", err)
 	}
+	m := l.Current()
 	for f, ids := range added {
 		slices.SortFunc(ids, bytes.Compare)
 		key := lake.SeenKey("parsed", f)
-		out, err := r.Seen(key)
-		if err == nil {
-			err = lake.MergeSeen(l.Store().Root(), old[f], lake.SeenParsed, len(ids[0]), ids, out)
-		}
+		base, err := openSeen(l, m, f)
 		if err != nil {
 			_ = r.Abort()
-			return st, fmt.Errorf("parse: seen index %s: %w", key, err)
+			return err
+		}
+		out, err := r.Seen(key)
+		if err == nil {
+			err = lake.MergeSeen(l.Store().Root(), base, lake.SeenParsed, len(ids[0]), ids, out)
+		}
+		_ = base.Close()
+		if err != nil {
+			_ = r.Abort()
+			return fmt.Errorf("parse: seen index %s: %w", key, err)
 		}
 		change.Seen[key] = out
 	}
-	if err := r.Publish(ctx, change); err != nil {
-		return st, err
-	}
-	st.Duration = time.Since(t0)
-	return st, nil
+	return r.Publish(ctx, change)
 }
 
 // repoList is the repositories to read, sorted: every live one, or those named.
@@ -296,6 +341,7 @@ func candidates(ctx context.Context, l *lake.Lake) ([]candidate, error) {
 			c.stale = v < Version
 		}
 		c.lang, _ = row[4].(string)
+		c.tip, _ = row[5].(bool)
 		out = append(out, c)
 	}
 	return out, nil
