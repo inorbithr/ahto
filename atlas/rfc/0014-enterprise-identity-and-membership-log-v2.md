@@ -2555,3 +2555,25 @@ more with the debug build), TestCosign "epoch 1 not installed" 2 and a stale-lea
   `follows`.
 - TestLeaseFailover (lease lost 1.97 s after the leader dies, against a 2 s limit) fails only
   when the host is overloaded; it measures real time by design and is left as it is.
+
+## Amendment 2026-11-29: main merged into the branch
+
+Asked by ahto's maintainer (2026-11-29): merge main into the branch, resolve the conflicts,
+regenerate `src/pb` and run the gates, so the owner can choose one PR or one per chunk.
+
+- 24 files conflicted. Main had renamed the Go module, so every import and `go_package` moved
+  to the new path; none of the old path is left.
+- `cli/settings.go` keeps main's task service and web app, and adds this RFC's member wiring
+  (authorize, authority, the members service). stdio is handled before p2p, through the
+  gateway, so a stdio session takes the same path as every other caller.
+- Main brought two rules this work now meets: every top-level command has a help category
+  (`ahto ui` is in Serve), and every rpc input field has a comment, because the comment is
+  what a model reads in a tool's schema. That came to 46 fields in `identity.proto`, each
+  checked against the code that reads it: `DeviceKey.public_key` is the raw key for its type
+  (32 bytes for Ed25519, the 65-byte uncompressed point for P-256), guardians are Ed25519 only,
+  `KeySignature.credential_id` is hex, and passkey ids are base64url.
+- Main's `internal/atomicfile.Write` duplicates `adapters.WriteAtomic`, which also fsyncs the
+  directory. `p2p/members.go` keeps the fsyncing helper. A follow-up folds the two into one,
+  with the directory fsync.
+- Every gate passes on the merged tree: fmt:check, vet, lint, secrets, the full `-race` test
+  run and proto:check.
