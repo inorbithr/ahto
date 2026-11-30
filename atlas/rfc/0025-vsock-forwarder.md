@@ -63,7 +63,11 @@ func Dial(ctx context.Context, udsPath string, port uint32) (net.Conn, error)
   `localhost` or a loopback IP) and a port from 1 to 65535. `192.0.2.1:80`,
   `example.com:443`, `:80` and a bare `127.0.0.1` are refused.
 - Every socket path fits a Unix socket address: `len(sun_path) - 1` bytes, which is 103 on
-  macOS and 107 on Linux. A longer path is refused with its length and the limit.
+  macOS and 107 on Linux. A longer path is refused with its length and the limit. The
+  path measured is the one Firecracker connects to: `<uds_path>_P`, or with `Chroot` the
+  path inside the jail, `/<dir>/<name>`. `listen` measures again the path it binds, which
+  on Linux is `/proc/self/fd/N/<name>`. A host path longer than the limit is fine when
+  neither of those is.
 - `Group` is not negative, and `Chroot` comes with `Group`.
 - The directory of `uds_path` is opened once (`O_DIRECTORY|O_NOFOLLOW`) and that
   descriptor is checked: it belongs to this user and gives others no access at all
@@ -76,17 +80,32 @@ func Dial(ctx context.Context, udsPath string, port uint32) (net.Conn, error)
 
 Then one socket per port, in port order, every step relative to the directory descriptor:
 
-- An entry already at the name is left alone unless it is a socket (`fstatat` without
-  following links). A socket that answers a connect is in use and refused; a socket that
-  does not is stale and removed (`unlinkat`). A regular file, a directory or a link is
-  refused and kept.
+- An entry already at the name is left alone unless it is a socket of this user's with
+  one link (`fstatat` without following links). A socket of another user's, a hard link,
+  a regular file, a directory or a symlink is refused and kept. A socket that answers a
+  connect is in use and refused. One that does not is stale: if the entry is still the
+  one probed (same device and inode) it is removed with `unlinkat`.
+- The probe follows no path on Linux: it opens the entry with `O_PATH|O_NOFOLLOW`, checks
+  it is the entry seen, and connects through `/proc/self/fd/M`. Elsewhere it checks that
+  the directory's path and the entry's path (`lstat`) still name what was seen, then
+  connects by path (see "What the jail can still race" below).
 - The socket is bound through `/proc/self/fd/N/<name>` on Linux, which reaches the checked
   directory even if its path now names something else. Elsewhere it is bound through the
   directory's path, and `Start` refuses to go on if that path stops naming the checked
   directory before or after the bind.
-- With `Group` the socket is chowned to it (`fchownat`, no link following) and set to 0660,
-  otherwise to 0600 (`fchmodat`). If any port fails, the ports already bound are closed
-  and their files removed before `Start` returns the error.
+- After the bind the path check runs again. If it fails, the listener is closed and the
+  socket the bind made in the checked directory is removed, if it is there.
+- Then `fstatat` without following links must find a socket of this user's with one link
+  at the name. Only this user can make that, so it is the socket just bound. Only then is
+  it chowned to `Group` (`fchownat` with `AT_SYMLINK_NOFOLLOW`) and set to 0660, or set to
+  0600. The chmod is `fchmodat` with `AT_SYMLINK_NOFOLLOW`. Linux honours that flag only
+  through `fchmodat2` (Linux 6.6 and later); on an older kernel `x/sys` returns
+  `EOPNOTSUPP` and the chmod runs without the flag. That is safe because the entry was
+  just found to be this user's socket, and in a directory this user owns, with the
+  sticky bit when others may write it, only this user or root can replace it.
+- If any port fails, the ports already bound are closed and their files removed before
+  `Start` returns the error. Every removal (here and in `Close`) is `unlinkat` and only
+  of a socket of this user's.
 
 Each port has one accept loop. A connection takes a slot (one of `MaxConns`, shared by all
 ports) or is closed at once. It then dials its target with a `net.Dialer` whose
@@ -102,7 +121,11 @@ race on it.
 
 Every connection logs, through `zerolog.Ctx(ctx)` as `src/egress` does, the port, the
 target, a `decision` (`forwarded`, `refused` at the cap, `dial_failed`) and, when it ends,
-`bytes_up`, `bytes_down` and the time it took. No payload byte is logged.
+`bytes_up`, `bytes_down` and the time it took. No payload byte is logged. The two
+warnings a guest can cause in bulk, `refused` at the cap and `dial_failed`, are each held
+to one line per second. The next line that gets through carries `suppressed`, the number
+held back since the last one. The `forwarded` line is one per connection that got a slot,
+so `MaxConns` and the idle timeout bound it.
 
 `Close` closes the listeners, removes their socket files with `unlinkat` on the directory
 descriptor (the listeners do not unlink by path), closes the descriptor, closes
@@ -117,12 +140,36 @@ be `OK <number>\n`; anything else, a close, or a reply over 32 bytes is an error
 the port but not the bytes. Without a deadline on the context the handshake gets 10
 seconds. It is small, and it is how a health check will reach a guest service.
 
+Firecracker makes `uds_path` as the jail's uid, in a directory the jail can write, so
+`Dial` trusts no path there. On Linux it opens the directory with
+`O_PATH|O_DIRECTORY|O_NOFOLLOW`, opens `uds_path` in it with `O_PATH|O_NOFOLLOW`, checks
+with `fstat` that it is a socket with one link, and connects through `/proc/self/fd/M`. A
+symlink, a hard link or a directory symlink is refused, and nothing can be swapped in
+after the check. Elsewhere it checks the directory and the socket with `lstat` and
+connects by path.
+
+### What the jail can still race
+
+Two connects go by path off Linux, because only Linux has `O_PATH` and `/proc/self/fd`:
+the stale-socket probe in `Start` and the connect in `Dial`. Whoever can rename entries in
+the socket directory can swap a socket in between the check and the connect. In the
+forwarder's own directory that is only this user, root, or whoever can rename the
+directory itself in its parent (the sticky bit keeps the group out). Without `Chroot` the
+parent is the operator's to protect. In `Dial` the jail can do it. What it wins is a connect to
+a socket of its choice that the forwarder's user may reach; the probe then closes it at
+once and sends nothing, and `Dial` sends `CONNECT <port>\n`. Firecracker, and therefore
+the jail, runs only on Linux, where neither race exists. `Chroot` stays Linux-only for
+the same reason.
+
 ### Platforms
 
 Firecracker runs on Linux only. The package code is behind `//go:build unix` (it needs
 `golang.org/x/sys/unix` for the descriptor calls and `sun_path` for the length limit), so it
-builds and tests on macOS and Linux, and builds for the other Unix systems Go supports. `doc.go` and `splice.go` carry no tag, so
-`GOOS=windows go build ./src/vsock` builds an empty package instead of failing.
+builds and tests on macOS and Linux, and builds for the other Unix systems Go supports.
+What differs by system sits in two files: `socket_linux.go` (`O_PATH` and `/proc/self/fd`)
+and `socket_other.go` (`lstat` and the path). `doc.go`, `splice.go` and `throttle.go`
+carry no tag, so `GOOS=windows go build ./src/vsock` builds a package with no exported
+API instead of failing.
 
 ## Chunk 1 (2026-11-30)
 
@@ -343,160 +390,6 @@ this branch. This branch and its merge with `main` scan clean.
 
 ### Built (2026-11-30)
 
-- `src/vsock/doc.go`: the package comment.
-- `src/vsock/forward.go`: `Config`, `Start`, `Forwarder.Paths`, `Forwarder.Close`,
-  `PortPath`, the checks, the listener and the per-connection forward.
-- `src/vsock/splice.go`: `splice`, the one copy loop.
-- `src/vsock/dial.go`: `Dial` and the handshake.
-- `src/vsock/forward_test.go`: the tests below.
-
-### Proof (2026-11-30)
-
-`go test -race -count=3 ./src/vsock` passes on macOS (arm64). The same tests, built with
-`GOOS=linux GOARCH=amd64 go test -c`, pass three times on a Linux x86_64 host. Every test
-uses a short directory under `/tmp`, because `t.TempDir` on macOS is too long for a socket
-path.
-
-- `TestForwardReachesAnHTTPServer`: an HTTP client that dials `<uds>_52` posts 300 KB to an
-  `httptest` server on 127.0.0.1 and reads it back. The socket is a socket with mode 0600.
-  The log has the port, the target, `decision`, `bytes_up` and `bytes_down`, and no byte of
-  the payload.
-- `TestHalfCloseLetsTheReplyFinish`: a client writes 100 KB, half-closes, and still reads
-  all 100 KB back from an echo server.
-- `TestUnmappedPortHasNoSocket`: no file for port 53, and none at `uds_path` itself.
-- `TestStartRefuses`: no path, no ports, `192.0.2.1:80`, `example.com:443`, `:80`, a bare
-  `127.0.0.1`, port 0, a reserved port, `0xFFFFFFFF`, a 120 byte name, a missing directory,
-  a 0777 directory. Nothing is left in the directory.
-- `TestStaleSocketIsReplaced`: a socket file with no listener is replaced and forwards.
-- `TestOtherFilesAreRefused`: a regular file at a port's path is refused and kept, and the
-  port bound before it is removed; a socket a running forwarder holds is refused as in use
-  and keeps working.
-- `TestConnectionCap`: with `MaxConns: 2`, two connections forward, a third is closed at
-  once, and a new one forwards after one of the first closes.
-- `TestIdleTimeout`: with 300 ms, a connection that moves a byte every 100 ms stays open
-  for 800 ms, and a quiet one is closed in that time.
-- `TestCloseCleansUp`: for `Close` (called twice) and for the end of the context, an open
-  connection is closed, both socket files are gone and the goroutine count returns to where
-  it was before `Start`.
-- `TestDialHandshake`: against a fake listener, `OK 1073741824\n` followed at once by guest
-  bytes gives a conn that starts at the guest bytes; a close with no reply, a reply that is
-  not `OK <port>` and a missing socket are errors.
-- The half-close and idle tests were checked to fail on purpose: with `splice` closing both
-  ends at the first end of file, `TestHalfCloseLetsTheReplyFinish` fails; with the idle
-  timer never closing, `TestIdleTimeout` fails.
-- `GOOS=windows go build ./src/vsock` and `GOOS=linux go build ./src/vsock` build.
-  `mise run lint` reports no issue and `mise run test` passes.
-
-### Not done
-
-- The guest side: an agent in the VM that dials host CID 2 on the mapped ports (for
-  example a small proxy behind `HTTPS_PROXY`, or the CLI's base URL pointed at a local
-  relay).
-- Launching Firecracker: the VM config with `uds_path`, the kernel and root file system,
-  the jailer.
-- Wiring into an agent run: one forwarder per run, with the Route and the gate as its
-  targets, closed when the run ends.
-- One splice for both packages. `vsock.splice` (`src/vsock/splice.go`) and the gate's
-  `gate.splice`/`gate.pipe` (`src/egress/gate.go`, PR #112) do the same job. Once #112 is
-  merged they should become one helper (for example in `src/internal`), with the idle
-  timeout as a parameter.
-
-Ownership under the jailer, listed here at first, is built in chunk 2.
-
-## Chunk 2 (2026-11-30)
-
-### Asked (2026-11-30)
-
-Review of the draft PR found three holes:
-
-1. Under the Firecracker jailer, Firecracker runs as another uid and gid and cannot connect to
-   a 0600 socket owned by the forwarder's user. Add a group option (a numeric gid, 0 meaning
-   owner only) that gives the sockets 0660 to that group and nothing broader, and decide how
-   the jail reaches `<uds_path>_PORT` inside its chroot.
-2. Between bind and chmod a socket has the mode the umask gives it. Close that window without
-   touching the umask: the directory gives others no access; with a group it is this user's,
-   has that group and no group write; without a group it gives the group no access.
-3. CI's `secrets` job fails on the pull request.
-
-### Found
-
-Firecracker's jailer (`docs/jailer.md`, last changed 2026-11-09 in commit `f7d5d33c`, read
-2026-11-30):
-
-- "`--uid` and `--gid` specify the uid and gid the jailer switches to as it execs" Firecracker.
-- It creates `<chroot_base>/<exec_file_name>/<id>/root`, called `<chroot_dir>`. "Nothing is
-  done if the path already exists".
-- It changes the ownership of `<chroot_dir>` (not recursively) to `<uid>:<gid>` "so that
-  Firecracker can create its API socket there", then drops privileges to that uid and gid.
-- Paths in the Firecracker config "must be valid relative to a jailed Firecracker".
-- Inputs, "including ... any resources placed inside the jail root directory", are trusted;
-  "It is the operator's responsibility to ensure that these paths and their parent
-  directories have appropriate ownership and permissions".
-
-Firecracker's vsock document (`docs/vsock.md`, last changed 2026-11-24 in commit `454a9e84`,
-read 2026-11-30): "Once the microvm is started, Firecracker will create and start listening on
-the AF_UNIX socket at `uds_path`", and a guest connection to port 52 "will get forwarded to
-`./v.sock_52`", next to `uds_path`.
-
-So the jailed Firecracker, as the jail's uid and gid, needs to create `uds_path` in the same
-directory where the forwarder's `<uds_path>_PORT` sockets live, and to connect to them. The
-jail's uid owns `<chroot_dir>`, so it can rename or replace anything directly in it,
-including a directory the forwarder checked.
-
-The window: chunk 1 accepted a directory that others may enter (for example 0755). Between
-`bind` and `chmod` the socket has mode 0777 minus the umask, so another user could connect in
-that moment. Chunk 1's own test used a 0755 directory without noticing.
-
-The `secrets` job: `mise run secrets` ran `gitleaks git .`, which scans every ref the checkout
-has. CI checks out with `fetch-depth: 0`, which fetches every branch, so the job scanned other
-open branches too. The finding was the sample `Sec-WebSocket-Key` from RFC 6455 in a test on
-another branch (a false positive), in a commit that is reachable neither from `main` nor from
-this branch. This branch and its merge with `main` scan clean.
-
-### Decided
-
-1. `Config.Group` is a gid. 0 keeps chunk 1's 0600. A gid makes each socket 0660 with that
-   group, and nothing broader. Under the jailer it is the `--gid` given to the jailer, and it
-   should be a group only the jail uses, because every member can reach the mapped ports.
-   This user must be a member of it, or root, to give sockets to it.
-2. The directory rules, checked on an open descriptor of the directory: it belongs to this
-   user and gives others no access. Without `Group` it gives its group no access either. With
-   `Group` it has that group and lets the group enter it. Together these close the window:
-   until the chmod, only this user, and the group when one is set, can reach the socket.
-3. With `Group`, group write is allowed only with the sticky bit (01770). This is a
-   deliberate step past the request's "no group write": Firecracker must create `uds_path` in
-   the same directory as the forwarder's sockets, so a jailed Firecracker needs write access
-   there. With the sticky bit set, only a file's owner, the directory's owner or root may
-   remove or rename an entry, so the jail can add `uds_path` but cannot touch the
-   forwarder's sockets. A group-writable directory without the sticky bit is refused.
-4. The jail layout (`Config.Chroot`): the operator, as root, creates the socket directory
-   directly in `<chroot_dir>`, for example `<chroot_dir>/vsock`, owned by the forwarder's
-   user, with group `Group` and mode 01770. Firecracker's `uds_path` is then
-   `/vsock/v.sock` inside the jail (the jail sees `<chroot_dir>` as `/`), and the forwarder's
-   `UDSPath` is `<chroot_dir>/vsock/v.sock` on the host. With `Chroot` set, `Start` checks
-   that the directory's parent is `Chroot` itself (by device and inode), that `Chroot` has
-   group `Group` as the jailer leaves it, and that the directory has mode 01770.
-5. Everything after the check goes through the directory's descriptor, because the jail's
-   uid owns `<chroot_dir>` and can swap the directory for a link between the check and any
-   later use of its path. Stale sockets are examined with `fstatat` and removed with
-   `unlinkat`; sockets are chowned with `fchownat` and chmodded with `fchmodat`; `Close`
-   removes its sockets with `unlinkat` instead of letting the listener remove them by path.
-   The bind itself has no descriptor-relative call in Go, so on Linux it goes through
-   `/proc/self/fd/N/<name>`, which reaches the checked directory whatever its path names now.
-   On systems without that, the bind goes by path and `Start` fails if the path stops naming
-   the checked directory just before or just after the bind.
-6. `Chroot` needs `/proc/self/fd`, so it is refused off Linux. Firecracker runs only on
-   Linux, so this costs nothing real; outside a jail the path check of decision 5 suffices,
-   because only this user can change a directory it owns that its parent protects.
-7. The `secrets` task scans the history behind `HEAD` (`--log-opts=HEAD`) and the working
-   tree. Other branches are scanned by their own pull requests' runs. No allow rule and no
-   fixture change were needed on this branch. On the same day `main` added an allow rule
-   for the RFC 6455 sample key to `.gitleaks.toml` (#115), which clears that branch's own
-   history; this branch now has it through a merge of `main`. The scope change still
-   matters: without it a finding on any open branch fails every pull request.
-
-### Built (2026-11-30)
-
 - `src/vsock/forward.go`: `Config.Group` and `Config.Chroot`; `Start` opens the directory with
   `O_DIRECTORY|O_NOFOLLOW` and checks it (`checkDir`), finds the `/proc/self/fd` path for it
   (`entryDir`), and binds each port through it (`listen`). `sameDir` is the path check for
@@ -541,3 +434,116 @@ this branch. This branch and its merge with `main` scan clean.
   one helper is still a separate change; it is the only duplicate found in chunk 2.
 - The launcher that creates `<chroot_dir>/vsock` before the jailer starts, with the guest
   side and the wiring listed in chunk 1.
+
+## Chunk 3 (2026-11-30)
+
+### Asked (2026-11-30)
+
+A security review of the draft PR at `88a094b` found seven problems. Each must be closed in
+this PR with a test that fails on `88a094b` and passes after:
+
+- A. Off Linux with `Group`, the chown and the chmod after the bind could follow a symlink
+  planted at the socket's name.
+- B. The stale-socket probe connected by path, so it could follow a symlink to another
+  socket, and it would probe and remove a socket of another user's.
+- 3. `Dial` connected to `uds_path` by path, following symlinks, in a directory the jail
+  can write.
+- 4. A guest could fill the log: every connection over the cap and every failed dial wrote
+  one warning.
+- 5. When the path check after the bind failed, the socket the bind made stayed behind.
+- 6. The length check measured the host path, not the path that is bound (on Linux,
+  through `/proc/self/fd/N`) or the path Firecracker connects to inside the jail.
+- 7. This RFC had two sections named "Chunk 2".
+
+### Found
+
+- `golang.org/x/sys` v0.50.0 (the module's version, read 2026-11-30), `unix/syscall_linux.go`:
+  `Fchmodat` with flags calls `fchmodat2`; when that returns `ENOSYS` and the flags are
+  `AT_SYMLINK_NOFOLLOW` or `AT_EMPTY_PATH` it returns `EOPNOTSUPP`. `fchmodat2` came in
+  Linux 6.6 (October 2023, `fchmodat2(2)`). The plain `fchmodat` syscall has no flags
+  argument and always follows a symlink. macOS and the BSDs take `AT_SYMLINK_NOFOLLOW`
+  in `fchmodat` directly.
+- The sticky bit on a directory (`unlink(2)`, `rename(2)`; POSIX `unlink`, read
+  2026-11-30): an entry can be removed or renamed only by its owner, the directory's
+  owner, or a privileged process. So in the forwarder's 01770 directory, a socket of this
+  user's at a name stays that socket until this user or root removes it.
+- `open(2)` (Linux man-pages 6.9, read 2026-11-30): `O_PATH|O_NOFOLLOW` on a symlink opens
+  the link itself, and `fstat` on it reports a link. A socket opened with `O_PATH` can be
+  reached through `/proc/self/fd/N`; a `connect` to that path reaches the socket the
+  descriptor holds, with no lookup of the original name.
+- A hard link to another user's socket has that user's owner, but a hard link to a socket
+  of this user's elsewhere is still this user's. Refusing a link count above one closes
+  that case too.
+- In the repository, `src/identity` holds a per-second limiter with a suppressed count
+  inside its journal type. It is not separable from that type, so it could not be reused
+  here.
+
+### Decided
+
+- A, 5. After the bind, and after the second path check, `fstatat` without following
+  links must find a socket of this user's with one link at the name before the chown and
+  the chmod. Only this user can create one, so it is the socket just bound. The chmod
+  passes `AT_SYMLINK_NOFOLLOW` and, on a kernel older than 6.6, runs without it; the
+  check just before makes that safe (see the Design). When the second path check fails,
+  the socket at the name in the checked directory is removed if it is this user's.
+- B. The probe and the removal touch only a socket of this user's with one link. On
+  Linux the probe pins the entry with `O_PATH|O_NOFOLLOW`, checks device and inode, and
+  connects through `/proc/self/fd/M`. Elsewhere it checks the directory and the entry by
+  `lstat` and connects by path. The removal happens only if the entry is still the one
+  probed.
+- 3. `Dial` opens the directory and the socket with `O_PATH|O_NOFOLLOW` on Linux and
+  connects through `/proc/self/fd`; elsewhere it checks both with `lstat`. The race that is
+  left off Linux is written in the Design ("What the jail can still race"); it does not
+  exist where Firecracker runs. `Chroot` stays Linux-only.
+- 4. A small `throttle` (one line per second per kind, with a count of the lines held
+  back) gates the two warnings. The log level and the fields stay the same, with a new
+  `suppressed` field.
+- 6. `check` measures the path Firecracker uses; `listen` measures the path it binds.
+- 7. The second "Chunk 2" was a stale copy of the first and was removed; this section is
+  chunk 3.
+
+### Built (2026-11-30)
+
+- `src/vsock/forward.go`: `notSocket`, `notOwnSocket`, `ownSocket`, `removeOwn`,
+  `chmodEntry`; `listen`, `clearStale` and `probe` as described; `fits` and the new
+  measure in `check`; the two `throttle` fields on `Forwarder`; test hooks
+  (`testHookAfterBind`, `testHookBeforeProbe`, `testByPath`) that are nil or false outside
+  tests.
+- `src/vsock/socket_linux.go` and `src/vsock/socket_other.go`: `pinSocket`, `procFD` and
+  `dialSocket` per system.
+- `src/vsock/throttle.go`: the per-second throttle.
+- `src/vsock/dial.go`: `Dial` uses `dialSocket`.
+- Tests: `TestChmodReachesOnlyTheBoundSocket` (A), `TestStaleProbeFollowsNoLink` and
+  `TestStaleSocketOfAnotherUserIsKept` (B), `TestDialFollowsNoLink` (3),
+  `TestWarningsAreRateLimited` (4), `TestFailedCheckAfterBindRemovesTheSocket` (5),
+  `TestChrootPathIsMeasuredWhereItIsUsed` (6).
+
+### Proof (2026-11-30)
+
+Every new test was run against the code of `88a094b` with only the test hooks added, on
+macOS (arm64) and on a Linux x86_64 host (kernel 6.14) as a normal user and as root:
+
+- A: "the link's target was changed: -rw-rw----" (the chmod went through a planted link
+  to a file outside the directory).
+- B: "the probe connected through the link to another socket (1 times)"; as root on Linux,
+  "Start replaced another user's socket".
+- 3: "Dial through a symlink / hard link / directory symlink succeeded" for all three, and
+  the other socket was reached 3 times.
+- 4: "51 lines with 0 suppressed" for both the cap and the failed dial.
+- 5: "the refused bind left its socket".
+- 6: a valid jail layout was refused: the host path is 133 bytes on macOS (limit 103) and
+  134 on Linux (limit 107), although the path inside the jail is short.
+
+With the fix, `go test -race -count=1 ./src/vsock` passes on macOS, and the cross-built
+test binary passes every test on the Linux host as a normal user and as root, including
+`TestJailUserConnects` and `TestStaleSocketOfAnotherUserIsKept`. The chmod with
+`AT_SYMLINK_NOFOLLOW` goes through `fchmodat2` there. The fallback for kernels older than
+6.6 was not run on such a kernel.
+
+### Not done (2026-11-30)
+
+- The duplicates named in chunk 2 stay for their own change: `vsock.splice` and
+  `gate.splice`/`gate.pipe` (`src/egress/gate.go`), and the slot, `track`, `untrack` and
+  close-all pattern that `Forwarder` repeats from `gate.go`. The new `throttle` and the
+  limiter inside `src/identity`'s journal are a third pair.
+- The launcher and the guest side listed in chunk 1.

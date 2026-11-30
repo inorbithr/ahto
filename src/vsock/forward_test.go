@@ -5,6 +5,7 @@ package vsock
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -16,6 +17,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -445,4 +447,120 @@ func TestDialHandshake(t *testing.T) {
 	if _, err := Dial(t.Context(), uds+"_missing", 52); err == nil {
 		t.Fatal("Dial to a missing socket succeeded")
 	}
+}
+
+// TestDialFollowsNoLink: a uds_path that is a symlink, a hard link, or sits in a
+// directory that is a symlink is refused before anything connects, so a jail that owns
+// the directory cannot point the host's CONNECT at another socket.
+func TestDialFollowsNoLink(t *testing.T) {
+	dir := shortDir(t)
+	other := filepath.Join(shortDir(t), "other")
+	lis, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lis.Close() })
+	var reached atomic.Int32
+	go func() {
+		for {
+			c, err := lis.Accept()
+			if err != nil {
+				return
+			}
+			reached.Add(1)
+			_, _ = io.WriteString(c, "OK 1073741824\n")
+			_ = c.Close()
+		}
+	}()
+	symlink := filepath.Join(dir, "v.sock")
+	if err := os.Symlink(other, symlink); err != nil {
+		t.Fatal(err)
+	}
+	hardlink := filepath.Join(dir, "hard.sock")
+	if err := os.Link(other, hardlink); err != nil {
+		t.Fatal(err)
+	}
+	linkedDir := filepath.Join(dir, "d")
+	if err := os.Symlink(filepath.Dir(other), linkedDir); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, path := range map[string]string{
+		"symlink":           symlink,
+		"hard link":         hardlink,
+		"directory symlink": filepath.Join(linkedDir, "other"),
+	} {
+		if c, err := Dial(t.Context(), path, 52); err == nil {
+			_ = c.Close()
+			t.Errorf("Dial through a %s succeeded", name)
+		}
+	}
+	time.Sleep(100 * time.Millisecond) // let an accept, if any, be counted
+	if n := reached.Load(); n != 0 {
+		t.Fatalf("Dial reached the other socket %d times", n)
+	}
+}
+
+// warnings counts the log lines with msg and adds up their suppressed counts.
+func warnings(t *testing.T, logs *syncBuffer, msg string) (lines, suppressed int) {
+	t.Helper()
+	for line := range strings.Lines(logs.String()) {
+		var rec struct {
+			Message    string `json:"message"`
+			Suppressed int    `json:"suppressed"`
+		}
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("log line %q: %v", line, err)
+		}
+		if rec.Message == msg {
+			lines++
+			suppressed += rec.Suppressed
+		}
+	}
+	return lines, suppressed
+}
+
+// burstThenOneMore opens burst connections to path that the forwarder closes at once,
+// waits past the throttle's second, and opens one more, whose line carries the count of
+// the lines held back. Each warning is written before its connection is closed.
+func burstThenOneMore(t *testing.T, path string, burst int) {
+	t.Helper()
+	for range burst {
+		closedSoon(t, dialUnix(t, path), 2*time.Second)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	closedSoon(t, dialUnix(t, path), 2*time.Second)
+}
+
+// TestWarningsAreRateLimited: a guest that opens connections as fast as it can, past the
+// cap or to a target that is down, gets at most one warning of each kind a second, and
+// the next warning says how many were held back.
+func TestWarningsAreRateLimited(t *testing.T) {
+	const burst = 50
+	t.Run("too many connections", func(t *testing.T) {
+		ctx, logs := logCtx(t)
+		f := start(t, ctx, Config{UDSPath: filepath.Join(shortDir(t), "v.sock"), Ports: map[uint32]string{52: echo(t)}, MaxConns: 1})
+		path := f.Paths()[52]
+		roundTrip(t, dialUnix(t, path), "holds the only slot")
+		burstThenOneMore(t, path, burst)
+		lines, suppressed := warnings(t, logs, "vsock: too many connections")
+		if lines > 3 || lines+suppressed != burst+1 {
+			t.Fatalf("%d lines with %d suppressed for %d refusals, want at most 3 lines that count them all", lines, suppressed, burst+1)
+		}
+	})
+	t.Run("target unreachable", func(t *testing.T) {
+		l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		down := l.Addr().String()
+		_ = l.Close()
+		ctx, logs := logCtx(t)
+		f := start(t, ctx, Config{UDSPath: filepath.Join(shortDir(t), "v.sock"), Ports: map[uint32]string{52: down}})
+		burstThenOneMore(t, f.Paths()[52], burst)
+		lines, suppressed := warnings(t, logs, "vsock: target unreachable")
+		if lines > 3 || lines+suppressed != burst+1 {
+			t.Fatalf("%d lines with %d suppressed for %d failed dials, want at most 3 lines that count them all", lines, suppressed, burst+1)
+		}
+	})
 }

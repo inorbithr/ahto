@@ -15,16 +15,20 @@ import (
 // device's socket at udsPath, sends "CONNECT <port>\n" and waits for Firecracker's
 // "OK <host port>\n". The returned conn carries the guest's bytes and nothing of the
 // handshake. When ctx has no deadline the handshake gets 10 seconds.
+//
+// The jail owns the directory uds_path is in, so Dial refuses a uds_path that is not a
+// socket with one link, or whose directory is a symlink. On Linux it opens both without
+// following a symlink and connects through /proc/self/fd, so nothing can be swapped in
+// after the check; elsewhere it checks with lstat and connects by path.
 func Dial(ctx context.Context, udsPath string, port uint32) (net.Conn, error) {
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 	}
-	var d net.Dialer
-	c, err := d.DialContext(ctx, "unix", udsPath)
+	c, err := dialSocket(ctx, udsPath)
 	if err != nil {
-		return nil, fmt.Errorf("vsock: dial: %w", err)
+		return nil, err
 	}
 	deadline, _ := ctx.Deadline()
 	_ = c.SetDeadline(deadline)

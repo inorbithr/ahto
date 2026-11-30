@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -327,4 +328,214 @@ func TestJailHelper(t *testing.T) {
 	if err := os.Rename(port, port+"x"); err == nil {
 		t.Fatal("the jail renamed the forwarder's socket")
 	}
+}
+
+// byPath makes the forwarder bind by the directory's path, as it does off Linux, and
+// clears every hook when the test ends.
+func byPath(t *testing.T) {
+	t.Helper()
+	testByPath = true
+	t.Cleanup(func() {
+		testByPath = false
+		testHookBeforeBind, testHookAfterBind, testHookBeforeProbe = nil, nil, nil
+	})
+}
+
+// TestChmodReachesOnlyTheBoundSocket swaps the directory away before the bind and back
+// after it, with a symlink planted under the socket's name, as someone who can rename
+// the directory and write in it could while the bind goes by path. The forwarder must
+// refuse and leave the link's target alone.
+func TestChmodReachesOnlyTheBoundSocket(t *testing.T) {
+	g := otherGroup(t)
+	byPath(t)
+	base := shortDir(t)
+	dir := filepath.Join(base, "s")
+	layout(t, dir, 0o1770, g)
+	victim := filepath.Join(base, "victim")
+	if err := os.WriteFile(victim, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(victim, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var moved string
+	testHookBeforeBind = func() {
+		testHookBeforeBind = nil
+		moved, _ = swapForDecoy(t, dir)
+	}
+	testHookAfterBind = func() {
+		testHookAfterBind = nil
+		if err := os.Remove(dir); err != nil {
+			t.Error(err)
+		}
+		if err := os.Rename(moved, dir); err != nil {
+			t.Error(err)
+		}
+		if err := os.Symlink(victim, filepath.Join(dir, "v.sock_52")); err != nil {
+			t.Error(err)
+		}
+	}
+
+	f, err := Start(t.Context(), Config{UDSPath: filepath.Join(dir, "v.sock"), Ports: map[uint32]string{52: echo(t)}, Group: g})
+	if fi, serr := os.Stat(victim); serr != nil || fi.Mode().Perm() != 0o644 {
+		t.Fatalf("the link's target was changed: %v, %v", fi.Mode(), serr)
+	}
+	if err == nil {
+		f.Close()
+		t.Fatal("Start succeeded with a symlink under its socket's name")
+	}
+	if !strings.Contains(err.Error(), "not the socket just bound") {
+		t.Fatalf("error %q, want a refusal of the planted link", err)
+	}
+}
+
+// TestFailedCheckAfterBindRemovesTheSocket swaps the directory right after the bind. The
+// check after it refuses, and the socket the bind made in the checked directory goes.
+func TestFailedCheckAfterBindRemovesTheSocket(t *testing.T) {
+	byPath(t)
+	dir := filepath.Join(shortDir(t), "s")
+	layout(t, dir, 0o700, -1)
+	var moved, decoy string
+	testHookAfterBind = func() {
+		testHookAfterBind = nil
+		moved, decoy = swapForDecoy(t, dir)
+	}
+
+	f, err := Start(t.Context(), Config{UDSPath: filepath.Join(dir, "v.sock"), Ports: map[uint32]string{52: echo(t)}})
+	if err == nil {
+		f.Close()
+		t.Fatal("Start succeeded after its directory was swapped")
+	}
+	if !strings.Contains(err.Error(), "replaced after the check") {
+		t.Fatalf("error %q, want a refusal of the swapped directory", err)
+	}
+	if _, err := os.Lstat(filepath.Join(moved, "v.sock_52")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the refused bind left its socket: %v", err)
+	}
+	if entries, _ := os.ReadDir(decoy); len(entries) != 0 {
+		t.Fatalf("the decoy got files: %v", entries)
+	}
+}
+
+// staleSocket leaves a socket file at path that nothing listens on.
+func staleSocket(t *testing.T, path string) {
+	t.Helper()
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.SetUnlinkOnClose(false)
+	_ = l.Close()
+}
+
+// TestStaleProbeFollowsNoLink swaps a stale socket for a symlink to a live one after the
+// check, before the probe connects. The probe must not reach the live socket, and the
+// link must stay.
+func TestStaleProbeFollowsNoLink(t *testing.T) {
+	uds := filepath.Join(shortDir(t), "v.sock")
+	staleSocket(t, uds+"_52")
+	live := filepath.Join(shortDir(t), "live")
+	lis, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lis.Close() })
+	var reached atomic.Int32
+	go func() {
+		for {
+			c, err := lis.Accept()
+			if err != nil {
+				return
+			}
+			reached.Add(1)
+			_ = c.Close()
+		}
+	}()
+	testHookBeforeProbe = func() {
+		testHookBeforeProbe = nil
+		_ = os.Remove(uds + "_52")
+		if err := os.Symlink(live, uds+"_52"); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() { testHookBeforeProbe = nil })
+
+	f, err := Start(t.Context(), Config{UDSPath: uds, Ports: map[uint32]string{52: echo(t)}})
+	time.Sleep(200 * time.Millisecond) // let an accept, if any, be counted
+	if n := reached.Load(); n != 0 {
+		t.Fatalf("the probe connected through the link to another socket (%d times)", n)
+	}
+	if err == nil {
+		f.Close()
+		t.Fatal("Start succeeded although its stale socket changed under it")
+	}
+	if fi, err := os.Lstat(uds + "_52"); err != nil || fi.Mode()&fs.ModeSymlink == 0 {
+		t.Fatalf("the link was not left alone: %v", err)
+	}
+}
+
+// TestStaleSocketOfAnotherUserIsKept: a socket of another user's under a port's name is
+// refused, never probed or removed. It needs root to make one.
+func TestStaleSocketOfAnotherUserIsKept(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root to give a socket to another user")
+	}
+	uds := filepath.Join(shortDir(t), "v.sock")
+	staleSocket(t, uds+"_52")
+	if err := os.Lchown(uds+"_52", jailUID, -1); err != nil {
+		t.Fatal(err)
+	}
+	f, err := Start(t.Context(), Config{UDSPath: uds, Ports: map[uint32]string{52: echo(t)}})
+	if err == nil {
+		f.Close()
+		t.Fatal("Start replaced another user's socket")
+	}
+	if !strings.Contains(err.Error(), "belongs to another user") {
+		t.Fatalf("error %q, want a refusal of another user's socket", err)
+	}
+	var st unix.Stat_t
+	if err := unix.Lstat(uds+"_52", &st); err != nil || st.Uid != jailUID {
+		t.Fatalf("another user's socket was not kept: %v", err)
+	}
+}
+
+// TestChrootPathIsMeasuredWhereItIsUsed: a chroot whose host path is too long for a
+// Unix socket still works, since the forwarder binds through /proc/self/fd and
+// Firecracker connects inside the jail. A path too long inside the jail is refused.
+func TestChrootPathIsMeasuredWhereItIsUsed(t *testing.T) {
+	target := echo(t)
+	g := otherGroup(t)
+	root := filepath.Join(shortDir(t), strings.Repeat("r", 100))
+	layout(t, root, 0o750, g)
+	dir := filepath.Join(root, "vsock")
+	layout(t, dir, 0o1770, g)
+	ports := map[uint32]string{52: target}
+
+	f, err := Start(t.Context(), Config{UDSPath: filepath.Join(dir, "v.sock"), Ports: ports, Group: g, Chroot: root})
+	if runtime.GOOS != "linux" {
+		if err == nil || !strings.Contains(err.Error(), "only Linux has") {
+			t.Fatalf("Start: %v, want the refusal of Chroot off Linux", err)
+		}
+	} else {
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(f.Close)
+		roundTrip(t, dialUnix(t, procFDPath(t, f, "v.sock_52")), "long chroot")
+	}
+
+	long := filepath.Join(dir, strings.Repeat("v", 110))
+	if _, err := Start(t.Context(), Config{UDSPath: long, Ports: ports, Group: g, Chroot: root}); err == nil || !strings.Contains(err.Error(), "longer than") {
+		t.Fatalf("Start: %v, want a refusal of the path inside the jail", err)
+	}
+}
+
+// procFDPath reaches name in the forwarder's directory through the descriptor, for a
+// directory whose own path is too long to connect by.
+func procFDPath(t *testing.T, f *Forwarder, name string) string {
+	t.Helper()
+	if !f.byFD {
+		t.Fatal("the forwarder does not hold its directory by descriptor")
+	}
+	return f.via + "/" + name
 }

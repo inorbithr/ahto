@@ -84,6 +84,9 @@ type Forwarder struct {
 	slots chan struct{} // one per connection open or being dialed
 	stop  chan struct{} // closed on Close; ends dials in flight
 
+	refusedLog throttle // "too many connections"
+	dialLog    throttle // "target unreachable"
+
 	mu      sync.Mutex
 	closed  bool
 	conns   map[net.Conn]struct{} // both ends of every open connection
@@ -98,7 +101,8 @@ type Forwarder struct {
 // chmods and later removes every socket relative to it. On Linux it binds through
 // /proc/self/fd/N, so a directory renamed or replaced after the check cannot redirect a
 // socket; elsewhere it binds through the directory's name and refuses to go on if that
-// name stops naming the directory it checked.
+// name stops naming the directory it checked. Before it chowns or chmods a socket, or
+// removes one, it checks that the entry is a socket of this user's with one link.
 func Start(ctx context.Context, cfg Config) (*Forwarder, error) {
 	if cfg.MaxConns <= 0 {
 		cfg.MaxConns = 64
@@ -178,7 +182,7 @@ func (f *Forwarder) Close() {
 			_ = l.Close()
 		}
 		for _, name := range f.names {
-			_ = unix.Unlinkat(f.fd, name, 0)
+			f.removeOwn(name)
 		}
 		_ = unix.Close(f.fd)
 		f.mu.Lock()
@@ -211,8 +215,14 @@ func check(cfg Config) error {
 		if n, err := strconv.ParseUint(p, 10, 16); err != nil || n == 0 {
 			return fmt.Errorf("vsock: port %d: target %q has no valid port", port, target)
 		}
-		if path := PortPath(cfg.UDSPath, port); len(path) > maxPath {
-			return fmt.Errorf("vsock: socket path %q is %d bytes, longer than the %d a Unix socket allows", path, len(path), maxPath)
+		// Firecracker connects to the port's path as the host names it, or inside the jail
+		// as "/" + base(dir) + "/" + name. The path the forwarder binds is measured in listen.
+		path := PortPath(cfg.UDSPath, port)
+		if cfg.Chroot != "" {
+			path = "/" + filepath.Base(filepath.Dir(path)) + "/" + filepath.Base(path)
+		}
+		if err := fits(path); err != nil {
+			return err
 		}
 	}
 	switch {
@@ -224,12 +234,20 @@ func check(cfg Config) error {
 	return nil
 }
 
+// fits refuses a socket path longer than sun_path holds.
+func fits(path string) error {
+	if len(path) > maxPath {
+		return fmt.Errorf("vsock: socket path %q is %d bytes, longer than the %d a Unix socket allows", path, len(path), maxPath)
+	}
+	return nil
+}
+
 // entryDir returns the path through which the forwarder names entries of the directory
 // that fd holds. On Linux that is /proc/self/fd/N, which reaches that directory even when
 // its own path has come to name something else; byFD reports that. Elsewhere, or with no
 // /proc, it is the directory's path.
 func entryDir(fd int, dir string) (via string, byFD bool) {
-	if runtime.GOOS == "linux" || runtime.GOOS == "android" {
+	if !testByPath && (runtime.GOOS == "linux" || runtime.GOOS == "android") {
 		p := "/proc/self/fd/" + strconv.Itoa(fd)
 		var a, b unix.Stat_t
 		if unix.Stat(p, &a) == nil && unix.Fstat(fd, &b) == nil && a.Dev == b.Dev && a.Ino == b.Ino {
@@ -287,9 +305,84 @@ func checkDir(fd int, dir string, cfg Config, byFD bool) error {
 	return nil
 }
 
-// testHookBeforeBind, when set by a test, runs between the last check and the bind: the
-// moment another user who can rename the directory would have to win.
-var testHookBeforeBind func()
+// Set only by tests. The hooks run at the moments another user who can rename the
+// directory or its entries would have to win: between the last check and the bind,
+// between the bind and the check after it, and between the check of a stale socket and
+// the probe that connects to it. testByPath makes entryDir name entries by the
+// directory's path even on Linux, so the fallback runs everywhere.
+var (
+	testHookBeforeBind  func()
+	testHookAfterBind   func()
+	testHookBeforeProbe func()
+	testByPath          bool
+)
+
+func hook(h func()) {
+	if h != nil {
+		h()
+	}
+}
+
+// notSocket says why st is not a plain socket: another kind of file, or a socket with
+// more than one name (a hard link made to point somewhere it should not). It is empty
+// for a socket with one link.
+func notSocket(st *unix.Stat_t) string {
+	switch {
+	case st.Mode&unix.S_IFMT != unix.S_IFSOCK:
+		return "is not a socket"
+	case st.Nlink != 1:
+		return "has more than one link"
+	}
+	return ""
+}
+
+// notOwnSocket is notSocket that also requires the socket to belong to this user. In a
+// directory others may write, the sticky bit keeps everyone but its owner, the
+// directory's owner and root from removing or renaming such an entry, so it stays what
+// was checked.
+func notOwnSocket(st *unix.Stat_t) string {
+	if why := notSocket(st); why != "" {
+		return why
+	}
+	if int(st.Uid) != os.Geteuid() {
+		return "belongs to another user"
+	}
+	return ""
+}
+
+// ownSocket checks the entry name of the forwarder's directory itself, not what a
+// symlink there points to.
+func (f *Forwarder) ownSocket(name string) error {
+	var st unix.Stat_t
+	if err := unix.Fstatat(f.fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return err
+	}
+	if why := notOwnSocket(&st); why != "" {
+		return errors.New(why)
+	}
+	return nil
+}
+
+// removeOwn removes name from the forwarder's directory if it is a socket of this
+// user's, and leaves anything else alone.
+func (f *Forwarder) removeOwn(name string) {
+	if f.ownSocket(name) == nil {
+		_ = unix.Unlinkat(f.fd, name, 0)
+	}
+}
+
+// chmodEntry gives the entry name itself mode, never what a symlink there points to. Linux
+// honours AT_SYMLINK_NOFOLLOW for fchmodat only through fchmodat2 (6.6 and later), and
+// x/sys reports EOPNOTSUPP on an older kernel; then it chmods without the flag. That is
+// safe because the caller has just found a socket of this user's there, which no one but
+// this user, the directory's owner (this user, see checkDir) or root can replace.
+func chmodEntry(dirfd int, name string, mode uint32) error {
+	err := unix.Fchmodat(dirfd, name, mode, unix.AT_SYMLINK_NOFOLLOW)
+	if errors.Is(err, unix.EOPNOTSUPP) || errors.Is(err, unix.ENOTSUP) {
+		err = unix.Fchmodat(dirfd, name, mode, 0)
+	}
+	return err
+}
 
 // sameDir refuses to go on when the directory's path no longer names the directory the
 // forwarder checked. It is needed only where entries go by that path (byFD is false).
@@ -311,41 +404,42 @@ func (f *Forwarder) sameDir() error {
 }
 
 // listen binds the socket name in the forwarder's directory and gives it mode 0600, or
-// group Group and mode 0660. A stale socket there is removed first; a live one, or any
-// other kind of file, is refused.
+// group Group and mode 0660. A stale socket there is removed first; a live one, one of
+// another user's, or any other kind of file, is refused.
 func (f *Forwarder) listen(ctx context.Context, name string) (*net.UnixListener, error) {
 	shown := filepath.Join(f.dir, name)
 	at := f.via + "/" + name
-	var st unix.Stat_t
-	switch err := unix.Fstatat(f.fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); {
-	case errors.Is(err, unix.ENOENT):
-	case err != nil:
-		return nil, fmt.Errorf("vsock: %s: %w", shown, err)
-	case st.Mode&unix.S_IFMT != unix.S_IFSOCK:
-		return nil, fmt.Errorf("vsock: %s exists and is not a socket", shown)
-	default:
-		if c, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "unix", at); err == nil {
-			_ = c.Close()
-			return nil, fmt.Errorf("vsock: %s is in use", shown)
-		}
-		if err := unix.Unlinkat(f.fd, name, 0); err != nil {
-			return nil, fmt.Errorf("vsock: removing the stale socket %s: %w", shown, err)
-		}
+	if err := fits(at); err != nil {
+		return nil, err
+	}
+	if err := f.clearStale(ctx, name, shown); err != nil {
+		return nil, err
 	}
 	if err := f.sameDir(); err != nil {
 		return nil, err
 	}
-	if testHookBeforeBind != nil {
-		testHookBeforeBind()
-	}
+	hook(testHookBeforeBind)
 	lis, err := net.ListenUnix("unix", &net.UnixAddr{Name: at, Net: "unix"})
 	if err != nil {
 		return nil, fmt.Errorf("vsock: listen on %s: %w", shown, err)
 	}
 	lis.SetUnlinkOnClose(false) // Close removes it through fd
+	hook(testHookAfterBind)
 	if err := f.sameDir(); err != nil {
 		_ = lis.Close()
+		// The swap may have come after the bind, which then made the socket in the checked
+		// directory. One made in the other directory is left there: only its path reaches
+		// it, and that path is no longer the forwarder's to follow.
+		f.removeOwn(name)
 		return nil, err
+	}
+	// The chown and the chmod reach name in the checked directory, whatever the path did
+	// in between. Off Linux the directory can be swapped away before the bind and back
+	// after it, so that the bind went elsewhere and someone else's file has the name here.
+	// A socket of this user's with one link is the one just bound: no one else can make it.
+	if err := f.ownSocket(name); err != nil {
+		_ = lis.Close()
+		return nil, fmt.Errorf("vsock: %s is not the socket just bound: %w", shown, err)
 	}
 	f.names = append(f.names, name)
 	// Until the chmod the socket has the umask's mode, but checkDir let no one past the
@@ -358,11 +452,79 @@ func (f *Forwarder) listen(ctx context.Context, name string) (*net.UnixListener,
 		}
 		mode = 0o660
 	}
-	if err := unix.Fchmodat(f.fd, name, mode, 0); err != nil {
+	if err := chmodEntry(f.fd, name, mode); err != nil {
 		_ = lis.Close()
 		return nil, fmt.Errorf("vsock: %s: %w", shown, err)
 	}
 	return lis, nil
+}
+
+// clearStale removes the socket name if it is stale: this user's, and nothing listens on
+// it. Anything else there is refused and left alone.
+func (f *Forwarder) clearStale(ctx context.Context, name, shown string) error {
+	var st unix.Stat_t
+	switch err := unix.Fstatat(f.fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); {
+	case errors.Is(err, unix.ENOENT):
+		return nil
+	case err != nil:
+		return fmt.Errorf("vsock: %s: %w", shown, err)
+	}
+	if why := notOwnSocket(&st); why != "" {
+		return fmt.Errorf("vsock: %s exists and %s", shown, why)
+	}
+	live, err := f.probe(ctx, name, &st)
+	if err != nil {
+		return fmt.Errorf("vsock: %s: %w", shown, err)
+	}
+	if live {
+		return fmt.Errorf("vsock: %s is in use", shown)
+	}
+	// Remove only the entry that was probed.
+	var now unix.Stat_t
+	if err := unix.Fstatat(f.fd, name, &now, unix.AT_SYMLINK_NOFOLLOW); err != nil || now.Dev != st.Dev || now.Ino != st.Ino {
+		return fmt.Errorf("vsock: %s changed while it was checked", shown)
+	}
+	if err := unix.Unlinkat(f.fd, name, 0); err != nil {
+		return fmt.Errorf("vsock: removing the stale socket %s: %w", shown, err)
+	}
+	return nil
+}
+
+// probe reports whether something listens on the socket name, which st describes. On
+// Linux it opens that very entry and connects through /proc/self/fd, so no path is
+// followed. Elsewhere it connects by path once the path still names st; whoever can
+// rename the directory could swap it in the moment before the connect, which then only
+// connects and closes (see the RFC's Design).
+func (f *Forwarder) probe(ctx context.Context, name string, st *unix.Stat_t) (bool, error) {
+	errChanged := errors.New("changed while it was checked")
+	path := f.via + "/" + name
+	if canPin {
+		fd, pst, err := pinSocket(f.fd, name)
+		if err != nil {
+			return false, err
+		}
+		defer func() { _ = unix.Close(fd) }()
+		if pst.Dev != st.Dev || pst.Ino != st.Ino {
+			return false, errChanged
+		}
+		path = procFD(fd)
+		hook(testHookBeforeProbe)
+	} else {
+		hook(testHookBeforeProbe)
+		if err := f.sameDir(); err != nil {
+			return false, err
+		}
+		var lst unix.Stat_t
+		if err := unix.Lstat(path, &lst); err != nil || lst.Dev != st.Dev || lst.Ino != st.Ino {
+			return false, errChanged
+		}
+	}
+	c, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "unix", path)
+	if err != nil {
+		return false, nil
+	}
+	_ = c.Close()
+	return true, nil
 }
 
 // accept takes connections on one port until its listener closes.
@@ -379,7 +541,10 @@ func (f *Forwarder) accept(log zerolog.Logger, lis *net.UnixListener, target str
 		select {
 		case f.slots <- struct{}{}:
 		default:
-			log.Warn().Str("decision", "refused").Int("max_conns", f.cfg.MaxConns).Msg("vsock: too many connections")
+			if ok, n := f.refusedLog.allow(time.Now()); ok {
+				log.Warn().Str("decision", "refused").Int("max_conns", f.cfg.MaxConns).Int("suppressed", n).
+					Msg("vsock: too many connections")
+			}
 			_ = c.Close()
 			continue
 		}
@@ -418,7 +583,9 @@ func (f *Forwarder) forward(log zerolog.Logger, guest net.Conn, target string) {
 	host, err := d.DialContext(ctx, "tcp", target)
 	cancel()
 	if err != nil {
-		log.Warn().Str("decision", "dial_failed").Err(err).Msg("vsock: target unreachable")
+		if ok, n := f.dialLog.allow(time.Now()); ok {
+			log.Warn().Str("decision", "dial_failed").Err(err).Int("suppressed", n).Msg("vsock: target unreachable")
+		}
 		_ = guest.Close()
 		return
 	}
