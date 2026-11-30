@@ -2,6 +2,7 @@ package lake
 
 import (
 	"fmt"
+	"path"
 	"reflect"
 	"strings"
 	"unicode/utf8"
@@ -182,11 +183,28 @@ func OptString(s string) *string {
 type RepositoryRow struct {
 	RepoID       string  `parquet:"repo_id" doc:"the repository id, a UUID v7"`
 	IdentityKey  string  `parquet:"identity_key" doc:"the normalised remote URL that identifies the repository"`
-	DisplayName  string  `parquet:"display_name" doc:"the name ahto shows, host/path"`
+	DisplayName  string  `parquet:"display_name" doc:"the name ahto shows, host/path; the folder name for a local repository"`
 	ObjectFormat string  `parquet:"object_format" doc:"sha1 or sha256"`
 	CreatedRun   string  `parquet:"created_run" doc:"the run that added the repository"`
 	RemovedRun   *string `parquet:"removed_run,optional" doc:"the run of ahto repo rm, else NULL"`
 	RowSeq       int64   `parquet:"row_seq" doc:"the order of this row among the rows of the repository; the highest wins"`
+}
+
+// DisplayName is the name a repository is shown by, from its display_name and
+// identity_key. A local repository (key "file:" and its path) is shown by its folder's
+// name, never its full path, so a path on the host does not reach a page or an API
+// answer. Rows written before 2026-11-30 carry the key as the display name; they are
+// shown by the folder too. Any other name is returned as it is.
+func DisplayName(name, key string) string {
+	p, ok := strings.CutPrefix(key, "file:")
+	if !ok || name != key {
+		return name
+	}
+	base := strings.TrimSuffix(path.Base(p), ".git")
+	if base == "" || base == "." || base == "/" || strings.HasSuffix(base, ":") {
+		return name
+	}
+	return base
 }
 
 // RemoteRow is a row of remotes.

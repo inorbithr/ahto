@@ -433,7 +433,7 @@ func (e *Engine) commitsInLake(ctx context.Context, named []AdvisoryCommit) ([]A
 	if len(conds) == 0 {
 		return nil, nil
 	}
-	q := `SELECT DISTINCT r.display_name, rc.commit_oid FROM repo_commits rc
+	q := `SELECT DISTINCT r.display_name, rc.commit_oid, r.identity_key FROM repo_commits rc
 		JOIN repositories r ON r.repo_id = rc.repo_id AND r.removed_run IS NULL
 		WHERE ` + strings.Join(conds, " OR ") + ` ORDER BY 1, 2`
 	var out []AdvisoryCommit
@@ -441,7 +441,7 @@ func (e *Engine) commitsInLake(ctx context.Context, named []AdvisoryCommit) ([]A
 		full := str(r[1])
 		for _, c := range named {
 			if c.Commit != "" && strings.HasPrefix(full, strings.ToLower(c.Commit)) {
-				out = append(out, AdvisoryCommit{Repo: str(r[0]), Commit: full, Role: c.Role})
+				out = append(out, AdvisoryCommit{Repo: lake.DisplayName(str(r[0]), str(r[2])), Commit: full, Role: c.Role})
 			}
 		}
 		return nil

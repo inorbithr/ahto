@@ -169,6 +169,25 @@ study 0008 as well. The local `mise run ci` for this chunk found a data race in
 CLI command replaced it); each node now keeps its own copy (`Node.lg`, `src/p2p/node.go`),
 and `go test -race -count=5 -run TestP2P ./cli/` passes.
 
+## A local folder is named by its folder (2026-11-30)
+
+- Asked: the UI session found that a repository crawled from a local folder showed its full
+  path on the host as its name (the identity key `file:<path>` was written as the display
+  name), in the Debugger, repository lists and advisory answers.
+- Decided: one helper, `lake.DisplayName(name, key)` (`src/lake/schema.go`), names a local
+  repository by its folder (`.git` trimmed). A new crawl writes that name, and the catalog
+  and the advisory query apply it on read, so rows written before this date are shown by
+  the folder too without a rewrite. A renamed repository and any remote URL keep their
+  name. Edge keys (`file:/`, `file:C:/`) keep the key, since they have no folder name.
+- `Catalog.Find` matches the end of the identity key as well as the display name, so the
+  path (`/srv/ahto`, `file:/srv/ahto`) still finds the repository that is now shown as
+  `ahto`.
+- `CommitLogins` is unchanged: it only answers for `github.com/owner/repo`, so a folder
+  name reaches nothing there.
+- Proof: `TestLocalDisplayName` and the new `TestFindByNameTail` cases in
+  `src/crawl/identity_test.go`; build, vet and the lake, crawl, query, source, syncer,
+  parse and cli tests pass.
+
 ## Not done
 
 - Gap 2 (a diff or range tool), gap 5 (a byte cap on collected streams and one copy of

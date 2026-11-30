@@ -33,6 +33,7 @@ func LoadCatalog(l *lake.Lake) (*Catalog, error) {
 		return nil, err
 	}
 	for _, r := range repos {
+		r.DisplayName = lake.DisplayName(r.DisplayName, r.IdentityKey)
 		if old, ok := c.repos[r.RepoID]; !ok || r.RowSeq > old.RowSeq {
 			c.repos[r.RepoID] = r
 		}
@@ -85,9 +86,10 @@ func (c *Catalog) Find(name string) (lake.RepositoryRow, error) {
 		}
 	}
 	if tail := nameTail(name); len(found) == 0 && tail != "" {
+		ends := func(s string) bool { s = strings.ToLower(s); return s == tail || strings.HasSuffix(s, "/"+tail) }
 		for _, r := range c.Repos() {
-			d := strings.ToLower(r.DisplayName)
-			if r.RemovedRun == nil && (d == tail || strings.HasSuffix(d, "/"+tail)) {
+			// The key too: a local repository is shown by its folder but found by its path.
+			if r.RemovedRun == nil && (ends(r.DisplayName) || ends(r.IdentityKey)) {
 				found = append(found, r)
 			}
 		}
@@ -173,7 +175,7 @@ func (c *Catalog) resolve(key string, remote lake.RemoteRow, format, as, runID s
 		}
 		id.newRepo = true
 		id.repo = lake.RepositoryRow{
-			RepoID: u.String(), IdentityKey: key, DisplayName: key, ObjectFormat: format, CreatedRun: runID,
+			RepoID: u.String(), IdentityKey: key, DisplayName: lake.DisplayName(key, key), ObjectFormat: format, CreatedRun: runID,
 		}
 	} else if id.repo.ObjectFormat != format {
 		return id, fmt.Errorf("repository %s has object format %s, but the remote has %s", id.repo.DisplayName, id.repo.ObjectFormat, format)
