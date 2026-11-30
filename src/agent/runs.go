@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
+	"github.com/inorbithr/ahto/src/internal/words"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/runs"
 )
@@ -279,6 +280,10 @@ func lateFinish(c runs.Change) string {
 	}
 	return s
 }
+
+// Printable is text from an agent or a peer made safe for a terminal (words.Printable): no
+// escape sequences or other control characters but newline and tab, no bidi overrides.
+func Printable(s string) string { return words.Printable(s) }
 
 // PatchText is the text of a patch event: what the run changed, without the diff.
 func PatchText(p *Patch) string {

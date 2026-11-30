@@ -848,3 +848,14 @@ func TestCapDisk(t *testing.T) {
 		t.Fatalf("under the cap: over %v, err %v", over, err)
 	}
 }
+
+// TestPeerErr proves a peer's error keeps its code and loses its control characters.
+func TestPeerErr(t *testing.T) {
+	err := peerErr("linux", "running", status.Error(codes.Internal, "boom\x1b[2J\x1b]0;t\x07\u202e"))
+	if status.Code(err) != codes.Internal || strings.ContainsAny(err.Error(), "\x1b\x07\u202e") {
+		t.Errorf("peerErr = %v (%s)", err, status.Code(err))
+	}
+	if err := peerErr("linux", "running", errors.New("dial\x1b[2J")); status.Code(err) != codes.Unavailable || strings.Contains(err.Error(), "\x1b") {
+		t.Errorf("plain error: %v", err)
+	}
+}

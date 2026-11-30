@@ -3,6 +3,8 @@ package words
 
 import (
 	"strconv"
+	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -25,3 +27,27 @@ func Clip(s string, n int) string {
 	}
 	return s[:n] + "..."
 }
+
+// Printable is s safe to write to a terminal: control characters other than newline and
+// tab are dropped (so no escape sequence moves the cursor, clears the screen or sets the
+// title), as are the bidirectional overrides and isolates that make text read in another
+// order than it runs, and bytes that are not UTF-8. Text a peer or an agent sends goes
+// through it before it is printed.
+func Printable(s string) string {
+	clean := func(r rune) bool {
+		return r == '\n' || r == '\t' || (!unicode.IsControl(r) && !bidi(r) && r != utf8.RuneError)
+	}
+	if strings.IndexFunc(s, func(r rune) bool { return !clean(r) }) < 0 {
+		return s
+	}
+	return strings.Map(func(r rune) rune {
+		if clean(r) {
+			return r
+		}
+		return -1
+	}, s)
+}
+
+// bidi reports the bidirectional embeddings, overrides and isolates (U+202A to U+202E,
+// U+2066 to U+2069).
+func bidi(r rune) bool { return (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069) }

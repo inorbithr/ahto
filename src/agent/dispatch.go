@@ -26,6 +26,7 @@ import (
 	agentv1 "github.com/inorbithr/ahto/sdk/go/ahto/agent/v1"
 	"github.com/inorbithr/ahto/src/egress"
 	"github.com/inorbithr/ahto/src/git"
+	"github.com/inorbithr/ahto/src/internal/words"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/runs"
@@ -317,13 +318,14 @@ func (s *Server) dispatchTo(ctx context.Context, req task) (<-chan Event, string
 	}, name, em.ch), rec.ID(), nil
 }
 
-// peerErr is a peer's error with the peer named, keeping its status code.
+// peerErr is a peer's error with the peer named, keeping its status code, and with no
+// control characters: the message is the peer's text and may end up on a terminal.
 func peerErr(peer, doing string, err error) error {
 	st, ok := status.FromError(err)
 	if !ok {
-		return status.Errorf(codes.Unavailable, "peer %s: %s: %v", peer, doing, err)
+		return status.Errorf(codes.Unavailable, "peer %s: %s: %s", peer, doing, words.Printable(err.Error()))
 	}
-	return status.Errorf(st.Code(), "peer %s: %s: %s", peer, doing, st.Message())
+	return status.Errorf(st.Code(), "peer %s: %s: %s", peer, doing, words.Printable(st.Message()))
 }
 
 // Dispatch runs an agent for another peer, in a sandbox (RFC 0030). The gateway has

@@ -117,21 +117,21 @@ func runAgent(ctx context.Context, cmd *ucli.Command) error {
 					res.Usage = *e.Usage
 				}
 			case agent.EventError:
-				fail = errors.New(e.Text)
+				fail = errors.New(agent.Printable(e.Text))
 			case agent.EventDone:
 				res.Text = e.Text
 			}
 			printEvent(cmd.ErrWriter, e)
 		}
 		if res.Text != "" {
-			_, _ = fmt.Fprintln(cmd.Writer, res.Text)
+			_, _ = fmt.Fprintln(cmd.Writer, agent.Printable(res.Text))
 		}
 		if u := res.Usage; u.InputTokens+u.OutputTokens > 0 {
 			_, _ = fmt.Fprintf(cmd.ErrWriter, "usage: %d in, %d out, %d turns\n", u.InputTokens, u.OutputTokens, u.Turns)
 		}
 		if patch != nil {
-			_, _ = fmt.Fprintf(cmd.Writer, "\npatch\n%s\n", indent(agent.PatchText(patch)))
-			if err := keepPatch(ctx, cmd, cfg, local, patch); err != nil {
+			_, _ = fmt.Fprintf(cmd.Writer, "\npatch\n%s\n", indent(agent.Printable(agent.PatchText(patch))))
+			if err := keepPatch(ctx, cmd, cfg, local, req.GetCommit(), patch); err != nil {
 				return err
 			}
 		}
@@ -199,14 +199,18 @@ func runRequest(ctx context.Context, cmd *ucli.Command, cfg Settings, name, repo
 	return req, repo, nil
 }
 
-// keepPatch writes the run's diff to --patch and stages it in local with --apply.
-func keepPatch(ctx context.Context, cmd *ucli.Command, cfg Settings, local string, p *agent.Patch) error {
+// keepPatch writes the run's diff to --patch and stages it in local with --apply, once
+// the diff matches its sha256 and starts from commit, the commit the run asked for.
+func keepPatch(ctx context.Context, cmd *ucli.Command, cfg Settings, local, commit string, p *agent.Patch) error {
 	file, apply := cmd.String("patch"), cmd.Bool("apply")
 	if file == "" && !apply {
 		return nil
 	}
 	if p.Truncated {
 		return fmt.Errorf("the diff is too large to send (over %d bytes); only its sha256 came back", agent.MaxDiff)
+	}
+	if err := p.Check(commit); err != nil {
+		return fmt.Errorf("the patch is not kept: %w", err)
 	}
 	if file != "" {
 		if err := os.WriteFile(file, p.Diff, 0o600); err != nil {
@@ -237,7 +241,7 @@ func printEvent(w io.Writer, e agent.Event) {
 	switch e.Kind {
 	case agent.EventToolCall:
 		if t := e.Tool; t != nil {
-			_, _ = fmt.Fprintf(w, "> %s %s\n", t.Name, flat(string(t.Input), 160))
+			_, _ = fmt.Fprintf(w, "> %s %s\n", flat(t.Name, 80), flat(string(t.Input), 160))
 		}
 	case agent.EventToolResult:
 		if t := e.Tool; t != nil && t.IsError {
@@ -246,12 +250,15 @@ func printEvent(w io.Writer, e agent.Event) {
 	case agent.EventText:
 		_, _ = fmt.Fprintf(w, "%s\n", flat(e.Text, 400))
 	case agent.EventError:
-		_, _ = fmt.Fprintf(w, "error: %s\n", e.Text)
+		_, _ = fmt.Fprintf(w, "error: %s\n", agent.Printable(e.Text))
 	}
 }
 
-// flat is s on one line, cut to n runes.
-func flat(s string, n int) string { return clip(strings.Join(strings.Fields(s), " "), n) }
+// flat is s on one line, cut to n runes, with no control characters (words.Printable):
+// what it shows came from an agent or a peer.
+func flat(s string, n int) string {
+	return clip(strings.Join(strings.Fields(agent.Printable(s)), " "), n)
+}
 
 // indent puts two spaces before every line of s.
 func indent(s string) string { return "  " + strings.ReplaceAll(s, "\n", "\n  ") }
@@ -309,7 +316,7 @@ func printRun(ctx context.Context, cmd *ucli.Command, ac agentv1.AgentServiceCli
 		r := run.GetRun()
 		_, _ = fmt.Fprintf(cmd.ErrWriter, "run %s: %s on %s, %s", r.GetId(), r.GetAgent(), r.GetPeer(), r.GetState())
 		if r.GetError() != "" {
-			_, _ = fmt.Fprintf(cmd.ErrWriter, ": %s", r.GetError())
+			_, _ = fmt.Fprintf(cmd.ErrWriter, ": %s", agent.Printable(r.GetError()))
 		}
 		_, _ = fmt.Fprintln(cmd.ErrWriter)
 	}

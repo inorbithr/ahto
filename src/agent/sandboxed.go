@@ -383,6 +383,24 @@ func scrubbedJSON(s string) json.RawMessage {
 	return b
 }
 
+// Check proves a patch that came back from a peer is the diff the peer summed and starts
+// from commit, the commit the run asked for, so --patch and --apply never write a diff
+// that was changed on the way or made against another tree.
+func (p *Patch) Check(commit string) error {
+	h := sha256.Sum256(p.Diff)
+	if sum := hex.EncodeToString(h[:]); !strings.EqualFold(sum, p.DiffSHA256) {
+		return fmt.Errorf("the diff does not match its sha256: %s came, the diff sums to %s", p.DiffSHA256, sum)
+	}
+	want, _, err := git.ParseOID(commit)
+	if err != nil {
+		return fmt.Errorf("the commit the run asked for: %w", err)
+	}
+	if base, _, err := git.ParseOID(p.BaseCommit); err != nil || base != want {
+		return fmt.Errorf("the patch starts from %q, not from %s, the commit the run asked for", p.BaseCommit, want)
+	}
+	return nil
+}
+
 // fetchMax caps the disk a dispatch fetch may use: twice the tree a run may copy, room
 // for the pack, its index and git's temporary files.
 const fetchMax = 2 * wire.MaxCopy

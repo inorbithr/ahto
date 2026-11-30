@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net"
 	"os"
 	"path/filepath"
@@ -23,19 +25,27 @@ type fakeAgents struct {
 	reqs []*agentv1.RunRequest
 	base string
 	diff string
+	sum  string // the diff's sha256 the patch claims; "" for the true one
+	text string // what the agent says before it is done
 }
 
 func (f *fakeAgents) Run(req *agentv1.RunRequest, stream grpc.ServerStreamingServer[agentv1.RunResponse]) error {
 	f.mu.Lock()
 	f.reqs = append(f.reqs, req)
 	f.mu.Unlock()
+	sum := f.sum
+	if sum == "" {
+		h := sha256.Sum256([]byte(f.diff))
+		sum = hex.EncodeToString(h[:])
+	}
 	for _, e := range []*agentv1.Event{
 		{Kind: "tool_call", Tool: &agentv1.ToolCall{Id: "1", Name: "Edit", InputJson: `{"file_path":"a.txt"}`}},
+		{Kind: "text", Text: f.text},
 		{Kind: "patch", Patch: &agentv1.Patch{
 			Files: []string{"a.txt"}, Commands: []string{"go test ./..."}, Hosts: []string{"api.anthropic.com"},
-			BaseCommit: f.base, DiffSha256: "abc123", Diff: []byte(f.diff),
+			BaseCommit: f.base, DiffSha256: sum, Diff: []byte(f.diff),
 		}},
-		{Kind: "done", Text: "Changed one to two."},
+		{Kind: "done", Text: "Changed one to two." + f.text},
 	} {
 		if err := stream.Send(&agentv1.RunResponse{Event: e, RunId: "01RUN"}); err != nil {
 			return err
@@ -89,7 +99,8 @@ func TestAgentRun(t *testing.T) {
 	if text := prototext.Format(req); strings.Contains(text, repo) {
 		t.Errorf("a path of this machine went to the peer: %s", text)
 	}
-	for _, want := range []string{"Changed one to two.", "patch\n", "files: a.txt", "hosts: api.anthropic.com", "diff sha256: abc123"} {
+	h := sha256.Sum256([]byte(diff))
+	for _, want := range []string{"Changed one to two.", "patch\n", "files: a.txt", "hosts: api.anthropic.com", "diff sha256: " + hex.EncodeToString(h[:])} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -128,5 +139,53 @@ func TestAgentRun(t *testing.T) {
 	}
 	if len(f.reqs) != 2 {
 		t.Errorf("a refused command reached the gateway: %d requests", len(f.reqs))
+	}
+}
+
+// --patch and --apply keep nothing when the diff does not match its sha256 or starts
+// from another commit than the one the run asked for, and the agent's text reaches the
+// terminal with no escape sequences or bidi overrides.
+func TestAgentRunPatchChecks(t *testing.T) {
+	repo := gittest.Init(t)
+	gittest.Git(t, repo, "remote", "add", "origin", "https://example.com/acme/app.git")
+	head := gittest.Commit(t, repo, "a.txt", "one\n", "first")
+	if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte("two\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	diff := gittest.Git(t, repo, "diff") + "\n"
+	gittest.Git(t, repo, "checkout", "--", "a.txt")
+	other := gittest.Commit(t, repo, "b.txt", "b\n", "second")
+	gittest.Git(t, repo, "reset", "--hard", head)
+
+	for name, f := range map[string]*fakeAgents{
+		"sum does not match": {base: head, diff: diff, sum: strings.Repeat("0", 64)},
+		"another base":       {base: other, diff: diff},
+		"base not an id":     {base: "main", diff: diff},
+	} {
+		patchFile := filepath.Join(t.TempDir(), "run.patch")
+		addr := serveAgents(t, f)
+		_, err := runCLI(t, "", "agent", "run", "claude", "--on", "linux", "--gateway", addr,
+			"--patch", patchFile, "--apply", repo, "change one to two")
+		if err == nil || !strings.Contains(err.Error(), "the patch is not kept") {
+			t.Errorf("%s: err %v, want the patch refused", name, err)
+		}
+		if _, err := os.Stat(patchFile); !os.IsNotExist(err) {
+			t.Errorf("%s: --patch wrote the file (%v)", name, err)
+		}
+		if got := gittest.Git(t, repo, "diff", "--cached", "--name-only"); got != "" {
+			t.Errorf("%s: --apply staged %q", name, got)
+		}
+	}
+
+	f := &fakeAgents{base: head, diff: diff, text: " \x1b]0;owned\x07\x1b[2J\u202eexe.txt"}
+	out, err := runCLI(t, "", "agent", "run", "claude", "--on", "linux", "--gateway", serveAgents(t, f), repo, "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.ContainsAny(out, "\x1b\x07\u202e") {
+		t.Errorf("control characters reached the terminal: %q", out)
+	}
+	if !strings.Contains(out, "[2Jexe.txt") {
+		t.Errorf("the text itself is gone: %q", out)
 	}
 }
