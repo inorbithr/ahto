@@ -7,10 +7,11 @@
 // SIGNIN_EVENT). The one-time code `ahto ui` prints opens the page as `/#CODE`: the code leaves the address
 // before it is sent, so it never stays in the history.
 import { cn } from "@inorbithr/ui/frame/cn";
-import { KeyRound, LogOut, Plus, X } from "lucide-react";
+import { BookOpen, KeyRound, LogOut, Plus, X } from "lucide-react";
 import { createContext, type FormEvent, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { SIGNIN_EVENT } from "../api.ts";
+import { getInfo, SIGNIN_EVENT, useLoad } from "../api.ts";
 import { AhtoMark } from "../brand.tsx";
+import { docUrl } from "../docs-data.ts";
 import { agoText } from "../format.ts";
 import {
   addPasskey,
@@ -33,12 +34,14 @@ import {
   roleOf,
   type Session,
   type SessionAnswer,
+  showSignInOff,
   signInError,
   signInWithCode,
   signInWithPasskey,
   signOut,
 } from "../identity.ts";
-import { Avatar, EYEBROW, FIELD, outlineButton, Pill, primaryButton, useDismiss } from "../parts.tsx";
+import { go } from "../nav.ts";
+import { Avatar, EYEBROW, FIELD, outlineButton, Pill, primaryButton } from "../parts.tsx";
 
 /** The code from `/#CODE`, taken when the app loads or the address changes to it (the `ahto ui` link opened in
  *  a tab that already shows the sign-in page only changes the hash), and dropped from the address at once. */
@@ -54,6 +57,8 @@ type Identity = { person: Person; session: Session; signOut: () => Promise<void>
 const IdentityContext = createContext<Identity | null>(null);
 /** The signed-in person and session; null when the gateway has no identity service. */
 export const useIdentity = () => useContext(IdentityContext);
+/** What the gate found when nobody is signed in here: "off" (no identity service) or "error". */
+const GateKind = createContext<IdState["kind"] | null>(null);
 
 export function IdentityGate({ children }: { children: ReactNode }) {
   const [state, setState] = useState<IdState | null>(null);
@@ -129,7 +134,7 @@ export function IdentityGate({ children }: { children: ReactNode }) {
   if (!state) return <div className="bg-background h-dvh" />;
   if (state.kind === "signin") return <SignInPage failed={failed} onIn={signedIn} />;
   if (state.kind === "in" && state.session.needs_reauth) return <SignInPage again={state.person} failed={failed} onIn={signedIn} onOut={out} />;
-  if (state.kind !== "in") return <>{children}</>;
+  if (state.kind !== "in") return <GateKind.Provider value={state.kind}>{children}</GateKind.Provider>;
   return (
     <IdentityContext.Provider value={{ person: state.person, session: state.session, signOut: out }}>
       {children}
@@ -232,35 +237,65 @@ export function SignInPage({ failed, again, onIn, onOut }: { failed: string; aga
   );
 }
 
-/** The person in the top bar, and their menu: who, which role, their sessions and passkeys, sign out. */
-export function SessionChip() {
-  const me = useIdentity();
-  const [open, setOpen] = useState(false);
-  const box = useDismiss(open, useCallback(() => setOpen(false), []));
-  if (!me) return null;
-  const name = personName(me.person);
+const SECURITY_DOC = `${docUrl("security")}#how-ahto-keeps-itself-safe`;
+
+/** Whether the top bar's menu says sign-in is off: on a private gateway with no identity service, so a person
+ *  knows it can be turned on. Null when it says nothing (identity on, or a public gateway, which has none);
+ *  `remote` when the gateway takes other machines. */
+export function useSignInOff(): { remote: boolean } | null {
+  const kind = useContext(GateKind);
+  const info = useLoad(getInfo, "info").data;
+  if (!showSignInOff(kind, info)) return null;
+  return { remote: info?.allow_remote === true };
+}
+
+/** What sign-in off means here and how to turn it on, in the top bar's menu. */
+export function SignInOffPanel({ remote, close }: { remote: boolean; close: () => void }) {
   return (
-    <div ref={box} className="relative">
-      <button
-        type="button"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-label={`Signed in as ${name}`}
-        title={`Signed in as ${name}`}
-        onClick={() => setOpen(!open)}
-        className={cn(
-          "focus-visible:ring-ring/50 grid size-8 place-items-center rounded-lg outline-none transition-colors focus-visible:ring-[3px]",
-          open ? "bg-muted" : "hover:bg-muted",
-        )}
-      >
-        <Avatar name={name} size={22} />
-      </button>
-      {open ? <SessionMenu me={me} close={() => setOpen(false)} /> : null}
+    <div>
+      <div className="border-b px-4 py-3">
+        <p className="text-[13.5px] font-medium">Sign-in is off</p>
+        <p className="text-muted-foreground mt-1 text-[12.5px] leading-relaxed">
+          {remote
+            ? "Other machines can reach this gateway, and it does not ask who they are."
+            : "This gateway answers only on this machine, and it does not ask who you are."}
+        </p>
+      </div>
+      <div className="px-4 py-3 text-[12.5px] leading-relaxed">
+        <p className={cn(EYEBROW, "pb-1.5")}>Turn it on</p>
+        <ol className="list-decimal space-y-1 pl-4">
+          <li>
+            Make this node a member of its network's authority group: <span className="font-mono text-[11.5px]">p2p.networks[].authority.member</span> in the config.
+          </li>
+          <li>Restart the gateway.</li>
+          <li>
+            Run <span className="font-mono text-[11.5px]">ahto ui</span> on this machine. It prints a one-time code that signs this browser in.
+          </li>
+        </ol>
+        {remote ? <p className="text-muted-foreground mt-2 text-[12px]">A gateway that takes other machines prints no code: sign in first with allow_remote off.</p> : null}
+      </div>
+      <div className="p-2">
+        <a
+          href={SECURITY_DOC}
+          onClick={(e) => {
+            if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+            e.preventDefault();
+            close();
+            go(SECURITY_DOC);
+          }}
+          className="hover:bg-muted flex h-8 w-full items-center gap-2 rounded-md px-2 text-[13px]"
+        >
+          <BookOpen className="text-muted-foreground size-3.5" aria-hidden />
+          How sign-in works
+        </a>
+      </div>
     </div>
   );
 }
 
-function SessionMenu({ me, close }: { me: Identity; close: () => void }) {
+/** The account in the top bar's menu (top-menu.tsx): who, which role, their sessions and passkeys, sign out.
+ *  `close` runs before signing out, so the menu is gone when the sign-in page comes back. */
+export function AccountPanel({ me, close }: { me: Identity; close: () => void }) {
   const name = personName(me.person);
   const role = roleOf(me.person);
   const [sessions, setSessions] = useState<Session[] | null>(null);
@@ -302,7 +337,7 @@ function SessionMenu({ me, close }: { me: Identity; close: () => void }) {
   const since = me.session.created_at ? Date.parse(me.session.created_at) : NaN;
 
   return (
-    <div role="dialog" aria-label="Your account" className="bg-background z-50 max-h-[75vh] overflow-y-auto max-sm:fixed max-sm:inset-x-4 max-sm:top-14 sm:absolute sm:top-full sm:right-0 sm:mt-2 sm:w-[22rem] rounded-xl border shadow-lg">
+    <div>
       <div className="flex items-center gap-3 border-b px-4 py-3">
         <Avatar name={name} size={32} />
         <div className="min-w-0 flex-1">

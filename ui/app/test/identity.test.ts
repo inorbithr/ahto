@@ -17,6 +17,7 @@ import {
   personName,
   roleOf,
   type Session,
+  showSignInOff,
   signInError,
 } from "../src/identity.ts";
 
@@ -117,4 +118,14 @@ test("sign-in errors as people read them", () => {
   assert.match(signInError(new ApiError("rpc error: code = Unauthenticated desc = one-time code is not valid", 401)), /run ahto ui for a new one/);
   assert.match(signInError(new ApiError("reauthenticate first", 403)), /needs a recent sign-in/);
   assert.equal(signInError(new ApiError("invalid: label is too long", 400)), "label is too long");
+});
+
+test("sign-in is off shows only on a private gateway without identity", () => {
+  assert.equal(showSignInOff("off", { public: false }), true);
+  assert.equal(showSignInOff("off", {}), true);
+  assert.equal(showSignInOff("off", { public: true }), false);
+  assert.equal(showSignInOff("off", null), false);
+  assert.equal(showSignInOff("in", { public: false }), false);
+  assert.equal(showSignInOff("error", { public: false }), false);
+  assert.equal(showSignInOff(null, { public: false }), false);
 });

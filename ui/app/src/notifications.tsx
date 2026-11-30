@@ -1,13 +1,13 @@
-// What waits on the person, and the bell in the top bar. The shape (one provider at the root, `count(page)`
-// for rail badges, a bell with an amber count and a panel that closes on a click away, Escape or a page
-// change) is copied from eye (ui/app/src/notifications.tsx, 2026-11-23). eye's sources (asks, scouts,
+// What waits on the person: the bell at the top bar's right end, beside the menu (top-menu.tsx). The shape
+// (one provider at the root, `count(page)` for rail badges, an amber count on the bell and a panel that
+// closes on a click away, Escape or a page change) is copied from eye (ui/app/src/notifications.tsx, 2026-11-23). eye's sources (asks, scouts,
 // crawlers, settings) were left out; ahto's one source is the gateway itself. The Need shape is eye's
-// (ui/app/src/needs-you.tsx), so the same list feeds the bell and the NeedsYou strip (needs-you.tsx).
+// (ui/app/src/needs-you.tsx), so the same list feeds the menu and the NeedsYou strip (needs-you.tsx).
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Bell } from "lucide-react";
-import { createContext, type ReactNode, useCallback, useContext, useState } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useRef, useState } from "react";
 import { allowedBy, getGateway, READ_ONLY, useLoad, type Gateway } from "./api.ts";
-import { useDismiss } from "./parts.tsx";
+import { EYEBROW, useDismiss } from "./parts.tsx";
 
 /** A step a person takes: a link, or a handler. */
 export type Act = { label: string; href?: string; onClick?: () => void };
@@ -87,39 +87,19 @@ export function ReadOnly({ off, children }: { off: boolean; children: ReactNode 
   );
 }
 
-/** The gateway's state in a top bar (the app's and the docs'): a green pill while it answers. */
-export function GatewayStatus() {
-  const { gateway } = useNotifications();
-  const up = !gateway.error && !!gateway.data;
-  return (
-    <span
-      role="status"
-      aria-label={up ? "gateway up" : "gateway down"}
-      title={up ? "The gateway answers on /api" : (gateway.error ?? "Checking the gateway")}
-      className={cn(
-        "flex h-7 items-center gap-1.5 rounded-full border px-2.5 font-mono text-[10.5px] tracking-[0.12em] uppercase",
-        up ? "border-success/30 bg-success/8 text-foreground/80" : "border-border text-muted-foreground",
-      )}
-    >
-      <span className="relative flex size-1.5">
-        {up ? <span className="bg-success absolute inset-0 animate-ping rounded-full opacity-60 motion-reduce:hidden" /> : null}
-        <span className={cn("relative size-1.5 rounded-full", up ? "bg-success" : "bg-muted-foreground/50")} />
-      </span>
-      <span className="max-sm:hidden">{up ? "up" : "down"}</span>
-    </span>
-  );
-}
-
-/** The bell in the top bar: everything that waits on the person, with its action, from any page. */
+/** The bell: an amber count of what waits on the person, and the list in a panel under it. A gateway that
+ *  does not answer is one of the needs, so it is counted here. */
 export function NotifyBell() {
   const { needs } = useNotifications();
   const [open, setOpen] = useState(false);
-  // A link in a row moves to its page; the panel closes with it.
-  const box = useDismiss(open, useCallback(() => setOpen(false), []));
+  const button = useRef<HTMLButtonElement>(null);
+  const close = useCallback(() => setOpen(false), []);
+  const box = useDismiss(open, close);
   const n = needs.length;
   return (
     <div ref={box} className="relative">
       <button
+        ref={button}
         type="button"
         aria-label={n ? `Notifications, ${n} waiting on you` : "Notifications"}
         title={n ? `${n} waiting on you` : "Nothing waits on you"}
@@ -133,36 +113,66 @@ export function NotifyBell() {
       >
         <Bell />
         {n ? (
-          <span className="absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-[var(--brand-amber)] px-1 text-center font-mono text-[10px] leading-4 font-semibold text-black">
+          <span
+            aria-hidden
+            className="absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-[var(--brand-amber)] px-1 text-center font-mono text-[10px] leading-4 font-semibold text-black"
+          >
             {n}
           </span>
         ) : null}
       </button>
       {open ? (
-        <div role="dialog" aria-label="Waiting on you" className="bg-background absolute top-full right-0 z-50 mt-2 max-h-[70vh] w-[min(26rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border shadow-lg">
-          <p className="text-muted-foreground px-4 pt-3 pb-1 font-mono text-[10.5px] tracking-[0.12em] uppercase">Waiting on you</p>
-          {n ? (
-            <ul className="divide-y pb-1">
-              {needs.map((x) => (
-                <li key={x.id} className="flex items-start gap-3 px-4 py-2.5">
-                  <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-[var(--brand-amber)]" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-[13px] font-medium">{x.title}</span>
-                    {x.impact ? <span className="text-muted-foreground block text-[12px]">{x.impact}</span> : null}
-                  </span>
-                  {x.act ? (
-                    <a href={x.act.href} className="text-foreground shrink-0 text-[12px] underline-offset-2 hover:underline">
-                      {x.act.label}
-                    </a>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="text-muted-foreground px-4 pt-1 pb-3 text-[13px]">Nothing waits on you.</p>
-          )}
+        <div
+          role="dialog"
+          aria-label="Waiting on you"
+          onKeyDown={(e) => {
+            if (e.key !== "Escape") return;
+            e.stopPropagation();
+            close();
+            button.current?.focus();
+          }}
+          className="bg-background z-50 max-h-[70vh] overflow-y-auto rounded-xl border shadow-lg max-sm:fixed max-sm:inset-x-4 max-sm:top-14 sm:absolute sm:top-full sm:right-0 sm:mt-2 sm:w-[24rem]"
+        >
+          <p className={cn(EYEBROW, "px-4 pt-3 pb-1")}>Waiting on you{n ? ` · ${n}` : ""}</p>
+          <NeedsList needs={needs} onAct={close} />
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** Everything that waits on the person, each with its action: the bell's panel. `onAct` runs after a link in a row is followed, so the menu closes with it. */
+export function NeedsList({ needs, onAct }: { needs: Need[]; onAct?: () => void }) {
+  if (!needs.length) return <p className="text-muted-foreground px-4 pb-3 text-[13px]">Nothing waits on you.</p>;
+  return (
+    <ul className="pb-1">
+      {needs.map((x) => (
+        <li key={x.id} className="flex items-start gap-3 px-4 py-2">
+          <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-[var(--brand-amber)]" aria-hidden />
+          <span className="min-w-0 flex-1">
+            <span className="block text-[13px] font-medium">{x.title}</span>
+            {x.impact ? <span className="text-muted-foreground block text-[12px]">{x.impact}</span> : null}
+          </span>
+          {x.act ? (
+            x.act.href ? (
+              <a href={x.act.href} onClick={onAct} className="text-foreground shrink-0 text-[12px] underline-offset-2 hover:underline">
+                {x.act.label}
+              </a>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  x.act?.onClick?.();
+                  onAct?.();
+                }}
+                className="text-foreground shrink-0 text-[12px] underline-offset-2 hover:underline"
+              >
+                {x.act.label}
+              </button>
+            )
+          ) : null}
+        </li>
+      ))}
+    </ul>
   );
 }

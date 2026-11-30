@@ -70,7 +70,7 @@ import { bytesText, dayText } from "../format.ts";
 import { go, ownLink } from "../nav.ts";
 import { ShellEnd, useNow } from "../pages.tsx";
 import { localStore } from "../local.ts";
-import { Dot, EYEBROW, HOVER_PANEL, KeyHint, Note, PICKED, Pill, Seg, useDismiss, useHoverPanel, useSize } from "../parts.tsx";
+import { Dot, EYEBROW, HOVER_PANEL, KeyHint, MENU_ITEM, Note, PICKED, Pill, Seg, useDismiss, useHoverPanel, useSize } from "../parts.tsx";
 import {
   commitOf,
   findFiles,
@@ -781,8 +781,7 @@ export function RepoMenu({
   const close = useCallback(() => setOpen(false), []);
   const box = useDismiss(open, close);
   const repos = useSourceLoad(listRepositories, "repos");
-  const ITEM =
-    "hover:bg-accent flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] [&>svg]:text-muted-foreground [&>svg]:size-3.5 [&>svg]:shrink-0";
+  const ITEM = MENU_ITEM;
   return (
     <div ref={box} className="relative min-w-0 shrink">
       <button

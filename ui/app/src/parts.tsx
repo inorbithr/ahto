@@ -1,7 +1,6 @@
 // Small pieces shared by the pages. Copied from eye (ui/app/src/parts.tsx, 2026-11-23): EYEBROW,
-// headerButton, Pill, Switch, Note, PageHead, Card, PageBoundary, GLASS, FIELD, Dot and Facts, unchanged except that PageBoundary's
-// button is a plain one (eye's Button lives in its brand file, which ahto does not copy). The header
-// button follows sdk ui/src/app.tsx (not exported there).
+// Pill, Switch, Note, PageHead, Card, PageBoundary, GLASS, FIELD, Dot and Facts, unchanged except that PageBoundary's
+// button is a plain one (eye's Button lives in its brand file, which ahto does not copy).
 import { cn } from "@inorbithr/ui/frame/cn";
 import { Keys } from "@inorbithr/ui/frame/context-menu";
 import { Check, Copy, TriangleAlert, X } from "lucide-react";
@@ -132,8 +131,9 @@ export const HOVER_PANEL = `${PANEL_MARK} bg-background fixed z-50 overflow-y-au
 /** The mono label above a panel or a table head. */
 export const EYEBROW = "text-muted-foreground font-mono text-[10.5px] tracking-[0.12em] uppercase";
 
-export const headerButton =
-  "hover:bg-accent hover:text-foreground text-muted-foreground flex items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1 text-[13px] [&>svg]:size-3.5";
+/** A row in a dropdown menu (the repository menu, the top bar's menu): an icon, then its words. */
+export const MENU_ITEM =
+  "hover:bg-accent focus-visible:bg-accent flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] outline-none [&>svg]:text-muted-foreground [&>svg]:size-3.5 [&>svg]:shrink-0";
 
 /** An outlined small button, the look of the Mac's Button variant="outline" size="sm". */
 export const outlineButton =

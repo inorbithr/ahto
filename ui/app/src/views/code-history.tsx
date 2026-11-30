@@ -41,7 +41,7 @@ import { Avatar, Card, CopyButton, Facts, MoreFooter, Note, outlineButton, PageH
 import { commentThreads, readMessage, reviewerRows, reviewName, UNNAMED, type Entry } from "../review.ts";
 import { commitOf, getCommit, getReview, HISTORY_PAGE, landedMs, listHistory, resolve, type FileChange } from "../source.ts";
 import { BTN, DiffBody, readSide, TONE, useLineDiff, type Notes } from "./code-file.tsx";
-import { CodeHead, useCodeReload, useSourceLoad } from "./code.tsx";
+import { CodeHead, useSourceLoad } from "./code.tsx";
 
 const link = "hover:underline underline-offset-2";
 const short = (id: string) => id.slice(0, 8);
@@ -57,7 +57,6 @@ export function HistoryView({ repo, rev, path }: { repo: string; rev: string; pa
     },
     `history\u0000${repo}\u0000${at}\u0000${path}`,
   );
-  useCodeReload(repo);
   // Pages after the first, for the commit the first page was read at; a new first page drops them.
   const d = load.data;
   const m = useMore(
@@ -208,7 +207,6 @@ export function CommitView({ repo, id }: { repo: string; id: string }) {
   const now = useNow();
   // A full id is the commit itself; anything else (a branch, a tag) is resolved like a ref.
   const load = useSourceLoad(async () => getCommit(repo, isCommitId(id) ? id : await commitOf(repo, id)), `commit\u0000${repo}\u0000${id}`);
-  useCodeReload(repo);
   const c = load.data;
   // The review is extra: a forge the lake has not read, or an engine without GetReview, leaves it out.
   const rv = useLoad(async () => (c ? getReview(repo, c.commit).catch(() => null) : null), `review\u0000${repo}\u0000${c?.commit ?? ""}`);
