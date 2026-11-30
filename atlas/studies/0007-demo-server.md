@@ -932,7 +932,10 @@ ready pull request, then deploy.
   ListAuthors with `since`, and the "merges left out" label.
 - The UI's read-only mode, which hides settings and edit controls. That is ahto-ui's
   work.
-- A memory and time limit per SQL query.
+- A memory limit per SQL query. DuckDB bounds memory for the whole engine
+  (`lake.limits.query_memory`); since 2026-11-30 a public gateway also runs at most four
+  client queries at once, each for at most 10s, with per-client rate limits on every
+  surface ([RFC 0032](../rfc/0032-query-time-rate-limits-and-idempotency-keys.md)).
 - The engine fixes for unknown authors (the 2026-11-27 section above): decoding non-UTF-8
   idents, `.mailmap`, and GitHub logins, then a re-crawl or backfill of all five
   repositories. Sent to the ahto session.

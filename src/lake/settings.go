@@ -143,7 +143,25 @@ type Limits struct {
 	// crawl process and the gateway each open an engine, and DuckDB's own default of 80%
 	// let a big derive run the machine out of memory (atlas/studies/0007).
 	QueryMemory string `yaml:"query_memory"`
+	// QueryTime is the longest one SQL query a client sends may run in public mode
+	// (gateway.public); a longer timeout the query asks for is cut to it. Off public mode a
+	// query keeps its own timeout, at most query.MaxSelectTime. Default 10 seconds.
+	QueryTime time.Duration `yaml:"query_time"`
+	// QueryRunning is how many SQL queries clients send may run at once in public mode.
+	// DuckDB has no memory limit per query, only QueryMemory for the engine, so this is what
+	// keeps a few heavy queries from taking it all. Default 4.
+	QueryRunning int `yaml:"query_running"`
+	// QueryWait is how long a query waits for a free place before it is refused with
+	// "too many queries are running" (HTTP 429). Default 2 seconds; 0 refuses at once.
+	QueryWait time.Duration `yaml:"query_wait"`
 }
+
+// Defaults of the public-mode query bounds (Limits).
+const (
+	DefaultQueryTime    = 10 * time.Second
+	DefaultQueryRunning = 4
+	DefaultQueryWait    = 2 * time.Second
+)
 
 // SchemaVersion is the version of the lake's tables. It is in every Parquet file's
 // metadata and in the manifest; a change that breaks readers raises it.
@@ -157,7 +175,8 @@ func DefaultDir() string { return lakedir.Default() }
 func (s *Settings) SetDefaults() {
 	s.Dir = DefaultDir()
 	s.Git.SetDefaults()
-	s.Limits = Limits{BlobScanBytes: 16 << 20, MaxRefs: 100_000, MaxPathBytes: 4096, MaxTreeEntries: 1_000_000, QueryMemory: "50%"}
+	s.Limits = Limits{BlobScanBytes: 16 << 20, MaxRefs: 100_000, MaxPathBytes: 4096, MaxTreeEntries: 1_000_000, QueryMemory: "50%",
+		QueryTime: DefaultQueryTime, QueryRunning: DefaultQueryRunning, QueryWait: DefaultQueryWait}
 	s.Parquet = Parquet{Compression: "zstd", RowGroupRows: 122_880, MaxFileRows: 10_000_000}
 	s.Content = Content{Scope: ContentBaseline, MaxBytes: 1 << 20}
 	s.Parse = Parse{Enabled: true, SyntaxNodes: true, MaxBytes: 4 << 20, SkipGenerated: true}
@@ -182,6 +201,8 @@ func (s Settings) Validate() error {
 		{"limits.max_refs", int64(s.Limits.MaxRefs)},
 		{"limits.max_path_bytes", int64(s.Limits.MaxPathBytes)},
 		{"limits.max_tree_entries", int64(s.Limits.MaxTreeEntries)},
+		{"limits.query_time", int64(s.Limits.QueryTime)},
+		{"limits.query_running", int64(s.Limits.QueryRunning)},
 		{"parquet.max_file_rows", s.Parquet.MaxFileRows},
 		{"content.max_bytes", s.Content.MaxBytes},
 		{"parse.max_bytes", s.Parse.MaxBytes},
@@ -192,6 +213,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Limits.QueryMemory != "" && !memorySize.MatchString(s.Limits.QueryMemory) {
 		errs = append(errs, fmt.Errorf("lake.limits.query_memory: %q is not a size such as 4GB or a share such as 50%%", s.Limits.QueryMemory))
+	}
+	if s.Limits.QueryWait < 0 {
+		errs = append(errs, fmt.Errorf("lake.limits.query_wait: %s is negative", s.Limits.QueryWait))
 	}
 	if s.Parse.MaxBytes > 1<<30 {
 		errs = append(errs, fmt.Errorf("lake.parse.max_bytes: %d is over 1 GiB", s.Parse.MaxBytes))

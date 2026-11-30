@@ -10,6 +10,7 @@
 package source
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"sync"
@@ -66,8 +67,11 @@ type Server struct {
 	// hookSecret is lake.webhook's secret; nil leaves the webhook route out (hook.go).
 	hookSecret []byte
 
-	// public is public mode (SetPublic): a failed query says only its kind.
+	// public is public mode (SetPublic): a failed query says only its kind, and a client's
+	// SQL is bounded in time and in how many run at once (queries, admitQuery).
 	public atomic.Bool
+	// queries holds one token for each client SQL query running in public mode.
+	queries chan struct{}
 
 	// flights are the shared analyses and code scans (flight.go); kept keeps the answers
 	// that depend on a commit or a snapshot only (code scans, security analyses,
@@ -124,7 +128,8 @@ func New(s lake.Settings, version string, logger zerolog.Logger) (*Server, error
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Server{settings: s, version: version, logger: logger, runner: runner, forge: &forge.Client{}, ctx: ctx, cancel: cancel,
-		blobs: blobs{held: map[string]*heldStream{}}, sync: y, hookSecret: secret, kept: newLRU(keptEntries)}, nil
+		blobs: blobs{held: map[string]*heldStream{}}, sync: y, hookSecret: secret, kept: newLRU(keptEntries),
+		queries: make(chan struct{}, cmp.Or(s.Limits.QueryRunning, lake.DefaultQueryRunning))}, nil
 }
 
 // AllowLocalFolders lets AddRepository crawl a folder on this machine. Off by default;

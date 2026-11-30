@@ -142,10 +142,13 @@ func find(t *testing.T) Local {
 }
 
 // dial opens a WebSocket on an http URL of the test server, with the subprotocol when
-// one is named, and closes it when the test ends.
-func dial(ctx context.Context, t *testing.T, url, subprotocol string) *websocket.Conn {
+// one is named and the header pairs, and closes it when the test ends.
+func dial(ctx context.Context, t *testing.T, url, subprotocol string, header ...string) *websocket.Conn {
 	t.Helper()
-	var opts websocket.DialOptions
+	opts := websocket.DialOptions{HTTPHeader: http.Header{}}
+	for i := 0; i+1 < len(header); i += 2 {
+		opts.HTTPHeader.Set(header[i], header[i+1])
+	}
 	if subprotocol != "" {
 		opts.Subprotocols = []string{subprotocol}
 	}
@@ -383,13 +386,13 @@ func TestGraphQL(t *testing.T) {
 	}
 }
 
-// mqttClient connects an MQTT 5 client to the gateway at url as id, and returns how it
-// writes a packet and reads the next one of the type kind.
-func mqttClient(t *testing.T, url, id string) (write func(packets.Packet), read func(kind byte) packets.Packet) {
+// mqttClient connects an MQTT 5 client to the gateway at url as id, with the header pairs
+// on the upgrade, and returns how it writes a packet and reads the next one of the type kind.
+func mqttClient(t *testing.T, url, id string, header ...string) (write func(packets.Packet), read func(kind byte) packets.Packet) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	t.Cleanup(cancel)
-	c := dial(ctx, t, url+"/mqtt", "mqtt")
+	c := dial(ctx, t, url+"/mqtt", "mqtt", header...)
 	// A client of a broker that never serves is the packet codec of this test.
 	codec := mqtt.New(nil).NewClient(websocket.NetConn(ctx, c, websocket.MessageBinary), "test", "test", false)
 	codec.Properties.ProtocolVersion = 5

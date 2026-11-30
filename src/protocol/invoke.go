@@ -32,6 +32,8 @@ type Stream struct {
 	done    bool
 	err     error
 	once    sync.Once
+	claim   *idemClaim    // a keyed write that runs (atlas/rfc/0032)
+	replay  proto.Message // the kept answer of a keyed write sent again
 }
 
 // Invoke forwards one call to the backend of the rpc. Every surface goes through here.
@@ -50,6 +52,10 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 	if b == nil {
 		return nil, status.Errorf(codes.Unavailable, "backend %q is not registered", rpc.Backend)
 	}
+	v := visitOf(ctx)
+	if err := g.admitCall(v, surface); err != nil {
+		return nil, err
+	}
 	s := &Stream{gateway: g, surface: surface, rpc: rpc, caller: CallerOf(ctx), ctx: ctx, start: time.Now()}
 	if rpc.Streaming() {
 		ctx, s.cancel = context.WithCancel(ctx)
@@ -62,6 +68,12 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 	}
 	if err == nil && s.caller != nil {
 		ctx = s.caller.outgoing(ctx, s.person)
+	}
+	if err == nil {
+		s.claim, s.replay, err = g.claim(v, surface, s.person, rpc, req)
+		if s.replay != nil {
+			return s, nil
+		}
 	}
 	var call grpc.ClientStream
 	if err == nil {
@@ -94,6 +106,10 @@ func (s *Stream) Recv() (proto.Message, error) {
 		}
 		return nil, io.EOF
 	}
+	if s.replay != nil {
+		s.done, s.items = true, 1
+		return s.replay, nil
+	}
 	out := dynamicpb.NewMessage(s.rpc.Method.Output())
 	err := s.call.RecvMsg(out)
 	if err == nil {
@@ -109,6 +125,7 @@ func (s *Stream) Recv() (proto.Message, error) {
 		if errors.Is(err, io.EOF) {
 			s.done = true
 			s.session()
+			s.claim.finish(out)
 			return out, nil
 		}
 	} else if errors.Is(err, io.EOF) && !s.rpc.Streaming() {
@@ -149,6 +166,7 @@ func callEvent(l zerolog.Logger, code codes.Code) *zerolog.Event {
 func (s *Stream) Close() {
 	s.once.Do(func() {
 		s.cancel()
+		s.claim.drop()
 		code := status.Code(s.err)
 		callEvent(s.gateway.opts.Logger, code).Str("surface", s.surface).
 			Str("backend", s.rpc.Backend).
@@ -157,6 +175,7 @@ func (s *Stream) Close() {
 			Str("person", s.person).
 			Str("code", transcode.Snake(code.String())).
 			Int("items", s.items).
+			Bool("replayed", s.replay != nil).
 			Dur("duration", time.Since(s.start)).
 			Msg("call")
 	})
