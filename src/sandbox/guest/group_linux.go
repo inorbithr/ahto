@@ -23,11 +23,11 @@ type cgroup struct {
 }
 
 func startCgroup(cmd *exec.Cmd, base string) (group, error) {
-	if err := os.MkdirAll(base, 0o755); err != nil {
+	if err := os.MkdirAll(base, 0o755); err != nil { //nolint:gosec // cgroupfs, as in Agent
 		return nil, err
 	}
 	dir := filepath.Join(base, strconv.FormatUint(cgroupSeq.Add(1), 10))
-	if err := os.Mkdir(dir, 0o755); err != nil {
+	if err := os.Mkdir(dir, 0o755); err != nil { //nolint:gosec // as above
 		return nil, err
 	}
 	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)

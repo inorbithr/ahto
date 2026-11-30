@@ -35,7 +35,7 @@ func startFake(t *testing.T, f *fakeVMM) string {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	sock := filepath.Join(dir, "api.sock")
-	lis, err := net.Listen("unix", sock)
+	lis, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", sock)
 	if err != nil {
 		t.Fatal(err)
 	}

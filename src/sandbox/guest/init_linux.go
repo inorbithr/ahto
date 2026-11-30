@@ -84,15 +84,15 @@ func Init() {
 
 func setup() error {
 	for _, m := range mounts {
-		if err := os.MkdirAll(m.target, 0o755); err != nil && !errors.Is(err, unix.EROFS) {
+		if err := os.MkdirAll(m.target, 0o755); err != nil && !errors.Is(err, unix.EROFS) { //nolint:gosec // a mount point every guest user may enter
 			return err
 		}
 		err := unix.Mount(m.src, m.target, m.fstype, m.flags, m.data)
-		if err != nil && !(errors.Is(err, unix.EBUSY) && m.fstype == "devtmpfs") {
+		if err != nil && (!errors.Is(err, unix.EBUSY) || m.fstype != "devtmpfs") {
 			return fmt.Errorf("mount %s: %w", m.target, err)
 		}
 	}
-	if err := os.Mkdir(homeDir, 0o755); err != nil {
+	if err := os.Mkdir(homeDir, 0o755); err != nil { //nolint:gosec // the user's home, chowned to the user below
 		return err
 	}
 	if err := os.Chown(homeDir, homeUID, homeUID); err != nil {

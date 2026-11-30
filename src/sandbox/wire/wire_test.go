@@ -29,7 +29,7 @@ func TestRoundTrip(t *testing.T) {
 	if err := Read(r, &req); err != nil || req.Op != OpExec || req.Argv[0] != "git" {
 		t.Errorf("got %+v, %v", req, err)
 	}
-	if err := Read(r, &req); err != io.EOF {
+	if err := Read(r, &req); !errors.Is(err, io.EOF) {
 		t.Errorf("at the end: %v, want EOF", err)
 	}
 }

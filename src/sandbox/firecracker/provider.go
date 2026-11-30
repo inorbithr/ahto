@@ -56,12 +56,6 @@ type Config struct {
 	BootTimeout time.Duration
 }
 
-// Provider runs sandboxes as Firecracker microVMs. It is safe for concurrent use.
-type Provider struct {
-	cfg Config
-	h   *host
-}
-
 var _ sandbox.Provider = (*Provider)(nil)
 
 // Name is "firecracker".

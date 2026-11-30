@@ -115,7 +115,7 @@ func placeImage(src, dst string) error {
 		return fmt.Errorf("firecracker: %w", err)
 	}
 	defer func() { _ = in.Close() }()
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL|unix.O_NOFOLLOW, 0o444)
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL|unix.O_NOFOLLOW, 0o444) //nolint:gosec // the jail uid reads the image, never writes it
 	if err != nil {
 		return fmt.Errorf("firecracker: %w", err)
 	}
@@ -140,7 +140,7 @@ func makeWork(ctx context.Context, mkfs, path string, mib, uid int) error {
 		return fmt.Errorf("firecracker: work disk: %w", err)
 	}
 	owner := strconv.Itoa(GuestUser)
-	cmd := exec.CommandContext(ctx, mkfs, "-q", "-F", "-m", "0", "-E", "root_owner="+owner+":"+owner, path)
+	cmd := exec.CommandContext(ctx, mkfs, "-q", "-F", "-m", "0", "-E", "root_owner="+owner+":"+owner, path) //nolint:gosec // mkfs passed trustedPath; the arguments are ours
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C"}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("firecracker: format the work disk: %w: %s", err, clip(string(out)))
@@ -186,7 +186,7 @@ func (p *Provider) jailerCmd(ctx context.Context, j jail) *exec.Cmd {
 		"--api-sock", jailAPI,
 		"--level", "Warning",
 	}
-	cmd := exec.CommandContext(ctx, p.h.jailer, args...)
+	cmd := exec.CommandContext(ctx, p.h.jailer, args...) //nolint:gosec // the jailer passed trustedPath; the arguments are ours
 	cmd.Env = []string{}
 	cmd.Dir = "/"
 	cmd.SysProcAttr = &syscall.SysProcAttr{

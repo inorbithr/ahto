@@ -23,6 +23,17 @@ import (
 	"github.com/inorbithr/ahto/src/vsock"
 )
 
+// Provider runs sandboxes as Firecracker microVMs. It is safe for concurrent use.
+type Provider struct {
+	cfg Config
+	h   *host
+}
+
+// action is the body of a PUT to /actions.
+type action struct {
+	ActionType string `json:"action_type"`
+}
+
 // host is the provider's state on Linux: the checked paths, the lock on the base
 // directory and the live sandboxes.
 type host struct {

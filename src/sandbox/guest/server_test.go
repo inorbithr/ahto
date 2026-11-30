@@ -221,14 +221,29 @@ func TestExecEndsWhenTheHostLeaves(t *testing.T) {
 	waitGone(t, p)
 }
 
+// waitGone waits until pid is gone or a zombie. A killed straggler is reparented to the
+// test's PID 1, and in a container that PID 1 may never reap it.
 func waitGone(t *testing.T, pid int) {
 	t.Helper()
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) || procState(pid) == "Z" {
 			return
 		}
 	}
-	t.Fatalf("process %d still runs", pid)
+	t.Fatalf("process %d still runs (state %q)", pid, procState(pid))
+}
+
+// procState is the state letter in /proc/<pid>/stat, or "" where there is no /proc.
+func procState(pid int) string {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return ""
+	}
+	s := string(b)
+	if i := strings.LastIndexByte(s, ')'); i >= 0 && i+2 < len(s) {
+		return s[i+2 : i+3]
+	}
+	return ""
 }
 
 // Power off answers first and then runs the hook, so the host learns the guest took it.

@@ -8,7 +8,8 @@ import (
 	"github.com/inorbithr/ahto/src/sandbox"
 )
 
-type host struct{}
+// Provider runs sandboxes as Firecracker microVMs, on Linux only.
+type Provider struct{}
 
 // New returns sandbox.ErrUnsupported: Firecracker runs on Linux only.
 func New(Config) (*Provider, error) { return nil, sandbox.ErrUnsupported }

@@ -122,10 +122,6 @@ type vsockDev struct {
 	UDSPath  string `json:"uds_path"`
 }
 
-type action struct {
-	ActionType string `json:"action_type"`
-}
-
 type instanceInfo struct {
 	ID         string `json:"id"`
 	State      string `json:"state"`

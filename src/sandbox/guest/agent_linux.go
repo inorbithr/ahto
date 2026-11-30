@@ -1,6 +1,7 @@
 package guest
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -22,10 +23,10 @@ const maxProxyConns = 64
 // Agent serves the host on the agent port and runs the guest end of the egress path. It
 // returns only on a failure to listen.
 func Agent() error {
-	if err := os.MkdirAll(CgroupDir, 0o755); err != nil {
+	if err := os.MkdirAll(CgroupDir, 0o755); err != nil { //nolint:gosec // cgroupfs: the mode only shows the tree, root owns it
 		return err
 	}
-	pl, err := net.Listen("tcp", wire.ProxyAddr)
+	pl, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", wire.ProxyAddr)
 	if err != nil {
 		return fmt.Errorf("proxy listen: %w", err)
 	}
