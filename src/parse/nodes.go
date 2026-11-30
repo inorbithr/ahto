@@ -30,9 +30,19 @@ type Node struct {
 // NodeRows is the delta layout of a tree for syntax_nodes: no node index (the row order
 // is the index), the parent as rows back, the start as the delta from the previous node.
 func NodeRows(blob string, nodes []Node) []lake.SyntaxNodeRow {
-	rows := make([]lake.SyntaxNodeRow, len(nodes))
+	return appendNodeRows(make([]lake.SyntaxNodeRow, 0, len(nodes)), blob, nodes, 0, len(nodes))
+}
+
+// appendNodeRows appends the rows of nodes[from:to] to dst, the same rows NodeRows makes
+// for them. A row's Name points at its node's Name rather than at a copy, so nodes must
+// not change while the rows are in use.
+func appendNodeRows(dst []lake.SyntaxNodeRow, blob string, nodes []Node, from, to int) []lake.SyntaxNodeRow {
 	prev := int32(0)
-	for i, n := range nodes {
+	if from > 0 {
+		prev = nodes[from-1].Start
+	}
+	for i := from; i < to; i++ {
+		n := &nodes[i]
 		r := lake.SyntaxNodeRow{
 			BlobOID: blob, StartDelta: n.Start - prev, Len: n.End - n.Start, Depth: n.Depth, Kind: n.Kind,
 		}
@@ -40,12 +50,12 @@ func NodeRows(blob string, nodes []Node) []lake.SyntaxNodeRow {
 			r.ParentDelta = int32(i) - n.Parent
 		}
 		if n.HasName {
-			r.Name, r.NameRaw = lake.Text([]byte(n.Name))
+			r.Name, r.NameRaw = lake.TextOf(&n.Name)
 		}
 		prev = n.Start
-		rows[i] = r
+		dst = append(dst, r)
 	}
-	return rows
+	return dst
 }
 
 // NodesFromRows rebuilds a tree from the syntax_nodes rows of one blob, in row order:

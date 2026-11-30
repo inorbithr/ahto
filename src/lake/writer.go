@@ -2,6 +2,7 @@ package lake
 
 import (
 	"fmt"
+	"iter"
 	"strconv"
 
 	"github.com/inorbithr/ahto/src/adapters/parquet"
@@ -51,14 +52,28 @@ func (t *TableWriter[T]) Write(rows ...T) (int, error) {
 // the syntax nodes of one blob. A full file rolls before the group, never inside it, so a
 // file may pass max_file_rows by less than one group.
 func (t *TableWriter[T]) WriteGroup(rows ...T) error {
-	if len(rows) == 0 {
-		return nil
+	return t.WriteGroupSeq(func(yield func([]T) bool) { yield(rows) })
+}
+
+// WriteGroupSeq is WriteGroup for a group given in chunks, so the caller can make it in
+// one small buffer it reuses: each chunk is copied before the next is asked for.
+func (t *TableWriter[T]) WriteGroupSeq(chunks iter.Seq[[]T]) error {
+	rolled := false
+	for rows := range chunks {
+		if len(rows) == 0 {
+			continue
+		}
+		if !rolled {
+			if err := t.roll(t.lake.Settings().Parquet.MaxFileRows); err != nil {
+				return err
+			}
+			rolled = true
+		}
+		if _, err := t.w.Write(rows...); err != nil {
+			return err
+		}
 	}
-	if err := t.roll(t.lake.Settings().Parquet.MaxFileRows); err != nil {
-		return err
-	}
-	_, err := t.w.Write(rows...)
-	return err
+	return nil
 }
 
 // roll closes a file that has limit rows and opens a new one when none is open.

@@ -11,6 +11,7 @@ package parse
 // from go-tree-sitter's C. The two structs are declared here with api.h's layout;
 // init checks the size against go-tree-sitter's Node.
 typedef struct TSTree TSTree;
+typedef struct TSParser TSParser;
 typedef struct { uint32_t context[4]; const void *id; const TSTree *tree; } TSNode;
 typedef struct { const void *tree; const void *id; uint32_t context[3]; } TSTreeCursor;
 
@@ -24,7 +25,6 @@ uint32_t ts_node_start_byte(TSNode);
 uint32_t ts_node_end_byte(TSNode);
 bool ts_node_is_named(TSNode);
 bool ts_node_is_missing(TSNode);
-uint32_t ts_node_child_count(TSNode);
 uint32_t ts_node_descendant_count(TSNode);
 TSTreeCursor ts_tree_cursor_new(TSNode);
 void ts_tree_cursor_delete(TSTreeCursor *);
@@ -33,6 +33,13 @@ uint16_t ts_tree_cursor_current_field_id(const TSTreeCursor *);
 bool ts_tree_cursor_goto_first_child(TSTreeCursor *);
 bool ts_tree_cursor_goto_next_sibling(TSTreeCursor *);
 bool ts_tree_cursor_goto_parent(TSTreeCursor *);
+TSTree *ts_parser_parse_string(TSParser *, const TSTree *, const char *, uint32_t);
+
+// ahto_ts_parse parses the n bytes at s. tree-sitter reads them only during the call and
+// the tree keeps no pointer to them.
+static TSTree *ahto_ts_parse(TSParser *p, const char *s, uint32_t n) {
+	return ts_parser_parse_string(p, NULL, n ? s : "", n);
+}
 
 static void ahto_ts_libc_alloc(void) { ts_set_allocator(NULL, NULL, NULL, NULL); }
 static int ahto_ts_go_alloc(void) { return ts_current_malloc == c_malloc_fn; }
@@ -56,7 +63,6 @@ static uint32_t ahto_ts_flatten(TSNode root, ahto_rec *out, uint32_t cap, bool h
 	bool more;
 	for (;;) {
 		TSNode node = ts_tree_cursor_current_node(&c);
-		uint32_t count = ts_node_child_count(node);
 		if (n < cap) {
 			ahto_rec *r = &out[n];
 			r->start = ts_node_start_byte(node);
@@ -70,7 +76,7 @@ static uint32_t ahto_ts_flatten(TSNode root, ahto_rec *out, uint32_t cap, bool h
 			if (parent != UINT32_MAX && parent < cap) out[parent].kids++;
 		}
 		cur = n++;
-		if (count > 0 && ts_tree_cursor_goto_first_child(&c)) {
+		if (ts_tree_cursor_goto_first_child(&c)) {
 			parent = cur;
 			depth++;
 			continue;
@@ -112,9 +118,29 @@ func init() {
 	C.ahto_ts_libc_alloc()
 	// copyTree reads a ts.Node as the C TSNode it wraps; a go-tree-sitter that changes
 	// the struct must fail here, not corrupt memory.
-	if unsafe.Sizeof(ts.Node{}) != C.sizeof_TSNode || unsafe.Sizeof(tsRec{}) != C.sizeof_ahto_rec {
-		panic("parse: go-tree-sitter's Node or ahto_rec no longer matches tree-sitter's C layout")
+	// parseSource reads a ts.Parser and writes a ts.Tree as the one C pointer each wraps.
+	ptr := unsafe.Sizeof(uintptr(0))
+	if unsafe.Sizeof(ts.Node{}) != C.sizeof_TSNode || unsafe.Sizeof(tsRec{}) != C.sizeof_ahto_rec ||
+		unsafe.Sizeof(ts.Parser{}) != ptr || unsafe.Sizeof(ts.Tree{}) != ptr {
+		panic("parse: go-tree-sitter's Node, Parser or Tree or ahto_rec no longer matches tree-sitter's C layout")
 	}
+}
+
+// parseSource parses src with p in one cgo call, or returns nil when tree-sitter gives no
+// tree. go-tree-sitter v0.25.0's Parser.Parse hands tree-sitter a read callback from C
+// into Go that copies the rest of the source into a Go string and again into C memory on
+// each call, kept until the parse ends: 177 MB of Go allocations for tokio's parse, and as
+// much C memory (2026-11-30). tree-sitter only reads the source during the call, so the
+// Go bytes are passed as they are: they hold no Go pointers.
+func parseSource(p *ts.Parser, src []byte) *ts.Tree {
+	cp := *(**C.TSParser)(unsafe.Pointer(p))
+	t := C.ahto_ts_parse(cp, (*C.char)(unsafe.Pointer(unsafe.SliceData(src))), C.uint32_t(len(src))) //nolint:gosec // G115: len(src) <= MaxSource
+	if t == nil {
+		return nil
+	}
+	tree := new(ts.Tree)
+	*(**C.TSTree)(unsafe.Pointer(tree)) = t
+	return tree
 }
 
 // tsGoAllocator reports whether tree-sitter still allocates through go-tree-sitter's Go

@@ -59,19 +59,22 @@ func TestCopyTreeMatchesCursorWalk(t *testing.T) {
 	for lang, list := range srcs {
 		g := grammars[lang]
 		for i, src := range list {
+			// The reference tree comes from go-tree-sitter's own Parse, the copy from parseSource.
 			p := g.get()
 			tree := p.Parse([]byte(src), nil)
+			direct := parseSource(p, []byte(src))
 			g.put(p)
-			root := tree.RootNode()
-			hasErr := root.HasError()
 			size := int32(len(src)) //nolint:gosec // G115: a small test source
 			cur := tree.Walk()
-			want := cursorCopy(g, cur, hasErr, size)
+			want := cursorCopy(g, cur, tree.RootNode().HasError(), size)
 			cur.Close()
-			got := copyTree(g, root, hasErr, size)
+			tree.Close()
+			root := direct.RootNode()
+			hasErr := root.HasError()
+			got := copyTree(g, root, hasErr, size).top
 			var buf []tsRec
 			recs := flattenInto(root, hasErr, &buf, 1)
-			tree.Close()
+			direct.Close()
 			if n := sameTree(t, want, got, nil, nil); n < 2 {
 				t.Errorf("%s %d: %d nodes", lang, i, n)
 			} else if n != len(recs) {
@@ -81,6 +84,24 @@ func TestCopyTreeMatchesCursorWalk(t *testing.T) {
 				t.Errorf("%s: the broken source parsed without errors", lang)
 			}
 		}
+	}
+}
+
+// TestParseSourceEmpty: an empty source, nil or not, parses to a tree with no bytes.
+func TestParseSourceEmpty(t *testing.T) {
+	loadGrammars()
+	g := grammars["Rust"]
+	p := g.get()
+	defer g.put(p)
+	for _, src := range [][]byte{nil, {}} {
+		tree := parseSource(p, src)
+		if tree == nil {
+			t.Fatal("no tree for an empty source")
+		}
+		if end := tree.RootNode().EndByte(); end != 0 {
+			t.Errorf("root ends at %d", end)
+		}
+		tree.Close()
 	}
 }
 
@@ -142,4 +163,47 @@ func cursorCopy(g *grammar, cur *ts.TreeCursor, hasErr bool, size int32) *tsn {
 	}
 	walk(root, count)
 	return root
+}
+
+// BenchmarkFlatten times the one-call copy of a large Rust tree into records, the part of
+// a parse that is ahto's own C, and reports the cost of one node. "warm" copies the same
+// tree again and again, so it sits in the CPU caches; "fresh" copies a tree parsed just
+// before, as a parse does.
+func BenchmarkFlatten(b *testing.B) {
+	loadGrammars()
+	var src []byte
+	for range 400 {
+		src = append(src, tsSamples[0].src...)
+	}
+	g := grammars["Rust"]
+	p := g.get()
+	defer g.put(p)
+	var buf []tsRec
+	perNode := func(b *testing.B, n int) {
+		b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N)/float64(n), "ns/node")
+	}
+	b.Run("warm", func(b *testing.B) {
+		tree := parseSource(p, src)
+		defer tree.Close()
+		root := tree.RootNode()
+		n := len(flattenInto(root, false, &buf, 0))
+		for b.Loop() {
+			flattenInto(root, false, &buf, 0)
+		}
+		perNode(b, n)
+	})
+	b.Run("fresh", func(b *testing.B) {
+		var n int
+		for b.Loop() {
+			b.StopTimer()
+			tree := parseSource(p, src)
+			root := tree.RootNode()
+			b.StartTimer()
+			n = len(flattenInto(root, false, &buf, 0))
+			b.StopTimer()
+			tree.Close()
+			b.StartTimer()
+		}
+		perNode(b, n)
+	})
 }

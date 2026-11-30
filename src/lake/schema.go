@@ -158,6 +158,14 @@ func Text(b []byte) (*string, []byte) {
 	return nil, append([]byte{}, b...)
 }
 
+// TextOf is Text for a string already held: valid UTF-8 returns s itself, no copy.
+func TextOf(s *string) (*string, []byte) {
+	if utf8.ValidString(*s) {
+		return s, nil
+	}
+	return nil, []byte(*s)
+}
+
 // Ptr returns a pointer to v, for nullable columns.
 func Ptr[T any](v T) *T { return &v }
 
