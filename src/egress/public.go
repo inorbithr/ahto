@@ -1,6 +1,9 @@
 package egress
 
-import "net/netip"
+import (
+	"net"
+	"net/netip"
+)
 
 // block is an address range a Gate never dials, with the reason it logs.
 type block struct {
@@ -54,7 +57,8 @@ var blocked = func() []block {
 // globalV6 is the IPv6 global unicast space; any IPv6 address outside it is refused.
 var globalV6 = netip.MustParsePrefix("2000::/3")
 
-// refusal says why a must not be dialed, or "" when it is a public unicast address. An
+// refusal says why a must not be dialed, or "" when it is a public unicast address that
+// is not one of this host's own. An
 // IPv4-mapped IPv6 address is judged by the IPv4 address inside it.
 func refusal(a netip.Addr) string {
 	if !a.IsValid() {
@@ -72,5 +76,33 @@ func refusal(a netip.Addr) string {
 	if a.Is6() && !globalV6.Contains(a) {
 		return "outside global unicast"
 	}
+	own, err := hostAddrs()
+	if err != nil {
+		return "host addresses unknown"
+	}
+	for _, h := range own {
+		if h.Unmap().WithZone("") == a {
+			return "host address"
+		}
+	}
 	return ""
+}
+
+// hostAddrs lists the addresses of this host's own interfaces, public ones too, read at
+// each check so an address added later is refused as well. A guest behind the gate must
+// not reach a service the host serves on its own public address. Tests replace it.
+var hostAddrs = func() ([]netip.Addr, error) {
+	as, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]netip.Addr, 0, len(as))
+	for _, a := range as {
+		if p, err := netip.ParsePrefix(a.String()); err == nil {
+			out = append(out, p.Addr())
+		} else if ip, err := netip.ParseAddr(a.String()); err == nil {
+			out = append(out, ip)
+		}
+	}
+	return out, nil
 }
