@@ -793,6 +793,19 @@ to the demo.
 - Not in it: the ahto.dev site was not redeployed; its last deploy is ahto-site 1cfe1ff
   (2026-11-28, above).
 
+## Docs as HTML, a sitemap and a real 404 (2026-11-30)
+
+**Asked.** ahto-seo: demo.ahto.dev has to be indexable before its sitemap is submitted. Every address
+answered `index.html` with 200, so an unknown path looked like a real page and the docs had no text without
+JavaScript.
+
+**Built.** RFC 0025. The UI build writes `docs/<slug>.html`, `docs/api.html`, `404.html`, `sitemap.xml` and
+`robots.txt`. In `scripts/demo-server.sh` the last handle's `try_files {path} /index.html` is replaced by two
+handles: `/docs` and below (one HTML file per page, `/docs/` redirects, `.html` addresses and unknown pages 404),
+and the rest (files that exist, `/` as the app, everything else 404), with `handle_errors 404` serving `404.html`
+with `no-store`. Checked with Caddy 2.11.8 over a built `dist`: 19 of 19 addresses as intended. Like the
+Markdown handle, it reaches the server when `demo-server.sh` runs again with the `UI=1` deploy.
+
 ## A sixth repository: kstevica/captain-claw (2026-11-30)
 
 Asked (owner, 2026-11-30): add github.com/kstevica/captain-claw to the demo for crawling.
