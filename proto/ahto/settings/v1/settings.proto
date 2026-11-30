@@ -15,14 +15,20 @@ option go_package = "github.com/inorbithr/ahto/src/pb/ahto/settings/v1;settingsv
 
 // SettingsService lists the settings and saves changes to them.
 service SettingsService {
-  // Lists every setting: the value in effect, the value the files give now, its default,
-  // where it came from, and whether a change applies at once or after a restart.
+  // Lists every setting of the gateway: the value in effect, the value the files give
+  // now, its default, where it came from, and whether a change applies at once or after a
+  // restart. Takes no input. Also says whether settings can be saved here (writable) and
+  // why not. A setting that holds a secret is shown as a fingerprint, never its value.
   rpc ListSettings(ListSettingsRequest) returns (ListSettingsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.http) = {get: "/v1/settings"};
   }
-  // Saves values to the saved file and applies the ones that change while the gateway
-  // runs. All the values are checked together first; one bad value saves nothing.
+  // Saves values to the saved file, takes the keys in unset out of it, and applies the
+  // changes that can apply while the gateway runs; the rest wait for a restart. Returns
+  // every setting after the save and the keys applied and waiting. All the values are
+  // checked together first; one bad value saves nothing. Errors: INVALID_ARGUMENT for
+  // nothing to change, an unknown or locked key, or a value that does not read;
+  // FAILED_PRECONDITION when settings are not writable (public mode, no saved file).
   rpc UpdateSettings(UpdateSettingsRequest) returns (UpdateSettingsResponse) {
     option (google.api.http) = {
       post: "/v1/settings"
@@ -31,9 +37,12 @@ service SettingsService {
   }
 }
 
+// ListSettingsRequest is the input of ListSettings. It takes no fields.
 message ListSettingsRequest {}
 
+// ListSettingsResponse is the output of ListSettings.
 message ListSettingsResponse {
+  // Every setting, by key.
   repeated Setting settings = 1;
   // Whether UpdateSettings may save here.
   bool writable = 2;
@@ -54,6 +63,7 @@ message Setting {
   // The value the files and variables give now. It differs from value when a change
   // waits for a restart (pending).
   string next_value = 3;
+  // The value when nothing sets it, as YAML text.
   string default_value = 4;
   // Where next_value comes from: default, file, saved, environment or flag.
   string source = 5;
@@ -76,6 +86,7 @@ message Setting {
   string kind = 13;
 }
 
+// UpdateSettingsRequest is the input of UpdateSettings. Give values, unset or both.
 message UpdateSettingsRequest {
   // New values by key, as YAML text, read the way the config file reads them.
   map<string, string> values = 1;
@@ -83,6 +94,7 @@ message UpdateSettingsRequest {
   repeated string unset = 2;
 }
 
+// UpdateSettingsResponse is the output of UpdateSettings.
 message UpdateSettingsResponse {
   // Every setting after the save, as ListSettings answers.
   ListSettingsResponse settings = 1;
