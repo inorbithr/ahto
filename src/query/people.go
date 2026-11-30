@@ -3,7 +3,6 @@ package query
 import (
 	"context"
 	"errors"
-	"os"
 	"slices"
 	"strings"
 
@@ -70,16 +69,9 @@ func (r *Repo) readMailmap(ctx context.Context) (*git.Mailmap, error) {
 		}
 		return nil, err
 	}
-	dir, err := r.e.l.MirrorDir(r.Row.RepoID)
-	if err != nil {
+	dir, ok, err := r.mirror()
+	if err != nil || !ok {
 		return nil, err
-	}
-	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	r.e.gitOnce.Do(func() { r.e.git, r.e.gitErr = git.NewRunner(r.e.l.Settings().Git, git.Target{}) })
-	if r.e.gitErr != nil {
-		return nil, r.e.gitErr
 	}
 	// The mirror keeps no HEAD of its own, so the blob is named by the snapshot's head.
 	if _, err := r.e.git.Run(ctx, dir, nil, "cat-file", "-e", string(head)+":.mailmap"); err != nil {

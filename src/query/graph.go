@@ -165,6 +165,30 @@ WHERE c.commit_oid IN (SELECT commit_oid FROM repo_commits WHERE repo_id = ?)`, 
 	return p, nil
 }
 
+// changing is the commits of s that change path, as a bitset over g's ids. The derived
+// path_changes, sorted by path, is read when the lake has it.
+func (r *Repo) changing(ctx context.Context, g *graph, s *reached, path string) ([]uint64, error) {
+	changes := lake.TableChanges
+	if r.e.derived {
+		changes = lake.TablePathChanges // sorted by path
+	}
+	cond, args := pathFilter("path", path)
+	touched := make([]uint64, len(s.bits))
+	err := r.e.Each(ctx, `SELECT DISTINCT commit_oid FROM `+changes+` WHERE `+cond, args, func(row []any) error {
+		if id, ok := g.ids[row[0].(string)]; ok {
+			touched[id>>6] |= 1 << (id & 63)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	for i := range touched {
+		touched[i] &= s.bits[i]
+	}
+	return touched, nil
+}
+
 // owners is the authors of the commits reachable from head that change path (a file or
 // a directory; every commit when empty) with an author time in rg, merges left out, as
 // git log --no-merges --full-history counts them: the most commits first, the first limit
@@ -186,25 +210,9 @@ func (r *Repo) owners(ctx context.Context, head git.OID, path string, limit int,
 	// that change path, which is all SQL is asked for.
 	in := s.bits
 	if !isRoot(path) {
-		changes := lake.TableChanges
-		if r.e.derived {
-			changes = lake.TablePathChanges // sorted by path
-		}
-		cond, args := pathFilter("path", path)
-		touched := make([]uint64, len(s.bits))
-		err := r.e.Each(ctx, `SELECT DISTINCT commit_oid FROM `+changes+` WHERE `+cond, args, func(row []any) error {
-			if id, ok := g.ids[row[0].(string)]; ok {
-				touched[id>>6] |= 1 << (id & 63)
-			}
-			return nil
-		})
-		if err != nil {
+		if in, err = r.changing(ctx, g, s, path); err != nil {
 			return nil, err
 		}
-		for i := range touched {
-			touched[i] &= s.bits[i]
-		}
-		in = touched
 	}
 	since, until := ceilUnix(rg.Since), ceilUnix(rg.Until)
 	type tally struct {

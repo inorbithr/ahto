@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"slices"
 	"strconv"
 	"unicode/utf8"
@@ -132,16 +131,9 @@ func (r *Repo) list(ctx context.Context, tree string) (id int64, ok bool, err er
 		}
 	}
 	r.mu.Unlock()
-	dir, err := r.e.l.MirrorDir(r.Row.RepoID)
-	if err != nil {
+	dir, ok, err := r.mirror()
+	if err != nil || !ok {
 		return 0, false, err
-	}
-	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
-		return 0, false, nil
-	}
-	r.e.gitOnce.Do(func() { r.e.git, r.e.gitErr = git.NewRunner(r.e.l.Settings().Git, git.Target{}) })
-	if r.e.gitErr != nil {
-		return 0, false, r.e.gitErr
 	}
 	if err := r.e.listedFiles(ctx); err != nil {
 		return 0, false, err

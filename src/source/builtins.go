@@ -21,17 +21,36 @@ func (s *Server) Builtins() []function.Builtin {
 		// Observability: the files of the tree and their history, from StatsQuery.
 		s.lake(function.Builtin{
 			Name: "hot_files", Title: "Hot files", Category: function.CategoryObservability, Pure: true,
-			Description: "The files changed most often along the first-parent history. Churn is where bugs and reviews cluster.",
-			Tags:        []string{"churn", "hotspot", "risk"},
-			Params:      []function.Param{pathParam, limitParam(50)},
+			Description: "The files changed most often along the first-parent history. Churn is where bugs and reviews cluster. " +
+				"With since or until, every commit reachable from the commit counts, side branches too, merges not, by commit time in [since, until), as git log --no-merges --since --until counts them; a file deleted since still shows, with no language or lines.",
+			Tags:   []string{"churn", "hotspot", "risk"},
+			Params: []function.Param{pathParam, sinceParam, untilParam, limitParam(50)},
 			Columns: []function.Col{{Name: "path", Type: function.Text}, {Name: "language", Type: function.Text}, {Name: "role", Type: function.Text},
-				{Name: "commits", Type: function.Int, Description: "first-parent commits that changed the file"},
+				{Name: "commits", Type: function.Int, Description: "commits that changed the file"},
 				{Name: "authors", Type: function.Int, Description: "distinct authors of those commits"},
 				{Name: "lines", Type: function.Int}, {Name: "last_time", Type: function.Int, Description: "author time of the last change, Unix seconds"}},
-		}, overStats(func(c function.BuiltinCall) (string, []any) {
-			return `SELECT path, language, role, commits, authors, lines, last_time FROM s WHERE commits > 0
+		}, func(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall) (query.Named, error) {
+			if call.Args["since"] == "" && call.Args["until"] == "" {
+				return overStats(func(c function.BuiltinCall) (string, []any) {
+					return `SELECT path, language, role, commits, authors, lines, last_time FROM s WHERE commits > 0
 ORDER BY commits DESC, path LIMIT ` + limit(c), nil
-		})),
+				})(ctx, r, c, call)
+			}
+			rg, err := window(call)
+			if err != nil {
+				return query.Named{}, err
+			}
+			h, err := r.HotWindowQuery(ctx, c, call.Args["path"], rg)
+			if err != nil {
+				return query.Named{}, err
+			}
+			n, err := r.StatsQuery(ctx, c, call.Args["path"])
+			if err != nil {
+				return query.Named{}, err
+			}
+			return with("s", n, `SELECT h.path, s.language, s.role, h.commits, h.authors, s.lines, h.last_time
+FROM (`+h.SQL+`) h LEFT JOIN s USING (path) ORDER BY h.commits DESC, h.path LIMIT `+limit(call), h.Args), nil
+		}),
 		s.lake(function.Builtin{
 			Name: "stale_files", Title: "Stale files", Category: function.CategoryObservability, Pure: true,
 			Description: "Source files nobody has changed for the longest time, generated and vendored files left out. Old code no one remembers is where upgrades break.",
@@ -114,19 +133,52 @@ FROM s WHERE kind IN ('file', 'exec') GROUP BY 1 ORDER BY changes DESC, dir LIMI
 			Tags:        []string{"commits", "cadence", "timeline", "velocity"},
 			Params: []function.Param{pathParam,
 				{Name: "bucket", Type: function.ParamChoice, Default: "month", Choices: query.Buckets, Description: "the span each row counts"},
-				{Name: "since", Type: function.ParamString, Description: "RFC 3339 or Unix seconds; empty is open"},
-				{Name: "until", Type: function.ParamString, Description: "RFC 3339 or Unix seconds; empty is open"}},
+				sinceParam, untilParam},
 			Columns: []function.Col{{Name: "start", Type: function.Int, Description: "the bucket's first second, Unix seconds"},
 				{Name: "commits", Type: function.Int}, {Name: "authors", Type: function.Int},
 				{Name: "commit", Type: function.Text, Description: "the newest commit of the bucket"},
 				{Name: "author_ts", Type: function.Int, Description: "the author time of commit, Unix seconds"},
 				{Name: "first_commit", Type: function.Text, Description: "the oldest commit of the bucket"}},
 		}, func(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall) (query.Named, error) {
-			rg, err := rangeParams(url.Values{"since": {call.Args["since"]}, "until": {call.Args["until"]}})
+			rg, err := window(call)
 			if err != nil {
 				return query.Named{}, err
 			}
 			return r.ActivityQuery(ctx, c, call.Args["path"], call.Args["bucket"], rg)
+		}),
+		s.lake(function.Builtin{
+			Name: "co_changes", Title: "Files changed together", Category: function.CategoryHistory, Pure: true,
+			Description: "The files changed in the same commits as a file or directory, most often first: what else a change to it touches. " +
+				"Every commit reachable from the commit counts, side branches too, merges not, as git log --no-merges --full-diff --name-only -- path lists them. A renamed file shows under both names.",
+			Tags: []string{"coupling", "blast-radius", "co-change", "impact"},
+			Params: []function.Param{{Name: "path", Type: function.ParamPath, Required: true, Description: "the file or directory whose commits are read"},
+				limitParam(50)},
+			Columns: []function.Col{{Name: "path", Type: function.Text, Description: "a file changed in some of those commits, outside path"},
+				{Name: "commits", Type: function.Int, Description: "how many of path's commits changed it"},
+				{Name: "path_commits", Type: function.Int, Description: "how many commits changed path"}},
+		}, func(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall) (query.Named, error) {
+			return r.CoChangesQuery(ctx, c, call.Args["path"], call.Int("limit"))
+		}),
+		s.lake(function.Builtin{
+			Name: "introduced_by", Title: "Commits that added or removed a text", Category: function.CategoryHistory, Pure: true,
+			Description: "The commits that changed how many times an exact text occurs in a file, oldest first: the first one added it, a later one may have removed it. " +
+				"The text matches exactly, case and spaces included, as git log --reverse -S text -- path finds it. Every commit reachable from the commit counts, side branches too, merges not.",
+			Tags: []string{"pickaxe", "regression", "bisect", "origin", "blame"},
+			Params: []function.Param{{Name: "text", Type: function.ParamString, Required: true, Description: "the exact text to look for"},
+				pathParam, limitParam(5)},
+			Columns: []function.Col{{Name: "commit", Type: function.Text}, {Name: "path", Type: function.Text, Description: "the first file whose count changed"},
+				{Name: "before", Type: function.Int, Description: "times the text occurs in that file before the commit"},
+				{Name: "after", Type: function.Int, Description: "times it occurs after"},
+				{Name: "author", Type: function.Text}, {Name: "time", Type: function.Int, Description: "author time, Unix seconds"},
+				{Name: "commit_time", Type: function.Int, Description: "commit time, Unix seconds"},
+				{Name: "subject", Type: function.Text, Description: "the first line of the message"}},
+		}, func(ctx context.Context, r *query.Repo, c git.OID, call function.BuiltinCall) (query.Named, error) {
+			n, err := r.IntroducedByQuery(ctx, c, call.Args["path"], call.Args["text"], call.Int("limit"))
+			if err != nil {
+				return query.Named{}, err
+			}
+			n.SQL = `SELECT commit, path, before, after, author, time, commit_time, ` + masked("subject") + ` AS subject FROM (` + n.SQL + `)`
+			return n, nil
 		}),
 		// Not pure: a new tag on the same head changes the answer, so it is never cached.
 		s.lake(function.Builtin{
@@ -294,6 +346,17 @@ const emailPattern = `[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`
 
 // pathParam is the directory or file a built-in reads under.
 var pathParam = function.Param{Name: "path", Type: function.ParamPath, Description: "a directory or file; empty is the whole tree"}
+
+// sinceParam and untilParam bound a time window, read by window.
+var (
+	sinceParam = function.Param{Name: "since", Type: function.ParamString, Description: "RFC 3339 or Unix seconds; empty is open"}
+	untilParam = function.Param{Name: "until", Type: function.ParamString, Description: "RFC 3339 or Unix seconds; empty is open"}
+)
+
+// window is the since and until params as a range.
+func window(c function.BuiltinCall) (query.Range, error) {
+	return rangeParams(url.Values{"since": {c.Args["since"]}, "until": {c.Args["until"]}})
+}
 
 // limitParam is the most rows a built-in answers, def by default.
 func limitParam(def int) function.Param {
