@@ -5,7 +5,7 @@ title: Gaps against plain git and the tool list
 status: in progress
 date: 2026-11-30
 public: true
-summary: "Seven gaps (G1 to G7) and seven duplicates (D1 to D7) found by measuring ahto against plain git on a golang/go mirror on 2026-11-30, with an id for each. G3 (security fix commits found by message ids) and G7 (a built-in call with no commit is now cached) are fixed; the rest are planned here."
+summary: "Nine gaps (G1 to G9) and seven duplicates (D1 to D7) found by measuring ahto against plain git on a golang/go mirror on 2026-11-30, with an id for each. G3 (security fix commits found by message ids), G7 (a built-in call with no commit is now cached), G8 (history built-ins: co_changes, introduced_by, a hot_files window) and G9 (enum names as callers say them) are fixed; the rest are planned here."
 ---
 
 ## What was asked
@@ -29,6 +29,8 @@ unless a line says otherwise.
 | G5 | Finding tools | agents spent about 15 turns finding the right tool among 88 | no small core profile |
 | G6 | Diff | about 20 turns to compare two commits | no diff tool |
 | G7 | `explain_symbol` at HEAD | 0.7 to 1.5 s with no commit, about 70 ms at a commit id | a call with no commit skipped the built-in cache |
+| G8 | History questions cost more than git | History bench (RFC 0031), first full run: the most changed files cost $0.074 a run with ahto alone, $0.020 with git; files that change together $0.078 against $0.033; the commit that added a text $0.082 against $0.022 | no built-in answers them, so agents read the whole lake schema (about 36 KB) and wrote SQL, over more turns |
+| G9 | Enum names | an agent's `source_search` with kinds `["commits"]` was refused and retried | an enum was read only by its full name (`SEARCH_KIND_COMMIT`) or its number |
 
 G7 in detail: `function.Server.Call` caches a built-in's answer only at a full commit id. `FunctionResolve` keeps
 an empty commit empty (a test pins that, because a WebAssembly function with no commit reads no tree), so the
@@ -38,6 +40,12 @@ study also said the demo never caches answers. That is not so: source answers ar
 
 G3 in detail: `fixCommits` joined `advisory_refs` (the fix commit of each OSV record) with the repository's commits.
 For golang/go few OSV records name a commit, while the project writes the CVE id in the fix commit's message.
+
+G8 in detail: on the first full run (2026-11-30, 900 runs) the agent with ahto alone answered as often as git
+but paid three to four times as much on three of the five families. The traces show why: each hot spot run
+started with `source_get_schema` and no table, an answer of about 36 KB (around 10k tokens, most of them
+uncached input), then one to three SQL queries. The regression family took 7.4 turns a run against git's 2
+to 3, walking `source_list_history` and `source_get_commit` where git runs one `git log -S`.
 
 ### Duplicates
 
@@ -66,6 +74,16 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
   would need a classifier with its own measure of precision.
 - G4 belongs to the speed script in ahto-site; its spec went to that side: one row per query, `git grep -n -F`
   against `source_search` at the same commit, cold and warm, the same three words the script already uses.
+- G8: three history built-ins next to `hot_files`, through `function_call`: `co_changes` (the files that change
+  in the same commits as a path, as `git log --full-diff --name-only -- path` counts them), `introduced_by` (the
+  commits whose diff changes how many times a text appears, as `git log -S`) and a `since`/`until` window on
+  `hot_files` (as `git log --since --until`, over commit times). Each answers in one call and a few rows.
+  `GetSchema`'s description says to set `table`, since the whole listing runs to tens of kilobytes. The MCP
+  server instructions should name the three built-ins before SQL; that sentence is in this PR's description
+  for the instructions' owner and is not yet in the code.
+- G9: an enum is read by the name a caller says: without its shared prefix, in any case, singular or plural
+  (`commits` is `SEARCH_KIND_COMMIT`), in JSON and in a query string. A name that fits no value, or two, is
+  refused with the list of names, so the next call can be right.
 - The other gaps and the duplicates stay open here, each with its id, to be taken one PR at a time.
 
 ## What was built
@@ -76,9 +94,22 @@ The speed side reported these; the places were looked up on 2026-11-30, and each
   `TestSecurityFixCommits` covers a CVE alias, a GHSA id in another case, an unknown id, text that only looks
   like an id, the severity filter and the KEV filter.
 - docs/security.md says what the function matches.
+- G8: src/query/history.go (the three queries), src/source/builtins.go (the manifests), the `GetSchema` and
+  `Call` comments in the proto. `TestHistoryBuiltins` checks each against git on a fixture with a merged side
+  branch, a branch never merged and a text added, moved, respaced and removed, with the read models derived
+  and not.
+- G9: src/protocol/transcode/enum.go, used by `FromJSON`, `Bind` and the query string. `TestEnumNames`.
 
 ## Proof
 
 - `go test -tags=duckdb_arrow ./src/function/... ./src/source/` passes on 2026-11-30.
+- `go test ./src/protocol/...` and `go test -tags=duckdb_arrow ./src/source/` pass on 2026-12-01
+  (`TestEnumNames`, `TestHistoryBuiltins`).
+- G9 on the History bench, security fix tasks, 12 tasks, one seed, 2026-12-01: ahto alone passes 12 of 12 at
+  $0.026 a run in 2.6 turns, against $0.034 and 4.6 turns in the first run, where 67 calls were refused for an
+  enum name. No call was refused this time. Plain git was $0.022 a run in the first run.
+- G8 on the History bench, hot spot tasks, one seed, 2026-12-01, with the built-ins but not the instruction
+  sentence: ahto alone still reads the whole schema first and costs about $0.077 a run, git with ahto about
+  $0.022. The built-ins are not reached until the server instructions name them.
 - After the deploy, the speed side re-measures G3 (count against `git log --grep`) and G7 (`explain_symbol` with
   no commit, second call) on the demo.

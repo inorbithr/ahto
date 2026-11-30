@@ -197,7 +197,7 @@
     "name": "Call",
     "method": "POST",
     "path": "/v1/functions/{name}/call",
-    "description": "Calls a function over input rows and returns its output rows, the lines it logged\nand the run it made. Pass name; add repository and commit_oid, args, and rows or\ninput (not both: INVALID_ARGUMENT). The call is recorded as a run (see ListRuns). A\nfunction that fails is an answer with error set, not a failed call. A public gateway\n(GetInfo.public) calls built-ins only: any other kind is PERMISSION_DENIED."
+    "description": "Calls a function: a built-in such as explain_symbol (one symbol's definition, callers,\ntests and history), impact (what a diff or paths reach), co_changes (the files changed\nwith a path), introduced_by (the commits that added or removed an exact text, as git\nlog -S finds them) or hot_files (the most changed files, with since and until for a\nwindow), or one someone added; ListFunctions names them all. It runs over input rows\nand returns its output rows, the lines it logged and the run it made. Pass name; add repository and commit_oid, args, and rows or\ninput (not both: INVALID_ARGUMENT). The call is recorded as a run (see ListRuns). A\nfunction that fails is an answer with error set, not a failed call. A public gateway\n(GetInfo.public) calls built-ins only: any other kind is PERMISSION_DENIED."
   },
   {
     "tag": "function",
@@ -586,7 +586,7 @@
     "name": "GetSchema",
     "method": "GET",
     "path": "/v1/source/schema",
-    "description": "Lists the tables RunQuery and StreamQuery read, with each column, its SQL type and\nwhat it holds, as `ahto query schema` prints them; table names one. Read it before\nwriting SQL. Commits, trees and blobs are shared by every repository; repo_commits,\nrefs and snapshots say which repository has them. The tables the lake's functions\nwrote (fn_\u003cname\u003e) come last, with the columns their manifests gave them."
+    "description": "Lists the tables RunQuery and StreamQuery read, with each column, its SQL type and\nwhat it holds; set table to read one, since all of them run to tens of kilobytes. It\nprints what `ahto query schema` prints. Read it before writing SQL. Commits, trees and blobs are shared by every repository; repo_commits,\nrefs and snapshots say which repository has them. The tables the lake's functions\nwrote (fn_\u003cname\u003e) come last, with the columns their manifests gave them."
   },
   {
     "tag": "source",

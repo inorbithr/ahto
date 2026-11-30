@@ -62,8 +62,12 @@ type FunctionServiceClient interface {
 	// Removes a function, its files and its runs, and returns nothing. Pass its name;
 	// NOT_FOUND when there is none, FAILED_PRECONDITION for a built-in.
 	Remove(ctx context.Context, in *RemoveRequest, opts ...grpc.CallOption) (*RemoveResponse, error)
-	// Calls a function over input rows and returns its output rows, the lines it logged
-	// and the run it made. Pass name; add repository and commit_oid, args, and rows or
+	// Calls a function: a built-in such as explain_symbol (one symbol's definition, callers,
+	// tests and history), impact (what a diff or paths reach), co_changes (the files changed
+	// with a path), introduced_by (the commits that added or removed an exact text, as git
+	// log -S finds them) or hot_files (the most changed files, with since and until for a
+	// window), or one someone added; ListFunctions names them all. It runs over input rows
+	// and returns its output rows, the lines it logged and the run it made. Pass name; add repository and commit_oid, args, and rows or
 	// input (not both: INVALID_ARGUMENT). The call is recorded as a run (see ListRuns). A
 	// function that fails is an answer with error set, not a failed call. A public gateway
 	// (GetInfo.public) calls built-ins only: any other kind is PERMISSION_DENIED.
@@ -220,8 +224,12 @@ type FunctionServiceServer interface {
 	// Removes a function, its files and its runs, and returns nothing. Pass its name;
 	// NOT_FOUND when there is none, FAILED_PRECONDITION for a built-in.
 	Remove(context.Context, *RemoveRequest) (*RemoveResponse, error)
-	// Calls a function over input rows and returns its output rows, the lines it logged
-	// and the run it made. Pass name; add repository and commit_oid, args, and rows or
+	// Calls a function: a built-in such as explain_symbol (one symbol's definition, callers,
+	// tests and history), impact (what a diff or paths reach), co_changes (the files changed
+	// with a path), introduced_by (the commits that added or removed an exact text, as git
+	// log -S finds them) or hot_files (the most changed files, with since and until for a
+	// window), or one someone added; ListFunctions names them all. It runs over input rows
+	// and returns its output rows, the lines it logged and the run it made. Pass name; add repository and commit_oid, args, and rows or
 	// input (not both: INVALID_ARGUMENT). The call is recorded as a run (see ListRuns). A
 	// function that fails is an answer with error set, not a failed call. A public gateway
 	// (GetInfo.public) calls built-ins only: any other kind is PERMISSION_DENIED.

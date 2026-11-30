@@ -23,7 +23,7 @@ func FromJSON(md protoreflect.MessageDescriptor, raw []byte) (*dynamicpb.Message
 	if len(strings.TrimSpace(string(raw))) == 0 {
 		return msg, nil
 	}
-	if err := protojson.Unmarshal(raw, msg); err != nil {
+	if err := unmarshal(raw, msg); err != nil {
 		return nil, fmt.Errorf("transcode: %s: %w", md.FullName(), err)
 	}
 	return msg, nil
@@ -53,7 +53,7 @@ func Bind(md protoreflect.MessageDescriptor, b Binding, vars map[string]string, 
 	switch {
 	case b.Body == "*":
 		if hasBody {
-			if err := protojson.Unmarshal(body, msg); err != nil {
+			if err := unmarshal(body, msg); err != nil {
 				return nil, fmt.Errorf("transcode: body: %w", err)
 			}
 		}
@@ -62,7 +62,7 @@ func Bind(md protoreflect.MessageDescriptor, b Binding, vars map[string]string, 
 		if fd == nil || fd.Message() == nil || fd.IsList() || fd.IsMap() {
 			return nil, fmt.Errorf("transcode: body field %q of %s must be a message", b.Body, md.FullName())
 		}
-		if err := protojson.Unmarshal(body, msg.Mutable(fd).Message().Interface()); err != nil {
+		if err := unmarshal(body, msg.Mutable(fd).Message().Interface()); err != nil {
 			return nil, fmt.Errorf("transcode: body: %w", err)
 		}
 	}
@@ -171,12 +171,12 @@ func parseScalar(fd protoreflect.FieldDescriptor, s string) (protoreflect.Value,
 		}
 		return protoreflect.ValueOfBytes(v), err
 	case protoreflect.EnumKind:
-		if ev := fd.Enum().Values().ByName(protoreflect.Name(s)); ev != nil {
+		if ev := enumValue(fd.Enum(), s); ev != nil {
 			return protoreflect.ValueOfEnum(ev.Number()), nil
 		}
 		n, err := strconv.ParseInt(s, 10, 32)
 		if err != nil {
-			return protoreflect.Value{}, fmt.Errorf("%q is not a value of %s", s, fd.Enum().FullName())
+			return protoreflect.Value{}, fmt.Errorf("%q is not a value of %s: %s", s, fd.Enum().Name(), enumNames(fd.Enum()))
 		}
 		return protoreflect.ValueOfEnum(protoreflect.EnumNumber(n)), nil
 	}
