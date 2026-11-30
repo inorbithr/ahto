@@ -37,7 +37,7 @@ import type { GetCommitResponse, Review, ReviewComment, Signature } from "../gen
 import { monthRuns, whenText, whenTitle } from "../format.ts";
 import { useNow } from "../pages.tsx";
 import { useMore } from "../paging.ts";
-import { Avatar, Card, CopyButton, Facts, MoreFooter, Note, outlineButton, PageHead, PersonName, Pill, TabNav, useHashQuery, useMedia, WIDE } from "../parts.tsx";
+import { Avatar, Card, CopyButton, Facts, MoreFooter, Note, outlineButton, PageHead, PersonName, Pill, ReadFailed, TabNav, useHashQuery, useMedia, WIDE } from "../parts.tsx";
 import { commentThreads, readMessage, reviewerRows, reviewName, UNNAMED, type Entry } from "../review.ts";
 import { commitOf, getCommit, getReview, HISTORY_PAGE, landedMs, listHistory, resolve, type FileChange } from "../source.ts";
 import { BTN, DiffBody, readSide, TONE, useLineDiff, type Notes } from "./code-file.tsx";
@@ -98,7 +98,7 @@ export function HistoryView({ repo, rev, path }: { repo: string; rev: string; pa
         bodyClass="px-3 pb-3 sm:px-4 sm:pb-4"
       >
         {load.error ? (
-          <Note>{load.error}</Note>
+          <ReadFailed title="Could not read the history" error={load.error} retry={load.reload} />
         ) : !commits ? (
           <HistorySkeleton />
         ) : !commits.length ? (
@@ -273,9 +273,7 @@ export function CommitView({ repo, id }: { repo: string; id: string }) {
         }
       />
       {load.error ? (
-        <Card>
-          <Note>{load.error}</Note>
-        </Card>
+        <ReadFailed title="Could not read this commit" error={load.error} retry={load.reload} />
       ) : !c ? (
         <Card>
           <Note>Reading the commit…</Note>
@@ -751,7 +749,7 @@ function ChangeDiff(p: { repo: string; commit: string; parent?: string; f: FileC
     }
     return { notes, top };
   }, [p.threads, d, p.now]);
-  if (load.error) return <Note>{load.error}</Note>;
+  if (load.error) return <ReadFailed title="Could not read the file" error={load.error} retry={load.reload} />;
   if (!load.data) return <Note>Reading the file…</Note>;
   return (
     <div className="min-w-0">

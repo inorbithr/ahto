@@ -70,7 +70,7 @@ import { bytesText, dayText } from "../format.ts";
 import { go, ownLink } from "../nav.ts";
 import { ShellEnd, useNow } from "../pages.tsx";
 import { localStore } from "../local.ts";
-import { Dot, EYEBROW, HOVER_PANEL, KeyHint, MENU_ITEM, Note, PICKED, Pill, Seg, useDismiss, useHoverPanel, useSize } from "../parts.tsx";
+import { Dot, EYEBROW, HOVER_PANEL, KeyHint, MENU_ITEM, Note, PICKED, Pill, ReadFailed, Seg, useDismiss, useHoverPanel, useSize } from "../parts.tsx";
 import {
   commitOf,
   findFiles,
@@ -1156,7 +1156,7 @@ function FileFacts({ here, path, lines }: { here: At; path: string; lines?: Line
     `${here.repo}\u0000${here.commit}\u0000${path}\u0000life`,
   );
   const e = f.data?.entry;
-  if (!f.data) return f.error ? <Note>{f.error}</Note> : null;
+  if (!f.data) return f.error ? <ReadFailed title="Could not read this file" error={f.error} retry={f.reload} /> : null;
   const flags = e
     ? (
         ["vendored", "generated", "test", "documentation", "binary"] as const

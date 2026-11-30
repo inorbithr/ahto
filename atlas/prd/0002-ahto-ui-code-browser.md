@@ -3770,6 +3770,45 @@ same tab style.
 **Duplicates found, not changed here:** `city.tsx` has its own `Seg` beside the one in `parts.tsx`, and the
 Lenses tabs are button state rather than an address.
 
+### Chunk 80: one card for a read that failed (2026-11-30)
+
+**Asked:** pages should look finished and be practical for the engineers and agents who read them. A failed
+read printed the gateway's raw error in a grey line, worded differently on each page, with no way to try again
+short of reloading.
+
+**Found:** 18 places in 11 views wrote their own "did not answer: {error}" line. `ErrorCard` in `parts.tsx`
+already drew a titled card with a Details fold and an action button, but only a few pages used it. `usePeople`
+(Lenses) and `useAdvisory` (Security) did not hand back the `reload` that `useLoad` gives, so their pages could
+not offer a retry.
+
+**Decided:**
+- One `ReadFailed` in `parts.tsx`, built on `ErrorCard`. The title says what did not answer ("Could not read
+  this file", "The lake did not answer"). The line under it says what to do next. The gateway's own words go
+  under Details, so they are there for an engineer or an agent but do not lead.
+- **Try again** re-runs that read only, never the whole page. A route the gateway does not serve (an older
+  gateway) gets "Update ahto" instead, because trying again cannot help.
+- Lines with wording of their own stay as they are: "Could not load more", the Security and query errors that
+  explain a specific refusal, and the Debugger's own failure states.
+
+**Built:**
+- `parts.tsx`: `ReadFailed({title, error, retry?, className?})`.
+- Home, Functions (list, one function, runs), Lenses (who committed, who works here), Code (folder, entry),
+  the API docs, the Debugger, the file view, History (list, commit, file at a commit), the lake pages (first
+  read, repositories), a Security advisory and the workbench's file read now use it.
+- `usePeople` and `useAdvisory` return `reload`; Functions' runs list takes a `retry`.
+
+**Proven** (2026-11-30, `vite` :8085 against a port with no gateway, headless Chrome):
+- **Checks.** `npx tsc` is clean, `node --test` passes 402 of 402, `vite build`
+  passes, and the build has no repository name, preview host or email.
+- **Pages.** Home, Functions, the Debugger and the API docs each show the card with Try again at 1440×900
+  light and dark and at 390 px. No horizontal scroll at 390 px and no exceptions.
+- **Try again.** One click at 1440 light sends 3 to 5 new `/api/` requests on each page, and the card stays
+  while the gateway is still down.
+- Not exercised: the "Update ahto" branch against a real older gateway; it uses the same `unserved` test that the
+  Debugger and the lake reads already rely on.
+
+**Duplicates found, not changed here:** `functions.tsx` has its own `useRepos` beside the one in `lake.tsx`.
+
 ## Next: the Developer workbench (designed; first build in chunk 5)
 
 What was asked (2026-11-23): the owner liked the idea of the code browser but found its layout
@@ -4361,3 +4400,4 @@ move into Settings.
 - 2026-11-28, chunk 77: every language in the lake is coloured: 138 parsers plus a generic fallback, the lake's language first, and colour no longer capped by size, so `parser.c` (2.4 MB) goes from 0 to 3,155 coloured spans (Study 0024).
 - 2026-11-30, chunk 78: large files open and scroll a window of 2,000 lines at a time; opGen.go (4.5 MB, a download before) opens in 0.96 s and a jump to line 120,000 fills in 0.65 s, only the rows near the screen are drawn (Study 0027).
 - 2026-11-30, chunk 79: the commit page has two tabs, Overview and Files changed (`?tab=files`), so the diff is one click away; Security and the commit page share one tab bar.
+- 2026-11-30, chunk 80: one `ReadFailed` card for a failed read on 18 places in 11 views: a title that says what did not answer, Try again that re-reads only that part, and the gateway's words under Details.

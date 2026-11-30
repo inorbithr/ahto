@@ -28,7 +28,7 @@ import { bytesText, textLines, whenText } from "../format.ts";
 import { Markdown } from "../markdown.tsx";
 import { useNameCard } from "./name-card.tsx";
 import { useSelectionBar } from "./selection-bar.tsx";
-import { Note, useMedia, WIDE } from "../parts.tsx";
+import { Note, ReadFailed, useMedia, WIDE } from "../parts.tsx";
 import {
   commitOf,
   getCommit,
@@ -164,7 +164,7 @@ export function FileView({ repo, rev, path, lines, vs }: { repo: string; rev: st
       <Meta repo={repo} at={at} path={path} d={d} />
       <div className="bg-background relative min-h-0 flex-1 overflow-auto" aria-busy={load.loading}>
         {load.error ? (
-          <Note>{load.error}</Note>
+          <ReadFailed title="Could not read this file" error={load.error} retry={load.reload} className="m-4" />
         ) : !load.data ? (
           <Note>{vs ? "Reading the file's changes…" : "Reading the file…"}</Note>
         ) : s ? (
