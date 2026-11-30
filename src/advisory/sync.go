@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/inorbithr/ahto/src/internal/httpcache"
 	"github.com/inorbithr/ahto/src/lake"
 )
 
@@ -120,7 +121,7 @@ func Sync(ctx context.Context, l *lake.Lake, o Options) (Report, error) {
 	}
 	for _, f := range Feeds {
 		if !slices.ContainsFunc(want, func(w Feed) bool { return w.Name == f.Name }) {
-			if _, ok := local(dir, f); ok {
+			if _, ok := httpcache.Local(dir, source(f)); ok {
 				jobs = append(jobs, job{f, false})
 			}
 		}
@@ -158,18 +159,18 @@ func Sync(ctx context.Context, l *lake.Lake, o Options) (Report, error) {
 	for _, j := range jobs {
 		f, start := j.feed, now()
 		tell(Progress{Feed: f.Name, Phase: "fetch"})
-		var c copyOf
+		var c httpcache.Copy
 		if j.download {
-			if c, err = fetch(ctx, client, dir, f, start); err != nil {
+			if c, err = httpcache.Fetch(ctx, client, dir, source(f), start); err != nil {
 				return rep, err
 			}
-		} else if c, _ = local(dir, f); o.Offline && slices.ContainsFunc(want, func(w Feed) bool { return w.Name == f.Name }) && c.path == "" {
-			c.status, c.err = "failed", errors.New("no copy kept; sync once online")
+		} else if c, _ = httpcache.Local(dir, source(f)); o.Offline && slices.ContainsFunc(want, func(w Feed) bool { return w.Name == f.Name }) && c.Path == "" {
+			c.Status, c.Err = httpcache.Failed, errors.New("no copy kept; sync once online")
 		}
 		var n int64
-		if c.path != "" {
-			tell(Progress{Feed: f.Name, Phase: "read", Status: c.status})
-			n, err = readFeed(ctx, f, c.path, seen, &rep, adv, evs, vers, refs, kev, epss, func(k int64) {
+		if c.Path != "" {
+			tell(Progress{Feed: f.Name, Phase: "read", Status: c.Status})
+			n, err = readFeed(ctx, f, c.Path, seen, &rep, adv, evs, vers, refs, kev, epss, func(k int64) {
 				tell(Progress{Feed: f.Name, Phase: "read", Records: k})
 			})
 			if ctx.Err() != nil {
@@ -180,17 +181,17 @@ func Sync(ctx context.Context, l *lake.Lake, o Options) (Report, error) {
 				if errors.Is(err, errWrite) {
 					return rep, err
 				}
-				c.status, c.err = "failed", err
+				c.Status, c.Err = httpcache.Failed, err
 			} else {
 				read++
 			}
 		}
 		row := lake.AdvisorySourceRow{
-			Name: f.Name, URL: cmp.Or(c.meta.URL, f.URL), ETag: c.meta.ETag, Fetched: c.meta.Fetched, Changed: c.meta.Changed,
-			Bytes: c.meta.Bytes, Records: n, Status: c.status, Duration: now().Sub(start).Microseconds(),
+			Name: f.Name, URL: cmp.Or(c.Meta.URL, f.URL), ETag: c.Meta.ETag, Fetched: c.Meta.Fetched, Changed: c.Meta.Changed,
+			Bytes: c.Meta.Bytes, Records: n, Status: c.Status, Duration: now().Sub(start).Microseconds(),
 		}
-		if c.err != nil {
-			msg := c.err.Error()
+		if c.Err != nil {
+			msg := c.Err.Error()
 			row.Error = &msg
 		}
 		rep.Sources = append(rep.Sources, row)

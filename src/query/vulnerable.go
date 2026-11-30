@@ -25,14 +25,27 @@ type ManifestFile struct {
 // Manifests lists the manifests, lockfiles and project files at commit, by path, at most
 // MaxManifests of them; the bool says whether there were more.
 func (r *Repo) Manifests(ctx context.Context, commit git.OID) ([]ManifestFile, bool, error) {
+	return r.filesMatching(ctx, commit, `regexp_extract(path, '[^/]*$')`, deps.NamePattern)
+}
+
+// FilesMatching lists the files at commit whose full path matches the regular
+// expression pattern (such as deps.PinPattern), by path, at most MaxManifests of them;
+// the bool says whether there were more.
+func (r *Repo) FilesMatching(ctx context.Context, commit git.OID, pattern string) ([]ManifestFile, bool, error) {
+	return r.filesMatching(ctx, commit, `path`, pattern)
+}
+
+// filesMatching lists the files at commit whose expr (an SQL expression over path)
+// matches pattern, by path, at most MaxManifests of them.
+func (r *Repo) filesMatching(ctx context.Context, commit git.OID, expr, pattern string) ([]ManifestFile, bool, error) {
 	from, files, err := r.filesOf(ctx, commit)
 	if err != nil {
 		return nil, false, err
 	}
 	var out []ManifestFile
 	err = r.e.Each(ctx, `SELECT path, oid FROM (SELECT path, kind, oid FROM `+from+`)
-WHERE kind IN ('file', 'exec') AND path IS NOT NULL AND regexp_matches(regexp_extract(path, '[^/]*$'), ?)
-ORDER BY path LIMIT ?`, append(files, deps.NamePattern, MaxManifests+1), func(row []any) error {
+WHERE kind IN ('file', 'exec') AND path IS NOT NULL AND regexp_matches(`+expr+`, ?)
+ORDER BY path LIMIT ?`, append(files, pattern, MaxManifests+1), func(row []any) error {
 		out = append(out, ManifestFile{Path: row[0].(string), OID: git.OID(row[1].(string))})
 		return nil
 	})

@@ -135,7 +135,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member) (g *protocol.Gat
 	closeSources := closeBack
 	closeBack = func() { closeDebug(); closeSources(); closeTasks() }
 	local := make([]protocol.Local, 0, 8)
-	for _, l := range []func() (protocol.Local, error){src.Local, src.Security().Local, fns.Local, set.Local, ags.Local, ts.Local, dbg.Local} {
+	for _, l := range []func() (protocol.Local, error){src.Local, src.Security().Local, src.Deps().Local, fns.Local, set.Local, ags.Local, ts.Local, dbg.Local} {
 		one, err := l()
 		if err != nil {
 			closeBack()

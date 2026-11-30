@@ -86,7 +86,7 @@ func TestQueryFileExplainSchemaExport(t *testing.T) {
 			t.Errorf("column %s.%s has no type or description", c.Table, c.Column)
 		}
 	}
-	if !tables["blob_contents"] || !tables["tree_files"] || !tables["syntax_nodes"] || !tables["advisories"] || !tables["author_logins"] || len(tables) != 35 {
+	if !tables["blob_contents"] || !tables["tree_files"] || !tables["syntax_nodes"] || !tables["advisories"] || !tables["author_logins"] || !tables["package_versions"] || !tables["deps_shadow"] || len(tables) != 37 {
 		t.Errorf("schema has %d tables: %v", len(tables), tables)
 	}
 	if out := ahto("query", "schema", "blob_contents"); !strings.Contains(out, "blob_oid") || !strings.Contains(out, "VARCHAR") || strings.Contains(out, "commit_oid") {

@@ -115,6 +115,20 @@
     "description": "Records a crash from the text of a Go panic or a goroutine dump, as it was written to\nstderr, and returns the crash group it joined (a new group, or one with a higher\ncount). Pass service, version and text. Writes to the debug store only; it runs\nnothing. INVALID_ARGUMENT when text is over 1 MiB or holds no panic or goroutine stack."
   },
   {
+    "tag": "deps",
+    "name": "ListOutdated",
+    "method": "GET",
+    "path": "/v1/deps/outdated",
+    "description": "Lists the updates ahto would propose for a repository at a commit, or for every\nrepository when repo is empty, from the versions the last sync read: per direct\ndependency the newest version past its cooldown, or the next one to clear it as\npending, and a fixed version ahead of its cooldown when an advisory affects the one in\nuse. Dependencies the last sync did not read are listed as unknown. Pass repo and,\noptionally, a commit or ref (the default branch head when empty), and pending to list\nthe pending updates too. Fails with INVALID_ARGUMENT for a bad argument and with\nNOT_FOUND when the repository or commit is not in the lake."
+  },
+  {
+    "tag": "deps",
+    "name": "SyncVersions",
+    "method": "POST",
+    "path": "/v1/deps/sync",
+    "description": "Reads the registries for the direct dependencies of the repositories at their default\nbranch heads (every repository when repos is empty), replaces package_versions with\nwhat it read and adds the new updates it would propose to deps_shadow. A package whose\nread fails keeps its versions from the last sync. This writes the lake. Fails with\nNOT_FOUND for a repository not in the lake, and with PERMISSION_DENIED in public mode."
+  },
+  {
     "tag": "function",
     "name": "Add",
     "method": "POST",
