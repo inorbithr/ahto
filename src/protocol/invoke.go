@@ -39,7 +39,8 @@ type Stream struct {
 // Invoke forwards one call to the backend of the rpc. Every surface goes through here.
 // The caller reads the answers with Recv and must call Close. A unary call is bounded by
 // the backend's timeout; a stream lives until ctx ends. With Options.Authorize set, the
-// call runs only when it passes, and the backend reads its caller from the metadata in
+// call runs only when it passes. Either way the backend reads its caller (the browser's
+// Origin, the client, and the person when sign-in is on) from the metadata in
 // principal.go.
 func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc, req proto.Message) (*Stream, error) {
 	var b *backend
@@ -64,9 +65,9 @@ func (g *Gateway) Invoke(ctx context.Context, surface string, rpc *transcode.Rpc
 	var err error
 	if g.opts.Authorize != nil {
 		s.person, err = g.opts.Authorize(s.caller, rpc, req)
-		if err == nil && s.caller != nil {
-			ctx = s.caller.outgoing(ctx, s.person)
-		}
+	}
+	if err == nil && s.caller != nil {
+		ctx = s.caller.outgoing(ctx, s.person)
 	}
 	if err == nil {
 		s.claim, s.replay, err = g.claim(v, surface, s.person, rpc, req)

@@ -142,6 +142,17 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member) (g *protocol.Gat
 	if cfg.Public || cfg.Protocol.AllowRemote {
 		cfg.Protocol.Rpcs.Deny = append(slices.Clip(cfg.Protocol.Rpcs.Deny), "debug.*")
 	}
+	// A probe goes live only when a person approves it in the browser: an agent may ask
+	// for one, never approve it (atlas/studies/0030).
+	cfg.Protocol.MCP.Deny = append(slices.Clip(cfg.Protocol.MCP.Deny), "debug.ApproveProbe")
+	if m != nil {
+		dbg.SetAudit(func(action, person, target string, err error) { m.svc.Note(action, person, target, err) })
+		dbg.RequireSignIn(true)
+	} else {
+		dbg.SetAudit(func(action, person, target string, err error) {
+			log.Info().Str("action", action).Str("person", person).Str("probe", target).AnErr("error", err).Msg("debugger")
+		})
+	}
 	closeSources := closeBack
 	closeBack = func() { closeDebug(); closeSources(); closeRuns(); closeTasks() }
 	local := make([]protocol.Local, 0, 8)

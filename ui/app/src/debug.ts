@@ -3,8 +3,20 @@
 // proto field names, every field present, int64 as a string, a Timestamp as RFC 3339), the way api.ts types
 // `Update`. Lists page by `page_size` and `page_token` (ADR 0004). The helpers below are pure, so
 // test/debug.test.ts checks them on their own.
-import { call, serverText, unserved } from "./api.ts";
+import { call, serverText, unserved, type Info } from "./api.ts";
 import { formatCode } from "./code-route.ts";
+
+/** The Debugger's tabs, and the address of one with its filters. */
+export type DebugTab = "overview" | "traces" | "logs" | "crashes" | "probes";
+export const debuggerAt = (tab: DebugTab = "overview", q: Record<string, string> = {}) => {
+  const p = new URLSearchParams(tab === "overview" ? q : { tab, ...q }).toString();
+  return `#/debugger${p ? `?${p}` : ""}`;
+};
+
+/** Whether the Debugger is off on this gateway: on a public server, one open to other machines, or one that
+ *  refuses its reads. Every page that offers a Debugger action asks this, so none offers what the gateway hides. */
+export const debugOff = (info: Pick<Info, "public" | "allow_remote" | "denied_rpcs">) =>
+  info.public || info.allow_remote || !!info.denied_rpcs?.includes("ahto.debug.v1.DebugService.ListTargets");
 
 /** Where a frame or a span is in the lake. An empty `repository`: the build is not in the lake. */
 export type CodeRef = { repository: string; commit: string; path: string; line: number; function: string; modified: boolean };
@@ -82,6 +94,8 @@ export type LogRecord = {
   span_id: string;
   attributes: Attribute[];
   code: CodeRef | null;
+  /** The probe that wrote it; empty for a service's own log line. */
+  probe_id?: string;
 };
 export type Frame = { function: string; file: string; line: number; code: CodeRef | null };
 export type Goroutine = { id: string; state: string; wait_minutes: number; frames: Frame[]; created_by: string };
@@ -103,7 +117,16 @@ export type Crash = { summary: CrashSummary | null; crashing: Goroutine | null; 
 /** `since` is an RFC 3339 time: only what started (a trace), was written (a log) or was last seen (a crash)
  *  at or after it. */
 export type TraceFilter = { service?: string; errors_only?: boolean; min_duration_us?: number; query?: string; since?: string; page_size?: number; page_token?: string };
-export type LogFilter = { service?: string; min_severity?: string; trace_id?: string; query?: string; since?: string; page_size?: number; page_token?: string };
+export type LogFilter = {
+  service?: string;
+  min_severity?: string;
+  trace_id?: string;
+  probe_id?: string;
+  query?: string;
+  since?: string;
+  page_size?: number;
+  page_token?: string;
+};
 export type CrashFilter = { service?: string; since?: string; page_size?: number; page_token?: string };
 
 /** The time ranges the lists offer, as [address value, label, milliseconds]; "" is all of what is kept. */
@@ -144,6 +167,115 @@ export const listLogs = (f: LogFilter, signal?: AbortSignal) =>
 export const listCrashes = (f: CrashFilter, signal?: AbortSignal) =>
   call<{ crashes: CrashSummary[]; next_page_token: string }>(`/v1/debug/crashes${queryOf(f)}`, opt(signal));
 export const getCrash = (id: string, signal?: AbortSignal) => call<Crash>(`/v1/debug/crashes/${encodeURIComponent(id)}`, opt(signal));
+
+// Probes (chunk 3): a line of a running build captured the first few times it runs, without a pause. A probe
+// starts pending and does nothing until a person approves it here; the service's SDK picks it up on its next
+// poll, and its hits are log records with its probe_id.
+
+/** One probe as GET /v1/debug/probes writes it. */
+export type Probe = {
+  id: string;
+  service: string;
+  version: string;
+  file: string;
+  line: number;
+  kind: string;
+  message: string;
+  state: string;
+  requested_by: string;
+  approved_by: string;
+  create_time: string | null;
+  approve_time: string | null;
+  end_time: string | null;
+  expire_time: string | null;
+  hits: number;
+  max_hits: number;
+  code: CodeRef | null;
+};
+export type ProbeKind = "snapshot" | "logpoint";
+export type NewProbe = { service: string; version: string; file: string; line: number; kind: ProbeKind; message?: string };
+export type ProbeFilter = { service?: string; state?: string; page_size?: number; page_token?: string };
+
+/** The states, in the order the list groups them: what needs a person first. */
+export const PROBE_STATES = ["pending", "live", "done", "expired", "removed"] as const;
+/** The gateway's limits (src/debug/probes.go), shown before a person asks. */
+export const PROBE_LIMITS = { perBuild: 2, hits: 5, minutes: 30, message: 256 } as const;
+
+const json = (method: string, body?: unknown): RequestInit => ({
+  method,
+  headers: { "content-type": "application/json" },
+  credentials: "same-origin",
+  ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+});
+const probeAt = (id: string) => `/v1/debug/probes/${encodeURIComponent(id)}`;
+
+export const listProbes = (f: ProbeFilter, signal?: AbortSignal) =>
+  call<{ probes: Probe[]; next_page_token: string }>(`/v1/debug/probes${queryOf(f)}`, opt(signal));
+export const createProbe = (p: NewProbe) => call<{ probe: Probe }>("/v1/debug/probes", json("POST", p)).then((r) => r.probe);
+export const approveProbe = (id: string) => call<{ probe: Probe }>(`${probeAt(id)}:approve`, json("POST", {})).then((r) => r.probe);
+export const removeProbe = (id: string) => call<{ probe: Probe }>(probeAt(id), json("DELETE")).then((r) => r.probe);
+
+/** A person as the Debugger shows them: the part before an "@", so an address never reaches the page; "local"
+ *  (a caller on this machine with no sign-in) as "this machine". */
+export function personText(s: string | null | undefined): string {
+  const v = (s ?? "").trim();
+  if (!v) return "";
+  if (v === "local") return "this machine";
+  const at = v.indexOf("@");
+  return at > 0 ? v.slice(0, at) : at === 0 ? "someone" : v;
+}
+
+/** Whether a probe can still change: pending or live. */
+export const probeOpen = (p: Pick<Probe, "state">) => p.state === "pending" || p.state === "live";
+
+/** What a probe's state means to a person, as [label, tone]. */
+export function probeStateText(state: string): [string, "muted" | "info" | "warn" | "live"] {
+  switch (state) {
+    case "pending":
+      return ["Waiting for approval", "warn"];
+    case "live":
+      return ["Live", "live"];
+    case "done":
+      return ["Done", "info"];
+    case "expired":
+      return ["Expired", "muted"];
+    case "removed":
+      return ["Removed", "muted"];
+    default:
+      return [state || "unknown", "muted"];
+  }
+}
+
+/** Minutes left before an open probe lapses, at `now`; null when it has ended or has no expiry. */
+export function minutesLeft(p: Pick<Probe, "state" | "expire_time">, now: number): number | null {
+  if (!probeOpen(p) || !p.expire_time) return null;
+  const ms = Date.parse(p.expire_time) - now;
+  return Number.isNaN(ms) ? null : Math.max(0, Math.ceil(ms / 60_000));
+}
+
+/** Probes in list order: pending first, then live, then the ended ones; newest first within a state. */
+export function probeOrder(ps: Probe[]): Probe[] {
+  const rank = (s: string) => {
+    const i = (PROBE_STATES as readonly string[]).indexOf(s);
+    return i < 0 ? PROBE_STATES.length : i;
+  };
+  return [...ps].sort((a, b) => rank(a.state) - rank(b.state) || (Date.parse(b.create_time ?? "") || 0) - (Date.parse(a.create_time ?? "") || 0));
+}
+
+/** The captured values of a probe hit: its `var.` attributes as [name, value], in the order sent. */
+export const probeVars = (r: Pick<LogRecord, "attributes">): [string, string][] =>
+  r.attributes.filter((a) => a.key.startsWith("var.")).map((a) => [a.key.slice(4), a.value]);
+
+/** Why a new probe cannot be asked for yet, or "" when it can: a logpoint needs a message, and a message has a
+ *  byte limit. */
+export function probeProblem(p: Pick<NewProbe, "kind" | "message" | "service" | "version" | "line">): string {
+  if (!p.service || !p.version) return "Pick a running build.";
+  if (!(p.line >= 1)) return "Pick a line.";
+  const m = p.message ?? "";
+  if (p.kind === "logpoint" && !m.trim()) return "A logpoint needs a message.";
+  if (new TextEncoder().encode(m).length > PROBE_LIMITS.message) return `The message is over ${PROBE_LIMITS.message} bytes.`;
+  return "";
+}
 
 /** int64 fields come as strings; a missing one is 0. */
 export const int = (s: string | number | null | undefined) => {

@@ -65,8 +65,8 @@ func (g *Gateway) Router() http.Handler {
 // set. A page on another site can make the browser call a loopback address (DNS
 // rebinding, cross-site requests); the Host and Origin headers give that away. The
 // socket peer must be loopback too: a Host header is the caller's to choose. This is
-// not authentication: with Options.Authorize set it hands the request's Caller to
-// Invoke, where that decides.
+// not authentication: it hands the request's Caller to Invoke, where Options.Authorize
+// decides when it is set, and which passes the Caller on to the backend either way.
 func (g *Gateway) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
@@ -84,10 +84,7 @@ func (g *Gateway) guard(next http.Handler) http.Handler {
 			return
 		}
 		g.refreshSoon()
-		ctx := withVisit(r.Context(), v)
-		if g.opts.Authorize != nil {
-			ctx = WithCaller(ctx, callerOf(w, r, local))
-		}
+		ctx := WithCaller(withVisit(r.Context(), v), callerOf(w, r, local))
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

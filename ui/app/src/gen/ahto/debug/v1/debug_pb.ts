@@ -28,7 +28,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file ahto/debug/v1/debug.proto.
  */
 export const file_ahto_debug_v1_debug: GenFile = /*@__PURE__*/
-  fileDesc("ChlhaHRvL2RlYnVnL3YxL2RlYnVnLnByb3RvEg1haHRvLmRlYnVnLnYxIm0KB0NvZGVSZWYSEgoKcmVwb3NpdG9yeRgBIAEoCRIOCgZjb21taXQYAiABKAkSDAoEcGF0aBgDIAEoCRIMCgRsaW5lGAQgASgFEhAKCGZ1bmN0aW9uGAUgASgJEhAKCG1vZGlmaWVkGAYgASgIIq0BCgVCdWlsZBIPCgd2ZXJzaW9uGAEgASgJEg4KBmNvbW1pdBgCIAEoCRISCgpyZXBvc2l0b3J5GAMgASgJEhAKCG1vZGlmaWVkGAQgASgIEi4KCmZpcnN0X3NlZW4YBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi0KCWxhc3Rfc2VlbhgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAirQEKBlRhcmdldBIPCgdzZXJ2aWNlGAEgASgJEiQKBmJ1aWxkcxgCIAMoCzIULmFodG8uZGVidWcudjEuQnVpbGQSDgoGdHJhY2VzGAMgASgDEg4KBmVycm9ycxgEIAEoAxIMCgRsb2dzGAUgASgDEg8KB2NyYXNoZXMYBiABKAMSLQoJbGFzdF9zZWVuGAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIUChJMaXN0VGFyZ2V0c1JlcXVlc3QigAEKE0xpc3RUYXJnZXRzUmVzcG9uc2USJgoHdGFyZ2V0cxgBIAMoCzIVLmFodG8uZGVidWcudjEuVGFyZ2V0EhEKCWluZ2VzdF9vbhgCIAEoCBIWCg5pbmdlc3RfYWRkcmVzcxgDIAEoCRIWCg5yZXRlbnRpb25fZGF5cxgEIAEoBSInCglBdHRyaWJ1dGUSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJInEKCVNwYW5FdmVudBIMCgRuYW1lGAEgASgJEigKBHRpbWUYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiwKCmF0dHJpYnV0ZXMYAyADKAsyGC5haHRvLmRlYnVnLnYxLkF0dHJpYnV0ZSLBAgoEU3BhbhIPCgdzcGFuX2lkGAEgASgJEhYKDnBhcmVudF9zcGFuX2lkGAIgASgJEgwKBG5hbWUYAyABKAkSDwoHc2VydmljZRgEIAEoCRIMCgRraW5kGAUgASgJEikKBXN0YXJ0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgtkdXJhdGlvbl91cxgHIAEoAxINCgVlcnJvchgIIAEoCBIWCg5zdGF0dXNfbWVzc2FnZRgJIAEoCRIsCgphdHRyaWJ1dGVzGAogAygLMhguYWh0by5kZWJ1Zy52MS5BdHRyaWJ1dGUSKAoGZXZlbnRzGAsgAygLMhguYWh0by5kZWJ1Zy52MS5TcGFuRXZlbnQSJAoEY29kZRgMIAEoCzIWLmFodG8uZGVidWcudjEuQ29kZVJlZiLFAQoMVHJhY2VTdW1tYXJ5EhAKCHRyYWNlX2lkGAEgASgJEg8KB3NlcnZpY2UYAiABKAkSDAoEcm9vdBgDIAEoCRIpCgVzdGFydBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEwoLZHVyYXRpb25fdXMYBSABKAMSDQoFc3BhbnMYBiABKAUSDQoFZXJyb3IYByABKAgSFQoNZXJyb3JfbWVzc2FnZRgIIAEoCRIPCgd2ZXJzaW9uGAkgASgJIrMBChFGaW5kVHJhY2VzUmVxdWVzdBIPCgdzZXJ2aWNlGAEgASgJEhMKC2Vycm9yc19vbmx5GAIgASgIEhcKD21pbl9kdXJhdGlvbl91cxgDIAEoAxIpCgVzaW5jZRgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDQoFcXVlcnkYBSABKAkSEQoJcGFnZV9zaXplGAYgASgFEhIKCnBhZ2VfdG9rZW4YByABKAkiWgoSRmluZFRyYWNlc1Jlc3BvbnNlEisKBnRyYWNlcxgBIAMoCzIbLmFodG8uZGVidWcudjEuVHJhY2VTdW1tYXJ5EhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSIjCg9HZXRUcmFjZVJlcXVlc3QSEAoIdHJhY2VfaWQYASABKAkijAEKEEdldFRyYWNlUmVzcG9uc2USLAoHc3VtbWFyeRgBIAEoCzIbLmFodG8uZGVidWcudjEuVHJhY2VTdW1tYXJ5EiIKBXNwYW5zGAIgAygLMhMuYWh0by5kZWJ1Zy52MS5TcGFuEiYKBGxvZ3MYAyADKAsyGC5haHRvLmRlYnVnLnYxLkxvZ1JlY29yZCLdAQoJTG9nUmVjb3JkEigKBHRpbWUYASABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg8KB3NlcnZpY2UYAiABKAkSEAoIc2V2ZXJpdHkYAyABKAkSDAoEYm9keRgEIAEoCRIQCgh0cmFjZV9pZBgFIAEoCRIPCgdzcGFuX2lkGAYgASgJEiwKCmF0dHJpYnV0ZXMYByADKAsyGC5haHRvLmRlYnVnLnYxLkF0dHJpYnV0ZRIkCgRjb2RlGAggASgLMhYuYWh0by5kZWJ1Zy52MS5Db2RlUmVmIqsBCg9MaXN0TG9nc1JlcXVlc3QSDwoHc2VydmljZRgBIAEoCRIUCgxtaW5fc2V2ZXJpdHkYAiABKAkSEAoIdHJhY2VfaWQYAyABKAkSDQoFcXVlcnkYBCABKAkSKQoFc2luY2UYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhEKCXBhZ2Vfc2l6ZRgGIAEoBRISCgpwYWdlX3Rva2VuGAcgASgJIlMKEExpc3RMb2dzUmVzcG9uc2USJgoEbG9ncxgBIAMoCzIYLmFodG8uZGVidWcudjEuTG9nUmVjb3JkEhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSJbCgVGcmFtZRIQCghmdW5jdGlvbhgBIAEoCRIMCgRmaWxlGAIgASgJEgwKBGxpbmUYAyABKAUSJAoEY29kZRgEIAEoCzIWLmFodG8uZGVidWcudjEuQ29kZVJlZiJ2CglHb3JvdXRpbmUSCgoCaWQYASABKAMSDQoFc3RhdGUYAiABKAkSFAoMd2FpdF9taW51dGVzGAMgASgFEiQKBmZyYW1lcxgEIAMoCzIULmFodG8uZGVidWcudjEuRnJhbWUSEgoKY3JlYXRlZF9ieRgFIAEoCSJhCg5Hb3JvdXRpbmVHcm91cBINCgVzdGF0ZRgBIAEoCRINCgVjb3VudBgCIAEoBRILCgNpZHMYAyADKAMSJAoGZnJhbWVzGAQgAygLMhQuYWh0by5kZWJ1Zy52MS5GcmFtZSLsAQoMQ3Jhc2hTdW1tYXJ5EgoKAmlkGAEgASgJEg8KB3NlcnZpY2UYAiABKAkSDwoHdmVyc2lvbhgDIAEoCRINCgVwYW5pYxgEIAEoCRIhCgN0b3AYBSABKAsyFC5haHRvLmRlYnVnLnYxLkZyYW1lEg0KBWNvdW50GAYgASgFEi4KCmZpcnN0X3NlZW4YByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi0KCWxhc3Rfc2VlbhgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDgoGc291cmNlGAkgASgJIkQKElJlcG9ydENyYXNoUmVxdWVzdBIPCgdzZXJ2aWNlGAEgASgJEg8KB3ZlcnNpb24YAiABKAkSDAoEdGV4dBgDIAEoCSJBChNSZXBvcnRDcmFzaFJlc3BvbnNlEioKBWNyYXNoGAEgASgLMhsuYWh0by5kZWJ1Zy52MS5DcmFzaFN1bW1hcnkidwoSTGlzdENyYXNoZXNSZXF1ZXN0Eg8KB3NlcnZpY2UYASABKAkSKQoFc2luY2UYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhEKCXBhZ2Vfc2l6ZRgDIAEoBRISCgpwYWdlX3Rva2VuGAQgASgJIlwKE0xpc3RDcmFzaGVzUmVzcG9uc2USLAoHY3Jhc2hlcxgBIAMoCzIbLmFodG8uZGVidWcudjEuQ3Jhc2hTdW1tYXJ5EhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSIdCg9HZXRDcmFzaFJlcXVlc3QSCgoCaWQYASABKAkiugEKEEdldENyYXNoUmVzcG9uc2USLAoHc3VtbWFyeRgBIAEoCzIbLmFodG8uZGVidWcudjEuQ3Jhc2hTdW1tYXJ5EioKCGNyYXNoaW5nGAIgASgLMhguYWh0by5kZWJ1Zy52MS5Hb3JvdXRpbmUSLQoGZ3JvdXBzGAMgAygLMh0uYWh0by5kZWJ1Zy52MS5Hb3JvdXRpbmVHcm91cBIQCgh0cmFjZV9pZBgEIAEoCRILCgNyYXcYBSABKAkyrQYKDERlYnVnU2VydmljZRJyCgtMaXN0VGFyZ2V0cxIhLmFodG8uZGVidWcudjEuTGlzdFRhcmdldHNSZXF1ZXN0GiIuYWh0by5kZWJ1Zy52MS5MaXN0VGFyZ2V0c1Jlc3BvbnNlIhyQAgGC0+STAhMSES92MS9kZWJ1Zy90YXJnZXRzEm4KCkZpbmRUcmFjZXMSIC5haHRvLmRlYnVnLnYxLkZpbmRUcmFjZXNSZXF1ZXN0GiEuYWh0by5kZWJ1Zy52MS5GaW5kVHJhY2VzUmVzcG9uc2UiG5ACAYLT5JMCEhIQL3YxL2RlYnVnL3RyYWNlcxJzCghHZXRUcmFjZRIeLmFodG8uZGVidWcudjEuR2V0VHJhY2VSZXF1ZXN0Gh8uYWh0by5kZWJ1Zy52MS5HZXRUcmFjZVJlc3BvbnNlIiaQAgGC0+STAh0SGy92MS9kZWJ1Zy90cmFjZXMve3RyYWNlX2lkfRJmCghMaXN0TG9ncxIeLmFodG8uZGVidWcudjEuTGlzdExvZ3NSZXF1ZXN0Gh8uYWh0by5kZWJ1Zy52MS5MaXN0TG9nc1Jlc3BvbnNlIhmQAgGC0+STAhASDi92MS9kZWJ1Zy9sb2dzEngKC1JlcG9ydENyYXNoEiEuYWh0by5kZWJ1Zy52MS5SZXBvcnRDcmFzaFJlcXVlc3QaIi5haHRvLmRlYnVnLnYxLlJlcG9ydENyYXNoUmVzcG9uc2UiIsLzGAIQAILT5JMCFjoBKiIRL3YxL2RlYnVnL2NyYXNoZXMScgoLTGlzdENyYXNoZXMSIS5haHRvLmRlYnVnLnYxLkxpc3RDcmFzaGVzUmVxdWVzdBoiLmFodG8uZGVidWcudjEuTGlzdENyYXNoZXNSZXNwb25zZSIckAIBgtPkkwITEhEvdjEvZGVidWcvY3Jhc2hlcxJuCghHZXRDcmFzaBIeLmFodG8uZGVidWcudjEuR2V0Q3Jhc2hSZXF1ZXN0Gh8uYWh0by5kZWJ1Zy52MS5HZXRDcmFzaFJlc3BvbnNlIiGQAgGC0+STAhgSFi92MS9kZWJ1Zy9jcmFzaGVzL3tpZH1COFo2Z2l0aHViLmNvbS9pbm9yYml0aHIvYWh0by9zcmMvcGIvYWh0by9kZWJ1Zy92MTtkZWJ1Z3YxYgZwcm90bzM", [file_ahto_base_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("ChlhaHRvL2RlYnVnL3YxL2RlYnVnLnByb3RvEg1haHRvLmRlYnVnLnYxIm0KB0NvZGVSZWYSEgoKcmVwb3NpdG9yeRgBIAEoCRIOCgZjb21taXQYAiABKAkSDAoEcGF0aBgDIAEoCRIMCgRsaW5lGAQgASgFEhAKCGZ1bmN0aW9uGAUgASgJEhAKCG1vZGlmaWVkGAYgASgIIq0BCgVCdWlsZBIPCgd2ZXJzaW9uGAEgASgJEg4KBmNvbW1pdBgCIAEoCRISCgpyZXBvc2l0b3J5GAMgASgJEhAKCG1vZGlmaWVkGAQgASgIEi4KCmZpcnN0X3NlZW4YBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi0KCWxhc3Rfc2VlbhgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAirQEKBlRhcmdldBIPCgdzZXJ2aWNlGAEgASgJEiQKBmJ1aWxkcxgCIAMoCzIULmFodG8uZGVidWcudjEuQnVpbGQSDgoGdHJhY2VzGAMgASgDEg4KBmVycm9ycxgEIAEoAxIMCgRsb2dzGAUgASgDEg8KB2NyYXNoZXMYBiABKAMSLQoJbGFzdF9zZWVuGAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIUChJMaXN0VGFyZ2V0c1JlcXVlc3QigAEKE0xpc3RUYXJnZXRzUmVzcG9uc2USJgoHdGFyZ2V0cxgBIAMoCzIVLmFodG8uZGVidWcudjEuVGFyZ2V0EhEKCWluZ2VzdF9vbhgCIAEoCBIWCg5pbmdlc3RfYWRkcmVzcxgDIAEoCRIWCg5yZXRlbnRpb25fZGF5cxgEIAEoBSInCglBdHRyaWJ1dGUSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJInEKCVNwYW5FdmVudBIMCgRuYW1lGAEgASgJEigKBHRpbWUYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiwKCmF0dHJpYnV0ZXMYAyADKAsyGC5haHRvLmRlYnVnLnYxLkF0dHJpYnV0ZSLBAgoEU3BhbhIPCgdzcGFuX2lkGAEgASgJEhYKDnBhcmVudF9zcGFuX2lkGAIgASgJEgwKBG5hbWUYAyABKAkSDwoHc2VydmljZRgEIAEoCRIMCgRraW5kGAUgASgJEikKBXN0YXJ0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgtkdXJhdGlvbl91cxgHIAEoAxINCgVlcnJvchgIIAEoCBIWCg5zdGF0dXNfbWVzc2FnZRgJIAEoCRIsCgphdHRyaWJ1dGVzGAogAygLMhguYWh0by5kZWJ1Zy52MS5BdHRyaWJ1dGUSKAoGZXZlbnRzGAsgAygLMhguYWh0by5kZWJ1Zy52MS5TcGFuRXZlbnQSJAoEY29kZRgMIAEoCzIWLmFodG8uZGVidWcudjEuQ29kZVJlZiLFAQoMVHJhY2VTdW1tYXJ5EhAKCHRyYWNlX2lkGAEgASgJEg8KB3NlcnZpY2UYAiABKAkSDAoEcm9vdBgDIAEoCRIpCgVzdGFydBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEwoLZHVyYXRpb25fdXMYBSABKAMSDQoFc3BhbnMYBiABKAUSDQoFZXJyb3IYByABKAgSFQoNZXJyb3JfbWVzc2FnZRgIIAEoCRIPCgd2ZXJzaW9uGAkgASgJIrMBChFGaW5kVHJhY2VzUmVxdWVzdBIPCgdzZXJ2aWNlGAEgASgJEhMKC2Vycm9yc19vbmx5GAIgASgIEhcKD21pbl9kdXJhdGlvbl91cxgDIAEoAxIpCgVzaW5jZRgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDQoFcXVlcnkYBSABKAkSEQoJcGFnZV9zaXplGAYgASgFEhIKCnBhZ2VfdG9rZW4YByABKAkiWgoSRmluZFRyYWNlc1Jlc3BvbnNlEisKBnRyYWNlcxgBIAMoCzIbLmFodG8uZGVidWcudjEuVHJhY2VTdW1tYXJ5EhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSIjCg9HZXRUcmFjZVJlcXVlc3QSEAoIdHJhY2VfaWQYASABKAkijAEKEEdldFRyYWNlUmVzcG9uc2USLAoHc3VtbWFyeRgBIAEoCzIbLmFodG8uZGVidWcudjEuVHJhY2VTdW1tYXJ5EiIKBXNwYW5zGAIgAygLMhMuYWh0by5kZWJ1Zy52MS5TcGFuEiYKBGxvZ3MYAyADKAsyGC5haHRvLmRlYnVnLnYxLkxvZ1JlY29yZCLvAQoJTG9nUmVjb3JkEigKBHRpbWUYASABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEg8KB3NlcnZpY2UYAiABKAkSEAoIc2V2ZXJpdHkYAyABKAkSDAoEYm9keRgEIAEoCRIQCgh0cmFjZV9pZBgFIAEoCRIPCgdzcGFuX2lkGAYgASgJEiwKCmF0dHJpYnV0ZXMYByADKAsyGC5haHRvLmRlYnVnLnYxLkF0dHJpYnV0ZRIkCgRjb2RlGAggASgLMhYuYWh0by5kZWJ1Zy52MS5Db2RlUmVmEhAKCHByb2JlX2lkGAkgASgJIr0BCg9MaXN0TG9nc1JlcXVlc3QSDwoHc2VydmljZRgBIAEoCRIUCgxtaW5fc2V2ZXJpdHkYAiABKAkSEAoIdHJhY2VfaWQYAyABKAkSDQoFcXVlcnkYBCABKAkSKQoFc2luY2UYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhEKCXBhZ2Vfc2l6ZRgGIAEoBRISCgpwYWdlX3Rva2VuGAcgASgJEhAKCHByb2JlX2lkGAggASgJIlMKEExpc3RMb2dzUmVzcG9uc2USJgoEbG9ncxgBIAMoCzIYLmFodG8uZGVidWcudjEuTG9nUmVjb3JkEhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSJbCgVGcmFtZRIQCghmdW5jdGlvbhgBIAEoCRIMCgRmaWxlGAIgASgJEgwKBGxpbmUYAyABKAUSJAoEY29kZRgEIAEoCzIWLmFodG8uZGVidWcudjEuQ29kZVJlZiJ2CglHb3JvdXRpbmUSCgoCaWQYASABKAMSDQoFc3RhdGUYAiABKAkSFAoMd2FpdF9taW51dGVzGAMgASgFEiQKBmZyYW1lcxgEIAMoCzIULmFodG8uZGVidWcudjEuRnJhbWUSEgoKY3JlYXRlZF9ieRgFIAEoCSJhCg5Hb3JvdXRpbmVHcm91cBINCgVzdGF0ZRgBIAEoCRINCgVjb3VudBgCIAEoBRILCgNpZHMYAyADKAMSJAoGZnJhbWVzGAQgAygLMhQuYWh0by5kZWJ1Zy52MS5GcmFtZSLsAQoMQ3Jhc2hTdW1tYXJ5EgoKAmlkGAEgASgJEg8KB3NlcnZpY2UYAiABKAkSDwoHdmVyc2lvbhgDIAEoCRINCgVwYW5pYxgEIAEoCRIhCgN0b3AYBSABKAsyFC5haHRvLmRlYnVnLnYxLkZyYW1lEg0KBWNvdW50GAYgASgFEi4KCmZpcnN0X3NlZW4YByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi0KCWxhc3Rfc2VlbhgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASDgoGc291cmNlGAkgASgJIkQKElJlcG9ydENyYXNoUmVxdWVzdBIPCgdzZXJ2aWNlGAEgASgJEg8KB3ZlcnNpb24YAiABKAkSDAoEdGV4dBgDIAEoCSJBChNSZXBvcnRDcmFzaFJlc3BvbnNlEioKBWNyYXNoGAEgASgLMhsuYWh0by5kZWJ1Zy52MS5DcmFzaFN1bW1hcnkidwoSTGlzdENyYXNoZXNSZXF1ZXN0Eg8KB3NlcnZpY2UYASABKAkSKQoFc2luY2UYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhEKCXBhZ2Vfc2l6ZRgDIAEoBRISCgpwYWdlX3Rva2VuGAQgASgJIlwKE0xpc3RDcmFzaGVzUmVzcG9uc2USLAoHY3Jhc2hlcxgBIAMoCzIbLmFodG8uZGVidWcudjEuQ3Jhc2hTdW1tYXJ5EhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSIdCg9HZXRDcmFzaFJlcXVlc3QSCgoCaWQYASABKAkiugEKEEdldENyYXNoUmVzcG9uc2USLAoHc3VtbWFyeRgBIAEoCzIbLmFodG8uZGVidWcudjEuQ3Jhc2hTdW1tYXJ5EioKCGNyYXNoaW5nGAIgASgLMhguYWh0by5kZWJ1Zy52MS5Hb3JvdXRpbmUSLQoGZ3JvdXBzGAMgAygLMh0uYWh0by5kZWJ1Zy52MS5Hb3JvdXRpbmVHcm91cBIQCgh0cmFjZV9pZBgEIAEoCRILCgNyYXcYBSABKAkisgMKBVByb2JlEgoKAmlkGAEgASgJEg8KB3NlcnZpY2UYAiABKAkSDwoHdmVyc2lvbhgDIAEoCRIMCgRmaWxlGAQgASgJEgwKBGxpbmUYBSABKAUSDAoEa2luZBgGIAEoCRIPCgdtZXNzYWdlGAcgASgJEg0KBXN0YXRlGAggASgJEhQKDHJlcXVlc3RlZF9ieRgJIAEoCRITCgthcHByb3ZlZF9ieRgKIAEoCRIvCgtjcmVhdGVfdGltZRgLIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMAoMYXBwcm92ZV90aW1lGAwgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIsCghlbmRfdGltZRgNIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLwoLZXhwaXJlX3RpbWUYDiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEgwKBGhpdHMYDyABKAUSEAoIbWF4X2hpdHMYECABKAUSJAoEY29kZRgRIAEoCzIWLmFodG8uZGVidWcudjEuQ29kZVJlZiJxChJDcmVhdGVQcm9iZVJlcXVlc3QSDwoHc2VydmljZRgBIAEoCRIPCgd2ZXJzaW9uGAIgASgJEgwKBGZpbGUYAyABKAkSDAoEbGluZRgEIAEoBRIMCgRraW5kGAUgASgJEg8KB21lc3NhZ2UYBiABKAkiOgoTQ3JlYXRlUHJvYmVSZXNwb25zZRIjCgVwcm9iZRgBIAEoCzIULmFodG8uZGVidWcudjEuUHJvYmUiIQoTQXBwcm92ZVByb2JlUmVxdWVzdBIKCgJpZBgBIAEoCSI7ChRBcHByb3ZlUHJvYmVSZXNwb25zZRIjCgVwcm9iZRgBIAEoCzIULmFodG8uZGVidWcudjEuUHJvYmUiWgoRTGlzdFByb2Jlc1JlcXVlc3QSDwoHc2VydmljZRgBIAEoCRINCgVzdGF0ZRgCIAEoCRIRCglwYWdlX3NpemUYAyABKAUSEgoKcGFnZV90b2tlbhgEIAEoCSJTChJMaXN0UHJvYmVzUmVzcG9uc2USJAoGcHJvYmVzGAEgAygLMhQuYWh0by5kZWJ1Zy52MS5Qcm9iZRIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkiIAoSUmVtb3ZlUHJvYmVSZXF1ZXN0EgoKAmlkGAEgASgJIjoKE1JlbW92ZVByb2JlUmVzcG9uc2USIwoFcHJvYmUYASABKAsyFC5haHRvLmRlYnVnLnYxLlByb2JlMp0KCgxEZWJ1Z1NlcnZpY2UScgoLTGlzdFRhcmdldHMSIS5haHRvLmRlYnVnLnYxLkxpc3RUYXJnZXRzUmVxdWVzdBoiLmFodG8uZGVidWcudjEuTGlzdFRhcmdldHNSZXNwb25zZSIckAIBgtPkkwITEhEvdjEvZGVidWcvdGFyZ2V0cxJuCgpGaW5kVHJhY2VzEiAuYWh0by5kZWJ1Zy52MS5GaW5kVHJhY2VzUmVxdWVzdBohLmFodG8uZGVidWcudjEuRmluZFRyYWNlc1Jlc3BvbnNlIhuQAgGC0+STAhISEC92MS9kZWJ1Zy90cmFjZXMScwoIR2V0VHJhY2USHi5haHRvLmRlYnVnLnYxLkdldFRyYWNlUmVxdWVzdBofLmFodG8uZGVidWcudjEuR2V0VHJhY2VSZXNwb25zZSImkAIBgtPkkwIdEhsvdjEvZGVidWcvdHJhY2VzL3t0cmFjZV9pZH0SZgoITGlzdExvZ3MSHi5haHRvLmRlYnVnLnYxLkxpc3RMb2dzUmVxdWVzdBofLmFodG8uZGVidWcudjEuTGlzdExvZ3NSZXNwb25zZSIZkAIBgtPkkwIQEg4vdjEvZGVidWcvbG9ncxJ4CgtSZXBvcnRDcmFzaBIhLmFodG8uZGVidWcudjEuUmVwb3J0Q3Jhc2hSZXF1ZXN0GiIuYWh0by5kZWJ1Zy52MS5SZXBvcnRDcmFzaFJlc3BvbnNlIiLC8xgCEACC0+STAhY6ASoiES92MS9kZWJ1Zy9jcmFzaGVzEnIKC0xpc3RDcmFzaGVzEiEuYWh0by5kZWJ1Zy52MS5MaXN0Q3Jhc2hlc1JlcXVlc3QaIi5haHRvLmRlYnVnLnYxLkxpc3RDcmFzaGVzUmVzcG9uc2UiHJACAYLT5JMCExIRL3YxL2RlYnVnL2NyYXNoZXMSbgoIR2V0Q3Jhc2gSHi5haHRvLmRlYnVnLnYxLkdldENyYXNoUmVxdWVzdBofLmFodG8uZGVidWcudjEuR2V0Q3Jhc2hSZXNwb25zZSIhkAIBgtPkkwIYEhYvdjEvZGVidWcvY3Jhc2hlcy97aWR9EncKC0NyZWF0ZVByb2JlEiEuYWh0by5kZWJ1Zy52MS5DcmVhdGVQcm9iZVJlcXVlc3QaIi5haHRvLmRlYnVnLnYxLkNyZWF0ZVByb2JlUmVzcG9uc2UiIcLzGAIQAILT5JMCFToBKiIQL3YxL2RlYnVnL3Byb2JlcxKHAQoMQXBwcm92ZVByb2JlEiIuYWh0by5kZWJ1Zy52MS5BcHByb3ZlUHJvYmVSZXF1ZXN0GiMuYWh0by5kZWJ1Zy52MS5BcHByb3ZlUHJvYmVSZXNwb25zZSIuwvMYAhAAgtPkkwIiOgEqIh0vdjEvZGVidWcvcHJvYmVzL3tpZH06YXBwcm92ZRJuCgpMaXN0UHJvYmVzEiAuYWh0by5kZWJ1Zy52MS5MaXN0UHJvYmVzUmVxdWVzdBohLmFodG8uZGVidWcudjEuTGlzdFByb2Jlc1Jlc3BvbnNlIhuQAgGC0+STAhISEC92MS9kZWJ1Zy9wcm9iZXMSewoLUmVtb3ZlUHJvYmUSIS5haHRvLmRlYnVnLnYxLlJlbW92ZVByb2JlUmVxdWVzdBoiLmFodG8uZGVidWcudjEuUmVtb3ZlUHJvYmVSZXNwb25zZSIlwvMYBBAAGAGC0+STAhcqFS92MS9kZWJ1Zy9wcm9iZXMve2lkfUI4WjZnaXRodWIuY29tL2lub3JiaXRoci9haHRvL3Nkay9nby9haHRvL2RlYnVnL3YxO2RlYnVndjFiBnByb3RvMw", [file_ahto_base_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
 
 /**
  * Where a frame, a span or a log record is in the lake. An empty repository means the
@@ -59,11 +59,15 @@ export type CodeRef = Message<"ahto.debug.v1.CodeRef"> & {
   path: string;
 
   /**
+   * The line, 1-based.
+   *
    * @generated from field: int32 line = 4;
    */
   line: number;
 
   /**
+   * The function's name, as the frame or span gave it.
+   *
    * @generated from field: string function = 5;
    */
   function: string;
@@ -104,21 +108,29 @@ export type Build = Message<"ahto.debug.v1.Build"> & {
   commit: string;
 
   /**
+   * The lake's repository id the commit belongs to; empty when it maps to none.
+   *
    * @generated from field: string repository = 3;
    */
   repository: string;
 
   /**
+   * The build had local changes (vcs.modified).
+   *
    * @generated from field: bool modified = 4;
    */
   modified: boolean;
 
   /**
+   * When the store first saw this build.
+   *
    * @generated from field: google.protobuf.Timestamp first_seen = 5;
    */
   firstSeen?: Timestamp | undefined;
 
   /**
+   * When the store last saw this build.
+   *
    * @generated from field: google.protobuf.Timestamp last_seen = 6;
    */
   lastSeen?: Timestamp | undefined;
@@ -152,6 +164,8 @@ export type Target = Message<"ahto.debug.v1.Target"> & {
   builds: Build[];
 
   /**
+   * How many traces it sent that the store still has.
+   *
    * @generated from field: int64 traces = 3;
    */
   traces: bigint;
@@ -164,6 +178,8 @@ export type Target = Message<"ahto.debug.v1.Target"> & {
   errors: bigint;
 
   /**
+   * How many log records it sent that the store still has.
+   *
    * @generated from field: int64 logs = 5;
    */
   logs: bigint;
@@ -176,6 +192,8 @@ export type Target = Message<"ahto.debug.v1.Target"> & {
   crashes: bigint;
 
   /**
+   * When it last sent anything.
+   *
    * @generated from field: google.protobuf.Timestamp last_seen = 7;
    */
   lastSeen?: Timestamp | undefined;
@@ -189,6 +207,8 @@ export const TargetSchema: GenMessage<Target> = /*@__PURE__*/
   messageDesc(file_ahto_debug_v1_debug, 2);
 
 /**
+ * ListTargetsRequest is the input of ListTargets. It takes no fields.
+ *
  * @generated from message ahto.debug.v1.ListTargetsRequest
  */
 export type ListTargetsRequest = Message<"ahto.debug.v1.ListTargetsRequest"> & {
@@ -202,10 +222,14 @@ export const ListTargetsRequestSchema: GenMessage<ListTargetsRequest> = /*@__PUR
   messageDesc(file_ahto_debug_v1_debug, 3);
 
 /**
+ * ListTargetsResponse is the output of ListTargets.
+ *
  * @generated from message ahto.debug.v1.ListTargetsResponse
  */
 export type ListTargetsResponse = Message<"ahto.debug.v1.ListTargetsResponse"> & {
   /**
+   * The services that sent anything, by name.
+   *
    * @generated from field: repeated ahto.debug.v1.Target targets = 1;
    */
   targets: Target[];
@@ -246,11 +270,15 @@ export const ListTargetsResponseSchema: GenMessage<ListTargetsResponse> = /*@__P
  */
 export type Attribute = Message<"ahto.debug.v1.Attribute"> & {
   /**
+   * The attribute's name, for example "http.method".
+   *
    * @generated from field: string key = 1;
    */
   key: string;
 
   /**
+   * The value, as text.
+   *
    * @generated from field: string value = 2;
    */
   value: string;
@@ -264,20 +292,28 @@ export const AttributeSchema: GenMessage<Attribute> = /*@__PURE__*/
   messageDesc(file_ahto_debug_v1_debug, 5);
 
 /**
+ * An event on a span, such as an exception.
+ *
  * @generated from message ahto.debug.v1.SpanEvent
  */
 export type SpanEvent = Message<"ahto.debug.v1.SpanEvent"> & {
   /**
+   * The event's name.
+   *
    * @generated from field: string name = 1;
    */
   name: string;
 
   /**
+   * When it happened.
+   *
    * @generated from field: google.protobuf.Timestamp time = 2;
    */
   time?: Timestamp | undefined;
 
   /**
+   * The event's attributes.
+   *
    * @generated from field: repeated ahto.debug.v1.Attribute attributes = 3;
    */
   attributes: Attribute[];
@@ -291,6 +327,8 @@ export const SpanEventSchema: GenMessage<SpanEvent> = /*@__PURE__*/
   messageDesc(file_ahto_debug_v1_debug, 6);
 
 /**
+ * One span of a trace.
+ *
  * @generated from message ahto.debug.v1.Span
  */
 export type Span = Message<"ahto.debug.v1.Span"> & {
@@ -302,16 +340,22 @@ export type Span = Message<"ahto.debug.v1.Span"> & {
   spanId: string;
 
   /**
+   * The parent's span_id, hex; empty for the root span.
+   *
    * @generated from field: string parent_span_id = 2;
    */
   parentSpanId: string;
 
   /**
+   * The span's name.
+   *
    * @generated from field: string name = 3;
    */
   name: string;
 
   /**
+   * The service.name that sent it.
+   *
    * @generated from field: string service = 4;
    */
   service: string;
@@ -324,11 +368,15 @@ export type Span = Message<"ahto.debug.v1.Span"> & {
   kind: string;
 
   /**
+   * When the span started.
+   *
    * @generated from field: google.protobuf.Timestamp start = 6;
    */
   start?: Timestamp | undefined;
 
   /**
+   * How long it took, in microseconds.
+   *
    * @generated from field: int64 duration_us = 7;
    */
   durationUs: bigint;
@@ -341,16 +389,22 @@ export type Span = Message<"ahto.debug.v1.Span"> & {
   error: boolean;
 
   /**
+   * The status message the service gave, usually for an error.
+   *
    * @generated from field: string status_message = 9;
    */
   statusMessage: string;
 
   /**
+   * The span's attributes.
+   *
    * @generated from field: repeated ahto.debug.v1.Attribute attributes = 10;
    */
   attributes: Attribute[];
 
   /**
+   * The span's events, in time order.
+   *
    * @generated from field: repeated ahto.debug.v1.SpanEvent events = 11;
    */
   events: SpanEvent[];
@@ -371,15 +425,21 @@ export const SpanSchema: GenMessage<Span> = /*@__PURE__*/
   messageDesc(file_ahto_debug_v1_debug, 7);
 
 /**
+ * A trace in brief, as FindTraces lists it.
+ *
  * @generated from message ahto.debug.v1.TraceSummary
  */
 export type TraceSummary = Message<"ahto.debug.v1.TraceSummary"> & {
   /**
+   * The trace id, 32 hex digits.
+   *
    * @generated from field: string trace_id = 1;
    */
   traceId: string;
 
   /**
+   * The service.name of the root span.
+   *
    * @generated from field: string service = 2;
    */
   service: string;
@@ -392,21 +452,29 @@ export type TraceSummary = Message<"ahto.debug.v1.TraceSummary"> & {
   root: string;
 
   /**
+   * When the root span started.
+   *
    * @generated from field: google.protobuf.Timestamp start = 4;
    */
   start?: Timestamp | undefined;
 
   /**
+   * How long the trace took, in microseconds.
+   *
    * @generated from field: int64 duration_us = 5;
    */
   durationUs: bigint;
 
   /**
+   * How many spans it has.
+   *
    * @generated from field: int32 spans = 6;
    */
   spans: number;
 
   /**
+   * Whether any span has status ERROR.
+   *
    * @generated from field: bool error = 7;
    */
   error: boolean;
@@ -419,6 +487,8 @@ export type TraceSummary = Message<"ahto.debug.v1.TraceSummary"> & {
   errorMessage: string;
 
   /**
+   * The build, as service.version.
+   *
    * @generated from field: string version = 9;
    */
   version: string;
@@ -432,6 +502,8 @@ export const TraceSummarySchema: GenMessage<TraceSummary> = /*@__PURE__*/
   messageDesc(file_ahto_debug_v1_debug, 8);
 
 /**
+ * FindTracesRequest is the input of FindTraces.
+ *
  * @generated from message ahto.debug.v1.FindTracesRequest
  */
 export type FindTracesRequest = Message<"ahto.debug.v1.FindTracesRequest"> & {
@@ -493,10 +565,14 @@ export const FindTracesRequestSchema: GenMessage<FindTracesRequest> = /*@__PURE_
   messageDesc(file_ahto_debug_v1_debug, 9);
 
 /**
+ * FindTracesResponse is the output of FindTraces.
+ *
  * @generated from message ahto.debug.v1.FindTracesResponse
  */
 export type FindTracesResponse = Message<"ahto.debug.v1.FindTracesResponse"> & {
   /**
+   * One page of traces, newest first.
+   *
    * @generated from field: repeated ahto.debug.v1.TraceSummary traces = 1;
    */
   traces: TraceSummary[];
@@ -517,11 +593,13 @@ export const FindTracesResponseSchema: GenMessage<FindTracesResponse> = /*@__PUR
   messageDesc(file_ahto_debug_v1_debug, 10);
 
 /**
+ * GetTraceRequest is the input of GetTrace.
+ *
  * @generated from message ahto.debug.v1.GetTraceRequest
  */
 export type GetTraceRequest = Message<"ahto.debug.v1.GetTraceRequest"> & {
   /**
-   * Hex.
+   * The trace id, 32 hex digits.
    *
    * @generated from field: string trace_id = 1;
    */
@@ -536,10 +614,14 @@ export const GetTraceRequestSchema: GenMessage<GetTraceRequest> = /*@__PURE__*/
   messageDesc(file_ahto_debug_v1_debug, 11);
 
 /**
+ * GetTraceResponse is the output of GetTrace.
+ *
  * @generated from message ahto.debug.v1.GetTraceResponse
  */
 export type GetTraceResponse = Message<"ahto.debug.v1.GetTraceResponse"> & {
   /**
+   * The trace in brief.
+   *
    * @generated from field: ahto.debug.v1.TraceSummary summary = 1;
    */
   summary?: TraceSummary | undefined;
@@ -567,15 +649,21 @@ export const GetTraceResponseSchema: GenMessage<GetTraceResponse> = /*@__PURE__*
   messageDesc(file_ahto_debug_v1_debug, 12);
 
 /**
+ * One log record a service sent.
+ *
  * @generated from message ahto.debug.v1.LogRecord
  */
 export type LogRecord = Message<"ahto.debug.v1.LogRecord"> & {
   /**
+   * When the record was written.
+   *
    * @generated from field: google.protobuf.Timestamp time = 1;
    */
   time?: Timestamp | undefined;
 
   /**
+   * The service.name that sent it.
+   *
    * @generated from field: string service = 2;
    */
   service: string;
@@ -588,29 +676,46 @@ export type LogRecord = Message<"ahto.debug.v1.LogRecord"> & {
   severity: string;
 
   /**
+   * The message.
+   *
    * @generated from field: string body = 4;
    */
   body: string;
 
   /**
+   * The trace it belongs to, hex; empty when it has none.
+   *
    * @generated from field: string trace_id = 5;
    */
   traceId: string;
 
   /**
+   * The span it belongs to, hex; empty when it has none.
+   *
    * @generated from field: string span_id = 6;
    */
   spanId: string;
 
   /**
+   * The record's attributes.
+   *
    * @generated from field: repeated ahto.debug.v1.Attribute attributes = 7;
    */
   attributes: Attribute[];
 
   /**
+   * The code that wrote it, from the code.* attributes. Unset when it has none.
+   *
    * @generated from field: ahto.debug.v1.CodeRef code = 8;
    */
   code?: CodeRef | undefined;
+
+  /**
+   * The probe whose hit this is (ahto.probe.id); empty for any other record.
+   *
+   * @generated from field: string probe_id = 9;
+   */
+  probeId: string;
 };
 
 /**
@@ -621,6 +726,8 @@ export const LogRecordSchema: GenMessage<LogRecord> = /*@__PURE__*/
   messageDesc(file_ahto_debug_v1_debug, 13);
 
 /**
+ * ListLogsRequest is the input of ListLogs.
+ *
  * @generated from message ahto.debug.v1.ListLogsRequest
  */
 export type ListLogsRequest = Message<"ahto.debug.v1.ListLogsRequest"> & {
@@ -672,6 +779,13 @@ export type ListLogsRequest = Message<"ahto.debug.v1.ListLogsRequest"> & {
    * @generated from field: string page_token = 7;
    */
   pageToken: string;
+
+  /**
+   * Only the hits of this probe, from ListProbes or CreateProbe.
+   *
+   * @generated from field: string probe_id = 8;
+   */
+  probeId: string;
 };
 
 /**
@@ -682,10 +796,14 @@ export const ListLogsRequestSchema: GenMessage<ListLogsRequest> = /*@__PURE__*/
   messageDesc(file_ahto_debug_v1_debug, 14);
 
 /**
+ * ListLogsResponse is the output of ListLogs.
+ *
  * @generated from message ahto.debug.v1.ListLogsResponse
  */
 export type ListLogsResponse = Message<"ahto.debug.v1.ListLogsResponse"> & {
   /**
+   * One page of log records.
+   *
    * @generated from field: repeated ahto.debug.v1.LogRecord logs = 1;
    */
   logs: LogRecord[];
@@ -712,6 +830,8 @@ export const ListLogsResponseSchema: GenMessage<ListLogsResponse> = /*@__PURE__*
  */
 export type Frame = Message<"ahto.debug.v1.Frame"> & {
   /**
+   * The function's name, as the panic printed it.
+   *
    * @generated from field: string function = 1;
    */
   function: string;
@@ -724,6 +844,8 @@ export type Frame = Message<"ahto.debug.v1.Frame"> & {
   file: string;
 
   /**
+   * The line, 1-based.
+   *
    * @generated from field: int32 line = 3;
    */
   line: number;
@@ -744,10 +866,14 @@ export const FrameSchema: GenMessage<Frame> = /*@__PURE__*/
   messageDesc(file_ahto_debug_v1_debug, 16);
 
 /**
+ * One goroutine of a crash.
+ *
  * @generated from message ahto.debug.v1.Goroutine
  */
 export type Goroutine = Message<"ahto.debug.v1.Goroutine"> & {
   /**
+   * The goroutine's number.
+   *
    * @generated from field: int64 id = 1;
    */
   id: bigint;
@@ -760,11 +886,15 @@ export type Goroutine = Message<"ahto.debug.v1.Goroutine"> & {
   state: string;
 
   /**
+   * How many minutes it had waited, when the dump says; 0 otherwise.
+   *
    * @generated from field: int32 wait_minutes = 3;
    */
   waitMinutes: number;
 
   /**
+   * Its stack, the innermost frame first.
+   *
    * @generated from field: repeated ahto.debug.v1.Frame frames = 4;
    */
   frames: Frame[];
@@ -791,16 +921,22 @@ export const GoroutineSchema: GenMessage<Goroutine> = /*@__PURE__*/
  */
 export type GoroutineGroup = Message<"ahto.debug.v1.GoroutineGroup"> & {
   /**
+   * The state they share.
+   *
    * @generated from field: string state = 1;
    */
   state: string;
 
   /**
+   * How many goroutines are in the group.
+   *
    * @generated from field: int32 count = 2;
    */
   count: number;
 
   /**
+   * Their numbers.
+   *
    * @generated from field: repeated int64 ids = 3;
    */
   ids: bigint[];
@@ -821,6 +957,8 @@ export const GoroutineGroupSchema: GenMessage<GoroutineGroup> = /*@__PURE__*/
   messageDesc(file_ahto_debug_v1_debug, 18);
 
 /**
+ * A crash group in brief, as ListCrashes lists it.
+ *
  * @generated from message ahto.debug.v1.CrashSummary
  */
 export type CrashSummary = Message<"ahto.debug.v1.CrashSummary"> & {
@@ -832,11 +970,15 @@ export type CrashSummary = Message<"ahto.debug.v1.CrashSummary"> & {
   id: string;
 
   /**
+   * The service.name that crashed.
+   *
    * @generated from field: string service = 2;
    */
   service: string;
 
   /**
+   * The build, as a commit or service.version.
+   *
    * @generated from field: string version = 3;
    */
   version: string;
@@ -863,11 +1005,15 @@ export type CrashSummary = Message<"ahto.debug.v1.CrashSummary"> & {
   count: number;
 
   /**
+   * When the group's first crash was seen.
+   *
    * @generated from field: google.protobuf.Timestamp first_seen = 7;
    */
   firstSeen?: Timestamp | undefined;
 
   /**
+   * When the group's last crash was seen.
+   *
    * @generated from field: google.protobuf.Timestamp last_seen = 8;
    */
   lastSeen?: Timestamp | undefined;
@@ -888,6 +1034,8 @@ export const CrashSummarySchema: GenMessage<CrashSummary> = /*@__PURE__*/
   messageDesc(file_ahto_debug_v1_debug, 19);
 
 /**
+ * ReportCrashRequest is the input of ReportCrash.
+ *
  * @generated from message ahto.debug.v1.ReportCrashRequest
  */
 export type ReportCrashRequest = Message<"ahto.debug.v1.ReportCrashRequest"> & {
@@ -921,10 +1069,14 @@ export const ReportCrashRequestSchema: GenMessage<ReportCrashRequest> = /*@__PUR
   messageDesc(file_ahto_debug_v1_debug, 20);
 
 /**
+ * ReportCrashResponse is the output of ReportCrash.
+ *
  * @generated from message ahto.debug.v1.ReportCrashResponse
  */
 export type ReportCrashResponse = Message<"ahto.debug.v1.ReportCrashResponse"> & {
   /**
+   * The crash group the report joined.
+   *
    * @generated from field: ahto.debug.v1.CrashSummary crash = 1;
    */
   crash?: CrashSummary | undefined;
@@ -938,6 +1090,8 @@ export const ReportCrashResponseSchema: GenMessage<ReportCrashResponse> = /*@__P
   messageDesc(file_ahto_debug_v1_debug, 21);
 
 /**
+ * ListCrashesRequest is the input of ListCrashes.
+ *
  * @generated from message ahto.debug.v1.ListCrashesRequest
  */
 export type ListCrashesRequest = Message<"ahto.debug.v1.ListCrashesRequest"> & {
@@ -978,10 +1132,14 @@ export const ListCrashesRequestSchema: GenMessage<ListCrashesRequest> = /*@__PUR
   messageDesc(file_ahto_debug_v1_debug, 22);
 
 /**
+ * ListCrashesResponse is the output of ListCrashes.
+ *
  * @generated from message ahto.debug.v1.ListCrashesResponse
  */
 export type ListCrashesResponse = Message<"ahto.debug.v1.ListCrashesResponse"> & {
   /**
+   * One page of crash groups, newest first.
+   *
    * @generated from field: repeated ahto.debug.v1.CrashSummary crashes = 1;
    */
   crashes: CrashSummary[];
@@ -1002,6 +1160,8 @@ export const ListCrashesResponseSchema: GenMessage<ListCrashesResponse> = /*@__P
   messageDesc(file_ahto_debug_v1_debug, 23);
 
 /**
+ * GetCrashRequest is the input of GetCrash.
+ *
  * @generated from message ahto.debug.v1.GetCrashRequest
  */
 export type GetCrashRequest = Message<"ahto.debug.v1.GetCrashRequest"> & {
@@ -1021,15 +1181,21 @@ export const GetCrashRequestSchema: GenMessage<GetCrashRequest> = /*@__PURE__*/
   messageDesc(file_ahto_debug_v1_debug, 24);
 
 /**
+ * GetCrashResponse is the output of GetCrash.
+ *
  * @generated from message ahto.debug.v1.GetCrashResponse
  */
 export type GetCrashResponse = Message<"ahto.debug.v1.GetCrashResponse"> & {
   /**
+   * The group in brief.
+   *
    * @generated from field: ahto.debug.v1.CrashSummary summary = 1;
    */
   summary?: CrashSummary | undefined;
 
   /**
+   * The goroutine that crashed.
+   *
    * @generated from field: ahto.debug.v1.Goroutine crashing = 2;
    */
   crashing?: Goroutine | undefined;
@@ -1064,6 +1230,370 @@ export const GetCrashResponseSchema: GenMessage<GetCrashResponse> = /*@__PURE__*
   messageDesc(file_ahto_debug_v1_debug, 25);
 
 /**
+ * One line probe: what a build of a service is asked to capture at one line.
+ *
+ * @generated from message ahto.debug.v1.Probe
+ */
+export type Probe = Message<"ahto.debug.v1.Probe"> & {
+  /**
+   * The probe's id (a ULID); hits carry it as ahto.probe.id.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * The service.name of the build.
+   *
+   * @generated from field: string service = 2;
+   */
+  service: string;
+
+  /**
+   * The service.version of the build.
+   *
+   * @generated from field: string version = 3;
+   */
+  version: string;
+
+  /**
+   * The file as the build reports code.file.path.
+   *
+   * @generated from field: string file = 4;
+   */
+  file: string;
+
+  /**
+   * The line, 1-based.
+   *
+   * @generated from field: int32 line = 5;
+   */
+  line: number;
+
+  /**
+   * snapshot or logpoint.
+   *
+   * @generated from field: string kind = 6;
+   */
+  kind: string;
+
+  /**
+   * A logpoint's text; empty for a snapshot.
+   *
+   * @generated from field: string message = 7;
+   */
+  message: string;
+
+  /**
+   * pending, live, done (reached max_hits), expired or removed.
+   *
+   * @generated from field: string state = 8;
+   */
+  state: string;
+
+  /**
+   * Who asked for it: the person, else "local".
+   *
+   * @generated from field: string requested_by = 9;
+   */
+  requestedBy: string;
+
+  /**
+   * Who approved it; empty until approved.
+   *
+   * @generated from field: string approved_by = 10;
+   */
+  approvedBy: string;
+
+  /**
+   * When it was asked for.
+   *
+   * @generated from field: google.protobuf.Timestamp create_time = 11;
+   */
+  createTime?: Timestamp | undefined;
+
+  /**
+   * Unset until approved.
+   *
+   * @generated from field: google.protobuf.Timestamp approve_time = 12;
+   */
+  approveTime?: Timestamp | undefined;
+
+  /**
+   * When it became done, expired or removed; unset while pending or live.
+   *
+   * @generated from field: google.protobuf.Timestamp end_time = 13;
+   */
+  endTime?: Timestamp | undefined;
+
+  /**
+   * When it lapses, pending or live.
+   *
+   * @generated from field: google.protobuf.Timestamp expire_time = 14;
+   */
+  expireTime?: Timestamp | undefined;
+
+  /**
+   * Hits received so far.
+   *
+   * @generated from field: int32 hits = 15;
+   */
+  hits: number;
+
+  /**
+   * It is done after this many hits.
+   *
+   * @generated from field: int32 max_hits = 16;
+   */
+  maxHits: number;
+
+  /**
+   * Where the line is in the lake, when the build maps to a repository.
+   *
+   * @generated from field: ahto.debug.v1.CodeRef code = 17;
+   */
+  code?: CodeRef | undefined;
+};
+
+/**
+ * Describes the message ahto.debug.v1.Probe.
+ * Use `create(ProbeSchema)` to create a new message.
+ */
+export const ProbeSchema: GenMessage<Probe> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 26);
+
+/**
+ * CreateProbeRequest is the input of CreateProbe.
+ *
+ * @generated from message ahto.debug.v1.CreateProbeRequest
+ */
+export type CreateProbeRequest = Message<"ahto.debug.v1.CreateProbeRequest"> & {
+  /**
+   * The service.name of the build, as ListTargets gives it.
+   *
+   * @generated from field: string service = 1;
+   */
+  service: string;
+
+  /**
+   * The service.version of the build.
+   *
+   * @generated from field: string version = 2;
+   */
+  version: string;
+
+  /**
+   * The file as the build reports code.file.path.
+   *
+   * @generated from field: string file = 3;
+   */
+  file: string;
+
+  /**
+   * The line, 1-based.
+   *
+   * @generated from field: int32 line = 4;
+   */
+  line: number;
+
+  /**
+   * snapshot or logpoint.
+   *
+   * @generated from field: string kind = 5;
+   */
+  kind: string;
+
+  /**
+   * A logpoint's text, at most 256 bytes; must be empty for a snapshot.
+   *
+   * @generated from field: string message = 6;
+   */
+  message: string;
+};
+
+/**
+ * Describes the message ahto.debug.v1.CreateProbeRequest.
+ * Use `create(CreateProbeRequestSchema)` to create a new message.
+ */
+export const CreateProbeRequestSchema: GenMessage<CreateProbeRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 27);
+
+/**
+ * CreateProbeResponse is the output of CreateProbe.
+ *
+ * @generated from message ahto.debug.v1.CreateProbeResponse
+ */
+export type CreateProbeResponse = Message<"ahto.debug.v1.CreateProbeResponse"> & {
+  /**
+   * The new probe, pending.
+   *
+   * @generated from field: ahto.debug.v1.Probe probe = 1;
+   */
+  probe?: Probe | undefined;
+};
+
+/**
+ * Describes the message ahto.debug.v1.CreateProbeResponse.
+ * Use `create(CreateProbeResponseSchema)` to create a new message.
+ */
+export const CreateProbeResponseSchema: GenMessage<CreateProbeResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 28);
+
+/**
+ * ApproveProbeRequest is the input of ApproveProbe.
+ *
+ * @generated from message ahto.debug.v1.ApproveProbeRequest
+ */
+export type ApproveProbeRequest = Message<"ahto.debug.v1.ApproveProbeRequest"> & {
+  /**
+   * The id of a pending probe.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message ahto.debug.v1.ApproveProbeRequest.
+ * Use `create(ApproveProbeRequestSchema)` to create a new message.
+ */
+export const ApproveProbeRequestSchema: GenMessage<ApproveProbeRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 29);
+
+/**
+ * ApproveProbeResponse is the output of ApproveProbe.
+ *
+ * @generated from message ahto.debug.v1.ApproveProbeResponse
+ */
+export type ApproveProbeResponse = Message<"ahto.debug.v1.ApproveProbeResponse"> & {
+  /**
+   * The probe, live.
+   *
+   * @generated from field: ahto.debug.v1.Probe probe = 1;
+   */
+  probe?: Probe | undefined;
+};
+
+/**
+ * Describes the message ahto.debug.v1.ApproveProbeResponse.
+ * Use `create(ApproveProbeResponseSchema)` to create a new message.
+ */
+export const ApproveProbeResponseSchema: GenMessage<ApproveProbeResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 30);
+
+/**
+ * ListProbesRequest is the input of ListProbes.
+ *
+ * @generated from message ahto.debug.v1.ListProbesRequest
+ */
+export type ListProbesRequest = Message<"ahto.debug.v1.ListProbesRequest"> & {
+  /**
+   * A service.name; empty is every service.
+   *
+   * @generated from field: string service = 1;
+   */
+  service: string;
+
+  /**
+   * pending, live, done, expired or removed; empty is every state.
+   *
+   * @generated from field: string state = 2;
+   */
+  state: string;
+
+  /**
+   * 0 is 50; at most 500.
+   *
+   * @generated from field: int32 page_size = 3;
+   */
+  pageSize: number;
+
+  /**
+   * The next_page_token of the previous page. Empty for the first page.
+   *
+   * @generated from field: string page_token = 4;
+   */
+  pageToken: string;
+};
+
+/**
+ * Describes the message ahto.debug.v1.ListProbesRequest.
+ * Use `create(ListProbesRequestSchema)` to create a new message.
+ */
+export const ListProbesRequestSchema: GenMessage<ListProbesRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 31);
+
+/**
+ * ListProbesResponse is the output of ListProbes.
+ *
+ * @generated from message ahto.debug.v1.ListProbesResponse
+ */
+export type ListProbesResponse = Message<"ahto.debug.v1.ListProbesResponse"> & {
+  /**
+   * One page of probes, newest first.
+   *
+   * @generated from field: repeated ahto.debug.v1.Probe probes = 1;
+   */
+  probes: Probe[];
+
+  /**
+   * Pass it as page_token for the next page. Empty on the last page.
+   *
+   * @generated from field: string next_page_token = 2;
+   */
+  nextPageToken: string;
+};
+
+/**
+ * Describes the message ahto.debug.v1.ListProbesResponse.
+ * Use `create(ListProbesResponseSchema)` to create a new message.
+ */
+export const ListProbesResponseSchema: GenMessage<ListProbesResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 32);
+
+/**
+ * RemoveProbeRequest is the input of RemoveProbe.
+ *
+ * @generated from message ahto.debug.v1.RemoveProbeRequest
+ */
+export type RemoveProbeRequest = Message<"ahto.debug.v1.RemoveProbeRequest"> & {
+  /**
+   * The probe's id.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message ahto.debug.v1.RemoveProbeRequest.
+ * Use `create(RemoveProbeRequestSchema)` to create a new message.
+ */
+export const RemoveProbeRequestSchema: GenMessage<RemoveProbeRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 33);
+
+/**
+ * RemoveProbeResponse is the output of RemoveProbe.
+ *
+ * @generated from message ahto.debug.v1.RemoveProbeResponse
+ */
+export type RemoveProbeResponse = Message<"ahto.debug.v1.RemoveProbeResponse"> & {
+  /**
+   * The probe as it is now.
+   *
+   * @generated from field: ahto.debug.v1.Probe probe = 1;
+   */
+  probe?: Probe | undefined;
+};
+
+/**
+ * Describes the message ahto.debug.v1.RemoveProbeResponse.
+ * Use `create(RemoveProbeResponseSchema)` to create a new message.
+ */
+export const RemoveProbeResponseSchema: GenMessage<RemoveProbeResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_debug_v1_debug, 34);
+
+/**
  * DebugService reads the traces, logs and crashes running services sent, mapped to the
  * code in the lake.
  *
@@ -1071,8 +1601,9 @@ export const GetCrashResponseSchema: GenMessage<GetCrashResponse> = /*@__PURE__*
  */
 export const DebugService: GenService<{
   /**
-   * The services that sent anything, with the builds they ran, their counts, and whether
-   * the OTLP listener is on.
+   * Lists the services that sent traces, logs or crashes, with the builds they ran, their
+   * counts, and whether the OTLP listener is on and where. Takes no input; it also tells
+   * how many days the store keeps what it got.
    *
    * @generated from rpc ahto.debug.v1.DebugService.ListTargets
    */
@@ -1082,7 +1613,9 @@ export const DebugService: GenService<{
     output: typeof ListTargetsResponseSchema;
   },
   /**
-   * Traces, newest first: their root span, duration, span count and first error. Paged.
+   * Finds traces, newest first, each with its root span, duration, span count and first
+   * error. All filters are optional and combine; page_size 0 is 50, at most 500, and
+   * next_page_token reads on. INVALID_ARGUMENT for a negative min_duration_us.
    *
    * @generated from rpc ahto.debug.v1.DebugService.FindTraces
    */
@@ -1092,8 +1625,9 @@ export const DebugService: GenService<{
     output: typeof FindTracesResponseSchema;
   },
   /**
-   * One trace: every span with its attributes, events and code, and the logs that carry
-   * its trace id.
+   * Returns one trace: every span with its attributes, events and code, and the logs that
+   * carry its trace id. Pass the trace_id as 32 hex digits (INVALID_ARGUMENT otherwise);
+   * NOT_FOUND when the store no longer has it.
    *
    * @generated from rpc ahto.debug.v1.DebugService.GetTrace
    */
@@ -1103,7 +1637,9 @@ export const DebugService: GenService<{
     output: typeof GetTraceResponseSchema;
   },
   /**
-   * Log records, newest first. Paged.
+   * Lists log records, newest first, or in time order when trace_id is set. All filters
+   * are optional and combine; page_size 0 is 100, at most 1000, and next_page_token reads
+   * on. INVALID_ARGUMENT for a min_severity that is not a severity name.
    *
    * @generated from rpc ahto.debug.v1.DebugService.ListLogs
    */
@@ -1113,8 +1649,10 @@ export const DebugService: GenService<{
     output: typeof ListLogsResponseSchema;
   },
   /**
-   * Takes the text of a Go panic or a goroutine dump, as a crash wrote it to stderr, and
-   * answers the crash group it joined.
+   * Records a crash from the text of a Go panic or a goroutine dump, as it was written to
+   * stderr, and returns the crash group it joined (a new group, or one with a higher
+   * count). Pass service, version and text. Writes to the debug store only; it runs
+   * nothing. INVALID_ARGUMENT when text is over 1 MiB or holds no panic or goroutine stack.
    *
    * @generated from rpc ahto.debug.v1.DebugService.ReportCrash
    */
@@ -1124,7 +1662,8 @@ export const DebugService: GenService<{
     output: typeof ReportCrashResponseSchema;
   },
   /**
-   * Crash groups (one per crashing stack and build), newest first. Paged.
+   * Lists crash groups (one per crashing stack and build), newest first. Filter by
+   * service and since; page_size 0 is 50, at most 500, and next_page_token reads on.
    *
    * @generated from rpc ahto.debug.v1.DebugService.ListCrashes
    */
@@ -1134,8 +1673,9 @@ export const DebugService: GenService<{
     output: typeof ListCrashesResponseSchema;
   },
   /**
-   * One crash group: the panic, the crashing goroutine, and every goroutine of its last
-   * crash grouped by state and stack.
+   * Returns one crash group: the panic, the crashing goroutine, and every goroutine of
+   * its last crash grouped by state and stack. Pass the id from ListCrashes or
+   * ReportCrash; NOT_FOUND when the store no longer has it.
    *
    * @generated from rpc ahto.debug.v1.DebugService.GetCrash
    */
@@ -1143,6 +1683,62 @@ export const DebugService: GenService<{
     methodKind: "unary";
     input: typeof GetCrashRequestSchema;
     output: typeof GetCrashResponseSchema;
+  },
+  /**
+   * Asks a build of a service to capture what it holds at one line, the first few times
+   * the line runs, without pausing it. The probe starts pending: it does nothing until a
+   * person approves it in the browser (ApproveProbe), and it lapses at expire_time if no
+   * one does. A snapshot captures the line's values; a logpoint writes message. Pass
+   * service, version, file (as the build reports code.file.path), line and kind.
+   * INVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message
+   * or a record (which needs the build rewriter, not built yet); RESOURCE_EXHAUSTED when
+   * the build already has 2 probes pending or live.
+   *
+   * @generated from rpc ahto.debug.v1.DebugService.CreateProbe
+   */
+  createProbe: {
+    methodKind: "unary";
+    input: typeof CreateProbeRequestSchema;
+    output: typeof CreateProbeResponseSchema;
+  },
+  /**
+   * Approves a pending probe, which makes it live: the service picks it up on its next
+   * poll. Only a person in the browser may approve; MCP clients never see this rpc and
+   * any other caller gets PERMISSION_DENIED. NOT_FOUND for an unknown id;
+   * FAILED_PRECONDITION when the probe is no longer pending or the build already has 2
+   * live probes.
+   *
+   * @generated from rpc ahto.debug.v1.DebugService.ApproveProbe
+   */
+  approveProbe: {
+    methodKind: "unary";
+    input: typeof ApproveProbeRequestSchema;
+    output: typeof ApproveProbeResponseSchema;
+  },
+  /**
+   * Lists probes, newest first: pending and live ones, and the ended ones the store
+   * still keeps. Filter by service and state; page_size 0 is 50, at most 500, and
+   * next_page_token reads on. A probe's hits are the log records ListLogs returns for
+   * its probe_id.
+   *
+   * @generated from rpc ahto.debug.v1.DebugService.ListProbes
+   */
+  listProbes: {
+    methodKind: "unary";
+    input: typeof ListProbesRequestSchema;
+    output: typeof ListProbesResponseSchema;
+  },
+  /**
+   * Ends a pending or live probe (state removed); the service drops it on its next
+   * poll. The hits it already sent stay. NOT_FOUND for an unknown id; removing an ended
+   * probe returns it unchanged.
+   *
+   * @generated from rpc ahto.debug.v1.DebugService.RemoveProbe
+   */
+  removeProbe: {
+    methodKind: "unary";
+    input: typeof RemoveProbeRequestSchema;
+    output: typeof RemoveProbeResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_ahto_debug_v1_debug, 0);

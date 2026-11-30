@@ -21,3 +21,25 @@ security, settings, source and task.
 
 The server speaks gRPC (HTTP/2, plaintext on loopback) and HTTP/JSON on the same port. See
 [`docs/gateway.md`](../docs/gateway.md).
+
+## Probes for Go services (hand-written)
+
+[`go/probe`](go/probe) is written by hand, not generated. A Go service links it to take the
+debugger's probes: it polls the gateway for the probes a person approved for its build, and
+a site fires only while one is live, up to the probe's hit limit. A site with no probe costs
+one atomic load and no allocation.
+
+```go
+agent, err := probe.Start(ctx, probe.Config{Service: "shop", Version: version})
+// ...
+var totalSite = agent.Site("/build/shop/internal/cart/total.go", 17)
+
+if totalSite.On() {
+	totalSite.Hit(ctx, probe.Int("total", total), probe.Any("cart", cart))
+}
+```
+
+What a hit sends is redacted and cut before it leaves the process: values named like a
+secret (password, token, cookie and more) are sent as `[redacted]`; strings stop at 256
+bytes, nesting at three levels, and a hit at 16 KiB. Hits go to the gateway's OTLP
+receiver (`/v1/logs`) on loopback only.
