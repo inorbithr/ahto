@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc"
@@ -41,6 +42,27 @@ func (s *Server) Resolve(ctx context.Context, req *sourcev1.ResolveRequest) (*so
 		return nil, grpcError(err)
 	}
 	return &sourcev1.ResolveResponse{Repo: r.Row.RepoID, Commit: string(o.Commit), Object: o.OID, Kind: o.Kind, Mode: o.Mode, Path: o.Path, Snapshot: r.Snapshot}, nil
+}
+
+// ListRefs lists the branches and tags of the last snapshot in name order, one page at a
+// time.
+func (s *Server) ListRefs(ctx context.Context, req *sourcev1.ListRefsRequest) (*sourcev1.ListRefsResponse, error) {
+	size, offset, err := paging.Args(req.GetPageSize(), req.GetPageToken(), 200, maxLimit)
+	if err != nil {
+		return nil, err
+	}
+	return cached(ctx, s, "ListRefs", req.GetRepo(), req, func(_ *state, r *query.Repo) (*sourcev1.ListRefsResponse, error) {
+		refs, err := r.Refs(ctx, req.GetKind())
+		if err != nil {
+			return nil, err
+		}
+		out := &sourcev1.ListRefsResponse{Repo: r.Row.RepoID, Snapshot: r.Snapshot, NextPageToken: paging.Next(offset, size, len(refs))}
+		for _, ri := range paging.Slice(refs, offset, size) {
+			out.Refs = append(out.Refs, &sourcev1.Ref{Name: ri.Name, ShortName: strings.TrimPrefix(strings.TrimPrefix(ri.Name, "refs/heads/"), "refs/tags/"),
+				Kind: ri.Kind, Target: ri.Target, Commit: ri.Commit, Selected: ri.Selected})
+		}
+		return out, nil
+	})
 }
 
 // GetTree lists a directory at a commit.

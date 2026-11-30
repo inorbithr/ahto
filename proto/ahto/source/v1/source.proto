@@ -33,6 +33,15 @@ service SourceService {
     option (google.api.http) = {get: "/v1/source/repositories"};
   }
 
+  // Lists the branches and tags of a repository as the last snapshot has them, in name
+  // order, each with the object it points at and the commit it leads to. Pass kind to keep
+  // only branches or only tags. Refs whose name is not valid UTF-8 are left out. Returns
+  // NOT_FOUND when the repository is unknown or has no snapshot, and INVALID_ARGUMENT for
+  // a kind that is not branch or tag or a page_token this server did not give.
+  rpc ListRefs(ListRefsRequest) returns (ListRefsResponse) {
+    option (google.api.http) = {get: "/v1/source/refs"};
+  }
+
   // Resolves a branch, a tag, HEAD or an object id of a repository, and a path in it, to
   // the commit id, the id of what the path names, its kind and the snapshot. Call it once
   // per page, then call the other rpcs with the commit id.
@@ -634,6 +643,47 @@ message Repository {
   // The stats, when ListRepositories was asked for them (stats: true); null otherwise,
   // which is not "no stats".
   RepositoryStats stats = 12;
+}
+
+// ListRefsRequest is the input of ListRefs.
+message ListRefsRequest {
+  // The repository id or name. Optional when the lake has one repository.
+  string repo = 1;
+  // branch or tag keeps only that kind of ref. Empty keeps both.
+  string kind = 2;
+  // The most refs to return; 0 is 200, at most 1000.
+  int32 page_size = 3;
+  // The next_page_token of the previous answer, to read the next page.
+  string page_token = 4;
+}
+
+// ListRefsResponse is the output of ListRefs.
+message ListRefsResponse {
+  // The repository id.
+  string repo = 1;
+  // The refs of one page, in name order.
+  repeated Ref refs = 2;
+  // The page_token of the next page; empty on the last page.
+  string next_page_token = 3;
+  // The snapshot the answer comes from.
+  string snapshot = 4;
+}
+
+// Ref is a branch or a tag of a repository.
+message Ref {
+  // The full ref name, such as "refs/heads/main" or "refs/tags/v1".
+  string name = 1;
+  // The name without its refs/heads/ or refs/tags/ prefix.
+  string short_name = 2;
+  // branch or tag.
+  string kind = 3;
+  // The id of the object the ref points at: a commit, or the tag object of an annotated tag.
+  string target = 4;
+  // The commit the ref leads to, after peeling an annotated tag. Equal to target for a
+  // branch and a lightweight tag.
+  string commit = 5;
+  // Whether the crawl selected the ref, so that its history is in the lake.
+  bool selected = 6;
 }
 
 // ResolveRequest is the input of Resolve.

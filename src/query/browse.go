@@ -121,6 +121,47 @@ func (r *Repo) Ref(ctx context.Context, name string, peeled bool) (git.OID, bool
 	return "", false, nil
 }
 
+// RefInfo is a branch or a tag of the last snapshot.
+type RefInfo struct {
+	// Name is the full ref name; Kind is "branch" or "tag".
+	Name, Kind string
+	// Target is the object the ref points at; Commit is what it leads to after peeling.
+	Target, Commit string
+	// Selected is whether the crawl selected the ref.
+	Selected bool
+}
+
+// Refs lists the branches and tags of the last snapshot in name order. kind is "branch",
+// "tag" or empty for both; any other kind is invalid. A ref whose name is not valid UTF-8
+// has no name and is left out.
+func (r *Repo) Refs(ctx context.Context, kind string) ([]RefInfo, error) {
+	var where string
+	switch kind {
+	case "":
+		where = "(name LIKE 'refs/heads/%' OR name LIKE 'refs/tags/%')"
+	case "branch":
+		where = "name LIKE 'refs/heads/%'"
+	case "tag":
+		where = "name LIKE 'refs/tags/%'"
+	default:
+		return nil, invalid("kind %q is not branch or tag", kind)
+	}
+	res, err := r.e.SQL(ctx, "SELECT name, target_oid, coalesce(peeled_oid, target_oid), selected FROM refs WHERE snapshot_id = ? AND name IS NOT NULL AND "+where+" ORDER BY name", r.Snapshot)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]RefInfo, 0, len(res.Rows))
+	for _, row := range res.Rows {
+		ri := RefInfo{Name: row[0].(string), Kind: "branch", Target: row[1].(string), Commit: row[2].(string)}
+		if strings.HasPrefix(ri.Name, "refs/tags/") {
+			ri.Kind = "tag"
+		}
+		ri.Selected, _ = row[3].(bool)
+		out = append(out, ri)
+	}
+	return out, nil
+}
+
 // Peel follows a tag to what it points at and a commit to its tree until it reaches an
 // object of kind to, "commit" or "tree".
 func (r *Repo) Peel(ctx context.Context, o git.OID, to string) (git.OID, error) {
