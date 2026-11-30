@@ -15,6 +15,9 @@ import { formatCode, shortRef } from "../code-route.ts";
 import { CodeText, Pieces, useLanguage } from "../code.tsx";
 import {
   codeHref,
+  debuggerAt,
+  debugOff,
+  type DebugTab,
   excerptOf,
   focusOf,
   findTraces,
@@ -41,6 +44,17 @@ import {
   usText,
   waterfall,
   buildsOf,
+  approveProbe,
+  listProbes,
+  minutesLeft,
+  personText,
+  PROBE_LIMITS,
+  probeOpen,
+  probeOrder,
+  probeStateText,
+  probeVars,
+  removeProbe,
+  type Probe,
   type Bar,
   type Build,
   type BuildRow,
@@ -61,23 +75,20 @@ import { useNotifications } from "../notifications.tsx";
 import { useNow } from "../pages.tsx";
 import { useMore } from "../paging.ts";
 import { getFileLines } from "../source.ts";
-import { CopyButton, Dot, ErrorCard, EYEBROW, Facts, InspectorHead, MoreFooter, Note, Pill, ReadFailed, Seg, TabNav, tabClass, useDebounced, useHashQuery } from "../parts.tsx";
-import { CARD, FIELD_LG, plural, useRepos } from "./lake.tsx";
+import { CopyButton, Dot, ErrorCard, EYEBROW, Facts, InspectorHead, MoreFooter, Note, Pill, ReadFailed, Seg, TAB_LINE, TabNav, tabClass, useDebounced, useHashQuery } from "../parts.tsx";
+import { BTN, BTN_PRI, CARD, FIELD_LG, plural, useRepos } from "./lake.tsx";
 import { Kv, LeftPanel, RightPanel, Sec, shortName } from "./workbench.tsx";
 
 /** The RPC whose refusal (GetInfo's denied_rpcs) means the whole debug service is off. */
-const LIST_TARGETS = "ahto.debug.v1.DebugService.ListTargets";
 const PAGE = 50;
 const EVERY = 15_000;
 
-type Tab = "overview" | "traces" | "logs" | "crashes";
-const TABS: Tab[] = ["overview", "traces", "logs", "crashes"];
+type Tab = DebugTab;
+const TABS: Tab[] = ["overview", "traces", "logs", "crashes", "probes"];
+/** Probes change by the second while live: the list reads again this often. */
+const PROBE_EVERY = 5_000;
 
-/** The address of a tab with its filters, of a trace (and a span in it), or of a crash group. */
-export const debuggerAt = (tab: Tab = "overview", q: Record<string, string> = {}) => {
-  const p = new URLSearchParams(tab === "overview" ? q : { tab, ...q }).toString();
-  return `#/debugger${p ? `?${p}` : ""}`;
-};
+/** The address of a trace (and a span in it), or of a crash group; a tab's is debuggerAt (debug.ts). */
 export const traceAt = (id: string, span?: string) => `#/debugger/trace/${encodeURIComponent(id)}${span ? `?span=${encodeURIComponent(span)}` : ""}`;
 export const crashAt = (id: string) => `#/debugger/crash/${encodeURIComponent(id)}`;
 
@@ -110,7 +121,7 @@ export function DebuggerPage({ rest }: { rest: string }) {
   const [kind, raw = ""] = rest.split("#")[0].split("/");
   const id = decodeURIComponent(raw);
   if (!info) return <Frame>{g.error ? <ReadFailed title="The gateway is not answering" error={g.error} retry={g.reload} /> : <Note>Loading…</Note>}</Frame>;
-  if (info.public || info.allow_remote || info.denied_rpcs?.includes(LIST_TARGETS)) return <Frame><Off remote={!info.public && info.allow_remote} /></Frame>;
+  if (debugOff(info)) return <Frame><Off remote={!info.public && info.allow_remote} /></Frame>;
   return (
     <RepoNames.Provider value={names}>
       {kind === "trace" && id ? <TraceView id={id} /> : kind === "crash" && id ? <CrashView id={id} /> : <Lists />}
@@ -328,7 +339,7 @@ function Lists() {
     key: k,
     href: debuggerAt(k, k === "overview" ? {} : keep("service")),
     text: k[0].toUpperCase() + k.slice(1),
-    count: k === "overview" || !t.data ? undefined : total(ts, k),
+    count: k === "overview" || k === "probes" || !t.data ? undefined : total(ts, k),
   }));
   return (
     <Frame action={<ConnectButton />}>
@@ -341,6 +352,8 @@ function Lists() {
         <Traces targets={ts} params={params} set={set} />
       ) : tab === "logs" ? (
         <Logs targets={ts} params={params} set={set} />
+      ) : tab === "probes" ? (
+        <Probes targets={ts} params={params} set={set} />
       ) : (
         <Crashes targets={ts} params={params} set={set} />
       )}
@@ -366,8 +379,8 @@ function Head({ title, sub, aside, as = "h2" }: { title: string; sub?: ReactNode
 const loopback = (addr: string) => /^(127\.|localhost[:/]|localhost$|\[::1\])/.test(addr);
 
 /** What is reporting: the services as cards, the newest crashes and failed traces beside the lines that connect a
- *  service, the builds that ran, and what ahto does and does not do. Probes, instances and profiles are not here:
- *  the gateway does not take them yet. */
+ *  service, the builds that ran, and what ahto does and does not do. Probes have their own tab; instances and
+ *  profiles are not here: the gateway does not take them yet. */
 function Overview({ d }: { d: Targets }) {
   const now = useNow();
   const { params } = useHashQuery();
@@ -708,8 +721,8 @@ function Guard({ d }: { d: Targets }) {
       </span>
       <p className="text-muted-foreground text-[13px] leading-[1.55]">
         <span className="text-foreground font-semibold">Read only.</span> ahto keeps what your services send and shows it next to the code. It
-        never pauses a service, runs its code or changes a value. The Debugger answers only on this machine, and data is kept{" "}
-        {plural(d.retention_days, "day")}.
+        never pauses a service, runs its code or changes a value; a probe reads a line&apos;s values only after a person approves it. The
+        Debugger answers only on this machine, and data is kept {plural(d.retention_days, "day")}.
       </p>
     </aside>
   );
@@ -720,8 +733,9 @@ type ListProps = { targets: Target[]; params: URLSearchParams; set: (patch: Reco
 /** The time range a list asks for, from the address. */
 const rangeIn = (params: URLSearchParams): Range => rangeOf(params.get("range"));
 
-/** The filter row: a service, the time range, the tab's own controls, and a search when the tab takes one. */
-function Filters({ targets, params, set, children, placeholder }: ListProps & { children?: ReactNode; placeholder?: string }) {
+/** The filter row: a service, the time range (unless `timed` is false), the tab's own controls, and a search when
+ *  the tab takes one. */
+function Filters({ targets, params, set, children, placeholder, timed = true }: ListProps & { children?: ReactNode; placeholder?: string; timed?: boolean }) {
   const service = params.get("service") ?? "";
   const names = targets.map((t) => t.service);
   if (service && !names.includes(service)) names.unshift(service);
@@ -735,7 +749,9 @@ function Filters({ targets, params, set, children, placeholder }: ListProps & { 
           </option>
         ))}
       </select>
-      <Seg<Range> label="Time range" value={rangeIn(params)} options={RANGES.map(([v, l]) => [v, l])} onChange={(v) => set({ range: v || null })} />
+      {timed ? (
+        <Seg<Range> label="Time range" value={rangeIn(params)} options={RANGES.map(([v, l]) => [v, l])} onChange={(v) => set({ range: v || null })} />
+      ) : null}
       {children}
       {placeholder ? <SearchBox params={params} set={set} placeholder={placeholder} /> : null}
     </div>
@@ -911,6 +927,233 @@ function LogTable({ logs }: { logs: LogRecord[] }) {
         ))}
       </tbody>
     </table>
+  );
+}
+
+/** The Probes tab's state filter: what needs a person first. */
+const PROBE_VIEWS: [string, string][] = [
+  ["", "All"],
+  ["pending", "Waiting"],
+  ["live", "Live"],
+  ["done", "Done"],
+  ["expired", "Expired"],
+];
+
+/** Probes: lines of a running build asked to record their values the first few times they run. A probe does
+ *  nothing until a person approves it here; the service's probe package picks it up on its next poll. A row opens
+ *  the values each hit recorded. */
+function Probes(p: ListProps) {
+  const now = useNow();
+  const raw = p.params.get("state") ?? "";
+  const state = PROBE_VIEWS.some(([v]) => v === raw) ? raw : "";
+  const f = { service: p.params.get("service") ?? "", state, page_size: PAGE };
+  const key = JSON.stringify(f);
+  const r = useLoad((s) => listProbes(f, s), `debug:probes:${key}`, PROBE_EVERY);
+  const m = useMore<Probe>(
+    key,
+    r.data?.probes,
+    r.data?.next_page_token ?? "",
+    (token) => listProbes({ ...f, page_token: token }).then((x) => ({ rows: x.probes, next: x.next_page_token })),
+    (x) => x.id,
+  );
+  const open = p.params.get("probe") ?? "";
+  const rows = probeOrder(m.rows);
+  const L = PROBE_LIMITS;
+  return (
+    <>
+      <Filters {...p} timed={false}>
+        <Seg label="Which probes" value={state} options={PROBE_VIEWS} onChange={(v) => p.set({ state: v || null, probe: null })} />
+      </Filters>
+      <p className="text-muted-foreground max-w-[860px] text-[12.5px] leading-relaxed">
+        A probe records a line&apos;s values the first {L.hits} times it runs in a running build, without pausing it. It does nothing
+        until a person approves it, ends after {L.minutes} minutes, and a build takes {L.perBuild} at a time. ahto&apos;s Go probe
+        package sends values named like a secret as <span className="font-mono">[redacted]</span>, before they leave the service.
+      </p>
+      {/* relative: the table's sr-only header is placed in this card, not on the page */}
+      <section className={cn(CARD, "relative overflow-x-auto")}>
+        {r.error && !r.data ? (
+          <Failed error={r.error} retry={r.reload} />
+        ) : !r.data ? (
+          <Note>Loading…</Note>
+        ) : !rows.length ? (
+          <Note>
+            {f.service || f.state ? (
+              "No probe matches."
+            ) : (
+              <>
+                No probes yet. Open a file in Code, pick a line and choose <span className="text-foreground">Add probe</span>.
+                <br />A service takes probes when it links ahto&apos;s Go probe package.
+              </>
+            )}
+          </Note>
+        ) : (
+          <table className={TABLE}>
+            <thead>
+              <tr className={HEAD}>
+                <th>State</th>
+                <th>Line</th>
+                <th>Service</th>
+                <th>Records</th>
+                <th className="text-right">Hits</th>
+                <th>Asked</th>
+                <th className="text-right">
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((x) => {
+                const [label, tone] = probeStateText(x.state);
+                const left = minutesLeft(x, now);
+                const shown = open === x.id;
+                return (
+                  <Fragment key={x.id}>
+                    <tr className={ROW} aria-selected={shown} aria-expanded={shown} onClick={() => p.set({ probe: shown ? null : x.id })}>
+                      <td>
+                        <Pill tone={tone}>{label}</Pill>
+                      </td>
+                      <td onClick={(e) => e.stopPropagation()}>
+                        <CodeLink code={x.code} file={x.file} line={x.line} />
+                      </td>
+                      <td className="whitespace-nowrap">
+                        {x.service}
+                        <div className="text-muted-foreground font-mono text-[11.5px]" title={x.version}>
+                          {x.version ? shortRef(x.version) : "—"}
+                        </div>
+                      </td>
+                      <td className="max-w-[300px]">
+                        {x.kind === "logpoint" ? (
+                          <>
+                            A log line
+                            <div className="text-muted-foreground truncate font-mono text-[12px]" title={x.message}>
+                              {x.message}
+                            </div>
+                          </>
+                        ) : (
+                          "The values at the line"
+                        )}
+                      </td>
+                      <td className="text-right whitespace-nowrap tabular-nums">
+                        {x.hits} of {x.max_hits || L.hits}
+                        {left !== null && x.state === "live" ? <div className="text-muted-foreground text-[11.5px]">{left} min left</div> : null}
+                      </td>
+                      <td className="whitespace-nowrap">
+                        {personText(x.requested_by) || "—"}
+                        <div className="text-muted-foreground text-[11.5px]">
+                          <When ts={x.create_time} now={now} />
+                          {x.approved_by ? ` · approved by ${personText(x.approved_by)}` : ""}
+                        </div>
+                      </td>
+                      <td className="text-right">
+                        <ProbeActions probe={x} done={r.reload} />
+                      </td>
+                    </tr>
+                    {shown ? (
+                      <tr className="bg-muted/30 border-b last:border-b-0">
+                        <td colSpan={7} className="px-4 py-3">
+                          <ProbeHits probe={x} />
+                        </td>
+                      </tr>
+                    ) : null}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+        <MoreFooter m={m} size={PAGE} />
+      </section>
+    </>
+  );
+}
+
+/** Approve (a waiting probe) and Remove (an open one). The gateway's answer, such as the build's limit, shows
+ *  under the buttons. */
+function ProbeActions({ probe, done }: { probe: Probe; done: () => void }) {
+  const [busy, setBusy] = useState<"" | "approve" | "remove">("");
+  const [error, setError] = useState("");
+  if (!probeOpen(probe)) return null;
+  const act = (what: "approve" | "remove") => (e: MouseEvent) => {
+    e.stopPropagation();
+    setBusy(what);
+    setError("");
+    (what === "approve" ? approveProbe(probe.id) : removeProbe(probe.id))
+      .then(done, (err: unknown) => setError(err instanceof Error ? err.message : String(err)))
+      .finally(() => setBusy(""));
+  };
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <div className="flex gap-1.5">
+        {probe.state === "pending" ? (
+          <button type="button" className={BTN_PRI} disabled={!!busy} onClick={act("approve")} title="Turn it on: the service picks it up on its next poll">
+            {busy === "approve" ? "Approving…" : "Approve"}
+          </button>
+        ) : null}
+        <button type="button" className={BTN} disabled={!!busy} onClick={act("remove")} title="End it now: the service stops recording this line">
+          {busy === "remove" ? "Removing…" : "Remove"}
+        </button>
+      </div>
+      {error ? (
+        <div role="alert" className="text-destructive max-w-[280px] text-right text-[12px] whitespace-normal">
+          {error}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** What a probe recorded: one block per hit, with its time, its log line (a logpoint), its trace and its values. */
+function ProbeHits({ probe }: { probe: Probe }) {
+  const now = useNow();
+  const r = useLoad((s) => listLogs({ probe_id: probe.id, page_size: PAGE }, s), `debug:probe-hits:${probe.id}:${probe.hits}`);
+  if (r.error && !r.data) return <Failed error={r.error} retry={r.reload} />;
+  if (!r.data) return <div className="text-muted-foreground text-[12.5px]">Loading the hits…</div>;
+  const hits = r.data.logs;
+  if (!hits.length) {
+    return (
+      <div className="text-muted-foreground text-[12.5px]">
+        {probe.state === "pending"
+          ? "No hits: the probe waits for a person to approve it."
+          : probeOpen(probe)
+            ? "No hits yet. A hit shows here when the line runs after the service picks the probe up."
+            : "The line did not run while the probe was on."}
+      </div>
+    );
+  }
+  return (
+    <ol className="grid gap-2.5">
+      {hits.map((h, i) => {
+        const vars = probeVars(h);
+        return (
+          <li key={`${h.time}|${i}`} className="bg-background rounded-md border px-3 py-2.5">
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[12px]">
+              <span className="text-foreground font-medium">Hit {hits.length - i}</span>
+              <span className="text-muted-foreground font-mono">
+                <When ts={h.time} now={now} clock />
+              </span>
+              {h.trace_id ? (
+                <a href={traceAt(h.trace_id, h.span_id || undefined)} className={cn(LINK, "font-mono")}>
+                  trace {h.trace_id.slice(0, 8)}
+                </a>
+              ) : null}
+            </div>
+            {probe.kind === "logpoint" ? <div className="mt-1.5 font-mono text-[12px] break-words whitespace-pre-wrap">{h.body}</div> : null}
+            {vars.length ? (
+              <dl className="mt-2 grid grid-cols-[minmax(80px,max-content)_1fr] gap-x-4 gap-y-1 text-[12px]">
+                {vars.map(([k, v]) => (
+                  <div key={k} className="contents">
+                    <dt className="text-muted-foreground font-mono">{k}</dt>
+                    <dd className="min-w-0 font-mono break-all whitespace-pre-wrap">{v}</dd>
+                  </div>
+                ))}
+              </dl>
+            ) : probe.kind === "snapshot" ? (
+              <div className="text-muted-foreground mt-1.5 text-[12px]">The site sent no values.</div>
+            ) : null}
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
@@ -1397,10 +1640,10 @@ function CrashView({ id }: { id: string }) {
         <Note>Loading…</Note>
       ) : (
         <>
-          <div className="flex flex-wrap items-end justify-between gap-x-4 border-b">
+          <div className={cn("flex flex-wrap items-end justify-between gap-x-4", TAB_LINE)}>
             <TabNav
               label="Crash"
-              className="border-b-0"
+              line={false}
               current={tab}
               tabs={[
                 { key: "panic", href: crashAt(id), text: "Panic" },

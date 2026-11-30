@@ -39,9 +39,12 @@ type Server struct {
 	// Either refuses every call: what a service sent is the owner's own, and the
 	// gateway has no sign-in.
 	public, remote atomic.Bool
+	// signIn is RequireSignIn: approving a probe needs a signed-in person.
+	signIn atomic.Bool
 
 	mu     sync.Mutex
 	ingest string // the address the OTLP receiver listens on, "" when it is off
+	audit  Audit  // SetAudit
 
 	// opening guards down, reopen and tried: down says why there is no store, reopen
 	// opens it again (Reopen) and tried is when it last did.
@@ -318,7 +321,8 @@ func (s *Server) GetTrace(ctx context.Context, req *debugv1.GetTraceRequest) (*d
 
 func (c *coder) log(ctx context.Context, r logRow) *debugv1.LogRecord {
 	return &debugv1.LogRecord{Time: ts(r.TimeUS), Service: r.Service, Severity: r.Severity, Body: r.Body, TraceId: r.TraceID,
-		SpanId: r.SpanID, Attributes: attributes(r.Attributes), Code: c.ref(ctx, r.Service, r.Version, r.CodeFile, r.CodeLine, r.CodeFunction)}
+		SpanId: r.SpanID, Attributes: attributes(r.Attributes), Code: c.ref(ctx, r.Service, r.Version, r.CodeFile, r.CodeLine, r.CodeFunction),
+		ProbeId: r.ProbeID}
 }
 
 func (s *Server) ListLogs(ctx context.Context, req *debugv1.ListLogsRequest) (*debugv1.ListLogsResponse, error) {
@@ -337,7 +341,8 @@ func (s *Server) ListLogs(ctx context.Context, req *debugv1.ListLogsRequest) (*d
 		}
 	}
 	f := logFilter{Service: req.GetService(), MinSeverity: minSev, TraceID: strings.ToLower(req.GetTraceId()),
-		Query: req.GetQuery(), SinceUS: sinceUS(req.GetSince()), Oldest: req.GetTraceId() != ""}
+		Query: req.GetQuery(), SinceUS: sinceUS(req.GetSince()), Oldest: req.GetTraceId() != "" || req.GetProbeId() != "",
+		ProbeID: req.GetProbeId()}
 	rows, total, err := st.logs(ctx, f, offset, n)
 	if err != nil {
 		return nil, internal(err)

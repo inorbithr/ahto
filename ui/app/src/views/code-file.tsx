@@ -15,11 +15,12 @@
 // shows what each step changed.
 import { timestampMs } from "@bufbuild/protobuf/wkt";
 import { cn } from "@inorbithr/ui/frame/cn";
-import { ChevronDown, ChevronUp, Download, History, Link2, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Crosshair, Download, History, Link2, X } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { ApiError, RPC, unserved, useLoad } from "../api.ts";
 import { blameLines, blameTime, heatTone, type BlameLine } from "../blame.ts";
-import { useAllowed } from "../notifications.tsx";
+import { useAllowed, useNotifications } from "../notifications.tsx";
+import { buildsOf, createProbe, debuggerAt, debugOff, listTargets, PROBE_LIMITS, probeProblem, type Probe, type ProbeKind } from "../debug.ts";
 import { codeLines, fileLang, type Piece } from "../code-highlight.ts";
 import { formatCode, parentsOf, pickLines, shortRef, type Lines } from "../code-route.ts";
 import { Pieces, useLanguage } from "../code.tsx";
@@ -28,7 +29,7 @@ import { bytesText, textLines, whenText } from "../format.ts";
 import { Markdown } from "../markdown.tsx";
 import { useNameCard } from "./name-card.tsx";
 import { useSelectionBar } from "./selection-bar.tsx";
-import { Note, ReadFailed, useMedia, WIDE } from "../parts.tsx";
+import { FIELD, Note, outlineButton, primaryButton, ReadFailed, Seg, useMedia, WIDE } from "../parts.tsx";
 import {
   commitOf,
   getCommit,
@@ -145,6 +146,11 @@ export function FileView({ repo, rev, path, lines, vs }: { repo: string; rev: st
   const [rendered, setRendered] = useState(true);
   const [on, setOn] = useState<Helpers>(() => ({ ...helpers }));
   const toggle = (k: keyof Helpers) => setOn((o) => (helpers[k] = !o[k], { ...o, [k]: helpers[k] }));
+  // A probe is asked for on a Go file's selected line, shown as source; the form stays open as the line changes.
+  const info = useNotifications().gateway.data?.info;
+  const probes = !vs && !!info && !debugOff(info) && languageOf(path, d?.file.entry?.language) === "go" && (d?.text != null || !!d?.windowed);
+  const [probing, setProbing] = useState(false);
+  const line = probes && !(md && rendered) ? (lines?.from ?? 0) : 0;
   return (
     <div className="flex h-full min-h-0 flex-col">
       <Tabs repo={repo} at={at} path={path}>
@@ -159,9 +165,11 @@ export function FileView({ repo, rev, path, lines, vs }: { repo: string; rev: st
           flip={() => setRendered((r) => !r)}
           on={on}
           toggle={toggle}
+          probe={probes ? { line, open: probing && line > 0, flip: () => setProbing((x) => !x) } : null}
         />
       </Tabs>
       <Meta repo={repo} at={at} path={path} d={d} />
+      {probing && line > 0 && d ? <ProbeForm repo={repo} commit={d.commit} path={path} line={line} close={() => setProbing(false)} /> : null}
       <div className="bg-background relative min-h-0 flex-1 overflow-auto" aria-busy={load.loading}>
         {load.error ? (
           <ReadFailed title="Could not read this file" error={load.error} retry={load.reload} className="m-4" />
@@ -250,6 +258,8 @@ function Controls(p: {
   flip: () => void;
   on: Helpers;
   toggle: (k: keyof Helpers) => void;
+  /** Add probe, on a Go file when the Debugger is on: the selected line (0 for none) and the form's state. */
+  probe: { line: number; open: boolean; flip: () => void } | null;
 }) {
   const { repo, at, path, d } = p;
   const h = useLoad(
@@ -311,12 +321,158 @@ function Controls(p: {
           {p.rendered ? "Source" : "Rendered"}
         </button>
       ) : null}
+      {p.probe ? (
+        <button
+          type="button"
+          className={cn(BTN, "aria-pressed:bg-accent aria-pressed:text-foreground aria-pressed:border-foreground/25")}
+          disabled={!p.probe.line}
+          aria-pressed={p.probe.open}
+          title={p.probe.line ? `Capture line ${p.probe.line} in a running build, once a person approves it` : "Press a line number first"}
+          onClick={p.probe.flip}
+        >
+          <Crosshair />
+          Add probe
+        </button>
+      ) : null}
       {d?.file.rawUrl ? (
         <a className={BTN} href={rawHref(d.file.rawUrl)} download={d.file.entry?.name || undefined} title="Download the bytes from /raw" aria-label="Download">
           <Download />
         </a>
       ) : null}
     </>
+  );
+}
+
+/**
+ * Ask for a probe on one line: pick a running build of this repository, a snapshot or a logpoint,
+ * and send it. Nothing runs until a person approves it on the Debugger's Probes tab.
+ */
+function ProbeForm({ repo, commit, path, line, close }: { repo: string; commit: string; path: string; line: number; close: () => void }) {
+  const t = useLoad((s) => listTargets(s), "debug:targets");
+  const builds = useMemo(() => (t.data ? buildsOf(t.data.targets).filter((b) => b.build.repository === repo) : []), [t.data, repo]);
+  const [pick, setPick] = useState("");
+  const [kind, setKind] = useState<ProbeKind>("snapshot");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [made, setMade] = useState<Probe | null>(null);
+  const keyOf = (b: (typeof builds)[number]) => `${b.service}\u0000${b.build.version}`;
+  const row = builds.find((b) => keyOf(b) === pick) ?? builds[0];
+  const ask = { service: row?.service ?? "", version: row?.build.version ?? "", file: path, line, kind, ...(kind === "logpoint" ? { message } : {}) };
+  const problem = probeProblem(ask);
+  const send = () => {
+    if (problem || busy) return;
+    setBusy(true);
+    setError("");
+    createProbe(ask)
+      .then(setMade, (err: unknown) => setError(err instanceof Error ? err.message : String(err)))
+      .finally(() => setBusy(false));
+  };
+  const other = row && row.build.commit && row.build.commit !== commit ? row.build.commit : "";
+  let body: ReactNode;
+  if (made) {
+    body = (
+      <p className="text-[13px]">
+        Probe on line {made.line} sent for {made.service} {made.version}. It waits for a person to approve it.{" "}
+        <a className="text-foreground underline underline-offset-2" href={debuggerAt("probes", { service: made.service, probe: made.id })}>
+          Open it in Probes
+        </a>
+      </p>
+    );
+  } else if (!t.data && t.loading) {
+    body = <p className="text-muted-foreground text-[13px]">Reading the running builds…</p>;
+  } else if (!t.data) {
+    body = <ReadFailed title="Could not read the running builds" error={t.error ?? ""} retry={t.reload} />;
+  } else if (!builds.length) {
+    body = (
+      <p className="text-muted-foreground text-[13px]">
+        No running build of this repository has reported to this gateway. A build reports once it sends traces with its
+        repository and commit.{" "}
+        <a className="text-foreground underline underline-offset-2" href={debuggerAt()}>
+          Open the Debugger
+        </a>
+      </p>
+    );
+  } else {
+    body = (
+      <form
+        className="flex flex-col gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          send();
+        }}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-2 text-[13px]">
+            <span className="text-muted-foreground">Build</span>
+            <select className={cn(FIELD, "h-8 max-w-[320px]")} value={row ? keyOf(row) : ""} onChange={(e) => setPick(e.target.value)}>
+              {builds.map((b) => (
+                <option key={keyOf(b)} value={keyOf(b)}>
+                  {b.service} {b.build.version}
+                  {b.build.commit ? ` (${shortRef(b.build.commit)})` : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+          <Seg
+            label="What the probe does"
+            value={kind}
+            onChange={setKind}
+            options={[
+              ["snapshot", "Snapshot", { title: "Record the values the service passes at this line" }],
+              ["logpoint", "Logpoint", { title: "Write one log line, with {name} filled from those values" }],
+            ]}
+          />
+        </div>
+        {kind === "logpoint" ? (
+          <input
+            className={cn(FIELD, "h-8 w-full max-w-[560px] font-mono text-[12px]")}
+            value={message}
+            maxLength={PROBE_LIMITS.message}
+            placeholder="total is {total} for {cart}"
+            aria-label="Log message"
+            onChange={(e) => setMessage(e.target.value)}
+          />
+        ) : null}
+        {other ? (
+          <p className="text-[12px] text-amber-700 dark:text-amber-400">
+            This build runs commit {shortRef(other)}, not the one shown, so line {line} may hold other code.{" "}
+            <a className="underline underline-offset-2" href={formatCode({ view: "blob", repo, ref: other, path, lines: { from: line, to: line } })}>
+              See line {line} at {shortRef(other)}
+            </a>
+          </p>
+        ) : null}
+        <p className="text-muted-foreground text-[12px]">
+          A person approves it first. It then records the first {PROBE_LIMITS.hits} hits within {PROBE_LIMITS.minutes} minutes; values named like a
+          secret are sent as [redacted]. The service must mark this line with the Go probe SDK.
+        </p>
+        {error ? (
+          <div role="alert" className="text-destructive text-[12px]">
+            {error}
+          </div>
+        ) : null}
+        <div className="flex items-center gap-2">
+          <button type="submit" className={primaryButton} disabled={!!problem || busy} title={problem || undefined}>
+            {busy ? "Sending…" : "Ask for approval"}
+          </button>
+          <button type="button" className={outlineButton} onClick={close}>
+            Cancel
+          </button>
+          {problem && problem !== "Pick a line." ? <span className="text-muted-foreground text-[12px]">{problem}</span> : null}
+        </div>
+      </form>
+    );
+  }
+  return (
+    <section aria-label={`Probe on line ${line}`} className="bg-muted/30 flex flex-col gap-2 border-b px-4 py-3">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-[13px] font-medium">Probe on line {line}</h2>
+        <button type="button" className="hover:bg-accent flex size-6 items-center justify-center rounded" aria-label="Close" onClick={close}>
+          <X className="size-3.5" />
+        </button>
+      </div>
+      {body}
+    </section>
   );
 }
 

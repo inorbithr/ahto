@@ -42,6 +42,7 @@ func (st *Store) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/traces", o.traces)
 	mux.HandleFunc("POST /v1/logs", o.logs)
+	mux.HandleFunc("GET /v1/probes", o.probes)
 	return mux
 }
 
@@ -249,6 +250,8 @@ func text(v *commonpb.AnyValue) string {
 	return ""
 }
 
+// jsonValue is an OTLP value as JSON, each part with its own type: a struct a probe
+// captured shows {"Cents":1200}, not {"Cents":"1200"}.
 func jsonValue(v *commonpb.AnyValue) json.RawMessage {
 	var out any
 	switch x := v.GetValue().(type) {
@@ -264,6 +267,16 @@ func jsonValue(v *commonpb.AnyValue) json.RawMessage {
 			m[e.GetKey()] = jsonValue(e.GetValue())
 		}
 		out = m
+	case *commonpb.AnyValue_BoolValue:
+		out = x.BoolValue
+	case *commonpb.AnyValue_IntValue:
+		out = x.IntValue // every digit: JSON numbers have no size limit
+	case *commonpb.AnyValue_DoubleValue:
+		if math.IsInf(x.DoubleValue, 0) || math.IsNaN(x.DoubleValue) {
+			out = text(v) // JSON has no NaN or infinity
+		} else {
+			out = x.DoubleValue
+		}
 	default:
 		out = text(v)
 	}
@@ -457,11 +470,16 @@ func (st *Store) addLogRecords(ctx context.Context, rls []*logspb.ResourceLogs) 
 					Attributes: attrList(l.GetAttributes()),
 				}
 				row.CodeFile, row.CodeLine, row.CodeFunction = code(a)
+				row.ProbeID = a["ahto.probe.id"]
 				rows = append(rows, row)
 				if c, raw, ok := exceptionCrash(a); ok {
 					crashes = append(crashes, exc{row.TraceID, raw, c})
 				}
 			}
+		}
+		rows, err := st.keepHits(ctx, b, rows)
+		if err != nil {
+			return err
 		}
 		if err := st.addLogs(ctx, b, rows); err != nil {
 			return err
@@ -473,4 +491,79 @@ func (st *Store) addLogRecords(ctx context.Context, rls []*logspb.ResourceLogs) 
 		}
 	}
 	return nil
+}
+
+// keepHits drops the probe hits among rows that their probe does not take (see
+// admitHits): a hit of a probe that is not live for this build, or past its limit. Rows
+// that are not hits pass as they are.
+func (st *Store) keepHits(ctx context.Context, b build, rows []logRow) ([]logRow, error) {
+	want := map[string]int{}
+	for _, r := range rows {
+		if r.ProbeID != "" {
+			want[r.ProbeID]++
+		}
+	}
+	if len(want) == 0 {
+		return rows, nil
+	}
+	got, err := st.admitHits(ctx, b, want)
+	if err != nil {
+		return nil, err
+	}
+	out := rows[:0]
+	for _, r := range rows {
+		if r.ProbeID != "" {
+			if got[r.ProbeID] == 0 {
+				continue
+			}
+			got[r.ProbeID]--
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+// polledProbe is a live probe as GET /v1/probes gives it to the service that sets it.
+type polledProbe struct {
+	ID         string `json:"id"`
+	File       string `json:"file"`
+	Line       int32  `json:"line"`
+	Kind       string `json:"kind"`
+	Message    string `json:"message,omitempty"`
+	Hits       int32  `json:"hits"`
+	MaxHits    int32  `json:"max_hits"`
+	ExpireTime string `json:"expire_time"`
+}
+
+// probes answers GET /v1/probes?service=&version=: the live probes of that build, which
+// the probe SDK polls. Like the export routes it takes loopback hosts only, and it sends
+// no CORS header, so a web page cannot read it.
+func (o otlp) probes(w http.ResponseWriter, r *http.Request) {
+	if !loopback.Addr(r.Host) {
+		http.Error(w, "the OTLP receiver takes loopback hosts only", http.StatusForbidden)
+		return
+	}
+	q := r.URL.Query()
+	service, version := q.Get("service"), q.Get("version")
+	if service == "" {
+		http.Error(w, "service is required", http.StatusBadRequest)
+		return
+	}
+	live, err := o.st.liveProbes(r.Context(), service, version)
+	if err != nil {
+		http.Error(w, "the debug store did not answer", http.StatusServiceUnavailable)
+		return
+	}
+	out := struct {
+		Probes []polledProbe `json:"probes"`
+	}{Probes: make([]polledProbe, 0, len(live))}
+	for _, p := range live {
+		out.Probes = append(out.Probes, polledProbe{
+			ID: p.ID, File: p.File, Line: p.Line, Kind: p.Kind, Message: p.Message, Hits: p.Hits, MaxHits: p.MaxHits,
+			ExpireTime: time.UnixMicro(p.ExpiresUS).UTC().Format(time.RFC3339),
+		})
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(out)
 }

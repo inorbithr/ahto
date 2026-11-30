@@ -33,13 +33,17 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	DebugService_ListTargets_FullMethodName = "/ahto.debug.v1.DebugService/ListTargets"
-	DebugService_FindTraces_FullMethodName  = "/ahto.debug.v1.DebugService/FindTraces"
-	DebugService_GetTrace_FullMethodName    = "/ahto.debug.v1.DebugService/GetTrace"
-	DebugService_ListLogs_FullMethodName    = "/ahto.debug.v1.DebugService/ListLogs"
-	DebugService_ReportCrash_FullMethodName = "/ahto.debug.v1.DebugService/ReportCrash"
-	DebugService_ListCrashes_FullMethodName = "/ahto.debug.v1.DebugService/ListCrashes"
-	DebugService_GetCrash_FullMethodName    = "/ahto.debug.v1.DebugService/GetCrash"
+	DebugService_ListTargets_FullMethodName  = "/ahto.debug.v1.DebugService/ListTargets"
+	DebugService_FindTraces_FullMethodName   = "/ahto.debug.v1.DebugService/FindTraces"
+	DebugService_GetTrace_FullMethodName     = "/ahto.debug.v1.DebugService/GetTrace"
+	DebugService_ListLogs_FullMethodName     = "/ahto.debug.v1.DebugService/ListLogs"
+	DebugService_ReportCrash_FullMethodName  = "/ahto.debug.v1.DebugService/ReportCrash"
+	DebugService_ListCrashes_FullMethodName  = "/ahto.debug.v1.DebugService/ListCrashes"
+	DebugService_GetCrash_FullMethodName     = "/ahto.debug.v1.DebugService/GetCrash"
+	DebugService_CreateProbe_FullMethodName  = "/ahto.debug.v1.DebugService/CreateProbe"
+	DebugService_ApproveProbe_FullMethodName = "/ahto.debug.v1.DebugService/ApproveProbe"
+	DebugService_ListProbes_FullMethodName   = "/ahto.debug.v1.DebugService/ListProbes"
+	DebugService_RemoveProbe_FullMethodName  = "/ahto.debug.v1.DebugService/RemoveProbe"
 )
 
 // DebugServiceClient is the client API for DebugService service.
@@ -77,6 +81,30 @@ type DebugServiceClient interface {
 	// its last crash grouped by state and stack. Pass the id from ListCrashes or
 	// ReportCrash; NOT_FOUND when the store no longer has it.
 	GetCrash(ctx context.Context, in *GetCrashRequest, opts ...grpc.CallOption) (*GetCrashResponse, error)
+	// Asks a build of a service to capture what it holds at one line, the first few times
+	// the line runs, without pausing it. The probe starts pending: it does nothing until a
+	// person approves it in the browser (ApproveProbe), and it lapses at expire_time if no
+	// one does. A snapshot captures the line's values; a logpoint writes message. Pass
+	// service, version, file (as the build reports code.file.path), line and kind.
+	// INVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message
+	// or a record (which needs the build rewriter, not built yet); RESOURCE_EXHAUSTED when
+	// the build already has 2 probes pending or live.
+	CreateProbe(ctx context.Context, in *CreateProbeRequest, opts ...grpc.CallOption) (*CreateProbeResponse, error)
+	// Approves a pending probe, which makes it live: the service picks it up on its next
+	// poll. Only a person in the browser may approve; MCP clients never see this rpc and
+	// any other caller gets PERMISSION_DENIED. NOT_FOUND for an unknown id;
+	// FAILED_PRECONDITION when the probe is no longer pending or the build already has 2
+	// live probes.
+	ApproveProbe(ctx context.Context, in *ApproveProbeRequest, opts ...grpc.CallOption) (*ApproveProbeResponse, error)
+	// Lists probes, newest first: pending and live ones, and the ended ones the store
+	// still keeps. Filter by service and state; page_size 0 is 50, at most 500, and
+	// next_page_token reads on. A probe's hits are the log records ListLogs returns for
+	// its probe_id.
+	ListProbes(ctx context.Context, in *ListProbesRequest, opts ...grpc.CallOption) (*ListProbesResponse, error)
+	// Ends a pending or live probe (state removed); the service drops it on its next
+	// poll. The hits it already sent stay. NOT_FOUND for an unknown id; removing an ended
+	// probe returns it unchanged.
+	RemoveProbe(ctx context.Context, in *RemoveProbeRequest, opts ...grpc.CallOption) (*RemoveProbeResponse, error)
 }
 
 type debugServiceClient struct {
@@ -157,6 +185,46 @@ func (c *debugServiceClient) GetCrash(ctx context.Context, in *GetCrashRequest, 
 	return out, nil
 }
 
+func (c *debugServiceClient) CreateProbe(ctx context.Context, in *CreateProbeRequest, opts ...grpc.CallOption) (*CreateProbeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateProbeResponse)
+	err := c.cc.Invoke(ctx, DebugService_CreateProbe_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *debugServiceClient) ApproveProbe(ctx context.Context, in *ApproveProbeRequest, opts ...grpc.CallOption) (*ApproveProbeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ApproveProbeResponse)
+	err := c.cc.Invoke(ctx, DebugService_ApproveProbe_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *debugServiceClient) ListProbes(ctx context.Context, in *ListProbesRequest, opts ...grpc.CallOption) (*ListProbesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListProbesResponse)
+	err := c.cc.Invoke(ctx, DebugService_ListProbes_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *debugServiceClient) RemoveProbe(ctx context.Context, in *RemoveProbeRequest, opts ...grpc.CallOption) (*RemoveProbeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RemoveProbeResponse)
+	err := c.cc.Invoke(ctx, DebugService_RemoveProbe_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DebugServiceServer is the server API for DebugService service.
 // All implementations must embed UnimplementedDebugServiceServer
 // for forward compatibility.
@@ -192,6 +260,30 @@ type DebugServiceServer interface {
 	// its last crash grouped by state and stack. Pass the id from ListCrashes or
 	// ReportCrash; NOT_FOUND when the store no longer has it.
 	GetCrash(context.Context, *GetCrashRequest) (*GetCrashResponse, error)
+	// Asks a build of a service to capture what it holds at one line, the first few times
+	// the line runs, without pausing it. The probe starts pending: it does nothing until a
+	// person approves it in the browser (ApproveProbe), and it lapses at expire_time if no
+	// one does. A snapshot captures the line's values; a logpoint writes message. Pass
+	// service, version, file (as the build reports code.file.path), line and kind.
+	// INVALID_ARGUMENT for a missing field, a line below 1, a logpoint without a message
+	// or a record (which needs the build rewriter, not built yet); RESOURCE_EXHAUSTED when
+	// the build already has 2 probes pending or live.
+	CreateProbe(context.Context, *CreateProbeRequest) (*CreateProbeResponse, error)
+	// Approves a pending probe, which makes it live: the service picks it up on its next
+	// poll. Only a person in the browser may approve; MCP clients never see this rpc and
+	// any other caller gets PERMISSION_DENIED. NOT_FOUND for an unknown id;
+	// FAILED_PRECONDITION when the probe is no longer pending or the build already has 2
+	// live probes.
+	ApproveProbe(context.Context, *ApproveProbeRequest) (*ApproveProbeResponse, error)
+	// Lists probes, newest first: pending and live ones, and the ended ones the store
+	// still keeps. Filter by service and state; page_size 0 is 50, at most 500, and
+	// next_page_token reads on. A probe's hits are the log records ListLogs returns for
+	// its probe_id.
+	ListProbes(context.Context, *ListProbesRequest) (*ListProbesResponse, error)
+	// Ends a pending or live probe (state removed); the service drops it on its next
+	// poll. The hits it already sent stay. NOT_FOUND for an unknown id; removing an ended
+	// probe returns it unchanged.
+	RemoveProbe(context.Context, *RemoveProbeRequest) (*RemoveProbeResponse, error)
 	mustEmbedUnimplementedDebugServiceServer()
 }
 
@@ -222,6 +314,18 @@ func (UnimplementedDebugServiceServer) ListCrashes(context.Context, *ListCrashes
 }
 func (UnimplementedDebugServiceServer) GetCrash(context.Context, *GetCrashRequest) (*GetCrashResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetCrash not implemented")
+}
+func (UnimplementedDebugServiceServer) CreateProbe(context.Context, *CreateProbeRequest) (*CreateProbeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateProbe not implemented")
+}
+func (UnimplementedDebugServiceServer) ApproveProbe(context.Context, *ApproveProbeRequest) (*ApproveProbeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ApproveProbe not implemented")
+}
+func (UnimplementedDebugServiceServer) ListProbes(context.Context, *ListProbesRequest) (*ListProbesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListProbes not implemented")
+}
+func (UnimplementedDebugServiceServer) RemoveProbe(context.Context, *RemoveProbeRequest) (*RemoveProbeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RemoveProbe not implemented")
 }
 func (UnimplementedDebugServiceServer) mustEmbedUnimplementedDebugServiceServer() {}
 func (UnimplementedDebugServiceServer) testEmbeddedByValue()                      {}
@@ -370,6 +474,78 @@ func _DebugService_GetCrash_Handler(srv interface{}, ctx context.Context, dec fu
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DebugService_CreateProbe_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateProbeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DebugServiceServer).CreateProbe(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DebugService_CreateProbe_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DebugServiceServer).CreateProbe(ctx, req.(*CreateProbeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DebugService_ApproveProbe_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ApproveProbeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DebugServiceServer).ApproveProbe(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DebugService_ApproveProbe_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DebugServiceServer).ApproveProbe(ctx, req.(*ApproveProbeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DebugService_ListProbes_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListProbesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DebugServiceServer).ListProbes(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DebugService_ListProbes_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DebugServiceServer).ListProbes(ctx, req.(*ListProbesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DebugService_RemoveProbe_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RemoveProbeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DebugServiceServer).RemoveProbe(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DebugService_RemoveProbe_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DebugServiceServer).RemoveProbe(ctx, req.(*RemoveProbeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DebugService_ServiceDesc is the grpc.ServiceDesc for DebugService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -404,6 +580,22 @@ var DebugService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetCrash",
 			Handler:    _DebugService_GetCrash_Handler,
+		},
+		{
+			MethodName: "CreateProbe",
+			Handler:    _DebugService_CreateProbe_Handler,
+		},
+		{
+			MethodName: "ApproveProbe",
+			Handler:    _DebugService_ApproveProbe_Handler,
+		},
+		{
+			MethodName: "ListProbes",
+			Handler:    _DebugService_ListProbes_Handler,
+		},
+		{
+			MethodName: "RemoveProbe",
+			Handler:    _DebugService_RemoveProbe_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
