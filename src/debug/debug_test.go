@@ -440,6 +440,50 @@ func TestPolicy(t *testing.T) {
 	}
 }
 
+// TestReopen: a store that did not open (another process held the file) opens on a later
+// call once the file is free, with no restart, and is not opened again after that. Tries
+// are at most one per reopenEvery.
+func TestReopen(t *testing.T) {
+	ctx := t.Context()
+	held := errors.New("debug store x: another process holds it")
+	free, calls := false, 0
+	open := func(context.Context) (*Store, error) {
+		calls++
+		if !free {
+			return nil, held
+		}
+		return openStore(t), nil
+	}
+	s := NewServer(nil, held, nil)
+	s.Reopen(open)
+
+	reopenEvery = time.Hour // throttled: the first call tries, the second does not
+	t.Cleanup(func() { reopenEvery = time.Second })
+	for range 2 {
+		if _, err := s.ListTargets(ctx, &debugv1.ListTargetsRequest{}); status.Code(err) != codes.Unavailable || !strings.Contains(err.Error(), "another process holds it") {
+			t.Fatalf("held: %v", err)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("throttled: %d opens, want 1", calls)
+	}
+
+	reopenEvery = 0
+	free = true
+	if _, err := s.ListTargets(ctx, &debugv1.ListTargetsRequest{}); err != nil {
+		t.Fatalf("freed: %v", err)
+	}
+	if _, err := s.ReportCrash(ctx, &debugv1.ReportCrashRequest{Text: panicText}); err != nil {
+		t.Fatalf("write after reopen: %v", err)
+	}
+	if got, err := s.ListCrashes(ctx, &debugv1.ListCrashesRequest{}); err != nil || len(got.GetCrashes()) != 1 {
+		t.Fatalf("read after reopen: %v %v", got, err)
+	}
+	if calls != 2 {
+		t.Fatalf("opens: %d, want 2 (open once, then the store stays)", calls)
+	}
+}
+
 // TestREST calls the service through the gateway's REST routes the UI uses.
 func TestREST(t *testing.T) {
 	local, err := NewServer(openStore(t), nil, nil).Local()

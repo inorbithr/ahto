@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -187,40 +188,83 @@ func taskService(ctx context.Context, cmd *ucli.Command, cfg Settings) (*task.Se
 }
 
 // debugService is the debugger (package debug). Like the task service only `ahto serve`
-// opens its store; a store that does not open serves it closed, each call answering
-// UNAVAILABLE with the reason. A serve on a port also takes OTLP/HTTP on --otlp-listen
-// (loopback only, never in public mode or with protocol.allow_remote) and prunes the
-// store to its retention every hour.
+// opens its store. A store that does not open (another process holds the file) serves
+// it closed, each call answering UNAVAILABLE with the reason, and the next call tries to
+// open it again, so a freed file heals without a restart. A serve on a port also takes
+// OTLP/HTTP on --otlp-listen (loopback only, never in public mode or with
+// protocol.allow_remote) and prunes the store to its retention every hour.
 func debugService(ctx context.Context, cmd *ucli.Command, cfg Settings, src debug.Source) (*debug.Server, func(), error) {
-	var (
-		srv  *debug.Server
-		stop = func() {}
-	)
 	if cmd.Name != "serve" || cfg.Public || cfg.Protocol.AllowRemote {
 		// Closed: with public mode or allow_remote every call is refused, so the store is
 		// not even opened, and a receiver asked for by name is an error.
 		if a := cmd.String("otlp-listen"); cmd.Name == "serve" && cmd.IsSet("otlp-listen") && a != "" && a != "off" {
 			return nil, nil, errors.New("--otlp-listen is off in public mode and with protocol.allow_remote: the OTLP receiver has no sign-in")
 		}
-		srv = debug.NewServer(nil, nil, nil)
-	} else if st, err := debug.Open(ctx, cfg.Debug); err != nil {
-		log.Warn().Err(err).Msg("the debug store is not open; the debug service answers UNAVAILABLE")
-		srv = debug.NewServer(nil, err, nil)
-	} else {
-		srv = debug.NewServer(st, nil, src)
+		srv := debug.NewServer(nil, nil, nil)
+		srv.SetPublic(cfg.Public)
+		srv.AllowRemote(cfg.Protocol.AllowRemote)
+		return srv, func() {}, nil
+	}
+	var (
+		mu       sync.Mutex
+		closed   bool
+		stops    []func()
+		stopping = errors.New("the gateway is stopping")
+	)
+	stop := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		closed = true
+		for _, f := range stops {
+			f()
+		}
+		stops = nil
+	}
+	// run starts what an open store needs, the hourly prune and the OTLP receiver, and
+	// answers the receiver's address ("" when it is off).
+	run := func(srv *debug.Server, st *debug.Store) (string, error) {
+		mu.Lock()
+		if closed {
+			mu.Unlock()
+			_ = st.Close()
+			return "", stopping
+		}
 		ictx, cancel := context.WithCancel(ctx)
-		stop = func() { cancel(); _ = st.Close() }
+		stops = append(stops, func() { cancel(); _ = st.Close() })
+		mu.Unlock()
 		go st.PruneEvery(ictx, time.Hour)
-		if addr, err := otlpListen(ictx, cmd, st); err != nil {
-			stop()
-			return nil, nil, err
-		} else if addr != "" {
+		addr, err := otlpListen(ictx, cmd, st)
+		if addr != "" {
 			srv.SetIngest(addr)
 			log.Info().Str("addr", "http://"+addr+"/v1/traces").Msg("OTLP/HTTP receiver listening")
 		}
+		return addr, err
 	}
-	srv.SetPublic(cfg.Public)
-	srv.AllowRemote(cfg.Protocol.AllowRemote)
+	st, err := debug.Open(ctx, cfg.Debug)
+	if err != nil {
+		log.Warn().Err(err).Msg("the debug store is not open; the debug service answers UNAVAILABLE and tries again on the next call")
+		srv := debug.NewServer(nil, err, src)
+		srv.Reopen(func(rctx context.Context) (*debug.Store, error) {
+			st, err := debug.Open(rctx, cfg.Debug)
+			if err != nil {
+				return nil, err
+			}
+			if _, err := run(srv, st); err != nil {
+				if errors.Is(err, stopping) {
+					return nil, err
+				}
+				log.Warn().Err(err).Msg("the OTLP/HTTP receiver is off")
+			}
+			log.Info().Str("path", cfg.Debug.Path).Msg("the debug store is open")
+			return st, nil
+		})
+		return srv, stop, nil
+	}
+	srv := debug.NewServer(st, nil, src)
+	if _, err := run(srv, st); err != nil {
+		stop()
+		return nil, nil, err
+	}
 	return srv, stop, nil
 }
 

@@ -30,10 +30,11 @@ const maxReport = 1 << 20
 type Server struct {
 	debugv1.UnimplementedDebugServiceServer
 
-	st *Store
-	// down says why there is no store, when st is nil.
-	down error
+	// st is the store, nil while it is not open. code is set before st, so a call that
+	// loads st sees code.
+	st   atomic.Pointer[Store]
 	code *mapper
+	src  Source
 	// public is public mode (SetPublic); remote is protocol.allow_remote (AllowRemote).
 	// Either refuses every call: what a service sent is the owner's own, and the
 	// gateway has no sign-in.
@@ -41,16 +42,37 @@ type Server struct {
 
 	mu     sync.Mutex
 	ingest string // the address the OTLP receiver listens on, "" when it is off
+
+	// opening guards down, reopen and tried: down says why there is no store, reopen
+	// opens it again (Reopen) and tried is when it last did.
+	opening sync.Mutex
+	down    error
+	reopen  func(context.Context) (*Store, error)
+	tried   time.Time
 }
+
+// reopenEvery is how often a server with no store tries to open it again.
+var reopenEvery = time.Second
 
 // NewServer serves st, mapping code against src (nil maps nothing). With a nil st every
 // call answers UNAVAILABLE with down: only `ahto serve` opens the store.
 func NewServer(st *Store, down error, src Source) *Server {
-	s := &Server{st: st, down: down}
+	s := &Server{down: down, src: src}
 	if st != nil {
 		s.code = newMapper(src, st)
+		s.st.Store(st)
 	}
 	return s
+}
+
+// Reopen lets a server whose store did not open open it later: a call made while there
+// is no store runs open, at most once every reopenEvery, and serves the store it
+// answers from then on. A file another process held heals once that process stops,
+// without a restart.
+func (s *Server) Reopen(open func(context.Context) (*Store, error)) {
+	s.opening.Lock()
+	s.reopen = open
+	s.opening.Unlock()
 }
 
 // SetPublic turns public mode on or off.
@@ -76,21 +98,39 @@ func (s *Server) Local() (protocol.Local, error) {
 	return protocol.Local{Name: Name, Desc: &debugv1.DebugService_ServiceDesc, Impl: s, Files: files}, nil
 }
 
-// store is the store to call, or why there is none.
-func (s *Server) store() (*Store, error) {
+// store is the store to call, or why there is none. With no store it first tries to
+// open it again (Reopen).
+func (s *Server) store(ctx context.Context) (*Store, error) {
 	switch {
 	case s.public.Load():
 		return nil, status.Error(codes.PermissionDenied, "the debugger reads what the owner's services sent; this gateway is public")
 	case s.remote.Load():
 		return nil, status.Error(codes.PermissionDenied, "the debugger is off while the gateway accepts remote clients (protocol.allow_remote): there is no sign-in")
-	case s.st == nil:
-		msg := "the debug store is not open: only `ahto serve` opens it"
-		if s.down != nil {
-			msg += ": " + s.down.Error()
-		}
-		return nil, status.Error(codes.Unavailable, msg)
 	}
-	return s.st, nil
+	if st := s.st.Load(); st != nil {
+		return st, nil
+	}
+	s.opening.Lock()
+	defer s.opening.Unlock()
+	if st := s.st.Load(); st != nil {
+		return st, nil
+	}
+	if s.reopen != nil && time.Since(s.tried) >= reopenEvery {
+		s.tried = time.Now()
+		st, err := s.reopen(ctx)
+		if err == nil {
+			s.code = newMapper(s.src, st)
+			s.st.Store(st)
+			s.down = nil
+			return st, nil
+		}
+		s.down = err
+	}
+	msg := "the debug store is not open: only `ahto serve` opens it"
+	if s.down != nil {
+		msg = "the debug store is not open, the next call tries again: " + s.down.Error()
+	}
+	return nil, status.Error(codes.Unavailable, msg)
 }
 
 // internal is a store error as a status.
@@ -168,7 +208,7 @@ func (c *coder) frames(ctx context.Context, service, version string, fs []frame)
 }
 
 func (s *Server) ListTargets(ctx context.Context, _ *debugv1.ListTargetsRequest) (*debugv1.ListTargetsResponse, error) {
-	st, err := s.store()
+	st, err := s.store(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +247,7 @@ func summary(r traceRow) *debugv1.TraceSummary {
 }
 
 func (s *Server) FindTraces(ctx context.Context, req *debugv1.FindTracesRequest) (*debugv1.FindTracesResponse, error) {
-	st, err := s.store()
+	st, err := s.store(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +276,7 @@ var traceIDRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
 const maxTraceLogs = 1000
 
 func (s *Server) GetTrace(ctx context.Context, req *debugv1.GetTraceRequest) (*debugv1.GetTraceResponse, error) {
-	st, err := s.store()
+	st, err := s.store(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +322,7 @@ func (c *coder) log(ctx context.Context, r logRow) *debugv1.LogRecord {
 }
 
 func (s *Server) ListLogs(ctx context.Context, req *debugv1.ListLogsRequest) (*debugv1.ListLogsResponse, error) {
-	st, err := s.store()
+	st, err := s.store(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -311,7 +351,7 @@ func (s *Server) ListLogs(ctx context.Context, req *debugv1.ListLogsRequest) (*d
 }
 
 func (s *Server) ReportCrash(ctx context.Context, req *debugv1.ReportCrashRequest) (*debugv1.ReportCrashResponse, error) {
-	st, err := s.store()
+	st, err := s.store(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -345,7 +385,7 @@ func (s *Server) crashSummary(ctx context.Context, cd *coder, r crashRow, c cras
 }
 
 func (s *Server) ListCrashes(ctx context.Context, req *debugv1.ListCrashesRequest) (*debugv1.ListCrashesResponse, error) {
-	st, err := s.store()
+	st, err := s.store(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -366,7 +406,7 @@ func (s *Server) ListCrashes(ctx context.Context, req *debugv1.ListCrashesReques
 }
 
 func (s *Server) GetCrash(ctx context.Context, req *debugv1.GetCrashRequest) (*debugv1.GetCrashResponse, error) {
-	st, err := s.store()
+	st, err := s.store(ctx)
 	if err != nil {
 		return nil, err
 	}

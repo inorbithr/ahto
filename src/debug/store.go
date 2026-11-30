@@ -43,6 +43,9 @@ func Open(ctx context.Context, s Settings) (*Store, error) {
 	ds.SetDefaults()
 	db, err := duckdb.Open(ctx, ds)
 	if err != nil {
+		if strings.Contains(err.Error(), "Conflicting lock") {
+			return nil, fmt.Errorf("debug store %s: another process holds it (often another `ahto serve`); stop it, or give this gateway its own file with debug.path or its own XDG_DATA_HOME: %w", s.Path, err)
+		}
 		return nil, fmt.Errorf("debug store %s: %w", s.Path, err)
 	}
 	st := &Store{db: db, days: s.RetentionDays, now: time.Now, touched: map[[2]string]int64{}}
