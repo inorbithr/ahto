@@ -347,11 +347,73 @@ Three planning reads in the TaskService, and the `ahto task` command.
   not split the plan into tracks.
 - A dependency on a task outside the root does not hold back the plan of that root.
 - Over TLS the CLI trusts only `protocol.tls.cert_file`, not the system roots.
-- The UI (chunk 3).
+- The UI (chunk 3): designed as a board, not built.
+
+## Chunk 3, first pass: a board prototype (2026-11-30)
+
+### Asked (2026-11-30)
+
+The owner asked for the task tree in the UI as a kanban board, built with the UI ahto already has,
+and shown first as a hosted page they can open. The board was discussed with the task service but
+not built.
+
+### Found (code read 2026-11-30)
+
+- `ui/app` is React 19 with Tailwind 4. Its tokens come from the InOrbit UI frame
+  (`src/frame/tokens.css`): the neutral scale, `--success`, `--warning`, `--destructive`, the six
+  `--tone-*` colours and `--brand-amber`. Dark mode is the `dark` class on `html`.
+- `ui/app/src/parts.tsx` holds the shared pieces a board needs: the outline and primary buttons,
+  `Pill`, `Dot`, `Seg`, `Facts`, `Avatar`, `InspectorHead`, `KeyHint`, `Note` and the `FIELD` and
+  `PICKED` class strings. `ui/app/src/app.tsx` holds the shell: the sticky header, the centre nav
+  with the amber underline, and the developer-mode switch.
+- The UI has no task client yet. `TaskService` reaches the gateway over REST, gRPC and MCP
+  (chunk 1), so the UI can call it like the other services once its client is generated.
+- `--label`, `--accept` and `--evidence` on `ahto task` split a value at every comma, because
+  urfave/cli v3 `StringSliceFlag` splits by default. `--accept "a, b"` stores two criteria.
+
+### Decided
+
+- **A board is the first view of chunk 3**, next to the tree and the plan this RFC names. The
+  three read the same `ListTasks` answer; the board groups it by state.
+- **Six columns, one per `State`**, in enum order, each with its count and its hours.
+- **Scope follows `ahto task list [parent]`**: the board shows the children of one task, the
+  root by default. A card with subtasks shows a rollup bar; clicking it opens its subtasks as a
+  board, with the path as a breadcrumb. A switch shows the whole subtree instead, each card
+  naming its parent.
+- **A move is `SetState`** and runs the same guards. A refused move opens a dialog that names
+  each guard from the `Refusal` detail and asks only for what clears it: evidence or a pull
+  request for `evidence`, a reason for `reason`, and a force reason for any of them. A forced
+  move lists the guards it skipped in the task's history.
+- **Moves by drag, by the state switch in the task drawer, and by keyboard** (Alt with the left
+  or right arrow moves a focused card one column).
+- **The drawer** is `InspectorHead` and `Facts`: the path, the state switch, size, hours, dates,
+  assignee, repository, pull request, subtree rollup, acceptance, evidence, notes, links (needs,
+  needed by, relates, duplicates), subtasks and history.
+- **Developer mode** adds the task id and version to each card.
+- **The nav badge** on Tasks counts the ready tasks whose dependencies are done, as `ListNext` does.
+
+### Built (2026-11-30)
+
+- A design prototype as one hosted page, shown to the owner. It uses the frame's tokens and the
+  class strings of `parts.tsx` and `app.tsx` as they are, in light and dark, down to phone width.
+- Its data is a snapshot of one node's task store (33 tasks) taken with `ahto task get -o json`,
+  checked for private paths, names, emails and hosts before use.
+- The guards run in the page with the rules of the Guards table. Each move prints the
+  `ahto task state` line that makes it on a node, with a copy button. The page writes to no node.
+- The comma split is logged as a task in the same store; the fix is `DisableSliceFlagSeparator`
+  on the root command with a test.
+
+### Not done in this pass
+
+- The board in `ui/app`: a generated task client, the page, and a live stream through
+  `WatchTasks` instead of a snapshot.
+- Order inside a column (`MoveTask` with a rank) and adding or editing a task from the board.
+- The tree and the plan views.
 
 ## Next chunks
 
-3. **The UI**: a tree and a plan view in the workbench, over the same service.
+3. **The UI**: a board, a tree and a plan view in the workbench, over the same service. The board
+   is designed ("Chunk 3, first pass"); none of the three is in `ui/app` yet.
 4. **P2P**: exchange ops between the peers of a network, check their signatures, and apply the
    merge rule of ADR 0014.
 5. **Connect**: the same service over Connect, when the gateway gets it.
