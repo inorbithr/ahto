@@ -1,7 +1,6 @@
 # The lake
 
-The lake is a directory on your disk: plain Parquet files, the bare Git mirrors they were
-read from, and a manifest that says which files make up each table. Nothing is uploaded.
+The lake is a directory on your disk with plain Parquet files, the bare Git mirrors they were read from and a manifest of which files make up each table. Nothing is uploaded.
 
 ## Where it is
 

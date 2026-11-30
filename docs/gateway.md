@@ -1,12 +1,12 @@
 # The gateway
 
-`ahto serve` is a local gateway for gRPC services. Point it at one or more gRPC backends and
+`ahto serve` is a local gateway that serves the lake and your gRPC services on one port, as MCP tools, REST routes and more. Point it at one or more gRPC backends and
 it serves every rpc on one port as an MCP tool, a REST route, a JSON-RPC method, a GraphQL
 field, a WebSocket call, an MQTT topic and a gRPC method, with an OpenAPI document for the
 routes. There is no authentication unless the node is in its network's authority group
 (`p2p.networks[].authority.member`, RFC 0014): then every call needs a session, and
 `ahto ui` prints a one-time code that signs the browser in. See
-[security](security.md#how-ahto-keeps-itself-safe).
+[identity](identity.md) and [security](security.md#how-ahto-keeps-itself-safe).
 
 With no configuration there are two backends, both inside the process. `base` has four rpcs
 (`Ping`, `GetInfo`, `ListServices`, `Watch`; see `proto/ahto/base/v1/base.proto`), enough to
