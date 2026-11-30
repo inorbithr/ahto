@@ -20,7 +20,7 @@ func (a *codexAgent) Run(ctx context.Context, t Task) (<-chan Event, error) {
 	if t.System != "" {
 		prompt = t.System + "\n\n" + prompt
 	}
-	return a.start(ctx, t, a.args(t), a.env(), prompt, &codexParser{})
+	return a.start(ctx, t, a.args(t), a.env(), prompt, &codexParser{}, nil)
 }
 
 func (a *codexAgent) args(t Task) []string {
