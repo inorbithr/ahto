@@ -1,0 +1,443 @@
+// Sign-in in the web UI (atlas/prd/0005, chunk 2). Written for ahto on 2026-11-30.
+//
+// IdentityGate wraps the app. Before anything loads it asks the gateway for this browser's session
+// (identity.ts): no identity service means the app as it always was; a session means the app, with the
+// session menu in the top bar; neither means the sign-in page, since every route but /healthz then answers
+// 401. A later 401 (signed out in another tab, the session revoked or expired) asks again (api.ts fires
+// SIGNIN_EVENT). The one-time code `ahto ui` prints opens the page as `/#CODE`: the code leaves the address
+// before it is sent, so it never stays in the history.
+import { cn } from "@inorbithr/ui/frame/cn";
+import { KeyRound, LogOut, Plus, X } from "lucide-react";
+import { createContext, type FormEvent, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { SIGNIN_EVENT } from "../api.ts";
+import { AhtoMark } from "../brand.tsx";
+import { agoText } from "../format.ts";
+import {
+  addPasskey,
+  clientText,
+  codeFromHash,
+  codeInput,
+  type Credential,
+  getAuthority,
+  getSession,
+  identityState,
+  type IdState,
+  leaseText,
+  listCredentials,
+  listSessions,
+  passkeyHost,
+  passkeysHere,
+  type Person,
+  personName,
+  revokeSession,
+  roleOf,
+  type Session,
+  type SessionAnswer,
+  signInError,
+  signInWithCode,
+  signInWithPasskey,
+  signOut,
+} from "../identity.ts";
+import { Avatar, EYEBROW, FIELD, outlineButton, Pill, primaryButton, useDismiss } from "../parts.tsx";
+
+/** The code from `/#CODE`, taken when the app loads or the address changes to it (the `ahto ui` link opened in
+ *  a tab that already shows the sign-in page only changes the hash), and dropped from the address at once. */
+function takeHashCode(): string | null {
+  if (typeof location === "undefined") return null;
+  const code = codeFromHash(location.hash);
+  if (code) history.replaceState(history.state, "", location.pathname + location.search);
+  return code;
+}
+let hashCode = takeHashCode();
+
+type Identity = { person: Person; session: Session; signOut: () => Promise<void> };
+const IdentityContext = createContext<Identity | null>(null);
+/** The signed-in person and session; null when the gateway has no identity service. */
+export const useIdentity = () => useContext(IdentityContext);
+
+export function IdentityGate({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<IdState | null>(null);
+  const [failed, setFailed] = useState("");
+  // One check at a time: a check asked for while one runs runs once after it, so an answer from before a
+  // sign-in never lands after it.
+  const running = useRef(false);
+  const again = useRef(false);
+  const check = useCallback(async () => {
+    if (running.current) {
+      again.current = true;
+      return;
+    }
+    running.current = true;
+    try {
+      do {
+        again.current = false;
+        let got: SessionAnswer | null = null;
+        let err: unknown = null;
+        try {
+          got = await getSession();
+        } catch (e) {
+          err = e;
+        }
+        let next = identityState(got, err);
+        // A code is used once, by the check that finds it: signed out, or asked to sign in again. Signed in
+        // already, it is dropped, so it never signs in by itself after a later sign-out.
+        const code = hashCode;
+        hashCode = null;
+        if (code && (next.kind === "signin" || (next.kind === "in" && next.session.needs_reauth))) {
+          try {
+            next = identityState(await signInWithCode(code), null);
+          } catch (e) {
+            setFailed(signInError(e));
+          }
+        }
+        setState(next);
+      } while (again.current);
+    } finally {
+      running.current = false;
+    }
+  }, []);
+  useEffect(() => {
+    void check();
+    const on = () => void check();
+    const onHash = () => {
+      const code = takeHashCode();
+      if (!code) return;
+      hashCode = code;
+      setFailed("");
+      void check();
+    };
+    window.addEventListener(SIGNIN_EVENT, on);
+    window.addEventListener("hashchange", onHash);
+    return () => {
+      window.removeEventListener(SIGNIN_EVENT, on);
+      window.removeEventListener("hashchange", onHash);
+    };
+  }, [check]);
+
+  const signedIn = useCallback((a: SessionAnswer) => {
+    setFailed("");
+    setState(identityState(a, null));
+  }, []);
+  const out = useCallback(async () => {
+    try {
+      await signOut();
+    } finally {
+      setState({ kind: "signin", why: "" });
+    }
+  }, []);
+
+  if (!state) return <div className="bg-background h-dvh" />;
+  if (state.kind === "signin") return <SignInPage failed={failed} onIn={signedIn} />;
+  if (state.kind === "in" && state.session.needs_reauth) return <SignInPage again={state.person} failed={failed} onIn={signedIn} onOut={out} />;
+  if (state.kind !== "in") return <>{children}</>;
+  return (
+    <IdentityContext.Provider value={{ person: state.person, session: state.session, signOut: out }}>
+      {children}
+      <LeaseBanner />
+    </IdentityContext.Provider>
+  );
+}
+
+/** The whole window while nobody is signed in: a passkey, or the one-time code from `ahto ui`. */
+export function SignInPage({ failed, again, onIn, onOut }: { failed: string; again?: Person; onIn: (a: SessionAnswer) => void; onOut?: () => void }) {
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState<"" | "code" | "passkey">("");
+  const [error, setError] = useState(failed);
+  useEffect(() => setError(failed), [failed]);
+  const canPasskey = passkeysHere() && passkeyHost(location.hostname);
+
+  const run = async (kind: "code" | "passkey", f: () => Promise<SessionAnswer>) => {
+    setBusy(kind);
+    setError("");
+    try {
+      onIn(await f());
+    } catch (e) {
+      setError(signInError(e));
+      setBusy("");
+    }
+  };
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (code.length === 8) void run("code", () => signInWithCode(code));
+  };
+
+  return (
+    <main className="bg-background text-foreground grid min-h-dvh place-items-center px-4 py-10">
+      <div className="w-full max-w-[22rem]">
+        <div className="mb-6 flex flex-col items-center gap-3 text-center">
+          <AhtoMark className="size-9" />
+          <h1 className="text-[19px] font-semibold tracking-[-0.01em]">{again ? "Sign in again" : "Sign in to ahto"}</h1>
+          <p className="text-muted-foreground text-[13px] leading-relaxed">
+            {again
+              ? `This network asks for a fresh sign-in every so often. Sign in again as ${personName(again)} to go on.`
+              : "This gateway is in a private network. Sign in with a passkey, or with a one-time code."}
+          </p>
+        </div>
+        <div className="bg-card space-y-4 rounded-xl border p-5 shadow-xs">
+          {canPasskey ? (
+            <>
+              <button type="button" className={cn(primaryButton, "h-9 w-full")} disabled={!!busy} onClick={() => void run("passkey", signInWithPasskey)}>
+                <KeyRound aria-hidden />
+                {busy === "passkey" ? "Waiting for the passkey…" : "Sign in with a passkey"}
+              </button>
+              <div className="text-muted-foreground flex items-center gap-3 text-[11.5px]">
+                <span className="h-px flex-1 bg-current opacity-20" />
+                or a one-time code
+                <span className="h-px flex-1 bg-current opacity-20" />
+              </div>
+            </>
+          ) : null}
+          <form onSubmit={submit} className="space-y-2">
+            <label htmlFor="signin-code" className={EYEBROW}>
+              One-time code
+            </label>
+            <div className="flex gap-2">
+              <input
+                id="signin-code"
+                value={code}
+                onChange={(e) => setCode(codeInput(e.target.value))}
+                autoComplete="one-time-code"
+                autoCapitalize="characters"
+                spellCheck={false}
+                inputMode="text"
+                placeholder="ABCD2345"
+                aria-describedby="signin-code-help"
+                className={cn(FIELD, "h-9 font-mono text-[14px] tracking-[0.2em]")}
+              />
+              <button type="submit" className={cn(canPasskey ? outlineButton : primaryButton, "h-9")} disabled={code.length !== 8 || !!busy}>
+                {busy === "code" ? "Signing in…" : "Sign in"}
+              </button>
+            </div>
+            <p id="signin-code-help" className="text-muted-foreground text-[12px] leading-relaxed">
+              Run <code className="bg-muted rounded px-1 py-0.5 font-mono text-[11.5px]">ahto ui</code> on the gateway&apos;s machine. It prints a code
+              that works once, for a few minutes, and opens this page signed in.
+            </p>
+          </form>
+          {!canPasskey && passkeysHere() ? (
+            <p className="text-muted-foreground text-[12px] leading-relaxed">Passkeys need a host name. Open this page on localhost or the gateway&apos;s domain to use one.</p>
+          ) : null}
+          {error ? (
+            <p role="alert" className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-[12.5px] text-red-700 dark:text-red-300">
+              {error}
+            </p>
+          ) : null}
+        </div>
+        {onOut ? (
+          <button type="button" className="text-muted-foreground hover:text-foreground mx-auto mt-4 block text-[12.5px] underline-offset-2 hover:underline" onClick={onOut}>
+            Sign out instead
+          </button>
+        ) : null}
+      </div>
+    </main>
+  );
+}
+
+/** The person in the top bar, and their menu: who, which role, their sessions and passkeys, sign out. */
+export function SessionChip() {
+  const me = useIdentity();
+  const [open, setOpen] = useState(false);
+  const box = useDismiss(open, useCallback(() => setOpen(false), []));
+  if (!me) return null;
+  const name = personName(me.person);
+  return (
+    <div ref={box} className="relative">
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={`Signed in as ${name}`}
+        title={`Signed in as ${name}`}
+        onClick={() => setOpen(!open)}
+        className={cn(
+          "focus-visible:ring-ring/50 grid size-8 place-items-center rounded-lg outline-none transition-colors focus-visible:ring-[3px]",
+          open ? "bg-muted" : "hover:bg-muted",
+        )}
+      >
+        <Avatar name={name} size={22} />
+      </button>
+      {open ? <SessionMenu me={me} close={() => setOpen(false)} /> : null}
+    </div>
+  );
+}
+
+function SessionMenu({ me, close }: { me: Identity; close: () => void }) {
+  const name = personName(me.person);
+  const role = roleOf(me.person);
+  const [sessions, setSessions] = useState<Session[] | null>(null);
+  const [keys, setKeys] = useState<Credential[] | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState("");
+  const load = useCallback(
+    (signal?: AbortSignal) => {
+      listSessions(signal).then(
+        (r) => setSessions(r.sessions ?? []),
+        (e) => signal?.aborted || setError(signInError(e)),
+      );
+      listCredentials(me.person.id, signal).then(
+        (r) => setKeys(r.credentials ?? []),
+        (e) => signal?.aborted || setError(signInError(e)),
+      );
+    },
+    [me.person.id],
+  );
+  useEffect(() => {
+    const ac = new AbortController();
+    load(ac.signal);
+    return () => ac.abort();
+  }, [load]);
+
+  const act = async (what: string, f: () => Promise<unknown>) => {
+    setBusy(what);
+    setError("");
+    try {
+      await f();
+      load();
+    } catch (e) {
+      setError(signInError(e));
+    } finally {
+      setBusy("");
+    }
+  };
+  const canPasskey = passkeysHere() && passkeyHost(location.hostname);
+  const since = me.session.created_at ? Date.parse(me.session.created_at) : NaN;
+
+  return (
+    <div role="dialog" aria-label="Your account" className="bg-background z-50 max-h-[75vh] overflow-y-auto max-sm:fixed max-sm:inset-x-4 max-sm:top-14 sm:absolute sm:top-full sm:right-0 sm:mt-2 sm:w-[22rem] rounded-xl border shadow-lg">
+      <div className="flex items-center gap-3 border-b px-4 py-3">
+        <Avatar name={name} size={32} />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[13.5px] font-medium" title={name}>
+            {name}
+          </p>
+          <p className="text-muted-foreground truncate text-[11.5px]">{Number.isFinite(since) ? `Signed in ${agoText(since)}` : "Signed in"}</p>
+        </div>
+        {role ? <Pill tone={role === "Member" ? "muted" : "info"}>{role}</Pill> : null}
+      </div>
+
+      <section className="border-b py-2">
+        <p className={cn(EYEBROW, "px-4 pt-1 pb-1.5")}>Sessions</p>
+        {sessions === null ? (
+          <p className="text-muted-foreground px-4 py-1.5 text-[12.5px]">Loading…</p>
+        ) : (
+          <ul>
+            {sessions.map((s) => {
+              const used = s.last_used_at ? Date.parse(s.last_used_at) : NaN;
+              return (
+                <li key={s.id} className="flex items-center gap-2 px-4 py-1.5 text-[12.5px]">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate" title={s.client}>
+                      {clientText(s.client)}
+                    </span>
+                    <span className="text-muted-foreground block text-[11.5px]">{Number.isFinite(used) ? `Used ${agoText(used)}` : " "}</span>
+                  </span>
+                  {s.current ? (
+                    <Pill tone="live">This browser</Pill>
+                  ) : (
+                    <button
+                      type="button"
+                      className="text-muted-foreground hover:bg-muted hover:text-foreground grid size-7 place-items-center rounded-md disabled:opacity-50"
+                      title="Sign this session out"
+                      aria-label={`Sign out ${clientText(s.client)}`}
+                      disabled={!!busy}
+                      onClick={() => void act(`revoke:${s.id}`, () => revokeSession(s.id))}
+                    >
+                      <X className="size-3.5" aria-hidden />
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      <section className="border-b py-2">
+        <p className={cn(EYEBROW, "px-4 pt-1 pb-1.5")}>Passkeys and keys</p>
+        {keys === null ? (
+          <p className="text-muted-foreground px-4 py-1.5 text-[12.5px]">Loading…</p>
+        ) : keys.length === 0 ? (
+          <p className="text-muted-foreground px-4 py-1.5 text-[12.5px]">None yet. Add a passkey to sign in without a code.</p>
+        ) : (
+          <ul>
+            {keys.map((k) => {
+              const kind = k.kind === "KIND_PASSKEY" ? "Passkey" : "Device key";
+              const label = k.label.trim();
+              return (
+                <li key={k.id} className="flex items-center gap-2 px-4 py-1.5 text-[12.5px]">
+                  <KeyRound className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
+                  <span className="min-w-0 flex-1 truncate" title={label || k.fingerprint}>
+                    {label || kind}
+                  </span>
+                  {label && label !== kind ? <span className="text-muted-foreground shrink-0 text-[11.5px]">{kind}</span> : null}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <div className="px-4 pt-1.5 pb-1">
+          <button
+            type="button"
+            className={cn(outlineButton, "w-full")}
+            disabled={!canPasskey || !!busy}
+            title={canPasskey ? undefined : "Passkeys need a host name: open this page on localhost or the gateway's domain."}
+            onClick={() => void act("passkey", () => addPasskey(me.person, clientText(navigator.userAgent)))}
+          >
+            <Plus aria-hidden />
+            {busy === "passkey" ? "Waiting for the passkey…" : "Add a passkey"}
+          </button>
+        </div>
+      </section>
+
+      {error ? (
+        <p role="alert" className="mx-4 mt-3 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-[12px] text-red-700 dark:text-red-300">
+          {error}
+        </p>
+      ) : null}
+      <div className="p-2">
+        <button
+          type="button"
+          className="hover:bg-muted flex h-8 w-full items-center gap-2 rounded-md px-2 text-[13px]"
+          onClick={() => {
+            close();
+            void me.signOut();
+          }}
+        >
+          <LogOut className="text-muted-foreground size-3.5" aria-hidden />
+          Sign out
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** A line at the foot of the window while this node cannot reach the network's authority. Nobody is signed
+ *  out meanwhile; it says what still works. Checked every 30 s. */
+function LeaseBanner() {
+  const [line, setLine] = useState<ReturnType<typeof leaseText>>(null);
+  useEffect(() => {
+    const ac = new AbortController();
+    const tick = () =>
+      getAuthority(ac.signal).then(
+        (a) => setLine(leaseText(a)),
+        () => undefined,
+      );
+    void tick();
+    const id = setInterval(() => void tick(), 30_000);
+    return () => {
+      ac.abort();
+      clearInterval(id);
+    };
+  }, []);
+  if (!line) return null;
+  return (
+    <div
+      role="status"
+      className={cn(
+        "fixed bottom-3 left-1/2 z-50 w-[min(36rem,calc(100vw-2rem))] -translate-x-1/2 rounded-lg border px-3.5 py-2 text-[12.5px] shadow-md backdrop-blur-md",
+        line.tone === "bad" ? "border-red-500/30 bg-red-500/10 text-red-800 dark:text-red-200" : "border-amber-500/30 bg-amber-500/10 text-amber-900 dark:text-amber-100",
+      )}
+    >
+      {line.text}
+    </div>
+  );
+}

@@ -13,6 +13,7 @@ import { AhtoLogo } from "./brand.tsx";
 import { parseCode } from "./code-route.ts";
 import { SIMPLE_MODE, setDevMode, useDevMode } from "./devmode.ts";
 import { GatewayStatus, NotifyBell, useNotifications } from "./notifications.tsx";
+import { SessionChip } from "./views/signin.tsx";
 import { ActionsSlot, ShellEnd } from "./pages.tsx";
 import { PageBoundary, Switch } from "./parts.tsx";
 import { go } from "./nav.ts";
@@ -228,6 +229,7 @@ export function App({ docs: docsPage }: { docs?: ReactNode } = {}) {
       <LakeLive />
       {status}
       <NotifyBell />
+      <SessionChip />
       {docs}
       {help}
       {SIMPLE_MODE ? <DevSwitch on /> : null}
@@ -314,6 +316,7 @@ export function App({ docs: docsPage }: { docs?: ReactNode } = {}) {
               <LakeLive />
               {status}
               <NotifyBell />
+              <SessionChip />
               {docs}
               {help}
               <DevPill />
