@@ -67,6 +67,9 @@ ahto locally, or an agent working beside it, had to read source files to learn t
   from the page, on the same origin.
 - SEO: keep `/docs` in the app for people using the app, and add static HTML docs on ahto.dev/docs later, built
   from the same Markdown. Agents use llms.txt and `/api/agent`.
+- SEO, changed 2026-11-30 (RFC 0025): the static HTML is written on the demo itself, not on ahto.dev. Each docs
+  page is built as its own HTML file with its head and text, next to the app, which takes over when it starts.
+  demo.ahto.dev has a sitemap, robots.txt and a real 404, and the links between docs pages work again.
 - ahto.dev links to the docs from the nav, the command cards, the call to action and the footer
   (PR #6 in the site's repository, merged). Deploy it only once the demo serves `/docs`.
 
@@ -95,7 +98,7 @@ Checked on 2026-11-26 against the public demo API:
 
 ## Out of scope
 
-- Static HTML docs on ahto.dev/docs (a follow-up, for SEO).
+- Static HTML docs on ahto.dev/docs: not needed, the demo serves them (RFC 0025).
 - Signing in or sending keys from the explorer: it calls the gateway as the page does.
 - Docs for versions other than the one being served.
 

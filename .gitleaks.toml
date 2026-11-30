@@ -14,3 +14,10 @@ paths = ['''^\.env$''']
 [[allowlists]]
 description = "the gitignored .cache of builds and ahto check verdicts"
 paths = ['''^\.cache/''']
+
+# The sample Sec-WebSocket-Key of RFC 6455 section 1.3 ("the sample nonce" in base64), used
+# by the egress tests' upgrade requests. It is a published example, not a secret.
+[[allowlists]]
+description = "the RFC 6455 sample Sec-WebSocket-Key"
+regexTarget = "line"
+regexes = ['''dGhlIHNhbXBsZSBub25jZQ==''']
