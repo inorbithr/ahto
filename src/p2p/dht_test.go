@@ -185,3 +185,69 @@ func TestDHTOff(t *testing.T) {
 		t.Error("dht is not on by default")
 	}
 }
+
+// More members fail than one run may try: every member is still tried within
+// ceil(n/maxMemberDials) runs, a failing member waits longer after each failure up to the
+// cap, and a member that stops being a candidate leaves the record.
+func TestPickMembers(t *testing.T) {
+	const n = 40
+	cands := make([]Member, n)
+	for i := range cands {
+		cands[i] = Member{ID: randomID(t)}
+	}
+	tried := map[peer.ID]dialTry{}
+	seen := map[peer.ID]int{}
+	now := time.Unix(1_700_000_000, 0)
+	runs := (n + maxMemberDials - 1) / maxMemberDials
+	for range runs {
+		picked := pickMembers(cands, tried, now, maxMemberDials)
+		if len(picked) != maxMemberDials {
+			t.Fatalf("a run picked %d members, want %d", len(picked), maxMemberDials)
+		}
+		for _, m := range picked {
+			seen[m.ID]++
+			tried[m.ID] = tried[m.ID].failed(now)
+		}
+		now = now.Add(EnforceEvery)
+	}
+	if len(seen) != n {
+		t.Fatalf("%d of %d members tried in %d runs; the first ones starve the rest", len(seen), n, runs)
+	}
+
+	// The wait doubles from memberRetryMin and stops at memberRetryMax.
+	var d dialTry
+	for i, want := range []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 10 * time.Minute, 10 * time.Minute} {
+		if d = d.failed(now); d.wait != want || d.fails != i+1 {
+			t.Fatalf("failure %d: wait %v fails %d, want %v %d", i+1, d.wait, d.fails, want, i+1)
+		}
+	}
+
+	// A member inside its wait is not picked; once the wait has passed it is.
+	one := []Member{cands[0]}
+	tried = map[peer.ID]dialTry{cands[0].ID: d}
+	if got := pickMembers(one, tried, now.Add(d.wait-time.Second), maxMemberDials); len(got) != 0 {
+		t.Fatalf("picked a member inside its wait: %v", got)
+	}
+	if got := pickMembers(one, tried, now.Add(d.wait), maxMemberDials); len(got) != 1 {
+		t.Fatalf("a member past its wait was not picked")
+	}
+
+	// A member no longer a candidate (reached, revoked, expired) leaves the record.
+	tried[cands[1].ID] = d
+	pickMembers(one, tried, now, maxMemberDials)
+	if _, ok := tried[cands[1].ID]; ok || len(tried) != 1 {
+		t.Fatalf("tried kept %d entries, want only the candidate's", len(tried))
+	}
+}
+
+// The success line says how a member was reached: from an address the peerstore held, or
+// through the DHT. Which side opens a connection is a race (the other member's dial loop,
+// or kad-dht's own lookups), so the choice is tested here and not from a node's log.
+func TestReachedMsg(t *testing.T) {
+	if got := reachedMsg(true); got != "p2p: member reached" {
+		t.Errorf("known address: %q", got)
+	}
+	if got := reachedMsg(false); got != "p2p: member found through the DHT" {
+		t.Errorf("no known address: %q", got)
+	}
+}
