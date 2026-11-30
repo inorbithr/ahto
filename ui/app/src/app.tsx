@@ -7,7 +7,7 @@
 // repository is the workbench (views/workbench.tsx) and every other page sits in the same window at the
 // lake level (views/lake.tsx): the top bar, the icon rail of these pages, the Repositories panel, the status bar.
 import { cn } from "@inorbithr/ui/frame/cn";
-import { Bug, Building2, Database, FolderGit2, History, House, Settings, Shapes, ShieldCheck, SquareFunction } from "lucide-react";
+import { Bug, Building2, Database, FolderGit2, History, House, Settings, Shapes, ShieldCheck, SquareFunction, SquareKanban } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { AhtoLogo } from "./brand.tsx";
 import { parseCode } from "./code-route.ts";
@@ -22,6 +22,7 @@ import { DebuggerPage } from "./views/debugger.tsx";
 import { FunctionsPage } from "./views/functions.tsx";
 import { HomePage } from "./views/home.tsx";
 import { SettingsPage } from "./views/settings.tsx";
+import { TasksPage } from "./views/tasks.tsx";
 
 /** `#/settings?pane=about` is { page: "settings", rest: "", params }. `#/code/a/blob/b/c.go#L3` is { page: "code",
  *  rest: "a/blob/b/c.go#L3" }: the page is the first segment, and an anchor (after a second `#`) stays on
@@ -73,6 +74,7 @@ export const PAGES: Record<string, PageDef> = {
   code: { title: "Repositories", hint: "Every repository in the lake: add one, sync it, open it", icon: <FolderGit2 />, fit: "full", render: ({ rest, params }) => <WorkbenchPage rest={rest} query={params.toString()} /> },
   functions: { title: "Functions", hint: "Small WebAssembly programs that read the lake and give back rows", icon: <SquareFunction />, fit: "self", render: ({ rest }) => <FunctionsPage rest={rest} /> },
   debugger: { title: "Debugger", hint: "Traces, logs and crashes from running services, at the code that ran", icon: <Bug />, fit: "self", render: ({ rest }) => <DebuggerPage rest={rest} /> },
+  tasks: { title: "Tasks", hint: "This machine's task tree as a board: drag a card and its guards run", icon: <SquareKanban />, fit: "full", render: ({ rest }) => <TasksPage rest={rest} /> },
   history: { title: "History", icon: <History />, fit: "self", render: () => <LensAtLake lens="history" title="History" /> },
   query: { title: "Query", icon: <Database />, fit: "self", render: () => <LensAtLake lens="query" title="Query" /> },
   city: { title: "City", icon: <Building2 />, fit: "self", render: () => <LensAtLake lens="city" title="City" /> },
@@ -83,7 +85,7 @@ export const PAGES: Record<string, PageDef> = {
 
 /** Developer mode's icon rail, as on the design (Home and Repositories, a line, the lenses; ⌥1… goes to
  *  them); FOOT sits at the rail's bottom. */
-const NAV = ["home", "code", "functions", "debugger", "history", "query", "city", "security", "canvas"];
+const NAV = ["home", "code", "functions", "debugger", "tasks", "history", "query", "city", "security", "canvas"];
 const LENS_IDS = new Set(["history", "query", "city", "security", "canvas"]);
 const FOOT = ["settings"];
 
@@ -300,7 +302,7 @@ export function App({ docs: docsPage }: { docs?: ReactNode } = {}) {
   return (
     <ShellEnd.Provider value={end}>
       <LakeShell
-        rail={NAV.map(railItem)}
+        rail={NAV.filter((id) => !(id === "tasks" && notes.gateway.data?.info?.public)).map(railItem)}
         foot={FOOT.map(railItem)}
         mainClass={fit === "full" ? "overflow-hidden" : "overflow-auto"}
       >

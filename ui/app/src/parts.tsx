@@ -292,10 +292,11 @@ const dot = {
   warn: "bg-warning",
   bad: "bg-destructive",
   idle: "bg-muted-foreground/35",
+  info: "bg-[var(--tone-blue)]",
 } as const;
 export type Tone = keyof typeof dot;
 
-/** One state as a dot: running (pulses), ok, warn, bad, idle. */
+/** One state as a dot: running (pulses), ok, warn, bad, idle, info. */
 export function Dot({ tone, className, title }: { tone: Tone; className?: string; title?: string }) {
   return <span aria-hidden={!title} title={title} className={cn("inline-block size-2 shrink-0 rounded-full", dot[tone], className)} />;
 }
