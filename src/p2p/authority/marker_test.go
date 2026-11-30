@@ -1,0 +1,299 @@
+package authority
+
+import (
+	"bytes"
+	"encoding/binary"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hashicorp/raft"
+
+	"github.com/inorbithr/ahto/src/p2p"
+)
+
+// logTo makes the default logger, which a group's marker logs to, write into a buffer for
+// the test.
+func logTo(t *testing.T) *bytes.Buffer {
+	var b bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&b, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	return &b
+}
+
+func wantLogged(t *testing.T, b *bytes.Buffer, parts ...string) {
+	t.Helper()
+	for _, p := range parts {
+		if !strings.Contains(b.String(), p) {
+			t.Fatalf("log %q, want %q", b.String(), p)
+		}
+	}
+	b.Reset()
+}
+
+// A stored snapshot leaves a marker for the log it holds, which only this node, under its
+// own secret and the verifier version it runs, reads back. Anything else is ignored with a
+// logged reason and the restart checks every signature; an entry appended after the
+// marker, and a snapshot installed later, are always checked.
+func TestMarker(t *testing.T) {
+	logs := logTo(t)
+	fr, id := frames(t, p2p.Draft{Kind: p2p.KindPerson, F: [][]byte{[]byte("bo"), []byte("person")}})
+	last := fr[len(fr)-1]
+	fr = fr[:len(fr)-1]
+	dir := t.TempDir()
+	want := p2p.NewLogV2("acme", nil, methods)
+	g := openGroup(t, dir, want)
+	wantLogged(t, logs, "verified marker ignored", "none stored")
+	for _, f := range fr {
+		if err := g.Apply(f, time.Second).Error(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := g.Snapshot().Error(); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	root := openRoot(t, dir)
+	if fi, err := root.Stat(secretFile); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("the secret: %v, %v, want mode 0600", fi, err)
+	}
+	mark := func() *marker { return newMarker(root, "acme", "a", slog.New(slog.NewTextHandler(logs, nil))) }
+	tr, err := mark().read()
+	if err != nil || tr.N != want.Len() || tr.Head != want.Head() {
+		t.Fatalf("marker %+v, %v, want %d entries at the log's head", tr, err, want.Len())
+	}
+	good, err := root.ReadFile(markerFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(name string, b []byte) {
+		t.Helper()
+		if err := root.WriteFile(name, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Each reason is logged by trust, and the marker is then not used.
+	other := mark()
+	other.version--
+	other.write(*tr)
+	if mark().trust() != nil {
+		t.Fatal("a marker of an older verifier version holds")
+	}
+	wantLogged(t, logs, fmt.Sprintf("verifier version %d, this node runs %d", p2p.VerifyVersion-1, p2p.VerifyVersion))
+	// The version is under the MAC: an old marker relabelled as this version fails it.
+	relabelled, err := root.ReadFile(markerFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary.BigEndian.PutUint32(relabelled, p2p.VerifyVersion)
+	put(markerFile, relabelled)
+	if mark().trust() != nil {
+		t.Fatal("an old version's marker relabelled as this version holds")
+	}
+	wantLogged(t, logs, "MAC fails")
+	put(markerFile, good)
+	for _, m := range []*marker{newMarker(root, "acme", "b", slog.Default()), newMarker(root, "beta", "a", slog.Default())} {
+		if _, err := m.read(); err == nil || !strings.Contains(err.Error(), "MAC fails") {
+			t.Fatalf("a marker read under another node id or network: %v", err)
+		}
+	}
+	for i := range markerSize {
+		bad := bytes.Clone(good)
+		bad[i] ^= 1
+		put(markerFile, bad)
+		if mark().trust() != nil {
+			t.Fatalf("a marker with byte %d changed holds", i)
+		}
+	}
+	wantLogged(t, logs, "MAC fails")
+	put(markerFile, good[:10])
+	if mark().trust() != nil {
+		t.Fatal("a short marker holds")
+	}
+	wantLogged(t, logs, "10 bytes, want 76")
+
+	// A marker copied from another node fails under that node's secret.
+	away := t.TempDir()
+	aroot := openRoot(t, away)
+	newMarker(aroot, "acme", "a", slog.Default())
+	if err := aroot.WriteFile(markerFile, good, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newMarker(aroot, "acme", "a", slog.Default()).read(); err == nil {
+		t.Fatal("a marker copied from another node holds")
+	}
+	put(markerFile, good)
+
+	// A restart on the marker skips the checks of the entries it covers.
+	got := p2p.NewLogV2("acme", nil, methods)
+	g = openGroup(t, dir, got)
+	if err := g.Barrier(time.Second).Error(); err != nil {
+		t.Fatal(err)
+	}
+	sameLog(t, got, want)
+	if got.Trusted() != int(want.Len()) {
+		t.Fatalf("a restart on the marker checked %d of %d entries again", int(want.Len())-got.Trusted(), want.Len())
+	}
+	wantLogged(t, logs, "verified marker used", "skipped="+strconv.FormatUint(want.Len(), 10))
+	if !got.Authorize(id, "read") {
+		t.Fatal("after a restart on the marker the granted node is denied")
+	}
+
+	// An entry after the marker is checked: a forged one is refused, the real one applies.
+	// raft fills Response only once Error has returned.
+	apply := func(b []byte) any {
+		t.Helper()
+		f := g.Apply(b, time.Second)
+		if err := f.Error(); err != nil {
+			t.Fatal(err)
+		}
+		return f.Response()
+	}
+	forged := bytes.Clone(last)
+	forged[len(forged)-1] ^= 1
+	if resp := apply(forged); resp == nil {
+		t.Fatal("a forged entry appended after the marker was accepted")
+	}
+	if resp := apply(last); resp != nil {
+		t.Fatalf("the real entry after the marker: %v", resp)
+	}
+	// A snapshot installed after the start, as from the leader, takes no trust.
+	if err := got.Restore(want.Encode()); err != nil || got.Trusted() != 0 {
+		t.Fatalf("a later install: err %v, %d entries taken on trust, want none", err, got.Trusted())
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// A marker of an older verifier version: the start checks everything, and the next
+	// snapshot writes a marker of this version.
+	other.write(*tr)
+	got = p2p.NewLogV2("acme", nil, methods)
+	g = openGroup(t, dir, got)
+	if got.Trusted() != 0 {
+		t.Fatalf("a start on an old version's marker took %d entries on trust", got.Trusted())
+	}
+	wantLogged(t, logs, "verified marker ignored", fmt.Sprintf("verifier version %d", p2p.VerifyVersion-1))
+	apply(forged) // refused, but raft's index moves, so there is something new to snapshot
+	if err := g.Snapshot().Error(); err != nil {
+		t.Fatal(err)
+	}
+	held := got.Encode()
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if tr, err := mark().read(); err != nil || tr.N != got.Len() {
+		t.Fatalf("after a full check: marker %+v, %v, want one for %d entries", tr, err, got.Len())
+	}
+
+	// Each snapshot's last entry is inside the marked part; its signature's last byte is the
+	// file's. The full check that follows finds it in each, so raft has none to fall back to.
+	for _, id := range snapshots(t, dir) {
+		snap := filepath.Join(dir, "snapshots", id)
+		b, err := os.ReadFile(snap)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b[len(b)-1] ^= 1
+		if err := os.WriteFile(snap, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	conf := raft.DefaultConfig()
+	conf.LocalID, conf.LogOutput = "a", io.Discard
+	_, trans := raft.NewInmemTransport("a")
+	if g, err := Open(dir, conf, trans, nil, p2p.NewLogV2("acme", nil, methods)); err == nil {
+		_ = g.Close()
+		t.Fatal("a snapshot changed inside the marked part opened")
+	}
+
+	// A group with this node's secret and marker but no snapshot: the trust is dropped once
+	// the start is done, and the same log installed later, as from the leader, is checked in
+	// full.
+	fresh := t.TempDir()
+	froot := openRoot(t, fresh)
+	for _, name := range []string{secretFile, markerFile} {
+		b, err := root.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := froot.WriteFile(name, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	logs.Reset()
+	got = p2p.NewLogV2("acme", nil, methods)
+	g = openGroup(t, fresh, got)
+	wantLogged(t, logs, "verified marker ignored", "does not hold the marked log")
+	if err := got.Restore(held); err != nil || got.Trusted() != 0 {
+		t.Fatalf("an install after a start without a snapshot: err %v, %d entries taken on trust, want none", err, got.Trusted())
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A secret that is not one is replaced, which voids every marker under the old one; a
+// group dir that cannot keep a secret gives no marker, logged, and a full check.
+func TestMarkerSecret(t *testing.T) {
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	dir := t.TempDir()
+	root := openRoot(t, dir)
+	m := newMarker(root, "acme", "a", log)
+	m.write(p2p.Trust{N: 3})
+	if err := root.WriteFile(secretFile, []byte("short"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newMarker(root, "acme", "a", log).read(); err == nil {
+		t.Fatal("a marker holds under a replaced secret")
+	}
+	if key, err := root.ReadFile(secretFile); err != nil || len(key) != secretSize {
+		t.Fatalf("the secret was not replaced: %d bytes, %v", len(key), err)
+	}
+
+	// A directory where the key belongs: no key can be written there, also as root, which
+	// a read-only folder does not stop (CI runs as root).
+	ro := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(ro, secretFile, "taken"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if newMarker(openRoot(t, ro), "acme", "a", log) != nil {
+		t.Fatal("a marker without a kept secret")
+	}
+	wantLogged(t, &logs, "verified marker off")
+	var none *marker
+	none.write(p2p.Trust{N: 1})
+	none.started(&p2p.Trust{N: 1}, 1)
+	if none.trust() != nil {
+		t.Fatal("a nil marker trusts")
+	}
+}
+
+func snapshots(t *testing.T, dir string) []string {
+	t.Helper()
+	snaps, err := OpenSnapshots(openRoot(t, filepath.Join(dir, "snapshots")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := snaps.List()
+	if err != nil || len(list) == 0 {
+		t.Fatalf("%d snapshots, %v", len(list), err)
+	}
+	ids := make([]string, len(list))
+	for i, m := range list {
+		ids[i] = m.ID
+	}
+	return ids
+}

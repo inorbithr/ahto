@@ -101,8 +101,8 @@ func (c *Client) Exec(ctx context.Context, req sandbox.ExecRequest, emit func(sa
 	for seq := uint64(1); ; seq++ {
 		ev, err := next(r, seq)
 		if err != nil {
-			// The connection's deadline is ctx's, and a read can pass it a moment before
-			// ctx's own timer fires: wait for ctx then, so the call ends with its cause.
+			// The connection's deadline is the context's, and either timer may fire first.
+			// A read that hit it waits for the context, so the error names the cause.
 			if _, ok := ctx.Deadline(); ok && errors.Is(err, os.ErrDeadlineExceeded) {
 				<-ctx.Done()
 			}
