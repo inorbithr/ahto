@@ -476,18 +476,18 @@ failover are chunk c2.
     and the extensions; `crc` is the CRC-32C (Castagnoli, `hash/crc32`) of every byte
     after it. The checksum lives in the record, not in the frame: `LogV2` entries are
     signed and hash-chained, and every other framed file is written whole through
-    `adapters.AtomicFile`, so only this append-only file can tear.
+    `atomicfile.File`, so only this append-only file can tear.
   - On open, the store reads up to the first bad record: cut short, zero-filled, or
     with a checksum that does not match. If no good record starts anywhere after it,
     that tail is a write that was never acknowledged, and the file is truncated there
     and synced. A good record after a bad one is damage, and the open fails, naming
     both offsets. A gap in the indexes is also an error.
   - `DeleteRange` handles a prefix (after a snapshot), a suffix (on a conflict) or the
-    whole log. It rewrites the file through `adapters.WriteAtomic`.
+    whole log. It rewrites the file through `atomicfile.WriteIn`.
   - `raft.stable` holds the term and vote. It is rewritten whole on every `Set`.
   - After a failed write, the store refuses all further writes.
 - `src/p2p/authority/snapshots.go` is the snapshot store:
-  - Each snapshot is one `CreateAtomic` file whose first frame is the JSON metadata.
+  - Each snapshot is one `atomicfile.Create` file whose first frame is the JSON metadata.
   - The newest two are kept.
   - `List` skips a snapshot that does not open, as Raft's `FileSnapshotStore` does, so
     Raft falls back to an older one.
@@ -673,7 +673,7 @@ On branch `raft-c3`, stacked on chunk c2 (992f7ab). Five commits built it:
   - It refuses another network, epoch 0, and a not_after already past or further than
     7 days + ε.
   - The first body for an epoch is locked in the file `epoch-<n>`, created exclusively
-    through `adapters.WriteOnce` before the signature leaves. The same body signs again.
+    through `atomicfile.WriteOnce` before the signature leaves. The same body signs again.
   - A different body for the same epoch is saved as `epoch-<n>.conflict-<hash prefix>`
     and refused with `ErrConflict`, also after a restart. The lock file and the conflict
     files together are the proof.
@@ -731,7 +731,7 @@ Eight commits after review:
   guardian key twice is refused.
 - "fix(authority): a guardian locks an epoch exclusively and keeps every conflict"
   (5b14efa). The lock is created through a hard link of the synced temporary file
-  (`adapters.WriteOnce`), which fails when the name exists, so two guardian processes on
+  (`atomicfile.WriteOnce`), which fails when the name exists, so two guardian processes on
   one directory cannot both lock an epoch. Each refused body is kept as
   `epoch-<n>.conflict-<hash prefix>`.
 - "fix(authority): a certificate that removes a voter cuts its authority streams"
@@ -987,7 +987,7 @@ Ten commits:
   `src/identity`. A session is the SHA-256 of a 32-byte secret, the person, the credential
   it signed in with, the client, and when it was made and last used. The store is a
   copy-on-write map behind an atomic pointer: a lookup takes no lock. It is written whole
-  with `adapters.WriteAtomic` on a sign-in or a revoke, and last use is written at most once
+  with `atomicfile.WriteIn` on a sign-in or a revoke, and last use is written at most once
   a day. Thirty idle days end a session (the personal profile), or the log's idle value.
 - "feat(identity): device-key sign-in with a stateless nonce" (722f712).
   `CreateSignInChallenge` returns 32 bytes: 8 random, the expiry, and 16 bytes of an HMAC
@@ -1389,7 +1389,7 @@ Four commits:
   - The identity `protocol.Local` literal was written in both `cli/settings.go` and the test
     gateway. It is now `Service.Local()`.
   - `LoadKey` wrote the node key with `O_EXCL` and then a plain write, so a second process
-    could read a half-written key. It now writes through `adapters.WriteOnce` (atomic,
+    could read a half-written key. It now writes through `atomicfile.WriteOnce` (atomic,
     fsynced, mode 0600).
   - Test: `TestKey` now starts 16 `LoadKey` calls at once on a missing key and checks
     `PublicCA(nil)` and a secp256k1 key. Before, it panicked on `PublicCA(nil)`, and in 5
@@ -2577,3 +2577,33 @@ regenerate `src/pb` and run the gates, so the owner can choose one PR or one per
   with the directory fsync.
 - Every gate passes on the merged tree: fmt:check, vet, lint, secrets, the full `-race` test
   run and proto:check.
+
+## Built: one atomic file writer (2026-11-30)
+
+The duplicate lists in c1, d1 and the review above, and the follow-up named in the
+2026-11-29 amendment, are closed here. The names `adapters.AtomicFile`,
+`adapters.WriteAtomic` and `adapters.WriteOnce` in earlier sections now read as
+`atomicfile.File`, `atomicfile.WriteIn` and `atomicfile.WriteOnce`.
+
+- One package, `src/internal/atomicfile`, holds every durable file write: by path
+  (`Write`, `WriteFunc`) or inside an `*os.Root` (`File`, `Create`, `WriteIn`, `WriteOnce`,
+  `SyncDir`). `src/adapters/atomic.go` is gone, and so is the path writer it duplicated.
+- The path API opens a root on the file's folder and runs the same code as the root API,
+  so every write now syncs the file, renames it and syncs the folder. Before, the path
+  writer skipped the folder sync, so a rename could be lost on a power cut.
+- The temporary name is `.<name>.<random>.tmp`, opened exclusive with mode 0600. Two
+  writers of one name never share it, and the recovery sweeps in `lake` and
+  `p2p/authority`, which remove names ending in `.tmp`, still match.
+- Folded callers: `settings`, `filelist`, `syncer/schedule`, `query/find` and
+  `function/runs` (already on the path writer; they gain the folder sync),
+  `advisory/fetch` (its body and its metadata, which used a fixed `.part` name),
+  `p2p/members` (its own fsyncing helper), and the lake, Parquet writer, identity store,
+  node key and authority store and snapshots, which used `adapters`.
+- Left, on purpose:
+  - `src/cas/cas.go` stages a blob under a temporary name and learns its final name only
+    after hashing it, so a write-to-a-known-name helper does not fit.
+  - `src/function/service.go` swaps a whole folder, not a file.
+  - Raft's `FileSnapshotStore` stays unused; snapshots go through `atomicfile.Create`.
+- Tests in `src/internal/atomicfile`: replace and refuse (`TestWrite`, `TestWriteOnce`),
+  the hidden name while writing and a second finish refused (`TestFile`), and two
+  concurrent writers of one name, one of which wins whole (`TestWriteInConcurrent`).

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/internal/atomicfile"
 )
 
 // orphanAge is how old an unreferenced file must be before recovery deletes it. A reader
@@ -117,7 +117,7 @@ func recoverCurrent(root *os.Root, lakeID string) (Manifest, error) {
 		if merr != nil {
 			continue
 		}
-		if werr := adapters.WriteAtomic(root, currentFile, []byte(manifestName(m.Seq)+"\n")); werr != nil {
+		if werr := atomicfile.WriteIn(root, currentFile, []byte(manifestName(m.Seq)+"\n")); werr != nil {
 			return Manifest{}, fmt.Errorf("lake: recovery: %w", werr)
 		}
 		return m, nil

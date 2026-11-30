@@ -11,7 +11,7 @@ import (
 	"os"
 	"sort"
 
-	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/internal/atomicfile"
 )
 
 // The seen index is a sorted file of the object ids the lake holds, one per object kind
@@ -252,7 +252,7 @@ func WriteSeen(root *os.Root, kind SeenKind, hashLen int, ids iter.Seq[[]byte], 
 	if hashLen != 20 && hashLen != 32 {
 		return fmt.Errorf("lake: hash length %d is not 20 or 32", hashLen)
 	}
-	f, err := adapters.CreateAtomic(root, out)
+	f, err := atomicfile.Create(root, out)
 	if err != nil {
 		return fmt.Errorf("lake: %w", err)
 	}

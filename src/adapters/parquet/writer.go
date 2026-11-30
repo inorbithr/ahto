@@ -6,7 +6,7 @@ import (
 
 	pq "github.com/parquet-go/parquet-go"
 
-	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/internal/atomicfile"
 )
 
 // Writer streams rows of type T into one file of a store. Rows go to disk a row group
@@ -18,7 +18,7 @@ import (
 //	err = w.Close()
 type Writer[T any] struct {
 	name string
-	f    *adapters.AtomicFile
+	f    *atomicfile.File
 	w    *pq.GenericWriter[T]
 	rows int64
 	done bool
@@ -51,7 +51,7 @@ func Create[T any](s *Store, name string, opts ...Option) (*Writer[T], error) {
 			return nil, err
 		}
 	}
-	f, err := adapters.CreateAtomic(s.root, name)
+	f, err := atomicfile.Create(s.root, name)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +81,7 @@ func (w *Writer[T]) Rows() int64 { return w.rows }
 // Name is the name the file gets at Close.
 func (w *Writer[T]) Name() string { return w.name }
 
-// Close writes the footer and commits the file through adapters.AtomicFile: synced,
+// Close writes the footer and commits the file through atomicfile.File: synced,
 // renamed to its name, the directory synced. On an error the temporary file is removed.
 func (w *Writer[T]) Close() error {
 	if w.done {

@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/internal/atomicfile"
 	"github.com/libp2p/go-libp2p/core/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
 )
@@ -62,7 +62,7 @@ func LoadKey(path string, create bool) (crypto.PrivKey, peer.ID, error) {
 	defer func() { _ = root.Close() }()
 	// Once, so of two processes starting at once one writes the key and the other reads it;
 	// atomic, so a crash leaves no half-written key behind.
-	if err := adapters.WriteOnce(root, filepath.Base(path), b); err != nil {
+	if err := atomicfile.WriteOnce(root, filepath.Base(path), b); err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			return LoadKey(path, false)
 		}

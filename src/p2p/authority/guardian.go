@@ -10,7 +10,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/inorbithr/ahto/src/adapters"
+	"github.com/inorbithr/ahto/src/internal/atomicfile"
 	"github.com/inorbithr/ahto/src/p2p"
 )
 
@@ -63,14 +63,14 @@ func (g *Guardian) Sign(b []byte, now time.Time) ([]byte, error) {
 	}
 
 	lock := fmt.Sprintf("epoch-%d", c.Epoch)
-	if err := adapters.WriteOnce(g.root, lock, body); errors.Is(err, fs.ErrExist) {
+	if err := atomicfile.WriteOnce(g.root, lock, body); errors.Is(err, fs.ErrExist) {
 		held, err := g.root.ReadFile(lock)
 		if err != nil {
 			return nil, err
 		}
 		if !bytes.Equal(held, body) {
 			sum := sha256.Sum256(body)
-			if err := adapters.WriteAtomic(g.root, fmt.Sprintf("%s.conflict-%x", lock, sum[:8]), body); err != nil {
+			if err := atomicfile.WriteIn(g.root, fmt.Sprintf("%s.conflict-%x", lock, sum[:8]), body); err != nil {
 				return nil, err
 			}
 			return nil, fmt.Errorf("%w: epoch %d", ErrConflict, c.Epoch)
