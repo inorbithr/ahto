@@ -216,6 +216,12 @@ export const getTree = (repo: string, commit: string, path: string): Promise<Get
 export const getFile = (repo: string, commit: string, path: string): Promise<GetFileResponse> =>
   immutable(GetFileResponseSchema, address("file", { repo, commit, path }));
 
+/** Lines `start` to `end` (from 1, inclusive) of a text file, as GetFile with content answers them: whole lines,
+ *  at most 2000 or 256 KiB per answer, `truncated` with `nextStartLine` where it stopped. Not kept here: the file
+ *  page keeps a few windows per file itself (file-windows.ts), where `kept` would keep every window ever read. */
+export const getFileLines = async (repo: string, commit: string, path: string, start: number, end: number): Promise<GetFileResponse> =>
+  parse(GetFileResponseSchema, await call<JsonValue>(address("file", { repo, commit, path, content: "true", start_line: start, end_line: end })));
+
 /** Every file under `path` at `commit` added up (files, bytes, lines, the folders that hold them) with the `top`
  *  files changed most (at most 50), in one answer of a few KB: what StreamFileStats' every row was read for on
  *  Home. Kept by its address, like the lake keeps it per commit. */
