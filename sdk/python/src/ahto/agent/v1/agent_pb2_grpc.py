@@ -30,6 +30,21 @@ class AgentServiceStub:
                 request_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.AskRequest.SerializeToString,
                 response_deserializer=ahto_dot_agent_dot_v1_dot_agent__pb2.AskResponse.FromString,
                 _registered_method=True)
+        self.ListRuns = channel.unary_unary(
+                '/ahto.agent.v1.AgentService/ListRuns',
+                request_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.ListRunsRequest.SerializeToString,
+                response_deserializer=ahto_dot_agent_dot_v1_dot_agent__pb2.ListRunsResponse.FromString,
+                _registered_method=True)
+        self.GetRun = channel.unary_unary(
+                '/ahto.agent.v1.AgentService/GetRun',
+                request_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.GetRunRequest.SerializeToString,
+                response_deserializer=ahto_dot_agent_dot_v1_dot_agent__pb2.GetRunResponse.FromString,
+                _registered_method=True)
+        self.ListRunEvents = channel.unary_unary(
+                '/ahto.agent.v1.AgentService/ListRunEvents',
+                request_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.ListRunEventsRequest.SerializeToString,
+                response_deserializer=ahto_dot_agent_dot_v1_dot_agent__pb2.ListRunEventsResponse.FromString,
+                _registered_method=True)
 
 
 class AgentServiceServicer:
@@ -66,6 +81,33 @@ class AgentServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ListRuns(self, request, context):
+        """Lists the runs of the run table, newest first: every run Run and Ask started on this
+        server, with its state. Filter by agent and state; paged with page_size (default 50,
+        at most 200) and page_token. Gives the same PERMISSION_DENIED as Run, and UNAVAILABLE
+        when the server keeps no run table (only ahto serve opens it).
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetRun(self, request, context):
+        """Returns one run of the run table by its id, as Run, Ask and ListRuns give it.
+        NOT_FOUND for an unknown id; otherwise the errors of ListRuns.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ListRunEvents(self, request, context):
+        """Lists the events of one run in order: its state changes, its tool calls and their
+        results, its usage and its end. Pass after_seq to read on from the last event you
+        have; limit defaults to 100, at most 1000. The errors of GetRun.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_AgentServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -83,6 +125,21 @@ def add_AgentServiceServicer_to_server(servicer, server):
                     servicer.Ask,
                     request_deserializer=ahto_dot_agent_dot_v1_dot_agent__pb2.AskRequest.FromString,
                     response_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.AskResponse.SerializeToString,
+            ),
+            'ListRuns': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListRuns,
+                    request_deserializer=ahto_dot_agent_dot_v1_dot_agent__pb2.ListRunsRequest.FromString,
+                    response_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.ListRunsResponse.SerializeToString,
+            ),
+            'GetRun': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetRun,
+                    request_deserializer=ahto_dot_agent_dot_v1_dot_agent__pb2.GetRunRequest.FromString,
+                    response_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.GetRunResponse.SerializeToString,
+            ),
+            'ListRunEvents': grpc.unary_unary_rpc_method_handler(
+                    servicer.ListRunEvents,
+                    request_deserializer=ahto_dot_agent_dot_v1_dot_agent__pb2.ListRunEventsRequest.FromString,
+                    response_serializer=ahto_dot_agent_dot_v1_dot_agent__pb2.ListRunEventsResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -167,6 +224,87 @@ class AgentService:
             '/ahto.agent.v1.AgentService/Ask',
             ahto_dot_agent_dot_v1_dot_agent__pb2.AskRequest.SerializeToString,
             ahto_dot_agent_dot_v1_dot_agent__pb2.AskResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListRuns(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.agent.v1.AgentService/ListRuns',
+            ahto_dot_agent_dot_v1_dot_agent__pb2.ListRunsRequest.SerializeToString,
+            ahto_dot_agent_dot_v1_dot_agent__pb2.ListRunsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetRun(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.agent.v1.AgentService/GetRun',
+            ahto_dot_agent_dot_v1_dot_agent__pb2.GetRunRequest.SerializeToString,
+            ahto_dot_agent_dot_v1_dot_agent__pb2.GetRunResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ListRunEvents(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/ahto.agent.v1.AgentService/ListRunEvents',
+            ahto_dot_agent_dot_v1_dot_agent__pb2.ListRunEventsRequest.SerializeToString,
+            ahto_dot_agent_dot_v1_dot_agent__pb2.ListRunEventsResponse.FromString,
             options,
             channel_credentials,
             insecure,

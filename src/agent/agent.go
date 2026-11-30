@@ -89,6 +89,9 @@ type Event struct {
 	Tool  *ToolCall
 	Usage *Usage
 	Time  time.Time
+	// ExitCode is set on the done event of an agent that runs a program: the
+	// program's exit status. It is nil when no program ran or it did not exit.
+	ExitCode *int
 }
 
 // ToolCall is a tool the agent called, and its answer once it came.
@@ -175,7 +178,8 @@ func (e *emitter) send(ev Event) bool {
 
 // finish sends the error, if any, and the one done event, then closes the channel. The
 // done event is sent even after a cancel when there is room, so a reader sees the end.
-func (e *emitter) finish(text string, err error) {
+// code is the program's exit status, or nil.
+func (e *emitter) finish(text string, err error, code *int) {
 	defer close(e.ch)
 	now := time.Now()
 	if err != nil {
@@ -188,9 +192,10 @@ func (e *emitter) finish(text string, err error) {
 			}
 		}
 	}
+	done := Event{Kind: EventDone, Text: text, Time: now, ExitCode: code}
 	select {
-	case e.ch <- Event{Kind: EventDone, Text: text, Time: now}:
+	case e.ch <- done:
 	default:
-		e.send(Event{Kind: EventDone, Text: text, Time: now})
+		e.send(done)
 	}
 }

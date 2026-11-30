@@ -23,6 +23,9 @@ const (
 // service is IdentityService's full name, as a method's parent names it.
 const service protoreflect.FullName = "ahto.identity.v1.IdentityService"
 
+// agentService is the agent service, which only an admin may call (adminOnly).
+const agentService protoreflect.FullName = "ahto.agent.v1.AgentService"
+
 var (
 	errLease  = status.Error(codes.Unavailable, "the network authority is not reachable; remote calls wait for its lease")
 	errDenied = status.Error(codes.PermissionDenied, "no grant of yours allows this call")
@@ -62,7 +65,7 @@ func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		cur, stale = s.sessions.get(c.Session, s.now(), idle, life)
 	}
 	if cur == nil {
-		if s.Public && !own && protocol.ReadOnly(rpc) {
+		if s.Public && !own && !adminOnly(m) && protocol.ReadOnly(rpc) {
 			return "", nil
 		}
 		return "", errNoSession
@@ -96,7 +99,7 @@ func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 	switch {
 	case roles&RoleAdmin != 0:
 		return g.Person, nil
-	case roles&RoleMember == 0, own && adminRead(m.Name()):
+	case roles&RoleMember == 0, own && adminRead(m.Name()), adminOnly(m):
 		return "", s.refused(m, g.Person, cur.cred, errDenied)
 	case own && !s.yours(g.Person, m.Name(), req):
 		return "", s.refused(m, g.Person, cur.cred, errDenied)
@@ -114,6 +117,13 @@ func adminRead(name protoreflect.Name) bool {
 		return true
 	}
 	return false
+}
+
+// adminOnly is the fixed list of services only an admin may call, reads included. The
+// agent service runs models with the server's keys and keeps every prompt, tool call and
+// answer in its run table, so a member may neither start a run nor read one.
+func adminOnly(m protoreflect.MethodDescriptor) bool {
+	return m.Parent().FullName() == agentService
 }
 
 // open is the fixed list of identity methods a caller without a session may call.

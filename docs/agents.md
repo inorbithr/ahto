@@ -41,10 +41,33 @@ servers, each a `command` (spoken to over stdio) or a `url`, with an `env` map.
 | `GET /v1/agents` | the agents, whether each is enabled, and whether it is ready |
 | `POST /v1/agents/{name}/ask` | one question, one answer |
 | `POST /v1/agents/{name}/runs` | a run that streams its steps as they happen |
+| `GET /v1/agents/runs` | the runs, newest first; filter by `agent` and `states`, page with `page_size` and `page_token` |
+| `GET /v1/agents/runs/{id}` | one run: its state, peer, times, exit code and error |
+| `GET /v1/agents/runs/{id}/events` | a run's events in order; page with `after_seq` and `limit` |
 
 `ready` means the agent can run now: its program is installed and signed in, or its API answers.
 An agent that talks to a chat API (`grok`, `mistral`, `ollama`) calls the MCP servers named under
 `agents.mcp.servers`; `claude` and `codex` use their own tools.
+
+The MCP tools are `agent_list_agents`, `agent_ask`, `agent_run`, `agent_list_runs`,
+`agent_get_run` and `agent_list_run_events`.
+
+## Runs
+
+`ahto serve` records every run and ask in its run table ([configuration](configuration.md#runs)).
+Each reply carries the run's `run_id`. A run moves `queued`, `assigned` (to this node),
+`running`, then `finished` or `failed` with the exit code of a CLI agent and the error. Its
+events are the state changes, the prompt, each tool call and tool result the agent reports,
+the tokens it used, and the answer.
+
+The node renews the lease of a run while it lives. A run whose lease lapses is marked `lost`.
+When such a run still ends (the machine slept past the lease, or the clock jumped), it stays
+`lost`, and a `late_finish` event records how it ended. At start, `ahto serve` marks `lost`
+every run left assigned or running, whatever node id it was assigned to: `ahto serve` is the
+only process that writes the table, so a restart or a crash ended them. A run the table could
+not assign ends `failed`. When the table cannot open (another process holds the file),
+runs and asks answer `UNAVAILABLE` with the reason. Other commands that build the gateway keep
+no run table: their runs are not recorded, and the three run calls answer `UNAVAILABLE`.
 
 ## Where it stops
 
@@ -53,8 +76,8 @@ An agent that talks to a chat API (`grok`, `mistral`, `ollama`) calls the MCP se
 - No `ahto agents` command exists.
 - The proxy that keeps the agent's credentials out of its hands (RFC 0022) is in use when
   `claude` or `codex` run with `auth: api_key`. Two building blocks have code and tests but
-  no command or API yet: a workspace an agent works in and hands back as a patch (RFC 0023),
-  and a table of runs (RFC 0024). Do not rely on them.
+  no command or API yet: a workspace an agent works in and hands back as a patch (RFC 0023).
+  Do not rely on it. The run table (RFC 0024) is not part of the SQL query service yet.
 
 The design is [RFC 0016](../atlas/rfc/0016-agents-one-base-package-for-claude-codex-grok-mistral-ollama.md).
 

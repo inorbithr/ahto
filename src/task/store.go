@@ -13,12 +13,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
-	"github.com/inorbithr/ahto/src/adapters"
 	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/internal/broadcast"
 )
@@ -59,32 +56,21 @@ func Open(ctx context.Context, s Settings, o Options) (*Store, error) {
 	if err := s.Validate(); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Dir(s.Path), 0o700); err != nil {
-		return nil, fmt.Errorf("task store: %w", err)
-	}
-	ds := duckdb.Settings{Path: s.Path}
-	ds.SetDefaults()
-	db, err := duckdb.Open(ctx, ds)
+	db, _, err := duckdb.OpenStore(ctx, duckdb.StoreFile{Name: "task", Migrations: "tasks", Key: "tasks.path", Path: s.Path})
 	if err != nil {
-		return nil, fmt.Errorf("task store %s: %w", s.Path, err)
+		return nil, err
 	}
 	st := &Store{db: db, sign: o.Sign, clock: clock{nowFunc: o.Now}}
-	if err := st.init(ctx, ds, o.PeerID); err != nil {
+	if err := st.init(ctx, o.PeerID); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("task store %s: %w", s.Path, err)
 	}
 	return st, nil
 }
 
-func (st *Store) init(ctx context.Context, ds duckdb.Settings, peer string) error {
-	m, err := adapters.NewMigrator("tasks", duckdb.Kind, st.db, &ds)
-	if err != nil {
-		return err
-	}
-	if _, err := m.Up(ctx); err != nil {
-		return err
-	}
+func (st *Store) init(ctx context.Context, peer string) error {
 	if peer == "" {
+		var err error
 		if peer, err = st.info(ctx, keyPeer); err != nil {
 			return err
 		}

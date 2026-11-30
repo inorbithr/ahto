@@ -6,6 +6,8 @@ import (
 	"errors"
 	"slices"
 	"time"
+
+	"github.com/inorbithr/ahto/src/internal/tick"
 )
 
 // Expire marks lost every assigned or running run whose lease ran out at or before
@@ -106,4 +108,74 @@ func (st *Store) ReconcilePeer(ctx context.Context, peer string, alive []string,
 		return Report{}, err
 	}
 	return Reconcile(claimed, alive, asOf), nil
+}
+
+// ExpireEvery runs Expire at the store's clock every interval until ctx ends, and
+// hands each run it marks lost to lost (nil drops them). It is the reconciler's ticker:
+// the node starts one per open store.
+func (st *Store) ExpireEvery(ctx context.Context, every time.Duration, lost func([]Run, error)) {
+	tick.Every(ctx, every, func(ctx context.Context) {
+		runs, err := st.Expire(ctx, st.now())
+		if lost != nil && (len(runs) > 0 || err != nil) && ctx.Err() == nil {
+			lost(runs, err)
+		}
+	})
+}
+
+// Prune deletes every finished, failed or lost run that ended before before, with its
+// events, in one transaction, and returns how many runs it deleted. A live or queued
+// run is never pruned, however old.
+func (st *Store) Prune(ctx context.Context, before time.Time) (int64, error) {
+	before = stamp(func() time.Time { return before })
+	const old = `state IN ('finished', 'failed', 'lost') AND ended_at < ?`
+	var n int64
+	err := st.write(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM run_events WHERE run_id IN (SELECT id FROM runs WHERE `+old+`)`, before); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `DELETE FROM runs WHERE `+old, before)
+		if err != nil {
+			return err
+		}
+		n, err = res.RowsAffected()
+		return err
+	})
+	return n, err
+}
+
+// PruneEvery runs Prune for the runs that ended more than keep ago, once now and then
+// every interval until ctx ends, and hands each result that deleted something or
+// failed to pruned (nil drops them). It shares the ticker of ExpireEvery.
+func (st *Store) PruneEvery(ctx context.Context, every, keep time.Duration, pruned func(int64, error)) {
+	prune := func(ctx context.Context) {
+		n, err := st.Prune(ctx, st.now().Add(-keep))
+		if pruned != nil && (n > 0 || err != nil) && ctx.Err() == nil {
+			pruned(n, err)
+		}
+	}
+	prune(ctx)
+	tick.Every(ctx, every, prune)
+}
+
+// LoseMissing marks lost, for reason, every assigned or running run of peer ("" for
+// every peer) that is not in alive and was assigned at or before asOf, and returns
+// them. A node calls it at start with no runs alive: a run held before a crash or a
+// restart is not running any more, whatever its lease says.
+func (st *Store) LoseMissing(ctx context.Context, peer string, alive []string, asOf time.Time, reason string) ([]Run, error) {
+	rep, err := st.ReconcilePeer(ctx, peer, alive, asOf)
+	if err != nil {
+		return nil, err
+	}
+	var lost []Run
+	for _, r := range rep.Missing {
+		r, err := st.Transition(ctx, r.ID, Change{From: r.State, To: Lost, Peer: peer, Error: reason})
+		if errors.Is(err, ErrRefused) {
+			continue // it moved since the read
+		}
+		if err != nil {
+			return lost, err
+		}
+		lost = append(lost, r)
+	}
+	return lost, nil
 }

@@ -30,9 +30,12 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	AgentService_ListAgents_FullMethodName = "/ahto.agent.v1.AgentService/ListAgents"
-	AgentService_Run_FullMethodName        = "/ahto.agent.v1.AgentService/Run"
-	AgentService_Ask_FullMethodName        = "/ahto.agent.v1.AgentService/Ask"
+	AgentService_ListAgents_FullMethodName    = "/ahto.agent.v1.AgentService/ListAgents"
+	AgentService_Run_FullMethodName           = "/ahto.agent.v1.AgentService/Run"
+	AgentService_Ask_FullMethodName           = "/ahto.agent.v1.AgentService/Ask"
+	AgentService_ListRuns_FullMethodName      = "/ahto.agent.v1.AgentService/ListRuns"
+	AgentService_GetRun_FullMethodName        = "/ahto.agent.v1.AgentService/GetRun"
+	AgentService_ListRunEvents_FullMethodName = "/ahto.agent.v1.AgentService/ListRunEvents"
 )
 
 // AgentServiceClient is the client API for AgentService service.
@@ -56,6 +59,18 @@ type AgentServiceClient interface {
 	// the run. Takes the same input and gives the same errors as Run; use it from a client
 	// that cannot read a stream, and Run for anything a person watches.
 	Ask(ctx context.Context, in *AskRequest, opts ...grpc.CallOption) (*AskResponse, error)
+	// Lists the runs of the run table, newest first: every run Run and Ask started on this
+	// server, with its state. Filter by agent and state; paged with page_size (default 50,
+	// at most 200) and page_token. Gives the same PERMISSION_DENIED as Run, and UNAVAILABLE
+	// when the server keeps no run table (only ahto serve opens it).
+	ListRuns(ctx context.Context, in *ListRunsRequest, opts ...grpc.CallOption) (*ListRunsResponse, error)
+	// Returns one run of the run table by its id, as Run, Ask and ListRuns give it.
+	// NOT_FOUND for an unknown id; otherwise the errors of ListRuns.
+	GetRun(ctx context.Context, in *GetRunRequest, opts ...grpc.CallOption) (*GetRunResponse, error)
+	// Lists the events of one run in order: its state changes, its tool calls and their
+	// results, its usage and its end. Pass after_seq to read on from the last event you
+	// have; limit defaults to 100, at most 1000. The errors of GetRun.
+	ListRunEvents(ctx context.Context, in *ListRunEventsRequest, opts ...grpc.CallOption) (*ListRunEventsResponse, error)
 }
 
 type agentServiceClient struct {
@@ -105,6 +120,36 @@ func (c *agentServiceClient) Ask(ctx context.Context, in *AskRequest, opts ...gr
 	return out, nil
 }
 
+func (c *agentServiceClient) ListRuns(ctx context.Context, in *ListRunsRequest, opts ...grpc.CallOption) (*ListRunsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListRunsResponse)
+	err := c.cc.Invoke(ctx, AgentService_ListRuns_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentServiceClient) GetRun(ctx context.Context, in *GetRunRequest, opts ...grpc.CallOption) (*GetRunResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetRunResponse)
+	err := c.cc.Invoke(ctx, AgentService_GetRun_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentServiceClient) ListRunEvents(ctx context.Context, in *ListRunEventsRequest, opts ...grpc.CallOption) (*ListRunEventsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListRunEventsResponse)
+	err := c.cc.Invoke(ctx, AgentService_ListRunEvents_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AgentServiceServer is the server API for AgentService service.
 // All implementations must embed UnimplementedAgentServiceServer
 // for forward compatibility.
@@ -126,6 +171,18 @@ type AgentServiceServer interface {
 	// the run. Takes the same input and gives the same errors as Run; use it from a client
 	// that cannot read a stream, and Run for anything a person watches.
 	Ask(context.Context, *AskRequest) (*AskResponse, error)
+	// Lists the runs of the run table, newest first: every run Run and Ask started on this
+	// server, with its state. Filter by agent and state; paged with page_size (default 50,
+	// at most 200) and page_token. Gives the same PERMISSION_DENIED as Run, and UNAVAILABLE
+	// when the server keeps no run table (only ahto serve opens it).
+	ListRuns(context.Context, *ListRunsRequest) (*ListRunsResponse, error)
+	// Returns one run of the run table by its id, as Run, Ask and ListRuns give it.
+	// NOT_FOUND for an unknown id; otherwise the errors of ListRuns.
+	GetRun(context.Context, *GetRunRequest) (*GetRunResponse, error)
+	// Lists the events of one run in order: its state changes, its tool calls and their
+	// results, its usage and its end. Pass after_seq to read on from the last event you
+	// have; limit defaults to 100, at most 1000. The errors of GetRun.
+	ListRunEvents(context.Context, *ListRunEventsRequest) (*ListRunEventsResponse, error)
 	mustEmbedUnimplementedAgentServiceServer()
 }
 
@@ -144,6 +201,15 @@ func (UnimplementedAgentServiceServer) Run(*RunRequest, grpc.ServerStreamingServ
 }
 func (UnimplementedAgentServiceServer) Ask(context.Context, *AskRequest) (*AskResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Ask not implemented")
+}
+func (UnimplementedAgentServiceServer) ListRuns(context.Context, *ListRunsRequest) (*ListRunsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListRuns not implemented")
+}
+func (UnimplementedAgentServiceServer) GetRun(context.Context, *GetRunRequest) (*GetRunResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetRun not implemented")
+}
+func (UnimplementedAgentServiceServer) ListRunEvents(context.Context, *ListRunEventsRequest) (*ListRunEventsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListRunEvents not implemented")
 }
 func (UnimplementedAgentServiceServer) mustEmbedUnimplementedAgentServiceServer() {}
 func (UnimplementedAgentServiceServer) testEmbeddedByValue()                      {}
@@ -213,6 +279,60 @@ func _AgentService_Ask_Handler(srv interface{}, ctx context.Context, dec func(in
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AgentService_ListRuns_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListRunsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentServiceServer).ListRuns(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentService_ListRuns_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentServiceServer).ListRuns(ctx, req.(*ListRunsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentService_GetRun_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetRunRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentServiceServer).GetRun(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentService_GetRun_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentServiceServer).GetRun(ctx, req.(*GetRunRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentService_ListRunEvents_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListRunEventsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentServiceServer).ListRunEvents(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentService_ListRunEvents_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentServiceServer).ListRunEvents(ctx, req.(*ListRunEventsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AgentService_ServiceDesc is the grpc.ServiceDesc for AgentService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -227,6 +347,18 @@ var AgentService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Ask",
 			Handler:    _AgentService_Ask_Handler,
+		},
+		{
+			MethodName: "ListRuns",
+			Handler:    _AgentService_ListRuns_Handler,
+		},
+		{
+			MethodName: "GetRun",
+			Handler:    _AgentService_GetRun_Handler,
+		},
+		{
+			MethodName: "ListRunEvents",
+			Handler:    _AgentService_ListRunEvents_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

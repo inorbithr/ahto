@@ -22,6 +22,7 @@ import (
 	"github.com/inorbithr/ahto/src/logger"
 	"github.com/inorbithr/ahto/src/p2p"
 	"github.com/inorbithr/ahto/src/protocol"
+	"github.com/inorbithr/ahto/src/runs"
 	"github.com/inorbithr/ahto/src/settings"
 	"github.com/inorbithr/ahto/src/source"
 	"github.com/inorbithr/ahto/src/task"
@@ -64,6 +65,10 @@ type Settings struct {
 	// Debug is the debugger's store of telemetry and crashes; see package debug and
 	// atlas/rfc/0021. Only `ahto serve` opens its file.
 	Debug debug.Settings `yaml:"debug"`
+
+	// Runs is the node's run table: every agent run the gateway starts is a row with
+	// its events; see package runs and atlas/rfc/0024. Only `ahto serve` opens its file.
+	Runs runs.Settings `yaml:"runs"`
 }
 
 // PublicMode reports public mode, for what runs before the gateway is built (startPerf).
@@ -78,11 +83,14 @@ func (s *Settings) SetDefaults(env config.Environment) {
 	s.Agents.SetDefaults()
 	s.Tasks.SetDefaults()
 	s.Debug.SetDefaults()
+	s.Runs.SetDefaults()
 }
 
 // Validate reports every problem of the settings.
 func (s Settings) Validate() error {
-	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Tasks.Validate(), s.Debug.Validate())
+	// The query engine may read every file under lake.dir (query.Engine.LockDown), so
+	// the run table, which holds prompts and tool output, must live elsewhere.
+	return errors.Join(s.Config.Validate(), s.Protocol.Validate(), s.Adapters.Validate(), s.Lake.Validate(), s.P2P.Validate(), s.Agents.Validate(), s.Tasks.Validate(), s.Debug.Validate(), s.Runs.Validate(), s.Runs.Outside("lake.dir", s.Lake.Dir))
 }
 
 // gateway builds the gateway from the settings in the context, with the source service
@@ -118,10 +126,12 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member) (g *protocol.Gat
 		closeBack()
 		return nil, nil, nil, err
 	}
-	ts, closeTasks := taskService(ctx, cmd, cfg)
+	ts, peer, closeTasks := taskService(ctx, cmd, cfg)
 	ts.SetPublic(cfg.Public)
+	closeRuns := runTable(ctx, cmd, cfg, ags, peer)
 	dbg, closeDebug, err := debugService(ctx, cmd, cfg, src)
 	if err != nil {
+		closeRuns()
 		closeTasks()
 		closeBack()
 		return nil, nil, nil, err
@@ -133,7 +143,7 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member) (g *protocol.Gat
 		cfg.Protocol.Rpcs.Deny = append(slices.Clip(cfg.Protocol.Rpcs.Deny), "debug.*")
 	}
 	closeSources := closeBack
-	closeBack = func() { closeDebug(); closeSources(); closeTasks() }
+	closeBack = func() { closeDebug(); closeSources(); closeRuns(); closeTasks() }
 	local := make([]protocol.Local, 0, 8)
 	for _, l := range []func() (protocol.Local, error){src.Local, src.Security().Local, src.Deps().Local, fns.Local, set.Local, ags.Local, ts.Local, dbg.Local} {
 		one, err := l()
@@ -175,16 +185,77 @@ func gateway(ctx context.Context, cmd *ucli.Command, m *member) (g *protocol.Gat
 // serve` opens the store, read-write; any other one, or a serve whose store does not
 // open (another process holds the file), serves it closed, each call answering
 // UNAVAILABLE with the reason. `ahto task` opens it itself (task.go).
-func taskService(ctx context.Context, cmd *ucli.Command, cfg Settings) (*task.Server, func()) {
-	if cmd.Name != "serve" {
-		return task.NewServer(nil, nil), func() {}
+//
+// peer is the node's id: the one the task store writes its ops as, else its p2p peer
+// id, else "local". The run table assigns the node's runs to it.
+func taskService(ctx context.Context, cmd *ucli.Command, cfg Settings) (srv *task.Server, peer string, closeFn func()) {
+	o := taskOptions(cfg)
+	peer = o.PeerID
+	if peer == "" {
+		peer = "local"
 	}
-	st, err := task.Open(ctx, cfg.Tasks, taskOptions(cfg))
+	if cmd.Name != "serve" {
+		return task.NewServer(nil, nil), peer, func() {}
+	}
+	st, err := task.Open(ctx, cfg.Tasks, o)
 	if err != nil {
 		log.Warn().Err(err).Msg("the task store is not open; the task service answers UNAVAILABLE")
-		return task.NewServer(nil, err), func() {}
+		return task.NewServer(nil, err), peer, func() {}
 	}
-	return task.NewServer(st, nil), func() { _ = st.Close() }
+	return task.NewServer(st, nil), st.PeerID(), func() { _ = st.Close() }
+}
+
+// runTable gives the agent service its run table (package runs, atlas/rfc/0024). Only
+// `ahto serve` opens it; any other command records no runs, and the run rpcs answer
+// UNAVAILABLE. At start every run still assigned or running is marked lost, whatever
+// its peer: serve holds the file lock, so it is the table's only writer, and this
+// process holds no run yet, so they died with the last one. (The peer id can change
+// between starts: it falls back to "local" while the task store is held.) A ticker then marks
+// lost every run whose lease ran out, every runs.expire_every, and another deletes the
+// runs that ended more than runs.keep ago, at start and every hour. A table that does not open
+// (another process holds the file) leaves Run and Ask answering UNAVAILABLE with the
+// reason, rather than run agents nothing records.
+func runTable(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.Server, peer string) func() {
+	if cmd.Name != "serve" {
+		return func() {}
+	}
+	st, err := runs.Open(ctx, cfg.Runs, runs.Options{})
+	if err != nil {
+		log.Warn().Err(err).Msg("the run table is not open; agent runs answer UNAVAILABLE")
+		ags.SetRuns(agent.Runs{Down: err})
+		return func() {}
+	}
+	lost, err := st.LoseMissing(ctx, "", nil, time.Now(), "ahto restarted: the run was not running any more")
+	logLost(lost, err)
+	ictx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	wg.Go(func() { st.ExpireEvery(ictx, cfg.Runs.ExpireEvery, logLost) })
+	wg.Go(func() {
+		st.PruneEvery(ictx, runs.PruneEvery, cfg.Runs.Keep, func(n int64, err error) {
+			if err != nil {
+				log.Warn().Err(err).Msg("the run table did not prune its old runs")
+				return
+			}
+			log.Info().Int64("runs", n).Dur("keep", cfg.Runs.Keep).Msg("pruned old runs")
+		})
+	})
+	ags.SetRuns(agent.Runs{
+		Store: st, Peer: peer, Lease: cfg.Runs.Lease,
+		Log: func(id string, err error) {
+			log.Warn().Err(err).Str("run", id).Msg("the run table missed a write")
+		},
+	})
+	return func() { cancel(); wg.Wait(); _ = st.Close() }
+}
+
+// logLost logs the runs the run table marked lost.
+func logLost(lost []runs.Run, err error) {
+	for _, r := range lost {
+		log.Warn().Str("run", r.ID).Str("agent", r.Agent).Str("reason", r.Error).Msg("run lost")
+	}
+	if err != nil {
+		log.Warn().Err(err).Msg("the run table could not mark lost runs")
+	}
 }
 
 // debugService is the debugger (package debug). Like the task service only `ahto serve`

@@ -482,8 +482,5 @@ func (s *Service) AuthorityStatus() *identityv1.GetAuthorityStatusResponse {
 
 // stamp is t to the second; nil for the zero time.
 func stamp(t time.Time) *timestamppb.Timestamp {
-	if t.IsZero() {
-		return nil
-	}
-	return timestamppb.New(t.Truncate(time.Second))
+	return protocol.Stamp(t.Truncate(time.Second))
 }

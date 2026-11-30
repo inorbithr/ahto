@@ -8,10 +8,31 @@
   },
   {
     "tag": "agent",
+    "name": "GetRun",
+    "method": "GET",
+    "path": "/v1/agents/runs/{id}",
+    "description": "Returns one run of the run table by its id, as Run, Ask and ListRuns give it.\nNOT_FOUND for an unknown id; otherwise the errors of ListRuns."
+  },
+  {
+    "tag": "agent",
     "name": "ListAgents",
     "method": "GET",
     "path": "/v1/agents",
     "description": "Lists every agent the server knows, enabled or not, with whether it can run now."
+  },
+  {
+    "tag": "agent",
+    "name": "ListRunEvents",
+    "method": "GET",
+    "path": "/v1/agents/runs/{id}/events",
+    "description": "Lists the events of one run in order: its state changes, its tool calls and their\nresults, its usage and its end. Pass after_seq to read on from the last event you\nhave; limit defaults to 100, at most 1000. The errors of GetRun."
+  },
+  {
+    "tag": "agent",
+    "name": "ListRuns",
+    "method": "GET",
+    "path": "/v1/agents/runs",
+    "description": "Lists the runs of the run table, newest first: every run Run and Ask started on this\nserver, with its state. Filter by agent and state; paged with page_size (default 50,\nat most 200) and page_token. Gives the same PERMISSION_DENIED as Run, and UNAVAILABLE\nwhen the server keeps no run table (only ahto serve opens it)."
   },
   {
     "tag": "agent",

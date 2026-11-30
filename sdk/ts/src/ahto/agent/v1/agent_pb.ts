@@ -24,7 +24,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file ahto/agent/v1/agent.proto.
  */
 export const file_ahto_agent_v1_agent: GenFile = /*@__PURE__*/
-  fileDesc("ChlhaHRvL2FnZW50L3YxL2FnZW50LnByb3RvEg1haHRvLmFnZW50LnYxIpIBCgVBZ2VudBIMCgRuYW1lGAEgASgJEgwKBGtpbmQYAiABKAkSDAoEYXV0aBgDIAEoCRINCgVtb2RlbBgEIAEoCRIPCgdzYW5kYm94GAUgASgJEg8KB2VuYWJsZWQYBiABKAgSDQoFcmVhZHkYByABKAgSDgoGcmVhc29uGAggASgJEg8KB3ZlcnNpb24YCSABKAkiEwoRTGlzdEFnZW50c1JlcXVlc3QiUQoSTGlzdEFnZW50c1Jlc3BvbnNlEiQKBmFnZW50cxgBIAMoCzIULmFodG8uYWdlbnQudjEuQWdlbnQSFQoNZGVmYXVsdF9hZ2VudBgCIAEoCSJpCgpSdW5SZXF1ZXN0EgwKBG5hbWUYASABKAkSDgoGcHJvbXB0GAIgASgJEg0KBW1vZGVsGAMgASgJEg4KBnN5c3RlbRgEIAEoCRILCgNkaXIYBSABKAkSEQoJbWF4X3R1cm5zGAYgASgFIjIKC1J1blJlc3BvbnNlEiMKBWV2ZW50GAEgASgLMhQuYWh0by5hZ2VudC52MS5FdmVudCJpCgpBc2tSZXF1ZXN0EgwKBG5hbWUYASABKAkSDgoGcHJvbXB0GAIgASgJEg0KBW1vZGVsGAMgASgJEg4KBnN5c3RlbRgEIAEoCRILCgNkaXIYBSABKAkSEQoJbWF4X3R1cm5zGAYgASgFImYKC0Fza1Jlc3BvbnNlEgwKBHRleHQYASABKAkSIwoFdXNhZ2UYAiABKAsyFC5haHRvLmFnZW50LnYxLlVzYWdlEiQKBmV2ZW50cxgDIAMoCzIULmFodG8uYWdlbnQudjEuRXZlbnQimQEKBUV2ZW50EgwKBGtpbmQYASABKAkSDAoEdGV4dBgCIAEoCRIlCgR0b29sGAMgASgLMhcuYWh0by5hZ2VudC52MS5Ub29sQ2FsbBIjCgV1c2FnZRgEIAEoCzIULmFodG8uYWdlbnQudjEuVXNhZ2USKAoEdGltZRgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiWgoIVG9vbENhbGwSCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRISCgppbnB1dF9qc29uGAMgASgJEg4KBm91dHB1dBgEIAEoCRIQCghpc19lcnJvchgFIAEoCCJsCgVVc2FnZRIUCgxpbnB1dF90b2tlbnMYASABKAMSFQoNb3V0cHV0X3Rva2VucxgCIAEoAxIVCg1jYWNoZWRfdG9rZW5zGAMgASgDEhAKCGNvc3RfdXNkGAQgASgBEg0KBXR1cm5zGAUgASgFMrsCCgxBZ2VudFNlcnZpY2USaAoKTGlzdEFnZW50cxIgLmFodG8uYWdlbnQudjEuTGlzdEFnZW50c1JlcXVlc3QaIS5haHRvLmFnZW50LnYxLkxpc3RBZ2VudHNSZXNwb25zZSIVkAIBgtPkkwIMEgovdjEvYWdlbnRzEmEKA1J1bhIZLmFodG8uYWdlbnQudjEuUnVuUmVxdWVzdBoaLmFodG8uYWdlbnQudjEuUnVuUmVzcG9uc2UiIYLT5JMCGzoBKiIWL3YxL2FnZW50cy97bmFtZX0vcnVuczABEl4KA0FzaxIZLmFodG8uYWdlbnQudjEuQXNrUmVxdWVzdBoaLmFodG8uYWdlbnQudjEuQXNrUmVzcG9uc2UiIILT5JMCGjoBKiIVL3YxL2FnZW50cy97bmFtZX0vYXNrQjhaNmdpdGh1Yi5jb20vaW5vcmJpdGhyL2FodG8vc2RrL2dvL2FodG8vYWdlbnQvdjE7YWdlbnR2MWIGcHJvdG8z", [file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("ChlhaHRvL2FnZW50L3YxL2FnZW50LnByb3RvEg1haHRvLmFnZW50LnYxIpIBCgVBZ2VudBIMCgRuYW1lGAEgASgJEgwKBGtpbmQYAiABKAkSDAoEYXV0aBgDIAEoCRINCgVtb2RlbBgEIAEoCRIPCgdzYW5kYm94GAUgASgJEg8KB2VuYWJsZWQYBiABKAgSDQoFcmVhZHkYByABKAgSDgoGcmVhc29uGAggASgJEg8KB3ZlcnNpb24YCSABKAkiEwoRTGlzdEFnZW50c1JlcXVlc3QiUQoSTGlzdEFnZW50c1Jlc3BvbnNlEiQKBmFnZW50cxgBIAMoCzIULmFodG8uYWdlbnQudjEuQWdlbnQSFQoNZGVmYXVsdF9hZ2VudBgCIAEoCSJpCgpSdW5SZXF1ZXN0EgwKBG5hbWUYASABKAkSDgoGcHJvbXB0GAIgASgJEg0KBW1vZGVsGAMgASgJEg4KBnN5c3RlbRgEIAEoCRILCgNkaXIYBSABKAkSEQoJbWF4X3R1cm5zGAYgASgFIkIKC1J1blJlc3BvbnNlEiMKBWV2ZW50GAEgASgLMhQuYWh0by5hZ2VudC52MS5FdmVudBIOCgZydW5faWQYAiABKAkiaQoKQXNrUmVxdWVzdBIMCgRuYW1lGAEgASgJEg4KBnByb21wdBgCIAEoCRINCgVtb2RlbBgDIAEoCRIOCgZzeXN0ZW0YBCABKAkSCwoDZGlyGAUgASgJEhEKCW1heF90dXJucxgGIAEoBSJ2CgtBc2tSZXNwb25zZRIMCgR0ZXh0GAEgASgJEiMKBXVzYWdlGAIgASgLMhQuYWh0by5hZ2VudC52MS5Vc2FnZRIkCgZldmVudHMYAyADKAsyFC5haHRvLmFnZW50LnYxLkV2ZW50Eg4KBnJ1bl9pZBgEIAEoCSK/AQoFRXZlbnQSDAoEa2luZBgBIAEoCRIMCgR0ZXh0GAIgASgJEiUKBHRvb2wYAyABKAsyFy5haHRvLmFnZW50LnYxLlRvb2xDYWxsEiMKBXVzYWdlGAQgASgLMhQuYWh0by5hZ2VudC52MS5Vc2FnZRIoCgR0aW1lGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIWCglleGl0X2NvZGUYBiABKAVIAIgBAUIMCgpfZXhpdF9jb2RlIloKCFRvb2xDYWxsEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSEgoKaW5wdXRfanNvbhgDIAEoCRIOCgZvdXRwdXQYBCABKAkSEAoIaXNfZXJyb3IYBSABKAgibAoFVXNhZ2USFAoMaW5wdXRfdG9rZW5zGAEgASgDEhUKDW91dHB1dF90b2tlbnMYAiABKAMSFQoNY2FjaGVkX3Rva2VucxgDIAEoAxIQCghjb3N0X3VzZBgEIAEoARINCgV0dXJucxgFIAEoBSLEAwoDUnVuEgoKAmlkGAEgASgJEg0KBWFnZW50GAIgASgJEgwKBHBlZXIYAyABKAkSDQoFc3RhdGUYBCABKAkSLgoKY3JlYXRlZF9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLQoJcXVldWVkX2F0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIvCgthc3NpZ25lZF9hdBgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLgoKc3RhcnRlZF9hdBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLAoIZW5kZWRfYXQYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi8KC2xlYXNlX3VudGlsGAogASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIWCglleGl0X2NvZGUYCyABKAVIAIgBARINCgVlcnJvchgMIAEoCRILCgNzZXEYDSABKAMSDwoHdGFza19pZBgOIAEoCRITCgtiYXNlX2NvbW1pdBgPIAEoCUIMCgpfZXhpdF9jb2RlIpUBCghSdW5FdmVudBIOCgZydW5faWQYASABKAkSCwoDc2VxGAIgASgDEigKBHRpbWUYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEgwKBGtpbmQYBCABKAkSDAoEZnJvbRgFIAEoCRIKCgJ0bxgGIAEoCRIMCgRwZWVyGAcgASgJEgwKBHRleHQYCCABKAkiVwoPTGlzdFJ1bnNSZXF1ZXN0Eg0KBWFnZW50GAEgASgJEg4KBnN0YXRlcxgCIAMoCRIRCglwYWdlX3NpemUYAyABKAUSEgoKcGFnZV90b2tlbhgEIAEoCSJNChBMaXN0UnVuc1Jlc3BvbnNlEiAKBHJ1bnMYASADKAsyEi5haHRvLmFnZW50LnYxLlJ1bhIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkiGwoNR2V0UnVuUmVxdWVzdBIKCgJpZBgBIAEoCSIxCg5HZXRSdW5SZXNwb25zZRIfCgNydW4YASABKAsyEi5haHRvLmFnZW50LnYxLlJ1biJEChRMaXN0UnVuRXZlbnRzUmVxdWVzdBIKCgJpZBgBIAEoCRIRCglhZnRlcl9zZXEYAiABKAMSDQoFbGltaXQYAyABKAUiQAoVTGlzdFJ1bkV2ZW50c1Jlc3BvbnNlEicKBmV2ZW50cxgBIAMoCzIXLmFodG8uYWdlbnQudjEuUnVuRXZlbnQykQUKDEFnZW50U2VydmljZRJoCgpMaXN0QWdlbnRzEiAuYWh0by5hZ2VudC52MS5MaXN0QWdlbnRzUmVxdWVzdBohLmFodG8uYWdlbnQudjEuTGlzdEFnZW50c1Jlc3BvbnNlIhWQAgGC0+STAgwSCi92MS9hZ2VudHMSYQoDUnVuEhkuYWh0by5hZ2VudC52MS5SdW5SZXF1ZXN0GhouYWh0by5hZ2VudC52MS5SdW5SZXNwb25zZSIhgtPkkwIbOgEqIhYvdjEvYWdlbnRzL3tuYW1lfS9ydW5zMAESXgoDQXNrEhkuYWh0by5hZ2VudC52MS5Bc2tSZXF1ZXN0GhouYWh0by5hZ2VudC52MS5Bc2tSZXNwb25zZSIggtPkkwIaOgEqIhUvdjEvYWdlbnRzL3tuYW1lfS9hc2sSZwoITGlzdFJ1bnMSHi5haHRvLmFnZW50LnYxLkxpc3RSdW5zUmVxdWVzdBofLmFodG8uYWdlbnQudjEuTGlzdFJ1bnNSZXNwb25zZSIakAIBgtPkkwIREg8vdjEvYWdlbnRzL3J1bnMSZgoGR2V0UnVuEhwuYWh0by5hZ2VudC52MS5HZXRSdW5SZXF1ZXN0Gh0uYWh0by5hZ2VudC52MS5HZXRSdW5SZXNwb25zZSIfkAIBgtPkkwIWEhQvdjEvYWdlbnRzL3J1bnMve2lkfRKCAQoNTGlzdFJ1bkV2ZW50cxIjLmFodG8uYWdlbnQudjEuTGlzdFJ1bkV2ZW50c1JlcXVlc3QaJC5haHRvLmFnZW50LnYxLkxpc3RSdW5FdmVudHNSZXNwb25zZSImkAIBgtPkkwIdEhsvdjEvYWdlbnRzL3J1bnMve2lkfS9ldmVudHNCOFo2Z2l0aHViLmNvbS9pbm9yYml0aHIvYWh0by9zZGsvZ28vYWh0by9hZ2VudC92MTthZ2VudHYxYgZwcm90bzM", [file_google_api_annotations, file_google_protobuf_timestamp]);
 
 /**
  * Agent is one agent and whether it can run.
@@ -215,6 +215,13 @@ export type RunResponse = Message<"ahto.agent.v1.RunResponse"> & {
    * @generated from field: ahto.agent.v1.Event event = 1;
    */
   event?: Event | undefined;
+
+  /**
+   * The run's id in the run table, on every message; GetRun and ListRunEvents take it.
+   *
+   * @generated from field: string run_id = 2;
+   */
+  runId: string;
 };
 
 /**
@@ -307,6 +314,13 @@ export type AskResponse = Message<"ahto.agent.v1.AskResponse"> & {
    * @generated from field: repeated ahto.agent.v1.Event events = 3;
    */
   events: Event[];
+
+  /**
+   * The run's id in the run table; GetRun and ListRunEvents take it.
+   *
+   * @generated from field: string run_id = 4;
+   */
+  runId: string;
 };
 
 /**
@@ -356,6 +370,14 @@ export type Event = Message<"ahto.agent.v1.Event"> & {
    * @generated from field: google.protobuf.Timestamp time = 5;
    */
   time?: Timestamp | undefined;
+
+  /**
+   * The exit status of the agent's program, on the done event of a CLI agent whose
+   * program exited. Unset for a chat agent or a program a signal ended.
+   *
+   * @generated from field: optional int32 exit_code = 6;
+   */
+  exitCode?: number | undefined;
 };
 
 /**
@@ -464,6 +486,366 @@ export const UsageSchema: GenMessage<Usage> = /*@__PURE__*/
   messageDesc(file_ahto_agent_v1_agent, 9);
 
 /**
+ * Run is one row of the run table: one agent run, from queued to its end.
+ *
+ * @generated from message ahto.agent.v1.Run
+ */
+export type Run = Message<"ahto.agent.v1.Run"> & {
+  /**
+   * The run's id, a ULID: runs sort by it in the order they were made.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * The agent that ran it: claude, codex, grok, mistral or ollama.
+   *
+   * @generated from field: string agent = 2;
+   */
+  agent: string;
+
+  /**
+   * The peer that holds or held it: this server's peer id.
+   *
+   * @generated from field: string peer = 3;
+   */
+  peer: string;
+
+  /**
+   * queued, assigned, running, finished, failed or lost. Lost means the server stopped
+   * or restarted while it ran, or its lease ran out.
+   *
+   * @generated from field: string state = 4;
+   */
+  state: string;
+
+  /**
+   * When it was made.
+   *
+   * @generated from field: google.protobuf.Timestamp created_at = 5;
+   */
+  createdAt?: Timestamp | undefined;
+
+  /**
+   * The last time it entered queued.
+   *
+   * @generated from field: google.protobuf.Timestamp queued_at = 6;
+   */
+  queuedAt?: Timestamp | undefined;
+
+  /**
+   * When a peer took it; unset until then.
+   *
+   * @generated from field: google.protobuf.Timestamp assigned_at = 7;
+   */
+  assignedAt?: Timestamp | undefined;
+
+  /**
+   * When it started running; unset until then.
+   *
+   * @generated from field: google.protobuf.Timestamp started_at = 8;
+   */
+  startedAt?: Timestamp | undefined;
+
+  /**
+   * When it finished, failed or was lost; unset until then.
+   *
+   * @generated from field: google.protobuf.Timestamp ended_at = 9;
+   */
+  endedAt?: Timestamp | undefined;
+
+  /**
+   * Until when the peer holds it; unset unless assigned or running.
+   *
+   * @generated from field: google.protobuf.Timestamp lease_until = 10;
+   */
+  leaseUntil?: Timestamp | undefined;
+
+  /**
+   * The exit code it ended with: the program's exit status, 0 for a chat agent that
+   * ended well, -1 when there was none. Unset until it ends, and for a lost run.
+   *
+   * @generated from field: optional int32 exit_code = 11;
+   */
+  exitCode?: number | undefined;
+
+  /**
+   * Why it failed or was lost.
+   *
+   * @generated from field: string error = 12;
+   */
+  error: string;
+
+  /**
+   * The seq of its newest event.
+   *
+   * @generated from field: int64 seq = 13;
+   */
+  seq: bigint;
+
+  /**
+   * The task it serves; empty for a run started by Run or Ask.
+   *
+   * @generated from field: string task_id = 14;
+   */
+  taskId: string;
+
+  /**
+   * The commit it started from; empty when it did not start from one.
+   *
+   * @generated from field: string base_commit = 15;
+   */
+  baseCommit: string;
+};
+
+/**
+ * Describes the message ahto.agent.v1.Run.
+ * Use `create(RunSchema)` to create a new message.
+ */
+export const RunSchema: GenMessage<Run> = /*@__PURE__*/
+  messageDesc(file_ahto_agent_v1_agent, 10);
+
+/**
+ * RunEvent is one entry of a run's log.
+ *
+ * @generated from message ahto.agent.v1.RunEvent
+ */
+export type RunEvent = Message<"ahto.agent.v1.RunEvent"> & {
+  /**
+   * The run's id.
+   *
+   * @generated from field: string run_id = 1;
+   */
+  runId: string;
+
+  /**
+   * 1 for the run's first event, then one more for each.
+   *
+   * @generated from field: int64 seq = 2;
+   */
+  seq: bigint;
+
+  /**
+   * When it happened, on the server.
+   *
+   * @generated from field: google.protobuf.Timestamp time = 3;
+   */
+  time?: Timestamp | undefined;
+
+  /**
+   * state for a change of state; prompt, tool_call, tool_result, usage or answer for
+   * what the agent did; late_finish for how a run ended after it was marked lost.
+   *
+   * @generated from field: string kind = 4;
+   */
+  kind: string;
+
+  /**
+   * The states of a state event: from is empty for the first.
+   *
+   * @generated from field: string from = 5;
+   */
+  from: string;
+
+  /**
+   * The state the run moved to, in a state event.
+   *
+   * @generated from field: string to = 6;
+   */
+  to: string;
+
+  /**
+   * The peer that held the run.
+   *
+   * @generated from field: string peer = 7;
+   */
+  peer: string;
+
+  /**
+   * What happened, cut to 8 KiB.
+   *
+   * @generated from field: string text = 8;
+   */
+  text: string;
+};
+
+/**
+ * Describes the message ahto.agent.v1.RunEvent.
+ * Use `create(RunEventSchema)` to create a new message.
+ */
+export const RunEventSchema: GenMessage<RunEvent> = /*@__PURE__*/
+  messageDesc(file_ahto_agent_v1_agent, 11);
+
+/**
+ * ListRunsRequest is the input of ListRuns.
+ *
+ * @generated from message ahto.agent.v1.ListRunsRequest
+ */
+export type ListRunsRequest = Message<"ahto.agent.v1.ListRunsRequest"> & {
+  /**
+   * Only the runs of this agent; empty for all.
+   *
+   * @generated from field: string agent = 1;
+   */
+  agent: string;
+
+  /**
+   * Only the runs in these states; empty for all.
+   *
+   * @generated from field: repeated string states = 2;
+   */
+  states: string[];
+
+  /**
+   * At most this many runs; 0 means 50, and more than 200 means 200.
+   *
+   * @generated from field: int32 page_size = 3;
+   */
+  pageSize: number;
+
+  /**
+   * The next_page_token of the previous page. Empty for the first page.
+   *
+   * @generated from field: string page_token = 4;
+   */
+  pageToken: string;
+};
+
+/**
+ * Describes the message ahto.agent.v1.ListRunsRequest.
+ * Use `create(ListRunsRequestSchema)` to create a new message.
+ */
+export const ListRunsRequestSchema: GenMessage<ListRunsRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_agent_v1_agent, 12);
+
+/**
+ * ListRunsResponse is the output of ListRuns.
+ *
+ * @generated from message ahto.agent.v1.ListRunsResponse
+ */
+export type ListRunsResponse = Message<"ahto.agent.v1.ListRunsResponse"> & {
+  /**
+   * The runs, newest first.
+   *
+   * @generated from field: repeated ahto.agent.v1.Run runs = 1;
+   */
+  runs: Run[];
+
+  /**
+   * Pass it as page_token for the next page; empty on the last.
+   *
+   * @generated from field: string next_page_token = 2;
+   */
+  nextPageToken: string;
+};
+
+/**
+ * Describes the message ahto.agent.v1.ListRunsResponse.
+ * Use `create(ListRunsResponseSchema)` to create a new message.
+ */
+export const ListRunsResponseSchema: GenMessage<ListRunsResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_agent_v1_agent, 13);
+
+/**
+ * GetRunRequest is the input of GetRun.
+ *
+ * @generated from message ahto.agent.v1.GetRunRequest
+ */
+export type GetRunRequest = Message<"ahto.agent.v1.GetRunRequest"> & {
+  /**
+   * The run's id.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message ahto.agent.v1.GetRunRequest.
+ * Use `create(GetRunRequestSchema)` to create a new message.
+ */
+export const GetRunRequestSchema: GenMessage<GetRunRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_agent_v1_agent, 14);
+
+/**
+ * GetRunResponse is the output of GetRun.
+ *
+ * @generated from message ahto.agent.v1.GetRunResponse
+ */
+export type GetRunResponse = Message<"ahto.agent.v1.GetRunResponse"> & {
+  /**
+   * The run.
+   *
+   * @generated from field: ahto.agent.v1.Run run = 1;
+   */
+  run?: Run | undefined;
+};
+
+/**
+ * Describes the message ahto.agent.v1.GetRunResponse.
+ * Use `create(GetRunResponseSchema)` to create a new message.
+ */
+export const GetRunResponseSchema: GenMessage<GetRunResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_agent_v1_agent, 15);
+
+/**
+ * ListRunEventsRequest is the input of ListRunEvents.
+ *
+ * @generated from message ahto.agent.v1.ListRunEventsRequest
+ */
+export type ListRunEventsRequest = Message<"ahto.agent.v1.ListRunEventsRequest"> & {
+  /**
+   * The run's id.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * Only the events with a seq above this one; 0 reads from the first.
+   *
+   * @generated from field: int64 after_seq = 2;
+   */
+  afterSeq: bigint;
+
+  /**
+   * At most this many events; 0 means 100, and more than 1000 means 1000.
+   *
+   * @generated from field: int32 limit = 3;
+   */
+  limit: number;
+};
+
+/**
+ * Describes the message ahto.agent.v1.ListRunEventsRequest.
+ * Use `create(ListRunEventsRequestSchema)` to create a new message.
+ */
+export const ListRunEventsRequestSchema: GenMessage<ListRunEventsRequest> = /*@__PURE__*/
+  messageDesc(file_ahto_agent_v1_agent, 16);
+
+/**
+ * ListRunEventsResponse is the output of ListRunEvents.
+ *
+ * @generated from message ahto.agent.v1.ListRunEventsResponse
+ */
+export type ListRunEventsResponse = Message<"ahto.agent.v1.ListRunEventsResponse"> & {
+  /**
+   * The events, in seq order.
+   *
+   * @generated from field: repeated ahto.agent.v1.RunEvent events = 1;
+   */
+  events: RunEvent[];
+};
+
+/**
+ * Describes the message ahto.agent.v1.ListRunEventsResponse.
+ * Use `create(ListRunEventsResponseSchema)` to create a new message.
+ */
+export const ListRunEventsResponseSchema: GenMessage<ListRunEventsResponse> = /*@__PURE__*/
+  messageDesc(file_ahto_agent_v1_agent, 17);
+
+/**
  * AgentService lists the agents and runs them.
  *
  * @generated from service ahto.agent.v1.AgentService
@@ -507,6 +889,42 @@ export const AgentService: GenService<{
     methodKind: "unary";
     input: typeof AskRequestSchema;
     output: typeof AskResponseSchema;
+  },
+  /**
+   * Lists the runs of the run table, newest first: every run Run and Ask started on this
+   * server, with its state. Filter by agent and state; paged with page_size (default 50,
+   * at most 200) and page_token. Gives the same PERMISSION_DENIED as Run, and UNAVAILABLE
+   * when the server keeps no run table (only ahto serve opens it).
+   *
+   * @generated from rpc ahto.agent.v1.AgentService.ListRuns
+   */
+  listRuns: {
+    methodKind: "unary";
+    input: typeof ListRunsRequestSchema;
+    output: typeof ListRunsResponseSchema;
+  },
+  /**
+   * Returns one run of the run table by its id, as Run, Ask and ListRuns give it.
+   * NOT_FOUND for an unknown id; otherwise the errors of ListRuns.
+   *
+   * @generated from rpc ahto.agent.v1.AgentService.GetRun
+   */
+  getRun: {
+    methodKind: "unary";
+    input: typeof GetRunRequestSchema;
+    output: typeof GetRunResponseSchema;
+  },
+  /**
+   * Lists the events of one run in order: its state changes, its tool calls and their
+   * results, its usage and its end. Pass after_seq to read on from the last event you
+   * have; limit defaults to 100, at most 1000. The errors of GetRun.
+   *
+   * @generated from rpc ahto.agent.v1.AgentService.ListRunEvents
+   */
+  listRunEvents: {
+    methodKind: "unary";
+    input: typeof ListRunEventsRequestSchema;
+    output: typeof ListRunEventsResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_ahto_agent_v1_agent, 0);

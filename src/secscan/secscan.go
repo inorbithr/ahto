@@ -10,6 +10,7 @@ import (
 	"math"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/inorbithr/ahto/src/internal/digest"
@@ -384,6 +385,102 @@ func Path(p string) (Hit, bool) {
 	return Hit{}, false
 }
 
+// found is one secret the secret rules matched: the rule, the whole match, the secret's
+// span in it, the name it is assigned to (a byName rule) and the span of the second half
+// of a pair (a pair rule).
+type found struct {
+	rule         *secretRule
+	match, value [2]int
+	second       [2]int
+	name         string
+}
+
+// secrets calls f for each secret of data, rule by rule, until f returns false. Scan
+// reports them and Redact masks them, so both see the same secrets. lower is data in lower
+// case and index builds the line index once.
+func secrets(p string, data, lower []byte, index func() *lineIndex, f func(found) bool) {
+	var spans [][2]int // the secrets of the specific rules, which the generic rule does not count again
+	for i := range secretRules {
+		r := &secretRules[i]
+		if (r.files != nil && !r.files(p)) || !containsAny(lower, r.keywords) {
+			continue
+		}
+		for _, m := range r.re.FindAllSubmatchIndex(data, -1) {
+			hit := found{rule: r, match: [2]int{m[0], m[1]}, value: [2]int{m[0], m[1]}}
+			if len(m) >= 4 && m[2] >= 0 {
+				hit.value = [2]int{m[2], m[3]}
+			}
+			if r.byName && len(m) >= 6 && m[4] >= 0 {
+				hit.name, hit.value = string(data[hit.value[0]:hit.value[1]]), [2]int{m[4], m[5]}
+			}
+			v := string(data[hit.value[0]:hit.value[1]])
+			if placeholder(v) || (r.entropy > 0 && Entropy(v) < r.entropy) || (r.byName && (!mixed(v) || notSecretName(hit.name))) {
+				continue
+			}
+			if r.byName && overlaps(spans, m[4], m[5]) {
+				continue
+			}
+			if r.pair != nil {
+				lines := index()
+				second, ok := pairNear(r.pair, data, lines.line(m[0]), lines)
+				if !ok {
+					continue
+				}
+				spans = append(spans, second)
+				hit.second = second
+			}
+			if !r.byName {
+				spans = append(spans, [2]int{m[0], m[1]})
+			}
+			if !f(hit) {
+				return
+			}
+		}
+	}
+}
+
+// Mask is what Redact writes in place of a secret.
+const Mask = "[secret]"
+
+// Redact returns text with every secret the secret rules find masked, read as a config
+// file so a bare NAME=value line counts too. It is for text that is kept or shown, such as
+// a model's prompt or a tool's output, where Scan's hits would only say a secret is there.
+func Redact(text string) string {
+	data := []byte(text)
+	lower := bytes.ToLower(data)
+	var lines *lineIndex
+	index := func() *lineIndex {
+		if lines == nil {
+			lines = newLineIndex(data)
+		}
+		return lines
+	}
+	var cut [][2]int
+	secrets(".env", data, lower, index, func(f found) bool {
+		cut = append(cut, f.value)
+		if f.rule.pair != nil {
+			cut = append(cut, f.second)
+		}
+		return true
+	})
+	if len(cut) == 0 {
+		return text
+	}
+	slices.SortFunc(cut, func(a, b [2]int) int { return a[0] - b[0] })
+	var b strings.Builder
+	at := 0
+	for _, c := range cut {
+		if c[1] <= at {
+			continue
+		}
+		b.WriteString(text[at:max(at, c[0])])
+		b.WriteString(Mask)
+		at = c[1]
+	}
+	b.WriteString(text[at:])
+	return b.String()
+}
+
 // npmToken is an auth token line of an .npmrc.
 var npmToken = regexp.MustCompile(`(?m)_authToken\s*=\s*([^\s$][^\s]*)`)
 
@@ -394,12 +491,13 @@ func Scan(p string, data []byte) []Hit {
 	var hits []Hit
 	lower := bytes.ToLower(data)
 	var lines *lineIndex
-	lineOf := func(off int) int {
+	index := func() *lineIndex {
 		if lines == nil {
 			lines = newLineIndex(data)
 		}
-		return lines.line(off)
+		return lines
 	}
+	lineOf := func(off int) int { return index().line(off) }
 	// The cap counts listed hits; audit hits are counted by the caller, all of them.
 	listed := 0
 	full := func() bool { return listed >= MaxHitsPerFile }
@@ -410,51 +508,18 @@ func Scan(p string, data []byte) []Hit {
 		}
 	}
 
-	var spans [][2]int // the secrets of the specific rules, which the generic rule does not count again
-	for _, r := range secretRules {
-		if full() || (r.files != nil && !r.files(p)) || !containsAny(lower, r.keywords) {
-			continue
+	secrets(p, data, lower, index, func(f found) bool {
+		fp := fingerprint(f.rule.id, string(data[f.value[0]:f.value[1]]))
+		switch {
+		case f.rule.byName:
+			fp = fingerprint(f.rule.id, p, strings.ToLower(f.name))
+		case f.rule.pair != nil:
+			fp = fingerprint(f.rule.id, string(data[f.value[0]:f.value[1]]), string(data[f.second[0]:f.second[1]]))
 		}
-		for _, m := range r.re.FindAllSubmatchIndex(data, -1) {
-			v := string(data[m[0]:m[1]])
-			if len(m) >= 4 && m[2] >= 0 {
-				v = string(data[m[2]:m[3]])
-			}
-			name := ""
-			if r.byName && len(m) >= 6 && m[4] >= 0 {
-				name, v = v, string(data[m[4]:m[5]])
-			}
-			if placeholder(v) || (r.entropy > 0 && Entropy(v) < r.entropy) || (r.byName && (!mixed(v) || notSecretName(name))) {
-				continue
-			}
-			if r.byName {
-				if overlaps(spans, m[4], m[5]) {
-					continue
-				}
-			}
-			fp := fingerprint(r.id, v)
-			if r.byName {
-				fp = fingerprint(r.id, p, strings.ToLower(name))
-			}
-			if r.pair != nil {
-				at := lineOf(m[0]) // builds lines
-				second, ok := pairNear(r.pair, data, at, lines)
-				if !ok {
-					continue
-				}
-				spans = append(spans, second)
-				fp = fingerprint(r.id, v, string(data[second[0]:second[1]]))
-			}
-			if !r.byName {
-				spans = append(spans, [2]int{m[0], m[1]})
-			}
-			add(Hit{Kind: KindSecret, RuleID: r.id, Title: r.title, CWE: r.cwe, Severity: r.severity,
-				Line: lineOf(m[0]), Fingerprint: fp})
-			if full() {
-				break
-			}
-		}
-	}
+		add(Hit{Kind: KindSecret, RuleID: f.rule.id, Title: f.rule.title, CWE: f.rule.cwe, Severity: f.rule.severity,
+			Line: lineOf(f.match[0]), Fingerprint: fp})
+		return !full()
+	})
 	if path.Base(p) == ".npmrc" {
 		if m := npmToken.FindSubmatchIndex(data); m != nil {
 			hits = append(hits, Hit{Kind: KindSensitive, RuleID: "npmrc-auth-token", Title: "npm credentials with an auth token",

@@ -14,6 +14,7 @@ import (
 
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/lake"
+	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/syncer"
 )
 
@@ -222,9 +223,9 @@ func (s *Server) repository(ctx context.Context, st *state, row lake.RepositoryR
 
 func syncJob(j syncer.Job) *sourcev1.SyncJob {
 	out := &sourcev1.SyncJob{Id: j.ID, Kind: j.Kind, Trigger: j.Trigger, Input: j.Input, Repo: j.Repo, RepoName: j.RepoName,
-		State: j.State, Stage: j.Stage, QueueTime: stamp(j.Queued), StartTime: stamp(j.Started), FinishTime: stamp(j.Finished), Error: j.Error}
+		State: j.State, Stage: j.Stage, QueueTime: protocol.Stamp(j.Queued), StartTime: protocol.Stamp(j.Started), FinishTime: protocol.Stamp(j.Finished), Error: j.Error}
 	if st := j.Step; st != nil {
-		out.Step = &sourcev1.SyncStep{Name: st.Name, Done: st.Done, Total: st.Total, Detail: st.Detail, StartTime: stamp(st.Started)}
+		out.Step = &sourcev1.SyncStep{Name: st.Name, Done: st.Done, Total: st.Total, Detail: st.Detail, StartTime: protocol.Stamp(st.Started)}
 	}
 	if r := j.Result; r != nil {
 		out.Result = &sourcev1.SyncResult{RunId: r.RunID, SnapshotId: r.SnapshotID, Status: r.Status, RefsSelected: lake.Int32(r.RefsSelected),
@@ -232,14 +233,6 @@ func syncJob(j syncer.Job) *sourcev1.SyncJob {
 			NewFileVersions: r.NewFileVersions, Warning: r.Warning}
 	}
 	return out
-}
-
-// stamp is t as a Timestamp; the zero time is nil.
-func stamp(t time.Time) *timestamppb.Timestamp {
-	if t.IsZero() {
-		return nil
-	}
-	return timestamppb.New(t)
 }
 
 // micros is a crawl_runs time (Unix microseconds) as a Timestamp; zero is nil.
