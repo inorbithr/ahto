@@ -359,10 +359,9 @@ this branch. This branch and its merge with `main` scan clean.
   another uid skips (it needs root on Linux); the jail layout test checks that `Chroot` is
   refused off Linux.
 - A Linux x86_64 host, with a cross-built test binary: every test passes as a normal user
-  (with a supplementary group for the group cases) and as root. As root,
-  `TestJailUserConnects` runs a child as uid 65534 with the jail's gid: it connects and
-  round-trips, creates `uds_path` next to the forwarder's sockets, and cannot remove or
-  rename them. The same child with another gid gets "permission denied" on connect.
+  and as root. As root, `TestJailUserConnects` runs a child as uid 65534 with the jail's
+  gid: it connects and round-trips, creates `uds_path` next to the forwarder's sockets,
+  and cannot remove or rename them. The same child with another gid gets "permission denied" on connect.
 - Each fix was checked to fail without it, on both systems unless noted:
   - The old directory rule (no group or other write) back in place: the `TestDirectoryLayout`
     cases for 0750, 0710, 0701 and 0704 without `Group` fail.
