@@ -5,7 +5,7 @@ title: The membership log at 100,000 entries, and failover with Raft's defaults
 status: done
 date: 2026-11-27
 public: false
-summary: "Measured for RFC 0014 chunk e. An append at 100,000 entries went from a full snapshot rebuild to a layered copy-on-write update (6.7 ms to 31 µs). Load was still 646 ms against the 100 ms target, mostly ed25519; a pipelined load (2026-11-30) cut it by a third on a busy 14-core host, and the target still needs a checkpoint. With Raft's default timeouts a failover elected in 1.9–2.7 s, and no node lost its lease."
+summary: "Measured for RFC 0014 chunk e. An append at 100,000 entries went from a full snapshot rebuild to a layered copy-on-write update (6.7 ms to 31 µs). Load was still 646 ms against the 100 ms target, mostly ed25519; a pipelined load (2026-11-30) cut it by a third on a busy 14-core host, and the target still needs a checkpoint. A smaller restored log (2026-11-30) cut the kept heap at 100k from 54 to 42 MiB and what a restore allocates by half. With Raft's default timeouts a failover elected in 1.9–2.7 s, and no node lost its lease."
 ---
 
 ## What was asked
@@ -266,3 +266,42 @@ state checkpoint (step 2) is built only if a busy host still misses 100 ms.
 
 To reproduce: `go test ./src/p2p/ -run '^$' -bench 'RestoreV2_' -benchmem -count 10`, then
 `benchstat -col /trust` on the output.
+
+## A smaller restored log (2026-11-30)
+
+**What changed.** Three changes to what the restored log keeps, built in RFC 0014, "Built:
+a smaller restored log": a principal's grants as a slice instead of a map, the load's array
+of raw entries kept by the log instead of copied, and a binding's passkey held by pointer.
+`BenchmarkRestoreV2` gained `retained-B`: the heap still held after a GC once one restore
+is done, which is what a node keeps for its membership. The restored log keeps its entries
+as slices of the snapshot it was read from, so the measured restore reads a copy made
+inside the measurement and the snapshot counts.
+
+**Measured** with benchstat, `BenchmarkLoadV2` and `BenchmarkRestoreV2` at 10k and 100k,
+n=10, darwin/arm64 (M4 Pro, 14 cores), Go 1.27.4, the base being main at the marker (a25bb10)
+with the same metric added. Times spread ±12 to 56% from other work on the host; the memory
+figures do not move between runs.
+
+| Case | Kept heap | Allocated | Allocs | Time |
+|---|---|---|---|---|
+| Restore 10k | 5.64 → 4.44 MiB (−21.4%) | 8.86 → 6.04 MiB (−31.9%) | 27.3k → 24.8k (−9.1%) | full ~ (p=0.052), marked −24.4% |
+| Restore 100k | 54.28 → 42.05 MiB (−22.5%) | 67.27 → 32.91 MiB (−51.1%) | 270.2k → 245.7k (−9.1%) | full 1,355 → 924 ms (−31.8%), marked 116 → 75 ms (−35.2%) |
+| Load 100k | not measured | 86.33 → 51.97 MiB (−39.8%) | 270.2k → 245.7k (−9.1%) | 1,343 → 1,049 ms (−21.9%) |
+
+Every memory change is p=0.000.
+
+**Test.** `TestScopedGrant` (two grants on one glob, a double ungrant, both removed),
+`TestLoadBlocks`, `TestRestoreTrust` and `TestAuthenticatorsReachBound`, race on. Three
+mutations were each caught (RFC 0014 lists them).
+
+**Decision.** Kept. It halves what a restore allocates and cuts the kept heap by a fifth,
+with no change to what is checked. It does not reach 10 MB. A heap profile of the 42 MiB at
+100k puts about 18.6 MiB in the snapshot the entries are read from, which the log keeps to
+serve them, and about 23 MiB in the state: principals and bindings, the snapshot layer's
+maps (about 6 MB, copies of the credential and peer maps) and the entry headers. The target
+needs both the state checkpoint (step 2), which keeps old entries on disk, and a smaller
+state.
+
+To reproduce: `go test ./src/p2p/ -run '^$' -bench '^Benchmark(LoadV2|RestoreV2)_(10k|100k)$'
+-benchmem -count 10` at a25bb10 (with the `retained-B` lines added) and on this change, then
+`benchstat` the two outputs.
