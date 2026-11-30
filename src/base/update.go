@@ -16,6 +16,7 @@ import (
 
 	"github.com/inorbithr/ahto/src/forge"
 	basev1 "github.com/inorbithr/ahto/src/pb/ahto/base/v1"
+	"github.com/inorbithr/ahto/src/upgrade"
 )
 
 // UpdateAPI is the GitHub API of the ahto repository, where CheckUpdate looks.
@@ -36,7 +37,8 @@ const updateInstall = "git pull && mise run build"
 // v0.1.0-3-gb937550, either with -dirty) or a Go pseudo-version.
 var commitPattern = regexp.MustCompile(`(?:^|-g|-\d{14}-)([0-9a-f]{7,40})$`)
 
-// CheckUpdate says whether the default branch on GitHub is ahead of the running build.
+// CheckUpdate says whether a newer ahto exists: for a release build the newest GitHub
+// release, for a build from source the default branch on GitHub.
 // Public mode refuses it: any visitor could make the server call GitHub, and the answer
 // is about the server's build, which is not the visitor's to update.
 func (s *Service) CheckUpdate(ctx context.Context, req *basev1.CheckUpdateRequest) (*basev1.CheckUpdateResponse, error) {
@@ -60,6 +62,9 @@ func (s *Service) CheckUpdate(ctx context.Context, req *basev1.CheckUpdateReques
 
 func (s *Service) checkUpdate(ctx context.Context, now time.Time) *basev1.CheckUpdateResponse {
 	out := &basev1.CheckUpdateResponse{Current: s.Version, Install: updateInstall, CheckedTime: now.UTC().Format(time.RFC3339)}
+	if upgrade.IsRelease(s.Version) {
+		return s.checkRelease(ctx, out)
+	}
 	var head struct {
 		SHA    string `json:"sha"`
 		Commit struct {
@@ -104,6 +109,23 @@ func (s *Service) checkUpdate(ctx context.Context, now time.Time) *basev1.CheckU
 	out.Known = true
 	// ahead: the branch has commits the build has not; diverged: both have their own.
 	out.UpdateAvailable = cmp.Status == "ahead" || cmp.Status == "diverged"
+	return out
+}
+
+// checkRelease compares a release build with the newest release; `ahto upgrade` installs it.
+func (s *Service) checkRelease(ctx context.Context, out *basev1.CheckUpdateResponse) *basev1.CheckUpdateResponse {
+	out.Install = "ahto upgrade"
+	client := s.HTTP
+	if client == nil {
+		client = &http.Client{Timeout: updateTimeout}
+	}
+	rel, err := upgrade.Client{HTTP: client, API: s.UpdateAPI}.Latest(ctx)
+	if err != nil {
+		out.Error = err.Error()
+		return out
+	}
+	out.Latest, out.LatestTime, out.Known = rel.Tag, rel.Time.Format(time.RFC3339), true
+	out.UpdateAvailable = upgrade.Newer(s.Version, rel.Tag)
 	return out
 }
 

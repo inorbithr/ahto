@@ -46,6 +46,10 @@ curl -fsSL https://github.com/inorbithr/ahto/releases/latest/download/get.sh | s
 ```
 <!-- private:end -->
 
+Later, `ahto upgrade` (or `ahto update`) replaces that binary with the newest release, with
+the same `SHA256SUMS` check; `ahto upgrade --check` only says whether there is one. Restart a
+running `ahto serve` afterwards.
+
 To build ahto from source instead, you need three things:
 
 - Git 2.42.0 or newer

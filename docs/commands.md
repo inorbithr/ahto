@@ -47,6 +47,7 @@ Every command of the `ahto` CLI on one page, in the groups `ahto --help` shows.
 |---|---|
 | `doctor` | check Git, the lake and DuckDB |
 | `version` | the versions of ahto, Go, Git, DuckDB and the lake schema |
+| `upgrade` (`update`) | replace this binary with the newest release, checked against its `SHA256SUMS`; `--check` only looks, `--version v0.1.2` picks one |
 | `config` | print the settings in effect ([configuration](configuration.md)) |
 
 ## Tools
