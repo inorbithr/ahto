@@ -71,13 +71,22 @@ Two things sync a repository sooner, as soon as something lands in it:
   with the reason. A delivery without a valid `X-Hub-Signature-256` answers `401`.
 
 On your own machine GitHub cannot reach `127.0.0.1`. The GitHub CLI can forward the
-events for you:
+events for you, and one script does every step:
 
 ```sh
-gh extension install cli/gh-webhook
+scripts/webhook-forward.sh OWNER/REPO   # or no argument, for the repository of this folder
+```
+
+It makes `~/.config/ahto/webhook.secret` once (owner-only), points
+`lake.webhook.secret_file` at it (through the running gateway, or in the settings file
+when none runs), says when `ahto serve` needs a restart to read it, installs the
+`cli/gh-webhook` extension when it is missing, and then runs:
+
+```sh
 gh webhook forward --repo=OWNER/REPO --events=push,create,release \
   --url=http://127.0.0.1:8080/hooks/v1/github --secret="$(cat ~/.config/ahto/webhook.secret)"
 ```
 
-It runs while you need it, and needs admin rights on the repository. The jobs list shows
+`AHTO_URL` names another gateway, and `AHTO_WEBHOOK_SECRET_FILE` another secret file. The
+forward runs until Ctrl-C, and needs admin rights on the repository. The jobs list shows
 what started each sync: `manual`, `schedule`, `change` (a folder) or `webhook`.
