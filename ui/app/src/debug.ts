@@ -7,7 +7,7 @@ import { call, serverText, unserved, type Info } from "./api.ts";
 import { formatCode } from "./code-route.ts";
 
 /** The Debugger's tabs, and the address of one with its filters. */
-export type DebugTab = "overview" | "traces" | "logs" | "crashes" | "probes";
+export type DebugTab = "overview" | "traces" | "logs" | "crashes" | "probes" | "runs";
 export const debuggerAt = (tab: DebugTab = "overview", q: Record<string, string> = {}) => {
   const p = new URLSearchParams(tab === "overview" ? q : { tab, ...q }).toString();
   return `#/debugger${p ? `?${p}` : ""}`;
@@ -277,6 +277,176 @@ export function probeProblem(p: Pick<NewProbe, "kind" | "message" | "service" | 
   return "";
 }
 
+// Agent runs (chunk 4): the run table that `ahto serve` keeps (RFC 0024), read through the agent service's
+// ListRuns, GetRun and ListRunEvents (GET /v1/agents/runs). Admins only, and UNAVAILABLE outside `ahto serve`.
+// The same three are MCP tools (agent_list_runs, agent_get_run, agent_list_run_events), so an agent reads what
+// this page shows.
+
+/** One run as GET /v1/agents/runs writes it. `exit_code` is absent until the run ends, and for a lost run. */
+export type AgentRun = {
+  id: string;
+  agent: string;
+  peer: string;
+  state: string;
+  created_at: string | null;
+  queued_at: string | null;
+  assigned_at: string | null;
+  started_at: string | null;
+  ended_at: string | null;
+  lease_until: string | null;
+  exit_code?: number | null;
+  error: string;
+  seq: string;
+  task_id: string;
+  base_commit: string;
+};
+/** One entry of a run's log: a state change (`from` and `to`) or what the agent did (`text`, cut to 8 KiB). */
+export type RunEvent = { run_id: string; seq: string; time: string | null; kind: string; from: string; to: string; peer: string; text: string };
+export type RunFilter = { agent?: string; states?: string[]; page_size?: number; page_token?: string };
+
+/** The states in the order a run moves through them; the last three are ends. */
+export const RUN_STATES = ["queued", "assigned", "running", "finished", "failed", "lost"] as const;
+/** The agents a run can name (proto/ahto/agent/v1/agent.proto). */
+export const RUN_AGENTS = ["claude", "codex", "grok", "mistral", "ollama"] as const;
+/** The exit code the gateway writes when a run ended with no exit status (src/runs: NoExitCode). */
+export const NO_EXIT = -1;
+/** The most events the gateway gives in one read (ListRunEvents' limit). */
+export const RUN_EVENTS_MAX = 1000;
+
+const runQuery = (f: RunFilter) => {
+  const q = new URLSearchParams();
+  if (f.agent) q.set("agent", f.agent);
+  for (const s of f.states ?? []) q.append("states", s);
+  if (f.page_size) q.set("page_size", String(f.page_size));
+  if (f.page_token) q.set("page_token", f.page_token);
+  const s = q.toString();
+  return s ? `?${s}` : "";
+};
+const runAt = (id: string) => `/v1/agents/runs/${encodeURIComponent(id)}`;
+
+export const listRuns = (f: RunFilter, signal?: AbortSignal) => call<{ runs: AgentRun[]; next_page_token: string }>(`/v1/agents/runs${runQuery(f)}`, opt(signal));
+export const getRun = (id: string, signal?: AbortSignal) => call<{ run: AgentRun }>(runAt(id), opt(signal)).then((r) => r.run);
+export const listRunEvents = (id: string, after: number, signal?: AbortSignal, limit = RUN_EVENTS_MAX) =>
+  call<{ events: RunEvent[] }>(`${runAt(id)}/events?after_seq=${after}&limit=${limit}`, opt(signal)).then((r) => r.events ?? []);
+
+/** Whether a run can still change: queued, assigned or running. */
+export const runOpen = (r: Pick<AgentRun, "state">) => r.state === "queued" || r.state === "assigned" || r.state === "running";
+
+/** What a run's state means to a person, as [label, tone]. */
+export function runStateText(state: string): [string, "muted" | "info" | "warn" | "live" | "bad"] {
+  switch (state) {
+    case "queued":
+      return ["Queued", "muted"];
+    case "assigned":
+      return ["Assigned", "info"];
+    case "running":
+      return ["Running", "live"];
+    case "finished":
+      return ["Finished", "info"];
+    case "failed":
+      return ["Failed", "bad"];
+    case "lost":
+      return ["Lost", "warn"];
+    default:
+      return [state || "unknown", "muted"];
+  }
+}
+
+/** A run's exit code as a person reads it, as [short, long]: "0" is a good end, -1 none, absent on a lost or open
+ *  run. */
+export function exitText(r: Pick<AgentRun, "state" | "exit_code">): [string, string] {
+  const c = r.exit_code;
+  if (c === undefined || c === null) {
+    if (r.state === "lost") return ["—", "None: the run was lost before it ended."];
+    return runOpen(r) ? ["", "Not ended yet."] : ["—", "No exit code was recorded."];
+  }
+  if (c === NO_EXIT) return ["none", "No exit status: the agent talks HTTP, never started a program, or was stopped first."];
+  if (c === 0) return ["0", "Exit 0: the agent ended well."];
+  return [String(c), `Exit ${c}: the agent's program ended with an error.`];
+}
+
+/** One step of a run: how long it was in a state. `ms` runs to `now` for the state it is in. */
+export type RunStep = { state: "queued" | "assigned" | "running"; start: string; ms: number; current: boolean };
+
+/** The time a run spent queued, assigned and running, from its row's times. A step the run never reached is left
+ *  out; an open run's current step runs to `now`. */
+export function runSteps(r: AgentRun, now: number): RunStep[] {
+  const end = r.ended_at ? Date.parse(r.ended_at) : NaN;
+  const marks: [RunStep["state"], string | null][] = [
+    ["queued", r.queued_at || r.created_at],
+    ["assigned", r.assigned_at],
+    ["running", r.started_at],
+  ];
+  const out: RunStep[] = [];
+  marks.forEach(([state, start], i) => {
+    if (!start) return;
+    const t = Date.parse(start);
+    if (Number.isNaN(t)) return;
+    const next = marks.slice(i + 1).find(([, s]) => s && !Number.isNaN(Date.parse(s)));
+    const stop = next?.[1] ? Date.parse(next[1]) : Number.isNaN(end) ? now : end;
+    const current = !next && Number.isNaN(end) && runOpen(r);
+    out.push({ state, start, ms: Math.max(0, stop - t), current });
+  });
+  return out;
+}
+
+/** How long a run ran: from its start to its end, or to `now` while it runs; null before it starts. */
+export function runMs(r: Pick<AgentRun, "started_at" | "ended_at" | "state">, now: number): number | null {
+  const s = r.started_at ? Date.parse(r.started_at) : NaN;
+  if (Number.isNaN(s)) return null;
+  const e = r.ended_at ? Date.parse(r.ended_at) : runOpen(r) ? now : NaN;
+  return Number.isNaN(e) ? null : Math.max(0, e - s);
+}
+
+/** An open run's lease as a person reads it. The peer renews it every third of its length; when it runs out the
+ *  gateway marks the run lost, so a lease already out says the peer stopped answering. */
+export function leaseText(leaseUntil: string | null | undefined, now: number): string {
+  const at = leaseUntil ? Date.parse(leaseUntil) : NaN;
+  if (Number.isNaN(at)) return "—";
+  return at > now ? `${usText((at - now) * 1000)} left` : `ran out ${usText((now - at) * 1000)} ago: the run is about to be marked lost`;
+}
+
+/** Where a run's events skip a seq: each gap as [first missing, last missing]. The log starts at 1 and adds one
+ *  per event, so a gap means the gateway dropped or has not yet written an event in between. */
+export function seqGaps(events: Pick<RunEvent, "seq">[]): [number, number][] {
+  const out: [number, number][] = [];
+  let want = 1;
+  for (const e of events) {
+    const n = int(e.seq);
+    if (n > want) out.push([want, n - 1]);
+    if (n >= want) want = n + 1;
+  }
+  return out;
+}
+
+/** An event kind's name for a person; a kind this page does not know shows as sent, with spaces. */
+export function eventKindText(kind: string): string {
+  const known: Record<string, string> = {
+    state: "State",
+    prompt: "Prompt",
+    tool_call: "Tool call",
+    tool_result: "Tool result",
+    usage: "Usage",
+    answer: "Answer",
+    late_finish: "Late finish",
+  };
+  return known[kind] ?? (kind ? kind[0].toUpperCase() + kind.slice(1).replaceAll("_", " ") : "Event");
+}
+
+/** A tool event's text split into the tool's name and the rest: a call is "name input", a result "name: output"
+ *  or "name failed: output". `failed` is true for a failed result. Any other text is all `rest`. */
+export function toolParts(kind: string, text: string): { name: string; rest: string; failed: boolean } {
+  if (kind === "tool_call") {
+    const i = text.indexOf(" ");
+    return i < 0 ? { name: text, rest: "", failed: false } : { name: text.slice(0, i), rest: text.slice(i + 1), failed: false };
+  }
+  if (kind === "tool_result") {
+    const m = /^(\S+?)( failed)?: ([\s\S]*)$/.exec(text);
+    if (m) return { name: m[1], rest: m[3], failed: !!m[2] };
+  }
+  return { name: "", rest: text, failed: false };
+}
+
 /** int64 fields come as strings; a missing one is 0. */
 export const int = (s: string | number | null | undefined) => {
   const n = typeof s === "number" ? s : Number(s ?? 0);
@@ -454,6 +624,21 @@ export function readFailure(error: string): { title: string; text: string; detai
       ? { title: "The Debugger's store could not open", text: "Details has the reason. Fix it, then try again.", detail }
       : { title: "The Debugger's store is not open", text: "Only ahto serve opens it. Start this gateway with ahto serve.", detail };
   return { title: "Could not read from the Debugger", text: "The gateway answered with an error. Try again; Details has its text.", detail };
+}
+
+/** A failed run read as people read it, in readFailure's shape. The cases follow src/agent (refuse and table)
+ *  and src/identity/authorize.go, where the agent service is for admins only. */
+export function runFailure(error: string): { title: string; text: string; detail: string } {
+  const detail = serverText(error);
+  if (unserved(error)) return { title: "This gateway keeps no agent runs", text: "Start it from a build of ahto that runs agents.", detail };
+  if (/keeps no run table/i.test(error))
+    return { title: "Runs are kept by ahto serve", text: "This gateway keeps no run table. Start it with ahto serve; runs started after that show here.", detail };
+  if (/run table is not open/i.test(error)) return { title: "The run table could not open", text: "Details has the reason. Fix it, then try again.", detail };
+  if (/agents run on the owner's machine only|agents are off while/i.test(error))
+    return { title: "Agents are off on this gateway", text: "Agents run only on a gateway that is not public and takes no remote clients.", detail };
+  if (/no grant of yours allows this call/i.test(error))
+    return { title: "Runs are for admins", text: "Only an admin of this gateway can read agent runs. Sign in as one.", detail };
+  return { title: "Could not read the runs", text: "The gateway answered with an error. Try again; Details has its text.", detail };
 }
 
 /** The lines to show around a crashing line: `around` before and after, from line 1. */

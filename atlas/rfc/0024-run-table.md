@@ -505,3 +505,29 @@ Duplicates found and left:
   `src/vsock/forward.go`, on an open file descriptor) and the
   0o077 check on the p2p key in `src/p2p/key.go`. Each checks something else; not folded.
 
+## The Debugger reads the run table (UI, 2026-11-30)
+
+PRD 0005 chunk 4. The full record (asked, found, built, verified) is in that PRD's status
+log; this section keeps what it learned about this table.
+
+- **No change to the table or the API.** The page reads `ListRuns`, `GetRun` and
+  `ListRunEvents` over REST as they are, admins only.
+- **What the page relies on:**
+  - `-1` is `NoExitCode`, an end with no exit status. A finished ask over HTTP reads 0, and
+    a failed one reads -1.
+  - The seq starts at 1 and adds one per event, so the page reads from `after_seq` and
+    marks a gap if one shows.
+  - The lease is renewed every third of its length, so a lease already past means the peer
+    stopped answering and the run is about to be marked lost.
+- **Checked live (2026-11-30)** on a scratch gateway, with ollama pointed at a fake model:
+  - A run left running by a `kill -9` read back lost after the restart, with "ahto
+    restarted: the run was not running any more" and a last event of running to lost.
+  - A graceful restart during a run gave failed with "context canceled", not lost, because
+    the shutdown cancels the run's context first.
+  - The events of a finished ask were queued, assigned, running, prompt, usage, answer and
+    finished. A failed one (model 500) had queued, assigned, running, prompt and failed.
+- **Duplicates found:** `listRuns` in `ui/app/src/functions.ts` shares the name. It reads
+  something else, in another module that the Debugger does not import, so both keep their
+  names. The Debugger's failure card is one `Failed` with a `read` function for each
+  service (`readFailure`, `runFailure`), not a second card.
+

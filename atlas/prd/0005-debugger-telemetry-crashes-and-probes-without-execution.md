@@ -88,6 +88,7 @@ Chunk 1 is done when all of these hold:
 | Tool names are `debug_*` | Tools come out of the catalog by service name. The `telemetry_*` names on the canvas fold into `debug_*`. |
 | Sign-in is chunk 2, before probes | A probe sets something inside another process. That needs a person who is known. |
 | Probes fire from sites the SDK compiles in, not from a debugger or eBPF | Study 0030 measured it. Delve stops the service about 2 ms on every hit, and killing it killed the service. eBPF uprobes cost about 1 µs a hit but need Linux and root. A compiled-in site costs about 2 ns when off and needs no rights, on macOS and Linux. eBPF stays a later Linux option. |
+| Agent runs are a Debugger tab, not a page of their own | A run is something ahto ran and can go wrong in the same way a service does; people debugging look in one place. The task pages have no run view to extend. |
 
 ## Status log
 
@@ -239,3 +240,24 @@ Chunk 1 is done when all of these hold:
     - Headless Chrome, light, dark and 390 px: no console errors, no sideways page scroll, no scrollbar under the tabs.
     - On a clean copy of `main` (a25bb10) with the change applied: `go vet` clean; `go test` passes for `src/debug`, `src/protocol`, `src/identity`, `cli`, `sdk/go/probe` and `entrypoint`; `tsc` clean; the UI tests show 416 pass, 0 fail of 417; `vite build` clean. `dist` holds no repository name, no `pages.dev` host and no address other than the `git@github.com` from the docs' ssh example.
   - **Left out:** the other generated TypeScript under `ui/app/src/gen` that main's protos would now change is not in this PR; it belongs with the change that touched those protos.
+- 2026-11-30: chunk 4 started: agent runs in the Debugger (UI). This covers the host side, which the run table (RFC 0024) proves; runs that a sandbox VM sends are the next step.
+  - **Asked:** let people and agents see every agent run ahto starts: its state, its steps, its exit and its events, live while it runs, and why it was lost or failed.
+  - **Found (code read and gateway calls, 2026-11-30):**
+    - The gateway already serves runs, admins only: `GET /v1/agents/runs?agent=&states=&page_size=&page_token=`, `GET /v1/agents/runs/{id}` and `GET /v1/agents/runs/{id}/events?after_seq=&limit=` (at most 1000 events a read), and the MCP tools `agent_list_runs`, `agent_get_run` and `agent_list_run_events`. No UI read them; the task pages have no run view either.
+    - An exit code of -1 means the run ended with no exit status (`NoExitCode` in `src/runs`): an agent that talks HTTP, such as ollama, never starts a program.
+    - The peer renews a run's lease every third of its length. When a lease runs out, the reconciler marks the run lost with "lease expired at …". At start, `ahto serve` marks lost the runs the last process left open, with "ahto restarted: the run was not running any more". A graceful stop, or the ollama ask's 30 s deadline, ends a run failed with "context canceled".
+    - `cn` (`@inorbithr/ui/frame/cn`) joins class names and does not merge them, so `cn(FIELD_LG, "w-52")` kept `FIELD_LG`'s `w-full`: the Service select on Traces and Logs filled the row.
+    - `listRuns` already names a function in `functions.ts`; the two live in different modules and are not imported together, so both keep their names.
+  - **Built (`ui/app/src/debug.ts`, `ui/app/src/views/debugger.tsx`):**
+    - A **Runs** tab (`#/debugger?tab=runs`): filters by agent and by view (All, Open, Finished, Failed, Lost; `&state=lost` in the address), pages with `page_token`, and reads again every 5 seconds while a run in the list is open, else every 15.
+    - A **run page** (`#/debugger/run/<id>`): the state badge and the error in red; the facts (agent, peer, task, base commit, exit, how long it ran, and the lease while the run is open, the full time on hover); the time spent queued, assigned and running (`runSteps`); and the events, read page by page from `after_seq` and then followed while the run is open, with a note where the seq skips (`seqGaps`).
+    - The exit reads as a person would say it (`exitText`): "Exit 0: the agent ended well.", "No exit status: the agent talks HTTP, never started a program, or was stopped first." for -1, "None: the run was lost before it ended." for a lost run.
+    - The lease reads as the time left, or "ran out … ago: the run is about to be marked lost" (`leaseText`).
+    - A failed read is the same card as the other tabs: `Failed` now takes a `read` function, and `runFailure` names the cases (no run table outside `ahto serve`, the table not open, agents off on a public gateway, runs for admins only).
+    - The Service and Agent selects sit in a `w-52` wrapper span, so the width holds without merging classes.
+  - **Verified (2026-11-30):** a scratch gateway built from main with agents on and ollama pointed at a fake model that answers, fails, waits or calls a tool; vite pointed at it.
+    - A finished run read back exit 0 with its events in order: queued, assigned, running, prompt, usage, answer, finished. A failed one (the model answered 500) read back exit -1, "ollama: 500 Internal Server Error: model overloaded", and queued, assigned, running, prompt, failed. The REST ask offers the model no tools, so no tool-call event was seen live; the page names tool calls and results (`eventKindText`, `toolParts`, with tests) and shows any other kind by its own name.
+    - A running run showed "Lease 1 min 57 s left" and "Running 2.61 s so far".
+    - A lost run: a slow ask was started and the gateway's process killed with `kill -9`, then started again. Run `01M8Q9TQCN80M4NDXNH9BERGP1` read back "Lost" with "ahto restarted: the run was not running any more", "Exit: None: the run was lost before it ended.", and its last event "Running → Lost". The Lost view lists it with its reason. A graceful restart, tried first, gave failed with "context canceled", as the code says.
+    - Headless Chrome, light and dark, 1440 and 390 px: no sideways scroll; the Traces filter row fits with the Service select at its width. The only console errors are the scratch lake's 404 and 503, which has no repositories.
+    - `npx tsc` clean; `node --test test/*.test.ts` 425 of 425 (the run helpers in `test/debug.test.ts`); `vite build` clean; `dist` holds no repository name, no `pages.dev` host and no address other than the docs' `git@github.com` example.
