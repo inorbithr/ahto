@@ -2695,3 +2695,66 @@ Decided and built:
 - **Left open.** A load under 100 ms and 10 MB at 100k still needs a node to skip entries
   a group-signed checkpoint covers. That design is its own chunk.
 
+
+## Built: the verified marker (2026-11-30)
+
+- **Decision (owner, 2026-11-30).** Step 1, a local verified marker, is agreed on one
+  condition: the node is never blind to anything new. Six conditions came with it; each is
+  built and tested as follows.
+  1. *Only bytes this node verified itself are skipped.* The trust covers the snapshot this
+     node wrote, and only its start. `Group.start` hands it to the Restore inside
+     `raft.NewRaft` and clears it once `NewRaft` returns, and `Restore` takes it with a
+     swap, so it is used once. Raft log entries replayed after the snapshot, every later
+     append, and every InstallSnapshot or Restore from the leader are checked in full.
+     Tests: a forged entry appended after the marker is refused and the real one applies; a
+     Restore after the start takes nothing on trust; a group with this node's secret and
+     marker but no snapshot drops the trust after the start, and a later install is checked
+     in full.
+  2. *A change inside the covered prefix falls back to a full verify.* The skip holds only
+     when entry N-1 of the loaded log hashes to the marker's head, and since each entry
+     carries the hash of the one before, that binds the whole prefix. A trusted load that
+     fails is run again with no trust, so the error is the one a full check gives, at the
+     bad entry. Tests (`TestRestoreTrust`): a flipped byte, a reordered prefix and a
+     truncated prefix each give the full check's error; a marker index past the end of the
+     log, a log shorter than the marker and a head for another log each give a full check
+     and the same log; a snapshot with a byte changed inside the marked part fails the open.
+  3. *A marker copied from another node, or written without the key, is ignored.* The MAC
+     key is a secret only this node holds, and the MAC covers the node id and the network.
+     Tests: a marker copied into another node's group dir, one read under another node id
+     or network, and one with any of its 76 bytes flipped are each ignored.
+  4. *New code means a full check.* The MAC covers `p2p.VerifyVersion`, the version of the
+     log format and verify rules, bumped whenever those change. A marker of another version
+     is ignored, so the first start after such an upgrade checks everything, and its next
+     snapshot writes a marker of the new version. Tests: an old version's marker is
+     ignored, the same marker relabelled as the current version fails its MAC, and the
+     start after it checks every entry and writes a current marker.
+  5. *A hardware node key has no bytes to derive from.* The MAC key is not derived from the
+     node key. It is a random 32-byte secret in `verified.key`, mode 0600, written
+     atomically in the group dir, and made again when it is missing or the wrong size. One
+     code path serves a software key and a hardware key alike, and `authority.Open` keeps
+     its signature. A dir that cannot keep the secret gives no marker, logged, and a full
+     check on every start. Tests: the secret's mode, a wrong-size secret replaced (which
+     voids the old marker), and a read-only dir.
+  6. *A skipped check is never silent.* Each start logs "verified marker used" with the
+     entries skipped, or "verified marker ignored, checking every signature" with the
+     reason (none stored, its size, a failed MAC, another verifier version, or a newest
+     snapshot that does not hold the marked log). Tests assert each message.
+- **Format.** `verified` is 76 bytes: the verifier version (4), N (8), the head at N (32)
+  and an HMAC-SHA256 (32) over the version, N, the head, the network and the node id. It is
+  written only after the snapshot sink closes; a failed write costs one full check on the
+  next start. Load's workers also check each entry's signing key in parallel (`keyMark`),
+  so the serial apply no longer decodes those points.
+- **Threat note.** Someone who can write the group dir as the node's user can read the
+  secret and forge a marker. That is the same reach a software node key already has (a
+  same-user 0600 file), so the marker adds no new way in. With a hardware key the marker
+  is weaker than the key itself: such an attacker can make the node skip checks of its own
+  stored snapshot, not sign entries. Entries from the leader are never covered.
+- **Measured** (study 0023): restoring 100k entries takes 1,217 → 99.7 ms
+  (−91.8%, p=0.000), and 10k takes 108.7 → 8.1 ms (−92.5%). Memory and
+  allocations are unchanged (67.27 MiB and 270.2k allocations at 100k).
+- **Mutations.** Twelve were each caught: a skip without the head check, no bound on the
+  marker index, no full rerun, trust kept after a Restore, trust kept after the start, the
+  MAC not checked, the verifier version or the node id left out of the MAC, the version
+  check dropped, a wrong-size secret kept, and the ignored or used marker not logged.
+- **Left open.** Memory at 100k is 67 MiB against the 10 MB target. The state checkpoint
+  (step 2) is only built if a busy host still misses 100 ms.

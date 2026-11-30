@@ -86,6 +86,11 @@ const FlagNonCritical = 1
 // it authorizes nothing here.
 const ReaderVersion = 3
 
+// VerifyVersion names the log format and the rules a load checks each entry by. Bump it
+// whenever either changes: a verified marker written under another version is ignored, so
+// the first start after such an upgrade checks every entry again.
+const VerifyVersion = 1
+
 // mldsaReader is the reader version that parses wide entries; an earlier one refuses them.
 const mldsaReader = 3
 
@@ -147,6 +152,7 @@ type EntryV2 struct {
 	Sig     []byte
 	body    []byte // what the signature covers
 	wide    bool   // an older reader cannot parse it; see mldsaReader
+	strong  uint8  // bit i: F[i] passed SigningKey, checked off the serial path; see keyMark
 }
 
 // Actor is the credential key of the person who asked for e, nil when e names none. Any
@@ -229,6 +235,34 @@ func P256Key(b []byte) *ecdsa.PublicKey {
 		return nil
 	}
 	return pub
+}
+
+// keyAt is the field that applying an entry of kind k requires to be a signing key, or -1.
+// Load's workers check it in parallel so the serial apply does not; a wrong answer only
+// costs speed, because apply checks any field that is not marked.
+func keyAt(k byte) int {
+	switch k {
+	case KindGenesis, KindDelegate:
+		return 0
+	case KindCredential:
+		return 1
+	case KindJoin:
+		return 2
+	}
+	return -1
+}
+
+// keyMark is e's strong bits: the field keyAt names, when it is a signing key.
+func (e EntryV2) keyMark() uint8 {
+	if i := keyAt(e.Kind); i >= 0 && SigningKey(e.F[i]) {
+		return 1 << i
+	}
+	return 0
+}
+
+// signingKey is SigningKey(e.F[i]), answered from the strong bits when they hold it.
+func (e EntryV2) signingKey(i int) bool {
+	return e.strong&(1<<i) != 0 || SigningKey(e.F[i])
 }
 
 // strongKey reports whether k, 32 bytes, is an Ed25519 public key that binds its holder: a

@@ -643,7 +643,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 	f0, f1 := e.F[0], e.F[1]
 	switch e.Kind {
 	case KindGenesis:
-		if !SigningKey(f0) || !bytes.Equal(f0, e.Signer) {
+		if !e.signingKey(0) || !bytes.Equal(f0, e.Signer) {
 			return errors.New("the genesis is signed by its own key")
 		}
 		if s.ca != nil && !bytes.Equal(f0, s.ca) {
@@ -679,7 +679,7 @@ func (s *state) apply(e EntryV2, h [32]byte) error {
 		// key an older log admitted can still be taken away.
 		ok := validKey(f0)
 		if e.Kind == KindDelegate {
-			ok = SigningKey(f0)
+			ok = e.signingKey(0)
 		}
 		if !bytes.Equal(e.Signer, s.ca) {
 			return errors.New("only the CA delegates")
@@ -902,7 +902,7 @@ func (s *state) bind(e EntryV2, h [32]byte, who string, p *principal, at int) er
 		want = 16
 	}
 	switch {
-	case !SigningKey(key):
+	case !e.signingKey(at):
 		return errors.New("the credential is not a key")
 	case s.creds[string(key)] != nil:
 		return errors.New("the credential is bound already")
@@ -954,7 +954,23 @@ type LogV2 struct {
 	st      state
 	snap    atomic.Pointer[Snapshot]
 	changed atomic.Pointer[func()]
+	trust   atomic.Pointer[Trust]
+	skipped int // the entries the last load took on trust
 }
+
+// Trust is what this node itself verified: the log's first N entries, whose last hashes to
+// Head. Head binds the whole prefix, since every entry carries the hash of the one before.
+type Trust struct {
+	N    uint64
+	Head [32]byte
+}
+
+// TrustNext makes the next Restore skip the signature check of the entries t covers, when
+// the restored log's entry N-1 hashes to t.Head; any other log is checked in full. Every
+// entry is still parsed, chained and applied with its role checks, and a trusted load that
+// fails is rerun in full, so trust never changes the answer. The next Restore clears it;
+// nil clears it now.
+func (l *LogV2) TrustNext(t *Trust) { l.trust.Store(t) }
 
 // NewLogV2 is an empty log of network. ca is the tagged CA key the genesis must carry, or
 // nil to take the first genesis's; methods names the roles each method needs and is never
@@ -998,6 +1014,14 @@ func (l *LogV2) Len() uint64 {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return uint64(len(l.raws))
+}
+
+// Trusted is how many entries the last Restore took on this node's own earlier check,
+// without checking their signatures again; 0 after a full check.
+func (l *LogV2) Trusted() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.skipped
 }
 
 // Head is the hash of the last entry, zero for an empty log.
@@ -1128,7 +1152,7 @@ func LoadLogV2(path, network string, ca []byte, methods map[string]RoleSet) (*Lo
 	if err != nil {
 		return nil, err
 	}
-	if err := l.load(b); err != nil {
+	if err := l.load(b, nil); err != nil {
 		return nil, fmt.Errorf("p2p: %s: %w", path, err)
 	}
 	return l, nil
@@ -1150,8 +1174,9 @@ type checked struct {
 // on every core while this goroutine applies the finished blocks in order, so applying
 // overlaps verifying. Each entry is parsed once. At most two blocks a worker are in
 // flight, so memory stays bounded however long the log is. The first bad entry in log
-// order is the error.
-func (l *LogV2) load(b []byte) error {
+// order is the error. When t covers a prefix of b (see Trust), that prefix's signatures
+// are not checked again.
+func (l *LogV2) load(b []byte, t *Trust) error {
 	var raws [][]byte
 	for len(b) > 0 {
 		raw, rest, err := NextFrame(b, maxEntry)
@@ -1160,6 +1185,11 @@ func (l *LogV2) load(b []byte) error {
 		}
 		raws, b = append(raws, raw), rest
 	}
+	skip := 0
+	if t != nil && t.N > 0 && t.N <= uint64(len(raws)) && sha256.Sum256(raws[t.N-1]) == t.Head {
+		skip = int(t.N)
+	}
+	l.skipped = skip
 	blocks := (len(raws) + loadBlock - 1) / loadBlock
 	workers := min(runtime.GOMAXPROCS(0), blocks)
 	free := make(chan *checked, 2*workers)
@@ -1193,13 +1223,14 @@ func (l *LogV2) load(b []byte) error {
 				c.n, c.err = 0, nil
 				for _, raw := range raws[lo:min(lo+loadBlock, len(raws))] {
 					e, err := ParseV2(raw)
-					if err == nil {
+					if err == nil && lo+c.n >= skip {
 						err = dom.verify(e)
 					}
 					if err != nil {
 						c.err = fmt.Errorf("%w %d: %w", ErrBadEntry, lo+c.n, err)
 						break
 					}
+					e.strong = e.keyMark()
 					c.ents[c.n], c.hashes[c.n] = e, sha256.Sum256(raw)
 					c.n++
 				}
@@ -1235,6 +1266,13 @@ func (l *LogV2) Save(path string) error { return writeFile(path, l.Encode()) }
 
 // Encode is the log in its file form, one u32-length-framed entry after another.
 func (l *LogV2) Encode() []byte {
+	b, _ := l.EncodeTrust()
+	return b
+}
+
+// EncodeTrust is Encode with what it covers, taken under one lock. Every entry the log
+// holds was verified by this node when it was appended or loaded.
+func (l *LogV2) EncodeTrust() ([]byte, Trust) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	size := 0
@@ -1245,19 +1283,24 @@ func (l *LogV2) Encode() []byte {
 	for _, r := range l.raws {
 		buf = AppendFrame(buf, r)
 	}
-	return buf
+	return buf, Trust{N: uint64(len(l.raws)), Head: l.head}
 }
 
 // Restore replaces the log with b, a log in its file form, checked as LoadLogV2 checks a
 // file. On an error the log is unchanged. The log keeps b; the caller must not change it.
 func (l *LogV2) Restore(b []byte) error {
 	n := NewLogV2(l.network, l.ca, l.methods)
-	if err := n.load(b); err != nil {
+	err := n.load(b, l.trust.Swap(nil))
+	if err != nil && n.skipped > 0 {
+		n = NewLogV2(l.network, l.ca, l.methods)
+		err = n.load(b, nil)
+	}
+	if err != nil {
 		return err
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.raws, l.head, l.st = n.raws, n.head, n.st
+	l.raws, l.head, l.st, l.skipped = n.raws, n.head, n.st, n.skipped
 	l.publish(n.snap.Load())
 	return nil
 }
