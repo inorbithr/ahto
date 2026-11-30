@@ -338,8 +338,10 @@ this branch. This branch and its merge with `main` scan clean.
    because only this user can change a directory it owns that its parent protects.
 7. The `secrets` task scans the history behind `HEAD` (`--log-opts=HEAD`) and the working
    tree. Other branches are scanned by their own pull requests' runs. No allow rule and no
-   fixture change were needed on this branch. The other branch still carries its finding in
-   its own history and needs its own fix there.
+   fixture change were needed on this branch. On the same day `main` added an allow rule
+   for the RFC 6455 sample key to `.gitleaks.toml` (#115), which clears that branch's own
+   history; this branch now has it through a merge of `main`. The scope change still
+   matters: without it a finding on any open branch fails every pull request.
 
 ### Built (2026-11-30)
 
@@ -379,3 +381,12 @@ this branch. This branch and its merge with `main` scan clean.
 - `go vet`, `gofmt -l` and `golangci-lint` report nothing. The package builds for Linux,
   macOS, FreeBSD, OpenBSD, NetBSD, DragonFly, Solaris, illumos, AIX, Android and Windows.
 - `mise run secrets` and `gitleaks git --log-opts="origin/main..HEAD"` report no leaks.
+
+### Not done (2026-11-30)
+
+- One splice for both packages. PR #112 was merged into `main` on 2026-11-30, and this
+  branch has it through a merge of `main`, so `vsock.splice` (`src/vsock/splice.go`) and
+  `gate.splice`/`gate.pipe` (`src/egress/gate.go`) now sit side by side. Folding them into
+  one helper is still a separate change; it is the only duplicate found in chunk 2.
+- The launcher that creates `<chroot_dir>/vsock` before the jailer starts, with the guest
+  side and the wiring listed in chunk 1.
