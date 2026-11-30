@@ -413,7 +413,12 @@ func (e *Engine) limited(ctx context.Context, sql string, rows int) (string, cli
 	// The newline ends a trailing line comment of sql.
 	from := fmt.Sprintf("FROM (\n%s\n)", c.body())
 	describe := "DESCRIBE SELECT * "
-	cols, err := e.SQL(ctx, describe+from)
+	// DESCRIBE binds every table sql reads, so a run view it may not read fails here.
+	pctx, gate := probe(ctx)
+	cols, err := e.SQL(pctx, describe+from)
+	if err != nil && gate.wasDenied() {
+		return "", c, 0, gate.refusal()
+	}
 	if err != nil {
 		return "", c, 0, c.err(len(describe+"FROM (\n"), err)
 	}

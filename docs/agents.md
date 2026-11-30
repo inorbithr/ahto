@@ -69,7 +69,7 @@ below).
 
 ## Runs
 
-`ahto serve` records every run and ask in its run table ([configuration](configuration.md#runs)).
+`ahto serve` records every run and ask in its run table ([configuration](configuration.md#runs)); a network admin reads it with SQL ([querying](querying.md#agent-runs)).
 Each reply carries the run's `run_id`. A run moves `queued`, `assigned` (to this node),
 `running`, then `finished` or `failed` with the exit code of a CLI agent and the error. Its
 events are the state changes, the prompt, each tool call and tool result the agent reports,
@@ -183,7 +183,7 @@ The design is [RFC 0030](../atlas/rfc/0030-agent-dispatch-to-a-peer-sandbox.md).
 - The proxy that keeps the agent's credentials out of its hands (RFC 0022) is in use when
   `claude` or `codex` run with `auth: api_key`. Two building blocks have code and tests but
   no command or API yet: a workspace an agent works in and hands back as a patch (RFC 0023).
-  Do not rely on it. The run table (RFC 0024) is not part of the SQL query service yet.
+  Do not rely on it.
 
 The design is [RFC 0016](../atlas/rfc/0016-agents-one-base-package-for-claude-codex-grok-mistral-ollama.md).
 

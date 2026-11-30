@@ -60,13 +60,13 @@ func (s *Server) Local() (protocol.Local, error) {
 	return protocol.Local{Name: Name, Desc: &agentv1.AgentService_ServiceDesc, Impl: s, Files: files}, nil
 }
 
-// refuse says whether the service answers the call of ctx. A public gateway answers
+// Refuse says whether the service answers the call of ctx. A public gateway answers
 // none. One that accepts remote clients answers a person the gateway signed in only:
 // with identity on, the gateway lets an admin of the network alone call this service
 // (identity.Authorize), and with identity off there is no person, so it answers no one.
 // The gateway builds the metadata a backend reads after it authorized the call; a client
 // cannot set it.
-func (s *Server) refuse(ctx context.Context) error {
+func (s *Server) Refuse(ctx context.Context) error {
 	switch {
 	case s.public.Load():
 		return status.Error(codes.PermissionDenied, "agents run on the owner's machine only; this gateway is public")
@@ -77,7 +77,7 @@ func (s *Server) refuse(ctx context.Context) error {
 }
 
 func (s *Server) ListAgents(ctx context.Context, _ *agentv1.ListAgentsRequest) (*agentv1.ListAgentsResponse, error) {
-	if err := s.refuse(ctx); err != nil {
+	if err := s.Refuse(ctx); err != nil {
 		return nil, err
 	}
 	resp := &agentv1.ListAgentsResponse{DefaultAgent: s.reg.Default()}
@@ -109,7 +109,7 @@ type task interface {
 // set, on that peer. The channel ends after the row does; the string is the run's id, ""
 // when the server keeps no table.
 func (s *Server) start(ctx context.Context, req task) (<-chan Event, string, error) {
-	if err := s.refuse(ctx); err != nil {
+	if err := s.Refuse(ctx); err != nil {
 		return nil, "", err
 	}
 	// An agent here runs as this machine's user, outside any sandbox, so only a caller
@@ -248,10 +248,10 @@ func EventFromPB(e *agentv1.Event) Event {
 		}
 	}
 	if p := e.GetPatch(); p != nil {
-		out.Patch = &Patch{
+		out.Patch = &Patch{Patch: runs.Patch{
 			Files: p.GetFiles(), Commands: p.GetCommands(), Hosts: p.GetHosts(), BaseCommit: p.GetBaseCommit(),
-			DiffSHA256: p.GetDiffSha256(), Diff: p.GetDiff(), Truncated: p.GetTruncated(), RefusedHosts: p.GetRefusedHosts(), ListsCut: p.GetListsCut(),
-		}
+			DiffSHA256: p.GetDiffSha256(), Truncated: p.GetTruncated(), RefusedHosts: p.GetRefusedHosts(), ListsCut: p.GetListsCut(),
+		}, Diff: p.GetDiff()}
 	}
 	return out
 }

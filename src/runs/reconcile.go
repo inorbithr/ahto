@@ -123,15 +123,17 @@ func (st *Store) ExpireEvery(ctx context.Context, every time.Duration, lost func
 }
 
 // Prune deletes every finished, failed or lost run that ended before before, with its
-// events, in one transaction, and returns how many runs it deleted. A live or queued
+// events and its patch summary, in one transaction, and returns how many runs it deleted. A live or queued
 // run is never pruned, however old.
 func (st *Store) Prune(ctx context.Context, before time.Time) (int64, error) {
 	before = stamp(func() time.Time { return before })
 	const old = `state IN ('finished', 'failed', 'lost') AND ended_at < ?`
 	var n int64
 	err := st.write(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM run_events WHERE run_id IN (SELECT id FROM runs WHERE `+old+`)`, before); err != nil {
-			return err
+		for _, table := range []string{"run_events", "run_patches"} {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE run_id IN (SELECT id FROM runs WHERE `+old+`)`, before); err != nil {
+				return err
+			}
 		}
 		res, err := tx.ExecContext(ctx, `DELETE FROM runs WHERE `+old, before)
 		if err != nil {

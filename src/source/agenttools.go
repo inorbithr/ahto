@@ -30,9 +30,7 @@ func (s *Server) agentTools() []function.Builtin {
 		{Name: "container", Type: function.ParamString, Description: "the receiver type or class of a method, or the type of a field; empty matches any"},
 		{Name: "path", Type: function.ParamPath, Description: "a directory or file the definition is at or under; empty is the whole tree"},
 	}
-	section := []function.Col{{Name: "section", Type: function.Text}, {Name: "path", Type: function.Text}, {Name: "line", Type: function.Int},
-		{Name: "name", Type: function.Text}, {Name: "detail", Type: function.Text}}
-	return []function.Builtin{
+	return append([]function.Builtin{
 		s.lake(function.Builtin{
 			Name: "explain_symbol", Title: "Explain a symbol", Category: function.CategoryQuality, Pure: true,
 			Description: "Everything about one symbol in one answer: its definitions (kind, container, signature), doc, callers, callees, references, the tests that reach it, " +
@@ -41,7 +39,7 @@ func (s *Server) agentTools() []function.Builtin {
 				"A name the tree does not define answers one not_found row.",
 			Tags:    []string{"agent", "symbol", "callers", "callees", "definition", "owners", "tests"},
 			Params:  append(append([]function.Param{}, nameParams...), sectionLimit(20)),
-			Columns: section,
+			Columns: sectionCols,
 		}, agentQuery(explainSymbol)),
 		s.lake(function.Builtin{
 			Name: "symbol_history", Title: "Symbol history", Category: function.CategoryHistory, Pure: true,
@@ -81,10 +79,14 @@ func (s *Server) agentTools() []function.Builtin {
 				{Name: "diff", Type: function.ParamString, Description: "a unified diff, as git diff prints it"},
 				{Name: "paths", Type: function.ParamString, Description: "changed paths, separated by commas or spaces"},
 				sectionLimit(50)},
-			Columns: section,
+			Columns: sectionCols,
 		}, agentQuery(impact)),
-	}
+	}, s.runTools()...)
 }
+
+// sectionCols are the columns of a sectioned answer (cut).
+var sectionCols = []function.Col{{Name: "section", Type: function.Text}, {Name: "path", Type: function.Text}, {Name: "line", Type: function.Int},
+	{Name: "name", Type: function.Text}, {Name: "detail", Type: function.Text}}
 
 // sectionLimit is the most rows per section of a sectioned answer, def by default.
 func sectionLimit(def int) function.Param {
@@ -343,14 +345,15 @@ func explainSymbol(ctx context.Context, r *query.Repo, c git.OID, call function.
 
 // cut is the final query of a sectioned answer u (o, section, path, line, name, detail,
 // rn): the first limit rows of each section, and after a section cut short one more row,
-// whose name is the section and whose detail says how many rows were left out.
+// whose name is the section and whose detail says how many rows were left out. A row
+// with rn 0 or less is always kept and not counted.
 func cut(call function.BuiltinCall) string {
 	n := limit(call)
 	return `SELECT section, path, line, name, detail FROM (
   SELECT o, rn, section, path, line, name, detail FROM u WHERE rn <= ` + n + `
   UNION ALL
   SELECT o, ` + n + ` + 1, 'more', NULL, NULL, section, (count(*) - ` + n + `) || ' more of ' || count(*) || '; raise limit to see them'
-  FROM u GROUP BY o, section HAVING count(*) > ` + n + `
+  FROM u WHERE rn > 0 GROUP BY o, section HAVING count(*) > ` + n + `
 ) ORDER BY o, rn`
 }
 

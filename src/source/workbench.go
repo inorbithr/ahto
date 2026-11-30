@@ -297,6 +297,7 @@ func (s *Server) RunQuery(ctx context.Context, req *sourcev1.RunQueryRequest) (*
 		return nil, err
 	}
 	defer done()
+	ctx = s.withRuns(ctx)
 	st, release, err := s.acquire(ctx)
 	if err != nil {
 		return nil, err
@@ -329,6 +330,7 @@ func (s *Server) StreamQuery(req *sourcev1.StreamQueryRequest, stream grpc.Serve
 		return err
 	}
 	defer done()
+	ctx = s.withRuns(ctx)
 	st, release, err := s.acquire(ctx)
 	if err != nil {
 		return err
@@ -466,7 +468,7 @@ func (s *Server) queryError(ctx context.Context, err error) error {
 			return status.Error(codes.InvalidArgument, msg)
 		}
 		return st.Err()
-	case errors.Is(err, query.ErrInvalid), errors.Is(err, context.Canceled), errors.Is(err, duckdb.ErrArrowNotBuilt):
+	case errors.Is(err, query.ErrInvalid), errors.Is(err, query.ErrDenied), errors.Is(err, context.Canceled), errors.Is(err, duckdb.ErrArrowNotBuilt):
 		return grpcError(err)
 	case s.public.Load():
 		return status.Error(codes.InvalidArgument, "the query failed")

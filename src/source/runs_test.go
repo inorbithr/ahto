@@ -1,0 +1,365 @@
+package source
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/rs/zerolog"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
+
+	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
+	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
+	"github.com/inorbithr/ahto/src/function"
+	"github.com/inorbithr/ahto/src/git/gittest"
+	"github.com/inorbithr/ahto/src/query"
+	"github.com/inorbithr/ahto/src/runs"
+)
+
+// runKey is a fake GitHub token the runs of runFixture print, run and clone with.
+var runKey = "ghp_" + strings.Repeat("Zq7Xw2Lp9K", 4)[:36]
+
+// runFixture is a small repository served, and a run table at path with two runs: a
+// finished one with many events and a patch (created 2026-11-29 10:00 UTC), and a failed
+// one (2026-11-30 10:00 UTC). The table is set on the server for an admin, until deny is
+// set.
+type runFixture struct {
+	*fixtureServer
+	st       *runs.Store
+	path     string
+	done     string
+	failed   string
+	deny     atomic.Bool
+	admitted atomic.Int64
+}
+
+func newRunFixture(t *testing.T) *runFixture {
+	t.Helper()
+	w := gittest.Init(t)
+	gittest.Commit(t, w, "a.go", "package a\n", "add a")
+	gittest.Git(t, w, "tag", "v1") // crawlInto asks for every tag
+	f := &runFixture{fixtureServer: serve(t, w), path: filepath.Join(t.TempDir(), "runs", "runs.duckdb")}
+
+	var mu sync.Mutex
+	now := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); now = now.Add(time.Second); return now }
+	set := func(t time.Time) { mu.Lock(); now = t; mu.Unlock() }
+	st, err := runs.Open(t.Context(), runs.Settings{Path: f.path}, runs.Options{Now: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	f.st = st
+	ctx := t.Context()
+	must := func(_ any, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	r, err := st.Create(ctx, runs.New{Agent: "claude", BaseCommit: "0123456789abcdef0123456789abcdef01234567", Provider: "firecracker",
+		Repo: "https://x-access-token:" + runKey + "@example.com/r.git"})
+	must(r, err)
+	f.done = r.ID
+	must(st.Assign(ctx, r.ID, "linux-1", time.Hour))
+	must(st.Start(ctx, r.ID, "linux-1", time.Hour))
+	must(st.AddEvent(ctx, r.ID, "tool", "export GITHUB_TOKEN="+runKey))
+	for i := range 100 {
+		must(st.AddEvent(ctx, r.ID, "tool_call", fmt.Sprintf(`{"name":"Bash","input":{"command":"go test ./pkg/m%d/... -run TestCase%d -count=1"}}`, i, i)))
+		must(st.AddEvent(ctx, r.ID, "tool_result", fmt.Sprintf("ok  \texample.com/m/pkg/m%d\t0.%03ds\n--- PASS: TestCase%d (0.00s)\nPASS\ncoverage: %d.0%% of statements", i, i, i, i%100)))
+	}
+	files := make([]string, 12)
+	for i := range files {
+		files[i] = fmt.Sprintf("pkg/m%d/m.go", i)
+	}
+	must(st.AddPatch(ctx, r.ID, "patch: 12 files", runs.Patch{
+		Files: files, Commands: []string{"git clone https://x-access-token:" + runKey + "@example.com/r.git", "go test ./...", "go vet ./..."},
+		Hosts: []string{"proxy.golang.org", "sum.golang.org"}, RefusedHosts: []string{"evil.example.com"},
+		BaseCommit: "0123456789abcdef0123456789abcdef01234567", DiffSHA256: strings.Repeat("ab", 32),
+	}))
+	must(st.Finish(ctx, r.ID, "linux-1", 0))
+
+	set(time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC))
+	r, err = st.Create(ctx, runs.New{Agent: "codex", BaseCommit: "fedcba9876543210fedcba9876543210fedcba98", Provider: "docker", Repo: "https://example.com/r.git"})
+	must(r, err)
+	f.failed = r.ID
+	must(st.Assign(ctx, r.ID, "linux-2", time.Hour))
+	must(st.Start(ctx, r.ID, "linux-2", time.Hour))
+	must(st.Fail(ctx, r.ID, "linux-2", 2, "the agent exited 2; mail ops@example.com"))
+
+	f.srv.SetRuns(st, func(context.Context) error {
+		f.admitted.Add(1)
+		if f.deny.Load() {
+			return status.Error(codes.PermissionDenied, "not a network admin")
+		}
+		return nil
+	})
+	return f
+}
+
+// builtin is the built-in name of f.
+func (f *runFixture) builtin(t *testing.T, name string) function.Builtin {
+	t.Helper()
+	i := slices.IndexFunc(f.srv.Builtins(), func(b function.Builtin) bool { return b.Name == name })
+	if i < 0 {
+		t.Fatalf("no built-in %s", name)
+	}
+	return f.srv.Builtins()[i]
+}
+
+// call runs the run built-in name with no repository, its defaults under args.
+func (f *runFixture) call(t *testing.T, name string, args map[string]string) ([]map[string]string, error) {
+	t.Helper()
+	b := f.builtin(t, name)
+	call := function.BuiltinCall{Args: map[string]string{}}
+	for _, p := range b.Params {
+		call.Args[p.Name] = p.Default
+	}
+	for k, v := range args {
+		call.Args[k] = v
+	}
+	rr, err := b.Run(t.Context(), call)
+	if err != nil {
+		return nil, err
+	}
+	defer rr.Release()
+	var out []map[string]string
+	for rr.Next() {
+		rec := rr.RecordBatch()
+		for r := range int(rec.NumRows()) {
+			row := map[string]string{}
+			for c, col := range rec.Columns() {
+				if !col.IsNull(r) {
+					row[rec.ColumnName(c)] = strings.Clone(col.ValueStr(r))
+				}
+			}
+			out = append(out, row)
+		}
+	}
+	return out, rr.Err()
+}
+
+// A network admin reads the run views with RunQuery; anyone else, a gateway with no run
+// table and a public gateway are refused with 403 by RunQuery, StreamQuery and the run
+// built-ins, and the Arrow query route and a function's SQL never read them.
+func TestRunTablePermissions(t *testing.T) {
+	if !duckdb.ArrowBuilt {
+		t.Skip("the run built-ins answer Arrow; build with -tags=duckdb_arrow")
+	}
+	f := newRunFixture(t)
+	_, resp, body := f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "SELECT id, state FROM runs ORDER BY created_at", Limit: 10})
+	if got := fmt.Sprint(resp.GetRows()); !strings.Contains(got, f.done) || !strings.Contains(got, f.failed) {
+		t.Fatalf("an admin's RunQuery: %s", body)
+	}
+	if rows, err := f.call(t, "run_summary", nil); err != nil || len(rows) != 2 {
+		t.Fatalf("an admin's run_summary: %v %v", rows, err)
+	}
+
+	var repos sourcev1.ListRepositoriesResponse
+	f.rest(t, "/v1/source/repositories", nil, &repos)
+	repo := repos.GetRepositories()[0].GetId()
+	refused := func(why string) {
+		t.Helper()
+		for _, sql := range []string{"SELECT * FROM runs", "SELECT count(*) FROM run_events", "SELECT files FROM run_changes"} {
+			ans, _, body := f.runQuery(t, &sourcev1.RunQueryRequest{Sql: sql, Limit: 10})
+			if ans.StatusCode != http.StatusForbidden || !strings.Contains(string(body), why) {
+				t.Errorf("RunQuery %s: %d %s; want 403 saying %q", sql, ans.StatusCode, body, why)
+			}
+			ans, body = f.get(t, "/v1/source/query/stream?"+url.Values{"sql": {sql}}.Encode())
+			if ans.StatusCode == http.StatusOK && !strings.Contains(string(body), "network admin") || strings.Contains(string(body), f.done) {
+				t.Errorf("StreamQuery %s: %d %s; want a refusal", sql, ans.StatusCode, body)
+			}
+		}
+		for _, name := range []string{"run_changes", "run_summary"} {
+			if _, err := f.call(t, name, nil); status.Code(err) != codes.PermissionDenied || !strings.Contains(err.Error(), why) {
+				t.Errorf("%s: %v; want PermissionDenied saying %q", name, err, why)
+			}
+		}
+	}
+	f.deny.Store(true)
+	refused("not a network admin")
+	f.deny.Store(false)
+	f.srv.SetPublic(true)
+	refused("this gateway is public")
+	f.srv.SetPublic(false)
+	f.srv.SetRuns(nil, nil)
+	refused("keeps no run table")
+	f.srv.SetRuns(f.st, nil)
+	refused("no check of the caller")
+	f.srv.SetRuns(f.st, func(context.Context) error { return nil })
+
+	// The Arrow query route and a function's SQL carry no gate, even for an admin.
+	ans, body := f.get(t, "/arrow/v1/"+repo+"/query?"+url.Values{"sql": {"SELECT * FROM runs"}}.Encode())
+	if ans.StatusCode == http.StatusOK || strings.Contains(string(body), f.done) {
+		t.Errorf("the Arrow query route read the run table: %d %s", ans.StatusCode, body)
+	}
+	if rr, err := f.srv.FunctionSQL().QueryArrow(t.Context(), "SELECT * FROM runs"); err == nil || !errors.Is(err, query.ErrDenied) {
+		if rr != nil {
+			rr.Release()
+		}
+		t.Errorf("a function's SQL read the run table: %v", err)
+	}
+}
+
+// run_changes and run_summary answer the run table in a few bounded rows, through the
+// function service with no repository, and with every secret, login and address masked.
+func TestRunBuiltins(t *testing.T) {
+	if !duckdb.ArrowBuilt {
+		t.Skip("the run built-ins answer Arrow; build with -tags=duckdb_arrow")
+	}
+	f := newRunFixture(t)
+
+	rows, err := f.call(t, "run_changes", map[string]string{"run_id": f.done, "limit": "5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []map[string]string{
+		{"section": "commit", "name": "run", "detail": f.done},
+		{"section": "commit", "name": "state", "detail": "finished"},
+		{"section": "commit", "name": "provider", "detail": "firecracker"},
+		{"section": "commit", "name": "repo", "detail": "https://***@example.com/r.git"},
+		{"section": "commit", "name": "diff_sha256", "detail": strings.Repeat("ab", 32)},
+		{"section": "commit", "name": "created_at", "detail": "1795946401"},
+		{"section": "files", "path": "pkg/m0/m.go"},
+		{"section": "files", "path": "pkg/m4/m.go"},
+		{"section": "more", "name": "files", "detail": "7 more of 12; raise limit to see them"},
+		{"section": "commands", "detail": "go test ./..."},
+		{"section": "hosts", "name": "proxy.golang.org", "detail": "reached"},
+		{"section": "hosts", "name": "evil.example.com", "detail": "refused"},
+	} {
+		if !has(rows, want) {
+			t.Errorf("run_changes has no row %v:\n%v", want, rows)
+		}
+	}
+	if has(rows, map[string]string{"section": "files", "path": "pkg/m5/m.go"}) {
+		t.Errorf("run_changes went past its limit: %v", rows)
+	}
+
+	latest, err := f.call(t, "run_changes", nil)
+	if err != nil || !has(latest, map[string]string{"section": "commit", "name": "run", "detail": f.failed}) {
+		t.Errorf("run_changes without run_id: %v %v; want the latest run", latest, err)
+	}
+	missing, err := f.call(t, "run_changes", map[string]string{"run_id": "01NOSUCHRUN"})
+	if err != nil || len(missing) != 1 || !has(missing, map[string]string{"section": "not_found", "name": "01NOSUCHRUN", "detail": "no run has this id"}) {
+		t.Errorf("run_changes of an unknown run: %v %v", missing, err)
+	}
+
+	sum, err := f.call(t, "run_summary", nil)
+	if err != nil || len(sum) != 2 || sum[0]["run_id"] != f.failed || sum[1]["run_id"] != f.done {
+		t.Fatalf("run_summary: %v %v; want both runs, newest first", sum, err)
+	}
+	if !has(sum, map[string]string{"run_id": f.done, "files": "12", "commands": "3", "hosts": "2", "state": "finished"}) ||
+		!has(sum, map[string]string{"run_id": f.failed, "state": "failed", "error": "the agent exited 2; mail <email>"}) {
+		t.Errorf("run_summary rows %v", sum)
+	}
+	for args, want := range map[string]string{
+		"state=failed":                      f.failed,
+		"state=finished":                    f.done,
+		"since=2026-11-30T00:00:00Z":        f.failed,
+		"state=finished&since=8760h":        f.done,
+		"state=running":                     "",
+		"since=2026-12-01T00:00:00Z":        "",
+		"state=any&limit=1":                 f.failed,
+		"since=2026-11-29T01:00:00%2B01:00": f.failed + "," + f.done,
+	} {
+		q, _ := url.ParseQuery(args)
+		a := map[string]string{}
+		for k := range q {
+			a[k] = q.Get(k)
+		}
+		got, err := f.call(t, "run_summary", a)
+		if err != nil {
+			t.Errorf("run_summary %s: %v", args, err)
+			continue
+		}
+		var ids []string
+		for _, r := range got {
+			ids = append(ids, r["run_id"])
+		}
+		if strings.Join(ids, ",") != want {
+			t.Errorf("run_summary %s: %v, want %s", args, ids, want)
+		}
+	}
+	if _, err := f.call(t, "run_summary", map[string]string{"since": "yesterday"}); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("run_summary since=yesterday: %v; want InvalidArgument", err)
+	}
+
+	// Through the function service: listed, and called with no repository.
+	fns, err := function.NewServer(function.ServerOptions{Dir: t.TempDir(), Resolve: f.srv.FunctionResolve(), Builtins: f.srv.Builtins(), Logger: zerolog.Nop()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := fns.List(t.Context(), &functionv1.ListRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"run_changes", "run_summary"} {
+		if !slices.ContainsFunc(list.GetFunctions(), func(fn *functionv1.FunctionInfo) bool { return fn.GetName() == name && fn.GetDescription() != "" }) {
+			t.Errorf("function List has no %s", name)
+		}
+	}
+	res, err := fns.Call(t.Context(), &functionv1.CallRequest{Name: "run_changes", Args: map[string]string{"run_id": f.done}})
+	if err != nil || res.GetError() != nil {
+		t.Fatalf("Call run_changes with no repository: %v %v", err, res.GetError())
+	}
+	call, err := protojson.Marshal(res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.deny.Store(true)
+	if res, err := fns.Call(t.Context(), &functionv1.CallRequest{Name: "run_summary"}); status.Code(err) != codes.PermissionDenied && !strings.Contains(res.GetError().GetMessage(), "not a network admin") {
+		t.Errorf("Call run_summary by a non-admin: %v %v", err, res)
+	}
+	f.deny.Store(false)
+
+	// What an agent reads: every event of the run as raw SQL, against the run_changes
+	// view and the run_changes built-in (RFC 0033, "Queries become functions").
+	_, ev, events := f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "SELECT * FROM run_events WHERE run_id = '" + f.done + "'", Limit: 1000})
+	_, _, view := f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "SELECT * FROM run_changes WHERE run_id = '" + f.done + "'", Limit: 10})
+	t.Logf("bytes: %d run_events rows %d, the run_changes view %d, the run_changes built-in %d", len(ev.GetRows()), len(events), len(view), len(call))
+	if len(call) >= len(events)/10 {
+		t.Errorf("the built-in answered %d bytes, the events %d; want under a tenth", len(call), len(events))
+	}
+
+	// No answer and no byte of the run table file holds the key.
+	var all strings.Builder
+	fmt.Fprint(&all, rows, latest, sum, string(call), string(events), string(view))
+	for _, v := range runs.Views {
+		_, _, b := f.runQuery(t, &sourcev1.RunQueryRequest{Sql: "SELECT * FROM " + v.Name, Limit: 1000})
+		all.Write(b)
+	}
+	if !strings.Contains(all.String(), f.done) {
+		t.Fatal("the answers do not hold the run")
+	}
+	if strings.Contains(all.String(), runKey) || strings.Contains(all.String(), runKey[4:]) || strings.Contains(all.String(), "ops@example.com") {
+		t.Errorf("an answer holds the key or the address")
+	}
+	f.srv.SetRuns(nil, nil)
+	if err := f.st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(f.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), f.done) {
+		t.Fatal("the run table file does not hold the run")
+	}
+	if strings.Contains(string(data), runKey) || strings.Contains(string(data), runKey[4:]) {
+		t.Errorf("the run table file holds the key")
+	}
+}

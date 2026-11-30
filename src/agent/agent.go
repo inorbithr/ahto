@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"github.com/inorbithr/ahto/src/runs"
 )
 
 // Agent is one coding agent.
@@ -92,7 +94,7 @@ const (
 	EventDone       = "done"        // the run ended; Text holds the final answer
 	// EventPatch is what a run in a sandbox changed (Patch), sent once, before
 	// EventDone, by a run dispatched to a peer (RFC 0030).
-	EventPatch = "patch"
+	EventPatch = runs.KindPatch
 )
 
 // Event is one thing that happened in a run.
@@ -109,22 +111,13 @@ type Event struct {
 	Patch *Patch
 }
 
-// Patch is what a run in a sandbox changed: the files, the commands the agent ran, the
-// hosts its sandbox reached, and the diff against the commit it started from.
+// Patch is what a run in a sandbox changed: the summary the run table keeps
+// (runs.Patch: the files, the commands the agent ran, the hosts its sandbox reached and
+// the hash of the diff), and the diff against the commit it started from.
 type Patch struct {
-	Files      []string
-	Commands   []string
-	Hosts      []string
-	BaseCommit string
-	// DiffSHA256 is the SHA-256 of the whole diff, in hex.
-	DiffSHA256 string
+	runs.Patch
 	// Diff is the diff as git diff --binary writes it; nil when Truncated.
-	Diff      []byte
-	Truncated bool
-	// RefusedHosts are the hosts the sandbox asked its egress gate for and was refused.
-	RefusedHosts []string
-	// ListsCut is set when Files, Commands, Hosts or RefusedHosts was cut at its cap (MaxListed).
-	ListsCut bool
+	Diff []byte
 }
 
 // ToolCall is a tool the agent called, and its answer once it came.

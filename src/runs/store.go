@@ -136,6 +136,8 @@ type Run struct {
 	TaskID     string // the task it serves; "" for none
 	Agent      string
 	BaseCommit string
+	Provider   string // the sandbox provider it runs in; "" for none
+	Repo       string // the repository it works on, cleaned; "" for none
 	Peer       string // the peer it is assigned to; "" while queued
 	State      State
 	CreatedAt  time.Time
@@ -169,6 +171,9 @@ type New struct {
 	TaskID     string
 	Agent      string
 	BaseCommit string
+	Provider   string
+	// Repo is the repository URL; the store keeps it cleaned, like an event's text.
+	Repo string
 }
 
 // Change asks for one transition.
@@ -191,7 +196,7 @@ type Change struct {
 	Reason string
 }
 
-const runColumns = `id, COALESCE(task_id, ''), agent, base_commit, peer, state, created_at, queued_at,
+const runColumns = `id, COALESCE(task_id, ''), agent, base_commit, provider, repo, peer, state, created_at, queued_at,
 	assigned_at, started_at, ended_at, lease_until, exit_code, error, last_seq`
 
 type scanner interface{ Scan(dest ...any) error }
@@ -201,7 +206,7 @@ func scanRun(sc scanner) (Run, error) {
 	var assigned, started, ended, lease sql.NullTime
 	var code sql.NullInt64
 	var state string
-	if err := sc.Scan(&r.ID, &r.TaskID, &r.Agent, &r.BaseCommit, &r.Peer, &state, &r.CreatedAt,
+	if err := sc.Scan(&r.ID, &r.TaskID, &r.Agent, &r.BaseCommit, &r.Provider, &r.Repo, &r.Peer, &state, &r.CreatedAt,
 		&r.QueuedAt, &assigned, &started, &ended, &lease, &code, &r.Error, &r.Seq); err != nil {
 		return Run{}, err
 	}
@@ -270,8 +275,8 @@ func (st *Store) Create(ctx context.Context, n New) (Run, error) {
 	}
 	var out Run
 	err := st.write(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO runs (id, task_id, agent, base_commit, state, created_at, queued_at, last_seq)
-			VALUES (?, ?, ?, ?, ?, ?, ?, 1)`, id, task, n.Agent, n.BaseCommit, Queued, now, now); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO runs (id, task_id, agent, base_commit, provider, repo, state, created_at, queued_at, last_seq)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`, id, task, n.Agent, n.BaseCommit, clean(n.Provider), clean(n.Repo), Queued, now, now); err != nil {
 			return err
 		}
 		if err := insertEvent(ctx, tx, &Event{RunID: id, Seq: 1, At: now, Kind: KindState, To: Queued}); err != nil {
@@ -458,12 +463,14 @@ const MaxText = 8 << 10
 // clipped is what words.Clip adds to a text it cut; clean leaves room for it.
 const clipped = "..."
 
-// clean is text as the store keeps it: its secrets masked (secscan.Redact), the
-// passwords and query strings of its URLs dropped (git.Redact), and cut to MaxText. A
-// prompt or a tool's output holds what the agent read, keys and tokens too. The text is
-// cut to twice MaxText before the scan, so a long output costs no more than that.
+// clean is text as the store keeps it: printable only (words.Printable: a peer's text
+// carries no terminal escapes into a query's output), its secrets masked
+// (secscan.Redact), the passwords and query strings of its URLs dropped (git.Redact),
+// and cut to MaxText. A prompt or a tool's output holds what the agent read, keys and
+// tokens too. The text is cut to twice MaxText before the scan, so a long output costs
+// no more than that.
 func clean(text string) string {
-	return words.Clip(git.Redact(secscan.Redact(words.Clip(text, 2*MaxText))), MaxText-len(clipped))
+	return words.Clip(git.Redact(secscan.Redact(words.Printable(words.Clip(text, 2*MaxText)))), MaxText-len(clipped))
 }
 
 // insertEvent adds e with its text cleaned, which it writes back into e.
@@ -553,6 +560,11 @@ func (st *Store) Renew(ctx context.Context, id, peer string, lease time.Duration
 // AddEvent appends an event of kind to a run's log with its next seq. Any run takes
 // events, a final one too; kind is not KindState, which only transitions write.
 func (st *Store) AddEvent(ctx context.Context, id, kind, text string) (Event, error) {
+	return st.addEvent(ctx, id, kind, text, nil)
+}
+
+// addEvent is AddEvent that also runs also, when set, in the same transaction.
+func (st *Store) addEvent(ctx context.Context, id, kind, text string, also func(tx *sql.Tx) error) (Event, error) {
 	if kind == "" || kind == KindState {
 		return Event{}, fmt.Errorf("runs: an event kind is not empty and not %q", KindState)
 	}
@@ -567,7 +579,13 @@ func (st *Store) AddEvent(ctx context.Context, id, kind, text string) (Event, er
 			return err
 		}
 		out = e
-		return insertEvent(ctx, tx, &out)
+		if err := insertEvent(ctx, tx, &out); err != nil {
+			return err
+		}
+		if also != nil {
+			return also(tx)
+		}
+		return nil
 	})
 	return out, err
 }
