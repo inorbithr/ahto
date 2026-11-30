@@ -17,7 +17,7 @@ linters:
     # Generated from proto/ by `mise run proto`.
     generated: strict
     paths:
-      - src/pb/ahto
+      - sdk/go/ahto
     rules:
       # Tests write fixtures with the modes they test.
       - path: _test\.go
@@ -35,7 +35,7 @@ formatters:
     - gofmt
   exclusions:
     paths:
-      - src/pb/ahto
+      - sdk/go/ahto
 
 run:
   # Loading packages compiles DuckDB's cgo code; on a cold CI runner, next to vet and

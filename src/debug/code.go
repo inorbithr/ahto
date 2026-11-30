@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	debugv1 "github.com/inorbithr/ahto/src/pb/ahto/debug/v1"
-	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
+	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
+	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 )
 
 // Source is what the debug service reads of the lake: the source service (src/source),

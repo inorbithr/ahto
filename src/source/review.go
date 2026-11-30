@@ -9,9 +9,9 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/forge"
 	"github.com/inorbithr/ahto/src/lake"
-	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/query"
 )
 

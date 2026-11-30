@@ -7,10 +7,10 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/parse"
-	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
 )
 
 // TestGetSyntax: the tree of a Go file at a commit, parsed on demand before ahto parse and

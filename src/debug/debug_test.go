@@ -24,8 +24,8 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
-	debugv1 "github.com/inorbithr/ahto/src/pb/ahto/debug/v1"
-	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
+	debugv1 "github.com/inorbithr/ahto/sdk/go/ahto/debug/v1"
+	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/protocol"
 )
 

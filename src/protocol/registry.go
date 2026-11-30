@@ -26,11 +26,11 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/descriptorpb"
 
+	"github.com/inorbithr/ahto/sdk/go"
+	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
+	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/base"
 	"github.com/inorbithr/ahto/src/inproc"
-	"github.com/inorbithr/ahto/src/pb"
-	basev1 "github.com/inorbithr/ahto/src/pb/ahto/base/v1"
-	identityv1 "github.com/inorbithr/ahto/src/pb/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 )
 

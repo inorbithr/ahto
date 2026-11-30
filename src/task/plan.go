@@ -7,8 +7,8 @@ import (
 	"slices"
 	"time"
 
+	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/internal/paging"
-	taskv1 "github.com/inorbithr/ahto/src/pb/ahto/task/v1"
 )
 
 // The planning reads: PlanTasks, GetChain and ListLate all read one plan, made from

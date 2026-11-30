@@ -17,7 +17,7 @@ import "google/api/annotations.proto";
 import "google/protobuf/field_mask.proto";
 import "google/protobuf/timestamp.proto";
 
-option go_package = "github.com/inorbithr/ahto/src/pb/ahto/task/v1;taskv1";
+option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/task/v1;taskv1";
 
 // TaskService keeps the node's tasks: a tree of projects, plans and steps, with links
 // between them, states with rules, and the history of every change.

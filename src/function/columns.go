@@ -9,9 +9,9 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 
+	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	ahtoarrow "github.com/inorbithr/ahto/src/adapters/arrow"
 	"github.com/inorbithr/ahto/src/function/guest"
-	functionv1 "github.com/inorbithr/ahto/src/pb/ahto/function/v1"
 )
 
 // Conversions between Arrow, which callers and the lake speak, and the column layout of

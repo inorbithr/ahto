@@ -6,7 +6,7 @@ package ahto.base.v1;
 
 import "google/protobuf/descriptor.proto";
 
-option go_package = "github.com/inorbithr/ahto/src/pb/ahto/base/v1;basev1";
+option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/base/v1;basev1";
 
 // ToolHints are the hints of the MCP tool an rpc becomes. A field that is set wins over
 // the guess; a field left out keeps it. The guess: a GET route or NO_SIDE_EFFECTS is

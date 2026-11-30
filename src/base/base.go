@@ -16,9 +16,9 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
+	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
 	"github.com/inorbithr/ahto/src/internal/loopback"
-	basev1 "github.com/inorbithr/ahto/src/pb/ahto/base/v1"
-	identityv1 "github.com/inorbithr/ahto/src/pb/ahto/identity/v1"
 )
 
 // Limits of Watch.

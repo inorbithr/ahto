@@ -11,8 +11,8 @@ import (
 
 	"google.golang.org/protobuf/encoding/protojson"
 
+	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/git/gittest"
-	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
 )
 
 // History rows carry the commit time next to the author time: a change written long

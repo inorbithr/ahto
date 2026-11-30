@@ -10,11 +10,11 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/inorbithr/ahto/sdk/go"
+	securityv1 "github.com/inorbithr/ahto/sdk/go/ahto/security/v1"
 	"github.com/inorbithr/ahto/src/advisory"
 	"github.com/inorbithr/ahto/src/internal/paging"
 	"github.com/inorbithr/ahto/src/lake"
-	"github.com/inorbithr/ahto/src/pb"
-	securityv1 "github.com/inorbithr/ahto/src/pb/ahto/security/v1"
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/query"
 )

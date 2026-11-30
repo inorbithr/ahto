@@ -14,11 +14,11 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	securityv1 "github.com/inorbithr/ahto/sdk/go/ahto/security/v1"
 	"github.com/inorbithr/ahto/src/deps"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/paging"
 	"github.com/inorbithr/ahto/src/lake"
-	securityv1 "github.com/inorbithr/ahto/src/pb/ahto/security/v1"
 	"github.com/inorbithr/ahto/src/query"
 )
 

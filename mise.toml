@@ -138,12 +138,17 @@ run = "scripts/grammars.sh"
 # ---- protos ----
 
 [tasks.proto]
-description = "Generate src/pb from proto/: Go code and the embedded descriptor set"
+description = "Generate sdk/go from proto/: Go code and the embedded descriptor set"
 dir = "proto"
 run = [
   "buf generate",
-  "buf build --path ahto -o ../src/pb/descriptor.binpb",
+  "buf build --path ahto -o ../sdk/go/descriptor.binpb",
 ]
+
+[tasks."proto:sdk"]
+description = "Generate sdk/python, sdk/rust and sdk/ts from proto/ (needs the Buf Schema Registry)"
+dir = "proto"
+run = "buf generate --template buf.gen.sdk.yaml"
 
 [tasks."proto:lint"]
 description = "buf lint on proto/"
@@ -151,12 +156,12 @@ dir = "proto"
 run = "buf lint"
 
 [tasks."proto:check"]
-description = "Fail if src/pb is not what proto/ generates"
+description = "Fail if sdk/go is not what proto/ generates"
 run = '''
-sum() { find src/pb -type f | sort | xargs shasum -a 256; }
+sum() { find sdk/go -type f | sort | xargs shasum -a 256; }
 before="$(sum)"
 mise run proto
-if [ "$before" != "$(sum)" ]; then echo "src/pb was stale; it is regenerated now, commit it"; exit 1; fi
+if [ "$before" != "$(sum)" ]; then echo "sdk/go was stale; it is regenerated now, commit it"; exit 1; fi
 '''
 
 # ---- tests ----

@@ -17,8 +17,8 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/reflection"
 
+	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 	"github.com/inorbithr/ahto/src/base"
-	basev1 "github.com/inorbithr/ahto/src/pb/ahto/base/v1"
 )
 
 // serve starts a gateway with the settings and returns the URL of its router.

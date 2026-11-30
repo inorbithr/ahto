@@ -16,7 +16,7 @@ import "google/api/annotations.proto";
 import "google/api/field_behavior.proto";
 import "google/protobuf/timestamp.proto";
 
-option go_package = "github.com/inorbithr/ahto/src/pb/ahto/security/v1;securityv1";
+option go_package = "github.com/inorbithr/ahto/sdk/go/ahto/security/v1;securityv1";
 
 // SecurityService searches and syncs the advisories.
 service SecurityService {

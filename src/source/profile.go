@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	sourcev1 "github.com/inorbithr/ahto/src/pb/ahto/source/v1"
+	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
 	"github.com/inorbithr/ahto/src/query"
 )
 

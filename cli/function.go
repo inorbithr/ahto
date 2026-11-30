@@ -20,7 +20,7 @@ import (
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/lake"
-	functionv1 "github.com/inorbithr/ahto/src/pb/ahto/function/v1"
+	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	"github.com/inorbithr/ahto/src/source"
 )
 

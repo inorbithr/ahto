@@ -24,7 +24,8 @@ layout.
   licence goes behind a build tag and out of release builds, as the Noir grammar does
   ([ADR 0006](atlas/adr/0006-ahto-is-apache-2-0-noir-only-behind-a-build-tag.md)). New
   third-party code that is vendored is listed in [NOTICE](NOTICE).
-- **Generated code is generated.** `src/pb/` comes from `proto/` (`mise run proto`), and
+- **Generated code is generated.** `sdk/go/` comes from `proto/` (`mise run proto`), `sdk/python/`,
+  `sdk/rust/` and `sdk/ts/` from `mise run proto:sdk`, and
   `ui/app/src/gen/` from `mise run ui:proto`; never edit them by hand.
 - **Docs move with the code.** A changed command, table, setting or MCP tool updates
   `docs/` in the same pull request. The web app's docs pages are built from those files.

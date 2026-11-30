@@ -21,12 +21,12 @@ import (
 	pq "github.com/parquet-go/parquet-go"
 	"github.com/rs/zerolog"
 
+	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	"github.com/inorbithr/ahto/src/adapters/parquet"
 	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/function/guest"
 	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/lake"
-	functionv1 "github.com/inorbithr/ahto/src/pb/ahto/function/v1"
 	"github.com/inorbithr/ahto/src/query"
 )
 

@@ -8,8 +8,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/inorbithr/ahto/src/pb"
-	taskv1 "github.com/inorbithr/ahto/src/pb/ahto/task/v1"
+	"github.com/inorbithr/ahto/sdk/go"
+	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/protocol"
 )
 

@@ -12,7 +12,7 @@ import (
 	"github.com/inorbithr/ahto/src/crawl"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/parse"
-	basev1 "github.com/inorbithr/ahto/src/pb/ahto/base/v1"
+	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 )
 
 // parsedLanguages are the languages this build parses, with their parser and extensions,

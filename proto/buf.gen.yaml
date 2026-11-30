@@ -7,10 +7,10 @@ inputs:
       - ahto
 plugins:
   - local: protoc-gen-go
-    out: ../src/pb
+    out: ../sdk/go
     opt:
-      - module=github.com/inorbithr/ahto/src/pb
+      - module=github.com/inorbithr/ahto/sdk/go
   - local: protoc-gen-go-grpc
-    out: ../src/pb
+    out: ../sdk/go
     opt:
-      - module=github.com/inorbithr/ahto/src/pb
+      - module=github.com/inorbithr/ahto/sdk/go

@@ -46,7 +46,7 @@ func TestOf(t *testing.T) {
 		{path: "ui/app/src/views/city.tsx", want: Code},
 		{path: "migrations/0001_init.sql", want: Code},
 		{path: "scripts/build.sh", want: Code},
-		{path: "src/pb/ahto/source/v1/source.pb.go", generated: true, want: Generated},
+		{path: "sdk/go/ahto/source/v1/source.pb.go", generated: true, want: Generated},
 		{path: "vendor/github.com/x/y/z.go", want: Vendor},
 		{path: "node_modules/react/index.js", want: Vendor},
 		{path: "notes.unknownext", want: Other},

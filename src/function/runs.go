@@ -11,8 +11,8 @@ import (
 
 	"google.golang.org/protobuf/encoding/protojson"
 
+	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	"github.com/inorbithr/ahto/src/internal/atomicfile"
-	functionv1 "github.com/inorbithr/ahto/src/pb/ahto/function/v1"
 )
 
 // RunsDir is the folder in Dir that keeps each function's last runs, one file per

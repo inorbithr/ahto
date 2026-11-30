@@ -9,7 +9,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
-	taskv1 "github.com/inorbithr/ahto/src/pb/ahto/task/v1"
+	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 )
 
 // spec is a task of a planning case: a title, its hours, due day and start day, and

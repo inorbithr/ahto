@@ -11,7 +11,7 @@ import (
 	"github.com/coder/websocket"
 	"google.golang.org/protobuf/proto"
 
-	basev1 "github.com/inorbithr/ahto/src/pb/ahto/base/v1"
+	basev1 "github.com/inorbithr/ahto/sdk/go/ahto/base/v1"
 )
 
 // A call frame with a format gets the Binary of its rpc: binary frames with the call id

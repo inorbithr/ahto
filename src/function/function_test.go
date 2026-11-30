@@ -19,10 +19,10 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
+	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	ahtoarrow "github.com/inorbithr/ahto/src/adapters/arrow"
 	"github.com/inorbithr/ahto/src/function/functiontest"
 	"github.com/inorbithr/ahto/src/function/guest"
-	functionv1 "github.com/inorbithr/ahto/src/pb/ahto/function/v1"
 )
 
 // exampleTC is the example function the tests run.

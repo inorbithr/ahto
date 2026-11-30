@@ -5,7 +5,7 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	taskv1 "github.com/inorbithr/ahto/src/pb/ahto/task/v1"
+	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 )
 
 // The tables keep enums as the lower-case names of the proto values without their
