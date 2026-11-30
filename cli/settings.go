@@ -270,6 +270,8 @@ func dispatch(ctx context.Context, cmd *ucli.Command, cfg Settings, ags *agent.S
 			}
 			return identity.SignIn(ctx, cc, m.key, fp, peerID)
 		}
+		// A run another peer dispatched here stops once its caller is no longer an admin.
+		o.Recheck = m.svc.Recheck
 	}
 	closeFC := func() {}
 	if fc := cfg.Agents.Dispatch.Firecracker; cfg.Agents.Dispatch.Accept && fc.Kernel != "" && fc.Rootfs != "" {

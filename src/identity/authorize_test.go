@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"context"
 	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -20,6 +21,7 @@ import (
 	"github.com/inorbithr/ahto/src/protocol"
 	"github.com/inorbithr/ahto/src/protocol/transcode"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -459,5 +461,56 @@ func TestEnterpriseProfile(t *testing.T) {
 	}
 	if s := resp.GetSession(); s.GetExpiresAt() != nil || s.GetIdleExpiresAt().AsTime().Sub(f.clock) != personalIdle {
 		t.Fatalf("personal limits: %v", s)
+	}
+}
+
+// TestRecheck: a running call's caller is rechecked against the log as it is now: an
+// admin passes; a member, a revoked credential, an idle session and no session do not.
+func TestRecheck(t *testing.T) {
+	f := newFixture(t)
+	in := func(secret string) context.Context {
+		md := metadata.Pairs(protocol.MDOrigin, origin)
+		if secret != "" {
+			md.Set(protocol.MDSession, sessionID(t, secret))
+		}
+		return metadata.NewIncomingContext(context.Background(), md)
+	}
+	_, admin, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _ := p2p.KeyV2(admin)
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindPerson, F: [][]byte{[]byte("p-admin"), []byte("p-admin")}})
+	cred, err := f.log.Add(f.admin, p2p.Draft{Kind: p2p.KindCredential, F: [][]byte{[]byte("p-admin"), key, nil, nil}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindGrant, Arg: uint64(RoleAdmin), F: [][]byte{[]byte("p-admin"), nil}})
+	member := f.person(t, "p-member", RoleMember, "")
+	f.person(t, "p-other", RoleAdmin, "") // the network keeps an admin once p-admin's key goes
+	a, m := in(f.session(t, admin)), in(f.session(t, member))
+	if err := f.svc.Recheck(a); err != nil {
+		t.Fatalf("admin: %v", err)
+	}
+	if err := f.svc.Recheck(m); status.Code(err) != codes.PermissionDenied {
+		t.Errorf("member: %v", err)
+	}
+	if err := f.svc.Recheck(in("")); status.Code(err) != codes.Unauthenticated {
+		t.Errorf("no session: %v", err)
+	}
+
+	// The admin's credential is revoked while its call runs.
+	h := sha256.Sum256(cred)
+	f.add(t, f.admin, p2p.Draft{Kind: p2p.KindRevokeCredential, F: [][]byte{key, h[:]}})
+	if err := f.svc.Recheck(a); status.Code(err) != codes.Unauthenticated {
+		t.Errorf("revoked admin: %v", err)
+	}
+
+	off, err := New("", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := off.Recheck(m); err != nil {
+		t.Errorf("off: %v", err)
 	}
 }

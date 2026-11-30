@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"context"
 	"encoding/hex"
 
 	identityv1 "github.com/inorbithr/ahto/sdk/go/ahto/identity/v1"
@@ -107,6 +108,32 @@ func (s *Service) Authorize(c *protocol.Caller, rpc *transcode.Rpc, req proto.Me
 		return g.Person, nil
 	}
 	return "", s.refused(m, g.Person, cur.cred, errDenied)
+}
+
+// Recheck says whether the caller of a call that is still running, by the session the
+// gateway's metadata in ctx names, may still call the agent service: its session is live
+// and fresh, its credential is still in the log, and it still holds admin network-wide.
+// A long call, such as a dispatched agent run, asks it again while it runs, so a caller
+// removed or demoted midway is stopped (RFC 0030). With identity off it answers nil.
+func (s *Service) Recheck(ctx context.Context) error {
+	if !s.on() {
+		return nil
+	}
+	cur, stale := s.current(ctx)
+	if cur == nil {
+		return errNoSession
+	}
+	g, ok := s.log.Snapshot().Credential(cur.cred)
+	switch {
+	case !ok:
+		_, _ = s.sessions.end(cur.id)
+		return errNoSession
+	case stale:
+		return errReauth
+	case g.Roles&RoleAdmin == 0:
+		return errDenied
+	}
+	return nil
 }
 
 // adminRead is the fixed list of identity reads only an admin may call: they show other
