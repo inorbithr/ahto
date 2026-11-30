@@ -347,7 +347,8 @@ Three planning reads in the TaskService, and the `ahto task` command.
   not split the plan into tracks.
 - A dependency on a task outside the root does not hold back the plan of that root.
 - Over TLS the CLI trusts only `protocol.tls.cert_file`, not the system roots.
-- The UI (chunk 3): designed as a board, not built.
+- The UI (chunk 3): the board is built ("Chunk 3, the board in `ui/app`" below); the tree and
+  the plan views are not.
 
 ## Chunk 3, first pass: a board prototype (2026-11-30)
 
@@ -431,15 +432,34 @@ not built.
 
 ### Not done in this pass
 
-- The board in `ui/app`: a generated task client, the page, and a live stream through
-  `WatchTasks` instead of a snapshot.
 - Order inside a column (`MoveTask` with a rank) and adding or editing a task from the board.
 - The tree and the plan views.
 
+## Chunk 3, the board in `ui/app` (built 2026-11-30)
+
+- **Built** in PR 147, recorded in full as chunk 81 of `atlas/prd/0002-ahto-ui-code-browser.md`.
+  `#/tasks/<id>` shows a task's children, or its whole subtree, as six state columns with
+  label filters and an inspector. The rail item sits after Debugger and is hidden on a public
+  server.
+- `ui/app/src/tasks.ts` is the client over `/v1/tasks`, `/next`, `/history`, `/{id}/state`
+  and the `/v1/tasks/watch` stream. It reads a refusal or a conflict out of the error details,
+  names what a move needs before it is sent, and computes rollups, columns and due tones.
+  `ui/app/src/views/tasks.tsx` is the page.
+- A move goes through `SetState`, so the server's guards decide; a refused move opens a dialog
+  that names the guard and the tasks behind it, and the card stays where it was.
+- The page follows `WatchTasks`, so a move from the CLI, an agent or another tab shows in
+  about 0.2 s with no reload. This replaces the snapshot of the first pass.
+- Proof (PR 147, 2026-11-30): 7 helper tests in `ui/app/test/tasks.test.ts`; headless Chrome
+  against a gateway with a seeded tree of five tasks, at 1440, 1280 and 390 px wide, light and
+  dark; a refused Ready to Doing move with an open dependency and an allowed Backlog to Ready
+  move; two `ahto task state` moves from the CLI seen on the open page.
+- Not built: order inside a column, adding or editing a task from the board, and the tree and
+  plan views.
+
 ## Next chunks
 
-3. **The UI**: a board, a tree and a plan view in the workbench, over the same service. The board
-   is designed ("Chunk 3, first pass"); none of the three is in `ui/app` yet.
+3. **The UI**: the tree and the plan views in the workbench, over the same service, and order
+   inside a column. The board is built ("Chunk 3, the board in `ui/app`").
 4. **P2P**: exchange ops between the peers of a network, check their signatures, and apply the
    merge rule of ADR 0014.
 5. **Connect**: the same service over Connect, when the gateway gets it.
