@@ -116,12 +116,18 @@ func (m mirror) ownership(ctx context.Context, path, kind string) (Truth, error)
 		return Truth{}, ErrNoTruth
 	}
 	counts := map[string]int{}
+	blamed := map[string]map[string]bool{} // a key the log did not name, to the names blame gave it
 	if kind == ByLines {
 		out, err := m.git(ctx, "blame", "--line-porcelain", m.commit, "--", path)
 		if err != nil {
 			return Truth{}, err
 		}
+		name := ""
 		for _, line := range lines(out) {
+			if v, ok := strings.CutPrefix(line, "author "); ok {
+				name = strings.ToLower(strings.TrimSpace(v))
+				continue
+			}
 			mail, ok := strings.CutPrefix(line, "author-mail ")
 			if !ok {
 				continue
@@ -131,6 +137,12 @@ func (m mirror) ownership(ctx context.Context, path, kind string) (Truth, error)
 				mail = k
 			}
 			counts[mail]++
+			if byKey[mail] == nil && name != "" {
+				if blamed[mail] == nil {
+					blamed[mail] = map[string]bool{}
+				}
+				blamed[mail][name] = true
+			}
 		}
 	} else {
 		for _, k := range order {
@@ -146,6 +158,9 @@ func (m mirror) ownership(ctx context.Context, path, kind string) (Truth, error)
 			}
 		} else {
 			tr.Accept = append(tr.Accept, k)
+			for v := range blamed[k] {
+				tr.Accept = append(tr.Accept, v)
+			}
 		}
 	}
 	sort.Strings(tr.Accept)
