@@ -1,0 +1,84 @@
+---
+kind: study
+number: 31
+title: Gaps against plain git and the tool list
+status: in progress
+date: 2026-11-30
+public: true
+summary: "Seven gaps (G1 to G7) and seven duplicates (D1 to D7) found by measuring ahto against plain git on a golang/go mirror on 2026-11-30, with an id for each. G3 (security fix commits found by message ids) and G7 (a built-in call with no commit is now cached) are fixed; the rest are planned here."
+---
+
+## What was asked
+
+The ahto.dev site's speed study (in the ahto-site repository, study 0004) compared ahto with plain git and listed
+where ahto is slower or finds less, and where it has two ways of doing the same thing. It asked the ahto side
+to take items and give them ids. This study files the list with ids, records what each one rests on, and says
+which are fixed.
+
+## What was found
+
+All numbers were measured on 2026-11-30 against plain git on a golang/go mirror, on the demo server and on a Mac,
+unless a line says otherwise.
+
+| Id | Gap | Measured | Cause |
+|---|---|---|---|
+| G1 | Blame | git 1.0 s; ahto 1 to 1.7 s on the first call, 1 ms after | the first call reads the file's history cold |
+| G2 | Files at a commit | server: git 19 ms, ahto 51 ms; Mac: git 11 ms, ahto 20 ms | the server path does more than the Mac's; `files_at` is a second way to ask `FindQuery` |
+| G3 | Security fix commits | `git log --grep` finds 618 commits that name a CVE; `security_fix_commits` found 2 | the built-in read only the fix commits OSV advisories name; it never read the messages, though docs/security.md said it did |
+| G4 | Text search | not in the speed script yet | the script has no `git grep` against `source_search` row |
+| G5 | Finding tools | agents spent about 15 turns finding the right tool among 88 | no small core profile |
+| G6 | Diff | about 20 turns to compare two commits | no diff tool |
+| G7 | `explain_symbol` at HEAD | 0.7 to 1.5 s with no commit, about 70 ms at a commit id | a call with no commit skipped the built-in cache |
+
+G7 in detail: `function.Server.Call` caches a built-in's answer only at a full commit id. `FunctionResolve` keeps
+an empty commit empty (a test pins that, because a WebAssembly function with no commit reads no tree), so the
+cache key was empty and the call ran every time, while `Repo.At` read the empty commit as HEAD anyway. The speed
+study also said the demo never caches answers. That is not so: source answers are cached per snapshot
+(`cached` in src/source/service.go) in public mode too. Only `RunQuery` (free SQL) is never cached, by design.
+
+G3 in detail: `fixCommits` joined `advisory_refs` (the fix commit of each OSV record) with the repository's commits.
+For golang/go few OSV records name a commit, while the project writes the CVE id in the fix commit's message.
+
+### Duplicates
+
+The speed side reported these; the places were looked up on 2026-11-30, and each is checked again when it is taken.
+
+| Id | Duplicate | Where |
+|---|---|---|
+| D1 | List and stream pairs of the same tool | the MCP tool list (src/protocol/mcp.go) |
+| D2 | The file stats, tree and file summary tools | `GetTree` and `GetFileSummary` in proto/ahto/source/v1/source.proto, and the stats built-ins over `StatsQuery` |
+| D3 | Two branches that build the stats query | `StatsQuery` in src/query/workbench.go |
+| D4 | The `files_at` macro next to `FindQuery` | src/query/query.go |
+| D5 | Three caches | the built-in LRU in src/function, `cached` in src/source/service.go, and a third the speed side named |
+| D6 | Two MCP code paths | src/protocol/mcp.go and src/agent/mcp.go |
+| D7 | `repo` and `repository` for the same field | the proto |
+
+## What was decided
+
+- G7: `Call` asks for HEAD when a built-in is called with no commit, so the answer carries a full id and is cached
+  like any other. WebAssembly functions keep their meaning: no commit, no tree.
+- G3: `security_fix_commits` (and `known_exploited_fixes`) also read the commit messages. A CVE or GHSA id in a
+  message, in any case, matches an advisory by its CVE alias or by its own id and takes its severity, KEV and
+  EPSS. An id no advisory has is kept, with no severity, so it shows when the call asks for any severity and
+  drops out when it asks for one. A new column, `found_by`, says `advisory` or `message`. When both find the same
+  commit and advisory, one row is kept, `advisory`.
+- Not taken: messages that say "security" or "vulnerability" without an id. They match far more than fixes and
+  would need a classifier with its own measure of precision.
+- G4 belongs to the speed script in ahto-site; its spec went to that side: one row per query, `git grep -n -F`
+  against `source_search` at the same commit, cold and warm, the same three words the script already uses.
+- The other gaps and the duplicates stay open here, each with its id, to be taken one PR at a time.
+
+## What was built
+
+- src/function/service.go: a built-in with no commit resolves HEAD before the cache key.
+- src/source/builtins.go: `fixCommits` reads message ids; the `found_by` column; the description says both ways.
+- Tests: `TestFunctionResolve` now calls a built-in with no commit and expects the cached answer;
+  `TestSecurityFixCommits` covers a CVE alias, a GHSA id in another case, an unknown id, text that only looks
+  like an id, the severity filter and the KEV filter.
+- docs/security.md says what the function matches.
+
+## Proof
+
+- `go test -tags=duckdb_arrow ./src/function/... ./src/source/` passes on 2026-11-30.
+- After the deploy, the speed side re-measures G3 (count against `git log --grep`) and G7 (`explain_symbol` with
+  no commit, second call) on the demo.

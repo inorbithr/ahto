@@ -413,4 +413,8 @@ func TestFunctionResolve(t *testing.T) {
 	if got, err := fns.Call(t.Context(), &functionv1.CallRequest{Name: "largest_files", Repository: repo, CommitOid: "main"}); err != nil || !got.GetCached() {
 		t.Fatalf("call at main: %v %v", got, err)
 	}
+	// No commit is HEAD: resolved before the cache key, so it is answered from the same entry.
+	if got, err := fns.Call(t.Context(), &functionv1.CallRequest{Name: "largest_files", Repository: repo}); err != nil || !got.GetCached() {
+		t.Fatalf("call with no commit: %v %v", got, err)
+	}
 }
