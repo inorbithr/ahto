@@ -199,7 +199,8 @@ pub struct SyncJob {
     /// "add" or "sync".
     #[prost(string, tag="2")]
     pub kind: ::prost::alloc::string::String,
-    /// "manual" (a call) or "schedule" (the sync interval).
+    /// "manual" (a call), "schedule" (the sync interval), "change" (a new commit, branch
+    /// or tag in a folder the server watches) or "webhook" (a GitHub push or release).
     #[prost(string, tag="3")]
     pub trigger: ::prost::alloc::string::String,
     /// The URL or folder crawled, without credentials.

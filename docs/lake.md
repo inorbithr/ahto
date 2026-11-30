@@ -55,3 +55,29 @@ files only once they are all on disk.
 `ahto serve` syncs each repository it serves every `lake.sync_interval` (5 minutes by
 default; 0 turns it off). A crawl of a repository with nothing new reports `unchanged` and
 writes nothing.
+
+Two things sync a repository sooner, as soon as something lands in it:
+
+- **A folder on your machine** is watched. `ahto serve` looks at the branches and tags of
+  every folder in the lake every 2 seconds, and a new commit, branch or tag queues a sync
+  once the refs hold still for one more look. Editing files or switching branches does
+  not. A folder whose sync is off (interval 0) is not watched. Nothing to set up.
+- **A remote repository** tells the server through a webhook. Put a secret in a file,
+  point `lake.webhook.secret_file` at it and restart `ahto serve`. The server then answers
+  `POST /hooks/v1/github`. In the repository's GitHub settings, add a webhook with that
+  URL, content type `application/json`, the same secret, and the events Pushes, Branch or
+  tag creation and Releases. A push for a repository the lake holds queues its sync and
+  answers `202`. Any other event, or a repository the lake does not hold, answers `200`
+  with the reason. A delivery without a valid `X-Hub-Signature-256` answers `401`.
+
+On your own machine GitHub cannot reach `127.0.0.1`. The GitHub CLI can forward the
+events for you:
+
+```sh
+gh extension install cli/gh-webhook
+gh webhook forward --repo=OWNER/REPO --events=push,create,release \
+  --url=http://127.0.0.1:8080/hooks/v1/github --secret="$(cat ~/.config/ahto/webhook.secret)"
+```
+
+It runs while you need it, and needs admin rights on the repository. The jobs list shows
+what started each sync: `manual`, `schedule`, `change` (a folder) or `webhook`.
