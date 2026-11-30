@@ -693,8 +693,13 @@ export function Shell({
   );
 }
 
-/** A repository's name without its host, as the design shows it. */
-export const shortName = (repo: string) => repo.replace(/^github\.com\//, "");
+/** A repository's name without its host, as the design shows it. A repository synced from a folder on
+ *  this machine (`file:/…` or an absolute path) shows only the folder's name: the path names a person's
+ *  home folder, and a page never shows a local path. */
+export const shortName = (repo: string) => {
+  if (/^(file:|\/)/.test(repo)) return repo.replace(/^file:(\/\/)?/, "").replace(/\/+$/, "").split("/").pop() || repo;
+  return repo.replace(/^github\.com\//, "");
+};
 
 /** The design's top bar: the logo, the picker (the repository and where in it, or the lake), the command
  *  bar (⌘K: Search, views/search.tsx: files, symbols, commits, lines of code, people,
