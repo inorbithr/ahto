@@ -586,7 +586,7 @@
     "name": "GetSchema",
     "method": "GET",
     "path": "/v1/source/schema",
-    "description": "Lists the tables RunQuery and StreamQuery read, with each column, its SQL type and\nwhat it holds, as `ahto query schema` prints them; table names one. Read it before\nwriting SQL. Commits, trees and blobs are shared by every repository; repo_commits,\nrefs and snapshots say which repository has them. The tables the lake's functions\nwrote (fn_\u003cname\u003e) come last, with the columns their manifests gave them."
+    "description": "Lists the tables RunQuery and StreamQuery read, with each column, its SQL type and\nwhat it holds; set table to read one, since all of them run to tens of kilobytes. It\nprints what `ahto query schema` prints. Read it before writing SQL. Commits, trees and blobs are shared by every repository; repo_commits,\nrefs and snapshots say which repository has them. The tables the lake's functions\nwrote (fn_\u003cname\u003e) come last, with the columns their manifests gave them."
   },
   {
     "tag": "source",
