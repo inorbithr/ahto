@@ -49,12 +49,16 @@ the identity checks would have to be built again on one.
 The caller's gateway signs in at the peer as its own node:
 
 1. `IdentityService.CreateSignInChallenge` at the peer. The answer names the peer's network
-   fingerprint (the hash of the membership log's genesis). The caller refuses a peer whose
-   fingerprint is not its own network's, so a stranger's gateway at that address learns no
-   signature of ours that it could replay at a real peer.
-2. It signs `SignText(fingerprint, nonce, "")` with its node key (the key `ahto p2p` made,
-   which is the node's credential in the log) and sends it to `VerifySignIn` as a
-   `KeySignature`. The peer checks the credential is live in its copy of the log.
+   fingerprint (the hash of the membership log's genesis) and its `audience`, the peer id of
+   the node that made the challenge. The caller refuses a peer whose fingerprint is not its
+   own network's, or whose audience is not the `peer_id` it has for that peer name, before
+   its key signs anything.
+2. It signs `SignText(fingerprint, nonce, "", audience)` (context `ahto/signin/v2`) with its
+   node key (the key `ahto p2p` made, which is the node's credential in the log) and sends it
+   to `VerifySignIn` as a `KeySignature`. The peer checks the credential is live in its copy
+   of the log, and refuses a signature over any audience but its own id. A member's gateway
+   that relays another node's challenge thus gets a signature that only that node takes,
+   and only for a session there that the relay never sees.
 3. The session secret comes back in the `ahto-session` header and goes on the Dispatch call.
 
 The same signing code serves `ahto ui` (which signs a one-time code request with the same
@@ -68,8 +72,11 @@ key over REST): `identity.SignKeyChallenge` is the one place that builds the sig
 agents:
   dispatch:
     peers:
-      box: {url: https://box.example.net:7900, ca_file: /path/to/ca.pem}
+      box: {url: https://box.example.net:7900, peer_id: 12D3KooW..., ca_file: /path/to/ca.pem}
 ```
+
+`peer_id` is required: it is what `ahto p2p id` prints on that peer, and the sign-in is bound
+to it.
 
 The request carries the name only, never a URL. A REST or MCP client of the caller can thus
 not point the caller's node key at an address of its choosing. `https` is required, with the
@@ -94,6 +101,14 @@ is not held. Dispatch then refuses, each with a status and a reason the caller r
 | `repo_url` is not in `agents.dispatch.repos` (globs over the normalized URL; empty allows none) | PERMISSION_DENIED |
 | `commit` is not a full 40 or 64 digit hex object name | INVALID_ARGUMENT |
 | An egress host has a `*`, is an IP address, or is not a valid name | INVALID_ARGUMENT |
+| An egress host is not the model API and not in `agents.dispatch.egress_hosts` (empty allows the model API only) | PERMISSION_DENIED |
+| `caller_run_id` is over 64 characters or not plain text | INVALID_ARGUMENT |
+| A run with the same `caller_run_id` of the same caller is still running here | ALREADY_EXISTS |
+| `agents.dispatch.max_runs` dispatched runs are running (0 means 2) | RESOURCE_EXHAUSTED |
+
+All of these come before the peer fetches anything or starts a sandbox. While the run goes
+on, each heartbeat asks `identity.Recheck` again: a caller whose session ended, whose
+credential was revoked or who is no longer admin is stopped with PERMISSION_DENIED.
 
 The caller makes the same request checks first, so most mistakes never leave the laptop, but
 the peer's are the ones that count.
@@ -104,7 +119,8 @@ The peer records the run in its own table, assigned to itself with its own lease
 `ListRuns` shows what ran on it. Then:
 
 - **Repository.** A temporary bare mirror, `git fetch --depth 1 <repo_url> <commit>` (the
-  git package's `FetchCommit`, with local paths refused) and `git archive --format=tar` of
+  git package's `FetchCommit`, with local paths refused, redirects off and the mirror's disk
+  capped at `fetchMax`, twice `wire.MaxCopy`) and `git archive --format=tar` of
   that commit, with `export-ignore` and `export-subst` turned off so the tree is whole. The
   tar, with no `.git`, is the only repository data that enters the sandbox. Nothing the caller has on its disk (untracked files, `.env`, a dirty tree) can
   reach it: the caller names a commit, and the peer fetches what the remote has at that
@@ -168,6 +184,8 @@ agents:
     peers: {box: {url: https://..., ca_file: ...}}   # caller side
     accept: false                                    # peer side: take dispatched runs
     repos: ["github.com/inorbithr/*"]                # peer side: what it may fetch
+    egress_hosts: ["proxy.golang.org"]               # peer side: hosts a run may add
+    max_runs: 2                                      # peer side: runs at once (0 means 2)
     firecracker: {jailer: ..., firecracker: ..., kernel: ..., rootfs: ..., base_dir: ...}
 ```
 
@@ -185,10 +203,20 @@ on Linux. Without `--on` nothing changes.
 | A caller names a file on the peer | `dir` refused; `file:` and local paths refused; only https or ssh URLs |
 | A caller names an internal git server | `agents.dispatch.repos` allow list; empty allows nothing |
 | The repository at that URL moves | The peer checks out the full commit hash it was given |
-| The agent exfiltrates over the network | Egress gate: model API only, no wildcards, public addresses only |
+| The agent exfiltrates over the network | Egress gate: the model API plus the peer's own `egress_hosts`, no wildcards, public addresses only; the caller cannot add a host the peer did not list |
+| Who can read the credential | The agent and anything it runs in the VM, the repository's own code included, can read it from the agent exec's environment. The VM keeps it off the peer's host and its disks, and the egress list limits where it can be sent: the model API and the peer's `egress_hosts` |
 | The credential leaks into the run log | Redaction on every event, plus an exact-value scrub on the peer |
 | The credential lands on disk | Only in one exec's environment; the root is read-only, /work holds the repo |
-| A rogue gateway at a peer's address | Fingerprint check before signing; TLS required off loopback |
+| A rogue gateway at a peer's address | Fingerprint and audience checks before signing; TLS required off loopback |
+| A member's gateway relays another node's sign-in challenge | The signature names the audience (`ahto/signin/v2`); the caller signs only for its configured `peer_id`, and a node refuses any other audience |
+| A remote admin starts an agent on the gateway's host, outside a sandbox | `Run` without `on` answers a caller on this machine only while `protocol.allow_remote` is set |
+| Many runs, or one run's fetch, fill the peer | `max_runs`, a live duplicate `caller_run_id` refused, the fetch capped on disk at `fetchMax` |
+| The git remote redirects the fetch elsewhere | `http.followRedirects=false` on the dispatch fetch |
+| The repository's `.claude/settings.json` runs hooks or sets the environment | In the VM the CLI reads user settings only (`--setting-sources user`), and the guest's user settings are empty |
+| Peer text carries terminal escapes or bidi controls | The CLI strips control and bidi characters from every peer string it prints |
+| A tampered or swapped patch is applied | `--patch` and `--apply` check the diff's SHA-256 and the base commit before writing |
+| Huge file, command or host lists | Each list is cut at `MaxListed` (commands at 200) and `Patch.lists_cut` says so |
+| The caller is revoked or demoted mid-run | `identity.Recheck` at each heartbeat stops the run |
 | The peer dies mid-run | No renewals, lease expires, ExpireEvery marks the run lost |
 
 ## Chunk 1 (2026-11-30)
@@ -208,7 +236,8 @@ lost-on-expiry path. Stacked on #137 (run table in serve). It was first stacked 
   whole AgentService admin only (`adminOnly`). This is the path remote calls take; nothing
   else carries rpcs between gateways.
 - `src/identity/service.go`: `VerifySignIn` takes a `KeySignature` over
-  `SHA-256(SignText(fingerprint, nonce, origin))` and checks the key is a live credential.
+  `SHA-256(SignText(fingerprint, nonce, origin))` (then `ahto/signin/v1`; the security review
+  below added the audience) and checks the key is a live credential.
   `cli/ui.go` `mintCode` already signs such a challenge with the node key, over REST.
 - `src/agent/service.go`: `refuse()` turns every call off while `protocol.allow_remote` is
   on, because there was no sign-in when it was written. With identity on there is one now.
@@ -325,6 +354,43 @@ and `GuestHome`, `Egress.Report`, `Gate.Decided`, `fctest.Stage`. Two clashes ca
   after it. Main's stays; #137 now leaves room for the mark itself, so a run's text is still
   at most `runs.MaxText` bytes.
 
+### Security review fixes (2026-11-30)
+
+A security review of the PR on 2026-11-30 found the holes below. Each is fixed here, with a
+test that fails before the fix and passes after it (each test was run against the code with
+its fix taken out).
+
+| Finding | Fix | Test | Commit |
+|---|---|---|---|
+| A member's gateway could relay another node's sign-in challenge to the caller and use its signature there | The sign-in text names the audience, the challenger's peer id (`ahto/signin/v2`, `CreateSignInChallengeResponse.audience`). The caller signs only when it is the `peer_id` of that peer name, which is now required; `VerifySignIn` refuses any other audience | `TestSignInRelay`, `TestSignInClient`, `TestDispatchSettings` | 98a4e5c |
+| A caller could add any public host to the sandbox's egress list | The peer allows only the model API and its own `agents.dispatch.egress_hosts` (PERMISSION_DENIED otherwise) | `TestDispatchRefusals` ("egress host not allowed", "no egress hosts"), `TestDispatchSettings` | 1b45943 |
+| A remote admin could start an agent on the gateway's host, outside any sandbox | With `protocol.allow_remote` set, `Run` without `on` answers a caller on this machine only (`protocol.MDLoopback`) | `TestService`, `TestCallerLoopbackMetadata` | 966234e |
+| No bound on runs at once on a peer | `agents.dispatch.max_runs` (0 means 2), RESOURCE_EXHAUSTED past it | `TestDispatchLimits` ("over max_runs") | 1b45943 |
+| A large repository could fill the peer's disk during the fetch | The fetch is stopped once its mirror passes `fetchMax` (`capDisk`, measured with `git.MirrorBytes`) | `TestCapDisk` | c989aff |
+| Unbounded file, command and host lists in a patch | Cut at `MaxListed` (commands at 200), with `Patch.lists_cut` | `TestSandboxedRunLists` | 1b45943 |
+| `caller_run_id` was free text and not unique | Checked as plain text of at most 64 characters, recorded as a `dispatched` run event, and a live duplicate is refused with ALREADY_EXISTS | `TestDispatchRefusals` ("caller run id with a newline"), `TestDispatchLimits` ("same caller run") | 1b45943 |
+| `--apply` trusted the diff it was given | `Patch.Check` compares the diff's SHA-256 with `diff_sha256` and the patch's base with the commit the run asked for before anything is written | `TestAgentRunPatchChecks` | 5bcd727 |
+| Peer text could carry terminal escapes | `words.Printable` strips control and bidi characters from every peer string the CLI prints and from peer errors | `TestPrintable`, `TestPeerErr`, `TestAgentRunPatchChecks` | 5bcd727 |
+| A caller revoked or demoted mid-run kept its run | `identity.Recheck` at each heartbeat; the run stops with PERMISSION_DENIED | `TestRecheck`, `TestDispatchRecheck` | 1b45943, 552ed7f |
+
+Two more were found while fixing these:
+
+- **Redirects.** Git's `http.followRedirects` defaults to `initial`: the first request of a
+  fetch follows a redirect to any host. The dispatch fetch sets it to `false`
+  (`git.Settings.NoRedirects`), so the repository comes from the host `repos` allowed.
+  `TestConfigArgs`, c989aff.
+- **Repository hooks.** The claude CLI reads `.claude/settings.json` and
+  `.claude/settings.local.json` of the folder it runs in, and those can set hooks, an
+  environment and an `apiKeyHelper`. In the VM it now runs with `--setting-sources user`, and
+  the guest user's settings are empty, so the repository's settings are never read. The VM
+  stays the main boundary: the repository's code can still run once the agent runs it.
+  `--bare` would skip hooks too, but it works in API key mode only. `TestClaudeArgsAndEnv`,
+  10bb92e.
+
+The duplicates folded on the way: the first-bytes buffer of an output is one
+`capbuf.Buffer` (5f8d8d5); a peer name follows `sandbox.ValidID`; the CLI's folder size and
+the fetch cap share `git.MirrorBytes`.
+
 ### Limits
 
 - Claude only, Firecracker only, and the peer on Linux only.
@@ -347,3 +413,8 @@ and `GuestHome`, `Egress.Report`, `Gate.Decided`, `fctest.Stage`. Two clashes ca
   it for https remotes (git-config `http.proxy`, read 2026-11-30).
 - `git archive` honors the `export-ignore` and `export-subst` attributes, and
   `$GIT_DIR/info/attributes` overrides the tree's (gitattributes docs, read 2026-11-30).
+- Git's `http.followRedirects` is `initial` by default, so the first request may follow a
+  redirect to another host; `false` follows none (git-config docs, git 2.47, read 2026-11-30).
+- The claude CLI 2.1.332 `--help`: `--setting-sources <sources>` takes a comma list of
+  `user`, `project` and `local`; `--bare` skips hooks and settings but takes an API key only
+  (read in the guest image on 2026-11-30).

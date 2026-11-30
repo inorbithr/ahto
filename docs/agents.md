@@ -98,12 +98,19 @@ ahto agent run claude --on box --provider firecracker ~/src/app "fix the flaky t
   the laptop, and the command says so. For a URL, give `--commit` with the full hash.
 - The peer fetches that commit by URL, unpacks it at `/work` in a fresh microVM and runs the
   agent there. The microVM reaches the model API (`api.anthropic.com`) and nothing else; each
-  `--egress-host` adds one more host by name. Wildcards and IP addresses are refused.
+  `--egress-host` adds one more host by name, and only a host the peer lists in its
+  `egress_hosts`. Wildcards and IP addresses are refused. The fetch follows no redirect and
+  stops once it passes 128 MiB on the peer's disk. The agent reads no `.claude` settings of the
+  repository, so the repository's hooks do not run.
 - The run ends with a `patch` event: the changed files, the commands the agent ran, the hosts
-  it reached or was refused, and the SHA-256 of the diff. `--patch file` writes the diff;
+  it reached or was refused, and the SHA-256 of the diff. Each list keeps its first 1000
+  entries (commands 200), and the event says when one was cut. `--patch file` writes the diff;
   `--apply` stages it in the folder (`git diff --cached` shows it) when `HEAD` has not moved.
-- Both run tables record the run. On the laptop it is assigned to the peer's name. When the peer
-  stops answering, the laptop stops renewing the lease and the run ends `lost`.
+  Both write nothing unless the diff matches its SHA-256 and starts from the commit that was
+  sent. Text from the peer is printed without control or bidi characters.
+- Both run tables record the run. On the laptop it is assigned to the peer's name. On the peer
+  a `dispatched` event names the person and the laptop's run id. When the peer stops answering,
+  the laptop stops renewing the lease and the run ends `lost`.
 
 Only `claude` runs on a peer for now, and only with the `firecracker` provider.
 
@@ -136,6 +143,8 @@ agents:
   dispatch:
     accept: true                         # off by default
     repos: ["github.com/acme/*"]         # host/path globs it may fetch; empty allows none
+    egress_hosts: ["proxy.golang.org"]   # hosts a run may add; empty allows the model API only
+    max_runs: 2                          # dispatched runs at once; 0 means 2
     firecracker:
       jailer: /usr/local/bin/jailer
       firecracker: /usr/local/bin/firecracker
@@ -147,10 +156,16 @@ agents:
 The peer answers a laptop whose node is a live admin credential in the membership log, and only
 while it holds the authority lease. It refuses a run when `accept` is off, the repo is not in
 `repos`, the provider or agent is one it does not have, the lease the laptop gave has passed,
-`dir` is set, the URL is a local path, `file:` or plain `http`, or the commit is not a full hash.
+`dir` is set, the URL is a local path, `file:` or plain `http`, the commit is not a full hash,
+an egress host is not in `egress_hosts`, `max_runs` runs are running, or the same laptop run
+is running there already. While a run goes on the peer checks the laptop again at each
+heartbeat, and stops the run once its session ends, its credential is revoked or it is no
+longer admin.
 The credential goes into the agent's process only (with `auth: subscription`, set
 `CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token` in the peer's environment instead). It is
-never written to the microVM's disks and is masked in every event and in the diff.
+never written to the microVM's disks and is masked in every event and in the diff. The agent,
+and any code of the repository it runs, can still read it, so list in `egress_hosts` only hosts
+you would trust with it.
 
 The design is [RFC 0030](../atlas/rfc/0030-agent-dispatch-to-a-peer-sandbox.md).
 
