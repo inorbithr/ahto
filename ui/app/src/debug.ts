@@ -19,6 +19,33 @@ export type Target = {
   last_seen: string | null;
 };
 export type Targets = { targets: Target[]; ingest_on: boolean; ingest_address: string; retention_days: number };
+
+/** A build as the Builds table shows it: one row per service and commit (a build with no commit, per version).
+ *  Two versions of one commit, such as a hash and a Go pseudo-version, are one row, seen from the first's
+ *  first_seen to the last's last_seen; `versions` says how many were folded. Newest last_seen first per service. */
+export type BuildRow = { service: string; build: Build; versions: number };
+export function buildsOf(targets: Target[]): BuildRow[] {
+  const out: BuildRow[] = [];
+  for (const t of targets) {
+    const rows = new Map<string, BuildRow>();
+    for (const b of t.builds) {
+      const key = b.commit ? `c:${b.commit}` : `v:${b.version}`;
+      const r = rows.get(key);
+      if (!r) {
+        rows.set(key, { service: t.service, build: { ...b }, versions: 1 });
+        continue;
+      }
+      r.versions++;
+      const first = usOf(b.first_seen), last = usOf(b.last_seen);
+      if (first < usOf(r.build.first_seen) || Number.isNaN(usOf(r.build.first_seen))) r.build.first_seen = b.first_seen;
+      if (last > usOf(r.build.last_seen) || Number.isNaN(usOf(r.build.last_seen))) r.build.last_seen = b.last_seen;
+      r.build.modified ||= b.modified;
+      r.build.repository ||= b.repository;
+    }
+    out.push(...[...rows.values()].sort((a, b) => (usOf(b.build.last_seen) || 0) - (usOf(a.build.last_seen) || 0)));
+  }
+  return out;
+}
 export type Attribute = { key: string; value: string };
 export type SpanEvent = { name: string; time: string | null; attributes: Attribute[] };
 export type Span = {
@@ -73,8 +100,30 @@ export type CrashSummary = {
 export type Trace = { summary: TraceSummary | null; spans: Span[]; logs: LogRecord[] };
 export type Crash = { summary: CrashSummary | null; crashing: Goroutine | null; groups: GoroutineGroup[]; trace_id: string; raw: string };
 
-export type TraceFilter = { service?: string; errors_only?: boolean; min_duration_us?: number; query?: string; page_size?: number; page_token?: string };
-export type LogFilter = { service?: string; min_severity?: string; trace_id?: string; query?: string; page_size?: number; page_token?: string };
+/** `since` is an RFC 3339 time: only what started (a trace), was written (a log) or was last seen (a crash)
+ *  at or after it. */
+export type TraceFilter = { service?: string; errors_only?: boolean; min_duration_us?: number; query?: string; since?: string; page_size?: number; page_token?: string };
+export type LogFilter = { service?: string; min_severity?: string; trace_id?: string; query?: string; since?: string; page_size?: number; page_token?: string };
+export type CrashFilter = { service?: string; since?: string; page_size?: number; page_token?: string };
+
+/** The time ranges the lists offer, as [address value, label, milliseconds]; "" is all of what is kept. */
+export const RANGES = [
+  ["15m", "15 min", 15 * 60_000],
+  ["1h", "1 hour", 3_600_000],
+  ["6h", "6 hours", 6 * 3_600_000],
+  ["1d", "1 day", 86_400_000],
+  ["", "All", 0],
+] as const;
+export type Range = (typeof RANGES)[number][0];
+
+/** The address value as a range; anything else is all. */
+export const rangeOf = (s: string | null | undefined): Range => RANGES.find((r) => r[0] === s)?.[0] ?? "";
+
+/** The `since` a range asks for at `now`, or undefined for all. */
+export function sinceOf(range: Range, now: number): string | undefined {
+  const ms = RANGES.find((r) => r[0] === range)?.[2] ?? 0;
+  return ms ? new Date(now - ms).toISOString() : undefined;
+}
 
 /** A query string from the set values only: an empty string, false, 0 and undefined are left out. */
 export function queryOf(q: Record<string, string | number | boolean | undefined>): string {
@@ -92,7 +141,7 @@ export const findTraces = (f: TraceFilter, signal?: AbortSignal) =>
 export const getTrace = (id: string, signal?: AbortSignal) => call<Trace>(`/v1/debug/traces/${encodeURIComponent(id)}`, opt(signal));
 export const listLogs = (f: LogFilter, signal?: AbortSignal) =>
   call<{ logs: LogRecord[]; next_page_token: string }>(`/v1/debug/logs${queryOf(f)}`, opt(signal));
-export const listCrashes = (f: { service?: string; page_size?: number; page_token?: string }, signal?: AbortSignal) =>
+export const listCrashes = (f: CrashFilter, signal?: AbortSignal) =>
   call<{ crashes: CrashSummary[]; next_page_token: string }>(`/v1/debug/crashes${queryOf(f)}`, opt(signal));
 export const getCrash = (id: string, signal?: AbortSignal) => call<Crash>(`/v1/debug/crashes/${encodeURIComponent(id)}`, opt(signal));
 
@@ -191,9 +240,10 @@ export function placeText(file: string, line: number): string {
 /** A Go function name without its module path: "github.com/a/b/src/source.(*Server).file" reads
  *  "source.(*Server).file". A slash inside a receiver or type parameters is kept. */
 export function funcText(fn: string): string {
-  const stop = fn.search(/[([]/);
-  const head = stop < 0 ? fn : fn.slice(0, stop);
-  return fn.slice(head.lastIndexOf("/") + 1);
+  const name = fn.replace(/\((?:\.\.\.|[^()]*)\)$/, ""); // the argument list a Go stack prints: (...), (), (0x1, 0x2)
+  const stop = name.search(/[([]/);
+  const head = stop < 0 ? name : name.slice(0, stop);
+  return name.slice(head.lastIndexOf("/") + 1);
 }
 
 export const SEVERITIES =["TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"] as const;
@@ -228,4 +278,47 @@ export function readFailure(error: string): { title: string; text: string; detai
       ? { title: "The Debugger's store could not open", text: "Details has the reason. Fix it, then try again.", detail }
       : { title: "The Debugger's store is not open", text: "Only ahto serve opens it. Start this gateway with ahto serve.", detail };
   return { title: "Could not read from the Debugger", text: "The gateway answered with an error. Try again; Details has its text.", detail };
+}
+
+/** The lines to show around a crashing line: `around` before and after, from line 1. */
+export function excerptOf(line: number, around = 10): { start: number; end: number } {
+  return { start: Math.max(1, line - around), end: Math.max(1, line) + around };
+}
+
+/** The index and the length a Go "index out of range [i] with length n" panic names; null for any other panic. */
+export function outOfRange(panic: string): { index: number; length: number } | null {
+  const m = /index out of range \[(-?\d+)\] with length (\d+)/.exec(panic);
+  return m ? { index: Number(m[1]), length: Number(m[2]) } : null;
+}
+
+/** Whether a goroutine group matches what was typed: its state or any frame's function or file, any case. */
+export function groupMatches(g: GoroutineGroup, typed: string): boolean {
+  const t = typed.trim().toLowerCase();
+  if (!t) return true;
+  return g.state.toLowerCase().includes(t) || g.frames.some((f) => f.function.toLowerCase().includes(t) || f.file.toLowerCase().includes(t));
+}
+
+/** One row of the Overview's Recent list: a crash or a failed trace. */
+/** A row of the Recent list: what broke and where (`title`), what it said (`detail`). */
+export type Event = { kind: "crash" | "error"; id: string; title: string; detail: string; service: string; at: string | null; count: number };
+
+/** Crashes and failed traces, newest first, at most `n`. A crash reads "Panic in <function>" when its top frame
+ *  is known; a failed trace reads its root span, with the error under it. */
+export function recentOf(crashes: CrashSummary[], traces: TraceSummary[], n = 6): Event[] {
+  const out: Event[] = [
+    ...crashes.map((c): Event => {
+      const fn = c.top?.function ? funcText(c.top.function) : "";
+      return { kind: "crash", id: c.id, title: fn ? `Panic in ${fn}` : c.panic || "A crash", detail: fn ? c.panic : "", service: c.service, at: c.last_seen, count: c.count };
+    }),
+    ...traces.map((t): Event => ({
+      kind: "error",
+      id: t.trace_id,
+      title: t.root || t.error_message || "A failed trace",
+      detail: t.root ? t.error_message : "",
+      service: t.service,
+      at: t.start,
+      count: 1,
+    })),
+  ];
+  return out.sort((a, b) => (usOf(b.at) || 0) - (usOf(a.at) || 0)).slice(0, n);
 }

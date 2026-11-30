@@ -1,35 +1,50 @@
 // The Debugger page (atlas/prd/0005, chunk 1; atlas/studies/0028): what running services sent to ahto,
 // OpenTelemetry traces and logs over OTLP/HTTP and Go panics, each joined to the code at the build that ran.
-// `#/debugger?tab=overview|traces|logs|crashes` lists them, with the filters in the address;
-// `#/debugger/trace/<id>` opens a trace as a waterfall (`?span=<id>` opens a span in the inspector), and
-// `#/debugger/crash/<id>` opens a crash group. Nothing here pauses or runs anything. A public gateway, or one
-// that takes remote clients, refuses the whole service, so the page says so and makes no call.
+// `#/debugger?tab=overview|traces|logs|crashes` lists them, with the filters (and `range`, a time range) in the
+// address; `#/debugger/trace/<id>` opens a trace as a waterfall (`?span=<id>` opens a span in the inspector), and
+// `#/debugger/crash/<id>` opens a crash group beside the service's other crashes (`?view=goroutines` lists
+// every goroutine). Nothing here pauses or runs anything. A public gateway, or one that takes remote clients,
+// refuses the whole service, so the page says so and makes no call.
 // Written for ahto on 2026-11-30. Every number comes from the gateway (debug.ts); nothing is invented.
 import { cn } from "@inorbithr/ui/frame/cn";
-import { ArrowLeft, Search } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { ArrowLeft, Search, ShieldCheck } from "lucide-react";
+import { createContext, Fragment, useContext, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import { API, unserved, useLoad } from "../api.ts";
-import { shortRef } from "../code-route.ts";
+import { codeLang, codeLines } from "../code-highlight.ts";
+import { formatCode, shortRef } from "../code-route.ts";
+import { Pieces, useLanguage } from "../code.tsx";
 import {
   codeHref,
+  excerptOf,
   findTraces,
   getCrash,
   getTrace,
   funcText,
+  groupMatches,
   int,
   listCrashes,
   listLogs,
   listTargets,
+  outOfRange,
   placeText,
+  RANGES,
+  rangeOf,
   readFailure,
+  recentOf,
   severityTone,
+  sinceOf,
   usOf,
   usText,
   waterfall,
+  buildsOf,
+  type Build,
+  type BuildRow,
   type CodeRef,
+  type Crash,
   type CrashSummary,
   type Frame,
   type LogRecord,
+  type Range,
   type Span,
   type Target,
   type Targets,
@@ -39,9 +54,10 @@ import { num, whenText } from "../format.ts";
 import { useNotifications } from "../notifications.tsx";
 import { useNow } from "../pages.tsx";
 import { useMore } from "../paging.ts";
-import { CopyButton, ErrorCard, EYEBROW, Facts, InspectorHead, MoreFooter, Note, Pill, Seg, TabNav, useDebounced, useHashQuery } from "../parts.tsx";
-import { CARD, FIELD_LG, plural } from "./lake.tsx";
-import { Kv, RightPanel, Sec, shortName } from "./workbench.tsx";
+import { getFileLines } from "../source.ts";
+import { CopyButton, Dot, ErrorCard, EYEBROW, Facts, InspectorHead, MoreFooter, Note, Pill, Seg, TabNav, tabClass, useDebounced, useHashQuery } from "../parts.tsx";
+import { CARD, FIELD_LG, plural, useRepos } from "./lake.tsx";
+import { Kv, LeftPanel, RightPanel, Sec, shortName } from "./workbench.tsx";
 
 /** The RPC whose refusal (GetInfo's denied_rpcs) means the whole debug service is off. */
 const LIST_TARGETS = "ahto.debug.v1.DebugService.ListTargets";
@@ -72,33 +88,75 @@ const HEAD = "text-muted-foreground border-b text-[11.5px] [&>th]:px-3 [&>th]:py
 const ROW = "hover:bg-accent/50 aria-selected:bg-accent/70 cursor-pointer border-b last:border-b-0 [&>td]:px-3 [&>td]:py-2.5 [&>td]:align-top [&>td:first-child]:pl-4";
 const LINK = "text-[var(--tone-blue)] hover:underline";
 
+/** The lake's repositories by id, as the lake names them: builds and frames carry the id. */
+const RepoNames = createContext<Map<string, string>>(new Map());
+/** A repository's name, or the start of its id while the lake has not answered or does not hold it. */
+function useRepoName() {
+  const names = useContext(RepoNames);
+  return (id: string) => names.get(id) ?? id.slice(0, 8);
+}
+
 export function DebuggerPage({ rest }: { rest: string }) {
   const g = useNotifications().gateway;
   const info = g.data?.info;
+  const repos = useRepos();
+  const names = useMemo(() => new Map((repos.data ?? []).map((r) => [r.id, shortName(r.name)])), [repos.data]);
   const [kind, raw = ""] = rest.split("#")[0].split("/");
   const id = decodeURIComponent(raw);
   if (!info) return <Frame>{g.error ? <Note>The gateway is not answering: {g.error}</Note> : <Note>Loading…</Note>}</Frame>;
   if (info.public || info.allow_remote || info.denied_rpcs?.includes(LIST_TARGETS)) return <Frame><Off remote={!info.public && info.allow_remote} /></Frame>;
-  if (kind === "trace" && id) return <TraceView id={id} />;
-  if (kind === "crash" && id) return <CrashView id={id} />;
-  return <Lists />;
+  return (
+    <RepoNames.Provider value={names}>
+      {kind === "trace" && id ? <TraceView id={id} /> : kind === "crash" && id ? <CrashView id={id} /> : <Lists />}
+    </RepoNames.Provider>
+  );
 }
 
-function Frame({ children, head = true }: { children: ReactNode; head?: boolean }) {
+/** What a read gave: the failure card, "Loading…", or the data drawn by `children`. */
+function Loaded<T>({ r, children }: { r: { data: T | null; error: string | null; reload: () => void }; children: (d: T) => ReactNode }) {
+  if (r.error && !r.data) return <Failed error={r.error} retry={r.reload} />;
+  if (!r.data) return <Note>Loading…</Note>;
+  return <>{children(r.data)}</>;
+}
+
+/** The page: the Debugger's title and what it does, an action on the right, then the view. */
+function Frame({ children, head = true, action }: { children: ReactNode; head?: boolean; action?: ReactNode }) {
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-6 py-7 max-sm:px-4">
+    <div className="mx-auto flex w-full max-w-[1180px] flex-col gap-[22px] px-[clamp(16px,4vw,40px)] py-7">
       {head ? (
-        <header>
-          <div className={EYEBROW}>Debugger</div>
-          <h1 className="mt-1 text-[24px] font-semibold tracking-[-0.01em]">What ran, at the code that ran</h1>
-          <p className="text-muted-foreground mt-1 max-w-[66ch] text-[13.5px]">
-            Traces, logs and crashes your services send to ahto, each opened at the line and the commit it came from. Nothing here pauses or runs a
-            process.
-          </p>
+        <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+          <div className="min-w-0">
+            <div className={EYEBROW}>Debugger</div>
+            <h1 className="mt-1 text-[24px] font-semibold tracking-[-0.01em]">Debug running services without stopping them</h1>
+            <p className="text-muted-foreground mt-1.5 max-w-[660px] text-[13.5px] leading-[1.55]">
+              Traces, logs and Go panics your services send over OpenTelemetry. Nothing is paused and no code is changed. A span or a stack frame opens
+              the file and line at the commit the service was built from, when the lake holds that commit.
+            </p>
+          </div>
+          {action}
         </header>
       ) : null}
       {children}
     </div>
+  );
+}
+
+/** The header's action: the lines that connect a service, on the Overview. */
+function ConnectButton() {
+  const go = (e: MouseEvent<HTMLAnchorElement>) => {
+    const el = document.getElementById("connect");
+    if (!el) return;
+    e.preventDefault();
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  return (
+    <a
+      href={debuggerAt("overview", { connect: "1" })}
+      onClick={go}
+      className="hover:bg-accent inline-flex h-8 shrink-0 items-center rounded-md border px-3.5 text-[13px] font-medium"
+    >
+      Connect a service
+    </a>
   );
 }
 
@@ -126,11 +184,12 @@ function Failed({ error, retry }: { error: string; retry: () => void }) {
 
 /** A file and line that opens the code browser at the build's commit, or plain text when the build is not in the lake. */
 function CodeLink({ code, file = "", line = 0 }: { code: CodeRef | null | undefined; file?: string; line?: number }) {
+  const repoName = useRepoName();
   const href = codeHref(code);
   const text = placeText(code?.path || file, code?.line || line);
   if (!text) return <span className="text-muted-foreground">—</span>;
   if (!href || !code) return <span className="text-muted-foreground font-mono text-[12px]" title="This build is not in the lake">{text}</span>;
-  const at = `${shortName(code.repository)} at ${shortRef(code.commit || "HEAD")}`;
+  const at = `${repoName(code.repository)} at ${shortRef(code.commit || "HEAD")}`;
   return (
     <a href={href} className={cn(LINK, "font-mono text-[12px]")} title={code.modified ? `${at}. Built from a checkout with changes: the lines may not match.` : at}>
       {text}
@@ -164,12 +223,12 @@ function Lists() {
     count: k === "overview" || !t.data ? undefined : total(ts, k),
   }));
   return (
-    <Frame>
+    <Frame action={<ConnectButton />}>
       <TabNav label="Debugger" tabs={tabs} current={tab} />
       {t.error && !t.data ? (
         <Failed error={t.error} retry={t.reload} />
       ) : tab === "overview" ? (
-        t.data ? <Overview d={t.data} /> : <Note>Loading…</Note>
+        <Loaded r={t}>{(d) => <Overview d={d} />}</Loaded>
       ) : tab === "traces" ? (
         <Traces targets={ts} params={params} set={set} />
       ) : tab === "logs" ? (
@@ -181,84 +240,273 @@ function Lists() {
   );
 }
 
+/** A section's title with a short line beside it, as the design's section heads, and an action on the right. */
+function Head({ title, sub, aside, as = "h2" }: { title: string; sub?: ReactNode; aside?: ReactNode; as?: "h2" | "h3" }) {
+  const H = as;
+  return (
+    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+        <H className="text-[15px] font-semibold">{title}</H>
+        {sub ? <span className="text-muted-foreground font-mono text-[11px]">{sub}</span> : null}
+      </div>
+      {aside}
+    </div>
+  );
+}
+
+/** True when an address listens on this machine only. */
+const loopback = (addr: string) => /^(127\.|localhost[:/]|localhost$|\[::1\])/.test(addr);
+
+/** What is reporting: the services as cards, the newest crashes and failed traces beside the lines that connect a
+ *  service, the builds that ran, and what ahto does and does not do. Probes, instances and profiles are not here:
+ *  the gateway does not take them yet. */
 function Overview({ d }: { d: Targets }) {
   const now = useNow();
+  const { params } = useHashQuery();
+  const n = d.targets.length;
+  const builds = useMemo(() => buildsOf(d.targets), [d.targets]);
+  const live = d.targets.filter((t) => now - msOf(t.last_seen) < LIVE).length;
+  const connect = params.get("connect") === "1";
+  useEffect(() => {
+    if (connect) document.getElementById("connect")?.scrollIntoView({ block: "start" });
+  }, [connect]);
   return (
     <>
-      <Ingest d={d} />
-      <section className={cn(CARD, "overflow-x-auto")}>
-        {d.targets.length ? (
-          <table className={TABLE}>
-            <thead>
-              <tr className={HEAD}>
-                <th>Service</th>
-                <th>Build</th>
-                <th className="text-right">Traces</th>
-                <th className="text-right">With errors</th>
-                <th className="text-right">Logs</th>
-                <th className="text-right">Crashes</th>
-                <th>Last seen</th>
-              </tr>
-            </thead>
-            <tbody>
-              {d.targets.map((t) => (
-                <tr key={t.service} className={ROW} onClick={() => (location.hash = debuggerAt("traces", { service: t.service }))}>
-                  <td>
-                    <a href={debuggerAt("traces", { service: t.service })} className="font-medium hover:underline" onClick={(e) => e.stopPropagation()}>
-                      {t.service}
-                    </a>
-                  </td>
-                  <td>
-                    <Builds t={t} />
-                  </td>
-                  <td className="text-right tabular-nums">{num(int(t.traces))}</td>
-                  <td className="text-right tabular-nums">{int(t.errors) ? <span className="text-destructive">{num(int(t.errors))}</span> : "0"}</td>
-                  <td className="text-right tabular-nums">{num(int(t.logs))}</td>
-                  <td className="text-right tabular-nums">
-                    {int(t.crashes) ? (
-                      <a href={debuggerAt("crashes", { service: t.service })} className="text-destructive hover:underline" onClick={(e) => e.stopPropagation()}>
-                        {num(int(t.crashes))}
-                      </a>
-                    ) : (
-                      "0"
-                    )}
-                  </td>
-                  <td>
-                    <When ts={t.last_seen} now={now} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        ) : (
-          <Note>No service has sent anything yet. Point one at the address above.</Note>
-        )}
+      <section className="grid gap-3" aria-label="Targets">
+        <Head title="Targets" sub="a target is a service that sends data to this gateway" />
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))] gap-3">
+          {d.targets.map((t) => (
+            <TargetCard key={t.service} t={t} now={now} builds={builds.filter((b) => b.service === t.service)} />
+          ))}
+          {n < 4 ? (
+            <a
+              href="#connect"
+              onClick={(e) => (e.preventDefault(), document.getElementById("connect")?.scrollIntoView({ behavior: "smooth", block: "start" }))}
+              className="text-muted-foreground hover:bg-accent/40 hover:text-foreground grid min-h-[150px] place-content-center gap-1 rounded-xl border border-dashed px-4 py-3.5 text-center text-[12.5px]"
+            >
+              <span className="text-foreground text-[13.5px] font-medium">{n ? "Connect another service" : "Connect a service"}</span>
+              <span>Set its OTLP endpoint to this gateway and it shows up here.</span>
+            </a>
+          ) : null}
+        </div>
       </section>
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+        <Recent now={now} />
+        <Ingest d={d} />
+      </div>
+      {builds.length ? <BuildsTable rows={builds} now={now} /> : null}
+      <Guard d={d} />
+      <p className="text-muted-foreground flex flex-wrap gap-x-2 gap-y-1 border-t pt-3 font-mono text-[11px]" aria-label="Status">
+        <span>{plural(n, "target")}</span>
+        <span aria-hidden>·</span>
+        <span>{num(live)} reporting now</span>
+        <span aria-hidden>·</span>
+        <span>{d.ingest_on ? `OTLP/HTTP receiving on ${d.ingest_address}` : "OTLP off"}</span>
+        <span aria-hidden>·</span>
+        <span>kept {plural(d.retention_days, "day")}</span>
+      </p>
     </>
   );
 }
 
-/** A service's newest build, and how many more it ran. */
-function Builds({ t }: { t: Target }) {
-  const b = t.builds[0];
-  if (!b) return <span className="text-muted-foreground">—</span>;
-  const label = b.commit ? shortRef(b.commit) : b.version || "unknown";
+/** A service counts as reporting when it sent something in the last five minutes. */
+const LIVE = 5 * 60_000;
+
+/** A build's name: its commit when it has one, else the version it reported. */
+const buildName = (b: Build) => (b.commit ? shortRef(b.commit) : b.version || "unknown");
+
+/** One service: what it sent, the build it runs now, the repository that build maps to, and where to look. */
+function TargetCard({ t, now, builds }: { t: Target; now: number; builds: BuildRow[] }) {
+  const repoName = useRepoName();
+  const b = builds[0]?.build;
+  const live = now - msOf(t.last_seen) < LIVE;
+  const link = (n: number, text: string, href: string, bad = false) => (
+    <a href={href} className="hover:text-foreground hover:underline">
+      <span className={cn("tabular-nums", bad && n ? "text-destructive" : "text-foreground")}>{num(n)}</span> {text}
+    </a>
+  );
+  const traces = int(t.traces), errors = int(t.errors), logs = int(t.logs), crashes = int(t.crashes);
   return (
-    <span className="inline-flex flex-wrap items-center gap-1.5">
-      <span
-        className="font-mono text-[12px]"
-        title={b.commit ? `${b.version || b.commit} → ${shortName(b.repository)} at ${b.commit}` : "This build maps to no commit in the lake"}
-      >
-        {label}
-      </span>
-      {!b.commit ? <Pill tone="muted">not in the lake</Pill> : null}
-      {b.modified ? <Pill tone="warn" title="Built from a checkout with changes: the lines may not match">modified</Pill> : null}
-      {t.builds.length > 1 ? <span className="text-muted-foreground text-[12px]">+{t.builds.length - 1} more</span> : null}
-    </span>
+    <article className={cn(CARD, "grid content-start gap-2.5 p-3.5 text-[13px]")}>
+      <div className="flex items-center gap-2">
+        <Dot tone={live ? "ok" : "idle"} title={live ? "Sent data in the last 5 minutes" : "Quiet for more than 5 minutes"} />
+        <a href={debuggerAt("traces", { service: t.service })} className="min-w-0 truncate text-[14px] font-semibold hover:underline">
+          {t.service}
+        </a>
+        <span className="text-muted-foreground ml-auto shrink-0 font-mono text-[11px]">
+          <When ts={t.last_seen} now={now} />
+        </span>
+      </div>
+      <p className="text-muted-foreground flex flex-wrap content-start gap-x-1.5 gap-y-0.5 text-[12.5px]">
+        <span>
+          {link(traces, traces === 1 ? "trace" : "traces", debuggerAt("traces", { service: t.service }))}
+          {errors ? <>, {link(errors, "failed", debuggerAt("traces", { service: t.service, errors: "1" }), true)}</> : null}
+        </span>
+        <span aria-hidden>·</span>
+        {link(logs, logs === 1 ? "log" : "logs", debuggerAt("logs", { service: t.service }))}
+        <span aria-hidden>·</span>
+        {link(crashes, crashes === 1 ? "crash" : "crashes", debuggerAt("crashes", { service: t.service }), true)}
+      </p>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1.5">
+        <dt className="text-muted-foreground text-[12.5px]">Build</dt>
+        <dd className="min-w-0 truncate">
+          {b ? (
+            <>
+              <span className="font-mono text-[12px]" title={b.commit ? `${b.version || b.commit}, commit ${b.commit}` : b.version}>
+                {buildName(b)}
+              </span>
+              {b.modified ? <span className="text-warning text-[12px]"> · modified</span> : null}
+              {builds.length > 1 ? <span className="text-muted-foreground text-[12px]"> · {plural(builds.length, "build")} seen</span> : null}
+            </>
+          ) : (
+            <span className="text-muted-foreground text-[12.5px]">none reported</span>
+          )}
+        </dd>
+        <dt className="text-muted-foreground text-[12.5px]">Repository</dt>
+        <dd className="min-w-0 truncate">
+          {b?.repository ? (
+            <span className="font-mono text-[12px]">{repoName(b.repository)}</span>
+          ) : (
+            <span className="text-muted-foreground text-[12.5px]" title="service.version names no commit the lake holds">
+              not in the lake
+            </span>
+          )}
+        </dd>
+      </dl>
+      <div className="flex items-center justify-between gap-2 border-t pt-2.5">
+        <span className="text-muted-foreground font-mono text-[11px]">{live ? "reporting now" : "quiet"}</span>
+        <span className="flex gap-3 text-[12.5px]">
+          <a href={debuggerAt("traces", { service: t.service })} className={LINK}>
+            Traces
+          </a>
+          <a href={debuggerAt("crashes", { service: t.service })} className={LINK}>
+            Crashes
+          </a>
+        </span>
+      </div>
+    </article>
   );
 }
 
-/** Where to send telemetry and crashes, with lines to copy. */
+/** The newest crashes and failed traces, from every service. */
+function Recent({ now }: { now: number }) {
+  const c = useLoad((s) => listCrashes({ page_size: 6 }, s), "debug:recent:crashes", EVERY);
+  const e = useLoad((s) => findTraces({ errors_only: true, page_size: 6 }, s), "debug:recent:errors", EVERY);
+  const events = useMemo(() => recentOf(c.data?.crashes ?? [], e.data?.traces ?? []), [c.data, e.data]);
+  const error = (!c.data && c.error) || (!e.data && e.error);
+  return (
+    <section className={cn(CARD, "min-w-0")} aria-label="Recent">
+      <div className="px-4 pt-3.5 pb-2.5">
+        <Head
+          title="Recent"
+          sub="panics and failed traces, newest first"
+          aside={
+            <span className="flex gap-3 text-[12.5px]">
+              <a href={debuggerAt("crashes")} className={LINK}>
+                All crashes
+              </a>
+              <a href={debuggerAt("traces", { errors: "1" })} className={LINK}>
+                All failed traces
+              </a>
+            </span>
+          }
+        />
+      </div>
+      {error ? (
+        <div className="px-4 pb-4">
+          <Failed error={error} retry={() => (c.reload(), e.reload())} />
+        </div>
+      ) : !c.data || !e.data ? (
+        <p className="text-muted-foreground border-t px-4 py-3 text-[13px]">Loading…</p>
+      ) : events.length ? (
+        <ul>
+          {events.map((v) => (
+            <li key={`${v.kind}:${v.id}`}>
+              <a href={v.kind === "crash" ? crashAt(v.id) : traceAt(v.id)} className="hover:bg-accent/50 flex items-start gap-3 border-t px-4 py-2.5">
+                <Dot tone={v.kind === "crash" ? "bad" : "warn"} className="mt-[5px]" title={v.kind === "crash" ? "A panic" : "A failed trace"} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13px] font-medium">{v.title}</span>
+                  <span className="text-muted-foreground block truncate font-mono text-[11px]">
+                    {[v.service, v.detail, v.count > 1 ? `${num(v.count)} times` : ""].filter(Boolean).join(" · ")}
+                  </span>
+                </span>
+                <span className="text-muted-foreground shrink-0 text-[11.5px]">
+                  <When ts={v.at} now={now} />
+                </span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-muted-foreground border-t px-4 py-3 text-[13px]">No panic and no failed trace is kept. They show up here as they come in.</p>
+      )}
+    </section>
+  );
+}
+
+/** One row per service and build, the newest first, each with the code it ran when the lake holds that commit. */
+function BuildsTable({ rows, now }: { rows: BuildRow[]; now: number }) {
+  const repoName = useRepoName();
+  return (
+    <section className="grid gap-3" aria-label="Builds running now">
+      <Head title="Builds running now" sub="the commit comes from each build's service.version" />
+      <div className={cn(CARD, "relative overflow-x-auto")}>
+        <table className="w-full min-w-[620px] text-left text-[13px]">
+          <thead>
+            <tr className="text-muted-foreground border-b text-[11.5px] [&>th]:px-3 [&>th]:py-[7px] [&>th]:font-medium [&>th:first-child]:pl-4">
+              <th>Target</th>
+              <th>Running</th>
+              <th>Repository</th>
+              <th>Last seen</th>
+              <th>
+                <span className="sr-only">Code</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ service, build: b, versions }) => (
+              <tr
+                key={`${service}:${b.commit || b.version}`}
+                className="border-b whitespace-nowrap last:border-b-0 [&>td]:px-3 [&>td]:py-[7px] [&>td:first-child]:pl-4 [&>td:last-child]:pr-4"
+              >
+                <td className="font-medium">{service}</td>
+                <td>
+                  <span className="font-mono text-[12px]" title={versions > 1 ? `Reported as ${versions} versions of one commit` : b.version || undefined}>
+                    {buildName(b)}
+                  </span>
+                  <span className="text-muted-foreground text-[12px]">
+                    {" "}
+                    · since <When ts={b.first_seen} now={now} />
+                  </span>
+                  {b.modified ? <span className="text-warning text-[12px]"> · modified</span> : null}
+                </td>
+                <td>
+                  {b.repository ? (
+                    <span className="font-mono text-[12px]">{repoName(b.repository)}</span>
+                  ) : (
+                    <span className="text-muted-foreground">not in the lake</span>
+                  )}
+                </td>
+                <td className="text-muted-foreground">
+                  <When ts={b.last_seen} now={now} />
+                </td>
+                <td className="text-right">
+                  {b.repository && b.commit ? (
+                    <a href={formatCode({ view: "tree", repo: b.repository, ref: b.commit, path: "" })} className={cn(LINK, "text-[12.5px]")}>
+                      Open the code
+                    </a>
+                  ) : null}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+/** Where to send telemetry and panics, with lines to copy. The header's "Connect a service" scrolls here. */
 function Ingest({ d }: { d: Targets }) {
   const crashUrl = `${location.origin}${API}/v1/debug/crashes`;
   const env = [
@@ -267,54 +515,81 @@ function Ingest({ d }: { d: Targets }) {
     "OTEL_SERVICE_NAME=my-service",
     'OTEL_RESOURCE_ATTRIBUTES="service.version=$(git rev-parse HEAD)"',
   ].join("\n");
-  const crash = `./my-service 2> panic.txt; jq -Rs --arg v "$(git rev-parse HEAD)" '{service:"my-service",version:$v,text:.}' panic.txt \\\n  | curl -s -X POST -H 'content-type: application/json' --data-binary @- ${crashUrl}`;
+  const crash = `./my-service 2> panic.txt
+jq -Rs --arg v "$(git rev-parse HEAD)" \\
+  '{service:"my-service",version:$v,text:.}' \\
+  panic.txt |
+curl -sX POST -H 'content-type: application/json' \\
+  --data-binary @- \\
+  ${crashUrl}`;
   return (
-    <section className={cn(CARD, "grid gap-4 px-5 py-4 text-[13px] lg:grid-cols-2")}>
+    <section id="connect" className={cn(CARD, "grid min-w-0 scroll-mt-4 gap-3.5 px-4 pt-3.5 pb-4 text-[13px]")} aria-label="Connect a service">
+      <Head title="Connect a service" sub={d.ingest_on ? "OTLP/HTTP" : "OTLP off"} />
       <div className="min-w-0">
-        <div className="flex items-center gap-2">
-          <h2 className="text-[14px] font-semibold">Traces and logs</h2>
-          {d.ingest_on ? <Pill tone="live">taking OTLP/HTTP</Pill> : <Pill tone="muted">off</Pill>}
-        </div>
+        <h3 className="text-[13px] font-medium">Traces and logs</h3>
         {d.ingest_on ? (
           <>
-            <p className="text-muted-foreground mt-1">
-              Any OpenTelemetry SDK sends here on <span className="text-foreground font-mono">{d.ingest_address}</span>, on this machine only. Kept{" "}
-              {plural(d.retention_days, "day")}. Spans with <span className="font-mono">code.*</span> attributes open at their line.
+            <p className="text-muted-foreground mt-0.5 leading-[1.5]">
+              Set these in the service's environment. Any OpenTelemetry SDK then sends to{" "}
+              <span className="text-foreground font-mono text-[12px]">{d.ingest_address}</span>
+              {loopback(d.ingest_address) ? ", on this machine only" : ""}.
             </p>
-            <Snippet text={env} />
+            <Snippet label="environment" text={env} />
           </>
         ) : (
-          <p className="text-muted-foreground mt-1">This gateway is not taking OTLP. The lists below show what it kept before.</p>
+          <p className="text-muted-foreground mt-0.5 leading-[1.5]">This gateway is not receiving OTLP now. What it kept before is still listed.</p>
         )}
       </div>
       <div className="min-w-0">
-        <h2 className="text-[14px] font-semibold">Crashes</h2>
-        <p className="text-muted-foreground mt-1">
-          A Go panic in an exception event shows up by itself. To send one a process printed, post its text; set the version to the commit it was built
-          from.
+        <h3 className="text-[13px] font-medium">Go panics</h3>
+        <p className="text-muted-foreground mt-0.5 leading-[1.5]">
+          A panic recorded on a span shows up by itself. For one a process printed, post its output:
         </p>
-        <Snippet text={crash} />
+        <Snippet label="shell" text={crash} />
       </div>
+      <p className="text-muted-foreground text-[12px] leading-[1.5]">
+        Set <span className="font-mono">service.version</span> to the commit the service was built from. That is how a frame opens the right code.
+      </p>
     </section>
   );
 }
 
-function Snippet({ text }: { text: string }) {
+/** Lines to copy, under a bar that names them. Long lines wrap inside the box; the page never scrolls sideways. */
+function Snippet({ label, text }: { label: string; text: string }) {
   return (
-    <div className="bg-muted/40 relative mt-2.5 rounded-lg border">
-      <pre className="overflow-x-auto px-3 py-2.5 pr-16 font-mono text-[11.5px] leading-[1.6]">{text}</pre>
-      <CopyButton text={text} className="absolute top-1.5 right-1.5" />
+    <div className="bg-muted/40 mt-2 overflow-hidden rounded-lg border">
+      <div className="text-muted-foreground flex h-9 items-center justify-between border-b pr-1.5 pl-3 font-mono text-[11px]">
+        {label}
+        <CopyButton text={text} />
+      </div>
+      <pre className="px-3 py-2.5 font-mono text-[11.5px] leading-[1.6] whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</pre>
     </div>
+  );
+}
+
+/** What ahto does with what services send, and what it never does. Every line is true of the gateway. */
+function Guard({ d }: { d: Targets }) {
+  return (
+    <aside className={cn(CARD, "flex items-start gap-3 px-4 py-3.5")}>
+      <span className="bg-accent grid size-[34px] shrink-0 place-content-center rounded-[9px]" aria-hidden>
+        <ShieldCheck className="size-4" />
+      </span>
+      <p className="text-muted-foreground text-[13px] leading-[1.55]">
+        <span className="text-foreground font-semibold">Read only.</span> ahto keeps what your services send and shows it next to the code. It
+        never pauses a service, runs its code or changes a value. The Debugger answers only on this machine, and data is kept{" "}
+        {plural(d.retention_days, "day")}.
+      </p>
+    </aside>
   );
 }
 
 type ListProps = { targets: Target[]; params: URLSearchParams; set: (patch: Record<string, string | null>, push?: boolean) => void };
 
-/** The filter row: a service, the tab's own controls, and a search. */
-function Filters({ targets, params, set, children, placeholder }: ListProps & { children?: ReactNode; placeholder: string }) {
-  const [q, setQ] = useState(params.get("q") ?? "");
-  const dq = useDebounced(q.trim(), 250);
-  useEffect(() => set({ q: dq || null }), [dq, set]);
+/** The time range a list asks for, from the address. */
+const rangeIn = (params: URLSearchParams): Range => rangeOf(params.get("range"));
+
+/** The filter row: a service, the time range, the tab's own controls, and a search when the tab takes one. */
+function Filters({ targets, params, set, children, placeholder }: ListProps & { children?: ReactNode; placeholder?: string }) {
   const service = params.get("service") ?? "";
   const names = targets.map((t) => t.service);
   if (service && !names.includes(service)) names.unshift(service);
@@ -328,25 +603,37 @@ function Filters({ targets, params, set, children, placeholder }: ListProps & { 
           </option>
         ))}
       </select>
+      <Seg<Range> label="Time range" value={rangeIn(params)} options={RANGES.map(([v, l]) => [v, l])} onChange={(v) => set({ range: v || null })} />
       {children}
-      <label className="relative min-w-56 flex-1">
-        <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2" />
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={placeholder} aria-label={placeholder} className={cn(FIELD_LG, "pl-8")} />
-      </label>
+      {placeholder ? <SearchBox params={params} set={set} placeholder={placeholder} /> : null}
     </div>
+  );
+}
+
+function SearchBox({ params, set, placeholder }: Pick<ListProps, "params" | "set"> & { placeholder: string }) {
+  const [q, setQ] = useState(params.get("q") ?? "");
+  const dq = useDebounced(q.trim(), 250);
+  useEffect(() => set({ q: dq || null }), [dq, set]);
+  return (
+    <label className="relative min-w-56 flex-1">
+      <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2" />
+      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={placeholder} aria-label={placeholder} className={cn(FIELD_LG, "pl-8")} />
+    </label>
   );
 }
 
 function Traces(p: ListProps) {
   const now = useNow();
+  const range = rangeIn(p.params);
   const f = { service: p.params.get("service") ?? "", errors_only: p.params.get("errors") === "1", query: p.params.get("q") ?? "", page_size: PAGE };
-  const key = JSON.stringify(f);
-  const r = useLoad((s) => findTraces(f, s), `debug:traces:${key}`, EVERY);
+  const key = JSON.stringify({ ...f, range });
+  const at = () => ({ ...f, since: sinceOf(range, Date.now()) });
+  const r = useLoad((s) => findTraces(at(), s), `debug:traces:${key}`, EVERY);
   const m = useMore<TraceSummary>(
     key,
     r.data?.traces,
     r.data?.next_page_token ?? "",
-    (token) => findTraces({ ...f, page_token: token }).then((x) => ({ rows: x.traces, next: x.next_page_token })),
+    (token) => findTraces({ ...at(), page_token: token }).then((x) => ({ rows: x.traces, next: x.next_page_token })),
     (t) => t.trace_id,
   );
   return (
@@ -368,7 +655,7 @@ function Traces(p: ListProps) {
         ) : !r.data ? (
           <Note>Loading…</Note>
         ) : !m.rows.length ? (
-          <Note>{f.service || f.query || f.errors_only ? "No trace matches." : "No traces yet."}</Note>
+          <Note>{f.service || f.query || f.errors_only || range ? "No trace matches." : "No traces yet."}</Note>
         ) : (
           <table className={TABLE}>
             <thead>
@@ -417,14 +704,16 @@ const LEVELS: ["all" | "INFO" | "WARN" | "ERROR", string][] = [
 
 function Logs(p: ListProps) {
   const level = (LEVELS.find(([v]) => v === p.params.get("severity"))?.[0] ?? "all") as (typeof LEVELS)[number][0];
+  const range = rangeIn(p.params);
   const f = { service: p.params.get("service") ?? "", min_severity: level === "all" ? "" : level, query: p.params.get("q") ?? "", page_size: PAGE };
-  const key = JSON.stringify(f);
-  const r = useLoad((s) => listLogs(f, s), `debug:logs:${key}`, EVERY);
+  const key = JSON.stringify({ ...f, range });
+  const at = () => ({ ...f, since: sinceOf(range, Date.now()) });
+  const r = useLoad((s) => listLogs(at(), s), `debug:logs:${key}`, EVERY);
   const m = useMore<LogRecord>(
     key,
     r.data?.logs,
     r.data?.next_page_token ?? "",
-    (token) => listLogs({ ...f, page_token: token }).then((x) => ({ rows: x.logs, next: x.next_page_token })),
+    (token) => listLogs({ ...at(), page_token: token }).then((x) => ({ rows: x.logs, next: x.next_page_token })),
     (l) => `${l.time}|${l.span_id}|${l.body}`,
   );
   return (
@@ -438,7 +727,7 @@ function Logs(p: ListProps) {
         ) : !r.data ? (
           <Note>Loading…</Note>
         ) : !m.rows.length ? (
-          <Note>{f.service || f.query || f.min_severity ? "No log line matches." : "No logs yet."}</Note>
+          <Note>{f.service || f.query || f.min_severity || range ? "No log line matches." : "No logs yet."}</Note>
         ) : (
           <LogTable logs={m.rows} />
         )}
@@ -502,36 +791,30 @@ function LogTable({ logs, inTrace, onSpan }: { logs: LogRecord[]; inTrace?: bool
 function Crashes(p: ListProps) {
   const now = useNow();
   const service = p.params.get("service") ?? "";
+  const range = rangeIn(p.params);
   const f = { service, page_size: PAGE };
-  const key = JSON.stringify(f);
-  const r = useLoad((s) => listCrashes(f, s), `debug:crashes:${key}`, EVERY);
+  const key = JSON.stringify({ ...f, range });
+  const at = () => ({ ...f, since: sinceOf(range, Date.now()) });
+  const r = useLoad((s) => listCrashes(at(), s), `debug:crashes:${key}`, EVERY);
   const m = useMore<CrashSummary>(
     key,
     r.data?.crashes,
     r.data?.next_page_token ?? "",
-    (token) => listCrashes({ ...f, page_token: token }).then((x) => ({ rows: x.crashes, next: x.next_page_token })),
+    (token) => listCrashes({ ...at(), page_token: token }).then((x) => ({ rows: x.crashes, next: x.next_page_token })),
     (c) => c.id,
   );
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2.5">
-        <select aria-label="Service" value={service} onChange={(e) => p.set({ service: e.target.value || null })} className={cn(FIELD_LG, "w-auto min-w-40 pr-8")}>
-          <option value="">Every service</option>
-          {[...new Set([...(service ? [service] : []), ...p.targets.map((t) => t.service)])].map((n) => (
-            <option key={n} value={n}>
-              {n}
-            </option>
-          ))}
-        </select>
+      <Filters {...p}>
         <span className="text-muted-foreground text-[12.5px]">Grouped by the crashing stack and the build.</span>
-      </div>
+      </Filters>
       <section className={cn(CARD, "overflow-x-auto")}>
         {r.error && !r.data ? (
           <Failed error={r.error} retry={r.reload} />
         ) : !r.data ? (
           <Note>Loading…</Note>
         ) : !m.rows.length ? (
-          <Note>{service ? `No crash from ${service}.` : "No crashes yet."}</Note>
+          <Note>{service ? `No crash from ${service}${range ? " in this time range" : ""}.` : range ? "No crash in this time range." : "No crashes yet."}</Note>
         ) : (
           <table className={TABLE}>
             <thead>
@@ -745,92 +1028,444 @@ function SpanPanel({ span, t0, logs, onClose }: { span: Span; t0: number; logs: 
   );
 }
 
+type CrashTab = "panic" | "goroutines";
+
+/** A crash group as the canvas's Crash board draws it: the service's other crashes on the left, the panic with
+ *  the code around the line that broke (or every goroutine, grouped by stack) in the middle, and the inspector,
+ *  Where it broke, on the right. Below xl the inspector's facts sit under the panic; below lg the list gives way
+ *  to the Back link. */
 function CrashView({ id }: { id: string }) {
   const now = useNow();
+  const { params, set } = useHashQuery();
+  const tab: CrashTab = params.get("view") === "goroutines" ? "goroutines" : "panic";
   const r = useLoad((s) => getCrash(id, s), `debug:crash:${id}`);
   const c = r.data;
-  const s = c?.summary;
+  const s = c?.summary ?? null;
+  const total = c ? c.groups.reduce((n, g) => n + g.count, 0) : 0;
   return (
-    <Frame head={false}>
-      <Back href={debuggerAt("crashes", s?.service ? { service: s.service } : {})} text="Crashes" />
+    <div className="mx-auto flex w-full max-w-[1180px] flex-col gap-5 px-[clamp(16px,3vw,32px)] py-6">
+      <Back href={debuggerAt("crashes", s?.service ? { service: s.service } : {})} text={s?.service ? `Crashes from ${s.service}` : "Crashes"} />
+      {s?.service ? <CrashList service={s.service} current={s} now={now} /> : null}
       {r.error && !c ? (
         <Failed error={r.error} retry={r.reload} />
       ) : !c ? (
         <Note>Loading…</Note>
       ) : (
         <>
-          <header>
-            <div className={EYEBROW}>Crash</div>
-            <h1 className="text-destructive mt-1 font-mono text-[18px] font-semibold break-words">{s?.panic || "panic"}</h1>
-          </header>
-          <section className={cn(CARD, "px-4 py-3.5")}>
-            <Facts
-              rows={[
-                ["Service", s?.service || "—"],
-                ["Build", s?.version ? <span className="font-mono">{s.version}</span> : "—"],
-                ["Where", s?.top ? <CodeLink code={s.top.code} file={s.top.file} line={s.top.line} /> : "—"],
-                ["Times", s ? num(s.count) : "—"],
-                ["First seen", <When ts={s?.first_seen} now={now} clock />],
-                ["Last seen", <When ts={s?.last_seen} now={now} clock />],
-                ["From", s?.source || "—"],
-                ...(c.trace_id ? ([["Trace", <a href={traceAt(c.trace_id)} className={cn(LINK, "font-mono")}>{c.trace_id}</a>]] as [string, ReactNode][]) : []),
+          <div className="flex flex-wrap items-end justify-between gap-x-4 border-b">
+            <TabNav
+              label="Crash"
+              className="border-b-0"
+              current={tab}
+              tabs={[
+                { key: "panic", href: crashAt(id), text: "Panic" },
+                { key: "goroutines", href: `${crashAt(id)}?view=goroutines`, text: "Goroutines", count: total },
               ]}
             />
-          </section>
-          {c.crashing ? (
-            <section className={cn(CARD, "overflow-x-auto")}>
-              <h2 className="border-b px-4 py-2.5 text-[13px] font-semibold">
-                The crashing goroutine <span className="text-muted-foreground font-mono font-normal">{c.crashing.id}</span>{" "}
-                <span className="text-muted-foreground font-normal">[{c.crashing.state}]</span>
-              </h2>
-              <Frames frames={c.crashing.frames} />
-              {c.crashing.created_by ? <p className="text-muted-foreground border-t px-4 py-2 font-mono text-[11.5px]">created by {c.crashing.created_by}</p> : null}
-            </section>
-          ) : null}
-          {c.groups.length ? (
-            <section className={cn(CARD)}>
-              <h2 className="border-b px-4 py-2.5 text-[13px] font-semibold">
-                Every goroutine, grouped by stack <span className="text-muted-foreground font-normal">· {plural(c.groups.reduce((n, g) => n + g.count, 0), "goroutine")}</span>
-              </h2>
-              {c.groups.map((g, i) => (
-                <details key={i} className="border-b last:border-b-0" open={c.groups.length <= 3}>
-                  <summary className="hover:bg-accent/50 flex cursor-pointer items-center gap-2 px-4 py-2 text-[12.5px]">
-                    <Pill tone="muted">{num(g.count)}×</Pill>
-                    <span className="text-muted-foreground">[{g.state}]</span>
-                    <span className="truncate font-mono text-[12px]" title={g.frames[0]?.function}>{funcText(g.frames[0]?.function ?? "")}</span>
-                  </summary>
-                  <Frames frames={g.frames} />
-                </details>
-              ))}
-            </section>
-          ) : null}
-          {c.raw ? (
-            <details className={CARD}>
-              <summary className="hover:bg-accent/50 flex cursor-pointer items-center justify-between gap-2 px-4 py-2.5 text-[13px] font-semibold">
-                The text as received
-                <CopyButton text={c.raw} />
-              </summary>
-              <pre className="max-h-[480px] overflow-auto border-t px-4 py-3 font-mono text-[11.5px] leading-[1.55]">{c.raw}</pre>
-            </details>
-          ) : null}
+            <span className="text-muted-foreground pb-2.5 font-mono text-[11.5px] whitespace-nowrap">
+              {s?.service}
+              {s?.version ? ` · build ${shortRef(s.version)}` : ""}
+              {s?.last_seen ? ` · ${clockText(s.last_seen).slice(0, 8)}` : ""}
+            </span>
+          </div>
+          {tab === "panic" ? <PanicTab c={c} now={now} /> : <GoroutinesTab c={c} params={params} set={set} />}
+          <RightPanel>
+            <div className="flex h-10 shrink-0 items-center border-b px-4">
+              <span className={EYEBROW}>Inspector</span>
+            </div>
+            <WhereItBroke c={c} now={now} />
+          </RightPanel>
         </>
       )}
-    </Frame>
+    </div>
   );
 }
 
-function Frames({ frames }: { frames: Frame[] }) {
+/** The service's crashes in the last day, the open one marked: the canvas's left panel. */
+function CrashList({ service, current, now }: { service: string; current: CrashSummary; now: number }) {
+  const r = useLoad((sig) => listCrashes({ service, since: sinceOf("1d", Date.now()), page_size: PAGE }, sig), `debug:crashes:${service}:1d`, EVERY);
+  const listed = r.data?.crashes ?? [];
+  const rows = listed.some((k) => k.id === current.id) ? listed : [current, ...listed];
+  return (
+    <LeftPanel>
+      <div className="flex items-baseline justify-between gap-2 px-3.5 pt-3.5 pb-2">
+        <h3 className="text-[13px] font-semibold">Crashes</h3>
+        <span className="text-muted-foreground font-mono text-[11px]">last 24 h</span>
+      </div>
+      {r.error && !r.data ? <p className="text-muted-foreground px-3.5 text-[12px]">{readFailure(r.error).title}</p> : null}
+      <ul className="grid grid-cols-[minmax(0,1fr)] gap-0.5 px-2 pb-3">
+        {rows.map((k) => (
+          <li key={k.id}>
+            <a
+              href={crashAt(k.id)}
+              aria-current={k.id === current.id ? "page" : undefined}
+              title={k.panic}
+              className="hover:bg-accent/60 aria-[current=page]:bg-accent block rounded-md px-2 py-1.5"
+            >
+              <span className="flex items-baseline justify-between gap-2">
+                <span className="min-w-0 truncate font-mono text-[12px] font-medium">{k.top ? funcText(k.top.function) : "panic"}</span>
+                <span className="text-muted-foreground font-mono text-[11px] tabular-nums" title={`${plural(k.count, "time")}`}>
+                  {num(k.count)}×
+                </span>
+              </span>
+              <span className="text-destructive block truncate text-[11.5px]">{k.panic}</span>
+              <span className="text-muted-foreground block truncate font-mono text-[11px]">
+                {k.version ? shortRef(k.version) : "no build"} · <When ts={k.last_seen} now={now} />
+              </span>
+            </a>
+          </li>
+        ))}
+      </ul>
+      {listed.length === 1 && listed[0].id === current.id ? (
+        <p className="text-muted-foreground px-3.5 pb-3 text-[12px] leading-[1.5]">No other crash from {service} in the last 24 hours.</p>
+      ) : null}
+    </LeftPanel>
+  );
+}
+
+function PanicTab({ c, now }: { c: Crash; now: number }) {
+  const s = c.summary;
+  const top = s?.top ?? c.crashing?.frames[0] ?? null;
+  const g = c.crashing;
+  const firstSeen = clockText(s?.first_seen).slice(0, 8);
+  const seen = !s ? "" : s.count > 1 ? `first seen ${firstSeen}, ${num(s.count)} times since` : `seen once, at ${firstSeen}`;
+  return (
+    <>
+      <header>
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <span className="text-muted-foreground font-mono text-[11.5px]">panic</span>
+          <h1 className="min-w-0 font-mono text-[16px] font-semibold break-words">{s?.panic || "panic"}</h1>
+        </div>
+        <p className="text-muted-foreground mt-1.5 flex flex-wrap items-baseline gap-x-1.5 text-[12.5px]">
+          {g ? (
+            <span>
+              goroutine {g.id} [{g.state}]
+            </span>
+          ) : null}
+          {top ? (
+            <>
+              <span>· in</span>
+              <span className="text-foreground font-mono text-[12px]">{funcText(top.function)}</span>
+              <span>at</span>
+              <CodeLink code={top.code} file={top.file} line={top.line} />
+            </>
+          ) : null}
+          {seen ? <span>· {seen}</span> : null}
+        </p>
+      </header>
+      <section className="grid gap-3 xl:hidden">
+        <div className={cn(CARD, "px-4 py-3.5")}>
+          <BrokeFacts c={c} now={now} />
+        </div>
+      </section>
+      {top?.code && codeHref(top.code) ? <Excerpt code={top.code} /> : <NotInLake version={s?.version ?? ""} />}
+      <StackAndRaw c={c} />
+    </>
+  );
+}
+
+/** The lines around the one that broke, read from the lake at the build's commit and highlighted. */
+function Excerpt({ code }: { code: CodeRef }) {
+  const repoName = useRepoName();
+  const { start, end } = excerptOf(code.line);
+  const r = useLoad(() => getFileLines(code.repository, code.commit, code.path, start, end), `debug:excerpt:${code.repository}:${code.commit}:${code.path}:${start}`);
+  const lang = codeLang(code.path);
+  const ready = useLanguage(lang);
+  const text = r.data?.text ?? "";
+  const lines = useMemo(() => (text ? codeLines(text.replace(/\n$/, ""), lang) : []), [text, lang, ready]);
+  const parts = code.path.split("/");
+  const href = codeHref(code);
+  return (
+    <section className={cn(CARD, "overflow-hidden")}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b px-4 py-2.5 text-[12.5px]">
+        <span className="min-w-0 font-mono text-[12px] break-all">
+          <span className="text-muted-foreground">{repoName(code.repository)}</span>
+          {parts.map((p, i) => (
+            <span key={i}>
+              <span className="text-muted-foreground"> / </span>
+              <span className={i === parts.length - 1 ? "font-semibold" : "text-muted-foreground"}>{p}</span>
+            </span>
+          ))}
+        </span>
+        <span className="text-muted-foreground font-mono text-[11.5px]">
+          at {shortRef(code.commit)}, the build that crashed
+          {code.modified ? <span className="text-[var(--tone-amber,inherit)]"> · built with local changes, lines may differ</span> : null}
+        </span>
+      </div>
+      {r.error && !r.data ? (
+        <p className="text-muted-foreground px-4 py-3 text-[12.5px]">
+          The lake could not read {placeText(code.path, 0)} at {shortRef(code.commit)}: {readFailure(r.error).title}
+        </p>
+      ) : !r.data ? (
+        <p className="text-muted-foreground px-4 py-3 text-[12.5px]">Reading the file…</p>
+      ) : r.data.binary ? (
+        <p className="text-muted-foreground px-4 py-3 text-[12.5px]">This file is binary.</p>
+      ) : (
+        <div className="overflow-x-auto py-2">
+          <pre className="min-w-max font-mono text-[12.5px] leading-[1.6]">
+            {lines.map((line, i) => {
+              const n = start + i;
+              const hit = n === code.line;
+              return (
+                <div key={n} className={cn("grid grid-cols-[56px_1fr] pr-4", hit && "bg-destructive/10 shadow-[inset_3px_0_0_var(--destructive)]")}>
+                  <span className={cn("pr-4 text-right tabular-nums select-none", hit ? "text-destructive font-semibold" : "text-muted-foreground")}>{n}</span>
+                  <code>{line.length ? <Pieces line={line} /> : " "}</code>
+                </div>
+              );
+            })}
+          </pre>
+        </div>
+      )}
+      {href ? (
+        <div className="border-t px-4 py-2 text-[12px]">
+          <a href={href} className={LINK}>
+            Open {parts[parts.length - 1]} in the code browser
+          </a>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+/** What to do when the build that crashed is not a commit the lake holds. */
+function NotInLake({ version }: { version: string }) {
+  return (
+    <section className={cn(CARD, "px-4 py-3.5 text-[13px] leading-[1.55]")}>
+      <h2 className="font-semibold">The code for this build is not in the lake</h2>
+      <p className="text-muted-foreground mt-1">
+        The service reported build <span className="text-foreground font-mono">{version || "(none)"}</span>, and no repository in the lake has a commit by that name, so the
+        lines around the panic can't be shown. The stack below gives each file and line as the binary printed them.
+      </p>
+      <p className="text-muted-foreground mt-2">
+        To open the code next time, set <span className="text-foreground font-mono">service.version</span> to the commit the service was built from, and add its
+        repository to the lake.
+      </p>
+    </section>
+  );
+}
+
+/** The crashing goroutine's frames, or the text the service sent, behind one switch. */
+function StackAndRaw({ c }: { c: Crash }) {
+  const [raw, setRaw] = useState(false);
+  const g = c.crashing;
+  const top = c.summary?.top;
+  const commit = top?.code?.repository ? shortRef(top.code.commit) : "";
+  return (
+    <section className={cn(CARD, "overflow-hidden")}>
+      <div className="flex flex-wrap items-end justify-between gap-x-4 border-b pr-4">
+        <div role="tablist" aria-label="Stack or raw output" className="flex">
+          <button type="button" role="tab" aria-selected={!raw} onClick={() => setRaw(false)} className={tabClass(!raw)}>
+            Stack
+          </button>
+          <button type="button" role="tab" aria-selected={raw} onClick={() => setRaw(true)} className={tabClass(raw)}>
+            Raw output
+          </button>
+        </div>
+        <span className="text-muted-foreground pb-2.5 pl-4 font-mono text-[11.5px] sm:pl-0">
+          {raw ? (c.raw ? <CopyButton text={c.raw} label="Copy the output" /> : null) : commit ? `frames are links into the code at ${commit}` : "this build is not in the lake"}
+        </span>
+      </div>
+      {raw ? (
+        c.raw ? (
+          <pre className="max-h-[520px] overflow-auto px-4 py-3 font-mono text-[11.5px] leading-[1.55]">{c.raw}</pre>
+        ) : (
+          <Note>The service sent no text with this crash.</Note>
+        )
+      ) : g ? (
+        <>
+          <Frames frames={g.frames} mark={top ?? undefined} />
+          {g.created_by ? <p className="text-muted-foreground border-t px-4 py-2 font-mono text-[11.5px]">created by {g.created_by}</p> : null}
+        </>
+      ) : (
+        <Note>The crash has no goroutine stack.</Note>
+      )}
+    </section>
+  );
+}
+
+function Frames({ frames, mark }: { frames: Frame[]; mark?: Frame }) {
   if (!frames.length) return <Note>No frames.</Note>;
   return (
     <ol className="text-[12.5px]">
-      {frames.map((f, i) => (
-        <li key={i} className={cn("grid grid-cols-[1fr_auto] items-baseline gap-3 border-b px-4 py-1.5 last:border-b-0", f.code?.repository ? "" : "opacity-70")}>
-          <span className="min-w-0 truncate font-mono text-[12px]" title={f.function}>
-            {funcText(f.function)}
-          </span>
-          <CodeLink code={f.code} file={f.file} line={f.line} />
-        </li>
-      ))}
+      {frames.map((f, i) => {
+        const hit = !!mark && f.function === mark.function && f.line === mark.line;
+        return (
+          <li key={i} className={cn("grid grid-cols-1 items-baseline gap-x-3 gap-y-0.5 border-b px-4 py-1.5 last:border-b-0 sm:grid-cols-[minmax(0,1fr)_auto]", hit && "bg-destructive/10")}>
+            <span className={cn("min-w-0 font-mono text-[12px] break-all sm:truncate sm:break-normal", hit && "font-semibold")} title={f.function}>
+              {funcText(f.function)}
+            </span>
+            <CodeLink code={f.code} file={f.file} line={f.line} />
+          </li>
+        );
+      })}
     </ol>
   );
+}
+
+function GoroutinesTab({ c, params, set }: { c: Crash; params: URLSearchParams; set: ListProps["set"] }) {
+  const typed = params.get("q") ?? "";
+  const [open, setOpen] = useState<Set<number>>(() => new Set());
+  const total = c.groups.reduce((n, g) => n + g.count, 0);
+  const shown = c.groups.map((g, i) => ({ g, i })).filter(({ g }) => groupMatches(g, typed));
+  const crashed = c.crashing?.id ?? "";
+  const flip = (i: number) =>
+    setOpen((o) => {
+      const n = new Set(o);
+      if (n.has(i)) n.delete(i);
+      else n.add(i);
+      return n;
+    });
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <SearchBox params={params} set={set} placeholder="Filter by function, file or state" />
+        <span className="text-muted-foreground font-mono text-[11.5px]">
+          {plural(total, "goroutine")} in {plural(c.groups.length, "group")} · grouped by identical stacks
+          {typed.trim() ? ` · ${num(shown.length)} shown` : ""}
+        </span>
+      </div>
+      <section className={cn(CARD, "relative overflow-x-auto")}>
+        {shown.length ? (
+          <table className="w-full min-w-[620px] text-left text-[13px]">
+            <thead>
+              <tr className={HEAD}>
+                <th className="w-20">Count</th>
+                <th className="w-36">State</th>
+                <th>Where it is</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map(({ g, i }) => {
+                const f = g.frames[0];
+                const on = open.has(i);
+                const hasCrashed = !!crashed && g.ids.includes(crashed);
+                return (
+                  <Fragment key={i}>
+                    <tr className={ROW} aria-expanded={on} onClick={() => flip(i)}>
+                      <td className="font-mono tabular-nums">{num(g.count)}</td>
+                      <td>
+                        <span className={g.state === "running" ? "text-foreground" : "text-muted-foreground"}>{g.state || "—"}</span>
+                        {hasCrashed ? (
+                          <span className="ml-2">
+                            <Pill tone="bad">crashed</Pill>
+                          </span>
+                        ) : null}
+                      </td>
+                      <td>
+                        <span className="flex min-w-0 flex-wrap items-baseline gap-x-3">
+                          <button type="button" className="min-w-0 truncate text-left font-mono text-[12px]" title={f?.function} aria-label={`${on ? "Hide" : "Show"} the stack of ${funcText(f?.function ?? "")}`}>
+                            {funcText(f?.function ?? "")}
+                          </button>
+                          {f ? (
+                            <span onClick={(e) => e.stopPropagation()}>
+                              <CodeLink code={f.code} file={f.file} line={f.line} />
+                            </span>
+                          ) : null}
+                          <span className="text-muted-foreground text-[11.5px]">{plural(g.frames.length, "frame")}</span>
+                        </span>
+                      </td>
+                    </tr>
+                    {on ? (
+                      <tr className="bg-muted/30 border-b">
+                        <td colSpan={3} className="p-0">
+                          <p className="text-muted-foreground px-4 pt-2 font-mono text-[11px]">
+                            {g.ids.length ? `goroutine${g.ids.length === 1 ? "" : "s"} ${g.ids.join(", ")}` : ""}
+                          </p>
+                          <Frames frames={g.frames} />
+                        </td>
+                      </tr>
+                    ) : null}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+        ) : (
+          <Note>No group has a frame or a state matching “{typed.trim()}”.</Note>
+        )}
+      </section>
+    </>
+  );
+}
+
+/** The inspector: the line, what the panic says about it, the build and when it happened. */
+function WhereItBroke({ c, now }: { c: Crash; now: number }) {
+  const href = codeHref(c.summary?.top?.code);
+  return (
+    <>
+      <Sec title="Where it broke">
+        <BrokeFacts c={c} now={now} />
+      </Sec>
+      <Sec title="Next">
+        <ul className="grid gap-1.5 text-[12.5px]">
+          {href ? (
+            <li>
+              <a href={href} className={LINK}>
+                Open the code at the build that crashed
+              </a>
+            </li>
+          ) : null}
+          {c.trace_id ? (
+            <li>
+              <a href={traceAt(c.trace_id)} className={LINK}>
+                Open the trace that ended in this panic
+              </a>
+            </li>
+          ) : null}
+          <li>
+            <a href={`${crashAt(c.summary?.id ?? "")}?view=goroutines`} className={LINK}>
+              See what every other goroutine was doing
+            </a>
+          </li>
+          {c.raw ? (
+            <li className="flex items-center gap-2">
+              <span className="text-muted-foreground">The panic output as sent</span>
+              <CopyButton text={c.raw} />
+            </li>
+          ) : null}
+        </ul>
+      </Sec>
+    </>
+  );
+}
+
+function BrokeFacts({ c, now }: { c: Crash; now: number }) {
+  const s = c.summary;
+  const top = s?.top;
+  const oor = outOfRange(s?.panic ?? "");
+  const rows: [string, ReactNode][] = [
+    ["Line", top ? <CodeLink code={top.code} file={top.file} line={top.line} /> : "—"],
+    ...(oor
+      ? ([
+          ["Index", String(oor.index)],
+          ["Length", String(oor.length)],
+        ] as [string, ReactNode][])
+      : []),
+    [
+      "Build",
+      s?.version ? (
+        <span title={s.version}>
+          {shortRef(s.version)}
+          {top?.code?.modified ? " · local changes" : ""}
+        </span>
+      ) : (
+        "—"
+      ),
+    ],
+    ["Times", s ? num(s.count) : "—"],
+    ["First seen", <When ts={s?.first_seen} now={now} clock />],
+    ["Last seen", <When ts={s?.last_seen} now={now} clock />],
+    ["From", s?.source === "otel" ? "a span's exception" : s?.source === "report" ? "posted panic output" : s?.source || "—"],
+    ...(c.trace_id
+      ? ([
+          [
+            "Trace",
+            <a href={traceAt(c.trace_id)} className={LINK} title={c.trace_id}>
+              {c.trace_id.slice(0, 16)}
+            </a>,
+          ],
+        ] as [string, ReactNode][])
+      : []),
+  ];
+  return <Kv rows={rows} />;
 }

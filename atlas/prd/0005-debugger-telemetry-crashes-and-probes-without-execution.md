@@ -162,3 +162,15 @@ Chunk 1 is done when all of these hold:
       - The gateway not answering: the menu's label says "gateway down" and its panel "Gateway down" with the error; the bell reads "1 waiting on you" and lists "The gateway is not answering"; no chip; no sideways scroll at 390 px.
       - Identity on, signed in with a one-time code: "Menu for" the person, and the account view, in light and dark and at 390 px.
       - `npx tsc` clean; `npm test` 379 of 379; `vite build` with no repository, `pages.dev` or personal address in `dist`.
+  - **Changed the same day:** the Overview and the crash page follow the design's Main and Crash boards.
+    - **Asked:** make the Debugger look like the design, and write its text for the engineers and agents who read it to act.
+    - **Found:**
+      - A repository synced from a folder on this machine showed its whole `file:` path as its name, which names a person's home folder. `shortName` (`views/workbench.tsx`) now shows only the folder's name for `file:` and absolute paths.
+      - `funcText` kept the argument list a Go stack prints, so a crash read "Panic in cart.SplitShipments(...)". It drops `(...)`, `()` and `(0x1, 0x2)` now, with tests.
+    - **Built (`views/debugger.tsx`, `debug.ts`):**
+      - **Overview:** a header "Debugger · Debug running services without stopping them" with "Connect a service"; a card per target (service, build, language, last seen, a live dot inside 5 minutes); a dashed "Connect another service" card while there are fewer than four; "Recent" (crashes and failing traces, newest first, `recentOf`) beside "Ingest" (the OTLP/HTTP address and a snippet to copy); a table of builds per service (`buildsOf`); a "Read only." card that says what the Debugger never does; and a status line: targets, how many report now, where OTLP is received, and how many days are kept.
+      - **Crash page:** the crashes of the range on the left; the panic at the top with Panic and Goroutines tabs. Panic shows the source lines around the crashing line from the lake (`excerptOf`), or says the build is not in the lake; then the stack with a Raw view. Goroutines groups them by stack (`groupMatches` filters by function, file or state) and opens a row to its frames. "Where it broke" on the right names the function, the place, the build and, for an index out of range, the index and the length (`outOfRange`).
+      - At 390 px a stack row puts the place under the function so neither is cut.
+    - **Left out, because the gateway does not send them yet:** how long each goroutine group waited, instances per target, what changed since the last good build, the cores and values of a crash, and the sources list. They are asked of the gateway.
+    - **Verified (2026-11-30):** headless Chrome against the running gateway with a mapped crash (`src/source/service.go:96`, 4 goroutines in 3 groups) and an unmapped one, light and dark, 1440 and 390 px: no console errors, no sideways scroll, no local path or address on the page; the goroutines filter ("chan") and an opened row.
+      - `npx tsc` clean; `npm test` 385 of 385; `vite build` with no repository, `pages.dev` or personal address in `dist`.

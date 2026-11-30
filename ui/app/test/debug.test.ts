@@ -5,7 +5,31 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { formatCode, parseCode } from "../src/code-route.ts";
-import { codeHref, funcText, int, placeText, queryOf, readFailure, severityTone, usOf, usText, waterfall, type Span } from "../src/debug.ts";
+import {
+  buildsOf,
+  codeHref,
+  excerptOf,
+  funcText,
+  groupMatches,
+  int,
+  outOfRange,
+  placeText,
+  queryOf,
+  rangeOf,
+  readFailure,
+  recentOf,
+  severityTone,
+  sinceOf,
+  usOf,
+  usText,
+  waterfall,
+  type Build,
+  type CrashSummary,
+  type GoroutineGroup,
+  type Span,
+  type Target,
+  type TraceSummary,
+} from "../src/debug.ts";
 
 test("a failed read as people read it", () => {
   const locked =
@@ -158,6 +182,9 @@ test("funcText drops the module path and keeps the receiver", () => {
   assert.equal(funcText("github.com/inorbithr/ahto/src/source.(*Server).file"), "source.(*Server).file");
   assert.equal(funcText("net/http.HandlerFunc.ServeHTTP"), "http.HandlerFunc.ServeHTTP");
   assert.equal(funcText("main.main"), "main.main");
+  assert.equal(funcText("example.com/shop/cart.SplitShipments(...)"), "cart.SplitShipments", "the argument list a Go stack prints is dropped");
+  assert.equal(funcText("main.main()"), "main.main");
+  assert.equal(funcText("example.com/m.(*T).run(0xc000010000, 0x2)"), "m.(*T).run");
   assert.equal(funcText("example.com/m/pkg.Map[go.shape.*example.com/m/t.T]"), "pkg.Map[go.shape.*example.com/m/t.T]");
   assert.equal(funcText(""), "");
 });
@@ -170,4 +197,98 @@ test("severityTone", () => {
   assert.equal(severityTone("info"), "info");
   assert.equal(severityTone("DEBUG"), "muted");
   assert.equal(severityTone(""), "muted");
+});
+
+test("a time range as the lists ask for it", () => {
+  const now = Date.parse("2026-11-30T12:00:00Z");
+  assert.equal(sinceOf("15m", now), "2026-11-30T11:45:00.000Z");
+  assert.equal(sinceOf("1d", now), "2026-11-29T12:00:00.000Z");
+  assert.equal(sinceOf("", now), undefined, "All asks for no since");
+  assert.equal(rangeOf("6h"), "6h");
+  assert.equal(rangeOf("2y"), "", "an unknown range is all");
+  assert.equal(rangeOf(null), "");
+  assert.equal(queryOf({ service: "api", since: sinceOf("", now) }), "?service=api");
+  assert.equal(queryOf({ since: sinceOf("1h", now) }), "?since=2026-11-30T11%3A00%3A00.000Z");
+});
+
+test("the lines around a crashing line", () => {
+  assert.deepEqual(excerptOf(96), { start: 86, end: 106 });
+  assert.deepEqual(excerptOf(3), { start: 1, end: 13 }, "never before line 1");
+  assert.deepEqual(excerptOf(57, 4), { start: 53, end: 61 });
+});
+
+test("the index and length an out-of-range panic names", () => {
+  assert.deepEqual(outOfRange("runtime error: index out of range [3] with length 3"), { index: 3, length: 3 });
+  assert.deepEqual(outOfRange("runtime error: index out of range [-1] with length 0"), { index: -1, length: 0 });
+  assert.equal(outOfRange("runtime error: invalid memory address or nil pointer dereference"), null);
+});
+
+test("filtering goroutine groups", () => {
+  const g: GoroutineGroup = {
+    state: "chan receive",
+    count: 2,
+    ids: ["7", "8"],
+    frames: [{ function: "github.com/a/b/cart.SplitShipments", file: "/src/cart/split.go", line: 57, code: null }],
+  };
+  assert.ok(groupMatches(g, ""));
+  assert.ok(groupMatches(g, "  CHAN "));
+  assert.ok(groupMatches(g, "splitship"));
+  assert.ok(groupMatches(g, "split.go"));
+  assert.ok(!groupMatches(g, "IO wait"));
+});
+
+test("the Recent list: crashes and failed traces, newest first", () => {
+  const crash = (id: string, at: string | null): CrashSummary => ({
+    id,
+    service: "api",
+    version: "v1",
+    panic: `panic ${id}`,
+    top: null,
+    count: 3,
+    first_seen: at,
+    last_seen: at,
+    source: "sdk",
+  });
+  const trace = (id: string, at: string): TraceSummary => ({
+    trace_id: id,
+    service: "api",
+    root: "GET /x",
+    start: at,
+    duration_us: "10",
+    spans: 1,
+    error: true,
+    error_message: "",
+    version: "v1",
+  });
+  const r = recentOf([crash("c1", "2026-11-30T10:00:00Z"), crash("c2", null)], [trace("t1", "2026-11-30T10:05:00Z"), trace("t2", "2026-11-30T09:00:00Z")], 3);
+  assert.deepEqual(
+    r.map((e) => e.id),
+    ["t1", "c1", "t2"],
+  );
+  assert.equal(r[0].title, "GET /x", "a failed trace reads its root span");
+  assert.equal(r[1].kind, "crash");
+  assert.equal(r[1].count, 3);
+  assert.equal(r[1].title, "panic c1", "a crash with no frame reads its panic");
+  const top = { function: "example.com/shop/cart.SplitShipments(...)", file: "split.go", line: 57, code: null };
+  const [c] = recentOf([{ ...crash("c3", "2026-11-30T10:00:00Z"), top }], [{ ...trace("t3", "2026-11-30T09:00:00Z"), error_message: "boom" }], 2);
+  assert.deepEqual([c.title, c.detail], ["Panic in cart.SplitShipments", "panic c3"]);
+  const [, e] = recentOf([], [{ ...trace("t4", "2026-11-30T09:00:00Z"), error_message: "boom" }, { ...trace("t5", "2026-11-30T09:01:00Z"), root: "", error_message: "boom" }], 2);
+  assert.deepEqual([e.title, e.detail], ["GET /x", "boom"]);
+});
+
+test("builds: one row per service and commit, the newest first", () => {
+  const b = (commit: string, version: string, first: string, last: string): Build => ({ commit, version, repository: commit ? "r1" : "", modified: false, first_seen: first, last_seen: last });
+  const t = (service: string, builds: Build[]): Target => ({ service, traces: "0", errors: "0", logs: "0", crashes: "0", builds, last_seen: null });
+  const rows = buildsOf([
+    t("api", [b("", "e2e", "2026-11-30T11:00:00Z", "2026-11-30T12:00:00Z"), b("abc", "abc", "2026-11-30T09:00:00Z", "2026-11-30T10:00:00Z"), b("abc", "v0.1.1-abc", "2026-11-30T08:00:00Z", "2026-11-30T10:30:00Z")]),
+    t("web", [b("abc", "abc", "2026-11-30T07:00:00Z", "2026-11-30T07:30:00Z")]),
+  ]);
+  assert.deepEqual(
+    rows.map((r) => [r.service, r.build.commit || r.build.version, r.build.first_seen, r.build.last_seen, r.versions]),
+    [
+      ["api", "e2e", "2026-11-30T11:00:00Z", "2026-11-30T12:00:00Z", 1],
+      ["api", "abc", "2026-11-30T08:00:00Z", "2026-11-30T10:30:00Z", 2],
+      ["web", "abc", "2026-11-30T07:00:00Z", "2026-11-30T07:30:00Z", 1],
+    ],
+  );
 });
