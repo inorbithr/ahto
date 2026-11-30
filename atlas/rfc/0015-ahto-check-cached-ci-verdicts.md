@@ -225,6 +225,28 @@ in `ci/checks.json` would have caught it.
 **Proof:** `mise run ui:ci` passes on main with #50 merged: frozen install, typecheck,
 build and 308 of 308 tests.
 
+## The secrets scan reads HEAD's history (2026-11-30)
+
+**Found:** the `secrets` check of three open pull requests failed on 2026-11-30 with one
+finding that none of their commits held. CI checks out with `fetch-depth: 0`, which
+fetches every branch, and `gitleaks git` runs `git log --all` unless told otherwise. So
+each pull request's check scanned every other open branch too. One branch had the public
+sample WebSocket key of RFC 6455 (section 1.3) in a test, which the `generic-api-key`
+rule matches, and every other pull request failed on it. It also broke the cache key:
+the check's salt is `commit` (HEAD), but what it read changed whenever another branch
+moved.
+
+**Decided:** the history scan reads the commits HEAD reaches
+(`gitleaks git --log-opts=HEAD`). A pull request's check scans its own history and
+main's; main's check scans all of main. Each branch is still scanned by its own check,
+and the working tree scan (`gitleaks dir`) is unchanged.
+
+**Built:** `mise.toml` task `secrets`.
+
+**Proof:** on main, 397 commits scanned, no leaks. On the branch that holds the sample
+key, its own scan still finds both commits, so a finding still fails the branch it is in.
+Source: gitleaks 8.30.1 `git` command, whose default log options include `--all`.
+
 ## Not built yet
 
 - The pnpm store is not warmed in the image, so the `ui` check downloads the UI's packages
