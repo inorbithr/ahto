@@ -1,7 +1,8 @@
 // The docs at /docs (src/docs-data.ts, atlas/prd/0003). Written for ahto on 2026-11-26.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { docMdUrl, docUrl, llmsFull, llmsTxt, rewriteLinks, splitDocs, stripPrivate, summaryOf } from "../src/docs-data.ts";
+import { readdirSync, readFileSync } from "node:fs";
+import { GROUP_NAMES, GROUP_ORDER, LAYOUT, docMdUrl, docUrl, llmsFull, llmsTxt, rewriteLinks, splitDocs, stripPrivate, summaryOf } from "../src/docs-data.ts";
 
 const README = `# ahto
 
@@ -74,15 +75,15 @@ test("private blocks are dropped; a stray, nested, shared-line or unclosed marke
   assert.equal(stripPrivate('the frame comes from "@inorbithr/ui"'), 'the frame comes from "@inorbithr/ui"');
 });
 
-test("the README is the overview and one guide per section; docs files are the reference", () => {
+test("the README is the overview and one page per section; each page has a group", () => {
   const p = pages();
   assert.deepEqual(
     p.map((x) => [x.slug, x.group, x.title]),
     [
       ["", "start", "ahto"],
-      ["install", "guides", "Install"],
-      ["configuration", "guides", "Configuration"],
-      ["gateway", "reference", "The gateway"],
+      ["install", "use", "Install"],
+      ["gateway", "api", "The gateway"],
+      ["configuration", "operate", "Configuration"],
     ],
   );
   const install = p[1].text;
@@ -90,11 +91,11 @@ test("the README is the overview and one guide per section; docs files are the r
   assert.match(install, /\n## Check\n/);
   assert.doesNotMatch(install, /secret|private:/);
   // A `##` inside a fence is not a section, and stays as written.
-  assert.match(p[2].text, /```md\n## Not a section\n\[kept\]\(#install\)\n```/);
+  assert.match(p[3].text, /```md\n## Not a section\n\[kept\]\(#install\)\n```/);
 });
 
 test("links lead to the page that holds the heading; other repository files keep only their text", () => {
-  const [, install, config, gateway] = pages();
+  const [, install, gateway, config] = pages();
   assert.match(install.text, /\[the gateway\]\(\/docs\/gateway#the-source-service\)/);
   assert.match(install.text, /\[Configuration\]\(\/docs\/configuration\)/);
   assert.match(config.text, /\[more\]\(\/docs\/gateway\)/);
@@ -140,7 +141,33 @@ test("llms.txt lists each page's Markdown with its summary, and the API", () => 
   assert.match(txt, /\(\/docs\/api\)/);
   assert.match(txt, /\(\/api\/llms\.txt\)/);
   const full = llmsFull(p);
-  assert.match(full, /\(From \/docs\/install\)\n\n---\n\n# Configuration/);
+  assert.match(full, /\(From \/docs\/install\)\n\n---\n\n# The gateway/);
   assert.equal(docUrl(""), "/docs");
   assert.equal(docMdUrl(""), "/docs/index.md");
+});
+
+test("every README section and docs file is placed in a group, once", () => {
+  const root = new URL("../../../", import.meta.url);
+  const files = [{ file: "README.md", text: readFileSync(new URL("README.md", root), "utf8") }];
+  for (const f of readdirSync(new URL("docs/", root)).filter((n) => n.endsWith(".md")))
+    files.push({ file: `docs/${f}`, text: readFileSync(new URL(`docs/${f}`, root), "utf8") });
+  const placed = LAYOUT.flatMap(([, slugs]) => slugs);
+  assert.equal(new Set(placed).size, placed.length, "a slug is listed twice");
+  assert.deepEqual(GROUP_ORDER, LAYOUT.map(([g]) => g));
+  const missing = splitDocs(files).map((p) => p.slug).filter((s) => !placed.includes(s));
+  assert.deepEqual(missing, []);
+});
+
+test("the README's More table lists every page of LAYOUT in LAYOUT's groups", () => {
+  const root = new URL("../../../", import.meta.url);
+  const readme = readFileSync(new URL("README.md", root), "utf8");
+  const more = readme.slice(readme.indexOf("\n## More\n"), readme.indexOf("\n## Licence"));
+  const rows = [...more.matchAll(/^\| (.+?) \| (.+) \|$/gm)].filter((m) => m[1] !== "Group" && !m[1].startsWith("---"));
+  assert.deepEqual(rows.map((m) => m[1]), GROUP_ORDER.map((g) => GROUP_NAMES[g]));
+  // A docs file links as docs/<slug>.md, a README section as #<slug>; the overview is the README itself.
+  const slugOf = (href: string) => href.replace(/^docs\//, "").replace(/\.md$/, "").replace(/^#/, "");
+  LAYOUT.forEach(([g, slugs], i) => {
+    const got = [...rows[i][2].matchAll(/\]\(([^)]+)\)/g)].map((m) => m[1]).filter((h) => !h.startsWith("atlas/")).map(slugOf);
+    assert.deepEqual(got, slugs.filter((s) => s), `README More row "${GROUP_NAMES[g]}" differs from LAYOUT`);
+  });
 });

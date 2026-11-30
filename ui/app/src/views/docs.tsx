@@ -2,7 +2,7 @@
 // vite.config.ts, private blocks left out), and the API explorer under /docs/api (docs-api.tsx). Everything is
 // served by this ahto, so a person and an agent read the docs of the build they run, without ahto.dev.
 // The docs open inside the app's own window (main.tsx hands DocsApp to App): its top bar, its rail in Developer
-// mode, its pages in Simple. Under that: the sidebar with the guides and then the API reference, the page's
+// mode, its pages in Simple. Under that: the sidebar with the groups of pages and then the API reference, the page's
 // headings at the right from xl, and a sliding menu on a phone. Search is the app's own ⌘K (views/search.tsx).
 import { cn } from "@inorbithr/ui/frame/cn";
 import {
@@ -49,7 +49,7 @@ import {
 } from "react";
 import { pages } from "virtual:ahto-docs";
 import { API, call, useLoad } from "../api.ts";
-import { docLink, docMdUrl, docTitle, docUrl, GROUP_NAMES, type DocGroup, type DocPage } from "../docs-data.ts";
+import { docLink, docMdUrl, docTitle, docUrl, GROUP_BLURBS, GROUP_NAMES, GROUP_ORDER, type DocGroup, type DocPage } from "../docs-data.ts";
 import { renderMarkdown, type TocEntry } from "../markdown-render.ts";
 import { Markdown } from "../markdown.tsx";
 import { go, ownLink, useLocation } from "../nav.ts";
@@ -65,11 +65,16 @@ import {
 } from "../parts.tsx";
 import { ApiIndex, ApiOperation, HeroCard, Method, MethodCounts, rise } from "./docs-api.tsx";
 
-const GROUPS: [DocGroup, string, LucideIcon][] = [
-  ["start", GROUP_NAMES.start, Compass],
-  ["guides", GROUP_NAMES.guides, BookMarked],
-  ["reference", GROUP_NAMES.reference, Layers],
-];
+const GROUP_ICON: Record<DocGroup, LucideIcon> = {
+  start: Compass,
+  use: BookMarked,
+  tools: Wrench,
+  api: Network,
+  security: ShieldCheck,
+  operate: Settings2,
+  project: Layers,
+};
+const GROUPS: [DocGroup, string, LucideIcon][] = GROUP_ORDER.map((g) => [g, GROUP_NAMES[g], GROUP_ICON[g]]);
 
 /** Each page's icon in the sidebar and on the overview; a page not named here gets a plain page. */
 const PAGE_ICON: Record<string, LucideIcon> = {
@@ -82,6 +87,7 @@ const PAGE_ICON: Record<string, LucideIcon> = {
   licence: Scale,
   license: Scale,
   gateway: Network,
+  "the-api": Braces,
   adapters: Plug,
   development: Wrench,
   commands: Terminal,
@@ -609,10 +615,8 @@ function Overview({ api }: { api: Api }) {
   const home = pages.find((p) => p.slug === "")!;
   const first = pages.find((p) => p.slug === "getting-started");
   const base = docUrl(
-    first?.slug ?? pages.find((p) => p.group === "guides")?.slug ?? "",
+    first?.slug ?? pages.find((p) => p.group === "start")?.slug ?? "",
   );
-  const guides = pages.filter((p) => p.group === "guides");
-  const reference = pages.filter((p) => p.group === "reference");
   const steps: [string, string, string, LucideIcon][] = [
     [
       "Install",
@@ -710,26 +714,23 @@ function Overview({ api }: { api: Api }) {
           Read on
         </h2>
         <div className="grid gap-3 lg:grid-cols-3">
+          {GROUPS.filter(([g]) => g !== "start").map(([g, label, icon], n) => {
+            const list = pages.filter((p) => p.group === g);
+            return (
+              <ReadCard
+                key={g}
+                i={n + 4}
+                icon={icon}
+                title={label}
+                text={GROUP_BLURBS[g]}
+                href={docUrl(list[0]?.slug ?? "")}
+              >
+                <Chips list={list} />
+              </ReadCard>
+            );
+          })}
           <ReadCard
-            i={4}
-            icon={BookMarked}
-            title="Guides"
-            text="Install, crawl, configure and query, step by step."
-            href={docUrl(guides[0]?.slug ?? "")}
-          >
-            <Chips list={guides} />
-          </ReadCard>
-          <ReadCard
-            i={5}
-            icon={Layers}
-            title="Reference"
-            text="How ahto works inside, part by part."
-            href={docUrl(reference[0]?.slug ?? "")}
-          >
-            <Chips list={reference} />
-          </ReadCard>
-          <ReadCard
-            i={6}
+            i={GROUPS.length + 4}
             icon={Braces}
             title="API explorer"
             text="Every operation of this gateway, with real requests you can send."

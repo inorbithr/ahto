@@ -8,9 +8,15 @@ routes. There is no sign-in unless the node is in its network's authority group
 ([when sign-in applies](identity.md#when-it-applies)), and `ahto ui` prints a one-time code
 that signs the browser in. See also [security](security.md#how-ahto-keeps-itself-safe).
 
-With no configuration there are two backends, both inside the process. `base` has four rpcs
-(`Ping`, `GetInfo`, `ListServices`, `Watch`; see `proto/ahto/base/v1/base.proto`), enough to
-try every surface. `source` reads the lake: see [The source service](#the-source-service).
+With no configuration there are eight backends, all inside the process, and 87 rpcs (`/readyz`
+lists them). `base` has six rpcs (`Ping`, `GetInfo`, `ListServices`, `CheckUpdate`, `WatchStatus`
+and `Watch`; see `proto/ahto/base/v1/base.proto`), enough to try every surface. Turning
+[sign-in](identity.md) on adds a ninth backend, the identity service (`cli/settings.go`). The
+debugger's rpcs (`debug.*`) have no sign-in, so a public gateway, or one that allows remote
+callers (`protocol.allow_remote`), denies them: they leave the catalog and `GetInfo` lists them
+in `denied_rpcs`. `source` reads the lake: see
+[The source service](#the-source-service). The catalog is the same on every surface, so
+`/llms.txt` always lists what your build has.
 
 ## Surfaces
 
@@ -275,7 +281,7 @@ until one appears.
 | `Resolve` | `GET /v1/source/resolve` | `repo`, `rev` (branch, tag, `HEAD` or id; empty is the default branch), `path` | no |
 | `GetTree` | `GET /v1/source/tree` | `repo`, `commit`, `path` | yes |
 | `GetFile` | `GET /v1/source/file` | `repo`, `commit`, `path` | yes |
-| `GetSyntax` | `GET /v1/source/syntax` | `repo`, `commit`, `path` (a `.go` file; another file is `FailedPrecondition`) | yes, by blob as well |
+| `GetSyntax` | `GET /v1/source/syntax` | `repo`, `commit`, `path` (a file in any language ahto parses; another file is `FailedPrecondition`) | yes, by blob as well |
 | `ListHistory` | `GET /v1/source/history` | `repo`, `commit`, `path`, `page_token`, `limit` (default 50, at most 1,000) | yes |
 | `GetCommit` | `GET /v1/source/commit` | `repo`, `commit` | yes |
 | `FindFiles` | `GET /v1/source/files/find` | `repo`, `commit`, `text` (a part of the path, any case; empty is every file), `limit` (default 50, at most 1,000) | yes |

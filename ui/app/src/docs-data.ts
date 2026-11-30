@@ -4,15 +4,17 @@
 //
 // - A block between `<!-- private:start -->` and `<!-- private:end -->` never leaves the repository: it is
 //   dropped here, and an unclosed or stray marker fails the build rather than ship half a block.
-// - The README's intro is the overview (/docs); each `## Section` is a guide (/docs/<slug>), with its
+// - The README's intro is the overview (/docs); each `## Section` is a page (/docs/<slug>), with its
 //   headings raised one level. "Contents" and "More" are left out: the sidebar does their job.
-// - Each docs/<name>.md is one reference page (/docs/<name>).
+// - Each docs/<name>.md is one page (/docs/<name>).
+// - LAYOUT below puts every page in a group, by task, and fixes the order: it is the one table the sidebar, the
+//   overview, the prerendered pages and llms.txt read. A page it does not name goes at the end of "use".
 // - Links between the files are rewritten to the page that holds the target heading; a link to any other
 //   file of the repository keeps only its text, since the repository is private.
 import { slugify } from "./slug.ts";
 
 export type DocSource = { file: string; text: string };
-export type DocGroup = "start" | "guides" | "reference";
+export type DocGroup = "start" | "use" | "tools" | "api" | "security" | "operate" | "project";
 export type DocPage = {
   /** "" for the overview, else the last part of its address. */
   slug: string;
@@ -29,13 +31,46 @@ export type DocPage = {
 const README = "README.md";
 /** README sections the docs leave out: the sidebar lists the pages and the files. */
 const SKIP = new Set(["contents", "more"]);
-/** The reference pages in reading order; any other docs/*.md follows by name. */
-const REFERENCE = ["gateway", "adapters", "development"];
-/** docs/*.md pages that belong under Start, beside the overview: the first thing a newcomer reads. */
-const START = new Set(["getting-started"]);
-const GROUP_ORDER: DocGroup[] = ["start", "guides", "reference"];
 /** Each group's name in the sidebar (views/docs.tsx) and in the prerendered pages (seo.ts). */
-export const GROUP_NAMES: Record<DocGroup, string> = { start: "Start", guides: "Guides", reference: "Reference" };
+export const GROUP_NAMES: Record<DocGroup, string> = {
+  start: "Start",
+  use: "Use ahto",
+  tools: "Agents and tools",
+  api: "API",
+  security: "Security and access",
+  operate: "Run and operate",
+  project: "Project",
+};
+/** One line per group, for the overview's cards. */
+export const GROUP_BLURBS: Record<DocGroup, string> = {
+  start: "Install ahto, crawl a repository and ask a first question.",
+  use: "Query the lake, read the parsed code and look after your data.",
+  tools: "Run coding agents, skip CI checks that did not change and take traces.",
+  api: "One port, every surface: MCP, REST, gRPC and more.",
+  security: "Advisories and findings, sign-in, and logins for private repositories.",
+  operate: "Settings, closed networks of your own machines and storage adapters.",
+  project: "Build and test ahto, and its licence.",
+};
+/** The groups in sidebar order, each with its pages' slugs in reading order. The README's sections and the
+ *  docs/*.md files both use these slugs; the group a page is in never changes its address. */
+export const LAYOUT: [DocGroup, string[]][] = [
+  ["start", ["", "getting-started", "quick-start", "what-you-get", "how-to"]],
+  ["use", ["querying", "parsing", "languages", "lake", "commands"]],
+  ["tools", ["agents", "checks", "debugger"]],
+  ["api", ["the-api", "gateway"]],
+  ["security", ["security", "identity", "private-repositories"]],
+  ["operate", ["configuration", "networking", "adapters"]],
+  ["project", ["development", "licence"]],
+];
+export const GROUP_ORDER: DocGroup[] = LAYOUT.map(([g]) => g);
+const PLACE = new Map<string, [DocGroup, number]>(LAYOUT.flatMap(([g, slugs]) => slugs.map((s, i): [string, [DocGroup, number]] => [s, [g, i]])));
+/** The group of a page, "use" when LAYOUT does not name it. */
+export const groupOf = (slug: string): DocGroup => PLACE.get(slug)?.[0] ?? "use";
+/** The place of a page in the sidebar: its group's position, then its own; unnamed pages come last in "use". */
+const rankOf = (slug: string) => {
+  const [g, i] = PLACE.get(slug) ?? (["use", 1e6] as [DocGroup, number]);
+  return GROUP_ORDER.indexOf(g) * 1e7 + i;
+};
 /** Where a link in a page's text leads: `splitDocs` already rewrote each one to a page of the site, so as written. */
 export const docLink = (href: string) => href;
 /** A docs page's tab title, in the app (views/docs.tsx) and in the prerendered page (seo.ts). */
@@ -156,7 +191,7 @@ export function splitDocs(sources: DocSource[]): DocPage[] {
     const [intro, ...sections] = parts;
     const introText = intro.lines.map((l) => l.text).join("\n").trim();
     const title = introText.match(/^#\s+(.+)$/m)?.[1].trim() ?? "Overview";
-    place(README, intro.ids, { slug: "", title, group: "start", text: introText, source: README });
+    place(README, intro.ids, { slug: "", title, group: groupOf(""), text: introText, source: README });
     for (const part of sections) {
       const name = part.lines[0].text.replace(/^##\s+/, "").trim();
       const slug = slugify(plain(name));
@@ -168,23 +203,21 @@ export function splitDocs(sources: DocSource[]): DocPage[] {
         .map((l) => (!l.fenced && /^#{2,6}\s/.test(l.text) ? l.text.slice(1) : l.text))
         .join("\n")
         .trim();
-      place(README, part.ids, { slug, title: plain(name), group: "guides", text, source: README });
+      place(README, part.ids, { slug, title: plain(name), group: groupOf(slug), text, source: README });
     }
   }
 
-  const rank = (slug: string) => (REFERENCE.includes(slug) ? REFERENCE.indexOf(slug) : REFERENCE.length);
   const refs = clean
     .filter((s) => s.file !== README)
     .map((s) => ({ ...s, slug: slugify(s.file.replace(/^.*\//, "").replace(/\.md$/, "")) }))
-    .sort((a, b) => rank(a.slug) - rank(b.slug) || a.slug.localeCompare(b.slug));
+    .sort((a, b) => a.slug.localeCompare(b.slug));
   for (const s of refs) {
     const text = s.text.trim();
     const title = text.match(/^#\s+(.+)$/m)?.[1].trim() ?? s.slug;
-    const group: DocGroup = START.has(s.slug) ? "start" : "reference";
-    place(s.file, anchors(text), { slug: s.slug, title: plain(title), group, text, source: s.file });
+    place(s.file, anchors(text), { slug: s.slug, title: plain(title), group: groupOf(s.slug), text, source: s.file });
   }
-  // Pages read in the sidebar's order (start, guides, reference), so a page's previous and next match it.
-  drafts.sort((a, b) => GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group));
+  // Pages read in the sidebar's order, so a page's previous and next match it.
+  drafts.sort((a, b) => rankOf(a.slug) - rankOf(b.slug));
 
   const slugs = new Set<string>();
   for (const d of drafts) {
@@ -285,8 +318,15 @@ export function llmsTxt(pages: DocPage[]): string {
   const list = (group: DocGroup) =>
     pages
       .filter((p) => p.group === group)
-      .map((p) => `- [${p.title}](${docMdUrl(p.slug)})${p.summary ? `: ${p.summary}` : ""}`)
+      .map((p) => `- [${p.slug ? p.title : "Overview"}](${docMdUrl(p.slug)})${p.summary ? `: ${p.summary}` : ""}`)
       .join("\n");
+  const extra: Partial<Record<DocGroup, string[]>> = {
+    api: [
+      "- [OpenAPI description](/api/openapi.json): every REST route of this gateway, made from its rpcs at run time, with the rpc behind each one (`x-rpc`).",
+      "- [API explorer](/docs/api): each route with its parameters and a form that sends a request from the browser.",
+      "- [Calls](/api/llms.txt): the gateway's own guide, one line per call, built from its live catalog; [/api/llms-full.txt](/api/llms-full.txt) adds each call's fields, and [/api/agent](/api/agent) is the same as HTML with no JavaScript.",
+    ],
+  };
   return [
     `# ${overview?.title ?? "ahto"}`,
     "",
@@ -294,24 +334,10 @@ export function llmsTxt(pages: DocPage[]): string {
     "",
     "These are the docs this ahto serves. Each link is the page's Markdown; the address without `.md` opens the same page in the app. Everything in one file: [/llms-full.txt](/llms-full.txt).",
     "",
-    "## Docs",
-    "",
-    `- [Overview](${docMdUrl("")}): ${overview?.summary ?? ""}`,
-    "",
-    "## Guides",
-    "",
-    list("guides"),
-    "",
-    "## Reference",
-    "",
-    list("reference"),
-    "",
-    "## API",
-    "",
-    "- [OpenAPI description](/api/openapi.json): every REST route of this gateway, made from its rpcs at run time, with the rpc behind each one (`x-rpc`).",
-    "- [API explorer](/docs/api): each route with its parameters and a form that sends a request from the browser.",
-    "- [Calls](/api/llms.txt): the gateway's own guide, one line per call, built from its live catalog; [/api/llms-full.txt](/api/llms-full.txt) adds each call's fields, and [/api/agent](/api/agent) is the same as HTML with no JavaScript.",
-    "",
+    ...GROUP_ORDER.flatMap((g) => {
+      const body = [list(g), ...(extra[g] ?? [])].filter(Boolean).join("\n");
+      return body ? [`## ${GROUP_NAMES[g]}`, "", body, ""] : [];
+    }),
   ].join("\n");
 }
 
