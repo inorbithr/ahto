@@ -108,6 +108,8 @@ export const CALL_OP: Operation = {
   description: "Runs a function once and answers with its rows.",
   params: [{ in: "path", name: "name", required: true, schema: { type: "string" } }],
   stream: false,
+  served: true,
+  reason: "",
 };
 
 /** Calls a function over rows. A function that fails still answers 200, with `error` set and a failed run. */

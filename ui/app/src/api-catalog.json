@@ -1,0 +1,830 @@
+[
+  {
+    "tag": "agent",
+    "name": "Ask",
+    "method": "POST",
+    "path": "/v1/agents/{name}/ask",
+    "description": "Runs an agent to its end and answers with the whole run. For a client that cannot\nread a stream; Run is better for anything a person watches."
+  },
+  {
+    "tag": "agent",
+    "name": "ListAgents",
+    "method": "GET",
+    "path": "/v1/agents",
+    "description": "Lists every agent the server knows, enabled or not, with whether it can run now."
+  },
+  {
+    "tag": "agent",
+    "name": "Run",
+    "method": "POST",
+    "path": "/v1/agents/{name}/runs",
+    "description": "Runs an agent and streams what it does: text as it comes, tool calls and their\nresults, usage, and one done event at the end (after an error event when it failed).",
+    "stream": true
+  },
+  {
+    "tag": "base",
+    "name": "CheckUpdate",
+    "method": "GET",
+    "path": "/v1/base/update",
+    "description": "Says whether a newer ahto is published. A release build (v0.1.2) is compared with the\nnewest GitHub release, a build from source with the latest commit of the default branch\non GitHub against the commit it was made from. It asks GitHub at most once\nan hour and answers from that until then. Without network, or while the repository is\nnot public, it answers the error, not a failure. A gateway in public mode refuses it\n(PERMISSION_DENIED), so a visitor cannot make the server call GitHub."
+  },
+  {
+    "tag": "base",
+    "name": "GetInfo",
+    "method": "GET",
+    "path": "/v1/base/info",
+    "description": "Returns the version, the environment, the build, the runtime and the listen\nsettings of the running gateway."
+  },
+  {
+    "tag": "base",
+    "name": "ListServices",
+    "method": "GET",
+    "path": "/v1/base/services",
+    "description": "Lists the backends the gateway forwards to, with the services each one serves and\nwhether its descriptors are loaded."
+  },
+  {
+    "tag": "base",
+    "name": "Ping",
+    "method": "GET",
+    "path": "/v1/base/ping",
+    "description": "Checks that the gateway is up. Returns the message it was given and the server time."
+  },
+  {
+    "tag": "base",
+    "name": "Watch",
+    "method": "POST",
+    "path": "/v1/base/watch",
+    "description": "Streams one tick per interval until the count is reached. Use it to check that\nstreaming works end to end.",
+    "stream": true
+  },
+  {
+    "tag": "base",
+    "name": "WatchStatus",
+    "method": "GET",
+    "path": "/v1/base/status/watch",
+    "description": "Streams the status of the gateway: first GetInfo and ListServices as one message,\nthen the whole status again each time it changes, such as a backend that gets ready or\nfails. The gateway compares once a second in the process and sends only a change. It\nnever ends; a surface without streaming gets what protocol.streams collects.",
+    "stream": true
+  },
+  {
+    "tag": "debug",
+    "name": "FindTraces",
+    "method": "GET",
+    "path": "/v1/debug/traces",
+    "description": "Traces, newest first: their root span, duration, span count and first error. Paged."
+  },
+  {
+    "tag": "debug",
+    "name": "GetCrash",
+    "method": "GET",
+    "path": "/v1/debug/crashes/{id}",
+    "description": "One crash group: the panic, the crashing goroutine, and every goroutine of its last\ncrash grouped by state and stack."
+  },
+  {
+    "tag": "debug",
+    "name": "GetTrace",
+    "method": "GET",
+    "path": "/v1/debug/traces/{trace_id}",
+    "description": "One trace: every span with its attributes, events and code, and the logs that carry\nits trace id."
+  },
+  {
+    "tag": "debug",
+    "name": "ListCrashes",
+    "method": "GET",
+    "path": "/v1/debug/crashes",
+    "description": "Crash groups (one per crashing stack and build), newest first. Paged."
+  },
+  {
+    "tag": "debug",
+    "name": "ListLogs",
+    "method": "GET",
+    "path": "/v1/debug/logs",
+    "description": "Log records, newest first. Paged."
+  },
+  {
+    "tag": "debug",
+    "name": "ListTargets",
+    "method": "GET",
+    "path": "/v1/debug/targets",
+    "description": "The services that sent anything, with the builds they ran, their counts, and whether\nthe OTLP listener is on."
+  },
+  {
+    "tag": "debug",
+    "name": "ReportCrash",
+    "method": "POST",
+    "path": "/v1/debug/crashes",
+    "description": "Takes the text of a Go panic or a goroutine dump, as a crash wrote it to stderr, and\nanswers the crash group it joined."
+  },
+  {
+    "tag": "function",
+    "name": "Add",
+    "method": "POST",
+    "path": "/v1/functions",
+    "description": "Adds a function from a folder on the server's machine or from an upload. The module\nmust compile; a name that is taken is refused unless replace is set."
+  },
+  {
+    "tag": "function",
+    "name": "Call",
+    "method": "POST",
+    "path": "/v1/functions/{name}/call",
+    "description": "Calls a function over rows and answers its output rows. A function that fails is an\nanswer with error set, not a failed call. A public gateway (GetInfo.public) calls\nbuilt-ins only: any other kind is refused with PERMISSION_DENIED."
+  },
+  {
+    "tag": "function",
+    "name": "Get",
+    "method": "GET",
+    "path": "/v1/functions/{name}",
+    "description": "Gets one function."
+  },
+  {
+    "tag": "function",
+    "name": "GetRun",
+    "method": "GET",
+    "path": "/v1/functions/{name}/runs/{id}",
+    "description": "Gets one run of a function."
+  },
+  {
+    "tag": "function",
+    "name": "List",
+    "method": "GET",
+    "path": "/v1/functions",
+    "description": "Lists the functions, by name."
+  },
+  {
+    "tag": "function",
+    "name": "ListRuns",
+    "method": "GET",
+    "path": "/v1/functions/{name}/runs",
+    "description": "Lists the last runs of a function, newest first."
+  },
+  {
+    "tag": "function",
+    "name": "Remove",
+    "method": "DELETE",
+    "path": "/v1/functions/{name}",
+    "description": "Removes a function and its files. Its runs go with it."
+  },
+  {
+    "tag": "function",
+    "name": "Test",
+    "method": "POST",
+    "path": "/v1/functions:test",
+    "description": "Tries a function without adding it: compiles the module of the request, calls it\nonce over the request's rows and answers as Call does. Nothing is kept: the server's\nfunctions, runs and cache stay as they were, so a module can be tried while others\nuse the function of the same name. A public gateway refuses it, as it refuses Call\nof a wasm function."
+  },
+  {
+    "tag": "function",
+    "name": "WatchRuns",
+    "method": "GET",
+    "path": "/v1/functions/{name}/runs/watch",
+    "description": "Streams the runs of a function: first the runs ListRuns lists with reset set, then\neach new run as it finishes. When the function is replaced its runs start again, and\nthe next message has reset set. The stream ends with NOT_FOUND when the function is\nremoved. Over REST it is a server-sent event stream. It is declared before GetRun so\nthat its route wins over runs/{id}.",
+    "stream": true
+  },
+  {
+    "tag": "identity",
+    "name": "AcceptInvite",
+    "method": "POST",
+    "path": "/v1/identity/invites/accept",
+    "description": "Joins with an invite: creates the person and their first credential and signs in."
+  },
+  {
+    "tag": "identity",
+    "name": "AddCredential",
+    "method": "POST",
+    "path": "/v1/identity/credentials",
+    "description": "Adds a device key or a passkey to the signed-in person."
+  },
+  {
+    "tag": "identity",
+    "name": "AdmitWorkload",
+    "method": "POST",
+    "path": "/v1/identity/workloads",
+    "description": "Admits a service principal. Admins only; default deny."
+  },
+  {
+    "tag": "identity",
+    "name": "CancelQuorumRequest",
+    "method": "POST",
+    "path": "/v1/identity/quorum/{id}/cancel",
+    "description": "Cancels an open quorum request, which frees its slot at once. Only an admin may."
+  },
+  {
+    "tag": "identity",
+    "name": "CreateInvite",
+    "method": "POST",
+    "path": "/v1/identity/invites",
+    "description": "Creates an invite. The token is in this answer only; the log keeps its hash."
+  },
+  {
+    "tag": "identity",
+    "name": "CreateOneTimeCode",
+    "method": "POST",
+    "path": "/v1/identity/signin/code",
+    "description": "The one-time code `ahto ui` prints: the node's own key signs a challenge, over\nloopback only, and gets a code that signs one browser in as the node owner through\nVerifySignIn within 5 minutes. A new code replaces the last. Refused whenever\nallow_remote is true."
+  },
+  {
+    "tag": "identity",
+    "name": "CreateSignInChallenge",
+    "method": "POST",
+    "path": "/v1/identity/signin/challenge",
+    "description": "Starts a sign-in: a one-time nonce, valid 5 minutes, bound to this network and the\ncaller's origin. The device or passkey signs it and VerifySignIn checks it."
+  },
+  {
+    "tag": "identity",
+    "name": "ExportAuditEvents",
+    "method": "GET",
+    "path": "/v1/identity/audit/export",
+    "description": "Streams the audit events of a time range in order, for a SIEM or an archive.",
+    "stream": true
+  },
+  {
+    "tag": "identity",
+    "name": "GetAuthorityStatus",
+    "method": "GET",
+    "path": "/v1/identity/authority",
+    "description": "The network's authority as this node sees it: lease, epoch, group, outage policy.\n\"Reconnecting\" in the UI is lease_state RECONNECTING; nobody is signed out."
+  },
+  {
+    "tag": "identity",
+    "name": "GetNetworkPolicy",
+    "method": "GET",
+    "path": "/v1/identity/policy",
+    "description": "The network-wide rules: session profile, outage policy, names."
+  },
+  {
+    "tag": "identity",
+    "name": "GetPerson",
+    "method": "GET",
+    "path": "/v1/identity/persons/{id}",
+    "description": "One person with their roles."
+  },
+  {
+    "tag": "identity",
+    "name": "GetSession",
+    "method": "GET",
+    "path": "/v1/identity/session",
+    "description": "The caller's session and person. UNAUTHENTICATED when there is none."
+  },
+  {
+    "tag": "identity",
+    "name": "GrantRole",
+    "method": "POST",
+    "path": "/v1/identity/roles/grant",
+    "description": "Grants a role to a person or a workload, optionally on resources that match a glob."
+  },
+  {
+    "tag": "identity",
+    "name": "ListAuditEvents",
+    "method": "GET",
+    "path": "/v1/identity/audit",
+    "description": "Audit events: who did what, with which outcome; never request content."
+  },
+  {
+    "tag": "identity",
+    "name": "ListCredentials",
+    "method": "GET",
+    "path": "/v1/identity/credentials",
+    "description": "Device keys and passkeys of the network or of one person."
+  },
+  {
+    "tag": "identity",
+    "name": "ListGuardians",
+    "method": "GET",
+    "path": "/v1/identity/guardians",
+    "description": "The guardians who can recover the network, the threshold, the last rehearsal and the\nquorum requests still open."
+  },
+  {
+    "tag": "identity",
+    "name": "ListInvites",
+    "method": "GET",
+    "path": "/v1/identity/invites",
+    "description": "Invites of the network, open and used."
+  },
+  {
+    "tag": "identity",
+    "name": "ListPersons",
+    "method": "GET",
+    "path": "/v1/identity/persons",
+    "description": "People in the network."
+  },
+  {
+    "tag": "identity",
+    "name": "ListSessions",
+    "method": "GET",
+    "path": "/v1/identity/sessions",
+    "description": "Sessions on this node: the caller's own, or a person's for an admin."
+  },
+  {
+    "tag": "identity",
+    "name": "ListWorkloads",
+    "method": "GET",
+    "path": "/v1/identity/workloads",
+    "description": "Service principals, such as build nodes. A workload is never a person."
+  },
+  {
+    "tag": "identity",
+    "name": "Revoke",
+    "method": "POST",
+    "path": "/v1/identity/revoke",
+    "description": "Revokes a person, a credential, a workload or an invite. Open sessions and streams\nof what is revoked end at once on every node the authority reaches."
+  },
+  {
+    "tag": "identity",
+    "name": "RevokeRole",
+    "method": "POST",
+    "path": "/v1/identity/roles/revoke",
+    "description": "Takes back a grant."
+  },
+  {
+    "tag": "identity",
+    "name": "RevokeSession",
+    "method": "POST",
+    "path": "/v1/identity/sessions/revoke",
+    "description": "Ends one session on this node. Needs no lease: sessions are local."
+  },
+  {
+    "tag": "identity",
+    "name": "SetGuardians",
+    "method": "POST",
+    "path": "/v1/identity/guardians",
+    "description": "Proposes a new guardian set. It applies once the current guardians sign the request."
+  },
+  {
+    "tag": "identity",
+    "name": "SetNetworkPolicy",
+    "method": "POST",
+    "path": "/v1/identity/policy",
+    "description": "Changes the network-wide rules. A field left UNSPECIFIED or zero keeps its value."
+  },
+  {
+    "tag": "identity",
+    "name": "SignOut",
+    "method": "POST",
+    "path": "/v1/identity/signout",
+    "description": "Ends the caller's session and clears the cookie."
+  },
+  {
+    "tag": "identity",
+    "name": "SignQuorumRequest",
+    "method": "POST",
+    "path": "/v1/identity/quorum/{id}/sign",
+    "description": "Adds one guardian's signature to a quorum request (a guardian change or a rehearsal)."
+  },
+  {
+    "tag": "identity",
+    "name": "StartRecoveryRehearsal",
+    "method": "POST",
+    "path": "/v1/identity/guardians/rehearsal",
+    "description": "Starts a recovery rehearsal: the guardians sign a throwaway successor, proving the\nnetwork can be recovered. It passes once the threshold have signed."
+  },
+  {
+    "tag": "identity",
+    "name": "VerifySignIn",
+    "method": "POST",
+    "path": "/v1/identity/signin",
+    "description": "Checks a signed challenge, a passkey assertion or the local one-time code and starts\na session. With a session cookie present it renews that session instead: the one tap\nthe enterprise profile asks for after an hour idle."
+  },
+  {
+    "tag": "security",
+    "name": "GetAdvisory",
+    "method": "GET",
+    "path": "/v1/security/advisories/{id}",
+    "description": "Gets one advisory by its id or any alias, with its affected ranges, references, the\nKEV entry and EPSS score of its CVE, and the lake repositories that hold its commits."
+  },
+  {
+    "tag": "security",
+    "name": "GetPosture",
+    "method": "GET",
+    "path": "/v1/security/posture",
+    "description": "How safe a repository is at a commit: its findings by severity, a grade, its\ndependencies, its manifests, and what the advisories say of the packages it uses."
+  },
+  {
+    "tag": "security",
+    "name": "GetSources",
+    "method": "GET",
+    "path": "/v1/security/sources",
+    "description": "Lists the feeds of the last sync and how each went."
+  },
+  {
+    "tag": "security",
+    "name": "ListDependencies",
+    "method": "GET",
+    "path": "/v1/security/dependencies",
+    "description": "Lists the packages a repository's manifests and lockfiles pin at a commit."
+  },
+  {
+    "tag": "security",
+    "name": "ListFindings",
+    "method": "GET",
+    "path": "/v1/security/findings",
+    "description": "Lists what is wrong in a repository at a commit, riskiest first: a dependency pinned at\na version an advisory says is affected (vulnerable_dependency), or the commit itself\ninside an advisory's GIT range (vulnerable_commit)."
+  },
+  {
+    "tag": "security",
+    "name": "SearchAdvisories",
+    "method": "GET",
+    "path": "/v1/security/advisories",
+    "description": "Searches the advisories: words, ids, packages, filters, facets and pages."
+  },
+  {
+    "tag": "security",
+    "name": "StreamFindings",
+    "method": "GET",
+    "path": "/v1/security/findings/stream",
+    "description": "Sends the findings of a repository at a commit as they are found, with the filters of\nListFindings: the advisory findings first, then the code findings as the files are\nscanned, then a last message with phase done and the counts. Over REST it is a\nserver-sent event stream.",
+    "stream": true
+  },
+  {
+    "tag": "security",
+    "name": "SyncAdvisories",
+    "method": "POST",
+    "path": "/v1/security/sync",
+    "description": "Downloads the feeds and replaces the advisory tables, streaming progress as it goes.\nThe last message has report set. Refused in public mode. Over REST it is a\nserver-sent event stream.",
+    "stream": true
+  },
+  {
+    "tag": "settings",
+    "name": "ListSettings",
+    "method": "GET",
+    "path": "/v1/settings",
+    "description": "Lists every setting: the value in effect, the value the files give now, its default,\nwhere it came from, and whether a change applies at once or after a restart."
+  },
+  {
+    "tag": "settings",
+    "name": "UpdateSettings",
+    "method": "POST",
+    "path": "/v1/settings",
+    "description": "Saves values to the saved file and applies the ones that change while the gateway\nruns. All the values are checked together first; one bad value saves nothing."
+  },
+  {
+    "tag": "source",
+    "name": "AddRepository",
+    "method": "POST",
+    "path": "/v1/source/repositories",
+    "description": "Adds a repository from a git URL, or from a folder on the machine the server runs on,\nas `ahto crawl` does. It checks the input, queues the crawl and returns the job at\nonce; GetSyncJob follows it. A URL the lake has already syncs that repository. A folder\nis PermissionDenied while the gateway accepts remote clients (protocol.allow_remote)."
+  },
+  {
+    "tag": "source",
+    "name": "FindFiles",
+    "method": "GET",
+    "path": "/v1/source/files/find",
+    "description": "Finds the files of a commit whose path holds a text, ignoring case, by path; every\nfile when the text is empty. It answers the first page and the total; the whole list\nis at /arrow/v1/\u003crepo\u003e/files?commit=\u003ccommit\u003e\u0026text=\u003ctext\u003e as an Arrow IPC stream."
+  },
+  {
+    "tag": "source",
+    "name": "GetActivity",
+    "method": "GET",
+    "path": "/v1/source/activity",
+    "description": "Counts the commits that change a file or a directory along the first-parent history\nof a commit, and their distinct authors, per day, week, month or year of author time,\noldest first. The same rows are at /arrow/v1/\u003crepo\u003e/activity as Arrow."
+  },
+  {
+    "tag": "source",
+    "name": "GetBlame",
+    "method": "GET",
+    "path": "/v1/source/blame",
+    "description": "Says which commit last changed each line of a file at a commit, as\n`git blame --porcelain` does on the repository's mirror: the runs of lines (hunks) in\nfile order and each commit they name once. Lines carried across a rename keep the path\nthey had then."
+  },
+  {
+    "tag": "source",
+    "name": "GetCommit",
+    "method": "GET",
+    "path": "/v1/source/commit",
+    "description": "Returns a commit: its author, committer, message, parents, and the files it changed\nagainst its first parent."
+  },
+  {
+    "tag": "source",
+    "name": "GetFile",
+    "method": "GET",
+    "path": "/v1/source/file",
+    "description": "Returns one file at a commit: the fields of its tree entry, the authors who changed\nit most and the files most often changed with it. The bytes are at raw_url; with\ncontent set the text is in the answer too, whole or a range of lines, so a client\nthat cannot fetch a URL (an MCP tool call) still reads the file. Use it to read code."
+  },
+  {
+    "tag": "source",
+    "name": "GetFileSummary",
+    "method": "GET",
+    "path": "/v1/source/files/summary",
+    "description": "Sums up the files of the tree of a commit under a path, as ListFileStats lists them:\nhow many files, bytes, lines and folders there are, and the files changed by the\nmost commits. For a page that shows totals, without sending every file."
+  },
+  {
+    "tag": "source",
+    "name": "GetReview",
+    "method": "GET",
+    "path": "/v1/source/review",
+    "description": "Returns the review that landed a commit: the GitHub pull request (by the commit, or\n\"(#N)\" in its subject) or the Gerrit change of its Reviewed-on trailer, with its\nreviewers, conversation and inline comments. Public forges only; names, never emails."
+  },
+  {
+    "tag": "source",
+    "name": "GetSchema",
+    "method": "GET",
+    "path": "/v1/source/schema",
+    "description": "Lists the tables RunQuery and StreamQuery read, with each column, its SQL type and\nwhat it holds, as `ahto query schema` prints them; table names one. Read it before\nwriting SQL. Commits, trees and blobs are shared by every repository; repo_commits,\nrefs and snapshots say which repository has them. The tables the lake's functions\nwrote (fn_\u003cname\u003e) come last, with the columns their manifests gave them."
+  },
+  {
+    "tag": "source",
+    "name": "GetSyncJob",
+    "method": "GET",
+    "path": "/v1/source/sync-jobs/{id}",
+    "description": "Returns one add or sync job: its state, its stage while it runs, and the counts of\nthe crawl when it is done. The server remembers the last 200 jobs until it restarts."
+  },
+  {
+    "tag": "source",
+    "name": "GetSyntax",
+    "method": "GET",
+    "path": "/v1/source/syntax",
+    "description": "Returns the syntax tree of a Go file at a commit, every go/ast node in preorder with\nits byte span: from the syntax_nodes table when `ahto parse` stored the blob's nodes,\nelse parsed for this call. A path that is not a .go file is FailedPrecondition."
+  },
+  {
+    "tag": "source",
+    "name": "GetTree",
+    "method": "GET",
+    "path": "/v1/source/tree",
+    "description": "Lists one directory at a commit, in Git's order, each entry with its size, lines,\nlanguage and flags, and its first-parent history up to the commit: the number of\ncommits and authors that changed it and the last of those commits."
+  },
+  {
+    "tag": "source",
+    "name": "GetUpkeep",
+    "method": "GET",
+    "path": "/v1/source/upkeep",
+    "description": "Says whether a file or a directory is still kept up: its last change, the whole\nmonths since, and the authors who changed it in the twelve months before a moment\n(now by default). Only the changes authored at or before that moment count, and one\nperson with several emails is one author (merged by name, the email they used most).\nIts answer changes with the moment, so it carries no immutable cache headers."
+  },
+  {
+    "tag": "source",
+    "name": "ListAuthors",
+    "method": "GET",
+    "path": "/v1/source/authors",
+    "description": "Lists every author of the commits that change a file or a directory along the\nfirst-parent history of a commit, the most commits first, with the author times of\ntheir first and last such commit."
+  },
+  {
+    "tag": "source",
+    "name": "ListFileStats",
+    "method": "GET",
+    "path": "/v1/source/files/stats",
+    "description": "Lists every file of the tree of a commit under a path, by path, with its size, lines\nand language and its history along the first-parent chain up to the commit: how many\ncommits changed it, by how many authors, and its last change. It is the data of the\ncode city; every row is at /arrow/v1/\u003crepo\u003e/stats as Arrow."
+  },
+  {
+    "tag": "source",
+    "name": "ListFolders",
+    "method": "GET",
+    "path": "/v1/source/folders",
+    "description": "Lists the folders in a folder on the machine the server runs on, so a client can pick\none for AddRepository; a browser cannot give an absolute path itself. Folders only,\nsorted by name, at most 2000. PermissionDenied while the gateway accepts remote\nclients (protocol.allow_remote), as a folder in AddRepository is."
+  },
+  {
+    "tag": "source",
+    "name": "ListHistory",
+    "method": "GET",
+    "path": "/v1/source/history",
+    "description": "Lists the commits that change a file or a directory along the first-parent history\nof a commit, newest first, as `git log --no-renames --first-parent \u003ccommit\u003e -- \u003cpath\u003e`,\none page at a time."
+  },
+  {
+    "tag": "source",
+    "name": "ListRepositories",
+    "method": "GET",
+    "path": "/v1/source/repositories",
+    "description": "Lists the repositories of the lake that are not removed, with their default branch\nand last snapshot: a page at a time, by name or by a stat, filtered by name and state,\nwith the stats of each when stats is true (stats is null without it)."
+  },
+  {
+    "tag": "source",
+    "name": "ListSyncJobs",
+    "method": "GET",
+    "path": "/v1/source/sync-jobs",
+    "description": "Lists the add and sync jobs the server remembers, newest first."
+  },
+  {
+    "tag": "source",
+    "name": "RemoveRepository",
+    "method": "DELETE",
+    "path": "/v1/source/repositories/{repo}",
+    "description": "Removes a repository from the lake, as `ahto repo rm` does, and drops its sync\ninterval. Its rows stay in the files until `ahto storage gc`; it no longer lists."
+  },
+  {
+    "tag": "source",
+    "name": "Resolve",
+    "method": "GET",
+    "path": "/v1/source/resolve",
+    "description": "Resolves a branch, a tag, HEAD or an object id of a repository, and a path in it, to\nthe commit id, the id of what the path names, its kind and the snapshot. Call it once\nper page, then call the other rpcs with the commit id."
+  },
+  {
+    "tag": "source",
+    "name": "RunQuery",
+    "method": "POST",
+    "path": "/v1/source/query",
+    "description": "Runs one read-only SELECT (or WITH) statement over the views of the lake, one per\ntable, as `ahto query sql` does, and returns its first rows as JSON values. Any other\nstatement, or more than one, is refused. The rows are also at /arrow/v1/\u003crepo\u003e/query\nas Arrow (GET with ?sql=, or POST with the SQL as the body). A query that fails is\nINVALID_ARGUMENT; unless the gateway runs in public mode (GetInfo.public) the message\nis DuckDB's and the error carries a QueryError detail with where it points."
+  },
+  {
+    "tag": "source",
+    "name": "Search",
+    "method": "GET",
+    "path": "/v1/source/search",
+    "description": "Finds files, symbols, commits, people and lines of code that hold every word of a\ntext, ignoring case, in one repository or in all of them. It reads each repository's\ndefault branch at its last snapshot: the files, the symbols and the lines of its tree,\nand the commits and authors of its first-parent history. It answers one group per\nkind, best first. A person it finds carries no email, only the name it matched\n(ListAuthors gives the emails). Its answer changes with each crawl, so it carries no\nimmutable cache headers."
+  },
+  {
+    "tag": "source",
+    "name": "SetSyncSchedule",
+    "method": "PUT",
+    "path": "/v1/source/repositories/{repo}/schedule",
+    "description": "Sets how often the server syncs a repository while it runs: 0 turns it off, else from\none minute to 30 days. ListRepositories reads it back with the next sync time."
+  },
+  {
+    "tag": "source",
+    "name": "StreamActivity",
+    "method": "GET",
+    "path": "/v1/source/activity/stream",
+    "description": "Streams the activity of several paths, one message per path in the order asked, each\nwith the buckets GetActivity answers for it. The last message has done set. Over REST\nit is a server-sent event stream; repeat paths in the query (?paths=a\u0026paths=b).",
+    "stream": true
+  },
+  {
+    "tag": "source",
+    "name": "StreamFileStats",
+    "method": "GET",
+    "path": "/v1/source/files/stats/stream",
+    "description": "Streams every file of the tree of a commit under a path, by path, with the fields of\nListFileStats, in chunks, as DuckDB reads them: the first chunk arrives before the\nlast file is read. Each message says how many files were sent and how many there are;\nthe last one has done set. Over REST it is a server-sent event stream.",
+    "stream": true
+  },
+  {
+    "tag": "source",
+    "name": "StreamHistory",
+    "method": "GET",
+    "path": "/v1/source/history/stream",
+    "description": "Streams the commits ListHistory lists, newest first, every page of them, each with\nhow many files it changed, added and deleted against its first parent. The last\nmessage has done set. Over REST it is a server-sent event stream.",
+    "stream": true
+  },
+  {
+    "tag": "source",
+    "name": "StreamQuery",
+    "method": "GET",
+    "path": "/v1/source/query/stream",
+    "description": "Streams the rows of one query, with the rules of RunQuery, as DuckDB reads them: the\nfirst message has the column names, and each message carries up to chunk rows and\nsays how many were sent. The last message has done set, and truncated when the query\nhas more rows than the limit. A query that fails is an error of the stream, as RunQuery\nsays it. ahto never logs the SQL. Over REST it is a server-sent event stream:\n?sql=\u003csql\u003e\u0026limit=\u003cn\u003e\u0026timeout=10s.",
+    "stream": true
+  },
+  {
+    "tag": "source",
+    "name": "StreamTimeLapse",
+    "method": "GET",
+    "path": "/v1/source/timelapse/stream",
+    "description": "Streams the time-lapse of a path: one frame per bucket of author time with at least\none commit, oldest first, each with the bucket's newest commit, its commit and author\ncounts (those of GetActivity) and what it changed under the path, one entry per path\nwith its net status over the bucket. A frame of more than 2000 changes comes in parts;\nthe last part has frame_end set. The last message has done set. Over REST it is a\nserver-sent event stream.",
+    "stream": true
+  },
+  {
+    "tag": "source",
+    "name": "StreamUpkeep",
+    "method": "GET",
+    "path": "/v1/source/upkeep/stream",
+    "description": "Streams the upkeep of several paths, one message per path in the order asked, each\nthe answer GetUpkeep gives for it, all measured from one moment. The last message has\ndone set. Over REST it is a server-sent event stream; repeat paths in the query\n(?paths=a\u0026paths=b).",
+    "stream": true
+  },
+  {
+    "tag": "source",
+    "name": "SyncRepository",
+    "method": "POST",
+    "path": "/v1/source/repositories/{repo}/sync",
+    "description": "Crawls a repository again now, from the remote of its last crawl with that crawl's\nrefs and depth, then derives the read models and parses the new Go files. It returns\nthe job at once; a repository with a job already waiting or running gets that job."
+  },
+  {
+    "tag": "source",
+    "name": "WatchSnapshots",
+    "method": "GET",
+    "path": "/v1/source/snapshots/watch",
+    "description": "Streams the state of the lake: first the current one, then one message each time a\ncrawl publishes. A page that receives one resolves its refs again.",
+    "stream": true
+  },
+  {
+    "tag": "source",
+    "name": "WatchSyncJobs",
+    "method": "GET",
+    "path": "/v1/source/sync-jobs/watch",
+    "description": "Streams the add and sync jobs the server remembers: first all of them with reset set,\nnewest first, then a message each time jobs change, with the jobs that are new or\nchanged and the ids of the jobs the server forgot. A running job changes with its\nstep, at most about ten times a second. Over REST it is a server-sent event stream.\nIt is declared before GetSyncJob so that its route wins over sync-jobs/{id}.",
+    "stream": true
+  },
+  {
+    "tag": "task",
+    "name": "AddComment",
+    "method": "POST",
+    "path": "/v1/tasks/{task_id}/comments",
+    "description": "Adds a comment to a task. Comments are ops: ListHistory with kinds COMMENT reads\nthem back."
+  },
+  {
+    "tag": "task",
+    "name": "AddLink",
+    "method": "POST",
+    "path": "/v1/tasks/{from_id}/links",
+    "description": "Links two tasks: from_id depends on, relates to or duplicates to_id. Both must\nexist, and a dependency that would close a loop is refused. Linking twice is the\nsame as once."
+  },
+  {
+    "tag": "task",
+    "name": "AddTask",
+    "method": "POST",
+    "path": "/v1/tasks",
+    "description": "Adds a task. Without parent_id it is a new project. It goes last among its\nsiblings unless before_id or after_id names a sibling to stand next to. The state\nis backlog unless given; it cannot start as done or dropped."
+  },
+  {
+    "tag": "task",
+    "name": "Export",
+    "method": "GET",
+    "path": "/v1/tasks/export",
+    "description": "Exports the node's op log: every op, oldest first. Import reads it back, here or on\nanother node, and the tree, the links and the history come back the same."
+  },
+  {
+    "tag": "task",
+    "name": "GetChain",
+    "method": "GET",
+    "path": "/v1/tasks/chain",
+    "description": "Gets the longest chain of open tasks under root_id by hours: each task in it waits\nfor the one before (it depends on it, or it is its parent). The first task is the\none to start first. Paged (ADR 0004)."
+  },
+  {
+    "tag": "task",
+    "name": "GetTask",
+    "method": "GET",
+    "path": "/v1/tasks/{id}",
+    "description": "Gets one task with the path from its root, its children counts, the rollup of its\nsubtree (done of total, hours, latest due date) and its links both ways. Pass its\nversion as expected_version to the write that follows."
+  },
+  {
+    "tag": "task",
+    "name": "GetTree",
+    "method": "GET",
+    "path": "/v1/tasks/tree",
+    "description": "Gets a subtree as a flat list in tree order, each node with its depth and the\nrollup of everything under it. Without id, every project and what is under it.\nPaged (ADR 0004)."
+  },
+  {
+    "tag": "task",
+    "name": "Import",
+    "method": "POST",
+    "path": "/v1/tasks/import",
+    "description": "Imports an Export of ahto's: the ops not already here are added and the tasks are\nworked out again from the whole log. Any other format is refused. Importing the\nsame export twice is the same as once."
+  },
+  {
+    "tag": "task",
+    "name": "ListHistory",
+    "method": "GET",
+    "path": "/v1/tasks/history",
+    "description": "Lists the ops of a task (or of its subtree, or of every task), newest first: who\nchanged what and when, the comments, and the force_reason of each forced write.\nPaged (ADR 0004)."
+  },
+  {
+    "tag": "task",
+    "name": "ListLate",
+    "method": "GET",
+    "path": "/v1/tasks/late",
+    "description": "Lists what is late: open tasks past their due day, and tasks the plan (as\nPlanTasks makes it) ends after their due day. Soonest due first. Paged (ADR 0004)."
+  },
+  {
+    "tag": "task",
+    "name": "ListNext",
+    "method": "GET",
+    "path": "/v1/tasks/next",
+    "description": "Lists what to work on next: ready tasks whose dependencies are all done, soonest\ndue first (tasks without a due date last), then by rank. Paged (ADR 0004)."
+  },
+  {
+    "tag": "task",
+    "name": "ListTasks",
+    "method": "GET",
+    "path": "/v1/tasks",
+    "description": "Lists tasks in tree order (a parent before its children, siblings by rank). With\nparent_id, the subtree under that task to depth levels; without it, every task.\nThe filters combine with AND. Paged (ADR 0004)."
+  },
+  {
+    "tag": "task",
+    "name": "MoveTask",
+    "method": "POST",
+    "path": "/v1/tasks/{id}/move",
+    "description": "Moves a task, with its subtree, under another parent (or to the top as a project)\nand places it among its new siblings. A move under its own subtree is refused."
+  },
+  {
+    "tag": "task",
+    "name": "PlanTasks",
+    "method": "GET",
+    "path": "/v1/tasks/plan",
+    "description": "Plans the open tasks of root_id and its subtree into days from start_on, at\nhours_per_day: dependencies first, then soonest due (a task is as urgent as the\nmost urgent task waiting on it), a parent after its open children, no task before\nits own start_on. Answers what each day holds (days with nothing planned are left\nout) and, on the first page, what cannot fit: tasks the plan ends after their due\nday, tasks already overdue, tasks whose dependencies loop and tasks past the\nhorizon. A task without hours takes none and is counted in unestimated. Every day\ncounts as a work day. Paged by day (ADR 0004)."
+  },
+  {
+    "tag": "task",
+    "name": "RemoveLink",
+    "method": "POST",
+    "path": "/v1/tasks/{from_id}/links/remove",
+    "description": "Removes a link. Removing a link that is not there does nothing."
+  },
+  {
+    "tag": "task",
+    "name": "RemoveTask",
+    "method": "DELETE",
+    "path": "/v1/tasks/{id}",
+    "description": "Removes a task and everything under it. They are marked removed (a tombstone)\nrather than deleted, so the history keeps them; lists leave them out."
+  },
+  {
+    "tag": "task",
+    "name": "SetState",
+    "method": "POST",
+    "path": "/v1/tasks/{id}/state",
+    "description": "Sets a task's state: backlog, ready, doing, review, done or dropped. The rules:\ndoing needs every dependency done; done needs evidence or a pr, and no open\nchildren; dropped, and leaving done, need a reason. force_reason skips them.\nEvidence given here is added to the task's evidence."
+  },
+  {
+    "tag": "task",
+    "name": "UpdateTask",
+    "method": "PATCH",
+    "path": "/v1/tasks/{id}",
+    "description": "Changes the fields update_mask names, to their values in task. Fields the mask does\nnot name keep their values. The state, the parent and the place are changed with\nSetState and MoveTask. The old values stay in the history."
+  },
+  {
+    "tag": "task",
+    "name": "WatchTasks",
+    "method": "GET",
+    "path": "/v1/tasks/watch",
+    "description": "Streams each op as it is written, from now on, or from after after_hlc first. With\ntask_id, only the ops of that task and its subtree.",
+    "stream": true
+  }
+]

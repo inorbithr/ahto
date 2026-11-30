@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
+import catalog from "../src/api-catalog.json" with { type: "json" };
 import { docTitle, docUrl, splitDocs } from "../src/docs-data.ts";
 import { docDescription, docHead, headHtml, heads, home, missing, origin, robots, seoFiles, sitemap, withoutApp } from "../src/seo.ts";
 
@@ -108,4 +109,15 @@ test("the build wrote the same files, with the home head in index.html", { skip:
   assert.ok(built.includes(`<title>${home.title}</title>`));
   assert.ok(!built.includes("<!-- seo:") || built.includes("<!-- seo:start -->"));
   for (const [name, text] of seoFiles(built, pages)) assert.equal(readFileSync(new URL(name, dist), "utf8"), text, name);
+});
+
+test("the API explorer page lists every service and method without JavaScript", () => {
+  const html = seoFiles(index, pages).get("docs/api.html")!;
+  const text = html.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  assert.equal([...html.matchAll(/href="\/docs\/api\/[^"]+"/g)].length, catalog.length);
+  assert.equal(catalog.length, 116);
+  for (const tag of new Set(catalog.map((o) => o.tag))) assert.ok(html.includes(`id="tag-${tag}"`), tag);
+  for (const o of [catalog[0]!, catalog[catalog.length - 1]!]) assert.ok(text.includes(o.name), o.name);
+  assert.ok(text.split(" ").length > 2000, `${text.split(" ").length} words`);
+  assert.ok(html.includes("/docs/api/identity/VerifySignIn"), "an identity method, which a gateway with identity off does not serve");
 });

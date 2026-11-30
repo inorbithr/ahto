@@ -131,3 +131,5 @@ Checked on 2026-11-26 against the public demo API:
     and no emails. The only matches were the sample `git@github.com:org/repo.git` and `/Users/you/...`.
   - ahto.dev links to `/docs`, `/docs/api`, `/docs/first-crawl` and `/docs/asking-questions` on the demo.
   - Still open: the 404 for a missing `.md` (see Open).
+
+The explorer lists every method of the protos and marks the ones a gateway will not run: atlas/rfc/0026.
