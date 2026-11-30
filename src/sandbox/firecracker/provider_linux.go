@@ -1,0 +1,458 @@
+//go:build linux
+
+package firecracker
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/inorbithr/ahto/src/egress"
+	"github.com/inorbithr/ahto/src/internal/tail"
+	"github.com/inorbithr/ahto/src/sandbox"
+	"github.com/inorbithr/ahto/src/sandbox/wire"
+	"github.com/inorbithr/ahto/src/vsock"
+)
+
+// host is the provider's state on Linux: the checked paths, the lock on the base
+// directory and the live sandboxes.
+type host struct {
+	jailer, firecracker, kernel, rootfs, base, mkfs string // resolved and checked
+	jails                                           string // base/<firecracker file name>
+	lock                                            *os.File
+
+	mu    sync.Mutex
+	slots []*vm // index is the uid slot; nil is free
+}
+
+// New checks cfg and takes the base directory for this provider. It needs root. Jails
+// and cgroups an earlier provider left in the base directory are removed.
+func New(cfg Config) (*Provider, error) {
+	if os.Geteuid() != 0 {
+		return nil, errors.New("firecracker: the jailer needs root")
+	}
+	cfg, err := cfg.withDefaults()
+	if err != nil {
+		return nil, err
+	}
+	h := &host{slots: make([]*vm, cfg.MaxSandboxes)}
+	for _, f := range []struct {
+		dst *string
+		src string
+	}{{&h.jailer, cfg.Jailer}, {&h.firecracker, cfg.Firecracker}, {&h.kernel, cfg.Kernel}, {&h.rootfs, cfg.Rootfs}} {
+		if *f.dst, err = trustedPath(f.src, false); err != nil {
+			return nil, err
+		}
+	}
+	mkfs := cfg.Mkfs
+	if mkfs == "" {
+		mkfs = "/usr/sbin/mkfs.ext4"
+		if _, err := os.Stat(mkfs); err != nil {
+			mkfs = "/sbin/mkfs.ext4"
+		}
+	}
+	if h.mkfs, err = trustedPath(mkfs, false); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(cfg.BaseDir, 0o700); err != nil {
+		return nil, fmt.Errorf("firecracker: %w", err)
+	}
+	if h.base, err = trustedPath(cfg.BaseDir, true); err != nil {
+		return nil, err
+	}
+	h.jails = filepath.Join(h.base, filepath.Base(h.firecracker))
+	if err := os.Mkdir(h.jails, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, fmt.Errorf("firecracker: %w", err)
+	}
+	if _, err := trustedPath(h.jails, true); err != nil {
+		return nil, err
+	}
+	h.lock, err = os.OpenFile(filepath.Join(h.base, ".lock"), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("firecracker: %w", err)
+	}
+	if err := syscall.Flock(int(h.lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil { //nolint:gosec // a file descriptor fits an int
+		_ = h.lock.Close()
+		return nil, fmt.Errorf("firecracker: another provider uses %s: %w", h.base, err)
+	}
+	p := &Provider{cfg: cfg, h: h}
+	if err := p.Sweep(context.Background()); err != nil {
+		_ = h.lock.Close()
+		return nil, err
+	}
+	return p, nil
+}
+
+// Sweep removes every jail and sandbox cgroup this provider does not run: what a
+// provider that died left behind. New calls it.
+func (p *Provider) Sweep(ctx context.Context) error {
+	p.h.mu.Lock()
+	live := map[string]bool{}
+	for _, v := range p.h.slots {
+		if v != nil {
+			live[v.j.id] = true
+		}
+	}
+	p.h.mu.Unlock()
+	var errs []error
+	parent := filepath.Join(cgroupRoot, p.cfg.ParentCgroup)
+	for _, dir := range []string{parent, p.h.jails} {
+		entries, err := os.ReadDir(dir)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+		}
+		for _, e := range entries {
+			if !e.IsDir() || live[e.Name()] || !sandbox.ValidID(e.Name()) {
+				continue
+			}
+			if err := killCgroup(ctx, filepath.Join(parent, e.Name())); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if err := os.RemoveAll(filepath.Join(p.h.jails, e.Name())); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// Close destroys every sandbox still alive and lets another provider take the base
+// directory.
+func (p *Provider) Close() error {
+	p.h.mu.Lock()
+	var live []*vm
+	for _, v := range p.h.slots {
+		if v != nil {
+			live = append(live, v)
+		}
+	}
+	p.h.mu.Unlock()
+	var errs []error
+	for _, v := range live {
+		errs = append(errs, v.Destroy(context.Background()))
+	}
+	errs = append(errs, p.h.lock.Close())
+	return errors.Join(errs...)
+}
+
+// Create starts a sandbox: a jail, Firecracker in it under the jailer, the VM
+// configured and checked, and the guest agent's hello.
+func (p *Provider) Create(ctx context.Context, spec sandbox.Spec) (sandbox.Sandbox, error) {
+	s, err := resolve(spec)
+	if err != nil {
+		return nil, err
+	}
+	v := &vm{p: p}
+	v.ctx, v.cancel = context.WithCancel(context.Background())
+	if err := p.h.reserve(v, s); err != nil {
+		v.cancel()
+		return nil, err
+	}
+	if err := v.boot(ctx, spec.Egress); err != nil {
+		if derr := v.Destroy(context.Background()); derr != nil {
+			err = errors.Join(err, derr)
+		}
+		return nil, err
+	}
+	return v, nil
+}
+
+// reserve gives v a free uid slot and its jail, refusing an id in use.
+func (h *host) reserve(v *vm, s size) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	free := -1
+	for i, o := range h.slots {
+		switch {
+		case o != nil && o.j.id == s.id:
+			return fmt.Errorf("firecracker: sandbox %s exists", s.id)
+		case o == nil && free < 0:
+			free = i
+		}
+	}
+	if free < 0 {
+		return fmt.Errorf("firecracker: all %d sandboxes are in use", len(h.slots))
+	}
+	v.slot = free
+	v.j = jail{
+		id: s.id, uid: v.p.cfg.UIDBase + free,
+		dir:     filepath.Join(h.jails, s.id),
+		cgroup:  filepath.Join(cgroupRoot, v.p.cfg.ParentCgroup, s.id),
+		workMiB: s.workMiB, machine: s.machine,
+	}
+	v.j.root = filepath.Join(v.j.dir, "root")
+	h.slots[free] = v
+	return nil
+}
+
+// vm is one sandbox.
+type vm struct {
+	p      *Provider
+	j      jail
+	slot   int
+	ctx    context.Context // ends on Destroy; the gate and forwarder run under it
+	cancel context.CancelFunc
+
+	api   *client
+	agent wire.Client
+	proxy string // the guest's proxy URL; empty without egress
+	gate  *egress.Server
+	fwd   *vsock.Forwarder
+	log   tail.Buffer // the jailer's and Firecracker's last output
+
+	pid      int           // Firecracker, as the host sees it
+	bootTime time.Duration // from the jailer's start to the agent's hello
+
+	mu        sync.Mutex
+	destroyed bool
+}
+
+var _ sandbox.Sandbox = (*vm)(nil)
+
+func (v *vm) ID() string { return v.j.id }
+
+// boot builds the jail, starts Firecracker in it and waits for the agent.
+func (v *vm) boot(ctx context.Context, eg *sandbox.Egress) error {
+	j, h := v.j, v.p.h
+	v.log.Max = 4096
+	if err := os.Mkdir(j.dir, 0o700); err != nil {
+		return fmt.Errorf("firecracker: %w", err)
+	}
+	// The chroot stays root's, readable by the jail's group, until the jailer gives it to
+	// the jail; everything in it is made before then.
+	if err := mkdirOwned(j.root, 0o750, j.uid); err != nil {
+		return err
+	}
+	if err := placeImage(h.kernel, j.root+jailKernel); err != nil {
+		return err
+	}
+	if err := placeImage(h.rootfs, j.root+jailRootfs); err != nil {
+		return err
+	}
+	if err := makeWork(ctx, h.mkfs, j.root+jailWork, j.workMiB, j.uid); err != nil {
+		return err
+	}
+	// Firecracker makes its vsock socket here and the forwarder makes one per port; the
+	// sticky bit keeps the jail from removing the forwarder's.
+	if err := mkdirOwned(filepath.Dir(j.root+jailVsock), 0o1770, j.uid); err != nil {
+		return err
+	}
+	if eg != nil {
+		if err := v.startEgress(eg); err != nil {
+			return err
+		}
+	}
+	bootCtx, cancel := context.WithTimeout(ctx, v.p.cfg.BootTimeout)
+	defer cancel()
+	start := time.Now()
+	if err := v.jailer(bootCtx); err != nil {
+		return err
+	}
+	pid, err := jailPID(j.cgroup, j.uid)
+	if err != nil {
+		return err
+	}
+	v.pid = pid
+	v.api = newClient(func(ctx context.Context) (net.Conn, error) { return vsock.DialUnix(ctx, j.root+jailAPI) })
+	v.agent = wire.Client{Dial: func(ctx context.Context) (net.Conn, error) {
+		return vsock.Dial(ctx, j.root+jailVsock, wire.AgentPort)
+	}}
+	info, err := v.api.waitReady(bootCtx)
+	if err != nil {
+		return v.fail(err)
+	}
+	if err := checkVersion(info.VMMVersion); err != nil {
+		return err
+	}
+	for _, c := range j.machine.configure() {
+		if err := v.api.put(bootCtx, c.path, c.body); err != nil {
+			return v.fail(err)
+		}
+	}
+	got, err := v.api.vmConfig(bootCtx)
+	if err != nil {
+		return v.fail(err)
+	}
+	if err := j.machine.checkConfig(got); err != nil {
+		return err
+	}
+	if err := v.api.put(bootCtx, "/actions", action{ActionType: "InstanceStart"}); err != nil {
+		return v.fail(err)
+	}
+	if err := v.waitAgent(bootCtx); err != nil {
+		return v.fail(err)
+	}
+	v.bootTime = time.Since(start)
+	return nil
+}
+
+// fail adds Firecracker's last output to err.
+func (v *vm) fail(err error) error { return fmt.Errorf("%w%s", err, v.log.Suffix()) }
+
+// startEgress starts the sandbox's gate and the forwarder from the guest's EgressPort to
+// it.
+func (v *vm) startEgress(eg *sandbox.Egress) error {
+	gate, err := egress.StartGate(v.ctx, egress.Gate{Hosts: eg.Hosts, Ports: eg.Ports})
+	if err != nil {
+		return fmt.Errorf("firecracker: egress gate: %w", err)
+	}
+	v.gate = gate
+	u, err := url.Parse(gate.URL())
+	if err != nil {
+		return fmt.Errorf("firecracker: egress gate: %w", err)
+	}
+	v.fwd, err = vsock.Start(v.ctx, vsock.Config{
+		UDSPath: v.j.root + jailVsock, Group: v.j.uid, Chroot: v.j.root,
+		Ports: map[uint32]string{wire.EgressPort: u.Host},
+	})
+	if err != nil {
+		return fmt.Errorf("firecracker: egress forwarder: %w", err)
+	}
+	v.proxy = (&url.URL{Scheme: "http", User: url.UserPassword("ahto", gate.Token()), Host: wire.ProxyAddr}).String()
+	return nil
+}
+
+// jailer runs the jailer, which forks Firecracker into the jail and exits.
+func (v *vm) jailer(ctx context.Context) error {
+	r, w, err := os.Pipe()
+	if err != nil {
+		return fmt.Errorf("firecracker: %w", err)
+	}
+	cmd := v.p.jailerCmd(ctx, v.j)
+	cmd.Stdout, cmd.Stderr = w, w
+	cmd.WaitDelay = time.Second
+	err = cmd.Start()
+	_ = w.Close() // Firecracker keeps the write end until it exits
+	if err != nil {
+		_ = r.Close()
+		return fmt.Errorf("firecracker: start the jailer: %w", err)
+	}
+	go func() {
+		_, _ = io.Copy(&v.log, r)
+		_ = r.Close()
+	}()
+	if err := cmd.Wait(); err != nil {
+		time.Sleep(50 * time.Millisecond) // let the last words arrive
+		return fmt.Errorf("firecracker: jailer: %w%s", err, v.log.Suffix())
+	}
+	return nil
+}
+
+// waitAgent pings the agent until it answers.
+func (v *vm) waitAgent(ctx context.Context) error {
+	for {
+		try, cancel := context.WithTimeout(ctx, 2*time.Second)
+		err := v.agent.Ping(try)
+		cancel()
+		if err == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("firecracker: the guest agent never answered: %w", err)
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+}
+
+// Exec runs req in the guest. With egress, the proxy variables are added to req.Env.
+func (v *vm) Exec(ctx context.Context, req sandbox.ExecRequest, emit func(sandbox.Event)) (int, error) {
+	if err := req.Validate(); err != nil {
+		return 0, err
+	}
+	if v.proxy != "" {
+		req.Env = sandbox.WithEnv(req.Env,
+			"HTTPS_PROXY="+v.proxy, "HTTP_PROXY="+v.proxy, "https_proxy="+v.proxy, "http_proxy="+v.proxy,
+			"NO_PROXY=", "no_proxy=")
+	}
+	return v.agent.Exec(ctx, req, emit)
+}
+
+func (v *vm) CopyIn(ctx context.Context, path string, data []byte, mode fs.FileMode) error {
+	if _, err := sandbox.CleanPath(path); err != nil {
+		return err
+	}
+	return v.agent.Put(ctx, path, data, mode)
+}
+
+func (v *vm) CopyOut(ctx context.Context, path string) ([]byte, error) {
+	if _, err := sandbox.CleanPath(path); err != nil {
+		return nil, err
+	}
+	return v.agent.Get(ctx, path)
+}
+
+// Stop sends the guest Ctrl+Alt+Del, which its init takes as a clean power off, and
+// waits for Firecracker to exit; when ctx ends first, the jail is killed.
+func (v *vm) Stop(ctx context.Context) error {
+	if v.api != nil {
+		short, cancel := context.WithTimeout(ctx, 2*time.Second)
+		_ = v.api.put(short, "/actions", action{ActionType: "SendCtrlAltDel"})
+		cancel()
+	}
+	if err := waitEmpty(ctx, v.j.cgroup); err == nil {
+		return nil
+	}
+	return killCgroup(context.Background(), v.j.cgroup)
+}
+
+// Destroy kills what is left of the sandbox and removes its cgroup and jail.
+func (v *vm) Destroy(ctx context.Context) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.destroyed {
+		return nil
+	}
+	v.cancel()
+	if v.fwd != nil {
+		v.fwd.Close()
+	}
+	if v.gate != nil {
+		v.gate.Close()
+	}
+	if v.api != nil {
+		v.api.close()
+	}
+	if err := killCgroup(ctx, v.j.cgroup); err != nil {
+		return err // the slot stays taken: its uid may still run
+	}
+	if err := os.RemoveAll(v.j.dir); err != nil {
+		return fmt.Errorf("firecracker: %w", err)
+	}
+	v.destroyed = true
+	h := v.p.h
+	h.mu.Lock()
+	if h.slots[v.slot] == v {
+		h.slots[v.slot] = nil
+	}
+	h.mu.Unlock()
+	return nil
+}
+
+// mkdirOwned makes dir as root with group gid and mode.
+func mkdirOwned(dir string, mode fs.FileMode, gid int) error {
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return fmt.Errorf("firecracker: %w", err)
+	}
+	if err := os.Lchown(dir, 0, gid); err != nil {
+		return fmt.Errorf("firecracker: %w", err)
+	}
+	perm := mode.Perm()
+	if mode&0o1000 != 0 {
+		perm |= os.ModeSticky
+	}
+	if err := os.Chmod(dir, perm); err != nil {
+		return fmt.Errorf("firecracker: %w", err)
+	}
+	return nil
+}
