@@ -103,7 +103,7 @@ func TestClientOf(t *testing.T) {
 		}
 	}
 	req := func(remote string, header ...string) *http.Request {
-		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 		r.RemoteAddr = remote
 		for i := 0; i+1 < len(header); i += 2 {
 			r.Header.Add(header[i], header[i+1])
@@ -129,8 +129,10 @@ func TestClientOf(t *testing.T) {
 func TestLimiter(t *testing.T) {
 	l := newLimiter(Rate{PerSecond: 2, Burst: 2})
 	now := time.Now()
-	if l.take("a", now) != 0 || l.take("a", now) != 0 {
-		t.Fatal("the burst was refused")
+	for range 2 {
+		if l.take("a", now) != 0 {
+			t.Fatal("the burst was refused")
+		}
 	}
 	if wait := l.take("a", now); wait != 500*time.Millisecond {
 		t.Errorf("over the burst: wait %s, want 500ms", wait)
@@ -141,8 +143,11 @@ func TestLimiter(t *testing.T) {
 	if l.take("a", now.Add(500*time.Millisecond)) != 0 {
 		t.Error("a token did not come back after 1/rate")
 	}
-	if l.take("a", now.Add(time.Hour)) != 0 || l.take("a", now.Add(time.Hour)) != 0 || l.take("a", now.Add(time.Hour)) == 0 {
-		t.Error("a bucket refilled past its burst")
+	later := now.Add(time.Hour)
+	for i := range 3 {
+		if refused := l.take("a", later) != 0; refused != (i == 2) {
+			t.Errorf("an hour later, take %d: refused %v; a bucket refills to its burst and no more", i+1, refused)
+		}
 	}
 	if off := newLimiter(Rate{Off: true}); off != nil || off.take("a", now) != 0 {
 		t.Error("a rate that is off limits")
