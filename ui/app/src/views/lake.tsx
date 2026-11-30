@@ -109,6 +109,7 @@ import {
   EYEBROW,
   MoreFooter,
   Note,
+  ReadFailed,
   outlineButton,
   PersonName,
   primaryButton,
@@ -1367,7 +1368,7 @@ export function LakeRepos() {
         </label>
       </div>
       {first.error && !page ? (
-        <Note>The lake did not answer: {first.error}</Note>
+        <ReadFailed title="The lake did not answer" error={first.error} retry={first.reload} />
       ) : !rows ? (
         <Note>Reading the lake…</Note>
       ) : (
@@ -2145,7 +2146,7 @@ export function LensAtLake({
   useEffect(() => {
     if (list?.length === 1) location.replace(lensAt(lens, list[0].name));
   }, [list, lens]);
-  if (repos.error) return <Note>The lake did not answer: {repos.error}</Note>;
+  if (repos.error) return <ReadFailed title="The lake did not answer" error={repos.error} retry={repos.reload} />;
   if (!list || list.length === 1) return <Note>Opening {title}…</Note>;
   const tile = LENS_TILES.find(([id]) => id === lens);
   const action = `Open ${title}`;
