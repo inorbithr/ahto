@@ -6,24 +6,42 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/inorbithr/ahto/src/egress"
 )
 
 // codexAgent runs `codex exec --json`.
 type codexAgent struct{ cliAgentBase }
 
 func newCodex(cfg Config, mcp map[string]MCPServer, on bool) *codexAgent {
-	return &codexAgent{cliAgentBase{name: Codex, cfg: cfg, mcp: mcp, on: on}}
+	return &codexAgent{cliAgentBase{name: Codex, cfg: cfg, mcp: mcp, on: on,
+		api:    egress.Route{Upstream: "https://api.openai.com", Header: "Authorization", Prefix: "/v1/"},
+		minKey: codexMinKey}}
 }
 
+// codexMinKey is the oldest codex-cli release whose API key mode was checked to go
+// through the run's proxy with the flags args sets (openai_base_url, model_provider).
+const codexMinKey = "0.167.0"
+
+// Run starts the CLI. In API key mode it first checks the CLI release and starts a
+// credential proxy for the run, so the CLI and everything it runs see only the run's
+// token, never the real key; the proxy closes with the run.
 func (a *codexAgent) Run(ctx context.Context, t Task) (<-chan Event, error) {
 	prompt := t.Prompt
 	if t.System != "" {
 		prompt = t.System + "\n\n" + prompt
 	}
-	return a.start(ctx, t, a.args(t), a.env(), prompt, &codexParser{}, nil)
+	proxy, done, err := a.keyProxy(ctx, "Bearer "+a.cfg.APIKey)
+	if err != nil {
+		return nil, err
+	}
+	return a.start(ctx, t, a.args(t, proxy.url), a.env(proxy), prompt, &codexParser{}, done)
 }
 
-func (a *codexAgent) args(t Task) []string {
+// args are the CLI's flags. In API key mode proxy is the URL of the run's credential
+// proxy: the built-in OpenAI provider is chosen, over any model_provider in the user's
+// config.toml, and pointed at the proxy through the openai_base_url setting.
+func (a *codexAgent) args(t Task, proxy string) []string {
 	sandbox := "read-only"
 	if a.cfg.Sandbox == SandboxWorkspaceWrite {
 		sandbox = "workspace-write"
@@ -31,6 +49,9 @@ func (a *codexAgent) args(t Task) []string {
 	args := []string{"exec", "--json", "--skip-git-repo-check", "--ephemeral", "-s", sandbox}
 	if m := a.model(t); m != "" {
 		args = append(args, "-m", m)
+	}
+	if proxy != "" {
+		args = append(args, "-c", "model_provider="+tomlString("openai"), "-c", "openai_base_url="+tomlString(proxy+"/v1"))
 	}
 	for _, n := range sortedKeys(a.mcp) {
 		s, key := a.mcp[n], "mcp_servers."+tomlKey(n)
@@ -46,10 +67,13 @@ func (a *codexAgent) args(t Task) []string {
 	return append(args, "-")
 }
 
-func (a *codexAgent) env() []string {
+// env is the CLI's environment. In API key mode CODEX_API_KEY holds the run's token,
+// never the real key: the run's credential proxy accepts the token and adds the key.
+func (a *codexAgent) env(proxy keyRoute) []string {
 	if a.cfg.Auth == AuthAPIKey {
-		return childEnv([]string{"CODEX_HOME"}, map[string]string{"CODEX_API_KEY": a.cfg.APIKey})
+		return childEnv([]string{"CODEX_HOME"}, proxyEnv("CODEX_API_KEY", proxy.token))
 	}
+	// A subscription signs in through the CLI's own login in CODEX_HOME.
 	return childEnv([]string{"CODEX_HOME"}, nil)
 }
 

@@ -1,8 +1,9 @@
 // Package egress decides what may leave a process and keeps a secret out of it. A Route
 // is a local listener that forwards plain HTTP to one fixed upstream over TLS and adds
-// the real credential on the way out, so the client only ever holds a placeholder. A Gate
-// is a local CONNECT proxy that opens tunnels only to listed hosts and only to public
-// addresses.
+// the real credential on the way out, so the client only ever holds the route's per-run
+// token, which is good for nothing but this route. A Gate is a local CONNECT proxy that
+// opens tunnels only to listed hosts and only to public addresses. Both serve only a
+// client that presents their token.
 //
 // It knows nothing about agents: anything that speaks HTTP can sit behind it.
 package egress
@@ -29,7 +30,9 @@ type Route struct {
 	// Upstream is the base URL requests go to. It must be https. A path in it is
 	// joined in front of the request's path.
 	Upstream string
-	// Header is the header that carries the credential, such as "x-api-key".
+	// Header is the header that carries the credential, such as "x-api-key". The client
+	// sends the route's token in the same header: "Bearer <token>" when it is
+	// Authorization, the token alone otherwise. Any other request gets 401.
 	Header string
 	// Value is the credential. It is never logged.
 	Value string
@@ -55,7 +58,8 @@ type Server struct {
 	once  sync.Once
 }
 
-// Start listens on a random port of 127.0.0.1 and serves r until ctx ends or Close.
+// Start listens on a random port of 127.0.0.1 and serves r until ctx ends or Close. The
+// returned Server's Token is the key a client must send.
 func Start(ctx context.Context, r Route) (*Server, error) {
 	up, err := url.Parse(r.Upstream)
 	if err != nil || up.Scheme != "https" || up.Host == "" {
@@ -68,6 +72,11 @@ func Start(ctx context.Context, r Route) (*Server, error) {
 	if rt == nil {
 		own := http.DefaultTransport.(*http.Transport).Clone()
 		rt, stop = own, own.CloseIdleConnections
+	}
+	token := newToken()
+	want := token
+	if http.CanonicalHeaderKey(r.Header) == "Authorization" {
+		want = "Bearer " + token
 	}
 	log := zerolog.Ctx(ctx).With().Str("upstream", up.Host).Logger()
 	proxy := &httputil.ReverseProxy{
@@ -87,6 +96,12 @@ func Start(ctx context.Context, r Route) (*Server, error) {
 		},
 	}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		// First: a client without the token is never forwarded and learns nothing else.
+		if !tokenOK(req.Header.Get(r.Header), want) {
+			log.Warn().Str("method", req.Method).Str("path", req.URL.Path).Msg("egress: no valid client token")
+			http.Error(w, "egress: missing or wrong client token", http.StatusUnauthorized)
+			return
+		}
 		if !allowed(req.URL.Path, r.Prefix) {
 			log.Warn().Str("method", req.Method).Str("path", req.URL.Path).Msg("egress: path refused")
 			http.Error(w, "egress: path not allowed", http.StatusForbidden)
@@ -94,7 +109,7 @@ func Start(ctx context.Context, r Route) (*Server, error) {
 		}
 		proxy.ServeHTTP(w, req)
 	})
-	return serve(ctx, "127.0.0.1:0", "", handler, stop)
+	return serve(ctx, "127.0.0.1:0", token, handler, stop)
 }
 
 // serve listens on addr, which must be a loopback address, and serves h until ctx ends
@@ -130,8 +145,9 @@ func serve(ctx context.Context, addr, token string, h http.Handler, stop func())
 // may be logged.
 func (s *Server) URL() string { return s.url }
 
-// Token is the secret a client must present: a fresh random value per server. A Gate
-// takes it as the password of Proxy-Authorization Basic. Never log it.
+// Token is the secret a client must present: a fresh random value per server. A Route
+// takes it in its header (after "Bearer " for Authorization); a Gate takes it as the
+// password of Proxy-Authorization Basic. Never log it.
 func (s *Server) Token() string { return s.token }
 
 // ProxyURL is URL with the token as its password, such as
