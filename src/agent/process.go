@@ -12,10 +12,10 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/inorbithr/ahto/src/internal/childenv"
+	"github.com/inorbithr/ahto/src/internal/tail"
 )
 
 // RunEnv is set in the environment of every agent ahto starts. A registry that finds it
@@ -74,7 +74,7 @@ func runProcess(ctx context.Context, p proc, ps parser) (<-chan Event, error) {
 	cmd.Dir, cmd.Env, cmd.WaitDelay = dir, p.env, waitDelay
 	cmd.Stdin = strings.NewReader(p.stdin)
 	group(cmd)
-	errTail := &tail{max: stderrTail}
+	errTail := &tail.Buffer{Max: stderrTail}
 	cmd.Stderr = errTail
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -122,7 +122,7 @@ func runProcess(ctx context.Context, p proc, ps parser) (<-chan Event, error) {
 		case runErr != nil && !errors.Is(runErr, errNoResult):
 			// The CLI reported its own error.
 		case waitErr != nil:
-			runErr = fmt.Errorf("agent: %s: %w%s", p.path, waitErr, errTail.suffix())
+			runErr = fmt.Errorf("agent: %s: %w%s", p.path, waitErr, errTail.Suffix())
 		}
 		if runErr != nil {
 			text = ""
@@ -166,33 +166,6 @@ func version(ctx context.Context, path string) (string, error) {
 	}
 	first, _, _ := strings.Cut(strings.TrimSpace(string(b)), "\n")
 	return first, nil
-}
-
-// tail keeps the last max bytes written to it.
-type tail struct {
-	mu  sync.Mutex
-	max int
-	b   []byte
-}
-
-func (t *tail) Write(p []byte) (int, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.b = append(t.b, p...)
-	if len(t.b) > t.max {
-		t.b = append(t.b[:0], t.b[len(t.b)-t.max:]...)
-	}
-	return len(p), nil
-}
-
-func (t *tail) suffix() string {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	s := strings.TrimSpace(string(t.b))
-	if s == "" {
-		return ""
-	}
-	return ": " + s
 }
 
 // exitCode is the exit status of a program that ran, or nil when it did not start or a

@@ -55,7 +55,7 @@ func taskList() *ucli.Command {
 		ArgsUsage: "[parent-id]",
 		Flags: []ucli.Flag{
 			&ucli.IntFlag{Name: "depth", Usage: "levels below the parent; 0 is every level"},
-			&ucli.StringSliceFlag{Name: "state", Usage: "only these states: backlog, ready, doing, review, done, dropped"},
+			&ucli.StringSliceFlag{Name: "state", Usage: "only these states: backlog, ready, doing, review, done, dropped; comma-separated or repeated"},
 			&ucli.StringFlag{Name: "label", Usage: "only tasks with this label"},
 			&ucli.StringFlag{Name: "assignee", Usage: "only tasks of this assignee"},
 			&ucli.StringFlag{Name: "repo", Usage: "only tasks about this repository id"},
@@ -753,11 +753,14 @@ func parseState(s string, empty bool) (taskv1.State, error) {
 func parseStates(ss []string) ([]taskv1.State, error) {
 	out := make([]taskv1.State, 0, len(ss))
 	for _, s := range ss {
-		v, err := parseState(s, false)
-		if err != nil {
-			return nil, err
+		// A state name holds no comma, so --state doing,review still works.
+		for _, one := range strings.Split(s, ",") {
+			v, err := parseState(strings.TrimSpace(one), false)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, v)
 		}
-		out = append(out, v)
 	}
 	return out, nil
 }

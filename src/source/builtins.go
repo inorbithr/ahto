@@ -128,10 +128,30 @@ FROM s WHERE kind IN ('file', 'exec') GROUP BY 1 ORDER BY changes DESC, dir LIMI
 			}
 			return r.ActivityQuery(ctx, c, call.Args["path"], call.Args["bucket"], rg)
 		}),
+		// Not pure: a new tag on the same head changes the answer, so it is never cached.
+		s.lake(function.Builtin{
+			Name: "releases", Title: "Releases", Category: function.CategoryHistory,
+			Description: "Release tags of the last snapshot named prefix then MAJOR.MINOR.PATCH (v1.2.3), newest version first, with the commit each tag names. Versions are compared by number, so v0.10.0 is newer than v0.9.9. The tags are the repository's, whatever commit the call names.",
+			Tags:        []string{"release", "tags", "version", "semver"},
+			Params: []function.Param{
+				{Name: "prefix", Type: function.ParamString, Default: "v", Description: "the text before the version in the tag name; empty for bare 1.2.3 tags"},
+				limitParam(20)},
+			Columns: []function.Col{{Name: "release", Type: function.Text, Description: "the tag name"},
+				{Name: "commit", Type: function.Text, Description: "the commit the tag names, peeled for an annotated tag"},
+				{Name: "committer_ts", Type: function.Int, Description: "the commit time of that commit, Unix seconds"}},
+		}, func(_ context.Context, r *query.Repo, _ git.OID, c function.BuiltinCall) (query.Named, error) {
+			p := c.Args["prefix"]
+			return query.Named{SQL: `SELECT substr(f.name, 11) AS release, c.commit_oid AS commit, c.committer_ts
+FROM refs f JOIN commits c ON c.commit_oid = coalesce(f.peeled_oid, f.target_oid)
+WHERE f.snapshot_id = ? AND starts_with(f.name, 'refs/tags/' || ?)
+  AND regexp_matches(substr(f.name, 11 + length(?)), '^[0-9]+\.[0-9]+\.[0-9]+$')
+ORDER BY string_split(substr(f.name, 11 + length(?)), '.')::BIGINT[] DESC, f.name LIMIT ` + limit(c),
+				Args: []any{r.Snapshot, p, p, p}, Release: func() {}}, nil
+		}),
 
 		// Security: the advisories of the lake against this repository.
 		s.lake(securityFixes("security_fix_commits", "Security fix commits",
-			"Commits of this repository that an advisory (OSV, with CISA KEV and EPSS) names as its fix, known-exploited and highest score first. Every commit the lake holds for the repository counts.",
+			"Commits of this repository that fix a vulnerability: an advisory (OSV, with CISA KEV and EPSS) names the commit as its fix, or the commit's message names a CVE or GHSA id. Known-exploited and highest score first; found_by says which. Every commit the lake holds for the repository counts.",
 			false), fixCommits(false)),
 		s.lake(securityFixes("known_exploited_fixes", "Fixes of known-exploited bugs",
 			"Commits of this repository that fix a vulnerability on the CISA Known Exploited Vulnerabilities list. A branch or release without them is exposed to attacks seen in the wild.",
@@ -379,12 +399,20 @@ func securityFixes(name, title, desc string, kevOnly bool) function.Builtin {
 			{Name: "kev", Type: function.Bool, Description: "on the CISA KEV list"},
 			{Name: "epss", Type: function.Float, Description: "chance of exploitation in the next 30 days"},
 			{Name: "summary", Type: function.Text}, {Name: "author_time", Type: function.Int, Description: "Unix seconds"},
-			{Name: "subject", Type: function.Text, Description: "the first line of the commit message"}},
+			{Name: "subject", Type: function.Text, Description: "the first line of the commit message"},
+			{Name: "found_by", Type: function.Text, Description: "advisory: an advisory names the commit as its fix; message: the commit's message names the id"}},
 	}
 }
 
-// fixCommits joins the fix commits advisories name (whole or abbreviated ids) with the
-// commits the repository reaches.
+// fixIDs matches the CVE and GHSA ids a commit message names, in any case.
+const fixIDs = `(?i)\b(?:CVE-\d{4}-\d{4,}|GHSA(?:-[23456789cfghjmpqrvwx]{4}){3})\b`
+
+// fixCommits finds the fix commits of the repository two ways: an advisory names the
+// commit as its fix (whole or abbreviated ids), or the commit's message names a CVE or
+// GHSA id. Advisories alone found 2 of the 618 commits of golang/go that name a CVE
+// (study 0031, G3, 2026-11-30). A message id matches an advisory by its CVE or its own id
+// and takes its severity; an id no advisory has stays, with no severity, so it counts
+// only when the call asks for any.
 func fixCommits(kevOnly bool) lakeQuery {
 	return func(_ context.Context, r *query.Repo, _ git.OID, c function.BuiltinCall) (query.Named, error) {
 		kev := c.Args["kev"]
@@ -394,15 +422,29 @@ func fixCommits(kevOnly bool) lakeQuery {
 		return query.Named{SQL: `WITH x AS (
   SELECT DISTINCT advisory_id, lower(commit) AS commit FROM advisory_refs WHERE commit IS NOT NULL AND length(commit) >= 7),
 rc AS (SELECT commit_oid FROM repo_commits WHERE repo_id = ?),
-a AS (` + advisoryRanked + `)
-SELECT rc.commit_oid, a.advisory_id, a.cve, a.severity, a.score, a.kev, a.epss, a.summary, c.author_ts AS author_time,
-  split_part(coalesce(c.message, ''), chr(10), 1) AS subject
-FROM x JOIN rc ON left(rc.commit_oid, 7) = left(x.commit, 7) AND starts_with(rc.commit_oid, x.commit)
-JOIN a ON a.advisory_id = x.advisory_id
-LEFT JOIN commits c ON c.commit_oid = rc.commit_oid
-WHERE a.withdrawn_ts IS NULL AND a.rank >= ? AND (? <> 'only' OR a.kev)
-QUALIFY row_number() OVER (PARTITION BY rc.commit_oid, a.advisory_id ORDER BY c.author_ts) = 1
-ORDER BY a.kev DESC, a.score DESC NULLS LAST, a.epss DESC NULLS LAST, rc.commit_oid LIMIT ` + limit(c),
+a AS (` + advisoryRanked + `),
+m AS (
+  SELECT DISTINCT rc.commit_oid,
+    CASE WHEN upper(t.id) LIKE 'CVE-%' THEN upper(t.id) ELSE 'GHSA' || lower(substr(t.id, 5)) END AS id
+  FROM rc JOIN commits c ON c.commit_oid = rc.commit_oid,
+    unnest(regexp_extract_all(c.message, '` + fixIDs + `')) AS t(id)
+  WHERE regexp_matches(c.message, '(?i)CVE-|GHSA-')),
+f AS (
+  SELECT rc.commit_oid, x.advisory_id, NULL::VARCHAR AS id, 'advisory' AS found_by
+  FROM x JOIN rc ON left(rc.commit_oid, 7) = left(x.commit, 7) AND starts_with(rc.commit_oid, x.commit)
+  UNION ALL SELECT m.commit_oid, a.advisory_id, m.id, 'message' FROM m JOIN a ON a.cve = m.id
+  UNION ALL SELECT m.commit_oid, a.advisory_id, m.id, 'message' FROM m JOIN a ON a.advisory_id = m.id
+  UNION ALL SELECT m.commit_oid, m.id, m.id, 'message' FROM m
+  WHERE NOT EXISTS (SELECT 1 FROM a WHERE a.cve = m.id) AND NOT EXISTS (SELECT 1 FROM a WHERE a.advisory_id = m.id))
+SELECT f.commit_oid, f.advisory_id, coalesce(a.cve, CASE WHEN f.id LIKE 'CVE-%' THEN f.id END) AS cve,
+  a.severity, a.score, coalesce(a.kev, false) AS kev, a.epss, a.summary, c.author_ts AS author_time,
+  split_part(coalesce(c.message, ''), chr(10), 1) AS subject, f.found_by
+FROM f LEFT JOIN a ON a.advisory_id = f.advisory_id
+LEFT JOIN commits c ON c.commit_oid = f.commit_oid
+WHERE (a.advisory_id IS NOT NULL OR f.found_by = 'message') AND a.withdrawn_ts IS NULL
+  AND coalesce(a.rank, 0) >= ? AND (? <> 'only' OR coalesce(a.kev, false))
+QUALIFY row_number() OVER (PARTITION BY f.commit_oid, f.advisory_id ORDER BY f.found_by, c.author_ts) = 1
+ORDER BY coalesce(a.kev, false) DESC, a.score DESC NULLS LAST, a.epss DESC NULLS LAST, f.commit_oid LIMIT ` + limit(c),
 			Args: []any{r.Row.RepoID, severityRank(c.Args["severity"]), kev}, Release: func() {}}, nil
 	}
 }

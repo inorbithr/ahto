@@ -1,0 +1,38 @@
+line28 offset=88
+== E2 bpftrace --unsafe uprobe at line 28, reading R1 and R5 (registers live there), seconds 3 to 6
+pid 2303
+sec=1 calls=7686349 mean_ns=31 p50_ns=41 p99_ns=83 max_ns=2565269 tick_late_max_us=14517
+sec=2 calls=8658367 mean_ns=27 p50_ns=41 p99_ns=42 max_ns=991274 tick_late_max_us=7898
+sec=3 calls=8192405 mean_ns=29 p50_ns=41 p99_ns=83 max_ns=1545787 tick_late_max_us=18675
+sec=4 calls=8855864 mean_ns=27 p50_ns=41 p99_ns=42 max_ns=752977 tick_late_max_us=9030
+sec=5 calls=8931977 mean_ns=27 p50_ns=41 p99_ns=42 max_ns=179671 tick_late_max_us=10075
+/spike/run2.sh: line 17: kill: (2308) - No such process
+sec=6 calls=8372010 mean_ns=29 p50_ns=41 p99_ns=42 max_ns=1713624 tick_late_max_us=11355
+sec=7 calls=5319158 mean_ns=48 p50_ns=41 p99_ns=83 max_ns=11667404 tick_late_max_us=12109
+sec=8 calls=5541189 mean_ns=43 p50_ns=41 p99_ns=83 max_ns=10441250 tick_late_max_us=21898
+sec=9 calls=8842106 mean_ns=27 p50_ns=41 p99_ns=42 max_ns=2114842 tick_late_max_us=15120
+svc exit=0
+Attaching 1 probe...
+ERROR: Can't check if uprobe is in proper place (compiled without (k|u)probe offset support): /tmp/svc:main.work+88
+== B2 dlv trace (ptrace) seconds 3 to 6, then SIGINT and 6 s to detach
+pid 2311
+sec=1 calls=6929412 mean_ns=37 p50_ns=41 p99_ns=83 max_ns=10954303 tick_late_max_us=20421
+sec=2 calls=8629461 mean_ns=28 p50_ns=41 p99_ns=42 max_ns=1053442 tick_late_max_us=8242
+sec=3 calls=7138279 mean_ns=64 p50_ns=41 p99_ns=83 max_ns=253226008 tick_late_max_us=52696
+sec=4 calls=214 mean_ns=4688480 p50_ns=3305037 p99_ns=23756109 max_ns=76517661 tick_late_max_us=50685
+sec=5 calls=270 mean_ns=3719337 p50_ns=2739357 p99_ns=15373451 max_ns=25778158 tick_late_max_us=25016
+sec=6 calls=434 mean_ns=2306962 p50_ns=1697791 p99_ns=8981548 max_ns=79799865 tick_late_max_us=63221
+sec=7 calls=608 mean_ns=1647396 p50_ns=1488536 p99_ns=3778174 max_ns=8457661 tick_late_max_us=11954
+sec=8 calls=385 mean_ns=2654771 p50_ns=1997465 p99_ns=16025717 max_ns=53276231 tick_late_max_us=28120
+sec=9 calls=331 mean_ns=3028887 p50_ns=2054799 p99_ns=18612444 max_ns=131936402 tick_late_max_us=68418
+sec=10 calls=367 mean_ns=2805515 p50_ns=1951755 p99_ns=19701762 max_ns=74014017 tick_late_max_us=48920
+sec=11 calls=225 mean_ns=4447752 p50_ns=2161218 p99_ns=38352374 max_ns=218140710 tick_late_max_us=230019
+dlv still running
+sec=12 calls=422 mean_ns=2371233 p50_ns=2094883 p99_ns=7811979 max_ns=11797948 tick_late_max_us=10998
+sec=13 calls=389 mean_ns=2574917 p50_ns=2158968 p99_ns=8391242 max_ns=15571330 tick_late_max_us=18878
+sec=14 calls=376 mean_ns=2660151 p50_ns=2284638 p99_ns=9944696 max_ns=36510372 tick_late_max_us=31286
+svc exit=0
+dlv trace lines: 8043
+> goroutine(1): main.work(375, (*main.order)(0x12076b6d2e28))
+>> goroutine(1): main.work => ((unreadable empty OP stack))
+Process 2311 has exited with status 0

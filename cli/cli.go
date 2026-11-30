@@ -37,7 +37,7 @@ func Run(ctx context.Context, args []string, version string) error {
 func New(version string) *ucli.Command {
 	o := Options{EnvPrefix: EnvPrefix}
 	wrapHelp()
-	return &ucli.Command{
+	return keepCommas(&ucli.Command{
 		Name:        "ahto",
 		Usage:       "a code intelligence engine that runs on your machine",
 		Description: description,
@@ -52,7 +52,18 @@ func New(version string) *ucli.Command {
 			InspectCommand(), ParseCommand(), P2PCommand(), SecurityCommand(), DepsCommand(), FunctionCommand(), CasCommand(), UICommand(), CheckCommand(),
 			TaskCommand(),
 		},
+	})
+}
+
+// keepCommas makes every slice flag in the tree take one value per use, so a label, a
+// criterion or evidence may hold a comma; each slice flag says "repeat for more".
+// urfave/cli reads the setting from the command that owns the flag, not from the root.
+func keepCommas(c *ucli.Command) *ucli.Command {
+	c.DisableSliceFlagSeparator = true
+	for _, s := range c.Commands {
+		keepCommas(s)
 	}
+	return c
 }
 
 // description is the root command's help text. Explicit newlines keep their

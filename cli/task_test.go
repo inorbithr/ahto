@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/rs/zerolog"
+	ucli "github.com/urfave/cli/v3"
 
 	taskv1 "github.com/inorbithr/ahto/sdk/go/ahto/task/v1"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -151,6 +152,53 @@ func TestTaskCommand(t *testing.T) {
 			t.Errorf("%v: %v, want an error naming %q", c.args, err, c.want)
 		}
 	}
+}
+
+// A slice flag keeps a comma inside its value: --label, --accept and --evidence take
+// one value per use, and a repeat adds the next.
+func TestTaskCommandKeepsCommas(t *testing.T) {
+	conf := "tasks:\n  path: " + filepath.Join(t.TempDir(), "a.duckdb") + "\n"
+	ahto := taskCLI(t, conf)
+
+	id := idOf(t, ahto("add", "ship", "--label", "web,api", "--label", "p1", "--accept", "builds, and tests pass", "-o", "json"))
+	ahto("state", id, "done", "--evidence", "CI green, run 7")
+	var doc struct {
+		Task struct {
+			Labels     []string `json:"labels"`
+			Acceptance []string `json:"acceptance"`
+			Evidence   []string `json:"evidence"`
+		} `json:"task"`
+	}
+	if err := json.Unmarshal([]byte(ahto("get", id, "-o", "json")), &doc); err != nil {
+		t.Fatal(err)
+	}
+	got := [][]string{doc.Task.Labels, doc.Task.Acceptance, doc.Task.Evidence}
+	want := [][]string{{"web,api", "p1"}, {"builds, and tests pass"}, {"CI green, run 7"}}
+	for i := range want {
+		if strings.Join(got[i], "|") != strings.Join(want[i], "|") {
+			t.Errorf("field %d: got %q, want %q", i, got[i], want[i])
+		}
+	}
+
+	// A state filter still takes a comma list: no state name holds a comma.
+	if out := ahto("list", "--state", "ready, done", "-o", "json"); !strings.Contains(out, id) {
+		t.Errorf("--state ready, done left out the done task: %s", out)
+	}
+	if out := ahto("list", "--state", "backlog,doing", "-o", "json"); strings.Contains(out, id) {
+		t.Errorf("--state backlog,doing listed the done task: %s", out)
+	}
+
+	// Every command keeps commas, not only ahto task.
+	var walk func(c *ucli.Command)
+	walk = func(c *ucli.Command) {
+		if !c.DisableSliceFlagSeparator {
+			t.Errorf("%s splits slice flags at commas", c.FullName())
+		}
+		for _, s := range c.Commands {
+			walk(s)
+		}
+	}
+	walk(New("test"))
 }
 
 // While another process holds the store, ahto task calls the gateway at

@@ -122,7 +122,7 @@ func TestEventTextIsCapped(t *testing.T) {
 	fin := must[Run](t)(st.Transition(ctx, r.ID, Change{From: Running, To: Failed, Error: long}))
 	events := allEvents(t, st, r.ID)
 	for _, got := range []string{e.Text, events[len(events)-2].Text, events[len(events)-1].Text, fin.Error} {
-		if len(got) > MaxText || !utf8.ValidString(got) || !strings.HasSuffix(got, "…") {
+		if len(got) > MaxText || !utf8.ValidString(got) || !strings.HasSuffix(got, "...") {
 			t.Fatalf("text of %d bytes, valid %v", len(got), utf8.ValidString(got))
 		}
 	}

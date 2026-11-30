@@ -40,6 +40,13 @@ func Dial(ctx context.Context, udsPath string, port uint32) (net.Conn, error) {
 	return c, nil
 }
 
+// DialUnix connects to the Unix socket at path with Dial's checks and no handshake: the
+// socket must be a socket with one link and neither it nor its directory may be a
+// symlink. It is for another socket a jail owns, such as Firecracker's API socket.
+func DialUnix(ctx context.Context, path string) (net.Conn, error) {
+	return dialSocket(ctx, path)
+}
+
 // handshake sends the connect line and checks the reply. It reads one byte at a time so
 // none of the guest's first bytes are taken with the reply.
 func handshake(c net.Conn, port uint32) error {

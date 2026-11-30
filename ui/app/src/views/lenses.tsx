@@ -34,6 +34,7 @@ import {
   PICKED,
   PersonName,
   type PersonFacts,
+  ReadFailed,
   tabClass,
   useHoverPanel,
 } from "../parts.tsx";
@@ -149,6 +150,7 @@ export function usePeople(here: At, path: string, since?: number, until?: number
     last: off ? null : (r.data?.people ?? null),
     none: fresh && r.data!.people === null,
     error: off ? null : r.error,
+    reload: r.reload,
   };
 }
 
@@ -1089,7 +1091,7 @@ export function OverviewSide({ here, path }: { here: At; path: string }) {
         aside={people ? <span className="text-muted-foreground text-[11.5px]">{num(people.length)} {all.none ? "in the newest 400 commits" : "in all"}</span> : undefined}
       >
         {all.error ? (
-          <Note>{all.error}</Note>
+          <ReadFailed title="Could not read who committed" error={all.error} retry={all.reload} />
         ) : !people ? (
           <Note>Reading who committed…</Note>
         ) : (
@@ -1125,7 +1127,7 @@ export function People({
   // One person per email and name (mergePeople): the lake keeps a row per name and email, so someone who
   // committed from two addresses would otherwise show twice.
   const a = usePeople(here, path);
-  if (a.error) return <Note>{a.error}</Note>;
+  if (a.error) return <ReadFailed title="Could not read who works here" error={a.error} retry={a.reload} />;
   if (!a.people && !a.none) return <Note>Reading who works here…</Note>;
   const authors = a.people;
   if (!authors?.length)

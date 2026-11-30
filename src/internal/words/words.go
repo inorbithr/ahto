@@ -14,19 +14,14 @@ func Count(n int, noun string) string {
 	return strconv.Itoa(n) + " " + noun + "s"
 }
 
-// Clip keeps s to at most max bytes: a longer s is cut at a character boundary and ends
-// with "…", which counts in max.
-func Clip(s string, max int) string {
-	const dots = "…"
-	if len(s) <= max {
+// Clip shortens s to at most n bytes plus "...", cut at a rune boundary, so a long or
+// untrusted string fits in an error or a log line.
+func Clip(s string, n int) string {
+	if len(s) <= n {
 		return s
 	}
-	if max < len(dots) {
-		return ""
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
 	}
-	cut := max - len(dots)
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut] + dots
+	return s[:n] + "..."
 }

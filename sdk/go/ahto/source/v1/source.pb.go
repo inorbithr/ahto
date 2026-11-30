@@ -1151,7 +1151,8 @@ type SyncJob struct {
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// "add" or "sync".
 	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
-	// "manual" (a call) or "schedule" (the sync interval).
+	// "manual" (a call), "schedule" (the sync interval), "change" (a new commit, branch
+	// or tag in a folder the server watches) or "webhook" (a GitHub push or release).
 	Trigger string `protobuf:"bytes,3,opt,name=trigger,proto3" json:"trigger,omitempty"`
 	// The URL or folder crawled, without credentials.
 	Input string `protobuf:"bytes,4,opt,name=input,proto3" json:"input,omitempty"`

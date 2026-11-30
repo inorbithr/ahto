@@ -183,7 +183,7 @@ description = "The tests whose answers depend on the duckdb_arrow tag, without i
 # already runs under `test`. A new src/source test that depends on the tag goes in this list.
 run = [
   "go test -race -tags= ./src/adapters/...",
-  "go test -race -tags= -run '^(TestAgentTools|TestFindActivityMatchGit|TestFunctionSQL|TestFunctionResolve|TestStreamTimeLapse|TestWorkbenchMatchGit)$' ./src/source/...",
+  "go test -race -tags= -run '^(TestAgentTools|TestReleases|TestFindActivityMatchGit|TestFunctionSQL|TestFunctionResolve|TestStreamTimeLapse|TestWorkbenchMatchGit)$' ./src/source/...",
 ]
 
 [tasks."test:noir"]
@@ -226,6 +226,12 @@ run = "docker compose logs --follow --tail 100"
 [tasks.bench]
 description = "Benchmarks with allocation counts"
 run = "go test -run '^$' -bench . -benchmem ./..."
+
+# ---- sandbox (RFC 0028) ----
+
+[tasks."sandbox:image"]
+description = "Build the Firecracker sandbox image: kernel, root file system with git, node and the guest agent, Firecracker and jailer, every download pinned by SHA-256 (Linux)"
+run = "scripts/sandbox-image.sh"
 
 # ---- security ----
 

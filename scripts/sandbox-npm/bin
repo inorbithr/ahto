@@ -1,0 +1,4 @@
+# The commands this set puts on the guest's PATH: name, then the file under the install
+# directory it runs. npm's own links are not used: install scripts never run, so a
+# package that sets up its command in a script is linked here to the file it ships.
+claude node_modules/@anthropic-ai/claude-code-linux-x64/claude

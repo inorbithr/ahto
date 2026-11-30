@@ -596,7 +596,7 @@ func (f *Forwarder) forward(log zerolog.Logger, guest net.Conn, target string) {
 	}
 	defer f.untrack(host)
 	start := time.Now()
-	up, down := splice(guest, host, f.cfg.IdleTimeout)
+	up, down := Splice(guest, host, f.cfg.IdleTimeout)
 	log.Info().Str("decision", "forwarded").Int64("bytes_up", up).Int64("bytes_down", down).
 		Dur("took", time.Since(start)).Msg("vsock: connection closed")
 }

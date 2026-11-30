@@ -87,6 +87,7 @@ Chunk 1 is done when all of these hold:
 | The debug store sits beside the lake, not in it, with 7 days of retention | Telemetry is not history. The 7 days is the proposal from study 0028; it was not measured. |
 | Tool names are `debug_*` | Tools come out of the catalog by service name. The `telemetry_*` names on the canvas fold into `debug_*`. |
 | Sign-in is chunk 2, before probes | A probe sets something inside another process. That needs a person who is known. |
+| Probes fire from sites the SDK compiles in, not from a debugger or eBPF | Study 0030 measured it. Delve stops the service about 2 ms on every hit, and killing it killed the service. eBPF uprobes cost about 1 µs a hit but need Linux and root. A compiled-in site costs about 2 ns when off and needs no rights, on macOS and Linux. eBPF stays a later Linux option. |
 
 ## Status log
 
@@ -210,3 +211,9 @@ Chunk 1 is done when all of these hold:
       - against the dev gateway: the Overview with two builds (one in the lake, one not), and an OK trace (3 spans) and a failed one (404, 2 errors) where the full span id shows beside its copy button;
       - against a throwaway public gateway: the Off page.
       - `npx tsc` clean, `npm test` 396 of 396 and `vite build` clean, on a clean copy of `main` with the change applied. `dist` holds no repository name, no `pages.dev` host and no personal address.
+- 2026-11-30: the UI change above (#124) merged as 5c7ce52 and went live on the demo at 14:42Z. The demo is a public gateway, so it shows the Off page.
+- 2026-11-30: chunk 3 spike done; study 0030 is the record, with its scripts and raw output beside it.
+  - **Asked:** how a probe on a Go line can fire without pausing the service.
+  - **Found:** Delve's ptrace mode pauses about 2 ms on every hit and dropped the test service from millions of calls a second to a few hundred; Delve's eBPF mode does not run on arm64. eBPF uprobes cost about 1 µs a hit but need Linux and root, and a return probe crashed Go. A site compiled in by the SDK costs about 2 ns when off, and about 2 ns more when on if it captures typed values (capturing as `any` allocates).
+  - **Decided:** probes are SDK sites first (see Decisions). The gateway keeps the limits from study 0028 and audits every step; a signed-in person approves each probe.
+  - **Next:** the gateway side (probe table, the create, approve, list and remove calls, the poll the SDK reads, hits arriving as OTLP logs) goes to the ahto session. The UI side is picking a line in the code view, choosing snapshot, logpoint or record, the waiting-for-approval state, and the hits on the Debugger page.

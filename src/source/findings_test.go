@@ -10,9 +10,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rs/zerolog"
+
+	functionv1 "github.com/inorbithr/ahto/sdk/go/ahto/function/v1"
 	securityv1 "github.com/inorbithr/ahto/sdk/go/ahto/security/v1"
 	sourcev1 "github.com/inorbithr/ahto/sdk/go/ahto/source/v1"
+	"github.com/inorbithr/ahto/src/adapters/duckdb"
 	"github.com/inorbithr/ahto/src/advisory"
+	"github.com/inorbithr/ahto/src/function"
 	"github.com/inorbithr/ahto/src/git/gittest"
 	"github.com/inorbithr/ahto/src/lake"
 	"github.com/inorbithr/ahto/src/protocol"
@@ -140,5 +145,89 @@ func TestCommitFindings(t *testing.T) {
 	if p.GetGrade() != securityv1.Grade_GRADE_E || p.GetFindings() != 1 || p.GetFixable() != 1 || len(p.GetByKind()) != 5 ||
 		p.GetByKind()[1].GetCount() != 1 || p.GetAdvisories() != 1 {
 		t.Fatalf("posture = %v", &p)
+	}
+}
+
+// TestSecurityFixCommits finds fix commits by the ids their messages name: a CVE an
+// advisory has as its alias, a GHSA id in another case, an id no advisory has, and text
+// that only looks like an id (study 0031, G3).
+func TestSecurityFixCommits(t *testing.T) {
+	if !duckdb.ArrowBuilt {
+		t.Skip("a built-in runs over Arrow")
+	}
+	w0 := gittest.Init(t)
+	gittest.Commit(t, w0, "a.c", "int a;\n", "one")
+	c2 := gittest.Commit(t, w0, "b.c", "int b;\n", "fix overflow (CVE-2026-0002)")
+	c3 := gittest.Commit(t, w0, "c.c", "int c;\n", "net: reject long headers\n\nFixes GHSA-C3FG-h4jm-p5qr.")
+	c4 := gittest.Commit(t, w0, "d.c", "int d;\n", "parser: harden against cve-2025-12345")
+	gittest.Commit(t, w0, "e.c", "int e;\n", "docs: CVE- naming and GHSA-xyz are not ids")
+	gittest.Git(t, w0, "tag", "v1") // the crawl takes every tag
+	other := `"affected":[{"ranges":[{"type":"GIT","repo":"https://github.com/example/other","events":[{"introduced":"0"}]}]}]}`
+	osvFeed(t, "osv:GIT", map[string]string{
+		"a.json": `{"id":"GIT-2026-0002","aliases":["CVE-2026-0002"],"summary":"overflow","modified":"2026-11-01T10:00:00Z",
+"severity":[{"type":"CVSS_V3","score":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}],` + other,
+		"b.json": `{"id":"GHSA-c3fg-h4jm-p5qr","summary":"long headers","modified":"2026-11-01T10:00:00Z",
+"severity":[{"type":"CVSS_V3","score":"CVSS:3.1/AV:L/AC:H/PR:H/UI:R/S:U/C:L/I:N/A:N"}],` + other,
+	})
+
+	var s lake.Settings
+	s.SetDefaults()
+	s.Dir = filepath.Join(t.TempDir(), "lake")
+	crawlInto(t, s, w0, false)
+	f := serveWith(t, w0, s, func(src *Server) ([]protocol.Local, []protocol.Surface) {
+		local, err := src.Security().Local()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []protocol.Local{local}, nil
+	})
+	if code, body := f.sendAs(t, http.MethodPost, "/v1/security/sync", "application/json", []byte(`{}`)); code != http.StatusOK {
+		t.Fatalf("sync: %d %s", code, body)
+	}
+	var repos sourcev1.ListRepositoriesResponse
+	f.rest(t, "/v1/source/repositories", nil, &repos)
+	repo := repos.GetRepositories()[0].GetId()
+	fns, err := function.NewServer(function.ServerOptions{Dir: t.TempDir(), Resolve: f.srv.FunctionResolve(), Builtins: f.srv.Builtins(), Logger: zerolog.Nop()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = fns.Close(t.Context()) })
+	call := func(args map[string]string) map[string][]string {
+		t.Helper()
+		got, err := fns.Call(t.Context(), &functionv1.CallRequest{Name: "security_fix_commits", Repository: repo, Args: args})
+		if err != nil || got.GetError() != nil {
+			t.Fatalf("call %v: %v %v", args, got, err)
+		}
+		cols := map[string][]string{}
+		for _, c := range got.GetRows().GetColumns() {
+			for i, v := range c.GetStrings() {
+				if len(c.GetNulls()) > i && c.GetNulls()[i] {
+					v = "null"
+				}
+				cols[c.GetName()] = append(cols[c.GetName()], v)
+			}
+		}
+		return cols
+	}
+
+	got := call(nil)
+	want := map[string][]string{
+		"commit_oid":  {c2, c3, c4},
+		"advisory_id": {"GIT-2026-0002", "GHSA-c3fg-h4jm-p5qr", "CVE-2025-12345"},
+		"cve":         {"CVE-2026-0002", "null", "CVE-2025-12345"},
+		"severity":    {"critical", "low", "null"},
+		"found_by":    {"message", "message", "message"},
+		"subject":     {"fix overflow (CVE-2026-0002)", "net: reject long headers", "parser: harden against cve-2025-12345"},
+	}
+	for k, v := range want {
+		if strings.Join(got[k], " | ") != strings.Join(v, " | ") {
+			t.Fatalf("%s = %q, want %q", k, got[k], v)
+		}
+	}
+	if got := call(map[string]string{"severity": "high"}); strings.Join(got["commit_oid"], " ") != c2 {
+		t.Fatalf("severity high = %q", got["commit_oid"])
+	}
+	if got := call(map[string]string{"kev": "only"}); len(got["commit_oid"]) != 0 {
+		t.Fatalf("kev only = %q", got["commit_oid"])
 	}
 }

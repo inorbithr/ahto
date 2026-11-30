@@ -437,7 +437,7 @@ test that fails before the fix and passes after.
    followed (`datadir.Within`), and the config check calls it. Test:
    `TestRunsPathOutsideLake`, `TestWithin`.
 5. **The error column had no cap.** Fixed: the error goes through the same `clean`, so it
-   is clipped with `words.Clip` at `MaxText`. `AddEvent` no longer clips twice: only
+   is clipped with `words.Clip` to fit `MaxText`. `AddEvent` no longer clips twice: only
    `insertEvent` cleans. Test: `TestEventTextIsCapped` (now also a long error).
 6. **The start reconcile missed runs under an old peer id.** The peer id falls back to
    `local` when the task store is held, so a run assigned under the other id stayed
@@ -470,7 +470,32 @@ Folded while fixing them:
   replaces `ts` in `src/agent/runs.go` and `stamp` in `src/source/sync.go`; the identity
   service's `stamp` calls it after it cuts the time to the second.
 
+### Merge with main (2026-11-30)
+
+Main gained the Firecracker sandbox (#140) while this PR was open. Merging it found these
+overlaps:
+
+- **Two `words.Clip`.** Both sides added `words.Clip` to `src/internal/words`. This branch
+  cut to at most `max` bytes with "…" counted inside. Main's cuts to `n` bytes and adds
+  "...", and the sandbox's errors use it. Kept main's, with its test. `clean` in
+  `src/runs/store.go` now clips to `MaxText` less the 3 bytes of "...", so a stored text
+  stays within `MaxText`. `TestEventTextIsCapped` checks the length and the marker.
+- **The stderr tail.** Main moved the agent's stderr `tail` to `src/internal/tail`
+  (`tail.Buffer`). Kept that; this branch's `exitCode` stays in `src/agent/process.go`
+  and `em.finish` still gets the exit code.
+- **Generated files.** `sdk/go/descriptor.binpb`, the Go, Rust and TypeScript SDKs and
+  `ui/app/src/api-catalog.json` were made again with `mise run proto` and
+  `mise run proto:sdk`, not merged by hand. Main added no rpc, so the catalog holds 122
+  methods.
+
 Duplicates found and left:
+
+- New ticker loops from main in `src/syncer/watch.go`, `src/internal/cgroup2/cgroup2.go`
+  and `src/sandbox/firecracker/client.go`. The last two poll until a deadline, which
+  `tick.Every` does not do.
+- Main's jailer checks each folder on a path for group or other write
+  (`src/sandbox/firecracker/jail_linux.go`). It checks a root-owned path for the jailer,
+  not a private folder of the user, so `datadir.Private` does not fit it.
 
 - Hand-written ticker loops in `src/identity/mirror.go`, `src/source/source.go`,
   `src/p2p/authority/group.go`, `src/syncer/jobs.go`, `src/p2p/node.go`, `src/base/base.go`,

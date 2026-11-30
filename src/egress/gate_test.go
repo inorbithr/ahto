@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -557,6 +558,85 @@ func TestRefusal(t *testing.T) {
 	}
 	if refusal(netip.Addr{}) == "" {
 		t.Error("the zero address passes")
+	}
+}
+
+// TestOwnAddr checks the match against the host's addresses: mapped and zoned forms
+// match, other addresses do not.
+func TestOwnAddr(t *testing.T) {
+	hosts := []netip.Addr{netip.MustParseAddr("192.0.2.7"), netip.MustParseAddr("2001:db8::7"), netip.MustParseAddr("fe80::7%eth0")}
+	for _, a := range []string{"192.0.2.7", "::ffff:192.0.2.7", "2001:db8::7", "fe80::7", "fe80::7%eth1"} {
+		if !ownAddr(netip.MustParseAddr(a), hosts) {
+			t.Errorf("%s is not matched", a)
+		}
+	}
+	for _, a := range []string{"192.0.2.8", "198.51.100.7", "2001:db8::8", "::ffff:198.51.100.7"} {
+		if ownAddr(netip.MustParseAddr(a), hosts) {
+			t.Errorf("%s is matched", a)
+		}
+	}
+	if ownAddr(netip.MustParseAddr("192.0.2.7"), nil) {
+		t.Error("an empty host list matches")
+	}
+}
+
+// setHostAddrs replaces the host's address list until the test ends.
+func setHostAddrs(t *testing.T, f func() ([]netip.Addr, error)) {
+	t.Helper()
+	old := hostAddrs
+	t.Cleanup(func() { hostAddrs = old })
+	hostAddrs = f
+}
+
+// TestHostRefusal checks the reasons: a host address is refused, another address is not,
+// and an unreadable host list refuses everything.
+func TestHostRefusal(t *testing.T) {
+	setHostAddrs(t, func() ([]netip.Addr, error) { return []netip.Addr{netip.MustParseAddr("198.51.100.7")}, nil })
+	if r := hostRefusal(netip.MustParseAddr("::ffff:198.51.100.7")); r != "host address" {
+		t.Errorf("host address: %q", r)
+	}
+	if r := hostRefusal(netip.MustParseAddr("198.51.100.8")); r != "" {
+		t.Errorf("another address refused: %s", r)
+	}
+	hostAddrs = func() ([]netip.Addr, error) { return nil, errors.New("no interfaces") }
+	if r := hostRefusal(netip.MustParseAddr("198.51.100.8")); r != "host addresses unknown" {
+		t.Errorf("unknown host list: %q", r)
+	}
+}
+
+// TestGateRefusesHostAddresses checks that the gate and its socket check refuse the
+// host's own address, which the address ranges would allow, so a guest cannot reach a
+// service the host serves on it.
+func TestGateRefusesHostAddresses(t *testing.T) {
+	setHostAddrs(t, func() ([]netip.Addr, error) { return public, nil })
+	r := startGate(t, context.Background(), Gate{Hosts: []string{"api.example.com"}},
+		map[string][]netip.Addr{"api.example.com": public})
+	if code := status(t, r.gate, "api.example.com:443"); code != http.StatusForbidden {
+		t.Errorf("status %d", code)
+	}
+	if got := r.net.got(); len(got) != 0 {
+		t.Errorf("dialed %v", got)
+	}
+	if !strings.Contains(r.logs.String(), "host address") {
+		t.Errorf("no host address refusal in the log: %s", r.logs.String())
+	}
+	gt := &gate{Gate: Gate{refuse: testRefuse}}
+	if err := gt.control("tcp4", "203.0.113.10:443", nil); err == nil {
+		t.Error("the socket check passes a host address")
+	}
+	if err := gt.control("tcp4", "203.0.113.11:443", nil); err != nil {
+		t.Errorf("the socket check refuses another address: %v", err)
+	}
+}
+
+// TestHostAddrsListsInterfaces checks the default list holds the loopback address.
+func TestHostAddrsListsInterfaces(t *testing.T) {
+	as, err := hostAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(as, netip.Addr.IsLoopback) {
+		t.Errorf("no loopback address in %v", as)
 	}
 }
 
