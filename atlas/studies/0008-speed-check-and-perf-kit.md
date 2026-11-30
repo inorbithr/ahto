@@ -685,13 +685,95 @@ named, ran under `nice -n 19` next to other work, and was timed with `time`.
   `src/adapters/parquet` and `src/crawl`, `go vet` and golangci-lint with and without the
   tag pass.
 
+## Crawl against the 2026-11-25 build (2026-11-30)
+
+### Asked
+
+The owner asked how crawling stands now: still slow, or showing progress, which
+optimizations are left, and which bottlenecks sit in external libraries.
+
+### Found
+
+Setup: the bench server, 8 cores (`taskset -c 0-7`, `GOMAXPROCS=8`, `nice -n 19`, the box
+shared with other work), a full crawl of golang/go at the same pin
+(4f55df07b9744679e23218b5b277f6de9cb4bed7, `--baseline none`), fresh lake per run. Old is
+the 2026-11-25 build (7622239, Go parsing only); new is main after #92, with the
+tree-sitter languages and the `fn_` tables.
+
+| build | wall | max RSS | parquet |
+|---|---|---|---|
+| old (2 runs) | 300.24 to 301.15 s | 2.52 to 2.55 GB | 5.54 GB |
+| new (3 runs, one profiled) | 369.30 to 370.71 s | 1.41 to 1.53 GB | 6.08 GB |
+
+- **The new build does more work, not the same work slower.** `parse_status` per language:
+
+  | language | old files | new files | new nodes | new parse CPU |
+  |---|---|---|---|---|
+  | Go | 191,257 | 191,250 | 1,037,563,280 (same as old) | 482.7 s (old 492.5 s) |
+  | C | 0 | 17,966 | 77,471,632 | 145.4 s |
+  | Python | 0 | 278 | 3,506,204 | 6.3 s |
+  | JavaScript | 0 | 135 | 221,995 | 0.5 s |
+
+  The Go part is identical in nodes and slightly cheaper. The C files golang/go carries
+  (runtime/cgo, test data, misc) add about 150 s of parse CPU, which is the 70 s of extra
+  wall at 8 cores.
+- **Memory fell 44%** (2.55 GB to 1.41 GB max RSS), from #92's sharded writers and own zstd
+  codec.
+- **Bytes per table** (one more run per build with the lake kept): `syntax_nodes` 3.117 GB
+  to 3.537 GB, `comments` 585 to 621 MB, `calls` 402 to 436 MB, `symbols` 352 to 387 MB,
+  `symbol_refs` 366 to 381 MB, `parse_status` 7.5 to 9.2 MB. Everything crawl writes
+  (`tree_entries`, `commits`, `changes`, `blobs`) is unchanged. `syntax_nodes` is 58% of
+  the lake.
+- **Where the CPU goes** (profiled run, 1208 s of samples over 370 s):
+  - Parse workers 82%: `parse.Parse` 43%, writing rows 38.6%, of which `syntax_nodes`
+    alone is 27.6%.
+  - parquet-go (external): `writeRows` 27%, `writeDataPage` 16.5%, the byte-array
+    dictionary insert 9.2% (110.9 s, 92.6 s of it map lookups).
+  - klauspost/compress zstd `EncodeAll` (external, called by our codec): 12.4%.
+  - Go's `go/parser` (standard library): 15.3%; `go/token.Lookup` 8.8 s.
+  - tree-sitter through cgo (external): 10.3%.
+  - `regexp` backtracking under `crawl.writeFileVersion`: 39 s (3.2%), 17 s of it in
+    go-enry's `GetLanguage` (external).
+  - GC: about 9%.
+- **Allocations:** 2.015 G objects, 314 GiB, 1055 GC cycles. `parse.Go` 257 GB cumulative;
+  our `extractor.nodes` 117 GB (a `reflect` type name and an `Op.String()` per node, and a
+  slice sized `len(src)/7` per file), `extractor.tables` 74 GB, `go/parser` 66 GB,
+  `scope.decl` 52 GB.
+- **A trap.** pprof on the stripped cgo binary prints wrong function names unless it runs
+  with `-symbolize=none`.
+
+### Decided
+
+- Crawl is not slower on the same work: Go parsing is the same, memory is down 44%, and the
+  extra wall time is the C, Python and JS parsing added since 2026-11-25. The 190.81 s Mac
+  and 289.81 s demo-server baselines of 2026-11-25 are Go-only numbers and should not be
+  compared with today's crawl without saying so.
+- The next gains are ranked in Next below, ours first.
+
+### Built
+
+Nothing in code. The scripts and lakes lived on the bench server only and were deleted
+after the run.
+
 ## Next
 
+- **`extractor.nodes` allocations (ours).** 117 GB per golang/go crawl: intern the kind
+  names instead of `reflect` per node, keep the operator strings static, reuse one node
+  buffer per worker.
+- **`syntax_nodes` encoding.** 58% of the lake and 27.6% of crawl CPU. Try plain or delta
+  encoding for its `name` column instead of parquet-go's dictionary (external), and a lower
+  zstd level for this table only (klauspost/compress, external). `--no-syntax-nodes`
+  already turns the table off.
+- **Which languages a crawl parses.** C in golang/go costs 150 s of CPU through tree-sitter
+  (external). A setting for the languages to parse, or parsing them on first query, would
+  cut it.
+- **go-enry regexps in crawl (external).** 39 s of backtracking: cache the language by
+  extension and skip content checks when the extension decides it.
 - **tree-sitter's C parser (external).** 61% of parse CPU. `-O3` gives nothing. What is
   left is parsing less (skipping unchanged blobs already happens) or more cores.
-- **parquet-go's dictionary insert (external).** 2.91 s at 8 cores. A cheaper encoding for
-  high-cardinality columns was not better for `blob_oid`. The other string columns are not
-  measured yet.
+- **parquet-go's dictionary insert (external).** 2.91 s at 8 cores in the parse bench and
+  110.9 s in a full crawl. A cheaper encoding for high-cardinality columns was not better
+  for `blob_oid`. The other string columns are not measured yet.
 - **Memory at 16 cores and more.** 910 MB at 16 cores. A cap on shards per table, or
   smaller writer buffers, trades some of the speed back. A 48-core run is not measured.
 - **Ours, smaller.** `copyTree`'s Go part, `tsx.walk` and `rustVisit` (about 4 s of CPU
