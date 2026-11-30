@@ -1,0 +1,32 @@
+  main.go:28		0xadac8			f9402be5		MOVD 80(RSP), R5			
+  main.go:28		0xadacc			8b050020		ADD R5, R1, R0				
+line28 vaddr=0xadac8 text_seg_off=0x000000 text_seg_vaddr=0x0000000000010000 file_off=0x9dac8
+== I tracefs uprobe at line 28: len(label) in x1, total at 80(sp), seconds 3 to 6
+pid 862
+sec=1 calls=6970462 mean_ns=33 p50_ns=41 p99_ns=83 max_ns=18821949 tick_late_max_us=46694
+sec=2 calls=7678669 mean_ns=30 p50_ns=41 p99_ns=83 max_ns=2201178 tick_late_max_us=9762
+             svc-9036    [001] DNZff   507.891043: line28: (0xadac8) len_label=5 total=17866278
+             svc-9036    [001] DNZff   507.891108: line28: (0xadac8) len_label=5 total=17866281
+             svc-9036    [001] DNZff   507.891109: line28: (0xadac8) len_label=5 total=17866284
+sec=3 calls=5971115 mean_ns=54 p50_ns=41 p99_ns=83 max_ns=29286824 tick_late_max_us=15071
+sec=4 calls=448049 mean_ns=2035 p50_ns=959 p99_ns=1417 max_ns=33138083 tick_late_max_us=18834
+sec=5 calls=501170 mean_ns=1778 p50_ns=959 p99_ns=1291 max_ns=17911136 tick_late_max_us=23834
+  /tmp/svc line28                                               1465654
+sec=6 calls=1242360 mean_ns=648 p50_ns=42 p99_ns=1083 max_ns=20311443 tick_late_max_us=9958
+sec=7 calls=4358369 mean_ns=53 p50_ns=41 p99_ns=84 max_ns=18146266 tick_late_max_us=29355
+sec=8 calls=1695987 mean_ns=163 p50_ns=41 p99_ns=84 max_ns=32833866 tick_late_max_us=53395
+sec=9 calls=2631754 mean_ns=94 p50_ns=41 p99_ns=84 max_ns=17593170 tick_late_max_us=90090
+svc exit=0
+== J same probe, counting only (no trace output), seconds 3 to 6
+pid 871
+sec=1 calls=4127316 mean_ns=60 p50_ns=41 p99_ns=84 max_ns=10109450 tick_late_max_us=27502
+sec=2 calls=3476918 mean_ns=58 p50_ns=41 p99_ns=84 max_ns=9176886 tick_late_max_us=83116
+sec=3 calls=3396045 mean_ns=95 p50_ns=41 p99_ns=833 max_ns=35845647 tick_late_max_us=35319
+sec=4 calls=541898 mean_ns=1676 p50_ns=833 p99_ns=916 max_ns=20887082 tick_late_max_us=21170
+sec=5 calls=480512 mean_ns=1720 p50_ns=792 p99_ns=917 max_ns=19659053 tick_late_max_us=51972
+  /tmp/svc line28                                               1741306
+sec=6 calls=2058539 mean_ns=353 p50_ns=42 p99_ns=875 max_ns=19147165 tick_late_max_us=8510
+sec=7 calls=6181468 mean_ns=35 p50_ns=41 p99_ns=84 max_ns=2184511 tick_late_max_us=25760
+sec=8 calls=7539090 mean_ns=30 p50_ns=41 p99_ns=83 max_ns=6342443 tick_late_max_us=14832
+sec=9 calls=3635220 mean_ns=56 p50_ns=41 p99_ns=84 max_ns=7298299 tick_late_max_us=16713
+svc exit=0

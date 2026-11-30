@@ -26,7 +26,7 @@ import {
   type Spec,
   type Values,
 } from "../openapi.ts";
-import { CopyButton, EYEBROW, Facts, FIELD, Note, outlineButton, PICKED, Pill, primaryButton, Seg } from "../parts.tsx";
+import { CopyButton, EYEBROW, Facts, FIELD, Note, outlineButton, PICKED, Pill, primaryButton, ReadFailed, Seg } from "../parts.tsx";
 import { SURFACES } from "../settings-data.ts";
 import { type Answer, CAP, sendOver } from "../surface-call.ts";
 
@@ -172,7 +172,7 @@ function OpRow({ o, slug, why }: { o: Operation; slug: string; why: string }) {
   );
 }
 
-export function ApiIndex({ spec, ops, slugs }: { spec: { data: Spec | null; error: string | null; loading: boolean }; ops: Operation[]; slugs: Map<Operation, string> }) {
+export function ApiIndex({ spec, ops, slugs }: { spec: { data: Spec | null; error: string | null; loading: boolean; reload?: () => void }; ops: Operation[]; slugs: Map<Operation, string> }) {
   const info = useNotifications().gateway.data?.info;
   const [q, setQ] = useState("");
   const [show, setShow] = useState<Show>("all");
@@ -228,7 +228,7 @@ export function ApiIndex({ spec, ops, slugs }: { spec: { data: Spec | null; erro
         </div>
       </HeroCard>
       <Surfaces info={info} />
-      {spec.error && !spec.data ? <Note>The gateway did not send its API: {spec.error}</Note> : null}
+      {spec.error && !spec.data ? <ReadFailed title="The gateway did not send its API" error={spec.error} retry={spec.reload} /> : null}
       {spec.loading && !spec.data ? <Note>Reading the gateway's API…</Note> : null}
       {ops.length ? (
         <div className="bg-background/85 sticky top-0 z-[5] -mx-5 flex flex-col gap-2.5 border-b px-5 py-3 backdrop-blur-xl sm:-mx-8 sm:px-8 lg:top-0">

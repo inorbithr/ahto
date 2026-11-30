@@ -48,7 +48,8 @@ type Gate struct {
 	// net.Dialer whose Control checks the address again at the socket.
 	Dial func(ctx context.Context, network, address string) (net.Conn, error)
 
-	// refuse replaces refusal in tests, which may not name a real public address.
+	// refuse replaces refusal in tests, which may not name a real public address. The
+	// check against the host's own addresses always runs after it.
 	refuse func(netip.Addr) string
 }
 
@@ -276,7 +277,7 @@ func (gt *gate) open(ctx context.Context, host string, port uint16) (net.Conn, n
 	var public []netip.AddrPort
 	reason := "no address"
 	for _, a := range addrs {
-		if r := gt.refuse(a); r != "" {
+		if r := gt.addrRefusal(a); r != "" {
 			reason = "address refused: " + r
 			continue
 		}
@@ -324,6 +325,15 @@ func (gt *gate) listed(host string, ip netip.Addr, literal bool) bool {
 	return false
 }
 
+// addrRefusal says why the gate must not dial a: an address that is not public, or one of
+// the host's own addresses, public ones too, so a guest cannot reach a host service.
+func (gt *gate) addrRefusal(a netip.Addr) string {
+	if r := gt.refuse(a); r != "" {
+		return r
+	}
+	return hostRefusal(a)
+}
+
 // control refuses, at the socket, an address that is not public: a second check on what
 // the default dialer is about to connect to.
 func (gt *gate) control(_, address string, _ syscall.RawConn) error {
@@ -331,7 +341,7 @@ func (gt *gate) control(_, address string, _ syscall.RawConn) error {
 	if err != nil {
 		return &refused{http.StatusForbidden, "address refused: unparsed"}
 	}
-	if r := gt.refuse(ap.Addr()); r != "" {
+	if r := gt.addrRefusal(ap.Addr()); r != "" {
 		return &refused{http.StatusForbidden, "address refused: " + r}
 	}
 	return nil

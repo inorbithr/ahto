@@ -501,6 +501,45 @@ func TestDialFollowsNoLink(t *testing.T) {
 	}
 }
 
+// TestDialUnixChecksTheSocket proves DialUnix reaches a real socket without a handshake and
+// refuses a symlink to one, as Dial does.
+func TestDialUnixChecksTheSocket(t *testing.T) {
+	dir := shortDir(t)
+	real := filepath.Join(dir, "api.sock")
+	lis, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lis.Close() })
+	go func() {
+		for {
+			c, err := lis.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = io.WriteString(c, "hi\n")
+			_ = c.Close()
+		}
+	}()
+	c, err := DialUnix(t.Context(), real)
+	if err != nil {
+		t.Fatalf("DialUnix(real socket): %v", err)
+	}
+	got, _ := io.ReadAll(c)
+	_ = c.Close()
+	if string(got) != "hi\n" {
+		t.Fatalf("read %q, want the server's line with no handshake", got)
+	}
+	link := filepath.Join(dir, "link.sock")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := DialUnix(t.Context(), link); err == nil {
+		_ = c.Close()
+		t.Fatal("DialUnix followed a symlink")
+	}
+}
+
 // warnings counts the log lines with msg and adds up their suppressed counts.
 func warnings(t *testing.T, logs *syncBuffer, msg string) (lines, suppressed int) {
 	t.Helper()

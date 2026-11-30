@@ -61,7 +61,7 @@ import { useNotifications } from "../notifications.tsx";
 import { useNow } from "../pages.tsx";
 import { useMore } from "../paging.ts";
 import { getFileLines } from "../source.ts";
-import { CopyButton, Dot, ErrorCard, EYEBROW, Facts, InspectorHead, MoreFooter, Note, Pill, Seg, TabNav, tabClass, useDebounced, useHashQuery } from "../parts.tsx";
+import { CopyButton, Dot, ErrorCard, EYEBROW, Facts, InspectorHead, MoreFooter, Note, Pill, ReadFailed, Seg, TabNav, tabClass, useDebounced, useHashQuery } from "../parts.tsx";
 import { CARD, FIELD_LG, plural, useRepos } from "./lake.tsx";
 import { Kv, LeftPanel, RightPanel, Sec, shortName } from "./workbench.tsx";
 
@@ -109,7 +109,7 @@ export function DebuggerPage({ rest }: { rest: string }) {
   const names = useMemo(() => new Map((repos.data ?? []).map((r) => [r.id, shortName(r.name)])), [repos.data]);
   const [kind, raw = ""] = rest.split("#")[0].split("/");
   const id = decodeURIComponent(raw);
-  if (!info) return <Frame>{g.error ? <Note>The gateway is not answering: {g.error}</Note> : <Note>Loading…</Note>}</Frame>;
+  if (!info) return <Frame>{g.error ? <ReadFailed title="The gateway is not answering" error={g.error} retry={g.reload} /> : <Note>Loading…</Note>}</Frame>;
   if (info.public || info.allow_remote || info.denied_rpcs?.includes(LIST_TARGETS)) return <Frame><Off remote={!info.public && info.allow_remote} /></Frame>;
   return (
     <RepoNames.Provider value={names}>

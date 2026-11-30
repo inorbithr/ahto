@@ -45,7 +45,7 @@ import {
   type Param as FnParam,
 } from "../functions.ts";
 import { useNow } from "../pages.tsx";
-import { CloseButton, CopyButton, Dot, EYEBROW, InspectorHead, Note, Pill, Seg, Switch } from "../parts.tsx";
+import { CloseButton, CopyButton, Dot, EYEBROW, InspectorHead, Note, Pill, ReadFailed, Seg, Switch } from "../parts.tsx";
 import { ReadOnly, useAllowed, useNotifications } from "../notifications.tsx";
 import { commitOf, listRepositories, walkFiles } from "../source.ts";
 import { BrowseButton, FolderBrowser } from "./folders.tsx";
@@ -166,9 +166,7 @@ function FunctionList() {
         </div>
       ) : null}
       {fns.error ? (
-        <div className={CARD}>
-          <Note>The server did not answer: {serverText(fns.error)}</Note>
-        </div>
+        <ReadFailed title="Could not read the functions" error={fns.error} retry={fns.reload} />
       ) : !fns.data ? (
         <div className={CARD}>
           <Note>Reading the functions…</Note>
@@ -557,19 +555,21 @@ function FunctionDetail({ name }: { name: string }) {
     return (
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-6 py-7 max-sm:px-4">
         {back}
-        <div className={CARD}>
-          <Note>
-            {fn.error ? (
-              <>The server did not answer: {serverText(fn.error)}</>
-            ) : fn.data ? (
-              <>
-                There is no function named <span className="text-foreground font-mono">{name}</span> here. It may have been removed.
-              </>
-            ) : (
-              "Reading the function…"
-            )}
-          </Note>
-        </div>
+        {fn.error ? (
+          <ReadFailed title="Could not read this function" error={fn.error} retry={fn.reload} />
+        ) : (
+          <div className={CARD}>
+            <Note>
+              {fn.data ? (
+                <>
+                  There is no function named <span className="text-foreground font-mono">{name}</span> here. It may have been removed.
+                </>
+              ) : (
+                "Reading the function…"
+              )}
+            </Note>
+          </div>
+        )}
       </div>
     );
   const fresh = lastAdded && lastAdded.name === f.name && Date.now() - lastAdded.at < 15_000 ? lastAdded : null;
@@ -636,7 +636,7 @@ function FunctionDetail({ name }: { name: string }) {
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
         <div className="flex min-w-0 flex-col gap-5">
           {builtin ? <BuiltinTry f={f} onRan={ran} /> : <TryIt f={f} onRan={ran} />}
-          <Runs f={f} runs={runs.data} error={runs.error} open={open} setOpen={setOpen} />
+          <Runs f={f} runs={runs.data} error={runs.error} retry={runs.reload} open={open} setOpen={setOpen} />
         </div>
         <aside className={cn(CARD, "h-fit overflow-hidden [&>section:last-child]:border-b-0")} aria-label={builtin ? "About it" : "Manifest"}>
           {builtin ? <BuiltinFacts f={f} about={false} /> : <Manifest f={f} />}
@@ -1237,12 +1237,14 @@ function Runs({
   f,
   runs,
   error,
+  retry,
   open,
   setOpen,
 }: {
   f: FunctionInfo;
   runs: FunctionRun[] | null;
   error: string | null;
+  retry: () => void;
   open: string | null;
   setOpen: (id: string | null) => void;
 }) {
@@ -1260,7 +1262,7 @@ function Runs({
         <span className="text-muted-foreground text-[12px]">The server keeps the last {RUNS_KEPT} in memory; a restart clears them.</span>
       </div>
       {error && !runs ? (
-        <Note>The server did not answer: {serverText(error)}</Note>
+        <ReadFailed title="Could not read the runs" error={error} retry={retry} />
       ) : !runs ? (
         <Note>Reading the runs…</Note>
       ) : !list.length ? (
