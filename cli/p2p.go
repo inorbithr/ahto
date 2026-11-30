@@ -38,7 +38,7 @@ func serveP2P(ctx context.Context) (m *member, stop func(), err error) {
 	}
 	st := nd.Self()
 	log.Info().Str("network", n.ID).Str("peer", st.ID.String()).Str("mode", st.Mode).
-		Interface("listen", st.Listen).Int("peer_list", len(n.Peers)).Msg("p2p: node up")
+		Interface("listen", st.Listen).Bool("dht", *cfg.P2P.DHT).Int("peer_list", len(n.Peers)).Msg("p2p: node up")
 
 	ctx, cancel := context.WithCancel(ctx)
 	go func() {
