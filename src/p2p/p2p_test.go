@@ -1,6 +1,7 @@
 package p2p
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -283,5 +284,32 @@ func TestLoadKeyReadsStoredFormat(t *testing.T) {
 	}
 	if _, _, err := LoadKey(path, false); err == nil {
 		t.Fatal("a key readable by others loaded")
+	}
+}
+
+// A refused node's Start fails every time, over QUIC and TCP, and an enabled one's never
+// does. The refusing peer closes the connection after the handshake, while the DHT's own
+// bootstrap dial may open another one to it, so neither a dial that succeeded nor the
+// peer's connectedness is an answer.
+func TestStartRefused(t *testing.T) {
+	sa, sb, sc := testSettings(t, ModeServer), testSettings(t, ModeClient), testSettings(t, ModeClient)
+	b := keyFor(t, sb)
+	keyFor(t, sa)
+	keyFor(t, sc)
+	a := start(t, sa, Network{ID: "acme", Peers: []Peer{{ID: b.String()}}})
+	for _, tr := range []string{"quic-v1", "tcp"} {
+		on := Network{ID: "acme", Bootstrap: []string{addr(t, a, tr)}}
+		for i := range 15 {
+			nc := start(t, sc, on)
+			if err := nc.Start(t.Context()); !errors.Is(err, errRefused) {
+				t.Fatalf("%s try %d: a stranger's Start returned %v, want a refusal", tr, i, err)
+			}
+			nb := start(t, sb, on)
+			if err := nb.Start(t.Context()); err != nil {
+				t.Fatalf("%s try %d: the enabled peer was refused: %v", tr, i, err)
+			}
+			_ = nc.Close()
+			_ = nb.Close()
+		}
 	}
 }

@@ -728,6 +728,54 @@ Later the same day, member dialing and the live run:
 - Next: the same run across two machines (a laptop and a separate test node on the
   demo host, on its own port and never the public demo service).
 
+## Built: Start trades the log and reports a refusal (2026-11-30)
+
+Asked: fix the intermittent `src/p2p` test failures found while reviewing the private DHT.
+Under `-race` they show on main as "b fetches the log", "c fetches the log" and "a disabled
+peer got in" (`TestMembers`, `TestDHTFindsMembers`, `TestPeerList`).
+
+Found, two causes, both older than the DHT:
+
+- **The log trade was not tied to `Start`.** A node that joins with no log asked for it
+  only from `watch()`, on the connectedness event of a connection it dialed, and nothing
+  retried when that sync did not run or failed. `Start` returned before the log arrived,
+  so a test (or a caller) that read the log next saw nothing, sometimes for good.
+- **`connect` could report a refused dial as a success.** The gater refuses a peer that
+  is not on the list after the security handshake, so `h.Connect` returns nil. The old
+  check read `Connectedness` after identify, but the swarm removes a closed connection
+  asynchronously, so under load the closing connection still counted as connected and
+  `Start` returned nil for a refused node.
+
+Built, in `src/p2p/node.go`:
+
+- `connect` subscribes to `EvtPeerIdentificationCompleted` before the dial, remembers
+  the connections it already had, and after the dial waits for identify on each
+  connection to the peer. A connection counts only when it is still open and identify
+  succeeded on it (or it predates the dial). Otherwise `connect` returns `errRefused`,
+  which `Start` wraps with `%w`, so `errors.Is(err, errRefused)` holds through `Start`.
+- `startSync` runs `Sync` with each bootstrap peer `Start` reached, bounded by
+  `SyncTimeout`, before `Start` returns; a failure goes to `syncFailed` as before. With
+  a membership log, `Start` therefore returns once each reached peer has traded entries.
+
+Tests: the "fetches the log" checks in `members_test.go` and `dht_test.go` now assert
+right after `Start` instead of polling. `TestStartRefused` starts a stranger 15 times on
+each of quic-v1 and tcp against a node that allows only `b`; each `Start` must fail with
+`errRefused`, and `b` must start cleanly.
+
+Proof (darwin/arm64, Go 1.27.4, `-race -count=30` of `TestMembers`,
+`TestDHTFindsMembers`, `TestPeerList`):
+
+| Tree | Failures in 30 runs |
+|---|---|
+| main 4f685dc | 10: "b fetches the log" 3, "c fetches the log" 3, "got in" 3, "c connects to b directly" 1 |
+| this change | 0 |
+
+Mutation: with the new check replaced by the old `Connectedness` check, `TestStartRefused`
+alone passed 3 runs of 15 tries on both transports, but the same 30-run comparison (with
+`TestStartRefused` added) failed 9 times, 3 of them "a stranger's Start returned <nil>,
+want a refusal" on quic-v1. The refusal race needs the parallel load of the other tests
+to show; the restored check passes all 30 runs.
+
 ## Risks
 
 - The membership layer is our own security code.
