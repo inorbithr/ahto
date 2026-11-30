@@ -1,6 +1,7 @@
 package runs
 
 import (
+	"github.com/inorbithr/ahto/src/secscan/secscantest"
 	"strings"
 	"testing"
 	"time"
@@ -102,9 +103,9 @@ func TestEventTextIsCapped(t *testing.T) {
 	r := runIn(t, st, Running)
 	long := strings.Repeat("é", MaxText) // two bytes each
 	e := must[Event](t)(st.AddEvent(ctx, r.ID, "log", long))
-	fin := must[Run](t)(st.Transition(ctx, r.ID, Change{From: Running, To: Finished, Reason: long}))
+	fin := must[Run](t)(st.Transition(ctx, r.ID, Change{From: Running, To: Failed, Error: long}))
 	events := allEvents(t, st, r.ID)
-	for _, got := range []string{e.Text, events[len(events)-2].Text, events[len(events)-1].Text} {
+	for _, got := range []string{e.Text, events[len(events)-2].Text, events[len(events)-1].Text, fin.Error} {
 		if len(got) > MaxText || !utf8.ValidString(got) || !strings.HasSuffix(got, "…") {
 			t.Fatalf("text of %d bytes, valid %v", len(got), utf8.ValidString(got))
 		}
@@ -124,5 +125,37 @@ func TestAssignedCanFail(t *testing.T) {
 	}
 	if got.State != Failed || got.ExitCode == nil || *got.ExitCode != NoExitCode || !got.StartedAt.IsZero() || !got.LeaseUntil.IsZero() {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// TestSecretsAreRedacted proves no secret reaches the file: not in a prompt, a tool's
+// input or output, an answer, nor a run's error, on the row or in its event.
+func TestSecretsAreRedacted(t *testing.T) {
+	st, _ := openStore(t)
+	ctx := t.Context()
+	fake := secscantest.Fake()
+	r := runIn(t, st, Running)
+	for kind, text := range map[string]string{
+		"prompt":      "use the token " + fake["github-pat"] + " to push",
+		"tool_call":   `http_get {"url":"https://bot:` + fake["generic-secret"] + `@git.example.com/x.git","api_key": "` + fake["generic-secret"] + `"}`,
+		"tool_result": "http_get: AWS_SECRET_ACCESS_KEY=" + fake["aws-secret-access-key"] + "\nid " + fake["aws-access-key"],
+		"answer":      fake["private-key"],
+	} {
+		e := must[Event](t)(st.AddEvent(ctx, r.ID, kind, text))
+		if leak := secscantest.Leaks(e.Text); leak != "" {
+			t.Errorf("%s event kept %s: %s", kind, leak, e.Text)
+		}
+	}
+	fin := must[Run](t)(st.Transition(ctx, r.ID, Change{From: Running, To: Failed, Error: "push failed for " + fake["slack-bot-token"]}))
+	if leak := secscantest.Leaks(fin.Error); leak != "" {
+		t.Errorf("the error kept %s: %s", leak, fin.Error)
+	}
+	for _, e := range allEvents(t, st, r.ID) {
+		if leak := secscantest.Leaks(e.Text); leak != "" {
+			t.Errorf("event %d (%s) kept %s: %s", e.Seq, e.Kind, leak, e.Text)
+		}
+	}
+	if got := must[Run](t)(st.Get(ctx, r.ID)); secscantest.Leaks(got.Error) != "" || !strings.Contains(got.Error, "push failed for ") {
+		t.Errorf("row error %q", got.Error)
 	}
 }

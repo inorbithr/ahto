@@ -22,7 +22,9 @@ import (
 	"github.com/inorbithr/ahto/src/internal/broadcast"
 	"github.com/inorbithr/ahto/src/internal/datadir"
 	"github.com/inorbithr/ahto/src/internal/ulid"
+	"github.com/inorbithr/ahto/src/git"
 	"github.com/inorbithr/ahto/src/internal/words"
+	"github.com/inorbithr/ahto/src/secscan"
 )
 
 // Settings say where the node's run table is and how its leases are kept.
@@ -269,7 +271,7 @@ func (st *Store) Create(ctx context.Context, n New) (Run, error) {
 			VALUES (?, ?, ?, ?, ?, ?, ?, 1)`, id, task, n.Agent, n.BaseCommit, Queued, now, now); err != nil {
 			return err
 		}
-		if err := insertEvent(ctx, tx, Event{RunID: id, Seq: 1, At: now, Kind: KindState, To: Queued}); err != nil {
+		if err := insertEvent(ctx, tx, &Event{RunID: id, Seq: 1, At: now, Kind: KindState, To: Queued}); err != nil {
 			return err
 		}
 		var err error
@@ -420,9 +422,9 @@ func move(ctx context.Context, tx *sql.Tx, id string, c Change, at, expiredBy ti
 			set, args = set+`, lease_until = ?`, append(args, at.Add(c.Lease))
 		}
 	case Finished, Failed:
-		set, args = `ended_at = ?, lease_until = NULL, exit_code = ?, error = ?`, append(args, at, c.ExitCode, c.Error)
+		set, args = `ended_at = ?, lease_until = NULL, exit_code = ?, error = ?`, append(args, at, c.ExitCode, clean(c.Error))
 	case Lost:
-		set, args = `ended_at = ?, lease_until = NULL, error = ?`, append(args, at, c.Error)
+		set, args = `ended_at = ?, lease_until = NULL, error = ?`, append(args, at, clean(c.Error))
 	}
 	q := `UPDATE runs SET state = ?, ` + set + `, last_seq = last_seq + 1 WHERE id = ? AND state = ? AND peer = ?`
 	args = append(args, id, r.State, r.Peer)
@@ -439,18 +441,28 @@ func move(ctx context.Context, tx *sql.Tx, id string, c Change, at, expiredBy ti
 	if text == "" {
 		text = c.Error
 	}
-	if err := insertEvent(ctx, tx, Event{RunID: id, Seq: seq, At: at, Kind: KindState, From: r.State, To: c.To, Peer: peer, Text: text}); err != nil {
+	if err := insertEvent(ctx, tx, &Event{RunID: id, Seq: seq, At: at, Kind: KindState, From: r.State, To: c.To, Peer: peer, Text: text}); err != nil {
 		return Run{}, err
 	}
 	return getRun(ctx, tx, id)
 }
 
-// MaxText is the most bytes of text an event keeps: a longer text is cut at a character
-// boundary and ends with "…". An event is a line of a log, not the output itself.
+// MaxText is the most bytes of text an event or a run's error keeps: a longer text is
+// cut at a character boundary and ends with "…". An event is a line of a log, not the
+// output itself.
 const MaxText = 8 << 10
 
-func insertEvent(ctx context.Context, tx *sql.Tx, e Event) error {
-	e.Text = words.Clip(e.Text, MaxText)
+// clean is text as the store keeps it: its secrets masked (secscan.Redact), the
+// passwords and query strings of its URLs dropped (git.Redact), and cut to MaxText. A
+// prompt or a tool's output holds what the agent read, keys and tokens too. The text is
+// cut to twice MaxText before the scan, so a long output costs no more than that.
+func clean(text string) string {
+	return words.Clip(git.Redact(secscan.Redact(words.Clip(text, 2*MaxText))), MaxText)
+}
+
+// insertEvent adds e with its text cleaned, which it writes back into e.
+func insertEvent(ctx context.Context, tx *sql.Tx, e *Event) error {
+	e.Text = clean(e.Text)
 	_, err := tx.ExecContext(ctx, `INSERT INTO run_events VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		e.RunID, e.Seq, e.At, e.Kind, string(e.From), string(e.To), e.Peer, e.Text)
 	return err
@@ -548,9 +560,8 @@ func (st *Store) AddEvent(ctx context.Context, id, kind, text string) (Event, er
 		if err != nil {
 			return err
 		}
-		e.Text = words.Clip(e.Text, MaxText)
 		out = e
-		return insertEvent(ctx, tx, e)
+		return insertEvent(ctx, tx, &out)
 	})
 	return out, err
 }
