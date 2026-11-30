@@ -886,6 +886,43 @@ Asked (owner, 2026-11-30): ship what merged since 975187e.
 - **Not used on the demo yet:** the dependency watch runs by hand, and the demo has no unit
   that syncs it. Its tables stay empty there until RFC 0027 chunk 2.
 
+## Everything at e2f70eb, then at 662a9ab, and the site at ahto-site 7f850f7 and a0386a7 (2026-11-30)
+
+Asked (owner, 2026-11-30): a script for the GitHub webhook forward on a laptop, merge every
+ready pull request, then deploy.
+
+- **e2f70eb, deployed at 20:21:20 UTC.** `UI=1 scripts/deploy.sh`, with the UI built from a
+  clean `git archive` of the merged commit. This covers #145, #146 (the study 0031 fixes G3
+  and G7), #147 (the task board in `ui/app`, RFC 0020 chunk 3) and #148
+  (`scripts/webhook-forward.sh`, which runs `gh webhook forward` against a local ahto with a
+  secret file in one command).
+- **ahto.dev at ahto-site 7f850f7, deployed at 20:28:48 UTC.** From a fresh clone of the
+  site's `main` (#25 to #28): the release panel now asks the demo's `releases` function. The
+  release job (`release.sh` and `release.json` in `/opt/ahto-site/deploy`) ran once and wrote
+  `latest.json` with v0.1.3 at 20:28:51 UTC. `ahto-release.path` (on the lake manifest) and
+  `ahto-release.timer` (hourly, with jitter) already matched `deploy/systemd`, so nothing was
+  reinstalled. The Caddy site file was unchanged. `/srv/ahto-site/speed` and
+  `/srv/ahto-site/release` were kept.
+- **662a9ab, deployed at 20:40:54 UTC.** The same way. This covers #149 (RFC 0020 records the
+  board as built), #150 (placeholder names in `docs/how-to.md`) and #137 (RFC 0024 chunk 2:
+  the run table wired into serve, agent runs recorded).
+  - Checks: `https://demo.ahto.dev/`, `/docs` and `/api/healthz` 200, and `https://ahto.dev/` 200. The served version is `v0.1.3-39-g662a9ab`, the live entry script is the one this build wrote, and the `releases` function answers 200.
+- **Public safety.** The scan now covers both sites and prints only counts, file names and
+  masked samples. On e2f70eb it found:
+  - The owner's real name twice in the sample `ahto query sql` output of `docs/how-to.md`,
+    shown in `llms-full.txt` and the how-to page. Fixed in #150 with placeholder names, live
+    from 662a9ab.
+  - One address-shaped string in the markdown bundle. It is a number in an icon's SVG path
+    (its first part is 438, so it cannot be an address). The scan now skips strings with a
+    part above 255.
+  - Nothing else: no private repository name, no home path, no secret, no unmasked email.
+  - ahto.dev: clean on every check.
+  - After 662a9ab: every check is clean on both sites.
+- **ahto.dev at ahto-site a0386a7, deployed at 20:41 UTC.** #29: the buttons follow the
+  admin kit and the Mac app (static CSS and HTML). The live stylesheet is this build. The
+  release units and the Caddy site file were unchanged, and the release job wrote v0.1.3
+  again at 20:41:39 UTC. Both sites returned 200, and the scan was clean.
+
 ## Not done
 
 - The full parse of the demo's repositories with the lighter parse, and its counts. Since
